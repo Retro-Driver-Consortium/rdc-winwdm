@@ -17,9 +17,8 @@ def selftest():
         directory = Path(temp)
         check(directory, "step 8 control", "wdmrtl.c", None, None, test, flags,
               helpers=rtl_helpers)
-        check(directory, "wrong Latin-1 case delta", "wdmrtl.c",
-              "if (c >= 0xe0 && c <= 0xfe && c != 0xf7) return (u16)(c - 32);",
-              "if (c >= 0xe0 && c <= 0xfe && c != 0xf7) return (u16)(c - 31);",
+        check(directory, "missing Unicode BMP mapping", "wdmrtl.c",
+              "return WkXpUpcase(c);", "return rToWUpper(c);",
               test, flags, helpers=rtl_helpers)
         check(directory, "counted copy loses its length", "wdmrtl.c",
               "    if (target->Length) copyBytes(target->Buffer, source->Buffer, target->Length);",

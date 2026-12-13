@@ -159,45 +159,51 @@ static NTSTATUS startUsbPdo(WH_DRIVER *driver, const UC_DEVINFO *info, ULONG gen
     WCHAR key[160];
     winUsbKey(key, info, function);
     WhPnpLock();
-    status = WhPnpCreateUsbPdo(driver, sizeof(*usb), &device);
-    if (!NT_SUCCESS(status)) { WhPnpUnlock(); return status; }
-    pdo = device->DeviceExtension;
-    usb = (WH_USBDEV *)(pdo + 1);
-    WhZero(usb, sizeof(*usb));
-    pdo->UsbId = info->Id;
-    pdo->Usb = usb;
-    usb->Id = info->Id;
-    usb->Speed = info->Speed;
-    usb->Pdo = pdo;
-    /* NT 3.1 rejects a level-zero mutex on the first control or retire wait. */
-    KeInitializeEvent(&usb->Control, SynchronizationEvent, TRUE);
-    KeInitializeSpinLock(&usb->PipeLock);
-    if (function) WhUsbInitFunction(usb, function);
-    pdo->Interface = PNPBus;
-    pdo->Legacy = FALSE;
-    WhUsbBuildIds(info, function ? &function->Iad : NULL, pdo->HardwareIds, pdo->CompatibleIds);
-    WhWcsCopy(pdo->Location, L"WINUSB device ", 64);
-    WhWcsAppendDec(pdo->Location, info->Id, 64);
-    pdo->Node = WhNodeCreate(NULL, device, pdo);
-    if (!pdo->Node) {
-        WhUsbRetire(pdo);
+    __try {
+        do {
+            status = WhPnpCreateUsbPdo(driver, sizeof(*usb), &device);
+            if (!NT_SUCCESS(status)) break;
+            pdo = device->DeviceExtension;
+            usb = (WH_USBDEV *)(pdo + 1);
+            WhZero(usb, sizeof(*usb));
+            pdo->UsbId = info->Id;
+            pdo->Usb = usb;
+            usb->Id = info->Id;
+            usb->Speed = info->Speed;
+            usb->Pdo = pdo;
+            /* NT 3.1 rejects a level-zero mutex on the first control or retire wait. */
+            KeInitializeEvent(&usb->Control, SynchronizationEvent, TRUE);
+            KeInitializeSpinLock(&usb->PipeLock);
+            if (function) WhUsbInitFunction(usb, function);
+            pdo->Interface = PNPBus;
+            pdo->Legacy = FALSE;
+            WhUsbBuildIds(info, function ? &function->Iad : NULL, pdo->HardwareIds, pdo->CompatibleIds);
+            WhWcsCopy(pdo->Location, L"WINUSB device ", 64);
+            WhWcsAppendDec(pdo->Location, info->Id, 64);
+            pdo->Node = WhNodeCreate(NULL, device, pdo);
+            if (!pdo->Node) {
+                WhUsbRetire(pdo);
+                status = STATUS_INSUFFICIENT_RESOURCES;
+                break;
+            }
+            if (!WhUsbPublish(pdo, generation)) {
+                WhNodeDepart(pdo->Node);
+                status = STATUS_DEVICE_NOT_CONNECTED;
+                break;
+            }
+            WhNodeFromPdo(pdo, key);
+            status = startStack(pdo);
+            if (function) WhLog("host: WINUSB function %S on device %u -> %x\n", pdo->HardwareIds, info->Id, status);
+            else WhLog("host: %S on USB device %u (%04x:%04x) -> %x\n",
+                       driver->Service, info->Id, info->Vid, info->Pid, status);
+            WhPnpRun();
+            /* A function remains enumerable even if it has no installed driver. */
+            if (function) status = STATUS_SUCCESS;
+        } while (0);
+    } __finally {
         WhPnpUnlock();
-        return STATUS_INSUFFICIENT_RESOURCES;
     }
-    if (!WhUsbPublish(pdo, generation)) {
-        WhNodeDepart(pdo->Node);
-        WhPnpUnlock();
-        return STATUS_DEVICE_NOT_CONNECTED;
-    }
-    WhNodeFromPdo(pdo, key);
-    status = startStack(pdo);
-    if (function) WhLog("host: WINUSB function %S on device %u -> %x\n", pdo->HardwareIds, info->Id, status);
-    else WhLog("host: %S on USB device %u (%04x:%04x) -> %x\n",
-               driver->Service, info->Id, info->Vid, info->Pid, status);
-    WhPnpRun();
-    WhPnpUnlock();
-    /* A function remains enumerable even if it has no installed driver. */
-    return function ? STATUS_SUCCESS : status;
+    return status;
 }
 
 NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, USHORT rev, UCHAR cls, UCHAR sub,

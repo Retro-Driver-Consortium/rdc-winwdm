@@ -1,0 +1,342 @@
+PR98 VXD Sys_Critical_Init ms 00000000
+PR98 VXD Device_Init start ms 000000a5
+PR98 VXD WKW120.SYS handle 00000000
+PR98 VXD absent HalGetBusDataByOffset
+PR98 VXD absent ExInterlockedAddLargeInteger
+PR98 VXD absent ExInterlockedAddUlong
+PR98 VXD absent ExInterlockedInsertHeadList
+PR98 VXD absent ExInterlockedInsertTailList
+PR98 VXD absent ExInterlockedRemoveHeadList
+PR98 VXD absent KeGetRecommendedSharedDataAlignment
+PR98 VXD absent KeNumberProcessors
+PR98 VXD absent MmMapLockedPagesSpecifyCache
+PR98 VXD absent RtlUpcaseUnicodeString
+PR98 VXD absent SeSinglePrivilegeCheck
+PR98 VXD PR98LIB.SYS load rc 00000000
+PR98 VXD table for hal.dll
+PR98 VXD   names 00000001
+PR98 VXD   rc 00000000
+PR98 VXD table for ntoskrnl.exe
+PR98 VXD   names 0000000a
+PR98 VXD   rc 00000000
+PR98 VXD WKNDIS.SYS load start ms 0000024a
+PR98 VXD WKNDIS.SYS load rc 00000000
+PR98 VXD   DllInitialize c29ab2a2
+PR98 VXD   WkNdisNodes c29b5730
+PR98 VXD   NdisMRegisterMiniport c29ad78a
+PR98 VXD Device_Init end ms 00000284
+PR98 ANC DriverEntry, VxD phase 00000003
+PR98 ANC   ms 00000597
+PR98 ANC   stub entries 00000001
+PR98 ANC   VxD table names 0000000b
+PR98 ANC   RegistryPath System\CurrentControlSet\Services\Class\System\0090
+PR98 ANC failing this entry with STATUS_DEVICE_NOT_READY
+PR98 NAM DriverEntry, VxD phase 00000003
+PR98 NAM check InsertHead on empty gives NULL pass 00000000
+PR98 NAM check InsertHead gives previous first pass c2767970
+PR98 NAM check InsertTail gives previous last pass c2767970
+PR98 NAM check RemoveHead gives the removed entry pass c2767968
+PR98 NAM check RemoveHead on empty gives NULL pass 00000000
+PR98 NAM check list calls keep the interrupt flag pass 00000202
+PR98 NAM check AddUlong previous value pass 00000008
+PR98 NAM check AddLargeInteger previous value pass ffffffff
+PR98 NAM check AddLargeInteger carry pass 00000002
+PR98 NAM check add calls keep the interrupt flag pass 00000202
+PR98 LIB HalGetBusData native count 00000004
+PR98 NAM check ByOffset 0 length 4 count pass 00000004
+PR98 NAM check ByOffset 0 reads 1b36:0005 pass 00051b36
+PR98 LIB HalGetBusData native count 00000004
+PR98 NAM check ByOffset 2 length 2 reads 0005 pass 00000005
+PR98 NAM check ByOffset length 0 gives 0 pass 00000000
+PR98 NAM check ByOffset at 256 gives 0 pass 00000000
+PR98 LIB HalGetBusData native count 00000100
+PR98 NAM check ByOffset clamps to 256 - Offset pass 00000002
+PR98 NAM reading HalGetBusData absent slot count 00000002
+PR98 NAM reading HalGetBusData absent slot bytes 5a5affff
+PR98 LIB HalGetBusData native count 00000002
+PR98 NAM reading ByOffset absent slot count 00000002
+PR98 NAM check ByOffset other bus gives 0 pass 00000000
+PR98 NAM check SpecifyCache cached kernel mapping pass c27ff000
+PR98 NAM check SpecifyCache mapping aliases the pages pass 98a5a5a5
+PR98 LIB MmMapLockedPagesSpecifyCache refused cache type 00000000
+PR98 NAM check SpecifyCache non-cached refused pass 00000000
+PR98 LIB MmMapLockedPagesSpecifyCache refused cache type 00000001
+PR98 NAM check SpecifyCache user mode refused pass 00000000
+PR98 NAM check Upcase allocating pass 00000000
+PR98 NAM check Upcase mapping pass 000000c0
+PR98 NAM check Upcase short destination overflows pass 80000005
+PR98 NAM check alignment is a power of two pass 00000020
+PR98 NAM check KeNumberProcessors byte is 1 pass 00000001
+PR98 NAM KeNumberProcessors cell c29a7280
+PR98 NAM check SeSinglePrivilegeCheck kernel mode pass 00000000
+PR98 NAM check SeSinglePrivilegeCheck user mode pass 00000000
+PR98 NAM check companion loads pass 00000000
+PR98 NAM Cell0 c002b05a
+PR98 NAM check companion cell equals own import pass c002b05a
+PR98 NAM Cell1 c29a5280
+PR98 NAM check companion cell equals own import pass c29a5280
+PR98 NAM Cell2 c29a7280
+PR98 NAM check companion cell equals own import pass c29a7280
+PR98 NAM Cell3 c002f6f4
+PR98 NAM check companion cell is bound pass c002f6f4
+PR98 NAM Cell4 c0028e25
+PR98 NAM check companion cell equals own import pass c0028e25
+PR98 NAM Cell5 c29a536a
+PR98 NAM check companion cell equals own import pass c29a536a
+PR98 NAM failures 00000000
+PR98 DMA DriverEntry
+PR98 DMA AddDevice pdo c14614e8
+PR98 DMA pnp minor 0000000d
+PR98 DMA pnp minor 00000000
+PR98 DMA resource type 00000002
+PR98 DMA   interrupt vector 0000003a
+PR98 DMA   raw level 0000000a
+PR98 DMA resource type 00000003
+PR98 DMA   memory fe900000
+PR98 DMA check edu identification pass 010000ed
+PR98 DMA bus master on device 00000005
+PR98 INT check MSI capability left disabled pass 00800005
+PR98 DMA IoGetDmaAdapter with scatter-gather c1462d98
+PR98 DMA   map registers 00000011
+PR98 DMA   DmaOperations c00227b4
+PR98 DMA   Size 00000034
+PR98 DMA PutDmaAdapter c0028358
+PR98 DMA AllocateCommonBuffer c028f2d0
+PR98 DMA FreeCommonBuffer c0028b31
+PR98 DMA AllocateAdapterChannel c002b217
+PR98 DMA FlushAdapterBuffers c002885b
+PR98 DMA FreeAdapterChannel c0028b3d
+PR98 DMA FreeMapRegisters c0028c35
+PR98 DMA MapTransfer c002846a
+PR98 DMA GetDmaAlignment c0028a79
+PR98 DMA ReadDmaCounter c002898f
+PR98 DMA GetScatterGatherList 00000000
+PR98 DMA PutScatterGatherList 00000000
+PR98 DMA GetDmaAlignment 00000001
+PR98 DMA ReadDmaCounter 00000001
+PR98 DMA AllocateCommonBuffer virtual d2e42000
+PR98 DMA   logical 0ff70000
+PR98 DMA   physical 0ff70000
+PR98 DMA check common buffer round trip pass 00000000
+PR98 DMA FreeCommonBuffer returned
+PR98 DMA send buffer physical 0ff78c00
+PR98 DMA receive buffer physical 0ff75c00
+PR98 DMA AllocateAdapterChannel status 00000000
+PR98 DMA   callback ran inside the call 00000001
+PR98 DMA   MapTransfer to device address 0ff78c00
+PR98 DMA     length 00000400
+PR98 DMA     physical 0ff78c00
+PR98 DMA   MapTransfer to device address 0ff77000
+PR98 DMA     length 00000ba0
+PR98 DMA     physical 0ff77000
+PR98 DMA FlushAdapterBuffers to device 00000001
+PR98 DMA FreeMapRegisters returned
+PR98 DMA AllocateAdapterChannel status 00000000
+PR98 DMA   callback ran inside the call 00000001
+PR98 DMA   MapTransfer from device address 0ff75c00
+PR98 DMA     length 00000400
+PR98 DMA     physical 0ff75c00
+PR98 DMA   MapTransfer from device address 0ff74000
+PR98 DMA     length 00000ba0
+PR98 DMA     physical 0ff74000
+PR98 DMA FlushAdapterBuffers from device 00000001
+PR98 DMA FreeAdapterChannel returned
+PR98 DMA check map register round trip above 16 MB pass 00000000
+PR98 DMA scatter-gather entries absent
+PR98 DMA PutDmaAdapter returned
+PR98 DMA IoGetDmaAdapter without scatter-gather c1463458
+PR98 DMA   map registers 00000010
+PR98 DMA   DmaOperations c00227b4
+PR98 DMA   Size 00000034
+PR98 DMA PutDmaAdapter c0028358
+PR98 DMA AllocateCommonBuffer c028f2d0
+PR98 DMA FreeCommonBuffer c0028b31
+PR98 DMA AllocateAdapterChannel c002b217
+PR98 DMA FlushAdapterBuffers c002885b
+PR98 DMA FreeAdapterChannel c0028b3d
+PR98 DMA FreeMapRegisters c0028c35
+PR98 DMA MapTransfer c002846a
+PR98 DMA GetDmaAlignment c0028a79
+PR98 DMA ReadDmaCounter c002898f
+PR98 DMA GetScatterGatherList 00000000
+PR98 DMA PutScatterGatherList 00000000
+PR98 DMA PutDmaAdapter returned
+PR98 DMA pnp minor 00000009
+PR98 DMA pnp minor 00000014
+PR98 STB DriverEntry, VxD phase 00000003
+PR98 STB   ms 000009b3
+PR98 STB   stub entries 00000002
+PR98 STB   VxD table names 0000000b
+PR98 STB   RegistryPath System\CurrentControlSet\Services\Class\WkNdisHost\0090
+PR98 STB PR98LIB.SYS handle c145b7d0
+PR98 STB image bytes not ready
+PR98 STB failing this entry until the image bytes are read
+PR98 DMA pnp minor 00000007
+PR98 VXD Init_Complete start ms 00001f9a
+PR98 VXD stub entries so far 00000002
+PR98 VXD PR98IMG.SYS read by IFSMgr ring-0 I/O, bytes 00005000
+PR98 VXD node PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00\BUS_00&DEV_06&FUNC_00
+PR98 VXD   status 088006a4
+PR98 VXD   problem 00000002
+PR98 STB DriverEntry, VxD phase 00000004
+PR98 STB   ms 00001fa9
+PR98 STB   stub entries 00000003
+PR98 STB   VxD table names 0000000b
+PR98 STB   RegistryPath System\CurrentControlSet\Services\Class\WkNdisHost\0090
+PR98 STB PR98LIB.SYS handle c145b7d0
+PR98 STB image bytes from the VxD 00005000
+PR98 STB pebind status 00000000
+PR98 LIB attach c1400528
+PR98 STB image mode 00000001
+PR98 STB   entry status c0000001
+PR98 STB   wrappers after entry 00000000
+PR98 LIB withdraw, no wrapper for c1400528
+PR98 LIB release c1400528
+PR98 STB   wrappers after unwind 00000000
+PR98 LIB attach c1400528
+PR98 LIB wrapper registered, count 00000001
+PR98 STB image mode 00000002
+PR98 STB   entry status c00000bb
+PR98 STB   wrappers after entry 00000001
+PR98 LIB withdraw deregisters wrappers 00000001
+PR98 LIB release c1400528
+PR98 STB   wrappers after unwind 00000000
+PR98 STB failing this entry with STATUS_DEVICE_NOT_READY
+PR98 VXD   CM_Setup_DevNode rc 00000000
+PR98 VXD   status after 088006a4
+PR98 VXD   problem after 00000002
+PR98 STB DriverEntry, VxD phase 00000004
+PR98 STB   ms 00001fb1
+PR98 STB   stub entries 00000004
+PR98 STB   VxD table names 0000000b
+PR98 STB   RegistryPath System\CurrentControlSet\Services\Class\WkNdisHost\0090
+PR98 STB PR98LIB.SYS handle c145b7d0
+PR98 STB image bytes from the VxD 00005000
+PR98 STB pebind status 00000000
+PR98 LIB attach c1400528
+PR98 LIB wrapper registered, count 00000001
+PR98 STB image mode 00000003
+PR98 STB   entry status 00000000
+PR98 STB   wrappers after entry 00000001
+PR98 STB DriverEntry succeeded
+PR98 STB AddDevice pdo c14618a8
+PR98 STB pnp minor 0000000d
+PR98 STB   ms 00001fb4
+PR98 STB pnp minor 00000000
+PR98 STB   ms 00001fbd
+PR98 STB pnp minor 00000009
+PR98 STB   ms 00001fbd
+PR98 STB pnp minor 00000014
+PR98 STB   ms 00001fbd
+PR98 VXD   CM_Setup_DevNode rc 00000000
+PR98 VXD   status after 19806aee
+PR98 VXD   problem after 00000000
+PR98 VXD node ROOT\*PR98ANC\0000
+PR98 VXD   status 088006a5
+PR98 VXD   problem 00000002
+PR98 ANC DriverEntry, VxD phase 00000004
+PR98 ANC   ms 00001fcb
+PR98 ANC   stub entries 00000005
+PR98 ANC   VxD table names 0000000b
+PR98 ANC   RegistryPath System\CurrentControlSet\Services\Class\System\0090
+PR98 ANC DriverEntry succeeded
+PR98 ANC AddDevice pdo c14c1a28
+PR98 ANC pnp minor 0000000d
+PR98 ANC   ms 00001fcb
+PR98 ANC pnp minor 00000000
+PR98 ANC   ms 00001fcf
+PR98 ANC pnp minor 00000009
+PR98 ANC   ms 00001fcf
+PR98 ANC pnp minor 00000014
+PR98 ANC   ms 00001fcf
+PR98 VXD   CM_Setup_DevNode rc 00000000
+PR98 VXD   status after 19806aef
+PR98 VXD   problem after 00000000
+PR98 VXD node PCI\VEN_1234&DEV_11E8&SUBSYS_11001AF4&REV_10\BUS_00&DEV_05&FUNC_00
+PR98 VXD   status 19886ace
+PR98 VXD   problem 00000000
+PR98 VXD node PCI\VEN_1234&DEV_11E8&SUBSYS_11001AF4&REV_10\BUS_00&DEV_09&FUNC_00
+PR98 VXD   status 08000620
+PR98 VXD   problem 00000001
+PR98 VXD   CM_Setup_DevNode rc 00000000
+PR98 VXD   status after 08000620
+PR98 VXD   problem after 00000001
+PR98 VXD   CM_Setup_DevNode rc 00000000
+PR98 VXD   status after 08000620
+PR98 VXD   problem after 00000001
+PR98 VXD   CM_Setup_DevNode rc 00000000
+PR98 VXD   status after 08000620
+PR98 VXD   problem after 00000001
+PR98 VXD Init_Complete end ms 00001fd3
+PR98 ANC pnp minor 00000007
+PR98 ANC   ms 00001fd6
+PR98 STB pnp minor 00000007
+PR98 STB   ms 00001fdb
+PR98 DMA pnp minor 00000005
+PR98 STB pnp minor 00000005
+PR98 STB   ms 00001fe2
+PR98 DMA pnp minor 00000006
+PR98 STB pnp minor 00000006
+PR98 STB   ms 00001fe2
+PR98 VXD Kernel32_Initialized ms 000021f9
+PR98 VXD stub entries 00000005
+PR98 BUS DriverEntry
+PR98 BUS AddDevice pdo c1400698
+PR98 BUS   named parent device c14d0548
+PR98 BUS parent pnp minor 0000000d
+PR98 BUS parent pnp minor 00000000
+PR98 BUS child device object c14d3838
+PR98 BUS parent pnp minor 00000009
+PR98 BUS parent pnp minor 00000014
+PR98 DMA AddDevice pdo c14c3968
+PR98 DMA pnp minor 0000000d
+PR98 DMA pnp minor 00000000
+PR98 DMA resource type 00000002
+PR98 DMA   interrupt vector 0000003a
+PR98 DMA   raw level 0000000a
+PR98 DMA resource type 00000003
+PR98 DMA   memory fea00000
+PR98 DMA check edu identification pass 010000ed
+PR98 DMA bus master on device 00000009
+PR98 INT check MSI capability left disabled pass 00800005
+PR98 INT vector a 0000003a
+PR98 INT vector b 0000003a
+PR98 INT level 00000011
+PR98 INT mode (0 level, 1 latched) 00000000
+PR98 INT resource shared 00000001
+PR98 INT check both functions on one vector pass 0000003a
+PR98 INT IoConnectInterrupt status 00000000
+PR98 INT   function 00000000
+PR98 INT IoConnectInterrupt status 00000000
+PR98 INT   function 00000001
+PR98 INT serviced a 00000032
+PR98 INT serviced b 00000032
+PR98 INT declined a 00000032
+PR98 INT declined b 00000032
+PR98 INT check no interrupt lost of 100 pass 00000000
+PR98 INT check no interrupt serviced by the other function pass 00000000
+PR98 INT check shared chain calls the other routine pass 00000064
+PR98 INT check service routine held off inside KeSynchronizeExecution pass 00000032
+PR98 INT check raised interrupt serviced after it pass 00000033
+PR98 INT check first function quiet after disconnect pass 00000000
+PR98 INT check second function still serviced pass 00000033
+PR98 INT raised just before disconnect, serviced 00000001
+PR98 INT   device status left pending 00000000
+PR98 INT failures 00000000
+PR98 DMA pnp minor 00000009
+PR98 DMA pnp minor 00000014
+PR98 BUS parent pnp minor 00000007
+PR98 BUS BusRelations count 00000001
+PR98 BUS child pnp minor 00000009
+PR98 BUS child pnp minor 00000013
+PR98 BUS   id type 00000000
+PR98 BUS child pnp minor 00000013
+PR98 BUS   id type 00000003
+PR98 BUS child pnp minor 0000000b
+PR98 BUS child pnp minor 00000015
+PR98 BUS child pnp minor 00000013
+PR98 BUS   id type 00000001
+PR98 BUS child pnp minor 00000013
+PR98 BUS   id type 00000002
+PR98 BUS child pnp minor 0000000c
+PR98 DMA pnp minor 00000007

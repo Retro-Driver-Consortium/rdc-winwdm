@@ -10,6 +10,7 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include "wifi_fixture.h"
 #include "wkwlpure.h"
 
 static int checks, failures;
@@ -47,7 +48,10 @@ static WKWL_U32 value(WKWL_U32 oid)
     CHECK(query(oid) == WKWL_SUCCESS); CHECK(done == 4); return le(b);
 }
 static void drain(void) { while (WkwlTakeControl(&s, f, sizeof f)) {} }
-static void begin(void) { WkwlInit(&s, me); drain(); }
+static char networkSsids[WKWL_NETS][33];
+static char unmatchedSsid[10];
+
+static void begin(void) { WkwlInit(&s, me, networkSsids); drain(); }
 static void ssid(const char *name)
 {
     WKWL_U8 p[36] = {0};
@@ -87,7 +91,7 @@ static const WKWL_U8 *ie(const WKWL_U8 *p, unsigned n, unsigned id)
 static void initial(void)
 {
     unsigned i;
-    WkwlInit(&s, me);
+    WkwlInit(&s, me, networkSsids);
     CHECK(WkwlHasWork(&s)); CHECK(!s.Associated);
     CHECK(WkwlTakeEvents(&s) == 0);
     CHECK(value(WKWL_OID_GEN_MEDIA_CONNECT_STATUS) == 1);
@@ -163,7 +167,7 @@ static void scan(void)
 {
     unsigned i, pos, total, n, il;
     const WKWL_U8 *p, *e, *r, *v;
-    static const char *names[] = {"wkwl-wpa2", "wkwl-wpa", "wkwl-mixed", "wkwl-wpa3", "wkwl-open", "wkwl-wep"};
+    static const char *names[] = {networkSsids[0], networkSsids[1], networkSsids[2], networkSsids[3], networkSsids[4], networkSsids[5]};
     begin();
     CHECK(WkwlQuery(&s, WKWL_OID_802_11_BSSID_LIST, b, 3, &done, &needed) == WKWL_BUFFER_TOO_SHORT);
     total = needed; CHECK(total > 4 && total <= sizeof b && done == 0);
@@ -222,18 +226,18 @@ static void association(void)
     unsigned i, a, enc, l, req, total;
     static const WKWL_U32 fixed[] = {WKWL_OID_802_11_BSSID, WKWL_OID_802_11_SSID, WKWL_OID_802_11_RSSI};
     const WKWL_U8 *e;
-    begin(); modes(7, 6); ssid("wkwl-wpa2");
+    begin(); modes(7, 6); ssid(networkSsids[0]);
     CHECK(s.Associated && s.Net == 0); CHECK(WkwlHasWork(&s));
     control(WKWL_W_ASSOC);
     CHECK(!memcmp(f, WkwlNet(0)->Bssid, 6) && !memcmp(f + 6, me, 6));
     CHECK(!memcmp(f + 22, WkwlNet(0)->Bssid, 6));
-    CHECK(f[28] == 7 && f[29] == 6 && f[30] == 9 && !memcmp(f + 31, "wkwl-wpa2", 9));
+    CHECK(f[28] == 7 && f[29] == 6 && f[30] == 9 && !memcmp(f + 31, networkSsids[0], 9));
     CHECK(f[40] == sizeof rsn && !memcmp(f + 41, rsn, sizeof rsn));
     CHECK(WkwlHasWork(&s)); CHECK(value(WKWL_OID_GEN_MEDIA_CONNECT_STATUS) == 1);
     CHECK(WkwlTakeEvents(&s) == WKWL_EV_CONNECT); CHECK(WkwlTakeEvents(&s) == 0);
     CHECK(value(WKWL_OID_GEN_MEDIA_CONNECT_STATUS) == 0); CHECK(!WkwlHasWork(&s));
     CHECK(query(WKWL_OID_802_11_BSSID) == WKWL_SUCCESS && done == 6 && !memcmp(b, WkwlNet(0)->Bssid, 6));
-    CHECK(query(WKWL_OID_802_11_SSID) == WKWL_SUCCESS && done == 36 && le(b) == 9 && !memcmp(b + 4, "wkwl-wpa2", 9));
+    CHECK(query(WKWL_OID_802_11_SSID) == WKWL_SUCCESS && done == 36 && le(b) == strlen(networkSsids[0]) && !memcmp(b + 4, networkSsids[0], strlen(networkSsids[0])));
     CHECK(value(WKWL_OID_802_11_RSSI) == (WKWL_U32)-40);
     for (i = 0; i < sizeof fixed / sizeof fixed[0]; ++i) {
         CHECK(query(fixed[i]) == WKWL_SUCCESS); l = done;
@@ -248,27 +252,27 @@ static void association(void)
     CHECK(le(b + 32) + le(b + 36) == total && req <= total - 40);
     e = ie(b + 40, req, 0x30); CHECK(e && !memcmp(e, rsn, sizeof rsn));
     CHECK(WkwlQuery(&s, WKWL_OID_802_11_ASSOCIATION_INFORMATION, b, total - 1, &done, &needed) == WKWL_BUFFER_TOO_SHORT && needed == total);
-    ssid("wkwl-wpa2"); reason(3); control(WKWL_W_ASSOC);
+    ssid(networkSsids[0]); reason(3); control(WKWL_W_ASSOC);
     CHECK(WkwlTakeEvents(&s) == (WKWL_EV_DISCONNECT | WKWL_EV_CONNECT));
     CHECK(WkwlTakeEvents(&s) == 0);
     ssid(""); reason(6); CHECK(!s.Associated); CHECK(WkwlTakeEvents(&s) == WKWL_EV_DISCONNECT);
-    begin(); modes(4, 4); ssid("wkwl-wpa"); control(WKWL_W_ASSOC);
+    begin(); modes(4, 4); ssid(networkSsids[1]); control(WKWL_W_ASSOC);
     l = f[30]; CHECK(s.Associated && f[31+l] == sizeof wpa && !memcmp(f + 32+l, wpa, sizeof wpa));
-    begin(); modes(7, 6); ssid("wkwl-mixed"); CHECK(s.Associated && s.Net == 2);
+    begin(); modes(7, 6); ssid(networkSsids[2]); CHECK(s.Associated && s.Net == 2);
     control(WKWL_W_ASSOC); l = f[30]; CHECK(f[31+l] == sizeof rsn && !memcmp(f + 32+l, rsn, sizeof rsn));
     for (a = 0; a <= 7; ++a) for (enc = 0; enc <= 6; ++enc) {
         if (enc != 0 && enc != 1 && enc != 4 && enc != 6) continue;
-        begin(); modes(a, enc); ssid("wkwl-wpa3");
+        begin(); modes(a, enc); ssid(networkSsids[3]);
         CHECK(!s.Associated && WkwlTakeEvents(&s) == 0); control(WKWL_W_REFUSED);
     }
-    begin(); modes(7, 4); ssid("wkwl-wpa2"); CHECK(!s.Associated); control(WKWL_W_REFUSED);
-    begin(); modes(0, 1); ssid("wkwl-open"); CHECK(s.Associated && s.Net == 4);
-    begin(); modes(0, 0); ssid("wkwl-wep"); CHECK(s.Associated && s.Net == 5);
-    begin(); modes(7, 6); ssid("unknown"); CHECK(!s.Associated && !WkwlHasWork(&s));
+    begin(); modes(7, 4); ssid(networkSsids[0]); CHECK(!s.Associated); control(WKWL_W_REFUSED);
+    begin(); modes(0, 1); ssid(networkSsids[4]); CHECK(s.Associated && s.Net == 4);
+    begin(); modes(0, 0); ssid(networkSsids[5]); CHECK(s.Associated && s.Net == 5);
+    begin(); modes(7, 6); ssid(unmatchedSsid); CHECK(!s.Associated && !WkwlHasWork(&s));
     CHECK(set(WKWL_OID_802_11_BSSID, WkwlNet(1)->Bssid, 6) == WKWL_SUCCESS);
-    ssid("wkwl-wpa2"); CHECK(!s.Associated && !WkwlHasWork(&s));
+    ssid(networkSsids[0]); CHECK(!s.Associated && !WkwlHasWork(&s));
     CHECK(set(WKWL_OID_802_11_BSSID, bc, 6) == WKWL_SUCCESS);
-    ssid("wkwl-wpa2"); CHECK(s.Associated);
+    ssid(networkSsids[0]); CHECK(s.Associated);
     for (i = 0; i <= 6; ++i) {
         begin(); CHECK(WkwlAutoJoin(&s, i) == (i == 3 || i == 6 ? -1 : 0));
         CHECK(s.Associated == (i != 3 && i != 6));
@@ -341,10 +345,10 @@ static void keys(void)
     joined(5);
     memset(p, 0, sizeof p); put(p, 17); put(p + 4, 0x80000000u); put(p + 8, 5);
     CHECK(set(WKWL_OID_802_11_ADD_WEP, p, 17) == WKWL_SUCCESS); drain();
-    ssid("wkwl-wep"); CHECK(s.Associated && s.Keys[1].Valid && s.Keys[1].Kind == WKWL_KEY_WEP);
+    ssid(networkSsids[5]); CHECK(s.Associated && s.Keys[1].Valid && s.Keys[1].Kind == WKWL_KEY_WEP);
     CHECK(value(WKWL_OID_802_11_ENCRYPTION_STATUS) == 0);
     joined(0); install(); CHECK(s.Keys[0].Valid);
-    ssid("wkwl-wpa2"); CHECK(s.Associated && !s.Keys[0].Valid);
+    ssid(networkSsids[0]); CHECK(s.Associated && !s.Keys[0].Valid);
 }
 static void frame(WKWL_U8 *p, const WKWL_U8 *dst, unsigned type)
 {
@@ -442,6 +446,11 @@ static void queue(void)
 }
 int main(void)
 {
+    static const unsigned lengths[WKWL_NETS] = { 9, 8, 10, 9, 9, 8 };
+    unsigned i;
+    for (i = 0; i < WKWL_NETS; ++i)
+        WifiFixture(networkSsids[i], lengths[i], i);
+    WifiFixture(unmatchedSsid, 9, i);
     initial(); queries(); scan(); capability(); association(); keys(); frames(); controls(); queue();
     printf("wkwlpure: %d checks, %d failures\n", checks, failures);
     return failures != 0;

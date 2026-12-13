@@ -17,7 +17,19 @@
  * every driver under the host's Drivers key that is not loaded is loaded
  * and its devices started, then the host waits as at its start (its values
  * BootQuietMs and BootWaitMs, or BootDiskWaitMs for a USB boot volume).
- * IoStatus.Information: the number loaded.
+ * IoStatus.Information is the number loaded. If the caller owns admission
+ * or PnP, the host refuses the request immediately and silently. Other
+ * callers wait for marked intervals to end and admission to become free,
+ * rechecking at intervals of up to 10 ms (record 0098). If admission is
+ * still unavailable after 120 s, the host logs the expiry and refuses the
+ * request. Both refusals give STATUS_INVALID_DEVICE_STATE and zero loaded.
+ * The same 120 s are a deadline for the waits after admission (the USB
+ * match refresh, the WINUSB presence probe, each PnP lock). If the deadline
+ * expires before the PnP lock is acquired, the host reports the number of
+ * drivers loaded and skips the tree wait. It returns
+ * STATUS_INVALID_DEVICE_STATE unless the request already recorded an
+ * earlier failure. The drivers stay loaded and the host queues the
+ * unfinished device-start work.
  *
  * No kernel call and no C library here: the declarations only, which a
  * provider of another repository restates.

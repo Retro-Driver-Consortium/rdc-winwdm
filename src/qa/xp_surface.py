@@ -166,7 +166,7 @@ def nt_cover(pairs, exports):
         "WhHalFallback", "WhKernelFallback", "WhKernelFallback4", "WkRtlExports", "WkExtExports")))
     hal_last = common_last | tables["WhKernelOverride"]
     native_last = common_last.union(*(tables[n] for n in (
-        "WhFileFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback5", "WkSvcExports")))
+        "WhFileFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback5", "WhKernelFallbackWdf", "WkSvcExports")))
     result = {}
     for column, system in zip(BACKENDS[1:5], host_resolve.SYSTEMS):
         folder = exports / system
@@ -176,12 +176,14 @@ def nt_cover(pairs, exports):
         hal = folder / "hal.dll"
         if not hal.is_file():
             hal = folder / "HAL.DLL"
-        own = host_resolve.pe_exports(kernel) | host_resolve.pe_exports(hal)
+        own_kernel = host_resolve.pe_exports(kernel)
+        own = own_kernel | host_resolve.pe_exports(hal)
         first = native_first.copy()
         if system != "nt40":
             first |= tables["WhExactInterlocked"] | tables["WhNt3Formats"] | tables["WhNt3IrpOverride"]
-        if system == "nt31":
-            first |= tables["WhNt31Override"]
+        data = kernel.read_bytes()
+        audit = host_resolve.audit_fallbacks(system, own, own_kernel, data)
+        region_overrides, _ = host_resolve.critical_region_overrides(system, own, data)
         last = native_last.copy()
         if {"ObOpenObjectByPointer", "ZwQuerySecurityObject"} <= own:
             last |= tables["WhSecurityFallback"]
@@ -193,10 +195,14 @@ def nt_cover(pairs, exports):
                 rows[module, name] = "exact"  # this import activates the loader's SEH set
             elif is_kernel and name in tables["WhApcExports"]:
                 rows[module, name] = "partial"  # kernel identity and startup probe
+            elif name in region_overrides:
+                rows[module, name] = region_overrides[name]
             elif name in (first if is_kernel else common_first):
                 rows[module, name] = supplied_status(name, PARTIAL_HOST)
             elif name in own:
                 rows[module, name] = "system"
+            elif is_kernel and name in audit:
+                rows[module, name] = supplied_status(name, PARTIAL_HOST) if audit[name] else "missing"
             elif is_kernel and name in tables["WhApproximateExports"]:
                 rows[module, name] = "partial"
             elif name in (last if is_kernel else hal_last):
@@ -209,11 +215,13 @@ def nt_cover(pairs, exports):
     return result
 
 
-def native_cover(pairs):
+def native_cover(pairs, *, before_remove_lock_option=False, before_mdl_overrides=False, replacements=True):
     """Use the same binding sets as the supplement generator and the 2000 stubs."""
     path = Path(native_surface.NATIVE)
     rows = mkw120sys.read_native(path)
     exports = mkw120sys.exports(rows)
+    if replacements:
+        exports.append(mkw120sys.SNPRINTF)
     bindings = mkw120sys.binding_sets(rows, exports)
     states = {(row["Module"].lower(), row["Name"]): row for row in rows}
     catalogs = wdm.SRC.parent / "scripts" / "imports" / "systems"
@@ -228,11 +236,16 @@ def native_cover(pairs):
     result = {}
     for column, catalog in zip(BACKENDS[5:], ("w98fe", "w98se", "me", *native_surface.BUILDS_2K)):
         family = {"w98fe": "98 FE", "w98se": "98 SE", "me": "ME"}.get(catalog, "2000")
-        default, opted, _ = bindings[family]
+        default, opted, _, _ = bindings[family]
         coverage = {}
         for module, name in pairs:
             key = module, name
             if family == "2000" and module == "ntoskrnl.exe" and name in mkw120stub.OVERRIDE_NAMES:
+                if name in mkw120stub.MDL_MAP_OVERRIDES:
+                    status = "system" if before_mdl_overrides else "partial"
+                else:
+                    status = "exact"
+            elif key == ("ntoskrnl.exe", mkw120sys.SNPRINTF) and name in default:
                 status = "exact"
             elif (native_surface.stem(module), name) in own[catalog]:
                 status = "system"
@@ -240,7 +253,9 @@ def native_cover(pairs):
                 status = "exact"  # generated DATA export and native import alias
             elif name in default and key in states:
                 status = states[key]["State " + family]
-            elif name in opted and key in states:
+            elif name in opted and key in states and not (
+                    before_remove_lock_option and family != "2000" and
+                    name == mkw120sys.wkw120list.REMOVE_LOCK_WAIT):
                 status = "partial"
             else:
                 status = "missing"

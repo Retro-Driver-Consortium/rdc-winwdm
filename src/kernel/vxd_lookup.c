@@ -8,7 +8,7 @@
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-#include "vxd_host.h"
+#include "vxd_plat31.h"
 
 /* The loader's comparison (vxd_loader.c's same): ASCII case folded, as the
  * stage-2 names have always been matched. */
@@ -31,13 +31,47 @@ PVOID WkLoaderLookupTables(const WK_EXPORT *const *tables, BOOLEAN optedIn, cons
     return WkApproximateLookup(optedIn, name);
 }
 
-PVOID WkVxdXpMemoryLookup(ULONG vmmVersion, BOOLEAN halModule, BOOLEAN optedIn, const char *name)
+static PVOID lookup95Kernel(const WK_RTL_EXPORT *table, BOOLEAN halModule,
+    BOOLEAN enabled, const char *name)
+{
+    if (WkPlat31IsWindows95() && !halModule && enabled) {
+        for (; table->Name; ++table)
+            if (lookupSame(table->Name, name)) return table->Address;
+    }
+    return NULL;
+}
+
+PVOID WkLoaderLookupVersions(const WK_RTL_EXPORT *table, BOOLEAN halModule,
+    BOOLEAN optedIn, const char *name)
+{
+    return lookup95Kernel(table, halModule, optedIn, name);
+}
+
+/* A lower reporting ceiling also removes the 6.00 bindings (record 0083). */
+PVOID WkLoaderLookup600(const WK_RTL_EXPORT *table, BOOLEAN halModule,
+    ULONG level, const char *name)
+{
+    return lookup95Kernel(table, halModule, (BOOLEAN)(level == WK_WDM_IMPLEMENTED_600), name);
+}
+
+PVOID WkLoaderLookupWdm(const WK_EXPORT *const *base, const WK_RTL_EXPORT *tier600,
+    BOOLEAN halModule, BOOLEAN optedIn, ULONG level, const char *name)
+{
+    PVOID address;
+    /* This query must bind to the same tier as guarded-region entry and exit. */
+    if (lookupSame(name, "KeAreApcsDisabled")) {
+        address = WkLoaderLookup600(tier600, halModule, level, name);
+        if (address) return address;
+    }
+    address = WkLoaderLookupTables(base, optedIn, name);
+    return address ? address : WkLoaderLookup600(tier600, halModule, level, name);
+}
+
+PVOID WkVxdXpMemoryLookup(BOOLEAN halModule, BOOLEAN optedIn, const char *name)
 {
     static const WK_EXPORT *const tables[] = { WkMemoryApproximateExports, NULL };
 
-    /* The later VMMs also report WK_PLATFORM_95. Only VMM 4.00 has
-     * the Windows 95 hosted contract for this approximation. */
-    if (vmmVersion != 0x0400 || halModule || !optedIn)
+    if (!WkPlat31IsWindows95() || halModule || !optedIn)
         return NULL;
     return WkLoaderLookupTables(tables, FALSE, name);
 }

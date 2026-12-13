@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#include "vxd_host.h"
+#include "vxd_plat31.h"
 #include "wdxpqlock.h"
 
 static KSPIN_LOCK compareTailUp(PKSPIN_LOCK lock, KSPIN_LOCK value, KSPIN_LOCK expected)
@@ -43,13 +43,13 @@ static const struct {
     WK_XP_QUEUE_RELEASE Release;
 } hal = { acquire, release }, kernel = { acquireAtDpc, releaseFromDpc };
 
-PVOID WkVxdXpLockLookup(ULONG vmmVersion, BOOLEAN halModule, const char *name,
+PVOID WkVxdXpLockLookup(BOOLEAN halModule, const char *name,
                        int (*same)(const char *, const char *))
 {
-    if (vmmVersion != 0x0400)
+    if (!WkPlat31IsWindows95())
         return NULL;
 
-    /* Both Windows 95 editions have a UP VMM. Its hosted WDM lock objects
+    /* Windows 95 has a UP VMM. Its hosted WDM lock objects
      * use this protocol across all four entry points. */
     if (halModule) {
         if (same(name, "KeAcquireInStackQueuedSpinLock"))

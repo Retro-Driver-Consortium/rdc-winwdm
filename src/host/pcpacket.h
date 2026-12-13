@@ -26,7 +26,7 @@ static void retirePacket(PC_PIN *pin, PC_PACKET *packet, LIST_ENTRY *done, NTSTA
     }
     RemoveEntryList(&packet->Link);
     if (packet->Mdl) {
-        if (packet->System) MmUnmapLockedPages(packet->System, packet->Mdl);
+        if (packet->Mapping) MmUnmapLockedPages(packet->Mapping, packet->Mdl);
         MmUnlockPages(packet->Mdl);
         IoFreeMdl(packet->Mdl);
     }
@@ -44,10 +44,15 @@ static void queuePacket(PC_PIN *pin, PC_PACKET *packet, LIST_ENTRY *done, NTSTAT
         retirePacket(pin, packet, done, status);
 }
 
-/* Caller holds pin->Lock and has revoked any outstanding mappings. */
+/* Caller holds pin->Lock. Packets with live mappings keep their pages. */
 static void retireAllPackets(PC_PIN *pin, LIST_ENTRY *done, NTSTATUS status)
 {
-    while (!IsListEmpty(&pin->Packets))
-        retirePacket(pin, CONTAINING_RECORD(pin->Packets.Flink, PC_PACKET, Link), done, status);
-    pin->MapCount = 0;
+    LIST_ENTRY *entry = pin->Packets.Flink;
+    while (entry != &pin->Packets) {
+        PC_PACKET *packet = CONTAINING_RECORD(entry, PC_PACKET, Link);
+        PC_IRP *info = packet->Irp->Tail.Overlay.DriverContext[0];
+        entry = entry->Flink;
+        info->Status = status;
+        if (!packet->Mappings) retirePacket(pin, packet, done, status);
+    }
 }

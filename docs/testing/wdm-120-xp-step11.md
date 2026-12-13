@@ -38,14 +38,12 @@ frames still need qualification. The other system raises remain native.
 [Microsoft ExRaiseAccessViolation contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/nf-ntddk-exraiseaccessviolation).
 [Microsoft IRQL requirements](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/wdm-irqlexpassive).
 
-The 95 vDbgPrintEx uses a fixed error-bit mask independent of component
-ID and interprets levels at or above 32 as masks. The existing formatter
-limits its payload to 255 characters and returns zero. The legacy
-DbgPrintEx keeps its unfiltered default output. NT retains its default
-extended loggers, the older break-status logger, and both fixed-result
-debugger control calls. Those calls keep their baseline bindings under
-the parked step 3 gate. The fallback loggers have no live debugger
-component masks. NT 4.0 and adopted 2000 have native break status.
+At the Step 11 checkpoint, the 95 vDbgPrintEx used a fixed error-bit
+mask, a 255-character formatter and a zero return. DbgPrintEx on 95
+emitted unfiltered output, and the NT fallback had no component masks.
+Record 0108 subsequently gave Windows 95, the NT host and the 98-family
+supplement the shared component filter and 512-byte formatting. NT
+4.0 and adopted 2000 have native break status.
 [Microsoft debug filter rules](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/reading-and-filtering-debugging-messages).
 
 On adopted 2000, IoVolumeDeviceToDosName resolves through the supplement
@@ -119,12 +117,25 @@ Use a resident PnP load on 95 for the file and compiled SEH probes, so
 DriverEntry runs on the scheduler and its own SEH chain. Use the normal
 refusal path with the option off.
 
+With default debug masks, WWXPDBG expects returns of 1, 0 and 1
+for component 77 at levels 0, 1 and 33. The judge requires one
+`WWXPDBG legacy 7` line, one `WWXPDBG error 2a` line and zero
+`WWXPDBG filtered 9` lines for either debug log option. This checks
+the native XP SP3 x86 WWXPDBR reference behavior with no attached
+kernel debugger. On 98 FE, 98 SE and Me, run the updated WWXPDBG
+through the supplement when both extended print bindings are active
+and capture its debugger sink. Those readings are owed, as are new
+WWXPDBG readings on 95 and the NT hosts. Read the 2000 adoption
+DbgPrintEx fallback separately with its fixed error-bit filter. The
+native XP ID 95, 0xffffffff and plain DbgPrint comparisons are owed
+under record 0108, along with named-mask and debugger-attached returns.
+
 | Profiles | Positive probes | Refusals |
 |---|---|---|
-| 95 retail and OSR2 | WWXPFIL, WWXPSEH and WWXPDBG with option on. Judge the debugger log with `--debug vmm`. | With option off, WWXPFIL on ZwOpenFile, WWXPSEH on either raise and WWXPDBG on vDbgPrintEx. In both modes, WWXPDSX on IoReadPartitionTableEx. |
+| 95 retail and OSR2 | WWXPDBG in both modes (record 0090 binds `vDbgPrintEx` without the option); WWXPFIL and WWXPSEH with option on. Judge the debugger log with `--debug vmm`. | With option off, WWXPFIL on ZwOpenFile and WWXPSEH on either raise. In both modes, WWXPDSX on IoReadPartitionTableEx. |
 | NT 3.1 and 3.50 | WWXPFIL, WWXPDSK and WWXPDBG in both modes. Judge the debugger log with `--debug nt-host`. WWXPSEH with option on. | WWXPSEH on either raise with option off, and WWXPDSX in both modes. |
 | NT 3.51 and 4.0 | WWXPFIL, WWXPDSK, WWXPDBG and WWXPSEH in both modes. Judge the debugger log with `--debug nt-host`. | WWXPDSX in both modes. |
-| 98 FE, 98 SE and Me | WWXPFIL and WWXPSEH in both modes. | WWXPDSX and WWXPDBG in both modes. |
+| 98 FE, 98 SE and Me | WWXPFIL and WWXPSEH in both modes. Use WWXPDBG with both record 0108 bindings active. | WWXPDSX in both modes. WWXPDBG was a refusal at the Step 11 checkpoint. |
 | 2000 RTM, SP1, SP3 and SP4, adopted | WWXPFIL, WWXPSEH, WWXPDSK and WWXPVOL in both modes. | WWXPDSX and WWXPDBG in both modes. |
 
 Stage the two bytes OK in C:\XP11FILE.TXT and leave C:\XP11MISS.TXT

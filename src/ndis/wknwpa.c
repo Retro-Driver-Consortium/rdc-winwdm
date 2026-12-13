@@ -8,7 +8,7 @@
 #include "ndispure.h"
 
 /* Freestanding: no C run time in the drivers (AGENTS.md, "Coding style"). */
-static void copyBytes(unsigned char *to, const unsigned char *from, unsigned long n)
+static void copyBytes(unsigned char *to, const unsigned char *from, WKN_WPA_ULONG n)
 {
     while (n--)
         *to++ = *from++;
@@ -21,7 +21,7 @@ static void copyBytes(unsigned char *to, const unsigned char *from, unsigned lon
 
 /* Section 3.5's two lists: what driver_ndis.c asks, then what the door asks
  * itself or the window shows. */
-static const struct { unsigned long Oid; int Dirs; } passed[] = {
+static const struct { WKN_WPA_ULONG Oid; int Dirs; } passed[] = {
     { WKN_OID_802_11_BSSID_LIST_SCAN, S },
     { WKN_OID_802_11_BSSID_LIST, Q },
     { WKN_OID_802_11_INFRASTRUCTURE_MODE, Q | S },
@@ -44,7 +44,7 @@ static const struct { unsigned long Oid; int Dirs; } passed[] = {
     { WKN_OID_802_11_RSSI, Q },
 };
 
-int WkWpaOidAllowed(unsigned long oid, int set)
+int WkWpaOidAllowed(WKN_WPA_ULONG oid, int set)
 {
     unsigned i;
     for (i = 0; i < sizeof passed / sizeof passed[0]; ++i)
@@ -53,7 +53,35 @@ int WkWpaOidAllowed(unsigned long oid, int set)
     return 0;
 }
 
-unsigned long WkWpaWireless(unsigned long oid, unsigned long status, unsigned long done)
+int WkWpaBindingGuid(const unsigned short *name, WKN_WPA_ULONG count, char out[WKN_WPA_NAME])
+{
+    WKN_WPA_ULONG start = 0, i;
+    out[0] = 0;
+    if (!name)
+        return 0;
+    for (i = 0; i < count; ++i)
+        if (name[i] == '\\')
+            start = i + 1;
+    if (count - start != WKN_WPA_NAME - 2)
+        return 0;
+    for (i = 0; i < WKN_WPA_NAME - 2; ++i) {
+        unsigned short c = name[start + i];
+        int ok;
+        if (i == 0) ok = c == '{';
+        else if (i == WKN_WPA_NAME - 3) ok = c == '}';
+        else if (i == 9 || i == 14 || i == 19 || i == 24) ok = c == '-';
+        else ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+        if (!ok) {
+            out[0] = 0;
+            return 0;
+        }
+        out[i] = (char)c;
+    }
+    out[WKN_WPA_NAME - 2] = 0;
+    return 1;
+}
+
+WKN_WPA_ULONG WkWpaWireless(WKN_WPA_ULONG oid, WKN_WPA_ULONG status, WKN_WPA_ULONG done)
 {
     if (status == WKN_SUCCESS) {
         if (oid == WKN_OID_802_11_BSSID && done == 6)
@@ -69,12 +97,12 @@ unsigned long WkWpaWireless(unsigned long oid, unsigned long status, unsigned lo
 
 /* ------------------------------------------------------------ frames */
 
-int WkWpaIsEapol(const unsigned char *frame, unsigned long length)
+int WkWpaIsEapol(const unsigned char *frame, WKN_WPA_ULONG length)
 {
     return length >= WKN_WPA_MIN_FRAME && frame[12] == 0x88 && frame[13] == 0x8E;
 }
 
-unsigned long WkWpaCheckSend(const unsigned char *frame, unsigned long length, const unsigned char current[6])
+WKN_WPA_ULONG WkWpaCheckSend(const unsigned char *frame, WKN_WPA_ULONG length, const unsigned char current[6])
 {
     unsigned i;
     if (length < WKN_WPA_MIN_FRAME || length > WKN_WPA_MAX_FRAME || !WkWpaIsEapol(frame, length))
@@ -93,7 +121,7 @@ static void clearQueue(WKN_WPA_SESSION *s)
     s->QueueCount = 0;
 }
 
-void WkWpaSessionBegin(WKN_WPA_SESSION *s, unsigned long token, int connected)
+void WkWpaSessionBegin(WKN_WPA_SESSION *s, WKN_WPA_ULONG token, int connected)
 {
     s->Open = 1;
     s->Token = token;
@@ -121,7 +149,7 @@ WKN_WPA_REQ *WkWpaSessionEnd(WKN_WPA_SESSION *s)
     return held;
 }
 
-unsigned long WkWpaAdmit(const WKN_WPA_SESSION *s)
+WKN_WPA_ULONG WkWpaAdmit(const WKN_WPA_SESSION *s)
 {
     if (!s->Open)
         return WKN_WPA_ENDED;
@@ -132,7 +160,7 @@ unsigned long WkWpaAdmit(const WKN_WPA_SESSION *s)
     }
 }
 
-unsigned long WkWpaSendPut(WKN_WPA_SESSION *s, unsigned long epoch, unsigned long *sequence)
+WKN_WPA_ULONG WkWpaSendPut(WKN_WPA_SESSION *s, WKN_WPA_ULONG epoch, WKN_WPA_ULONG *sequence)
 {
     if (epoch != s->Epoch)
         return WKN_WPA_EPOCH_ENDED;
@@ -143,7 +171,7 @@ unsigned long WkWpaSendPut(WKN_WPA_SESSION *s, unsigned long epoch, unsigned lon
     return WKN_WPA_OK;
 }
 
-void WkWpaSendSettled(WKN_WPA_SESSION *s, unsigned long epoch, unsigned long sequence, int ok)
+void WkWpaSendSettled(WKN_WPA_SESSION *s, WKN_WPA_ULONG epoch, WKN_WPA_ULONG sequence, int ok)
 {
     unsigned i;
     if (!s->Open || epoch != s->Epoch)
@@ -157,13 +185,13 @@ void WkWpaSendSettled(WKN_WPA_SESSION *s, unsigned long epoch, unsigned long seq
         }
 }
 
-int WkWpaSendCurrent(const WKN_WPA_SESSION *s, unsigned long epoch)
+int WkWpaSendCurrent(const WKN_WPA_SESSION *s, WKN_WPA_ULONG epoch)
 {
     return s->Open && epoch == s->Epoch;
 }
 
 /* Whether a send numbered below boundary is still open. */
-static int sendsBefore(const WKN_WPA_SESSION *s, unsigned long boundary)
+static int sendsBefore(const WKN_WPA_SESSION *s, WKN_WPA_ULONG boundary)
 {
     unsigned i;
     for (i = 0; i < s->OpenCount; ++i)
@@ -174,7 +202,7 @@ static int sendsBefore(const WKN_WPA_SESSION *s, unsigned long boundary)
 
 /* What the request at the head may do now: WKN_WPA_OK (give it), a failure,
  * or WKN_WPA_HELD. */
-static unsigned long turnOf(const WKN_WPA_SESSION *s, const WKN_WPA_REQ *r)
+static WKN_WPA_ULONG turnOf(const WKN_WPA_SESSION *s, const WKN_WPA_REQ *r)
 {
     if (r->Epoch != s->Epoch)
         return WKN_WPA_EPOCH_ENDED;
@@ -187,9 +215,9 @@ static unsigned long turnOf(const WKN_WPA_SESSION *s, const WKN_WPA_REQ *r)
     return WKN_WPA_OK;
 }
 
-unsigned long WkWpaRequestPut(WKN_WPA_SESSION *s, WKN_WPA_REQ *r, unsigned long epoch, int set)
+WKN_WPA_ULONG WkWpaRequestPut(WKN_WPA_SESSION *s, WKN_WPA_REQ *r, WKN_WPA_ULONG epoch, int set)
 {
-    unsigned long result;
+    WKN_WPA_ULONG result;
     r->Next = 0;
     r->Epoch = epoch;
     r->Boundary = s->NextSequence;
@@ -231,10 +259,10 @@ int WkWpaRequestCurrent(const WKN_WPA_SESSION *s, const WKN_WPA_REQ *r)
     return s->Open && r->Epoch == s->Epoch;
 }
 
-WKN_WPA_REQ *WkWpaNextHeld(WKN_WPA_SESSION *s, unsigned long *result)
+WKN_WPA_REQ *WkWpaNextHeld(WKN_WPA_SESSION *s, WKN_WPA_ULONG *result)
 {
     WKN_WPA_REQ *r = s->HeldHead;
-    unsigned long turn;
+    WKN_WPA_ULONG turn;
     if (!r)
         return 0;
     turn = turnOf(s, r);
@@ -252,7 +280,7 @@ WKN_WPA_REQ *WkWpaNextHeld(WKN_WPA_SESSION *s, unsigned long *result)
     return r;
 }
 
-unsigned long WkWpaNewEpoch(WKN_WPA_SESSION *s, WKN_WPA_REQ **failed)
+WKN_WPA_ULONG WkWpaNewEpoch(WKN_WPA_SESSION *s, WKN_WPA_REQ **failed)
 {
     *failed = s->HeldHead;
     s->HeldHead = s->HeldTail = 0;
@@ -270,7 +298,7 @@ unsigned long WkWpaNewEpoch(WKN_WPA_SESSION *s, WKN_WPA_REQ **failed)
 
 /* ------------------------------------------------------------ the events */
 
-static void latch(WKN_WPA_SESSION *s, unsigned long bits)
+static void latch(WKN_WPA_SESSION *s, WKN_WPA_ULONG bits)
 {
     s->State |= bits;
     s->Changed = 1;
@@ -305,7 +333,7 @@ static WKN_WPA_ENTRY *room(WKN_WPA_SESSION *s)
     return &s->Queue[(s->QueueFirst + s->QueueCount - 1) % WKN_WPA_QUEUE];
 }
 
-void WkWpaFrame(WKN_WPA_SESSION *s, const unsigned char *frame, unsigned long length)
+void WkWpaFrame(WKN_WPA_SESSION *s, const unsigned char *frame, WKN_WPA_ULONG length)
 {
     WKN_WPA_ENTRY *e;
     if (!s->Open || length > WKN_WPA_MAX_FRAME || !WkWpaIsEapol(frame, length))
@@ -323,10 +351,10 @@ void WkWpaFrame(WKN_WPA_SESSION *s, const unsigned char *frame, unsigned long le
     copyBytes(e->Data, frame, length);
 }
 
-void WkWpaStatus(WKN_WPA_SESSION *s, unsigned long status, const void *buffer, unsigned long length)
+void WkWpaStatus(WKN_WPA_SESSION *s, WKN_WPA_ULONG status, const void *buffer, WKN_WPA_ULONG length)
 {
     WKN_WPA_ENTRY *e;
-    unsigned long kept;
+    WKN_WPA_ULONG kept;
     if (!s->Open)
         return;
     switch (status) {
@@ -345,11 +373,11 @@ void WkWpaStatus(WKN_WPA_SESSION *s, unsigned long status, const void *buffer, u
         /* A failed reset is one whose end carries a failure status in its
          * buffer (record 0036, section 3.3, "The protocol's contract"). */
         {
-            unsigned long result = 0;
+            WKN_WPA_ULONG result = 0;
             if (buffer && length >= 4) {
                 const unsigned char *b = buffer;
-                result = (unsigned long)b[0] | ((unsigned long)b[1] << 8) | ((unsigned long)b[2] << 16) |
-                    ((unsigned long)b[3] << 24);
+                result = (WKN_WPA_ULONG)b[0] | ((WKN_WPA_ULONG)b[1] << 8) | ((WKN_WPA_ULONG)b[2] << 16) |
+                    ((WKN_WPA_ULONG)b[3] << 24);
             }
             WkWpaResetEnded(s, result == WKN_SUCCESS);
         }
@@ -430,7 +458,7 @@ static void clearEvent(WKN_WPA_EVENT *out)
     out->Reserved = 0;
 }
 
-unsigned long WkWpaTakeEvent(WKN_WPA_SESSION *s, WKN_WPA_EVENT *out, unsigned char *data)
+WKN_WPA_ULONG WkWpaTakeEvent(WKN_WPA_SESSION *s, WKN_WPA_EVENT *out, unsigned char *data)
 {
     WKN_WPA_ENTRY *e;
     clearEvent(out);

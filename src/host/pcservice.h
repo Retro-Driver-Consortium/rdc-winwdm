@@ -49,11 +49,4 @@ static VOID NTAPI groupDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
     }
 }
 
-static VOID NTAPI groupTimerDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
-{
-    /* RequestDelayedService's caller keeps the group alive through expiry. */
-    (void)dpc; (void)a; (void)b;
-    groupRequestService((PSERVICEGROUP)context);
-}
-
 #endif

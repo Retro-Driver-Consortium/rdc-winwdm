@@ -8,8 +8,10 @@
  * transport: each control synchronous, its input copied into the VxD's own
  * buffer and its output copied back before it returns, so that no program
  * address is kept; a pending NdisRequest or NdisSend blocks the caller on a
- * semaphore for at most WKN_WPA_VXD_TIMEOUT_MS, then answers "timed out",
- * its record kept until NDIS completes it; a Wait blocks for at most
+ * semaphore for at most WKN_WPA_VXD_TIMEOUT_MS (a set for at most
+ * WKN_WPA_VXD_SET_TIMEOUT_MS, beyond the NDIS 6 face's held SSID set), then
+ * answers "timed out", its record kept until NDIS completes it and then
+ * freed, its answer never copied anywhere; a Wait blocks for at most
  * WKN_WPA_WAIT_MS; DIOC_CLOSEHANDLE of the control handle ends the session
  * and wakes every thread blocked on it with "ended".
  *
@@ -34,12 +36,48 @@
 #include "wknwpav.h"
 #include "ndispure.h"
 
+#ifdef WKNWPA_TRACE
+#include <stdarg.h>
+
+void WKV_CDECL WkvTraceWrite(const char *line);
+
+/* Each # in a literal takes an unsigned long and prints eight hex digits. */
+static void traceLine(const char *format, ...)
+{
+    static const char digits[] = "0123456789abcdef";
+    const char *prefix = "WKNWPAT: ";
+    char line[128], *out = line;
+    va_list args;
+    while (*prefix) *out++ = *prefix++;
+    va_start(args, format);
+    while (*format && out < line + sizeof(line) - 2) {
+        if (*format == '#') {
+            unsigned long value = va_arg(args, unsigned long);
+            int bit;
+            if (out > line + sizeof(line) - 10) break;
+            for (bit = 28; bit >= 0; bit -= 4) *out++ = digits[(value >> bit) & 15];
+        } else {
+            *out++ = *format;
+        }
+        ++format;
+    }
+    va_end(args);
+    *out++ = '\n';
+    *out = 0;
+    WkvTraceWrite(line);
+}
+#define TRACE(args) traceLine args
+#else
+#define TRACE(args) ((void)0)
+#endif
+
 #define BINDINGS ((int)WKN_WPA_MAX_ADAPTERS)
 #define SESSIONS ((int)WKN_WPA_MAX_ADAPTERS)
 #define HANDLES (2 * SESSIONS + 8)
-#define LOOKAHEAD 512UL                  /* an EAPOL-Key frame is well inside it */
+#define LOOKAHEAD 512UL                  /* preferred lookahead for EAPOL */
 #define POOL 64                          /* packet and buffer descriptors */
 #define OWN_DATA 128                     /* the largest answer the binding asks for itself */
+#define OID_GEN_MAXIMUM_LOOKAHEAD 0x00010105UL
 #define OID_GEN_CURRENT_PACKET_FILTER 0x0001010EUL
 #define OID_GEN_CURRENT_LOOKAHEAD 0x0001010FUL
 #define NDIS_PACKET_TYPE_DIRECTED 0x00000001UL
@@ -100,8 +138,9 @@ typedef struct _OP {
 enum { B_FREE, B_OPENING, B_OPENED, B_SETUP, B_LIVE, B_CLOSING };
 /* The binding's own steps while it binds (section 3.3, "List"): its
  * permanent address, whether it is an 802.11 adapter, its current address
- * and name, its look-ahead and its filter. */
-enum { S_PERMANENT, S_BSSID, S_SSID, S_CURRENT, S_DESCRIPTION, S_LOOKAHEAD, S_FILTER, S_DONE, S_FAIL };
+ * and name, the maximum lookahead, then its lookahead and filter sets. */
+enum { S_PERMANENT, S_BSSID, S_SSID, S_CURRENT, S_DESCRIPTION,
+       S_MAXLOOK, S_LOOKAHEAD, S_FILTER, S_DONE, S_FAIL };
 /* What a live binding asks again (section 3.3, "List": unknown is asked
  * again later), from drain, with no caller waiting on it. */
 enum { P_NONE, P_CURRENT, P_BSSID, P_SSID };
@@ -112,6 +151,10 @@ typedef struct {
     WKV_STATUS OpenStatus, Failure;
     int Work;                            /* drain has a step of it to run */
     int Step;
+    unsigned long Lookahead;
+#ifdef WKNWPA_TRACE
+    int TraceStep;
+#endif
     int Bound;                           /* NdisCompleteBindAdapter told success */
     int CloseIssued, CloseDone;
     int Calls;                           /* threads inside an NDIS call on it */
@@ -424,6 +467,11 @@ static void ownDoneLocked(BINDING *b, OP *op)
 {
     int ok = op->Status == WKN_SUCCESS;
     unsigned long done = op->Done < op->Length ? op->Done : op->Length, w;
+    TRACE(("step slot=# step=# oid=# status=# bytes=#", (unsigned long)op->Binding,
+           (unsigned long)b->Step, op->Request.Oid, op->Status, op->Done));
+#ifdef WKNWPA_TRACE
+    b->TraceStep = b->Step;
+#endif
     switch (b->Step) {
     case S_PERMANENT:
         if (ok && done == 6) {
@@ -460,6 +508,17 @@ static void ownDoneLocked(BINDING *b, OP *op)
         break;
     case S_DESCRIPTION:
         if (ok) copy(b->Description, op->Data, done < WKN_WPA_DESCRIPTION - 1 ? done : WKN_WPA_DESCRIPTION - 1);
+        b->Step = S_MAXLOOK;
+        break;
+    case S_MAXLOOK:
+        /* NDIS can reject an oversized set before it reaches the miniport.
+         * If the maximum is unavailable, try the preferred value. */
+        b->Lookahead = LOOKAHEAD;
+        if (ok && op->Done == 4) {
+            w = 0;
+            copy(&w, op->Data, 4);
+            if (w && w < LOOKAHEAD) b->Lookahead = w;
+        }
         b->Step = S_LOOKAHEAD;
         break;
     case S_LOOKAHEAD:
@@ -491,6 +550,7 @@ static void bindStep(int index)
             st = b->OpenStatus;
             b->State = B_FREE;
             WkvUnlock(flags);
+            TRACE(("complete-bind slot=# status=#", (unsigned long)index, st));
             NdisCompleteBindAdapter(context, st, 0);
             return;
         }
@@ -498,10 +558,12 @@ static void bindStep(int index)
         b->Step = S_PERMANENT;
     }
     if (b->State == B_SETUP && b->Step == S_FAIL) {
+        TRACE(("S_FAIL slot=# step=# status=#", (unsigned long)index, (unsigned long)b->TraceStep, b->Failure));
         b->State = B_CLOSING;
     } else if (b->State == B_SETUP && b->Step == S_DONE) {
         b->State = B_LIVE;
         b->Number = nextNumber++;
+        TRACE(("B_LIVE slot=# adapter=#", (unsigned long)index, b->Number));
         /* A session whose adapter was withdrawn is given this one when its
          * permanent address is the same (section 3.3, "The session"). */
         for (i = 0; i < SESSIONS; ++i) {
@@ -521,6 +583,7 @@ static void bindStep(int index)
         b->Bound = 1;
         context = b->BindContext;
         WkvUnlock(flags);
+        TRACE(("complete-bind slot=# status=#", (unsigned long)index, (unsigned long)WKN_SUCCESS));
         NdisCompleteBindAdapter(context, WKN_SUCCESS, 0);
         return;
     } else if (b->State == B_SETUP) {
@@ -529,6 +592,9 @@ static void bindStep(int index)
         op = newOp(OP_OWN, OWN_DATA);
         flags = WkvLock();
         if (!op) {
+#ifdef WKNWPA_TRACE
+            b->TraceStep = step;
+#endif
             b->Failure = WKN_RESOURCES;
             b->Step = S_FAIL;
             b->Work = 1;
@@ -543,10 +609,10 @@ static void bindStep(int index)
         case S_SSID: op->Length = 36; fillRequest(op, 0, WKN_OID_802_11_SSID); break;
         case S_CURRENT: op->Length = 6; fillRequest(op, 0, WKN_OID_802_3_CURRENT_ADDRESS); break;
         case S_DESCRIPTION: op->Length = WKN_WPA_DESCRIPTION - 1; fillRequest(op, 0, WKN_OID_GEN_VENDOR_DESCRIPTION); break;
+        case S_MAXLOOK: op->Length = 4; fillRequest(op, 0, OID_GEN_MAXIMUM_LOOKAHEAD); break;
         case S_LOOKAHEAD:
-            value = LOOKAHEAD;
             op->Length = 4;
-            copy(op->Data, &value, 4);
+            copy(op->Data, &b->Lookahead, 4);
             fillRequest(op, 1, OID_GEN_CURRENT_LOOKAHEAD);
             break;
         default:
@@ -603,6 +669,7 @@ static void bindStep(int index)
         if (bound) {
             NdisCompleteUnbindAdapter(context, WKN_SUCCESS);
         } else {
+            TRACE(("complete-bind slot=# status=#", (unsigned long)index, st));
             NdisCompleteBindAdapter(context, st, 0);
             if (unbind) NdisCompleteUnbindAdapter(unbind, WKN_SUCCESS);
         }
@@ -726,6 +793,7 @@ static void WKV_API openComplete(WKV_HANDLE context, WKV_STATUS status, WKV_STAT
     BINDING *b = context;
     unsigned long flags = WkvLock();
     (void)error;
+    TRACE(("open-complete slot=# status=#", (unsigned long)(b - bindings), status));
     if (b->State == B_OPENING) {
         b->OpenStatus = status;
         b->State = B_OPENED;
@@ -857,11 +925,13 @@ static void WKV_API bindAdapter(WKV_STATUS *result, WKV_HANDLE bindContext, WKV_
         b->BindContext = bindContext;
     }
     WkvUnlock(flags);
+    TRACE(("bind slot=#", (unsigned long)i));
     if (!b) {
         *result = WKN_RESOURCES;
         return;
     }
     NdisOpenAdapter(&st, &error, &b->Handle, &selected, &medium, 1, protocol, b, name, 0, 0);
+    TRACE(("open slot=# status=#", (unsigned long)i, st));
     flags = WkvLock();
     if (st != WKN_PENDING) {
         if (st != WKN_SUCCESS) {
@@ -886,6 +956,7 @@ static void WKV_API unbindAdapter(WKV_STATUS *result, WKV_HANDLE context, WKV_HA
 {
     BINDING *b = context;
     unsigned long flags = WkvLock();
+    TRACE(("unbind slot=#", (unsigned long)(b - bindings)));
     b->UnbindContext = unbindContext;
     /* NDIS unbinds a binding whose bind it completed; should one come
      * earlier, its bind is completed as failed, then the unbind. */
@@ -1004,6 +1075,8 @@ static unsigned long doList(const WKV_DIOC *p, void *out, unsigned long room)
     r->Total = total;
     r->Count = count;
     r->Reserved = 0;
+    TRACE(("list result=# count=# total=#", (unsigned long)WKN_WPA_OK,
+           (unsigned long)count, (unsigned long)total));
     return reply(out, WKN_WPA_OK, 0, 0, sizeof(*r) + count * sizeof(*e));
 }
 
@@ -1159,7 +1232,7 @@ static unsigned long doRequest(const WKV_DIOC *p, const void *in, unsigned long 
         return reply(out, result, 0, epoch, sizeof(WKN_WPA_REPLY));
     }
     if (index >= 0) issueRequest(index, op);
-    block(&w, WKN_WPA_VXD_TIMEOUT_MS);
+    block(&w, set ? WKN_WPA_VXD_SET_TIMEOUT_MS : WKN_WPA_VXD_TIMEOUT_MS);
     WkvDestroySemaphore(w.Semaphore);
     result = settledOf(&w, op, &mine);
     if (!mine) return reply(out, result, 0, epoch, sizeof(WKN_WPA_REPLY));
@@ -1458,6 +1531,7 @@ int WKV_API WkvInit(void)
     c.Name.MaximumLength = 7;
     c.Name.Buffer = name;
     NdisRegisterProtocol(&st, &protocol, &c, sizeof(c));
+    TRACE(("register status=#", st));
     if (st != WKN_SUCCESS) {
         NdisFreeBufferPool(bufferPool);
         NdisFreePacketPool(packetPool);

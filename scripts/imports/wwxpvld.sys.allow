@@ -1,0 +1,4 @@
+# WWXPVLD.SYS, security descriptor validator probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!RtlValidRelativeSecurityDescriptor
+ntoskrnl.exe!RtlValidSecurityDescriptor

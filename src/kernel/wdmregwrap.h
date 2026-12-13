@@ -151,4 +151,3 @@ static NTSTATUS NTAPI regZwCreateKey(PHANDLE result, ACCESS_MASK access, POBJECT
     regFree(name.Buffer);
     return status;
 }
-

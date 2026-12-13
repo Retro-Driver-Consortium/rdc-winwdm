@@ -19,10 +19,52 @@ static const char *WkSetupEdition(unsigned long version)
     } else {
         if (major == 3 && (minor == 10 || minor == 50 || minor == 51))
             return "NT3";
-        if ((major == 4 || major == 5) && minor == 0)
+        /* XP and Server 2003 run DESKTOP Setup too, which installs the base
+         * kit and RDC INF Converter and then runs the independent WPA and
+         * NDIS 6.20 child when it is chosen (design record 0111, section
+         * 15; records 0036 and 0117). */
+        if (major == 4 && minor == 0)
+            return "DESKTOP";
+        if (major == 5 && minor <= 2)
             return "DESKTOP";
     }
     return NULL;
+}
+
+/* Windows 2000 otherwise uses the desktop installer. The child decides
+ * whether this request and the exact platform are eligible. */
+static const char *WkSetupEditionForCommand(unsigned long version, const char *tail)
+{
+    static const char level[] = "/NDISLEVEL=6.20";
+    const char *match = level;
+    unsigned slashes = 0;
+    int quoted = 0;
+
+    if ((version & 0x8000ffffUL) != 5)
+        return WkSetupEdition(version);
+    while (*tail) {
+        char ch = *tail++;
+        if (ch == '"' && !(slashes & 1)) {
+            if (quoted && *tail == '"') {
+                ++tail;
+                match = NULL;
+            } else {
+                quoted = !quoted;
+            }
+        } else if (!quoted && (ch == ' ' || ch == '\t')) {
+            if (match && !*match)
+                return "DESKTOP\\WPA";
+            match = level;
+        } else if (match) {
+            if (ch >= 'a' && ch <= 'z')
+                ch -= 'a' - 'A';
+            match = *match && ch == *match ? match + 1 : NULL;
+        }
+        slashes = ch == '\\' ? slashes + 1 : 0;
+    }
+    if (!quoted && match && !*match)
+        return "DESKTOP\\WPA";
+    return WkSetupEdition(version);
 }
 
 static int WkSetupPaths(const char *module, const char *edition, char *folder,

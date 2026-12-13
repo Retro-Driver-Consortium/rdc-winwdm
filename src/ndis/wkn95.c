@@ -5,31 +5,43 @@
  * its initialization finds WKNDIS.SYS by WINWDM's descriptor, finds which
  * node NDIS.VXD initializes it for, and claims exactly that node's adapter.
  * Its handlers pass the system's sends, requests and resets to the host;
- * the host's callbacks, which come from WINWDM's side, only queue what they
- * bring and set the instance's NDIS timer, whose function, run by the
- * system's NDIS as it runs a miniport's timers, gives the system its
- * completions, frames and statuses (question 268). Sends are completed to
- * the system in the order it gave them, as NDIS 3.1 requires of a
- * serialized miniport.
+ * the host's callbacks, which come from WINWDM's side, queue what they
+ * bring and set the timer (SendDone only gives back a place, and sets the
+ * timer when a send was refused for room); what is queued reaches native
+ * NDIS from a deferred interrupt or the instance's NDIS timer (records 0061
+ * and 0091), or from the halt. Each send is
+ * completed to the system as it is given, once the host holds its copy of
+ * the frame (record 0125).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "wkn95.h"
 
-#define W95_SENDS 64                     /* sends given to the host and not yet completed to the system */
-#define W95_FRAMES 16                    /* received frames waiting for the timer */
+/* The interrupt path is unproven and inactive in drivers (record 0091). */
+#ifndef W95_NDIS_INTERRUPT
+#define W95_NDIS_INTERRUPT 0
+#endif
+#if W95_NDIS_INTERRUPT && !defined(WKN95_HOST_TEST)
+#error W95_NDIS_INTERRUPT is for host tests only
+#endif
+
+#define W95_SENDS 64                     /* sends given to the host and not yet done there */
+#define W95_FRAMES 16                    /* received frames waiting to be indicated */
 #define W95_RECEIVE_BATCH 2
+#if W95_NDIS_INTERRUPT
+#define W95_IRQ_WATCHDOG_MS 5
+#endif
 #define W95_STATUSES 8
 #define W95_STATUS_BYTES 64
-#define W95_EVENTS (W95_SENDS + W95_FRAMES + W95_STATUSES + 8)
+#define W95_EVENTS (W95_FRAMES + W95_STATUSES + 8)
 #define W95_FRAME_MAX 1536               /* as the host's (wkndis.h, WKN_FRAME_MAX) */
 #define W95_HEADER 14                    /* an Ethernet header */
 #define W95_PIECES 32
 #define DDB_REFERENCE_DATA 0x2C          /* VxD_Desc_Block's DDB_Reference_Data (kernel/vxd_loader.c) */
 
-enum { EV_SEND = 1, EV_REQUEST, EV_RESET, EV_RECEIVE, EV_STATUS };
-enum { SEND_FREE, SEND_GIVEN, SEND_DONE };
+enum { EV_REQUEST = 2, EV_RESET, EV_RECEIVE, EV_STATUS };
+enum { FREE_HALT = 2 };
 
 typedef struct {
     unsigned char Kind;
@@ -39,25 +51,26 @@ typedef struct {
 } W95EVENT;
 
 typedef struct {
-    WKN_PACKET *Packet;
-    unsigned char State;
-    W95STATUS Status;
-} W95SEND;
-
-typedef struct {
     W95HANDLE Handle;                    /* the system's miniport block */
     const WKN_HOST_INTERFACE *Host;
     void *Adapter;                       /* the host's handle of the claimed adapter */
     int Instance;
     WKN_CLIENT Client;
     WKN_MINIPORT_TIMER Timer;
-    int TimerArmed;
-    int TimerRunning;                    /* its function between entry and return */
+    int TimerArmed, TimerSetting, TimerCancelPending;
+#if W95_NDIS_INTERRUPT
+    W95INTERRUPT Interrupt;
+    int InterruptRegistered, InterruptPassPending;
+    int PassIsInterrupt, InterruptDeregisterPending;
+#endif
+    int PassRunning;                     /* the timer or deferred handler owns the drain */
     int Halted;                          /* a firing after the halt returns at once */
+    int HaltComplete;
     volatile int Withdrawn;
-    /* Sends, oldest first: a ring of SendCount from SendHead. */
-    W95SEND Send[W95_SENDS];
-    unsigned SendHead, SendCount;
+    /* Sends the host holds: each was completed to the system when the
+     * host took its copy, and counts until the host's SendDone. The host
+     * gives no SendDone after Release returns (wkndisif.h). */
+    unsigned SendCount;
     int Starved;                         /* a send refused for want of room: tell the system when there is */
     /* The one request NDIS gives a serialized miniport at a time. */
     int RequestPending, RequestSet;
@@ -66,7 +79,7 @@ typedef struct {
     unsigned long *RequestDone, *RequestNeeded;
     unsigned RequestGeneration;
     int ResetPending;
-    /* What the host's callbacks brought, for the timer. */
+    /* What the host's callbacks brought for native NDIS. */
     W95EVENT Event[W95_EVENTS];
     unsigned EventHead, EventCount;
     int StatusDone;
@@ -113,6 +126,27 @@ int Wkn95TextAddress(const char *text, unsigned char address[6])
     return 1;
 }
 
+int Wkn95ValueAddress(const void *buffer, unsigned length, unsigned char address[6])
+{
+    const unsigned char *b = buffer;
+    char text[13];
+    unsigned i;
+    if (!b) return 0;
+    if (length == 24 || (length == 26 && !b[24] && !b[25])) {
+        /* 16-bit characters, as OSR2's NDIS.VXD gives a string. */
+        for (i = 0; i < 12; ++i) text[i] = b[2 * i + 1] || b[2 * i] >= 128 ? '?' : (char)b[2 * i];
+    } else if (length == 13 && !b[12]) {
+        /* 8-bit characters, the Windows 95 DDK's NDIS_STRING (inc32/ndis.h:
+         * STRING), as retail's NDIS.VXD gives a string, NUL counted. Only
+         * that odd length: 12 bytes could as well be six 16-bit characters. */
+        for (i = 0; i < 12; ++i) text[i] = b[i] >= 128 ? '?' : (char)b[i];
+    } else {
+        return 0;
+    }
+    text[12] = 0;
+    return Wkn95TextAddress(text, address);
+}
+
 int Wkn95NodeAddress(const char *id, unsigned char address[6])
 {
     static const char prefix[] = "WKNDIS\\ADAPTER\\";
@@ -143,11 +177,87 @@ W95STATUS Wkn95Status(unsigned long host)
 
 /* ------------------------------------------------------------ what the host's callbacks queue */
 
-/* Called with the lock held. A running pass checks for work before it leaves. */
-static int armIdleTimer(W95A *a)
+/* Caller holds the lock. */
+static int workPending(const W95A *a)
 {
-    if (a->Halted || a->TimerArmed || a->TimerRunning) return 0;
-    return a->TimerArmed = 1;
+    return a->EventCount || a->StatusDone || (a->Starved && a->SendCount < W95_SENDS);
+}
+
+/* Caller holds the lock. A running pass checks for work before it leaves. */
+static int reserveDrainTimer(W95A *a)
+{
+    if (a->TimerArmed || a->TimerSetting || a->PassRunning) return 0;
+#if W95_NDIS_INTERRUPT
+    if (a->Halted && !a->InterruptDeregisterPending) return 0;
+#else
+    if (a->Halted) return 0;
+#endif
+    return a->TimerSetting = 1;
+}
+
+/* The IRQ dispatcher still uses Interrupt after its handler returns. */
+static void unlockAfterOwner(W95A *a, unsigned long flags, int canFree)
+{
+    int freeRecord = canFree && a->HaltComplete && !a->PassRunning && !a->TimerArmed && !a->TimerSetting;
+#if W95_NDIS_INTERRUPT
+    freeRecord = freeRecord && !a->InterruptPassPending && !a->InterruptDeregisterPending;
+#else
+    /* Only halt can free the record (question 285, record 0030, section 3.7). */
+    freeRecord = freeRecord && canFree == FREE_HALT && !a->TimerCancelPending;
+#endif
+    Wkn95Unlock(flags);
+    if (freeRecord) NdisFreeMemory(a, sizeof(*a), 0);
+}
+
+/* The reservation also keeps the record live while NDIS cancels. */
+static void cancelDrainTimer(W95A *a, int canFree)
+{
+    W95BOOL cancelled = 0;
+    unsigned long flags;
+    NdisMCancelTimer(&a->Timer, &cancelled);
+    flags = Wkn95Lock();
+    if (cancelled) a->TimerArmed = 0;
+    a->TimerSetting = 0;
+    unlockAfterOwner(a, flags, canFree);
+}
+
+/* Caller owns the reservation and holds no lock. Keep the NDIS call
+ * outside the mask (record 0061). */
+static void setDrainTimer(W95A *a, int fallback, int canFree)
+{
+    unsigned long flags = Wkn95Lock();
+#if !W95_NDIS_INTERRUPT
+    (void)fallback;
+#endif
+    while (!a->Halted
+#if W95_NDIS_INTERRUPT
+           || a->InterruptDeregisterPending
+#endif
+    ) {
+#if W95_NDIS_INTERRUPT
+        unsigned delay = a->InterruptRegistered && !fallback ? W95_IRQ_WATCHDOG_MS : 0;
+        if (a->InterruptDeregisterPending) delay = W95_IRQ_WATCHDOG_MS;
+#else
+        unsigned delay = 0;
+#endif
+        a->TimerArmed = 1;
+        Wkn95Unlock(flags);
+        NdisSetTimer((WKN_NDIS_TIMER *)&a->Timer, delay);
+        flags = Wkn95Lock();
+        /* A firing that overtook submission may have left a backlog. */
+        if (a->TimerArmed || a->PassRunning || !workPending(a)) break;
+#if W95_NDIS_INTERRUPT
+        fallback = 1;
+#endif
+    }
+    if (a->TimerCancelPending) {
+        a->TimerCancelPending = 0;
+        Wkn95Unlock(flags);
+        cancelDrainTimer(a, canFree);
+    } else {
+        a->TimerSetting = 0;
+        unlockAfterOwner(a, flags, canFree);
+    }
 }
 
 /* Queues an event and sets the timer if idle; the caller holds
@@ -166,9 +276,9 @@ static int post(W95A *a, unsigned char kind, unsigned index, W95STATUS status, u
         ++a->EventCount;
         ok = 1;
     }
-    arm = armIdleTimer(a);
+    arm = reserveDrainTimer(a);
     Wkn95Unlock(flags);
-    if (arm) NdisSetTimer((WKN_NDIS_TIMER *)&a->Timer, 0);
+    if (arm) setDrainTimer(a, 0, 1);
     return ok;
 }
 
@@ -183,7 +293,7 @@ static void clReceive(void *context, const unsigned char *frame, unsigned length
     if (i < W95_FRAMES) a->FrameBusy[i] = 1;
     else ++a->Dropped;
     Wkn95Unlock(flags);
-    if (i == W95_FRAMES) return;         /* the timer is behind: the frame is lost, as on a busy wire */
+    if (i == W95_FRAMES) return;         /* the drain is behind: the frame is lost, as on a busy wire */
     copy(a->Frame[i], frame, length);
     a->FrameLength[i] = length;
     if (!post(a, EV_RECEIVE, i, 0, 0, 0)) a->FrameBusy[i] = 0;
@@ -217,14 +327,28 @@ static void clStatusComplete(void *context)
         --prefix;
     a->StatusPrefix = prefix;
     a->StatusDone = 1;
-    arm = armIdleTimer(a);
+    arm = reserveDrainTimer(a);
     Wkn95Unlock(flags);
-    if (arm) NdisSetTimer((WKN_NDIS_TIMER *)&a->Timer, 0);
+    if (arm) setDrainTimer(a, 0, 1);
 }
 
+/* The system had this send's completion when the host took its copy; this
+ * only frees its place (record 0125), and, when a send was refused for want
+ * of one, sets the timer whose pass tells the system there is room. Nothing
+ * is queued: workPending sees the refusal with room, and a running pass
+ * sets the timer again itself. A late failure is not the system's: it had
+ * its completion. */
 static void clSendDone(void *context, void *cookie, unsigned long status)
 {
-    post(context, EV_SEND, (unsigned)(unsigned long)cookie - 1, Wkn95Status(status), 0, 0);
+    W95A *a = context;
+    unsigned long flags;
+    int arm;
+    (void)cookie; (void)status;
+    flags = Wkn95Lock();
+    if (a->SendCount) --a->SendCount;
+    arm = a->Starved && reserveDrainTimer(a);
+    Wkn95Unlock(flags);
+    if (arm) setDrainTimer(a, 0, 1);
 }
 
 /* The host has written a query's answer into the system's buffer when this
@@ -255,29 +379,6 @@ static void clReturned(void *context, void *adapter)
 
 /* ------------------------------------------------------------ the timer: what the system is given */
 
-static void completeSendsInOrder(W95A *a, int timer)
-{
-    for (;;) {
-        W95SEND *s;
-        WKN_PACKET *p;
-        W95STATUS status;
-        unsigned long flags = Wkn95Lock();
-        s = &a->Send[a->SendHead];
-        if ((timer && a->Halted) || !a->SendCount || s->State != SEND_DONE) {
-            Wkn95Unlock(flags);
-            return;
-        }
-        p = s->Packet;
-        status = s->Status;
-        s->State = SEND_FREE;
-        s->Packet = 0;
-        a->SendHead = (a->SendHead + 1) % W95_SENDS;
-        --a->SendCount;
-        Wkn95Unlock(flags);
-        NdisMSendComplete(a->Handle, p, status);
-    }
-}
-
 static void finishRequest(W95A *a, W95STATUS status, unsigned long done, unsigned long needed)
 {
     a->RequestPending = 0;
@@ -294,11 +395,11 @@ static void finishRequest(W95A *a, W95STATUS status, unsigned long done, unsigne
 }
 
 /* Takes what the host's callbacks queued, in order, and gives it to the
- * system's NDIS. The timer's pass (timer set) stops giving anything once the
+ * system's NDIS. A bounded pass stops giving anything once the
  * halt has run, also when the halt came from inside one of its own calls
  * into the system: the halt's own pass has then given the rest, and the
  * system's block may be gone when the halt returns. */
-static void drain(W95A *a, int timer)
+static void drain(W95A *a, int bounded)
 {
     unsigned receives = 0;
     int indicated = 0, notice;
@@ -307,21 +408,14 @@ static void drain(W95A *a, int timer)
     for (;;) {
         W95EVENT e;
         flags = Wkn95Lock();
-        if (timer && a->Halted) { Wkn95Unlock(flags); return; }
+        if (bounded && a->Halted) { Wkn95Unlock(flags); return; }
         if (!a->EventCount) { Wkn95Unlock(flags); break; }
         e = a->Event[a->EventHead];
         a->EventHead = (a->EventHead + 1) % W95_EVENTS;
         --a->EventCount;
         if (a->StatusPrefix) --a->StatusPrefix;
-        if (e.Kind == EV_SEND && e.Index < W95_SENDS && a->Send[e.Index].State == SEND_GIVEN) {
-            a->Send[e.Index].State = SEND_DONE;
-            a->Send[e.Index].Status = e.Status;
-        }
         Wkn95Unlock(flags);
         switch (e.Kind) {
-        case EV_SEND:
-            completeSendsInOrder(a, timer);
-            break;
         case EV_REQUEST:
             if (a->RequestPending && e.Index == a->RequestGeneration) finishRequest(a, e.Status, e.Done, e.Needed);
             break;
@@ -359,9 +453,9 @@ static void drain(W95A *a, int timer)
         default:
             break;
         }
-        if (timer && receives == W95_RECEIVE_BATCH) break;
+        if (bounded && receives == W95_RECEIVE_BATCH) break;
     }
-    if (timer && a->Halted) return;
+    if (bounded && a->Halted) return;
     if (indicated && (filter = ((WKN_MINIPORT_BLOCK *)a->Handle)->EthDB) != 0)
         EthFilterDprIndicateReceiveComplete(filter);
 
@@ -378,31 +472,111 @@ static void drain(W95A *a, int timer)
     if (notice) NdisMSendResourcesAvailable(a->Handle);
 }
 
+#if W95_NDIS_INTERRUPT
+/* OSR2 still touches the interrupt object on handler return.
+ * Deregistration waits for that epilogue (record 0091). */
+static unsigned long deregisterInterrupt(W95A *a)
+{
+    unsigned long flags;
+    NdisMDeregisterInterrupt(&a->Interrupt);
+    flags = Wkn95Lock();
+    a->InterruptPassPending = 0;
+    return flags;
+}
+#endif
+
+static void runPass(W95A *a, int timer)
+{
+    unsigned long flags = Wkn95Lock();
+    int arm;
+    if (timer) a->TimerArmed = 0;
+#if W95_NDIS_INTERRUPT
+    else {
+        /* The queued callback has arrived. If a pass already owns the
+         * drain, its final work check still covers the queued work. */
+        a->InterruptPassPending = 0;
+    }
+    if (timer && a->InterruptDeregisterPending && !a->PassRunning) {
+        Wkn95Unlock(flags);
+        flags = deregisterInterrupt(a);
+        a->InterruptDeregisterPending = 0;
+        unlockAfterOwner(a, flags, 1);
+        return;
+    }
+#endif
+    if (a->Halted || a->PassRunning
+#if W95_NDIS_INTERRUPT
+        || (!timer && !a->InterruptRegistered)
+#endif
+    ) {
+        unlockAfterOwner(a, flags, timer);
+        return;
+    }
+    a->PassRunning = 1;
+#if W95_NDIS_INTERRUPT
+    a->PassIsInterrupt = !timer;
+#endif
+    Wkn95Unlock(flags);
+    drain(a, 1);
+    flags = Wkn95Lock();
+    a->PassRunning = 0;
+#if W95_NDIS_INTERRUPT
+    a->PassIsInterrupt = 0;
+    /* The host model runs the cleanup timer after the IRQ epilogue. */
+    arm = (a->InterruptDeregisterPending || workPending(a)) && reserveDrainTimer(a);
+#else
+    arm = workPending(a) && reserveDrainTimer(a);
+#endif
+    unlockAfterOwner(a, flags, timer);
+    /* With the switch on, a further IRQ may take the next pass before the
+     * watchdog fires; once it fires, the backlog uses 0061's cadence. */
+    if (arm) setDrainTimer(a, timer, timer);
+}
+
 static void W95API timerFunction(void *system1, void *context, void *system2, void *system3)
+{
+    (void)system1; (void)system2; (void)system3;
+    runPass(context, 1);
+}
+
+#if W95_NDIS_INTERRUPT
+static void W95API mpIsr(W95BOOL *recognized, W95BOOL *queue, void *context)
 {
     W95A *a = context;
     unsigned long flags = Wkn95Lock();
-    int halted;
-    (void)system1; (void)system2; (void)system3;
-    a->TimerArmed = 0;
-    halted = a->Halted;
-    if (!halted) a->TimerRunning = 1;
-    Wkn95Unlock(flags);
-    if (halted) return;                  /* a firing the halt's cancel did not stop: its record kept, nothing given */
-    drain(a, 1);
-    flags = Wkn95Lock();
-    if (!a->Halted && !a->TimerArmed &&
-        (a->EventCount || a->StatusDone || (a->Starved && a->SendCount < W95_SENDS))) {
-        a->TimerArmed = 1;
-        Wkn95Unlock(flags);
-        /* The zero-delay firing is deferred (record 0061). Halt can still
-         * reach this pass through NdisSetTimer, so keep TimerRunning set. */
-        NdisSetTimer((WKN_NDIS_TIMER *)&a->Timer, 0);
-        flags = Wkn95Lock();
-    }
-    a->TimerRunning = 0;
+    /* Leave the physical interrupt and EOI to its owner. OSR2 queues the
+     * deferred handler from QueueMiniportHandleInterrupt independently. */
+    *recognized = 0;
+    *queue = (W95BOOL)(a->InterruptRegistered && !a->Halted && workPending(a));
+    if (*queue) a->InterruptPassPending = 1;
     Wkn95Unlock(flags);
 }
+
+static void W95API mpHandleInterrupt(void *context)
+{
+    runPass(context, 0);
+}
+
+static void registerIrq(W95A *a, unsigned candidates)
+{
+    unsigned irq;
+    for (irq = 3; irq < 16; ++irq) {
+        unsigned long flags;
+        if (!(candidates & (1U << irq))) continue;
+        zero(&a->Interrupt, sizeof(a->Interrupt));
+        /* NDIS can enter the ISR as soon as it hooks the IRQ. */
+        flags = Wkn95Lock();
+        a->InterruptRegistered = 1;
+        Wkn95Unlock(flags);
+        if (Wkn95RegisterInterrupt(&a->Interrupt, a->Handle, irq, irq, 1, 1, W95_INTERRUPT_LEVEL) == WKN_SUCCESS)
+            return;
+        flags = Wkn95Lock();
+        a->InterruptRegistered = 0;
+        a->InterruptPassPending = 0;
+        Wkn95Unlock(flags);
+    }
+}
+#endif
 
 #ifdef WKN95_HOST_TEST
 unsigned Wkn95TestDropped(const void *context)
@@ -480,7 +654,6 @@ static int configuredAddress(W95HANDLE wrapperContext, unsigned char address[6])
     W95PARAMETER *value = 0;
     W95STRING k;
     W95STATUS s = WKN_FAILURE;
-    char text[13];
     int found = 0;
     NdisOpenConfiguration(&s, &configuration, wrapperContext);
     if (s != WKN_SUCCESS) return 0;
@@ -489,21 +662,9 @@ static int configuredAddress(W95HANDLE wrapperContext, unsigned char address[6])
     k.Buffer = (void *)keyword;
     NdisReadConfiguration(&s, &value, configuration, &k, W95_PARAMETER_STRING);
     /* The value is NDIS's until the configuration is closed: read first. */
-    if (s == WKN_SUCCESS && value && value->ParameterType == W95_PARAMETER_STRING) {
-        const W95STRING *v = &value->ParameterData.StringData;
-        unsigned i, n = v->Length / 2;
-        /* A counted string, its NUL not counted, as OSR2's NDIS.VXD gives
-         * DriverDesc; a NUL counted is taken too. */
-        if (n == 13 && v->Buffer && !((const unsigned short *)v->Buffer)[12]) n = 12;
-        if (n == 12 && v->Buffer) {
-            for (i = 0; i < 12; ++i) {
-                unsigned short c = ((const unsigned short *)v->Buffer)[i];
-                text[i] = c < 128 ? (char)c : '?';
-            }
-            text[12] = 0;
-            found = Wkn95TextAddress(text, address);
-        }
-    }
+    if (s == WKN_SUCCESS && value && value->ParameterType == W95_PARAMETER_STRING &&
+        value->ParameterData.StringData.Length <= value->ParameterData.StringData.MaximumLength)
+        found = Wkn95ValueAddress(value->ParameterData.StringData.Buffer, value->ParameterData.StringData.Length, address);
     NdisCloseConfiguration(configuration);
     return found;
 }
@@ -568,57 +729,75 @@ static W95STATUS W95API mpInitialize(W95STATUS *openError, unsigned *selected, i
         NdisFreeMemory(a, sizeof(*a), 0);
         return WKN_ADAPTER_NOT_FOUND;
     }
+#if W95_NDIS_INTERRUPT
+    if (WKN_HAS_QUERY_IRQS(host)) {
+        unsigned connected = 0;
+        host->QueryIrqs(a->Adapter, &connected);
+        registerIrq(a, connected);
+    }
+#endif
     return WKN_SUCCESS;
 }
 
 static void W95API mpHalt(void *context)
 {
     W95A *a = context;
-    W95BOOL cancelled = 0;
-    W95STATUS sendStatus = WKN_FAILURE;
     unsigned long flags;
-    int keep;
-    /* No callback after this; the completions of what is still in the
-     * host are dropped there. This translator retires those original
-     * packets with the status from Release (question 270, task 6.13). */
-    if (a->Host->Size >= sizeof(WKN_HOST_INTERFACE) && a->Host->ReleaseWithSendStatus)
-        sendStatus = a->Host->ReleaseWithSendStatus(a->Instance);
-    else
-        a->Host->Release(a->Instance);
+    int cancelHere;
+#if W95_NDIS_INTERRUPT
+    int deregister;
+#endif
     flags = Wkn95Lock();
+    /* Serialized by the system's NDIS (record 0030, section 3.7). */
+    if (a->Halted) {
+        Wkn95Unlock(flags);
+        return;
+    }
     a->Halted = 1;
+#if W95_NDIS_INTERRUPT
+    deregister = a->InterruptRegistered;
+    a->InterruptRegistered = 0;
+    a->InterruptDeregisterPending = deregister && a->PassIsInterrupt;
+    deregister = deregister && !a->InterruptDeregisterPending;
+#endif
     Wkn95Unlock(flags);
-    NdisMCancelTimer(&a->Timer, &cancelled);
-    /* The timer's function running now (whatever the cancel stopped, a
-     * firing set again meanwhile among it), or a firing set that the cancel
-     * did not stop, still reaches the record: it is then kept, not freed,
-     * as the NT translators keep theirs (record 0030, sections 3.7 and
-     * 3.7a; question 285). None running, and the firing set stopped or
-     * none set: freed. */
+#if W95_NDIS_INTERRUPT
+    if (deregister) Wkn95Unlock(deregisterInterrupt(a));
+#endif
+
+    /* Release waits for in-flight host callbacks, including a producer
+     * submitting a timer. With Halted set, no new setter can reserve.
+     * Every send was completed to the system when it was given (record
+     * 0125), so none is left for question 270's failed completions. */
+    a->Host->Release(a->Instance);
     flags = Wkn95Lock();
-    keep = a->TimerRunning || (!cancelled && a->TimerArmed);
-    Wkn95Unlock(flags);
-    drain(a, 0);
-    flags = Wkn95Lock();
+#if W95_NDIS_INTERRUPT
+    /* Leave the watchdog available to run the interrupt rundown. */
+    if (a->InterruptDeregisterPending) cancelHere = 0;
+    else
+#endif
     {
-        unsigned i;
-        for (i = 0; i < a->SendCount; ++i) {
-            W95SEND *s = &a->Send[(a->SendHead + i) % W95_SENDS];
-            if (s->State == SEND_GIVEN) { s->State = SEND_DONE; s->Status = sendStatus; }
-        }
+        cancelHere = !a->TimerSetting;
+        if (cancelHere) a->TimerSetting = 1;
+        else a->TimerCancelPending = 1;
     }
     Wkn95Unlock(flags);
-    completeSendsInOrder(a, 0);
+    /* A setter interrupted before submission must finish before cancel.
+     * Hand it the cancel rather than waiting on a possibly nested call. */
+    if (cancelHere) cancelDrainTimer(a, 1);
+    drain(a, 0);
     if (a->RequestPending) finishRequest(a, WKN_FAILURE, 0, 0);
     if (a->ResetPending) { a->ResetPending = 0; NdisMResetComplete(a->Handle, WKN_FAILURE, 0); }
-    if (!keep) NdisFreeMemory(a, sizeof(*a), 0);
+    flags = Wkn95Lock();
+    a->HaltComplete = 1;
+    unlockAfterOwner(a, flags, FREE_HALT);
 }
 
 static W95STATUS W95API mpSend(void *context, WKN_PACKET *packet, unsigned flags)
 {
     W95A *a = context;
     WKN_PIECE piece[W95_PIECES];
-    unsigned n = 0, index, length;
+    unsigned n = 0, length;
     void *buffer;
     unsigned long lock, s;
     (void)flags;
@@ -637,19 +816,19 @@ static W95STATUS W95API mpSend(void *context, WKN_PACKET *packet, unsigned flags
         Wkn95Unlock(lock);
         return WKN_RESOURCES;            /* given again once a send completes */
     }
-    index = (a->SendHead + a->SendCount) % W95_SENDS;
-    a->Send[index].Packet = packet;
-    a->Send[index].State = SEND_GIVEN;
     ++a->SendCount;
     Wkn95Unlock(lock);
-    s = a->Host->Send(a->Adapter, piece, n, (void *)(unsigned long)(index + 1));
-    if (s == WKN_PENDING) return WKN_PENDING;
-    /* Refused at once: the send is taken back; it was the last given, and
-     * the system gives a serialized miniport one send at a time. */
+    s = a->Host->Send(a->Adapter, piece, n, a);
+    /* The host has copied the frame (wkndisif.h): the system's packet is
+     * done with, and its buffers go back to the protocol now, not when the
+     * miniport completes the copy. Completing later put the system's send
+     * completions behind any receives the miniport indicated first, and
+     * with an NDIS 6 driver that does so no 8000-byte ping reply was
+     * answered (record 0125). */
+    if (s == WKN_PENDING) return WKN_SUCCESS;
+    /* A final status: the host gives no SendDone for it (wkndisif.h). */
     lock = Wkn95Lock();
-    a->Send[index].State = SEND_FREE;
-    a->Send[index].Packet = 0;
-    --a->SendCount;
+    if (a->SendCount) --a->SendCount;
     Wkn95Unlock(lock);
     return s == WKN_RESOURCES ? WKN_FAILURE : Wkn95Status(s);
 }
@@ -755,10 +934,14 @@ unsigned long W95API DriverEntry(void *driver, void *registryPath)
     c.MajorNdisVersion = 3;
     c.MinorNdisVersion = 0;
     c.CheckForHangHandler = (void *)mpCheckForHang;
-    /* No interrupt is registered, so the four interrupt handlers stay NULL:
-     * an NDIS that finds a Disable or Enable handler synchronizes it with
-     * the miniport's interrupt object, which does not exist (record 0030,
-     * section 3.7). */
+#if W95_NDIS_INTERRUPT
+    c.ISRHandler = (void *)mpIsr;
+    /* OSR2 dereferences the interrupt object before synchronizing a
+     * non-NULL Enable/Disable handler (record 0091). Registration is
+     * per adapter and optional. The controller owns the hardware, so
+     * leave Enable/Disable NULL for every adapter. */
+    c.HandleInterruptHandler = (void *)mpHandleInterrupt;
+#endif
     c.HaltHandler = (void *)mpHalt;
     c.InitializeHandler = (void *)mpInitialize;
     c.QueryInformationHandler = (void *)mpQuery;

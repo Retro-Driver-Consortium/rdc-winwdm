@@ -1,9 +1,8 @@
-/* The NT host's table walk for RtlQueryRegistryValues while a registry
- * callback is registered (design record 0066). While none is, the system's
- * own routine serves; this walk stands in for it so that every Zw call stays
- * visible, and it follows what the system's routine does on NT 3.x/4.0 as the
- * guest battery of qa/qrv_vectors.h recorded it, not the VMM's walk in
- * kernel/wdmregrtl.h. Included after wdmregrtl.h, whose primitives it uses.
+/* The NT host's RtlQueryRegistryValues walk keeps Zw calls visible to
+ * registry callbacks (record 0066) and opens write-capable keys for
+ * delete entries (record 0098). Its rules follow the NT 3.x/4.0 readings
+ * from qa/qrv_vectors.h and the WDK callback-status contract.
+ * Included after the registry primitives from wdmregrtl.h.
  *
  * What the readings showed (qa/qrv_vectors.h; each rule has its vector):
  *   - a table ends at the first entry with no routine and neither SUBKEY nor
@@ -38,9 +37,27 @@
 #ifndef WK_HREGNT_H
 #define WK_HREGNT_H
 
+#ifndef NTQ_ON_CALLER
+#define NTQ_ON_CALLER(action, context) action(context)
+#endif
+#ifndef NTQ_OPEN_CHILD
+#define NTQ_OPEN_CHILD(attributes, remote, key) regZwOpenKey(key, NTQ_SUBKEY_ACCESS, attributes)
+#endif
+
+#ifndef NTQ_REFERENCE
+#define NTQ_REFERENCE(key, object) ntRegReference(key, object)
+#endif
+#ifndef NTQ_DELETE_VALUE
+#define NTQ_DELETE_VALUE(key, name, borrowed, object) ntRegDeleteWalkValue(key, name, borrowed, object)
+#endif
+
 #define NTQ_EXTRA (2 * sizeof(WCHAR))
 #define NTQ_LIMIT 0x1000000UL /* the largest value or string the walk takes in */
 #define NTQ_READ_RETRIES 3
+
+#ifndef NTQ_SUBKEY_ACCESS
+#define NTQ_SUBKEY_ACCESS KEY_READ
+#endif
 
 /* NT 4.0 delivers a REG_MULTI_SZ list that starts with the empty string as
  * one empty string; NT 3.51 delivers nothing (vectors 65, 117 to 119). The
@@ -73,7 +90,11 @@ static PWSTR ntqExpand(const WCHAR *environment, const WCHAR *text, ULONG bytes,
     if (bytes > NTQ_LIMIT) return NULL;
     capacity = chars * 2 + 64;
     for (;;) {
-        PWSTR grown = regAlloc(capacity * sizeof(WCHAR));
+        PWSTR grown;
+#ifdef NTQ_EXPANSION_CHARS
+        if (capacity > NTQ_EXPANSION_CHARS) capacity = NTQ_EXPANSION_CHARS;
+#endif
+        grown = regAlloc(capacity * sizeof(WCHAR));
         if (!grown) { if (out) regFree(out); return NULL; }
         if (out) regFree(out);
         out = grown;
@@ -104,11 +125,23 @@ static PWSTR ntqExpand(const WCHAR *environment, const WCHAR *text, ULONG bytes,
                 }
             }
             if (value) {
-                if (n + valueChars + 2 > capacity) { capacity = (n + valueChars + chars + 8) * 2; goto again; }
+                if (n + valueChars + 1 > capacity) {
+#ifdef NTQ_EXPANSION_CHARS
+                    if (capacity == NTQ_EXPANSION_CHARS) { regFree(out); return NULL; }
+#endif
+                    capacity = (n + valueChars + chars + 8) * 2;
+                    goto again;
+                }
                 for (k = 0; k < valueChars; ++k) out[n++] = value[k];
                 i = close + 1;
             } else {
-                if (n + 3 > capacity) { capacity = capacity * 2; goto again; }
+                if (n + 2 > capacity) {
+#ifdef NTQ_EXPANSION_CHARS
+                    if (capacity == NTQ_EXPANSION_CHARS) { regFree(out); return NULL; }
+#endif
+                    capacity = capacity * 2;
+                    goto again;
+                }
                 out[n++] = text[i++];
             }
         }
@@ -127,6 +160,39 @@ static VOID ntqFree(NTQ_VALUE *value)
 }
 
 /* Hand one value (name, type, data) to its entry: the routine or DIRECT. */
+static NTSTATUS ntqCallbackStatus(NTSTATUS status)
+{
+    /* The WDK exception applies to callbacks, not DIRECT deliveries. */
+    return status == STATUS_BUFFER_TOO_SMALL ? STATUS_SUCCESS : status;
+}
+
+typedef struct {
+    PRTL_QUERY_REGISTRY_TABLE Entry;
+    PWSTR Name;
+    ULONG Type, Bytes;
+    PVOID Data, Context;
+} NTQ_CALLBACK;
+
+static NTSTATUS ntqCall(PVOID context)
+{
+    NTQ_CALLBACK *call = context;
+    return call->Entry->QueryRoutine(call->Name, call->Type, call->Data, call->Bytes,
+        call->Context, call->Entry->EntryContext);
+}
+
+static NTSTATUS ntqInvoke(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG type,
+    PVOID data, ULONG bytes, PVOID context)
+{
+    NTQ_CALLBACK call;
+    call.Entry = entry;
+    call.Name = name;
+    call.Type = type;
+    call.Data = data;
+    call.Bytes = bytes;
+    call.Context = context;
+    return ntqCallbackStatus(NTQ_ON_CALLER(ntqCall, &call));
+}
+
 static NTSTATUS ntqDeliver(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG type, PVOID data,
     ULONG bytes, PVOID context, PVOID environment)
 {
@@ -136,6 +202,10 @@ static NTSTATUS ntqDeliver(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG ty
     if (type == WK_REG_NONE) return STATUS_SUCCESS;
     if (!data) bytes = 0;               /* a default with no data: nothing to copy, nothing after it */
     if (type == WK_REG_EXPAND_SZ && !noexpand && data) {
+#ifdef NTQ_GET_ENVIRONMENT
+        status = NTQ_GET_ENVIRONMENT(environment, data, bytes, &environment);
+        if (!NT_SUCCESS(status)) return status;
+#endif
         if (environment) {
             ULONG n;
             expanded = ntqExpand(environment, data, bytes, &n);
@@ -199,20 +269,32 @@ static NTSTATUS ntqDeliver(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG ty
         while (ntqMoreStrings(item, at, bytes) && NT_SUCCESS(status)) {
             ULONG chars = 0;
             while (at + chars < total && item[at + chars]) ++chars;
-            status = entry->QueryRoutine(name, WK_REG_SZ, (PVOID)(item + at), (chars + 1) * sizeof(WCHAR),
-                context, entry->EntryContext);
+            status = ntqInvoke(entry, name, WK_REG_SZ, (PVOID)(item + at),
+                (chars + 1) * sizeof(WCHAR), context);
             at += chars + 1;
         }
     } else {
-        status = entry->QueryRoutine(name, type, data, bytes, context, entry->EntryContext);
+        status = ntqInvoke(entry, name, type, data, bytes, context);
     }
     if (expanded) regFree(expanded);
     return status;
 }
 
+typedef struct {
+    HANDLE Key;
+    PCWSTR Name;
+    ULONG Index;
+    NTQ_VALUE *Value;
+} NTQ_READ;
+
 /* One value of a key by its name, or by index, as the Full information. */
-static NTSTATUS ntqRead(HANDLE key, PCWSTR name, ULONG index, NTQ_VALUE *value)
+static NTSTATUS ntqReadValue(PVOID context)
 {
+    NTQ_READ *read = context;
+    HANDLE key = read->Key;
+    PCWSTR name = read->Name;
+    ULONG index = read->Index;
+    NTQ_VALUE *value = read->Value;
     UNICODE_STRING text = { 0, 0, NULL };
     ULONG needed = 0, i, attempt;
     NTSTATUS status;
@@ -261,6 +343,37 @@ static NTSTATUS ntqRead(HANDLE key, PCWSTR name, ULONG index, NTQ_VALUE *value)
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS ntqRead(HANDLE key, PCWSTR name, ULONG index, NTQ_VALUE *value, BOOLEAN borrowed)
+{
+    NTQ_READ read;
+    read.Key = key;
+    read.Name = name;
+    read.Index = index;
+    read.Value = value;
+    return borrowed ? NTQ_ON_CALLER(ntqReadValue, &read) : ntqReadValue(&read);
+}
+
+typedef struct {
+    HANDLE Key;
+    PUNICODE_STRING Name;
+} NTQ_BORROWED_DELETE;
+
+static NTSTATUS ntqDeleteBorrowed(PVOID context)
+{
+    NTQ_BORROWED_DELETE *deleteValue = context;
+    return NTQ_DELETE_VALUE(deleteValue->Key, deleteValue->Name, TRUE, NULL);
+}
+
+static NTSTATUS ntqDelete(HANDLE key, PUNICODE_STRING name, BOOLEAN borrowed, PVOID object)
+{
+    NTQ_BORROWED_DELETE deleteValue;
+    (void)object;
+    if (!borrowed) return NTQ_DELETE_VALUE(key, name, FALSE, object);
+    deleteValue.Key = key;
+    deleteValue.Name = name;
+    return NTQ_ON_CALLER(ntqDeleteBorrowed, &deleteValue);
+}
+
 /* A default's length: given, or for a string type its own, up to and
  * including the terminator (the list's last one for REG_MULTI_SZ). */
 static ULONG ntqDefaultBytes(PRTL_QUERY_REGISTRY_TABLE entry)
@@ -277,15 +390,16 @@ static ULONG ntqDefaultBytes(PRTL_QUERY_REGISTRY_TABLE entry)
     return 0;
 }
 
-static NTSTATUS ntqQueryValue(PRTL_QUERY_REGISTRY_TABLE entry, HANDLE key, PVOID context, PVOID environment)
+static NTSTATUS ntqQueryValue(PRTL_QUERY_REGISTRY_TABLE entry, HANDLE key, BOOLEAN borrowed, PVOID object,
+                              PVOID context, PVOID environment)
 {
     NTQ_VALUE value;
-    NTSTATUS status = ntqRead(key, entry->Name, 0, &value);
+    NTSTATUS status = ntqRead(key, entry->Name, 0, &value, borrowed);
     if (NT_SUCCESS(status)) {
         UNICODE_STRING name;
         status = ntqDeliver(entry, value.Name, value.Type, value.Data, value.Bytes, context, environment);
         if (NT_SUCCESS(status) && (entry->Flags & RTL_QUERY_REGISTRY_DELETE) && regString(value.Name, &name) == STATUS_SUCCESS)
-            status = regZwDeleteValueKey(key, &name);
+            status = ntqDelete(key, &name, borrowed, object);
         ntqFree(&value);
         return status;
     }
@@ -310,17 +424,18 @@ static NTSTATUS ntqQueryValue(PRTL_QUERY_REGISTRY_TABLE entry, HANDLE key, PVOID
     return (entry->Flags & RTL_QUERY_REGISTRY_REQUIRED) ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_SUCCESS;
 }
 
-static NTSTATUS ntqEnumerate(PRTL_QUERY_REGISTRY_TABLE entry, HANDLE key, PVOID context, PVOID environment)
+static NTSTATUS ntqEnumerate(PRTL_QUERY_REGISTRY_TABLE entry, HANDLE key, BOOLEAN borrowed, PVOID object,
+                             PVOID context, PVOID environment)
 {
     ULONG index = 0;
     NTSTATUS status = STATUS_SUCCESS;
     BOOLEAN any = FALSE;
     if (entry->Flags & RTL_QUERY_REGISTRY_NOVALUE)
-        return entry->QueryRoutine(NULL, 0, NULL, 0, context, entry->EntryContext);
+        return ntqInvoke(entry, NULL, 0, NULL, 0, context);
     for (;;) {
         NTQ_VALUE value;
         UNICODE_STRING name;
-        status = ntqRead(key, NULL, index, &value);
+        status = ntqRead(key, NULL, index, &value, borrowed);
         if (status == STATUS_NO_MORE_ENTRIES) { status = any || !(entry->Flags & RTL_QUERY_REGISTRY_REQUIRED) ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND; break; }
         if (!NT_SUCCESS(status)) break;
         any = TRUE;
@@ -328,7 +443,7 @@ static NTSTATUS ntqEnumerate(PRTL_QUERY_REGISTRY_TABLE entry, HANDLE key, PVOID 
         if (NT_SUCCESS(status) && (entry->Flags & RTL_QUERY_REGISTRY_DELETE)) {
             /* The value must go, or the same index would come back for ever. */
             status = regString(value.Name, &name);
-            if (NT_SUCCESS(status)) status = regZwDeleteValueKey(key, &name);
+            if (NT_SUCCESS(status)) status = ntqDelete(key, &name, borrowed, object);
         } else ++index;
         ntqFree(&value);
         if (!NT_SUCCESS(status)) break;
@@ -336,29 +451,70 @@ static NTSTATUS ntqEnumerate(PRTL_QUERY_REGISTRY_TABLE entry, HANDLE key, PVOID 
     return status;
 }
 
-static NTSTATUS NTAPI ntRtlQueryRegistryValues(ULONG relative, PCWSTR path,
-    PRTL_QUERY_REGISTRY_TABLE table, PVOID context, PVOID environment)
+static BOOLEAN ntqEntry(const RTL_QUERY_REGISTRY_TABLE *entry)
+{
+    return entry->QueryRoutine ||
+        (entry->Flags & (RTL_QUERY_REGISTRY_SUBKEY | RTL_QUERY_REGISTRY_DIRECT));
+}
+
+static BOOLEAN ntqDeleteEntry(const RTL_QUERY_REGISTRY_TABLE *entry)
+{
+    return (entry->Flags & RTL_QUERY_REGISTRY_DELETE) &&
+        !(entry->Flags & RTL_QUERY_REGISTRY_SUBKEY) &&
+        (entry->Name || !(entry->Flags & RTL_QUERY_REGISTRY_NOVALUE));
+}
+
+static BOOLEAN ntqDeletes(const RTL_QUERY_REGISTRY_TABLE *entry)
+{
+    for (; ntqEntry(entry); ++entry)
+        if (ntqDeleteEntry(entry)) return TRUE;
+    return FALSE;
+}
+
+static void ntqClose(HANDLE key, PVOID object)
+{
+    regClose(key);
+    if (object) regRelease(object);
+}
+
+static NTSTATUS ntqWalk(ULONG relative, PCWSTR path,
+    PRTL_QUERY_REGISTRY_TABLE table, PVOID context, PVOID environment, BOOLEAN remoteRoot)
 {
     HANDLE base = NULL, current;
-    BOOLEAN owned = FALSE;
+    PVOID baseObject = NULL, currentObject = NULL;
+    BOOLEAN deletes, owned = FALSE, borrowed = (relative & RTL_REGISTRY_HANDLE) != 0;
     NTSTATUS status;
     if (!table) return STATUS_INVALID_PARAMETER;
-    if (!(relative & RTL_REGISTRY_HANDLE) && !(relative & ~RTL_REGISTRY_OPTIONAL) &&
+    if (!borrowed && !(relative & ~RTL_REGISTRY_OPTIONAL) &&
         (!path || path[0] != '\\')) return STATUS_OBJECT_PATH_SYNTAX_BAD;
     /* The system gives an optional key no more than a plain one (vector 23). */
-    status = regOpenRelative(relative & ~RTL_REGISTRY_OPTIONAL, path, FALSE, &base);
+    relative &= ~RTL_REGISTRY_OPTIONAL;
+    deletes = ntqDeletes(table);
+    if (remoteRoot) {
+        base = (HANDLE)path;       /* Only the caller can use this handle. */
+        status = STATUS_SUCCESS;
+    } else if (!borrowed && deletes)
+        status = ntRegOpen(relative, path, FALSE, KEY_READ, &base);
+    else
+        status = regOpenRelative(relative, path, FALSE, &base);
     if (!NT_SUCCESS(status)) return status;
+    if (!borrowed && deletes) {
+        status = NTQ_REFERENCE(base, &baseObject);
+        if (!NT_SUCCESS(status)) { regClose(base); return status; }
+    }
     current = base;
-    for (; NT_SUCCESS(status) &&
-           (table->QueryRoutine || (table->Flags & (RTL_QUERY_REGISTRY_SUBKEY | RTL_QUERY_REGISTRY_DIRECT))); ++table) {
+    currentObject = baseObject;
+    for (; NT_SUCCESS(status) && ntqEntry(table); ++table) {
+        BOOLEAN borrowedCurrent;
         if ((table->Flags & RTL_QUERY_REGISTRY_DIRECT) && (!table->Name || table->QueryRoutine)) {
             status = STATUS_INVALID_PARAMETER;
             break;
         }
         if (table->Flags & (RTL_QUERY_REGISTRY_TOPKEY | RTL_QUERY_REGISTRY_SUBKEY)) {
-            if (owned) regClose(current);
+            if (owned) ntqClose(current, currentObject);
             owned = FALSE;
             current = base;
+            currentObject = baseObject;
         }
         if (table->Flags & RTL_QUERY_REGISTRY_SUBKEY) {
             UNICODE_STRING name;
@@ -366,16 +522,19 @@ static NTSTATUS NTAPI ntRtlQueryRegistryValues(ULONG relative, PCWSTR path,
             status = table->Name ? regString(table->Name, &name) : STATUS_INVALID_PARAMETER;
             if (!NT_SUCCESS(status)) break;
             InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, base, NULL);
-            status = regZwOpenKey(&current, KEY_READ, &attributes);
+            status = NTQ_OPEN_CHILD(&attributes, remoteRoot, &current);
             if (!NT_SUCCESS(status)) { current = base; break; }
             owned = TRUE;
+            currentObject = NULL;
+            if (deletes) status = NTQ_REFERENCE(current, &currentObject);
             continue;
         }
-        if (!table->Name) status = ntqEnumerate(table, current, context, environment);
-        else status = ntqQueryValue(table, current, context, environment);
+        borrowedCurrent = (BOOLEAN)(borrowed && !owned);
+        if (!table->Name) status = ntqEnumerate(table, current, borrowedCurrent, currentObject, context, environment);
+        else status = ntqQueryValue(table, current, borrowedCurrent, currentObject, context, environment);
     }
-    if (owned) regClose(current);
-    if (!(relative & RTL_REGISTRY_HANDLE)) regClose(base);
+    if (owned) ntqClose(current, currentObject);
+    if (!borrowed) ntqClose(base, baseObject);
     return status;
 }
 #endif

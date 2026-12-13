@@ -1,0 +1,71 @@
+# x64-wks600u.sys.allow: the imports of the x64 WKS600U.SYS, the same with usbd.sys
+# (design record 0088, section 4.3; scripts/check-imports.py; the format in README.md here).
+# Every row is held to the catalogs below, which are the kit's view of each system (record 0088, section 2).
+# XP x64 has a kernel catalog but no usbd.sys catalog; the full list uses the other two.
+# systems: w2k3-x64 vista-x64
+
+ntoskrnl.exe!_vsnprintf
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExAllocatePoolWithTag
+ntoskrnl.exe!ExFreePoolWithTag
+ntoskrnl.exe!ExQueueWorkItem
+ntoskrnl.exe!HalDispatchTable DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!InitializeSListHead
+ntoskrnl.exe!IoAllocateDriverObjectExtension
+ntoskrnl.exe!IoBuildDeviceIoControlRequest
+ntoskrnl.exe!IoConnectInterrupt
+ntoskrnl.exe!IoDisconnectInterrupt
+ntoskrnl.exe!IoDriverObjectType
+ntoskrnl.exe!IoGetDeviceObjectPointer
+ntoskrnl.exe!IoGetDriverObjectExtension
+ntoskrnl.exe!IoGetStackLimits
+ntoskrnl.exe!IoReleaseCancelSpinLock
+ntoskrnl.exe!IofCallDriver
+ntoskrnl.exe!KdDebuggerEnabled DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!KeDelayExecutionThread   the backend guard's wait between tries (lockBackend, wkw600stub.c)
+ntoskrnl.exe!KeAcquireSpinLockRaiseToDpc
+ntoskrnl.exe!KeEnterCriticalRegion
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeLeaveCriticalRegion
+ntoskrnl.exe!KeNumberProcessors DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!KeQueryActiveProcessors
+ntoskrnl.exe!KeReleaseSpinLock
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!MmGetSystemRoutineAddress
+ntoskrnl.exe!MmHighestUserAddress DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!MmSystemRangeStart DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!MmUserProbeAddress DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!NlsMbOemCodePageTag DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!ObfReferenceObject
+ntoskrnl.exe!ObReferenceObjectByName
+ntoskrnl.exe!RtlCompareMemory
+ntoskrnl.exe!RtlEqualUnicodeString
+ntoskrnl.exe!RtlGetVersion   the carrier on NT 5.2 only (record 0127, section 4.1)
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!RtlLookupFunctionEntry   the unwind check of the image in its carrier (record 0127; record 0121, step 6)
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwCreateKey
+ntoskrnl.exe!ZwDeleteKey   the carrier's key removed at unload (record 0127; record 0121)
+ntoskrnl.exe!ZwLoadDriver
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryInformationFile
+ntoskrnl.exe!ZwQuerySystemInformation
+ntoskrnl.exe!ZwQueryValueKey
+ntoskrnl.exe!ZwReadFile
+ntoskrnl.exe!ZwSetInformationFile   the carrier file deleted at unload (record 0127; record 0121)
+ntoskrnl.exe!ZwSetValueKey
+ntoskrnl.exe!ZwUnloadDriver   the carrier unload (record 0127; record 0121, section 3)
+ntoskrnl.exe!ZwWriteFile   the carrier file written (record 0127; record 0121)
+usbd.sys!USBD_CalculateUsbBandwidth
+usbd.sys!USBD_CreateConfigurationRequest
+usbd.sys!USBD_CreateConfigurationRequestEx
+usbd.sys!USBD_GetInterfaceLength
+usbd.sys!USBD_GetPdoRegistryParameter
+usbd.sys!USBD_GetUSBDIVersion
+usbd.sys!USBD_ParseConfigurationDescriptor
+usbd.sys!USBD_ParseConfigurationDescriptorEx
+usbd.sys!USBD_ParseDescriptors
+usbd.sys!USBD_QueryBusTime
+usbd.sys!USBD_RegisterHcFilter

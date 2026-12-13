@@ -16,7 +16,9 @@ reader sees them:
   longer tracked (docs/roadmap.md, task 0.11).
 - A file in EXCEPTIONS below is held to the rule with one part relaxed, for
   the reason written beside it: LF endings where the build or a host relies
-  on them (question 4), or bytes above 0x7F in a third-party notice. An entry
+  on them (question 4), bytes above 0x7F in a third-party notice, or the
+  form feed in an imported file of Microsoft's framework that holds one
+  (design record 0101, question 792). An entry
   that names no listed file, one deleted from the working tree, one marked
   -text, and an LF entry that .gitattributes does not give eol=lf are faults,
   so no named file can escape the check unseen.
@@ -32,6 +34,10 @@ which stays exactly as captured, and a lane's fragment under fragments/<lane>/
 before its first directive). A NOTICE_EXEMPT entry naming no listed file
 is a fault, and so is a Markdown file .gitattributes marks -text, since
 neither its text nor its notice line would be read.
+
+Text files must also be free of merge conflict markers. A line of seven equals
+signs can underline a Markdown heading, so it is only a fault after an opening
+conflict marker in the same file.
 
 Before any file is read the detector runs on cases in memory, each with the
 number of faults it must find; a detector whose catching has not been seen to
@@ -62,9 +68,23 @@ REPO = os.path.normpath(os.path.join(HERE, ".."))
 
 LF = "lf"
 NON_ASCII = "non-ascii"
+FORM_FEED = "form-feed"
+KMDF_FF = ("Microsoft's framework file at commit d9c6040, kept as it arrived "
+           "(design record 0101, question 792); form feeds between functions")
 
 # Each file held to the rule with one part relaxed, and why.
 EXCEPTIONS = {
+    "src/kmdf/upstream/src/framework/kmdf/src/core/fxdpc.cpp": (FORM_FEED, KMDF_FF),
+    "src/kmdf/upstream/src/framework/shared/core/fxdriver.cpp": (FORM_FEED, KMDF_FF),
+    "src/kmdf/upstream/src/framework/shared/core/fxfileobjectapi.cpp": (FORM_FEED, KMDF_FF),
+    "src/kmdf/upstream/src/framework/shared/core/fxirpqueue.cpp": (FORM_FEED, KMDF_FF),
+    "src/kmdf/upstream/src/framework/shared/core/fxworkitem.cpp": (FORM_FEED, KMDF_FF),
+    "src/kmdf/upstream/src/framework/shared/irphandlers/pnp/fxpkgpnp.cpp": (FORM_FEED, KMDF_FF),
+    "src/kmdf/upstream/src/framework/shared/irphandlers/pnp/pnpstatemachine.cpp": (FORM_FEED, KMDF_FF),
+    "src/kmdf/upstream/src/framework/shared/irphandlers/pnp/powerpolicystatemachine.cpp": (FORM_FEED,
+                                                                                         KMDF_FF),
+    "src/kmdf/upstream/src/framework/shared/object/fxuserobject.cpp": (FORM_FEED, KMDF_FF),
+    "src/kmdf/upstream/src/framework/shared/object/fxuserobjectapi.cpp": (FORM_FEED, KMDF_FF),
     "src/installer/QEMUAUD.INF": (LF, "the Makefile adds a CR to every line when it "
                                       "writes build/FEAUDIO/QEMUAUD.INF"),
     "src/installer/cloud-build.sh": (LF, "run by sh on the Linux build host"),
@@ -254,17 +274,28 @@ BINARY_CASES = [
 ]
 
 
-def faults(data, endings="crlf", ascii_only=True):
-    """The faults of one file's bytes, each as "what at offset N (line L,
+def faults(data, endings="crlf", ascii_only=True, form_feed=False):
+    """The faults of one file's text, each as "what at offset N (line L,
     column C)". Lines and columns count from 1; a column counts bytes.
     endings is "crlf" (every line end CR LF) or "lf" (LF alone, no CR)."""
     found = []
     line = 1
     start = 0
+    saw_conflict_start = False
     n = len(data)
     for i in range(n):
         b = data[i]
         what = None
+        if i == start:
+            if data.startswith(b"<<<<<<< ", i):
+                saw_conflict_start = True
+                what = "opening merge conflict marker"
+            elif data.startswith(b">>>>>>> ", i):
+                what = "closing merge conflict marker"
+            elif saw_conflict_start and data.startswith(b"=======", i):
+                end = i + 7
+                if end == n or data.startswith((b"\r\n", b"\n"), end):
+                    what = "merge conflict separator"
         if b >= 0x80:
             if ascii_only:
                 what = "byte 0x%02X, not ASCII" % b
@@ -276,6 +307,8 @@ def faults(data, endings="crlf", ascii_only=True):
         elif b == 0x0A:
             if endings == "crlf" and (i == 0 or data[i - 1] != 0x0D):
                 what = "LF not preceded by CR"
+        elif b == 0x0C and form_feed:
+            pass
         elif b == 0x7F or (b < 0x20 and b != 0x09):
             what = "control byte 0x%02X" % b
         if what is not None:
@@ -290,6 +323,14 @@ def faults(data, endings="crlf", ascii_only=True):
 CASES = [
     ("CRLF text with a TAB", b"A\tB\r\n", "crlf", True, 0),
     ("an empty file", b"", "crlf", True, 0),
+    ("all three merge conflict markers", b"<<<<<<< HEAD\r\n=======\r\n>>>>>>> branch\r\n",
+     "crlf", True, 3),
+    ("a Markdown setext underline", b"Heading\r\n=======\r\n", "crlf", True, 0),
+    ("a setext underline before an opening marker", b"Heading\n=======\n<<<<<<< HEAD\n",
+     "lf", True, 1),
+    ("a closing marker on its own at end of file", b">>>>>>> branch", "crlf", True, 1),
+    ("an equals line with a trailing space", b"<<<<<<< HEAD\r\n======= \r\n",
+     "crlf", True, 1),
     ("a last line with no line end", b"A\r\nB", "crlf", True, 0),
     ("every printable byte", bytes(range(0x20, 0x7F)) + b"\r\n", "crlf", True, 0),
     ("an LF alone", b"A\nB", "crlf", True, 1),
@@ -318,6 +359,14 @@ CASES = [
     ("a control byte in a third-party notice", b"\x00\r\n", "crlf", False, 1),
 ]
 
+# (what, bytes, faults expected) in a file under the form feed exception.
+FF_CASES = [
+    ("a form feed in an imported framework file", b"A\r\n\x0c\r\nB\r\n", 0),
+    ("another control byte there", b"A\x0b\r\n", 1),
+    ("an LF alone there", b"\x0c\n", 1),
+    ("a byte of 0x80 there", b"\x0c\x80\r\n", 1),
+]
+
 
 def self_test():
     for what, data, endings, ascii_only, want in CASES:
@@ -331,6 +380,12 @@ def self_test():
         print("ERROR: text check self-test: the place of a fault is not reported as "
               "offset 5, line 2, column 3. The detector is broken; nothing was checked.")
         return None
+    for what, data, want in FF_CASES:
+        got = len(faults(data, "crlf", True, True))
+        if got != want:
+            print("ERROR: text check self-test: %s: %d faults found, %d expected. "
+                  "The detector is broken; nothing was checked." % (what, got, want))
+            return None
     for what, rel, want in EXCEPTION_CASES:
         got = len(exception_faults({rel: EXCEPTIONS_FAKE[rel]}, EXC_PATHS, EXC_DELETED,
                                    EXC_TEXT, EXC_EOL))
@@ -350,7 +405,7 @@ def self_test():
             print("ERROR: text check self-test: %s: %d faults found, %d expected. "
                   "The -text check is broken; nothing was checked." % (what, got, want))
             return None
-    return len(CASES) + 1 + len(EXCEPTION_CASES) + len(NOTICE_CASES) + len(BINARY_CASES)
+    return len(CASES) + len(FF_CASES) + 1 + len(EXCEPTION_CASES) + len(NOTICE_CASES) + len(BINARY_CASES)
 
 
 def git(root, args, stdin=None):
@@ -449,7 +504,8 @@ def main(argv):
             report.append("  %s: not read: %s" % (rel, e.strerror or e))
             continue
         kind = EXCEPTIONS.get(rel, (None,))[0]
-        found = faults(data, LF if kind == LF else "crlf", kind != NON_ASCII)
+        found = faults(data, LF if kind == LF else "crlf", kind != NON_ASCII,
+                       kind == FORM_FEED)
         if needs_notice(rel, NOTICE_EXEMPT):
             noticed += 1
             found.extend(notice_faults(data))
@@ -465,7 +521,7 @@ def main(argv):
     if report:
         print("ERROR: text check: these files are not ASCII with CRLF line endings and no "
               "control byte but TAB, CR and LF, a document lacks its notice line, or the "
-              "exceptions are out of step:")
+              "exceptions are out of step, or a file contains merge conflict markers:")
         for r in report:
             print(r)
         print("Write a non-ASCII character out in ASCII. LF endings mostly mean a file was "

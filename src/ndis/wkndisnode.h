@@ -17,6 +17,7 @@
 /* Exported: the VMM backend's loader calls it once it has loaded the host
  * (kernel/vxd_loader.c, ndisLookup). */
 VOID NTAPI WkNdisNodes(VOID);
+BOOLEAN WkNdisNodesWanted(VOID);
 
 /* The adapter became ready with its permanent address: its child reported
  * (a new one unless a present one already has that address). */
@@ -33,5 +34,13 @@ void WkNdisNodeParentRemoved(WKN_ADAPTER *a);
 /* An IRP sent to a child: TRUE, with the IRP completed and *result its
  * status, when device is one; FALSE otherwise. */
 BOOLEAN WkNdisNodeDispatch(PDEVICE_OBJECT device, PIRP irp, NTSTATUS *result);
+
+/* wkndis.c (record 0030, section 3.4f): a device the host has just made on a
+ * miniport's driver object, recorded as the host's until its backend reports
+ * its deletion done (FALSE: no memory for the record; the caller deletes the
+ * device); and the deletion of one, which makes it the host's retiring
+ * device from then on. */
+BOOLEAN WkNdisTrackDevice(PDEVICE_OBJECT device);
+VOID WkNdisDeleteHostDevice(PDEVICE_OBJECT device);
 
 #endif

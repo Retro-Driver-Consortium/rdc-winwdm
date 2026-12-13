@@ -15,6 +15,7 @@ typedef struct {
 typedef struct {
     LIST_ENTRY Link;
     AVS_ITEM *Shared;
+    ULONG Refs;
 } AVS_ITEM_REF;
 
 static AVS_ITEM_REF *findItem(AVS_OBJECT *owner, PVOID item)
@@ -37,7 +38,14 @@ NTSTATUS NTAPI KsAddItemToObjectBag(KSOBJECT_BAG bag, PVOID item, PFNKSFREE free
     if (!owner || !item) return STATUS_INVALID_PARAMETER;
     device = owner->Device;
     WkAvsLock(&device->BagLock);
-    if (findItem(owner, item)) {
+    ref = findItem(owner, item);
+    if (ref) {
+        if (ref->Shared->Refs == MAXULONG) {
+            WkAvsUnlock(&device->BagLock);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        ++ref->Refs;
+        ++ref->Shared->Refs;
         WkAvsUnlock(&device->BagLock);
         return STATUS_SUCCESS;
     }
@@ -58,11 +66,12 @@ NTSTATUS NTAPI KsAddItemToObjectBag(KSOBJECT_BAG bag, PVOID item, PFNKSFREE free
                 InsertTailList(&device->BagItems, &shared->Link);
             }
         }
-        if (shared) {
+        if (shared && shared->Refs != MAXULONG) {
             ++shared->Refs;
             ref->Shared = shared;
+            ref->Refs = 1;
             InsertTailList(&owner->Bag, &ref->Link);
-        }
+        } else shared = NULL;
     }
     WkAvsUnlock(&device->BagLock);
     if (shared) return STATUS_SUCCESS;
@@ -71,11 +80,13 @@ NTSTATUS NTAPI KsAddItemToObjectBag(KSOBJECT_BAG bag, PVOID item, PFNKSFREE free
 }
 
 /* The device's bag mutex protects both lists and the shared count. */
-static ULONG detachItem(AVS_ITEM_REF *ref)
+static ULONG detachItem(AVS_ITEM_REF *ref, ULONG count)
 {
     AVS_ITEM *shared = ref->Shared;
-    RemoveEntryList(&ref->Link);
-    if (!--shared->Refs) RemoveEntryList(&shared->Link);
+    ref->Refs -= count;
+    shared->Refs -= count;
+    if (!ref->Refs) RemoveEntryList(&ref->Link);
+    if (!shared->Refs) RemoveEntryList(&shared->Link);
     return shared->Refs;
 }
 
@@ -141,19 +152,23 @@ ULONG NTAPI KsRemoveItemFromObjectBag(KSOBJECT_BAG bag, PVOID item, BOOLEAN free
     AVS_OBJECT *owner = WkAvsObject(bag);
     AVS_ITEM_REF *ref;
     ULONG left = 0;
+    BOOLEAN detached = FALSE;
     if (!owner || !item) return 0;
     WkAvsLock(&owner->Device->BagLock);
     ref = findItem(owner, item);
-    if (ref) left = detachItem(ref);
+    if (ref) {
+        left = detachItem(ref, 1);
+        detached = !ref->Refs;
+    }
     WkAvsUnlock(&owner->Device->BagLock);
     if (!ref) return 0;
-    releaseItem(ref, left, freeItem);
+    if (detached) releaseItem(ref, left, freeItem);
     return left + 1;
 }
 
 VOID WkAvsDrainBag(AVS_OBJECT *object)
 {
-    PKMUTEX lock = &object->Device->BagLock;
+    AVS_MUTEX *lock = &object->Device->BagLock;
     AVS_TRACE(("host: AVStream drain bag %p lock %p\n", object, lock));
     for (;;) {
         AVS_ITEM_REF *ref;
@@ -165,7 +180,7 @@ VOID WkAvsDrainBag(AVS_OBJECT *object)
             return;
         }
         ref = CONTAINING_RECORD(object->Bag.Flink, AVS_ITEM_REF, Link);
-        left = detachItem(ref);
+        left = detachItem(ref, ref->Refs);
         AVS_TRACE(("host: AVStream bag %p detached item %p routine %p refs %u\n",
                    object, ref->Shared->Item, (PVOID)ref->Shared->Free, left));
         WkAvsUnlock(lock);

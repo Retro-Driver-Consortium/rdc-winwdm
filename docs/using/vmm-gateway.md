@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-A draft for the maintainers (accepted as drafted, for wording). How a Win32 program on Windows 95 reaches a WDM driver that `WINWDM.386`'s second stage hosts, in place of `CreateFile` on the driver's own link, which Windows 95 does not route to it. The design is design record 0029; the codes, structures and limits are in `src/include/wk_gate.h`, which a program includes as it is (plain C types).
+How a Win32 program on Windows 95 reaches a WDM driver that `WINWDM.386`'s second stage hosts, in place of `CreateFile` on the driver's own link, which Windows 95 does not route to it. The design is design record 0029; the codes, structures and limits are in `src/include/wk_gate.h`, which a program includes as it is (plain C types).
 
 ## Finding the gateway
 

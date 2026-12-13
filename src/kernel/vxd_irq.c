@@ -1,8 +1,8 @@
 /* Stage 2 of the VMM backend: interrupts through VPICD (design record 0004,
  * section 3.6).
  *
- * The translated vector stage 2 puts in a start IRP is the IRQ number
- * (record 0004, D7), so IoConnectInterrupt takes Vector as the IRQ. One
+ * Stage 2 uses XP PC/AT vector numbers on Windows 95 and the IRQ
+ * number on the 3.x backend (record 0004, D7). One
  * VPICD virtualization serves every hosted interrupt on an IRQ: VPICD
  * calls one handler per virtualization, and the hosted ISRs on the line are
  * called in turn from it, as NT calls the ISRs of a shared line.
@@ -11,8 +11,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "vxd_host.h"
+#include "wdm600irq.h"
 #include "vxd_vmm.h"
 #include "vxd_plat31.h"
+#include "wdxppic.h"
 
 #ifndef WK_HOST_TEST
 /* VPICD 3.x reads the descriptor up to VID_IRET_Time_Out, 28 bytes (VPICD.INC of
@@ -33,6 +35,7 @@ typedef struct _WK_INTERRUPT {
     WK_IRQ *Line;
     PKSERVICE_ROUTINE Routine;
     PVOID Context;
+    ULONG LockToken;
     KIRQL Irql;
     KIRQL SynchronizeIrql;
     BOOLEAN Shared;
@@ -80,16 +83,43 @@ int WK_CDECL WkIrqDispatchByHandle(unsigned long handle)
 static volatile BOOLEAN stopped;
 VOID WkIrqStop(VOID) { stopped = TRUE; }
 
+unsigned WkIrqConnected(unsigned mask)
+{
+    ULONG token = WkPlatDisable();
+    unsigned connected = 0;
+    WK_IRQ *line;
+    if (!stopped) {
+        for (line = lines; line; line = line->Next)
+            if (line->First && line->First->Shared && line->First->Mode == LevelSensitive)
+                connected |= 1U << line->Number;
+    }
+    WkPlatRestore(token);
+    return connected & mask;
+}
+
 int WK_CDECL WkIrqDispatch(unsigned long reference)
 {
     WK_IRQ *line = (WK_IRQ *)reference;
     WK_INTERRUPT *i;
-    KIRQL old = WkIrql;
-    BOOLEAN claimed = FALSE;
+    KIRQL old = WkIrql, lineIrql;
+    BOOLEAN claimed = FALSE, synchronize, level;
     if (stopped) return 0;
-    WkIrql = highestIrql(line);
-    for (i = line->First; i && !claimed; i = i->Next)
-        claimed = i->Routine((PKINTERRUPT)i, i->Context);
+    lineIrql = highestIrql(line);
+    synchronize = (BOOLEAN)(WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED_600);
+    WkIrql = lineIrql;
+    /* VPICD masks hardware interrupts for the whole dispatch. Only the
+     * compatibility IRQL can follow individual ISR synchronization levels.
+     * NT's rule for a shared line (design record 0120, section 3.6): a
+     * level-sensitive line ends at the first routine that claims, since the
+     * line stays asserted for any other device; a latched line calls every
+     * routine, since an edge not serviced now is lost. Every connection of
+     * a line has the line's mode (Wk600ConnectInterrupt). */
+    level = (BOOLEAN)(line->First && line->First->Mode == LevelSensitive);
+    for (i = line->First; i && !(claimed && level); i = i->Next) {
+        if (synchronize)
+            WkIrql = i->SynchronizeIrql > lineIrql ? i->SynchronizeIrql : lineIrql;
+        if (i->Routine((PKINTERRUPT)i, i->Context)) claimed = TRUE;
+    }
     WkIrql = old;
     if (claimed) {
         /* The first claimed interrupt of a line, and every 4096th, go to the
@@ -100,7 +130,7 @@ int WK_CDECL WkIrqDispatch(unsigned long reference)
     return claimed;
 }
 
-static NTSTATUS NTAPI ioConnectInterrupt(PKINTERRUPT *result, PKSERVICE_ROUTINE routine, PVOID context,
+NTSTATUS NTAPI Wk600ConnectInterrupt(PKINTERRUPT *result, PKSERVICE_ROUTINE routine, PVOID context,
     PKSPIN_LOCK lock, ULONG vector, KIRQL irql, KIRQL synchronizeIrql, KINTERRUPT_MODE mode,
     BOOLEAN share, KAFFINITY processors, BOOLEAN floatingSave)
 {
@@ -108,6 +138,10 @@ static NTSTATUS NTAPI ioConnectInterrupt(PKINTERRUPT *result, PKSERVICE_ROUTINE 
     WK_INTERRUPT *interrupt;
     ULONG token;
     (void)lock; (void)processors; (void)floatingSave;
+    if (WkXpPicVectors(WkPlat31VmmVersion()) &&
+        vector >= WK_XP_PIC_BASE && vector < WK_XP_PIC_BASE + WK_XP_PIC_LINES)
+        vector -= WK_XP_PIC_BASE;
+    /* The original Win95 interface also accepted physical IRQ numbers. */
     if (!result || !routine || vector > 15) return STATUS_INVALID_PARAMETER;
     interrupt = WkPoolAllocate(sizeof(*interrupt));
     if (!interrupt) return STATUS_INSUFFICIENT_RESOURCES;
@@ -119,7 +153,9 @@ static NTSTATUS NTAPI ioConnectInterrupt(PKINTERRUPT *result, PKSERVICE_ROUTINE 
     interrupt->Mode = mode;
     for (line = lines; line && line->Number != vector; line = line->Next) ;
     if (line) {
-        if (!share || !line->First->Shared) {
+        /* Record 0120, section 3.6: only a shared connection of the line's
+         * own mode joins, as NT chains only alike interrupts on a vector. */
+        if (!share || !line->First->Shared || line->First->Mode != mode) {
             WkPoolFree(interrupt);
             return STATUS_INVALID_PARAMETER;
         }
@@ -169,7 +205,7 @@ static NTSTATUS NTAPI ioConnectInterrupt(PKINTERRUPT *result, PKSERVICE_ROUTINE 
     return STATUS_SUCCESS;
 }
 
-static VOID NTAPI ioDisconnectInterrupt(PKINTERRUPT object)
+VOID NTAPI Wk600DisconnectInterrupt(PKINTERRUPT object)
 {
     WK_INTERRUPT *interrupt = (WK_INTERRUPT *)object, **link;
     WK_IRQ *line, **lineLink;
@@ -203,16 +239,15 @@ static BOOLEAN NTAPI keSynchronizeExecution(PKINTERRUPT object, PKSYNCHRONIZE_RO
     return result;
 }
 
-/* The lock's state is the masking token, kept per interrupt: these calls
- * do not nest on one interrupt. */
-static ULONG lockTokens[16];
-
+/* Distinct interrupts can nest even on a shared IRQ, so each holds its own
+ * masking token. Reacquiring the same interrupt overwrites its token and
+ * can leave interrupts masked. */
 static KIRQL NTAPI keAcquireInterruptSpinLock(PKINTERRUPT object)
 {
     WK_INTERRUPT *interrupt = (WK_INTERRUPT *)object;
     ULONG token = WkPlatDisable();
     KIRQL old = WkIrql;
-    lockTokens[interrupt->Line->Number & 15] = token;
+    interrupt->LockToken = token;
     WkIrql = interrupt->SynchronizeIrql;
     return old;
 }
@@ -221,7 +256,7 @@ static VOID NTAPI keReleaseInterruptSpinLock(PKINTERRUPT object, KIRQL old)
 {
     WK_INTERRUPT *interrupt = (WK_INTERRUPT *)object;
     WkIrql = old;
-    WkPlatRestore(lockTokens[interrupt->Line->Number & 15]);
+    WkPlatRestore(interrupt->LockToken);
 }
 
 /* ------------------------------------------------------------------ */
@@ -240,13 +275,29 @@ static BOOLEAN pcBus(INTERFACE_TYPE type)
 static ULONG NTAPI halGetInterruptVector(INTERFACE_TYPE type, ULONG bus, ULONG level, ULONG vector,
     PKIRQL irql, PKAFFINITY affinity)
 {
-    (void)bus; (void)vector;
+    BOOLEAN xpPic = WkXpPicVectors(WkPlat31VmmVersion());
     if (irql) *irql = 0;
     if (affinity) *affinity = 0;
     if (!pcBus(type) || level > 15 || !irql || !affinity) return 0;
+    if (WkPlatKind() == WK_PLATFORM_95) {
+        /* The XP standard PC HAL consumes BusInterruptLevel for a
+         * physical PIC route, independent of BusInterruptVector. */
+        if (!xpPic && level != vector) return 0;
+        if (type == PCIBus) {
+            if (!WkResPciIrq(bus, level)) return 0;
+        } else {
+            if (bus) return 0;
+            /* On the two-PIC ISA bus, IRQ2 on an expansion card reaches
+             * IRQ9. Internal IRQ2 is the cascade and cannot be connected. */
+            if (level == 2) {
+                if (type != Isa && type != Eisa) return 0;
+                level = 9;
+            }
+        }
+    }
     *irql = WK_IRQL_OF(level);
     *affinity = 1;
-    return level;
+    return xpPic ? WK_XP_PIC_BASE + level : level;
 }
 
 /* On a PC the bus and the processor see one address; AddressSpace 0 is
@@ -254,9 +305,11 @@ static ULONG NTAPI halGetInterruptVector(INTERFACE_TYPE type, ULONG bus, ULONG l
 static BOOLEAN NTAPI halTranslateBusAddress(INTERFACE_TYPE type, ULONG bus, PHYSICAL_ADDRESS address,
     PULONG space, PPHYSICAL_ADDRESS translated)
 {
-    (void)bus;
     if (!pcBus(type) || !space || !translated || address.HighPart || *space > 1) return FALSE;
     if (*space == 1 && address.LowPart > 0xffff) return FALSE;
+    if (WkPlatKind() == WK_PLATFORM_95 &&
+        (type == PCIBus ? !WkPciBusWindow(bus, *space, address.LowPart) : bus != 0))
+        return FALSE;
     *translated = address;
     return TRUE;
 }
@@ -264,8 +317,8 @@ static BOOLEAN NTAPI halTranslateBusAddress(INTERFACE_TYPE type, ULONG bus, PHYS
 const WK_EXPORT WkInterruptExports[] = {
     { "HalGetInterruptVector", (PVOID)halGetInterruptVector },
     { "HalTranslateBusAddress", (PVOID)halTranslateBusAddress },
-    { "IoConnectInterrupt", (PVOID)ioConnectInterrupt },
-    { "IoDisconnectInterrupt", (PVOID)ioDisconnectInterrupt },
+    { "IoConnectInterrupt", (PVOID)Wk600ConnectInterrupt },
+    { "IoDisconnectInterrupt", (PVOID)Wk600DisconnectInterrupt },
     { "KeSynchronizeExecution", (PVOID)keSynchronizeExecution },
     { "KeAcquireInterruptSpinLock", (PVOID)keAcquireInterruptSpinLock },
     { "KeReleaseInterruptSpinLock", (PVOID)keReleaseInterruptSpinLock },

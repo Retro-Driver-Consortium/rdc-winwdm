@@ -49,11 +49,18 @@ typedef struct {
     PVOID Reserved51[4];
 } WKN_CHARS;
 
+struct WK_ROUTE_A_CALLBACKS;
+struct _WKN_ADAPTER;
+struct WKN_CONTROL;
+
 typedef struct _WKN_DRIVER {
     struct _WKN_DRIVER *Next;
     PDRIVER_OBJECT DriverObject;
     WKN_CHARS Chars;
     BOOLEAN Registered;
+    const struct WK_ROUTE_A_CALLBACKS *RouteA;
+    struct _WKN_ADAPTER *RouteAdapters;
+    struct WKN_CONTROL *RouteControls;
     PVOID Unload;                        /* NdisMRegisterUnloadHandler's, never called (question 345) */
 } WKN_DRIVER;
 
@@ -75,8 +82,9 @@ typedef struct _WKN_WORK {
 
 enum {
     WKN_W_SEND_DONE = 1, WKN_W_REQUEST_DONE, WKN_W_RESET_DONE, WKN_W_RESOURCES, WKN_W_RECEIVE,
-    WKN_W_TRANSFER_DONE, WKN_W_STATUS, WKN_W_STATUS_DONE, WKN_W_RETURNS, WKN_W_TIMER, WKN_W_HANG,
-    WKN_W_WITHDRAW, WKN_W_RETURNED, WKN_W_SHUTDOWN, WKN_W_CANCEL_SEND, WKN_W_ABORT_SEND, WKN_W_CANCEL_DRAIN
+    WKN_W_TRANSFER_DONE, WKN_W_STATUS, WKN_W_STATUS_DONE, WKN_W_RETURNS, WKN_W_TIMER, WKN_W_HANG, WKN_W_INTERRUPT,
+    WKN_W_WITHDRAW, WKN_W_RETURNED, WKN_W_SHUTDOWN, WKN_W_CANCEL_SEND, WKN_W_ABORT_SEND, WKN_W_CANCEL_DRAIN, WKN_W_DMA_COMPLETE,
+    WKN_W_RETIRE
 };
 
 /* The owner of an operation: the instance (its index + 1) and the
@@ -93,6 +101,8 @@ typedef struct _WKN_SEND {
     UCHAR State;
     BOOLEAN Completed;                   /* Item queued by the miniport's completion */
     BOOLEAN CancelRequested, CancelIssued;
+    BOOLEAN Retiring;                    /* retired, its instance not yet told: kept even if completed late */
+    BOOLEAN LateDone;                    /* the miniport completed it while Retiring */
     WKN_STATUS CompleteStatus;
     ULONG ResetGeneration;               /* the adapter's when given to the miniport */
     ULONG GivenTick;                     /* the adapter's hang tick when given */
@@ -100,6 +110,7 @@ typedef struct _WKN_SEND {
     PVOID Cookie, Binding;
     PMDL Mdl;
     WKN_PACKET *Packet;
+    PVOID ScatterList, ScatterAdapter;
     UCHAR Frame[WKN_FRAME_MAX];
 } WKN_SEND;
 
@@ -113,7 +124,7 @@ typedef struct _WKN_REQUEST {
     WKN_WORK Item;                       /* its completion */
     struct _WKN_REQUEST *Next;
     UCHAR State, Kind;
-    BOOLEAN Set, Completed;
+    BOOLEAN Set, Completed, DiagCounted;
     WKN_STATUS Status;
     ULONG Oid, Length, Done, Needed;
     ULONG ResetGeneration;
@@ -163,28 +174,91 @@ typedef struct _WKN_TIMER {
     WKN_WORK Item;
     struct _WKN_TIMER *Next;             /* those past the inline ones */
     WKN_MINIPORT_TIMER *Timer;
+    PVOID FiringContext;
     BOOLEAN Pool;
 } WKN_TIMER;
 
 enum { WKN_PHASE_NEW, WKN_PHASE_INITIALIZING, WKN_PHASE_READY, WKN_PHASE_WITHDRAWN, WKN_PHASE_HALTING, WKN_PHASE_HALTED };
 enum { WKN_RESET_IDLE, WKN_RESET_WANTED, WKN_RESET_RUNNING, WKN_RESET_REPLAYING };
 
+/* The miniport owns Public. The provider's ISR serializes Initializing,
+ * Reconnecting and Deferred with the handoff at DIRQL. DpcRefs uses the
+ * executive interlock. Other mutable fields are under the adapter lock. */
+typedef struct {
+    PVOID Public;
+    PKINTERRUPT Object;
+    KDPC Dpc;
+    KSPIN_LOCK DpcRefsLock;
+    ULONG DpcRefs;
+    WKN_WORK Item;
+    ULONG SyncUsers;
+    BOOLEAN Initializing, Reconnecting, Deferred;
+    BOOLEAN RequestIsr, Closing, Closed, Running, Registered;
+    BOOLEAN HandedOff;                   /* InitializeHandler returned: a later connect is a reset's */
+    BOOLEAN MiniportGone;                /* its halt (or failed initialize) returned: nothing of its entered or written */
+    ULONG Generation;                    /* one more each time a registration reserves Public */
+} WKN_INTERRUPT;
+
+#ifdef WKN_PCI_TRACE
+/* The trace ring's record: the format and exactly the arguments it names,
+ * each kept as its conversion reads it. Seq is its index, compared modulo
+ * 2^32; Committed is set last, once the record is whole; Busy keeps a second
+ * writer of the slot out. */
+#define WKN_PCI_ARGS 6
+typedef struct {
+    volatile ULONG Busy, Committed;
+    volatile UINT Seq;
+    const char *Format;
+    ULONG Count;
+    ULONG_PTR Value[WKN_PCI_ARGS];
+} WKN_PCI_EVENT;
+#endif
+
 /* The functional device object's extension. The miniport block is first:
  * its address is the adapter handle the miniport is given.
  *
- * Except for initialize, halt, transfer, PnP event and shutdown (records
+ * Except for initialize, halt, transfer, ISR, PnP event and shutdown (records
  * 0030 and 0043), the adapter's loop makes the miniport calls: one processor runs
  * it (Running), from the loop's DPC, taking the work items queued to it and
  * then the next send, request, reset or hang check the queues allow. The
  * miniport's completions, indications and timers and the translators' calls
  * only queue work and wake the loop. Lock is the adapter's; the host's lock
  * may be held when it is taken, never the other way round. */
+#include "../include/wk_diag_table.h"
+
 typedef struct _WKN_ADAPTER {
     WKN_MINIPORT_BLOCK Block;
+    WK_DIAG_TICKET DiagTicket;
+    WK_DIAG_ROW DiagRow;
+    ULONG DiagRefresh;
+    BOOLEAN DiagWireless;
     WKN_DRIVER *Driver;
+    struct _WKN_ADAPTER *RouteNext;
     PDEVICE_OBJECT Fdo, Pdo, Lower;
     KSPIN_LOCK Lock;
     UCHAR Phase;
+    PCM_RESOURCE_LIST RawResources, TranslatedResources;
+    struct _WKN_HW_RESOURCE *HardwareResources; /* newest first, under Lock */
+    PVOID CommonDma;
+    struct _WKN_DMA_MAPS *DmaMaps;
+    struct _WKN_DMA_SCATTER *DmaScatter;
+    struct _WKN_DMA_WORK *DmaWork;       /* allocations staged during InitializeHandler */
+    ULONG DmaPending;                    /* admitted async operations, under Lock */
+    BOOLEAN DmaInitialized;
+    WKN_INTERRUPT Interrupt;
+#ifdef WKN_PCI_TRACE
+    KSPIN_LOCK PciTraceLock;
+    ULONG PciTraceLines, PciIsrCalls;
+    ULONG PciRingNext;
+    WKN_PCI_EVENT PciRing[256];          /* trace: the last 256 records */
+    ULONG PciRingDropped;                /* records refused: a format past WKN_PCI_ARGS, or a busy slot */
+    const char *PciResetCause;
+    ULONG PciId;                         /* vendor and device, read at start; 0 when unknown */
+    ULONG PciConfigWriters;              /* hosted configuration writes in progress, under Lock */
+    BOOLEAN PciDumping;                  /* the hang dump's BAR check and register reads, under Lock */
+#endif
+    ULONG PciBus, PciSlot;
+    BOOLEAN PciLocationKnown;
     BOOLEAN Admit;                       /* translators' calls taken (the host's lock) */
     BOOLEAN Live;                        /* in the registry of miniport handles (the host's lock) */
     BOOLEAN Running, DpcQueued;
@@ -230,6 +304,8 @@ typedef struct _WKN_ADAPTER {
     WKN_TIMER TimerInline[WKN_TIMER_INLINE];
     WKN_TIMER *TimerPool;
     WKN_WORK WithdrawItem;
+    WKN_WORK RetireItem;                 /* a surprise removal's held sends retired (stopAdapter) */
+    struct _WKN_SEND *RetireDetached;    /* doRetire: InMiniport as detached in the synchronized step, under Lock */
     WKN_WORK ShutdownItem;
     BOOLEAN Shutdown, ShutdownTaken;     /* IRP marked once; loop has fenced traffic (record 0043, section 3.2) */
     PVOID ShutdownHandler, ShutdownContext;

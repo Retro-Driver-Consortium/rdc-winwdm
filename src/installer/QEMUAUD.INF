@@ -5,6 +5,7 @@ Signature="$CHICAGO$"
 Class=MEDIA
 ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}
 Provider=%Provider%
+DriverVer=12/12/2026,1.3.0.0
 LayoutFile=layout.inf,layout1.inf,layout2.inf
 
 [Manufacturer]

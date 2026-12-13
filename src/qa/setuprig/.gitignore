@@ -1,0 +1,6 @@
+# the rig's donor folders and binaries are staged beside run.py, never tracked
+inputs/
+qemu/
+rig/
+guest/*.EXE
+__pycache__/

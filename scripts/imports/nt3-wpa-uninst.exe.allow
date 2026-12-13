@@ -33,12 +33,14 @@ kernel32.dll!ExitProcess
 kernel32.dll!FindClose
 kernel32.dll!FindFirstFileA
 kernel32.dll!FindNextFileA
+kernel32.dll!FlushFileBuffers   Flushes the NDIS 6.20 record before the file step that depends on it.
 kernel32.dll!GetCommandLineA
 kernel32.dll!GetExitCodeProcess
 kernel32.dll!GetFileAttributesA
 kernel32.dll!GetLastError
 kernel32.dll!GetModuleFileNameA
 kernel32.dll!GetModuleHandleA
+kernel32.dll!GetProcAddress
 kernel32.dll!GetStdHandle
 kernel32.dll!GetTempFileNameA
 kernel32.dll!GetTempPathA
@@ -104,4 +106,6 @@ advapi32.dll!RegCreateKeyA
 advapi32.dll!RegDeleteValueA
 advapi32.dll!RegOpenKeyA
 advapi32.dll!RegQueryValueExA
+advapi32.dll!RegQueryValueExW
 advapi32.dll!RegSetValueExA
+advapi32.dll!RegSetValueExW

@@ -1,0 +1,9 @@
+@echo off
+rem Run with off, on or 600 on separate host starts.
+rem The guest supplies a QEMU pci-testdev (PCI VEN_1B36 DEV_0005).
+a:\hostctl wdm120 %1 > a:\w600cfg.txt
+a:\hostctl install wkw600t a:\wkw600t.sys "PCI\VEN_1B36&DEV_0005" > a:\w600inst.txt
+a:\hostctl start > a:\w600start.txt
+a:\hostctl hold NUL 8 > nul
+a:\hostctl log > a:\w600log.txt
+echo DONE > a:\w600done.txt

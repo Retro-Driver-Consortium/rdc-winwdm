@@ -34,6 +34,14 @@ typedef unsigned long W95STATUS;
 typedef void *W95HANDLE;
 typedef unsigned char W95BOOL;
 
+#if (defined(W95_NDIS_INTERRUPT) && W95_NDIS_INTERRUPT) || defined(WKN95_HOST_TEST)
+/* Caller-owned NDIS_MINIPORT_INTERRUPT storage (NDIS.H). The OSR2
+ * wrapper accesses through offset 4Dh (record 0091). Keep extra space
+ * for the native wrapper, and align it as a DWORD. */
+typedef struct { WKN_U32 Storage[32]; } W95INTERRUPT;
+#define W95_INTERRUPT_LEVEL 0            /* NdisInterruptLevelSensitive (ndis.h) */
+#endif
+
 /* NDIS 3.0's status values not in ndispure.h (the Windows 95 DDK's
  * inc32/ndis.h, docs/references/README.md, "NDIS"). */
 #define W95_NOT_ACCEPTED         0x00010003UL
@@ -83,6 +91,9 @@ void W95API NdisCloseConfiguration(W95HANDLE configuration);
 void W95API NdisMInitializeTimer(WKN_MINIPORT_TIMER *timer, W95HANDLE handle, void *function, void *context);
 void W95API NdisSetTimer(WKN_NDIS_TIMER *timer, unsigned ms);
 void W95API NdisMCancelTimer(WKN_MINIPORT_TIMER *timer, W95BOOL *cancelled);
+#if (defined(W95_NDIS_INTERRUPT) && W95_NDIS_INTERRUPT) || defined(WKN95_HOST_TEST)
+void W95API NdisMDeregisterInterrupt(W95INTERRUPT *interrupt);
+#endif
 void W95API NdisMSendComplete(W95HANDLE handle, WKN_PACKET *packet, W95STATUS status);
 void W95API NdisMSendResourcesAvailable(W95HANDLE handle);
 void W95API NdisMQueryInformationComplete(W95HANDLE handle, W95STATUS status);
@@ -111,6 +122,11 @@ unsigned long W95CDECL Wkn95CmParent(W95DEVNODE *parent, W95DEVNODE devnode, uns
 unsigned long W95CDECL Wkn95CmChild(W95DEVNODE *child, W95DEVNODE devnode, unsigned long flags);
 unsigned long W95CDECL Wkn95CmSibling(W95DEVNODE *sibling, W95DEVNODE devnode, unsigned long flags);
 unsigned long W95CDECL Wkn95CmDeviceId(W95DEVNODE devnode, char *buffer, unsigned long length, unsigned long flags);
+/* Native registration wrapped to preserve the caller's interrupt state. */
+#if (defined(W95_NDIS_INTERRUPT) && W95_NDIS_INTERRUPT) || defined(WKN95_HOST_TEST)
+W95STATUS W95API Wkn95RegisterInterrupt(W95INTERRUPT *interrupt, W95HANDLE handle, unsigned vector,
+    unsigned level, W95BOOL requestIsr, W95BOOL shared, int mode);
+#endif
 /* Interrupts off on the one processor of Windows 95, and back as they were. */
 unsigned long W95CDECL Wkn95Lock(void);
 void W95CDECL Wkn95Unlock(unsigned long flags);
@@ -120,6 +136,13 @@ void W95CDECL Wkn95Unlock(unsigned long flags);
 /* An address written as twelve hexadecimal digits, in either case, and
  * nothing after: 1 and address set, or 0. */
 int Wkn95TextAddress(const char *text, unsigned char address[6]);
+/* The same address from the counted string NdisReadConfiguration gives for
+ * WkNdisAddress, of length bytes (design record 0030, section 3.8, question
+ * 990): 16-bit characters, 24 bytes or 26 with a NUL counted (Windows 95
+ * OSR2's NDIS.VXD), or 8-bit characters, 13 bytes with the NUL counted
+ * (Windows 95 retail's); an even length is never taken as 8-bit characters.
+ * 1 and address set, or 0. No byte past length is read. */
+int Wkn95ValueAddress(const void *buffer, unsigned length, unsigned char address[6]);
 /* The permanent address of a node's device id, WKNDIS\ADAPTER\ and twelve
  * hexadecimal digits (wkndisnode.c), in either case, the digits qualified or
  * not by WINWDM.386's eight digits of the parent's hash and '&'

@@ -1,8 +1,8 @@
 /* WKNDIS3.SYS for NT 3.50, 3.51 and 4.0: the translator that presents each
  * adapter WKNDIS.SYS hosts to the system's NDIS as an NDIS 3.0 miniport
  * (design record 0030, section 3.7). Registered serialized, so that the
- * system's NDIS calls it one handler at a time; every request and send is
- * answered before its handler returns (questions 274 and 275), and what the
+ * system's NDIS calls it one handler at a time. Classified OIDs may pend,
+ * and sends are answered before their handler returns (question 275). What the
  * host gives later is indicated from the miniport's own timer, which the
  * system's NDIS runs as it runs the miniport's other handlers (question
  * 276). The shared part is wkntr.c.
@@ -20,7 +20,8 @@ void __cdecl NdisWriteErrorLogEntry(WKT_HANDLE handle, WKN_U32 code, WKN_U32 cou
 typedef struct {
     WKT_NT Nt;
     WKT_HANDLE Handle;                   /* the system's handle of this miniport adapter */
-    WKN_MINIPORT_TIMER Timer;
+    WKN_MINIPORT_TIMER Timer, OidTimer;
+    WKT_OIDS Oids;
 } MINI;
 
 static WKT_HANDLE wrapper;
@@ -63,10 +64,29 @@ static void status(void *context, unsigned long s)
 static void resetDone(void *context, unsigned long s) { NdisMResetComplete(((MINI *)context)->Handle, s, FALSE); }
 static void resources(void *context) { NdisMSendResourcesAvailable(((MINI *)context)->Handle); }
 
+static void oidDone(void *context, int set, unsigned long status)
+{
+    MINI *m = context;
+    if (set) NdisMSetInformationComplete(m->Handle, status);
+    else NdisMQueryInformationComplete(m->Handle, status);
+}
+
 static VOID WKT_API drainTimer(PVOID s1, PVOID context, PVOID s2, PVOID s3)
 {
     (void)s1; (void)s2; (void)s3;
     WkTrDrain(&((MINI *)context)->Nt.Core);
+}
+
+static VOID WKT_API discoveryTimeout(PVOID s1, PVOID context, PVOID s2, PVOID s3)
+{
+    (void)s1; (void)s2; (void)s3;
+    WkTrOidDiscoveryTimeout(&((MINI *)context)->Nt.Core);
+}
+
+static void startDiscoveryTimer(void *context)
+{
+    MINI *m = context;
+    NdisSetTimer((WKN_NDIS_TIMER *)&m->OidTimer, WKT_OID_DISCOVERY_MS);
 }
 
 /* ------------------------------------------------------------ the miniport's handlers */
@@ -101,8 +121,14 @@ static WKT_STATUS WKT_API initialize(WKT_STATUS *openError, unsigned *selected, 
     m->Nt.Sys.ResetDone = resetDone;
     m->Nt.Sys.SendResources = resources;
     WkTrInit(&m->Nt.Core, &m->Nt.Sys, ++lastId, settings.Major, settings.Minor);
+    m->Oids.Complete = oidDone;
+    m->Oids.DiscoveryTimer = startDiscoveryTimer;
+    m->Oids.Allocate = WktNtAllocate;
+    m->Oids.Free = WktNtFree;
+    m->Nt.Core.Oids = &m->Oids;
     NdisMSetAttributes(handle, m, FALSE, 0);                        /* NdisInterfaceInternal */
     NdisMInitializeTimer(&m->Timer, handle, (WKN_PTR)drainTimer, m);
+    NdisMInitializeTimer(&m->OidTimer, handle, (WKN_PTR)discoveryTimeout, m);
     s = WkTrStart(&m->Nt.Core, settings.HasNumber, settings.Number, settings.WaitSeconds);
     if (s != WKN_SUCCESS) {
         DbgPrint("wkndis3: no hosted adapter to claim within %u seconds\n", settings.WaitSeconds);
@@ -111,6 +137,7 @@ static WKT_STATUS WKT_API initialize(WKT_STATUS *openError, unsigned *selected, 
             /* a claim let go: its timer may have been set; kept as a halt keeps it */
             WKN_U8 cancelled;
             NdisMCancelTimer(&m->Timer, &cancelled);
+            NdisMCancelTimer(&m->OidTimer, &cancelled);
         } else {
             NdisFreeSpinLock(&m->Nt.GatherLock);
             NdisFreeSpinLock(&m->Nt.Lock);
@@ -133,16 +160,23 @@ static VOID WKT_API halt(PVOID context)
     WKN_U8 cancelled;
     WkTrStop(&m->Nt.Core);              /* no callback of the host comes after it, so no kick */
     NdisMCancelTimer(&m->Timer, &cancelled);
+    NdisMCancelTimer(&m->OidTimer, &cancelled);
 }
 
 static WKT_STATUS WKT_API query(PVOID context, WKN_U32 oid, PVOID buffer, WKN_U32 length, WKN_U32 *written, WKN_U32 *needed)
 {
-    return WkTrQuery(&((MINI *)context)->Nt.Core, oid, buffer, length, written, needed);
+    WKT *t = &((MINI *)context)->Nt.Core;
+    WKT_STATUS status = WkTrQuery(t, oid, buffer, length, written, needed);
+    if (status == WKN_NOT_SUPPORTED) status = WkTrForwardOid(t, 0, oid, buffer, length, written, needed);
+    return status;
 }
 
 static WKT_STATUS WKT_API set(PVOID context, WKN_U32 oid, PVOID buffer, WKN_U32 length, WKN_U32 *read, WKN_U32 *needed)
 {
-    return WkTrSet(&((MINI *)context)->Nt.Core, oid, buffer, length, read, needed);
+    WKT *t = &((MINI *)context)->Nt.Core;
+    WKT_STATUS status = WkTrSet(t, oid, buffer, length, read, needed);
+    if (status == WKN_NOT_SUPPORTED) status = WkTrForwardOid(t, 1, oid, buffer, length, read, needed);
+    return status;
 }
 
 static WKT_STATUS WKT_API send(PVOID context, WKN_PACKET *packet, unsigned flags)

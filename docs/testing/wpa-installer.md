@@ -146,7 +146,7 @@ No substitute model is claimed as a rollback reading. R10 must read the
 actual scripts: dependency refusal without side effects, default and
 interactive selection, silent installation, all copy and registration
 failures, partial service-registration failure, failed service removal and
-retry, saved-network deletion, standalone addition and removal, removal
+retry (on Windows NT 4.0 too: the removal now deletes the service there), saved-network deletion, standalone addition and removal, removal
 before NDIS, unsupported-system refusal and advisory descriptions. No
 WKWPA.EXE or WKWPASVC.EXE was written or run here. Their future `reg`,
 `unreg` and `/background` commands are the setup's interface contract.

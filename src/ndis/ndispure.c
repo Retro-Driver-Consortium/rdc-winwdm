@@ -97,6 +97,25 @@ int WkNdisAdapterWithdrawn(WKN_CLAIMS *c, int slot)
     return holder;
 }
 
+int WkNdisAdapterWithdrawnReturn(WKN_CLAIMS *c, int slot, int *returnedSlot)
+{
+    int holder = WkNdisAdapterWithdrawn(c, slot);
+    WKN_INSTANCE *n;
+    unsigned i;
+    *returnedSlot = WKN_NONE;
+    if (!holder || !(n = instanceOf(c, holder, 0)) || !n->Orphan) return holder;
+    for (i = 0; i < WKN_MAX_ADAPTERS; ++i) {
+        WKN_ADAPTER_SLOT *a = &c->Adapter[i];
+        if (!a->Ready || a->Holder || !sameAddress(a->Address, n->Address)) continue;
+        n->Orphan = 0;
+        n->Slot = (int)i;
+        a->Holder = holder;
+        *returnedSlot = (int)i;
+        break;
+    }
+    return holder;
+}
+
 int WkNdisClaim(WKN_CLAIMS *c, int instance, int hasNumber, unsigned number, int exact)
 {
     WKN_INSTANCE *n;

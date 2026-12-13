@@ -58,8 +58,8 @@ build/irp_test: qa/irp_test.c kernel/irp.c host/hirp.c host/hirp.h kernel/nt_leg
 	    -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 build/vmm_remove_test: REMOVE_TARGET = -DWK_VMM
-build/remove_test build/vmm_remove_test: qa/remove_lock_test.c kernel/remove_lock.c kernel/vmm_event.h include/wdm_remove_lock.h qa/remove_host/wdm.h | build
-	$(CC) $(REMOVE_TARGET) -Iqa/remove_host -Iinclude -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
+build/remove_test build/vmm_remove_test: qa/remove_lock_test.c kernel/remove_lock.c kernel/wdremovedbg.c kernel/vmm_event.h kernel/wdremovedbg.h include/wdm_remove_lock.h qa/remove_host/wdm.h | build
+	$(CC) $(REMOVE_TARGET) -DWK_REMOVE_LOCK_TEST -Iqa/remove_host -Iinclude -Ikernel -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
 
 build/resident_test: qa/resident_test.c kernel/resident.c kernel/target.c include/wdm_target.h kernel/resident.h qa/resident_host/wdm.h | build
 	$(CC) -Iqa/resident_host -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
@@ -86,11 +86,56 @@ build/remove_test build/vmm_remove_test: $(WK_CC_HEADERS)
 include mk/ref.mk mk/nt.mk mk/v95.mk mk/w3x.mk mk/w120.mk mk/ndis.mk mk/bld.mk mk/gui.mk mk/wpa.mk mk/wpaprog.mk mk/wpaport.mk
 include mk/wpavxd.mk
 include mk/wkwltest.mk
+include mk/kmdf.mk
+include mk/wkwdfx.mk
+include mk/kmdfldr.mk
+include qa/portcls_lifetime.mk
+include mk/infconv.mk
+
+# The Route C host test includes the WDF table with host import stand-ins.
+build/wkn6load_test: qa/wkn6load_host.h ndis/wkn6wdf.c
 
 # The images build_msvc.py writes: none is made here. A missing one stops the
 # build; its file is not touched, so that a stale image is never taken.
 $(MSVC_IMAGES):
 	@echo "$@ is missing: build it with src/installer/build_msvc.py on the Windows build host and copy its build folder here (README.md, Build on Linux)" >&2; exit 1
+
+# FxDpc::Cancel's own body, cut from Microsoft's fxdpc.cpp, over a fake kernel
+# with the port's KeRemoveQueueDpc of rdckmdfdpc.h (record 0101): a waiting
+# cancel waits for a DPC the NT 5 kernels answered TRUE for while it ran
+# elsewhere. The copy without the port's macro must fail it.
+CHECK_TESTS += build/kmdf_dpc_cancel_test
+build/kmdf_dpc_cancel.h: kmdf/upstream/src/framework/kmdf/src/core/fxdpc.cpp | build
+	test "$$(grep -c 'KeRemoveQueueDpc' $<)" -eq 1
+	awk '{ sub(/\r$$/, "") } /^FxDpc::Cancel\(/ { copy = 1; print "static BOOLEAN UpstreamCancel("; next } \
+	    copy { print } copy && /^}/ { exit }' $< > $@.part
+	grep -q 'KeRemoveQueueDpc(GetDpcPtr())' $@.part
+	mv $@.part $@
+build/kmdf_dpc_cancel_test: qa/kmdf_dpc_cancel_test.c build/kmdf_dpc_cancel.h kmdf/port/rdckmdfdpc.c kmdf/port/rdckmdfdpc.h | build
+	$(CC) -Ibuild -std=c11 -Wall -Wextra -Werror -O2 -DBASELINE $< -o build/kmdf_dpc_cancel_baseline
+	./build/kmdf_dpc_cancel_baseline > build/kmdf_dpc_cancel_baseline.log 2>&1 || true
+	grep -q 'dpc.Runs == 1 && !dpc.Held && flushes == 1' build/kmdf_dpc_cancel_baseline.log
+	$(CC) -Ibuild -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+# Compile the framework's USB request default for both KMDF image types.
+CHECK_TESTS += build/kmdf_usb_default_test
+build/kmdf_usb_default.h: kmdf/upstream/src/framework/shared/targets/usb/fxusbdevice.cpp | build
+	awk '{ sub(/\r$$/, "") } /^FxUsbDevice::GetDefaultMaxTransferSize\(/ { found = 1 } \
+	    found && /^{$$/ { copy = 1; print "static ULONG TransferSize(void)" } \
+	    copy { print } copy && /^}/ { exit }' $< > $@.part
+	test -s $@.part
+	mv $@.part $@
+build/kmdf_usb_default_test: qa/kmdf_usb_default_test.c build/kmdf_usb_default.h kmdf/port/rdckmdfusb.h | build
+	$(CC) -Ibuild -Ikmdf/port -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+CHECK_SELFTESTS += qa/kmdf_98_imports_test.py
+# Setup's own KMDF cold payload on 98 SE and Me (design record 0146).
+CHECK_SELFTESTS += qa/kmdf98_payload_test.py
+# The system-thread join guest probe (design record 0137): source, import list and build group agree.
+CHECK_SELFTESTS += qa/wkthwait_check.py
+# Check the Win32 programs against their own C run time.
+CHECK_SELFTESTS += qa/rt_calls_test.py
+CHECK_SELFTESTS += qa/wifi95/test_lifecycle.py qa/wifi95/test_key_gate.py
 
 # Every part's host tests in the order the fragments add them, then the
 # scripts' own cases; the first to fail stops the check.

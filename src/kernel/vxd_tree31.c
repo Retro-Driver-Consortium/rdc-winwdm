@@ -77,12 +77,16 @@ static BOOLEAN addHex(char *out, ULONG size, ULONG value, ULONG digits)
     t[digits] = 0;
     return add(out, size, t);
 }
-static VOID logLine(const char *a, const char *b, const char *c)
+static VOID logLine(const char *subject, const char *message, const char *driver)
 {
     WkPlatDebug("WINWDM tree: ");
-    WkPlatDebug(a);
-    if (b) WkPlatDebug(b);
-    if (c) WkPlatDebug(c);
+    WkPlatDebugPort(subject);
+    if (driver) {
+        WkPlatDebugPair(message, "named a driver");
+        WkPlatDebugPort(driver);
+    } else {
+        WkPlatDebugPair(message, message + 2);   /* Every message starts with ": ". */
+    }
     WkPlatDebug("\r\n");
 }
 

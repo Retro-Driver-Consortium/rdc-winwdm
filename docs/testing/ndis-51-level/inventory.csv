@@ -1,10 +1,10 @@
 name,class,in_ndis50_library,argument_bytes,host,required
-ArcFilterDprIndicateReceive,filter,yes,16,absent,no
-ArcFilterDprIndicateReceiveComplete,filter,yes,4,absent,no
+ArcFilterDprIndicateReceive,filter,yes,16,supplied,yes
+ArcFilterDprIndicateReceiveComplete,filter,yes,4,supplied,yes
 EthFilterDprIndicateReceive,filter,yes,32,supplied,yes
 EthFilterDprIndicateReceiveComplete,filter,yes,4,supplied,yes
-FddiFilterDprIndicateReceive,filter,yes,36,absent,no
-FddiFilterDprIndicateReceiveComplete,filter,yes,4,absent,no
+FddiFilterDprIndicateReceive,filter,yes,36,supplied,yes
+FddiFilterDprIndicateReceiveComplete,filter,yes,4,supplied,yes
 NDIS_BUFFER_TO_SPAN_PAGES,miniport,yes,4,supplied,yes
 NdisAcquireReadWriteLock,miniport,yes,12,supplied,yes
 NdisAcquireSpinLock,miniport,yes,4,supplied,yes
@@ -106,8 +106,8 @@ NdisGetSystemUpTime,miniport,yes,4,supplied,yes
 NdisGetVersion,miniport,no,0,supplied,yes
 NdisIMAssociateMiniport,intermediate,yes,8,absent,no
 NdisIMCancelInitializeDeviceInstance,intermediate,yes,8,absent,no
-NdisIMCopySendCompletePerPacketInfo,intermediate,yes,8,absent,no
-NdisIMCopySendPerPacketInfo,intermediate,yes,8,absent,no
+NdisIMCopySendCompletePerPacketInfo,intermediate,yes,8,supplied,yes
+NdisIMCopySendPerPacketInfo,intermediate,yes,8,supplied,yes
 NdisIMDeInitializeDeviceInstance,intermediate,yes,4,absent,no
 NdisIMDeregisterLayeredMiniport,intermediate,yes,4,absent,no
 NdisIMGetBindingContext,intermediate,yes,4,absent,no
@@ -273,5 +273,5 @@ NdisWriteErrorLogEntry,miniport,yes,cdecl,supplied,yes
 NdisWriteEventLogEntry,miniport,yes,28,supplied,yes
 NdisWritePciSlotInformation,hardware,yes,20,failing,yes
 NdisWritePcmciaAttributeMemory,hardware,yes,16,failing,yes
-TrFilterDprIndicateReceive,filter,yes,28,absent,no
-TrFilterDprIndicateReceiveComplete,filter,yes,4,absent,no
+TrFilterDprIndicateReceive,filter,yes,28,supplied,yes
+TrFilterDprIndicateReceiveComplete,filter,yes,4,supplied,yes

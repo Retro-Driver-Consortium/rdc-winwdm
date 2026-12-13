@@ -208,17 +208,17 @@ What was run for design record 0043, section 5, and the binder of record
 0044, section 5. Host only, single readings; not run in a guest; task
 6.10-R.
 
-`make check` on the build host's Linux subsystem (`make -C src check`) exited 0, every test of the tree passing; the lines of this work:
+The whole-tree `make -C src check` passed in an earlier WSL run. The following results are from a targeted WSL run of `pebind_test`, `ndis51_test`, `wkndis_test` and `ndis51_inventory selftest`.
 
 ```text
-pebind_test: 47 checks, 0 failures
+pebind_test: 70 checks, 0 failures
 ndis51_test: 1344 checks, 0 failures
-PASS: wkndis_test: 1324 scenario runs, 0 scenarios failing
+PASS: wkndis_test: 2032 scenario runs, 0 scenarios failing
 ndis51_inventory: 24 cases passed
-ndis51_inventory: 276 rows, 184 required, 0 faults; level 5.1 complete
+ndis51_inventory: 276 rows, 192 required, 0 faults; level 5.1 complete
 ```
 
-`wkndis_test`'s 1324 runs are every scenario of the file, each at its own seed count (24 by default, fewer for some older ones), the 18 scenarios of this work among them at 24 (`ndis51-interlocked` holding the interlocked list and add forms above `DISPATCH_LEVEL` and against an interrupted holder):
+`wkndis_test`'s 2032 runs are every scenario of the file, each at its own seed count (24 by default, fewer for some older ones), including the following scenarios. The seven helper cases appended to the table each run one seed. The first 18 each run 24 (`ndis51-interlocked` checks the interlocked list and add forms above `DISPATCH_LEVEL` and against an interrupted holder):
 
 | Scenario |
 |---|
@@ -240,6 +240,13 @@ ndis51_inventory: 276 rows, 184 required, 0 faults; level 5.1 complete
 | ndis51-shutdown-51 |
 | ndis51-shutdown-withdrawn |
 | ndis51-shutdown-deregistered |
+| ndis51-copy-send-complete-info |
+| ndis51-arc-receive |
+| ndis51-arc-complete |
+| ndis51-fddi-receive |
+| ndis51-fddi-complete |
+| ndis51-tr-receive |
+| ndis51-tr-complete |
 
 `ndis51_inventory` holds the host's export table and its runtime table of names (`NdisGetRoutineAddress`'s) to the inventory, and refuses `WKN_NDIS_IMPLEMENTED` 5.1 while a required row is not given.
 
@@ -477,7 +484,7 @@ boot of each system.
 
 For the traffic reading, one QEMU run on each system used `usb-net`
 on the PIIX3 UHCI controller, with the fixture configured to join
-`wkwl-open`. The earlier attempts had either restarted during adapter
+the configured open network. The earlier attempts had either restarted during adapter
 setup or stopped at a source-file prompt before the miniport ran.
 The working fixture INF used the XP DDK's `net557ex.inf` Win9x
 binding layout: the NDIS version metadata under `NDIS`, an `ndis3`
@@ -758,7 +765,7 @@ is the last step that can make fixture initialization return failure.
    and successful publication of `ndis.sys`. Attach QEMU's USB
    Ethernet fixture (0525:A4A2) to PIIX3 UHCI. Install the test INF
    and the First Edition SYS through Have Disk. Set AutoJoin to 5
-   (wkwl-open). Restart if Windows requests it.
+   (the configured open network). Restart if Windows requests it.
 3. Require `FE supplement version 00050000`, `registered 00000000`,
    `FE control registration 00000000` and successful USB start and
    adapter initialization. The fixture imports the supplement and
@@ -1338,6 +1345,28 @@ The final First Edition reading, on the kit with the shared packet routines usin
 
 The Windows 98 First Edition guest of these readings does not survive a warm restart: after Start, Shut Down, Restart the guest stops at the Windows 98 splash screen and does not reach the desktop in 13 minutes, with the NDIS layer and the WPA component installed and equally on a clean overlay with nothing installed and only a boot log enabled (the boot log's last lines are a termination after the USER module loaded). Powering the machine off and starting it cold reaches the desktop in about two minutes of guest time, with the WPA component installed (the "Wireless networks" shortcut present). So the stop is the guest's warm restart under QEMU (`-machine pc,acpi=off`, `-icount`, TCG), not the kit. The First Edition rig therefore power-cycles QEMU between its boots (the rig's starts a, b, c and d) and does not rely on a restart inside a start. A Safe Mode removal of the WPA component was not needed and was not tried.
 
+## Second Edition names in the First Edition table
+
+`WKN50F.SYS` publishes the reader-writer lock trio and `NdisMSetMiniportSecondary`, each with a detector (`WKD00029.SYS` to `WKD00032.SYS`). Binding and calls in a First Edition guest are owed (task 6.10-R).
+
+`NdisMInitializeScatterGatherDma` and `NdisMRemoveMiniport` are written and host-tested in `wkn50fe_test`. Publishing either name would let NT-form images that import it load and fault because the First Edition table has no MDL translation. Question 1051, option (b), keeps both imports refused (design record 0044, section 3.3.2).
+
+One WSL host run of `wkn50fe_test` passed 492 checks, including removal deferral,
+allocation failure, PnP forwarding and restart.
+
+The checks cover the scatter-gather status and absence of allocations, the lock
+layout and IRQL, the secondary refusal, and the removal request, dispatch
+forwarding and cleanup. `wkn51vxd_test` passed 32,195 checks, including the four
+published rows, their detectors and the absence of the two refused names.
+
+A static rebind against the updated catalogs left 25 of 79 vendor images and
+84 of 132 XP inbox images able to resolve on First Edition. With the optional
+WDM supplement the counts were 34 and 88. Both sets of counts match the v1.3
+baseline. All four Rtenic images examined fail to resolve
+`NdisMInitializeScatterGatherDma`, and `rtux86xp.sys` fails to resolve
+`NdisMRemoveMiniport` even with the WDM supplement. This check reads import
+tables only.
+
 ## Interlocked return values on legacy hosts
 
 The source audit used `git grep -in -E 'interlocked(increment|decrement|exchangeadd)' -- src ':!src/wpa/upstream' ':!src/wpa/port/ddk' ':!src/qa/evidence'`. It includes the NDIS names, lower-case implementations, and the separate x86 `Exfi386InterlockedDecrementLong` sign-result API. OK means a discarded result or a zero or sign test. VALUE USE means the caller needs the numeric result. Rows marked No call account for definitions, bindings and other textual matches.
@@ -1412,3 +1441,131 @@ from `NdisQueryPacket` and the first-buffer length and total from the
 supplement. It checks the copied count and bytes against the source
 chain and logs `copy ok` or `copy BAD`. The destination uses a native
 one-packet pool and a 2048-byte buffer. The guest reading is pending.
+
+
+## 29. Unload-handler registration on the Windows 98 NDIS path
+
+The single QEMU reading and retail import and unload-path evidence are
+in `ndis-51-catalogs.md`, section 7. The generated First and Second
+Edition tables include `NdisMRegisterUnloadHandler` with eight stdcall
+argument bytes. `WKD00027.SYS` imports only that name. The 26 prior
+detectors retain their numbers. Me's native export takes precedence.
+
+On a Windows host, MinGW-w64 GCC built the affected C tests using the
+source lists and warning flags in `src/mk/ndis.mk`. The `wkn51`,
+`wkn51route`, `wkn51wdf`, `wkn50fe`, `wkn51lib`, `wkn51lib_safe`, and
+`wkn51vxd` tests passed with 696, 1105, 702, 215, 361, 363, and 27219
+checks respectively. The native library tests cover per-wrapper
+retention, replacement, allocation failure, and explicit clearing.
+The VxD test checks publication on First and Second Edition and
+omission when native Me supplies the name. The native
+`wkn51vxd_alter.py` run caught all altered copies, including two
+unload-registration changes and an incorrect stdcall width. The
+import reader found
+all 26 NDIS imports of `AX88179.SYS` covered by the native plus
+generated names on each system. A guest reading with the updated
+provider is owed.
+
+## WKN51 timer routing in QEMU
+
+Build commit `7c907b8b6`. Each job ran the adopted timer probe once in
+deserialized mode (D) and once in serialized mode (S). The checks covered
+one-shot and periodic delivery, cancellation, the ordinary timer path,
+and callback context, including the context passed to `NdisSetTimerEx`.
+
+| Job | Guest | Machine | Exit | Verdict | `checks.txt` SHA-256 |
+| --- | --- | --- | --- | --- | --- |
+| `wwapprox3-wkn51t-2000-3` | Windows 2000 SP4 | Box 3 | 0 | PASS, D and S, `failures=0` | `aca59608bf0c912dc8dd6821d4489ca0f03d6edc53c224f5e6212884a0d436a7` |
+| `wwapprox3-wkn51t-me-3` | Windows Me | Box 3 | 0 | PASS, D and S, `failures=0` | `23cb4bc7e14a0745d9bb2bfc0b8900ce17b656f990ff2dfdadabd4e03db3fe49` |
+| `wwapprox3-wkn51t-98se-6` | Windows 98 SE | Box 3 | 0 | PASS, D and S, `failures=0` | `abde508057df6f8df4c369a203bb1232c71a479553e902d67956a275c61b64c0` |
+
+**Not read:** a multiprocessor guest, so the serialized mode's order
+against the miniport's other handlers rests on the system's own timer
+and is not shown here; Windows 98 first edition; a vendor's miniport;
+the path taken when a timer's record cannot be allocated. The probe is
+kept outside the repository.
+
+## First and Second Edition binding supplement
+
+Record 0044 sections 3.2.1 and 3.3.2. The static reading compared the PE
+name and ordinal arrays registered by `NDIS.VXD` with the shipped-name
+catalogs. The First Edition array lacks all nine supplement names. The
+Second Edition array lacks the four common names and has all five of
+the First Edition-only names. Me has all nine. The x86 entry points
+show a base-16 counted conversion on Me, a single status write for the
+filter and single return instructions for association and
+re-enumeration on Second Edition. The legacy full-MAC services occupy
+VxD slots 33h through 36h and have no corresponding PE names.
+
+| `NDIS.VXD` image read | SHA-256 |
+| --- | --- |
+| Windows 98 First Edition | `01167350e00b94834137b9f3ca9782603516aa8b912b6f637f5dc9d23a5f9bd6` |
+| Windows 98 Second Edition | `71c52bc6aedd76aed7b6e3d87b413689c3c711a1d896da9fa36435ba1363ff94` |
+| Windows Me | `9e0f9ada90bdc93985858d14a451ab706584ffc4e6f49ba69f48c00c7a332db2` |
+
+`make -C src check-wkn51-bindings` passed on Ubuntu under WSL. The
+First Edition library, both shared library builds, the VxD publication
+model, the Windows 2000 stub and the routed stub ran as host tests.
+The checks exercised the counted conversion, refusal and no-op
+results, output canaries, native priority, detector failure, ordinal
+assignment and routed lookup. The receive check covered native-form
+resolution and NT-form MDL refusal. The generator and companion tests
+checked detector slots 70 through 78, preserved the Windows 2000
+native table and reproduced the INF Converter catalog. The installer
+stand-in list matched the generated detector files.
+The focused VxD mutation check caught a fallback overriding a name
+found by native lookup. The detector-free regression also passed.
+
+The First and Second Edition cancellation shim returns
+`NDIS_STATUS_SUCCESS` (0), as native Me does, with the arguments
+untouched and no allocation. The 9x configuration path normally does
+not deliver a late `MiniportInitialize`. If one arrives for that
+instance, the driver may see an initialization it believed cancelled.
+
+WKX5H covers import binding and call-site ABI and status. Guest readings
+are still owed for the x86 call sites, paired First and Second Edition IM
+bind and teardown including cancellation before initialization, legacy
+receive beyond lookahead, and callers' failure cleanup.
+
+## 30. The FDDI filter library on Me
+
+Design record 0044, section 3.3.4. Host readings only; nothing ran in a
+guest. Targeted WSL builds of the make targets, then the whole
+`make check` (NSIS tests skipped):
+
+```
+ndisfddi_test: 96 checks, 0 failures
+ndisfddi_test: 110 checks, 0 failures        (build/ndisfddi32_test, -m32)
+wkn51lib_test: wkn51 library (legacy mapper): 360 checks, 0 failures
+wkn51lib_safe_test: wkn51 library (safe mapper): 368 checks, 0 failures
+wkn51route_test: wkn51_test: 7491 checks, 0 failures
+wkn51route_diag_test: 110 checks, 0 failures
+wkn51vxd_test: wkn51vxd: 41272 checks, 0 failures
+infconv_test: INF converter: 1188 checks, 0 failures
+```
+
+`ndisfddi_test` reads the library over a counting allocator: creation and
+its allocation failure; opens noted, refused and deleted; the combined
+filter and the filter change action (`ALL_LOCAL` alone calls nothing, a
+refusal restores, pending is kept); address lists sorted, duplicates
+dropped, the union, the maximum, an unchanged union calling nothing, the
+address change action's counts and lists, a refusal and an allocation
+failure; the queries' byte sizes; loopback by class; indications by class
+(directed to the adapter and not, broadcast, a listed and an unlisted
+group, SMT, a runt header and an empty packet, the runt to `PROMISCUOUS`
+and `ALL_LOCAL` bindings), receive-complete once per binding that
+received, and a binding closed during its own indication: the delete
+answers `NDIS_STATUS_CLOSING_INDICATING` and the binding is closed at
+the indication's end with the close action; every block given back. The
+32-bit build also checks the offsets `ffilter.h`'s macros read and the
+open block's byte offsets 24h, 4Ch and 50h.
+
+`wkn51vxd_test` checks the 18 rows: detectors 80 to 97 in name order,
+none in the First Edition table, `WKN51_DETECTOR_COUNT` 97.
+`wkn51vxd_alter.py` holds the export definition to the Windows 2000
+DDK's widths (the two Dpr names also to the XP library's) and catches a
+changed width and a dropped row.
+
+**Owed:** a Me guest reading of an image that imports the names through
+`WKN51M.SYS` and through `WKN51R.SYS`; a Second Edition reading showing
+the native names kept.

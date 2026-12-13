@@ -11,6 +11,7 @@ ntoskrnl.exe!ExAllocatePool
 ntoskrnl.exe!ExAllocatePoolWithTag
 ntoskrnl.exe!ExEventObjectType
 ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!ExGetPreviousMode
 ntoskrnl.exe!ExQueueWorkItem
 ntoskrnl.exe!ExSemaphoreObjectType
 ntoskrnl.exe!IoAcquireCancelSpinLock
@@ -36,6 +37,7 @@ ntoskrnl.exe!IoRegisterDeviceInterface
 ntoskrnl.exe!IoReleaseCancelSpinLock
 ntoskrnl.exe!IoSetDeviceInterfaceState
 ntoskrnl.exe!KeCancelTimer
+ntoskrnl.exe!KeClearEvent
 ntoskrnl.exe!KeGetCurrentThread
 ntoskrnl.exe!KeInitializeDpc
 ntoskrnl.exe!KeInitializeEvent
@@ -47,7 +49,6 @@ ntoskrnl.exe!KeQueryTickCount
 ntoskrnl.exe!KeQueryTimeIncrement
 ntoskrnl.exe!KeReleaseMutex
 ntoskrnl.exe!KeReleaseSemaphore
-ntoskrnl.exe!KeRemoveQueueDpc
 ntoskrnl.exe!KeResetEvent
 ntoskrnl.exe!KeSetEvent
 ntoskrnl.exe!KeSetTimer
@@ -59,8 +60,11 @@ ntoskrnl.exe!MmUnmapLockedPages
 ntoskrnl.exe!ObDereferenceObject
 ntoskrnl.exe!ObReferenceObjectByHandle
 ntoskrnl.exe!ObReferenceObjectByPointer
+ntoskrnl.exe!ObfReferenceObject
 ntoskrnl.exe!PoCallDriver
 ntoskrnl.exe!PoStartNextPowerIrp
+ntoskrnl.exe!ProbeForRead
+ntoskrnl.exe!ProbeForWrite
 ntoskrnl.exe!PsCreateSystemThread
 ntoskrnl.exe!PsTerminateSystemThread
 ntoskrnl.exe!RtlCompareMemory
@@ -70,4 +74,7 @@ ntoskrnl.exe!RtlFreeUnicodeString
 ntoskrnl.exe!RtlInitUnicodeString
 ntoskrnl.exe!ZwClose
 ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryValueKey
 ntoskrnl.exe!ZwSetValueKey
+ntoskrnl.exe!_except_handler3

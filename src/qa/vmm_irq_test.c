@@ -22,6 +22,18 @@ char WkVpicdHardwareThunk[1];
 char WkVpicdHardwareThunk31[1];
 static ULONG platformKind = WK_PLATFORM_95;
 ULONG WkPlatKind(VOID) { return platformKind; }
+static ULONG wdmLevel = WK_WDM_IMPLEMENTED;
+ULONG WkPlat31WdmLevel(VOID) { return wdmLevel; }
+static ULONG vmm4Version = 0x0400;
+ULONG WkPlat31VmmVersion(VOID) { return platformKind == WK_PLATFORM_3X ? 0x030a : vmm4Version; }
+BOOLEAN WkResPciIrq(ULONG bus, ULONG irq)
+{
+    return (bus == 0 && irq >= 3 && irq <= 15) || (bus == 3 && irq == 10);
+}
+BOOLEAN WkPciBusWindow(ULONG bus, ULONG space, ULONG address)
+{
+    return bus == 0 || (bus == 3 && space == 1 && address == 0x3400);
+}
 
 ULONG WkPlatDisable(VOID) { ULONG t = (ULONG)masked; masked = 1; ++maskCalls; return t; }
 VOID WkPlatRestore(ULONG t) { masked = (int)t; }
@@ -84,8 +96,10 @@ int main(void)
 {
     CONNECT connect = (CONNECT)find("IoConnectInterrupt");
     DISCONNECT disconnect = (DISCONNECT)find("IoDisconnectInterrupt");
+    ACQUIRE acquire = (ACQUIRE)find("KeAcquireInterruptSpinLock");
+    RELEASE release = (RELEASE)find("KeReleaseInterruptSpinLock");
     PKINTERRUPT a = NULL, b = NULL, c = NULL, d = NULL;
-    KIRQL old;
+    KIRQL old, inner;
 
     /* The first connection virtualizes the IRQ, shared, with reference data. */
     CHECK(connect(&a, isr, (PVOID)1, NULL, 11, 16, 17, LevelSensitive, TRUE, 1, FALSE) == STATUS_SUCCESS);
@@ -123,7 +137,7 @@ int main(void)
         CHECK(maskedIrq[11] == 1 && defaulted[11] == 1);
         CHECK(connect(&a, isr, (PVOID)1, NULL, 11, 16, 17, LevelSensitive, TRUE, 1, FALSE) == STATUS_SUCCESS);
         ref = lastDescriptor.VID_Hw_Int_Ref;
-        CHECK(connect(&b, isr, (PVOID)2, NULL, 11, 18, 18, LevelSensitive, TRUE, 1, FALSE) == STATUS_SUCCESS);
+        CHECK(connect(&b, isr, (PVOID)2, NULL, 11, 18, 19, LevelSensitive, TRUE, 1, FALSE) == STATUS_SUCCESS);
         CHECK(connect(&f, isr, (PVOID)0, NULL, 11, 16, 16, LevelSensitive, TRUE, 1, FALSE) == STATUS_SUCCESS);
         claim[0] = 1; claim[1] = 0; claim[2] = 1;
         memset(calls, 0, sizeof(calls)); orderCount = 0;
@@ -137,14 +151,35 @@ int main(void)
         orderCount = 0;
         CHECK(WkIrqDispatch(ref) == 0);
         CHECK(orderCount == 3 && eois[11] == 1);
+        wdmLevel = WK_WDM_IMPLEMENTED_600;
+        CHECK(WkIrqDispatch(ref) == 0);
+        CHECK(seenIrql[1] == 18 && seenIrql[2] == 19);
+        CHECK(WkIrql == PASSIVE_LEVEL);
+        wdmLevel = WK_WDM_IMPLEMENTED;
         /* Synchronization masks and raises to the synchronize level. */
         masked = 0;
         CHECK(((SYNC)find("KeSynchronizeExecution"))(a, syncRoutine, (PVOID)9) == TRUE);
         CHECK(syncIrql == 17 && seenMasked == 1 && masked == 0 && WkIrql == PASSIVE_LEVEL);
-        old = ((ACQUIRE)find("KeAcquireInterruptSpinLock"))(b);
-        CHECK(old == PASSIVE_LEVEL && WkIrql == 18 && masked == 1);
-        ((RELEASE)find("KeReleaseInterruptSpinLock"))(b, old);
+        old = acquire(b);
+        CHECK(old == PASSIVE_LEVEL && WkIrql == 19 && masked == 1);
+        release(b, old);
         CHECK(WkIrql == PASSIVE_LEVEL && masked == 0);
+        /* Distinct interrupts on different lines can nest. */
+        old = acquire(a);
+        inner = acquire(d);
+        CHECK(old == PASSIVE_LEVEL && inner == 17 && WkIrql == 20 && masked == 1);
+        release(d, inner);
+        CHECK(WkIrql == 17 && masked == 1);
+        release(a, old);
+        CHECK(WkIrql == PASSIVE_LEVEL && masked == 0);
+        /* Distinct interrupts on shared IRQ 11 must unwind the same way. */
+        old = acquire(a);
+        inner = acquire(b);
+        CHECK(old == PASSIVE_LEVEL && inner == 17 && WkIrql == 19 && masked == 1);
+        release(b, inner);
+        CHECK(WkIrql == 17 && masked == 1);
+        release(a, old);
+        CHECK(masked == 0 && WkIrql == PASSIVE_LEVEL);
         /* Disconnection: the line stays until its last interrupt goes. */
         disconnect(b);
         CHECK(maskedIrq[11] == 1);
@@ -191,10 +226,11 @@ int main(void)
         unsigned t;
         for (t = 0; t < 4; ++t) {
             irql = 0xff; affinity = 99;
-            CHECK(vector(pc[t], 0, 10, 10, &irql, &affinity) == 10 && irql == 17 && affinity == 1);
+            CHECK(vector(pc[t], 0, 10, 10, &irql, &affinity) == 0x3a && irql == 17 && affinity == 1);
             irql = 0xff; affinity = 99;
-            CHECK(vector(pc[t], 0, 0, 0, &irql, &affinity) == 0 && irql == 27 && affinity == 1);
-            CHECK(vector(pc[t], 0, 15, 15, &irql, &affinity) == 15 && irql == 12);
+            CHECK(vector(pc[t], 0, 0, 0, &irql, &affinity) == (pc[t] == PCIBus ? 0 : 0x30) &&
+                  irql == (pc[t] == PCIBus ? 0 : 27) && affinity == (pc[t] == PCIBus ? 0 : 1));
+            CHECK(vector(pc[t], 0, 15, 15, &irql, &affinity) == 0x3f && irql == 12);
         }
         irql = 0xff; affinity = 99;
         CHECK(vector(Isa, 0, 16, 16, &irql, &affinity) == 0 && irql == 0 && affinity == 0);
@@ -202,10 +238,25 @@ int main(void)
         CHECK(vector(MicroChannel, 0, 5, 5, &irql, &affinity) == 0 && irql == 0 && affinity == 0);
         CHECK(vector(TurboChannel, 0, 5, 5, &irql, &affinity) == 0);
         CHECK(vector(Isa, 0, 5, 5, NULL, &affinity) == 0);
+        CHECK(vector(Isa, 0, 2, 2, &irql, &affinity) == 0x39 && irql == 18 && affinity == 1);
+        CHECK(vector(Internal, 0, 2, 2, &irql, &affinity) == 0 && !irql && !affinity);
+        CHECK(vector(Isa, 1, 5, 5, &irql, &affinity) == 0 && !irql && !affinity);
+        CHECK(vector(PCIBus, 3, 10, 10, &irql, &affinity) == 0x3a && irql == 17 && affinity == 1);
+        CHECK(vector(PCIBus, 3, 10, 8, &irql, &affinity) == 0x3a && irql == 17 && affinity == 1);
+        CHECK(vector(PCIBus, 3, 11, 11, &irql, &affinity) == 0 && !irql && !affinity);
         v = vector(PCIBus, 0, 6, 6, &irql, &affinity);
+        CHECK(v == 0x36);
+        CHECK(connect(&g, isr, (PVOID)0, NULL, 0x40, irql, irql, LevelSensitive, TRUE, affinity, FALSE) == STATUS_INVALID_PARAMETER);
         CHECK(connect(&g, isr, (PVOID)0, NULL, v, irql, irql, LevelSensitive, TRUE, affinity, FALSE) == STATUS_SUCCESS);
         CHECK(virtualized[6] == 1 && unmasked[6] == 1);
+        CHECK(WkIrqConnected((1U << 6) | (1U << 9)) == (1U << 6));
         disconnect(g);
+        CHECK(WkIrqConnected(1U << 6) == 0);
+        vmm4Version = 0x040a;
+        CHECK(vector(Isa, 0, 10, 10, &irql, &affinity) == 10 && irql == 17 && affinity == 1);
+        CHECK(connect(&g, isr, (PVOID)0, NULL, 0x3a, irql, irql, LevelSensitive, TRUE, affinity, FALSE) == STATUS_INVALID_PARAMETER);
+        CHECK(vector(Isa, 0, 10, 8, &irql, &affinity) == 0 && !irql && !affinity);
+        vmm4Version = 0x0400;
 
         for (t = 0; t < 4; ++t) {
             bus.QuadPart = 0xfebf0000LL; space = 0; out.QuadPart = 1;
@@ -224,6 +275,44 @@ int main(void)
         space = 0;
         CHECK(!translate(MicroChannel, 0, bus, &space, &out));
         CHECK(!translate(PCIBus, 0, bus, NULL, &out) && !translate(PCIBus, 0, bus, &space, NULL));
+        bus.QuadPart = 0x3400; space = 1;
+        CHECK(translate(PCIBus, 3, bus, &space, &out) && out.QuadPart == 0x3400 && space == 1);
+        out.QuadPart = 1;
+        CHECK(!translate(PCIBus, 4, bus, &space, &out) && out.QuadPart == 1);
+        CHECK(!translate(Isa, 1, bus, &space, &out) && out.QuadPart == 1);
+    }
+    /* Record 0120, section 3.6: a line keeps one mode; a latched line calls
+     * every routine and is EOIed once; a level-sensitive line still ends at
+     * the first claim. */
+    {
+        PKINTERRUPT g = NULL, h = NULL, k = NULL;
+        unsigned long ref;
+        int eoiBefore;
+        CHECK(connect(&g, isr, (PVOID)1, NULL, 13, 16, 16, Latched, TRUE, 1, FALSE) == STATUS_SUCCESS);
+        ref = lastDescriptor.VID_Hw_Int_Ref;
+        CHECK(connect(&k, isr, (PVOID)2, NULL, 13, 16, 16, LevelSensitive, TRUE, 1, FALSE) == STATUS_INVALID_PARAMETER);
+        CHECK(connect(&h, isr, (PVOID)2, NULL, 13, 16, 16, Latched, TRUE, 1, FALSE) == STATUS_SUCCESS);
+        claim[1] = 1; claim[2] = 1;
+        memset(calls, 0, sizeof(calls)); orderCount = 0;
+        eoiBefore = eois[13];
+        CHECK(WkIrqDispatch(ref) == 1);
+        CHECK(calls[1] == 1 && calls[2] == 1 && orderCount == 2 && order[0] == 1 && order[1] == 2);
+        CHECK(eois[13] == eoiBefore + 1 && WkIrql == PASSIVE_LEVEL);
+        /* Only the later routine claims: still called, still one EOI. */
+        claim[1] = 0;
+        CHECK(WkIrqDispatch(ref) == 1 && calls[1] == 2 && calls[2] == 2 && eois[13] == eoiBefore + 2);
+        /* Only the first claims: the later one is still called, the answer
+         * stays claimed (not the last routine's), one EOI. */
+        claim[1] = 1; claim[2] = 0;
+        CHECK(WkIrqDispatch(ref) == 1 && calls[1] == 3 && calls[2] == 3 && eois[13] == eoiBefore + 3);
+        claim[1] = 0;
+        CHECK(WkIrqDispatch(ref) == 0 && calls[1] == 4 && calls[2] == 4 && eois[13] == eoiBefore + 3);
+        disconnect(h);
+        disconnect(g);
+        /* A level-sensitive line refuses a latched joiner. */
+        CHECK(connect(&g, isr, (PVOID)1, NULL, 14, 16, 16, LevelSensitive, TRUE, 1, FALSE) == STATUS_SUCCESS);
+        CHECK(connect(&k, isr, (PVOID)2, NULL, 14, 16, 16, Latched, TRUE, 1, FALSE) == STATUS_INVALID_PARAMETER);
+        disconnect(g);
     }
     /* The gate closed at System_Exit (design record 0038, section 3.5):
      * nothing is called or claimed after it. */
@@ -236,6 +325,7 @@ int main(void)
         calls[1] = 0;
         CHECK(WkIrqDispatch(ref) == 1 && calls[1] == 1);
         WkIrqStop();
+        CHECK(WkIrqConnected(1U << 12) == 0);
         CHECK(WkIrqDispatch(ref) == 0 && calls[1] == 1 && WkIrql == PASSIVE_LEVEL);
         disconnect(g);
     }
@@ -247,7 +337,8 @@ int main(void)
         return 1;
     }
     printf("PASS: %d interrupt checks: one VPICD virtualization per IRQ, shared joins and refusals, ISRs in order "
-           "until one claims at the line's IRQL, EOI only when claimed, synchronization and the interrupt lock "
-           "masked at the synchronize level, the IRQ released with its last interrupt, VPICD 3.x\'s descriptor and its line found by handle, HalGetInterruptVector\'s vector and IRQL connected and HalTranslateBusAddress (design record 0025), nothing called or claimed after the gate closes at the exit (design record 0038), nothing leaked.\n", checks);
+           "until one claims on a level-sensitive line and every ISR on a latched one, a joiner of another mode refused (design record 0120), EOI once and only when claimed, synchronization and the interrupt lock "
+           "masked at the synchronize level, nested locks restore the mask and IRQL on shared and different lines, "
+           "the IRQ released with its last interrupt, VPICD 3.x\'s descriptor and its line found by handle, HalGetInterruptVector\'s vector and IRQL connected and HalTranslateBusAddress (design record 0025), nothing called or claimed after the gate closes at the exit (design record 0038), nothing leaked.\n", checks);
     return 0;
 }

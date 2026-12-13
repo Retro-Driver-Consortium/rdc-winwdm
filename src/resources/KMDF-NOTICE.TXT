@@ -1,0 +1,7 @@
+KMDF framework files in this kit
+
+Setup carries WdfCoInstaller01009.dll, Microsoft's KMDF 1.9 coinstaller, unmodified, with Microsoft's licence terms (WDF-LICENSE.RTF). Those terms are Microsoft's, not the GNU General Public License: the coinstaller is Microsoft's file, and this kit's own licence covers only this kit's own code.
+
+Copyright (c) 2026 Retro Driver Consortium covers this kit's code only. Setup takes wdfldr.sys and wdf01000.sys out of the coinstaller at install time and installs them only after the licence terms are accepted; they are never shipped extracted. KMDF 1.11 is not carried: a finished pair the user supplies can be installed with /KMDF=1.11 /KMDFDIR=folder, under the user's own licence.
+
+Draft wording until the maintainers approve it.

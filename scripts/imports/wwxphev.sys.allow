@@ -1,0 +1,10 @@
+# WWXPHEV.SYS, hard-error mode and device-to-verify probe (record 0090).
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoAllocateIrp
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoFreeIrp
+ntoskrnl.exe!IoGetDeviceToVerify
+ntoskrnl.exe!IoSetHardErrorOrVerifyDevice
+ntoskrnl.exe!IoSetThreadHardErrorMode
+ntoskrnl.exe!KeGetCurrentThread

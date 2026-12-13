@@ -24,12 +24,12 @@ Roadmap task 7.4, for the Explorer installer `src/installer/desktop.nsi` (the in
 - **The reported levels.** DESKTOP and NT3 offer WDM 1.00, 1.05, 1.10 and 1.20 as each system permits (record 0006, section 13). On Windows 95 and NT 4.0, `TargetDriver` extracts the selected image as `WINWDM.386` or `WINWDM.SYS`. On native hosts, the gated WKW120 supplement is a separate selection. ReadLevelSwitches rejects mistyped WDM and NDIS switches with exit code 2.
 - **On NT 4.0.** Setup places Info, the selected driver and NTSVC in the kit folder. The `HOST` folder holds WDMHOST, HOSTCTL, WDMWAVE, WAVETEST and STREAM. `HOSTCTL host register` creates the demand-start WDMHOST service when absent. Setup records ownership with `HostService` and writes the selected settings for the service it created. `NTSVC install` registers the selected kernel driver.
 - **On Windows 95.** Setup places Info, the selected image, PORTCLS, STREAM, KS and the Windows 95 audio files. The `StaticVxD` value under `System\CurrentControlSet\Services\VxD\WDMKIT` names the installed VxD. Setup writes missing level settings in `SYSTEM.INI` and records the values it owns.
-- **Registration and rollback.** Setup creates the desktop shortcut on Windows 95 and NT 4.0. It writes `UNINST.EXE` and an Add/Remove Programs entry for a kit with a base driver or selected add-ons. The base rollback removes the service or VxD registration and the settings it owns before deleting its files. On a native host, `FinishNativeAddon` removes the kit registration and aborts with exit code 2 if every selected add-on failed and its cleanup completed. The uninstaller stays available for successful add-ons and any retained partial installation.
+- **Registration and rollback.** Setup creates the Start menu item (record 0111, section 14) on Windows 95 and NT 4.0. It writes `UNINST.EXE` and an Add/Remove Programs entry for a kit with a base driver or selected add-ons. The base rollback removes the service or VxD registration and the settings it owns before deleting its files. On a native host, `FinishNativeAddon` removes the kit registration and aborts with exit code 2 if every selected add-on failed and its cleanup completed. The uninstaller stays available for successful add-ons and any retained partial installation.
 
 ### 3.2 The optional NDIS component
 
 - **When it exists.** `WITH_NDIS` builds include the NDIS section. `make package` builds DESKTOP with `WITH_NDIS` and `WITH_WPA` and NT3 with `--ndis --wpa` (`src/mk/bld.mk`).
-- **When it is offered.** The components page precedes the reported levels page. Its text reads "The NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it." The NDIS section is off by default. `/NDIS` selects it for unattended Setup. Windows 98 First Edition has no offered layer while its gate is closed. Windows 98 Second Edition, Me and 2000 offer optional WKN51 compatibility.
+- **When it is offered.** The components page precedes the reported levels page. Its text reads "The NDIS layer runs newer NDIS 5 and Windows 7 (NDIS 6.20) network adapter drivers on older Windows." (draft wording). The NDIS section is off by default. `/NDIS` selects it for unattended Setup. Windows 98 First Edition has no offered layer while its gate is closed. Windows 98 Second Edition, Me and 2000 offer optional WKN51 compatibility. The component is labelled "NDIS 5.1 layer (optional)" on Windows 2000 and keeps "NDIS layer (optional)" on Windows 98 Second Edition and Me, where it also carries the NDIS 6.20 route B template. This draft wording was shortened to fit the 9x components list.
 - **What it installs, and where.** Section 3.5. On NT 4.0 the ceiling is written to the kit-owned WDMHOST service. On Windows 95 Setup writes a ceiling in `SYSTEM.INI` if the setting is absent. On Windows 2000, Setup records `Ndis51` and, for an adapter selected with `/NDIS51=SERVICE`, records `Ndis51Service` after adoption. The system's network setup registers the legacy translators when the user adds an adapter.
 - **Failure.** The section stages WKNDIS as `WKNDIS.TMP` in the kit's NDIS folder and uses `Rename` to place it without replacing an existing file. `NdisCleanup` takes back copies and settings owned by the run. A failed component reports its failure, leaving the base driver or other successful components installed. `FinishNativeAddon` handles a native host with no remaining add-on as described in section 3.1.
 - **The other wizard.** NT3 offers NDIS in its `WK_NDIS` build and rolls back the whole install on an NDIS copy failure. The WIN3 development wizard installs its fixed target without an NDIS component or reported levels page. WIN3 returns in release 2 (maintainers, roadmap note to question 304).
@@ -118,15 +118,10 @@ Question 240's original answer (since superseded by question 574) was
 (maintainers: "In release 1"). DESKTOP and NT 3.x Setup identify their own
 installed kit by its uninstall or kit record and a matching kit version.
 Both installers take the release version from `src/installer/kit_version.nsh`.
-On Windows 98, Me and 2000, DESKTOP also admits the pre-maintenance kit
-built from rdc-winwdm commit `f278b91d`. Its uninstall record has the
-WINWDM name, fixed install folder, uninstaller command and icon, with the
-uninstaller present and no version value. Setup records the running kit
-version and uses the existing component records. Installed programs and
-drivers stay at their installed versions. A foreign or malformed record or
-an explicit different version is refused. NT 3.x and the other DESKTOP
-hosts still require a matching version. This amendment applies to the DESKTOP
+NT3 Setup requires the kit ownership marker and a `KIT.VER` containing the current version, CRLF and `RDC WinWDM`. DESKTOP Setup requires `RDC WinWDM` in the uninstall record's `DisplayName`. It checks the recorded version and applies the legacy ownership checks on Windows 98, Me and 2000 when the version value is absent. Both installers refuse kits installed before the rename and direct interactive users to the original uninstaller before changing the installed kit. This amendment applies to the DESKTOP
 and NT 3.x installers.
+
+Setup and Add/Remove Programs show the product as "RDC WinWDM". The archived rdc-winwdm 1.2 kit shows "WINWDM". DESKTOP Setup exits with code 2 when it refuses a kit installed before the rename.
 
 Setup shows installed optional components checked. It adds newly selected
 components and removes deselected ones, leaving the base kit in place.
@@ -167,7 +162,201 @@ for the maintainers.
 
 Host checks cover switches, dependencies, ownership, level writes and
 compilation. Task 7.7-R reads the three-run sequence and removal guards.
-On Windows 98 Second Edition, Me and 2000 it also reads adoption of the
-pre-maintenance kit, preservation of components, levels and saved values,
-and absence of the WDM layer and the two level settings. Read First Edition
+On Windows 98 Second Edition, Me and 2000, verify that Setup refuses the pre-rename kit and preserves its installed components, levels and saved values. It also reads the absence of the WDM layer and the two level settings. Read First Edition
 after the release gate for its NDIS 5.0 supplement opens.
+
+## Amendment - Recovering an interrupted DESKTOP installation
+
+Amendment status: agreed by independent review of the power-cut recovery
+amendment. New installer messages are drafts for the maintainers.
+
+On NT 4.0 an emulator power cut after Setup returned kept the Add/Remove
+entry and lost the kit directory, including its uninstaller. On Windows 95
+the registry can reach disk after the files. Setup needs an on-disk order
+for both cases, and a retry must handle installations left by earlier kits.
+
+### File and registry order
+
+- Write the pending `DESKTOP.VER` receipt before copying the first payload
+  file. On NT, flush the installation volume to commit the new directory
+  entry. On Windows 9x, flush the receipt file. A cut during the copy then
+  leaves evidence that Setup can use to resume installation.
+- Place the base files and write `UNINST.EXE` before registering the kit.
+  On NT, open the volume of the destination with write access and shared
+  read and write access. Call `FlushFileBuffers` and close the volume
+  before registering the services or publishing the uninstall entry.
+  The volume flush includes the directory entries for newly placed files.
+  On Windows 9x, open and flush the placed files individually, including
+  the uninstaller, before writing `StaticVxD` or the uninstall entry.
+- The WDMHOST registration helper first checks for a service of that
+  name. If creating the service, it copies and flushes its target under
+  `System32\drivers` before the service manager writes `ImagePath`.
+  Registration reuses a byte-identical image left by an interrupted run
+  and refuses to replace a different image. If the service appears while
+  the image is being prepared, the helper reports it as already present.
+  `HOSTCTL install` still refreshes the image, with the same volume flush
+  before service creation. Both use a local drive volume.
+  DESKTOP flushes the service keys after registration and the Add/Remove
+  key after writing `HostService` and the display and uninstall values.
+  It flushes the Windows 95 VxD key after writing `StaticVxD`.
+- Open each key with `KEY_QUERY_VALUE` and `KEY_SET_VALUE`, call
+  `RegFlushKey`, and close it. A required flush that fails is a failure
+  of the corresponding file or registration step.
+- The NDIS 6.20 implementation is on the branch for record 0117 and
+  depends on its separate placement and ownership protocol. Commit
+  `42dc8443c` there adds file flushes before recording the completed
+  staged and placed images. DESKTOP flushes the pending key before
+  moving the file into place.
+  The earlier intent records still reach disk before the file operations
+  they authorize. When integrating the branches, retain those barriers.
+
+### Recovery
+
+- With the current display name and version, the DESKTOP kit's
+  `$WINDIR\WINWDM` location and the quoted uninstall command for that
+  location, a missing `UNINST.EXE` selects the first-install path at the
+  recorded location. Setup reports the repair in its details and in
+  an information message with an OK default under `/S`. An entry of
+  another version or form still stops Setup. Legacy maintenance still
+  requires the uninstaller. If a selected native add-on is refused during
+  repair, Setup keeps the kit's records, receipt and uninstaller.
+- A versioned receipt in the kit's folder identifies its own payload if
+  the Add/Remove record was lost. The receipt records whether initial
+  registration is pending or complete. An earlier receiptless base kit may
+  use its existing uninstaller and a byte-for-byte comparison of its
+  DESKTOP base driver against one of this kit's embedded base images.
+  On NT it must also have `NTSVC.EXE`, which DESKTOP alone places in the
+  installation folder. A nonempty folder without ownership evidence
+  is still refused. The retry keeps user files.
+- Keep the existing base WdmKit or StaticVxD registration only when its
+  path is exactly the expected path and the base kit is identified.
+  On NT, when repair keeps the WdmKit service and restores its missing
+  driver image, request a restart after the WdmKit key flush succeeds.
+  A surviving WDMHOST service remains unowned unless its `ImagePath`
+  matches and either the stale entry or a separate field in the receipt
+  records ownership. Recreate a missing owned WDMHOST image from the
+  kit before restoring the mark. A failed retry leaves retained
+  registrations and their payload available for the next run. NDIS
+  cleanup during repair leaves retained translators and WPA in place and takes back a translator the repair itself placed.
+  Setup compares a translator already at its destination with the kit's
+  payload and rolls back only a translator placed by this run. If repair
+  keeps WKNDIS.SYS, an explicitly selected NDIS level is saved for the
+  kit's WDMHOST service or to the Windows 95 setting the kit owns. Windows
+  95 keeps a pre-existing SYSTEM.INI entry when its text is unowned.
+  For 6.20, Setup verifies the retained parent files as in record 0117.
+- If NTSVC launches but reports an installation error on a fresh install,
+  roll back and run `NTSVC remove`. Keep the driver files if removal cannot
+  confirm that the service is gone. A repair failure keeps the pending
+  receipt and driver files for the next run.
+- Windows 95 Setup appends the WdmMaxLevel and NdisMaxLevel ownership
+  marks to the installation receipt and flushes them before writing the
+  corresponding SYSTEM.INI entries. During an NDIS level change the
+  receipt can record both the old and the new text. During repair after
+  a key loss, Setup restores a missing mark only when the current INI
+  text matches the receipt. Uninstall uses the restored marks to remove
+  the settings it owns. Older receipts have no level marks to recover.
+- Uninstall removes the installation receipt with the other kit files.
+  The NT 3.x wizard and its maintenance rules are outside this amendment.
+  The Windows 95 multimedia test switch has its own installation ledger.
+
+### Readings
+
+The DESKTOP policy harness has cases for silent stale-entry repair,
+repair when a native add-on is refused, a retry after key loss with
+the files and receipt kept, and the order of file and registry flushes
+on NT and Windows 95. It keeps the refusal cases for other versions
+and forms.
+
+The queue logs record four single emulator runs with plain /NDIS on
+kit 18342b80. DESKTOP SETUP.EXE has SHA-256
+46ee849b5f2e9b0aad1dfe7e1aeebdb9d31cfe2dfcffc0e344b89018f7cf9108.
+
+| Run | Post-cut reading |
+| --- | --- |
+| nt40-cutplain4 | Payload, receipt, uninstaller, uninstall key and both services present. Uninstall cleared the files and registrations. |
+| nt40-cutplain8 | Payload, receipt, uninstaller, uninstall key and both services present. Uninstall cleared the files and registrations. |
+| nt40-cutplain12 | Inconclusive. The first listing was empty and the initial Setup run was unconfirmed. |
+| w95osr2-cut40 | Payload, receipt, uninstaller, uninstall key and StaticVxD present. Uninstall cleared the files and registrations. |
+
+A later retry in each run restored the deliberately deleted uninstall
+key.
+
+The next single emulator readings used the TEST kit built from
+`aed950a3a61673736759c5c9ccd281e4542886e9`. The runners checked the kit
+and the executable used for each reading.
+
+| Kit file | SHA-256 |
+| --- | --- |
+| `rdc-winwdm-TEST-aed950a3a.zip` | `405d66e9a9679622875ffe6fe8049e63390c64c75526307ea918b4c8195d0813` |
+| `DESKTOP/SETUP.EXE` | `1a61d2885215bf30b7d51ec7c01654eb1837cc8ab596606af826669cf03536ad` |
+| `HOST/HOSTCTL.EXE` | `9cb24bbb60ac08f54a7ace6f4f0ae34b936df6d256599eadbd964a113e428c17` |
+
+| Guest and queue job | Reading |
+| --- | --- |
+| NT 3.51, `setuplockout2-nt351` | HOSTCTL install PASS. It returned 0 and the installed images matched the hashes below. |
+| Windows 2000 SP3, `setuplockout2-w2000` | HOSTCTL install PASS. It returned 0 and the installed images matched the same hashes. |
+| NT 4.0, `setuplockout2-nt40b`, cuts at 4, 8 and 12 s | Setup returned 0 before each cut. After each power cut the files, receipt, uninstaller, uninstall key and WdmKit and WDMHOST registrations were present. Uninstall, reinstall, repair after deletion of the uninstall key and final Uninstall passed on all three legs. Each leg passed 23/24 checks. The failed check expected Setup to be running at the cut. |
+| NT 4.0, `setuplockout2-nt40b`, loaded-driver repair | PASS 25/25. Only `UNINST.EXE` was deleted. After reboot WdmKit was already started. Setup restored the uninstaller and the final Uninstall cleared the checked files and registrations. |
+| Windows 95 OSR2, `setuplockout2-w95osr2b`, cut at 40 s | PASS 18/18. Setup had returned before the power cut. The files, receipt, uninstaller, uninstall key and StaticVxD registration were present. Uninstall, reinstall, repair after deletion of the uninstall key and final Uninstall passed. |
+| Windows 95 OSR2, `setuplockout2-w95osr2b`, repair | PASS through phase 8 (7/7 checks). Only `UNINST.EXE` was deleted. After guest shutdown, the rig required QEMU to report running under `-no-shutdown` and stopped before reboot. |
+| Windows 95 OSR2, `setuplockout2-w95osr2c`, loaded-driver repair | PASS 20/20. Only `UNINST.EXE` was deleted and the uninstall key was kept. After reboot, `WINWDM.386` initialized. `SETUP /S /NDIS` repaired the installation while the driver was loaded and restored the uninstaller. Uninstall cleared the checked files and registrations. |
+| Windows 95 OSR2, `setuplockout2-w95osr2c`, cut at 6 s | Complete install in `CHK1.TXT`, including `DESKTOP.VER`. The uninstall key and StaticVxD registration were present. |
+| Windows 95 OSR2, `setuplockout2-w95osr2c`, cut at 10 s | Complete install in `CHK1.TXT`, including `DESKTOP.VER`. The uninstall key and StaticVxD registration were present. |
+| Windows 95 OSR2, `setuplockout2-w95osr2c`, cut at 14 s | Complete install in `CHK1.TXT`, including `DESKTOP.VER`. The uninstall key and StaticVxD registration were present. |
+| Windows 95 OSR2, `setuplockout2-w95osr2c`, cut at 18 s | Complete install in `CHK1.TXT`, including `DESKTOP.VER`. The uninstall key and StaticVxD registration were present. |
+
+The `setuplockout2-w95osr2c` readings used the same `aed950a3a` TEST kit
+and `SETUP.EXE`. The `setuplockout2-w95osr2c.log` SHA-256 is
+`c2a1812745cf91d954da44e4386903ffa0ea47e71e202bdd38b7fc11e9b8eb83`.
+Each post-cut `CHK1.TXT` listed the same entries under the WINWDM
+folder: `DESKTOP.VER`, `INFO.EXE`, `WINWDM.386`, `PORTCLS.SYS`,
+`STREAM.SYS`, `KS.SYS`, `AUDIO`, `UNINST.EXE`, `NDIS`, `WKNDIS.SYS`,
+`AUDIO\WDMWAV16.DRV`, `NDIS\WKNDIS95.INF` and `NDIS\WKNDIS95.SYS`.
+Setup finished before every cut, so no cut landed during the payload
+copy. Only the host trace and static guards cover the receipt-first
+change. An emulator reading of recovery from a cut during the copy
+is still owed.
+
+The SHA-256 of the installed `WDMHOST.SYS` on both HOSTCTL guests was
+`f748e81e30dfb95f9d25d49baf0b2ffec08058a515945866e44fa91e46ff070e`.
+The SHA-256 of the installed `WKLVLA.SYS` was
+`325b3efc6a71ec2751878615040911105b59d299a582a954cd67513a35444e44`.
+
+The first NT 4.0 job, `setuplockout2-nt40`, is excluded from the
+readings. Its only failed checks used the rig's batch status before
+the Setup child exit code was verified. The direct child exit checks
+in `setuplockout2-nt40b` returned 0.
+
+The three NT 4.0 cuts supersede the inconclusive `nt40-cutplain12`
+reading. They cover power loss after Setup returned, the case this
+amendment began from. Setup returned within 4 s on NT 4.0 and within
+40 s on Windows 95 OSR2, so no cut landed inside Setup; the cuts on
+kit 18342b80 used the same times and were not checked for it.
+
+In the 4 s leg the WDMHOST value `NdisMaxLevel` was absent after the
+cut although Setup had returned 0; the 8 s and 12 s legs had it. Setup
+writes that value after the last flush of the WDMHOST key. An absent
+value reads as NDIS 5.1, the level these runs asked for; a 5.0 choice
+would be lost the same way. Setup now flushes the WDMHOST key after that write, and the uninstall key after
+`NdisMaxLevelWritten` on Windows 95 (record 0117's branch); neither flush is read on a guest.
+
+On Windows 95 the kit's `StaticVxD` was registered at the boot after
+the cut, so the reinstall and the key-loss repair of that leg ran with
+WINWDM.386 loaded; the rig did not assert the load.
+
+Guest readings owed: a power cut during base file copy on NT 4.0
+(at 0.5, 1, 1.5 and 2 s) and Windows 95 OSR2 (5 through 25 s), with
+Setup still running and a partial base payload observed; an NT 4.0
+cut after the Wdm600Files flush and before the uninstall entry is
+written; Windows 95 OSR2 key-loss repair followed by Uninstall with
+both restored level marks; rollback after a nonzero NTSVC exit on
+fresh NT Setup and retention after the same error in repair; repair
+when a native add-on is refused; Windows 98 Second Edition;
+and `HOSTCTL install` on NT 3.1 if a suitable rig is available.
+
+Read later on the kit of `2a535a7cf` (zip 08e1b206), which has the
+Windows 9x uninstaller's log steps: Windows 95 OSR2 with `UNINST.EXE`
+deleted and WINWDM.386 loaded after a restart is repaired by `SETUP /S
+/NDIS` and removed by Uninstall
+(`ndis6opt-r9c.ndis6opt.w95osr2-repair`, 20 of 20); one NT 4.0 cut at
+8 s with NDIS 6.20 (record 0117, section 11).

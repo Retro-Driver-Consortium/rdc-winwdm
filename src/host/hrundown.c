@@ -21,6 +21,7 @@ static void unlink(WH_RD_LIST *list, WH_RD_REG *reg)
  * so that unregistering never needs an allocation that could fail. */
 WH_RD_REG *WhRdRegister(const WH_RD_OPS *ops, WH_RD_LIST *list, int multiple, void *function, void *context)
 {
+    WH_RD_REG **link;
     WH_RD_REG *reg = ops->Alloc(sizeof(*reg));
     if (!reg) return NULL;
     reg->Next = NULL;
@@ -34,8 +35,8 @@ WH_RD_REG *WhRdRegister(const WH_RD_OPS *ops, WH_RD_LIST *list, int multiple, vo
     if (!reg->Waiter) { ops->Free(reg); return NULL; }
     ops->Lock();
     if (!multiple && list->Head) { ops->Unlock(); ops->FreeWaiter(reg->Waiter); ops->Free(reg); return NULL; }
-    reg->Next = list->Head;
-    list->Head = reg;
+    for (link = &list->Head; *link; link = &(*link)->Next) ;
+    *link = reg;
     ops->Unlock();
     return reg;
 }
@@ -46,33 +47,26 @@ static void freeReg(const WH_RD_OPS *ops, WH_RD_REG *reg)
     ops->Free(reg);
 }
 
-unsigned WhRdNotify(const WH_RD_OPS *ops, WH_RD_LIST *list, void *argument1, void *argument2)
+void WhRdNotify(const WH_RD_OPS *ops, WH_RD_LIST *list, void *argument1, void *argument2)
 {
     WH_RD_REG *reg, *next, *done = NULL;
-    unsigned skipped = 0;
-    /* One record from pool, taken before the lock and reused for each
-     * routine in turn: pool is never asked for under the lock, and the lock
-     * is let go only around a routine, while its registration is held by
-     * the notification (Active). Registrations this notification is the last
-     * to leave are taken out of the list at once; after the walk each is
-     * freed, or, when an unregistration waits for it, handed to that
-     * unregistration by its event, which then frees it. */
-    WH_RD_RUNNER *run = ops->Alloc(sizeof(*run));
+    WH_RD_RUNNER run;
+    /* Keep the registration pinned while its callback runs outside the
+     * lock. A stack record makes rundown independent of pool availability. */
+    run.Thread = ops->Thread();
     ops->Lock();
     for (reg = list->Head; reg; reg = next) {
         WH_RD_RUNNER **link;
         next = reg->Next;
         if (reg->Gone) continue;
-        if (!run) { ++skipped; continue; }
-        run->Thread = ops->Thread();
-        run->Next = reg->Runners;
-        reg->Runners = run;
+        run.Next = reg->Runners;
+        reg->Runners = &run;
         ++reg->Active;
         ops->Unlock();
         ops->Invoke(reg->Function, reg->Context, argument1, argument2);
         ops->Lock();
-        for (link = &reg->Runners; *link && *link != run; link = &(*link)->Next) ;
-        if (*link) *link = run->Next;
+        for (link = &reg->Runners; *link && *link != &run; link = &(*link)->Next) ;
+        if (*link) *link = run.Next;
         next = reg->Next;              /* reg is still linked: read again, the list may have changed */
         if (!--reg->Active && reg->Gone) {
             unlink(list, reg);
@@ -81,14 +75,12 @@ unsigned WhRdNotify(const WH_RD_OPS *ops, WH_RD_LIST *list, void *argument1, voi
         }
     }
     ops->Unlock();
-    if (run) ops->Free(run);
     while (done) {
         reg = done;
         done = done->Next;
         if (reg->Waiting) ops->Signal(reg->Waiter);   /* the unregistration frees it */
         else freeReg(ops, reg);
     }
-    return skipped;
 }
 
 int WhRdHolds(const WH_RD_LIST *list, const WH_RD_REG *reg)
@@ -138,15 +130,24 @@ int WhRdUnregister(const WH_RD_OPS *ops, WH_RD_FIND find, void *cookie, WH_RD_RE
     return 0;
 }
 
-void WhDetachWithBarrier(const WH_DETACH_OPS *ops, void *target)
+int WhDeferDelete(void **table, unsigned count, void *device, int attached)
 {
-    void *above;
-    ops->Lock();
-    above = ops->Above(target);
-    if (above) ops->Reference(above);
-    ops->Unlock();
-    ops->Detach(target);
-    ops->Lock();                       /* every walk begun before the detach has ended */
-    ops->Unlock();
-    if (above) ops->Dereference(above);
+    unsigned i, freeSlot = count;
+    if (!attached) return 0;
+    for (i = 0; i < count; ++i) {
+        if (table[i] == device) return 1;
+        if (!table[i] && freeSlot == count) freeSlot = i;
+    }
+    if (freeSlot == count) return -1;
+    table[freeSlot] = device;
+    return 1;
+}
+
+int WhTakeDeferredDelete(void **table, unsigned count, void *device, int attached)
+{
+    unsigned i;
+    if (attached) return 0;
+    for (i = 0; i < count; ++i)
+        if (table[i] == device) { table[i] = NULL; return 1; }
+    return 0;
 }

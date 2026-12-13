@@ -12,6 +12,56 @@ extern NTSTATUS (NTAPI *_imp__ZwOpenFile)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUT
  * prints the result line itself. */
 static ULONG failures;
 
+static UCHAR pattern[300], back[512];
+
+/* A file written and read back. On Windows 95 the bytes each write and read
+ * moved are IFSMgr's count in EAX (record 0008, section 3.4): a write at a
+ * position, a write at the end, a read of the whole and a read at the end. */
+static VOID writeBack(VOID)
+{
+    HANDLE file;
+    IO_STATUS_BLOCK io;
+    OBJECT_ATTRIBUTES attributes;
+    UNICODE_STRING name;
+    LARGE_INTEGER offset;
+    NTSTATUS status;
+    ULONG k, same;
+    for (k = 0; k < sizeof(pattern); ++k) pattern[k] = (UCHAR)('A' + k % 26);
+    RtlInitUnicodeString(&name, L"\\DosDevices\\C:\\XP11WR.TXT");
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    status = ZwCreateFile(&file, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &attributes, &io, NULL,
+                          FILE_ATTRIBUTE_NORMAL, 0, FILE_OVERWRITE_IF,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+    if (!NT_SUCCESS(status)) { ++failures; DbgPrint("WWXPFIL: create %08lx\r\n", status); return; }
+    offset.QuadPart = 0;
+    io.Information = 0xdead;
+    status = ZwWriteFile(file, NULL, NULL, NULL, &io, pattern, 263, &offset, NULL);
+    DbgPrint("WWXPFIL: write at 0 len 263 -> %08lx info %lu (want 263)\r\n", status, (ULONG)io.Information);
+    if (status != STATUS_SUCCESS || io.Information != 263) ++failures;
+    offset.LowPart = FILE_WRITE_TO_END_OF_FILE;
+    offset.HighPart = -1;
+    io.Information = 0xdead;
+    status = ZwWriteFile(file, NULL, NULL, NULL, &io, pattern + 263, sizeof(pattern) - 263, &offset, NULL);
+    DbgPrint("WWXPFIL: write at end len 37 -> %08lx info %lu (want 37)\r\n", status, (ULONG)io.Information);
+    if (status != STATUS_SUCCESS || io.Information != sizeof(pattern) - 263) ++failures;
+    for (k = 0; k < sizeof(back); ++k) back[k] = 0xee;
+    offset.QuadPart = 0;
+    io.Information = 0xdead;
+    status = ZwReadFile(file, NULL, NULL, NULL, &io, back, sizeof(back), &offset, NULL);
+    for (k = 0, same = 0; k < sizeof(pattern); ++k) same += back[k] == pattern[k];
+    DbgPrint("WWXPFIL: reread len 512 -> %08lx info %lu (want 300) same %lu next %02x\r\n",
+             status, (ULONG)io.Information, same, back[sizeof(pattern)]);
+    if (status != STATUS_SUCCESS || io.Information != sizeof(pattern) || same != sizeof(pattern) ||
+        back[sizeof(pattern)] != 0xee) ++failures;
+    offset.QuadPart = sizeof(pattern);
+    io.Information = 0xdead;
+    status = ZwReadFile(file, NULL, NULL, NULL, &io, back, 8, &offset, NULL);
+    DbgPrint("WWXPFIL: reread at 300 len 8 -> %08lx info %lu (want 0)\r\n", status, (ULONG)io.Information);
+    if (status != STATUS_END_OF_FILE || io.Information != 0) ++failures;
+    status = ZwClose(file);
+    if (!NT_SUCCESS(status)) { ++failures; DbgPrint("WWXPFIL: close %08lx\r\n", status); }
+}
+
 static VOID NTAPI check(PVOID context)
 {
     HANDLE file;
@@ -55,6 +105,7 @@ static VOID NTAPI check(PVOID context)
         status = ZwClose(file);
         if (!NT_SUCCESS(status)) { ++failures; DbgPrint("WWXPFIL: close %08lx\r\n", status); }
     }
+    writeBack();
     RtlInitUnicodeString(&name, L"\\DosDevices\\C:\\XP11MISS.TXT");
     status = _imp__ZwOpenFile(&file, GENERIC_READ, &attributes, &io, FILE_SHARE_READ, 0);
     if (status != STATUS_OBJECT_NAME_NOT_FOUND) { ++failures; DbgPrint("WWXPFIL: missing-file open %08lx\r\n", status); }

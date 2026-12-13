@@ -13,7 +13,7 @@ typedef unsigned long WK_AUDIO_U32;
 typedef uint32_t WK_AUDIO_U32;
 #endif
 
-#define WK_AUDIO_VERSION 1
+#define WK_AUDIO_VERSION 2
 #define WK_AUDIO_MAX_DATA 8192
 #define WK_AUDIO_MAX_PINS 128
 
@@ -49,6 +49,7 @@ typedef struct {
 typedef struct {
     WK_AUDIO_HEADER Header;
     WK_AUDIO_U32 Direction;
+    WK_AUDIO_U32 Devnode;
     WK_AUDIO_U32 Stream;
     WK_AUDIO_PIN Pin;
     WK_AUDIO_PCM Client;
@@ -61,6 +62,6 @@ typedef struct {
 } WK_AUDIO_REQUEST;
 
 typedef char WkAudioHeaderSize[sizeof(WK_AUDIO_HEADER) == 4 ? 1 : -1];
-typedef char WkAudioRequestSize[sizeof(WK_AUDIO_REQUEST) == 92 ? 1 : -1];
+typedef char WkAudioRequestSize[sizeof(WK_AUDIO_REQUEST) == 96 ? 1 : -1];
 
 #endif

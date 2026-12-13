@@ -32,8 +32,9 @@
 #define STATUS_CANCELLED_ ((NTSTATUS)0xC0000120L)
 
 #ifndef WKN_DOOR_PROTOCOL
-/* NdisMRegisterDevice, wkndis.c's export. */
-ULONG __stdcall NdisMRegisterDevice(PVOID wrapper, PUNICODE_STRING name, PUNICODE_STRING link,
+/* NdisMRegisterDevice's body, for a device that is the host's own and on no
+ * route's list (wkndis.c; question 976). */
+ULONG WkNdisHostDevice(PVOID wrapper, PUNICODE_STRING name, PUNICODE_STRING link,
     PDRIVER_DISPATCH *major, PDEVICE_OBJECT *device, PVOID *handle);
 #endif
 
@@ -55,6 +56,7 @@ typedef struct {
     BOOLEAN Probed, CurrentKnown;
     ULONG Wireless;
     char Description[WKN_WPA_DESCRIPTION];
+    char Name[WKN_WPA_NAME];             /* the binding's interface GUID, "" when none */
     int Session;                         /* index + 1, 0 when none */
     struct _OP *Probe;                   /* at most one queued or in flight */
 } DOOR;
@@ -71,6 +73,9 @@ typedef struct {
     KTIMER Timer;
     KDPC Dpc;
     WKN_WPA_SESSION *Pure;
+    BOOLEAN Holding;                     /* asked HOLDING: each return holds its writes */
+    BOOLEAN Held;                        /* a returned binding not yet RESUMEd */
+    ULONG OpenSerial;                    /* the binding's serial at OPEN */
 } SESSION;
 
 /* A handle's record (FsContext): fresh, a session's control handle, or its
@@ -90,6 +95,7 @@ typedef struct _OP {
     struct _OP *Next;                    /* in a list to finish once the lock is let go */
     int Kind;
     ULONG Generation;                    /* its session's, 0 for a probe */
+    ULONG Serial;                        /* a set's: the binding it was admitted on */
     ULONG Epoch, Sequence;
     PIRP Irp;                            /* a query's or a set's, completed when it ends */
     ULONG Oid, Length;
@@ -172,6 +178,9 @@ static const char *controlName(ULONG code)
     case WKN_WPA_WAIT: return "WAIT";
     case WKN_WPA_SEND: return "SEND";
     case WKN_WPA_EPOCH: return "EPOCH";
+    case WKN_WPA_BINDING: return "BINDING";
+    case WKN_WPA_HOLDING: return "HOLDING";
+    case WKN_WPA_RESUME: return "RESUME";
     default: return "unknown";
     }
 }
@@ -187,7 +196,7 @@ static void setReply(PIRP irp, ULONG result, ULONG ndis, ULONG epoch, ULONG info
     irp->IoStatus.Status = STATUS_SUCCESS;
     DbgPrint("wknwpa: %s return NTSTATUS 00000000 Result %08lx NDIS %08lx\n",
         controlName(IoGetCurrentIrpStackLocation(irp)->Parameters.DeviceIoControl.IoControlCode),
-        result, ndis);
+        (unsigned long)result, (unsigned long)ndis);
 }
 
 static NTSTATUS completeIrp(PIRP irp, NTSTATUS status)
@@ -260,6 +269,13 @@ static void giveLocked(SESSION *s, OP *op, OP **finish)
     if (op->Expired || s->Door < 0) {
         WkWpaRequestSettled(s->Pure, &op->Req);
         push(finish, op, op->Expired ? WKN_WPA_TIMED_OUT : WKN_WPA_WITHDRAWN);
+        return;
+    }
+    /* A set held in the session's queue reaches only the binding it was
+     * admitted on, and none while the session is held (section 3.11). */
+    if (op->Kind == OP_SET && (s->Held || op->Serial != doors[s->Door].Serial)) {
+        WkWpaRequestSettled(s->Pure, &op->Req);
+        push(finish, op, WKN_WPA_WITHDRAWN);
         return;
     }
     st = WkNdisDoorRequest(doors[s->Door].Adapter, s->Generation, (BOOLEAN)(op->Kind == OP_SET), op->Oid, op->Data,
@@ -410,7 +426,7 @@ static ULONG probe(int door, ULONG serial, ULONG oid, PVOID out, ULONG capacity,
         if (st != WKN_PENDING) doors[door].Probe = NULL;
     }
     KeReleaseSpinLock(&doorLock, old);
-    DbgPrint("wknwpa: probe %08lx submit %08lx\n", oid, st);
+    DbgPrint("wknwpa: probe %08lx submit %08lx\n", (unsigned long)oid, (unsigned long)st);
     if (st == WKN_PENDING) {
         /* The host can still complete after this caller leaves. Its owner
          * keeps the event and answer alive, and prevents a queue of retries. */
@@ -421,7 +437,7 @@ static ULONG probe(int door, ULONG serial, ULONG oid, PVOID out, ULONG capacity,
             *done = op->Done < capacity ? op->Done : capacity;
             copy(out, op->Data, *done);
         } else {
-            DbgPrint("wknwpa: probe %08lx wait NTSTATUS %08lx\n", oid, (ULONG)waited);
+            DbgPrint("wknwpa: probe %08lx wait NTSTATUS %08lx\n", (unsigned long)oid, (unsigned long)(ULONG)waited);
             st = WKN_REQUEST_ABORTED;
         }
         releaseProbe(op);
@@ -433,8 +449,10 @@ static ULONG probe(int door, ULONG serial, ULONG oid, PVOID out, ULONG capacity,
 
 /* What the door tells of an adapter: its name, its current address and
  * whether it is an 802.11 one, asked once per ready (the last again while
- * unknown), at PASSIVE_LEVEL. */
-static void probeDoor(int door)
+ * unknown), at PASSIVE_LEVEL. With want not 0, only while the slot still
+ * holds the binding of that serial: every probe is submitted, and every
+ * answer kept, for that serial alone (probe checks it under the lock). */
+static void probeDoorAt(int door, ULONG want)
 {
     KIRQL old;
     ULONG serial, st, done, wireless = WKN_WPA_UNKNOWN;
@@ -443,6 +461,10 @@ static void probeDoor(int door)
     UCHAR current[6], answer[36];
     KeAcquireSpinLock(&doorLock, &old);
     serial = doors[door].Serial;
+    if (want && (!doors[door].Adapter || serial != want)) {
+        KeReleaseSpinLock(&doorLock, old);
+        return;
+    }
     probed = doors[door].Probed;
     currentKnown = doors[door].CurrentKnown;
     known = doors[door].Adapter && doors[door].Wireless != WKN_WPA_UNKNOWN;
@@ -485,6 +507,11 @@ static void probeDoor(int door)
     KeReleaseSpinLock(&doorLock, old);
 }
 
+static void probeDoor(int door)
+{
+    probeDoorAt(door, 0);
+}
+
 /* The adapter's own admission taken by a session that starts or comes back
  * on it: a protocol binding's reset begun, or failed, before the session knew
  * of it holds for the session (WkNdisDoorAdmission); the door's lock held. */
@@ -505,18 +532,32 @@ static void takeAdmissionLocked(SESSION *s, int door)
 
 void WkNdisDoorReady(struct _WKN_ADAPTER *a, unsigned number, const UCHAR permanent[6])
 {
+    WkNdisDoorReadyNamed(a, number, permanent, NULL);
+}
+
+void WkNdisDoorReadyNamed(struct _WKN_ADAPTER *a, unsigned number, const UCHAR permanent[6], const char *name)
+{
     KIRQL old;
     int i, door = -1;
     PIRP wait = NULL;
     KeAcquireSpinLock(&doorLock, &old);
-    for (i = 0; i < DOORS && door < 0; ++i) if (!doors[i].Adapter) door = i;
+    /* Serials are never given twice: once the last is given, no binding is
+     * published again until the driver is loaded anew (section 3.11). */
+    if (nextSerial != 0xFFFFFFFFUL)
+        for (i = 0; i < DOORS && door < 0; ++i) if (!doors[i].Adapter) door = i;
     if (door >= 0) {
         DOOR *d = &doors[door];
         zero(d, sizeof(*d));
         d->Adapter = a;
         d->Number = number;
-        d->Serial = ++nextSerial;
+        d->Serial = ++nextSerial;   /* never 0: the last serial is not passed (below) */
         copy(d->Permanent, permanent, 6);
+        /* Told before any List can show the adapter, so BINDING never answers
+         * for a binding whose name is still to come. */
+        if (name) {
+            copy(d->Name, name, WKN_WPA_NAME - 1);
+            d->Name[WKN_WPA_NAME - 1] = 0;
+        }
         /* A session whose adapter was withdrawn is given this one when its
          * permanent address is the same (section 3.3, "The session"). */
         for (i = 0; i < SESSIONS; ++i) {
@@ -524,6 +565,9 @@ void WkNdisDoorReady(struct _WKN_ADAPTER *a, unsigned number, const UCHAR perman
             if (s->Used && s->Door < 0 && same6(s->Permanent, permanent)) {
                 s->Door = door;
                 d->Session = i + 1;
+                /* a held session writes nothing to the binding it is given
+                 * back until the client has resumed it (section 3.11) */
+                if (s->Holding) s->Held = TRUE;
                 WkWpaReturned(s->Pure, 0);
                 takeAdmissionLocked(s, door);   /* a reset begun or failed on the new binding before it was told */
                 wait = takeWaitLocked(s, FALSE);
@@ -618,7 +662,8 @@ void WkNdisDoorRequestDone(PVOID cookie, ULONG generation, ULONG status, const V
     op->Needed = needed;
     if (op->Kind != OP_SET && data && n) copy(op->Data, data, n);
     if (op->Kind == OP_PROBE) {
-        DbgPrint("wknwpa: probe %08lx completed NDIS %08lx bytes %lu\n", op->Oid, status, done);
+        DbgPrint("wknwpa: probe %08lx completed NDIS %08lx bytes %lu\n",
+            (unsigned long)op->Oid, (unsigned long)status, (unsigned long)done);
         KeAcquireSpinLock(&doorLock, &old);
         if (doors[op->ProbeDoor].Probe == op) doors[op->ProbeDoor].Probe = NULL;
         KeReleaseSpinLock(&doorLock, old);
@@ -716,6 +761,34 @@ static NTSTATUS doList(PIRP irp)
     return STATUS_SUCCESS;
 }
 
+/* BINDING: the interface GUID of one listed adapter's binding (section 3.11). */
+static NTSTATUS doBinding(PIRP irp)
+{
+    WKN_WPA_BINDING_REPLY *r = irp->AssociatedIrp.SystemBuffer;
+    ULONG number = ((WKN_WPA_BINDING_REQUEST *)irp->AssociatedIrp.SystemBuffer)->Adapter;
+    char name[WKN_WPA_NAME];
+    KIRQL old;
+    ULONG result = WKN_WPA_NO_ADAPTER;
+    int i;
+    zero(name, sizeof(name));
+    KeAcquireSpinLock(&doorLock, &old);
+    for (i = 0; i < DOORS; ++i)
+        if (doors[i].Adapter && doors[i].Number == number) {
+            result = doors[i].Name[0] ? WKN_WPA_OK : WKN_WPA_REFUSED;
+            copy(name, doors[i].Name, sizeof(name));
+            break;
+        }
+    KeReleaseSpinLock(&doorLock, old);
+    if (result != WKN_WPA_OK) {
+        setReply(irp, result, 0, 0, sizeof(WKN_WPA_REPLY));
+    } else {
+        setReply(irp, WKN_WPA_OK, 0, 0, sizeof(*r));
+        copy(r->Name, name, sizeof(r->Name));
+    }
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS doOpen(PIRP irp, HANDLE_RECORD *h)
 {
     WKN_WPA_OPEN_REQUEST q = *(WKN_WPA_OPEN_REQUEST *)irp->AssociatedIrp.SystemBuffer;
@@ -743,9 +816,12 @@ static NTSTATUS doOpen(PIRP irp, HANDLE_RECORD *h)
     if (result == WKN_WPA_OK) {
         SESSION *s = &sessions[slot];
         s->Used = TRUE;
+        s->Holding = FALSE;
+        s->Held = FALSE;
         if (!++nextGeneration) ++nextGeneration;          /* 0 is a probe's */
         s->Generation = nextGeneration;
         s->Door = door;
+        s->OpenSerial = doors[door].Serial;
         copy(s->Permanent, doors[door].Permanent, 6);
         s->Control = IoGetCurrentIrpStackLocation(irp)->FileObject;
         s->Events = NULL;
@@ -840,8 +916,10 @@ static NTSTATUS doRequest(PIRP irp, HANDLE_RECORD *h, BOOLEAN set)
     else {
         epoch = s->Pure->Epoch;
         result = WkWpaAdmit(s->Pure);
+        if (result == WKN_WPA_OK && set && (s->Held || s->Door < 0)) result = WKN_WPA_WITHDRAWN;
         if (result == WKN_WPA_OK) {
             op->Generation = s->Generation;
+            op->Serial = s->Door >= 0 ? doors[s->Door].Serial : 0;
             if (!bounded) {
                 op->Irp = irp;
                 IoMarkIrpPending(irp);       /* before the host may complete it */
@@ -887,7 +965,7 @@ static NTSTATUS doSend(PIRP irp, HANDLE_RECORD *h)
     else {
         epoch = s->Pure->Epoch;
         result = WkWpaAdmit(s->Pure);
-        if (result == WKN_WPA_OK && (s->Door < 0 || !doors[s->Door].CurrentKnown)) result = WKN_WPA_WITHDRAWN;
+        if (result == WKN_WPA_OK && (s->Door < 0 || !doors[s->Door].CurrentKnown || s->Held)) result = WKN_WPA_WITHDRAWN;
         if (result == WKN_WPA_OK) result = WkWpaCheckSend(frame, q.Length, doors[s->Door].Current);
         if (result == WKN_WPA_OK) result = WkWpaSendPut(s->Pure, q.Epoch, &sequence);
         if (result == WKN_WPA_OK) {
@@ -913,6 +991,83 @@ static NTSTATUS doSend(PIRP irp, HANDLE_RECORD *h)
     r->Reserved = 0;
     IoCompleteRequest(irp, IO_NO_INCREMENT);
     return STATUS_SUCCESS;
+}
+
+/* HOLDING and RESUME (section 3.11). */
+static NTSTATUS doHolding(PIRP irp, HANDLE_RECORD *h)
+{
+    WKN_WPA_HOLDING_REPLY *r = irp->AssociatedIrp.SystemBuffer;
+    WKN_WPA_HOLDING_REPLY out;
+    SESSION *s;
+    KIRQL old;
+    ULONG result, epoch, serial;
+    int pass, door;
+    for (pass = 0;; ++pass) {
+        result = WKN_WPA_OK;
+        epoch = 0;
+        door = -1;
+        serial = 0;
+        zero(&out, sizeof(out));
+        KeAcquireSpinLock(&doorLock, &old);
+        s = sessionOfHandleLocked(h, H_CONTROL);
+        if (!s) result = h->Kind == H_EVENTS ? WKN_WPA_WRONG_HANDLE : WKN_WPA_NO_SESSION;
+        else {
+            epoch = s->Pure->Epoch;
+            /* given back another binding before it first asked: held, as a
+             * return after it asked would have held it */
+            if (!pass) {
+                if (!s->Holding && s->Door >= 0 && doors[s->Door].Serial != s->OpenSerial) s->Held = TRUE;
+                s->Holding = TRUE;
+            }
+            if (s->Door < 0) result = WKN_WPA_WITHDRAWN;
+            /* the address it would send from not known yet: the binding stays
+             * held, the address is asked once more, and the client asks again */
+            else if (!doors[s->Door].CurrentKnown) {
+                result = WKN_WPA_PROBING;
+                door = s->Door;
+                serial = doors[door].Serial;
+            } else {
+                DOOR *d = &doors[s->Door];
+                out.Adapter = d->Number;
+                out.Generation = d->Serial;
+                out.Flags = s->Held ? WKN_WPA_HOLDING_HELD : 0;
+                copy(out.Current, d->Current, 6);
+                copy(out.Name, d->Name, sizeof(out.Name));
+            }
+        }
+        KeReleaseSpinLock(&doorLock, old);
+        if (result != WKN_WPA_PROBING || pass) break;
+        /* One bounded probe of the binding's current address, outside the
+         * lock (PASSIVE_LEVEL); probeDoorAt submits it, and keeps its answer,
+         * only while the binding still has that serial; the session is read
+         * again either way. */
+        probeDoorAt(door, serial);
+    }
+    if (result != WKN_WPA_OK) return answer(irp, result, epoch);
+    copy(r, &out, sizeof(out));
+    setReply(irp, WKN_WPA_OK, 0, epoch, sizeof(*r));
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS doResume(PIRP irp, HANDLE_RECORD *h)
+{
+    ULONG generation = ((WKN_WPA_RESUME_REQUEST *)irp->AssociatedIrp.SystemBuffer)->Generation;
+    SESSION *s;
+    KIRQL old;
+    ULONG result = WKN_WPA_OK, epoch = 0;
+    KeAcquireSpinLock(&doorLock, &old);
+    s = sessionOfHandleLocked(h, H_CONTROL);
+    if (!s) result = h->Kind == H_EVENTS ? WKN_WPA_WRONG_HANDLE : WKN_WPA_NO_SESSION;
+    else {
+        epoch = s->Pure->Epoch;
+        /* only the binding the client asked about, still the session's */
+        if (s->Door < 0 || !generation || doors[s->Door].Serial != generation) result = WKN_WPA_WITHDRAWN;
+        else if (!doors[s->Door].CurrentKnown) result = WKN_WPA_PROBING;
+        else s->Held = FALSE;
+    }
+    KeReleaseSpinLock(&doorLock, old);
+    return answer(irp, result, epoch);
 }
 
 static NTSTATUS doEpoch(PIRP irp, HANDLE_RECORD *h)
@@ -1049,6 +1204,9 @@ static BOOLEAN sized(PIRP irp, ULONG code)
     case WKN_WPA_SEND: return in >= sizeof(WKN_WPA_SEND_REQUEST) && out >= sizeof(WKN_WPA_SEND_REPLY);
     case WKN_WPA_WAIT: return out >= sizeof(WKN_WPA_EVENT);
     case WKN_WPA_EPOCH: return out >= sizeof(WKN_WPA_REPLY);
+    case WKN_WPA_BINDING: return in >= sizeof(WKN_WPA_BINDING_REQUEST) && out >= sizeof(WKN_WPA_BINDING_REPLY);
+    case WKN_WPA_HOLDING: return out >= sizeof(WKN_WPA_HOLDING_REPLY);
+    case WKN_WPA_RESUME: return in >= sizeof(WKN_WPA_RESUME_REQUEST) && out >= sizeof(WKN_WPA_REPLY);
     default: return FALSE;
     }
 }
@@ -1082,7 +1240,7 @@ static NTSTATUS NTAPI doorCreate(PDEVICE_OBJECT device, PIRP irp)
         }
     }
     DbgPrint("wknwpa: create mode %u SeTcbPrivilege allowed %u NTSTATUS %08lx\n",
-        (unsigned)irp->RequestorMode, (unsigned)allowed, (ULONG)status);
+        (unsigned)irp->RequestorMode, (unsigned)allowed, (unsigned long)(ULONG)status);
     return completeIrp(irp, status);
 }
 
@@ -1115,7 +1273,7 @@ static NTSTATUS NTAPI doorControl(PDEVICE_OBJECT device, PIRP irp)
     (void)device;
     DbgPrint("wknwpa: %s entry handle kind %d\n", controlName(code), h ? h->Kind : -1);
     if (!h || !irp->AssociatedIrp.SystemBuffer || !sized(irp, code)) {
-        DbgPrint("wknwpa: %s return NTSTATUS %08lx\n", controlName(code), (ULONG)STATUS_INVALID_PARAMETER_);
+        DbgPrint("wknwpa: %s return NTSTATUS %08lx\n", controlName(code), (unsigned long)(ULONG)STATUS_INVALID_PARAMETER_);
         return completeIrp(irp, STATUS_INVALID_PARAMETER_);
     }
     switch (code) {
@@ -1126,9 +1284,20 @@ static NTSTATUS NTAPI doorControl(PDEVICE_OBJECT device, PIRP irp)
     case WKN_WPA_SET: return doRequest(irp, h, TRUE);
     case WKN_WPA_SEND: return doSend(irp, h);
     case WKN_WPA_WAIT: return doWait(irp, h);
+    case WKN_WPA_BINDING: return doBinding(irp);
+    case WKN_WPA_HOLDING: return doHolding(irp, h);
+    case WKN_WPA_RESUME: return doResume(irp, h);
     default: return doEpoch(irp, h);
     }
 }
+
+#ifdef WKN_DOOR_TEST
+/* The host test's way to the last serials. */
+void WkNdisDoorTestSerial(ULONG next)
+{
+    nextSerial = next;
+}
+#endif
 
 #ifdef WKN_DOOR_PROTOCOL
 /* WKNWPAP.SYS (wknwpap.c): the device is the protocol driver's own,
@@ -1201,11 +1370,11 @@ BOOLEAN WkNdisDoorMake(PVOID wrapper)
     major[IRP_MJ_DEVICE_CONTROL] = doorControl;
     RtlInitUnicodeString(&name, L"\\Device\\WkNdisWpa");
     RtlInitUnicodeString(&link, L"\\DosDevices\\WKNWPA");
-    /* Not made, the door is asked again at the next miniport's registration;
-     * the host serves its translators either way. */
-    status = NdisMRegisterDevice(wrapper, &name, &link, major, &device, &handle);
+    /* Not made, the door is asked again at the next miniport's registration
+     * or route A adapter; the host serves its translators either way. */
+    status = WkNdisHostDevice(wrapper, &name, &link, major, &device, &handle);
     if (status != WKN_SUCCESS) {
-        DbgPrint("wkndis: the supplicant's door not made (%08lx)\n", status);
+        DbgPrint("wkndis: the supplicant's door not made (%08lx)\n", (unsigned long)status);
         return FALSE;
     }
     DbgPrint("wkndis: WKNWPA device and link ready\n");

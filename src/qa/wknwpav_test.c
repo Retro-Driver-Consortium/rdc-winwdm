@@ -23,6 +23,23 @@ static pthread_mutex_t report = PTHREAD_MUTEX_INITIALIZER;
 #define CHECK(c) do { int good_ = !!(c); pthread_mutex_lock(&report); ++checks; \
     if (!good_) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #c); } \
     pthread_mutex_unlock(&report); } while (0)
+#ifdef WKNWPA_TRACE
+static char trace_output[4096];
+static size_t trace_length;
+static int capture_trace;
+
+void WKV_CDECL WkvTraceWrite(const char *line)
+{
+    size_t length = strlen(line);
+    if (!capture_trace) return;
+    CHECK(length < sizeof(trace_output) - trace_length);
+    if (length < sizeof(trace_output) - trace_length) {
+        memcpy(trace_output + trace_length, line, length + 1);
+        trace_length += length;
+    }
+}
+#endif
+
 static pthread_mutex_t door = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t model = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
@@ -31,6 +48,12 @@ static WKV_PROTOCOL proto;
 static int registrations, due, refuse_timer, heap_live, packet_live, buffer_live;
 static int request_mode, send_mode, open_pending, close_pending, wireless = 1;
 static unsigned long refuse_set;   /* a set of this OID answered NOT_SUPPORTED */
+#define OID_GEN_MAXIMUM_LOOKAHEAD 0x00010105UL
+#define OID_GEN_CURRENT_LOOKAHEAD 0x0001010FUL
+#define NDIS_STATUS_INVALID_LENGTH 0xC0010014UL
+static unsigned long max_lookahead = 512, lookahead_asked;
+static unsigned long max_lookahead_bytes = 4;
+static WKV_STATUS max_lookahead_status;
 static int fail_current;           /* OID_802_3_CURRENT_ADDRESS answered with a failure */
 static int pool_fail, pools_live;  /* pool_fail 1: the packet pool refused, 2: the buffer pool, 3: the registration */
 static int req_count, send_count, close_count, bind_count, unbind_count;
@@ -221,6 +244,13 @@ static WKV_STATUS answer(WKV_REQUEST *r)
 {
     const void *bytes = "answer"; unsigned long n = 6;
     if (r->RequestType == WKV_REQUEST_SET) {
+        if (r->Oid == OID_GEN_CURRENT_LOOKAHEAD) {
+            CHECK(r->InformationBufferLength == 4);
+            lookahead_asked = 0;
+            memcpy(&lookahead_asked, r->InformationBuffer, 4);
+            if (max_lookahead && lookahead_asked > max_lookahead)
+                return NDIS_STATUS_INVALID_LENGTH;
+        }
         if (r->Oid == refuse_set) return WKN_NOT_SUPPORTED;
         r->BytesDone = r->InformationBufferLength; return 0;
     }
@@ -230,12 +260,24 @@ static WKV_STATUS answer(WKV_REQUEST *r)
         bytes = current;
     }
     else if (r->Oid == WKN_OID_GEN_VENDOR_DESCRIPTION) { bytes = "model radio"; n = 12; }
+    else if (r->Oid == OID_GEN_MAXIMUM_LOOKAHEAD) {
+        CHECK(r->RequestType == WKV_REQUEST_QUERY && r->InformationBufferLength == 4);
+        if (max_lookahead_status != WKN_SUCCESS) return max_lookahead_status;
+        bytes = &max_lookahead;
+        n = max_lookahead_bytes;
+    }
     else if (r->Oid == WKN_OID_802_11_BSSID || r->Oid == WKN_OID_802_11_SSID) {
         if (!wireless) { r->BytesDone = 0; return WKN_NOT_SUPPORTED; }
         if (wireless == 2 && r->Oid == WKN_OID_802_11_BSSID) { r->BytesDone = 0; return WKN_FAILURE; }
         if (wireless == 3 && r->Oid == WKN_OID_802_11_BSSID) { r->BytesDone = 0; return WKN_NOT_SUPPORTED; }
         if (wireless == 4) { r->BytesDone = 0; return WKN_RESOURCES; }   /* neither says */
-        if (r->Oid == WKN_OID_802_11_SSID) { memset(r->InformationBuffer, 0x39, 36); r->BytesDone = 36; return 0; }
+        if (wireless == 5 && r->Oid == WKN_OID_802_11_BSSID)
+            return 0xC0010011UL;          /* Native face before association */
+        if (r->Oid == WKN_OID_802_11_SSID) {
+            memset(r->InformationBuffer, wireless == 5 ? 0 : 0x39, 36);
+            r->BytesDone = 36;
+            return 0;
+        }
     }
     if (n > r->InformationBufferLength) n = r->InformationBufferLength;
     memcpy(r->InformationBuffer, bytes, n); r->BytesDone = n; r->BytesNeeded = 17; return 0;
@@ -445,15 +487,19 @@ static void register_test(void)
 }
 static void bind_wireless(void)
 {
-    const unsigned long order[] = {0x01010101, 0x0d010101, 0x01010102, 0x1010d, 0x1010f, 0x1010e};
+    const unsigned long order[] = {0x01010101, 0x0d010101, 0x01010102, 0x1010d,
+                                   OID_GEN_MAXIMUM_LOOKAHEAD, OID_GEN_CURRENT_LOOKAHEAD, 0x1010e};
+    enum { REQUESTS_PER_BIND = sizeof(order) / sizeof(order[0]) };
     CALL c; WKN_WPA_LIST_REPLY *r = (void *)c.out; WKN_WPA_ADAPTER *a = (void *)(r + 1); int i, j;
     CHECK(WkvInit());
     for (j = 0; j < 2; ++j) {
-        bind_adapter(j); CHECK(bind_status == 0 && req_count == 6 * (j + 1));
-        for (i = 0; i < 6; ++i) CHECK(requests[j * 6 + i].oid == order[i]);
-        CHECK(requests[j * 6 + 4].type == 1 && requests[j * 6 + 4].length == 4);
-        CHECK(!memcmp(requests[j * 6 + 4].bytes, "\0\2\0\0", 4));
-        CHECK(requests[j * 6 + 5].type == 1 && !memcmp(requests[j * 6 + 5].bytes, "\1\0\0\0", 4));
+        const REQUEST_LOG *log = &requests[j * REQUESTS_PER_BIND];
+        bind_adapter(j); CHECK(bind_status == 0 && req_count == REQUESTS_PER_BIND * (j + 1));
+        for (i = 0; i < REQUESTS_PER_BIND; ++i) CHECK(log[i].oid == order[i]);
+        CHECK(log[4].type == WKV_REQUEST_QUERY && log[4].length == 4);
+        CHECK(log[5].type == WKV_REQUEST_SET && log[5].length == 4);
+        CHECK(!memcmp(log[5].bytes, "\0\2\0\0", 4));
+        CHECK(log[6].type == WKV_REQUEST_SET && !memcmp(log[6].bytes, "\1\0\0\0", 4));
     }
     list(&c, 8); CHECK(r->Count == 2 && r->Total == 2 && r->Level == 1);
     CHECK(a->Wireless == WKN_WPA_YES && !memcmp(a->Permanent, permanent, 6) && !memcmp(a->Current, current, 6));
@@ -473,9 +519,41 @@ static void bind_not_wireless(void)
     list(&c, 8); CHECK(((WKN_WPA_LIST_REPLY *)c.out)->Total == 2);
     CHECK(((WKN_WPA_ADAPTER *)(((WKN_WPA_LIST_REPLY *)c.out) + 1))[1].Wireless == WKN_WPA_YES); clean();
     /* A refused look-ahead: frames past the miniport's own are not kept. */
-    wireless = 1; refuse_set = 0x1010f; before = close_count; bind_adapter(0);
+    wireless = 1; refuse_set = OID_GEN_CURRENT_LOOKAHEAD; before = close_count; bind_adapter(0);
     CHECK(bind_status == WKN_NOT_SUPPORTED && close_count == before + 1);
     list(&c, 8); CHECK(((WKN_WPA_LIST_REPLY *)c.out)->Total == 2); refuse_set = 0; clean();
+}
+static void bind_lookahead(void)
+{
+    CALL c;
+    WKN_WPA_LIST_REPLY *r = (void *)c.out;
+    BIND *b;
+
+    CHECK(WkvInit());
+    max_lookahead = 256;
+    b = bind_adapter(0);
+    CHECK(bind_status == WKN_SUCCESS && lookahead_asked == 256);
+    list(&c, 8); CHECK(r->Total == 1);
+    unbind(b);
+
+    max_lookahead_status = WKN_NOT_SUPPORTED;
+    bind_adapter(0);
+    CHECK(bind_status == NDIS_STATUS_INVALID_LENGTH && lookahead_asked == 512);
+    CHECK(close_count == 2);
+    list(&c, 8); CHECK(r->Total == 0);
+
+    max_lookahead_status = WKN_SUCCESS;
+    max_lookahead_bytes = 3;
+    bind_adapter(0);
+    CHECK(bind_status == NDIS_STATUS_INVALID_LENGTH && lookahead_asked == 512);
+    CHECK(close_count == 3);
+
+    max_lookahead_bytes = 4;
+    max_lookahead = 0;
+    b = bind_adapter(0);
+    CHECK(bind_status == WKN_SUCCESS && lookahead_asked == 512);
+    unbind(b);
+    clean();
 }
 static void open_attach(void)
 {
@@ -524,12 +602,15 @@ static void timeout_detached(void)
 {
     CALL c; unsigned char saved[sizeof(c.out)]; int base, k;
     setup(); base = heap_live;
-    for (k = 0; k < 2; ++k) {
+    for (k = 0; k < 3; ++k) {
         request_mode = send_mode = 1;
-        if (k) send_call(&c, 1); else query(&c, 1, 1, 0);
-        start(&c); blocked(&c); CHECK(timers[c.timer].ms == WKN_WPA_VXD_TIMEOUT_MS);
+        if (k == 1) send_call(&c, 1); else query(&c, 1, 1, k == 2);
+        /* a set waits past the NDIS 6 face's held SSID set; a query or a
+         * send keeps the short limit */
+        start(&c); blocked(&c);
+        CHECK(timers[c.timer].ms == (k == 2 ? WKN_WPA_VXD_SET_TIMEOUT_MS : WKN_WPA_VXD_TIMEOUT_MS));
         fire(c.timer); join(&c); CHECK(result(&c) == WKN_WPA_TIMED_OUT);
-        CHECK(heap_live == base + 1); if (k) CHECK(packet_live == 1 && buffer_live == 1);
+        CHECK(heap_live == base + 1); if (k == 1) CHECK(packet_live == 1 && buffer_live == 1);
         memcpy(saved, c.out, sizeof(saved)); complete(npending - 1, 0);
         CHECK(!memcmp(saved, c.out, sizeof(saved))); CHECK(heap_live == base && !packet_live && !buffer_live);
     }
@@ -585,6 +666,46 @@ static void abandoned_late(void)
     release_tokens(); join(&s); join(&q);
     CHECK(result(&q) == WKN_WPA_TIMED_OUT && result(&s) == WKN_WPA_OK && req_count == before);
     finish_session();
+}
+/* A set NDIS still holds when its caller's time runs out (the NDIS 6 face's
+ * held SSID set, record 0115, section 3.4): its late completion touches no
+ * caller's buffer or waiter, frees its record once, and leaves the session's
+ * next set, the next session's sets and a replaced session alone. Then the
+ * reverse order: the completion lands first and the time-out fires before
+ * the caller resumes; the caller takes the answer and frees the record. */
+static void late_set(void)
+{
+    CALL c, n; unsigned char saved[sizeof(c.out)]; int base, before, first;
+    void *reference;
+    setup(); base = heap_live; request_mode = 1;
+    /* timed out, a second set given behind it, the first completes late */
+    query(&c, 1, 1, 1); start(&c); blocked(&c); first = npending - 1;
+    fire(c.timer); join(&c); CHECK(result(&c) == WKN_WPA_TIMED_OUT && heap_live == base + 1);
+    memcpy(saved, c.out, sizeof(saved));
+    before = req_count; query(&n, 1, 1, 1); start(&n); blocked(&n); CHECK(req_count == before + 1);
+    before = heap_live; complete(first, 0);
+    CHECK(!memcmp(saved, c.out, sizeof(saved)) && heap_live == before - 1 && !sems[n.semaphore].signals);
+    complete(npending - 1, 0); join(&n); CHECK(result(&n) == WKN_WPA_NDIS && heap_live == base);
+    /* timed out, the session closed and another opened on the adapter: the
+     * late completion is the old session's and changes nothing in the new */
+    query(&c, 1, 1, 1); start(&c); blocked(&c); first = npending - 1;
+    fire(c.timer); join(&c); CHECK(result(&c) == WKN_WPA_TIMED_OUT);
+    close_handle(1); close_handle(2);
+    attach(2, open_session(1, 0, 0), 0); base = heap_live - 1;
+    complete(first, WKN_FAILURE); CHECK(heap_live == base);
+    before = req_count; query(&n, 1, 1, 1); start(&n); blocked(&n); CHECK(req_count == before + 1);
+    complete(npending - 1, 0); join(&n); CHECK(result(&n) == WKN_WPA_NDIS && heap_live == base);
+    /* the completion first, the time-out before the caller resumes */
+    query(&c, 1, 1, 1); start(&c); blocked(&c);
+    pthread_mutex_lock(&model);
+    reference = timers[c.timer].reference; timers[c.timer].live = 0; timers[c.timer].fired = 1;
+    hold_tokens = 1;
+    pthread_mutex_unlock(&model);
+    complete_only(npending - 1, 0);
+    WkvOnTimeOut(reference); events();
+    release_tokens(); join(&c);
+    CHECK(result(&c) == WKN_WPA_NDIS && ((WKN_WPA_OID_REPLY *)c.out)->Done == 8 && heap_live == base);
+    request_mode = 0; finish_session();
 }
 /* A set released for giving, then a reset (and a failed one) before the
  * event gives it: answered RESETTING, never given. */
@@ -831,15 +952,72 @@ static void list_order(void)
     CHECK(c.returned == sizeof(*r) + sizeof(*a)); clean();
 }
 
+#ifdef WKNWPA_TRACE
+static void bind_trace(void)
+{
+    static const char expected[] =
+        "WKNWPAT: register status=00000000\n"
+        "WKNWPAT: bind slot=00000000\n"
+        "WKNWPAT: open slot=00000000 status=00000103\n"
+        "WKNWPAT: open-complete slot=00000000 status=00000000\n"
+        "WKNWPAT: step slot=00000000 step=00000000 oid=01010101 status=00000000 bytes=00000006\n"
+        "WKNWPAT: step slot=00000000 step=00000001 oid=0d010101 status=c0010011 bytes=00000000\n"
+        "WKNWPAT: step slot=00000000 step=00000002 oid=0d010102 status=00000000 bytes=00000024\n"
+        "WKNWPAT: step slot=00000000 step=00000003 oid=01010102 status=00000000 bytes=00000006\n"
+        "WKNWPAT: step slot=00000000 step=00000004 oid=0001010d status=00000000 bytes=0000000c\n"
+        "WKNWPAT: step slot=00000000 step=00000005 oid=00010105 status=00000000 bytes=00000004\n"
+        "WKNWPAT: step slot=00000000 step=00000006 oid=0001010f status=00000000 bytes=00000004\n"
+        "WKNWPAT: step slot=00000000 step=00000007 oid=0001010e status=00000000 bytes=00000004\n"
+        "WKNWPAT: B_LIVE slot=00000000 adapter=00000000\n"
+        "WKNWPAT: complete-bind slot=00000000 status=00000000\n"
+        "WKNWPAT: list result=00000000 count=00000001 total=00000001\n"
+        "WKNWPAT: unbind slot=00000000\n"
+        "WKNWPAT: bind slot=00000000\n"
+        "WKNWPAT: open slot=00000000 status=00000000\n"
+        "WKNWPAT: step slot=00000000 step=00000000 oid=01010101 status=00000000 bytes=00000006\n"
+        "WKNWPAT: step slot=00000000 step=00000001 oid=0d010101 status=00000000 bytes=00000006\n"
+        "WKNWPAT: step slot=00000000 step=00000003 oid=01010102 status=00000000 bytes=00000006\n"
+        "WKNWPAT: step slot=00000000 step=00000004 oid=0001010d status=00000000 bytes=0000000c\n"
+        "WKNWPAT: step slot=00000000 step=00000005 oid=00010105 status=00000000 bytes=00000004\n"
+        "WKNWPAT: step slot=00000000 step=00000006 oid=0001010f status=c00000bb bytes=00000000\n"
+        "WKNWPAT: S_FAIL slot=00000000 step=00000006 status=c00000bb\n"
+        "WKNWPAT: complete-bind slot=00000000 status=c00000bb\n"
+        "WKNWPAT: list result=00000000 count=00000000 total=00000000\n";
+    CALL c;
+    BIND *b;
+
+    capture_trace = 1;
+    CHECK(WkvInit());
+    wireless = 5;
+    b = bind_adapter(1);
+    CHECK(bind_status == WKN_SUCCESS);
+    list(&c, 8);
+    unbind(b);
+    wireless = 1;
+    refuse_set = OID_GEN_CURRENT_LOOKAHEAD;
+    bind_adapter(0);
+    CHECK(bind_status == WKN_NOT_SUPPORTED);
+    list(&c, 8);
+    capture_trace = 0;
+    CHECK(!strcmp(trace_output, expected));
+    clean();
+}
+#endif
+
 typedef struct { const char *name; void (*run)(void); } SCENARIO;
 static const SCENARIO scenarios[] = {
+#ifdef WKNWPA_TRACE
+    {"bind-trace", bind_trace},
+#endif
     {"register", register_test}, {"bind-wireless", bind_wireless}, {"bind-not-wireless", bind_not_wireless},
+    {"bind-lookahead", bind_lookahead},
     {"open-attach", open_attach}, {"query-set-at-once-pending-inside", request_modes},
     {"timeout-detached", timeout_detached}, {"fence", fence}, {"epoch-purge", epoch_purge},
     {"wait", wait_test}, {"reset", reset_test}, {"close-with-work-out", close_work},
     {"unbind-with-work-out", unbind_work}, {"deserialized", deserialized}, {"list-order", list_order},
     {"abandoned-held-set", abandoned}, {"unbind-during-bind", unbind_early},
-    {"abandoned-before-resume", abandoned_late}, {"reset-before-give", reset_before_give},
+    {"abandoned-before-resume", abandoned_late}, {"late-set-completion", late_set},
+    {"reset-before-give", reset_before_give},
     {"init-failure", init_failure}, {"return-in-reset", return_in_reset}, {"reprobe", reprobe_test}
 };
 int main(void)

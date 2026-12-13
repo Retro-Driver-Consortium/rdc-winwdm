@@ -1,0 +1,6 @@
+# WWXPFMX.SYS, fast-mutex try probe (record 0090).
+hal.dll!ExReleaseFastMutex
+hal.dll!ExTryToAcquireFastMutex
+hal.dll!KeGetCurrentIrql
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!KeInitializeEvent

@@ -42,7 +42,7 @@ def audit_columns(audit, pair):
 
 
 def capabilities(audit):
-    native = native_cover(PAIRS)
+    native = native_cover(PAIRS, before_mdl_overrides=True)
     vmm = source_tables([SRC / "kernel/vxd_pci.c", SRC / "kernel/vxd_mem.c"], wdm.VMM_KINDS)
     loader = (SRC / "kernel/vxd_loader.c").read_text(encoding="ascii")
     default_tables = loader.split("stage2Exports[] = {", 1)[1].split("};", 1)[0]

@@ -64,6 +64,8 @@ def selftest():
     retained_default()
     include = "-I" + str(SRC / "include")
     dma = ["-DWK_HOST_TEST", include, "-I" + str(SRC / "qa/vmm_mem_host")]
+    dma_helpers = ("kernel/vxd_mem.c", "kernel/vxd_vdmad.c", "kernel/vxd_crashdma.c",
+                   "kernel/wdxpcache.c", "kernel/wdxppool.c")
     obj = ["-DWK_HOST_TEST", include, "-I" + str(SRC / "qa/vmm_sched_host")]
     append = """        record->Entry.Flink = &bugCheckRecords;
         record->Entry.Blink = bugCheckRecords.Blink;
@@ -78,13 +80,13 @@ def selftest():
         endpoint(directory, altered=False)
         endpoint(directory, altered=True)
         check(directory, "DMA control", "vxd_dma.c", None, None, "vmm_dma_test.c",
-              dma, helpers=("kernel/vxd_mem.c",))
+              dma, helpers=dma_helpers)
         check(directory, "DMA address", "vxd_dma.c", "    result.LowPart = address;",
               "    result.LowPart = address ^ 1;", "vmm_dma_test.c", dma,
-              helpers=("kernel/vxd_mem.c",), failure="address.LowPart ==")
-        check(directory, "crash dispatch control", "vxd_obj.c", None, None, "vmm_obj_test.c", obj)
+              helpers=dma_helpers, failure="address.LowPart ==")
+        check(directory, "crash dispatch control", "vxd_obj.c", None, None, "vmm_obj_test.c", obj, helpers=("host/hmathc.c",))
         check(directory, "reversed crash dispatch", "vxd_obj.c", append, prepend, "vmm_obj_test.c",
-              obj, failure="crashOrder[1] == 2")
+              obj, helpers=("host/hmathc.c",), failure="crashOrder[1] == 2")
 
 
 if __name__ == "__main__":

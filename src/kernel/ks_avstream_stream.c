@@ -9,8 +9,6 @@
 #define AVS_STREAM_HEADERS 0x10000UL
 #define AVS_STREAM_FRAMES 64
 #define AVS_STREAM_BYTES 0x2000000UL
-#define AVS_STREAM_CLONES 128
-#define AVS_CLONE_CONTEXT 0x1000UL
 
 struct AVS_FRAME {
     AVS_STREAM *Stream;
@@ -37,12 +35,16 @@ static VOID NTAPI releaseClone(PVOID context)
 {
     AVS_POINTER *clone = context;
     AVS_OBJECT *pin = clone->Pin;
-    KIRQL old;
-    KeAcquireSpinLock(&pin->StreamLock, &old);
-    --pin->StreamClones;
-    KeReleaseSpinLock(&pin->StreamLock, old);
     WkAvsFree(clone);
     WkAvsDereference(pin);
+}
+
+static VOID selectEdge(AVS_POINTER *pointer, AVS_FRAME *frame);
+
+static VOID forgetEdge(AVS_POINTER *pointer, AVS_STREAM *stream)
+{
+    if (!pointer->Locked && pointer->Frame && pointer->Frame->Stream == stream)
+        selectEdge(pointer, NULL);
 }
 
 static VOID disposeClone(AVS_POINTER *clone)
@@ -89,6 +91,11 @@ VOID WkAvsStreamReady(AVS_OBJECT *pin)
     AVS_REQUEST *done = NULL;
     KIRQL old;
     PLIST_ENTRY link;
+#ifdef WK_AVS_QEMU_TRACE
+    AVS_REQUEST *first = NULL;
+    AVS_FRAME *blocked = NULL;
+    ULONG blockedIndex = 0;
+#endif
     KeAcquireSpinLock(&pin->StreamLock, &old);
     if (!pin->StreamCompleting) {
         for (link = pin->StreamQueue.Flink; link != &pin->StreamQueue; link = link->Flink) {
@@ -99,15 +106,43 @@ VOID WkAvsStreamReady(AVS_OBJECT *pin)
                 if (!frame->Passed || !frame->Trailed || frame->Refs) break;
             }
             if (i == stream->Count) {
+                forgetEdge(&pin->Leading, stream);
+                forgetEdge(&pin->Trailing, stream);
                 RemoveEntryList(link);
                 done = stream->Request;
                 pin->StreamCompleting = done->StreamCompleting = TRUE;
                 done->Inner->IoStatus.Status = stream->Status;
                 break;
             }
+#ifdef WK_AVS_QEMU_TRACE
+            if (!first) {
+                first = stream->Request;
+                blocked = &stream->Frames[i];
+                blockedIndex = i;
+            }
+#endif
             if (pin->Public.Pin.Descriptor->Flags & KSPIN_FLAG_ENFORCE_FIFO) break;
         }
     }
+#ifdef WK_AVS_QEMU_TRACE
+    if (done) {
+        WkAvsTraceValue("AVStream: stream ready selected request=0x", (ULONG)(ULONG_PTR)done);
+        WkAvsTraceValue("AVStream: stream ready selected inner IRP=0x", (ULONG)(ULONG_PTR)done->Inner);
+    } else {
+        WkAvsTraceValue(pin->StreamCompleting ? "AVStream: stream ready none (completion in flight) pin=0x" :
+                        first ? "AVStream: stream ready none (blocked frame) pin=0x" :
+                                "AVStream: stream ready none (empty queue) pin=0x", (ULONG)(ULONG_PTR)pin);
+        if (first) {
+            WkAvsTraceValue("AVStream: stream ready first request=0x", (ULONG)(ULONG_PTR)first);
+            WkAvsTraceValue("AVStream: stream ready blocked frame index=0x", blockedIndex);
+            WkAvsTraceValue("AVStream: stream ready frame Passed=0x", blocked->Passed);
+            WkAvsTraceValue("AVStream: stream ready frame Trailed=0x", blocked->Trailed);
+            WkAvsTraceValue("AVStream: stream ready frame Refs=0x", blocked->Refs);
+            WkAvsTraceValue("AVStream: stream ready FIFO=0x",
+                !!(pin->Public.Pin.Descriptor->Flags & KSPIN_FLAG_ENFORCE_FIFO));
+        }
+    }
+#endif
     KeReleaseSpinLock(&pin->StreamLock, old);
     if (done) {
         AVS_TRACE(("host: AVStream dequeue pin %p request %p inner IRP %p\n", pin, done, done->Inner));
@@ -118,6 +153,7 @@ VOID WkAvsStreamReady(AVS_OBJECT *pin)
 VOID WkAvsStreamReturned(AVS_OBJECT *pin)
 {
     KIRQL old;
+    WkAvsTraceValue("AVStream: WkAvsStreamReturned pin=0x", (ULONG)(ULONG_PTR)pin);
     KeAcquireSpinLock(&pin->StreamLock, &old);
     pin->StreamCompleting = FALSE;
     KeReleaseSpinLock(&pin->StreamLock, old);
@@ -133,10 +169,15 @@ static VOID cancelStream(AVS_REQUEST *request)
     KeAcquireSpinLock(&pin->StreamLock, &old);
     if (request->StreamCompleting) {
         KeReleaseSpinLock(&pin->StreamLock, old);
+        WkAvsTraceValue("AVStream: cancelStream already completing request=0x", (ULONG)(ULONG_PTR)request);
         return;
     }
+    WkAvsTraceValue("AVStream: cancelStream request=0x", (ULONG)(ULONG_PTR)request);
+    WkAvsTraceValue("AVStream: cancelStream pin=0x", (ULONG)(ULONG_PTR)pin);
     stream->Cancelled = TRUE;
     stream->Status = STATUS_CANCELLED;
+    forgetEdge(&pin->Leading, stream);
+    forgetEdge(&pin->Trailing, stream);
     pin->StreamDiscontinuity = TRUE;
     for (i = 0; i < stream->Count; ++i) {
         AVS_FRAME *frame = &stream->Frames[i];
@@ -154,7 +195,9 @@ static VOID cancelStream(AVS_REQUEST *request)
             AVS_TRACE(("host: AVStream stream cancel callback %p pointer %p\n",
                        (PVOID)notify->Cancel, &notify->Public));
             KeRaiseIrql(DISPATCH_LEVEL, &callbackIrql);
+            WkAvsTraceValue("AVStream: cancelStream clone callback request=0x", (ULONG)(ULONG_PTR)request);
             notify->Cancel(&notify->Public);
+            WkAvsTraceValue("AVStream: cancelStream clone callback returned request=0x", (ULONG)(ULONG_PTR)request);
             KeLowerIrql(callbackIrql);
             AVS_TRACE(("host: AVStream stream cancel callback returned pointer %p\n", &notify->Public));
             KeAcquireSpinLock(&pin->StreamLock, &old);
@@ -169,8 +212,13 @@ static VOID cancelStream(AVS_REQUEST *request)
     }
     ++pin->StreamProgress;
     KeReleaseSpinLock(&pin->StreamLock, old);
+    WkAvsTraceValue("AVStream: cancelStream checking readiness request=0x", (ULONG)(ULONG_PTR)request);
     WkAvsStreamReady(pin);
-    if (WkAvsHasFrames(pin)) WkAvsTriggerPin(pin);
+    WkAvsTraceValue("AVStream: cancelStream readiness returned request=0x", (ULONG)(ULONG_PTR)request);
+    if (WkAvsHasFrames(pin)) {
+        WkAvsTraceValue("AVStream: cancelStream triggering pin request=0x", (ULONG)(ULONG_PTR)request);
+        WkAvsTriggerPin(pin);
+    }
 }
 
 /* Apply the same cancellation claim used by cleanup, without cancelling
@@ -249,11 +297,15 @@ static NTSTATUS finishStream(AVS_REQUEST *request, NTSTATUS status)
         request->Outer->IoStatus.Information = request->Inner->IoStatus.Information;
         AVS_TRACE(("host: AVStream completion callback %p pin %p IRP %p\n",
                    (PVOID)callback, &pin->Public.Pin, request->Outer));
+        WkAvsTraceValue("AVStream: finishStream completion callback request=0x", (ULONG)(ULONG_PTR)request);
         callback(&pin->Public.Pin, request->Outer);
+        WkAvsTraceValue("AVStream: finishStream completion callback returned request=0x", (ULONG)(ULONG_PTR)request);
         AVS_TRACE(("host: AVStream completion callback returned pin %p\n", &pin->Public.Pin));
     }
+    WkAvsTraceValue("AVStream: finishStream free stream request=0x", (ULONG)(ULONG_PTR)request);
     WkAvsFreeStream(request);
     request->Stream = NULL;
+    WkAvsTraceValue("AVStream: finishStream control rundown request=0x", (ULONG)(ULONG_PTR)request);
     return WkAvsFinishControl(request, status);
 }
 
@@ -274,9 +326,9 @@ static NTSTATUS captureFrames(AVS_REQUEST *request, PVOID headerArray, ULONG byt
     }
     KeReleaseSpinLock(&pin->StreamLock, old);
     if (!stream->Charge) return STATUS_INSUFFICIENT_RESOURCES;
-#ifdef WK_AVS_VMM
-    if (irp->RequestorMode != KernelMode) return STATUS_INVALID_USER_BUFFER;
-#endif
+    /* Windows 95: a UserMode stream IRP comes only from the gateway's
+     * section 3.12 path (record 0029), whose locked ranges WINWDM's
+     * MmProbeAndLockPages serves; any other user range fails that probe. */
     status = WkAvsMap(headerArray, bytes, irp->RequestorMode,
                       stream->Write ? IoReadAccess : IoModifyAccess,
                       &request->OutMdl, &request->OutMap, &headers);
@@ -403,15 +455,17 @@ NTSTATUS WkAvsStreamIo(AVS_OBJECT *pin, PIRP irp, BOOLEAN write)
     stream->Request = request;
     stream->Capacity = frames;
     stream->Write = write;
-    WkAvsLock(&pin->Filter->Control);
+    WkAvsLockControl(&pin->Filter->Control);
     status = captureFrames(request, headers, bytes);
-    WkAvsUnlock(&pin->Filter->Control);
+    WkAvsUnlockControl(&pin->Filter->Control);
     if (!NT_SUCCESS(status)) {
         AVS_TRACE(("host: AVStream capture pin %p IRP %p status %08x header bytes %u\n",
                    pin, irp, (ULONG)status, bytes));
         return WkAvsReturnRequest(request, status);
     }
     WkAvsTraceValue("AVStream: captured stream header bytes=0x", bytes);
+    WkAvsTraceValue("AVStream: stream to queue outer IRP=0x", (ULONG)(ULONG_PTR)irp);
+    WkAvsTraceValue("AVStream: stream to queue thread=0x", (ULONG)(ULONG_PTR)irp->Tail.Overlay.Thread);
     request->Cancel = cancelStream;
     if (!WkAvsAdmit(request)) return WkAvsReturnRequest(request, STATUS_DELETE_PENDING);
     request->Finish = finishStream;
@@ -456,6 +510,11 @@ static VOID selectEdge(AVS_POINTER *pointer, AVS_FRAME *frame)
     describe(pointer);
 }
 
+static AVS_POINTER *streamPointer(PKSSTREAM_POINTER pointer)
+{
+    return pointer ? CONTAINING_RECORD(pointer, AVS_POINTER, Public) : NULL;
+}
+
 static PKSSTREAM_POINTER getEdge(PKSPIN publicPin, KSSTREAM_POINTER_STATE state, BOOLEAN trailing)
 {
     AVS_OBJECT *pin = WkAvsObject(publicPin);
@@ -490,16 +549,14 @@ PKSSTREAM_POINTER NTAPI KsPinGetTrailingEdgeStreamPointer(PKSPIN pin, KSSTREAM_P
 
 NTSTATUS NTAPI KsStreamPointerLock(PKSSTREAM_POINTER publicPointer)
 {
-    AVS_POINTER *pointer = (AVS_POINTER *)publicPointer;
+    AVS_POINTER *pointer = streamPointer(publicPointer);
     AVS_OBJECT *pin;
     BOOLEAN locked;
     KIRQL old;
     if (!pointer) return STATUS_INVALID_PARAMETER;
     pin = pointer->Pin;
     KeAcquireSpinLock(&pin->StreamLock, &old);
-    if (!pointer->Locked && !pointer->Clone)
-        selectEdge(pointer, nextFrame(pin, NULL, pointer->Trailing, FALSE));
-    locked = pointer->Frame && !pointer->Frame->Stream->Cancelled;
+    locked = pointer->Frame && !pointer->Deleted && !pointer->Frame->Stream->Cancelled;
     if (locked && !pointer->Locked) {
         pointer->Locked = TRUE;
         if (!pointer->Clone) ++pointer->Frame->Refs;
@@ -569,14 +626,14 @@ static NTSTATUS advance(AVS_POINTER *pointer, ULONG input, ULONG output, BOOLEAN
             pointer->Frame = next;
             pointer->InUsed = pointer->OutUsed = 0;
             describe(pointer);
-        } else selectEdge(pointer, unlock ? NULL : next);
+        } else selectEdge(pointer, next);
         pointer->Locked = next && !unlock;
         if (!next && !unlock) status = STATUS_DEVICE_NOT_READY;
     } else if (unlock) {
         pointer->Locked = FALSE;
         if (!pointer->Clone) {
             --frame->Refs;
-            selectEdge(pointer, NULL);
+            if (frame->Stream->Cancelled) selectEdge(pointer, NULL);
         }
     }
 done:
@@ -587,46 +644,54 @@ done:
 
 NTSTATUS NTAPI KsStreamPointerAdvanceOffsets(PKSSTREAM_POINTER pointer, ULONG in, ULONG out, BOOLEAN eject)
 {
-    return advance((AVS_POINTER *)pointer, in, out, eject, FALSE, TRUE);
+    return advance(streamPointer(pointer), in, out, eject, FALSE, TRUE);
 }
 
 VOID NTAPI KsStreamPointerAdvanceOffsetsAndUnlock(PKSSTREAM_POINTER pointer, ULONG in, ULONG out, BOOLEAN eject)
 {
-    advance((AVS_POINTER *)pointer, in, out, eject, TRUE, TRUE);
+    advance(streamPointer(pointer), in, out, eject, TRUE, TRUE);
 }
 
 VOID NTAPI KsStreamPointerUnlock(PKSSTREAM_POINTER pointer, BOOLEAN eject)
 {
-    advance((AVS_POINTER *)pointer, 0, 0, eject, TRUE, FALSE);
+    advance(streamPointer(pointer), 0, 0, eject, TRUE, FALSE);
+}
+
+static BOOLEAN referenceClonePin(AVS_OBJECT *pin)
+{
+    KIRQL old;
+    BOOLEAN acquired;
+    KeAcquireSpinLock(&pin->RefLock, &old);
+    acquired = pin->Refs < 0x7fffffffL;
+    if (acquired) ++pin->Refs;
+    KeReleaseSpinLock(&pin->RefLock, old);
+    return acquired;
 }
 
 NTSTATUS NTAPI KsStreamPointerClone(PKSSTREAM_POINTER publicPointer, PFNKSSTREAMPOINTER cancel,
                                    ULONG contextSize, PKSSTREAM_POINTER *result)
 {
-    AVS_POINTER *pointer = (AVS_POINTER *)publicPointer, *clone;
+    AVS_POINTER *pointer = streamPointer(publicPointer), *clone;
     AVS_OBJECT *pin;
     KIRQL old;
     if (!result) return STATUS_INVALID_PARAMETER;
     *result = NULL;
-    if (!pointer || contextSize > AVS_CLONE_CONTEXT) return STATUS_INVALID_PARAMETER;
+    if (!pointer) return STATUS_INVALID_PARAMETER;
+    if (contextSize > MAXULONG - sizeof(*clone)) return STATUS_INSUFFICIENT_RESOURCES;
     pin = pointer->Pin;
     clone = WkAvsAlloc(sizeof(*clone) + contextSize);
     if (!clone) return STATUS_INSUFFICIENT_RESOURCES;
     KeAcquireSpinLock(&pin->StreamLock, &old);
-    if (!pointer->Locked && !pointer->Clone)
-        selectEdge(pointer, nextFrame(pin, NULL, pointer->Trailing, FALSE));
     if (!pointer->Frame || pointer->Frame->Stream->Cancelled || pointer->Deleted) {
         KeReleaseSpinLock(&pin->StreamLock, old);
         WkAvsFree(clone);
         return STATUS_DEVICE_NOT_READY;
     }
-    if (pin->StreamClones == AVS_STREAM_CLONES) {
+    if (!referenceClonePin(pin)) {
         KeReleaseSpinLock(&pin->StreamLock, old);
         WkAvsFree(clone);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
-    ++pin->StreamClones;
-    WkAvsReference(pin);
     ExInitializeWorkItem(&clone->Release, releaseClone, clone);
     clone->Clone = TRUE;
     clone->Pin = pin;
@@ -635,7 +700,7 @@ NTSTATUS NTAPI KsStreamPointerClone(PKSSTREAM_POINTER publicPointer, PFNKSSTREAM
     clone->Frame = pointer->Frame;
     clone->InUsed = pointer->InUsed;
     clone->OutUsed = pointer->OutUsed;
-    clone->Public.Context = contextSize ? clone + 1 : NULL;
+    clone->Public.Context = contextSize ? &clone->Public + 1 : NULL;
     describe(clone);
     ++clone->Frame->Refs;
     InsertTailList(&clone->Frame->Clones, &clone->Link);
@@ -646,7 +711,7 @@ NTSTATUS NTAPI KsStreamPointerClone(PKSSTREAM_POINTER publicPointer, PFNKSSTREAM
 
 VOID NTAPI KsStreamPointerDelete(PKSSTREAM_POINTER publicPointer)
 {
-    AVS_POINTER *pointer = (AVS_POINTER *)publicPointer;
+    AVS_POINTER *pointer = streamPointer(publicPointer);
     AVS_OBJECT *pin;
     KIRQL old;
     BOOLEAN freePointer;
@@ -670,7 +735,7 @@ VOID NTAPI KsStreamPointerDelete(PKSSTREAM_POINTER publicPointer)
 
 PIRP NTAPI KsStreamPointerGetIrp(PKSSTREAM_POINTER publicPointer, PBOOLEAN first, PBOOLEAN last)
 {
-    AVS_POINTER *pointer = (AVS_POINTER *)publicPointer;
+    AVS_POINTER *pointer = streamPointer(publicPointer);
     AVS_FRAME *frame;
     KIRQL old;
     PIRP irp = NULL;
@@ -678,7 +743,7 @@ PIRP NTAPI KsStreamPointerGetIrp(PKSSTREAM_POINTER publicPointer, PBOOLEAN first
     if (last) *last = FALSE;
     if (!pointer) return NULL;
     KeAcquireSpinLock(&pointer->Pin->StreamLock, &old);
-    frame = pointer->Locked || pointer->Clone ? pointer->Frame : NULL;
+    frame = pointer->Locked && !pointer->Deleted ? pointer->Frame : NULL;
     if (frame) {
         if (first) *first = frame == frame->Stream->Frames;
         if (last) *last = frame == frame->Stream->Frames + frame->Stream->Count - 1;
@@ -690,13 +755,14 @@ PIRP NTAPI KsStreamPointerGetIrp(PKSSTREAM_POINTER publicPointer, PBOOLEAN first
 
 NTSTATUS NTAPI KsStreamPointerSetStatusCode(PKSSTREAM_POINTER publicPointer, NTSTATUS status)
 {
-    AVS_POINTER *pointer = (AVS_POINTER *)publicPointer;
+    AVS_POINTER *pointer = streamPointer(publicPointer);
     AVS_FRAME *frame;
     KIRQL old;
     if (!pointer || status == STATUS_PENDING) return STATUS_INVALID_PARAMETER;
     KeAcquireSpinLock(&pointer->Pin->StreamLock, &old);
-    frame = pointer->Locked || pointer->Clone ? pointer->Frame : NULL;
-    if (frame && !frame->Stream->Cancelled) frame->Stream->Status = status;
+    frame = pointer->Deleted ? NULL : pointer->Frame;
+    if (frame && frame->Stream->Cancelled) frame = NULL;
+    if (frame) frame->Stream->Status = status;
     KeReleaseSpinLock(&pointer->Pin->StreamLock, old);
     return frame ? STATUS_SUCCESS : STATUS_DEVICE_NOT_READY;
 }

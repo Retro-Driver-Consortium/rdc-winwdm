@@ -25,6 +25,7 @@ ULONG WkPlatKind(VOID);
  * before; Windows 95 is 4.00, Windows 98's CONFIGMG 4.10 (design record
  * 0038, section 3.1). */
 ULONG WkPlat31VmmVersion(VOID);
+BOOLEAN WkPlat31IsWindows95(VOID);
 
 /* Stage 2's first step (Device_Init): Get_VMM_Version, the platform for it,
  * and on VMM 3.x the settings read from SYSTEM.INI. Asked once: a later call
@@ -66,9 +67,9 @@ VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first);
 ULONG WkPlat31WdmLevel(VOID);
 /* What the opt-in implements (record 0042, section 3.2), pure: the opted
  * constant with the option, WK_WDM_IMPLEMENTED without. */
-ULONG WkPlat31WdmImplemented(BOOLEAN optedIn);
+ULONG WkPlat31WdmImplemented(ULONG option);
 /* Whether [WINWDM] WdmApproximate=1 was read and taken (never on VMM 3.x). */
-BOOLEAN WkPlat31WdmOptedIn(VOID);
+ULONG WkPlat31WdmOptedIn(VOID);
 /* The approximation table the loader reads with the option alone (record
  * 0042, section 3.4), pure, as the host's WhLevelApproximateTable. */
 const WK_EXPORT *WkPlat31ApproximateTable(BOOLEAN optedIn, const WK_EXPORT *table);
@@ -77,6 +78,7 @@ ULONG WkPlat31NdisCap(VOID);
 /* For the Win95 loader: the parsed SYSTEM.INI cap and the override captured
  * after native registry verification. The cap survives a registry fault. */
 VOID WkPlat95BootNdisLevels(PULONG cap, PULONG ignore);
+BOOLEAN WkPlat95BootNdis6Disabled(VOID);
 /* The NDIS setting where WKNDIS.SYS reads it, the value NdisMaxLevel of
  * HKLM\System\CurrentControlSet\Services\WinWdm, the key the loader gives
  * a library as its registry path: written (the registry of Windows 95, the

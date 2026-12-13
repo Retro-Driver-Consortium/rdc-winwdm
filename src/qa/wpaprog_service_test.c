@@ -63,6 +63,9 @@ typedef struct {
 #define FILE_SHARE_READ 1
 #define CREATE_ALWAYS 2
 #define MAX_PATH 260
+#define LOWORD(value) ((value) & 0xffffU)
+#define LOBYTE(value) ((value) & 0xffU)
+#define HIBYTE(value) (((value) >> 8) & 0xffU)
 #define FILE_ATTRIBUTE_NORMAL 128
 #define PIPE_ACCESS_DUPLEX 3
 #define PIPE_TYPE_MESSAGE 4
@@ -494,10 +497,44 @@ static void dispatcher(void)
     finishService();
 }
 
+static void testServiceImagePath(void)
+{
+    static const char plain[] = "C:\\WINNT\\WINWDM\\NDIS\\WKWPASVC.EXE";
+    static const char spaces[] = "C:\\WINNT\\WIN WDM\\NDIS\\WKWPASVC.EXE";
+    static const char quote[] = "C:\\WINNT\\WIN\"WDM\\NDIS\\WKWPASVC.EXE";
+    static const char tab[] = "C:\\WINNT\\WIN\tWDM\\NDIS\\WKWPASVC.EXE";
+    static const char quoted[] = "\"C:\\WINNT\\WIN WDM\\NDIS\\WKWPASVC.EXE\"";
+    static const DWORD early[] = {3 | (10UL << 8), 3 | (50UL << 8)};
+    static const DWORD later[] = {3 | (51UL << 8), 4, 5 | (2UL << 8)};
+    char path[MAX_PATH + 2];
+    unsigned i;
+
+    for (i = 0; i < sizeof(early) / sizeof(early[0]); ++i) {
+        memcpy(path + 1, plain, sizeof(plain) - 1);
+        path[sizeof(plain)] = 'x';
+        assert(serviceImagePath(path, sizeof(plain) - 1, early[i]) == path + 1);
+        assert(!strcmp(path + 1, plain));
+        memcpy(path + 1, spaces, sizeof(spaces));
+        assert(!serviceImagePath(path, sizeof(spaces) - 1, early[i]));
+        memcpy(path + 1, quote, sizeof(quote));
+        assert(!serviceImagePath(path, sizeof(quote) - 1, early[i]));
+        memcpy(path + 1, tab, sizeof(tab));
+        assert(!serviceImagePath(path, sizeof(tab) - 1, early[i]));
+    }
+    for (i = 0; i < sizeof(later) / sizeof(later[0]); ++i) {
+        memcpy(path + 1, spaces, sizeof(spaces));
+        assert(serviceImagePath(path, sizeof(spaces) - 1, later[i]) == path);
+        assert(!strcmp(path, quoted));
+    }
+    assert(!serviceImagePath(path, 0, early[0]));
+    assert(!serviceImagePath(path, MAX_PATH, later[0]));
+}
+
 int main(void)
 {
     SERVICE_STATUS status = {0};
 
+    testServiceImagePath();
     reset();
     serveCommand(&pipes[0]);
     assert(!commandCalls && !strcmp(pipes[0].reply, "STARTING"));

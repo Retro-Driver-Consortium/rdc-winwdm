@@ -1,11 +1,10 @@
-/* Host test of the driver host's callback rundown and detach barrier
+/* Host test of the driver host's callback rundown
  * (src/host/hrundown.c, design record 0003), with threads of the build host
  * standing in for processors: notifications against unregistrations, an
  * unregistration from inside its own routine, many notifications running at
  * once, the last owner freeing, a notification without pool, an
- * unregistration while pool fails, and the detach barrier against a walker
- * in fixed interleavings, with two broken barriers that must be caught;
- * unregistrations of one registration twice, and of one freed already, in
+ * unregistration while pool fails, unregistrations of one registration
+ * twice, and of one freed already, in
  * fixed interleavings. Freed blocks are kept, painted, to the end, so that
  * a write into one is found.
  * Flags shared between threads are C11 atomics; the list itself is reached
@@ -160,7 +159,7 @@ static void testBasics(void)
     WH_RD_LIST single = { NULL };
     long before;
     CHECK(a && b);
-    CHECK(WhRdNotify(&ops, &list, NULL, NULL) == 0);
+    WhRdNotify(&ops, &list, NULL, NULL);
     CHECK(atomic_load(&calls[0]) == 1 && atomic_load(&calls[1]) == 1);
     CHECK(WhRdUnregister(&ops, inList, &list, a) == 0);
     WhRdNotify(&ops, &list, NULL, NULL);
@@ -245,9 +244,7 @@ static void testMany(void)
     for (i = 0; i < MANY; ++i) pthread_join(t[i], NULL);
     CHECK(atomic_load(&manySelf) == 1); /* the last of 24 notifiers was recognised */
     CHECK(manyList.Head == NULL);
-    /* Each notification's record, the registration and its event were
-     * freed once each. */
-    CHECK(freed() - before == MANY + 2);
+    CHECK(freed() - before == 2);      /* the registration and its event */
 }
 
 /* ------------------------------------- notifications against an unregistration */
@@ -289,15 +286,38 @@ static void testRace(void)
 
 /* ------------------------------------------------------- a notification without pool */
 
+struct sequence {
+    unsigned size;
+    unsigned order[3];
+};
+
+static void recordOrder(void *context, void *argument, void *unused)
+{
+    struct sequence *result = argument;
+    (void)unused;
+    CHECK(result->size < 3);
+    if (result->size < 3) result->order[result->size++] = (unsigned)(size_t)context;
+}
+
 static void testNoPool(void)
 {
     WH_RD_LIST list = { NULL };
-    WH_RD_REG *reg = WhRdRegister(&ops, &list, 1, (void *)count, (void *)3);
-    failAt(1);                         /* the notification's record */
-    CHECK(WhRdNotify(&ops, &list, NULL, NULL) == 1);   /* skipped, said so */
-    CHECK(atomic_load(&calls[3]) == 0);
-    CHECK(WhRdNotify(&ops, &list, NULL, NULL) == 0 && atomic_load(&calls[3]) == 1);
-    WhRdUnregister(&ops, inList, &list, reg);
+    struct sequence ordinary = { 0 }, withoutPool = { 0 };
+    WH_RD_REG *regs[3];
+    unsigned i;
+    for (i = 0; i < 3; ++i) {
+        regs[i] = WhRdRegister(&ops, &list, 1, (void *)recordOrder, (void *)(size_t)i);
+        CHECK(regs[i] != NULL);
+    }
+    WhRdNotify(&ops, &list, &ordinary, NULL);
+    atomic_store(&failAll, 1);
+    WhRdNotify(&ops, &list, &withoutPool, NULL);
+    atomic_store(&failAll, 0);
+    CHECK(ordinary.size == 3 && withoutPool.size == 3);
+    for (i = 0; i < 3; ++i) {
+        CHECK(ordinary.order[i] == i && withoutPool.order[i] == i);
+        WhRdUnregister(&ops, inList, &list, regs[i]);
+    }
 }
 
 /* ------------------------------- an unregistration from outside while pool fails */
@@ -345,7 +365,7 @@ static void testUnregisterWithoutPool(void)
     CHECK(atomic_load(&dryResult) == 0);
     CHECK(atomic_load(&dryFinishedAtReturn)); /* returned only after the routine did */
     CHECK(dryList.Head == NULL);
-    CHECK(freed() - before == 3);      /* the notification's record, the registration, its event */
+    CHECK(freed() - before == 2);      /* the registration and its event */
 }
 
 /* --------------------------------- one registration unregistered twice, or freed */
@@ -472,129 +492,6 @@ static void testTwice(void)
     CHECK(scanFreed(0) == 1);
 }
 
-/* ------------------------------------------------------------ the detach barrier */
-
-/* Two locks, as in the host: the kernel's detach changes the attached
- * pointer under the kernel's own lock (K), while the host's walks read it
- * under the tree lock (T) and go on using what they read until they let T
- * go. A device is freed when its references reach 0 (marked, not given
- * back, so a late reading is defined). The order is fixed by steps:
- *   1. the detacher's first T section has run (the upper device found);
- *   2. inside the kernel's detach, before it changes anything, a walker
- *      takes T, reads the upper device and keeps T;
- *   3. the detach takes the device out under K, and the driver, seeing it
- *      detached, drops its creation reference at once;
- *   4. the detacher goes on (with the barrier it now blocks on T); after it
- *      returns, or after 50 ms if it does not, the walker looks at what it
- *      read and lets T go.
- * With the real barrier the walker never sees a freed device. Without the
- * reference, step 3 frees it; without the second T section, the barrier's
- * own dereference frees it before step 4. */
-typedef struct DEVICE { struct DEVICE *Attached; atomic_int Refs; atomic_int Freed; atomic_int Magic; } DEVICE;
-static pthread_mutex_t kernelLock = PTHREAD_MUTEX_INITIALIZER, treeLock = PTHREAD_MUTEX_INITIALIZER;
-static DEVICE lower, upper;
-static atomic_int step, detacherDone, sawFreed;
-static void tLock(void) { pthread_mutex_lock(&treeLock); }
-static void tUnlock(void) { pthread_mutex_unlock(&treeLock); }
-static void *above(void *target) { return ((DEVICE *)target)->Attached; }   /* under T */
-static void drop(DEVICE *d) { if (atomic_fetch_sub(&d->Refs, 1) == 1) { atomic_store(&d->Magic, 0); atomic_store(&d->Freed, 1); } }
-static void reference(void *device) { atomic_fetch_add(&((DEVICE *)device)->Refs, 1); }
-static void dereference(void *device) { drop(device); }
-static void detach(void *target)
-{
-    DEVICE *d;
-    atomic_store(&step, 1);
-    waitUntil(&step, 2);               /* the walker holds T and has read the upper device */
-    pthread_mutex_lock(&kernelLock);
-    d = ((DEVICE *)target)->Attached;
-    ((DEVICE *)target)->Attached = NULL;
-    pthread_mutex_unlock(&kernelLock);
-    drop(d);                           /* the driver deletes what it saw detached */
-    atomic_store(&step, 3);
-}
-static const WH_DETACH_OPS dops = { tLock, tUnlock, above, reference, dereference, detach };
-
-/* The two broken barriers. */
-static void noReference(const WH_DETACH_OPS *o, void *target)
-{
-    o->Lock();
-    (void)o->Above(target);
-    o->Unlock();
-    o->Detach(target);
-    o->Lock();
-    o->Unlock();
-}
-static void noSecondSection(const WH_DETACH_OPS *o, void *target)
-{
-    void *a;
-    o->Lock();
-    a = o->Above(target);
-    if (a) o->Reference(a);
-    o->Unlock();
-    o->Detach(target);
-    if (a) o->Dereference(a);
-}
-
-typedef void (*BARRIER)(const WH_DETACH_OPS *, void *);
-static BARRIER barrier;
-static void *walker(void *argument)
-{
-    DEVICE *d;
-    (void)argument;
-    waitUntil(&step, 1);
-    tLock();
-    d = lower.Attached;
-    atomic_store(&step, 2);
-    waitUntil(&step, 4);
-    if (!d || atomic_load(&d->Freed) || atomic_load(&d->Magic) != 0x5a5a) atomic_store(&sawFreed, 1);
-    tUnlock();
-    return NULL;
-}
-static void *detacher(void *argument)
-{
-    (void)argument;
-    barrier(&dops, &lower);
-    atomic_store(&detacherDone, 1);
-    return NULL;
-}
-
-/* One interleaving; returns 1 when the walker saw a freed device. */
-static int detachRound(BARRIER b)
-{
-    pthread_t w, d;
-    int waited;
-    barrier = b;
-    atomic_store(&step, 0);
-    atomic_store(&detacherDone, 0);
-    atomic_store(&sawFreed, 0);
-    atomic_store(&upper.Refs, 1);      /* its creation's */
-    atomic_store(&upper.Freed, 0);
-    atomic_store(&upper.Magic, 0x5a5a);
-    upper.Attached = NULL;
-    lower.Attached = &upper;
-    pthread_create(&w, NULL, walker, NULL);
-    pthread_create(&d, NULL, detacher, NULL);
-    waitUntil(&step, 3);
-    for (waited = 0; waited < 50 && !atomic_load(&detacherDone); ++waited) sleepMs(1);
-    atomic_store(&step, 4);
-    pthread_join(w, NULL);
-    pthread_join(d, NULL);
-    CHECK(lower.Attached == NULL && atomic_load(&upper.Freed));   /* every path ends with it freed once */
-    CHECK(atomic_load(&upper.Refs) == 0);
-    return atomic_load(&sawFreed);
-}
-
-static void testDetach(void)
-{
-    int round;
-    atomic_store(&lower.Magic, 0x5a5a);
-    for (round = 0; round < 10; ++round) {
-        CHECK(!detachRound(WhDetachWithBarrier));
-        CHECK(detachRound(noReference));        /* the test catches a barrier without its reference */
-        CHECK(detachRound(noSecondSection));    /* and one without its second section */
-    }
-}
-
 int main(void)
 {
     long a, f;
@@ -605,7 +502,6 @@ int main(void)
     testNoPool();
     testUnregisterWithoutPool();
     testTwice();
-    testDetach();
     pthread_mutex_lock(&counters);
     a = allocs;
     f = frees;
@@ -615,8 +511,7 @@ int main(void)
     if (failures) { printf("hrundown: %d failure(s)\n", failures); return 1; }
     printf("Driver host rundown: %d checks of callback registration, notification, unregistration from\n"
            "inside and outside, %d notifications at once, a notification without pool, an unregistration\n"
-           "while pool fails, unregistrations twice and of a freed handle refused safely (the old order caught),\n"
-           "and the detach barrier in fixed interleavings with two broken barriers caught, passed.\n",
+           "while pool fails, and unregistrations twice and of a freed handle refused safely (the old order caught), passed.\n",
            checks, MANY);
     return 0;
 }

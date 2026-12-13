@@ -20,17 +20,24 @@ struct WKS_DEVICE;
 struct WKS_STREAM;
 struct WKS_REQ;
 
-/* The holder of a timer and a priority slot: the device and each stream. */
+typedef struct WKS_PRIORITY_CALL {
+    WKS_LINK Link;
+    WKS_CONTEXT_ROUTINE Routine;
+    PVOID Context;
+    ULONG Priority;
+} WKS_PRIORITY_CALL;
+
+/* The holder of a timer and a priority queue: the device and each stream. */
 typedef struct WKS_CB {
     struct WKS_DEVICE *Device;
     WKS_CONTEXT_ROUTINE TimerRoutine;
     PVOID TimerContext;
     ULONG TimerGeneration;
     BOOLEAN TimerSet;
-    WKS_CONTEXT_ROUTINE PriorityRoutine;
-    PVOID PriorityContext;
-    ULONG Priority;
-    BOOLEAN PriorityPending;
+    WKS_LINK Priorities;
+    WKS_PRIORITY_CALL InlinePriority[2];
+    BOOLEAN PriorityScheduled;
+    BOOLEAN PriorityDraining;
     LONG Running;                   /* routines of this holder running now */
     LONG Outstanding;               /* platform timers and deferred calls not yet returned */
     PVOID PlatTimer;                /* the platform's timer and deferred call for this holder */
@@ -126,6 +133,9 @@ typedef struct WKS_DEVICE {
     const WKS_INIT_DATA *Init;
     BOOLEAN Sync;
     VOID (*Invoke)(struct WKS_DEVICE *, WKS_CONTEXT_ROUTINE, PVOID);
+    VOID (*InvokePriority)(struct WKS_DEVICE *, WKS_CONTEXT_ROUTINE, PVOID);
+    PVOID (*AllocatePriority)(ULONG size);
+    VOID (*FreePriority)(PVOID call);
     VOID (*BeforeInitialize)(struct WKS_DEVICE *);
     PVOID HwDeviceExtension;
     WKS_QUEUE Queue;
@@ -164,7 +174,7 @@ VOID WksScheduleTimer(WKS_CB *cb, ULONG microseconds, WKS_CONTEXT_ROUTINE routin
 VOID WksCallAtPriority(WKS_CB *cb, ULONG priority, WKS_CONTEXT_ROUTINE routine, PVOID context);
 VOID WksTimerFire(WKS_CB *cb, ULONG generation);
 VOID WksPriorityRun(WKS_CB *cb);
-/* The holder's timer cancelled and its slot emptied, then a wait (Pause) for
+/* The holder's timer cancelled and its priority queue emptied, then a wait (Pause) for
  * every routine of it running and every platform call of it to return. */
 VOID WksDrain(WKS_CB *cb);
 

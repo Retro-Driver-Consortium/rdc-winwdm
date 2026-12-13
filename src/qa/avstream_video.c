@@ -27,7 +27,11 @@ NTSTATUS NTAPI WkAvsVideoProcess(PKSPIN pin)
     }
     video->Active = TRUE;
     ++video->Calls;
+#ifndef WK_KS_K3
+    /* The rebind probe never streams, and hal.dll!KeGetCurrentIrql is
+     * not a name the 98 family's private group serves behind the stub. */
     video->AtDispatch = KeGetCurrentIrql() == DISPATCH_LEVEL;
+#endif
     stream = KsPinGetLeadingEdgeStreamPointer(pin, KSSTREAM_POINTER_STATE_LOCKED);
     if (stream && stream->StreamHeader->FrameExtent >= AVS_VIDEO_BYTES &&
         stream->StreamHeader->DataUsed < AVS_VIDEO_BYTES &&

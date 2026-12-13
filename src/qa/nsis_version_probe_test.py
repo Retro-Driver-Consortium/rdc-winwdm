@@ -1,4 +1,4 @@
-"""Host checks for the shared NSIS Windows 9x version probe.
+"""Host checks for the shared NSIS Windows version probe.
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -18,7 +18,7 @@ def selftest():
     assert probe[1].index('StrCpy $1 $0 5\n') < probe[1].index('StrCpy $0 $0 "" 5\n')
     assert 'IntFmt $2 "%u" $0\n    ${If} $0 == $2\n' in probe[1]
     branches = dict(re.findall(
-        r'\$\{(?:If|ElseIf)\} \$1 == "([^"]+)"\n(.*?)^        Return$', probe[1], re.M | re.S
+        r'\$\{(?:If|ElseIf)\} \$1 == "([^"]+)"\n(.*?)^        Goto done$', probe[1], re.M | re.S
     ))
     assert set(branches) == {"4.00.", "4.10.", "4.90."}
 
@@ -55,6 +55,26 @@ def selftest():
     for version in ("", "4.9", "abc", "4.10.", "4.10.xyz", "4.10.2222xyz", "4.10x2222"):
         assert detect(version) == "", version
         assert detect(version, fallback="WIN98SE") == "WIN98SE", version
+    nt = source.split('${ElseIf} ${IsNT}', 1)[1]
+    assert re.search(
+        r"System::Call 'kernel32::GetVersion\(\) i \.r0'\n"
+        r"    IntOp \$0 \$0 & 0xffff\n    \$\{If\} \$0 == 0\n"
+        r'[^\n]*\n      SetRegView 64\n      ClearErrors\n'
+        r'      ReadRegStr \$0 HKLM "Software\\Microsoft\\Windows NT\\CurrentVersion" "CurrentVersion"\n'
+        r'      SetRegView lastused\n      IfErrors done\n'
+        r'    \$\{Else\}\n      IntOp \$1 \$0 >> 8\n      IntOp \$0 \$0 & 0xff\n'
+        r'      StrCpy \$0 "\$0\.\$1"\n    \$\{EndIf\}', nt)
+    assert source.count('"CurrentVersion"') == 1
+    supported = dict(re.findall(r'\$\{(?:If|ElseIf)\} \$0 == "([^"]+)"\n'
+                                r' +StrCpy \$LevelSystem "([^"]+)"', nt))
+    assert supported == {"5.1": "WINXP", "5.2": "WIN2003"}
+    vista = nt.split('${ElseIf} $0 == "6.0"', 1)[1]
+    assert re.search(r'"ProductType"\n +IfErrors done\n +StrCmp \$0 "WinNT" 0 done\n'
+                     r' +StrCpy \$LevelSystem "WINVISTA"', vista)
+    assert 'IfErrors done' in nt.split('"CurrentVersion"', 1)[1].split('${If}', 1)[0]
+    assert 'StrCpy $LevelSystem ""' in source and 'Pop $2\n    Pop $1\n    Pop $0' in source
+    assert ('${ElseIf} ${IsWin2000}\n    StrCpy $LevelSystem "WIN2000"\n'
+            '  ${ElseIf} ${IsNT}') in source
     print("nsis_version_probe selftest passed")
 
 

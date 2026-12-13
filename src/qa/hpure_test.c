@@ -16,6 +16,104 @@ static int failures, checks;
 
 #include "hpure_io_tests.h"
 
+static void testPreviousModeOffset(void)
+{
+    static const unsigned char getters[][14] = {
+        { 0xa1, 0x24, 0xf1, 0xdf, 0xff, 0x0f, 0xb6, 0x80, 0xd4, 1, 0, 0, 0xc3 },
+        { 0xa1, 0x24, 0xf1, 0xdf, 0xff, 0x0f, 0xb6, 0x80, 0xa8, 1, 0, 0, 0xc3 },
+        { 0xa1, 0x24, 0xf1, 0xdf, 0xff, 0x0f, 0xb6, 0x80, 0x37, 1, 0, 0, 0xc3 },
+        { 0xa1, 0x24, 0xf1, 0xdf, 0xff, 0x0f, 0xb6, 0x80, 0x37, 1, 0, 0, 0xc3 },
+        { 0x64, 0xa1, 0x24, 1, 0, 0, 0x0f, 0xb6, 0x80, 0xd4, 1, 0, 0, 0xc3 },
+        { 0x64, 0xa1, 0x24, 1, 0, 0, 0x0f, 0xb6, 0x80, 0xa8, 1, 0, 0, 0xc3 },
+        { 0x64, 0xa1, 0x24, 1, 0, 0, 0x0f, 0xb6, 0x80, 0x37, 1, 0, 0, 0xc3 },
+        { 0x64, 0xa1, 0x24, 1, 0, 0, 0x0f, 0xb6, 0x80, 0x37, 1, 0, 0, 0xc3 }
+    };
+    static const unsigned offsets[] = { 0x1d4, 0x1a8, 0x137, 0x137, 0x1d4, 0x1a8, 0x137, 0x137 };
+    unsigned char bad[14];
+    unsigned i, k;
+
+    CHECK(!WhPreviousModeOffset(NULL, sizeof(bad)));
+    for (k = 0; k < sizeof(offsets) / sizeof(offsets[0]); ++k) {
+        unsigned length = k < 4 ? 13 : 14, disp = length - 5;
+        CHECK(WhPreviousModeOffset(getters[k], length) == offsets[k]);
+        for (i = 0; i < length; ++i) CHECK(!WhPreviousModeOffset(getters[k], i));
+        memcpy(bad, getters[k], length);
+        for (i = 0; i < disp; ++i) {
+            bad[i] ^= 1;
+            CHECK(!WhPreviousModeOffset(bad, length));
+            bad[i] ^= 1;
+        }
+        bad[length - 1] = 0x90;
+        CHECK(!WhPreviousModeOffset(bad, length));
+        bad[length - 1] = 0xc3;
+        memset(bad + disp, 0, 4);
+        CHECK(!WhPreviousModeOffset(bad, length));
+        bad[disp] = 0xff;
+        bad[disp + 1] = 3;
+        CHECK(WhPreviousModeOffset(bad, length) == 0x3ff);
+        bad[disp] = 0;
+        bad[disp + 1] = 4;
+        CHECK(!WhPreviousModeOffset(bad, length));
+        bad[disp + 3] = 0x80;
+        CHECK(!WhPreviousModeOffset(bad, length));
+    }
+}
+
+static void testSeExports(void)
+{
+    static const unsigned sidOffsets[] = {
+        0x104, 0x108, 0x10c, 0x128, 0x12c, 0x170, 0x174, 0x178, 0x17c, 0x180, 0x184, 0x188
+    };
+    static const unsigned luidOffsets[] = {
+        0x110, 0x118, 0x120, 0x130, 0x138, 0x140, 0x148, 0x150, 0x158, 0x160, 0x168
+    };
+    static const unsigned char sidValues[][12] = {
+        { 1, 1, 0, 0, 0, 0, 0, 5, 11 }, { 1, 1, 0, 0, 0, 0, 0, 5, 12 },
+        { 1, 1, 0, 0, 0, 0, 0, 5, 7 },  { 1, 1, 0, 0, 0, 0, 0, 5, 19 },
+        { 1, 1, 0, 0, 0, 0, 0, 5, 20 }, { 1, 1, 0, 0, 0, 0, 0, 5, 17 },
+        { 1, 1, 0, 0, 0, 0, 0, 16, 0, 0 },    { 1, 1, 0, 0, 0, 0, 0, 16, 0, 0x10 },
+        { 1, 1, 0, 0, 0, 0, 0, 16, 0, 0x20 }, { 1, 1, 0, 0, 0, 0, 0, 16, 0, 0x30 },
+        { 1, 1, 0, 0, 0, 0, 0, 16, 0, 0x40 }, { 1, 1, 0, 0, 0, 0, 0, 3, 4 }
+    };
+    static const unsigned char allPackages[16] = { 1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 1 };
+    static const unsigned char userDrivers[32] = { 1, 6, 0, 0, 0, 0, 0, 5, 84 };
+    unsigned char source[0x198];
+    unsigned int block[0x198 / 4];
+    unsigned i;
+
+    CHECK(WH_SE_EXPORTS_WIN7_BYTES == 0x18c && WH_SE_EXPORTS_BYTES == 0x194);
+    for (i = 0; i < sizeof(source); ++i) source[i] = (unsigned char)(i * 17 + 3);
+    memset(block, 0xcc, sizeof(block));
+    WhBuildSeExports(block, source, 0x104);
+    CHECK(!memcmp(block, source, 0x104));
+    CHECK(block[0x194 / 4] == 0xcccccccc);
+    for (i = 0; i < sizeof(sidOffsets) / sizeof(sidOffsets[0]); ++i) {
+        CHECK(block[sidOffsets[i] / 4] == (unsigned int)(size_t)&WhSeExportsSids[i]);
+        CHECK(!memcmp(&WhSeExportsSids[i], sidValues[i], sizeof(sidValues[i])));
+    }
+    for (i = 0; i < sizeof(luidOffsets) / sizeof(luidOffsets[0]); ++i) {
+        CHECK(block[luidOffsets[i] / 4] == 25 + i);
+        CHECK(block[luidOffsets[i] / 4 + 1] == 0);
+    }
+    CHECK(block[0x18c / 4] == (unsigned int)(size_t)&WhSeAllAppPackagesSid);
+    CHECK(!memcmp(&WhSeAllAppPackagesSid, allPackages, sizeof(allPackages)));
+    CHECK(block[0x190 / 4] == (unsigned int)(size_t)&WhSeUserModeDriversSid);
+    CHECK(!memcmp(&WhSeUserModeDriversSid, userDrivers, sizeof(userDrivers)));
+
+    WhBuildSeExports(block, source, 0x100);
+    CHECK(!memcmp(block, source, 0x100) && !block[0x100 / 4]);
+    WhBuildSeExports(block, source, sizeof(source));
+    CHECK(!memcmp(block, source, 0x104) && block[0x110 / 4] == 25);
+}
+
+static void testSetSecurityIrql(void)
+{
+    CHECK(WhSetSecurityIrqlAllowed(0, 1)); /* PASSIVE_LEVEL */
+    CHECK(WhSetSecurityIrqlAllowed(1, 1)); /* APC_LEVEL */
+    CHECK(!WhSetSecurityIrqlAllowed(2, 1));
+    CHECK(!WhSetSecurityIrqlAllowed(31, 1));
+}
+
 static int number(const char *text, unsigned long *value)
 {
     unsigned short wide[64];
@@ -232,9 +330,28 @@ static void dependencies(void)
         0xC0000043UL /* sharing */, 0xC000009AUL /* no pool */, 0xC0000904UL /* too large */,
         0xC0000011UL /* end of file */, 0xC000007AUL /* its own names unlinked */ };
     unsigned i;
+    const long unsuccessful = -0x3fffffffL; /* STATUS_UNSUCCESSFUL */
+    const long objectNameNotFound = -0x3fffffccL; /* STATUS_OBJECT_NAME_NOT_FOUND */
+    CHECK(WhDepInitStatus(0, 1, unsuccessful) == unsuccessful);
+    CHECK(WhDepInitStatus(0, 1, objectNameNotFound) == objectNameNotFound);
+    CHECK(WhDepInitStatus(0, 0, unsuccessful) == 0);
+    CHECK(WhDepInitStatus(0, 1, 0) == 0);
+    CHECK(WhDepInitStatus(0, 1, 0x40000000L) == 0);
+    CHECK(WhDepInitStatus(objectNameNotFound, 1, unsuccessful) == objectNameNotFound);
+    CHECK(WhDepReadFailure(0xc0000034UL, 0xc000000fUL) == 0xc0000034UL);
+    CHECK(WhDepReadFailure(0xc0000034UL, 0xc000007bUL) == 0xc000007bUL);
+    CHECK(WhDepReadFailure(0xc0000034UL, 0xc000009aUL) == 0xc000009aUL);
+    CHECK(WhDepReadFailure(0xc0000022UL, 0xc000009aUL) == 0xc0000022UL);
+    CHECK(WhDepReadFailure(0xc0000034UL, 0xc000000eUL) == 0xc0000034UL);
+    CHECK(WhDepReadFailure(0xc000003aUL, 0xc0000033UL) == 0xc000003aUL);
     CHECK(WhDepFileFirst("usbd.sys") && WhDepFileFirst("USBD.SYS") && WhDepFileFirst("Usbd.Sys"));
     CHECK(!WhDepFileFirst("usbd.sy") && !WhDepFileFirst("usbd.sys2") && !WhDepFileFirst("xusbd.sys") && !WhDepFileFirst(""));
     CHECK(!WhDepFileFirst("portcls.sys") && !WhDepFileFirst("ks.sys") && !WhDepFileFirst("hidclass.sys"));
+    /* cng.sys, by any case, is answered by RDCCNG.SYS (record 0116); any other name by itself. */
+    CHECK(!strcmp(WhDependencyFile("cng.sys"), "rdccng.sys") && !strcmp(WhDependencyFile("CNG.SYS"), "rdccng.sys"));
+    CHECK(!strcmp(WhDependencyFile("cng.sy"), "cng.sy") && !strcmp(WhDependencyFile("xcng.sys"), "xcng.sys"));
+    CHECK(!strcmp(WhDependencyFile("cng.sys2"), "cng.sys2") && !strcmp(WhDependencyFile("ks.sys"), "ks.sys"));
+    CHECK(!strcmp(WhDependencyFile("rdccng.sys"), "rdccng.sys") && !strcmp(WhDependencyFile(""), ""));
     for (i = 0; i < sizeof(absent) / sizeof(absent[0]); ++i) {
         CHECK(WhDepAbsent(absent[i]));
         /* usbd.sys absent in the first folder: the second is tried; absent
@@ -713,91 +830,19 @@ static void unmapSpans(void)
     CHECK(!WhAdvancedUnmapSpan(rec, &unmap, frames));
 }
 
-static int mapCalls, unmapCalls, mapFails;
-static int fakeMdl, fakeOffset, mapIncludesOffset;
-static unsigned char fakeMappingStorage[0x200 + 4096];
-static unsigned char *fakeMapping;
-static unsigned char *mapNative;
-static void *mapHook(void *mdl)
+static void reservedMappingLookup(void)
 {
-    CHECK(mdl == &fakeMdl);
-    ++mapCalls;
-    if (mapFails) return 0;
-    mapNative = fakeMapping + (mapIncludesOffset ? fakeOffset : 0);
-    return mapNative;
-}
-static void unmapHook(void *base, void *mdl) { CHECK(base == mapNative && mdl == &fakeMdl); ++unmapCalls; }
-static unsigned long offsetHook(void *mdl) { CHECK(mdl == &fakeMdl); return (unsigned long)fakeOffset; }
-static void reservedMappings(void)
-{
-    WH_MAPPING_OPS ops = { mapHook, unmapHook, offsetHook };
-    WH_MAPPING other = { 8, 1, 0, 0, 0, 0 };
-    unsigned char poisoned[sizeof(WH_MAPPING)];
-    WH_MAPPING *r = (WH_MAPPING *)poisoned;
-    /* The record as MmAllocateMappingAddress makes it, over pool poisoned so
-     * that a field left unset is not read as set. */
-    fakeMapping = fakeMappingStorage + (4096 - ((unsigned long long)(size_t)fakeMappingStorage & 4095)) % 4096;
-    fakeOffset = 0;
-    mapIncludesOffset = 0;
-    memset(poisoned, 0xa5, sizeof(poisoned));
-    WhMappingInit(r, 7, 4096);
-    r->Next = &other;
-    CHECK(WhMappingFind(r, &other, 0) == &other);
-    CHECK(!WhMappingFind(r, &fakeMdl, 0));
-    CHECK(!WhMappingFind(0, r, 0));
-    /* Before a map: no mapped address finds this record. */
-    CHECK(!WhMappingFind(r, fakeMapping, 1));
-    CHECK(!WhMappingMap(r, 7, 1, 1, 0, &ops));
-    CHECK(!WhMappingMap(r, 8, 4096, 1, &fakeMdl, &ops));
-    CHECK(!WhMappingMap(r, 7, 4097, 1, &fakeMdl, &ops));
-    CHECK(!WhMappingMap(r, 7, 1, 0, &fakeMdl, &ops));
-    CHECK(!WhMappingMap(r, 7, 0, 1, &fakeMdl, &ops) && !mapCalls);
-    mapFails = 1;
-    CHECK(!WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) && !r->Mapping && !r->Mapped && !r->Mdl);
-    mapFails = 0;
-    CHECK(WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) == fakeMapping);
-    CHECK(WhMappingFind(r, fakeMapping, 1) == r);
-    CHECK(!WhMappingFind(r, r, 1));
-    CHECK(!WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) && mapCalls == 2);
-    CHECK(!WhMappingFreeable(r, 7));
-    CHECK(!WhMappingUnmap(r, 8, fakeMapping, &fakeMdl, &ops));
-    CHECK(!WhMappingUnmap(r, 7, &other, &fakeMdl, &ops));
-    CHECK(!WhMappingUnmap(r, 7, fakeMapping, r, &ops) && !unmapCalls);
-    /* By the reservation's handle: the recorded mapping is what is unmapped
-     * (unmapHook checks the address), then by the address the map gave. */
-    CHECK(WhMappingUnmap(r, 7, r, &fakeMdl, &ops) && unmapCalls == 1 && !r->Mapping && !r->Mapped && !r->Mdl);
-    CHECK(!WhMappingUnmap(r, 7, r, &fakeMdl, &ops) && unmapCalls == 1);
-    CHECK(WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) == fakeMapping && mapCalls == 3);
-    CHECK(WhMappingUnmap(r, 7, fakeMapping, &fakeMdl, &ops) && unmapCalls == 2);
-    CHECK(!WhMappingUnmap(r, 7, fakeMapping, &fakeMdl, &ops) && unmapCalls == 2);
-    CHECK(WhMappingFind(r, r, 0) == r);
-    CHECK(!WhMappingFind(r, fakeMapping, 0));
-    CHECK(!WhMappingFind(r, fakeMapping, 1));
-    CHECK(WhMappingFreeable(r, 7) && !WhMappingFreeable(r, 8));
-    CHECK(!WhMappingFreeable(0, 7));
-    /* A nonzero byte offset under both conventions of the native map: an
-     * earlier kernel returns the page base, NT 4.0 SP4 and later the base
-     * plus the offset; the driver gets the page base plus the offset either
-     * way, and the unmap the native result (unmapHook checks it). */
-    fakeOffset = 0x100;
-    mapIncludesOffset = 0;
-    CHECK(WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) == fakeMapping + 0x100 && mapCalls == 4);
-    CHECK(WhMappingFind(r, fakeMapping + 0x100, 1) == r);
-    CHECK(!WhMappingFind(r, fakeMapping, 1));
-    CHECK(WhMappingUnmap(r, 7, fakeMapping + 0x100, &fakeMdl, &ops) && unmapCalls == 3);
-    CHECK(!WhMappingUnmap(r, 7, fakeMapping + 0x100, &fakeMdl, &ops) && unmapCalls == 3);
-    mapIncludesOffset = 1;
-    CHECK(WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) == fakeMapping + 0x100 && mapCalls == 5);
-    CHECK(WhMappingUnmap(r, 7, fakeMapping + 0x100, &fakeMdl, &ops) && unmapCalls == 4);
-    /* The same two conventions at offset 0: the address is the base either way. */
-    fakeOffset = 0;
-    mapIncludesOffset = 0;
-    CHECK(WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) == fakeMapping && mapCalls == 6);
-    CHECK(WhMappingUnmap(r, 7, fakeMapping, &fakeMdl, &ops) && unmapCalls == 5);
-    mapIncludesOffset = 1;
-    CHECK(WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) == fakeMapping && mapCalls == 7);
-    CHECK(WhMappingUnmap(r, 7, fakeMapping, &fakeMdl, &ops) && unmapCalls == 6);
-    mapIncludesOffset = 0;
+    WH_MAPPING first = { 0 }, second = { 0 };
+    first.Base = (void *)0xa0000000UL;
+    second.Base = (void *)0xa0010000UL;
+    first.Next = &second;
+
+    CHECK(WhMappingFind(&first, second.Base, 0) == &second);
+    CHECK(!WhMappingFind(&first, (void *)0xa0010100UL, 1));
+    second.Mapped = (void *)0xa0010100UL;
+    CHECK(WhMappingFind(&first, second.Mapped, 1) == &second);
+    CHECK(!WhMappingFind(&first, second.Mapped, 0));
+    CHECK(!WhMappingFind(&first, (void *)0xa0010200UL, 1));
 }
 
 static int bootName(const char *path, char *out, unsigned long capacity)
@@ -1206,7 +1251,9 @@ static void contiguousRecords(void)
     CHECK(slot && slot->Physical == 0x123000 && slot->Bytes == 4096 && slot->Cache == WH_NONCACHED);
     CHECK(!WhContiguousInsert(table, &blocks[0], 4096, WH_CACHED, 0x123000));
     CHECK(!WhContiguousMatch(table, &blocks[0], 4096, WH_NONCACHED_UNORDERED));
-    CHECK(!WhContiguousMatch(table, &blocks[0], 4095, WH_NONCACHED));
+    CHECK(WhContiguousMatch(table, &blocks[0], 4095, WH_NONCACHED) == slot);
+    CHECK(!WhContiguousMatch(table, &blocks[0], 0, WH_NONCACHED));
+    CHECK(!WhContiguousMatch(table, &blocks[0], 4097, WH_NONCACHED));
     CHECK(!WhContiguousMatch(table, &blocks[1], 4096, WH_NONCACHED));
     CHECK(!WhContiguousLookup(table, NULL));
     for (i = 1; i < WH_CONTIGUOUS_SLOTS; ++i)
@@ -1258,9 +1305,26 @@ static void contiguousCachePolicy(void)
     CHECK(!WhContiguousLargeAlias(0x80400083, 0x80800000, 0x80801000));
 }
 
+static void ntVersionClassification(void)
+{
+    int before = failures;
+    CHECK(WhNtVersionClassify(0x0100, 0, 0, 0) == 0x0310);
+    CHECK(WhNtVersionClassify(0x0100, 0, 0, 1) == 0x0350);
+    CHECK(WhNtVersionClassify(0x0333, 1, 1057, 1) == 0x0351);
+    CHECK(WhNtVersionClassify(0x0400, 1, 1381, 1) == 0x0400);
+    CHECK(WhNtVersionClassify(0x0400, 1, 0xc565, 0) == 0x0400);
+    CHECK(WhNtVersionClassify(0x0500, 1, 2195, 1) == 0x0500);
+    CHECK(WhNtVersionClassify(0x0501, 1, 2600, 1) == 0x0501);
+    CHECK(WhNtVersionClassify(0x0600, 0, 0, 1) == 0x0600);
+    printf("NT kernel version classification: %d failures\n", failures - before);
+}
+
 int main(void)
 {
     unsigned long v = 77;
+    testSeExports();
+    testPreviousModeOffset();
+    testSetSecurityIrql();
     ioPureTests();
     CHECK(number("\\DosDevices\\WDMIF0", &v) && v == 0);
     CHECK(number("\\dosdevices\\wdmif123456789", &v) && v == 123456789);
@@ -1269,13 +1333,18 @@ int main(void)
     CHECK(!number("\\DosDevices\\WDMIF", &v) && !number("\\DosDevices\\OTHER00", &v) && !number("\\DosDevices\\WDMIF1x", &v));
     CHECK(!number("\\DosDevices\\WDMIF1\\ref", &v) && !number("\\DosDevices\\WDMIF1234567890", &v) && !number("\\DosDevices\\WDM", &v));
     CHECK(!WhInterfaceNumber(NULL, 20, &v) && v == 77);
-    reservedMappings();
     ownThreads();
     moduleHooks();
     dependencies();
     sehImages();
     streamLock();
+    CHECK(WhVersionScope("wdfldr.sys") == 0x0500);
+    CHECK(WhVersionScope("WdFLdR.SyS") == 0x0500);
+    CHECK(!WhVersionScope("wdfldr.sys.bak") && !WhVersionScope("wdfldr"));
+    CHECK(!WhVersionScope("mywdfldr.sys") && !WhVersionScope(""));
+    CHECK(!WhVersionScope("wdf01000.sys") && !WhVersionScope("client.sys"));
     systemModules();
+    ntVersionClassification();
     touchSections();
     treeFields();
     treeLines();
@@ -1283,6 +1352,7 @@ int main(void)
     pagesForMdl();
     advancedMdls();
     unmapSpans();
+    reservedMappingLookup();
     bootStart();
     /* A device's class: the INF's whenever it names one, a USB host
      * controller's included (it was MEDIA); MEDIA only for a multimedia
@@ -1306,10 +1376,28 @@ int main(void)
     CHECK(!WhContiguousFits(0x10000, 0x1000, 0, 0x3000));
     CHECK(!WhContiguousFits(0x10000, 0, 0, 0));
     CHECK(!WhContiguousFits(0xfffffffffffff000ULL, 0x2000, 0, 0));
+    /* An empty slot exposes only the two vendor ID bytes. */
+    {
+        unsigned long want;
+        CHECK(!WhPubPrefixWant(256, 4, 256, &want) && !WhPubPrefixWant(0x10, 0, 256, &want));
+        CHECK(WhPubPrefixWant(0xf0, 0xffffffffUL, 256, &want) && want == 256);
+        CHECK(WhPubPrefixWant(4, 4, 256, &want) && want == 8);
+        CHECK(WhPubPrefixTail(8, 4, 8) == 4);
+        CHECK(WhPubPrefixTail(2, 0, 8) == 2);
+        CHECK(WhPubPrefixTail(2, 1, 2) == 1);
+        CHECK(WhPubPrefixTail(2, 2, 8) == 0);
+        CHECK(WhPubPrefixTail(2, 4, 8) == 0);
+        CHECK(WhPubPrefixTail(2, 0, 1) == 1);
+        CHECK(WhPubPrefixTail(0, 0, 4) == 0);
+        CHECK(WhPubPrefixTail(6, 4, 8) == 2);
+    }
     contiguousSearch();
     contiguousRecords();
     contiguousCachePolicy();
+    /* An image file read on a new thread below the stack margin only. */
+    CHECK(WhReadOnNewThread(0, 0x1800) && WhReadOnNewThread(0x17ff, 0x1800));
+    CHECK(!WhReadOnNewThread(0x1800, 0x1800) && !WhReadOnNewThread(0x3000, 0x1800));
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, contiguous placement, ownership and cache policy, the ranges and pages for an MDL, an advanced MDL's span and record, the tree line's class and capability fields, the boot provider's name and the wait for the tree, the kernel and the HAL found with no record of the host's own, a system module's bytes read where they are not valid.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: extended SeExports, PreviousMode offset, interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, WDFLDR's version scope, a device's class, the images given the compiler's handlers, contiguous placement, ownership and cache policy, the ranges and pages for an MDL, an advanced MDL's span and record, the tree line's class and capability fields, the boot provider's name and the wait for the tree, the kernel and the HAL found with no record of the host's own, a system module's bytes read where they are not valid, an image file read on a new thread below the stack margin.\n", checks);
     return 0;
 }

@@ -26,9 +26,11 @@ typedef struct WK_SEH_RECORD {
 #define WK_SEH_CONTEXT_EAX 0xb0
 #define WK_SEH_CONTEXT_EIP 0xb8
 #define WK_SEH_CONTEXT_ESP 0xc4
-#define WkSehContextEip(c) (*(unsigned long *)((unsigned char *)(c) + WK_SEH_CONTEXT_EIP))
+#define WkSehContextEip(c) (*(unsigned int *)((unsigned char *)(c) + WK_SEH_CONTEXT_EIP))
 
 int WkSehDispatch(WK_SEH_RECORD *record, void *context);
+int WkSehDispatchContinue(WK_SEH_RECORD *record, void *context);
+void WkSehInvalidContext(unsigned int esp, unsigned int previous, void *context);
 void WkSehRaiseRecord(WK_SEH_RECORD *record);
 void __cdecl WkSehRaiseCore(WK_SEH_RECORD *record, void *context);
 void __cdecl WkSehUnwindCore(WK_SEH_REG *target, WK_SEH_RECORD *record, void *context);

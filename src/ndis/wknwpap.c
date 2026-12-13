@@ -18,12 +18,13 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <ndis.h>
+#include <stddef.h>
 #include "wknwpa.h"
 #include "ndispure.h"
 #include "wkndwpa.h"
 
 #define TAG 0x50504E57UL                 /* "WNPP" */
-#define LOOKAHEAD 512UL                  /* an EAPOL-Key frame is well inside it */
+#define LOOKAHEAD 512U                   /* preferred lookahead for EAPOL */
 #define MAX_BINDINGS ((int)WKN_WPA_MAX_ADAPTERS)
 
 enum { P_REQUEST, P_SEND, P_BIND };
@@ -42,8 +43,19 @@ typedef struct _POP {
     NDIS_STATUS Status;
     KEVENT Done;                         /* a bind-time request's */
     ULONG Length;
+    /* The native miniport can read ADD_KEY's 64-bit KeyRSC in place. */
+#if defined(_WIN64)
+    __declspec(align(8))
+#elif defined(WKN_WPA_HOST_LLP64)
+    _Alignas(8)
+#endif
     UCHAR Data[1];
 } POP;
+
+#if defined(_WIN64) || defined(WKN_WPA_HOST_LLP64)
+typedef char PopDataAligned[offsetof(POP, Data) % 8 == 0 ? 1 : -1];
+typedef char PacketReserveAligned[offsetof(NDIS_PACKET, ProtocolReserved) % sizeof(POP *) == 0 ? 1 : -1];
+#endif
 
 typedef struct _BINDING {
     BOOLEAN Used;
@@ -194,7 +206,7 @@ ULONG WkNdisDoorRequest(struct _WKN_ADAPTER *a, ULONG generation, BOOLEAN set, U
 {
     BINDING *b = (BINDING *)a;
     POP *p = newPop(P_REQUEST, length);
-    if (!p) return NDIS_STATUS_RESOURCES;
+    if (!p) return (ULONG)NDIS_STATUS_RESOURCES;
     p->Generation = generation;
     p->Cookie = cookie;
     if (set) {
@@ -209,8 +221,8 @@ ULONG WkNdisDoorRequest(struct _WKN_ADAPTER *a, ULONG generation, BOOLEAN set, U
         p->Request.DATA.QUERY_INFORMATION.InformationBuffer = p->Data;
         p->Request.DATA.QUERY_INFORMATION.InformationBufferLength = length;
     }
-    if (!queue(b, p, TRUE)) { ExFreePool(p); return NDIS_STATUS_ADAPTER_REMOVED; }
-    return NDIS_STATUS_PENDING;
+    if (!queue(b, p, TRUE)) { ExFreePool(p); return (ULONG)NDIS_STATUS_ADAPTER_REMOVED; }
+    return (ULONG)NDIS_STATUS_PENDING;
 }
 
 ULONG WkNdisDoorSend(struct _WKN_ADAPTER *a, ULONG generation, const UCHAR *frame, ULONG length, PVOID cookie)
@@ -218,9 +230,9 @@ ULONG WkNdisDoorSend(struct _WKN_ADAPTER *a, ULONG generation, const UCHAR *fram
     BINDING *b = (BINDING *)a;
     NDIS_STATUS st;
     POP *p;
-    if (!length || length > WKN_WPA_MAX_FRAME) return NDIS_STATUS_FAILURE;
+    if (!length || length > WKN_WPA_MAX_FRAME) return (ULONG)NDIS_STATUS_FAILURE;
     p = newPop(P_SEND, length);
-    if (!p) return NDIS_STATUS_RESOURCES;
+    if (!p) return (ULONG)NDIS_STATUS_RESOURCES;
     p->Generation = generation;
     p->Cookie = cookie;
     copy(p->Data, frame, length);
@@ -229,7 +241,7 @@ ULONG WkNdisDoorSend(struct _WKN_ADAPTER *a, ULONG generation, const UCHAR *fram
     if (st != NDIS_STATUS_SUCCESS) {
         if (p->Packet) NdisFreePacket(p->Packet);
         ExFreePool(p);
-        return NDIS_STATUS_RESOURCES;
+        return (ULONG)NDIS_STATUS_RESOURCES;
     }
     NdisChainBufferAtFront(p->Packet, p->Buffer);
     /* Not looped back to this protocol's own receive (record 0036, SPLIT). */
@@ -239,9 +251,9 @@ ULONG WkNdisDoorSend(struct _WKN_ADAPTER *a, ULONG generation, const UCHAR *fram
         NdisFreePacket(p->Packet);
         NdisFreeBuffer(p->Buffer);
         ExFreePool(p);
-        return NDIS_STATUS_ADAPTER_REMOVED;
+        return (ULONG)NDIS_STATUS_ADAPTER_REMOVED;
     }
-    return NDIS_STATUS_PENDING;
+    return (ULONG)NDIS_STATUS_PENDING;
 }
 
 /* ------------------------------------------------------------ the protocol's handlers */
@@ -397,7 +409,7 @@ static void closeBinding(BINDING *b)
 
 /* A binding (PASSIVE_LEVEL): opened on 802.3, its permanent address read,
  * kept only when it answers an 802.11 OID (WkWpaWireless not "no"), its
- * filter set to directed frames and its look-ahead to LOOKAHEAD, then told
+ * filter set to directed frames and its look-ahead to at most LOOKAHEAD, then told
  * to the door. */
 static VOID NTAPI bindAdapter(PNDIS_STATUS result, NDIS_HANDLE bindContext, PNDIS_STRING name, PVOID s1, PVOID s2)
 {
@@ -406,8 +418,10 @@ static VOID NTAPI bindAdapter(PNDIS_STATUS result, NDIS_HANDLE bindContext, PNDI
     UINT selected;
     BINDING *b = NULL;
     KIRQL old;
-    ULONG done, value, number;
+    ULONG done, number;
+    UINT value, maximum;               /* four-byte OID payloads */
     UCHAR answer[36];
+    char guid[WKN_WPA_NAME];
     int i;
     (void)bindContext; (void)s1; (void)s2;
     KeAcquireSpinLock(&tableLock, &old);
@@ -444,11 +458,18 @@ static VOID NTAPI bindAdapter(PNDIS_STATUS result, NDIS_HANDLE bindContext, PNDI
         st = NDIS_STATUS_FAILURE;
     }
     if (st == NDIS_STATUS_SUCCESS) {
+        /* Native NDIS can reject an oversized lookahead before the
+         * request reaches MiniportSetInformation. The maximum query is
+         * advisory: on failure, a short reply or zero, ask for LOOKAHEAD
+         * and let the set determine whether the bind can proceed. */
         value = LOOKAHEAD;
-        st = ownRequest(b, TRUE, 0x0001010FUL, &value, 4, &done);   /* OID_GEN_CURRENT_LOOKAHEAD */
+        st = ownRequest(b, FALSE, 0x00010105UL, &maximum, sizeof(maximum), &done);
+        if (st == NDIS_STATUS_SUCCESS && done == sizeof(maximum) && maximum && maximum < value)
+            value = maximum;
+        st = ownRequest(b, TRUE, 0x0001010FUL, &value, sizeof(value), &done);
         if (st == NDIS_STATUS_SUCCESS) {
             value = 0x00000001UL;                                  /* NDIS_PACKET_TYPE_DIRECTED */
-            st = ownRequest(b, TRUE, 0x0001010EUL, &value, 4, &done);   /* OID_GEN_CURRENT_PACKET_FILTER */
+            st = ownRequest(b, TRUE, 0x0001010EUL, &value, sizeof(value), &done); /* OID_GEN_CURRENT_PACKET_FILTER */
         }
     }
     if (st != NDIS_STATUS_SUCCESS) {
@@ -462,7 +483,11 @@ static VOID NTAPI bindAdapter(PNDIS_STATUS result, NDIS_HANDLE bindContext, PNDI
     KeAcquireSpinLock(&tableLock, &old);
     number = nextNumber++;
     KeReleaseSpinLock(&tableLock, old);
-    WkNdisDoorReady((struct _WKN_ADAPTER *)b, (unsigned)number, b->Permanent);
+    /* The system names the adapter "\Device\{GUID}": that GUID is the
+     * interface Wireless Zero Configuration knows it by (section 3.11). */
+    WkWpaBindingGuid(name ? (const unsigned short *)name->Buffer : NULL,
+        name ? name->Length / sizeof(WCHAR) : 0, guid);
+    WkNdisDoorReadyNamed((struct _WKN_ADAPTER *)b, (unsigned)number, b->Permanent, guid[0] ? guid : NULL);
     *result = NDIS_STATUS_SUCCESS;
 }
 

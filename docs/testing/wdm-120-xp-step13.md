@@ -12,7 +12,7 @@ adoption paths still need end-to-end exact-default fixtures.
 ## Binding and level results
 
 The [binding report](wdm-120-surface/xp-step13-bindings.csv) has 614
-rows per profile. It carries each module/name pair, the default and
+core rows per profile, plus supplemental bindings. It carries each module/name pair, the default and
 opted-in binding, the source receipt, and the outstanding qualification.
 It replays the step capability checks against the resolver inventories
 and catalogues. The [step 3 gate](wdm-120-xp-step3-gate.md) supplies
@@ -23,27 +23,38 @@ native-verified classification records the native binding evidence.
 For typed native data it also records the outstanding runtime address
 and width check.
 
+The eleven shared range-list names are exact on 95 retail and OSR2,
+NT 3.1 to 4.0, 98 FE, 98 SE and Me. The QEMU readings on each
+match the 47 lines (40 checks and seven notes) from Windows XP
+SP3, including the statuses, outputs, stdcall conflict callback
+and shared and conflict flags.
+`RtlMergeRangeLists` is held on those profiles. Windows 2000 uses
+its own range-list exports.
+[Range-list readings](wdm-120-98-family.md#range-lists-95-nt-31-to-40-the-98-family-and-windows-xp-sp3).
+
 The exact-default gate and the opted-in 591(a) gate are false on all
 13 profiles. A held pair also blocks XP-standard readiness independently.
 The counts below are for the XP surface. The 466-name rows are in
 the same report and are checked independently. The question 502
-named-event creators are classified as exact on 98 FE, 98 SE and Me.
+named-event creators are retained by default with a partial
+classification on 98 FE, 98 SE and Me: local events in the NTKERN
+root only, with `\BaseNamedObjects` and non-kernel callers refused.
 `ZwDeleteValueKey` is retained by default with a partial classification
 on those three systems because a delete failure other than
 `STATUS_OBJECT_NAME_NOT_FOUND` may leak the private handle. Handle
 ownership on those failures remains unread.
 
-| Profile | Held | Default-retained or option-only | Lower default answer |
+| Profile | Held or missing | Default-retained, option-only or conditional | Lower default answer |
 |---|---:|---:|---|
-| 95 retail | 74 | 47 | 1.0 |
-| 95 OSR2 | 74 | 47 | 1.0 |
-| NT 3.1 | 57 | 22 | 1.10 |
-| NT 3.50 | 51 | 22 | 1.10 |
-| NT 3.51 | 42 | 21 | 1.10 |
-| NT 4.0 | 37 | 19 | 1.10 |
-| 98 FE | 95 | 10 | Native 1.0 |
-| 98 SE | 94 | 10 | Native 1.0 |
-| Me | 94 | 10 | Native 1.05 |
+| 95 retail | 63 | 47 | 1.0 |
+| 95 OSR2 | 63 | 47 | 1.0 |
+| NT 3.1 | 46 | 22 | 1.10 |
+| NT 3.50 | 40 | 22 | 1.10 |
+| NT 3.51 | 31 | 21 | 1.10 |
+| NT 4.0 | 26 | 19 | 1.10 |
+| 98 FE | 84 | 10 | Native 1.0 |
+| 98 SE | 83 | 10 | Native 1.0 |
+| Me | 83 | 10 | Native 1.05 |
 | 2000 RTM | 17 | 3 | Native 1.10 |
 | 2000 SP1 | 17 | 3 | Native 1.10 |
 | 2000 SP3 | 17 | 3 | Native 1.10 |
@@ -61,9 +72,9 @@ file/registry handle lifetimes, timer delivery and UUID allocation are
 tracked in steps 7 through 9. The security, verification and data-cell
 rows need native ownership or typed address evidence (step 10). The
 file and disk rows need bounded I/O and native handle provenance
-(step 11). The range, DMA, controller and crash rows need native
-range semantics, resource ownership and crash-reason dispatch
-(step 12). In particular, all four 2000 profiles still hold the two
+(step 11). The remaining step 12 blockers concern DMA, controller
+objects and crash behavior, including resource ownership and
+crash-reason dispatch. In particular, all four 2000 profiles still hold the two
 bug-check reason callbacks. Their native level remains 1.10.
 
 The 95 and NT host opted-in publishers currently return 1.20.
@@ -92,9 +103,13 @@ the level query. The WINWDM class allowlists are checked separately.
 Every image that bound in the original or step 12 model still binds
 within the two surfaces. There are zero modeled default losses on
 all 13 profiles. The projected withdrawal column separately removes the
-documented baseline-retained partial providers. It shows 49 potential
+documented baseline-retained partial providers. It shows 90 potential
 image losses per 95 edition, 57/59/71/73 on NT 3.1/3.50/3.51/4.0,
-11/12/12 on 98 FE/SE/Me and 6 per adopted 2000 profile. This projection
+37/38/38 on 98 FE/SE/Me, four more on 98 FE where the binding
+depends on the critical-region fingerprint (26 on each of the three
+only for KeDelayExecutionThread, whose default 98 rows are the native
+delay since record 0109: the exact form binds adopted images and
+direct WKW120.SYS imports only) and 6 per adopted 2000 profile. This projection
 also includes the retained live HAL cell, which the step 3 gate
 preserves. These are
 the image counts in the output cohort. Pending qualification by itself
@@ -122,7 +137,9 @@ logs. Run IDs identify the checkpoint legs. In the NT step 7 positive
 logs, the recorded `RESULT` lines have `failures=0`; the old runner's
 judge exited nonzero on those lines. Step 11 was staged and queued
 during this checkpoint. Count each probe only in the mode and profile
-recorded by its run.
+recorded by its run. The range-list readings linked above are from
+later runs and close the range-list portion of the step 12 readings
+on the nine hosted profiles.
 
 | Profile | Recorded readings | Still owed |
 |---|---|---|
@@ -217,8 +234,11 @@ import, DriverEntry did not run and the probe printed no marker.
   on NT 3.1, 3.51 and 4.0 (NT 3.50 was not read; WWXPSYS refused).
 - Step 11: WWXPSEH needs `LOADTEST ... run` on 95 (the loader lists an
   image with structured exceptions as missing fs!structured exceptions
-  otherwise) and passed with the option on; WWXPDBG, WWXPDSX refused or
-  passed as the matrix says; WWXPFIL and WWXPDSK passed on NT 3.1, 3.51
+  otherwise) and passed with the option on; WWXPDBG and WWXPDSX
+  refused or passed as the Step 11 matrix specified at this checkpoint.
+  The updated WWXPDBG expects 1, 0 and 1. The Step 11 note and
+  record 0108 list the owed legacy and native XP readings.
+  WWXPFIL and WWXPDSK passed on NT 3.1, 3.51
   and 4.0 (WWXPDSK on a second disk with one MBR partition, WWXPFIL on a
   two-byte file at C:\XP11FILE.TXT).
 - Step 12: WWXPBUG printed `failures=0` and then the bug check

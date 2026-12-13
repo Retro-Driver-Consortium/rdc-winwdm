@@ -7,10 +7,9 @@
  * on that handle not of device type 8337h becomes an IRP_MJ_DEVICE_CONTROL
  * IRP for the device. The control procedure (vxd.asm) gives every
  * W32_DEVICEIOCONTROL call to WkGateControl first, in the caller's thread:
- * the caller's buffers are checked and copied there, where the program's
- * addresses mean what it meant, and the IRP runs in a WINWDM thread of its
- * own with system buffers only, the caller blocked on a semaphore until it
- * has completed.
+ * the caller's buffers are checked there and either copied or locked.
+ * The IRP runs in a WINWDM thread of its own while the caller blocks on a
+ * semaphore until it has completed.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -18,6 +17,7 @@
 #include "vxd_host.h"
 #include "protocol.h"
 #include "wk_gate.h"
+#include "../include/wk_diag_table.h"
 #include <ks.h>
 #ifndef WK_HOST_TEST
 #include <windef.h>
@@ -35,6 +35,8 @@
 #define ERROR_INVALID_HANDLE_      6UL
 #define ERROR_NOT_ENOUGH_MEMORY_   8UL
 #define ERROR_NOT_READY_           21UL
+#define ERROR_WRITE_FAULT_         29UL
+#define ERROR_BAD_COMMAND_         22UL
 #define ERROR_GEN_FAILURE_         31UL
 #define ERROR_SHARING_VIOLATION_   32UL
 #define ERROR_NOT_SUPPORTED_       50UL
@@ -46,6 +48,10 @@
 #define ERROR_BUSY_                170UL
 #define ERROR_MORE_DATA_           234UL
 #define ERROR_OPERATION_ABORTED_   995UL
+#define ERROR_NOACCESS_            998UL
+#define ERROR_NOT_FOUND_           1168UL
+#define ERROR_NO_MATCH_            1169UL
+#define ERROR_INVALID_USER_BUFFER_ 1784UL
 
 #define CR_REMOVE_VETOED_ 0x17UL       /* CONFIGMG.H */
 
@@ -53,8 +59,13 @@
 typedef char wkDiocSize[sizeof(WK_DIOC) == 48 ? 1 : -1];
 #endif
 
+/* A hosted file's MaximumLength also accounts for one WCHAR after the name. */
+typedef char wkRelativeNameFits[WK_GATE_MAX_RELATIVE_NAME <= 0xffffU - sizeof(WCHAR) ? 1 : -1];
+
 /* A handle's slot (section 3.7): opening, bound, then closing until both its
- * CLEANUP has been sent and its file object's CLOSE has. */
+ * CLEANUP has been sent and its file object's CLOSE has. Slots start zeroed
+ * and going back to SLOT_FREE always clears the whole slot. The generation
+ * is kept separately. */
 enum { SLOT_FREE, SLOT_OPENING, SLOT_BOUND, SLOT_CLOSING };
 enum { VIDEO_NONE, VIDEO_FILTER, VIDEO_PIN };
 
@@ -74,7 +85,9 @@ typedef struct {
     ULONG Process, Device;
 } WK_PAIR;
 
-enum { REQUEST_OPEN = 1, REQUEST_CONTROL, REQUEST_VIDEO_FILTER, REQUEST_VIDEO_PIN };
+enum { REQUEST_OPEN = 1, REQUEST_CONTROL, REQUEST_VIDEO_FILTER, REQUEST_VIDEO_PIN, REQUEST_OPEN_RELATIVE };
+
+enum { USER_BUFFERS_COPIED, USER_BUFFERS_STREAM, USER_BUFFERS_KS };
 
 /* One open or control for a WINWDM thread; on the caller's stack, which
  * waits until Done. */
@@ -93,6 +106,11 @@ typedef struct {
     PVOID System;                      /* buffered: both ways; direct: the input */
     PVOID Output;                      /* direct: the second buffer, under an MDL */
     ULONG InputBytes, OutputBytes;
+    UCHAR UserBuffers;                 /* the program's own buffers, under global locks */
+    const WK_USER_RANGE *KsOutput;      /* output alias, if the KS request has an output range */
+    PVOID UserInput, UserBuffer;       /* section 3.12: the program's addresses, as it gave them */
+    WK_USER_RANGE *Ranges;             /* section 3.12: locked under global aliases */
+    ULONG RangeCount;
     NTSTATUS Status;
     ULONG_PTR Information;
     ULONG Semaphore;
@@ -100,6 +118,8 @@ typedef struct {
 } WK_GATE_REQUEST;
 
 static WK_SLOT slots[WK_GATE_MAX_HANDLES];
+/* Kept outside the slot so its generation survives CLEANUP and CLOSE. */
+static WK_GATE_TOKEN bindingTokens[WK_GATE_MAX_HANDLES];
 static WK_PAIR doubtful[WK_GATE_MAX_HANDLES];
 static ULONG doubtfulCount;
 static ULONG inFlight;
@@ -107,6 +127,9 @@ static volatile ULONG closerState;
 static KEVENT closerEvent;
 
 static VOID videoClosing(WK_SLOT *s);
+
+NTSTATUS WkFileOpenRelativeUser(PFILE_OBJECT parent, PCUNICODE_STRING name, ULONG access,
+    VOID (*closed)(PVOID), PVOID context, PVOID *result, PULONG grantedAccess);
 
 static VOID copy(PVOID d, const VOID *s, ULONG n) { PUCHAR a = d; const UCHAR *b = s; while (n--) *a++ = *b++; }
 static VOID zero(PVOID d, ULONG n) { PUCHAR a = d; while (n--) *a++ = 0; }
@@ -157,6 +180,14 @@ static ULONG errorOf(NTSTATUS status)
     if (NT_SUCCESS(status)) return 0;
     switch ((ULONG)status) {
     case (ULONG)STATUS_BUFFER_OVERFLOW: return ERROR_MORE_DATA_;
+    /* RtlNtStatusToDosError values for KS controls. */
+    case (ULONG)STATUS_INVALID_BUFFER_SIZE:
+    case (ULONG)STATUS_INVALID_USER_BUFFER: return ERROR_INVALID_USER_BUFFER_;
+    case (ULONG)STATUS_NOT_FOUND: return ERROR_NOT_FOUND_;
+    case (ULONG)STATUS_NO_MATCH: return ERROR_NO_MATCH_;
+    case (ULONG)STATUS_ACCESS_VIOLATION: return ERROR_NOACCESS_;
+    case (ULONG)STATUS_INVALID_DEVICE_STATE: return ERROR_BAD_COMMAND_;
+    case (ULONG)STATUS_INVALID_HANDLE: return ERROR_INVALID_HANDLE_;
     case (ULONG)STATUS_INVALID_PARAMETER: return ERROR_INVALID_PARAMETER_;
     case (ULONG)STATUS_INVALID_DEVICE_REQUEST:
     case (ULONG)STATUS_NOT_IMPLEMENTED: return ERROR_INVALID_FUNCTION_;
@@ -326,9 +357,38 @@ static NTSTATUS NTAPI controlDone(PDEVICE_OBJECT device, PIRP irp, PVOID context
  * has begun to end (section 3.7). */
 #define WK_GATE_EXIT_POLL_MS 250UL
 
+/* controlDone stops completion before the I/O manager can copy or release
+ * driver-supplied buffers. The global alias is valid in this thread.
+ * DDK IoFreeMdl and MmUnlockPages require releasing each locked MDL first. */
+static VOID finishKsControl(WK_GATE_REQUEST *r, PIRP irp)
+{
+    PVOID system = irp->AssociatedIrp.SystemBuffer;
+    PMDL mdl = irp->MdlAddress;
+    if ((irp->Flags & IRP_BUFFERED_IO) && system) {
+        if ((irp->Flags & IRP_INPUT_OPERATION) && !NT_ERROR(r->Status) && r->Information &&
+            r->KsOutput && r->KsOutput->Write) {
+            ULONG bytes = r->Information < r->OutputBytes ? (ULONG)r->Information : r->OutputBytes;
+            copy((PVOID)r->KsOutput->Alias, system, bytes);
+        }
+        if (irp->Flags & IRP_DEALLOCATE_BUFFER) WkPoolFree(system);
+    }
+    if (mdl) {
+        /* The resident memory export knows which locks belong to the MDL
+         * and which belong to the gateway's user window. */
+        typedef VOID (NTAPI *UNLOCK_PAGES)(PMDL);
+        UNLOCK_PAGES unlock = (UNLOCK_PAGES)WkLoaderLookup("ntoskrnl.exe", "MmUnlockPages");
+        do {
+            PMDL next = mdl->Next;
+            if ((mdl->MdlFlags & MDL_PAGES_LOCKED) && unlock) unlock(mdl);
+            WvIoFreeMdl(mdl);
+            mdl = next;
+        } while (mdl);
+    }
+}
+
 /* The IRP stays this thread's (section 3.3): its completion routine stops it
  * before IofCompleteRequest would copy or free anything; a control not done
- * in 30 seconds is cancelled once and waited for until it completes. While
+ * in 30 seconds is cancelled once for the copied-buffer path. While
  * it waits, a process that begins to end has its handles closed. */
 static VOID sendControl(WK_GATE_REQUEST *r)
 {
@@ -338,6 +398,7 @@ static VOID sendControl(WK_GATE_REQUEST *r)
     KEVENT done;
     NTSTATUS status;
     PMDL mdl = NULL;
+    BOOLEAN userBuffers = (BOOLEAN)(r->UserBuffers != USER_BUFFERS_COPIED);
     /* Checked again here: the device may have gone while the request waited
      * for its thread (section 3.3). */
     if (!alive(r->File->DeviceObject)) {
@@ -350,7 +411,7 @@ static VOID sendControl(WK_GATE_REQUEST *r)
         r->Status = STATUS_INSUFFICIENT_RESOURCES;
         return;
     }
-    if (!r->PrivateProperty && r->Method != METHOD_BUFFERED && r->OutputBytes) {
+    if (!userBuffers && !r->PrivateProperty && r->Method != METHOD_BUFFERED && r->OutputBytes) {
         mdl = WvIoAllocateMdl(r->Output, r->OutputBytes, FALSE, FALSE, NULL);
         if (!mdl) {
             WvIoFreeIrp(irp);
@@ -361,11 +422,11 @@ static VOID sendControl(WK_GATE_REQUEST *r)
         irp->MdlAddress = mdl;
     }
     irp->RequestorMode = r->PrivateProperty ? KernelMode : UserMode;
-    irp->AssociatedIrp.SystemBuffer = r->PrivateProperty ? NULL : r->System;
-    /* No IRP_INPUT_OPERATION and no UserBuffer: nothing is copied to a
-     * program's address at completion; the caller copies in its own thread. */
+    irp->AssociatedIrp.SystemBuffer = r->PrivateProperty || userBuffers ? NULL : r->System;
+    /* The copied-buffer path leaves IRP_INPUT_OPERATION clear and copies
+     * in the caller's thread. METHOD_NEITHER starts with no buffer flags. */
     if (irp->AssociatedIrp.SystemBuffer) irp->Flags |= IRP_BUFFERED_IO;
-    irp->UserBuffer = r->PrivateProperty ? r->Output : NULL;
+    irp->UserBuffer = r->PrivateProperty ? r->Output : userBuffers ? r->UserBuffer : NULL;
     irp->Tail.Overlay.OriginalFileObject = r->File;
     irp->IoStatus.Status = STATUS_SUCCESS;
     next = irp->Tail.Overlay.CurrentStackLocation - 1;
@@ -374,29 +435,44 @@ static VOID sendControl(WK_GATE_REQUEST *r)
     next->Parameters.DeviceIoControl.OutputBufferLength = r->OutputBytes;
     next->Parameters.DeviceIoControl.InputBufferLength = r->InputBytes;
     next->Parameters.DeviceIoControl.IoControlCode = r->Code;
-    next->Parameters.DeviceIoControl.Type3InputBuffer = r->PrivateProperty ? r->System : NULL;
+    next->Parameters.DeviceIoControl.Type3InputBuffer = r->PrivateProperty ? r->System : userBuffers ? r->UserInput : NULL;
     WvKeInitializeEvent(&done, NotificationEvent, FALSE);
     next->CompletionRoutine = controlDone;
     next->Context = &done;
     next->Control = SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL;
+    /* Section 3.12: while the driver is called, the request's locked ranges
+     * are this thread's user window. */
+    if (userBuffers && !WkMemUserWindow(WkSchedCurrentThread(), r->Ranges, r->RangeCount)) {
+        WvIoFreeIrp(irp);
+        r->Status = STATUS_INSUFFICIENT_RESOURCES;
+        r->Information = 0;
+        return;
+    }
     status = WvIofCallDriver(top, irp);
+    if (userBuffers) WkMemUserWindow(WkSchedCurrentThread(), NULL, 0);
     if (status == STATUS_PENDING || done.Header.SignalState) {
         if (!done.Header.SignalState) {
             LARGE_INTEGER step;
             ULONG start = WkPlatMilliseconds();
             BOOLEAN ending = FALSE;
             step.QuadPart = -(LONGLONG)WK_GATE_EXIT_POLL_MS * 10000;
-            while (!done.Header.SignalState && WkPlatMilliseconds() - start < WK_GATE_TIMEOUT_MS) {
+            /* A user-buffer control has no I/O manager timeout (section 3.12). */
+            while (!done.Header.SignalState && (userBuffers || WkPlatMilliseconds() - start < WK_GATE_TIMEOUT_MS)) {
                 WvKeWaitForSingleObject(&done, Executive, KernelMode, FALSE, &step);
                 /* Windows 95 sends DIOC_CLOSEHANDLE for the process's handles
                  * only once this control has returned (section 3.7). */
                 if (!ending && !done.Header.SignalState && WkPlatProcessEnding(r->Process)) {
+                    WkSchedRetireProcess(r->Process);
                     ending = TRUE;
                     WkPlatDebug("WINWDM gateway: the caller's process is ending, its handles closed\r\n");
+                    /* NT cancels outstanding thread I/O before process
+                     * handle rundown. Streams keep their CLEANUP path. */
+                    if (r->UserBuffers == USER_BUFFERS_KS) WvIoCancelIrp(irp);
                     closeProcess(r->Process);
+                    if (r->UserBuffers == USER_BUFFERS_KS) break;
                 }
             }
-            if (!done.Header.SignalState) {
+            if (!userBuffers && !done.Header.SignalState) {
                 /* Windows 95 cannot end a thread blocked in ring 0, so NT's
                  * cancel at the thread's end never comes (question 186). */
                 WkPlatDebug("WINWDM gateway: a control not completed in 30 s, cancelled\r\n");
@@ -411,6 +487,7 @@ static VOID sendControl(WK_GATE_REQUEST *r)
         r->Status = status;            /* refused without completing */
         r->Information = 0;
     }
+    if (r->UserBuffers == USER_BUFFERS_KS) finishKsControl(r, irp);
     irp->MdlAddress = NULL;
     if (mdl) WvIoFreeMdl(mdl);
     WvIoFreeIrp(irp);
@@ -477,6 +554,12 @@ static VOID NTAPI gateThread(PVOID context)
         PDEVICE_OBJECT device = r->Parent->DeviceObject;
         r->Status = alive(device) ? WkFileOpenVideo(device, r->Parent, r->RelativeName, r->Access,
             fileClosed, r->Slot, &r->File) : STATUS_DEVICE_DOES_NOT_EXIST;
+    } else if (r->Kind == REQUEST_OPEN_RELATIVE) {
+        PVOID opened = NULL;
+        r->Status = alive(r->Parent->DeviceObject) ?
+            WkFileOpenRelativeUser(r->Parent, r->RelativeName, r->Access, fileClosed, r->Slot,
+                &opened, &r->Granted) : STATUS_DEVICE_DOES_NOT_EXIST;
+        r->File = opened;
     } else {
         sendControl(r);
         WkObjectDereference(r->File);  /* the request's own reference */
@@ -546,6 +629,17 @@ static ULONG ensureCloser(VOID)
     return 0;
 }
 
+static BOOLEAN tokenRetired(const WK_GATE_TOKEN *t)
+{
+    return t->GenerationLow == 0xffffffffU && t->GenerationHigh == 0xffffffffU;
+}
+
+static VOID nextToken(WK_GATE_TOKEN *t, ULONG index)
+{
+    t->Slot = index + 1;
+    if (++t->GenerationLow == 0) ++t->GenerationHigh;
+}
+
 /* A name as CreateFile takes it after \\.\ : printable ASCII, at most
  * WK_GATE_NAME_CHARS (section 3.2). */
 static BOOLEAN nameValid(const char *name, ULONG n)
@@ -556,34 +650,88 @@ static BOOLEAN nameValid(const char *name, ULONG n)
     return TRUE;
 }
 
-static ULONG openDevice(WK_DIOC *p)
+/* Take the reference before the handle can be unbound. Its close may send
+ * CLEANUP, but CLOSE waits for this reference and the child's reference. */
+static ULONG relativeParent(WK_DIOC *p, const WK_GATE_TOKEN *token, PFILE_OBJECT *file)
+{
+    ULONG lock, i, error = ERROR_INVALID_HANDLE_;
+    WK_SLOT *s;
+    if (!token->Slot || token->Slot > WK_GATE_MAX_HANDLES) return error;
+    i = token->Slot - 1;
+    s = &slots[i];
+    lock = WkPlatDisable();
+    if (s->State == SLOT_BOUND && s->Process == p->Process && !s->VideoKind && s->File &&
+        token->GenerationLow == bindingTokens[i].GenerationLow &&
+        token->GenerationHigh == bindingTokens[i].GenerationHigh) {
+        if (alive(s->File->DeviceObject)) {
+            *file = s->File;
+            WkObjectReference(*file);
+            error = 0;
+        } else error = ERROR_DEV_NOT_EXIST_;
+    }
+    WkPlatRestore(lock);
+    return error;
+}
+
+static ULONG bindingToken(WK_DIOC *p)
+{
+    WK_GATE_TOKEN reply;
+    WK_SLOT *s;
+    ULONG lock, error = 0;
+    if (p->Overlapped) return ERROR_NOT_SUPPORTED_;
+    if (p->InBytes) return ERROR_INVALID_PARAMETER_;
+    lock = WkPlatDisable();
+    s = slotOf(p);
+    if (!p->Process || !p->Device || !s || s->State != SLOT_BOUND || !s->File)
+        error = ERROR_INVALID_HANDLE_;
+    else if (s->VideoKind) error = ERROR_NOT_SUPPORTED_;
+    else if (!alive(s->File->DeviceObject)) error = ERROR_DEV_NOT_EXIST_;
+    else reply = bindingTokens[s - slots];
+    WkPlatRestore(lock);
+    if (error) return error;
+    if (p->OutBytes < sizeof(reply)) return ERROR_INSUFFICIENT_BUFFER_;
+    if (!countWritable(p) || !store(p->Out, &reply, sizeof(reply)) || !storeCount(p, sizeof(reply)))
+        return ERROR_INVALID_PARAMETER_;
+    return 0;
+}
+
+static ULONG openDevice(WK_DIOC *p, BOOLEAN relative)
 {
     char in[sizeof(ULONG) + WK_GATE_NAME_CHARS + 1];
-    ULONG n, i, error, asked;
+    WK_GATE_OPEN_RELATIVE_REQUEST *q = NULL;
+    const ULONG inBytes = p->InBytes;
+    const ULONG_PTR input = p->In;
+    ULONG n, i, error;
     WK_SLOT *s = NULL;
     WK_GATE_REQUEST r;
-    if (!p->Process && !p->Device) return ERROR_NOT_SUPPORTED_;
-    if (p->Overlapped) return ERROR_NOT_SUPPORTED_;
+    UNICODE_STRING name;
+    if ((!p->Process && !p->Device) || p->Overlapped) return ERROR_NOT_SUPPORTED_;
+    if (relative && (!p->Process || !p->Device)) return ERROR_INVALID_HANDLE_;
     if (doubtfulCount >= WK_GATE_MAX_HANDLES || isDoubtful(p)) {
         WkPlatDebug("WINWDM gateway: an open on a doubtful handle refused\r\n");
         return ERROR_NOT_SUPPORTED_;
     }
-    if (p->InBytes < sizeof(ULONG) + 2 || p->InBytes > sizeof(in)) return ERROR_INVALID_PARAMETER_;
+    if (relative) {
+        if (inBytes < sizeof(*q) + sizeof(WCHAR) ||
+            inBytes > sizeof(*q) + WK_GATE_MAX_RELATIVE_NAME || p->OutBytes)
+            return ERROR_INVALID_PARAMETER_;
+    } else if (inBytes < sizeof(ULONG) + 2 || inBytes > sizeof(in)) return ERROR_INVALID_PARAMETER_;
     /* No handle is bound without the thread that will close it. */
     if ((error = ensureCloser()) != 0) return error;
-    /* The pair, a slot and a place among the requests are taken at once,
-     * before anything that may block, so that another thread of the program
-     * cannot bind the pair or take the places meanwhile. */
+    /* Reserve before the caller's buffer or the new request can block. */
     {
         ULONG token = WkPlatDisable();
         if (slotOf(p)) error = ERROR_ALREADY_ASSIGNED_;
+        else if (doubtfulCount >= WK_GATE_MAX_HANDLES || isDoubtful(p)) error = ERROR_NOT_SUPPORTED_;
         else if (inFlight >= WK_GATE_MAX_REQUESTS) error = ERROR_BUSY_;
         else {
-            for (i = 0; i < WK_GATE_MAX_HANDLES && !s; ++i) if (slots[i].State == SLOT_FREE) s = &slots[i];
-            if (!s) error = ERROR_TOO_MANY_OPEN_FILES_;
+            for (i = 0; i < WK_GATE_MAX_HANDLES; ++i)
+                if (slots[i].State == SLOT_FREE && !tokenRetired(&bindingTokens[i])) break;
+            if (i == WK_GATE_MAX_HANDLES) error = ERROR_TOO_MANY_OPEN_FILES_;
             else {
+                s = &slots[i];
+                nextToken(&bindingTokens[i], i);
                 ++inFlight;
-                zero(s, sizeof(*s));
                 s->State = SLOT_OPENING;
                 s->Process = p->Process;
                 s->Device = p->Device;
@@ -592,28 +740,47 @@ static ULONG openDevice(WK_DIOC *p)
         WkPlatRestore(token);
         if (error) return error;
     }
+    zero(&r, sizeof(r));
+    r.Slot = s;
     /* The whole input is copied before any of it is read (section 3.4). */
-    if (!fetch(in, p->In, p->InBytes)) error = ERROR_INVALID_PARAMETER_;
+    if (relative) {
+        q = WkPoolAllocate(inBytes);
+        if (!q) error = ERROR_NOT_ENOUGH_MEMORY_;
+        else if (!fetch(q, input, inBytes) || q->NameBytes != inBytes - sizeof(*q) ||
+            q->NameBytes % sizeof(WCHAR)) error = ERROR_INVALID_PARAMETER_;
+        else if (!countWritable(p)) error = ERROR_INVALID_PARAMETER_;
+        else if (s->Dropped) error = ERROR_INVALID_HANDLE_;
+        else if (!(error = relativeParent(p, &q->Parent, &r.Parent))) {
+            name.Buffer = (WCHAR *)(q + 1);
+            name.Length = name.MaximumLength = (USHORT)q->NameBytes;
+            r.RelativeName = &name;
+            r.Kind = REQUEST_OPEN_RELATIVE;
+            r.Access = q->Access;
+        }
+    } else if (!fetch(in, input, inBytes)) error = ERROR_INVALID_PARAMETER_;
     else {
-        for (n = 0; sizeof(ULONG) + n < p->InBytes && in[sizeof(ULONG) + n]; ++n) ;
-        if (sizeof(ULONG) + n >= p->InBytes) error = ERROR_INVALID_PARAMETER_;  /* no NUL */
+        for (n = 0; sizeof(ULONG) + n < inBytes && in[sizeof(ULONG) + n]; ++n) ;
+        if (sizeof(ULONG) + n >= inBytes) error = ERROR_INVALID_PARAMETER_;  /* no NUL */
         else if (!nameValid(in + sizeof(ULONG), n)) error = ERROR_INVALID_NAME_;
         else if (!countWritable(p)) error = ERROR_INVALID_PARAMETER_;
-        else if (s->Dropped) error = ERROR_INVALID_HANDLE_;  /* closed meanwhile */
+        else if (s->Dropped) error = ERROR_INVALID_HANDLE_;
+        else {
+            copy(&r.Access, in, sizeof(ULONG));
+            r.Kind = REQUEST_OPEN;
+            r.Name = in + sizeof(ULONG);
+        }
     }
     if (!error) {
-        copy(&asked, in, sizeof(asked));
-        zero(&r, sizeof(r));
-        r.Kind = REQUEST_OPEN;
-        r.Access = asked;
-        r.Name = in + sizeof(ULONG);
-        r.Slot = s;
         error = run(&r);
         if (!error) error = errorOf(r.Status);
     }
+    if (r.Parent) WkObjectDereference(r.Parent);
+    WkPoolFree(q);
     releaseRequest();
     if (error) {
+        ULONG token = WkPlatDisable();
         zero(s, sizeof(*s));
+        WkPlatRestore(token);
         return error;
     }
     s->File = r.File;
@@ -696,6 +863,137 @@ static ULONG deviceControl(WK_DIOC *p, WK_SLOT *s)
     WkPoolFree(r.System);
     WkPoolFree(r.Output);
     releaseRequest();                  /* after the buffers: 8 requests bound the memory held */
+    return error;
+}
+
+/* ------------------------------------------------------------------ */
+/* KS controls with the program's own buffers (section 3.12)           */
+/* ------------------------------------------------------------------ */
+
+#define WK_GATE_STREAM_RANGES 64UL
+#define WK_GATE_STREAM_BYTES  0x400000UL
+
+static ULONG lockRange(WK_GATE_REQUEST *r, ULONG_PTR user, ULONG bytes, BOOLEAN write)
+{
+    WK_USER_RANGE *range;
+    ULONG_PTR alias;
+    if (r->RangeCount >= WK_GATE_STREAM_RANGES) return ERROR_INVALID_PARAMETER_;
+    alias = WkPlatCallerLockGlobal(user, bytes, write);
+    if (!alias) return ERROR_INVALID_PARAMETER_;
+    range = &r->Ranges[r->RangeCount++];
+    range->User = user;
+    range->Bytes = bytes;
+    range->Alias = alias;
+    range->Write = write;
+    return 0;
+}
+
+static VOID unlockRanges(WK_GATE_REQUEST *r)
+{
+    while (r->RangeCount) {
+        WK_USER_RANGE *range = &r->Ranges[--r->RangeCount];
+        WkPlatCallerUnlockGlobal(range->Alias, range->Bytes);
+    }
+}
+
+/* The header array (written back by the driver for a read), then each
+ * header's frame (written for a read, read for a write), walked through the
+ * array's alias as KS walks it: a header smaller than KSSTREAM_HEADER or
+ * past the array ends the walk; KS refuses what follows. A header the
+ * program changes later than this walk names a range not locked here, which
+ * the driver's probe then fails. */
+static ULONG lockStream(WK_GATE_REQUEST *r, ULONG_PTR array, ULONG bytes, BOOLEAN read)
+{
+    ULONG offset = 0, frames = 0, error;
+    if (!bytes) return 0;
+    error = lockRange(r, array, bytes, read);
+    while (!error && bytes - offset >= sizeof(KSSTREAM_HEADER)) {
+        KSSTREAM_HEADER h;
+        copy(&h, (const UCHAR *)r->Ranges[0].Alias + offset, sizeof(h));
+        if (h.Size < sizeof(h) || h.Size > bytes - offset) break;
+        if (h.Data && h.FrameExtent) {
+            if (h.FrameExtent > WK_GATE_STREAM_BYTES - frames) return ERROR_INVALID_PARAMETER_;
+            frames += h.FrameExtent;
+            error = lockRange(r, (ULONG_PTR)h.Data, h.FrameExtent, read);
+        }
+        offset += h.Size;
+    }
+    return error;
+}
+
+static ULONG lockKsBuffers(WK_GATE_REQUEST *r)
+{
+    ULONG_PTR output = (ULONG_PTR)r->UserBuffer;
+    if (r->InputBytes && lockRange(r, (ULONG_PTR)r->UserInput, r->InputBytes, FALSE)) return ERROR_NOACCESS_;
+    if (r->OutputBytes) {
+        /* The driver determines whether this buffer is read or written. */
+        if (lockRange(r, output, r->OutputBytes, TRUE) &&
+            lockRange(r, output, r->OutputBytes, FALSE)) return ERROR_NOACCESS_;
+        r->KsOutput = &r->Ranges[r->RangeCount - 1];
+    }
+    return 0;
+}
+
+static ULONG userBufferControl(WK_DIOC *p, WK_SLOT *s, UCHAR mode)
+{
+    BOOLEAN read = (BOOLEAN)(p->Code == IOCTL_KS_READ_STREAM);
+    ULONG need = (p->Code >> 14) & 3;
+    WK_USER_RANGE ksRanges[2];
+    /* KS takes the array from the output buffer, or from the input buffer
+     * when the output is empty (both forms in use). */
+    ULONG_PTR array = p->OutBytes ? p->Out : p->In;
+    ULONG arrayBytes = p->OutBytes ? p->OutBytes : p->InBytes;
+    ULONG error = 0, count = 0;
+    ACCESS_MASK granted;
+    WK_GATE_REQUEST r;
+    zero(&r, sizeof(r));
+    {
+        ULONG token = WkPlatDisable();
+        r.File = s->State == SLOT_BOUND ? s->File : NULL;
+        granted = s->Granted;
+        if (r.File) WkObjectReference(r.File);
+        WkPlatRestore(token);
+        if (!r.File) return ERROR_INVALID_HANDLE_;
+    }
+    if (p->Overlapped) error = ERROR_NOT_SUPPORTED_;
+    else if (((need & FILE_READ_ACCESS) && !(granted & FILE_READ_DATA)) ||
+             ((need & FILE_WRITE_ACCESS) && !(granted & FILE_WRITE_DATA))) error = ERROR_ACCESS_DENIED_;
+    else if (p->OutBytes > WK_GATE_MAX_BUFFER || p->InBytes > WK_GATE_MAX_BUFFER) error = ERROR_INVALID_PARAMETER_;
+    else if (!alive(r.File->DeviceObject)) error = ERROR_DEV_NOT_EXIST_;
+    else if (!reserveRequest()) error = ERROR_BUSY_;
+    if (error) {
+        WkObjectDereference(r.File);
+        return error;
+    }
+    r.Kind = REQUEST_CONTROL;
+    r.UserBuffers = mode;
+    r.Process = p->Process;
+    r.Method = METHOD_NEITHER;
+    r.Code = p->Code;
+    r.InputBytes = p->InBytes;
+    r.OutputBytes = p->OutBytes;
+    r.UserInput = (PVOID)p->In;
+    r.UserBuffer = (PVOID)p->Out;
+    if (!countWritable(p)) error = ERROR_INVALID_PARAMETER_;
+    else if (mode == USER_BUFFERS_KS) {
+        r.Ranges = ksRanges;
+        error = lockKsBuffers(&r);
+    } else if (!(r.Ranges = WkPoolAllocate(WK_GATE_STREAM_RANGES * sizeof(WK_USER_RANGE)))) error = ERROR_NOT_ENOUGH_MEMORY_;
+    else error = lockStream(&r, array, arrayBytes, read);
+    if (!error) error = run(&r);       /* the thread lets the request's reference go */
+    if (error) {
+        WkObjectDereference(r.File);
+    } else {
+        /* A KS size query can report more bytes than the output holds. */
+        if (!NT_ERROR(r.Status))
+            count = mode == USER_BUFFERS_STREAM && r.Information > arrayBytes ? arrayBytes : (ULONG)r.Information;
+        if (!storeCount(p, count)) error = ERROR_INVALID_PARAMETER_;
+        else error = errorOf(r.Status);
+    }
+    /* After the IRP's completion: the aliases are valid in any context. */
+    unlockRanges(&r);
+    if (mode == USER_BUFFERS_STREAM) WkPoolFree(r.Ranges);
+    releaseRequest();
     return error;
 }
 
@@ -843,6 +1141,113 @@ static ULONG kitControl(ULONG code)
  * outside a pass, at PASSIVE_LEVEL (section 3.1). */
 static BOOLEAN mayBlock(VOID) { return !WkSchedInPass() && WkIrql == PASSIVE_LEVEL; }
 
+#ifdef WK_VMM_LOGGING
+static ULONG logInfo(WK_DIOC *p)
+{
+    WK_LOG_INFO_REPLY reply;
+    if (p->OutBytes < sizeof(reply)) return ERROR_INSUFFICIENT_BUFFER_;
+    WkLogInfo(&reply);
+    if (!store(p->Out, &reply, sizeof(reply)) || !storeCount(p, sizeof(reply)))
+        return ERROR_INVALID_PARAMETER_;
+    return 0;
+}
+
+static ULONG logControl(WK_DIOC *p)
+{
+    if (p->Code == WK_LOG_SAVE && !mayBlock()) return ERROR_BUSY_;
+    if (p->Overlapped) return ERROR_NOT_SUPPORTED_;
+    if (p->InBytes > WK_GATE_MAX_BUFFER || p->OutBytes > WK_GATE_MAX_BUFFER ||
+        !countWritable(p)) return ERROR_INVALID_PARAMETER_;
+
+    switch (p->Code) {
+    case WK_LOG_INFO:
+        return logInfo(p);
+    case WK_LOG_READ: {
+        WK_LOG_READ_REQUEST request;
+        unsigned long count, total;
+        if (p->InBytes != sizeof(request) || !fetch(&request, p->In, sizeof(request)))
+            return ERROR_INVALID_PARAMETER_;
+        if (p->OutBytes && !WkPlatCallerLock(p->Out, p->OutBytes, TRUE))
+            return ERROR_INVALID_PARAMETER_;
+        count = WkLogRead(request.Offset, (PVOID)p->Out, p->OutBytes, &total);
+        if (p->OutBytes) WkPlatCallerUnlock(p->Out, p->OutBytes);
+        if (!storeCount(p, count)) return ERROR_INVALID_PARAMETER_;
+        return request.Offset < total && count < total - request.Offset ? ERROR_MORE_DATA_ : 0;
+    }
+    case WK_LOG_TRACE: {
+        ULONG mask;
+        if (p->InBytes != sizeof(mask) || !fetch(&mask, p->In, sizeof(mask)) ||
+            (mask & ~WK_TRACE_ALL)) return ERROR_INVALID_PARAMETER_;
+        if (p->OutBytes && p->OutBytes < sizeof(WK_LOG_INFO_REPLY))
+            return ERROR_INSUFFICIENT_BUFFER_;
+        if (p->OutBytes && !writable(p->Out, sizeof(WK_LOG_INFO_REPLY)))
+            return ERROR_INVALID_PARAMETER_;
+        WkLogSetTrace(mask);
+        return p->OutBytes ? logInfo(p) : (storeCount(p, 0) ? 0 : ERROR_INVALID_PARAMETER_);
+    }
+    case WK_LOG_SAVE:
+        if (!storeCount(p, 0)) return ERROR_INVALID_PARAMETER_;
+        return WkLogSaveNow() ? 0 : ERROR_WRITE_FAULT_;
+    case WK_LOG_CLEAR:
+        if (!storeCount(p, 0)) return ERROR_INVALID_PARAMETER_;
+        WkLogClear();
+        return 0;
+    case WK_LOG_RETIRE:
+        if (!storeCount(p, 0)) return ERROR_INVALID_PARAMETER_;
+        return WkLogRetire() ? 0 : ERROR_BUSY_;
+    }
+    return ERROR_INVALID_FUNCTION_;
+}
+#endif
+
+static WK_DIAG_TABLE diagTable;
+
+/* Resident, <= DISPATCH_LEVEL. On this single-processor VMM backend the
+ * saved interrupt mask is the table lock. Windows 95 DDK VMM.H/VMM.INC. */
+VOID NTAPI WkGateNdisPublish(ULONG operation, WK_DIAG_TICKET *ticket,
+    const WK_DIAG_ROW *row, ULONG refreshTick)
+{
+    ULONG token = WkPlatDisable();
+    WkDiagPublish(&diagTable, operation, ticket, row, refreshTick);
+    WkPlatRestore(token);
+}
+
+/* Caller thread level (PASSIVE_LEVEL equivalent), VWIN32.H DIOCParams
+ * and W32_DEVICEIOCONTROL, VMM.H/VMM.INC _LinPageLock/_LinPageUnLock.
+ * Copy the request first and map both output ranges before masking. */
+static ULONG ndisSnapshot(WK_DIOC *p)
+{
+    WK_DIAG_REQUEST request;
+    ULONG token;
+    int fill;
+
+    if (p->Overlapped) return ERROR_NOT_SUPPORTED_;
+    if (!mayBlock()) return ERROR_BUSY_;
+    if (p->InBytes < sizeof(request) || p->OutBytes < sizeof(WK_DIAG_REPLY))
+        return ERROR_INSUFFICIENT_BUFFER_;
+    if (p->InBytes != sizeof(request) || p->OutBytes > WK_GATE_MAX_BUFFER ||
+        !p->Returned || (p->Returned >= p->Out ?
+            p->Returned - p->Out < sizeof(WK_DIAG_REPLY) :
+            p->Out - p->Returned < sizeof(ULONG)) ||
+        !fetch(&request, p->In, sizeof(request)))
+        return ERROR_INVALID_PARAMETER_;
+    if (!WkPlatCallerLock(p->Out, sizeof(WK_DIAG_REPLY), TRUE))
+        return ERROR_INVALID_PARAMETER_;
+    if (!WkPlatCallerLock(p->Returned, sizeof(ULONG), TRUE)) {
+        WkPlatCallerUnlock(p->Out, sizeof(WK_DIAG_REPLY));
+        return ERROR_INVALID_PARAMETER_;
+    }
+
+    token = WkPlatDisable();
+    fill = WkDiagFill(&diagTable, 0, WkSchedNdisMilliseconds(),
+        &request, sizeof(request), (WK_DIAG_REPLY *)p->Out, sizeof(WK_DIAG_REPLY));
+    WkPlatRestore(token);
+    *(ULONG *)p->Returned = fill == WK_DIAG_OK ? sizeof(WK_DIAG_REPLY) : 0;
+    WkPlatCallerUnlock(p->Returned, sizeof(ULONG));
+    WkPlatCallerUnlock(p->Out, sizeof(WK_DIAG_REPLY));
+    return fill == WK_DIAG_OK ? 0 : ERROR_INVALID_PARAMETER_;
+}
+
 #include "vxd_gate_video.inc"
 
 ULONG WkGateControl(WK_DIOC *p)
@@ -876,7 +1281,12 @@ ULONG WkGateControl(WK_DIOC *p)
         case WK_GATE_VERSION: return version(p);
         case WK_GATE_OPEN:
             if (s) return ERROR_ALREADY_ASSIGNED_;
-            return mayBlock() ? openDevice(p) : ERROR_BUSY_;
+            return mayBlock() ? openDevice(p, FALSE) : ERROR_BUSY_;
+        case WK_GATE_BINDING:
+            return mayBlock() ? bindingToken(p) : ERROR_BUSY_;
+        case WK_GATE_OPEN_RELATIVE:
+            if (s) return ERROR_ALREADY_ASSIGNED_;
+            return mayBlock() ? openDevice(p, TRUE) : ERROR_BUSY_;
         case WK_GATE_CLOSE:
             if (!s || s->State != SLOT_BOUND) return ERROR_INVALID_HANDLE_;
             if (s->VideoKind) return videoCloseBinding(p, s);
@@ -884,6 +1294,15 @@ ULONG WkGateControl(WK_DIOC *p)
             return storeCount(p, 0) ? 0 : ERROR_INVALID_PARAMETER_;
         case WK_GATE_INTERFACES: return interfaces(p);
         case WK_GATE_NODES: return listNodes(p);
+        case WK_GATE_NDIS_SNAPSHOT: return ndisSnapshot(p);
+#ifdef WK_VMM_LOGGING
+        case WK_LOG_INFO:
+        case WK_LOG_READ:
+        case WK_LOG_TRACE:
+        case WK_LOG_SAVE:
+        case WK_LOG_CLEAR:
+        case WK_LOG_RETIRE: return logControl(p);
+#endif
         case WK_GATE_REMOVE: return mayBlock() ? removeNode(p) : ERROR_BUSY_;
         case WK_GATE_VIDEO_VERSION:
         case WK_GATE_VIDEO_OPEN_FILTER:
@@ -903,5 +1322,17 @@ ULONG WkGateControl(WK_DIOC *p)
     if (!s) return WK_GATE_PASS;
     if (s->VideoKind) return ERROR_NOT_SUPPORTED_;
     if (s->State != SLOT_BOUND) return ERROR_BUSY_;
-    return mayBlock() ? deviceControl(p, s) : ERROR_BUSY_;
+    if (!mayBlock()) return ERROR_BUSY_;
+    switch (p->Code) {
+    case IOCTL_KS_READ_STREAM:
+    case IOCTL_KS_WRITE_STREAM:
+        return userBufferControl(p, s, USER_BUFFERS_STREAM);
+    case IOCTL_KS_PROPERTY:
+    case IOCTL_KS_METHOD:
+    case IOCTL_KS_ENABLE_EVENT:
+    case IOCTL_KS_DISABLE_EVENT:
+        return userBufferControl(p, s, USER_BUFFERS_KS);
+    default:
+        return deviceControl(p, s);
+    }
 }

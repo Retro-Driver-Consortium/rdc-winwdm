@@ -1,0 +1,8 @@
+WKN51-PROBE gate msg=0 read=00000000/00000000/00000000 value=00000000
+WKN51-PROBE Register_DevLoader hook install=ok
+WKN51: selected library: WKN51L.SYS
+WKN51: Register_DevLoader publishing ndis.sys
+WKN51: registered ndis.sys via Register_DevLoader
+WKN51-PROBE gate msg=1 read=00000000/00000000/00000000 value=00000000
+WKN51-PROBE Register_DevLoader hook remove=ok
+WKN51: Device_Init

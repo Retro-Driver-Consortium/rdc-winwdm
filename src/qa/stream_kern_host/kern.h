@@ -37,6 +37,9 @@ void K_Advance(ULONG microseconds);
 void K_AdvanceHold(ULONG microseconds);
 /* Called as a DPC is about to run, after it left the queue, at DISPATCH_LEVEL: another processor's moment. */
 extern void (*K_BeforeDpc)(PKDPC dpc);
+/* KeRemoveQueueDpc as NT 5 can answer it on more than one processor: TRUE for a queued DPC that is not taken
+ * off, because another processor is taking it off to run it; the DPC runs at the next pump. */
+extern int K_RemoveQueueDpcRaces;
 /* Pumps threads, DPCs and the clock until the condition holds; a state in which nothing can run ends the run. */
 void K_WaitFor(int (*condition)(void *), void *argument, const char *what);
 ULONGLONG K_Now(void);
@@ -48,9 +51,11 @@ KT *K_LastSystemThread(void);
 
 /* Knobs: each counts calls from now and fails the Nth (1-based), once; 0 is off. */
 extern int K_FailAllocAt, K_FailCreateDeviceAt, K_FailAttach, K_FailWorkItemAt, K_FailLockAt, K_FailRegisterInterfaceAt;
+extern int K_FailDisableInterfaceAt;
 extern int K_RejectLevelZeroMutex;     /* NT 3.1's zero floor with no mutex held */
 extern int K_FailThread;                /* 1: no thread made; 2: a thread made and the call fails (WINWDM.386's) */
 extern int K_MapAtPageStart;            /* MmMapLockedPages answers as before NT 4.0 SP4 */
+extern int K_LegacyMapCalls, K_FailMapAt;
 extern int K_FailExtensionAlloc;
 extern SIZE_T K_FailAllocBytes;         /* the first pool allocation of this many bytes fails, once; 0 is off */
 /* Preemption: at the Nth point (a spin lock let go to PASSIVE_LEVEL, an interlocked operation, an exchange of a
@@ -85,6 +90,7 @@ extern long K_Seq, K_PoSetStateSeq;
 
 /* What the image has not given back. */
 long K_PoolLive(void);
+ULONG K_PoolTag(PVOID allocation);
 void K_PoolDump(void);
 long K_MdlLive(void), K_MdlLocked(void), K_MdlMapped(void), K_WorkItemsLive(void), K_InterfacesOn(void), K_InterfacesLive(void);
 extern int K_DbgPrints;

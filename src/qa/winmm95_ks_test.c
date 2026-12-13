@@ -27,7 +27,8 @@ static DEVICE_OBJECT device;
 static FILE_OBJECT file;
 static unsigned allocations, irps, freed, cancellations, waits, waitForCalls, signalled;
 static unsigned intersections, states;
-static BOOLEAN badRanges, badReply, noIntersection, defer;
+static BOOLEAN badRanges, badReply, noIntersection, defer, inventory;
+static ULONG inventoryPins;
 static ULONG descriptorHigh;
 static unsigned locks, unlocks;
 static BOOLEAN lockSucceeds, expectWrite;
@@ -75,7 +76,13 @@ NTSTATUS WkIoSendAndWait(PDEVICE_OBJECT dev, PIRP irp)
         return STATUS_SUCCESS;
     }
     assert(eq(&pin->Property.Set, &pinSet) && pin->Property.Flags == KSPROPERTY_TYPE_GET);
-    assert(pin->PinId == 3 && !pin->Reserved);
+    assert(!pin->Reserved);
+    if (inventory && pin->Property.Id == KSPROPERTY_PIN_CTYPES) {
+        *(ULONG *)output = inventoryPins;
+        irp->IoStatus.Information = sizeof(ULONG);
+        return STATUS_SUCCESS;
+    }
+    assert(pin->PinId == (inventory ? 0 : 3));
     switch (pin->Property.Id) {
     case KSPROPERTY_PIN_DATAFLOW:
         *(ULONG *)output = KSPIN_DATAFLOW_IN;
@@ -117,7 +124,7 @@ NTSTATUS WkIoSendAndWait(PDEVICE_OBJECT dev, PIRP irp)
         assert(rate == range->MaximumSampleFrequency);
         assert(range->MinimumBitsPerSample == 16 && range->MaximumBitsPerSample == 16);
         ++intersections;
-        if (noIntersection || rate != 44100) return STATUS_NOT_SUPPORTED;
+        if (noIntersection || rate != 44100 || (inventory && range->MaximumChannels != 1)) return STATUS_NOT_SUPPORTED;
         assert(range->MaximumChannels == 1);
         memset(format, 0, sizeof(*format));
         used = format->Format.FormatSize = FIELD_OFFSET(PCM_FORMAT, Padding);
@@ -247,19 +254,30 @@ VOID WkPlatCallerUnlock(ULONG_PTR address, ULONG bytes)
     assert(address == 0x0080fffc && bytes == 4);
     ++unlocks;
 }
-PDEVICE_OBJECT WkPnpAudioFilter(ULONG after, WK_AUDIO_PIN *pin, UNICODE_STRING *name)
-{ (void)after; (void)pin; (void)name; assert(0); return NULL; }
+PDEVICE_OBJECT WkPnpAudioFilter(PDEVICE_OBJECT owner, ULONG after, WK_AUDIO_PIN *pin, UNICODE_STRING *name)
+{
+    assert(inventory);
+    if (owner != &device || after) return NULL;
+    pin->Instance = 1;
+    pin->Generation = 2;
+    memset(name, 0, sizeof(*name));
+    return &device;
+}
+PDEVICE_OBJECT WkPnpMediaPin(const WK_AUDIO_REQUEST *r) { (void)r; return NULL; }
+ULONG WkPnpMediaCall(ULONG op, WK_AUDIO_REQUEST *r) { (void)op; (void)r; return WK_AUDIO_STALE; }
+VOID WkPnpAudioChanged(VOID) { }
 NTSTATUS WkFileOpenDevice(PDEVICE_OBJECT dev, PCUNICODE_STRING name, ULONG access,
     VOID (*closed)(PVOID), PVOID context, PVOID *out, PULONG granted)
 {
-    (void)dev; (void)name; (void)access; (void)closed; (void)context; (void)out; (void)granted;
-    assert(0);
-    return STATUS_NOT_SUPPORTED;
+    (void)name; (void)access; (void)closed; (void)context; (void)granted;
+    assert(inventory && dev == &device);
+    *out = &file;
+    return STATUS_SUCCESS;
 }
 NTSTATUS WkFileOpenPin(PFILE_OBJECT filter, PCUNICODE_STRING name, PFILE_OBJECT *out)
 { (void)filter; (void)name; (void)out; assert(0); return STATUS_NOT_SUPPORTED; }
-VOID WkFileCleanupDevice(PVOID p) { (void)p; assert(0); }
-VOID WkObjectDereference(PVOID p) { (void)p; assert(0); }
+VOID WkFileCleanupDevice(PVOID p) { assert(inventory && p == &file); }
+VOID WkObjectDereference(PVOID p) { assert(inventory && (p == &device || p == &file)); }
 
 static void formats(void)
 {
@@ -279,6 +297,25 @@ static void formats(void)
     intersections = 0;
     assert(signature(&file, 3, WK_AUDIO_WAVE_OUT, &wanted, &agreed) == WK_AUDIO_STALE);
     assert(!intersections && !allocations && !irps);
+}
+
+static void candidates(void)
+{
+    WK_AUDIO_PIN pin = {0};
+    ULONG count;
+    inventory = TRUE;
+    file.DeviceObject = &device;
+    assert(WkAudioInventory(&device, WK_AUDIO_WAVE_OUT, &pin, 1, &count) == WK_AUDIO_OK && !count);
+    inventoryPins = 1;
+    badRanges = TRUE;
+    assert(WkAudioInventory(&device, WK_AUDIO_WAVE_OUT, &pin, 1, &count) == WK_AUDIO_OK && !count);
+    badRanges = FALSE;
+    assert(WkAudioInventory(&device, WK_AUDIO_WAVE_IN, &pin, 1, &count) == WK_AUDIO_OK && !count);
+    pin.Pin = ~(ULONG)0;
+    assert(WkAudioInventory(&device, WK_AUDIO_WAVE_OUT, &pin, 1, &count) == WK_AUDIO_OK && count == 1);
+    assert(pin.Instance == 1 && pin.Generation == 2 && pin.Pin == 0);
+    inventory = FALSE;
+    assert(!allocations && !irps);
 }
 
 static void packets(void)
@@ -354,14 +391,32 @@ static void callerLock(void)
     assert(!clientCopy(2, 7, 0xfffc, NULL, 4, TRUE, FALSE) && locks == 3 && unlocks == 2);
 }
 
+static void presentationStreams(void)
+{
+    ULONG token = WkPlatDisable();
+    assert(!WkAudioHasStreams(0) && !WkAudioHasStreams(17));
+    streams[0].Pdo = &device;
+    streams[0].Devnode = 17;
+    streams[1].Pdo = &device;
+    streams[1].Devnode = 19;
+    assert(WkAudioHasStreams(17) && WkAudioHasStreams(19));
+    assert(!WkAudioHasStreams(18));
+    memset(&streams[0], 0, sizeof(streams[0]));
+    assert(!WkAudioHasStreams(17) && WkAudioHasStreams(19));
+    memset(&streams[1], 0, sizeof(streams[1]));
+    WkPlatRestore(token);
+}
+
 int main(void)
 {
     device.StackSize = 1;
     file.DeviceObject = &device;
     formats();
+    candidates();
     packets();
     admission();
     callerLock();
+    presentationStreams();
     puts("winmm95_ks_test: intersection, packet ownership, PM admission and lock probes passed");
     return 0;
 }

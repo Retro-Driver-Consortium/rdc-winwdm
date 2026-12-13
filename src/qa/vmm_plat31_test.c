@@ -25,10 +25,12 @@ static int failures, checks;
 static long outstanding;
 PVOID WkPoolAllocate(SIZE_T bytes) { PVOID p = calloc(1, bytes ? bytes : 1); if (p) ++outstanding; return p; }
 VOID WkPoolFree(PVOID address) { if (address) { --outstanding; free(address); } }
-static int logged, mismatches;
+static int logged, mismatches, privateLogged;
 VOID WkPlatDebug(PCSTR text)
 {
     ++logged;
+    if (strstr(text, "SERIAL12345") || strstr(text, "00:11:22:33:44:55") ||
+        strstr(text, "C1234567")) ++privateLogged;
     if (strstr(text, "NdisMaxLevel read-back did not match")) ++mismatches;
 }
 
@@ -123,7 +125,9 @@ BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result)
 static char regPath[96], regValue[32];
 static ULONG regType, regData, regBytes;
 static ULONG storedCap, storedIgnore, ignoreType = WK_INI31_TYPE_DWORD;
-static LONG capReadError, ignoreReadError;
+static LONG capReadError, ignoreReadError, ndis6ReadError;
+static ULONG storedNdis6Disabled, ndis6Type = WK_INI31_TYPE_DWORD;
+static ULONG ndis6Bytes = 4;
 static BOOLEAN ignorePresent, staleReadback;
 static BOOLEAN lockRefused(void) { return lockedRegistry && !inNative; }
 LONG WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
@@ -172,6 +176,13 @@ LONG WkVmmRegQueryValueEx(WK_HKEY key, PCSTR name, PULONG reserved, PULONG type,
     if (lockRefused()) return WK_ERROR_LOCK_FAILED;
     if (regMode != 1 && regMode != 4) return 1008;
     CHECK((key == 0x95 || key == 0x96) && *bytes == 4);
+    if (!strcmp(name, "WkNdis6Disabled")) {
+        if (ndis6ReadError) return ndis6ReadError;
+        *type = ndis6Type;
+        *bytes = ndis6Bytes;
+        *(ULONG *)data = storedNdis6Disabled;
+        return WK_ERROR_SUCCESS;
+    }
     if (!strcmp(name, "IgnoreLevels")) {
         if (ignoreReadError) return ignoreReadError;
         if (!ignorePresent) return WK_ERROR_FILE_NOT_FOUND;
@@ -208,6 +219,17 @@ ULONG WkVmmPageReserve(ULONG page, ULONG count, ULONG flags)
     called("PageReserve");
     CHECK(page == 0x80080000UL && flags == 8 && count > 0);
     return 0xC1230000UL;
+}
+static ULONG wpEnabled = 1, permissionResult;
+static ULONG permissionPage, permissionCount, permissionFlags;
+ULONG WkVmmSupervisorWriteProtect(VOID) { return wpEnabled; }
+ULONG WkVmmPageModifyPermissions(ULONG page, ULONG count, ULONG andFlags, ULONG orFlags)
+{
+    CHECK(andFlags == 0);
+    permissionPage = page;
+    permissionCount = count;
+    permissionFlags = orFlags;
+    return permissionResult;
 }
 ULONG WkVmmPageCommitPhys(ULONG page, ULONG count, ULONG physicalPage, ULONG flags)
 {
@@ -286,6 +308,19 @@ static void routing(void)
     CHECK(WkPlatMapFrames(frames, 3) == (PVOID)(ULONG_PTR)0xC1230000UL);
     CHECK(callCount == 4 && callsOf("PageReserve") == 1 && callsOf("PageCommitPhys") == 3);
     forget();
+    CHECK(WkPlatProtectFrames((PVOID)(ULONG_PTR)0xC1230000UL, 3, FALSE));
+    CHECK(permissionPage == 0xc1230UL && permissionCount == 3 && !permissionFlags);
+    CHECK(WkPlatProtectFrames((PVOID)(ULONG_PTR)0xC1230000UL, 3, TRUE));
+    CHECK(permissionFlags == 0x20000UL);
+    wpEnabled = 0;
+    CHECK(!WkPlatProtectFrames((PVOID)(ULONG_PTR)0xc1240000UL, 3, FALSE));
+    CHECK(permissionPage == 0xc1230UL && permissionFlags == 0x20000UL);
+    wpEnabled = 1;
+    permissionResult = 0xffffffffUL;
+    CHECK(!WkPlatProtectFrames((PVOID)(ULONG_PTR)0xC1230000UL, 3, TRUE));
+    permissionResult = 0;
+    CHECK(!WkPlatProtectFrames(NULL, 3, TRUE));
+    CHECK(!WkPlatProtectFrames((PVOID)(ULONG_PTR)0xC1230000UL, 0, TRUE));
     WkPlatUnmapFrames((PVOID)(ULONG_PTR)0xC1230000UL, 3);
     CHECK(callCount == 2 && callsOf("PageDecommit") == 1 && callsOf("PageFree") == 1);
     /* A commit refused: what was committed decommitted, the range freed. */
@@ -397,7 +432,7 @@ static void caps(void)
         CHECK(WkPlat31Start() == kind && WkPlat31WdmLevel() == 0x100 && logged >= 1);
         WkPlat31Exit();
         /* Not a level: ignored and logged. */
-        WkPlat31TestReset(); logged = 0; capWdmText = "banana";
+        WkPlat31TestReset(); logged = 0; capWdmText = "C1234567";
         CHECK(WkPlat31Start() == kind && WkPlat31WdmLevel() == 0x100 && logged >= 1);
         WkPlat31Exit();
         WkPlat31TestReset(); logged = 0; capWdmText = "";
@@ -413,7 +448,7 @@ static void caps(void)
         WkPlat31TestReset(); capNdisText = " 0x500 ";
         CHECK(WkPlat31Start() == kind && WkPlat31NdisCap() == 0x500);
         WkPlat31Exit();
-        WkPlat31TestReset(); logged = 0; capNdisText = "4.0";
+        WkPlat31TestReset(); logged = 0; capNdisText = "00:11:22:33:44:55";
         CHECK(WkPlat31Start() == kind && WkPlat31NdisCap() == 0 && logged >= 1);
         WkPlat31Exit();
         WkPlat31TestReset(); logged = 0; capNdisText = "1.10";
@@ -434,8 +469,8 @@ static void caps(void)
     CHECK(WkPlat31Start() == WK_PLATFORM_95);
     forget();
     WkPlat31PublishCaps();
-    CHECK(callCount == 5 && !strcmp(calls[0], "RegCreateKey") && !strcmp(calls[1], "RegSetValueEx") &&
-          callsOf("RegQueryValueEx") == 2 && !strcmp(calls[4], "RegCloseKey"));
+    CHECK(callCount == 6 && !strcmp(calls[0], "RegCreateKey") && !strcmp(calls[1], "RegSetValueEx") &&
+          callsOf("RegQueryValueEx") == 3 && !strcmp(calls[5], "RegCloseKey"));
     CHECK(!strcmp(regPath, "System\\CurrentControlSet\\Services\\WinWdm") && !strcmp(regValue, "NdisMaxLevel"));
     CHECK(regType == 4 && regBytes == 4 && regData == 0x501);
     forget();
@@ -448,8 +483,8 @@ static void caps(void)
     CHECK(WkPlat31Start() == WK_PLATFORM_95);
     forget();
     WkPlat31PublishCaps();
-    CHECK(callCount == 5 && !strcmp(calls[0], "RegOpenKey") && !strcmp(calls[1], "RegDeleteValue") &&
-          callsOf("RegQueryValueEx") == 2 && !strcmp(calls[4], "RegCloseKey"));
+    CHECK(callCount == 6 && !strcmp(calls[0], "RegOpenKey") && !strcmp(calls[1], "RegDeleteValue") &&
+          callsOf("RegQueryValueEx") == 3 && !strcmp(calls[5], "RegCloseKey"));
     CHECK(!strcmp(regValue, "NdisMaxLevel") && callsOf("RegCreateKey") == 0);
     WkPlat31Exit();
     /* Not set and no key: nothing made, nothing deleted. */
@@ -460,13 +495,13 @@ static void caps(void)
     WkPlat31PublishCaps();
     CHECK(callCount == 1 && !strcmp(calls[0], "RegOpenKey"));
     WkPlat31Exit();
-    /* An unexpected VMM open result is preserved and logged with the path. */
+    /* An unexpected VMM open result is preserved and logged by status. */
     regMode = 0;
     WkPlat31TestReset();
     CHECK(WkPlat31Start() == WK_PLATFORM_95);
     forget(); logged = 0;
-    CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == 1001);
-    CHECK(callsOf("RegOpenKey") == 1 && logged == 5);
+    CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, "Enum\\USB\\SERIAL12345", &k) == 1001);
+    CHECK(callsOf("RegOpenKey") == 1 && logged == 3 && !privateLogged);
 
     /* Retail's hosted call refuses the lock. The same path and an owned
      * key handle work on a native VMM thread. A missing key stays missing. */
@@ -580,6 +615,7 @@ static void caps(void)
      * loader runs. A registry failure keeps the parsed cap and does not enable the override. */
     {
         ULONG cap, ignore;
+        unsigned i;
         version = 0x0400;
         capNdisText = "5.0";
         regMode = 1;
@@ -650,6 +686,28 @@ static void caps(void)
         CHECK(cap == 0x500 && ignore == 0);
         WkPlat31Exit();
         ignorePresent = FALSE;
+
+        /* The native boot path can read the flag before a worker exists. */
+        capReadError = WK_ERROR_LOCK_FAILED;
+        storedNdis6Disabled = 1;
+        WkPlat31TestReset();
+        CHECK(WkPlat31Start() == WK_PLATFORM_95 && !WkPlat95BootNdis6Disabled());
+        WkPlat31PublishCaps();
+        CHECK(WkPlat95BootNdis6Disabled());
+        WkPlat31Exit();
+        capReadError = 0;
+
+        for (i = 0; i < 4; ++i) {
+            ndis6Type = i == 0 ? 1 : WK_INI31_TYPE_DWORD;
+            ndis6Bytes = i == 1 ? 2 : 4;
+            storedNdis6Disabled = i == 2 ? 2 : 1;
+            ndis6ReadError = i == 3 ? WK_ERROR_FILE_NOT_FOUND : 0;
+            WkPlat31TestReset();
+            CHECK(WkPlat31Start() == WK_PLATFORM_95);
+            WkPlat31PublishCaps();
+            CHECK(!WkPlat95BootNdis6Disabled());
+            WkPlat31Exit();
+        }
     }
 
     /* Windows 3.x: into the settings, where WKNDIS.SYS's registry reads find it; the VMM's registry is not touched. */
@@ -677,20 +735,21 @@ static void caps(void)
 
 /* ------------------------------------ the WDM 1.20 opt-in (record 0042) */
 
-/* [WINWDM] WdmApproximate=1 opts in, no entry and 0 are the default, any
- * other text is ignored and logged; on Windows 3.x the entry is ignored
- * with a log line. WdmMaxLevel stays a ceiling: with the option 1.20 is
- * implemented and 1.10 or 1.0 lower it, without it 1.20 and 1.10 are above
- * what is implemented and are ignored. The approximation table is chosen by
- * the option alone. */
+/* [WINWDM] WdmApproximate selects the default, 1.20 or 6.00 on Windows
+ * 95. Unknown values and options on Windows 3.x are logged. WdmMaxLevel
+ * lowers the selected level when a lower ceiling is supplied. */
 static void optIn(void)
 {
     static const WK_EXPORT table[2] = { { "ExSystemTimeToLocalTime", (PVOID)1 }, { NULL, NULL } };
     static const ULONG versions[2] = { 0x0400, 0x030A };
+    static const char *const ceilings[] = { NULL, "6.00", "1.20", "1.10", "1.05", "1.0" };
+    static const ULONG limited[] = { 0x600, 0x600, 0x120, 0x110, 0x105, 0x100 };
     unsigned platform;
 
     CHECK(WkPlat31WdmImplemented(FALSE) == WK_WDM_IMPLEMENTED);
-    CHECK(WkPlat31WdmImplemented(TRUE) == WK_WDM_IMPLEMENTED_OPTED);
+    CHECK(WkPlat31WdmImplemented(WK_WDM_IMPLEMENTED_OPTED) == WK_WDM_IMPLEMENTED_OPTED);
+    CHECK(WkPlat31WdmImplemented(WK_WDM_IMPLEMENTED_600) == WK_WDM_IMPLEMENTED_600);
+    CHECK(WkPlat31WdmImplemented(3) == WK_WDM_IMPLEMENTED);
     CHECK(WkPlat31ApproximateTable(TRUE, table) == table);
     CHECK(WkPlat31ApproximateTable(FALSE, table) == NULL);
 
@@ -719,10 +778,38 @@ static void optIn(void)
             CHECK(!WkPlat31WdmOptedIn() && WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED && logged >= 2);
         }
         WkPlat31Exit();
+        WkPlat31TestReset(); logged = 0; capApproxText = "2";
+        CHECK(WkPlat31Start() == kind);
+        if (kind == WK_PLATFORM_95) {
+            CHECK(WkPlat31WdmOptedIn() == 0x600 && WkPlat31WdmLevel() == 0x600 && logged == 0);
+        } else {
+            CHECK(!WkPlat31WdmOptedIn() && WkPlat31WdmLevel() == 0x100 && logged >= 2);
+        }
+        WkPlat31Exit();
         /* Other text: 0, logged. */
-        WkPlat31TestReset(); logged = 0; capApproxText = "banana";
+        WkPlat31TestReset(); logged = 0; capApproxText = "SERIAL12345";
         CHECK(WkPlat31Start() == kind && !WkPlat31WdmOptedIn() && WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED);
         CHECK(logged >= (platform ? 2 : 1));
+        WkPlat31Exit();
+    }
+
+    /* '2' on every Windows 95 VMM (4.00 to 4.09: OSR2.1's reports above
+     * 4.00) and not on Windows 98's 4.10 (record 0094). */
+    {
+        static const ULONG vmm95[] = { 0x0400, 0x0401, 0x0403, 0x0409 };
+        unsigned i;
+        capWdmText = capNdisText = NULL;
+        for (i = 0; i < sizeof(vmm95) / sizeof(vmm95[0]); ++i) {
+            version = vmm95[i];
+            WkPlat31TestReset(); logged = 0; capApproxText = "2";
+            CHECK(WkPlat31Start() == WK_PLATFORM_95);
+            CHECK(WkPlat31WdmOptedIn() == 0x600 && WkPlat31WdmLevel() == 0x600 && logged == 0);
+            WkPlat31Exit();
+        }
+        version = 0x040A;
+        WkPlat31TestReset(); logged = 0; capApproxText = "2";
+        CHECK(WkPlat31Start() == WK_PLATFORM_95);
+        CHECK(!WkPlat31WdmOptedIn() && WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED && logged >= 1);
         WkPlat31Exit();
     }
 
@@ -747,6 +834,20 @@ static void optIn(void)
     WkPlat31Exit();
     WkPlat31TestReset(); logged = 0; capApproxText = "1"; capWdmText = "1.0";
     CHECK(WkPlat31Start() == WK_PLATFORM_95 && WkPlat31WdmLevel() == 0x100 && logged >= 1);
+    WkPlat31Exit();
+    for (platform = 0; platform < sizeof(ceilings) / sizeof(ceilings[0]); ++platform) {
+        WkPlat31TestReset(); logged = 0; capApproxText = "2"; capWdmText = ceilings[platform];
+        CHECK(WkPlat31Start() == WK_PLATFORM_95);
+        CHECK(WkPlat31WdmOptedIn() == 0x600 && WkPlat31WdmLevel() == limited[platform]);
+        CHECK(platform < 2 ? logged == 0 : logged > 0);
+        WkPlat31Exit();
+    }
+    WkPlat31TestReset(); logged = 0; capApproxText = "1"; capWdmText = "6.00";
+    CHECK(WkPlat31Start() == WK_PLATFORM_95 && WkPlat31WdmLevel() == 0x120 && logged > 0);
+    WkPlat31Exit();
+    WkPlat31TestReset(); logged = 0; capApproxText = "2"; capWdmText = NULL; version = 0x040a;
+    CHECK(WkPlat31Start() == WK_PLATFORM_95 && !WkPlat31WdmOptedIn() && WkPlat31WdmLevel() == 0x100);
+    CHECK(logged > 0);
     WkPlat31Exit();
     capApproxText = capWdmText = capNdisText = NULL;
     CHECK(outstanding == 0);
@@ -890,12 +991,12 @@ int main(void)
 
     /* Lines taken in order, a bad one refused and logged. */
     entries[0] = "Enum\\PCI\\VEN_1234&DEV_11E8\\000800\\Driver=sz:WDMQA\\0000";
-    entries[1] = "not a line";
+    entries[1] = "SERIAL12345";
     entries[2] = "System\\CurrentControlSet\\Services\\Class\\WDMQA\\0000\\NTMPDriver=sz:WKEDU.SYS";
     entryCount = 3;
     logged = 0;
     taken = WkPlat31ReadSettings(first, next, &refused);
-    CHECK(taken == 2 && refused == 1 && logged > 0);
+    CHECK(taken == 2 && refused == 1 && logged == 1 && !privateLogged);
     CHECK(nextCalls == 3);
     CHECK(WkIni31RegOpenKey(WK_HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\Class\\WDMQA\\0000", &k) == WK_ERROR_SUCCESS);
     bytes = sizeof(text);
@@ -917,10 +1018,11 @@ int main(void)
     optIn();
     reads();
 
+    CHECK(!privateLogged);
     if (failures) { printf("%d of %d platform checks failed\n", failures, checks); return 1; }
     printf("PASS: %d checks of the Windows 3.x platform: the platform chosen by the VMM's version, "
            "[WINWDM]'s Entry lines read in order into the settings, a bad line refused and logged, "
            "the number of lines read bounded, Get_VMM_Version first and once, every registry function "
-           "routed by the platform, scattered frames refused on VMM 3.x, the settings freed at exit, the maximum reported level of both kinds read on both platforms and given to WKNDIS.SYS, the WDM 1.20 opt-in read on both platforms and WdmMaxLevel held to it, the V86 area reserved at Device_Init and whole files read through MS-DOS, each failure closing the file and keeping nothing.\n", checks);
+           "routed by the platform, scattered frames refused on VMM 3.x, the settings freed at exit, the maximum reported level of both kinds read on both platforms and given to WKNDIS.SYS, the WDM opt-ins read on both platforms and WdmMaxLevel held to them, the V86 area reserved at Device_Init and whole files read through MS-DOS, each failure closing the file and keeping nothing.\n", checks);
     return 0;
 }

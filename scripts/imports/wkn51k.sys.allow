@@ -5,6 +5,7 @@
 # wdfldr.sys is the user-supplied KMDF loader (design record 0071): no system catalog holds it, so its four rows are held by src/ndis/wkn51wdf.c and build/wkn51_test, not by the catalogs.
 
 hal.dll!KfAcquireSpinLock
+hal.dll!KeGetCurrentIrql
 hal.dll!KfReleaseSpinLock
 ndis.sys!ArcFilterDprIndicateReceive
 ndis.sys!ArcFilterDprIndicateReceiveComplete
@@ -320,23 +321,38 @@ ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!ExAllocatePoolWithTag
 ntoskrnl.exe!ExCreateCallback
 ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!ExInterlockedPopEntrySList
+ntoskrnl.exe!ExInterlockedPushEntrySList
 ntoskrnl.exe!ExQueueWorkItem
 ntoskrnl.exe!ExRegisterCallback
 ntoskrnl.exe!ExUnregisterCallback
+ntoskrnl.exe!IoInitializeIrp
+ntoskrnl.exe!IoReleaseCancelSpinLock
 ntoskrnl.exe!KeClearEvent
+ntoskrnl.exe!IoGetFileObjectGenericMapping
+ntoskrnl.exe!IofCompleteRequest
 ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeMutex
 ntoskrnl.exe!KeInitializeSpinLock
+ntoskrnl.exe!KeQueryInterruptTime
+ntoskrnl.exe!KeReleaseMutex
 ntoskrnl.exe!KeSetEvent
 ntoskrnl.exe!KeWaitForSingleObject
 ntoskrnl.exe!MmGetSystemRoutineAddress
 ntoskrnl.exe!ObfDereferenceObject
 ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!RtlMapGenericMask
+ntoskrnl.exe!SeAccessCheck
+ntoskrnl.exe!SeLockSubjectContext
+ntoskrnl.exe!SeUnlockSubjectContext
 ntoskrnl.exe!ZwClose
 ntoskrnl.exe!ZwCreateFile
 ntoskrnl.exe!ZwOpenKey
 ntoskrnl.exe!ZwQueryInformationFile
 ntoskrnl.exe!ZwQueryValueKey
 ntoskrnl.exe!ZwReadFile
+ntoskrnl.exe!_aulldiv
+ntoskrnl.exe!_aullrem
 usbd.sys!USBD_AllocateDeviceName
 usbd.sys!USBD_CalculateUsbBandwidth
 usbd.sys!USBD_CompleteRequest

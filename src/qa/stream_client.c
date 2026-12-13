@@ -68,6 +68,7 @@
 #include "camera_sample.h"
 #include "stream_pattern.h"
 #include "gate_video_client.h"
+#include "stream_section11.h"
 
 #define IOCTL_KS_PROPERTY CTL_CODE(0x2f, 0x000, METHOD_NEITHER, FILE_ANY_ACCESS)
 #define IOCTL_KS_READ_STREAM CTL_CODE(0x2f, 0x005, METHOD_NEITHER, FILE_READ_ACCESS)
@@ -86,6 +87,7 @@ typedef struct { USHORT Length, MaximumLength; PWSTR Buffer; } USTRING;
 typedef struct { ULONG Length; HANDLE RootDirectory; USTRING *ObjectName; ULONG Attributes; PVOID Sd, Qos; } OBJATTR;
 typedef struct { LONG Status; ULONG Information; } IOSB;
 typedef LONG (WINAPI *NTCREATEFILE)(PHANDLE, ACCESS_MASK, OBJATTR *, IOSB *, PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
+typedef LONG (WINAPI *NTDEVICECONTROL)(HANDLE, HANDLE, PVOID, PVOID, IOSB *, ULONG, PVOID, ULONG, PVOID, ULONG);
 typedef BOOL (WINAPI *CANCELIO)(HANDLE);
 
 static const GUID KSPROPSETID_Connection = {0x1D58C920, 0xAC9B, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
@@ -132,7 +134,7 @@ static const WCHAR pinName[] = L"{146F1A80-4791-11D0-A5D6-28DB04C10000}\\";
 static NTCREATEFILE ntCreateFile;
 static CANCELIO cancelIo;
 static char driverName[32];
-static char filterPath[WK_GATE_NAME_CHARS];
+static char filterPath[WK_GATE_NAME_CHARS + 1];
 static BOOL gateway;
 static const char *gatewayPath;
 static unsigned long checks, failures;
@@ -1473,6 +1475,153 @@ static void testBlockedExit(void)
     closeCapture(filter);
 }
 
+/* Raw status and Information matter for the DDK's fallback and sizing
+ * cases. Both handles are asynchronous. Keep the buffers until completion. */
+static LONG section11Io(NTDEVICECONTROL send, HANDLE h, ULONG code, void *in, ULONG inBytes,
+                        void *out, ULONG bytes, ULONG *got)
+{
+    HANDLE event = CreateEvent(NULL, TRUE, FALSE, NULL);
+    IOSB io = {0, 0};
+    LONG status;
+    *got = 0;
+    if (!event) return (LONG)0xc000009aUL;
+    status = send(h, event, NULL, NULL, &io, code, in, inBytes, out, bytes);
+    if (status == 0x103) {
+        WaitForSingleObject(event, INFINITE);
+        status = io.Status;
+    }
+    CloseHandle(event);
+    *got = io.Information;
+    return status;
+}
+
+static void section11Result(const char *name, const char *check, int ok, LONG status, ULONG value)
+{
+    if (!ok) ++failures;
+    printf("%s %s status=%08lx value=%lu %s\n", name, check, (ULONG)status, value, ok ? "PASS" : "FAIL");
+    fflush(stdout);
+}
+
+static void section11Unknown(NTDEVICECONTROL send, HANDLE h, const char *name, ULONG reply)
+{
+    ULONG token = WKST_TOKEN, out = 0, got;
+    LONG status;
+    status = section11Io(send, h, WKST_ECHO, &token, sizeof(token), &out, sizeof(out), &got);
+    section11Result(name, "original IOCTL and buffered payload", status == 0 && got == sizeof(out) && out == reply,
+                    status, out);
+    status = section11Io(send, h, WKST_REFUSE, &token, sizeof(token), &out, sizeof(out), &got);
+    section11Result(name, "minidriver refusal", status == (LONG)0xc0000022UL, status, got);
+    status = section11Io(send, h, WKST_UNHANDLED, &token, sizeof(token), &out, sizeof(out), &got);
+    section11Result(name, "NOT_IMPLEMENTED maps to INVALID_DEVICE_REQUEST", status == (LONG)0xc0000010UL,
+                    status, got);
+}
+
+static void section11Formats(NTDEVICECONTROL send, HANDLE pin, const KSDATAFORMAT *opened)
+{
+    const char *name = "SRB_GET_DATA_FORMAT";
+    KSPROPERTY query = {{0}, 2, 1};  /* DDk KS connection DATAFORMAT, GET */
+    union {
+        KSDATAFORMAT Format;
+        BYTE Bytes[sizeof(KSDATAFORMAT) + WKST_FORMAT_EXTRA];
+    } out;
+    ULONG got;
+    LONG status;
+    query.Set = KSPROPSETID_Connection;
+    memset(&out, 0, sizeof(out));
+    status = section11Io(send, pin, IOCTL_KS_PROPERTY, &query, sizeof(query), &out, sizeof(out.Format), &got);
+    section11Result(name, "minidriver format overrides cache", status == 0 && got == sizeof(out.Format) &&
+                    out.Format.FormatSize == sizeof(out.Format) && out.Format.SampleSize == WKST_FORMAT_SAMPLE &&
+                    sameGuid(&out.Format.MajorFormat, &opened->MajorFormat) &&
+                    sameGuid(&out.Format.SubFormat, &opened->SubFormat) &&
+                    sameGuid(&out.Format.Specifier, &opened->Specifier), status, got);
+    status = section11Io(send, pin, IOCTL_KS_PROPERTY, &query, sizeof(query), &out, sizeof(out.Format) + 1, &got);
+    section11Result(name, "NOT_IMPLEMENTED cache bytes", status == 0 && got == sizeof(out.Format) &&
+                    !memcmp(&out.Format, opened, sizeof(*opened)), status, got);
+    status = section11Io(send, pin, IOCTL_KS_PROPERTY, &query, sizeof(query), NULL, 0, &got);
+    section11Result(name, "zero output reports minidriver-required size",
+                    status == (LONG)0x80000005UL && got == sizeof(out.Bytes), status, got);
+    status = section11Io(send, pin, IOCTL_KS_PROPERTY, &query, sizeof(query), &out, sizeof(out.Format) - 1, &got);
+    /* NT may leave the caller's IOSB untouched for an error completion. */
+    section11Result(name, "short output refuses with BUFFER_TOO_SMALL", status == (LONG)0xc0000023UL &&
+                    (got == 0 || got == sizeof(out.Bytes)), status, got);
+    status = section11Io(send, pin, IOCTL_KS_PROPERTY, &query, sizeof(query), &out, sizeof(out.Format) + 2, &got);
+    section11Result(name, "minidriver error propagates", status == (LONG)0xc0000185UL, status, got);
+}
+
+static void section11Report(const WKST_REPORT *report)
+{
+    static const char *const names[WKST_CALLBACKS] = {"Low", "LowToHigh", "High", "Dispatch", "last Low"};
+    static const char *const power[WKST_POWER_CASES] = {"SUCCESS", "NOT_IMPLEMENTED", "IO_DEVICE_ERROR", "other failure"};
+    static const ULONG down[WKST_POWER_CASES] = {0, 0, 0xc0000185UL, 0};
+    ULONG i;
+    int fifo = report->PriorityCount == WKST_CALLBACKS;
+    for (i = 0; i < WKST_CALLBACKS; ++i) fifo = fifo && (report->Priority[i] >> 8) == i + 1;
+    section11Result("StreamClassCallAtNewPriority", "five callbacks FIFO", fifo, 0, report->PriorityCount);
+    section11Result("StrMiniPriorityRoutine", "connected adapter DIRQL", report->Connected && report->Dirql > 2,
+                    0, report->Dirql);
+    for (i = 0; i < WKST_CALLBACKS; ++i) {
+        ULONG n, observed = 0;
+        ULONG want = (i == 1 || i == 2) ? report->Dirql : i == 3 ? 2 : 0;
+        for (n = 0; n < WKST_CALLBACKS; ++n)
+            if ((report->Priority[n] >> 8) == i + 1) observed = report->Priority[n];
+        section11Result("StrMiniPriorityRoutine", names[i],
+                        observed && (observed & 0xff) == want && ((i != 1 && i != 2) ||
+                        (report->Connected && report->Dirql > 2)), 0, observed);
+    }
+    section11Result("SRB_UNKNOWN_STREAM_COMMAND", "fallback callback reached", report->PinUnhandled == 1,
+                    0, report->PinUnhandled);
+    section11Result("SRB_UNKNOWN_DEVICE_COMMAND", "fallback callback reached", report->DeviceUnhandled == 1,
+                    0, report->DeviceUnhandled);
+    section11Result("SRB_GET_DATA_FORMAT", "fallback callback reached", report->FormatFallback == 1,
+                    0, report->FormatFallback);
+    section11Result("SRB_GET_DATA_FORMAT", "short buffer callback reached", report->FormatSmall == 1,
+                    0, report->FormatSmall);
+    for (i = 0; i < WKST_POWER_CASES; ++i)
+        section11Result("SRB_CHANGE_POWER_STATE", power[i], report->PowerDone &&
+                        report->Power[i].DownStatus == down[i] && report->Power[i].UpStatus == 0 &&
+                        report->Power[i].DownSeen == 1 && report->Power[i].UpSeen == 1,
+                        (LONG)report->Power[i].DownStatus, report->Power[i].UpStatus);
+}
+
+static int testSection11(void)
+{
+    NTDEVICECONTROL send = (NTDEVICECONTROL)GetProcAddress(GetModuleHandle("NTDLL.DLL"), "NtDeviceIoControlFile");
+    HANDLE filter = INVALID_HANDLE_VALUE, pin = NULL;
+    KSPROPERTY query = {WKST_SET, 0, 1};
+    KSDATAFORMAT format;
+    WKST_REPORT report;
+    ULONG got = 0, attempt;
+    LONG status = (LONG)0xc0000001UL;
+    if (!gateway && ntCreateFile && send && driverName[0]) {
+        for (attempt = 0; attempt < 30 && !findFilter(); ++attempt) Sleep(1000);
+        if (attempt < 30) filter = openFilter();
+        if (filter != INVALID_HANDLE_VALUE) {
+            ourRange(&format);
+            status = createPin(filter, &format, &pin);
+        }
+    }
+    section11Result("WKSTRM", "hosted filter and pin", status == 0 && pin != NULL, status, 0);
+    if (pin) {
+        section11Unknown(send, filter, "SRB_UNKNOWN_DEVICE_COMMAND", WKST_DEVICE_REPLY);
+        section11Unknown(send, pin, "SRB_UNKNOWN_STREAM_COMMAND", WKST_PIN_REPLY);
+        section11Formats(send, pin, &format);
+        for (attempt = 0; attempt < 100; ++attempt) {
+            memset(&report, 0, sizeof(report));
+            status = section11Io(send, pin, IOCTL_KS_PROPERTY, &query, sizeof(query), &report, sizeof(report), &got);
+            if (status != 0 || got != sizeof(report) ||
+                (report.PowerDone && report.PriorityCount >= WKST_CALLBACKS && report.Priority[WKST_CALLBACKS - 1]))
+                break;
+            Sleep(100);
+        }
+        section11Result("WKSTRM", "fixture report returned", status == 0 && got == sizeof(report), status, got);
+        section11Report(&report);
+        closeCapture(pin);
+    }
+    if (filter != INVALID_HANDLE_VALUE) closeCapture(filter);
+    printf("RESULT %s (%lu failure(s))\n", failures ? "FAIL" : "PASS", failures);
+    return failures ? 1 : 0;
+}
+
 static const struct { const char *Name; void (*Run)(void); } tests[] = {
     { "info", testInfo }, { "run", testRun }, { "cancel", testCancel }, { "filterfirst", testFilterFirst },
     { "pending", testPending }, { "bad", testBad },
@@ -1511,6 +1660,7 @@ int main(int argc, char **argv)
     cancelIo = (CANCELIO)GetProcAddress(GetModuleHandle("KERNEL32.DLL"), "CancelIo");
     buffer = VirtualAlloc(NULL, SLOTS * SLOT_BYTES, MEM_COMMIT, PAGE_READWRITE);
     gateway = (GetVersion() & 0x8000ffffUL) == 0x80000004UL;
+    if (argc - first == 1 && !stricmp(argv[first], "section11")) return testSection11();
     if (gateway && argc > 2 && !stricmp(argv[1], "/path")) {
         gatewayPath = argv[2];
         first = 3;

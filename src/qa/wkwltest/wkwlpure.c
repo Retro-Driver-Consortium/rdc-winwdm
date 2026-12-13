@@ -39,12 +39,12 @@ static const WKWL_U8 IeWpa3[] = { 0x30, 0x14, 0x01, 0x00, 0x00, 0x0F, 0xAC, 0x04
 
 /* The BSSIDs are locally administered addresses: 02, then "WKWL" in ASCII. */
 static const WKWL_NET Nets[WKWL_NETS] = {
-    { "wkwl-wpa2", { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x01 }, WKWL_NET_WPA2, -40, IeWpa2, sizeof(IeWpa2) },
-    { "wkwl-wpa", { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x02 }, WKWL_NET_WPA, -48, IeWpa, sizeof(IeWpa) },
-    { "wkwl-mixed", { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x03 }, WKWL_NET_MIXED, -52, IeMixed, sizeof(IeMixed) },
-    { "wkwl-wpa3", { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x04 }, WKWL_NET_WPA3, -55, IeWpa3, sizeof(IeWpa3) },
-    { "wkwl-open", { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x05 }, WKWL_NET_OPEN, -60, 0, 0 },
-    { "wkwl-wep", { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x06 }, WKWL_NET_WEP, -65, 0, 0 },
+    { { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x01 }, WKWL_NET_WPA2, -40, IeWpa2, sizeof(IeWpa2) },
+    { { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x02 }, WKWL_NET_WPA, -48, IeWpa, sizeof(IeWpa) },
+    { { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x03 }, WKWL_NET_MIXED, -52, IeMixed, sizeof(IeMixed) },
+    { { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x04 }, WKWL_NET_WPA3, -55, IeWpa3, sizeof(IeWpa3) },
+    { { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x05 }, WKWL_NET_OPEN, -60, 0, 0 },
+    { { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x06 }, WKWL_NET_WEP, -65, 0, 0 },
 };
 
 static const WKWL_U8 Rates[] = { 0x82, 0x84, 0x8B, 0x96, 0x0C, 0x12, 0x18, 0x24, 0x30, 0x48, 0x60, 0x6C };
@@ -107,7 +107,7 @@ static WKWL_U8 *ctrlBegin(WKWL_STATE *s, const WKWL_U8 *to, WKWL_U32 kind)
     copy(c->Data, to, 6);
     copy(c->Data + 6, s->Address, 6);
     c->Data[12] = (WKWL_U8)(WKWL_ETHERTYPE >> 8);
-    c->Data[13] = (WKWL_U8)WKWL_ETHERTYPE;
+    c->Data[13] = (WKWL_U8)(WKWL_ETHERTYPE & 0xff);
     copy(c->Data + 14, (const WKWL_U8 *)"WKWL", 4);
     c->Data[18] = WKWL_WIRE_VERSION;
     c->Data[19] = (WKWL_U8)kind;
@@ -160,10 +160,11 @@ static void leave(WKWL_STATE *s, WKWL_U32 why, int tell)
     if (s->Shown) s->NeedDisconnect = 1;
 }
 
-void WkwlInit(WKWL_STATE *s, const WKWL_U8 address[6])
+void WkwlInit(WKWL_STATE *s, const WKWL_U8 address[6], const char ssids[WKWL_NETS][33])
 {
     WKWL_U8 *b;
     zero(s, sizeof(*s));
+    copy((WKWL_U8 *)s->NetworkSsids, (const WKWL_U8 *)ssids, sizeof(s->NetworkSsids));
     copy(s->Address, address, 6);
     s->Infrastructure = 1;          /* Ndis802_11Infrastructure */
     s->Auth = WKWL_AUTH_OPEN;
@@ -226,7 +227,7 @@ static void buildStaIe(WKWL_STATE *s, const WKWL_NET *n)
 static void join(WKWL_STATE *s, WKWL_U32 index)
 {
     const WKWL_NET *n = &Nets[index];
-    WKWL_U32 l = slen(n->Ssid);
+    WKWL_U32 l = slen(s->NetworkSsids[index]);
     WKWL_U8 *b;
     if (s->Associated) leave(s, WKWL_WHY_OTHER, 1);
     s->Associated = 1;
@@ -237,23 +238,24 @@ static void join(WKWL_STATE *s, WKWL_U32 index)
         b[6] = (WKWL_U8)s->Auth;
         b[7] = (WKWL_U8)s->Encryption;
         b[8] = (WKWL_U8)l;
-        copy(b + 9, (const WKWL_U8 *)n->Ssid, l);
+        copy(b + 9, (const WKWL_U8 *)s->NetworkSsids[index], l);
         b[9 + l] = (WKWL_U8)s->StaIeLength;
         copy(b + 10 + l, s->StaIe, s->StaIeLength);
         ctrlEnd(s, 10 + l + s->StaIeLength);
     }
 }
 
-static void refuse(WKWL_STATE *s, const WKWL_NET *n)
+static void refuse(WKWL_STATE *s, WKWL_U32 index)
 {
-    WKWL_U32 l = slen(n->Ssid);
+    const WKWL_NET *n = &Nets[index];
+    WKWL_U32 l = slen(s->NetworkSsids[index]);
     WKWL_U8 *b = ctrlBegin(s, n->Bssid, WKWL_W_REFUSED);
     if (!b) return;
     copy(b, n->Bssid, 6);
     b[6] = (WKWL_U8)s->Auth;
     b[7] = (WKWL_U8)s->Encryption;
     b[8] = (WKWL_U8)l;
-    copy(b + 9, (const WKWL_U8 *)n->Ssid, l);
+    copy(b + 9, (const WKWL_U8 *)s->NetworkSsids[index], l);
     ctrlEnd(s, 9 + l);
 }
 
@@ -265,13 +267,14 @@ static void associate(WKWL_STATE *s)
     WKWL_U32 i;
     for (i = 0; i < WKWL_NETS; ++i) {
         const WKWL_NET *n = &Nets[i];
-        if (slen(n->Ssid) != s->SsidLength || !same((const WKWL_U8 *)n->Ssid, s->Ssid, s->SsidLength)) continue;
+        if (slen(s->NetworkSsids[i]) != s->SsidLength ||
+            !same((const WKWL_U8 *)s->NetworkSsids[i], s->Ssid, s->SsidLength)) continue;
         if (s->BssidSet && !same(s->DesiredBssid, n->Bssid, 6)) continue;
         if (s->Infrastructure == 1 && modesFit(s, n)) {
             join(s, i);
         } else {
             leave(s, WKWL_WHY_OTHER, 1);
-            refuse(s, n);
+            refuse(s, i);
         }
         return;
     }
@@ -289,8 +292,8 @@ int WkwlAutoJoin(WKWL_STATE *s, WKWL_U32 index)
     s->Infrastructure = 1;
     s->Auth = auth[n->Kind];
     s->Encryption = encr[n->Kind];
-    s->SsidLength = slen(n->Ssid);
-    copy(s->Ssid, (const WKWL_U8 *)n->Ssid, s->SsidLength);
+    s->SsidLength = slen(s->NetworkSsids[index]);
+    copy(s->Ssid, (const WKWL_U8 *)s->NetworkSsids[index], s->SsidLength);
     associate(s);
     return s->Associated && s->Net == (int)index ? 0 : -1;
 }
@@ -311,14 +314,14 @@ static WKWL_U32 encryptionShown(const WKWL_STATE *s)
 }
 
 /* One entry of NDIS_802_11_BSSID_LIST_EX; answers its length. */
-static WKWL_U32 bssEntry(const WKWL_NET *n, WKWL_U8 *p)
+static WKWL_U32 bssEntry(const WKWL_NET *n, const char *ssid, WKWL_U8 *p)
 {
-    WKWL_U32 l = slen(n->Ssid), ie = 0, total;
+    WKWL_U32 l = slen(ssid), ie = 0, total;
     WKWL_U8 *e;
     zero(p, BSSID_EX_FIXED);
     copy(p + 4, n->Bssid, 6);
     put32(p + 12, l);
-    copy(p + 16, (const WKWL_U8 *)n->Ssid, l);
+    copy(p + 16, (const WKWL_U8 *)ssid, l);
     put32(p + 48, n->Kind != WKWL_NET_OPEN);
     put32(p + 52, (WKWL_U32)n->Rssi);
     put32(p + 56, 1);               /* Ndis802_11DS */
@@ -335,7 +338,7 @@ static WKWL_U32 bssEntry(const WKWL_NET *n, WKWL_U8 *p)
     ie = FIXED_IES;
     e[ie++] = 0;
     e[ie++] = (WKWL_U8)l;
-    copy(e + ie, (const WKWL_U8 *)n->Ssid, l);
+    copy(e + ie, (const WKWL_U8 *)ssid, l);
     ie += l;
     e[ie++] = 1;
     e[ie++] = 8;
@@ -355,9 +358,9 @@ static WKWL_U32 bssEntry(const WKWL_NET *n, WKWL_U8 *p)
     return total;
 }
 
-static WKWL_U32 bssEntrySize(const WKWL_NET *n)
+static WKWL_U32 bssEntrySize(const WKWL_NET *n, const char *ssid)
 {
-    WKWL_U32 ie = FIXED_IES + 2 + slen(n->Ssid) + 10 + 3 + n->IeLength;
+    WKWL_U32 ie = FIXED_IES + 2 + slen(ssid) + 10 + 3 + n->IeLength;
     return (BSSID_EX_FIXED + ie + 3) & ~3u;
 }
 
@@ -445,9 +448,9 @@ WKWL_U32 WkwlQuery(WKWL_STATE *s, WKWL_U32 oid, WKWL_U8 *buf, WKWL_U32 length, W
          * finds an 802.11 adapter (record 0036, section 3.3, List). */
         zero(t, 36);
         if (s->Associated) {
-            n = slen(Nets[s->Net].Ssid);
+            n = slen(s->NetworkSsids[s->Net]);
             put32(t, n);
-            copy(t + 4, (const WKWL_U8 *)Nets[s->Net].Ssid, n);
+            copy(t + 4, (const WKWL_U8 *)s->NetworkSsids[s->Net], n);
         }
         return answer(buf, length, t, 36, done, needed);
     case WKWL_OID_802_11_NETWORK_TYPES_SUPPORTED:
@@ -474,20 +477,20 @@ WKWL_U32 WkwlQuery(WKWL_STATE *s, WKWL_U32 oid, WKWL_U8 *buf, WKWL_U32 length, W
     case WKWL_OID_802_11_ENCRYPTION_STATUS: return answer32(buf, length, encryptionShown(s), done, needed);
     case WKWL_OID_802_11_BSSID_LIST:
         n = 4;
-        for (i = 0; i < WKWL_NETS; ++i) n += bssEntrySize(&Nets[i]);
+        for (i = 0; i < WKWL_NETS; ++i) n += bssEntrySize(&Nets[i], s->NetworkSsids[i]);
         if (length < n) {
             *needed = n;
             return WKWL_BUFFER_TOO_SHORT;
         }
         put32(buf, WKWL_NETS);
         n = 4;
-        for (i = 0; i < WKWL_NETS; ++i) n += bssEntry(&Nets[i], buf + n);
+        for (i = 0; i < WKWL_NETS; ++i) n += bssEntry(&Nets[i], s->NetworkSsids[i], buf + n);
         *done = n;
         return WKWL_SUCCESS;
     case WKWL_OID_802_11_ASSOCIATION_INFORMATION: {
         WKWL_U32 req, rsp = 2 + 8, l;
         if (!s->Associated) return WKWL_ADAPTER_NOT_READY;
-        l = slen(Nets[s->Net].Ssid);
+        l = slen(s->NetworkSsids[s->Net]);
         req = 2 + l + 2 + 8 + s->StaIeLength;
         n = ASSOC_INFO + req + rsp;
         if (length < n) {
@@ -510,7 +513,7 @@ WKWL_U32 WkwlQuery(WKWL_STATE *s, WKWL_U32 oid, WKWL_U8 *buf, WKWL_U32 length, W
         i = ASSOC_INFO;
         buf[i++] = 0;
         buf[i++] = (WKWL_U8)l;
-        copy(buf + i, (const WKWL_U8 *)Nets[s->Net].Ssid, l);
+        copy(buf + i, (const WKWL_U8 *)s->NetworkSsids[s->Net], l);
         i += l;
         buf[i++] = 1;
         buf[i++] = 8;

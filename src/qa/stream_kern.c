@@ -32,10 +32,14 @@
 #include <unistd.h>
 #include <ucontext.h>
 
-unsigned K_Violations;
+unsigned K_Violations, K_ExpectedViolations;
 int K_PassiveTeardown;
 int K_FailAllocAt, K_FailCreateDeviceAt, K_FailAttach, K_FailWorkItemAt, K_FailLockAt, K_FailRegisterInterfaceAt;
-int K_FailThread, K_MapAtPageStart, K_FailExtensionAlloc;
+int K_FailDisableInterfaceAt;
+int K_FailThread, K_MapAtPageStart, K_LegacyMapCalls, K_FailMapAt, K_FailExtensionAlloc;
+PVOID K_ReadOnlyBuffer, K_FailedMapAddress;
+#define MDL_PARTIAL 0x0010
+#define MDL_PARTIAL_HAS_BEEN_MAPPED 0x0020
 SIZE_T K_FailAllocBytes;
 long K_PreemptAt, K_PreemptSeen;
 int K_PreemptSuspend;
@@ -50,6 +54,7 @@ void K_Violation(const char *format, ...)
 {
     va_list args;
     ++K_Violations;
+    if (K_ExpectedViolations) { --K_ExpectedViolations; return; }
     printf("FAIL kernel: ");
     va_start(args, format);
     vprintf(format, args);
@@ -415,12 +420,19 @@ NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MOD
 {
     PKEVENT ev = object;
     PKMUTEX mutex = ev->Magic == K_MAGIC_MUTEX ? object : NULL;
+#ifdef WK_AVS_TEST
+    extern VOID AvsObserveFileWait(PVOID, KWAIT_REASON, KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER);
+    AvsObserveFileWait(object, reason, mode, alertable, timeout);
+#else
     (void)reason; (void)mode; (void)alertable; (void)timeout;
-    K_RequireIrql("KeWaitForSingleObject", APC_LEVEL);
+#endif
+    /* A zero timeout only polls, which DISPATCH_LEVEL allows. */
+    K_RequireIrql("KeWaitForSingleObject", timeout && !timeout->QuadPart ? DISPATCH_LEVEL : APC_LEVEL);
     if (mutex && mutex->Owner == current) { ++mutex->Depth; return STATUS_SUCCESS; }
     if (mutex && K_RejectLevelZeroMutex && !mutex->Level)
         K_Violation("NT 3.1 mutex wait at level zero");
     if (ev->Magic != K_MAGIC_EVENT && !mutex) { K_Violation("a wait on an event not initialized or freed"); return STATUS_UNSUCCESSFUL; }
+    if (timeout && !timeout->QuadPart && !ev->State && !current->Granted) return STATUS_TIMEOUT;
     while (!ev->State && !current->Granted) {
         current->WaitOn = ev;
         if (!stepAny()) { current->WaitOn = NULL; deadlock("a wait on an event"); }
@@ -481,15 +493,20 @@ BOOLEAN KeInsertQueueDpc(PKDPC dpc, PVOID a1, PVOID a2)
 {
     (void)a1; (void)a2;
     if (dpc->Magic != K_MAGIC_DPC) { K_Violation("a DPC queued before it was initialized or after its memory was freed"); return FALSE; }
-    if (dpc->Queued) return FALSE;
+    if (dpc->Queued) return FALSE;      /* 2 also: taken by another processor, not yet run */
     dpc->Queued = 1;
     InsertTailList(&dpcQueue, &dpc->Link);
     return TRUE;
 }
+int K_RemoveQueueDpcRaces;
 BOOLEAN KeRemoveQueueDpc(PKDPC dpc)
 {
     if (dpc->Magic != K_MAGIC_DPC) { K_Violation("a DPC removed before it was initialized or after its memory was freed"); return FALSE; }
-    if (!dpc->Queued) return FALSE;
+    if (dpc->Queued != 1) return FALSE;
+    /* NT 5: TRUE from the first, unlocked look while another processor takes
+     * the DPC off the queue (Queued 2: a later look answers FALSE); it stays in
+     * the list here and runs at the next pump. */
+    if (K_RemoveQueueDpcRaces) { dpc->Queued = 2; return TRUE; }
     RemoveEntryList(&dpc->Link);
     dpc->Queued = 0;
     return TRUE;
@@ -570,6 +587,18 @@ void ExFreePool(PVOID p)
     K_RequireIrql("ExFreePool", K_PassiveTeardown ? PASSIVE_LEVEL :
                   (h->Type == PagedPool ? APC_LEVEL : DISPATCH_LEVEL));
     h->Magic = POOL_DEAD;
+    {
+        PLIST_ENTRY l, next;
+        for (l = dpcQueue.Flink; l && l != &dpcQueue; l = next) {
+            PKDPC d = CONTAINING_RECORD(l, KDPC, Link);
+            next = l->Flink;
+            if ((uintptr_t)d >= (uintptr_t)p && (uintptr_t)d < (uintptr_t)p + h->Size) {
+                K_Violation("pool freed with a DPC still queued in it");
+                RemoveEntryList(&d->Link);
+                d->Queued = 0;
+            }
+        }
+    }
     memset(p, 0xDD, h->Size);
     if (nFreed == capFreed) { capFreed = capFreed ? capFreed * 2 : 1024; freed = realloc(freed, capFreed * sizeof(*freed)); }
     freed[nFreed].Lo = (uintptr_t)p;
@@ -578,6 +607,7 @@ void ExFreePool(PVOID p)
     --poolLive;
 }
 long K_PoolLive(void) { return poolLive; }
+ULONG K_PoolTag(PVOID p) { return ((POOLHEAD *)p - 1)->Tag; }
 void K_PoolDump(void) { printf("pool live: %ld blocks\n", poolLive); }
 
 void DbgPrint(const char *format, ...)
@@ -655,6 +685,7 @@ NTSTATUS IoRegisterDeviceInterface(PDEVICE_OBJECT pdo, const GUID *category, PUN
 NTSTATUS IoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
 {
     int i;
+    if (!enable && K_FailDisableInterfaceAt && !--K_FailDisableInterfaceAt) return STATUS_UNSUCCESSFUL;
     for (i = 0; i < nIfaces; ++i)
         if (((POOLHEAD *)ifaces[i].Link.Buffer - 1)->Magic == POOL_LIVE &&
             RtlEqualUnicodeString(&ifaces[i].Link, link, FALSE)) {
@@ -692,7 +723,7 @@ NTSTATUS IoGetDeviceInterfaces(const GUID *category, PDEVICE_OBJECT pdo, ULONG f
 long K_MdlLive(void) { return mdlLive; }
 long K_MdlLocked(void) { return mdlLocked; }
 long K_MdlMapped(void) { return mdlMapped; }
-static int lockCalls;
+static int lockCalls, mapCalls;
 
 PMDL IoAllocateMdl(PVOID va, ULONG length, BOOLEAN secondary, BOOLEAN chargeQuota, PIRP irp)
 {
@@ -717,7 +748,8 @@ void IoFreeMdl(PMDL mdl)
 }
 void MmProbeAndLockPages(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPERATION operation)
 {
-    (void)mode; (void)operation;
+    if (mode == UserMode && operation != IoReadAccess &&
+        (PUCHAR)mdl->StartVa + mdl->ByteOffset == K_ReadOnlyBuffer) return;
     ++lockCalls;
     if (K_FailLockAt && lockCalls == K_FailLockAt) return;      /* as WINWDM.386's: returns with the MDL not locked */
     mdl->MdlFlags = (CSHORT)(mdl->MdlFlags | MDL_PAGES_LOCKED);
@@ -730,17 +762,34 @@ void MmUnlockPages(PMDL mdl)
     mdl->MdlFlags = (CSHORT)(mdl->MdlFlags & ~MDL_PAGES_LOCKED);
     --mdlLocked;
 }
-PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode)
+static PVOID mapMdl(PMDL mdl, PVOID base, int injectFailure)
 {
-    PVOID base;
-    (void)mode;
-    if (!(mdl->MdlFlags & MDL_PAGES_LOCKED)) { K_Violation("MmMapLockedPages of an MDL not locked"); return NULL; }
-    base = K_MapAtPageStart ? mdl->StartVa : (PVOID)((PUCHAR)mdl->StartVa + mdl->ByteOffset);
+    if (!(mdl->MdlFlags & MDL_PAGES_LOCKED)) { K_Violation("mapping an MDL not locked"); return NULL; }
+    if (injectFailure && K_FailMapAt && ++mapCalls == K_FailMapAt) {
+        K_FailedMapAddress = base;
+        return NULL;
+    }
     mdl->KMapped = base;
     mdl->MappedSystemVa = base;
     mdl->MdlFlags = (CSHORT)(mdl->MdlFlags | MDL_MAPPED_TO_SYSTEM_VA);
+    if (mdl->MdlFlags & MDL_PARTIAL) mdl->MdlFlags |= MDL_PARTIAL_HAS_BEEN_MAPPED;
     ++mdlMapped;
     return base;
+}
+
+PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode)
+{
+    (void)mode;
+    ++K_LegacyMapCalls;
+    return mapMdl(mdl, K_MapAtPageStart ? mdl->StartVa : (PUCHAR)mdl->StartVa + mdl->ByteOffset, 0);
+}
+
+PVOID MmMapLockedPagesSpecifyCache(PMDL mdl, KPROCESSOR_MODE mode, MEMORY_CACHING_TYPE cache,
+                                  PVOID address, ULONG bugCheck, ULONG priority)
+{
+    if (mode != KernelMode || cache != MmCached || address || bugCheck || priority != NormalPagePriority)
+        K_Violation("unexpected MmMapLockedPagesSpecifyCache arguments");
+    return mapMdl(mdl, (PUCHAR)mdl->StartVa + mdl->ByteOffset, 1);
 }
 void MmUnmapLockedPages(PVOID base, PMDL mdl)
 {
@@ -748,7 +797,7 @@ void MmUnmapLockedPages(PVOID base, PMDL mdl)
     if (!(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)) { K_Violation("MmUnmapLockedPages of an MDL not mapped"); return; }
     if (base != mdl->KMapped) K_Violation("MmUnmapLockedPages given an address the kernel did not return");
     if (mdl->MappedSystemVa != mdl->KMapped) K_Violation("an MDL unmapped with MappedSystemVa not as the kernel left it");
-    mdl->MdlFlags = (CSHORT)(mdl->MdlFlags & ~MDL_MAPPED_TO_SYSTEM_VA);
+    mdl->MdlFlags = (CSHORT)(mdl->MdlFlags & ~(MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL_HAS_BEEN_MAPPED));
     --mdlMapped;
 }
 
@@ -896,6 +945,13 @@ void IofCompleteRequest(PIRP irp, CCHAR boost)
         PIO_COMPLETION_ROUTINE r = loc->CompletionRoutine;
         PVOID ctx = loc->Context;
         if (loc == &irp->Stack[0]) {
+#ifdef WK_AVS_TEST
+            if (irp->BuiltRequest) {
+                extern VOID AvsCompleteBuiltRequest(PIRP);
+                AvsCompleteBuiltRequest(irp);
+                return;
+            }
+#endif
             /* The originator's own location: the walk is over. */
             if (irp->CancelRoutine) K_Violation("IRP %d completed with its cancel routine still set", irp->Id);
             ++irp->Completed;
@@ -1090,13 +1146,17 @@ void K_Init(void)
     spinHeld = 0; poolLive = mdlLive = mdlLocked = mdlMapped = workLive = ifaceLive = 0;
     nIfaces = 0; registerCalls = 0; lockCalls = 0; workAllocs = 0;
     K_FailAllocAt = K_FailCreateDeviceAt = K_FailAttach = K_FailWorkItemAt = K_FailLockAt = K_FailRegisterInterfaceAt = 0;
-    K_FailThread = K_MapAtPageStart = K_FailExtensionAlloc = 0;
+    K_FailDisableInterfaceAt = 0;
+    K_ReadOnlyBuffer = K_FailedMapAddress = NULL;
+    K_ExpectedViolations = 0;
+    K_FailThread = K_MapAtPageStart = K_LegacyMapCalls = K_FailMapAt = mapCalls = K_FailExtensionAlloc = 0;
     K_FailAllocBytes = 0;
     K_PreemptAt = 0; K_PreemptSeen = 0; K_PreemptTaken = 0; K_PreemptSuspend = 0; K_Suspended = NULL; K_PreemptThread = NULL;
     K_PoStartNext = 0; K_PoSetState = 0; K_PoSetStateBy = NULL; K_Seq = 0; K_PoSetStateSeq = 0;
     K_DbgPrints = 0; K_DbgLast[0] = 0;
     K_OnTopComplete = NULL;
     K_BeforeDpc = NULL;
+    K_RemoveQueueDpcRaces = 0;
     lastSystemThread = NULL;
     workThread = makeThread("work", workBody, NULL);
 }

@@ -157,7 +157,10 @@ ULONG WK_CALL RtlFindLastBackwardRunClear(PRTL_BITMAP map, ULONG from, ULONG *st
 
 ULONG WK_CALL RtlFindFirstRunClear(PRTL_BITMAP map, ULONG *start)
 {
-    return RtlFindNextForwardRunClear(map, 0, start);
+    ULONG length = RtlFindNextForwardRunClear(map, 0, start);
+    if (!length)
+        *start = NO_BITS;
+    return length;
 }
 
 ULONG WK_CALL RtlFindClearRuns(PRTL_BITMAP map, PRTL_BITMAP_RUN runs,

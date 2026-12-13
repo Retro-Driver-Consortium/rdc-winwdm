@@ -45,7 +45,10 @@ static BOOLEAN insertQueue(PKDEVICE_QUEUE queue, PKDEVICE_QUEUE_ENTRY entry, BOO
     ULONG token = dqQueueLock(queue, FALSE);
     PLIST_ENTRY head = queueHead(queue), at = head;
     BOOLEAN inserted = queue->Busy;
-    entry->SortKey = key;
+#ifdef DQ_PRESERVE_FIFO_KEY
+    if (sorted || !DQ_PRESERVE_FIFO_KEY())
+#endif
+        entry->SortKey = key;
     if (inserted) {
         /* Sorted: behind the entries of the same key. */
         if (sorted)
@@ -156,12 +159,16 @@ static UCHAR startFlags(DQ_START *extra)
 
 /* At DISPATCH_LEVEL: the next packet to StartIo, the cancel lock before the
  * queue's and both released before StartIo is called. */
+#ifndef DQ_NEEDS_CANCEL_LOCK
+#define DQ_NEEDS_CANCEL_LOCK(requested) TRUE
+#endif
 static VOID startNextNow(PDEVICE_OBJECT device, DQ_START *extra, BOOLEAN keyed, ULONG key, BOOLEAN cancelable)
 {
     PKDEVICE_QUEUE_ENTRY entry;
     PIRP irp = NULL;
     UCHAR flags = startFlags(extra);
-    KIRQL cancel = dqCancelLock();
+    BOOLEAN lock = DQ_NEEDS_CANCEL_LOCK(cancelable);
+    KIRQL cancel = lock ? dqCancelLock() : DISPATCH_LEVEL;
     device->CurrentIrp = NULL;
     entry = removeQueue(&device->DeviceQueue, keyed, key, FALSE);
     if (entry) {
@@ -169,7 +176,7 @@ static VOID startNextNow(PDEVICE_OBJECT device, DQ_START *extra, BOOLEAN keyed, 
         device->CurrentIrp = irp;
         if (cancelable && (flags & WK_SIO_NO_CANCEL)) irp->CancelRoutine = NULL;
     }
-    dqCancelUnlock(cancel);
+    if (lock) dqCancelUnlock(cancel);
     if (irp && device->DriverObject->DriverStartIo) device->DriverObject->DriverStartIo(device, irp);
 }
 
@@ -210,6 +217,7 @@ static VOID NTAPI ioStartPacket(PDEVICE_OBJECT device, PIRP irp, PULONG key, PDR
     ULONG state;
     DQ_START *extra = dqExtra(device);
     UCHAR flags = 0;
+    BOOLEAN lock = DQ_NEEDS_CANCEL_LOCK(cancel != NULL);
     BOOLEAN inserted, cancelled = FALSE;
     if (extra) {
         state = dqStateLock(extra);
@@ -217,7 +225,7 @@ static VOID NTAPI ioStartPacket(PDEVICE_OBJECT device, PIRP irp, PULONG key, PDR
         flags = extra->StartIoFlags;
         dqStateUnlock(extra, state);
     }
-    held = dqCancelLock();
+    held = lock ? dqCancelLock() : DISPATCH_LEVEL;
     if (cancel) irp->CancelRoutine = cancel;
     inserted = key ? keInsertByKeyDeviceQueue(&device->DeviceQueue, &irp->Tail.Overlay.DeviceQueueEntry, *key) :
                      keInsertDeviceQueue(&device->DeviceQueue, &irp->Tail.Overlay.DeviceQueueEntry);
@@ -232,7 +240,7 @@ static VOID NTAPI ioStartPacket(PDEVICE_OBJECT device, PIRP irp, PULONG key, PDR
         device->CurrentIrp = irp;
         if (cancel && (flags & WK_SIO_NO_CANCEL)) irp->CancelRoutine = NULL;
     }
-    if (!cancelled) dqCancelUnlock(held);
+    if (lock && !cancelled) dqCancelUnlock(held);
     if (!inserted && device->DriverObject->DriverStartIo) device->DriverObject->DriverStartIo(device, irp);
     finishStart(device, extra);
     dqLower(old);

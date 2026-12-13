@@ -77,7 +77,17 @@ typedef struct {
      * required cancel notifications have run. An elevated call that
      * cannot wait for the sweep uses WKN_FAILURE. */
     unsigned long (*ReleaseWithSendStatus)(int instance);
+    /* Connected shared level-triggered IRQ mask on Windows 95 for a claimed
+     * adapter's controller. Called at initialization, at PASSIVE_LEVEL. */
+    void (*QueryIrqs)(void *adapter, unsigned *connected);
 } WKN_HOST_INTERFACE;
+
+typedef void (*WKN_QUERY_CONTROLLER_IRQS)(void *pdo, unsigned *connected);
+
+#define WKN_HAS_RELEASE_STATUS(table) ((table)->Size >= offsetof(WKN_HOST_INTERFACE, QueryIrqs) && \
+    (table)->ReleaseWithSendStatus)
+#define WKN_HAS_QUERY_IRQS(table) ((table)->Size >= offsetof(WKN_HOST_INTERFACE, QueryIrqs) + \
+    sizeof((table)->QueryIrqs) && (table)->QueryIrqs)
 
 #define WKN_HOST_BASE_SIZE offsetof(WKN_HOST_INTERFACE, SendBound)
 #define WKN_HAS_BOUND_SENDS(table) ((table)->Size >= offsetof(WKN_HOST_INTERFACE, ReleaseWithSendStatus) && \

@@ -27,13 +27,43 @@ static ULONG nextFrame = 0x100;
 static ULONG gapEvery = 2;                    /* pool pages: skip a frame after this many */
 static ULONG poolPagesGiven;
 static long liveBlocks, liveContiguous, liveMapped, liveObjects, livePages;
-static int failPool, failPages;
+static int failPool, failPages, poisonPool;
+static ULONG lockablePages = 128;
+static int exceptionActive, poolRaises, mapRaises;
+static ULONG bugCheckCode;
+VOID NTAPI WkVxdBugCheck(ULONG code) { bugCheckCode = code; }
+
+ULONGLONG WkVmmFreePageCounts(ULONG flags)
+{
+    CHECK(!flags);
+    return (ULONGLONG)lockablePages << 32;
+}
+
+int WkSehActive(void) { return exceptionActive; }
+
+VOID NTAPI WkExRaiseStatus(unsigned long status)
+{
+    CHECK(exceptionActive);
+    if ((NTSTATUS)status == STATUS_NOT_SUPPORTED) ++mapRaises;
+    else {
+        CHECK((NTSTATUS)status == STATUS_INSUFFICIENT_RESOURCES);
+        ++poolRaises;
+    }
+}
 /* Allocations let through before failPool takes effect: a failure aimed at
  * the second of a pair. */
 static int passPool;
-static ULONG contigBase = 0x200, lastHighestPage, lastAlign;
+static ULONG contigBase = 0x200, lastHighestPage, lastAlign, lastContiguousPages;
 static int gapInContiguous, missingContiguousPage;
 static int disableDepth;
+
+static void checkMemoryServiceMask(const char *service)
+{
+    if (disableDepth) {
+        printf("FAIL %s called with interrupts masked\n", service);
+        ++failures;
+    }
+}
 static ULONG debugCount;
 static char lastDebug[128];
 
@@ -55,42 +85,57 @@ static void dropPages(void *base, ULONG count)
             if (pages[i].page == (char *)base + n * 4096) { pages[i].page = NULL; break; }
 }
 
-/* Pool blocks keep their page count in a word before the block. */
+/* A four-byte page count leaves the raw heap pointer at 4 mod 8. */
+static PVOID lastHeapAllocation, lastHeapFree;
+static ULONG heapAttempts, heapFrees;
+
 PVOID WkPlatAllocate(ULONG bytes)
 {
-    ULONG count = (bytes + sizeof(ULONG_PTR) + 4095) / 4096, i;
+    ULONG count = (bytes + sizeof(ULONG) + 4095) / 4096, i;
     char *base;
+    checkMemoryServiceMask(__func__);
+    ++heapAttempts;
     if (failPool) {
         if (passPool) --passPool;
         else { --failPool; return NULL; }
     }
     base = aligned_alloc(4096, count * 4096);
-    memset(base, 0, count * 4096);
+    memset(base, poisonPool ? 0xa5 : 0, count * 4096);
     for (i = 0; i < count; ++i) {
         addPage(base + i * 4096, nextFrame++);
         if (++poolPagesGiven % gapEvery == 0)
             ++nextFrame;
     }
-    *(ULONG_PTR *)base = count;
+    *(ULONG *)base = count;
     ++liveBlocks;
-    return base + sizeof(ULONG_PTR);
+    lastHeapAllocation = base + sizeof(ULONG);
+    return lastHeapAllocation;
 }
 
 VOID WkPlatFree(PVOID address)
 {
-    char *base = (char *)address - sizeof(ULONG_PTR);
-    dropPages(base, (ULONG)*(ULONG_PTR *)base);
+    char *base;
+    checkMemoryServiceMask(__func__);
+    ++heapFrees;
+    lastHeapFree = address;
+    CHECK(((ULONG_PTR)address & 4095) == sizeof(ULONG));
+    if (((ULONG_PTR)address & 4095) != sizeof(ULONG))
+        return;
+    base = (char *)address - sizeof(ULONG);
+    dropPages(base, *(ULONG *)base);
     free(base);
     --liveBlocks;
 }
 
-#define MODEL_HANDLES 64
+#define MODEL_HANDLES 128
 static struct { void *base; ULONG count; int single; } handles[MODEL_HANDLES];
 
 PVOID WkPlatAllocatePages(ULONG count, ULONG lowestPage, ULONG highestPage, ULONG alignPages, PULONG handle)
 {
     ULONG i, first = contigBase;
     char *base;
+    checkMemoryServiceMask(__func__);
+    lastContiguousPages = count;
     lastHighestPage = highestPage;
     lastAlign = alignPages;
     if (failPages) { --failPages; return NULL; }
@@ -117,6 +162,7 @@ PVOID WkPlatAllocatePages(ULONG count, ULONG lowestPage, ULONG highestPage, ULON
 
 VOID WkPlatFreePages(ULONG handle)
 {
+    checkMemoryServiceMask(__func__);
     if (!handles[handle].base) { printf("FAIL a page handle freed twice or never given\n"); ++failures; return; }
     dropPages(handles[handle].base, handles[handle].count);
     free(handles[handle].base);
@@ -137,6 +183,7 @@ PVOID WkPlatAllocatePage(ULONG lowestPage, ULONG highestPage, PULONG handle, PUL
 {
     ULONG i, h;
     char *base;
+    checkMemoryServiceMask(__func__);
     ++pageAsks;
     lastPageLowest = lowestPage;
     lastPageHighest = highestPage;
@@ -162,10 +209,15 @@ PVOID WkPlatAllocatePage(ULONG lowestPage, ULONG highestPage, PULONG handle, PUL
     return base;
 }
 
+/* The running WINWDM thread, for the user windows (record 0029, 3.12). */
+static PVOID modelThread = (PVOID)1;
+PVOID WkSchedCurrentThread(VOID) { return modelThread; }
+
 BOOLEAN WkPlatPageFrame(PVOID address, PULONG frame)
 {
     int i;
     void *page = (void *)((uintptr_t)address & ~(uintptr_t)4095);
+    checkMemoryServiceMask(__func__);
     for (i = 0; i < MODEL_PAGES; ++i)
         if (pages[i].page == page) { *frame = pages[i].frame; return TRUE; }
     return FALSE;
@@ -200,6 +252,7 @@ static long pageLockCount(const void *address)
 }
 BOOLEAN WkPlatLockPages(PVOID address, ULONG bytes, BOOLEAN dirty)
 {
+    checkMemoryServiceMask(__func__);
     lastLockDirty = dirty;
     uintptr_t first = (uintptr_t)address & ~(uintptr_t)4095, last, page;
     if (!bytes) return TRUE;
@@ -213,6 +266,7 @@ BOOLEAN WkPlatLockPages(PVOID address, ULONG bytes, BOOLEAN dirty)
 }
 VOID WkPlatUnlockPages(PVOID address, ULONG bytes)
 {
+    checkMemoryServiceMask(__func__);
     uintptr_t first = (uintptr_t)address & ~(uintptr_t)4095, last, page;
     if (!bytes) return;
     last = ((uintptr_t)address + bytes - 1) & ~(uintptr_t)4095;
@@ -224,19 +278,44 @@ VOID WkPlatUnlockPages(PVOID address, ULONG bytes)
     lockedPages -= (long)((last - first) / 4096 + 1);
 }
 
-static ULONG lastMapPhysical, lastMapBytes;
+static int unlockPagesFails;
+BOOLEAN WkPlatTryUnlockPages(PVOID address, ULONG bytes)
+{
+    if (unlockPagesFails) return FALSE;
+    WkPlatUnlockPages(address, bytes);
+    return TRUE;
+}
+
+static ULONG lastMapPhysical, lastMapBytes, mapPhysicalCalls;
+static ULONG memoryPlatform = 2;  /* WK_PLATFORM_3X */
+ULONG WkPlatKind(VOID) { return memoryPlatform; }
+static ULONG vmmVersion = 0x030a;
+
+ULONG WkPlat31VmmVersion(VOID) { return vmmVersion; }
+
+BOOLEAN WkPlat31IsWindows95(VOID)
+{
+    ULONG version = WkPlat31VmmVersion();
+    return version >= 0x0400 && version < 0x040A;
+}
 PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes)
 {
+    checkMemoryServiceMask(__func__);
     lastMapPhysical = physical;
     lastMapBytes = bytes;
+    ++mapPhysicalCalls;
     return (PVOID)(uintptr_t)(0x40000000ULL + physical);
 }
 
 static ULONG lastMapFrames[16], lastMapCount, lastUnmapCount;
+static BOOLEAN failMap;
 PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
 {
-    char *base = aligned_alloc(4096, count * 4096);
+    char *base;
     ULONG i;
+    checkMemoryServiceMask(__func__);
+    if (failMap) return NULL;
+    base = aligned_alloc(4096, count * 4096);
     for (i = 0; i < count && i < 16; ++i)
         lastMapFrames[i] = frames[i];
     lastMapCount = count;
@@ -248,6 +327,7 @@ PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
 
 VOID WkPlatUnmapFrames(PVOID address, ULONG count)
 {
+    checkMemoryServiceMask(__func__);
     lastUnmapCount = count;
     dropPages(address, count);
     free(address);
@@ -255,37 +335,137 @@ VOID WkPlatUnmapFrames(PVOID address, ULONG count)
 }
 
 /* Reserved ranges: each its own block, its pages present only while
- * committed (refused when commitFails is set). */
+ * committed. A failed commit rolls back the prefix. */
+PVOID Wk600BadPointer;
 static long liveReserved, liveCommitted;
 static int failReserve, commitFails;
+static ULONG failCommitAt;
+static ULONG reserveCalls, commitCalls, decommitCalls, releaseCalls;
 static ULONG lastCommitCount, lastCommitFrames[16];
-PVOID WkPlatReserve(ULONG count)
+static const ULONG ioBase = 0xc1200000UL;
+static ULONG ioReserved, ioCommitted, ioLocked, ioFirstFrame;
+static int ioLockFails, ioUnlockFails, ioWrongCache;
+static ULONG protectedPages;
+static PVOID protectedBase;
+static BOOLEAN protectedWritable, failProtect, supervisorWp = TRUE;
+ULONG WK_CDECL WkVmmSupervisorWriteProtect(VOID) { return supervisorWp; }
+BOOLEAN WkPlatProtectFrames(PVOID base, ULONG count, BOOLEAN writable)
 {
-    if (failReserve || !count) return NULL;
-    ++liveReserved;
-    return aligned_alloc(4096, count * 4096);
-}
-BOOLEAN WkPlatCommitFrames(PVOID base, const ULONG *frames, ULONG count)
-{
-    ULONG i;
-    if (commitFails) return FALSE;
-    lastCommitCount = count;
-    for (i = 0; i < count; ++i) {
-        if (i < 16) lastCommitFrames[i] = frames[i];
-        addPage((char *)base + i * 4096, frames[i]);
-    }
-    liveCommitted += count;
+    checkMemoryServiceMask(__func__);
+    if (failProtect || (!writable && !supervisorWp)) return FALSE;
+    protectedBase = base;
+    protectedPages = count;
+    protectedWritable = writable;
     return TRUE;
 }
+
+PVOID WkPlatReserve(ULONG count)
+{
+    PVOID base;
+    checkMemoryServiceMask(__func__);
+    ++reserveCalls;
+    if (failReserve || !count) return NULL;
+    if (memoryPlatform == 1 && !ioReserved) {
+        ++liveReserved;
+        ioReserved = count;
+        return (PVOID)(ULONG_PTR)ioBase;
+    }
+    base = aligned_alloc(4096, count * 4096);
+    if (base) ++liveReserved;
+    return base;
+}
+
 VOID WkPlatDecommit(PVOID base, ULONG count)
 {
+    checkMemoryServiceMask(__func__);
+    ++decommitCalls;
+    if ((ULONG_PTR)base == ioBase) {
+        CHECK(count == ioCommitted && !ioLocked);
+        ioCommitted = 0;
+        liveCommitted -= count;
+        return;
+    }
     dropPages(base, count);
     liveCommitted -= count;
 }
+
+BOOLEAN WkPlatCommitFrames(PVOID base, const ULONG *frames, ULONG count)
+{
+    ULONG i;
+    checkMemoryServiceMask(__func__);
+    ++commitCalls;
+    if (commitFails) return FALSE;
+    for (i = 0; i < count; ++i) {
+        if (i + 1 == failCommitAt) {
+            if (i) WkPlatDecommit(base, i);
+            return FALSE;
+        }
+        if (i < 16) lastCommitFrames[i] = frames[i];
+        addPage((char *)base + i * 4096, frames[i]);
+        ++liveCommitted;
+    }
+    lastCommitCount = count;
+    return TRUE;
+}
+
 VOID WkPlatRelease(PVOID base)
 {
-    free(base);
+    checkMemoryServiceMask(__func__);
+    ++releaseCalls;
+    if ((ULONG_PTR)base == ioBase) {
+        CHECK(ioReserved && !ioLocked && !ioCommitted);
+        ioReserved = 0;
+    } else free(base);
     --liveReserved;
+}
+
+ULONG WkVmmPageCommit(ULONG page, ULONG count, ULONG pager, ULONG data, ULONG flags)
+{
+    checkMemoryServiceMask(__func__);
+    (void)page;
+    (void)count;
+    (void)pager;
+    (void)data;
+    (void)flags;
+    CHECK(0); /* The guarded path has its own fixture. */
+    return 0;
+}
+
+ULONG WkVmmPageCommitPhys(ULONG page, ULONG count, ULONG frame, ULONG flags)
+{
+    checkMemoryServiceMask(__func__);
+    CHECK(page == ioBase >> 12 && count == ioReserved && flags == 0x40020000UL);
+    if (commitFails) return 0;
+    ioCommitted = count;
+    ioFirstFrame = frame;
+    liveCommitted += count;
+    return 1;
+}
+
+ULONG WkVmmLinPageLock(ULONG page, ULONG count, ULONG flags)
+{
+    checkMemoryServiceMask(__func__);
+    CHECK(page == ioBase >> 12 && count == ioCommitted && !flags && !ioLocked);
+    if (ioLockFails) return 0;
+    ioLocked = count;
+    return 1;
+}
+
+ULONG WkVmmLinPageUnLock(ULONG page, ULONG count, ULONG flags)
+{
+    checkMemoryServiceMask(__func__);
+    CHECK(page == ioBase >> 12 && count == ioLocked && !flags);
+    if (ioUnlockFails) return 0;
+    ioLocked = 0;
+    return 1;
+}
+
+ULONG WkVmmCopyPageTable(ULONG page, ULONG count, PULONG entry, ULONG flags)
+{
+    checkMemoryServiceMask(__func__);
+    CHECK(page >= ioBase >> 12 && page - (ioBase >> 12) < ioLocked && count == 1 && !flags);
+    *entry = ((ioFirstFrame + page - (ioBase >> 12)) << 12) | (ioWrongCache ? 0x1bUL : 3UL);
+    return 1;
 }
 
 ULONG WkPlatDisable(VOID) { return (ULONG)++disableDepth; }
@@ -343,6 +523,11 @@ static FUNCTION_MODEL *addFunction(ULONG bus, ULONG device, ULONG function, USHO
     return f;
 }
 
+#ifdef WK_PCI_CMOS_TEST
+static UCHAR cmosBytes[256], extendedCmosBytes[65536];
+static ULONG cmosIndex, cmosExtendedIndex, cmosOperations;
+#endif
+
 static FUNCTION_MODEL *addressed(void)
 {
     int i;
@@ -360,6 +545,12 @@ ULONG WkPlatPortRead(USHORT port, ULONG width)
 {
     FUNCTION_MODEL *f = addressed();
     ULONG k = port - 0xcfc, value = 0, i;
+#ifdef WK_PCI_CMOS_TEST
+    if (disableDepth && width == 1 && (port == 0x71 || port == 0x76)) {
+        ++cmosOperations;
+        return port == 0x71 ? cmosBytes[cmosIndex & 0x7f] : extendedCmosBytes[cmosExtendedIndex];
+    }
+#endif
     if (port == 0xcf8 && width == 4 && disableDepth) return configAddress;
     if (port < 0xcfc || port > 0xcff || k + width > 4 || !disableDepth) { ++badPortAccess; return 0; }
     if (!f)
@@ -374,6 +565,17 @@ VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value)
     FUNCTION_MODEL *f;
     ULONG k = port - 0xcfc, i;
     if (!disableDepth) { ++badPortAccess; return; }
+#ifdef WK_PCI_CMOS_TEST
+    if (width == 1 && value <= 255) {
+        switch (port) {
+        case 0x70: ++cmosOperations; cmosIndex = value; return;
+        case 0x71: ++cmosOperations; cmosBytes[cmosIndex & 0x7f] = (UCHAR)value; return;
+        case 0x74: ++cmosOperations; cmosExtendedIndex = (cmosExtendedIndex & 0xff00) | value; return;
+        case 0x75: ++cmosOperations; cmosExtendedIndex = (value << 8) | (cmosExtendedIndex & 0xff); return;
+        case 0x76: ++cmosOperations; extendedCmosBytes[cmosExtendedIndex] = (UCHAR)value; return;
+        }
+    }
+#endif
     if (port == 0xcf8) {
         if (width != 4) ++badPortAccess;
         configAddress = value;

@@ -15,6 +15,7 @@ from wdxp_step8_manifest import KERNEL, audited_imports, full_imports, source
 from wdxp_step11_manifest import PAIR_COLUMNS, IMAGE_COLUMNS, nt_catalogs
 from xp_surface import native_cover, wdm
 import wkw120list
+import mkw120sys
 
 HAL = "hal.dll"
 DMA = {"HalAllocateCommonBuffer", "HalFreeCommonBuffer", "HalGetAdapter",
@@ -23,6 +24,7 @@ CONTROLLERS = {"IoAllocateController", "IoCreateController", "IoDeleteController
 RANGES = {"RtlAddRange", "RtlCopyRangeList", "RtlDeleteOwnersRanges", "RtlDeleteRange",
           "RtlFindRange", "RtlFreeRangeList", "RtlGetFirstRange", "RtlGetNextRange",
           "RtlInitializeRangeList", "RtlInvertRangeList", "RtlIsRangeAvailable"}
+MERGE = "RtlMergeRangeLists"
 REASONS = {"KeRegisterBugCheckReasonCallback", "KeDeregisterBugCheckReasonCallback"}
 PAIRS = tuple(sorted(
     [(HAL, name) for name in DMA | {"HalAllocateCrashDumpRegisters", "HalMakeBeep"}] +
@@ -31,18 +33,47 @@ PROBES = {"wwxpbug": {"KeBugCheck"}, "wwxprng": RANGES, "wwxprsn": REASONS}
 IMAGE_FIELDS = (*IMAGE_COLUMNS[:-1], "step 12 pairs changed")
 
 
-def capabilities(original, nt_dir):
+def landed_ranges():
     names = {name for _, name in PAIRS}
     for opted in (False, True):
-        assert wdm.vmm_names(opted=opted) & names == DMA | {"KeBugCheck"}
-        assert not wdm.host_names(opted=opted) & names
+        assert wdm.vmm_names(opted=opted) & names == DMA | CONTROLLERS | {"HalMakeBeep", "KeBugCheck"} | RANGES
+        assert wdm.host_names(opted=opted) & names == RANGES
 
     detectors = [row for row in wkw120list.names() if row["name"] in names]
-    assert len(detectors) == 1
-    assert (detectors[0]["name"], detectors[0]["module"], detectors[0]["flags"]) == (
+    assert {r["name"] for r in detectors} == RANGES | REASONS | CONTROLLERS | {"HalMakeBeep", "KeBugCheck"}
+    assert all(r["module"] == KERNEL and
+               r["flags"] == (wkw120list.W120_XP_EXTRA | wkw120list.W120_HELD | wkw120list.W120_REFUSED)
+               for r in detectors if r["name"] in REASONS)
+    assert all(r["module"] == KERNEL and
+               r["flags"] == (wkw120list.W120_XP_EXTRA | wkw120list.W120_RANGE)
+               for r in detectors if r["name"] in RANGES)
+    controller_detectors = {row["name"] for row in detectors
+                            if row["module"] == KERNEL
+                            and row["flags"] == (wkw120list.W120_XP_EXTRA | wkw120list.W120_CONTROLLER |
+                                                  wkw120list.W120_SE_LATER)}
+    assert controller_detectors == CONTROLLERS
+    assert [(row["module"], row["flags"]) for row in detectors if row["name"] == "HalMakeBeep"] == [
+        (HAL, wkw120list.W120_XP_EXTRA | wkw120list.W120_SE_LATER)]
+    bug = next(r for r in detectors if r["name"] == "KeBugCheck")
+    assert (bug["name"], bug["module"], bug["flags"]) == (
         "KeBugCheck", KERNEL, wkw120list.W120_XP_EXTRA)
     assert '{ "KeBugCheck", (PVOID)W120_KeBugCheck }' in source("kernel/wkw120.c")
 
+    rows = [row for row in mkw120sys.xp98_rows() if row["Name"] in RANGES]
+    assert set(mkw120sys.exports(rows)) == RANGES
+    assert all(mkw120sys.kind_of(row["Name"], row["Tree"]) == 0 and row["State 2000"] == "-"
+               for row in rows)
+    assert MERGE not in wdm.vmm_names(opted=True) | wdm.host_names(opted=True)
+    assert MERGE not in {row["name"] for row in wkw120list.names()}
+    assert MERGE not in set(mkw120sys.exports(mkw120sys.xp98_rows()))
+    # The QEMU readings in wdm-120-98-family.md match XP SP3 on all nine
+    # hosted profiles, including the callback and shared/conflict flags.
+    return {(KERNEL, name): ("exact",) * 9 + ("system",) * 4 for name in RANGES}
+
+
+def capabilities(original, nt_dir):
+    # The receipts record step 12, when the range imports were held.
+    landed_ranges()
     terminal = KERNEL, "KeBugCheckEx"
     native = native_cover((*PAIRS, terminal))
     assert all(native[p][terminal] == "system" for p in PROFILES[6:9])
@@ -57,6 +88,10 @@ def capabilities(original, nt_dir):
         later = tuple(normalize(native[p][pair]) for p in PROFILES[6:])
         expected98 = "system" if name in DMA else "exact" if name == "KeBugCheck" else "held"
         expected2000 = "held" if name in REASONS else "system"
+        if name in CONTROLLERS | {"HalMakeBeep"}:
+            assert later == ("held", "exact", "exact") + ("system",) * 4, (pair, later)
+            # Step 12 remains a historical checkpoint.
+            later = ("held",) * 3 + ("system",) * 4
         assert later == (expected98,) * 3 + (expected2000,) * 4, (pair, later)
         yield pair, (vmm, vmm, *old[2:6], *later)
 

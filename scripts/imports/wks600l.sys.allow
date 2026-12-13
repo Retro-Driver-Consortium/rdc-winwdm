@@ -1,0 +1,70 @@
+# wks600l.sys.allow: the imports of build/W600S/WKS600L.SYS, the WDM 6.00 loader stub for
+# Windows XP, Server 2003 and Vista (x86), without usbd.sys
+# (design record 0088, section 4.3; scripts/check-imports.py; the format in README.md here).
+# Every row is held to the catalogs below, which are the kit's view of each system (record 0088, section 2).
+# systems: w2k-rtm w2k-sp1 w2k-sp3 w2k-sp4 xp-x86 w2k3-x86 vista-x86
+
+ntoskrnl.exe!_vsnprintf
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExAllocatePoolWithTag
+ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!ExFreePoolWithTag
+ntoskrnl.exe!ExQueueWorkItem
+ntoskrnl.exe!HalDispatchTable DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!InterlockedCompareExchange
+ntoskrnl.exe!InterlockedExchange   the backend guard's release (acquireBackend, releaseBackend, wkw600stub.c)
+ntoskrnl.exe!InterlockedIncrement
+ntoskrnl.exe!IoAllocateDriverObjectExtension
+ntoskrnl.exe!IoConnectInterrupt
+ntoskrnl.exe!IoDisconnectInterrupt
+ntoskrnl.exe!IoDriverObjectType
+ntoskrnl.exe!IoGetDriverObjectExtension
+ntoskrnl.exe!IoGetStackLimits
+ntoskrnl.exe!IoReleaseCancelSpinLock
+ntoskrnl.exe!KdDebuggerEnabled DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!KeDelayExecutionThread   the backend guard's wait between tries (lockBackend, wkw600stub.c)
+ntoskrnl.exe!KeEnterCriticalRegion
+ntoskrnl.exe!KeGetCurrentThread
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeDpc
+ntoskrnl.exe!KeInsertQueueDpc
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeSetImportanceDpc
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!KeLeaveCriticalRegion
+ntoskrnl.exe!KeNumberProcessors DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!KeQueryActiveProcessors
+ntoskrnl.exe!KeQueryInterruptTime
+ntoskrnl.exe!KefAcquireSpinLockAtDpcLevel
+ntoskrnl.exe!KefReleaseSpinLockFromDpcLevel
+ntoskrnl.exe!MmGetSystemRoutineAddress
+ntoskrnl.exe!MmHighestUserAddress DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!MmSystemRangeStart DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!MmUserProbeAddress DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!NlsMbOemCodePageTag DATA read as the native address of a kernel data cell handed to the adopted image
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!ObfReferenceObject
+ntoskrnl.exe!ObReferenceObjectByName
+ntoskrnl.exe!RtlCompareMemory
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwCreateKey
+ntoskrnl.exe!ZwLoadDriver
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryInformationFile
+ntoskrnl.exe!ZwQuerySystemInformation
+ntoskrnl.exe!ZwQueryValueKey
+ntoskrnl.exe!ZwReadFile
+ntoskrnl.exe!_allmul
+ntoskrnl.exe!_aullshr
+ntoskrnl.exe!ZwSetValueKey
+
+# Native KMDF boot route and owner protocol (design record 0101).
+hal.dll!KeGetCurrentIrql
+ntoskrnl.exe!IoBuildDeviceIoControlRequest
+ntoskrnl.exe!IofCallDriver
+ntoskrnl.exe!IoGetDeviceObjectPointer
+ntoskrnl.exe!memcpy
+ntoskrnl.exe!memset
+ntoskrnl.exe!RtlEqualUnicodeString

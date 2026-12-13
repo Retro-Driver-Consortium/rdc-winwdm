@@ -20,6 +20,7 @@ EXPORTS
     NdisMInitializeTimer@16
     NdisInitializeTimer@12
     NdisSetTimer@8
+    NdisSetPeriodicTimer@8
     NdisMSetTimer@8
     NdisMCancelTimer@8
     NdisCancelTimer@8
@@ -135,6 +136,7 @@ EXPORTS
     NdisGetSharedDataAlignment@0
     NdisIMGetCurrentPacketStack@8
     NdisIMNotifyPnPEvent@8
+    NdisIMCopySendPerPacketInfo@8
     NdisImmediateReadPciSlotInformation@20
     NdisImmediateReadPortUchar@12
     NdisImmediateReadPortUlong@12
@@ -193,3 +195,23 @@ EXPORTS
     NdisUpdateSharedMemory@20
     NdisWriteEventLogEntry@28
     NdisWritePcmciaAttributeMemory@16
+    WkNdisRouteA2@0
+    WkNdisRouteARequestReset@4
+    WkNdisDoorOn@4
+    WkNdisDoorDispatch@12
+    WkNdisDeviceDeleted@4
+    WkNdisDeviceDeleting@4
+    WkNdisHostOwns@4
+    WkNdisHostDispatch@12
+    WkNdisHostRetired@12
+
+; Record 0119: NDIS 6 DPC-level lock entries.
+    NdisDprAcquireReadWriteLock@12
+    NdisDprReleaseReadWriteLock@8
+    NdisIMCopySendCompletePerPacketInfo@8
+    ArcFilterDprIndicateReceive@16
+    ArcFilterDprIndicateReceiveComplete@4
+    FddiFilterDprIndicateReceive@36
+    FddiFilterDprIndicateReceiveComplete@4
+    TrFilterDprIndicateReceive@28
+    TrFilterDprIndicateReceiveComplete@4

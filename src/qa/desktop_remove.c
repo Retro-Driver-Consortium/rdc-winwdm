@@ -33,7 +33,7 @@ int PASCAL WinMain(HINSTANCE app, HINSTANCE previous, LPSTR args, int show)
     if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,entry,0,KEY_QUERY_VALUE,&key)) goto done;
     bytes=sizeof(display);
     if (RegQueryValueExA(key,"DisplayName",NULL,&type,(LPBYTE)display,&bytes) ||
-        type!=REG_SZ || !bytes || bytes>sizeof(display) || display[bytes-1] || strcmp(display,"WINWDM")) {
+        type!=REG_SZ || !bytes || bytes>sizeof(display) || display[bytes-1] || strcmp(display,"RDC WinWDM")) {
         RegCloseKey(key);
         goto done;
     }
@@ -55,7 +55,7 @@ int PASCAL WinMain(HINSTANCE app, HINSTANCE previous, LPSTR args, int show)
         CloseHandle(child.hProcess);
         start=GetTickCount();
         do {
-            found=FindWindowA("WINWDM Info","WINWDM Info")!=NULL;
+            found=FindWindowA("WINWDM Info",NULL)!=NULL;
             if (!found) Sleep(100);
         } while (!found && GetTickCount()-start<10000UL);
         fprintf(report,"Info window open before uninstall %s\n",found ? "yes" : "no");
@@ -78,7 +78,7 @@ verify:
         if (result==ERROR_FILE_NOT_FOUND && GetFileAttributesA(info)==INVALID_FILE_ATTRIBUTES) {
             DWORD error=GetLastError();
             if (error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND) {
-                removed=!openInfo || (!FindWindowA("WINWDM Info","WINWDM Info") &&
+                removed=!openInfo || (!FindWindowA("WINWDM Info",NULL) &&
                         GetFileAttributesA(folder)==INVALID_FILE_ATTRIBUTES);
                 if (removed) break;
             }
@@ -87,7 +87,7 @@ verify:
         Sleep(100);
     } while (GetTickCount()-start<60000UL);
     if (openInfo) {
-        BOOL stillOpen=FindWindowA("WINWDM Info","WINWDM Info")!=NULL;
+        BOOL stillOpen=FindWindowA("WINWDM Info",NULL)!=NULL;
         BOOL hasFolder=GetFileAttributesA(folder)!=INVALID_FILE_ATTRIBUTES;
         fprintf(report,"Info window after removal %s\n",stillOpen ? "present" : "absent");
         fprintf(report,"Installation directory after removal %s\n",hasFolder ? "present" : "absent");

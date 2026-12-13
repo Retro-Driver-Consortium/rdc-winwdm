@@ -16,6 +16,7 @@ ndis.sys!NdisAllocatePacket
 ndis.sys!NdisAllocatePacketPoolEx
 ndis.sys!NdisAllocateSpinLock
 ndis.sys!NdisCloseAdapter
+ndis.sys!NdisCloseConfiguration
 ndis.sys!NdisDeregisterProtocol
 ndis.sys!NdisFreeBuffer
 ndis.sys!NdisFreeBufferPool
@@ -39,8 +40,10 @@ ndis.sys!NdisMRegisterMiniport
 ndis.sys!NdisMSetAttributesEx
 ndis.sys!NdisMSleep
 ndis.sys!NdisOpenAdapter
+ndis.sys!NdisOpenConfiguration
 ndis.sys!NdisQueryBuffer
 ndis.sys!NdisQueryBufferOffset
+ndis.sys!NdisReadConfiguration
 ndis.sys!NdisRegisterProtocol
 ndis.sys!NdisReleaseSpinLock
 ndis.sys!NdisResetEvent

@@ -392,7 +392,32 @@ static int legacy_sha256_finish(struct legacy_sha256 *hash, unsigned char *out)
     return 0;
 }
 
-static int sample_entropy(counter_fn counter, unsigned char *seed)
+static int is_win95_rtm(HMODULE kernel)
+{
+    typedef BOOL (WINAPI *version_fn)(OSVERSIONINFOA *);
+    FARPROC proc = GetProcAddress(kernel, "GetVersionExA");
+    version_fn query;
+    OSVERSIONINFOA version;
+    const char *suffix;
+
+    memcpy(&query, &proc, sizeof(query));
+    if (!query)
+        return 0;
+    memset(&version, 0, sizeof(version));
+    version.dwOSVersionInfoSize = sizeof(version);
+    if (!query(&version) || version.dwPlatformId != VER_PLATFORM_WIN32_WINDOWS ||
+        version.dwMajorVersion != 4 || version.dwMinorVersion != 0 ||
+        LOWORD(version.dwBuildNumber) != 950)
+        return 0;
+    /* A CSD suffix can distinguish a later edition with the same build. */
+    suffix = version.szCSDVersion;
+    while (*suffix == ' ')
+        ++suffix;
+    return *suffix == '\0';
+}
+
+static int sample_entropy(counter_fn counter, unsigned char *seed,
+                          int count_both_delays)
 {
     struct legacy_sha256 hash;
     struct {
@@ -418,8 +443,8 @@ static int sample_entropy(counter_fn counter, unsigned char *seed)
             goto done;
         sample.delta = (unsigned long long) sample.after.QuadPart -
                        (unsigned long long) sample.before.QuadPart;
-        /* Different requested delays do not count as timing variation. */
-        if (!delay && sample.delta && count < RANDOM_DISTINCT) {
+        /* On 95 RTM this is a gross-failure check across both delays. */
+        if ((!delay || count_both_delays) && sample.delta && count < RANDOM_DISTINCT) {
             for (j = 0; j < count && sample.distinct[j] != sample.delta; ++j)
                 ;
             if (j == count)
@@ -502,7 +527,7 @@ static int fallback_random(unsigned char *buf, size_t len)
         goto done;
     proc = GetProcAddress(kernel, "QueryPerformanceCounter");
     memcpy(&counter, &proc, sizeof(counter));
-    if (!counter || sample_entropy(counter, seed))
+    if (!counter || sample_entropy(counter, seed, is_win95_rtm(kernel)))
         goto done;
     if (!drbg.seeded) {
         memset(drbg.value, 1, sizeof(drbg.value));

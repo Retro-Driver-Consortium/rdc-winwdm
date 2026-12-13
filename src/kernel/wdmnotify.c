@@ -6,9 +6,10 @@
  * A routine may wait, register, and unregister any registration, its own
  * among them, so a walk holds the registration it is calling, not the lock:
  * an entry unregistered meanwhile stays linked until the last call of it
- * returns, and unregistering does not wait for that call: the caller may hold
- * what the routine wants. Registrations are kept in the order of their
- * sequence numbers, which is how a walk finds its place again.
+ * returns. The legacy unregister may return while a call is running.
+ * Registrations are ordered by sequence so a walk can find its place again.
+ * Extended removal closes callback admission and drains running
+ * calls before returning, except for self-removal.
  *
  * An interface's change is a notice, told later and in order by the backend's
  * own thread. An arrival is held until the device it is on has started, so
@@ -17,10 +18,15 @@
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-#ifdef WK_HOST
+#if defined(WK_HOST) && !defined(WK_HOST_TEST)
 #include "../host/host.h"
 #else
 #include <ntddk.h>
+#endif
+#include "../host/h600pure.h"
+#ifndef WK_HOST
+#include "vxd_host.h"
+#include "vxd_plat31.h"
 #endif
 #include "wdmsvc.h"
 #include "wdmnotify.h"
@@ -76,6 +82,10 @@ typedef struct _WK_REGISTRATION {
     WK_NOTICE *Kept;                   /* notices that came meanwhile */
     BOOLEAN Removed;
     BOOLEAN Asked;                     /* told of a query whose outcome it has not been told */
+    BOOLEAN Rundown;
+    WH600_NOTIFY_CALL *Active;
+    PKEVENT Drained;
+    const void *DrainThread;
 } WK_REGISTRATION;
 
 static WK_REGISTRATION *registrations;
@@ -104,7 +114,12 @@ static VOID settle(WK_REGISTRATION *entry, KIRQL old)
 {
     WK_REGISTRATION **link = &registrations;
     WK_NOTICE *kept = NULL;
+#ifdef WK_HOST
+    if (entry->Rundown ? !Wh600NotifyCanReclaim(entry->Removed, entry->Holds, entry->Active) :
+            (!entry->Removed || entry->Holds)) {
+#else
     if (!entry->Removed || entry->Holds) {
+#endif
         WkSvcUnlock(old);
         return;
     }
@@ -150,11 +165,89 @@ static WK_REGISTRATION *nextOf(WK_WALK *walk)
     return entry;
 }
 
+static NTSTATUS invoke(WK_REGISTRATION *entry, PVOID structure)
+{
+#if defined(WK_HOST) && !defined(WK_HOST_TEST)
+    NTSTATUS status;
+    BOOLEAN marked = WhHostOutsideBegin();
+    __try {
+        status = entry->Call(structure, entry->Context);
+    } __finally {
+        WhHostOutsideEnd(marked);
+    }
+    return status;
+#else
+    return entry->Call(structure, entry->Context);
+#endif
+}
+
+static PVOID notifyThread(VOID)
+{
+#ifdef WK_HOST
+    return KeGetCurrentThread();
+#else
+    PVOID thread = WkSchedCurrentThread();
+    return thread ? thread : (PVOID)WkPlatCurrentThread();
+#endif
+}
+
 /* Calls the registration nextOf holds and lets it go. */
 static NTSTATUS callHeld(WK_REGISTRATION *entry, PVOID structure)
 {
-    NTSTATUS status = entry->Call(structure, entry->Context);
-    KIRQL old = WkSvcLock();
+    NTSTATUS status;
+    KIRQL old;
+    if (entry->Rundown) {
+        WH600_NOTIFY_CALL call, **link;
+#ifdef WK_HOST
+        PVOID token;
+#endif
+        call.Thread = notifyThread();
+        old = WkSvcLock();
+        if (!Wh600NotifyMayEnter(entry->Removed)) {
+            --entry->Holds;
+            settle(entry, old);
+            return STATUS_SUCCESS;
+        }
+        /* WINWDM.386 needs no image hold: its Plug and Play manager unmaps
+         * only images it refused (vxd_pnp.c), so a started image stays
+         * resident, and the registration's driver reference lasts until the
+         * last call returns (settle). */
+#ifdef WK_HOST
+        /* The image hold takes WhGlobalLock. Removal can close admission
+         * while the service lock is dropped, so check again before linking. */
+        WkSvcUnlock(old);
+        token = WkSvcCallEnter(entry->Driver);
+        old = WkSvcLock();
+        if (!token || !Wh600NotifyMayEnter(entry->Removed)) {
+            --entry->Holds;
+            settle(entry, old);
+            if (token) WkSvcCallLeave(token);
+            return STATUS_SUCCESS;
+        }
+#endif
+        call.Next = entry->Active;
+        entry->Active = &call;
+        WkSvcUnlock(old);
+        status = invoke(entry, structure);
+        old = WkSvcLock();
+        for (link = &entry->Active; *link != &call; link = &(*link)->Next) ;
+        *link = call.Next;
+        if (entry->Drained && !Wh600NotifyOthersRemain(entry->Active, entry->DrainThread)) {
+#ifdef WK_HOST
+            KeSetEvent(entry->Drained, IO_NO_INCREMENT, FALSE);
+#else
+            WvKeSetEvent(entry->Drained, IO_NO_INCREMENT, FALSE);
+#endif
+        }
+        --entry->Holds;
+        settle(entry, old);
+#ifdef WK_HOST
+        WkSvcCallLeave(token);
+#endif
+        return status;
+    }
+    status = invoke(entry, structure);
+    old = WkSvcLock();
     --entry->Holds;
     settle(entry, old);
     return status;
@@ -181,7 +274,18 @@ NTSTATUS WkNotifyAdd(ULONG category, const GUID *interfaceClass, PVOID target, P
     entry->Priming = prime;
     entry->Kept = NULL;
     entry->Removed = entry->Asked = FALSE;
-    WkSvcHoldDriver(driver);
+#ifdef WK_HOST
+    entry->Rundown = WhApproximate600 && WhSystemLevel == WH_LEVEL_600;
+#else
+    entry->Rundown = WkPlat31WdmLevel() == 0x600;
+#endif
+    entry->Active = NULL;
+    entry->Drained = NULL;
+    entry->DrainThread = NULL;
+    if (!WkSvcHoldDriver(driver)) {
+        WkSvcFree(entry);
+        return STATUS_DELETE_PENDING;
+    }
     old = WkSvcLock();
     entry->Sequence = ++sequence;
     for (tail = &registrations; *tail; tail = &(*tail)->Next) ;
@@ -203,6 +307,51 @@ NTSTATUS WkNotifyRemove(PVOID registration)
         return STATUS_INVALID_PARAMETER;
     }
     entry->Removed = TRUE;
+    settle(entry, old);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WkNotifyRemoveEx(PVOID registration)
+{
+    KEVENT drained;
+    WK_REGISTRATION *entry;
+    PVOID thread = notifyThread();
+    KIRQL old;
+#ifdef WK_HOST
+    KeInitializeEvent(&drained, NotificationEvent, FALSE);
+#else
+    WvKeInitializeEvent(&drained, NotificationEvent, FALSE);
+#endif
+    old = WkSvcLock();
+    for (entry = registrations; entry && entry != registration; entry = entry->Next) ;
+    /* A second unregister of a self-removed handle, even on another
+     * thread, is a driver error and receives STATUS_INVALID_PARAMETER. */
+    if (!entry || entry->Removed || !entry->Rundown) {
+        WkSvcUnlock(old);
+        return STATUS_INVALID_PARAMETER;
+    }
+    entry->Removed = TRUE;
+    if (Wh600NotifyRemoval(entry->Active, thread) == WH600_NOTIFY_WAIT) {
+        /* Keep the record and the wait event live through the last signal.
+         * Selected walkers and the priming thread already hold the record. */
+        ++entry->Holds;
+        entry->Drained = &drained;
+        entry->DrainThread = thread;
+        WkSvcUnlock(old);
+#if !defined(WK_HOST)
+        WvKeWaitForSingleObject(&drained, Executive, KernelMode, FALSE, NULL);
+#elif defined(WK_HOST_TEST)
+        KeWaitForSingleObject(&drained, Executive, KernelMode, FALSE, NULL);
+#else
+        WhWaitForSingleObject(&drained, Executive, KernelMode, FALSE, NULL);
+#endif
+        old = WkSvcLock();
+        entry->Drained = NULL;
+        entry->DrainThread = NULL;
+        --entry->Holds;
+    }
+    /* Self-removal closes admission immediately. Each callback still owns
+     * its hold, so the last caller or walker reclaims the registration. */
     settle(entry, old);
     return STATUS_SUCCESS;
 }

@@ -10,12 +10,14 @@ import struct
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SRC = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SRC / "installer"))
 from build_msvc import Build, wkw120_alias_pairs
 from mkw120sys import (BOOT_EXCLUDED, NATIVE, SYSTEMS, binding_sets, exports,
-                       image_exports, image_layout, read_common, read_native)
+                       image_exports, image_layout, read_common, read_native, xp98_rows)
+import wkw120list
 from wkw120list import W120_HELD, names
 
 
@@ -59,9 +61,122 @@ class Question502Bindings(unittest.TestCase):
                 self.assertTrue(entries[name]["detect"])
                 self.assertFalse(entries[name]["flags"] & W120_HELD)
                 for system in SYSTEMS[:3]:
-                    default, opted, _ = sets[system]
+                    default, opted, _, _ = sets[system]
                     self.assertEqual(default[name], "kernel/wkw120.c")
                     self.assertEqual(opted[name], default[name])
+
+
+class HeldImportBindings(unittest.TestCase):
+    def test_duplicate_wrapper_is_rejected(self):
+        wrappers = wkw120list.XP98_WRAPPERS
+        with patch.object(wkw120list, "XP98_WRAPPERS", wrappers + wrappers):
+            for generate in (names, xp98_rows):
+                with self.subTest(generator=generate.__name__):
+                    with self.assertRaisesRegex(SystemExit, "KeDelayExecutionThread twice"):
+                        generate()
+
+    def test_refused_wrapper_is_rejected(self):
+        refused = wkw120list.REFUSED_98 | {"KeDelayExecutionThread"}
+        with patch.object(wkw120list, "REFUSED_98", refused):
+            for generate in (names, xp98_rows):
+                with self.subTest(generator=generate.__name__):
+                    with self.assertRaisesRegex(SystemExit, "refused wrapper KeDelayExecutionThread"):
+                        generate()
+
+    def test_98_corrections_are_exported_only_for_scoped_binding(self):
+        entries = {entry["name"]: entry for entry in names()}
+        rows = read_native(NATIVE) + xp98_rows()
+        sets = binding_sets(rows, exports(rows))
+        for symbol, module in (("KeAcquireSpinLockRaiseToSynch", "hal.dll"),
+                               ("KeDelayExecutionThread", "ntoskrnl.exe")):
+            for system, folder in zip(SYSTEMS[:3], ("w98fe", "w98se", "me")):
+                with self.subTest(symbol=symbol, system=system):
+                    catalog = SRC.parent / "scripts" / "imports" / "systems" / folder
+                    native = (catalog / (module.split(".")[0] + ".exp")).read_text(encoding="ascii")
+                    self.assertEqual(symbol in native.splitlines(),
+                                     module == "ntoskrnl.exe" or system != "98 FE")
+                    default, opted, scoped, _ = sets[system]
+                    published = symbol == "KeAcquireSpinLockRaiseToSynch" and system == "98 FE"
+                    # 98 FE has no HAL export for the synch lock: the form is
+                    # published to every driver there (record 0109, section 3.2).
+                    self.assertEqual(symbol in default, published)
+                    self.assertEqual(symbol in opted, published)
+                    self.assertEqual(symbol in scoped, not published)
+                    self.assertIn(symbol, exports(rows))
+                    self.assertEqual(bool(entries[symbol]["flags"] & wkw120list.W120_SCOPED),
+                                     symbol != "KeAcquireSpinLockRaiseToSynch")
+                    self.assertEqual(entries[symbol]["module"], module)
+            self.assertNotIn(symbol, sets["2000"][1])
+            self.assertNotIn(symbol, sets["2000"][2])
+
+    def test_xp_spellings_bind_by_default_only_where_absent(self):
+        expected = {
+            "hal.dll": {
+                "KeAcquireInStackQueuedSpinLock", "KeReleaseInStackQueuedSpinLock",
+                "KeLowerIrql", "KeRaiseIrqlToSynchLevel",
+            },
+            "ntoskrnl.exe": {
+                "ExInterlockedExtendZone", "ExInterlockedAddUlong", "ExInterlockedInsertHeadList",
+                "ExInterlockedInsertTailList", "ExInterlockedRemoveHeadList", "IoCallDriver",
+                "IoAttachDeviceToDeviceStackSafe", "IoMakeAssociatedIrp",
+                "IoGetAttachedDevice", "KeAcquireInStackQueuedSpinLockAtDpcLevel",
+                "KeReleaseInStackQueuedSpinLockFromDpcLevel", "KeQueryTickCount", "KeWaitForMutexObject",
+            },
+        }
+        entries = {entry["name"]: entry for entry in names()}
+        native = read_native(NATIVE) + xp98_rows()
+        sets = binding_sets(native, exports(native))
+        for module, symbols in expected.items():
+            for symbol in symbols:
+                with self.subTest(module=module, symbol=symbol):
+                    entry = entries[symbol]
+                    self.assertEqual(entry["module"], module)
+                    self.assertEqual(entry["library"], "WKW120.SYS")
+                    self.assertGreater(entry["detect"], entries["KeBugCheck"]["detect"])
+                    for system, folder in zip(SYSTEMS[:3], ("w98fe", "w98se", "me")):
+                        catalog = SRC.parent / "scripts" / "imports" / "systems" / folder
+                        catalog /= module.split(".")[0] + ".exp"
+                        present = symbol in catalog.read_text(encoding="ascii").splitlines()
+                        default, opted, _, _ = sets[system]
+                        provider = None if present else "kernel/wkw120.c"
+                        self.assertEqual(default.get(symbol), provider)
+                        self.assertEqual(opted.get(symbol), provider)
+                    self.assertNotIn(symbol, sets["2000"][0])
+                    self.assertNotIn(symbol, sets["2000"][1])
+
+
+    def test_target_change_is_opt_in_on_the_98_family(self):
+        symbol = "IoReportTargetDeviceChangeAsynchronous"
+        rows = read_native(NATIVE) + xp98_rows()
+        sets = binding_sets(rows, exports(rows))
+        for system in SYSTEMS[:3]:
+            with self.subTest(system=system):
+                default, opted, scoped, _ = sets[system]
+                self.assertNotIn(symbol, default)
+                self.assertNotIn(symbol, scoped)
+                self.assertEqual(opted.get(symbol), "kernel/wkw120.c")
+
+    def test_held_names_never_enter_the_binding_sets(self):
+        held = {
+            "KeReadStateMutex",
+            "ZwYieldExecution",
+            "KeRegisterBugCheckReasonCallback", "KeDeregisterBugCheckReasonCallback",
+        }
+        entries = {entry["name"]: entry for entry in names()}
+        rows = read_native(NATIVE) + xp98_rows()
+        exported = exports(rows)
+        for symbol in held:
+            with self.subTest(symbol=symbol):
+                self.assertEqual(entries[symbol]["module"], "ntoskrnl.exe")
+                self.assertTrue(entries[symbol]["flags"] & W120_HELD)
+                self.assertGreater(entries[symbol]["detect"], 0)
+                self.assertNotIn(symbol, exported)
+        for default, opted, scoped, _ in binding_sets(rows, exported).values():
+            self.assertTrue(held.isdisjoint(scoped))
+            self.assertFalse(held & default.keys())
+            self.assertFalse(held & opted.keys())
+        self.assertNotIn("StreamClassFilterReenumerateStreams", entries)
+        self.assertNotIn("StreamClassFilterReenumerateStreams", exported)
 
 
 class PortClsMedia(unittest.TestCase):
@@ -99,7 +214,7 @@ class PortClsMedia(unittest.TestCase):
         expected = bytes(int(value, 16) for value in re.findall(r"0x[\da-fA-F]{2}", array[1]))
         self.assertGreaterEqual(len(expected), 32)
         data = path.read_bytes()
-        opt, optional, offset = image_layout(data)
+        opt, optional, offset, _ = image_layout(data)
         start = offset(rva, len(expected))
         self.assertEqual(data[start:start + len(expected)], expected)
         fixups = self.highlow_fixups(data, opt, offset)

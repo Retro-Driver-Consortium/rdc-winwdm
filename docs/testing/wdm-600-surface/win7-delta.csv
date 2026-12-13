@@ -1,0 +1,241 @@
+Name,In the 45 of record 0083,Group
+CmCallbackGetKeyObjectID,no,registry callbacks
+CmGetBoundTransaction,no,registry callbacks
+CmGetCallbackVersion,no,registry callbacks
+CmKeyObjectType,no,registry callbacks
+CmRegisterCallbackEx,no,registry callbacks
+CmSetCallbackObjectContext,no,registry callbacks
+DbgSetDebugPrintCallback,no,other
+EmClientQueryRuleState,no,rule manager
+EmClientRuleDeregisterNotification,no,rule manager
+EmClientRuleEvaluate,no,rule manager
+EmClientRuleRegisterNotification,no,rule manager
+EmProviderDeregister,no,rule manager
+EmProviderDeregisterEntry,no,rule manager
+EmProviderRegister,no,rule manager
+EmProviderRegisterEntry,no,rule manager
+EtwActivityIdControl,yes,tier A (the 45 names of record 0083)
+EtwEventEnabled,yes,tier A (the 45 names of record 0083)
+EtwProviderEnabled,yes,tier A (the 45 names of record 0083)
+EtwRegister,yes,tier A (the 45 names of record 0083)
+EtwUnregister,yes,tier A (the 45 names of record 0083)
+EtwWrite,yes,tier A (the 45 names of record 0083)
+EtwWriteEx,no,event tracing
+EtwWriteString,no,event tracing
+EtwWriteTransfer,yes,tier A (the 45 names of record 0083)
+ExAllocateCacheAwareRundownProtection,no,other
+ExDeleteLookasideListEx,no,other
+ExEnterCriticalRegionAndAcquireResourceExclusive,no,other
+ExEnterCriticalRegionAndAcquireResourceShared,no,other
+ExEnterCriticalRegionAndAcquireSharedWaitForExclusive,no,other
+ExFlushLookasideListEx,no,other
+ExFreeCacheAwareRundownProtection,no,other
+ExInitializeLookasideListEx,no,other
+ExInitializeRundownProtectionCacheAware,no,other
+ExSetResourceOwnerPointerEx,no,other
+ExSizeOfRundownProtectionCacheAware,no,other
+FirstEntrySList,no,other
+IoAllocateSfioStreamIdentifier,no,other
+IoCheckShareAccessEx,no,other
+IoConnectInterruptEx,yes,tier A (the 45 names of record 0083)
+IoCsqInitializeEx,yes,tier A (the 45 names of record 0083)
+IoCsqInsertIrpEx,yes,tier A (the 45 names of record 0083)
+IoDisconnectInterruptEx,yes,tier A (the 45 names of record 0083)
+IoFreeSfioStreamIdentifier,no,other
+IoGetAffinityInterrupt,no,other
+IoGetBootDiskInformationLite,no,other
+IoGetContainerInformation,no,other
+IoGetDeviceNumaNode,no,other
+IoGetDevicePropertyData,yes,tier A (the 45 names of record 0083)
+IoGetIoPriorityHint,yes,tier A (the 45 names of record 0083)
+IoGetSfioStreamIdentifier,no,other
+IoInitializeWorkItem,yes,tier A (the 45 names of record 0083)
+IoQueueWorkItemEx,yes,tier A (the 45 names of record 0083)
+IoRegisterContainerNotification,no,other
+IoReplacePartitionUnit,no,other
+IoRequestDeviceEjectEx,no,other
+IoSetDevicePropertyData,yes,tier A (the 45 names of record 0083)
+IoSetIoPriorityHint,yes,tier A (the 45 names of record 0083)
+IoSetShareAccessEx,no,other
+IoSizeofWorkItem,yes,tier A (the 45 names of record 0083)
+IoUninitializeWorkItem,yes,tier A (the 45 names of record 0083)
+IoUnregisterContainerNotification,no,other
+IoUnregisterPlugPlayNotificationEx,no,other
+IoWithinStackLimits,no,other
+KdChangeOption,no,other
+KdRefreshDebuggerNotPresent,no,other
+KeAreAllApcsDisabled,yes,tier A (the 45 names of record 0083)
+KeDeregisterNmiCallback,no,other
+KeDeregisterProcessorChangeCallback,no,other
+KeEnterGuardedRegion,yes,tier A (the 45 names of record 0083)
+KeGetCurrentNodeNumber,no,other
+KeGetCurrentProcessorNumberEx,yes,tier A (the 45 names of record 0083)
+KeGetProcessorIndexFromNumber,no,other
+KeGetProcessorNumberFromIndex,no,other
+KeInitializeThreadedDpc,no,other
+KeIpiGenericCall,no,other
+KeLeaveGuardedRegion,yes,tier A (the 45 names of record 0083)
+KeQueryActiveGroupCount,yes,tier A (the 45 names of record 0083)
+KeQueryActiveProcessorCount,yes,tier A (the 45 names of record 0083)
+KeQueryActiveProcessorCountEx,yes,tier A (the 45 names of record 0083)
+KeQueryDpcWatchdogInformation,no,other
+KeQueryGroupAffinity,no,other
+KeQueryHighestNodeNumber,no,other
+KeQueryLogicalProcessorRelationship,no,other
+KeQueryMaximumGroupCount,no,other
+KeQueryMaximumProcessorCount,yes,tier A (the 45 names of record 0083)
+KeQueryMaximumProcessorCountEx,yes,tier A (the 45 names of record 0083)
+KeQueryNodeActiveAffinity,no,other
+KeQueryNodeMaximumProcessorCount,no,other
+KeQueryUnbiasedInterruptTime,yes,tier A (the 45 names of record 0083)
+KeRegisterNmiCallback,no,other
+KeRegisterProcessorChangeCallback,no,other
+KeRestoreExtendedProcessorState,no,other
+KeRevertToUserAffinityThreadEx,no,other
+KeRevertToUserGroupAffinityThread,no,other
+KeSaveExtendedProcessorState,no,other
+KeSetCoalescableTimer,no,other
+KeSetSystemAffinityThreadEx,no,other
+KeSetSystemGroupAffinityThread,no,other
+KeSetTargetProcessorDpcEx,no,other
+MmAllocateContiguousMemorySpecifyCacheNode,no,other
+MmAllocatePagesForMdlEx,no,other
+MmBadPointer,no,other
+MmIsDriverVerifyingByAddress,no,other
+MmIsIoSpaceActive,no,other
+NtCommitComplete,no,transactions (KTM)
+NtCommitEnlistment,no,transactions (KTM)
+NtCommitTransaction,no,transactions (KTM)
+NtCreateEnlistment,no,transactions (KTM)
+NtCreateResourceManager,no,transactions (KTM)
+NtCreateTransaction,no,transactions (KTM)
+NtCreateTransactionManager,no,transactions (KTM)
+NtEnumerateTransactionObject,no,transactions (KTM)
+NtGetNotificationResourceManager,no,transactions (KTM)
+NtOpenEnlistment,no,transactions (KTM)
+NtOpenResourceManager,no,transactions (KTM)
+NtOpenTransaction,no,transactions (KTM)
+NtOpenTransactionManager,no,transactions (KTM)
+NtPrePrepareComplete,no,transactions (KTM)
+NtPrePrepareEnlistment,no,transactions (KTM)
+NtPrepareComplete,no,transactions (KTM)
+NtPrepareEnlistment,no,transactions (KTM)
+NtPropagationComplete,no,transactions (KTM)
+NtPropagationFailed,no,transactions (KTM)
+NtQueryInformationEnlistment,no,transactions (KTM)
+NtQueryInformationResourceManager,no,transactions (KTM)
+NtQueryInformationTransaction,no,transactions (KTM)
+NtQueryInformationTransactionManager,no,transactions (KTM)
+NtReadOnlyEnlistment,no,transactions (KTM)
+NtRecoverEnlistment,no,transactions (KTM)
+NtRecoverResourceManager,no,transactions (KTM)
+NtRecoverTransactionManager,no,transactions (KTM)
+NtRollbackComplete,no,transactions (KTM)
+NtRollbackEnlistment,no,transactions (KTM)
+NtRollbackTransaction,no,transactions (KTM)
+NtSetInformationEnlistment,no,transactions (KTM)
+NtSetInformationResourceManager,no,transactions (KTM)
+NtSetInformationTransaction,no,transactions (KTM)
+ObDereferenceObjectDeferDelete,no,object callbacks
+ObDereferenceObjectDeferDeleteWithTag,no,object callbacks
+ObGetFilterVersion,no,object callbacks
+ObReferenceObjectByHandleWithTag,no,object callbacks
+ObReferenceObjectByPointerWithTag,no,object callbacks
+ObRegisterCallbacks,no,object callbacks
+ObUnRegisterCallbacks,no,object callbacks
+PcwAddInstance,no,performance counters
+PcwCloseInstance,no,performance counters
+PcwCreateInstance,no,performance counters
+PcwRegister,no,performance counters
+PcwUnregister,no,performance counters
+PoClearPowerRequest,no,other
+PoCreatePowerRequest,no,other
+PoDeletePowerRequest,no,other
+PoEndDeviceBusy,no,other
+PoGetSystemWake,yes,tier A (the 45 names of record 0083)
+PoQueryWatchdogTime,no,other
+PoRegisterPowerSettingCallback,yes,tier A (the 45 names of record 0083)
+PoSetDeviceBusyEx,no,other
+PoSetPowerRequest,no,other
+PoSetSystemWake,yes,tier A (the 45 names of record 0083)
+PoStartDeviceBusy,no,other
+PoUnregisterPowerSettingCallback,yes,tier A (the 45 names of record 0083)
+PsWrapApcWow64Thread,no,other
+RtlCmDecodeMemIoResource,no,other
+RtlCmEncodeMemIoResource,no,other
+RtlCompareUnicodeStrings,no,other
+RtlDowncaseUnicodeChar,no,other
+RtlFindClosestEncodableLength,no,other
+RtlGetEnabledExtendedFeatures,no,other
+RtlIoDecodeMemIoResource,no,other
+RtlIoEncodeMemIoResource,no,other
+RtlIsNtDdiVersionAvailable,yes,tier A (the 45 names of record 0083)
+RtlIsServicePackVersionInstalled,yes,tier A (the 45 names of record 0083)
+RtlNumberOfSetBitsUlongPtr,no,other
+RtlUTF8ToUnicodeN,no,other
+RtlUnicodeToUTF8N,no,other
+SeComputeAutoInheritByObjectType,no,security audit
+SeReportSecurityEvent,no,security audit
+SeSetAuditParameter,no,security audit
+TmCommitComplete,no,transactions (KTM)
+TmCommitEnlistment,no,transactions (KTM)
+TmCommitTransaction,no,transactions (KTM)
+TmCreateEnlistment,no,transactions (KTM)
+TmDereferenceEnlistmentKey,no,transactions (KTM)
+TmEnableCallbacks,no,transactions (KTM)
+TmEnlistmentObjectType,no,transactions (KTM)
+TmGetTransactionId,no,transactions (KTM)
+TmIsTransactionActive,no,transactions (KTM)
+TmPrePrepareComplete,no,transactions (KTM)
+TmPrePrepareEnlistment,no,transactions (KTM)
+TmPrepareComplete,no,transactions (KTM)
+TmPrepareEnlistment,no,transactions (KTM)
+TmPropagationComplete,no,transactions (KTM)
+TmPropagationFailed,no,transactions (KTM)
+TmReadOnlyEnlistment,no,transactions (KTM)
+TmRecoverEnlistment,no,transactions (KTM)
+TmRecoverResourceManager,no,transactions (KTM)
+TmRecoverTransactionManager,no,transactions (KTM)
+TmReferenceEnlistmentKey,no,transactions (KTM)
+TmRequestOutcomeEnlistment,no,transactions (KTM)
+TmResourceManagerObjectType,no,transactions (KTM)
+TmRollbackComplete,no,transactions (KTM)
+TmRollbackEnlistment,no,transactions (KTM)
+TmRollbackTransaction,no,transactions (KTM)
+TmTransactionManagerObjectType,no,transactions (KTM)
+TmTransactionObjectType,no,transactions (KTM)
+ZwCommitComplete,no,transactions (KTM) and registry transactions
+ZwCommitEnlistment,no,transactions (KTM) and registry transactions
+ZwCommitTransaction,no,transactions (KTM) and registry transactions
+ZwCreateEnlistment,no,transactions (KTM) and registry transactions
+ZwCreateKeyTransacted,no,transactions (KTM) and registry transactions
+ZwCreateResourceManager,no,transactions (KTM) and registry transactions
+ZwCreateTransaction,no,transactions (KTM) and registry transactions
+ZwCreateTransactionManager,no,transactions (KTM) and registry transactions
+ZwEnumerateTransactionObject,no,transactions (KTM) and registry transactions
+ZwGetNotificationResourceManager,no,transactions (KTM) and registry transactions
+ZwOpenEnlistment,no,transactions (KTM) and registry transactions
+ZwOpenKeyEx,no,transactions (KTM) and registry transactions
+ZwOpenKeyTransacted,no,transactions (KTM) and registry transactions
+ZwOpenKeyTransactedEx,no,transactions (KTM) and registry transactions
+ZwOpenResourceManager,no,transactions (KTM) and registry transactions
+ZwOpenTransaction,no,transactions (KTM) and registry transactions
+ZwOpenTransactionManager,no,transactions (KTM) and registry transactions
+ZwPrePrepareComplete,no,transactions (KTM) and registry transactions
+ZwPrePrepareEnlistment,no,transactions (KTM) and registry transactions
+ZwPrepareComplete,no,transactions (KTM) and registry transactions
+ZwPrepareEnlistment,no,transactions (KTM) and registry transactions
+ZwQueryInformationEnlistment,no,transactions (KTM) and registry transactions
+ZwQueryInformationResourceManager,no,transactions (KTM) and registry transactions
+ZwQueryInformationTransaction,no,transactions (KTM) and registry transactions
+ZwQueryInformationTransactionManager,no,transactions (KTM) and registry transactions
+ZwReadOnlyEnlistment,no,transactions (KTM) and registry transactions
+ZwRecoverEnlistment,no,transactions (KTM) and registry transactions
+ZwRecoverResourceManager,no,transactions (KTM) and registry transactions
+ZwRecoverTransactionManager,no,transactions (KTM) and registry transactions
+ZwRollbackComplete,no,transactions (KTM) and registry transactions
+ZwRollbackEnlistment,no,transactions (KTM) and registry transactions
+ZwRollbackTransaction,no,transactions (KTM) and registry transactions
+ZwSetInformationEnlistment,no,transactions (KTM) and registry transactions
+ZwSetInformationResourceManager,no,transactions (KTM) and registry transactions
+ZwSetInformationTransaction,no,transactions (KTM) and registry transactions

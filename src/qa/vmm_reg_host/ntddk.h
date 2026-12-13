@@ -13,11 +13,14 @@
 
 #define NTAPI
 #define FASTCALL
+#define __cdecl
 #define VOID void
 typedef void *PVOID;
 typedef char CHAR, *PCHAR, *PSTR;
 typedef const char *PCSTR, *PCSZ;
 typedef unsigned char UCHAR, *PUCHAR, BOOLEAN, KIRQL, KPROCESSOR_MODE;
+#define PASSIVE_LEVEL 0
+#define DISPATCH_LEVEL 2
 typedef char CCHAR;
 typedef int16_t CSHORT;
 typedef uint16_t USHORT, *PUSHORT, WCHAR, *PWCHAR, *PWSTR;
@@ -29,6 +32,16 @@ typedef int64_t LONGLONG;
 typedef uintptr_t ULONG_PTR;
 typedef size_t SIZE_T;
 typedef void *HANDLE, **PHANDLE;
+typedef intptr_t LONG_PTR;
+typedef BOOLEAN *PBOOLEAN;
+typedef struct _OBJECT_TYPE *POBJECT_TYPE;
+typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
+typedef VOID (*PCALLBACK_FUNCTION)(PVOID, PVOID, PVOID);
+#define KernelMode 0
+#define UserMode 1
+#define OBJ_OPENIF 0x00000080L
+#define STATUS_OBJECT_TYPE_MISMATCH ((NTSTATUS)0xc0000024L)
+#define STATUS_OBJECT_NAME_COLLISION ((NTSTATUS)0xc0000035L)
 typedef union { struct { ULONG LowPart; LONG HighPart; } u; LONGLONG QuadPart; } LARGE_INTEGER, *PLARGE_INTEGER;
 typedef LARGE_INTEGER PHYSICAL_ADDRESS;
 
@@ -39,6 +52,7 @@ typedef LARGE_INTEGER PHYSICAL_ADDRESS;
 
 #define STATUS_NOT_IMPLEMENTED ((NTSTATUS)0xc0000002L)
 #define STATUS_SUCCESS                 ((NTSTATUS)0x00000000)
+#define STATUS_INVALID_DEVICE_REQUEST  ((NTSTATUS)0xC0000010)
 #define STATUS_BUFFER_OVERFLOW         ((NTSTATUS)0x80000005)
 #define STATUS_NO_MORE_ENTRIES         ((NTSTATUS)0x8000001A)
 #define STATUS_UNSUCCESSFUL            ((NTSTATUS)0xC0000001)
@@ -76,11 +90,28 @@ typedef struct {
 #define REG_SZ 1
 #define REG_EXPAND_SZ 2
 #define REG_BINARY 3
+#define REG_OPTION_NON_VOLATILE 0
+#define REG_OPTION_VOLATILE 1
+#define STATUS_SHUTDOWN_IN_PROGRESS ((NTSTATUS)0xc00002fe)
+#define STATUS_KEY_DELETED ((NTSTATUS)0xc000017cL)
+#define STATUS_CHILD_MUST_BE_VOLATILE ((NTSTATUS)0xc0000181L)
 #define REG_DWORD 4
 #define REG_MULTI_SZ 7
 #define REG_CREATED_NEW_KEY 1
 #define REG_OPENED_EXISTING_KEY 2
+#define DELETE 0x00010000L
+#define MAXIMUM_ALLOWED 0x02000000L
+#define GENERIC_READ 0x80000000UL
+#define GENERIC_WRITE 0x40000000UL
+#define GENERIC_EXECUTE 0x20000000UL
+#define GENERIC_ALL 0x10000000UL
+#define KEY_QUERY_VALUE 0x0001
+#define KEY_SET_VALUE 0x0002
+#define KEY_CREATE_SUB_KEY 0x0004
+#define KEY_ENUMERATE_SUB_KEYS 0x0008
 #define KEY_READ 0x20019
+#define KEY_WRITE 0x20006
+#define KEY_EXECUTE KEY_READ
 #define KEY_ALL_ACCESS 0xF003F
 
 typedef enum { KeyBasicInformation, KeyNodeInformation, KeyFullInformation } KEY_INFORMATION_CLASS;
@@ -126,7 +157,13 @@ typedef enum { CriticalWorkQueue, DelayedWorkQueue } WORK_QUEUE_TYPE;
 typedef enum { BusRelations } DEVICE_RELATION_TYPE;
 typedef VOID (NTAPI *PKDEFERRED_ROUTINE)(PRKDPC, PVOID, PVOID, PVOID);
 typedef VOID (NTAPI *PKSTART_ROUTINE)(PVOID);
-typedef struct _WORK_QUEUE_ITEM { PVOID Routine; } WORK_QUEUE_ITEM, *PWORK_QUEUE_ITEM;
+#define PASSIVE_LEVEL 0
+#define DISPATCH_LEVEL 2
+typedef struct _WORK_QUEUE_ITEM {
+    LIST_ENTRY List;
+    VOID (NTAPI *WorkerRoutine)(PVOID);
+    PVOID Parameter;
+} WORK_QUEUE_ITEM, *PWORK_QUEUE_ITEM;
 typedef struct _MDL *PMDL;
 typedef struct _IRP *PIRP;
 typedef struct _DEVICE_OBJECT *PDEVICE_OBJECT;

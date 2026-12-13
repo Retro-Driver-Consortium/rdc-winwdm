@@ -178,11 +178,26 @@ static void refreshMatches(void)
     freeMatches(previous);
 }
 
+/* The release of registration: a deferred start phase parked on it (the
+ * retry's zero-time try found it busy) runs again. */
+static void registrationRelease(void)
+{
+    KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
+    WhDeferredRelease(WH_WAIT_REGISTRATION);
+}
+
+NTSTATUS WhUsbRefreshMatchesFor(PLARGE_INTEGER timeout)
+{
+    if (WhWaitForSingleObject(&usbRegistrationLock, Executive, KernelMode, FALSE, timeout) != STATUS_SUCCESS)
+        return STATUS_TIMEOUT;
+    if (functionsRegistered) refreshMatches();
+    registrationRelease();
+    return STATUS_SUCCESS;
+}
+
 void WhUsbRefreshMatches(void)
 {
-    KeWaitForSingleObject(&usbRegistrationLock, Executive, KernelMode, FALSE, NULL);
-    if (functionsRegistered) refreshMatches();
-    KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
+    WhUsbRefreshMatchesFor(NULL);
 }
 
 BOOLEAN WhUsbAcquire(WH_USBDEV *u, BOOLEAN function)
@@ -406,10 +421,16 @@ static VOID NTAPI readDevices(PVOID context)
             }
         if (gone) {
             KeReleaseSpinLock(&usbLock, old);
-            WhPnpLock();
-            if (gone->Pdo->Node) WhNodeDepart(gone->Pdo->Node);
-            WhPnpUnlock();
-            ObDereferenceObject(gone->Pdo->Self);
+            __try {
+                WhPnpLock();
+                __try {
+                    if (gone->Pdo->Node) WhNodeDepart(gone->Pdo->Node);
+                } __finally {
+                    WhPnpUnlock();
+                }
+            } __finally {
+                ObDereferenceObject(gone->Pdo->Self);
+            }
             continue;
         }
         for (i = 0; i < WH_USB_MAX; ++i)
@@ -628,9 +649,269 @@ static BOOLEAN registerBridge(const WINUSB_DEV_IF *table)
     return TRUE;
 }
 
+/* The spin lock covers stack membership and admission. The event serializes
+ * passive-level removals across IoDetachDevice and the drain wait. */
+static KSPIN_LOCK hcLock;
+static KEVENT hcIdle, hcRemoval;
+/* The signed x86 IRP CurrentLocation must fit depth + 1. Leave an
+ * extra stack slot for the bridge in addition to the controller itself. */
+#define WH_HC_STACK_MAX 125
+static PDEVICE_OBJECT hcDevice, hcTop;
+#define WH_HC_FILTER_MAX (WH_HC_STACK_MAX - 1)
+static PDEVICE_OBJECT hcFilters[WH_HC_FILTER_MAX];
+/* Detach runs without hcLock. While it is changing the native links,
+ * membership tests use the last published stack, without walking it. */
+static PDEVICE_OBJECT hcMembers[WH_HC_STACK_MAX];
+static ULONG hcMemberCount;
+static ULONG hcRequests;
+static BOOLEAN hcClosing, hcRemoving;
+
+static void hcInit(void)
+{
+    KeInitializeSpinLock(&hcLock);
+    KeInitializeEvent(&hcIdle, NotificationEvent, TRUE);
+    KeInitializeEvent(&hcRemoval, SynchronizationEvent, TRUE);
+}
+
+static NTSTATUS hcStart(void)
+{
+    UNICODE_STRING name;
+    PDEVICE_OBJECT device;
+    WH_PDO *pdo;
+    NTSTATUS status;
+    KIRQL old;
+
+    RtlInitUnicodeString(&name, L"\\Device\\WdmUsbHcd0");
+    status = IoCreateDevice(WhHostDriver, sizeof(*pdo), &name, FILE_DEVICE_CONTROLLER, 0, FALSE, &device);
+    if (!NT_SUCCESS(status)) return status;
+    WhAdoptDevice(WhBusDriver, device);
+    pdo = device->DeviceExtension;
+    pdo->Tag = WH_TAG_PDO;
+    pdo->Self = device;
+    KeAcquireSpinLock(&hcLock, &old);
+    hcDevice = device;
+    hcMembers[0] = device;
+    hcMemberCount = 1;
+    hcClosing = FALSE;
+    device->Flags &= ~DO_DEVICE_INITIALIZING;
+    KeReleaseSpinLock(&hcLock, old);
+    return STATUS_SUCCESS;
+}
+
+/* hcLock is held. */
+static ULONG hcIndex(PDEVICE_OBJECT device)
+{
+    ULONG i;
+    for (i = 0; i < hcMemberCount; ++i)
+        if (hcMembers[i] == device) break;
+    return i;
+}
+
+/* hcLock is held. The caller releases the displaced reference unlocked. */
+static PDEVICE_OBJECT hcSetTop(PDEVICE_OBJECT top)
+{
+    PDEVICE_OBJECT previous = hcTop;
+    if (top == previous) return NULL;
+    if (top) ObReferenceObjectByPointer(top, 0, NULL, KernelMode);
+    hcTop = top;
+    return previous;
+}
+
+VOID NTAPI WhUsbRegisterHcFilter(PDEVICE_OBJECT device, PDEVICE_OBJECT filter)
+{
+    KIRQL old;
+    PDEVICE_OBJECT top, previous = NULL;
+    ULONG i, freeSlot = WH_HC_FILTER_MAX;
+    BOOLEAN accepted = FALSE;
+
+    KeAcquireSpinLock(&hcLock, &old);
+    if (device && device == hcDevice && !hcClosing && !hcRemoving &&
+        filter != device && hcIndex(filter) < hcMemberCount) {
+        top = hcMembers[hcMemberCount - 1];
+        if (top->StackSize > 0 && top->StackSize <= WH_HC_STACK_MAX) {
+            for (i = 0; i < WH_HC_FILTER_MAX; ++i) {
+                if (hcFilters[i] == filter) { freeSlot = i; break; }
+                if (!hcFilters[i] && freeSlot == WH_HC_FILTER_MAX) freeSlot = i;
+            }
+            if (freeSlot < WH_HC_FILTER_MAX) {
+                hcFilters[freeSlot] = filter;
+                previous = hcSetTop(top);
+                accepted = TRUE;
+            }
+        }
+    }
+    KeReleaseSpinLock(&hcLock, old);
+    if (previous) ObDereferenceObject(previous);
+    if (!accepted) WhLog("host: USBD_RegisterHcFilter refused controller %p filter %p\n", device, filter);
+}
+
+NTSTATUS WhUsbHcReference(PDEVICE_OBJECT *top)
+{
+    KIRQL old;
+    NTSTATUS status = STATUS_SUCCESS;
+
+    KeAcquireSpinLock(&hcLock, &old);
+    *top = NULL;
+    if (hcTop && !hcClosing) {
+        if (hcRemoving) status = STATUS_DEVICE_BUSY;
+        else {
+            *top = hcTop;
+            ObReferenceObjectByPointer(hcTop, 0, NULL, KernelMode);
+            if (!hcRequests++) KeResetEvent(&hcIdle);
+        }
+    }
+    KeReleaseSpinLock(&hcLock, old);
+    return status;
+}
+
+void WhUsbHcRelease(PDEVICE_OBJECT top)
+{
+    KIRQL old;
+    ObDereferenceObject(top);
+    KeAcquireSpinLock(&hcLock, &old);
+    if (!--hcRequests) KeSetEvent(&hcIdle, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&hcLock, old);
+}
+
+PDEVICE_OBJECT NTAPI WhUsbHcAttach(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
+{
+    PDEVICE_OBJECT below, previous = NULL;
+    KIRQL old;
+
+    KeAcquireSpinLock(&hcLock, &old);
+    if (hcIndex(target) < hcMemberCount) {
+        PDEVICE_OBJECT top = hcMembers[hcMemberCount - 1];
+        if (hcClosing || hcRemoving || hcMemberCount == WH_HC_STACK_MAX ||
+            top->StackSize >= WH_HC_STACK_MAX || hcIndex(source) < hcMemberCount) below = NULL;
+        else {
+            below = WhIoAttachDeviceToDeviceStack(source, target);
+            if (below) {
+                hcMembers[hcMemberCount++] = source;
+                if (hcTop) previous = hcSetTop(source);
+            }
+        }
+        KeReleaseSpinLock(&hcLock, old);
+    } else {
+        KeReleaseSpinLock(&hcLock, old);
+        if (target->DriverObject == WhBusDriver && target->DeviceType == FILE_DEVICE_CONTROLLER) return NULL;
+        below = WhIoAttachDeviceToDeviceStack(source, target);
+    }
+    if (previous) ObDereferenceObject(previous);
+    return below;
+}
+
+/* Returns with the removal event owned if this is a controller operation.
+ * Keep the registration's reference until both the drain and link change
+ * have finished. Hosted drivers detach before deleting an attached object. */
+static BOOLEAN hcBeginDetach(PDEVICE_OBJECT device)
+{
+    KIRQL old;
+    BOOLEAN member;
+    ULONG i, index;
+
+    KeAcquireSpinLock(&hcLock, &old);
+    member = hcIndex(device) < hcMemberCount;
+    KeReleaseSpinLock(&hcLock, old);
+    if (!member) return FALSE;
+
+    WhWaitForSingleObject(&hcRemoval, Executive, KernelMode, FALSE, NULL);
+    KeAcquireSpinLock(&hcLock, &old);
+    index = hcIndex(device);
+    member = index < hcMemberCount;
+    if (member) {
+        hcRemoving = TRUE;
+        for (i = 0; i < WH_HC_FILTER_MAX; ++i)
+            if (hcFilters[i] && hcIndex(hcFilters[i]) > index)
+                hcFilters[i] = NULL;
+    }
+    KeReleaseSpinLock(&hcLock, old);
+    if (member) WhWaitForSingleObject(&hcIdle, Executive, KernelMode, FALSE, NULL);
+    else KeSetEvent(&hcRemoval, IO_NO_INCREMENT, FALSE);
+    return member;
+}
+
+static void hcEndDetach(PDEVICE_OBJECT detachedFrom)
+{
+    PDEVICE_OBJECT previous, top = NULL;
+    KIRQL old;
+    ULONG i;
+
+    KeAcquireSpinLock(&hcLock, &old);
+    hcMemberCount = hcIndex(detachedFrom) + 1;
+    for (i = 0; i < WH_HC_FILTER_MAX; ++i) {
+        if (!hcFilters[i]) continue;
+        top = hcMembers[hcMemberCount - 1];
+        break;
+    }
+    previous = hcSetTop(top);
+    hcRemoving = FALSE;
+    KeReleaseSpinLock(&hcLock, old);
+    if (previous) ObDereferenceObject(previous);
+    KeSetEvent(&hcRemoval, IO_NO_INCREMENT, FALSE);
+}
+
+VOID NTAPI WhUsbHcDetach(PDEVICE_OBJECT target)
+{
+    BOOLEAN member = hcBeginDetach(target);
+    WhIoDetachDevice(target);
+    if (member) hcEndDetach(target);
+}
+
+VOID NTAPI WhUsbHcDelete(PDEVICE_OBJECT device)
+{
+    BOOLEAN attached;
+    KIRQL old;
+
+    /* Only the bridge may delete its controller. IoDetachDevice drains
+     * the chain before the filter can delete its object. */
+    if (device->DriverObject == WhBusDriver && device->DeviceType == FILE_DEVICE_CONTROLLER) return;
+    KeAcquireSpinLock(&hcLock, &old);
+    attached = hcIndex(device) < hcMemberCount;
+    KeReleaseSpinLock(&hcLock, old);
+    if (attached) {
+        WhLog("host: detach the HC filter before deleting %p\n", device);
+        return;
+    }
+    WhIoDeleteDevice(device);
+}
+
+static void hcClose(void)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&hcLock, &old);
+    hcClosing = TRUE;
+    KeReleaseSpinLock(&hcLock, old);
+}
+
+static void hcStop(void)
+{
+    PDEVICE_OBJECT device, previous;
+    KIRQL old;
+
+    WhWaitForSingleObject(&hcRemoval, Executive, KernelMode, FALSE, NULL);
+    WhWaitForSingleObject(&hcIdle, Executive, KernelMode, FALSE, NULL);
+    KeAcquireSpinLock(&hcLock, &old);
+    device = hcDevice;
+    if (device) ObReferenceObjectByPointer(device, 0, NULL, KernelMode);
+    WhZero(hcFilters, sizeof(hcFilters));
+    previous = hcSetTop(NULL);
+    KeReleaseSpinLock(&hcLock, old);
+    if (previous) ObDereferenceObject(previous);
+    if (device) {
+        WhIoDeleteDevice(device);
+        KeAcquireSpinLock(&hcLock, &old);
+        hcDevice = NULL;
+        hcMemberCount = 0;
+        KeReleaseSpinLock(&hcLock, old);
+        ObDereferenceObject(device);
+    }
+    KeSetEvent(&hcRemoval, IO_NO_INCREMENT, FALSE);
+}
+
 void WhUsbBridgeInit(void)
 {
     ULONG i;
+    hcInit();
     KeInitializeSpinLock(&usbLock);
     KeInitializeEvent(&usbRegistrationLock, SynchronizationEvent, TRUE);
     for (i = 0; i < 2; ++i) {
@@ -644,26 +925,47 @@ void WhUsbBridgeInit(void)
 }
 
 /* The match view is prepared after the host has loaded its INF bindings. */
-NTSTATUS WhUsbBridgeStart(void)
+static NTSTATUS usbBridgeStart(void)
 {
     UNICODE_STRING name;
     PDEVICE_OBJECT device;
     WINUSB_DEV_EXT *x;
     NTSTATUS status;
-    KeWaitForSingleObject(&usbRegistrationLock, Executive, KernelMode, FALSE, NULL);
+    WhWaitForSingleObject(&usbRegistrationLock, Executive, KernelMode, FALSE, NULL);
+    if (usbRegistered) {
+        registrationRelease();
+        return STATUS_SUCCESS;
+    }
     RtlInitUnicodeString(&name, L"\\Device\\WinUsbDev");
     status = IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &usbFile, &device);
     if (!NT_SUCCESS(status)) WhLog("host: WINUSB not present (%x)\n", status);
     else {
         x = device->DeviceExtension;
-        if (!x || x->Magic != WINUSB_DEV_EXT_MAGIC || !registerBridge(x->If)) {
-            WhLog("host: \\Device\\WinUsbDev has no usable client interface\n");
-            ObDereferenceObject(usbFile);
-            usbFile = NULL;
+        status = x && x->Magic == WINUSB_DEV_EXT_MAGIC ? hcStart() : STATUS_NOT_SUPPORTED;
+        if (NT_SUCCESS(status) && !registerBridge(x->If)) {
+            hcClose();
+            hcStop();
             status = STATUS_NOT_SUPPORTED;
         }
+        if (!NT_SUCCESS(status)) {
+            WhLog("host: WINUSB bridge start failed (%x)\n", status);
+            ObDereferenceObject(usbFile);
+            usbFile = NULL;
+        }
     }
-    KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
+    registrationRelease();
+    return status;
+}
+
+NTSTATUS WhUsbBridgeStart(void)
+{
+    NTSTATUS status;
+    BOOLEAN marked = WhHostOutsideBegin();
+    __try {
+        status = usbBridgeStart();
+    } __finally {
+        WhHostOutsideEnd(marked);
+    }
     return status;
 }
 
@@ -676,7 +978,7 @@ void WhUsbBridgeStop(BOOLEAN functionsOnly)
     KIRQL old;
     BOOLEAN queue = FALSE;
     if (!bridgeInitialized) return;
-    KeWaitForSingleObject(&usbRegistrationLock, Executive, KernelMode, FALSE, NULL);
+    WhWaitForSingleObject(&usbRegistrationLock, Executive, KernelMode, FALSE, NULL);
     KeAcquireSpinLock(&usbLock, &old);
     functionsClosing = TRUE;
     if (!functionsOnly) {
@@ -692,35 +994,37 @@ void WhUsbBridgeStop(BOOLEAN functionsOnly)
     list = videoMatches;
     videoMatches = NULL;
     KeReleaseSpinLock(&usbLock, old);
+    if (!functionsOnly) hcClose();
     freeMatches(list);
     if (queue) ExQueueWorkItem(&usbWork, DelayedWorkQueue);
     /* Gates are closed. Drain provider calls (including readDevices and
      * queued URBs) before unregistering the corresponding client. PnP
      * bookkeeping may still run, but cannot enter a closed registration.
      * Unregister itself drains pending transfers and can queue removals. */
-    KeWaitForSingleObject(&usbUsers[TRUE].CallsIdle, Executive, KernelMode, FALSE, NULL);
+    WhWaitForSingleObject(&usbUsers[TRUE].CallsIdle, Executive, KernelMode, FALSE, NULL);
     if (!functionsOnly)
-        KeWaitForSingleObject(&usbUsers[FALSE].CallsIdle, Executive, KernelMode, FALSE, NULL);
+        WhWaitForSingleObject(&usbUsers[FALSE].CallsIdle, Executive, KernelMode, FALSE, NULL);
     if (functionsRegistered) {
         WhUsbInterface->RegisterFunctions(UC_FUNCTION_UNREGISTER, &functionClient);
         functionsRegistered = FALSE;
     }
-    KeWaitForSingleObject(&usbUsers[TRUE].TransfersIdle, Executive, KernelMode, FALSE, NULL);
+    WhWaitForSingleObject(&usbUsers[TRUE].TransfersIdle, Executive, KernelMode, FALSE, NULL);
     if (functionsOnly) {
-        KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
+        registrationRelease();
         return;
     }
     if (usbRegistered) {
         WhUsbInterface->Unregister(&client);
         usbRegistered = FALSE;
     }
-    KeWaitForSingleObject(&usbWorkIdle, Executive, KernelMode, FALSE, NULL);
-    KeWaitForSingleObject(&usbUsers[FALSE].TransfersIdle, Executive, KernelMode, FALSE, NULL);
+    WhWaitForSingleObject(&usbWorkIdle, Executive, KernelMode, FALSE, NULL);
+    WhWaitForSingleObject(&usbUsers[FALSE].TransfersIdle, Executive, KernelMode, FALSE, NULL);
+    hcStop();
     WhUsbInterface = NULL;
     WhUsbIso = FALSE;
     if (usbFile) ObDereferenceObject(usbFile);
     usbFile = NULL;
-    KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
+    registrationRelease();
 }
 
 #ifndef WK_HUSB_TEST
@@ -776,11 +1080,17 @@ void WhWinUsbRead(struct WH_WINUSB *w)
     int deviceKind, serviceKind, parametersKind = WH_REG_ABSENT, fromService;
     NTSTATUS status;
     RtlInitUnicodeString(&name, L"\\Device\\WinUsbDev");
-    status = IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &file, &device);
-    if (NT_SUCCESS(status)) {
-        ObDereferenceObject(file);
-        deviceKind = WH_REG_VALUE;
-    } else deviceKind = status == STATUS_OBJECT_NAME_NOT_FOUND ? WH_REG_ABSENT : WH_REG_UNKNOWN;
+    {
+        BOOLEAN marked = WhHostOutsideBegin();
+        __try {
+            status = IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &file, &device);
+            if (NT_SUCCESS(status)) ObDereferenceObject(file);
+        } __finally {
+            WhHostOutsideEnd(marked);
+        }
+    }
+    deviceKind = NT_SUCCESS(status) ? WH_REG_VALUE :
+        status == STATUS_OBJECT_NAME_NOT_FOUND ? WH_REG_ABSENT : WH_REG_UNKNOWN;
     serviceKind = winUsbOpen(NULL, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\winusbnt", &service);
     if (serviceKind == WH_REG_VALUE) parametersKind = winUsbOpen(service, L"Parameters", &parameters);
     w->Present = WhWinUsbPresent(WhWinUsbLoaded(deviceKind), serviceKind, winUsbValue(service, serviceKind, L"Start"));

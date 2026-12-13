@@ -34,6 +34,8 @@ RT_GUI16 = build/rt/gui16.obj
 # start-up asked for that order before).
 W32_WIN = wlink system nt_win option quiet,nodefaultlibs,dosseg runtime windows=3.10 option start=_wstart_ file $(RT_GUI32)
 W32_CON = wlink system nt option quiet,nodefaultlibs,dosseg runtime console=3.10 option start=_cstart_ file $(RT_CON32)
+# A console program's main() linked for the GUI subsystem: no console is made.
+W32_CONGUI = wlink system nt_win option quiet,nodefaultlibs,dosseg runtime windows=3.10 option start=_cstart_ file $(RT_CON32)
 
 .PHONY: rt rt-check
 rt: $(RT32) $(RT16) $(RT_GUI32) $(RT_CON32) $(RT_DLL32) $(RT_GUI16)
@@ -50,7 +52,7 @@ RT_PROGRAMS = build/KITCHK.EXE build/SETUP.EXE build/UNTEST.EXE build/PMCHECK.EX
 # Setup, Info and Uninstall as the package builds them (without the NSIS
 # installer, so that a build host with no NSIS can check them).
 .PHONY: gui
-gui: kernel rt
+gui: kernel rt build/HOSTCTL.EXE
 	python3 installer/build_gui.py
 rt-check: gui $(RT_PROGRAMS)
 	python3 -I -B installer/check_rt.py --root . $(patsubst %.EXE,%.map,$(filter %.EXE,$(RT_PROGRAMS))) build/WDMWAVE.map build/WIN95/WDMWAV16.map \
@@ -99,13 +101,20 @@ W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCH
     STRMTEST AVSTEST WKLVREG SETUP
 $(addprefix build/,$(addsuffix .EXE,$(W32_PROGRAMS))): rt/wkrt.h $(RT32) $(RT_GUI32) $(RT_CON32)
 
-build/KITCHK.EXE: qa/guest_check.c include/protocol.h include/wdm_target.h | build
+CHECK_TESTS += build/guest_check_log_test
+build/guest_check_log_test: qa/guest_check_log_test.c qa/guest_check.c include/wk_log.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Iinclude $< -o $@
+
+build/KITCHK.EXE: qa/guest_check.c include/protocol.h include/wdm_target.h include/wk_log.h | build
 	$(W32CC) -i=include -fo=build/guest_check.obj $<
 	$(W32_WIN) name $@ option map=build/KITCHK.map file build/guest_check.obj library $(RT32)
 
-build/SETUP.EXE: gui/setup_launcher.c gui/setup_launcher.h | build
+build/SETUP.EXE: gui/setup_launcher.c gui/setup_launcher.h resources/gui.rc resources/setup.ico | build
 	$(W32CC) $(RT_WARN) -fo=build/setup_launcher.obj $<
-	$(W32_WIN) name $@ option map=build/SETUP.map file build/setup_launcher.obj library $(RT32)
+	$(W32_WIN) name build/SETUP.tmp option map=build/SETUP.map file build/setup_launcher.obj library $(RT32)
+	wrc -q -r -bt=nt -dWK_SETUP -fo=build/setup_launcher.res resources/gui.rc
+	wrc -q -bt=nt build/setup_launcher.res build/SETUP.tmp
+	mv build/SETUP.tmp $@
 
 build/UNTEST.EXE: qa/desktop_remove.c | build
 	$(W32CC) -fo=build/desktop_remove.obj $<
@@ -162,41 +171,84 @@ build/W16CHECK.EXE: qa/win16_target_check.c gui/probe.c gui/target.c gui/kit.h i
 # file, as wcc and wcc386 compile them, plain, and the Win32 branch with
 # -dWK_NDIS and with -dWK_NDIS -dWK_WPA, the builds that offer the components
 # (design record 0031, question 298; record 0036, section 3.13).
-INSTALL_TEST_SOURCES = qa/install_rollback_test.c qa/install_host/shim.h gui/install.c
+INSTALL_TEST_SOURCES = qa/install_rollback_test.c qa/install_host/shim.h gui/install.c include/wkwdfroute_reg.h include/wkwdfroute_str.h include/wkwdfroute.h rt/rtsha256.c rt/rtsha256.h
 INSTALL_TEST_CC = $(CC) -fno-builtin -Irt -std=c11 -Wall -Wextra -Werror -O2
 CHECK_TESTS += build/install_rollback_test build/install_rollback_ndis_test \
     build/install_rollback_wpa_test build/install_rollback16_test build/install_maintenance_test
 
 build/install_rollback_test: $(INSTALL_TEST_SOURCES) | build
-	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_INSTALL_TRACE qa/install_rollback_test.c -o $@
+	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_INSTALL_TRACE qa/install_rollback_test.c rt/rtsha256.c -o $@
 build/install_rollback_ndis_test: $(INSTALL_TEST_SOURCES) | build
-	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS qa/install_rollback_test.c -o $@
+	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS qa/install_rollback_test.c rt/rtsha256.c -o $@
 build/install_rollback_wpa_test: $(INSTALL_TEST_SOURCES) | build
-	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS -DWK_WPA qa/install_rollback_test.c -o $@
+	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS -DWK_WPA qa/install_rollback_test.c rt/rtsha256.c -o $@
 build/install_maintenance_levels.h: qa/setup_level_policy_test.py gui/service.c | build
 	python3 -B $< --maintenance-source > $@.tmp && mv $@.tmp $@
 build/install_maintenance_test: $(INSTALL_TEST_SOURCES) build/install_maintenance_levels.h | build
-	$(INSTALL_TEST_CC) -Ibuild -DWK_INSTALL_TEST_WIN32 -DWK_NDIS -DWK_WPA -DWK_INSTALL_MAINT_TEST qa/install_rollback_test.c -o $@
+	$(INSTALL_TEST_CC) -Ibuild -DWK_INSTALL_TEST_WIN32 -DWK_NDIS -DWK_WPA -DWK_INSTALL_MAINT_TEST qa/install_rollback_test.c rt/rtsha256.c -o $@
 
 build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
-	$(INSTALL_TEST_CC) qa/install_rollback_test.c -o $@
+	$(INSTALL_TEST_CC) qa/install_rollback_test.c rt/rtsha256.c -o $@
 
 CHECK_TESTS += build/dde_group_test
 build/dde_group_test: qa/dde_group_test.c qa/dde_host/ddeml.h gui/dde.c | build
 	$(CC) -Iqa/dde_host -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
-CHECK_TESTS += build/hostctl_test build/wavemidi_test
+CHECK_TESTS += build/hostctl_test build/wavemidi_test build/hostctl_kmdf_route_test
+CHECK_SELFTESTS += qa/hostctl_ndis6_probe_test.py qa/hostctl_ndis5_probe_test.py
+
+HOSTCTL_NDIS6_HEADERS = qa/hostctl_ndis6_net.h qa/hostctl_ndis6_probe.h qa/hostctl_ndis5_probe.h qa/hostctl_ndis6_names.h include/wkn6imports.h
+HOSTCTL_NDIS6_WIN = qa/hostctl_ndis6_win.h qa/hostctl_ndis6_scan_win.h qa/hostctl_ndis6_scan.h $(HOSTCTL_NDIS6_HEADERS)
+
+build/hostctl_kmdf_route_test: qa/hostctl_kmdf_route_test.c qa/hostctl_kmdf_route.h include/wkwdfroute.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 build/wavemidi_test: qa/wavemidi_test.c mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h \
     mmdrv/wavepcm.c mmdrv/wavepcm.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< mmdrv/wavepcm.c -o $@
 
-build/hostctl_test: qa/hostctl_test.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h qa/hostctl.c installer/desktop.nsi include/wkn51path.h | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostctl_test.c -o $@
+build/hostctl_test: qa/hostctl_test.c include/wkwdfx_ledger.h include/wkwdfroute_reg.h include/wkwdfroute_str.h qa/hostctl_ndis6_net_test.h qa/hostctl_ndis6_scan_test.h $(HOSTCTL_NDIS6_WIN) qa/wkn6adopt_abi.h qa/hostctl_registry_test.c qa/hostctl_kmdf_win.h qa/hostctl_kmdf_registry.h qa/hostctl_registry_paths.h include/wkwdfroute.h qa/hostctl_lib.h qa/hostctl_ndis95.h qa/hostctl_inf.h qa/hostctl_midi_profile.h qa/hostctl_remove.h qa/hostctl.c qa/hostctl_events.h include/wk_evlog.h host/hcontrol.h installer/desktop.nsi include/wkn51path.h include/wkvercap.h rt/rtsha256.c rt/rtsha256.h include/wkdebugfilter.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostctl_test.c rt/rtsha256.c -o $@
 
-build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h \
-    qa/hostctl_inventory.h include/wkhostinv.h host/hcontrol.h include/wkn51path.h | build
+HOSTCTL_COLLECT = qa/hostctl_collect.h qa/hostctl_kmdf_registry.h qa/hostctl_registry_paths.h include/wk_diag_snapshot.h include/wk_evlog.h \
+    include/wk_log.h include/wkn51path.h include/wkwdfroute.h include/wkwdfroute_str.h include/wkwdfx_ledger.h \
+    wpa/prog/wkwpastatewords.h wpa/prog/wkwpaui.h wpa/prog/wkwpares.h wpa/port/wkwpa.h
+CHECK_TESTS += build/hostctl_collect_test
+CHECK_SELFTESTS += qa/hostctl_collect_formats_test.py
+
+# The test includes the Win32 reader with fake calls. Use fixed-width
+# DDK types for the shared renderer on an LP64 test host.
+build/hostctl_collect_test: qa/hostctl_collect_test.c qa/hostctl_collect_fake.h qa/hostctl_collect.c \
+    qa/hostctl_collect_win.c $(HOSTCTL_COLLECT) kernel/wkevlog.c qa/wkndis_host/ntddk.h \
+    rt/rtsha256.c rt/rtsha256.h installer/kit_version.nsh | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -DWK_KIT_VERSION=$(KIT_VERSION) -DWKN_WPA_HOST_LLP64 -Iqa/wkndis_host -Iinclude -iquote wpa/port \
+	    qa/hostctl_collect_test.c qa/hostctl_collect.c kernel/wkevlog.c rt/rtsha256.c -o $@
+
+.PHONY: check-hostctl-collect check-hostctl-collect-formats
+check-hostctl-collect: build/hostctl_collect_test
+	./build/hostctl_collect_test
+
+check-hostctl-collect-formats:
+	python3 -B qa/hostctl_collect_formats_test.py selftest
+
+HOSTCTL_COLLECT_OBJS = build/hostctl_collect.obj,build/hostctl_collect_win.obj,build/hostctl_collect_evlog.obj,build/hostctl_collect_pipe.obj
+KIT_VERSION = $(shell sed -n 's/^!define KIT_VERSION "\([0-9.][0-9.]*\)".*/\1/p' installer/kit_version.nsh)
+
+build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_collect.c qa/hostctl_collect_win.c $(HOSTCTL_COLLECT) \
+    installer/kit_version.nsh kernel/wkevlog.c kernel/wkw120vxd_types.h wpa/prog/wkwpapipe.c wpa/prog/wkwpapipe.h \
+    $(HOSTCTL_NDIS6_WIN) qa/hostctl_lib.h qa/hostctl_ndis95.h qa/hostctl_inf.h qa/hostctl_midi_profile.h qa/hostctl_remove.h \
+    qa/hostctl_inventory.h qa/hostctl_events.h include/wk_evlog.h qa/hostctl_kmdf_win.h qa/hostctl_kmdf_route.h include/wkwdfroute_reg.h include/wkwdfroute_str.h include/wkwdfroute.h \
+    include/wkhostinv.h host/hcontrol.h host/htree.h include/wkn51path.h include/wkvercap.h include/wkwdfx_ledger.h qa/wkwdfx/wkwdfx_win.h build/wkwdfx_win.obj build/wkcab.obj qa/wkwdfx/wkwdfx_core.c qa/wkwdfx/wkwdfx_core.h include/wkdebugfilter.h | build
 	$(W32CC) -fo=build/hostctl.obj $<
-	$(W32_CON) name $@ option map=build/HOSTCTL.map file build/hostctl.obj library $(RT32),advapi32
+	$(W32CC) $(RT_WARN) -fo=build/hostctl_collect.obj qa/hostctl_collect.c
+	$(W32CC) $(RT_WARN) -dWK_KIT_VERSION=$(KIT_VERSION) -i=wpa/port -fo=build/hostctl_collect_win.obj qa/hostctl_collect_win.c
+	$(W32CC) $(RT_WARN) -dWK_EVLOG_VXD -i=include -fo=build/hostctl_collect_evlog.obj kernel/wkevlog.c
+	$(W32CC) $(RT_WARN) -i=wpa/port -fo=build/hostctl_collect_pipe.obj wpa/prog/wkwpapipe.c
+	$(W32CC) $(RT_WARN) -fo=build/hostctl_wkwdfx_core.obj qa/wkwdfx/wkwdfx_core.c
+	$(W32_CON) name $@ option map=build/HOSTCTL.map file build/hostctl.obj,$(HOSTCTL_COLLECT_OBJS),build/wkwdfx_win.obj,build/wkcab.obj,build/hostctl_wkwdfx_core.obj library $(RT32),advapi32
+
+build/KE2CALL.EXE: qa/ke2call.c $(RT32) $(RT_CON32) | build
+	$(W32CC) -fo=build/ke2call.obj $<
+	$(W32_CON) name $@ option map=build/KE2CALL.map file build/ke2call.obj library $(RT32)
 
 # WinMM wave and MIDI driver (user mode) through the NT host.
 build/WDMWAVE.DLL: mmdrv/wdmwave.c mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h mmdrv/wdmwave.lnk rt/wkrt.h $(RT32) $(RT_DLL32) | build
@@ -227,7 +279,7 @@ build/gate_video_client.obj: qa/gate_video_client.c $(GATE_VIDEO_CLIENT) | build
 build/camera_sample.obj: qa/camera_sample.c qa/camera_sample.h qa/qa_number.h rt/rtsha256.h rt/wkrt.h | build
 	$(W32CC) -wx -we -ox -fo=$@ $<
 
-build/STRMTEST.EXE: qa/stream_client.c qa/camera_sample.h build/camera_sample.obj qa/stream_pattern.h qa/stream_pin_property.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
+build/STRMTEST.EXE: qa/stream_client.c qa/camera_sample.h build/camera_sample.obj qa/stream_pattern.h qa/stream_pin_property.h qa/stream_section11.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
 	$(W32CC) -wx -we -fo=build/stream_client.obj $<
 	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj,build/gate_video_client.obj,build/camera_sample.obj library $(RT32),advapi32
 
@@ -251,6 +303,9 @@ build/REBOOT95.EXE: qa/stream_reboot95.c | build
 	$(W32_WIN) name $@ option map=build/REBOOT95.map file build/stream_reboot95.obj library $(RT32)
 
 CHECK_SELFTESTS += qa/stream_install_read.py qa/stream_remaining_read.py qa/gateway_capture_read.py
+CHECK_SELFTESTS += qa/stream_section11_read.py
+CHECK_SELFTESTS += qa/avstream_k1_read.py
+CHECK_SELFTESTS += qa/ks_file_read.py
 CHECK_TESTS += build/stream_pattern_test
 build/stream_pattern_test: qa/stream_pattern_test.c qa/stream_pattern.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/stream_pattern_test.c -o $@
@@ -291,10 +346,6 @@ build/WIN95/WDMWAV16.DRV: mmdrv/wdmwav16.c mmdrv/wdmwav16.def mmdrv/wdmwav16.lnk
 	wlink @mmdrv/wdmwav16.lnk name $@ option map=build/WIN95/WDMWAV16.map \
 	    file build/rt/dll16.obj,build/wdmwav16-16.obj,build/wavepcm-16.obj library $(RT16)
 
-build/WIN95/WDMWAV16.INF: mmdrv/wdmwav16.inf | build
-	mkdir -p build/WIN95
-	cp $< $@
-
 CHECK_SELFTESTS += qa/winmm95_setup_test.py
 CHECK_TESTS += build/winmm95_test build/winmm95_ks_test
 build/winmm95_test: qa/winmm95_test.c qa/winmm95_win16.c qa/winmm95_win16.h mmdrv/wdmwav16.c \
@@ -306,17 +357,66 @@ build/winmm95_ks_test: qa/winmm95_ks_test.c qa/winmm95_ks.h qa/vmm_pnplife_host/
     kernel/vxd_audio.c kernel/vxd_host.h kernel/vxd_audio_pm.h include/wk_audio.h include/protocol.h | build
 	$(CC) -Iinclude -Iqa/vmm_pnplife_host -fshort-wchar -std=c99 -Wall -Wextra -Werror -O2 $< -o $@
 
-CHECK_TESTS += build/setup_launcher_test build/setup_levels_test build/setup_desktop_policy_test build/setup_storage_test
+CHECK_TESTS += build/setup_launcher_test build/setup_levels_test build/setup_desktop_policy_test build/setup_kmdf_policy_test build/setup_kmdf_files_test build/setup_kmdf98_test build/setup_storage_test
 build/setup_launcher_test: qa/setup_launcher_test.c gui/setup_launcher.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 build/setup_desktop_policy_test: qa/setup_desktop_policy_test.py | build
 	tr -d '\r' < $< > $@
 	chmod +x $@
+build/setup_kmdf_policy_test: qa/setup_kmdf_policy_test.py | build
+	tr -d '\r' < $< > $@
+	chmod +x $@
+build/setup_kmdf_files_test: qa/setup_kmdf_files_test.py | build
+	tr -d '\r' < $< > $@
+	chmod +x $@
+# The 98 SE and Me cold payload's install, interruption and removal (record 0146).
+build/setup_kmdf98_test: qa/setup_kmdf98_test.py | build
+	tr -d '\r' < $< > $@
+	chmod +x $@
+.PHONY: setup-kmdf-files-compile-check
+setup-kmdf-files-compile-check: build/setup_kmdf_files_test build/setup_kmdf98_test
+	./build/setup_kmdf_files_test --compile-only
+	./build/setup_kmdf98_test --compile-only
+
 CHECK_SELFTESTS += qa/setup_level_policy_test.py
+CHECK_SELFTESTS += installer/gen_setup_sha256.py
 build/setup_levels_test: qa/setup_levels_test.c gui/setup_levels.h gui/setup_level_data.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
-build/setup_storage_writers.h: qa/setup_level_policy_test.py gui/service.c qa/hostctl.c | build
+build/setup_storage_writers.h: qa/setup_level_policy_test.py gui/service.c qa/hostctl.c qa/hostctl_lib.h | build
 	python3 -B $< --storage-source > $@.tmp && mv $@.tmp $@
 build/setup_storage_test: qa/setup_storage_test.c build/setup_storage_writers.h include/wkvercap.h | build
 	$(CC) -Ibuild -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+# Win98/Me DDK INC16 (NETDI.H, SETUPX.H, PRSHT.H) and its two import
+# libraries can be supplied from a local DDK tree.
+N6_DDK16 ?= $(WIN98DDK)/INC16
+N6_NETDI_LIB ?= $(WIN98DDK)/LIB/NETDI.LIB
+N6_SETUPX_LIB ?= $(WIN98DDK)/LIB/SETUPX.LIB
+
+.PHONY: ndis6-netdi
+ndis6-netdi: $(NDIS6_NETDI_IMAGES)
+
+# The callback runs on its caller's 16-bit stack: its buffers stay off it,
+# and the build measures the frames of the object it links.
+CHECK_SELFTESTS += qa/wkn6adopt16_stack_test.py
+CHECK_TESTS += build/wkn6adopt_choose_test
+build/wkn6adopt_choose_test: qa/wkn6adopt_choose_test.c qa/wkn6adopt_choose.h | build
+	$(CC) -std=c89 -pedantic -Wall -Wextra -Werror -O2 $< -o $@
+
+build/N51/WKN6ADPT.DLL: qa/wkn6adopt16.c qa/wkn6adopt16.lnk qa/wkn6adopt_abi.h \
+    qa/wkn6adopt_choose.h qa/wkn6adopt16_stack_test.py \
+    build/rt/dll16.obj | build
+	mkdir -p build/N51
+	$(W16CC) -3 -bd -zu -i="$(N6_DDK16)" -fo=build/wkn6adopt16.obj $<
+	python3 qa/wkn6adopt16_stack_test.py frames build/wkn6adopt16.obj
+	wlink @qa/wkn6adopt16.lnk name $@ option map=build/N51/WKN6ADPT.map \
+	    file build/rt/dll16.obj,build/wkn6adopt16.obj library windows,"$(N6_NETDI_LIB)","$(N6_SETUPX_LIB)"
+
+build/N51/WKN6A32.DLL: qa/wkn6adopt32.c qa/wkn6adopt32.lnk qa/wkn6adopt_abi.h qa/hostctl_lib.h qa/hostctl_ndis95.h \
+    $(HOSTCTL_NDIS6_WIN) rt/wkrt.h $(RT32) $(RT_DLL32) | build
+	mkdir -p build/N51
+	$(W32CC) -bd -fo=build/wkn6adopt32.obj $<
+	wlink @qa/wkn6adopt32.lnk name $@ option map=build/N51/WKN6A32.map \
+	    file $(RT_DLL32),build/wkn6adopt32.obj library $(RT32),advapi32
+	python3 installer/pe_checksum.py $@

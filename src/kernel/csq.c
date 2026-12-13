@@ -74,29 +74,26 @@ NTSTATUS NTAPI IoCsqInsertIrpEx(PIO_CSQ q, PIRP irp, PIO_CSQ_IRP_CONTEXT context
         context->Csq = q;
         context->Irp = NULL;
     }
-    canceled = irp->Cancel;
-    if (!canceled) {
-        if (q->Type == IO_TYPE_CSQ_EX) {
-            INSERT_CALLBACK callback;
-            callback.basic = q->CsqInsertIrp;
-            status = callback.extended(q, irp, insertContext);
-        } else {
-            q->CsqInsertIrp(q, irp);
-        }
-        if (!NT_SUCCESS(status)) {
-            q->CsqReleaseLock(q, irql);
-            return status;
-        }
-        if (context)
-            context->Irp = irp;
-        irp->Tail.Overlay.DriverContext[3] = context ? (PVOID)context : (PVOID)q;
-        /* Publish before checking Cancel again. Only the thread that exchanges
-         * a non-null routine is entitled to remove and complete this IRP. */
-        (void)IoSetCancelRoutine(irp, cancel);
-        canceled = irp->Cancel && IoSetCancelRoutine(irp, NULL) != NULL;
-        if (canceled)
-            detach(q, irp);
+    if (q->Type == IO_TYPE_CSQ_EX) {
+        INSERT_CALLBACK callback;
+        callback.basic = q->CsqInsertIrp;
+        status = callback.extended(q, irp, insertContext);
+    } else {
+        q->CsqInsertIrp(q, irp);
     }
+    if (!NT_SUCCESS(status)) {
+        q->CsqReleaseLock(q, irql);
+        return status;
+    }
+    if (context)
+        context->Irp = irp;
+    irp->Tail.Overlay.DriverContext[3] = context ? (PVOID)context : (PVOID)q;
+    /* Publish before checking Cancel again. Only the thread that exchanges
+     * a non-null routine is entitled to remove and complete this IRP. */
+    (void)IoSetCancelRoutine(irp, cancel);
+    canceled = irp->Cancel && IoSetCancelRoutine(irp, NULL) != NULL;
+    if (canceled)
+        detach(q, irp);
     IoMarkIrpPending(irp);
     q->CsqReleaseLock(q, irql);
     if (canceled)

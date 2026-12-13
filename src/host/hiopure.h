@@ -56,9 +56,24 @@ static __inline void WhLogWrite(const WH_LOG_OPS *ops, void *packet)
 }
 
 #define WH_IRQ_SLOTS 16
+#define WH_IRQ_ALIASES 32
 enum { WH_IRQ_OPEN, WH_IRQ_CLOSING, WH_IRQ_RETIRED };
-typedef struct {
-    void *Object, *Lock;
+struct _KINTERRUPT;
+#ifdef NTAPI
+#define WH_IRQ_CALL NTAPI
+#else
+#define WH_IRQ_CALL
+#endif
+typedef unsigned char (WH_IRQ_CALL *WH_IRQ_ROUTINE)(struct _KINTERRUPT *, void *);
+#undef WH_IRQ_CALL
+struct WH_IRQ_OPS;
+typedef struct WH_IRQ_ENTRY {
+    const struct WH_IRQ_OPS *Ops;       /* the atomics its ISR uses */
+    void *volatile Object;
+    void *volatile Aliases[WH_IRQ_ALIASES];
+    struct WH_IRQ_ENTRY *volatile *Slot;
+    WH_IRQ_ROUTINE Routine;
+    void *Context, *Lock;
     unsigned long OwnLock;              /* x86 KSPIN_LOCK, zero is free */
     unsigned char Irql;
     volatile long State, Holders;
@@ -67,13 +82,20 @@ typedef struct WH_IRQ_BLOCK {
     struct WH_IRQ_BLOCK *volatile Next;
     WH_IRQ_ENTRY *volatile Slots[WH_IRQ_SLOTS];
 } WH_IRQ_BLOCK;
-typedef struct { WH_IRQ_BLOCK *volatile First; } WH_IRQ_TABLE;
 typedef struct {
+    WH_IRQ_BLOCK *volatile First;
+    volatile long Epoch, Readers[2];
+} WH_IRQ_TABLE;
+/* FetchAdd and CompareExchange are the only read-modify-write forms used
+ * below besides xchg. lock xadd and lock cmpxchg need an i486; the host
+ * gives the CPU-selected forms of kernel/wkx86interlock.h, which mask
+ * interrupts on a single-processor 386 (design record 0104). */
+typedef struct WH_IRQ_OPS {
     void *(*Allocate)(unsigned long bytes); /* zeroed, nonpaged */
     void (*Free)(void *p);
     void (*Serialize)(void);
     void (*Unserialize)(void);
-    long (*Connect)(void *args, void **object, void *lock);
+    long (*Connect)(void *args, WH_IRQ_ENTRY *entry, void **object);
     void (*Disconnect)(void *object);
     unsigned char (*Raise)(unsigned char level);
     void (*Lower)(unsigned char level);
@@ -81,23 +103,103 @@ typedef struct {
     void (*Unlock)(void *lock);
     void (*Wait)(void);
     void (*Refused)(void);
+    long (*FetchAdd)(volatile long *p, long v);
+    long (*CompareExchange)(volatile long *p, long v, long c);
 } WH_IRQ_OPS;
+static __inline void WhIrqPublish(WH_IRQ_ENTRY *e)
+{
+    if (!WK_LOAD_PTR(e->Slot)) (void)WK_XCHG_PTR(e->Slot, e);
+}
+static __inline unsigned char WhIrqDispatch(WH_IRQ_ENTRY *e, struct _KINTERRUPT *interrupt)
+{
+    unsigned i;
+    if (WK_LOAD_PTR(&e->Object) != interrupt) {
+        for (i = 0; i < WH_IRQ_ALIASES; ++i) {
+            void *seen = WK_LOAD_PTR(&e->Aliases[i]);
+            if (!seen) {
+                /* An exchange alone could overwrite another processor's alias. */
+                seen = (void *)e->Ops->CompareExchange((volatile long *)&e->Aliases[i], (long)interrupt, 0);
+                if (!seen) break;
+            }
+            if (seen == interrupt) break;
+        }
+    }
+    /* The ISR can queue work before native IoConnectInterrupt returns. */
+    WhIrqPublish(e);
+    return e->Routine(interrupt, e->Context);
+}
 static __inline WH_IRQ_ENTRY *WhIrqFind(WH_IRQ_TABLE *table, void *object)
 {
     WH_IRQ_BLOCK *b;
-    unsigned i;
+    unsigned i, j;
+    if (!object) return 0;
     for (b = WK_LOAD_PTR(&table->First); b; b = WK_LOAD_PTR(&b->Next))
         for (i = 0; i < WH_IRQ_SLOTS; ++i) {
             WH_IRQ_ENTRY *e = WK_LOAD_PTR(&b->Slots[i]);
-            if (e && e->Object == object && WK_LOAD(&e->State) != WH_IRQ_RETIRED) return e;
+            void *known;
+            if (!e || WK_LOAD(&e->State) == WH_IRQ_RETIRED) continue;
+            known = WK_LOAD_PTR(&e->Object);
+            for (j = 0; known != object && j < WH_IRQ_ALIASES; ++j) {
+                known = WK_LOAD_PTR(&e->Aliases[j]);
+                if (!known) break;
+            }
+            if (known == object && WK_LOAD(&e->State) != WH_IRQ_RETIRED) return e;
         }
     return 0;
+}
+static __inline void WhIrqClose(WH_IRQ_ENTRY *e, const WH_IRQ_OPS *ops)
+{
+    (void)WK_XCHG(&e->State, WH_IRQ_CLOSING);
+    while (WK_LOAD(&e->Holders)) ops->Wait();
+}
+/* Readers can run at the interrupt's IRQL. The writer advances the epoch
+ * after unlinking, so only readers that could see the old link must drain. */
+static __inline long WhIrqBeginRead(WH_IRQ_TABLE *table, const WH_IRQ_OPS *ops)
+{
+    long epoch;
+    for (;;) {
+        epoch = WK_LOAD(&table->Epoch);
+        (void)ops->FetchAdd(&table->Readers[epoch], 1);
+        if (epoch == WK_LOAD(&table->Epoch)) return epoch;
+        (void)ops->FetchAdd(&table->Readers[epoch], -1);
+    }
+}
+static __inline void WhIrqEndRead(WH_IRQ_TABLE *table, const WH_IRQ_OPS *ops, long epoch)
+{
+    (void)ops->FetchAdd(&table->Readers[epoch], -1);
+}
+/* Unlink a retired entry, and its block once the block holds no other,
+ * then free both after every reader that could see them has left. Called
+ * serialized at PASSIVE_LEVEL, after the native disconnect or a failed
+ * connect, so no ISR of the entry runs any more. */
+static __inline void WhIrqReclaim(WH_IRQ_TABLE *table, const WH_IRQ_OPS *ops, WH_IRQ_ENTRY *e)
+{
+    WH_IRQ_BLOCK *b, *empty = 0;
+    WH_IRQ_BLOCK *volatile *link;
+    long epoch = WK_LOAD(&table->Epoch);
+    for (link = &table->First; (b = WK_LOAD_PTR(link)) != 0; link = &b->Next) {
+        unsigned i, live = 0;
+        if (e->Slot < &b->Slots[0] || e->Slot >= &b->Slots[WH_IRQ_SLOTS]) continue;
+        (void)WK_XCHG_PTR(e->Slot, 0);
+        for (i = 0; i < WH_IRQ_SLOTS; ++i) if (WK_LOAD_PTR(&b->Slots[i])) ++live;
+        if (!live) {
+            (void)WK_XCHG_PTR(link, WK_LOAD_PTR(&b->Next));
+            empty = b;
+        }
+        break;
+    }
+    /* A CPU may still be between lookup and admission at interrupt IRQL. */
+    (void)WK_XCHG(&table->Epoch, 1 - epoch);
+    while (ops->FetchAdd(&table->Readers[epoch], 0)) ops->Wait();
+    ops->Free(e);
+    if (empty) ops->Free(empty);
 }
 static __inline long WhIrqConnect(WH_IRQ_TABLE *table, const WH_IRQ_OPS *ops, void *args,
                                  void **object, void *lock, unsigned char irql)
 {
     WH_IRQ_BLOCK *b, *last = 0;
     WH_IRQ_ENTRY *e;
+    void *nativeObject;
     unsigned i = WH_IRQ_SLOTS;
     long status;
     ops->Serialize();
@@ -111,18 +213,28 @@ static __inline long WhIrqConnect(WH_IRQ_TABLE *table, const WH_IRQ_OPS *ops, vo
     if (!b) {
         b = ops->Allocate(sizeof(*b));
         if (!b) { ops->Free(e); ops->Unserialize(); return (long)(-1073741670L); }
+        /* Linked before the connect: an ISR can publish its entry before the
+         * native connect returns. A failed connect reclaims it again. */
         if (last) (void)WK_XCHG_PTR(&last->Next, b);
         else (void)WK_XCHG_PTR(&table->First, b);
         i = 0;
     }
+    e->Ops = ops;
     e->Lock = lock ? lock : &e->OwnLock;
     e->Irql = irql;
-    status = ops->Connect(args, &e->Object, e->Lock);
+    e->Slot = &b->Slots[i];
+    status = ops->Connect(args, e, &nativeObject);
     if (status >= 0) {
-        e->State = WH_IRQ_OPEN;
-        (void)WK_XCHG_PTR(&b->Slots[i], e);     /* publish only the complete record */
-        *object = e->Object;
-    } else ops->Free(e);
+        (void)WK_XCHG_PTR(&e->Object, nativeObject);
+        WhIrqPublish(e);
+        *object = nativeObject;
+    } else {
+        /* A partially connected ISR may already have published the entry.
+         * Native failure rolls back its ISRs, but lookups can still hold it. */
+        WhIrqClose(e, ops);
+        (void)WK_XCHG(&e->State, WH_IRQ_RETIRED);
+        WhIrqReclaim(table, ops, e);
+    }
     ops->Unserialize();
     return status;
 }
@@ -130,17 +242,22 @@ static __inline long WhIrqConnect(WH_IRQ_TABLE *table, const WH_IRQ_OPS *ops, vo
 static __inline int WhIrqAdmit(WH_IRQ_ENTRY *e)
 {
     if (!e) return 0;
-    (void)WK_ADD_FETCH(&e->Holders, 1);
+    (void)e->Ops->FetchAdd(&e->Holders, 1);
     if (WK_LOAD(&e->State) == WH_IRQ_OPEN) return 1;
-    (void)WK_ADD_FETCH(&e->Holders, -1);
+    (void)e->Ops->FetchAdd(&e->Holders, -1);
     return 0;
 }
 static __inline unsigned char WhIrqAcquire(WH_IRQ_TABLE *table, const WH_IRQ_OPS *ops,
                                          void *object, unsigned char current)
 {
-    WH_IRQ_ENTRY *e = WhIrqFind(table, object);
+    WH_IRQ_ENTRY *e;
     unsigned char old;
-    if (!WhIrqAdmit(e)) { ops->Refused(); return current; }
+    int admitted;
+    long epoch = WhIrqBeginRead(table, ops);
+    e = WhIrqFind(table, object);
+    admitted = WhIrqAdmit(e);
+    WhIrqEndRead(table, ops, epoch);
+    if (!admitted) { ops->Refused(); return current; }
     old = ops->Raise(e->Irql);
     ops->Lock(e->Lock);
     return old;
@@ -151,24 +268,28 @@ static __inline unsigned char WhIrqAcquire(WH_IRQ_TABLE *table, const WH_IRQ_OPS
  * acquire during its own disconnect) is logged at the acquire. */
 static __inline void WhIrqRelease(WH_IRQ_TABLE *table, const WH_IRQ_OPS *ops, void *object, unsigned char old)
 {
-    WH_IRQ_ENTRY *e = WhIrqFind(table, object);
-    if (!e || !WK_LOAD(&e->Holders)) { ops->Refused(); return; }
-    ops->Unlock(e->Lock);
-    ops->Lower(old);
-    (void)WK_ADD_FETCH(&e->Holders, -1);
+    WH_IRQ_ENTRY *e;
+    long epoch = WhIrqBeginRead(table, ops);
+    e = WhIrqFind(table, object);
+    if (e && WK_LOAD(&e->Holders)) {
+        ops->Unlock(e->Lock);
+        ops->Lower(old);
+        (void)ops->FetchAdd(&e->Holders, -1);
+    } else ops->Refused();
+    WhIrqEndRead(table, ops, epoch);
 }
 static __inline void WhIrqDisconnect(WH_IRQ_TABLE *table, const WH_IRQ_OPS *ops, void *object)
 {
     WH_IRQ_ENTRY *e;
     ops->Serialize();
     e = WhIrqFind(table, object);
-    if (e) {
-        (void)WK_XCHG(&e->State, WH_IRQ_CLOSING);
-        while (WK_LOAD(&e->Holders)) ops->Wait();
+    if (e && WK_LOAD_PTR(&e->Object) == object) {
+        WhIrqClose(e, ops);
         ops->Disconnect(object);
         (void)WK_XCHG(&e->State, WH_IRQ_RETIRED);
-        /* The entry and its lock remain readable for the host's lifetime. */
-    } else ops->Refused();
+        WhIrqReclaim(table, ops, e);
+    } else if (e) ops->Refused();          /* a processor's alias, not the object connected */
+    else ops->Disconnect(object);         /* not connected through the host: the kernel's own */
     ops->Unserialize();
 }
 
@@ -189,16 +310,25 @@ static __inline long WhApcValue(const volatile unsigned char *thread, const WH_A
     /* NT 3.1 and 4.0 decrement a dword; do not use the test host's long. */
     return (int)((unsigned)p[0] | ((unsigned)p[1] << 8) | ((unsigned)p[2] << 16) | ((unsigned)p[3] << 24));
 }
+
+static __inline void WhApcEnterNt31(volatile unsigned char *thread, const WH_APC_ID *id)
+{
+    --*(volatile int *)(thread + id->Offset);
+}
+
 static __inline int WhApcVerify(const WH_APC_ID *id, volatile unsigned char *thread,
                                 void (*enter)(void), void (*leave)(void))
 {
     int ok;
+    long baseline;
     if (!id || (id->Width != 1 && id->Width != 4) || !enter || !leave) return 0;
-    ok = WhApcValue(thread, id) == 0;
-    enter(); ok = ok && WhApcValue(thread, id) == -1;
-    enter(); ok = ok && WhApcValue(thread, id) == -2;
-    leave(); ok = ok && WhApcValue(thread, id) == -1;
-    leave(); ok = ok && WhApcValue(thread, id) == 0;
+    /* A newly created system worker may already be in a critical region. */
+    baseline = WhApcValue(thread, id);
+    if (baseline != 0 && baseline != -1) return 0;
+    enter(); ok = WhApcValue(thread, id) == baseline - 1;
+    enter(); ok = ok && WhApcValue(thread, id) == baseline - 2;
+    leave(); ok = ok && WhApcValue(thread, id) == baseline - 1;
+    leave(); ok = ok && WhApcValue(thread, id) == baseline;
     return ok;
 }
 /* Query a complete descriptor through a handle opened, read and closed in
@@ -207,6 +337,25 @@ static __inline int WhApcVerify(const WH_APC_ID *id, volatile unsigned char *thr
  * caller is the System process, on a system worker thread otherwise
  * (RunInSystem). A sizing race can enlarge it; every unsuccessful attempt
  * gives its buffer back. */
+enum WH_SECURITY_PROVIDER {
+    WhSecurityUnavailable, WhSecurityNative, WhSecurityZwCopy, WhSecurityNtCopy
+};
+
+static __inline enum WH_SECURITY_PROVIDER WhSecurityProvider(int get, int release,
+    int open, int zwQuery, int ntQuery, int previousMode, int earlyOptIn)
+{
+    if (get && release) return WhSecurityNative;
+    if (!open) return WhSecurityUnavailable;
+    if (zwQuery) return WhSecurityZwCopy;
+    if (earlyOptIn && ntQuery && previousMode) return WhSecurityNtCopy;
+    return WhSecurityUnavailable;
+}
+
+static __inline int WhSecurityQueryInContext(int system, int zwQuery, int kernelMode)
+{
+    return system && (zwQuery || kernelMode);
+}
+
 struct WH_SECURITY_OPS;
 typedef struct WH_SECURITY_WORK {
     const struct WH_SECURITY_OPS *Ops;
@@ -224,6 +373,7 @@ typedef struct WH_SECURITY_OPS {
     void (*Free)(void *buffer);
 } WH_SECURITY_OPS;
 #define WH_SECURITY_SMALL (-1073741789L) /* STATUS_BUFFER_TOO_SMALL */
+#define WH_SECURITY_NONE  (-1073741609L) /* STATUS_NO_SECURITY_ON_OBJECT */
 static __inline long WhSecurityWork(WH_SECURITY_WORK *work)
 {
     void *handle, *buffer = 0;
@@ -242,6 +392,10 @@ static __inline long WhSecurityWork(WH_SECURITY_WORK *work)
         bytes = needed;
     }
     work->Ops->Close(handle);
+    if (status == WH_SECURITY_NONE) {
+        if (buffer) work->Ops->Free(buffer);
+        return 0;
+    }
     if (status >= 0) {
         *work->Descriptor = buffer;
         *work->Allocated = buffer != 0;
@@ -293,6 +447,8 @@ static __inline long WhSecurityGet(const WH_SECURITY_OPS *ops, void *object, voi
     work.Object = object;
     work.Descriptor = descriptor;
     work.Allocated = allocated;
+    *descriptor = 0;
+    *allocated = 0;
     if (ops->InSystem()) return WhSecurityWork(&work);
     return ops->RunInSystem(&work);
 }

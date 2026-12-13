@@ -32,6 +32,8 @@ __declspec(dllimport) void __cdecl IoDeleteDevice(void);
 __declspec(dllimport) void __cdecl IoAllocateErrorLogEntry(void);
 __declspec(dllimport) void __cdecl IoWriteErrorLogEntry(void);
 __declspec(dllimport) void __cdecl IoFreeErrorLogEntry(void);
+__declspec(dllimport) void __cdecl MmMapLockedPages(void);
+__declspec(dllimport) void __cdecl MmMapLockedPagesSpecifyCache(void);
 
 const WKPB_ENTRY Wk120Overrides[] = {
     { "IoIsWdmVersionAvailable", (void *)&IoIsWdmVersionAvailable },
@@ -56,6 +58,8 @@ const WKPB_ENTRY Wk120Overrides[] = {
     { "IoAllocateErrorLogEntry", (void *)&IoAllocateErrorLogEntry },
     { "IoWriteErrorLogEntry", (void *)&IoWriteErrorLogEntry },
     { "IoFreeErrorLogEntry", (void *)&IoFreeErrorLogEntry },
+    { "MmMapLockedPages", (void *)&MmMapLockedPages },
+    { "MmMapLockedPagesSpecifyCache", (void *)&MmMapLockedPagesSpecifyCache },
 };
 const unsigned long Wk120OverrideCount = sizeof(Wk120Overrides) / sizeof(Wk120Overrides[0]);
 
@@ -271,6 +275,13 @@ const WKPB_ENTRY Wk120SystemUsbd[] = {
     { "USBD_RestoreDevice", (void *)&USBD_RestoreDevice },
     { "USBD_SetSuspendPowerState", (void *)&USBD_SetSuspendPowerState },
     { "USBD_WaitDeviceMutex", (void *)&USBD_WaitDeviceMutex },
+    /* Compatibility spellings reuse the statically imported plain stdcall cells. */
+    { "_USBD_CalculateUsbBandwidth@12", (void *)&USBD_CalculateUsbBandwidth },
+    { "_USBD_CreateConfigurationRequest@8", (void *)&USBD_CreateConfigurationRequest },
+    { "_USBD_GetInterfaceLength@8", (void *)&USBD_GetInterfaceLength },
+    { "_USBD_GetUSBDIVersion@4", (void *)&USBD_GetUSBDIVersion },
+    { "_USBD_ParseConfigurationDescriptor@12", (void *)&USBD_ParseConfigurationDescriptor },
+    { "_USBD_RegisterHcFilter@8", (void *)&USBD_RegisterHcFilter },
     { "_USBD_CreateConfigurationRequestEx@8", (void *)&Wk120Import__USBD_CreateConfigurationRequestEx_8 },
     { "_USBD_ParseConfigurationDescriptorEx@28", (void *)&Wk120Import__USBD_ParseConfigurationDescriptorEx_28 },
     { "_USBD_ParseDescriptors@16", (void *)&Wk120Import__USBD_ParseDescriptors_16 },

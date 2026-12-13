@@ -28,10 +28,15 @@
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#define _GNU_SOURCE
 #include <ntddk.h>
 #include <ks.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/mman.h>
+
+extern PVOID K_ReadOnlyBuffer, K_FailedMapAddress;
+extern unsigned K_ExpectedViolations;
 
 /* The image's source: the altered copies of the testing record replace it by -DSTREAM_C. */
 #ifndef STREAM_C
@@ -278,10 +283,21 @@ static struct {
     int HoldPower;                      /* SRB_CHANGE_POWER_STATE kept for the test */
     int HoldFormat;                     /* SRB_SET_DATA_FORMAT kept for the test */
     WKS_SRB *HeldFormat;
+    PIRP UnknownIrp;
+    NTSTATUS UnknownStatus;
+    ULONG FormatCapacity, FormatBytes;
+    NTSTATUS FormatStatus;
+    DEVICE_POWER_STATE PowerState;
     WKS_SRB *HeldPower;
     ULONG FailCommand;                  /* this command answered with FailStatus */
     NTSTATUS FailStatus;
     int HaveFail;
+    int FailInitializationCompleteAlloc;
+    int HoldInitialize;
+    unsigned InitializeTimeouts;
+    ULONG DescriptorSize;
+    int HeaderOnly;
+    ULONG StreamInfoBytes;
     int BadDescriptorSize;              /* SRB_INITIALIZE_DEVICE gives a size below the header's */
     int NoReadyOnReceive;               /* a read taken does not ask for the next */
     int CompleteInReceive;              /* a read given back inside HwReceivePacket */
@@ -401,11 +417,13 @@ static VOID WKS_STREAMAPI irqHigh(PVOID ext)
 {
     (void)ext;
     hardware.Priorities[3] = KeGetCurrentIrql();
+    CHECK(hardware.Interrupt.Busy);
 }
 
 static VOID WKS_STREAMAPI irqLowToHigh(PVOID ext)
 {
     hardware.Priorities[2] = KeGetCurrentIrql();
+    CHECK(hardware.Interrupt.Busy);
     StreamClassCallAtNewPriority(NULL, ext, WKS_PRIORITY_HIGH, irqHigh, ext);
 }
 
@@ -440,6 +458,8 @@ static BOOLEAN WKS_STREAMAPI miniInterrupt(PVOID ext)
     return TRUE;
 }
 
+static STRM_FILTER *checkFilterClose;
+
 static VOID WKS_STREAMAPI miniReceive(WKS_SRB *s)
 {
     LOGENT *e = &mlog[nlog < MAXLOG ? nlog++ : MAXLOG - 1];
@@ -449,8 +469,14 @@ static VOID WKS_STREAMAPI miniReceive(WKS_SRB *s)
     e->Irql = KeGetCurrentIrql();
     e->Locks = K_SpinLocksHeld();
     e->Inst = s->HwInstanceExtension;
+    if (checkFilterClose && s->Command == WKS_SRB_CLOSE_DEVICE_INSTANCE) {
+        CHECK(e->Inst == checkFilterClose->InstanceExt);
+        CHECK(checkFilterClose->CloseRequest == NULL);
+        checkFilterClose = NULL;
+    }
     e->Seq = ++K_Seq;
     if (mini.Uninited && s->Command != WKS_SRB_INITIALIZE_DEVICE) ++mini.AfterUninit;
+    if (s->Command == WKS_SRB_CHANGE_POWER_STATE) mini.PowerState = (DEVICE_POWER_STATE)s->CommandData.Value;
     if (mini.HaveFail && s->Command == mini.FailCommand) {
         srbDone(s, mini.FailStatus);
         return;
@@ -466,12 +492,20 @@ static VOID WKS_STREAMAPI miniReceive(WKS_SRB *s)
         mini.HardwareConfig = *c;
         mini.NumRanges = c->NumberOfAccessRanges;
         if (c->NumberOfAccessRanges) { mini.Range0Start = c->AccessRanges[0].RangeStart; mini.Range0Length = c->AccessRanges[0].RangeLength; }
-        c->StreamDescriptorSize = mini.BadDescriptorSize ? 4 : sizeof(DESCRIPTOR);
-        srbDone(s, STATUS_SUCCESS);
+        c->StreamDescriptorSize = mini.DescriptorSize ? mini.DescriptorSize :
+                                  (mini.BadDescriptorSize ? 4 : sizeof(DESCRIPTOR));
+        if (mini.HoldInitialize) s->TimeoutCounter = 1;
+        else srbDone(s, STATUS_SUCCESS);
         break;
     }
     case WKS_SRB_GET_STREAM_INFO:
-        buildDescriptor(s->CommandData.Pointer);
+        mini.StreamInfoBytes = s->NumberOfBytesToTransfer;
+        if (mini.DescriptorSize == sizeof(WKS_STREAM_HEADER)) {
+            WKS_STREAM_HEADER *h = s->CommandData.Pointer;
+            h->SizeOfHwStreamInformation = sizeof(WKS_STREAM_INFORMATION);
+            h->NumberOfStreams = mini.HeaderOnly ? 0 : 1;
+        } else buildDescriptor(s->CommandData.Pointer);
+        if (mini.FailInitializationCompleteAlloc) K_FailAllocAt = 3; /* after the two pin tables */
         srbDone(s, STATUS_SUCCESS);
         break;
     case WKS_SRB_UNINITIALIZE_DEVICE:
@@ -491,6 +525,24 @@ static VOID WKS_STREAMAPI miniReceive(WKS_SRB *s)
         if (mini.HoldPower) mini.HeldPower = s;
         else if (mini.PowerFromLow) StreamClassCallAtNewPriority(NULL, s->HwDeviceExtension, WKS_PRIORITY_LOW, lowAnswer, s);
         else srbDone(s, STATUS_SUCCESS);
+        break;
+    case WKS_SRB_UNKNOWN_STREAM_COMMAND:
+    case WKS_SRB_UNKNOWN_DEVICE_COMMAND:
+        mini.UnknownIrp = s->Irp;
+        if (s->Irp && NT_SUCCESS(mini.UnknownStatus)) ((PIRP)s->Irp)->IoStatus.Information = 7;
+        srbDone(s, mini.UnknownStatus);
+        break;
+    case WKS_SRB_GET_DATA_FORMAT:
+        mini.FormatCapacity = s->NumberOfBytesToTransfer;
+        CHECK(!!s->CommandData.OpenFormat == !!mini.FormatCapacity);
+        if (mini.FormatStatus == STATUS_NOT_IMPLEMENTED) {
+            srbDone(s, STATUS_NOT_IMPLEMENTED);
+            break;
+        }
+        if (NT_SUCCESS(mini.FormatStatus) && mini.FormatBytes <= mini.FormatCapacity)
+            memset(s->CommandData.OpenFormat, 0x5a, mini.FormatBytes);
+        s->NumberOfBytesToTransfer = mini.FormatBytes;
+        srbDone(s, mini.FormatStatus);
         break;
     case WKS_SRB_SET_DATA_FORMAT:
         if (mini.HoldFormat) mini.HeldFormat = s;
@@ -631,6 +683,7 @@ static void begin(DEV *x, int sync, int instanceSize)
     int i;
     K_Init();
     memset(&mini, 0, sizeof(mini));
+    mini.FormatStatus = STATUS_NOT_IMPLEMENTED;
     memset(&hardware, 0, sizeof(hardware));
     memset(hardware.Priorities, 0xff, sizeof(hardware.Priorities));
     mini.Sync = sync;
@@ -993,6 +1046,7 @@ static void unsynchronizedHardware(void)
     CHECK(nlog == 3 && mlog[0].Irql <= DISPATCH_LEVEL);
     K_Settle();
     CHECK(hardware.Priorities[0] == DISPATCH_LEVEL && hardware.Priorities[1] == PASSIVE_LEVEL);
+    CHECK(hardware.Priorities[2] == 8 && hardware.Priorities[3] == 8);
     hardware.Priorities[0] = (KIRQL)0xff;
     CHECK(KeSynchronizeExecution(&hardware.Interrupt, notifyFromMiniSync, x.D->Ext));
     K_Settle();
@@ -1173,6 +1227,7 @@ static void startStop(void)
     CHECK(addDev(&x) == STATUS_SUCCESS);
     CHECK(startDev(&x) == STATUS_SUCCESS);
     CHECK(x.D->Started && x.D->PinCount == 2);
+    CHECK(mini.StreamInfoBytes == sizeof(DESCRIPTOR));
     CHECK(nlog == 3 && mlog[0].Command == WKS_SRB_INITIALIZE_DEVICE && mlog[1].Command == WKS_SRB_GET_STREAM_INFO && mlog[2].Command == WKS_SRB_INITIALIZATION_COMPLETE);
     for (i = 0; i < nlog; ++i) CHECK(mlog[i].Irql == DISPATCH_LEVEL && mlog[i].Locks == 1);   /* under the class's synchronization */
     CHECK(K_InterfacesLive() == 2 && K_InterfacesOn() == 2);
@@ -1275,6 +1330,131 @@ static NTSTATUS setState(RIG *r, KSSTATE state)
     NTSTATUS st = sendNow(r->X.Fdo, irp);
     K_FreeIrp(irp);
     return st;
+}
+
+static void descriptorBuffer(void)
+{
+    DEV x;
+    int mode;
+    for (mode = 0; mode < 3; ++mode) {
+        begin(&x, 1, 0);
+        CHECK(addDev(&x) == STATUS_SUCCESS);
+        mini.DescriptorSize = mode == 2 ? MAX_DESCRIPTOR + 1 : sizeof(WKS_STREAM_HEADER);
+        mini.HeaderOnly = mode == 0;
+        CHECK(startDev(&x) == (mode == 0 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER));
+        if (mode == 0) CHECK(x.D->Started && x.D->PinCount == 0);
+        else CHECK(!x.D->Started && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 1);
+        CHECK(mini.StreamInfoBytes == (mode == 2 ? 0 : sizeof(WKS_STREAM_HEADER)));
+        removeDev(&x);
+        finish(&x, "descriptor buffer");
+    }
+}
+
+static void streamState(void)
+{
+    RIG r;
+    PIRP irp;
+    KSSTATE state;
+    PKSPROPERTY prop;
+    unsigned i;
+    const ULONG invalid[] = { 0, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET };
+    rigUp(&r, 0, 0);
+    CHECK(setState(&r, KSSTATE_PAUSE) == STATUS_SUCCESS);
+    CHECK(mini.State == KSSTATE_PAUSE && pinOf(r.Pin)->LastState == KSSTATE_PAUSE);
+    CHECK(setState(&r, (KSSTATE)(KSSTATE_RUN + 1)) == STATUS_INVALID_PARAMETER);
+    CHECK(setState(&r, (KSSTATE)-1) == STATUS_INVALID_PARAMETER);
+    for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        irp = sendPinState(r.Pin, KSSTATE_RUN, &state);
+        prop = irp->Stack[1].Parameters.DeviceIoControl.Type3InputBuffer;
+        prop->Flags = invalid[i];
+        CHECK(sendNow(r.X.Fdo, irp) == STATUS_INVALID_PARAMETER);
+        K_FreeIrp(irp);
+    }
+    CHECK(countCmd(WKS_SRB_SET_STREAM_STATE) == 1 && countCmd(WKS_SRB_GET_STREAM_STATE) == 0);
+    CHECK(mini.State == KSSTATE_PAUSE && pinOf(r.Pin)->LastState == KSSTATE_PAUSE);
+    cleanupAndClose(&r.X, r.Pin);
+    closeFile(&r.X, r.Filter);
+    removeDev(&r.X);
+    finish(&r.X, "stream state validation");
+}
+
+static VOID WKS_STREAMAPI initializeTimeout(WKS_SRB *s)
+{
+    CHECK(s->Command == WKS_SRB_INITIALIZE_DEVICE && s->TimeoutCounter == 0);
+    ++mini.InitializeTimeouts;
+    srbDone(s, STATUS_UNSUCCESSFUL);
+}
+
+static void startupRequests(void)
+{
+    DEV x;
+    int sync;
+    for (sync = 0; sync <= 1; ++sync) {
+        begin(&x, sync, 0);
+        CHECK(addDev(&x) == STATUS_SUCCESS);
+        x.D->Driver->Init.HwRequestTimeoutHandler = initializeTimeout;
+        mini.HoldInitialize = 1;
+        CHECK(startDev(&x) == STATUS_UNSUCCESSFUL);
+        CHECK(mini.InitializeTimeouts == 1 && !x.D->Started && !x.D->Ticking && !x.D->TickOutstanding);
+        CHECK(countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 0);
+        mini.HoldInitialize = 0;
+        mini.FailInitializationCompleteAlloc = 1;
+        CHECK(startDev(&x) == STATUS_INSUFFICIENT_RESOURCES);
+        CHECK(countCmd(WKS_SRB_INITIALIZATION_COMPLETE) == 0 && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 1);
+        CHECK(!x.D->Started && !x.D->Ticking && K_InterfacesLive() == 0);
+        mini.FailInitializationCompleteAlloc = 0;
+        CHECK(startDev(&x) == STATUS_SUCCESS);
+        CHECK(countCmd(WKS_SRB_INITIALIZATION_COMPLETE) == 1);
+        removeDev(&x);
+        finish(&x, "startup requests");
+    }
+}
+
+static void closeUnderMemoryPressure(void)
+{
+    DEV x;
+    NTSTATUS status;
+    PFILE_OBJECT filter, pin;
+    SIZE_T requestSize;
+    begin(&x, 1, 16);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    requestSize = round8(sizeof(STRM_REQ)) + x.D->Driver->Init.PerRequestExtensionSize;
+    K_FailAllocBytes = requestSize;
+    CHECK(startDev(&x) == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(!x.D->Started && countCmd(WKS_SRB_INITIALIZE_DEVICE) == 0);
+    CHECK(startDev(&x) == STATUS_SUCCESS);
+    K_FailAllocBytes = requestSize;
+    CHECK(!tOpenFilter(&x, &status) && status == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(countCmd(WKS_SRB_OPEN_DEVICE_INSTANCE) == 0);
+    filter = tOpenFilter(&x, &status);
+    CHECK(filter && status == STATUS_SUCCESS);
+    K_FailAllocBytes = requestSize;
+    CHECK(!tOpenPin(&x, filter, 0, &status) && status == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(countCmd(WKS_SRB_OPEN_STREAM) == 0 && x.D->PinOpen[0] == 0);
+    pin = tOpenPin(&x, filter, 0, &status);
+    CHECK(pin && status == STATUS_SUCCESS);
+    K_FailAllocBytes = requestSize;
+    cleanupAndClose(&x, pin);
+    CHECK(countCmd(WKS_SRB_CLOSE_STREAM) == 1 && K_FailAllocBytes == requestSize);
+    K_FailAllocBytes = requestSize;
+    checkFilterClose = filterOf(filter);
+    CHECK(checkFilterClose->CloseRequest != NULL);
+    closeFile(&x, filter);
+    CHECK(checkFilterClose == NULL);
+    checkFilterClose = NULL;
+    CHECK(countCmd(WKS_SRB_CLOSE_DEVICE_INSTANCE) == 1 && K_FailAllocBytes == requestSize);
+    K_FailAllocBytes = requestSize;
+    CHECK(pnp(&x, IRP_MN_STOP_DEVICE) == STATUS_SUCCESS);
+    CHECK(countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 1 && K_FailAllocBytes == requestSize);
+    K_FailAllocBytes = 0;
+    CHECK(startDev(&x) == STATUS_SUCCESS);
+    K_FailAllocBytes = requestSize;
+    CHECK(pnp(&x, IRP_MN_SURPRISE_REMOVAL) == STATUS_SUCCESS);
+    CHECK(countCmd(WKS_SRB_SURPRISE_REMOVAL) == 1 && K_FailAllocBytes == requestSize);
+    removeDev(&x);
+    CHECK(countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 2 && K_FailAllocBytes == requestSize);
+    K_FailAllocBytes = 0;
+    finish(&x, "close under memory pressure");
 }
 
 static void filterAndPins(void)
@@ -2097,6 +2277,28 @@ static int lateCreateCase(long at)
 
 static struct { int Calls; PVOID Ctx[8]; int Irql[8]; long Locks[8]; } tim;
 static DEV *timerDev;
+/* The tick fires and its DPC is queued when the stop comes, and KeRemoveQueueDpc would answer TRUE as NT 5 can while
+ * another processor takes the DPC to run it: the stop does not ask it, and waits for that DPC to return. */
+static void tickRace(void)
+{
+    DEV x;
+    begin(&x, 1, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    CHECK(startDev(&x) == STATUS_SUCCESS);
+    CHECK(x.D->Ticking && x.D->TickOutstanding == 1);
+    K_AdvanceHold(1000000);
+    CHECK(x.D->TickDpc.Queued);
+    K_RemoveQueueDpcRaces = 1;
+    CHECK(pnp(&x, IRP_MN_QUERY_STOP_DEVICE) == STATUS_SUCCESS);
+    CHECK(pnp(&x, IRP_MN_STOP_DEVICE) == STATUS_SUCCESS);
+    CHECK(!x.D->Ticking && x.D->TickOutstanding == 0 && !x.D->TickDpc.Queued);
+    K_RemoveQueueDpcRaces = 0;
+    K_Advance(5000000);
+    CHECK(x.D->TickOutstanding == 0 && !x.D->TickDpc.Queued);
+    removeDev(&x);
+    finish(&x, "tick race");
+}
+
 static int hookArmed;
 
 static VOID WKS_STREAMAPI timerRoutine(PVOID context)
@@ -2163,29 +2365,51 @@ static void staleTimer(void)
     K_Advance(200);
     CHECK(tim.Calls == 1 && tim.Ctx[0] == (PVOID)2);
 
-    /* Fired, its DPC queued, then cancelled: the DPC taken off the queue, the routine never runs. */
+    /* Fired, its DPC queued, then cancelled: the DPC is left to run (a fired timer's DPC is never taken back) and
+     * finds the timer cancelled; the routine never runs, and the holder's count comes back to zero. */
     memset(&tim, 0, sizeof(tim));
     sched(&x, 100, 1);
     K_AdvanceHold(100);
     CHECK(x.D->DevCb.TimerDpc.Queued);
     StreamClassScheduleTimer(NULL, x.D->Ext, 0, NULL, NULL);
-    CHECK(!x.D->DevCb.TimerDpc.Queued);
+    CHECK(x.D->DevCb.TimerDpc.Queued && x.D->Core.Cb.Outstanding == 1);
     K_Settle();
+    CHECK(x.D->Core.Cb.Outstanding == 0);
     K_Advance(1000);
     CHECK(tim.Calls == 0);
 
-    /* Fired, its DPC queued, set again and fired again before the DPC ran: one call, the new routine. */
+    /* The same with KeRemoveQueueDpc answering TRUE as NT 5 can while another processor takes the DPC to run it:
+     * the cancel does not count the DPC out, so the count does not go below zero when it runs. */
     memset(&tim, 0, sizeof(tim));
     sched(&x, 100, 1);
     K_AdvanceHold(100);
+    K_RemoveQueueDpcRaces = 1;
+    StreamClassScheduleTimer(NULL, x.D->Ext, 0, NULL, NULL);
+    CHECK(x.D->Core.Cb.Outstanding == 1);
+    K_Settle();
+    K_RemoveQueueDpcRaces = 0;
+    CHECK(x.D->Core.Cb.Outstanding == 0 && tim.Calls == 0);
+    K_Advance(1000);
+    CHECK(tim.Calls == 0);
+
+    /* Fired, its DPC queued, set again before the DPC ran: the new arming waits for the old DPC, which sets it, so
+     * it cannot fire into the DPC still queued; one call, the new routine, its time counted from that DPC. */
+    memset(&tim, 0, sizeof(tim));
+    sched(&x, 100, 1);
+    K_AdvanceHold(100);
+    K_RemoveQueueDpcRaces = 1;
     sched(&x, 50, 2);
     K_AdvanceHold(50);
     K_Settle();
-    CHECK(tim.Calls == 1 && tim.Ctx[0] == (PVOID)2);
+    K_RemoveQueueDpcRaces = 0;
+    CHECK(tim.Calls == 0 && x.D->Core.Cb.Outstanding == 1);
+    K_Advance(50);
+    CHECK(tim.Calls == 1 && tim.Ctx[0] == (PVOID)2 && x.D->Core.Cb.Outstanding == 0);
     K_Advance(1000);
     CHECK(tim.Calls == 1);
 
-    /* A DPC that left the queue, the timer set again and fired before the DPC took the lock: the DPC runs for the new expiry, once, and the DPC that expiry queued finds nothing. */
+    /* A DPC that left the queue, the timer set again before the DPC took the lock: the arming waits for that DPC,
+     * which runs for the old expiry and finds it replaced, then sets the new one; one call, the new routine. */
     memset(&tim, 0, sizeof(tim));
     sched(&x, 100, 1);
     K_AdvanceHold(100);
@@ -2193,7 +2417,9 @@ static void staleTimer(void)
     K_BeforeDpc = dpcHook;
     K_Settle();
     K_BeforeDpc = NULL;
-    CHECK(tim.Calls == 1 && tim.Ctx[0] == (PVOID)2);
+    CHECK(tim.Calls == 0);
+    K_Advance(1000);
+    CHECK(tim.Calls == 1 && tim.Ctx[0] == (PVOID)2 && x.D->Core.Cb.Outstanding == 0);
     K_Advance(1000);
     CHECK(tim.Calls == 1);
 
@@ -2491,6 +2717,9 @@ static void formatRace(void)
     K_Spawn("set-2", asyncSend, &set2);
     K_Settle();
     CHECK(!get.Done && !set2.Done && countCmd(WKS_SRB_SET_DATA_FORMAT) == 1);
+    /* The SRB queue also serializes delivery. Verify that neither competing
+     * operation could reach that queue before the format lock was released. */
+    CHECK(WksStreamRequests(pinOf(r.Pin)->Stream) == 1);
     s = mini.HeldFormat; mini.HeldFormat = NULL;
     srbDone(s, STATUS_SUCCESS);
     K_Settle();
@@ -2566,6 +2795,42 @@ static PIRP sendHeaders(DEV *x, PFILE_OBJECT pin, ULONG code, PVOID headers, ULO
     return irp;
 }
 
+static void mappingMock(void)
+{
+    /* XP DDK wdm.h MDL bits omitted from the STREAM.SYS shim. */
+    const CSHORT partial = 0x0010, partialMapped = 0x0020;
+    unsigned violations;
+    char data[16];
+    PMDL mdl;
+
+    K_Init();
+    mdl = IoAllocateMdl(data, sizeof(data), FALSE, FALSE, NULL);
+    CHECK(mdl != NULL);
+    if (!mdl) return;
+
+    violations = K_Violations;
+    K_ExpectedViolations = 1;
+    K_FailMapAt = 1;
+    CHECK(!MmMapLockedPagesSpecifyCache(mdl, KernelMode, MmCached, NULL, FALSE, NormalPagePriority));
+    CHECK(K_ExpectedViolations == 0 && K_Violations == violations + 1 && !K_FailedMapAddress);
+    K_ExpectedViolations = 0;
+    K_Violations = violations;
+
+    MmProbeAndLockPages(mdl, KernelMode, IoReadAccess);
+    CHECK(!MmMapLockedPagesSpecifyCache(mdl, KernelMode, MmCached, NULL, FALSE, NormalPagePriority));
+    CHECK(K_FailedMapAddress == data && K_MdlMapped() == 0);
+    K_FailMapAt = 0;
+
+    mdl->MdlFlags |= partial;
+    CHECK(MmMapLockedPagesSpecifyCache(mdl, KernelMode, MmCached, NULL, FALSE, NormalPagePriority) == data);
+    CHECK(mdl->MdlFlags & partialMapped);
+    MmUnmapLockedPages(data, mdl);
+    CHECK((mdl->MdlFlags & (partial | partialMapped | MDL_MAPPED_TO_SYSTEM_VA)) == partial);
+    MmUnlockPages(mdl);
+    IoFreeMdl(mdl);
+    CHECK(K_MdlLive() == 0 && K_MdlLocked() == 0 && K_MdlMapped() == 0 && K_Violations == violations);
+}
+
 static void dataPath(void)
 {
     RIG r;
@@ -2574,8 +2839,8 @@ static void dataPath(void)
     NTSTATUS st;
     MDL caller;
     PFILE_OBJECT w;
-    int pass;
     KSSTREAM_HEADER bad[2];
+    TWO *user;
 
     rigUp(&r, 1, 0);
     w = tOpenPin(&r.X, r.Filter, 1, &st);
@@ -2614,51 +2879,86 @@ static void dataPath(void)
     K_FreeIrp(irp);
     K_FailLockAt = 0;
 
-    /* A pair of frames: the MDLs chained in header order, the caller's own chain put back, the address as the page starts or not. */
-    for (pass = 0; pass < 2; ++pass) {
-        K_MapAtPageStart = pass;
-        memset(&t, 0, sizeof(t));
-        memset(t.A, 0xEE, sizeof(t.A)); memset(t.B, 0xEE, sizeof(t.B));
-        t.H[0].Size = t.H[1].Size = sizeof(KSSTREAM_HEADER);
-        t.H[0].FrameExtent = 64; t.H[0].Data = t.A;
-        t.H[1].FrameExtent = 32; t.H[1].Data = t.B;
-        memset(&caller, 0, sizeof(caller));
-        caller.Owner = 1;
-        nlog = 0;
-        irp = newIrp(IRP_MJ_DEVICE_CONTROL, 0, r.Pin);
-        irp->MdlAddress = &caller;
-        irp->Stack[1].Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_READ_STREAM;
-        irp->Stack[1].Parameters.DeviceIoControl.OutputBufferLength = sizeof(t.H);
-        irp->UserBuffer = t.H;
-        CHECK(sendNow(r.X.Fdo, irp) == STATUS_PENDING);
-        CHECK(mini.ChainLen == 2 && mini.ChainSeen[0]->ByteCount == 64 && mini.ChainSeen[1]->ByteCount == 32);
-        CHECK(mini.ChainSeen[0]->Next == mini.ChainSeen[1] && mini.ChainSeen[1]->Next == NULL);
-        CHECK(mini.MappedSeen[0] == t.A && mini.MappedSeen[1] == t.B);
-        CHECK(irp->MdlAddress == mini.ChainSeen[0]);                    /* the class's chain in place of the caller's while the minidriver holds it */
-        /* The caller changes its header array: the copy's values stand. */
-        t.H[0].FrameExtent = 9999; t.H[0].Data = NULL; t.H[1].DataUsed = 12345;
-        readFinish(srbOf(irp), STATUS_SUCCESS);
-        K_Settle();
-        completedChecks(irp, STATUS_SUCCESS);
-        CHECK(irp->MdlAtCompletion == &caller);
-        CHECK(irp->IoStatus.Information == sizeof(t.H));
-        CHECK(t.H[0].FrameExtent == 64 && t.H[0].DataUsed == 64 && t.H[1].DataUsed == 32 && t.H[0].Data == NULL && t.H[1].Data == t.B);
-        CHECK(t.A[0] == 0x50 && t.A[63] == 0x50 && t.B[0] == 0x51 && t.B[31] == 0x51);
-        CHECK(K_MdlLive() == 0 && K_MdlLocked() == 0 && K_MdlMapped() == 0);
-        K_FreeIrp(irp);
+    t.H[1].Size = sizeof(KSSTREAM_HEADER); t.H[1].FrameExtent = 32; t.H[1].Data = t.B;
+    user = mmap((PVOID)0x10000000UL, sizeof(*user), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(user != MAP_FAILED && (ULONG_PTR)user < USER_LIMIT - sizeof(*user));
+    if (user == MAP_FAILED || (ULONG_PTR)user >= USER_LIMIT - sizeof(*user)) {
+        if (user != MAP_FAILED) munmap(user, sizeof(*user));
+        goto cleanup;
     }
-    K_MapAtPageStart = 0;
+    *user = t;
+    user->H[0].Data = user->A;
+    user->H[1].Data = user->B;
+    K_FailMapAt = 3;                  /* The header array and first frame map before the second frame fails. */
+    irp = sendHeaders(&r.X, r.Pin, IOCTL_KS_READ_STREAM, user, sizeof(user->H), UserMode, &st);
+    CHECK(K_FailedMapAddress == user->B);
+    CHECK(st == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(K_MdlLive() == 0 && K_MdlLocked() == 0 && K_MdlMapped() == 0 && r.X.D->CompletePending == 0);
+    CHECK(K_LegacyMapCalls == 0 && countCmd(WKS_SRB_READ_DATA) == 0);
+    if (st == STATUS_PENDING) { readFinish(srbOf(irp), STATUS_SUCCESS); K_Settle(); }
+    K_FreeIrp(irp);
+    K_FailMapAt = 0;
 
-    /* A write: the bytes used locked, and nothing filled. */
+    /* A pair of frames at their byte-offset addresses, chained in header order. */
     memset(&t, 0, sizeof(t));
-    t.H[0].Size = sizeof(KSSTREAM_HEADER); t.H[0].FrameExtent = 64; t.H[0].DataUsed = 16; t.H[0].Data = t.A;
-    irp = sendHeaders(&r.X, w, IOCTL_KS_WRITE_STREAM, &t, sizeof(KSSTREAM_HEADER), KernelMode, &st);
-    CHECK(st == STATUS_PENDING && mini.ChainLen == 1 && mini.ChainSeen[0]->ByteCount == 16);
+    memset(t.A, 0xEE, sizeof(t.A)); memset(t.B, 0xEE, sizeof(t.B));
+    t.H[0].Size = t.H[1].Size = sizeof(KSSTREAM_HEADER);
+    t.H[0].FrameExtent = 64; t.H[0].Data = t.A;
+    t.H[1].FrameExtent = 32; t.H[1].Data = t.B;
+    memset(&caller, 0, sizeof(caller));
+    caller.Owner = 1;
+    nlog = 0;
+    irp = newIrp(IRP_MJ_DEVICE_CONTROL, 0, r.Pin);
+    irp->MdlAddress = &caller;
+    irp->Stack[1].Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_READ_STREAM;
+    irp->Stack[1].Parameters.DeviceIoControl.OutputBufferLength = sizeof(t.H);
+    irp->UserBuffer = t.H;
+    CHECK(sendNow(r.X.Fdo, irp) == STATUS_PENDING);
+    CHECK(mini.ChainLen == 2 && mini.ChainSeen[0]->ByteCount == 64 && mini.ChainSeen[1]->ByteCount == 32);
+    CHECK(mini.ChainSeen[0]->Next == mini.ChainSeen[1] && mini.ChainSeen[1]->Next == NULL);
+    CHECK(mini.MappedSeen[0] == t.A && mini.MappedSeen[1] == t.B);
+    CHECK(irp->MdlAddress == mini.ChainSeen[0]);                    /* the class's chain in place of the caller's while the minidriver holds it */
+    /* The caller changes its header array: the copy's values stand. */
+    t.H[0].FrameExtent = 9999; t.H[0].Data = NULL; t.H[1].DataUsed = 12345;
     readFinish(srbOf(irp), STATUS_SUCCESS);
     K_Settle();
     completedChecks(irp, STATUS_SUCCESS);
-    CHECK(t.H[0].DataUsed == 16 && K_MdlLive() == 0);
+    CHECK(irp->MdlAtCompletion == &caller);
+    CHECK(irp->IoStatus.Information == sizeof(t.H));
+    CHECK(t.H[0].FrameExtent == 64 && t.H[0].DataUsed == 64 && t.H[1].DataUsed == 32 && t.H[0].Data == NULL && t.H[1].Data == t.B);
+    CHECK(t.A[0] == 0x50 && t.A[63] == 0x50 && t.B[0] == 0x51 && t.B[31] == 0x51);
+    CHECK(K_MdlLive() == 0 && K_MdlLocked() == 0 && K_MdlMapped() == 0);
     K_FreeIrp(irp);
+
+    /* A write accepts a read-only header and leaves it untouched at completion. */
+    memset(user, 0, sizeof(*user));
+    user->H[0].Size = sizeof(KSSTREAM_HEADER); user->H[0].FrameExtent = 64;
+    user->H[0].DataUsed = 16; user->H[0].Data = user->A;
+    CHECK(mprotect(user, sizeof(*user), PROT_READ) == 0);
+    K_ReadOnlyBuffer = user->H;
+    irp = sendHeaders(&r.X, r.Pin, IOCTL_KS_READ_STREAM, user, sizeof(KSSTREAM_HEADER), UserMode, &st);
+    CHECK(st == STATUS_INVALID_USER_BUFFER);
+    if (st == STATUS_PENDING) {
+        CHECK(mprotect(user, sizeof(*user), PROT_READ | PROT_WRITE) == 0);
+        readFinish(srbOf(irp), STATUS_CANCELLED);
+        K_Settle();
+        CHECK(mprotect(user, sizeof(*user), PROT_READ) == 0);
+    }
+    K_FreeIrp(irp);
+    irp = sendHeaders(&r.X, w, IOCTL_KS_WRITE_STREAM, user, sizeof(KSSTREAM_HEADER), UserMode, &st);
+    CHECK(st == STATUS_PENDING && mini.ChainLen == 1 && mini.ChainSeen[0]->ByteCount == 16);
+    if (st == STATUS_PENDING) {
+        srbOf(irp)->NumberOfBytesToTransfer = 9;
+        ((PKSSTREAM_HEADER)srbOf(irp)->CommandData.Pointer)->DataUsed = 8;
+        readFinish(srbOf(irp), STATUS_SUCCESS);
+        K_Settle();
+        completedChecks(irp, STATUS_SUCCESS);
+        CHECK(irp->IoStatus.Information == 9 && user->H[0].DataUsed == 16 && K_MdlLive() == 0);
+    }
+    K_FreeIrp(irp);
+    K_ReadOnlyBuffer = NULL;
+    CHECK(munmap(user, sizeof(*user)) == 0);
+cleanup:
     cleanupAndClose(&r.X, w);
     cleanupAndClose(&r.X, r.Pin);
     closeFile(&r.X, r.Filter);
@@ -2754,6 +3054,298 @@ static void lateCreates(void)
     CHECK(at > 6 && taken > 3);
 }
 
+static void powerVeto(void)
+{
+    static const NTSTATUS answers[] = { STATUS_IO_DEVICE_ERROR, STATUS_NOT_IMPLEMENTED,
+                                        STATUS_UNSUCCESSFUL, STATUS_SUCCESS };
+    DEV x;
+    PIRP irp;
+    unsigned i;
+    begin(&x, 1, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS && startDev(&x) == STATUS_SUCCESS);
+    mini.HaveFail = 1;
+    mini.FailCommand = WKS_SRB_CHANGE_POWER_STATE;
+    for (i = 0; i < sizeof(answers) / sizeof(answers[0]); ++i) {
+        int sets = K_PoSetState, starts = K_PoStartNext;
+        long seq = lowerPowerSeq;
+        DEVICE_POWER_STATE requested = PowerDeviceD3;
+        mini.FailStatus = answers[i];
+        irp = powerIrp(requested);
+        CHECK(sendPowerAt(&x, irp, DISPATCH_LEVEL) == STATUS_PENDING);
+        K_Settle();
+        CHECK(irp->Completed == 1 && mini.PowerState == requested && K_PoStartNext == starts + 1);
+        if (mini.FailStatus == STATUS_IO_DEVICE_ERROR) {
+            CHECK(irp->IoStatus.Status == STATUS_IO_DEVICE_ERROR);
+            CHECK(K_PoSetState == sets && lowerPowerSeq == seq);
+        } else {
+            CHECK(irp->IoStatus.Status == STATUS_SUCCESS);
+            CHECK(K_PoSetState == sets + 1 && lowerPowerSeq > seq);
+        }
+        K_FreeIrp(irp);
+    }
+    mini.FailStatus = STATUS_IO_DEVICE_ERROR;
+    irp = powerIrp(PowerDeviceD0);
+    CHECK(sendNow(x.Fdo, irp) == STATUS_PENDING);
+    K_Settle();
+    CHECK(irp->Completed == 1 && irp->IoStatus.Status == STATUS_SUCCESS && mini.PowerState == PowerDeviceD0);
+    CHECK(K_PoSetState == 4 && K_PoStartNext == 5);
+    K_FreeIrp(irp);
+    removeDev(&x);
+    finish(&x, "power: minidriver veto");
+}
+
+static void formatGet(void)
+{
+    static const struct { NTSTATUS Status; ULONG Capacity, Bytes, Information; } cases[] = {
+        { STATUS_SUCCESS, sizeof(KSDATAFORMAT), 20, 20 },
+        { STATUS_BUFFER_OVERFLOW, 0, 96, 96 },
+        { STATUS_BUFFER_TOO_SMALL, sizeof(KSDATAFORMAT), 96, 96 },
+        { STATUS_UNSUCCESSFUL, sizeof(KSDATAFORMAT), 96, 0 },
+        { STATUS_NOT_IMPLEMENTED, sizeof(KSDATAFORMAT), 0, sizeof(KSDATAFORMAT) },
+        { STATUS_NOT_IMPLEMENTED, 0, 0, sizeof(KSDATAFORMAT) },
+        { STATUS_NOT_IMPLEMENTED, 8, 0, 0 },
+        { STATUS_SUCCESS, 8, 96, 0 },
+    };
+    RIG r;
+    KSPROPERTY prop;
+    KSDATAFORMAT format;
+    PIRP irp;
+    unsigned i;
+    rigUp(&r, 1, 0);
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        NTSTATUS expected = cases[i].Status;
+        mini.FormatStatus = expected;
+        mini.FormatBytes = cases[i].Bytes;
+        mini.FormatCapacity = (ULONG)-1;
+        memset(&format, 0xee, sizeof(format));
+        irp = sendPinFormat(r.Pin, KSPROPERTY_TYPE_GET, &prop, &format);
+        irp->Stack[1].Parameters.DeviceIoControl.OutputBufferLength = cases[i].Capacity;
+        if (expected == STATUS_NOT_IMPLEMENTED)
+            expected = !cases[i].Capacity ? STATUS_BUFFER_OVERFLOW :
+                       cases[i].Capacity < sizeof(format) ? STATUS_BUFFER_TOO_SMALL : STATUS_SUCCESS;
+        else if (NT_SUCCESS(expected) && cases[i].Bytes > cases[i].Capacity) expected = STATUS_INVALID_BUFFER_SIZE;
+        CHECK(sendNow(r.X.Fdo, irp) == expected);
+        CHECK(countCmd(WKS_SRB_GET_DATA_FORMAT) == (int)i + 1 && mini.FormatCapacity == cases[i].Capacity);
+        CHECK(irp->IoStatus.Information == cases[i].Information);
+        if (i == 0) {
+            CHECK(((UCHAR *)&format)[19] == 0x5a && ((UCHAR *)&format)[20] == 0xee);
+        } else if (i == 4) CHECK(format.FormatSize == sizeof(format));
+        else CHECK(((UCHAR *)&format)[0] == 0xee);
+        K_FreeIrp(irp);
+    }
+    irp = sendPinFormat(r.Pin, KSPROPERTY_TYPE_GET, &prop, &format);
+    K_FailAllocAt = 2;   /* property buffer succeeds, SRB allocation fails */
+    CHECK(sendNow(r.X.Fdo, irp) == STATUS_INSUFFICIENT_RESOURCES && irp->IoStatus.Information == 0);
+    CHECK(countCmd(WKS_SRB_GET_DATA_FORMAT) == (int)i);
+    K_FreeIrp(irp);
+    cleanupAndClose(&r.X, r.Pin);
+    closeFile(&r.X, r.Filter);
+    removeDev(&r.X);
+    finish(&r.X, "format: minidriver get");
+}
+
+static void unknownControls(void)
+{
+    static const NTSTATUS answers[] = { STATUS_SUCCESS, STATUS_NOT_IMPLEMENTED, STATUS_UNSUCCESSFUL };
+    static const UCHAR majors[] = { IRP_MJ_DEVICE_CONTROL, IRP_MJ_INTERNAL_DEVICE_CONTROL };
+    RIG r;
+    unsigned kind, major, i;
+    rigUp(&r, 1, 8);
+    for (kind = 0; kind < 2; ++kind) {
+        ULONG command = kind ? 0x008 : 0x10a;  /* XP DDK SRB_COMMAND */
+        PFILE_OBJECT file = kind ? r.Pin : r.Filter;
+        for (major = 0; major < sizeof(majors); ++major) {
+            for (i = 0; i < sizeof(answers) / sizeof(answers[0]); ++i) {
+                PIRP irp = newIrp(majors[major], 0, file);
+                NTSTATUS status;
+                KIRQL old;
+                int count = countCmd(command);
+                irp->Stack[1].Parameters.DeviceIoControl.IoControlCode = 0xeeee;
+                mini.UnknownIrp = NULL;
+                mini.UnknownStatus = answers[i];
+                KeRaiseIrql(major ? DISPATCH_LEVEL : PASSIVE_LEVEL, &old);
+                status = K_Send(r.X.Fdo, irp);
+                KeLowerIrql(old);
+                CHECK(status == STATUS_PENDING);
+                K_Settle();
+                CHECK(mini.UnknownIrp == irp && countCmd(command) == count + 1);
+                CHECK(irp->Completed == 1 &&
+                      irp->IoStatus.Status == (i == 1 ? STATUS_INVALID_DEVICE_REQUEST : answers[i]));
+                CHECK(irp->IoStatus.Information == (i == 0 ? 7 : 0));
+                K_FreeIrp(irp);
+            }
+        }
+    }
+    {
+        PIRP irp = newIrp(IRP_MJ_DEVICE_CONTROL, 0, r.Pin);
+        irp->Stack[1].Parameters.DeviceIoControl.IoControlCode = 0xeeee;
+        K_FailAllocAt = 1;
+        CHECK(sendNow(r.X.Fdo, irp) == STATUS_INSUFFICIENT_RESOURCES);
+        CHECK(countCmd(WKS_SRB_UNKNOWN_STREAM_COMMAND) == 6);
+        K_FreeIrp(irp);
+    }
+    {
+        PIRP irp = newIrp(IRP_MJ_QUERY_INFORMATION, 0, r.Pin);
+        CHECK(!NT_SUCCESS(sendNow(r.X.Fdo, irp)));
+        CHECK(countCmd(WKS_SRB_UNKNOWN_STREAM_COMMAND) == 6 && countCmd(WKS_SRB_UNKNOWN_DEVICE_COMMAND) == 6);
+        K_FreeIrp(irp);
+    }
+    cleanupAndClose(&r.X, r.Pin);
+    closeFile(&r.X, r.Filter);
+    removeDev(&r.X);
+    finish(&r.X, "unknown stream and device controls");
+}
+
+static void unknownPnp(void)
+{
+    static const NTSTATUS answers[] = { STATUS_SUCCESS, STATUS_NOT_IMPLEMENTED, STATUS_UNSUCCESSFUL };
+    DEV x;
+    unsigned i;
+    begin(&x, 1, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS && startDev(&x) == STATUS_SUCCESS);
+    for (i = 0; i < sizeof(answers) / sizeof(answers[0]); ++i) {
+        PIRP irp = newIrp(IRP_MJ_PNP, 0xff, NULL);
+        mini.UnknownIrp = NULL;
+        mini.UnknownStatus = answers[i];
+        lower.Mode = i == 0 ? 0 : (i == 1 ? 1 : 2);
+        lower.Status = STATUS_INVALID_PARAMETER;
+        CHECK(sendNow(x.Fdo, irp) == (i == 0 ? STATUS_SUCCESS : i == 1 ? STATUS_PENDING : lower.Status));
+        K_Settle();
+        CHECK(mini.UnknownIrp == irp && countCmd(0x10a) == (int)i + 1 && irp->Completed == 1);
+        CHECK(irp->IoStatus.Status == (i == 0 ? STATUS_SUCCESS : lower.Status));
+        K_FreeIrp(irp);
+    }
+    lower.Mode = 0;
+    K_FailAllocAt = 1;
+    CHECK(pnp(&x, 0xff) == STATUS_SUCCESS && countCmd(WKS_SRB_UNKNOWN_DEVICE_COMMAND) == (int)i);
+    removeDev(&x);
+    finish(&x, "unknown PnP requests");
+}
+
+static struct {
+    int Count;
+    ULONG Values[16];
+    KIRQL Irql[16];
+    long Locks[16];
+    KEVENT Release;
+} priorityLog;
+
+static VOID WKS_STREAMAPI recordPriority(PVOID context)
+{
+    int index = priorityLog.Count++;
+    CHECK(index < 16);
+    if (index >= 16) return;
+    priorityLog.Values[index] = (ULONG)(ULONG_PTR)context;
+    priorityLog.Irql[index] = KeGetCurrentIrql();
+    priorityLog.Locks[index] = K_SpinLocksHeld();
+}
+
+static VOID WKS_STREAMAPI holdPriority(PVOID context)
+{
+    recordPriority(context);
+    KeWaitForSingleObject(&priorityLog.Release, Executive, KernelMode, FALSE, NULL);
+}
+
+static void enqueuePriority(DEV *x, WKS_STREAM_OBJECT *stream, ULONG priority, ULONG context)
+{
+    StreamClassCallAtNewPriority(stream, x->D->Ext, priority, recordPriority, (PVOID)(ULONG_PTR)context);
+}
+
+static void priorityFifo(void)
+{
+    RIG r;
+    ASYNC close;
+    WKS_STREAM_OBJECT *stream;
+    unsigned i;
+    static const ULONG priorities[] = { WKS_PRIORITY_HIGH, WKS_PRIORITY_LOW, WKS_PRIORITY_DISPATCH,
+                                         WKS_PRIORITY_LOW_TO_HIGH };
+    rigUp(&r, 0, 0);
+    memset(&priorityLog, 0, sizeof(priorityLog));
+    stream = &pinOf(r.Pin)->Stream->Object;
+    for (i = 0; i < sizeof(priorities) / sizeof(priorities[0]); ++i)
+        enqueuePriority(&r.X, stream, priorities[i], i);
+    enqueuePriority(&r.X, stream, WKS_PRIORITY_LOW_TO_HIGH + 1, 40);
+    StreamClassCallAtNewPriority(stream, r.X.D->Ext, WKS_PRIORITY_LOW, NULL, NULL);
+    StreamClassCallAtNewPriority(NULL, NULL, WKS_PRIORITY_LOW, recordPriority, NULL);
+    K_FailAllocAt = 1;
+    enqueuePriority(&r.X, stream, WKS_PRIORITY_LOW, 41);
+    K_Settle();
+    CHECK(priorityLog.Count == 4);
+    for (i = 0; i < sizeof(priorities) / sizeof(priorities[0]); ++i) {
+        ULONG priority = priorities[i];
+        CHECK(priorityLog.Values[i] == i);
+        CHECK(priorityLog.Irql[i] == (priority == WKS_PRIORITY_LOW ? PASSIVE_LEVEL : DISPATCH_LEVEL));
+        CHECK(priorityLog.Locks[i] == (priority == WKS_PRIORITY_HIGH || priority == WKS_PRIORITY_LOW_TO_HIGH));
+    }
+
+    memset(&close, 0, sizeof(close));
+    close.X = &r.X;
+    close.File = r.Pin;
+    KeInitializeEvent(&priorityLog.Release, NotificationEvent, FALSE);
+    StreamClassCallAtNewPriority(stream, r.X.D->Ext, WKS_PRIORITY_LOW, holdPriority, (PVOID)4);
+    enqueuePriority(&r.X, stream, WKS_PRIORITY_HIGH, 5);
+    enqueuePriority(&r.X, stream, WKS_PRIORITY_LOW, 6);
+    K_Settle();
+    CHECK(priorityLog.Count == 5 && priorityLog.Values[4] == 4);
+    K_Spawn("close with Low running", asyncCleanupClose, &close);
+    K_Settle();
+    CHECK(!close.Done && countCmd(WKS_SRB_CLOSE_STREAM) == 1);
+    enqueuePriority(&r.X, stream, WKS_PRIORITY_LOW, 7);
+    enqueuePriority(&r.X, NULL, WKS_PRIORITY_DISPATCH, 8);
+    KeSetEvent(&priorityLog.Release, IO_NO_INCREMENT, FALSE);
+    K_Settle();
+    K_WaitFor(asyncDone, &close, "priority drain to finish");
+    CHECK(priorityLog.Count == 6 && priorityLog.Values[5] == 8);
+    closeFile(&r.X, r.Filter);
+
+    memset(&close, 0, sizeof(close));
+    close.X = &r.X;
+    KeInitializeEvent(&priorityLog.Release, NotificationEvent, FALSE);
+    StreamClassCallAtNewPriority(NULL, r.X.D->Ext, WKS_PRIORITY_LOW, holdPriority, (PVOID)9);
+    enqueuePriority(&r.X, NULL, WKS_PRIORITY_HIGH, 10);
+    K_Settle();
+    CHECK(priorityLog.Count == 7 && priorityLog.Values[6] == 9);
+    K_Spawn("remove with Low running", asyncRemove, &close);
+    K_Settle();
+    CHECK(!close.Done && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 1);
+    KeSetEvent(&priorityLog.Release, IO_NO_INCREMENT, FALSE);
+    K_WaitFor(asyncDone, &close, "device priority drain to finish");
+    CHECK(priorityLog.Count == 7 && close.Status == STATUS_SUCCESS);
+    finish(&r.X, "priority FIFO and close drain");
+}
+
+static BOOLEAN NTAPI queueInterruptPair(PVOID context)
+{
+    DEV *x = context;
+    /* Enter as the adapter ISR for two requests before its DPC runs. */
+    x->D->IrqOwner = KeGetCurrentThread();
+    enqueuePriority(x, NULL, WKS_PRIORITY_HIGH, 1);
+    enqueuePriority(x, NULL, WKS_PRIORITY_LOW_TO_HIGH, 2);
+    enqueuePriority(x, NULL, WKS_PRIORITY_LOW, 99); /* DIRQL reserve exhausted until the DPC */
+    x->D->IrqOwner = NULL;
+    irqKick(x->D);
+    return TRUE;
+}
+
+static void interruptPriorityFifo(void)
+{
+    DEV x;
+    begin(&x, 0, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    x.D->Driver->Init.HwInterrupt = miniInterrupt;
+    CHECK(startHardware(&x) == STATUS_SUCCESS);
+    memset(&priorityLog, 0, sizeof(priorityLog));
+    CHECK(KeSynchronizeExecution(&hardware.Interrupt, queueInterruptPair, &x));
+    enqueuePriority(&x, NULL, WKS_PRIORITY_DISPATCH, 3);
+    K_Settle();
+    CHECK(priorityLog.Count == 3 && priorityLog.Values[0] == 1 &&
+          priorityLog.Values[1] == 2 && priorityLog.Values[2] == 3);
+    CHECK(priorityLog.Irql[0] == 8 && priorityLog.Irql[1] == 8 && priorityLog.Irql[2] == DISPATCH_LEVEL);
+    removeDev(&x);
+    CHECK(!hardware.Lines);
+    finish(&x, "interrupt priority FIFO");
+}
+
 typedef struct { const char *Name; void (*Run)(void); } CASE;
 static const CASE cases[] = {
     { "hardware", hardwareStream }, { "unsynchronizedHardware", unsynchronizedHardware },
@@ -2762,10 +3354,14 @@ static const CASE cases[] = {
     { "addDeviceThreadFails", addDeviceThreadFails }, { "startStop", startStop }, { "filterAndPins", filterAndPins },
     { "readsPending", readsPending }, { "completionThread", completionThread_ }, { "shares", shares }, { "sweeps", sweeps },
     { "teardown", teardown }, { "teardownHook", teardownHook }, { "admission", admission }, { "lateCreate", lateCreates },
-    { "staleTimer", staleTimer }, { "power", power }, { "dataPath", dataPath }, { "lowerDriver", lowerDriver },
+    { "staleTimer", staleTimer }, { "tickRace", tickRace }, { "power", power }, { "mappingMock", mappingMock }, { "dataPath", dataPath }, { "lowerDriver", lowerDriver },
     { "createVsRemoval", createVsRemoval }, { "powerVsRemoval", powerVsRemoval },
     { "powerDispatchVsRemoval", powerDispatchVsRemoval }, { "formatRace", formatRace },
-    { "formatAllocFails", formatAllocFails },
+    { "formatAllocFails", formatAllocFails }, { "streamState", streamState },
+    { "descriptorBuffer", descriptorBuffer }, { "closeUnderMemoryPressure", closeUnderMemoryPressure },
+    { "startupRequests", startupRequests }, { "powerVeto", powerVeto },
+    { "priorityFifo", priorityFifo }, { "interruptPriorityFifo", interruptPriorityFifo },
+    { "formatGet", formatGet }, { "unknownControls", unknownControls }, { "unknownPnp", unknownPnp },
 };
 
 int main(int argc, char **argv)

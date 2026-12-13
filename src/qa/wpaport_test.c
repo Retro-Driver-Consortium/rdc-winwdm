@@ -88,6 +88,21 @@ typedef struct {
 
     int failOpen;
     int failControl;
+
+    unsigned long holdingResult;         /* HOLDING: 0 answers WKN_WPA_OK */
+    unsigned holdingProbing;             /* HOLDING answers PROBING this many times first */
+    unsigned long holdingFlags;
+    int noHold;                          /* a door of 2000 built before HOLDING and RESUME */
+    unsigned pauses;
+    unsigned long holdingGeneration;
+    unsigned long holdingAdapter;
+    int holdingShort;
+    unsigned long resumeResult;          /* RESUME: 0 answers WKN_WPA_OK */
+    unsigned long resumedWith;
+    unsigned long bindingResult;         /* BINDING: 0 answers WKN_WPA_OK with bindingName */
+    char bindingName[WKN_WPA_NAME];
+    int bindingUnterminated;
+    int noBinding;                       /* a door before the control: the call fails */
 } MODEL;
 
 static void modelReset(MODEL *m)
@@ -146,6 +161,8 @@ static int modelControl(void *ctx, void *handle, unsigned long code, const void 
     *outLength = 0;
     if (m->failControl)
         return 0;
+    if (m->noHold && (code == WKN_WPA_HOLDING || code == WKN_WPA_RESUME))
+        return 0;                        /* an unknown control fails the call */
 
     switch (code) {
     case WKN_WPA_LIST: {
@@ -286,6 +303,57 @@ static int modelControl(void *ctx, void *handle, unsigned long code, const void 
         *outLength = sizeof r;
         return 1;
     }
+    case WKN_WPA_HOLDING: {
+        WKN_WPA_HOLDING_REPLY r;
+        memset(&r, 0, sizeof r);
+        r.Reply.Result = m->holdingResult ? m->holdingResult : WKN_WPA_OK;
+        if (m->holdingProbing) {
+            --m->holdingProbing;
+            r.Reply.Result = WKN_WPA_PROBING;
+        }
+        if (r.Reply.Result != WKN_WPA_OK) {
+            memcpy(out, &r, sizeof r.Reply);
+            *outLength = sizeof r.Reply;
+            return 1;
+        }
+        r.Adapter = m->holdingAdapter;
+        r.Generation = m->holdingGeneration;
+        r.Flags = m->holdingFlags;
+        memcpy(r.Current, m->current, 6);
+        strcpy(r.Name, "{0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9}");
+        memcpy(out, &r, sizeof r);
+        *outLength = m->holdingShort ? sizeof r - 1 : sizeof r;
+        return 1;
+    }
+    case WKN_WPA_RESUME: {
+        WKN_WPA_RESUME_REQUEST req;
+        WKN_WPA_REPLY r;
+        memcpy(&req, in, sizeof req);
+        m->resumedWith = req.Generation;
+        memset(&r, 0, sizeof r);
+        r.Result = m->resumeResult ? m->resumeResult : WKN_WPA_OK;
+        memcpy(out, &r, sizeof r);
+        *outLength = sizeof r;
+        return 1;
+    }
+    case WKN_WPA_BINDING: {
+        WKN_WPA_BINDING_REPLY r;
+        if (m->noBinding)
+            return 0;
+        memset(&r, 0, sizeof r);
+        r.Reply.Result = m->bindingResult ? m->bindingResult : WKN_WPA_OK;
+        if (m->bindingResult) {
+            memcpy(out, &r, sizeof r.Reply);
+            *outLength = sizeof r.Reply;
+            return 1;
+        }
+        memcpy(r.Name, m->bindingName, sizeof r.Name);
+        if (m->bindingUnterminated)
+            memset(r.Name, 'A', sizeof r.Name);
+        memcpy(out, &r, sizeof r);
+        *outLength = sizeof r;
+        return 1;
+    }
     case WKN_WPA_WAIT: {
         WKN_WPA_EVENT *e;
         unsigned long n;
@@ -316,6 +384,7 @@ static int modelControl(void *ctx, void *handle, unsigned long code, const void 
 }
 
 static const WKWPA_DOOR_OPS modelOps = { modelOpen, modelControl, modelClose, modelSleep };
+static void modelPause(void *ctx) { ++((MODEL *)ctx)->pauses; }
 
 static void scriptState(MODEL *m, unsigned long state, unsigned long lostFrames, unsigned long lostStatuses)
 {
@@ -408,6 +477,7 @@ static void testOpen(void)
 {
     MODEL m;
     WKWPA_LINK link;
+    memset(&link, 0, sizeof link);
     unsigned i;
     void *openH, *attachH;
 
@@ -451,6 +521,7 @@ static void testOid(void)
 {
     MODEL m;
     WKWPA_LINK link;
+    memset(&link, 0, sizeof link);
     unsigned char in[8], out[8];
     unsigned long done, needed, ndisStatus;
     unsigned i;
@@ -490,6 +561,7 @@ static void testReset(void)
 {
     MODEL m;
     WKWPA_LINK link;
+    memset(&link, 0, sizeof link);
     unsigned char b[4];
     unsigned i, calls;
 
@@ -526,6 +598,7 @@ static void testEpochFailures(void)
 {
     MODEL m;
     WKWPA_LINK link;
+    memset(&link, 0, sizeof link);
     unsigned char b[4];
     unsigned long done, needed, ndisStatus;
     unsigned i;
@@ -579,6 +652,7 @@ static void testRefresh(void)
 {
     MODEL m;
     WKWPA_LINK link;
+    memset(&link, 0, sizeof link);
     static const unsigned char moved[6] = { 0x02, 0xA0, 0xB1, 0xC2, 0xD3, 0xE4 };
 
     modelReset(&m);
@@ -613,6 +687,7 @@ static void testShortReplies(void)
 {
     MODEL m;
     WKWPA_LINK link;
+    memset(&link, 0, sizeof link);
     unsigned char b[4], frame[60];
     unsigned long done, needed, ndisStatus;
     unsigned i, calls;
@@ -665,6 +740,7 @@ static void testSend(void)
 {
     MODEL m;
     WKWPA_LINK link;
+    memset(&link, 0, sizeof link);
     unsigned char frame[60];
     unsigned i, sends;
     unsigned long last;
@@ -746,6 +822,7 @@ static void testWait(void)
 {
     MODEL m;
     WKWPA_LINK link;
+    memset(&link, 0, sizeof link);
     WKN_WPA_EVENT ev;
     unsigned char data[WKN_WPA_MAX_FRAME];
     unsigned char frame[16];
@@ -870,6 +947,7 @@ static void eloop(void)
 {
     MODEL m;
     WKWPA_LINK link;
+    memset(&link, 0, sizeof link);
     WKN_WPA_EVENT ev;
     unsigned char data[WKN_WPA_MAX_FRAME];
     unsigned long result;
@@ -916,8 +994,219 @@ static void eloop(void)
     CHECK(m.closeCount == 2 && m.closeKind[0] == MH_CONTROL && m.closeKind[1] == MH_EVENT);
 }
 
+/* The ownership gate (record 0036, section 3.11): asked before the door is
+ * taken and before every Set and Send, never before a Query; a refusal
+ * fences the link, after which no Set or Send reaches the door, whatever the
+ * gate says; a withdrawn link refuses writes without asking or fencing. */
+static int gateAnswer, gateCalls, gateAllow = -1;
+static int gate(void *ctx)
+{
+    (void)ctx;
+    ++gateCalls;
+    return gateAnswer && (gateAllow < 0 || gateCalls <= gateAllow);
+}
+static unsigned countCode(const MODEL *m, unsigned long code)
+{
+    unsigned i, n = 0;
+    for (i = 0; i < m->logCount; ++i)
+        if (m->logCode[i] == code)
+            ++n;
+    return n;
+}
+static void testGate(void)
+{
+    static MODEL m;
+    static WKWPA_LINK link;
+    unsigned char data[4] = { 1, 2, 3, 4 }, answer[8];
+    unsigned char frame[60];
+    unsigned long done = 0;
+
+    /* Refused before the door is taken: no handle opened at all. */
+    modelReset(&m);
+    memset(&link, 0, sizeof link);
+    link.Gate = gate;
+    gateAnswer = 0; gateCalls = 0;
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 3) == WKN_WPA_REFUSED);
+    /* asked right before the OPEN control: its handle closed, no OPEN sent */
+    CHECK(m.handleCount == 1 && m.closeCount == 1 && countCode(&m, WKN_WPA_OPEN) == 0);
+    CHECK(!link.Open && link.Fenced && gateCalls == 1);
+    CHECK(link.Gate == gate);
+
+    /* Allowed: open, a Set and a Send reach the door, each asking first. */
+    modelReset(&m);
+    gateAnswer = 1; gateCalls = 0;
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 3) == WKN_WPA_OK);
+    CHECK(!link.Fenced && gateCalls == 1);
+    m.oidResult = WKN_WPA_OK;
+    CHECK(WkWpaLinkSet(&link, 0x0D010118UL, data, 4) == WKN_WPA_OK);
+    CHECK(gateCalls == 2 && countCode(&m, WKN_WPA_SET) == 1);
+    memset(frame, 0, sizeof frame);
+    frame[12] = 0x88; frame[13] = 0x8E;
+    m.sendScript[0] = WKN_WPA_OK;
+    CHECK(WkWpaLinkSend(&link, frame, sizeof frame) == WKN_WPA_OK);
+    CHECK(gateCalls == 3 && countCode(&m, WKN_WPA_SEND) == 1);
+    /* A Query does not ask. */
+    CHECK(WkWpaLinkQuery(&link, 0x0D010102UL, answer, sizeof answer, &done, 0, 0) == WKN_WPA_OK);
+    CHECK(gateCalls == 3);
+
+    /* Ownership lost: the Set is refused and never reaches the door. */
+    gateAnswer = 0;
+    CHECK(WkWpaLinkSet(&link, 0x0D01011DUL, data, 4) == WKN_WPA_REFUSED);
+    CHECK(link.Fenced && countCode(&m, WKN_WPA_SET) == 1);
+    /* Fenced for good: the gate allowing again changes nothing. */
+    gateAnswer = 1; gateCalls = 0;
+    CHECK(WkWpaLinkSet(&link, 0x0D010115UL, data, 4) == WKN_WPA_REFUSED);
+    CHECK(WkWpaLinkSend(&link, frame, sizeof frame) == WKN_WPA_REFUSED);
+    CHECK(gateCalls == 0 && countCode(&m, WKN_WPA_SET) == 1 && countCode(&m, WKN_WPA_SEND) == 1);
+    /* The teardown's query, the epoch and the close still pass. */
+    CHECK(WkWpaLinkQuery(&link, 0x0D010102UL, answer, sizeof answer, &done, 0, 0) == WKN_WPA_OK);
+    CHECK(WkWpaLinkEpoch(&link) == WKN_WPA_OK);
+    WkWpaLinkClose(&link);
+    CHECK(m.closeCount == 2);
+
+    /* A reset retried: each retry of a Set asks again, and a refusal midway
+     * ends it with nothing more sent. */
+    modelReset(&m);
+    gateAnswer = 1;
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 3) == WKN_WPA_OK);
+    m.resettingLeft = 2;
+    m.oidResult = WKN_WPA_OK;
+    gateCalls = 0;
+    CHECK(WkWpaLinkSet(&link, 0x0D010118UL, data, 4) == WKN_WPA_OK);
+    CHECK(gateCalls == 3 && countCode(&m, WKN_WPA_SET) == 3);
+    m.resettingLeft = 5;
+    gateCalls = 0;
+    gateAllow = 1;                               /* the gate refuses on its second asking */
+    CHECK(WkWpaLinkSet(&link, 0x0D010118UL, data, 4) == WKN_WPA_REFUSED);
+    CHECK(gateCalls == 2 && countCode(&m, WKN_WPA_SET) == 4 && link.Fenced);
+    gateAllow = -1;
+    WkWpaLinkClose(&link);
+
+    /* A withdrawn link: writes refused, the gate not asked, not fenced. */
+    modelReset(&m);
+    gateAnswer = 1;
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 3) == WKN_WPA_OK);
+    link.Withdrawn = 1;
+    gateCalls = 0;
+    CHECK(WkWpaLinkSet(&link, 0x0D010118UL, data, 4) == WKN_WPA_REFUSED);
+    CHECK(WkWpaLinkSend(&link, frame, sizeof frame) == WKN_WPA_REFUSED);
+    CHECK(gateCalls == 0 && !link.Fenced && countCode(&m, WKN_WPA_SET) == 0 && countCode(&m, WKN_WPA_SEND) == 0);
+    link.Withdrawn = 0;
+    CHECK(WkWpaLinkSet(&link, 0x0D010118UL, data, 4) == WKN_WPA_OK && gateCalls == 1);
+    WkWpaLinkClose(&link);
+
+    /* An explicit fence. */
+    modelReset(&m);
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 3) == WKN_WPA_OK);
+    WkWpaLinkFence(&link);
+    CHECK(WkWpaLinkSet(&link, 0x0D010118UL, data, 4) == WKN_WPA_REFUSED && countCode(&m, WKN_WPA_SET) == 0);
+    WkWpaLinkClose(&link);
+    /* Opened again: a fresh session starts unfenced. */
+    modelReset(&m);
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 3) == WKN_WPA_OK && !link.Fenced);
+    WkWpaLinkClose(&link);
+}
+
+/* BINDING on a fresh handle, closed on every path. */
+static void testBinding(void)
+{
+    static MODEL m;
+    char name[WKN_WPA_NAME];
+    modelReset(&m);
+    strcpy(m.bindingName, "{0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9}");
+    CHECK(WkWpaLinkBinding(&modelOps, &m, 4, name) == WKN_WPA_OK);
+    CHECK(!strcmp(name, "{0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9}"));
+    CHECK(m.handleCount == 1 && m.closeCount == 1 && !strcmp(m.openKind[0], "LIST"));
+    modelReset(&m);
+    m.bindingResult = WKN_WPA_NO_ADAPTER;
+    CHECK(WkWpaLinkBinding(&modelOps, &m, 4, name) == WKN_WPA_NO_ADAPTER && !name[0] && m.closeCount == 1);
+    modelReset(&m);
+    m.bindingResult = WKN_WPA_REFUSED;
+    CHECK(WkWpaLinkBinding(&modelOps, &m, 4, name) == WKN_WPA_REFUSED && !name[0]);
+    modelReset(&m);
+    m.noBinding = 1;
+    CHECK(WkWpaLinkBinding(&modelOps, &m, 4, name) == WKN_WPA_RESOURCES && !name[0] && m.closeCount == 1);
+    modelReset(&m);
+    m.bindingUnterminated = 1;
+    CHECK(WkWpaLinkBinding(&modelOps, &m, 4, name) == WKN_WPA_REFUSED && !name[0]);
+    modelReset(&m);
+    m.failOpen = 1;
+    CHECK(WkWpaLinkBinding(&modelOps, &m, 4, name) == WKN_WPA_RESOURCES && !name[0]);
+}
+
+/* HOLDING and RESUME on the control handle. */
+static void testHolding(void)
+{
+    static MODEL m;
+    static WKWPA_LINK link;
+    WKN_WPA_HOLDING_REPLY h;
+    modelReset(&m);
+    memset(&link, 0, sizeof link);
+    CHECK(WkWpaLinkHolding(&link, &h) == WKN_WPA_RESOURCES);           /* no session */
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 3) == WKN_WPA_OK && link.Binding == 0);
+    m.holdingGeneration = 9; m.holdingAdapter = 3;
+    CHECK(WkWpaLinkHolding(&link, &h) == WKN_WPA_OK);
+    CHECK(h.Generation == 9 && h.Adapter == 3 && !strcmp(h.Name, "{0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9}"));
+    CHECK(m.logHandle[m.logCount - 1] == link.Control);
+    m.holdingGeneration = 0;
+    CHECK(WkWpaLinkHolding(&link, &h) == WKN_WPA_RESOURCES && h.Generation == 0);
+    m.holdingGeneration = 9; m.holdingShort = 1;
+    CHECK(WkWpaLinkHolding(&link, &h) == WKN_WPA_RESOURCES);
+    m.holdingShort = 0; m.holdingResult = WKN_WPA_WITHDRAWN;
+    CHECK(WkWpaLinkHolding(&link, &h) == WKN_WPA_WITHDRAWN);
+    m.resumeResult = WKN_WPA_WITHDRAWN;
+    CHECK(WkWpaLinkResume(&link, 9) == WKN_WPA_WITHDRAWN && link.Binding == 0 && m.resumedWith == 9);
+    m.resumeResult = 0;
+    CHECK(WkWpaLinkResume(&link, 11) == WKN_WPA_OK && link.Binding == 11);
+    m.failControl = 1;
+    CHECK(WkWpaLinkResume(&link, 12) == WKN_WPA_RESOURCES && link.Binding == 11);
+    m.failControl = 0;
+    /* PROBING asked again, Pause between the tries, up to the bound */
+    link.Pause = modelPause;
+    m.holdingResult = 0; m.holdingProbing = 3; m.pauses = 0;
+    CHECK(WkWpaLinkHolding(&link, &h) == WKN_WPA_OK && h.Generation == 9 && m.pauses == 3);
+    m.holdingProbing = 1000; m.pauses = 0;
+    CHECK(WkWpaLinkHolding(&link, &h) == WKN_WPA_PROBING && h.Generation == 0);
+    CHECK(m.pauses == WKWPA_HOLDING_TRIES - 1 && m.holdingProbing == 1000 - WKWPA_HOLDING_TRIES);
+    m.holdingProbing = 0;
+    /* the open's hold: kept only on the adapter opened and not given back */
+    link.Binding = 0;
+    m.holdingAdapter = 4;
+    CHECK(WkWpaLinkTakeHold(&link, 3) == WKN_WPA_NO_ADAPTER && link.Binding == 0);
+    m.holdingAdapter = 3; m.holdingFlags = WKN_WPA_HOLDING_HELD;
+    CHECK(WkWpaLinkTakeHold(&link, 3) == WKN_WPA_NO_ADAPTER && link.Binding == 0);
+    m.holdingFlags = 0; m.holdingResult = WKN_WPA_WITHDRAWN;
+    CHECK(WkWpaLinkTakeHold(&link, 3) == WKN_WPA_WITHDRAWN && link.Binding == 0);
+    m.holdingResult = 0;
+    CHECK(WkWpaLinkTakeHold(&link, 3) == WKN_WPA_OK && link.Binding == 9);
+    WkWpaLinkClose(&link);
+
+    /* A door of 2000 without HOLDING and RESUME: the session it opens
+     * serves sets and frames as before (the XP family's hold not asked
+     * there), and a hold asked of it fails. */
+    modelReset(&m);
+    memset(&link, 0, sizeof link);
+    m.noHold = 1;
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 3) == WKN_WPA_OK);
+    CHECK(countCode(&m, WKN_WPA_HOLDING) == 0 && countCode(&m, WKN_WPA_RESUME) == 0);
+    {
+        unsigned char frame[60], b[4] = { 0, 0, 0, 0 };
+        memset(frame, 0xAB, sizeof frame);
+        frame[12] = 0x88; frame[13] = 0x8E;
+        m.oidResult = WKN_WPA_NDIS;
+        CHECK(WkWpaLinkSet(&link, 0x0D010101UL, b, 4) == WKN_WPA_NDIS);
+        m.sendScript[0] = WKN_WPA_OK;
+        CHECK(WkWpaLinkSend(&link, frame, sizeof frame) == WKN_WPA_OK);
+    }
+    CHECK(WkWpaLinkTakeHold(&link, 3) == WKN_WPA_RESOURCES);
+    WkWpaLinkClose(&link);
+}
+
 int main(void)
 {
+    testGate();
+    testHolding();
+    testBinding();
     testList();
     testOpen();
     testOid();

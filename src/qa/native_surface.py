@@ -67,6 +67,11 @@ APPROX_FILE = "kernel/wkw120opt.c"
 # Question 503's split remove-lock name has no approximation on SE and Me.
 SPLIT = ("IoReleaseRemoveLockAndWaitEx",)
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "installer"))
+try:
+    from wkw120list import REFUSED_98
+finally:
+    sys.path.pop(0)
 SURFACE_DIR = os.path.join(HERE, "..", "..", "docs", "testing", "wdm-120-surface")
 SURFACE = os.path.join(SURFACE_DIR, "wdm120-surface.csv")
 NATIVE = os.path.join(SURFACE_DIR, "native.csv")
@@ -208,11 +213,18 @@ def check_row(key, k, fam):
         raise TableError("%s: Tree %r with %s" % (where, k["Tree"], "a name supplied" if supplied else "nothing supplied"))
     if not k["Why"].strip():
         raise TableError("%s: no why" % where)
-    # A name recorded none on a family is approximated (0042, section 4.6)
-    # except for the split remove-lock routine. Approx holds the file of a
-    # supplied approximation or "-".
+    # Approx names a body supplied on at least one family. A refusal on
+    # the 98 family can coexist with the Windows 2000 option.
     none_any = any(k[f] == "none" for f in FAMILIES)
-    approximated = none_any and k["Name"] not in SPLIT
+    # The XP debugger names have a 98-family VMM sink only.
+    none_in_scope = any(k[f] == "none" for f in (
+        FAMILIES[:-1] if k["Name"] in ("DbgPrintEx", "vDbgPrintEx", "vDbgPrintExWithPrefix",
+                                        "DbgQueryDebugFilterState", "DbgSetDebugFilterState") else FAMILIES
+    ))
+    se_only = ("kernel/controller.c", "kernel/halbeep.c", "kernel/wkw120mem.c")
+    approximated = (none_in_scope and k["Name"] not in SPLIT and k["Tree"] not in se_only and
+        k["Name"] not in {"PsGetVersion", "RtlGetCallersAddress"} and (
+        k["2000"] == "none" or (none_any and k["Name"] not in REFUSED_98)))
     if k["Approx"] not in (APPROX_FILE, "-"):
         raise TableError("%s: Approx %r" % (where, k["Approx"]))
     if (k["Approx"] == APPROX_FILE) != approximated:
@@ -320,6 +332,93 @@ def verify(kinds_path, native_path):
 # ---------------------------------------------------------------------------
 # The common import set (design record 0041, section 3)
 # ---------------------------------------------------------------------------
+
+def verify600(native_path):
+    """Hold the generated 98-family gate to the native presence columns."""
+    here = os.path.join(os.path.dirname(__file__), "..", "installer")
+    sys.path.insert(0, here)
+    try:
+        import mkw120sys
+        import wkw120list
+    finally:
+        sys.path.pop(0)
+    rows = mkw120sys.read_native(native_path)
+    tier = wkw120list.native600(rows, wkw120list.tier600())
+    if len(tier) != 92 + len(wkw120list.TAIL_600):
+        raise TableError("expected 89 services (IoRequestDeviceEjectEx and sscanf_s included), three additional version forms and the TAIL_600 names")
+    base = mkw120sys.binding_sets(rows, mkw120sys.exports(rows))
+    native = {(r["Module"].lower(), r["Name"]): r for r in rows}
+    names = [r for r in wkw120list.names(native_path) if r["library"] == "WKW120.SYS" and r["detect"]]
+    listed = {(r["module"], r["name"]): r for r in names}
+    if len(listed) != len(names):
+        raise TableError("the 98-family VxD list contains a duplicate export")
+    for name in tier:
+        if ("ntoskrnl.exe", name) not in listed:
+            raise TableError("the 98-family VxD list lacks " + name)
+    for name in wkw120list.VERSION_600:
+        if listed["ntoskrnl.exe", name]["flags"] != wkw120list.W120_OPTION:
+            raise TableError(name + ": the baseline version form must be available with either option")
+    queues = {name for (_, name), entry in listed.items() if entry["flags"] & wkw120list.W120_WORK_QUEUE}
+    if queues != {"IoQueueWorkItem", "IoFreeWorkItem"}:
+        raise TableError("native bindings must preserve the legacy work-item queue and free routines")
+    allocations = {name for (_, name), entry in listed.items() if entry["flags"] & wkw120list.W120_WORK_ALLOC}
+    if allocations != {"IoAllocateWorkItem"}:
+        raise TableError("the work-item allocation must be replaced with the matching queue and free routines")
+    work_overrides = queues | allocations
+    extended = {name for (_, name), entry in listed.items() if entry["flags"] & wkw120list.W120_WORK_EXTENDED}
+    if extended != wkw120list.WORK_EXTENDED:
+        raise TableError("the extended work-item forms must all require the compatible queue")
+
+    outside_gate = {name for (_, name), entry in listed.items()
+                    if entry["flags"] & wkw120list.W120_XP_EXTRA}
+    counts, effective_sets = [], []
+    for index, system in enumerate(wkw120list.SYSTEMS_98):
+        kept = set()
+        complete = True
+        for (module, name), entry in listed.items():
+            flag = entry["flags"]
+            if flag & wkw120list.W120_XP_EXTRA:
+                continue
+            refused = wkw120list.W120_HELD | wkw120list.W120_REFUSED
+            if flag & refused == refused:
+                continue                # record 0109: refused, outside the gate
+            if module == "ntoskrnl.exe" and name in tier:
+                present = tier[name][index] == "present"
+            elif (module, name) == ("ntoskrnl.exe", mkw120sys.DATA_EXPORT):
+                # The data export is catalogued with the scoped overrides,
+                # outside the 1.20 CSV. It has a form even when absent.
+                present = False
+            else:
+                present = native[(module, name)][system] == "present"
+            if flag & wkw120list.W120_REMOVE_LOCK and native[
+                    (module, wkw120list.REMOVE_LOCK_WAIT)][system] == "absent":
+                kept.add(name)
+                continue
+            if present and name not in work_overrides:
+                continue
+            requires = entry["requires"]
+            if flag & wkw120list.W120_HELD or (requires and native[(module, requires)][system] == "present"):
+                complete = False
+            else:
+                kept.add(name)
+        # A 6.00 composite refused on the 98 family is never kept (record 0109).
+        expected = {n for n, states in tier.items()
+                    if states[index] == "absent" and n not in wkw120list.REFUSED_600_98}
+        if (kept & set(tier) != expected or complete != base[system][3] or not complete or
+                kept & wkw120list.REMOVE_LOCK != set(base[system][1]) & wkw120list.REMOVE_LOCK):
+            raise TableError("%s: the VxD's 6.00 gate disagrees with the generated binding set" % system)
+        expected_bindings = (set(base[system][1]) - outside_gate) | expected | work_overrides | {mkw120sys.DATA_EXPORT}
+        if kept != expected_bindings:
+            raise TableError("%s: the VxD binding set differs by %s" % (system, sorted(kept ^ expected_bindings)))
+        effective = set(base[system][1]) | expected | work_overrides
+        effective_sets.append(effective)
+        counts.append((system, len(effective), complete))
+    # FE and SE can have equal counts while binding different names.
+    if (not counts[0][1] >= counts[1][1] > counts[2][1] or
+            effective_sets[0] == effective_sets[1]):
+        raise TableError("the 98-family binding sets lost their native presence differences")
+    return len(tier), counts
+
 
 def common_pairs(have9x, have2k):
     """The (module, name) pairs every 98-family system and every 2000 build
@@ -604,6 +703,9 @@ def main(argv):
     try:
         if op == "verify":
             print("native_surface verify: %d rows agree with the kinds table" % verify(a.kinds, a.native))
+            count, gates = verify600(a.native)
+            print("native_surface verify: %d WDM 6.00 names; %s" % (
+                count, ", ".join("%s %d bindings (complete=%d)" % entry for entry in gates)))
             return 0
         if op == "table":
             rows, counts = build_table(read_surface_named(a.surface), read_9x(a.catalog9x), read_2k(a.catalog2k),
@@ -620,7 +722,7 @@ def main(argv):
         if op == "verifycommon":
             print("native_surface verifycommon: %d pairs" % verify_common(a.common))
             return 0
-    except TableError as e:
+    except (TableError, ValueError) as e:
         print("native_surface %s FAILED: %s" % (op, e))
         return 1
     for line in report(read_surface(a.surface), read_9x(a.catalog9x), read_2k(a.catalog2k)):

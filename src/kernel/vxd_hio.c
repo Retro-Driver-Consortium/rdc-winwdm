@@ -11,11 +11,16 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "vxd_host.h"
+#include "vxd_plat31.h"
+#include "wdm600.h"
+#include "wdxpversion.h"
 
 /* AllocationFlags bits this module keeps on IRPs it allocates. */
 #define WK_IRP_POOL  0x80              /* IoAllocateIrp's: IoFreeIrp frees the memory */
-#define WK_IRP_BUILT 0x40              /* IoBuild*Request's: buffers and MDLs are ours */
+#define WK_IRP_BUILT 0x40              /* IoBuild*Request's: private allocation after the stack */
 #define WK_IRP_AUTO  0x20              /* freed at the end of completion */
+#define WK_IRP_ASYNC 0x10              /* IoBuildAsynchronousFsdRequest's: a completion routine that keeps the IRP owns it and its MDLs */
+#define WK_IRP_THREAD 0x08             /* holds a reference to Tail.Overlay.Thread */
 
 typedef struct {
     WK_DEVICE_EXTRA Extra;             /* first: DeviceObjectExtension points here */
@@ -25,6 +30,7 @@ typedef struct {
 typedef struct {
     FILE_OBJECT File;
     BOOLEAN Opened;                    /* CREATE succeeded: CLEANUP and CLOSE are owed */
+    WORK_QUEUE_ITEM Later;
 } WK_FILE_PRIVATE;
 
 typedef struct _WK_DRIVER_EXTENSION_BLOCK {
@@ -45,8 +51,11 @@ typedef struct {
 } WK_DRIVER_PRIVATE;
 
 static WK_DRIVER_EXTENSION_BLOCK *driverExtensions;
-static WK_SHUTDOWN_ENTRY *shutdownList;
-static ULONG currentProcess[16];       /* stands for the one process VxD code runs in */
+static WK_SHUTDOWN_ENTRY *shutdownList, *lastChanceShutdownList;
+
+VOID (NTAPI *WkIoDeleteTimerHook)(PDEVICE_OBJECT) = NULL;
+
+static VOID NTAPI ioUnregisterShutdownNotification(PDEVICE_OBJECT device);
 
 #define ROUND8(n) (((n) + 7UL) & ~7UL)
 
@@ -70,10 +79,22 @@ PDEVICE_OBJECT WkIoBottom(PDEVICE_OBJECT device)
     return device;
 }
 
+/* WKNDIS.SYS's WkNdisDeviceDeleting and WkNdisDeviceDeleted, set by the
+ * loader once it has loaded the NDIS host (vxd_loader.c), the second last:
+ * a device object's last reference is where its deletion is done here, a
+ * filter above or a file holding one until it lets go (design record 0030,
+ * section 3.4f). */
+PVOID (NTAPI *WkNdisDeviceDeletingHook)(PDEVICE_OBJECT) = NULL;
+VOID (NTAPI *WkNdisDeviceDeletedHook)(PVOID) = NULL;
+
 static VOID removeDevice(PVOID body)
 {
     PDEVICE_OBJECT device = body;
     WK_DEVICE_PRIVATE *private = (WK_DEVICE_PRIVATE *)device->DeviceObjectExtension;
+    if (WkNdisDeviceDeletedHook) {
+        PVOID token = WkNdisDeviceDeletingHook(device);
+        if (token) WkNdisDeviceDeletedHook(token);
+    }
     if (private->Name.Buffer) {
         WkNameRemove(&private->Name, WK_NAME_DEVICE);
         WkPoolFree(private->Name.Buffer);
@@ -146,6 +167,8 @@ VOID NTAPI WvIoDeleteDevice(PDEVICE_OBJECT device)
     private = (WK_DEVICE_PRIVATE *)device->DeviceObjectExtension;
     if (private->Extra.Deleted) return;
     private->Extra.Deleted = TRUE;
+    ioUnregisterShutdownNotification(device);
+    if (WkIoDeleteTimerHook) WkIoDeleteTimerHook(device);
     for (link = &device->DriverObject->DeviceObject; *link; link = &(*link)->NextDevice)
         if (*link == device) {
             *link = device->NextDevice;
@@ -259,50 +282,83 @@ static VOID NTAPI ioInitializeIrp(PIRP irp, USHORT size, CCHAR count)
     irp->ThreadListEntry.Flink = irp->ThreadListEntry.Blink = &irp->ThreadListEntry;
 }
 
-PIRP NTAPI WvIoAllocateIrp(CCHAR count, BOOLEAN charge)
+/* The builder remembers its MDL separately because drivers can attach their
+ * own to the same request. The private slot is outside the public IRP size. */
+static PMDL *builtMdlSlot(PIRP irp)
+{
+    return (PMDL *)((PIO_STACK_LOCATION)(irp + 1) + irp->StackCount);
+}
+
+static PIRP allocateIrp(CCHAR count, UCHAR flags)
 {
     USHORT bytes;
     PIRP irp;
-    (void)charge;
     if (count < 1) return NULL;
     bytes = (USHORT)(sizeof(IRP) + (ULONG)count * sizeof(IO_STACK_LOCATION));
-    irp = WkPoolAllocate(bytes);
+    irp = WkPoolAllocate(bytes + ((flags & WK_IRP_BUILT) ? sizeof(PMDL) : 0));
     if (!irp) return NULL;
     ioInitializeIrp(irp, bytes, count);
-    irp->AllocationFlags = WK_IRP_POOL;
+    irp->AllocationFlags = WK_IRP_POOL | flags;
+    if (flags & WK_IRP_BUILT) *builtMdlSlot(irp) = NULL;
     return irp;
 }
 
-static VOID freeMdls(PIRP irp)
+PIRP NTAPI WvIoAllocateIrp(CCHAR count, BOOLEAN charge)
 {
-    PMDL mdl = irp->MdlAddress;
-    irp->MdlAddress = NULL;
-    while (mdl) {
-        PMDL next = mdl->Next;
-        WvIoFreeMdl(mdl);
-        mdl = next;
+    (void)charge;
+    return allocateIrp(count, 0);
+}
+
+static VOID releaseIrpThread(PIRP irp)
+{
+    if (irp->AllocationFlags & WK_IRP_THREAD) {
+        PVOID thread = irp->Tail.Overlay.Thread;
+        irp->AllocationFlags &= (UCHAR)~WK_IRP_THREAD;
+        irp->Tail.Overlay.Thread = NULL;
+        WkObjectDereference(thread);
     }
 }
 
-/* What IoBuild*Request attached goes with the IRP. */
+/* The caller releases attached MDLs (WDK documentation, IoFreeIrp). An
+ * async caller that stops completion owns the buffer as well. */
 VOID NTAPI WvIoFreeIrp(PIRP irp)
 {
     if (!irp) return;
-    if (irp->AllocationFlags & WK_IRP_BUILT) {
-        if ((irp->Flags & IRP_DEALLOCATE_BUFFER) && irp->AssociatedIrp.SystemBuffer) {
-            WkPoolFree(irp->AssociatedIrp.SystemBuffer);
-            irp->AssociatedIrp.SystemBuffer = NULL;
-        }
-        freeMdls(irp);
+    releaseIrpThread(irp);
+    if ((irp->AllocationFlags & WK_IRP_BUILT) && !(irp->AllocationFlags & WK_IRP_ASYNC) &&
+        (irp->Flags & IRP_DEALLOCATE_BUFFER) && irp->AssociatedIrp.SystemBuffer) {
+        WkPoolFree(irp->AssociatedIrp.SystemBuffer);
+        irp->AssociatedIrp.SystemBuffer = NULL;
     }
     if (irp->AllocationFlags & WK_IRP_POOL) WkPoolFree(irp);
 }
 
+/* Only the builder's own MDL is ours to release at final completion
+ * or when construction fails. A direct asynchronous FSD request holds its
+ * page lock until then, or until the routine that took ownership unlocks
+ * and frees the MDL; its buffer goes with it. */
+static VOID freeBuiltIrp(PIRP irp)
+{
+    PMDL mdl = *builtMdlSlot(irp);
+    if (irp->AllocationFlags & WK_IRP_ASYNC) {
+        if (mdl) wkMmUnlockPages(mdl);
+        if ((irp->Flags & IRP_DEALLOCATE_BUFFER) && irp->AssociatedIrp.SystemBuffer) {
+            WkPoolFree(irp->AssociatedIrp.SystemBuffer);
+            irp->AssociatedIrp.SystemBuffer = NULL;
+        }
+    }
+    if (mdl) WvIoFreeMdl(mdl);
+    WvIoFreeIrp(irp);
+}
+
 static VOID NTAPI ioReuseIrp(PIRP irp, NTSTATUS status)
 {
-    UCHAR flags = irp->AllocationFlags;
+    UCHAR flags;
+    releaseIrpThread(irp);
+    flags = irp->AllocationFlags;
     ioInitializeIrp(irp, irp->Size, irp->StackCount);
     irp->AllocationFlags = flags;
+    if (flags & WK_IRP_BUILT) *builtMdlSlot(irp) = NULL;
     irp->IoStatus.Status = status;
 }
 
@@ -349,6 +405,7 @@ VOID FASTCALL WvIofCompleteRequest(PIRP irp, CCHAR boost)
         upper = irp->CurrentLocation <= irp->StackCount ?
             irp->Tail.Overlay.CurrentStackLocation->DeviceObject : NULL;
         if (invoke && routine) {
+            /* A routine that stops completion may already have freed the IRP. */
             if (routine(upper, irp, context) == STATUS_MORE_PROCESSING_REQUIRED) return;
         } else if (irp->PendingReturned && irp->CurrentLocation <= irp->StackCount) {
             irp->Tail.Overlay.CurrentStackLocation->Control |= SL_PENDING_RETURNED;
@@ -358,8 +415,29 @@ VOID FASTCALL WvIofCompleteRequest(PIRP irp, CCHAR boost)
         !NT_ERROR(irp->IoStatus.Status) && irp->UserBuffer && irp->AssociatedIrp.SystemBuffer)
         copy(irp->UserBuffer, irp->AssociatedIrp.SystemBuffer, (ULONG)irp->IoStatus.Information);
     if (irp->UserIosb) *irp->UserIosb = irp->IoStatus;
+    if ((irp->AllocationFlags & WK_IRP_BUILT) && irp->Tail.Overlay.OriginalFileObject) {
+        PFILE_OBJECT file = irp->Tail.Overlay.OriginalFileObject;
+        PKEVENT event = irp->UserEvent;
+        BOOLEAN synchronousApi = (BOOLEAN)((irp->Flags & IRP_SYNCHRONOUS_API) != 0);
+
+        /* Only builder-owned requests transfer the file reference here.
+         * Internal file IRPs can carry the same pointer and stay caller-owned. */
+        if (event && !synchronousApi) {
+            WvKeSetEvent(event, 0, FALSE);
+            WkObjectDereference(event);
+        }
+        if (!event || (file->Flags & FO_SYNCHRONOUS_IO)) {
+            file->FinalStatus = irp->IoStatus.Status;
+            WvKeSetEvent(&file->Event, 0, FALSE);
+        }
+        WkObjectDereference(file);
+        WvIoFreeIrp(irp);
+        /* A synchronous API can lend an event on the waiting thread's stack. */
+        if (event && synchronousApi) WvKeSetEvent(event, 0, FALSE);
+        return;
+    }
     if (irp->UserEvent) WvKeSetEvent(irp->UserEvent, 0, FALSE);
-    if (irp->AllocationFlags & WK_IRP_AUTO) WvIoFreeIrp(irp);
+    if (irp->AllocationFlags & WK_IRP_AUTO) freeBuiltIrp(irp);
 }
 
 static VOID NTAPI ioCompleteRequest(PIRP irp, CCHAR boost) { WvIofCompleteRequest(irp, boost); }
@@ -498,8 +576,17 @@ static VOID NTAPI timedDispatch(PVOID context)
         timedRelease(t, 1);
 }
 
+static ULONG nextTraceRequest(VOID)
+{
+    static ULONG requests;
+    ULONG token = WkPlatDisable();
+    ULONG request = ++requests;
+    WkPlatRestore(token);
+    return request;
+}
+
 static NTSTATUS timedTo(PDEVICE_OBJECT target, PIRP irp, ULONG milliseconds,
-    WK_LATE_DONE lateDone, PVOID lateContext, BOOLEAN *givenUp)
+    WK_LATE_DONE lateDone, PVOID lateContext, BOOLEAN *givenUp, ULONG request)
 {
     PIO_STACK_LOCATION next = irp->Tail.Overlay.CurrentStackLocation - 1;
     WK_TIMED_SEND *t;
@@ -514,11 +601,14 @@ static NTSTATUS timedTo(PDEVICE_OBJECT target, PIRP irp, ULONG milliseconds,
     t = WkPoolAllocate(sizeof(*t));
     if (!t) return STATUS_INSUFFICIENT_RESOURCES;
     deadline = WkSchedInterruptTime() + (ULONGLONG)milliseconds * 10000;   /* from before the dispatch */
-#ifdef WK_CM_TRACE
-    if (WkCmTraceShutdownActive())
-        WkCmTraceLog("timedTo target %p IRP %p clock %I64u deadline %I64u (100 ns)",
+    if (WK_VMM_PORT_TRACE && WkCmTraceShutdownActive())
+        WkCmTracePort("timedTo target %p IRP %p clock %I64u deadline %I64u (100 ns)",
             (PVOID)target, (PVOID)irp, deadline - (ULONGLONG)milliseconds * 10000, deadline);
-#endif
+    if ((WK_VMM_TRACE_MASK & WK_TRACE_IRP) && WkCmTraceShutdownActive()) {
+        if (!request) request = nextTraceRequest();
+        WkCmTraceRing("timedTo request %lu clock %I64u deadline %I64u (100 ns)",
+            request, deadline - (ULONGLONG)milliseconds * 10000, deadline);
+    }
     WvKeInitializeEvent(&t->Done, NotificationEvent, FALSE);
     t->Irp = irp;
     t->Target = target;
@@ -540,30 +630,33 @@ static NTSTATUS timedTo(PDEVICE_OBJECT target, PIRP irp, ULONG milliseconds,
         ULONGLONG now = WkSchedInterruptTime();
         if (now >= deadline) break;
         wait.QuadPart = -(LONGLONG)(deadline - now);
-#ifdef WK_CM_TRACE
         {
             NTSTATUS wakeStatus = WvKeWaitForSingleObject(&t->Done, Executive, KernelMode, FALSE, &wait);
-            if (WkCmTraceShutdownActive()) {
-                WkCmTraceLog("timedTo wait target %p event %p clock %I64u deadline %I64u (100 ns)",
+            if (WK_VMM_PORT_TRACE && WkCmTraceShutdownActive()) {
+                WkCmTracePort("timedTo wait target %p event %p clock %I64u deadline %I64u (100 ns)",
                     (PVOID)target, (PVOID)&t->Done, now, deadline);
-                WkCmTraceLog("timedTo wake target %p event %p status %08lx clock %lu ms",
+                WkCmTracePort("timedTo wake target %p event %p status %08lx clock %lu ms",
                     (PVOID)target, (PVOID)&t->Done, (ULONG)wakeStatus, WkPlatMilliseconds());
             }
+            if (request && (WK_VMM_TRACE_MASK & WK_TRACE_IRP)) {
+                WkCmTraceRing("timedTo wait request %lu clock %I64u deadline %I64u (100 ns)",
+                    request, now, deadline);
+                WkCmTraceRing("timedTo wake request %lu status %08lx clock %lu ms",
+                    request, (ULONG)wakeStatus, WkPlatMilliseconds());
+            }
         }
-#else
-        WvKeWaitForSingleObject(&t->Done, Executive, KernelMode, FALSE, &wait);
-#endif
     }
     if (!t->Done.Header.SignalState) {
         /* Not answered in time: the IRP is the stack's from here. */
         t->GivenUp = TRUE;
         *givenUp = TRUE;
         timedRelease(t, 1);
-#ifdef WK_CM_TRACE
-        if (WkCmTraceShutdownActive())
-            WkCmTraceLog("timedTo timeout return target %p clock %lu ms deadline %I64u (100 ns)",
+        if (WK_VMM_PORT_TRACE && WkCmTraceShutdownActive())
+            WkCmTracePort("timedTo timeout return target %p clock %lu ms deadline %I64u (100 ns)",
                 (PVOID)target, WkPlatMilliseconds(), deadline);
-#endif
+        if (request && (WK_VMM_TRACE_MASK & WK_TRACE_IRP))
+            WkCmTraceRing("timedTo timeout return request %lu clock %lu ms deadline %I64u (100 ns)",
+                request, WkPlatMilliseconds(), deadline);
         return STATUS_IO_TIMEOUT;
     }
     status = t->Refused ? t->Refusal : irp->IoStatus.Status;
@@ -574,7 +667,7 @@ static NTSTATUS timedTo(PDEVICE_OBJECT target, PIRP irp, ULONG milliseconds,
 NTSTATUS WkIoSendAndWaitTimed(PDEVICE_OBJECT device, PIRP irp, ULONG milliseconds,
     WK_LATE_DONE lateDone, PVOID lateContext, BOOLEAN *givenUp)
 {
-    return timedTo(WvIoGetAttachedDevice(device), irp, milliseconds, lateDone, lateContext, givenUp);
+    return timedTo(WvIoGetAttachedDevice(device), irp, milliseconds, lateDone, lateContext, givenUp, 0);
 }
 
 /* An IRP with one major for the top of device's stack; NULL when none. */
@@ -604,11 +697,16 @@ static NTSTATUS sendMajor(PDEVICE_OBJECT device, UCHAR major, PFILE_OBJECT file)
 /* Requests built for a caller. */
 static PIRP builtIrp(PDEVICE_OBJECT device, UCHAR major, PKEVENT event, PIO_STATUS_BLOCK iosb, BOOLEAN autoFree)
 {
-    PIRP irp = WvIoAllocateIrp(device->StackSize, FALSE);
+    PIRP irp = allocateIrp(device->StackSize, (UCHAR)(WK_IRP_BUILT | (autoFree ? WK_IRP_AUTO : 0)));
     if (!irp) return NULL;
-    irp->AllocationFlags |= WK_IRP_BUILT | (autoFree ? WK_IRP_AUTO : 0);
     irp->UserEvent = event;
     irp->UserIosb = iosb;
+    /* XP's IoBuild*Request name the issuing thread in the request. */
+    if (WkPlat31IsWindows95()) {
+        BOOLEAN referenced;
+        irp->Tail.Overlay.Thread = WkSchedReferenceIrpThread(&referenced);
+        if (referenced) irp->AllocationFlags |= WK_IRP_THREAD;
+    }
     irp->RequestorMode = KernelMode;
     (irp->Tail.Overlay.CurrentStackLocation - 1)->MajorFunction = major;
     return irp;
@@ -619,6 +717,7 @@ static BOOLEAN describeOutput(PIRP irp, PVOID buffer, ULONG length)
     PMDL mdl = WvIoAllocateMdl(buffer, length, FALSE, FALSE, irp);
     if (!mdl) return FALSE;
     if (irp->MdlAddress != mdl) irp->MdlAddress = mdl;
+    *builtMdlSlot(irp) = mdl;
     WvMmBuildMdlForNonPagedPool(mdl);
     return TRUE;
 }
@@ -663,16 +762,18 @@ static PIRP NTAPI ioBuildDeviceIoControlRequest(ULONG code, PDEVICE_OBJECT devic
     }
     return irp;
 fail:
-    WvIoFreeIrp(irp);
+    freeBuiltIrp(irp);
     return NULL;
 }
 
 static PIRP buildFsd(UCHAR major, PDEVICE_OBJECT device, PVOID buffer, ULONG length, PLARGE_INTEGER offset,
-    PKEVENT event, PIO_STATUS_BLOCK iosb)
+    PKEVENT event, PIO_STATUS_BLOCK iosb, BOOLEAN asynchronous)
 {
     PIRP irp = builtIrp(device, major, event, iosb, (BOOLEAN)(event != NULL));
     PIO_STACK_LOCATION next;
     if (!irp) return NULL;
+    /* Set before any step that can fail, so the failure path releases as completion does. */
+    if (asynchronous) irp->AllocationFlags |= WK_IRP_ASYNC;
     next = irp->Tail.Overlay.CurrentStackLocation - 1;
     if (major == IRP_MJ_READ || major == IRP_MJ_WRITE) {
         next->Parameters.Read.Length = length;
@@ -687,7 +788,20 @@ static PIRP buildFsd(UCHAR major, PDEVICE_OBJECT device, PVOID buffer, ULONG len
             }
             irp->UserBuffer = buffer;
         } else if (device->Flags & DO_DIRECT_IO) {
-            if (length && !describeOutput(irp, buffer, length)) goto fail;
+            if (length) {
+                if (asynchronous) {
+                    PMDL mdl = WvIoAllocateMdl(buffer, length, FALSE, FALSE, irp);
+                    if (!mdl) goto fail;
+                    if (irp->MdlAddress != mdl) irp->MdlAddress = mdl;
+                    if (!WkMmLockMdl(mdl, (BOOLEAN)(major == IRP_MJ_READ))) {
+                        /* Not locked: released without an unlock. */
+                        irp->MdlAddress = NULL;
+                        WvIoFreeMdl(mdl);
+                        goto fail;
+                    }
+                    *builtMdlSlot(irp) = mdl;
+                } else if (!describeOutput(irp, buffer, length)) goto fail;
+            }
         } else
             irp->UserBuffer = buffer;
     } else if (major != IRP_MJ_FLUSH_BUFFERS && major != IRP_MJ_SHUTDOWN &&
@@ -695,23 +809,27 @@ static PIRP buildFsd(UCHAR major, PDEVICE_OBJECT device, PVOID buffer, ULONG len
         goto fail;
     return irp;
 fail:
-    WvIoFreeIrp(irp);
+    freeBuiltIrp(irp);
     return NULL;
 }
 
 static PIRP NTAPI ioBuildSynchronousFsdRequest(ULONG major, PDEVICE_OBJECT device, PVOID buffer, ULONG length,
     PLARGE_INTEGER offset, PKEVENT event, PIO_STATUS_BLOCK iosb)
 {
-    return buildFsd((UCHAR)major, device, buffer, length, offset, event, iosb);
+    return buildFsd((UCHAR)major, device, buffer, length, offset, event, iosb, FALSE);
 }
 
-/* NT leaves an asynchronous request to its caller's completion routine,
- * which frees it with IoFreeIrp; one that runs to the end is freed here. */
+/* The caller's completion routine can stop completion and release the
+ * MDLs and IRP. A request that runs to the end is released here. */
+/* Tail.Overlay.Thread names the requestor, referenced as builtIrp does. */
 static PIRP NTAPI ioBuildAsynchronousFsdRequest(ULONG major, PDEVICE_OBJECT device, PVOID buffer, ULONG length,
     PLARGE_INTEGER offset, PIO_STATUS_BLOCK iosb)
 {
-    PIRP irp = buildFsd((UCHAR)major, device, buffer, length, offset, NULL, iosb);
-    if (irp) irp->AllocationFlags |= WK_IRP_AUTO;
+    PIRP irp = buildFsd((UCHAR)major, device, buffer, length, offset, NULL, iosb, TRUE);
+    if (irp) {
+        irp->AllocationFlags |= WK_IRP_AUTO;
+        if (!WkPlat31IsWindows95()) irp->Tail.Overlay.Thread = WkSchedSelf();
+    }
     return irp;
 }
 
@@ -750,15 +868,34 @@ BOOLEAN NTAPI WvIoCancelIrp(PIRP irp) { return ioCancelIrp(irp); }
 /* File objects and IoGetDeviceObjectPointer                           */
 /* ------------------------------------------------------------------ */
 
+static VOID closeFile(WK_FILE_PRIVATE *private)
+{
+    sendMajor(private->File.DeviceObject, IRP_MJ_CLEANUP, &private->File);
+    sendMajor(private->File.DeviceObject, IRP_MJ_CLOSE, &private->File);
+    private->Opened = FALSE;
+}
+
+static VOID NTAPI closeFileLater(PVOID body)
+{
+    closeFile(body);
+    WkObjectDereference(body);
+}
+
 static VOID removeFile(PVOID body)
 {
     WK_FILE_PRIVATE *private = body;
-    PDEVICE_OBJECT device = private->File.DeviceObject;
     if (private->Opened) {
-        sendMajor(device, IRP_MJ_CLEANUP, &private->File);
-        sendMajor(device, IRP_MJ_CLOSE, &private->File);
+        if (WkIrql > APC_LEVEL || (WkSchedInPass() && !WkSchedInThread())) {
+            /* Keep the file and its device reference across the handoff. */
+            WkObjectReference(private);
+            private->Later.WorkerRoutine = closeFileLater;
+            private->Later.Parameter = private;
+            WvExQueueWorkItem(&private->Later, DelayedWorkQueue);
+            return;
+        }
+        closeFile(private);
     }
-    WkObjectDereference(device);
+    WkObjectDereference(private->File.DeviceObject);
 }
 
 static NTSTATUS NTAPI ioGetDeviceObjectPointer(PUNICODE_STRING name, ACCESS_MASK access,
@@ -890,14 +1027,24 @@ VOID WkXpDropReinit(PDRIVER_OBJECT driver)
     xpDropReinit(driver);
 }
 
-VOID WkXpFlushReinit(VOID)
+VOID WkXpBeginStartup(VOID)
 {
-    xpFlushReinit();
+    xpBeginStartup();
 }
 
-VOID WkXpFlushReinitFor(PDRIVER_OBJECT const *drivers, unsigned driverCount)
+VOID WkXpBeforeStartFor(PDRIVER_OBJECT const *drivers, unsigned driverCount)
 {
-    xpFlushReinitFor(drivers, driverCount);
+    xpFlushBeforeStartFor(drivers, driverCount);
+}
+
+VOID WkXpEndStartupFor(PDRIVER_OBJECT const *drivers, unsigned driverCount)
+{
+    xpEndStartupFor(drivers, driverCount);
+}
+
+static VOID NTAPI ioRegisterBootDriverReinitialization(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVOID context)
+{
+    xpQueueBootReinit(driver, routine, context);
 }
 
 static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVOID context)
@@ -909,23 +1056,31 @@ static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, WK_XP_
 /* Shutdown                                                            */
 /* ------------------------------------------------------------------ */
 
-static NTSTATUS NTAPI ioRegisterShutdownNotification(PDEVICE_OBJECT device)
+static NTSTATUS registerShutdown(WK_SHUTDOWN_ENTRY **list, PDEVICE_OBJECT device)
 {
     WK_SHUTDOWN_ENTRY *entry = WkPoolAllocate(sizeof(*entry));
     WK_DEVICE_EXTRA *extra = WkIoExtra(device);
     if (!entry) return STATUS_INSUFFICIENT_RESOURCES;
     WkObjectReference(device);
     entry->Device = device;
-    entry->Next = shutdownList;
-    shutdownList = entry;
+    entry->Next = *list;
+    *list = entry;
     if (extra) extra->ShutdownNotify = TRUE;
     return STATUS_SUCCESS;
 }
 
-static VOID NTAPI ioUnregisterShutdownNotification(PDEVICE_OBJECT device)
+static NTSTATUS NTAPI ioRegisterShutdownNotification(PDEVICE_OBJECT device)
 {
-    WK_SHUTDOWN_ENTRY **link = &shutdownList;
-    WK_DEVICE_EXTRA *extra = WkIoExtra(device);
+    return registerShutdown(&shutdownList, device);
+}
+
+NTSTATUS NTAPI WkKmdfRegisterLastChanceShutdown(PDEVICE_OBJECT device)
+{
+    return registerShutdown(&lastChanceShutdownList, device);
+}
+
+static VOID unregisterShutdown(WK_SHUTDOWN_ENTRY **link, PDEVICE_OBJECT device)
+{
     while (*link) {
         if ((*link)->Device == device) {
             WK_SHUTDOWN_ENTRY *entry = *link;
@@ -935,18 +1090,25 @@ static VOID NTAPI ioUnregisterShutdownNotification(PDEVICE_OBJECT device)
         } else
             link = &(*link)->Next;
     }
+}
+
+static VOID NTAPI ioUnregisterShutdownNotification(PDEVICE_OBJECT device)
+{
+    WK_DEVICE_EXTRA *extra = WkIoExtra(device);
+    unregisterShutdown(&shutdownList, device);
+    unregisterShutdown(&lastChanceShutdownList, device);
     if (extra) extra->ShutdownNotify = FALSE;
 }
 
 /* IRP_MJ_SHUTDOWN with a bound (design record 0038, section 3.3): a
  * driver that does not answer in 10 s is passed over and its IRP left to
  * its completion, which frees it. */
-static BOOLEAN sendMajorTimed(PDEVICE_OBJECT device, UCHAR major, WK_LATE_DONE lateDone, PVOID context)
+static BOOLEAN sendMajorTimed(PDEVICE_OBJECT device, UCHAR major, WK_LATE_DONE lateDone, PVOID context, ULONG request)
 {
     PIRP irp = majorIrp(device, major, NULL);
     BOOLEAN givenUp;
     if (!irp) return FALSE;
-    (void)timedTo(device, irp, WK_SHUTDOWN_WAIT_MS, lateDone, context, &givenUp);
+    (void)timedTo(device, irp, WK_SHUTDOWN_WAIT_MS, lateDone, context, &givenUp, request);
     if (givenUp) WkPlatDebug("WINWDM: IRP_MJ_SHUTDOWN not answered in 10 s, passed over\r\n");
     else WvIoFreeIrp(irp);
     return givenUp;
@@ -958,32 +1120,49 @@ static BOOLEAN sendMajorTimed(PDEVICE_OBJECT device, UCHAR major, WK_LATE_DONE l
  * A device leave() names is taken off and sent nothing (design record
  * 0038, section 3.3: a stack left out of the shutdown). The count of those
  * given up on is returned; lateDone is called as each comes back. */
-ULONG WkIoShutdown(BOOLEAN (*leave)(PDEVICE_OBJECT device), WK_LATE_DONE lateDone, PVOID context)
+static ULONG dispatchShutdown(WK_SHUTDOWN_ENTRY **list, BOOLEAN (*leave)(PDEVICE_OBJECT device),
+    WK_LATE_DONE lateDone, PVOID context)
 {
     ULONG givenUp = 0;
-    while (shutdownList) {
-        WK_SHUTDOWN_ENTRY *entry = shutdownList;
+    while (*list) {
+        WK_SHUTDOWN_ENTRY *entry = *list;
         PDEVICE_OBJECT device = entry->Device;
         WK_DEVICE_EXTRA *extra = WkIoExtra(device);
-        shutdownList = entry->Next;
+        *list = entry->Next;
         WkPoolFree(entry);
         if (extra) extra->ShutdownNotify = FALSE;
         if (leave && leave(device)) WkPlatDebug("WINWDM: IRP_MJ_SHUTDOWN left out with its stack\r\n");
         else {
-#ifdef WK_CM_TRACE
             ULONG before = givenUp;
-            WkCmTraceLog("WkIoShutdown send start target %p clock %lu ms",
-                (PVOID)device, WkPlatMilliseconds());
-#endif
-            if (sendMajorTimed(device, IRP_MJ_SHUTDOWN, lateDone, context)) ++givenUp;
-#ifdef WK_CM_TRACE
-            WkCmTraceLog("WkIoShutdown send end target %p clock %lu ms given up %u",
-                (PVOID)device, WkPlatMilliseconds(), givenUp != before);
-#endif
+            ULONG request = 0;
+            if (WK_VMM_PORT_TRACE)
+                WkCmTracePort("WkIoShutdown send start target %p clock %lu ms",
+                    (PVOID)device, WkPlatMilliseconds());
+            if (WK_VMM_TRACE_MASK & WK_TRACE_IRP) {
+                request = nextTraceRequest();
+                WkCmTraceRing("WkIoShutdown send start request %lu clock %lu ms", request, WkPlatMilliseconds());
+            }
+            if (sendMajorTimed(device, IRP_MJ_SHUTDOWN, lateDone, context, request)) ++givenUp;
+            if (WK_VMM_PORT_TRACE)
+                WkCmTracePort("WkIoShutdown send end target %p clock %lu ms given up %u",
+                    (PVOID)device, WkPlatMilliseconds(), givenUp != before);
+            if (request && (WK_VMM_TRACE_MASK & WK_TRACE_IRP))
+                WkCmTraceRing("WkIoShutdown send end request %lu clock %lu ms given up %u",
+                    request, WkPlatMilliseconds(), givenUp != before);
         }
         WkObjectDereference(device);
     }
     return givenUp;
+}
+
+ULONG WkIoShutdown(BOOLEAN (*leave)(PDEVICE_OBJECT device), WK_LATE_DONE lateDone, PVOID context)
+{
+    return dispatchShutdown(&shutdownList, leave, lateDone, context);
+}
+
+ULONG WkIoLastChanceShutdown(BOOLEAN (*leave)(PDEVICE_OBJECT device), WK_LATE_DONE lateDone, PVOID context)
+{
+    return dispatchShutdown(&lastChanceShutdownList, leave, lateDone, context);
 }
 
 ULONG WkIoShutdownCount(VOID)
@@ -991,6 +1170,7 @@ ULONG WkIoShutdownCount(VOID)
     WK_SHUTDOWN_ENTRY *entry;
     ULONG n = 0;
     for (entry = shutdownList; entry; entry = entry->Next) ++n;
+    for (entry = lastChanceShutdownList; entry; entry = entry->Next) ++n;
     return n;
 }
 
@@ -1109,8 +1289,8 @@ static VOID NTAPI poSetDeviceBusy(PULONG idle) { (void)idle; }
 /* Windows 98's answer, so that the drivers take their Windows 98 paths
  * (record 0004, section 3.3; maintainers: "keep IoIsWdmVersionAvailable
  * answering 1.0"). The ceiling is what is implemented for this start,
- * WkPlat31WdmImplemented of the option (record 0042, section 3.2), which the
- * caller gives with the level. */
+ * WkPlat31WdmImplemented selects 1.00, 1.20 or 6.00 (record 0083,
+ * section 4), and the caller supplies the configured ceiling. */
 static ULONG reportedLevel = WK_WDM_IMPLEMENTED;
 
 VOID WkIoSetReportedLevel(ULONG level, ULONG implemented)
@@ -1119,10 +1299,39 @@ VOID WkIoSetReportedLevel(ULONG level, ULONG implemented)
 }
 
 ULONG WkIoReportedLevel(VOID) { return reportedLevel; }
+ULONG Wk600ReportedLevel(VOID) { return WkIoReportedLevel(); }
 
 static BOOLEAN NTAPI ioIsWdmVersionAvailable(UCHAR major, UCHAR minor)
 {
-    return major < (reportedLevel >> 8) || (major == (reportedLevel >> 8) && minor <= (reportedLevel & 0xffu));
+    return (BOOLEAN)WkXpWdmVersionAvailable(reportedLevel, major, minor);
+}
+
+/* A driver's own lower level (record 0006, section 3, on the VMM backend;
+ * record 0123, section 3.5): its import of IoIsWdmVersionAvailable is linked
+ * to the fixed routine of that level, chosen once when it is loaded. */
+static BOOLEAN NTAPI ioWdm100(UCHAR major, UCHAR minor) { return (BOOLEAN)WkXpWdmVersionAvailable(0x100, major, minor); }
+static BOOLEAN NTAPI ioWdm105(UCHAR major, UCHAR minor) { return (BOOLEAN)WkXpWdmVersionAvailable(0x105, major, minor); }
+static BOOLEAN NTAPI ioWdm110(UCHAR major, UCHAR minor) { return (BOOLEAN)WkXpWdmVersionAvailable(0x110, major, minor); }
+static BOOLEAN NTAPI ioWdm120(UCHAR major, UCHAR minor) { return (BOOLEAN)WkXpWdmVersionAvailable(0x120, major, minor); }
+
+/* The level a driver's WdmLevel value gives it, or 0 when the value is not
+ * honoured: only 1.00, 1.05, 1.10 and 1.20, and only below what the host
+ * reports for this start (it lowers, never raises). */
+ULONG WkIoImageLevel(ULONG value, ULONG reported)
+{
+    if (value != 0x100 && value != 0x105 && value != 0x110 && value != 0x120) return 0;
+    return value < reported ? value : 0;
+}
+
+PVOID WkIoWdmVersionRoutine(ULONG level)
+{
+    switch (level) {
+    case 0x100: return (PVOID)ioWdm100;
+    case 0x105: return (PVOID)ioWdm105;
+    case 0x110: return (PVOID)ioWdm110;
+    case 0x120: return (PVOID)ioWdm120;
+    default: return NULL;
+    }
 }
 
 static NTSTATUS NTAPI ioWMIRegistrationControl(PDEVICE_OBJECT device, ULONG action)
@@ -1136,10 +1345,20 @@ static VOID NTAPI ioInvalidateDeviceRelations(PDEVICE_OBJECT pdo, DEVICE_RELATIO
     WkPnpInvalidateRelations(pdo, type);
 }
 
-/* Record 0063 retains this binding for existing callers while no referral
- * path spans hosted I/O and the native file systems. */
-static VOID NTAPI ioSetHardErrorOrVerifyDevice(PIRP irp, PDEVICE_OBJECT device) { (void)irp; (void)device; }
-static PVOID NTAPI ioGetCurrentProcess(VOID) { return currentProcess; }
+/* The XP DDK sets the device to verify on the thread the IRP names, and
+ * an IRP that names none leaves every thread's state alone (XP SP3 x86,
+ * record 0090, section 3.9). No referral path spans hosted I/O and the
+ * native file systems (record 0063), so the thread's state is the result. */
+static VOID NTAPI ioSetHardErrorOrVerifyDevice(PIRP irp, PDEVICE_OBJECT device)
+{
+    if (WkPlat31IsWindows95()) WkSchedSetDeviceToVerify(irp->Tail.Overlay.Thread, device);
+}
+/* The process a gateway entry attached, else the one system process. */
+static PVOID NTAPI ioGetCurrentProcess(VOID)
+{
+    PVOID gateway = WkSchedCurrentProcess();
+    return gateway ? gateway : WkGetCurrentProcess();
+}
 
 /* One block for every caller, its counts zero at the start: Windows 95's
  * disks, ports and drives are not the second stage's devices, and a driver
@@ -1180,6 +1399,7 @@ const WK_EXPORT WkIoExports[] = {
     { "IoReleaseCancelSpinLock", (PVOID)ioReleaseCancelSpinLock },
     { "IoAllocateDriverObjectExtension", (PVOID)ioAllocateDriverObjectExtension },
     { "IoGetDriverObjectExtension", (PVOID)ioGetDriverObjectExtension },
+    { "IoRegisterBootDriverReinitialization", (PVOID)ioRegisterBootDriverReinitialization },
     { "IoRegisterDriverReinitialization", (PVOID)ioRegisterDriverReinitialization },
     { "IoRegisterShutdownNotification", (PVOID)ioRegisterShutdownNotification },
     { "IoUnregisterShutdownNotification", (PVOID)ioUnregisterShutdownNotification },
@@ -1187,6 +1407,8 @@ const WK_EXPORT WkIoExports[] = {
     { "IoWMIRegistrationControl", (PVOID)ioWMIRegistrationControl },
     { "IoInvalidateDeviceRelations", (PVOID)ioInvalidateDeviceRelations },
     { "IoSetHardErrorOrVerifyDevice", (PVOID)ioSetHardErrorOrVerifyDevice },
+    { "IoGetDeviceToVerify", (PVOID)WvIoGetDeviceToVerify },
+    { "IoSetThreadHardErrorMode", (PVOID)WvIoSetThreadHardErrorMode },
     { "IoGetCurrentProcess", (PVOID)ioGetCurrentProcess },
     { "PsGetCurrentProcess", (PVOID)ioGetCurrentProcess },
     { "PoCallDriver", (PVOID)poCallDriver },

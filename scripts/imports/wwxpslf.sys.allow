@@ -1,0 +1,6 @@
+# WWXPSLF.SYS, S-list flush probe (record 0090).
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExInterlockedFlushSList
+ntoskrnl.exe!ExInterlockedPopEntrySList
+ntoskrnl.exe!ExInterlockedPushEntrySList
+ntoskrnl.exe!KeInitializeSpinLock

@@ -5,6 +5,8 @@
  */
 #include <stdio.h>
 #include "vxd_host.h"
+#include "vxd_plat31.h"
+#include "vxd_vmm.h"
 
 static BOOLEAN started = TRUE, stopping;
 static volatile ULONG tickTimeOut = 1;
@@ -69,9 +71,85 @@ static VOID WkPlatHaltMasked(VOID)
 #undef WK_CM_TRACE
 #undef WK_NO_HALT
 
+static BOOLEAN dmaMasked, ownsChannel, loseDuringClaim;
+static ULONG claims, releases, queries, claimMasks, discardMasks;
+static USHORT availableChannels;
+
+ULONG WkPlatDisable(VOID)
+{
+    ULONG token = dmaMasked;
+    dmaMasked = TRUE;
+    return token;
+}
+VOID WkPlatRestore(ULONG token) { dmaMasked = (BOOLEAN)token; }
+ULONG WkPlat31VmmVersion(VOID) { return 0x0400; }
+int WkVxdLoaded(const char *name) { return name[0] == 'V'; }
+ULONG WK_CDECL WkVdmadVersion(VOID) { return 0x0400; }
+WK_CONFIGRET WK_CDECL WkCmLocateDevNode(WK_DEVNODE *node, const char *id, unsigned long flags)
+{
+    CHECK(!dmaMasked && !id && !flags);
+    *node = 1;
+    return WK_CR_SUCCESS;
+}
+WK_CONFIGRET WK_CDECL WkCmQueryFreeDma(PVOID data, ULONG length, WK_DEVNODE root, ULONG type, ULONG flags)
+{
+    CHECK(!dmaMasked && length == sizeof(USHORT) && root == 1 && type == 3 && !flags);
+    ++queries;
+    *(USHORT *)data = availableChannels;
+    return WK_CR_SUCCESS;
+}
+BOOLEAN WkPnpOwnsDmaChannel(PDEVICE_OBJECT pdo, ULONG channel)
+{
+    CHECK(dmaMasked && pdo && channel == 2);
+    return ownsChannel;
+}
+ULONG WK_CDECL WkVdmadClaim(ULONG channel)
+{
+    CHECK(!dmaMasked && channel == 2);
+    ++claims;
+    if (loseDuringClaim) {
+        ownsChannel = FALSE;
+        availableChannels = 0;
+    }
+    return 42;
+}
+VOID WK_CDECL WkVdmadRelease(ULONG handle)
+{
+    CHECK(!dmaMasked && handle == 42);
+    CHECK(!loseDuringClaim || discardMasks == releases);
+    ++releases;
+}
+ULONG WK_CDECL WkVdmadCount(ULONG handle, ULONG mask)
+{
+    CHECK(handle == 42 && mask == 1);
+    if (dmaMasked) ++discardMasks;
+    else ++claimMasks;
+    return 0;
+}
+
+#include "vmm_platform_dma_test.inc"
+
+static void testDmaClaim(void)
+{
+    DEVICE_OBJECT device;
+    ownsChannel = TRUE;
+    availableChannels = 1U << 2;
+    CHECK(WkPlatDmaClaim(NULL, 2) == 42 && queries == 2 && claims == 1);
+    WkPlatDmaRelease(42);
+    loseDuringClaim = TRUE;
+    CHECK(!WkPlatDmaClaim(&device, 2) && releases == 2);
+    CHECK(!WkPlatDmaClaim(&device, 2) && claims == 2);
+    availableChannels = 1U << 2;
+    CHECK(!WkPlatDmaClaim(NULL, 2) && queries == 4 && releases == 3);
+    CHECK(!WkPlatDmaClaim(NULL, 2) && claims == 3 && queries == 5);
+    CHECK(claimMasks == 3 && discardMasks == 2 && !dmaMasked);
+}
+
 int main(void)
 {
     BOOLEAN advanced = FALSE;
+
+    testDmaClaim();
 
     CHECK(!WkPlatHaltDisabled(WK_PLAT_INTERRUPT_FLAG, &advanced));
     CHECK(picCommandWrites == 0);

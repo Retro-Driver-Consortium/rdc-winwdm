@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+system windows dll
+option quiet,nodefaultlibs,dosseg,modname=WKN6ADPT,version=4.0,caseexact
+option start=_wdllstart_
+option description 'WINWDM Route B NetDi installer'
+export WEP.1
+export WkN6AdoptNdi.2=WKN6ADOPTNDI
+alias NDIGETDEVICEINFO=NdiGetDeviceInfo
+alias NDINEEDREBOOT=NdiNeedReboot
+alias NDIREGOPENKEY=NdiRegOpenKey
+alias DEFNDIPROC=DefNdiProc

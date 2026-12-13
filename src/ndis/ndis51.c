@@ -17,6 +17,11 @@ void *Wk51NextBuffer(void *buffer)
     NdisGetNextBuffer((PNDIS_BUFFER)buffer, &next);
     return next;
 }
+
+void Wk51SetNextBuffer(void *buffer, void *next)
+{
+    ((PNDIS_BUFFER)buffer)->Next = (PNDIS_BUFFER)next;
+}
 #endif
 
 int Wk51PoolValid(unsigned blockSize, unsigned linkOffset)

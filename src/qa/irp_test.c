@@ -159,6 +159,11 @@ NTSTATUS NTAPI IoCallDriver(PDEVICE_OBJECT device, PIRP irp)
     return STATUS_SUCCESS;
 }
 
+/* The host's marked call (hmain.c) reaches the kernel's IoCallDriver. */
+NTSTATUS WhCallDriver(PDEVICE_OBJECT device, PIRP irp) { return IoCallDriver(device, irp); }
+
+static PIRP threadedIrp;  /* an ordinary packet queued to a thread */
+
 VOID NTAPI IoCompleteRequest(PIRP irp, CCHAR boost)
 {
     PIO_STACK_LOCATION stack;
@@ -176,7 +181,39 @@ VOID NTAPI IoCompleteRequest(PIRP irp, CCHAR boost)
             if (status == STATUS_MORE_PROCESSING_REQUIRED) return;
         }
     }
-    if (irp->Flags & IRP_ASSOCIATED_IRP) IoFreeIrp(irp);
+    /* The I/O manager frees an associated packet, and an ordinary one
+     * whose completion reaches its thread. */
+    if ((irp->Flags & IRP_ASSOCIATED_IRP) || irp == threadedIrp) IoFreeIrp(irp);
+}
+
+static void staleAllocation(void)
+{
+    PIRP irp, reused;
+    int freed = poolFrees;
+
+    irp = WhNt3AllocateIrp(3, FALSE);
+    CHECK(irp && irp->AllocationFlags == 1);
+    if (!irp) return;
+    IoFreeIrp(irp);  /* Native free bypasses the shim. */
+    reused = allocate(2, NATIVE_POOL);
+    CHECK(reused && reused == irp);
+    if (!reused) return;
+    WkIoInitializeAllocatedIrp(reused, packetSize(2), 2);
+    CHECK(reused->AllocationFlags == 0 && reused->Size == packetSize(2) &&
+          reused->StackCount == 2);
+    WhNt3FreeIrp(reused);
+    CHECK(poolFrees == freed + 1 && !badFrees);
+
+    irp = WhNt3AllocateIrp(3, FALSE);
+    CHECK(irp && irp->AllocationFlags == 1);
+    if (!irp) return;
+    IoFreeIrp(irp);
+    reused = allocate(1, NATIVE_POOL);
+    CHECK(reused && reused == irp);
+    if (!reused) return;
+    WhNt3FreeIrp(reused);
+    CHECK(reused->AllocationFlags == 0 && reused->StackCount == 1 &&
+          poolFrees == freed + 2 && !badFrees);
 }
 
 static void allocatedIrps(void)
@@ -374,6 +411,322 @@ static void callbackFreesOnSuccess(void)
     checkRetired(irp);
 }
 
+static void nativePoolDoesNotFillProvenance(void)
+{
+    PIRP pool[WH_NT3_IRP_LIMIT], zoned;
+    unsigned i;
+    int beforeLogs = fullLogs, beforeCalls = poolCalls;
+
+    nativeOwner = NATIVE_POOL;
+    for (i = 0; i < WH_NT3_IRP_LIMIT; ++i) {
+        pool[i] = WhNt3AllocateIrp(2, FALSE);
+        CHECK(pool[i] != NULL);
+    }
+    nativeOwner = MANY_ZONE;
+    nativeFails = FALSE;
+    poolFails = TRUE;
+    zoned = WhNt3AllocateIrp(2, FALSE);
+    CHECK(zoned != NULL && poolCalls == beforeCalls && fullLogs == beforeLogs);
+    if (zoned) WhNt3FreeIrp(zoned);
+    poolFails = FALSE;
+    for (i = 0; i < WH_NT3_IRP_LIMIT; ++i)
+        if (pool[i]) WhNt3FreeIrp(pool[i]);
+}
+
+/* A packet the owner reinitialized outside its zone class goes back to
+ * the kernel through native completion. The record must be retired before
+ * the native free, and a same-address block with the same header afterwards
+ * keeps its native provenance. */
+static void nativeCompletionFree(void)
+{
+    PIRP irp, reused;
+    int zones = zoneFrees, pools = poolFrees, called = callbacks;
+
+    irp = WhNt3AllocateIrp(3, FALSE);
+    CHECK(irp && irp->AllocationFlags == 1);
+    if (!irp) return;
+    WkIoInitializeAllocatedIrp(irp, packetSize(1), 1);
+    CHECK(!irp->AllocationFlags && irp->StackCount == 1);
+    registerCompletion(irp, SL_INVOKE_ON_SUCCESS);
+    threadedIrp = irp;
+    stopCompletion = freeOnCompletion = FALSE;
+    WhNt3CallDriver(NULL, irp);
+    IoCompleteRequest(irp, 0);
+    threadedIrp = NULL;
+    CHECK(callbacks == called + 1 && zoneFrees == zones + 1 && !badFrees);
+
+    /* Same address, same Size, StackCount and AllocationFlags as the
+     * packet the table last saw, from another allocator. */
+    reused = allocate(1, NATIVE_POOL);
+    CHECK(reused == irp);
+    if (reused != irp) return;
+    reused->AllocationFlags = 0;
+    WhNt3FreeIrp(reused);
+    CHECK(poolFrees == pools + 1 && zoneFrees == zones + 1 && !badFrees);
+
+    /* A record left armed by a lifetime whose completion never reached the
+     * wrapper describes nothing the owner now holds. */
+    irp = WhNt3AllocateIrp(2, FALSE);
+    CHECK(irp && irp->AllocationFlags == 1);
+    if (!irp) return;
+    WhNt3CallDriver(NULL, irp);
+    IoFreeIrp(irp);
+    reused = allocate(2, NATIVE_POOL);
+    CHECK(reused == irp);
+    if (reused != irp) return;
+    reused->AllocationFlags = 1;
+    WkIoInitializeAllocatedIrp(reused, packetSize(2), 2);
+    CHECK(!reused->AllocationFlags);
+    WhNt3FreeIrp(reused);
+    CHECK(poolFrees == pools + 2 && zoneFrees == zones + 2 && !badFrees);
+
+    /* The same, met when the owner submits the reused block from the top:
+     * the record is dropped and no wrapper is installed in the new packet. */
+    irp = WhNt3AllocateIrp(2, FALSE);
+    CHECK(irp && irp->AllocationFlags == 1);
+    if (!irp) return;
+    WhNt3CallDriver(NULL, irp);
+    IoFreeIrp(irp);
+    reused = allocate(2, MANY_ZONE);
+    CHECK(reused == irp);
+    if (reused != irp) return;
+    WhNt3CallDriver(NULL, reused);
+    CHECK(!((PIO_STACK_LOCATION)(reused + 1))[1].CompletionRoutine);
+    ++reused->CurrentLocation;
+    ++reused->Tail.Overlay.CurrentStackLocation;
+    WhNt3FreeIrp(reused);
+    CHECK(zoneFrees == zones + 4 && !badFrees);
+}
+
+/* The callback frees its packet and a new allocation takes the address and
+ * the record slot before the wrapper resumes. */
+static PIRP replacement;
+
+static NTSTATUS NTAPI replaceDuringCompletion(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    (void)device;
+    (void)context;
+    CHECK(!held);
+    WhNt3FreeIrp(irp);
+    replacement = WhNt3AllocateIrp(3, FALSE);
+    CHECK(replacement == irp);
+    return STATUS_SUCCESS;
+}
+
+static void replacedDuringCompletion(void)
+{
+    PACKET master;
+    PIRP irp = WhNt3MakeAssociatedIrp(&master.Irp, 3);
+    PIO_STACK_LOCATION top;
+    PIO_COMPLETION_ROUTINE wrapper;
+    PVOID context;
+    int zones = zoneFrees;
+
+    CHECK(irp != NULL);
+    if (!irp) return;
+    top = (PIO_STACK_LOCATION)(irp + 1) + irp->StackCount - 1;
+    top->CompletionRoutine = replaceDuringCompletion;
+    top->Context = NULL;
+    top->Control = SL_INVOKE_ON_SUCCESS;
+    WhNt3CallDriver(NULL, irp);
+    top = IoGetCurrentIrpStackLocation(irp);
+    wrapper = top->CompletionRoutine;
+    context = top->Context;
+    ++irp->CurrentLocation;
+    ++irp->Tail.Overlay.CurrentStackLocation;
+    CHECK(wrapper(NULL, irp, context) == STATUS_SUCCESS);
+    CHECK(replacement == irp && zoneFrees == zones + 1 && !badFrees);
+    if (replacement != irp) return;
+
+    /* The new allocation's record survives: its owner reinitializes it
+     * outside the zone class and the free still finds the zone. */
+    WkIoInitializeAllocatedIrp(replacement, packetSize(1), 1);
+    CHECK(!replacement->AllocationFlags && replacement->StackCount == 1);
+    WhNt3FreeIrp(replacement);
+    CHECK(zoneFrees == zones + 2 && !badFrees);
+}
+
+/* A lower driver skips back to the top slot of an armed packet and passes
+ * it on: the record stays, the owner's callback runs through the wrapper
+ * and the owner's free still finds the zone. */
+static void skippedToTop(void)
+{
+    PIRP irp;
+    int zones = zoneFrees, called = callbacks;
+
+    irp = WhNt3AllocateIrp(2, FALSE);
+    CHECK(irp && irp->AllocationFlags == 1);
+    if (!irp) return;
+    registerCompletion(irp, SL_INVOKE_ON_SUCCESS);
+    stopCompletion = TRUE;
+    freeOnCompletion = FALSE;
+    WhNt3CallDriver(NULL, irp);
+    /* IoSkipCurrentIrpStackLocation in the lower driver. */
+    ++irp->CurrentLocation;
+    ++irp->Tail.Overlay.CurrentStackLocation;
+    CHECK(irp->CurrentLocation == irp->StackCount + 1);
+    WhNt3CallDriver(NULL, irp);
+    IoCompleteRequest(irp, 0);
+    CHECK(callbacks == called + 1);
+    stopCompletion = FALSE;
+    WkIoInitializeAllocatedIrp(irp, packetSize(1), 1);
+    CHECK(!irp->AllocationFlags && irp->StackCount == 1);
+    WhNt3FreeIrp(irp);
+    CHECK(zoneFrees == zones + 1 && !badFrees);
+}
+
+/* The host's PoCallDriver on NT 3.x wraps the last slot again after a
+ * lower driver skipped back to it. The provenance wrapper gives its routine
+ * back first (WhNt3UnwrapSlot), the second submission arms the record around
+ * the new wrapper, and completion reaches both wrappers and the owner's
+ * callback once. */
+static int outerCalls;
+static PIO_COMPLETION_ROUTINE outerSaved[2];
+static PVOID outerSavedContext[2];
+
+static NTSTATUS NTAPI outerWrap(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    int i = (int)(ULONG_PTR)context;
+    PIO_STACK_LOCATION slot = IoGetCurrentIrpStackLocation(irp) - 1;
+    ++outerCalls;
+    slot->CompletionRoutine = outerSaved[i];
+    slot->Context = outerSavedContext[i];
+    return outerSaved[i] ? outerSaved[i](device, irp, outerSavedContext[i]) : STATUS_SUCCESS;
+}
+
+static void wrapLast(PIRP irp, int i)
+{
+    PIO_STACK_LOCATION top = (PIO_STACK_LOCATION)(irp + 1) + irp->StackCount - 1;
+    WhNt3UnwrapSlot(irp, top);
+    outerSaved[i] = top->CompletionRoutine;
+    outerSavedContext[i] = top->Context;
+    top->CompletionRoutine = outerWrap;
+    top->Context = (PVOID)(ULONG_PTR)i;
+    top->Control |= SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL;
+}
+
+static void powerRewrapped(void)
+{
+    PIRP irp;
+    int zones = zoneFrees, called = callbacks;
+
+    irp = WhNt3AllocateIrp(2, FALSE);
+    CHECK(irp && irp->AllocationFlags == 1);
+    if (!irp) return;
+    registerCompletion(irp, SL_INVOKE_ON_SUCCESS);
+    stopCompletion = TRUE;
+    freeOnCompletion = FALSE;
+    outerCalls = 0;
+    wrapLast(irp, 0);
+    WhNt3CallDriver(NULL, irp);
+    /* IoSkipCurrentIrpStackLocation in the lower driver, then PoCallDriver. */
+    ++irp->CurrentLocation;
+    ++irp->Tail.Overlay.CurrentStackLocation;
+    wrapLast(irp, 1);
+    WhNt3CallDriver(NULL, irp);
+    IoCompleteRequest(irp, 0);
+    CHECK(outerCalls == 2 && callbacks == called + 1);
+    stopCompletion = FALSE;
+    WkIoInitializeAllocatedIrp(irp, packetSize(1), 1);
+    CHECK(!irp->AllocationFlags && irp->StackCount == 1);
+    WhNt3FreeIrp(irp);
+    CHECK(zoneFrees == zones + 1 && !badFrees);
+}
+
+/* WhPoCallDriver's failure path on NT 3.x: the caller set its completion in
+ * the next slot, the host unwraps (nothing armed yet), moves to that slot and
+ * completes. The completion arms the top slot, the owner's callback runs
+ * once, and the packet reaches its zone. */
+static void powerFailureCompletes(void)
+{
+    PIRP irp;
+    PIO_STACK_LOCATION top;
+    int zones = zoneFrees, called = callbacks;
+
+    irp = WhNt3AllocateIrp(2, FALSE);
+    CHECK(irp && irp->AllocationFlags == 1);
+    if (!irp) return;
+    registerCompletion(irp, SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL);
+    top = (PIO_STACK_LOCATION)(irp + 1) + irp->StackCount - 1;
+    WhNt3UnwrapSlot(irp, top);
+    CHECK(top->CompletionRoutine == completed);
+    --irp->CurrentLocation;  /* IoSetNextIrpStackLocation */
+    --irp->Tail.Overlay.CurrentStackLocation;
+    irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+    stopCompletion = TRUE;
+    freeOnCompletion = FALSE;
+    WhNt3CompleteRequest(irp, 0);
+    CHECK(callbacks == called + 1 && zoneFrees == zones);
+    WkIoInitializeAllocatedIrp(irp, packetSize(1), 1);
+    WhNt3FreeIrp(irp);
+    CHECK(zoneFrees == zones + 1 && !badFrees);
+
+    /* The same, with the callback letting completion run on to the free. */
+    irp = WhNt3AllocateIrp(2, FALSE);
+    CHECK(irp != NULL);
+    if (!irp) return;
+    registerCompletion(irp, SL_INVOKE_ON_ERROR);
+    --irp->CurrentLocation;
+    --irp->Tail.Overlay.CurrentStackLocation;
+    irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+    stopCompletion = FALSE;
+    threadedIrp = irp;
+    WhNt3CompleteRequest(irp, 0);
+    threadedIrp = NULL;
+    CHECK(callbacks == called + 2 && zoneFrees == zones + 2 && !badFrees);
+    checkRetired(irp);
+    irp->IoStatus.Status = STATUS_SUCCESS;
+}
+
+/* A slot with no completion routine of its own: the wrapper calls nothing,
+ * restores the header and the kernel's free finds the zone. */
+static void noOriginalRoutine(void)
+{
+    PIRP irp;
+    int zones = zoneFrees, called = callbacks;
+
+    irp = WhNt3AllocateIrp(3, FALSE);
+    CHECK(irp != NULL);
+    if (!irp) return;
+    WkIoInitializeAllocatedIrp(irp, packetSize(1), 1);
+    threadedIrp = irp;
+    WhNt3CallDriver(NULL, irp);
+    CHECK(((PIO_STACK_LOCATION)(irp + 1))[0].CompletionRoutine != NULL);
+    IoCompleteRequest(irp, 0);
+    threadedIrp = NULL;
+    CHECK(callbacks == called && zoneFrees == zones + 1 && !badFrees);
+    checkRetired(irp);
+}
+
+/* The wrapper leaves the popped slot as the kernel left it. An owner that
+ * submits the stopped packet again without a new completion gets no call
+ * through the stale wrapper, and the packet still reaches its zone. */
+static void resubmitWithoutCompletion(void)
+{
+    PIRP irp;
+    PIO_STACK_LOCATION top;
+    int zones = zoneFrees, called = callbacks;
+
+    irp = WhNt3AllocateIrp(2, FALSE);
+    CHECK(irp != NULL);
+    if (!irp) return;
+    registerCompletion(irp, SL_INVOKE_ON_SUCCESS);
+    stopCompletion = TRUE;
+    freeOnCompletion = FALSE;
+    WhNt3CallDriver(NULL, irp);
+    IoCompleteRequest(irp, 0);
+    CHECK(callbacks == called + 1 && zoneFrees == zones);
+    top = (PIO_STACK_LOCATION)(irp + 1) + irp->StackCount - 1;
+    CHECK(top->CompletionRoutine != completed);  /* still the wrapper */
+    stopCompletion = FALSE;
+    threadedIrp = irp;
+    WhNt3CallDriver(NULL, irp);
+    IoCompleteRequest(irp, 0);
+    threadedIrp = NULL;
+    CHECK(callbacks == called + 1 && zoneFrees == zones + 1 && !badFrees);
+    checkRetired(irp);
+}
+
 static void tableFull(void)
 {
     PIRP live[WH_NT3_IRP_LIMIT];
@@ -423,9 +776,30 @@ static void tableFull(void)
     CHECK(zoneFrees == before + 3 && poolCalls == 3 && fullLogs == 1 && !badFrees);
     poolFails = FALSE;
 
+    /* An associated zone packet at a full table is returned unrecorded:
+     * one log line, no wrapper on submission, and the native free. */
+    {
+        PACKET master;
+        PIRP child[2];
+        for (i = 0; i < 2; ++i) {
+            child[i] = WhNt3MakeAssociatedIrp(&master.Irp, 2);
+            CHECK(child[i] && child[i]->AllocationFlags == 1 && fullLogs == 2);
+            CHECK(poolCalls == 3);
+        }
+        for (i = 0; i < 2; ++i) {
+            if (!child[i]) continue;
+            WhNt3CallDriver(NULL, child[i]);
+            CHECK(!((PIO_STACK_LOCATION)(child[i] + 1))[1].CompletionRoutine);
+            ++child[i]->CurrentLocation;
+            ++child[i]->Tail.Overlay.CurrentStackLocation;
+            IoFreeIrp(child[i]);
+        }
+        CHECK(zoneFrees == before + 5 && !badFrees);
+    }
+
     nativeOwner = NATIVE_POOL;
     overflow = WhNt3AllocateIrp(2, FALSE);
-    CHECK(overflow && fullLogs == 1);
+    CHECK(overflow && fullLogs == 2);
     if (overflow) {
         overflow->AllocationFlags = 1;
         WkIoInitializeAllocatedIrp(overflow, packetSize(2), 2);
@@ -433,7 +807,7 @@ static void tableFull(void)
         WhNt3FreeIrp(overflow);
     }
     for (i = 0; i < WH_NT3_IRP_LIMIT; ++i) if (live[i]) WhNt3FreeIrp(live[i]);
-    CHECK(zoneFrees == before + 3 + WH_NT3_IRP_LIMIT && !badFrees);
+    CHECK(zoneFrees == before + 5 + WH_NT3_IRP_LIMIT && !badFrees);
     nativeOwner = MANY_ZONE;
 }
 
@@ -451,7 +825,7 @@ static void resolver(void)
     CHECK(nt3IrpOverride("IoFreeIrp") == (PVOID)WhNt3FreeIrp);
     CHECK(nt3IrpOverride("IoCallDriver") == (PVOID)WhNt3CallDriver);
     CHECK(nt3IrpOverride("IofCallDriver") == (PVOID)WhNt3CallDriverFast);
-    CHECK(nt3IrpOverride("PoCallDriver") == (PVOID)WhNt3CallDriver);
+    CHECK(nt3IrpOverride("PoCallDriver") == NULL);
     CHECK(nt3IrpOverride("IoCompleteRequest") == (PVOID)WhNt3CompleteRequest);
     CHECK(nt3IrpOverride("IofCompleteRequest") == (PVOID)WhNt3CompleteRequestFast);
     WhNtVersion = 0x0400;
@@ -479,8 +853,17 @@ int main(void)
     allocatedIrps();
     associatedIrps();
     callbackFreesOnSuccess();
+    nativeCompletionFree();
+    replacedDuringCompletion();
+    skippedToTop();
+    powerRewrapped();
+    powerFailureCompletes();
+    noOriginalRoutine();
+    resubmitWithoutCompletion();
     tableFull();
+    nativePoolDoesNotFillProvenance();
     resolver();
+    staleAllocation();
 
     /* A packet with flags, a size and a stack count of its own. */
     fresh(irp, packetSize(7), 7, 0xAA, (NTSTATUS)0x7FFFFFFF);

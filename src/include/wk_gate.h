@@ -30,7 +30,7 @@
 #define WK_GATE_MAX_BUFFER    0x40000UL     /* 256 KB each way (question 184) */
 #define WK_GATE_MAX_REQUESTS  8UL           /* opens and controls at once (question 185) */
 #define WK_GATE_MAX_HANDLES   64UL          /* handle slots, opening to closed (section 3.7) */
-#define WK_GATE_NAME_CHARS    320UL         /* longest name WK_GATE_OPEN takes (section 3.2) */
+#define WK_GATE_NAME_CHARS    512UL         /* longest name WK_GATE_OPEN takes (section 3.2) */
 #define WK_GATE_ID_CHARS      200UL         /* a device id, with its NUL */
 #define WK_GATE_TIMEOUT_MS    30000UL       /* a control cancelled after this (question 186) */
 
@@ -133,6 +133,18 @@ typedef struct {
 
 typedef struct { WK_GATE_U32 Version, Bytes; } WK_GATE_VIDEO_HEADER;
 typedef struct { WK_GATE_U32 Slot, GenerationLow, GenerationHigh; } WK_GATE_TOKEN;
+
+/* Record 0029, section 3.13. The counted UTF-16 name (including binary
+ * data) immediately follows the fixed header. */
+#define WK_GATE_BINDING              (WK_GATE_BASE + 0x3CUL)
+#define WK_GATE_OPEN_RELATIVE        (WK_GATE_BASE + 0x40UL)
+#define WK_GATE_MAX_RELATIVE_NAME    (WK_GATE_VIDEO_MAX_CONNECT + 2U * 64U)
+
+typedef struct {
+    WK_GATE_U32 Access;
+    WK_GATE_TOKEN Parent;
+    WK_GATE_U32 NameBytes;
+} WK_GATE_OPEN_RELATIVE_REQUEST;
 
 typedef struct {
     WK_GATE_VIDEO_HEADER Header;

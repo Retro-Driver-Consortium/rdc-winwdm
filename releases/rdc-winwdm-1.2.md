@@ -2,8 +2,6 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Release date: 2026-12-04.
-
 What the rdc-winwdm 1.2 release archive holds: every file of the kit, at the root of the archive.
 
 The same files, byte for byte, are tracked in `releases/rdc-winwdm-1.2/`.

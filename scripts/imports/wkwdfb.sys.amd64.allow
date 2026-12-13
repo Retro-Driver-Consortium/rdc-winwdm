@@ -1,0 +1,12 @@
+# WDK 7.1 amd64 WKWDFB.SYS imports (design record 0101).
+# systems: xp-x64 w2k3-x64 vista-x64
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateKey
+ntoskrnl.exe!ZwDeleteValueKey
+ntoskrnl.exe!ZwFlushKey
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryValueKey
+ntoskrnl.exe!ZwSetValueKey

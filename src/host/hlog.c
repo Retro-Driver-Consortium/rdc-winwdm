@@ -1,6 +1,8 @@
-/* Host diagnostics: a tiny formatter that writes to the Bochs/QEMU debug
- * console port 0xE9 and to a small ring the control device returns. */
+/* Host diagnostics at the Bochs/QEMU debug port and the control device ring. */
 #include "host.h"
+#include "hcov2d.h"
+#include "../kernel/wdmfmt.h"
+#include "../kernel/wdmdpnt.h"
 
 #define WH_RING 16384
 static char ring[WH_RING];
@@ -13,121 +15,105 @@ static void emit(char c)
     ring[ringHead++ % WH_RING] = c;
 }
 
-static void emitText(const char *text)
+static volatile ULONG componentMasks[WK_DP_END];
+static volatile ULONG win2000Mask = 1;
+
+void WhLogInit(void)
 {
-    while (*text) emit(*text++);
+    wkDpNtInitialize(componentMasks, &win2000Mask);
 }
 
-/* A 64-bit value is divided by host/hmath.asm's helpers; a 32-bit one, the
- * common case and the one interrupt service routines log, by the CPU's. */
-static void emitDigits(ULONGLONG value, unsigned base, int width, char pad, BOOLEAN negative, BOOLEAN upper)
+NTSTATUS NTAPI WhDbgQueryDebugFilterState(ULONG component, ULONG level)
 {
-    char digits[24];
-    int count = 0;
+    return wkDpQuery(componentMasks, win2000Mask, component, level);
+}
+
+NTSTATUS NTAPI WhDbgSetDebugFilterState(ULONG component, ULONG level, BOOLEAN enabled)
+{
+    volatile ULONG *target;
+    ULONG old, updated, mask = levelMask(level);
+    if (component < WK_DP_END) target = &componentMasks[component];
+    else if (component == WK_DP_WIN2000) target = &win2000Mask;
+    else return STATUS_INVALID_PARAMETER_1;
     do {
-        unsigned d;
-        if (value >> 32) { d = (unsigned)(value % base); value /= base; }
-        else { ULONG v = (ULONG)value; d = v % base; value = v / base; }
-        digits[count++] = (char)(d < 10 ? '0' + d : (upper ? 'A' : 'a') + d - 10);
-    } while (value && count < 24);
-    if (negative) emit('-');
-    while (width-- > count) emit(pad);
-    while (count) emit(digits[--count]);
+        old = *target;
+        updated = enabled ? old | mask : old & ~mask;
+    } while ((ULONG)WK_CMPXCHG(target, updated, old) != old);
+    return STATUS_SUCCESS;
 }
 
-static void emitNumber(ULONG value, unsigned base, int width, char pad, BOOLEAN negative)
+typedef NTSTATUS (NTAPI *WH_ANSI_CONVERT)(PCHAR, ULONG, PULONG, PCWSTR, ULONG);
+static WH_ANSI_CONVERT ansiConvert;
+
+unsigned WkFormatAnsiChar(unsigned short c, unsigned char bytes[2])
 {
-    emitDigits(value, base, width, pad, negative, FALSE);
+    WH_ANSI_CONVERT convert = ansiConvert;
+    ULONG written;
+    /* XP's Unicode debug formats require PASSIVE_LEVEL. NLS is pageable. */
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return 0;
+    if (!convert) {
+        /* The first host log can precede system module discovery. */
+        convert = (WH_ANSI_CONVERT)WhSystemRoutine("RtlUnicodeToMultiByteN");
+        if (!convert) return 0;
+        ansiConvert = convert;
+    }
+    if (!NT_SUCCESS(convert((PCHAR)bytes, 2, &written, &c, sizeof(c)))) return 0;
+    return (unsigned)written;
+}
+
+unsigned short WkFormatWideChar(unsigned char c)
+{
+    typedef NTSTATUS (NTAPI *CONVERT)(PWSTR, ULONG, PULONG, const char *, ULONG);
+    static CONVERT convert;
+    WCHAR wide;
+    ULONG written;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return '?';
+    if (!convert) {
+        convert = (CONVERT)WhSystemRoutine("RtlMultiByteToUnicodeN");
+        if (!convert) return '?';
+    }
+    if (NT_SUCCESS(convert(&wide, sizeof(wide), &written, (const char *)&c, 1)) &&
+        written == sizeof(wide))
+        return wide;
+    return '?';
+}
+
+static void logV(int mode, const char *prefix, const char *format, va_list args,
+    ULONG component, ULONG level)
+{
+    char buffer[WK_DEBUG_BYTES];
+    size_t i, count = WkDebugFormat(buffer, sizeof(buffer), mode, prefix, format, args, WkFormatAnsiChar);
+    ULONG flags;
+    if (mode & WK_FMT_DEBUG) WhCov2DebugPrint(buffer, (USHORT)count, component, level);
+    flags = WkCcSaveDisable();
+    for (i = 0; i < count; ++i) emit(buffer[i]);
+    WkCcRestore(flags);
 }
 
 void WhLogV(const char *format, va_list args)
 {
-    ULONG flags;
-    /* Callers include interrupt service routines: mask interrupts instead of
-     * taking a spin lock (the host targets uniprocessor x86 NT). */
-    flags = WkCcSaveDisable();
-    for (; *format; ++format) {
-        int width = 0, size = 32;
-        BOOLEAN wide = FALSE;
-        char pad = ' ';
-        if (*format != '%') { if (*format == '\n') emit('\r'); emit(*format); continue; }
-        ++format;
-        if (*format == '0') { pad = '0'; ++format; }
-        while (*format >= '0' && *format <= '9') width = width * 10 + *format++ - '0';
-        /* Length modifiers, as DbgPrint takes them: l is the 32-bit long, the
-         * size of int on these targets, so %lu reads as %u; h takes the short
-         * the argument was promoted from; ll and I64 take a 64-bit argument. */
-        if (*format == 'l' && format[1] == 'l') { format += 2; size = 64; }
-        else if (*format == 'I' && format[1] == '6' && format[2] == '4') { format += 3; size = 64; }
-        else if (*format == 'l' || *format == 'w') { ++format; wide = TRUE; }
-        else if (*format == 'h') { ++format; size = 16; }
-        if (size == 64 && (*format == 'd' || *format == 'i')) {
-            LONGLONG v = va_arg(args, LONGLONG);
-            emitDigits(v < 0 ? 0u - (ULONGLONG)v : (ULONGLONG)v, 10, width, pad, (BOOLEAN)(v < 0), FALSE);
-            continue;
-        }
-        if (size == 64 && (*format == 'u' || *format == 'x' || *format == 'X')) {
-            emitDigits(va_arg(args, ULONGLONG), *format == 'u' ? 10 : 16, width, pad, FALSE, (BOOLEAN)(*format == 'X'));
-            continue;
-        }
-        switch (*format) {
-        case 'd': case 'i': {
-            LONG v = va_arg(args, LONG);
-            if (size == 16) v = (SHORT)v;
-            emitNumber(v < 0 ? 0u - (ULONG)v : (ULONG)v, 10, width, pad, (BOOLEAN)(v < 0));
-            break;
-        }
-        case 'u': case 'x': case 'X': {
-            ULONG v = va_arg(args, ULONG);
-            if (size == 16) v &= 0xFFFFu;
-            emitDigits(v, *format == 'u' ? 10 : 16, width, pad, FALSE, (BOOLEAN)(*format == 'X'));
-            break;
-        }
-        case 'p': emitNumber((ULONG)(ULONG_PTR)va_arg(args, PVOID), 16, 8, '0', FALSE); break;
-        case 'c': emit((char)va_arg(args, int)); break;
-        /* %s is narrow and %S wide; l and w make either wide and h narrow,
-         * as in printf, so that the string is read in the width it has. */
-        case 's': case 'S':
-            if (size == 16 || (*format == 's' && !wide)) {
-                const char *s = va_arg(args, const char *);
-                emitText(s ? s : "(null)");
-                break;
-            } else {                                  /* NUL-terminated wide string */
-                PCWSTR s = va_arg(args, PCWSTR);
-                if (!s) emitText("(null)");
-                else while (*s) emit((char)(*s < 0x80 ? *s : '?')), ++s;
-                break;
-            }
-        case 'Z': {                                   /* PUNICODE_STRING */
-            PCUNICODE_STRING u = va_arg(args, PCUNICODE_STRING);
-            ULONG i;
-            if (!u || !u->Buffer) emitText("(null)");
-            else for (i = 0; i < u->Length / 2u; ++i) emit((char)(u->Buffer[i] < 0x80 && u->Buffer[i] >= 0x20 ? u->Buffer[i] : '.'));
-            break;
-        }
-        case 'G': {                                   /* const GUID * */
-            const GUID *g = va_arg(args, const GUID *);
-            int i;
-            if (!g) { emitText("(null)"); break; }
-            emitNumber(g->Data1, 16, 8, '0', FALSE); emit('-');
-            emitNumber(g->Data2, 16, 4, '0', FALSE); emit('-');
-            emitNumber(g->Data3, 16, 4, '0', FALSE); emit('-');
-            for (i = 0; i < 8; ++i) { emitNumber(g->Data4[i], 16, 2, '0', FALSE); if (i == 1) emit('-'); }
-            break;
-        }
-        case '%': emit('%'); break;
-        case 0: --format; emit('?'); break;         /* a format ending in a lone % */
-        default: emit('?'); break;
-        }
-    }
-    WkCcRestore(flags);
+    /* DPFLTR_DEFAULT_ID (101) and DPFLTR_INFO_LEVEL (3) on Windows 7. */
+    logV(WK_FMT_DEBUG | WK_FMT_XP, NULL, format, args, 101, 3);
+}
+
+ULONG WhLogExV(const char *prefix, ULONG component, ULONG level, const char *format, va_list args)
+{
+    if (component != WK_DP_WIN2000 && !wkDpPrintEnabled(componentMasks, win2000Mask, component, level))
+        return STATUS_SUCCESS;
+    logV(WK_FMT_DEBUG | WK_FMT_XP, prefix, format, args, component, level);
+    return 1;
+}
+
+void WhLogInternalV(const char *format, va_list args)
+{
+    logV(WK_FMT_INTERNAL, NULL, format, args, 0, 0);
 }
 
 void WhLog(const char *format, ...)
 {
     va_list args;
     va_start(args, format);
-    WhLogV(format, args);
+    WhLogInternalV(format, args);
     va_end(args);
 }
 
@@ -136,7 +122,7 @@ void WhLogWide(const char *prefix, PCWSTR text, ULONG chars)
     UNICODE_STRING u;
     u.Buffer = (PWSTR)text;
     u.Length = u.MaximumLength = (USHORT)(chars * 2);
-    WhLog("%s%Z\n", prefix, &u);
+    WhLog("%s%wZ\n", prefix, &u);
 }
 
 /* Copies the most recent log text (oldest first) for the control device. */

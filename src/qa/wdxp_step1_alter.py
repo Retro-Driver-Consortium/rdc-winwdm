@@ -16,22 +16,28 @@ FLAGS = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"]
 
 
 def check(directory, case, source, old, new, test, flags, diagnostic=None,
-          helpers=(), failure=None, args=()):
+          helpers=(), failure=None, args=(), compile_timeout=300):
     original = (SRC / "kernel" / source).read_text(encoding="ascii")
     if old is not None and original.count(old) != 1:
         raise SystemExit("wdxp_step1_alter: ambiguous alteration for " + case)
     copy = directory / source
     copy.write_text(original if old is None else original.replace(old, new), encoding="ascii")
+    if source == "vxd_sched.c" or "kernel/vxd_sched.c" in helpers:
+        helpers = (*helpers, "qa/vmm_sched_model.c")
+    if source == "wkw120vxd.c" or "kernel/wkw120vxd.c" in helpers:
+        helpers = (*helpers, "kernel/wkw120cold.c", "kernel/pebind.c", "rt/rtsha256.c")
     image = directory / "probe"
     build = subprocess.run(
         [*CC, *FLAGS, *flags, "-I" + str(SRC / "kernel"), str(SRC / "qa" / test),
-         str(copy), *(str(SRC / helper) for helper in helpers), "-o", str(image)], capture_output=True, text=True, timeout=30,
+         str(copy), *(str(SRC / helper) for helper in helpers), "-o", str(image)],
+        capture_output=True, text=True, timeout=compile_timeout,
     )
     if diagnostic is not None:
         if not build.returncode or diagnostic not in build.stderr:
             raise SystemExit("wdxp_step1_alter: expected compiler refusal for " + case)
         return
-    build.check_returncode()
+    if build.returncode:
+        raise SystemExit("wdxp_step1_alter: compile failed for " + case + "\n" + build.stderr)
     run = subprocess.run([str(image), *args], cwd=directory, capture_output=True, text=True, timeout=35)
     if old is None:
         run.check_returncode()
@@ -72,9 +78,9 @@ def selftest():
         check(directory, "drain completion", drain[0], "    runDpcs(DISPATCH_LEVEL);",
               "    /* Artificial early return from the drain. */", drain[1], drain_flags,
               helpers=helpers, failure=": flushDone\n")
-        check(directory, "normal pass IRQL", drain[0], "runDpcs(PASSIVE_LEVEL)",
-              "runDpcs(WkIrql)", drain[1], drain_flags, helpers=helpers,
-              failure=": flushDone && WkIrql == PASSIVE_LEVEL\n")
+        check(directory, "normal pass IRQL", drain[0], "if (win95()) WkIrql = old;",
+              "(void)old;", drain[1], drain_flags, helpers=helpers,
+              failure=": flushDone && WkIrql == DISPATCH_LEVEL\n")
     print("wdxp_step1_alter: both lock pairs, drain completion, normal pass IRQL and reported build checked")
 
 

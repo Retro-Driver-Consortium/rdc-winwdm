@@ -1,0 +1,110 @@
+/* wkwpa.rc - the icons of WKWPA.EXE, drawn by src/resources/wpaicons.py.
+ * 1 is the program's (the window's and the shortcut's), the first icon of
+ * the file; 2 to 4 are the notification area's, ICON_TRAY + WKUI_TRAY_OFF,
+ * _BUSY and _ON (wkwpa.c, wkwpaui.h). The dialogs are the new-shell
+ * window's (design record 0126, section 3): DIALOGEX with DS_SHELLFONT, the
+ * system's dialog face, and DS_3DLOOK, the program being linked for 3.10.
+ * The build binds it with wrc from src.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <windows.h>
+#include "wpa/prog/wkwpares.h"
+
+1 ICON "resources/wkwpa.ico"
+2 ICON "resources/wpaoff.ico"
+3 ICON "resources/wpabusy.ico"
+4 ICON "resources/wpaon.ico"
+
+WKID_DLG_MAIN DIALOGEX 0, 0, 280, 234
+STYLE DS_SHELLFONT | DS_3DLOOK | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CLASS "WkWpaWindow"
+CAPTION "RDC Wireless Networks"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "&Adapter:", WKID_ADAPTER_LABEL, 7, 8, 34, 8
+    COMBOBOX        WKID_ADAPTER, 44, 6, 229, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "", WKID_ADAPTER_TEXT, 44, 8, 229, 8, SS_NOPREFIX
+    LTEXT           "", WKID_STATE, 7, 22, 266, 8, SS_NOPREFIX
+    LTEXT           "", WKID_FAILURE, 7, 33, 266, 16, SS_NOPREFIX
+    LTEXT           "", WKID_INFO, 7, 51, 266, 16, SS_NOPREFIX
+    LTEXT           "", WKID_REASON, 7, 69, 266, 8, SS_NOPREFIX
+    PUSHBUTTON      "", WKID_WZC, 7, 80, 140, 14, NOT WS_VISIBLE | WS_TABSTOP
+    LTEXT           "", WKID_CHOOSE, 7, 98, 266, 8
+    LTEXT           "", WKID_PLACE, 7, 109, 266, 88
+    PUSHBUTTON      "&Refresh", WKID_REFRESH, 7, 201, 50, 14
+    PUSHBUTTON      "Add a &hidden network...", WKID_HIDDEN, 60, 201, 92, 14
+    PUSHBUTTON      "Ad&vanced...", WKID_ADVANCED, 155, 201, 58, 14
+    DEFPUSHBUTTON   "&Connect", WKID_CONNECT, 216, 201, 57, 14
+    LTEXT           "", WKID_FOOTER, 7, 219, 266, 8, SS_NOPREFIX
+END
+
+WKID_DLG_KEY DIALOGEX 0, 0, 232, 108
+STYLE DS_SHELLFONT | DS_3DLOOK | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Network key"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "", WKID_NEEDS, 7, 7, 218, 16, SS_NOPREFIX
+    LTEXT           "Type the key, then type it again to confirm it.", -1, 7, 24, 218, 8
+    LTEXT           "Network &key:", WKID_KEY1_LABEL, 7, 40, 76, 8
+    EDITTEXT        WKID_KEY1, 85, 38, 140, 12, ES_PASSWORD | ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT           "C&onfirm network key:", WKID_KEY2_LABEL, 7, 56, 76, 8
+    EDITTEXT        WKID_KEY2, 85, 54, 140, 12, ES_PASSWORD | ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT           "", WKID_ERROR, 7, 70, 218, 16, SS_NOPREFIX
+    DEFPUSHBUTTON   "&Connect", IDOK, 121, 88, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 175, 88, 50, 14
+END
+
+WKID_DLG_HIDDEN DIALOGEX 0, 0, 232, 110
+STYLE DS_SHELLFONT | DS_3DLOOK | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Add a hidden network"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Network &name:", -1, 7, 9, 76, 8
+    EDITTEXT        WKID_NAME, 85, 7, 140, 12, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT           "&Security:", -1, 7, 25, 76, 8
+    COMBOBOX        WKID_SECURITY, 85, 23, 140, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Network &key:", WKID_KEY1_LABEL, 7, 41, 76, 8
+    EDITTEXT        WKID_KEY1, 85, 39, 140, 12, ES_PASSWORD | ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT           "C&onfirm network key:", WKID_KEY2_LABEL, 7, 57, 76, 8
+    EDITTEXT        WKID_KEY2, 85, 55, 140, 12, ES_PASSWORD | ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT           "", WKID_ERROR, 7, 72, 218, 16, SS_NOPREFIX
+    DEFPUSHBUTTON   "&Add", IDOK, 121, 90, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 175, 90, 50, 14
+END
+
+WKID_DLG_ADVANCED DIALOGEX 0, 0, 240, 136
+STYLE DS_SHELLFONT | DS_3DLOOK | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Preferred networks"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Networks in range are joined in the order below.", -1, 7, 7, 226, 8
+    LISTBOX         WKID_PREF, 7, 20, 160, 90, LBS_USETABSTOPS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    PUSHBUTTON      "Move &up", WKID_UP, 173, 20, 60, 14
+    PUSHBUTTON      "Move &down", WKID_DOWN, 173, 37, 60, 14
+    PUSHBUTTON      "&Remove", WKID_REMOVE, 173, 54, 60, 14
+    PUSHBUTTON      "&Properties...", WKID_PROPERTIES, 173, 71, 60, 14
+    DEFPUSHBUTTON   "OK", IDOK, 129, 115, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 183, 115, 50, 14
+END
+
+WKID_DLG_PROPS DIALOGEX 0, 0, 240, 136
+STYLE DS_SHELLFONT | DS_3DLOOK | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Network properties"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Network name:", -1, 7, 7, 60, 8
+    LTEXT           "", WKID_PNAME, 70, 7, 163, 8, SS_NOPREFIX
+    LTEXT           "Security:", -1, 7, 19, 60, 8
+    LTEXT           "", WKID_PSEC, 70, 19, 163, 8, SS_NOPREFIX
+    AUTOCHECKBOX    "Connect &automatically when this network is in range", WKID_AUTO, 7, 32, 226, 12, WS_TABSTOP
+    LTEXT           "Change the key (leave empty to keep it):", -1, 7, 49, 226, 8
+    LTEXT           "&New key:", WKID_KEY1_LABEL, 7, 64, 60, 8
+    EDITTEXT        WKID_KEY1, 70, 62, 163, 12, ES_PASSWORD | ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT           "C&onfirm new key:", WKID_KEY2_LABEL, 7, 80, 60, 8
+    EDITTEXT        WKID_KEY2, 70, 78, 163, 12, ES_PASSWORD | ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT           "", WKID_ERROR, 7, 94, 226, 16, SS_NOPREFIX
+    DEFPUSHBUTTON   "OK", IDOK, 129, 115, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 183, 115, 50, 14
+END

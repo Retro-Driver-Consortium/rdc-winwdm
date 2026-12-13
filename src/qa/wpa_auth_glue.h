@@ -84,11 +84,9 @@ struct wpa_test_rig {
 };
 
 /* The fixed SSID and passphrase whose PMK both sides start from. */
-#define WPA_TEST_SSID "test-ssid"
-#define WPA_TEST_PASSPHRASE "test-passphrase"
 
 /* Derive the PSK of the fixed passphrase (or any passphrase) into pmk. */
-int wpa_test_pmk(const char *passphrase, u8 pmk[PMK_LEN]);
+int wpa_test_pmk(const char *ssid, const char *passphrase, u8 pmk[PMK_LEN]);
 
 /* Reset the fixed random pool's sequence, for a reproducible handshake. */
 void wpa_test_random_reset(void);

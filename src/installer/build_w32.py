@@ -3,16 +3,19 @@ Watcom 2 builds, on a Windows host, by the rules of src/mk/gui.mk (design
 record 0023: the run time of rt/, no library of Open Watcom's), and copies
 the guest-round files that need no compile into the same folder: the run
 time (both word sizes), the Win32 programs SETUP.EXE, HOSTCTL.EXE, LOADTEST.EXE,
-GATETEST.EXE, STRMTEST.EXE, AVSTEST.EXE, KITCHK.EXE, WPADET.EXE, WAVETEST.EXE and WDMWAVE.DLL, the QA
-client CMSS.EXE, the Win16 program
-W16CHECK.EXE, and, through installer/build_gui.py, the Win16 programs of
+GATETEST.EXE, STRMTEST.EXE, AVSTEST.EXE, KITCHK.EXE, WPADET.EXE, WAVETEST.EXE, INFCONV.EXE,
+INFCONVC.EXE and WDMWAVE.DLL, the QA clients CMSS.EXE and INFREAD.EXE, the Win16 programs
+W16CHECK.EXE and INFREAD9.EXE, and, through installer/build_gui.py, the Win16 programs of
 build/WIN3 and the Win32 programs of build/NT3.
 
 The Win16 programs are NE images, which no Make host with no Open Watcom of
 its own could build before; scripts/check-imports.py holds them to the lists
 of scripts/imports (docs/testing/import-lists.md).
 
-    python build_w32.py [--src DIR] [--out DIR] [--watcom DIR] [--nasm FILE]
+    python build_w32.py [--src DIR] [--out DIR] [--watcom DIR] [--nasm FILE] [--ndis6-netdi]
+
+WIN98DDK points to the DDK for the Route B NetDi DLLs. N6_DDK16,
+N6_NETDI_LIB and N6_SETUPX_LIB override the corresponding DDK paths.
 
 Make is not needed: the steps are those of gui.mk's W32CC, W16CC, W32_CON,
 W32_WIN, RT32, RT16 and the programs' rules, run in src with the files named
@@ -24,9 +27,12 @@ Written into <out> (default <src>/build), beside the kernel images:
     HOSTCTL.EXE LOADTEST.EXE GATETEST.EXE   built here
     STRMTEST.EXE AVSTEST.EXE CMSHUT.EXE CMSS.EXE REBOOT95.EXE built here
     KITCHK.EXE SETUP.EXE WPADET.EXE WAVETEST.EXE WDMWAVE.DLL built here
-    WKWPASVC.EXE WKWPA.EXE                  built here with the port's library, build/wpa/libwkwpa.a,
+    INFCONV.EXE INFCONVC.EXE                built here: RDC INF Converter (design record 0111)
+    INFREAD.EXE                             built here: its SetupAPI reading (QA, not in the kit)
+    WKWPASVC.EXE WKWPA.EXE RDCWPA3.EXE      built here with the port's library, build/wpa/libwkwpa.a,
                                             which make builds first (mk/wpaport.mk); not built without it
     W16CHECK.EXE                            built here (Win16)
+    INFREAD9.EXE                            built here (Win16): the RDC INF Converter's SETUPX reading (QA, not in the kit)
     UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE   built here, with PCTEST VENDTEST NTCHECK
     QAAGENT RTTEST WKLVREG                  (gui.mk's other Win32 programs)
     WIN3/*.EXE NT3/*.EXE                    by installer/build_gui.py, which copies the kernel
@@ -47,6 +53,8 @@ Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
 import argparse
+import re
+import hashlib
 import os
 import shutil
 import subprocess
@@ -62,6 +70,7 @@ RT_WARN = ['-wx', '-we', '-os']
 
 # (program, source, object stem, extra compile flags, extra libraries, console)
 PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32'], True),
+            ('WKWDFX', 'qa/wkwdfx/wkwdfx.c', 'wkwdfx', RT_WARN, ['advapi32'], True),
             ('LOADTEST', 'qa/load_client.c', 'load_client', [], [], True),
             ('GATETEST', 'qa/gate_client.c', 'gate_client', ['-i=include'], [], True),
             ('STRMTEST', 'qa/stream_client.c', 'stream_client', ['-wx', '-we'], ['advapi32'], True),
@@ -83,7 +92,25 @@ PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32'], True),
             ('NTCHECK', 'qa/native_controls.c', 'native_controls', [], [], False),
             ('QAAGENT', 'qa/qaagent.c', 'qaagent', [], ['advapi32'], True),
             ('WKWLCANC', 'qa/wkwltest/wkwlcanc.c', 'wkwlcanc', RT_WARN, [], True),
-            ('RTTEST', 'qa/rt_test.c', 'rt_test', ['-wx', '-we'], [], True)]
+            ('RTTEST', 'qa/rt_test.c', 'rt_test', ['-wx', '-we'], [], True),
+            ('INFCONV', 'qa/infconv/infconv.c', 'infconv', RT_WARN, ['user32', 'gdi32', 'comdlg32'], False),
+            ('INFCONVC', 'qa/infconv/infconvc.c', 'infconvc', RT_WARN, [], True),
+            ('INFREAD', 'qa/infread.c', 'infread', RT_WARN, [], True)]
+
+HOSTCTL_COLLECTOR = (
+    ('hostctl_collect', 'qa/hostctl_collect.c', []),
+    ('hostctl_collect_win', 'qa/hostctl_collect_win.c', ['-i=wpa/port', '-dWK_KIT_VERSION={kit_version}']),
+    ('hostctl_collect_evlog', 'kernel/wkevlog.c', ['-dWK_EVLOG_VXD', '-i=include']),
+    ('hostctl_collect_pipe', 'wpa/prog/wkwpapipe.c', ['-i=wpa/port']),
+)
+WKWDFX_C = ('wkwdfx_win', 'wkwdfx_core', 'wkcab', 'wkclaim', 'wkclaim_win')
+MEDIA_C = ('camera_sample', 'wave_soak', 'soak_analysis')
+WPADET_C = ('wpadet_main', 'wpadet')
+KE2CALL_C = ('qa/ke2call.c', [])
+WKN6A32_C = ('qa/wkn6adopt32.c', ['-bd'])
+
+# The objects RDC INF Converter's two programs share (design record 0111)
+INFCONV_C = ['infconv_core', 'infconv_win']
 
 # W16CHECK.EXE's sources, as gui.mk's rule has them
 W16CHECK_C = ['qa/win16_target_check.c', 'gui/probe.c', 'gui/target.c']
@@ -154,6 +181,16 @@ class W32:
                                   'name', exe, 'option', 'map=' + stem + '.map',
                                   'file', ','.join(objs), 'library', ','.join(libs)])
 
+    def link_con_gui(self, name, exe, objs, libs):
+        # W32_CONGUI of gui.mk: main() and its arguments, linked for the GUI
+        # subsystem, so that no console is made for it.
+        stem = os.path.splitext(exe)[0]
+        self.run(name + '-link', [self.tool('wlink'), 'system', 'nt_win', 'option',
+                                  'quiet,nodefaultlibs,dosseg', 'runtime', 'windows=3.10', 'option',
+                                  'start=_cstart_', 'file', os.path.join(self.out, 'rt', 'con32.obj'),
+                                  'name', exe, 'option', 'map=' + stem + '.map',
+                                  'file', ','.join(objs), 'library', ','.join(libs)])
+
     def link_win(self, name, exe, objs, libs):
         # W32_WIN of gui.mk
         stem = os.path.splitext(exe)[0]
@@ -201,29 +238,85 @@ class W32:
         self.run('rt16-lib', [self.tool('wlib'), '-q', '-n', '-b', lib] + ['+' + o for o in objs])
         return lib
 
+    def kit_version(self):
+        with open(os.path.join(self.src, 'installer', 'kit_version.nsh'), encoding='ascii') as f:
+            version = re.search(r'^!define KIT_VERSION "([0-9.]+)"\s*$', f.read(), re.M)
+        if not version:
+            raise SystemExit('build_w32: installer/kit_version.nsh has no KIT_VERSION')
+        return version[1]
+
     def programs(self):
+        kit_version = self.kit_version()
+        version_flag = '-dWK_KIT_VERSION=' + kit_version
         lib = self.runtime()
         built = []
         video = os.path.join(self.out, 'gate_video_client.obj')
         self.cc('gate_video_client', os.path.join('qa', 'gate_video_client.c'), video, ['-wx', '-we'])
         extras = {}
-        for stem in ('camera_sample', 'wave_soak', 'soak_analysis'):
+        for stem in MEDIA_C:
             obj = os.path.join(self.out, stem + '.obj')
             self.cc(stem, os.path.join('qa', stem + '.c'), obj, ['-wx', '-we', '-ox'])
             extras[stem] = obj
+        wkwdfx = []
+        carrier = os.path.join(self.out, 'wkclaim_carrier.obj')
+        if any(program[0] == 'WKWDFX' for program in PROGRAMS):
+            self.cc('wkclaim_carrier', os.path.join('ndis', 'wkn6carrier.c'), carrier, RT_WARN)
+        for stem in WKWDFX_C:
+            obj = os.path.join(self.out, stem + '.obj')
+            self.cc(stem, os.path.join('qa', 'wkwdfx', stem + '.c'), obj, RT_WARN)
+            wkwdfx.append(obj)
+        infconv = []
+        for stem in INFCONV_C:
+            obj = os.path.join(self.out, stem + '.obj')
+            self.cc(stem, os.path.join('qa', 'infconv', stem + '.c'), obj,
+                    RT_WARN + ([version_flag] if stem == 'infconv_core' else []))
+            infconv.append(obj)
         for name, source, stem, flags, libs, console in PROGRAMS:
             obj = os.path.join(self.out, stem + '.obj')
             exe = os.path.join(self.out, name + '.EXE')
-            self.cc(name, source.replace('/', os.sep), obj, flags)
+            self.cc(name, source.replace('/', os.sep), obj, flags + ([version_flag] if name == 'INFCONV' else []))
             objects = [obj]
+            if name == 'HOSTCTL':
+                for part, path, extra in HOSTCTL_COLLECTOR:
+                    extra = [flag.format(kit_version=kit_version) for flag in extra]
+                    collect_obj = os.path.join(self.out, part + '.obj')
+                    self.cc(part, path.replace('/', os.sep), collect_obj, RT_WARN + extra)
+                    objects.append(collect_obj)
+            if name in ('HOSTCTL', 'WKWDFX'):
+                # The Setup claims (wkclaim*) are WKWDFX's alone.
+                objects.extend(o for o in wkwdfx if name == 'WKWDFX' or 'wkclaim' not in o)
+                if name == 'WKWDFX':
+                    objects.append(carrier)
+            if name in ('INFCONV', 'INFCONVC'):
+                objects.extend(infconv)
             if name in ('STRMTEST', 'AVSTEST'):
                 objects.extend([video, extras['camera_sample']])
             if name == 'WAVETEST':
                 objects.extend([extras['wave_soak'], extras['soak_analysis']])
             (self.link_con if console else self.link_win)(name, exe, objects, [lib] + libs)
+            if name == 'SETUP':
+                res = os.path.join(self.out, 'setup_launcher.res')
+                self.run('SETUP-rc', [self.tool('wrc'), '-q', '-r', '-bt=nt', '-dWK_SETUP',
+                                      '-fo=' + res, os.path.join('resources', 'gui.rc')])
+                self.run('SETUP-res', [self.tool('wrc'), '-q', '-bt=nt', res, exe])
+            if name == 'INFCONV':
+                # its manifest (qa/infconv/infconv.rc), bound as WKWPA's icons are
+                res = os.path.join(self.out, 'infconv.res')
+                self.run('INFCONV-rc', [self.tool('wrc'), '-q', '-r', '-bt=nt', '-fo=' + res,
+                                        os.path.join('qa', 'infconv', 'infconv.rc')])
+                self.run('INFCONV-res', [self.tool('wrc'), '-q', '-bt=nt', res, exe])
+            if name == 'WKWDFX':
+                # DESKTOP Setup carries the same program linked for the GUI
+                # subsystem (no console in a silent Setup) and checks the copy
+                # it unpacks against this digest.
+                gui = os.path.join(self.out, 'WKWDFXG.EXE')
+                self.link_con_gui('WKWDFXG', gui, objects, [lib] + libs)
+                with open(gui, 'rb') as f, open(os.path.join(self.out, 'WKWDFXG.SHA'), 'w') as out:
+                    out.write(hashlib.sha256(f.read()).hexdigest().upper())
+                built.append(gui)
             built.append(exe)
         objs = []
-        for stem in ('wpadet_main', 'wpadet'):
+        for stem in WPADET_C:
             obj = os.path.join(self.out, stem + '.obj')
             self.cc(stem, os.path.join('wpa', stem + '.c'), obj, ['-wx', '-we'])
             objs.append(obj)
@@ -260,7 +353,16 @@ class W32:
                                    os.path.join(self.out, 'W16CHECK.map'),
                                    'name', os.path.basename(exe), 'file', ','.join([os.path.join(self.out, 'rt', 'gui16.obj')] + objs),
                                    'library', lib], cwd=self.out)
-        return [exe, self.win16_audio(lib)]
+        # INFREAD9.EXE, by infconv.mk's rule
+        obj = os.path.join(self.out, 'infread9.obj')
+        reader = os.path.join(self.out, 'INFREAD9.EXE')
+        self.cc16('INFREAD9', os.path.join('qa', 'infread9.c'), obj, RT_WARN)
+        self.run('INFREAD9-link', [self.tool('wlink'), 'system', 'windows', 'option',
+                                   'quiet,nodefaultlibs,stack=8192,version=3.10,map=' +
+                                   os.path.join(self.out, 'INFREAD9.map'),
+                                   'name', reader, 'file', os.path.join(self.out, 'rt', 'gui16.obj') + ',' + obj,
+                                   'library', lib])
+        return [exe, reader, self.win16_audio(lib)]
 
     def win16_audio(self, lib):
         startup = os.path.join(self.out, 'rt', 'dll16.obj')
@@ -278,8 +380,6 @@ class W32:
         self.run('WDMWAV16-link', [self.tool('wlink'), '@mmdrv/wdmwav16.lnk', 'name', driver,
                                    'option', 'map=' + os.path.join(output, 'WDMWAV16.map'),
                                    'file', ','.join(objects), 'library', lib])
-        shutil.copyfile(os.path.join(self.src, 'mmdrv', 'wdmwav16.inf'),
-                        os.path.join(output, 'WDMWAV16.INF'))
         return driver
 
     def gui(self):
@@ -299,9 +399,59 @@ class W32:
         return [os.path.join(self.out, d, n + '.EXE') for d in ('WIN3', 'NT3')
                 for n in ('SETUP', 'INFO', 'UNINST') + (('NTSVC',) if d == 'NT3' else ())]
 
+    def ndis6_netdi(self, required=False):
+        ddk = os.environ.get('WIN98DDK', '')
+        overrides = ('N6_DDK16', 'N6_NETDI_LIB', 'N6_SETUPX_LIB')
+        if not (required or ddk or any(os.environ.get(name) for name in overrides)):
+            print('build_w32: NetDi DLLs skipped. Set WIN98DDK for the desktop NDIS package.')
+            return []
+        inc, netdi, setupx = [
+            os.path.abspath(os.environ.get(name) or os.path.join(ddk, fallback))
+            for name, fallback in zip(overrides, ('INC16', 'LIB/NETDI.LIB', 'LIB/SETUPX.LIB'))
+        ]
+        if not all(os.path.isfile(path) for path in (os.path.join(inc, 'NETDI.H'), netdi, setupx)):
+            raise SystemExit('build_w32: set WIN98DDK or N6_DDK16, N6_NETDI_LIB and N6_SETUPX_LIB')
+        output = os.path.join(self.out, 'N51')
+        os.makedirs(output, exist_ok=True)
+        rt = os.path.join(self.out, 'rt')
+        runtime = os.path.join(rt, 'wkrt32.lib') if not required else self.runtime()
+        startup = os.path.join(rt, 'dll16.obj')
+        if required:
+            self.run('rt16-dll16', [self.nasm, '-f', 'obj', os.path.join('rt', 'rtstart16dll.asm'),
+                                    '-o', startup])
+        callback = os.path.join(output, 'WKN6ADPT.DLL')
+        helper = os.path.join(output, 'WKN6A32.DLL')
+        obj16 = os.path.join(self.out, 'wkn6adopt16.obj')
+        obj32 = os.path.join(self.out, 'wkn6adopt32.obj')
+        self.cc16('WKN6ADPT', os.path.join('qa', 'wkn6adopt16.c'), obj16,
+                  ['-3', '-bd', '-zu', '-i=' + inc])
+        self.run('WKN6ADPT-frames', [sys.executable, '-I', '-B', os.path.join('qa', 'wkn6adopt16_stack_test.py'),
+                                     'frames', obj16, self.tool('wdis')])
+        source, flags = WKN6A32_C
+        self.cc('WKN6A32', source.replace('/', os.sep), obj32, flags)
+        for dll, link, objects, libraries in (
+                (callback, '@qa/wkn6adopt16.lnk', (startup, obj16), ('windows', netdi, setupx)),
+                (helper, '@qa/wkn6adopt32.lnk', (os.path.join(rt, 'dll32.obj'), obj32),
+                 (runtime, 'advapi32'))):
+            stem = os.path.splitext(dll)[0]
+            self.run(os.path.basename(stem) + '-link', [self.tool('wlink'), link, 'name', dll,
+                     'option', 'map=' + stem + '.map', 'file', ','.join(objects),
+                     'library', ','.join(libraries)])
+        self.run('WKN6A32-checksum', [sys.executable, '-I', '-B', os.path.join('installer', 'pe_checksum.py'), helper])
+        return [callback, helper]
+
     def all(self):
         """Every program, in the order of the whole build."""
-        return self.programs() + self.win16() + self.gui() + self.wpa_programs()
+        return self.programs() + self.win16() + self.ndis6_netdi() + self.gui() + self.wpa_programs()
+
+    def ke2call(self):
+        runtime = self.runtime()
+        obj = os.path.join(self.out, 'ke2call.obj')
+        exe = os.path.join(self.out, 'KE2CALL.EXE')
+        source, flags = KE2CALL_C
+        self.cc('ke2call', source.replace('/', os.sep), obj, flags)
+        self.link_con('KE2CALL', exe, [obj], [runtime])
+        return exe
 
     def info_probe(self):
         """Instrumented INFO.EXE used only by the target-selection reading."""
@@ -327,17 +477,21 @@ class W32:
         library they are not built, and the build says so."""
         archive = os.path.join(self.out, 'wpa', 'libwkwpa.a')
         if not os.path.isfile(archive):
-            print('build_w32: WKWPASVC.EXE and WKWPA.EXE not built, %s is missing: '
+            print('build_w32: WKWPASVC.EXE, WKWPA.EXE and RDCWPA3.EXE not built, %s is missing: '
                   'build it with make build/wpa/libwkwpa.a first' % archive)
             return []
         lib = os.path.join(self.out, 'rt', 'wkrt32.lib')
         if not os.path.isfile(lib):
             lib = self.runtime()
         flags = ['-i=include', '-i=wpa/port', '-i=wpa/prog', '-wx', '-we']
+        version_flags = ['-dWK_KIT_VERSION=' + self.kit_version()]
         objects = {}
-        for stem in ('wkwpaui', 'wkwpasd', 'wkwpahost', 'wkwpasvc'):
+        # the Wi-Fi windows' shared parts (design record 0126, section 2)
+        for stem in ('wkwpaui', 'wkwpasd', 'wkwpahost', 'wkwpasvc', 'wkwpanet', 'wkwpadraw', 'wkwpadlg',
+                     'wkwpapipe', 'wkwpanew', 'wkwpa3'):
             obj = os.path.join(self.out, stem + '.obj')
-            self.cc(stem, os.path.join('wpa', 'prog', stem + '.c'), obj, flags)
+            self.cc(stem, os.path.join('wpa', 'prog', stem + '.c'), obj,
+                    flags + (version_flags if stem == 'wkwpa3' else []))
             objects[stem] = obj
         common = [objects['wkwpaui'], objects['wkwpahost']]
         exe = os.path.join(self.out, 'WKWPASVC.EXE')
@@ -347,9 +501,24 @@ class W32:
         source = os.path.join('wpa', 'prog', 'wkwpa.c')
         if os.path.isfile(os.path.join(self.src, source)):
             obj = os.path.join(self.out, 'wkwpa.obj')
-            self.cc('wkwpa', source, obj, flags)
+            self.cc('wkwpa', source, obj, flags + version_flags)
             exe = os.path.join(self.out, 'WKWPA.EXE')
-            self.link_win('WKWPA', exe, [obj] + common, [lib, archive, 'advapi32', 'user32'])
+            shared = [objects[stem] for stem in ('wkwpadlg', 'wkwpadraw', 'wkwpanet', 'wkwpapipe')]
+            libs = [lib, archive, 'advapi32', 'user32', 'gdi32']
+            self.link_win('WKWPA', exe, [obj, objects['wkwpanew']] + shared + common, libs)
+            # its icons and dialogs (wpa/prog/wkwpa.rc), bound as build_gui.py binds gui.rc
+            res = os.path.join(self.out, 'wkwpa.res')
+            self.run('WKWPA-rc', [self.tool('wrc'), '-q', '-r', '-bt=nt', '-fo=' + res,
+                                  os.path.join('wpa', 'prog', 'wkwpa.rc')])
+            self.run('WKWPA-res', [self.tool('wrc'), '-q', '-bt=nt', res, exe])
+            built.append(exe)
+            # the Program Manager client for NT 3.1 to 3.51: the pipe only
+            exe = os.path.join(self.out, 'RDCWPA3.EXE')
+            self.link_win('RDCWPA3', exe, [objects['wkwpa3']] + shared + [objects['wkwpaui']], libs)
+            res = os.path.join(self.out, 'rdcwpa3.res')
+            self.run('RDCWPA3-rc', [self.tool('wrc'), '-q', '-r', '-bt=nt', '-fo=' + res,
+                                    os.path.join('wpa', 'prog', 'rdcwpa3.rc')])
+            self.run('RDCWPA3-res', [self.tool('wrc'), '-q', '-bt=nt', res, exe])
             built.append(exe)
         else:
             print('build_w32: WKWPA.EXE not built, wpa/prog/wkwpa.c is not present')
@@ -365,6 +534,7 @@ def main(argv):
     p.add_argument('--out', default=None)
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
     p.add_argument('--nasm', default=os.environ.get('WK_NASM') or tools_file('nasm/nasm.exe'))
+    p.add_argument('--ndis6-netdi', action='store_true', help='build only the Route B NetDi DLLs')
     args = p.parse_args(argv)
     if args.out is None:
         args.out = os.path.join(args.src, 'build')
@@ -375,7 +545,7 @@ def main(argv):
         print('build_w32: no NASM at %r (--nasm, WK_NASM or tools/nasm/nasm.exe)' % args.nasm)
         return 1
     b = W32(args.src, args.out, args.watcom, args.nasm)
-    for path in b.all() + b.copies():
+    for path in (b.ndis6_netdi(required=True) if args.ndis6_netdi else b.all() + b.copies()):
         print('build_w32: wrote %s' % path)
     print('build_w32: done')
     return 0

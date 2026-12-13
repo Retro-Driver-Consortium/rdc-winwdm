@@ -1,13 +1,14 @@
 /* Stand-in KS declarations for the host test of kernel/ks_property.c. The
  * types and constants kernel/ks_property.c uses, with the layouts of the
  * Windows 2000 DDK's inc/ks.h; the structure sizes are the host's, which the
- * packing logic under test does not depend on. Written in C90.
+ * packing logic under test does not depend on.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #ifndef WINWDM_QA_UNITS_KS_H
 #define WINWDM_QA_UNITS_KS_H
+#include <stdint.h>
 #include "ntddk.h"
 
 typedef struct {
@@ -63,6 +64,8 @@ typedef struct {
     ULONG Reserved;
 } KSP_PIN, *PKSP_PIN;
 
+typedef struct { KSPROPERTY Property; ULONG NodeId, Reserved; } KSP_NODE, *PKSP_NODE;
+
 typedef struct {
     ULONG Size;
     ULONG Count;
@@ -105,6 +108,13 @@ typedef struct {
     KSPIN_COMMUNICATION Communication;
     const GUID *Category;
     const GUID *Name;
+    union {
+        _Alignas(8) int64_t Reserved;
+        struct {
+            ULONG ConstrainedDataRangesCount;
+            PKSDATARANGE *ConstrainedDataRanges;
+        };
+    };
 } KSPIN_DESCRIPTOR, *PKSPIN_DESCRIPTOR;
 
 typedef struct {

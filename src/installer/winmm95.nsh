@@ -7,7 +7,12 @@
 !define WINMM95_CLASS "System\CurrentControlSet\Services\Class"
 Var Winmm95MediaClass
 !define WINMM95_DRIVER "WDMWAV16.DRV"
+!define WINMM95_OLD "WKWAVOLD.DRV"
 Var Winmm95Made
+Var Winmm95Backup
+Var Winmm95Copied
+Var Winmm95WasOwned
+Var Winmm95Staged
 Var Winmm95Wave
 Var Winmm95Midi
 
@@ -53,16 +58,12 @@ FunctionEnd
 !insertmacro Winmm95Pending ""
 !insertmacro Winmm95Pending "un."
 
-!macro Winmm95Remove PREFIX
-Function ${PREFIX}Winmm95Remove
-  ; The uninstaller removes the MEDIA presentation before the system copy.
-  EnumRegKey $0 HKLM "${WINMM95_ROOT}" 0
-  StrCmp $0 "" 0 retry
-  ClearErrors
+!define WINMM95_PRESENTATIONS "${WINMM95}\Presentations"
+
+!macro Winmm95Aliases PREFIX
+Function ${PREFIX}Winmm95Aliases
   ReadRegDWORD $0 HKLM "${WINMM95}" "Owned"
-  IfErrors media
-  StrCmp $0 1 0 media
-  ; Delete only aliases which still name the owned driver.
+  StrCmp $0 1 0 done
   ReadRegStr $Winmm95Midi HKLM "${WINMM95}" "Midi"
   ReadRegStr $Winmm95Wave HKLM "${WINMM95}" "Wave"
   StrCmp $Winmm95Midi "" wave
@@ -72,13 +73,71 @@ Function ${PREFIX}Winmm95Remove
   DeleteINIStr "$WINDIR\SYSTEM.INI" "drivers" "$Winmm95Midi"
   IfErrors retry
   wave:
-  StrCmp $Winmm95Wave "" driver
+  StrCmp $Winmm95Wave "" done
   ReadINIStr $0 "$WINDIR\SYSTEM.INI" "drivers" "$Winmm95Wave"
-  StrCmp $0 "${WINMM95_DRIVER}" 0 driver
+  StrCmp $0 "${WINMM95_DRIVER}" 0 done
   ClearErrors
   DeleteINIStr "$WINDIR\SYSTEM.INI" "drivers" "$Winmm95Wave"
-  IfErrors retry driver
-  media:
+  IfErrors retry
+  done:
+  ClearErrors
+  Return
+  retry:
+  SetErrors
+FunctionEnd
+!macroend
+
+!insertmacro Winmm95Aliases ""
+!insertmacro Winmm95Aliases "un."
+
+!macro Winmm95Retire PREFIX
+Function ${PREFIX}Winmm95Retire
+  ReadRegDWORD $0 HKLM "${WINMM95}" "Enabled"
+  StrCmp $0 1 0 check
+  ClearErrors
+  DeleteRegValue HKLM "${WINMM95}" "Enabled"
+  IfErrors retry
+  check:
+  EnumRegValue $0 HKLM "${WINMM95_PRESENTATIONS}" 0
+  StrCmp $0 "" done
+  GetFullPathName /SHORT $0 "$INSTDIR\AUDIO\${WINMM95_DRIVER}"
+  StrCmp $0 "" retry
+  ExecWait '"$WINDIR\RUNDLL.EXE" $0,REMOVEMEDIA RETIRE'
+  ; CONFIGMG may deliver the appy callback after the helper returns.
+  StrCpy $5 20
+  wait:
+  EnumRegValue $0 HKLM "${WINMM95_PRESENTATIONS}" 0
+  StrCmp $0 "" done
+  Sleep 100
+  IntOp $5 $5 - 1
+  StrCmp $5 0 0 wait
+  SetRebootFlag true
+  retry:
+  SetErrors
+  Return
+  done:
+  DeleteRegKey /ifempty HKLM "${WINMM95_PRESENTATIONS}"
+  ClearErrors
+FunctionEnd
+!macroend
+
+!insertmacro Winmm95Retire ""
+!insertmacro Winmm95Retire "un."
+
+!macro Winmm95Remove PREFIX
+Function ${PREFIX}Winmm95Remove
+  Call ${PREFIX}Winmm95Retire
+  IfErrors retry
+  EnumRegKey $0 HKLM "${WINMM95_ROOT}" 0
+  StrCmp $0 "" 0 retry
+  Call ${PREFIX}Winmm95Aliases
+  IfErrors retry
+  ReadRegDWORD $0 HKLM "${WINMM95}" "Owned"
+  StrCmp $0 1 driver
+  ReadRegDWORD $0 HKLM "${WINMM95}" "Backup"
+  StrCmp $0 1 driver
+  ReadRegDWORD $0 HKLM "${WINMM95}" "Staged"
+  StrCmp $0 1 driver
   ReadRegStr $0 HKLM "${WINMM95}" "MediaClass"
   StrCmp $0 "" done
   driver:
@@ -110,12 +169,24 @@ Function ${PREFIX}Winmm95Remove
   Return
   clear:
   ClearErrors
-  DeleteRegKey HKLM "${WINMM95}"
-  Return
+  DeleteRegValue HKLM "${WINMM95}" "Owned"
+  DeleteRegValue HKLM "${WINMM95}" "Wave"
+  DeleteRegValue HKLM "${WINMM95}" "Midi"
+  DeleteRegValue HKLM "${WINMM95}" "MediaClass"
+  DeleteRegValue HKLM "${WINMM95}" "Pending"
+  DeleteRegValue HKLM "${WINMM95}" "Staged"
+  ReadRegDWORD $0 HKLM "${WINMM95}" "Backup"
+  StrCmp $0 1 0 done
+  ClearErrors
+  Delete "$SYSDIR\${WINMM95_OLD}"
+  IfFileExists "$SYSDIR\${WINMM95_OLD}" retry
+  DeleteRegValue HKLM "${WINMM95}" "Backup"
+  Goto done
   retry:
   SetErrors
   Return
   done:
+  DeleteRegKey /ifempty HKLM "${WINMM95}"
   ClearErrors
 FunctionEnd
 !macroend
@@ -123,12 +194,11 @@ FunctionEnd
 !insertmacro Winmm95Remove ""
 !insertmacro Winmm95Remove "un."
 
-Function un.Winmm95RemoveMedia
-  ; Save the exact marked class link before SETUPX removes the instance.
-  ; A retry can then finish after the devnode or class key has vanished.
+!macro Winmm95RemoveMedia PREFIX
+Function ${PREFIX}Winmm95FindMedia
   ReadRegStr $Winmm95MediaClass HKLM "${WINMM95}" "MediaClass"
   EnumRegKey $1 HKLM "${WINMM95_ROOT}" 0
-  StrCmp $1 "" class
+  StrCmp $1 "" done
   EnumRegKey $0 HKLM "${WINMM95_ROOT}" 1
   StrCmp $0 "" 0 retry
   ReadRegStr $2 HKLM "${WINMM95_ROOT}\$1" "Driver"
@@ -145,6 +215,20 @@ Function un.Winmm95RemoveMedia
   StrCmp $0 "${WINMM95_DRIVER}" 0 retry
   ReadRegStr $0 HKLM "${WINMM95_CLASS}\$2\Drivers\midi" "Driver"
   StrCmp $0 "${WINMM95_DRIVER}" 0 retry
+  StrCpy $Winmm95MediaClass $2
+  done:
+  ClearErrors
+  Return
+  retry:
+  SetErrors
+FunctionEnd
+
+Function ${PREFIX}Winmm95RemoveMedia
+  ; Save the exact marked class link before SETUPX removes the instance.
+  ; A retry can then finish after the devnode or class key has vanished.
+  Call ${PREFIX}Winmm95FindMedia
+  IfErrors retry
+  StrCmp $1 "" class
   ClearErrors
   WriteRegStr HKLM "${WINMM95}" "MediaClass" "$2"
   IfErrors retry
@@ -181,62 +265,127 @@ Function un.Winmm95RemoveMedia
   SetErrors
 FunctionEnd
 
-Function Winmm95Alias
-  ; $0 is wave or midi. Return the first unused alias or an empty $2.
-  StrCpy $1 0
-  StrCpy $2 $0
-  loop:
-    ReadINIStr $3 "$WINDIR\SYSTEM.INI" "drivers" "$2"
-    StrCmp $3 "" done
-    IntOp $1 $1 + 1
-    StrCpy $2 "$0$1"
-    IntCmp $1 10 full loop full
-  full:
-    StrCpy $2 ""
-  done:
-FunctionEnd
+!macroend
+
+!insertmacro Winmm95RemoveMedia ""
+!insertmacro Winmm95RemoveMedia "un."
 
 Function Winmm95Install
-  EnumRegKey $0 HKLM "${WINMM95_ROOT}" 0
-  StrCmp $0 "" 0 failed
+  ReadRegDWORD $0 HKLM "${WINMM95}" "Enabled"
+  StrCmp $0 1 failed
+  Call Winmm95Retire
+  IfErrors failed
   ReadRegStr $0 HKLM "${WINMM95}" "Pending"
-  StrCmp $0 "" no_pending
+  StrCmp $0 "" legacy
   Call Winmm95Pending
   StrCmp $4 0 0 failed
   IfFileExists "$SYSDIR\${WINMM95_DRIVER}" failed
   ClearErrors
-  DeleteRegKey HKLM "${WINMM95}"
+  DeleteRegValue HKLM "${WINMM95}" "Pending"
   IfErrors failed
-  no_pending:
-  ReadRegStr $0 HKLM "${WINMM95}" "MediaClass"
-  StrCmp $0 "" 0 failed
-  IfFileExists "$SYSDIR\${WINMM95_DRIVER}" failed
-  ReadRegDWORD $0 HKLM "${WINMM95}" "Owned"
-  StrCmp $0 1 failed
-  StrCpy $0 "wave"
-  Call Winmm95Alias
-  StrCmp $2 "" failed
-  StrCpy $Winmm95Wave $2
-  StrCpy $0 "midi"
-  Call Winmm95Alias
-  StrCmp $2 "" failed
-  StrCpy $Winmm95Midi $2
-  ClearErrors
-  WriteRegDWORD HKLM "${WINMM95}" "Owned" 1
+  legacy:
+  Call Winmm95FindMedia
   IfErrors failed
+  ReadRegDWORD $Winmm95WasOwned HKLM "${WINMM95}" "Owned"
+  IfFileExists "$SYSDIR\${WINMM95_OLD}" interrupted
+  IfFileExists "$SYSDIR\${WINMM95_DRIVER}" existing copy
+  interrupted:
+  ReadRegDWORD $0 HKLM "${WINMM95}" "Backup"
+  StrCmp $0 1 0 failed
+  ; The marked backup is the original, including when a copy was interrupted.
+  StrCpy $Winmm95Backup 1
   StrCpy $Winmm95Made 1
-  WriteRegStr HKLM "${WINMM95}" "Wave" "$Winmm95Wave"
-  WriteRegStr HKLM "${WINMM95}" "Midi" "$Winmm95Midi"
+  IfFileExists "$SYSDIR\${WINMM95_DRIVER}" 0 copy
+  StrCpy $Winmm95Copied 1
+  Delete "$SYSDIR\${WINMM95_DRIVER}"
+  IfFileExists "$SYSDIR\${WINMM95_DRIVER}" failed copy
+  existing:
+  ReadRegDWORD $0 HKLM "${WINMM95}" "Staged"
+  StrCmp $0 1 0 check_existing
+  StrCpy $Winmm95Made 1
+  StrCpy $Winmm95Staged 1
+  StrCpy $Winmm95Copied 1
+  Delete "$SYSDIR\${WINMM95_DRIVER}"
+  IfFileExists "$SYSDIR\${WINMM95_DRIVER}" failed copy
+  check_existing:
+  StrCmp $Winmm95WasOwned 1 backup
+  ; A verified legacy MEDIA binding can own a copy without an Owned mark.
+  StrCmp $Winmm95MediaClass "" failed
+  backup:
+  ClearErrors
+  WriteRegDWORD HKLM "${WINMM95}" "Backup" 1
   IfErrors failed
+  Rename "$SYSDIR\${WINMM95_DRIVER}" "$SYSDIR\${WINMM95_OLD}"
+  IfErrors undo_backup
+  StrCpy $Winmm95Backup 1
+  StrCpy $Winmm95Made 1
+  copy:
+  ClearErrors
+  WriteRegDWORD HKLM "${WINMM95}" "Staged" 1
+  IfErrors failed
+  StrCpy $Winmm95Staged 1
+  StrCpy $Winmm95Made 1
+  StrCpy $Winmm95Copied 1
   CopyFiles /SILENT "$INSTDIR\AUDIO\${WINMM95_DRIVER}" "$SYSDIR"
   IfErrors failed
-  WriteINIStr "$WINDIR\SYSTEM.INI" "drivers" "$Winmm95Wave" "${WINMM95_DRIVER}"
-  IfErrors failed
-  WriteINIStr "$WINDIR\SYSTEM.INI" "drivers" "$Winmm95Midi" "${WINMM95_DRIVER}"
-  IfErrors failed
-  SetRebootFlag true
+  IfFileExists "$SYSDIR\${WINMM95_DRIVER}" 0 failed
   ClearErrors
   Return
+  undo_backup:
+  DeleteRegValue HKLM "${WINMM95}" "Backup"
   failed:
+  SetErrors
+FunctionEnd
+
+Function Winmm95Rollback
+  ; The legacy binding and aliases are still in place until commit.
+  StrCmp $Winmm95Copied 1 0 restore
+  Delete "$SYSDIR\${WINMM95_DRIVER}"
+  IfFileExists "$SYSDIR\${WINMM95_DRIVER}" kept
+  StrCpy $Winmm95Copied 0
+  restore:
+  StrCmp $Winmm95Backup 1 0 clear
+  ClearErrors
+  Rename "$SYSDIR\${WINMM95_OLD}" "$SYSDIR\${WINMM95_DRIVER}"
+  IfErrors kept
+  StrCpy $Winmm95Backup 0
+  DeleteRegValue HKLM "${WINMM95}" "Backup"
+  clear:
+  StrCmp $Winmm95Staged 1 0 done
+  DeleteRegValue HKLM "${WINMM95}" "Staged"
+  done:
+  DeleteRegKey /ifempty HKLM "${WINMM95}"
+  ClearErrors
+  Return
+  kept:
+  SetErrors
+FunctionEnd
+
+Function Winmm95Commit
+  ReadRegDWORD $0 HKLM "${WINMM95}" "Staged"
+  StrCmp $0 1 0 done
+  ; SETUPX removal is the commit point. A failure here keeps the staged
+  ; installation for maintenance to finish, with publication disabled.
+  Call Winmm95RemoveMedia
+  IfErrors kept
+  Call Winmm95Aliases
+  IfErrors kept
+  ClearErrors
+  WriteRegDWORD HKLM "${WINMM95}" "Owned" 1
+  IfErrors kept
+  WriteRegDWORD HKLM "${WINMM95}" "Enabled" 1
+  IfErrors kept
+  SetRebootFlag true
+  DeleteRegValue HKLM "${WINMM95}" "MediaClass"
+  DeleteRegValue HKLM "${WINMM95}" "Staged"
+  ReadRegDWORD $0 HKLM "${WINMM95}" "Backup"
+  StrCmp $0 1 0 done
+  Delete "$SYSDIR\${WINMM95_OLD}"
+  IfFileExists "$SYSDIR\${WINMM95_OLD}" done
+  DeleteRegValue HKLM "${WINMM95}" "Backup"
+  done:
+  ClearErrors
+  Return
+  kept:
   SetErrors
 FunctionEnd

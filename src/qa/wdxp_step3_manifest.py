@@ -16,9 +16,13 @@ from wdxp_step1_manifest import DATA, LIB_MODULE, PROFILES
 from wdxp_step2_manifest import FLOOR, REGISTRY, normalize, rows, verify
 from wdxp_step4_manifest import default, option, original
 from xp_surface import USABLE, native_cover, wdm
+from wkw120list import REFUSED_98, RESERVED_MAPPING_98
 
 HASH = ("ntoskrnl.exe", "RtlHashUnicodeString")
 ADVANCE = ("ntoskrnl.exe", "MmAdvanceMdl")
+RESERVED_MAPPINGS = frozenset(("ntoskrnl.exe", name) for name in (
+    "MmAllocateMappingAddress", "MmFreeMappingAddress",
+    "MmMapLockedPagesWithReservedMapping", "MmUnmapReservedMapping"))
 GATE_RECEIPT = "xp-step3-gate-capabilities.csv"
 GATED = frozenset(profile for profile in PROFILES if profile.startswith("2000 "))
 
@@ -52,13 +56,15 @@ REVIEW = {"KeSetTargetProcessorDpc", "KeAcquireInStackQueuedSpinLock",
           "RtlWriteRegistryValue", "ZwSetInformationFile"}
 
 
-def floor_providers():
+def floor_providers(historical=False, preflight=False):
     surface = {(r["Module"].lower(), r["Name"]): r for r in rows("wdm120-surface.csv")}
     state = {(r["Module"].lower(), r["Name"]): r for r in rows("wdm120-state.csv")}
     assert len(state) == 466 and state.keys() == surface.keys()
     vmm, vmm_opt = wdm.vmm_names(), wdm.vmm_names(opted=True)
     host, host_opt = wdm.host_names(), wdm.host_names(opted=True)
-    native = native_cover(state)
+    # Replay the recorded XP preflight, before record 0083 added the
+    # opt-in remove-lock family. native_surface verifies the live sets.
+    native = native_cover(state, before_remove_lock_option=True, before_mdl_overrides=True, replacements=False)
     native_state = {(r["Module"].lower(), r["Name"]): r for r in rows("native.csv")}
     result = {}
     for pair, row in state.items():
@@ -71,6 +77,14 @@ def floor_providers():
             # older file fallback follows it, including on NT 3.1.
             if name in {"RtlDeleteRegistryValue", "RtlWriteRegistryValue"}:
                 provider = "legacy-partial"
+            elif historical and name in {"DbgBreakPoint", "KeInitializeTimerEx", "KeLeaveCriticalRegion"}:
+                # The step 3 gate's receipts predate the withdrawals in 0097.
+                provider = "system" if (name == "KeInitializeTimerEx" and i == 3 or
+                                        name == "KeLeaveCriticalRegion" and i != 0) else "exact"
+            elif preflight and name == "KeInitializeTimerEx" and i != 3:
+                # Preserve the historical preflight receipt. The live
+                # binding is audited by host_resolve and record 0107.
+                provider = "held"
             elif surface[pair][column] == "system":
                 provider = "system"
             elif name == "KeAreApcsDisabled" and i == 0:
@@ -91,20 +105,31 @@ def floor_providers():
             # The preflight predates the 2000 gate and its native hash.
             if family == "2000" and name in {"MmAdvanceMdl", "RtlHashUnicodeString"}:
                 provider = "legacy-partial"
+            elif family != "2000" and name == "IoReportTargetDeviceChangeAsynchronous":
+                # This historical preflight counted the worker as exact.
+                provider = "exact"
+            elif profile in ("98 SE", "Me") and name in {"ObGetObjectSecurity", "ObReleaseObjectSecurity"}:
+                # Preserve the preflight receipt, which predates the descriptor-free binding.
+                provider = "opt-in-partial"
+            elif profile in ("98 FE", "98 SE", "Me") and name in RESERVED_MAPPING_98:
+                # The preflight predates publication of the 98-family remap.
+                provider = "held"
             elif provider == "partial":
                 provider = ("legacy-partial" if inventory["State " + family] == "partial"
                             else "opt-in-partial")
+            elif provider == "missing" and family != "2000" and name in REFUSED_98:
+                provider = "held"
             later.append(normalize(provider))
         result[pair] = (vmm_state,) * 2 + tuple(nt + later)
     return result
 
 
-def providers():
+def providers(historical=False):
     audit = {(LIB_MODULE[r["library"]], r["name"]): r for r in rows("xp-surface.csv")
              if r["class"] == USABLE and r["drivers"]}
     assert len(audit) == 148
     base = {pair: original(audit, pair) for pair in audit}
-    floor = floor_providers()
+    floor = floor_providers(historical=historical, preflight=True)
     assert not (base.keys() & floor.keys())
     previous = {**base, **floor}
     base.update(floor)
@@ -147,7 +172,8 @@ def capabilities(audit, base, previous):
             before = states[i]
             candidate = projected(pair, i, before)
             projected_states[profile, pair] = candidate
-            if pair in audit or pair in FLOOR or before in {"legacy-partial", "opt-in-partial"}:
+            if (pair in audit or pair in FLOOR or before in {"legacy-partial", "opt-in-partial"} or
+                    profile.startswith("NT ") and pair in RESERVED_MAPPINGS):
                 entries.append(("XP extra" if pair in audit else "466", profile, *pair,
                                 base[pair][i], before, candidate, default(base[pair][i]),
                                 default(before), default(candidate),

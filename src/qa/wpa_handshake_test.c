@@ -23,6 +23,9 @@
 
 #include <stdio.h>
 
+#include "wifi_fixture.h"
+
+
 static int failures;
 static int checks;
 
@@ -274,6 +277,7 @@ static void setup_replay(struct wpa_test_rig *rig, const u8 *pmk,
 
 int main(void)
 {
+	char ssid[17], passphrase[25], wrongPassphrase[25];
 	u8 pmk[PMK_LEN];
 	u8 wrong_pmk[PMK_LEN];
 	struct wpa_test_rig rig;
@@ -285,11 +289,14 @@ int main(void)
 	struct wpa_test_key recorded_ptk, recorded_gtk, old_gtk;
 	int i;
 
+	WifiFixture(ssid, 16, 1);
+	WifiFixture(passphrase, 24, 2);
+	WifiFixture(wrongPassphrase, 24, 3);
 	alarm(60);
 	wpa_debug_level = MSG_ERROR;
 	wpa_test_random_reset();
-	CHECK(wpa_test_pmk(WPA_TEST_PASSPHRASE, pmk) == 0);
-	CHECK(wpa_test_pmk("wrong-passphrase", wrong_pmk) == 0);
+	CHECK(wpa_test_pmk(ssid, passphrase, pmk) == 0);
+	CHECK(wpa_test_pmk(ssid, wrongPassphrase, wrong_pmk) == 0);
 
 	/* (a) WPA2-PSK CCMP, and its four frames recorded. */
 	wpa_test_rig_init(&rig, WPA_PROTO_RSN, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP,

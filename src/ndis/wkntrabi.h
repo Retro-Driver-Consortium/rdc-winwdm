@@ -113,6 +113,8 @@ void WKT_API NdisMCancelTimer(WKN_MINIPORT_TIMER *timer, WKN_U8 *cancelled);
 void WKT_API NdisMIndicateStatus(WKT_HANDLE handle, WKT_STATUS status, WKN_PTR buffer, unsigned length);
 void WKT_API NdisMIndicateStatusComplete(WKT_HANDLE handle);
 void WKT_API NdisMSendResourcesAvailable(WKT_HANDLE handle);
+void WKT_API NdisMQueryInformationComplete(WKT_HANDLE handle, WKT_STATUS status);
+void WKT_API NdisMSetInformationComplete(WKT_HANDLE handle, WKT_STATUS status);
 void WKT_API NdisMResetComplete(WKT_HANDLE handle, WKT_STATUS status, WKN_U8 addressingReset);
 void WKT_API EthFilterDprIndicateReceive(WKN_PTR filter, WKT_HANDLE receiveContext, char *address, WKN_PTR header,
     unsigned headerSize, WKN_PTR lookahead, unsigned lookaheadSize, unsigned packetSize);

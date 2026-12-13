@@ -9,12 +9,13 @@
  * Bus 0 always exists. Other buses must fall within a PCI-to-PCI or CardBus
  * bridge's secondary-to-subordinate range, walking from bus 0 up to eight
  * bridges deep. The walk is repeated for each request to allow for hot plug.
- * Invalid buses and slots, other bus types, zero lengths and offsets at or
+ * Invalid PCI buses and slots, zero lengths and offsets at or
  * beyond 256 return zero. An empty slot returns two bytes of invalid vendor
  * ID only for a read of at least two bytes at offset zero. Writes to empty
  * slots return zero. Transfers stop at byte 256 and return the byte count.
  * The forms without an offset start at zero. WkPciRead and WkPciWrite are raw
- * accessors independent of HAL bus and slot validation.
+ * accessors independent of HAL bus and slot validation. The CMOS bus uses
+ * its own transfer protocol.
  *
  * Each access uses the narrowest naturally aligned width the request
  * allows, never a read-modify-write of a wider register: a dword written
@@ -28,35 +29,12 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "vxd_host.h"
+#include "vxd_plat31.h"
+#include "vxd_cmos.h"
 
-#define CONFIG_ADDRESS 0xcf8
-#define CONFIG_DATA    0xcfc
-#define CONFIG_BYTES   256UL
+#include "vxd_pci1.h"
+
 #define PCI_CONFIGURATION 4
-#define CONFIG_HEADER_TYPE      0x0e
-#define CONFIG_MULTIFUNCTION    0x80
-#define CONFIG_BRIDGE_HEADER    1
-#define CONFIG_CARDBUS_HEADER   2
-#define CONFIG_PRIMARY_BUS      0x18
-#define CONFIG_SECONDARY_BUS    0x19
-#define CONFIG_SUBORDINATE_BUS  0x1a
-#define MAX_BRIDGE_DEPTH        8
-
-static ULONG addressOf(ULONG bus, ULONG device, ULONG function, ULONG offset)
-{
-    return 0x80000000UL | (bus << 16) | (device << 11) | (function << 8) | (offset & 0xfc);
-}
-
-static ULONG readOne(ULONG bus, ULONG device, ULONG function, ULONG offset, ULONG width)
-{
-    ULONG token = WkPlatDisable(), value;
-    ULONG selector = WkPlatPortRead(CONFIG_ADDRESS, 4);
-    WkPlatPortWrite(CONFIG_ADDRESS, 4, addressOf(bus, device, function, offset));
-    value = WkPlatPortRead((USHORT)(CONFIG_DATA + (offset & 3)), width);
-    WkPlatPortWrite(CONFIG_ADDRESS, 4, selector);
-    WkPlatRestore(token);
-    return value;
-}
 
 static VOID writeOne(ULONG bus, ULONG device, ULONG function, ULONG offset, ULONG width, ULONG value)
 {
@@ -73,36 +51,22 @@ static BOOLEAN validAddress(ULONG bus, ULONG device, ULONG function)
     return bus <= 255 && device <= 31 && function <= 7;
 }
 
-static BOOLEAN present(ULONG bus, ULONG device, ULONG function)
-{
-    return (readOne(bus, device, function, 0, 2) & 0xffff) != 0xffff;
-}
-
-static ULONG widthAt(ULONG offset, ULONG left)
-{
-    if (!(offset & 3) && left >= 4)
-        return 4;
-    if (!(offset & 1) && left >= 2)
-        return 2;
-    return 1;
-}
-
 ULONG WkPciRead(ULONG bus, ULONG device, ULONG function, ULONG offset, PVOID buffer, ULONG length)
 {
-    PUCHAR to = buffer;
-    ULONG done = 0;
     if (!validAddress(bus, device, function) || offset >= CONFIG_BYTES || !present(bus, device, function))
         return 0;
-    if (length > CONFIG_BYTES - offset)
-        length = CONFIG_BYTES - offset;
-    while (done < length) {
-        ULONG width = widthAt(offset + done, length - done), value, i;
-        value = readOne(bus, device, function, offset + done, width);
-        for (i = 0; i < width; ++i)
-            to[done + i] = (UCHAR)(value >> (8 * i));
-        done += width;
+    return readTransfer(bus, device, function, offset, buffer, length);
+}
+
+BOOLEAN WkPciRoot(VOID)
+{
+    ULONG device;
+    if (!pciMechanism1Present()) return FALSE;
+    for (device = 0; device < 32; ++device) {
+        ULONG vendor = readOne(0, device, 0, 0, 2) & 0xffff;
+        if (vendor && vendor != 0xffff) return TRUE;
     }
-    return done;
+    return FALSE;
 }
 
 ULONG WkPciWrite(ULONG bus, ULONG device, ULONG function, ULONG offset, const VOID *buffer, ULONG length)
@@ -123,100 +87,117 @@ ULONG WkPciWrite(ULONG bus, ULONG device, ULONG function, ULONG offset, const VO
     return done;
 }
 
-/* PCI_SLOT_NUMBER: device in bits 0-4, function in bits 5-7. */
-static ULONG slotDevice(ULONG slot) { return slot & 0x1f; }
-static ULONG slotFunction(ULONG slot) { return (slot >> 5) & 7; }
-
-static BOOLEAN scanBus(ULONG bus, ULONG target, UCHAR depth, PUCHAR depths)
+/* PCI-to-CardBus Bridge Specification, type 2 configuration header.
+ * There are two windows per space; the limit includes the last unit. */
+static BOOLEAN cardBusWindow(ULONG bus, ULONG device, ULONG function, ULONG space, ULONG address)
 {
-    ULONG device, function, functions, header, secondary, subordinate, next;
-    UCHAR nextDepth = (UCHAR)(depth + 1);
-
-    for (device = 0; device < 32; ++device) {
-        if (!present(bus, device, 0))
-            continue;
-        header = readOne(bus, device, 0, CONFIG_HEADER_TYPE, 1);
-        functions = (header & CONFIG_MULTIFUNCTION) ? 8 : 1;
-        for (function = 0; function < functions; ++function) {
-            if (function != 0) {
-                if (!present(bus, device, function))
-                    continue;
-                header = readOne(bus, device, function, CONFIG_HEADER_TYPE, 1);
-            }
-            header &= 0x7f;
-            if (header != CONFIG_BRIDGE_HEADER && header != CONFIG_CARDBUS_HEADER)
-                continue;
-
-            if (readOne(bus, device, function, CONFIG_PRIMARY_BUS, 1) != bus)
-                continue;
-            secondary = readOne(bus, device, function, CONFIG_SECONDARY_BUS, 1);
-            subordinate = readOne(bus, device, function, CONFIG_SUBORDINATE_BUS, 1);
-            if (secondary <= bus || subordinate < secondary)
-                continue;
-            if (secondary <= target && target <= subordinate)
-                return TRUE;
-            if (depth == MAX_BRIDGE_DEPTH)
-                continue;
-            next = secondary;
-            for (; next <= subordinate && next < target; ++next) {
-                if (!depths[next] || nextDepth < depths[next])
-                    depths[next] = nextDepth;
+    ULONG offset = space ? 0x2c : 0x1c, i;
+    ULONG mask = space ? 3UL : 0xfffUL;
+    for (i = 0; i < 2; ++i, offset += 8) {
+        ULONG base = readOne(bus, device, function, offset, 4);
+        ULONG limit = readOne(bus, device, function, offset + 4, 4);
+        if (space) {
+            if ((base & 3) != (limit & 3) || (base & 2)) continue;
+            if (!(base & 1)) {
+                base &= 0xffff;
+                limit &= 0xffff;
             }
         }
-    }
-    return FALSE;
-}
-
-static BOOLEAN validBus(ULONG target)
-{
-    UCHAR depths[256];
-    ULONG bus;
-
-    if (target == 0)
-        return TRUE;
-
-    /* Each bridge reaches only higher bus numbers. By visiting in order,
-     * each reachable bus is scanned once, at its shortest depth. Depth 0
-     * marks an undiscovered bus and depth 1 allows the first bridge scan. */
-    depths[0] = 1;
-    for (bus = 1; bus < target; ++bus)
-        depths[bus] = 0;
-    for (bus = 0; bus < target; ++bus) {
-        if (depths[bus] && scanBus(bus, target, depths[bus], depths))
+        if (address >= (base & ~mask) && address <= (limit | mask))
             return TRUE;
     }
     return FALSE;
 }
 
-static BOOLEAN validHalRequest(ULONG bus, ULONG slot, ULONG offset, ULONG length)
+/* PCI-to-PCI Bridge Architecture Specification: Type 1 Command and
+ * Bridge Control, and the class code's subtractive-decode interface. */
+static BOOLEAN bridgeWindow(ULONG bus, ULONG device, ULONG function, ULONG header,
+                            ULONG space, ULONG address)
 {
-    ULONG device = slotDevice(slot);
+    ULONG low, high, control, command = readOne(bus, device, function, 4, 2);
 
-    if (bus > 255 || slot > 255 ||
-        offset >= CONFIG_BYTES || !length || !validBus(bus))
-        return FALSE;
-    if (slotFunction(slot) == 0)
+    if (!(command & (space ? 1 : 2))) return FALSE;
+    if (header == CONFIG_CARDBUS_HEADER)
+        return cardBusWindow(bus, device, function, space, address);
+    /* Subtractive decode can forward if the primary bus leaves it unclaimed. */
+    if ((readOne(bus, device, function, 0x08, 4) >> 8) == 0x060401)
         return TRUE;
-    return present(bus, device, 0) &&
-        (readOne(bus, device, 0, CONFIG_HEADER_TYPE, 1) & CONFIG_MULTIFUNCTION) != 0;
+    control = readOne(bus, device, function, 0x3e, 2);
+    if (space) {
+        ULONG legacyPort = address & 0x03ff;
+        ULONG vgaPort = (control & 0x10) ? address : legacyPort;
+        /* The walk bounds I/O to 64 KB. VGA forwarding precedes the ISA filter. */
+        if ((control & 0x08) &&
+            ((vgaPort >= 0x3b0 && vgaPort <= 0x3bb) ||
+             (vgaPort >= 0x3c0 && vgaPort <= 0x3df))) return TRUE;
+        if ((control & 0x04) && legacyPort >= 0x0100) return FALSE;
+        low = readOne(bus, device, function, 0x1c, 1);
+        high = readOne(bus, device, function, 0x1d, 1);
+        if ((low & 15) != (high & 15) || (low & 15) > 1) return FALSE;
+        if (low & 1) {
+            low |= readOne(bus, device, function, 0x30, 2) << 8;
+            high |= readOne(bus, device, function, 0x32, 2) << 8;
+        }
+        return address >= ((low & ~15UL) << 8) && address <= (((high & ~15UL) << 8) | 0xfff);
+    }
+    if ((control & 0x08) && address >= 0xa0000 && address <= 0xbffff)
+        return TRUE;
+    low = readOne(bus, device, function, 0x20, 2);
+    high = readOne(bus, device, function, 0x22, 2);
+    if (address >= ((low & 0xfff0) << 16) && address <= (((high & 0xfff0) << 16) | 0xfffff))
+        return TRUE;
+    low = readOne(bus, device, function, 0x24, 2);
+    high = readOne(bus, device, function, 0x26, 2);
+    if ((low & 15) != (high & 15) || (low & 15) > 1 ||
+        ((low & 1) && readOne(bus, device, function, 0x28, 4))) return FALSE;
+    return address >= ((low & 0xfff0) << 16) &&
+        (((high & 1) && readOne(bus, device, function, 0x2c, 4)) ||
+         address <= (((high & 0xfff0) << 16) | 0xfffff));
+}
+
+BOOLEAN WkPciBusWindow(ULONG target, ULONG space, ULONG address)
+{
+    UCHAR depth[256];
+    ULONG bus, device, function, functions, header, secondary, subordinate;
+    if (target > 255 || space > 1 || (space && address > 0xffff)) return FALSE;
+    if (target == 0) return TRUE;
+    depth[0] = 1;
+    for (bus = 1; bus < target; ++bus) depth[bus] = 0;
+    for (bus = 0; bus < target; ++bus) {
+        if (!depth[bus] || depth[bus] > MAX_BRIDGE_DEPTH) continue;
+        for (device = 0; device < 32; ++device) {
+            if (!present(bus, device, 0)) continue;
+            header = readOne(bus, device, 0, CONFIG_HEADER_TYPE, 1);
+            functions = (header & CONFIG_MULTIFUNCTION) ? 8 : 1;
+            for (function = 0; function < functions; ++function) {
+                if (function) {
+                    if (!present(bus, device, function)) continue;
+                    header = readOne(bus, device, function, CONFIG_HEADER_TYPE, 1);
+                }
+                if ((header & 0x7f) != CONFIG_BRIDGE_HEADER &&
+                    (header & 0x7f) != CONFIG_CARDBUS_HEADER) continue;
+                if (readOne(bus, device, function, CONFIG_PRIMARY_BUS, 1) != bus) continue;
+                secondary = readOne(bus, device, function, CONFIG_SECONDARY_BUS, 1);
+                subordinate = readOne(bus, device, function, CONFIG_SUBORDINATE_BUS, 1);
+                if (secondary <= bus || secondary > target || subordinate < target ||
+                    !bridgeWindow(bus, device, function, header & 0x7f, space, address)) continue;
+                if (secondary == target) return TRUE;
+                if (!depth[secondary] || depth[secondary] > depth[bus] + 1)
+                    depth[secondary] = (UCHAR)(depth[bus] + 1);
+            }
+        }
+    }
+    return FALSE;
 }
 
 static ULONG NTAPI wkHalGetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot,
     PVOID buffer, ULONG offset, ULONG length)
 {
-    ULONG device = slotDevice(slot), function = slotFunction(slot);
+    if (type == Cmos)
+        return !offset && WkPlatKind() == WK_PLATFORM_95 ? vxdCmosTransfer(bus, slot, buffer, length, FALSE) : 0;
     if ((ULONG)type != PCI_CONFIGURATION || !buffer || !validHalRequest(bus, slot, offset, length))
         return 0;
-    /* NT's answer for an empty slot: the invalid vendor id, two bytes. */
-    if (!present(bus, device, function)) {
-        if (offset == 0 && length >= 2) {
-            ((PUCHAR)buffer)[0] = (UCHAR)PCI_INVALID_VENDORID;
-            ((PUCHAR)buffer)[1] = (UCHAR)(PCI_INVALID_VENDORID >> 8);
-            return 2;
-        }
-        return 0;
-    }
-    return WkPciRead(bus, device, function, offset, buffer, length);
+    return readHalSlot(bus, slot, buffer, offset, length);
 }
 
 static ULONG NTAPI wkHalGetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG length)
@@ -227,9 +208,19 @@ static ULONG NTAPI wkHalGetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PV
 static ULONG NTAPI wkHalSetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot,
     PVOID buffer, ULONG offset, ULONG length)
 {
+    ULONG device = slotDevice(slot), function = slotFunction(slot);
+    if (type == Cmos)
+        return !offset && WkPlatKind() == WK_PLATFORM_95 ? vxdCmosTransfer(bus, slot, buffer, length, TRUE) : 0;
     if ((ULONG)type != PCI_CONFIGURATION || !buffer || !validHalRequest(bus, slot, offset, length))
         return 0;
-    return WkPciWrite(bus, slotDevice(slot), slotFunction(slot), offset, buffer, length);
+    if (!present(bus, device, function)) return 0;
+    /* PCI Type 1 header: cache-line size and latency timers do not
+     * change decode. The HAL retains ownership of routing and windows. */
+    if ((readOne(bus, device, function, CONFIG_HEADER_TYPE, 1) & 0x7f) == CONFIG_BRIDGE_HEADER &&
+        !((offset >= 0x0c && offset < 0x0e && length <= 0x0e - offset) ||
+          (offset == 0x1b && length == 1)))
+        return 0;
+    return WkPciWrite(bus, device, function, offset, buffer, length);
 }
 
 static ULONG NTAPI wkHalSetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG length)

@@ -28,8 +28,14 @@ static __inline const WK_SETUP_POLICY *WkSetupNtPolicy(unsigned long version,
     static const WK_SETUP_POLICY nt3 = WK_SETUP_ROW(NT3);
     static const WK_SETUP_POLICY nt4 = WK_SETUP_ROW(NT4);
     static const WK_SETUP_POLICY nt4sp3 = WK_SETUP_ROW(NT4SP3);
+    static const WK_SETUP_POLICY win2000 = WK_SETUP_ROW(WIN2000);
     const char *prefix = "Service Pack ";
     unsigned pack = 0;
+    /* The legacy wizard has no native-machine probe or WKS600 staging. */
+    static const WK_SETUP_POLICY later = { WK_NATIVE_WIN2000, "GGOAG", WK_NDIS_STATES_WIN2000,
+                                            WK_DEFAULT_WDM_WIN2000, WK_DEFAULT_NDIS_WIN2000 };
+    if ((version & 0x8000ffffUL) == 5) return &win2000;
+    if (!(version & 0x80000000UL) && (version & 0xffUL) >= 5) return &later;
     if (!WkSetupIsNt4(version)) return &nt3;
     while (*prefix)
         if (*servicePack++ != *prefix++) return &nt4;
@@ -54,11 +60,6 @@ static __inline int WkSetupAllowed(char state, int optIn)
     return state == 'O' || (state == 'A' && optIn);
 }
 
-static __inline int WkSetupWpaDefault(unsigned ndis)
-{
-    return ndis == 0x501;
-}
-
 static __inline int WkSetupWpaOffered(const WK_SETUP_POLICY *policy)
 {
     return WkSetupAllowed(policy->ndisStates[0], 0) || WkSetupAllowed(policy->ndisStates[1], 0);
@@ -78,10 +79,10 @@ static __inline unsigned WkSetupLevel(const char *arg, const WK_SETUP_LEVEL *opt
                                      unsigned count, const char *states, int optIn)
 {
     unsigned i;
+    if (arg[0] == '1' && arg[1] == '.' && arg[2] == '0' && !arg[3]) arg = "1.00";
+    if (arg[0] == '6' && arg[1] == '.' && arg[2] == '0' && !arg[3]) arg = "6.00";
     for (i = 0; i < count; ++i) {
         const char *a = arg, *b = options[i].version;
-        if (options[i].value == 0x100 && arg[0] == '1' && arg[1] == '.' &&
-            arg[2] == '0' && !arg[3] && WkSetupAllowed(states[i], optIn)) return options[i].value;
         while (*a && *a == *b) { ++a; ++b; }
         if (!*a && !*b && WkSetupAllowed(states[i], optIn)) return options[i].value;
     }
@@ -136,6 +137,16 @@ static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices, int
     }
     return !(choices->removeNetwork && (choices->network || choices->wireless || choices->ndis)) &&
            !(choices->removeWireless && choices->wireless);
+}
+
+/* WDM 6.00 is the opt-in value 2 with no WdmMaxLevel. An explicit 6.00 in
+ * maintenance (the switch or a click) over an installed 6.00 whose
+ * WdmMaxLevel remains asks for the change again, which clears that ceiling;
+ * unrelated maintenance keeps what is there. */
+static __inline int WkSetupWdmRepair(int maintenance, int explicitWdm, unsigned wdm,
+                                     unsigned currentApproximate, unsigned ceiling)
+{
+    return maintenance && explicitWdm && wdm == 0x600 && currentApproximate == 2 && ceiling != 0;
 }
 
 static __inline int WkSetupComponents(WK_SETUP_CHOICES *choices, int maintenance,

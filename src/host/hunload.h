@@ -58,7 +58,7 @@ static __inline void WhUnloadDrop(unsigned int *count, int *unknown)
 typedef struct {
     int RundownKnown, DependenciesKnown;
     int OpenHandles, PendingIrps, Work, DeviceObjects;
-    int Dependents, Notifications, Retained;
+    int Dependents, Notifications, Retained, Registrations;
 } WH_UNLOAD_BLOCKERS;
 
 /* Zero initialization describes a new, successfully loaded image. The
@@ -143,6 +143,11 @@ static __inline void WhUnloadSnapshot(const WH_UNLOAD_RUNDOWN *r, WH_UNLOAD_BLOC
     b->Work = r->Work != 0;
 }
 
+static __inline int WhRegistrationAdmit(int retiring, int destroying)
+{
+    return !retiring && !destroying;
+}
+
 /* Claim and admission use the same owner lock. Blockers must be sampled
  * with that lock held and their producers must honor the closed admission
  * after a successful claim. A stale, unlocked snapshot is insufficient.
@@ -154,7 +159,7 @@ static __inline int WhUnloadClaim(WH_UNLOAD *s, int hasUnload,
         !passiveSystemThread || !s->Removed || s->Devices || s->Adding ||
         s->Removing || !b->RundownKnown || !b->DependenciesKnown ||
         b->OpenHandles || b->PendingIrps || b->Work || b->DeviceObjects ||
-        b->Dependents || b->Notifications || b->Retained)
+        b->Dependents || b->Notifications || b->Retained || b->Registrations)
         return 0;
     s->Phase = WH_UNLOAD_CLAIMED;
     return 1;
@@ -182,7 +187,7 @@ static __inline void WhUnloadReloadEnd(WH_UNLOAD *s, int entered)
 static __inline int WhUnloadReloadFailed(WH_UNLOAD *s, const WH_UNLOAD_BLOCKERS *b)
 {
     if (s->Phase != WH_UNLOAD_RELOADING) return 0;
-    if (!b->RundownKnown || b->DeviceObjects || b->PendingIrps || b->Work || b->Retained) {
+    if (!b->RundownKnown || b->DeviceObjects || b->PendingIrps || b->Work || b->Retained || b->Registrations) {
         s->Phase = WH_UNLOAD_RESIDENT;
         return 0;
     }

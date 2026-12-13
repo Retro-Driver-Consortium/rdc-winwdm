@@ -1,0 +1,21 @@
+# WDK amd64 loader imports, linked against the Server 2003 SP1 kernel library.
+# The image's imports must equal these rows (src/qa/wdfldr_image_test.py), and each row must be in the
+# catalog of every system named below (scripts/imports/systems: xp-x64 is the XP x64 SP2 kernel's export
+# table; w2k3-x64 and vista-x64 are resolver tables from the WDK 7.1 import libraries). Guest resolution
+# on the x64 systems is not read yet.
+# systems: xp-x64 w2k3-x64 vista-x64
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExAllocatePoolWithTag
+ntoskrnl.exe!ExFreePoolWithTag
+ntoskrnl.exe!IoGetDeviceObjectPointer
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeMutex
+ntoskrnl.exe!KeReleaseMutex
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwLoadDriver
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryValueKey

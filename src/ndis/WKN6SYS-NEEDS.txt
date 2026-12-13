@@ -1,0 +1,128 @@
+Route C integration and shared-core seams
+
+- The shared core emits a 5.0 characteristics record and its Halt entry
+  carries no reason. The route builds the native 5.1 record, installs the
+  cancel, PnP and adapter shutdown slots, and translates stop and surprise
+  before calling the core. Native Halt has no disable/deinitialize
+  distinction. Ordinary removal uses the core's deinitialized action.
+  The route holds the AddDevice context until PnP removal and restores it
+  into a fresh core adapter if native NDIS initializes again after Halt.
+
+- The shared core retains RegistryPath only through SetOptions and does
+  not save the native WrapperConfigurationContext. The route copies the
+  counted service path and opens the adapter key while the wrapper
+  configuration context is valid, with the driver key beside it; an
+  adapter's upper opens are configurations of their own over it, and when
+  Initialize returns the native key is closed and the driver key serves
+  (record 0089).
+
+- WkN6ReportedLevel supplies the Setup level, including its 6.20 default
+  for absent, unreadable or invalid settings. PASSIVE_LEVEL queries
+  refresh the snapshot. Higher-IRQL callers read the latest snapshot.
+
+- wkn6load.c and kernel/pebind.c supply the WKN6.SYS entry point,
+  named NDIS.SYS preflight, and PE32 and PE32+ binding. Packaging and
+  integration with the KMDF and WDM 6 loaders are still owed. Verify
+  that per-vendor services get independent loader image instances.
+  The native lookup uses SystemModuleInformation (0x0B) on XP and
+  Server 2003 because MmGetSystemRoutineAddress searches only the
+  kernel and HAL, and the loader needs the mapped NDIS export table.
+
+- Native unload and failure withdrawal need guest readings with the
+  XP and Server 2003 NDIS providers. In particular, read the native
+  AddDevice/dispatch chain alongside KMDF and the driver and adapter
+  configuration opens. Normal driver unload follows PnP removal of
+  its function devices; failed DriverEntry is withdrawn before PnP
+  can start them. Native secure-device registration is refused.
+
+- Verify the control-device dispatch chain in XP and Server 2003 guests.
+  WDK 7.1 ndis.h declares the per-device dispatch array and PASSIVE_LEVEL
+  calls. The documented interface does not specify when the provider
+  changes the driver object's dispatch entries. Exercise opens during
+  registration, deregistration after handles close, and a KMDF-owned
+  device on the same driver object.
+  https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ndis/nf-ndis-ndismregisterdevice
+  https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ndis/nf-ndis-ndismderegisterdevice
+
+- The shared core publishes its reserved extension after the lower device
+  registration returns. Route C gates dispatch before publication and
+  during deletion, drains synchronous calls, and retains the extension
+  and native handle if deletion fails. A provider that supports pending
+  control IRPs across deletion needs an explicit completion lifetime for
+  the extension. Native deregistration requires open handles to close.
+  If final withdrawal must be deferred, the loader must retain the image
+  and work device until WkN6SysStop reports success. Read this path in a
+  guest, including driver-object lifetime after a failing DriverEntry.
+  Windows does not call DriverUnload after a failed DriverEntry. A
+  void DriverUnload cannot report a pending withdrawal to Windows.
+  Retaining the vendor mapping and device therefore still needs a
+  loader lifetime and retry mechanism for either OS-driven exit.
+  Also verify PnP unload eligibility with the work device still live.
+  https://learn.microsoft.com/windows-hardware/drivers/kernel/unload-routine-environment
+
+- The normal system unload hook drains route calls and keeps the wrapper
+  alive through both vendor unload entries. It completes any upper
+  deregistration requested during that hook after those entries return.
+  Verify native wrapper teardown and Halt delivery during withdrawal in
+  guests. The route relies on native PnP to serialize lifecycle callbacks
+  for the same adapter with final removal.
+
+Shared-core follow-up
+
+- wkn6core.c:805 and :637. A retired OID completed after cancelOids
+  returns can stay linked because the completion path leaves Cancelling
+  requests for the cancel caller. Halt waits for the request list to empty.
+  A replay request is stack-owned at :766. Cancellation can free it or
+  race replay's own unlink. Replay also invokes the image without a Calls
+  lease and can race HaltHandlerEx. Give cancellation and replay explicit
+  ownership, and exercise a late completion and halt during replay.
+- wkn6core.c:478 and :194. Bind accepts zero TxPoolPackets or RxPoolPackets
+  although general attributes divide by both. Route C supplies nonzero
+  limits. Validate the shared provider contract at bind.
+- wkn6core.c:247 and :389. A provider that leaves initialized adapters
+  live after Withdraw can strand the core driver reference drain. Route C
+  relies on native Halt, and system unload follows function-device removal.
+- wkn6core.c:398 and :445. The core relies on serialized PnP add and
+  remove. A provider that can overlap removal with a failing AddDevice
+  needs a single owner for the core adapter unlink.
+- wkn6core.c:547 and :521. HaveGeneral is checked before the allocation
+  and publish sequence. Concurrent general-attribute calls can both
+  allocate and publish. The current design relies on serialized Initialize.
+- wkn6core.c:354. FilterResourceRequirements and StartDevice are accepted
+  in the PnP options but are neither emulated nor forwarded. Define their
+  supported semantics before accepting them.
+- wkn6core.c:1266. NdisMNetPnPEvent reports success with a valid adapter
+  but does not forward the event. Define the supported event behavior.
+- ndis6pure.c:826. The synthesized OID_GEN_DRIVER_VERSION reports 5.0
+  also on Route C. Carry the lower ABI version if the native 5.1 route
+  must advertise 5.1 for this OID.
+- wkn6nbl.c:249 and :319. A buffer pool with DataSize accepts creation
+  but the only exported standalone buffer allocator rejects it. Implement
+  NdisAllocateNetBufferMdlAndData or reject the unsupported pool.
+- wkn6nbl.c:318 and :388. NdisAllocateNetBufferList can allocate from a
+  pool created with AllocateNetBuffer set. Enforce the pool-type contract.
+- wkn6nbl.c:179 and :400. Teardown uses the default MDL free for external
+  retreat allocations. Establish the paired free-callback lifetime for a
+  buffer freed without an intervening advance.
+
+Open items from the review of the loader, routes B and D
+
+- The loader's work device is made on the same DriverObject as the miniport and deleted only after WkN6SysStop succeeds.
+  Windows calls DriverUnload for a PnP driver only when no device object is left, so removing the last adapter may leave
+  WKN6.SYS resident (no crash; the image stays mapped and the retained-withdrawal path is never reached through PnP).
+  The host test calls DriverUnload directly. Read it in a guest (a service stop after the adapter is removed); if it is
+  real, delete the work device when the last adapter halts, or make the work items use a device the loader may delete early.
+- Route D admits a registration by the native level and the driver's own record, not by the level of the Setup box
+  (decided by the maintainers); Setup lowers only the version the driver is told (NdisGetVersion). Closed.
+- The unresolved-import log copies the binder's strings with a bound taken from its own buffer only; the strings live in the
+  image being bound, so a thunk write that removes a terminator can let a later copy read past the mapped image. Low.
+
+Open items from the guest readings (docs/testing/ndis6-stub-readings.md)
+
+- Vista SP2: WdfVersionBind returns c0000024; the KMDF 1.9 coinstaller leaves the in-box framework files (no pending
+  rename recorded). The reading uses the project's own KMDF pair (maintainers' decision), once it exists; the
+  class thunks find WDFLDR.SYS by that module name, so with the pair under another name the bind thunk answers not
+  supported and the unbind thunk does nothing.
+- Windows XP passed on a trace build; the release image, the 1 MiB transfer, surprise removal and unload (the work device
+  and PnP unload question above) are not read.
+- Windows 2000, 98 SE, Me, 98 first edition and Server 2003 are not read.

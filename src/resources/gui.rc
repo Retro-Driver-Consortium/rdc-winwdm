@@ -1,5 +1,7 @@
 #ifdef WK_REMOVE
 1 ICON "resources/remove.ico"
+#elif defined(WK_SETUP)
+1 ICON "resources/setup.ico"
 #else
 1 ICON "resources/kit.ico"
 #endif

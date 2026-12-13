@@ -22,6 +22,7 @@ static UINT captureBytes;
 static WK_AUDIO_U32 captureTime;
 static UINT callbackAfterClose;
 static STREAM *waitingStream;
+static BOOL freeYield;
 static WAVEFMT format = { 1, 1, 11025, 22050, 2, 16, 0 };
 
 static HGLOBAL GlobalAlloc(UINT options, UINT bytes)
@@ -57,13 +58,23 @@ static UINT mmTaskCreate(WK_TASKPROC proc, HTASK *out, DWORD data)
 }
 static void mmTaskYield(void)
 {
+    if (freeYield) {
+        assert(wodMessage(0, 3, 0, 17, 0) == 0);
+        freeYield = FALSE;
+        window = task = NULL;
+        return;
+    }
     assert(waitingStream && waitingStream->PumpWaiting);
     waitingStream->PumpWaiting = waitingStream->Busy = FALSE;
     waitingStream = NULL;
 }
 static void PostMessage(HWND h, UINT m, WPARAM w, LPARAM l)
-{ (void)h; (void)w; (void)l; assert(m == WM_CLOSE); window = task = NULL; }
-static HTASK GetCurrentTask(void) { return waitingStream ? NULL : task; }
+{
+    (void)h; (void)w; (void)l;
+    assert(m == WM_CLOSE);
+    if (!freeYield) window = task = NULL;
+}
+static HTASK GetCurrentTask(void) { return waitingStream || freeYield ? NULL : task; }
 static BOOL RegisterClass(const WNDCLASS *wc) { assert(wc->lpfnWndProc == windowProc); return TRUE; }
 static void UnregisterClass(const char *c, HINSTANCE i) { (void)c; (void)i; }
 
@@ -85,10 +96,12 @@ static UINT pm(UINT code, WK_AUDIO_REQUEST *r)
     if (code == WK_VXD_AUDIO_VERSION) return WK_AUDIO_VERSION;
     assert(r->Header.Version == WK_AUDIO_VERSION && r->Header.Size == sizeof(*r) + r->Length);
     data = (BYTE *)r + r->Offset;
+    assert(r->Devnode == 17 || r->Devnode == 18);
+    if (code == WK_VXD_AUDIO_INIT || code == WK_VXD_AUDIO_EXIT) return WK_AUDIO_OK;
     if (code == WK_VXD_AUDIO_CAPS) {
         WK_AUDIO_PIN pins[2] = { { 1, generation, 0, "First" }, { 2, 1, 3, "Second" } };
         ++enumCalls;
-        r->Length = r->Direction == WK_AUDIO_WAVE_OUT ? sizeof(pins) : sizeof(pins[0]);
+        r->Length = r->Direction == WK_AUDIO_WAVE_OUT && r->Devnode == 17 ? sizeof(pins) : sizeof(pins[0]);
         memcpy(data, pins, r->Length);
         return WK_AUDIO_OK;
     }
@@ -156,24 +169,28 @@ static const MESSAGES messages[] = {
 
 static void capsAndOpen(void)
 {
-    WK_WAVE_OPEN16 wave = { 0, &format, 0, 0, 0, 0 };
+    WK_WAVE_OPEN16 wave = { 0, &format, 0, 0, 0, 17 };
     WAVEOUTCAPS out;
     WAVEINCAPS in;
     MIDIOUTCAPS midiOut;
     MIDIINCAPS midiIn;
     WK_CAPS16 pnp = { sizeof(in), &in };
-    WK_MIDI_OPEN16 midi = { 0 };
+    WK_CAPS16 waveCaps = { sizeof(out), &out };
+    WK_CAPS16 moCaps = { sizeof(midiOut), &midiOut };
+    WK_CAPS16 miCaps = { sizeof(midiIn), &midiIn };
+    WK_MIDI_OPEN16 midi = { 0, 0, 0, 0, 17 };
     DWORD handle = 0;
     WAVEFMT fallback = { 1, 1, 48000, 96000, 2, 16, 0 };
     unsigned before;
 
-    assert(wodMessage(0, 3, 0, 0, 0) == 2);
+    assert(wodMessage(0, 3, 0, 17, 0) == 2);
     before = enumCalls;
-    assert(wodMessage(0, 3, 0, 0, 0) == 2 && enumCalls == before);
-    assert(wodMessage(2, 4, 0, (DWORD)&out, sizeof(out)) == MMSYSERR_BADDEVICEID);
-    assert(wodMessage(0, 4, 0, 0, sizeof(out)) == MMSYSERR_INVALPARAM);
+    assert(wodMessage(0, 3, 0, 17, 0) == 2 && enumCalls == before);
+    assert(wodMessage(2, 4, 0, (DWORD)&waveCaps, 17) == MMSYSERR_BADDEVICEID);
+    assert(wodMessage(0, 4, 0, 0, 17) == MMSYSERR_INVALPARAM);
     memset(&out, 0xff, sizeof(out));
-    assert(wodMessage(0, 4, 0, (DWORD)&out, sizeof(out) - 1) == MMSYSERR_NOERROR);
+    --waveCaps.Size;
+    assert(wodMessage(0, 4, 0, (DWORD)&waveCaps, 17) == MMSYSERR_NOERROR);
     assert(((BYTE *)&out)[sizeof(out) - 1] == 0xff);
     assert(out.dwFormats == 0x0004 && out.wChannels == 1);
     assert(out.wMid == 0xffff && out.wPid == 1 && out.vDriverVersion == 0x0100);
@@ -189,19 +206,25 @@ static void capsAndOpen(void)
     assert(wodMessage(1, 5, 0, (DWORD)&wave, WAVE_FORMAT_QUERY) == WAVERR_BADFORMAT);
     --generation;
 
-    assert(widMessage(0, DRVM_INIT, 0, 0, 17) == MMSYSERR_NOERROR);
     assert(widMessage(0, 50, 0, 17, 0) == 0);
-    assert(widMessage(0, DRVM_ENABLE, 0, 0, 17) == MMSYSERR_NOERROR);
+    /* INC16/MMDDK.H and MMSYSTEM's native notification use 67h. */
+    assert(widMessage(0, 0x67, 0, 0, 17) == MMSYSERR_NOERROR);
     assert(widMessage(0, 50, 0, 18, 0) == 0);
     assert(widMessage(0, 50, 0, 17, 0) == 1);
     assert(widMessage(0, 51, 0, (DWORD)&pnp, 18) == MMSYSERR_NOTENABLED);
     assert(widMessage(0, 51, 0, (DWORD)&pnp, 17) == MMSYSERR_NOERROR);
     assert(in.dwFormats == 0x0002 && in.wChannels == 2 && in.wMid == out.wMid && in.wPid == out.wPid);
+    assert(widMessage(0, 0x66, 0, 0, 17) == MMSYSERR_NOERROR);
+    assert(widMessage(0, 50, 0, 17, 0) == 0);
+    before = enumCalls;
+    assert(widMessage(0, 0x67, 0, 0, 17) == MMSYSERR_NOERROR);
+    assert(widMessage(0, 50, 0, 17, 0) == 1 && enumCalls == before + 1);
     assert(widMessage(0, DRVM_EXIT, 0, 0, 17) == MMSYSERR_NOERROR);
-    directions[WK_AUDIO_WAVE_IN].Enabled = TRUE;
+    assert(widMessage(0, DRVM_INIT, 0, 0, 17) == MMSYSERR_NOERROR);
+    assert(widMessage(0, DRVM_ENABLE, 0, 0, 17) == MMSYSERR_NOERROR);
 
-    assert(modMessage(0, 2, 0, (DWORD)&midiOut, sizeof(midiOut)) == MMSYSERR_NOERROR);
-    assert(midMessage(0, 54, 0, (DWORD)&midiIn, sizeof(midiIn)) == MMSYSERR_NOERROR);
+    assert(modMessage(0, 2, 0, (DWORD)&moCaps, 17) == MMSYSERR_NOERROR);
+    assert(midMessage(0, 54, 0, (DWORD)&miCaps, 17) == MMSYSERR_NOERROR);
     assert(midiOut.wMid == out.wMid && midiOut.wPid == out.wPid && midiOut.wTechnology == MOD_MIDIPORT);
     assert(midiIn.wMid == out.wMid && midiIn.wPid == out.wPid && midiIn.vDriverVersion == 0x0100);
     before = eventCount;
@@ -216,15 +239,15 @@ static void headers(void)
     char data[] = { (char)0xf0, 1, 2, (char)0xf7 };
     for (d = 0; d < WK_AUDIO_DIRECTIONS; ++d) {
         const MESSAGES *m = &messages[d];
-        WK_WAVE_OPEN16 wave = { 0, d == WK_AUDIO_WAVE_IN ? &stereo : &format, 0, 0, 0, 0 };
-        WK_MIDI_OPEN16 midi = { 0 };
+        WK_WAVE_OPEN16 wave = { 0, d == WK_AUDIO_WAVE_IN ? &stereo : &format, 0, 0, 0, 17 };
+        WK_MIDI_OPEN16 midi = { 0, 0, 0, 0, 17 };
         WAVEHDR header = { data, sizeof(data), 99, 0 };
         DWORD handle, param = isMidi(d) ? (DWORD)&midi : (DWORD)&wave;
         UINT prepared = isMidi(d) ? MHDR_PREPARED : WHDR_PREPARED;
         UINT queued = isMidi(d) ? MHDR_INQUEUE : WHDR_INQUEUE;
         UINT playing = isMidi(d) ? WK_MIDIERR_STILLPLAYING : WAVERR_STILLPLAYING;
         unsigned before;
-        assert(m->Message(0, m->Count, 0, 0, 0) == (d == 0 ? 2 : 1));
+        assert(m->Message(0, m->Count, 0, 17, 0) == (d == 0 ? 2 : 1));
         param = isMidi(d) ? (DWORD)&midi : (DWORD)&wave;
         assert(m->Message(0, m->Open, (DWORD)&handle, param, 0) == MMSYSERR_NOERROR);
         assert(m->Message(0, m->Add, handle ^ 0x100, (DWORD)&header, 0) == MMSYSERR_INVALHANDLE);
@@ -278,7 +301,7 @@ static void headers(void)
 static void waveConversion(void)
 {
     WAVEFMT client = { 1, 1, 48000, 96000, 2, 16, 0 };
-    WK_WAVE_OPEN16 wave = { 0, &client, 0, 0, 0, 0 };
+    WK_WAVE_OPEN16 wave = { 0, &client, 0, 0, 0, 17 };
     char samples[4096] = { 0 };
     WAVEHDR header = { samples, sizeof(samples), 0, WHDR_PREPARED };
     MMTIME time = { TIME_BYTES, { 0 } };
@@ -320,7 +343,7 @@ static void waveConversion(void)
 
 static void pumpContention(void)
 {
-    WK_WAVE_OPEN16 wave = { 0, &format, 0, 0, 0, 0 };
+    WK_WAVE_OPEN16 wave = { 0, &format, 0, 0, 0, 17 };
     DWORD handle;
     STREAM *s;
     assert(wodMessage(0, 5, (DWORD)&handle, (DWORD)&wave, 0) == MMSYSERR_NOERROR);
@@ -335,7 +358,7 @@ static void pumpContention(void)
 static void interruptedSysEx(void)
 {
     static const BYTE partial[] = { 0xf0, 1, 2 };
-    WK_MIDI_OPEN16 midi = { 0 };
+    WK_MIDI_OPEN16 midi = { 0, 0, 0, 0, 17 };
     char data[8], spare[8];
     WAVEHDR first = { data, sizeof(data), 0, MHDR_PREPARED };
     WAVEHDR second = { spare, sizeof(spare), 0, MHDR_PREPARED };
@@ -368,7 +391,7 @@ static void interruptedSysEx(void)
 static void timestamps(void)
 {
     static const BYTE first[] = { 0x90, 60 }, second[] = { 0xf8, 127, 61 }, third[] = { 0 };
-    WK_MIDI_OPEN16 midi = { 0 };
+    WK_MIDI_OPEN16 midi = { 0, 0, 0, 0, 17 };
     DWORD handle;
     STREAM *s;
     unsigned before;
@@ -397,18 +420,47 @@ static void timestamps(void)
     assert(midMessage(0, 56, handle, 0, 0) == MMSYSERR_NOERROR);
 }
 
+static void simultaneous(void)
+{
+    WK_WAVE_OPEN16 wave = { 0, &format, 0, 0, 0, 17 };
+    DWORD older;
+    assert(wodMessage(0, 5, (DWORD)&older, (DWORD)&wave, 0) == MMSYSERR_NOERROR);
+    assert(wodMessage(0, DRVM_INIT, 0, 0, 18) == MMSYSERR_NOERROR);
+    assert(wodMessage(0, DRVM_ENABLE, 0, 0, 18) == MMSYSERR_NOERROR);
+    assert(wodMessage(0, 3, 0, 17, 0) == 2 && wodMessage(0, 3, 0, 18, 0) == 1);
+    assert(wodMessage(0, DRVM_DISABLE, 0, 0, 17) == MMSYSERR_NOERROR);
+    assert(wodMessage(0, DRVM_EXIT, 0, 0, 17) == MMSYSERR_NOERROR);
+    assert(direction(WK_AUDIO_WAVE_OUT, 17)->Handles == 1);
+    assert(wodMessage(0, 3, 0, 17, 0) == 0 && wodMessage(0, 3, 0, 18, 0) == 1);
+    assert(wodMessage(0, 6, older, 0, 0) == MMSYSERR_NOERROR);
+    assert(!direction(WK_AUDIO_WAVE_OUT, 17) && wodMessage(0, 3, 0, 18, 0) == 1);
+    assert(wodMessage(0, DRVM_INIT, 0, 0, 17) == MMSYSERR_NOERROR);
+    assert(wodMessage(0, DRVM_ENABLE, 0, 0, 17) == MMSYSERR_NOERROR);
+    assert(wodMessage(0, 3, 0, 17, 0) == 2);
+}
+
 void WkWinmm95Win16Test(void)
 {
+    unsigned d;
     assert(DriverProc(0, NULL, DRV_LOAD, 0, 0));
     assert(DriverProc(0, NULL, DRV_LOAD, 0, 0));
+    for (d = 0; d < WK_AUDIO_DIRECTIONS; ++d) {
+        assert(messages[d].Message(0, DRVM_INIT, 0, 0, 17) == MMSYSERR_NOERROR);
+        if (d != WK_AUDIO_WAVE_IN)
+            assert(messages[d].Message(0, DRVM_ENABLE, 0, 0, 17) == MMSYSERR_NOERROR);
+    }
     capsAndOpen();
     headers();
     waveConversion();
     timestamps();
     interruptedSysEx();
     pumpContention();
+    simultaneous();
     assert(DriverProc(0, NULL, DRV_FREE, 0, 0));
-    assert(directions[WK_AUDIO_WAVE_OUT].Frozen);
+    assert(direction(WK_AUDIO_WAVE_OUT, 17)->Frozen);
+    task = &task;
+    window = &window;
+    freeYield = TRUE;
     assert(DriverProc(0, NULL, DRV_FREE, 0, 0));
-    assert(!allocations && !handles && !task);
+    assert(!allocations && !handles && !task && !freeYield);
 }

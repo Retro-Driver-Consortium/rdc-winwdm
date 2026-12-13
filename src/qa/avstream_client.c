@@ -125,14 +125,14 @@ typedef struct {
     const char *Driver, *Path, *Output, *UnplugReady;
     ULONG Frames, Pin, Range, Yuy2Width, Yuy2Height;
     CAMERA_OPTIONS Timed;
-    BOOL Synthetic, Lifecycle, ExitActive, Native, InlinePin, Camera, CameraMjpeg;
+    BOOL Synthetic, Lifecycle, ExitActive, Native, InlinePin, Camera, CameraMjpeg, SecondPin, GatePin;
 } OPTIONS;
 typedef struct {
     HANDLE Filter, Pin;
     NT_CREATE_FILE CreateFile;
     KS_CREATE_PIN CreatePin;
     DWORD NextInterface;
-    char VideoPath[WK_GATE_NAME_CHARS];
+    char VideoPath[WK_GATE_NAME_CHARS + 1];
 } CAPTURE;
 typedef struct {
     OVERLAPPED Ov;
@@ -171,10 +171,15 @@ static BOOL regValue(HKEY key, const char *name, DWORD type, void *data, DWORD s
 /* Use SetupAPI only on the native test path. NT 3.x and 4.0 can
  * continue to run the client with the hosted interface registry. */
 /* Return 1 for a match, 0 for a clean end, or -1 for an incomplete scan. */
+/* The instance id prefix /native selects: the simulated camera's, or the
+ * one /native-id gives (a root devnode such as ROOT\*WKKSK3 behind the 98
+ * family's loader stub). */
+static const char *nativeId = NATIVE_CAMERA_ID;
+
 static BOOL isNativeCamera(const char *id)
 {
-    size_t prefix = sizeof(NATIVE_CAMERA_ID) - 1;
-    return !strnicmp(id, NATIVE_CAMERA_ID, prefix) && (id[prefix] == '\\' || id[prefix] == '&');
+    size_t prefix = strlen(nativeId);
+    return !strnicmp(id, nativeId, prefix) && (id[prefix] == '\\' || id[prefix] == '&');
 }
 
 static int nativePath(const GUID *category, BOOL installed, DWORD *next, char *path, size_t capacity)
@@ -637,7 +642,7 @@ static const TRANSPORT ntTransport = { ntOpen, ntConnect, ntControl, ntSubmit, n
 
 static BOOL videoOpen(CAPTURE *capture, const OPTIONS *options)
 {
-    char path[WK_GATE_NAME_CHARS];
+    char path[WK_GATE_NAME_CHARS + 1];
     while (WkVideoFind(&capture->NextInterface, options->Path, path)) {
         capture->Filter = WkVideoOpenFilter(path);
         if (capture->Filter != INVALID_HANDLE_VALUE) {
@@ -690,6 +695,251 @@ static LONG videoWait(READ *read, DWORD *got)
 static const TRANSPORT win95Transport = {
     videoOpen, videoConnect, WkVideoProperty, videoSubmit, videoWait, WkVideoClose, TRUE
 };
+
+/* /gate-pin (Windows 95 only): the generic KS path of record 0029 sections
+ * 3.12 and 3.13. The filter is a \\.\WDMKIT handle bound by WK_GATE_OPEN to
+ * an interface of WK_GATE_INTERFACES; properties are plain synchronous
+ * IOCTL_KS_PROPERTY controls on it; the pin is a second \\.\WDMKIT handle
+ * made by WK_GATE_OPEN_RELATIVE (the filter's WK_GATE_BINDING token and the
+ * KSPIN_CONNECT and data format inline in the name), and frames are read by
+ * synchronous IOCTL_KS_READ_STREAM controls issued only after RUN: Submit
+ * queues a read, Wait performs it (in a thread, so that a frame that never
+ * comes ends the program). Every step prints a line "AVSTEST gate: ...". */
+static const char *gateSelector;
+static HANDLE gateFilter, gatePin;
+static WK_GATE_TOKEN gateToken;
+typedef struct { HANDLE Pin; READ *Read; DWORD Error, Got; } GATE_READ;
+
+static DWORD gateDioc(HANDLE h, DWORD code, const void *in, DWORD bytes, void *out, DWORD capacity, DWORD *got)
+{
+    *got = 0;
+    return DeviceIoControl(h, code, (void *)in, bytes, out, capacity, got, NULL) ? 0 : GetLastError();
+}
+
+static BOOL gateProbe(void)
+{
+    HANDLE h = WkVideoGateway();
+    WK_GATE_INFO info;
+    WK_GATE_TOKEN token;
+    DWORD got, error;
+    if (h == INVALID_HANDLE_VALUE) {
+        printf("AVSTEST gate: FAIL open WDMKIT error %lu\n", GetLastError());
+        return FALSE;
+    }
+    error = gateDioc(h, WK_GATE_VERSION, NULL, 0, &info, sizeof(info), &got);
+    printf("AVSTEST gate: version error %lu level %lu\n", error, error ? 0UL : (ULONG)info.Version);
+    if (error || got != sizeof(info) || info.Version != WK_GATE_LEVEL) {
+        CloseHandle(h);
+        return FALSE;
+    }
+    /* An unbound handle is answered WK_GATE_BINDING with ERROR_INVALID_HANDLE
+     * by a WINWDM.386 that has it, ERROR_NOT_SUPPORTED by one that has not. */
+    error = gateDioc(h, WK_GATE_BINDING, NULL, 0, &token, sizeof(token), &got);
+    printf("AVSTEST gate: binding probe error %lu\n", error);
+    CloseHandle(h);
+    if (error == ERROR_NOT_SUPPORTED) {
+        printf("AVSTEST gate: FAIL WINWDM.386 has no WK_GATE_BINDING\n");
+        return FALSE;
+    }
+    flushProgress();
+    return TRUE;
+}
+
+/* Like WkVideoFind, but the selector is a substring of the interface name. */
+static BOOL gateFind(ULONG *next, const char *selector, char *name)
+{
+    static const WK_GATE_INTERFACES_REQUEST capture = {
+        0x65e8773d,0x8f56,0x11d0,{0xa3,0xb9,0,0xa0,0xc9,0x22,0x31,0x96}, 0
+    };
+    HANDLE h = WkVideoGateway();
+    char *list, *entry, *end;
+    DWORD error, got, capacity, i;
+    BOOL found = FALSE;
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    error = gateDioc(h, WK_GATE_INTERFACES, &capture, sizeof(capture), NULL, 0, &capacity);
+    if (error != ERROR_MORE_DATA || capacity < 2 || capacity > WK_GATE_MAX_BUFFER) {
+        printf("AVSTEST gate: interfaces error %lu bytes %lu\n", error, capacity);
+        CloseHandle(h);
+        return FALSE;
+    }
+    list = VirtualAlloc(NULL, capacity, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (list) {
+        error = gateDioc(h, WK_GATE_INTERFACES, &capture, sizeof(capture), list, capacity, &got);
+        if (!error && got && got <= capacity && !list[got - 1]) {
+            for (i = 0, entry = list; entry < list + got && *entry; ++i, entry = end + 1) {
+                end = entry;
+                while (*end) ++end;
+                if (i < *next || end - entry >= WK_GATE_NAME_CHARS) continue;
+                if (selector && !strstr(entry, selector)) {
+                    printf("AVSTEST gate: skip interface %s\n", entry);
+                    continue;
+                }
+                memcpy(name, entry, end - entry + 1);
+                *next = i + 1;
+                found = TRUE;
+                break;
+            }
+        }
+        VirtualFree(list, 0, MEM_RELEASE);
+    }
+    CloseHandle(h);
+    return found;
+}
+
+static BOOL gateOpen(CAPTURE *capture, const OPTIONS *options)
+{
+    struct { DWORD Access; char Name[WK_GATE_NAME_CHARS]; } q;
+    char name[WK_GATE_NAME_CHARS];
+    PROPERTY p;
+    HANDLE h;
+    DWORD got, error;
+    (void)options;
+    while (gateFind(&capture->NextInterface, gateSelector, name)) {
+        printf("AVSTEST gate: interface %s\n", name);
+        h = WkVideoGateway();
+        if (h == INVALID_HANDLE_VALUE) {
+            printf("AVSTEST gate: FAIL open WDMKIT error %lu\n", GetLastError());
+            break;
+        }
+        q.Access = WK_GATE_GENERIC_READ | WK_GATE_GENERIC_WRITE;
+        strcpy(q.Name, name);
+        error = gateDioc(h, WK_GATE_OPEN, &q, sizeof(q.Access) + strlen(name) + 1, NULL, 0, &got);
+        printf("AVSTEST gate: filter open error %lu\n", error);
+        if (!error) {
+            error = gateDioc(h, WK_GATE_BINDING, NULL, 0, &gateToken, sizeof(gateToken), &got);
+            printf("AVSTEST gate: filter binding error %lu slot %lu\n", error, error ? 0UL : (ULONG)gateToken.Slot);
+            if (error || got != sizeof(gateToken) || !gateToken.Slot) {
+                gateDioc(h, WK_GATE_CLOSE, NULL, 0, NULL, 0, &got);
+                error = error ? error : ERROR_INVALID_DATA;
+            }
+        }
+        if (error) {
+            CloseHandle(h);
+            continue;
+        }
+        gateFilter = capture->Filter = h;
+        /* Informational: the size query of KS (zero-length output). */
+        memset(&p, 0, sizeof(p));
+        p.Set = pinSet;
+        p.Id = PIN_CTYPES;
+        p.Flags = PROPERTY_GET;
+        error = gateDioc(h, IOCTL_KS_PROPERTY, &p, sizeof(p), NULL, 0, &got);
+        printf("AVSTEST gate: size query error %lu count %lu\n", error, got);
+        flushProgress();
+        return TRUE;
+    }
+    capture->Filter = NULL;
+    printf("no more matching enabled WDMKIT capture interfaces\n");
+    return FALSE;
+}
+
+static BOOL gateConnect(CAPTURE *capture, ULONG id, const DATA_FORMAT *selected)
+{
+    static union { DWORD Align; BYTE Bytes[sizeof(WK_GATE_OPEN_RELATIVE_REQUEST) + WK_GATE_MAX_RELATIVE_NAME]; } q;
+    WK_GATE_OPEN_RELATIVE_REQUEST *header = (WK_GATE_OPEN_RELATIVE_REQUEST *)q.Bytes;
+    BYTE *name = q.Bytes + sizeof(*header);
+    const ULONG prefix = sizeof(pinName) - sizeof(WCHAR);
+    ULONG bytes;
+    PIN_CONNECT connect;
+    HANDLE h;
+    DWORD got, error;
+
+    memset(&connect, 0, sizeof(connect));
+    connect.Interface.Set = standardInterface;
+    connect.Medium.Set = standardMedium;
+    connect.PinId = id;
+    connect.PriorityClass = 0x40000000;
+    connect.PrioritySubClass = 1;
+    bytes = prefix + sizeof(connect) + ((selected->FormatSize + 1) & ~1UL);
+    if (bytes > WK_GATE_MAX_RELATIVE_NAME) {
+        printf("AVSTEST gate: FAIL pin %lu request of %lu bytes is too long\n", id, bytes);
+        return FALSE;
+    }
+    memset(q.Bytes, 0, sizeof(q.Bytes));
+    header->Access = WK_GATE_GENERIC_READ | WK_GATE_GENERIC_WRITE;
+    header->Parent = gateToken;
+    header->NameBytes = bytes;
+    memcpy(name, pinName, prefix);
+    memcpy(name + prefix, &connect, sizeof(connect));
+    memcpy(name + prefix + sizeof(connect), selected, selected->FormatSize);
+    h = WkVideoGateway();
+    if (h == INVALID_HANDLE_VALUE) {
+        printf("AVSTEST gate: FAIL open WDMKIT error %lu\n", GetLastError());
+        return FALSE;
+    }
+    error = gateDioc(h, WK_GATE_OPEN_RELATIVE, q.Bytes, sizeof(*header) + bytes, NULL, 0, &got);
+    printf("AVSTEST gate: pin create pin %lu name bytes %lu error %lu\n", id, bytes, error);
+    if (error) {
+        CloseHandle(h);
+        capture->Pin = NULL;
+        return FALSE;
+    }
+    gatePin = capture->Pin = h;
+    flushProgress();
+    return TRUE;
+}
+
+static DWORD gateControl(HANDLE h, const void *input, ULONG inBytes, void *output, ULONG outBytes, DWORD *got)
+{
+    const PROPERTY *p = input;
+    DWORD error = gateDioc(h, IOCTL_KS_PROPERTY, input, inBytes, output, outBytes, got);
+    if (inBytes == sizeof(PROPERTY) && p->Flags == PROPERTY_SET && p->Id == CONNECTION_STATE &&
+        guidEqual(&p->Set, &connectionSet) && outBytes == sizeof(ULONG))
+        printf("AVSTEST gate: state %lu set error %lu\n", *(const ULONG *)output, error);
+    return error;
+}
+
+static BOOL gateSubmit(HANDLE pin, READ *read)
+{
+    (void)pin;
+    read->Issued = TRUE;
+    return TRUE;
+}
+
+static DWORD WINAPI gateReadThread(void *context)
+{
+    GATE_READ *g = context;
+    g->Error = gateDioc(g->Pin, IOCTL_KS_READ_STREAM, NULL, 0, &g->Read->Frame, g->Read->HeaderBytes, &g->Got);
+    return 0;
+}
+
+static LONG gateWait(READ *read, DWORD *got)
+{
+    GATE_READ g;
+    HANDLE thread;
+    DWORD id;
+    *got = 0;
+    read->Issued = FALSE;
+    if (!gatePin) return STATUS_CANCELLED;
+    g.Pin = gatePin;
+    g.Read = read;
+    g.Error = ERROR_GEN_FAILURE;
+    g.Got = 0;
+    thread = CreateThread(NULL, 0, gateReadThread, &g, 0, &id);
+    if (!thread) {
+        printf("AVSTEST gate: FAIL start read thread error %lu\n", GetLastError());
+        return WkVideoStatus(ERROR_GEN_FAILURE);
+    }
+    if (WaitForSingleObject(thread, 3 * WAIT_MS) != WAIT_OBJECT_0) timedOut("gate stream read");
+    CloseHandle(thread);
+    *got = g.Got;
+    printf("AVSTEST gate: read error %lu bytes %lu\n", g.Error, g.Got);
+    return WkVideoStatus(g.Error);
+}
+
+static BOOL gateClose(HANDLE h)
+{
+    DWORD got, error = gateDioc(h, WK_GATE_CLOSE, NULL, 0, NULL, 0, &got);
+    BOOL closed = CloseHandle(h);
+    printf("AVSTEST gate: %s close error %lu handle %s\n", h == gatePin ? "pin" : "filter", error,
+           closed ? "closed" : "FAIL");
+    if (h == gatePin) gatePin = NULL;
+    else if (h == gateFilter) gateFilter = NULL;
+    flushProgress();
+    return !error && closed;
+}
+
+static const TRANSPORT gateTransport = { gateOpen, gateConnect, gateControl, gateSubmit, gateWait, gateClose, FALSE };
 
 static DWORD pinQuery(const TRANSPORT *transport, HANDLE filter, ULONG id, ULONG pin,
                       void *output, ULONG bytes, DWORD *got)
@@ -940,7 +1190,10 @@ static ULONG requestFraming(const TRANSPORT *transport, HANDLE pin, ULONG *exten
         return basic[2] < QUEUE_DEPTH ? basic[2] : QUEUE_DEPTH;
     }
     error = transport->Control(pin, &p, sizeof(p), fr, sizeof(framing.Bytes), &got);
-    if (error == ERROR_NOT_SUPPORTED || error == ERROR_INVALID_FUNCTION || error == ERROR_NOT_FOUND) {
+    /* NT 3.x and 4.0 have no Win32 error for STATUS_NOT_FOUND and give
+     * ERROR_MR_MID_NOT_FOUND (317) for it. */
+    if (error == ERROR_NOT_SUPPORTED || error == ERROR_INVALID_FUNCTION || error == ERROR_NOT_FOUND ||
+        error == 317) {
         printf("allocator framing unavailable (error %lu), using negotiated extent\n", error);
         return QUEUE_DEPTH;
     }
@@ -1340,9 +1593,22 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
     }
     flushProgress();
     if (!transport->Connect(&capture, pin, (const DATA_FORMAT *)format.Bytes)) goto finish;
+    if (options->SecondPin) {
+        /* A second instance of the pin, opened and closed while the first
+         * stays open (the KS object-rule fixture reads its pin enumeration then). */
+        HANDLE first = capture.Pin;
+        BOOL second;
+        capture.Pin = NULL;
+        second = transport->Connect(&capture, pin, (const DATA_FORMAT *)format.Bytes);
+        if (second && !transport->Close(capture.Pin)) second = FALSE;
+        capture.Pin = first;
+        if (!second) goto finish;
+        printf("PASS second pin instance opened and closed\n");
+        flushProgress();
+    }
     depth = requestFraming(transport, capture.Pin, &extent);
     if (!depth) goto finish;
-    headerBytes = !options->Native && (options->Synthetic || transport->Gateway) ?
+    headerBytes = !options->Native && !options->GatePin && (options->Synthetic || transport->Gateway) ?
         sizeof(STREAM_HEADER) : sizeof(FRAME_HEADER);
     /* The host charges four pages and the header in addition to each frame. */
     if (transport->Gateway && extent > WK_GATE_VIDEO_MAX_FRAME) goto finish;
@@ -1486,12 +1752,19 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
     for (i = 1; i < argc; ++i) {
         arg = argv[i];
         if (!stricmp(arg, "/native")) options->Native = TRUE;
+        else if (!stricmp(arg, "/native-id")) {
+            if (++i == argc || !argv[i][0]) return FALSE;
+            nativeId = argv[i];
+            options->Native = TRUE;
+        }
         else if (!stricmp(arg, "/native-inline-pin")) options->InlinePin = TRUE;
         else if (!stricmp(arg, "/synthetic")) options->Synthetic = TRUE;
         else if (!stricmp(arg, "/camera")) options->Camera = TRUE;
         else if (!stricmp(arg, "/camera-mjpeg")) options->Camera = options->CameraMjpeg = TRUE;
         else if (!stricmp(arg, "/lifecycle")) options->Lifecycle = TRUE;
         else if (!stricmp(arg, "/exit-active")) options->ExitActive = TRUE;
+        else if (!stricmp(arg, "/second-pin")) options->SecondPin = TRUE;
+        else if (!stricmp(arg, "/gate-pin")) options->GatePin = TRUE;
         else {
             if (++i == argc) return FALSE;
             if (!stricmp(arg, "/driver")) options->Driver = argv[i];
@@ -1521,7 +1794,9 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
         (!options->InlinePin || options->Native) &&
         !(options->Camera && (options->Synthetic || options->Yuy2Width || options->Frames < 2)) &&
         !((options->ExitActive || options->UnplugReady) && (options->Lifecycle || options->Output)) &&
-        !(options->ExitActive && options->UnplugReady);
+        !(options->ExitActive && options->UnplugReady) &&
+        !(options->GatePin && (options->Camera || options->Lifecycle || options->ExitActive ||
+                               options->UnplugReady || options->SecondPin || options->Driver || options->InlinePin));
 }
 
 int main(int argc, char **argv)
@@ -1547,10 +1822,26 @@ int main(int argc, char **argv)
         printf("Usage: AVSTEST [/driver NAME | /path LINK | /native] [/pin N] [/format N] [/frames N]\n"
                "               [/camera | /camera-mjpeg | /yuy2 WIDTH HEIGHT] [/native-inline-pin]\n"
                "       AVSTEST [/driver NAME | /path LINK | /native] /camera /seconds N [/width W /height H /fps F]\n"
-               "               [/out FILE] [/synthetic] [/lifecycle | /exit-active | /unplug-ready FILE]\n");
+               "               [/out FILE] [/synthetic] [/second-pin] [/lifecycle | /exit-active | /unplug-ready FILE]\n"
+               "       /native-id PREFIX selects /native's devnode by instance id prefix\n"
+               "       AVSTEST /gate-pin [/path TEXT | /native-id TEXT] [/pin N] [/format N] [/frames N] [/synthetic] [/out FILE]\n"
+               "       /gate-pin (Windows 95 only) streams through the generic KS controls of the WINWDM.386\n"
+               "               gateway; TEXT selects the first capture interface whose name holds it\n");
         return 2;
     }
-    {
+    if (options.GatePin) {
+        if ((GetVersion() & 0x8000ffffUL) != 0x80000004UL) {
+            printf("AVSTEST gate: /gate-pin requires Windows 95\n");
+            return 2;
+        }
+        gateSelector = options.Path ? options.Path : options.Native ? nativeId : NULL;
+        options.Native = FALSE;
+        transport = &gateTransport;
+        if (!gateProbe()) {
+            printf("AVSTEST gate: FAIL gateway unavailable\n");
+            return 1;
+        }
+    } else {
         DWORD version = GetVersion();
         transport = (version & 0x8000ffffUL) == 0x80000004UL ? &win95Transport : &ntTransport;
         if ((version & 0x80000000UL) && !transport->Gateway && !options.Native && !options.Path) {

@@ -14,6 +14,7 @@
 Signature="$CHICAGO$"
 Class=NetTrans
 Provider=%RDC%
+DriverVer=12/12/2026,1.3.0.0
 
 [Manufacturer]
 %RDC%=RDC
@@ -67,6 +68,6 @@ wknwpa.vxd=1
 
 [Strings]
 RDC="Retro Driver Consortium"
-WKNWPA.DeviceDesc="WINWDM WPA supplicant door"
+WKNWPA.DeviceDesc="WINWDM WPA supplicant protocol"
 WKNWPA.Help="The door the WINWDM WPA supplicant reaches a wireless adapter through. Bind it to the wireless adapter."
 WKNWPA.Disk="WINWDM NDIS"

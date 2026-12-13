@@ -1,0 +1,284 @@
+name: Bug report
+description: Something does not work, or the machine crashes
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. rdc-winwdm is alpha software for operating
+        systems that left support long ago, so bugs are expected - what makes a
+        report useful is being able to tell your machine apart from everybody
+        else's, and knowing which levels Setup was told to report.
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 95 (first release)
+        - Windows 95 OSR2
+        - Windows NT 3.1
+        - Windows NT 3.50
+        - Windows NT 3.51
+        - Windows NT 4.0
+        - Windows 98 First Edition
+        - Windows 98 Second Edition
+        - Windows Me
+        - Windows 2000
+        - Windows XP
+        - Windows XP x64
+        - Windows Server 2003
+        - Windows Server 2003 x64
+        - Windows Vista (32-bit)
+        - Other / not sure
+    validations:
+      required: true
+
+  - type: input
+    id: service-pack
+    attributes:
+      label: Service pack, update and edition
+      description: Which service pack or update is installed, and the edition (Workstation or Server, OSR2 build, and so on).
+      placeholder: "NT 4.0 Workstation SP6a / Windows 95 OSR2 with the USB supplement / Windows 2000 SP4"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: rdc-winwdm version
+      description: The version of the release you downloaded - give it from the top of its readme.txt or from the name of the zip (rdc-winwdm-<version>.zip).
+      placeholder: "e.g. 1.3"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: installer
+    attributes:
+      label: Which installer you ran
+      description: The top-level SETUP.EXE starts NT3\SETUP.EXE on NT 3.1, 3.50 and 3.51, and DESKTOP\SETUP.EXE on Windows 95, 98, Me, NT 4.0 and 2000. On NT 4.0 with Program Manager, run NT3\SETUP.EXE directly. On Windows XP and Server 2003 (x86 and x64), the starter opens DESKTOP\WPA\SETUP.EXE. For the WDM supplement on XP, Server 2003 and 32-bit Vista, run DESKTOP\SETUP.EXE directly.
+      options:
+        - The starter SETUP.EXE at the top
+        - DESKTOP\SETUP.EXE
+        - DESKTOP\WPA\SETUP.EXE
+        - NT3\SETUP.EXE
+        - Installed by hand
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: how
+    attributes:
+      label: How rdc-winwdm got there
+      options:
+        - A fresh install, no earlier rdc-winwdm or WINWDM on this Windows
+        - Run again over the same version (component maintenance)
+        - Removed an earlier rdc-winwdm or WINWDM version, then installed this one (if you tried installing over an existing kit, describe that under What happened)
+        - Unattended (SETUP.EXE /S with switches)
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: options
+    attributes:
+      label: What you chose in Setup
+      description: |
+        The levels and components matter more than anything else here. Give
+        them in words:
+
+          - the WDM level selected in Setup (1.00, 1.05, 1.10, 1.20 or 6.00,
+            where offered) and the level reported to the driver, if known.
+            On NT 3.1 to 4.0, HOSTCTL level shows what each hosted driver is
+            told. Say which approximate WDM option you enabled, if any.
+            On Windows 95, Setup offers "Report WDM 6.00 (approximate)".
+            On Windows 98 and Me, the Setup choice is
+            "Add WDM 6.00 services (approximate)".
+            Say whether you ran HOSTCTL wdm120 600 on NT 3.1 to 4.0 for
+            an independently registered host, or on Windows 2000, XP,
+            Server 2003 or 32-bit Vista for adopted drivers;
+          - whether the NDIS layer was ticked, the NDIS level (5.0, 5.1 or
+            6.20), and whether the WKN51 or WKN50F supplement was used;
+          - whether the WPA and WPA2 supplicant was ticked;
+          - the optional native NT modules from the package's AUDIO and USB
+            folders, and the output of HOSTCTL kmdf status (NT) for KMDF
+            registration;
+          - any maximum level set (HOSTCTL maxlevel), and the switches if
+            you ran SETUP.EXE /S.
+      placeholder: "WDM 1.10, NDIS layer 5.1 with WKN51, WPA unticked, no class modules"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: where
+    attributes:
+      label: Real machine or emulator
+      options:
+        - A real machine
+        - QEMU
+        - VirtualBox
+        - VMware
+        - PCem, 86Box or another emulator
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: machine
+    attributes:
+      label: Machine make and model, or the emulator's machine type
+      description: As specific as you can. Name the hardware or virtual device involved - the adapter, audio device, camera or USB controller - and its PCI or USB vendor:device ID if you have it.
+      placeholder: "ThinkPad T42 / Dell OptiPlex GX270 / QEMU pc with an ICH audio device"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: What the problem is about
+      options:
+        - Setup, the starter or the uninstaller
+        - The system will not start, or stops with a blue screen
+        - A hosted WDM driver (WDMHOST, HOSTCTL, WINWDM.386)
+        - Audio or camera (PortCls, Kernel Streaming, AVStream)
+        - A USB device
+        - The NDIS layer or a network adapter
+        - The WPA and WPA2 supplicant (Wi-Fi)
+        - RDC WinWDM Info or KITCHK.EXE
+        - The SDK libraries or source interface
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: network
+    attributes:
+      label: Network / Wi-Fi
+      description: |
+        Fill this in only for network problems.
+
+        - Give the adapter model and bus (PCI or USB).
+        - Give the vendor driver package and version, and which Windows the
+          driver was made for (for example, Windows 7, XP or 2000).
+        - If known, give the route as HOSTCTL shows it.
+        - Say whether the adapter is wired or Wi-Fi.
+        - For Wi-Fi, give the band and security type (open / WPA-PSK /
+          WPA2-PSK / WPA3 transition / WPA3-only).
+
+        For Wi-Fi, do not paste your network name or password.
+        USB Wi-Fi through NDIS 6.20 on Windows 2000 needs at least 768 MB of RAM.
+        On Windows 98 Second Edition and Me, Wi-Fi is owed and unclaimed until
+        its readings pass; reports are still welcome.
+    validations:
+      required: false
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: |
+        What you did, what you expected, and what the machine did instead. Name
+        the driver you were hosting or adopting and its version (vendor
+        drivers are supplied by you), and where you got it. If it stopped,
+        say whether it was at Windows start, at the driver's start or at its
+        use, and any message or stop code it showed. For Setup, say which page
+        or message it stopped on.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: Step by step, from a fresh boot if you can. Say whether it happens every time or only sometimes.
+    validations:
+      required: true
+
+  - type: markdown
+    attributes:
+      value: |
+        **GitHub issues are public. Review screenshots and diagnostic files
+        before attaching them.** HOSTCTL tree can show device and instance
+        IDs, and KITCHK.TXT can include the local uninstall path. Redact
+        private details.
+
+  - type: textarea
+    id: diagnostic-report
+    attributes:
+      label: Diagnostic report (main attachment)
+      description: |
+        Run `HOSTCTL log collect FILE` from the installed RDC WinWDM kit's main
+        folder, including on a base install with optional components off. The
+        unpacked kit provides `HOSTCTL.EXE` in its top-level folder. The
+        standalone supplicant on Windows XP and Server 2003 provides it in
+        `%WINDIR%\WKWPASVC`. For a standalone NDIS 6.20 install, use the copy
+        at the top of the unpacked kit. On Windows 98 and Me, Setup installs
+        nothing unless a component is ticked; use the copy at the top of the
+        unpacked kit. (Draft wording for the maintainers.)
+
+        Replace `FILE` with a new filename in an existing folder. HOSTCTL
+        writes one plain-text file with the available event log rings, NDIS and
+        Wi-Fi state, and an install/config snapshot. On the NT family, a known
+        network name is represented by the first eight hex digits of its
+        SHA-256. On Windows 9x, the report omits network names and records the
+        last wireless window state when available (disconnected, scanning,
+        connecting or connected). Keys are never written to the report. Review the
+        report before attaching it as the main diagnostic file.
+
+        For extra logs, if WDMHOST is running, run `HOST\HOSTCTL.EXE log events
+        save FILE` from the top-level folder of the unpacked kit to save its
+        event log. On Windows 95, 98 or Me, run `KITCHK /LOG` from the same
+        folder to save `WINWDM.LOG` in the Windows folder. Review any extra
+        logs for private details before attaching them.
+    validations:
+      required: false
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or photos
+      description: |
+        Drag images in here. **A photo of the screen taken with a phone is fine and is
+        often the only thing possible** - a machine that has crashed cannot take a
+        screenshot. Useful shots: the crash or blue screen in full, Setup's
+        message, and the Info window.
+    validations:
+      required: false
+
+  - type: textarea
+    id: info
+    attributes:
+      label: RDC WinWDM Info and KITCHK
+      description: |
+        If the machine keeps running, these say what the kit reports. Open the
+        RDC WinWDM Info window (the RDC WinWDM group on NT 3.1 to 3.51 and on
+        NT 4.0 with Program Manager, or the desktop shortcut on Windows 95 and
+        NT 4.0 with Explorer; on Windows 9x restart Windows after Setup before
+        opening it). It shows the active kernel's selection, the drivers, and
+        the driver host's devices and log; its Refresh button asks the kernel
+        again. Copy what it shows, or photograph it.
+
+        If the kit is installed, run KITCHK.EXE from the unpacked kit and
+        attach or paste KITCHK.TXT, which it writes beside the executable.
+
+        On Windows NT 3.1 to 4.0 you can also run these from the HOST folder of
+        the kit and paste what they print:
+
+            HOSTCTL log
+            HOSTCTL log /saved       (the log saved at the last shutdown)
+            HOSTCTL tree
+    validations:
+      required: false
+
+  - type: textarea
+    id: setup-log
+    attributes:
+      label: Setup log (WINWDM-SETUP.LOG)
+      description: |
+        For a Setup problem. During a silent DESKTOP Setup, some warnings are
+        written to WINWDM-SETUP.LOG in the temporary folder. Attach it if it is
+        there. Otherwise, include the installer's message or exit code.
+    validations:
+      required: false

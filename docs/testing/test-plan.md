@@ -55,6 +55,12 @@ Each row is a kind of reading, the systems it applies to, and the record that ho
 - A guest reading follows a built, checked image. Readings are batched: one round on the combined image of a batch, not one per branch.
 - These readings qualify WINWDM for release 2 (roadmap questions 574 and 580). Read each row on all applicable Windows 95 and NT 3.1, 3.50, 3.51 and 4.0 systems. A row remains open for every applicable system and operation not covered by its cited records, including rows with host-only or partial readings.
 - Windows 3.x host and installer readings are release 3 work (maintainers). Windows 98 First Edition also serves as a native WDM reference. Read its WINWDM supplements under tasks 1.5-R, 5.5-R and 6.10-R.
+- User-journey gates (maintainers). Each cut is gated by:
+  - An all-options Setup reading on every supported system: every component ticked, the highest level of each, the restarts taken, the Start menu entries visible and the programs open.
+  - User-journey legs that start from the vendor's original package, go through the GUI converter and Have Disk, and end with the adapter working.
+  - Real-hardware 98 SE readings, as release gates when the hardware is available.
+- Emulated guests start with a RAM-fill pattern before boot, so a bug in uninitialised memory shows in emulation. Zeroed RAM hid the PELDR layout bug.
+- Build checks enforce the platform rules already known, so a rule found once is not found again by a guest. The PELDR layout check is the example.
 
 ## 5. What the plan does not decide
 

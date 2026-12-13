@@ -10,6 +10,7 @@ ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!ExAllocatePool
 ntoskrnl.exe!ExFreePool
 ntoskrnl.exe!ExQueueWorkItem
+ntoskrnl.exe!ExRaiseStatus
 ntoskrnl.exe!IoAcquireCancelSpinLock
 ntoskrnl.exe!IoAllocateIrp
 ntoskrnl.exe!IoBuildDeviceIoControlRequest
@@ -23,6 +24,7 @@ ntoskrnl.exe!IoFreeMdl
 ntoskrnl.exe!IoGetRelatedDeviceObject
 ntoskrnl.exe!IoReleaseCancelSpinLock
 ntoskrnl.exe!KeGetCurrentThread
+ntoskrnl.exe!KeGetPreviousMode
 ntoskrnl.exe!KeInitializeDpc
 ntoskrnl.exe!KeInitializeEvent
 ntoskrnl.exe!KeInitializeMutex
@@ -42,10 +44,15 @@ ntoskrnl.exe!MmUnmapLockedPages
 ntoskrnl.exe!ObDereferenceObject
 ntoskrnl.exe!ObReferenceObjectByHandle
 ntoskrnl.exe!ObReferenceObjectByPointer
+ntoskrnl.exe!ProbeForWrite
 ntoskrnl.exe!RtlCompareMemory
 ntoskrnl.exe!RtlEqualUnicodeString
 ntoskrnl.exe!RtlExtendedIntegerMultiply
 ntoskrnl.exe!RtlFreeUnicodeString
 ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!RtlUnwind
 ntoskrnl.exe!SeAccessCheck
+ntoskrnl.exe!ZwClose
 ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryValueKey

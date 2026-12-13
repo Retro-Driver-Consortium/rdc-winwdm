@@ -5,7 +5,9 @@ KsAcquireControl
 KsAcquireDevice
 KsAddEvent
 KsAddItemToObjectBag
+KsCompletePendingRequest
 KsCreateFilterFactory
+KsCreatePin
 KsDecrementCountedWorker
 KsDefaultAddEventHandler
 KsFilterAcquireProcessingMutex
@@ -27,6 +29,7 @@ KsInitializeDriver
 KsMergeAutomationTables
 KsPinAcquireProcessingMutex
 KsPinAttemptProcessing
+KsPinDataIntersection
 KsPinGetAndGate
 KsPinGetConnectedFilterInterface
 KsPinGetConnectedPinInterface
@@ -34,6 +37,8 @@ KsPinGetLeadingEdgeStreamPointer
 KsPinGetNextSiblingPin
 KsPinGetParentFilter
 KsPinGetReferenceClockInterface
+KsPinGetTrailingEdgeStreamPointer
+KsPinPropertyHandler
 KsPinReleaseProcessingMutex
 KsQueryInformationFile
 KsReadFile
@@ -46,8 +51,11 @@ KsStreamPointerAdvanceOffsetsAndUnlock
 KsStreamPointerClone
 KsStreamPointerDelete
 KsStreamPointerGetIrp
+KsStreamPointerLock
 KsStreamPointerUnlock
 KsSynchronousIoControlDevice
+KsTopologyPropertyHandler
 KsUnregisterWorker
+KsValidateConnectRequest
 KsWriteFile
 _KsEdit

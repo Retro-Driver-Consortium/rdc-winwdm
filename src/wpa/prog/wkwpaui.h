@@ -48,6 +48,21 @@
 #define WKUI_SEC_WPA3_ONLY    4   /* SAE and no PSK: cannot be joined with this adapter */
 #define WKUI_SEC_UNSUPPORTED  5   /* WPA or WPA2 with 802.1X (EAP), or a form not known here */
 
+/* Results of polling queued events before a command changes the connection. */
+#define WKUI_DRAIN_BUSY       (-2)
+#define WKUI_DRAIN_SHUTDOWN   (-1)
+#define WKUI_DRAIN_FAILED     0
+#define WKUI_DRAIN_DONE       1
+
+/* A failed poll is best effort. An active drain or shutdown cancels the command. */
+int WkUiDrainAllowsCommand(int result);
+
+/* A WkHostCommand result on 95, 98 and ME: 1 when the window should say the
+ * supplicant could not be started (it is not running: WKWPA_ERR_STATE, or
+ * WkHostStart's result hostResult failed); 0 for WKWPA_OK and for a command
+ * that only failed (BUSY behind a slow join, SHORT, FAILED). */
+int WkUiHostLost(int result, int hostResult);
+
 /* ---- keys ---------------------------------------------------------------- */
 
 #define WKUI_KEY_PASSPHRASE   1   /* 8 to 63 characters of 20h to 7Eh */
@@ -125,10 +140,12 @@ int WkUiBuildNetwork(const WkUiNetwork *n, unsigned long id, char cmds[][WKUI_CM
  * the first word, case-sensitive, is one of PING STATUS SCAN SCAN_RESULTS
  * LIST_NETWORKS ADD_NETWORK SET_NETWORK SELECT_NETWORK ENABLE_NETWORK
  * DISABLE_NETWORK REMOVE_NETWORK SAVE_CONFIG DISCONNECT RECONNECT REASSOCIATE
- * WKWPA_ADAPTERS WKWPA_SELECT WKWPA_INFO EVENTS; the word is followed by NUL or a space,
+ * WKWPA_ADAPTERS WKWPA_SELECT WKWPA_INFO EVENTS; the word is followed by NUL or a space;
+ * or exactly GET_NETWORK <id> priority, key_mgmt or wep_key0, the id 1 to 10
+ * decimal digits, single spaces, nothing after (record 0126, section 5.3);
  * the command is under WKUI_COMMAND_MAX bytes, holds no control byte but a
- * tab, and no byte of 80h or above. TERMINATE, SET, LOG_LEVEL, GET_NETWORK and
- * every other are refused. */
+ * tab, and no byte of 80h or above. TERMINATE, SET, LOG_LEVEL, any other
+ * GET_NETWORK (psk among them) and every other are refused. */
 int WkUiCommandAllowed(const char *command);
 
 /* ---- the replies ------------------------------------------------------------ */
@@ -169,11 +186,26 @@ typedef struct WkUiSaved {
  * order in which the supplicant tries them). */
 int WkUiParseSaved(const char *reply, WkUiSaved *items, int max);
 
+/* A complete LIST_NETWORKS reply has no enabled profile. A failed,
+ * malformed or potentially truncated reply returns 0. */
+int WkUiNoEnabledSaved(const char *reply);
+
 #define WKUI_STATE_UNKNOWN       0   /* no reply, or a state not known here */
 #define WKUI_STATE_NOT_CONNECTED 1   /* DISCONNECTED, INACTIVE, INTERFACE_DISABLED */
 #define WKUI_STATE_SCANNING      2
 #define WKUI_STATE_CONNECTING    3   /* AUTHENTICATING, ASSOCIATING, ASSOCIATED, 4WAY_HANDSHAKE, GROUP_HANDSHAKE */
 #define WKUI_STATE_CONNECTED     4   /* COMPLETED */
+
+/* The window's icon in the notification area, by state (WKWPA.EXE's
+ * resources ICON_TRAY + n, src/wpa/prog/wkwpa.rc). */
+#define WKUI_TRAY_OFF            0   /* not connected, no adapter, the supplicant not reached */
+#define WKUI_TRAY_BUSY           1   /* looking for networks or connecting */
+#define WKUI_TRAY_ON             2   /* connected */
+#define WKUI_TRAY_COUNT          3
+
+/* The icon of a WKUI_STATE_: CONNECTED is ON; SCANNING and CONNECTING are
+ * BUSY; NOT_CONNECTED, UNKNOWN and any other value are OFF. */
+int WkUiTrayIcon(int state);
 
 typedef struct WkUiStatus {
     int           state;           /* WKUI_STATE_ */
@@ -182,6 +214,7 @@ typedef struct WkUiStatus {
     int           security;        /* from key_mgmt: WPA2-PSK, WPA2-PSK+SAE: WPA2; WPA-PSK: WPA; NONE: OPEN
                                       (WEP is not told from open by STATUS: the window keeps what it joined) */
     char          cipher[16];      /* pairwise_cipher as given, "" when not */
+    int           securityGiven;   /* key_mgmt was given (not before ASSOCIATED: security is then OPEN, unknown) */
 } WkUiStatus;
 
 /* STATUS: lines of key=value. A reply that is not lines of key=value ("FAIL",
@@ -196,7 +229,8 @@ const char *WkUiSecurityName(int security);
 
 /* The state line: "Not connected." / "Looking for networks." / "Connecting to <ssid>." /
  * "Connected to <ssid> (<security>, <cipher>)." -- without the cipher part
- * when it is empty. Written into out (cap bytes, cut at cap-1). */
+ * when it is empty; "Connecting." when STATUS names no network. The name is
+ * STATUS's only. Written into out (cap bytes, cut at cap-1). */
 void WkUiStateText(const WkUiStatus *status, char *out, unsigned long cap);
 
 /* The system the program runs on, for the wording that differs. */
@@ -214,6 +248,85 @@ void WkUiStateText(const WkUiStatus *status, char *out, unsigned long cap);
  * Windows lacks the system's random number service, so WPA and WPA2 networks
  * cannot be joined. Open and WEP networks still can."). Cut at cap-1. */
 void WkUiInfoText(unsigned long info, int family, char *out, unsigned long cap);
+/* WZC (the XP family, record 0036, section 3.11) comes after DENIED and
+ * before NO_ADAPTER: "Windows manages this adapter: clear "Use
+ * Windows to configure my wireless network settings" on its Wireless
+ * Networks tab, or stop Wireless Zero Configuration." */
+
+/* ---- stopping Wireless Zero Configuration, on the user's choice --------------- */
+
+/* The service control manager as the window's button uses it (record 0036,
+ * section 3.11, question 852). OpenManager and OpenService answer NULL on
+ * failure; Disable sets the service's start type to Disabled and Stop sends
+ * it the stop control, each nonzero on success, Stop with the system's error
+ * in *error on failure; Query answers nonzero with its current state;
+ * Sleep waits; Close takes each handle the opens gave. */
+typedef struct WkUiScmOps {
+    void *(*OpenManager)(void *ctx);
+    void *(*OpenService)(void *ctx, void *manager, const char *name);
+    int (*Disable)(void *ctx, void *service);
+    int (*Stop)(void *ctx, void *service, unsigned long *error);
+    int (*Query)(void *ctx, void *service, unsigned long *state);
+    void (*Sleep)(void *ctx, unsigned long ms);
+    void (*Close)(void *ctx, void *handle);
+} WkUiScmOps;
+
+#define WKUI_WZC_SERVICE      "WZCSVC"
+#define WKUI_WZC_STOP_MS      10000UL  /* the longest the stop is waited for */
+#define WKUI_WZC_POLL_MS      250UL
+#define WKUI_WZC_STOPPED      1        /* WkUiStopWzc: set to Disabled and stopped */
+#define WKUI_WZC_DISABLED     2        /* set to Disabled, but not seen stopped */
+#define WKUI_WZC_FAILED       0        /* nothing changed */
+
+/* Sets WZCSVC to Disabled, then stops it and waits up to WKUI_WZC_STOP_MS
+ * for SERVICE_STOPPED (1); ERROR_SERVICE_NOT_ACTIVE (1062) from the stop is
+ * a service already stopped. A failure at any step ends it there: nothing
+ * is stopped that could not first be disabled. Every handle is closed.
+ * WKUI_WZC_STOPPED; WKUI_WZC_DISABLED when the start type was changed but
+ * the stop failed or was not seen within the wait, so that the window says
+ * the service stays Disabled; WKUI_WZC_FAILED when nothing was changed. */
+int WkUiStopWzc(const WkUiScmOps *ops, void *ctx);
+
+/* The start with Windows of Windows 95, 98 and ME: the RunServices value
+ * that Setup writes (installer/wpasetup.nsi) and the uninstaller removes,
+ * starting WKWPA.EXE /background. There the window is the supplicant's only
+ * holder (wkwpahost.h), so the value also makes the automatic join at the
+ * start; the NT family's service joins without it and has no such value. */
+#define WKUI_RUN_KEY          "Software\\Microsoft\\Windows\\CurrentVersion\\RunServices"
+#define WKUI_RUN_NAME         "WINWDM WPA"
+#define WKUI_RUN_ON           1
+#define WKUI_RUN_OFF          0
+#define WKUI_RUN_UNKNOWN      (-1)
+#define WKUI_RUN_MAX          300      /* the value's data: a path of MAX_PATH, quoted, and the switch */
+
+/* The value's data for the program's full path, as Setup writes it:
+ * "<program>" /background. Returns 0, out empty, when program is empty,
+ * holds a quote or does not fit. */
+int WkUiRunValue(const char *program, char *out, unsigned long cap);
+
+/* The value's calls: Read answers WKUI_RUN_ON when the value is there (any
+ * data), WKUI_RUN_OFF when it is not, WKUI_RUN_UNKNOWN when it cannot be
+ * read; Write and Delete answer nonzero on success. */
+typedef struct WkUiRunOps {
+    int (*Read)(void *ctx);
+    int (*Write)(void *ctx, const char *data);
+    int (*Delete)(void *ctx);
+} WkUiRunOps;
+
+/* Turns the start with Windows on (writes the value for program) or off
+ * (deletes it), then reads it back. Returns the state read back, which is
+ * the one asked for on success; WKUI_RUN_UNKNOWN when it cannot be read. A
+ * value already as asked is not written again. */
+int WkUiSetRun(const WkUiRunOps *ops, void *ctx, const char *program, int on);
+
+/* The window's wording for the button: its label, the question it asks
+ * first, and the result of WkUiStopWzc. */
+const char *WkUiWzcText(int which);
+#define WKUI_WZC_LABEL        0
+#define WKUI_WZC_QUESTION     1
+#define WKUI_WZC_DONE         2
+#define WKUI_WZC_NOT_DONE     3
+#define WKUI_WZC_HALF_DONE    4
 
 /* The last failure, plainly, from one event line of the supplicant (wpa_msg's
  * text): CTRL-EVENT-SSID-TEMP-DISABLED with reason=WRONG_KEY, and
@@ -226,6 +339,14 @@ void WkUiInfoText(unsigned long info, int family, char *out, unsigned long cap);
  * "Run WINIPCFG and renew to get an address." on 95, 98 and ME). Returns 1 and writes the text,
  * or 0 and writes "" for any other line. */
 int WkUiFailureText(const char *event, int family, char *out, unsigned long cap);
+
+/* Whether an event is CTRL-EVENT-NETWORK-NOT-FOUND. */
+int WkUiNetworkNotFound(const char *event);
+
+/* Whether an event line makes the window's failure text stale and clears
+ * it: CTRL-EVENT-CONNECTED, a join that succeeded after the failure. The
+ * ring's order keeps a failure that follows it in the same batch. */
+int WkUiFailureCleared(const char *event);
 
 /* ---- the ring of events the service keeps for the window ------------------------ */
 

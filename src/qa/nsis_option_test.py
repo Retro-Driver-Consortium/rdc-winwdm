@@ -33,31 +33,71 @@ def selftest():
     spec.loader.exec_module(module)
     # The compile log as makensis -V4 writes it (no selection shown there),
     # and the compiled header the default is read from.
+    system_write = 'WriteRegDWORD: HKLM\\System\\CurrentControlSet\\Control\\WdmKit\\WdmApproximate=$Approximate\n'
     log = ('Section: "-WINWDM base"\n'
+           'WriteRegDWORD: HKLM\\System\\CurrentControlSet\\Services\\WDMHOST\\WdmApproximate=2\n'
            'WriteRegDWORD: HKLM\\System\\CurrentControlSet\\Services\\WDMHOST\\WdmApproximate=1\n'
-           'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=1\n'
-           'WriteINIStr: [WINWDM] WdmApproximate=1 in $WINDIR\\SYSTEM.INI\n'
+           'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=$Approximate\n'
+           'WriteINIStr: [WINWDM] WdmApproximate=$Approximate in $WINDIR\\SYSTEM.INI\n'
            'SectionEnd\n'
            'Section: "Report WDM 1.20 (approximate)" ->(SecWdm120)\n'
-           'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=1\n'
+           'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=$Approximate\n'
+           'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=$Approximate\n'
+           + system_write +
+           'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=$Approximate\n'
+           + system_write.replace("$Approximate", "$Wdm120ApproxBefore") +
            'WriteRegStr: HKLM\\System\\CurrentControlSet\\Services\\VxD\\WKW120\\StaticVxD=$SYSDIR\\WKW120\\WKW120.VXD\n'
-           'SectionEnd\n')
+           'SectionEnd\n'
+           'Function: "SaveMaintenanceLevels"\n'
+           'WriteINIStr: [WINWDM] WdmApproximate=$Approximate in $WINDIR\\SYSTEM.INI\n'
+           'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=$Approximate\n'
+           'WriteRegDWORD: HKLM\\System\\CurrentControlSet\\Services\\WDMHOST\\WdmApproximate=2\n'
+           'WriteRegDWORD: HKLM\\System\\CurrentControlSet\\Services\\WDMHOST\\WdmApproximate=1\n'
+           'WriteRegDWORD: HKLM\\System\\CurrentControlSet\\Services\\WDMHOST\\WdmApproximate=0\n'
+           'FunctionEnd\n'
+           'Function: "RestoreWdm95Choice"\n'
+           'WriteINIStr: [WINWDM] WdmApproximate=$Wdm95ApproxBefore in $WINDIR\\SYSTEM.INI\n'
+           'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=$Wdm95ApproxRecord\n'
+           'FunctionEnd\n')
+    for prefix in ("", "un."):
+        log += (f'Function: "{prefix}WdmNtPublish"\n'
+                + system_write.replace("$Approximate", "$Wdm600Level")
+                + 'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=$Wdm600Level\n'
+                + 'FunctionEnd\n'
+                + f'Function: "{prefix}Wdm600UndoPublish"\n'
+                + system_write.replace("$Approximate", "$Wdm120ApproxBefore")
+                + 'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=$Wdm600SoftwareBefore\n'
+                + 'FunctionEnd\n')
     off = header([("-WINWDM base", 0x11), (module.APPROXIMATE, 0)])
     on = header([("-WINWDM base", 0x11), (module.APPROXIMATE, 1)])
-    assert module.approximate_option(log, off) == []
+    faults = module.approximate_option(log, off)
+    assert faults == [], faults
+    assert module.approximate_option(log.replace(system_write, ''), off) == [
+        "compiled installer needs the 98-family choice and the Windows 2000 opt-in"]
     assert module.approximate_option(log, on) == ["approximate WDM section is selected by default"]
     assert module.approximate_option(log, header([("other", 0)]))
     assert module.approximate_option(log.replace('WriteRegDWORD:', 'SectionEnd\nWriteRegDWORD:'), off)
     assert module.approximate_option(log.replace('WriteINIStr:', 'SectionEnd\nWriteINIStr:'), off)
     assert module.approximate_option(log.replace('WdmApproximate=1', 'WdmApproximate=0'), off)
+    assert module.approximate_option(log.replace('WdmApproximate=$Approximate', 'WdmApproximate=1'), off)
     assert module.approximate_option(log.replace('SYSTEM.INI', 'WIN.INI'), off)
     assert module.approximate_option('', off)
     assert module.approximate_option(log.replace('WriteRegStr:', 'SectionEnd\nWriteRegStr:'), off)
     text = (src / "installer/desktop.nsi").read_text()
+    levels = (src / "installer/setup_levels.nsh").read_text()
     assert module.approximate_source(text) == []
+    assert module.wdm9x_source(text, levels) == []
+    assert module.wdm9x_source(text, levels.replace('StrCpy $Approximate 2', 'StrCpy $Approximate 1'))
+    for old, new in (
+        ('Call CheckWdm95Choice', ''),
+        ('IfErrors failed\n  unregistered:', 'unregistered:'),
+        ('"Wdm120Supplement" 3', '"Wdm120Supplement" 1'),
+        ('Call RestoreWdm95Choice', ''),
+    ):
+        assert old in text and module.wdm9x_source(text.replace(old, new), levels)
     assert re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$', text, re.M)
-    write = 'WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1'
-    ini = 'WriteINIStr "$WINDIR\\SYSTEM.INI" "WINWDM" "WdmApproximate" "1"'
+    write = 'WriteRegDWORD HKLM "${ARP}" "WdmApproximate" $Approximate'
+    ini = 'WriteINIStr "$WINDIR\\SYSTEM.INI" "WINWDM" "WdmApproximate" "$Approximate"'
     section = re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$(.*?)^SectionEnd$', text, re.M | re.S)
     assert section and write in section.group(1) and ini not in section.group(1)
     assert '${If} $LevelSystem == "WIN98"' in section.group(1) and 'File "../build/W120/WKW120.SYS"' in section.group(1)
@@ -66,7 +106,7 @@ def selftest():
     # The failed install's cleanup on 2000 deletes only the files the run
     # moved, each behind its count, and keeps the record while one of them
     # is still there.
-    at = text.index('Function Wdm120Cleanup')
+    at = text.index('Function Wdm120Remove')
     cleanup = text[at:text.index('FunctionEnd', at)].replace('\r\n', '\n')
     for count, name in ((4, 'WKW120A.SYS'), (3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
         assert ('  IntCmp $Wdm120Moved %d 0 +2 0\n    Delete "$SYSDIR\\drivers\\%s"\n' % (count, name)) in cleanup
@@ -97,18 +137,19 @@ def selftest():
     assert 'Abort\n    wdm120_count_read:' in uninstall
     assert cleanup.count('DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"') == 1
     assert cleanup.index('  w120_clean_record:') < cleanup.index('DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"')
-    # A failed install takes back the supplement in every build: the
-    # failure callback outside every conditional block, its call of the
-    # cleanup outside its own.
+    # Every DESKTOP build takes back the supplement on failure. The WPA
+    # child includes only the shared transaction and has its own callback.
     at = text.index('Function .onInstFailed')
-    depth = 0
+    guards = []
     for line in text[:at].splitlines():
-        line = line.strip()
-        if line.startswith('!ifdef') or line.startswith('!ifndef'):
-            depth += 1
-        elif line.startswith('!endif'):
-            depth -= 1
-    assert depth == 0
+        directive = line.split(';', 1)[0].strip()
+        if directive.startswith(('!ifdef ', '!ifndef ', '!if ')):
+            guards.append(directive)
+        elif directive.startswith('!else'):
+            guards[-1] = directive
+        elif directive == '!endif':
+            guards.pop()
+    assert guards == ['!ifndef NDIS620_TRANSACTION_ONLY']
     body = text[at:text.index('FunctionEnd', at)]
     assert 'Call Wdm120Cleanup' in body and body.rfind('!endif') < body.index('Call Wdm120Cleanup')
     print("nsis_option selftest passed")

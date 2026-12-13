@@ -1,0 +1,11 @@
+LIBRARY WDFLDR.SYS
+EXPORTS
+    DllInitialize=DllInitialize@4
+    WdfLdrDiagnosticsValueByNameAsULONG=WdfLdrDiagnosticsValueByNameAsULONG@8
+    WdfLdrQueryInterface=WdfLdrQueryInterface@4
+    WdfRegisterClassLibrary=WdfRegisterClassLibrary@12
+    WdfRegisterLibrary=WdfRegisterLibrary@12
+    WdfVersionBind=WdfVersionBind@16
+    WdfVersionBindClass=WdfVersionBindClass@12
+    WdfVersionUnbind=WdfVersionUnbind@12
+    WdfVersionUnbindClass=WdfVersionUnbindClass@12

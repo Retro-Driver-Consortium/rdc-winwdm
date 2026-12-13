@@ -9,20 +9,72 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdarg.h>
-#include "vxd_host.h"
+#include "vxd_plat31.h"
+#include "wdmfmt.h"
+#include "wdmdpfilter.h"
+#ifndef WK_HOST_TEST
+#include "wdmkmdf.h"
+#endif
+#if defined(_MSC_VER) || defined(WK_XP_SECURITY_TEST)
+#define WK_OWNED_SECURITY
+#include "wdxpsecurity.h"
+#include "wdmrtl.h"
+#ifdef _MSC_VER
+#include "vxd_seh.h"
+#include "wkseh.h"
+#include "wkseh_disp.h"
+#else
+int WkSehNarrowed(void);
+int WkSehActive(void);
+#endif
+#endif
+
+#ifndef HIGH_LEVEL
+#define HIGH_LEVEL 31                  /* Windows 2000 DDK, x86 wdm.h */
+#endif
 
 #define WK_OBJECT_SIGNATURE 0x6a624f57UL   /* "WObj" */
 #define WK_HANDLES 512
 
-typedef struct {
+typedef struct WK_OBJECT_HEADER {
     ULONG Signature;
     volatile LONG References;
     UCHAR Kind;
+    UCHAR DeletePending;               /* DeferredDelete is queued or running */
     VOID (*Remove)(PVOID body);
+    WORK_QUEUE_ITEM DeferredDelete;
+#ifdef WK_OWNED_SECURITY
+    PVOID Security;
+    struct WK_OBJECT_HEADER *SecuredNext;
+#endif
 #ifdef WK_HOST_TEST
     ULONG_PTR Pad;                     /* keeps the body 16-byte aligned on the host */
 #endif
 } WK_OBJECT_HEADER;
+
+/* NTKERN 4.10 FE/SE returns a borrowed process pointer. Hosted
+ * threads share a resident system process with the XP SP3 x86 symbol
+ * size (260h) and UniqueProcessId offset (84h). */
+static struct {
+    WK_OBJECT_HEADER Header;
+    struct {
+        ULONG ReservedBeforeId[0x84 / sizeof(ULONG)];
+        ULONG UniqueProcessId;
+        ULONG ReservedAfterId[(0x260 - 0x88) / sizeof(ULONG)];
+    } Body;
+} currentProcess = {
+    { WK_OBJECT_SIGNATURE, 1, WK_OBJECT_PROCESS, 0, NULL, { { NULL, NULL }, NULL, NULL }
+#ifdef WK_OWNED_SECURITY
+      , NULL, NULL
+#endif
+#ifdef WK_HOST_TEST
+      , 0
+#endif
+    },
+    { { 0 }, WK_SYSTEM_PROCESS_ID, { 0 } }
+};
+
+PVOID NTAPI WkGetCurrentProcess(VOID) { return &currentProcess.Body; }
 
 typedef struct _WK_NAME {
     struct _WK_NAME *Next;
@@ -34,10 +86,32 @@ typedef struct _WK_NAME {
 typedef struct {
     UCHAR Kind;
     ULONG_PTR Value;
+    ACCESS_MASK GrantedAccess;
 } WK_HANDLE_ENTRY;
 
 static WK_HANDLE_ENTRY handles[WK_HANDLES];
 static WK_NAME *names;
+#ifdef WK_OWNED_SECURITY
+static WK_OBJECT_HEADER *securedObjects;
+
+static PVOID replaceSecurity(WK_OBJECT_HEADER *header, PVOID replacement)
+{
+    ULONG token = WkPlatDisable();
+    PVOID old = header->Security;
+    if (!old && replacement) {
+        header->SecuredNext = securedObjects;
+        securedObjects = header;
+    } else if (old && !replacement) {
+        WK_OBJECT_HEADER **link = &securedObjects;
+        while (*link != header) link = &(*link)->SecuredNext;
+        *link = header->SecuredNext;
+        header->SecuredNext = NULL;
+    }
+    header->Security = replacement;
+    WkPlatRestore(token);
+    return old;
+}
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Objects                                                             */
@@ -53,12 +127,19 @@ static WK_OBJECT_HEADER *headerOf(PVOID body)
 
 PVOID WkObjectCreate(ULONG bytes, UCHAR kind, VOID (*remove)(PVOID body))
 {
-    WK_OBJECT_HEADER *header = WkPoolAllocate(sizeof(WK_OBJECT_HEADER) + bytes);
+    WK_OBJECT_HEADER *header;
+    if (bytes > (ULONG)0xffffffffUL - sizeof(*header)) return NULL;
+    header = WkPoolAllocate(sizeof(*header) + bytes);
     if (!header) return NULL;
     header->Signature = WK_OBJECT_SIGNATURE;
     header->References = 1;
     header->Kind = kind;
+    header->DeletePending = 0;
     header->Remove = remove;
+#ifdef WK_OWNED_SECURITY
+    header->Security = NULL;
+    header->SecuredNext = NULL;
+#endif
     return header + 1;
 }
 
@@ -78,27 +159,79 @@ VOID WkObjectReference(PVOID body)
     WkPlatRestore(token);
 }
 
-VOID WkObjectDereference(PVOID body)
+static VOID finishObjectDelete(PVOID body);
+static VOID NTAPI deferredObjectDelete(PVOID body);
+
+static LONG dereference(PVOID body, BOOLEAN defer)
+{
+    WK_OBJECT_HEADER *header = headerOf(body);
+    ULONG token;
+    LONG left;
+    BOOLEAN pending;
+    if (!header) return 1;
+    token = WkPlatDisable();
+    /* The resident system process keeps its own reference. */
+    if (header == &currentProcess.Header && header->References == 1) {
+        WkPlatRestore(token);
+        return 1;
+    }
+    left = --header->References;
+    /* While a deferred delete is queued or running, it owns the deletion:
+     * a reference taken and dropped meanwhile never deletes the object a
+     * second time. The final drop arms the work item under the same lock. */
+    pending = header->DeletePending;
+    if (!left && !pending && defer) {
+        header->DeletePending = 1;
+        header->DeferredDelete.WorkerRoutine = deferredObjectDelete;
+        header->DeferredDelete.Parameter = body;
+    }
+    WkPlatRestore(token);
+    if (left || pending) return left;
+    if (defer) {
+        /* The embedded work item remains live until the worker finishes. */
+        WvExQueueWorkItem(&header->DeferredDelete, DelayedWorkQueue);
+        return 0;
+    }
+    finishObjectDelete(body);
+    return 0;
+}
+
+static VOID NTAPI deferredObjectDelete(PVOID body)
 {
     WK_OBJECT_HEADER *header = headerOf(body);
     ULONG token;
     LONG left;
     if (!header) return;
     token = WkPlatDisable();
-    left = --header->References;
+    left = header->References;
+    if (left) header->DeletePending = 0;   /* referenced again: its next final drop deletes it */
     WkPlatRestore(token);
-    if (left) return;
+    if (!left) finishObjectDelete(body);
+}
+
+static VOID finishObjectDelete(PVOID body)
+{
+    WK_OBJECT_HEADER *header = headerOf(body);
+    ULONG token;
+    LONG left;
+    if (!header) return;
     if (header->Remove) header->Remove(body);
     /* A removal routine that took a reference keeps the object, for work it
      * cannot do where the last reference went (vxd_file.c's teardown of a
      * hosted device's file); the next last dereference calls it again. */
     token = WkPlatDisable();
     left = header->References;
+    if (left) header->DeletePending = 0;
     WkPlatRestore(token);
-    if (left) return;
+    if (left) return;                /* kept by its removal routine */
+#ifdef WK_OWNED_SECURITY
+    WkXpReleaseSecurity(replaceSecurity(header, NULL), FALSE, WkPoolFree);
+#endif
     header->Signature = 0;
     WkPoolFree(header);
 }
+
+VOID WkObjectDereference(PVOID body) { (void)dereference(body, FALSE); }
 
 static LONG_PTR FASTCALL obfReferenceObject(PVOID object)
 {
@@ -109,11 +242,10 @@ static LONG_PTR FASTCALL obfReferenceObject(PVOID object)
 
 static LONG_PTR FASTCALL obfDereferenceObject(PVOID object)
 {
-    WK_OBJECT_HEADER *header = headerOf(object);
-    LONG left = header ? header->References - 1 : 1;
-    WkObjectDereference(object);
-    return left;
+    return dereference(object, FALSE);
 }
+
+VOID NTAPI WkVxdDereferenceObjectDeferDelete(PVOID object) { (void)dereference(object, TRUE); }
 
 static VOID NTAPI obDereferenceObject(PVOID object) { WkObjectDereference(object); }
 
@@ -125,34 +257,60 @@ static NTSTATUS NTAPI obReferenceObjectByPointer(PVOID object, ACCESS_MASK acces
     return STATUS_SUCCESS;
 }
 
+/* Opaque type identities for the exported object types. */
+static UCHAR typeBodies[WK_OBJECT_IO_EVENT + 2];
+static POBJECT_TYPE eventType = (POBJECT_TYPE)&typeBodies[WK_OBJECT_EVENT];
+static POBJECT_TYPE fileType = (POBJECT_TYPE)&typeBodies[WK_OBJECT_FILE];
+/* The hosted semaphore API has no semaphore handles. */
+static POBJECT_TYPE semaphoreType = (POBJECT_TYPE)&typeBodies[WK_OBJECT_IO_EVENT + 1];
+
+static NTSTATUS referenceHandle(HANDLE handle, UCHAR kind, ACCESS_MASK access,
+    POBJECT_TYPE type, PVOID *object, PULONG granted);
+
 static NTSTATUS NTAPI obReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TYPE type,
-    KPROCESSOR_MODE mode, PVOID *object, PVOID information)
+    KPROCESSOR_MODE mode, PVOID *object, POBJECT_HANDLE_INFORMATION information)
 {
-    ULONG_PTR value;
-    (void)access; (void)type; (void)mode; (void)information;
-    if (!WkHandleLookup(handle, WK_HANDLE_OBJECT, &value)) return STATUS_INVALID_HANDLE;
-    WkObjectReference((PVOID)value);
-    *object = (PVOID)value;
-    return STATUS_SUCCESS;
+    ULONG granted;
+    NTSTATUS status;
+#ifdef WK_XP_PRIVATE_TIMERS
+    if (WkVxdIsPrivateTimerHandle(handle))
+        return WkVxdReferencePrivateTimer(handle, access, type, mode, object, information);
+#endif
+    /* A gateway caller's Win32 handles are outside WINWDM's handle table
+     * (record 0029, section 3.14): refused before any lookup. */
+    if (mode != KernelMode) return STATUS_INVALID_HANDLE;
+    status = referenceHandle(handle, 0, 0, type, object, &granted);
+    (void)access;
+    if (NT_SUCCESS(status) && information) {
+        information->HandleAttributes = 0;
+        information->GrantedAccess = granted;
+    }
+    return status;
 }
 
 /* ------------------------------------------------------------------ */
 /* Handles                                                             */
 /* ------------------------------------------------------------------ */
 
-HANDLE WkHandleCreate(UCHAR kind, ULONG_PTR value)
+HANDLE WkHandleCreateAccess(UCHAR kind, ULONG_PTR value, ACCESS_MASK access)
 {
     ULONG i, token = WkPlatDisable();
     for (i = 0; i < WK_HANDLES; ++i)
         if (!handles[i].Kind) {
             handles[i].Kind = kind;
             handles[i].Value = value;
+            handles[i].GrantedAccess = access;
             WkPlatRestore(token);
             return (HANDLE)(ULONG_PTR)((i + 1) * 4);
         }
     WkPlatRestore(token);
     WkPlatDebug("WINWDM: handle table full\r\n");
     return NULL;
+}
+
+HANDLE WkHandleCreate(UCHAR kind, ULONG_PTR value)
+{
+    return WkHandleCreateAccess(kind, value, (ACCESS_MASK)~0UL);
 }
 
 static WK_HANDLE_ENTRY *entryOf(HANDLE handle)
@@ -162,12 +320,47 @@ static WK_HANDLE_ENTRY *entryOf(HANDLE handle)
     return &handles[value / 4 - 1];
 }
 
+/* The handle owns a reference until close removes the entry. Take our
+ * reference before restoring interrupts so close cannot take the last one. */
+static NTSTATUS referenceHandle(HANDLE handle, UCHAR kind, ACCESS_MASK access,
+    POBJECT_TYPE type, PVOID *object, PULONG granted)
+{
+    WK_HANDLE_ENTRY *entry = entryOf(handle);
+    ULONG token = WkPlatDisable();
+    NTSTATUS status = STATUS_INVALID_HANDLE;
+    if (entry && (entry->Kind == WK_HANDLE_OBJECT || entry->Kind == WK_HANDLE_KEY) &&
+        (!kind || entry->Kind == kind)) {
+        WK_OBJECT_HEADER *header = headerOf((PVOID)entry->Value);
+        if (header) {
+            UCHAR typeKind = header->Kind == WK_OBJECT_IO_EVENT ? WK_OBJECT_EVENT : header->Kind;
+            if (type && (typeKind > WK_OBJECT_IO_EVENT || type != (POBJECT_TYPE)&typeBodies[typeKind]))
+                status = STATUS_OBJECT_TYPE_MISMATCH;
+            else if (access & ~entry->GrantedAccess) status = STATUS_ACCESS_DENIED;
+            else {
+                ++header->References;
+                *object = (PVOID)entry->Value;
+                if (granted) *granted = entry->GrantedAccess;
+                status = STATUS_SUCCESS;
+            }
+        }
+    }
+    WkPlatRestore(token);
+    return status;
+}
+
+NTSTATUS WkHandleReferenceObject(HANDLE handle, UCHAR kind, ACCESS_MASK access, PVOID *object, PULONG granted)
+{
+    return referenceHandle(handle, kind, access, NULL, object, granted);
+}
+
 BOOLEAN WkHandleLookup(HANDLE handle, UCHAR kind, ULONG_PTR *value)
 {
     WK_HANDLE_ENTRY *entry = entryOf(handle);
-    if (!entry || !entry->Kind || (kind && entry->Kind != kind)) return FALSE;
-    *value = entry->Value;
-    return TRUE;
+    ULONG token = WkPlatDisable();
+    BOOLEAN found = entry && entry->Kind && (!kind || entry->Kind == kind);
+    if (found) *value = entry->Value;
+    WkPlatRestore(token);
+    return found;
 }
 
 BOOLEAN WkHandleRemove(HANDLE handle, UCHAR *kind, ULONG_PTR *value)
@@ -195,6 +388,9 @@ static NTSTATUS NTAPI zwClose(HANDLE handle)
 {
     UCHAR kind;
     ULONG_PTR value;
+#ifdef WK_XP_PRIVATE_TIMERS
+    if (WkVxdIsPrivateTimerHandle(handle)) return WkVxdClosePrivateTimer(handle);
+#endif
     if (!WkHandleRemove(handle, &kind, &value)) return STATUS_INVALID_HANDLE;
     if (kind == WK_HANDLE_KEY) WkRegCloseKey(value);
     else if (kind == WK_HANDLE_OBJECT) {
@@ -391,18 +587,97 @@ static NTSTATUS NTAPI zwQuerySymbolicLinkObject(HANDLE handle, PUNICODE_STRING t
     return status;
 }
 
-/* No object of these systems has security: no descriptor and nothing
- * allocated, NT's answer for an object without one (ReactOS 0.4.16's
- * ob/obsecure.c read for it: facts only). */
+#ifdef WK_OWNED_SECURITY
+/* MSVC installs the exception frame at entry. Call this only when the
+ * VMM can deliver faults to the WINWDM chain, as in wdmrtl.c. */
+static NTSTATUS captureObjectSecurity(const void *descriptor, PVOID *copy, unsigned int *length)
+{
+#ifdef _MSC_VER
+    __try {
+#endif
+        return WkSdCaptureRelative(descriptor, copy, length);
+#ifdef _MSC_VER
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return STATUS_INVALID_PARAMETER;
+    }
+#endif
+}
+
+static NTSTATUS logObjectSecurity(const void *descriptor, PVOID *copy)
+{
+    PVOID captured = NULL;
+    unsigned int length = 0;
+    NTSTATUS status;
+    if (WkIrql != PASSIVE_LEVEL || WkPlat31VmmVersion() != 0x0400 ||
+        !WkSehNarrowed() || !WkSehActive()) return (NTSTATUS)0xc00000bbL;
+    status = captureObjectSecurity(descriptor, &captured, &length);
+    if (NT_SUCCESS(status)) {
+        if (WkRtlValidCapturedSecurity(captured, length))
+            status = WkSdLog(captured, copy, 1);
+        else
+            status = STATUS_INVALID_PARAMETER;
+    }
+    if (captured) WkSdFree(captured);
+    return status;
+}
+
+/* The owner holds a reference at PASSIVE_LEVEL. Replacement does not
+ * revoke references returned to callers before the swap. For a new
+ * object the initial descriptor is optional, as it was in v1.3. */
+NTSTATUS WkObjectSetSecurity(PVOID object, const void *descriptor)
+{
+    WK_OBJECT_HEADER *header = headerOf(object);
+    PVOID replacement = NULL;
+    NTSTATUS status;
+    if (!header) return STATUS_OBJECT_TYPE_MISMATCH;
+    if (descriptor) {
+        status = logObjectSecurity(descriptor, &replacement);
+        if (!NT_SUCCESS(status)) return status;
+    }
+    WkXpReleaseSecurity(replaceSecurity(header, replacement), FALSE, WkPoolFree);
+    return STATUS_SUCCESS;
+}
+#endif
+
+/* The argument must be a valid object body. NT reads its object header
+ * without probing the pointer. */
 static NTSTATUS NTAPI obGetObjectSecurity(PVOID object, PVOID *descriptor, PBOOLEAN allocated)
 {
-    (void)object;
+    const volatile WK_OBJECT_HEADER *peek =
+        (const volatile WK_OBJECT_HEADER *)((ULONG_PTR)object - sizeof(*peek));
+#ifdef WK_OWNED_SECURITY
+    WK_OBJECT_HEADER *header;
+    ULONG token;
+#endif
+    /* NT reads the header before it writes either output. In particular,
+     * a NULL or unmapped body faults instead of returning an empty result. */
+    (void)peek->Kind;
+#ifdef WK_OWNED_SECURITY
+    token = WkPlatDisable();
     *descriptor = NULL;
+    for (header = securedObjects; header; header = header->SecuredNext) {
+        if (header + 1 == object) {
+            *descriptor = WkXpBorrowSecurity(header->Security);
+            break;
+        }
+    }
+    WkPlatRestore(token);
+#else
+    *descriptor = NULL;
+#endif
     *allocated = FALSE;
     return STATUS_SUCCESS;
 }
 
-static VOID NTAPI obReleaseObjectSecurity(PVOID descriptor, BOOLEAN allocated) { (void)descriptor; (void)allocated; }
+static VOID NTAPI obReleaseObjectSecurity(PVOID descriptor, BOOLEAN allocated)
+{
+#ifdef WK_OWNED_SECURITY
+    WkXpReleaseSecurity(descriptor, allocated, WkPoolFree);
+#else
+    (void)descriptor;
+    (void)allocated;
+#endif
+}
 
 /* ------------------------------------------------------------------ */
 /* Directory objects                                                   */
@@ -438,11 +713,17 @@ static VOID directoryClosed(PVOID body)
     if (--directory->Handles == 0 && !directory->Permanent) dropDirectoryName(directory);
 }
 
-static NTSTATUS newDirectory(PCUNICODE_STRING name, BOOLEAN permanent, WK_DIRECTORY **result)
+static NTSTATUS newDirectory(PCUNICODE_STRING name, BOOLEAN permanent,
+                             PVOID descriptor, WK_DIRECTORY **result)
 {
     WK_DIRECTORY *directory = WkObjectCreate(sizeof(*directory), WK_OBJECT_DIRECTORY, removeDirectory);
     NTSTATUS status;
     if (!directory) return STATUS_INSUFFICIENT_RESOURCES;
+#ifdef WK_OWNED_SECURITY
+    if (descriptor) (void)WkObjectSetSecurity(directory, descriptor);
+#else
+    (void)descriptor;
+#endif
     if (name) {
         UNICODE_STRING kept;
         if (!copyName(name, &kept)) {
@@ -480,7 +761,7 @@ static VOID systemDirectories(VOID)
         for (n = 0; system[i][n]; ++n) text[n] = (WCHAR)system[i][n];
         name.Buffer = text;
         name.Length = name.MaximumLength = (USHORT)(n * sizeof(WCHAR));
-        if (NT_SUCCESS(newDirectory(&name, TRUE, &directory))) WkObjectDereference(directory);
+        if (NT_SUCCESS(newDirectory(&name, TRUE, NULL, &directory))) WkObjectDereference(directory);
     }
 }
 
@@ -573,7 +854,8 @@ static NTSTATUS NTAPI zwCreateDirectoryObject(PHANDLE handle, ACCESS_MASK access
         } else if (!parentThere(&name)) status = STATUS_OBJECT_PATH_NOT_FOUND;
     }
     if (NT_SUCCESS(status) && !directory)
-        status = newDirectory(name.Buffer ? &name : NULL, (BOOLEAN)((flags & OBJ_PERMANENT) != 0), &directory);
+        status = newDirectory(name.Buffer ? &name : NULL, (BOOLEAN)((flags & OBJ_PERMANENT) != 0),
+                              attributes ? attributes->SecurityDescriptor : NULL, &directory);
     WkPoolFree(name.Buffer);
     if (!NT_SUCCESS(status)) return status;
     *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)directory);
@@ -654,6 +936,10 @@ static NTSTATUS NTAPI exCreateCallback(PCALLBACK_OBJECT *result, POBJECT_ATTRIBU
     if (!callback) return STATUS_INSUFFICIENT_RESOURCES;
     callback->Registrations.Flink = callback->Registrations.Blink = &callback->Registrations;
     callback->AllowMultiple = allowMultiple;
+#ifdef WK_OWNED_SECURITY
+    if (attributes && attributes->SecurityDescriptor)
+        (void)WkObjectSetSecurity(callback, attributes->SecurityDescriptor);
+#endif
     if (name && name->Length) {
         NTSTATUS status;
         if (!copyName(name, &callback->Name)) {
@@ -812,124 +1098,185 @@ static VOID putString(WK_OUT *out, const char *text, const WCHAR *wide, ULONG le
     if (leftAlign) while (width > n) { put(out, ' '); --width; }
 }
 
-/* The formats drivers use with DbgPrint: flags - and 0, width, precision,
- * the size prefixes h, l, ll, I64 and w, and c, C, s, S, Z, wZ, d, i, u,
- * x, X, o, p. */
-ULONG WkFormat(char *buffer, ULONG size, PCSTR format, va_list arguments)
+/* One ANSI byte through BCSToUni (IFSMgr STORAGE.DOC and IFS.H): a source of
+ * two bytes, the byte and a zero, with an input length of one, so that an
+ * IFSMgr that fetches a trail byte after a DBCS lead byte reads the zero,
+ * not the caller's stack. EDX:EAX is the flags and the output byte count:
+ * any flag (loss or truncation) or a count other than one WCHAR gives '?'. */
+unsigned short WkFormatWideFromBcs(unsigned char c,
+    ULONGLONG (WK_CDECL *convert)(PWSTR, PCSTR, ULONG, ULONG))
 {
-    WK_OUT out;
-    out.Buffer = buffer;
-    out.Used = 0;
-    out.Size = size;
-    while (*format) {
-        BOOLEAN leftAlign = FALSE, wide = FALSE, large = FALSE;
-        char pad = ' ';
-        ULONG width = 0;
-        LONG precision = -1;
-        if (*format != '%') { put(&out, *format++); continue; }
-        ++format;
-        for (;; ++format) {
-            if (*format == '-') leftAlign = TRUE;
-            else if (*format == '0') pad = '0';
-            else if (*format == '+' || *format == ' ' || *format == '#') ;
-            else break;
-        }
-        if (*format == '*') { width = (ULONG)va_arg(arguments, int); ++format; }
-        else while (*format >= '0' && *format <= '9') width = width * 10 + (ULONG)(*format++ - '0');
-        if (*format == '.') {
-            ++format;
-            precision = 0;
-            if (*format == '*') { precision = va_arg(arguments, int); ++format; }
-            else while (*format >= '0' && *format <= '9') precision = precision * 10 + (*format++ - '0');
-        }
-        for (;; ++format) {
-            if (*format == 'h') ;
-            else if (*format == 'l') { if (format[1] == 'l') { large = TRUE; ++format; } }
-            else if (*format == 'w') wide = TRUE;
-            else if (format[0] == 'I' && format[1] == '6' && format[2] == '4') { large = TRUE; format += 2; }
-            else break;
-        }
-        switch (*format) {
-        case 'c': put(&out, (char)va_arg(arguments, int)); break;
-        case 'C': put(&out, (char)va_arg(arguments, int)); break;
-        case 's':
-            if (wide) putString(&out, NULL, va_arg(arguments, const WCHAR *), 0, FALSE, precision, leftAlign, width);
-            else putString(&out, va_arg(arguments, const char *), NULL, 0, FALSE, precision, leftAlign, width);
-            break;
-        case 'S': putString(&out, NULL, va_arg(arguments, const WCHAR *), 0, FALSE, precision, leftAlign, width); break;
-        case 'Z':
-            if (wide) {
-                PCUNICODE_STRING s = va_arg(arguments, PCUNICODE_STRING);
-                if (s && s->Buffer) putString(&out, NULL, s->Buffer, s->Length / 2, TRUE, precision, leftAlign, width);
-                else putString(&out, NULL, NULL, 0, FALSE, precision, leftAlign, width);
-            } else {
-                const ANSI_STRING *s = va_arg(arguments, const ANSI_STRING *);
-                if (s && s->Buffer) putString(&out, s->Buffer, NULL, s->Length, TRUE, precision, leftAlign, width);
-                else putString(&out, NULL, NULL, 0, FALSE, precision, leftAlign, width);
-            }
-            break;
-        case 'd': case 'i': {
-            LONGLONG v = large ? va_arg(arguments, LONGLONG) : va_arg(arguments, int);
-            putNumber(&out, v < 0 ? (ULONGLONG)-v : (ULONGLONG)v, 10, (BOOLEAN)(v < 0), FALSE, leftAlign, pad, width);
-            break;
-        }
-        case 'u': case 'x': case 'X': case 'o': {
-            ULONGLONG v = large ? va_arg(arguments, ULONGLONG) : va_arg(arguments, unsigned int);
-            putNumber(&out, v, *format == 'u' ? 10 : *format == 'o' ? 8 : 16, FALSE, (BOOLEAN)(*format == 'X'), leftAlign, pad, width);
-            break;
-        }
-        case 'p':
-            putNumber(&out, (ULONG_PTR)va_arg(arguments, PVOID), 16, FALSE, TRUE, FALSE, '0', sizeof(PVOID) * 2);
-            break;
-        case '%': put(&out, '%'); break;
-        case 0: --format; break;
-        default: put(&out, '%'); put(&out, *format); break;
-        }
-        ++format;
-    }
-    if (size) buffer[out.Used] = 0;
-    return out.Used;
+    UCHAR source[2];
+    WCHAR wide[2];
+    ULONGLONG converted;
+    source[0] = c;
+    source[1] = 0;
+    wide[0] = wide[1] = 0;
+    converted = convert(wide, (PCSTR)source, 1, 0);   /* BCS_WANSI */
+    if ((converted >> 32) || (ULONG)converted != sizeof(WCHAR)) return '?';
+    return wide[0];
 }
 
-static VOID emit(PCSTR format, va_list arguments)
+#ifndef WK_HOST_TEST
+/* The Windows 95 DDK VMM.INC gives the DDB layout and initialization flag.
+ * IFSMGR.INC and IFS.H give the slot and the C ABI for UniToBCS. Its code
+ * can be pageable, so only call it at PASSIVE_LEVEL with interrupts on. */
+#define WK_DDB_FLAGS 0x0a
+#define WK_DDB_DEVICE_INIT_DONE 0x02
+#define WK_DDB_SERVICE_TABLE 0x30
+#define WK_DDB_SERVICE_COUNT 0x34
+#define WK_IFS_UNI_TO_BCS 0x40
+#define WK_IFS_BCS_TO_UNI 0x42
+#define WK_BCS_WANSI 0
+
+typedef unsigned (WK_CDECL *WK_UNI_TO_BCS)(unsigned char *, unsigned short *,
+                                          unsigned, unsigned, unsigned);
+ULONG WK_CDECL WkVmmGetDdb(PCSTR name);
+
+unsigned WkFormatAnsiChar(unsigned short c, unsigned char bytes[2])
 {
-    char line[256];
-    WkFormat(line, sizeof(line), format, arguments);
-    WkPlatDebug(line);
+    static WK_UNI_TO_BCS uniToBcs;
+    ULONG flags;
+    if (WkIrql != PASSIVE_LEVEL || WkPlatKind() != WK_PLATFORM_95) return 0;
+    flags = WkCcSaveDisable();
+    WkCcRestore(flags);
+    if (!(flags & WK_PLAT_INTERRUPT_FLAG)) return 0;
+    if (!uniToBcs) {
+        const UCHAR *ddb = (const UCHAR *)(ULONG_PTR)WkVmmGetDdb("IFSMGR  ");
+        const WK_UNI_TO_BCS *services;
+        if (!ddb || !(*(const USHORT *)(ddb + WK_DDB_FLAGS) & WK_DDB_DEVICE_INIT_DONE) ||
+            *(const ULONG *)(ddb + WK_DDB_SERVICE_COUNT) <= WK_IFS_UNI_TO_BCS) return 0;
+        services = *(const WK_UNI_TO_BCS * const *)(ddb + WK_DDB_SERVICE_TABLE);
+        if (!services || !services[WK_IFS_UNI_TO_BCS]) return 0;
+        uniToBcs = services[WK_IFS_UNI_TO_BCS];
+    }
+    return uniToBcs(bytes, &c, sizeof(c), 2, WK_BCS_WANSI);
+}
+
+/* XP DDK win_me/ifsmgr.inc and ifs.h, BCSToUni with BCS_WANSI, through the
+ * thunk that keeps EDX's flags. */
+ULONGLONG WK_CDECL WkIfsBcsToUni(PWSTR target, PCSTR source, ULONG bytes, ULONG charSet);
+
+unsigned short WkFormatWideChar(unsigned char c)
+{
+    ULONG flags;
+    const UCHAR *ddb;
+    PVOID const *services;
+    if (WkIrql != PASSIVE_LEVEL || WkPlatKind() != WK_PLATFORM_95) return '?';
+    flags = WkCcSaveDisable();
+    WkCcRestore(flags);
+    if (!(flags & WK_PLAT_INTERRUPT_FLAG)) return '?';
+    ddb = (const UCHAR *)(ULONG_PTR)WkVmmGetDdb("IFSMGR  ");
+    if (!ddb || !(*(const USHORT *)(ddb + WK_DDB_FLAGS) & WK_DDB_DEVICE_INIT_DONE) ||
+        *(const ULONG *)(ddb + WK_DDB_SERVICE_COUNT) <= WK_IFS_BCS_TO_UNI) return '?';
+    /* The thunk dispatches through this table: it and the slot must be there. */
+    services = *(PVOID const * const *)(ddb + WK_DDB_SERVICE_TABLE);
+    if (!services || !services[WK_IFS_BCS_TO_UNI]) return '?';
+    return WkFormatWideFromBcs(c, WkIfsBcsToUni);
+}
+
+#else
+#define WkFormatAnsiChar NULL
+#endif
+
+ULONG WkFormat(char *buffer, ULONG size, PCSTR format, va_list arguments)
+{
+    size_t used;
+    if (!size) return 0;
+    used = WkDebugFormat(buffer, size - 1, WK_FMT_BUFFER | WK_FMT_XP, NULL, format, arguments, WkFormatAnsiChar);
+    buffer[used] = 0;
+    return (ULONG)used;
+}
+
+static volatile ULONG componentMasks[WK_DP_END];
+static volatile ULONG win2000Mask = 1;
+
+VOID WkVxdLoadDebugFilters(void *key, void (*read)(void *, const char *, volatile ULONG *))
+{
+    wkDpReadMasks(componentMasks, &win2000Mask, read, key);
+}
+
+static NTSTATUS NTAPI dbgQueryDebugFilterState(ULONG component, ULONG level)
+{
+    return wkDpQuery(componentMasks, win2000Mask, component, level);
+}
+
+static NTSTATUS NTAPI dbgSetDebugFilterState(ULONG component, ULONG level, BOOLEAN enabled)
+{
+    volatile ULONG *mask;
+    ULONG token, bits = levelMask(level);
+    if (component < WK_DP_END) mask = &componentMasks[component];
+    else if (component == WK_DP_WIN2000) mask = &win2000Mask;
+    else return STATUS_INVALID_PARAMETER_1;
+    token = WkPlatDisable();
+    if (enabled) *mask |= bits;
+    else *mask &= ~bits;
+    WkPlatRestore(token);
+    return STATUS_SUCCESS;
+}
+
+VOID WkVxdDebugPrintV(PCSTR prefix, PCSTR format, va_list arguments)
+{
+    char line[WK_DEBUG_BYTES];
+    size_t i, count = WkDebugFormat(line, sizeof(line), WK_FMT_DEBUG | WK_FMT_XP, prefix, format, arguments, WkFormatAnsiChar);
+    ULONG token = WkPlatDisable();
+    for (i = 0; i < count; ++i) {
+#ifdef WK_HOST_TEST
+        char byte[2];
+        byte[0] = line[i];
+        byte[1] = 0;
+#ifdef WK_VMM_LOG_HOST_TEST
+        WkPlatDebugPort(byte);
+#else
+        WkPlatDebug(byte);
+#endif
+#else
+        WkCcOutByte(0xe9, (UCHAR)line[i]);
+#endif
+    }
+    WkPlatRestore(token);
+}
+
+static ULONG NTAPI xpVDbgPrintExWithPrefix(PCSTR prefix, ULONG component, ULONG level,
+                                           PCSTR format, va_list arguments)
+{
+    if (component != WK_DP_WIN2000 && !wkDpPrintEnabled(componentMasks, win2000Mask, component, level))
+        return STATUS_SUCCESS;
+    WkVxdDebugPrintV(prefix, format, arguments);
+    return 1;
+}
+
+static ULONG NTAPI xpVDbgPrintEx(ULONG component, ULONG level, PCSTR format, va_list arguments)
+{
+    return xpVDbgPrintExWithPrefix(NULL, component, level, format, arguments);
 }
 
 static ULONG __cdecl dbgPrint(PCSTR format, ...)
 {
     va_list arguments;
     va_start(arguments, format);
-    emit(format, arguments);
+    WkVxdDebugPrintV(NULL, format, arguments);
     va_end(arguments);
-    return 0;
+    return STATUS_SUCCESS;
 }
 
 static ULONG __cdecl dbgPrintEx(ULONG component, ULONG level, PCSTR format, ...)
 {
+    ULONG status;
     va_list arguments;
-    (void)component; (void)level;
     va_start(arguments, format);
-    emit(format, arguments);
+    status = xpVDbgPrintEx(component, level, format, arguments);
     va_end(arguments);
-    return 0;
-}
-
-/* XP interprets levels below 32 as a bit index and others as a mask.
- * The opt-in logger fixes every component mask at the error bit. */
-static ULONG NTAPI xpVDbgPrintEx(ULONG component, ULONG level, PCSTR format, va_list arguments)
-{
-    ULONG mask = level < 32 ? 1UL << level : level;
-    (void)component;
-    if (mask & 1) emit(format, arguments);
-    return 0;
+    return status;
 }
 
 PVOID WkVxdXpDebugLookup(const char *name, int (*same)(const char *, const char *))
 {
-    return same(name, "vDbgPrintEx") ? (PVOID)xpVDbgPrintEx : NULL;
+    if (same(name, "vDbgPrintEx")) return (PVOID)xpVDbgPrintEx;
+    if (same(name, "vDbgPrintExWithPrefix")) return (PVOID)xpVDbgPrintExWithPrefix;
+    if (same(name, "DbgQueryDebugFilterState")) return (PVOID)dbgQueryDebugFilterState;
+    if (same(name, "DbgSetDebugFilterState")) return (PVOID)dbgSetDebugFilterState;
+    return NULL;
 }
 
 static VOID NTAPI dbgBreakPoint(VOID) { WkPlatDebug("WINWDM: DbgBreakPoint\r\n"); }
@@ -939,6 +1286,12 @@ static VOID NTAPI rtlAssert(PVOID assertion, PVOID file, ULONG line, PCHAR messa
     char text[256];
     WK_OUT out;
     out.Buffer = text; out.Used = 0; out.Size = sizeof(text);
+    putString(&out, "WINWDM: assertion failed at line ", NULL, 0, FALSE, -1, FALSE, 0);
+    putNumber(&out, line, 10, FALSE, FALSE, FALSE, ' ', 0);
+    put(&out, '\r'); put(&out, '\n');
+    text[out.Used] = 0;
+    WkPlatDebugPair(NULL, text);
+    out.Used = 0;
     putString(&out, "WINWDM: assertion failed: ", NULL, 0, FALSE, -1, FALSE, 0);
     putString(&out, assertion, NULL, 0, FALSE, -1, FALSE, 0);
     putString(&out, " at ", NULL, 0, FALSE, -1, FALSE, 0);
@@ -948,7 +1301,7 @@ static VOID NTAPI rtlAssert(PVOID assertion, PVOID file, ULONG line, PCHAR messa
     if (message) { put(&out, ' '); putString(&out, message, NULL, 0, FALSE, -1, FALSE, 0); }
     put(&out, '\r'); put(&out, '\n');
     text[out.Used] = 0;
-    WkPlatDebug(text);
+    WkPlatDebugPort(text);
 }
 
 /* Bug check callbacks (WDM 1.20's KeRegisterBugCheckCallback and its
@@ -1040,59 +1393,101 @@ static VOID bugCheckCallbacks(VOID)
 
 /* NT stops here; so does the VxD, with the code on the debug port, after the
  * drivers' bug check callbacks. */
+static VOID (*crashDmaEntry)(VOID);
+
+VOID WkSetCrashDmaEntry(VOID (*enter)(VOID))
+{
+    crashDmaEntry = enter;
+}
+
 static VOID NTAPI keBugCheckEx(ULONG code, ULONG_PTR p1, ULONG_PTR p2, ULONG_PTR p3, ULONG_PTR p4)
 {
     char line[96];
     WK_OUT out;
+    ULONG prefix;
     out.Buffer = line; out.Used = 0; out.Size = sizeof(line);
     putString(&out, "WINWDM: KeBugCheckEx ", NULL, 0, FALSE, -1, FALSE, 0);
     putNumber(&out, code, 16, FALSE, TRUE, FALSE, '0', 8);
+    prefix = out.Used;
+    put(&out, '\r'); put(&out, '\n');
+    line[out.Used] = 0;
+    WkPlatDebugPair(NULL, line);
+    out.Used = prefix;
     put(&out, ' '); putNumber(&out, p1, 16, FALSE, TRUE, FALSE, '0', 8);
     put(&out, ' '); putNumber(&out, p2, 16, FALSE, TRUE, FALSE, '0', 8);
     put(&out, ' '); putNumber(&out, p3, 16, FALSE, TRUE, FALSE, '0', 8);
     put(&out, ' '); putNumber(&out, p4, 16, FALSE, TRUE, FALSE, '0', 8);
     put(&out, '\r'); put(&out, '\n');
     line[out.Used] = 0;
-    WkPlatDebug(line);
+    WkPlatDebugPort(line);
     {
         ULONG token = WkPlatDisable();
+#ifdef WK_HOST_TEST
+        KIRQL old = WkIrql;
+#endif
+#ifndef WK_HOST_TEST
+        WkKmdfBugCheckData[0] = code;
+        WkKmdfBugCheckData[1] = p1;
+        WkKmdfBugCheckData[2] = p2;
+        WkKmdfBugCheckData[3] = p3;
+        WkKmdfBugCheckData[4] = p4;
+#endif
+        if (WkPlat31IsWindows95())
+            WkIrql = HIGH_LEVEL;
+        if (crashDmaEntry) crashDmaEntry();
         bugCheckCallbacks();
 #ifndef WK_HOST_TEST
         for (;;) ;
+#else
+        WkIrql = old;
 #endif
         WkPlatRestore(token);
     }
 }
 
-static VOID NTAPI keBugCheck(ULONG code) { keBugCheckEx(code, 0, 0, 0, 0); }
+VOID NTAPI WkVxdBugCheck(ULONG code) { keBugCheckEx(code, 0, 0, 0, 0); }
 
 const CCHAR WkVxdNumberProcessors = 1;
 /* The one processor's bit. */
 static ULONG_PTR NTAPI keQueryActiveProcessors(VOID) { return 1; }
 
 /* A hard error a driver would have shown the user: no message box is put
- * up from here and nothing waits for one. The status and the text go to
- * the debug port, and the answer is FALSE, NT's for a hard error that was
- * not queued for display. */
+ * up from here and nothing waits for one. The text goes to the port and
+ * the ring records its size. FALSE means the error was not queued. */
 static BOOLEAN NTAPI ioRaiseInformationalHardError(NTSTATUS status, PUNICODE_STRING text, PVOID thread)
 {
     char line[160];
     WK_OUT out;
-    (void)thread;
+    /* XP DDK: FALSE, nothing reported, when the thread's hard errors are off. */
+    if (WkSchedHardErrorsDisabled(thread)) return FALSE;
     out.Buffer = line; out.Used = 0; out.Size = sizeof(line);
     putString(&out, "WINWDM: hard error ", NULL, 0, FALSE, -1, FALSE, 0);
     putNumber(&out, (ULONG)status, 16, FALSE, TRUE, FALSE, '0', 8);
     if (text && text->Buffer && text->Length) {
+        ULONG prefix = out.Used;
+        putString(&out, ", text bytes ", NULL, 0, FALSE, -1, FALSE, 0);
+        putNumber(&out, text->Length, 10, FALSE, FALSE, FALSE, ' ', 0);
+        put(&out, '\r'); put(&out, '\n');
+        line[out.Used] = 0;
+        WkPlatDebugPair(NULL, line);
+        out.Used = prefix;
         put(&out, ' ');
         putString(&out, NULL, text->Buffer, text->Length / sizeof(WCHAR), TRUE, 120, FALSE, 0);
+        put(&out, '\r'); put(&out, '\n');
+        line[out.Used] = 0;
+        WkPlatDebugPort(line);
+    } else {
+        put(&out, '\r'); put(&out, '\n');
+        line[out.Used] = 0;
+        WkPlatDebug(line);
     }
-    put(&out, '\r'); put(&out, '\n');
-    line[out.Used] = 0;
-    WkPlatDebug(line);
     return FALSE;
 }
 
 const WK_EXPORT WkObjectExports[] = {
+    { "ExEventObjectType", (PVOID)&eventType },
+    { "ExSemaphoreObjectType", (PVOID)&semaphoreType },
+    { "IoFileObjectType", (PVOID)&fileType },
     { "ObfReferenceObject", (PVOID)obfReferenceObject },
     { "ObfDereferenceObject", (PVOID)obfDereferenceObject },
     { "ObDereferenceObject", (PVOID)obDereferenceObject },
@@ -1115,7 +1510,7 @@ const WK_EXPORT WkObjectExports[] = {
     { "DbgBreakPoint", (PVOID)dbgBreakPoint },
     { "RtlAssert", (PVOID)rtlAssert },
     { "KeBugCheckEx", (PVOID)keBugCheckEx },
-    { "KeBugCheck", (PVOID)keBugCheck },
+    { "KeBugCheck", (PVOID)WkVxdBugCheck },
     { "KeRegisterBugCheckCallback", (PVOID)keRegisterBugCheckCallback },
     { "KeDeregisterBugCheckCallback", (PVOID)keDeregisterBugCheckCallback },
     { "KeQueryActiveProcessors", (PVOID)keQueryActiveProcessors },

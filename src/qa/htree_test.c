@@ -184,6 +184,8 @@ static void testLevels(void)
                    bad = { 1, 0x106 }, zero = { 1, 0 };
     unsigned why, notes;
     CHECK(WH_LEVEL_HOST == 0x110);
+    CHECK(!WhLevelAvailable(WH_LEVEL_NONE, 1, 0));
+    CHECK(!WhLevelAvailable(WH_LEVEL_NONE, 0, 0));
     /* Automatic without a value. */
     CHECK(WhLevelChoose(none, none, 0x110, 0, &why, &notes) == 0x110 && why == WH_WHY_AUTOMATIC && !notes);
     /* 1.05 can be chosen for an image or as the system-wide default. */
@@ -473,6 +475,36 @@ static void testOptIn(void)
      * the cap is ignored at 1.10. */
     CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(WhLevelOptIn(1, 1, 1, 1)), cap, 1, &why, &notes, &cn) ==
           0x110);
+}
+
+static void testLevel600(void)
+{
+    WH_LEVEL_VALUE none = {0, 0}, value = {1, WH_LEVEL_600}, cap = {1, WH_LEVEL_120};
+    WH_LEVEL_MARK_OPS ops = {&markWrites, writeMark, flushMark};
+    unsigned why, notes, cn, level;
+    CHECK(WhLevelImplemented(WH_LEVEL_120) == WH_LEVEL_120);
+    CHECK(WhLevelNeedsMark(WH_LEVEL_600, WH_LEVEL_600, WH_LEVEL_600));
+    markWrites = markFlushes = 0;
+    writeOk = 1;
+    flushOk = 0;
+    CHECK(!WhLevelStartOptIn(WH_LEVEL_600, 0, &ops) && markWrites == 1 && markFlushes == 1);
+    CHECK(!WhLevelStartOptIn(WH_LEVEL_600, 1, &ops) && markWrites == 1 && markFlushes == 1);
+    flushOk = 1;
+    level = WhLevelImplemented(WhLevelStartOptIn(WH_LEVEL_600, 0, &ops) ? WH_LEVEL_600 : 0);
+    CHECK(level == WH_LEVEL_600 && markWrites == 2 && markFlushes == 2);
+    CHECK(WhLevelChoose(value, none, level, 0, &why, &notes) == level && why == WH_WHY_OWN && !notes);
+    CHECK(WhLevelChoose(none, value, level, 0, &why, &notes) == level && why == WH_WHY_SYSTEM && !notes);
+    CHECK(WhLevelChoose(none, value, WH_LEVEL_120, 0, &why, &notes) == WH_LEVEL_120 && notes == WH_NOTE_NOT_RAISED);
+    CHECK(WhLevelChoose(value, none, WH_LEVEL_HOST, 0, &why, &notes) == WH_LEVEL_HOST && notes == WH_NOTE_NOT_RAISED);
+    CHECK(WhLevelChooseCapped(value, none, level, cap, 0, &why, &notes, &cn) == WH_LEVEL_120 &&
+          cn == WKVC_NOTE_LOWERED && notes == WH_NOTE_NOT_RAISED);
+    CHECK(WhLevelChooseCapped(none, none, level, value, 0, &why, &notes, &cn) == level &&
+          cn == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(WhLevelAvailable(level, 6, 0) && WhLevelAvailable(level, 6, 1) && !WhLevelAvailable(level, 6, 2));
+    CHECK(WhLevelAvailable(level, 1, 0x20) && !WhLevelAvailable(WH_LEVEL_120, 6, 0) &&
+          !WhWdmVersionAvailable(6, 0));
+    CHECK(WhLevelNtDdi(level) == 0x06010000UL && WhLevelNtDdi(WH_LEVEL_120) == 0x05010000UL &&
+          WhLevelNtDdi(WH_LEVEL_HOST) == 0x05000000UL);
 }
 
 /* ------------------------------------------- published PCI functions */
@@ -895,6 +927,7 @@ int main(void)
 {
     testOptInMark();
     testOptIn();
+    testLevel600();
     testIds();
     testWalk();
     testBars();

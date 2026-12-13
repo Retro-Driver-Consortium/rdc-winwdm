@@ -11,8 +11,23 @@
 typedef BOOLEAN (NTAPI *WK_XP_PS_VERSION)(PULONG, PULONG, PULONG, PUNICODE_STRING);
 typedef NTSTATUS (NTAPI *WK_XP_GET_VERSION)(WK_XP_VERSION *);
 
-static NTSTATUS WkXpNtGetVersion(WK_XP_PS_VERSION get, WK_XP_VERSION *version,
-                                 ULONG product, ULONG suites)
+static __inline BOOLEAN WkXpReportedPsVersion(ULONG level, PULONG major, PULONG minor,
+                                              PULONG build, PUNICODE_STRING csd)
+{
+    const WK_XP_VERSION_FACTS *facts = WkXpFactsForWdm(level);
+    if (major) *major = facts->Major;
+    if (minor) *minor = facts->Minor;
+    if (build) *build = facts->Build;
+    if (csd) {
+        csd->Length = (USHORT)(facts->CsdUnits * sizeof(WCHAR));
+        csd->MaximumLength = facts->Csd ? (USHORT)(csd->Length + sizeof(WCHAR)) : 0;
+        csd->Buffer = (WCHAR *)facts->Csd;
+    }
+    return FALSE; /* The compatibility version describes a free build. */
+}
+
+static __inline NTSTATUS WkXpNtGetVersion(WK_XP_PS_VERSION get, WK_XP_VERSION *version,
+                                          ULONG product, ULONG suites, BOOLEAN haveSp, ULONG sp)
 {
     WK_XP_VERSION_FACTS facts;
     ULONG major = 0, minor = 0, build = 0;
@@ -36,11 +51,12 @@ static NTSTATUS WkXpNtGetVersion(WK_XP_PS_VERSION get, WK_XP_VERSION *version,
     facts.Platform = 2;   /* VER_PLATFORM_WIN32_NT, XP ntddk.h */
     facts.Csd = csd.Buffer;
     facts.CsdUnits = csd.Length / sizeof(*csd.Buffer);
-    facts.ServicePackMajor = facts.ServicePackMinor = 0;
+    facts.ServicePackMajor = (unsigned short)(sp >> 8);
+    facts.ServicePackMinor = (unsigned short)(sp & 0xff);
     facts.SuiteMask = (unsigned short)suites;
     facts.ProductType = (unsigned char)product;
     /* A maintenance string is not a reliable source of numeric SP fields. */
-    facts.ExtendedAvailable = (unsigned char)(product != 0 && !csd.Length);
+    facts.ExtendedAvailable = (unsigned char)(product != 0 && (haveSp || !csd.Length));
     return WkXpGetVersion(&facts, version);
 }
 

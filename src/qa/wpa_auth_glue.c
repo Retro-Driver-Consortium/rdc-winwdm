@@ -768,10 +768,10 @@ static int sta_mlme_setprotection(void *ctx, const u8 *addr,
 
 /* ----------------------------------------------------------------- the rig */
 
-int wpa_test_pmk(const char *passphrase, u8 pmk[PMK_LEN])
+int wpa_test_pmk(const char *ssid, const char *passphrase, u8 pmk[PMK_LEN])
 {
-	return pbkdf2_sha1(passphrase, (const u8 *) WPA_TEST_SSID,
-			   os_strlen(WPA_TEST_SSID), 4096, pmk, PMK_LEN);
+	return pbkdf2_sha1(passphrase, (const u8 *) ssid,
+			   os_strlen(ssid), 4096, pmk, PMK_LEN);
 }
 
 void wpa_test_sta_callbacks(struct wpa_sm_ctx *ctx, struct wpa_test_rig *rig)

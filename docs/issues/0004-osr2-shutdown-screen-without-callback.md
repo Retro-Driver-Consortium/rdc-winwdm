@@ -3,7 +3,9 @@
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 **State** - Open. One stall in ten runs of the final image. The stall
-was not reproduced in nine same-image repeats or four HLT-off controls.
+was not reproduced in nine same-image repeats or four HLT-off controls,
+nor in 30 further runs of v1.3's tracing image (`Reading of v1.3` below),
+nor in 20 runs of the same shutdown with no WINWDM.
 
 ## On what
 
@@ -61,6 +63,45 @@ shutdown halt code never ran.
   identifies the other run directories and queue logs. All nine repeats
   and all four HLT-off controls exited 0 and passed all 12 checks.
   Each completed run's `result.json` identifies the staged image.
+
+## Reading of v1.3
+
+Emulator readings (QEMU, `-icount shift=2`), single boots, each from a
+fresh overlay of the same OSR2 base (SHA-256
+`61da28e6123dafedb79430a635afa5fd291c366306f51c5e0552beb2aea74d50`),
+run through the guest queue on this machine and on the second and third
+test machines. The case is the one above: the Start menu's Shut Down
+with both WKCMPOW stacks in Mode 3 (`cm-noanswer2`). The image is v1.3's
+tracing build (`cmtrace/WINWDM.386`, SHA-256
+`cd0c1340c8627c385f34d6fefca5199e3a1518148ba2be4e09faef68a9fa95b5`), with
+`WKCMPOW.SYS` `c16e6938a733aa526c8e8b4cce3006f043992ae9f8000d247f68b38b2699d37f`
+and `CMSHUT.EXE` `6f196931a085f9938b3f4a491c9578db705fb10f9ccf8c395b75d0d454007a3f`.
+It is not the image of the stalled run above (its hash is given there); the
+two are the same source line, not the same bytes.
+
+- **Windows with WINWDM:** jobs `wwi-w95-i4-n2-r2-01` to `-30`. All 30
+  ended as expected (queue exit 0, 12 of 12 checks, 275 to 347 s of run
+  boot); none reached the 420 s the rig waits after the keys before it
+  saves the guest's registers, so no `run-stall.txt` exists. 20 ran on
+  this machine and 10 on the third test machine. If the stall rate were one
+  in ten, 30 clean runs would have a chance of 4.2 per cent (0.9 to the
+  30th); 30 runs do not rule out a lower rate.
+- **Control, no WINWDM:** jobs `wwi-w95-i4-bare-r2-01` to `-20`, case
+  `cm-shutbare` (same base, same Start menu keys, `WINWDM.386` not loaded). All 20 ended as expected: Windows
+  left protected mode after the keys (a real-mode APM install check after
+  the one at boot; 15 runs here, 5 on the second test machine, 283 to 296 s). A
+  proof run of the control came first (`wwi-w95-i4-bare-proof-r2` and
+  `-proof-r3`, both pass; the second after the end detection was changed to
+  count only checks after the keys were sent).
+- The rig's stall capture (QMP `info registers` samples when no end is seen
+  420 s after the keys) was ready for a stall and never fired.
+
+So the stall of `h5` was not reproduced. The control cannot say whether the
+stall is Windows's or WINWDM's, as no run stalled.
+
+xHCI98: it targets Windows 98 and Me, has no Windows 95 case and no
+shutdown-callback stage, and its documents mention no such stall; there is
+nothing to compare.
 
 ## What is not known
 

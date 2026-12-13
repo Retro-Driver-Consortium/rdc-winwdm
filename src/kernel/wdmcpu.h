@@ -28,9 +28,29 @@ typedef struct {
     unsigned long FeaturesEcx;   /* CPUID leaf 1 ECX */
     unsigned long Extended;      /* CPUID leaf 80000001h EDX */
     unsigned long Cr4;           /* CR4 */
+    unsigned long IntelSignature; /* CPUID leaf 1 EAX on GenuineIntel */
+    unsigned long Cr0;           /* CR0: EM set while the system emulates the x87 */
+    unsigned long DivideErrata;  /* nonzero once the x87 division test failed */
 } WK_CPU_INFO;
+
+#define WK_CR0_EM 0x4u           /* CR0 bit 2 */
 
 /* Whether the feature is present; 1 or 0. No kernel call and no C library. */
 int WkCpuFeature(unsigned long feature, const WK_CPU_INFO *info);
+
+/* CR0 and the cached division test into info, after the backend's own
+ * CPUID read (WDMHOST.SYS and WKW120.SYS; WINWDM.386 reads both in
+ * vxd_plat.asm). A host test has no CR0: the x87 is taken as emulated there
+ * where CPUID reports none, and the test is not run. */
+void WkCpuSystemState(WK_CPU_INFO *info);
+
+#if defined(_MSC_VER) || defined(WK_CPU_STATE_TEST)
+/* Ring 0 only (the kernel images compile this file): CR0 as it stands, and
+ * the Pentium division test, 1 when the x87 answers it wrongly. The test
+ * keeps the current owner's whole x87 state; it is run once and cached by
+ * its caller. */
+unsigned long WkCpuReadCr0(void);
+int WkCpuDivideErrata(void);
+#endif
 
 #endif

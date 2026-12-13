@@ -39,8 +39,8 @@ def capabilities(baseline):
         assert f'if (same(name, "{name}")) return' in vmm
         detector, = [row for row in wkw120list.names() if row["name"] == name]
         assert detector["module"] == KERNEL and detector["flags"] == wkw120list.W120_XP_EXTRA
-    assert 'return real("ntoskrnl.exe", "IoGetCurrentProcess");' in host
-    assert host.index('if ((p = real("ntoskrnl.exe", name)))') < host.index('if (!WhStrICmp(name, "PsGetCurrentProcess"))')
+    assert 'return real("ntoskrnl.exe", "IoGetCurrentProcess", usbdTable);' in host
+    assert host.index('if ((p = real("ntoskrnl.exe", name, usbdTable)))') < host.index('if (!WhStrICmp(name, "PsGetCurrentProcess"))')
     assert "return approximate ? WhXpVerifyVersionFallback() : NULL;" in host
     assert 'opted && WkW120PsGetVersion && WkW120NameIs(name, "RtlVerifyVersionInfo")' in supplement
     assert 'equal(name, "RtlGetVersion", 0) || equal(name, "RtlVerifyVersionInfo", 0)' in stub
@@ -67,6 +67,11 @@ def capabilities(baseline):
         if name == VERIFY:
             nt[-1] = "opt-in-partial"
         later = ["held" if native[p][pair] == "missing" else native[p][pair] for p in PROFILES[6:]]
+        if name == VERSION:
+            assert later == ["held", "exact", "exact"] + ["system"] * 4
+            assert 'if (same(name, "PsGetVersion"))' in vmm
+            assert 'if (WhNtVersion == 0x0310 && !WhStrICmp(name, "MmIsThisAnNtAsSystem"))' in host
+            later[1:3] = ["held"] * 2  # historical receipt
         if name in {PROCESS, THREAD}:
             later[-4:] = ["exact"] * 4
         if name == VERIFY:

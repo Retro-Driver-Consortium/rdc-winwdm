@@ -9,6 +9,10 @@
  */
 #include "model.h"
 
+static ULONG wdmLevel = WK_WDM_IMPLEMENTED;
+ULONG WkPlat31WdmLevel(VOID) { return wdmLevel; }
+ULONG Wk600IoSpaceActive(PHYSICAL_ADDRESS, SIZE_T);
+
 static PVOID find(const char *name)
 {
     const WK_EXPORT *e;
@@ -44,21 +48,198 @@ typedef VOID (*MOVE)(PVOID, const VOID *, SIZE_T);
 
 static PHYSICAL_ADDRESS pa(LONGLONG v) { PHYSICAL_ADDRESS p; p.QuadPart = v; return p; }
 
+static void testOwnedProtection(void)
+{
+    typedef NTSTATUS (*PROTECT)(PMDL, ULONG);
+    PROTECT protect = (PROTECT)find("MmProtectMdlSystemAddress");
+    PROBE probe = (PROBE)find("MmProbeAndLockPages");
+    UNLOCK unlock = (UNLOCK)find("MmUnlockPages");
+    NTSTATUS (*advance)(PMDL, ULONG) = find("MmAdvanceMdl");
+    PUCHAR block = WkPoolAllocate(4 * 4096);
+    PMDL mdl = WvIoAllocateMdl(block, 3 * 4096, FALSE, FALSE, NULL);
+    PVOID original;
+
+    CHECK(protect(NULL, 2) == (NTSTATUS)0xc0000019L);
+    CHECK(protect(mdl, 2) == (NTSTATUS)0xc0000019L);
+    CHECK(protect(mdl, 0x80) == (NTSTATUS)0xc0000019L);
+    mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
+    CHECK(protect(mdl, 0x80) == (NTSTATUS)0xc0000045L);
+    CHECK(protect(mdl, 1) == STATUS_NOT_SUPPORTED);
+    CHECK(protect(mdl, 0x10) == STATUS_NOT_SUPPORTED);
+    CHECK(protect(mdl, 2) == STATUS_NOT_SUPPORTED && !protectedBase);
+    supervisorWp = FALSE;
+    CHECK(protect(mdl, 4) == STATUS_SUCCESS && !protectedBase);
+    CHECK(protect(mdl, 0x40) == STATUS_SUCCESS && !protectedBase);
+    CHECK(protect(mdl, 2) == STATUS_NOT_SUPPORTED && !protectedBase);
+    CHECK(protect(mdl, 0x20) == STATUS_NOT_SUPPORTED && !protectedBase);
+    supervisorWp = TRUE;
+    mdl->MdlFlags = 0;
+    probe(mdl, 0, IoReadAccess);
+    {
+        MAP_LOCKED_CACHE mapCache = (MAP_LOCKED_CACHE)find("MmMapLockedPagesSpecifyCache");
+        exceptionActive = 1;
+        CHECK(!mapCache(mdl, 1, MmCached, (PVOID)0x10000, 1, 0));
+        CHECK(mapRaises == 1 && !bugCheckCode && !liveMapped);
+        exceptionActive = 0;
+        CHECK(!mapCache(mdl, 0, (MEMORY_CACHING_TYPE)6, NULL, 0, 0) && !bugCheckCode);
+        failPool = 1;
+        CHECK(!mapCache(mdl, 0, MmCached, NULL, 1, 0) && bugCheckCode == 0x3f);
+        bugCheckCode = 0;
+        mdl->MdlFlags |= MDL_MAPPING_CAN_FAIL;
+        failPool = 1;
+        CHECK(!mapCache(mdl, 0, MmCached, NULL, 1, 0) && !bugCheckCode);
+        mdl->MdlFlags &= ~MDL_MAPPING_CAN_FAIL;
+        {
+            UNMAP_LOCKED unmap = (UNMAP_LOCKED)find("MmUnmapLockedPages");
+            PPFN_NUMBER frames = (PPFN_NUMBER)(mdl + 1);
+            PFN_NUMBER originalFrame = frames[0];
+            PVOID ioMap, wcMap;
+            mdl->MdlFlags |= MDL_IO_SPACE;
+            frames[0] = 0xf0000;
+            ioMap = mapCache(mdl, 0, MmNonCached, NULL, 0, 0);
+            CHECK(!ioMap);
+            if (ioMap) unmap(ioMap, mdl);
+            ioMap = mapCache(mdl, 0, MmWriteCombined, NULL, 0, 0);
+            CHECK(!ioMap);
+            if (ioMap) unmap(ioMap, mdl);
+            ioMap = mapCache(mdl, 0, MmCached, NULL, 0, 0);
+            CHECK(ioMap != NULL);
+            if (ioMap) unmap(ioMap, mdl);
+            frames[0] = originalFrame;
+            mdl->MdlFlags &= ~MDL_IO_SPACE;
+            wcMap = mapCache(mdl, 0, MmWriteCombined, NULL, 0, 0);
+            CHECK(wcMap != NULL);
+            if (wcMap) unmap(wcMap, mdl);
+        }
+        original = mapCache(mdl, 0, MmNonCached, (PVOID)0x10000, 0, 0);
+        CHECK(original && original != (PVOID)0x10000);
+    }
+    supervisorWp = FALSE;
+    failProtect = TRUE;
+    CHECK(protect(mdl, 4) == STATUS_SUCCESS && !protectedBase);
+    CHECK(protect(mdl, 0x40) == STATUS_SUCCESS && !protectedBase);
+    CHECK(protect(mdl, 2) == STATUS_NOT_SUPPORTED && !protectedBase);
+    supervisorWp = TRUE;
+    CHECK(protect(mdl, 2) == STATUS_NOT_SUPPORTED && !protectedBase);
+    failProtect = FALSE;
+    WkIrql = DISPATCH_LEVEL + 1;
+    CHECK(protect(mdl, 2) == STATUS_INVALID_PARAMETER);
+    WkIrql = PASSIVE_LEVEL;
+    CHECK(advance(mdl, 4096) == STATUS_SUCCESS);
+    CHECK(protect(mdl, 2) == STATUS_SUCCESS && !protectedWritable);
+    CHECK((ULONG_PTR)protectedBase == (((ULONG_PTR)original & ~(ULONG_PTR)4095) + 4096) && protectedPages == 3);
+    supervisorWp = FALSE;
+    CHECK(protect(mdl, 0x40) == STATUS_SUCCESS && protectedWritable);
+    supervisorWp = TRUE;
+    unlock(mdl);
+    WvIoFreeMdl(mdl);
+    WkPoolFree(block);
+    CHECK(!liveBlocks && !liveMapped && !lockedPages);
+}
+
 static void testPool(void)
 {
+    typedef PVOID (*ALLOC_POOL)(POOL_TYPE, SIZE_T);
+    typedef VOID (*FREE_TAG)(PVOID, ULONG);
+    ALLOC_POOL allocPool = (ALLOC_POOL)find("ExAllocatePool");
     ALLOC_TAG allocTag = (ALLOC_TAG)find("ExAllocatePoolWithTag");
+    ALLOC_TAG allocQuotaTag = (ALLOC_TAG)find("ExAllocatePoolWithQuotaTag");
     FREE_POOL freePool = (FREE_POOL)find("ExFreePool");
+    FREE_TAG freeTag = (FREE_TAG)find("ExFreePoolWithTag");
     PUCHAR p = allocTag(NonPagedPool, 100, 0x4b57);
+    PVOID raw = lastHeapAllocation, otherRaw, other, foreign;
+    ULONG bits = (ULONG)(ULONG_PTR)p;
+    ULONG handle = bits ^ 0xfffffff8UL;
+    ULONG attempts, frees;
     int i, zero = 1;
-    CHECK(p != NULL);
+
+    CHECK(p != NULL && ((ULONG_PTR)p & 7) == 0);
+    CHECK(((ULONG_PTR)raw & 7) == 4);
+    CHECK(((~handle) & 0xfffffff8UL) == bits);
     for (i = 0; p && i < 100; ++i)
         zero &= p[i] == 0;
     CHECK(zero);
+
+    other = allocPool(NonPagedPool, 1);
+    otherRaw = lastHeapAllocation;
+    CHECK(other != NULL && ((ULONG_PTR)other & 7) == 0);
     freePool(p);
+    CHECK(lastHeapFree == raw);
+    freeTag(other, 0x4b57);
+    CHECK(lastHeapFree == otherRaw);
+
+    p = allocQuotaTag(PagedPool, 16, 0x4b57);
+    raw = lastHeapAllocation;
+    CHECK(p != NULL && ((ULONG_PTR)p & 7) == 0);
+    freeTag(p, 0x4b57);
+    CHECK(lastHeapFree == raw);
+
+    foreign = WkPlatAllocate(32);
+    freePool(foreign);
+    CHECK(lastHeapFree == foreign);
+    foreign = WkPlatAllocate(32);
+    freeTag(foreign, 0x4b57);
+    CHECK(lastHeapFree == foreign);
+
+    frees = heapFrees;
+    freePool(NULL);
+    freeTag(NULL, 0x4b57);
+    CHECK(heapFrees == frees);
+
+    attempts = heapAttempts;
+    failPool = 3;
     CHECK(WkPoolAllocate(0) == NULL);
+    CHECK(WkPoolAllocate(0x7fffffffUL) == NULL);
+    CHECK(WkPoolAllocate((SIZE_T)-1) == NULL);
+    CHECK(heapAttempts == attempts && failPool == 3);
     failPool = 1;
-    CHECK(WkPoolAllocate(16) == NULL);
+    CHECK(allocTag(NonPagedPool, 16, 0x4b57) == NULL);
+    CHECK(heapAttempts == attempts + 1 && failPool == 0);
+    CHECK(liveBlocks == 0 && disableDepth == 0);
+}
+
+static void testPriorityPool(void)
+{
+    typedef PVOID (NTAPI *ALLOC)(POOL_TYPE, SIZE_T, ULONG, ULONG);
+    typedef VOID (NTAPI *FREE_TAG)(PVOID, ULONG);
+    ALLOC alloc = (ALLOC)WkMemoryApproximateExports[1].Address;
+    FREE_TAG release = (FREE_TAG)find("ExFreePoolWithTag");
+    FREE_POOL releaseAny = (FREE_POOL)find("ExFreePool");
+    ULONG tag = 0x504f4f4c;
+    PVOID p;
+
+    CHECK(!strcmp(WkMemoryApproximateExports[1].Name, "ExAllocatePoolWithTagPriority"));
+    lockablePages = 16;
+    CHECK(!alloc(NonPagedPool, 16, tag, 0));
+    p = alloc(NonPagedPool, 16, tag, 16);
+    CHECK(p && liveBlocks == 1);
+    release(p, tag + 1);
+    CHECK(liveBlocks == 1);
+    release(p, tag);
     CHECK(liveBlocks == 0);
+    lockablePages = 4;
+    CHECK(!alloc(NonPagedPool, 16, tag, 16));
+    lockablePages = 0;
+    p = alloc(NonPagedPool, 4095, tag, 40);
+    CHECK(p && ((ULONG_PTR)p & 4095) <= 1);
+    releaseAny(p);
+    p = alloc(NonPagedPool, 4096, tag, 41);
+    CHECK(p && !((ULONG_PTR)p & 4095));
+    releaseAny(p);
+    CHECK(!alloc(NonPagedPool, 16, tag, 1));
+    CHECK(!alloc(NonPagedPool, (SIZE_T)-1, tag, 32));
+    WkIrql = DISPATCH_LEVEL;
+    CHECK(!alloc(PagedPool, 16, tag, 32));
+    WkIrql = PASSIVE_LEVEL;
+    failPool = 1;
+    CHECK(!alloc((POOL_TYPE)16, 16, tag, 32) && poolRaises == 0);
+    exceptionActive = 1;
+    failPool = 1;
+    CHECK(!alloc((POOL_TYPE)16, 16, tag, 32) && poolRaises == 1);
+    CHECK(!alloc((POOL_TYPE)16, 16, tag, 0) && poolRaises == 2);
+    exceptionActive = 0;
+    lockablePages = 128;
+    CHECK(!liveBlocks);
 }
 
 /* The DDK's zone layout and its two macros, as a driver's code has them. */
@@ -86,6 +267,7 @@ static void testZones(void)
     ZONE_SEGMENT seg;
     const ULONG H = sizeof(ZONE_SEGMENT), N1 = (sizeof(one) - H) / 24, N2 = (sizeof(two) - H) / 24;
     ULONG_PTR lock = 0;
+    ULONG savedVersion = vmmVersion;
     PUCHAR first = (PUCHAR)one + sizeof(ZONE_SEGMENT), b;
     int n;
     /* 128 bytes, 24-byte blocks: the header and as many blocks as follow it
@@ -119,9 +301,8 @@ static void testZones(void)
     CHECK(init(&z, 200, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
     CHECK(init(&z, 0, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
     CHECK(extend(&z, (PUCHAR)two + 4, 32) == STATUS_UNSUCCESSFUL && z.TotalSegmentSize == 3 * H + (N1 + N2 + 1) * 24);
-    /* Initialization permits a trailing unaligned byte count. A valid
-     * segment that fits its header but has no whole block is empty. */
-    CHECK(init(&z, 24, one, H + 24 + 7) == STATUS_SUCCESS && z.TotalSegmentSize == H + 24);
+    CHECK(init(&z, 24, one, H + 24 + 7) == STATUS_INVALID_PARAMETER);
+    /* A valid segment that fits its header but has no whole block is empty. */
     CHECK(init(&z, 64, one, 64) == STATUS_SUCCESS && z.TotalSegmentSize == H && !z.FreeList.Next);
     CHECK(init(&z, 8, one, H) == STATUS_SUCCESS && z.TotalSegmentSize == H && !z.FreeList.Next);
     CHECK(init(&z, 8, one, 0) == STATUS_INVALID_PARAMETER);
@@ -135,6 +316,17 @@ static void testZones(void)
     }
     z.BlockSize = 64;
     CHECK(extend(&z, three, sizeof(three)) == STATUS_UNSUCCESSFUL && z.SegmentList.Next == (SINGLE *)one);
+    for (vmmVersion = 0x0400; vmmVersion <= 0x0403; vmmVersion += 3) {
+        CHECK(init(&z, 24, one, H + 31) == STATUS_SUCCESS && z.TotalSegmentSize == H + 24);
+        CHECK(extendLocked(&z, two, 31, &lock) == STATUS_UNSUCCESSFUL);
+        CHECK(extendLocked(&z, (PUCHAR)two + 4, 32, &lock) == STATUS_UNSUCCESSFUL);
+        CHECK(z.TotalSegmentSize == H + 24 && z.SegmentList.Next == (SINGLE *)one);
+        CHECK(init(&z, 64, one, 64) == STATUS_SUCCESS && z.TotalSegmentSize == H);
+        CHECK(extendLocked(&z, two, 64, &lock) == STATUS_SUCCESS);
+        CHECK(z.TotalSegmentSize == 2 * H && !z.FreeList.Next && z.SegmentList.Next == (SINGLE *)two);
+        CHECK(disableDepth == 0);
+    }
+    vmmVersion = savedVersion;
 }
 
 static void testContiguous(void)
@@ -278,14 +470,43 @@ restore:
     contigBase = savedBase;
 }
 
+static void testWin95ContiguousLimits(ULONG version)
+{
+    CONTIG allocate = (CONTIG)find("MmAllocateContiguousMemory");
+    CONTIG_FREE release = (CONTIG_FREE)find("MmFreeContiguousMemory");
+    VALID nonPaged = (VALID)WkMemoryApproximateExports[0].Address;
+    PVOID blocks[65];
+    ULONG i, savedBase = contigBase;
+    vmmVersion = version;
+    contigBase = 0x200;
+    for (i = 0; i < 65; ++i) {
+        blocks[i] = allocate(4096, pa(-1));
+        CHECK(blocks[i] && nonPaged(blocks[i]));
+    }
+    CHECK(liveContiguous == 65);
+    for (i = 0; i < 65; ++i) release(blocks[i]);
+    CHECK(!liveContiguous && !liveBlocks);
+    failPages = 1;
+    CHECK(!allocate(64 * 1024 * 1024 + 1, pa(-1)));
+    CHECK(!failPages && lastContiguousPages == 16385 && !liveBlocks);
+    failPages = 0;
+    failPool = 1;
+    CHECK(!allocate(4096, pa(-1)) && !liveContiguous && !liveBlocks);
+    CHECK(!failPool);
+    failPool = 0;
+    vmmVersion = 0x030a;
+    contigBase = savedBase;
+}
+
 static void testAddresses(void)
 {
     MAP_IO mapIo = (MAP_IO)find("MmMapIoSpace");
+    UNMAP_IO unmapIo = (UNMAP_IO)find("MmUnmapIoSpace");
     VALID valid = (VALID)find("MmIsAddressValid");
     PUCHAR p = WkPoolAllocate(64);
     ULONG frame = 0;
     PHYSICAL_ADDRESS physical;
-    PUCHAR linear;
+    PUCHAR linear, crossing;
 
     WkPlatPageFrame(p, &frame);
     physical = WvMmGetPhysicalAddress(p + 5);
@@ -294,14 +515,169 @@ static void testAddresses(void)
     CHECK(valid(p) && !valid((PVOID)0x1000));
     WkPoolFree(p);
 
+    failPool = 1;
+    linear = mapIo(pa(0xfebf1234LL), 0x10, MmNonCached);
+    CHECK(linear != NULL && failPool && !Wk600IoSpaceActive(pa(0xfebf1234LL), 1));
+    unmapIo(linear, 0x10);
+    CHECK(failPool && !liveBlocks);
+
+    /* A rounded span of 4 GB cannot be passed to the 32-bit mapper. */
+    lastMapPhysical = 0x12345000;
+    CHECK(mapIo(pa(0x123), 0xfffffeddUL, MmNonCached) == NULL);
+    CHECK(lastMapPhysical == 0x12345000);
+    wdmLevel = WK_WDM_IMPLEMENTED_600;
+    CHECK(mapIo(pa(0xfebf1234LL), 0x10, MmNonCached) == NULL && !failPool);
     linear = mapIo(pa(0xfebf1234LL), 0x10, MmNonCached);
     CHECK(lastMapPhysical == 0xfebf1000UL && lastMapBytes == 0x1000);
     CHECK(linear == (PUCHAR)(uintptr_t)(0x40000000ULL + 0xfebf1234ULL));
-    linear = mapIo(pa(0xfebf1ff0LL), 0x20, MmNonCached);
+    crossing = mapIo(pa(0xfebf1ff0LL), 0x20, MmNonCached);
     CHECK(lastMapPhysical == 0xfebf1000UL && lastMapBytes == 0x2000);
+    CHECK(Wk600IoSpaceActive(pa(0xfebf1233LL), 2));
+    CHECK(!Wk600IoSpaceActive(pa(0xfebf1244LL), 1));
+    CHECK(Wk600IoSpaceActive(pa(0xfebf2000LL), 1));
+    CHECK(!Wk600IoSpaceActive(pa(0x1febf1234LL), 1));
+    CHECK(!Wk600IoSpaceActive(pa(0xfebf1234LL), 0));
+    CHECK(mapIo(pa(0xfebf1234LL), 0x10, MmNonCached) == linear);
+    unmapIo(linear, 0x10);
+    CHECK(Wk600IoSpaceActive(pa(0xfebf1234LL), 1));
+    unmapIo(linear, 0x10);
+    CHECK(!Wk600IoSpaceActive(pa(0xfebf1234LL), 1));
+    unmapIo(crossing, 0x20);
+    CHECK(!Wk600IoSpaceActive(pa(0xfebf2000LL), 1));
     CHECK(mapIo(pa(0x1febf1000LL), 0x10, MmNonCached) == NULL);   /* high part */
     CHECK(mapIo(pa(0xfffff000LL), 0x2000, MmNonCached) == NULL);  /* past 4 GB */
+    linear = mapIo(pa(0xffffffffLL), 1, MmNonCached);
+    CHECK(lastMapPhysical == 0xfffff000UL && lastMapBytes == 0x1000);
+    CHECK(linear == (PUCHAR)(uintptr_t)(0x40000000ULL + 0xffffffffULL));
+    unmapIo(linear, 1);
+    CHECK(mapIo(pa(0xffffffffLL), 2, MmNonCached) == NULL);
+    CHECK(mapIo(pa(0x1fff), 0xffffffffUL, MmNonCached) == NULL);
+    /* At either host width, the unchecked page rounding can wrap to one page. */
+    CHECK(mapIo(pa(0x1fff), (SIZE_T)-1, MmNonCached) == NULL);
+    CHECK(mapIo(pa(0xfebf1000LL), 1, (MEMORY_CACHING_TYPE)0xff) == NULL);
+    CHECK(mapIo(pa(0xfebf1000LL), 1, (MEMORY_CACHING_TYPE)-1) == NULL);
     CHECK(mapIo(pa(0xfebf1000LL), 0, MmNonCached) == NULL);
+    linear = mapIo(pa(0xfebf1000LL), 1, MmWriteCombined);
+    CHECK(lastMapPhysical == 0xfebf1000UL && lastMapBytes == 0x1000);
+    CHECK(linear == (PUCHAR)(uintptr_t)(0x40000000ULL + 0xfebf1000ULL));
+    unmapIo(linear, 1);
+    wdmLevel = WK_WDM_IMPLEMENTED;
+    {
+        ULONG before = mapPhysicalCalls;
+        unmapIo(crossing, 0x20);
+        CHECK(mapIo(pa(0xfebf1ff0LL), 0x20, MmNonCached) == crossing);
+        CHECK(mapPhysicalCalls == before + 1);
+    }
+}
+
+static void testIoMappings(ULONG version, PHYSICAL_ADDRESS first)
+{
+    MAP_IO mapIo = (MAP_IO)find("MmMapIoSpace");
+    UNMAP_IO unmapIo = (UNMAP_IO)find("MmUnmapIoSpace");
+    PUCHAR linear, other;
+    ULONG frame, baseFrame = first.LowPart >> 12;
+    ULONG physicalCalls = mapPhysicalCalls;
+    ULONG reserves = reserveCalls, commits = commitCalls;
+    ULONG decommits = decommitCalls, releases = releaseCalls;
+
+    vmmVersion = version;
+    CHECK(!mapIo(pa(0x100000000LL), 1, MmNonCached));
+    CHECK(!mapIo(pa(0xfffffff0LL), 17, MmNonCached));
+    CHECK(!mapIo(pa(0x123), 0xfffffeddUL, MmNonCached));  /* rounded length is 4 GB */
+    CHECK(!mapIo(first, 0, MmNonCached));
+    CHECK(reserveCalls == reserves && commitCalls == commits && liveBlocks == 0);
+
+    failPool = 1;
+    CHECK(!mapIo(first, 32, MmNonCached));
+    passPool = 1;
+    failPool = 1;
+    CHECK(!mapIo(first, 32, MmNonCached));
+    CHECK(reserveCalls == reserves && liveBlocks == 0);
+
+    failCommitAt = 2;
+    CHECK(!mapIo(first, 32, MmNonCached));
+    failCommitAt = 0;
+    CHECK(reserveCalls == reserves + 1 && commitCalls == commits + 1);
+    CHECK(decommitCalls == decommits + 1 && releaseCalls == releases + 1);
+    CHECK(!liveReserved && !liveCommitted && !liveBlocks);
+    CHECK(!Wk600IoSpaceActive(first, 32));
+
+    linear = mapIo(first, 32, MmNonCached);
+    CHECK(linear && ((uintptr_t)linear & 0xfff) == 0xff0);
+    CHECK(lastCommitCount == 2 && lastCommitFrames[0] == baseFrame &&
+          lastCommitFrames[1] == baseFrame + 1);
+    CHECK(WkPlatPageFrame(linear, &frame) && frame == baseFrame);
+    CHECK(WkPlatPageFrame(linear + 16, &frame) && frame == baseFrame + 1);
+    CHECK(Wk600IoSpaceActive(first, 32));
+
+    other = mapIo(first, 32, MmNonCached);
+    CHECK(other && other != linear && liveReserved == 2 && liveCommitted == 4);
+    unmapIo((PVOID)(uintptr_t)0x1000, 32);
+    unmapIo(linear + 1, 32);
+    unmapIo(linear, 31);
+    CHECK(decommitCalls == decommits + 1 && releaseCalls == releases + 1);
+    unmapIo(linear, 32);
+    unmapIo(linear, 32);
+    CHECK(decommitCalls == decommits + 2 && releaseCalls == releases + 2);
+    CHECK(liveReserved == 1 && liveCommitted == 2 && Wk600IoSpaceActive(first, 32));
+    unmapIo(other, 32);
+    CHECK(!Wk600IoSpaceActive(first, 32));
+
+    linear = mapIo(first, 32, MmWriteCombined);
+    CHECK(linear && liveReserved == 1 && liveCommitted == 2);
+    unmapIo(linear, 32);
+    linear = mapIo(pa(0xffffffffLL), 1, MmNonCached);
+    CHECK(linear && lastCommitCount == 1 && lastCommitFrames[0] == 0xfffff);
+    unmapIo(linear, 1);
+    CHECK(reserveCalls == reserves + 5 && commitCalls == commits + 5);
+    CHECK(decommitCalls == decommits + 5 && releaseCalls == releases + 5);
+    CHECK(!liveReserved && !liveCommitted && !liveBlocks && disableDepth == 0);
+    CHECK(mapPhysicalCalls == physicalCalls);
+    vmmVersion = 0x030a;
+}
+
+static void testReversibleIo(void)
+{
+    MAP_IO map = (MAP_IO)find("MmMapIoSpace");
+    UNMAP_IO unmap = (UNMAP_IO)find("MmUnmapIoSpace");
+    PHYSICAL_ADDRESS physical = pa(0xfebf1ff0LL);
+    PUCHAR address;
+    memoryPlatform = 1;
+    CHECK(!map(physical, 0x20, (MEMORY_CACHING_TYPE)5));
+    CHECK(!map(physical, 0x20, (MEMORY_CACHING_TYPE)6));
+    CHECK(!map(physical, 0, MmCached));
+    CHECK(!map(physical, (SIZE_T)-1, MmCached));
+    CHECK(!map(pa(0xfffffff0LL), 0x20, MmCached));
+    CHECK(!map(pa(0x100000000LL), 1, MmCached));
+    failPool = 1;
+    CHECK(!map(physical, 0x20, MmCached));
+    failReserve = 1;
+    CHECK(!map(physical, 0x20, MmCached));
+    failReserve = 0;
+    commitFails = 1;
+    CHECK(!map(physical, 0x20, MmCached));
+    commitFails = 0;
+    ioLockFails = 1;
+    CHECK(!map(physical, 0x20, MmCached));
+    ioLockFails = 0;
+    ioWrongCache = 1;
+    CHECK(!map(physical, 0x20, MmCached));
+    ioWrongCache = 0;
+    CHECK(!ioReserved && !ioCommitted && !ioLocked && !liveBlocks);
+    address = map(physical, 0x20, (MEMORY_CACHING_TYPE)0x103);
+    CHECK(address == (PUCHAR)(ULONG_PTR)(ioBase + 0xff0) && ioCommitted == 2 && ioLocked == 2);
+    CHECK(!map(physical, 0x20, MmNonCached));  /* Cannot create a conflicting alias. */
+    unmap(address, 0x10);
+    unmap(address + 1, 0x20);
+    ioUnlockFails = 1;
+    unmap(address, 0x20);
+    CHECK(ioReserved == 2 && ioCommitted == 2 && ioLocked == 2 && liveBlocks == 1);
+    ioUnlockFails = 0;
+    unmap(address, 0x20);
+    unmap(address, 0x20);
+    CHECK(!ioReserved && !ioCommitted && !ioLocked && !liveBlocks);
+    memoryPlatform = 2;
+
 }
 
 static void testMdls(void)
@@ -327,7 +703,17 @@ static void testMdls(void)
     source = WvIoAllocateMdl(va, 3 * 4096, FALSE, FALSE, NULL);
     CHECK(source && source->ByteOffset == 0x18 && source->ByteCount == 3 * 4096);
     CHECK(source->StartVa == va - 0x18 && source->Size == (CSHORT)(sizeof(MDL) + 4 * sizeof(PFN_NUMBER)));
-    WvMmBuildMdlForNonPagedPool(source);
+    {
+        static const ULONG versions[] = { 0x0400, 0x0403, 0x030a };
+        unsigned versionIndex;
+        for (versionIndex = 0; versionIndex < sizeof(versions) / sizeof(versions[0]); ++versionIndex) {
+            vmmVersion = versions[versionIndex];
+            source->Process = (PVOID)1;
+            WvMmBuildMdlForNonPagedPool(source);
+            CHECK(source->Process == (vmmVersion == 0x030a ? (PVOID)1 : NULL));
+        }
+    }
+    source->Process = NULL;
     frames = (PPFN_NUMBER)(source + 1);
     for (i = 0; i < 4; ++i) {
         CHECK(WkPlatPageFrame(va - 0x18 + i * 4096, &frame) && frames[i] == frame);
@@ -471,6 +857,77 @@ typedef VOID (*FREE_PAGES)(PMDL);
 /* MmAdvanceMdl: within a page, across pages, exactly to the end, past it;
  * each page's lock count after the advance and after MmUnlockPages; a
  * mapped MDL's mapping unmapped whole. */
+/* Record 0029, section 3.12: a UserMode probe of a program's address is
+ * served only from the running thread's user window, its frames those of
+ * the range's alias, with no lock of its own; anything else fails as NT's
+ * probe does. A system address keeps the plain lock. */
+static void testUserWindow(void)
+{
+    PROBE probe = (PROBE)find("MmProbeAndLockPages");
+    UNLOCK unlock = (UNLOCK)find("MmUnlockPages");
+    MAP_LOCKED mapLocked = (MAP_LOCKED)find("MmMapLockedPages");
+    PUCHAR buffer = WkPoolAllocate(4 * 4096), alias, mapped;
+    WK_USER_RANGE ranges[2];
+    PMDL m;
+    ULONG frame, before;
+    alias = (PUCHAR)(((uintptr_t)buffer + 4095) & ~(uintptr_t)4095) + 0x123;
+    ranges[0].User = 0x00500123UL;      /* a program's address, two pages */
+    ranges[0].Bytes = 0x1000;
+    ranges[0].Alias = (ULONG_PTR)alias;
+    ranges[0].Write = TRUE;
+    ranges[1].User = 0x00600000UL;
+    ranges[1].Bytes = 0x100;
+    ranges[1].Alias = (ULONG_PTR)alias;
+    ranges[1].Write = FALSE;
+    m = WvIoAllocateMdl((PVOID)0x00500200UL, 0xF00, FALSE, FALSE, NULL);
+    /* No window: refused, nothing locked. */
+    before = debugCount;
+    probe(m, UserMode, IoReadAccess);
+    CHECK((m->MdlFlags & WK_MDL_LOCK_FAILED) && !(m->MdlFlags & MDL_PAGES_LOCKED) && lockedPages == 0);
+    CHECK(debugCount == before + 1 && mapLocked(m, 0) == NULL);
+    CHECK(WkMemUserWindow(modelThread, ranges, 2));
+    probe(m, UserMode, IoWriteAccess);
+    CHECK((m->MdlFlags & (MDL_PAGES_LOCKED | MDL_WRITE_OPERATION)) == (MDL_PAGES_LOCKED | MDL_WRITE_OPERATION));
+    CHECK(!(m->MdlFlags & WK_MDL_LOCK_FAILED) && lockedPages == 0);
+    CHECK(WkPlatPageFrame(alias + 0xdd, &frame) && ((PPFN_NUMBER)(m + 1))[0] == frame);
+    CHECK(WkPlatPageFrame(alias + 0xdd + 0x1000, &frame) && ((PPFN_NUMBER)(m + 1))[1] == frame);
+    mapped = mapLocked(m, 0);
+    CHECK(mapped && ((uintptr_t)mapped & 4095) == 0x200 && liveMapped == 1);
+    unlock(m);
+    CHECK(liveMapped == 0 && !(m->MdlFlags & MDL_PAGES_LOCKED) && lockedPages == 0 && unlockedUnder == 0);
+    CHECK(m->Process == NULL);
+    /* Past the range, write into a read-only range, another thread: refused. */
+    WvIoFreeMdl(m);
+    m = WvIoAllocateMdl((PVOID)0x00500200UL, 0xF24, FALSE, FALSE, NULL);
+    probe(m, UserMode, IoReadAccess);
+    CHECK(m->MdlFlags & WK_MDL_LOCK_FAILED);
+    WvIoFreeMdl(m);
+    m = WvIoAllocateMdl((PVOID)0x00600010UL, 0x10, FALSE, FALSE, NULL);
+    probe(m, UserMode, IoModifyAccess);
+    CHECK(m->MdlFlags & WK_MDL_LOCK_FAILED);
+    probe(m, UserMode, IoReadAccess);
+    CHECK((m->MdlFlags & MDL_PAGES_LOCKED) && !(m->MdlFlags & WK_MDL_LOCK_FAILED));
+    unlock(m);
+    modelThread = (PVOID)2;
+    probe(m, UserMode, IoReadAccess);
+    CHECK(m->MdlFlags & WK_MDL_LOCK_FAILED);
+    modelThread = (PVOID)1;
+    /* Cleared: refused again. */
+    CHECK(WkMemUserWindow(modelThread, NULL, 0));
+    probe(m, UserMode, IoReadAccess);
+    CHECK(m->MdlFlags & WK_MDL_LOCK_FAILED);
+    WvIoFreeMdl(m);
+    /* Eight windows at once, a ninth refused; a clear of none is harmless. */
+    {
+        ULONG i;
+        for (i = 1; i <= WK_MEM_USER_WINDOWS; ++i) CHECK(WkMemUserWindow((PVOID)(uintptr_t)(0x100 + i), ranges, 1));
+        CHECK(!WkMemUserWindow((PVOID)0x200, ranges, 1));
+        CHECK(WkMemUserWindow((PVOID)0x200, NULL, 0));
+        for (i = 1; i <= WK_MEM_USER_WINDOWS; ++i) CHECK(WkMemUserWindow((PVOID)(uintptr_t)(0x100 + i), NULL, 0));
+    }
+    WkPoolFree(buffer);
+}
+
 static void testAdvance(void)
 {
     ADVANCE advance = (ADVANCE)find("MmAdvanceMdl");
@@ -493,6 +950,11 @@ static void testAdvance(void)
     CHECK(advance(m, 0x200) == STATUS_SUCCESS);           /* within the first page */
     CHECK(m->StartVa == page0 && m->ByteOffset == 0x300 && m->ByteCount == 0x3e00 && lockedPages == 5);
     CHECK(((PPFN_NUMBER)(m + 1))[0] == was[0]);
+    unlockPagesFails = 1;
+    CHECK(advance(m, 0x1000) == STATUS_UNSUCCESSFUL);
+    CHECK(m->StartVa == page0 && m->ByteOffset == 0x300 && m->ByteCount == 0x3e00 && lockedPages == 5);
+    CHECK(((PPFN_NUMBER)(m + 1))[0] == was[0]);
+    unlockPagesFails = 0;
     CHECK(advance(m, 0x1000) == STATUS_SUCCESS);          /* past the first page: it is unlocked */
     CHECK(m->StartVa == page0 + 4096 && m->ByteOffset == 0x300 && m->ByteCount == 0x2e00);
     CHECK(lockedPages == 4 && pageLockCount(page0) == 0 && pageLockCount(page0 + 4096) == 1);
@@ -507,12 +969,13 @@ static void testAdvance(void)
     for (i = 0; i < 5; ++i) CHECK(pageLockCount(page0 + i * 4096) == 0);
     WvIoFreeMdl(m);
 
-    /* Exactly to the end, ending inside a page: every page unlocked, the
-     * last one too, and the final unlock unlocks none again. */
+    /* The end itself is outside the legal span. Neither refusal nor a
+     * zero advance may change the locks. */
     m = WvIoAllocateMdl(va, 0x1800, FALSE, FALSE, NULL);
     probe(m, 0, IoReadAccess);
     CHECK(lockedPages == 2);
-    CHECK(advance(m, 0x1800) == STATUS_SUCCESS && m->ByteCount == 0 && lockedPages == 0);
+    CHECK(advance(m, 0x1800) == STATUS_INVALID_PARAMETER_2 && m->ByteCount == 0x1800 && lockedPages == 2);
+    CHECK(advance(m, 0) == STATUS_SUCCESS && m->ByteCount == 0x1800 && lockedPages == 2);
     unlock(m);
     CHECK(lockedPages == 0 && unlockedUnder == 0);
     WvIoFreeMdl(m);
@@ -525,29 +988,34 @@ static void testAdvance(void)
     CHECK(mapped && liveMapped == 1 && lastMapCount == 4);
     CHECK(advance(m, 0x1234) == STATUS_SUCCESS && m->MappedSystemVa == mapped + 0x1234 && lockedPages == 3);
     CHECK(advance(m, 0x10) == STATUS_SUCCESS && m->MappedSystemVa == mapped + 0x1244);
-    unmapLocked(m->MappedSystemVa, m);
+    CHECK(vmmVersion == 0x030a);
+    unmapLocked(mapped + 1, m);
+    CHECK(liveMapped == 1 && (m->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
+    unmapLocked(mapped, m);
     CHECK(liveMapped == 0 && lastUnmapCount == 4 && !(m->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
+    if (liveMapped) unmapLocked(m->MappedSystemVa, m);
     mapped = mapLocked(m, 0);                             /* mapped again after the advance: its span now */
     CHECK(mapped && liveMapped == 1 && lastMapCount == 3);
     CHECK(advance(m, 0x1000) == STATUS_SUCCESS);
     unlock(m);
     CHECK(liveMapped == 0 && lastUnmapCount == 3 && lockedPages == 0 && unlockedUnder == 0);
     WvIoFreeMdl(m);
-    /* The record of a mapping refused for want of memory: nothing moved. */
+    /* Advance does not need an allocation after the map succeeded. */
     m = WvIoAllocateMdl(va, 0x2000, FALSE, FALSE, NULL);
     probe(m, 0, IoWriteAccess);
     mapped = mapLocked(m, 0);
     failPool = 1;
-    CHECK(advance(m, 0x1000) == STATUS_INSUFFICIENT_RESOURCES && m->ByteCount == 0x2000 && m->MappedSystemVa == mapped);
+    CHECK(advance(m, 0x1000) == STATUS_SUCCESS && m->ByteCount == 0x1000 && m->MappedSystemVa == mapped + 0x1000);
     failPool = 0;
     unlock(m);
     CHECK(liveMapped == 0 && lockedPages == 0);
     WvIoFreeMdl(m);
 
-    /* Nonpaged pool and a partial MDL: moved on, nothing unlocked. */
+    /* Nonpaged pool: XP moves the span and retains the pool VA field. */
     m = WvIoAllocateMdl(va, 0x3000, FALSE, FALSE, NULL);
     WvMmBuildMdlForNonPagedPool(m);
-    CHECK(advance(m, 0x1100) == STATUS_SUCCESS && m->MappedSystemVa == va + 0x1100 && m->ByteOffset == 0x200 &&
+    CHECK(advance(m, 0x100) == STATUS_SUCCESS && m->MappedSystemVa == va && m->ByteOffset == 0x200);
+    CHECK(advance(m, 0x1000) == STATUS_SUCCESS && m->MappedSystemVa == va && m->ByteOffset == 0x200 &&
           m->StartVa == page0 + 4096 && unlockedUnder == 0);
     WvIoFreeMdl(m);
     m = WvIoAllocateMdl(va, 0x3000, FALSE, FALSE, NULL);
@@ -560,6 +1028,25 @@ static void testAdvance(void)
     unlock(m);
     CHECK(lockedPages == 0 && unlockedUnder == 0);
     WvIoFreeMdl(part);
+    WvIoFreeMdl(m);
+
+    /* An inherited mapping retains its VA and all of the parent's locks. */
+    m = WvIoAllocateMdl(va, 0x3000, FALSE, FALSE, NULL);
+    probe(m, 0, IoWriteAccess);
+    mapped = mapLocked(m, 0);
+    CHECK(mapped && liveMapped == 1 && lockedPages == 4);
+    part = WvIoAllocateMdl(va + 0x80, 0x2000, FALSE, FALSE, NULL);
+    partial(m, part, va + 0x80, 0x2000);
+    CHECK((part->MdlFlags & (MDL_PARENT_MAPPED_SYSTEM_VA | MDL_MAPPED_TO_SYSTEM_VA)) ==
+          MDL_PARENT_MAPPED_SYSTEM_VA && part->MappedSystemVa == mapped + 0x80);
+    CHECK(advance(part, 0x100) == STATUS_SUCCESS && part->MappedSystemVa == mapped + 0x80);
+    CHECK(advance(part, 0x1000) == STATUS_SUCCESS && part->MappedSystemVa == mapped + 0x80);
+    CHECK(part->StartVa == page0 + 4096 && part->ByteCount == 0xf00 && part->ByteOffset == 0x280);
+    CHECK(((PPFN_NUMBER)(part + 1))[0] == ((PPFN_NUMBER)(m + 1))[1]);
+    WvIoFreeMdl(part);
+    CHECK(liveMapped == 1 && lockedPages == 4);
+    unlock(m);
+    CHECK(liveMapped == 0 && lockedPages == 0 && unlockedUnder == 0);
     WvIoFreeMdl(m);
     WkPoolFree(buffer);
 }
@@ -577,7 +1064,7 @@ static void testReserved(void)
     UNLOCK unlock = (UNLOCK)find("MmUnlockPages");
     PUCHAR buffer = WkPoolAllocate(7 * 4096), page0, va, base, p;
     PMDL m, other, big, bare;
-    ULONG before, i;
+    ULONG before, i, savedVersion = vmmVersion;
     const ULONG tag = 0x31544b57, wrong = 0x32544b57;
     page0 = (PUCHAR)(((uintptr_t)buffer + 4095) & ~(uintptr_t)4095);
     va = page0 + 0x100;
@@ -585,6 +1072,24 @@ static void testReserved(void)
     failReserve = 1;
     CHECK(reserve(4096, tag) == NULL && liveReserved == 0 && liveBlocks == 1);
     failReserve = 0;
+    vmmVersion = 0x0403;
+    p = reserve(4096, 0);
+    CHECK(!p);
+    if (p) release(p, 0);
+    p = reserve(64 * 1024 * 1024 + 1, tag);
+    CHECK(p && liveReserved == 1);
+    if (p) release(p, tag);
+    poisonPool = 1;
+    p = reserve(3 * 4096, tag);
+    poisonPool = 0;
+    CHECK(p != NULL);
+    if (p) release(p, tag);
+    CHECK(liveReserved == 0);
+    vmmVersion = savedVersion;
+    if (liveReserved) {
+        WkPoolFree(buffer);
+        return;
+    }
     base = reserve(3 * 4096, tag);
     CHECK(base && liveReserved == 1);
     m = WvIoAllocateMdl(va, 0x1000, FALSE, FALSE, NULL);  /* two pages */
@@ -615,13 +1120,14 @@ static void testReserved(void)
     CHECK(map(base, tag, big, MmCached) == NULL && liveCommitted == 0);
     bare = WvIoAllocateMdl(va, 0x100, FALSE, FALSE, NULL);  /* no frames */
     CHECK(map(base, tag, bare, MmCached) == NULL);
-    commitFails = 1;
+    failCommitAt = 1;
     CHECK(map(base, tag, other, MmCached) == NULL && !(other->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
-    commitFails = 0;
+    failCommitAt = 0;
     /* Advanced while mapped, then unmapped: its committed pages taken out. */
     p = map(base, tag, m, MmCached);
     CHECK(p == base + 0x100);
-    CHECK(advance(m, 0x1000) == STATUS_SUCCESS && m->MappedSystemVa == base + 0x1100);
+    CHECK(advance(m, 0x1000) == STATUS_INVALID_PARAMETER_2 && m->MappedSystemVa == p);
+    CHECK(advance(m, 0xf00) == STATUS_SUCCESS && m->MappedSystemVa == base + 0x1000);
     unmap(base, tag, m);                                  /* by the reservation's base too */
     CHECK(liveCommitted == 0 && liveReserved == 1);
     /* An unlock of an MDL still mapped there: the pages taken out, the
@@ -670,8 +1176,12 @@ static void testPagesForMdl(void)
     PUCHAR v;
     ULONG before;
     giveFrames(some, 7);
+    poisonPool = 1;
     m = pages(pa(0x500000), pa(0x901fff), pa(0), 3 * 4096);
-    CHECK(m && m->ByteCount == 3 * 4096 && m->ByteOffset == 0 && m->StartVa == NULL && m->MdlFlags == MDL_PAGES_LOCKED);
+    poisonPool = 0;
+    CHECK(m && !m->Next && !m->Process && !m->MappedSystemVa);
+    if (!m || m->Next || m->Process || m->MappedSystemVa) return;
+    CHECK(m->ByteCount == 3 * 4096 && m->ByteOffset == 0 && m->StartVa == NULL && m->MdlFlags == MDL_PAGES_LOCKED);
     CHECK(livePages == 3 && lastPageLowest == 0x500 && lastPageHighest == 0x901);
     CHECK(((PPFN_NUMBER)(m + 1))[0] == 0x500 && ((PPFN_NUMBER)(m + 1))[1] == 0x501 && ((PPFN_NUMBER)(m + 1))[2] == 0x900);
     /* Zeroed by the platform (PAGEZEROINIT); mapped by its frames. */
@@ -780,28 +1290,88 @@ static void testRegistersAndRuntime(void)
     CHECK(find("memmove") != NULL && find("memset") != NULL && find("memcmp") != NULL);
 }
 
+PVOID NTAPI WkVxdMapTrackedVideo(PHYSICAL_ADDRESS, SIZE_T, MEMORY_CACHING_TYPE);
+
+static void testLegacyIoAlias(void)
+{
+    MAP_IO map = (MAP_IO)find("MmMapIoSpace");
+    UNMAP_IO unmap = (UNMAP_IO)find("MmUnmapIoSpace");
+    PVOID address;
+    /* The previous noncached device mapping remains live through reboot.
+     * Preserve that entry point and prevent a differently typed alias. */
+    memoryPlatform = 1;
+    address = map(pa(0xdeaf0ff0LL), 0x20, MmNonCached);
+    CHECK(address != NULL && lastMapPhysical == 0xdeaf0000UL && lastMapBytes == 0x2000);
+    CHECK(!map(pa(0xdeaf1000LL), 1, MmCached));
+    CHECK(!WkVxdMapTrackedVideo(pa(0xdeaf1000LL), 1, MmCached));
+    unmap(address, 0x20);
+    CHECK(map(pa(0xdeaf0ff0LL), 0x20, MmNonCached) == address);
+    CHECK(!map(pa(0xdeaf1000LL), 1, MmCached));
+    address = WkVxdMapTrackedVideo(pa(0xddd00000LL), 4096, MmCached);
+    CHECK(address);
+    CHECK(!map(pa(0xddd00000LL), 4096, MmNonCached));
+    unmap(address, 4096);
+    CHECK(liveReserved == 0 && lockedPages == 0);
+    memoryPlatform = 0;
+    CHECK(liveBlocks == 1);
+}
+
+static void testBadPointer(void)
+{
+    PVOID *cell;
+    KIRQL irql = WkIrql;
+    /* A failed reservation refuses the name; a lookup never reserves. */
+    failReserve = 1;
+    WkVxd95BadPointerReserve();
+    CHECK(!WkVxd95BadPointerAddress() && !liveReserved && !Wk600BadPointer);
+    failReserve = 0;
+    CHECK(!WkVxd95BadPointerAddress() && !liveReserved);
+    WkVxd95BadPointerReserve();
+    CHECK(Wk600BadPointer && liveReserved == 1 && !liveCommitted);
+    /* The bound cell does not depend on the importer's IRQL. */
+    WkIrql = DISPATCH_LEVEL;
+    cell = WkVxd95BadPointerAddress();
+    WkIrql = irql;
+    CHECK(cell == &Wk600BadPointer && *cell && liveReserved == 1);
+    WkVxd95BadPointerReserve();
+    CHECK(WkVxd95BadPointerAddress() == cell && liveReserved == 1);
+    /* The real reservation stays for the life of the resident loader. */
+    if (cell) WkPlatRelease(*cell);
+    Wk600BadPointer = NULL;
+}
+
 int main(void)
 {
+    testOwnedProtection();
     testPool();
+    testPriorityPool();
     testContiguousOwnership();
     testContiguous();
+    testWin95ContiguousLimits(0x0400);
+    testWin95ContiguousLimits(0x0403);
     testZones();
     testAddresses();
+    testReversibleIo();
     testMdls();
+    testUserWindow();
     testAdvance();
     testReserved();
     testPagesForMdl();
     testRegistersAndRuntime();
     CHECK(liveBlocks == 0 && liveContiguous == 0 && liveMapped == 0 && disableDepth == 0);
     CHECK(livePages == 0 && liveReserved == 0 && liveCommitted == 0 && lockedPages == 0 && unlockedUnder == 0);
+    testIoMappings(0x0400, pa(0xfebf1ff0LL));
+    testIoMappings(0x0409, pa(0xfebf3ff0LL));
+    testLegacyIoAlias();
+    testBadPointer();
     if (failures) {
         printf("FAIL: %d check(s) of the stage-2 memory services\n", failures);
         return 1;
     }
     printf("PASS: stage-2 memory: pool, contiguous limits (4 GB, 16 MB, lower and boundary), "
-           "physical addresses, MMIO rounding and refusals, full, partial, chained, mapped and "
+           "physical addresses, MMIO rounding, release and rollback, full, partial, chained, mapped and "
            "unmapped MDLs, page locks (dirty for device writes, failures marked and refused), registers and run-time routines, "
            "owned contiguous ranges, foreign free and cache checks, zones initialized and extended; "
-           "MDLs advanced, reserved mappings, pages for an MDL; nothing leaked.\n");
+           "MDLs advanced, reserved mappings, and pages for an MDL.\n");
     return 0;
 }

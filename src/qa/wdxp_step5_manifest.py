@@ -15,6 +15,7 @@ from wdxp_step1_manifest import DATA, LIB_MODULE, PROFILES, ROOT
 from wdxp_step2_manifest import CACHE, check_allowlist, rows, verify
 from wdxp_step4_manifest import REPORTS, check_report_lookup, default, option, original
 from xp_surface import USABLE, mkw120stub, native_cover, source_tables, wdm
+import wkw120list
 
 KERNEL = "ntoskrnl.exe"
 CONTIGUOUS = {"MmAllocateContiguousMemory", "MmFreeContiguousMemory", "MmGetPhysicalAddress"}
@@ -35,6 +36,12 @@ SRC = ROOT / "src"
 
 def capabilities(audit):
     native = native_cover(PAIRS)
+    # The earlier receipt stays at its checkpoint. The later supplement
+    # publishes these names only on SE and Me.
+    supplement = VIDEO | {VALID}
+    detectors = [row for row in wkw120list.names() if row["name"] in supplement]
+    assert {row["name"] for row in detectors} == supplement
+    assert all(row["flags"] == (wkw120list.W120_XP_EXTRA | wkw120list.W120_SE_LATER) for row in detectors)
     native_early = CONTIGUOUS | UNCACHED | {VALID, OWNED}
     native_nt351 = native_early | {SECTION} | SYSTEM_VIEW | SECURE
     nt_names = (native_early, native_early, native_nt351, native_nt351 | VIDEO)
@@ -45,13 +52,14 @@ def capabilities(audit):
     assert SECTION in svc["WkSvcExports"]
     resolver = (SRC / "host/hexport.c").read_text(encoding="ascii")
     fallback = resolver.index("lookup((const WH_EXPORT *)WkSvcExports, name)")
-    assert resolver.index('real("ntoskrnl.exe", name)') < fallback
-    assert resolver.index('real("hal.dll", name)') < fallback
+    assert resolver.index('real("ntoskrnl.exe", name, usbdTable)') < fallback
+    assert resolver.index('real("hal.dll", name, usbdTable)') < fallback
 
-    assert wdm.vmm_names() & NAMES == vmm_exact | {SECTION}
-    assert wdm.vmm_names(opted=True) & NAMES == vmm_exact | {SECTION, OWNED}
+    owned_views = SYSTEM_VIEW | SESSION_VIEW
+    assert wdm.vmm_names() & NAMES == vmm_exact | {SECTION} | owned_views
+    assert wdm.vmm_names(opted=True) & NAMES == vmm_exact | {SECTION, OWNED} | owned_views
     loader = (SRC / "kernel/vxd_loader.c").read_text(encoding="ascii")
-    assert "WkVxdXpMemoryLookup(vmmVersion, halModule, optedIn, name)" in loader
+    assert "WkVxdXpMemoryLookup(halModule, optedIn, name)" in loader
     lookup = (SRC / "kernel/vxd_lookup.c").read_text(encoding="ascii")
     assert "WkMemoryApproximateExports, NULL" in lookup
     assert "WkMemoryApproximateExports" not in loader.split("stage2Exports[] = {", 1)[1].split("};", 1)[0]
@@ -75,8 +83,11 @@ def capabilities(audit):
                    else "held" for exports in nt_names)
         assert baseline[2:6] == tuple("exact" if x == "hosted-pending" else x for x in nt)
         systems = tuple(native[profile][pair] for profile in PROFILES[6:])
-        assert systems == ("system" if name in CONTIGUOUS else "missing",) * 3 + ("system",) * 4
-        assert baseline[6:] == tuple("held" if state == "missing" else state for state in systems)
+        later = (("missing", "exact", "exact") if name in supplement else
+                 ("system" if name in CONTIGUOUS else "missing",) * 3)
+        assert systems == later + ("system",) * 4
+        assert baseline[6:] == (("system" if name in CONTIGUOUS else "held",) * 3
+                                + ("system",) * 4)
         result[pair] = (vmm,) * 2 + nt + baseline[6:]
     return result
 

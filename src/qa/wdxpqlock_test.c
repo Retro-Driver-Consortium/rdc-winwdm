@@ -7,9 +7,15 @@
 #include <stdio.h>
 #include <strings.h>
 #include <unistd.h>
-#include "../kernel/vxd_host.h"
+#include "../kernel/vxd_plat31.h"
 #include "../kernel/wdxpqlock.h"
 #include "../kernel/wkcc.h"
+
+static ULONG vmmVersion = 0x0403;
+BOOLEAN WkPlat31IsWindows95(VOID)
+{
+    return vmmVersion >= 0x0400 && vmmVersion < 0x040A;
+}
 
 static atomic_int pauseEnqueue, tailExchanged, releaseLostTail;
 static atomic_int pauseRelease, tailCleared, acquiredAfterClear;
@@ -123,20 +129,25 @@ static void testVmmBinding(void)
     const char *normalRelease = "KeReleaseInStackQueuedSpinLock";
     const char *dpcAcquire = "KeAcquireInStackQueuedSpinLockAtDpcLevel";
     const char *dpcRelease = "KeReleaseInStackQueuedSpinLockFromDpcLevel";
-    WK_XP_QUEUE_ACQUIRE acquire = (WK_XP_QUEUE_ACQUIRE)WkVxdXpLockLookup(0x0400, 1, normalAcquire, same);
-    WK_XP_QUEUE_RELEASE release = (WK_XP_QUEUE_RELEASE)WkVxdXpLockLookup(0x0400, 1, normalRelease, same);
-    WK_XP_QUEUE_ACQUIRE acquireDpc = (WK_XP_QUEUE_ACQUIRE)WkVxdXpLockLookup(0x0400, 0, dpcAcquire, same);
-    WK_XP_QUEUE_RELEASE releaseDpc = (WK_XP_QUEUE_RELEASE)WkVxdXpLockLookup(0x0400, 0, dpcRelease, same);
+    WK_XP_QUEUE_ACQUIRE acquire = (WK_XP_QUEUE_ACQUIRE)WkVxdXpLockLookup(1, normalAcquire, same);
+    WK_XP_QUEUE_RELEASE release = (WK_XP_QUEUE_RELEASE)WkVxdXpLockLookup(1, normalRelease, same);
+    WK_XP_QUEUE_ACQUIRE acquireDpc = (WK_XP_QUEUE_ACQUIRE)WkVxdXpLockLookup(0, dpcAcquire, same);
+    WK_XP_QUEUE_RELEASE releaseDpc = (WK_XP_QUEUE_RELEASE)WkVxdXpLockLookup(0, dpcRelease, same);
     KSPIN_LOCK outerLock = 0, innerLock = 0;
     KLOCK_QUEUE_HANDLE outer, inner;
 
     assert(acquire && release && acquireDpc && releaseDpc);
-    assert(!WkVxdXpLockLookup(0x0400, 0, normalAcquire, same));
-    assert(!WkVxdXpLockLookup(0x0400, 0, normalRelease, same));
-    assert(!WkVxdXpLockLookup(0x0400, 1, dpcAcquire, same));
-    assert(!WkVxdXpLockLookup(0x0400, 1, dpcRelease, same));
-    assert(!WkVxdXpLockLookup(0x0310, 1, normalAcquire, same));
-    assert(!WkVxdXpLockLookup(0x0410, 1, normalAcquire, same));
+    assert(!WkVxdXpLockLookup(0, normalAcquire, same));
+    assert(!WkVxdXpLockLookup(0, normalRelease, same));
+    assert(!WkVxdXpLockLookup(1, dpcAcquire, same));
+    assert(!WkVxdXpLockLookup(1, dpcRelease, same));
+    vmmVersion = 0x0310;
+    assert(!WkVxdXpLockLookup(1, normalAcquire, same));
+    vmmVersion = 0x040a;
+    assert(!WkVxdXpLockLookup(1, normalAcquire, same));
+    vmmVersion = 0x0410;
+    assert(!WkVxdXpLockLookup(1, normalAcquire, same));
+    vmmVersion = 0x0403;
 
     irql = 1;
     inner.OldIrql = 0x5a;

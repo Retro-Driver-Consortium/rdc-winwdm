@@ -17,10 +17,14 @@ static WK_SHUTDOWN state;
 static const WK_SHUTDOWN_OPS ops;
 static ULONGLONG now;
 static ULONG capacity = WK_SHUTDOWN_GROUP_MAX;
-static int allocations, failAllocation, locks, signals, waits, logs;
+static int allocations, failAllocation, locks, signals, waits, logs, beginDuringAllocation;
 static PVOID allocate(SIZE_T bytes)
 {
     if (failAllocation) return NULL;
+    if (beginDuringAllocation) {
+        beginDuringAllocation = 0;
+        WkShutdownBegin(&state, &ops, &threads[70], capacity);
+    }
     ++allocations;
     return calloc(1, bytes);
 }
@@ -63,11 +67,71 @@ static VOID waitAll(ULONG count, PVOID *objects, PLARGE_INTEGER timeout)
     }
     now = allAt < until ? allAt : until;
 }
-static VOID logThread(PVOID p) { CHECK((char *)p >= (char *)&threads[0] && (char *)p < (char *)&threads[71]); ++logs; }
+static VOID logThread(PVOID p)
+{
+    THREAD *thread = p;
+    CHECK(thread >= threads && thread < threads + 71 && thread->Refs > 0 && !ended(thread));
+    ++logs;
+}
 static const WK_SHUTDOWN_OPS ops = {
     allocate, release, lock, unlock, reference, dereference, clockNow,
     signalEvent, waitAll, ended, logThread
 };
+
+/* The NT coordinator's single wait: up to the deadline left, which never
+ * reaches past the one 3 s deadline from the signal. */
+static ULONGLONG drainDeadline;
+static VOID waitOne(ULONG count, PVOID *objects, PLARGE_INTEGER timeout)
+{
+    THREAD *thread = objects[0];
+    ULONGLONG until;
+    CHECK(!locks && signals == 1 && count == 1 && timeout && timeout->QuadPart < 0 && thread->Refs > 0);
+    if (!timeout) return;
+    until = now + (ULONGLONG)-timeout->QuadPart;
+    CHECK(until == drainDeadline);
+    if (!thread->Ended) {
+        if (thread->At && thread->At <= until) {
+            now = thread->At;
+            thread->Ended = 1;
+        } else now = until;
+    }
+    ++waits;
+}
+
+static void coordinator(void)
+{
+    WK_SHUTDOWN_OPS ntOps = ops;
+    ntOps.Wait = waitOne;
+    state.Begun = FALSE;
+    signals = waits = logs = 0;
+    now = 0;
+    drainDeadline = 30000000;
+    threads[0].At = 10000000;
+    threads[0].Ended = 0;
+    CHECK(WkShutdownRequest(&state, &ntOps, &threads[0]) == STATUS_SUCCESS);
+    CHECK(WkShutdownRequest(&state, &ntOps, &threads[0]) == STATUS_SUCCESS);
+    CHECK(signals == 0 && threads[0].Refs == 2);
+    WkShutdownDrain(&state, &ntOps, 30000000);
+    WkShutdownDrain(&state, &ntOps, 30000000);
+    CHECK(signals == 1 && waits == 2 && logs == 0 && now == 10000000);
+    CHECK(allocations == 0 && locks == 0 && !state.Threads && threads[0].Refs == 0);
+
+    /* The first unfinished thread uses the deadline. The remaining
+     * threads are still checked and released after the deadline. */
+    state.Begun = FALSE;
+    signals = waits = 0;
+    now = 5000000;
+    drainDeadline = now + 30000000;
+    threads[4].At = 0; threads[4].Ended = 0;
+    threads[5].At = 6000000; threads[5].Ended = 0;
+    threads[6].At = 0; threads[6].Ended = 0;
+    CHECK(WkShutdownRequest(&state, &ntOps, &threads[5]) == STATUS_SUCCESS);
+    CHECK(WkShutdownRequest(&state, &ntOps, &threads[6]) == STATUS_SUCCESS);
+    CHECK(WkShutdownRequest(&state, &ntOps, &threads[4]) == STATUS_SUCCESS);
+    WkShutdownDrain(&state, &ntOps, 30000000);
+    CHECK(signals == 1 && waits == 1 && now == drainDeadline && !threads[4].Ended && logs == 2);
+    CHECK(allocations == 0 && !state.Threads && threads[4].Refs == 0 && threads[5].Refs == 0 && threads[6].Refs == 0);
+}
 
 int main(void)
 {
@@ -117,9 +181,28 @@ int main(void)
     failAllocation = 0;
     capacity = WK_SHUTDOWN_GROUP_MAX;
     for (i = 0; i < 7; ++i) CHECK(threads[i].Refs == 0);
+    coordinator();
+
+    /* Shutdown can take ownership while a racing request is allocating.
+     * A stop/reboot notification after that cannot claim another rundown. */
+    state.Begun = FALSE;
+    signals = waits = logs = 0;
+    CHECK(WkShutdownRequest(&state, &ops, &threads[1]) == STATUS_SUCCESS);
+    beginDuringAllocation = 1;
+    CHECK(WkShutdownRequest(&state, &ops, &threads[2]) == STATUS_UNSUCCESSFUL);
+    CHECK(signals == 1 && waits == 0 && logs == 0);
+    CHECK(!threads[1].Refs && !threads[2].Refs && !allocations && !state.Threads);
+    WkShutdownBegin(&state, &ops, &threads[70], capacity);
+    CHECK(signals == 1);
 
     /* Known stamps require their own checksum. Offsets are used as bytes,
      * the return is kernel ticks alone, and UserTime is a separate output. */
+    CHECK(WhRuntimeOffset(0x2e6a07f7, 0x000bcfce) == 0x30);
+    CHECK(WhRuntimeOffset(0x2e6a0826, 0x000bc81d) == 0x30);
+    CHECK(WhRuntimeOffset(0x2fc653bc, 0x000cec3e) == 0x138);
+    CHECK(WhRuntimeOffset(0x2fc653e6, 0x000cb271) == 0x138);
+    CHECK(WhRuntimeOffset(0x3255a915, 0x000d90d0) == 0x138);
+    CHECK(!WhRuntimeOffset(0x2c921d20, 0x000c519c));
     CHECK(WhRuntimeOffset(0x3255a937, 0x000e76ab) == 0x138);
     CHECK(WhRuntimeOffset(0x37e80077, 0x000f52df) == 0x138);
     CHECK(WhRuntimeOffset(0x37e8005b, 0x000e5e5d) == 0x138);
@@ -133,6 +216,10 @@ int main(void)
     CHECK(WhRuntimeRead(image, offset, NULL) == 23);
     image[0x138 / 4] = 0xffffffff;
     CHECK(WhRuntimeRead(image, offset, &user) == 0xffffffff && user == 9);
+    image[0x30 / 4] = 120;
+    image[0x34 / 4] = 17;
+    offset = WhRuntimeOffset(0x2e6a07f7, 0x000bcfce);
+    CHECK(WhRuntimeRead(image, offset, &user) == 120 && user == 17);
     printf("%s: %d shutdown and runtime checks\n", failures ? "FAIL" : "PASS", checks);
     return failures != 0;
 }

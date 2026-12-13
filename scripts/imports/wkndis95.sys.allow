@@ -15,7 +15,6 @@ ndis.sys!NdisMInitializeTimer
 ndis.sys!NdisMQueryInformationComplete
 ndis.sys!NdisMRegisterMiniport
 ndis.sys!NdisMResetComplete
-ndis.sys!NdisMSendComplete
 ndis.sys!NdisMSendResourcesAvailable
 ndis.sys!NdisMSetAttributes
 ndis.sys!NdisMSetInformationComplete

@@ -30,6 +30,10 @@ static VOID setDmaCapabilities(WH_DMA *dma, PDEVICE_DESCRIPTION description)
 
 NTKERNELAPI PVOID NTAPI MmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest);
 NTKERNELAPI VOID NTAPI MmFreeContiguousMemory(PVOID base);
+/* As the 2000 DDK's inc/ddk/ntddk.h declares them; NT 3.1 to 4.0 export both. */
+NTKERNELAPI PVOID NTAPI MmAllocateNonCachedMemory(SIZE_T bytes);
+NTKERNELAPI VOID NTAPI MmFreeNonCachedMemory(PVOID base, SIZE_T bytes);
+BOOLEAN WhFreeTrackedContiguousMemory(PVOID base, const SIZE_T *bytes);
 
 #define WH_DMA_RESERVE_BYTES (1024u * 1024u)
 #define WH_DMA_RESERVE_PAGES (WH_DMA_RESERVE_BYTES / PAGE_SIZE)
@@ -40,6 +44,20 @@ static ULONG commonBits[(WH_DMA_RESERVE_PAGES + 31) / 32];
 static ULONG commonLengths[WH_DMA_RESERVE_PAGES];
 static KSPIN_LOCK commonLock;
 
+/* One-page blocks taken on demand once the HAL has no contiguous memory
+ * left (design record 0077, section 7). A single page needs no contiguous
+ * run, so it is taken from MmAllocateNonCachedMemory, which maps pages one
+ * by one. On a 64 MiB NT 3.50 guest the HAL, whose common buffers lie
+ * below 16 MiB (record 0077, section 1), stopped after some 80 pages and
+ * the 1 MiB reserve after 256 more, while E1G60I32 asks for some 770. */
+typedef struct WH_DMA_PAGE {
+    struct WH_DMA_PAGE *Next;
+    PVOID Base;
+    ULONG Length;      /* as asked; the block is always one page */
+} WH_DMA_PAGE;
+static WH_DMA_PAGE *commonPages;
+static BOOLEAN commonFallback;
+
 void WhDmaReserveInit(ULONG version)
 {
     static const ULONG sizes[] = { WH_DMA_RESERVE_BYTES, 768u * 1024u, 512u * 1024u };
@@ -48,6 +66,7 @@ void WhDmaReserveInit(ULONG version)
 
     if (version != 0x0310 && version != 0x0350) return;
     KeInitializeSpinLock(&commonLock);
+    commonFallback = TRUE;
     highest.HighPart = 0;
     highest.LowPart = 0xFFFFFFFFUL;
     for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
@@ -69,6 +88,22 @@ void WhDmaReserveInit(ULONG version)
 /* Startup failure, or teardown after all DMA clients have drained. */
 void WhDmaReserveExit(void)
 {
+    WH_DMA_PAGE *pages = NULL;
+    KIRQL old;
+
+    if (commonFallback) {
+        KeAcquireSpinLock(&commonLock, &old);
+        pages = commonPages;
+        commonPages = NULL;
+        commonFallback = FALSE;
+        KeReleaseSpinLock(&commonLock, old);
+    }
+    while (pages) {
+        WH_DMA_PAGE *record = pages;
+        pages = record->Next;
+        MmFreeNonCachedMemory(record->Base, PAGE_SIZE);
+        WhFree(record);
+    }
     if (commonBase) {
         MmFreeContiguousMemory(commonBase);
         commonBase = NULL;
@@ -147,6 +182,86 @@ static PVOID reserveCommon(ULONG length, ULONG pages, PHYSICAL_ADDRESS highest,
     return buffer;
 }
 
+/* An adapter request of at most one page, at PASSIVE_LEVEL, below the
+ * ceiling as reserveCommon reads it. A common buffer may be uncached
+ * whatever CacheEnabled asks. */
+static PVOID pageCommon(ULONG length, PHYSICAL_ADDRESS highest, PHYSICAL_ADDRESS *logical)
+{
+    PHYSICAL_ADDRESS physical;
+    WH_DMA_PAGE *record;
+    PVOID buffer;
+    KIRQL old;
+
+    if (!commonFallback || !length || length > PAGE_SIZE) return NULL;
+    record = WhAlloc(NonPagedPool, sizeof(*record));
+    if (!record) {
+        WhLog("host: common buffer page path failed: no record\n");
+        return NULL;
+    }
+    buffer = MmAllocateNonCachedMemory(PAGE_SIZE);
+    if (!buffer) {
+        WhLog("host: common buffer page path failed: MmAllocateNonCachedMemory returned NULL\n");
+        WhFree(record);
+        return NULL;
+    }
+    if (!commonSpan(buffer, length, &physical) || physical.HighPart ||
+        (!highest.HighPart && (physical.LowPart > highest.LowPart ||
+         (PAGE_SIZE - 1) > highest.LowPart - physical.LowPart))) {
+        WhLog("host: common buffer page path failed: page %p above the ceiling or unusable\n", buffer);
+        MmFreeNonCachedMemory(buffer, PAGE_SIZE);
+        WhFree(record);
+        return NULL;
+    }
+    WhZero(buffer, PAGE_SIZE);
+    record->Base = buffer;
+    record->Length = length;
+    KeAcquireSpinLock(&commonLock, &old);
+    if (!commonFallback) {
+        /* Teardown came between the gate above and here. */
+        KeReleaseSpinLock(&commonLock, old);
+        MmFreeNonCachedMemory(buffer, PAGE_SIZE);
+        WhFree(record);
+        return NULL;
+    }
+    record->Next = commonPages;
+    commonPages = record;
+    KeReleaseSpinLock(&commonLock, old);
+    *logical = physical;
+    return buffer;
+}
+
+/* TRUE when the block is one of pageCommon's, freed or, on a mismatched
+ * length or at DISPATCH_LEVEL, kept. The 2000 DDK has MmFreeNonCachedMemory
+ * called below DISPATCH_LEVEL, as HalFreeCommonBuffer and
+ * MmFreeContiguousMemory are; a page kept is returned at teardown. (A free
+ * above DISPATCH_LEVEL breaks the spin lock's rule as well.) */
+static BOOLEAN freePage(PVOID virt, ULONG length, BOOLEAN checkLength)
+{
+    WH_DMA_PAGE **link, *record = NULL;
+    BOOLEAN refused = FALSE, raised = KeGetCurrentIrql() > APC_LEVEL;
+    KIRQL old;
+
+    if (!commonFallback) return FALSE;
+    KeAcquireSpinLock(&commonLock, &old);
+    for (link = &commonPages; *link; link = &(*link)->Next)
+        if ((*link)->Base == virt) {
+            record = *link;
+            refused = raised || (checkLength && record->Length != length);
+            if (!refused) *link = record->Next;
+            break;
+        }
+    KeReleaseSpinLock(&commonLock, old);
+    if (!record) return FALSE;
+    if (refused) {
+        WhLog("host: common buffer page free refused: %p length=%u raised=%u\n", virt, length, (ULONG)raised);
+        return TRUE;
+    }
+    MmFreeNonCachedMemory(virt, PAGE_SIZE);
+    WhFree(record);
+    WhLog("host: common buffer path page freed -> %p\n", virt);
+    return TRUE;
+}
+
 static PVOID NTAPI allocateCommon(PDMA_ADAPTER adapter, ULONG length, PPHYSICAL_ADDRESS logical, BOOLEAN cached)
 {
     WH_DMA *dma = (WH_DMA *)adapter;
@@ -171,6 +286,13 @@ static PVOID NTAPI allocateCommon(PDMA_ADAPTER adapter, ULONG length, PPHYSICAL_
         return NULL;
     }
     highest.QuadPart = 0xFFFFFFFFUL;
+    /* A page from the page path keeps the reserve's runs for the
+     * multi-page blocks only it can give. */
+    buffer = pageCommon(length, highest, logical);
+    if (buffer) {
+        WhLog("host: common buffer path page -> %p logical=%08x\n", buffer, logical->LowPart);
+        return buffer;
+    }
     buffer = reserveCommon(length, pages, highest, logical);
     if (buffer)
         WhLog("host: common buffer path reserve -> %p logical=%08x\n", buffer, logical->LowPart);
@@ -178,13 +300,15 @@ static PVOID NTAPI allocateCommon(PDMA_ADAPTER adapter, ULONG length, PPHYSICAL_
 }
 
 /* Even a mismatched free inside the reserve belongs to the host: a pointer
- * into the reserve is never passed to a system free. */
+ * into the reserve is never passed to a system free. The page path's
+ * blocks are the host's too. */
 static BOOLEAN freeReserve(PVOID virt, ULONG length, BOOLEAN checkLength)
 {
     ULONG_PTR offset = (ULONG_PTR)virt - (ULONG_PTR)commonBase;
     ULONG first, recorded, pages;
     KIRQL old;
 
+    if (freePage(virt, length, checkLength)) return TRUE;
     if (!commonBase || offset >= ((ULONG_PTR)commonMap.SizeOfBitMap << PAGE_SHIFT))
         return FALSE;
     first = (ULONG)(offset >> PAGE_SHIFT);
@@ -205,14 +329,16 @@ static BOOLEAN freeReserve(PVOID virt, ULONG length, BOOLEAN checkLength)
 
 static VOID NTAPI freeCommon(PDMA_ADAPTER adapter, ULONG length, PHYSICAL_ADDRESS logical, PVOID virt, BOOLEAN cached)
 {
-    if (!freeReserve(virt, length, TRUE))
+    if (!freeReserve(virt, length, TRUE) && !WhFreeTrackedContiguousMemory(virt, NULL))
         HalFreeCommonBuffer(((WH_DMA *)adapter)->Hal, length, logical, virt, cached);
 }
 
 /* A hosted image's own MmAllocateContiguousMemory on NT 3.1 and 3.5
  * (design record 0077, section 6), as the 2000 DDK's inc/ddk/ntddk.h
  * declares it: the kernel first, then the reserve at PASSIVE_LEVEL below
- * the caller's ceiling. */
+ * the caller's ceiling. Not the page path: its pages are uncached, and a
+ * caller of this routine may expect cached memory (interlocked operations,
+ * for one). */
 PVOID NTAPI WhMmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest)
 {
     PHYSICAL_ADDRESS physical;
@@ -232,8 +358,90 @@ PVOID NTAPI WhMmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest)
 
 VOID NTAPI WhMmFreeContiguousMemory(PVOID base)
 {
-    if (!freeReserve(base, 0, FALSE))
+    if (!freeReserve(base, 0, FALSE) && !WhFreeTrackedContiguousMemory(base, NULL))
         MmFreeContiguousMemory(base);
+}
+
+/* Pages of an MDL chain from CurrentVa for Length bytes, merged when the
+ * frames are contiguous. With no output it only counts the elements. The
+ * bytes the chain could not cover are left in *short (record 0112: a chain
+ * shorter than the length asked is refused, not mapped short). Addresses
+ * are formed in 64 bits from the frame, so none is truncated. */
+static ULONG walk(PMDL mdl, PVOID va, ULONG length, PSCATTER_GATHER_LIST list, PULONG left)
+{
+    ULONG elements = 0;
+    while (mdl && length) {
+        ULONG_PTR start = (ULONG_PTR)MmGetMdlVirtualAddress(mdl);
+        ULONG offset = (ULONG)((ULONG_PTR)va - start), total = MmGetMdlByteCount(mdl);
+        PULONG frames = (PULONG)(mdl + 1);
+        if (offset >= total) { mdl = mdl->Next; if (mdl) va = MmGetMdlVirtualAddress(mdl); continue; }
+        while (offset < total && length) {
+            ULONG position = mdl->ByteOffset + offset, page = position >> PAGE_SHIFT;
+            ULONG within = position & (PAGE_SIZE - 1), chunk = PAGE_SIZE - within;
+            ULONGLONG physical = ((ULONGLONG)frames[page] << PAGE_SHIFT) + within;
+            if (chunk > total - offset) chunk = total - offset;
+            if (chunk > length) chunk = length;
+            if (list && elements &&
+                (ULONGLONG)list->Elements[elements - 1].Address.QuadPart + list->Elements[elements - 1].Length == physical)
+                list->Elements[elements - 1].Length += chunk;
+            else {
+                if (list) {
+                    list->Elements[elements].Address.QuadPart = (LONGLONG)physical;
+                    list->Elements[elements].Length = chunk;
+                    list->Elements[elements].Reserved = 0;
+                }
+                ++elements;
+            }
+            offset += chunk;
+            length -= chunk;
+        }
+        mdl = mdl->Next;
+        if (mdl) va = MmGetMdlVirtualAddress(mdl);
+    }
+    if (list) list->NumberOfElements = elements;
+    if (left) *left = length;
+    return elements;
+}
+
+/* Record 0112: the elements of a list for a virtual range (no MDL) and a
+ * list's size, in 64 bits, so that the page offset plus the length and the
+ * element count times the element size cannot wrap on x86 (the NDIS 6 layer
+ * asks for the largest maximum mapping at the worst page offset). */
+static ULONGLONG rangeElements(PVOID va, ULONG length)
+{
+    return ((ULONGLONG)((ULONG_PTR)va & (PAGE_SIZE - 1)) + length + PAGE_SIZE - 1) >> PAGE_SHIFT;
+}
+
+static BOOLEAN listBytes(ULONGLONG elements, PULONG size)
+{
+    ULONGLONG bytes = (ULONGLONG)FIELD_OFFSET(SCATTER_GATHER_LIST, Elements) +
+        elements * (ULONGLONG)sizeof(SCATTER_GATHER_ELEMENT);
+    if (bytes > (ULONGLONG)0xFFFFFFFFUL) return FALSE;
+    *size = (ULONG)bytes;
+    return TRUE;
+}
+
+/* Lists the host allocates carry this in Reserved; a list built into the
+ * caller's buffer does not, and its put frees nothing (record 0112). */
+#define WH_SG_ALLOCATED 0x4c534857UL
+
+static BOOLEAN hostAllocatedList(PSCATTER_GATHER_LIST list)
+{
+    return list->Reserved == WH_SG_ALLOCATED;
+}
+
+/* Not HAL-bound, so the host test reaches it (record 0112). */
+static NTSTATUS NTAPI calculateList(PDMA_ADAPTER adapter, PMDL mdl, PVOID va, ULONG length, PULONG size, PULONG registers)
+{
+    ULONGLONG pages;
+    ULONG left = 0;
+    (void)adapter;
+    if (!mdl) pages = rangeElements(va, length);   /* the DDK allows a virtual range instead of an MDL */
+    else pages = walk(mdl, va, length, NULL, &left);
+    if (left) return STATUS_BUFFER_TOO_SMALL;
+    if (!listBytes(pages, size)) return STATUS_INSUFFICIENT_RESOURCES;
+    if (registers) *registers = (ULONG)pages;
+    return STATUS_SUCCESS;
 }
 
 #ifndef WH_DMA_TEST
@@ -293,54 +501,6 @@ static PHYSICAL_ADDRESS NTAPI mapTransfer(PDMA_ADAPTER adapter, PMDL mdl, PVOID 
 static ULONG NTAPI dmaAlignment(PDMA_ADAPTER adapter) { (void)adapter; return 1; }
 static ULONG NTAPI readCounter(PDMA_ADAPTER adapter) { return HalReadDmaCounter(((WH_DMA *)adapter)->Hal); }
 
-/* Pages of an MDL chain from CurrentVa for Length bytes, merged when the
- * frames are contiguous. With no output it only counts the elements. */
-static ULONG walk(PMDL mdl, PVOID va, ULONG length, PSCATTER_GATHER_LIST list)
-{
-    ULONG elements = 0;
-    while (mdl && length) {
-        ULONG_PTR start = (ULONG_PTR)MmGetMdlVirtualAddress(mdl);
-        ULONG offset = (ULONG)((ULONG_PTR)va - start), total = MmGetMdlByteCount(mdl);
-        PULONG frames = (PULONG)(mdl + 1);
-        if (offset >= total) { mdl = mdl->Next; if (mdl) va = MmGetMdlVirtualAddress(mdl); continue; }
-        while (offset < total && length) {
-            ULONG position = mdl->ByteOffset + offset, page = position >> PAGE_SHIFT;
-            ULONG within = position & (PAGE_SIZE - 1), chunk = PAGE_SIZE - within;
-            ULONG physical = (frames[page] << PAGE_SHIFT) + within;
-            if (chunk > total - offset) chunk = total - offset;
-            if (chunk > length) chunk = length;
-            if (list && elements && list->Elements[elements - 1].Address.LowPart + list->Elements[elements - 1].Length == physical)
-                list->Elements[elements - 1].Length += chunk;
-            else {
-                if (list) {
-                    list->Elements[elements].Address.QuadPart = physical;
-                    list->Elements[elements].Length = chunk;
-                    list->Elements[elements].Reserved = 0;
-                }
-                ++elements;
-            }
-            offset += chunk;
-            length -= chunk;
-        }
-        mdl = mdl->Next;
-        if (mdl) va = MmGetMdlVirtualAddress(mdl);
-    }
-    if (list) list->NumberOfElements = elements;
-    return elements;
-}
-
-static NTSTATUS NTAPI calculateList(PDMA_ADAPTER adapter, PMDL mdl, PVOID va, ULONG length, PULONG size, PULONG registers)
-{
-    ULONG pages;
-    (void)adapter;
-    if (!mdl) {                       /* the DDK allows a virtual range instead of an MDL */
-        pages = (ULONG)((((ULONG_PTR)va & (PAGE_SIZE - 1)) + length + PAGE_SIZE - 1) >> PAGE_SHIFT);
-    } else pages = walk(mdl, va, length, NULL);
-    *size = FIELD_OFFSET(SCATTER_GATHER_LIST, Elements) + pages * sizeof(SCATTER_GATHER_ELEMENT);
-    if (registers) *registers = pages;
-    return STATUS_SUCCESS;
-}
-
 static NTSTATUS deliver(PDEVICE_OBJECT device, PSCATTER_GATHER_LIST list, PDRIVER_LIST_CONTROL routine, PVOID context)
 {
     KIRQL old;
@@ -356,9 +516,10 @@ static NTSTATUS NTAPI buildList(PDMA_ADAPTER adapter, PDEVICE_OBJECT device, PMD
     ULONG size;
     (void)write;
     if (!((WH_DMA *)adapter)->Master) return STATUS_NOT_SUPPORTED;
-    calculateList(adapter, mdl, va, length, &size, NULL);
-    if (bufferLength < size) return STATUS_BUFFER_TOO_SMALL;
-    walk(mdl, va, length, buffer);
+    if (!NT_SUCCESS(calculateList(adapter, mdl, va, length, &size, NULL)) || bufferLength < size)
+        return STATUS_BUFFER_TOO_SMALL;
+    walk(mdl, va, length, buffer, NULL);
+    ((PSCATTER_GATHER_LIST)buffer)->Reserved = 0;
     return deliver(device, buffer, routine, context);
 }
 
@@ -369,17 +530,18 @@ static NTSTATUS NTAPI getList(PDMA_ADAPTER adapter, PDEVICE_OBJECT device, PMDL 
     PSCATTER_GATHER_LIST list;
     (void)write;
     if (!((WH_DMA *)adapter)->Master) return STATUS_NOT_SUPPORTED;
-    calculateList(adapter, mdl, va, length, &size, NULL);
+    if (!NT_SUCCESS(calculateList(adapter, mdl, va, length, &size, NULL))) return STATUS_BUFFER_TOO_SMALL;
     list = WhAlloc(NonPagedPool, size);
     if (!list) return STATUS_INSUFFICIENT_RESOURCES;
-    walk(mdl, va, length, list);
+    walk(mdl, va, length, list, NULL);
+    list->Reserved = WH_SG_ALLOCATED;
     return deliver(device, list, routine, context);
 }
 
 static VOID NTAPI putList(PDMA_ADAPTER adapter, PSCATTER_GATHER_LIST list, BOOLEAN write)
 {
     (void)adapter; (void)write;
-    WhFree(list);
+    if (hostAllocatedList(list)) WhFree(list);
 }
 
 static NTSTATUS NTAPI buildMdl(PDMA_ADAPTER adapter, PSCATTER_GATHER_LIST list, PMDL original, PMDL *target)

@@ -1,0 +1,14 @@
+# wkwdfb.sys.allow: the x86 KMDF boot route publisher (design record 0101, sections 9 and 11).
+# systems: w2k-rtm w2k-sp1 w2k-sp3 w2k-sp4 xp-x86 w2k3-x86 vista-x86
+
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!memcpy
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateKey
+ntoskrnl.exe!ZwDeleteValueKey
+ntoskrnl.exe!ZwFlushKey
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryValueKey
+ntoskrnl.exe!ZwSetValueKey

@@ -28,6 +28,14 @@ static long nonpagedOut, driverRefs;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static __thread int holding;
 
+VOID NTAPI KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d)
+{
+    fprintf(stderr, "Unexpected bug check %#lx (%#lx, %#lx, %#lx, %#lx)\n",
+            (unsigned long)code, (unsigned long)a, (unsigned long)b,
+            (unsigned long)c, (unsigned long)d);
+    abort();
+}
+
 static void *pagedAllocate(size_t bytes)
 {
     void *p = paged + pagedUsed;
@@ -70,8 +78,61 @@ NTSTATUS WkSvcDescription(PDEVICE_OBJECT pdo, ULONG bytes, PVOID buffer, PULONG 
     (void)pdo; (void)bytes; (void)buffer; (void)needed;
     return STATUS_NOT_IMPLEMENTED;
 }
-VOID WkSvcHoldDriver(PDRIVER_OBJECT driver) { (void)driver; ++driverRefs; }
+static int refuseRegistration;
+BOOLEAN WkSvcHoldDriver(PDRIVER_OBJECT driver)
+{
+    (void)driver;
+    if (refuseRegistration) return FALSE;
+    ++driverRefs;
+    return TRUE;
+}
 VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver) { (void)driver; --driverRefs; }
+
+BOOLEAN WhApproximate600;
+unsigned WhSystemLevel;
+static unsigned callEnters, callLeaves, callHolds, callbackCalls;
+static int refuseCall;
+static PVOID removeOnEnter;
+static char callDriver;
+static __thread char threadIdentity;
+
+PKTHREAD KeGetCurrentThread(VOID) { return (PKTHREAD)&threadIdentity; }
+VOID KeInitializeEvent(PKEVENT event, EVENT_TYPE type, BOOLEAN state)
+{
+    (void)type;
+    event->Header.SignalState = state;
+}
+LONG KeSetEvent(PKEVENT event, KPRIORITY increment, BOOLEAN wait)
+{
+    LONG previous = event->Header.SignalState;
+    (void)increment; (void)wait;
+    event->Header.SignalState = 1;
+    return previous;
+}
+NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MODE mode,
+    BOOLEAN alertable, PLARGE_INTEGER timeout)
+{
+    (void)object; (void)reason; (void)mode; (void)alertable; (void)timeout;
+    CHECK(0);   /* These scenarios have no cross-thread drain. */
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+PVOID WkSvcCallEnter(PDRIVER_OBJECT driver)
+{
+    CHECK(!holding && driver == (PDRIVER_OBJECT)&callDriver);
+    ++callEnters;
+    if (refuseCall) return NULL;
+    ++callHolds;
+    if (removeOnEnter) CHECK(WkNotifyRemoveEx(removeOnEnter) == STATUS_SUCCESS);
+    return &callDriver;
+}
+
+VOID WkSvcCallLeave(PVOID token)
+{
+    CHECK(!holding && token == &callDriver && callHolds == 1);
+    --callHolds;
+    ++callLeaves;
+}
 
 static PVOID find(const char *name)
 {
@@ -79,6 +140,58 @@ static PVOID find(const char *name)
     for (e = WkSvcExports; e->Name; ++e) if (!strcmp(e->Name, name)) return (PVOID)e->Address;
     printf("FAIL: %s not exported\n", name);
     exit(1);
+}
+
+static int cpuMode, hintCount;
+static PVOID hinted[8];
+int WkCpuServiceRead(unsigned int leaf, unsigned int words[4])
+{
+    memset(words, 0, 4 * sizeof(*words));
+    if (!cpuMode)
+        return 0;
+    if (leaf == 0) {
+        words[0] = 2;
+        words[1] = 0x756e6547;
+        words[2] = 0x6c65746e;
+        words[3] = 0x49656e69;
+    } else if (leaf == 1) {
+        words[3] = cpuMode == 1 ? 0 : cpuMode == 3 ? 0x02000000 : 0x03000000;
+    } else if (leaf == 2) {
+        words[0] = 0x0000f101;
+        words[1] = 0x80000022;
+        if (cpuMode != 4) words[2] = 0x22;
+    }
+    return 1;
+}
+
+void WkCpuServiceHint(PVOID address)
+{
+    if (hintCount < 8) hinted[hintCount] = address;
+    ++hintCount;
+}
+
+static void cpuServices(void)
+{
+    ULONG (*alignment)(void) = find("KeGetRecommendedSharedDataAlignment");
+    VOID (FASTCALL *hint)(PVOID, ULONG) = find("RtlPrefetchMemoryNonTemporal");
+    unsigned char bytes[300];
+    CHECK(alignment() == 64);
+    hint(bytes, sizeof(bytes));
+    cpuMode = 1;
+    CHECK(alignment() == 128);
+    hint(bytes, sizeof(bytes));
+    cpuMode = 3;
+    hint(bytes, sizeof(bytes));
+    CHECK(!hintCount);
+    cpuMode = 4;
+    CHECK(alignment() == 64);
+    cpuMode = 2;
+    hint(bytes, 0);
+    CHECK(hintCount == 1 && hinted[0] == bytes);
+    hintCount = 0;
+    hint(bytes, sizeof(bytes));
+    CHECK(hintCount == 3 && hinted[0] == bytes && hinted[1] == bytes + 128 &&
+          hinted[2] == bytes + 256);
 }
 
 static void numbers(void)
@@ -324,6 +437,7 @@ static void wdm120(void)
                                            "IoWMIDeviceObjectToInstanceName", NULL };
     GUID guid = { 1, 2, 3, { 4, 5, 6, 7, 8, 9, 10, 11 } };
     PVOID object = (PVOID)&guid, p, q;
+    DRIVER_OBJECT driver = {0};
     ULONG flags = 7;
     int i;
     CHECK(((OPEN)find("IoWMIOpenBlock"))(&guid, 1, &object) == (NTSTATUS)0xc0000295 && object == NULL);
@@ -340,6 +454,7 @@ static void wdm120(void)
     CHECK(((CALL5)find("WmiQueryTraceInformation"))(NULL, NULL, NULL, NULL, NULL) == STATUS_NOT_SUPPORTED);
     CHECK(!((BOOLEAN (*)(ULONG))find("ExVerifySuite"))(4));
     CHECK(((ULONG (*)(PVOID))find("MmIsDriverVerifying"))(NULL) == 0);
+    CHECK(((ULONG (*)(PDRIVER_OBJECT))find("MmIsDriverVerifying"))(&driver) == 0);
     CHECK(((NTSTATUS (*)(PULONG))find("MmIsVerifierEnabled"))(&flags) == STATUS_NOT_SUPPORTED && flags == 0);
     CHECK(((NTSTATUS (*)(PVOID, ULONG))find("MmAddVerifierThunks"))(NULL, 0) == STATUS_NOT_SUPPORTED);
     CHECK(((NTSTATUS (*)(PVOID, ULONG))find("MmProtectMdlSystemAddress"))(NULL, 2) == STATUS_NOT_SUPPORTED);
@@ -358,6 +473,79 @@ static void wdm120(void)
     failAt = 0;
 }
 
+static NTSTATUS NTAPI checkCallHold(PVOID structure, PVOID context)
+{
+    PVOID *self = context;
+    (void)structure;
+    ++callbackCalls;
+    CHECK(!holding && callHolds == 1 && callEnters == callLeaves + 1);
+    if (self) {
+        CHECK(WkNotifyRemoveEx(*self) == STATUS_SUCCESS);
+        CHECK(WkNotifyRemoveEx(*self) == STATUS_INVALID_PARAMETER);
+        CHECK(callHolds == 1 && driverRefs == 1);
+    }
+    return STATUS_SUCCESS;
+}
+
+static void rundownCalls(void)
+{
+    static char target;
+    PDRIVER_OBJECT driver = (PDRIVER_OBJECT)&callDriver;
+    PVOID reg;
+    long before = nonpagedOut;
+    CHECK(!callEnters && !callLeaves && !driverRefs);
+    WhApproximate600 = TRUE;
+    WhSystemLevel = WH_LEVEL_600;
+
+    CHECK(WkNotifyAdd(WK_NOTIFY_TARGET, NULL, &target, NULL, driver,
+        checkCallHold, NULL, FALSE, &reg) == STATUS_SUCCESS);
+    CHECK(WkNotifyTarget(&target, WK_TARGET_COMPLETE) == STATUS_SUCCESS);
+    CHECK(callEnters == 1 && callLeaves == 1 && callbackCalls == 1 && !callHolds);
+    CHECK(WkNotifyRemoveEx(reg) == STATUS_SUCCESS && nonpagedOut == before && !driverRefs);
+
+    CHECK(WkNotifyAdd(WK_NOTIFY_TARGET, NULL, &target, NULL, driver,
+        checkCallHold, &reg, FALSE, &reg) == STATUS_SUCCESS);
+    CHECK(WkNotifyTarget(&target, WK_TARGET_COMPLETE) == STATUS_SUCCESS);
+    CHECK(callEnters == 2 && callLeaves == 2 && callbackCalls == 2 && !callHolds);
+    CHECK(nonpagedOut == before && !driverRefs);
+
+    refuseCall = 1;
+    CHECK(WkNotifyAdd(WK_NOTIFY_TARGET, NULL, &target, NULL, driver,
+        checkCallHold, NULL, FALSE, &reg) == STATUS_SUCCESS);
+    CHECK(WkNotifyTarget(&target, WK_TARGET_COMPLETE) == STATUS_SUCCESS);
+    CHECK(callEnters == 3 && callLeaves == 2 && callbackCalls == 2 && !callHolds);
+    CHECK(WkNotifyRemoveEx(reg) == STATUS_SUCCESS && nonpagedOut == before && !driverRefs);
+
+    /* Removal can win admission while the service lock is dropped. */
+    refuseCall = 0;
+    CHECK(WkNotifyAdd(WK_NOTIFY_TARGET, NULL, &target, NULL, driver,
+        checkCallHold, NULL, FALSE, &reg) == STATUS_SUCCESS);
+    removeOnEnter = reg;
+    CHECK(WkNotifyTarget(&target, WK_TARGET_COMPLETE) == STATUS_SUCCESS);
+    removeOnEnter = NULL;
+    CHECK(callEnters == 4 && callLeaves == 3 && callbackCalls == 2 && !callHolds);
+    CHECK(nonpagedOut == before && !driverRefs);
+}
+
+static void refusedRegistration(void)
+{
+    int option;
+    for (option = 0; option < 2; ++option) {
+        static char target;
+        PVOID reg = &target;
+        long before = nonpagedOut;
+        unsigned calls = callbackCalls;
+        WhApproximate600 = (BOOLEAN)option;
+        refuseRegistration = 1;
+        CHECK(WkNotifyAdd(WK_NOTIFY_TARGET, NULL, &target, NULL, (PDRIVER_OBJECT)&callDriver,
+            checkCallHold, NULL, FALSE, &reg) == STATUS_DELETE_PENDING);
+        CHECK(!reg && nonpagedOut == before && !driverRefs);
+        CHECK(WkNotifyTarget(&target, WK_TARGET_COMPLETE) == STATUS_SUCCESS && callbackCalls == calls);
+        refuseRegistration = 0;
+    }
+    WhApproximate600 = FALSE;
+}
+
 int main(void)
 {
     paged = mmap(NULL, ARENA, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -365,7 +553,10 @@ int main(void)
     numbers();
     notification();
     noMemory();
+    rundownCalls();
+    refusedRegistration();
     wdm120();
+    cpuServices();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d checks of the shared services over a spin lock that paged memory cannot be touched under: "
            "instance numbers, notification across threads, allocations that fail.\n", checks);

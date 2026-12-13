@@ -27,6 +27,58 @@ typedef __int64 WK_S64;
  * default under -Gz is stdcall (design record 0028, section 4.3). */
 #define WK_CDECL __cdecl
 
+#if defined(_M_AMD64)
+/* WDK 7.1 wdm.h declares the AMD64 port and interlocked intrinsics.
+ * Keep the compiler barriers that its READ_PORT and WRITE_PORT use. */
+#include <wdm.h>
+
+static __inline unsigned char WkCcInByte(unsigned short port)
+{
+    unsigned char v;
+    _ReadWriteBarrier();
+    v = __inbyte(port);
+    _ReadWriteBarrier();
+    return v;
+}
+static __inline unsigned short WkCcInWord(unsigned short port)
+{
+    unsigned short v;
+    _ReadWriteBarrier();
+    v = __inword(port);
+    _ReadWriteBarrier();
+    return v;
+}
+static __inline unsigned long WkCcInDword(unsigned short port)
+{
+    unsigned long v;
+    _ReadWriteBarrier();
+    v = __indword(port);
+    _ReadWriteBarrier();
+    return v;
+}
+static __inline void WkCcOutByte(unsigned short port, unsigned char v)
+{
+    _ReadWriteBarrier();
+    __outbyte(port, v);
+    _ReadWriteBarrier();
+}
+static __inline void WkCcOutWord(unsigned short port, unsigned short v)
+{
+    _ReadWriteBarrier();
+    __outword(port, v);
+    _ReadWriteBarrier();
+}
+static __inline void WkCcOutDword(unsigned short port, unsigned long v)
+{
+    _ReadWriteBarrier();
+    __outdword(port, v);
+    _ReadWriteBarrier();
+}
+
+/* The portable supplement uses the same 32-bit compare/exchange on AMD64. */
+#define WK_CMPXCHG(p, v, c) _InterlockedCompareExchange((volatile long *)(p), (long)(v), (long)(c))
+
+#else
 /* A routine holding an __asm block is opaque to MSVC's optimizer: no memory
  * access is moved across it, which gives the acquire and release order the
  * GCC branch asks for. The interlocked forms take 32-bit values; x86's lock
@@ -104,6 +156,7 @@ static __inline long WkCcDecrementResult(volatile long *p)
 #define WK_ADD_FETCH(p, v) (WK_FETCH_ADD(p, v) + (long)(v))
 /* Stores v when *p holds c; gives what *p held. */
 #define WK_CMPXCHG(p, v, c) WkCcCompareExchange((volatile long *)(p), (long)(v), (long)(c))
+#endif
 
 #elif defined(__GNUC__)
 
@@ -159,6 +212,37 @@ static __inline long WkCcDecrementResult(volatile int *p)
 
 #else
 #error "wkcc.h: no form for this compiler"
+#endif
+
+#if (defined(_MSC_VER) && defined(_M_IX86)) || defined(__i386__)
+/* The Intel486 added writable EFLAGS.AC, XADD and CMPXCHG. x86 only: the
+ * x64 stubs built with WDK 7.1 have no inline assembler and no caller. */
+static __inline int WkCcHasXadd(void)
+{
+    unsigned long changed;
+#if defined(_MSC_VER)
+    __asm {
+        pushfd
+        pop ecx
+        mov eax, ecx
+        xor eax, 40000h
+        push eax
+        popfd
+        pushfd
+        pop eax
+        push ecx
+        popfd
+        xor eax, ecx
+        mov changed, eax
+    }
+#else
+    unsigned long before;
+    __asm__ volatile ("pushfl; popl %0; movl %0, %1; xorl $0x40000, %1; pushl %1; popfl; pushfl; popl %1; pushl %0; popfl"
+                      : "=&r"(before), "=&r"(changed) : : "cc", "memory");
+    changed ^= before;
+#endif
+    return (changed & 0x40000UL) != 0;
+}
 #endif
 
 #endif

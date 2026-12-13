@@ -49,7 +49,7 @@ WPA_HS_UTILS = $(WPA_UP)/utils/wpabuf.c
 WPA_HS_HEADERS = $(wildcard $(WPA_UP)/ap/*.h $(WPA_UP)/eapol_auth/*.h $(WPA_UP)/radius/*.h)
 
 CHECK_TESTS += build/wpa_handshake_test
-build/wpa_handshake_test: qa/wpa_handshake_test.c qa/wpa_auth_glue.c qa/wpa_auth_glue.h \
+build/wpa_handshake_test: qa/wpa_handshake_test.c qa/wpa_auth_glue.c qa/wpa_auth_glue.h qa/wifi_fixture.h \
 		$(WPA_AUTH) $(WPA_HS_SUPP) $(WPA_HS_COMMON) $(WPA_CRYPTO) $(WPA_HS_CRYPTO) \
 		$(WPA_UTILS_HOST) $(WPA_HS_UTILS) $(WPA_HEADERS) $(WPA_HS_HEADERS) mk/wpa.mk | build
 	$(CC) $(WPA_DEFS) -DCONFIG_TESTING_OPTIONS $(WPA_SYSINC) -Iqa -std=gnu99 -O2 -Wall -Wextra -Werror -c qa/wpa_handshake_test.c -o build/wpa_handshake_test.o
@@ -84,16 +84,28 @@ wpa-door-alter:
 # its import list as the NDIS translators are.
 MSVC_IMAGES += build/WKNWPAP.SYS
 imports: build/WKNWPAP.SYS
+# The WDK 7.1 images are audited when built. Setup staging will require the door.
+NE_LE_IMAGES += build/WKNWPAPX64/WKNWPAP.SYS build/WKWLTESTX64/WKWLTEST.SYS
+imports: $(wildcard build/WKNWPAPX64/WKNWPAP.SYS)
 
 # WKNWPAP.SYS, the protocol door on Windows 2000 (record 0036, section 3.3):
 # its host test over a model of the system's NDIS.
 CHECK_TESTS += build/wknwpap_test
 build/wknwpap_test: qa/wknwpap_test.c qa/wkndis_kern.c qa/wkndis_kern.h qa/wknwpap_host/ndis.h \
 		ndis/wknwpap.c ndis/wkndwpa.c ndis/wknwpa.c ndis/wknwpa.h ndis/ndispure.h ndis/wkndwpa.h \
-		include/wknwpaif.h mk/wpa.mk | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -pthread -DWKN_DOOR_PROTOCOL \
+		include/wknwpaif.h qa/wkndis_host/ntddk.h mk/wpa.mk | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -pthread -DWKN_WPA_HOST_LLP64 -DWKN_DOOR_PROTOCOL -DWKN_DOOR_TEST \
 		-Iqa/wknwpap_host -Iqa/wkndis_host -Indis -Iqa \
 		qa/wknwpap_test.c qa/wkndis_kern.c ndis/wknwpap.c ndis/wkndwpa.c ndis/wknwpa.c -o $@
+
+# Compile the wire declarations in both Windows ABIs. The driver model
+# runs separately with 64-bit pointers and 32-bit Windows scalars.
+WPA_CC64 ?= x86_64-w64-mingw32-gcc
+check: build/ndis/wknwpa_layout32.o build/ndis/wknwpa_layout64.o
+build/ndis/wknwpa_layout32.o: qa/wknwpa_layout.c include/wknwpaif.h | build/ndis
+	$(CC32) $(DRIVER_CFLAGS) -DWKN_WPA_POINTER_BYTES=4 -c $< -o $@
+build/ndis/wknwpa_layout64.o: qa/wknwpa_layout.c include/wknwpaif.h | build/ndis
+	$(WPA_CC64) -std=c11 -Wall -Wextra -Werror -Iinclude -DWKN_WPA_POINTER_BYTES=8 -c $< -o $@
 
 CHECK_TESTS += build/wpadet_test
 build/wpadet_test: qa/wpadet_test.c wpa/wpadet.c wpa/wpadet.h mk/wpa.mk | build
@@ -118,9 +130,54 @@ rt-check: build/WPADET.EXE
 # build/wpa/libwkwpa.a (mk/wpaport.mk), and read from the build folder here as
 # the package's other images are.
 
-.PHONY: wpa-setup
+# The release embeds all three routes. Standalone wpa-setup defaults to WPA
+# alone and can still request only the XP x86 payload.
+WPA_WKN6XP ?= 0
+ifneq ($(filter package imports-package imports-wpa-setup,$(MAKECMDGOALS)),)
+override WPA_WKN6XP := 1
+override WPA_WKN6_EXTRA := 1
+endif
+WKN6_X86_KMDF_IDS = build/WKN6XP/WDFLDR.ID build/WKN6XP/WDF01000.ID
+ifeq ($(WPA_WKN6XP),1)
+WPA_WKN6_DEFINES += -DWITH_WKN6XP
+build/DESKTOP/WPA/SETUP.EXE: build/WKN6XP/WKN6.SYS build/WKN6XP/WKN6.ID $(WKN6_X86_KMDF_IDS)
+endif
+ifeq ($(WPA_WKN6_EXTRA),1)
+WPA_WKN6_DEFINES += -DWITH_WKN62K -DWITH_WKN6X64
+build/DESKTOP/WPA/SETUP.EXE: build/WKN62K/WKN6.SYS build/WKN62K/WKN6.ID $(WKN6_X86_KMDF_IDS)
+build/DESKTOP/WPA/SETUP.EXE: build/WKN6X64/WKN6.SYS build/WKN6X64/WKN6.ID
+endif
+
+build/WKN6XP/WKN6.ID: build/WKN6XP/WKN6.SYS
+build/WKN62K/WKN6.ID: build/WKN62K/WKN6.SYS | build/WKN62K
+build/WKN6X64/WKN6.ID: build/WKN6X64/WKN6.SYS | build/WKN6X64
+build/WKN6XP/WDFLDR.ID: build/WDFLDR.SYS | build/WKN6XP
+build/WKN6XP/WDF01000.ID: build/kmdf/x86/WDF01000.SYS | build/WKN6XP
+
+build/WKN6XP build/WKN62K build/WKN6X64:
+	mkdir -p $@
+
+build/WKN6XP/WKN6.ID build/WKN62K/WKN6.ID build/WKN6X64/WKN6.ID $(WKN6_X86_KMDF_IDS):
+	python3 -c "import hashlib,sys; d=open(sys.argv[1],'rb').read(); open(sys.argv[2],'w').write('%d:%s' % (len(d),hashlib.sha256(d).hexdigest().upper()))" $< $@
+
+.PHONY: wpa-setup wpa-setup-selection
 wpa-setup: build/DESKTOP/WPA/SETUP.EXE
-build/DESKTOP/WPA/SETUP.EXE: installer/wpasetup.nsi installer/setup_system.nsh build/WKWPA.EXE build/WKWPASVC.EXE \
-    build/WKNWPAP.SYS build/WKNWPA.VXD ndis/wknwpap.inf ndis/wknwpa.inf
+
+# Keep one output path for the launcher. Updating the selection file only
+# when its content changes forces a rebuild in either direction.
+build/DESKTOP/WPA/SELECTION: wpa-setup-selection
 	mkdir -p build/DESKTOP/WPA
-	makensis installer/wpasetup.nsi
+	@printf '%s\n' "$(WPA_WKN6_DEFINES)" | cmp -s - $@ || printf '%s\n' "$(WPA_WKN6_DEFINES)" > $@
+
+build/DESKTOP/WPA/SETUP.EXE: installer/wpasetup.nsi installer/setup_system.nsh installer/setup_ndis620.nsh \
+    installer/setup_wkn6xp.nsh installer/setup_sha256.nsh installer/setup_kmdf.nsh installer/desktop.nsi \
+    build/DESKTOP/WPA/SELECTION installer/check_wpa.py installer/kit_version.nsh resources/setup.ico \
+    build/HOSTCTL.EXE build/WKWPA.EXE build/WKWPASVC.EXE build/WKNWPAP.SYS build/WKNWPA.VXD build/WKNWPAPX64/WKNWPAP.SYS \
+    ndis/wknwpap.inf ndis/wknwpa64.inf ndis/wknwpa.inf \
+    ../scripts/check-imports.py ../scripts/imports/wknwpapx64-wknwpap.sys.allow
+	python3 -I -B installer/check_wpa.py
+	python3 -I -B ../scripts/check-imports.py build/WKNWPAPX64/WKNWPAP.SYS
+	mkdir -p build/DESKTOP/WPA
+	makensis $(WPA_WKN6_DEFINES) installer/wpasetup.nsi
+
+CHECK_SELFTESTS += qa/wpa_package.py

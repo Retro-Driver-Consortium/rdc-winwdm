@@ -53,7 +53,7 @@ typedef struct {
 } WK_VIDEO_READ;
 
 static WK_VIDEO_READ videoReads[WK_GATE_VIDEO_MAX_READS];
-static WK_GATE_TOKEN videoBindings[WK_GATE_MAX_HANDLES], videoTokens[WK_GATE_VIDEO_MAX_READS];
+static WK_GATE_TOKEN videoTokens[WK_GATE_VIDEO_MAX_READS];
 static ULONG videoCharge, videoServiceState;
 
 #ifdef WK_HOST_TEST
@@ -84,24 +84,13 @@ static BOOLEAN videoEqual(const VOID *left, const VOID *right, ULONG bytes)
     return TRUE;
 }
 
-static BOOLEAN videoRetired(const WK_GATE_TOKEN *t)
-{
-    return t->GenerationLow == 0xffffffffU && t->GenerationHigh == 0xffffffffU;
-}
-
-static VOID videoNext(WK_GATE_TOKEN *t, ULONG index)
-{
-    t->Slot = index + 1;
-    if (++t->GenerationLow == 0) ++t->GenerationHigh;
-}
-
 static WK_SLOT *videoSlot(const WK_GATE_TOKEN *t, ULONG process, ULONG kind)
 {
     WK_SLOT *s;
     if (!t->Slot || t->Slot > WK_GATE_MAX_HANDLES) return NULL;
     s = &slots[t->Slot - 1];
     if (s->State != SLOT_BOUND || s->Process != process || !s->VideoKind ||
-        (kind && s->VideoKind != kind) || !videoEqual(t, &videoBindings[t->Slot - 1], sizeof(*t))) return NULL;
+        (kind && s->VideoKind != kind) || !videoEqual(t, &bindingTokens[t->Slot - 1], sizeof(*t))) return NULL;
     return s;
 }
 
@@ -407,7 +396,7 @@ static VOID videoCount(const WK_DIOC *p, ULONG count)
 static ULONG videoCloseBinding(WK_DIOC *p, WK_SLOT *s)
 {
     ULONG lock = WkPlatDisable(), error = 0;
-    WK_GATE_TOKEN expected = videoBindings[s - slots];
+    WK_GATE_TOKEN expected = bindingTokens[s - slots];
     WkPlatRestore(lock);
     if (p->InBytes || p->OutBytes || p->Overlapped || !videoCountLock(p))
         return ERROR_INVALID_PARAMETER_;
@@ -432,11 +421,11 @@ static ULONG videoReserveOpen(WK_DIOC *p, ULONG kind, WK_SLOT **result)
     else if (inFlight >= WK_GATE_MAX_REQUESTS) error = ERROR_BUSY_;
     else {
         for (i = 0; i < WK_GATE_MAX_HANDLES; ++i)
-            if (slots[i].State == SLOT_FREE && !videoRetired(&videoBindings[i])) break;
+            if (slots[i].State == SLOT_FREE && !tokenRetired(&bindingTokens[i])) break;
         if (i == WK_GATE_MAX_HANDLES) error = ERROR_TOO_MANY_OPEN_FILES_;
         else {
             WK_SLOT *s = &slots[i];
-            videoNext(&videoBindings[i], i);
+            nextToken(&bindingTokens[i], i);
             ++inFlight;
             s->State = SLOT_OPENING;
             s->VideoKind = (UCHAR)kind;
@@ -457,7 +446,7 @@ static ULONG videoOpen(WK_DIOC *p, const VOID *input, WK_SLOT **reservation)
     WK_GATE_REQUEST r;
     WK_SLOT *parent = NULL;
     BOOLEAN pin = s->VideoKind == VIDEO_PIN;
-    WK_GATE_TOKEN *binding = &videoBindings[s - slots];
+    WK_GATE_TOKEN *binding = &bindingTokens[s - slots];
     UNICODE_STRING name;
     WCHAR path[(VIDEO_PREFIX_BYTES + sizeof(KSPIN_CONNECT) + sizeof(KS_DATAFORMAT_VIDEOINFOHEADER)) / sizeof(WCHAR)];
     ULONG access, i, error, lock, fixed = 0;
@@ -476,7 +465,7 @@ static ULONG videoOpen(WK_DIOC *p, const VOID *input, WK_SLOT **reservation)
         r.Kind = REQUEST_VIDEO_PIN;
     } else {
         if (p->InBytes < sizeof(*q) || q->NameBytes != p->InBytes - sizeof(*q) || q->NameBytes < 2 ||
-            q->NameBytes > WK_GATE_NAME_CHARS) return ERROR_INVALID_PARAMETER_;
+            q->NameBytes > WK_GATE_NAME_CHARS + 1) return ERROR_INVALID_PARAMETER_;
         r.Name = (PCHAR)(q + 1);
         if (r.Name[q->NameBytes - 1] || !nameValid(r.Name, q->NameBytes - 1)) return ERROR_INVALID_PARAMETER_;
         access = q->Access;
@@ -665,7 +654,7 @@ static ULONG videoSubmit(WK_DIOC *p, const WK_GATE_SUBMIT_IN *q)
     else if (charge > WK_GATE_VIDEO_MAX_LIVE - videoCharge || inFlight >= WK_GATE_MAX_REQUESTS) error = ERROR_BUSY_;
     else {
         for (i = 0; i < WK_GATE_VIDEO_MAX_READS; ++i)
-            if (!videoReads[i].Pin && !videoRetired(&videoTokens[i])) break;
+            if (!videoReads[i].Pin && !tokenRetired(&videoTokens[i])) break;
         error = i == WK_GATE_VIDEO_MAX_READS ? ERROR_BUSY_ : 0;
     }
     if (error) {
@@ -682,7 +671,7 @@ static ULONG videoSubmit(WK_DIOC *p, const WK_GATE_SUBMIT_IN *q)
     r->Charge = charge;
     r->Preparing = TRUE;
     copy(r->Extents, sizes, q->Count * sizeof(*sizes));
-    videoNext(&videoTokens[i], i);
+    nextToken(&videoTokens[i], i);
     ++s->VideoRefs;
     ++inFlight;
     videoCharge += charge;
@@ -858,17 +847,6 @@ static ULONG videoEnd(WK_DIOC *p, const WK_GATE_READ_IN *q, ULONG disposition)
     return error;
 }
 
-/* Record 0053 requires live aliasing and blocked-exit readings before
- * the release image can advertise video. The test image obtains them. */
-static BOOLEAN videoEnabled(VOID)
-{
-#ifdef WK_GATE_VIDEO_TEST
-    return TRUE;
-#else
-    return FALSE;
-#endif
-}
-
 static ULONG videoInput(WK_DIOC *p, WK_SLOT **opening)
 {
     union {
@@ -881,6 +859,7 @@ static ULONG videoInput(WK_DIOC *p, WK_SLOT **opening)
     WK_GATE_VIDEO_HEADER *q = &fixed.Header;
     union {
         ULONGLONG Align;
+        UCHAR Filter[sizeof(WK_GATE_FILTER_IN) + WK_GATE_NAME_CHARS + 1];
         UCHAR Bytes[4 + sizeof(WK_GATE_PROPERTY_IN) + sizeof(KSP_PIN) +
             sizeof(KSMULTIPLE_ITEM) + sizeof(KS_DATARANGE_VIDEO)];
     } large;
@@ -899,7 +878,7 @@ static ULONG videoInput(WK_DIOC *p, WK_SLOT **opening)
     if (p->InBytes < sizeof(*q)) return ERROR_INVALID_PARAMETER_;
     switch (p->Code) {
     case WK_GATE_VIDEO_OPEN_FILTER:
-        if (p->InBytes > sizeof(WK_GATE_FILTER_IN) + WK_GATE_NAME_CHARS) return ERROR_INVALID_PARAMETER_;
+        if (p->InBytes > sizeof(large.Filter)) return ERROR_INVALID_PARAMETER_;
         break;
     case WK_GATE_VIDEO_OPEN_PIN:
         if (p->InBytes > sizeof(WK_GATE_PIN_IN) + sizeof(KSPIN_CONNECT) + sizeof(KS_DATAFORMAT_VIDEOINFOHEADER))
@@ -912,7 +891,9 @@ static ULONG videoInput(WK_DIOC *p, WK_SLOT **opening)
         if (p->InBytes > sizeof(fixed)) return ERROR_INVALID_PARAMETER_;
         break;
     }
-    if (p->Code <= WK_GATE_VIDEO_PROPERTY)
+    if (p->Code == WK_GATE_VIDEO_OPEN_FILTER)
+        q = (WK_GATE_VIDEO_HEADER *)large.Filter;
+    else if (p->Code <= WK_GATE_VIDEO_PROPERTY)
         q = (WK_GATE_VIDEO_HEADER *)(large.Bytes + 4); /* align the property tail */
     if (fetch(q, p->In, p->InBytes)) {
         if (q->Version != WK_GATE_VIDEO_LEVEL) error = VIDEO_REVISION;
@@ -940,6 +921,16 @@ static ULONG videoInput(WK_DIOC *p, WK_SLOT **opening)
         }
     }
     return error;
+}
+
+/* Record 0053 requires blocked-call rundown before release admission. */
+static BOOLEAN videoEnabled(VOID)
+{
+#ifdef WK_GATE_VIDEO_TEST
+    return TRUE;
+#else
+    return FALSE;
+#endif
 }
 
 static ULONG videoControl(WK_DIOC *p)

@@ -49,6 +49,117 @@ unsigned long WkWpaLinkList(const WKWPA_DOOR_OPS *ops, void *ctx,
     return WKN_WPA_OK;
 }
 
+unsigned long WkWpaLinkBinding(const WKWPA_DOOR_OPS *ops, void *ctx, unsigned long adapter,
+                               char name[WKN_WPA_NAME])
+{
+    void *handle;
+    WKN_WPA_BINDING_REQUEST req;
+    WKN_WPA_BINDING_REPLY reply;
+    unsigned long outLength = 0;
+
+    name[0] = 0;
+    handle = ops->Open(ctx, "LIST");
+    if (!handle)
+        return WKN_WPA_RESOURCES;
+    req.Adapter = adapter;
+    memset(&reply, 0, sizeof reply);
+    if (!ops->Control(ctx, handle, WKN_WPA_BINDING, &req, sizeof req, &reply, sizeof reply, &outLength)) {
+        ops->Close(ctx, handle);
+        return WKN_WPA_RESOURCES;
+    }
+    ops->Close(ctx, handle);
+    if (outLength < sizeof reply.Reply)
+        return WKN_WPA_RESOURCES;
+    if (reply.Reply.Result != WKN_WPA_OK)
+        return reply.Reply.Result;
+    if (outLength < sizeof reply)
+        return WKN_WPA_RESOURCES;
+    if (!memchr(reply.Name, 0, sizeof reply.Name))
+        return WKN_WPA_REFUSED;
+    memcpy(name, reply.Name, WKN_WPA_NAME);
+    return WKN_WPA_OK;
+}
+
+unsigned long WkWpaLinkHolding(WKWPA_LINK *link, WKN_WPA_HOLDING_REPLY *out)
+{
+    WKN_WPA_HOLDING_REPLY reply;
+    unsigned long outLength;
+    int tries;
+    memset(out, 0, sizeof *out);
+    if (!link->Control)
+        return WKN_WPA_RESOURCES;
+    for (tries = 0;; ++tries) {
+        memset(&reply, 0, sizeof reply);
+        outLength = 0;
+        if (!link->Ops->Control(link->Ctx, link->Control, WKN_WPA_HOLDING, 0, 0, &reply, sizeof reply, &outLength))
+            return WKN_WPA_RESOURCES;
+        if (outLength < sizeof reply.Reply)
+            return WKN_WPA_RESOURCES;
+        /* the returned binding's address still being asked by the door */
+        if (reply.Reply.Result != WKN_WPA_PROBING || tries + 1 >= WKWPA_HOLDING_TRIES)
+            break;
+        if (link->Pause)
+            link->Pause(link->Ctx);
+    }
+    if (reply.Reply.Result != WKN_WPA_OK)
+        return reply.Reply.Result;
+    if (outLength < sizeof reply || !reply.Generation || !memchr(reply.Name, 0, sizeof reply.Name))
+        return WKN_WPA_RESOURCES;
+    memcpy(out, &reply, sizeof reply);
+    return WKN_WPA_OK;
+}
+
+unsigned long WkWpaLinkTakeHold(WKWPA_LINK *link, unsigned long adapter)
+{
+    WKN_WPA_HOLDING_REPLY holding;
+    unsigned long result = WkWpaLinkHolding(link, &holding);
+    if (result != WKN_WPA_OK)
+        return result;
+    /* given another binding between the gate and this answer: not the one
+     * asked about */
+    if (holding.Adapter != adapter || (holding.Flags & WKN_WPA_HOLDING_HELD))
+        return WKN_WPA_NO_ADAPTER;
+    link->Binding = holding.Generation;
+    return WKN_WPA_OK;
+}
+
+unsigned long WkWpaLinkResume(WKWPA_LINK *link, unsigned long generation)
+{
+    WKN_WPA_RESUME_REQUEST req;
+    WKN_WPA_REPLY reply;
+    unsigned long outLength = 0;
+    req.Generation = generation;
+    if (!link->Control ||
+        !link->Ops->Control(link->Ctx, link->Control, WKN_WPA_RESUME, &req, sizeof req, &reply, sizeof reply, &outLength))
+        return WKN_WPA_RESOURCES;
+    if (outLength < sizeof reply)
+        return WKN_WPA_RESOURCES;
+    if (reply.Result == WKN_WPA_OK)
+        link->Binding = generation;
+    return reply.Result;
+}
+
+void WkWpaLinkFence(WKWPA_LINK *link)
+{
+    link->Fenced = 1;
+}
+
+/* Whether a radio write may reach the door now: not once fenced, and only
+ * when the gate, asked now, allows it. */
+static int writeAllowed(WKWPA_LINK *link)
+{
+    if (link->Fenced)
+        return 0;
+    /* withdrawn: nothing reaches the radio, the session kept dormant */
+    if (link->Withdrawn)
+        return 0;
+    if (link->Gate && !link->Gate(link->GateCtx)) {
+        link->Fenced = 1;
+        return 0;
+    }
+    return 1;
+}
+
 unsigned long WkWpaLinkOpen(WKWPA_LINK *link, const WKWPA_DOOR_OPS *ops, void *ctx, unsigned long adapter)
 {
     WKN_WPA_OPEN_REQUEST req;
@@ -67,10 +178,19 @@ unsigned long WkWpaLinkOpen(WKWPA_LINK *link, const WKWPA_DOOR_OPS *ops, void *c
     link->Epoch = 0;
     link->Open = 0;
     link->SetupOids = 0;
+    link->Fenced = 0;
+    link->Withdrawn = 0;
+    link->Binding = 0;
 
     control = ops->Open(ctx, "OPEN");
     if (!control)
         return WKN_WPA_RESOURCES;
+    /* Ownership asked immediately before the control that takes the
+     * adapter (section 3.11): a refusal opens no session. */
+    if (!writeAllowed(link)) {
+        ops->Close(ctx, control);
+        return WKN_WPA_REFUSED;
+    }
     req.Adapter = adapter;
     outLength = 0;
     if (!ops->Control(ctx, control, WKN_WPA_OPEN, &req, sizeof req, &reply, sizeof reply, &outLength)) {
@@ -207,6 +327,9 @@ static unsigned long oidControl(WKWPA_LINK *link, unsigned long oid, int set, un
     unsigned long result = WKN_WPA_RESOURCES;
 
     for (tries = 0; tries < RESET_TRIES; ++tries) {
+        /* every Set, a retry included, asks the gate first */
+        if (set && !writeAllowed(link))
+            return WKN_WPA_REFUSED;
         result = oidOnce(link, oid, set, buffer, length, done, needed, ndisStatus);
         if (result == WKN_WPA_EPOCH_ENDED || result == WKN_WPA_EARLIER_FAILED) {
             WkWpaLinkEpoch(link);             /* the attempt is over: a fresh epoch for the next */
@@ -254,6 +377,8 @@ static unsigned long sendOnce(WKWPA_LINK *link, const unsigned char *frame, unsi
     if (length > WKN_WPA_MAX_FRAME)
         return WKN_WPA_BAD_REQUEST;
     for (tries = 0; tries < RESET_TRIES; ++tries) {
+        if (!writeAllowed(link))
+            return WKN_WPA_REFUSED;
         req.Epoch = link->Epoch;
         req.Length = length;
         memcpy(link->Scratch, &req, sizeof req);

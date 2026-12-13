@@ -4,6 +4,7 @@
 # Every row is a name of WINWDM.386's export tables (src/qa/standin_names.py checks it); whether NT 3.1 to 4.0
 # export them is not asked: this image is not for NT, where src/build/PORTCLS.SYS stays.
 
+hal.dll!KeGetCurrentIrql   Selects synchronous or deferred teardown.
 hal.dll!KeLowerIrql
 hal.dll!KeQueryPerformanceCounter
 hal.dll!KeRaiseIrql
@@ -17,6 +18,9 @@ hal.dll!WRITE_PORT_UCHAR
 ntoskrnl.exe!ExAllocatePool
 ntoskrnl.exe!ExFreePool
 ntoskrnl.exe!ExInterlockedAddUlong
+ntoskrnl.exe!ExQueueWorkItem   Defers teardown to PASSIVE_LEVEL.
+ntoskrnl.exe!IoAcquireCancelSpinLock   Serializes stream IRP cancellation.
+ntoskrnl.exe!IoAllocateIrp   Builds a synchronous KS DRM property request.
 ntoskrnl.exe!IoAllocateMdl
 ntoskrnl.exe!IoAttachDeviceToDeviceStack
 ntoskrnl.exe!IoConnectInterrupt
@@ -25,7 +29,9 @@ ntoskrnl.exe!IoDeleteDevice
 ntoskrnl.exe!IoDetachDevice
 ntoskrnl.exe!IoDisconnectInterrupt
 ntoskrnl.exe!IoFileObjectType
+ntoskrnl.exe!IoFreeIrp   Frees the completed KS DRM request.
 ntoskrnl.exe!IoFreeMdl
+ntoskrnl.exe!IoGetRelatedDeviceObject   Finds the KS target for file-object forwarding.
 ntoskrnl.exe!IoGetDeviceProperty
 ntoskrnl.exe!IoGetDmaAdapter
 ntoskrnl.exe!IoOpenDeviceRegistryKey
@@ -60,6 +66,7 @@ ntoskrnl.exe!MmUnlockPages
 ntoskrnl.exe!MmUnmapLockedPages
 ntoskrnl.exe!ObDereferenceObject
 ntoskrnl.exe!ObReferenceObjectByHandle
+ntoskrnl.exe!ObReferenceObjectByPointer   Holds the device across deferred pin close.
 ntoskrnl.exe!ObfDereferenceObject
 ntoskrnl.exe!RtlEqualUnicodeString
 ntoskrnl.exe!RtlInitUnicodeString
@@ -69,6 +76,7 @@ ntoskrnl.exe!ZwCreateKey
 ntoskrnl.exe!ZwDeleteKey
 ntoskrnl.exe!ZwEnumerateKey
 ntoskrnl.exe!ZwEnumerateValueKey
+ntoskrnl.exe!ZwOpenKey
 ntoskrnl.exe!ZwQueryKey
 ntoskrnl.exe!ZwQueryValueKey
 ntoskrnl.exe!ZwSetValueKey

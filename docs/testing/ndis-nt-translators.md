@@ -121,3 +121,32 @@ Not read: whether the systems' NDIS runs a serialized miniport's timer during it
 On NT 4.0 (an emulator reading of a guest, single), the network set-up's start of the network stopped the system with STOP 0xA in `NDIS.SYS` with `WKNDIS3.SYS` on the stack: `NDIS.SYS` runs `KeSynchronizeExecution` on the miniport block's interrupt object, which is NULL for a miniport that never called `NdisMRegisterInterrupt`, for each non-NULL disable and enable handler, because `wkn3mini.c` had registered all four interrupt handlers as no-ops. The four are now left NULL in `wkn3mini.c` and `wkn95.c` (record 0030, section 3.7); `wkn51.c` already wraps a handler only when the hosted miniport supplied it.
 
 `src/qa/wkn3mini_test.c` builds `wkn3mini.c`'s `DriverEntry` for the build host over fakes of the system's NDIS names and fails when the characteristics it registers carry a disable, enable, handle-interrupt or ISR handler while no interrupt has been registered; against the code before the change it failed four checks. `wkn95_test`'s registration check holds the same for the Windows 95 build. That the system then runs on NT 4.0 is not read here.
+
+## WKNDIS3 pended OIDs in QEMU
+
+Build commit `7c907b8b6`. Each row is a single QEMU reading. The fixture
+checked pended queries, a short query, a pended set, reset with an OID
+outstanding, an induced late completion during reset, a recovery query,
+and an idle reset. Query and set completions ran at DISPATCH_LEVEL. On all
+three guests native NDIS aborted the outstanding request. WKNDIS3 issued
+no late completion and the request buffer kept its canary. The fixture's
+device reset returned `NDIS_STATUS_FAILURE`, including in the idle control.
+The recovery query passed.
+
+| Job | Guest | Machine | Exit | Verdict | `result.json` SHA-256 | Guest `NDIS.SYS` SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `wwapprox3-oidp-nt35-1` | NT 3.50, build 807 | Box 3 | 0 | PASS, 61/61 fixture checks | `fbc4f62a0ed51e96e9b0f135b827fffd8deb212671ad77bfc9238f14d333cb12` | `fa392210418f6a5977ea8117d49b4d6a0b4cfc7d4fcc436fca2e3defdd6a5543` |
+| `wwapprox3-oidp-nt351-3` | NT 3.51, build 1057 | Box 2 | 0 | PASS, 61/61 fixture checks | `fbc4f62a0ed51e96e9b0f135b827fffd8deb212671ad77bfc9238f14d333cb12` | `948d3c6feee3f80b98da5b40a254f7047b044a0bcc9be23739a460d7cfc5ab1b` |
+| `wwapprox3-oidp-nt4-4` | NT 4.0, build 1381 | Box 2 | 0 | PASS, 61/61 fixture checks | `fbc4f62a0ed51e96e9b0f135b827fffd8deb212671ad77bfc9238f14d333cb12` | `a3bed6918984d77df962b30ecd3dfc47ade5f1d26f1618381fed3c98b5562497` |
+
+The three rows share one SHA-256 because the queue-level `result.json`
+record has identical content for all three jobs, and the guest `NDIS.SYS`
+SHA-256 identifies each guest.
+
+**Not read:** real hardware (each reading is QEMU's `usb-net` behind
+`qemu-xhci`); a reset that finds the host's answer back and not yet
+delivered by the timer; an earlier request's answer arriving while a
+later request is outstanding; a halt or a withdrawal with a forwarded
+OID outstanding; traffic and a replug on these images; which step of the
+fixture's device reset fails. The protocol and the hosted miniport of
+the fixture are kept outside the repository.

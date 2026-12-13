@@ -59,6 +59,7 @@ typedef struct { HANDLE UniqueProcess, UniqueThread; } CLIENT_ID, *PCLIENT_ID;
 
 #define TRUE 1
 #define FALSE 0
+#define HIGH_LEVEL 31
 #define PASSIVE_LEVEL 0
 #define APC_LEVEL 1
 #define DISPATCH_LEVEL 2
@@ -137,7 +138,14 @@ typedef struct _KTIMER {
     struct _KDPC *Dpc;
     ULONG Period;
 } KTIMER, *PKTIMER;
-typedef struct _KWAIT_BLOCK { LIST_ENTRY WaitListEntry; } KWAIT_BLOCK, *PKWAIT_BLOCK;
+typedef struct _KWAIT_BLOCK {
+    LIST_ENTRY WaitListEntry;
+    struct _KTHREAD *Thread;
+    PVOID Object;
+    struct _KWAIT_BLOCK *NextWaitBlock;
+    USHORT WaitKey;
+    USHORT WaitType;
+} KWAIT_BLOCK, *PKWAIT_BLOCK;
 typedef VOID (*PKSTART_ROUTINE)(PVOID);
 typedef VOID (*PWORKER_THREAD_ROUTINE)(PVOID);
 typedef struct _WORK_QUEUE_ITEM { LIST_ENTRY List; PWORKER_THREAD_ROUTINE WorkerRoutine; PVOID Parameter; }

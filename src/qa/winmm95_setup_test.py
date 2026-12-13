@@ -3,7 +3,6 @@
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
-from configparser import ConfigParser
 from pathlib import Path
 import re
 import sys
@@ -20,9 +19,12 @@ class Setup:
     def __init__(self):
         source = (SRC / "installer/winmm95.nsh").read_text()
         self.constants = dict(re.findall(r'^!define (\w+) "([^"]+)"', source, re.M))
-        self.constants["PREFIX"] = ""
+        self.constants["WINMM95_PRESENTATIONS"] = self.constants["WINMM95"] + r"\Presentations"
         self.code = {
-            name.replace("${PREFIX}", ""): [line.split(";", 1)[0].strip() for line in body.splitlines()]
+            name.replace("${PREFIX}", prefix): [
+                line.replace("${PREFIX}", prefix).split(";", 1)[0].strip() for line in body.splitlines()
+            ]
+            for prefix in ("", "un.")
             for name, body in re.findall(r"^Function (\S+)\n(.*?)^FunctionEnd$", source, re.M | re.S)
         }
         self.values = {"WINDIR": "WINDOWS", "SYSDIR": "SYSTEM", "INSTDIR": "KIT"}
@@ -36,6 +38,7 @@ class Setup:
         self.files = {"KIT\\AUDIO\\" + DRIVER}
         self.pending = ["[rename]\r\n", "NUL=OTHER.DRV\r\n"]
         self.fail = None
+        self.retire_requested = False
 
     def media(self, marker=DRIVER):
         self.devnode = True
@@ -49,6 +52,10 @@ class Setup:
     def remove_media(self, cmd):
         executable = SYSTEM_COPY if SYSTEM_COPY in self.files else "KIT\\AUDIO\\" + DRIVER
         actual = self.expand(cmd)
+        if actual.endswith(",REMOVEMEDIA RETIRE"):
+            assert "Enabled" not in self.registry
+            self.retire_requested = True
+            return
         assert actual == f'"WINDOWS\\RUNDLL.EXE" {executable},REMOVEMEDIA 0000', actual
         assert self.registry["MediaClass"] == r"MEDIA\0003"
         if not self.remove_veto:
@@ -95,8 +102,8 @@ class Setup:
             elif op == "StrLen":
                 self.values[var] = str(len(a[1]))
             elif op == "IntOp":
-                self.values[var] = str(int(a[1]) + int(a[3]))
-                assert a[2] == "+"
+                self.values[var] = str(int(a[1]) + (int(a[3]) if a[2] == "+" else -int(a[3])))
+                assert a[2] in ("+", "-")
             elif op == "IntCmp":
                 jump = a[2 + (0 if int(a[0]) == int(a[1]) else 1 if int(a[0]) < int(a[1]) else 2)]
             elif op == "Goto":
@@ -123,9 +130,19 @@ class Setup:
                 self.error |= a[3] not in key
             elif op.startswith("WriteReg"):
                 assert a[1] == self.constants["WINMM95"]
-                self.registry[a[2]] = a[3]
+                if self.fail == a[2]:
+                    self.error = True
+                else:
+                    self.registry[a[2]] = a[3]
+            elif op == "DeleteRegValue":
+                self.error |= self.registry.pop(a[2], None) is None
             elif op == "DeleteRegKey":
-                if a[1] == self.constants["WINMM95"]:
+                if a[0] == "/ifempty":
+                    registry = a[2]
+                    values = self.registry if registry == self.constants["WINMM95"] else self.keys.get(registry)
+                    if not values and not any(key.startswith(registry + "\\") for key in self.keys):
+                        self.keys.pop(registry, None)
+                elif a[1] == self.constants["WINMM95"]:
                     self.registry.clear()
                 elif a[1] == self.fail:
                     self.error = True
@@ -134,18 +151,27 @@ class Setup:
                     self.delete_class()
             elif op == "ReadINIStr":
                 self.values[var] = self.profile.get(a[3], "")
-            elif op == "WriteINIStr":
-                if a[2] == self.fail:
+            elif op == "DeleteINIStr":
+                if self.fail == a[2]:
                     self.error = True
                 else:
-                    self.profile[a[2]] = a[3]
-            elif op == "DeleteINIStr":
-                self.profile.pop(a[2])
+                    self.profile.pop(a[2])
             elif op == "IfFileExists":
                 jump = a[1] if a[0] in self.files else (a[2] if len(a) > 2 else "0")
             elif op == "CopyFiles":
                 assert a[1] in self.files
-                self.files.add(SYSTEM_COPY)
+                if self.fail == "CopyFiles":
+                    self.error = True
+                else:
+                    self.files.add(SYSTEM_COPY)
+            elif op == "Rename":
+                if self.locked or a[0] not in self.files or a[1] in self.files:
+                    self.error = True
+                else:
+                    self.files.remove(a[0])
+                    self.files.add(a[1])
+            elif op == "Sleep":
+                pass
             elif op == "Delete":
                 if not self.locked:
                     self.files.discard(a[-1])
@@ -170,22 +196,29 @@ class Setup:
 
 
 def selftest():
-    inf = ConfigParser(interpolation=None, strict=False, allow_no_value=True)
-    inf.read(SRC / "mmdrv/wdmwav16.inf")
-    assert inf["WdmWinmm.Software"]["MediaType"] == "Software"
-    assert inf["WdmWinmm.Software"]["CopyFiles"] == inf["WdmWinmm.Install"]["CopyFiles"]
-    assert inf["WdmWinmm.Install"]["AddReg"] == "WdmWinmm.AddReg"
-    assert inf["WdmWinmm.Install.HW"]["AddReg"] == "WdmWinmm.Hardware"
     raw = (SRC / "mmdrv/wdmwav16.inf").read_text()
-    for subclass in ("wave", "midi"):
-        assert f"HKR,Drivers\\{subclass},Driver,,{DRIVER}" in raw
+    assert "[Manufacturer]" not in raw and "[Version]" not in raw
+    assert not re.search(r"^\s*HKR\s*,\s*Drivers\\(?:wave|midi)\s*,\s*Driver\b", raw, re.M | re.I)
+    setup = Setup()
+    assert "Call Winmm95Retire" in setup.code["Winmm95Install"]
+    assert "Call Winmm95Retire" in setup.code["Winmm95Remove"]
+    setup.code["test"] = ['DeleteRegValue HKLM "${WINMM95}" "Owned"']
+    setup.registry["Owned"] = "1"
+    setup.run("test")
+    assert not setup.error and "Owned" not in setup.registry
+    setup.run("test")
+    assert setup.error
+    setup.registry["Owned"] = "1"
+    setup.run("test")
+    assert setup.error and "Owned" not in setup.registry
+    assert "WriteINIStr" not in (SRC / "installer/winmm95.nsh").read_text()
 
     desktop = (SRC / "installer/desktop.nsi").read_text()
     gate = ('${GetOptions} $0 "/Winmm95Test" $1\n'
             '      IfErrors winmm95_staged\n      Call Winmm95Install\n'
             '      IfErrors rollback\n      winmm95_staged:')
     assert gate in desktop
-    assert "${AndIf} $Winmm95Made == 1\n      Call Winmm95Remove" in desktop
+    assert "${AndIf} $Winmm95Made == 1\n      Call Winmm95Rollback" in desktop
 
     setup = Setup()
     setup.devnode = True
@@ -195,23 +228,77 @@ def selftest():
     assert setup.error and setup.profile == setup.native
 
     setup = Setup()
-    setup.fail = "midi1"
+    setup.fail = "Staged"
+    setup.run("Winmm95Install")
+    assert setup.error and "Winmm95Made" not in setup.values
+    assert not setup.registry and SYSTEM_COPY not in setup.files
+
+    setup = Setup()
+    setup.files.add(SYSTEM_COPY)
+    setup.run("Winmm95Install")
+    assert setup.error and SYSTEM_COPY in setup.files and not setup.registry
+
+    setup = Setup()
+    setup.media()
+    setup.registry = {"Owned": "1", "Wave": "wave1", "Midi": "midi1"}
+    setup.profile.update({"wave1": "new-native.drv", "midi1": DRIVER})
+    legacy_profile = setup.profile.copy()
+    legacy_keys = {key: values.copy() for key, values in setup.keys.items()}
+    legacy_registry = setup.registry.copy()
+    old = r"SYSTEM\WKWAVOLD.DRV"
+    setup.fail = "CopyFiles"
     setup.run("Winmm95Install")
     assert setup.error and setup.values["Winmm95Made"] == "1"
-    assert setup.profile == {**setup.native, "wave1": DRIVER}
-    setup.run("Winmm95Remove")
-    assert not setup.error and not setup.registry and setup.profile == setup.native
-    assert SYSTEM_COPY not in setup.files
+    assert old in setup.files and SYSTEM_COPY not in setup.files
+    setup.run("Winmm95Rollback")
+    assert not setup.error and SYSTEM_COPY in setup.files and old not in setup.files
+    assert setup.registry == legacy_registry and setup.profile == legacy_profile and setup.keys == legacy_keys
+
+    setup.files.add(old)
+    setup.registry["Backup"] = "1"
+    setup.fail = None
+    setup.run("Winmm95Install")
+    assert not setup.error and "Enabled" not in setup.registry and setup.devnode
+    setup.fail = "midi1"
+    setup.run("Winmm95Commit")
+    assert setup.error and setup.registry["Staged"] == "1" and "Enabled" not in setup.registry
+    assert setup.profile == legacy_profile and not setup.devnode
+    setup.fail = "Enabled"
+    setup.run("Winmm95Commit")
+    assert setup.error and setup.registry["Staged"] == "1" and "Enabled" not in setup.registry
+    assert setup.profile == {**setup.native, "wave1": "new-native.drv"}
+    setup.fail = None
+    setup.run("Winmm95Commit")
+    assert not setup.error and setup.registry["Enabled"] == "1"
+    assert old not in setup.files and "MediaClass" not in setup.registry and "Staged" not in setup.registry
+
+    setup = Setup()
+    setup.fail = "CopyFiles"
+    setup.run("Winmm95Install")
+    assert setup.error and setup.values["Winmm95Made"] == "1"
+    setup.run("Winmm95Rollback")
+    assert not setup.error and not setup.registry and SYSTEM_COPY not in setup.files
 
     setup = Setup()
     setup.run("Winmm95Install")
-    assert not setup.error and setup.profile == {**setup.native, "wave1": DRIVER, "midi1": DRIVER}
-    setup.profile["wave1"] = "new-native.drv"
+    assert not setup.error
+    setup.values = {k: v for k, v in setup.values.items() if not k.startswith("Winmm95")}
+    setup.run("Winmm95Install")
+    assert not setup.error and SYSTEM_COPY in setup.files
+    setup.run("Winmm95Commit")
+    assert not setup.error
+    setup.registry["Foreign"] = "keep"
+    journal = setup.constants["WINMM95_PRESENTATIONS"]
+    setup.keys[journal] = {"0001": r"WDMKIT\WINMM\00000001"}
+    setup.run("Winmm95Remove")
+    assert setup.error and setup.retire_requested and SYSTEM_COPY in setup.files
+    assert "Enabled" not in setup.registry
+    setup.keys[journal].clear()  # Simulate completion by the VxD.
     setup.locked = True
-    setup.files.add("WINDOWS\\WININIT.INI")
+    setup.files.add(r"WINDOWS\WININIT.INI")
     setup.run("Winmm95Remove")
     assert not setup.error and setup.reboot and setup.registry["Pending"] == SYSTEM_COPY
-    assert setup.profile == {**setup.native, "wave1": "new-native.drv"}
+    assert journal not in setup.keys and setup.registry["Foreign"] == "keep"
     assert setup.pending == ["[rename]\r\n", "NUL=OTHER.DRV\r\n", "NUL=" + SYSTEM_COPY + "\r\n"]
     setup.run("Winmm95Remove")
     assert not setup.error and len(setup.pending) == 3
@@ -220,9 +307,8 @@ def selftest():
     setup.files.remove(SYSTEM_COPY)
     setup.pending.pop()
     setup.run("Winmm95Remove")
-    assert not setup.error and not setup.registry
-    assert 'HKR,,WkWinmm95,,WDMWAV16.DRV' in raw
-    assert "Call un.Winmm95RemoveMedia\n    IfErrors keep\n    Call un.Winmm95Remove" in desktop
+    assert not setup.error and setup.registry == {"Foreign": "keep"}
+    assert "Call un.Winmm95Retire\n    IfErrors keep\n    Call un.Winmm95RemoveMedia" in desktop
     setup = Setup()
     setup.media(marker="foreign")
     setup.run("un.Winmm95RemoveMedia")
@@ -265,7 +351,7 @@ def selftest():
     setup.run("un.Winmm95RemoveMedia")
     setup.run("Winmm95Remove")
     assert not setup.error and not setup.registry and set(setup.keys) == {NATIVE_CLASS}
-    print("winmm95_setup_test: staged INF, legacy and MEDIA removal, rollback and reboot retry passed")
+    print("winmm95_setup_test: native enablement, legacy and MEDIA removal, rollback and reboot retry passed")
 
 
 if __name__ == "__main__":

@@ -9,12 +9,13 @@
  * references, the caller keeping its input, which it may free at once; the
  * references are taken and dropped by count and the last frees the copy.
  *
- * Locks and memory: the cache is under the backend's passive-level lock
- * (WkSdLock, a fast mutex). The log reads the caller's descriptor, which may
- * be pageable, before taking it: its length, hash and a copy into a new
- * nonpaged block with its header; under the lock only the cache's own
- * nonpaged headers and copies are compared and linked, and a new block that
- * met an equal entry is freed after the lock is released. A reference is an
+ * Locks and memory: the 95 VMM, NT driver host and 98-family supplement
+ * each hold a fast mutex at APC_LEVEL while comparing a stable caller
+ * descriptor. The VMM masks interrupts briefly for mutex initialization,
+ * then restores them before acquiring it. The caller must be in a
+ * context that can fault in pageable data.
+ * A miss allocates outside the mutex and checks again before publishing.
+ * A new block that meets an equal entry is freed after unlocking. A reference is an
  * interlocked add and takes no lock. A dereference subtracts without the
  * lock only while references remain after it (a compare-exchange from a
  * count it read that is greater than the count to drop, retried on a
@@ -37,31 +38,12 @@
 #include "wkcc.h"
 
 typedef unsigned char u8;
-typedef unsigned short u16;
 typedef unsigned int u32;
 typedef int s32;
-
-/* wkddk.h, which the driver host's build brings in, defines CDECL empty. */
-#undef STD
-#if defined(_MSC_VER)
-#define STD __stdcall
-#elif defined(__i386__)
-#define STD __attribute__((stdcall))
-#else
-#define STD
-#endif
 
 #define C_OK_STATUS 0
 #define C_BAD_PARAMETER ((s32)0xc000000d)
 #define C_NO_RESOURCES ((s32)0xc000009a)
-
-/* SECURITY_DESCRIPTOR_RELATIVE and its control bits (the Windows 2000
- * DDK's ntddk.h; facts only), the length as wdmrtl.c's
- * RtlLengthSecurityDescriptor gives it for this form. */
-#define C_SE_DACL_PRESENT 0x0004
-#define C_SE_SACL_PRESENT 0x0010
-#define C_SE_SELF_RELATIVE 0x8000
-typedef struct { u8 Revision, Sbz1; u16 Control; u32 Owner, Group, Sacl, Dacl; } SD_RELATIVE;
 
 /* The interlocked forms: lock xadd and lock cmpxchg on the driver host;
  * the VMM backend, built for the i386 and one processor, masks interrupts
@@ -115,14 +97,15 @@ static int componentEnd(u32 offset, u32 bytes, u32 *length)
     return 1;
 }
 
-static u32 relativeLength(const u8 *sd)
+u32 WkSdRelativeLength(const void *descriptor)
 {
-    const SD_RELATIVE *r = (const SD_RELATIVE *)sd;
-    u32 length = sizeof(SD_RELATIVE), i;
+    const u8 *sd = descriptor;
+    const WK_SD_RELATIVE *r = descriptor;
+    u32 length = sizeof(*r), i;
     u32 offsets[4];
     offsets[0] = r->Owner; offsets[1] = r->Group;
-    offsets[2] = (r->Control & C_SE_DACL_PRESENT) ? r->Dacl : 0;
-    offsets[3] = (r->Control & C_SE_SACL_PRESENT) ? r->Sacl : 0;
+    offsets[2] = (r->Control & WK_SD_DACL_PRESENT) ? r->Dacl : 0;
+    offsets[3] = (r->Control & WK_SD_SACL_PRESENT) ? r->Sacl : 0;
     for (i = 0; i < 4; ++i) {
         u32 at = offsets[i], bytes;
         if (!at) continue;
@@ -134,6 +117,89 @@ static u32 relativeLength(const u8 *sd)
     return length;
 }
 
+/* Windows 2000 DDK ntddk.h, SECURITY_DESCRIPTOR. */
+typedef struct {
+    u8 Revision, Sbz1;
+    unsigned short Control;
+    const u8 *Owner, *Group, *Sacl, *Dacl;
+} SD_ABSOLUTE;
+
+/* Bound the temporary pool block, including gaps in a relative descriptor. */
+#define CAPTURE_LIMIT 65536u
+
+int WkSdCaptureRelative(const void *input, void **copy, u32 *length)
+{
+    const SD_ABSOLUTE *absolute = input;
+    const u8 *source = input, *parts[4] = {0};
+    WK_SD_RELATIVE header;
+    u32 *offsets[4], sizes[4] = {0};
+    u32 used = sizeof(header), i, j;
+    u8 *buffer;
+    int relative;
+
+    header.Revision = absolute->Revision;
+    if (header.Revision != 1) return C_BAD_PARAMETER;
+    header.Sbz1 = absolute->Sbz1;
+    header.Control = absolute->Control;
+    relative = (header.Control & WK_SD_SELF_RELATIVE) != 0;
+    if (relative) {
+        header = *(const WK_SD_RELATIVE *)input;
+    } else {
+        header.Control |= WK_SD_SELF_RELATIVE;
+        header.Owner = header.Group = header.Sacl = header.Dacl = 0;
+        parts[0] = absolute->Owner;
+        parts[1] = absolute->Group;
+        parts[2] = (header.Control & WK_SD_SACL_PRESENT) ? absolute->Sacl : 0;
+        parts[3] = (header.Control & WK_SD_DACL_PRESENT) ? absolute->Dacl : 0;
+    }
+    offsets[0] = &header.Owner;
+    offsets[1] = &header.Group;
+    offsets[2] = &header.Sacl;
+    offsets[3] = &header.Dacl;
+    for (i = 0; i < 4; ++i) {
+        const u8 *part;
+        u32 at, size;
+        if (relative) {
+            if (i == 2 && !(header.Control & WK_SD_SACL_PRESENT)) continue;
+            if (i == 3 && !(header.Control & WK_SD_DACL_PRESENT)) continue;
+            at = *offsets[i];
+            if (!at) continue;
+            if (at < sizeof(header) || (at & 3) || at > CAPTURE_LIMIT - 8)
+                return C_BAD_PARAMETER;
+            part = source + at;
+        } else {
+            part = parts[i];
+            if (!part) continue;
+            at = used;
+        }
+        size = i < 2 ? 8 + 4u * part[1] : (u32)(part[2] | part[3] << 8);
+        if (size < 8 || size > CAPTURE_LIMIT - at) return C_BAD_PARAMETER;
+        if (relative) {
+            if (at + size > used) used = at + size;
+        } else {
+            *offsets[i] = at;
+            sizes[i] = size;
+            used += (size + 3u) & ~3u;
+        }
+    }
+
+    buffer = WkSdAllocate(used);
+    if (!buffer) return C_NO_RESOURCES;
+    *copy = buffer;
+    *(WK_SD_RELATIVE *)buffer = header;
+    if (relative) {
+        for (i = sizeof(header); i < used; ++i) buffer[i] = source[i];
+    } else {
+        for (i = 0; i < 4; ++i) {
+            if (!*offsets[i]) continue;
+            for (j = 0; j < sizes[i]; ++j) buffer[*offsets[i] + j] = parts[i][j];
+            for (; j & 3; ++j) buffer[*offsets[i] + j] = 0;
+        }
+    }
+    *length = used;
+    return C_OK_STATUS;
+}
+
 static u32 hashOf(const u8 *p, u32 n)
 {
     u32 h = 2166136261u;                 /* FNV-1a */
@@ -141,35 +207,47 @@ static u32 hashOf(const u8 *p, u32 n)
     return h;
 }
 
-static int sameContent(const SD_ENTRY *a, const SD_ENTRY *b)
+static SD_ENTRY *findContent(const u8 *input, u32 hash, u32 length)
 {
-    const u8 *x = (const u8 *)a + HEADER_BYTES, *y = (const u8 *)b + HEADER_BYTES;
-    u32 i;
-    if (a->Hash != b->Hash || a->Length != b->Length) return 0;
-    for (i = 0; i < a->Length; ++i) if (x[i] != y[i]) return 0;
-    return 1;
+    SD_ENTRY *entry;
+    for (entry = cache[hash % BUCKETS]; entry; entry = entry->Next) {
+        u32 i;
+        const u8 *bytes = copyOf(entry);
+        if (entry->Hash != hash || entry->Length != length)
+            continue;
+        for (i = 0; i < length && bytes[i] == input[i]; ++i) ;
+        if (i == length)
+            return entry;
+    }
+    return 0;
 }
 
-static s32 STD obLogSecurityDescriptor(const void *input, void **output, u32 refBias)
+int WK_SD_CALL WkSdLog(const void *input, void **output, unsigned int refBias)
 {
     const u8 *in = input;
     SD_ENTRY *fresh, *e;
-    u32 length, i;
-    /* The caller's descriptor is read here, before the lock: it may be
-     * pageable, and nothing of it is read under the lock. */
-    if (!(((const SD_RELATIVE *)in)->Control & C_SE_SELF_RELATIVE)) return C_BAD_PARAMETER;
-    length = relativeLength(in);
+    u32 length, hash, i;
+    if (!(((const WK_SD_RELATIVE *)in)->Control & WK_SD_SELF_RELATIVE)) return C_BAD_PARAMETER;
+    length = WkSdRelativeLength(in);
     if (!length || length > 0xffffffffu - HEADER_BYTES) return C_BAD_PARAMETER;
+    hash = hashOf(in, length);
+    WkSdLock();
+    e = findContent(in, hash, length);
+    if (e) addFetch(&e->Refs, (long)refBias);
+    WkSdUnlock();
+    if (e) {
+        *output = copyOf(e);
+        return C_OK_STATUS;
+    }
     fresh = WkSdAllocate((unsigned long)(HEADER_BYTES + length));
     if (!fresh) return C_NO_RESOURCES;
     for (i = 0; i < length; ++i) copyOf(fresh)[i] = in[i];
     fresh->Next = 0;
     fresh->Refs = (long)refBias;
     fresh->Length = length;
-    fresh->Hash = hashOf(copyOf(fresh), length);
+    fresh->Hash = hash;
     WkSdLock();
-    for (e = cache[fresh->Hash % BUCKETS]; e; e = e->Next)
-        if (sameContent(e, fresh)) break;
+    e = findContent(copyOf(fresh), hash, length);
     if (e) {
         addFetch(&e->Refs, (long)refBias);
     } else {
@@ -184,12 +262,12 @@ static s32 STD obLogSecurityDescriptor(const void *input, void **output, u32 ref
     return C_OK_STATUS;
 }
 
-static void STD obReferenceSecurityDescriptor(void *descriptor, u32 count)
+void WK_SD_CALL WkSdReference(void *descriptor, unsigned int count)
 {
     addFetch(&entryOf(descriptor)->Refs, (long)count);
 }
 
-static void STD obDereferenceSecurityDescriptor(void *descriptor, u32 count)
+void WK_SD_CALL WkSdDereference(void *descriptor, unsigned int count)
 {
     SD_ENTRY *e = entryOf(descriptor), **link;
     long seen = WK_LOAD(&e->Refs);
@@ -211,8 +289,8 @@ static void STD obDereferenceSecurityDescriptor(void *descriptor, u32 count)
 }
 
 const WK_RTL_EXPORT WkSdExports[] = {
-    { "ObLogSecurityDescriptor", (void *)obLogSecurityDescriptor },
-    { "ObReferenceSecurityDescriptor", (void *)obReferenceSecurityDescriptor },
-    { "ObDereferenceSecurityDescriptor", (void *)obDereferenceSecurityDescriptor },
+    { "ObLogSecurityDescriptor", (void *)WkSdLog },
+    { "ObReferenceSecurityDescriptor", (void *)WkSdReference },
+    { "ObDereferenceSecurityDescriptor", (void *)WkSdDereference },
     { 0, 0 }
 };

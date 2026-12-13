@@ -58,6 +58,7 @@ NTHALAPI VOID NTAPI KeLowerIrql(KIRQL previous);
 #define AVS_MAX_BUFFER 0x100000UL
 
 typedef enum { AvsDevice = 1, AvsFactory, AvsFilter, AvsPin, AvsClock, AvsAllocator } AVS_TYPE;
+BOOLEAN WkAvsVerifyPeer(PFILE_OBJECT file, AVS_TYPE type);
 typedef struct AVS_OBJECT AVS_OBJECT;
 typedef struct AVS_REQUEST AVS_REQUEST;
 typedef struct AVS_REGISTRATION AVS_REGISTRATION;
@@ -65,7 +66,6 @@ typedef struct AVS_STREAM AVS_STREAM;
 typedef struct AVS_FRAME AVS_FRAME;
 typedef struct AVS_ALLOCATION AVS_ALLOCATION;
 typedef struct AVS_POINTER {
-    KSSTREAM_POINTER Public;
     AVS_OBJECT *Pin;
     AVS_FRAME *Frame;
     LIST_ENTRY Link;
@@ -73,7 +73,40 @@ typedef struct AVS_POINTER {
     ULONG InUsed, OutUsed;
     BOOLEAN Clone, Trailing, Locked, Notified, Notifying, Deleted;
     WORK_QUEUE_ITEM Release;
+    KSSTREAM_POINTER Public;
 } AVS_POINTER;
+
+typedef struct {
+    KEVENT Available;
+    PKTHREAD volatile Owner;
+} AVS_CONTROL_MUTEX;
+
+/* The processing, bag and transition locks. On NT 3.5 and later and on
+ * Windows 95 they are kernel mutexes, as in XP's KS. NT 3.1 enforces mutex
+ * levels: a thread stops with 0xD (MUTEX_LEVEL_NUMBER_VIOLATION) when it
+ * waits for a mutex whose level is not above every level it holds, the
+ * floor being zero. No set of levels fits these locks there, because the
+ * minidriver's own mutexes and callbacks nest with them in either order, so
+ * on NT 3.1 each is a synchronization event with an owner and a recursion
+ * depth: the owner may take it again, as with a mutex. The one difference
+ * left on NT 3.1 is that holding it does not hold off normal kernel APCs. */
+typedef struct {
+    KMUTEX Mutex;
+    KEVENT Available;
+    PKTHREAD volatile Owner;
+    ULONG Depth;
+    BOOLEAN Event;
+} AVS_MUTEX;
+
+#if defined(WK_HOST)
+extern ULONG WhNtVersion;
+#define AVS_EVENT_MUTEX() (WhNtVersion == 0x0310)
+#elif defined(WK_AVS_TEST)
+extern BOOLEAN WkAvsTestEventMutex;
+#define AVS_EVENT_MUTEX() WkAvsTestEventMutex
+#else
+#define AVS_EVENT_MUTEX() FALSE
+#endif
 
 struct AVS_OBJECT {
     union {
@@ -97,11 +130,12 @@ struct AVS_OBJECT {
     LIST_ENTRY Bag;
     LIST_ENTRY Events;
     KSPIN_LOCK EventLock;
-    KMUTEX Control;
-    KMUTEX Processing;
-    KMUTEX BagLock;
+    AVS_CONTROL_MUTEX Control;
+    AVS_MUTEX Processing;
+    AVS_MUTEX BagLock;
     LIST_ENTRY BagItems;
     PFILE_OBJECT File;
+    PFILE_OBJECT ParentFile; /* Filter file held by a pin from create to the end of close, as in XP ks.sys. */
     BOOLEAN Cleaning;
     BOOLEAN Linked;
     BOOLEAN Created;
@@ -114,7 +148,7 @@ struct AVS_OBJECT {
     BOOLEAN RundownSeen;
     ULONG ProcessingCalls, Creates, Controls;
     KEVENT ProcessingIdle, CreateIdle, ControlIdle, StartIdle;
-    KMUTEX Transition;
+    AVS_MUTEX Transition;
     KSPIN_LOCK PowerLock;
     LIST_ENTRY PowerQueue;
     KEVENT PowerReady, PowerIdle, PassIdle;
@@ -122,11 +156,14 @@ struct AVS_OBJECT {
     BOOLEAN PassClosed;
     BOOLEAN PowerExit, ProcessingOpen;
     BOOLEAN AddedDuringStart;
+    BOOLEAN FreeMarked, FreeDeferred; /* KsFreeObjectCreateItemsByContext, XP flag 2 */
+    AVS_OBJECT *CreatingFactory;      /* factory whose create callback is running */
     BOOLEAN EventsClosed;
     ULONGLONG EventSequence;
     AVS_REQUEST *CloseReserve;
     AVS_REQUEST *DelayedClose;
     WORK_QUEUE_ITEM CloseWork;
+    WORK_QUEUE_ITEM StartWork;        /* device: PostStart, XP SP3 0x2181a */
     KEVENT Idle;
     KEVENT Unlinked;
     PVOID PinDescriptorStorage;
@@ -147,11 +184,14 @@ struct AVS_OBJECT {
     LIST_ENTRY StreamQueue;
     AVS_POINTER Leading, Trailing;
     KSGATE Gate;
-    ULONG StreamBytes, StreamFrames, StreamProgress, StreamClones;
+    ULONG StreamBytes, StreamFrames, StreamProgress;
     BOOLEAN StreamCompleting, StreamDiscontinuity;
     PFNKSPINIRPCOMPLETION StreamCompletion;
     WORK_QUEUE_ITEM ProcessWork;
     BOOLEAN ProcessBusy, ProcessAgain;
+    BOOLEAN ProcessRetry;             /* XP SP3 flag 2: a try found processing busy */
+    ULONG DropsDeferred;              /* pass ends whose control try failed */
+    WORK_QUEUE_ITEM DropWork;
     const KSALLOCATOR_DISPATCH *AllocatorDispatch;
     PVOID AllocatorContext;
     KSALLOCATOR_FRAMING AllocatorFraming;
@@ -203,8 +243,15 @@ PVOID WkAvsAlloc(ULONG size);
 PVOID WkAvsTaggedAlloc(ULONG size, ULONG tag);
 LONG WkAvsAdjustRef(PKSPIN_LOCK lock, PLONG refs, LONG delta);
 VOID WkAvsFree(PVOID address);
-VOID WkAvsLock(PKMUTEX mutex);
-VOID WkAvsUnlock(PKMUTEX mutex);
+VOID WkAvsInitializeMutex(AVS_MUTEX *mutex);
+VOID WkAvsLock(AVS_MUTEX *mutex);
+VOID WkAvsUnlock(AVS_MUTEX *mutex);
+BOOLEAN WkAvsTryLock(AVS_MUTEX *mutex);
+BOOLEAN WkAvsTryLockControl(AVS_CONTROL_MUTEX *control);
+PKTHREAD WkAvsMutexOwner(AVS_MUTEX *mutex);
+VOID WkAvsLockControl(AVS_CONTROL_MUTEX *control);
+VOID WkAvsUnlockControl(AVS_CONTROL_MUTEX *control);
+BOOLEAN WkAvsEnterControl(AVS_CONTROL_MUTEX *control);
 BOOLEAN WkAvsArray(const VOID *base, ULONG count, ULONG stride, ULONG minimum);
 BOOLEAN WkAvsGuid(const GUID *left, const GUID *right);
 AVS_OBJECT *WkAvsObject(PVOID object);
@@ -251,6 +298,13 @@ const KSDATARANGE *WkAvsMatchFormat(const KSPIN_DESCRIPTOR *pin, const KSDATAFOR
 NTSTATUS WkAvsFormat(AVS_OBJECT *pin, PKSDATAFORMAT value, ULONG bytes, BOOLEAN commit);
 NTSTATUS WkAvsCopyResult(PIRP irp, PVOID output, const VOID *value, ULONG size);
 NTSTATUS WkAvsReserve(PIRP irp, PVOID output, ULONG size);
+#if defined(WK_AVS_QEMU_UHCI) || defined(WK_AVS_NATIVE_TEST)
+BOOLEAN WkAvsUsbIsRemoving(PDEVICE_OBJECT lower);
+#endif
+#ifdef WK_AVS_NATIVE_TEST
+VOID WkAvsTestMarkUsbRemoving(PDEVICE_OBJECT fdo);
+ULONG WkAvsTestUsbRegistrationCount(VOID);
+#endif
 NTSTATUS WkAvsComplete(PIRP irp, NTSTATUS status);
 VOID WkAvsInitStreaming(AVS_OBJECT *);
 NTSTATUS WkAvsStreamIo(AVS_OBJECT *, PIRP, BOOLEAN);
@@ -260,6 +314,10 @@ VOID WkAvsStreamReturned(AVS_OBJECT *);
 BOOLEAN WkAvsHasFrames(AVS_OBJECT *);
 VOID WkAvsCancelStream(AVS_OBJECT *);
 VOID WkAvsDrainProcessing(AVS_OBJECT *);
+#if defined(WK_AVS_VMM) || defined(WK_AVS_NATIVE) || defined(WK_AVS_TEST)
+/* A factory descriptor against the Windows 9x caller (objects.c). */
+NTSTATUS WkAvsCheck9xAccess(PSECURITY_DESCRIPTOR descriptor, ACCESS_MASK desired, ACCESS_MASK *granted);
+#endif
 VOID WkAvsTriggerPin(AVS_OBJECT *);
 NTSTATUS WkAvsGetFraming(AVS_REQUEST *);
 NTSTATUS WkAvsPrepareStreaming(AVS_OBJECT *, KPROCESSOR_MODE);

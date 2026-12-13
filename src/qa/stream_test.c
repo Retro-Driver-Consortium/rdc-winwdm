@@ -376,12 +376,13 @@ static void priorities(void)
     prioRuns = 0;
     WksCallAtPriority(cb, WKS_PRIORITY_HIGH, prioHigh, NULL);
     CHECK(nDefers == 1 && !deferPassive[0]);
-    /* Only one at a time. */
+    /* A second request queues behind the first (record 0033, section 11). */
     WksCallAtPriority(cb, WKS_PRIORITY_DISPATCH, prioHigh, NULL);
-    CHECK(nDefers == 1 && logs == 1);
+    CHECK(nDefers == 1 && logs == 0);
     CHECK(runDefer() && prioRuns == 1 && prioLock[0] == 1);
-    WksCallAtPriority(cb, WKS_PRIORITY_DISPATCH, prioHigh, NULL);
+    CHECK(nDefers == 1 && !deferPassive[0]);
     CHECK(runDefer() && prioRuns == 2 && prioLock[1] == 0);
+    CHECK(nDefers == 0);
     WksCallAtPriority(cb, WKS_PRIORITY_LOW, prioLow, NULL);
     CHECK(nDefers == 1 && deferPassive[0]);
     CHECK(runDefer() && prioRuns == 3 && prioLock[2] == 0);
@@ -403,7 +404,7 @@ static void syncOffTimer(void)
     CHECK(fireTimer(&dev.Cb) && timerRuns == 1 && timerLock == 0);
     prioRuns = 0;
     WksCallAtPriority(&dev.Cb, WKS_PRIORITY_HIGH, prioHigh, NULL);
-    CHECK(runDefer() && prioRuns == 1 && prioLock[0] == 0);
+    CHECK(runDefer() && prioRuns == 1 && prioLock[0] == 1);
     CHECK(refs == 0);
 }
 

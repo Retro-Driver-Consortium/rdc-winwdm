@@ -9,8 +9,9 @@
 typedef void VOID, *PVOID;
 typedef const char *PCSTR;
 typedef uint32_t ULONG, KSPIN_LOCK;
+typedef uint64_t ULONGLONG;
 typedef uintptr_t ULONG_PTR;
-typedef int32_t NTSTATUS;
+typedef int32_t NTSTATUS, LONG;
 typedef unsigned char BOOLEAN, KIRQL;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
 typedef struct { struct { int32_t SignalState; LIST_ENTRY WaitListHead; } Header; } KEVENT, *PKEVENT;

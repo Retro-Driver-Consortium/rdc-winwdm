@@ -10,8 +10,10 @@ import sys
 
 from wdxp_step1_alter import CC, FLAGS, SRC, check
 from wdxp_step3_gate_manifest import (
-    ADVANCE, HAL_TABLE, binding_receipt, can_gate, check_modes, loss_flags, matrix, projection, providers,
+    ADVANCE, CRITICAL, HAL_TABLE, HASH, binding_receipt, can_gate, check_modes, compare,
+    gate_capabilities, loss_flags, matrix, projection, providers, recorded_imports,
 )
+from wdxp_step13_manifest import FE_CONDITION, step12
 
 
 def projected_mode_cases():
@@ -49,7 +51,7 @@ def projected_mode_cases():
 def current_vmm_modes(directory):
     flags = ["-m32", "-march=pentium", "-pthread", "-DWK_XP_CX8_HOST_TEST",
              "-I" + str(SRC / "qa/vmm_hio_host"), "-I" + str(SRC / "include")]
-    helpers = ("kernel/vxd_lookup.c", "kernel/wdmcpu.c")
+    helpers = ("kernel/vxd_lookup.c", "kernel/wdmcpu.c", "kernel/vxd_uuid.c", "kernel/wdmrtl.c", "kernel/wdmsd.c", "host/hmathc.c")
     args = ("vxd_approx.c", "vmm_approx_test.c")
     check(directory, "VMM option control", args[0], None, None, args[1], flags, helpers=helpers)
     check(directory, "partial bound by default", args[0], "optedIn ? WkApproximateExports : NULL",
@@ -63,6 +65,34 @@ def current_vmm_modes(directory):
           '    { "KeNone", (PVOID)exSystemTimeToLocalTime },\n    { NULL, NULL }',
           args[1], flags, helpers=helpers,
           failure='WkLoaderLookupTables(tables, TRUE, "KeNone") == NULL')
+
+
+def landed_cases():
+    audit, baseline, _ = providers()
+    previous, _, _ = matrix(audit.keys())
+    imports = recorded_imports()
+    effects, candidates, summaries = compare(
+        imports, audit, baseline, previous | {HASH: gate_capabilities(previous)[HASH]})
+    ranges = {(step12.KERNEL, name) for name in step12.RANGES}
+    assert candidates and not ranges.intersection(tuple(row[2:4]) for row in candidates)
+    withdrawn = {tuple(entry.split("!", 1)) for row in effects for entry in row[9].split("|") if entry}
+    assert not ranges & withdrawn
+    fe = {row[1]: row for row in effects if row[0] == "98 FE"}
+    for image, pairs in imports.items():
+        if not pairs & CRITICAL:
+            continue
+        row = fe[image]
+        assert row[-1] == FE_CONDITION
+        assert all(name not in row[9] for _, name in CRITICAL)
+    assert fe["DRIVER/rthwcls.sys"][4:9] == (1, 1, 1, 0, 0)
+    assert fe["SP3/ks.sys"][10] == "ntoskrnl.exe!SeAccessCheck"
+    assert fe["SP3/portcls.sys"][9] == "ntoskrnl.exe!MmMapLockedPagesSpecifyCache"
+    for pair in CRITICAL:
+        row, = [row for row in candidates if row[0] == "98 FE" and row[2:4] == pair]
+        assert row[4:7] == ("fingerprint-partial", "retain fingerprint gate", "fingerprint-partial")
+    fe_summary, = [row for row in summaries if row[0] == "98 FE"]
+    assert fe_summary[-4] == sum(row[-1] == FE_CONDITION and row[5] for row in fe.values())
+    assert fe_summary[-2:] == (0, 0)
 
 
 def adopted_static_modes(directory):
@@ -90,13 +120,17 @@ def adopted_static_modes(directory):
 
 def adopted_runtime_modes(directory):
     subprocess.run([sys.executable, str(SRC / "installer/mkw120sys.py"), "--out", str(directory)],
-                   capture_output=True, check=True, timeout=30)
+                   capture_output=True, check=True, timeout=300)
+    generated = directory / "wkw120vxdlist.c"
+    subprocess.run([sys.executable, "-I", "-B", str(SRC / "installer/wkw120list.py"),
+                    str(generated)], check=True)
     kit = SRC / "qa/wkw120_host"
-    flags = ["-D_NTDDK_", "-DWKW120_TEST_HOOKS", "-DWK_AVS_QUALIFICATION", "-DWK_AVS_QEMU_MAP98",
+    flags = ["-D_NTDDK_", "-DWK_W120_REMOVE", "-DWKW120_TEST_HOOKS", "-DWK_W600_98", "-DWK_HOST_TEST", "-DWK_AVS_QUALIFICATION", "-DWK_AVS_QEMU_MAP98",
              "-include", str(kit / "ntddk.h"), "-I" + str(kit), "-I" + str(SRC / "include"), "-pthread"]
-    helpers = (directory / "wkw120tab.c", "kernel/wkw120opt.c", "kernel/wdmcpu.c",
-               "kernel/wdxpversion.c", "kernel/wdmrtl.c", "kernel/wdmsvc.c", "kernel/wdmext.c",
-               "kernel/wdmsd.c", "kernel/bitmap.c", "kernel/csq.c", "kernel/remove_lock.c",
+    helpers = (directory / "wkw120tab.c", generated, "kernel/wkw120mem.c", "kernel/wkw120opt.c", "kernel/wkw120mdl2k.c",
+               "kernel/wkw120vxd.c", "kernel/wdm600.c", "kernel/wdmcpu.c",
+               "kernel/wdxpversion.c", "kernel/wdmrtl.c", "kernel/wdmsvc.c", "kernel/wdmpower.c", "kernel/wdmext.c", "kernel/wdmrange.c",
+               "kernel/wdmsd.c", "kernel/bitmap.c", "kernel/csq.c", "kernel/remove_lock.c", "kernel/wdremovedbg.c",
                "kernel/memory.c", "host/hmathc.c")
     args = ("wkw120.c", "wkw120_test.c")
     check(directory, "adopted 2000 control", args[0], None, None, args[1], flags, helpers=helpers)
@@ -118,16 +152,16 @@ def adopted_runtime_modes(directory):
 
 def current_nt_level(directory):
     source = (SRC / "host/htree.c").read_text(encoding="ascii")
-    before = "return optedIn ? (WH_WDM_MAJOR << 8 | WH_WDM_MINOR_OPTED) : WH_LEVEL_HOST;"
+    before = "return optedLevel == WH_LEVEL_120 || optedLevel == 1 ? WH_LEVEL_120 : WH_LEVEL_HOST;"
     assert source.count(before) == 1
     # A prematurely required XP set is incomplete and suppresses 1.20.
-    altered = source.replace(before, "(void)optedIn; return WH_LEVEL_HOST;")
+    altered = source.replace(before, "return WH_LEVEL_HOST;")
     copy = directory / "htree.c"
     image = directory / "htree_test"
     for text in (source, altered):
         copy.write_text(text, encoding="ascii")
         subprocess.run([*CC, *FLAGS, "-I" + str(SRC / "host"), str(SRC / "qa/htree_test.c"),
-                        str(copy), "-o", str(image)], check=True, capture_output=True, timeout=30)
+                        str(copy), "-o", str(image)], check=True, capture_output=True, timeout=300)
         result = subprocess.run([str(image)], cwd=directory, capture_output=True, text=True, timeout=30)
         if text == source:
             result.check_returncode()
@@ -137,6 +171,7 @@ def current_nt_level(directory):
 
 def selftest():
     projected_mode_cases()
+    landed_cases()
     with tempfile.TemporaryDirectory() as temp:
         adopted_static_modes(Path(temp))
         adopted_runtime_modes(Path(temp))

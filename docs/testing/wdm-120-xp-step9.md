@@ -156,10 +156,10 @@ run for this checkpoint.
 
 | Guests | Positive markers | Refusals in both modes unless specified |
 |---|---|---|
-| 95 retail and OSR2 | `WWXPZON: failures=0`, `WWXPREG: failures=0`, `WWXPREN: failures=0` with option off and on | WWXPBST on boot reinit, WWXPUUI on UUID, WWXPTMR and WWXPCAN on timer imports |
-| NT 3.1, 3.50 and 4.0 hosted | Same three markers as 95 | Same four refusals |
-| NT 3.51 hosted | Same three markers as 95, plus `WWXPTMR: failures=0` in both modes | WWXPBST on boot reinit, WWXPUUI on UUID, WWXPCAN on cancel |
-| 98 FE, SE and Me with supplement | `WWXPZON: failures=0` in both modes. `WWXPREG: failures=0` with option on. | WWXPREG with option off, WWXPREN on normal reinit, WWXPBST on boot reinit, WWXPUUI on UUID, WWXPTMR and WWXPCAN on timer imports |
+| 95 retail and OSR2 | `WWXPZON: failures=0`, `WWXPREG: failures=0`, `WWXPREN: failures=0`, and since record 0090 `WWXPUUI: failures=0 first=<uuid>`, with option off and on | WWXPBST on boot reinit, WWXPTMR and WWXPCAN on timer imports |
+| NT 3.1, 3.50 and 4.0 hosted | Same four markers as 95 | Same three refusals |
+| NT 3.51 hosted | Same four markers as 95, plus `WWXPTMR: failures=0` in both modes | WWXPBST on boot reinit, WWXPCAN on cancel |
+| 98 FE, SE and Me with supplement | `WWXPZON: failures=0` in both modes. `WWXPREG: failures=0` with option on. Since record 0090 `WWXPUUI: failures=0 first=<uuid>` in both modes | WWXPREG with option off, WWXPREN on normal reinit, WWXPBST on boot reinit, WWXPTMR and WWXPCAN on timer imports |
 | 2000 RTM, SP1, SP3 and SP4 adopted | All seven probes in both modes. Require `WWXPBST: failures=0` from a boot start, `WWXPCAN: failures=0` after wait and cancel, and `WWXPUUI: failures=0 first=<uuid>`. | Run a separate late startup case to check the missing boot phase. |
 
 For a refused load, require the named unresolved import and no
@@ -171,7 +171,8 @@ Check registry name roots, close, and the missing-parent case
 on a disposable guest hive. On 2000, verify adopted IAT targets,
 timer naming and rights, and both sides of the cancel/expiration
 race. For UUIDs pass the first-start, restart and clock-rollback
-logs to `wdxp_step9_judge.py` for each profile. On each backend
-replay the affected linked-image default-load cohort against both
+logs to `wdxp_step9_judge.py` for each profile. The NT 3.1
+WWXPUUI re-read after the event gate and critical-region changes
+is owed (record 0090, section 3.21). On each backend replay the affected linked-image default-load cohort against both
 baselines. No USB, host-controller, NDIS or supplicant file changes
 are requested by this checkpoint.

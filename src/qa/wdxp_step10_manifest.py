@@ -23,7 +23,8 @@ SECURITY = {VALID, "SeAccessCheck"} | ASSIGN
 SET_VERIFY = "IoSetHardErrorOrVerifyDevice"
 INFO = "IoRaiseInformationalHardError"
 MODE = "IoSetThreadHardErrorMode"
-VERIFY = {SET_VERIFY, INFO, MODE, "IoGetDeviceToVerify", "IoRaiseHardError"}
+GET_VERIFY = "IoGetDeviceToVerify"
+VERIFY = {SET_VERIFY, INFO, MODE, GET_VERIFY, "IoRaiseHardError"}
 TABLE = "HalDispatchTable"
 CPU = "KeNumberProcessors"
 VMM_CPU_ALIAS = "hal.dll", CPU
@@ -47,7 +48,7 @@ PROBES = {
 
 def data_exports(path):
     data = path.read_bytes()
-    opt, optional, offset = mkw120sys.image_layout(data)
+    opt, optional, offset, _ = mkw120sys.image_layout(data)
     export_rva, export_size = struct.unpack_from("<II", data, opt + 96)
     directory = offset(export_rva, 40)
     count, count_names, routines, names, ordinals = struct.unpack_from("<5I", data, directory + 20)
@@ -81,25 +82,32 @@ def data_exports(path):
 def check_paths():
     vmm = wdm.vmm_names()
     host = wdm.host_names()
-    held95 = (SECURITY | VERIFY | CELLS) - {VALID, SET_VERIFY, INFO, CPU}
-    assert (SECURITY | VERIFY) & vmm == {VALID, SET_VERIFY, INFO}
-    assert not held95 & wdm.vmm_names(opted=True)
+    # Record 0090, section 3.9: Windows 95 keeps the mode and the device to
+    # verify per thread; this step's receipt keeps its states and step 13
+    # carries the change.
+    verify95 = {SET_VERIFY, INFO, MODE, GET_VERIFY}
+    held95 = (SECURITY | VERIFY | CELLS) - (verify95 | {VALID, CPU})
+    assert (SECURITY | VERIFY) & vmm == verify95 | {VALID}
+    assert "IoSetDeviceToVerify" not in wdm.vmm_names(opted=True)
+    assert not (held95 - {RANGE, PROBE, KD}) & wdm.vmm_names(opted=True)
     assert (SECURITY | VERIFY) & host == {VALID}
     assert (SECURITY | VERIFY) & wdm.host_names(opted=True) == {VALID}
     lookup = source("kernel/vxd_loader.c")
     assert "WkXpDataSize(name, same)" in lookup and "(PVOID)&WkVxdNumberProcessors" in lookup
     refuse = lookup.index("return STATUS_PROCEDURE_NOT_FOUND;")
-    assert lookup.index("WkReturnSystemPages(*pageHandle);", lookup.index("WkXpDataSize(name, same)) {")) < refuse
+    preflight = lookup.index("WkXpDataSize(name, same)", lookup.index("/* Required built-in bindings"))
+    assert preflight < lookup.index("WkReturnSystemPages(*pageHandle);", preflight) < refuse
+    assert refuse < lookup.index("WkImageSectionsAdd(image", refuse) < lookup.index("library = WkLibLoadFrom", refuse)
     assert refuse < lookup.index("address = (PVOID)notImplemented;", refuse)
     assert "if (NT_SUCCESS(r->Status) && (!r->Missing || (q->Flags & WK_LOAD_RUN)))" in lookup
     nt = source("host/hexport.c")
-    assert nt.index("WhSystemData(name, bytes)") < nt.index('real("ntoskrnl.exe", name)')
+    assert nt.index("WhSystemData(name, bytes)") < nt.index('real("ntoskrnl.exe", name, usbdTable)')
     tables = source_tables([ROOT / "src/host/hkernel.c"], wdm.HOST_KINDS)
     assert tables["WhXpDataFallback"] == {HIGH, PROBE, KD}
     entry, = [row for row in wkw120list.names() if row["name"] == VALID]
     assert (entry["module"], entry["library"], entry["flags"]) == (KERNEL, "WKW120.SYS", wkw120list.W120_XP_EXTRA)
     registered = {row["name"] for row in wkw120list.names()}
-    assert (SECURITY | VERIFY | CELLS) & registered == {VALID, HIGH}
+    assert (SECURITY | VERIFY | CELLS) & registered == {VALID, HIGH, RANGE, PROBE, KD, "NlsMbOemCodePageTag"}
     stub = source("w120/wkw120stub.c")
     assert stub.index("Wk120NativeData(name, sameDataName)") < stub.index("address = MmGetSystemRoutineAddress(&u);")
     build = source("installer/build_msvc.py")

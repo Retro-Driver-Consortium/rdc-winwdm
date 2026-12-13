@@ -19,11 +19,13 @@ import wkw120list
 HAL, KERNEL = "hal.dll", "ntoskrnl.exe"
 CPU = KERNEL, "ExfInterlockedCompareExchange64"
 DEC = KERNEL, "Exfi386InterlockedDecrementLong"
+MUTEX = KERNEL, "KeReadStateMutex"
+MUTEX_WAIT = KERNEL, "KeWaitForMutexObject"
 TARGET = KERNEL, "KeSetTargetProcessorDpc"
 IMPORTANCE = KERNEL, "KeSetImportanceDpc"
 VMM_HAL = {"KeAcquireSpinLock", "KeReleaseSpinLock"}
 SUPPLEMENT = {(HAL, name) for name in VMM_HAL | {"KeRaiseIrqlToDpcLevel"}} | {
-    CPU, DEC, (KERNEL, "InterlockedExchangeAdd"), (KERNEL, "KeReadStateMutex"),
+    CPU, DEC, (KERNEL, "InterlockedExchangeAdd"), MUTEX, MUTEX_WAIT,
 }
 PAIRS = sorted({
     CPU, DEC, TARGET, IMPORTANCE,
@@ -51,18 +53,20 @@ def capabilities(audit):
     for pair in SUPPLEMENT:
         detector, = [d for d in detectors if (d["module"], d["name"]) == pair]
         assert detector["flags"] == (
-            wkw120list.W120_XP_EXTRA | (wkw120list.W120_CX8 if pair == CPU else 0)
+            wkw120list.W120_XP_EXTRA
+            | (wkw120list.W120_CX8 if pair == CPU else 0)
+            | (wkw120list.W120_HELD | wkw120list.W120_REFUSED if pair == MUTEX else 0)
         )
         assert detector["library"] == "WKW120.SYS" and detector["detect"] > 127
     loader = read("kernel/vxd_loader.c")
     host = read("host/hexport.c")
-    assert 'return vmmVersion == 0x0400 && !halModule ? WkVxdXpCompareExchange64() : NULL;' in loader
+    assert 'return WkPlat31IsWindows95() && !halModule ? WkVxdXpCompareExchange64() : NULL;' in loader
     assert 'if (same(name, "KeSetTargetProcessorDpc"))' in read("kernel/vxd_sched.c")
     check_importance_fallback(ROOT / "src/host/hkernel2.c")
-    assert host.index('real("ntoskrnl.exe", name)') < host.index('lookup(WhKernelFallback3, name)')
+    assert host.index('real("ntoskrnl.exe", name, usbdTable)') < host.index('lookup(WhKernelFallback3, name)')
     assert 'return WhXpCompareExchange64();' in host
-    assert host.index('real("ntoskrnl.exe", name)') < host.index('"Exfi386InterlockedDecrementLong") && WhNtVersion == 0x0310')
-    assert host.index('lookup(WhEarlyContiguousOverride, name)') < host.index('real("ntoskrnl.exe", name)')
+    assert host.index('real("ntoskrnl.exe", name, usbdTable)') < host.index('"Exfi386InterlockedDecrementLong") && WhNtVersion == 0x0310')
+    assert host.index('lookup(WhEarlyContiguousOverride, name)') < host.index('real("ntoskrnl.exe", name, usbdTable)')
     assert 'return WkW120HasCx8() ?' in read("kernel/wkw120.c")
     assert 'if (!hasCx8 || !hasCx8()) states[e].Present[k] = WK_UNKNOWN;' in read("kernel/wkw120vxd.c")
     assert 'return equal(module, "ntoskrnl.exe", 1) ? Wk120SupplementRoutine(&u) : NULL;' in read("w120/wkw120stub.c")
@@ -87,6 +91,10 @@ def capabilities(audit):
         elif pair == IMPORTANCE:
             nt[:2] = ["legacy-partial"] * 2
         later = [native[p][pair] for p in PROFILES[6:]]
+        if pair == MUTEX:
+            assert later[:3] == ["missing"] * 3
+            # Keep the historical step 6 receipt. Record 0090 (the 98-family mutex state) supersedes it.
+            later[:3] = ["exact"] * 3
         if pair == CPU:
             later[3:] = ["exact"] * 4     # scoped stub lookup, gated by CX8
         states = (vmm,) * 2 + tuple(nt) + tuple(

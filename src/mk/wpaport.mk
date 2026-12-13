@@ -6,9 +6,22 @@
 # supplicant's library built with the i686 MinGW-w64 GCC freestanding (roadmap
 # question 496), which Open Watcom 2's linker links into the programs.
 
-CHECK_TESTS += build/wpaport_test build/wpaev_test
+CHECK_TESTS += build/wpaport_test build/wpaev_test build/wpawzc_test
 build/wpaport_test: qa/wpaport_test.c wpa/port/wkwpadr.c wpa/port/wkwpadr.h include/wknwpaif.h mk/wpaport.mk | build
 	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror qa/wpaport_test.c wpa/port/wkwpadr.c -o $@
+
+# The Wireless Zero Configuration decision and the choice of adapter (record
+# 0036, section 3.11) over model calls.
+build/wpawzc_test: qa/wpawzc_test.c wpa/port/wkwpawzc.c wpa/port/wkwpawzc.h include/wknwpaif.h mk/wpaport.mk | build
+	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror qa/wpawzc_test.c wpa/port/wkwpawzc.c -o $@
+
+# The network being joined, added to STATUS (wpa/port/wkwpajoin.h), over the
+# upstream utilities it calls, built as wpa_crypto_test builds them.
+CHECK_TESTS += build/wpajoin_test
+build/wpajoin_test: qa/wpajoin_test.c wpa/port/wkwpajoin.c wpa/port/wkwpajoin.h $(WPA_UTILS_HOST) $(WPA_HEADERS) mk/wpaport.mk | build
+	$(CC) $(WPA_DEFS) $(WPA_SYSINC) -std=gnu99 -O2 -Wall -Wextra -Werror -c qa/wpajoin_test.c -o build/wpajoin_test.o
+	$(CC) $(WPA_DEFS) $(WPA_SYSINC) -std=gnu99 -O2 -Wall -Wextra -Werror -c wpa/port/wkwpajoin.c -o build/wkwpajoin_host.o
+	$(CC) $(WPA_DEFS) $(WPA_INC) -std=gnu99 -O2 -w $(WPA_UTILS_HOST) build/wpajoin_test.o build/wkwpajoin_host.o -o $@
 
 build/wpaev_test: qa/wpaev_test.c wpa/port/wkwpaevq.c wpa/port/wkwpaevq.h wpa/port/wkwpadr.h include/wknwpaif.h mk/wpaport.mk | build
 	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror qa/wpaev_test.c wpa/port/wkwpaevq.c -o $@
@@ -28,7 +41,8 @@ wpaport-alter:
 WPA_PORT_SRC = wpa/port/wkwpadr.c wpa/port/wkwpa.c wpa/port/wkwpapk.c \
                wpa/port/wkwpaev.c wpa/port/wkwpaevq.c wpa/port/wkwpal2.c wpa/port/wkwpaos.c \
                wpa/port/wkwpaws.c wpa/port/wkwpactl.c wpa/port/wkwpaw32.c \
-               wpa/port/wkwpahelp.c wpa/port/wkwpalog.c
+               wpa/port/wkwpahelp.c wpa/port/wkwpalog.c \
+               wpa/port/wkwpawzc.c wpa/port/wkwpawzc32.c wpa/port/wkwpajoin.c
 WPA_UPSTREAM = \
 	wpa/upstream/wpa_supplicant/bss.c \
 	wpa/upstream/wpa_supplicant/bssid_ignore.c \
@@ -98,6 +112,18 @@ WPA_CFLAGS = -std=gnu99 -O2 -ffreestanding -fno-builtin -fno-stack-protector \
 	-Iwpa/port -Iwpa/upstream/src -Iwpa/upstream/src/utils \
 	-Iwpa/upstream/wpa_supplicant -Irt
 
+# The oldest targets need the port's own interlocked exchange.
+WPA_CHECK_INTERLOCKED = awk '$$NF ~ /^__imp__Interlocked/ { print "unexpected WPA import: " $$NF; failed = 1 } END { exit failed }'
+
+.PHONY: wpa-interlocked-test
+check: wpa-interlocked-test
+wpa-interlocked-test: | build/wpa
+	printf '%s\n' '#include <windows.h>' 'static volatile LONG a; int f(void) { return InterlockedExchange(&a, 1); }' | \
+	    $(WPA_CC) $(WPA_CFLAGS) -x c -c -o build/wpa/interlocked-test.o -
+	$(WPA_NM) -u build/wpa/interlocked-test.o > build/wpa/interlocked-test.undef
+	@$(WPA_CHECK_INTERLOCKED) build/wpa/interlocked-test.undef >&2
+	@echo "WPA interlocked exchange import check passed"
+
 WPA_LIB = build/wpa/libwkwpa.a
 build/wpa:
 	mkdir -p $@
@@ -135,6 +161,7 @@ $(WPA_LIB): $(WPA_UPSTREAM) wpa/upstream/src/utils/wpa_debug.c $(WPA_PORT_SRC) $
 	    cat $@.tmp.bad; \
 	    exit 1; \
 	fi; \
+	$(WPA_CHECK_INTERLOCKED) $@.tmp.undef.raw >&2; \
 	mv -f $@.tmp $@
 	@echo "libwkwpa.a: undefined names check passed"
 

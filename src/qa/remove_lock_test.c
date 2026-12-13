@@ -1,15 +1,28 @@
 #include "wdm_remove_lock.h"
+#include "wdremovedbg.h"
 #include <assert.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 static pthread_mutex_t spin = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t eventMutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static atomic_uint waitEntered, beforeWait, pauseWait, failAllocation;
 static atomic_uint semCreates, semDestroys, yields;
+static int trackFails, outstanding;
+PVOID WkRemoveTestAllocate(ULONG bytes, ULONG tag)
+{
+    assert(tag == 0x61626364);
+    if (trackFails) return NULL;
+    ++outstanding;
+    return malloc(bytes);
+}
+VOID WkRemoveTestFree(PVOID block) { --outstanding; free(block); }
+ULONGLONG WkRemoveTestTime(void) { return 100; }
 
 void KeAcquireSpinLock(KSPIN_LOCK *unused, KIRQL *level)
 {
@@ -136,10 +149,38 @@ static void *removeDevice(void *arg)
     return NULL;
 }
 
+static void debugLocks(void)
+{
+    struct { IO_REMOVE_LOCK Lock; WK_REMOVE_DEBUG Debug; } checked;
+    PIO_REMOVE_LOCK lock = &checked.Lock;
+    WK_REMOVE_DEBUG *debug = &checked.Debug;
+    ULONG size = WK_REMOVE_CHECKED_SIZE;
+    assert((char *)debug == (char *)lock + WK_REMOVE_RETAIL_SIZE);
+    memset(&checked, 0xa5, sizeof(checked));
+    IoInitializeRemoveLockEx(lock, 0x61626364, 3, 4, size);
+    assert(lock->Common.IoCount == 1 && !lock->Common.Removed);
+    assert(debug->Signature == WK_REMOVE_SIGNATURE && debug->Tag == 0x61626364);
+    assert(debug->HighWatermark == 4 && debug->MaxLockedTicks == UINT64_C(180000000000000));
+    assert(!debug->Blocks && !debug->LowMemory);
+    assert(IoAcquireRemoveLockEx(lock, &checked, "test", 5, size) == STATUS_SUCCESS);
+    assert(outstanding == 1 && debug->Blocks && lock->Common.IoCount == 2);
+    trackFails = 1;
+    assert(IoAcquireRemoveLockEx(lock, debug, "test", 6, size) == STATUS_SUCCESS);
+    assert(debug->LowMemory == 1 && lock->Common.IoCount == 3);
+    IoReleaseRemoveLockEx(lock, debug, size);
+    assert(!debug->LowMemory && outstanding == 1 && lock->Common.IoCount == 2);
+    trackFails = 0;
+    IoReleaseRemoveLockAndWaitEx(lock, &checked, size);
+    assert(!debug->Blocks && !outstanding && !lock->Common.IoCount);
+    assert(IoAcquireRemoveLockEx(lock, &checked, "test", 7, size) == STATUS_DELETE_PENDING);
+    assert(!outstanding);
+}
+
 int main(void)
 {
     unsigned round, i;
     FIXTURE idle = {0};
+    debugLocks();
     IoInitializeRemoveLock(&idle.lock, 0, 0, 0);
     removeDevice(&idle);
     assert(atomic_load(&idle.returned) && !atomic_load(&beforeWait));

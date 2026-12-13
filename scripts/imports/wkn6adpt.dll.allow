@@ -1,0 +1,32 @@
+# NE NetDi callback for Windows 98 SE and Me (design record 0135).
+kernel!#108
+kernel!#109
+kernel!#134
+kernel!#135
+kernel!#15
+kernel!#17
+kernel!#18
+kernel!#19
+kernel!#3 GetVersion, the fallback when the registry version read fails (design record 0135)
+kernel!#4
+kernel!#47
+kernel!#50
+kernel!#74
+kernel!#81
+kernel!#84
+kernel!#86
+kernel!#89
+kernel!#90
+netdi!#14
+netdi!#26
+netdi!#35 NdiRegOpenKey, the class key a Network control panel reinstall keeps (design record 0135)
+netdi!#73
+setupx!#39
+setupx!#42 SURegDeleteValue, a DevLoader the reinstall added to an adopted key (design record 0135)
+setupx!#47
+setupx!#50
+setupx!#53 SURegSetValueEx, the adoption's binding written back after the reinstall (design record 0135)
+user!#13
+user!#271
+user!#420
+user!#471

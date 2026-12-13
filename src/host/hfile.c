@@ -66,8 +66,8 @@ static NTSTATUS NTAPI setInformation(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID
                 if (kind == FileDispositionInformation) next->Parameters.SetFile.DeleteHandle = handle;
                 KeInitializeEvent(&done, NotificationEvent, FALSE);
                 IoSetCompletionRoutine(irp, setDone, &done, TRUE, TRUE, TRUE);
-                IoCallDriver(device, irp);
-                KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
+                WhCallDriver(device, irp);
+                WhWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
                 status = irp->IoStatus.Status;
                 moved = irp->IoStatus.Information;
                 WhFree(irp->AssociatedIrp.SystemBuffer);

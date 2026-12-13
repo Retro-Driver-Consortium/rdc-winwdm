@@ -1,0 +1,1561 @@
+/* The NT host's opt-in WDM 6.00 compatibility services.
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "host.h"
+#include "h600pure.h"
+#include "hcov2a.h"
+#include "hcov2b.h"
+#include "hcov2c.h"
+#include "hcov2d.h"
+#include "../include/wdm_csq.h"
+#include "../kernel/wdmnotify.h"
+#include "../kernel/wdmscanf.h"
+#include "../kernel/wkcc.h"
+#include "../kernel/wdm600.h"
+#include "../kernel/wdmsvc.h"
+#include "../kernel/wdm600memory.h"
+
+static PVOID kernel(const char *name) { return WhResolveImport("ntoskrnl.exe", name); }
+
+/* The reported WDM level implies a base NTDDI and no service packs. */
+static BOOLEAN NTAPI rtlIsNtDdiVersionAvailable(ULONG version)
+{
+    return (BOOLEAN)(version <= WhLevelNtDdi(WhSystemLevel));
+}
+
+static BOOLEAN NTAPI rtlIsServicePackVersionInstalled(ULONG version)
+{
+    return (BOOLEAN)(version == WhLevelNtDdi(WhSystemLevel));
+}
+
+/* The extended list has the same prefix as the legacy GENERAL_LOOKASIDE
+ * (WDK 7.1 wdm.h). Do not register it with the system's legacy list trimmer. */
+typedef PSLIST_ENTRY (FASTCALL *WH_SLIST_FLUSH)(PSLIST_HEADER);
+typedef VOID (NTAPI *WH_LOOKASIDE_FREE)(PVOID, PVOID);
+static WK600_TAGGED_POOL taggedAllocate;
+
+static PVOID NTAPI allocateLookaside(POOL_TYPE type, SIZE_T bytes, ULONG tag, PVOID list)
+{
+    PVOID block;
+    type = (POOL_TYPE)((ULONG)type & 5u);
+    block = taggedAllocate ? taggedAllocate(type, bytes, tag) : ExAllocatePool(type, bytes);
+    if (!block && (((PGENERAL_LOOKASIDE)list)->Type & WK_600_POOL_RAISE))
+        ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
+    return block;
+}
+
+static VOID NTAPI freeLookaside(PVOID block, PVOID list)
+{
+    (void)list;
+    ExFreePool(block);
+}
+
+VOID Wk600InitLookaside(PVOID storage, ULONG type, PVOID allocate, PVOID release,
+                              SIZE_T size, ULONG tag, USHORT depth)
+{
+    PGENERAL_LOOKASIDE list = storage;
+    RtlZeroMemory(list, sizeof(*list));
+    list->Depth = 4;
+    list->MaximumDepth = depth ? depth : 256;
+    list->Type = (POOL_TYPE)type;
+    list->Tag = tag;
+    list->Size = (ULONG)(size < sizeof(SLIST_ENTRY) ? sizeof(SLIST_ENTRY) : size);
+    list->Allocate = (PALLOCATE_FUNCTION)(allocate ? allocate : (PVOID)allocateLookaside);
+    list->Free = (PFREE_FUNCTION)(release ? release : (PVOID)freeLookaside);
+}
+
+VOID Wk600EmptyLookaside(PVOID storage)
+{
+    PGENERAL_LOOKASIDE list = storage;
+    WH_SLIST_FLUSH flush = (WH_SLIST_FLUSH)kernel("ExInterlockedFlushSList");
+    PSLIST_ENTRY entry = flush ? flush(&list->ListHead) : NULL;
+    WH_LOOKASIDE_FREE release = (WH_LOOKASIDE_FREE)list->Free;
+    while (entry) {
+        PSLIST_ENTRY next = entry->Next;
+        release(entry, storage);
+        entry = next;
+    }
+}
+
+#define WK600_CAN_RAISE() TRUE
+#define WK600_LOOKASIDE_AVAILABLE() (kernel("ExInterlockedFlushSList") != NULL)
+#include "../kernel/wdm600compat.h"
+#undef WK600_LOOKASIDE_AVAILABLE
+#undef WK600_CAN_RAISE
+
+/* ---------------------------------------------------------- processors */
+
+typedef ULONG (NTAPI *CURRENT_PROCESSOR)(VOID);
+typedef VOID (NTAPI *SETTARGET)(PRKDPC, CCHAR);
+
+static KAFFINITY activeMask = 1;
+static CURRENT_PROCESSOR currentProcessor;
+static SETTARGET targetDpc;
+typedef struct { KDPC Dpc; KEVENT Done; } FLUSH;
+static FLUSH flushMarkers[32];
+static KEVENT flushLock;
+static KAFFINITY flushMask;
+static VOID NTAPI flushDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b);
+
+typedef VOID (NTAPI *REGIONFN)(VOID);
+static REGIONFN criticalEnter, criticalLeave;
+static ULONG nt31ApcOffset;
+static int registryApcMode;
+static KEVENT WhInterfaceLock;
+static PKTHREAD volatile interfaceOwner;
+static volatile LONG interfaceReentryLogged;
+ULONG WhNt31ApcOffset(ULONG stamp, ULONG checksum);
+typedef ULONGLONG (NTAPI *INTERRUPTTIME)(VOID);
+static INTERRUPTTIME interruptTime;
+/* Binary semaphores, not KMUTEXes: NT 3.1 checks mutex levels against the ones the calling thread holds
+ * (bug check MUTEX_LEVEL_NUMBER_VIOLATION) and a hosted driver's thread may hold the host's own. */
+static KSEMAPHORE propertyLock, activityLock;
+static KSPIN_LOCK compatLock;
+static PVOID badPointer = (PVOID)0x7fff0000UL;
+static LIST_ENTRY bugChecks, powerSettings, etwProviders, activities;
+static ULONG nextPowerHandle;
+static ULONGLONG nextEtwHandle;
+static GUID activitySeed;
+static volatile LONG activitySequence;
+static BOOLEAN etwLog;
+
+void WhWdm600Settings(HANDLE hostKey)
+{
+    ULONG type, value, bytes = sizeof(value);
+    etwLog = (BOOLEAN)(NT_SUCCESS(WhQueryValue(hostKey, L"EtwLog", &type, &value, &bytes)) &&
+        type == REG_DWORD && bytes == sizeof(value) && value != 0);
+}
+
+/* Legacy NT has no processor hot-add. Resolve the providers during
+ * startup so processor and DPC queries at raised IRQL avoid export walks. */
+void WhWdm600Init(void)
+{
+    KAFFINITY knownMask = WhActiveProcessorMask(NULL);
+    LARGE_INTEGER now;
+    ULONG cpu;
+    const ULONG *probe = WhSystemData("MmUserProbeAddress", sizeof(ULONG));
+    if (probe && *probe) badPointer = (PVOID)(ULONG_PTR)*probe;
+    taggedAllocate = (WK600_TAGGED_POOL)WhSystemRoutine("ExAllocatePoolWithTag");
+    criticalEnter = (REGIONFN)WhSystemRoutine("KeEnterCriticalRegion");
+    criticalLeave = (REGIONFN)WhSystemRoutine("KeLeaveCriticalRegion");
+    if (WhNtVersion == 0x0310 && !criticalEnter && criticalLeave) {
+        PIMAGE_NT_HEADERS nt = WhImageHeaders(WhFindModule("ntoskrnl.exe")->Base);
+        nt31ApcOffset = WhNt31ApcOffset(nt->FileHeader.TimeDateStamp, nt->OptionalHeader.CheckSum);
+    }
+    /* Shared by both registry locks, even when WDM 6.00 is off. */
+    registryApcMode = Wh600LockApcMode(TRUE, criticalEnter != NULL, criticalLeave != NULL, nt31ApcOffset);
+    KeInitializeSemaphore(&propertyLock, 1, 1);
+    KeInitializeSemaphore(&activityLock, 1, 1);
+    KeInitializeSpinLock(&compatLock);
+    InitializeListHead(&bugChecks);
+    InitializeListHead(&powerSettings);
+    InitializeListHead(&etwProviders);
+    InitializeListHead(&activities);
+    KeQuerySystemTime(&now);
+    activitySeed.Data2 = (USHORT)now.HighPart;
+    activitySeed.Data3 = (USHORT)((now.HighPart >> 16 & 0xfff) | 0x4000);
+    WhCopy(activitySeed.Data4, &now.LowPart, sizeof(now.LowPart));
+    activitySeed.Data4[0] = (UCHAR)((activitySeed.Data4[0] & 0x3f) | 0x80);
+    interruptTime = (INTERRUPTTIME)kernel("KeQueryInterruptTime");
+    activeMask = knownMask ? knownMask : 1;
+    WhCov2Init(knownMask, WhProcessorCount(NULL));
+    currentProcessor = (CURRENT_PROCESSOR)kernel("KeGetCurrentProcessorNumber");
+    targetDpc = (SETTARGET)WhSystemRoutine("KeSetTargetProcessorDpc");
+    flushMask = Wh600FlushMask(knownMask, targetDpc != NULL);
+    KeInitializeEvent(&flushLock, SynchronizationEvent, TRUE);
+    for (cpu = 0; cpu < 32; ++cpu) {
+        FLUSH *f = &flushMarkers[cpu];
+        if (!(flushMask & Wh600ProcessorBit(cpu))) continue;
+        KeInitializeEvent(&f->Done, SynchronizationEvent, FALSE);
+        KeInitializeDpc(&f->Dpc, flushDpc, f);
+        if (targetDpc) targetDpc(&f->Dpc, (CCHAR)cpu);
+    }
+}
+
+BOOLEAN WhWdm600MaySupplyExport(int requirement)
+{
+    if (requirement == WH600_LEGACY_NT) return WhNtVersion >= 0x0310 && WhNtVersion < 0x0500;
+    if (requirement == WH600_RESOURCE_REGION) return WhCov2cRegionReady();
+    if (requirement == WH600_RESOURCE_OWNER) return WhCov2cOwnerReady();
+    if (requirement == WH600_IO_SPACE) return WhCov2cIoSpaceReady();
+    if (requirement == WH600_NODE_AFFINITY) return WhCov2HasActiveMask();
+    if (requirement == WH600_PNP_UNREGISTER) {
+        /* A native registration handle belongs to the native PnP manager. */
+        if (WhSystemRoutine("IoRegisterPlugPlayNotification")) return FALSE;
+    }
+    return (BOOLEAN)Wh600MaySupplyExport(requirement, flushMask, registryApcMode);
+}
+
+static ULONG NTAPI keQueryActiveProcessorCount(PKAFFINITY set)
+{
+    KAFFINITY a = activeMask;
+    if (set) *set = a;
+    return Wh600ProcessorCount(a);
+}
+
+static ULONG NTAPI keQueryActiveProcessorCountEx(USHORT group)
+{
+    return group == 0 || group == 0xffff ? keQueryActiveProcessorCount(NULL) : 0;
+}
+
+/* The legacy HAL exposes one group and no separate hot-add capacity. */
+static ULONG NTAPI keQueryMaximumProcessorCount(void) { return keQueryActiveProcessorCount(NULL); }
+static ULONG NTAPI keQueryMaximumProcessorCountEx(USHORT group) { return keQueryActiveProcessorCountEx(group); }
+static USHORT NTAPI keQueryActiveGroupCount(void) { return 1; }
+
+/* The existing current-processor fallback reads the x86 KPCR on NT 3.5
+ * and later and accounts for the NT 3.1 uniprocessor HAL. */
+
+typedef struct { USHORT Group; UCHAR Number, Reserved; } WH_PROCESSOR_NUMBER;
+
+static ULONG NTAPI keGetCurrentProcessorNumberEx(WH_PROCESSOR_NUMBER *number)
+{
+    ULONG n = currentProcessor ? currentProcessor() : 0;
+    if (number) { number->Group = 0; number->Number = (UCHAR)n; number->Reserved = 0; }
+    return n;
+}
+
+/* WDK 7.1 wdm.h exposes one legacy processor group on this host. */
+typedef struct { KAFFINITY Mask; USHORT Group, Reserved[3]; } WH_GROUP_AFFINITY;
+WK_STATIC_ASSERT(sizeof(WH_GROUP_AFFINITY) == 12);
+WK_STATIC_ASSERT(sizeof(WH_PROCESSOR_NUMBER) == 4);
+
+static KAFFINITY NTAPI keQueryGroupAffinity(USHORT group)
+{
+    return Wh600GroupMask(group, activeMask);
+}
+
+static USHORT NTAPI keQueryMaximumGroupCount(void) { return 1; }
+
+static KAFFINITY NTAPI keSetSystemAffinityThreadEx(KAFFINITY mask)
+{
+    return WhAffinityChange(mask);
+}
+
+static VOID NTAPI keRevertToUserAffinityThreadEx(KAFFINITY mask)
+{
+    WhAffinityRestore(mask);
+}
+
+static VOID NTAPI keSetSystemGroupAffinityThread(WH_GROUP_AFFINITY *requested, WH_GROUP_AFFINITY *previous)
+{
+    KAFFINITY mask = Wh600GroupMask(requested->Group, requested->Mask);
+    KAFFINITY saved = WhAffinityChange(mask);
+    if (previous) {
+        WhZero(previous, sizeof(*previous));
+        previous->Mask = saved;
+    }
+}
+
+static VOID NTAPI keRevertToUserGroupAffinityThread(WH_GROUP_AFFINITY *previous)
+{
+    if (!previous->Group)
+        WhAffinityRestore(previous->Mask);
+}
+
+/* Each active processor's legacy bit position is its index and number. */
+static NTSTATUS NTAPI keGetProcessorNumberFromIndex(ULONG index, WH_PROCESSOR_NUMBER *number)
+{
+    if (!Wh600ValidProcessor(0, index, activeMask)) return STATUS_INVALID_PARAMETER;
+    number->Group = 0;
+    number->Number = (UCHAR)index;
+    number->Reserved = 0;
+    return STATUS_SUCCESS;
+}
+
+static ULONG NTAPI keGetProcessorIndexFromNumber(WH_PROCESSOR_NUMBER *number)
+{
+    return Wh600ValidProcessor(number->Group, number->Number, activeMask) ? number->Number : (ULONG)-1;
+}
+
+/* Older kernels queue the DPC normally when targeting is unavailable. */
+static NTSTATUS NTAPI keSetTargetProcessorDpcEx(PKDPC dpc, WH_PROCESSOR_NUMBER *number)
+{
+    if (!Wh600ValidProcessor(number->Group, number->Number, activeMask)) return STATUS_INVALID_PARAMETER;
+    if (targetDpc) targetDpc(dpc, (CCHAR)number->Number);
+    else if (activeMask & (activeMask - 1)) return STATUS_NOT_IMPLEMENTED;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI flushDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
+{
+    FLUSH *f = context;
+    (void)dpc; (void)a; (void)b;
+    KeSetEvent(&f->Done, 0, FALSE);
+}
+
+/* Each marker goes at the tail of its CPU's ordinary DPC queue. A single
+ * caller owns the resident markers until it has consumed every signal.
+ * Raise around the wait so an APC cannot reenter on that caller. */
+static VOID NTAPI keFlushQueuedDpcs(void)
+{
+    ULONG cpu;
+    KIRQL old;
+    if (KeGetCurrentIrql() > PASSIVE_LEVEL) return;
+    KeRaiseIrql(APC_LEVEL, &old);
+    WhWaitForSingleObject(&flushLock, Executive, KernelMode, FALSE, NULL);
+    for (cpu = 0; cpu < 32; ++cpu)
+        if (flushMask & Wh600ProcessorBit(cpu))
+            KeInsertQueueDpc(&flushMarkers[cpu].Dpc, NULL, NULL);
+    for (cpu = 0; cpu < 32; ++cpu)
+        if (flushMask & Wh600ProcessorBit(cpu))
+            WhWaitForSingleObject(&flushMarkers[cpu].Done, Executive, KernelMode, FALSE, NULL);
+    KeSetEvent(&flushLock, 0, FALSE);
+    KeLowerIrql(old);
+}
+
+/* The same barrier for a driver of any reported level (record 0090,
+ * section 3.3): every processor where the markers can be targeted, or
+ * the sole one; withheld on a multiprocessor NT 3.1 or 3.50 and where the
+ * processor count is not known (flushMask 0). */
+PVOID WhFlushQueuedDpcsRoutine(void)
+{
+    if (WhSystemRoutine("KeFlushQueuedDpcs")) return NULL;
+    return WhWdm600MaySupplyExport(WH600_DPC_FLUSH) ? (PVOID)keFlushQueuedDpcs : NULL;
+}
+
+static void enterRegistryRegion(int mode)
+{
+    if (mode == WH600_APC_CRITICAL) criticalEnter();
+    else if (mode == WH600_APC_NT31) {
+        /* The identified NT 3.1 leave increments this current-thread
+         * dword (docs/testing/wdm-120-s4.md). Enter must decrement that
+         * same count so native leave handles nesting and pending APCs. */
+        volatile ULONG *count = (volatile ULONG *)((PUCHAR)KeGetCurrentThread() + nt31ApcOffset);
+        *count = Wh600EnterApcCount(*count);
+    }
+}
+
+static void leaveRegistryRegion(int mode)
+{
+    if (mode != WH600_APC_UNAVAILABLE) criticalLeave();
+}
+
+void WhInterfaceLockInit(void)
+{
+    KeInitializeEvent(&WhInterfaceLock, SynchronizationEvent, TRUE);
+}
+
+NTSTATUS WhInterfaceLockAcquire(void)
+{
+    PKTHREAD thread;
+    KIRQL irql = KeGetCurrentIrql(), old;
+    int mode;
+    if (irql > APC_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    thread = KeGetCurrentThread();
+    mode = WhInterfaceAcquireMode(registryApcMode, interfaceOwner, thread);
+    if (mode == WH_INTERFACE_REENTER) {
+        if (!interfaceReentryLogged && WhInterlockedAdd(&interfaceReentryLogged, 1) == 1)
+            WhLog("host: recursive interface lock refused\n");
+        return STATUS_INVALID_DEVICE_STATE;
+    }
+    enterRegistryRegion(mode);
+    /* Exclude APCs until ownership is visible, including when no normal
+     * APC exclusion provider is known. An indefinite wait allows APC_LEVEL
+     * (KeWaitForSingleObject DDI). Registry calls run at the caller's IRQL. */
+    if (irql < APC_LEVEL) KeRaiseIrql(APC_LEVEL, &old);
+    WhWaitForSingleObject(&WhInterfaceLock, Executive, KernelMode, FALSE, NULL);
+    interfaceOwner = thread;
+    if (irql < APC_LEVEL) KeLowerIrql(old);
+    return STATUS_SUCCESS;
+}
+
+void WhInterfaceLockRelease(void)
+{
+    KIRQL irql = KeGetCurrentIrql(), old;
+    /* An APC on this thread must see its ownership until the event is free. */
+    if (irql < APC_LEVEL) KeRaiseIrql(APC_LEVEL, &old);
+    interfaceOwner = NULL;
+    KeSetEvent(&WhInterfaceLock, IO_NO_INCREMENT, FALSE);
+    if (irql < APC_LEVEL) KeLowerIrql(old);
+    leaveRegistryRegion(registryApcMode);
+}
+
+static void lock600(PKSEMAPHORE lock, int mode, PKIRQL old)
+{
+    if (mode == WH600_APC_RAISE) KeRaiseIrql(APC_LEVEL, old);
+    else enterRegistryRegion(mode);
+    WhWaitForSingleObject(lock, Executive, KernelMode, FALSE, NULL);
+}
+
+static void unlock600(PKSEMAPHORE lock, int mode, KIRQL old)
+{
+    KeReleaseSemaphore(lock, IO_NO_INCREMENT, 1, FALSE);
+    if (mode == WH600_APC_RAISE) KeLowerIrql(old);
+    else leaveRegistryRegion(mode);
+}
+
+/* --------------------------------------------------------------- work items */
+
+static ULONG NTAPI ioSizeofWorkItem(void) { return WhWorkItemSize(); }
+static VOID NTAPI ioInitializeWorkItem(PVOID ioObject, PVOID item) { WhInitializeWorkItem(item, ioObject); }
+/* The idle caller-allocated item owns no resources. */
+static VOID NTAPI ioUninitializeWorkItem(PVOID item) { (void)item; }
+static VOID NTAPI ioQueueWorkItemEx(PVOID item, WH_WORKITEM_EX_ROUTINE routine, WORK_QUEUE_TYPE type, PVOID context)
+{
+    if (!WhQueueWorkItemEx(item, routine, type, context))
+        WhLog("host: IoQueueWorkItemEx rejected invalid or already queued item %p\n", item);
+}
+/* ExQueueWorkItem cannot reserve a worker. Leave the item untouched
+ * so the caller can choose a way to make progress. */
+static BOOLEAN NTAPI ioTryQueueWorkItem(PVOID item, WH_WORKITEM_EX_ROUTINE routine, WORK_QUEUE_TYPE type, PVOID context)
+{
+    (void)item; (void)routine; (void)type; (void)context;
+    return (BOOLEAN)Wh600CanTryQueue(FALSE);
+}
+
+/* ---------------------------------------------------------- interrupts */
+
+/* IO_CONNECT_INTERRUPT_PARAMETERS and the disconnect layout in WDK 7.1
+ * wdm.h. Only line interrupts in group zero can be connected. */
+typedef NTSTATUS (NTAPI *CONNECT_IRQ)(PKINTERRUPT *, PKSERVICE_ROUTINE, PVOID,
+    PKSPIN_LOCK, ULONG, KIRQL, KIRQL, KINTERRUPT_MODE, BOOLEAN, KAFFINITY, BOOLEAN);
+typedef VOID (NTAPI *DISCONNECT_IRQ)(PKINTERRUPT);
+
+typedef struct {
+    ULONG Version;
+    union {
+        struct {
+            PDEVICE_OBJECT PhysicalDeviceObject;
+            PKINTERRUPT *InterruptObject;
+            PKSERVICE_ROUTINE ServiceRoutine;
+            PVOID ServiceContext;
+            PKSPIN_LOCK SpinLock;
+            KIRQL SynchronizeIrql;
+            BOOLEAN FloatingSave;
+            BOOLEAN ShareVector;
+            ULONG Vector;
+            KIRQL Irql;
+            KINTERRUPT_MODE InterruptMode;
+            KAFFINITY ProcessorEnableMask;
+            USHORT Group;
+        } FullySpecified;
+        struct {
+            PDEVICE_OBJECT PhysicalDeviceObject;
+            PKINTERRUPT *InterruptObject;       /* ConnectionContext: the union's InterruptObject */
+            PKSERVICE_ROUTINE ServiceRoutine;
+            PVOID ServiceContext;
+            PKSPIN_LOCK SpinLock;
+            KIRQL SynchronizeIrql;
+            BOOLEAN FloatingSave;
+        } LineBased;
+        struct {
+            PDEVICE_OBJECT PhysicalDeviceObject;
+            PKINTERRUPT *ConnectionContext;
+            PVOID MessageServiceRoutine;
+            PVOID ServiceContext;
+            PKSPIN_LOCK SpinLock;
+            KIRQL SynchronizeIrql;
+            BOOLEAN FloatingSave;
+            PKSERVICE_ROUTINE FallBackServiceRoutine;
+        } MessageBased;
+    } Parameters;
+} WH_CONNECT_PARAMETERS;
+
+typedef struct {
+    ULONG Version;
+    PVOID ConnectionContext;
+} WH_DISCONNECT_PARAMETERS;
+
+/* The host provides a single line from its translated PCI resources.
+ * Use the host interrupt wrappers so disconnect and spin locks agree. */
+static NTSTATUS connectLine(PDEVICE_OBJECT pdo, PKINTERRUPT *out, PKSERVICE_ROUTINE isr, PVOID context,
+                            PKSPIN_LOCK lock, KIRQL sync, BOOLEAN fp)
+{
+    WH_PDO *p = WhPdoFromDevice(WhBottomDevice(pdo));
+    PCM_FULL_RESOURCE_DESCRIPTOR full;
+    CONNECT_IRQ connect = (CONNECT_IRQ)kernel("IoConnectInterrupt");
+    ULONG i;
+    if (!p || !p->Translated || !p->Translated->Count) return STATUS_NOT_FOUND;
+    full = &p->Translated->List[0];
+    for (i = 0; i < full->PartialResourceList.Count; ++i) {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR d = &full->PartialResourceList.PartialDescriptors[i];
+        KIRQL irql;
+        if (d->Type != CmResourceTypeInterrupt) continue;
+        irql = (KIRQL)d->u.Interrupt.Level;
+        return connect(out, isr, context, lock, d->u.Interrupt.Vector, irql, (KIRQL)(sync > irql ? sync : irql),
+                                  (d->Flags & CM_RESOURCE_INTERRUPT_LATCHED) ? Latched : LevelSensitive,
+                                  (BOOLEAN)(d->ShareDisposition == CmResourceShareShared), d->u.Interrupt.Affinity, fp);
+    }
+    return STATUS_NOT_FOUND;
+}
+
+static NTSTATUS NTAPI ioConnectInterruptEx(WH_CONNECT_PARAMETERS *p)
+{
+    CONNECT_IRQ connect;
+    if (!p) return STATUS_INVALID_PARAMETER;
+    switch (Wh600ConnectMode(p->Version, p->Version == WH600_CONNECT_MESSAGE &&
+                            p->Parameters.MessageBased.FallBackServiceRoutine != NULL)) {
+    case WH600_CONNECT_FULL:
+        if (p->Version == WH600_CONNECT_GROUP && p->Parameters.FullySpecified.Group)
+            return STATUS_INVALID_PARAMETER;
+        connect = (CONNECT_IRQ)kernel("IoConnectInterrupt");
+        return connect(p->Parameters.FullySpecified.InterruptObject, p->Parameters.FullySpecified.ServiceRoutine,
+                                  p->Parameters.FullySpecified.ServiceContext, p->Parameters.FullySpecified.SpinLock, p->Parameters.FullySpecified.Vector,
+                                  p->Parameters.FullySpecified.Irql, p->Parameters.FullySpecified.SynchronizeIrql, p->Parameters.FullySpecified.InterruptMode,
+                                  p->Parameters.FullySpecified.ShareVector, p->Parameters.FullySpecified.ProcessorEnableMask,
+                                  p->Parameters.FullySpecified.FloatingSave);
+    case WH600_CONNECT_LINE:
+        return connectLine(p->Parameters.LineBased.PhysicalDeviceObject, p->Parameters.LineBased.InterruptObject, p->Parameters.LineBased.ServiceRoutine,
+                           p->Parameters.LineBased.ServiceContext, p->Parameters.LineBased.SpinLock, p->Parameters.LineBased.SynchronizeIrql,
+                           p->Parameters.LineBased.FloatingSave);
+    case WH600_CONNECT_MESSAGE: {
+        /* A message request can only succeed through its fallback ISR. */
+        NTSTATUS status;
+        status = connectLine(p->Parameters.MessageBased.PhysicalDeviceObject, p->Parameters.MessageBased.ConnectionContext,
+                             p->Parameters.MessageBased.FallBackServiceRoutine, p->Parameters.MessageBased.ServiceContext,
+                             p->Parameters.MessageBased.SpinLock, p->Parameters.MessageBased.SynchronizeIrql, p->Parameters.MessageBased.FloatingSave);
+        if (NT_SUCCESS(status)) p->Version = WH600_CONNECT_LINE;
+        return status;
+    }
+    default:
+        return STATUS_NOT_SUPPORTED;
+    }
+}
+
+static VOID NTAPI ioDisconnectInterruptEx(WH_DISCONNECT_PARAMETERS *p)
+{
+    if (p && p->ConnectionContext && (p->Version == WH600_CONNECT_FULL ||
+        p->Version == WH600_CONNECT_LINE || p->Version == WH600_CONNECT_GROUP))
+        ((DISCONNECT_IRQ)kernel("IoDisconnectInterrupt"))((PKINTERRUPT)p->ConnectionContext);
+}
+
+/* WDK 7.1 wdm.h: KBUGCHECK_REASON_CALLBACK_RECORD, x86. */
+typedef struct {
+    LIST_ENTRY Entry;
+    PVOID Routine;
+    PUCHAR Component;
+    ULONG Checksum, Reason;
+    UCHAR State;
+} WH_BUGCHECK_RECORD;
+
+/* NT 3.1 - 4.0 offer no reason-callback bug check or dump-writer hook.
+ * Keep the caller's registration and state for deregistration. */
+static BOOLEAN NTAPI keRegisterBugCheckReasonCallback(WH_BUGCHECK_RECORD *record, PVOID routine,
+                                                       ULONG reason, PUCHAR component)
+{
+    KIRQL irql;
+    BOOLEAN added = FALSE;
+    if (!record || !routine || !component || !reason || KeGetCurrentIrql() > DISPATCH_LEVEL) return FALSE;
+    KeAcquireSpinLock(&compatLock, &irql);
+    if (!record->State) {
+        record->Routine = routine;
+        record->Component = component;
+        record->Reason = reason;
+        record->Checksum = 0;
+        InsertTailList(&bugChecks, &record->Entry);
+        record->State = 1;                           /* BufferInserted */
+        added = TRUE;
+    }
+    KeReleaseSpinLock(&compatLock, irql);
+    return added;
+}
+
+static BOOLEAN NTAPI keDeregisterBugCheckReasonCallback(WH_BUGCHECK_RECORD *record)
+{
+    KIRQL irql;
+    BOOLEAN removed = FALSE;
+    PLIST_ENTRY entry;
+    if (!record || KeGetCurrentIrql() > DISPATCH_LEVEL) return FALSE;
+    KeAcquireSpinLock(&compatLock, &irql);
+    for (entry = bugChecks.Flink; entry != &bugChecks; entry = entry->Flink) {
+        if (entry != &record->Entry) continue;
+        RemoveEntryList(entry);
+        record->State = 0;
+        removed = TRUE;
+        break;
+    }
+    KeReleaseSpinLock(&compatLock, irql);
+    return removed;
+}
+
+typedef NTSTATUS (NTAPI *POWER_CALLBACK)(const GUID *, PVOID, ULONG, PVOID);
+typedef struct {
+    LIST_ENTRY Entry;
+    KEVENT Done;
+    PVOID Handle;
+    PKTHREAD Running;
+} WH_POWER_REGISTRATION;
+
+/* GUIDs and payload encodings from WDK 7.1 wdm.h. The values are the
+ * host's fixed legacy defaults. There is no legacy power-setting source
+ * or change-notification facility. */
+static BOOLEAN powerDefault(const GUID *setting, PULONG value)
+{
+    static const struct { GUID Setting; ULONG Value; } defaults[] = {
+        /* GUID_ACDC_POWER_SOURCE, PoAc */
+        { { 0x5d3e9a59,0xe9d5,0x4b00,{0xa6,0xbd,0xff,0x34,0xff,0x51,0x65,0x48} }, 0 },
+        /* GUID_BATTERY_PERCENTAGE_REMAINING, full charge */
+        { { 0xa7ad8041,0xb45a,0x4cae,{0x87,0xa3,0xee,0xcb,0xb4,0x68,0xa9,0xe1} }, 100 },
+        /* GUID_CONSOLE_DISPLAY_STATE, on */
+        { { 0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47} }, 1 },
+        /* GUID_SYSTEM_AWAYMODE, inactive */
+        { { 0x98a7f580,0x01f7,0x48aa,{0x9c,0x0f,0x44,0x35,0x2c,0x29,0xe5,0xc0} }, 0 }
+    };
+    unsigned i;
+    for (i = 0; i < sizeof(defaults) / sizeof(defaults[0]); ++i)
+        if (RtlCompareMemory(&defaults[i].Setting, setting, sizeof(GUID)) == sizeof(GUID)) {
+            *value = defaults[i].Value;
+            return TRUE;
+        }
+    return FALSE;
+}
+
+static NTSTATUS NTAPI poRegisterPowerSettingCallback(PDEVICE_OBJECT device, const GUID *setting,
+    POWER_CALLBACK callback, PVOID context, PVOID *handle)
+{
+    WH_POWER_REGISTRATION *registration;
+    BOOLEAN notify;
+    ULONG value;
+    KIRQL irql;
+    (void)device;
+    if (!setting || !callback || !handle) return STATUS_INVALID_PARAMETER;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    *handle = NULL;
+    registration = WhAlloc(NonPagedPool, sizeof(*registration));
+    if (!registration) return STATUS_INSUFFICIENT_RESOURCES;
+    notify = powerDefault(setting, &value);
+    KeInitializeEvent(&registration->Done, NotificationEvent, (BOOLEAN)!notify);
+    registration->Running = notify ? KeGetCurrentThread() : NULL;
+    KeAcquireSpinLock(&compatLock, &irql);
+    if (!++nextPowerHandle) ++nextPowerHandle;
+    registration->Handle = (PVOID)(ULONG_PTR)nextPowerHandle;
+    InsertTailList(&powerSettings, &registration->Entry);
+    *handle = registration->Handle;
+    KeReleaseSpinLock(&compatLock, irql);
+    if (notify) {
+        callback(setting, &value, sizeof(value), context);
+        KeAcquireSpinLock(&compatLock, &irql);
+        registration->Running = NULL;
+        KeSetEvent(&registration->Done, 0, FALSE);
+        KeReleaseSpinLock(&compatLock, irql);
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI poUnregisterPowerSettingCallback(PVOID handle)
+{
+    WH_POWER_REGISTRATION *registration = NULL;
+    PLIST_ENTRY entry;
+    KIRQL irql;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    KeAcquireSpinLock(&compatLock, &irql);
+    for (entry = powerSettings.Flink; entry != &powerSettings; entry = entry->Flink) {
+        WH_POWER_REGISTRATION *candidate = CONTAINING_RECORD(entry, WH_POWER_REGISTRATION, Entry);
+        if (candidate->Handle != handle) continue;
+        if (candidate->Running == KeGetCurrentThread()) {
+            KeReleaseSpinLock(&compatLock, irql);
+            return STATUS_INVALID_DEVICE_STATE;
+        }
+        RemoveEntryList(entry);
+        registration = candidate;
+        break;
+    }
+    KeReleaseSpinLock(&compatLock, irql);
+    if (!registration) return STATUS_INVALID_PARAMETER;
+    WhWaitForSingleObject(&registration->Done, Executive, KernelMode, FALSE, NULL);
+    /* The registering thread can still be leaving KeSetEvent. */
+    KeAcquireSpinLock(&compatLock, &irql);
+    KeReleaseSpinLock(&compatLock, irql);
+    WhFree(registration);
+    return STATUS_SUCCESS;
+}
+
+/* Wake state is never saved because the host has no wake notifications. */
+static VOID NTAPI poSetSystemWake(PIRP irp) { (void)irp; }
+BOOLEAN NTAPI poGetSystemWake(PIRP irp) { (void)irp; return FALSE; }
+
+typedef struct {
+    LIST_ENTRY Entry;
+    ULONGLONG Handle;
+    GUID Provider;
+    PVOID Callback, Context;
+} WH_ETW_PROVIDER;
+
+static NTSTATUS NTAPI etwRegister(const GUID *provider, PVOID callback, PVOID context, PULONGLONG handle)
+{
+    WH_ETW_PROVIDER *registration;
+    KIRQL irql;
+    if (!provider || !handle) return STATUS_INVALID_PARAMETER;
+    *handle = 0;
+    registration = WhAlloc(NonPagedPool, sizeof(*registration));
+    if (!registration) return STATUS_INSUFFICIENT_RESOURCES;
+    registration->Provider = *provider;
+    registration->Callback = callback;
+    registration->Context = context;
+    KeAcquireSpinLock(&compatLock, &irql);
+    registration->Handle = ++nextEtwHandle;
+    InsertTailList(&etwProviders, &registration->Entry);
+    *handle = registration->Handle;
+    KeReleaseSpinLock(&compatLock, irql);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI etwUnregister(ULONGLONG handle)
+{
+    WH_ETW_PROVIDER *registration = NULL;
+    PLIST_ENTRY entry;
+    KIRQL irql;
+    KeAcquireSpinLock(&compatLock, &irql);
+    for (entry = etwProviders.Flink; entry != &etwProviders; entry = entry->Flink) {
+        WH_ETW_PROVIDER *candidate = CONTAINING_RECORD(entry, WH_ETW_PROVIDER, Entry);
+        if (candidate->Handle != handle) continue;
+        RemoveEntryList(entry);
+        registration = candidate;
+        break;
+    }
+    KeReleaseSpinLock(&compatLock, irql);
+    if (!registration) return STATUS_INVALID_HANDLE;
+    WhFree(registration);
+    return STATUS_SUCCESS;
+}
+
+/* The host's diagnostic output cannot enable providers. Legacy NT has
+ * no ETW sessions, provider callbacks or trace buffers. */
+static BOOLEAN NTAPI etwEventEnabled(ULONGLONG handle, PVOID descriptor) { (void)handle; (void)descriptor; return FALSE; }
+static BOOLEAN NTAPI etwProviderEnabled(ULONGLONG handle, UCHAR level, ULONGLONG keyword)
+{
+    (void)handle; (void)level; (void)keyword;
+    return FALSE;
+}
+
+/* EVENT_DESCRIPTOR and EVENT_DATA_DESCRIPTOR, WDK 7.1 etwtypes.h. */
+typedef struct { USHORT Id; UCHAR Version, Channel, Level, Opcode; USHORT Task; ULONGLONG Keyword; } WH_ETW_EVENT;
+typedef struct { ULONGLONG Pointer; ULONG Size, Reserved; } WH_ETW_DATA;
+
+static NTSTATUS NTAPI etwWrite(ULONGLONG handle, const WH_ETW_EVENT *event, const GUID *activity,
+                                ULONG count, const WH_ETW_DATA *data)
+{
+    ULONGLONG bytes = 0;
+    ULONG i;
+    (void)activity;
+    if (!handle || !event || count > 128 || (count && !data)) return STATUS_INVALID_PARAMETER;
+    /* No lock, allocation, or provider dereference at HIGH_LEVEL.
+     * The caller owns the registration through the write. */
+    if (etwLog) {
+        for (i = 0; i < count; ++i) bytes += data[i].Size;
+        WhLog("host: ETW event %u, %I64u bytes\n", (ULONG)event->Id, bytes);
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI etwWriteTransfer(ULONGLONG handle, const WH_ETW_EVENT *event, const GUID *activity,
+    const GUID *related, ULONG count, const WH_ETW_DATA *data)
+{
+    (void)related;
+    return etwWrite(handle, event, activity, count, data);
+}
+
+typedef struct {
+    LIST_ENTRY Entry;
+    PKTHREAD Thread;
+    GUID Id;
+} WH_ACTIVITY;
+
+/* A boot-time seed and atomic sequence let CREATE_ID run at HIGH_LEVEL.
+ * The legacy UUID service is not callable there. */
+static void createActivity(GUID *id)
+{
+    ULONG tick = (ULONG)interruptTime();
+    *id = activitySeed;
+    id->Data1 = (ULONG)WK_ADD_FETCH(&activitySequence, 1);
+    WhCopy(id->Data4 + 4, &tick, sizeof(tick));
+}
+
+static NTSTATUS NTAPI etwActivityIdControl(ULONG code, GUID *id)
+{
+    static const GUID zero = { 0 };
+    LARGE_INTEGER poll;
+    PKTHREAD thread;
+    WH_ACTIVITY *current = NULL;
+    PLIST_ENTRY entry, next;
+    GUID newId, previous;
+    BOOLEAN setting;
+    KIRQL old;
+    /* Activity operations can wait at APC_LEVEL, so exclude special
+     * APCs too. The registry lock must stay at PASSIVE_LEVEL. */
+    int mode = Wh600LockApcMode(FALSE, FALSE, FALSE, 0);
+    /* EVENT_ACTIVITY_CTRL_* in WDK 7.1 etwtypes.h. */
+    if (!id || code < 1 || code > 5) return STATUS_INVALID_PARAMETER;
+    if (code == 3) { createActivity(id); return STATUS_SUCCESS; }
+    if (KeGetCurrentIrql() > APC_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    thread = KeGetCurrentThread();
+    setting = (BOOLEAN)(code != 1);
+    if (code == 5) createActivity(&newId);
+    else if (setting) newId = *id;
+    poll.QuadPart = 0;
+    lock600(&activityLock, mode, &old);
+    /* A referenced thread object cannot be recycled. Reap terminated
+     * threads opportunistically on systems without a removable exit hook. */
+    for (entry = activities.Flink; entry != &activities; entry = next) {
+        WH_ACTIVITY *a = CONTAINING_RECORD(entry, WH_ACTIVITY, Entry);
+        next = entry->Flink;
+        if (a->Thread == thread) current = a;
+        else if (KeWaitForSingleObject(a->Thread, Executive, KernelMode, FALSE, &poll) == STATUS_SUCCESS) {
+            RemoveEntryList(entry);
+            ObDereferenceObject(a->Thread);
+            WhFree(a);
+        }
+    }
+    previous = current ? current->Id : zero;
+    if (setting) {
+        if (RtlCompareMemory(&zero, &newId, sizeof(GUID)) == sizeof(GUID)) {
+            if (current) {
+                RemoveEntryList(&current->Entry);
+                ObDereferenceObject(current->Thread);
+                WhFree(current);
+            }
+        } else {
+            if (!current) {
+                current = WhAlloc(NonPagedPool, sizeof(*current));
+                if (!current) { unlock600(&activityLock, mode, old); return STATUS_INSUFFICIENT_RESOURCES; }
+                if (!NT_SUCCESS(ObReferenceObjectByPointer(thread, 0, NULL, KernelMode))) {
+                    WhFree(current);
+                    unlock600(&activityLock, mode, old);
+                    return STATUS_INVALID_DEVICE_STATE;
+                }
+                current->Thread = thread;
+                InsertTailList(&activities, &current->Entry);
+            }
+            current->Id = newId;
+        }
+    }
+    unlock600(&activityLock, mode, old);
+    if (code != 2) *id = previous;
+    return STATUS_SUCCESS;
+}
+
+/* Legacy NT has no sleep state that stops the interrupt count. */
+static ULONGLONG NTAPI keQueryUnbiasedInterruptTime(void) { return interruptTime(); }
+
+typedef VOID (NTAPI *CALLOUT)(PVOID);
+typedef VOID (NTAPI *STACK_LIMITS)(PULONG_PTR, PULONG_PTR);
+static NTSTATUS NTAPI keExpandKernelStackAndCallout(CALLOUT callout, PVOID parameter, SIZE_T size)
+{
+    ULONG_PTR low, high, sp = (ULONG_PTR)&low;
+    if (!callout) return STATUS_INVALID_PARAMETER;
+    if (KeGetCurrentIrql() > APC_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    /* Use the current stack only if the requested space fits, with room
+     * for this wrapper and the call frame. A pool stack would leave NT's
+     * stack bounds, guard page and exception state tied to the old stack.
+     * These kernels expose no supported stack expansion/switch primitive. */
+    ((STACK_LIMITS)kernel("IoGetStackLimits"))(&low, &high);
+    if (sp < low || sp > high || sp - low < 256 || size > sp - low - 256)
+        return STATUS_STACK_OVERFLOW;
+    callout(parameter);
+    return STATUS_SUCCESS;
+}
+
+typedef struct { GUID Format; ULONG Id; } WH_PROPERTY_KEY;
+
+static BOOLEAN missingProperty(NTSTATUS status)
+{
+    return status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND;
+}
+
+/* WDK 7.1 devpkey.h: legacy properties with a matching device property.
+ * The host supplies only the system data present on its PDOs; legacy NT
+ * has no unified PnP property providers or localized system metadata. */
+static NTSTATUS legacyProperty(PDEVICE_OBJECT pdo, const WH_PROPERTY_KEY *key,
+    ULONG size, PVOID data, PULONG required, PULONG type)
+{
+    static const GUID device = { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80,0x20,0x67,0xd1,0x46,0xa8,0x50,0xe0 } };
+    static const GUID instance = { 0x78c34fc8, 0x104a, 0x4aca, { 0x9e,0xa4,0x52,0x4d,0x52,0x99,0x6e,0x57 } };
+    static const struct { ULONG Id; DEVICE_REGISTRY_PROPERTY Property; ULONG Type; } map[] = {
+        { 2, DevicePropertyDeviceDescription, WH600_PROPERTY_STRING },
+        { 3, DevicePropertyHardwareID, WH600_PROPERTY_STRING_LIST },
+        { 4, DevicePropertyCompatibleIDs, WH600_PROPERTY_STRING_LIST },
+        { 9, DevicePropertyClassName, WH600_PROPERTY_STRING },
+        { 10, DevicePropertyClassGuid, WH600_PROPERTY_GUID },
+        { 11, DevicePropertyDriverKeyName, WH600_PROPERTY_STRING },
+        { 13, DevicePropertyManufacturer, WH600_PROPERTY_STRING },
+        { 14, DevicePropertyFriendlyName, WH600_PROPERTY_STRING },
+        { 15, DevicePropertyLocationInformation, WH600_PROPERTY_STRING },
+        { 16, DevicePropertyPhysicalDeviceObjectName, WH600_PROPERTY_STRING },
+        { 21, DevicePropertyBusTypeGuid, WH600_PROPERTY_GUID },
+        { 22, DevicePropertyLegacyBusType, WH600_PROPERTY_UINT32 },
+        { 23, DevicePropertyBusNumber, WH600_PROPERTY_UINT32 },
+        { 24, DevicePropertyEnumeratorName, WH600_PROPERTY_STRING },
+        { 30, DevicePropertyAddress, WH600_PROPERTY_UINT32 },
+        { 33, DevicePropertyRemovalPolicy, WH600_PROPERTY_UINT32 },
+        { 36, DevicePropertyInstallState, WH600_PROPERTY_UINT32 }
+    };
+    ULONG i;
+    NTSTATUS status;
+    if (key->Id == 256 && RtlCompareMemory(&key->Format, &instance, sizeof(GUID)) == sizeof(GUID)) {
+        status = WhDeviceInstanceProperty(pdo, size, data, required);
+        if (NT_SUCCESS(status) || status == STATUS_BUFFER_TOO_SMALL) *type = WH600_PROPERTY_STRING;
+        return status;
+    }
+    if (RtlCompareMemory(&key->Format, &device, sizeof(GUID)) != sizeof(GUID))
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    for (i = 0; i < sizeof(map) / sizeof(map[0]); ++i) {
+        if (map[i].Id != key->Id) continue;
+        if (map[i].Property == DevicePropertyClassGuid) {
+            typedef NTSTATUS (NTAPI *PARSE_GUID)(PCUNICODE_STRING, GUID *);
+            PARSE_GUID parse = (PARSE_GUID)kernel("RtlGUIDFromString");
+            WCHAR text[WH_CLASS_CHARS];
+            UNICODE_STRING string;
+            GUID guid;
+            ULONG bytes;
+            status = WhIoGetDeviceProperty(pdo, map[i].Property, sizeof(text), text, &bytes);
+            if (NT_SUCCESS(status)) {
+                RtlInitUnicodeString(&string, text);
+                status = parse(&string, &guid);
+                if (NT_SUCCESS(status)) {
+                    *required = sizeof(guid);
+                    if (size < sizeof(guid)) status = STATUS_BUFFER_TOO_SMALL;
+                    else WhCopy(data, &guid, sizeof(guid));
+                }
+            }
+        } else status = WhIoGetDeviceProperty(pdo, map[i].Property, size, data, required);
+        if (status == STATUS_BUFFER_OVERFLOW) status = STATUS_BUFFER_TOO_SMALL;
+        if (NT_SUCCESS(status) || status == STATUS_BUFFER_TOO_SMALL) *type = map[i].Type;
+        return status;
+    }
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+/* Non-neutral locales use distinct keys. Volatile values live in an NT
+ * volatile subkey and disappear when the hive is unloaded. A value stores
+ * the DEVPROPTYPE and data together so readers never see a mismatched pair. */
+static NTSTATUS openProperties(HANDLE parent, ULONG lcid, BOOLEAN transient, BOOLEAN create, PHANDLE key)
+{
+    WCHAR path[20];
+    HANDLE properties, scope = NULL;
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attributes;
+    NTSTATUS status;
+    ULONG disposition;
+    status = WhOpenKey(&properties, parent, L"Properties", create);
+    if (!NT_SUCCESS(status)) return status;
+    if (!lcid && !transient) { *key = properties; return STATUS_SUCCESS; }
+    WhWcsCopy(path, transient ? L"Volatile" : L"Locale", 20);
+    if (lcid) WhWcsAppendHex(path, lcid, 8, 20);
+    RtlInitUnicodeString(&name, path);
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, properties, NULL);
+    if (create)
+        status = ZwCreateKey(&scope, KEY_ALL_ACCESS, &attributes, 0, NULL,
+                             transient ? REG_OPTION_VOLATILE : REG_OPTION_NON_VOLATILE, &disposition);
+    else status = ZwOpenKey(&scope, KEY_ALL_ACCESS, &attributes);
+    ZwClose(properties);
+    if (NT_SUCCESS(status)) *key = scope;
+    return status;
+}
+
+static void propertyName(WCHAR *name, const WH_PROPERTY_KEY *key)
+{
+    WhGuidText(name, &key->Format, 50);
+    WhWcsAppend(name, L",", 50);
+    WhWcsAppendDec(name, key->Id, 50);
+}
+
+static NTSTATUS readProperty(HANDLE key, PCWSTR name, ULONG size, PVOID data, PULONG required, PULONG type)
+{
+    ULONG bytes = 0, registryType;
+    ULONG *record;
+    NTSTATUS status = WhQueryValue(key, name, NULL, NULL, &bytes);
+    if (status != STATUS_BUFFER_OVERFLOW && !NT_SUCCESS(status)) return status;
+    if (bytes < sizeof(ULONG) || bytes > MAXULONG - sizeof(KEY_VALUE_PARTIAL_INFORMATION))
+        return STATUS_DATA_ERROR;
+    record = WhAlloc(PagedPool, bytes);
+    if (!record) return STATUS_INSUFFICIENT_RESOURCES;
+    status = WhQueryValue(key, name, &registryType, record, &bytes);
+    if (NT_SUCCESS(status)) {
+        if (registryType != REG_BINARY || bytes < sizeof(ULONG)) status = STATUS_DATA_ERROR;
+        else {
+            *type = record[0];
+            *required = bytes - sizeof(ULONG);
+            if (size < *required) status = STATUS_BUFFER_TOO_SMALL;
+            else if (*required) WhCopy(data, record + 1, *required);
+        }
+    }
+    WhFree(record);
+    return status;
+}
+
+static NTSTATUS storedProperty(HANDLE parent, const WH_PROPERTY_KEY *property, ULONG lcid,
+    ULONG size, PVOID data, PULONG required, PULONG type)
+{
+    WCHAR name[50];
+    HANDLE key;
+    NTSTATUS status;
+    unsigned i;
+    propertyName(name, property);
+    for (i = 0; i < 2; ++i) {
+        status = openProperties(parent, lcid, (BOOLEAN)(i == 0), FALSE, &key);
+        if (NT_SUCCESS(status)) {
+            status = readProperty(key, name, size, data, required, type);
+            ZwClose(key);
+        }
+        if (!missingProperty(status)) return status;
+    }
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+static NTSTATUS deleteProperty(HANDLE parent, ULONG lcid, BOOLEAN transient, PCWSTR name)
+{
+    HANDLE key;
+    UNICODE_STRING value;
+    NTSTATUS status = openProperties(parent, lcid, transient, FALSE, &key);
+    if (NT_SUCCESS(status)) {
+        RtlInitUnicodeString(&value, name);
+        status = ZwDeleteValueKey(key, &value);
+        ZwClose(key);
+    }
+    return missingProperty(status) ? STATUS_SUCCESS : status;
+}
+
+static NTSTATUS writeProperty(HANDLE parent, const WH_PROPERTY_KEY *property, ULONG lcid, ULONG flags,
+    ULONG type, ULONG size, PVOID data)
+{
+    WCHAR name[50];
+    HANDLE key;
+    ULONG *record;
+    BOOLEAN transient = (BOOLEAN)(!(flags & WH600_PROPERTY_PERSISTENT));
+    NTSTATUS status;
+    propertyName(name, property);
+    if (!data) {
+        status = deleteProperty(parent, lcid, TRUE, name);
+        return NT_SUCCESS(status) ? deleteProperty(parent, lcid, FALSE, name) : status;
+    }
+    if (size > MAXULONG - sizeof(ULONG)) return STATUS_INVALID_PARAMETER;
+    record = WhAlloc(PagedPool, size + sizeof(ULONG));
+    if (!record) return STATUS_INSUFFICIENT_RESOURCES;
+    record[0] = type;
+    if (size) WhCopy(record + 1, data, size);
+    status = openProperties(parent, lcid, transient, TRUE, &key);
+    if (NT_SUCCESS(status)) {
+        status = WhSetValue(key, name, REG_BINARY, record, size + sizeof(ULONG));
+        ZwClose(key);
+    }
+    WhFree(record);
+    if (NT_SUCCESS(status)) status = deleteProperty(parent, lcid, (BOOLEAN)!transient, name);
+    return status;
+}
+
+/* The numeric link is reassigned each start. Its registry entry resolves
+ * to storage keyed by the device instance, category and reference. */
+static NTSTATUS openInterfaceProperties(PUNICODE_STRING link, BOOLEAN create, PHANDLE key)
+{
+    WCHAR instance[sizeof(((WH_NODE *)0)->KeyPath) / sizeof(WCHAR)];
+    WCHAR category[40], reference[WH600_REFERENCE_MAX + 1], encoded[WH600_REFERENCE_KEY_CHARS];
+    const WCHAR *path[3];
+    HANDLE entry, parent, child;
+    ULONG type, bytes, i, chars, offset;
+    NTSTATUS status;
+    status = WhOpenInterfaceKey(link, &entry);
+    if (!NT_SUCCESS(status)) return status;
+    bytes = sizeof(instance);
+    status = WhQueryValue(entry, L"PropertyInstance", &type, instance, &bytes);
+    if (!NT_SUCCESS(status) || type != REG_SZ || bytes < 2 || bytes % 2 || instance[bytes / 2 - 1]) {
+        ZwClose(entry);
+        return NT_SUCCESS(status) ? STATUS_DATA_ERROR : status;
+    }
+    bytes = sizeof(category);
+    status = WhQueryValue(entry, L"Category", &type, category, &bytes);
+    if (!NT_SUCCESS(status) || type != REG_SZ || bytes != 39 * sizeof(WCHAR) || category[38]) {
+        ZwClose(entry);
+        return NT_SUCCESS(status) ? STATUS_DATA_ERROR : status;
+    }
+    bytes = sizeof(reference);
+    status = WhQueryValue(entry, L"Reference", &type, reference, &bytes);
+    ZwClose(entry);
+    if (!NT_SUCCESS(status)) return status;
+    if (type != REG_SZ || bytes < sizeof(WCHAR) || bytes % sizeof(WCHAR)) return STATUS_DATA_ERROR;
+    chars = bytes / sizeof(WCHAR) - 1;
+    if (reference[chars] || !Wh600ReferenceValid(reference, chars)) return STATUS_DATA_ERROR;
+    path[0] = L"InterfaceProperties";
+    path[1] = instance;
+    path[2] = category;
+    status = WhOpenKey(&parent, NULL, WhHostRegistryPath.Buffer, FALSE);
+    if (!NT_SUCCESS(status)) return status;
+    for (i = 0; i < sizeof(path) / sizeof(path[0]); ++i) {
+        status = WhOpenKey(&child, parent, path[i], create);
+        ZwClose(parent);
+        if (!NT_SUCCESS(status)) return status;
+        parent = child;
+    }
+    offset = 0;
+    do {
+        offset += Wh600ReferenceKeyPart(reference + offset, chars - offset, encoded);
+        status = WhOpenKey(&child, parent, encoded, create);
+        ZwClose(parent);
+        if (!NT_SUCCESS(status)) return status;
+        parent = child;
+    } while (offset < chars);
+    *key = parent;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS openPropertyParent(PDEVICE_OBJECT device, PUNICODE_STRING link, BOOLEAN create, PHANDLE key)
+{
+    return link ? openInterfaceProperties(link, create, key) :
+        WhIoOpenDeviceRegistryKey(device, PLUGPLAY_REGKEY_DEVICE, KEY_ALL_ACCESS, key);
+}
+
+static NTSTATUS getProperty(PDEVICE_OBJECT device, PUNICODE_STRING link, const WH_PROPERTY_KEY *key,
+    ULONG lcid, ULONG flags, ULONG size, PVOID data, PULONG required, PULONG type)
+{
+    HANDLE parent;
+    NTSTATUS status;
+    if (!key || !required || !type || (size && !data) || !Wh600PropertyOptions(lcid, flags, FALSE))
+        return STATUS_INVALID_PARAMETER;
+    *required = *type = 0;
+    /* NT 3.x registry exports are documented for PASSIVE_LEVEL. */
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    if (registryApcMode == WH600_APC_UNAVAILABLE) return STATUS_NOT_SUPPORTED;
+    lock600(&propertyLock, registryApcMode, NULL);
+    status = openPropertyParent(device, link, FALSE, &parent);
+    if (NT_SUCCESS(status)) {
+        status = storedProperty(parent, key, lcid, size, data, required, type);
+        ZwClose(parent);
+    }
+    unlock600(&propertyLock, registryApcMode, PASSIVE_LEVEL);
+    if (missingProperty(status))
+        status = link ? STATUS_OBJECT_NAME_NOT_FOUND : legacyProperty(device, key, size, data, required, type);
+    return status;
+}
+
+static NTSTATUS setProperty(PDEVICE_OBJECT device, PUNICODE_STRING link, const WH_PROPERTY_KEY *key,
+    ULONG lcid, ULONG flags, ULONG type, ULONG size, PVOID data)
+{
+    HANDLE parent;
+    NTSTATUS status;
+    if (!key || (!data && size) || !Wh600PropertyOptions(lcid, flags, TRUE))
+        return STATUS_INVALID_PARAMETER;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    if (registryApcMode == WH600_APC_UNAVAILABLE) return STATUS_NOT_SUPPORTED;
+    lock600(&propertyLock, registryApcMode, NULL);
+    status = openPropertyParent(device, link, (BOOLEAN)(data != NULL), &parent);
+    if (NT_SUCCESS(status)) {
+        status = writeProperty(parent, key, lcid, flags, type, size, data);
+        ZwClose(parent);
+    } else if (!data && missingProperty(status)) status = STATUS_SUCCESS;
+    unlock600(&propertyLock, registryApcMode, PASSIVE_LEVEL);
+    return status;
+}
+
+static NTSTATUS NTAPI ioGetDevicePropertyData(PDEVICE_OBJECT pdo, const WH_PROPERTY_KEY *key,
+    ULONG lcid, ULONG flags, ULONG size, PVOID data, PULONG required, PULONG type)
+{
+    return getProperty(pdo, NULL, key, lcid, flags, size, data, required, type);
+}
+
+static NTSTATUS NTAPI ioSetDevicePropertyData(PDEVICE_OBJECT pdo, const WH_PROPERTY_KEY *key,
+    ULONG lcid, ULONG flags, ULONG type, ULONG size, PVOID data)
+{
+    return setProperty(pdo, NULL, key, lcid, flags, type, size, data);
+}
+
+static NTSTATUS NTAPI ioGetDeviceInterfacePropertyData(PUNICODE_STRING link, const WH_PROPERTY_KEY *key,
+    ULONG lcid, ULONG flags, ULONG size, PVOID data, PULONG required, PULONG type)
+{
+    if (!link) return STATUS_INVALID_PARAMETER;
+    return getProperty(NULL, link, key, lcid, flags, size, data, required, type);
+}
+
+static NTSTATUS NTAPI ioSetDeviceInterfacePropertyData(PUNICODE_STRING link, const WH_PROPERTY_KEY *key,
+    ULONG lcid, ULONG flags, ULONG type, ULONG size, PVOID data)
+{
+    if (!link) return STATUS_INVALID_PARAMETER;
+    return setProperty(NULL, link, key, lcid, flags, type, size, data);
+}
+
+/* Only the legacy line interrupt state is available. The WDK 8
+ * activity call takes one parameter-block pointer. */
+static USHORT NTAPI keQueryHighestNodeNumber(VOID) { return 0; }
+
+static NTSTATUS NTAPI ioGetAffinityInterrupt(PKINTERRUPT interrupt, WH_GROUP_AFFINITY *affinity)
+{
+    if (!interrupt || !affinity) return STATUS_INVALID_PARAMETER;
+    affinity->Mask = activeMask;
+    affinity->Group = affinity->Reserved[0] = affinity->Reserved[1] = affinity->Reserved[2] = 0;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI keInitializeThreadedDpc(PKDPC dpc, PKDEFERRED_ROUTINE routine, PVOID context)
+{
+    KeInitializeDpc(dpc, routine, context);
+}
+
+static BOOLEAN NTAPI keSetCoalescableTimer(PKTIMER timer, LARGE_INTEGER due, ULONG period,
+                                          ULONG tolerance, PKDPC dpc)
+{
+    typedef BOOLEAN (NTAPI *SET_TIMER)(PKTIMER, LARGE_INTEGER, LONG, PKDPC);
+    SET_TIMER setTimer = (SET_TIMER)kernel("KeSetTimerEx");
+    (void)tolerance;
+    return setTimer && period <= 0x7fffffffUL ? setTimer(timer, due, (LONG)period, dpc) : FALSE;
+}
+
+static LONG NTAPI rtlCompareUnicodeStrings(const WCHAR *a, SIZE_T na, const WCHAR *b, SIZE_T nb,
+                                           BOOLEAN ignoreCase)
+{
+    SIZE_T i, common = na < nb ? na : nb;
+    for (i = 0; i < common; ++i) {
+        WCHAR x = a[i], y = b[i];
+        if (ignoreCase && x != y) {
+            x = RtlUpcaseUnicodeChar(x);
+            y = RtlUpcaseUnicodeChar(y);
+        }
+        if (x != y) return (LONG)x - (LONG)y;
+    }
+    return (LONG)(na - nb);
+}
+
+static VOID NTAPI ioReportInterruptActive(PVOID parameters) { (void)parameters; }
+static VOID NTAPI ioReportInterruptInactive(PVOID parameters) { (void)parameters; }
+
+static NTSTATUS NTAPI ioUnregisterPlugPlayNotificationEx(PVOID handle)
+{
+    return WkNotifyRemoveEx(handle);
+}
+
+/* The old registry API cannot enforce the type of a direct buffer write.
+ * RTL_QUERY_REGISTRY_TYPECHECK is 0x100 in the WDK 8 wdm.h. */
+static NTSTATUS NTAPI rtlQueryRegistryValuesEx(ULONG relative, PCWSTR path,
+    PRTL_QUERY_REGISTRY_TABLE table, PVOID context, PVOID environment)
+{
+    PRTL_QUERY_REGISTRY_TABLE entry;
+    for (entry = table; entry->QueryRoutine || entry->Name; ++entry)
+        if (entry->Flags & 0x100) return STATUS_NOT_SUPPORTED;
+    return RtlQueryRegistryValues(relative, (PWSTR)path, table, context, environment);
+}
+
+typedef ULONG (NTAPI *RANDOM_FN)(PULONG);
+
+static PVOID NTAPI allocateRundownPool(POOL_TYPE type, SIZE_T bytes, ULONG tag)
+{
+    return taggedAllocate ? taggedAllocate(type, bytes, tag) : ExAllocatePool(type, bytes);
+}
+
+static PVOID NTAPI exAllocateCacheAwareRundownProtection(POOL_TYPE type, ULONG tag)
+{
+    return wk600AllocateRundown(allocateRundownPool, type, tag);
+}
+
+static VOID NTAPI exFreeCacheAwareRundownProtection(PVOID rundown)
+{
+    ExFreePool(rundown);
+}
+
+PMDL NTAPI WhAllocatePagesForMdlEx(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high,
+    PHYSICAL_ADDRESS skip, SIZE_T bytes, MEMORY_CACHING_TYPE cache, ULONG flags);
+
+/* Preserve the legacy generator's seed and output contract. */
+static ULONG NTAPI rtlRandomEx(PULONG seed)
+{
+    RANDOM_FN random = (RANDOM_FN)WhSystemRoutine("RtlRandom");
+    if (random) return random(seed);
+    /* The older kernels without RtlRandom still need a per-seed sequence. */
+    *seed = (*seed * 214013UL + 2531011UL) & 0x7fffffffUL;
+    return *seed;
+}
+
+/* The run-time routine Windows 7's kernel exports and NT 3.1 to 4.0 lack, the
+ * subset of wdmscanf.h (record 0086, amendment 6); cdecl, being variadic. */
+static int WK_CDECL sscanfS(const char *input, const char *format, ...)
+{
+    va_list args;
+    int result;
+    va_start(args, format);
+    result = wkScanS(input, format, args);
+    va_end(args);
+    return result;
+}
+
+/* The secure run-time routines and the performance counter library of
+ * Windows 7's kernel (record 0086, amendment 8), over the host's nonpaged
+ * pool and its compatibility lock. */
+static KIRQL pcwLock(VOID)
+{
+    KIRQL irql;
+    KeAcquireSpinLock(&compatLock, &irql);
+    return irql;
+}
+#define WK_PCW_ALLOC(bytes) WhAlloc(NonPagedPool, (bytes))
+#define WK_PCW_FREE(block) WhFree(block)
+#define WK_PCW_LOCK_T KIRQL
+#define WK_PCW_LOCK() pcwLock()
+#define WK_PCW_UNLOCK(token) KeReleaseSpinLock(&compatLock, (token))
+#include "../kernel/wdm7rt.h"
+
+NTSTATUS NTAPI WhRtlGetVersion600(WK_XP_VERSION *version);
+PVOID WhXpVersionFallback(void);
+
+#define E(name, fn) { name, (PVOID)(fn) }
+#define KMDF_EXPORT(name, fn) E(#name, fn),
+const WH_EXPORT WhWdm600Exports[] = {
+    WH600_KMDF_EXPORTS(KMDF_EXPORT)
+    E("KeFlushQueuedDpcs", keFlushQueuedDpcs),
+    E("KeRegisterBugCheckReasonCallback", keRegisterBugCheckReasonCallback),
+    E("KeDeregisterBugCheckReasonCallback", keDeregisterBugCheckReasonCallback),
+    E("IoCsqInitializeEx", WkIoCsqInitializeEx), E("IoCsqInsertIrpEx", WkIoCsqInsertIrpEx),
+    E("RtlIsNtDdiVersionAvailable", rtlIsNtDdiVersionAvailable),
+    E("RtlIsServicePackVersionInstalled", rtlIsServicePackVersionInstalled),
+    E("KeQueryActiveProcessorCount", keQueryActiveProcessorCount), E("KeQueryActiveProcessorCountEx", keQueryActiveProcessorCountEx),
+    E("KeQueryMaximumProcessorCount", keQueryMaximumProcessorCount), E("KeQueryMaximumProcessorCountEx", keQueryMaximumProcessorCountEx),
+    E("IoSizeofWorkItem", ioSizeofWorkItem), E("IoInitializeWorkItem", ioInitializeWorkItem),
+    E("IoUninitializeWorkItem", ioUninitializeWorkItem), E("IoQueueWorkItemEx", ioQueueWorkItemEx),
+    E("IoTryQueueWorkItem", ioTryQueueWorkItem),
+    E("PoRegisterPowerSettingCallback", poRegisterPowerSettingCallback),
+    E("PoUnregisterPowerSettingCallback", poUnregisterPowerSettingCallback),
+    E("PoSetSystemWake", poSetSystemWake),
+    E("EtwRegister", etwRegister), E("EtwUnregister", etwUnregister), E("EtwEventEnabled", etwEventEnabled),
+    E("EtwProviderEnabled", etwProviderEnabled), E("EtwWrite", etwWrite), E("EtwWriteTransfer", etwWriteTransfer),
+    E("EtwActivityIdControl", etwActivityIdControl),
+    E("KeQueryUnbiasedInterruptTime", keQueryUnbiasedInterruptTime),
+    E("KeExpandKernelStackAndCallout", keExpandKernelStackAndCallout),
+    E("IoGetDevicePropertyData", ioGetDevicePropertyData), E("IoSetDevicePropertyData", ioSetDevicePropertyData),
+    E("IoGetDeviceInterfacePropertyData", ioGetDeviceInterfacePropertyData),
+    E("IoSetDeviceInterfacePropertyData", ioSetDeviceInterfacePropertyData),
+    E("KeQueryGroupAffinity", keQueryGroupAffinity), E("KeQueryMaximumGroupCount", keQueryMaximumGroupCount),
+    E("KeSetSystemGroupAffinityThread", keSetSystemGroupAffinityThread),
+    E("KeRevertToUserGroupAffinityThread", keRevertToUserGroupAffinityThread),
+    E("KeSetSystemAffinityThreadEx", keSetSystemAffinityThreadEx),
+    E("KeRevertToUserAffinityThreadEx", keRevertToUserAffinityThreadEx),
+    E("KeGetProcessorNumberFromIndex", keGetProcessorNumberFromIndex),
+    E("KeGetProcessorIndexFromNumber", keGetProcessorIndexFromNumber),
+    E("KeSetTargetProcessorDpcEx", keSetTargetProcessorDpcEx),
+    E("IoReportInterruptActive", ioReportInterruptActive), E("IoReportInterruptInactive", ioReportInterruptInactive),
+    E("IoUnregisterPlugPlayNotificationEx", ioUnregisterPlugPlayNotificationEx),
+    E("RtlQueryRegistryValuesEx", rtlQueryRegistryValuesEx), E("RtlRandomEx", rtlRandomEx),
+    E("ExAllocateCacheAwareRundownProtection", exAllocateCacheAwareRundownProtection),
+    E("ExFreeCacheAwareRundownProtection", exFreeCacheAwareRundownProtection),
+    E("MmAllocatePagesForMdlEx", WhAllocatePagesForMdlEx),
+    E("MmBadPointer", &badPointer),
+    E("ExInitializeLookasideListEx", exInitializeLookasideListEx),
+    E("ExDeleteLookasideListEx", exDeleteLookasideListEx),
+    E("ExFlushLookasideListEx", exFlushLookasideListEx),
+    E("IoGetAffinityInterrupt", ioGetAffinityInterrupt),
+    E("KeQueryHighestNodeNumber", keQueryHighestNodeNumber),
+    E("KeInitializeThreadedDpc", keInitializeThreadedDpc),
+    E("KeSetCoalescableTimer", keSetCoalescableTimer),
+    E("PoCreatePowerRequest", poCreatePowerRequest),
+    E("PoSetPowerRequest", poSetPowerRequest),
+    E("PoClearPowerRequest", poClearPowerRequest),
+    E("PoDeletePowerRequest", poDeletePowerRequest),
+    E("RtlCompareUnicodeStrings", rtlCompareUnicodeStrings),
+    E("sscanf_s", sscanfS),
+    E("PcwCloseInstance", w7PcwCloseInstance), E("PcwCreateInstance", w7PcwCreateInstance),
+    E("PcwRegister", w7PcwRegister), E("PcwUnregister", w7PcwUnregister),
+    E("memcpy_s", w7MemcpyS), E("sprintf_s", w7SprintfS), E("strcat_s", w7StrcatS),
+    E("strcpy_s", w7StrcpyS), E("strncpy_s", w7StrncpyS), E("strnlen", w7Strnlen),
+    E("IoGetDeviceNumaNode", WhCov2IoGetDeviceNumaNode),
+    E("KeGetCurrentNodeNumber", WhCov2KeGetCurrentNodeNumber),
+    E("KeQueryNodeActiveAffinity", WhCov2KeQueryNodeActiveAffinity),
+    E("KeQueryNodeMaximumProcessorCount", WhCov2KeQueryNodeMaximumProcessorCount),
+    E("PoStartDeviceBusy", WhCov2PoStartDeviceBusy),
+    E("PoEndDeviceBusy", WhCov2PoEndDeviceBusy),
+    E("PoSetDeviceBusyEx", WhCov2PoSetDeviceBusyEx),
+    E("PoQueryWatchdogTime", WhCov2PoQueryWatchdogTime),
+    E("KeQueryDpcWatchdogInformation", WhCov2KeQueryDpcWatchdogInformation),
+    E("KeRegisterProcessorChangeCallback", WhCov2KeRegisterProcessorChangeCallback),
+    E("KeDeregisterProcessorChangeCallback", WhCov2KeDeregisterProcessorChangeCallback),
+    E("MmIsDriverVerifyingByAddress", WhCov2MmIsDriverVerifyingByAddress),
+    E("RtlGetEnabledExtendedFeatures", WhCov2RtlGetEnabledExtendedFeatures),
+    E("RtlNumberOfSetBitsUlongPtr", WhCov2RtlNumberOfSetBitsUlongPtr),
+    E("PsWrapApcWow64Thread", WhCov2PsWrapApcWow64Thread),
+    E("RtlUTF8ToUnicodeN", WhCov2RtlUTF8ToUnicodeN),
+    E("RtlUnicodeToUTF8N", WhCov2RtlUnicodeToUTF8N),
+    E("RtlCmEncodeMemIoResource", WhCov2RtlCmEncodeMemIoResource),
+    E("RtlCmDecodeMemIoResource", WhCov2RtlCmDecodeMemIoResource),
+    E("RtlIoEncodeMemIoResource", WhCov2RtlIoEncodeMemIoResource),
+    E("RtlIoDecodeMemIoResource", WhCov2RtlIoDecodeMemIoResource),
+    E("RtlFindClosestEncodableLength", WhCov2RtlFindClosestEncodableLength),
+    E("FirstEntrySList", WhCov2FirstEntrySList),
+    E("ExEnterCriticalRegionAndAcquireResourceExclusive", WhCov2ExEnterCriticalRegionAndAcquireResourceExclusive),
+    E("ExEnterCriticalRegionAndAcquireResourceShared", WhCov2ExEnterCriticalRegionAndAcquireResourceShared),
+    E("ExSetResourceOwnerPointerEx", WhCov2ExSetResourceOwnerPointerEx),
+    E("ExInitializeRundownProtectionCacheAware", WhCov2ExInitializeRundownProtectionCacheAware),
+    E("ExSizeOfRundownProtectionCacheAware", WhCov2ExSizeOfRundownProtectionCacheAware),
+    E("MmAllocateContiguousMemorySpecifyCacheNode", WhCov2MmAllocateContiguousMemorySpecifyCacheNode),
+    E("MmIsIoSpaceActive", WhCov2MmIsIoSpaceActive),
+    E("IoCheckShareAccessEx", WhCov2IoCheckShareAccessEx),
+    E("IoSetShareAccessEx", WhCov2IoSetShareAccessEx),
+    E("DbgSetDebugPrintCallback", WhCov2DbgSetDebugPrintCallback),
+    E("ExReleaseResourceAndLeaveCriticalRegion", WhCov2ExReleaseResourceAndLeaveCriticalRegion),
+    { NULL, NULL }
+};
+#undef KMDF_EXPORT
+
+
+typedef struct {
+    KEVENT Done;
+    volatile LONG References;
+    LONG Calls;
+    PVOID Item;
+} WH_WORK_TEST;
+
+static VOID NTAPI testWork(PVOID object, PVOID context, PVOID item)
+{
+    WH_WORK_TEST *test = context;
+    if (object == WhHostDriver && item == test->Item) ++test->Calls;
+    ioUninitializeWorkItem(item);
+    KeSetEvent(&test->Done, 0, FALSE);
+    if (!WK_ADD_FETCH(&test->References, -1)) WhFree(test);
+}
+
+ULONG WhWdm600SelfTest(void)
+{
+    typedef BOOLEAN (NTAPI *IS_WDM)(UCHAR, UCHAR);
+    typedef BOOLEAN (NTAPI *IS_DDI)(ULONG);
+    typedef PVOID (NTAPI *GET_ROUTINE)(PUNICODE_STRING);
+    typedef NTSTATUS (NTAPI *VERIFY)(const WK_XP_VERSION_EX *, ULONG, WK_XP_CONDITIONS);
+    /* Neither a 6.00 table here nor NT 3.1 to 4.0 supplies these. */
+    static const WCHAR *const missing[] = { L"IoCreateDeviceSecure", L"IoGetBootDiskInformationLite" };
+    extern const WH_EXPORT WhKernelFallback3[];
+    const WH_EXPORT *entry, *legacy;
+    ULONG failures = 0, count, cpu, i, seed = 1;
+    KAFFINITY mask;
+    WH_PROCESSOR_NUMBER number;
+    WH_GROUP_AFFINITY requested, previous;
+    WK_XP_VERSION_EX version;
+    RTL_QUERY_REGISTRY_TABLE registry[2];
+    UNICODE_STRING name;
+    KDPC dpc;
+    WH_WORK_TEST *test;
+    LARGE_INTEGER timeout;
+    IS_WDM isWdm = (IS_WDM)kernel("IoIsWdmVersionAvailable");
+    IS_DDI isDdi;
+    GET_ROUTINE find = (GET_ROUTINE)kernel("MmGetSystemRoutineAddress");
+    VERIFY verify;
+    typedef WK_XP_CONDITIONS (NTAPI *SET_CONDITION)(WK_XP_CONDITIONS, ULONG, UCHAR);
+    SET_CONDITION condition;
+    WK_XP_CONDITIONS conditions = 0;
+    BOOLEAN level600 = WhApproximate600 && WhSystemLevel == WH_LEVEL_600;
+#define CHECK(c, what) do { if (!(c)) { ++failures; WhLog("selftest: %s FAILED\n", what); } else WhLog("selftest: %s ok\n", what); } while (0)
+    CHECK(find != NULL, "MmGetSystemRoutineAddress");
+    for (entry = WhWdm600Exports; entry->Name; ++entry) {
+        WCHAR wide[64];
+        PVOID address = kernel(entry->Name), expected = entry->Address;
+        int requirement = Wh600ExportRequirement(entry->Name);
+        if (!WhWdm600MaySupplyExport(requirement)) expected = NULL;
+        if ((Wh600PrefersNative(requirement) ||
+            !WhStrICmp(entry->Name, "RtlGetVersion") || !WhStrICmp(entry->Name, "PoGetSystemWake")) &&
+            WhSystemRoutine(entry->Name))
+            expected = WhSystemRoutine(entry->Name);
+        for (i = 0; entry->Name[i]; ++i) wide[i] = (WCHAR)entry->Name[i];
+        wide[i] = 0;
+        RtlInitUnicodeString(&name, wide);
+        if (!level600) {
+            expected = WhSystemRoutine(entry->Name);
+            if (!expected && requirement == WH600_NATIVE_FIRST) {
+                for (legacy = WhKernelFallback3; legacy->Name; ++legacy) {
+                    if (!WhStrICmp(legacy->Name, entry->Name)) {
+                        expected = legacy->Address;
+                        break;
+                    }
+                }
+            }
+            if (!WhStrICmp(entry->Name, "IoSetCompletionRoutineEx"))
+                expected = address;
+            if (!expected && WhApproximate && !WhStrICmp(entry->Name, "RtlGetVersion"))
+                expected = WhXpVersionFallback();
+            if (requirement == WH600_DPC_FLUSH && !expected)
+                expected = WhFlushQueuedDpcsRoutine();
+        }
+        if (requirement == WH600_DPC_FLUSH && !WhSystemRoutine(entry->Name) &&
+            WhWdm600MaySupplyExport(requirement))
+            CHECK(WhFlushQueuedDpcsRoutine() != NULL, "KeFlushQueuedDpcs fallback");
+        if (find && (find(&name) != expected ||
+            ((level600 || requirement == WH600_NATIVE_FIRST) && address != expected))) CHECK(FALSE, entry->Name);
+    }
+    for (i = 0; find && i < sizeof(missing) / sizeof(missing[0]); ++i) {
+        RtlInitUnicodeString(&name, missing[i]);
+        CHECK(!find(&name), "unavailable dynamic routine");
+    }
+    RtlInitUnicodeString(&name, L"IoAllocateWorkItem");
+    CHECK(find && find(&name) == kernel("IoAllocateWorkItem"), "base routine lookup");
+    RtlInitUnicodeString(&name, L"MmAllocateMappingAddress");
+    /* The reserved-mapping family is the host's own on every NT version
+     * (hwdm.c, WhMdlOverride), not an option-only approximation. */
+    CHECK(find && find(&name) && find(&name) == kernel("MmAllocateMappingAddress"),
+        "WDM 1.20 reserved-mapping routine lookup");
+    CHECK(isWdm && isWdm(6, 0) == (WhSystemLevel == WH_LEVEL_600) &&
+        isWdm(6, 1) == (WhSystemLevel == WH_LEVEL_600) && !isWdm(6, 2), "WDM 6.00 availability ceiling");
+    if (!level600) return failures;
+
+    isDdi = (IS_DDI)kernel("RtlIsNtDdiVersionAvailable");
+    CHECK(isDdi && isDdi(WhLevelNtDdi(WhSystemLevel)) &&
+        isDdi(0x06010000) == (WhSystemLevel == WH_LEVEL_600) && !isDdi(0x06020000), "NTDDI availability");
+    isDdi = (IS_DDI)kernel("RtlIsServicePackVersionInstalled");
+    CHECK(isDdi && isDdi(WhLevelNtDdi(WhSystemLevel)) &&
+        isDdi(0x06010000) == (WhSystemLevel == WH_LEVEL_600) && !isDdi(0x06010100), "NTDDI service pack");
+    CHECK(kernel("KeEnterGuardedRegion") == WhSystemRoutine("KeEnterGuardedRegion") &&
+        kernel("KeLeaveGuardedRegion") == WhSystemRoutine("KeLeaveGuardedRegion") &&
+        kernel("KeAreAllApcsDisabled") == WhSystemRoutine("KeAreAllApcsDisabled"),
+        "guarded regions require native APC exclusion");
+
+    count = keQueryActiveProcessorCount(&mask);
+    cpu = keGetCurrentProcessorNumberEx(&number);
+    CHECK(count && count == Wh600ProcessorCount(mask) && count == keQueryActiveProcessorCountEx(0xffff),
+        "active processor count");
+    CHECK(number.Group == 0 && number.Reserved == 0 && number.Number == cpu &&
+        Wh600ValidProcessor(0, cpu, mask), "current processor number");
+    CHECK(keQueryMaximumGroupCount() == 1 && keQueryGroupAffinity(0) == mask &&
+        !keQueryGroupAffinity(1), "processor group affinity");
+    CHECK(keGetProcessorNumberFromIndex(cpu, &number) == STATUS_SUCCESS &&
+        keGetProcessorIndexFromNumber(&number) == cpu, "processor number round trip");
+    KeInitializeDpc(&dpc, flushDpc, NULL);          /* Only set the target, without queuing. */
+    CHECK(keSetTargetProcessorDpcEx(&dpc, &number) ==
+        (targetDpc || count == 1 ? STATUS_SUCCESS : STATUS_NOT_IMPLEMENTED), "DPC target processor");
+    number.Group = 1;
+    CHECK(keGetProcessorIndexFromNumber(&number) == (ULONG)-1 &&
+        keSetTargetProcessorDpcEx(&dpc, &number) == STATUS_INVALID_PARAMETER, "invalid processor group");
+    if (Wh600ValidProcessor(0, cpu, mask)) {
+        WhZero(&requested, sizeof(requested));
+        requested.Mask = Wh600ProcessorBit(cpu);
+        keSetSystemGroupAffinityThread(&requested, &previous);
+        keRevertToUserGroupAffinityThread(&previous);
+        CHECK(!previous.Mask && !previous.Group, "legacy group affinity restore");
+        keRevertToUserAffinityThreadEx(keSetSystemAffinityThreadEx(requested.Mask));
+    }
+
+    ioReportInterruptActive(NULL);
+    ioReportInterruptInactive(NULL);
+    CHECK(ioUnregisterPlugPlayNotificationEx(NULL) == STATUS_INVALID_PARAMETER, "PnP unregister validation");
+    CHECK(kernel("IoGetIoPriorityHint") == WhSystemRoutine("IoGetIoPriorityHint") &&
+        kernel("IoSetIoPriorityHint") == WhSystemRoutine("IoSetIoPriorityHint"),
+        "IRP priority hints require native lifetime tracking");
+    WhZero(registry, sizeof(registry));
+    registry[0].Name = L"SelfTest";
+    registry[0].Flags = 0x100;
+    CHECK(rtlQueryRegistryValuesEx(0, NULL, registry, NULL, NULL) == STATUS_NOT_SUPPORTED,
+        "registry type-check validation");
+    (void)rtlRandomEx(&seed);
+    CHECK(kernel("ObDereferenceObjectDeferDelete") == WhSystemRoutine("ObDereferenceObjectDeferDelete"),
+        "deferred dereference requires native deletion");
+    CHECK(kernel("ZwDeviceIoControlFile") == WhSystemRoutine("ZwDeviceIoControlFile"), "native device I/O");
+    verify = (VERIFY)kernel("RtlVerifyVersionInfo");
+    version.Basic.Size = sizeof(version);
+    condition = (SET_CONDITION)kernel("VerSetConditionMask");
+    if (condition) {
+        conditions = condition(conditions, VER_MAJORVERSION, VER_EQUAL);
+        conditions = condition(conditions, VER_BUILDNUMBER, VER_EQUAL);
+        conditions = condition(conditions, VER_SERVICEPACKMAJOR, VER_EQUAL);
+        conditions = condition(conditions, VER_SUITENAME, VER_AND);
+        conditions = condition(conditions, VER_PRODUCT_TYPE, VER_EQUAL);
+    }
+    CHECK(condition && verify && WhRtlGetVersion600(&version.Basic) == STATUS_SUCCESS &&
+        verify(&version, VER_MAJORVERSION | VER_BUILDNUMBER | VER_SERVICEPACKMAJOR |
+               VER_SUITENAME | VER_PRODUCT_TYPE, conditions) == STATUS_SUCCESS, "extended version verification");
+
+    test = WhAlloc(NonPagedPool, sizeof(*test) + ioSizeofWorkItem());
+    CHECK(test != NULL, "work item allocation");
+    if (test) {
+        test->Item = test + 1;
+        test->Calls = 0;
+        test->References = 2;
+        KeInitializeEvent(&test->Done, NotificationEvent, FALSE);
+        ioInitializeWorkItem(WhHostDriver, test->Item);
+        ioQueueWorkItemEx(test->Item, testWork, DelayedWorkQueue, test);
+        timeout.QuadPart = -50000000;
+        CHECK(WhWaitForSingleObject(&test->Done, Executive, KernelMode, FALSE, &timeout) == STATUS_SUCCESS &&
+            test->Calls == 1, "caller-allocated work item ran once");
+        if (!WK_ADD_FETCH(&test->References, -1)) WhFree(test);
+    }
+#undef CHECK
+    return failures;
+}

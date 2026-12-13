@@ -15,7 +15,9 @@
  * interface's copy of them can be saved over the first's. The adapter served
  * is the one whose permanent address the value "adapter" under the prefix's
  * key names (written by the command WKWPA_SELECT, below), else the 802.11
- * adapter with the lowest number in the door's list. Its interface is named
+ * adapter with the lowest number in the door's list; on the NT family an
+ * adapter that Wireless Zero Configuration manages, or may manage, is never
+ * taken, a saved one included (wkwpawzc.h). Its interface is named
  * WKWPA_IFNAME. A withdrawn adapter stays served, its session waiting for
  * its return (section 3.3).
  *
@@ -95,8 +97,12 @@ void WKWPA_CALL WkWpaTrace(const char *message, const char *detail,
                                                every WKWPA_RELIST_MS */
 #define WKWPA_INFO_NO_RANDOM  0x00000010UL  /* the selected random source failed:
                                                no WPA or WPA2 network is joined, open and WEP ones still are */
+#define WKWPA_INFO_WZC        0x00000020UL  /* the XP family: an adapter was refused because Wireless Zero
+                                               Configuration manages it, or whether it does could not be read
+                                               (record 0036, section 3.11); set with NO_ADAPTER */
 
-/* How often the door's list is read again while no adapter is served. */
+/* How often the door's list is read again while no adapter is served, and,
+ * while one is, whether Wireless Zero Configuration has taken it since. */
 #define WKWPA_RELIST_MS       10000UL
 
 /* Starts the supplicant on a thread of its own and returns once its

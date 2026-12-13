@@ -1,0 +1,4 @@
+# Security imports from rdc-usb-windows rdcuhlpr.sys-x86.allow (record 0107).
+# The remaining driver imports are outside this check.
+ntoskrnl.exe!SeCaptureSecurityDescriptor
+ntoskrnl.exe!ZwSetSecurityObject

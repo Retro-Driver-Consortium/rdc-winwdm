@@ -11,6 +11,7 @@ typedef struct DQ_START {
     KSPIN_LOCK StartIoLock;
     ULONG StartIoCount, StartIoKey;
     UCHAR StartIoFlags;
+    BOOLEAN DeletePending;              /* a held deletion the table had no room for */
     PVOID PortCls;
 } DQ_START;
 /* The caller holds the list lock. Device lifetime protects a returned
@@ -38,4 +39,7 @@ void WhStartRecord(PDEVICE_OBJECT device, DQ_START *record);
 void WhRecordPortCls(PDEVICE_OBJECT device, PVOID adapter);
 PVOID WhFindPortCls(PDEVICE_OBJECT device);
 void WhForgetStartRecord(PDEVICE_OBJECT device);
+/* A held deletion kept with the device's own record (hbus.c). */
+BOOLEAN WhMarkDeletePending(PDEVICE_OBJECT device);
+BOOLEAN WhTakeDeletePending(PDEVICE_OBJECT device);
 #endif

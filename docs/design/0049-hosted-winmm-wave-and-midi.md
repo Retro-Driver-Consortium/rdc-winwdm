@@ -12,13 +12,13 @@ Sources read are rdc-winwdm at `22b9875` (`src/mmdrv/wdmwave.c`, `src/qa/hostctl
 
 Windows 95 sources read for this amendment include the [Programmer's Guide to Microsoft Windows 95](https://www.bitsavers.org/pdf/microsoft/windows_95/Programmers_Guide_to_Microsoft_Windows_95_1995.pdf), article 1, pages 6-7, the DDK's [module-definition file](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S2AE1.HTM), [INF install sections](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S23C6.HTM) and [software device installation](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S2AD0.HTM), and Microsoft KB Q180578. The DDK 4.00 disc archive and SHA-256 are in `docs/legal-provenance.md`, "NDIS". Member hashes are in `docs/references/README.md`, "NDIS". The [Windows 95 reading](../testing/winmm95.md) identifies the Win16 ABI, INF and VMM files and records their hashes. The [Windows 3.0 DDK Virtual Device Adaptation Guide](https://www.pcjs.org/documents/books/mspl13/win/w3ddkvxd/), sections 19.3 and 19.6.3, documents the selector and page services used to specify the proposed validation.
 
-The NT MIDI part is implemented. Its build and host checks are recorded in [Hosted NT WinMM wave and MIDI checks](../testing/hosted-nt-midi.md). The Windows 95 part is implemented with guest enablement gated as described below. Its build and host checks are recorded in the [Windows 95 reading](../testing/winmm95.md). The NT 3.51 and NT 4.0 QEMU xHCI duplex readings are recorded in the NT testing record. The NT 3.1 MIDI slot behavior, NT 3.50, native MIDI hardware coexistence, and the Windows 95 guest readings remain owed.
+The NT MIDI part is implemented. Its build and host checks are recorded in [Hosted NT WinMM wave and MIDI checks](../testing/hosted-nt-midi.md). The Windows 95 Win16 driver and PM transport are implemented. The late-arrival binding below is agreed and has been read on Windows 95 RTM and OSR2. Its build and host checks are recorded in the [Windows 95 reading](../testing/winmm95.md). The NT 3.51 and NT 4.0 QEMU xHCI duplex readings are recorded in the NT testing record. The NT 3.1 MIDI slot behavior, NT 3.50, native MIDI hardware coexistence, and on Windows 95 the Win16 client, the OSR2.5 guest and the rest of the native MEDIA lifecycle (stop and restart, removal) remain owed, as listed in the Windows 95 reading.
 
 ### What stays
 
 - WDMHOST's KS dispatch, interface publishing and driver hosting, the Windows 95 PortCls library and the hosted miniport binding stay as they are. The Windows 95 addition is a client of those filters through an extension of the existing WDMKIT PM API.
 - HOSTCTL's wave command, MIDI diagnostic and other commands retain their existing syntax and behavior. The NT wave path retains its discovery, format negotiation, conversion, streaming and callbacks.
-- The existing build entry points, toolchains, kit layout and installer ownership stay in place. The Windows 95 Win16 driver and its INF join the kit through the existing build and packaging paths. NT keeps WDMWAVE.DLL as the single WinMM image.
+- The existing build entry points, toolchains, kit layout and installer ownership stay in place. The Windows 95 Win16 driver joins the kit through the existing build and packaging paths. NT keeps WDMWAVE.DLL as the single WinMM image.
 
 ## 2. NT
 
@@ -145,7 +145,7 @@ Use the repository's `build_msvc.py w32` entry point, which uses Open Watcom 2 a
 
 An Open Watcom Win16 DLL (installed as `WDMWAV16.DRV`) exports `DriverProc`, `wodMessage`, `widMessage`, `modMessage` and `midMessage` to MMSYSTEM. Win32 clients reach it through the system multimedia layer. Use the Win16 DDK message and capability layouts at that boundary, and keep WinMM handles and headers in the DLL.
 
-MMSYSTEM loads one shared Win16 module for the wave and MIDI classes. `DriverProc(DRV_LOAD)` initializes module-wide state on the first load. `DRV_FREE` tears it down on final release, after both classes have released their references. Keep per-direction class state and per-open streams independent. In the MEDIA devnode path, each export handles its `WODM_INIT`, `WIDM_INIT`, `MODM_INIT` or `MIDM_INIT` and the `DRVM_ENABLE`, `DRVM_DISABLE` and `DRVM_EXIT` notifications for that devnode. Disable closes admission in that direction and drains active work. Exit releases that direction's state after its handles are closed. The SYSTEM.INI path uses legacy messages without the devnode notifications. Verify both lifetimes in guests. See the Windows 95 DDK, "Multimedia Subsystem Driver Notification".
+MMSYSTEM loads one shared Win16 module for the wave and MIDI classes. `DriverProc(DRV_LOAD)` initializes module-wide state on the first load. `DRV_FREE` tears it down on final release, after both classes have released their references. Keep per-direction class state and per-open streams independent. In the MEDIA devnode path, each export handles its `WODM_INIT`, `WIDM_INIT`, `MODM_INIT` or `MIDM_INIT` and the `DRVM_ENABLE`, `DRVM_DISABLE` and `DRVM_EXIT` notifications for that devnode. Disable closes admission in that direction and drains active work. Exit releases that direction's state after its handles are closed. Verify the devnode and shared-module lifetimes in guests. See the Windows 95 DDK, "Multimedia Subsystem Driver Notification".
 
 The DLL resolves the `WDMKIT` VxD through the Windows 95 DDK Device API procedure (INT 2Fh AX=1684h, BX=`WK_VXD_ID` (7BD1h), as in `src/gui/probe.c` and the WDMKIT descriptor in `src/kernel/vxd.asm`). It far-calls the returned ES:DI protected-mode entry (`pm_api_entry` in `src/kernel/vxd.asm`). Define the AX codes in `src/include/protocol.h`: `WK_VXD_AUDIO_VERSION` (5750h), `WK_VXD_AUDIO_CAPS` (5751h), `WK_VXD_AUDIO_FORMAT` (5752h), `WK_VXD_AUDIO_OPEN` (5753h), `WK_VXD_AUDIO_CLOSE` (5754h), `WK_VXD_AUDIO_STATE` (5755h), `WK_VXD_AUDIO_QUEUE` (5756h), `WK_VXD_AUDIO_POLL` (5757h) and `WK_VXD_AUDIO_CANCEL` (5758h). Dispatch that range in `pm_api` after the existing target and PCI tests and before the default `_WkVxdQuery`/`_WkVxdDeferred` path. Update the address-free contract in `pm_api_entry` and preserve the legacy query behavior. VERSION returns the supported version in AX without a buffer. Other audio calls return status in AX and take a request at client DS:SI with a fixed header containing the version and total size. Scalars and opaque stream IDs have fixed widths. Variable data uses offsets and lengths within the request.
 
@@ -155,9 +155,9 @@ Use VMM `Get_Sys_VM_Handle` to check the caller VM at entry. Reject V86 callers 
 
 Each export advertises one device per eligible, distinct hosted pin in its direction. The four counts may differ and each is zero if no such pin is live or the PM audio version is unavailable. Wave eligibility requires a standard streaming PCM pin that can negotiate a format the converter supports. MIDI uses section 2's streaming filter and data range rules. In both cases KS data flow IN maps to WinMM output and flow OUT maps to input. Deduplicate aliases by hosted filter identity and pin ID.
 
-The VxD returns the eligible pins and their identities through the capability query. Sort each direction by hosted filter instance identity and pin ID, then map WinMM IDs starting at zero to that snapshot. Freeze the snapshot on the first count, caps or open request for the direction. Keep it for the devnode's enabled lifetime in Plug and Play mode and for the loaded registration's lifetime in legacy mode. Rebuild only on a fresh enumeration after disable and re-enable or unload and reload. On caps lookup and open, verify the saved filter instance, its live generation, pin ID, direction and streaming signature. A removed or replaced pin leaves a stale slot, which returns `MMSYSERR_NOTENABLED`. It cannot shift or retarget another ID. Report `MMSYSERR_BADDEVICEID` for an ID beyond the snapshot.
+The VxD returns the eligible pins and their identities through the capability query. Sort each direction by hosted filter instance identity and pin ID, then map WinMM IDs starting at zero to that snapshot. Freeze the snapshot on the first count, caps or open request for the direction. Keep it for the devnode's enabled lifetime. Rebuild only on a fresh native enumeration after enable. Replace the presentation when its eligible pin inventory changes, as specified below. On caps lookup and open, verify the saved filter instance, its live generation, pin ID, direction and streaming signature. A removed or replaced pin leaves a stale slot, which returns `MMSYSERR_NOTENABLED`. It cannot shift or retarget another ID. Report `MMSYSERR_BADDEVICEID` for an ID beyond the snapshot.
 
-Fill Win16 `WAVEOUTCAPS`, `WAVEINCAPS`, `MIDIOUTCAPS` and `MIDIINCAPS` with the driver's IDs and version and the hosted name, terminated within `MAXPNAMELEN`. Prefer the hosted friendly name and fall back to the subdevice reference. Wave advertises mono and stereo as supported by the conversion path. Set a standard PCM format bit only if that client format passes the same negotiation as a format-only open. Output reports sample-accurate position when provided and claims no volume, pitch or playback-rate control. MIDI output reports `MOD_MIDIPORT` and all 16 channels without synth voices, patch caching, volume or stream support. MIDI input reports no optional capability flags. In legacy mode GETDEVCAPS copies at most the requested byte count. In the Plug and Play path GETNUMDEVS uses the devnode in `dwParam1`, GETDEVCAPS uses the devnode in `dwParam2` and the `MDEVICECAPSEX` in `dwParam1` with its capability buffer and size, and OPEN takes the devnode from its open descriptor. Confirm these proposed call layouts against Windows 95 DDK `INC16/MMDDK.H` and the MSSNDSYS sample as specified in section 1.
+Fill Win16 `WAVEOUTCAPS`, `WAVEINCAPS`, `MIDIOUTCAPS` and `MIDIINCAPS` with the driver's IDs and version and the hosted name, terminated within `MAXPNAMELEN`. Prefer the hosted friendly name and fall back to the subdevice reference. Wave advertises mono and stereo as supported by the conversion path. Set a standard PCM format bit only if that client format passes the same negotiation as a format-only open. Output reports sample-accurate position when provided and claims no volume, pitch or playback-rate control. MIDI output reports `MOD_MIDIPORT` and all 16 channels without synth voices, patch caching, volume or stream support. MIDI input reports no optional capability flags. GETNUMDEVS uses the devnode in `dwParam1`, GETDEVCAPS uses the devnode in `dwParam2` and the `MDEVICECAPSEX` in `dwParam1` with its capability buffer and size, and OPEN takes the devnode from its open descriptor. Confirm these proposed call layouts against Windows 95 DDK `INC16/MMDDK.H` and the MSSNDSYS sample as specified in section 1.
 
 ### Wave and MIDI dispatch
 
@@ -182,67 +182,253 @@ The VxD queues bounded frame-aligned wave packets and keeps the KS queue fed ind
 
 Extend `build_msvc.py w32` through the Win16 build in `src/installer/build_w32.py` and add the matching target in `src/mk/gui.mk`. Build the NE DLL with Open Watcom 2 and link with `nodefaultlibs`, `wkrt16.lib` and a new Win16 DLL startup in `src/rt/rtstart16dll.asm` following record 0023. Confirm the loader entry, data segment and unload conventions against the Win16 DDK before writing the startup and check its link map for runtime dependencies. Add `src/mmdrv/wdmwav16.def` for the five exports above and carry those names into the Watcom link. Add `scripts/imports/wdmwav16.drv.allow` for the measured NE names and ordinals. Include the image in the runtime, import and package checks in `src/mk/gui.mk` and `src/mk/bld.mk`.
 
-Stage WDMWAV16.DRV and WDMWAV16.INF in the Windows 95 audio payload in `src/installer/desktop.nsi` and the release kit in `src/installer/release.py`. Require both files and check the driver's NE header in `src/qa/check_media.py`. Update `src/installer/check_release.py` for the pair. Desktop Setup and its uninstaller own the staged files and the installed registration and system copy.
+Stage WDMWAV16.DRV in the Windows 95 audio payload in
+`src/installer/desktop.nsi` and the release kit in `src/installer/release.py`.
+Require the driver in `src/installer/check_release.py` and check its NE
+header in `src/qa/check_media.py`. Retire WDMWAV16.INF from the staged
+payload and package checks.
 
 ### Windows 95 installation and removal
 
-Desktop Setup stages the MEDIA-class INF beside WDMWAV16.DRV. In Plug and Play mode, after installing the static VxD and restarting as needed, the user opens Control Panel, Add New Hardware, chooses manual selection, selects the multimedia class, and uses Have Disk to select WDMWAV16.INF and the kit's model. This creates one root devnode for `ROOT\WDMWINMM`. Setup writes the instance's `Driver` link to its MEDIA class driver key. HKR in DDInstall refers to that software key under `HKLM\System\CurrentControlSet\Services\Class\MEDIA`. DDInstall.HW targets the hardware key. The Plug and Play section for the guest reading is:
+The per-function MEDIA children below are the only new Windows 95
+registration. Retire the Add New Hardware model for `ROOT\WDMWINMM` and
+the staged INF's software install section. Setup creates no root MEDIA
+devnode and writes no SYSTEM.INI driver alias. With no eligible hosted
+function, there is no presentation to start at boot.
 
-```ini
-[Version]
-Signature="$CHICAGO$"
-Class=MEDIA
-ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}
+Ordinary desktop Setup stages the driver. The client-exit reading in
+section 4 gates ordinary enablement, including the system copy and
+installer-owned `Enabled` DWORD under
+`HKLM\Software\WdmKit\Winmm95`. Value 1 enables the binding. An absent
+value leaves it disabled. `/Winmm95Test` installs that same system copy
+and setting for the guest reading. WDMKIT owns the MEDIA
+children. On upgrade, remove a proven kit-owned old root presentation
+through native device removal and remove only recorded legacy aliases
+that still name the owned driver. If old registration cannot be retired
+safely, leave native enablement off and keep the existing installation
+available for removal. Before committing Setup, mark the staged copy
+with the installer-owned Winmm95 Staged DWORD and use the Backup DWORD
+to mark the displaced system copy. If staging fails, restore the
+backup while the legacy binding and aliases are still intact. After
+the other Setup steps succeed, retire the native root binding and
+legacy aliases, then enable publication. Setup maintenance resumes
+that commit if retirement or enablement fails.
 
-[Manufacturer]
-%Provider%=RdcModels
+Uninstall clears enablement and asks WDMKIT to retire its presentations
+before removing the owned system copy. Defer file removal if presentation
+retirement is pending. If MMSYSTEM still has the file loaded after
+native removal, append `NUL=<absolute 8.3 path to the owned driver>` to
+WININIT.INI under `[rename]` and retain the pending state until the file
+is gone. Reinstall must retire the exact pending deletion before reusing
+the destination. Preserve unrelated entries and retry if scheduling
+fails. See Microsoft's [Windows 95 in-use file removal procedure](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/140570).
+The hosted function, its driver and WINWDM.386 survive audio uninstall.
 
-[RdcModels]
-%DeviceDesc%=WdmWinmm.Install,ROOT\WDMWINMM
+Update `docs/using/hosted-winmm.md` with the installer enablement
+setting, MEDIA child binding, upgrade cleanup and pending deletion.
+Keep its NT Drivers32 `midi` and `midi1` through `midi9` slots,
+`wdmmidi.prev` and restoration descriptions. Update
+`docs/using/wdmhost-keys.md` to say wave or MIDI enumeration can start
+a demand-start host, and list `midi install|remove` and the retained
+MIDI diagnostic in `src/installer/DISK.TXT`. Submit user-facing wording
+for maintainer approval.
 
-[WdmWinmm.Install]
-CopyFiles=WdmWinmm.Copy
-AddReg=WdmWinmm.AddReg
+### Late-arriving MEDIA presentations
 
-[WdmWinmm.Install.HW]
-AddReg=WdmWinmm.Hardware
+**Amendment status: agreed under the maintainers' blanket decision, with independent review advising agreement.**
 
-[WdmWinmm.Hardware]
-HKR,,DevLoader,,mmdevldr.vxd
+#### Publication and native context
 
-[DestinationDirs]
-WdmWinmm.Copy=11
+WDMKIT presents one resource-free MEDIA child under each started hosted
+function that has at least one eligible KS pin and a live CONFIGMG
+devnode. The hosted function is a valid CONFIGMG parent. WINWDM creates
+its devnode under its own parent in `WkPnpEnumHandler` and records the
+returned handle in `WK_NODE.Devnode` in `src/kernel/vxd_pnp.c`.
+Use that function devnode as the parent, including when the function
+has no WDM children of its own.
 
-[WdmWinmm.Copy]
-WDMWAV16.DRV
+Reconcile after hosted START succeeds and after changes to enabled
+audio interfaces. The worker qualifies and deduplicates pins by
+direction with the PM capability rules, then publishes the inventory
+and its generation. It queues native work through the scheduler,
+which wakes through the global event in `src/kernel/vxd_plat.c`.
+Submit `CM_Call_At_Appy_Time` (0033:004eh, flags zero) from the native
+work submission path outside the scheduler pass. Serialize with
+existing native work and the removal gateway as in record 0004.
+Perform tree and registry operations from the CONFIGMG appy callback
+in the System VM. The global event is a wakeup. PNP_NEW_DEVNODE and
+CONFIG_ callbacks can run inside native tree calls, so they update
+state and queue follow-up work without calling tree mutation services,
+waiting for the worker or issuing KS I/O.
 
-[WdmWinmm.AddReg]
-HKR,Drivers,SubClasses,,"wave,midi"
-HKR,Drivers\wave,Driver,,WDMWAV16.DRV
-HKR,Drivers\midi,Driver,,WDMWAV16.DRV
-```
+At appy delivery, recheck enablement, shutdown, parent handle and
+device ID, hosted and CONFIGMG start state, removal state, and the
+worker's inventory generation. Keep a reference until the callback
+finishes. Coalesce queued changes and retry stale or temporarily
+blocked work after the next eligible pass. Use a fresh kit-owned
+`WDMKIT\WINMM\<instance>` ID for each presentation. Check for an
+existing devnode and hardware key before publishing. Populate and
+journal the private MEDIA software key first, then stage the hardware
+key and close it before calling
+`CM_Create_DevNode(&child, id, parent, CM_CREATE_DEVNODE_NORMAL)`
+(0033:000bh). Windows 95 reads ConfigFlags during creation and queues
+configuration work before returning the child handle. The normal flag
+allows the installed-driver path to run without entering the explicit
+wait-for-install path.
 
-The INF supplies the media location through `SourceDisksNames` and `SourceDisksFiles` and defines `Provider`, the disk description and `DeviceDesc` in `[Strings]`. Defer the device name and optional subclass `Description` strings for maintainer wording. The MEDIA GUID comes from Microsoft's [setup class table](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/system-defined-device-setup-classes-available-to-vendors).
+A numeric handle still reserved by a retired instance cannot acquire
+the new binding. After Create returns, commit the child-to-function
+mapping before returning from appy time or calling
+`CM_Setup_DevNode(child, CM_SETUP_DEVNODE_READY)` (0033:0034h) if
+CONFIGMG has yet to start the child. A loader callback can succeed only
+for a committed binding. Check the actual CONFIG_START and devnode
+status before treating the presentation as started. Log the Create and
+Setup returns and the available devnode status and problem. See
+`docs/testing/winmm95.md` for the native ordering.
 
-CONFIGMG invokes the MEDIA devloader, MMDEVLDR. The DLL finds the already-static WDMKIT through INT 2Fh. Establish from the DDK and in guests whether MMDEVLDR can present this devnode with only the subclass registrations. The earlier top-level `Driver=*WDMKIT` had no verified MEDIA loader contract. Record 0004 establishes `*WDMKIT` as a DevLoader for hosted hardware, and [Microsoft KB Q180578](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/180578) says static driver syntax depends on the devloader. The Windows 98 SE `*ntkern,mmdevldr.vxd` sample has an actual NT miniport. This devnode has none, so omit `NTMPDriver`. If MMDEVLDR requires a ring-0 binding, record the Windows 95 DDK-supported binding before enabling Plug and Play, including whether the loader finds an existing VxD and what keeps it resident through devnode removal.
+#### Registry ownership and removal
 
-The INF stages a software install section marked `MediaType=Software` with the same CopyFiles list for future Setup verification. Ordinary desktop Setup stages the driver and INF only. The client-exit reading in section 4 gates the entire legacy registration, including the system copy and SYSTEM.INI aliases. For guest verification, `/Winmm95Test` uses the staged driver directly and leaves the INF software section unexecuted. The test path refuses an existing MEDIA devnode, selects unused wave and MIDI aliases in SYSTEM.INI `[drivers]` before writing either, records those aliases for rollback and removal, and requests a restart. Both paths check the WDMKIT PM audio version and live pins before the DLL advertises devices. Enable the Plug and Play section only after RTM and OSR2 show that MMDEVLDR and MMSYSTEM initialize and release both subclasses in one Win16 module and leave the static VxD active when the presentation devnode is removed. The registration modes are mutually exclusive.
+Allocate an unused, private
+`HKLM\System\CurrentControlSet\Services\Class\MEDIA\<nnnn>` software
+key for each child and record ownership of that exact key and device
+identity. Populate it with `DevLoader=mmdevldr.vxd`,
+`Driver=*WDMKIT`, `Drivers\SubClasses=wave,midi`, and the `Driver`
+and `Description` values under `Drivers\wave\WDMWAV16.DRV` and
+`Drivers\midi\WDMWAV16.DRV`. Under `HKLM\Enum\<id>`, mark the fresh instance key with the same
+owner identity and write `HardwareID=WDMKIT\WINMM`,
+`DeviceDesc=WINWDM hosted audio`, `Class=MEDIA`, and
+`ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}`. Write the
+four-byte binary `ConfigFlags=0` for the installed device and set the
+`Driver=MEDIA\<nnnn>` link last. Before accepting the loader call, verify the live mapping and
+its child, parent, inventory and ownership. Persisted registry entries
+alone cannot start a presentation from an earlier boot or failed setup.
 
-The desktop uninstaller disables its presentation, drains active streams or defers removal until they close, then removes the owned devnode, its class and subclass registration, or the exact aliases recorded for the SYSTEM.INI path. After removing both registrations, try to delete the owned `WDMWAV16.DRV`. If MMSYSTEM still has the file loaded, append `NUL=<absolute 8.3 path to the owned driver>` to `WININIT.INI` under `[rename]`, preserving existing entries, and mark removal pending until restart. Clear the removal state once the file is gone. A reinstall must retire the exact pending deletion before reusing the destination. If scheduling fails, retain the pending state so removal can be retried. See Microsoft's [Windows 95 in-use file removal procedure](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/140570). Roll back partial installs in reverse order, preserving native registrations, WINWDM.386 and all hosted hardware devnodes. HOSTCTL continues to own NT registration.
+A hosted function stop queues withdrawal of its MEDIA child. For
+planned withdrawal, call `CM_Query_Remove_SubTree(child,
+CM_QUERY_REMOVE_UI_NOT_OK)` (0033:000ch), then on success
+`CM_Remove_SubTree(child, CM_REMOVE_UI_NOT_OK)` (0033:000dh), at
+appy time. On surprise removal, close admission and retire hosted work
+without waiting for clients to close. Let an in-progress CONFIGMG
+parent removal remove its subtree. If native child removal is still
+owed after hosted teardown, queue it at appy time using the existing
+NativeRemoveOwed pattern. Keep the hosted child-removal loop and its
+shutdown abort. Mark the retiring function AudioRemoving and retire
+its streams after that loop and before REMOVE_DEVICE or interface
+withdrawal. A replug starts with a new hosted generation.
 
-Draft `docs/using/hosted-winmm.md` during the registration work. Document the NT Drivers32 `midi` and `midi1` through `midi9` slots, `wdmmidi.prev` and restoration, and the Windows 95 devnode link, MEDIA class-key values, SYSTEM.INI aliases and WININIT.INI pending deletion. Give the setup and removal steps for both Windows 95 modes. At the same step, update `docs/using/wdmhost-keys.md` to say wave or MIDI enumeration can start a demand-start host, and add `midi install|remove` and the retained MIDI diagnostic to the HOSTCTL list in `src/installer/DISK.TXT`. Submit the user wording for maintainer approval.
+WDMKIT deletes only its exact hardware instance and software subtrees. Wait
+until CONFIGMG has completed native removal, outside the callback.
+For a parent-driven removal, defer cleanup until the original child
+is confirmed gone by its CONFIGMG ID. Retain the ownership record
+across restart if cleanup is still owed. On the next appy pass after
+boot, check for the original devnode by ID and complete retirement
+before reclaiming its key. The record is written before the software key's
+owner value, so an interrupted publication can leave a recorded key
+with no owner value, or another one. Such a key was never proven this
+presentation's: keep the key and any devnode, discard only the record
+and go on. A registry read failure keeps the record for the next pass,
+for the software key's owner value, its Enum reservation and the Enum
+leaf's owner value alike; the reservation is read before any removal.
+Use the same ordering for rollback if
+creation reached CONFIGMG, retaining ownership and retrying if removal
+or key deletion fails. Delete the private hardware leaf before releasing
+its software key so its Driver link cannot survive software key reuse.
+If no child was ever created, the keys allocated by this attempt can be
+discarded. The
+`Drivers\MIGRATED` and `Drivers\DevNode` values survive through native
+removal and disappear with the private software subtree. Leave all
+other hardware keys, the shared MEDIA class key, MMDEVLDR's separate
+MediaResources bookkeeping, and unrelated registrations to their owners.
 
-When integrating the Windows 95 replug path, retain the child loop's
-shutdown abort and CONFIGMG's NativeRemoveOwed handling. Mark the node
-AudioRemoving and retire its audio streams after that loop, before
-REMOVE_DEVICE or interface withdrawal. A replacement node starts with its
-own zeroed audio removal state.
+#### Driver-role control and configuration callbacks
 
+CONFIGMG loads and invokes MMDEVLDR using the MEDIA software key. The
+publisher can create the child before MMDEVLDR is resident. Check the
+registration service when MMDEVLDR directs the driver-role call.
+MMDEVLDR loads
+the ring-0 Driver with DLVXD_LOAD_DRIVER (role 2). `*WDMKIT` selects
+the resident static DDB. For its own published presentation, WDMKIT
+takes the child from EBX and role from EDX, and calls
+`MMDEVLDR_Register_Device_Driver` (044a:0000) with the child in EAX,
+callback in EBX and presentation reference in ECX. Return
+`CR_SUCCESS` in EAX on successful registration and propagate a
+registration error in EAX. Set carry for both results. Carry set
+marks EAX as the explicit CONFIGRET in this directed control call.
+Carry clear makes CONFIGMG treat the result as zero. Reject stale or
+unpublished presentation identities with an explicit failure, and
+leave other WDMKIT bindings on their existing control path.
+
+The five-argument CONFIG_ callback validates the target and its
+presentation reference, and returns CONFIGRET in EAX. It claims no
+I/O, IRQ, DMA or memory and has no enumerator or hardware to program.
+
+| Message | Reply and action |
+|---|---|
+| CONFIG_START (first or dynamic) | CR_SUCCESS for a current, fully bound child with a started parent and eligible inventory. Mark it started and make its inventory available before returning, since MMDEVLDR can notify Win16 immediately. CR_FAILURE for a stale or retiring binding. |
+| CONFIG_TEST (CAN_STOP or CAN_REMOVE) | CR_SUCCESS without changing state. An in-use Win16 record can be disabled and retire later. |
+| CONFIG_TEST_FAILED, CONFIG_TEST_SUCCEEDED | CR_SUCCESS without changing state. |
+| CONFIG_FILTER | CR_SUCCESS with the requirements untouched. |
+| CONFIG_STOP (dynamic or problem) | CR_SUCCESS. Close admission for this child and mark it stopped. Retain its binding and software key for a possible native restart. |
+| CONFIG_PREREMOVE, CONFIG_PREREMOVE2 | CR_SUCCESS. Mark retirement and close admission. Defer cleanup. |
+| CONFIG_REMOVE (dynamic, shutdown or reboot) | CR_SUCCESS. Mark the instance removed and queue post-removal cleanup. Accept a repeat retirement notification without repeating teardown. |
+| CONFIG_PRESHUTDOWN, CONFIG_SHUTDOWN | CR_SUCCESS. Quiesce admission and let the existing shutdown path retire audio without callbacks. |
+| CONFIG_ENUMERATE, CONFIG_SETUP, CONFIG_CALLBACK, CONFIG_APM, CONFIG_VERIFY_DEVICE, CONFIG_READY, CONFIG_PROP_CHANGE, CONFIG_PRIVATE, other messages and unknown subfunctions | CR_DEFAULT. |
+
+#### Refresh and Win16 lifetime
+
+Compare each reconciled inventory with the one presented at START,
+including pin identity and direction. A change such as MIDI appearing
+after wave, or capture after playback, queues replacement of the
+enabled child. For an elective change with live streams, defer
+replacement until the last close and reconcile again. If no eligible
+pins remain, withdraw the presentation and retire affected streams.
+Remove the old child through CONFIGMG and create and configure a
+fresh one with a fresh private key and a snapshot of all currently
+eligible directions. A failed query/removal leaves the old native
+identity intact and queues retry. A parent stop or removal takes
+precedence over replacement.
+
+Normal CONFIG_REMOVE at MMDEVLDR file offset 24bbh calls action 0
+(1b14h-1b23h) before the provider callback and drops the loader record
+at 24edh-24feh. CONFIG_START sends action 1 at 1aebh-1af1h after
+successful start (25efh-2605h on first start). In MMSYSTEM, action 0 at
+03:1b23 retires records for the old devnode and action 1 at 03:1b2c
+loads the new binding. The path through 03:3525 and 03:18de-1912
+initializes/enables the replacement and calls the per-class count
+routine. That routine issues GETNUMDEVS and saves the result at
+03:0e46-0e59. Public count calls read cached counts. Keep the old
+snapshot frozen until it is disabled and let the new notification
+create fresh counts for all directions. [Windows 95 binary and DDK readings](../testing/winmm95.md#native-plug-and-play-binding)
+
+The PM capability lookup accepts a live nonzero presentation devnode
+and scopes it to that hosted function and generation. Keep each
+direction's Win16 snapshot and each open stream tied to its own
+instance. On physical removal an old Win16 handle can survive disable
+until close and DRVM_EXIT. Keep a retirement record until its Win16
+class instances have exited and its streams have closed. Track
+per-class initialization and exit in the PM presentation protocol so
+a recycled numeric devnode cannot be rebound while MMSYSTEM can still
+address the old instance. A late exit or close releases only that old
+state. Other present devices and the shared Win16 module can continue
+running. Use the native notification, query and capability layouts
+described above.
+
+Add host cases for late eligibility in a second direction or class,
+absent or ineligible pins, stale work across a parent restart,
+registry ownership and rollback, veto and retry, stop/removal, replug,
+recycled devnode handles, and simultaneous per-devnode counts with an
+older open handle. Exercise Setup's enablement and upgrade cleanup.
+Read RTM, OSR2 and OSR2.5 in QEMU with only the native registration.
+Check a cold boot without USB audio, arrival after WinMM initializes,
+a later second direction or MIDI on the same parent, duplex open,
+active-open unplug, replug and boot-attached audio. Observe the
+CONFIGMG parent and child, the disable and new count calls, and key
+cleanup separately.
 ## 4. Verification and order
 
 1. Implement NT discovery, KS packets, WinMM dispatch and HOSTCTL registration. Host tests cover mixed and malformed ranges, aliases and nonstandard references, names, counts, bad device IDs and size-limited W caps, short lengths, split capture, running status, timestamps and real-time bytes inside SysEx. Use a fake transport for long-output fragmentation and exactly-once completion, busy and successful output/input close, reset with queued and in-flight headers, Note Off and damper-off output with no EOX, removal, cooked-open rejection and the return values and lack of side effects for STOP, PAUSE, RESTART and GETPOS. Test Drivers32 logic against a fake profile store for an occupied primary slot, failed writes, repeated install, restoration, and independent wave/MIDI removal. Exercise MIDI-only demand start, a stale or replaced pin followed by a live ID, shared DriverProc lifetime with two slots, and desktop rollback preserving preexisting registrations and uninstall ordering with restoration failures. Build the W32 group and run export, import, host, text and list checks.
 2. In QEMU on NT 3.1 test primary and numbered MIDI slots with a native MIDI device, observe which slots WinMM enumerates and verify restoration before enabling a primary-slot takeover. Read NT 3.1, 3.50, 3.51 and 4.0 with hosted filters for slot coexistence, separate removal while the other slot is in use, port names, short in/out, long SysEx both ways, start-relative timestamps, reset with work in flight, and removal/replug. Run wave playback and capture regressions using the same DLL. The [NT testing record](../testing/hosted-nt-midi.md#nt-351-and-nt-40-emulator-readings) covers the NT 3.51 and NT 4.0 QEMU xHCI duplex readings. NT 3.1, NT 3.50, and native MIDI hardware coexistence remain owed.
-3. Build and test the Windows 95 Win16 driver, PM API and INF. Host tests cover the shared KS packet contract, call sizes and version, invalid handles, VM and V86 rejection, selector bounds and copy access, completion and cancellation ownership, NT and Win16 resampling equivalence, Win16 position carry and wrap, and wave format validation, exact and fallback intersection, unsupported formats, render and capture conversion, and frame and timestamp accounting across packets. Check both INF sections and exercise install/removal against fake Setup and profile operations for the devnode and SYSTEM.INI modes, including occupied aliases, partial failure, rollback and preservation of native entries. Test per-direction counts, frozen IDs and stale pins with aliased filters, both capability call layouts, dispatch and busy-close returns, and locked-file removal including retry and restart. Verify actual registration, one module load and final free for both classes, removal across restart, timer callbacks with only Win32 clients, burst timestamps across packets and poll ticks, completion-to-callback latency, and the Win16 ABI in RTM and OSR2 guests. Test ordinary exit and forced termination with buffers queued for both client types, confirm pins and buffers are retired and callbacks to departed clients cease, and check that a second client's stream continues. That client-exit reading gates Windows 95 enablement, including the whole legacy registration in ordinary desktop Setup.
+3. Build and test the Windows 95 Win16 driver, PM API and native presentation binding. Host tests cover the shared KS packet contract, call sizes and version, invalid handles, VM and V86 rejection, selector bounds and copy access, completion and cancellation ownership, NT and Win16 resampling equivalence, Win16 position carry and wrap, and wave format validation, exact and fallback intersection, unsupported formats, render and capture conversion, and frame and timestamp accounting across packets. Exercise native install and removal and the upgrade cleanup of old registration, including occupied aliases, partial failure, rollback and preservation of native entries. Test per-direction counts, frozen IDs and stale pins with aliased filters, the native capability call layout, dispatch and busy-close returns, and locked-file removal including retry and restart. Verify actual registration, one module load and final free for both classes, removal across restart, timer callbacks with only Win32 clients, burst timestamps across packets and poll ticks, completion-to-callback latency, and the Win16 ABI in RTM and OSR2 guests. Test ordinary exit and forced termination with buffers queued for both client types, confirm pins and buffers are retired and callbacks to departed clients cease, and check that a second client's stream continues. That client-exit reading gates Windows 95 enablement, including the system copy and setting in ordinary desktop Setup.
 4. Run the Windows 95 RTM, OSR2 and OSR2.5 emulator legs with Win16 and Win32 clients for hosted wave playback and capture and the MIDI cases above, including coexistence and removal. Task 5.1-R read the OSR2 PortCls library load and start (docs/testing/portcls-library-reading.md); playback and capture through it stay owed. The Windows 95 legs of rdc-usb-function-drivers task 7.12-R owe the live hosted wave and MIDI filter and end-to-end readings on the upstream matrix. Verify pin creation against those filters for the applicable guests. Coordinate the filter setup and WinMM readings on that matrix. The Windows 95 legs stay owed for release 1.
 
 ## 5. Delegated decisions

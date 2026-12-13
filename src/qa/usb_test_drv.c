@@ -24,29 +24,66 @@
 #else
 #include <usb.h>
 #endif
+#ifdef WK_HC_FILTER
+/* The Windows 2000 DDK declares this one routine as an export. */
+#define USBD_RegisterHcFilter WkUnusedRegisterHcFilter
+#endif
 #include <usbdlib.h>
+#ifdef WK_HC_FILTER
+#undef USBD_RegisterHcFilter
+#endif
 #include <usbioctl.h>
 #include <stdarg.h>
 
 int __cdecl _vsnprintf(char *buffer, size_t count, const char *format, va_list args);
+
+#ifdef WK_HC_FILTER
+#define HC_LOG_MAX 64
+#define USB_TEST_NAME L"\\Device\\WkHcf"
+#define USB_TEST_LINK L"\\DosDevices\\WKHCF"
+typedef enum { HcPass, HcModify, HcFail, HcHold } HC_MODE;
+#else
+#define USB_TEST_NAME L"\\Device\\WkUsbT"
+#define USB_TEST_LINK L"\\DosDevices\\WKUSBT"
+#endif
 
 typedef struct {
     PDEVICE_OBJECT Lower, Pdo;
     char Log[4096];
     ULONG Used, Failures;
     BOOLEAN Done;
-    USBD_PIPE_HANDLE BulkIn, BulkOut, IntIn;
+    USBD_PIPE_HANDLE BulkIn, BulkOut;
+#ifdef WK_HC_FILTER
+    PDEVICE_OBJECT Filter, HcLower;
+    PFILE_OBJECT HcFile;
+    HC_MODE Mode;
+    PURB Active;
+    PIRP Held;
+    WORK_QUEUE_ITEM HoldWork;
+    KEVENT HoldDone;
+    ULONG SentCount, SeenCount, Bottom;
+    USHORT Sent[HC_LOG_MAX], Seen[HC_LOG_MAX];
+    BOOLEAN Overflow;
+#else
+    USBD_PIPE_HANDLE IntIn;
+#endif
 } EXT;
 
 static void say(EXT *x, const char *format, ...)
 {
     va_list a;
     int n;
+#ifdef WK_HC_FILTER
+    ULONG start = x->Used;
+#endif
     va_start(a, format);
     n = _vsnprintf(x->Log + x->Used, sizeof(x->Log) - 1 - x->Used, format, a);
     va_end(a);
     if (n > 0 && x->Used + n < sizeof(x->Log) - 1) x->Used += n;
     x->Log[x->Used] = 0;
+#ifdef WK_HC_FILTER
+    if (x->Used != start) DbgPrint("WKHCF: %s", x->Log + start);
+#endif
 }
 
 static void check(EXT *x, const char *what, int ok)
@@ -66,11 +103,21 @@ static NTSTATUS submit(EXT *x, PURB urb)
     irp = IoBuildDeviceIoControlRequest(IOCTL_INTERNAL_USB_SUBMIT_URB, x->Lower, NULL, 0, NULL, 0, TRUE, &done, &iosb);
     if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
     IoGetNextIrpStackLocation(irp)->Parameters.Others.Argument1 = urb;
+#ifdef WK_HC_FILTER
+    if (x->HcLower) {
+        if (x->SentCount < HC_LOG_MAX) x->Sent[x->SentCount++] = urb->UrbHeader.Function;
+        else x->Overflow = TRUE;
+        x->Active = urb;
+    }
+#endif
     status = IoCallDriver(x->Lower, irp);
     if (status == STATUS_PENDING) {
         KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
         status = iosb.Status;
     }
+#ifdef WK_HC_FILTER
+    x->Active = NULL;
+#endif
     return status;
 }
 
@@ -91,6 +138,321 @@ static NTSTATUS bulk(EXT *x, USBD_PIPE_HANDLE pipe, PVOID buffer, PMDL mdl, ULON
     return status;
 }
 
+#ifdef WK_HC_FILTER
+/* Design 0073, HC filter chain. The Windows 2000 DDK supplies the IRP,
+ * work-item and USB layouts. WDK 7.1 usbdlib.h supplies the stdcall ABI. */
+DECLSPEC_IMPORT VOID NTAPI USBD_RegisterHcFilter(PDEVICE_OBJECT controller, PDEVICE_OBJECT filter);
+
+static NTSTATUS hcComplete(PIRP irp, NTSTATUS status)
+{
+    irp->IoStatus.Status = status;
+    irp->IoStatus.Information = 0;
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+    return status;
+}
+
+static NTSTATUS NTAPI hcBottomDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    EXT *x = context;
+    (void)device;
+    ++x->Bottom;
+    if (irp->PendingReturned) IoMarkIrpPending(irp);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS hcForward(EXT *x, PIRP irp)
+{
+    IoCopyCurrentIrpStackLocationToNext(irp);
+    IoSetCompletionRoutine(irp, hcBottomDone, x, TRUE, TRUE, TRUE);
+    return IoCallDriver(x->HcLower, irp);
+}
+
+static VOID NTAPI hcReleaseHeld(PVOID context)
+{
+    EXT *x = context;
+    LARGE_INTEGER delay;
+    PIRP irp = x->Held;
+    delay.QuadPart = -WK_S64C(2000000);
+    KeDelayExecutionThread(KernelMode, FALSE, &delay);
+    hcForward(x, irp);
+    KeSetEvent(&x->HoldDone, IO_NO_INCREMENT, FALSE);
+}
+
+static NTSTATUS NTAPI hcDispatch(PDEVICE_OBJECT device, PIRP irp)
+{
+    PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
+    EXT *x;
+    PURB u;
+
+    if (device->DeviceType != FILE_DEVICE_CONTROLLER)
+        return hcComplete(irp, STATUS_INVALID_DEVICE_REQUEST);
+    x = *(EXT **)device->DeviceExtension;
+    u = s->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_USB_SUBMIT_URB ?
+        s->Parameters.Others.Argument1 : NULL;
+    if (!u || u->UrbHeader.Length < sizeof(u->UrbHeader) ||
+        u->UrbHeader.UsbdDeviceHandle != x->Pdo) {
+        IoSkipCurrentIrpStackLocation(irp);
+        return IoCallDriver(x->HcLower, irp);
+    }
+
+    if (x->SeenCount < HC_LOG_MAX) x->Seen[x->SeenCount++] = u->UrbHeader.Function;
+    else x->Overflow = TRUE;
+    if (u == x->Active && u->UrbHeader.Function == URB_FUNCTION_GET_DESCRIPTOR_FROM_DEVICE) {
+        switch (x->Mode) {
+        case HcModify:
+            u->UrbControlDescriptorRequest.TransferBufferLength = 8;
+            break;
+        case HcFail:
+            return hcComplete(irp, STATUS_UNSUCCESSFUL);
+        case HcHold:
+            x->Held = irp;
+            IoMarkIrpPending(irp);
+            /* The bridge starts USB drivers on its delayed queue. Forward
+             * at PASSIVE_LEVEL on the critical queue so it can finish. */
+            ExQueueWorkItem(&x->HoldWork, CriticalWorkQueue);
+            return STATUS_PENDING;
+        default:
+            break;
+        }
+    }
+    return hcForward(x, irp);
+}
+
+static NTSTATUS hcLink(EXT *x, PDEVICE_OBJECT controller)
+{
+    x->HcLower = IoAttachDeviceToDeviceStack(x->Filter, controller);
+    if (!x->HcLower) return STATUS_NO_SUCH_DEVICE;
+    x->Filter->Flags &= ~DO_DEVICE_INITIALIZING;
+    USBD_RegisterHcFilter(controller, x->Filter);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS hcAttach(PDEVICE_OBJECT device, EXT *x, PDEVICE_OBJECT *controller)
+{
+    UNICODE_STRING name;
+    PDEVICE_OBJECT filter;
+    PFILE_OBJECT file;
+    NTSTATUS status;
+
+    RtlInitUnicodeString(&name, L"\\Device\\WdmUsbHcd0");
+    status = IoGetDeviceObjectPointer(&name, FILE_READ_ATTRIBUTES, &file, controller);
+    if (!NT_SUCCESS(status)) return status;
+    x->HcFile = file;
+    status = IoCreateDevice(device->DriverObject, sizeof(EXT *), NULL, FILE_DEVICE_CONTROLLER,
+                            0, FALSE, &filter);
+    if (!NT_SUCCESS(status)) return status;
+    x->Filter = filter;
+    *(EXT **)filter->DeviceExtension = x;
+    return hcLink(x, *controller);
+}
+
+static void hcUnlink(EXT *x)
+{
+    if (x->HcLower) {
+        IoDetachDevice(x->HcLower);
+        x->HcLower = NULL;
+        DbgPrint("WKHCF: detached HC filter\r\n");
+    }
+}
+
+static void hcDetach(EXT *x)
+{
+    hcUnlink(x);
+    if (x->Filter) {
+        IoDeleteDevice(x->Filter);
+        x->Filter = NULL;
+    }
+    if (x->HcFile) {
+        ObDereferenceObject(x->HcFile);
+        x->HcFile = NULL;
+    }
+}
+
+static BOOLEAN hcDescriptor(EXT *x, UCHAR type, PVOID data, ULONG size, ULONG expected)
+{
+    URB u;
+    NTSTATUS status;
+    RtlZeroMemory(&u, sizeof(u));
+    RtlZeroMemory(data, size);
+    UsbBuildGetDescriptorRequest(&u, sizeof(u), type, 0, 0, data, NULL, size, NULL);
+    status = submit(x, &u);
+    return NT_SUCCESS(status) && u.UrbHeader.Status == USBD_STATUS_SUCCESS &&
+           u.UrbControlDescriptorRequest.TransferBufferLength == expected;
+}
+
+static BOOLEAN hcDeviceDescriptor(EXT *x)
+{
+    USB_DEVICE_DESCRIPTOR dd;
+    return hcDescriptor(x, USB_DEVICE_DESCRIPTOR_TYPE, &dd, sizeof(dd), 18) &&
+           dd.bLength == 18 && dd.bDescriptorType == USB_DEVICE_DESCRIPTOR_TYPE &&
+           dd.idVendor == 0x46F4 && dd.idProduct == 0x0001;
+}
+
+static void hcDescriptorTests(EXT *x)
+{
+    USB_DEVICE_DESCRIPTOR dd;
+    URB u;
+    NTSTATUS status;
+    ULONG seen, bottom;
+    LARGE_INTEGER start, finish;
+    BOOLEAN ok;
+
+    ok = hcDeviceDescriptor(x);
+    check(x, "PASS device descriptor", ok && x->SeenCount == 1 &&
+          x->Seen[0] == URB_FUNCTION_GET_DESCRIPTOR_FROM_DEVICE && x->Bottom == 1);
+
+    x->Mode = HcModify;
+    seen = x->SeenCount;
+    bottom = x->Bottom;
+    ok = hcDescriptor(x, USB_DEVICE_DESCRIPTOR_TYPE, &dd, sizeof(dd), 8);
+    check(x, "MODIFY device descriptor to 8 bytes", ok && dd.bLength == 18 &&
+          dd.bDescriptorType == USB_DEVICE_DESCRIPTOR_TYPE && x->SeenCount == seen + 1 &&
+          x->Bottom == bottom + 1);
+
+    x->Mode = HcFail;
+    seen = x->SeenCount;
+    bottom = x->Bottom;
+    RtlZeroMemory(&u, sizeof(u));
+    UsbBuildGetDescriptorRequest(&u, sizeof(u), USB_DEVICE_DESCRIPTOR_TYPE, 0, 0,
+                                 &dd, NULL, sizeof(dd), NULL);
+    status = submit(x, &u);
+    check(x, "FAIL without bottom completion", status == STATUS_UNSUCCESSFUL &&
+          x->SeenCount == seen + 1 && x->Bottom == bottom);
+
+    x->Mode = HcHold;
+    seen = x->SeenCount;
+    bottom = x->Bottom;
+    KeQuerySystemTime(&start);
+    ok = hcDeviceDescriptor(x);
+    KeQuerySystemTime(&finish);
+    if (x->Held) {
+        KeWaitForSingleObject(&x->HoldDone, Executive, KernelMode, FALSE, NULL);
+        x->Held = NULL;
+    } else ok = FALSE;
+    check(x, "HOLD device descriptor at least 150 ms", ok && x->SeenCount == seen + 1 &&
+          x->Bottom == bottom + 1 && finish.QuadPart - start.QuadPart >= WK_S64C(1500000));
+    x->Mode = HcPass;
+}
+
+static BOOLEAN hcSelect(EXT *x, PUSB_CONFIGURATION_DESCRIPTOR cd, PUCHAR number)
+{
+    USBD_INTERFACE_LIST_ENTRY list[2];
+    PURB u;
+    NTSTATUS status;
+    ULONG i;
+
+    RtlZeroMemory(list, sizeof(list));
+    list[0].InterfaceDescriptor = USBD_ParseConfigurationDescriptorEx(cd, cd, -1, 0, 8, 6, 0x50);
+    if (!list[0].InterfaceDescriptor) return FALSE;
+    *number = list[0].InterfaceDescriptor->bInterfaceNumber;
+    u = USBD_CreateConfigurationRequestEx(cd, list);
+    if (!u) return FALSE;
+    status = submit(x, u);
+    if (NT_SUCCESS(status) && u->UrbHeader.Status == USBD_STATUS_SUCCESS && list[0].Interface) {
+        for (i = 0; i < list[0].Interface->NumberOfPipes; ++i) {
+            PUSBD_PIPE_INFORMATION pipe = &list[0].Interface->Pipes[i];
+            if (pipe->PipeType != UsbdPipeTypeBulk) continue;
+            if (pipe->EndpointAddress & 0x80) x->BulkIn = pipe->PipeHandle;
+            else x->BulkOut = pipe->PipeHandle;
+        }
+    }
+    ExFreePool(u);
+    return x->BulkIn && x->BulkOut;
+}
+
+static void hcMassStorageTests(EXT *x)
+{
+    USB_CONFIGURATION_DESCRIPTOR header;
+    PUSB_CONFIGURATION_DESCRIPTOR cd = NULL;
+    struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST lun;
+    UCHAR number, maxLun = 0xff;
+    /* USB Mass Storage Bulk-Only Transport 1.0 sections 5.1-5.2.
+     * Zero data length, LUN 0, and a six-byte TEST UNIT READY CDB. */
+    UCHAR cbw[31] = {'U', 'S', 'B', 'C', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6};
+    UCHAR csw[13] = {0};
+    ULONG got;
+    NTSTATUS status;
+    BOOLEAN ok;
+
+    ok = hcDescriptor(x, USB_CONFIGURATION_DESCRIPTOR_TYPE, &header, 9, 9) &&
+         header.bLength == 9 && header.bDescriptorType == USB_CONFIGURATION_DESCRIPTOR_TYPE &&
+         header.wTotalLength >= 9;
+    if (ok) cd = ExAllocatePool(NonPagedPool, header.wTotalLength);
+    ok = cd && hcDescriptor(x, USB_CONFIGURATION_DESCRIPTOR_TYPE, cd,
+                           header.wTotalLength, header.wTotalLength) &&
+         cd->wTotalLength == header.wTotalLength;
+    check(x, "PASS configuration descriptor (9, then total)", ok);
+    if (ok) ok = hcSelect(x, cd, &number);
+    if (cd) ExFreePool(cd);
+    check(x, "PASS SELECT_CONFIGURATION with bulk pipes", ok);
+    if (!ok) return;
+
+    RtlZeroMemory(&lun, sizeof(lun));
+    lun.Hdr.Length = sizeof(lun);
+    lun.Hdr.Function = URB_FUNCTION_CLASS_INTERFACE;
+    lun.TransferFlags = USBD_TRANSFER_DIRECTION_IN;
+    lun.TransferBuffer = &maxLun;
+    lun.TransferBufferLength = 1;
+    lun.Request = 0xfe;
+    lun.Index = number;
+    status = submit(x, (PURB)&lun);
+    check(x, "PASS GET_MAX_LUN", NT_SUCCESS(status) && lun.Hdr.Status == USBD_STATUS_SUCCESS &&
+          lun.TransferBufferLength == 1 && maxLun == 0);
+
+    status = bulk(x, x->BulkOut, cbw, NULL, sizeof(cbw), FALSE, &got);
+    ok = NT_SUCCESS(status) && got == sizeof(cbw);
+    check(x, "PASS bulk OUT TEST UNIT READY CBW", ok);
+    if (!ok) return;
+    status = bulk(x, x->BulkIn, csw, NULL, sizeof(csw), TRUE, &got);
+    check(x, "PASS bulk IN CSW signature and tag", NT_SUCCESS(status) && got == sizeof(csw) &&
+          csw[0] == 'U' && csw[1] == 'S' && csw[2] == 'B' && csw[3] == 'S' &&
+          csw[4] == cbw[4] && !csw[5] && !csw[6] && !csw[7]);
+}
+
+static void hcOrder(EXT *x)
+{
+    ULONG i;
+    BOOLEAN ok = !x->Overflow && x->SentCount == x->SeenCount;
+    for (i = 0; ok && i < x->SentCount; ++i) ok = x->Sent[i] == x->Seen[i];
+    check(x, "ORDER each submitted URB seen once in order", ok);
+}
+
+static void runTests(PDEVICE_OBJECT device, EXT *x)
+{
+    PDEVICE_OBJECT controller;
+    ULONG seen;
+    NTSTATUS status;
+    BOOLEAN ok;
+
+    ok = hcDeviceDescriptor(x);
+    check(x, "BASELINE device descriptor, zero URBs seen", ok && !x->SeenCount);
+    if (ok) {
+        KeInitializeEvent(&x->HoldDone, NotificationEvent, FALSE);
+        ExInitializeWorkItem(&x->HoldWork, hcReleaseHeld, x);
+        status = hcAttach(device, x, &controller);
+        check(x, "ATTACH controller and call registration", NT_SUCCESS(status));
+        if (NT_SUCCESS(status)) {
+            hcDescriptorTests(x);
+            hcMassStorageTests(x);
+            hcOrder(x);
+            seen = x->SeenCount;
+            /* Finish the detach reading while the USB PDO and result
+             * device are both still available to HOSTCTL usbtest. */
+            hcUnlink(x);
+            ok = hcDeviceDescriptor(x);
+            check(x, "DETACH descriptor succeeds, filter count intact", ok && x->SeenCount == seen);
+            /* Leave the filter on the stack for the stop/remove reading. */
+            status = hcLink(x, controller);
+            check(x, "REATTACH filter for stop/remove", NT_SUCCESS(status));
+        }
+        if (!NT_SUCCESS(status)) hcDetach(x);
+    }
+    say(x, "RESULT %s (%lu failure(s))\r\n", x->Failures ? "FAIL" : "PASS", x->Failures);
+    x->Done = TRUE;
+}
+#endif
+
+#ifndef WK_HC_FILTER
 static NTSTATUS counters(EXT *x, ULONG c[4])
 {
     struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST u;
@@ -397,6 +759,8 @@ end:
     x->Done = TRUE;
 }
 
+#endif
+
 static NTSTATUS NTAPI started(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 {
     (void)device; (void)irp;
@@ -409,6 +773,14 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
     EXT *x = device->DeviceExtension;
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
     NTSTATUS status;
+#ifdef WK_HC_FILTER
+    if (device->DeviceType == FILE_DEVICE_CONTROLLER) {
+        IoSkipCurrentIrpStackLocation(irp);
+        return IoCallDriver((*(EXT **)x)->HcLower, irp);
+    }
+    if (s->MinorFunction == IRP_MN_STOP_DEVICE || s->MinorFunction == IRP_MN_REMOVE_DEVICE ||
+        s->MinorFunction == IRP_MN_SURPRISE_REMOVAL) hcDetach(x);
+#endif
     if (s->MinorFunction == IRP_MN_START_DEVICE) {
         KEVENT done;
         KeInitializeEvent(&done, NotificationEvent, FALSE);
@@ -416,7 +788,11 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
         IoSetCompletionRoutine(irp, started, &done, TRUE, TRUE, TRUE);
         if (IoCallDriver(x->Lower, irp) == STATUS_PENDING) KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
         status = irp->IoStatus.Status;
+#ifdef WK_HC_FILTER
+        if (NT_SUCCESS(status) && !x->Done) runTests(device, x);
+#else
         if (NT_SUCCESS(status)) runTests(x);
+#endif
         IoCompleteRequest(irp, IO_NO_INCREMENT);
         return status;
     }
@@ -424,7 +800,7 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
         UNICODE_STRING link;
         IoSkipCurrentIrpStackLocation(irp);
         status = IoCallDriver(x->Lower, irp);
-        RtlInitUnicodeString(&link, L"\\DosDevices\\WKUSBT");
+        RtlInitUnicodeString(&link, USB_TEST_LINK);
         IoDeleteSymbolicLink(&link);
         IoDetachDevice(x->Lower);
         IoDeleteDevice(device);
@@ -437,9 +813,14 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
 static NTSTATUS NTAPI dispatchPower(PDEVICE_OBJECT device, PIRP irp)
 {
     EXT *x = device->DeviceExtension;
+#ifdef WK_HC_FILTER
+    PDEVICE_OBJECT lower = device->DeviceType == FILE_DEVICE_CONTROLLER ? (*(EXT **)x)->HcLower : x->Lower;
+#else
+    PDEVICE_OBJECT lower = x->Lower;
+#endif
     PoStartNextPowerIrp(irp);
     IoSkipCurrentIrpStackLocation(irp);
-    return PoCallDriver(x->Lower, irp);
+    return PoCallDriver(lower, irp);
 }
 
 /* create / close / the result text (IOCTL 0x222000) */
@@ -448,6 +829,12 @@ static NTSTATUS NTAPI dispatchUser(PDEVICE_OBJECT device, PIRP irp)
     EXT *x = device->DeviceExtension;
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
     NTSTATUS status = STATUS_SUCCESS;
+#ifdef WK_HC_FILTER
+    if (device->DeviceType == FILE_DEVICE_CONTROLLER) {
+        IoSkipCurrentIrpStackLocation(irp);
+        return IoCallDriver((*(EXT **)x)->HcLower, irp);
+    }
+#endif
     irp->IoStatus.Information = 0;
     if (s->MajorFunction == IRP_MJ_DEVICE_CONTROL) {
         ULONG n = x->Used + 1;
@@ -470,7 +857,7 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     PDEVICE_OBJECT device;
     EXT *x;
     NTSTATUS status;
-    RtlInitUnicodeString(&name, L"\\Device\\WkUsbT");
+    RtlInitUnicodeString(&name, USB_TEST_NAME);
     status = IoCreateDevice(driver, sizeof(EXT), &name, FILE_DEVICE_UNKNOWN, 0, FALSE, &device);
     if (!NT_SUCCESS(status)) return status;
     x = device->DeviceExtension;
@@ -478,8 +865,17 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     x->Pdo = pdo;
     x->Lower = IoAttachDeviceToDeviceStack(device, pdo);
     if (!x->Lower) { IoDeleteDevice(device); return STATUS_NO_SUCH_DEVICE; }
-    RtlInitUnicodeString(&link, L"\\DosDevices\\WKUSBT");
+    RtlInitUnicodeString(&link, USB_TEST_LINK);
+#ifdef WK_HC_FILTER
+    status = IoCreateSymbolicLink(&link, &name);
+    if (!NT_SUCCESS(status)) {
+        IoDetachDevice(x->Lower);
+        IoDeleteDevice(device);
+        return status;
+    }
+#else
     IoCreateSymbolicLink(&link, &name);
+#endif
     device->Flags |= DO_BUFFERED_IO | DO_POWER_PAGABLE;
     device->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
@@ -496,6 +892,10 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     driver->MajorFunction[IRP_MJ_CREATE] = dispatchUser;
     driver->MajorFunction[IRP_MJ_CLOSE] = dispatchUser;
     driver->MajorFunction[IRP_MJ_DEVICE_CONTROL] = dispatchUser;
+#ifdef WK_HC_FILTER
+    driver->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = hcDispatch;
+    driver->MajorFunction[IRP_MJ_CLEANUP] = dispatchUser;
+#endif
     driver->DriverUnload = unload;
     return STATUS_SUCCESS;
 }

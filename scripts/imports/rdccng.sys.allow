@@ -1,0 +1,5 @@
+# rdccng.sys.allow: the imports of src/build/RDCCNG.SYS, the kernel-mode CNG stand-in (design record 0116; scripts/check-imports.py; the format in README.md here).
+# Two names every NT kernel from 3.1 exports and the VMM backend supplies; the image calls nothing else.
+
+ntoskrnl.exe!ExAllocatePool
+ntoskrnl.exe!ExFreePool

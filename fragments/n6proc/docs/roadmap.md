@@ -1,0 +1,2 @@
+<!-- question 1056 -->
+1056. **Where `NdisGetCurrentProcessorCounts` gets its counts** (design record 0119, processor-counts amendment). (a) The best available source per route, with native NDIS first on NT routes B and C, the kernel routine where available, then the clock fallback; (b) the fixed fallback everywhere; (c) release 2. **Recommended: (a)**: use measured counts where available and keep the clock total moving on the older systems without new static imports. **Decided** under the maintainers' standing instruction: (a); delegated.

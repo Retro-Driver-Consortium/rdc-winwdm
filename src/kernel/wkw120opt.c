@@ -21,6 +21,11 @@
 #include "wdmrtl.h"
 #include "wkcc.h"
 #include "wkw120opt.h"
+#include "wdmsvc.h"
+#include "wdm600.h"
+#include "wkw120mdl2k.h"
+#include "wdxpmdl.h"
+#include "wdxp9xpages.h"
 
 /* The build's freestanding memset (kernel/memory.c). */
 void *WK_CDECL memset(void *destination, int value, size_t count);
@@ -31,7 +36,6 @@ void *WK_CDECL memset(void *destination, int value, size_t count);
 /* Statuses the 2000 DDK's ntstatus.h gives, named here so that the host's
  * stand-in needs none of its own. */
 #define W120A_STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xc0000034L)
-#define W120A_STATUS_INVALID_PARAMETER_2   ((NTSTATUS)0xc00000f0L)
 #define W120A_STATUS_NOT_FOUND             ((NTSTATUS)0xc0000225L)
 #define W120A_STATUS_WMI_GUID_NOT_FOUND    ((NTSTATUS)0xc0000295L)
 #define W120A_REG_DWORD 4
@@ -61,14 +65,6 @@ void WkW120HostEnable(void);
  * exclusive owner; this waits behind that waiter, so a caller holding what
  * the exclusive waiter needs deadlocks where XP would not. */
 static BOOLEAN NTAPI W120A_ExAcquireSharedStarveExclusive(PERESOURCE resource, BOOLEAN wait)
-{
-    return ExAcquireResourceSharedLite(resource, wait);
-}
-
-/* Approximate: waits behind exclusive waiters as the contract does, but a
- * recursive shared acquisition by a thread already holding the resource
- * shared is admitted where the contract makes it wait. */
-static BOOLEAN NTAPI W120A_ExAcquireSharedWaitForExclusive(PERESOURCE resource, BOOLEAN wait)
 {
     return ExAcquireResourceSharedLite(resource, wait);
 }
@@ -195,14 +191,16 @@ VOID WkW120OptStackPage(ULONG_PTR sp, PULONG_PTR low, PULONG_PTR high)
 static VOID NTAPI W120A_IoGetStackLimits(PULONG_PTR low, PULONG_PTR high)
 {
     volatile ULONG_PTR here = 0;
-    WkW120OptStackPage((ULONG_PTR)&here, low, high);
+    if (!WkW600StackLimits((ULONG_PTR)&here, low, high))
+        WkW120OptStackPage((ULONG_PTR)&here, low, high);
 }
 
 static PVOID NTAPI W120A_IoGetInitialStack(VOID)
 {
     volatile ULONG_PTR here = 0;
     ULONG_PTR low, high;
-    WkW120OptStackPage((ULONG_PTR)&here, &low, &high);
+    if (!WkW600StackLimits((ULONG_PTR)&here, &low, &high))
+        WkW120OptStackPage((ULONG_PTR)&here, &low, &high);
     return (PVOID)high;
 }
 
@@ -216,18 +214,6 @@ static PVOID NTAPI W120A_IoGetInitialStack(VOID)
 static BOOLEAN NTAPI W120A_KeAreApcsDisabled(VOID)
 {
     return KeGetCurrentIrql() >= APC_LEVEL;
-}
-
-/* Approximate: nothing is done, so normal kernel APCs are not excluded: a
- * driver that enters the region and then holds an executive resource, as
- * the resource contract asks, can be reentered by an APC on that thread and
- * deadlock on the resource it holds. */
-static VOID NTAPI W120A_KeEnterCriticalRegion(VOID)
-{
-}
-
-static VOID NTAPI W120A_KeLeaveCriticalRegion(VOID)
-{
 }
 
 /* Approximate: 8, the default priority, for every thread at every IRQL; the
@@ -251,31 +237,29 @@ static ULONG NTAPI W120A_KeQueryRuntimeThread(PVOID thread, PULONG user)
 /* Interrupt lock (98 family)                                          */
 /* ------------------------------------------------------------------ */
 
-/* The token: the IRQL with the interrupt flag found at the acquisition in
- * bit 7 (an IRQL is at most 31). */
-KIRQL WkW120OptIntToken(KIRQL irql, ULONG flags)
-{
-    return (KIRQL)((irql & 0x7f) | ((flags & 0x200) ? 0x80 : 0));
-}
+/* Windows 98 FE, SE and Me IoConnectInterrupt write SynchronizeIrql
+ * at +0x25. KeSynchronizeExecution uses the same HAL raise/lower stubs
+ * but reads the line IRQL at +0x24. The public lock uses +0x25.
+ *
+ * Interrupts are masked on one CPU, so only the outer acquisition can
+ * own the saved enabled flag. Keep it with that interrupt identity. */
+static PVOID WkW120InterruptWithEnabledIf;
 
-/* Approximate: interrupts are masked, the system's one processor then
- * running no ISR, which is the exclusion the contract gives; no IRQL is
- * raised and nothing is stored, so nesting needs no storage. The value
- * returned is a token, not only the old IRQL, which a driver that gives it
- * back unchanged never sees; the code inside runs at the caller's IRQL with
- * every interrupt masked rather than at the interrupt's DIRQL. */
 static KIRQL NTAPI W120A_KeAcquireInterruptSpinLock(PVOID interrupt)
 {
+    KIRQL previous = KfRaiseIrql(((const UCHAR *)interrupt)[0x25]);
     ULONG flags = W120A_SAVE_DISABLE();
-    (void)interrupt;
-    return WkW120OptIntToken(KeGetCurrentIrql(), flags);
+    if (flags & 0x200) WkW120InterruptWithEnabledIf = interrupt;
+    return previous;
 }
 
-static VOID NTAPI W120A_KeReleaseInterruptSpinLock(PVOID interrupt, KIRQL token)
+static VOID NTAPI W120A_KeReleaseInterruptSpinLock(PVOID interrupt, KIRQL previous)
 {
-    (void)interrupt;
-    if (token & 0x80)
+    if (WkW120InterruptWithEnabledIf == interrupt) {
+        WkW120InterruptWithEnabledIf = NULL;
         W120A_ENABLE();
+    }
+    KfLowerIrql(previous);
 }
 
 /* ------------------------------------------------------------------ */
@@ -318,22 +302,6 @@ static PVOID NTAPI W120A_PoRegisterSystemState(PVOID handle, ULONG flags)
 static VOID NTAPI W120A_PoUnregisterSystemState(PVOID handle)
 {
     (void)handle;
-}
-
-static VOID NTAPI W120A_PoSetSystemState(ULONG flags)
-{
-    (void)flags;
-}
-
-/* Approximate (all four): an event of the supplement's own that is never
- * set; the driver is not told of the shutdown. */
-static KEVENT W120AShutdown;
-static NTSTATUS NTAPI W120A_PoRequestShutdownEvent(PVOID *event)
-{
-    if (!event)
-        return STATUS_INVALID_PARAMETER;
-    *event = &W120AShutdown;
-    return STATUS_SUCCESS;
 }
 
 /* ------------------------------------------------------------------ */
@@ -444,48 +412,7 @@ static VOID NTAPI W120A_ObReleaseObjectSecurity(PVOID descriptor, BOOLEAN alloca
 /* Memory descriptor lists                                             */
 /* ------------------------------------------------------------------ */
 
-/* Approximate (all four): success, nothing protected. */
-static NTSTATUS NTAPI W120A_MmProtectMdlSystemAddress(PMDL mdl, ULONG protect)
-{
-    (void)mdl;
-    (void)protect;
-    return STATUS_SUCCESS;
-}
-
-/* Approximate (98 family): an MDL mapped to a system address, or a partial
- * MDL whose parent is mapped, is refused and left unchanged, since the
- * system's unmap of a moved mapping cannot be made right; otherwise the
- * span and the frames move on as the driver host's WhSpanAdvance moves them
- * (record 0040, section 4.4), and the pages passed stay locked for good: the
- * system's MmUnlockPages unlocks only what is left. */
-static NTSTATUS NTAPI W120A_MmAdvanceMdl(PMDL mdl, ULONG bytes)
-{
-    ULONG offset, passed, count, pages, i;
-    PPFN_NUMBER frames;
-    if (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_PARENT_MAPPED_SYSTEM_VA)) {
-        DbgPrint("WKW120: MmAdvanceMdl refuses a mapped MDL\n");
-        return STATUS_NOT_SUPPORTED;
-    }
-    if (bytes > mdl->ByteCount)
-        return W120A_STATUS_INVALID_PARAMETER_2;
-    offset = mdl->ByteOffset + bytes;
-    passed = offset / PAGE_SIZE;
-    count = mdl->ByteCount - bytes;
-    pages = count ? ((offset & (PAGE_SIZE - 1)) + count + PAGE_SIZE - 1) / PAGE_SIZE : 0;
-    frames = (PPFN_NUMBER)(mdl + 1);
-    for (i = 0; i < pages; ++i)
-        frames[i] = frames[i + passed];
-    mdl->StartVa = (PVOID)((PUCHAR)mdl->StartVa + passed * PAGE_SIZE);
-    mdl->ByteOffset = offset & (PAGE_SIZE - 1);
-    mdl->ByteCount = count;
-    /* Nonpaged pool's system address is the pool's, which moves with the
-     * span and needs no unmap. */
-    if (mdl->MdlFlags & MDL_SOURCE_IS_NONPAGED_POOL)
-        mdl->MappedSystemVa = (PVOID)((PUCHAR)mdl->MappedSystemVa + bytes);
-    return STATUS_SUCCESS;
-}
-
-/* Approximate (all four): the driver host's reserved mappings (record 0040,
+/* Native fallback: the driver host's reserved mappings (record 0040,
  * section 5.2): a pool record, never reserved address space; the map is the
  * system's MmMapLockedPages, made only when asked, which can fail, under the
  * MDL_MAPPING_CAN_FAIL rule of record 0041, section 4.7 (the bit set around
@@ -499,52 +426,194 @@ typedef struct _W120A_MAPPING {
     SIZE_T Bytes;
     PVOID Mapped;               /* the address the system's map gave */
     PMDL Mdl;
+    PVOID OriginalVa;
+    CSHORT OriginalFlags;
+    BOOLEAN MayBeReadOnly;
     ULONG Busy;
+    ULONG Linear, Committed;
+    BOOLEAN Locked;
+    const WK_XP_9X_PAGES *Pages;
+    WK_W120_COPY_PTES Query;
 } W120A_MAPPING;
+
+#include "wdxpreserved.h"
 
 static KSPIN_LOCK W120AMappingLock;
 static W120A_MAPPING *W120AMappings;
+static BOOLEAN W120AMappingsEnabled, W120AMappingFamily98;
+
+/* Direct PE imports bypass the VxD's option-filtered publication. */
+static BOOLEAN W120AMappingEnabledFor(const char *name)
+{
+    if (!W120AMappingsEnabled) {
+        DbgPrint("WKW120: refusing %s on the 98 family\n", name);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOLEAN W120AMappingQualified(const char *name, const WK_XP_9X_PAGES *pages)
+{
+    if (W120AMappingFamily98 && !pages) {
+        DbgPrint("WKW120: refusing %s without qualified VMM page services\n", name);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOLEAN W120AMappingAllowed(const char *name, KIRQL xpLimit)
+{
+    KIRQL limit = W120AMappingFamily98 ? APC_LEVEL : xpLimit;
+    if (!W120AMappingEnabledFor(name))
+        return FALSE;
+    /* WDK wdm.h DDI reference: allocate/free through APC_LEVEL and
+     * map/unmap through DISPATCH_LEVEL, starting with XP.
+     * VMM.VXD _PageDecommit can block on the memory-manager mutex
+     * (98 FE/SE 14:0178c, Me 7:01712); the same mutex is used by reserve,
+     * commit and free. The 98 family qualifies only through APC_LEVEL. */
+    if (KeGetCurrentIrql() > limit) {
+        DbgPrint("WKW120: refusing %s above the supported IRQL\n", name);
+        return FALSE;
+    }
+    return TRUE;
+}
 
 static W120A_MAPPING *W120AMappingFind(PVOID address, BOOLEAN mapped)
 {
     W120A_MAPPING *r;
     for (r = W120AMappings; r; r = r->Next)
-        if (mapped ? (r->Mapped && r->Mapped == address) : (PVOID)r == address)
+        if (mapped ? (r->Mapped && r->Mapped == address) : (r->Pages ? (PVOID)(ULONG_PTR)r->Linear : (PVOID)r) == address)
             return r;
     return NULL;
+}
+
+#ifdef WKW120_TEST_HOOKS
+VOID WkW120TestDropMappingQuery(PVOID address)
+{
+    KIRQL old = KfAcquireSpinLock(&W120AMappingLock);
+    W120A_MAPPING *record = W120AMappingFind(address, FALSE);
+    if (record) record->Query = NULL;
+    KfReleaseSpinLock(&W120AMappingLock, old);
+}
+#endif
+
+/* The original mapping address remains usable for unmap even after the
+ * published MDL span has moved. Use the mapping lock except for the
+ * read-only unmap lookup above DISPATCH_LEVEL on the 98 family. */
+static W120A_MAPPING *findOwnedMdl(PMDL mdl)
+{
+    W120A_MAPPING *record;
+    for (record = W120AMappings; record; record = record->Next)
+        if (record->Pages && record->Mdl == mdl)
+            return record;
+    return NULL;
+}
+
+NTSTATUS NTAPI WkW120AdvanceMdl(PMDL mdl, ULONG bytes)
+{
+    NTSTATUS status;
+    W120A_MAPPING *record;
+    KIRQL old;
+    BOOLEAN owned;
+    if (!mdl) return STATUS_INVALID_PARAMETER;
+    owned = (BOOLEAN)(WkW120OwnedMdlPage(mdl, 0) != NULL);
+    if (!(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA))
+        return WkXpAdvanceMdlSpan(mdl, bytes, FALSE, owned);
+    old = KfAcquireSpinLock(&W120AMappingLock);
+    record = findOwnedMdl(mdl);
+    /* NTKERN will later tear down its original mapping. Leave its span
+     * intact while a reservation temporarily borrows that MDL. */
+    if (bytes && record && (record->Busy ||
+        (record->OriginalFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL)))) {
+        KfReleaseSpinLock(&W120AMappingLock, old);
+        return STATUS_NOT_SUPPORTED;
+    }
+    status = WkXpAdvanceMdlSpan(mdl, bytes,
+        (BOOLEAN)(record && !record->Busy && record->Locked), owned);
+    KfReleaseSpinLock(&W120AMappingLock, old);
+    return status;
 }
 
 static PVOID NTAPI W120A_MmAllocateMappingAddress(SIZE_T bytes, ULONG tag)
 {
     W120A_MAPPING *r;
     KIRQL old;
-    if (!bytes)
+    const WK_XP_9X_PAGES *pages = W120AMappingFamily98 ? WkW120MdlReservationServices() : NULL;
+    WK_W120_COPY_PTES query = pages ? WkW120MdlReservationQuery() : NULL;
+    if (!W120AMappingAllowed("MmAllocateMappingAddress", APC_LEVEL) ||
+        !W120AMappingQualified("MmAllocateMappingAddress", query ? pages : NULL))
+        return NULL;
+    if (!tag || !bytes || bytes > 0xfffff000UL)
         return NULL;
     r = ExAllocatePoolWithTag(NonPagedPool, sizeof(*r), WK_W120A_TAG);
     if (!r)
         return NULL;
-    r->Tag = tag;
+    r->Tag = tag & ~1UL; /* XP SP3 RVA f27d7 reserves the low bit. */
     r->Bytes = bytes;
     r->Mapped = NULL;
     r->Mdl = NULL;
     r->Busy = 0;
+    r->Linear = r->Committed = 0;
+    r->Locked = FALSE;
+    r->MayBeReadOnly = FALSE;
+    r->Pages = pages;
+    r->Query = query;
+    if (r->Pages && !reserveMapping(r)) {
+        ExFreePool(r);
+        return NULL;
+    }
     old = KfAcquireSpinLock(&W120AMappingLock);
     r->Next = W120AMappings;
     W120AMappings = r;
     KfReleaseSpinLock(&W120AMappingLock, old);
-    return r;
+    return r->Pages ? (PVOID)(ULONG_PTR)r->Linear : (PVOID)r;
+}
+
+static VOID W120ARetireAlias(W120A_MAPPING *r)
+{
+    clearReservation(r, r->Committed, WK_W120_ALIAS_UNMAP);
+    if (r->Mdl) {
+        r->Mdl->MappedSystemVa = r->OriginalVa;
+        r->Mdl->MdlFlags = r->OriginalFlags;
+    }
+    r->MayBeReadOnly = FALSE;
 }
 
 static VOID NTAPI W120A_MmFreeMappingAddress(PVOID base, ULONG tag)
 {
     W120A_MAPPING *r, **link;
-    KIRQL old = KfAcquireSpinLock(&W120AMappingLock);
+    KIRQL old;
+    if (!W120AMappingAllowed("MmFreeMappingAddress", APC_LEVEL))
+        return;
+    old = KfAcquireSpinLock(&W120AMappingLock);
     r = W120AMappingFind(base, FALSE);
-    if (!r || r->Tag != tag || r->Mapped || r->Busy) {
+    if (!r || r->Tag != (tag & ~1UL) || r->Busy ||
+        (!r->Pages && (W120AMappingFamily98 || r->Mapped))) {
+        BOOLEAN missingPages = W120AMappingFamily98 && (!r || !r->Pages);
         KfReleaseSpinLock(&W120AMappingLock, old);
+        if (missingPages &&
+            !W120AMappingQualified("MmFreeMappingAddress", WkW120MdlReservationServices()))
+            return;
         DbgPrint("WKW120: approximate mapping free refused (unknown, tag, or still mapped)\n");
         return;
     }
+    r->Busy = 1;
+    KfReleaseSpinLock(&W120AMappingLock, old);
+    /* Retire any live alias at this IRQL before giving the address to VMM. */
+    if (r->Pages && (!r->Pages->Free || (r->Pages->Missing & WK_9X_SLOT_FREE)))
+        KeBugCheckEx(WK_W120_LIVE_MDL_ALIAS, r->Linear, r->Linear / PAGE_SIZE,
+                     WK_W120_ALIAS_MISSING_SERVICE, 0);
+    if (r->Pages && (r->Committed || r->Locked))
+        W120ARetireAlias(r);
+    if (r->Pages && !r->Pages->Free(r->Linear, 0)) {
+        old = KfAcquireSpinLock(&W120AMappingLock);
+        r->Mapped = NULL;
+        r->Mdl = NULL;
+        r->Busy = 0;
+        KfReleaseSpinLock(&W120AMappingLock, old);
+        return;
+    }
+    old = KfAcquireSpinLock(&W120AMappingLock);
     for (link = &W120AMappings; *link != r; link = &(*link)->Next)
         ;
     *link = r->Next;
@@ -558,23 +627,35 @@ static PVOID NTAPI W120A_MmMapLockedPagesWithReservedMapping(PVOID base, ULONG t
     W120A_MAPPING *r;
     PVOID mapped;
     BOOLEAN setBit;
-    KIRQL old = KfAcquireSpinLock(&W120AMappingLock);
+    KIRQL old;
+    if (!W120AMappingAllowed("MmMapLockedPagesWithReservedMapping", DISPATCH_LEVEL) ||
+        !W120AMappingQualified("MmMapLockedPagesWithReservedMapping",
+                              W120AMappingFamily98 ? WkW120MdlReservationServices() : NULL))
+        return NULL;
+    old = KfAcquireSpinLock(&W120AMappingLock);
     r = W120AMappingFind(base, FALSE);
     /* MmCached only (the contract's other types are refused, as the host's). */
-    if (!r || !mdl || r->Tag != tag || !mdl->ByteCount || mdl->ByteCount > r->Bytes ||
-        cache != MmCached || r->Mapped || r->Busy) {
+    if (!r || !mdl || r->Tag != (tag & ~1UL) || !mdl->ByteCount || cache != MmCached ||
+        r->Mapped || r->Busy || r->Committed || r->Locked ||
+        (W120AMappingFamily98 && !r->Pages) ||
+        (r->Pages ? findOwnedMdl(mdl) != NULL : mdl->ByteCount > r->Bytes)) {
         KfReleaseSpinLock(&W120AMappingLock, old);
         DbgPrint("WKW120: approximate reserved mapping refused\n");
         return NULL;
     }
     r->Busy = 1;
+    if (r->Pages) r->Mdl = mdl;
     KfReleaseSpinLock(&W120AMappingLock, old);
-    setBit = (mdl->MdlFlags & MDL_MAPPING_CAN_FAIL) == 0;
-    if (setBit)
-        mdl->MdlFlags |= MDL_MAPPING_CAN_FAIL;
-    mapped = MmMapLockedPages(mdl, KernelMode);
-    if (setBit)
-        mdl->MdlFlags &= ~MDL_MAPPING_CAN_FAIL;
+    if (r->Pages) {
+        mapped = populateReservation(r, mdl);
+    } else {
+        setBit = (mdl->MdlFlags & MDL_MAPPING_CAN_FAIL) == 0;
+        if (setBit)
+            mdl->MdlFlags |= MDL_MAPPING_CAN_FAIL;
+        mapped = MmMapLockedPages(mdl, KernelMode);
+        if (setBit)
+            mdl->MdlFlags &= ~MDL_MAPPING_CAN_FAIL;
+    }
     old = KfAcquireSpinLock(&W120AMappingLock);
     r->Mapped = mapped;
     r->Mdl = mapped ? mdl : NULL;
@@ -585,24 +666,159 @@ static PVOID NTAPI W120A_MmMapLockedPagesWithReservedMapping(PVOID base, ULONG t
     return mapped;
 }
 
+/* XP DDK wdm.h and XP SP3 RVAs 5f86d and 5f8bd: check the mapping
+ * first and use its current span. VMM _PageModifyPermissions is used
+ * on the supplement's reservation, whose lifetime we can pin, at
+ * APC_LEVEL or below. It takes the memory-manager mutex
+ * (98 FE/SE 15:00315 -> 1:040a0, Me 8:002d0). */
+static NTSTATUS NTAPI W120A_MmProtectMdlSystemAddress(PMDL mdl, ULONG protect)
+{
+    const WK_XP_9X_PAGES *pages = W120AMappingFamily98 ? NULL : WkW120MdlReservationServices();
+    W120A_MAPPING *record;
+    NTSTATUS status = STATUS_NOT_SUPPORTED;
+    ULONG writable, first, offset, count;
+    ULONG_PTR address;
+    BOOLEAN wp = FALSE;
+    KIRQL old;
+
+    if (WkW120Mdl2kActive())
+        return WkW120Mdl2kProtect(mdl, protect);
+    if (!mdl || !(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA))
+        return (NTSTATUS)0xc0000019L; /* STATUS_NOT_MAPPED_VIEW */
+    switch (protect) {
+    case 0x02: /* PAGE_READONLY */
+    case 0x20: /* PAGE_EXECUTE_READ */
+        writable = 0;
+        break;
+    case 0x04: /* PAGE_READWRITE */
+    case 0x40: /* PAGE_EXECUTE_READWRITE */
+        writable = 0x20000UL; /* PC_WRITEABLE */
+        break;
+    case 0x01: /* PAGE_NOACCESS */
+    case 0x10: /* PAGE_EXECUTE */
+        return STATUS_NOT_SUPPORTED;
+    default:
+        return (NTSTATUS)0xc0000045L; /* STATUS_INVALID_PAGE_PROTECTION */
+    }
+    if (KeGetCurrentIrql() > DISPATCH_LEVEL)
+        return STATUS_INVALID_PARAMETER;
+    if (!W120AMappingFamily98) {
+        wp = (BOOLEAN)(pages && pages->SupervisorWriteProtect && pages->SupervisorWriteProtect());
+        if (!writable && !wp)
+            return STATUS_NOT_SUPPORTED;
+    }
+
+    old = KfAcquireSpinLock(&W120AMappingLock);
+    record = findOwnedMdl(mdl);
+    if (!record) {
+        KfReleaseSpinLock(&W120AMappingLock, old);
+        if (W120AMappingFamily98) {
+            pages = WkW120MdlReservationServices();
+            wp = (BOOLEAN)(pages && pages->SupervisorWriteProtect && pages->SupervisorWriteProtect());
+        }
+        return writable && !wp ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+    }
+    if (record->Busy || !record->Locked) {
+        KfReleaseSpinLock(&W120AMappingLock, old);
+        return STATUS_NOT_SUPPORTED;
+    }
+    /* A live reservation keeps its provider even if qualification is
+     * withdrawn. SupervisorWriteProtect only reads CR0 (record 0109). */
+    pages = record->Pages;
+    wp = (BOOLEAN)(pages->SupervisorWriteProtect && pages->SupervisorWriteProtect());
+    if (!writable && !wp) {
+        KfReleaseSpinLock(&W120AMappingLock, old);
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (writable && !wp && !record->MayBeReadOnly) {
+        KfReleaseSpinLock(&W120AMappingLock, old);
+        return STATUS_SUCCESS;
+    }
+    address = (ULONG_PTR)mdl->MappedSystemVa;
+    first = (ULONG)(address / PAGE_SIZE);
+    offset = first - record->Linear / PAGE_SIZE;
+    count = WkXpMdlFrameCount(mdl);
+    if (!pages->ModifyPermissions || (pages->Missing & WK_9X_SLOT_MODIFY) || !count ||
+        offset >= record->Committed ||
+        count > record->Committed - offset) {
+        KfReleaseSpinLock(&W120AMappingLock, old);
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (old > APC_LEVEL) {
+        KfReleaseSpinLock(&W120AMappingLock, old);
+        DbgPrint("WKW120: refusing MmProtectMdlSystemAddress above APC_LEVEL\n");
+        return STATUS_NOT_SUPPORTED;
+    }
+    record->Busy = 1;
+    KfReleaseSpinLock(&W120AMappingLock, old);
+    if ((ULONG)pages->ModifyPermissions(first, count, 0, writable) != 0xffffffffUL)
+        status = STATUS_SUCCESS;
+    old = KfAcquireSpinLock(&W120AMappingLock);
+    if (status == STATUS_SUCCESS)
+        record->MayBeReadOnly = !writable ||
+            (record->MayBeReadOnly && count != record->Committed);
+    record->Busy = 0;
+    KfReleaseSpinLock(&W120AMappingLock, old);
+    return status;
+}
+
+/* On the 98 family, VMM cannot retire a live alias above APC_LEVEL.
+ * Returning would leave a present, locked, supervisor-writable write-back
+ * mapping of frames the caller may free for reuse with another memory type.
+ * Later retirement would run _LinPageUnLock/_PageDecommit on reused frames.
+ * Neither is shown harmless in retail VMM.VXD (record 0109, section 6),
+ * and the unmap is VOID. */
 static VOID NTAPI W120A_MmUnmapReservedMapping(PVOID base, ULONG tag, PMDL mdl)
 {
     W120A_MAPPING *r;
     PVOID mapped;
-    KIRQL old = KfAcquireSpinLock(&W120AMappingLock);
+    KIRQL irql = KeGetCurrentIrql(), old = irql;
+    BOOLEAN highIrql = W120AMappingFamily98 && irql > APC_LEVEL;
+    BOOLEAN takeLock = irql <= DISPATCH_LEVEL;
+    if (W120AMappingFamily98) {
+        if (!W120AMappingEnabledFor("MmUnmapReservedMapping"))
+            return;
+    } else if (!W120AMappingAllowed("MmUnmapReservedMapping", DISPATCH_LEVEL))
+        return;
+
+    /* On uniprocessor 9x, DISPATCH_LEVEL is only an IRQL byte. Above
+     * it the interrupted list cannot be mutated: all writers run at
+     * DISPATCH_LEVEL or below under the lock. A mapped or busy record
+     * stays allocated while linked, including during teardown. Walk
+     * read-only without changing the interrupt state or IRQL. */
+    if (takeLock)
+        old = KfAcquireSpinLock(&W120AMappingLock);
     /* The address the map gave, or the reservation's own. */
     r = W120AMappingFind(base, TRUE);
     if (!r)
         r = W120AMappingFind(base, FALSE);
-    if (!r || r->Tag != tag || !r->Mapped || r->Mdl != mdl || r->Busy) {
-        KfReleaseSpinLock(&W120AMappingLock, old);
+    if (!r && mdl && base == mdl->MappedSystemVa)
+        r = findOwnedMdl(mdl);
+    if (!r || r->Tag != (tag & ~1UL) || !r->Mapped || r->Mdl != mdl ||
+        (W120AMappingFamily98 && !r->Pages) || (!highIrql && r->Busy)) {
+        BOOLEAN missingPages = W120AMappingFamily98 && (!r || !r->Pages);
+        if (takeLock)
+            KfReleaseSpinLock(&W120AMappingLock, old);
+        if (missingPages &&
+            !W120AMappingQualified("MmUnmapReservedMapping", WkW120MdlReservationServices()))
+            return;
         DbgPrint("WKW120: approximate reserved unmap refused\n");
+        return;
+    }
+    if (highIrql) {
+        if (takeLock)
+            KfReleaseSpinLock(&W120AMappingLock, old);
+        KeBugCheckEx(WK_W120_LIVE_MDL_ALIAS, (ULONG_PTR)base, (ULONG_PTR)mdl,
+                     WK_W120_ALIAS_UNMAP_HIGH_IRQL, (ULONG_PTR)irql);
         return;
     }
     r->Busy = 1;
     mapped = r->Mapped;
     KfReleaseSpinLock(&W120AMappingLock, old);
-    MmUnmapLockedPages(mapped, mdl);
+    if (!r->Pages) {
+        MmUnmapLockedPages(mapped, mdl);
+    } else
+        W120ARetireAlias(r);
     old = KfAcquireSpinLock(&W120AMappingLock);
     r->Mapped = NULL;
     r->Mdl = NULL;
@@ -670,13 +886,22 @@ static NTSTATUS NTAPI W120A_WmiQueryTraceInformation(ULONG information, PVOID bu
     return W120A_STATUS_NOT_FOUND;
 }
 
-/* Approximate (2000): no verifier is reported, and no thunk is added; the
- * system's verifier is not reached. */
+/* Only the global native query can report live active flags. The
+ * per-driver verifier predicate has a different ABI and meaning. */
+static WK_XP_VERIFIER_QUERY W120VerifierQuery;
+
+VOID WkW120SetVerifierQuery(WK_XP_VERIFIER_QUERY query)
+{
+    W120VerifierQuery = query;
+}
+
 static NTSTATUS NTAPI W120A_MmIsVerifierEnabled(PULONG flags)
 {
-    if (flags)
-        *flags = 0;
-    return STATUS_NOT_SUPPORTED;
+    ULONG active = 0;
+    NTSTATUS status = STATUS_NOT_SUPPORTED;
+    if (W120VerifierQuery) status = W120VerifierQuery(&active);
+    if (flags) *flags = NT_SUCCESS(status) ? active : 0;
+    return status;
 }
 static NTSTATUS NTAPI W120A_MmAddVerifierThunks(PVOID thunks, ULONG bytes)
 {
@@ -693,7 +918,6 @@ const WK_RTL_EXPORT WkW120ApproxForms[] = {
     { "CmRegisterCallback", (PVOID)W120A_CmRegisterCallback },
     { "CmUnRegisterCallback", (PVOID)W120A_CmUnRegisterCallback },
     { "ExAcquireSharedStarveExclusive", (PVOID)W120A_ExAcquireSharedStarveExclusive },
-    { "ExAcquireSharedWaitForExclusive", (PVOID)W120A_ExAcquireSharedWaitForExclusive },
     { "ExConvertExclusiveToSharedLite", (PVOID)W120A_ExConvertExclusiveToSharedLite },
     { "ExLocalTimeToSystemTime", (PVOID)W120A_ExLocalTimeToSystemTime },
     { "ExReleaseResourceForThreadLite", (PVOID)W120A_ExReleaseResourceForThreadLite },
@@ -718,14 +942,12 @@ const WK_RTL_EXPORT WkW120ApproxForms[] = {
     { "KeAcquireInterruptSpinLock", (PVOID)W120A_KeAcquireInterruptSpinLock },
     { "KeAreApcsDisabled", (PVOID)W120A_KeAreApcsDisabled },
     { "KeDeregisterBugCheckCallback", (PVOID)W120A_KeDeregisterBugCheckCallback },
-    { "KeEnterCriticalRegion", (PVOID)W120A_KeEnterCriticalRegion },
-    { "KeLeaveCriticalRegion", (PVOID)W120A_KeLeaveCriticalRegion },
     { "KeQueryPriorityThread", (PVOID)W120A_KeQueryPriorityThread },
     { "KeQueryRuntimeThread", (PVOID)W120A_KeQueryRuntimeThread },
     { "KeRegisterBugCheckCallback", (PVOID)W120A_KeRegisterBugCheckCallback },
     { "KeReleaseInterruptSpinLock", (PVOID)W120A_KeReleaseInterruptSpinLock },
     { "MmAddVerifierThunks", (PVOID)W120A_MmAddVerifierThunks },
-    { "MmAdvanceMdl", (PVOID)W120A_MmAdvanceMdl },
+    { "MmAdvanceMdl", (PVOID)WkW120AdvanceMdl },
     { "MmAllocateMappingAddress", (PVOID)W120A_MmAllocateMappingAddress },
     { "MmFreeMappingAddress", (PVOID)W120A_MmFreeMappingAddress },
     { "MmIsVerifierEnabled", (PVOID)W120A_MmIsVerifierEnabled },
@@ -735,8 +957,8 @@ const WK_RTL_EXPORT WkW120ApproxForms[] = {
     { "ObGetObjectSecurity", (PVOID)W120A_ObGetObjectSecurity },
     { "ObReleaseObjectSecurity", (PVOID)W120A_ObReleaseObjectSecurity },
     { "PoRegisterSystemState", (PVOID)W120A_PoRegisterSystemState },
-    { "PoRequestShutdownEvent", (PVOID)W120A_PoRequestShutdownEvent },
-    { "PoSetSystemState", (PVOID)W120A_PoSetSystemState },
+    { "PoRequestShutdownEvent", (PVOID)W120_PoRequestShutdownEvent },
+    { "PoSetSystemState", (PVOID)W120_PoSetSystemState },
     { "PoUnregisterSystemState", (PVOID)W120A_PoUnregisterSystemState },
     { "WmiQueryTraceInformation", (PVOID)W120A_WmiQueryTraceInformation },
     { "WmiTraceMessage", (PVOID)W120A_WmiTraceMessage },
@@ -750,8 +972,11 @@ const WK_RTL_EXPORT WkW120ApproxForms[] = {
 
 VOID WkW120OptInitialize(BOOLEAN family98, ULONG options)
 {
-    KeInitializeEvent(&W120AShutdown, NotificationEvent, FALSE);
+    BOOLEAN approximate = (BOOLEAN)(options == 1 || options == 2);
+
+    W120AMappingFamily98 = family98;
+    W120AMappingsEnabled = (BOOLEAN)(!family98 || approximate);
     W120ABias = 0;
-    if (family98 && (options & 1))
+    if (family98 && approximate)
         W120AReadBias();
 }

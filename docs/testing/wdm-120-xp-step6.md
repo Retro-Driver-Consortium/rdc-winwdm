@@ -179,6 +179,43 @@ arguments and EDX:EAX result of ExfInterlockedCompareExchange64.
 - Read DPC execution IRQL and ordering separately, including idle
   low-importance dispatch, cancellation, targeting and flush
   concurrent with insertion and execution.
+- Since record 0090: load WWXPFMX in both modes on 98 FE, SE and
+  Me with the supplement and require `WWXPFMX: failures=0` (the
+  supplement's try paired with the system's release); load WWXPSLF
+  on NT 3.1, 3.50, 3.51 and 4.0 hosted and require
+  `WWXPSLF: failures=0`, the sequence printed unchanged by the flush.
+  A multiprocessor guest without CMPXCHG8B must instead report
+  `ExInterlockedFlushSList` unresolved, with no probe marker.
+  On 98 FE WWXPSLF is refused in both modes (`ExInterlockedFlushSList`
+  held, xp-step13-bindings); 98 FE is not a target of the supplement,
+  and the missing prerequisite is inferred, not read from the 98 FE
+  NTKERN image.
+- Since record 0090 (section 3.4): load WWXPPFT on Windows 95, hosted
+  NT 3.1 through 4.0, 98 FE, SE and Me with the supplement, adopted
+  Windows 2000 and native XP. Require `WWXPPFT: failures=0`, including
+  on the 98-family legs with the option off. The probe imports `DbgPrint`,
+  `ExIsProcessorFeaturePresent`, `RtlInitUnicodeString`, `ZwClose`,
+  `ZwOpenKey` and `ZwQueryValueKey`. The x87 emulation check exempts only
+  MMX, and only when the system's Windows NT CurrentVersion key reports
+  `CurrentBuildNumber` as the REG_SZ string `1381`. A missing or invalid
+  value keeps all four feature checks in force.
+- Since record 0090 (sections 3.3 and 3.4): load WWXPSCH in
+  default mode on 95 retail and OSR2 and hosted on NT 3.1, 3.50,
+  3.51 and 4.0, one-vCPU guests, and require
+  `WWXPSCH: order=HLM lowflush=1 failures=0`, with `order=LMH` on
+  NT 3.1 and 3.50, whose DPC queue keeps no importance. A
+  two-vCPU NT 3.51 or 4.0 guest must print `failures=0` too; a
+  two-vCPU NT 3.1 or 3.50 guest must instead report
+  `KeFlushQueuedDpcs` unresolved, with no probe marker. The Windows 95
+  base-priority check expects XP-style saturation returns of +/-16.
+  On NT 3.1 through 4.0 it expects the native effective increments
+  of +/-7 when the system thread's base is clamped. On XP the probe
+  checks the XP-style saturation sequence; on adopted Windows 2000 it
+  is refused on `KeFlushQueuedDpcs` (record 0090 section 3.3, 2000 N),
+  so the 2000 branch runs only where that name is supplied. The
+  base-priority returns must agree on XP SP3. Read the pulse there
+  for comparison and record the order and `lowflush` values
+  (the examined XP SP3 UP flush returns at once).
 - Read the remaining pulse, active mask, SList and dispatcher
   interoperability cases against native and hosted queues. Rerun
   the step 1 lock and flush probes and the section 8.4 protected

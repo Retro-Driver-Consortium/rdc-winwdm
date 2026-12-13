@@ -146,6 +146,7 @@ typedef struct _MDL { struct _MDL *Next; } MDL, *PMDL;
 typedef struct _DEVICE_OBJECT {
     struct _DEVICE_OBJECT *NextDevice;
     PVOID DeviceExtension;
+    struct _DRIVER_OBJECT *DriverObject;
 } DEVICE_OBJECT, *PDEVICE_OBJECT;
 typedef struct _DRIVER_OBJECT { PDEVICE_OBJECT DeviceObject; } DRIVER_OBJECT, *PDRIVER_OBJECT;
 typedef struct _IO_WORKITEM *PIO_WORKITEM;
@@ -155,7 +156,7 @@ typedef struct _CALLBACK_OBJECT *PCALLBACK_OBJECT;
 typedef PVOID POBJECT_TYPE;
 typedef intptr_t LONG_PTR;
 
-typedef enum { Internal, Isa, Eisa, MicroChannel, TurboChannel, PCIBus } INTERFACE_TYPE;
+typedef enum { InterfaceTypeUndefined = -1, Internal, Isa, Eisa, MicroChannel, TurboChannel, PCIBus } INTERFACE_TYPE;
 typedef ULONG_PTR KAFFINITY;
 #define CmResourceTypePort 1
 #define CmResourceTypeInterrupt 2

@@ -13,6 +13,7 @@
 #include <limits.h>
 #include "../kernel/wkpe.h"
 #include "htree.h"
+#include "hdefer.h"
 
 #if defined(_MSC_VER)
 /* Two kernel exports the 2000 DDK does not declare, as WDK 7.1 declares
@@ -70,10 +71,12 @@ typedef struct WH_DRIVER {
     NTSTATUS Status;                   /* written to HostStatus once every stack is started */
     WH_UNLOAD Unload;
     WH_UNLOAD_RUNDOWN Rundown;         /* under WhGlobalLock */
+    ULONG Registrations;               /* under WhGlobalLock */
     BOOLEAN InboundAttachment;         /* no ownership contract for the consumer */
     BOOLEAN CanAdd;                    /* retained when the mapping is gone */
     BOOLEAN ReloadRequested;          /* under WhGlobalLock */
     BOOLEAN Ready;                     /* its entry point returned success: it may be matched (record 0035) */
+    BOOLEAN KmdfLibrary;               /* loaded on demand through the Services key */
     struct WH_EXTENSION *Extensions;
     volatile long BootScsiPort;        /* created a numbered SCSI port */
     volatile long ShutdownStorageRole; /* this driver made a SCSI port or boot provider */
@@ -106,7 +109,7 @@ typedef struct WH_PDO {
     WH_DRIVER *Driver;
     PDEVICE_OBJECT Self;
     BOOLEAN Started;
-    ULONG Interfaces;
+    BOOLEAN DeletePending;             /* a held deletion the table had no room for (hbus.c) */
     DEVICE_POWER_STATE Power;
     ULONG UsbId;                       /* a USB device of WINUSB (husb.c), 0: a PCI function */
     PVOID Usb;                         /* husb.c's state of that device */
@@ -159,6 +162,8 @@ typedef struct WH_NODE {
     WH_DRIVER *AddRegDriver;           /* whose INF settings the device keys got */
     BOOLEAN Reported;                  /* in the parent's last bus relations */
     BOOLEAN UsbComposite;              /* its unclaimed USB PDO supplies function children */
+    ULONG PnpState;                    /* last successful device-state query, PnP owner only */
+    BOOLEAN StatePending;              /* PnP state to be queried, under treeLock */
     BOOLEAN EnumPending;               /* bus relations to be asked */
     BOOLEAN HaveCaps;
     BOOLEAN HaveBusInfo;
@@ -176,7 +181,6 @@ typedef struct WH_NODE {
     WCHAR KeyPath[160];                /* its key under the host's Devices key */
     BOOLEAN AttachmentKey;            /* the USB key lasts for this attachment */
     WCHAR AddRegId[96];                /* the ID whose INF settings were applied */
-    ULONG Interfaces;
     BOOLEAN InterfacesReady;           /* started: their arrivals are told at once */
     BOOLEAN TargetLive;                /* started since its target registrations were last told of a removal */
 } WH_NODE;
@@ -185,7 +189,12 @@ extern PDRIVER_OBJECT WhHostDriver;
 extern UNICODE_STRING WhHostRegistryPath;
 extern WH_DRIVER *WhDrivers;
 PIMAGE_NT_HEADERS WhImageHeaders(PVOID base);
-extern KEVENT WhInterfaceLock;         /* a change of an interface, and a registration's look at them */
+void WhInitInterfaces(HANDLE root);
+void WhRetireTransientInterfaces(WH_NODE *node);
+void WhInterfaceLockInit(void);
+NTSTATUS WhInterfaceLockAcquire(void);
+void WhInterfaceLockRelease(void);
+void WhDeleteInterfaceChildren(HANDLE entry);
 void WhNoticesPending(void);
 BOOLEAN WhNodeStarted(PCWSTR target, PVOID *owner);
 extern ULONG WhNtVersion;              /* 0x0310, 0x0350, 0x0351, 0x0400 */
@@ -193,29 +202,78 @@ extern ULONG WhNtVersion;              /* 0x0310, 0x0350, 0x0351, 0x0400 */
 /* hlog.c */
 void WhLog(const char *format, ...);
 void WhLogV(const char *format, va_list args);
+void WhLogInternalV(const char *format, va_list args);
+ULONG WhLogExV(const char *prefix, ULONG component, ULONG level, const char *format, va_list args);
+void WhLogInit(void);
+NTSTATUS NTAPI WhDbgQueryDebugFilterState(ULONG component, ULONG level);
+NTSTATUS NTAPI WhDbgSetDebugFilterState(ULONG component, ULONG level, BOOLEAN enabled);
 void WhLogWide(const char *prefix, PCWSTR text, ULONG chars);
 
 /* hload.c */
 NTSTATUS WhFindSystemModules(PDRIVER_OBJECT self);
 WH_MODULE *WhFindModule(const char *name);
+PVOID WhHostedImageBase(PVOID address);
+WH_MODULE *WhFindDependency(const char *dll);
 PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal);
 PVOID WhSystemData(const char *name, ULONG bytes);
+PVOID WhKernelDataAt(ULONG rva, ULONG bytes);
 extern const WH_EXPORT WhXpDataFallback[];
 PVOID WhSystemRoutine(const char *name);
+PVOID WhDirectKernelRoutine(const char *name);
+/* The hosted S-list family's binding (hkernel2.c; record 0090, 3.2). */
+VOID WhSListInitialize(VOID);
+BOOLEAN WhXpSListLookup(const char *name, BOOLEAN beforeNative, PVOID *address);
+/* KePulseEvent on NT 3.1 and 3.50 and KeFlushQueuedDpcs where the
+ * kernel lacks them, at every reported level (record 0090, 3.3, 3.4). */
+PVOID WhXpPulseEvent(void);
+PVOID WhFlushQueuedDpcsRoutine(void);
+BOOLEAN WhReadable(const VOID *address, ULONG bytes);
+BOOLEAN WhHostedImageAddress(PVOID address);
+NTSTATUS WhPostInSystem(void (*routine)(PVOID), PVOID argument);
+NTSTATUS WhCallOnSystemCaller(NTSTATUS (*routine)(PVOID), PVOID context);
+BOOLEAN WhHostOutsideBegin(void);
+void WhHostOutsideEnd(BOOLEAN marked);
+BOOLEAN WhHostOutside(void);
+typedef NTSTATUS (NTAPI *WH_WAIT_HANDLE)(HANDLE, BOOLEAN, PLARGE_INTEGER);
+NTSTATUS WhWaitForHandle(WH_WAIT_HANDLE wait, HANDLE handle);
+NTSTATUS WhWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MODE mode,
+    BOOLEAN alertable, PLARGE_INTEGER timeout);
+NTSTATUS WhWaitHostLock(PKEVENT event, BOOLEAN allowFree, BOOLEAN tryOnly);
+NTSTATUS WhCallDriver(PDEVICE_OBJECT device, PIRP irp);
+void WhCompleteIrp(PIRP irp, CCHAR boost);
+NTSTATUS WhRunInSystem(NTSTATUS (*action)(PVOID), PVOID context);
+NTSTATUS WhRunInSystemWithCaller(NTSTATUS (*action)(PVOID), PVOID context);
+NTSTATUS WhRunOnNewThread(NTSTATUS (*action)(PVOID), PVOID context);
+PVOID WhNt3RegionOverride(BOOLEAN enter);
+BOOLEAN WhNt3RegionIsApproximate(void);
+VOID WhNtVersionInit(void);
+KAFFINITY WhActiveProcessorMask(BOOLEAN *verified);
+VOID WhSecurityInit(VOID);
+VOID WhLegacyTimerInit(VOID);
+PVOID WhLegacyTimerInitializer(void);
+PVOID WhLegacyTimerOverride(const char *name);
+PVOID WhLegacySecurityRoutine(const char *name);
+BOOLEAN WhNtVersionSuite(PULONG mask);
 NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *baseName, WH_MODULE **out);
-NTSTATUS WhLoadFreshImage(PCUNICODE_STRING path, const char *baseName, WH_MODULE **out);
-NTSTATUS WhReadFile(PCUNICODE_STRING path, PVOID *data, ULONG *size);
+NTSTATUS WhLoadFreshImage(PCUNICODE_STRING path, const char *baseName, WH_MODULE **out,
+                          BOOLEAN kmdfLibrary);
+NTSTATUS WhReadFile(PCUNICODE_STRING path, PVOID *data, ULONG *size, BOOLEAN *absent);
 /* The override of the level an image is told (design record 0006): read the
  * host key's values once at the start, choose for each image before it is
  * linked, take the mark away once the drivers are loaded and their devices
  * started; the text HOSTCTL level shows. */
 void WhLevelBegin(HANDLE hostKey);
-extern BOOLEAN WhApproximate;
+extern BOOLEAN WhApproximate, WhApproximate600;
 void WhLevelForImage(HANDLE entry, PCWSTR name);
 void WhLevelEnd(void);
 ULONG WhLevelText(PCHAR buffer, ULONG capacity);
 /* hkernel.c: IoIsWdmVersionAvailable at a level; the system-wide answer. */
 PVOID WhLevelRoutine(unsigned level);
+typedef VOID (NTAPI *WH_WORKITEM_EX_ROUTINE)(PVOID, PVOID, PVOID);
+void WhWdm600Settings(HANDLE hostKey);
+ULONG WhWorkItemSize(void);
+VOID WhInitializeWorkItem(PVOID item, PVOID ioObject);
+BOOLEAN WhQueueWorkItemEx(PVOID item, WH_WORKITEM_EX_ROUTINE routine, WORK_QUEUE_TYPE type, PVOID context);
 /* The compiler's handlers for __try (hkernel.c; design record 0007, section
  * 4a): the host's routine of that set by name; which images get it, hpure.h. */
 PVOID WhSehRoutine(const char *name);
@@ -231,8 +289,38 @@ extern ULONG WhPortQuirks;
 PVOID WhPortWrap(const char *name, PVOID address);
 
 /* hexport.c */
+PVOID WhModuleExportForLink(WH_MODULE *module, const char *name, USHORT ordinal,
+                           BOOLEAN byOrdinal, BOOLEAN usbdTable);
+PVOID WhResolveImportForLink(const char *module, const char *name, BOOLEAN usbdTable);
+PVOID WhLookupUsbdTable(const char *name);
+VOID WhNt31ZwInit(VOID);
+PVOID WhNt31ZwWait(VOID);
 PVOID WhResolveImport(const char *module, const char *name);
+PVOID WhKmdfImportFallback(const char *module, const char *name, BOOLEAN verified);
+VOID NTAPI WhSetHostedSystemAffinityThread(KAFFINITY mask);
+KAFFINITY WhAffinityChange(KAFFINITY mask);
+void WhAffinityRestore(KAFFINITY mask);
+BOOLEAN NTAPI poGetSystemWake(PIRP irp);
+NTSTATUS NTAPI WhQueryHostedSystemInformation(ULONG type, PVOID buffer, ULONG bytes, PULONG returned);
+NTSTATUS NTAPI WhLoadKmdfDriver(PUNICODE_STRING path);
+NTSTATUS NTAPI WhUnloadKmdfDriver(PUNICODE_STRING path);
+NTSTATUS NTAPI WhKmdfOwnLoadImage(PUNICODE_STRING service, PVOID *handle);
+NTSTATUS WhUnloadHostedService(const WCHAR *service);
+BOOLEAN WhHasHostedLibrary(const WCHAR *service);
+PVOID WhResolveHostedRoutine(const char *name);
+NTSTATUS NTAPI ioSetCompletionRoutineEx(PDEVICE_OBJECT device, PIRP irp,
+    PIO_COMPLETION_ROUTINE routine, PVOID context, BOOLEAN success, BOOLEAN error, BOOLEAN cancel);
 extern const WH_EXPORT WhPortClsExports[], WhKsExports[], WhUsbdExports[];
+
+/* hxptimernt.c */
+typedef NTSTATUS (NTAPI *WH_CLOSE_HANDLE)(HANDLE);
+typedef NTSTATUS (NTAPI *WH_WAIT_HANDLE)(HANDLE, BOOLEAN, PLARGE_INTEGER);
+VOID WhTimerInit(ULONG version, WH_CLOSE_HANDLE olderClose, WH_WAIT_HANDLE olderWait);
+BOOLEAN WhTimerAvailable(VOID);
+extern const WH_EXPORT WhTimerExports[];
+
+/* hxpmemory.c */
+VOID WhXpMemoryInit(VOID);
 
 /* hstrlock.asm: the kernel's MmProbeAndLockPages under an exception frame,
  * returning with the MDL not locked where the kernel raised, for this
@@ -245,6 +333,9 @@ VOID NTAPI WhStreamLockFailed(PMDL mdl, NTSTATUS code);
 /* hdriver.c */
 NTSTATUS WhCreateDriver(WH_DRIVER *driver);
 VOID WhXpFlushReinit(VOID);
+VOID WhXpBeginStartup(VOID);
+VOID WhXpBeforeStart(VOID);
+VOID WhXpEndStartup(VOID);
 VOID WhXpDropReinit(PDRIVER_OBJECT driver);
 NTSTATUS WhXpRunDriverEntry(NTSTATUS (NTAPI *entry)(PDRIVER_OBJECT, PUNICODE_STRING),
     PDRIVER_OBJECT driver, PUNICODE_STRING path);
@@ -255,15 +346,60 @@ void WhRequestUnload(void);
 WH_DRIVER *WhHoldDriverIrp(PDEVICE_OBJECT device);
 void WhDropDriverIrp(WH_DRIVER *driver, BOOLEAN pending);
 void WhReloadDrivers(void);
+/* A deadline (records 0035 and 0098): Start, a tick count, and Interval,
+ * in 100 ns units; each wait's bound recomputed just before it. TryPnp:
+ * the deferred start retry's, with no expiry, every lock only tried and
+ * the WINUSB presence taken from the last probe. */
+typedef struct WH_DEADLINE {
+    ULONG Start;
+    LONGLONG Interval;
+    BOOLEAN TryPnp;
+    ULONG Phase;                       /* with TryPnp: the phase trying */
+} WH_DEADLINE;
+/* The wait left now: NULL for no deadline; zero, and *expired, once it has
+ * passed; zero for a try. */
+PLARGE_INTEGER WhDeadlineWait(const WH_DEADLINE *deadline, PLARGE_INTEGER relative, BOOLEAN *expired);
+/* The deferred start phases (record 0035; hdefer.h). Want: before a try,
+ * the phase will wait for resource if the try finds it busy; Got: the try
+ * succeeded, and only that phase stops waiting. Release: resource is free
+ * again (called after it is), which makes runnable only the phases parked
+ * on it and is kept for one that is still running. */
+void WhDeferredWant(ULONG phase, ULONG resource);
+void WhDeferredGot(ULONG phase, ULONG resource);
+void WhDeferredRelease(ULONG resource);
+/* The same with WhGlobalLock held by the caller, which queues the worker
+ * (WhQueueReload) after dropping it when this returns TRUE. */
+BOOLEAN WhDeferredReleaseHeld(ULONG resource);
 void WhQueueReloadRetry(void);
+BOOLEAN WhHoldDriverCallback(PDRIVER_OBJECT object);
+void WhReleaseDriverCallback(PDRIVER_OBJECT object);
 WH_DRIVER *WhHoldDriverWork(PVOID routine);
+BOOLEAN WhHoldDriverObjectWork(PDRIVER_OBJECT object, WH_DRIVER **owner);
+BOOLEAN WhHoldIoObjectWork(PVOID object, WH_DRIVER **owner);
+BOOLEAN WhTryHoldDriverWork(PVOID routine, WH_DRIVER **owner);
+BOOLEAN WhTryHoldDriverWorkLocked(PVOID routine, WH_DRIVER **owner);
 void WhDropDriverWork(WH_DRIVER *driver);
+BOOLEAN WhHoldDriverRegistration(PDRIVER_OBJECT object);
+void WhDropDriverRegistration(PDRIVER_OBJECT object);
 NTSTATUS WhSendRemove(PDEVICE_OBJECT device, BOOLEAN *completed, BOOLEAN *pending);
 WH_DRIVER *WhDriverFromObject(PDRIVER_OBJECT object);
 PDRIVER_OBJECT WhRealDriver(PDRIVER_OBJECT object);
 NTSTATUS NTAPI WhIoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE_STRING name,
     DEVICE_TYPE type, ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *device);
 VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device);     /* hbus.c: forgets what WhIoCreateDevice recorded */
+VOID WhReleaseDetectionClaims(PDRIVER_OBJECT driver, PDEVICE_OBJECT device);
+NTSTATUS WhReportHostedUsage(PUNICODE_STRING className, PDRIVER_OBJECT driver, PDRIVER_OBJECT real,
+    PCM_RESOURCE_LIST driverList, ULONG driverSize, PDEVICE_OBJECT device,
+    PCM_RESOURCE_LIST deviceList, ULONG deviceSize, BOOLEAN override, PBOOLEAN conflict);
+/* hload.c: WKNDIS.SYS's WkNdisDeviceDeleting and WkNdisDeviceDeleted once it
+ * is loaded, both or neither, else NULL; hbus.c asks the first for a token
+ * before deleting a hosted device, while its address is still its own, and
+ * gives a token it got to the second once the deletion is done (record
+ * 0030, section 3.4f). */
+typedef PVOID (NTAPI *WH_DEVICE_DELETING)(PDEVICE_OBJECT device);
+typedef VOID (NTAPI *WH_DEVICE_DELETED)(PVOID token);
+extern WH_DEVICE_DELETING WhNdisDeviceDeleting;
+extern WH_DEVICE_DELETED WhNdisDeviceDeleted;
 NTSTATUS NTAPI WhInvalidRequest(PDEVICE_OBJECT device, PIRP irp);
 ULONG WhMajorFunctions(PDRIVER_OBJECT object);
 extern PDRIVER_OBJECT WhBusDriver;
@@ -285,15 +421,39 @@ NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, U
                        UCHAR proto, UCHAR speed, ULONG generation);
 /* husb.c */
 NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp);
+NTSTATUS WhUsbHcDispatch(PIRP irp);
+NTSTATUS WhUsbHcReference(PDEVICE_OBJECT *top);
+void WhUsbHcRelease(PDEVICE_OBJECT top);
+VOID NTAPI WhUsbRegisterHcFilter(PDEVICE_OBJECT device, PDEVICE_OBJECT filter);
+PDEVICE_OBJECT NTAPI WhUsbHcAttach(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
+VOID NTAPI WhUsbHcDetach(PDEVICE_OBJECT target);
+VOID NTAPI WhUsbHcDelete(PDEVICE_OBJECT device);
 NTSTATUS WhUsbQueryInterface(WH_PDO *pdo, PIO_STACK_LOCATION stack, NTSTATUS unhandled);
 NTSTATUS NTAPI WhPdoDispatch(PDEVICE_OBJECT device, PIRP irp);
 WH_PDO *WhPdoFromDevice(PDEVICE_OBJECT device);
 NTSTATUS WhSendPnp(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information);
 NTSTATUS WhSendPower(PDEVICE_OBJECT top, UCHAR minor, POWER_STATE_TYPE type, POWER_STATE state);
 PDEVICE_OBJECT NTAPI WhIoGetAttachedDeviceReference(PDEVICE_OBJECT device);
+PDEVICE_OBJECT WhReferencePowerTarget(PDEVICE_OBJECT device);
+void WhReleasePowerTarget(PDEVICE_OBJECT device);
 NTSTATUS WhSendPowerTimed(PDEVICE_OBJECT top, POWER_STATE_TYPE type, POWER_STATE state, POWER_ACTION action, ULONG seconds);
 NTSTATUS WhSendPnpTimed(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information, ULONG seconds);
+/* A caller-owned IRP forwarded and waited for (STATUS_INSUFFICIENT_RESOURCES,
+ * the IRP not sent, without memory for the wait block); *sent says whether
+ * the lower driver was called. */
 NTSTATUS WhCallSync(PDEVICE_OBJECT device, PIRP irp);
+NTSTATUS WhCallSyncSent(PDEVICE_OBJECT device, PIRP irp, BOOLEAN *sent);
+/* A host-made IRP sent and waited for, with extra bytes of request storage
+ * in the wait block that fill sets up before the call (given the IRP's next
+ * stack location) and claim copies back from if the request completed
+ * before the sender left. The IRP is the block's from the call on: the
+ * block, the IRP and the storage last until both the sender and the
+ * completion are done with them, and without memory for the block the IRP
+ * is freed unsent with STATUS_INSUFFICIENT_RESOURCES. PASSIVE_LEVEL. */
+typedef void (*WH_SYNC_FILL)(PVOID storage, PIO_STACK_LOCATION next, PVOID context);
+typedef void (*WH_SYNC_CLAIM)(PVOID storage, PVOID context);
+NTSTATUS WhCallOwned(PDEVICE_OBJECT device, PIRP irp, ULONG extra, WH_SYNC_FILL fill,
+    WH_SYNC_CLAIM claim, PVOID context);
 BOOLEAN WhPciInventoryAt(ULONG index, ULONG *location, const UCHAR **config);
 BOOLEAN WhPciInventoryOverflow(void);
 NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written, BOOLEAN disks);
@@ -306,10 +466,20 @@ NTSTATUS NTAPI WhIoRegisterDeviceInterface(PDEVICE_OBJECT pdo, CONST GUID *categ
 void WhDisableDeviceInterfaces(PCWSTR nodeName);
 void WhPortClsSurprise(PVOID adapter, PCWSTR nodeName);
 NTSTATUS NTAPI WhIoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable);
+NTSTATUS NTAPI WhIoGetDeviceProperty(PDEVICE_OBJECT device, DEVICE_REGISTRY_PROPERTY property,
+                                      ULONG length, PVOID buffer, PULONG result);
+NTSTATUS WhDeviceInstanceProperty(PDEVICE_OBJECT device, ULONG size, PVOID data, PULONG bytes);
+NTSTATUS WhOpenInterfaceKey(PUNICODE_STRING link, PHANDLE key);
+void WhGuidText(PWCHAR out, const GUID *guid, SIZE_T capacity);
+NTSTATUS NTAPI WhQueryDeviceInstanceNameProperty(PDEVICE_OBJECT, DEVICE_REGISTRY_PROPERTY,
+    ULONG, PVOID, PULONG);
 NTSTATUS NTAPI WhIoOpenDeviceRegistryKey(PDEVICE_OBJECT device, ULONG type, ACCESS_MASK access, PHANDLE key);
 NTSTATUS WhOpenDeviceKey(PDEVICE_OBJECT device, BOOLEAN hardware, ACCESS_MASK access, PHANDLE key);
 PDEVICE_OBJECT WhBottomDevice(PDEVICE_OBJECT device);
 NTSTATUS WhPnpStartAll(void);
+/* With a deadline: the WINUSB presence probe and the PnP lock end by it;
+ * STATUS_TIMEOUT when the starts were not made. */
+NTSTATUS WhPnpStartAllBy(const struct WH_DEADLINE *deadline);
 void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *node, PCWSTR id);
 NTSTATUS WhOpenAddReg(WH_DRIVER *driver, PCWSTR id, PCWSTR part, PHANDLE key);
 /* A node's class name and class GUID, as IoGetDeviceProperty answers them;
@@ -345,27 +515,36 @@ ULONG WhNodesMade(BOOLEAN *pending);
 ULONG WhNodeRetryNoDriver(void);
 /* Whether the calling thread holds the PnP lock. */
 BOOLEAN WhPnpHeldByMe(void);
+BOOLEAN WhPnpTryLock(void);
 NTSTATUS WhNodeStart(WH_NODE *node, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST translated);
 void WhNodeChooseDrivers(WH_NODE *node);
 WH_DRIVER *WhDriverByService(PCWSTR service);
 BOOLEAN WhDriverIsFunction(WH_DRIVER *driver, PCWSTR id);
 void WhPnpLock(void);
+/* The PnP lock by a deadline (NULL: none): not taken once it has passed,
+ * even if free, and given back if it passed during the wait;
+ * STATUS_TIMEOUT then. */
+NTSTATUS WhPnpLockBy(const struct WH_DEADLINE *deadline);
+NTSTATUS WhPnpRequestLock(BOOLEAN kernel);
 void WhPnpUnlock(void);
 void WhPnpRun(void);                   /* asks every pending bus relations; caller holds the PnP lock */
 void WhQueueEnumeration(WH_NODE *node);
 void WhPnpKick(void);                  /* asks for the PnP work, up to DISPATCH_LEVEL */
 void WhNodeDepart(WH_NODE *node);      /* as a child no longer reported; caller holds the PnP lock */
+VOID NTAPI WhIoInvalidateDeviceState(PDEVICE_OBJECT device);
 VOID NTAPI WhIoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_TYPE type);
 NTSTATUS WhNodeRemove(ULONG number);
 NTSTATUS WhNodeRestart(ULONG number);
 NTSTATUS WhNodeRescan(ULONG number);
 BOOLEAN WhBootStorageArrived(void);
 void WhShutdownNonStorage(void);
+NTSTATUS NTAPI WhPoCallDriver(PDEVICE_OBJECT device, PIRP irp);
 /* Target device notification (design record 0005, section 3.8): the target a
  * registration on a device of a node's stack keeps, NULL for a device outside
  * the tree; and a custom event told later by the PnP work. */
 PVOID WhNodeTarget(PDEVICE_OBJECT device);
-NTSTATUS WhQueueCustom(PVOID target, PVOID structure, PVOID callback, PVOID context);
+BOOLEAN WhCustomAvailable(void);
+NTSTATUS WhQueueCustom(PDEVICE_OBJECT device, PVOID structure, PVOID callback, PVOID context, BOOLEAN wait);
 ULONG WhTreeText(PCHAR buffer, ULONG capacity);
 void WhRecordDeviceName(PDEVICE_OBJECT device, PCWSTR name);
 BOOLEAN WhStorageSharedPort(PDEVICE_OBJECT port);
@@ -373,7 +552,6 @@ NTSTATUS NTAPI WhStorageUnitUpdate(PDEVICE_OBJECT function, PDEVICE_OBJECT port,
     UCHAR path, UCHAR target, UCHAR lun, BOOLEAN publish);
 PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
 VOID NTAPI WhIoDetachDevice(PDEVICE_OBJECT target);
-PDEVICE_OBJECT NTAPI WhAttachFallback(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
 BOOLEAN WhDeviceName(PDEVICE_OBJECT device, PWCHAR out, ULONG capacity);
 
 /* hdma.c */
@@ -387,6 +565,19 @@ PDMA_ADAPTER WhGetDmaAdapter(PDEVICE_OBJECT device, PDEVICE_DESCRIPTION descript
 
 /* hkernel.c */
 NTSTATUS WhKernelInit(void);
+ULONG WhProcessorCount(BOOLEAN *known);
+PVOID NTAPI WhMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode);
+volatile ULONG *WhX86Directory(void);
+volatile ULONG *WhX86Table(ULONG dir);
+void WhX86Invalidate(ULONG address);
+void WhX86Init(void);
+BOOLEAN WhX86PageCache(void);
+BOOLEAN WhInterlockedSupported(void);
+LONG WhInterlockedFetchAdd(volatile LONG *v, LONG x);           /* CPU-selected: a 386 too */
+LONG WhInterlockedCompareExchange(volatile LONG *v, LONG x, LONG c);
+void WhX86ReloadDirectory(void);
+BOOLEAN WhEditReservedPages(PVOID base, ULONG pages, PMDL mdl, ULONG bits, BOOLEAN initial);
+void WhReleaseLockedReservation(PVOID base, ULONG bytes);
 PVOID WhAlloc(POOL_TYPE pool, SIZE_T bytes);
 void WhFree(PVOID block);
 void WhZero(PVOID block, SIZE_T bytes);
@@ -400,8 +591,23 @@ void WhWcsAppendHex(PWCHAR to, ULONG value, int digits, SIZE_T capacity);
 void WhWcsAppendDec(PWCHAR to, ULONG value, SIZE_T capacity);
 LONG WhInterlockedAdd(volatile LONG *value, LONG add);
 NTSTATUS WhOpenKey(PHANDLE key, HANDLE root, PCWSTR path, BOOLEAN create);
+NTSTATUS WhOpenKeyAccess(PHANDLE key, HANDLE root, PCWSTR path, BOOLEAN create, ACCESS_MASK access);
+NTSTATUS WhOpenServiceKey(PHANDLE key, PUNICODE_STRING name);
 NTSTATUS WhSetValue(HANDLE key, PCWSTR name, ULONG type, const VOID *data, ULONG bytes);
 NTSTATUS WhQueryValue(HANDLE key, PCWSTR name, PULONG type, PVOID data, PULONG bytes);
+void WhConvertedKeysInit(void);
+void WhConvertedKeysClose(void);
+void WhConvertedKeysRemove(void);
+NTSTATUS NTAPI WhRegistryCreateKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    ULONG title, PUNICODE_STRING className, ULONG options, PULONG disposition, PBOOLEAN systemHandle);
+NTSTATUS WhRegistryQueryValues(HANDLE key, PRTL_QUERY_REGISTRY_TABLE table, PVOID context);
+
+typedef enum {
+    WhKeyClose, WhKeyQuery, WhKeyEnumerate, WhKeyQueryValue, WhKeyEnumerateValue,
+    WhKeySetValue, WhKeyDelete, WhKeyOpen, WhKeyDeleteValue
+} WH_KEY_OPERATION;
+NTSTATUS WhRegistryKeyCall(WH_KEY_OPERATION operation, HANDLE key,
+    ULONG index, PUNICODE_STRING name, ULONG information, PVOID buffer, ULONG length, PULONG result);
 void WhInvokeDpcWait(void);
 void WhTickInit(void);
 
@@ -422,6 +628,9 @@ void WhUsbBridgeInit(void);
 NTSTATUS WhUsbBridgeStart(void);
 void WhUsbBridgeStop(BOOLEAN functionsOnly);
 void WhUsbRefreshMatches(void);
+/* The same with a bound on the wait for registration (NULL: none);
+ * STATUS_TIMEOUT if it was not free in time. */
+NTSTATUS WhUsbRefreshMatchesFor(PLARGE_INTEGER timeout);
 /* WINUSB's presence and the settings of its own that say which controllers
  * it leaves out (design record 0026), read before the PCI walk. */
 struct WH_WINUSB;

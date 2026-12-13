@@ -3,6 +3,7 @@
  */
 #include "wkwpaint.h"
 #include "ntddndis.h"
+#include "wkwpajoin.h"
 #include <stddef.h>
 
 /* driver_ndis.c builds NDIS_802_11_KEY itself (its own declaration, from
@@ -46,6 +47,13 @@ BOOLEAN PacketGetAdapterNames(PTSTR names, PULONG length)
     return TRUE;
 }
 
+/* Between the tries of a HOLDING whose binding's address is still asked. */
+static void port_pause(void *ctx)
+{
+    (void) ctx;
+    Sleep(50);
+}
+
 LPADAPTER PacketOpenAdapter(const char *name)
 {
     unsigned long result;
@@ -60,6 +68,15 @@ LPADAPTER PacketOpenAdapter(const char *name)
         return NULL;
     result = WkWpaLinkOpen(&WkWpaPortLink, &WkWpaWin32Ops, NULL,
                            WkWpaPortAdapter.Number);
+    WkWpaPortLink.Pause = port_pause;
+    /* The XP family's door: the session made a held one, so that at each
+     * return nothing is written to the binding it is given back until that
+     * binding has been asked about (record 0036, section 3.11). */
+    if (result == WKN_WPA_OK && WkWpaHolds()) {
+        result = WkWpaLinkTakeHold(&WkWpaPortLink, WkWpaPortAdapter.Number);
+        if (result != WKN_WPA_OK)
+            WkWpaLinkClose(&WkWpaPortLink);
+    }
     WkWpaPortLink.SetupOids = !(GetVersion() & 0x80000000UL);
     WkWpaPortInfo(result == WKN_WPA_DENIED ? WKWPA_INFO_DENIED : 0,
                   result == WKN_WPA_DENIED ? 0 : WKWPA_INFO_DENIED);
@@ -80,9 +97,12 @@ BOOLEAN PacketRequest(LPADAPTER adapter, BOOLEAN set, PPACKET_OID_DATA oid)
         return FALSE;
     if (set && oid->Oid == OID_802_3_MULTICAST_LIST)
         return TRUE;
-    if (set)
+    if (set) {
         result = WkWpaLinkSetStatus(link, oid->Oid, oid->Data, oid->Length, &ndisStatus);
-    else {
+        /* The network the adapter was asked to join, for STATUS. */
+        if (oid->Oid == WKWPA_OID_802_11_SSID)
+            WkWpaJoinTarget(oid->Data, oid->Length, WkWpaLinkSucceeded(result, ndisStatus));
+    } else {
         result = WkWpaLinkQuery(link, oid->Oid, oid->Data, oid->Length,
                                 &done, NULL, &ndisStatus);
         oid->Length = done;

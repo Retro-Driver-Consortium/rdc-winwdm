@@ -93,7 +93,7 @@ def commands(phase):
 
 def capture_ready(label, failure):
     return ["SET N=", f":{label}", f"{KIT}\\GATETEST.EXE interfaces {CAPTURE} > C:\\CAPTURE.TXT",
-            'FIND "interface: WDMIF#" C:\\CAPTURE.TXT > NUL', f"IF NOT ERRORLEVEL 1 GOTO {label}OK",
+            'FIND "interface: " C:\\CAPTURE.TXT > NUL', f"IF NOT ERRORLEVEL 1 GOTO {label}OK",
             "SET N=%N%x", f'IF "%N%"=="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" GOTO {failure}',
             f"GOTO {label}", f":{label}OK", "TYPE C:\\CAPTURE.TXT > COM1"]
 

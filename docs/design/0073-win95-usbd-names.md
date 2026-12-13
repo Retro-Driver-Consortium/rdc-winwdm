@@ -66,13 +66,50 @@ error, a file exporting the name and a file without that export.
 An emulator reading on Windows 95 should check the AX88172 imports
 without a file and verify priority with a USBD.SYS file present.
 
+## HC filter chain
+
+The maintainers directed the NT host to build the chain. WDK 7.1
+usbdlib.h declares USBD_RegisterHcFilter as a VOID, PASSIVE_LEVEL call
+after attachment and describes DeviceObject as the current top of the
+stack. The host's decided interface requires the controller object in
+that argument. Both x86 spellings use the same host routine. The XP SP3
+implementation was not verified.
+
+WINUSB exposes one bridge to the host, so the host presents one logical
+FILE_DEVICE_CONTROLLER at \Device\WdmUsbHcd0. A hosted driver opens it once
+the bridge has started, attaches with IoAttachDeviceToDeviceStack and
+registers its attached object against the controller. The controller has
+no PnP node, INF match or automatic UpperFilters loading.
+
+The host holds the top object, and each forwarded request keeps the
+original USB PDO alive. Registration accepts only attached filters on
+that controller. Detach and full bridge shutdown stop admission and
+drain forwarded requests before relinquishing the chain. The hosted
+filter detaches before it deletes its object during unload. A request arriving during
+detach returns STATUS_DEVICE_BUSY while the chain drains. On full shutdown the host uses its existing
+deferred deletion rule if filters are still attached. Without
+registration the USB PDO executes the request directly.
+
+The child IRP carries the original internal-control parameters and shares
+the URB. The originating stack slot carries the referenced USB PDO, and
+the URB handle identifies the same PDO through the chain. The controller
+runs the existing USB dispatch. Completion restores the original URB
+handle and returns the child status and Information. The original
+cancel routine calls IoCancelIrp on the child. The Windows 2000 DDK
+wdm.h defines the I/O stack and cancel-lock interfaces. The bridge host
+test covers filtering, cancellation and rundown. Windows 95 has no
+hosted controller URB path on which to install the chain.
+
 ## Open items
 
-- USBD_GetPdoRegistryParameter remains unresolved. The VMM backend opens
-  CONFIGMG keys for PDOs with a devnode (record 0004, section 3.8). The
-  DDK declaration alone does not establish which key, value formats,
-  length units and error semantics the USBD routine uses or whether the
-  USB PDOs that need it have the required mapping.
+- USBD_GetPdoRegistryParameter, USBD_QueryBusTime,
+  USBD_GetRegistryKeyValue and USBD_ValidateConfigurationDescriptor are
+  in the table since record 0089, section 3b: each answers as Windows 7's
+  usbd.sys does (kernel/usbd_w7.c), the first from the PDO's driver key,
+  USBD_QueryBusTime with STATUS_NOT_SUPPORTED as Windows 7's; a kernel
+  routine the backend looks up and does not find (IoOpenDeviceRegistryKey,
+  ZwQueryValueKey, ZwClose, RtlInitUnicodeString) answers
+  STATUS_NOT_SUPPORTED instead.
 - USBD_Debug_LogEntry, USBD_Debug_GetHeap and USBD_Debug_RetHeap require a
   USBD debug log or heap contract. Stage 2 has no such provider.
 - USBD_AllocateDeviceName, USBD_FreeDeviceName and USBD_MakePdoName belong
@@ -84,9 +121,10 @@ without a file and verify priority with a USBD.SYS file present.
 - USBD_FreeDeviceMutex and USBD_WaitDeviceMutex require USBD device locks.
   USBD_GetSuspendPowerState and USBD_SetSuspendPowerState require its
   device power state.
-- USBD_RegisterHostController, USBD_RegisterHcDeviceCapabilities,
-  _USBD_RegisterHcFilter@8, USBD_RegisterHcFilter and USBD_QueryBusTime
-  require USBD host controller registration, filter or bus state.
+- On Windows 95, USBD_RegisterHostController,
+  USBD_RegisterHcDeviceCapabilities, _USBD_RegisterHcFilter@8 and
+  USBD_RegisterHcFilter require USBD host controller registration or
+  filter state.
 - The table supplies names only. Ordinals and forwarders remain subject
   to the existing file loader rules.
 

@@ -14,8 +14,14 @@
 #include <stdio.h>
 
 extern unsigned AvsIrps, AvsFailIrpAt, AvsReferences, AvsCacheWrites, AvsMapFaultAt;
+extern PVOID AvsWatchedObject;
+extern unsigned AvsWatchedReferences, AvsWatchedReleases;
+extern BOOLEAN AvsRefuseWatchedReference;
+extern VOID (*AvsWatchedLastRelease)(PVOID);
 extern BOOLEAN AvsSemaphoreLimit;
 extern HANDLE AvsSemaphoreHandle;
+#include "avstream_rebind_names.h"
+
 PVOID NTAPI WkW120AvsAddress(const char *name);
 static BOOLEAN use9xMapper;
 BOOLEAN WkW120AvsUses9xMapper(VOID) { return use9xMapper; }
@@ -69,9 +75,9 @@ static NTSTATUS maybePend(PIRP irp, NTSTATUS status)
 
 static VOID assertDeviceMutex(PKSDEVICE d)
 {
-    PKMUTEX mutex = &WkAvsObject(d)->Control;
+    AVS_CONTROL_MUTEX *mutex = &WkAvsObject(d)->Control;
     assert(d == device && !d->FunctionalDeviceObject->Deleted);
-    assert(mutex->Owner == K_ThreadCurrent() && mutex->Depth && !K_SpinLocksHeld());
+    assert(mutex->Owner == K_ThreadCurrent() && !K_SpinLocksHeld());
 }
 
 static NTSTATUS NTAPI postStart(PKSDEVICE d)
@@ -147,12 +153,25 @@ static NTSTATUS NTAPI start(PKSDEVICE d, PIRP irp, PCM_RESOURCE_LIST t, PCM_RESO
     (void)t; (void)u;
     assertDeviceMutex(d);
     assert(!d->Started && !K_InterfacesOn());
+    assert(IoGetCurrentIrpStackLocation(irp)->MajorFunction == IRP_MJ_PNP &&
+           IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_START_DEVICE);
+    if (startStatus == STATUS_PENDING) IoMarkIrpPending(irp);
     return maybePend(irp, startStatus);
 }
+
+/* A filter create callback that frees its own factory's create
+ * items, as XP SP3 defers (ks.sys 0x19f9a / 0x19fe4). */
+static PVOID freeDuringCreate;
+static NTSTATUS freeDuringCreateStatus[2];
 
 static NTSTATUS NTAPI filterCreate(PKSFILTER filter, PIRP irp)
 {
     assert(KsGetFilterFromIrp(irp) == filter && !KsGetPinFromIrp(irp));
+    if (freeDuringCreate) {
+        freeDuringCreateStatus[0] = KsFreeObjectCreateItemsByContext(device, freeDuringCreate);
+        freeDuringCreateStatus[1] = KsFreeObjectCreateItemsByContext(device, freeDuringCreate);
+        freeDuringCreate = NULL;
+    }
     assert(KsGetDevice(filter) == device);
     assert(!KsGetObjectFromFileObject(IoGetCurrentIrpStackLocation(irp)->FileObject));
     filter->Context = (PVOID)&custom;
@@ -260,10 +279,35 @@ static NTSTATUS method(PIRP irp, PKSIDENTIFIER id, PVOID data)
     return STATUS_SUCCESS;
 }
 
+static unsigned eventAddCheck;
+
 static NTSTATUS eventAdd(PIRP irp, PKSEVENTDATA data, PKSEVENT_ENTRY e)
 {
+    PKSFILTER filter;
+    NTSTATUS status;
     eventEntry = e;
-    return KsDefaultAddEventHandler(irp, data, e);
+    if (!eventAddCheck) return KsDefaultAddEventHandler(irp, data, e);
+    filter = KsGetFilterFromIrp(irp);
+    assert(filter);
+    assert(KsDefaultAddEventHandler(irp, NULL, e) == STATUS_INVALID_PARAMETER);
+    if (eventAddCheck == 4) {
+        WkAvsRemoveEvents(WkAvsObject(filter));
+        return KsDefaultAddEventHandler(irp, data, e);
+    }
+    if (eventAddCheck == 1) {
+        KsAddEvent(filter, e);
+        status = STATUS_SUCCESS;
+    } else status = KsDefaultAddEventHandler(irp, data, e);
+    assert(status == STATUS_SUCCESS);
+    KsGenerateEvents(filter, &custom, 1, 0, NULL, NULL, NULL);
+    if (eventAddCheck == 3) {
+        PKEVENT target = data->EventObject.Event;
+        assert(target->State);
+        KeClearEvent(target);
+        assert(KsGenerateEvent(e) == STATUS_NOT_FOUND && !target->State);
+        assert(KsDefaultAddEventHandler(irp, data, e) == STATUS_DELETE_PENDING);
+    }
+    return eventAddCheck == 2 ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
 }
 
 static VOID eventRemove(PFILE_OBJECT file, PKSEVENT_ENTRY entry)
@@ -390,6 +434,10 @@ static VOID expectAt(int line, PIRP irp, NTSTATUS status, ULONG size)
 
 #define expect(...) expectAt(__LINE__, __VA_ARGS__)
 
+/* XP SP3 ks.sys 0x2181a: PostStart runs in a delayed work item after the
+ * Start IRP has been completed; settle so it has run. */
+#define startExpect(status) do { expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), status, 0); K_Settle(); } while (0)
+
 static VOID completePending(NTSTATUS status, ULONG bytes)
 {
     KIRQL old;
@@ -439,7 +487,7 @@ static VOID beginStarted(VOID)
 {
     begin();
     attach();
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    startExpect(STATUS_SUCCESS);
     assert(K_InterfacesOn() == 2);
 }
 
@@ -452,6 +500,7 @@ static VOID end(VOID)
     K_Settle();
     K_DestroyDriver(driver);
     K_DestroyDriver(lowerDriver);
+    assert(WkAvsTestUsbRegistrationCount() == 0);
     K_FreeDevices();
     assert(!K_PoolLive() && !K_InterfacesOn() && !K_InterfacesLive());
     assert(!AvsReferences && !AvsIrps && !K_Violations && !K_SpinLocksHeld());
@@ -467,7 +516,7 @@ static VOID legacyDeviceDescriptor(VOID)
     assert(driver->DriverExtension->AddDevice(driver, pdo) == STATUS_SUCCESS);
     fdo = pdo->AttachedDevice;
     assert(fdo && device && device->Descriptor == &descriptor && !KsGetFirstChild(device));
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    startExpect(STATUS_SUCCESS);
     assert(device->Started && postStarts == previousPostStarts + 1 && !K_InterfacesOn());
     end();
 }
@@ -487,7 +536,7 @@ static VOID versionTwoDeviceDescriptor(VOID)
     beginWithDescriptor(&descriptor.Base);
     attach();
     assert(device->Descriptor == &descriptor.Base);
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    startExpect(STATUS_SUCCESS);
     assert(device->Started && postStarts == previousPostStarts + 1 && K_InterfacesOn() == 2);
 
     extraDriver = K_NewDriver();
@@ -535,6 +584,468 @@ static VOID setupPin(PFILE_OBJECT file, PFILE_OBJECT parent, WCHAR *name)
     setupPinTo(file, parent, name, 0, NULL, &range);
 }
 
+extern PUNICODE_STRING AvsCreateName;
+extern HANDLE AvsCreateRoot;
+extern const HANDLE AvsCreateHandle;
+extern NTSTATUS AvsCreateStatus;
+
+static VOID attributedConnect(VOID)
+{
+    static const WCHAR prefix[] = KSSTRING_Pin L"\\";
+    const ULONG prefixBytes = sizeof(prefix) - sizeof(WCHAR);
+    const ULONG payload = sizeof(KSDATAFORMAT) + 1;
+    const ULONG extent = ((payload + 7) & ~7UL) + sizeof(KSMULTIPLE_ITEM) + sizeof(KSATTRIBUTE);
+    struct {
+        KSPIN_CONNECT Connect;
+        KSDATAFORMAT Format;
+        UCHAR TailAndPad[8];
+        KSMULTIPLE_ITEM List;
+        KSATTRIBUTE Attribute;
+    } request;
+    KSDATARANGE offered;
+    const PKSDATARANGE ranges[] = { &offered };
+    KSPIN_DESCRIPTOR descriptor = {0};
+    PKSPIN_CONNECT captured = NULL;
+    FILE_OBJECT file = {0};
+    WCHAR name[128];
+    UNICODE_STRING createName = {0, sizeof(name), name};
+    PIRP irp;
+    PIO_STACK_LOCATION stack;
+    HANDLE result = NULL, root = &file;
+
+    memset(&request, 0, sizeof(request));
+    request.Connect.Interface.Set = (GUID){STATIC_KSINTERFACESETID_Standard};
+    request.Connect.Medium.Set = (GUID){STATIC_KSMEDIUMSETID_Standard};
+    request.Format = range;
+    request.Format.FormatSize = payload;
+    request.Format.Flags = KSDATAFORMAT_ATTRIBUTES;
+    request.Format.MajorFormat = pinSet;
+    request.Format.SubFormat = clockSet;
+    request.Format.Specifier = custom;
+    request.TailAndPad[0] = 0x53;
+    request.List.Size = sizeof(request.List) + sizeof(request.Attribute);
+    request.List.Count = 1;
+    request.Attribute.Size = sizeof(request.Attribute);
+    request.Attribute.Attribute = custom;
+    offered = request.Format;
+    offered.Specifier = (GUID){0};
+    offered.Flags = 0;
+    offered.FormatSize = sizeof(offered);
+    descriptor.Communication = KSPIN_COMMUNICATION_SINK;
+    descriptor.DataRangesCount = 1;
+    descriptor.DataRanges = ranges;
+
+    AvsCreateName = &createName;
+    AvsCreateStatus = STATUS_SUCCESS;
+    assert(KsCreatePin(root, &request.Connect, 0, &result) == STATUS_SUCCESS);
+    assert(result == AvsCreateHandle && result != root);
+    assert(AvsCreateRoot == root && createName.Length == prefixBytes + sizeof(request.Connect) + extent);
+    assert(!memcmp(name, prefix, prefixBytes));
+    assert(!memcmp((UCHAR *)name + prefixBytes, &request, sizeof(request.Connect) + extent));
+    assert(!AvsCreateName && AvsCreateStatus == STATUS_NOT_SUPPORTED);
+    assert(KsCreatePin(root, &request.Connect, 0, &result) == STATUS_NOT_SUPPORTED && !result);
+    result = root;
+    assert(KsCreatePin(NULL, &request.Connect, 0, &result) == STATUS_INVALID_PARAMETER && !result);
+    result = root;
+    assert(KsCreatePin(root, NULL, 0, &result) == STATUS_INVALID_PARAMETER && !result);
+    assert(KsCreatePin(root, &request.Connect, 0, NULL) == STATUS_INVALID_PARAMETER);
+
+    {
+        WCHAR guard = 0x1234;
+        UNICODE_STRING shortName = {0, sizeof(guard), &guard};
+        AvsCreateName = &shortName;
+        AvsCreateStatus = STATUS_SUCCESS;
+        result = root;
+        assert(KsCreatePin(root, &request.Connect, 0, &result) == STATUS_BUFFER_TOO_SMALL && !result);
+        assert(guard == 0x1234 && !AvsCreateName && AvsCreateStatus == STATUS_NOT_SUPPORTED);
+    }
+    file.FileName = createName;
+    irp = IoAllocateIrp(1, FALSE);
+    assert(irp);
+    IoSetNextIrpStackLocation(irp);
+    stack = IoGetCurrentIrpStackLocation(irp);
+    stack->MajorFunction = IRP_MJ_CREATE;
+    stack->FileObject = &file;
+    assert(KsValidateConnectRequest(irp, 1, &descriptor, &captured) == STATUS_SUCCESS);
+    assert(!memcmp(captured, &request, sizeof(request.Connect) + extent));
+    ExFreePool(captured);
+    captured = NULL;
+    offered.Specifier = custom;
+    assert(KsValidateConnectRequest(irp, 1, &descriptor, &captured) == STATUS_SUCCESS);
+    ExFreePool(captured);
+    captured = NULL;
+    offered.Specifier.Data1 ^= 1;
+    assert(KsValidateConnectRequest(irp, 1, &descriptor, &captured) == STATUS_NO_MATCH && !captured);
+    offered.Specifier = (GUID){0};
+    file.FileName.Length -= 2;
+    assert(KsValidateConnectRequest(irp, 1, &descriptor, &captured) == STATUS_INVALID_BUFFER_SIZE && !captured);
+    file.FileName.Length += 2;
+    request.List.Size -= 1;
+    result = root;
+    assert(KsCreatePin(root, &request.Connect, 0, &result) == STATUS_INVALID_BUFFER_SIZE && !result);
+    memcpy((UCHAR *)name + prefixBytes, &request, sizeof(request.Connect) + extent);
+    assert(KsValidateConnectRequest(irp, 1, &descriptor, &captured) == STATUS_INVALID_BUFFER_SIZE && !captured);
+    request.List.Size += 1;
+    request.List.Count = 0;
+    result = root;
+    assert(KsCreatePin(root, &request.Connect, 0, &result) == STATUS_INVALID_BUFFER_SIZE && !result);
+    request.List.Count = 1;
+    request.Attribute.Size = 0;
+    result = root;
+    assert(KsCreatePin(root, &request.Connect, 0, &result) == STATUS_INVALID_BUFFER_SIZE && !result);
+    request.Attribute.Size = sizeof(request.Attribute) - 1;
+    result = root;
+    assert(KsCreatePin(root, &request.Connect, 0, &result) == STATUS_INVALID_BUFFER_SIZE && !result);
+    request.Attribute.Size = sizeof(request.Attribute);
+    request.Format.FormatSize = 0xffff;
+    result = root;
+    assert(KsCreatePin(root, &request.Connect, 0, &result) == STATUS_NAME_TOO_LONG && !result);
+    request.Format.FormatSize = sizeof(KSDATAFORMAT) - 1;
+    result = root;
+    assert(KsCreatePin(root, &request.Connect, 0, &result) == STATUS_INVALID_BUFFER_SIZE && !result);
+    request.Format.FormatSize = payload;
+    K_FailAllocAt = 1;
+    result = root;
+    assert(KsCreatePin(root, &request.Connect, 0, &result) == STATUS_INSUFFICIENT_RESOURCES && !result);
+    assert(!K_FailAllocAt);
+    IoFreeIrp(irp);
+    puts("avstream_objects_test: attributed relative pin create and connect matching passed");
+}
+
+static unsigned legacyIntersections;
+static const KSDATARANGE *legacyFirst, *legacyLast;
+static NTSTATUS legacyIntersectionResult;
+
+#ifdef WK_AVS_TEST_X86
+static NTSTATUS __attribute__((stdcall)) legacyIntersection(PIRP irp, PKSP_PIN pin, PKSDATARANGE request, PVOID output)
+#else
+static NTSTATUS NTAPI legacyIntersection(PIRP irp, PKSP_PIN pin, PKSDATARANGE request, PVOID output)
+#endif
+{
+    assert(pin->PinId == 0);
+    assert(irp->IoStatus.Information == 0);
+    if (++legacyIntersections <= 2) {
+        assert(request == legacyFirst);
+        irp->IoStatus.Information = 17;
+        return STATUS_NO_MATCH;
+    }
+    assert(request == legacyLast);
+    if (NT_SUCCESS(legacyIntersectionResult)) {
+        *(ULONG *)output = request->SampleSize;
+        irp->IoStatus.Information = sizeof(ULONG);
+    }
+    return legacyIntersectionResult;
+}
+
+static VOID legacyIntersectionsByRange(VOID)
+{
+    struct { KSP_PIN Pin; KSMULTIPLE_ITEM List; KSDATARANGE Ranges[3]; } query = {0};
+    const GUID noSpecifier = { STATIC_KSDATAFORMAT_SPECIFIER_NONE };
+    KSDATAFORMAT bare;
+    struct { KSMULTIPLE_ITEM List; KSATTRIBUTE Attribute; } attributes = {0};
+    KSDATARANGE advertised[2];
+    const PKSDATARANGE ranges[] = { &advertised[0], &advertised[1] };
+    KSPIN_DESCRIPTOR descriptor = {0};
+    PFNKSINTERSECTHANDLER callback = (PFNKSINTERSECTHANDLER)(void (*)(void))legacyIntersection;
+    ULONG out = 0;
+    PIRP irp = IoAllocateIrp(1, FALSE);
+    PIO_STACK_LOCATION stack;
+    unsigned i;
+    assert(irp);
+    IoSetNextIrpStackLocation(irp);
+    stack = IoGetCurrentIrpStackLocation(irp);
+    stack->Parameters.DeviceIoControl.InputBufferLength = sizeof(query);
+    stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(out);
+    query.Pin.Property.Id = KSPROPERTY_PIN_DATAINTERSECTION;
+    query.Pin.Property.Flags = KSPROPERTY_TYPE_GET;
+    query.List.Size = sizeof(query.List) + sizeof(query.Ranges);
+    query.List.Count = 3;
+    advertised[0] = advertised[1] = range;
+    advertised[0].MajorFormat = advertised[1].MajorFormat = pinSet;
+    advertised[0].Specifier = (GUID){0};
+    descriptor.DataRanges = ranges;
+    descriptor.DataRangesCount = 2;
+    for (i = 0; i < 3; ++i) {
+        query.Ranges[i] = advertised[1];
+        query.Ranges[i].SampleSize = i + 1;
+    }
+    query.Ranges[1].MajorFormat = custom;
+    query.Ranges[2].SubFormat = (GUID){0};
+    legacyFirst = &query.Ranges[0];
+    legacyLast = &query.Ranges[2];
+    legacyIntersections = 0;
+    legacyIntersectionResult = STATUS_SUCCESS;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_SUCCESS);
+    assert(legacyIntersections == 3 && out == 3 && irp->IoStatus.Information == sizeof(out));
+    legacyIntersections = 0;
+    legacyIntersectionResult = STATUS_BUFFER_TOO_SMALL;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_BUFFER_TOO_SMALL);
+    assert(legacyIntersections == 3);
+    legacyIntersectionResult = STATUS_SUCCESS;
+    legacyIntersections = 0;
+    query.List.Count = 1;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_NO_MATCH);
+    assert(legacyIntersections == 2 && irp->IoStatus.Information == 0);
+    legacyIntersections = 0;
+    descriptor.DataRanges = NULL;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_PARAMETER);
+    descriptor.DataRangesCount = 0;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_NO_MATCH);
+    assert(!legacyIntersections);
+    descriptor.DataRanges = ranges;
+    descriptor.DataRangesCount = 2;
+    query.Ranges[0].Flags = KSDATARANGE_REQUIRED_ATTRIBUTES;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_PARAMETER);
+    query.Ranges[0].Flags = 1;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_PARAMETER);
+    query.Ranges[0].Flags = KSDATARANGE_ATTRIBUTES | KSDATARANGE_REQUIRED_ATTRIBUTES;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    query.List.Count = 2;
+    query.List.Size = sizeof(query.List) + sizeof(KSDATARANGE) + sizeof(KSMULTIPLE_ITEM) - 1;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    query.List.Size = sizeof(query.List) + sizeof(KSDATARANGE) + sizeof(attributes);
+    attributes.List.Size = sizeof(KSMULTIPLE_ITEM) - 1;
+    memcpy(&query.Ranges[1], &attributes, sizeof(attributes));
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    attributes.List.Size = sizeof(attributes) + 1;
+    memcpy(&query.Ranges[1], &attributes, sizeof(attributes));
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    attributes.List.Size = sizeof(attributes);
+    attributes.List.Count = 1;
+    attributes.Attribute.Size = sizeof(KSATTRIBUTE) + 1;
+    memcpy(&query.Ranges[1], &attributes, sizeof(attributes));
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    attributes.Attribute.Size = sizeof(KSATTRIBUTE) - 1;
+    memcpy(&query.Ranges[1], &attributes, sizeof(attributes));
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    attributes.Attribute.Size = sizeof(KSATTRIBUTE);
+    memcpy(&query.Ranges[1], &attributes, sizeof(attributes));
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    /* A required-attributes range needs a required attribute. */
+    assert(!legacyIntersections);
+    query.Ranges[0].Flags = KSDATARANGE_ATTRIBUTES;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_NO_MATCH);
+    assert(legacyIntersections == 2);
+    legacyIntersections = 0;
+    attributes.Attribute.Flags = 2;
+    memcpy(&query.Ranges[1], &attributes, sizeof(attributes));
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    attributes.Attribute.Flags = KSATTRIBUTE_REQUIRED;
+    memcpy(&query.Ranges[1], &attributes, sizeof(attributes));
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    /* The required caller attribute matches nothing a plain factory range
+     * offers, so no pair reaches the callback. */
+    query.Ranges[0].Flags |= KSDATARANGE_REQUIRED_ATTRIBUTES;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_NO_MATCH);
+    assert(!legacyIntersections);
+    attributes.List.Count = 2;
+    memcpy(&query.Ranges[1], &attributes, sizeof(attributes));
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    attributes.List.Count = 0;
+    memcpy(&query.Ranges[1], &attributes, sizeof(attributes));
+    query.Ranges[0].Flags = KSDATARANGE_ATTRIBUTES;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    assert(!legacyIntersections);
+    query.List.Size = sizeof(query.List) + sizeof(query.Ranges);
+    query.Ranges[0].Flags = 0;
+    query.Ranges[1] = advertised[1];
+    query.Ranges[1].FormatSize = sizeof(KSDATARANGE) - 1;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    assert(legacyIntersections == 2);
+    legacyIntersections = 0;
+    query.List.Count = 1;
+    query.Ranges[0].SubFormat = clockSet;
+    query.Ranges[0].Specifier = noSpecifier;
+    advertised[0].MajorFormat = (GUID){0};
+    advertised[0].SubFormat = (GUID){0};
+    advertised[0].SampleSize = 19;
+    descriptor.DataRangesCount = 1;
+    stack->Parameters.DeviceIoControl.OutputBufferLength = 0;
+    assert(KsPinDataIntersection(irp, &query.Pin, NULL, 1, &descriptor, callback) == STATUS_BUFFER_OVERFLOW);
+    assert(irp->IoStatus.Information == sizeof(bare) && !legacyIntersections);
+    stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(bare) - 1;
+    assert(KsPinDataIntersection(irp, &query.Pin, &bare, 1, &descriptor, callback) == STATUS_BUFFER_TOO_SMALL);
+    assert(!irp->IoStatus.Information && !legacyIntersections);
+    stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(bare);
+    assert(KsPinDataIntersection(irp, &query.Pin, &bare, 1, &descriptor, callback) == STATUS_SUCCESS);
+    assert(irp->IoStatus.Information == sizeof(bare) && !legacyIntersections);
+    assert(bare.FormatSize == sizeof(bare) && bare.SampleSize == 19);
+    assert(IsEqualGUID(&bare.MajorFormat, &pinSet) && IsEqualGUID(&bare.SubFormat, &clockSet));
+    assert(IsEqualGUID(&bare.Specifier, &noSpecifier));
+    query.Ranges[0].SubFormat = (GUID){0};
+    assert(KsPinDataIntersection(irp, &query.Pin, &bare, 1, &descriptor, callback) == STATUS_NO_MATCH);
+    assert(legacyIntersections == 1);
+    legacyIntersections = 0;
+    query.Ranges[0].FormatSize += 1;
+    assert(KsPinDataIntersection(irp, &query.Pin, &bare, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    query.Ranges[0].Specifier = (GUID){0};
+    assert(KsPinDataIntersection(irp, &query.Pin, &bare, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    query.Ranges[0].Flags = KSDATARANGE_ATTRIBUTES;
+    assert(KsPinDataIntersection(irp, &query.Pin, &bare, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    query.Ranges[0].Specifier = noSpecifier;
+    assert(KsPinDataIntersection(irp, &query.Pin, &bare, 1, &descriptor, callback) == STATUS_INVALID_BUFFER_SIZE);
+    assert(!legacyIntersections);
+    IoFreeIrp(irp);
+    puts("avstream_objects_test: legacy intersection screens factory pairs and passes caller ranges");
+}
+
+static unsigned attributeCalls;
+static NTSTATUS attributeResults[4];
+static PVOID attributeStorage[4];
+
+#ifdef WK_AVS_TEST_X86
+static NTSTATUS __attribute__((stdcall)) attributeIntersection(PIRP irp, PKSP_PIN pin, PKSDATARANGE request, PVOID output)
+#else
+static NTSTATUS NTAPI attributeIntersection(PIRP irp, PKSP_PIN pin, PKSDATARANGE request, PVOID output)
+#endif
+{
+    NTSTATUS status;
+    assert(attributeCalls < sizeof(attributeResults) / sizeof(attributeResults[0]));
+    status = attributeResults[attributeCalls];
+    (void)pin;
+    (void)request;
+    attributeStorage[attributeCalls++] = KSPROPERTY_ATTRIBUTES_IRP_STORAGE(irp);
+    if (NT_SUCCESS(status)) {
+        PKSDATAFORMAT format = output;
+        format->FormatSize = sizeof(*format);
+        format->Flags = KSDATAFORMAT_ATTRIBUTES | KSDATARANGE_REQUIRED_ATTRIBUTES;
+        irp->IoStatus.Information = sizeof(*format);
+    }
+    return status;
+}
+
+/* XP SP3 negotiates attributes per pair: a factory range with
+ * KSDATARANGE_ATTRIBUTES is followed in DataRanges by its KSATTRIBUTE_LIST,
+ * matched caller attributes are marked in the caller's buffer, and the
+ * callback finds the factory list in the IRP when attributes matched. */
+static VOID attributeIntersections(VOID)
+{
+    static const GUID first = {0xf1ab8040, 0x513a, 0x4ab3, {1,2,3}};
+    static const GUID second = {0xf1ab8041, 0x513a, 0x4ab3, {1,2,3}};
+    struct {
+        KSP_PIN Pin;
+        KSMULTIPLE_ITEM List;
+        KSDATARANGE Range;
+        KSMULTIPLE_ITEM Attributes;
+        KSATTRIBUTE Items[2];
+    } query = {0};
+    KSDATARANGE plain = range, listed = range, other = range;
+    KSATTRIBUTE offered = { sizeof(KSATTRIBUTE), KSATTRIBUTE_REQUIRED, first };
+    PKSATTRIBUTE offers[] = { &offered };
+    KSATTRIBUTE_LIST offeredList = { 1, offers };
+    PKSDATARANGE factoryRanges[] = { &plain, &listed, (PKSDATARANGE)(PVOID)&offeredList, &other };
+    PFNKSINTERSECTHANDLER callback = (PFNKSINTERSECTHANDLER)(void (*)(void))attributeIntersection;
+    KSPIN_DESCRIPTOR descriptor = {0};
+    KSDATAFORMAT out;
+    PVOID sentinel = &descriptor;
+    PIRP irp = IoAllocateIrp(1, FALSE);
+    PIO_STACK_LOCATION stack;
+    assert(irp);
+    IoSetNextIrpStackLocation(irp);
+    stack = IoGetCurrentIrpStackLocation(irp);
+    stack->Parameters.DeviceIoControl.InputBufferLength = sizeof(query);
+    stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(out);
+    query.Pin.Property.Id = KSPROPERTY_PIN_DATAINTERSECTION;
+    query.Pin.Property.Flags = KSPROPERTY_TYPE_GET;
+    query.List.Size = sizeof(query) - sizeof(query.Pin);
+    query.List.Count = 2;
+    query.Range = range;
+    query.Range.Flags = KSDATARANGE_ATTRIBUTES;
+    query.Attributes.Size = sizeof(query.Attributes) + sizeof(query.Items);
+    query.Attributes.Count = 2;
+    query.Items[0].Size = query.Items[1].Size = sizeof(KSATTRIBUTE);
+    query.Items[0].Attribute = first;
+    query.Items[1].Attribute = second;
+    listed.Flags = KSDATARANGE_ATTRIBUTES;
+    descriptor.DataRanges = factoryRanges;
+    descriptor.DataRangesCount = 4;
+
+    /* The plain range matches with no attributes and leaves the IRP's
+     * attribute storage alone; the listed range matches the first caller
+     * attribute, so every caller attribute counts and the callback sees
+     * the factory list. A listed range keeps the format's flags. */
+    irp->Tail.Overlay.DriverContext[2] = sentinel;
+    attributeCalls = 0;
+    attributeResults[0] = STATUS_NO_MATCH;
+    attributeResults[1] = STATUS_SUCCESS;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_SUCCESS);
+    assert(attributeCalls == 2 && attributeStorage[0] == sentinel && attributeStorage[1] == &offeredList);
+    assert(out.Flags == (KSDATAFORMAT_ATTRIBUTES | KSDATARANGE_REQUIRED_ATTRIBUTES));
+    assert(query.Items[0].Flags == 0 && query.Items[1].Flags == 0);
+
+    /* A plain factory range's format leaves with the attribute flags
+     * cleared. */
+    irp->Tail.Overlay.DriverContext[2] = sentinel;
+    attributeCalls = 0;
+    attributeResults[0] = STATUS_SUCCESS;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_SUCCESS);
+    assert(attributeCalls == 1 && out.Flags == 0);
+
+    /* The count pass reads only the first caller attribute: with the
+     * matched attribute second, nothing counts and its mark stays. */
+    query.Items[0].Attribute = second;
+    query.Items[1].Attribute = first;
+    attributeCalls = 0;
+    attributeResults[0] = attributeResults[1] = attributeResults[2] = STATUS_NO_MATCH;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_NO_MATCH);
+    assert(attributeCalls == 3);
+    assert(attributeStorage[0] == sentinel && attributeStorage[1] == sentinel && attributeStorage[2] == sentinel);
+    assert(query.Items[0].Flags == 0 && query.Items[1].Flags == 0x80000000UL);
+    query.Items[1].Flags = 0;
+
+    /* An unmatched required factory attribute fails the listed pair; the
+     * list's entry is skipped, not read as a range. */
+    query.Attributes.Count = 1;
+    query.Attributes.Size = sizeof(query.Attributes) + sizeof(KSATTRIBUTE);
+    query.List.Size = sizeof(query) - sizeof(query.Pin) - sizeof(KSATTRIBUTE);
+    attributeCalls = 0;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_NO_MATCH);
+    assert(attributeCalls == 2);
+
+    /* A required caller attribute fails pairs that do not offer it. */
+    query.Range.Flags = KSDATARANGE_ATTRIBUTES | KSDATARANGE_REQUIRED_ATTRIBUTES;
+    query.Items[0].Attribute = first;
+    query.Items[0].Flags = KSATTRIBUTE_REQUIRED;
+    attributeCalls = 0;
+    attributeResults[0] = STATUS_SUCCESS;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_SUCCESS);
+    assert(attributeCalls == 1 && attributeStorage[0] == &offeredList);
+    assert(query.Items[0].Flags == KSATTRIBUTE_REQUIRED);
+
+    /* Without a caller list, a factory list is not consulted unless the
+     * factory range requires attributes. */
+    query.Range.Flags = 0;
+    query.List.Count = 1;
+    query.List.Size = sizeof(query.List) + sizeof(query.Range);
+    attributeCalls = 0;
+    attributeResults[0] = STATUS_NO_MATCH;
+    attributeResults[1] = STATUS_SUCCESS;
+    irp->Tail.Overlay.DriverContext[2] = sentinel;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_SUCCESS);
+    assert(attributeCalls == 2 && attributeStorage[1] == sentinel);
+    listed.Flags |= KSDATARANGE_REQUIRED_ATTRIBUTES;
+    attributeCalls = 0;
+    attributeResults[1] = STATUS_NO_MATCH;
+    attributeResults[2] = STATUS_NO_MATCH;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_NO_MATCH);
+    assert(attributeCalls == 2);
+
+    /* A listed factory range must be followed by its list. */
+    factoryRanges[2] = NULL;
+    attributeCalls = 0;
+    attributeResults[0] = STATUS_NO_MATCH;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_PARAMETER);
+    assert(attributeCalls == 1);
+    factoryRanges[2] = (PKSDATARANGE)(PVOID)&offeredList;
+    descriptor.DataRangesCount = 2;
+    attributeCalls = 0;
+    attributeResults[0] = STATUS_NO_MATCH;
+    assert(KsPinDataIntersection(irp, &query.Pin, &out, 1, &descriptor, callback) == STATUS_INVALID_PARAMETER);
+    assert(attributeCalls == 1);
+    IoFreeIrp(irp);
+    puts("avstream_objects_test: attribute intersection per factory pair as XP SP3");
+}
+
 static VOID pinConnect9x(VOID)
 {
     static const WCHAR prefix[] = KSSTRING_Pin L"\\";
@@ -547,7 +1058,7 @@ static VOID pinConnect9x(VOID)
 
     begin();
     attach();
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    startExpect(STATUS_SUCCESS);
     setupFilter(&filter, L"\\GLOBAL");
     expect(sendMode(IRP_MJ_CREATE, 0, &filter, UserMode), STATUS_SUCCESS, 0);
     setupPin(&pin, &filter, inlineName);
@@ -557,7 +1068,6 @@ static VOID pinConnect9x(VOID)
     pin.FileName.Length = pin.FileName.MaximumLength = sizeof(prefix) - sizeof(WCHAR) + sizeof(request);
     expect(sendMode(IRP_MJ_CREATE, 0, &pin, UserMode), STATUS_INVALID_BUFFER_SIZE, 0);
     use9xMapper = TRUE;
-    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_INVALID_BUFFER_SIZE, 0);
     AvsMapFaultAt = 2;
     expect(sendMode(IRP_MJ_CREATE, 0, &pin, UserMode), STATUS_ACCESS_VIOLATION, 0);
     assert(!AvsMapFaultAt && !pin.FsContext);
@@ -593,16 +1103,19 @@ static VOID faults(VOID)
     addStatus = STATUS_UNSUCCESSFUL;
     assert(driver->DriverExtension->AddDevice(driver, pdo) == STATUS_UNSUCCESSFUL);
     assert(!pdo->AttachedDevice);
+    assert(WkAvsTestUsbRegistrationCount() == 0);
     addStatus = STATUS_SUCCESS;
     attach();
     startStatus = STATUS_UNSUCCESSFUL;
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_UNSUCCESSFUL, 0);
+    startExpect(STATUS_UNSUCCESSFUL);
     assert(!K_InterfacesOn() && !device->Started);
     startStatus = STATUS_SUCCESS;
     K_FailRegisterInterfaceAt = 2;
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_UNSUCCESSFUL, 0);
+    /* The Start IRP carries Start's answer; the PostStart work item then
+     * fails to turn the interfaces on and the device stays stopped. */
+    startExpect(STATUS_SUCCESS);
     assert(!K_InterfacesOn() && !device->Started);
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    startExpect(STATUS_SUCCESS);
     {
         FILE_OBJECT filter, pin;
         WCHAR name[128];
@@ -650,13 +1163,21 @@ static VOID lifecycle(VOID)
     attach();
     startStatus = STATUS_PENDING;
     request = send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL);
-    assert(!request->Completed && request->MarkedPending && !K_InterfacesOn());
+    assert(!request->Completed && request->MarkedPending && pending == request);
+    assert(!device->Started && !K_InterfacesOn());
+    /* XP SP3 0x1e2a5: a pending Start counts as success; PostStart is queued
+     * and the device starts before the minidriver completes the IRP. */
+    K_Settle();
+    assert(!request->Completed && device->Started && K_InterfacesOn() == 2);
     completePending(STATUS_SUCCESS, 0);
     expect(request, STATUS_SUCCESS, 0);
     assert(K_InterfacesOn() == 2);
     assert(KsCreateFilterFactory(fdo, &filterDescriptor, L"dynamic", NULL, 0, NULL, NULL, &factory) == STATUS_SUCCESS);
     assert(K_InterfacesOn() == 4);
     assert(KsFilterFactoryUpdateCacheData(factory, NULL) == STATUS_SUCCESS && AvsCacheWrites == 2);
+    K_FailDisableInterfaceAt = 2;
+    assert(KsFilterFactorySetDeviceClassesState(factory, FALSE) == STATUS_UNSUCCESSFUL);
+    assert(WkAvsObject(factory)->Enabled && K_InterfacesOn() == 3);
     assert(KsFilterFactorySetDeviceClassesState(factory, FALSE) == STATUS_SUCCESS && K_InterfacesOn() == 2);
     assert(KsFreeObjectCreateItemsByContext(device, factory) == STATUS_SUCCESS);
     setupFilter(&filter, L"\\gLoBaL");
@@ -675,6 +1196,10 @@ static VOID lifecycle(VOID)
     pinStatus = STATUS_PENDING;
     request = send(IRP_MJ_CREATE, 0, &pin);
     assert(!request->Completed && !pin.FsContext);
+    KsAcquireControl(filterObject);
+    assert(!KsFilterGetChildPinCount(filterObject, 0));
+    assert(!KsFilterGetFirstChildPin(filterObject, 0));
+    KsReleaseControl(filterObject);
     expect(send(IRP_MJ_CREATE, 0, &second), STATUS_INSUFFICIENT_RESOURCES, 0);
     completePending(STATUS_SUCCESS, 0);
     expect(request, STATUS_SUCCESS, 0);
@@ -720,7 +1245,7 @@ static VOID __cdecl freeBagItem(PVOID data)
     BAG_TEST_ITEM *item = data;
     AVS_OBJECT *owner = WkAvsObject(item->Bag);
     assert(owner && KeGetCurrentIrql() == PASSIVE_LEVEL && !K_SpinLocksHeld());
-    assert(owner->Device->BagLock.Owner != K_ThreadCurrent());
+    assert(WkAvsMutexOwner(&owner->Device->BagLock) != K_ThreadCurrent());
     assert(owner->Device->Control.Owner != K_ThreadCurrent());
     assert(owner->Filter->Control.Owner != K_ThreadCurrent());
     if (item->Pin) {
@@ -807,14 +1332,24 @@ static VOID pinBagClose(BOOLEAN pendClose)
     live = pin.FsContext;
     bag = live->Bag;
 
+    assert(KsAddItemToObjectBag(NULL, &early, NULL) == STATUS_INVALID_PARAMETER);
+    assert(KsAddItemToObjectBag(bag, NULL, NULL) == STATUS_INVALID_PARAMETER);
+    K_FailAllocAt = 1;
+    assert(KsAddItemToObjectBag(bag, &early, NULL) == STATUS_INSUFFICIENT_RESOURCES);
+    K_FailAllocAt = 2;
+    assert(KsAddItemToObjectBag(bag, &early, NULL) == STATUS_INSUFFICIENT_RESOURCES);
+    assert(!KsRemoveItemFromObjectBag(bag, &early, FALSE));
     item = addBagItem(bag, live, pinCloses, &early);
+    assert(KsAddItemToObjectBag(bag, item, freeBagItem) == STATUS_SUCCESS);
+    assert(KsRemoveItemFromObjectBag(bag, item, TRUE) == 2 && !early);
     assert(KsRemoveItemFromObjectBag(bag, item, TRUE) == 1 && early == 1);
     assert(KsRemoveItemFromObjectBag(bag, item, TRUE) == 0);
     item = addBagItem(bag, live, pinCloses, &caller);
     assert(KsRemoveItemFromObjectBag(bag, item, FALSE) == 1 && !caller);
     ExFreePool(item);
 
-    addBagItem(bag, live, pinCloses + 1, &pinOnly);
+    item = addBagItem(bag, live, pinCloses + 1, &pinOnly);
+    assert(KsAddItemToObjectBag(bag, item, freeBagItem) == STATUS_SUCCESS);
     item = addBagItem(filterBag, NULL, pinCloses + 1, &shared);
     assert(KsAddItemToObjectBag(bag, item, freeBagItem) == STATUS_SUCCESS);
     item = addBagItem(bag, live, pinCloses + 1, &lastAtPin);
@@ -889,6 +1424,7 @@ static VOID controls(VOID)
     expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
     object = filter.FsContext;
     old = object->Descriptor;
+    assert(KsMergeAutomationTables(NULL, &malformed, NULL, object->Bag) == STATUS_INVALID_PARAMETER);
     malformed.PropertyItemSize = 4;
     assert(KsMergeAutomationTables(&merged, &malformed, NULL, object->Bag) == STATUS_INVALID_PARAMETER && !merged);
     K_FailAllocAt = 1;
@@ -901,6 +1437,19 @@ static VOID controls(VOID)
     assert(merged->PropertySets[0].PropertyItem[0].GetPropertyHandler == property);
     assert(((const LONG_ITEM *)merged->PropertySets[0].PropertyItem)[0].Tail[1] == 0x713);
     assert(((const LONG_ITEM *)merged->PropertySets[0].PropertyItem)[2].Item.PropertyId == 3);
+    {
+        PKSAUTOMATION_TABLE prior = merged;
+        long live = K_PoolLive();
+        assert(KsMergeAutomationTables(&merged, NULL, NULL, object->Bag) == STATUS_SUCCESS);
+        assert(merged == prior && K_PoolLive() == live);
+        K_FailAllocAt = 2;
+        assert(KsMergeAutomationTables(&merged, prior, prior, object->Bag) == STATUS_INSUFFICIENT_RESOURCES);
+        assert(merged == prior && K_PoolLive() == live);
+        assert(KsMergeAutomationTables(&merged, prior, prior, object->Bag) == STATUS_SUCCESS);
+        assert(merged != prior && K_PoolLive() == live);
+        assert(WkAvsGuid(merged->PropertySets[0].Set, &custom));
+        assert(merged->PropertySets[0].PropertiesCount == 3);
+    }
     assert(KsFilterCreatePinFactory(object, pins, &pinId) == STATUS_SUCCESS && pinId == 1);
     assert(object->Descriptor != old && old->PinDescriptorsCount == 1 && object->Descriptor->PinDescriptorsCount == 2);
     block = WkAvsAlloc(sizeof(ULONG));
@@ -908,12 +1457,21 @@ static VOID controls(VOID)
     assert(KsAddItemToObjectBag(object->Bag, block, NULL) == STATUS_SUCCESS);
     assert(KsAddItemToObjectBag(device->Bag, block, NULL) == STATUS_SUCCESS);
     changed = block;
+    assert(_KsEdit(NULL, &changed, sizeof(ULONG), sizeof(ULONG), 0x456) == STATUS_INVALID_PARAMETER);
+    assert(_KsEdit(object->Bag, NULL, sizeof(ULONG), sizeof(ULONG), 0x456) == STATUS_INVALID_PARAMETER);
+    assert(_KsEdit(object->Bag, &changed, 0, sizeof(ULONG), 0x456) == STATUS_INVALID_PARAMETER);
     K_FailAllocAt = 2;
     assert(_KsEdit(object->Bag, &changed, 2 * sizeof(ULONG), sizeof(ULONG), 0x456) == STATUS_INSUFFICIENT_RESOURCES);
     assert(changed == block && *(ULONG *)block == 71);
     assert(_KsEdit(object->Bag, &changed, 2 * sizeof(ULONG), sizeof(ULONG), 0x456) == STATUS_SUCCESS);
     assert(changed != block && *(ULONG *)changed == 71 && ((ULONG *)changed)[1] == 0);
     assert(KsRemoveItemFromObjectBag(device->Bag, block, TRUE) == 1);
+    assert(K_PoolTag(changed) == 0x456);
+    block = changed;
+    assert(KsAddItemToObjectBag(object->Bag, block, NULL) == STATUS_SUCCESS);
+    assert(_KsEdit(object->Bag, &changed, 2 * sizeof(ULONG), 2 * sizeof(ULONG), 0x894) == STATUS_SUCCESS);
+    assert(changed != block && *(ULONG *)changed == 71 && K_PoolTag(changed) == 0x894);
+    assert(KsRemoveItemFromObjectBag(object->Bag, block, TRUE) == 1);
     calls = propertyCalls;
     expect(ioctl(&filter, IOCTL_KS_PROPERTY, &id, sizeof(id), NULL, 0, KernelMode), STATUS_BUFFER_OVERFLOW, sizeof(out));
     expect(ioctl(&filter, IOCTL_KS_PROPERTY, &id, sizeof(id), &out, 2, KernelMode), STATUS_BUFFER_TOO_SMALL, 0);
@@ -1023,6 +1581,53 @@ static BOOLEAN NTAPI removeDuringMatch(PVOID context, PKSEVENT_ENTRY entry)
     K_Yield();
     assert(!eventCleanupFinished);
     return TRUE;
+}
+
+static VOID eventPublication(VOID)
+{
+    FILE_OBJECT file;
+    PKSFILTER filter;
+    KEVENT target;
+    KSEVENTDATA event = {.NotificationType = KSEVENTF_EVENT_OBJECT};
+    KSIDENTIFIER id = {.Set = custom, .Id = 1, .Flags = KSEVENT_TYPE_ENABLE};
+    unsigned removed = eventRemoves;
+    beginStarted();
+    setupFilter(&file, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &file), STATUS_SUCCESS, 0);
+    filter = KsGetObjectFromFileObject(&file);
+    assert(filter);
+    KeInitializeEvent(&target, NotificationEvent, FALSE);
+    event.EventObject.Event = &target;
+
+    eventAddCheck = 1;
+    expect(ioctl(&file, IOCTL_KS_ENABLE_EVENT, &id, sizeof(id), &event, sizeof(event), KernelMode), STATUS_SUCCESS, 0);
+    assert(target.State);
+    expect(ioctl(&file, IOCTL_KS_DISABLE_EVENT, &event, sizeof(event), NULL, 0, KernelMode), STATUS_SUCCESS, 0);
+    assert(eventRemoves == ++removed);
+
+    KeClearEvent(&target);
+    eventAddCheck = 2;
+    expect(ioctl(&file, IOCTL_KS_ENABLE_EVENT, &id, sizeof(id), &event, sizeof(event), KernelMode), STATUS_UNSUCCESSFUL, 0);
+    assert(target.State && eventRemoves == removed);
+    KeClearEvent(&target);
+    KsGenerateEvents(filter, &custom, 1, 0, NULL, NULL, NULL);
+    assert(!target.State);
+
+    eventAddCheck = 3;
+    id.Flags = KSEVENT_TYPE_ONESHOT;
+    expect(ioctl(&file, IOCTL_KS_ENABLE_EVENT, &id, sizeof(id), &event, sizeof(event), KernelMode), STATUS_SUCCESS, 0);
+    assert(!target.State && eventRemoves == ++removed);
+
+    KeClearEvent(&target);
+    eventAddCheck = 4;
+    id.Flags = KSEVENT_TYPE_ENABLE;
+    expect(ioctl(&file, IOCTL_KS_ENABLE_EVENT, &id, sizeof(id), &event, sizeof(event), KernelMode), STATUS_DELETE_PENDING, 0);
+    assert(!target.State && eventRemoves == removed);
+    eventAddCheck = 0;
+    expect(send(IRP_MJ_CLOSE, 0, &file), STATUS_SUCCESS, 0);
+    assert(eventRemoves == removed);
+    end();
+    puts("avstream_objects_test: immediate event publication, one-shot retirement and rollback passed");
 }
 
 static VOID eventRundown(VOID)
@@ -1135,20 +1740,91 @@ static VOID sendPower(UCHAR minor, DEVICE_POWER_STATE state)
     expect(irp, STATUS_SUCCESS, 0);
 }
 
+typedef struct {
+    AVS_OBJECT *Object;
+    BOOLEAN Reentered;
+} RECURSIVE_CONTROL;
+
+static VOID acquireControlTwice(PVOID context)
+{
+    RECURSIVE_CONTROL *test = context;
+    AVS_OBJECT *object = test->Object;
+    if (object->Type == AvsDevice) {
+        KsAcquireDevice(&object->Public.Device);
+        KsAcquireDevice(&object->Public.Device);
+        test->Reentered = TRUE;
+        KsReleaseDevice(&object->Public.Device);
+    } else {
+        KsAcquireControl(&object->Public.Filter);
+        KsAcquireControl(&object->Public.Filter);
+        test->Reentered = TRUE;
+        KsReleaseControl(&object->Public.Filter);
+    }
+}
+
+static VOID checkNonrecursiveControl(PVOID object)
+{
+    RECURSIVE_CONTROL test = { WkAvsObject(object), FALSE };
+    AVS_CONTROL_MUTEX *mutex = &test.Object->Control;
+    KT *thread = K_Spawn("recursive control", acquireControlTwice, &test);
+    K_Settle();
+    assert(!test.Reentered && !K_Ended(thread) && mutex->Owner == thread);
+    /* Give the deliberately stuck waiter its token so the fixture can exit. */
+    KeSetEvent(&mutex->Available, IO_NO_INCREMENT, FALSE);
+    K_Settle();
+    assert(test.Reentered && K_Ended(thread) && !mutex->Owner && mutex->Available.State);
+}
+
 static VOID deviceMutex(VOID)
 {
+    FILE_OBJECT filter;
     PKSFILTERFACTORY factory;
     unsigned starts = postStarts;
     beginStarted();
     assert(postStarts == starts + 1);
+    KsAcquireDevice(device);
+    assertDeviceMutex(device);
     assert(KsCreateFilterFactory(fdo, &filterDescriptor, L"power", NULL, 0,
                                  factorySleep, factoryWake, &factory) == STATUS_SUCCESS);
+    assertDeviceMutex(device);
+    KsReleaseDevice(device);
+    assert(WkAvsObject(device)->Control.Available.State);
+    checkNonrecursiveControl(device);
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    checkNonrecursiveControl(filter.FsContext);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_PNP, IRP_MN_QUERY_STOP_DEVICE, NULL), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_PNP, IRP_MN_QUERY_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
     sendPower(IRP_MN_QUERY_POWER, PowerDeviceD3);
     sendPower(IRP_MN_SET_POWER, PowerDeviceD3);
     sendPower(IRP_MN_SET_POWER, PowerDeviceD0);
     assert(queryStops == 1 && queryRemoves == 1 && queryPowers == 1 && setPowers == 2 && sleeps == 1 && wakes == 1);
+    end();
+}
+
+static VOID factoryFreeOnStop(VOID)
+{
+    PKSFILTERFACTORY factory, replacement;
+    FILE_OBJECT filter, another;
+    beginStarted();
+    assert(KsCreateFilterFactory(fdo, &filterDescriptor, L"transient", NULL, KSCREATE_ITEM_FREEONSTOP,
+                                 NULL, NULL, &factory) == STATUS_SUCCESS);
+    setupFilter(&filter, L"transient");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_PNP, IRP_MN_STOP_DEVICE, NULL), STATUS_SUCCESS, 0);
+    assert(filter.FsContext && KsGetParent(filter.FsContext) == factory);
+    assert(KsFilterFactorySetDeviceClassesState(KsGetFirstChild(device), TRUE) == STATUS_DEVICE_NOT_READY);
+    startExpect(STATUS_SUCCESS);
+    assert(KsFilterFactorySetDeviceClassesState(factory, TRUE) == STATUS_DELETE_PENDING);
+    setupFilter(&another, L"transient");
+    expect(send(IRP_MJ_CREATE, 0, &another), STATUS_OBJECT_NAME_NOT_FOUND, 0);
+    assert(KsCreateFilterFactory(fdo, &filterDescriptor, L"transient", NULL, 0,
+                                 NULL, NULL, &replacement) == STATUS_SUCCESS);
+    assert(replacement != factory);
+    expect(send(IRP_MJ_CREATE, 0, &another), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &another), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
     end();
 }
 
@@ -1178,6 +1854,21 @@ static VOID pinDescriptors(VOID)
     assert(((PKSFILTER)filter.FsContext)->Descriptor == &malformed);
     expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
 
+    malformed.PinDescriptorSize = 0;
+    assert(KsCreateFilterFactory(fdo, &malformed, L"empty", NULL, 0, NULL, NULL, &factory) == STATUS_SUCCESS);
+    setupFilter(&filter, L"empty");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    KsAcquireControl(filter.FsContext);
+    K_FailAllocAt = 1;
+    assert(KsFilterCreatePinFactory(filter.FsContext, pins, &id) == STATUS_INSUFFICIENT_RESOURCES && id == 0x42);
+    assert(KsFilterCreatePinFactory(filter.FsContext, pins, &id) == STATUS_SUCCESS && id == 0);
+    assert(((PKSFILTER)filter.FsContext)->Descriptor->PinDescriptorSize == sizeof(*pins));
+    KsReleaseControl(filter.FsContext);
+    setupPin(&pin, &filter, name);
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+
     descriptor.PinDescriptors = &extended.Base;
     descriptor.PinDescriptorSize = sizeof(extended);
     assert(KsCreateFilterFactory(fdo, &descriptor, L"extended", NULL, 0, NULL, NULL, &factory) == STATUS_SUCCESS);
@@ -1193,6 +1884,49 @@ static VOID pinDescriptors(VOID)
     assert(table[0].Tail[0] == 0x417 && !table[1].Tail[0] && !table[1].Tail[1]);
     assert(KsFilterCreatePinFactory(filter.FsContext, &table[1].Base, &id) == STATUS_SUCCESS && id == 2);
     expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
+static VOID pinSiblingReservation(VOID)
+{
+    KSPIN_DESCRIPTOR_EX desc = pins[0];
+    FILE_OBJECT filter, first, reserved, last;
+    WCHAR names[3][128];
+    PKSFILTER live;
+    PIRP request;
+    ULONG id;
+
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    live = filter.FsContext;
+    desc.InstancesPossible = 3;
+    assert(KsFilterCreatePinFactory(live, &desc, &id) == STATUS_SUCCESS);
+    setupPinTo(&first, &filter, names[0], id, NULL, &range);
+    setupPinTo(&reserved, &filter, names[1], id, NULL, &range);
+    setupPinTo(&last, &filter, names[2], id, NULL, &range);
+    expect(send(IRP_MJ_CREATE, 0, &first), STATUS_SUCCESS, 0);
+    pinStatus = STATUS_PENDING;
+    request = send(IRP_MJ_CREATE, 0, &reserved);
+    pinStatus = STATUS_SUCCESS;
+    assert(!request->Completed && !reserved.FsContext);
+    expect(send(IRP_MJ_CREATE, 0, &last), STATUS_SUCCESS, 0);
+    KsAcquireControl(first.FsContext);
+    assert(WkAvsObject(live)->Control.Owner == K_ThreadCurrent());
+    assert(KsFilterGetChildPinCount(live, id) == 2);
+    assert(KsFilterGetFirstChildPin(live, id) == first.FsContext);
+    assert(KsPinGetNextSiblingPin(first.FsContext) == last.FsContext);
+    KsReleaseControl(live);
+    completePending(STATUS_SUCCESS, 0);
+    expect(request, STATUS_SUCCESS, 0);
+    assert(KsFilterGetChildPinCount(live, id) == 3);
+    assert(KsPinGetNextSiblingPin(first.FsContext) == reserved.FsContext);
+    assert(KsPinGetNextSiblingPin(reserved.FsContext) == last.FsContext);
+    assert(!KsPinGetNextSiblingPin(last.FsContext));
+    expect(send(IRP_MJ_CLOSE, 0, &first), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &reserved), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &last), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
     end();
 }
@@ -1260,6 +1994,382 @@ struct TEST_CONTROL {
     } *Vtbl;
 };
 
+NTSTATUS NTAPI KsQueryInformationFile(PFILE_OBJECT, PVOID, ULONG, FILE_INFORMATION_CLASS);
+
+static unsigned fastQueries, irpQueries;
+static BOOLEAN fastHandlesQuery;
+
+static BOOLEAN NTAPI fastBasic(PFILE_OBJECT file, BOOLEAN wait, FILE_BASIC_INFORMATION *info,
+                               PIO_STATUS_BLOCK io, PDEVICE_OBJECT related)
+{
+    assert(file->DeviceObject == related && wait);
+    ++fastQueries;
+    if (!fastHandlesQuery) return FALSE;
+    info->FileAttributes = 17;
+    io->Status = STATUS_SUCCESS;
+    return TRUE;
+}
+
+static BOOLEAN NTAPI fastStandard(PFILE_OBJECT file, BOOLEAN wait, FILE_STANDARD_INFORMATION *info,
+                                  PIO_STATUS_BLOCK io, PDEVICE_OBJECT related)
+{
+    assert(file->DeviceObject == related && wait);
+    ++fastQueries;
+    if (!fastHandlesQuery) return FALSE;
+    info->NumberOfLinks = 9;
+    io->Status = STATUS_NOT_SUPPORTED;
+    return TRUE;
+}
+
+static NTSTATUS NTAPI queryByIrp(PDEVICE_OBJECT dev, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    assert(stack->FileObject->DeviceObject == dev && irp->RequestorMode == KernelMode);
+    assert(stack->Parameters.QueryFile.Length && irp->AssociatedIrp.SystemBuffer);
+    ++irpQueries;
+    irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+    IoCompleteRequest(irp, 0);
+    return STATUS_INVALID_DEVICE_REQUEST;
+}
+
+NTSTATUS NTAPI KsReadFile(PFILE_OBJECT, PKEVENT, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG, KPROCESSOR_MODE);
+NTSTATUS NTAPI KsWriteFile(PFILE_OBJECT, PKEVENT, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG, KPROCESSOR_MODE);
+NTSTATUS NTAPI KsSynchronousIoControlDevice(PFILE_OBJECT, KPROCESSOR_MODE, ULONG, PVOID, ULONG, PVOID, ULONG, PULONG);
+
+static KPROCESSOR_MODE filePreviousMode, fileMode;
+static KEVENT *fileEvent;
+static unsigned fileFastCalls, fileIrpCalls, fileProbes, fileRefs;
+static BOOLEAN fileFastHandled;
+static NTSTATUS fileFastStatus, fileProbeStatus;
+static UCHAR fileMajor, fileBuffer[8];
+static unsigned fileLength;
+static PIRP pendingFileIrp;
+static PKEVENT fileWaitTarget;
+static KT *fileWaitThread;
+static unsigned fileWaits;
+static int filePend;
+static ULONG *fileReturned;
+static char filePort;
+
+KPROCESSOR_MODE ExGetPreviousMode(VOID) { return filePreviousMode; }
+KPROCESSOR_MODE NTAPI KeGetPreviousMode(VOID) { return filePreviousMode; }
+
+#ifdef WK_AVS_TEST_EARLY_FILE
+static ULONG fileUserProbeLimit = 0x7fff0000UL;
+
+ULONG WkAvsTestUserProbeLimit(VOID) { return fileUserProbeLimit; }
+NTSTATUS WkAvsTestProbeReadRange(PVOID buffer, ULONG length, ULONG alignment)
+    __attribute__((weak));
+
+static VOID earlyFileProbePaths(VOID)
+{
+    KEVENT event;
+    FILE_OBJECT file = {0};
+    IO_STATUS_BLOCK io = {0};
+
+    assert(WkAvsTestProbeReadRange);
+    assert(WkAvsTestProbeReadRange((PVOID)0xffffffffUL, 0, 4) == STATUS_SUCCESS);
+    assert(WkAvsTestProbeReadRange((PVOID)0xffffffffUL, 2, 4) == STATUS_DATATYPE_MISALIGNMENT);
+    assert(WkAvsTestProbeReadRange((PVOID)0xfffffff8UL, 16, 4) == STATUS_ACCESS_VIOLATION);
+    assert(WkAvsTestProbeReadRange((PVOID)0x7ffefffcUL, 4, 4) == STATUS_SUCCESS);
+    assert(WkAvsTestProbeReadRange((PVOID)0x7ffefffcUL, 5, 4) == STATUS_ACCESS_VIOLATION);
+    assert(WkAvsTestProbeReadRange((PVOID)0x7fff0000UL, 1, 1) == STATUS_ACCESS_VIOLATION);
+    fileUserProbeLimit = 0xbfff0000UL;
+    assert(WkAvsTestProbeReadRange((PVOID)0x80000000UL, 1, 1) == STATUS_SUCCESS);
+    assert(WkAvsTestProbeReadRange((PVOID)0xbffeffffUL, 1, 1) == STATUS_SUCCESS);
+    assert(WkAvsTestProbeReadRange((PVOID)0xbffeffffUL, 2, 1) == STATUS_ACCESS_VIOLATION);
+    fileUserProbeLimit = 0;
+    assert(WkAvsTestProbeReadRange((PVOID)0x7fff0000UL, 1, 1) == STATUS_NOT_SUPPORTED);
+    fileUserProbeLimit = 0x7fff0000UL;
+
+    KeInitializeEvent(&event, NotificationEvent, TRUE);
+    KeInitializeEvent(&file.Event, NotificationEvent, TRUE);
+    assert(KsWriteFile(&file, &event, NULL, &io, (PVOID)0x7fff0000UL, 1, 0,
+                       UserMode) == STATUS_ACCESS_VIOLATION);
+    assert(!event.State && file.Event.State);
+    puts("avstream_objects_test: early NT user probe boundaries and refusal paths passed");
+}
+#endif
+
+NTSTATUS WkAvsTestProbeFileBuffer(PVOID buffer, ULONG length, BOOLEAN writeAccess)
+{
+    assert(buffer == fileBuffer && length == sizeof(fileBuffer));
+    assert(writeAccess == (fileMajor == IRP_MJ_READ));
+    assert(!fileEvent || !fileEvent->State);
+    ++fileProbes;
+    return fileProbeStatus;
+}
+
+static BOOLEAN NTAPI fastTransfer(PFILE_OBJECT file, PLARGE_INTEGER offset, ULONG length,
+                                  BOOLEAN wait, ULONG key, PVOID buffer, PIO_STATUS_BLOCK io,
+                                  PDEVICE_OBJECT dev)
+{
+    assert(dev == file->DeviceObject && offset == &file->CurrentByteOffset && offset->QuadPart == 123);
+    assert(wait && key == 19 && buffer == fileBuffer && length == fileLength);
+    assert(file->Event.State && (!fileEvent || !fileEvent->State));
+    ++fileFastCalls;
+    io->Status = fileFastStatus;
+    io->Information = 5;
+    return fileFastHandled;
+}
+
+static BOOLEAN NTAPI fastRead(PFILE_OBJECT file, PLARGE_INTEGER offset, ULONG length,
+                              BOOLEAN wait, ULONG key, PVOID buffer, PIO_STATUS_BLOCK io, PDEVICE_OBJECT dev)
+{
+    assert(fileMajor == IRP_MJ_READ);
+    return fastTransfer(file, offset, length, wait, key, buffer, io, dev);
+}
+
+static BOOLEAN NTAPI fastWrite(PFILE_OBJECT file, PLARGE_INTEGER offset, ULONG length,
+                               BOOLEAN wait, ULONG key, PVOID buffer, PIO_STATUS_BLOCK io, PDEVICE_OBJECT dev)
+{
+    assert(fileMajor == IRP_MJ_WRITE);
+    return fastTransfer(file, offset, length, wait, key, buffer, io, dev);
+}
+
+static BOOLEAN NTAPI fastControl(PFILE_OBJECT file, BOOLEAN wait, PVOID in, ULONG inSize,
+                                 PVOID out, ULONG outSize, ULONG code, PIO_STATUS_BLOCK io, PDEVICE_OBJECT dev)
+{
+    assert(fileMajor == IRP_MJ_DEVICE_CONTROL && dev == file->DeviceObject && wait);
+    assert(in == fileBuffer && inSize == 2 && out == fileBuffer + 2 && outSize == 6 && code == 3);
+    assert(*fileReturned == 99);
+    ++fileFastCalls;
+    io->Status = fileFastStatus;
+    io->Information = 6;
+    return fileFastHandled;
+}
+
+VOID AvsObserveFileWait(PVOID object, KWAIT_REASON reason, KPROCESSOR_MODE mode, BOOLEAN alertable,
+                        PLARGE_INTEGER timeout)
+{
+    if (!fileWaitTarget || K_ThreadCurrent() != fileWaitThread) return;
+    assert(object == fileWaitTarget && !alertable && !timeout);
+    if (fileMajor == IRP_MJ_DEVICE_CONTROL)
+        assert(reason == Suspended && mode == KernelMode);
+    else
+        assert(reason == Executive && mode == fileMode);
+    ++fileWaits;
+}
+
+static VOID completeFile(PVOID context)
+{
+    PIRP irp = context;
+    PIO_STATUS_BLOCK io = irp->UserIosb;
+    pendingFileIrp = NULL;
+    irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+    irp->IoStatus.Information = 3;
+    IoCompleteRequest(irp, 0);
+    /* Give the two status locations distinct values to verify the wait source. */
+    if (fileWaitTarget && fileMajor != IRP_MJ_DEVICE_CONTROL) io->Status = STATUS_UNSUCCESSFUL;
+    fileWaitTarget = NULL;
+}
+
+static NTSTATUS NTAPI dispatchFile(PDEVICE_OBJECT dev, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    PFILE_OBJECT file = stack->FileObject;
+    assert(file && dev == file->DeviceObject && stack->MajorFunction == fileMajor);
+    assert(irp->RequestorMode == fileMode && irp->Tail.Overlay.OriginalFileObject == file);
+    assert(!stack->CompletionRoutine);
+    assert(AvsReferences == fileRefs + 1 + (fileEvent != NULL));
+    if (fileMajor == IRP_MJ_DEVICE_CONTROL) {
+        assert(irp->Flags & IRP_SYNCHRONOUS_API);
+        assert(irp->UserEvent && !irp->UserEvent->State && *fileReturned == 99);
+        assert(stack->Parameters.DeviceIoControl.IoControlCode == 3);
+    } else {
+        assert(!file->Event.State && irp->UserEvent == fileEvent);
+        assert(irp->Overlay.AsynchronousParameters.UserApcContext == &filePort);
+        assert(stack->Parameters.Read.Key == 19 && stack->Parameters.Read.Length == fileLength);
+        assert(stack->Parameters.Read.ByteOffset.QuadPart == 123 && irp->UserBuffer == fileBuffer);
+    }
+    ++fileIrpCalls;
+    if (filePend) {
+        pendingFileIrp = irp;
+        if (filePend == 1) {
+            fileWaitThread = K_ThreadCurrent();
+            fileWaitTarget = fileMajor == IRP_MJ_DEVICE_CONTROL ? irp->UserEvent : &file->Event;
+            K_Spawn("file completion", completeFile, irp);
+        }
+        return STATUS_PENDING;
+    }
+    completeFile(irp);
+    return STATUS_INVALID_DEVICE_REQUEST;
+}
+
+static VOID fileTransferPaths(VOID)
+{
+    typedef NTSTATUS (NTAPI *TRANSFER)(PFILE_OBJECT, PKEVENT, PVOID, PIO_STATUS_BLOCK, PVOID,
+                                      ULONG, ULONG, KPROCESSOR_MODE);
+    const TRANSFER transfer[] = { KsReadFile, KsWriteFile };
+    const NTSTATUS fastResults[] = { STATUS_SUCCESS, STATUS_BUFFER_OVERFLOW, STATUS_END_OF_FILE,
+                                     STATUS_NOT_SUPPORTED, STATUS_SUCCESS };
+    FAST_IO_DISPATCH table = { .FastIoRead = fastRead, .FastIoWrite = fastWrite,
+                               .FastIoDeviceControl = fastControl };
+    FILE_OBJECT file = {0};
+    KEVENT event;
+    IO_STATUS_BLOCK io;
+    ULONG returned;
+    unsigned initialIrps, i, j;
+
+    beginStarted();
+    file.DeviceObject = fdo;
+    file.CurrentByteOffset.QuadPart = 123;
+    driver->FastIoDispatch = &table;
+    driver->MajorFunction[IRP_MJ_READ] = dispatchFile;
+    driver->MajorFunction[IRP_MJ_WRITE] = dispatchFile;
+    driver->MajorFunction[IRP_MJ_DEVICE_CONTROL] = dispatchFile;
+    initialIrps = AvsIrps;
+    fileRefs = AvsReferences;
+    fileLength = sizeof(fileBuffer);
+
+    for (i = 0; i < 2; ++i) {
+        fileMajor = i ? IRP_MJ_WRITE : IRP_MJ_READ;
+        file.Flags = FO_SYNCHRONOUS_IO;
+        file.PrivateCacheMap = &file;
+        fileEvent = &event;
+        fileMode = UserMode;
+        filePreviousMode = UserMode;
+        for (j = 0; j < sizeof(fastResults) / sizeof(fastResults[0]); ++j) {
+            BOOLEAN accepted = j == 0 || (!i && j < 3);
+            KeInitializeEvent(&event, NotificationEvent, TRUE);
+            KeInitializeEvent(&file.Event, NotificationEvent, TRUE);
+            fileFastCalls = fileIrpCalls = fileProbes = 0;
+            fileFastStatus = fastResults[j];
+            fileFastHandled = j != 4;
+            assert(transfer[i](&file, &event, &filePort, &io, fileBuffer, fileLength, 19, fileMode) ==
+                   (accepted ? fastResults[j] : STATUS_INVALID_DEVICE_REQUEST));
+            assert(fileFastCalls == 1 && fileIrpCalls == !accepted && fileProbes == 1);
+            assert(io.Information == (accepted ? 5U : 3U) && event.State == !accepted);
+            assert(AvsReferences == fileRefs && AvsIrps == initialIrps);
+        }
+
+        fileProbeStatus = STATUS_ACCESS_VIOLATION;
+        KeInitializeEvent(&file.Event, NotificationEvent, TRUE);
+        KeInitializeEvent(&event, NotificationEvent, TRUE);
+        fileFastCalls = fileIrpCalls = fileProbes = 0;
+        assert(transfer[i](&file, &event, &filePort, &io, fileBuffer, fileLength, 19, fileMode) == fileProbeStatus);
+        assert(file.Event.State && !event.State && !fileFastCalls && !fileIrpCalls && fileProbes == 1);
+        fileProbeStatus = STATUS_SUCCESS;
+        fileMode = KernelMode;
+        AvsFailIrpAt = 1;
+        assert(transfer[i](&file, &event, &filePort, &io, fileBuffer, fileLength, 19, fileMode) == STATUS_INSUFFICIENT_RESOURCES);
+        assert(!AvsFailIrpAt && !file.Event.State && !fileFastCalls && !fileIrpCalls && fileProbes == 1);
+        assert(AvsReferences == fileRefs && AvsIrps == initialIrps);
+
+        filePreviousMode = KernelMode;
+        fileFastStatus = STATUS_SUCCESS;
+        fileFastHandled = TRUE;
+        KeInitializeEvent(&file.Event, NotificationEvent, TRUE);
+        KeInitializeEvent(&event, NotificationEvent, TRUE);
+        assert(transfer[i](&file, &event, &filePort, &io, fileBuffer, fileLength, 19, fileMode) == STATUS_SUCCESS);
+        assert(fileFastCalls == 1 && !fileIrpCalls && fileProbes == 1);
+        fileFastCalls = 0;
+
+        file.PrivateCacheMap = NULL;
+        filePreviousMode = KernelMode;
+        fileMode = UserMode;
+        fileEvent = NULL;
+        filePend = 1;
+        file.FinalStatus = STATUS_PENDING;
+        fileLength = 0;
+        assert(transfer[i](&file, NULL, &filePort, &io, fileBuffer, fileLength, 19, fileMode) == STATUS_INVALID_DEVICE_REQUEST);
+        assert(!pendingFileIrp && file.Event.State && file.FinalStatus == STATUS_INVALID_DEVICE_REQUEST);
+        assert(io.Status == STATUS_UNSUCCESSFUL && fileWaits == i + 1);
+        assert(!fileFastCalls && fileIrpCalls == 1 && fileProbes == 1);
+        file.Flags = 0;
+        filePend = 2;
+        fileLength = sizeof(fileBuffer);
+        assert(transfer[i](&file, NULL, &filePort, &io, fileBuffer, fileLength, 19, fileMode) == STATUS_PENDING);
+        assert(pendingFileIrp && AvsReferences == fileRefs + 1 && AvsIrps == initialIrps + 1);
+        completeFile(pendingFileIrp);
+        assert(AvsReferences == fileRefs && AvsIrps == initialIrps);
+        filePend = 0;
+    }
+
+    fileMajor = IRP_MJ_DEVICE_CONTROL;
+    fileReturned = &returned;
+    for (i = 0; i < 7; ++i) {
+        NTSTATUS expected = STATUS_INVALID_DEVICE_REQUEST;
+        fileFastCalls = fileIrpCalls = fileProbes = 0;
+        fileMode = i < 2 ? UserMode : KernelMode;
+        filePreviousMode = i == 2 ? UserMode : KernelMode;
+        fileFastHandled = i == 0;
+        fileFastStatus = STATUS_NOT_SUPPORTED;
+        filePend = i == 5;
+        returned = 99;
+        if (i == 3) driver->FastIoDispatch = NULL;
+        if (i == 4) {
+            driver->FastIoDispatch = &table;
+            table.FastIoDeviceControl = NULL;
+        }
+        if (i == 6) {
+            AvsFailIrpAt = 1;
+            expected = STATUS_INSUFFICIENT_RESOURCES;
+        }
+        if (i == 0) expected = fileFastStatus;
+        assert(KsSynchronousIoControlDevice(&file, fileMode, 3, fileBuffer, 2,
+                                            fileBuffer + 2, 6, &returned) == expected);
+        assert(returned == (i == 0 ? 6U : (i == 6 ? 99U : 3U)));
+        assert(fileFastCalls == (i < 2) && fileIrpCalls == (i != 0 && i != 6) && !fileProbes);
+        assert(!pendingFileIrp && !AvsFailIrpAt && AvsReferences == fileRefs && AvsIrps == initialIrps);
+    }
+    assert(fileWaits == 3);
+    driver->FastIoDispatch = NULL;
+    end();
+    puts("avstream_objects_test: KS file transfer and synchronous IOCTL paths passed");
+}
+
+static VOID fileQueryPaths(VOID)
+{
+    PDRIVER_DISPATCH saved;
+    PFAST_IO_DISPATCH savedFastIo;
+    FAST_IO_DISPATCH table = { .SizeOfFastIoDispatch = sizeof(table),
+                               .FastIoQueryBasicInfo = fastBasic, .FastIoQueryStandardInfo = fastStandard };
+    FILE_BASIC_INFORMATION basic = {0};
+    FILE_STANDARD_INFORMATION standard = {0};
+    FILE_OBJECT file = {0};
+    unsigned initialIrps;
+    /* FAST_IO_DISPATCH has three callbacks before the query callbacks. */
+    _Static_assert(FIELD_OFFSET(FAST_IO_DISPATCH, FastIoQueryBasicInfo) == 4 * sizeof(void *),
+                   "Fast I/O basic query slot");
+    _Static_assert(FIELD_OFFSET(FAST_IO_DISPATCH, FastIoQueryStandardInfo) == 5 * sizeof(void *),
+                   "Fast I/O standard query slot");
+    beginStarted();
+    file.DeviceObject = fdo;
+    saved = driver->MajorFunction[IRP_MJ_QUERY_INFORMATION];
+    savedFastIo = driver->FastIoDispatch;
+    driver->MajorFunction[IRP_MJ_QUERY_INFORMATION] = queryByIrp;
+    driver->FastIoDispatch = &table;
+    initialIrps = AvsIrps;
+    fastHandlesQuery = TRUE;
+    assert(KsQueryInformationFile(&file, &basic, sizeof(basic), FileBasicInformation) == STATUS_SUCCESS);
+    assert(basic.FileAttributes == 17 && fastQueries == 1 && !irpQueries && AvsIrps == initialIrps);
+    assert(KsQueryInformationFile(&file, &standard, sizeof(standard), FileStandardInformation) == STATUS_NOT_SUPPORTED);
+    assert(standard.NumberOfLinks == 9 && fastQueries == 2 && !irpQueries && AvsIrps == initialIrps);
+
+    fastHandlesQuery = FALSE;
+    assert(KsQueryInformationFile(&file, &basic, sizeof(basic), FileBasicInformation) == STATUS_INVALID_DEVICE_REQUEST);
+    assert(AvsIrps == initialIrps && fastQueries == 3 && irpQueries == 1);
+    assert(KsQueryInformationFile(&file, &basic, sizeof(basic) - 1, FileBasicInformation) == STATUS_INVALID_DEVICE_REQUEST);
+    assert(fastQueries == 3 && irpQueries == 2);
+    table.SizeOfFastIoDispatch = FIELD_OFFSET(FAST_IO_DISPATCH, FastIoQueryStandardInfo);
+    assert(KsQueryInformationFile(&file, &standard, sizeof(standard), FileStandardInformation) == STATUS_INVALID_DEVICE_REQUEST);
+    assert(fastQueries == 3 && irpQueries == 3);
+    table.FastIoQueryBasicInfo = NULL;
+    assert(KsQueryInformationFile(&file, &basic, sizeof(basic), FileBasicInformation) == STATUS_INVALID_DEVICE_REQUEST);
+    assert(fastQueries == 3 && irpQueries == 4);
+    driver->FastIoDispatch = NULL;
+    AvsFailIrpAt = 1;
+    assert(KsQueryInformationFile(&file, &basic, sizeof(basic), FileBasicInformation) == STATUS_INSUFFICIENT_RESOURCES);
+    assert(!AvsFailIrpAt);
+    assert(KsQueryInformationFile(&file, &basic, 0, FileBasicInformation) == STATUS_INVALID_PARAMETER);
+    assert(irpQueries == 4 && AvsIrps == initialIrps);
+    driver->MajorFunction[IRP_MJ_QUERY_INFORMATION] = saved;
+    driver->FastIoDispatch = savedFastIo;
+    end();
+    puts("avstream_objects_test: Fast I/O file query eligibility, results and IRP fallback passed");
+}
+
 static VOID connectedControls(VOID)
 {
     static const GUID iid = {0x28f54685, 0x06fd, 0x11d2, {0xb2,0x7a,0,0xa0,0xc9,0x22,0x31,0x96}};
@@ -1295,6 +2405,16 @@ static VOID connectedControls(VOID)
     result = 0;
     assert(pinControl->Vtbl->Property(pinControl, &id, sizeof(id), &result, sizeof(result), &bytes) == STATUS_SUCCESS);
     assert(result == 0x1721 && bytes == sizeof(result));
+    result = 0;
+    assert(pinControl->Vtbl->Property(pinControl, &id, sizeof(id), &result, sizeof(result), NULL) == STATUS_SUCCESS);
+    assert(result == 0x1721);
+    bytes = 99;
+    assert(pinControl->Vtbl->Property(pinControl, NULL, sizeof(id), &result, sizeof(result), &bytes) ==
+           STATUS_INVALID_PARAMETER && bytes == 0);
+    bytes = 99;
+    AvsFailIrpAt = 1;
+    assert(pinControl->Vtbl->Property(pinControl, &id, sizeof(id), &result, sizeof(result), &bytes) ==
+           STATUS_INSUFFICIENT_RESOURCES && bytes == 0 && !AvsFailIrpAt);
     id.Id = 9;
     id.Flags = KSMETHOD_TYPE_SEND;
     result = 3;
@@ -1340,6 +2460,74 @@ static VOID connectedControls(VOID)
     expect(send(IRP_MJ_CLOSE, 0, &sink), STATUS_SUCCESS, 0);
     assert(eventRemoves == removed + 2);
     expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
+static unsigned peerQueries;
+static NTSTATUS peerStatus;
+static ULONG peerBytes;
+static KSSTATE peerState;
+
+static NTSTATUS NTAPI nativePeerControl(PDEVICE_OBJECT dev, PIRP irp)
+{
+    static const GUID connection = { STATIC_KSPROPSETID_Connection };
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    const KSPROPERTY *property = stack->Parameters.DeviceIoControl.Type3InputBuffer;
+    assert(stack->FileObject->DeviceObject == dev && !stack->FileObject->FsContext2);
+    assert(irp->RequestorMode == KernelMode && stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_PROPERTY);
+    assert(stack->Parameters.DeviceIoControl.InputBufferLength == sizeof(*property));
+    assert(WkAvsGuid(&property->Set, &connection) && property->Id == KSPROPERTY_CONNECTION_STATE);
+    assert(property->Flags == KSPROPERTY_TYPE_GET && stack->Parameters.DeviceIoControl.OutputBufferLength == sizeof(peerState));
+    ++peerQueries;
+    irp->IoStatus.Status = peerStatus;
+    irp->IoStatus.Information = peerBytes;
+    if (peerBytes) *(KSSTATE *)irp->UserBuffer = peerState;
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+    return peerStatus;
+}
+
+static VOID nativePeerProxy(VOID)
+{
+    static const GUID unsupported = {0};
+    static const GUID control = {0x28f54685, 0x06fd, 0x11d2, {0xb2,0x7a,0,0xa0,0xc9,0x22,0x31,0x96}};
+    FILE_OBJECT filter, source, native = {0};
+    WCHAR name[128];
+    KSPIN_DESCRIPTOR_EX descriptor = pins[0];
+    PDRIVER_OBJECT peer;
+    PVOID iface = NULL;
+    ULONG id, refs;
+    KIRQL old;
+
+    beginStarted();
+    peer = K_NewDriver();
+    peer->MajorFunction[IRP_MJ_DEVICE_CONTROL] = nativePeerControl;
+    native.DeviceObject = K_NewPdo(peer);
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    descriptor.PinDescriptor.Communication = KSPIN_COMMUNICATION_SOURCE;
+    descriptor.PinDescriptor.DataFlow = KSPIN_DATAFLOW_IN;
+    assert(KsFilterCreatePinFactory(filter.FsContext, &descriptor, &id) == STATUS_SUCCESS);
+    setupPinTo(&source, &filter, name, id, &native, &range);
+    expect(send(IRP_MJ_CREATE, 0, &source), STATUS_SUCCESS, 0);
+    assert(KsPinGetConnectedPinDeviceObject(source.FsContext) == native.DeviceObject);
+    refs = AvsReferences;
+    assert(KsPinGetConnectedPinInterface(source.FsContext, &unsupported, &iface) == STATUS_NOINTERFACE && !iface);
+    assert(KsPinGetConnectedFilterInterface(source.FsContext, &control, &iface) == STATUS_NOINTERFACE && !iface);
+    KeRaiseIrql(APC_LEVEL, &old);
+    assert(KsPinGetConnectedPinInterface(source.FsContext, &control, &iface) == STATUS_NOINTERFACE && !iface);
+    KeLowerIrql(old);
+    assert(!peerQueries && AvsReferences == refs);
+    peerStatus = STATUS_SUCCESS;
+    peerBytes = sizeof(peerState);
+    peerState = KSSTATE_RUN;
+    assert(KsPinGetConnectedPinInterface(source.FsContext, &control, &iface) == STATUS_NOINTERFACE && !iface);
+    assert(!peerQueries && AvsReferences == refs);
+    expect(send(IRP_MJ_CLOSE, 0, &source), STATUS_SUCCESS, 0);
+    setupPinTo(&source, &filter, name, id, &native, &range);
+    expect(sendMode(IRP_MJ_CREATE, 0, &source, UserMode), STATUS_ACCESS_DENIED, 0);
+    assert(!peerQueries && !source.FsContext);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    K_DestroyDriver(peer);
     end();
 }
 
@@ -1431,14 +2619,16 @@ static VOID removal(VOID)
     begin();
     attach();
     startStatus = STATUS_PENDING;
-    request = send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL);
     filters = postStarts;
+    request = send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL);
     remover = K_Spawn("device remove", removeOnThread, NULL);
     K_Settle();
-    assert(pending && !request->Completed && !K_Ended(remover) && !fdo->Deleted);
+    /* The PnP IRP left pending belongs to the minidriver: removal does not
+     * wait for it, and KsCompletePendingRequest completes it afterwards. */
+    assert(pending == request && !request->Completed && K_Ended(remover) && fdo->Deleted);
+    assert(postStarts == filters + 1);
     completePending(STATUS_SUCCESS, 0);
-    expect(request, STATUS_DELETE_PENDING, 0);
-    assert(K_Ended(remover) && fdo->Deleted && postStarts == filters);
+    expect(request, STATUS_SUCCESS, 0);
     end();
 }
 
@@ -1451,6 +2641,118 @@ static VOID setState(PFILE_OBJECT pin, KSSTATE state)
 static PIRP streamIo(PFILE_OBJECT pin, BOOLEAN write, PVOID headers, ULONG bytes, KPROCESSOR_MODE mode)
 {
     return ioctl(pin, write ? IOCTL_KS_WRITE_STREAM : IOCTL_KS_READ_STREAM, NULL, 0, headers, bytes, mode);
+}
+
+/* Removal's internal pin close also releases the filter file at PASSIVE_LEVEL
+ * with no lock held. */
+static VOID checkLastReleaseContext(PVOID file)
+{
+    (void)file;
+    assert(KeGetCurrentIrql() == PASSIVE_LEVEL && !K_SpinLocksHeld());
+}
+
+static VOID closeFilterOnLastRelease(PVOID file)
+{
+    PIRP close = K_NewIrp();
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(close);
+
+    assert(KeGetCurrentIrql() == PASSIVE_LEVEL && !K_SpinLocksHeld());
+    assert(!KsGetFirstChild(((PFILE_OBJECT)file)->FsContext));
+    stack->MajorFunction = IRP_MJ_CLOSE;
+    stack->FileObject = file;
+    assert(K_Send(fdo, close) == STATUS_SUCCESS);
+    expect(close, STATUS_SUCCESS, 0);
+}
+
+static VOID pinParentFileRefusal(VOID)
+{
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    PIRP irp;
+    unsigned refs, closed;
+
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    AvsWatchedObject = &filter;
+    AvsWatchedReferences = AvsWatchedReleases = 0;
+    refs = AvsReferences;
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    assert(!AvsWatchedReferences && AvsReferences == refs);
+
+    setupPin(&pin, &filter, name);
+    pinStatus = STATUS_UNSUCCESSFUL;
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_UNSUCCESSFUL, 0);
+    assert(!pin.FsContext && !AvsWatchedReferences && AvsReferences == refs);
+    pinStatus = STATUS_SUCCESS;
+
+    closed = pinCloses;
+    AvsRefuseWatchedReference = TRUE;
+    irp = send(IRP_MJ_CREATE, 0, &pin);
+    K_Settle();
+    expect(irp, STATUS_OBJECT_TYPE_MISMATCH, 0);
+    assert(pinCloses == closed + 1 && !pin.FsContext && !pin.FsContext2);
+    assert(!KsGetFirstChild(filter.FsContext) && !AvsWatchedReferences && AvsReferences == refs);
+    AvsRefuseWatchedReference = FALSE;
+    AvsWatchedObject = NULL;
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
+static VOID pinParentFileLifetime(BOOLEAN removeDevice)
+{
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    UCHAR data[16];
+    KSSTREAM_HEADER sample = {.Size = sizeof(sample), .Data = data, .FrameExtent = sizeof(data)};
+    PIRP irp;
+    unsigned refs, closed, filters;
+
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    AvsWatchedObject = &filter;
+    AvsWatchedReferences = AvsWatchedReleases = 0;
+    refs = AvsReferences;
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    assert(!AvsWatchedReferences && AvsReferences == refs);
+    setupPin(&pin, &filter, name);
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+    assert(AvsWatchedReferences == 1 && !AvsWatchedReleases && AvsReferences == refs + 1);
+    if (!removeDevice) {
+        setState(&pin, KSSTATE_ACQUIRE);
+        irp = streamIo(&pin, FALSE, &sample, sizeof(sample), UserMode);
+        assert(!irp->Completed);
+        K_CancelIrp(irp);
+        K_Settle();
+        expect(irp, STATUS_CANCELLED, 0);
+    }
+
+    closed = pinCloses;
+    filters = filterCloses;
+    expect(send(IRP_MJ_CLEANUP, 0, &filter), STATUS_SUCCESS, 0);
+    assert(AvsWatchedReferences == 1 && !AvsWatchedReleases && filterCloses == filters);
+    pinCloseStatus = STATUS_PENDING;
+    if (removeDevice) {
+        AvsWatchedLastRelease = checkLastReleaseContext;
+        K_Spawn("device remove", removeOnThread, NULL);
+        K_Settle();
+        irp = NULL;
+    } else {
+        /* Model the object manager delivering filter CLOSE only at zero. */
+        AvsWatchedLastRelease = closeFilterOnLastRelease;
+        expect(send(IRP_MJ_CLEANUP, 0, &pin), STATUS_SUCCESS, 0);
+        irp = send(IRP_MJ_CLOSE, 0, &pin);
+        assert(!irp->Completed);
+    }
+    assert(pending && pinCloses == closed + 1 && filterCloses == filters);
+    assert(AvsWatchedReferences == 1 && !AvsWatchedReleases);
+    completePending(STATUS_SUCCESS, 0);
+    if (irp) expect(irp, STATUS_SUCCESS, 0);
+    assert(filterCloses == filters + 1 && pinClosedAt < filterClosedAt);
+    assert(!pin.FsContext && !filter.FsContext);
+    assert(AvsWatchedReferences == 1 && AvsWatchedReleases == 1);
+    AvsWatchedLastRelease = NULL;
+    AvsWatchedObject = NULL;
+    end();
 }
 
 static VOID __cdecl freeRemovingFactoryItem(PVOID item)
@@ -1584,18 +2886,24 @@ static NTSTATUS NTAPI nativeKsAdd(PDRIVER_OBJECT d, PDEVICE_OBJECT physical)
     return STATUS_SUCCESS;
 }
 
-static PIRP sendNativeRead(PFILE_OBJECT file)
+static PIRP nativeControl(PFILE_OBJECT file, ULONG code)
 {
     PIRP read = K_NewIrp();
     PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(read);
     stack->MajorFunction = IRP_MJ_DEVICE_CONTROL;
     stack->FileObject = file;
-    stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_READ_STREAM;
+    stack->Parameters.DeviceIoControl.IoControlCode = code;
+    return read;
+}
+
+static PIRP sendNativeRead(PFILE_OBJECT file)
+{
+    PIRP read = nativeControl(file, IOCTL_KS_READ_STREAM);
     assert(K_Send(fdo, read) == STATUS_PENDING && !read->Completed);
     return read;
 }
 
-static VOID nativeKsBinding(BOOLEAN holdRead, BOOLEAN surprise, BOOLEAN delayed)
+static VOID nativeKsBinding(BOOLEAN holdRead, BOOLEAN surprise, BOOLEAN control, BOOLEAN delayed)
 {
     typedef NTSTATUS (NTAPI *INSTALL_FILTER)(PDRIVER_OBJECT);
     INSTALL_FILTER install = (INSTALL_FILTER)WkW120AvsAddress("WkAvsInstallNativeFilter");
@@ -1618,20 +2926,45 @@ static VOID nativeKsBinding(BOOLEAN holdRead, BOOLEAN surprise, BOOLEAN delayed)
     assert(driver->DriverExtension->AddDevice(driver, pdo) == STATUS_SUCCESS);
     fdo = nativeFdo->AttachedDevice;
     assert(pdo->AttachedDevice == nativeFdo && fdo && fdo->AttachedTo == nativeFdo);
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    startExpect(STATUS_SUCCESS);
     assert(K_InterfacesOn() == 1);
 
     expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+    read = nativeControl(&pin, IOCTL_KS_READ_STREAM);
+    read->Cancel = TRUE;
+    assert(K_Send(fdo, read) == STATUS_CANCELLED && !nativeReadIrp);
+    expect(read, STATUS_CANCELLED, 0);
+
+    read = nativeControl(&pin, IOCTL_KS_READ_STREAM);
+    K_FailAllocAt = 1;
+    assert(K_Send(fdo, read) == STATUS_INSUFFICIENT_RESOURCES && !nativeReadIrp);
+    expect(read, STATUS_INSUFFICIENT_RESOURCES, 0);
+
+    read = sendNativeRead(&pin);
+    IoSetCancelRoutine(read, NULL);
+    K_CancelIrp(read);
+    nativeReadIrp = NULL;
+    read->IoStatus.Information = 16;
+    WkAvsComplete(read, STATUS_SUCCESS);
+    expect(read, STATUS_SUCCESS, 16);
+
     read = sendNativeRead(&pin);
     K_CancelIrp(read);
     expect(read, STATUS_CANCELLED, 0);
     nativeCompletesOnRemove = delayed;
-    read = holdRead ? sendNativeRead(&pin) : NULL;
+    read = NULL;
+    if (holdRead) {
+        read = nativeControl(&pin, control ? IOCTL_KS_PROPERTY : IOCTL_KS_READ_STREAM);
+        assert(K_Send(fdo, read) == STATUS_PENDING && !read->Completed);
+    }
     if (!holdRead) expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
     if (surprise) {
         expect(send(IRP_MJ_PNP, IRP_MN_SURPRISE_REMOVAL, NULL), STATUS_SUCCESS, 0);
         assert(nativeSurprises == 1 && !nativeRemoves && !K_InterfacesOn() && !fdo->Deleted);
         if (read) expect(read, STATUS_DEVICE_REMOVED, 0);
+        read = nativeControl(&pin, IOCTL_KS_PROPERTY);
+        assert(K_Send(fdo, read) == STATUS_DEVICE_REMOVED);
+        expect(read, STATUS_DEVICE_REMOVED, 0);
         read = NULL;
     }
     expect(send(IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
@@ -1642,6 +2975,90 @@ static VOID nativeKsBinding(BOOLEAN holdRead, BOOLEAN surprise, BOOLEAN delayed)
     end();
 }
 
+
+static ULONG queryFastCalls, queryIrpCalls;
+static BOOLEAN acceptFastQuery;
+
+static BOOLEAN NTAPI heldFastBasic(PFILE_OBJECT file, BOOLEAN wait, FILE_BASIC_INFORMATION *info,
+                                   PIO_STATUS_BLOCK status, PDEVICE_OBJECT dev)
+{
+    assert(file->DeviceObject == dev && wait && AvsReferences == 1);
+    ++queryFastCalls;
+    status->Status = STATUS_SUCCESS;
+    info->FileAttributes = 16;
+    return acceptFastQuery;
+}
+
+static BOOLEAN NTAPI heldFastStandard(PFILE_OBJECT file, BOOLEAN wait, FILE_STANDARD_INFORMATION *info,
+                                      PIO_STATUS_BLOCK status, PDEVICE_OBJECT dev)
+{
+    assert(file->DeviceObject == dev && wait && AvsReferences == 1);
+    ++queryFastCalls;
+    status->Status = STATUS_ACCESS_DENIED;
+    info->NumberOfLinks = 2;
+    return TRUE;
+}
+
+static VOID finishFileQuery(PVOID context)
+{
+    assert(AvsReferences == 1);
+    WkAvsComplete(context, STATUS_SUCCESS);
+}
+
+static NTSTATUS NTAPI queryInformation(PDEVICE_OBJECT dev, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    assert(stack->FileObject->DeviceObject == dev && AvsReferences == 1);
+    ++queryIrpCalls;
+    if (stack->Parameters.QueryFile.Length < sizeof(FILE_BASIC_INFORMATION))
+        return WkAvsComplete(irp, STATUS_BUFFER_TOO_SMALL);
+    assert(stack->Parameters.QueryFile.FileInformationClass == FileBasicInformation);
+    ((PFILE_BASIC_INFORMATION)irp->AssociatedIrp.SystemBuffer)->FileAttributes = 32;
+    IoMarkIrpPending(irp);
+    K_Spawn("query completion", finishFileQuery, irp);
+    return STATUS_PENDING;
+}
+
+static VOID fileQuery(VOID)
+{
+    typedef NTSTATUS (NTAPI *QUERY)(PFILE_OBJECT, PVOID, ULONG, FILE_INFORMATION_CLASS);
+    QUERY query = (QUERY)WkW120AvsAddress("KsQueryInformationFile");
+    FAST_IO_DISPATCH fast = { .SizeOfFastIoDispatch = sizeof(fast),
+                              .FastIoQueryBasicInfo = heldFastBasic, .FastIoQueryStandardInfo = heldFastStandard };
+    FILE_OBJECT file = {0};
+    FILE_BASIC_INFORMATION basic;
+    FILE_STANDARD_INFORMATION standard;
+
+    newFixture();
+    lowerDriver->FastIoDispatch = &fast;
+    lowerDriver->MajorFunction[IRP_MJ_QUERY_INFORMATION] = queryInformation;
+    file.DeviceObject = pdo;
+    queryFastCalls = queryIrpCalls = 0;
+    acceptFastQuery = TRUE;
+    assert(query && WkW120AvsAddress("KsCreatePin") && WkW120AvsAddress("KsValidateConnectRequest"));
+    assert(WkW120AvsAddress("KsPinDataIntersection") && WkW120AvsAddress("KsPinPropertyHandler"));
+    assert(WkW120AvsAddress("KsTopologyPropertyHandler") && !WkW120AvsAddress("ksCreatePin"));
+    assert(query(NULL, &basic, sizeof(basic), FileBasicInformation) == STATUS_INVALID_PARAMETER);
+    assert(query(&file, NULL, sizeof(basic), FileBasicInformation) == STATUS_INVALID_PARAMETER);
+    assert(query(&file, &basic, 0, FileBasicInformation) == STATUS_INVALID_PARAMETER);
+    assert(query(&file, &basic, sizeof(basic), FileBasicInformation) == STATUS_SUCCESS && basic.FileAttributes == 16);
+    assert(query(&file, &standard, sizeof(standard), FileStandardInformation) == STATUS_ACCESS_DENIED);
+    assert(queryFastCalls == 2 && !queryIrpCalls && !AvsReferences && !AvsIrps);
+
+    acceptFastQuery = FALSE;
+    assert(query(&file, &basic, sizeof(basic), FileBasicInformation) == STATUS_SUCCESS && basic.FileAttributes == 32);
+    assert(queryFastCalls == 3 && queryIrpCalls == 1 && !AvsReferences && !AvsIrps);
+    fast.SizeOfFastIoDispatch = FIELD_OFFSET(FAST_IO_DISPATCH, FastIoQueryBasicInfo);
+    assert(query(&file, &basic, sizeof(basic), FileBasicInformation) == STATUS_SUCCESS && basic.FileAttributes == 32);
+    assert(queryFastCalls == 3 && queryIrpCalls == 2);
+    fast.SizeOfFastIoDispatch = sizeof(fast);
+    assert(query(&file, &basic, 1, FileBasicInformation) == STATUS_BUFFER_TOO_SMALL);
+    assert(queryFastCalls == 3 && queryIrpCalls == 3);
+    AvsFailIrpAt = 1;
+    assert(query(&file, &basic, sizeof(basic), FileBasicInformation) == STATUS_INSUFFICIENT_RESOURCES);
+    assert(queryFastCalls == 4 && queryIrpCalls == 3 && !AvsReferences && !AvsIrps);
+    end();
+}
 
 static VOID openEditedPin(PFILE_OBJECT filter, PFILE_OBJECT pin, WCHAR *path, const KSPIN_DESCRIPTOR_EX *desc)
 {
@@ -1719,6 +3136,34 @@ static VOID streamPointers(VOID)
     assert(KsStreamPointerGetIrp(leading, &atFirst, &atLast) == irp && atFirst && !atLast);
     assert(KsStreamPointerAdvanceOffsets(leading, 1, 0, FALSE) == STATUS_INVALID_PARAMETER);
     assert(KsStreamPointerAdvanceOffsets(leading, 0, 10, FALSE) == STATUS_INVALID_PARAMETER);
+    {
+        PKSSTREAM_POINTER copies[129];
+        ULONG i;
+        assert(KsStreamPointerClone(leading, NULL, 0, NULL) == STATUS_INVALID_PARAMETER);
+        assert(KsStreamPointerClone(NULL, NULL, 0, &clone) == STATUS_INVALID_PARAMETER && !clone);
+        assert(KsStreamPointerClone(leading, NULL, MAXULONG, &clone) == STATUS_INSUFFICIENT_RESOURCES && !clone);
+        K_FailAllocAt = 1;
+        assert(KsStreamPointerClone(leading, NULL, 0, &clone) == STATUS_INSUFFICIENT_RESOURCES && !clone);
+        {
+            AVS_OBJECT *object = WkAvsObject(live);
+            LONG refs = object->Refs;
+            object->Refs = 0x7fffffffL;
+            assert(KsStreamPointerClone(leading, NULL, 0, &clone) == STATUS_INSUFFICIENT_RESOURCES && !clone);
+            assert(object->Refs == 0x7fffffffL);
+            object->Refs = refs;
+        }
+        for (i = 0; i < 129; ++i)
+            assert(KsStreamPointerClone(leading, NULL, i ? 0 : 4097, &copies[i]) == STATUS_SUCCESS);
+        assert(copies[0]->Context == copies[0] + 1);
+        ((PUCHAR)copies[0]->Context)[4096] = 0x72;
+        assert(!copies[1]->Context);
+        KsStreamPointerUnlock(copies[0], FALSE);
+        atFirst = atLast = TRUE;
+        assert(!KsStreamPointerGetIrp(copies[0], &atFirst, &atLast) && !atFirst && !atLast);
+        assert(KsStreamPointerLock(copies[0]) == STATUS_SUCCESS);
+        assert(KsStreamPointerGetIrp(copies[0], &atFirst, &atLast) == irp && atFirst && !atLast);
+        for (i = 0; i < 129; ++i) KsStreamPointerDelete(copies[i]);
+    }
     assert(KsStreamPointerClone(leading, streamCancelled, sizeof(ULONG), &clone) == STATUS_SUCCESS);
     *(PULONG)clone->Context = 71;
     assert(KsStreamPointerAdvanceOffsets(leading, 0, 4, FALSE) == STATUS_SUCCESS);
@@ -1761,30 +3206,49 @@ static VOID streamPointers(VOID)
     leading = KsPinGetLeadingEdgeStreamPointer(live, KSSTREAM_POINTER_STATE_LOCKED);
     assert(leading && KsStreamPointerClone(leading, streamCancelled, sizeof(ULONG), &clone) == STATUS_SUCCESS);
     *(PULONG)clone->Context = 71;
+    assert(KsStreamPointerSetStatusCode(NULL, STATUS_SUCCESS) == STATUS_INVALID_PARAMETER);
+    assert(KsStreamPointerSetStatusCode(clone, STATUS_PENDING) == STATUS_INVALID_PARAMETER);
+    assert(KsStreamPointerSetStatusCode(clone, STATUS_UNSUCCESSFUL) == STATUS_SUCCESS);
+    KsStreamPointerUnlock(leading, FALSE);
+    later = streamIo(&pin, FALSE, &extra, sizeof(extra), KernelMode);
     K_CancelIrp(irp);
     K_Settle();
     assert(!irp->Completed && K_MdlLive() == 2 && streamCancellations == 1);
-    KsStreamPointerUnlock(leading, FALSE);
-    K_Settle();
-    assert(!irp->Completed);
+    assert(KsStreamPointerSetStatusCode(clone, STATUS_SUCCESS) == STATUS_DEVICE_NOT_READY);
+    assert(KsStreamPointerClone(clone, NULL, 0, &trailing) == STATUS_DEVICE_NOT_READY && !trailing);
+    assert(KsStreamPointerLock(leading) == STATUS_DEVICE_NOT_READY);
     KsStreamPointerDelete(clone);
     K_Settle();
     expect(irp, STATUS_CANCELLED, 0);
     assert(streamCompletions == 3 && !K_MdlLive());
+    assert(KsStreamPointerLock(leading) == STATUS_DEVICE_NOT_READY);
+    assert(KsStreamPointerSetStatusCode(leading, STATUS_SUCCESS) == STATUS_DEVICE_NOT_READY);
+    leading = KsPinGetLeadingEdgeStreamPointer(live, KSSTREAM_POINTER_STATE_LOCKED);
+    assert(leading && KsStreamPointerGetIrp(leading, NULL, NULL) == later);
+    KsStreamPointerUnlock(leading, TRUE);
+    trailing = KsPinGetTrailingEdgeStreamPointer(live, KSSTREAM_POINTER_STATE_LOCKED);
+    assert(trailing && KsStreamPointerGetIrp(trailing, NULL, NULL) == later);
+    KsStreamPointerUnlock(trailing, TRUE);
+    K_Settle();
+    expect(later, STATUS_SUCCESS, sizeof(extra));
     expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
     end();
 }
 
+/* XP SP3 processes a synchronous attempt at PASSIVE_LEVEL in the caller
+ * (ks.sys 0x14999): the passes it ran are counted here. */
+static ULONG attemptVideoCalls;
+
 static VOID NTAPI attemptVideo(PKSPIN pin)
 {
     AVS_VIDEO *video = pin->Context;
     ULONG calls = video->Calls;
-    assert(WkAvsObject(pin)->Processing.Owner != K_ThreadCurrent());
+    assert(WkAvsMutexOwner(&WkAvsObject(pin)->Processing) != K_ThreadCurrent());
     KsPinAcquireProcessingMutex(pin);
     KsPinReleaseProcessingMutex(pin);
     KsPinAttemptProcessing(pin, FALSE);
-    assert(video->Calls == calls);
+    attemptVideoCalls += video->Calls - calls;
 }
 
 static NTSTATUS NTAPI setVideoState(PKSPIN pin, KSSTATE next, KSSTATE old)
@@ -1830,9 +3294,10 @@ static VOID countedVideo(VOID)
     K_Settle();
     assert(!video.Calls);
     KsPinGetAndGate(live)->Count = 0;
+    attemptVideoCalls = 0;
     setState(&pin, KSSTATE_RUN);
     K_Settle();
-    assert(!video.Calls);
+    assert(!video.Calls && !attemptVideoCalls);
     KsPinAttemptProcessing(live, TRUE);
     K_Settle();
     assert(!video.Calls && !read->Completed);
@@ -1860,6 +3325,7 @@ static VOID countedVideo(VOID)
     reset = KSRESET_END;
     expect(ioctl(&pin, IOCTL_KS_RESET_STATE, &reset, sizeof(reset), NULL, 0, KernelMode),
            STATUS_SUCCESS, 0);
+    assert(attemptVideoCalls == 1 && video.Calls == 3);
     K_Settle();
     expect(read, STATUS_BUFFER_TOO_SMALL, 0);
     assert(video.Calls == 3 && video.Frames == 2 && !K_MdlLive());
@@ -1956,7 +3422,7 @@ static VOID largePinRanges(VOID)
     deviceDesc.FilterDescriptors = filterDescs;
     beginWithDescriptor(&deviceDesc);
     attach();
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    startExpect(STATUS_SUCCESS);
     setupFilter(&filter, L"GLOBAL");
     expect(sendMode(IRP_MJ_CREATE, 0, &filter, UserMode), STATUS_SUCCESS, 0);
     expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), NULL, 0, UserMode),
@@ -1997,7 +3463,7 @@ static VOID guestVideoBinding(VOID)
     assert(driver->DriverExtension->AddDevice(driver, pdo) == STATUS_SUCCESS);
     fdo = pdo->AttachedDevice;
     assert(fdo);
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    startExpect(STATUS_SUCCESS);
     assert(K_InterfacesOn() == 1);
     setupFilter(&filter, L"GLOBAL");
     expect(sendMode(IRP_MJ_CREATE, 0, &filter, UserMode), STATUS_SUCCESS, 0);
@@ -2076,7 +3542,7 @@ static VOID captureTransport(VOID)
     deviceDesc.FilterDescriptors = filterDescs;
     beginWithDescriptor(&deviceDesc);
     attach();
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    startExpect(STATUS_SUCCESS);
     setupFilter(&filter, L"GLOBAL");
     expect(sendMode(IRP_MJ_CREATE, 0, &filter, UserMode), STATUS_SUCCESS, 0);
     property.Property.Id = KSPROPERTY_PIN_CTYPES;
@@ -2253,7 +3719,7 @@ static NTSTATUS NTAPI setFilterPinState(PKSPIN pin, KSSTATE next, KSSTATE old)
     ULONG calls = filterRuns;
     (void)old;
     if (next == KSSTATE_RUN) {
-        assert(WkAvsObject(filter)->Processing.Owner != K_ThreadCurrent());
+        assert(WkAvsMutexOwner(&WkAvsObject(filter)->Processing) != K_ThreadCurrent());
         KsFilterAcquireProcessingMutex(filter);
         KsFilterReleaseProcessingMutex(filter);
         KsFilterAttemptProcessing(filter, FALSE);
@@ -2293,7 +3759,7 @@ static VOID filterStreaming(VOID)
     deviceDesc.FilterDescriptors = list;
     beginWithDescriptor(&deviceDesc);
     attach();
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    startExpect(STATUS_SUCCESS);
     setupFilter(&filter, L"GLOBAL");
     expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
     for (i = 0; i < 3; ++i) {
@@ -2309,6 +3775,11 @@ static VOID filterStreaming(VOID)
     assert(!filterRuns && !read->Completed && !write->Completed);
     setState(&pin[1], KSSTATE_RUN);
     K_Settle();
+    /* The state callback's synchronous attempt runs in the callback, before
+     * the pin is in KSSTATE_RUN, so it finds nothing to do (XP SP3 processes
+     * a synchronous PASSIVE_LEVEL attempt in the caller, ks.sys 0x14999). */
+    assert(!filterRuns && !read->Completed && !write->Completed);
+    KsFilterAttemptProcessing(filter.FsContext, FALSE);
     assert(filterRuns == 1 && !read->Completed && !write->Completed);
     assert(KsPinGetAvailableByteCount(pin[0].FsContext, &in, &out) == STATUS_SUCCESS && in == 3 && !out);
     leading = KsPinGetLeadingEdgeStreamPointer(pin[1].FsContext, KSSTREAM_POINTER_STATE_LOCKED);
@@ -2333,6 +3804,67 @@ static VOID filterStreaming(VOID)
     expect(read, STATUS_SUCCESS, sizeof(output));
     assert(filterRuns == 2 && output.DataUsed == 3 && !memcmp(source, target, 3) && !K_MdlLive());
     for (i = 0; i < 3; ++i) expect(send(IRP_MJ_CLOSE, 0, &pin[i]), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
+static NTSTATUS NTAPI processGroup(PKSFILTER filter, PKSPROCESSPIN_INDEXENTRY index)
+{
+    PKSPROCESSPIN filled = index[0].Pins[0], empty = index[0].Pins[1];
+    (void)filter;
+    assert(index[0].Count == 2 && filled->StreamPointer && !empty->StreamPointer);
+    assert(!KsProcessPinUpdate(NULL));
+    assert(KsProcessPinUpdate(empty) && !empty->StreamPointer);
+    assert(KsProcessPinUpdate(filled) && filled->StreamPointer);
+    empty->Pin->DeviceState = KSSTATE_STOP;
+    assert(!KsProcessPinUpdate(empty));
+    empty->Pin->DeviceState = KSSTATE_PAUSE;
+    empty->BytesUsed = 1;
+    assert(!KsProcessPinUpdate(empty));
+    empty->BytesUsed = 0;
+    filled->BytesUsed = filled->BytesAvailable;
+    assert(!KsProcessPinUpdate(filled) && !filled->StreamPointer);
+    assert(!KsProcessPinUpdate(empty));
+    return STATUS_SUCCESS;
+}
+
+static VOID filterGroupReadiness(VOID)
+{
+    const KSFILTER_DISPATCH callbacks = {.Process = processGroup};
+    KSPIN_DESCRIPTOR_EX desc = pins[0];
+    KSFILTER_DESCRIPTOR filterDesc = filterDescriptor;
+    const KSFILTER_DESCRIPTOR *list[] = {&filterDesc};
+    KSDEVICE_DESCRIPTOR deviceDesc = deviceDescriptor;
+    FILE_OBJECT filter, first, second;
+    WCHAR names[2][128];
+    UCHAR buffer[8] = {0};
+    KSSTREAM_HEADER header = {.Size = sizeof(header), .Data = buffer, .FrameExtent = sizeof(buffer)};
+    PIRP read;
+
+    desc.Dispatch = NULL;
+    desc.Flags = KSPIN_FLAG_SOME_FRAMES_REQUIRED_FOR_PROCESSING | KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING;
+    desc.InstancesPossible = desc.InstancesNecessary = 2;
+    filterDesc.Dispatch = &callbacks;
+    filterDesc.PinDescriptors = &desc;
+    deviceDesc.FilterDescriptors = list;
+    beginWithDescriptor(&deviceDesc);
+    attach();
+    startExpect(STATUS_SUCCESS);
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    setupPin(&first, &filter, names[0]);
+    setupPin(&second, &filter, names[1]);
+    expect(send(IRP_MJ_CREATE, 0, &first), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CREATE, 0, &second), STATUS_SUCCESS, 0);
+    setState(&first, KSSTATE_PAUSE);
+    setState(&second, KSSTATE_PAUSE);
+    read = streamIo(&first, FALSE, &header, sizeof(header), KernelMode);
+    KsFilterAttemptProcessing(filter.FsContext, TRUE);
+    K_Settle();
+    expect(read, STATUS_SUCCESS, sizeof(header));
+    assert(header.DataUsed == sizeof(buffer));
+    expect(send(IRP_MJ_CLOSE, 0, &first), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &second), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
     end();
 }
@@ -2371,6 +3903,7 @@ static VOID clockAndDiscontinuity(VOID)
     KSSTREAM_HEADER sample = {.Size = sizeof(sample)};
     PKSSTREAM_POINTER pointer;
     PIRP irp;
+    unsigned refs;
     beginStarted();
     setupFilter(&filter, L"GLOBAL");
     expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
@@ -2378,7 +3911,9 @@ static VOID clockAndDiscontinuity(VOID)
     expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
     assert(KsPinGetReferenceClockInterface(pin.FsContext, &reference) == STATUS_DEVICE_NOT_READY && !reference);
     relativeFile(&clock, &pin, clockPath, KSSTRING_Clock L"\\", &create, sizeof(create));
+    refs = AvsReferences;
     expect(send(IRP_MJ_CREATE, 0, &clock), STATUS_SUCCESS, 0);
+    assert(AvsReferences == refs);
     expect(ioctl(&clock, IOCTL_KS_PROPERTY, &id, sizeof(id), &resolution, sizeof(resolution), KernelMode),
            STATUS_SUCCESS, sizeof(resolution));
     assert(resolution.Granularity == 10000 && resolution.Error == 10000);
@@ -2505,6 +4040,7 @@ static VOID allocatorFraming(VOID)
     framing.FramingItem[0].MemoryType = memory;
     for (custom = 0; custom < 2; ++custom) {
         PIRP close;
+        unsigned refs;
         callbacks.Allocator = custom ? &customOps : NULL;
         desc.Dispatch = &callbacks;
         openEditedPin(&filter, &pin, path, &desc);
@@ -2530,7 +4066,9 @@ static VOID allocatorFraming(VOID)
         expect(send(IRP_MJ_CREATE, 0, &alloc), STATUS_INVALID_BUFFER_SIZE, 0);
         create.Frames = 1;
         relativeFile(&alloc, &pin, allocPath, KSSTRING_Allocator L"\\", &create, sizeof(create));
+        refs = AvsReferences;
         expect(send(IRP_MJ_CREATE, 0, &alloc), STATUS_SUCCESS, 0);
+        assert(AvsReferences == refs);
         method.Id = KSMETHOD_STREAMALLOCATOR_ALLOC;
         expect(ioctl(&alloc, IOCTL_KS_METHOD, &method, sizeof(method), &frame, sizeof(frame), UserMode),
                STATUS_ACCESS_DENIED, 0);
@@ -2687,7 +4225,9 @@ static VOID NTAPI customResolution(PKSPIN pin, PKSRESOLUTION out)
     out->Error = 30;
 }
 
-static VOID customClock(VOID)
+/* racing: the clock's timer has fired and its DPC is queued when the clock closes, and KeRemoveQueueDpc answers
+ * TRUE as NT 5 can while another processor takes the DPC to run it; the close waits for that DPC. */
+static VOID customClock(BOOLEAN racing)
 {
     const KSCLOCK_DISPATCH clockOps = {setClockTimer, cancelClockTimer, customTime, customResolution};
     KSPIN_DISPATCH callbacks = pinDispatch;
@@ -2728,8 +4268,13 @@ static VOID customClock(VOID)
     KeClearEvent(&signal);
     K_Advance(1000);
     assert(signal.State && clockSets == 3);
+    if (racing) {
+        K_AdvanceHold(1000);
+        K_RemoveQueueDpcRaces = 1;
+    }
     expect(send(IRP_MJ_CLOSE, 0, &clock), STATUS_SUCCESS, 0);
-    assert(clockCancels == 1);
+    K_RemoveQueueDpcRaces = 0;
+    assert(clockCancels == 1 && clockSets == 3 && !K_Violations);
     assert(reference->lpVtbl->Release(reference) == 0);
     expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
@@ -2964,7 +4509,7 @@ static VOID usbLifetime(BOOLEAN surprise)
     }
     assert(K_Send(fdo, irp) == STATUS_SUCCESS);
     expect(irp, STATUS_SUCCESS, 0);
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    startExpect(STATUS_SUCCESS);
     pathIs("ILlU");
     setupFilter(&filter, L"GLOBAL");
     expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
@@ -2976,7 +4521,8 @@ static VOID usbLifetime(BOOLEAN surprise)
     expect(send(IRP_MJ_PNP, IRP_MN_CANCEL_STOP_DEVICE, NULL), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_PNP, IRP_MN_QUERY_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_PNP, IRP_MN_CANCEL_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
-    pathIs("qQCceEFf");
+    /* XP SP3 0x2190d / 0x218da: the lower driver is asked before the minidriver. */
+    pathIs("QqCcEeFf");
     {
         static const UCHAR queries[] = {IRP_MN_QUERY_STOP_DEVICE, IRP_MN_QUERY_REMOVE_DEVICE};
         static const UCHAR cancels[] = {IRP_MN_CANCEL_STOP_DEVICE, IRP_MN_CANCEL_REMOVE_DEVICE};
@@ -2985,7 +4531,13 @@ static VOID usbLifetime(BOOLEAN surprise)
         for (i = 0; i < sizeof(queries); ++i) {
             failPnp = queries[i];
             expect(send(IRP_MJ_PNP, queries[i], NULL), STATUS_UNSUCCESSFUL, 0);
+            /* A refusal below leaves the minidriver unasked and I/O open;
+             * PnP then sends the cancel to the whole stack. */
             setupFilter(&reopened, L"GLOBAL");
+            expect(send(IRP_MJ_CREATE, 0, &reopened), STATUS_SUCCESS, 0);
+            expect(send(IRP_MJ_CLOSE, 0, &reopened), STATUS_SUCCESS, 0);
+            failPnp = 0xff;
+            expect(send(IRP_MJ_PNP, cancels[i], NULL), STATUS_SUCCESS, 0);
             expect(send(IRP_MJ_CREATE, 0, &reopened), STATUS_SUCCESS, 0);
             expect(send(IRP_MJ_CLOSE, 0, &reopened), STATUS_SUCCESS, 0);
             failPnp = cancels[i];
@@ -2996,14 +4548,14 @@ static VOID usbLifetime(BOOLEAN surprise)
             expect(send(IRP_MJ_CLOSE, 0, &reopened), STATUS_SUCCESS, 0);
         }
         failPnp = 0xff;
-        pathIs("qQcqQCceEfeEFf");
+        pathIs("QCcQqCcEFfEeFf");
     }
 
     irp = streamIo(&pin, FALSE, &sample, sizeof(sample), KernelMode);
     expect(send(IRP_MJ_PNP, IRP_MN_STOP_DEVICE, NULL), STATUS_SUCCESS, 0);
     expect(irp, STATUS_CANCELLED, 0);
     expect(streamIo(&pin, FALSE, &sample, sizeof(sample), KernelMode), STATUS_DELETE_PENDING, 0);
-    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    startExpect(STATUS_SUCCESS);
     pathIs("sUSLlU");
     irp = streamIo(&pin, FALSE, &sample, sizeof(sample), KernelMode);
     KsPinAttemptProcessing(pin.FsContext, FALSE);
@@ -3175,6 +4727,123 @@ static VOID queryUsb(const GUID *type, USHORT version, TEST_USBDI *bus, NTSTATUS
     assert(!AvsIrps);
 }
 
+static unsigned urbCalls, usbStarts;
+
+static NTSTATUS NTAPI urbDone(PDEVICE_OBJECT dev, PIRP irp, PVOID context)
+{
+    unsigned *completions = context;
+    (void)dev;
+    (void)irp;
+    ++*completions;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS lowerUrb(PDEVICE_OBJECT dev, PIRP irp)
+{
+    (void)dev;
+    ++urbCalls;
+    return WkAvsComplete(irp, STATUS_SUCCESS);
+}
+
+/* The shim's reply to an internal control with a URB: the status it completes
+ * with, the URB's own status, and how many requests reached the lower driver. */
+static VOID submitUrb(PDEVICE_OBJECT lowerDevice, BOOLEAN fullHeader, NTSTATUS expected)
+{
+    struct _URB_HEADER urb = {0};
+    PIRP irp = K_NewIrp();
+    PIO_STACK_LOCATION current = IoGetCurrentIrpStackLocation(irp);
+    PIO_STACK_LOCATION next = IoGetNextIrpStackLocation(irp);
+    CCHAR location = irp->CurrentLocation;
+    unsigned completions = 0, lowerCalls = urbCalls;
+    NTSTATUS status;
+
+    urb.Length = fullHeader ? sizeof(urb) : FIELD_OFFSET(struct _URB_HEADER, Status);
+    next->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
+    next->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_USB_SUBMIT_URB;
+    next->Parameters.Others.Argument1 = &urb;
+    IoSetCompletionRoutine(irp, urbDone, &completions, TRUE, TRUE, TRUE);
+    status = WkAvsUhciCall(lowerDevice, irp);
+    if (status != expected)
+        fprintf(stderr, "URB returned %08x, expected %08x\n", (unsigned)status, (unsigned)expected);
+    assert(status == expected);
+    assert(completions == 1 && IoGetCurrentIrpStackLocation(irp) == current &&
+           irp->CurrentLocation == location);
+    expect(irp, expected, 0);
+    assert(urb.Status == (fullHeader && !NT_SUCCESS(expected) ? (LONG)0xC0007005UL : 0));
+    assert(urbCalls == lowerCalls + NT_SUCCESS(expected));
+}
+
+static VOID NTAPI removeUsbDevice(PKSDEVICE ks, PIRP irp)
+{
+    (void)irp;
+    submitUrb(ks->NextDeviceObject, TRUE, STATUS_DEVICE_NOT_CONNECTED);
+}
+
+static NTSTATUS NTAPI startUsbDevice(PKSDEVICE ks, PIRP irp, PCM_RESOURCE_LIST translated,
+                                    PCM_RESOURCE_LIST raw)
+{
+    (void)ks;
+    (void)irp;
+    (void)translated;
+    (void)raw;
+    ++usbStarts;
+    return startStatus;
+}
+
+static VOID nativeUhciRemoval(VOID)
+{
+    static const KSDEVICE_DISPATCH dispatch = { .Start = startUsbDevice, .Remove = removeUsbDevice };
+    static const KSDEVICE_DESCRIPTOR descriptor = { &dispatch, 0, NULL, KSDEVICE_DESCRIPTOR_VERSION };
+    PDEVICE_OBJECT first, second;
+
+    assert(!AvsFailIrpAt);
+    beginWithDescriptor(&descriptor);
+    lowerDriver->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = lowerUrb;
+    first = pdo;
+    second = K_NewPdo(lowerDriver);
+    assert(driver->DriverExtension->AddDevice(driver, first) == STATUS_SUCCESS);
+    assert(driver->DriverExtension->AddDevice(driver, second) == STATUS_SUCCESS);
+    assert(WkAvsTestUsbRegistrationCount() == 2);
+
+    fdo = first->AttachedDevice;
+    usbStarts = 0;
+    /* Both PnP removal minors bar START. Seed only the USB guard so this
+     * same FDO can exercise failed START and successful START. */
+    WkAvsTestMarkUsbRemoving(fdo);
+    submitUrb(first, TRUE, STATUS_DEVICE_NOT_CONNECTED);
+    startStatus = STATUS_UNSUCCESSFUL;
+    startExpect(STATUS_UNSUCCESSFUL);
+    assert(usbStarts == 1);
+    submitUrb(first, TRUE, STATUS_DEVICE_NOT_CONNECTED);
+    startStatus = STATUS_SUCCESS;
+    startExpect(STATUS_SUCCESS);
+    assert(usbStarts == 2);
+    submitUrb(first, TRUE, STATUS_SUCCESS);
+    expect(send(IRP_MJ_PNP, IRP_MN_SURPRISE_REMOVAL, NULL), STATUS_SUCCESS, 0);
+    submitUrb(first, TRUE, STATUS_DEVICE_NOT_CONNECTED);
+    submitUrb(first, FALSE, STATUS_DEVICE_NOT_CONNECTED);
+    submitUrb(second, TRUE, STATUS_SUCCESS);
+
+    startExpect(STATUS_DELETE_PENDING);
+    assert(usbStarts == 2);
+    submitUrb(first, TRUE, STATUS_DEVICE_NOT_CONNECTED);
+    fdo = second->AttachedDevice;
+    startExpect(STATUS_SUCCESS);
+    assert(usbStarts == 3);
+    submitUrb(first, TRUE, STATUS_DEVICE_NOT_CONNECTED);
+    submitUrb(second, TRUE, STATUS_SUCCESS);
+
+    fdo = first->AttachedDevice;
+    expect(send(IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
+    assert(fdo->Deleted && !first->AttachedDevice);
+    assert(WkAvsTestUsbRegistrationCount() == 1);
+    submitUrb(first, TRUE, STATUS_SUCCESS);
+    submitUrb(second, TRUE, STATUS_SUCCESS);
+    fdo = second->AttachedDevice;
+    pdo = second;
+    end();
+}
+
 static VOID nativeUhciQuery(VOID)
 {
     static const GUID usbBus = {0xb1a96a13, 0x3de0, 0x4574, {0x9b, 0x01, 0xc0, 0x8f, 0xea, 0xb3, 0x18, 0xd6}};
@@ -3219,7 +4888,8 @@ static VOID nativeUhciQuery(VOID)
     queryUsb(&usbBus, 1, &bus, STATUS_INVALID_DEVICE_REQUEST);
     AvsFailIrpAt = 1;
     queryUsb(&usbBus, 1, &bus, STATUS_INSUFFICIENT_RESOURCES);
-    assert(usbQueries == 8 && !usbReferences);
+    assert(usbQueries == 8 && !usbReferences && !AvsFailIrpAt);
+    AvsFailIrpAt = 0;
     end();
     puts("avstream_objects_test: native USBDI pass-through, V0 adaptation and UHCI fallback passed");
 }
@@ -3627,8 +5297,1053 @@ static VOID closePoweredDown(VOID)
     end();
 }
 
+NTSTATUS NTAPI KsHandleSizedListQuery(PIRP, ULONG, ULONG, const VOID *);
+
+static NTSTATUS sizedQuery(PIRP irp, ULONG *buffer, ULONG length, ULONG count, ULONG size, const VOID *items)
+{
+    IoGetCurrentIrpStackLocation(irp)->Parameters.DeviceIoControl.OutputBufferLength = length;
+    irp->IoStatus.Information = 0;
+    memset(buffer, 0xCC, 8 * sizeof(ULONG));
+    return KsHandleSizedListQuery(irp, count, size, items);
+}
+
+/* XP SP3's replies by output length: size only, the size as a ULONG, the
+ * header alone, the header before a short-buffer refusal, the whole list. */
+static VOID sizedListQuery(VOID)
+{
+    static const ULONG items[3] = {7, 8, 9};
+    ULONG buffer[8];
+    PIRP irp = IoAllocateIrp(1, FALSE);
+    assert(irp);
+    IoSetNextIrpStackLocation(irp);
+    irp->AssociatedIrp.SystemBuffer = buffer;
+    assert(sizedQuery(irp, buffer, 0, 3, sizeof(ULONG), items) == STATUS_BUFFER_OVERFLOW);
+    assert(irp->IoStatus.Information == 20 && buffer[0] == 0xCCCCCCCC);
+    assert(sizedQuery(irp, buffer, sizeof(ULONG), 3, sizeof(ULONG), items) == STATUS_SUCCESS);
+    assert(irp->IoStatus.Information == sizeof(ULONG) && buffer[0] == 20 && buffer[1] == 0xCCCCCCCC);
+    assert(sizedQuery(irp, buffer, 6, 3, sizeof(ULONG), items) == STATUS_BUFFER_TOO_SMALL);
+    assert(!irp->IoStatus.Information && buffer[0] == 0xCCCCCCCC);
+    assert(sizedQuery(irp, buffer, 8, 3, sizeof(ULONG), items) == STATUS_SUCCESS);
+    assert(irp->IoStatus.Information == 8 && buffer[0] == 20 && buffer[1] == 3 && buffer[2] == 0xCCCCCCCC);
+    assert(sizedQuery(irp, buffer, 12, 3, sizeof(ULONG), items) == STATUS_BUFFER_TOO_SMALL);
+    assert(!irp->IoStatus.Information && buffer[0] == 20 && buffer[1] == 3 && buffer[2] == 0xCCCCCCCC);
+    assert(sizedQuery(irp, buffer, 20, 3, sizeof(ULONG), items) == STATUS_SUCCESS);
+    assert(irp->IoStatus.Information == 20 && buffer[2] == 7 && buffer[4] == 9 && buffer[5] == 0xCCCCCCCC);
+    assert(sizedQuery(irp, buffer, sizeof(buffer), 0, sizeof(ULONG), NULL) == STATUS_SUCCESS);
+    assert(irp->IoStatus.Information == 8 && buffer[0] == 8 && buffer[1] == 0 && buffer[2] == 0xCCCCCCCC);
+    assert(sizedQuery(irp, buffer, sizeof(buffer), 2, 0, NULL) == STATUS_SUCCESS);
+    assert(irp->IoStatus.Information == 8 && buffer[0] == 8 && buffer[1] == 2);
+    assert(sizedQuery(irp, buffer, sizeof(buffer), 2, sizeof(ULONG), NULL) == STATUS_INVALID_PARAMETER);
+    irp->AssociatedIrp.SystemBuffer = NULL;
+    IoFreeIrp(irp);
+    puts("avstream_objects_test: sized list query replies by output length as XP SP3");
+}
+
+/* KsFreeObjectCreateItemsByContext as XP SP3 ks.sys 0x23df5:
+ * matches only the context stored in the create item (the KSFILTERFACTORY),
+ * NULL matches every item, nothing freed gives STATUS_OBJECT_NAME_NOT_FOUND,
+ * and an item whose create is running is freed when that create returns. */
+static ULONG factoryCount(VOID)
+{
+    PVOID f;
+    ULONG n = 0;
+    for (f = KsGetFirstChild(device); f; f = KsGetNextSibling(f)) ++n;
+    return n;
+}
+
+static VOID b1FreeByContext(VOID)
+{
+    PKSFILTERFACTORY a, b, c;
+    FILE_OBJECT filter;
+    ULONG marker = 0;
+    beginStarted();
+    assert(factoryCount() == 1);
+    assert(KsCreateFilterFactory(fdo, &filterDescriptor, L"b1a", NULL, 0, NULL, NULL, &a) == STATUS_SUCCESS);
+    assert(KsCreateFilterFactory(fdo, &filterDescriptor, L"b1b", NULL, 0, NULL, NULL, &b) == STATUS_SUCCESS);
+    assert(KsCreateFilterFactory(fdo, &filterDescriptor, L"b1c", NULL, 0, NULL, NULL, &c) == STATUS_SUCCESS);
+    assert(factoryCount() == 4 && K_InterfacesOn() == 8);
+    /* refusals: XP faults on a bad header; here it is refused */
+    assert(KsFreeObjectCreateItemsByContext(NULL, b) == STATUS_INVALID_PARAMETER);
+    assert(KsFreeObjectCreateItemsByContext((KSDEVICE_HEADER)a, b) == STATUS_INVALID_PARAMETER);
+    /* the stored create-item context */
+    assert(KsFreeObjectCreateItemsByContext(device, b) == STATUS_SUCCESS);
+    assert(factoryCount() == 3 && K_InterfacesOn() == 6);
+    /* nothing matches: XP's STATUS_OBJECT_NAME_NOT_FOUND */
+    assert(KsFreeObjectCreateItemsByContext(device, b) == STATUS_OBJECT_NAME_NOT_FOUND);
+    assert(KsFreeObjectCreateItemsByContext(device, &marker) == STATUS_OBJECT_NAME_NOT_FOUND);
+    /* the factory's public Context is not the create item's context */
+    a->Context = &marker;
+    assert(KsFreeObjectCreateItemsByContext(device, &marker) == STATUS_OBJECT_NAME_NOT_FOUND);
+    assert(factoryCount() == 3);
+    /* freed during its own create: deferred, still creatable, freed after */
+    freeDuringCreate = c;
+    setupFilter(&filter, L"b1c");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    assert(!freeDuringCreate);
+    assert(freeDuringCreateStatus[0] == STATUS_OBJECT_NAME_NOT_FOUND);
+    assert(freeDuringCreateStatus[1] == STATUS_OBJECT_NAME_NOT_FOUND);
+    assert(factoryCount() == 2 && K_InterfacesOn() == 4);
+    assert(KsFreeObjectCreateItemsByContext(device, c) == STATUS_OBJECT_NAME_NOT_FOUND);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    /* NULL matches every create item, the device descriptor's one too */
+    /* XP: the header a minidriver has is the FDO extension's first pointer */
+    assert(KsFreeObjectCreateItemsByContext(*(KSDEVICE_HEADER *)fdo->DeviceExtension, NULL) == STATUS_SUCCESS);
+    assert(factoryCount() == 0 && !K_InterfacesOn());
+    assert(KsFreeObjectCreateItemsByContext(device, NULL) == STATUS_OBJECT_NAME_NOT_FOUND);
+    end();
+    puts("avstream_objects_test: KsFreeObjectCreateItemsByContext stored context, NULL, deferred and status as XP SP3");
+}
+
+/* KsPinAttemptProcessing and KsFilterAttemptProcessing as XP SP3
+ * ks.sys 0x14c01 / 0x13abf / 0x14999: a synchronous attempt at
+ * PASSIVE_LEVEL processes in the caller; an asynchronous one, or one above
+ * PASSIVE_LEVEL, is queued. */
+static VOID b1AttemptProcessing(VOID)
+{
+    const KSPIN_DISPATCH callbacks = {.Process = WkAvsVideoProcess};
+    KSPIN_DESCRIPTOR_EX desc = pins[0];
+    FILE_OBJECT filter, pin;
+    WCHAR path[128];
+    AVS_VIDEO video = {0};
+    UCHAR samples[4][AVS_VIDEO_BYTES];
+    KSSTREAM_HEADER header[4];
+    PIRP read[4];
+    PKSPIN live;
+    KIRQL old;
+    ULONG i, calls;
+    desc.Dispatch = &callbacks;
+    desc.Flags = KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING;
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    openEditedPin(&filter, &pin, path, &desc);
+    live = pin.FsContext;
+    live->Context = &video;
+    setState(&pin, KSSTATE_PAUSE);
+    K_Settle();
+    for (i = 0; i < 4; ++i) {
+        memset(&header[i], 0, sizeof(header[i]));
+        header[i].Size = sizeof(header[i]);
+        header[i].Data = samples[i];
+        header[i].FrameExtent = sizeof(samples[i]);
+    }
+    /* synchronous at PASSIVE_LEVEL: in the caller, before any worker */
+    read[0] = streamIo(&pin, FALSE, &header[0], sizeof(header[0]), KernelMode);
+    calls = video.Calls;
+    KsPinAttemptProcessing(live, FALSE);
+    assert(video.Calls > calls);
+    K_Settle();
+    /* asynchronous: queued */
+    read[1] = streamIo(&pin, FALSE, &header[1], sizeof(header[1]), KernelMode);
+    calls = video.Calls;
+    KsPinAttemptProcessing(live, TRUE);
+    assert(video.Calls == calls);
+    K_Settle();
+    assert(video.Calls > calls);
+    /* synchronous above PASSIVE_LEVEL on a passive-only pin: queued */
+    read[2] = streamIo(&pin, FALSE, &header[2], sizeof(header[2]), KernelMode);
+    calls = video.Calls;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    KsPinAttemptProcessing(live, FALSE);
+    KeLowerIrql(old);
+    assert(video.Calls == calls);
+    K_Settle();
+    assert(video.Calls > calls);
+    /* the caller holds processing but not control: XP takes its own hold
+     * again and processes in the caller; control is tried and free */
+    read[3] = streamIo(&pin, FALSE, &header[3], sizeof(header[3]), KernelMode);
+    calls = video.Calls;
+    KsPinAcquireProcessingMutex(live);
+    KsPinAttemptProcessing(live, FALSE);
+    assert(video.Calls > calls);
+    KsPinReleaseProcessingMutex(live);
+    K_Settle();
+    for (i = 0; i < 4; ++i) expect(read[i], STATUS_SUCCESS, sizeof(header[i]));
+    /* refusals: a NULL or wrong object does nothing */
+    KsPinAttemptProcessing(NULL, FALSE);
+    KsPinAttemptProcessing((PKSPIN)filter.FsContext, FALSE);
+    KsFilterAttemptProcessing(NULL, FALSE);
+    KsFilterAttemptProcessing((PKSFILTER)live, FALSE);
+    setState(&pin, KSSTATE_STOP);
+    K_Settle();
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+    puts("avstream_objects_test: KsPinAttemptProcessing synchronous in the caller, queued otherwise, as XP SP3");
+}
+
+/* PnP IRPs a minidriver leaves pending, as XP SP3 ks.sys
+ * 0x1dd6a / 0x1e2a5 (Start), 0x2190d / 0x218da (QueryStop, QueryRemove),
+ * 0x26871 (device QueryPower) and 0x12efb (KsCompletePendingRequest). */
+static NTSTATUS b2Answer;
+static char b2Log[32];
+static unsigned b2Length;
+static PIRP b2Held;
+
+static VOID b2Step(char step)
+{
+    assert(b2Length < sizeof(b2Log) - 1);
+    b2Log[b2Length++] = step;
+    b2Log[b2Length] = 0;
+}
+
+static VOID b2Is(const char *expected)
+{
+    if (strcmp(b2Log, expected)) fprintf(stderr, "PnP callback log %s expected %s\n", b2Log, expected);
+    assert(!strcmp(b2Log, expected));
+    b2Length = 0;
+    b2Log[0] = 0;
+}
+
+static NTSTATUS b2Lower(PDEVICE_OBJECT dev, PIRP irp)
+{
+    PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
+    if (s->MajorFunction == IRP_MJ_PNP && (s->MinorFunction == IRP_MN_QUERY_STOP_DEVICE ||
+        s->MinorFunction == IRP_MN_QUERY_REMOVE_DEVICE)) assert(irp->IoStatus.Information == 0);
+    b2Step(s->MajorFunction == IRP_MJ_PNP ? 'L' : 'P');
+    return lower(dev, irp);
+}
+
+static NTSTATUS b2Keep(PIRP irp, char step)
+{
+    b2Step(step);
+    if (b2Answer == STATUS_PENDING) {
+        assert(!b2Held);
+        b2Held = irp;
+        IoMarkIrpPending(irp);
+    }
+    return b2Answer;
+}
+
+static NTSTATUS NTAPI b2Start(PKSDEVICE d, PIRP irp, PCM_RESOURCE_LIST t, PCM_RESOURCE_LIST u)
+{
+    (void)t; (void)u;
+    assertDeviceMutex(d);
+    assert(IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_START_DEVICE);
+    return b2Keep(irp, 's');
+}
+
+static NTSTATUS NTAPI b2QueryStop(PKSDEVICE d, PIRP irp)
+{
+    assertDeviceMutex(d);
+    assert(!WkAvsDeviceReady(WkAvsObject(d)));
+    return b2Keep(irp, 'q');
+}
+
+static NTSTATUS NTAPI b2QueryRemove(PKSDEVICE d, PIRP irp)
+{
+    assertDeviceMutex(d);
+    assert(!WkAvsDeviceReady(WkAvsObject(d)));
+    return b2Keep(irp, 'r');
+}
+
+static VOID NTAPI b2CancelStop(PKSDEVICE d, PIRP irp)
+{
+    (void)d; (void)irp;
+    b2Step('c');
+}
+
+static VOID NTAPI b2CancelRemove(PKSDEVICE d, PIRP irp)
+{
+    (void)d; (void)irp;
+    b2Step('f');
+}
+
+static NTSTATUS NTAPI b2QueryPower(PKSDEVICE d, PIRP irp, DEVICE_POWER_STATE next, DEVICE_POWER_STATE old,
+                                    SYSTEM_POWER_STATE system, SYSTEM_POWER_STATE previous, POWER_ACTION action)
+{
+    (void)d; (void)irp; (void)next; (void)old; (void)system; (void)previous; (void)action;
+    b2Step('w');
+    return b2Answer;
+}
+
+static VOID b2Finish(NTSTATUS status)
+{
+    PIRP irp = b2Held;
+    assert(irp);
+    b2Held = NULL;
+    irp->IoStatus.Status = status;
+    KsCompletePendingRequest(irp);
+    K_Settle();
+}
+
+static VOID b2PendingPnp(BOOLEAN withPostStart)
+{
+    const KSDEVICE_DISPATCH callbacks = {
+        .Add = add, .Start = b2Start, .PostStart = withPostStart ? postStart : NULL,
+        .QueryStop = b2QueryStop, .CancelStop = b2CancelStop,
+        .QueryRemove = b2QueryRemove, .CancelRemove = b2CancelRemove, .QueryPower = b2QueryPower
+    };
+    KSDEVICE_DESCRIPTOR descriptor = deviceDescriptor;
+    FILE_OBJECT filter;
+    PIRP irp;
+    unsigned posts = postStarts;
+    descriptor.Dispatch = &callbacks;
+    beginWithDescriptor(&descriptor);
+    lowerDriver->MajorFunction[IRP_MJ_PNP] = b2Lower;
+    lowerDriver->MajorFunction[IRP_MJ_POWER] = b2Lower;
+    attach();
+    b2Length = 0;
+    b2Log[0] = 0;
+    b2Held = NULL;
+
+    /* Start left pending: the lower stack first, then Start with the PnP IRP
+     * itself; the device starts (after PostStart, if any) before the
+     * minidriver completes the IRP. */
+    b2Answer = STATUS_PENDING;
+    irp = send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL);
+    b2Is("Ls");
+    assert(irp == b2Held && !irp->Completed && irp->MarkedPending);
+    /* without PostStart the device starts in the dispatch; with it, later */
+    assert(withPostStart ? !device->Started && !K_InterfacesOn() : device->Started && K_InterfacesOn() == 2);
+    K_Settle();
+    assert(device->Started && K_InterfacesOn() == 2 && postStarts == posts + (withPostStart ? 1 : 0));
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    assert(!irp->Completed);
+    b2Finish(STATUS_SUCCESS);
+    expect(irp, STATUS_SUCCESS, 0);
+
+    /* QueryStop left pending: I/O is held, the PnP IRP carries the
+     * minidriver's later answer, completed once; the cancel PnP then sends
+     * rolls the query back. */
+    irp = send(IRP_MJ_PNP, IRP_MN_QUERY_STOP_DEVICE, NULL);
+    b2Is("Lq");
+    assert(irp == b2Held && !irp->Completed && irp->MarkedPending);
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_DEVICE_NOT_READY, 0);
+    b2Finish(STATUS_UNSUCCESSFUL);
+    expect(irp, STATUS_UNSUCCESSFUL, 0);
+    b2Answer = STATUS_SUCCESS;
+    expect(send(IRP_MJ_PNP, IRP_MN_CANCEL_STOP_DEVICE, NULL), STATUS_SUCCESS, 0);
+    b2Is("Lc");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+
+    /* QueryRemove left pending and granted later */
+    b2Answer = STATUS_PENDING;
+    irp = send(IRP_MJ_PNP, IRP_MN_QUERY_REMOVE_DEVICE, NULL);
+    b2Is("Lr");
+    assert(irp == b2Held && !irp->Completed);
+    b2Finish(STATUS_SUCCESS);
+    expect(irp, STATUS_SUCCESS, 0);
+    b2Answer = STATUS_SUCCESS;
+    expect(send(IRP_MJ_PNP, IRP_MN_CANCEL_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
+    b2Is("Lf");
+
+    /* A refused query is answered at once; the minidriver's status is the
+     * IRP's, and I/O stays held until the cancel. */
+    b2Answer = STATUS_UNSUCCESSFUL;
+    expect(send(IRP_MJ_PNP, IRP_MN_QUERY_REMOVE_DEVICE, NULL), STATUS_UNSUCCESSFUL, 0);
+    b2Is("Lr");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_DEVICE_NOT_READY, 0);
+    b2Answer = STATUS_SUCCESS;
+    expect(send(IRP_MJ_PNP, IRP_MN_CANCEL_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
+    b2Is("Lf");
+
+    /* Device QueryPower answered STATUS_PENDING passes down as a success */
+    b2Answer = STATUS_PENDING;
+    sendPower(IRP_MN_QUERY_POWER, PowerDeviceD3);
+    b2Is("wP");
+    assert(!b2Held);
+    b2Answer = STATUS_SUCCESS;
+    end();
+    if (withPostStart) puts("avstream_objects_test: pending Start, QueryStop, QueryRemove and QueryPower as XP SP3");
+}
+
+/* The try of XP SP3 ks.sys 0x14a51 / 0x14a7d and the rerun on
+ * release 0x1438e: a dispatch-level pin attempted synchronously at
+ * DISPATCH_LEVEL processes in the caller when the processing mutex is free;
+ * a held one (the caller's own hold included) is left to its releaser,
+ * which processes in its own context. Control, which XP does not take, is
+ * tried too; when busy the work item runs the processing. */
+static VOID b2AttemptTry(VOID)
+{
+    const KSPIN_DISPATCH callbacks = {.Process = WkAvsVideoProcess};
+    KSPIN_DESCRIPTOR_EX desc = pins[0];
+    FILE_OBJECT filter, pin;
+    WCHAR path[128];
+    AVS_VIDEO video = {0};
+    UCHAR samples[3][AVS_VIDEO_BYTES];
+    KSSTREAM_HEADER header[3];
+    PIRP read[3];
+    PKSPIN live;
+    KIRQL old;
+    ULONG i, calls;
+    desc.Dispatch = &callbacks;
+    desc.Flags = KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING | KSPIN_FLAG_DISPATCH_LEVEL_PROCESSING;
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    openEditedPin(&filter, &pin, path, &desc);
+    live = pin.FsContext;
+    live->Context = &video;
+    setState(&pin, KSSTATE_PAUSE);
+    K_Settle();
+    for (i = 0; i < 3; ++i) {
+        memset(&header[i], 0, sizeof(header[i]));
+        header[i].Size = sizeof(header[i]);
+        header[i].Data = samples[i];
+        header[i].FrameExtent = sizeof(samples[i]);
+    }
+    /* free mutex at DISPATCH_LEVEL: processed before the call returns */
+    read[0] = streamIo(&pin, FALSE, &header[0], sizeof(header[0]), KernelMode);
+    calls = video.Calls;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    KsPinAttemptProcessing(live, FALSE);
+    assert(video.Calls > calls);
+    KeLowerIrql(old);
+    K_Settle();
+    /* held processing mutex: not run; the release runs it in the releaser */
+    read[1] = streamIo(&pin, FALSE, &header[1], sizeof(header[1]), KernelMode);
+    calls = video.Calls;
+    KsPinAcquireProcessingMutex(live);
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    KsPinAttemptProcessing(live, FALSE);
+    KeLowerIrql(old);
+    K_Settle();
+    assert(video.Calls == calls);
+    KsPinReleaseProcessingMutex(live);
+    assert(video.Calls > calls);
+    K_Settle();
+    /* busy control: the work item runs it once control is free */
+    read[2] = streamIo(&pin, FALSE, &header[2], sizeof(header[2]), KernelMode);
+    calls = video.Calls;
+    KsAcquireControl(live);
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    KsPinAttemptProcessing(live, FALSE);
+    KeLowerIrql(old);
+    assert(video.Calls == calls);
+    KsReleaseControl(live);
+    K_Settle();
+    assert(video.Calls > calls);
+    for (i = 0; i < 3; ++i) expect(read[i], STATUS_SUCCESS, sizeof(header[i]));
+    setState(&pin, KSSTATE_STOP);
+    K_Settle();
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+    puts("avstream_objects_test: dispatch-level attempt tries the processing mutex, rerun on release, as XP SP3");
+}
+
+/* Processing passes as XP SP3 ks.sys 0x14ac4 (pin) and 0x13fcf (filter):
+ * after STATUS_PENDING another pass runs whenever a trigger came in during
+ * the pass, however many in a row; after success the next pass runs at once
+ * while the pin is ready (frames or not, no progress needed); a pin with
+ * KSPIN_FLAG_FRAMES_NOT_REQUIRED_FOR_PROCESSING processes with no frame
+ * (0x2c96b: its queue gives the gate no frame input). */
+static ULONG b3Calls, b3Triggers;
+static NTSTATUS b3Status[8];
+static BOOLEAN b3Consume;
+
+static NTSTATUS NTAPI b3Process(PKSPIN pin)
+{
+    ULONG n = b3Calls++;
+    if (b3Consume) {
+        /* once: the video callback takes the frame; then pending */
+        b3Consume = FALSE;
+        return WkAvsVideoProcess(pin);
+    }
+    if (n < b3Triggers) KsPinAttemptProcessing(pin, FALSE);
+    return n < 8 ? b3Status[n] : STATUS_PENDING;
+}
+
+static VOID b3Script(ULONG triggers, NTSTATUS first)
+{
+    ULONG i;
+    b3Calls = 0;
+    b3Triggers = triggers;
+    for (i = 0; i < 8; ++i) b3Status[i] = STATUS_PENDING;
+    b3Status[0] = first;
+}
+
+static VOID b3ProcessLoop(BOOLEAN framesNotRequired)
+{
+    const KSPIN_DISPATCH callbacks = {.Process = b3Process};
+    KSPIN_DESCRIPTOR_EX desc = pins[0];
+    FILE_OBJECT filter, pin;
+    WCHAR path[128];
+    AVS_VIDEO video = {0};
+    UCHAR samples[AVS_VIDEO_BYTES];
+    KSSTREAM_HEADER header;
+    PIRP read;
+    PKSPIN live;
+    desc.Dispatch = &callbacks;
+    desc.Flags = KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING |
+                 (framesNotRequired ? KSPIN_FLAG_FRAMES_NOT_REQUIRED_FOR_PROCESSING : 0);
+    b3Consume = FALSE;
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    openEditedPin(&filter, &pin, path, &desc);
+    live = pin.FsContext;
+    live->Context = &video;
+    setState(&pin, KSSTATE_PAUSE);
+    K_Settle();
+    if (framesNotRequired) {
+        /* no frame queued: XP calls Process anyway */
+        b3Script(0, STATUS_PENDING);
+        KsPinAttemptProcessing(live, FALSE);
+        K_Settle();
+        assert(b3Calls == 1);
+        b3Script(2, STATUS_PENDING);
+        KsPinAttemptProcessing(live, FALSE);
+        K_Settle();
+        assert(b3Calls == 3);
+    }
+    memset(&header, 0, sizeof(header));
+    header.Size = sizeof(header);
+    header.Data = samples;
+    header.FrameExtent = sizeof(samples);
+    read = streamIo(&pin, FALSE, &header, sizeof(header), KernelMode);
+    K_Settle();
+    /* pending passes, each with a trigger during it: rerun every time */
+    b3Script(3, STATUS_PENDING);
+    KsPinAttemptProcessing(live, FALSE);
+    K_Settle();
+    assert(b3Calls == 4);
+    /* success with the frame left queued: the next pass runs at once */
+    b3Script(0, STATUS_SUCCESS);
+    KsPinAttemptProcessing(live, FALSE);
+    K_Settle();
+    assert(b3Calls == 2);
+    /* failure: like pending, no trigger, no rerun */
+    b3Script(0, STATUS_UNSUCCESSFUL);
+    KsPinAttemptProcessing(live, FALSE);
+    K_Settle();
+    assert(b3Calls == 1);
+    b3Consume = TRUE;
+    KsPinAttemptProcessing(live, FALSE);
+    K_Settle();
+    b3Consume = FALSE;
+    expect(read, STATUS_SUCCESS, sizeof(header));
+    b3Script(0, STATUS_PENDING);
+    setState(&pin, KSSTATE_STOP);
+    K_Settle();
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+    puts(framesNotRequired ?
+         "avstream_objects_test: pin without frames processes with FRAMES_NOT_REQUIRED_FOR_PROCESSING as XP SP3" :
+         "avstream_objects_test: processing passes rerun per trigger and after success as XP SP3");
+}
+
+/* KsCreateFilterFactory's descriptor on Windows 95 and 98 (no subject
+ * context, no SeAccessCheck): XP SP3 0x1a0cf / 0x20bbb checks a user-mode
+ * create of a named item with SeAccessCheck; here against the 9x caller,
+ * an interactive local administrator with no privilege enabled. */
+typedef struct { UCHAR Revision, Sbz1; USHORT Control; PVOID Owner, Group, Sacl, Dacl; } B3_SD;
+typedef struct { UCHAR Revision, Sbz1; USHORT Control; ULONG Owner, Group, Sacl, Dacl; } B3_SD_REL;
+static const UCHAR b3Everyone[] = {1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0};
+static const UCHAR b3System[] = {1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0};
+static const UCHAR b3Admins[] = {1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 2, 0, 0};
+static const UCHAR b3Guests[] = {1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x22, 2, 0, 0};
+
+static UCHAR b3Acl[256];
+
+static VOID b3AclStart(VOID)
+{
+    memset(b3Acl, 0, sizeof(b3Acl));
+    b3Acl[0] = 2;
+    b3Acl[2] = 8;
+}
+
+static VOID b3Ace(UCHAR type, UCHAR flags, ACCESS_MASK mask, const UCHAR *sid, ULONG sidBytes)
+{
+    USHORT size = *(USHORT *)(b3Acl + 2), aceSize = (USHORT)(8 + sidBytes);
+    UCHAR *ace = b3Acl + size;
+    assert(size + aceSize <= sizeof(b3Acl));
+    ace[0] = type;
+    ace[1] = flags;
+    memcpy(ace + 2, &aceSize, 2);
+    memcpy(ace + 4, &mask, 4);
+    memcpy(ace + 8, sid, sidBytes);
+    size = (USHORT)(size + aceSize);
+    memcpy(b3Acl + 2, &size, 2);
+    ++*(USHORT *)(b3Acl + 4);
+}
+
+static NTSTATUS b3Check(B3_SD *sd, ACCESS_MASK desired, ACCESS_MASK *granted)
+{
+    return WkAvsCheck9xAccess(sd, desired, granted);
+}
+
+#ifndef GENERIC_READ
+#define GENERIC_READ 0x80000000UL
+#endif
+#ifndef GENERIC_WRITE
+#define GENERIC_WRITE 0x40000000UL
+#endif
+#ifndef GENERIC_ALL
+#define GENERIC_ALL 0x10000000UL
+#endif
+#ifndef MAXIMUM_ALLOWED
+#define MAXIMUM_ALLOWED 0x02000000UL
+#endif
+#ifndef ACCESS_SYSTEM_SECURITY
+#define ACCESS_SYSTEM_SECURITY 0x01000000UL
+#endif
+#ifndef READ_CONTROL
+#define READ_CONTROL 0x00020000UL
+#endif
+#ifndef WRITE_DAC
+#define WRITE_DAC 0x00040000UL
+#endif
+#ifndef FILE_WRITE_DATA
+#define FILE_WRITE_DATA 0x0002UL
+#endif
+#define B3_FILE_READ 0x00120089UL
+#define B3_FILE_WRITE 0x00120116UL
+#define B3_FILE_ALL 0x001F01FFUL
+
+static NTSTATUS b3Create(PFILE_OBJECT file, PCWSTR name, KPROCESSOR_MODE mode, IO_SECURITY_CONTEXT *security)
+{
+    PIRP irp = K_NewIrp();
+    PIO_STACK_LOCATION st = IoGetNextIrpStackLocation(irp);
+    NTSTATUS status;
+    setupFilter(file, name);
+    st->MajorFunction = IRP_MJ_CREATE;
+    st->FileObject = file;
+    st->Parameters.Create.SecurityContext = security;
+    irp->RequestorMode = mode;
+    status = K_Send(fdo, irp);
+    assert(irp->Completed == 1 && irp->IoStatus.Status == status);
+    K_FreeIrp(irp);
+    return status;
+}
+
+static VOID b3FactoryAccess(VOID)
+{
+    B3_SD sd = {1, 0, 0x0004, NULL, NULL, NULL, b3Acl};
+    B3_SD *owned;
+    UCHAR relative[sizeof(B3_SD_REL) + sizeof(b3Acl)];
+    B3_SD_REL *rel = (B3_SD_REL *)relative;
+    IO_SECURITY_CONTEXT security = {0};
+    PKSFILTERFACTORY factory;
+    FILE_OBJECT filter;
+    ACCESS_MASK granted;
+    /* no DACL: everything asked */
+    sd.Control = 0;
+    assert(b3Check(&sd, GENERIC_READ | GENERIC_WRITE, &granted) == STATUS_SUCCESS && granted == (B3_FILE_READ | B3_FILE_WRITE));
+    sd.Control = 0x0004;
+    sd.Dacl = NULL;
+    assert(b3Check(&sd, MAXIMUM_ALLOWED, &granted) == STATUS_SUCCESS && granted == B3_FILE_ALL);
+    sd.Dacl = b3Acl;
+    /* empty DACL: nothing, except the owner's READ_CONTROL / WRITE_DAC */
+    b3AclStart();
+    assert(b3Check(&sd, GENERIC_READ, &granted) == STATUS_ACCESS_DENIED && !granted);
+    sd.Owner = (PVOID)b3Admins;
+    assert(b3Check(&sd, READ_CONTROL | WRITE_DAC, &granted) == STATUS_SUCCESS);
+    sd.Owner = (PVOID)b3System;
+    assert(b3Check(&sd, READ_CONTROL, &granted) == STATUS_ACCESS_DENIED);
+    sd.Owner = NULL;
+    /* Everyone read: read granted, write not */
+    b3Ace(0, 0, B3_FILE_READ, b3Everyone, sizeof(b3Everyone));
+    assert(b3Check(&sd, GENERIC_READ, &granted) == STATUS_SUCCESS && granted == B3_FILE_READ);
+    assert(b3Check(&sd, GENERIC_READ | GENERIC_WRITE, &granted) == STATUS_ACCESS_DENIED);
+    assert(b3Check(&sd, MAXIMUM_ALLOWED, &granted) == STATUS_SUCCESS && granted == B3_FILE_READ);
+    b3Ace(0, 0, ACCESS_SYSTEM_SECURITY, b3Everyone, sizeof(b3Everyone));
+    assert(b3Check(&sd, MAXIMUM_ALLOWED, &granted) == STATUS_SUCCESS && granted == B3_FILE_READ);
+    /* SYSTEM only: an XP program is not SYSTEM; Guests: not a member */
+    b3AclStart();
+    b3Ace(0, 0, B3_FILE_ALL, b3System, sizeof(b3System));
+    b3Ace(0, 0, B3_FILE_ALL, b3Guests, sizeof(b3Guests));
+    assert(b3Check(&sd, GENERIC_READ, &granted) == STATUS_ACCESS_DENIED);
+    assert(b3Check(&sd, MAXIMUM_ALLOWED, &granted) == STATUS_ACCESS_DENIED);
+    /* Administrators: all */
+    b3Ace(0, 0, B3_FILE_ALL, b3Admins, sizeof(b3Admins));
+    assert(b3Check(&sd, GENERIC_ALL, &granted) == STATUS_SUCCESS && granted == B3_FILE_ALL);
+    /* a deny first wins over a later allow; after it, it does not */
+    b3AclStart();
+    b3Ace(1, 0, FILE_WRITE_DATA, b3Everyone, sizeof(b3Everyone));
+    b3Ace(0, 0, B3_FILE_ALL, b3Admins, sizeof(b3Admins));
+    assert(b3Check(&sd, GENERIC_WRITE, &granted) == STATUS_ACCESS_DENIED);
+    assert(b3Check(&sd, GENERIC_READ, &granted) == STATUS_SUCCESS);
+    assert(b3Check(&sd, MAXIMUM_ALLOWED, &granted) == STATUS_SUCCESS && granted == (B3_FILE_ALL & ~FILE_WRITE_DATA));
+    b3AclStart();
+    b3Ace(0, 0, B3_FILE_ALL, b3Admins, sizeof(b3Admins));
+    b3Ace(1, 0, FILE_WRITE_DATA, b3Everyone, sizeof(b3Everyone));
+    assert(b3Check(&sd, GENERIC_WRITE, &granted) == STATUS_SUCCESS);
+    /* inherit-only skipped; ACE generic bits not mapped */
+    b3AclStart();
+    b3Ace(0, 0x08, B3_FILE_ALL, b3Everyone, sizeof(b3Everyone));
+    b3Ace(0, 0, GENERIC_ALL, b3Everyone, sizeof(b3Everyone));
+    assert(b3Check(&sd, GENERIC_READ, &granted) == STATUS_ACCESS_DENIED);
+    /* ACCESS_SYSTEM_SECURITY: privilege not held */
+    assert(b3Check(&sd, ACCESS_SYSTEM_SECURITY, &granted) == (NTSTATUS)0xC0000061L);
+    /* self-relative descriptor */
+    b3AclStart();
+    b3Ace(0, 0, B3_FILE_READ, b3Everyone, sizeof(b3Everyone));
+    memset(relative, 0, sizeof(relative));
+    rel->Revision = 1;
+    rel->Control = 0x8004;
+    rel->Dacl = sizeof(*rel);
+    memcpy(relative + sizeof(*rel), b3Acl, sizeof(b3Acl));
+    assert(WkAvsCheck9xAccess(relative, GENERIC_READ, &granted) == STATUS_SUCCESS && granted == B3_FILE_READ);
+    assert(WkAvsCheck9xAccess(relative, GENERIC_WRITE, &granted) == STATUS_ACCESS_DENIED);
+    /* a DACL offset into the header is refused, not taken as no DACL;
+     * a DACL past 64 KB is read */
+    rel->Dacl = 8;
+    assert(WkAvsCheck9xAccess(relative, GENERIC_READ, &granted) == STATUS_ACCESS_DENIED);
+    {
+        UCHAR *far = ExAllocatePool(NonPagedPool, 0x10000 + sizeof(*rel) + sizeof(b3Acl));
+        B3_SD_REL *farRel = (B3_SD_REL *)far;
+        assert(far);
+        memset(far, 0, 0x10000 + sizeof(*rel));
+        farRel->Revision = 1;
+        farRel->Control = 0x8004;
+        farRel->Dacl = 0x10000 + sizeof(*rel);
+        memcpy(far + farRel->Dacl, b3Acl, sizeof(b3Acl));
+        assert(WkAvsCheck9xAccess(far, GENERIC_WRITE, &granted) == STATUS_ACCESS_DENIED);
+        assert(WkAvsCheck9xAccess(far, GENERIC_READ, &granted) == STATUS_SUCCESS);
+        ExFreePool(far);
+    }
+    rel->Dacl = sizeof(*rel);
+    /* a truncated ACL is refused */
+    *(USHORT *)(relative + sizeof(*rel) + 2) = 12;
+    assert(WkAvsCheck9xAccess(relative, GENERIC_READ, &granted) == STATUS_ACCESS_DENIED);
+
+    /* through the create: Everyone read */
+    beginStarted();
+    /* the factory owns the descriptor: pool, freed with it */
+    owned = ExAllocatePool(NonPagedPool, sizeof(*owned));
+    assert(owned);
+    *owned = sd;
+    assert(KsCreateFilterFactory(fdo, &filterDescriptor, L"b3s", owned, 0, NULL, NULL, &factory) == STATUS_SUCCESS);
+    security.DesiredAccess = GENERIC_READ;
+    assert(b3Create(&filter, L"b3s", UserMode, &security) == STATUS_SUCCESS);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    security.DesiredAccess = GENERIC_READ | GENERIC_WRITE;
+    assert(b3Create(&filter, L"b3s", UserMode, &security) == STATUS_ACCESS_DENIED);
+    assert(b3Create(&filter, L"b3s", UserMode, NULL) == STATUS_ACCESS_DENIED);
+    assert(b3Create(&filter, L"b3s", KernelMode, &security) == STATUS_SUCCESS);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+    puts("avstream_objects_test: factory security descriptor against the 9x caller as XP SP3 SeAccessCheck");
+}
+
+/* NT 3.1 stops the system on any wait for a level-zero mutex, and on a
+ * wait for a mutex not above every one the thread holds. There the
+ * AVStream locks are owned events that the owner may take again. */
+static VOID nt31Locks(VOID)
+{
+    AVS_MUTEX m;
+    WkAvsTestEventMutex = TRUE;
+    K_RejectLevelZeroMutex = 1;
+    begin();
+    WkAvsInitializeMutex(&m);
+    assert(m.Event && m.Available.State && !WkAvsMutexOwner(&m));
+    WkAvsLock(&m);
+    WkAvsLock(&m);
+    assert(WkAvsMutexOwner(&m) == K_ThreadCurrent() && m.Depth == 2 && !m.Available.State);
+    WkAvsUnlock(&m);
+    assert(WkAvsMutexOwner(&m) == K_ThreadCurrent() && !m.Available.State);
+    WkAvsUnlock(&m);
+    assert(!WkAvsMutexOwner(&m) && m.Available.State);
+    end();
+    AvsCacheWrites = 0;
+    lifecycle();
+    pinBagClose(FALSE);
+    filterStreaming();
+    closeDuringPnp(IRP_MN_REMOVE_DEVICE, FALSE);
+    b1FreeByContext();
+    b1AttemptProcessing();
+    b2PendingPnp(TRUE);
+    b2AttemptTry();
+    b3ProcessLoop(FALSE);
+    b3ProcessLoop(TRUE);
+    K_RejectLevelZeroMutex = 0;
+    WkAvsTestEventMutex = FALSE;
+    puts("avstream_objects_test: NT 3.1 owned-event locks with no level-zero mutex wait passed");
+}
+
+#include "../kernel/wkavs9x.h"
+
+/* The 98 family's user mapper (record 0050, section 4), as WKW120.VXD hands
+ * it over: here the alias is the address itself, every lock and unlock
+ * counted, a lock refused on request. */
+static int mapLocks, mapUnlocks, mapLive, mapRefuse, mapWrites;
+static void *mapLastAlias;
+static const ULONG_PTR privateConnectAddress = 0x10000;
+static const ULONG_PTR sharedConnectAddress = 0xc0100000UL;
+static const UCHAR *connectSource;
+static ULONG connectSourceBytes;
+static unsigned directConnectReads;
+static unsigned long mapLastBytes;
+static void *WK_CDECL fakeLockUser(void *address, unsigned long bytes, int write)
+{
+    ULONG_PTR offset = (ULONG_PTR)address - privateConnectAddress;
+    ++mapLocks;
+    if (mapRefuse) return NULL;
+    if (connectSource && offset <= AVS_MAX_BUFFER) {
+        if (offset > connectSourceBytes || bytes > connectSourceBytes - offset) return NULL;
+        address = (PVOID)(connectSource + offset);
+    }
+    ++mapLive;
+    if (write) ++mapWrites;
+    return address;
+}
+static void WK_CDECL fakeUnlockUser(void *alias, unsigned long bytes)
+{
+    ++mapUnlocks;
+    --mapLive;
+    mapLastAlias = alias;
+    mapLastBytes = bytes;
+}
+
+/* Inject the read fault that the MSVC exception handler would return. */
+NTSTATUS WkAvsTestCopyConnect(PVOID destination, const VOID *address, ULONG bytes)
+{
+    ULONG_PTR offset = (ULONG_PTR)address - sharedConnectAddress;
+    ++directConnectReads;
+    if (!connectSource || offset > connectSourceBytes || bytes > connectSourceBytes - offset)
+        return STATUS_ACCESS_VIOLATION;
+    memcpy(destination, connectSource + offset, bytes);
+    return STATUS_SUCCESS;
+}
+
+static VOID validatePointerConnect(PIRP irp, const KSPIN_DESCRIPTOR *descriptor,
+                                   NTSTATUS expected, ULONG capturedBytes)
+{
+    PKSPIN_CONNECT captured = (PVOID)1;
+    long pool = K_PoolLive();
+    assert(KsValidateConnectRequest(irp, 1, descriptor, &captured) == expected);
+    if (expected == STATUS_SUCCESS) {
+        assert(captured && captured != (PVOID)connectSource);
+        assert(!memcmp(captured, connectSource, capturedBytes));
+        ExFreePool(captured);
+    } else {
+        assert(!captured);
+    }
+    assert(!mapLive && !K_MdlLive() && K_PoolLive() == pool);
+}
+
+static VOID pointerConnectCapturePaths(VOID)
+{
+    static const WK_AVS_9X_API api = { NULL, NULL, NULL, NULL, fakeLockUser, fakeUnlockUser, NULL, NULL, NULL };
+    typedef VOID (NTAPI *SET_API)(const WK_AVS_9X_API *);
+    SET_API set = (SET_API)WkW120AvsAddress(WK_AVS_9X_SET_API);
+    static const WCHAR prefix[] = KSSTRING_Pin L"\\";
+    const ULONG prefixBytes = sizeof(prefix) - sizeof(WCHAR);
+    const PKSDATARANGE ranges[] = { &range };
+    KSPIN_DESCRIPTOR descriptor = {0};
+    struct {
+        KSPIN_CONNECT Connect;
+        KSDATAFORMAT Format;
+        KSMULTIPLE_ITEM List;
+        KSATTRIBUTE Attribute;
+    } request = {0};
+    const ULONG basicBytes = sizeof(request.Connect) + sizeof(request.Format);
+    const ULONG attributedBytes = basicBytes + sizeof(request.List) + sizeof(request.Attribute);
+    FILE_OBJECT file = {0};
+    WCHAR name[160];
+    UNICODE_STRING createName = {0, sizeof(name), name};
+    ULONG_PTR address = privateConnectAddress, emitted;
+    UCHAR *tail = (UCHAR *)name + prefixBytes;
+    PIRP irp;
+    PIO_STACK_LOCATION stack;
+    HANDLE result = NULL;
+
+    begin();
+    set(&api);
+    connectSource = (const UCHAR *)&request;
+    connectSourceBytes = basicBytes;
+    request.Connect.Interface.Set = (GUID){STATIC_KSINTERFACESETID_Standard};
+    request.Connect.Medium.Set = (GUID){STATIC_KSMEDIUMSETID_Standard};
+    request.Format = range;
+    descriptor.Communication = KSPIN_COMMUNICATION_SINK;
+    descriptor.DataRangesCount = 1;
+    descriptor.DataRanges = ranges;
+    memcpy(name, prefix, prefixBytes);
+    memcpy(tail, &address, sizeof(address));
+    file.FileName = createName;
+    file.FileName.Length = prefixBytes + sizeof(address);
+    irp = IoAllocateIrp(1, FALSE);
+    assert(irp);
+    IoSetNextIrpStackLocation(irp);
+    stack = IoGetCurrentIrpStackLocation(irp);
+    stack->MajorFunction = IRP_MJ_CREATE;
+    stack->FileObject = &file;
+
+    irp->RequestorMode = KernelMode;
+    validatePointerConnect(irp, &descriptor, STATUS_SUCCESS, basicBytes);
+    assert(mapLocks == 2 && mapUnlocks == 2 && !directConnectReads);
+    irp->RequestorMode = UserMode;
+    validatePointerConnect(irp, &descriptor, STATUS_SUCCESS, basicBytes);
+    assert(mapLocks == 4 && mapUnlocks == 4 && !directConnectReads);
+    stack->Flags = 0x01; /* SL_FORCE_ACCESS_CHECK in the Windows 2000 DDK. */
+    validatePointerConnect(irp, &descriptor, STATUS_SUCCESS, basicBytes);
+    assert(mapLocks == 6 && mapUnlocks == 6 && !directConnectReads);
+    mapRefuse = 1;
+    validatePointerConnect(irp, &descriptor, STATUS_ACCESS_VIOLATION, 0);
+    mapRefuse = 0;
+
+    address = sharedConnectAddress;
+    memcpy(tail, &address, sizeof(address));
+    validatePointerConnect(irp, &descriptor, STATUS_SUCCESS, basicBytes);
+    irp->RequestorMode = KernelMode;
+    stack->Flags = 0;
+    validatePointerConnect(irp, &descriptor, STATUS_SUCCESS, basicBytes);
+    assert(mapLocks == 7 && mapUnlocks == 6 && directConnectReads == 4);
+    irp->RequestorMode = UserMode;
+#ifdef WK_AVS_TEST_X86
+    validatePointerConnect(irp, &descriptor, STATUS_INVALID_USER_BUFFER, 0);
+    address = 0x80000000UL - AVS_MAX_BUFFER;
+    memcpy(tail, &address, sizeof(address));
+    validatePointerConnect(irp, &descriptor, STATUS_INVALID_USER_BUFFER, 0);
+    assert(mapLocks == 7 && directConnectReads == 4);
+#endif
+
+    irp->RequestorMode = KernelMode;
+    address = 0;
+    memcpy(tail, &address, sizeof(address));
+    validatePointerConnect(irp, &descriptor, STATUS_INVALID_USER_BUFFER, 0);
+    address = ~(ULONG_PTR)0;
+    memcpy(tail, &address, sizeof(address));
+    validatePointerConnect(irp, &descriptor, STATUS_INVALID_USER_BUFFER, 0);
+
+    address = sharedConnectAddress + AVS_MAX_BUFFER;
+    memcpy(tail, &address, sizeof(address));
+    validatePointerConnect(irp, &descriptor, STATUS_ACCESS_VIOLATION, 0);
+    address = sharedConnectAddress;
+    memcpy(tail, &address, sizeof(address));
+    request.Format.FormatSize = sizeof(request.Format) - 1;
+    validatePointerConnect(irp, &descriptor, STATUS_INVALID_BUFFER_SIZE, 0);
+    request.Format.FormatSize = AVS_MAX_BUFFER - sizeof(request.Connect) + 1;
+    validatePointerConnect(irp, &descriptor, STATUS_INVALID_BUFFER_SIZE, 0);
+    request.Format.FormatSize = sizeof(request.Format) + 1;
+    validatePointerConnect(irp, &descriptor, STATUS_ACCESS_VIOLATION, 0);
+    request.Format.FormatSize = sizeof(request.Format);
+    K_FailAllocAt = 1;
+    validatePointerConnect(irp, &descriptor, STATUS_INSUFFICIENT_RESOURCES, 0);
+    assert(!K_FailAllocAt);
+
+    request.Format.Flags = KSDATAFORMAT_ATTRIBUTES;
+    request.List.Size = sizeof(request.List) + sizeof(request.Attribute);
+    request.List.Count = 1;
+    request.Attribute.Size = sizeof(request.Attribute);
+    validatePointerConnect(irp, &descriptor, STATUS_ACCESS_VIOLATION, 0);
+    connectSourceBytes = attributedBytes;
+    validatePointerConnect(irp, &descriptor, STATUS_SUCCESS, attributedBytes);
+    address = privateConnectAddress;
+    memcpy(tail, &address, sizeof(address));
+    validatePointerConnect(irp, &descriptor, STATUS_SUCCESS, attributedBytes);
+    request.Format.FormatSize = AVS_MAX_BUFFER - sizeof(request.Connect);
+    validatePointerConnect(irp, &descriptor, STATUS_INVALID_BUFFER_SIZE, 0);
+    request.Format.FormatSize = sizeof(request.Format);
+    request.List.Size = sizeof(request.List) - 1;
+    validatePointerConnect(irp, &descriptor, STATUS_INVALID_BUFFER_SIZE, 0);
+    request.List.Size = AVS_MAX_BUFFER;
+    validatePointerConnect(irp, &descriptor, STATUS_INVALID_BUFFER_SIZE, 0);
+    request.List.Size = sizeof(request.List) + sizeof(request.Attribute);
+    request.Attribute.Size = 0;
+    validatePointerConnect(irp, &descriptor, STATUS_INVALID_BUFFER_SIZE, 0);
+    request.Attribute.Size = sizeof(request.Attribute);
+    connectSourceBytes = basicBytes + sizeof(request.List);
+    validatePointerConnect(irp, &descriptor, STATUS_ACCESS_VIOLATION, 0);
+
+    connectSourceBytes = attributedBytes;
+    file.FileName.Length = prefixBytes + attributedBytes;
+    memcpy(tail, &request, attributedBytes);
+    validatePointerConnect(irp, &descriptor, STATUS_SUCCESS, attributedBytes);
+    file.FileName.Length = prefixBytes + sizeof(address) + sizeof(WCHAR);
+    validatePointerConnect(irp, &descriptor, STATUS_INVALID_BUFFER_SIZE, 0);
+    memmove(name + 1, name, prefixBytes);
+    name[0] = L'\\';
+    memcpy(tail + sizeof(WCHAR), &address, sizeof(address));
+    validatePointerConnect(irp, &descriptor, STATUS_SUCCESS, attributedBytes);
+
+    AvsCreateName = &createName;
+    AvsCreateStatus = STATUS_SUCCESS;
+    assert(KsCreatePin(&file, &request.Connect, 0, &result) == STATUS_SUCCESS);
+    assert(result == AvsCreateHandle && AvsCreateRoot == &file);
+    assert(createName.Length == prefixBytes + sizeof(PVOID));
+#ifdef WK_AVS_TEST_X86
+    assert(createName.Length == prefixBytes + 4);
+#endif
+    assert(!memcmp(name, prefix, prefixBytes));
+    memcpy(&emitted, tail, sizeof(emitted));
+    assert(emitted == (ULONG_PTR)&request.Connect);
+    assert(KsCreatePin(&file, &request.Connect, 0, &result) == STATUS_NOT_SUPPORTED && !result);
+    K_FailAllocAt = 1;
+    assert(KsCreatePin(&file, &request.Connect, 0, &result) == STATUS_INSUFFICIENT_RESOURCES && !result);
+    assert(!K_FailAllocAt);
+
+    IoFreeIrp(irp);
+    set(NULL);
+    connectSource = NULL;
+    mapLocks = mapUnlocks = 0;
+    end();
+    puts("avstream_objects_test: 98-family pointer pin create, capture and refusals passed");
+}
+
+static VOID userMapper98(VOID)
+{
+    static const WK_AVS_9X_API api = { NULL, NULL, NULL, NULL, fakeLockUser, fakeUnlockUser, NULL, NULL, NULL };
+    static const WK_AVS_9X_API partial = { NULL, NULL, NULL, NULL, fakeLockUser, NULL, NULL, NULL, NULL };
+    typedef VOID (NTAPI *SET_API)(const WK_AVS_9X_API *);
+    SET_API set = (SET_API)WkW120AvsAddress(WK_AVS_9X_SET_API);
+    UCHAR buffer[0x30];
+    PMDL mdl;
+    PVOID mapped, result;
+    assert(set);
+    set(&partial);                                  /* a table without the unlock is not kept */
+    begin();
+    assert(WkAvsMap(buffer, sizeof(buffer), UserMode, IoReadAccess, &mdl, &mapped, &result) == STATUS_SUCCESS);
+    assert(!mapLocks && (mdl->MdlFlags & MDL_PAGES_LOCKED));
+    WkAvsUnmap(mdl, mapped);
+    set(&api);
+    assert(WkAvsMap(buffer + 3, 0x20, UserMode, IoModifyAccess, &mdl, &mapped, &result) == STATUS_SUCCESS);
+    assert(mapLocks == 1 && mapWrites == 1 && mapped == buffer + 3 && result == buffer + 3);
+    assert(!(mdl->MdlFlags & MDL_PAGES_LOCKED) && K_MdlLive() == 1 && !K_MdlLocked());
+    WkAvsUnmap(mdl, mapped);
+    assert(mapUnlocks == 1 && mapLastAlias == buffer + 3 && mapLastBytes == 0x20 && !mapLive && !K_MdlLive());
+    assert(WkAvsMap(buffer, 4, UserMode, IoReadAccess, &mdl, &mapped, &result) == STATUS_SUCCESS);
+    assert(mapLocks == 2 && mapWrites == 1);
+    WkAvsUnmap(mdl, mapped);
+    mapRefuse = 1;                                  /* the probe's failure, nothing held */
+    assert(WkAvsMap(buffer, 4, UserMode, IoReadAccess, &mdl, &mapped, &result) == STATUS_ACCESS_VIOLATION);
+    assert(mapLocks == 3 && !mapLive && !K_MdlLive());
+    mapRefuse = 0;
+    assert(WkAvsMap(buffer, 4, KernelMode, IoReadAccess, &mdl, &mapped, &result) == STATUS_SUCCESS);
+    assert(mapLocks == 3 && result == buffer && !mdl);
+    end();
+    mapLocks = mapUnlocks = mapWrites = 0;
+    countedVideo();                                 /* user stream reads through the alias */
+    assert(mapLocks >= 3 && mapLocks == mapUnlocks && !mapLive && mapWrites >= 3);
+    set(NULL);
+    puts("avstream_objects_test: 98-family user buffers through the bridge's alias mapper");
+}
+
+static void privateResolverExports(void)
+{
+    unsigned i;
+    assert(WkW120AvsAddress(avsRebindNames[0]) == (PVOID)KsCreatePin);
+    assert(WkW120AvsAddress(avsRebindNames[1]) == (PVOID)KsValidateConnectRequest);
+    assert(WkW120AvsAddress(avsRebindNames[2]) == (PVOID)KsPinDataIntersection);
+    assert(WkW120AvsAddress(avsRebindNames[3]) == (PVOID)KsPinPropertyHandler);
+    assert(WkW120AvsAddress(avsRebindNames[4]) == (PVOID)KsTopologyPropertyHandler);
+    for (i = AVS_LEGACY_REBIND_COUNT; i < AVS_REBIND_COUNT; ++i)
+        assert(WkW120AvsAddress(avsRebindNames[i]));
+    assert(!WkW120AvsAddress("KsUnknown"));
+    puts("avstream_objects_test: private KS resolver includes all additional names");
+}
+
 int main(void)
 {
+#ifdef WK_AVS_TEST_EARLY_FILE
+    pinParentFileLifetime(FALSE);
+    pinParentFileLifetime(TRUE);
+    pinParentFileRefusal();
+    fileTransferPaths();
+    earlyFileProbePaths();
+    return 0;
+#endif
+    privateResolverExports();
+    attributedConnect();
+    legacyIntersectionsByRange();
+    attributeIntersections();
+    pointerConnectCapturePaths();
     pinConnect9x();
     captureReopen(TRUE, TRUE);
     captureReopen(FALSE, FALSE);
@@ -3644,31 +6359,46 @@ int main(void)
     failedPinBagCreate();
     controls();
     eventRundown();
+    eventPublication();
     nativeSemaphoreLimit();
     workRundown();
     deviceMutex();
+    factoryFreeOnStop();
     pinDescriptors();
+    pinSiblingReservation();
     formatRetry();
     connectedControls();
+    nativePeerProxy();
+    fileQuery();
+    fileQueryPaths();
+    fileTransferPaths();
     removal();
     removeNativePrivate(FALSE);
     removeNativePrivate(TRUE);
-    nativeKsBinding(FALSE, FALSE, FALSE);
-    nativeKsBinding(TRUE, FALSE, FALSE);
-    nativeKsBinding(TRUE, TRUE, FALSE);
-    nativeKsBinding(TRUE, FALSE, TRUE);
+    nativeKsBinding(FALSE, FALSE, FALSE, FALSE);
+    nativeKsBinding(TRUE, FALSE, FALSE, FALSE);
+    nativeKsBinding(TRUE, TRUE, FALSE, FALSE);
+    nativeKsBinding(TRUE, FALSE, TRUE, FALSE);
+    nativeKsBinding(TRUE, FALSE, TRUE, TRUE);
     streamPointers();
     countedVideo();
+    userMapper98();
     largePinRanges();
     captureTransport();
     guestVideoBinding();
     filterStreaming();
+    filterGroupReadiness();
     clockAndDiscontinuity();
-    customClock();
+    clockSets = clockCancels = 0;
+    customClock(FALSE);
+    clockSets = clockCancels = 0;
+    customClock(TRUE);
     allocatorFraming();
     usbLifetime(TRUE);
     usbLifetime(FALSE);
     nativeUhciQuery();
+    nativeUhciRemoval();
+    puts("avstream_objects_test: native UHCI URB removal is isolated per device");
     closeDuringPnp(IRP_MN_REMOVE_DEVICE, TRUE);
     closeDuringPnp(IRP_MN_REMOVE_DEVICE, FALSE);
     closeDuringPnp(IRP_MN_SURPRISE_REMOVAL, FALSE);
@@ -3679,5 +6409,19 @@ int main(void)
     puts("avstream_objects_test: stream pointers, frame dispatch, filter selection, clocks and framing passed");
     puts("avstream_objects_test: NT video opens, chunked reads, cancellation and capture teardown passed");
     puts("avstream_objects_test: lifetimes, callbacks, descriptors, formats, controls, events and workers passed");
+    sizedListQuery();
+    b1FreeByContext();
+    b1AttemptProcessing();
+    b2PendingPnp(FALSE);
+    b2PendingPnp(TRUE);
+    b2AttemptTry();
+    b3ProcessLoop(FALSE);
+    b3ProcessLoop(TRUE);
+    b3FactoryAccess();
+    nt31Locks();
+    pinParentFileLifetime(FALSE);
+    pinParentFileLifetime(TRUE);
+    pinParentFileRefusal();
+    puts("avstream_objects_test: pin parent file references and process-exit close order passed");
     return 0;
 }

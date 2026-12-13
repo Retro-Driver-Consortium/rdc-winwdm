@@ -3,7 +3,7 @@ repositories, checked against this repository's own files.
 
     python3 qa/standin_names.py selftest
 
-Run from src/, as make check runs it. Three checks, then the reader's own cases:
+Run from src/, as make check runs it. Four checks, then the reader's own cases:
 
 1. usbd.sys on NT 3.1 to 4.0: the driver host's table WhUsbdExports
    (host/hksusb.c) holds every name rdc-usb-windows' usbd.sys, rdcuusbd.sys,
@@ -19,6 +19,13 @@ Run from src/, as make check runs it. Three checks, then the reader's own cases:
 3. Every import of that image (scripts/imports/win95-portcls.sys.allow) is a
    name of WINWDM.386's export tables (qa/wdm_level_surface.py's vmm_names),
    so that the second stage links it as a library.
+4. cng.sys (design record 0116): kernel/rdccng.def names the eight BCrypt names
+   MT7612U's Windows 7 driver netr28u.sys 5.01.29.0 imports (SHA-256
+   ced3a6d673d4604629dfa1980a7493fda45a1d1320db183b4afbe1d427a2d4c6) and
+   the four that complete its objects and the export driver's DllInitialize
+   and DllUnload, and no other; and every import of RDCCNG.SYS
+   (scripts/imports/rdccng.sys.allow) is a name of WINWDM.386's tables, so that
+   the VMM backend links it as a library on Windows 95.
 
 A name is checked, not its behaviour. Exit 0 when every check holds.
 
@@ -35,6 +42,13 @@ import wdm_level_surface  # noqa: E402  (vmm_names: WINWDM.386's tables)
 SRC = Path(__file__).resolve().parents[1]
 ALLOW = SRC.parent / "scripts" / "imports" / "win95-portcls.sys.allow"
 STREAM_ALLOW = SRC.parent / "scripts" / "imports" / "stream.sys.allow"
+CNG_ALLOW = SRC.parent / "scripts" / "imports" / "rdccng.sys.allow"
+# netr28u.sys 5.01.29.0's cng.sys imports (record 0116, section 2).
+NETR28U_CNG = ("BCryptCloseAlgorithmProvider", "BCryptCreateHash", "BCryptDecrypt", "BCryptFinishHash",
+               "BCryptGenerateSymmetricKey", "BCryptGetProperty", "BCryptHashData",
+               "BCryptOpenAlgorithmProvider")
+CNG = NETR28U_CNG + ("BCryptDestroyHash", "BCryptDestroyKey", "BCryptEncrypt", "BCryptSetProperty",
+                     "DllInitialize", "DllUnload")
 # STREAM.SYS (design record 0033, section 4): the STREAMAPI entries and the mark.
 STREAM = ("StreamClassRegisterAdapter", "StreamClassDeviceNotification", "StreamClassStreamNotification",
           "StreamClassCompleteRequestAndMarkQueueReady", "StreamClassScheduleTimer", "StreamClassCallAtNewPriority",
@@ -101,12 +115,19 @@ def check():
     failures += ["stream.def has %s, not in record 0033" % n for n in sorted(stream - set(STREAM))]
     stream_imports = allow_names(read(STREAM_ALLOW))
     failures += ["WINWDM.386 does not give %s (STREAM.SYS)" % n for n in sorted(stream_imports - vmm)]
+    cng = def_exports(read(SRC / "kernel" / "rdccng.def"))
+    failures += ["rdccng.def lacks %s" % n for n in CNG if n not in cng]
+    failures += ["rdccng.def has %s, not in record 0116" % n for n in sorted(cng - set(CNG))]
+    cng_imports = allow_names(read(CNG_ALLOW))
+    failures += ["WINWDM.386 does not give %s (RDCCNG.SYS)" % n for n in sorted(cng_imports - vmm)]
     for f in failures:
         print("FAIL: " + f)
     print("standin_names: usbd.sys %d of %d, portcls.sys %d exports (%d of rdcuuac1.sys's %d), "
-          "%d imports against WINWDM.386's %d names; stream.sys %d exports, %d imports; %d failures" % (
+          "%d imports against WINWDM.386's %d names; stream.sys %d exports, %d imports; "
+          "cng.sys %d exports (%d of netr28u.sys's %d), %d imports; %d failures" % (
               len(set(RDCUUSBD) & usbd), len(RDCUUSBD), len(exports), len(set(RDCUUAC1) & exports),
-              len(RDCUUAC1), len(imports), len(vmm), len(stream), len(stream_imports), len(failures)))
+              len(RDCUUAC1), len(imports), len(vmm), len(stream), len(stream_imports),
+              len(cng), len(set(NETR28U_CNG) & cng), len(NETR28U_CNG), len(cng_imports), len(failures)))
     return not failures
 
 

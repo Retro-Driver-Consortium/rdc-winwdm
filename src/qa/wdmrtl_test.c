@@ -18,7 +18,7 @@ static int failures, checks;
 
 static int pureCalls;
 static int allocateFails;
-void *WkRtlAllocate(unsigned long bytes) { return allocateFails ? NULL : malloc(bytes); }
+void *WkRtlAllocate(unsigned long bytes) { return allocateFails || !bytes ? NULL : malloc(bytes); }
 void WkRtlPureCall(void) { ++pureCalls; }
 
 static void *find(const char *name)
@@ -93,8 +93,8 @@ static void formats(void)
     FMT("4294967295 -2147483648", "%u %d", 0xffffffffu, (int)0x80000000u);
     FMT("18446744073709551615 -9223372036854775808", "%I64u %I64d", UINT64_MAX, INT64_MIN);
     FMT("123456789abcdef0", "%I64x", 0x123456789abcdef0ULL);
-    FMT("1311768467463790320", "%Lu", 0x123456789abcdef0ULL);
-    FMT("1311768467463790320", "%llu", 0x123456789abcdef0ULL);
+    FMT("2596069104", "%Lu", 0x9abcdef0u);
+    FMT("2596069104", "%llu", 0x9abcdef0u);
     FMT("9 9", "%ld %I32u", 9, 9u);
     FMT("65535 -1 1", "%hu %hd %hx", 0x1ffff, 0xffff, 0x10001);
     FMT("a b", "%c %C", 'a', 'b');
@@ -105,7 +105,8 @@ static void formats(void)
     FMT("(null)", "%s", (char *)NULL);
     FMT("wide wide narrow", "%S %ws %hs", wide("wide"), wide("wide"), "narrow");
     FMT("abc uvw (null)", "%Z %wZ %Z", &a, &u, (STRING_ *)NULL);
-    FMT("f", "%f");                    /* no argument taken */
+    FMT("/////a/A tail", "%e/%E/%f/%g/%G/%a/%A %s",
+        1.25, 2.5, 3.75, 4.0, 5.0, "tail");
     FMT("tail", "tail%");
     CHECK(p(out, "%p", (void *)0x1a2b) == (int)sizeof(void *) * 2 && !strcmp(out + sizeof(void *) * 2 - 4, "1A2B"));
     {
@@ -121,6 +122,8 @@ static void formats(void)
     CHECK(np(out, 3, "%s", "abcd") == -1 && !memcmp(out, "abc#", 4));
     CHECK(vcall("vsprintf", 0, "%d-%s", 7, "x") == 3 && !strcmp(out, "7-x"));
     CHECK(vcall("_vsnprintf", 2, "%d-%s", 7, "x") == -1);
+    CHECK(vcall("_vsnprintf", 16, "a%n%s%hn%d", "bc", 7) == 6 && !strcmp(out, "anbcn7"));
+    CHECK(np(out, 3, "abc%n") == -1 && !memcmp(out, "abc", 3));
     CHECK(((WSPRINTF)find("swprintf"))(w, wide("%s %S %d %c"), wide("w"), "n", 3, 'c') == 7 && sameWide(w, "w n 3 c"));
     CHECK(wcall(w, 16, wide("%d%s"), 4, wide("x")) == 2 && sameWide(w, "4x") && wcall(w, 1, wide("%d"), 44) == -1);
     CHECK(((WSNPRINTF)find("_snwprintf"))(w, 3, wide("%s"), wide("abcd")) == -1);
@@ -359,7 +362,7 @@ static void rtl(void)
     CHECK(CALL(uint32_t (*)(STRING_ *), "RtlxAnsiStringToUnicodeSize")(&x) == 22 && CALL(uint32_t (*)(STRING_ *), "RtlxUnicodeStringToAnsiSize")(&x) == 6);
     for (i = 0; i < 16; ++i) guid[i] = (unsigned char)(i * 17);
     CHECK(!CALL(TO_TEXT, "RtlStringFromGUID")(guid, &s) && s.Length == 76 && s.MaximumLength == 78 &&
-          sameWide(s.Buffer, "{33221100-5544-7766-8899-AABBCCDDEEFF}"));
+          sameWide(s.Buffer, "{33221100-5544-7766-8899-aabbccddeeff}"));
     CHECK(!CALL(FROM_TEXT, "RtlGUIDFromString")(&s, back) && !memcmp(guid, back, 16));
     ((u16 *)s.Buffer)[36] = 'f';
     CHECK(!CALL(FROM_TEXT, "RtlGUIDFromString")(&s, back) && !memcmp(guid, back, 16));
@@ -373,6 +376,7 @@ static void rtl(void)
     free(s.Buffer);
     allocateFails = 1;
     CHECK(CALL(TO_TEXT, "RtlStringFromGUID")(guid, &s) == (int32_t)0xc0000017);
+    CHECK(s.Length == 76 && s.MaximumLength == 78 && s.Buffer == NULL);
     CALL(int (*)(void), "_purecall")();
     CHECK(pureCalls == 1);
 }
@@ -481,17 +485,77 @@ static void knownAce(uint8_t *p, uint8_t type, unsigned size)
     p[0] = type; put16(p + 2, size);
     if (size > 8) memcpy(p + 8, sid, size - 8 < sizeof(sid) ? size - 8 : sizeof(sid));
 }
+
+#ifdef WK_SD_GUARD_TEST
+static unsigned guardCalls;
+void WkSdTestGuard(void) { ++guardCalls; }
+#endif
+
+#if defined(WK_SD_GUARD_TEST) && defined(WK_VMM)
+static int ownRange, ownFs;
+static unsigned long vmmVersion = 0x0400;
+
+int WkSehNarrowed(void) { return ownRange; }
+int WkSehActive(void) { return ownFs; }
+unsigned long WkPlat31VmmVersion(void) { return vmmVersion; }
+
+static void vmmDescriptorGuards(void)
+{
+    SD_VALID valid = CALL(SD_VALID, "RtlValidSecurityDescriptor");
+    SD_VALID_REL relative = CALL(SD_VALID_REL, "RtlValidRelativeSecurityDescriptor");
+    uint8_t (*seValid)(uint32_t, const void *) =
+        CALL(uint8_t (*)(uint32_t, const void *), "SeValidSecurityDescriptor");
+    T_SD absolute = { 0 };
+    uint32_t relativeWords[8] = { 0 };
+    uint8_t *rel = (uint8_t *)relativeWords;
+    static const unsigned long versions[] = { 0x0400, 0x040A, 0x045A, 0x030A };
+    size_t v;
+
+    absolute.Revision = 1;
+    rel[0] = 1;
+    put16(rel + 2, 0x8000);
+    rel[4] = 20;
+    rel[20] = 1;
+    rel[21] = 1;
+    rel[27] = 5;
+    /* Windows 95's VMM 4.00 guards with the range and FS live; 98 and
+     * 98 SE (4.10, 040Ah), Me (4.90, 045Ah) and 3.x read directly even
+     * with both live. */
+    for (v = 0; v < sizeof(versions) / sizeof(versions[0]); ++v)
+    for (vmmVersion = versions[v], ownRange = 0; ownRange <= 1; ++ownRange) {
+        for (ownFs = 0; ownFs <= 1; ++ownFs) {
+            guardCalls = 0;
+            CHECK(valid(&absolute));
+            CHECK(valid(rel));
+            CHECK(relative(rel, sizeof(relativeWords), 1));
+            CHECK(seValid(sizeof(relativeWords), rel));
+            absolute.Revision = rel[0] = 2;
+            CHECK(!valid(&absolute));
+            CHECK(!valid(rel));
+            CHECK(!relative(rel, sizeof(relativeWords), 1));
+            CHECK(!seValid(sizeof(relativeWords), rel));
+            CHECK(guardCalls == (vmmVersion == 0x0400 && ownRange && ownFs ? 8U : 0U));
+            absolute.Revision = rel[0] = 1;
+        }
+    }
+    ownRange = ownFs = 0;
+    vmmVersion = 0x0400;
+}
+#endif
+
 static void validators(void)
 {
     SD_VALID valid = CALL(SD_VALID, "RtlValidSecurityDescriptor");
     SD_VALID_REL validRel = CALL(SD_VALID_REL, "RtlValidRelativeSecurityDescriptor");
     static uint8_t sid1[12] = { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 };
     static uint8_t sid2[16] = { 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0 };
-    uint8_t acl[96], rel[128], badSid[12];
+    uint32_t aclWords[24];
+    uint8_t *acl = (uint8_t *)aclWords;
+    uint8_t rel[128], badSid[12];
     T_SD sd;
     T_SDR r;
     /* Absolute: owner, group, a DACL with one allowed ACE of 20 bytes. */
-    memset(acl, 0, sizeof(acl));
+    memset(aclWords, 0, sizeof(aclWords));
     aclHeader(acl, 2, 28, 1);
     knownAce(acl + 8, 0, 20);
     memset(&sd, 0, sizeof(sd));
@@ -512,7 +576,7 @@ static void validators(void)
     sd.Group = badSid;
     CHECK(valid(&sd) == 0);
     sd.Group = sid2;
-    /* The ACL: its revision 2 to 4, an even size of at least its header. */
+    /* The ACL: its revision 2 to 4, aligned address and room for its header. */
     acl[0] = 1;
     CHECK(valid(&sd) == 0);
     sd.Control = 0;                                         /* not present: not read */
@@ -524,11 +588,15 @@ static void validators(void)
     CHECK(valid(&sd) == 1);
     acl[0] = 2;
     put16(acl + 2, 29);
-    CHECK(valid(&sd) == 0);
+    CHECK(valid(&sd) == 1);
     aclHeader(acl, 2, 6, 0);
     CHECK(valid(&sd) == 0);
     aclHeader(acl, 2, 8, 0);
     CHECK(valid(&sd) == 1);
+    aclHeader(acl + 1, 2, 8, 0);
+    sd.Dacl = acl + 1;
+    CHECK(valid(&sd) == 0);
+    sd.Dacl = acl;
     aclHeader(acl, 2, 8, 1);                                /* an ACE counted with no room for its header */
     CHECK(valid(&sd) == 0);
     aclHeader(acl, 2, 12, 1);                               /* the header must end before the ACL does */
@@ -543,8 +611,8 @@ static void validators(void)
     aclHeader(acl, 2, 28, 1);
     knownAce(acl + 8, 1, 18);                               /* a known ACE not a multiple of 4 */
     CHECK(valid(&sd) == 0);
-    knownAce(acl + 8, 1, 16);                               /* the header and the SID: enough */
-    CHECK(valid(&sd) == 1);
+    knownAce(acl + 8, 1, 16);                               /* the SID's one sub-authority outside the ACE */
+    CHECK(valid(&sd) == 0);
     knownAce(acl + 8, 1, 12);                               /* not the SID */
     CHECK(valid(&sd) == 0);
     knownAce(acl + 8, 2, 20);
@@ -552,14 +620,19 @@ static void validators(void)
     CHECK(valid(&sd) == 0);
     acl[16] = 1; acl[17] = 16;
     CHECK(valid(&sd) == 0);
-    acl[17] = 2;                                            /* the header and a SID of 16: 20, the size */
-    CHECK(valid(&sd) == 1);
+    acl[17] = 2;                                            /* a SID of 16 after the mask: 24, past the ACE's 20 */
+    CHECK(valid(&sd) == 0);
     acl[17] = 3;                                            /* 24: past it */
     CHECK(valid(&sd) == 0);
     acl[17] = 1;
     CHECK(valid(&sd) == 1);
-    /* Object ACEs: revision 4 only; 16 bytes at least; the SID after the
-     * GUIDs the flags name. */
+    /* An object ACE must reserve a full SID after the GUIDs. */
+    aclHeader(acl, 4, 28, 1);
+    memset(acl + 8, 0, 20);
+    acl[8] = 5; put16(acl + 10, 20);
+    acl[20] = 1;                                           /* SID revision 1, no sub-authorities */
+    CHECK(valid(&sd) == 0);
+    /* Object ACEs require revision 4. The flags locate the SID. */
     aclHeader(acl, 2, 48, 1);
     memset(acl + 8, 0, 40);
     acl[8] = 5; put16(acl + 10, 40);
@@ -584,15 +657,70 @@ static void validators(void)
     CHECK(valid(&sd) == 0);
     acl[36] = 1;
     CHECK(valid(&sd) == 1);
-    /* The compound ACE and the other object types are taken unread; an
-     * unknown type wants its header only. */
-    aclHeader(acl, 2, 18, 2);
-    acl[8] = 4; acl[9] = 0; put16(acl + 10, 4);
-    acl[12] = 7; acl[13] = 0; put16(acl + 14, 4);
+    /* A compound impersonation ACE holds server and client SIDs. */
+    aclHeader(acl, 3, 44, 1);
+    memset(acl + 8, 0, 36);
+    acl[8] = 4;
+    put16(acl + 10, 36);
+    put16(acl + 16, 1);
+    memcpy(acl + 20, sid1, 12);
+    memcpy(acl + 32, sid1, 12);
     CHECK(valid(&sd) == 1);
-    acl[12] = 0x20;
+    acl[0] = 2;
+    CHECK(valid(&sd) == 0);
+    acl[0] = 3;
+    put16(acl + 16, 2);                                     /* wrong compound type */
+    CHECK(valid(&sd) == 0);
+    put16(acl + 16, 1);
+    acl[32] = 2;                                            /* invalid client SID revision */
+    CHECK(valid(&sd) == 0);
+    acl[32] = 1;
+    put16(acl + 10, 32);                                    /* truncated client SID */
+    CHECK(valid(&sd) == 0);
+    /* Object audit and alarm ACEs also validate their SIDs. */
+    aclHeader(acl, 4, 32, 1);
+    memset(acl + 8, 0, 24);
+    acl[8] = 7; put16(acl + 10, 24);                        /* system audit object, no GUID */
+    memcpy(acl + 20, sid1, 12);
+    CHECK(valid(&sd) == 1);
+    acl[16] = 4;                                            /* reserved flag does not add a GUID */
+    CHECK(valid(&sd) == 1);
+    acl[16] = 0;
+    acl[21] = 2;                                            /* a second sub-authority outside the ACE */
+    CHECK(valid(&sd) == 0);
+    acl[8] = 8;                                             /* system alarm object */
+    CHECK(valid(&sd) == 0);
+    acl[21] = 1;
+    CHECK(valid(&sd) == 1);
+    /* XP reads no SID of a callback ACE (types 9 to 16). */
+    acl[21] = 2;
+    acl[8] = 16;                                            /* callback object alarm */
+    CHECK(valid(&sd) == 1);
+    acl[21] = 1;
+    CHECK(valid(&sd) == 1);
+    acl[21] = 2;
+    acl[8] = 15;                                            /* callback object audit */
+    CHECK(valid(&sd) == 1);
+    acl[21] = 1;
+    CHECK(valid(&sd) == 1);
+    aclHeader(acl, 2, 28, 1);
+    knownAce(acl + 8, 9, 20);                               /* callback allowed: the SID at 8 */
+    CHECK(valid(&sd) == 1);
+    acl[17] = 2;                                           /* SID would extend past the ACE */
+    CHECK(valid(&sd) == 1);
+    aclHeader(acl, 2, 18, 2);
+    acl[8] = 0x20; acl[9] = 0; put16(acl + 10, 4);
+    acl[12] = 0x21; acl[13] = 0; put16(acl + 14, 4);
     CHECK(valid(&sd) == 1);
     put16(acl + 14, 2);
+    CHECK(valid(&sd) == 1);
+    put16(acl + 14, 5);                                    /* odd size, aligned address */
+    CHECK(valid(&sd) == 1);
+    aclHeader(acl, 2, 16, 3);
+    acl[8] = 0x20; acl[9] = 0; put16(acl + 10, 0);          /* all three stay at offset 8 */
+    CHECK(valid(&sd) == 1);
+    aclHeader(acl, 2, 28, 6);                               /* the next ACE would start at the end */
+    knownAce(acl + 8, 0, 20);
     CHECK(valid(&sd) == 0);
     /* Self-relative: header 20, owner at 20, group at 32, DACL at 48. */
     memset(rel, 0, sizeof(rel));
@@ -604,6 +732,10 @@ static void validators(void)
     knownAce(rel + 56, 0, 20);
     CHECK(valid(rel) == 1);
     CHECK(validRel(rel, 76, 3) == 1);
+    rel[20] = 0x11;
+    CHECK(validRel(rel, 76, 0) == 0);
+    CHECK(valid(rel) == 1);
+    rel[20] = 1;
     CHECK(validRel(rel, 75, 0) == 0);                       /* the DACL past the buffer */
     CHECK(validRel(rel, 19, 0) == 0);
     rel[0] = 2;
@@ -612,18 +744,21 @@ static void validators(void)
     put16(rel + 2, 4);                                      /* not self-relative */
     CHECK(validRel(rel, 76, 0) == 0);
     put16(rel + 2, 0x8004);
-    /* An owner inside the header, and one not 4-byte aligned, each over
-     * bytes that read as a good SID: refused by the offset alone. */
+    /* The length-taking validator requires an aligned owner past the header.
+     * The length-less validator accepts a valid owner SID at either offset. */
     {
-        uint8_t odd[64];
-        memset(odd, 0, sizeof(odd));
-        r.Control = 0x8000; r.Owner = 12; r.Group = 0; r.Sacl = 0x0101; r.Dacl = 0;
-        memcpy(odd, &r, sizeof(r));                         /* the unused Sacl field: 1, 1, 0, 0 */
+        uint32_t oddWords[16] = { 0 };
+        uint8_t *odd = (uint8_t *)oddWords;
+        r.Control = 0x8000; r.Owner = 16; r.Group = 0; r.Sacl = 0; r.Dacl = 0;
+        memcpy(odd, &r, sizeof(r));
+        memcpy(odd + 16, sid1, 12);                         /* overlaps the unused DACL offset */
         CHECK(validRel(odd, 40, 0) == 0);
-        ((T_SDR *)odd)->Owner = 22;
+        CHECK(valid(odd) == 1);
+        odd[4] = 22;
         memcpy(odd + 22, sid1, 12);
         CHECK(validRel(odd, 40, 0) == 0);
-        ((T_SDR *)odd)->Owner = 24;                         /* the same SID, aligned: good */
+        CHECK(valid(odd) == 1);
+        odd[4] = 24;                                       /* the same SID, aligned: good */
         memcpy(odd + 24, sid1, 12);
         CHECK(validRel(odd, 40, 0) == 1);
         r.Control = 0x8000 | 4; r.Owner = 20; r.Group = 32; r.Sacl = 0; r.Dacl = 48;
@@ -650,8 +785,13 @@ static void validators(void)
     rel[8] = 32;
     rel[16] = 0;                                            /* a present NULL DACL, also when required */
     CHECK(validRel(rel, 76, 0) == 1 && validRel(rel, 76, 4) == 1);
-    put16(rel + 2, 0x8000);                                 /* none: not required, whatever is asked */
-    CHECK(validRel(rel, 76, 4) == 1);
+    put16(rel + 2, 0x8000);                                 /* XP ignores required ACL bits */
+    CHECK(validRel(rel, 76, 4) == 1 && validRel(rel, 76, 8) == 1 && validRel(rel, 76, 3) == 1);
+    rel[12] = rel[16] = 77;                                 /* unused offsets are ignored */
+    CHECK(validRel(rel, 76, 12) == 1);
+    rel[12] = rel[16] = 0;
+    put16(rel + 2, 0x8010);                                 /* a present NULL SACL satisfies it */
+    CHECK(validRel(rel, 76, 8) == 1);
     put16(rel + 2, 0x8004);
     rel[16] = 48;
     rel[48] = 1;                                            /* a bad ACL */
@@ -670,9 +810,6 @@ typedef int32_t (*OB_LOG)(const void *, void **, uint32_t);
 typedef void (*OB_COUNT)(void *, uint32_t);
 static long sdBlocks, sdLocks, sdHeld, sdBadAlloc;
 static int sdFailAlloc;
-static uint8_t *sdInput;
-static size_t sdInputBytes;
-static uint8_t sdSaved[128];
 static const void *sdInject;           /* logged by the next lock, before it is taken */
 static void *sdInjected;
 void *WkSdAllocate(unsigned long bytes)
@@ -699,12 +836,10 @@ void WkSdLock(void)
     }
     ++sdLocks;
     sdHeld = 1;
-    if (sdInput) { memcpy(sdSaved, sdInput, sdInputBytes); memset(sdInput, 0xEE, sdInputBytes); }
 }
 void WkSdUnlock(void)
 {
     if (!sdHeld) { printf("FAIL: the cache lock released unheld\n"); ++failures; }
-    if (sdInput) memcpy(sdInput, sdSaved, sdInputBytes);
     sdHeld = 0;
 }
 static void *sdFind(const char *name)
@@ -741,16 +876,18 @@ static void descriptorCache(void)
     T_SD absolute;
     sdMake(a, 18);
     memcpy(expect, a, 32);
-    sdInput = a; sdInputBytes = 32;
     CHECK(obLog(a, &outA, 1) == 0 && outA && outA != (void *)a && !memcmp(outA, expect, 32) && sdBlocks == 1);
-    sdInput = NULL;
     free(a);                                              /* the caller's input may go at once */
     CHECK(!memcmp(outA, expect, 32));
-    sdInput = b; sdInputBytes = sdMake(b, 18);
+    sdMake(b, 18);
+    sdFailAlloc = 1;
+    CHECK(obLog(b, &again, 1) == 0 && again == outA && sdBlocks == 1);
+    sdFailAlloc = 0;
+    if (again) obDeref(again, 1);
+    again = NULL;
     CHECK(obLog(b, &outB, 2) == 0 && outB == outA && sdBlocks == 1);   /* equal content: one copy */
-    sdInput = c; sdInputBytes = sdMake(c, 19);
+    sdMake(c, 19);
     CHECK(obLog(c, &outC, 1) == 0 && outC != outA && sdBlocks == 2 && ((uint8_t *)outC)[28] == 19);
-    sdInput = NULL;
     CHECK(sdBadAlloc == 0 && !sdHeld);
     /* Three references on A, two more by count: four dropped leaves one,
      * without the lock while more than the count remain. */
@@ -878,6 +1015,399 @@ static void seValidator(void)
     CHECK(valid(sizeof(words), bytes) == 0);
 }
 
+static int dbcs, badDecode, badEncode;
+
+static int WK_XP_NTAPI decodeCase(unsigned short *out, unsigned int capacity, unsigned int *bytes,
+    const char *in, unsigned int length)
+{
+    unsigned char first;
+    if (badDecode || !length || capacity < length * 2) return -1;
+    first = (unsigned char)in[0];
+    if (dbcs && (first == 0x81 || first == 0x7c) && length == 2) {
+        out[0] = 0x400;
+        *bytes = 2;
+        return 0;
+    }
+    out[0] = first == 0x7b ? 0x3c3 : first == 0x7d ? 0xe9 : first;
+    if (length == 2) out[1] = (unsigned char)in[1];
+    *bytes = 2 * length;
+    return 0;
+}
+
+static int WK_XP_NTAPI encodeCase(char *out, unsigned int capacity, unsigned int *bytes,
+    const unsigned short *in, unsigned int length)
+{
+    if (badEncode || length != 2 || capacity < 2) return -1;
+    out[0] = *in == 0x3a3 ? 'S' : (char)*in;
+    *bytes = dbcs && *in == 0xc9 ? 2 : 1;
+    return 0;
+}
+
+static void groupOneStrings(void)
+{
+    typedef u16 (*UP)(u16);
+    typedef char (*UP_BYTE)(char);
+    typedef int32_t (*COMPARE)(const STRING_ *, const STRING_ *, unsigned char);
+    typedef unsigned char (*PREDICATE)(const STRING_ *, const STRING_ *, unsigned char);
+    typedef int32_t (*UP_STRING)(STRING_ *, const STRING_ *, unsigned char);
+    typedef void (*UP_BYTES)(STRING_ *, const STRING_ *);
+    typedef int32_t (*HASH)(const STRING_ *, unsigned char, uint32_t, uint32_t *);
+    UP up = (UP)WkRtlXpUnicodeLookup("RtlUpcaseUnicodeChar");
+    UP_BYTE upper = (UP_BYTE)WkRtlXpApproximateLookup("RtlUpperChar", 1);
+    COMPARE compare = (COMPARE)WkRtlXpUnicodeLookup("RtlCompareUnicodeString");
+    COMPARE compareBytes = (COMPARE)WkRtlXpApproximateLookup("RtlCompareString", 1);
+    PREDICATE equal = (PREDICATE)WkRtlXpUnicodeLookup("RtlEqualUnicodeString");
+    PREDICATE prefix = (PREDICATE)WkRtlXpApproximateLookup("RtlPrefixUnicodeString", 1);
+    UP_STRING upString = (UP_STRING)WkRtlXpUnicodeLookup("RtlUpcaseUnicodeString");
+    UP_BYTES upperBytes = (UP_BYTES)WkRtlXpApproximateLookup("RtlUpperString", 1);
+    u16 text[] = { 0x3c3, 0, 0x44f, 0xd800, 0xdf, 0xfb00 };
+    u16 caps[] = { 0x3a3, 0, 0x42f, 0xd800, 0xdf, 0xfb00 };
+    unsigned char raw[] = { 'a', 0, 0xff, '{', 'z' }, folded[5] = { 0xff, 0xff, 0xff, 0xff, 0xff };
+    STRING_ in = { sizeof(text), sizeof(text), text }, expected = { sizeof(caps), sizeof(caps), caps };
+    STRING_ out = { 0, 0, NULL }, bytes = { sizeof(raw), sizeof(raw), raw };
+    STRING_ dest = { 0, 3, folded };
+    uint32_t sum = 2166136261U, hash, caseSensitive;
+    unsigned i;
+    unsigned char oem = 5;
+    CHECK(up && upString);
+    if (!up || !upString) return;
+    CHECK(!WkRtlXpUnicodeLookup("RtlPrefixUnicodeString"));
+    CHECK(!WkRtlXpUnicodeLookup("RtlDowncaseUnicodeChar"));
+    CHECK(!WkRtlXpUnicodeLookup("RtlUpcaseUnicodeStringToCountedOemString"));
+    /* FNV-1a of the XP SP3 l_intl.nls mapping, serialized as little-endian WCHARs. */
+    for (i = 0; i < 65536; ++i) {
+        u16 unit = up((u16)i);
+        sum = (sum ^ (unit & 0xff)) * 16777619U;
+        sum = (sum ^ (unit >> 8)) * 16777619U;
+    }
+    CHECK(sum == 3373597930U);
+    CHECK(up(0x00b5) == 0x00b5 && up(0x0131) == 0x0131);
+    CHECK(compare(&in, &expected, 1) == 0 && compare(&in, &expected, 0) == 0x20);
+    CHECK(equal(&in, &expected, 1) && !equal(&in, &expected, 0));
+    CHECK(prefix(&in, &expected, 1) && !prefix(&in, &expected, 0));
+    in.Length = 5;
+    CHECK(prefix(&in, &expected, 1) && compare(&in, &expected, 1) == 5 - (int)sizeof(caps));
+    CHECK(!prefix(&expected, &in, 1) && !equal(&expected, &in, 1));
+    CHECK(upString(&out, &in, 0) == (int32_t)0x80000005U);
+    CHECK(!out.Length && !out.MaximumLength && !out.Buffer);
+    {
+        u16 room[] = { '?', '?', '?' };
+        STRING_ given = { 2, 4, room };
+        CHECK(upString(&given, &in, 0) == (int32_t)0x80000005U);
+        CHECK(given.Length == 2 && given.MaximumLength == 4 && room[0] == '?');
+        given.MaximumLength = sizeof(room);
+        CHECK(upString(&given, &in, 0) == 0 && given.Length == 5);
+        CHECK(!memcmp(room, caps, 4) && room[2] == '?');
+        CHECK(upString(&given, &given, 0) == 0 && given.Length == 5);
+        CHECK(!memcmp(room, caps, 4) && room[2] == '?');
+    }
+    /* XP SP3 ntoskrnl RVA 0x127031 writes MaximumLength before allocation. */
+    out.Length = 2;
+    out.MaximumLength = 8;
+    allocateFails = 1;
+    CHECK(upString(&out, &in, 1) == (int32_t)0xc0000017U && !out.Buffer &&
+          out.Length == 2 && out.MaximumLength == 5);
+    allocateFails = 0;
+    CHECK(upString(&out, &in, 1) == 0 && out.Length == 5 && out.MaximumLength == 5);
+    CHECK(!memcmp(out.Buffer, caps, 4));
+    free(out.Buffer);
+    in.Length = 0;
+    out.Buffer = NULL;
+    out.MaximumLength = 0;
+    CHECK(upString(&out, &in, 0) == 0 && !out.Length && !out.Buffer);
+    CHECK(upString(&out, &in, 1) == 0 && !out.Length && !out.MaximumLength && out.Buffer);
+    free(out.Buffer);
+    CHECK(CALL(HASH, "RtlHashUnicodeString")(&in, 1, 1, &hash) == 0 && hash == 0);
+    in.Length = sizeof(text);
+    CHECK(CALL(HASH, "RtlHashUnicodeString")(&in, 1, 1, &hash) == 0);
+    CHECK(CALL(HASH, "RtlHashUnicodeString")(&expected, 0, 0, &caseSensitive) == 0 && hash == caseSensitive);
+    CHECK(CALL(HASH, "RtlHashUnicodeString")(&in, 1, 2, &hash) == (int32_t)0xc000000d && !hash);
+    for (i = 0; i < 256; ++i)
+        CHECK((unsigned char)upper((char)i) == (i >= 'a' && i <= 'z' ? i - 32 : i));
+    CHECK(!WkXpOemTag(NULL, &oem) && oem == 5);
+    CHECK(WkXpOemTag(decodeCase, &oem) && oem == 0);
+    CHECK(WkRtlSetXpByteCase(decodeCase, encodeCase));
+    CHECK(upper('{') == 'S' && (unsigned char)upper((char)0xe9) == 0xe9);
+    dbcs = 1;
+    CHECK(WkXpOemTag(decodeCase, &oem) && oem == 1);
+    CHECK(WkRtlSetXpByteCase(decodeCase, encodeCase) && upper('|') == '|' && upper('}') == '}');
+    badEncode = 1;
+    CHECK(!WkRtlSetXpByteCase(decodeCase, encodeCase) && upper('{') == 'S');
+    badDecode = 1;
+    CHECK(!WkXpOemTag(decodeCase, &oem) && oem == 1);
+    upperBytes(&dest, &bytes);
+    CHECK(dest.Length == 3 && folded[0] == 'A' && !folded[1] && folded[2] == 0xff && folded[3] == 0xff);
+    CHECK(compareBytes(&bytes, &dest, 1) == 2 && compareBytes(&bytes, &dest, 0) == 32);
+    upperBytes(&bytes, &bytes);
+    CHECK(raw[0] == 'A' && raw[2] == 0xff && raw[3] == 'S' && raw[4] == 'Z');
+}
+
+static void xpUnicode(void)
+{
+    typedef uint16_t (*UPPER)(uint16_t);
+    typedef int32_t (*COMPARE)(const STRING_ *, const STRING_ *, uint8_t);
+    typedef uint8_t (*MATCH)(const STRING_ *, const STRING_ *, uint8_t);
+    typedef int32_t (*UP_STRING)(STRING_ *, const STRING_ *, uint8_t);
+    typedef int32_t (*HASH)(const STRING_ *, uint8_t, uint32_t, uint32_t *);
+    UPPER upper = (UPPER)WkRtl95UnicodeLookup("RtlUpcaseUnicodeChar", 0);
+    COMPARE compare = (COMPARE)WkRtl95UnicodeLookup("RtlCompareUnicodeString", 0);
+    MATCH equal = (MATCH)WkRtl95UnicodeLookup("RtlEqualUnicodeString", 0);
+    MATCH prefix = (MATCH)WkRtl95UnicodeLookup("RtlPrefixUnicodeString", 1);
+    UP_STRING upString = (UP_STRING)WkRtl95UnicodeLookup("RtlUpcaseUnicodeString", 0);
+    HASH hash = (HASH)WkRtl95UnicodeLookup("RtlHashUnicodeString", 0);
+    u16 small[] = { 0x03b1, 0, 0x0430 };
+    u16 caps[] = { 0x0391, 0, 0x0410, 'X' };
+    u16 buffer[4] = { 0, 0, 0, '!' };
+    STRING_ a = { 6, 6, small }, b = { 8, 8, caps };
+    STRING_ empty = { 0, 0, NULL };
+    STRING_ target = { 0, 8, buffer };
+    uint32_t i, checksum = 2166136261u, h1 = 123, h2 = 321;
+
+    CHECK(upper && compare && equal && prefix && upString && hash);
+    CHECK(!WkRtl95UnicodeLookup("RtlPrefixUnicodeString", 0));
+    if (!upper || !compare || !equal || !prefix || !upString || !hash) return;
+    for (i = 0; i <= 0xffff; ++i) {
+        u16 folded = upper((u16)i);
+        checksum = (checksum ^ (folded & 0xffu)) * 16777619u;
+        checksum = (checksum ^ (folded >> 8)) * 16777619u;
+    }
+    CHECK(checksum == 0xc91504eau);
+    CHECK(compare(&a, &b, 1) == -2 && compare(&b, &a, 1) == 2);
+    CHECK(compare(&a, &b, 0) == 0x20 && prefix(&a, &b, 1) && !prefix(&a, &b, 0));
+    CHECK(prefix(&empty, &b, 1) && prefix(&empty, &empty, 0));
+    b.Length = a.Length;
+    CHECK(equal(&a, &b, 1) && !equal(&a, &b, 0));
+    CHECK(!hash(&a, 1, 0, &h1) && !hash(&b, 0, 1, &h2) && h1 == h2);
+    CHECK(hash(&a, 0, 2, &h1) == (int32_t)0xc000000d && h1 == 0);
+    CHECK(!upString(&target, &a, 0) && target.Length == 6 &&
+          !memcmp(buffer, caps, 6) && buffer[3] == '!');
+    target.MaximumLength = 4;
+    CHECK(upString(&target, &a, 0) == (int32_t)0x80000005 && target.Length == 6);
+    allocateFails = 0;
+    CHECK(!upString(&target, &a, 1) && target.MaximumLength == a.Length &&
+          target.Length == a.Length && target.Buffer && !memcmp(target.Buffer, caps, 6));
+    free(target.Buffer);
+    allocateFails = 1;
+    CHECK(upString(&target, &a, 1) == (int32_t)0xc0000017 &&
+          target.MaximumLength == a.Length && target.Buffer == NULL);
+    allocateFails = 0;
+}
+
+/* The validators' page check (WkRtlSetDescriptorPageCheck): the hook is
+ * asked for page numbers, every page a read touches, before the read; a
+ * descriptor, SID, ACL or ACE whose bytes reach a page the hook refuses is
+ * refused without a byte of that page read. Each field is read once. */
+static unsigned long deniedPage;
+static int denyPage;
+static unsigned deniedReads, pagesAsked;
+static unsigned long askedPages[64];
+static const volatile void *watchedField;
+static unsigned fieldReads;
+static volatile uint8_t *changedByte;
+
+static int descriptorPageCheck(unsigned long page)
+{
+    if (pagesAsked < sizeof(askedPages) / sizeof(askedPages[0])) askedPages[pagesAsked] = page;
+    ++pagesAsked;
+    return !denyPage || page != deniedPage;
+}
+
+void WkSdTestRead(const volatile void *field)
+{
+    if (denyPage && ((uintptr_t)field >> 12) == deniedPage) ++deniedReads;
+    /* A second read of the watched field finds it changed, as another
+     * processor could change it between two reads. */
+    if (field == watchedField && ++fieldReads == 2 && changedByte) *changedByte = 0xff;
+}
+
+static void descriptorPageChecks(void)
+{
+    SD_VALID valid = CALL(SD_VALID, "RtlValidSecurityDescriptor");
+    SD_VALID_REL validRel = CALL(SD_VALID_REL, "RtlValidRelativeSecurityDescriptor");
+    static uint8_t bytes[4 * 4096];
+    uintptr_t boundary = ((uintptr_t)bytes + 4095) & ~(uintptr_t)4095;
+    uint8_t *page = (uint8_t *)(boundary + 4096);
+    static const uint8_t sid1[12] = { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 };
+    T_SD absolute;
+    T_SDR relative;
+    uint8_t *acl = page - 16;             /* the ACE's header on the first page, its SID on the next */
+    unsigned i;
+
+    memset(&absolute, 0, sizeof(absolute));
+    memset(&relative, 0, sizeof(relative));
+    absolute.Revision = relative.Revision = 1;
+    absolute.Control = 4;
+    absolute.Dacl = acl;
+    aclHeader(acl, 2, 28, 1);
+    knownAce(acl + 8, 0, 20);
+    relative.Control = 0x8004;
+    relative.Dacl = 4096 - 16;
+    memcpy((void *)boundary, &relative, sizeof(relative));
+
+    /* The hook takes page numbers: the absolute header's page, then the
+     * ACL's and the ACE's, each the address shifted right by 12. */
+    denyPage = 0;
+    pagesAsked = 0;
+    WkRtlSetDescriptorPageCheck(descriptorPageCheck);
+    CHECK(valid(&absolute) == 1);
+    CHECK(pagesAsked > 0 && askedPages[0] == (unsigned long)((uintptr_t)&absolute >> 12));
+    for (i = 0; i < pagesAsked && i < 64; ++i)
+        CHECK(askedPages[i] == (unsigned long)((uintptr_t)&absolute >> 12) ||
+              askedPages[i] == (unsigned long)(((uintptr_t)&absolute + sizeof(absolute) - 1) >> 12) ||
+              askedPages[i] == (unsigned long)((uintptr_t)acl >> 12) ||
+              askedPages[i] == (unsigned long)((uintptr_t)page >> 12));
+
+    deniedPage = (uintptr_t)page >> 12;
+    denyPage = 1;
+    deniedReads = 0;
+    CHECK(valid(&absolute) == 0);
+    CHECK(valid((void *)boundary) == 0);
+    CHECK(validRel((void *)boundary, 4096 + 12, 4) == 0);
+    memset(page, 0, sizeof(T_SD));
+    page[0] = 1;
+    CHECK(valid(page) == 0);
+    absolute.Control = 0;
+    absolute.Owner = page;
+    CHECK(valid(&absolute) == 0);
+    /* A SID whose first bytes are readable and whose identifier authority
+     * and sub-authority are not: its header straddles the refused page. */
+    memcpy(page - 2, sid1, 2);
+    absolute.Owner = page - 2;
+    CHECK(valid(&absolute) == 0);
+    /* A SID whose header is readable and whose sub-authority is not. */
+    memcpy(page - 8, sid1, 8);
+    absolute.Owner = page - 8;
+    CHECK(valid(&absolute) == 0);
+    absolute.Owner = NULL;
+    absolute.Dacl = page;
+    absolute.Control = 4;
+    CHECK(valid(&absolute) == 0);
+    memcpy(page - 4, &relative, sizeof(relative));
+    CHECK(validRel(page - 4, sizeof(relative), 0) == 0);
+    CHECK(deniedReads == 0);
+
+    /* The same descriptors with every page readable. */
+    aclHeader(acl, 2, 28, 1);
+    knownAce(acl + 8, 0, 20);
+    absolute.Dacl = acl;
+    denyPage = 0;
+    CHECK(valid(&absolute) == 1);
+    memcpy(page + 64, sid1, 12);
+    absolute.Owner = page + 64;
+    CHECK(valid(&absolute) == 1);
+    absolute.Owner = NULL;
+    CHECK(valid((void *)boundary) == 1);
+    CHECK(validRel((void *)boundary, 4096 + 12, 4) == 1);
+    WkRtlSetDescriptorPageCheck(NULL);
+    CHECK(valid(&absolute) == 1);         /* no hook: read as the backend guards it */
+
+#ifdef WK_SD_READ_TEST
+    /* The ACL's size is read once: a second read would see it grown past
+     * the ACE that ends it, and the ACE count then pass. */
+    aclHeader(acl, 2, 28, 1);
+    knownAce(acl + 8, 0, 20);
+    put16(acl + 4, 2);                    /* two ACEs counted in 28 bytes: refused */
+    /* rd16 calls the hook for each byte, starting at the field's offset. */
+    watchedField = acl + 2;
+    changedByte = acl + 3;
+    fieldReads = 0;
+    CHECK(valid(&absolute) == 0);
+    CHECK(fieldReads == 1);
+    watchedField = NULL;
+    changedByte = NULL;
+#endif
+}
+
+static unsigned long clockLow = 0x540be400UL, clockHigh = 2;   /* 10 000 000 000 */
+static unsigned long storedSequence;
+static int failWrite, writes, samples, haveSequence;
+static unsigned long fakeCounter = 0x78901234UL;
+static void uuidSample(WK_UUID_ENTROPY *entropy)
+{
+    ++samples;
+    entropy->Low[0] = fakeCounter;
+    entropy->High[0] = 6;
+    entropy->Low[1] = 37;
+    entropy->High[1] = 0;
+    entropy->Low[2] = 0x34567890UL;
+    entropy->High[2] = 2;
+}
+static void uuidClock(unsigned long *low, unsigned long *high) { *low = clockLow; *high = clockHigh; }
+static int uuidRead(unsigned long *sequence)
+{
+    if (!haveSequence) return 0;
+    *sequence = storedSequence;
+    return 1;
+}
+static int uuidWrite(unsigned long sequence)
+{
+    if (failWrite) return 0;
+    storedSequence = sequence;
+    haveSequence = 1;
+    ++writes;
+    return 1;
+}
+
+/* ExUuidCreate's core: version 1 and variant bits, the multicast node bit,
+ * RPC_NT_UUID_LOCAL_ONLY; a failed sequence write leaves the output
+ * untouched with STATUS_RETRY; a clock that goes back moves the sequence on
+ * and keeps the node; a new start increments the saved DWORD with wrap;
+ * a busy core answers STATUS_RETRY. */
+static void uuidCreate(void)
+{
+    WK_UUID_STATE boot, nextBoot, otherBoot, wrappedBoot = { 0 };
+    uint8_t first[16], second[16], later[16], untouched[16] = { 0 };
+    static const uint8_t zero[16];
+    unsigned long firstSequence;
+    uint64_t stamp;
+    memset(&boot, 0, sizeof(boot));
+    memset(&nextBoot, 0, sizeof(nextBoot));
+    memset(&otherBoot, 0, sizeof(otherBoot));
+    failWrite = 1;
+    CHECK(WkUuidCreate(&boot, untouched, uuidClock, uuidRead, uuidWrite, uuidSample) == (long)0xc000022dL);
+    CHECK(!memcmp(untouched, zero, sizeof(zero)) && writes == 0);
+    failWrite = 0;
+    CHECK(WkUuidCreate(&boot, first, uuidClock, uuidRead, uuidWrite, uuidSample) == 0x40020056L);
+    CHECK(writes == 1 && samples == 2);
+    firstSequence = storedSequence;
+    CHECK((first[7] >> 4) == 1 && (first[8] >> 6) == 2 && (first[10] & 1));
+    CHECK(first[9] == (firstSequence & 0xff) && (first[8] & 0x3f) == ((firstSequence >> 8) & 0x3f));
+    /* The timestamp: 10 000 000 000 plus the 1582 to 1601 offset. */
+    stamp = (uint64_t)first[0] | (uint64_t)first[1] << 8 | (uint64_t)first[2] << 16 | (uint64_t)first[3] << 24 |
+            (uint64_t)first[4] << 32 | (uint64_t)first[5] << 40 | (uint64_t)first[6] << 48 |
+            (uint64_t)(first[7] & 0x0f) << 56;
+    CHECK(stamp == 10000000000ULL + 5748192000000000ULL);
+    CHECK(WkUuidCreate(&boot, second, uuidClock, uuidRead, uuidWrite, uuidSample) == 0x40020056L);
+    CHECK(writes == 1 && memcmp(first, second, 16) != 0 && second[0] == (uint8_t)(first[0] + 1));
+    --clockLow;
+    CHECK(WkUuidCreate(&boot, later, uuidClock, uuidRead, uuidWrite, uuidSample) == 0x40020056L);
+    CHECK(writes == 2 && storedSequence == firstSequence + 1);
+    CHECK(later[9] == (storedSequence & 0xff));
+    CHECK(memcmp(first, later, 16) != 0 && !memcmp(first + 10, later + 10, 6));
+    boot.Busy = 1;
+    CHECK(WkUuidCreate(&boot, untouched, uuidClock, uuidRead, uuidWrite, uuidSample) == (long)0xc000022dL);
+    CHECK(!memcmp(untouched, zero, sizeof(zero)));
+    boot.Busy = 0;
+
+    ++clockLow;
+    storedSequence = 0x95a83ffeUL;
+    CHECK(WkUuidCreate(&nextBoot, second, uuidClock, uuidRead, uuidWrite, uuidSample) == 0x40020056L);
+    CHECK(storedSequence == 0x95a83fffUL);
+    CHECK(second[8] == 0xbf && second[9] == 0xff);
+    ++fakeCounter;
+    haveSequence = 0;
+    CHECK(WkUuidCreate(&otherBoot, later, uuidClock, uuidRead, uuidWrite, uuidSample) == 0x40020056L);
+    CHECK(storedSequence != firstSequence);
+    CHECK(memcmp(first + 10, later + 10, 6) != 0 && samples == 4);
+    clockLow = clockHigh = 0;
+    CHECK(WkUuidCreate(&otherBoot, untouched, uuidClock, uuidRead, uuidWrite, uuidSample) == (long)0xc000022dL);
+    CHECK(!memcmp(untouched, zero, sizeof(zero)));
+    clockLow = 0x540be400UL; clockHigh = 2;
+    storedSequence = 0xffffffffUL;
+    CHECK(WkUuidCreate(&wrappedBoot, second, uuidClock, uuidRead, uuidWrite, uuidSample) == 0x40020056L);
+    CHECK(storedSequence == 0 && second[8] == 0x80 && second[9] == 0);
+}
+
 int main(void)
 {
     const WK_RTL_EXPORT *a, *b;
@@ -890,10 +1420,27 @@ int main(void)
     interlocked();
     rtl();
     wdm120();
+    groupOneStrings();
+    xpUnicode();
     securityDescriptors();
+#if defined(WK_SD_GUARD_TEST) && defined(WK_HOST)
+    {
+        uint32_t descriptor[5] = { 0x80000001, 0, 0, 0, 0 };
+        guardCalls = 0;
+        CHECK(CALL(SD_VALID_REL, "RtlValidRelativeSecurityDescriptor")(descriptor, sizeof(descriptor), 0) == 1);
+        CHECK(guardCalls == 1);
+    }
+#endif
     validators();
+#if defined(WK_SD_GUARD_TEST) && defined(WK_VMM)
+    vmmDescriptorGuards();
+#endif
     seValidator();
     descriptorCache();
+    descriptorPageChecks();
+    uuidCreate();
+    CHECK(CALL(SD_VALID, "RtlValidSecurityDescriptor")(NULL) == 0);
+    CHECK(CALL(SD_VALID_REL, "RtlValidRelativeSecurityDescriptor")(NULL, 20, 0) == 0);
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d portable run-time checks: formats, strings of both widths, conversions, sorting, interlocked lists and sums, "
            "64-bit arithmetic, times and GUIDs, the security descriptor routines, their validators and the descriptor cache.\n", checks);

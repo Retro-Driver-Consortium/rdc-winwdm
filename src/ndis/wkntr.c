@@ -44,6 +44,10 @@ static int queueStatusLocked(WKT *t, unsigned long status)
 static int mediaLocked(WKT *t, int connected)
 {
     unsigned long status = connected ? WKN_MEDIA_CONNECT : WKN_MEDIA_DISCONNECT;
+    if (t->Oids && t->Oids->Reconnecting) {
+        t->Oids->ReconnectMedia = connected ? 1 : 0;
+        return 0;
+    }
     if (!connected == !t->Connected) return 0;
     t->Connected = connected ? 1 : 0;
     if (!WkNdisPassStatus(status, t->SysMajor, t->SysMinor)) return 0;
@@ -64,11 +68,50 @@ static int mediaLateLocked(WKT *t)
     return queueStatusLocked(t, t->Connected ? WKN_MEDIA_CONNECT : WKN_MEDIA_DISCONNECT);
 }
 
+static const unsigned long supported[] = {
+    WKT_OID_GEN_SUPPORTED_LIST, WKT_OID_GEN_HARDWARE_STATUS, WKT_OID_GEN_MEDIA_SUPPORTED, WKT_OID_GEN_MEDIA_IN_USE,
+    WKT_OID_GEN_MAXIMUM_LOOKAHEAD, WKT_OID_GEN_MAXIMUM_FRAME_SIZE, WKT_OID_GEN_LINK_SPEED,
+    WKT_OID_GEN_TRANSMIT_BUFFER_SPACE, WKT_OID_GEN_RECEIVE_BUFFER_SPACE, WKT_OID_GEN_TRANSMIT_BLOCK_SIZE,
+    WKT_OID_GEN_RECEIVE_BLOCK_SIZE, WKT_OID_GEN_VENDOR_ID, WKT_OID_GEN_VENDOR_DESCRIPTION,
+    WKT_OID_GEN_CURRENT_PACKET_FILTER, WKT_OID_GEN_CURRENT_LOOKAHEAD, WKT_OID_GEN_DRIVER_VERSION,
+    WKT_OID_GEN_MAXIMUM_TOTAL_SIZE, WKT_OID_GEN_MAC_OPTIONS, WKT_OID_GEN_MEDIA_CONNECT_STATUS,
+    WKT_OID_GEN_MAXIMUM_SEND_PACKETS, WKT_OID_GEN_XMIT_OK, WKT_OID_GEN_RCV_OK, WKT_OID_GEN_XMIT_ERROR,
+    WKT_OID_GEN_RCV_ERROR, WKT_OID_GEN_RCV_NO_BUFFER, WKT_OID_802_3_PERMANENT_ADDRESS,
+    WKT_OID_802_3_CURRENT_ADDRESS, WKT_OID_802_3_MULTICAST_LIST, WKT_OID_802_3_MAXIMUM_LIST_SIZE,
+    WKT_OID_802_3_RCV_ERROR_ALIGNMENT, WKT_OID_802_3_XMIT_ONE_COLLISION, WKT_OID_802_3_XMIT_MORE_COLLISIONS
+};
+
+static void put4(unsigned char *b, unsigned long v)
+{
+    b[0] = (unsigned char)v; b[1] = (unsigned char)(v >> 8); b[2] = (unsigned char)(v >> 16); b[3] = (unsigned char)(v >> 24);
+}
+
+#include "wkntr_oid.h"
+
+static int finishDiscoveryLocked(WKT *t)
+{
+    if (!t->Oids || !t->Oids->Reconnecting) return 0;
+    t->Oids->Reconnecting = 0;
+    return mediaLocked(t, t->Oids->ReconnectMedia);
+}
+
+void WkTrOidDiscoveryTimeout(WKT *t)
+{
+    int queued;
+    lock(t);
+    queued = t->State == WKT_BOUND && finishDiscoveryLocked(t) && t->Open;
+    unlock(t);
+    if (queued) kick(t);
+}
+
 /* An answer of the adapter to a query of the instance's own; the lock
  * held. Nonzero when a status was queued. */
 static int keepLocked(WKT *t, unsigned long oid, const unsigned char *data, unsigned long done)
 {
     switch (oid) {
+    case WKT_OID_GEN_SUPPORTED_LIST:
+        keepOidList(t, data, done);
+        break;
     case WKT_OID_802_3_PERMANENT_ADDRESS:
         if (done >= 6) {
             copyBytes(t->Permanent, data, 6);
@@ -115,12 +158,8 @@ static WKT_SLOT *slotLocked(WKT *t, unsigned char kind)
 #define WKT_DUE_LOOKAHEAD 0x02
 #define WKT_DUE_FILTER    0x04
 #define WKT_DUE_SETTINGS  0x07
-#define WKT_DUE_ANSWERS   0xF8           /* permanent and current address, link speed, frame size, media state */
-
-static void put4(unsigned char *b, unsigned long v)
-{
-    b[0] = (unsigned char)v; b[1] = (unsigned char)(v >> 8); b[2] = (unsigned char)(v >> 16); b[3] = (unsigned char)(v >> 24);
-}
+#define WKT_DUE_OID_LIST  0x100
+#define WKT_DUE_ANSWERS   0x1F8           /* permanent and current address, link speed, frame size, media state */
 
 /* The issuer (questions 274 and 278): gives the host what is marked due,
  * the settings first (multicast list, look-ahead, packet filter, the order
@@ -154,7 +193,9 @@ static void pump(WKT *t)
         WKT_SLOT *s;
         void *handle;
         unsigned long r, done = 0, needed = 0, oid, length;
-        unsigned char bit, i;
+        unsigned short bit;
+        unsigned i;
+        unsigned char *data;
         int set, queued = 0;
         if (!t->Due || t->State != WKT_BOUND || !t->Handle) break;
         t->Sweep &= t->Due;
@@ -165,12 +206,24 @@ static void pump(WKT *t)
             break;
         }
         for (i = 0; !(t->Sweep & (1U << i)); ++i) {}
-        bit = (unsigned char)(1U << i);
+        bit = (unsigned short)(1U << i);
         set = (bit & WKT_DUE_SETTINGS) != 0;
-        s = slotLocked(t, (unsigned char)(set ? WKT_SLOT_SET : WKT_SLOT_QUERY));
+        if (bit == WKT_DUE_OID_LIST) {
+            s = &t->Oids->ListSlot;
+            if (s->Kind != WKT_SLOT_FREE) break;
+            s->Owner = t;
+            s->Kind = WKT_SLOT_QUERY;
+            s->Issuing = 1;
+            s->Done = 0;
+            s->Generation = t->Generation;
+            data = t->Oids->ListData;
+        } else {
+            s = slotLocked(t, (unsigned char)(set ? WKT_SLOT_SET : WKT_SLOT_QUERY));
+            data = s ? s->Data : 0;
+        }
         if (!s) break;                   /* kept marked until a request is free */
-        t->Due &= (unsigned char)~bit;
-        t->Sweep &= (unsigned char)~bit;
+        t->Due &= (unsigned short)~bit;
+        t->Sweep &= (unsigned short)~bit;
         ++given;
         handle = t->Handle;
         if (bit == WKT_DUE_MULTICAST) {
@@ -185,6 +238,9 @@ static void pump(WKT *t)
             oid = WKT_OID_GEN_CURRENT_PACKET_FILTER;
             length = 4;
             put4(s->Data, t->Filter);
+        } else if (bit == WKT_DUE_OID_LIST) {
+            oid = WKT_OID_GEN_SUPPORTED_LIST;
+            length = WKT_OID_LIST_BYTES;
         } else {
             oid = answers[i - 3];
             length = oid == WKT_OID_802_3_PERMANENT_ADDRESS || oid == WKT_OID_802_3_CURRENT_ADDRESS ? 6 : 4;
@@ -193,15 +249,17 @@ static void pump(WKT *t)
         s->Oid = oid;
         s->Length = length;
         unlock(t);
-        r = t->Host->Request(handle, set, oid, s->Data, length, &done, &needed, s);
+        r = t->Host->Request(handle, set, oid, data, length, &done, &needed, s);
         lock(t);
         if (r == WKN_PENDING) {
             /* free once its RequestDone has come too */
             if (s->Done) s->Kind = WKT_SLOT_FREE; else s->Issuing = 0;
         } else {
-            if (!set && r == WKN_SUCCESS && s->Generation == t->Generation) queued = keepLocked(t, oid, s->Data, done);
+            if (!set && r == WKN_SUCCESS && s->Generation == t->Generation) queued = keepLocked(t, oid, data, done);
             s->Kind = WKT_SLOT_FREE;
         }
+        if (bit == WKT_DUE_OID_LIST && s->Kind == WKT_SLOT_FREE && s->Generation == t->Generation)
+            queued |= finishDiscoveryLocked(t);
         if (queued) {
             unlock(t);
             kick(t);
@@ -279,11 +337,16 @@ static void cbRequestDone(void *context, void *cookie, unsigned long status, uns
     WKT *t = context;
     WKT_SLOT *s = cookie;
     int queued = 0, freed = 0;
-    (void)needed;
+    if (t->Oids && ((size_t)cookie & 1)) {
+        forwardedOidDone(t, (size_t)cookie, status, done, needed);
+        return;
+    }
     lock(t);
     if (s && s->Owner == t && s->Kind != WKT_SLOT_FREE && !s->Done) {
         if (s->Kind == WKT_SLOT_QUERY && status == WKN_SUCCESS && s->Generation == t->Generation)
-            queued = keepLocked(t, s->Oid, s->Data, done);
+            queued = keepLocked(t, s->Oid, s->Oid == WKT_OID_GEN_SUPPORTED_LIST ? t->Oids->ListData : s->Data, done);
+        if (s->Oid == WKT_OID_GEN_SUPPORTED_LIST && s->Generation == t->Generation)
+            queued |= finishDiscoveryLocked(t);
         if (s->Issuing) s->Done = 1; else { s->Kind = WKT_SLOT_FREE; freed = t->Due != 0; }
     }
     unlock(t);
@@ -322,6 +385,10 @@ static void cbWithdrawn(void *context)
         t->Handle = 0;
     }
     ++t->Generation;                     /* answers asked of the old claim not kept */
+    if (t->Oids) {
+        t->Oids->ListCount = 0;
+        t->Oids->Reconnecting = 0;
+    }
     t->Sweep = 0;                        /* the next claim begins a round of its own */
     if (t->Refused) { t->Refused = 0; t->ResourcesDue = 1; }
     if (t->ResetOwned) {
@@ -343,10 +410,12 @@ static void cbWithdrawn(void *context)
  * them; the media connected until it answers. A Returned that comes while
  * the claim that gives it is still being made takes the place of the
  * claim's own handle (WkTrStart). */
+static unsigned short answerMask(const WKT *t);
+
 static void cbReturned(void *context, void *adapter)
 {
     WKT *t = context;
-    int queued;
+    int queued, discover;
     lock(t);
     if (t->State != WKT_ORPHAN) {
         unlock(t);
@@ -356,10 +425,13 @@ static void cbReturned(void *context, void *adapter)
     t->Handle = adapter;
     t->Sweep = 0;
     t->HaveCurrent = 0;
-    t->Due |= (unsigned char)(WKT_DUE_ANSWERS | (t->MulticastSet ? WKT_DUE_MULTICAST : 0) |
+    t->Due |= (unsigned short)(answerMask(t) | (t->MulticastSet ? WKT_DUE_MULTICAST : 0) |
         (t->LookaheadSet ? WKT_DUE_LOOKAHEAD : 0) | (t->FilterSet ? WKT_DUE_FILTER : 0));
+    discover = t->Oids != 0;
+    if (discover) t->Oids->Reconnecting = 1;
     queued = mediaLocked(t, 1);
     unlock(t);
+    if (discover && t->Oids->DiscoveryTimer) t->Oids->DiscoveryTimer(t->Sys->Context);
     if (queued) kick(t);
     pump(t);
 }
@@ -389,6 +461,11 @@ void WkTrInit(WKT *t, const WKT_SYS *sys, int id, unsigned sysMajor, unsigned sy
 
 #define WKT_STEP_MS 250U
 
+static unsigned short answerMask(const WKT *t)
+{
+    return t->Oids ? WKT_DUE_ANSWERS : WKT_DUE_ANSWERS & ~WKT_DUE_OID_LIST;
+}
+
 /* The instance's claim ending (newState WKT_IDLE or WKT_STOPPED): no new
  * issue begins, what was left to the timer is dropped, and the issuer that
  * may be giving a request (from the timer, a callback or a system call)
@@ -403,7 +480,7 @@ static void quiesce(WKT *t, unsigned char newState)
     unlock(t);
     for (;;) {
         lock(t);
-        pumping = t->Pumping;
+        pumping = t->Pumping || (t->Oids && t->Oids->Issuing);
         unlock(t);
         if (!pumping) return;
         t->Sys->Sleep(t->Sys->Context, 1);
@@ -419,6 +496,11 @@ static void freeSlots(WKT *t)
     unsigned i;
     lock(t);
     for (i = 0; i < WKT_SLOTS; ++i) t->Slot[i].Kind = WKT_SLOT_FREE;
+    if (t->Oids) {
+        t->Oids->ListSlot.Kind = WKT_SLOT_FREE;
+        t->Oids->ListCount = 0;
+        t->Oids->Reconnecting = 0;
+    }
     t->Due &= WKT_DUE_SETTINGS;
     zeroBytes(t->Permanent, 6);
     zeroBytes(t->Current, 6);
@@ -433,15 +515,16 @@ static void freeSlots(WKT *t)
 
 /* The start's answers still to come while the instance is bound: the
  * queries marked and not given (*due) and those at the host. */
-static unsigned answersBusy(WKT *t, unsigned *due)
+static unsigned answersBusy(WKT *t, unsigned *due, int includeList)
 {
     unsigned busy = 0, i;
     lock(t);
     *due = 0;
     if (t->State == WKT_BOUND) {
         *due = t->Due & WKT_DUE_ANSWERS;
-        busy = *due;
+        busy = *due & (includeList ? WKT_DUE_ANSWERS : WKT_DUE_ANSWERS & ~WKT_DUE_OID_LIST);
         for (i = 0; i < WKT_SLOTS; ++i) if (t->Slot[i].Kind == WKT_SLOT_QUERY) ++busy;
+        if (includeList && t->Oids && t->Oids->ListSlot.Kind != WKT_SLOT_FREE) ++busy;
     }
     unlock(t);
     return busy;
@@ -469,24 +552,29 @@ unsigned long WkTrStart(WKT *t, int hasNumber, unsigned number, unsigned waitSec
             if (s == WKN_SUCCESS && handle) {
                 t->EverClaimed = 1;
                 if (t->State == WKT_BOUND && !t->Handle) t->Handle = handle;
-                t->Due |= WKT_DUE_ANSWERS;
+                t->Due |= answerMask(t);
                 unlock(t);
                 pump(t);
                 /* The answers, as long as the adapter takes to give them
                  * (the host resets a miniport that holds a request, record
                  * 0030, section 3.4), while the instance is bound. */
-                for (;;) {
-                    unsigned due = 0;
-                    if (!answersBusy(t, &due)) break;
-                    /* What the issuer left marked is given from here, not
-                     * left to the translator's timer, which the system's
-                     * NDIS need not run while the initialization waits
-                     * (question 287); here no lock of the system is held. */
-                    if (due) {
-                        pump(t);
-                        if (!answersBusy(t, &due)) break;
+                {
+                    unsigned polls = 0;
+                    for (;;) {
+                        unsigned due = 0;
+                        int includeList = polls < WKT_OID_DISCOVERY_MS / 10;
+                        if (!answersBusy(t, &due, includeList)) break;
+                        /* What the issuer left marked is given from here, not
+                         * left to the translator's timer, which the system's
+                         * NDIS need not run while the initialization waits
+                         * (question 287); here no lock of the system is held. */
+                        if (due) {
+                            pump(t);
+                            if (!answersBusy(t, &due, includeList)) break;
+                        }
+                        t->Sys->Sleep(t->Sys->Context, 10);
+                        if (includeList) ++polls;
                     }
-                    t->Sys->Sleep(t->Sys->Context, 10);
                 }
                 lock(t);
                 whole = t->HavePermanent;
@@ -532,10 +620,13 @@ void WkTrOpen(WKT *t)
 
 void WkTrStop(WKT *t)
 {
+    WKT_OID_REQUEST *r;
     int draining;
     lock(t);
     t->Open = 0;
+    r = abandonForwardedOidLocked(t->Oids);
     unlock(t);
+    if (r) freeForwardedOid(t->Oids, r);
     quiesce(t, WKT_STOPPED);             /* before the host is let go */
     if (t->Host) {
         t->Host->Release(t->Id);         /* no callback runs or comes after it */
@@ -543,6 +634,13 @@ void WkTrStop(WKT *t)
         freeSlots(t);
         t->Host = 0;
         t->Sys->ReleaseHost(t->Sys->Context);
+    }
+    if (t->Oids) {
+        /* Release detached any buffers still held by the host. */
+        while ((r = t->Oids->Requests) != 0) {
+            t->Oids->Requests = r->Next;
+            freeForwardedOid(t->Oids, r);
+        }
     }
     for (;;) {
         lock(t);
@@ -555,19 +653,6 @@ void WkTrStop(WKT *t)
 
 /* ------------------------------------------------------------ the system's NDIS */
 
-static const unsigned long supported[] = {
-    WKT_OID_GEN_SUPPORTED_LIST, WKT_OID_GEN_HARDWARE_STATUS, WKT_OID_GEN_MEDIA_SUPPORTED, WKT_OID_GEN_MEDIA_IN_USE,
-    WKT_OID_GEN_MAXIMUM_LOOKAHEAD, WKT_OID_GEN_MAXIMUM_FRAME_SIZE, WKT_OID_GEN_LINK_SPEED,
-    WKT_OID_GEN_TRANSMIT_BUFFER_SPACE, WKT_OID_GEN_RECEIVE_BUFFER_SPACE, WKT_OID_GEN_TRANSMIT_BLOCK_SIZE,
-    WKT_OID_GEN_RECEIVE_BLOCK_SIZE, WKT_OID_GEN_VENDOR_ID, WKT_OID_GEN_VENDOR_DESCRIPTION,
-    WKT_OID_GEN_CURRENT_PACKET_FILTER, WKT_OID_GEN_CURRENT_LOOKAHEAD, WKT_OID_GEN_DRIVER_VERSION,
-    WKT_OID_GEN_MAXIMUM_TOTAL_SIZE, WKT_OID_GEN_MAC_OPTIONS, WKT_OID_GEN_MEDIA_CONNECT_STATUS,
-    WKT_OID_GEN_MAXIMUM_SEND_PACKETS, WKT_OID_GEN_XMIT_OK, WKT_OID_GEN_RCV_OK, WKT_OID_GEN_XMIT_ERROR,
-    WKT_OID_GEN_RCV_ERROR, WKT_OID_GEN_RCV_NO_BUFFER, WKT_OID_802_3_PERMANENT_ADDRESS,
-    WKT_OID_802_3_CURRENT_ADDRESS, WKT_OID_802_3_MULTICAST_LIST, WKT_OID_802_3_MAXIMUM_LIST_SIZE,
-    WKT_OID_802_3_RCV_ERROR_ALIGNMENT, WKT_OID_802_3_XMIT_ONE_COLLISION, WKT_OID_802_3_XMIT_MORE_COLLISIONS
-};
-
 static const char description[] = "WINWDM NDIS 5 adapter";
 
 /* Every query answered at once from what the instance holds (question
@@ -576,20 +661,15 @@ static const char description[] = "WINWDM NDIS 5 adapter";
 unsigned long WkTrQuery(WKT *t, unsigned long oid, void *buffer, unsigned long length,
     unsigned long *written, unsigned long *needed)
 {
-    unsigned char bytes[sizeof(supported) / sizeof(supported[0]) * 4];
+    unsigned char bytes[4];
     unsigned long value = 0, n = 4, i;
     const void *from = 0;
     *written = *needed = 0;
     lock(t);
     switch (oid) {
     case WKT_OID_GEN_SUPPORTED_LIST:
-        n = sizeof(supported) / sizeof(supported[0]) * 4;
-        for (i = 0; i < n / 4; ++i) {
-            bytes[4 * i] = (unsigned char)supported[i]; bytes[4 * i + 1] = (unsigned char)(supported[i] >> 8);
-            bytes[4 * i + 2] = (unsigned char)(supported[i] >> 16); bytes[4 * i + 3] = (unsigned char)(supported[i] >> 24);
-        }
-        from = bytes;
-        break;
+        return querySupportedLocked(t, supported, sizeof(supported) / sizeof(supported[0]), buffer,
+            length, written, needed);
     case WKT_OID_GEN_HARDWARE_STATUS: value = 0; break;                  /* NdisHardwareStatusReady */
     case WKT_OID_GEN_MEDIA_SUPPORTED:
     case WKT_OID_GEN_MEDIA_IN_USE: value = 0; break;                     /* NdisMedium802_3 */
@@ -736,20 +816,25 @@ void WkTrCancelBinding(WKT *t, void *binding)
 
 unsigned long WkTrReset(WKT *t)
 {
-    void *handle;
-    unsigned long s;
-    int due = 0;
+    WKT_OID_REQUEST *r = 0;
+    void *handle = 0;
+    unsigned long s, oidStatus = 0;
+    int due = 0, set = 0;
     lock(t);
-    if (t->State != WKT_BOUND || !t->Handle || t->ResetOwned || t->ResetIssuing) {
-        unlock(t);
-        return WKN_SUCCESS;
+    if (t->Oids && t->Oids->Phase == WKT_OID_DONE)
+        r = takeForwardedOidLocked(t->Oids, &set, &oidStatus);
+    else if (t->Oids)
+        abandonForwardedOidLocked(t->Oids);
+    if (t->State == WKT_BOUND && t->Handle && !t->ResetOwned && !t->ResetIssuing) {
+        /* Its ResetDone, or a withdrawal, may come before the call returns:
+         * kept until the call says whether the reset is pending. */
+        t->ResetIssuing = 1;
+        t->ResetEarly = 0;
+        handle = t->Handle;
     }
-    /* Its ResetDone, or a withdrawal, may come before the call returns:
-     * kept until the call says whether the reset is pending. */
-    t->ResetIssuing = 1;
-    t->ResetEarly = 0;
-    handle = t->Handle;
     unlock(t);
+    if (r) completeForwardedOid(t, r, set, oidStatus);
+    if (!handle) return WKN_SUCCESS;
     s = t->Host->Reset(handle);
     lock(t);
     t->ResetIssuing = 0;
@@ -811,6 +896,14 @@ void WkTrDrain(WKT *t)
         if (frames) {
             unlock(t);
             t->Sys->IndicateComplete(t->Sys->Context);
+            lock(t);
+        }
+        if (t->Open && t->Oids && t->Oids->Phase == WKT_OID_DONE) {
+            int set;
+            unsigned long status;
+            WKT_OID_REQUEST *r = takeForwardedOidLocked(t->Oids, &set, &status);
+            unlock(t);
+            completeForwardedOid(t, r, set, status);
             lock(t);
         }
         if (t->Open && t->ResetDue) {

@@ -115,13 +115,21 @@ void PcSignalEvents(PVOID owner, const GUID *set, ULONG id)
 
 /* Position-dependent events of a pin and of its clocks: bytes is the pin's
  * played (or captured) byte count, perSecond its byte rate. */
-void PcCheckPositionEvents(PVOID pin, PVOID clock, ULONGLONG bytes, ULONG perSecond)
+void PcCheckPositionEvents(PC_PIN *pin, ULONGLONG bytes, ULONG perSecond)
 {
     LIST_ENTRY *l;
-    KIRQL old;
+    KIRQL old, eventIrql;
+    PVOID clock;
     LONGLONG time = perSecond ? (LONGLONG)(bytes * WK_U64C(10000000) / perSecond) : 0;
     init();
-    KeAcquireSpinLock(&eventLock, &old);
+    /* Keep the published clock stable until its event scan finishes. */
+    KeAcquireSpinLock(&pin->Lock, &old);
+    if (pin->Closed || pin->Removed) {
+        KeReleaseSpinLock(&pin->Lock, old);
+        return;
+    }
+    clock = pin->Clock;
+    KeAcquireSpinLock(&eventLock, &eventIrql);
     for (l = events.Flink; l != &events; l = l->Flink) {
         PC_EVENT *e = CONTAINING_RECORD(l, PC_EVENT, Link);
         if (e->Owner == pin && e->Id == KSEVENT_LOOPEDSTREAMING_POSITION && sameGuid(&e->Set, &eventLooped)) {
@@ -137,7 +145,8 @@ void PcCheckPositionEvents(PVOID pin, PVOID clock, ULONGLONG bytes, ULONG perSec
             }
         }
     }
-    KeReleaseSpinLock(&eventLock, old);
+    KeReleaseSpinLock(&eventLock, eventIrql);
+    KeReleaseSpinLock(&pin->Lock, old);
 }
 
 /* Removes every event enabled through a file object (handle close). */
@@ -369,8 +378,7 @@ void PcPortGenerateEvents(PC_PORT *port, const GUID *set, ULONG id, BOOLEAN pinE
 
 typedef struct PC_CLOCK {
     ULONG Type;
-    PC_PIN *Pin;                       /* NULL after the pin closed */
-    LONGLONG Frequency;
+    PC_PIN *Pin;                       /* referenced until clock close */
 } PC_CLOCK;
 
 static LONGLONG physicalTime(void)
@@ -383,10 +391,11 @@ static LONGLONG physicalTime(void)
 
 static LONGLONG clockTime(PC_CLOCK *c)
 {
-    ULONG rate;
-    if (!c->Pin) return 0;
-    rate = PcPinByteRate(c->Pin);
-    return rate ? (LONGLONG)(PcPinPosition(c->Pin) * WK_U64C(10000000) / rate) : 0;
+    PC_PIN *pin = c->Pin;
+    ULONG rate = PcPinByteRate(pin);
+    /* A closed pin has zero stream position, as after a stop. The
+     * position helper admits live miniport calls through stream rundown. */
+    return rate ? (LONGLONG)(PcPinPosition(pin) * WK_U64C(10000000) / rate) : 0;
 }
 
 static LONGLONG FASTCALL fnTime(PFILE_OBJECT file) { return clockTime(file->FsContext); }
@@ -426,28 +435,41 @@ BOOLEAN PcIsAllocatorCreate(PFILE_OBJECT file)
 NTSTATUS PcClockCreate(PC_PIN *pin, PFILE_OBJECT file)
 {
     PC_CLOCK *c;
-    if (pin->Clock) return STATUS_DEVICE_BUSY;
+    KIRQL old;
+    NTSTATUS status;
     c = WhAlloc(NonPagedPool, sizeof(*c));
     if (!c) return STATUS_INSUFFICIENT_RESOURCES;
     c->Type = PC_OBJ_CLOCK;
     c->Pin = pin;
-    pin->Clock = c;
+    KeAcquireSpinLock(&pin->Lock, &old);
+    if (pin->Closed || pin->Removed) status = STATUS_INVALID_DEVICE_STATE;
+    else if (pin->Clock) status = STATUS_DEVICE_BUSY;
+    else {
+        PcPinAddRef(pin);
+        pin->Clock = c;
+        status = STATUS_SUCCESS;
+    }
+    KeReleaseSpinLock(&pin->Lock, old);
+    if (!NT_SUCCESS(status)) {
+        WhFree(c);
+        return status;
+    }
     file->FsContext = c;
     file->FsContext2 = NULL;
     WhLog("portcls: clock opened on pin %u\n", pin->PinId);
     return STATUS_SUCCESS;
 }
 
-void PcClockDetach(PVOID clock)
-{
-    if (clock) ((PC_CLOCK *)clock)->Pin = NULL;
-}
-
 void PcClockClose(PVOID clock)
 {
     PC_CLOCK *c = clock;
-    if (c->Pin) c->Pin->Clock = NULL;
+    PC_PIN *pin = c->Pin;
+    KIRQL old;
+    KeAcquireSpinLock(&pin->Lock, &old);
+    pin->Clock = NULL;
+    KeReleaseSpinLock(&pin->Lock, old);
     WhFree(c);
+    PcPinRelease(pin);
 }
 
 static NTSTATUS put(PVOID out, ULONG capacity, const VOID *data, ULONG bytes, ULONG_PTR *information)
@@ -480,7 +502,12 @@ NTSTATUS PcClockProperty(PVOID clock, PIRP irp, PKSPROPERTY p, PVOID out, ULONG 
         return put(out, capacity, &r, sizeof(r), information);
     }
     case KSPROPERTY_CLOCK_STATE: {
-        KSSTATE state = c->Pin ? c->Pin->State : KSSTATE_STOP;
+        PC_PIN *pin = c->Pin;
+        KSSTATE state;
+        KIRQL old;
+        KeAcquireSpinLock(&pin->Lock, &old);
+        state = pin->Closed || pin->Removed ? KSSTATE_STOP : pin->State;
+        KeReleaseSpinLock(&pin->Lock, old);
         return put(out, capacity, &state, sizeof(state), information);
     }
     case KSPROPERTY_CLOCK_FUNCTIONTABLE: {

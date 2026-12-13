@@ -18,6 +18,20 @@ static ULONG resourceCount(const WK_CMCONFIG *config)
 
 static VOID zero(PVOID p, ULONG n) { PUCHAR b = p; while (n--) *b++ = 0; }
 
+VOID WkPnpTranslateInterrupt(const WK_CMCONFIG *config, ULONG index, BOOLEAN translated,
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR result)
+{
+    ULONG irq = config->bIRQRegisters[index];
+    result->Type = CmResourceTypeInterrupt;
+    result->ShareDisposition = (config->bIRQAttrib[index] & WK_FIRQD_SHARE) ? CmResourceShareShared
+        : CmResourceShareDeviceExclusive;
+    result->Flags = (config->bIRQAttrib[index] & WK_FIRQD_LEVEL) ? CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE
+        : CM_RESOURCE_INTERRUPT_LATCHED;
+    result->u.Interrupt.Level = translated ? WK_IRQL_OF(irq) : irq;
+    result->u.Interrupt.Vector = irq;
+    result->u.Interrupt.Affinity = 1;
+}
+
 ULONG WkPnpBuildResources(const WK_CMCONFIG *config, ULONG bus, BOOLEAN translated,
     PCM_RESOURCE_LIST list, ULONG bytes)
 {
@@ -56,15 +70,7 @@ ULONG WkPnpBuildResources(const WK_CMCONFIG *config, ULONG bus, BOOLEAN translat
         ++d;
     }
     for (i = 0; i < config->wNumIRQs && i < WK_MAX_IRQS; ++i) {
-        ULONG irq = config->bIRQRegisters[i];
-        d->Type = CmResourceTypeInterrupt;
-        d->ShareDisposition = (config->bIRQAttrib[i] & WK_FIRQD_SHARE) ? CmResourceShareShared
-            : CmResourceShareDeviceExclusive;
-        d->Flags = (config->bIRQAttrib[i] & WK_FIRQD_LEVEL) ? CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE
-            : CM_RESOURCE_INTERRUPT_LATCHED;
-        d->u.Interrupt.Level = translated ? WK_IRQL_OF(irq) : irq;
-        d->u.Interrupt.Vector = irq;
-        d->u.Interrupt.Affinity = 1;
+        WkPnpTranslateInterrupt(config, i, translated, d);
         ++d;
     }
     for (i = 0; i < config->wNumDMAs && i < WK_MAX_DMA_CHANNELS; ++i) {

@@ -121,20 +121,81 @@ static USHORT copyView(PUSB_CONFIGURATION_DESCRIPTOR cfg, const WH_USB_FUNCTIONS
     return bytes;
 }
 
+/* The URB, and the buffer it points to, go into the wait block, which
+ * keeps them with the IRP until the lower driver is done with them even if
+ * this thread unwinds first (record 0098). They are copied back if the
+ * request completed before the sender left. */
+typedef struct {
+    PURB Urb;                          /* the caller's */
+    ULONG UrbBytes;
+    PVOID Buffer;                      /* the caller's transfer buffer or configuration descriptor */
+    ULONG BufferBytes;
+    BOOLEAN BufferOut;                 /* the lower driver writes it */
+} WH_URB_COPY;
+
+#define URB_COPY_ALIGN(bytes) (((bytes) + 15) & ~(ULONG)15)
+
+static PVOID *urbBuffer(PURB urb)
+{
+    if (urb->UrbHeader.Function == URB_FUNCTION_GET_DESCRIPTOR_FROM_DEVICE)
+        return &urb->UrbControlDescriptorRequest.TransferBuffer;
+    if (urb->UrbHeader.Function == URB_FUNCTION_SELECT_CONFIGURATION)
+        return (PVOID *)&urb->UrbSelectConfiguration.ConfigurationDescriptor;
+    return NULL;
+}
+
+static void urbFill(PVOID storage, PIO_STACK_LOCATION next, PVOID context)
+{
+    WH_URB_COPY *copy = context;
+    PURB urb = storage;
+    PVOID *buffer;
+    WhCopy(urb, copy->Urb, copy->UrbBytes);
+    buffer = urbBuffer(urb);
+    if (buffer && copy->Buffer) {
+        PUCHAR mine = (PUCHAR)storage + URB_COPY_ALIGN(copy->UrbBytes);
+        WhCopy(mine, copy->Buffer, copy->BufferBytes);
+        *buffer = mine;
+    }
+    next->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
+    next->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_USB_SUBMIT_URB;
+    next->Parameters.Others.Argument1 = urb;
+}
+
+static void urbClaim(PVOID storage, PVOID context)
+{
+    WH_URB_COPY *copy = context;
+    PURB urb = storage;
+    PVOID *buffer = urbBuffer(urb);
+    if (buffer && copy->Buffer) {
+        if (copy->BufferOut)
+            WhCopy(copy->Buffer, (PUCHAR)storage + URB_COPY_ALIGN(copy->UrbBytes), copy->BufferBytes);
+        *buffer = copy->Buffer;
+    }
+    WhCopy(copy->Urb, urb, copy->UrbBytes);
+}
+
 static NTSTATUS submitUrb(PDEVICE_OBJECT target, PURB urb)
 {
-    PIRP irp = IoAllocateIrp(target->StackSize, FALSE);
-    PIO_STACK_LOCATION stack;
+    WH_URB_COPY copy;
+    PVOID *buffer = urbBuffer(urb);
+    PIRP irp;
     NTSTATUS status;
+    copy.Urb = urb;
+    copy.UrbBytes = urb->UrbHeader.Length;
+    copy.Buffer = buffer ? *buffer : NULL;
+    copy.BufferBytes = 0;
+    copy.BufferOut = FALSE;
+    if (copy.Buffer && urb->UrbHeader.Function == URB_FUNCTION_SELECT_CONFIGURATION)
+        copy.BufferBytes = ((PUSB_CONFIGURATION_DESCRIPTOR)copy.Buffer)->wTotalLength;
+    else if (copy.Buffer) {
+        copy.BufferBytes = urb->UrbControlDescriptorRequest.TransferBufferLength;
+        copy.BufferOut = TRUE;
+    }
+    irp = IoAllocateIrp(target->StackSize, FALSE);
     if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
     irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
     irp->IoStatus.Information = 0;
-    stack = IoGetNextIrpStackLocation(irp);
-    stack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
-    stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_USB_SUBMIT_URB;
-    stack->Parameters.Others.Argument1 = urb;
-    status = WhCallSync(target, irp);
-    IoFreeIrp(irp);
+    status = WhCallOwned(target, irp, URB_COPY_ALIGN(copy.UrbBytes) + copy.BufferBytes, urbFill, urbClaim, &copy);
     if (NT_SUCCESS(status) && urb->UrbHeader.Status != USBD_STATUS_SUCCESS) return STATUS_UNSUCCESSFUL;
     return status;
 }
@@ -198,7 +259,7 @@ static VOID NTAPI retireFunction(PVOID context)
     WH_USB_COMPOSITE_FUNCTION *f = pdo->UsbFunction;
     UNICODE_STRING link;
     /* Retirement has closed admission. Drain any select already inside. */
-    KeWaitForSingleObject(&f->Select, Executive, KernelMode, FALSE, NULL);
+    WhWaitForSingleObject(&f->Select, Executive, KernelMode, FALSE, NULL);
     KeSetEvent(&f->Select, IO_NO_INCREMENT, FALSE);
     ObDereferenceObject(f->Target);
     WhFree(f->View);
@@ -321,7 +382,7 @@ done:
 void WhUsbCompositeOnline(WH_PDO *pdo, BOOLEAN online)
 {
     WH_USB_COMPOSITE_FUNCTION *f = pdo->UsbFunction;
-    KeWaitForSingleObject(&f->Select, Executive, KernelMode, FALSE, NULL);
+    WhWaitForSingleObject(&f->Select, Executive, KernelMode, FALSE, NULL);
     if (!online) f->Selected = FALSE;
     WK_XCHG(&f->Online, online);
     KeSetEvent(&f->Select, IO_NO_INCREMENT, FALSE);
@@ -421,7 +482,7 @@ static NTSTATUS selectConfiguration(WH_USB_COMPOSITE_FUNCTION *f, PURB urb)
 static NTSTATUS select(WH_USB_COMPOSITE_FUNCTION *f, PURB urb)
 {
     NTSTATUS status = STATUS_INVALID_PARAMETER;
-    KeWaitForSingleObject(&f->Select, Executive, KernelMode, FALSE, NULL);
+    WhWaitForSingleObject(&f->Select, Executive, KernelMode, FALSE, NULL);
     if (!f->Online) status = STATUS_DEVICE_NOT_CONNECTED;
     else if (urb->UrbHeader.Function == URB_FUNCTION_SELECT_CONFIGURATION) status = selectConfiguration(f, urb);
     else if (urb->UrbHeader.Length >= SELECT_HEADER &&
@@ -638,6 +699,16 @@ NTSTATUS WhUsbCompositeDispatch(WH_PDO *pdo, PIRP irp)
     }
     if (urb) {
         switch (urb->UrbHeader.Function) {
+        case URB_FUNCTION_ISOCH_TRANSFER: {
+            const struct _URB_ISOCH_TRANSFER *r = &urb->UrbIsochronousTransfer;
+            ULONG offset = FIELD_OFFSET(struct _URB_ISOCH_TRANSFER, IsoPacket);
+            /* XP DDK usbdi.h: NumberOfPackets sizes the variable descriptor
+             * array. Keep the original IRP for the controller's cancel path. */
+            if (r->Hdr.Length < offset || !r->NumberOfPackets || !r->PipeHandle ||
+                r->NumberOfPackets > (r->Hdr.Length - offset) / sizeof(r->IsoPacket[0]))
+                goto complete;
+            break;
+        }
         case URB_FUNCTION_SELECT_CONFIGURATION:
         case URB_FUNCTION_SELECT_INTERFACE:
             return dispatchSelect(pdo, irp, urb);
@@ -675,7 +746,7 @@ NTSTATUS WhUsbCompositeDispatch(WH_PDO *pdo, PIRP irp)
 #ifdef WK_AVSTREAM_TRACE
     traceForward(f, irp, urb);
 #endif
-    return IoCallDriver(f->Target, irp);
+    return WhCallDriver(f->Target, irp);
 
 complete:
     return completeUrb(irp, urb, status);

@@ -59,27 +59,63 @@ static void block(unsigned int state[8], const unsigned char data[64])
     state[4] += e; state[5] += f; state[6] += g; state[7] += h;
 }
 
-void WkSha256(const void *data, size_t size, unsigned char digest[32])
+void WkSha256Start(WK_SHA256 *c)
+{
+    static const unsigned int initial[8] = {0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
+                                            0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U};
+    memcpy(c->state, initial, sizeof(initial));
+    c->used = 0;
+    c->size = 0;
+}
+
+void WkSha256Add(WK_SHA256 *c, const void *data, size_t size)
 {
     const unsigned char *p = data;
-    unsigned char tail[64];
-    unsigned int state[8] = {0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
-                             0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U};
+    size_t take;
+    c->size += size;
+    while (size) {
+        if (!c->used && size >= 64) {
+            block(c->state, p);
+            p += 64;
+            size -= 64;
+            continue;
+        }
+        take = 64 - c->used;
+        if (take > size) take = size;
+        memcpy(c->tail + c->used, p, take);
+        c->used += take;
+        p += take;
+        size -= take;
+        if (c->used == 64) {
+            block(c->state, c->tail);
+            c->used = 0;
+        }
+    }
+}
+
+void WkSha256End(WK_SHA256 *c, unsigned char digest[32])
+{
+    size_t size = c->size;
     unsigned i;
-    size_t left = size;
-    for (; left >= 64; left -= 64, p += 64) block(state, p);
-    memset(tail, 0, sizeof(tail));
-    if (left) memcpy(tail, p, left);
-    tail[left] = 0x80;
-    if (left >= 56) {
-        block(state, tail);
-        memset(tail, 0, sizeof(tail));
+    memset(c->tail + c->used, 0, sizeof(c->tail) - c->used);
+    c->tail[c->used] = 0x80;
+    if (c->used >= 56) {
+        block(c->state, c->tail);
+        memset(c->tail, 0, sizeof(c->tail));
     }
     /* Use byte shifts so the runtime needs no 64-bit arithmetic helper. */
-    tail[63] = (unsigned char)(size << 3);
+    c->tail[63] = (unsigned char)(size << 3);
     size >>= 5;
-    for (i = 1; i < 8; ++i, size >>= 8) tail[63 - i] = (unsigned char)size;
-    block(state, tail);
+    for (i = 1; i < 8; ++i, size >>= 8) c->tail[63 - i] = (unsigned char)size;
+    block(c->state, c->tail);
     for (i = 0; i < 32; ++i)
-        digest[i] = (unsigned char)(state[i / 4] >> (24 - 8 * (i % 4)));
+        digest[i] = (unsigned char)(c->state[i / 4] >> (24 - 8 * (i % 4)));
+}
+
+void WkSha256(const void *data, size_t size, unsigned char digest[32])
+{
+    WK_SHA256 c;
+    WkSha256Start(&c);
+    WkSha256Add(&c, data, size);
+    WkSha256End(&c, digest);
 }

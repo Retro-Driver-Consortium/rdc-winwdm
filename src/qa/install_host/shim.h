@@ -15,7 +15,7 @@
 #include <string.h>
 
 /* The guards of kit.h and rt/wkrt.h: their bodies are skipped in the test. */
-int WkApproximateChoice(int install);
+int WkApproximateChoice(int install, unsigned choice);
 #define WDM_KIT_GUI_H
 #define WKRT_H
 
@@ -39,7 +39,9 @@ typedef unsigned int UINT;
 typedef unsigned int WPARAM;
 typedef long LPARAM;
 typedef long LRESULT;
-typedef unsigned long DWORD;
+typedef unsigned int DWORD;
+BOOL WkClearSetupChoice(void);
+BOOL WkRemoveNdis6Levels(BOOL (*removeLayer)(void *),void *context,BOOL pendingLayer,BOOL keepPending);
 typedef char *LPSTR;
 
 #ifndef TRUE
@@ -56,7 +58,7 @@ void WkInstallTrace(const char *step,const char *detail,DWORD status);
 #else
 #define WK_TRACE(step,detail,status) ((void)0)
 #endif
-#define KIT_TITLE "WINWDM"
+#define KIT_TITLE "RDC WinWDM"
 
 #define _A_NORMAL 0x00
 #define _A_RDONLY 0x01
@@ -71,6 +73,7 @@ void WkInstallTrace(const char *step,const char *detail,DWORD status);
 #define SW_SHOW 5
 #define SW_HIDE 0
 #define MOVEFILE_DELAY_UNTIL_REBOOT 0x00000004UL
+#define MOVEFILE_REPLACE_EXISTING 0x00000001UL
 
 /* Only the members install.c reads are given. */
 struct find_t {
@@ -126,6 +129,23 @@ BOOL CreateProcessA(char *app, char *command, void *pa, void *ta, BOOL inherit,
                     DWORD flags, void *env, void *cwd, STARTUPINFOA *start,
                     PROCESS_INFORMATION *child);
 BOOL CloseHandle(HANDLE h);
+/* The handle-bound deletion of the NDIS 6.20 layer (install.c,
+ * ndis6DeleteOpen). */
+#define WINAPI
+#define GENERIC_READ 0x80000000UL
+#define GENERIC_WRITE 0x40000000UL
+#define CREATE_NEW 1UL
+#define OPEN_EXISTING 3UL
+#define INVALID_HANDLE_VALUE ((HANDLE)-1)
+typedef void *HMODULE;
+typedef void (*FARPROC)(void);
+HANDLE CreateFileA(const char *path, DWORD access, DWORD share, void *security, DWORD disposition,
+                   DWORD flags, HANDLE templ);
+BOOL ReadFile(HANDLE h, void *data, DWORD size, DWORD *read, void *overlapped);
+BOOL WriteFile(HANDLE h, const void *data, DWORD size, DWORD *written, void *overlapped);
+BOOL FlushFileBuffers(HANDLE h);
+HMODULE GetModuleHandleA(const char *name);
+FARPROC GetProcAddress(HMODULE module, const char *name);
 DWORD GetLastError(void);
 BOOL MoveFileExA(char *from, char *to, DWORD flags);
 UINT WinExec(const char *command, UINT show);
@@ -143,10 +163,15 @@ typedef struct { DWORD lo, hi; } FILETIME;
 #define KEY_ENUMERATE_SUB_KEYS 0x0008UL
 #define DELETE 0x00010000UL
 #define ERROR_SUCCESS 0L
+#define ERROR_PATH_NOT_FOUND 3L
+#define ERROR_INVALID_DATA 13L
+#define ERROR_MORE_DATA 234L
 #define ERROR_FILE_NOT_FOUND 2L
 #define ERROR_NO_MORE_ITEMS 259L
 #define ERROR_ACCESS_DENIED 5L
 #define REG_SZ 1UL
+#define KEY_QUERY_VALUE 1UL
+#define KEY_SET_VALUE 2UL
 #define INFINITE 0xFFFFFFFFUL
 LONG RegOpenKeyExA(HKEY root, const char *key, DWORD reserved, DWORD access, HKEY *out);
 LONG RegEnumKeyExA(HKEY h, DWORD index, char *name, DWORD *n, DWORD *res, DWORD *cls,
@@ -156,6 +181,11 @@ LONG RegCreateKeyA(HKEY root, const char *key, HKEY *out);
 LONG RegSetValueExA(HKEY h, const char *name, DWORD reserved, DWORD type,
                     const BYTE *data, DWORD size);
 LONG RegCloseKey(HKEY h);
+LONG RegQueryValueExA(HKEY h, const char *name, DWORD *reserved, DWORD *type, BYTE *data, DWORD *size);
+typedef unsigned short WCHAR;
+LONG RegQueryValueExW(HKEY h, const WCHAR *name, DWORD *reserved, DWORD *type, BYTE *data, DWORD *size);
+LONG RegSetValueExW(HKEY h, const WCHAR *name, DWORD reserved, DWORD type, const BYTE *data, DWORD size);
+LONG RegDeleteValueA(HKEY h, const char *name);
 DWORD WaitForSingleObject(HANDLE h, DWORD ms);
 BOOL GetExitCodeProcess(HANDLE h, DWORD *code);
 

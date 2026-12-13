@@ -4,19 +4,23 @@
 # Whether the systems it runs on export each name is not read by this check (README.md here).
 
 advapi32.dll!RegCloseKey
+advapi32.dll!RegCreateKeyExA
 advapi32.dll!RegOpenKeyExA
 advapi32.dll!RegQueryValueExA
+advapi32.dll!RegSetValueExA
 kernel32.dll!CloseHandle
 kernel32.dll!CreateEventA
 kernel32.dll!CreateFileA
 kernel32.dll!DeviceIoControl
 kernel32.dll!ExitProcess
 kernel32.dll!GetCommandLineA
+kernel32.dll!GetFileAttributesA
 kernel32.dll!GetLastError
 kernel32.dll!GetModuleFileNameA
 kernel32.dll!GetModuleHandleA
 kernel32.dll!GetOverlappedResult
 kernel32.dll!GetStdHandle
+kernel32.dll!GetSystemDirectoryA
 kernel32.dll!GetVersion
 kernel32.dll!ReadFile
 kernel32.dll!SetFilePointer

@@ -8,22 +8,91 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "vxd_host.h"
+#include "vxd_plat31.h"
+#include <stddef.h>
 #include "wdmsvc.h"
+#include "wdm600.h"
 #include "wdmsd.h"
+#include "wdremovedbg.h"
+#ifndef WK_HOST_TEST
+#include "vxd_plat31.h"
+#include "wdmkmdf.h"
+#include "wkmoduleinfo.h"
+
+/* Keep these cells in the VxD's resident sections. MSVC 6 otherwise
+ * emits the portable table's tentative definitions as COFF communals. */
+BOOLEAN WkKmdfDebuggerEnabled = FALSE;
+ULONG_PTR WkKmdfBugCheckData[5] = { 0 };
+PVOID WkKmdfDeviceObjectType = NULL;
+#include "wdmkmdf.c"
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Hooks of the portable routines                                      */
 /* ------------------------------------------------------------------ */
+
+extern WK_U64 WK_CDECL WhUnsignedDiv(WK_U64, WK_U64);
 
 static PVOID service(const char *name) { return WkLoaderLookup("ntoskrnl.exe", name); }
 
 void *WkRtlAllocate(unsigned long bytes) { return WkPoolAllocate(bytes); }
 PVOID WkSvcAllocate(ULONG bytes) { return WkPoolAllocate(bytes); }
 VOID WkSvcFree(PVOID block) { WkPoolFree(block); }
-VOID WkSvcHoldDriver(PDRIVER_OBJECT driver) { WkObjectReference(driver); }
+BOOLEAN WkSvcHoldDriver(PDRIVER_OBJECT driver) { WkObjectReference(driver); return TRUE; }
+VOID Wk600ReferenceObject(PVOID object) { WkObjectReference(object); }
+VOID Wk600DereferenceObject(PVOID object) { WkObjectDereference(object); }
 VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver) { WkObjectDereference(driver); }
 KIRQL WkSvcLock(VOID) { return WvKfRaiseIrql(DISPATCH_LEVEL); }
 VOID WkSvcUnlock(KIRQL old) { WvKfLowerIrql(old); }
+
+#ifndef WK_HOST_TEST
+ULONG WkKmdfSelectedLevel(VOID) { return WkPlat31WdmLevel(); }
+
+NTSTATUS NTAPI WkKmdfQuerySystemInformation(ULONG infoClass, PVOID buffer, ULONG size, PULONG returned)
+{
+    if (infoClass == WK_SYSTEM_MODULE_INFORMATION && WkPlat31IsWindows95())
+        return WkLoaderQueryModules(buffer, size, returned);
+    if (returned) *returned = 0;
+    return STATUS_NOT_SUPPORTED;
+}
+
+WCHAR NTAPI WkKmdfAnsiCharToUnicodeChar(PUCHAR *source)
+{
+    UCHAR bytes[2] = { 0, 0 };
+    WCHAR result[2] = { ' ', ' ' };
+    ULONG flags;
+
+    bytes[0] = *(*source)++;
+    if (WkIrql != PASSIVE_LEVEL)
+        return (WCHAR)(bytes[0] < 0x80 ? bytes[0] : '?');
+
+    /* OSR2 IFSMgr fetches the next byte before reporting a truncated
+     * lead byte. Give that one-byte probe its own readable padding.
+     * IFS.H defines MAP_FLAG_TRUNCATE (2) and MAP_FLAG_LOSS (1). */
+    flags = WkPlatBcsToUni(result, bytes, 1);
+    if (flags & 2) {
+        bytes[1] = *(*source)++;
+        flags = WkPlatBcsToUni(result, bytes, 2);
+    }
+    return (flags & 1) ? ' ' : result[0];
+}
+
+PVOID WkKmdfAllocateSecurityDescriptor(ULONG pool, ULONG size)
+{
+    /* Like ExAllocatePoolWithTag, all allocations are from the locked pool. */
+    (void)pool;
+    return WkPoolAllocate(size);
+}
+
+NTSTATUS WkKmdfCaptureUserSecurityDescriptor(PVOID input, ULONG pool, PVOID *output)
+{
+    /* Absolute descriptors can point to other user buffers. Without a
+     * capture that probes each component, only kernel capture is served. */
+    (void)input; (void)pool;
+    *output = NULL;
+    return STATUS_NOT_SUPPORTED;
+}
+#endif
 
 /* The security descriptor cache's memory and lock (kernel/wdmsd.c): the
  * locked pool, and a fast mutex of the backend's own, made ready at its
@@ -79,7 +148,9 @@ NTSTATUS WkSvcDescription(PDEVICE_OBJECT pdo, ULONG bytes, PVOID buffer, PULONG 
  * would hold the pass. */
 static VOID NTAPI ioInitializeRemoveLockEx(PIO_REMOVE_LOCK lock, ULONG tag, ULONG minutes, ULONG high, ULONG size)
 {
-    (void)tag; (void)minutes; (void)high; (void)size;
+    if (!lock || (size != WK_REMOVE_RETAIL_SIZE && size != WK_REMOVE_CHECKED_SIZE))
+        return;
+    WkRemoveInitializeDebug(lock, size, tag, minutes, high);
     lock->Common.Removed = FALSE;
     lock->Common.IoCount = 1;
     WvKeInitializeEvent(&lock->Common.RemoveEvent, SynchronizationEvent, FALSE);
@@ -89,31 +160,37 @@ static NTSTATUS NTAPI ioAcquireRemoveLockEx(PIO_REMOVE_LOCK lock, PVOID tag, PCS
 {
     ULONG token = WkPlatDisable();
     NTSTATUS status = STATUS_SUCCESS;
-    (void)tag; (void)file; (void)line; (void)size;
     if (lock->Common.Removed) status = STATUS_DELETE_PENDING;
     else ++lock->Common.IoCount;
     WkPlatRestore(token);
+    if (status == STATUS_SUCCESS)
+        WkRemoveTrack(lock, size, tag, file, line);
     return status;
 }
 
 static VOID NTAPI ioReleaseRemoveLockEx(PIO_REMOVE_LOCK lock, PVOID tag, ULONG size)
 {
-    ULONG token = WkPlatDisable();
-    LONG left = --lock->Common.IoCount;
-    (void)tag; (void)size;
+    ULONG token;
+    LONG left;
+    WkRemoveUntrack(lock, size, tag);
+    token = WkPlatDisable();
+    left = --lock->Common.IoCount;
     WkPlatRestore(token);
     if (!left) WvKeSetEvent(&lock->Common.RemoveEvent, IO_NO_INCREMENT, FALSE);
 }
 
 static VOID NTAPI ioReleaseRemoveLockAndWaitEx(PIO_REMOVE_LOCK lock, PVOID tag, ULONG size)
 {
-    ULONG token = WkPlatDisable();
+    ULONG token;
     LONG left;
-    (void)tag; (void)size;
+    token = WkPlatDisable();
     lock->Common.Removed = TRUE;
     left = lock->Common.IoCount -= 2;
     WkPlatRestore(token);
-    if (left) WvKeWaitForSingleObject(&lock->Common.RemoveEvent, Executive, KernelMode, FALSE, NULL);
+    if (left > 0) WvKeWaitForSingleObject(&lock->Common.RemoveEvent, Executive, KernelMode, FALSE, NULL);
+    /* XP SP3 IoReleaseRemoveLockAndWaitEx, RVAs 0x142c29-0x142c42:
+     * retain the remover's tracking record until outstanding references drain. */
+    WkRemoveUntrack(lock, size, tag);
 }
 
 /* ------------------------------------------------------------------ */
@@ -135,7 +212,33 @@ static VOID dqStateUnlock(DQ_START *s, ULONG old) { (void)s; WkPlatRestore(old);
 static KIRQL dqCancelLock(VOID) { return dqRaise(); }
 static VOID dqCancelUnlock(KIRQL old) { dqLower(old); }
 static VOID dqNoRecord(VOID) { WkPlatDebug("WINWDM: IoSetStartIoAttributes on a device stage 2 did not make\r\n"); }
+#define DQ_PRESERVE_FIFO_KEY() (WkPlat31IsWindows95())
 #include "devqueue.c"
+#undef DQ_PRESERVE_FIFO_KEY
+
+static BOOLEAN NTAPI vxdRemoveEntryDeviceQueue(PKDEVICE_QUEUE queue, PKDEVICE_QUEUE_ENTRY entry)
+{
+    KIRQL old = WkIrql;
+    BOOLEAN raise = WkPlat31IsWindows95() && old < DISPATCH_LEVEL;
+    BOOLEAN removed;
+    if (raise) dqRaise();
+    removed = keRemoveEntryDeviceQueue(queue, entry);
+    if (raise) dqLower(old);
+    return removed;
+}
+
+static PVOID controllerAllocate(ULONG bytes)
+{
+    return WkObjectCreate(bytes, WK_OBJECT_OTHER, NULL);
+}
+#define controllerFree WkObjectDereference
+#include "controller.c"
+
+#define beepDisable WkPlatDisable
+#define beepRestore WkPlatRestore
+#define beepRead(port) ((UCHAR)WkPlatPortRead((port), 1))
+#define beepWrite(port, value) WkPlatPortWrite((port), 1, (value))
+#include "halbeep.c"
 
 /* ------------------------------------------------------------------ */
 /* I/O timers: one a device, once a second at DISPATCH_LEVEL           */
@@ -150,6 +253,7 @@ typedef struct _WK_IO_TIMER {
     BOOLEAN Running;
 } WK_IO_TIMER;
 static WK_IO_TIMER *ioTimers;
+static WK_IO_TIMER *ioTimerNext;
 static KTIMER ioTimer;
 static KDPC ioTimerDpc;
 static BOOLEAN ioTimerMade, ioTimerSet;
@@ -165,32 +269,13 @@ static WK_IO_TIMER *timerOf(PDEVICE_OBJECT device)
     return t;
 }
 
-/* A deleted device's timer goes at the next look at the list: its routine
- * is never called again, and its reference is given back then. Called at
- * DISPATCH_LEVEL; TRUE while any timer runs. */
-static BOOLEAN sweepTimers(VOID)
-{
-    WK_IO_TIMER **link = &ioTimers, *t;
-    BOOLEAN running = FALSE;
-    while ((t = *link) != NULL) {
-        WK_DEVICE_EXTRA *extra = WkIoExtra(t->Device);
-        if (extra && extra->Deleted) {
-            *link = t->Next;
-            WkObjectDereference(t->Device);
-            WkPoolFree(t);
-            continue;
-        }
-        if (t->Running) running = TRUE;
-        link = &t->Next;
-    }
-    return running;
-}
-
-/* Runs or stops the one system timer as the list asks. */
+/* Runs or stops the one system timer as the list asks, at DISPATCH_LEVEL. */
 static VOID armTimers(VOID)
 {
-    KIRQL old = WvKfRaiseIrql(DISPATCH_LEVEL);
-    BOOLEAN running = sweepTimers();
+    WK_IO_TIMER *t;
+    BOOLEAN running;
+    for (t = ioTimers; t && !t->Running; t = t->Next) ;
+    running = t != NULL;
     if (running && !ioTimerSet) {
         LARGE_INTEGER due;
         due.QuadPart = -10000000;
@@ -198,6 +283,20 @@ static VOID armTimers(VOID)
     } else if (!running && ioTimerSet)
         ((CANCEL_TIMER)service("KeCancelTimer"))(&ioTimer);
     ioTimerSet = running;
+}
+
+static VOID NTAPI ioDeleteTimer(PDEVICE_OBJECT device)
+{
+    KIRQL old = WvKfRaiseIrql(DISPATCH_LEVEL);
+    WK_IO_TIMER **link = &ioTimers, *t;
+    while ((t = *link) != NULL && t->Device != device) link = &t->Next;
+    if (t) {
+        *link = t->Next;
+        if (ioTimerNext == t) ioTimerNext = t->Next;
+        WkObjectDereference(device);
+        WkPoolFree(t);
+        armTimers();
+    }
     WvKfLowerIrql(old);
 }
 
@@ -206,11 +305,11 @@ static VOID NTAPI timerTick(PKDPC dpc, PVOID context, PVOID argument1, PVOID arg
     WK_IO_TIMER *t;
     (void)dpc; (void)context; (void)argument1; (void)argument2;
     armTimers();
-    for (t = ioTimers; t; t = t->Next) {
-        /* A routine may delete a device, whose entry stays until the next
-         * sweep. It may start a timer: with the system timer set, as it is
-         * in this walk, a start makes no sweep. */
+    for (ioTimerNext = ioTimers; (t = ioTimerNext) != NULL;) {
         WK_DEVICE_EXTRA *extra = WkIoExtra(t->Device);
+        /* A routine may free this entry or the next one. The deletion
+         * hook advances the cursor if it removes the next entry. */
+        ioTimerNext = t->Next;
         if (t->Running && extra && !extra->Deleted) t->Routine(t->Device, t->Context);
     }
 }
@@ -236,14 +335,21 @@ static VOID NTAPI ioStopTimer(PDEVICE_OBJECT device)
 
 static NTSTATUS NTAPI ioInitializeTimer(PDEVICE_OBJECT device, IO_TIMER_CALL routine, PVOID context)
 {
+    WK_DEVICE_EXTRA *extra = WkIoExtra(device);
     KIRQL old;
     WK_IO_TIMER *t, *fresh;
-    if (!WkIoExtra(device) || !routine) return STATUS_INVALID_PARAMETER;
+    if (!extra || !routine) return STATUS_INVALID_PARAMETER;
     fresh = WkPoolAllocate(sizeof(*fresh));
     old = WvKfRaiseIrql(DISPATCH_LEVEL);
+    if (extra->Deleted) {
+        WvKfLowerIrql(old);
+        if (fresh) WkPoolFree(fresh);
+        return STATUS_INVALID_PARAMETER;
+    }
     if (!ioTimerMade) {
         ((INITIALIZE_TIMER)service("KeInitializeTimer"))(&ioTimer);
         WvKeInitializeDpc(&ioTimerDpc, timerTick, NULL);
+        WkIoDeleteTimerHook = ioDeleteTimer;
         ioTimerMade = TRUE;
     }
     t = timerOf(device);
@@ -324,6 +430,11 @@ static VOID NTAPI ioSetShareAccess(ACCESS_MASK access, ULONG desired, PFILE_OBJE
  * tag and the two routines, and ExInterlocked{Pop,Push}EntrySList. */
 typedef PVOID (NTAPI *LIST_ALLOCATE)(POOL_TYPE type, SIZE_T bytes, ULONG tag);
 typedef VOID (NTAPI *LIST_FREE)(PVOID block);
+#ifdef _MSC_VER
+/* Windows 2000 DDK ntddk.h, x86: the XP prefix ends before Lock. */
+typedef char wkLookasidePrefix[sizeof(GENERAL_LOOKASIDE) == 0x48 ? 1 : -1];
+typedef char wkLookasideNpLock[offsetof(NPAGED_LOOKASIDE_LIST, Lock) == 0x48 ? 1 : -1];
+#endif
 static PVOID NTAPI listAllocate(POOL_TYPE type, SIZE_T bytes, ULONG tag) { (void)type; (void)tag; return WkPoolAllocate(bytes); }
 static VOID NTAPI listFree(PVOID block) { WkPoolFree(block); }
 
@@ -332,27 +443,106 @@ typedef struct _WK_LINK { struct _WK_LINK *Next; } WK_LINK;
 typedef WK_LINK *WK_MAY_ALIAS WK_FIRST;
 #define LIST_FIRST(list) (*(WK_FIRST *)(PVOID)&(list)->ListHead)
 
+static LIST_ENTRY lookasides95[2];
+static ULONG lastLookasideScan, lookasidePhase;
+/* XP's descriptor ends at L. Use a resident lock outside the caller's
+ * storage so a pageable entry is never accessed with interrupts masked. */
+static FAST_MUTEX pagedLookasideLock;
+static BOOLEAN lookasideScanStarted;
+
+static PVOID NTAPI deletedLookaside(POOL_TYPE type, SIZE_T size, ULONG tag)
+{
+    (void)type;
+    (void)size;
+    (void)tag;
+    return NULL;
+}
+
+static VOID registerLookaside(PGENERAL_LOOKASIDE list, BOOLEAN paged)
+{
+    LIST_ENTRY *head = &lookasides95[paged];
+    ULONG flags = WkPlatDisable();
+    if (!lookasideScanStarted) {
+        lastLookasideScan = WkPlatMilliseconds();
+        pagedLookasideLock.Count = 1;
+        WvKeInitializeEvent(&pagedLookasideLock.Event, SynchronizationEvent, FALSE);
+        lookasideScanStarted = TRUE;
+    }
+    if (!head->Flink) head->Flink = head->Blink = head;
+    list->ListEntry.Flink = head;
+    list->ListEntry.Blink = head->Blink;
+    head->Blink->Flink = &list->ListEntry;
+    head->Blink = &list->ListEntry;
+    WkPlatRestore(flags);
+}
+
+static VOID unregisterLookaside(PGENERAL_LOOKASIDE list)
+{
+    ULONG flags = WkPlatDisable();
+    list->ListEntry.Flink->Blink = list->ListEntry.Blink;
+    list->ListEntry.Blink->Flink = list->ListEntry.Flink;
+    list->ListEntry.Flink = list->ListEntry.Blink = NULL;
+    list->Allocate = (PVOID)deletedLookaside;
+    WkPlatRestore(flags);
+}
+
+VOID WkWdmAdjustLookasides(ULONG now)
+{
+    LIST_ENTRY *head, *entry;
+    ULONG phase, flags = WkPlatDisable();
+    if (!lookasideScanStarted || now - lastLookasideScan < 1000) {
+        WkPlatRestore(flags);
+        return;
+    }
+    phase = lookasidePhase;
+    lookasidePhase = (phase + 1) % 3;
+    lastLookasideScan = now;
+    /* XP scans nonpaged and paged driver lists on separate passes. Its
+     * third pass is for internal NT pool lists. */
+    if (phase < 2) {
+        head = &lookasides95[phase];
+        for (entry = head->Flink; entry && entry != head; entry = entry->Flink) {
+            PGENERAL_LOOKASIDE list = (PGENERAL_LOOKASIDE)((PUCHAR)entry -
+                offsetof(GENERAL_LOOKASIDE, ListEntry));
+            ULONG calls = list->TotalAllocates - list->LastTotalAllocates;
+            ULONG misses = list->AllocateMisses - list->LastAllocateMisses;
+            ULONG target = list->Depth;
+            list->LastTotalAllocates = list->TotalAllocates;
+            list->LastAllocateMisses = list->AllocateMisses;
+            if (calls < 75) target = target > 14 ? target - 10 : 4;
+            else {
+                ULONG ratio = misses >= calls ? 1000 :
+                    (ULONG)WhUnsignedDiv((ULONGLONG)misses * 1000, calls);
+                if (ratio < 5) target = target > 4 ? target - 1 : 4;
+                else if (target < list->MaximumDepth) {
+                    ULONG increase = ratio * (list->MaximumDepth - target) / 2000 + 5;
+                    target += increase > 30 ? 30 : increase;
+                    if (target > list->MaximumDepth) target = list->MaximumDepth;
+                }
+            }
+            list->Depth = (USHORT)(target > list->MaximumDepth ? list->MaximumDepth : target);
+        }
+    }
+    WkPlatRestore(flags);
+}
+
 static PVOID popList(PGENERAL_LOOKASIDE list)
 {
-    ULONG token = WkPlatDisable();
     WK_LINK *first = LIST_FIRST(list);
     if (first) {
         LIST_FIRST(list) = first->Next;
         --list->ListHead.Depth;
         ++list->ListHead.Sequence;
     }
-    WkPlatRestore(token);
     return first;
 }
 
 static VOID pushList(PGENERAL_LOOKASIDE list, PVOID block)
 {
-    ULONG token = WkPlatDisable();
     ((WK_LINK *)block)->Next = LIST_FIRST(list);
     LIST_FIRST(list) = block;
     ++list->ListHead.Depth;
     ++list->ListHead.Sequence;
-    WkPlatRestore(token);
 }
 
 static VOID makeList(PGENERAL_LOOKASIDE list, POOL_TYPE type, PVOID allocate, PVOID release, SIZE_T size, ULONG tag,
@@ -374,49 +564,152 @@ static VOID makeList(PGENERAL_LOOKASIDE list, POOL_TYPE type, PVOID allocate, PV
 static VOID NTAPI exInitializeNPagedLookasideList(PNPAGED_LOOKASIDE_LIST list, PVOID allocate, PVOID release,
     ULONG flags, SIZE_T size, ULONG tag, USHORT depth)
 {
-    (void)flags;
-    makeList(&list->L, NonPagedPool, allocate, release, size, tag, depth);
-    /* The spin lock field: Lock in the Windows 2000 DDK's ntddk.h,
-     * Lock__ObsoleteButDoNotDelete in MinGW-w64's; the same offset. */
+    BOOLEAN hosted95 = WkPlat31IsWindows95();
+    makeList(&list->L, hosted95 ? (POOL_TYPE)flags : NonPagedPool,
+        allocate, release,
+        size, tag, (USHORT)(hosted95 ? 0 : depth));
+    if (hosted95) {
+        PVOID defaultAllocate = allocate ? NULL : service("ExAllocatePoolWithTag");
+        PVOID defaultFree = release ? NULL : service("ExFreePool");
+        if (defaultAllocate) list->L.Allocate = defaultAllocate;
+        if (defaultFree) list->L.Free = defaultFree;
+        if (depth) list->L.MaximumDepth = depth;
+        if (list->L.Depth > list->L.MaximumDepth) list->L.Depth = list->L.MaximumDepth;
+        list->L.Size = (ULONG)size;
+        registerLookaside(&list->L, FALSE);
+    } else {
+        /* Windows 2000 inlines pass this slot. The XP list ends at L,
+         * and WINWDM's UP SList routines do not dereference the lock. */
 #ifdef _MSC_VER
-    list->Lock = 0;
+        list->Lock = 0;
 #else
-    *(PKSPIN_LOCK)&list->Lock__ObsoleteButDoNotDelete = 0;
+        *(PKSPIN_LOCK)&list->Lock__ObsoleteButDoNotDelete = 0;
 #endif
+    }
 }
 
 static VOID NTAPI exInitializePagedLookasideList(PPAGED_LOOKASIDE_LIST list, PVOID allocate, PVOID release,
     ULONG flags, SIZE_T size, ULONG tag, USHORT depth)
 {
-    (void)flags;
-    makeList(&list->L, PagedPool, allocate, release, size, tag, depth);
+    BOOLEAN hosted95 = WkPlat31IsWindows95();
+    makeList(&list->L, hosted95 ? (POOL_TYPE)(PagedPool | flags) : PagedPool,
+        allocate, release,
+        size, tag, (USHORT)(hosted95 ? 0 : depth));
+    if (hosted95) {
+        PVOID defaultAllocate = allocate ? NULL : service("ExAllocatePoolWithTag");
+        PVOID defaultFree = release ? NULL : service("ExFreePool");
+        if (defaultAllocate) list->L.Allocate = defaultAllocate;
+        if (defaultFree) list->L.Free = defaultFree;
+        if (depth) list->L.MaximumDepth = depth;
+        if (list->L.Depth > list->L.MaximumDepth) list->L.Depth = list->L.MaximumDepth;
+        list->L.Size = (ULONG)size;
+        registerLookaside(&list->L, TRUE);
+    }
 }
 
-static VOID emptyList(PGENERAL_LOOKASIDE list)
+typedef VOID (NTAPI *LIST_FREE_EX)(PVOID, PVOID);
+
+static PVOID NTAPI listAllocateEx(POOL_TYPE type, SIZE_T bytes, ULONG tag, PVOID list)
 {
-    PVOID block;
-    while ((block = popList(list)) != NULL) ((LIST_FREE)list->Free)(block);
+    typedef VOID (NTAPI *RAISE)(NTSTATUS);
+    PVOID block = listAllocate(type, bytes, tag);
+    (void)list;
+    if (!block && (type & WK_600_POOL_RAISE)) {
+        RAISE raise = (RAISE)Wk600LookupBase("ExRaiseStatus");
+        if (raise) raise(STATUS_INSUFFICIENT_RESOURCES);
+    }
+    return block;
 }
-static VOID NTAPI exDeleteNPagedLookasideList(PNPAGED_LOOKASIDE_LIST list) { emptyList(&list->L); }
-static VOID NTAPI exDeletePagedLookasideList(PPAGED_LOOKASIDE_LIST list) { emptyList(&list->L); }
+
+static VOID NTAPI listFreeEx(PVOID block, PVOID list)
+{
+    (void)list;
+    listFree(block);
+}
+
+VOID Wk600InitLookaside(PVOID storage, ULONG type, PVOID allocate, PVOID release,
+                       SIZE_T size, ULONG tag, USHORT depth)
+{
+    PGENERAL_LOOKASIDE list = storage;
+#ifndef WK_HOST_TEST
+    /* WDK 7.1 wdm.h: GENERAL_LOOKASIDE_POOL on x86. */
+    WK_STATIC_ASSERT(sizeof(GENERAL_LOOKASIDE) == 72);
+    WK_STATIC_ASSERT(offsetof(GENERAL_LOOKASIDE, Allocate) == 40);
+#endif
+    makeList(list, (POOL_TYPE)type, allocate ? allocate : (PVOID)listAllocateEx,
+             release ? release : (PVOID)listFreeEx, size, tag, 0);
+    list->MaximumDepth = depth ? depth : 256;
+}
+
+VOID Wk600EmptyLookaside(PVOID storage)
+{
+    PGENERAL_LOOKASIDE list = (PGENERAL_LOOKASIDE)storage;
+    PVOID block;
+    while ((block = popList(list)) != NULL) ((LIST_FREE_EX)list->Free)(block, storage);
+}
+
+static PVOID allocateFromList(PGENERAL_LOOKASIDE list, PFAST_MUTEX lock)
+{
+    ULONG flags = 0;
+    PVOID block;
+    if (lock) WvExAcquireFastMutex(lock);
+    else flags = WkPlatDisable();
+    ++list->TotalAllocates;
+    block = popList(list);
+    if (!block) ++list->AllocateMisses;
+    if (lock) WvExReleaseFastMutex(lock);
+    else WkPlatRestore(flags);
+    if (block) return block;
+    return ((LIST_ALLOCATE)list->Allocate)(list->Type, list->Size, list->Tag);
+}
 
 static PVOID NTAPI exAllocateFromPagedLookasideList(PPAGED_LOOKASIDE_LIST list)
 {
+    return allocateFromList(&list->L, WkPlat31IsWindows95() ? &pagedLookasideLock : NULL);
+}
+
+static VOID emptyLegacyList(PGENERAL_LOOKASIDE list)
+{
+    for (;;) {
+        ULONG flags = WkPlatDisable();
+        PVOID block = popList(list);
+        WkPlatRestore(flags);
+        if (!block) break;
+        ((LIST_FREE)list->Free)(block);
+    }
+}
+
+static VOID NTAPI exDeleteNPagedLookasideList(PNPAGED_LOOKASIDE_LIST list)
+{
     PVOID block;
-    list->L.TotalAllocates++;
-    block = popList(&list->L);
-    if (block) return block;
-    list->L.AllocateMisses++;
-    return ((LIST_ALLOCATE)list->L.Allocate)(list->L.Type, list->L.Size, list->L.Tag);
+    if (WkPlat31IsWindows95()) {
+        unregisterLookaside(&list->L);
+        while ((block = allocateFromList(&list->L, NULL)) != NULL) ((LIST_FREE)list->L.Free)(block);
+    } else emptyLegacyList(&list->L);
+}
+
+static VOID NTAPI exDeletePagedLookasideList(PPAGED_LOOKASIDE_LIST list)
+{
+    PVOID block;
+    if (WkPlat31IsWindows95()) {
+        unregisterLookaside(&list->L);
+        while ((block = exAllocateFromPagedLookasideList(list)) != NULL) ((LIST_FREE)list->L.Free)(block);
+    } else emptyLegacyList(&list->L);
 }
 
 static VOID NTAPI exFreeToPagedLookasideList(PPAGED_LOOKASIDE_LIST list, PVOID block)
 {
-    list->L.TotalFrees++;
-    if (list->L.ListHead.Depth >= list->L.Depth) {
-        list->L.FreeMisses++;
-        ((LIST_FREE)list->L.Free)(block);
-    } else pushList(&list->L, block);
+    BOOLEAN hosted95 = WkPlat31IsWindows95(), full;
+    ULONG flags = 0;
+    if (hosted95) WvExAcquireFastMutex(&pagedLookasideLock);
+    else flags = WkPlatDisable();
+    ++list->L.TotalFrees;
+    full = list->L.ListHead.Depth >= list->L.Depth;
+    if (full) ++list->L.FreeMisses;
+    else pushList(&list->L, block);
+    if (hosted95) WvExReleaseFastMutex(&pagedLookasideLock);
+    else WkPlatRestore(flags);
+    if (full) ((LIST_FREE)list->L.Free)(block);
 }
 
 /* ------------------------------------------------------------------ */
@@ -461,7 +754,7 @@ static PKEVENT createNamedEvent(PUNICODE_STRING name, PHANDLE handle, EVENT_TYPE
     }
     if (event) WkObjectReference(event);
     else {
-        event = WkObjectCreate((ULONG)(sizeof(*event) + chars * sizeof(WCHAR)), WK_OBJECT_OTHER, removeEvent);
+        event = WkObjectCreate((ULONG)(sizeof(*event) + chars * sizeof(WCHAR)), WK_OBJECT_IO_EVENT, removeEvent);
         if (!event) return NULL;
         WvKeInitializeEvent(&event->Event, type, TRUE);
         event->Chars = chars;
@@ -532,20 +825,38 @@ static VOID NTAPI keFlushWriteBuffer(VOID) { }
  * returned in EDX:EAX, as a driver's compiler expects of the union. */
 static LONGLONG NTAPI keQueryPerformanceCounter(PLARGE_INTEGER frequency)
 {
+    if (WkPlat31IsWindows95()) {
+        static ULONGLONG previous;
+        ULONG flags = WkPlatDisable();
+        ULONGLONG sample = WkPlatPerformanceTicks();
+        if (sample < previous) sample = previous;
+        previous = sample;
+        WkPlatRestore(flags);
+        if (frequency) frequency->QuadPart = 1193182;
+        return (LONGLONG)sample;
+    }
     if (frequency) frequency->QuadPart = 10000000;
     return (LONGLONG)WkSchedInterruptTime();
 }
 
-/* No APC is delivered to a hosted driver's thread. */
-static VOID NTAPI criticalRegion(VOID) { }
-
 static KPROCESSOR_MODE NTAPI exGetPreviousMode(VOID) { return KernelMode; }
 static PVOID NTAPI exAllocatePoolWithQuota(POOL_TYPE type, SIZE_T bytes) { (void)type; return WkPoolAllocate(bytes); }
-static ULONG NTAPI mmQuerySystemSize(VOID) { return 0; }       /* MmSmallSystem */
+static ULONG NTAPI mmQuerySystemSize(VOID)
+{
+    ULONG pages;
+    if (!WkPlat31IsWindows95()) return 0;
+    pages = WkPlatPhysicalPages();
+    if (pages >= 0x2000) return 2;  /* MmLargeSystem, XP client */
+    return pages > 0x1300 ? 1 : 0;
+}
 
 static PMDL NTAPI mmCreateMdl(PMDL mdl, PVOID base, SIZE_T length)
 {
     ULONG_PTR start = (ULONG_PTR)base;
+    SIZE_T capacity = ((0x7fff - sizeof(MDL)) / sizeof(ULONG)) << 12;
+    if (length > capacity - (start & 4095) ||
+        (length && length - 1 > (ULONG_PTR)-1 - start))
+        return NULL;
     if (!mdl) return WvIoAllocateMdl(base, (ULONG)length, FALSE, FALSE, NULL);
     mdl->Next = NULL;
     mdl->Size = (CSHORT)(sizeof(MDL) + sizeof(ULONG) * (((start & 4095) + length + 4095) >> 12));
@@ -560,7 +871,14 @@ static PVOID NTAPI mmGetSystemRoutineAddress(PUNICODE_STRING name)
 {
     char text[64];
     PVOID address;
-    if (!name || !name->Buffer || !name->Length || !WkUnicodeToAnsi(name, text, sizeof(text))) return NULL;
+    if (!name || !name->Buffer || !name->Length) return NULL;
+    if (WkPlat31IsWindows95()) {
+        ULONG i, count = name->Length / sizeof(WCHAR);
+        if (name->Length % sizeof(WCHAR) || name->Length > name->MaximumLength) return NULL;
+        for (i = 0; i < count; ++i)
+            if (!name->Buffer[i]) return NULL;
+    }
+    if (!WkUnicodeToAnsi(name, text, sizeof(text))) return NULL;
     address = service(text);
     return address ? address : WkLoaderLookup("hal.dll", text);
 }
@@ -687,14 +1005,23 @@ static NTSTATUS NTAPI zwUnmapViewOfSection(HANDLE process, PVOID address)
     return STATUS_NOT_MAPPED_VIEW;
 }
 
-/* Object types: ObReferenceObjectByHandle and ByPointer take any. */
-static UCHAR typeBodies[3];
-static PVOID eventType = &typeBodies[0], semaphoreType = &typeBodies[1], fileType = &typeBodies[2];
 static BOOLEAN debuggerNotPresent = TRUE, multiByte = FALSE;
 
 /* The critical region is nothing here (no APC is delivered to a thread of
  * this backend), so no thread has its APCs disabled. */
-static BOOLEAN NTAPI keAreApcsDisabled(VOID) { return FALSE; }
+
+const WK_EXPORT WkBeepExports[] = {
+    { "HalMakeBeep", (PVOID)wkHalMakeBeep },
+    { NULL, NULL }
+};
+
+const WK_EXPORT WkControllerExports[] = {
+    { "IoAllocateController", (PVOID)wkAllocateController },
+    { "IoCreateController", (PVOID)wkCreateController },
+    { "IoDeleteController", (PVOID)wkDeleteController },
+    { "IoFreeController", (PVOID)wkFreeController },
+    { NULL, NULL }
+};
 
 const WK_EXPORT WkWdmExports[] = {
     { "IoInitializeRemoveLockEx", (PVOID)ioInitializeRemoveLockEx },
@@ -707,7 +1034,7 @@ const WK_EXPORT WkWdmExports[] = {
     { "KeRemoveDeviceQueue", (PVOID)keRemoveDeviceQueue },
     { "KeRemoveByKeyDeviceQueue", (PVOID)keRemoveByKeyDeviceQueue },
     { "KeRemoveByKeyDeviceQueueIfBusy", (PVOID)keRemoveByKeyDeviceQueueIfBusy },
-    { "KeRemoveEntryDeviceQueue", (PVOID)keRemoveEntryDeviceQueue },
+    { "KeRemoveEntryDeviceQueue", (PVOID)vxdRemoveEntryDeviceQueue },
     { "IoStartPacket", (PVOID)ioStartPacket },
     { "IoStartNextPacket", (PVOID)ioStartNextPacket },
     { "IoSetStartIoAttributes", (PVOID)ioSetStartIoAttributes },
@@ -736,9 +1063,6 @@ const WK_EXPORT WkWdmExports[] = {
     { "WRITE_PORT_BUFFER_ULONG", (PVOID)writeUlong },
     { "KeFlushWriteBuffer", (PVOID)keFlushWriteBuffer },
     { "KeQueryPerformanceCounter", (PVOID)keQueryPerformanceCounter },
-    { "KeEnterCriticalRegion", (PVOID)criticalRegion },
-    { "KeAreApcsDisabled", (PVOID)keAreApcsDisabled },
-    { "KeLeaveCriticalRegion", (PVOID)criticalRegion },
     { "ExGetPreviousMode", (PVOID)exGetPreviousMode },
     { "ExAllocatePoolWithQuota", (PVOID)exAllocatePoolWithQuota },
     { "MmQuerySystemSize", (PVOID)mmQuerySystemSize },
@@ -749,9 +1073,6 @@ const WK_EXPORT WkWdmExports[] = {
     { "ZwOpenSection", (PVOID)zwOpenSection },
     { "ZwMapViewOfSection", (PVOID)zwMapViewOfSection },
     { "ZwUnmapViewOfSection", (PVOID)zwUnmapViewOfSection },
-    { "ExEventObjectType", (PVOID)&eventType },
-    { "ExSemaphoreObjectType", (PVOID)&semaphoreType },
-    { "IoFileObjectType", (PVOID)&fileType },
     { "KdDebuggerNotPresent", (PVOID)&debuggerNotPresent },
     { "NlsMbCodePageTag", (PVOID)&multiByte },
     { NULL, NULL }

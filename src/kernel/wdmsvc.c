@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-#ifdef WK_HOST
+#if defined(WK_HOST) && !defined(WK_HOST_TEST)
 #include "../host/host.h"
 #else
 #include <ntddk.h>
@@ -71,6 +71,11 @@ static NTSTATUS NTAPI ioWMISuggestInstanceName(PDEVICE_OBJECT pdo, PUNICODE_STRI
     PWSTR description = NULL, p;
     NTSTATUS status;
     if (!name) return STATUS_INVALID_PARAMETER;
+#ifdef WK_HOST
+    /* WDK IoWMISuggestInstanceName requires both sources for a combined
+     * name and exactly one source for a name taken as-is. */
+    if (combine ? (!pdo || !link) : (!!pdo == !!link)) return STATUS_INVALID_PARAMETER;
+#endif
     if (link && link->Buffer && (!pdo || combine)) linkChars = link->Length / sizeof(WCHAR);
     if (pdo) {
         status = WkSvcDescription(pdo, 0, NULL, &bytes);
@@ -175,6 +180,9 @@ static NTSTATUS NTAPI wmiQueryTraceInformation(ULONG information, PVOID buffer, 
  * features, some of which are errata and an emulated FPU that FALSE would
  * deny: each backend gives them.) */
 static BOOLEAN NTAPI exVerifySuite(ULONG suite) { (void)suite; return FALSE; }
+/* Class C on the legacy backends. No verifier enrolls a loaded image or
+ * interposes on its calls, so no valid driver object is under verification.
+ * The native 2000 verifier continues to answer for adopted images. */
 static ULONG NTAPI mmIsDriverVerifying(PDRIVER_OBJECT driver) { (void)driver; return 0; }
 static NTSTATUS NTAPI mmIsVerifierEnabled(PULONG flags)
 {
@@ -192,10 +200,147 @@ static NTSTATUS NTAPI mmProtectMdlSystemAddress(PVOID mdl, ULONG protect)
     (void)mdl; (void)protect;
     return STATUS_NOT_SUPPORTED;
 }
-/* A cache line of a Pentium: more than that is never wrong, and less is. */
-static ULONG NTAPI keGetRecommendedSharedDataAlignment(VOID) { return 64; }
-/* The processor is not asked to bring memory in ahead. */
-static VOID FASTCALL rtlPrefetchMemoryNonTemporal(PVOID source, ULONG bytes) { (void)source; (void)bytes; }
+/* XP starts with a 64-byte alignment and a 32-byte prefetch stride.
+ * Intel leaf 2 supplies the legacy cache descriptors and prefetch hints.
+ * AMD supplies the prefetch stride in extended leaf 80000005h:ECX[7:0].
+ * Reference: XP SP3 x86 initialization at RVA 1d5430 and 1e58e3. */
+#ifdef WK_CPU_SERVICE_TEST
+extern int WkCpuServiceRead(unsigned int leaf, unsigned int words[4]);
+extern void WkCpuServiceHint(PVOID address);
+#else
+static int WkCpuServiceRead(unsigned int leaf, unsigned int words[4])
+{
+#if defined(_MSC_VER) && defined(_M_IX86)
+    if (!leaf) {
+        unsigned int changed;
+        __asm {
+            pushfd
+            pop edx
+            mov eax, edx
+            xor eax, 200000h
+            push eax
+            popfd
+            pushfd
+            pop eax
+            push edx
+            popfd
+            xor eax, edx
+            mov changed, eax
+        }
+        if (!(changed & 0x200000))
+            return 0;
+    }
+    __asm {
+        push ebx
+        push edi
+        mov eax, leaf
+        xor ecx, ecx
+        _emit 0x0f
+        _emit 0xa2
+        mov edi, words
+        mov [edi], eax
+        mov [edi+4], ebx
+        mov [edi+8], ecx
+        mov [edi+12], edx
+        pop edi
+        pop ebx
+    }
+    return 1;
+#else
+    (void)leaf;
+    (void)words;
+    return 0;
+#endif
+}
+
+static void WkCpuServiceHint(PVOID address)
+{
+#if defined(_MSC_VER) && defined(_M_IX86)
+    __asm {
+        mov eax, address
+        _emit 0x0f
+        _emit 0x18
+        _emit 0x00
+    }
+#else
+    (void)address;
+#endif
+}
+#endif
+
+static ULONG cachePolicy(void)
+{
+    unsigned int cpu[4], maximum, vendor, stride = 32, alignment = 64, sse = 0;
+    if (WkCpuServiceRead(0, cpu) && cpu[0]) {
+        maximum = cpu[0];
+        vendor = cpu[1];
+        WkCpuServiceRead(1, cpu);
+        sse = (cpu[3] & 0x03000000U) == 0x03000000U;
+        if (vendor == 0x756e6547 && maximum >= 2) {
+            unsigned int calls = 1;
+            unsigned int pass;
+            for (pass = 0; pass < calls; ++pass) {
+                unsigned int i;
+                WkCpuServiceRead(2, cpu);
+                if (!pass) calls = cpu[0] & 0xff;
+                cpu[0] &= ~0xffU;
+                for (i = 0; i < 4; ++i) {
+                    unsigned int value = cpu[i];
+                    if (value & 0x80000000U)
+                        continue;
+                    for (; value; value >>= 8) {
+                        unsigned int byte = value & 0xff;
+                        if (byte >= 0x22 && byte <= 0x29) alignment = 128;
+                        if (byte == 0xf1) stride = 128;
+                        else if (byte == 0xf0 || byte == 0x2c || (byte >= 0x66 && byte <= 0x68))
+                            stride = 64;
+                    }
+                }
+            }
+        } else if (vendor == 0x68747541) {
+            WkCpuServiceRead(0x80000000U, cpu);
+            if (cpu[0] >= 0x80000005U) {
+                WkCpuServiceRead(0x80000005U, cpu);
+                if (cpu[2] & 0xff) stride = cpu[2] & 0xff;
+            }
+        }
+    }
+    return alignment | (stride << 8) | (sse << 16);
+}
+
+static ULONG cpuPolicy(void)
+{
+#ifdef WK_CPU_SERVICE_TEST
+    return cachePolicy();
+#else
+    /* Publish only a complete x86 word. Racing first calls compute the same
+     * values on the supported homogeneous x86 systems. */
+    static volatile ULONG policy;
+    ULONG value = policy;
+    if (!value) {
+        value = cachePolicy();
+        policy = value;
+    }
+    return value;
+#endif
+}
+
+static ULONG NTAPI keGetRecommendedSharedDataAlignment(VOID) { return cpuPolicy() & 0xff; }
+static VOID FASTCALL rtlPrefetchMemoryNonTemporal(PVOID source, ULONG bytes)
+{
+    ULONG policy = cpuPolicy();
+    ULONG stride = (policy >> 8) & 0xff;
+    ULONG_PTR address = (ULONG_PTR)source;
+    if (!(policy & 0x10000))
+        return;
+    for (;;) {
+        WkCpuServiceHint((PVOID)address);
+        if (bytes <= stride || address > ~(ULONG_PTR)0 - stride)
+            break;
+        bytes -= stride;
+        address += stride;
+    }
+}
 
 /* The pool, by the type's low bit (the DDK's paged types are the odd ones);
  * the tag and the priority are not kept, and a low-priority request is not
@@ -235,6 +380,8 @@ static ULONG NTAPI exSetTimerResolution(ULONG desired, BOOLEAN set)
 static PVOID NTAPI mmLockPagableDataSection(PVOID address) { return address; }
 static VOID NTAPI mmUnlockPagableImageSection(PVOID section) { (void)section; }
 /* NT 4.0 and later lock a section again by the handle its lock gave; none is paged out here. */
+/* Both hosted PE loaders keep their images resident until unload. A
+ * handle from the resident-image fallback does not need to pin pages. */
 static VOID NTAPI mmLockPagableSectionByHandle(PVOID section) { (void)section; }
 static PVOID NTAPI mmPageEntireDriver(PVOID address) { return address; }
 static VOID NTAPI mmResetDriverPaging(PVOID address) { (void)address; }
@@ -246,9 +393,6 @@ static BOOLEAN mm64BitPhysicalAddress;
 /* Power: no idle timers and no system sleep                           */
 /* ------------------------------------------------------------------ */
 
-static ULONG systemState;
-static PVOID NTAPI poRegisterSystemState(PVOID handle, ULONG flags) { (void)flags; return handle ? handle : &systemState; }
-static VOID NTAPI poUnregisterSystemState(PVOID handle) { (void)handle; }
 static VOID NTAPI poSetSystemState(ULONG flags) { (void)flags; }
 static NTSTATUS NTAPI zwPowerInformation(ULONG level, PVOID in, ULONG inBytes, PVOID out, ULONG outBytes)
 {
@@ -291,8 +435,8 @@ const WK_RTL_EXPORT WkSvcExports[] = {
     { "MmPageEntireDriver", (void *)mmPageEntireDriver },
     { "MmResetDriverPaging", (void *)mmResetDriverPaging },
     { "Mm64BitPhysicalAddress", (void *)&mm64BitPhysicalAddress },
-    { "PoRegisterSystemState", (void *)poRegisterSystemState },
-    { "PoUnregisterSystemState", (void *)poUnregisterSystemState },
+    { "PoRegisterSystemState", (void *)WkPoRegisterSystemState },
+    { "PoUnregisterSystemState", (void *)WkPoUnregisterSystemState },
     { "PoSetSystemState", (void *)poSetSystemState },
     { "ZwPowerInformation", (void *)zwPowerInformation },
     { 0, 0 }

@@ -45,12 +45,18 @@
  */
 #include <strmini.h>
 #include "stream_pattern.h"
+#ifdef WK_STRM_SECTION11
+#include "stream_section11.h"
+#endif
 
 #if defined(WK_STRM_DMA)
 #define NAME "WKSTRMD"
 #define UNSYNC FALSE
 #elif defined(WK_STRM_UNSYNC)
 #define NAME "WKSTRMU"
+#define UNSYNC TRUE
+#elif defined(WK_STRM_SECTION11)
+#define NAME "WKSTRM"
 #define UNSYNC TRUE
 #else
 #define NAME "WKSTRM"
@@ -98,6 +104,15 @@ typedef struct {
     NTSTATUS ActiveError;
 #endif
     ULONG DataFaults;                   /* the MDL's address not the header's Data */
+#ifdef WK_STRM_SECTION11
+    PDEVICE_OBJECT ProbePdo;
+    PHW_STREAM_OBJECT ProbeStream;
+    LONG PriorityNext;
+    LONG ProbeStarted;
+    volatile LONG PowerReply;
+    volatile ULONG DownSeen, UpSeen;
+    WKST_REPORT Report;
+#endif
 } DEVX;
 
 #ifdef WK_STRM_LARGE
@@ -118,8 +133,17 @@ static const GUID heldSet = { WKSP_HELD_GUID };
 static const KSPROPERTY_ITEM heldItem[] = {
     {0, {(PFNKSHANDLER)1}, sizeof(KSPROPERTY), sizeof(ULONG), {NULL}, NULL, 0, NULL, NULL, 0}
 };
+#ifdef WK_STRM_SECTION11
+static const GUID probeSet = WKST_SET;
+static const KSPROPERTY_ITEM probeItem[] = {
+    {0, {(PFNKSHANDLER)1}, sizeof(KSPROPERTY), sizeof(WKST_REPORT), {NULL}, NULL, 0, NULL, NULL, 0}
+};
+#endif
 static KSPROPERTY_SET streamProps[] = {
-    {&heldSet, 1, heldItem, 0, NULL}
+    {&heldSet, 1, heldItem, 0, NULL},
+#ifdef WK_STRM_SECTION11
+    {&probeSet, 1, probeItem, 0, NULL},
+#endif
 };
 static const GUID wildcard = { STATIC_GUID_NULL };
 static KSTOPOLOGY topology = { 1, categories, 0, NULL, 0, NULL, NULL, 0 };
@@ -130,6 +154,167 @@ typedef struct {
 } DESCRIPTOR;
 
 static BOOLEAN sameGuid(const GUID *a, const GUID *b) { return RtlCompareMemory(a, b, sizeof(GUID)) == sizeof(GUID); }
+
+#ifdef WK_STRM_SECTION11
+/* The PCI fixture supplies the vector. It does not generate interrupts for
+ * this reading, so the shared ISR never claims one. */
+static BOOLEAN STREAMAPI probeInterrupt(PVOID context)
+{
+    (void)context;
+    return FALSE;
+}
+
+static VOID recordPriority(DEVX *x, ULONG id)
+{
+    LONG slot = InterlockedIncrement(&x->PriorityNext) - 1;
+    if (slot < WKST_CALLBACKS)
+        InterlockedExchange((PLONG)&x->Report.Priority[slot], (LONG)((id << 8) | KeGetCurrentIrql()));
+}
+
+static VOID STREAMAPI probeLowToHigh(PVOID context) { recordPriority(context, WkstLowToHigh); }
+static VOID STREAMAPI probeHigh(PVOID context) { recordPriority(context, WkstHigh); }
+static VOID STREAMAPI probeDispatch(PVOID context) { recordPriority(context, WkstDispatch); }
+static VOID STREAMAPI probeLastLow(PVOID context) { recordPriority(context, WkstLastLow); }
+
+/* Enqueue all four while this holder is running. No callback can consume
+ * a slot before this Low returns if the class serializes the holder. */
+static VOID STREAMAPI probePriority(PVOID context)
+{
+    DEVX *x = context;
+    PHW_STREAM_OBJECT s = x->ProbeStream;
+    recordPriority(x, WkstLow);
+    StreamClassCallAtNewPriority(s, x, LowToHigh, probeLowToHigh, x);
+    StreamClassCallAtNewPriority(s, x, High, probeHigh, x);
+    StreamClassCallAtNewPriority(s, x, Dispatch, probeDispatch, x);
+    StreamClassCallAtNewPriority(s, x, Low, probeLastLow, x);
+}
+
+typedef struct {
+    KEVENT Done;
+    NTSTATUS Status;
+} PROBE_POWER;
+
+static VOID NTAPI probePowerDone(PDEVICE_OBJECT pdo, UCHAR minor, POWER_STATE state,
+                                PVOID context, PIO_STATUS_BLOCK io)
+{
+    PROBE_POWER *p = context;
+    (void)pdo; (void)minor; (void)state;
+    p->Status = io->Status;
+    KeSetEvent(&p->Done, IO_NO_INCREMENT, FALSE);
+}
+
+static NTSTATUS requestProbePower(DEVX *x, DEVICE_POWER_STATE state)
+{
+    PROBE_POWER p;
+    POWER_STATE request;
+    NTSTATUS status;
+    if (!x->ProbePdo) return STATUS_NO_SUCH_DEVICE;
+    KeInitializeEvent(&p.Done, NotificationEvent, FALSE);
+    request.DeviceState = state;
+    status = PoRequestPowerIrp(x->ProbePdo, IRP_MN_SET_POWER, request, probePowerDone, &p, NULL);
+    if (status != STATUS_PENDING) return status;
+    KeWaitForSingleObject(&p.Done, Executive, KernelMode, FALSE, NULL);
+    return p.Status;
+}
+
+/* This runs on the device priority holder at PASSIVE_LEVEL, independently
+ * of both the pin's callbacks and the class's device power thread. */
+static VOID STREAMAPI probePower(PVOID context)
+{
+    static const NTSTATUS replies[WKST_POWER_CASES] = {
+        STATUS_SUCCESS, STATUS_NOT_IMPLEMENTED, STATUS_IO_DEVICE_ERROR, STATUS_ACCESS_DENIED
+    };
+    DEVX *x = context;
+    ULONG i;
+    for (i = 0; i < WKST_POWER_CASES; ++i) {
+        x->DownSeen = x->UpSeen = 0;
+        x->PowerReply = replies[i];
+        x->Report.Power[i].DownStatus = requestProbePower(x, PowerDeviceD3);
+        x->Report.Power[i].UpStatus = requestProbePower(x, PowerDeviceD0);
+        x->Report.Power[i].DownSeen = x->DownSeen;
+        x->Report.Power[i].UpSeen = x->UpSeen;
+    }
+    InterlockedExchange((PLONG)&x->Report.PowerDone, 1);
+}
+
+static NTSTATUS probeReport(DEVX *x, PHW_STREAM_REQUEST_BLOCK srb)
+{
+    WKST_REPORT *out = srb->CommandData.PropertyInfo->PropertyInfo;
+    ULONG i;
+    if (!InterlockedExchange(&x->ProbeStarted, 1)) {
+        x->ProbeStream = srb->StreamObject;
+        StreamClassCallAtNewPriority(x->ProbeStream, x, Low, probePriority, x);
+        StreamClassCallAtNewPriority(NULL, x, Low, probePower, x);
+    }
+    RtlZeroMemory(out, sizeof(*out));
+    out->Connected = x->Report.Connected;
+    out->Dirql = x->Report.Dirql;
+    for (i = 0; i < WKST_CALLBACKS; ++i)
+        out->Priority[i] = *(volatile ULONG *)&x->Report.Priority[i];
+    out->PriorityCount = *(volatile ULONG *)&x->PriorityNext;
+    out->PinUnhandled = x->Report.PinUnhandled;
+    out->DeviceUnhandled = x->Report.DeviceUnhandled;
+    out->FormatFallback = x->Report.FormatFallback;
+    out->FormatSmall = x->Report.FormatSmall;
+    out->PowerDone = *(volatile ULONG *)&x->Report.PowerDone;
+    if (out->PowerDone) RtlCopyMemory(out->Power, x->Report.Power, sizeof(out->Power));
+    srb->ActualBytesTransferred = sizeof(*out);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS probeUnknown(DEVX *x, PHW_STREAM_REQUEST_BLOCK srb, BOOLEAN pin)
+{
+    PIRP irp = srb->Irp;
+    PIO_STACK_LOCATION stack;
+    PULONG word;
+    ULONG code;
+    if (!irp || (srb->StreamObject != NULL) != pin) return STATUS_INVALID_PARAMETER;
+    stack = IoGetCurrentIrpStackLocation(irp);
+    if (stack->MajorFunction != IRP_MJ_DEVICE_CONTROL) return STATUS_NOT_IMPLEMENTED;
+    word = irp->AssociatedIrp.SystemBuffer;
+    code = stack->Parameters.DeviceIoControl.IoControlCode;
+    if (code != WKST_ECHO && code != WKST_REFUSE && code != WKST_UNHANDLED) return STATUS_NOT_IMPLEMENTED;
+    if (!stack->FileObject || stack->Parameters.DeviceIoControl.InputBufferLength != sizeof(*word) ||
+        stack->Parameters.DeviceIoControl.OutputBufferLength != sizeof(*word) || !word || *word != WKST_TOKEN)
+        return STATUS_INVALID_PARAMETER;
+    if (code == WKST_UNHANDLED) {
+        if (pin) ++x->Report.PinUnhandled; else ++x->Report.DeviceUnhandled;
+        return STATUS_NOT_IMPLEMENTED;
+    }
+    if (code == WKST_REFUSE) return STATUS_ACCESS_DENIED;
+    *word = pin ? WKST_PIN_REPLY : WKST_DEVICE_REPLY;
+    irp->IoStatus.Information = sizeof(*word);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS probeFormat(DEVX *x, PHW_STREAM_REQUEST_BLOCK srb)
+{
+    PKSDATAFORMAT f = srb->CommandData.OpenFormat;
+    ULONG bytes = srb->NumberOfBytesToTransfer;
+    if (!bytes && !f) {
+        srb->ActualBytesTransferred = sizeof(*f) + WKST_FORMAT_EXTRA;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+    if (!f) return STATUS_INVALID_PARAMETER;
+    switch (bytes) {
+    case sizeof(*f) - 1:
+        ++x->Report.FormatSmall;
+        srb->ActualBytesTransferred = sizeof(*f) + WKST_FORMAT_EXTRA;
+        return STATUS_BUFFER_TOO_SMALL;
+    case sizeof(*f) + 1:
+        ++x->Report.FormatFallback;
+        return STATUS_NOT_IMPLEMENTED;
+    case sizeof(*f) + 2:
+        return STATUS_IO_DEVICE_ERROR;
+    case sizeof(*f):
+        *f = range;
+        f->SampleSize = WKST_FORMAT_SAMPLE;
+        srb->ActualBytesTransferred = sizeof(*f);
+        return STATUS_SUCCESS;
+    }
+    return STATUS_INVALID_PARAMETER;
+}
+#endif
 
 /* A caller's GUID matches ours, or is the wildcard. */
 static BOOLEAN matches(const GUID *theirs, const GUID *ours) { return sameGuid(theirs, ours) || sameGuid(theirs, &wildcard); }
@@ -532,7 +717,7 @@ static NTSTATUS streamInfo(PHW_STREAM_REQUEST_BLOCK srb)
     d->Info.DataAccessible = TRUE;
     d->Info.NumberOfFormatArrayEntries = 1;
     d->Info.StreamFormatsArray = formats;
-    d->Info.NumStreamPropArrayEntries = 1;
+    d->Info.NumStreamPropArrayEntries = sizeof(streamProps) / sizeof(streamProps[0]);
     d->Info.StreamPropertiesArray = streamProps;
     d->Info.Category = &pinCategory;
     d->Info.Name = &pinCategory;
@@ -649,6 +834,11 @@ static VOID STREAMAPI receivePacket(PHW_STREAM_REQUEST_BLOCK srb)
     LOG1("device SRB %lu", (ULONG)srb->Command);
     switch (srb->Command) {
     case SRB_INITIALIZE_DEVICE:
+#ifdef WK_STRM_SECTION11
+        x->ProbePdo = srb->CommandData.ConfigInfo->RealPhysicalDeviceObject;
+        x->Report.Connected = srb->CommandData.ConfigInfo->InterruptObject != NULL;
+        x->Report.Dirql = srb->CommandData.ConfigInfo->BusInterruptLevel;
+#endif
         srb->CommandData.ConfigInfo->StreamDescriptorSize = sizeof(DESCRIPTOR);
         /* Held, the device queue not ready, until the High routine (uvcwork.c's order). */
         x->Initialize = srb;
@@ -661,7 +851,18 @@ static VOID STREAMAPI receivePacket(PHW_STREAM_REQUEST_BLOCK srb)
     case SRB_OPEN_STREAM: status = openStream(x, srb); break;
     case SRB_CLOSE_STREAM: status = closeStream(x, srb); break;
     case SRB_GET_DATA_INTERSECTION: status = intersect(srb); break;
-    case SRB_CHANGE_POWER_STATE: status = STATUS_SUCCESS; break;
+    case SRB_CHANGE_POWER_STATE:
+        status = STATUS_SUCCESS;
+#ifdef WK_STRM_SECTION11
+        if (srb->CommandData.DeviceState == PowerDeviceD3) {
+            ++x->DownSeen;
+            status = x->PowerReply;
+        } else if (srb->CommandData.DeviceState == PowerDeviceD0) ++x->UpSeen;
+        break;
+    case SRB_UNKNOWN_DEVICE_COMMAND: status = probeUnknown(x, srb, FALSE); break;
+#else
+        break;
+#endif
     case SRB_SURPRISE_REMOVAL: surprise(x); status = STATUS_SUCCESS; break;
     case SRB_UNINITIALIZE_DEVICE:
         miniLock(x, old);
@@ -752,6 +953,12 @@ static VOID STREAMAPI receiveControl(PHW_STREAM_REQUEST_BLOCK srb)
         srb->Status = STATUS_SUCCESS;
         break;
     case SRB_GET_STREAM_PROPERTY:
+#ifdef WK_STRM_SECTION11
+        if (sameGuid(&srb->CommandData.PropertyInfo->Property->Set, &probeSet)) {
+            srb->Status = probeReport(x, srb);
+            break;
+        }
+#endif
         miniLock(x, old);
         *(PULONG)srb->CommandData.PropertyInfo->PropertyInfo = s->Count;
         miniUnlock(x, old);
@@ -762,6 +969,10 @@ static VOID STREAMAPI receiveControl(PHW_STREAM_REQUEST_BLOCK srb)
     case SRB_PROPOSE_DATA_FORMAT:
         srb->Status = ourFormat(srb->CommandData.OpenFormat) ? STATUS_SUCCESS : STATUS_NO_MATCH;
         break;
+#ifdef WK_STRM_SECTION11
+    case SRB_UNKNOWN_STREAM_COMMAND: srb->Status = probeUnknown(x, srb, TRUE); break;
+    case SRB_GET_DATA_FORMAT: srb->Status = probeFormat(x, srb); break;
+#endif
     default:
         srb->Status = STATUS_NOT_IMPLEMENTED;
         break;
@@ -843,6 +1054,9 @@ NTSTATUS DriverEntry(PVOID argument1, PVOID argument2)
     init.DeviceExtensionSize = sizeof(DEVX);
     init.PerStreamExtensionSize = sizeof(STRX);
     init.TurnOffSynchronization = UNSYNC;
+#ifdef WK_STRM_SECTION11
+    init.HwInterrupt = probeInterrupt;
+#endif
 #ifdef WK_STRM_DMA
     init.HwInterrupt = eduInterrupt;
     init.BusMasterDMA = TRUE;

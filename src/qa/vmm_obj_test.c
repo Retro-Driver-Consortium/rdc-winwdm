@@ -4,9 +4,15 @@
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#define _DEFAULT_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include "vxd_host.h"
 
 static int failures, checks;
@@ -18,13 +24,45 @@ static int failures, checks;
 static long blocksOut;
 static char debugText[1024];
 static int keysClosed;
+#ifndef WK_XP_SECURITY_TEST
+volatile KIRQL WkIrql = APC_LEVEL;
+#endif
+static ULONG vmmVersion = 0x0400;
+static KIRQL callbackIrql = HIGH_LEVEL;
+ULONG WkPlat31VmmVersion(VOID) { return vmmVersion; }
 
-ULONG WkPlatDisable(VOID) { return 0; }
+BOOLEAN WkPlat31IsWindows95(VOID)
+{
+    ULONG version = WkPlat31VmmVersion();
+    return version >= 0x0400 && version < 0x040A;
+}
+static PVOID interruptReference;
+
+ULONG WkPlatDisable(VOID)
+{
+    if (interruptReference) {
+        PVOID object = interruptReference;
+        interruptReference = NULL;
+        WkObjectReference(object);
+    }
+    return 0;
+}
 VOID WkPlatRestore(ULONG t) { (void)t; }
 VOID WkPlatDebug(PCSTR text) { strncat(debugText, text, sizeof(debugText) - strlen(debugText) - 1); }
 VOID WkRegCloseKey(ULONG_PTR value) { (void)value; ++keysClosed; }
 PVOID WkPoolAllocate(SIZE_T n) { ++blocksOut; return calloc(1, n); }
 VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
+#ifndef WK_XP_SECURITY_TEST
+VOID NTAPI WvExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type)
+{
+    (void)item;
+    (void)type;
+    CHECK(FALSE);     /* This fixture gives objects only to synchronous callers. */
+}
+
+/* The scheduler's per-thread hard-error mode; vmm_hio_test reads it. */
+BOOLEAN WkSchedHardErrorsDisabled(PVOID thread) { (void)thread; return FALSE; }
+#endif
 
 static PVOID find(const char *name)
 {
@@ -69,6 +107,7 @@ static int crashOrder[3], crashCount;
 static VOID onBugCheck(PVOID buffer, ULONG length)
 {
     int i = *(int *)buffer;
+    CHECK(WkIrql == callbackIrql);
     ++bugCalls[i];
     bugLength[i] = length;
     if (crashCount < 3) crashOrder[crashCount++] = i;
@@ -85,31 +124,137 @@ static void format(char *out, size_t size, const char *fmt, ...)
 
 static int sameName(const char *a, const char *b) { return !strcmp(a, b); }
 
-static ULONG xpDebug(ULONG level, PCSTR format, ...)
+static ULONG xpDebug(ULONG component, ULONG level, PCSTR format, ...)
 {
     typedef ULONG (NTAPI *PRINT)(ULONG, ULONG, PCSTR, va_list);
     PRINT print = (PRINT)WkVxdXpDebugLookup("vDbgPrintEx", sameName);
     ULONG result;
     va_list args;
     va_start(args, format);
-    result = print(77, level, format, args);
+    result = print(component, level, format, args);
+    va_end(args);
+    return result;
+}
+
+static ULONG xpDebugPrefix(PCSTR prefix, ULONG component, ULONG level, PCSTR format, ...)
+{
+    typedef ULONG (NTAPI *PRINT)(PCSTR, ULONG, ULONG, PCSTR, va_list);
+    PRINT print = (PRINT)WkVxdXpDebugLookup("vDbgPrintExWithPrefix", sameName);
+    ULONG result;
+    va_list args;
+    if (!print) return 1;
+    va_start(args, format);
+    result = print(prefix, component, level, format, args);
     va_end(args);
     return result;
 }
 
 static void testXpDebug(void)
 {
-    char longText[300];
+    typedef ULONG (__cdecl *PRINTEX)(ULONG, ULONG, PCSTR, ...);
+    typedef NTSTATUS (NTAPI *SET)(ULONG, ULONG, BOOLEAN);
+    typedef NTSTATUS (NTAPI *QUERY)(ULONG, ULONG);
+    PRINTEX printEx = (PRINTEX)find("DbgPrintEx");
+    SET set = (SET)WkVxdXpDebugLookup("DbgSetDebugFilterState", sameName);
+    QUERY query = (QUERY)WkVxdXpDebugLookup("DbgQueryDebugFilterState", sameName);
+    char longText[600], *guard;
+    long page = sysconf(_SC_PAGESIZE);
     memset(longText, 'x', sizeof(longText) - 1);
     longText[sizeof(longText) - 1] = 0;
     debugText[0] = 0;
-    CHECK(xpDebug(1, "filtered %u", 3U) == 0 && debugText[0] == 0);
-    CHECK(xpDebug(32, "filtered explicit mask") == 0 && debugText[0] == 0);
-    CHECK(xpDebug(0, "%s %lu", "error", 7UL) == 0 && !strcmp(debugText, "error 7"));
+    CHECK(printEx(77, 0, "legacy %u", 7U) == 1 && !strcmp(debugText, "legacy 7"));
     debugText[0] = 0;
-    CHECK(xpDebug(33, "%s", longText) == 0 && strlen(debugText) == 255);
+    CHECK(xpDebug(77, 1, "filtered %u", 9U) == 0 && debugText[0] == 0);
+    CHECK(xpDebug(95, 1, "out of range") == 1 && !strcmp(debugText, "out of range"));
     debugText[0] = 0;
+    CHECK(xpDebug(95, 33, "global mask") == 1 && !strcmp(debugText, "global mask"));
+    debugText[0] = 0;
+    CHECK(printEx(77, 3, "%s", "filtered") == 0 && debugText[0] == 0);
+    CHECK(xpDebug(77, 32, "filtered explicit mask") == 0 && debugText[0] == 0);
+    CHECK(xpDebug(77, 0, "%s %lu", "error", 7UL) == 1 && !strcmp(debugText, "error 7"));
+    debugText[0] = 0;
+    CHECK(xpDebug(77, 33, "%s", longText) == 1 && strlen(debugText) == 512 && debugText[511] == '\n');
+    debugText[0] = 0;
+    CHECK(page > 0);
+    if (page > 0) {
+        guard = mmap(NULL, (size_t)page * 2, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHECK(guard != MAP_FAILED);
+        if (guard != MAP_FAILED) {
+            int protect = mprotect(guard + page, (size_t)page, PROT_NONE);
+            CHECK(protect == 0);
+            if (!protect) {
+                memcpy(guard + page - 3, "xyz", 3);
+                CHECK(xpDebug(77, 0, "%.3s", guard + page - 3) == 1 && !strcmp(debugText, "xyz"));
+                debugText[0] = 0;
+                CHECK(xpDebug(77, 0, "%.*s %s", 2, guard + page - 3, "tail") == 1 &&
+                      !strcmp(debugText, "xy tail"));
+                debugText[0] = 0;
+                CHECK(xpDebugPrefix(guard + page, 77, 3, "%s", guard + page) == 0 && debugText[0] == 0);
+                CHECK(xpDebugPrefix("prefix: ", 77, 0, "%.*s %s", 2, guard + page - 3, "tail") == 1 &&
+                      !strcmp(debugText, "prefix: xy tail"));
+                debugText[0] = 0;
+            }
+            munmap(guard, (size_t)page * 2);
+        }
+    }
+    CHECK(set && query);
+    if (set && query) {
+        CHECK(set(77, 40, TRUE) == 0 && query(77, 3) && !query(78, 3));
+        CHECK(!query(77, 2) && !query(77, 4));
+        CHECK(set(77, 5, TRUE) == 0 && query(77, 32) && !query(78, 32));
+        CHECK(set(77, 5, FALSE) == 0 && !query(77, 32));
+        CHECK(printEx(77, 3, "%+d %#x", 7, 15U) == 1 && !strcmp(debugText, "+7 0xf"));
+        debugText[0] = 0;
+        CHECK(set(77, 3, FALSE) == 0 && !query(77, 3));
+        CHECK(xpDebug(77, 3, "filtered again") == 0 && debugText[0] == 0);
+        CHECK(set(0xffffffffu, 0, FALSE) == 0 && !query(0xffffffffu, 0));
+        CHECK(printEx(0xffffffffu, 3, "ex") == 1 && !strcmp(debugText, "ex"));
+        debugText[0] = 0;
+        CHECK(xpDebug(0xffffffffu, 3, "v") == 1 && !strcmp(debugText, "v"));
+        debugText[0] = 0;
+        CHECK(xpDebugPrefix("prefix: ", 0xffffffffu, 3, "v") == 1 && !strcmp(debugText, "prefix: v"));
+        debugText[0] = 0;
+        CHECK(set(0xffffffffu, 0, TRUE) == 0);
+    }
     CHECK(!WkVxdXpDebugLookup("DbgBreakPointWithStatus", sameName) && debugText[0] == 0);
+}
+
+/* A stand-in for IFSMgr's BCSToUni as OSR2 behaves: a DBCS lead byte (code
+ * page 932's 81h to 9Fh) makes it fetch the next byte, a zero there is a
+ * truncation (BCS_TRUNCATE in EDX, nothing written), 80h is unmappable (a
+ * substitute written and the loss flag set), anything else maps 1:1. */
+static int bcsCalls, bcsTrail = -1;
+static ULONG bcsBytes, bcsCharSet;
+static ULONGLONG WK_CDECL fakeBcsToUni(PWSTR target, PCSTR source, ULONG bytes, ULONG charSet)
+{
+    UCHAR c = (UCHAR)source[0];
+    ++bcsCalls;
+    bcsBytes = bytes;
+    bcsCharSet = charSet;
+    if (c >= 0x81 && c <= 0x9f) {
+        bcsTrail = (UCHAR)source[1];
+        if (!bcsTrail) return (ULONGLONG)2 << 32;
+        target[0] = 0x3042;
+        return sizeof(WCHAR);
+    }
+    if (c == 0x80) {
+        target[0] = '_';
+        return ((ULONGLONG)1 << 32) | sizeof(WCHAR);
+    }
+    target[0] = c;
+    return sizeof(WCHAR);
+}
+
+static void testBcsToUni(void)
+{
+    CHECK(WkFormatWideFromBcs('A', fakeBcsToUni) == 'A' && bcsBytes == 1 && bcsCharSet == 0);
+    /* A lead byte alone: the fetched trail is the terminating zero, and the
+     * truncation flag gives '?'. */
+    CHECK(WkFormatWideFromBcs(0x81, fakeBcsToUni) == '?' && bcsTrail == 0 && bcsBytes == 1);
+    /* An unmappable byte: the substitute is not taken when the loss flag is set. */
+    CHECK(WkFormatWideFromBcs(0x80, fakeBcsToUni) == '?');
+    CHECK(WkFormatWideFromBcs(0xe9, fakeBcsToUni) == 0xe9 && bcsCalls == 4);
 }
 
 int main(void)
@@ -147,14 +292,24 @@ int main(void)
     CHECK(!WkHandleLookup(h, WK_HANDLE_KEY, &value));
     CHECK(!WkHandleLookup((HANDLE)(ULONG_PTR)3, 0, &value));
     CHECK(!WkHandleLookup((HANDLE)(ULONG_PTR)(4 * 600), 0, &value));
+    {
+        NTSTATUS status;
+        got = &local;
+        status = ((BYHANDLE)find("ObReferenceObjectByHandle"))(h, 0, NULL, UserMode, &got, NULL);
+        CHECK(status == STATUS_INVALID_HANDLE && got == &local);
+        if (NT_SUCCESS(status)) WkObjectDereference(got);
+    }
     CHECK(((BYHANDLE)find("ObReferenceObjectByHandle"))(h, 0, NULL, KernelMode, &got, NULL) == STATUS_SUCCESS && got == obj);
     WkObjectDereference(got);
-    CHECK(((BYHANDLE)find("ObReferenceObjectByHandle"))(k, 0, NULL, KernelMode, &got, NULL) == STATUS_INVALID_HANDLE);
     CHECK(((CLOSE)find("ZwClose"))(k) == STATUS_SUCCESS && keysClosed == 1);
+    CHECK(((BYHANDLE)find("ObReferenceObjectByHandle"))(k, 0, NULL, KernelMode, &got, NULL) == STATUS_INVALID_HANDLE);
     CHECK(((CLOSE)find("ZwClose"))(k) == STATUS_INVALID_HANDLE);
     CHECK(((CLOSE)find("ZwClose"))(h) == STATUS_SUCCESS && !removed);
     CHECK(!WkHandleRemove(h, &kind, &value));
-    WkObjectDereference(obj);
+    /* Model an interrupt taking a reference just before the decrement. */
+    interruptReference = obj;
+    CHECK(((OBF)find("ObfDereferenceObject"))(obj) == 1 && !removed);
+    CHECK(((OBF)find("ObfDereferenceObject"))(obj) == 0);
     CHECK(removed == 1);
     {
         int i, made = 0;
@@ -239,18 +394,19 @@ int main(void)
         CHECK(!strcmp(out, "(null)|(null)"));
         debugText[0] = 0;
         testXpDebug();
+    testBcsToUni();
         ((ULONG (*)(PCSTR, ...))find("DbgPrint"))("rdcu: %s %d\n", "start", 3);
         CHECK(!strcmp(debugText, "rdcu: start 3\n"));
         debugText[0] = 0;
         ((VOID (*)(PVOID, PVOID, ULONG, PCHAR))find("RtlAssert"))("x != 0", "a.c", 42, NULL);
-        CHECK(!strcmp(debugText, "WINWDM: assertion failed: x != 0 at a.c:42\r\n"));
+        CHECK(!strcmp(debugText, "WINWDM: assertion failed at line 42\r\n"));
         CHECK(WkVxdNumberProcessors == 1);
         {
             typedef BOOLEAN (*RAISE_INFO)(NTSTATUS, PUNICODE_STRING, PVOID);
             RAISE_INFO raise = (RAISE_INFO)find("IoRaiseInformationalHardError");
             debugText[0] = 0;
             CHECK(!raise((NTSTATUS)0xc0000001, &us, NULL));
-            CHECK(!strcmp(debugText, "WINWDM: hard error C0000001 Hub\r\n"));
+            CHECK(!strcmp(debugText, "WINWDM: hard error C0000001, text bytes 6\r\n"));
             debugText[0] = 0;
             CHECK(!raise((NTSTATUS)0xc0000001, NULL, NULL));
             CHECK(!strcmp(debugText, "WINWDM: hard error C0000001\r\n"));
@@ -363,9 +519,34 @@ int main(void)
         CHECK(open(&h, 0, &oa) == STATUS_OBJECT_TYPE_MISMATCH && !h);
         CHECK(WkNameRemove(&other, WK_NAME_DEVICE));
         CHECK(blocksOut == before);
-        /* No object has security here. */
-        CHECK(((GET_SECURITY)find("ObGetObjectSecurity"))(&oa, &sd, &allocated) == STATUS_SUCCESS && !sd && !allocated);
-        ((RELEASE_SECURITY)find("ObReleaseObjectSecurity"))(sd, allocated);
+        /* A valid object body with no descriptor gives no owned memory. */
+        {
+            PVOID object = WkObjectCreate(16, WK_OBJECT_DEVICE, NULL);
+            CHECK(object != NULL);
+            sd = object;
+            allocated = TRUE;
+            CHECK(((GET_SECURITY)find("ObGetObjectSecurity"))(object, &sd, &allocated) == STATUS_SUCCESS &&
+                  sd == NULL && allocated == FALSE);
+            ((RELEASE_SECURITY)find("ObReleaseObjectSecurity"))(sd, allocated);
+            ((RELEASE_SECURITY)find("ObReleaseObjectSecurity"))(NULL, TRUE);
+            WkObjectDereference(object);
+            CHECK(blocksOut == before);
+        }
+        /* NT does not turn a bad object pointer into an unsecured object. */
+        {
+            pid_t child = fork();
+            int status;
+            CHECK(child >= 0);
+            if (child == 0) {
+                const struct rlimit noCore = { 0, 0 };
+                setrlimit(RLIMIT_CORE, &noCore);
+                ((GET_SECURITY)find("ObGetObjectSecurity"))(NULL, &sd, &allocated);
+                _exit(0);
+            }
+            if (child > 0)
+                CHECK(waitpid(child, &status, 0) == child &&
+                      WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+        }
     }
 
     /* One processor's bit; a hard error to the debug port, not queued. */
@@ -376,7 +557,7 @@ int main(void)
         CHECK(((ULONG_PTR (*)(VOID))find("KeQueryActiveProcessors"))() == 1);
         debugText[0] = 0;
         CHECK(!((BOOLEAN (*)(NTSTATUS, PUNICODE_STRING, PVOID))find("IoRaiseInformationalHardError"))((NTSTATUS)0xc0000185L, &s, NULL));
-        CHECK(!strcmp(debugText, "WINWDM: hard error C0000185 Disk?\r\n"));
+        CHECK(!strcmp(debugText, "WINWDM: hard error C0000185, text bytes 10\r\n"));
         debugText[0] = 0;
         CHECK(!((BOOLEAN (*)(NTSTATUS, PUNICODE_STRING, PVOID))find("IoRaiseInformationalHardError"))((NTSTATUS)0xc0000185L, NULL, NULL));
         CHECK(!strcmp(debugText, "WINWDM: hard error C0000185\r\n"));
@@ -390,26 +571,36 @@ int main(void)
         static UCHAR component[] = "WKTEST";
         REGISTER_BUGCHECK reg = (REGISTER_BUGCHECK)find("KeRegisterBugCheckCallback");
         DEREGISTER_BUGCHECK dereg = (DEREGISTER_BUGCHECK)find("KeDeregisterBugCheckCallback");
-        BUGCHECK_RECORD r[3];
-        memset(r, 0, sizeof(r));
-        CHECK(reg(&r[0], onBugCheck, &ids[0], 10, component) && r[0].State == 1);
-        CHECK(!reg(&r[0], onBugCheck, &ids[0], 10, component));
-        CHECK(reg(&r[1], onBugCheck, &ids[1], 11, component) && reg(&r[2], onBugCheck, &ids[2], 12, component));
-        CHECK(dereg(&r[1]) && r[1].State == 0 && !dereg(&r[1]));
-        r[2].Length = 99;              /* overwritten: its checksum no longer agrees */
-        debugText[0] = 0;
-        ((VOID (*)(ULONG, ULONG_PTR, ULONG_PTR, ULONG_PTR, ULONG_PTR))find("KeBugCheckEx"))(0x7f, 1, 2, 3, 4);
-        CHECK(strstr(debugText, "KeBugCheckEx 0000007F") != NULL);
-        CHECK(bugCalls[0] == 1 && bugLength[0] == 10 && r[0].State == 3);
-        CHECK(!bugCalls[1] && !bugCalls[2] && r[2].State == 1);
-        CHECK(!dereg(&r[0]) && dereg(&r[2]));     /* finished is no longer inserted */
-        CHECK(reg(&r[2], onBugCheck, &ids[2], 12, component));
-        CHECK(reg(&r[1], onBugCheck, &ids[1], 11, component));
-        debugText[0] = 0;
-        ((VOID (*)(ULONG))find("KeBugCheck"))(0x80);
-        CHECK(strstr(debugText, "KeBugCheckEx 00000080 00000000 00000000 00000000 00000000") != NULL);
-        CHECK(bugCalls[0] == 1 && bugCalls[1] == 1 && bugLength[1] == 11 && r[1].State == 3);
-        CHECK(crashCount == 3 && crashOrder[0] == 0 && crashOrder[1] == 2 && crashOrder[2] == 1);
+        static const ULONG versions[] = { 0x0400, 0x0403, 0x030a };
+        BUGCHECK_RECORD records[3][3];
+        unsigned versionIndex;
+        for (versionIndex = 0; versionIndex < sizeof(versions) / sizeof(versions[0]); ++versionIndex) {
+            BUGCHECK_RECORD *r = records[versionIndex];
+            vmmVersion = versions[versionIndex];
+            callbackIrql = vmmVersion == 0x030a ? APC_LEVEL : HIGH_LEVEL;
+            memset(bugCalls, 0, sizeof(bugCalls));
+            crashCount = 0;
+            memset(r, 0, sizeof(records[versionIndex]));
+            CHECK(reg(&r[0], onBugCheck, &ids[0], 10, component) && r[0].State == 1);
+            CHECK(!reg(&r[0], onBugCheck, &ids[0], 10, component));
+            CHECK(reg(&r[1], onBugCheck, &ids[1], 11, component) && reg(&r[2], onBugCheck, &ids[2], 12, component));
+            CHECK(dereg(&r[1]) && r[1].State == 0 && !dereg(&r[1]));
+            r[2].Length = 99;              /* overwritten: its checksum no longer agrees */
+            debugText[0] = 0;
+            ((VOID (*)(ULONG, ULONG_PTR, ULONG_PTR, ULONG_PTR, ULONG_PTR))find("KeBugCheckEx"))(0x7f, 1, 2, 3, 4);
+            CHECK(WkIrql == APC_LEVEL);
+            CHECK(strstr(debugText, "KeBugCheckEx 0000007F") != NULL);
+            CHECK(bugCalls[0] == 1 && bugLength[0] == 10 && r[0].State == 3);
+            CHECK(!bugCalls[1] && !bugCalls[2] && r[2].State == 1);
+            CHECK(!dereg(&r[0]) && dereg(&r[2]));     /* finished is no longer inserted */
+            CHECK(reg(&r[2], onBugCheck, &ids[2], 12, component));
+            CHECK(reg(&r[1], onBugCheck, &ids[1], 11, component));
+            debugText[0] = 0;
+            ((VOID (*)(ULONG))find("KeBugCheck"))(0x80);
+            CHECK(strstr(debugText, "KeBugCheckEx 00000080\r\n") != NULL);
+            CHECK(bugCalls[0] == 1 && bugCalls[1] == 1 && bugLength[1] == 11 && r[1].State == 3);
+            CHECK(crashCount == 3 && crashOrder[0] == 0 && crashOrder[1] == 2 && crashOrder[2] == 1);
+        }
     }
 
     CHECK(blocksOut == 8);             /* the two boot callback objects stay: object, name, entry, entry name */

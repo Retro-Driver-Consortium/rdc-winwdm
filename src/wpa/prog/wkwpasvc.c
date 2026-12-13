@@ -174,6 +174,26 @@ static const WkWpaSdOps sdOps = {
     sdInitialize, sdSystem, sdAdmins, sdLength, sdAcl, sdAdd, sdAce, sdDacl, sdFree
 };
 
+/* path holds the executable name at offset one, with room for quotes. */
+static const char *serviceImagePath(char *path, DWORD n, DWORD version)
+{
+    DWORD i;
+    if (!n || n >= MAX_PATH) return NULL;
+    if (LOBYTE(LOWORD(version)) == 3 && HIBYTE(LOWORD(version)) < 51) {
+        /* The early SCM needs the file name alone. Registering an
+         * ambiguous unquoted command line could select a different file. */
+        for (i = 1; i <= n; ++i)
+            if ((unsigned char)path[i] <= ' ' || path[i] == '"') return NULL;
+        path[n + 1] = 0;
+        return path + 1;
+    }
+    /* Keep spaces in the executable name from being treated as arguments. */
+    path[0] = '"';
+    path[n + 1] = '"';
+    path[n + 2] = 0;
+    return path;
+}
+
 static int registerService(void)
 {
     SC_HANDLE manager = NULL, service = NULL;
@@ -182,24 +202,27 @@ static int registerService(void)
     SECURITY_ATTRIBUTES attributes;
     char path[MAX_PATH + 2];
     DWORD n, disposition;
+    const char *imagePath;
     LONG result;
-    int created = 0, keyCreated = 0, ok = 0;
+    int created = 0, keyCreated = 0, ok = 0, left = 0, exists = 0;
     memset(&sd, 0, sizeof(sd));
     n = GetModuleFileNameA(NULL, path + 1, MAX_PATH);
-    if (!n || n >= MAX_PATH) goto done;
-    /* SCM must not interpret a space in the executable's path as an argument. */
-    path[0] = '"';
-    path[n + 1] = '"';
-    path[n + 2] = 0;
+    imagePath = serviceImagePath(path, n, GetVersion());
+    if (!imagePath) goto done;
     manager = OpenSCManagerA(NULL, NULL, SC_MANAGER_CREATE_SERVICE);
     if (!manager) goto done;
     service = CreateServiceA(manager, WKUI_SERVICE_NAME, WKUI_SERVICE_DISPLAY,
         DELETE, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-        path, NULL, NULL, NULL, NULL, NULL);
+        imagePath, NULL, NULL, NULL, NULL, NULL);
     /* A service of the name already there is not this install's: refuse it,
      * so that a rollback or an uninstall never deletes what it did not make. */
     if (service) created = 1;
-    else goto done;
+    else {
+        /* told apart (4), so that Setup's rollback leaves it alone */
+        DWORD error = GetLastError();
+        if (error == ERROR_SERVICE_EXISTS || error == ERROR_SERVICE_MARKED_FOR_DELETE) exists = 1;
+        goto done;
+    }
     if (!WkWpaBuildSd(&sdOps, &sd, KEY_ALL_ACCESS, KEY_ALL_ACCESS, WKSD_INHERIT_CONTAINER)) goto done;
     attributes.nLength = sizeof(attributes);
     attributes.lpSecurityDescriptor = sd.sd;
@@ -222,10 +245,12 @@ done:
     if (key) RegCloseKey(key);
     if (parent) RegCloseKey(parent);
     WkWpaFreeSd(&sdOps, &sd);
-    if (!ok && created) DeleteService(service);
+    /* its own rollback read: a service it made and could not delete is
+     * told apart (3), so that Setup removes it before any file goes */
+    if (!ok && created && !DeleteService(service)) left = 1;
     if (service) CloseServiceHandle(service);
     if (manager) CloseServiceHandle(manager);
-    return ok ? 0 : 2;
+    return ok ? 0 : left ? 3 : exists ? 4 : 2;
 }
 
 #define SERVICE_JOIN_MS 10000UL

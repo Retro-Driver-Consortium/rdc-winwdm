@@ -65,8 +65,8 @@
 #define DevicePropertyInstallState ((DEVICE_REGISTRY_PROPERTY)0x12)
 #define DevicePropertyRemovalPolicy ((DEVICE_REGISTRY_PROPERTY)0x13)
 #endif
-#if defined(_MSC_VER) || defined(WK_XP_QUEUE_HOST_TEST)
-/* The in-stack queued spin lock's handle (Windows XP's). */
+#if (defined(_MSC_VER) && !defined(WK_WDK71)) || defined(WK_XP_QUEUE_HOST_TEST)
+/* WDK 7.1's wdm.h already declares the XP queued spin lock types. */
 typedef struct _KSPIN_LOCK_QUEUE {
     struct _KSPIN_LOCK_QUEUE * volatile Next;
     PKSPIN_LOCK volatile Lock;
