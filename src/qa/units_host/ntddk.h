@@ -9,6 +9,7 @@
  */
 #ifndef WINWDM_QA_UNITS_NTDDK_H
 #define WINWDM_QA_UNITS_NTDDK_H
+#include <stddef.h>
 #include <string.h>
 
 #define NTAPI
@@ -37,6 +38,28 @@ typedef ULONG_PTR SIZE_T, *PSIZE_T;
 typedef PVOID HANDLE, *PHANDLE;
 typedef CCHAR KPROCESSOR_MODE;
 typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
+
+typedef ULONG ACCESS_MASK;
+typedef struct { USHORT Length, MaximumLength; PWSTR Buffer; } UNICODE_STRING, *PUNICODE_STRING;
+typedef struct { PUNICODE_STRING ObjectName; } OBJECT_ATTRIBUTES;
+typedef enum { KeyValuePartialInformation = 2 } KEY_VALUE_INFORMATION_CLASS;
+typedef struct { ULONG TitleIndex, Type, DataLength; UCHAR Data[1]; } KEY_VALUE_PARTIAL_INFORMATION;
+
+#define FIELD_OFFSET(type, field) offsetof(type, field)
+#define KEY_QUERY_VALUE 1
+#define REG_SZ 1
+#define InitializeObjectAttributes(attrs, name, flags, root, sd) ((attrs)->ObjectName = (name))
+#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001L)
+#define STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xC0000034L)
+#define STATUS_OBJECT_PATH_NOT_FOUND ((NTSTATUS)0xC000003AL)
+#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AL)
+
+void RtlInitUnicodeString(PUNICODE_STRING, const WCHAR *);
+PVOID ExAllocatePool(POOL_TYPE, SIZE_T);
+VOID ExFreePool(PVOID);
+NTSTATUS ZwOpenKey(PHANDLE, ACCESS_MASK, OBJECT_ATTRIBUTES *);
+NTSTATUS ZwQueryValueKey(HANDLE, PUNICODE_STRING, KEY_VALUE_INFORMATION_CLASS, PVOID, ULONG, PULONG);
+NTSTATUS ZwClose(HANDLE);
 
 typedef struct { ULONG LowPart; LONG HighPart; } LARGE_INTEGER, *PLARGE_INTEGER;
 typedef struct { NTSTATUS Status; ULONG_PTR Information; } IO_STATUS_BLOCK, *PIO_STATUS_BLOCK;

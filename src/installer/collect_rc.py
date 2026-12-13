@@ -21,11 +21,14 @@ folder name for the others, so that a name is looked up by file name in
 either; and <src>/ndis/wkndis95.inf as WKNDIS95.INF, the Windows 95 NDIS INF,
 which no build group copies. DESKTOP is optional: make package makes it
 with ANSI NSIS on Linux; when absent, one line says it was not collected.
+When DESKTOP/SETUP.EXE or any route 0150 image is collected, all three route
+images must match the build receipts and are collected at their build-relative
+paths. Desktop Setup must also embed the same images.
 
 It stops with exit 1, before it writes anything, when a file of this list is not
 there: WDMHOST.SYS, WINWDM.SYS and WINWDM.386; kitload/WINWDM.386 and
 fsdiag/WINWDM.386; HOSTCTL.EXE, LOADTEST.EXE and GATETEST.EXE; WKNDIS.SYS,
-WKNDIS3.SYS, WKNDIS31.SYS and WKNDIS95.SYS with NT3/OEMSETUP.INF; WKBUS.INF,
+WKNDIS3.SYS, WKNDIS31.SYS, WKNDIS95.SYS and RDCN95.SYS with NT3/OEMSETUP.INF; WKBUS.INF,
 WKFILT.INF and WKSTRM.INF, and RUN-LEVEL.TXT, RUN-NOTIFY.TXT and
 RUN-NOTIFY31.TXT. A file is never a stand-in for another. Every other file
 taken is whatever the build made.
@@ -52,6 +55,9 @@ import re
 import shutil
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from route0150 import IMAGES as ROUTE_IMAGES, check_desktop, release_images
+
 TAKEN = ('.sys', '.386', '.exe', '.dll', '.drv', '.inf', '.txt')
 FOLDERS = ('NT3', 'WIN95', 'DESKTOP', 'kitload', 'fsdiag')
 MANIFEST = 'MANIFEST.TXT'
@@ -64,7 +70,7 @@ DEVICES = set(['con', 'prn', 'aux', 'nul', 'conin$', 'conout$'] + ['com%d' % i f
 REQUIRED = [
     'WDMHOST.SYS', 'WINWDM.SYS', 'WINWDM.386', 'kitload/WINWDM.386', 'fsdiag/WINWDM.386',
     'HOSTCTL.EXE', 'LOADTEST.EXE', 'GATETEST.EXE',
-    'WKNDIS.SYS', 'WKNDIS3.SYS', 'WKNDIS31.SYS', 'WKNDIS95.SYS', 'NT3/OEMSETUP.INF',
+    'WKNDIS.SYS', 'WKNDIS3.SYS', 'WKNDIS31.SYS', 'WKNDIS95.SYS', 'RDCN95.SYS', 'NT3/OEMSETUP.INF',
     'WKBUS.INF', 'WKFILT.INF', 'WKSTRM.INF',
     'RUN-LEVEL.TXT', 'RUN-NOTIFY.TXT', 'RUN-NOTIFY31.TXT',
 ]
@@ -137,7 +143,17 @@ def collect(src, build, out, media):
         raise SystemExit('collect_rc: not built: ' + ', '.join(lack))
     # The tracked source is the one copy of a name it supplies.
     own = set(n.lower() for n, _ in FROM_SRC)
-    pairs = [(n, p) for n, p in plan(build) if n.lower() not in own]
+    pairs = [(n, p) for n, p in plan(build) if n.lower() not in own and n not in ROUTE_IMAGES]
+    desktop = any(n == "DESKTOP/SETUP.EXE" for n, _ in pairs)
+    if desktop or any(os.path.exists(os.path.join(build, name)) for name in ROUTE_IMAGES):
+        try:
+            if desktop:
+                check_desktop(build)
+            else:
+                release_images(build)
+        except (OSError, ValueError) as error:
+            raise SystemExit("collect_rc: " + str(error)) from error
+        pairs += [(n, os.path.join(build, n)) for n in ROUTE_IMAGES]
     pairs += [(n, os.path.join(src, *r.split('/'))) for n, r in FROM_SRC]
     # A medium may not take the name of a file, of a folder of files, or of the manifest.
     taken_names = set(n.lower() for n, _ in pairs) | set([MANIFEST.lower()])

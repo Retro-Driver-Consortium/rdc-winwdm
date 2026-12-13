@@ -14,5 +14,8 @@ NTSTATUS NTAPI WhNt3CallDriver(PDEVICE_OBJECT device, PIRP irp);
 NTSTATUS FASTCALL WhNt3CallDriverFast(PDEVICE_OBJECT device, PIRP irp);
 VOID NTAPI WhNt3CompleteRequest(PIRP irp, CCHAR boost);
 VOID FASTCALL WhNt3CompleteRequestFast(PIRP irp, CCHAR boost);
+/* Before the host wraps a slot's completion itself (its PoCallDriver), an
+ * armed provenance wrapper there gives the routine it saved back. */
+VOID WhNt3UnwrapSlot(PIRP irp, PIO_STACK_LOCATION slot);
 
 #endif

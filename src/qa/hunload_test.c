@@ -12,7 +12,7 @@
 static int checks, failures;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-static const WH_UNLOAD_BLOCKERS clear = { 1, 1, 0, 0, 0, 0, 0, 0, 0 };
+static const WH_UNLOAD_BLOCKERS clear = { 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 };
 
 typedef struct {
     WH_UNLOAD State;
@@ -172,7 +172,14 @@ static void blockers(void)
     b.Work = 0;
     CHECK(!WhUnloadClaim(&s, 1, 1, &b));
     b.PendingIrps = 0;
+    CHECK(WhRegistrationAdmit(0, 0));
+    b.Registrations = 1;
+    CHECK(!WhUnloadClaim(&s, 1, 1, &b));
+    CHECK(s.Phase == WH_UNLOAD_LOADED);
+    b.Registrations = 0;
     CHECK(WhUnloadClaim(&s, 1, 1, &b));
+    CHECK(!WhRegistrationAdmit(s.Phase == WH_UNLOAD_CLAIMED, 0));
+    CHECK(!WhRegistrationAdmit(0, 1));   /* Image detached before object destruction. */
 }
 
 static void additionWins(void)
@@ -256,7 +263,7 @@ static void failedReloadEntry(void)
 static void retainedAfterFailedReloadEntry(void)
 {
     unsigned int i;
-    for (i = 0; i < 7; ++i) {
+    for (i = 0; i < 8; ++i) {
         WH_UNLOAD s = { WH_UNLOAD_UNMAPPED, 0, 0, 0, 0 };
         WH_UNLOAD_DEVICE d = { 0 };
         WH_UNLOAD_RUNDOWN r = { 0 };
@@ -268,6 +275,7 @@ static void retainedAfterFailedReloadEntry(void)
         case 3: r.ReferencesUnknown = 1; break;
         case 4: r.IrpsUnknown = 1; break;
         case 5: r.WorkUnknown = 1; break;
+        case 6: b.Registrations = 1; break;
         default: b.Retained = 1; break;
         }
         WhUnloadSnapshot(&r, &b);

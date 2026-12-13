@@ -1,0 +1,6 @@
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!MmGetSystemRoutineAddress

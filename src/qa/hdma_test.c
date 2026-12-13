@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "dma_host/ntddk.h"
 
@@ -11,6 +12,7 @@
 #define PAGE_SHIFT 12
 #define PAGE_SIZE (1u << PAGE_SHIFT)
 #define PASSIVE_LEVEL 0
+#define APC_LEVEL 1
 #define DISPATCH_LEVEL 2
 
 typedef size_t SIZE_T;
@@ -18,6 +20,8 @@ typedef uintptr_t ULONG_PTR;
 typedef unsigned char KIRQL;
 typedef unsigned KSPIN_LOCK;
 typedef PHYSICAL_ADDRESS *PPHYSICAL_ADDRESS;
+typedef int POOL_TYPE;
+#define NonPagedPool 0
 typedef struct { int unused; } DMA_ADAPTER, *PDMA_ADAPTER;
 typedef struct {
     BOOLEAN Master, ScatterGather, Dma32BitAddresses, Dma64BitAddresses;
@@ -36,8 +40,13 @@ static PHYSICAL_ADDRESS nativeHighest;
 static BOOLEAN hostedRequest;
 static uint64_t physicalBase;
 static char halTrace[160], pathTrace[160];
+#define PAGE_STORE_PAGES 8
+static unsigned pageNext, pageAllocations, pageFrees, recordAllocations, recordFrees;
+static BOOLEAN pageFails, recordFails, pageInUse[PAGE_STORE_PAGES];
+static uint64_t pagePhysicalBase;
 
 #define WH_DMA_TEST
+#define FIELD_OFFSET(type, field) offsetof(type, field)
 static PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID);
 static VOID KeInitializeSpinLock(KSPIN_LOCK *);
 static VOID KeAcquireSpinLock(KSPIN_LOCK *, KIRQL *);
@@ -45,10 +54,13 @@ static VOID KeReleaseSpinLock(KSPIN_LOCK *, KIRQL);
 static KIRQL KeGetCurrentIrql(void);
 static void WhZero(PVOID, SIZE_T);
 static void WhLog(const char *, ...);
+static PVOID WhAlloc(POOL_TYPE, SIZE_T);
+static void WhFree(PVOID);
 #include "../host/hdma.c"
 
 static _Alignas(PAGE_SIZE) unsigned char storage[WH_DMA_RESERVE_BYTES + 2 * PAGE_SIZE];
 static unsigned char *const pool = storage + PAGE_SIZE;
+static _Alignas(PAGE_SIZE) unsigned char pageStore[PAGE_STORE_PAGES * PAGE_SIZE];
 
 PVOID HalAllocateCommonBuffer(PADAPTER_OBJECT adapter, ULONG length, PHYSICAL_ADDRESS *logical, BOOLEAN cached)
 {
@@ -106,12 +118,69 @@ VOID MmFreeContiguousMemory(PVOID buffer)
     ++mmFrees;
 }
 
+PVOID MmAllocateNonCachedMemory(SIZE_T bytes)
+{
+    unsigned char *page;
+
+    assert(!commonLock);
+    assert(currentIrql == PASSIVE_LEVEL);
+    assert(bytes == PAGE_SIZE);
+    if (pageFails) return NULL;
+    assert(pageNext < PAGE_STORE_PAGES);
+    assert(!pageInUse[pageNext]);
+    pageInUse[pageNext] = TRUE;
+    page = pageStore + pageNext++ * PAGE_SIZE;
+    memset(page, 0xa5, PAGE_SIZE);
+    ++pageAllocations;
+    return page;
+}
+
+VOID MmFreeNonCachedMemory(PVOID buffer, SIZE_T bytes)
+{
+    size_t offset = (uintptr_t)buffer - (uintptr_t)pageStore;
+
+    assert(!commonLock);
+    assert(bytes == PAGE_SIZE);
+    assert(offset < sizeof(pageStore) && !(offset & (PAGE_SIZE - 1)));
+    assert(pageInUse[offset / PAGE_SIZE]);   /* no double or stray free */
+    pageInUse[offset / PAGE_SIZE] = FALSE;
+    ++pageFrees;
+}
+
+static PVOID WhAlloc(POOL_TYPE type, SIZE_T bytes)
+{
+    assert(type == NonPagedPool);
+    assert(!commonLock);
+    if (recordFails) return NULL;
+    ++recordAllocations;
+    return malloc(bytes);
+}
+
+static void WhFree(PVOID block)
+{
+    assert(!commonLock);
+    assert(block);
+    ++recordFrees;
+    free(block);
+}
+
+BOOLEAN WhFreeTrackedContiguousMemory(PVOID buffer, const SIZE_T *bytes)
+{
+    (void)buffer;
+    assert(!bytes && !commonLock);
+    return 0;
+}
+
 static PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID buffer)
 {
     size_t offset = (uintptr_t)buffer - (uintptr_t)pool;
     PHYSICAL_ADDRESS physical;
 
     assert(!commonLock);
+    if ((uintptr_t)buffer - (uintptr_t)pageStore < sizeof(pageStore)) {
+        physical.QuadPart = pagePhysicalBase + ((uintptr_t)buffer - (uintptr_t)pageStore);
+        return physical;
+    }
     assert(offset < WH_DMA_RESERVE_BYTES);
     physical.QuadPart = physicalBase + offset + (gap && offset == PAGE_SIZE ? PAGE_SIZE : 0);
     return physical;
@@ -163,7 +232,12 @@ static void WhLog(const char *format, ...)
 
 static void reset(void)
 {
-    assert(!commonBase);
+    assert(!commonBase && !commonPages && !commonFallback);
+    assert(recordAllocations == recordFrees && pageAllocations == pageFrees);
+    pageNext = pageAllocations = pageFrees = recordAllocations = recordFrees = 0;
+    pageFails = recordFails = FALSE;
+    memset(pageInUse, 0, sizeof(pageInUse));
+    pagePhysicalBase = 0x03000000;
     currentIrql = PASSIVE_LEVEL;
     halAllocations = halFrees = mmAllocations = mmFrees = lockInitializations = 0;
     maxReserve = WH_DMA_RESERVE_BYTES;
@@ -340,9 +414,11 @@ static void testSpan(void)
     assert(!allocateCommon(&dma.Public, length, &logical, TRUE));
     assert(!mmFrees && logical.QuadPart == 42);
     assert(strstr(pathTrace, "span crosses 4 GiB page=1 physical=00000001:00000000 base=fffff000"));
+    pageFails = TRUE;   /* a reserve reading: one page takes the page path first */
     buffer = allocateCommon(&dma.Public, PAGE_SIZE, &logical, TRUE);
     assert(buffer == pool && logical.QuadPart == 0xFFFFF000);
     freeCommon(&dma.Public, PAGE_SIZE, logical, buffer, TRUE);
+    pageFails = FALSE;
 
     physicalBase = 0x02000000;
     gap = TRUE;
@@ -436,13 +512,196 @@ static void testContiguousRestart(void)
     assert(mmFrees == 1 && !commonBase);
 }
 
+/* One-page blocks once the HAL fails, on NT 3.1 and 3.5 only: on demand,
+ * zeroed, below the ceiling, kept apart from the reserve, freed by length. */
+static void testPagePath(void)
+{
+    WH_DMA dma = {0};
+    DEVICE_DESCRIPTION description = {0};
+    PHYSICAL_ADDRESS logical, firstLogical, secondLogical, highest;
+    PVOID first, second, buffer;
+    ULONG i;
+
+    description.Master = description.Dma32BitAddresses = TRUE;
+    setDmaCapabilities(&dma, &description);
+
+    /* NT 3.51 and 4.0 keep their paths: no page path, no reserve. */
+    reset();
+    WhDmaReserveInit(0x0400);
+    assert(!allocateCommon(&dma.Public, 2314, &logical, TRUE));
+    assert(halAllocations == 1 && !pageAllocations && !recordAllocations);
+    assert(strstr(pathTrace, "no early reserve"));
+    reset();
+    WhDmaReserveInit(0x0351);
+    assert(!allocateCommon(&dma.Public, 2314, &logical, TRUE));
+    assert(!pageAllocations && !recordAllocations);
+
+    /* NT 3.1 takes the page path too. */
+    reset();
+    WhDmaReserveInit(0x0310);
+    buffer = allocateCommon(&dma.Public, 2314, &logical, TRUE);
+    assert(buffer == pageStore && pageAllocations == 1);
+    freeCommon(&dma.Public, 2314, logical, buffer, TRUE);
+    assert(pageFrees == 1);
+    WhDmaReserveExit();
+
+    /* The HAL still comes first on NT 3.5. */
+    reset();
+    WhDmaReserveInit(0x0350);
+    halSucceeds = TRUE;
+    buffer = allocateCommon(&dma.Public, 2314, &logical, TRUE);
+    assert(buffer == halBuffer && logical.QuadPart == 0x535000 && !pageAllocations && !recordAllocations);
+    halSucceeds = FALSE;
+    first = allocateCommon(&dma.Public, 2314, &firstLogical, TRUE);
+    assert(first == pageStore && firstLogical.QuadPart == 0x03000000);
+    assert(strstr(pathTrace, "path page -> "));
+    for (i = 0; i < PAGE_SIZE; ++i) assert(!pageStore[i]);
+    assert(RtlAreBitsClear(&commonMap, 0, commonMap.SizeOfBitMap));
+    second = allocateCommon(&dma.Public, PAGE_SIZE, &secondLogical, TRUE);
+    assert(second == pageStore + PAGE_SIZE && secondLogical.QuadPart == 0x03001000);
+    assert(pageAllocations == 2 && recordAllocations == 2);
+
+    /* Two pages still come from the reserve. */
+    buffer = allocateCommon(&dma.Public, PAGE_SIZE + 1, &logical, TRUE);
+    assert(buffer == pool && pageAllocations == 2);
+    freeCommon(&dma.Public, PAGE_SIZE + 1, logical, buffer, TRUE);
+
+    freeCommon(&dma.Public, 2315, firstLogical, first, TRUE);
+    assert(strstr(pathTrace, "page free refused") && !pageFrees && !halFrees);
+    currentIrql = DISPATCH_LEVEL;
+    WhMmFreeContiguousMemory(first);
+    currentIrql = PASSIVE_LEVEL;
+    assert(strstr(pathTrace, "raised=1") && !pageFrees);
+    currentIrql = DISPATCH_LEVEL;
+    freeCommon(&dma.Public, 2314, firstLogical, first, TRUE);
+    currentIrql = PASSIVE_LEVEL;
+    assert(!pageFrees && !halFrees);
+    freeCommon(&dma.Public, 2314, firstLogical, first, TRUE);
+    assert(strstr(pathTrace, "path page freed") && pageFrees == 1 && recordFrees == 1);
+    currentIrql = APC_LEVEL;
+    freeCommon(&dma.Public, PAGE_SIZE, secondLogical, second, TRUE);
+    currentIrql = PASSIVE_LEVEL;
+    assert(pageFrees == 2 && recordFrees == 2 && !halFrees);
+
+    /* No page, no record, or a page above 4 GiB: the reserve serves. */
+    pageFails = TRUE;
+    buffer = allocateCommon(&dma.Public, 100, &logical, TRUE);
+    assert(buffer == pool && recordFrees == 3 && pageAllocations == 2);
+    freeCommon(&dma.Public, 100, logical, buffer, TRUE);
+    pageFails = FALSE;
+    recordFails = TRUE;
+    buffer = allocateCommon(&dma.Public, 100, &logical, TRUE);
+    assert(buffer == pool && recordAllocations == 3 && pageAllocations == 2);
+    freeCommon(&dma.Public, 100, logical, buffer, TRUE);
+    recordFails = FALSE;
+    pagePhysicalBase = 0x100000000ULL;
+    buffer = allocateCommon(&dma.Public, 100, &logical, TRUE);
+    assert(buffer == pool && pageAllocations == 3 && pageFrees == 3 && recordFrees == 4);
+    freeCommon(&dma.Public, 100, logical, buffer, TRUE);
+    pagePhysicalBase = 0x03000000;
+    assert(RtlAreBitsClear(&commonMap, 0, commonMap.SizeOfBitMap));
+
+    /* A hosted MmAllocateContiguousMemory of one page takes the reserve,
+     * never an uncached page, whatever its ceiling. */
+    hostedRequest = TRUE;
+    nativeBuffer = NULL;
+    highest.QuadPart = -1;
+    buffer = WhMmAllocateContiguousMemory(PAGE_SIZE, highest);
+    assert(buffer == pool && pageAllocations == 3);
+    WhMmFreeContiguousMemory(buffer);
+    highest.QuadPart = 0x02000000 + PAGE_SIZE - 1;
+    buffer = WhMmAllocateContiguousMemory(100, highest);
+    assert(buffer == pool && pageAllocations == 3);
+    WhMmFreeContiguousMemory(buffer);
+    assert(RtlAreBitsClear(&commonMap, 0, commonMap.SizeOfBitMap));
+
+    /* A page-path block freed through the plain free is freed, without a
+     * length check. */
+    buffer = allocateCommon(&dma.Public, 300, &logical, TRUE);
+    assert(buffer == pageStore + 3 * PAGE_SIZE);
+    WhMmFreeContiguousMemory(buffer);
+    assert(pageFrees == 4 && recordFrees == 5);
+    hostedRequest = FALSE;
+
+    /* Teardown returns what is still held, a page whose free was refused
+     * included, and a second teardown does nothing. */
+    buffer = allocateCommon(&dma.Public, 64, &logical, TRUE);
+    assert(buffer && pageAllocations == pageFrees + 1);
+    freeCommon(&dma.Public, 65, logical, buffer, TRUE);
+    assert(pageAllocations == pageFrees + 1);
+    WhDmaReserveExit();
+    assert(pageAllocations == pageFrees && recordAllocations == recordFrees);
+    assert(!commonPages && !commonFallback && !commonBase);
+    WhDmaReserveExit();
+    assert(pageAllocations == pageFrees && mmFrees == 1);
+}
+
+/* Record 0112: the page walk under the scatter-gather operations. A chain
+ * shorter than the length asked leaves bytes over; a frame above 4 GB keeps
+ * its full address; contiguous frames merge; a built list is not the host's. */
+static void testWalk(void)
+{
+    struct { MDL Mdl; ULONG Frames[3]; } first, second;
+    static _Alignas(8) unsigned char storageList[sizeof(SCATTER_GATHER_LIST) + 7 * sizeof(SCATTER_GATHER_ELEMENT)];
+    PSCATTER_GATHER_LIST list = (PSCATTER_GATHER_LIST)(void *)storageList;
+    ULONG left = 0, n;
+    memset(&first, 0, sizeof(first));
+    memset(&second, 0, sizeof(second));
+    first.Mdl.StartVa = (PVOID)(uintptr_t)0x10000;
+    first.Mdl.ByteOffset = 0x800;
+    first.Mdl.ByteCount = 0x1000;          /* two pages: 0x800 bytes in each */
+    first.Frames[0] = 0x100;
+    first.Frames[1] = 0x101;               /* contiguous with the first */
+    first.Mdl.Next = &second.Mdl;
+    second.Mdl.StartVa = (PVOID)(uintptr_t)0x40000;
+    second.Mdl.ByteOffset = 0;
+    second.Mdl.ByteCount = 0x200;
+    second.Frames[0] = 0x123456;           /* above 4 GB: 0x123456000 */
+    n = walk(&first.Mdl, MmGetMdlVirtualAddress(&first.Mdl), 0x1200, list, &left);
+    assert(n == 2 && list->NumberOfElements == 2 && left == 0);
+    assert(list->Elements[0].Address.QuadPart == 0x100800 && list->Elements[0].Length == 0x1000);
+    assert(list->Elements[1].Address.QuadPart == 0x123456000LL && list->Elements[1].Length == 0x200);
+    /* From an offset inside the first MDL, and past the chain's end. */
+    n = walk(&first.Mdl, (PVOID)((uintptr_t)MmGetMdlVirtualAddress(&first.Mdl) + 0x10), 0x2000, NULL, &left);
+    assert(n == 3 && left == 0x2000 - (0x1000 - 0x10) - 0x200);   /* counting does not merge */
+    list->Reserved = WH_SG_ALLOCATED;
+    assert(hostAllocatedList(list));
+    list->Reserved = 0;
+    assert(!hostAllocatedList(list));
+}
+
+/* Record 0112: the size of a list for a virtual range (no MDL), as the NDIS 6
+ * layer asks it at registration for the largest maximum mapping at the worst
+ * page offset; on x86 the page offset plus the length must not wrap. */
+static void testCalculateLimit(void)
+{
+    ULONG size = 0, registers = 0;
+    ULONGLONG expected = (ULONGLONG)FIELD_OFFSET(SCATTER_GATHER_LIST, Elements) +
+        (ULONGLONG)0x100001 * sizeof(SCATTER_GATHER_ELEMENT);
+    /* The operation the layer calls: no MDL, the worst page offset, the
+     * largest length. */
+    assert(calculateList(NULL, NULL, (PVOID)(uintptr_t)(PAGE_SIZE - 1), 0xffffffffUL, &size, &registers) ==
+        STATUS_SUCCESS);
+    assert(registers == 0x100001 && size == expected);
+    assert(rangeElements((PVOID)(uintptr_t)(PAGE_SIZE - 1), 0xffffffffUL) == 0x100001);
+    assert(listBytes(0x100001, &size) && size == expected);
+    assert(rangeElements((PVOID)(uintptr_t)0x10, 0x10) == 1);
+    assert(listBytes(1, &size) && size == FIELD_OFFSET(SCATTER_GATHER_LIST, Elements) + sizeof(SCATTER_GATHER_ELEMENT));
+    /* A count whose size passes 32 bits is refused, not wrapped. */
+    size = 7;
+    assert(!listBytes(0x100000000ULL / sizeof(SCATTER_GATHER_ELEMENT), &size) && size == 7);
+}
+
 int main(void)
 {
+    testWalk();
+    testCalculateLimit();
     testReserveInit();
     testCommonBuffers();
     testFreeRouting();
     testSpan();
     testContiguousRestart();
+    testPagePath();
     puts("hdma_test: ok");
     return 0;
 }

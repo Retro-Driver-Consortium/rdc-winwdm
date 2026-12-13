@@ -96,6 +96,7 @@ def main():
         work = Path(folder)
         for name in FILES:
             shutil.copyfile(HERE / name, work / name)
+        shutil.copyfile(HERE.parent / "wifi_fixture.h", work / "wifi_fixture.h")
         baseline = run(build(args.cc, work))
         if baseline.returncode:
             print(baseline.stdout, end="")

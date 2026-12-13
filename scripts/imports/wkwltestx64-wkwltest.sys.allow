@@ -1,0 +1,30 @@
+# Imports of build/WKWLTESTX64/WKWLTEST.SYS (design record 0036, question 855 and R11).
+# Test miniport only.
+# Extracted from the WDK 7.1 image. NDIS names use the kit catalog.
+# systems: w2k3-x64
+
+ndis.sys!NdisAllocateMemoryWithTag
+ndis.sys!NdisCloseConfiguration
+ndis.sys!NdisFreeMemory
+ndis.sys!NdisInitializeEvent
+ndis.sys!NdisInitializeWrapper
+ndis.sys!NdisMCancelTimer
+ndis.sys!NdisMGetDeviceProperty
+ndis.sys!NdisMIndicateStatus
+ndis.sys!NdisMIndicateStatusComplete
+ndis.sys!NdisMInitializeTimer
+ndis.sys!NdisMRegisterMiniport
+ndis.sys!NdisMSetAttributesEx
+ndis.sys!NdisMSleep
+ndis.sys!NdisOpenConfiguration
+ndis.sys!NdisReadConfiguration
+ndis.sys!NdisSetEvent
+ndis.sys!NdisSetTimer
+ndis.sys!NdisTerminateWrapper
+ndis.sys!NdisWaitEvent
+ntoskrnl.exe!IoCancelIrp
+ntoskrnl.exe!IoInitializeIrp
+ntoskrnl.exe!IofCallDriver
+ntoskrnl.exe!KeAcquireSpinLockRaiseToDpc
+ntoskrnl.exe!KeReleaseSpinLock
+ntoskrnl.exe!MmMapLockedPages

@@ -277,7 +277,7 @@ static void gateSubmissions(WH_USBDEV *u, BOOLEAN close)
     KeAcquireSpinLock(&u->PipeLock, &old);
     u->ChangingPipes = close;
     KeReleaseSpinLock(&u->PipeLock, old);
-    if (close) KeWaitForSingleObject(&u->SubmissionsIdle, Executive, KernelMode, FALSE, NULL);
+    if (close) WhWaitForSingleObject(&u->SubmissionsIdle, Executive, KernelMode, FALSE, NULL);
 }
 
 static VOID clearPipes(WH_USBDEV *u, int interfaceNumber)
@@ -1294,7 +1294,7 @@ static NTSTATUS controlUrb(WH_USBDEV *u, PURB urb)
     USHORT function = urb->UrbHeader.Function;
     if (!u->Function.Registration && function != URB_FUNCTION_SELECT_CONFIGURATION &&
         function != URB_FUNCTION_SELECT_INTERFACE) return urbPassive(u, urb);
-    KeWaitForSingleObject(&u->Control, Executive, KernelMode, FALSE, NULL);
+    WhWaitForSingleObject(&u->Control, Executive, KernelMode, FALSE, NULL);
     status = urbPassive(u, urb);
     KeSetEvent(&u->Control, IO_NO_INCREMENT, FALSE);
     return status;
@@ -1402,8 +1402,8 @@ static NTSTATUS dispatchPassive(WH_USBDEV *u, PIRP irp, PURB urb)
     return STATUS_PENDING;
 }
 
-/* IRP_MJ_INTERNAL_DEVICE_CONTROL of a USB physical device object (hpnp.c) */
-NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp)
+/* The same transport runs directly on a USB PDO or at the bottom of the HC stack. */
+static NTSTATUS usbInternalControl(WH_PDO *pdo, PIRP irp)
 {
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
     WH_USBDEV *u = pdo->Usb;
@@ -1473,4 +1473,170 @@ NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp)
     IoCompleteRequest(irp, IO_NO_INCREMENT);
     if (held) ObDereferenceObject(held);
     return status;
+}
+
+typedef struct {
+    PIRP Original, Child;
+    PDEVICE_OBJECT Top;
+    WH_PDO *Pdo;
+    PURB Urb;
+    PVOID PreviousHandle;
+    BOOLEAN Submitting, Cancelling, Completed;
+} WH_HC_IRP;
+
+static NTSTATUS completeHcRequest(PIRP irp, NTSTATUS status)
+{
+    irp->IoStatus.Status = status;
+    irp->IoStatus.Information = 0;
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+    return status;
+}
+
+static void finishHcIrp(WH_HC_IRP *work)
+{
+    PIRP original = work->Original;
+    PDEVICE_OBJECT pdo = work->Pdo->Self;
+
+    if (work->Urb) work->Urb->UrbHeader.UsbdDeviceHandle = work->PreviousHandle;
+    original->IoStatus = work->Child->IoStatus;
+    IoFreeIrp(work->Child);
+    WhUsbHcRelease(work->Top);
+    WhFree(work);
+    IoCompleteRequest(original, IO_NO_INCREMENT);
+    ObDereferenceObject(pdo);
+}
+
+/* All three owners arbitrate under the cancel spin lock. In particular a
+ * filter can finish inline in IoCallDriver or in its child cancel routine. */
+static VOID NTAPI cancelHcIrp(PDEVICE_OBJECT device, PIRP irp)
+{
+    WH_HC_IRP *work = irp->Tail.Overlay.DriverContext[0];
+    BOOLEAN finish;
+    KIRQL old;
+    (void)device;
+
+    work->Cancelling = TRUE;
+    IoReleaseCancelSpinLock(irp->CancelIrql);
+    IoCancelIrp(work->Child);
+    IoAcquireCancelSpinLock(&old);
+    work->Cancelling = FALSE;
+    finish = work->Completed && !work->Submitting;
+    IoReleaseCancelSpinLock(old);
+    if (finish) finishHcIrp(work);
+}
+
+static NTSTATUS NTAPI hcIrpDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    WH_HC_IRP *work = context;
+    BOOLEAN finish;
+    KIRQL old;
+    (void)device; (void)irp;
+
+    IoAcquireCancelSpinLock(&old);
+    work->Completed = TRUE;
+    IoSetCancelRoutine(work->Original, NULL);
+    work->Original->Tail.Overlay.DriverContext[0] = NULL;
+    finish = !work->Submitting && !work->Cancelling;
+    IoReleaseCancelSpinLock(old);
+    if (finish) finishHcIrp(work);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+NTSTATUS WhUsbHcDispatch(PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp), caller;
+    WH_HC_IRP *work;
+    PURB urb;
+
+    switch (stack->MajorFunction) {
+    case IRP_MJ_CREATE: case IRP_MJ_CLOSE: case IRP_MJ_CLEANUP:
+        return completeHcRequest(irp, STATUS_SUCCESS);
+    case IRP_MJ_INTERNAL_DEVICE_CONTROL:
+        break;
+    default:
+        return completeHcRequest(irp, STATUS_INVALID_DEVICE_REQUEST);
+    }
+
+    /* Only the bridge's forwarded IRPs have its completion at the first
+     * dispatched location. This slot stays above the lower stack even
+     * when a filter owns DriverContext or copies the request parameters. */
+    if (irp->CurrentLocation < 1 || irp->CurrentLocation > irp->StackCount)
+        return completeHcRequest(irp, STATUS_INVALID_DEVICE_REQUEST);
+    caller = stack - (IoGetNextIrpStackLocation(irp) - stack) *
+                     (irp->StackCount - irp->CurrentLocation);
+    if (caller->CompletionRoutine != hcIrpDone)
+        return completeHcRequest(irp, STATUS_INVALID_DEVICE_REQUEST);
+    work = caller->Context;
+    if (stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_USB_SUBMIT_URB) {
+        urb = stack->Parameters.Others.Argument1;
+        if (!urb || urb->UrbHeader.Length < sizeof(urb->UrbHeader) ||
+            urb->UrbHeader.UsbdDeviceHandle != work->Pdo->Self)
+            return completeHcRequest(irp, STATUS_INVALID_PARAMETER);
+    }
+    if (irp->Cancel) return completeHcRequest(irp, STATUS_CANCELLED);
+    return usbInternalControl(work->Pdo, irp);
+}
+
+NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp)
+{
+    PDEVICE_OBJECT top;
+    NTSTATUS status = WhUsbHcReference(&top);
+    PIO_STACK_LOCATION stack;
+    WH_HC_IRP *work;
+    PIRP child;
+    KIRQL old;
+    BOOLEAN finish;
+
+    if (!NT_SUCCESS(status)) return completeHcRequest(irp, status);
+    if (!top) return usbInternalControl(pdo, irp);
+    work = WhAlloc(NonPagedPool, sizeof(*work));
+    child = work ? IoAllocateIrp((CCHAR)(top->StackSize + 1), FALSE) : NULL;
+    if (!child) {
+        WhFree(work);
+        WhUsbHcRelease(top);
+        return completeHcRequest(irp, STATUS_INSUFFICIENT_RESOURCES);
+    }
+
+    IoAcquireCancelSpinLock(&old);
+    if (irp->Cancel) {
+        IoReleaseCancelSpinLock(old);
+        IoFreeIrp(child);
+        WhFree(work);
+        WhUsbHcRelease(top);
+        return completeHcRequest(irp, STATUS_CANCELLED);
+    }
+
+    WhZero(work, sizeof(*work));
+    work->Pdo = pdo;
+    work->Original = irp;
+    work->Child = child;
+    work->Top = top;
+    work->Submitting = TRUE;
+    ObReferenceObjectByPointer(pdo->Self, 0, NULL, KernelMode);
+    stack = IoGetNextIrpStackLocation(child);
+    *stack = *IoGetCurrentIrpStackLocation(irp);
+    stack->FileObject = NULL;
+    child->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    if (stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_USB_SUBMIT_URB) {
+        PURB urb = stack->Parameters.Others.Argument1;
+        if (urb && urb->UrbHeader.Length >= sizeof(urb->UrbHeader)) {
+            work->Urb = urb;
+            work->PreviousHandle = urb->UrbHeader.UsbdDeviceHandle;
+            urb->UrbHeader.UsbdDeviceHandle = pdo->Self;
+        }
+    }
+    IoSetCompletionRoutine(child, hcIrpDone, work, TRUE, TRUE, TRUE);
+    irp->Tail.Overlay.DriverContext[0] = work;
+    IoSetCancelRoutine(irp, cancelHcIrp);
+    IoMarkIrpPending(irp);
+    IoReleaseCancelSpinLock(old);
+
+    IoCallDriver(top, child);
+
+    IoAcquireCancelSpinLock(&old);
+    work->Submitting = FALSE;
+    finish = work->Completed && !work->Cancelling;
+    IoReleaseCancelSpinLock(old);
+    if (finish) finishHcIrp(work);
+    return STATUS_PENDING;
 }

@@ -60,6 +60,10 @@ typedef unsigned long WK_CONFIGRET;
 #define WK_CONFIG_SHUTDOWN      0x0D
 #define WK_CONFIG_PREREMOVE2    0x0E
 #define WK_CONFIG_READY         0x0F
+#define WK_CONFIG_PRESHUTDOWN   0x12  /* Windows 95 DDK CONFIGMG.H */
+#define WK_CM_EXPLICIT_RESULT   0x80000000UL
+#define WK_CONFIG_START_FIRST     1  /* CONFIG_START_FIRST_START, CONFIGMG.H */
+#define WK_CONFIG_STOP_PROBLEM    1  /* CONFIG_STOP_HAS_PROBLEM, CONFIGMG.H */
 #define WK_CONFIG_TEST_CAN_STOP   0
 #define WK_CONFIG_TEST_CAN_REMOVE 1
 #define WK_CONFIG_REMOVE_SHUTDOWN 1
@@ -162,6 +166,7 @@ WK_CONFIGRET WK_CDECL WkCmGetDevNodeStatus(unsigned long *status, unsigned long 
 WK_CONFIGRET WK_CDECL WkCmSetDevNodeProblem(WK_DEVNODE devnode, unsigned long problem, unsigned long flags);
 unsigned long WK_CDECL WkCmGetVersion(VOID);
 WK_CONFIGRET WK_CDECL WkCmGetDriverRef(WK_DEVNODE devnode, unsigned long *refData, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkMediaRegisterDriver(WK_DEVNODE devnode, unsigned long refData);
 WK_CONFIGRET WK_CDECL WkCmSetupDevNode(WK_DEVNODE devnode, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags);
 
@@ -219,6 +224,8 @@ int WK_CDECL WkIrqDispatch(unsigned long reference);
 /* System_Exit: from here WkIrqDispatch calls no hosted routine and claims
  * nothing (design record 0038, section 3.5). */
 VOID WkIrqStop(VOID);
+/* Filter allocated shared IRQs to lines with a live hosted VPICD hook. */
+unsigned WkIrqConnected(unsigned mask);
 
 /* ------------------------------------------------------------------ */
 /* Stage 2's entry points from the control procedure (vxd.asm)          */

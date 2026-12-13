@@ -30,7 +30,7 @@ typedef struct {
 } PACKET;
 
 typedef struct {
-    ULONG Id, Direction, FrameBytes, Rate, TimeMs;
+    ULONG Id, Devnode, Direction, FrameBytes, Rate, TimeMs;
     PDEVICE_OBJECT Pdo;
     PFILE_OBJECT Filter, Pin;
     KSSTATE State;
@@ -60,7 +60,9 @@ static ULONG nextGeneration;
 static BOOLEAN closing, working;
 static KEVENT released;
 
-PDEVICE_OBJECT WkPnpAudioFilter(ULONG after, WK_AUDIO_PIN *pin, UNICODE_STRING *reference);
+PDEVICE_OBJECT WkPnpAudioFilter(PDEVICE_OBJECT owner, ULONG after, WK_AUDIO_PIN *pin, UNICODE_STRING *reference);
+PDEVICE_OBJECT WkPnpMediaPin(const WK_AUDIO_REQUEST *request);
+ULONG WkPnpMediaCall(ULONG op, WK_AUDIO_REQUEST *request);
 ULONGLONG WK_CDECL WkVmmGetDescriptor(ULONG selector, ULONG vm, ULONG flags);
 ULONG WK_CDECL WkVmmSelectorMapFlat(ULONG vm, ULONG selector, ULONG flags);
 
@@ -280,18 +282,18 @@ static VOID releaseFile(PFILE_OBJECT file)
     WkObjectDereference(file);
 }
 
-static ULONG enumerate(WK_AUDIO_REQUEST *r)
+ULONG WkAudioInventory(PDEVICE_OBJECT owner, ULONG direction, PVOID pins, ULONG capacity, PULONG found)
 {
     static const WK_AUDIO_PCM probe = { 44100, 2, 16 };
-    WK_AUDIO_PIN *out = (WK_AUDIO_PIN *)((PUCHAR)r + r->Offset);
+    WK_AUDIO_PIN *out = pins;
     WK_AUDIO_PIN info;
     WK_AUDIO_PCM format;
     ULONG after = 0, n = 0, pin, count, used;
     UNICODE_STRING reference;
     PDEVICE_OBJECT pdo;
     PFILE_OBJECT file;
-    if ((r->Offset & 3) || r->Length % sizeof(*out)) return WK_AUDIO_INVALID;
-    while ((pdo = WkPnpAudioFilter(after, &info, &reference)) != NULL) {
+    if (!owner) return WK_AUDIO_INVALID;
+    while ((pdo = WkPnpAudioFilter(owner, after, &info, &reference)) != NULL) {
         after = info.Instance;
         file = openFilter(pdo, &reference);
         WkObjectDereference(pdo);
@@ -299,8 +301,8 @@ static ULONG enumerate(WK_AUDIO_REQUEST *r)
         if (NT_SUCCESS(getPin(file, 0, KSPROPERTY_PIN_CTYPES, &count, sizeof(count), &used)) &&
             used == sizeof(count) && count <= 65536) {
             for (pin = 0; pin < count; ++pin) {
-                if (signature(file, pin, r->Direction, &probe, &format) != WK_AUDIO_OK) continue;
-                if (n == r->Length / sizeof(*out)) {
+                if (signature(file, pin, direction, &probe, &format) != WK_AUDIO_OK) continue;
+                if (n == capacity) {
                     releaseFile(file);
                     return WK_AUDIO_NO_MEMORY;
                 }
@@ -310,7 +312,7 @@ static ULONG enumerate(WK_AUDIO_REQUEST *r)
         }
         releaseFile(file);
     }
-    r->Length = n * sizeof(*out);
+    *found = n;
     return WK_AUDIO_OK;
 }
 
@@ -398,12 +400,15 @@ static BOOLEAN drain(STREAM *s)
 
 static VOID closeStream(STREAM *s)
 {
+    ULONG token;
     s->Id = 0;
     drain(s);
     releaseFile(s->Pin);
     releaseFile(s->Filter);
     if (s->Pdo) WkObjectDereference(s->Pdo);
+    token = WkPlatDisable();
     zero(s, sizeof(*s));
+    WkPlatRestore(token);
 }
 
 static ULONG formatOrOpen(ULONG operation, WK_AUDIO_REQUEST *r)
@@ -411,11 +416,13 @@ static ULONG formatOrOpen(ULONG operation, WK_AUDIO_REQUEST *r)
     WK_AUDIO_PIN info;
     UNICODE_STRING reference;
     ULONG result;
-    PDEVICE_OBJECT pdo;
+    PDEVICE_OBJECT pdo, owner;
     PFILE_OBJECT filter;
     unsigned i;
     if (!r->Pin.Instance || (!midiDirection(r->Direction) && !validPcm(&r->Client))) return WK_AUDIO_BAD_FORMAT;
-    pdo = WkPnpAudioFilter(r->Pin.Instance - 1, &info, &reference);
+    owner = WkPnpMediaPin(r);
+    if (!owner) return WK_AUDIO_STALE;
+    pdo = WkPnpAudioFilter(owner, r->Pin.Instance - 1, &info, &reference);
     if (!pdo) return WK_AUDIO_STALE;
     result = WK_AUDIO_STALE;
     if (info.Instance != r->Pin.Instance || info.Generation != r->Pin.Generation) goto releasePdo;
@@ -427,12 +434,23 @@ static ULONG formatOrOpen(ULONG operation, WK_AUDIO_REQUEST *r)
         result = WK_AUDIO_BUSY;
         for (i = 0; i < AUDIO_STREAMS; ++i) {
             STREAM *s = &streams[i];
+            ULONG token;
             if (s->Pdo) continue;
             s->Pin = createPin(filter, r);
             if (!s->Pin) { result = WK_AUDIO_IO_ERROR; break; }
+            token = WkPlatDisable();
+            if (WkPnpMediaPin(r) != owner) {
+                WkPlatRestore(token);
+                releaseFile(s->Pin);
+                s->Pin = NULL;
+                result = WK_AUDIO_STALE;
+                break;
+            }
             s->Pdo = pdo;
             s->Filter = filter;
             s->Direction = r->Direction;
+            s->Devnode = r->Devnode;
+            WkPlatRestore(token);
             s->Rate = r->Device.Rate;
             s->FrameBytes = r->Device.Channels * r->Device.Bits / 8;
             if (!capture(s->Direction) && !setState(s, KSSTATE_RUN)) {
@@ -561,14 +579,14 @@ static ULONG execute(ULONG op, WK_AUDIO_REQUEST *r)
     STREAM *s;
     unsigned i;
     if (r->Direction >= WK_AUDIO_DIRECTIONS) return WK_AUDIO_INVALID;
-    if (op == WK_VXD_AUDIO_CAPS) return enumerate(r);
+
     if (op == WK_VXD_AUDIO_OPEN || op == WK_VXD_AUDIO_FORMAT) return formatOrOpen(op, r);
     i = (unsigned)(r->Stream & 0xff);
     if (!r->Stream || i >= AUDIO_STREAMS || streams[i].Id != r->Stream ||
-        streams[i].Direction != r->Direction) return WK_AUDIO_STALE;
+        streams[i].Direction != r->Direction || streams[i].Devnode != r->Devnode) return WK_AUDIO_STALE;
     s = &streams[i];
     switch (op) {
-    case WK_VXD_AUDIO_CLOSE: closeStream(s); return WK_AUDIO_OK;
+    case WK_VXD_AUDIO_CLOSE: closeStream(s); WkPnpAudioChanged(); return WK_AUDIO_OK;
     case WK_VXD_AUDIO_CANCEL: return drain(s) ? WK_AUDIO_OK : WK_AUDIO_IO_ERROR;
     case WK_VXD_AUDIO_QUEUE: return queuePacket(s, r);
     case WK_VXD_AUDIO_POLL: return pollPacket(s, r);
@@ -684,7 +702,10 @@ ULONG WK_CDECL WkAudioPm(ULONG operation, ULONG selector, ULONG offset, ULONG vm
         call.Result = WK_AUDIO_NO_MEMORY;
         call.Request = request;
         call.Done = FALSE;
-        result = WkSchedEntry(runCall, &call);
+        if (operation == WK_VXD_AUDIO_CAPS || operation >= WK_VXD_AUDIO_INIT)
+            result = WkPnpMediaCall(operation, request);
+        else
+            result = WkSchedEntry(runCall, &call);
         if (result == (ULONG)STATUS_INSUFFICIENT_RESOURCES) result = WK_AUDIO_NO_MEMORY;
         if (result == WK_AUDIO_OK && reply && !clientCopy(vm, selector, offset, request, header.Size, TRUE, TRUE)) {
             if (operation == WK_VXD_AUDIO_OPEN) {
@@ -698,6 +719,17 @@ ULONG WK_CDECL WkAudioPm(ULONG operation, ULONG selector, ULONG offset, ULONG vm
     }
     WkPoolFree(request);
     return result;
+}
+
+/* Called with the interrupt lock held. The presentation handle is
+ * independent of the PDO that owns the KS interface. */
+BOOLEAN WkAudioHasStreams(ULONG devnode)
+{
+    unsigned i;
+    if (!devnode) return FALSE;
+    for (i = 0; i < AUDIO_STREAMS; ++i)
+        if (streams[i].Devnode == devnode) return TRUE;
+    return FALSE;
 }
 
 /* PnP runs on a scheduler thread. Wait for any dispatched PM operation

@@ -6,6 +6,9 @@
 #include "host.h"
 #include "husb_bridge.h"
 #include "hpure.h"
+#include "h600pure.h"
+#include "../kernel/wdxpbus.h"
+#include "../kernel/wdxpeisabus.h"
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
 #include "htree.h"
@@ -31,6 +34,7 @@ static PDEVICE_OBJECT pdos[WH_MAX_PDOS];
 static BOOLEAN reserved[WH_MAX_PDOS];
 static ULONG reservedAt[WH_MAX_PDOS];
 static ULONG pdoCount, interfaceCount;
+static BOOLEAN interfacesInitialized;
 static KSPIN_LOCK publicationLock;
 static ULONG nextTunnelGrant;
 static WH_U32 pubQueued;              /* entries queued to publish or withdraw; read without the lock by WhPubPending */
@@ -211,62 +215,236 @@ PDEVICE_OBJECT WhBottomDevice(PDEVICE_OBJECT device)
     return pdo;
 }
 
+/* A request the host waits for. The nonpaged wait block holds the target
+ * reference and request storage until the sender and the completion
+ * routine have both released it. The last release frees a host-allocated
+ * IRP, and what a completed PnP request returned in pool that the sender
+ * did not take (a dispatch that completed the request and then raised). A
+ * forwarded caller-owned IRP remains the caller's responsibility. If
+ * wait-block allocation fails, the host returns
+ * STATUS_INSUFFICIENT_RESOURCES before calling the lower driver. */
 typedef struct {
     KEVENT Event;
-    BOOLEAN Completed;
+    WORK_QUEUE_ITEM Work;              /* a last release above APC_LEVEL with pool to free */
+    volatile long Refs;                /* the sender and the completion */
+    volatile BOOLEAN Completed;
+    volatile BOOLEAN Claimed;          /* the sender took what the request returned */
+    BOOLEAN OwnIrp;                    /* host-made: the last release frees it */
+    UCHAR Minor;                       /* a host-made PnP request's minor, else WH_SYNC_NOT_PNP */
+    PDEVICE_OBJECT Target;             /* referenced until the last release */
+    PIRP Irp;
+    volatile NTSTATUS Status;          /* published by the completion before it signals */
+    volatile ULONG_PTR Information;
 } WH_SYNC_IRP;
+
+#define WH_SYNC_NOT_PNP 0xff
+#define WH_SYNC_ALIGN(bytes) (((bytes) + 15) & ~(ULONG)15)
+/* Request storage after the block, aligned for any argument. */
+#define WH_SYNC_STORAGE(sync) ((PUCHAR)(sync) + WH_SYNC_ALIGN(sizeof(WH_SYNC_IRP)))
+
+static ULONG listBytes(PCM_RESOURCE_LIST list);
+
+/* A completed PnP request's result in pool that the sender did not take. */
+static BOOLEAN syncUnclaimedPool(WH_SYNC_IRP *sync)
+{
+    if (!sync->Completed || sync->Claimed || !NT_SUCCESS(sync->Status) || !sync->Information) return FALSE;
+    switch (sync->Minor) {
+    case IRP_MN_QUERY_ID:
+    case IRP_MN_QUERY_DEVICE_TEXT:
+    case IRP_MN_QUERY_BUS_INFORMATION:
+    case IRP_MN_QUERY_DEVICE_RELATIONS:
+    case IRP_MN_QUERY_RESOURCES:
+    case IRP_MN_QUERY_RESOURCE_REQUIREMENTS:
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void syncFree(WH_SYNC_IRP *sync)
+{
+    if (syncUnclaimedPool(sync)) {
+        if (sync->Minor == IRP_MN_QUERY_DEVICE_RELATIONS) {
+            PDEVICE_RELATIONS relations = (PDEVICE_RELATIONS)sync->Information;
+            ULONG i;
+            for (i = 0; i < relations->Count; ++i) ObDereferenceObject(relations->Objects[i]);
+        }
+        ExFreePool((PVOID)sync->Information);
+    }
+    if (sync->OwnIrp) IoFreeIrp(sync->Irp);
+    ObDereferenceObject(sync->Target);
+    WhFree(sync);
+}
+
+static VOID NTAPI syncFreeWork(PVOID context)
+{
+    syncFree(context);
+}
+
+/* Up to DISPATCH_LEVEL. A returned buffer may be paged pool: above
+ * APC_LEVEL a work item frees it and the block. */
+static void syncRelease(WH_SYNC_IRP *sync)
+{
+    if (WK_ADD_FETCH(&sync->Refs, -1)) return;
+    if (syncUnclaimedPool(sync) && KeGetCurrentIrql() > APC_LEVEL) {
+        ExInitializeWorkItem(&sync->Work, syncFreeWork, sync);
+        ExQueueWorkItem(&sync->Work, DelayedWorkQueue);
+        return;
+    }
+    syncFree(sync);
+}
 
 static NTSTATUS NTAPI syncDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 {
     WH_SYNC_IRP *sync = context;
-    (void)device; (void)irp;
+    (void)device;
+    sync->Status = irp->IoStatus.Status;
+    sync->Information = irp->IoStatus.Information;
     sync->Completed = TRUE;
     KeSetEvent(&sync->Event, IO_NO_INCREMENT, FALSE);
+    syncRelease(sync);
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
-static NTSTATUS callSync(PDEVICE_OBJECT device, PIRP irp, BOOLEAN *completed, BOOLEAN *pending)
+/* The block for irp to target, with extra bytes of request storage: the
+ * IRP is the block's from here on if ownIrp. NULL without memory. */
+static WH_SYNC_IRP *syncBlock(PDEVICE_OBJECT target, PIRP irp, BOOLEAN ownIrp, UCHAR minor, ULONG extra)
 {
-    WH_SYNC_IRP sync;
+    ULONG bytes = WH_SYNC_ALIGN(sizeof(WH_SYNC_IRP)) + extra;
+    WH_SYNC_IRP *sync = WhAlloc(NonPagedPool, bytes);
+    if (!sync) return NULL;
+    WhZero(sync, bytes);
+    if (!NT_SUCCESS(ObReferenceObjectByPointer(target, 0, NULL, KernelMode))) {
+        WhFree(sync);
+        return NULL;
+    }
+    KeInitializeEvent(&sync->Event, NotificationEvent, FALSE);
+    sync->Target = target;
+    sync->Irp = irp;
+    sync->OwnIrp = ownIrp;
+    sync->Minor = minor;
+    sync->Refs = 2;
+    return sync;
+}
+
+/* The sender's side; it consumes its reference to the block. The results
+ * (claim's copy back, the status and the information) are taken only if
+ * the request completed before the sender left. Otherwise they stay with
+ * the block for the last release. */
+static NTSTATUS callSync(WH_SYNC_IRP *sync, WH_SYNC_CLAIM claim, PVOID context,
+    ULONG_PTR *information, BOOLEAN *completed, BOOLEAN *pending)
+{
+    PDEVICE_OBJECT device = sync->Target;
+    PIRP irp = sync->Irp;
     WH_DRIVER *owner = WhHoldDriverIrp(device);
-    BOOLEAN waited;
-    KeInitializeEvent(&sync.Event, NotificationEvent, FALSE);
-    sync.Completed = FALSE;
-    IoSetCompletionRoutine(irp, syncDone, &sync, TRUE, TRUE, TRUE);
-    waited = (BOOLEAN)(IoCallDriver(device, irp) == STATUS_PENDING);
-    if (waited) KeWaitForSingleObject(&sync.Event, Executive, KernelMode, FALSE, NULL);
+    BOOLEAN waited = FALSE, returned = FALSE, done = FALSE;
+    NTSTATUS status = STATUS_UNSUCCESSFUL;
+    IoSetCompletionRoutine(irp, syncDone, sync, TRUE, TRUE, TRUE);
+    {
+        BOOLEAN marked = WhHostOutsideBegin();
+        __try {
+            if (IoGetNextIrpStackLocation(irp)->MajorFunction == IRP_MJ_POWER)
+                status = WhPoCallDriver(device, irp);
+            else
+                status = IoCallDriver(device, irp);
+            waited = (BOOLEAN)(status == STATUS_PENDING);
+            if (waited) KeWaitForSingleObject(&sync->Event, Executive, KernelMode, FALSE, NULL);
+            returned = TRUE;
+        } __finally {
+            WhHostOutsideEnd(marked);
+            done = sync->Completed;
+            WhDropDriverIrp(owner, (BOOLEAN)(!returned || waited || !done));
+            if (returned && done) {
+                status = sync->Status;
+                if (claim) claim(WH_SYNC_STORAGE(sync), context);
+                if (information) {
+                    *information = sync->Information;
+                    sync->Claimed = TRUE;
+                }
+            }
+            syncRelease(sync);
+        }
+    }
     if (pending) *pending = waited;
-    if (completed) *completed = sync.Completed;
-    WhDropDriverIrp(owner, (BOOLEAN)(waited || !sync.Completed));
-    return irp->IoStatus.Status;
+    if (completed) *completed = done;
+    return status;
+}
+
+NTSTATUS WhCallSyncSent(PDEVICE_OBJECT device, PIRP irp, BOOLEAN *sent)
+{
+    WH_SYNC_IRP *sync = syncBlock(device, irp, FALSE, WH_SYNC_NOT_PNP, 0);
+    *sent = (BOOLEAN)(sync != NULL);
+    if (!sync) return STATUS_INSUFFICIENT_RESOURCES;
+    return callSync(sync, NULL, NULL, NULL, NULL, NULL);
 }
 
 NTSTATUS WhCallSync(PDEVICE_OBJECT device, PIRP irp)
 {
-    return callSync(device, irp, NULL, NULL);
+    BOOLEAN sent;
+    return WhCallSyncSent(device, irp, &sent);
+}
+
+NTSTATUS WhCallOwned(PDEVICE_OBJECT device, PIRP irp, ULONG extra, WH_SYNC_FILL fill,
+    WH_SYNC_CLAIM claim, PVOID context)
+{
+    WH_SYNC_IRP *sync = syncBlock(device, irp, TRUE, WH_SYNC_NOT_PNP, extra);
+    if (!sync) {
+        IoFreeIrp(irp);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (fill) fill(WH_SYNC_STORAGE(sync), IoGetNextIrpStackLocation(irp), context);
+    return callSync(sync, claim, context, NULL, NULL, NULL);
 }
 
 static PDEVICE_OBJECT top(PDEVICE_OBJECT d) { while (d->AttachedDevice) d = d->AttachedDevice; return d; }
 
+static void capabilitiesBack(PVOID storage, PVOID caller)
+{
+    WhCopy(caller, storage, sizeof(DEVICE_CAPABILITIES));
+}
+
+/* The lower stack gets the block's copy of what it may read or write
+ * after the sender left: a capabilities query's structure, which may be
+ * on the caller's stack, and START_DEVICE's two resource lists, which PCI
+ * publication can replace and free. */
 static NTSTATUS sendPnp(PDEVICE_OBJECT device, UCHAR minor, PVOID arg1, PVOID arg2,
     ULONG_PTR *information, BOOLEAN *completed, BOOLEAN *pending)
 {
     PDEVICE_OBJECT t = top(device);
-    PIRP irp = IoAllocateIrp((CCHAR)(t->StackSize + 1), FALSE);
+    PIRP irp;
     PIO_STACK_LOCATION s;
-    NTSTATUS status;
+    WH_SYNC_IRP *sync;
+    PUCHAR storage;
+    ULONG first = 0, second = 0;
+    if (minor == IRP_MN_QUERY_CAPABILITIES && arg1) first = sizeof(DEVICE_CAPABILITIES);
+    if (minor == IRP_MN_START_DEVICE) {
+        if (arg1) first = listBytes(arg1);
+        if (arg2) second = listBytes(arg2);
+    }
+    irp = IoAllocateIrp((CCHAR)(t->StackSize + 1), FALSE);
     if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
     irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
     irp->IoStatus.Information = 0;
+    sync = syncBlock(t, irp, TRUE, minor, WH_SYNC_ALIGN(first) + second);
+    if (!sync) {
+        IoFreeIrp(irp);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    storage = WH_SYNC_STORAGE(sync);
     s = IoGetNextIrpStackLocation(irp);
     s->MajorFunction = IRP_MJ_PNP;
     s->MinorFunction = minor;
     s->Parameters.Others.Argument1 = arg1;
     s->Parameters.Others.Argument2 = arg2;
-    status = callSync(t, irp, completed, pending);
-    if (information) *information = irp->IoStatus.Information;
-    IoFreeIrp(irp);
-    return status;
+    if (first) {
+        WhCopy(storage, arg1, first);
+        s->Parameters.Others.Argument1 = storage;
+    }
+    if (second) {
+        WhCopy(storage + WH_SYNC_ALIGN(first), arg2, second);
+        s->Parameters.Others.Argument2 = storage + WH_SYNC_ALIGN(first);
+    }
+    return callSync(sync, minor == IRP_MN_QUERY_CAPABILITIES && first ? capabilitiesBack : NULL, arg1,
+                    information, completed, pending);
 }
 
 NTSTATUS WhSendPnp(PDEVICE_OBJECT device, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information)
@@ -285,7 +463,7 @@ NTSTATUS WhSendPower(PDEVICE_OBJECT device, UCHAR minor, POWER_STATE_TYPE type, 
     PDEVICE_OBJECT t = top(device);
     PIRP irp = IoAllocateIrp((CCHAR)(t->StackSize + 1), FALSE);
     PIO_STACK_LOCATION s;
-    NTSTATUS status;
+    WH_SYNC_IRP *sync;
     if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
     irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
     s = IoGetNextIrpStackLocation(irp);
@@ -294,9 +472,12 @@ NTSTATUS WhSendPower(PDEVICE_OBJECT device, UCHAR minor, POWER_STATE_TYPE type, 
     s->Parameters.Power.Type = type;
     s->Parameters.Power.State = state;
     s->Parameters.Power.ShutdownType = PowerActionNone;
-    status = WhCallSync(t, irp);
-    IoFreeIrp(irp);
-    return status;
+    sync = syncBlock(t, irp, TRUE, WH_SYNC_NOT_PNP, 0);
+    if (!sync) {
+        IoFreeIrp(irp);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    return callSync(sync, NULL, NULL, NULL, NULL, NULL);
 }
 
 /* For PnP and shutdown power requests with a bounded wait, the request is
@@ -338,7 +519,10 @@ static NTSTATUS NTAPI timedDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 static VOID NTAPI timedSend(PVOID context)
 {
     WH_TIMED *t = context;
-    IoCallDriver(t->Target, t->Irp);
+    if (IoGetNextIrpStackLocation(t->Irp)->MajorFunction == IRP_MJ_POWER)
+        WhPoCallDriver(t->Target, t->Irp);
+    else
+        IoCallDriver(t->Target, t->Irp);
     timedRelease(t);
 }
 
@@ -361,7 +545,7 @@ static NTSTATUS sendTimed(PDEVICE_OBJECT target, PIRP irp, ULONG seconds, ULONG_
     ExInitializeWorkItem(&timed->Item, timedSend, timed);
     ExQueueWorkItem(&timed->Item, CriticalWorkQueue);
     wait.QuadPart = -WK_S64C(10) * 1000 * 1000 * (LONGLONG)seconds;
-    if (KeWaitForSingleObject(&timed->Event, Executive, KernelMode, FALSE, &wait) == STATUS_SUCCESS) {
+    if (WhWaitForSingleObject(&timed->Event, Executive, KernelMode, FALSE, &wait) == STATUS_SUCCESS) {
         status = irp->IoStatus.Status;
         if (information) *information = irp->IoStatus.Information;
     }
@@ -617,6 +801,7 @@ NTSTATUS NTAPI WhPdoDispatch(PDEVICE_OBJECT device, PIRP irp)
     WH_PDO *pdo = device->DeviceExtension;
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
     NTSTATUS status;
+    if (device->DeviceType == FILE_DEVICE_CONTROLLER) return WhUsbHcDispatch(irp);
     switch (s->MajorFunction) {
     case IRP_MJ_PNP:
         if (pdo->UsbFunction && s->MinorFunction == IRP_MN_QUERY_INTERFACE)
@@ -630,7 +815,8 @@ NTSTATUS NTAPI WhPdoDispatch(PDEVICE_OBJECT device, PIRP irp)
                 if (pdo->Node) pdo->Node->Power = pdo->Power;
             }
             status = STATUS_SUCCESS;
-        } else status = irp->IoStatus.Status;
+        } else if (s->MinorFunction == IRP_MN_WAIT_WAKE) status = STATUS_NOT_SUPPORTED;
+        else status = irp->IoStatus.Status;
         break;
     case IRP_MJ_SYSTEM_CONTROL:
         status = irp->IoStatus.Status;
@@ -795,7 +981,7 @@ static NTSTATUS propertyOf(WH_NODE *n, DEVICE_REGISTRY_PROPERTY property, ULONG 
     if (!pdo || pdo->UsbFunction) return childProperty(n, property, length, buffer, result);
     switch (property) {
     case DevicePropertyDeviceDescription: case DevicePropertyFriendlyName:
-        return giveText(buffer, length, result, L"PCI device on the WINWDM host");
+        return giveText(buffer, length, result, L"PCI device on the RDC WinWDM host");
     case DevicePropertyHardwareID: return give(buffer, length, result, pdo->HardwareIds, multiBytes(pdo->HardwareIds));
     case DevicePropertyCompatibleIDs: return give(buffer, length, result, pdo->CompatibleIds, multiBytes(pdo->CompatibleIds));
     case DevicePropertyBootConfiguration: return give(buffer, length, result, pdo->Raw, pdo->ResourceBytes);
@@ -818,24 +1004,39 @@ static NTSTATUS propertyOf(WH_NODE *n, DEVICE_REGISTRY_PROPERTY property, ULONG 
     }
 }
 
+/* BusQueryDeviceID plus BusQueryInstanceID is the device instance ID. */
+NTSTATUS WhDeviceInstanceProperty(PDEVICE_OBJECT device, ULONG size, PVOID data, PULONG bytes)
+{
+    WH_NODE *n = WhNodeFromDevice(device);
+    WCHAR text[128 + 1 + 64];
+    NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
+    if (n && n->DeviceId[0] && n->InstanceId[0]) {
+        WhWcsCopy(text, n->DeviceId, sizeof(text) / sizeof(text[0]));
+        WhWcsAppend(text, L"\\", sizeof(text) / sizeof(text[0]));
+        WhWcsAppend(text, n->InstanceId, sizeof(text) / sizeof(text[0]));
+        status = giveText(data, size, bytes, text);
+    }
+    WhNodeRelease(n);
+    return status;
+}
+
 /* ------------------------------------------------------- registry keys */
 
 /* Devices\<key> under the host's service key (hpnp_pdo.c and hbus.c). */
-static NTSTATUS deviceKeyOf(WH_NODE *n, BOOLEAN hardware, PHANDLE key);
+static NTSTATUS deviceKeyOf(WH_NODE *n, BOOLEAN hardware, ACCESS_MASK access, PHANDLE key);
 
 NTSTATUS WhOpenDeviceKey(PDEVICE_OBJECT device, BOOLEAN hardware, ACCESS_MASK access, PHANDLE key)
 {
     WH_NODE *n = WhNodeFromDevice(device);
     NTSTATUS status;
-    (void)access;
     *key = NULL;
     if (!n) return STATUS_INVALID_DEVICE_REQUEST;
-    status = deviceKeyOf(n, hardware, key);
+    status = deviceKeyOf(n, hardware, access, key);
     WhNodeRelease(n);
     return status;
 }
 
-static NTSTATUS deviceKeyOf(WH_NODE *n, BOOLEAN hardware, PHANDLE key)
+static NTSTATUS deviceKeyOf(WH_NODE *n, BOOLEAN hardware, ACCESS_MASK access, PHANDLE key)
 {
     HANDLE root, devices, instance;
     NTSTATUS status;
@@ -845,12 +1046,45 @@ static NTSTATUS deviceKeyOf(WH_NODE *n, BOOLEAN hardware, PHANDLE key)
     status = WhOpenKey(&devices, root, L"Devices", TRUE);
     ZwClose(root);
     if (!NT_SUCCESS(status)) return status;
-    status = WhOpenKey(&instance, devices, n->KeyPath, TRUE);
+    status = WhOpenKeyAccess(&instance, devices, n->KeyPath, TRUE, hardware ? KEY_ALL_ACCESS : access);
     ZwClose(devices);
     if (!NT_SUCCESS(status)) return status;
     if (!hardware) { *key = instance; return status; }
-    status = WhOpenKey(key, instance, L"Device Parameters", TRUE);
+    status = WhOpenKeyAccess(key, instance, L"Device Parameters", TRUE, access);
     ZwClose(instance);
+    return status;
+}
+
+/* Record 0119: query the saved hosted instance root without creating it. */
+NTSTATUS NTAPI WhQueryDeviceInstanceNameProperty(PDEVICE_OBJECT pdo,
+    DEVICE_REGISTRY_PROPERTY property, ULONG length, PVOID data, PULONG result)
+{
+    WH_NODE *node;
+    HANDLE root, devices, instance;
+    NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
+    ULONG type;
+    if (property != DevicePropertyFriendlyName && property != DevicePropertyDeviceDescription)
+        return STATUS_INVALID_PARAMETER;
+    *result = 0;
+    node = WhNodeFromDevice(pdo);
+    if (!node) return status;
+    if (!node->KeyPath[0]) goto done;
+    status = WhOpenKeyAccess(&root, NULL, WhHostRegistryPath.Buffer, FALSE, KEY_QUERY_VALUE);
+    if (!NT_SUCCESS(status)) goto done;
+    status = WhOpenKeyAccess(&devices, root, L"Devices", FALSE, KEY_QUERY_VALUE);
+    ZwClose(root);
+    if (!NT_SUCCESS(status)) goto done;
+    status = WhOpenKeyAccess(&instance, devices, node->KeyPath, FALSE, KEY_QUERY_VALUE);
+    ZwClose(devices);
+    if (!NT_SUCCESS(status)) goto done;
+
+    *result = length;
+    status = WhQueryValue(instance, property == DevicePropertyFriendlyName ? L"FriendlyName" : L"DeviceDesc",
+        &type, data, result);
+    if (NT_SUCCESS(status) && type != REG_SZ) status = STATUS_OBJECT_NAME_NOT_FOUND;
+    ZwClose(instance);
+done:
+    WhNodeRelease(node);
     return status;
 }
 
@@ -861,7 +1095,7 @@ NTSTATUS NTAPI WhIoOpenDeviceRegistryKey(PDEVICE_OBJECT device, ULONG type, ACCE
 
 /* ------------------------------------------------------ device interfaces */
 
-static void guidText(PWCHAR out, const GUID *g, SIZE_T capacity)
+void WhGuidText(PWCHAR out, const GUID *g, SIZE_T capacity)
 {
     int i;
     out[0] = 0;
@@ -876,7 +1110,112 @@ static void guidText(PWCHAR out, const GUID *g, SIZE_T capacity)
     WhWcsAppend(out, L"}", capacity);
 }
 
-static void interfaceAddReg(WH_NODE *n, PCWSTR reference, HANDLE entry);
+static NTSTATUS interfaceAddReg(WH_NODE *n, PCWSTR reference, HANDLE entry, BOOLEAN level600);
+
+#define WH_INTERFACE_KEY_INFO (sizeof(KEY_BASIC_INFORMATION) + 256 * sizeof(WCHAR))
+#define WH_ADDREG_CHILD_DEPTH 5
+#define WH_COPY_BUFFER_MAX 65536UL
+
+static NTSTATUS growCopyBuffer(PUCHAR *buffer, PULONG size, ULONG required,
+    ULONG extra, NTSTATUS tooLong)
+{
+    PUCHAR grown;
+    if (required > WH_COPY_BUFFER_MAX - extra) return tooLong;
+    if (required + extra <= *size) return STATUS_BUFFER_OVERFLOW;
+    grown = WhAlloc(PagedPool, required + extra);
+    if (!grown) return STATUS_INSUFFICIENT_RESOURCES;
+    WhFree(*buffer);
+    *buffer = grown;
+    *size = required + extra;
+    return STATUS_SUCCESS;
+}
+
+/* Reserve a WCHAR for the terminator used by WhOpenKey. */
+static NTSTATUS enumerateCopyKey(HANDLE key, ULONG index, PUCHAR *buffer, PULONG size)
+{
+    ULONG got;
+    NTSTATUS status;
+    do {
+        status = ZwEnumerateKey(key, index, KeyBasicInformation, *buffer,
+            *size - sizeof(WCHAR), &got);
+        if (status != STATUS_BUFFER_OVERFLOW && status != STATUS_BUFFER_TOO_SMALL) return status;
+        status = growCopyBuffer(buffer, size, got, sizeof(WCHAR), STATUS_NAME_TOO_LONG);
+    } while (NT_SUCCESS(status));
+    return status;
+}
+
+/* Share the buffer across the walk, including any growth for long names.
+ * A deleted child shifts the next child into its index. */
+static void deleteInterfaceChildren(HANDLE entry, PUCHAR *buffer, PULONG size, ULONG depth, ULONG limit)
+{
+    ULONG index = 0;
+    HANDLE child;
+    NTSTATUS status;
+    if (depth == limit) return;
+    while (NT_SUCCESS(enumerateCopyKey(entry, index, buffer, size))) {
+        KEY_BASIC_INFORMATION *info = (KEY_BASIC_INFORMATION *)*buffer;
+        info->Name[info->NameLength / sizeof(WCHAR)] = 0;
+        status = WhOpenKey(&child, entry, info->Name, FALSE);
+        if (NT_SUCCESS(status)) {
+            deleteInterfaceChildren(child, buffer, size, depth + 1, limit);
+            status = ZwDeleteKey(child);
+            ZwClose(child);
+        }
+        if (!NT_SUCCESS(status)) ++index;
+    }
+}
+
+static void deleteInterfaceTreeChildren(HANDLE entry, ULONG limit)
+{
+    ULONG size = WH_INTERFACE_KEY_INFO;
+    PUCHAR buffer = WhAlloc(PagedPool, size);
+    if (!buffer) return;
+    deleteInterfaceChildren(entry, &buffer, &size, 0, limit);
+    WhFree(buffer);
+}
+
+/* A previous boot may have copied names longer than the legacy AddReg
+ * copy could hold, even if this boot starts with 6.00 disabled. */
+void WhDeleteInterfaceChildren(HANDLE entry)
+{
+    deleteInterfaceTreeChildren(entry, ~0UL);
+}
+
+static void rollbackInterface(HANDLE entry, ULONG index)
+{
+    static const PCWSTR values[] = { L"CategoryGuid", L"Target", L"Category", L"Path" };
+    UNICODE_STRING name;
+    NTSTATUS status, cleanup = STATUS_SUCCESS;
+    ULONG i;
+
+    deleteInterfaceTreeChildren(entry, WH_ADDREG_CHILD_DEPTH);
+    status = ZwDeleteKey(entry);
+    if (NT_SUCCESS(status)) return;
+    /* Include-nonactive enumeration requires CategoryGuid, and Target or
+     * Identity: without CategoryGuid and Target the entry is not listed. */
+    for (i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
+        NTSTATUS removed;
+        RtlInitUnicodeString(&name, values[i]);
+        removed = ZwDeleteValueKey(entry, &name);
+        if (!NT_SUCCESS(removed) && removed != STATUS_OBJECT_NAME_NOT_FOUND)
+            cleanup = removed;
+    }
+    {
+        static volatile LONG logged;
+        if (!logged && WhInterlockedAdd(&logged, 1) == 1)
+            WhLog("host: interface %u rollback left a registry key (delete %x, value cleanup %x)\n",
+                index, status, cleanup);
+    }
+}
+
+#define WH_INTERFACE_TARGET_LEGACY 160
+#define WH_INTERFACE_TARGET_CHARS (sizeof(((WH_NODE *)0)->Name) / sizeof(WCHAR) + 1 + WH600_REFERENCE_MAX)
+
+static ULONG interfaceReadBytes(ULONG legacyBytes)
+{
+    return Wh600InterfaceReadBytes(WhApproximate600 && WhSystemLevel == WH_LEVEL_600,
+        WH_INTERFACE_TARGET_CHARS, legacyBytes);
+}
 
 static int WhStrICmpW(PCWSTR a, PCWSTR b)
 {
@@ -886,94 +1225,352 @@ static int WhStrICmpW(PCWSTR a, PCWSTR b)
     }
 }
 
-/* Interfaces get \DosDevices\WDMIF<n> links to "<PDO name>\<reference>"; the
- * host lists them under its Interfaces key for user-mode clients. */
-static NTSTATUS registerInterfaceOf(WH_NODE *n, CONST GUID *category, PUNICODE_STRING reference, PUNICODE_STRING link);
+/* The numeric link is opaque to drivers (WDK IoRegisterDeviceInterface).
+ * Persist its identity separately from the PDO object name, which can
+ * change between enumerations. A USB node without a stable instance ID
+ * has an attachment-local key and must not inherit another boot's link. */
+typedef struct {
+    GUID Category;
+    ULONG Transient;
+    WCHAR Device[160], DeviceId[128], Reference[WH600_REFERENCE_MAX + 1];
+} WH_INTERFACE_ID;
 
-NTSTATUS NTAPI WhIoRegisterDeviceInterface(PDEVICE_OBJECT device, CONST GUID *category,
-                                           PUNICODE_STRING reference, PUNICODE_STRING link)
+static NTSTATUS readInterfaceId(HANDLE entry, WH_INTERFACE_ID *id)
 {
-    WH_NODE *n = WhNodeFromDevice(device);
+    ULONG bytes = sizeof(*id), type;
+    NTSTATUS status = WhQueryValue(entry, L"Identity", &type, id, &bytes);
+    if (status == STATUS_BUFFER_OVERFLOW || status == STATUS_BUFFER_TOO_SMALL ||
+        (NT_SUCCESS(status) && (type != REG_BINARY || bytes != sizeof(*id) ||
+         id->Transient > 1 || !id->Device[0] || id->Device[159] || id->DeviceId[127] || id->Reference[WH600_REFERENCE_MAX])))
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    return status;
+}
+
+static NTSTATUS clearInterfaceValue(HANDLE entry, PCWSTR name)
+{
+    UNICODE_STRING value;
     NTSTATUS status;
-    if (!n || !link || !category) { WhNodeRelease(n); return STATUS_INVALID_DEVICE_REQUEST; }
-    status = registerInterfaceOf(n, category, reference, link);
-    WhNodeRelease(n);
+    RtlInitUnicodeString(&value, name);
+    status = ZwDeleteValueKey(entry, &value);
+    return status == STATUS_OBJECT_NAME_NOT_FOUND ? STATUS_SUCCESS : status;
+}
+
+/* A transient instance may have a driver's Device Parameters below it. */
+static NTSTATUS deleteInterfaceKey(HANDLE key)
+{
+    WhDeleteInterfaceChildren(key);
+    return ZwDeleteKey(key);
+}
+
+static NTSTATUS resetInterfaces(HANDLE list)
+{
+    ULONG slot, limit = 0;
+    NTSTATUS status;
+    for (slot = 0;; ++slot) {
+        ULONG raw[(sizeof(KEY_BASIC_INFORMATION) + 80) / sizeof(ULONG)];
+        KEY_BASIC_INFORMATION *info = (KEY_BASIC_INFORMATION *)raw;
+        WCHAR name[40] = L"\\DosDevices\\WDMIF";
+        ULONG bytes, index, prefix = (ULONG)WhWcsLen(name);
+        HANDLE entry;
+        UNICODE_STRING link;
+        WH_INTERFACE_ID id;
+        status = ZwEnumerateKey(list, slot, KeyBasicInformation, info, sizeof(raw), &bytes);
+        if (status == STATUS_NO_MORE_ENTRIES) break;
+        if (status == STATUS_BUFFER_OVERFLOW || status == STATUS_BUFFER_TOO_SMALL) continue;
+        if (!NT_SUCCESS(status)) return status;
+        if (info->NameLength > 10 * sizeof(WCHAR)) continue;
+        WhCopy(name + prefix, info->Name, info->NameLength);
+        name[prefix + info->NameLength / sizeof(WCHAR)] = 0;
+        if (!WhInterfaceNumber(name, WhWcsLen(name), &index)) continue;
+        /* A key no registration can have made is left alone, so that it
+         * does not keep every later registration of the boot from working. */
+        if (index >= ((ULONG)-1 / 2 - 1) / 28) {
+            WhLog("host: interface key %u out of range, skipped\n", index);
+            continue;
+        }
+        status = WhOpenKey(&entry, list, name + prefix, FALSE);
+        if (!NT_SUCCESS(status)) return status;
+        RtlInitUnicodeString(&link, name);
+        IoDeleteSymbolicLink(&link);
+        status = clearInterfaceValue(entry, L"Target");
+        if (NT_SUCCESS(status)) status = clearInterfaceValue(entry, L"Enabled");
+        if (NT_SUCCESS(status)) {
+            status = readInterfaceId(entry, &id);
+            if (status == STATUS_OBJECT_NAME_NOT_FOUND) status = STATUS_SUCCESS;
+            else if (NT_SUCCESS(status) && id.Transient) {
+                status = deleteInterfaceKey(entry);
+                if (NT_SUCCESS(status)) {
+                    /* Enumeration positions shifted when the key was removed. */
+                    ZwClose(entry);
+                    --slot;
+                    continue;
+                }
+                WhLog("host: stale transient interface %u cleanup -> %x\n", index, status);
+                status = STATUS_SUCCESS;
+            }
+        }
+        ZwClose(entry);
+        if (!NT_SUCCESS(status)) return status;
+        if (index >= limit) limit = index + 1;
+    }
+    interfaceCount = limit;
+    return STATUS_SUCCESS;
+}
+
+void WhInitInterfaces(HANDLE root)
+{
+    HANDLE list;
+    NTSTATUS status = WhInterfaceLockAcquire();
+    if (!NT_SUCCESS(status)) {
+        WhLog("host: interface reset -> %x\n", status);
+        return;
+    }
+    if (!interfacesInitialized) {
+        status = WhOpenKey(&list, root, L"Interfaces", FALSE);
+        if (NT_SUCCESS(status)) {
+            status = resetInterfaces(list);
+            ZwClose(list);
+        }
+        interfacesInitialized = NT_SUCCESS(status) || status == STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    WhInterfaceLockRelease();
+    if (!NT_SUCCESS(status) && status != STATUS_OBJECT_NAME_NOT_FOUND)
+        WhLog("host: interface reset -> %x\n", status);
+}
+
+static BOOLEAN sameInterfaceText(PCWSTR a, PCWSTR b)
+{
+    UNICODE_STRING left, right;
+    RtlInitUnicodeString(&left, a);
+    RtlInitUnicodeString(&right, b);
+    return RtlEqualUnicodeString(&left, &right, TRUE);
+}
+
+static NTSTATUS findInterface(HANDLE list, const WH_INTERFACE_ID *id, PULONG index, PHANDLE entry)
+{
+    for (*index = 0; *index < interfaceCount; ++*index) {
+        WCHAR key[12] = L"";
+        WH_INTERFACE_ID old;
+        NTSTATUS status;
+        WhWcsAppendDec(key, *index, 12);
+        status = WhOpenKey(entry, list, key, FALSE);
+        if (status == STATUS_OBJECT_NAME_NOT_FOUND) continue;
+        if (!NT_SUCCESS(status)) return status;
+        status = readInterfaceId(*entry, &old);
+        if (NT_SUCCESS(status) && old.Transient == id->Transient &&
+            RtlCompareMemory(&old.Category, &id->Category, sizeof(GUID)) == sizeof(GUID) &&
+            sameInterfaceText(old.Device, id->Device) && sameInterfaceText(old.DeviceId, id->DeviceId) &&
+            sameInterfaceText(old.Reference, id->Reference)) return STATUS_OBJECT_NAME_EXISTS;
+        ZwClose(*entry);
+        if (!NT_SUCCESS(status) && status != STATUS_OBJECT_NAME_NOT_FOUND) return status;
+    }
+    *entry = NULL;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS readInterfaceTarget(HANDLE entry, PWCHAR target, ULONG capacity)
+{
+    ULONG bytes = capacity, type;
+    NTSTATUS status = WhQueryValue(entry, L"Target", &type, target, &bytes);
+    if (NT_SUCCESS(status) &&
+        (type != REG_SZ || !bytes || (bytes & 1) || target[bytes / 2 - 1]))
+        return STATUS_DATA_ERROR;
     return status;
 }
 
 static NTSTATUS registerInterfaceOf(WH_NODE *n, CONST GUID *category, PUNICODE_STRING reference, PUNICODE_STRING link)
 {
-    WCHAR name[40], target[160], guid[40], path[40];
-    HANDLE root, list, entry;
-    ULONG index;
+    WCHAR name[40], target[WH_INTERFACE_TARGET_CHARS], guid[40], path[40], key[12] = L"";
+    WH_INTERFACE_ID id;
+    HANDLE root, list, entry = NULL;
+    UNICODE_STRING t, out;
+    ULONG index, zero = 0, previousEnabled = 0, referenceChars = 0, targetChars = WH_INTERFACE_TARGET_LEGACY;
+    BOOLEAN level600 = (BOOLEAN)(WhApproximate600 && WhSystemLevel == WH_LEVEL_600);
     NTSTATUS status;
+    BOOLEAN exists, bind = TRUE;
+    WhZero(&id, sizeof(id));
+    WhZero(&out, sizeof(out));
     /* A link needs a name to point at: a PDO with none cannot have one. */
-    if (!n->Name[0]) { WhLog("host: node %u has no name for an interface\n", n->Number); return STATUS_INVALID_DEVICE_REQUEST; }
-    index = interfaceCount++;
+    if (!n->Name[0] || !n->KeyPath[0]) {
+        WhLog("host: node %u has no name for an interface\n", n->Number);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+    if (level600) targetChars = WH_INTERFACE_TARGET_CHARS;
+    if (reference && reference->Length) {
+        referenceChars = reference->Length / sizeof(WCHAR);
+        if (level600) {
+            if (reference->Length % sizeof(WCHAR) || reference->Length > reference->MaximumLength)
+                return STATUS_INVALID_PARAMETER;
+            if (referenceChars > WH600_REFERENCE_MAX) return STATUS_NAME_TOO_LONG;
+            if (!Wh600ReferenceValid(reference->Buffer, referenceChars)) return STATUS_INVALID_PARAMETER;
+        } else if ((reference->Length & 1) || reference->Length > reference->MaximumLength ||
+                   !Wh600ReferenceValid(reference->Buffer, referenceChars))
+            return STATUS_INVALID_DEVICE_REQUEST;
+        WhCopy(id.Reference, reference->Buffer, reference->Length);
+    }
+    id.Category = *category;
+    id.Transient = n->AttachmentKey;
+    WhWcsCopy(id.Device, id.Transient ? n->Name : n->KeyPath, 160);
+    WhWcsCopy(id.DeviceId, n->DeviceId, 128);
+    WhWcsCopy(target, n->Name, targetChars);
+    if (referenceChars) {
+        WhWcsAppend(target, L"\\", targetChars);
+        t.Buffer = target;
+        t.Length = (USHORT)(WhWcsLen(target) * sizeof(WCHAR));
+        t.MaximumLength = (USHORT)((targetChars - 1) * sizeof(WCHAR));
+        status = RtlAppendUnicodeStringToString(&t, reference);
+        if (!NT_SUCCESS(status)) return status;
+        target[t.Length / sizeof(WCHAR)] = 0;
+    }
+    status = WhOpenKey(&root, NULL, WhHostRegistryPath.Buffer, TRUE);
+    if (!NT_SUCCESS(status)) return status;
+    status = WhOpenKey(&list, root, L"Interfaces", TRUE);
+    ZwClose(root);
+    if (!NT_SUCCESS(status)) return status;
+    if (!interfacesInitialized) {
+        status = resetInterfaces(list);
+        if (!NT_SUCCESS(status)) goto done;
+        interfacesInitialized = TRUE;
+    }
+    status = findInterface(list, &id, &index, &entry);
+    if (!NT_SUCCESS(status)) { entry = NULL; goto done; }
+    exists = status == STATUS_OBJECT_NAME_EXISTS;
+    if (!exists && index >= ((ULONG)-1 / 2 - 1) / 28) {
+        status = STATUS_INTEGER_OVERFLOW;
+        goto done;
+    }
     WhWcsCopy(name, L"\\DosDevices\\WDMIF", 40);
     WhWcsAppendDec(name, index, 40);
-    WhWcsCopy(target, n->Name, 160);
-    if (reference && reference->Length) {
-        UNICODE_STRING t;
-        WhWcsAppend(target, L"\\", 160);
-        t.Buffer = target; t.Length = (USHORT)(WhWcsLen(target) * 2); t.MaximumLength = sizeof(target) - 2;
-        RtlAppendUnicodeStringToString(&t, reference);
-        target[t.Length / 2] = 0;
-    }
-    link->Length = (USHORT)(WhWcsLen(name) * 2);
-    link->MaximumLength = link->Length + 2;
-    link->Buffer = ExAllocatePool(PagedPool, link->MaximumLength);
-    if (!link->Buffer) return STATUS_INSUFFICIENT_RESOURCES;
-    WhCopy(link->Buffer, name, link->MaximumLength);
-    status = WhOpenKey(&root, NULL, WhHostRegistryPath.Buffer, TRUE);
-    if (NT_SUCCESS(status)) {
-        if (NT_SUCCESS(WhOpenKey(&list, root, L"Interfaces", TRUE))) {
-            WCHAR key[12] = L"";
-            WhWcsAppendDec(key, index, 12);
-            if (NT_SUCCESS(WhOpenKey(&entry, list, key, TRUE))) {
-                guidText(guid, category, 40);
-                WhWcsCopy(path, L"\\\\.\\WDMIF", 40);
-                WhWcsAppendDec(path, index, 40);
-                WhSetValue(entry, L"Category", REG_SZ, guid, (ULONG)(WhWcsLen(guid) + 1) * 2);
-                WhSetValue(entry, L"CategoryGuid", REG_BINARY, category, sizeof(GUID));
-                WhSetValue(entry, L"Path", REG_SZ, path, (ULONG)(WhWcsLen(path) + 1) * 2);
-                WhSetValue(entry, L"Target", REG_SZ, target, (ULONG)(WhWcsLen(target) + 1) * 2);
-                if (n->Function)
-                    WhSetValue(entry, L"Driver", REG_SZ, n->Function->Service, (ULONG)(WhWcsLen(n->Function->Service) + 1) * 2);
-                {
-                    ULONG zero = 0;
-                    WhSetValue(entry, L"Enabled", REG_DWORD, &zero, 4);
-                    if (reference && reference->Length) {
-                        WCHAR ref[64];
-                        ULONG chars = reference->Length / 2u < 63 ? reference->Length / 2u : 63;
-                        WhCopy(ref, reference->Buffer, chars * 2);
-                        ref[chars] = 0;
-                        WhSetValue(entry, L"Reference", REG_SZ, ref, (chars + 1) * 2);
-                        interfaceAddReg(n, ref, entry);
-                    }
-                }
-                ZwClose(entry);
+    RtlInitUnicodeString(&out, name);
+    out.Buffer = ExAllocatePool(PagedPool, out.MaximumLength);
+    if (!out.Buffer) { status = STATUS_INSUFFICIENT_RESOURCES; goto done; }
+    WhCopy(out.Buffer, name, out.MaximumLength);
+    if (exists) {
+        WCHAR previous[WH_INTERFACE_TARGET_CHARS];
+        status = readInterfaceTarget(entry, previous, sizeof(previous));
+        if (NT_SUCCESS(status)) {
+            ULONG bytes = sizeof(previousEnabled);
+            bind = !sameInterfaceText(previous, target);
+            if (bind) {
+                status = WhQueryValue(entry, L"Enabled", NULL, &previousEnabled, &bytes);
+                if (!NT_SUCCESS(status) && status != STATUS_OBJECT_NAME_NOT_FOUND) goto done;
             }
-            ZwClose(list);
+        } else if (status != STATUS_OBJECT_NAME_NOT_FOUND) goto done;
+        if (level600) {
+            /* The entry may come from a boot with the 6.00 answer off,
+             * whose registration with no reference wrote no Reference: the
+             * property reader needs it, the empty string too. */
+            status = WhSetValue(entry, L"Reference", REG_SZ, id.Reference,
+                (ULONG)(WhWcsLen(id.Reference) + 1) * sizeof(WCHAR));
+            if (NT_SUCCESS(status))
+                status = WhSetValue(entry, L"PropertyInstance", REG_SZ, n->KeyPath,
+                    (ULONG)(WhWcsLen(n->KeyPath) + 1) * sizeof(WCHAR));
+            if (!NT_SUCCESS(status)) goto done;
         }
-        ZwClose(root);
+    } else {
+        WhWcsAppendDec(key, index, 12);
+        status = WhOpenKey(&entry, list, key, TRUE);
+        if (!NT_SUCCESS(status)) { entry = NULL; goto done; }
+        WhGuidText(guid, category, 40);
+        WhWcsCopy(path, L"\\\\.\\WDMIF", 40);
+        WhWcsAppendDec(path, index, 40);
+        status = WhSetValue(entry, L"Category", REG_SZ, guid, (ULONG)(WhWcsLen(guid) + 1) * 2);
+        /* Under 6.00 CategoryGuid and Target are published last, below. */
+        if (NT_SUCCESS(status) && !level600)
+            status = WhSetValue(entry, L"CategoryGuid", REG_BINARY, category, sizeof(GUID));
+        if (NT_SUCCESS(status)) status = WhSetValue(entry, L"Path", REG_SZ, path, (ULONG)(WhWcsLen(path) + 1) * 2);
+        if (NT_SUCCESS(status) && n->Function)
+            status = WhSetValue(entry, L"Driver", REG_SZ, n->Function->Service, (ULONG)(WhWcsLen(n->Function->Service) + 1) * 2);
+        if (NT_SUCCESS(status) && (id.Reference[0] || level600))
+            status = WhSetValue(entry, L"Reference", REG_SZ, id.Reference, (ULONG)(WhWcsLen(id.Reference) + 1) * 2);
+        if (NT_SUCCESS(status) && level600)
+            status = WhSetValue(entry, L"PropertyInstance", REG_SZ, n->KeyPath,
+                (ULONG)(WhWcsLen(n->KeyPath) + 1) * sizeof(WCHAR));
+        if (NT_SUCCESS(status)) {
+            if (level600) status = interfaceAddReg(n, id.Reference, entry, TRUE);
+            else if (id.Reference[0]) interfaceAddReg(n, id.Reference, entry, FALSE);
+        }
+        if (NT_SUCCESS(status) && level600)
+            status = WhSetValue(entry, L"CategoryGuid", REG_BINARY, category, sizeof(GUID));
+        if (!NT_SUCCESS(status)) goto rollback;
+    }
+    if (bind) {
+        status = WhSetValue(entry, L"Enabled", REG_DWORD, &zero, sizeof(zero));
+        if (!NT_SUCCESS(status)) goto rollback;
+        status = WhSetValue(entry, L"Target", REG_SZ, target, (ULONG)(WhWcsLen(target) + 1) * 2);
+        if (!NT_SUCCESS(status)) {
+            if (exists && previousEnabled)
+                WhSetValue(entry, L"Enabled", REG_DWORD, &previousEnabled, sizeof(previousEnabled));
+            goto rollback;
+        }
+        if (exists) {
+            /* Notification lookup takes a spin lock, so use the stack name. */
+            RtlInitUnicodeString(&t, name);
+            IoDeleteSymbolicLink(&t);
+            if (previousEnabled && WkNoticeRemoval(&t)) WhNoticesPending();
+        }
+    }
+    if (!exists) {
+        /* An index becomes visible only after the whole entry is valid. */
+        status = WhSetValue(entry, L"Identity", REG_BINARY, &id, sizeof(id));
+        if (!NT_SUCCESS(status)) goto rollback;
+        interfaceCount = index + 1;
     }
     {
-        UNICODE_STRING l, t;
+        UNICODE_STRING l;
         RtlInitUnicodeString(&l, name);
         RtlInitUnicodeString(&t, target);
-        WhLog("host: interface %G %Z -> %Z\n", category, &l, &t);
+        WhLog("host: interface %G %wZ -> %wZ\n", category, &l, &t);
     }
-    n->Interfaces++;
-    if (n->HostPdo) n->HostPdo->Interfaces++;
-    return STATUS_SUCCESS;
+    *link = out;
+    out.Buffer = NULL;
+    status = exists ? STATUS_OBJECT_NAME_EXISTS : STATUS_SUCCESS;
+    goto done;
+
+rollback:
+    if (!exists) {
+        WhLog("host: interface %u registration failed (%x)\n", index, status);
+        rollbackInterface(entry, index);
+    }
+done:
+    WhFree(out.Buffer);
+    if (entry) ZwClose(entry);
+    ZwClose(list);
+    return status;
+}
+
+NTSTATUS NTAPI WhIoRegisterDeviceInterface(PDEVICE_OBJECT device, CONST GUID *category,
+                                           PUNICODE_STRING reference, PUNICODE_STRING link)
+{
+    WH_NODE *n;
+    NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
+    if (!link) return status;
+    WhZero(link, sizeof(*link));
+    if (!device || !category) return status;
+    n = WhNodeFromDevice(device);
+    if (!n || n->Pdo != device) {
+        WhNodeRelease(n);
+        return status;
+    }
+    status = WhInterfaceLockAcquire();
+    if (!NT_SUCCESS(status)) {
+        WhNodeRelease(n);
+        return status;
+    }
+    status = !n->Gone && !n->RemoveComplete ? registerInterfaceOf(n, category, reference, link) :
+        STATUS_INVALID_DEVICE_REQUEST;
+    WhInterfaceLockRelease();
+    WhNodeRelease(n);
+    return status;
 }
 
 static NTSTATUS setInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
 {
-    WCHAR key[12], target[160], own[40];
+    WCHAR key[12], target[WH_INTERFACE_TARGET_CHARS + 1], own[40];
     HANDLE root, list, entry;
-    ULONG index, bytes = sizeof(target) - 2, type, flag = enable, before = 0, beforeBytes = 4, n;
+    ULONG index, type, flag = enable, before = 0, beforeBytes = 4, n;
+    /* The whole target registration can write, its terminator included. */
+    ULONG bytes = interfaceReadBytes(WH_INTERFACE_TARGET_LEGACY * sizeof(WCHAR));
     UNICODE_STRING t, name;
     GUID category;
     BOOLEAN told = FALSE;
@@ -994,12 +1591,19 @@ static NTSTATUS setInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
     status = WhOpenKey(&entry, list, key, FALSE);
     ZwClose(list);
     if (!NT_SUCCESS(status)) return status;
-    status = WhQueryValue(entry, L"Target", &type, target, &bytes);
+    status = readInterfaceTarget(entry, target, bytes);
     if (NT_SUCCESS(status)) {
-        target[bytes / 2] = 0;
         RtlInitUnicodeString(&t, target);
         status = WhQueryValue(entry, L"Enabled", &type, &before, &beforeBytes);
         if (status == STATUS_OBJECT_NAME_NOT_FOUND) status = STATUS_SUCCESS;    /* never enabled */
+        else if (NT_SUCCESS(status) && (type != REG_DWORD || beforeBytes != 4))   /* a REG_DWORD */
+            status = STATUS_DATA_ERROR;
+        /* WDK IoSetDeviceInterfaceState: redundant requests leave the link
+         * and notification state alone. NAME_EXISTS is an NT success code. */
+        if (NT_SUCCESS(status) && !before == !enable) {
+            ZwClose(entry);
+            return enable ? STATUS_OBJECT_NAME_EXISTS : STATUS_OBJECT_NAME_NOT_FOUND;
+        }
         n = sizeof(category);
         if (NT_SUCCESS(status)) status = WhQueryValue(entry, L"CategoryGuid", &type, &category, &n);
         if (NT_SUCCESS(status) && n != sizeof(category)) status = STATUS_OBJECT_NAME_NOT_FOUND;
@@ -1016,7 +1620,7 @@ static NTSTATUS setInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
             IoDeleteSymbolicLink(&name);
             if (before) IoCreateSymbolicLink(&name, &t);
         }
-        WhLog("host: interface %Z %s (%x)\n", &name, enable ? "enabled" : "disabled", status);
+        WhLog("host: interface %wZ %s (%x)\n", &name, enable ? "enabled" : "disabled", status);
     }
     if (NT_SUCCESS(status) && !before != !enable) {
         if (enable) {
@@ -1037,27 +1641,52 @@ static NTSTATUS setInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
 NTSTATUS NTAPI WhIoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
 {
     NTSTATUS status;
-    KeWaitForSingleObject(&WhInterfaceLock, Executive, KernelMode, FALSE, NULL);
+    status = WhInterfaceLockAcquire();
+    if (!NT_SUCCESS(status)) return status;
     status = setInterfaceState(link, enable);
-    KeSetEvent(&WhInterfaceLock, IO_NO_INCREMENT, FALSE);
+    WhInterfaceLockRelease();
     return status;
 }
 
-/* Reads one Interfaces entry: category, target, enabled. */
-static BOOLEAN interfaceEntry(HANDLE list, ULONG index, GUID *category, PWCHAR target, ULONG *enabled)
+/* Reads one Interfaces entry: category, target, enabled. A persistent
+ * registration the boot reset unbound (its Target cleared, since device
+ * names change between boots) is still read, inactive, with no target:
+ * IoGetDeviceInterfaces lists it under DEVICE_INTERFACE_INCLUDE_NONACTIVE
+ * (WDK) until its driver registers it again. *bound tells the two apart;
+ * where WANTKEY is given, *MINE tells whether an unbound entry's identity
+ * names that device: its key path and its device ID, both of which the
+ * registration kept (a PCI location's key path alone may since name
+ * another device), to match a PDO filter. */
+static BOOLEAN interfaceEntry(HANDLE list, ULONG index, GUID *category, PWCHAR target, ULONG *enabled,
+                              BOOLEAN *bound, WH_INTERFACE_ID *id, PCWSTR wantKey, PCWSTR wantId, BOOLEAN *mine)
 {
     WCHAR key[12] = L"";
     HANDLE entry;
-    ULONG type, n = sizeof(GUID), t = 158 * 2;
+    ULONG type, n = sizeof(GUID), t = interfaceReadBytes(WH_INTERFACE_TARGET_LEGACY * sizeof(WCHAR));
+    NTSTATUS status;
     BOOLEAN ok;
     WhWcsAppendDec(key, index, 12);
-    if (!NT_SUCCESS(WhOpenKey(&entry, list, key, FALSE))) return FALSE;
-    ok = NT_SUCCESS(WhQueryValue(entry, L"CategoryGuid", &type, category, &n)) && n == sizeof(GUID) &&
-         NT_SUCCESS(WhQueryValue(entry, L"Target", &type, target, &t));
-    if (ok) target[t / 2] = 0;
-    n = 4;
+    *bound = FALSE;
     *enabled = 0;
-    WhQueryValue(entry, L"Enabled", &type, enabled, &n);
+    if (mine) *mine = FALSE;
+    if (!NT_SUCCESS(WhOpenKey(&entry, list, key, FALSE))) return FALSE;
+    ok = NT_SUCCESS(WhQueryValue(entry, L"CategoryGuid", &type, category, &n)) && n == sizeof(GUID);
+    if (ok) {
+        status = readInterfaceTarget(entry, target, t);
+        *bound = NT_SUCCESS(status);
+        if (status == STATUS_OBJECT_NAME_NOT_FOUND) {
+            /* Identity is written last: a half-made entry has none. */
+            ok = id && NT_SUCCESS(readInterfaceId(entry, id)) && !id->Transient;
+            if (ok && wantKey && mine)
+                *mine = (BOOLEAN)(wantKey[0] && sameInterfaceText(id->Device, wantKey) &&
+                                  sameInterfaceText(id->DeviceId, wantId));
+            target[0] = 0;
+        } else ok = *bound;
+    }
+    if (ok && *bound) {
+        n = 4;
+        WhQueryValue(entry, L"Enabled", &type, enabled, &n);
+    }
     ZwClose(entry);
     return ok;
 }
@@ -1071,21 +1700,59 @@ static HANDLE openInterfaceList(void)
     return list;
 }
 
+/* Once the PDO leaves the tree its attachment-local keys have no owner.
+ * Keep the boot's high-water index so a stale link cannot open a new PDO. */
+void WhRetireTransientInterfaces(WH_NODE *node)
+{
+    HANDLE list;
+    ULONG i;
+    if (!node->AttachmentKey) return;
+    if (!NT_SUCCESS(WhInterfaceLockAcquire())) {
+        WhLog("host: transient interfaces of node %u not retired\n", node->Number);
+        return;
+    }
+    list = openInterfaceList();
+    if (list) {
+        for (i = 0; i < interfaceCount; ++i) {
+            WCHAR key[12] = L"", name[40] = L"\\DosDevices\\WDMIF";
+            WH_INTERFACE_ID id;
+            HANDLE entry;
+            NTSTATUS status;
+            WhWcsAppendDec(key, i, 12);
+            if (!NT_SUCCESS(WhOpenKey(&entry, list, key, FALSE))) continue;
+            if (NT_SUCCESS(readInterfaceId(entry, &id)) && id.Transient &&
+                sameInterfaceText(id.Device, node->Name)) {
+                UNICODE_STRING link;
+                WhWcsAppendDec(name, i, 40);
+                RtlInitUnicodeString(&link, name);
+                IoDeleteSymbolicLink(&link);
+                if (WkNoticeRemoval(&link)) WhNoticesPending();
+                status = clearInterfaceValue(entry, L"Target");
+                if (NT_SUCCESS(status)) status = deleteInterfaceKey(entry);
+                if (!NT_SUCCESS(status)) WhLog("host: transient interface %u cleanup -> %x\n", i, status);
+            }
+            ZwClose(entry);
+        }
+        ZwClose(list);
+    }
+    WhInterfaceLockRelease();
+}
+
 /* A PortCls adapter's links name its PDO, with a filter reference suffix. */
 void WhDisableDeviceInterfaces(PCWSTR nodeName)
 {
     ULONG i, chars = (ULONG)WhWcsLen(nodeName);
     HANDLE list;
-    if (!chars) return;
-    KeWaitForSingleObject(&WhInterfaceLock, Executive, KernelMode, FALSE, NULL);
+    if (!chars || !NT_SUCCESS(WhInterfaceLockAcquire())) return;
     list = openInterfaceList();
     if (list) {
         for (i = 0; i < interfaceCount; ++i) {
             GUID category;
             ULONG enabled;
-            WCHAR target[160], path[40];
+            BOOLEAN bound;
+            WCHAR target[WH_INTERFACE_TARGET_CHARS + 1], path[40];
             UNICODE_STRING link;
-            if (!interfaceEntry(list, i, &category, target, &enabled) || !enabled ||
+            if (!interfaceEntry(list, i, &category, target, &enabled, &bound, NULL, NULL, NULL, NULL) || !bound || !enabled ||
                 RtlCompareMemory(target, nodeName, chars * sizeof(WCHAR)) != chars * sizeof(WCHAR) ||
                 (target[chars] && target[chars] != L'\\')) continue;
             WhWcsCopy(path, L"\\DosDevices\\WDMIF", 40);
@@ -1095,7 +1762,7 @@ void WhDisableDeviceInterfaces(PCWSTR nodeName)
         }
         ZwClose(list);
     }
-    KeSetEvent(&WhInterfaceLock, IO_NO_INCREMENT, FALSE);
+    WhInterfaceLockRelease();
 }
 
 static BOOLEAN guidSame(const GUID *a, const GUID *b) { return RtlCompareMemory(a, b, sizeof(GUID)) == sizeof(GUID); }
@@ -1106,26 +1773,48 @@ NTSTATUS WhListInterfaces(const GUID *category, PDEVICE_OBJECT device, ULONG fla
 {
     HANDLE list = openInterfaceList();
     WH_NODE *node = device ? WhNodeFromDevice(device) : NULL;
-    WCHAR nodeName[48];
+    WCHAR nodeName[48], nodeKey[160], nodeId[128];
     PWSTR result;
+    WH_INTERFACE_ID *id = NULL;
     ULONG used = 0, index, all = interfaceCount, capacity;
-    WCHAR target[160];
+    WCHAR target[WH_INTERFACE_TARGET_CHARS + 1];
     *out = NULL;
-    nodeName[0] = 0;
+    nodeName[0] = nodeKey[0] = nodeId[0] = 0;
     if (device && !node) { if (list) ZwClose(list); return STATUS_INVALID_DEVICE_REQUEST; }
-    if (node) { WhWcsCopy(nodeName, node->Name, 48); WhNodeRelease(node); }
+    if (node) {
+        WhWcsCopy(nodeName, node->Name, 48);
+        WhWcsCopy(nodeKey, node->KeyPath, 160);
+        WhWcsCopy(nodeId, node->DeviceId, 128);
+        WhNodeRelease(node);
+    }
     /* A link is its prefix, 17 characters, a number of at most 10 and its end;
      * interfaces registered from here on are not looked at. */
     capacity = all * 28 + 1;
     result = ExAllocatePool(PagedPool, capacity * 2);
     if (!result) { if (list) ZwClose(list); return STATUS_INSUFFICIENT_RESOURCES; }
+    if (list && all && (flags & 1 /* DEVICE_INTERFACE_INCLUDE_NONACTIVE */)) {
+        id = WhAlloc(PagedPool, sizeof(*id));
+        if (!id) {
+            WhFree(result);
+            ZwClose(list);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
     for (index = 0; list && index < all; ++index) {
         GUID g;
         ULONG enabled, n;
+        BOOLEAN bound, mine;
         WCHAR link[40];
-        if (!interfaceEntry(list, index, &g, target, &enabled) || !guidSame(&g, category)) continue;
+        if (!interfaceEntry(list, index, &g, target, &enabled, &bound, id, device ? nodeKey : NULL, nodeId, &mine) ||
+            !guidSame(&g, category)) continue;
         if (!enabled && !(flags & 1 /* DEVICE_INTERFACE_INCLUDE_NONACTIVE */)) continue;
-        if (device) {
+        if (device && !bound) {
+            /* Unbound since the boot reset: the device's by the identity
+             * its registration kept, the key path and device ID a PDO keeps
+             * across boots (registerInterfaceOf), not by a name that may
+             * have changed. */
+            if (!mine) continue;
+        } else if (device) {
             n = (ULONG)WhWcsLen(nodeName);
             if (!n || RtlCompareMemory(target, nodeName, n * 2) != n * 2 || (target[n] && target[n] != L'\\')) continue;
         }
@@ -1141,6 +1830,7 @@ NTSTATUS WhListInterfaces(const GUID *category, PDEVICE_OBJECT device, ULONG fla
         used += n;
     }
     result[used] = 0;
+    WhFree(id);
     if (list) ZwClose(list);
     *out = result;
     return STATUS_SUCCESS;
@@ -1148,56 +1838,104 @@ NTSTATUS WhListInterfaces(const GUID *category, PDEVICE_OBJECT device, ULONG fla
 
 NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *category, PDEVICE_OBJECT device, ULONG flags, PWSTR *out)
 {
-    return WhListInterfaces(category, device, flags, FALSE, out);
+    NTSTATUS status;
+    status = WhInterfaceLockAcquire();
+    if (!NT_SUCCESS(status)) return status;
+    status = WhListInterfaces(category, device, flags, FALSE, out);
+    WhInterfaceLockRelease();
+    return status;
 }
 
-/* IoGetDeviceInterfaceAlias: the interface of another category on the same
- * device and reference string. */
+static NTSTATUS interfaceIdentityAt(HANDLE list, ULONG index, WH_INTERFACE_ID *id)
+{
+    WCHAR key[12] = L"";
+    HANDLE entry;
+    NTSTATUS status;
+    WhWcsAppendDec(key, index, 12);
+    status = WhOpenKey(&entry, list, key, FALSE);
+    if (NT_SUCCESS(status)) {
+        status = readInterfaceId(entry, id);
+        ZwClose(entry);
+    }
+    return status;
+}
+
+/* WDK IoGetDeviceInterfaceAlias identifies an instance by the originating
+ * device and reference, independent of link target and enabled state. */
 NTSTATUS NTAPI WhIoGetDeviceInterfaceAlias(PUNICODE_STRING link, const GUID *category, PUNICODE_STRING alias)
 {
-    HANDLE list = openInterfaceList();
-    WCHAR mine[160], target[160];
-    ULONG index, i, enabled;
-    GUID g;
-    NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
-    if (!list) return status;
-    if (!link || !WhInterfaceNumber(link->Buffer, link->Length / 2, &index)) { ZwClose(list); return STATUS_INVALID_PARAMETER; }
-    if (interfaceEntry(list, index, &g, mine, &enabled))
-        for (i = 0; i < interfaceCount; ++i)
-            if (interfaceEntry(list, i, &g, target, &enabled) && guidSame(&g, category) && !WhStrICmpW(mine, target)) {
-                WCHAR name[40];
-                WhWcsCopy(name, L"\\DosDevices\\WDMIF", 40);
-                WhWcsAppendDec(name, i, 40);
-                alias->Length = (USHORT)(WhWcsLen(name) * 2);
-                alias->MaximumLength = alias->Length + 2;
-                alias->Buffer = ExAllocatePool(PagedPool, alias->MaximumLength);
-                if (!alias->Buffer) { status = STATUS_INSUFFICIENT_RESOURCES; break; }
-                WhCopy(alias->Buffer, name, alias->MaximumLength);
-                status = STATUS_SUCCESS;
-                break;
+    HANDLE list;
+    WH_INTERFACE_ID wanted, candidate;
+    ULONG index, i;
+    NTSTATUS status;
+
+    if (!alias || !category || !link || !link->Buffer || (link->Length & 1) ||
+        !WhInterfaceNumber(link->Buffer, link->Length / sizeof(WCHAR), &index))
+        return STATUS_INVALID_HANDLE;
+    status = WhInterfaceLockAcquire();
+    if (!NT_SUCCESS(status)) return status;
+    status = STATUS_OBJECT_NAME_NOT_FOUND;
+    list = openInterfaceList();
+    if (list) {
+        status = interfaceIdentityAt(list, index, &wanted);
+        if (NT_SUCCESS(status)) {
+            status = STATUS_OBJECT_NAME_NOT_FOUND;
+            if (!guidSame(&wanted.Category, category)) {
+                for (i = 0; i < interfaceCount; ++i) {
+                    WCHAR name[40] = L"\\DosDevices\\WDMIF";
+                    UNICODE_STRING result;
+                    if (!NT_SUCCESS(interfaceIdentityAt(list, i, &candidate)) ||
+                        !guidSame(&candidate.Category, category) ||
+                        candidate.Transient != wanted.Transient ||
+                        !sameInterfaceText(candidate.Device, wanted.Device) ||
+                        !sameInterfaceText(candidate.DeviceId, wanted.DeviceId) ||
+                        !sameInterfaceText(candidate.Reference, wanted.Reference)) continue;
+                    WhWcsAppendDec(name, i, 40);
+                    RtlInitUnicodeString(&result, name);
+                    result.Buffer = ExAllocatePool(PagedPool, result.MaximumLength);
+                    if (!result.Buffer) status = STATUS_INSUFFICIENT_RESOURCES;
+                    else {
+                        WhCopy(result.Buffer, name, result.MaximumLength);
+                        *alias = result;
+                        status = STATUS_SUCCESS;
+                    }
+                    break;
+                }
             }
-    ZwClose(list);
+        }
+        ZwClose(list);
+    }
+    WhInterfaceLockRelease();
     return status;
 }
 
 /* IoOpenDeviceInterfaceRegistryKey: the "Device Parameters" key of the
  * interface's entry, made when it is not there. */
-NTSTATUS NTAPI WhIoOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACCESS_MASK access, PHANDLE key)
+NTSTATUS WhOpenInterfaceKey(PUNICODE_STRING link, PHANDLE key)
 {
-    HANDLE list, entry;
+    HANDLE list;
     WCHAR number[12];
     ULONG index;
     NTSTATUS status;
-    (void)access;                      /* the host's keys are opened for everything */
     if (!key || !link || !WhInterfaceNumber(link->Buffer, link->Length / 2, &index)) return STATUS_INVALID_PARAMETER;
     list = openInterfaceList();
     if (!list) return STATUS_OBJECT_NAME_NOT_FOUND;
     number[0] = 0;
     WhWcsAppendDec(number, index, 12);
-    status = WhOpenKey(&entry, list, number, FALSE);
+    status = WhOpenKey(key, list, number, FALSE);
     ZwClose(list);
+    return status;
+}
+
+NTSTATUS NTAPI WhIoOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACCESS_MASK access, PHANDLE key)
+{
+    HANDLE entry;
+    NTSTATUS status;
+    (void)access;
+    if (!key) return STATUS_INVALID_PARAMETER;
+    status = WhOpenInterfaceKey(link, &entry);
     if (!NT_SUCCESS(status)) return status;
-    status = WhOpenKey(key, entry, L"Device Parameters", TRUE);
+    status = WhOpenKeyAccess(key, entry, L"Device Parameters", TRUE, access);
     ZwClose(entry);
     return status;
 }
@@ -1584,37 +2322,74 @@ static BOOLEAN claimed(ULONG bus, ULONG slot, ULONG function)
 
 /* ------------------------------------------------- INF AddReg settings */
 
+static unsigned short foldInterfaceValueChar(unsigned short c)
+{
+    return RtlUpcaseUnicodeChar(c);
+}
+
 /* Copies the values and subkeys of one registry key into another. */
 #define WH_COPY_BUFFER (sizeof(KEY_VALUE_FULL_INFORMATION) + 1024)
-static void copyTree(HANDLE from, HANDLE to, ULONG depth)
+static NTSTATUS copyTree(HANDLE from, HANDLE to, ULONG depth, BOOLEAN level600)
 {
     /* Pool, not stack: NT 3.1's 12 KB kernel stacks overflowed (double fault). */
     PUCHAR buffer = WhAlloc(PagedPool, WH_COPY_BUFFER);
-    ULONG index, got;
-    if (!buffer) return;
+    ULONG index, got, bytes = WH_COPY_BUFFER;
+    NTSTATUS status = STATUS_SUCCESS;
+    if (!buffer) return STATUS_INSUFFICIENT_RESOURCES;
     for (index = 0;; ++index) {
-        KEY_VALUE_FULL_INFORMATION *v = (KEY_VALUE_FULL_INFORMATION *)buffer;
+        KEY_VALUE_FULL_INFORMATION *v;
         UNICODE_STRING name;
-        if (!NT_SUCCESS(ZwEnumerateValueKey(from, index, KeyValueFullInformation, v, WH_COPY_BUFFER, &got))) break;
+        for (;;) {
+            status = ZwEnumerateValueKey(from, index, KeyValueFullInformation, buffer, bytes, &got);
+            if (!level600 || (status != STATUS_BUFFER_OVERFLOW && status != STATUS_BUFFER_TOO_SMALL)) break;
+            status = growCopyBuffer(&buffer, &bytes, got, 0, STATUS_BUFFER_OVERFLOW);
+            if (!NT_SUCCESS(status)) goto done;
+        }
+        if (!NT_SUCCESS(status)) break;
+        v = (KEY_VALUE_FULL_INFORMATION *)buffer;
         name.Buffer = v->Name;
         name.Length = name.MaximumLength = (USHORT)v->NameLength;
-        ZwSetValueKey(to, &name, 0, v->Type, (PUCHAR)v + v->DataOffset, v->DataLength);
+        if (level600 && WhInterfaceReservedValue(name.Buffer, name.Length / sizeof(WCHAR),
+                depth, foldInterfaceValueChar)) continue;
+        status = ZwSetValueKey(to, &name, 0, v->Type, (PUCHAR)v + v->DataOffset, v->DataLength);
+        if (level600 && !NT_SUCCESS(status)) goto done;
     }
-    for (index = 0; depth <= 4; ++index) {
-        KEY_BASIC_INFORMATION *k = (KEY_BASIC_INFORMATION *)buffer;
-        PWCHAR child = (PWCHAR)(buffer + WH_COPY_BUFFER - 160);
+    if (level600 && status != STATUS_NO_MORE_ENTRIES) goto done;
+    for (index = 0; level600 || depth < WH_ADDREG_CHILD_DEPTH; ++index) {
+        KEY_BASIC_INFORMATION *k;
+        PWCHAR child;
         HANDLE a, b;
         ULONG n;
-        if (!NT_SUCCESS(ZwEnumerateKey(from, index, KeyBasicInformation, k, WH_COPY_BUFFER - 162, &got))) break;
-        n = k->NameLength / 2u < 63 ? k->NameLength / 2u : 63;
-        WhCopy(child, k->Name, n * 2);
+        status = level600 ? enumerateCopyKey(from, index, &buffer, &bytes) :
+            ZwEnumerateKey(from, index, KeyBasicInformation, buffer, WH_COPY_BUFFER - 162, &got);
+        if (!NT_SUCCESS(status)) break;
+        k = (KEY_BASIC_INFORMATION *)buffer;
+        child = level600 ? k->Name : (PWCHAR)(buffer + WH_COPY_BUFFER - 160);
+        if (level600 && depth == WH_ADDREG_CHILD_DEPTH) {
+            status = STATUS_NOT_SUPPORTED;
+            goto done;
+        }
+        n = k->NameLength / sizeof(WCHAR);
+        if (!level600) {
+            if (n > 63) n = 63;
+            WhCopy(child, k->Name, n * sizeof(WCHAR));
+        }
         child[n] = 0;
-        if (NT_SUCCESS(WhOpenKey(&a, from, child, FALSE))) {
-            if (NT_SUCCESS(WhOpenKey(&b, to, child, TRUE))) { copyTree(a, b, depth + 1); ZwClose(b); }
+        status = WhOpenKey(&a, from, child, FALSE);
+        if (NT_SUCCESS(status)) {
+            status = WhOpenKey(&b, to, child, TRUE);
+            if (NT_SUCCESS(status)) {
+                status = copyTree(a, b, depth + 1, level600);
+                ZwClose(b);
+            }
             ZwClose(a);
         }
+        if (level600 && !NT_SUCCESS(status)) goto done;
     }
+    if (!level600 || status == STATUS_NO_MORE_ENTRIES) status = STATUS_SUCCESS;
+done:
     WhFree(buffer);
+    return status;
 }
 
 /* Opens a relative path one component at a time: NT 3.1 took a double
@@ -1689,14 +2464,14 @@ static void supplyNetCfgInstanceId(WH_NODE *n, HANDLE inf)
           WhIdEqual((const WH_WCHAR *)class, (const WH_WCHAR *)L"Net")) &&
         !(classValue(inf, L"ClassGuid", class) &&
           WhIdEqual((const WH_WCHAR *)class, (const WH_WCHAR *)L"{4D36E972-E325-11CE-BFC1-08002BE10318}"))) return;
-    if (n->AttachmentKey || !n->KeyPath[0] || !NT_SUCCESS(deviceKeyOf(n, FALSE, &key))) return;
+    if (n->AttachmentKey || !n->KeyPath[0] || !NT_SUCCESS(deviceKeyOf(n, FALSE, KEY_ALL_ACCESS, &key))) return;
     /* Any existing value, even one too large for the probe, belongs to the installer. */
     if (WhQueryValue(key, value, NULL, text, &bytes) == STATUS_OBJECT_NAME_NOT_FOUND) {
         hash = netCfgHash(hash, n->KeyPath);
         /* Fold the FNV-1a hash into the WKNDIS namespace, with UUID version 8 and variant bits. */
         for (i = 7; i >= 0; --i, hash >>= 8) guid.Data4[i] = (UCHAR)hash;
         guid.Data4[0] = (UCHAR)((guid.Data4[0] & 0x3f) | 0x80);
-        guidText(text, &guid, sizeof(text) / sizeof(text[0]));
+        WhGuidText(text, &guid, sizeof(text) / sizeof(text[0]));
         status = WhSetValue(key, value, REG_SZ, text, sizeof(text));
         if (NT_SUCCESS(status)) WhLog("host: node %u supplied NetCfgInstanceId %S\n", n->Number, text);
     }
@@ -1714,11 +2489,11 @@ void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *n, PCWSTR id)
         n->AddRegDriver = driver;
     }
     if (NT_SUCCESS(WhOpenAddReg(driver, id, L"Driver", &source))) {
-        if (NT_SUCCESS(WhOpenDeviceKey(n->Pdo, FALSE, KEY_ALL_ACCESS, &target))) { copyTree(source, target, 0); ZwClose(target); }
+        if (NT_SUCCESS(WhOpenDeviceKey(n->Pdo, FALSE, KEY_ALL_ACCESS, &target))) { copyTree(source, target, 0, FALSE); ZwClose(target); }
         ZwClose(source);
     }
     if (NT_SUCCESS(WhOpenAddReg(driver, id, L"Hardware", &source))) {
-        if (NT_SUCCESS(WhOpenDeviceKey(n->Pdo, TRUE, KEY_ALL_ACCESS, &target))) { copyTree(source, target, 0); ZwClose(target); }
+        if (NT_SUCCESS(WhOpenDeviceKey(n->Pdo, TRUE, KEY_ALL_ACCESS, &target))) { copyTree(source, target, 0, FALSE); ZwClose(target); }
         ZwClose(source);
     }
     if (driver == n->Function) supplyNetCfgInstanceId(n, inf);
@@ -1727,17 +2502,33 @@ void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *n, PCWSTR id)
 }
 
 /* Copies an interface's INF settings (FriendlyName, CLSID) into its entry. */
-static void interfaceAddReg(WH_NODE *n, PCWSTR reference, HANDLE entry)
+static NTSTATUS interfaceAddReg(WH_NODE *n, PCWSTR reference, HANDLE entry, BOOLEAN level600)
 {
     WCHAR part[80];
-    HANDLE source;
-    if (!n->AddRegId[0] || !n->AddRegDriver || !reference || !*reference) return;
-    WhWcsCopy(part, L"Interfaces\\", 80);
-    WhWcsAppend(part, reference, 80);
-    if (NT_SUCCESS(WhOpenAddReg(n->AddRegDriver, n->AddRegId, part, &source))) {
-        copyTree(source, entry, 0);
-        ZwClose(source);
+    HANDLE source, interfaces;
+    NTSTATUS status;
+    if (!n->AddRegId[0] || !n->AddRegDriver || !reference || !*reference) return STATUS_SUCCESS;
+    if (level600) {
+        /* Open the full literal reference as one component. The generic
+         * AddReg path walker uses a shorter component buffer. */
+        status = WhOpenAddReg(n->AddRegDriver, n->AddRegId, L"Interfaces", &interfaces);
+        if (!NT_SUCCESS(status))
+            return status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND ?
+                STATUS_SUCCESS : status;
+        status = WhOpenKey(&source, interfaces, reference, FALSE);
+        ZwClose(interfaces);
+    } else {
+        WhWcsCopy(part, L"Interfaces\\", 80);
+        WhWcsAppend(part, reference, 80);
+        status = WhOpenAddReg(n->AddRegDriver, n->AddRegId, part, &source);
     }
+    if (NT_SUCCESS(status)) {
+        status = copyTree(source, entry, 0, level600);
+        ZwClose(source);
+        return status;
+    }
+    return !level600 || status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND ?
+        STATUS_SUCCESS : status;
 }
 
 /* PCI routing and identifiers belong to the PCI half of PDO creation. */
@@ -1979,11 +2770,206 @@ static void matchInventory(WH_SCAN *scan)
  * Thunderbolt and USB4 host interfaces among them). */
 NTSTATUS WhPnpStartAll(void)
 {
+    return WhPnpStartAllBy(NULL);
+}
+
+/* The pending PCI pass's WINUSB answer, for the retry on the PnP worker,
+ * which waits on no device: kept across that pass's lock retries and
+ * dropped when the pass finishes, so a later pass never takes an answer
+ * from before WINUSB started or stopped. Every probe takes a sequence
+ * number just before its sample, and an answer replaces only one sampled
+ * earlier (hdefer.h), so a slow probe never overwrites a newer answer,
+ * and the walk takes the newest the pass has. Without one the retry
+ * starts a probe of the pass's own on a work item of its own, whose answer
+ * releases the PCI phase waiting for it; one left from a finished pass
+ * answers nothing and releases nothing. Under WhGlobalLock. */
+static WH_WINUSB lastWinUsb;
+static WH_DEFER_ANSWER lastWinUsbAnswer;
+
+static ULONG winUsbSample(void)
+{
+    KIRQL old;
+    ULONG seq;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    seq = WhAnswerSample(&lastWinUsbAnswer);
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    return seq;
+}
+
+static void winUsbOffer(const struct WH_WINUSB *winUsb, ULONG pass, ULONG seq)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    if (WhAnswerOffer(&lastWinUsbAnswer, pass, seq)) lastWinUsb = *winUsb;
+    KeReleaseSpinLock(&WhGlobalLock, old);
+}
+
+/* The walk's answer: the newest the pass holds, its own sample's if that
+ * was refused for a later one. */
+static void winUsbNewest(struct WH_WINUSB *winUsb, ULONG pass)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    if (lastWinUsbAnswer.Known && lastWinUsbAnswer.Pass == pass) *winUsb = lastWinUsb;
+    KeReleaseSpinLock(&WhGlobalLock, old);
+}
+
+static ULONG winUsbPass(void)
+{
+    KIRQL old;
+    ULONG pass;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    pass = lastWinUsbAnswer.Pass;
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    return pass;
+}
+
+static void winUsbForget(void)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    WhAnswerPassEnd(&lastWinUsbAnswer);
+    KeReleaseSpinLock(&WhGlobalLock, old);
+}
+
+/* The WINUSB presence probe opens a device, whose create can pend. Under a
+ * deadline a work item makes it, and the caller waits for it at most until
+ * the deadline; a probe given up on finishes on its own, and the last of
+ * the two frees the block. */
+typedef struct {
+    WORK_QUEUE_ITEM Item;
+    KEVENT Done;
+    struct WH_WINUSB WinUsb;
+    ULONG Seq;                         /* taken just before the sample */
+    volatile long Parties;             /* the waiter and the work item */
+} WH_WINUSB_PROBE;
+
+static void winUsbProbeRelease(WH_WINUSB_PROBE *probe)
+{
+    if (!WK_ADD_FETCH(&probe->Parties, -1)) WhFree(probe);
+}
+
+static VOID NTAPI winUsbProbe(PVOID context)
+{
+    WH_WINUSB_PROBE *probe = context;
+    probe->Seq = winUsbSample();
+    WhWinUsbRead(&probe->WinUsb);
+    KeSetEvent(&probe->Done, IO_NO_INCREMENT, FALSE);
+    winUsbProbeRelease(probe);
+}
+
+/* A retry probe: its own work item, the pass it was started for and its
+ * number. */
+typedef struct {
+    WORK_QUEUE_ITEM Item;
+    ULONG Pass, Probe;
+} WH_WINUSB_RETRY;
+
+static VOID NTAPI winUsbProbeForRetry(PVOID context)
+{
+    WH_WINUSB_RETRY *retry = context;
+    WH_WINUSB winUsb;
+    KIRQL old;
+    BOOLEAN wake = FALSE;
+    ULONG seq = winUsbSample();
+    WhWinUsbRead(&winUsb);
+    /* The slot cleared and the probe wait released in one hold of the
+     * lock: a later pass cannot park on the probe in between and take
+     * this release for its own. */
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    if (WhAnswerOffer(&lastWinUsbAnswer, retry->Pass, seq)) lastWinUsb = winUsb;
+    if (WhAnswerProbeDone(&lastWinUsbAnswer, retry->Probe)) wake = WhDeferredReleaseHeld(WH_WAIT_PROBE);
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    if (wake) WhQueueReload();
+    WhFree(retry);
+}
+
+/* The retry's: the phase asks for the probe's release before it looks,
+ * so an answer that comes between is kept. */
+static NTSTATUS winUsbLast(struct WH_WINUSB *winUsb, ULONG phase)
+{
+    KIRQL old;
+    BOOLEAN known, mine;
+    ULONG pass, probe = 0;
+    WH_WINUSB_RETRY *retry;
+    WhDeferredWant(phase, WH_WAIT_PROBE);
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    known = (BOOLEAN)lastWinUsbAnswer.Known;
+    pass = lastWinUsbAnswer.Pass;
+    if (known) *winUsb = lastWinUsb;
+    else probe = WhAnswerProbeStart(&lastWinUsbAnswer);
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    if (known) {
+        WhDeferredGot(phase, WH_WAIT_PROBE);
+        return STATUS_SUCCESS;
+    }
+    if (!probe) return STATUS_TIMEOUT;   /* the pass's own probe is in flight */
+    retry = WhAlloc(NonPagedPool, sizeof(*retry));
+    if (!retry) {
+        /* No probe: nothing will release the phase, so it is left to run
+         * again rather than parked. */
+        KeAcquireSpinLock(&WhGlobalLock, &old);
+        mine = (BOOLEAN)WhAnswerProbeDone(&lastWinUsbAnswer, probe);
+        KeReleaseSpinLock(&WhGlobalLock, old);
+        if (mine) WhDeferredGot(phase, WH_WAIT_PROBE);
+        return STATUS_TIMEOUT;
+    }
+    retry->Pass = pass;
+    retry->Probe = probe;
+    ExInitializeWorkItem(&retry->Item, winUsbProbeForRetry, retry);
+    ExQueueWorkItem(&retry->Item, DelayedWorkQueue);
+    return STATUS_TIMEOUT;
+}
+
+static NTSTATUS winUsbReadBy(struct WH_WINUSB *winUsb, const WH_DEADLINE *deadline)
+{
+    WH_WINUSB_PROBE *probe;
+    LARGE_INTEGER wait;
+    PLARGE_INTEGER timeout;
+    BOOLEAN expired;
+    NTSTATUS status;
+    ULONG pass, seq;
+    if (deadline && deadline->TryPnp) return winUsbLast(winUsb, deadline->Phase);
+    pass = winUsbPass();
+    if (!deadline) {
+        seq = winUsbSample();
+        WhWinUsbRead(winUsb);
+        winUsbOffer(winUsb, pass, seq);
+        return STATUS_SUCCESS;
+    }
+    probe = WhAlloc(NonPagedPool, sizeof(*probe));
+    if (!probe) return STATUS_INSUFFICIENT_RESOURCES;
+    WhZero(probe, sizeof(*probe));
+    KeInitializeEvent(&probe->Done, NotificationEvent, FALSE);
+    probe->Parties = 2;
+    WhDeadlineWait(deadline, &wait, &expired);
+    if (expired) {
+        WhFree(probe);
+        return STATUS_TIMEOUT;
+    }
+    ExInitializeWorkItem(&probe->Item, winUsbProbe, probe);
+    ExQueueWorkItem(&probe->Item, DelayedWorkQueue);
+    timeout = WhDeadlineWait(deadline, &wait, &expired);
+    status = expired ? STATUS_TIMEOUT : WhWaitForSingleObject(&probe->Done, Executive, KernelMode, FALSE, timeout);
+    if (status == STATUS_SUCCESS) {
+        WhCopy(winUsb, &probe->WinUsb, sizeof(*winUsb));
+        /* The answer for this pass's later retries, if it is deferred. */
+        winUsbOffer(winUsb, pass, probe->Seq);
+    }
+    winUsbProbeRelease(probe);
+    return status == STATUS_SUCCESS ? STATUS_SUCCESS : STATUS_TIMEOUT;
+}
+
+/* With a deadline, a WINUSB probe or a PnP lock not done in time skips the
+ * starts and returns STATUS_TIMEOUT; the caller queues them again. */
+static NTSTATUS pciPassBy(const WH_DEADLINE *deadline)
+{
     WH_PCI_WALK *walk = &pciWalk;
     WH_SCAN scan;
     WH_DRIVER *d;
-    ULONG bus, functions, i;
+    ULONG bus, functions, i, pass;
     BOOLEAN any = FALSE;
+    pass = winUsbPass();
     probeConfig();
     /* A driver whose entry point failed keeps its status (record 0035). */
     for (d = WhDrivers; d; d = d->Next) { if (d->Ready) d->Status = STATUS_SUCCESS; if (d->Ready && d->HardwareIds) any = TRUE; }
@@ -1992,42 +2978,62 @@ NTSTATUS WhPnpStartAll(void)
         WhLog("host: no PCI handler on a multiprocessor HAL: PCI not scanned\n");
         return STATUS_NOT_SUPPORTED;
     }
-    WhWinUsbRead(&scan.WinUsb);
-    walkWinUsb = scan.WinUsb;
+    if (winUsbReadBy(&scan.WinUsb, deadline) != STATUS_SUCCESS) {
+        WhLog("host: PCI walk: WINUSB presence probe not done by the deadline, starts left for the retry\n");
+        return STATUS_TIMEOUT;
+    }
     scan.Found = 0;
     if (!walkDone)
         for (bus = 1; bus < 256 && !legacyConfig; ++bus) {
             ULONG id = 0;
             if (HalGetBusData(PCIConfiguration, bus, 0, &id, sizeof(id))) WhPciWalkAddBus(walk, bus);
         }
-    WhPnpLock();
-    walkMadeCount = 0;
-    if (!walkDone) {
-        for (i = 0; i < walk->Count; ++i) WhInvRoot(&inventory, walk->Order[i]);   /* the buses it begins from */
-        functions = WhPciWalk(walk, walkRead, NULL, walkVisit, &scan);
-        walkDone = TRUE;
-    } else {
-        /* After the first walk the host walks no more (record 0037). */
-        functions = inventory.Count;
-        matchInventory(&scan);
+    if (WhPnpLockBy(deadline) != STATUS_SUCCESS) {
+        WhLog("host: PCI walk: PnP lock not taken by the deadline, starts left for the retry\n");
+        return STATUS_TIMEOUT;
     }
-    /* The starts, in the walk's order, once nothing more is walked. */
-    for (i = 0; i < walkMadeCount; ++i) {
-        WH_PDO *pdo = walkMade[i];
-        WH_NODE *n = pdo->Node;
-        NTSTATUS status;
-        WhNodeChooseDrivers(n);
-        if (n->Function && n->Function != pdo->Driver)
-            WhLog("host: node %u: %S ranks before %S for %S\n", n->Number, n->Function->Service, pdo->Driver->Service, n->DeviceId);
-        status = WhNodeStart(n, pdo->Raw, pdo->Translated);
-        if (NT_SUCCESS(status)) { WhPnpSetStarted(pdo, TRUE); ++scan.Found; }
-        else if (NT_SUCCESS(pdo->Driver->Status)) pdo->Driver->Status = status;
+    /* The newest answer the pass holds: a later sample may have come while
+     * this one was taken. */
+    winUsbNewest(&scan.WinUsb, pass);
+    walkWinUsb = scan.WinUsb;
+    __try {
+        walkMadeCount = 0;
+        if (!walkDone) {
+            for (i = 0; i < walk->Count; ++i) WhInvRoot(&inventory, walk->Order[i]);   /* the buses it begins from */
+            functions = WhPciWalk(walk, walkRead, NULL, walkVisit, &scan);
+            walkDone = TRUE;
+        } else {
+            /* After the first walk the host walks no more (record 0037). */
+            functions = inventory.Count;
+            matchInventory(&scan);
+        }
+        /* The starts, in the walk's order, once nothing more is walked. */
+        for (i = 0; i < walkMadeCount; ++i) {
+            WH_PDO *pdo = walkMade[i];
+            WH_NODE *n = pdo->Node;
+            NTSTATUS status;
+            WhNodeChooseDrivers(n);
+            if (n->Function && n->Function != pdo->Driver)
+                WhLog("host: node %u: %S ranks before %S for %S\n", n->Number, n->Function->Service, pdo->Driver->Service, n->DeviceId);
+            status = WhNodeStart(n, pdo->Raw, pdo->Translated);
+            if (NT_SUCCESS(status)) { WhPnpSetStarted(pdo, TRUE); ++scan.Found; }
+            else if (NT_SUCCESS(pdo->Driver->Status)) pdo->Driver->Status = status;
+        }
+        WhPnpRun();
+    } __finally {
+        WhPnpUnlock();
     }
-    WhPnpRun();
-    WhPnpUnlock();
     WhLog("host: PCI walk: %u bus(es), %u function(s), %u bridge(s), %u stack(s) started\n", walk->Count, functions,
           bridgeCount, scan.Found);
     return scan.Found ? STATUS_SUCCESS : STATUS_NO_SUCH_DEVICE;
+}
+
+/* A pass not left for a retry is finished: its WINUSB answer goes with it. */
+NTSTATUS WhPnpStartAllBy(const WH_DEADLINE *deadline)
+{
+    NTSTATUS status = pciPassBy(deadline);
+    if (status != STATUS_TIMEOUT) winUsbForget();
+    return status;
 }
 
 /* --------------------------------------------- HAL bus data for hosted drivers */
@@ -2040,7 +3046,18 @@ static BOOLEAN pciLegacyCall(BUS_DATA_TYPE type, ULONG bus, ULONG slot)
     s.u.AsULONG = slot;
     /* The one route rule (design record 0037, section 3.6): a walked bus the
      * HAL does not handle, or one a walked bridge forwards now. */
-    return type == PCIConfiguration && route(bus, s.u.bits.DeviceNumber, s.u.bits.FunctionNumber) == WH_ROUTE_MECH1;
+    return type == PCIConfiguration && slot <= 255 &&
+        route(bus, s.u.bits.DeviceNumber, s.u.bits.FunctionNumber) == WH_ROUTE_MECH1;
+}
+
+static PVOID allocateEisaPrefix(ULONG size)
+{
+    return WhAlloc(PagedPool, size);
+}
+
+static VOID freeEisaPrefix(PVOID buffer)
+{
+    WhFree(buffer);
 }
 
 /* HalGetBusData(ByOffset) and HalSetBusData(ByOffset) for hosted drivers:
@@ -2052,47 +3069,101 @@ ULONG NTAPI WhHalGetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot, P
 {
     PCI_SLOT_NUMBER s;
     USHORT vendor = 0xffff;
+    if (!buffer || !length || (type == PCIConfiguration && slot > 255)) return 0;
     if (!pciLegacyCall(type, bus, slot)) {
         WH_BUS_DATA_OFFSET read = (WH_BUS_DATA_OFFSET)WhSystemRoutine("HalGetBusDataByOffset");
         UCHAR all[256];
-        ULONG got;
+        ULONG got, want, tail;
         if (read) return read(type, bus, slot, buffer, offset, length);
-        if (offset >= sizeof(all)) return 0;
-        if (offset + length > sizeof(all)) length = sizeof(all) - offset;
-        got = HalGetBusData(type, bus, slot, all, offset + length);
-        if (got <= offset) return got ? 2 : 0;
-        WhCopy(buffer, all + offset, got - offset);
-        return got - offset;
+        /* EISA data runs past 256 bytes: its offset read takes a prefix of
+         * the whole size (kernel/wdxpeisabus.h). */
+        if (type == EisaConfiguration && offset) {
+            if (KeGetCurrentIrql() != PASSIVE_LEVEL) return 0;
+            return WkXpReadEisaOffset(HalGetBusData, allocateEisaPrefix, freeEisaPrefix,
+                bus, slot, buffer, offset, length);
+        }
+        if (!WhPubPrefixWant(offset, length, sizeof(all), &want)) return 0;
+        got = HalGetBusData(type, bus, slot, all, want);
+        tail = WhPubPrefixTail(got, offset, want);
+        if (tail) WhCopy(buffer, all + offset, tail);
+        return tail;
     }
+    if (offset >= 256) return 0;
     s.u.AsULONG = slot;
-    configRead(bus, s.u.bits.DeviceNumber, s.u.bits.FunctionNumber, &vendor, 0, 2);
-    if (vendor == 0xffff) {
-        if (offset == 0 && length >= 2) { *(PUSHORT)buffer = 0xffff; return 2; }
+    if (configRead(bus, s.u.bits.DeviceNumber, s.u.bits.FunctionNumber, &vendor, 0, 2) != 2)
         return 0;
+    if (vendor == 0xffff) {
+        ULONG count = offset < sizeof(vendor) ? sizeof(vendor) - offset : 0;
+        if (count > length) count = length;
+        if (count) WhCopy(buffer, (PUCHAR)&vendor + offset, count);
+        return count;
     }
     return configRead(bus, s.u.bits.DeviceNumber, s.u.bits.FunctionNumber, buffer, offset, length);
 }
 
 ULONG NTAPI WhHalGetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG length)
 {
+    if (!buffer || !length || (type == PCIConfiguration && slot > 255)) return 0;
     if (!pciLegacyCall(type, bus, slot)) return HalGetBusData(type, bus, slot, buffer, length);
     return WhHalGetBusDataByOffset(type, bus, slot, buffer, 0, length);
 }
 
+/* XP's PCI handler only checks the header type for a write starting in
+ * the common header (record 0105). */
+static BOOLEAN pciWriteAllowed(const UCHAR *common, ULONG offset)
+{
+    if (common[0] == 0xff && common[1] == 0xff) return FALSE;
+    return offset >= PCI_COMMON_HDR_LENGTH || (common[0x0e] & 0x7f) == 0;
+}
+
+static ULONG legacyPciWrite(ULONG bus, ULONG slot, ULONG function, PVOID buffer, ULONG offset, ULONG length)
+{
+    UCHAR data[256], common[PCI_COMMON_HDR_LENGTH];
+    ULONG flags, location = locationOf(bus, slot, function);
+    ULONG readLength = offset < PCI_COMMON_HDR_LENGTH ? PCI_COMMON_HDR_LENGTH : sizeof(ULONG);
+    ULONG moved = 0;
+
+    /* Stage pageable input before entering the UP port exclusion. */
+    WhCopy(data, buffer, length);
+    flags = WkCcSaveDisable();
+    if (function) {
+        ULONG primary = locationOf(bus, slot, 0);
+        mech1Config(primary, common, 0, sizeof(common), FALSE);
+        if ((common[0] == 0xff && common[1] == 0xff) || !(common[0x0e] & 0x80)) goto done;
+    }
+    mech1Config(location, common, 0, readLength, FALSE);
+    /* A bus with no HAL handler has no interrupt-line translation callback. */
+    if (pciWriteAllowed(common, offset))
+        moved = mech1Config(location, data, offset, length, TRUE);
+done:
+    WkCcRestore(flags);
+    return moved;
+}
+
 ULONG NTAPI WhHalSetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG offset, ULONG length)
 {
-    PCI_SLOT_NUMBER s;
-    if (!pciLegacyCall(type, bus, slot)) {
-        WH_BUS_DATA_OFFSET write = (WH_BUS_DATA_OFFSET)WhSystemRoutine("HalSetBusDataByOffset");
-        typedef ULONG (NTAPI *WH_SET_BUS_DATA)(BUS_DATA_TYPE, ULONG, ULONG, PVOID, ULONG);
-        WH_SET_BUS_DATA set;
-        if (write) return write(type, bus, slot, buffer, offset, length);
-        set = (WH_SET_BUS_DATA)WhSystemRoutine("HalSetBusData");
-        /* A HAL with neither cannot be written through; offset 0 only. */
-        return set && !offset ? set(type, bus, slot, buffer, length) : 0;
+    WH_BUS_DATA_OFFSET write;
+    typedef ULONG (NTAPI *WH_SET_BUS_DATA)(BUS_DATA_TYPE, ULONG, ULONG, PVOID, ULONG);
+    WH_SET_BUS_DATA set;
+    if (!buffer || !length) return 0;
+    if (type == PCIConfiguration) {
+        PCI_SLOT_NUMBER s;
+        if (bus > 255 || (slot & ~0xffu) || !length || offset >= 256) return 0;
+        if (length > 256 - offset) length = 256 - offset;
+        s.u.AsULONG = slot;
+        if (pciLegacyCall(type, bus, slot))
+            return legacyPciWrite(bus, s.u.bits.DeviceNumber, s.u.bits.FunctionNumber, buffer, offset, length);
+        {
+            UCHAR common[PCI_COMMON_HDR_LENGTH];
+            ULONG readLength = offset < PCI_COMMON_HDR_LENGTH ? PCI_COMMON_HDR_LENGTH : sizeof(ULONG);
+            if (HalGetBusData(type, bus, slot, common, readLength) < readLength ||
+                !pciWriteAllowed(common, offset)) return 0;
+        }
     }
-    s.u.AsULONG = slot;
-    return configWrite(bus, s.u.bits.DeviceNumber, s.u.bits.FunctionNumber, buffer, offset, length);
+    write = (WH_BUS_DATA_OFFSET)WhSystemRoutine("HalSetBusDataByOffset");
+    if (write) return write(type, bus, slot, buffer, offset, length);
+    set = (WH_SET_BUS_DATA)WhSystemRoutine("HalSetBusData");
+    return set && !offset ? set(type, bus, slot, buffer, length) : 0;
 }
 
 ULONG NTAPI WhHalSetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG length)
@@ -2257,7 +3328,6 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
             pdo->Legacy = route(r->Bus, r->Device, r->Function) == WH_ROUTE_MECH1;
             pdo->Interface = pdo->Legacy ? Isa : PCIBus;
             pdo->Power = PowerDeviceD0;
-            pdo->Interfaces = 0;
             pdo->AddRegId[0] = 0;
             WhPnpSetStarted(pdo, FALSE);
         }

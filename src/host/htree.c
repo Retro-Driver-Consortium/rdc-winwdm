@@ -193,6 +193,9 @@ void *WhPostOrderNext(const WH_TREE_OPS *ops, void *root, void *current)
 
 int WhLevelAvailable(unsigned level, unsigned major, unsigned minor)
 {
+    if (level == WH_LEVEL_NONE) return 0;
+    /* The Windows 7 compatibility mode retains the 6.00 setting. */
+    if (level == WH_LEVEL_600) return major < 6 || (major == 6 && minor <= 1);
     return major < (level >> 8) || (major == (level >> 8) && minor <= (level & 0xffu));
 }
 
@@ -203,7 +206,8 @@ int WhWdmVersionAvailable(unsigned major, unsigned minor)
 
 static int isLevel(unsigned value)
 {
-    return value == WH_LEVEL_10 || value == WH_LEVEL_105 || value == WH_LEVEL_110 || value == WH_LEVEL_120;
+    return value == WH_LEVEL_10 || value == WH_LEVEL_105 || value == WH_LEVEL_110 ||
+           value == WH_LEVEL_120 || value == WH_LEVEL_600;
 }
 
 unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host, int ignore,
@@ -244,7 +248,10 @@ unsigned WhLevelChooseCapped(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned
 {
     unsigned effective = host, chosen;
     *capNotes = 0;
-    if (!ignore) effective = WkVerCapApply(WKVC_WDM, host, cap.Have, cap.Value, capNotes);
+    /* WdmMaxLevel's set stays 1.0 to 1.20 on NT (record 0086); the shared
+     * set's 6.00 is Windows 95's ceiling only (record 0083). */
+    if (!ignore) effective = WkVerCapApply(WKVC_WDM, host, cap.Have,
+                                           cap.Value == WH_LEVEL_600 ? 0UL : cap.Value, capNotes);
     chosen = WhLevelChoose(own, system, effective, ignore, why, notes);
     if (ignore && cap.Have) *notes |= WH_NOTE_IGNORED;
     if (effective < host && *why == WH_WHY_AUTOMATIC) *why = WH_WHY_CAP;
@@ -344,9 +351,16 @@ int WhWinUsbTakes(const WH_WINUSB *w, WH_U32 vendor, WH_U32 device, WH_U32 class
 }
 
 /* The opt-in is published only after its start mark is durable. */
-unsigned WhLevelImplemented(int optedIn)
+unsigned WhLevelImplemented(int optedLevel)
 {
-    return optedIn ? (WH_WDM_MAJOR << 8 | WH_WDM_MINOR_OPTED) : WH_LEVEL_HOST;
+    if (optedLevel == WH_LEVEL_600) return WH_LEVEL_600;
+    return optedLevel == WH_LEVEL_120 || optedLevel == 1 ? WH_LEVEL_120 : WH_LEVEL_HOST;
+}
+
+unsigned long WhLevelNtDdi(unsigned level)
+{
+    if (level == WH_LEVEL_600) return 0x06010000UL;
+    return level == WH_LEVEL_120 ? 0x05010000UL : 0x05000000UL;
 }
 
 int WhLevelOptIn(int requested, int ignore, int written, int flushed)

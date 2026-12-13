@@ -154,7 +154,7 @@ with the named unresolved diagnostic.
 
 | Guests | Positive probes | Named refusal probes |
 |---|---|---|
-| 95 retail and OSR2 | WWXPSEC, WWXPCPU, WWXPVFY | WWXPADR on an address-limit data cell, WWXPVDV on IoGetDeviceToVerify, WWXPHRD on IoSetThreadHardErrorMode |
+| 95 retail and OSR2 | WWXPSEC, WWXPCPU, WWXPVFY, and since record 0090 WWXPHRD and WWXPHEV | WWXPADR on an address-limit data cell, WWXPVDV on IoSetDeviceToVerify |
 | NT 3.1 hosted | WWXPSEC, WWXPCPU, WWXPADR | WWXPVDV on IoGetDeviceToVerify, WWXPHRD on IoSetThreadHardErrorMode, WWXPSYS on MmSystemRangeStart |
 | NT 3.50 and 3.51 hosted | WWXPSEC, WWXPCPU, WWXPADR, WWXPVDV | WWXPHRD on IoSetThreadHardErrorMode, WWXPSYS on MmSystemRangeStart |
 | NT 4.0 hosted | WWXPSEC, WWXPCPU, WWXPADR, WWXPVDV, WWXPHRD | WWXPSYS on MmSystemRangeStart |

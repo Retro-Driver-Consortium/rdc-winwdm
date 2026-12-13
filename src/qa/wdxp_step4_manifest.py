@@ -50,11 +50,11 @@ def check_supplement(detectors):
 
 def check_report_lookup(loader):
     assert "resourceExports[] = { WkResExports, NULL }" in loader
-    assert '''        a = WkVxdXpDpcLookup(vmmVersion, halModule, optedIn, name, same);
+    assert '''        a = WkVxdXpDpcLookup(halModule, optedIn, name, same);
         if (a) return a;
         a = WkLoaderLookupTables(resourceExports, FALSE, name);
         if (a) return a;
-        a = WkVxdXpMemoryLookup(vmmVersion, halModule, optedIn, name);''' in loader, (
+        a = WkVxdXpMemoryLookup(halModule, optedIn, name);''' in loader, (
         "resource reports must bind unconditionally in the common VMM lookup"
     )
 

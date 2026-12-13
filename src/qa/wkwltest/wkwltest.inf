@@ -69,7 +69,7 @@ HKR,Ndi\Interfaces,UpperRange,,"ndis5"
 HKR,Ndi\Interfaces,LowerRange,,"ethernet"
 
 ; The test knob AutoJoin: 0, none; N, network N of wkwlpure.c's table joined
-; at once (5 is wkwl-open), for a reading with no supplicant.
+; at once (5 is the open network), for a reading with no supplicant.
 [WKWLTEST.params]
 HKR,Ndi\params\AutoJoin,ParamDesc,,%AutoJoin%
 HKR,Ndi\params\AutoJoin,type,,int

@@ -19,7 +19,7 @@ static void testLevels(void)
 {
     CHECK(WkVerCapIsLevel(WKVC_WDM, 0x100) && WkVerCapIsLevel(WKVC_WDM, 0x110) && WkVerCapIsLevel(WKVC_WDM, 0x120));
     CHECK(!WkVerCapIsLevel(WKVC_WDM, 0) && WkVerCapIsLevel(WKVC_WDM, 0x105) && !WkVerCapIsLevel(WKVC_WDM, 0x130));
-    CHECK(!WkVerCapIsLevel(WKVC_WDM, 0x500) && !WkVerCapIsLevel(WKVC_WDM, 0x600) && !WkVerCapIsLevel(WKVC_WDM, 0x1100));
+    CHECK(!WkVerCapIsLevel(WKVC_WDM, 0x500) && WkVerCapIsLevel(WKVC_WDM, 0x600) && !WkVerCapIsLevel(WKVC_WDM, 0x1100));
     CHECK(WkVerCapIsLevel(WKVC_NDIS, 0x500) && WkVerCapIsLevel(WKVC_NDIS, 0x501));
     /* Nothing is below the NDIS host's 5.0: NDIS 4.0 and 3.0 are no cap. */
     CHECK(!WkVerCapIsLevel(WKVC_NDIS, 0x400) && !WkVerCapIsLevel(WKVC_NDIS, 0x300) && !WkVerCapIsLevel(WKVC_NDIS, 0x502));
@@ -28,6 +28,11 @@ static void testLevels(void)
     CHECK(!strcmp(WkVerCapName(WKVC_WDM, 0x120), "1.20") && !strcmp(WkVerCapName(WKVC_WDM, 0x105), "1.05"));
     CHECK(!strcmp(WkVerCapName(WKVC_NDIS, 0x500), "5.0") && !strcmp(WkVerCapName(WKVC_NDIS, 0x501), "5.1"));
     CHECK(!strcmp(WkVerCapName(WKVC_NDIS, 0x400), "?"));
+    CHECK(!strcmp(WkVerCapName(WKVC_WDM, 0x600), "6.00"));
+    CHECK(WkVerCapNdis6Level(0x600) == 0x600 && WkVerCapNdis6Level(0x601) == 0x601);
+    CHECK(WkVerCapNdis6Level(0x614) == 0x614 && !strcmp(WkVerCapName(WKVC_NDIS, 0x614), "6.20"));
+    CHECK(!WkVerCapNdis6Level(0x501) && !WkVerCapNdis6Level(0x615) && !WkVerCapNdis6Level(0x60014));
+    CHECK(WkVerCapNdisApi(0x614) == 0x00060014);
 }
 
 static unsigned long parse(unsigned kind, const char *text, int *ok)
@@ -51,6 +56,9 @@ static void testText(void)
     CHECK(parse(WKVC_NDIS, "5.0", &ok) == 0x500 && ok == 1);
     CHECK(parse(WKVC_NDIS, "5.1", &ok) == 0x501 && ok == 1);
     CHECK(parse(WKVC_NDIS, "0x501", &ok) == 0x501 && ok == 1);
+    CHECK(parse(WKVC_NDIS, "6.20", &ok) == 0x614 && ok == 1);
+    CHECK(parse(WKVC_NDIS, "0x614", &ok) == 0x614 && ok == 1);
+    parse(WKVC_NDIS, "6.21", &ok); CHECK(ok == 0);
     /* What is not a level of the kind. */
     parse(WKVC_WDM, "", &ok);              CHECK(ok == 0);
     parse(WKVC_WDM, "   ", &ok);           CHECK(ok == 0);
@@ -61,6 +69,8 @@ static void testText(void)
     parse(WKVC_WDM, "1.10x", &ok);         CHECK(ok == 0);
     parse(WKVC_WDM, "1.10 1.0", &ok);      CHECK(ok == 0);
     parse(WKVC_WDM, "2.0", &ok);           CHECK(ok == 0);
+    CHECK(parse(WKVC_WDM, "6.00", &ok) == 0x600 && ok == 1);
+    CHECK(parse(WKVC_WDM, "0x600", &ok) == 0x600 && ok == 1);
     parse(WKVC_WDM, "6.0", &ok);           CHECK(ok == 0);
     parse(WKVC_WDM, "5.0", &ok);           CHECK(ok == 0);
     parse(WKVC_WDM, "0x", &ok);            CHECK(ok == 0);
@@ -113,7 +123,7 @@ static void testApply(void)
         unsigned long v;
         unsigned kind, implemented;
         for (kind = 0; kind < 2; ++kind)
-            for (implemented = kind ? 0x500u : 0x100u; implemented <= (kind ? 0x501u : 0x120u); ++implemented) {
+            for (implemented = kind ? 0x500u : 0x100u; implemented <= (kind ? 0x501u : 0x600u); ++implemented) {
                 if (!WkVerCapIsLevel(kind, implemented)) continue;
                 for (v = 0; v < 0x2000; ++v) CHECK(WkVerCapApply(kind, implemented, 1, v, &notes) <= implemented);
             }
@@ -123,6 +133,8 @@ static void testApply(void)
 static void testFromText(void)
 {
     unsigned notes;
+    CHECK(WkVerCapFromText(WKVC_WDM, 0x600, "1.20", &notes) == 0x120 && notes == WKVC_NOTE_LOWERED);
+    CHECK(WkVerCapFromText(WKVC_WDM, 0x120, "6.00", &notes) == 0x120 && notes == WKVC_NOTE_ABOVE);
     CHECK(WkVerCapFromText(WKVC_WDM, 0x100, NULL, &notes) == 0x100 && notes == 0);
     CHECK(WkVerCapFromText(WKVC_WDM, 0x110, "1.0", &notes) == 0x100 && notes == WKVC_NOTE_LOWERED);
     CHECK(WkVerCapFromText(WKVC_WDM, 0x100, "1.0", &notes) == 0x100 && notes == 0);
@@ -159,8 +171,10 @@ static void testOptIn(void)
     unsigned n;
     CHECK(!WkVerCapOptIn(0, 0, 0, 1, &n) && !n);
     CHECK(!WkVerCapOptIn(1, 4, 4, 0, &n) && !n);
-    CHECK(WkVerCapOptIn(1, 4, 4, 1, &n) && !n);
+    /* The v1.3 Boolean: 1 is on (the value 1, not a level), 2 is not understood. */
+    CHECK(WkVerCapOptIn(1, 4, 4, 1, &n) == 1 && !n);
     CHECK(!WkVerCapOptIn(1, 4, 4, 2, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptIn(1, 4, 4, 3, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
     CHECK(!WkVerCapOptIn(1, 1, 4, 1, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
     CHECK(!WkVerCapOptIn(1, 4, 3, 1, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
     CHECK(!WkVerCapOptIn(1, 4, 8, 1, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
@@ -168,6 +182,23 @@ static void testOptIn(void)
     CHECK(WkVerCapOptInText(0) == -1 && WkVerCapOptInText("") == -1);
     CHECK(WkVerCapOptInText("1") == -1 && WkVerCapOptInText("onward") == -1);
     CHECK(WkVerCapOptInText("OFF") == -1 && WkVerCapOptInText(" on") == -1);
+}
+
+static void testOptInLevel(void)
+{
+    unsigned n;
+    CHECK(WkVerCapOptInLevel(0, 4, 4, 2, &n) == 0 && !n);
+    CHECK(WkVerCapOptInLevel(1, 4, 4, 0, &n) == 0 && !n);
+    CHECK(WkVerCapOptInLevel(1, 4, 4, 1, &n) == 0x120u && !n);
+    CHECK(WkVerCapOptInLevel(1, 4, 4, 2, &n) == 0x600u && !n);
+    CHECK(WkVerCapOptInLevel(1, 4, 4, 3, &n) == 0 && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(WkVerCapOptInLevel(1, 1, 4, 2, &n) == 0 && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(WkVerCapOptInLevel(1, 4, 3, 2, &n) == 0 && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(WkVerCapOptInLevel(1, 4, 8, 2, &n) == 0 && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    /* 6.00 is in the shared set (Windows 95's ceiling); the NT host keeps its
+     * WdmMaxLevel set apart (htree_test, hostctl_test). */
+    CHECK(WkVerCapIsLevel(WKVC_WDM, 0x600u));
+    CHECK(WkVerCapAllows(6, 0, 0x600u) && !WkVerCapAllows(6, 1, 0x600u));
 }
 
 static void testOptInIni(void)
@@ -180,6 +211,7 @@ static void testOptInIni(void)
     /* Any other text is 0, said so: HOSTCTL's words are not the profile's forms. */
     CHECK(!WkVerCapOptInIni("", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
     CHECK(!WkVerCapOptInIni("2", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni("3", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
     CHECK(!WkVerCapOptInIni("10", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
     CHECK(!WkVerCapOptInIni("on", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
     CHECK(!WkVerCapOptInIni("off", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
@@ -187,10 +219,28 @@ static void testOptInIni(void)
     CHECK(!WkVerCapOptInIni("1 ", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
 }
 
+/* The Windows 95 reader with the 6.00 choice (record 0083, section 4). */
+static void testOptInIniLevel(void)
+{
+    unsigned n;
+    CHECK(!WkVerCapOptInIniLevel(0, &n) && !n);
+    CHECK(!WkVerCapOptInIniLevel("0", &n) && !n);
+    CHECK(WkVerCapOptInIniLevel("1", &n) == 0x120 && !n);
+    CHECK(WkVerCapOptInIniLevel("2", &n) == 0x600 && !n);
+    CHECK(!WkVerCapOptInIniLevel("", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIniLevel("3", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIniLevel("10", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIniLevel("on", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIniLevel(" 2", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIniLevel("2 ", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+}
+
 int main(void)
 {
     testOptIn();
+    testOptInLevel();
     testOptInIni();
+    testOptInIniLevel();
     testLevels();
     testText();
     testApply();

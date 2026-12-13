@@ -48,9 +48,12 @@ XP extra,95 retail,ntoskrnl.exe,IoDeleteController,held,held,held,0,0,0,0
 XP extra,95 retail,ntoskrnl.exe,IoFreeController,held,held,held,0,0,0,0
 XP extra,95 retail,ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,0,0,0,0
 XP extra,95 retail,ntoskrnl.exe,IoGetConfigurationInformation,exact,hosted-pending,hosted-pending,1,1,1,1
+466,95 retail,ntoskrnl.exe,IoGetCurrentProcess,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,95 retail,ntoskrnl.exe,IoGetDeviceToVerify,held,held,held,0,0,0,0
+466,95 retail,ntoskrnl.exe,IoGetDmaAdapter,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 466,95 retail,ntoskrnl.exe,IoGetInitialStack,legacy-partial,legacy-partial,review,1,1,0,pending
 466,95 retail,ntoskrnl.exe,IoGetStackLimits,legacy-partial,legacy-partial,review,1,1,0,pending
+466,95 retail,ntoskrnl.exe,IoInvalidateDeviceState,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,95 retail,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
 XP extra,95 retail,ntoskrnl.exe,IoRaiseHardError,held,held,held,0,0,0,0
 XP extra,95 retail,ntoskrnl.exe,IoRaiseInformationalHardError,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
@@ -58,6 +61,7 @@ XP extra,95 retail,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
 XP extra,95 retail,ntoskrnl.exe,IoReadPartitionTable,held,held,held,0,0,0,0
 XP extra,95 retail,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
 XP extra,95 retail,ntoskrnl.exe,IoRegisterBootDriverReinitialization,held,held,held,0,0,0,0
+466,95 retail,ntoskrnl.exe,IoRegisterDeviceInterface,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,95 retail,ntoskrnl.exe,IoRegisterDriverReinitialization,exact,exact,exact,1,1,1,1
 XP extra,95 retail,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
 XP extra,95 retail,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,exact,exact,1,1,1,1
@@ -157,6 +161,7 @@ XP extra,95 retail,ntoskrnl.exe,SeDeassignSecurity,held,held,held,0,0,0,0
 XP extra,95 retail,ntoskrnl.exe,SeValidSecurityDescriptor,held,held,held,0,0,0,0
 XP extra,95 retail,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
 XP extra,95 retail,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
+466,95 retail,ntoskrnl.exe,ZwCreateKey,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,95 retail,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
 466,95 retail,ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
 466,95 retail,ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
@@ -214,9 +219,12 @@ XP extra,95 OSR2,ntoskrnl.exe,IoDeleteController,held,held,held,0,0,0,0
 XP extra,95 OSR2,ntoskrnl.exe,IoFreeController,held,held,held,0,0,0,0
 XP extra,95 OSR2,ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,0,0,0,0
 XP extra,95 OSR2,ntoskrnl.exe,IoGetConfigurationInformation,exact,hosted-pending,hosted-pending,1,1,1,1
+466,95 OSR2,ntoskrnl.exe,IoGetCurrentProcess,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,95 OSR2,ntoskrnl.exe,IoGetDeviceToVerify,held,held,held,0,0,0,0
+466,95 OSR2,ntoskrnl.exe,IoGetDmaAdapter,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 466,95 OSR2,ntoskrnl.exe,IoGetInitialStack,legacy-partial,legacy-partial,review,1,1,0,pending
 466,95 OSR2,ntoskrnl.exe,IoGetStackLimits,legacy-partial,legacy-partial,review,1,1,0,pending
+466,95 OSR2,ntoskrnl.exe,IoInvalidateDeviceState,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,95 OSR2,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
 XP extra,95 OSR2,ntoskrnl.exe,IoRaiseHardError,held,held,held,0,0,0,0
 XP extra,95 OSR2,ntoskrnl.exe,IoRaiseInformationalHardError,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
@@ -224,6 +232,7 @@ XP extra,95 OSR2,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
 XP extra,95 OSR2,ntoskrnl.exe,IoReadPartitionTable,held,held,held,0,0,0,0
 XP extra,95 OSR2,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
 XP extra,95 OSR2,ntoskrnl.exe,IoRegisterBootDriverReinitialization,held,held,held,0,0,0,0
+466,95 OSR2,ntoskrnl.exe,IoRegisterDeviceInterface,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,95 OSR2,ntoskrnl.exe,IoRegisterDriverReinitialization,exact,exact,exact,1,1,1,1
 XP extra,95 OSR2,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
 XP extra,95 OSR2,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,exact,exact,1,1,1,1
@@ -323,6 +332,7 @@ XP extra,95 OSR2,ntoskrnl.exe,SeDeassignSecurity,held,held,held,0,0,0,0
 XP extra,95 OSR2,ntoskrnl.exe,SeValidSecurityDescriptor,held,held,held,0,0,0,0
 XP extra,95 OSR2,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
 XP extra,95 OSR2,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
+466,95 OSR2,ntoskrnl.exe,ZwCreateKey,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,95 OSR2,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
 466,95 OSR2,ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
 466,95 OSR2,ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
@@ -419,11 +429,11 @@ XP extra,NT 3.1,ntoskrnl.exe,KeSetTargetProcessorDpc,held,held,held,0,0,0,0
 466,NT 3.1,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,legacy-partial,review,1,1,0,pending
 XP extra,NT 3.1,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
 XP extra,NT 3.1,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
-466,NT 3.1,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 3.1,ntoskrnl.exe,MmAllocateMappingAddress,exact,exact,exact,1,1,1,1
 XP extra,NT 3.1,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
 XP extra,NT 3.1,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
 XP extra,NT 3.1,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
-466,NT 3.1,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 3.1,ntoskrnl.exe,MmFreeMappingAddress,exact,exact,exact,1,1,1,1
 XP extra,NT 3.1,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
 XP extra,NT 3.1,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
 XP extra,NT 3.1,ntoskrnl.exe,MmHighestUserAddress,exact,exact,exact,1,1,1,1
@@ -432,14 +442,14 @@ XP extra,NT 3.1,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system
 XP extra,NT 3.1,ntoskrnl.exe,MmIsThisAnNtAsSystem,held,held,held,0,0,0,0
 XP extra,NT 3.1,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,hosted-pending,hosted-pending,1,1,1,1
 466,NT 3.1,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
-466,NT 3.1,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 3.1,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,exact,exact,exact,1,1,1,1
 XP extra,NT 3.1,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
 XP extra,NT 3.1,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
 XP extra,NT 3.1,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
 XP extra,NT 3.1,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
 XP extra,NT 3.1,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
 XP extra,NT 3.1,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
-466,NT 3.1,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 3.1,ntoskrnl.exe,MmUnmapReservedMapping,exact,exact,exact,1,1,1,1
 XP extra,NT 3.1,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
 XP extra,NT 3.1,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
 XP extra,NT 3.1,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
@@ -590,11 +600,11 @@ XP extra,NT 3.50,ntoskrnl.exe,KeSetTargetProcessorDpc,held,held,held,0,0,0,0
 466,NT 3.50,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,legacy-partial,review,1,1,0,pending
 XP extra,NT 3.50,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
 XP extra,NT 3.50,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
-466,NT 3.50,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 3.50,ntoskrnl.exe,MmAllocateMappingAddress,exact,exact,exact,1,1,1,1
 XP extra,NT 3.50,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
 XP extra,NT 3.50,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
 XP extra,NT 3.50,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
-466,NT 3.50,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 3.50,ntoskrnl.exe,MmFreeMappingAddress,exact,exact,exact,1,1,1,1
 XP extra,NT 3.50,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
 XP extra,NT 3.50,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
 XP extra,NT 3.50,ntoskrnl.exe,MmHighestUserAddress,exact,exact,exact,1,1,1,1
@@ -603,14 +613,14 @@ XP extra,NT 3.50,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,syste
 XP extra,NT 3.50,ntoskrnl.exe,MmIsThisAnNtAsSystem,system,system,system,1,1,1,1
 XP extra,NT 3.50,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,hosted-pending,hosted-pending,1,1,1,1
 466,NT 3.50,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
-466,NT 3.50,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 3.50,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,exact,exact,exact,1,1,1,1
 XP extra,NT 3.50,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
 XP extra,NT 3.50,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
 XP extra,NT 3.50,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
 XP extra,NT 3.50,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
 XP extra,NT 3.50,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
 XP extra,NT 3.50,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
-466,NT 3.50,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 3.50,ntoskrnl.exe,MmUnmapReservedMapping,exact,exact,exact,1,1,1,1
 XP extra,NT 3.50,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
 XP extra,NT 3.50,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
 XP extra,NT 3.50,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
@@ -760,11 +770,11 @@ XP extra,NT 3.51,ntoskrnl.exe,KeSetTargetProcessorDpc,system,system,system,1,1,1
 466,NT 3.51,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,legacy-partial,review,1,1,0,pending
 XP extra,NT 3.51,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
 XP extra,NT 3.51,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
-466,NT 3.51,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 3.51,ntoskrnl.exe,MmAllocateMappingAddress,exact,exact,exact,1,1,1,1
 XP extra,NT 3.51,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
 XP extra,NT 3.51,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
 XP extra,NT 3.51,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
-466,NT 3.51,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 3.51,ntoskrnl.exe,MmFreeMappingAddress,exact,exact,exact,1,1,1,1
 XP extra,NT 3.51,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
 XP extra,NT 3.51,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
 XP extra,NT 3.51,ntoskrnl.exe,MmHighestUserAddress,exact,exact,exact,1,1,1,1
@@ -773,14 +783,14 @@ XP extra,NT 3.51,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,syste
 XP extra,NT 3.51,ntoskrnl.exe,MmIsThisAnNtAsSystem,system,system,system,1,1,1,1
 XP extra,NT 3.51,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
 466,NT 3.51,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
-466,NT 3.51,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 3.51,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,exact,exact,exact,1,1,1,1
 XP extra,NT 3.51,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
 XP extra,NT 3.51,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
 XP extra,NT 3.51,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
 XP extra,NT 3.51,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
 XP extra,NT 3.51,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
 XP extra,NT 3.51,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
-466,NT 3.51,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 3.51,ntoskrnl.exe,MmUnmapReservedMapping,exact,exact,exact,1,1,1,1
 XP extra,NT 3.51,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
 XP extra,NT 3.51,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
 XP extra,NT 3.51,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
@@ -929,11 +939,11 @@ XP extra,NT 4.0,ntoskrnl.exe,KeSetTargetProcessorDpc,system,system,system,1,1,1,
 466,NT 4.0,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,legacy-partial,review,1,1,0,pending
 XP extra,NT 4.0,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
-466,NT 4.0,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 4.0,ntoskrnl.exe,MmAllocateMappingAddress,exact,exact,exact,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
-466,NT 4.0,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 4.0,ntoskrnl.exe,MmFreeMappingAddress,exact,exact,exact,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmHighestUserAddress,exact,exact,exact,1,1,1,1
@@ -942,14 +952,14 @@ XP extra,NT 4.0,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system
 XP extra,NT 4.0,ntoskrnl.exe,MmIsThisAnNtAsSystem,system,system,system,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
 466,NT 4.0,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
-466,NT 4.0,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 4.0,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,exact,exact,exact,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
 XP extra,NT 4.0,ntoskrnl.exe,MmMapVideoDisplay,system,system,system,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
 XP extra,NT 4.0,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
-466,NT 4.0,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 4.0,ntoskrnl.exe,MmUnmapReservedMapping,exact,exact,exact,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmUnmapVideoDisplay,system,system,system,1,1,1,1
 XP extra,NT 4.0,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
 XP extra,NT 4.0,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
@@ -1036,7 +1046,6 @@ XP extra,98 FE,hal.dll,KeReleaseSpinLock,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,DbgBreakPointWithStatus,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
 466,98 FE,ntoskrnl.exe,ExAcquireSharedStarveExclusive,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,ExAcquireSharedWaitForExclusive,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 466,98 FE,ntoskrnl.exe,ExConvertExclusiveToSharedLite,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 FE,ntoskrnl.exe,ExExtendZone,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,ExInitializeZone,held,held,held,0,0,0,0
@@ -1058,6 +1067,8 @@ XP extra,98 FE,ntoskrnl.exe,IoAllocateController,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,IoCreateController,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,IoCreateNotificationEvent,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,98 FE,ntoskrnl.exe,IoCreateSynchronizationEvent,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,98 FE,ntoskrnl.exe,IoDeleteController,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,IoFreeController,held,held,held,0,0,0,0
 466,98 FE,ntoskrnl.exe,IoFreeErrorLogEntry,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
@@ -1077,7 +1088,6 @@ XP extra,98 FE,ntoskrnl.exe,IoRegisterDriverReinitialization,held,held,held,0,0,
 XP extra,98 FE,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
-466,98 FE,ntoskrnl.exe,IoRequestDeviceEject,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 FE,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,IoSetPartitionInformation,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
@@ -1086,17 +1096,6 @@ XP extra,98 FE,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,IoSetThreadHardErrorMode,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
-466,98 FE,ntoskrnl.exe,IoWMIDeviceObjectToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,IoWMIExecuteMethod,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,IoWMIHandleToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,IoWMIOpenBlock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,IoWMIQueryAllData,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,IoWMIQueryAllDataMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,IoWMIQuerySingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,IoWMIQuerySingleInstanceMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,IoWMISetNotificationCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,IoWMISetSingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,IoWMISetSingleItem,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 FE,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,KdDebuggerEnabled,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,KdDisableDebugger,held,held,held,0,0,0,0
@@ -1107,9 +1106,9 @@ XP extra,98 FE,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,held,held,h
 XP extra,98 FE,ntoskrnl.exe,KeBugCheck,held,held,held,0,0,0,0
 466,98 FE,ntoskrnl.exe,KeDeregisterBugCheckCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 FE,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
-466,98 FE,ntoskrnl.exe,KeEnterCriticalRegion,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,KeEnterCriticalRegion,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,98 FE,ntoskrnl.exe,KeFlushQueuedDpcs,held,held,held,0,0,0,0
-466,98 FE,ntoskrnl.exe,KeLeaveCriticalRegion,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,KeLeaveCriticalRegion,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,98 FE,ntoskrnl.exe,KeNumberProcessors,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,KePulseEvent,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,KeQueryActiveProcessors,held,held,held,0,0,0,0
@@ -1127,11 +1126,10 @@ XP extra,98 FE,ntoskrnl.exe,KeSetTargetProcessorDpc,held,held,held,0,0,0,0
 466,98 FE,ntoskrnl.exe,MmAdvanceMdl,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 FE,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
 XP extra,98 FE,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
-466,98 FE,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 FE,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,MmAllocatePagesForMdl,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,98 FE,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
 XP extra,98 FE,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
-466,98 FE,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 FE,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
 466,98 FE,ntoskrnl.exe,MmGetSystemRoutineAddress,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
@@ -1141,7 +1139,6 @@ XP extra,98 FE,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,held,0,0,0,
 XP extra,98 FE,ntoskrnl.exe,MmIsThisAnNtAsSystem,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
 466,98 FE,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,review,1,1,0,pending
-466,98 FE,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 FE,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
@@ -1149,7 +1146,6 @@ XP extra,98 FE,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
 466,98 FE,ntoskrnl.exe,MmProtectMdlSystemAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 FE,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
-466,98 FE,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 FE,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
@@ -1158,10 +1154,10 @@ XP extra,98 FE,ntoskrnl.exe,MmUserProbeAddress,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,NlsMbOemCodePageTag,held,held,held,0,0,0,0
 466,98 FE,ntoskrnl.exe,ObGetObjectSecurity,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 466,98 FE,ntoskrnl.exe,ObReleaseObjectSecurity,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,PoRegisterSystemState,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,PoRegisterSystemState,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 466,98 FE,ntoskrnl.exe,PoRequestShutdownEvent,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 466,98 FE,ntoskrnl.exe,PoSetSystemState,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 FE,ntoskrnl.exe,PoUnregisterSystemState,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,PoUnregisterSystemState,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,98 FE,ntoskrnl.exe,PsGetCurrentProcess,system,system,system,1,1,1,1
 XP extra,98 FE,ntoskrnl.exe,PsGetCurrentProcessId,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,PsGetCurrentThread,system,system,system,1,1,1,1
@@ -1245,7 +1241,6 @@ XP extra,98 SE,hal.dll,KeReleaseSpinLock,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,DbgBreakPointWithStatus,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
 466,98 SE,ntoskrnl.exe,ExAcquireSharedStarveExclusive,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 SE,ntoskrnl.exe,ExAcquireSharedWaitForExclusive,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 466,98 SE,ntoskrnl.exe,ExConvertExclusiveToSharedLite,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 SE,ntoskrnl.exe,ExExtendZone,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,ExInitializeZone,held,held,held,0,0,0,0
@@ -1267,6 +1262,8 @@ XP extra,98 SE,ntoskrnl.exe,IoAllocateController,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,IoCreateController,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,IoCreateNotificationEvent,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,98 SE,ntoskrnl.exe,IoCreateSynchronizationEvent,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,98 SE,ntoskrnl.exe,IoDeleteController,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,IoFreeController,held,held,held,0,0,0,0
 466,98 SE,ntoskrnl.exe,IoFreeErrorLogEntry,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
@@ -1294,17 +1291,6 @@ XP extra,98 SE,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,IoSetThreadHardErrorMode,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
-466,98 SE,ntoskrnl.exe,IoWMIDeviceObjectToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 SE,ntoskrnl.exe,IoWMIExecuteMethod,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 SE,ntoskrnl.exe,IoWMIHandleToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 SE,ntoskrnl.exe,IoWMIOpenBlock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 SE,ntoskrnl.exe,IoWMIQueryAllData,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 SE,ntoskrnl.exe,IoWMIQueryAllDataMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 SE,ntoskrnl.exe,IoWMIQuerySingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 SE,ntoskrnl.exe,IoWMIQuerySingleInstanceMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 SE,ntoskrnl.exe,IoWMISetNotificationCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 SE,ntoskrnl.exe,IoWMISetSingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,98 SE,ntoskrnl.exe,IoWMISetSingleItem,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 SE,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,KdDebuggerEnabled,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,KdDisableDebugger,held,held,held,0,0,0,0
@@ -1333,11 +1319,10 @@ XP extra,98 SE,ntoskrnl.exe,KeSetTargetProcessorDpc,held,held,held,0,0,0,0
 466,98 SE,ntoskrnl.exe,MmAdvanceMdl,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 SE,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
 XP extra,98 SE,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
-466,98 SE,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 SE,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,MmAllocatePagesForMdl,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,98 SE,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
 XP extra,98 SE,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
-466,98 SE,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 SE,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
 466,98 SE,ntoskrnl.exe,MmGetSystemRoutineAddress,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
@@ -1347,7 +1332,6 @@ XP extra,98 SE,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,held,0,0,0,
 XP extra,98 SE,ntoskrnl.exe,MmIsThisAnNtAsSystem,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
 466,98 SE,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,review,1,1,0,pending
-466,98 SE,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 SE,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
@@ -1355,7 +1339,6 @@ XP extra,98 SE,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
 466,98 SE,ntoskrnl.exe,MmProtectMdlSystemAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 SE,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
-466,98 SE,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 SE,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
@@ -1449,7 +1432,6 @@ XP extra,Me,hal.dll,KeReleaseSpinLock,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,DbgBreakPointWithStatus,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
 466,Me,ntoskrnl.exe,ExAcquireSharedStarveExclusive,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,Me,ntoskrnl.exe,ExAcquireSharedWaitForExclusive,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 466,Me,ntoskrnl.exe,ExConvertExclusiveToSharedLite,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,Me,ntoskrnl.exe,ExExtendZone,system,system,system,1,1,1,1
 XP extra,Me,ntoskrnl.exe,ExInitializeZone,system,system,system,1,1,1,1
@@ -1471,6 +1453,8 @@ XP extra,Me,ntoskrnl.exe,IoAllocateController,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,IoCreateController,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,IoCreateNotificationEvent,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,Me,ntoskrnl.exe,IoCreateSynchronizationEvent,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,Me,ntoskrnl.exe,IoDeleteController,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,IoFreeController,held,held,held,0,0,0,0
 466,Me,ntoskrnl.exe,IoFreeErrorLogEntry,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
@@ -1498,17 +1482,6 @@ XP extra,Me,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,IoSetThreadHardErrorMode,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
-466,Me,ntoskrnl.exe,IoWMIDeviceObjectToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,Me,ntoskrnl.exe,IoWMIExecuteMethod,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,Me,ntoskrnl.exe,IoWMIHandleToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,Me,ntoskrnl.exe,IoWMIOpenBlock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,Me,ntoskrnl.exe,IoWMIQueryAllData,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,Me,ntoskrnl.exe,IoWMIQueryAllDataMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,Me,ntoskrnl.exe,IoWMIQuerySingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,Me,ntoskrnl.exe,IoWMIQuerySingleInstanceMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,Me,ntoskrnl.exe,IoWMISetNotificationCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,Me,ntoskrnl.exe,IoWMISetSingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
-466,Me,ntoskrnl.exe,IoWMISetSingleItem,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,Me,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,KdDebuggerEnabled,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,KdDisableDebugger,held,held,held,0,0,0,0
@@ -1537,11 +1510,10 @@ XP extra,Me,ntoskrnl.exe,KeSetTargetProcessorDpc,held,held,held,0,0,0,0
 466,Me,ntoskrnl.exe,MmAdvanceMdl,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,Me,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
 XP extra,Me,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
-466,Me,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,Me,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,MmAllocatePagesForMdl,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 XP extra,Me,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
 XP extra,Me,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
-466,Me,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,Me,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
 466,Me,ntoskrnl.exe,MmGetSystemRoutineAddress,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
@@ -1551,7 +1523,6 @@ XP extra,Me,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,MmIsThisAnNtAsSystem,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
 466,Me,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,review,1,1,0,pending
-466,Me,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,Me,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
@@ -1559,7 +1530,6 @@ XP extra,Me,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
 466,Me,ntoskrnl.exe,MmProtectMdlSystemAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,Me,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
-466,Me,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,Me,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0

@@ -9,9 +9,10 @@
 
 #define DRVM_INIT  0x64
 #define DRVM_EXIT  0x65
-#define DRVM_ENABLE  0x66
-#define DRVM_DISABLE 0x67
+#define DRVM_DISABLE 0x66
+#define DRVM_ENABLE  0x67
 
+/* MDEVICECAPSEX, passed to GETDEVCAPS in dwParam1. */
 typedef struct {
     DWORD Size;
     LPVOID Caps;

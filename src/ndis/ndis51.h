@@ -14,6 +14,7 @@
 
 /* Access a system NDIS buffer through the DDK accessor (or the host fake). */
 void *Wk51NextBuffer(void *buffer);
+void Wk51SetNextBuffer(void *buffer, void *next);
 
 /* A block pool: blocks of one size, each after a header naming its pool,
  * a free block holding the next free block's address at LinkOffset. */

@@ -15,6 +15,8 @@
 #include <unistd.h>
 #include "vxd_host.h"
 
+ULONG WkPlat31WdmLevel(VOID) { return WK_WDM_IMPLEMENTED; }
+
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
@@ -38,7 +40,16 @@ BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
     (void)clockAdvanced;
     return FALSE;
 }
-VOID WkPlatRestore(ULONG t) { masked = (int)t; }
+static void (*atUnmask)(void);
+VOID WkPlatRestore(ULONG t)
+{
+    masked = (int)t;
+    if (!masked && atUnmask) {
+        void (*interrupt)(void) = atUnmask;
+        atUnmask = NULL;
+        interrupt();
+    }
+}
 static int debugLines;
 VOID WkPlatDebug(PCSTR text) { (void)text; ++debugLines; }
 VOID WkRegCloseKey(ULONG_PTR value) { (void)value; }
@@ -58,7 +69,10 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
     }
     return c;
 }
-ULONG_PTR WkPlatCurrentThread(VOID) { return 1; }
+static ULONG_PTR nativeThread = 1;
+static ULONG vmmVersion = 0x0400;
+ULONG WkPlat31VmmVersion(VOID) { return vmmVersion; }
+ULONG_PTR WkPlatCurrentThread(VOID) { return nativeThread; }
 VOID WkPlatContextLimits(PVOID p, ULONG_PTR *low, ULONG_PTR *high)
 {
     CONTEXT_ *c = p;
@@ -76,7 +90,15 @@ PVOID WkPoolAllocate(SIZE_T n)
     ++blocksOut;
     return calloc(1, n);
 }
-VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
+static int deferFree;
+static PVOID deferredFree;
+VOID WkPoolFree(PVOID p)
+{
+    if (!p) return;
+    --blocksOut;
+    if (deferFree) deferredFree = p;
+    else free(p);
+}
 
 /* ------------------------------------------------------------- exports */
 
@@ -441,6 +463,114 @@ static VOID handleWaiter(PVOID context)
     waitStatus = CALL(ZWAIT, "ZwWaitForSingleObject")(waitHandle, FALSE, NULL);
 }
 
+static ULONG nativeResourceOwner(PVOID context)
+{
+    ERESOURCE *resource = context;
+    CHECK(CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(resource));
+    CHECK(CALL(RES_IS_EXCLUSIVE, "ExIsResourceAcquiredExclusiveLite")(resource));
+    CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(resource) == 1);
+    CALL(RES_SET_OWNER, "ExSetResourceOwnerPointer")(resource, (PVOID)(ULONG_PTR)0x1001);
+    CHECK(CALL(RES_IS_EXCLUSIVE, "ExIsResourceAcquiredExclusiveLite")(resource));
+    return 0;
+}
+
+static PVOID nativeOwner;
+static ULONG nativeResourceObserver(PVOID context)
+{
+    ERESOURCE *resource = context;
+    CHECK(CALL(CURRENT_THREAD, "PsGetCurrentThread")() != nativeOwner);
+    CHECK(!CALL(RES_IS_EXCLUSIVE, "ExIsResourceAcquiredExclusiveLite")(resource));
+    CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(resource) == 0);
+    CHECK(!CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(resource));
+    CALL(RES_RELEASE_FOR, "ExReleaseResourceForThreadLite")(resource, (ULONG_PTR)nativeOwner);
+    CHECK(CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(resource));
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(resource);
+    return 0;
+}
+
+static ERESOURCE interposed;
+static void acquireAtUnmask(void)
+{
+    CHECK(CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&interposed));
+}
+
+static void reviewResources95(void)
+{
+    ERESOURCE previous, repeated;
+    ULONG i;
+    CHECK(CALL(RES_INIT, "ExInitializeResourceLite")(&interposed) == STATUS_SUCCESS);
+    atUnmask = acquireAtUnmask;
+    CALL(RES_SET_OWNER, "ExSetResourceOwnerPointer")(&interposed, WK_OWNER_POINTER);
+    CHECK(!atUnmask && CALL(RES_IS_EXCLUSIVE, "ExIsResourceAcquiredExclusiveLite")(&interposed));
+    if (!CALL(RES_IS_EXCLUSIVE, "ExIsResourceAcquiredExclusiveLite")(&interposed))
+        CALL(RES_RELEASE_FOR, "ExReleaseResourceForThreadLite")(&interposed, (ULONG_PTR)WK_OWNER_POINTER);
+    else CALL(RES_RELEASE, "ExReleaseResourceLite")(&interposed);
+    for (i = 0; i < 65537; ++i)
+        if (!CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&interposed)) break;
+    CHECK(i == 65537 && CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&interposed) == 65537);
+    CALL(VOID (*)(PERESOURCE), "ExConvertExclusiveToSharedLite")(&interposed);
+    CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&interposed) == 65537);
+    if (CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&interposed) == 65537)
+        for (i = 0; i < 65537; ++i) CALL(RES_RELEASE, "ExReleaseResourceLite")(&interposed);
+    CHECK(CALL(RES_INIT, "ExDeleteResourceLite")(&interposed) == STATUS_SUCCESS);
+
+    CHECK(CALL(RES_INIT, "ExInitializeResourceLite")(&previous) == STATUS_SUCCESS);
+    CHECK(CALL(RES_INIT, "ExInitializeResourceLite")(&repeated) == STATUS_SUCCESS);
+    CHECK(CALL(RES_INIT, "ExInitializeResourceLite")(&repeated) == STATUS_SUCCESS);
+    alarm(3); /* The old intrusive registry cycles when deleting previous. */
+    CHECK(CALL(RES_INIT, "ExDeleteResourceLite")(&previous) == STATUS_SUCCESS);
+    alarm(60);
+    CHECK(CALL(RES_INIT, "ExDeleteResourceLite")(&repeated) == STATUS_SUCCESS);
+}
+
+static HANDLE racingHandle;
+static long blocksAfterClose;
+
+static void closeAtUnmask(void)
+{
+    /* Keep the backing storage available until the operation returns so the
+     * model can report an early release without relying on freed memory. */
+    deferFree = 1;
+    CHECK(CALL(CLOSE, "ZwClose")(racingHandle) == STATUS_SUCCESS);
+    deferFree = 0;
+    blocksAfterClose = blocksOut;
+}
+
+static void referenceBeforeClose(void)
+{
+    LARGE_INTEGER zero;
+    PVOID object;
+    LONG previous;
+    long baseline = blocksOut;
+    zero.QuadPart = 0;
+    CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&racingHandle, EVENT_ALL_ACCESS, NULL,
+        NotificationEvent, FALSE) == STATUS_SUCCESS);
+    atUnmask = closeAtUnmask;
+    CHECK(CALL(REF_HANDLE, "ObReferenceObjectByHandle")(racingHandle, 0, NULL, KernelMode, &object, NULL)
+        == STATUS_SUCCESS);
+    CHECK(blocksAfterClose == baseline + 1);
+    WkObjectDereference(object);
+    CHECK(blocksOut == baseline);
+    free(deferredFree);
+    deferredFree = NULL;
+
+    CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&racingHandle, EVENT_ALL_ACCESS, NULL,
+        NotificationEvent, TRUE) == STATUS_SUCCESS);
+    atUnmask = closeAtUnmask;
+    CHECK(CALL(ZWAIT, "ZwWaitForSingleObject")(racingHandle, FALSE, &zero) == STATUS_SUCCESS);
+    CHECK(blocksAfterClose == baseline + 1 && blocksOut == baseline);
+    free(deferredFree);
+    deferredFree = NULL;
+
+    CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&racingHandle, EVENT_ALL_ACCESS, NULL,
+        NotificationEvent, FALSE) == STATUS_SUCCESS);
+    atUnmask = closeAtUnmask;
+    CHECK(CALL(SET_EVENT, "ZwSetEvent")(racingHandle, &previous) == STATUS_SUCCESS && previous == 0);
+    CHECK(blocksAfterClose == baseline + 1 && blocksOut == baseline);
+    free(deferredFree);
+    deferredFree = NULL;
+}
+
 int main(void)
 {
     long baseline;
@@ -492,6 +622,8 @@ int main(void)
         HANDLE h1 = NULL, h2 = NULL, h3 = NULL, h4 = NULL, hs = NULL, hd = NULL, hr = NULL, hx = NULL;
         PVOID p1 = NULL, p2 = NULL;
         LONG previous = -1;
+        NTSTATUS accessStatus;
+        OBJECT_HANDLE_INFORMATION information;
         LARGE_INTEGER zero;
 
         /* The name space's directories are made at the first named call. */
@@ -501,7 +633,7 @@ int main(void)
         baseline = blocksOut;
 
         zero.QuadPart = 0;
-        CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&h1, 0, NULL, NotificationEvent, FALSE) == STATUS_SUCCESS && h1);
+        CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&h1, EVENT_MODIFY_STATE | SYNCHRONIZE, NULL, NotificationEvent, FALSE) == STATUS_SUCCESS && h1);
         CHECK(CALL(SET_EVENT, "ZwSetEvent")(h1, &previous) == STATUS_SUCCESS && previous == 0);
         CHECK(CALL(SET_EVENT, "ZwSetEvent")(h1, &previous) == STATUS_SUCCESS && previous == 1);
         CHECK(CALL(SET_EVENT, "ZwSetEvent")(h1, NULL) == STATUS_SUCCESS);
@@ -515,7 +647,7 @@ int main(void)
         CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(NULL, 0, NULL, NotificationEvent, FALSE) == STATUS_INVALID_PARAMETER);
 
         /* A synchronization event by handle wakes one waiting thread and resets. */
-        CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&hs, 0, NULL, SynchronizationEvent, FALSE) == STATUS_SUCCESS);
+        CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&hs, GENERIC_ALL, NULL, SynchronizationEvent, FALSE) == STATUS_SUCCESS);
         waitHandle = hs;
         WkSchedCreateThread(handleWaiter, NULL, NULL);
         runPasses(2);
@@ -523,25 +655,54 @@ int main(void)
         CHECK(CALL(SET_EVENT, "ZwSetEvent")(hs, &previous) == STATUS_SUCCESS && previous == 0);
         runPasses(2);
         CHECK(waitStatus == STATUS_SUCCESS);
-        CHECK(CALL(REF_HANDLE, "ObReferenceObjectByHandle")(hs, 0, NULL, KernelMode, &p1, NULL) == STATUS_SUCCESS);
+        CHECK(CALL(REF_HANDLE, "ObReferenceObjectByHandle")(hs, EVENT_ALL_ACCESS, NULL, KernelMode, &p1, &information) == STATUS_SUCCESS);
+        CHECK(information.GrantedAccess == EVENT_ALL_ACCESS);
         CHECK(CALL(READ_EVENT, "KeReadStateEvent")((PRKEVENT)p1) == 0);
         CALL(OBF, "ObfDereferenceObject")(p1);
 
         /* Named: made, a collision, opened with OBJ_OPENIF and by ZwOpenEvent. */
         name(&n1, "\\BaseNamedObjects\\WkEvent", b1);
         attributesOf(&a, &n1, 0, NULL);
-        CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&h2, 0, &a, NotificationEvent, TRUE) == STATUS_SUCCESS && h2);
+        CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&h2, GENERIC_READ, &a, NotificationEvent, TRUE) == STATUS_SUCCESS && h2);
         CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&hx, 0, &a, NotificationEvent, FALSE) == STATUS_OBJECT_NAME_COLLISION && hx == NULL);
         attributesOf(&a, &n1, OBJ_OPENIF, NULL);
-        CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&h3, 0, &a, NotificationEvent, FALSE) == STATUS_OBJECT_NAME_EXISTS && h3);
+        CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&h3, GENERIC_EXECUTE, &a, NotificationEvent, FALSE) == STATUS_OBJECT_NAME_EXISTS && h3);
         name(&n2, "\\basenamedobjects\\WKEVENT", b2);
         attributesOf(&a, &n2, 0, NULL);
-        CHECK(CALL(OPEN_EVENT, "ZwOpenEvent")(&h4, 0, &a) == STATUS_SUCCESS && h4);
+        CHECK(CALL(OPEN_EVENT, "ZwOpenEvent")(&h4, GENERIC_WRITE, &a) == STATUS_SUCCESS && h4);
         CHECK(CALL(REF_HANDLE, "ObReferenceObjectByHandle")(h2, 0, NULL, KernelMode, &p1, NULL) == STATUS_SUCCESS);
         CHECK(CALL(REF_HANDLE, "ObReferenceObjectByHandle")(h4, 0, NULL, KernelMode, &p2, NULL) == STATUS_SUCCESS);
         CHECK(p1 == p2 && CALL(READ_EVENT, "KeReadStateEvent")((PRKEVENT)p1) == 1);   /* the opener's state ignored */
         CALL(OBF, "ObfDereferenceObject")(p1);
         CALL(OBF, "ObfDereferenceObject")(p2);
+
+        CHECK(CALL(SET_EVENT, "ZwSetEvent")(h2, NULL) == STATUS_SUCCESS);
+        CHECK(CALL(REF_HANDLE, "ObReferenceObjectByHandle")(h2, EVENT_QUERY_STATE, NULL, KernelMode, &p1, &information) == STATUS_SUCCESS);
+        CHECK(information.GrantedAccess == (STANDARD_RIGHTS_READ | EVENT_QUERY_STATE));
+        CALL(OBF, "ObfDereferenceObject")(p1);
+        accessStatus = CALL(REF_HANDLE, "ObReferenceObjectByHandle")(h2, EVENT_MODIFY_STATE, NULL, UserMode, &p1, NULL);
+        CHECK(accessStatus == STATUS_INVALID_HANDLE);   /* record 0029, section 3.14 */
+        accessStatus = CALL(REF_HANDLE, "ObReferenceObjectByHandle")(h2, SYNCHRONIZE, NULL, UserMode, &p1, NULL);
+        CHECK(accessStatus == STATUS_INVALID_HANDLE);
+        if (NT_SUCCESS(accessStatus)) CALL(OBF, "ObfDereferenceObject")(p1);
+        accessStatus = CALL(REF_HANDLE, "ObReferenceObjectByHandle")(h2, EVENT_MODIFY_STATE, NULL, KernelMode, &p1, NULL);
+        CHECK(accessStatus == STATUS_SUCCESS);
+        if (NT_SUCCESS(accessStatus)) CALL(OBF, "ObfDereferenceObject")(p1);
+        CHECK(CALL(REF_HANDLE, "ObReferenceObjectByHandle")(h3, SYNCHRONIZE, NULL, KernelMode, &p1, &information) == STATUS_SUCCESS);
+        CHECK(information.GrantedAccess == (STANDARD_RIGHTS_EXECUTE | SYNCHRONIZE));
+        CALL(OBF, "ObfDereferenceObject")(p1);
+        CHECK(CALL(REF_HANDLE, "ObReferenceObjectByHandle")(h4, EVENT_MODIFY_STATE, NULL, KernelMode, &p1, &information) == STATUS_SUCCESS);
+        CHECK(information.GrantedAccess == (STANDARD_RIGHTS_WRITE | EVENT_MODIFY_STATE));
+        CALL(OBF, "ObfDereferenceObject")(p1);
+        CHECK(CALL(ZWAIT, "ZwWaitForSingleObject")(h3, FALSE, &zero) == STATUS_SUCCESS);
+        CHECK(CALL(SET_EVENT, "ZwSetEvent")(h3, NULL) == STATUS_SUCCESS);
+        CHECK(CALL(SET_EVENT, "ZwSetEvent")(h4, NULL) == STATUS_SUCCESS);
+        CHECK(CALL(ZWAIT, "ZwWaitForSingleObject")(h4, FALSE, &zero) == STATUS_SUCCESS);
+        CHECK(CALL(OPEN_EVENT, "ZwOpenEvent")(&hx, MAXIMUM_ALLOWED, &a) == STATUS_SUCCESS);
+        CHECK(CALL(REF_HANDLE, "ObReferenceObjectByHandle")(hx, EVENT_ALL_ACCESS, NULL, KernelMode, &p1, &information) == STATUS_SUCCESS);
+        CHECK(information.GrantedAccess == EVENT_ALL_ACCESS);
+        CALL(OBF, "ObfDereferenceObject")(p1);
+        CHECK(CALL(CLOSE, "ZwClose")(hx) == STATUS_SUCCESS);
 
         /* Relative to a directory handle. */
         name(&dirName, "\\BaseNamedObjects", b3);
@@ -1176,11 +1337,26 @@ int main(void)
     CHECK(!CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
     failFrom = 0;
     allocations = 0;
-    CHECK(CALL(RES_INIT, "ExInitializeResourceLite")(&res) == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(CALL(RES_INIT, "ExInitializeResourceLite")(&res) == STATUS_SUCCESS);
+    CHECK(allocations == 0);
     failFrom = -1;
+    CHECK(CALL(RES_INIT, "ExDeleteResourceLite")(&res) == STATUS_SUCCESS);
+    vmmVersion = 0x0403;
+    reviewResources95();
+    CHECK(CALL(RES_INIT, "ExInitializeResourceLite")(&res) == STATUS_SUCCESS);
+    nativeThread = 2;
+    CHECK(!WkSchedEntry(nativeResourceOwner, &res));
+    nativeOwner = CALL(CURRENT_THREAD, "PsGetCurrentThread")();
+    nativeThread = 3;
+    CHECK(!WkSchedEntry(nativeResourceObserver, &res));
+    CHECK(CALL(RES_INIT, "ExDeleteResourceLite")(&res) == STATUS_SUCCESS);
+    nativeThread = 1;
+    WkSchedDestroyThread(2);
+    WkSchedDestroyThread(3);
     runFor(5);
     CHECK(blocksOut == baseline);
 
+    referenceBeforeClose();
     if (failures) {
         printf("FAIL: %d of %d checks of the names beyond WDM 1.0\n", failures, checks);
         return 1;

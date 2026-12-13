@@ -75,7 +75,7 @@ BOOL WkVideoFind(ULONG *next, const char *selected, char *name)
             for (i = 0, entry = list; entry < list + got && *entry; ++i, entry = end + 1) {
                 end = entry;
                 while (*end) ++end;
-                if (i < *next || end - entry >= WK_GATE_NAME_CHARS ||
+                if (i < *next || end - entry > WK_GATE_NAME_CHARS ||
                     (selected && stricmp(selected, entry))) continue;
                 memcpy(name, entry, end - entry + 1);
                 *next = i + 1;
@@ -154,7 +154,7 @@ static HANDLE bindVideo(DWORD code, void *in, ULONG bytes)
 
 HANDLE WkVideoOpenFilter(const char *name)
 {
-    struct { WK_GATE_FILTER_IN Request; CHAR Name[WK_GATE_NAME_CHARS]; } q;
+    struct { WK_GATE_FILTER_IN Request; CHAR Name[WK_GATE_NAME_CHARS + 1]; } q;
     size_t n = strlen(name) + 1;
     if (n > sizeof(q.Name)) {
         SetLastError(ERROR_INVALID_NAME);

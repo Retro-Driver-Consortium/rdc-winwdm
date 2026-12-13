@@ -14,6 +14,9 @@ typedef uint64_t u64;
 
 #define WINAPI
 #define PROV_RSA_FULL 1
+#define VER_PLATFORM_WIN32_WINDOWS 1
+#define VER_PLATFORM_WIN32_NT 2
+#define LOWORD(value) ((uint16_t) (value))
 #define CRYPT_VERIFYCONTEXT UINT32_C(0xf0000000)
 
 typedef int BOOL;
@@ -25,6 +28,11 @@ typedef unsigned HCRYPTPROV;
 typedef void (*FARPROC)(void);
 typedef char *HMODULE;
 typedef struct { long long QuadPart; } LARGE_INTEGER;
+typedef struct {
+    DWORD dwOSVersionInfoSize, dwMajorVersion, dwMinorVersion;
+    DWORD dwBuildNumber, dwPlatformId;
+    char szCSDVersion[128];
+} OSVERSIONINFOA;
 
 static char advapi_handle, kernel_handle;
 #define ADVAPI (&advapi_handle)
@@ -32,6 +40,11 @@ static char advapi_handle, kernel_handle;
 
 enum clock_mode { JITTER, FROZEN, FIXED_DELTA, THREE_DELTAS, SHORT_FIXED, BACKWARD, FAILED };
 static enum clock_mode clock_mode;
+/* Each entry counts one Sleep(1) interval. Null uses the clock mode above. */
+static const unsigned *long_deltas;
+static int version_export, fail_version;
+static unsigned version_queries;
+static OSVERSIONINFOA host_version;
 static int advapi, acquire_export, generate_export, release_export, counter_export;
 static int fail_acquire, fail_generate;
 static unsigned advapi_refs, kernel_refs, acquisitions, generations, releases;
@@ -108,15 +121,35 @@ static BOOL performance_counter(LARGE_INTEGER *value)
         clock_value += (n & 1) ? 2 + sleeps % 3 : 1;
     else if (clock_mode == SHORT_FIXED)
         clock_value += 2 + ((n & 1) && delay ? sleeps % 7 : 0);
-    else if (clock_mode != FROZEN)
+    else if (long_deltas) {
+        if (!(n & 1))
+            ++clock_value;
+        else if (delay)
+            clock_value += long_deltas[long_sleeps - 1];
+        else
+            clock_value += 1 + (sleeps - long_sleeps) % 2;
+    } else if (clock_mode != FROZEN)
         clock_value += (n & 1) ? 2 + sleeps % 7 : 1;
     value->QuadPart = clock_value;
     return 1;
 }
+static BOOL version_info(OSVERSIONINFOA *version)
+{
+    assert(kernel_refs && version->dwOSVersionInfoSize == sizeof(*version));
+    ++version_queries;
+    if (fail_version)
+        return 0;
+    *version = host_version;
+    return 1;
+}
+
 static FARPROC GetProcAddress(HMODULE module, const char *name)
 {
     if (module == KERNEL) {
-        assert(kernel_refs && !strcmp(name, "QueryPerformanceCounter"));
+        assert(kernel_refs);
+        if (!strcmp(name, "GetVersionExA"))
+            return version_export ? (FARPROC) version_info : NULL;
+        assert(!strcmp(name, "QueryPerformanceCounter"));
         return counter_export ? (FARPROC) performance_counter : NULL;
     }
     assert(module == ADVAPI && advapi_refs);
@@ -180,7 +213,10 @@ static int fail_hash_finish(void)
     if (++hash_finishes != fail_finish)
         return 0;
     memset(sentinel, 0xa5, sizeof(sentinel));
-    assert(memcmp(in_flight, sentinel, 32));
+    if (fail_finish == 1)
+        assert(!memcmp(in_flight, sentinel, sizeof(sentinel)));
+    else
+        assert(memcmp(in_flight, sentinel, 32));
     assert(!memcmp(in_flight + 32, sentinel + 32, sizeof(sentinel) - 32));
     return 1;
 }
@@ -211,6 +247,13 @@ static void reset(void)
     assert(!advapi_refs && !kernel_refs);
     advapi = acquire_export = generate_export = release_export = counter_export = 1;
     fail_acquire = fail_generate = 0;
+    long_deltas = NULL;
+    version_export = 1;
+    fail_version = version_queries = 0;
+    memset(&host_version, 0, sizeof(host_version));
+    host_version.dwMajorVersion = 4;
+    host_version.dwBuildNumber = 0x040003b6;
+    host_version.dwPlatformId = VER_PLATFORM_WIN32_NT;
     acquisitions = generations = releases = 0;
     reset_clock();
     traces = thread_reads = tick_reads = hash_finishes = fail_finish = 0;
@@ -322,6 +365,105 @@ static void test_bad_clocks(void)
     counter_export = 0;
     expect_failed_output();
     assert(!counters && !sleeps);
+}
+
+static void expect_full_batch(void)
+{
+    assert(counters == 1024 && sleeps == 512 && long_sleeps == 8);
+}
+
+static void reset_rtm_clock(const unsigned *series)
+{
+    reset();
+    no_crypto_exports();
+    host_version.dwPlatformId = VER_PLATFORM_WIN32_WINDOWS;
+    long_deltas = series;
+}
+
+static void expect_rtm_failure(unsigned finishes)
+{
+    expect_failed_output();
+    expect_wiped_state();
+    assert(hash_finishes == finishes);
+    assert(sampler_wipes == 1 && hash_wipes == 1 && seed_wipes == 1);
+}
+
+static void test_rtm_union(void)
+{
+    static const unsigned measured_shape[] = { 100, 101, 102, 103, 104, 105, 106, 107 };
+    static const unsigned exactly_four[] = { 1, 0, 100, 100, 100, 100, 100, 101 };
+    static const unsigned exactly_three[] = { 1, 0, 100, 100, 100, 100, 100, 100 };
+    unsigned char buf[40], zero[sizeof(buf)] = {0};
+
+    reset_rtm_clock(measured_shape);
+    assert(!os_get_random(buf, sizeof(buf)) && memcmp(buf, zero, sizeof(buf)));
+    expect_full_batch();
+    assert(version_queries == 1 && !kernel_refs);
+
+    reset_rtm_clock(exactly_four);
+    strcpy(host_version.szCSDVersion, " ");
+    assert(!os_get_random(buf, sizeof(buf)) && memcmp(buf, zero, sizeof(buf)));
+    expect_full_batch();
+
+    reset_rtm_clock(exactly_three);
+    expect_rtm_failure(0);
+    expect_full_batch();
+
+    reset_rtm_clock(NULL);
+    clock_mode = FROZEN;
+    expect_rtm_failure(0);
+    expect_full_batch();
+
+    reset_rtm_clock(measured_shape);
+    clock_mode = BACKWARD;
+    expect_rtm_failure(0);
+    assert(counters == 8 && sleeps == 4 && long_sleeps == 1);
+
+    reset_rtm_clock(exactly_four);
+    fail_finish = 1;
+    expect_rtm_failure(1);
+    expect_full_batch();
+    assert(!hmac_wipes);
+
+    reset_rtm_clock(measured_shape);
+    host_version.dwPlatformId = VER_PLATFORM_WIN32_NT;
+    expect_rtm_failure(0);
+    expect_full_batch();
+
+    reset_rtm_clock(measured_shape);
+    host_version.dwMajorVersion = 5;
+    expect_rtm_failure(0);
+    expect_full_batch();
+
+    reset_rtm_clock(measured_shape);
+    host_version.dwBuildNumber = 0x04000457;
+    expect_rtm_failure(0);
+    expect_full_batch();
+
+    reset_rtm_clock(measured_shape);
+    host_version.dwMinorVersion = 10;
+    expect_rtm_failure(0);
+    expect_full_batch();
+
+    reset_rtm_clock(measured_shape);
+    strcpy(host_version.szCSDVersion, " A ");
+    expect_rtm_failure(0);
+    expect_full_batch();
+
+    reset_rtm_clock(measured_shape);
+    fail_version = 1;
+    expect_rtm_failure(0);
+    expect_full_batch();
+
+    reset_rtm_clock(measured_shape);
+    version_export = 0;
+    expect_rtm_failure(0);
+    expect_full_batch();
+
+    reset_rtm_clock(measured_shape);
+    acquire_export = generate_export = release_export = 1;
+    assert(!os_get_random(buf, sizeof(buf)) && buf[0] == 0x37);
+    assert(!version_queries && !counters && !sleeps);
 }
 
 static void test_sha256(void)
@@ -437,7 +579,7 @@ static void test_log_capture(void)
     assert(GetCurrentThreadId() == 17);
     assert(!os_program_init());
     reset_clock();
-    assert(!sample_entropy(performance_counter, seed));
+    assert(!sample_entropy(performance_counter, seed, 0));
     reset_clock();
     assert(!os_get_random(output, sizeof(output)));
     assert(thread_reads == 1 && !tick_reads);
@@ -462,6 +604,7 @@ int main(void)
     test_crypto();
     test_fallback();
     test_bad_clocks();
+    test_rtm_union();
     test_sha256();
     test_drbg_update();
     test_repeated_seed();

@@ -15,9 +15,10 @@ NE_LE_IMAGES += build/WKNWPA.VXD
 
 # The door's C (ndis/wknwpav.c) and the session's (ndis/wknwpa.c) over a
 # model of NDIS.VXD and the VMM (qa/wknwpav_test.c).
-CHECK_TESTS += build/wknwpav_test
-build/wknwpav_test: qa/wknwpav_test.c ndis/wknwpav.c ndis/wknwpav.h ndis/wknwpa.c ndis/wknwpa.h ndis/ndispure.h include/wknwpaif.h mk/wpavxd.mk | build
-	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror -pthread -Indis qa/wknwpav_test.c ndis/wknwpav.c ndis/wknwpa.c -o $@
+CHECK_TESTS += build/wknwpav_test build/wknwpav_trace_test
+build/wknwpav_trace_test: WKNWPA_TRACE_FLAGS = -DWKNWPA_TRACE
+build/wknwpav_test build/wknwpav_trace_test: qa/wknwpav_test.c ndis/wknwpav.c ndis/wknwpav.h ndis/wknwpa.c ndis/wknwpa.h ndis/ndispure.h include/wknwpaif.h mk/wpavxd.mk | build
+	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror -pthread $(WKNWPA_TRACE_FLAGS) -Indis qa/wknwpav_test.c ndis/wknwpav.c ndis/wknwpa.c -o $@
 
 # The altered copies of the door (qa/wknwpav_alter.py), each shown to fail
 # the test above; run by hand or by the batch, as the other altered copies are.

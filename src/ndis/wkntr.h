@@ -105,6 +105,10 @@ typedef struct {
 enum { WKT_IDLE, WKT_BOUND, WKT_ORPHAN, WKT_STOPPED };
 enum { WKT_SLOT_FREE, WKT_SLOT_QUERY, WKT_SLOT_SET };
 enum { WKT_RX_FRAME, WKT_RX_STATUS };
+enum { WKT_OID_IDLE, WKT_OID_ISSUING, WKT_OID_PENDING, WKT_OID_DONE };
+
+#define WKT_OID_LIST_BYTES 4096U
+#define WKT_OID_DISCOVERY_MS 1000U
 
 /* One request of the instance's own to the host: a query of the start or
  * of a return, or a set passed on. It is free again only once both the call
@@ -128,6 +132,28 @@ typedef struct {
     unsigned long Status;
     unsigned char Frame[WKT_ETH_FRAME_MAX];
 } WKT_ENTRY;
+
+typedef struct WKT_OID_REQUEST WKT_OID_REQUEST;
+
+/* Present only for the NT miniport. The MAC's native ABI cannot use it. */
+typedef struct {
+    WKT_SLOT ListSlot;
+    unsigned char ListData[WKT_OID_LIST_BYTES];
+    unsigned ListCount;
+    unsigned long List[WKT_OID_LIST_BYTES / 4];
+
+    unsigned char Phase, Issuing, Set;
+    unsigned long Status, Done, Needed;
+    size_t Sequence;
+    unsigned long *SystemDone, *SystemNeeded;
+    void (*DiscoveryTimer)(void *context);
+    unsigned char Reconnecting, ReconnectMedia;
+    void (*Complete)(void *context, int set, unsigned long status);
+    void *SystemBuffer;
+    WKT_OID_REQUEST *Requests;
+    void *(*Allocate)(unsigned long size);
+    void (*Free)(void *buffer, unsigned long size);
+} WKT_OIDS;
 
 typedef struct WKT {
     const WKT_SYS *Sys;
@@ -155,7 +181,9 @@ typedef struct WKT {
      * Sweep: the marks of the round being given, each given once in it
      * before marks made since; PumpDue: the rest of a round left to
      * WkTrDrain once an issuer has given its share (WKT_PUMP_SHARE). */
-    unsigned char Due, Pumping, Sweep, PumpDue;
+    unsigned short Due, Sweep;
+    unsigned char Pumping, PumpDue;
+    WKT_OIDS *Oids;
     /* counters, the instance's own */
     unsigned long XmitOk, XmitError, RcvOk, RcvError, RcvNoBuffer;
     /* sends */
@@ -189,6 +217,7 @@ unsigned long WkTrStart(WKT *t, int hasNumber, unsigned number, unsigned waitSec
 /* The system's NDIS may now be given indications: WkTrDrain gives what is
  * kept. */
 void WkTrOpen(WKT *t);
+void WkTrOidDiscoveryTimeout(WKT *t);
 /* At PASSIVE_LEVEL, from the translator's halt: the instance released;
  * no callback of the host runs or comes after it returns, and WkTrDrain
  * gives nothing more. */
@@ -196,6 +225,8 @@ void WkTrStop(WKT *t);
 
 unsigned long WkTrQuery(WKT *t, unsigned long oid, void *buffer, unsigned long length,
     unsigned long *written, unsigned long *needed);
+unsigned long WkTrForwardOid(WKT *t, int set, unsigned long oid, void *buffer, unsigned long length,
+    unsigned long *done, unsigned long *needed);
 unsigned long WkTrSet(WKT *t, unsigned long oid, const void *buffer, unsigned long length,
     unsigned long *read, unsigned long *needed);
 /* A frame: WKN_SUCCESS once the host has its copy, WKN_RESOURCES (the

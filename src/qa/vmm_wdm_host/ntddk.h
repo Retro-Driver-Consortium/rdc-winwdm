@@ -138,7 +138,14 @@ typedef struct _KTIMER {
     struct _KDPC *Dpc;
     ULONG Period;
 } KTIMER, *PKTIMER;
-typedef struct _KWAIT_BLOCK { LIST_ENTRY WaitListEntry; } KWAIT_BLOCK, *PKWAIT_BLOCK;
+typedef struct _KWAIT_BLOCK {
+    LIST_ENTRY WaitListEntry;
+    struct _KTHREAD *Thread;
+    PVOID Object;
+    struct _KWAIT_BLOCK *NextWaitBlock;
+    USHORT WaitKey;
+    USHORT WaitType;
+} KWAIT_BLOCK, *PKWAIT_BLOCK;
 typedef VOID (*PKSTART_ROUTINE)(PVOID);
 typedef VOID (*PWORKER_THREAD_ROUTINE)(PVOID);
 typedef struct _WORK_QUEUE_ITEM { LIST_ENTRY List; PWORKER_THREAD_ROUTINE WorkerRoutine; PVOID Parameter; }
@@ -168,6 +175,7 @@ typedef struct _WORK_QUEUE_ITEM { LIST_ENTRY List; PWORKER_THREAD_ROUTINE Worker
 #define FILE_DEVICE_BUS_EXTENDER 0x0000002a
 
 #define IRP_BUFFERED_IO 0x00000010
+#define IRP_SYNCHRONOUS_API 0x00000004
 #define IRP_DEALLOCATE_BUFFER 0x00000020
 #define IRP_INPUT_OPERATION 0x00000040
 
@@ -209,7 +217,10 @@ typedef ULONG POWER_ACTION;
 
 typedef struct _IO_STATUS_BLOCK { NTSTATUS Status; ULONG_PTR Information; } IO_STATUS_BLOCK, *PIO_STATUS_BLOCK;
 
+#ifndef WK_HOST_GUID
+#define WK_HOST_GUID
 typedef struct { ULONG Data1; USHORT Data2, Data3; UCHAR Data4[8]; } GUID;
+#endif
 typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
 typedef struct _KDEVICE_QUEUE { CSHORT Type; CSHORT Size; LIST_ENTRY DeviceListHead; KSPIN_LOCK Lock; BOOLEAN Busy; }
     KDEVICE_QUEUE, *PKDEVICE_QUEUE;
@@ -225,9 +236,11 @@ typedef struct {
     POOL_TYPE Type;
     ULONG Tag, Size;
     PVOID Allocate, Free;
+    LIST_ENTRY ListEntry;
+    ULONG LastTotalAllocates, LastAllocateMisses;
 } GENERAL_LOOKASIDE, *PGENERAL_LOOKASIDE;
 typedef struct { GENERAL_LOOKASIDE L; KSPIN_LOCK Lock__ObsoleteButDoNotDelete; } NPAGED_LOOKASIDE_LIST, *PNPAGED_LOOKASIDE_LIST;
-typedef struct { GENERAL_LOOKASIDE L; } PAGED_LOOKASIDE_LIST, *PPAGED_LOOKASIDE_LIST;
+typedef struct { GENERAL_LOOKASIDE L; FAST_MUTEX Lock; } PAGED_LOOKASIDE_LIST, *PPAGED_LOOKASIDE_LIST;
 
 #define STATUS_DELETE_PENDING ((NTSTATUS)0xc0000056L)
 #define STATUS_SHARING_VIOLATION ((NTSTATUS)0xc0000043L)
@@ -264,6 +277,27 @@ typedef VOID (*PDRIVER_STARTIO)(struct _DEVICE_OBJECT *, struct _IRP *);
 typedef VOID (*PDRIVER_UNLOAD)(struct _DRIVER_OBJECT *);
 typedef VOID (*PREQUEST_POWER_COMPLETE)(struct _DEVICE_OBJECT *, UCHAR, POWER_STATE, PVOID, PIO_STATUS_BLOCK);
 
+/* 2000 DDK ntddk.h and wdm.h controller and DMA callback types. */
+typedef enum { KeepObject = 1, DeallocateObject, DeallocateObjectKeepRegisters } IO_ALLOCATION_ACTION;
+typedef IO_ALLOCATION_ACTION (NTAPI *PDRIVER_CONTROL)(struct _DEVICE_OBJECT *,
+    struct _IRP *, PVOID, PVOID);
+typedef struct _WAIT_CONTEXT_BLOCK {
+    KDEVICE_QUEUE_ENTRY WaitQueueEntry;
+    PDRIVER_CONTROL DeviceRoutine;
+    PVOID DeviceContext;
+    ULONG NumberOfMapRegisters;
+    PVOID DeviceObject, CurrentIrp;
+    PKDPC BufferChainingDpc;
+} WAIT_CONTEXT_BLOCK, *PWAIT_CONTEXT_BLOCK;
+typedef struct _CONTROLLER_OBJECT {
+    CSHORT Type, Size;
+    PVOID ControllerExtension;
+    KDEVICE_QUEUE DeviceWaitQueue;
+    ULONG Spare1;
+    LARGE_INTEGER Spare2;
+} CONTROLLER_OBJECT, *PCONTROLLER_OBJECT;
+#define IO_TYPE_CONTROLLER 2
+
 typedef struct _DEVICE_OBJECT {
     CSHORT Type;
     USHORT Size;
@@ -277,6 +311,7 @@ typedef struct _DEVICE_OBJECT {
     PVOID DeviceExtension;
     DEVICE_TYPE DeviceType;
     CCHAR StackSize;
+    union { LIST_ENTRY ListEntry; WAIT_CONTEXT_BLOCK Wcb; } Queue;
     ULONG AlignmentRequirement;
     KDEVICE_QUEUE DeviceQueue;
     KDPC Dpc;
@@ -306,6 +341,7 @@ typedef struct _DRIVER_OBJECT {
     PDRIVER_DISPATCH MajorFunction[IRP_MJ_MAXIMUM_FUNCTION + 1];
 } DRIVER_OBJECT, *PDRIVER_OBJECT;
 
+#define FO_SYNCHRONOUS_IO 0x00000002
 typedef struct _FILE_OBJECT {
     CSHORT Type;
     CSHORT Size;
@@ -313,6 +349,9 @@ typedef struct _FILE_OBJECT {
     PVOID FsContext;
     PVOID FsContext2;
     BOOLEAN ReadAccess, WriteAccess, DeleteAccess, SharedRead, SharedWrite, SharedDelete;
+    ULONG Flags;
+    NTSTATUS FinalStatus;
+    KEVENT Event;
 } FILE_OBJECT, *PFILE_OBJECT;
 
 typedef struct _IO_STACK_LOCATION {
@@ -441,5 +480,16 @@ typedef intptr_t LONG_PTR;
 #endif
 typedef int SECTION_INHERIT;
 typedef SIZE_T *PSIZE_T;
+
+#ifdef WK_HOST
+#include "../../host/htree.h"
+extern BOOLEAN WhApproximate600;
+extern unsigned WhSystemLevel;
+PKTHREAD KeGetCurrentThread(VOID);
+VOID KeInitializeEvent(PKEVENT event, EVENT_TYPE type, BOOLEAN state);
+LONG KeSetEvent(PKEVENT event, KPRIORITY increment, BOOLEAN wait);
+NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MODE mode,
+    BOOLEAN alertable, PLARGE_INTEGER timeout);
+#endif
 
 #endif

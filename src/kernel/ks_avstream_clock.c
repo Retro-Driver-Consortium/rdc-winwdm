@@ -521,7 +521,10 @@ VOID WkAvsCloseClock(AVS_OBJECT *object)
         const KSCLOCK_DISPATCH *driver = clockDispatch(object->Parent);
         BOOLEAN cancelled;
         /* Closing stops rearming. Wait for a SetTimer already admitted
-         * before trying to take the timer or its queued DPC back. */
+         * before trying to take the timer back. A fired timer's DPC is left
+         * to run: on the NT 5 kernels KeRemoveQueueDpc answers TRUE also for
+         * a DPC another processor has just dequeued and is about to run. The
+         * DPC sees ClockClosed and ends the poll itself. */
         AVS_TRACE(("host: AVStream close clock CancelTimer %p pin %p timer %p\n",
                    driver ? (PVOID)driver->CancelTimer : NULL,
                    &object->Parent->Public.Pin, &object->ClockTimer));
@@ -529,7 +532,7 @@ VOID WkAvsCloseClock(AVS_OBJECT *object)
             driver->CancelTimer(&object->Parent->Public.Pin, &object->ClockTimer) :
             KeCancelTimer(&object->ClockTimer);
         AVS_TRACE(("host: AVStream close clock CancelTimer returned %u\n", (ULONG)cancelled));
-        if (cancelled || KeRemoveQueueDpc(&object->ClockDpc)) {
+        if (cancelled) {
             KeAcquireSpinLock(&object->StreamLock, &old);
             endPoll(object);
             KeReleaseSpinLock(&object->StreamLock, old);

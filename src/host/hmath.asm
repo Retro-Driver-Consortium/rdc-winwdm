@@ -14,7 +14,7 @@
         section .text
 
         global  _whAllmul, _whAlldiv, _whAulldiv, _whAllrem, _whAullrem
-        global  _whAllshl, _whAllshr, _whAullshr, _whAlldvrm, _whAulldvrm
+        global  _whAllshl, _whAllshr, _whAullshr, _whAlldvrm, _whAulldvrm, _whChkstk
         global  __allmul, __alldiv, __aulldiv, __allrem, __aullrem
         global  __allshl, __allshr, __aullshr
         extern  _WhSignedDiv, _WhUnsignedDiv, _WhSignedRem, _WhUnsignedRem
@@ -147,4 +147,25 @@ __aullshr:
         ret
 .zero:  xor     eax, eax
         xor     edx, edx
+        ret
+
+; _chkstk, MSVC's x86 stack probe, which Vista's kernel exports and an XP
+; or Windows 7 driver may import: the frame size in EAX; return with ESP
+; lowered by it below the caller's ESP before the call, each page of the
+; new frame touched in order from the top, ECX kept (as src/ndis/wkn6lmath.h).
+_whChkstk:
+        push    ecx
+        lea     ecx, [esp+8]            ; ESP before the caller's call
+        sub     ecx, eax                ; the frame's new ESP
+        mov     eax, esp
+.probe: sub     eax, 0x1000
+        cmp     eax, ecx
+        jbe     .last
+        test    [eax], eax              ; touch the next page down
+        jmp     .probe
+.last:  test    [ecx], eax
+        mov     eax, esp                ; the saved ECX, the return address above it
+        mov     esp, ecx
+        mov     ecx, [eax]
+        push    dword [eax+4]
         ret

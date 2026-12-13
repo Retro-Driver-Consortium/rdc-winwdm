@@ -70,12 +70,8 @@ ALTERED = (
      "(next == root && node != root)) break;"),
     ("count one extra port", CONVERT, "d->u.Port.Length = config->wIOPortLength[i];\n        ++d;",
      "d->u.Port.Length = config->wIOPortLength[i] + 1;\n        ++d;"),
-    ("ignore IRQ sharing", CONVERT, "ULONG irq = config->bIRQRegisters[i];\n"
-     "        d->Type = CmResourceTypeInterrupt;\n"
-     "        d->ShareDisposition = (config->bIRQAttrib[i] & WK_FIRQD_SHARE)",
-     "ULONG irq = config->bIRQRegisters[i];\n"
-     "        d->Type = CmResourceTypeInterrupt;\n"
-     "        d->ShareDisposition = (config->bIRQAttrib[i] & 0)"),
+    ("ignore IRQ sharing", CONVERT, "result->ShareDisposition = (config->bIRQAttrib[index] & WK_FIRQD_SHARE)",
+     "result->ShareDisposition = (config->bIRQAttrib[index] & 0)"),
 )
 
 

@@ -1,0 +1,3 @@
+standby flag seen; run state running
+run states after the request: running
+the guest never reached standby within 120 s

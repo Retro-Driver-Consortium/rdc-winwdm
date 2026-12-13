@@ -24,7 +24,9 @@ static int failFast;
 
 static long detectors[WKN51_DETECTOR_COUNT + 1];
 static unsigned loads, libraries, released, initialized, added, published;
-static unsigned publishedCount;
+static unsigned publishedCount, companionAdds, companionRemoves, failCompanion;
+static unsigned long companionTables;
+static unsigned poolPublished;
 static unsigned skipIndex, skipAlso;
 static unsigned long expectedBase;
 static const WKW120_ENTRY *expected;
@@ -32,6 +34,12 @@ static int missingExport, missingPublish, failFree, failLibraryFree, failLoad, f
 static char library[260], companionPath[300];
 static char logText[32768];
 static int address;
+enum { COMPANION_BASE = 0x12340000, COMPANION_BYTES = 0x1000 };
+static unsigned char companionHandle[0x40];
+static unsigned char companionSections[2][0x14];
+#define COMPANION_HANDLE ((unsigned long)(size_t)companionHandle)
+#define DRIVER_START ((void *)(size_t)(COMPANION_BASE + 0x80))
+#define DRIVER_END ((void *)(size_t)(COMPANION_BASE + 0x100))
 
 enum { PROBE_PAGE = 4096, PROBE_PAGES = 9 };
 #define PROBE_BASE 0xc1000000u
@@ -53,9 +61,43 @@ static long loaderQueryStatus;
 static unsigned earlyValue, earlyType, earlySize, devLoaderCalls, devLoaderUnhooks;
 static long earlyQueryStatus;
 static int devLoaderInstalled, devLoaderReject, devLoaderRejectUnhook;
+/* Record 0119, section 4.8: SYSTEM.INI's [WINWDM] NdisMaxLevel and the kit
+ * key's IgnoreLevels, which the VxD reads before it publishes ndis.sys. */
+static const char *profileLevel;
+static unsigned profileReads, kitOpens, kitCloses, ignoreLevels;
+static long kitOpenStatus;
+#define KIT_KEY 2UL
+
+const char *WK_CDECL WkN51ProfileString(const char *section, const char *key)
+{
+    CHECK(!strcmp(section, "WINWDM") && !strcmp(key, "NdisMaxLevel"));
+    ++profileReads;
+    return profileLevel;
+}
 
 void WK_CDECL WkN51TestResetPublication(void);
 void WK_CDECL WkN51ObserveDevLoader(unsigned frame);
+
+static int registerHooks, registerReject, selectorReject;
+static int handlerHooks, handlerReject;
+static unsigned classReads;
+int WK_CDECL WkN51HookRegisterDriver(void)
+{
+    ++registerHooks;
+    return !registerReject;
+}
+
+int WK_CDECL WkN51HookGetHandler(void)
+{
+    ++handlerHooks;
+    return !handlerReject;
+}
+
+unsigned long WK_CDECL WkN51PdoToDevNode(void *pdo)
+{
+    unsigned long address = (unsigned long)(size_t)pdo;
+    return address < 16 ? address : address + 0x100;
+}
 
 int WK_CDECL WkN51HookDevLoader(void)
 {
@@ -78,6 +120,12 @@ void WK_CDECL WkN51LoaderObserve(unsigned service, unsigned result, unsigned fra
 long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *name, unsigned long *result)
 {
     CHECK(key == 0x80000002UL);
+    if (!strcmp(name, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit")) {
+        ++kitOpens;
+        if (kitOpenStatus) return kitOpenStatus;
+        *result = KIT_KEY;
+        return 0;
+    }
     CHECK(!strcmp(name, "System\\CurrentControlSet\\Services\\VxD\\WKN51"));
     ++probeRegOpens;
     if (probeOpenStatus) return probeOpenStatus;
@@ -88,6 +136,13 @@ long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *name, unsigned lon
 long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigned long *reserved,
     unsigned long *type, void *value, unsigned long *size)
 {
+    if (key == KIT_KEY) {
+        CHECK(!strcmp(name, "IgnoreLevels") && !reserved && *size == 4);
+        if (!ignoreLevels) return 2;     /* ERROR_FILE_NOT_FOUND */
+        *type = 4;
+        *(unsigned *)value = ignoreLevels;
+        return 0;
+    }
     CHECK(key == 1 && !reserved && *size == 4);
     if (!strcmp(name, "LoaderTrace")) {
         *type = loaderType;
@@ -119,6 +174,10 @@ long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigne
 
 long WK_CDECL WkW120RegCloseKey(unsigned long key)
 {
+    if (key == KIT_KEY) {
+        ++kitCloses;
+        return 0;
+    }
     CHECK(key == 1);
     ++probeRegCloses;
     return probeCloseStatus;
@@ -275,16 +334,40 @@ static unsigned probeClosed, acLine, powerEvents, lastAc;
 static int initDirectoryAvailable;
 static char initDirectory[32];
 static void *(WK_CDECL *nativeLookup)(unsigned, void *, const char *);
+static unsigned long kmdfSupplement;
+static WKW120_ROUTE_THREAD_TABLE_V1 routeTable;
+static unsigned routeResult, routeQueries;
+static int routeQueryExport, routeStoppingExport, routeNullTable;
+
+static unsigned WKW120_STDCALL queryRouteTable(const WKW120_ROUTE_THREAD_TABLE_V1 **table)
+{
+    ++routeQueries;
+    *table = routeNullTable || routeResult != WKW120_ROUTE_THREAD_READY ? NULL : &routeTable;
+    return routeResult;
+}
 static long (WK_CDECL *powerHandler)(unsigned long, unsigned long);
+/* Bit N set: VPOWERD answers for service N (docs/issues/0010). */
+static unsigned vpowerdSlots, vpowerdAsks, powerCalls, registerStatus;
+int WK_CDECL WkW120VpowerdService(unsigned long service)
+{
+    ++vpowerdAsks;
+    CHECK(service == 0x0a || service == 0x0c);
+    return service < 32 && (vpowerdSlots >> service) & 1;
+}
 int WK_CDECL WkN51GetPowerStatus(void *buffer)
 {
+    ++powerCalls;
+    CHECK((vpowerdSlots >> 0x0c) & 1);
     *(unsigned char *)buffer = (unsigned char)acLine;
     return 1;
 }
 long WK_CDECL WkN51RegisterPower(long (WK_CDECL *handler)(unsigned long, unsigned long),
     unsigned long priority)
 {
+    ++powerCalls;
+    CHECK((vpowerdSlots >> 0x0a) & 1);
     CHECK(priority == 0x80000000UL);
+    if (registerStatus) return (long)registerStatus;
     powerHandler = handler;
     return 0;
 }
@@ -298,6 +381,17 @@ static void WKW120_STDCALL setLookup(void *(WK_CDECL *lookup)(unsigned, void *, 
     nativeLookup = lookup;
 }
 
+/* The next boot's SYSTEM.INI level (the first has none): a level, then a
+ * level the kit key's IgnoreLevels suppresses. */
+static void nextLevelCase(void)
+{
+    static unsigned boot;
+    static const char *const texts[] = { "6.1", "6.0" };
+    if (boot < 2) profileLevel = texts[boot];
+    ignoreLevels = boot == 1;
+    ++boot;
+}
+
 static void probeAfterInit(const char *expectedDirectory)
 {
     const char *directory;
@@ -306,18 +400,44 @@ static void probeAfterInit(const char *expectedDirectory)
     if (!nativeLookup) return;
     initDirectoryAvailable = 0;
     memset(initDirectory, 0, sizeof(initDirectory));
+    CHECK(!nativeLookup(WK51_KMDF_ADOPTED_ENTRY_V1, NULL, NULL));
+    kmdfSupplement = 333;
+    CHECK(!nativeLookup(WK51_KMDF_ADOPTED_ENTRY_OBSOLETE, NULL, NULL));
+    CHECK(nativeLookup(WK51_KMDF_ADOPTED_ENTRY_V1, NULL, NULL) == &address);
+    kmdfSupplement = 0;
     directory = nativeLookup(WK51_NATIVE_DIRECTORY, NULL, NULL);
     CHECK(directory && !strcmp(directory, expectedDirectory));
     lease = nativeLookup(WK51_NATIVE_OPEN, NULL, "DRIVER.SYS.W51.SYS");
     CHECK(lease != NULL);
     CHECK(!strcmp(companionPath, "C:\\WINDOWS\\SYSTEM\\DRIVER.SYS.W51.SYS"));
+    CHECK(strstr(logText, "WKN51: companion file: C:\\WINDOWS\\SYSTEM\\DRIVER.SYS.W51.SYS\r\n"));
     CHECK(nativeLookup(WK51_NATIVE_FIND, lease, "ndis.sys!NativeOnly") == &address);
     CHECK(nativeLookup(WK51_NATIVE_FIND, lease, "usbd.sys!#22") == &address);
     CHECK(nativeLookup(WK51_NATIVE_FIND, lease, "unknown.sys!NativeOnly") == NULL);
     CHECK(!nativeLookup(WK51_NATIVE_FIND, NULL, "usbd.sys!#22"));
+    CHECK(nativeLookup(WK51_IMAGE_START, lease, NULL) == DRIVER_START);
+    CHECK(nativeLookup(WK51_IMAGE_END, lease, NULL) == DRIVER_END);
+    CHECK(nativeLookup(WK51_IMAGE_SECTION_BYTES, lease, DRIVER_START) ==
+          (void *)(size_t)(COMPANION_BYTES - 0x80));
+    CHECK(nativeLookup(WK51_IMAGE_SECTION_BYTES, lease, (void *)(size_t)COMPANION_BASE) ==
+          (void *)(size_t)COMPANION_BYTES);
+    CHECK(!nativeLookup(WK51_IMAGE_SECTION_BYTES, lease, (void *)(size_t)(COMPANION_BASE - 1)));
+    CHECK(!nativeLookup(WK51_IMAGE_SECTION_BYTES, lease, (void *)(size_t)(COMPANION_BASE + COMPANION_BYTES)));
+    CHECK(!nativeLookup(WK51_IMAGE_SECTION_BYTES, NULL, DRIVER_START));
+    CHECK(!nativeLookup(WK51_IMAGE_SECTION_BYTES, lease, NULL));
+    CHECK(!nativeLookup(WK51_IMAGE_START, NULL, NULL));
     nativeLookup(WK51_NATIVE_CLOSE, lease, NULL);
     CHECK(probeClosed == 1);
     CHECK(!nativeLookup(WK51_NATIVE_OPEN, NULL, "ABSENT.SYS.W51.SYS"));
+    {
+        /* The level text read before the publication, after Get_Profile_String is gone. */
+        const char *level = nativeLookup(WK51_NDIS_LEVEL, NULL, NULL);
+        const char *expected = !profileLevel || ignoreLevels == 1 ? NULL :
+            strlen(profileLevel) < 8 ? profileLevel : "?";
+        CHECK(profileReads);
+        CHECK(expected ? level && level != profileLevel && !strcmp(level, expected) : !level);
+        CHECK(kitOpens == kitCloses);
+    }
 }
 
 static long WKW120_STDCALL initialize(void)
@@ -332,8 +452,13 @@ static void WKW120_STDCALL publish(const WKW120_REGISTERED *names, unsigned long
     ++published;
     publishedCount = (unsigned)count;
     for (i = 0; i < count; ++i) {
-        CHECK(!strcmp(names[i].Module, "ndis.sys"));
+        if (strcmp(names[i].Module, "ndis.sys")) {
+            CHECK(expected == &WkN50Entry);
+            CHECK(!strcmp(names[i].Module, "ntoskrnl.exe") || !strcmp(names[i].Module, "hal.dll"));
+            --publishedCount;
+        }
         CHECK(names[i].Address == &address);
+        if (!strcmp(names[i].Name, "NdisGetPoolFromPacket")) ++poolPublished;
     }
 }
 
@@ -358,7 +483,16 @@ long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file,
     if (strstr(file, "DRIVER.SYS.W51.SYS")) {
         CHECK(strlen(file) < sizeof(companionPath));
         snprintf(companionPath, sizeof(companionPath), "%s", file);
-        *module = 21;
+        const unsigned char *sections = companionSections[0];
+        const unsigned sectionCount = 2, length = COMPANION_BYTES;
+        const unsigned firstBase = COMPANION_BASE - 0x2000, secondBase = COMPANION_BASE;
+        memcpy(companionHandle + 0x21, &sections, sizeof(sections));
+        memcpy(companionHandle + 0x3c, &sectionCount, sizeof(sectionCount));
+        memcpy(companionSections[0], &firstBase, sizeof(firstBase));
+        memcpy(companionSections[0] + 4, &length, sizeof(length));
+        memcpy(companionSections[1], &secondBase, sizeof(secondBase));
+        memcpy(companionSections[1] + 4, &length, sizeof(length));
+        *module = COMPANION_HANDLE;
         return 0;
     }
     if (strstr(file, "ABSENT.SYS.W51.SYS")) return -9;
@@ -376,23 +510,41 @@ long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, uns
     ++loads;
     CHECK(!list && !strncmp(file, prefix, sizeof(prefix) - 1));
     if (sscanf(file + sizeof(prefix) - 1, "%u", &n) != 1 || !n || n > WKN51_DETECTOR_COUNT) return -1;
+    CHECK(n != WKN51_FE_SE_FIRST - 1); /* The preceding detector slot is unused. */
     if (!detectors[n]) *module = 10;
     return detectors[n];
 }
 
 long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list)
 {
-    CHECK(!list && (module == 10 || module == 20 || module == 21));
-    if (module == 21) { ++probeClosed; return 0; }
+    CHECK(!list && (module == 10 || module == 20 || module == COMPANION_HANDLE));
+    if (module == COMPANION_HANDLE) { ++probeClosed; return 0; }
     if (module == 20) ++released;
     return (module == 20 ? failLibraryFree : failFree) ? -1 : 0;
 }
 
+unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name)
+{
+    CHECK(!strcmp(name, WKW120_SUPPLEMENT));
+    return kmdfSupplement;
+}
+
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list)
 {
-    if (module == 21) {
+    if (module == kmdfSupplement && kmdfSupplement) {
+        CHECK(!list);
+        if (!strcmp(name, WKW120_KMDF_ADOPTED_ENTRY)) return &address;
+        if (!strcmp(name, WKW120_ROUTE_THREAD_QUERY) && routeQueryExport)
+            return (void *)queryRouteTable;
+        if (!strcmp(name, WKW120_ROUTE_THREAD_STOPPING) && routeStoppingExport)
+            return &address;
+        return NULL;
+    }
+    if (module == COMPANION_HANDLE) {
         static void *iat = &address;
         CHECK(!list);
+        if (!strcmp(name, "WkN51ImageStart")) return DRIVER_START;
+        if (!strcmp(name, "WkN51ImageEnd")) return DRIVER_END;
         return !strcmp(name, "ndis.sys!NativeOnly") || !strcmp(name, "usbd.sys!#22") ? &iat : NULL;
     }
     CHECK(module == 20 && !list);
@@ -410,17 +562,46 @@ void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name,
     return &address;
 }
 
+static int meOwnsName(unsigned index)
+{
+    unsigned detector;
+    if (index >= expected->Count || !strstr(library, "WKN51M.SYS")) return 0;
+    detector = expected->Names[index].Detect;
+    return detector >= WKN51_FE_SE_FIRST && detector < WKN51_FE_SE_FIRST + WKN51_FE_SE_COUNT;
+}
+
 long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module,
     unsigned long functions, unsigned long names, unsigned long base,
     const char **nameList, const unsigned short *ordinals, void **addresses, unsigned long list)
 {
-    unsigned i, expect = 0;
+    unsigned i, expect = 0, skipped = 0;
+    if (strcmp(module, "ndis.sys")) {
+        const WKW120_ENTRY *companion = !strcmp(module, "hal.dll") ? &WkN50HalEntry : &WkN50KernelEntry;
+        unsigned count = 0;
+        CHECK(expected == &WkN50Entry && !strcmp(module, companion->Module));
+        CHECK(base == (companion == &WkN50HalEntry ? 0x1200UL : 0x1100UL));
+        CHECK(!list && functions == names && !published);
+        for (i = 0; i < companion->Count; ++i) {
+            unsigned short detector = companion->Names[i].Detect;
+            if (detector && !detectors[detector]) continue;
+            CHECK(count < names && !strcmp(nameList[count], companion->Names[i].Name));
+            CHECK(count < names && ordinals[count] == count && addresses[count] == &address);
+            ++count;
+        }
+        CHECK(count == names);
+        if (++companionAdds == failCompanion) return 0; /* missing table handle */
+        *table = companion == &WkN50HalEntry ? 42 : 41;
+        CHECK(!(companionTables & (1UL << (*table - 40))));
+        companionTables |= 1UL << (*table - 40);
+        return 0;
+    }
     ++added;
-    CHECK(!strcmp(module, "ndis.sys"));
-    CHECK(functions == names && names == expected->Count - (unsigned)skipSecond - (skipAlso < expected->Count));
+    for (i = 0; i < expected->Count; ++i)
+        if ((skipSecond && i == skipIndex) || i == skipAlso || meOwnsName(i)) ++skipped;
+    CHECK(functions == names && names == expected->Count - skipped);
     CHECK(base == (expected == &WkN50Entry ? 0x1000UL : expectedBase) && !list);
     for (i = 0; i < names; ++i) {
-        while ((skipSecond && expect == skipIndex) || expect == skipAlso) ++expect;
+        while ((skipSecond && expect == skipIndex) || expect == skipAlso || meOwnsName(expect)) ++expect;
         CHECK(expect < expected->Count && !strcmp(nameList[i], expected->Names[expect].Name));
         ++expect;
         CHECK(!i || strcmp(nameList[i - 1], nameList[i]) < 0);
@@ -433,9 +614,13 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
 
 long WK_CDECL WkW120PeldrRemoveExportTable(unsigned long table, unsigned long list)
 {
-    (void)table;
-    (void)list;
-    CHECK(0); /* a one-table layer has no earlier table to remove */
+    CHECK(!list && table > 40 && table <= 42);
+    if (table > 40 && table <= 42) {
+        unsigned long mask = 1UL << (table - 40);
+        CHECK(companionTables & mask);
+        companionTables &= ~mask;
+    }
+    ++companionRemoves;
     return 0;
 }
 
@@ -451,6 +636,7 @@ void WK_CDECL WkW120Debug(const char *message)
         snprintf(logText + used, sizeof(logText) - used, "%s", message);
 }
 void WK_CDECL WkW120VxdDeviceInit(void);
+void WK_CDECL WkW120VxdInitComplete(void);
 
 static const struct {
     unsigned long parent, child, sibling, status, problem;
@@ -515,6 +701,7 @@ unsigned long WK_CDECL WkN51ReadRegistryValue(unsigned long node, const char *su
     size_t length;
     CHECK(node > 1 && node < sizeof(devNodes) / sizeof(devNodes[0]) && !subkey && type == 1);
     CHECK(!strcmp(name, "Class") && flags == 0);
+    ++classReads;
     value = devNodes[node].className;
     if (!value) return 0x1e;
     length = strlen(value) + 1;
@@ -531,6 +718,9 @@ static void reset(void)
     for (i = 1; i <= WKN51_DETECTOR_COUNT; ++i) detectors[i] = -9;
     detectors[WKN51_NATIVE_NDIS] = 0;
     loads = libraries = released = initialized = added = published = publishedCount = 0;
+    poolPublished = 0;
+    companionAdds = companionRemoves = failCompanion = 0;
+    companionTables = 0;
     skipSecond = missingExport = missingPublish = failFree = failLibraryFree = failLoad = failAdd = 0;
     probeClosed = powerEvents = 0;
     devNodeWalks = 0;
@@ -538,8 +728,12 @@ static void reset(void)
     initDirectoryAvailable = 1;
     strcpy(initDirectory, "C:\\WINDOWS");
     nativeLookup = NULL;
+    kmdfSupplement = routeResult = routeQueries = 0;
+    routeQueryExport = routeStoppingExport = routeNullTable = 0;
     acLine = 1;
     powerHandler = NULL;
+    vpowerdSlots = (1u << 0x0a) | (1u << 0x0c);
+    vpowerdAsks = powerCalls = registerStatus = 0;
     skipIndex = 1;
     skipAlso = UINT_MAX;
     expectedBase = 1;
@@ -565,6 +759,7 @@ static void fallbackPublicationTest(int empty)
     WkW120VxdDeviceInit();
     CHECK(added == 1 && !published && devNodeWalks == 1);
     CHECK(strstr(logText, "Device_Init did not publish ndis.sys"));
+    CHECK(!strstr(logText, "registered ndis.sys via Device_Init"));
 
     reset();
     noFailedNetNodes = empty;
@@ -764,6 +959,7 @@ static void earlyPublishTest(void)
         if (bad == 5) earlyQueryStatus = 5;
         if (bad == 6) probeOpenStatus = 2;   /* Service key absent. */
         devLoaderRejectUnhook = (bad == 1);
+        registerHooks = registerReject = 0;
         WkN51ProbeControl(0);
         CHECK(devLoaderInstalled && !loaderHooks);
         CHECK(callDevLoader(0x33, "NDIS    ", 0) == 0x13);
@@ -773,10 +969,15 @@ static void earlyPublishTest(void)
         CHECK(callDevLoader(0x28, "NDIS    ", 1) == 0x13 && devLoaderCalls == 4);
         CHECK(added == 1 && initialized == 1 && !powerHandler);
         CHECK(strstr(logText, "registered ndis.sys via Register_DevLoader"));
+        /* The early publication hooks Register_Device_Driver: NDIS.VXD
+         * registers the Net devnode's handler, and the routed image asks for
+         * the listener, before Device_Init (record 0119, section 4.7). */
+        CHECK(registerHooks == 1 && strstr(logText, "WKN51: Register_Device_Driver hooked"));
         WkN51ProbeControl(1);
         WkW120VxdDeviceInit();
         WkN51ProbeControl(2);
         CHECK(added == 1 && published == 1 && powerHandler && powerEvents == 1);
+        CHECK(registerHooks == 1);
         CHECK(devLoaderUnhooks == 1 && devLoaderInstalled == devLoaderRejectUnhook);
         CHECK(!devNodeWalks);
     }
@@ -1150,9 +1351,15 @@ static void applyTest(const char *directory)
     CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT - 2);
     checkDisagreement(names[0].Name);
     checkDisagreement(names[1].Name);
-    CHECK(strstr(logText, "full lookup system=00000002 selected=00000012 highest=0000006b"));
+    {
+        char report[96];
+        snprintf(report, sizeof(report), "full lookup system=00000002 selected=%08x highest=0000006b",
+            WKN51_EXPORT_COUNT - 2);
+        CHECK(strstr(logText, report));
+    }
     CHECK(!strstr(logText, unavailable));
     probeAfterInit(directory);
+    nextLevelCase();
     CHECK(powerHandler && powerEvents == 1 && lastAc == 1);
 
     applySetup();
@@ -1165,9 +1372,10 @@ static void applyTest(const char *directory)
     expectedBase = 37;
     probeDeviceInit();
     CHECK(strstr(library, "WKN51M.SYS"));
-    CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT - 1);
+    CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT - WKN51_FE_SE_COUNT - 1);
     CHECK(!strstr(logText, "full lookup disagrees"));
     probeAfterInit(directory);
+    nextLevelCase();
     CHECK(powerHandler && powerEvents == 1 && lastAc == 1);
 
     applySetup();
@@ -1218,8 +1426,13 @@ static void applyWithoutDetectors(void)
 {
     const WKW120_NAME *names = WkW120Entries[0].Names;
 
+    unsigned copy = 0;
+    while (copy < WKN51_EXPORT_COUNT && strcmp(names[copy].Name, "NdisCopyFromPacketToPacketSafe"))
+        ++copy;
+    CHECK(copy < WKN51_EXPORT_COUNT);
+    if (copy == WKN51_EXPORT_COUNT) return;
     applySetup();
-    CHECK(!names[0].Detect && !names[2].Detect);
+    CHECK(!names[0].Detect && !names[copy].Detect);
     WkN51ProbeControl(0);
     hookName("OtherNativeName", 36, 2);
     hookName(names[0].Name, 40, 2);
@@ -1235,38 +1448,709 @@ static void applyWithoutDetectors(void)
     WkN51ProbeControl(0);
     skipIndex = 0;
     skipSecond = 1;
-    skipAlso = 2;
+    skipAlso = copy;
     probeDeviceInit();
     CHECK(loads == WKN51_EXPORT_COUNT);
     CHECK(libraries == 1 && added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT - 2);
     CHECK(strstr(logText, "full lookup was not available"));
 }
 
+static void refuseFeCompanionWithoutDetector(void)
+{
+    CHECK(!WkN50KernelEntry.Names[0].Detect);
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
+    expected = &WkN50Entry;
+    WkW120VxdDeviceInit();
+    CHECK(strstr(logText, "WKN51: detector missing: ExFreePoolWithTag"));
+    CHECK(!libraries && !companionAdds && !added && !published);
+}
+
+/* Record 0119, section 4.7: a qualified devnode's configuration handler is
+ * called through WKN51, and the routed image's listener hears of a removal
+ * before the handler does. */
+unsigned long WK_CDECL WkN51ObserveRegisterDriver(unsigned long *frame);
+void WK_CDECL WkN51RegisterDriverDone(unsigned long result, unsigned long record);
+static void *stopAnswer;
+static int stopInside;
+typedef unsigned long (WK_CDECL *CFG_HANDLER)(unsigned long, unsigned long, unsigned long,
+    unsigned long, unsigned long);
+static unsigned cfgCalls, cfgOrder, cfgListened, cfgListenOrder;
+static unsigned long cfgLast[5], cfgHeard[3];
+static int cfgRemoveAccepted;
+
+static unsigned long WK_CDECL cfgNative(unsigned long function, unsigned long sub, unsigned long node,
+    unsigned long reference, unsigned long flags)
+{
+    cfgLast[0] = function, cfgLast[1] = sub, cfgLast[2] = node, cfgLast[3] = reference, cfgLast[4] = flags;
+    cfgOrder = ++cfgCalls + cfgListened;
+    return function == 4 && cfgRemoveAccepted ? 0 : 0x77;
+}
+
+static unsigned cfgOtherCalls;
+static CFG_HANDLER cfgSelectFrom, cfgSelectTo;
+
+static CFG_HANDLER WK_CDECL cfgSelect(CFG_HANDLER handler)
+{
+    return handler == cfgSelectFrom ? cfgSelectTo : handler;
+}
+
+CFG_HANDLER (WK_CDECL *WK_CDECL WkN51GetConfigSelector(CFG_HANDLER thunk))(CFG_HANDLER)
+{
+    CHECK(thunk);
+    return selectorReject ? NULL : cfgSelect;
+}
+
+static void *listenConfig(unsigned long node, void *listener)
+{
+    return nativeLookup(WK51_REMOVAL_LISTEN, listener, (const char *)(size_t)node);
+}
+
+static void qualifyConfig(unsigned long node)
+{
+    CHECK(nativeLookup(WK51_ROUTE_DEVNODE_ADD, (void *)(size_t)node, NULL) == (void *)(size_t)node);
+}
+
+static unsigned long WK_CDECL cfgOther(unsigned long function, unsigned long sub, unsigned long node,
+    unsigned long reference, unsigned long flags)
+{
+    (void)function, (void)sub, (void)node, (void)reference, (void)flags;
+    ++cfgOtherCalls;
+    return 0x66;
+}
+
+static void WKW120_STDCALL cfgListener(unsigned long node, unsigned long function, unsigned long sub)
+{
+    cfgHeard[0] = node, cfgHeard[1] = function, cfgHeard[2] = sub;
+    cfgListenOrder = ++cfgListened + cfgCalls;
+    /* A stop asked while a call is under way is told to wait. */
+    if (stopInside && nativeLookup) {
+        stopAnswer = nativeLookup(WK51_REMOVAL_LISTEN, NULL, NULL);
+        (void)listenConfig(node, (void *)cfgListener);
+    }
+}
+
+/* The 98 SE order at the early publication: the routed devnode's handler is
+ * registered and the image asks for the listener before Device_Init; a
+ * removal after Device_Init reaches the listener before the handler. */
+static void earlyListenerTest(void)
+{
+    unsigned long frame[5], record;
+    CFG_HANDLER thunk;
+
+    probeSetup();
+    probeValue = 0;
+    earlyQueryStatus = 2;
+    registerHooks = registerReject = 0;
+    WkN51ProbeControl(0);
+    CHECK(callDevLoader(0x28, "NDIS    ", 1) == 0x13);
+    CHECK(published == 1 && registerHooks == 1);
+    qualifyConfig(3);
+    frame[0] = 0x1234, frame[1] = 3, frame[2] = (unsigned long)(size_t)cfgNative, frame[3] = 0x55, frame[4] = 1;
+    record = WkN51ObserveRegisterDriver(frame);
+    CHECK(record != 0);
+    WkN51RegisterDriverDone(0, record);
+    CHECK(frame[2] != (unsigned long)(size_t)cfgNative);
+    thunk = (CFG_HANDLER)(size_t)frame[2];
+    CHECK(nativeLookup && listenConfig(3, (void *)cfgListener) == (void *)1);
+    WkN51ProbeControl(1);
+    WkW120VxdDeviceInit();
+    WkN51ProbeControl(2);
+    CHECK(registerHooks == 1);
+    cfgCalls = cfgListened = 0;
+    cfgRemoveAccepted = 0;
+    CHECK(thunk(4, 0, 3, 0x55, 0) == 0x77 && cfgCalls == 1 && cfgListened == 1);
+    CHECK(cfgHeard[0] == 3 && cfgHeard[1] == 4 && cfgListenOrder < cfgOrder);
+    if (nativeLookup) CHECK(nativeLookup(WK51_REMOVAL_LISTEN, NULL, NULL) == (void *)1);
+}
+
+static int WKW120_STDCALL cfgSeListener(unsigned long node, unsigned long function, unsigned long sub)
+{
+    cfgListener(node, function, sub);
+    return function == 4 && sub == 0;
+}
+
+static void seRemovalTest(void)
+{
+    unsigned long frame[5] = { 0x1234, 3, (unsigned long)(size_t)cfgNative, 0x55, 1 };
+    unsigned long record;
+    CFG_HANDLER thunk;
+
+    reset();
+    WkW120VxdDeviceInit();
+    CHECK(nativeLookup);
+    if (!nativeLookup) return;
+    CHECK(nativeLookup(WK51_SE_REGISTRATION, NULL, NULL) == (void *)1);
+    WkN51ProbeControl(2);
+    CHECK(nativeLookup(WK51_SE_REGISTRATION, NULL, NULL) == (void *)2);
+    CHECK(nativeLookup(WK51_SE_ROUTE_DEVNODE_ADD, (void *)3, (const char *)cfgSeListener) == (void *)3);
+    record = WkN51ObserveRegisterDriver(frame);
+    CHECK(record);
+    WkN51RegisterDriverDone(0, record);
+    thunk = (CFG_HANDLER)(size_t)frame[2];
+    if (thunk == cfgNative) return;
+    cfgCalls = cfgListened = cfgRemoveAccepted = 0;
+    CHECK(thunk(2, 0, 3, 0x55, 0) == 0x77 && !cfgListened);
+    CHECK(thunk(4, 1, 3, 0x55, 0) == 0x77 && cfgListened == 1 && cfgHeard[1] == 4);
+    CHECK(thunk(4, 0, 3, 0x55, 0) == 0x77 && cfgListened == 3 && cfgListenOrder == cfgOrder + 1);
+    CHECK(cfgHeard[0] == 3 && cfgHeard[1] == WK51_CONFIG_REMOVE_RESULT && cfgHeard[2] == 0x77);
+    cfgRemoveAccepted = 1;
+    CHECK(thunk(4, 0, 3, 0x55, 0) == 0 && cfgListened == 5 && cfgListenOrder == cfgOrder + 1);
+    CHECK(cfgHeard[1] == WK51_CONFIG_REMOVE_RESULT && cfgHeard[2] == 0);
+    CHECK(thunk(4, 0, 3, 0x55, 0) == 1 && cfgListened == 5);
+    cfgRemoveAccepted = 0;
+    nativeLookup(WK51_ROUTE_DEVNODE_REMOVE, (void *)3, NULL);
+
+    reset();
+    detectors[WKN51_SAFE_QUERY] = 0;      /* native safe query is present on Me */
+    WkW120VxdDeviceInit();
+    if (nativeLookup) {
+        CHECK(!nativeLookup(WK51_SE_REGISTRATION, NULL, NULL));
+        CHECK(!nativeLookup(WK51_SE_ROUTE_DEVNODE_ADD, (void *)3, (const char *)cfgSeListener));
+    }
+}
+
+static void checkRouteTable(void *(WK_CDECL *probe)(unsigned, void *, const char *),
+    unsigned expectedResult, const WKW120_ROUTE_THREAD_TABLE_V1 *expectedTable)
+{
+    const WKW120_ROUTE_THREAD_TABLE_V1 *table = &routeTable;
+
+    CHECK(probe(WK51_ROUTE_THREAD_TABLE_V1, &table, NULL) == (void *)(size_t)expectedResult);
+    CHECK(table == expectedTable);
+}
+
+static void routeThreadProbeTest(void)
+{
+    void *(WK_CDECL *probe)(unsigned, void *, const char *);
+    unsigned addsBefore, publishedBefore;
+
+    reset();
+    WkW120VxdDeviceInit();
+    probe = nativeLookup;
+    CHECK(probe);
+    if (!probe) return;
+    checkRouteTable(probe, WKW120_ROUTE_THREAD_UNAVAILABLE, NULL);
+    kmdfSupplement = 333;
+    checkRouteTable(probe, WKW120_ROUTE_THREAD_UNAVAILABLE, NULL);
+    CHECK(!probe(WK51_ROUTE_THREAD_STOPPING_V1, NULL, NULL));
+    CHECK(!routeQueries);
+    routeQueryExport = routeStoppingExport = 1;
+    routeResult = WKW120_ROUTE_THREAD_OPTION_OFF;
+    checkRouteTable(probe, WKW120_ROUTE_THREAD_OPTION_OFF, NULL);
+    routeResult = WKW120_ROUTE_THREAD_NOT_READY;
+    checkRouteTable(probe, WKW120_ROUTE_THREAD_NOT_READY, NULL);
+    CHECK(!probe(WK51_ROUTE_THREAD_STOPPING_V1, NULL, NULL));
+
+    routeResult = WKW120_ROUTE_THREAD_READY;
+    routeNullTable = 1;
+    checkRouteTable(probe, WKW120_ROUTE_THREAD_NOT_READY, NULL);
+    routeNullTable = 0;
+    routeTable.Size = sizeof(routeTable);
+#define FILL_ROUTE_SLOT(name) routeTable.name = &address;
+    WKW120_THREAD_NAMES(FILL_ROUTE_SLOT)
+#undef FILL_ROUTE_SLOT
+    routeTable.CreateOwned = &address;
+    routeTable.NewOwner = &address;
+    routeTable.Size -= sizeof(routeTable.NewOwner);
+    checkRouteTable(probe, WKW120_ROUTE_THREAD_NOT_READY, NULL);
+    routeTable.Size = sizeof(routeTable);
+#define CHECK_MISSING_ROUTE_SLOT(name) \
+    routeTable.name = NULL; \
+    checkRouteTable(probe, WKW120_ROUTE_THREAD_NOT_READY, NULL); \
+    routeTable.name = &address;
+    WKW120_THREAD_NAMES(CHECK_MISSING_ROUTE_SLOT)
+    CHECK_MISSING_ROUTE_SLOT(CreateOwned)
+    CHECK_MISSING_ROUTE_SLOT(NewOwner)
+#undef CHECK_MISSING_ROUTE_SLOT
+    routeStoppingExport = 0;
+    CHECK(!probe(WK51_ROUTE_THREAD_STOPPING_V1, NULL, NULL));
+    routeStoppingExport = 1;
+    addsBefore = added;
+    publishedBefore = publishedCount;
+    checkRouteTable(probe, WKW120_ROUTE_THREAD_READY, &routeTable);
+    CHECK(probe(WK51_ROUTE_THREAD_STOPPING_V1, NULL, NULL) == &address);
+    CHECK(probe(WK51_KMDF_ADOPTED_ENTRY_V1, NULL, NULL) == &address);
+    CHECK(probe(WK51_NATIVE_FIND, (void *)COMPANION_HANDLE, "usbd.sys!#22") == &address);
+    CHECK(added == addsBefore && publishedCount == publishedBefore);
+
+    reset();
+    detectors[WKN51_SAFE_QUERY] = 0;
+    WkW120VxdDeviceInit();
+    CHECK(nativeLookup);
+    if (nativeLookup) {
+        CHECK(!nativeLookup(WK51_SE_REGISTRATION, NULL, NULL));
+        kmdfSupplement = 333;
+        routeQueryExport = routeStoppingExport = 1;
+        routeResult = WKW120_ROUTE_THREAD_READY;
+        checkRouteTable(nativeLookup, WKW120_ROUTE_THREAD_READY, &routeTable);
+        CHECK(nativeLookup(WK51_ROUTE_THREAD_STOPPING_V1, NULL, NULL) == &address);
+        CHECK(routeQueries == 2);
+    }
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
+    expected = &WkN50Entry;
+    WkW120VxdDeviceInit();
+    /* The FE library has no native probe. A provider query still screens it. */
+    CHECK(!nativeLookup);
+    kmdfSupplement = 333;
+    routeQueryExport = routeStoppingExport = 1;
+    routeResult = WKW120_ROUTE_THREAD_OUT_OF_SCOPE;
+    checkRouteTable(probe, WKW120_ROUTE_THREAD_OUT_OF_SCOPE, NULL);
+    CHECK(!probe(WK51_ROUTE_THREAD_STOPPING_V1, NULL, NULL) && routeQueries == 2);
+    puts("PASS: WKN51 private route thread pairing, scope and complete table");
+}
+
+static void configRemovalTest(void)
+{
+    unsigned long frame[5], other[5], original[5], record, outer;
+    unsigned reads, k;
+    CFG_HANDLER thunk;
+
+    reset();
+    registerHooks = registerReject = 0;
+    WkW120VxdDeviceInit();
+    CHECK(published == 1 && registerHooks == 1);
+    CHECK(strstr(logText, "WKN51: Register_Device_Driver hooked"));
+    CHECK(nativeLookup);
+    if (!nativeLookup) return;
+    CHECK(nativeLookup(WK51_PDO_DEVNODE, (void *)0x40, NULL) == (void *)0x140);
+    CHECK(nativeLookup(WK51_PDO_DEVNODE, NULL, NULL) == NULL);
+
+    /* Even Net nodes pass through until the route qualifies that node. */
+    frame[0] = 0x1234, frame[1] = 3, frame[2] = (unsigned long)(size_t)cfgNative, frame[3] = 0x55, frame[4] = 1;
+    memcpy(original, frame, sizeof(frame));
+    reads = classReads;
+    CHECK(WkN51ObserveRegisterDriver(frame) == 0 && !memcmp(frame, original, sizeof(frame)));
+    qualifyConfig(3);
+    CHECK(!nativeLookup(WK51_ROUTE_DEVNODE_ADD, (void *)3, NULL));
+    CHECK(!listenConfig(3, (void *)cfgListener));
+    record = WkN51ObserveRegisterDriver(frame);
+    CHECK(record != 0);
+    CHECK(!listenConfig(3, (void *)cfgListener));
+    WkN51RegisterDriverDone(0, record);
+    CHECK(frame[0] == 0x1234 && frame[1] == 3 && frame[3] == 0x55 && frame[4] == 1);
+    CHECK(frame[2] != (unsigned long)(size_t)cfgNative && frame[2] != 0);
+    thunk = (CFG_HANDLER)(size_t)frame[2];
+    other[0] = 0x78, other[1] = 6, other[2] = (unsigned long)(size_t)cfgNative, other[3] = 0x12, other[4] = 0x34;
+    memcpy(original, other, sizeof(other));
+    CHECK(WkN51ObserveRegisterDriver(other) == 0 && !memcmp(other, original, sizeof(other)));
+    qualifyConfig(6);
+    cfgSelectFrom = cfgNative;
+    cfgSelectTo = cfgOther;
+    record = WkN51ObserveRegisterDriver(other);
+    cfgSelectFrom = cfgSelectTo = NULL;
+    CHECK(record && other[2] == frame[2]);
+    WkN51RegisterDriverDone(0, record);
+    CHECK(classReads == reads);
+    CHECK(strstr(logText, "WKN51: reg hook enter devnode=0x00000003 handler="));
+    CHECK(strstr(logText, "WKN51: reg hook exit passthrough devnode=0x00000003 handler="));
+    CHECK(strstr(logText, "WKN51: reg hook exit devnode=0x00000003 handler="));
+    qualifyConfig(5);
+    other[1] = 5, other[2] = frame[2];
+    CHECK(WkN51ObserveRegisterDriver(other) == 0);       /* the thunk itself is not kept */
+    CHECK(other[2] == frame[2]);
+
+    /* Without a listener every call reaches the handler unchanged. */
+    cfgCalls = cfgListened = 0;
+    CHECK(thunk(1, 2, 3, 0x55, 9) == 0x77 && cfgCalls == 1 && !cfgListened);
+    CHECK(cfgLast[0] == 1 && cfgLast[1] == 2 && cfgLast[2] == 3 && cfgLast[3] == 0x55 && cfgLast[4] == 9);
+    /* A devnode the table does not hold is answered CR_DEFAULT. */
+    cfgOtherCalls = 0;
+    CHECK(thunk(1, 0, 6, 0, 0) == 0x66 && cfgOtherCalls == 1);
+    CHECK(thunk(1, 0, 5, 0, 0) == 1 && thunk(1, 0, 7, 0, 0) == 1 && cfgCalls == 1);
+
+    CHECK(!listenConfig(7, (void *)cfgListener));
+    CHECK(listenConfig(3, (void *)cfgListener) == (void *)1);
+    /* A start or a stop is not heard; the query, its failure and the
+     * removals are, each before the handler. */
+    CHECK(thunk(1, 0, 3, 0x55, 0) == 0x77 && !cfgListened);
+    CHECK(thunk(2, 0, 3, 0x55, 0) == 0x77 && !cfgListened);
+    CHECK(thunk(3, 1, 3, 0x55, 0) == 0x77 && cfgListened == 1 && cfgListenOrder < cfgOrder);
+    CHECK(cfgHeard[0] == 3 && cfgHeard[1] == 3 && cfgHeard[2] == 1);
+    CHECK(thunk(9, 0, 3, 0x55, 0) == 0x77 && cfgListened == 2 && cfgHeard[1] == 9);
+    CHECK(thunk(0x0c, 0, 3, 0x55, 0) == 0x77 && cfgListened == 3 && cfgHeard[1] == 0x0c);
+    CHECK(thunk(0x0e, 0, 3, 0x55, 0) == 0x77 && cfgListened == 4 && cfgHeard[1] == 0x0e);
+    CHECK(thunk(4, 0, 3, 0x55, 0) == 0x77 && cfgListened == 5 && cfgHeard[1] == 4 &&
+          cfgListenOrder < cfgOrder && cfgLast[0] == 4);
+    /* A removal the handler did not accept keeps the registration. */
+    CHECK(thunk(1, 0, 3, 0x55, 0) == 0x77 && cfgListened == 5);
+    /* An accepted removal ends it. Reuse before teardown passes through. */
+    cfgRemoveAccepted = 1;
+    CHECK(thunk(4, 0, 3, 0x55, 0) == 0 && cfgListened == 6);
+    cfgRemoveAccepted = 0;
+    CHECK(thunk(1, 0, 3, 0x55, 0) == 1 && cfgListened == 6);
+    frame[2] = (unsigned long)(size_t)cfgNative;
+    CHECK(WkN51ObserveRegisterDriver(frame) == 0 && frame[2] == (unsigned long)(size_t)cfgNative);
+    nativeLookup(WK51_ROUTE_DEVNODE_REMOVE, (void *)3, NULL);
+    qualifyConfig(3);
+    record = WkN51ObserveRegisterDriver(frame);
+    WkN51RegisterDriverDone(0, record);
+    CHECK(frame[2] == (unsigned long)(size_t)thunk);
+    CHECK(thunk(1, 0, 3, 0x55, 0) == 0x77);
+    stopInside = 1;
+    stopAnswer = (void *)7;
+    CHECK(thunk(3, 1, 3, 0x55, 0) == 0x77 && stopAnswer == NULL);
+    stopInside = 0;
+    CHECK(nativeLookup(WK51_REMOVAL_LISTEN, NULL, NULL) == (void *)1);
+    /* A registration CONFIGMG refuses leaves the table as it was. */
+    qualifyConfig(4);
+    frame[1] = 4, frame[2] = (unsigned long)(size_t)cfgNative;
+    record = WkN51ObserveRegisterDriver(frame);
+    CHECK(frame[2] == (unsigned long)(size_t)thunk);
+    WkN51RegisterDriverDone(0x1f, record);
+    CHECK(thunk(1, 0, 4, 0, 0) == 1);
+    CHECK(!listenConfig(4, (void *)cfgListener));
+    frame[2] = (unsigned long)(size_t)cfgNative;
+    record = WkN51ObserveRegisterDriver(frame);
+    WkN51RegisterDriverDone(0, record);
+    CHECK(thunk(1, 0, 4, 0, 0) == 0x77);
+    frame[1] = 3;
+    CHECK(thunk(4, 0, 3, 0x55, 0) == 0x77 && cfgListened == 7);
+    /* A refused registration of a devnode already wrapped keeps its
+     * handler: the other handler is never called. */
+    frame[2] = (unsigned long)(size_t)cfgOther;
+    record = WkN51ObserveRegisterDriver(frame);
+    CHECK(frame[2] == (unsigned long)(size_t)thunk);
+    WkN51RegisterDriverDone(0x1f, record);
+    cfgOtherCalls = 0;
+    CHECK(thunk(1, 0, 3, 0x55, 0) == 0x77 && !cfgOtherCalls);
+    /* Nested registrations each undo only their own: an inner one that
+     * CONFIGMG accepts stays when the outer one is refused. */
+    frame[1] = 4, frame[2] = (unsigned long)(size_t)cfgNative;
+    outer = WkN51ObserveRegisterDriver(frame);
+    other[0] = 0, other[1] = 4, other[2] = (unsigned long)(size_t)cfgOther, other[3] = 0, other[4] = 0;
+    record = WkN51ObserveRegisterDriver(other);
+    CHECK(outer && record && record != outer);
+    WkN51RegisterDriverDone(0, record);
+    WkN51RegisterDriverDone(0x1f, outer);
+    CHECK(thunk(1, 0, 4, 0, 0) == 0x66 && cfgOtherCalls == 1);
+    /* An inner call the observer skips leaves the outer one's record: the
+     * outer refusal still puts the slot back. */
+    frame[2] = (unsigned long)(size_t)cfgNative;
+    outer = WkN51ObserveRegisterDriver(frame);
+    other[1] = 7, other[2] = (unsigned long)(size_t)cfgNative;
+    CHECK(WkN51ObserveRegisterDriver(other) == 0);
+    WkN51RegisterDriverDone(0, 0);
+    WkN51RegisterDriverDone(0x1f, outer);
+    CHECK(thunk(1, 0, 4, 0, 0) == 0x66 && cfgOtherCalls == 2);
+    /* An inner registration of the same handler, accepted, stays when the
+     * outer one is refused. */
+    frame[2] = (unsigned long)(size_t)cfgNative;
+    outer = WkN51ObserveRegisterDriver(frame);
+    other[1] = 4, other[2] = (unsigned long)(size_t)cfgNative;
+    record = WkN51ObserveRegisterDriver(other);
+    CHECK(outer && record);
+    WkN51RegisterDriverDone(0, record);
+    WkN51RegisterDriverDone(0x1f, outer);
+    CHECK(thunk(1, 0, 4, 0, 0) == 0x77 && cfgOtherCalls == 2);
+    /* Two registrations under way, both refused, in the order they were
+     * made: the slot ends as it was before either. */
+    frame[2] = (unsigned long)(size_t)cfgOther;
+    outer = WkN51ObserveRegisterDriver(frame);
+    other[1] = 4, other[2] = (unsigned long)(size_t)cfgNative;
+    record = WkN51ObserveRegisterDriver(other);
+    CHECK(outer && record);
+    WkN51RegisterDriverDone(0x1f, outer);
+    WkN51RegisterDriverDone(0x1f, record);
+    CHECK(thunk(1, 0, 4, 0, 0) == 0x77 && cfgOtherCalls == 2);
+    /* The same, the first accepted and the second refused: the first stays. */
+    frame[2] = (unsigned long)(size_t)cfgOther;
+    outer = WkN51ObserveRegisterDriver(frame);
+    other[2] = (unsigned long)(size_t)cfgNative;
+    record = WkN51ObserveRegisterDriver(other);
+    WkN51RegisterDriverDone(0, outer);
+    WkN51RegisterDriverDone(0x1f, record);
+    CHECK(thunk(1, 0, 4, 0, 0) == 0x66 && cfgOtherCalls == 3);
+    /* Every record was given back: eight registrations at once still wrap. */
+    {
+        unsigned long held[8];
+        unsigned k;
+        frame[1] = 3, frame[2] = (unsigned long)(size_t)cfgNative;
+        for (k = 0; k < 8; ++k) {
+            frame[2] = (unsigned long)(size_t)cfgNative;
+            held[k] = WkN51ObserveRegisterDriver(frame);
+            CHECK(held[k] != 0 && frame[2] == (unsigned long)(size_t)thunk);
+        }
+        /* A ninth has no record and keeps its own handler. */
+        frame[2] = (unsigned long)(size_t)cfgNative;
+        CHECK(WkN51ObserveRegisterDriver(frame) == 0 && frame[2] == (unsigned long)(size_t)cfgNative);
+        for (k = 8; k-- > 0;) WkN51RegisterDriverDone(0, held[k]);
+        CHECK(!listenConfig(3, (void *)cfgListener));
+    }
+
+    /* Withdraw the route independently of the live native delegate. */
+    nativeLookup(WK51_ROUTE_DEVNODE_REMOVE, (void *)6, NULL);
+    CHECK(!listenConfig(6, (void *)cfgListener));
+    CHECK(!nativeLookup(WK51_ROUTE_DEVNODE_ADD, (void *)6, NULL));
+    other[1] = 6, other[2] = (unsigned long)(size_t)cfgNative;
+    CHECK(WkN51ObserveRegisterDriver(other) == 0);
+    CHECK(thunk(0x0c, 0, 6, 0, 0) == 0x66 && cfgListened == 7);
+    for (k = 0; k < 100; ++k) WkN51ObserveRegisterDriver(other);
+    CHECK(classReads == reads);
+
+    /* An uncoordinated SEH chain leaves even the routed PDO alone. */
+    reset();
+    selectorReject = 1;
+    WkW120VxdDeviceInit();
+    CHECK(!nativeLookup(WK51_ROUTE_DEVNODE_ADD, (void *)3, NULL));
+    CHECK(WkN51ObserveRegisterDriver(other) == 0);
+    CHECK(!listenConfig(3, (void *)cfgListener));
+    selectorReject = 0;
+
+    /* A refused hook: the image is told removals cannot reach it. */
+    reset();
+    registerHooks = 0;
+    registerReject = 1;
+    WkW120VxdDeviceInit();
+    CHECK(registerHooks == 1 && strstr(logText, "WKN51: Register_Device_Driver hook refused"));
+    CHECK(nativeLookup && !listenConfig(3, (void *)cfgListener));
+    /* No listener is kept: a stop finds none under way and none to clear. */
+    if (nativeLookup) CHECK(nativeLookup(WK51_REMOVAL_LISTEN, NULL, NULL) == (void *)1);
+    registerReject = 0;
+}
+
+/* The 98 SE order for a WDM Net devnode: NTKERN registers its handler,
+ * NDIS.VXD asks CONFIGMG for the devnode's handler, registers its own and
+ * calls the one it was given from its own for every function but CONFIG_STOP
+ * and CONFIG_REMOVE (record 0119, section 4.7). */
+void WK_CDECL WkN51GetHandlerDone(unsigned long result, unsigned long *arguments);
+static CFG_HANDLER cfgChain;
+static unsigned cfgUpperCalls, cfgUpperDepth, cfgUpperSelf;
+
+static unsigned long WK_CDECL cfgUpper(unsigned long function, unsigned long sub, unsigned long node,
+    unsigned long reference, unsigned long flags)
+{
+    unsigned long result = 1;
+
+    ++cfgUpperCalls;
+    if (cfgUpperDepth) {
+        cfgUpperSelf = 1;      /* reached itself through the handler it was given */
+        return 0x13;
+    }
+    ++cfgUpperDepth;
+    if (cfgChain && function != 2 && function != 4)
+        result = cfgChain(function, sub, node, reference, flags);
+    --cfgUpperDepth;
+    return result;
+}
+
+static void handlerAskedTest(void)
+{
+    unsigned long frame[5], asked[3], address, record;
+    CFG_HANDLER thunk;
+
+    reset();
+    registerHooks = registerReject = handlerHooks = handlerReject = 0;
+    WkW120VxdDeviceInit();
+    CHECK(published == 1 && handlerHooks == 1 && registerHooks == 1);
+    CHECK(nativeLookup);
+    if (!nativeLookup) return;
+    qualifyConfig(3);
+    frame[0] = 0x1234, frame[1] = 3, frame[2] = (unsigned long)(size_t)cfgNative, frame[3] = 0x55, frame[4] = 0x0f;
+    record = WkN51ObserveRegisterDriver(frame);
+    CHECK(record != 0 && frame[2] != (unsigned long)(size_t)cfgNative);
+    WkN51RegisterDriverDone(0, record);
+    thunk = (CFG_HANDLER)(size_t)frame[2];
+
+    /* CONFIGMG holds the thunk: the asker is given the handler it stands for. */
+    address = (unsigned long)(size_t)thunk;
+    asked[0] = 3, asked[1] = (unsigned long)(size_t)&address, asked[2] = 0;
+    WkN51GetHandlerDone(0, asked);
+    CHECK(address == (unsigned long)(size_t)cfgNative);
+    CHECK(asked[0] == 3 && asked[1] == (unsigned long)(size_t)&address && asked[2] == 0);
+    CHECK(strstr(logText, "WKN51: handler asked devnode=0x00000003 handler="));
+    cfgChain = (CFG_HANDLER)(size_t)address;
+    frame[2] = (unsigned long)(size_t)cfgUpper, frame[4] = 0x0f;
+    record = WkN51ObserveRegisterDriver(frame);
+    CHECK(record != 0 && frame[2] == (unsigned long)(size_t)thunk);
+    WkN51RegisterDriverDone(0, record);
+    /* A start reaches the upper handler once and the lower one once from it. */
+    cfgCalls = cfgListened = cfgUpperCalls = cfgUpperSelf = 0;
+    CHECK(thunk(1, 0, 3, 0x55, 0) == 0x77 && cfgUpperCalls == 1 && cfgCalls == 1 && !cfgUpperSelf);
+    /* A removal is heard once, before the upper handler. */
+    CHECK(listenConfig(3, (void *)cfgListener) == (void *)1);
+    CHECK(thunk(4, 0, 3, 0x55, 0) == 1 && cfgUpperCalls == 2 && cfgCalls == 1 && cfgListened == 1);
+    CHECK(nativeLookup(WK51_REMOVAL_LISTEN, NULL, NULL) == (void *)1);
+    /* Asked again, the answer is the newest handler. */
+    address = (unsigned long)(size_t)thunk;
+    WkN51GetHandlerDone(0, asked);
+    CHECK(address == (unsigned long)(size_t)cfgUpper);
+    /* A refused question, another handler's address and a devnode the table
+     * does not hold are left as CONFIGMG answered. */
+    address = (unsigned long)(size_t)thunk;
+    WkN51GetHandlerDone(0x1f, asked);
+    CHECK(address == (unsigned long)(size_t)thunk);
+    address = (unsigned long)(size_t)cfgOther;
+    WkN51GetHandlerDone(0, asked);
+    CHECK(address == (unsigned long)(size_t)cfgOther);
+    asked[0] = 7, address = (unsigned long)(size_t)thunk;
+    WkN51GetHandlerDone(0, asked);
+    CHECK(address == (unsigned long)(size_t)thunk);
+    asked[0] = 3, asked[1] = 0;
+    WkN51GetHandlerDone(0, asked);
+    /* The handler given is the one WKW120 selected for the registration. */
+    qualifyConfig(6);
+    frame[1] = 6, frame[2] = (unsigned long)(size_t)cfgNative;
+    cfgSelectFrom = cfgNative;
+    cfgSelectTo = cfgOther;
+    record = WkN51ObserveRegisterDriver(frame);
+    cfgSelectFrom = cfgSelectTo = NULL;
+    CHECK(record != 0);
+    WkN51RegisterDriverDone(0, record);
+    asked[0] = 6, asked[1] = (unsigned long)(size_t)&address, address = (unsigned long)(size_t)thunk;
+    WkN51GetHandlerDone(0, asked);
+    CHECK(address == (unsigned long)(size_t)cfgOther);
+    cfgChain = NULL;
+
+    /* A refused Get_DevNode_Handler hook: no registration is hooked, no
+     * devnode qualifies and the image is told removals cannot reach it. */
+    reset();
+    registerHooks = handlerHooks = 0;
+    handlerReject = 1;
+    WkW120VxdDeviceInit();
+    CHECK(handlerHooks == 1 && registerHooks == 0);
+    CHECK(strstr(logText, "WKN51: Get_DevNode_Handler hook refused"));
+    CHECK(nativeLookup && !nativeLookup(WK51_ROUTE_DEVNODE_ADD, (void *)3, NULL));
+    frame[1] = 3, frame[2] = (unsigned long)(size_t)cfgNative;
+    CHECK(WkN51ObserveRegisterDriver(frame) == 0 && frame[2] == (unsigned long)(size_t)cfgNative);
+    CHECK(nativeLookup && !listenConfig(3, (void *)cfgListener));
+    handlerReject = 0;
+}
+
+static void bindingDetectorCases(void)
+{
+    const WKW120_NAME *names = WkW120Entries[0].Names;
+    unsigned i, index = WKN51_EXPORT_COUNT;
+    for (i = 0; i < WKN51_EXPORT_COUNT; ++i)
+        if (names[i].Detect == WKN51_FE_SE_FIRST) index = i;
+    CHECK(index < WKN51_EXPORT_COUNT);
+    if (index == WKN51_EXPORT_COUNT) return;
+
+    probeSetup();
+    WkN51ProbeControl(0);
+    probeDeviceInit();
+    CHECK(nativeLookup && nativeLookup(WK51_SE_NDIS_ABSENT, NULL, names[index].Name));
+    CHECK(nativeLookup && !nativeLookup(WK51_SE_NDIS_ABSENT, NULL, "NdisGetReceivedPacket"));
+
+    probeSetup();
+    WkN51ProbeControl(0);
+    detectors[names[index].Detect] = 0;
+    skipIndex = index;
+    skipSecond = 1;
+    probeDeviceInit();
+    CHECK(nativeLookup && !nativeLookup(WK51_SE_NDIS_ABSENT, NULL, names[index].Name));
+
+    probeSetup();
+    WkN51ProbeControl(0);
+    detectors[names[index].Detect] = -12;
+    probeDeviceInit();
+    CHECK(!nativeLookup && !libraries && !added);
+
+    applySetup();
+    WkN51ProbeControl(0);
+    hookName(names[index].Name, 35, 2);
+    skipIndex = index;
+    skipSecond = 1;
+    expectedBase = 37;
+    probeDeviceInit();
+    CHECK(nativeLookup && !nativeLookup(WK51_SE_NDIS_ABSENT, NULL, names[index].Name));
+
+    probeSetup();
+    WkN51ProbeControl(0);
+    detectors[WKN51_SAFE_QUERY] = 0;
+    probeDeviceInit();
+    CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT - WKN51_FE_SE_COUNT);
+    CHECK(nativeLookup && !nativeLookup(WK51_SE_NDIS_ABSENT, NULL, names[index].Name));
+}
+
 int main(int argc, char **argv)
 {
-    unsigned i, j, cancelIndex = WkN50Entry.Count;
+    unsigned i, j, cancelIndex = WkN50Entry.Count, poolIndex = WKN51_EXPORT_COUNT, poolDetector = 0;
+    unsigned unloadIndex = WKN51_EXPORT_COUNT;
     const char *directory = argc >= 2 ? argv[1] : "C:\\WINDOWS";
     failFast = getenv("WK51_TEST_FAIL_FAST") != NULL;
     if (!strcmp(directory, "--no-detector")) {
         applyWithoutDetectors();
+        refuseFeCompanionWithoutDetector();
         printf("wkn51vxd without detectors: %u checks, %u failures\n", checks, failures);
         return failures != 0;
     }
-    CHECK(WkN50Entry.Count == WKN51_EXPORT_COUNT + 2);
+    /* First Edition adds its four own names, NdisInitializeString and
+     * NdisQueryBufferSafe to the shared ones, less WkN51NativeProbe and
+     * NdisGetPoolFromPacket, four FE gap names, three coverage names and
+     * five FE-only binding names; the shared table's FDDI names are First
+     * Edition's own (record 0044, 3.3.4). */
+    CHECK(WkN50Entry.Count == WKN51_EXPORT_COUNT - WKN51_FDDI_COUNT + 3 + WKN50_GAP_COUNT + 3 + WKN50_BINDING_COUNT);
+    /* The FDDI names: detectors from WKN51_FDDI_FIRST in name order, none
+     * in the First Edition table, and the highest detector number. */
+    {
+        unsigned fddi = 0;
+        for (i = 0; i < WKN51_EXPORT_COUNT; ++i) {
+            const WKW120_NAME *name = &WkW120Entries[0].Names[i];
+            if (strncmp(name->Name, "Fddi", 4)) continue;
+            CHECK(name->Detect == WKN51_FDDI_FIRST + fddi);
+            ++fddi;
+            for (j = 0; j < WkN50Entry.Count; ++j) CHECK(strcmp(WkN50Entry.Names[j].Name, name->Name) != 0);
+        }
+        CHECK(fddi == WKN51_FDDI_COUNT && WKN51_FDDI_COUNT == 18);
+        CHECK(WKN51_DETECTOR_COUNT == WKN51_FDDI_FIRST + WKN51_FDDI_COUNT - 1);
+    }
+    /* Each gap name has its own detector and is published on First Edition only. */
+    {
+        static const char *const gap[] = { "NdisAcquireReadWriteLock", "NdisInitializeReadWriteLock",
+            "NdisMSetMiniportSecondary", "NdisReleaseReadWriteLock" };
+        unsigned g, seen = 0;
+        CHECK(WKN50_GAP_COUNT == 4 &&
+              WKN50_GAP_FIRST == 30 && WKN50_GAP_FIRST + WKN50_GAP_COUNT - 1 == 33 &&
+              WKN50_GAP_FIRST + WKN50_GAP_COUNT <= WKN51_FE_SE_FIRST);
+        for (g = 0; g < sizeof(gap) / sizeof(gap[0]); ++g) {
+            for (i = 0; i < WKN51_EXPORT_COUNT; ++i)
+                CHECK(strcmp(WkW120Entries[0].Names[i].Name, gap[g]) != 0);
+            for (j = 0; j < WkN50Entry.Count; ++j) {
+                if (strcmp(WkN50Entry.Names[j].Name, gap[g])) continue;
+                CHECK(WkN50Entry.Names[j].Detect >= WKN50_GAP_FIRST &&
+                      WkN50Entry.Names[j].Detect < WKN50_GAP_FIRST + WKN50_GAP_COUNT);
+                seen |= 1u << (WkN50Entry.Names[j].Detect - WKN50_GAP_FIRST);
+            }
+        }
+        CHECK(seen == 0x0fu);
+    }
+    for (i = 0; i < WKN51_EXPORT_COUNT; ++i)
+        CHECK(strcmp(WkW120Entries[0].Names[i].Name, "NdisMInitializeScatterGatherDma") != 0);
+    /* The First Edition table has no MDL translation (question 1051). */
+    for (j = 0; j < WkN50Entry.Count; ++j) {
+        CHECK(strcmp(WkN50Entry.Names[j].Name, "NdisMInitializeScatterGatherDma") != 0);
+        CHECK(strcmp(WkN50Entry.Names[j].Name, "NdisMRemoveMiniport") != 0);
+    }
     for (i = 0; i < WKN51_EXPORT_COUNT; ++i) {
         const WKW120_NAME *name = &WkW120Entries[0].Names[i];
         for (j = 0; j < WkN50Entry.Count; ++j)
             if (!strcmp(name->Name, WkN50Entry.Names[j].Name)) break;
-        if (!strcmp(name->Name, "WkN51NativeProbe")) {
+        if (!strncmp(name->Name, "Fddi", 4)) continue;
+        if (!strcmp(name->Name, "WkN51NativeProbe") || !strcmp(name->Name, "NdisGetPoolFromPacket")) {
             CHECK(j == WkN50Entry.Count);
+            if (!strcmp(name->Name, "NdisGetPoolFromPacket")) {
+                poolIndex = i;
+                poolDetector = name->Detect;
+            }
             continue;
         }
         CHECK(j < WkN50Entry.Count && name->Detect &&
               name->Detect == WkN50Entry.Names[j].Detect);
         if (!strcmp(name->Name, "NdisCancelSendPackets")) cancelIndex = j;
+        if (!strcmp(name->Name, "NdisMRegisterUnloadHandler")) {
+            unloadIndex = i;
+            CHECK(name->Detect == 27);
+        }
     }
     CHECK(cancelIndex < WkN50Entry.Count);
-    if (cancelIndex >= WkN50Entry.Count) return 1;
+    CHECK(poolDetector && poolDetector <= WKN51_DETECTOR_COUNT);
+    CHECK(unloadIndex < WKN51_EXPORT_COUNT);
+    if (cancelIndex >= WkN50Entry.Count || !poolDetector || poolDetector > WKN51_DETECTOR_COUNT ||
+        unloadIndex >= WKN51_EXPORT_COUNT) return 1;
 
     reset();
     CHECK(strlen(directory) < sizeof(initDirectory));
@@ -1274,25 +2158,84 @@ int main(int argc, char **argv)
     strcpy(initDirectory, directory);
     WkW120VxdDeviceInit();
     probeAfterInit(directory);
+    nextLevelCase();
     CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51L.SYS"));
     CHECK(strstr(logText, "WKN51: selected library: WKN51L.SYS"));
     CHECK(loads == WKN51_EXPORT_COUNT + 2 && libraries == 1 && initialized == 1);
     CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT && !released);
+    CHECK(poolPublished == 1);
     CHECK(powerHandler && powerEvents == 1 && lastAc == 1);
     acLine = 0;
     CHECK(!powerHandler(8, 0) && powerEvents == 1);
     CHECK(!powerHandler(7, 0) && powerEvents == 2 && lastAc == 0);
     acLine = 255;
     CHECK(!powerHandler(7, 0) && powerEvents == 2);
+    WkW120VxdInitComplete();          /* registered once: no retry */
+    CHECK(powerCalls == 4 && vpowerdAsks == 2);
+
+    /* docs/issues/0010: no VPOWERD, or a provider lacking either service,
+     * calls neither service, at Device_Init or at the Init_Complete retry,
+     * and the library still publishes. */
+    for (i = 0; i < 3; ++i) {
+        reset();
+        vpowerdSlots = i == 0 ? 0 : i == 1 ? 1u << 0x0a : 1u << 0x0c;
+        WkW120VxdDeviceInit();
+        CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT);
+        CHECK(!powerCalls && !powerHandler && !powerEvents);
+        CHECK(!strstr(logText, "VPOWERD power services unavailable"));
+        WkW120VxdInitComplete();
+        CHECK(!powerCalls && !powerHandler && !powerEvents);
+        CHECK(strstr(logText, "WKN51: VPOWERD power services unavailable, no AC line reports for: WKN51L.SYS"));
+        logText[0] = 0;
+        WkW120VxdInitComplete();      /* logged once */
+        CHECK(!logText[0] && !powerCalls);
+    }
+
+    /* VPOWERD initialized after this VxD: registered at Init_Complete. */
+    reset();
+    vpowerdSlots = 0;
+    WkW120VxdDeviceInit();
+    CHECK(!powerCalls && !powerHandler);
+    vpowerdSlots = (1u << 0x0a) | (1u << 0x0c);
+    acLine = 0;
+    WkW120VxdInitComplete();
+    CHECK(powerHandler && powerEvents == 1 && lastAc == 0 && powerCalls == 2);
+    CHECK(!strstr(logText, "VPOWERD power services unavailable"));
+    WkW120VxdInitComplete();
+    CHECK(powerCalls == 2);
+
+    /* A refused registration is logged, not retried. */
+    reset();
+    registerStatus = 1;
+    WkW120VxdDeviceInit();
+    CHECK(!powerHandler && powerEvents == 1 && powerCalls == 2);
+    CHECK(strstr(logText, "WKN51: could not register power callback: WKN51L.SYS"));
+    WkW120VxdInitComplete();
+    CHECK(powerCalls == 2);
 
     reset();
     detectors[WKN51_SAFE_QUERY] = 0;
-    detectors[2] = 0;
+    detectors[27] = 0;
+    skipIndex = unloadIndex;
     skipSecond = 1;
     WkW120VxdDeviceInit();
     CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51M.SYS"));
     CHECK(strstr(logText, "WKN51: selected library: WKN51M.SYS"));
-    CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT - 1);
+    CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT - WKN51_FE_SE_COUNT - 1);
+    CHECK(poolPublished == 1);
+
+    reset();
+    detectors[poolDetector] = 0;
+    skipIndex = poolIndex;
+    skipSecond = 1;
+    WkW120VxdDeviceInit();
+    CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT - 1 && !poolPublished);
+
+    reset();
+    detectors[poolDetector] = -12;
+    WkW120VxdDeviceInit();
+    CHECK(!libraries && !added && !poolPublished);
+    CHECK(strstr(logText, "detector failed: NdisGetPoolFromPacket"));
 
     reset();
     for (skipIndex = 0; skipIndex < WKN51_EXPORT_COUNT; ++skipIndex)
@@ -1358,6 +2301,33 @@ int main(int argc, char **argv)
     CHECK(libraries == 1 && initialized == 1 && added == 1 && !released);
     CHECK(published == 1 && publishedCount == WkN50Entry.Count);
     CHECK(!nativeLookup && !powerHandler && !probeClosed);
+    CHECK(companionAdds == 2 && !companionRemoves && companionTables == 6);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
+    detectors[WkN50HalEntry.Names[0].Detect] = 0;
+    expected = &WkN50Entry;
+    failAdd = 1;
+    WkW120VxdDeviceInit();
+    CHECK(companionAdds == 2 && companionRemoves == 2 && !companionTables);
+    CHECK(added == 1 && released == 1 && !published);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
+    expected = &WkN50Entry;
+    failCompanion = 2;
+    WkW120VxdDeviceInit();
+    CHECK(companionAdds == 2 && companionRemoves == 1 && !companionTables);
+    CHECK(!added && released == 1 && !published);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
+    detectors[WkN50KernelEntry.Names[0].Detect] = -12;
+    WkW120VxdDeviceInit();
+    CHECK(!libraries && !companionAdds && !added && !published);
 
     reset();
     detectors[WKN51_NATIVE_NDIS] = -9;
@@ -1409,13 +2379,14 @@ int main(int argc, char **argv)
     reset();
     detectors[2] = -12;
     WkW120VxdDeviceInit();
-    CHECK(loads == 4 && !libraries && !added);
+    /* The FDDI names sort first; their detectors are read before it. */
+    CHECK(loads == 4 + WKN51_FDDI_COUNT && !libraries && !added);
     CHECK(strstr(logText, "WKN51: detector failed: NdisCancelSendPackets"));
 
     reset();
     failFree = 1;
     WkW120VxdDeviceInit();
-    CHECK(strstr(logText, "WKN51: could not release detector: ") && strstr(logText, "WKD00018.SYS"));
+    CHECK(strstr(logText, "WKN51: could not release detector: C:\\WINDOWS\\SYSTEM\\WKN51\\WKD00018.SYS\r\n"));
     CHECK(strstr(logText, "WKN51: native gate could not be determined: NdisMRegisterDevice"));
     CHECK(!strstr(logText, "native gate absent"));
     CHECK(loads == 1 && !libraries && !added);
@@ -1449,12 +2420,18 @@ int main(int argc, char **argv)
     WkW120VxdDeviceInit();
     CHECK(added == 1 && released == 1 && !published);
 
+    configRemovalTest();
+    seRemovalTest();
+    routeThreadProbeTest();
+    handlerAskedTest();
     probeTest();
     probeTraceTest();
     loaderTraceTest();
     fallbackPublicationTest(argc == 3);
     earlyPublishTest();
+    earlyListenerTest();
     applyTest(directory);
+    bindingDetectorCases();
     printf("wkn51vxd: %u checks, %u failures\n", checks, failures);
     return failures != 0;
 }

@@ -19,8 +19,8 @@ from xp_surface import mkw120stub, native_cover, nt_cover
 from wdxp_step4_manifest import REPORTS, default, option
 from wdxp_step10_manifest import CELLS, TABLE
 from wdxp_step13_manifest import (
-    CONTROLLERS, DATA, PROFILES, blocker, class_imports, controller_imports,
-    ROOT, matrix, rows, verify,
+    CONTROLLERS, CRITICAL, DATA, FAMILY98, IMPORT_RECEIPT, PROFILES, TARGET_CHANGE, binding_condition,
+    blocker, class_imports, controller_imports, recorded_imports, ROOT, matrix, verify,
 )
 
 PCI = {("hal.dll", "HalGetBusData"), ("hal.dll", "HalSetBusDataByOffset")}
@@ -28,7 +28,6 @@ XP_PROTECTED = {
     "loose/usbstor.sys", "loose/usb8023.sys", "SP3/ks.sys",
     "SP3/portcls.sys", "SP3/stream.sys",
 }
-IMPORT_RECEIPT = "xp-step3-gate-imports.csv"
 REGISTRY = "ntoskrnl.exe", "RtlQueryRegistryValues"
 HAL_TABLE = "ntoskrnl.exe", TABLE
 NEEDED = {
@@ -76,16 +75,6 @@ def read_audit(path, pairs):
     return imports
 
 
-def read_receipt():
-    imports = {}
-    for row in rows(IMPORT_RECEIPT):
-        image = row["image"]
-        assert image not in imports, image
-        imports[image] = {tuple(binding.split("!", 1))
-                          for binding in row["tracked imports"].split("|") if binding}
-    return imports
-
-
 def verify_coverage(imports, audit, previous):
     classes = class_imports(previous)
     assert classes.keys() <= imports.keys()
@@ -126,8 +115,8 @@ def check_modes(before, after, moved):
                     pair, "provider", opted)
 
 
-def projection(profile, before, native_partial=()):
-    protected = set(native_partial)
+def projection(profile, before, retained=()):
+    protected = set(retained)
     if profile.startswith("95 "):
         protected.update(PCI)
     # Hosted-pending rows still need qualification. Include their withdrawal
@@ -187,6 +176,8 @@ def binding_receipt(previous, nt_exports=None, stub=None):
 
 
 def compare(imports, audit, baseline, previous):
+    # The step 3 receipt counted the target-change worker as a default form.
+    previous = previous | {TARGET_CHANGE: baseline[TARGET_CHANGE]}
     effects, candidates, summaries = [], [], []
     for index, profile in enumerate(PROFILES):
         before = {pair: states[index] for pair, states in previous.items()}
@@ -196,10 +187,12 @@ def compare(imports, audit, baseline, previous):
                           if pair[1] in CELLS and states[index] == "system"
                           and before[pair] == "legacy-partial"}
         assert native_partial <= {HAL_TABLE}, (profile, native_partial)
+        critical = CRITICAL & before.keys() if profile in FAMILY98 else set()
+        fingerprint = {pair for pair in critical if before[pair] == "fingerprint-partial"}
         original = {pair for pair, states in baseline.items() if default(states[index])}
-        prior = {pair for pair, state in before.items() if default(state)}
+        prior = {pair for pair, state in before.items() if default(state)} | fingerprint
         assert original <= prior, (profile, original - prior)
-        after, moved = projection(profile, before, native_partial)
+        after, moved = projection(profile, before, native_partial | critical)
         partial = {pair for pair in moved if before[pair] == "legacy-partial"}
         if profile.startswith("95 "):
             assert PCI <= prior and all(after[pair] == "exact" for pair in REPORTS)
@@ -215,12 +208,13 @@ def compare(imports, audit, baseline, previous):
                 applicable.append("loose/usbstor.sys")
             applicable.append("loose/usb8023.sys")
             assert all(imports[image] <= prior for image in applicable), profile
-        loses_original = loses_prior = 0
+        loses_original = loses_prior = conditional_prior = 0
         partial_loses_original = partial_loses_prior = 0
         for image, pairs in sorted(imports.items()):
             protected = image in XP_PROTECTED or image.startswith(("WINWDM/", "RDC USB/"))
             removed = pairs & moved
-            if not removed and not protected:
+            condition = binding_condition(profile, pairs)
+            if not removed and not protected and not condition:
                 continue
             old, prev = pairs <= original, pairs <= prior
             proposed = prev and not removed
@@ -230,8 +224,10 @@ def compare(imports, audit, baseline, previous):
             loses_prior += lost_prev
             partial_loses_original += partial_old
             partial_loses_prior += partial_prev
+            conditional_prior += int(bool(condition) and prev)
             effects.append((profile, image, int(protected), len(pairs), int(old), int(prev),
-                            int(proposed), lost_old, lost_prev, names(removed), names(pairs - prior)))
+                            int(proposed), lost_old, lost_prev, names(removed), names(pairs - prior),
+                            condition))
 
         eligible = can_gate((loses_original, loses_prior), coverage_complete=True)
         assert eligible == (profile in GATED), (profile, "reassess the gate")
@@ -242,21 +238,32 @@ def compare(imports, audit, baseline, previous):
         if eligible:
             for image in XP_PROTECTED:
                 assert imports[image] <= applied_default, (profile, image)
-        applied_losses = [loss_flags(pairs <= original, pairs <= prior, pairs <= applied_default)
+        applied_losses = [loss_flags(pairs <= original, pairs <= prior,
+                                    pairs <= applied_default | fingerprint)
                           for pairs in imports.values()]
         loss_old, loss_prev = map(sum, zip(*applied_losses))
         assert loss_old == loss_prev == 0, (profile, loss_old, loss_prev)
+        if fingerprint:
+            # A mismatch is a pre-existing refusal for these images in both
+            # reference sets. Check the remaining images without the pair.
+            unmatched_original = original - fingerprint
+            unmatched_prior = prior - fingerprint
+            assert all(not (pairs <= unmatched_original or pairs <= unmatched_prior)
+                       or pairs <= applied_default for pairs in imports.values()), profile
         counts = Counter((pair in audit, before[pair]) for pair in moved)
         summaries.append((profile, int(eligible), len(imports), counts[True, "legacy-partial"],
                           counts[False, "legacy-partial"], counts[True, "hosted-pending"],
                           counts[False, "hosted-pending"], partial_loses_original,
                           partial_loses_prior, loses_original, loses_prior,
-                          sum(before[p] != applied[p] for p in before), loss_old, loss_prev))
-        for pair in sorted(moved | native_partial):
+                          conditional_prior, sum(before[p] != applied[p] for p in before),
+                          loss_old, loss_prev))
+        for pair in sorted(moved | native_partial | critical):
             state = before[pair]
+            action = ("retain fingerprint gate" if pair in fingerprint else
+                      "retain native cell" if pair in native_partial else
+                      "retain native APC pair" if pair in critical else "withdraw")
             candidates.append((profile, "XP" if pair in audit else "466", *pair, state,
-                               "retain native cell" if pair in native_partial else "withdraw",
-                               applied[pair], NEEDED.get(pair[1]) or blocker(state, pair)))
+                               action, applied[pair], NEEDED.get(pair[1]) or blocker(state, pair, profile)))
     return effects, candidates, summaries
 
 
@@ -268,29 +275,28 @@ def main():
     parser.add_argument("--nt-exports", type=Path)
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
-    if (args.imports is None) != (args.controllers is None) or (
-            args.write and not args.imports):
-        parser.error("provide --imports and --controllers together, including with --write")
+    if (args.imports is None) != (args.controllers is None):
+        parser.error("provide --imports and --controllers together")
 
-    audit, baseline, _ = providers()
-    previous, _, _ = matrix(audit.keys(), nt_exports=args.nt_exports)
+    audit, baseline, _ = providers(historical=True)
+    previous, _, _ = matrix(audit.keys(), nt_exports=args.nt_exports, historical=True)
     if args.imports:
         imports = read_audit(args.imports, previous.keys())
         imports.update(class_imports(previous))
         imports.update(controller_imports(args.controllers, previous))
     else:
-        imports = read_receipt()
+        imports = recorded_imports()
     verify_coverage(imports, audit, previous)
     verify(DATA / IMPORT_RECEIPT, output(
         ("image", "tracked imports"), ((image, names(pairs)) for image, pairs in sorted(imports.items()))),
-        args.write)
+        args.write and args.imports is not None)
     capabilities, receipt = binding_receipt(previous, args.nt_exports)
     verify(DATA / GATE_RECEIPT, receipt, args.write)
     effects, candidates, summaries = compare(imports, audit, baseline, previous | {HASH: capabilities[HASH]})
     verify(DATA / "xp-step3-gate-images.csv", output(
         ("profile", "image", "protected", "tracked imports", "original default", "previous default",
          "projected default", "loss vs original", "loss vs previous", "withdrawn imports",
-         "previous unresolved imports"), effects), args.write)
+         "previous unresolved imports", "binding condition"), effects), args.write)
     verify(DATA / "xp-step3-gate-candidates.csv", output(
         ("profile", "surface", "module", "name", "previous provider", "projection", "applied provider",
          "missing exact capability"), candidates), args.write)
@@ -298,7 +304,8 @@ def main():
         ("profile", "gated", "images", "XP partial candidates", "466 partial candidates",
          "XP pending candidates", "466 pending candidates", "partial losses vs original",
          "partial losses vs previous", "projected losses vs original",
-         "projected losses vs previous", "rows moved", "applied losses vs original",
+         "projected losses vs previous", "previous default only if fingerprint matched",
+         "rows moved", "applied losses vs original",
          "applied losses vs previous"), summaries), args.write)
     print(f"wdxp_step3_gate_manifest: {len(imports)} images, {len(GATED)} gated profiles, "
           f"{len(PROFILES) - len(GATED)} blocked profiles, {sum(row[-3] for row in summaries)} moved rows, "

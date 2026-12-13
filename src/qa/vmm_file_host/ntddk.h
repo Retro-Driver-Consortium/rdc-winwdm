@@ -139,7 +139,14 @@ typedef struct _KTIMER {
     struct _KDPC *Dpc;
     ULONG Period;
 } KTIMER, *PKTIMER;
-typedef struct _KWAIT_BLOCK { LIST_ENTRY WaitListEntry; } KWAIT_BLOCK, *PKWAIT_BLOCK;
+typedef struct _KWAIT_BLOCK {
+    LIST_ENTRY WaitListEntry;
+    struct _KTHREAD *Thread;
+    PVOID Object;
+    struct _KWAIT_BLOCK *NextWaitBlock;
+    USHORT WaitKey;
+    USHORT WaitType;
+} KWAIT_BLOCK, *PKWAIT_BLOCK;
 typedef VOID (*PKSTART_ROUTINE)(PVOID);
 typedef VOID (*PWORKER_THREAD_ROUTINE)(PVOID);
 typedef struct _WORK_QUEUE_ITEM { LIST_ENTRY List; PWORKER_THREAD_ROUTINE WorkerRoutine; PVOID Parameter; }
@@ -169,6 +176,7 @@ typedef struct _WORK_QUEUE_ITEM { LIST_ENTRY List; PWORKER_THREAD_ROUTINE Worker
 #define FILE_DEVICE_BUS_EXTENDER 0x0000002a
 
 #define IRP_BUFFERED_IO 0x00000010
+#define IRP_SYNCHRONOUS_API 0x00000004
 #define IRP_DEALLOCATE_BUFFER 0x00000020
 #define IRP_INPUT_OPERATION 0x00000040
 

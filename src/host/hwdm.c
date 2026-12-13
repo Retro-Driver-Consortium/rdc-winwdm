@@ -6,6 +6,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "host.h"
+#include "../kernel/wdm600memory.h"
+#include "hcov2c.h"
 #include "hpure.h"
 #include "hirp.h"
 #include "hruntime.h"
@@ -13,6 +15,10 @@
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
 #include "../kernel/wdmsd.h"
+
+/* The export NT 3.1 has, not the DDK macro over KeTickCount (hkernel3.c). */
+#undef KeQueryTickCount
+NTKERNELAPI VOID NTAPI KeQueryTickCount(PLARGE_INTEGER count);
 
 /* ------------------------------------------------------------------ */
 /* Hooks of the portable routines                                      */
@@ -23,9 +29,30 @@ static KSPIN_LOCK svcLock;             /* zero is free */
 void *WkRtlAllocate(unsigned long bytes) { return ExAllocatePool(PagedPool, bytes); }
 PVOID WkSvcAllocate(ULONG bytes) { return ExAllocatePool(NonPagedPool, bytes); }
 VOID WkSvcFree(PVOID block) { ExFreePool(block); }
-/* A hosted image stays mapped until the host itself goes. */
-VOID WkSvcHoldDriver(PDRIVER_OBJECT driver) { (void)driver; }
-VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver) { (void)driver; }
+BOOLEAN WkSvcHoldDriver(PDRIVER_OBJECT driver)
+{
+    return WhHoldDriverRegistration(driver);
+}
+
+VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver)
+{
+    WhDropDriverRegistration(driver);
+}
+
+static char ordinaryDriverCall;
+
+PVOID WkSvcCallEnter(PDRIVER_OBJECT driver)
+{
+    WH_DRIVER *owner;
+    if (!WhHoldDriverObjectWork(driver, &owner)) return NULL;
+    return owner ? (PVOID)owner : &ordinaryDriverCall;
+}
+
+VOID WkSvcCallLeave(PVOID token)
+{
+    if (token != &ordinaryDriverCall) WhDropDriverWork((WH_DRIVER *)token);
+}
+
 ULONG WkSvcTimeIncrement(VOID) { return KeQueryTimeIncrement(); }
 
 KIRQL WkSvcLock(VOID)
@@ -76,7 +103,6 @@ const WH_EXPORT WhNt3IrpOverride[] = {
     { "IoFreeIrp", (PVOID)WhNt3FreeIrp },
     { "IoCallDriver", (PVOID)WhNt3CallDriver },
     { "IofCallDriver", (PVOID)WhNt3CallDriverFast },
-    { "PoCallDriver", (PVOID)WhNt3CallDriver },
     { "IoCompleteRequest", (PVOID)WhNt3CompleteRequest },
     { "IofCompleteRequest", (PVOID)WhNt3CompleteRequestFast },
     { NULL, NULL }
@@ -85,18 +111,6 @@ const WH_EXPORT WhNt3IrpOverride[] = {
 /* ------------------------------------------------------------------ */
 /* The current thread                                                  */
 /* ------------------------------------------------------------------ */
-
-/* NT 3.1 exports KeLeaveCriticalRegion, not its other half, which its
- * drivers had inline over a field of the thread. The host does not touch
- * that field; it gives a hosted driver both halves as nothing (hexport.c
- * takes this table first there), so that they stay a pair. What is lost is
- * only that a thread may be suspended inside the region. */
-static VOID NTAPI criticalRegion(VOID) { }
-const WH_EXPORT WhNt31Override[] = {
-    { "KeEnterCriticalRegion", (PVOID)criticalRegion },
-    { "KeLeaveCriticalRegion", (PVOID)criticalRegion },
-    { NULL, NULL }
-};
 
 /* Where the kernel does not say: a system thread's calls are the kernel's;
  * any other thread's are taken for a user's, so that a driver which probes
@@ -116,9 +130,10 @@ static KPROCESSOR_MODE NTAPI exGetPreviousMode(VOID)
  * object's (design record 0005, section 3.5). A kernel is known by its
  * image's time stamp and checksum; at the host's start the place is verified
  * at PASSIVE_LEVEL on a thread of the host's own. Another kernel, or a place
- * that does not verify, has the service answer 0, no thread's priority. */
+ * that does not verify, leaves the fallback unavailable. */
 static const struct { ULONG Stamp, Checksum, At; } priorities[] = {
     { 0x2c51c0e8, 0x000c967a, 0x1cd },     /* NT 3.1 */
+    { 0x2c51c08a, 0x000ca3d3, 0x1cd },     /* NT 3.1 x86 MP */
     { 0x2c921d20, 0x000c519c, 0x1cd },     /* NT 3.1, as its diskettes install it */
     { 0x2e6a07f7, 0x000bcfce, 0x1a1 },     /* NT 3.5, build 807 */
     { 0x2fc653bc, 0x000cec3e, 0x02f },     /* NT 3.51, build 1057 */
@@ -130,8 +145,7 @@ typedef NTSTATUS (NTAPI *CREATE_THREAD)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HAND
 static ULONG priorityAt;
 static KEVENT verified;
 
-typedef NTSTATUS (NTAPI *WAIT_HANDLE)(HANDLE handle, BOOLEAN alertable, PLARGE_INTEGER timeout);
-static WAIT_HANDLE waitHandle;         /* NT 3.1 exports it as NtWaitForSingleObject alone */
+static WH_WAIT_HANDLE waitHandle;         /* NT 3.1 exports it as NtWaitForSingleObject alone */
 
 /* The host's own threads (hpure.h): the system's side. */
 static long ownReference(void *context, void *handle, void **object)
@@ -142,10 +156,14 @@ static long ownReference(void *context, void *handle, void **object)
 static void ownWaitObject(void *context, void *object)
 {
     (void)context;
-    KeWaitForSingleObject(object, Executive, KernelMode, FALSE, NULL);
+    WhWaitForSingleObject(object, Executive, KernelMode, FALSE, NULL);
     ObDereferenceObject(object);
 }
-static void ownWaitHandle(void *context, void *handle) { (void)context; waitHandle(handle, FALSE, NULL); }
+static void ownWaitHandle(void *context, void *handle)
+{
+    (void)context;
+    WhWaitForHandle(waitHandle, handle);
+}
 static void ownClose(void *context, void *handle) { (void)context; ZwClose(handle); }
 
 static VOID NTAPI verifiedThread(PVOID context)
@@ -180,9 +198,10 @@ static BOOLEAN verifyPriority(ULONG at)
     return ok;
 }
 
+BOOLEAN WhPriorityAvailable(VOID) { return priorityAt != 0; }
 static KPRIORITY NTAPI keQueryPriorityThread(PKTHREAD thread)
 {
-    return priorityAt ? (KPRIORITY)((volatile SCHAR *)thread)[priorityAt] : 0;
+    return (KPRIORITY)((volatile SCHAR *)thread)[priorityAt];
 }
 
 /* ------------------------------------------------------------------ */
@@ -227,15 +246,12 @@ static ULONG NTAPI keQueryRuntimeThread(PKTHREAD thread, PULONG user)
     return WhRuntimeRead(thread, runtimeAt, user);
 }
 
-typedef VOID (NTAPI *SHUTDOWN_TICK)(PLARGE_INTEGER);
-typedef PVOID (NTAPI *SHUTDOWN_SELF)(VOID);
-typedef NTSTATUS (NTAPI *SHUTDOWN_WAIT)(ULONG, PVOID *, WAIT_TYPE, KWAIT_REASON,
-    KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER, PKWAIT_BLOCK);
-static SHUTDOWN_TICK shutdownTick;
-static SHUTDOWN_SELF shutdownSelf;
-static SHUTDOWN_WAIT shutdownWaitAll;
 static WK_SHUTDOWN shutdownState;
-static KEVENT shutdownEvent;
+static KEVENT shutdownEvent, shutdownWake, shutdownPublished, shutdownDrained;
+static KTIMER shutdownBarrierTimer;     /* the barrier's one deadline (WhShutdownEvents) */
+static WH_OWN_THREAD shutdownCoordinator;
+static BOOLEAN shutdownStop;
+static NTSTATUS shutdownRegistration = STATUS_DEVICE_NOT_READY;
 static KSPIN_LOCK shutdownLock;
 static PVOID shutdownAllocate(SIZE_T bytes) { return WhAlloc(NonPagedPool, bytes); }
 static ULONG shutdownAcquire(VOID)
@@ -250,27 +266,27 @@ static VOID shutdownReference(PVOID object)
     ObReferenceObjectByPointer(object, 0, NULL, KernelMode);
 }
 static VOID shutdownDereference(PVOID object) { ObDereferenceObject(object); }
+static VOID shutdownSignal(VOID)
+{
+    KeSetEvent(&shutdownEvent, IO_NO_INCREMENT, FALSE);
+    KeSetEvent(&shutdownPublished, IO_NO_INCREMENT, FALSE);
+}
+/* Ticks since the first reading, as 100 ns: the tick count's low part
+ * wraps after years, not within a shutdown (systemTick, hmain.c). */
 static ULONGLONG shutdownNow(VOID)
 {
-    LARGE_INTEGER ticks;
-    static ULONGLONG counterBase;
-    /* The tick count where the kernel exports it (it does not move back);
-     * the performance counter otherwise, also monotonic. The system time is
-     * not used: it can move backwards. */
-    if (shutdownTick) {
-        shutdownTick(&ticks);
-        return WkShutdownClock(TRUE, (ULONGLONG)ticks.QuadPart, KeQueryTimeIncrement(), 0, 1, &counterBase);
-    }
-    {
-        LARGE_INTEGER frequency, counter = KeQueryPerformanceCounter(&frequency);
-        return WkShutdownClock(FALSE, 0, 1, (ULONGLONG)counter.QuadPart, (ULONGLONG)frequency.QuadPart, &counterBase);
-    }
+    static ULONG base;
+    static BOOLEAN based;
+    LARGE_INTEGER tick;
+    KeQueryTickCount(&tick);
+    if (!based) { base = tick.LowPart; based = TRUE; }
+    return (ULONGLONG)(ULONG)(tick.LowPart - base) * KeQueryTimeIncrement();
 }
-static VOID shutdownSignal(VOID) { KeSetEvent(&shutdownEvent, IO_NO_INCREMENT, FALSE); }
 static VOID shutdownWait(ULONG count, PVOID *objects, PLARGE_INTEGER timeout)
 {
-    KWAIT_BLOCK blocks[64];
-    shutdownWaitAll(count, objects, WaitAll, Executive, KernelMode, FALSE, timeout, blocks);
+    ULONG i;
+    for (i = 0; i < count; ++i)
+        KeWaitForSingleObject(objects[i], Executive, KernelMode, FALSE, timeout);
 }
 static BOOLEAN shutdownEnded(PVOID thread)
 {
@@ -278,29 +294,95 @@ static BOOLEAN shutdownEnded(PVOID thread)
     zero.QuadPart = 0;
     return KeWaitForSingleObject(thread, Executive, KernelMode, FALSE, &zero) == STATUS_SUCCESS;
 }
-static VOID shutdownLog(PVOID thread) { WhLog("host: shutdown thread %p did not end\n", thread); }
+static VOID shutdownLog(PVOID thread)
+{
+    WhLog("host: shutdown thread %p did not end\n", thread);
+}
 static const WK_SHUTDOWN_OPS shutdownOps = {
     shutdownAllocate, WhFree, shutdownAcquire, shutdownRelease,
     shutdownReference, shutdownDereference, shutdownNow,
     shutdownSignal, shutdownWait, shutdownEnded, shutdownLog
 };
+
+static VOID NTAPI shutdownThread(PVOID context)
+{
+    (void)context;
+    KeWaitForSingleObject(&shutdownWake, Executive, KernelMode, FALSE, NULL);
+    if (!shutdownStop)
+        WkShutdownDrain(&shutdownState, &shutdownOps, (ULONGLONG)3 * 10000000);
+    KeSetEvent(&shutdownDrained, IO_NO_INCREMENT, FALSE);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static void shutdownTell(void *context)
+{
+    (void)context;
+    shutdownStop = TRUE;
+    KeSetEvent(&shutdownWake, IO_NO_INCREMENT, FALSE);
+}
+static const WH_OWN_THREAD_OPS shutdownThreadOps = {
+    NULL, ownReference, shutdownTell, ownWaitObject, ownWaitHandle, ownClose
+};
+
 static NTSTATUS NTAPI poRequestShutdownEvent(PVOID *event)
 {
     NTSTATUS status;
     if (event) *event = NULL;
-    if (!shutdownSelf || !shutdownWaitAll) return STATUS_NOT_IMPLEMENTED;
-    status = WkShutdownRequest(&shutdownState, &shutdownOps, shutdownSelf());
+    if (!NT_SUCCESS(shutdownRegistration)) return shutdownRegistration;
+    status = WkShutdownRequest(&shutdownState, &shutdownOps, KeGetCurrentThread());
     if (NT_SUCCESS(status) && event) *event = &shutdownEvent;
     return status;
 }
+
+VOID WhShutdownNotificationStatus(NTSTATUS status)
+{
+    if (NT_SUCCESS(shutdownRegistration)) {
+        shutdownRegistration = status;
+        if (!NT_SUCCESS(status))
+            WhOwnThreadEnd(&shutdownThreadOps, &shutdownCoordinator);
+    }
+}
+
 VOID WhShutdownEvents(VOID)
 {
-    if (shutdownSelf && shutdownWaitAll)
-        WkShutdownBegin(&shutdownState, &shutdownOps, shutdownSelf(), WK_SHUTDOWN_GROUP_MAX);
+    /* The legacy shutdown callback supplies the trigger. The coordinator
+     * publishes the event before the callback proceeds, then waits on its
+     * own thread so it cannot block another shutdown IRP callback. */
+    /* Record 0040, section 4.5: one deadline of 3 s from the first call,
+     * shared by the publication, the drain and every later call (the
+     * dispatch's, then the shutdown work's), so the host's shutdown never
+     * waits on them longer in all. It is a notification timer armed once:
+     * each wait takes it with its event, so no time a caller spends between
+     * waits is counted again, and it stays signalled for later calls. The
+     * calls come one after another. */
+    static BOOLEAN begun, logged;
+    PVOID objects[2];
+    LARGE_INTEGER due;
+    if (!shutdownCoordinator.Object) return;
+    if (!begun) {
+        due.QuadPart = -WK_S64C(3) * 10000000;
+        KeSetTimer(&shutdownBarrierTimer, due, NULL);
+        begun = TRUE;
+    }
+    KeSetEvent(&shutdownWake, IO_NO_INCREMENT, FALSE);
+    objects[1] = &shutdownBarrierTimer;
+    objects[0] = &shutdownPublished;
+    if (KeWaitForMultipleObjects(2, objects, WaitAny, Executive, KernelMode, FALSE, NULL, NULL) == STATUS_WAIT_0) {
+        objects[0] = &shutdownDrained;
+        if (KeWaitForMultipleObjects(2, objects, WaitAny, Executive, KernelMode, FALSE, NULL, NULL) == STATUS_WAIT_0)
+            return;
+    }
+    if (!logged) WhLog("host: shutdown goes on with registered threads still running\n");
+    logged = TRUE;
 }
+
+static NTSTATUS probeInitialize(CREATE_THREAD create);
+static void probeExit(void);
 
 /* At the host's start, before any hosted driver is loaded. */
 void WhIo120Init(ULONG stamp, ULONG checksum);
+void WhNtExecutiveInit(void);
+VOID WhUuidInitialize(VOID);
 NTSTATUS WhWdmInit(VOID)
 {
     CREATE_THREAD create = (CREATE_THREAD)WhSystemRoutine("PsCreateSystemThread");
@@ -309,32 +391,58 @@ NTSTATUS WhWdmInit(VOID)
     NTSTATUS status;
     ULONG i;
     sdInitialize();
+    WhNtExecutiveInit();
+    WhNtVersionInit();
     WhIo120Init(nt->FileHeader.TimeDateStamp, nt->OptionalHeader.CheckSum);
+    WhCov2cInit();
+    WhUuidInitialize();
     runtimeAt = WhRuntimeOffset(nt->FileHeader.TimeDateStamp, nt->OptionalHeader.CheckSum);
+    if (!runtimeAt && !WhSystemRoutine("KeQueryRuntimeThread"))
+        WhLog("host: KeQueryRuntimeThread unavailable for kernel %08x %08x: unverified thread-time layout\n",
+              nt->FileHeader.TimeDateStamp, nt->OptionalHeader.CheckSum);
     KeInitializeEvent(&shutdownEvent, NotificationEvent, FALSE);
+    KeInitializeEvent(&shutdownWake, NotificationEvent, FALSE);
+    KeInitializeEvent(&shutdownPublished, NotificationEvent, FALSE);
+    KeInitializeEvent(&shutdownDrained, NotificationEvent, FALSE);
+    KeInitializeTimer(&shutdownBarrierTimer);
     KeInitializeSpinLock(&shutdownLock);
-    shutdownSelf = (SHUTDOWN_SELF)WhSystemRoutine("KeGetCurrentThread");
-    shutdownTick = (SHUTDOWN_TICK)WhSystemRoutine("KeQueryTickCount");
-    shutdownWaitAll = (SHUTDOWN_WAIT)WhSystemRoutine("KeWaitForMultipleObjects");
-    waitHandle = (WAIT_HANDLE)WhSystemRoutine("NtWaitForSingleObject");
+    waitHandle = (WH_WAIT_HANDLE)WhSystemRoutine("NtWaitForSingleObject");
     for (i = 0; i < sizeof(priorities) / sizeof(priorities[0]); ++i)
         if (nt->FileHeader.TimeDateStamp == priorities[i].Stamp && nt->OptionalHeader.CheckSum == priorities[i].Checksum &&
             verifyPriority(priorities[i].At)) priorityAt = priorities[i].At;
     WhLog("host: kernel image %08x %08x, a thread's priority is %s %x\n", nt->FileHeader.TimeDateStamp, nt->OptionalHeader.CheckSum,
           priorityAt ? "its byte" : "not known", priorityAt);
     KeInitializeEvent(&noticesEvent, SynchronizationEvent, FALSE);
-    KeInitializeEvent(&WhInterfaceLock, SynchronizationEvent, TRUE);
+    WhInterfaceLockInit();
     if (!create || !waitHandle) return STATUS_PROCEDURE_NOT_FOUND;
     status = create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, noticesThread, NULL);
     if (!NT_SUCCESS(status)) return status;
     status = WhOwnThreadTake(&noticesOps, &notices, handle);
-    if (!NT_SUCCESS(status)) WhOwnThreadEnd(&noticesOps, &notices);   /* by its handle, so that the host can go */
-    return status;
+    if (!NT_SUCCESS(status)) {
+        WhOwnThreadEnd(&noticesOps, &notices);
+        return status;
+    }
+    shutdownRegistration = create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, shutdownThread, NULL);
+    if (NT_SUCCESS(shutdownRegistration)) {
+        shutdownRegistration = WhOwnThreadTake(&shutdownThreadOps, &shutdownCoordinator, handle);
+        if (!NT_SUCCESS(shutdownRegistration))
+            WhOwnThreadEnd(&shutdownThreadOps, &shutdownCoordinator);
+    }
+    status = probeInitialize(create);
+    if (!NT_SUCCESS(status)) WhLog("host: no thread for remote MDLs -> %x\n", status);
+    return STATUS_SUCCESS;
 }
 
 /* The host's load has failed after WhWdmInit: the thread ends before the
  * image goes. */
-VOID WhWdmExit(VOID) { WhOwnThreadEnd(&noticesOps, &notices); }
+VOID WhWdmExit(VOID)
+{
+    probeExit();
+    WhOwnThreadEnd(&shutdownThreadOps, &shutdownCoordinator);
+    WhOwnThreadEnd(&noticesOps, &notices);
+    /* No timer of the image's own is left queued when it goes. */
+    KeCancelTimer(&shutdownBarrierTimer);
+}
 
 /* ------------------------------------------------------------------ */
 /* Formats                                                             */
@@ -370,18 +478,165 @@ static VOID NTAPI rtlRaiseException(PEXCEPTION_RECORD record)
 /* Memory                                                              */
 /* ------------------------------------------------------------------ */
 
-/* Another process's pages would be locked attached to it, and a probe that
- * raises there would leave the thread attached: refused with the exception
- * a caller of this routine handles. */
+typedef VOID (NTAPI *WH_ATTACH_PROCESS)(PEPROCESS process);
+typedef VOID (NTAPI *WH_DETACH_PROCESS)(VOID);
+typedef PEPROCESS (NTAPI *WH_THREAD_PROCESS)(PVOID thread);
+
+typedef struct _WH_PROCESS_PROBE {
+    struct _WH_PROCESS_PROBE *Next;
+    KEVENT Done;
+    PMDL Mdl;
+    PEPROCESS Process;
+    KPROCESSOR_MODE Mode;
+    LOCK_OPERATION Operation;
+    BOOLEAN Raised;
+    EXCEPTION_RECORD Exception;
+} WH_PROCESS_PROBE;
+
+static WH_ATTACH_PROCESS probeAttach;
+static WH_DETACH_PROCESS probeDetach;
+static WH_THREAD_PROCESS probeThreadProcess;
+static RAISE probeRaise;
+static RAISE_STATUS probeRaiseStatus;
+static WH_OWN_THREAD probeWorker;
+static WH_PROCESS_PROBE *probeHead, *probeTail;
+static KSPIN_LOCK probeLock;
+static KEVENT probeWake;
+static BOOLEAN probeStop;
+
+static LONG captureProbeException(WH_PROCESS_PROBE *probe, PEXCEPTION_RECORD record)
+{
+    probe->Exception = *record;
+    /* The native exception chain and its contexts belong to the faulting
+     * stack. Only the probe's own exception record survives the unwind. */
+    probe->Exception.ExceptionRecord = NULL;
+    probe->Raised = TRUE;
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+/* The legacy KeAttachProcess/KeDetachProcess pair in the NT Attach
+ * Process Design Note takes a single attachment per thread.
+ * Catch the probe locally so caller filters run after the detach, too. */
+static VOID attachedProbe(WH_PROCESS_PROBE *probe)
+{
+    BOOLEAN attached = probe->Process != IoGetCurrentProcess();
+    __try {
+        if (attached) probeAttach(probe->Process);
+        __try {
+            MmProbeAndLockPages(probe->Mdl, probe->Mode, probe->Operation);
+        } __finally {
+            if (attached) probeDetach();
+        }
+    } __except (captureProbeException(probe,
+        ((PEXCEPTION_POINTERS)GetExceptionInformation())->ExceptionRecord)) {
+    }
+}
+
+static VOID NTAPI processProbeThread(PVOID context)
+{
+    WH_PROCESS_PROBE *probe;
+    KIRQL old;
+    (void)context;
+    for (;;) {
+        KeWaitForSingleObject(&probeWake, Executive, KernelMode, FALSE, NULL);
+        if (probeStop) break;
+        for (;;) {
+            KeAcquireSpinLock(&probeLock, &old);
+            probe = probeHead;
+            if (probe) {
+                probeHead = probe->Next;
+                if (!probeHead) probeTail = NULL;
+            }
+            KeReleaseSpinLock(&probeLock, old);
+            if (!probe) break;
+            attachedProbe(probe);
+            KeSetEvent(&probe->Done, IO_NO_INCREMENT, FALSE);
+        }
+    }
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static void probeTell(void *context)
+{
+    (void)context;
+    probeStop = TRUE;
+    KeSetEvent(&probeWake, IO_NO_INCREMENT, FALSE);
+}
+static const WH_OWN_THREAD_OPS probeThreadOps = {
+    NULL, ownReference, probeTell, ownWaitObject, ownWaitHandle, ownClose
+};
+
+static NTSTATUS probeInitialize(CREATE_THREAD create)
+{
+    HANDLE handle;
+    NTSTATUS status;
+    probeAttach = (WH_ATTACH_PROCESS)WhSystemRoutine("KeAttachProcess");
+    probeDetach = (WH_DETACH_PROCESS)WhSystemRoutine("KeDetachProcess");
+    probeThreadProcess = (WH_THREAD_PROCESS)WhSystemRoutine("IoThreadToProcess");
+    probeRaise = (RAISE)WhSystemRoutine("ExRaiseException");
+    probeRaiseStatus = (RAISE_STATUS)WhSystemRoutine("ExRaiseStatus");
+    if (!probeAttach || !probeDetach || !probeRaiseStatus) return STATUS_PROCEDURE_NOT_FOUND;
+    KeInitializeEvent(&probeWake, SynchronizationEvent, FALSE);
+    status = create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, processProbeThread, NULL);
+    if (NT_SUCCESS(status)) {
+        status = WhOwnThreadTake(&probeThreadOps, &probeWorker, handle);
+        if (!NT_SUCCESS(status)) WhOwnThreadEnd(&probeThreadOps, &probeWorker);
+    }
+    return status;
+}
+
+static void probeExit(void) { WhOwnThreadEnd(&probeThreadOps, &probeWorker); }
+BOOLEAN WhProcessProbeAvailable(VOID) { return probeWorker.Object != NULL; }
+
 static VOID NTAPI mmProbeAndLockProcessPages(PMDL mdl, PEPROCESS process, KPROCESSOR_MODE mode, LOCK_OPERATION operation)
 {
-    RAISE_STATUS raise;
-    if (process == IoGetCurrentProcess()) {
+    WH_PROCESS_PROBE probe;
+    PEPROCESS current = IoGetCurrentProcess();
+    PVOID thread;
+    KIRQL old;
+    if (process == current) {
         MmProbeAndLockPages(mdl, mode, operation);
         return;
     }
-    raise = (RAISE_STATUS)WhSystemRoutine("ExRaiseStatus");
-    if (raise) raise(STATUS_NOT_SUPPORTED);
+    /* Another process's pages are reached by attaching to it or by a wait
+     * for the probing thread: both need APC_LEVEL or below, as XP's
+     * KeStackAttachProcess path does. */
+    if (KeGetCurrentIrql() > APC_LEVEL) {
+        probeRaiseStatus(STATUS_NOT_SUPPORTED);
+        return;
+    }
+    probe.Next = NULL;
+    probe.Mdl = mdl;
+    probe.Process = process;
+    probe.Mode = mode;
+    probe.Operation = operation;
+    probe.Raised = FALSE;
+    thread = KeGetCurrentThread();
+    if (probeThreadProcess && probeThreadProcess(thread) == current)
+        attachedProbe(&probe);
+    else {
+        /* A lower driver entered by a fault on the probing thread must
+         * not enqueue another attachment and wait on that same thread. */
+        if (thread == probeWorker.Object) {
+            probeRaiseStatus(STATUS_NOT_SUPPORTED);
+            return;
+        }
+        /* IoThreadToProcess is absent on NT 3.1. Use a known unattached
+         * thread there and for callers already attached on later kernels.
+         * The nonalertable KernelMode wait keeps this stack resident. */
+        KeInitializeEvent(&probe.Done, NotificationEvent, FALSE);
+        KeAcquireSpinLock(&probeLock, &old);
+        if (probeTail) probeTail->Next = &probe;
+        else probeHead = &probe;
+        probeTail = &probe;
+        KeReleaseSpinLock(&probeLock, old);
+        KeSetEvent(&probeWake, IO_NO_INCREMENT, FALSE);
+        KeWaitForSingleObject(&probe.Done, Executive, KernelMode, FALSE, NULL);
+    }
+    if (probe.Raised) {
+        if (probeRaise) probeRaise(&probe.Exception);
+        probeRaiseStatus(probe.Exception.ExceptionCode);
+    }
 }
 
 /* Design record 0063, section 3.4 and question 592. Legacy NT gives us
@@ -443,29 +698,31 @@ static BOOLEAN contiguousCpu(int *pae)
         mov changed, eax
     }
     if (!(changed & 0x200000UL)) return FALSE;
+    /* MSVC sees the parsed register writes, but not the emitted ones. */
     __asm {
         push ebx
         xor eax, eax
+        xor ecx, ecx
+        xor edx, edx
         _emit 0x0f
         _emit 0xa2
         pop ebx
         mov maxLeaf, eax
-        xor ecx, ecx
-        xor edx, edx
     }
     if (!maxLeaf) return FALSE;
     __asm {
         push ebx
         mov eax, 1
+        xor ecx, ecx
+        xor edx, edx
         _emit 0x0f
         _emit 0xa2
         pop ebx
         mov features, edx
-        xor ecx, ecx
-        xor edx, edx
     }
-    if (!(features & 0x4eUL)) return FALSE; /* VME, DE, PSE or PAE */
+    if (!(*(volatile ULONG *)&features & 0x4eUL)) return FALSE; /* VME, DE, PSE or PAE */
     __asm {
+        xor eax, eax
         _emit 0x0f
         _emit 0x20
         _emit 0xe0                       /* mov eax, cr4 */
@@ -477,10 +734,11 @@ static BOOLEAN contiguousCpu(int *pae)
         if (!(features & 0x20UL)) return FALSE;
         __asm {
             mov ecx, 277h                /* IA32_PAT */
+            xor eax, eax
+            xor edx, edx
             _emit 0x0f
             _emit 0x32                   /* rdmsr */
             mov pat, eax
-            xor edx, edx
         }
     }
 #else
@@ -517,7 +775,7 @@ static void contiguousFlush(void)
 #endif
 }
 
-static void contiguousInvalidate(ULONG address)
+void WhX86Invalidate(ULONG address)
 {
 #if defined(_MSC_VER)
     __asm { mov eax, address }
@@ -527,7 +785,29 @@ static void contiguousInvalidate(ULONG address)
 #endif
 }
 
-static volatile ULONG *contiguousDirectory(void)
+static BOOLEAN x86PageCache;
+
+void WhX86Init(void)
+{
+    x86PageCache = WkCcHasXadd();
+}
+
+BOOLEAN WhX86PageCache(void)
+{
+    return x86PageCache;
+}
+
+void WhX86ReloadDirectory(void)
+{
+#if defined(_MSC_VER)
+    __asm { mov eax, cr3 }
+    __asm { mov cr3, eax }
+#else
+    __asm__ volatile ("movl %%cr3, %%eax; movl %%eax, %%cr3" : : : "eax", "memory");
+#endif
+}
+
+volatile ULONG *WhX86Directory(void)
 {
     volatile ULONG *directory = (volatile ULONG *)0xc0300000UL;
     ULONG root;
@@ -540,19 +820,19 @@ static volatile ULONG *contiguousDirectory(void)
 #endif
     /* Verify the recursive slot against CR3 before trusting the layout. */
     root &= WH_X86_FRAME;
-    if (!MmIsAddressValid((PVOID)directory)) { WhLog("host: noncached refused: self-map invalid\n"); return NULL; }
+    if (!MmIsAddressValid((PVOID)directory)) { WhLog("host: x86 self-map refused: invalid\n"); return NULL; }
     physical = MmGetPhysicalAddress((PVOID)directory);
     if (physical.HighPart || physical.LowPart != root ||
         (directory[0x300] & (WH_X86_FRAME | WH_X86_PRESENT | WH_X86_WRITE | WH_X86_PS)) !=
         (root | WH_X86_PRESENT | WH_X86_WRITE)) {
-        WhLog("host: noncached refused: self-map cr3 %08x phys %08x pde300 %08x\n", root,
+        WhLog("host: x86 self-map refused: cr3 %08x phys %08x pde300 %08x\n", root,
               physical.LowPart, (ULONG)directory[0x300]);
         return NULL;
     }
     return directory;
 }
 
-static volatile ULONG *contiguousTable(ULONG dir)
+volatile ULONG *WhX86Table(ULONG dir)
 {
     return (volatile ULONG *)(0xc0000000UL + (dir << 12));
 }
@@ -575,7 +855,7 @@ static BOOLEAN contiguousUnaliased(volatile ULONG *directory, ULONG base, ULONG 
             }
             continue;
         }
-        table = contiguousTable(dir);
+        table = WhX86Table(dir);
         for (index = 0; index < 1024; ++index) {
             ULONG pte = table[index], frame = pte & WH_X86_FRAME;
             ULONG address = (dir << 22) | (index << 12);
@@ -600,7 +880,7 @@ static BOOLEAN contiguousRetag(const WH_CONTIGUOUS *block, BOOLEAN uncached)
     ULONG offset = 0, last = (block->Bytes - 1) & WH_X86_FRAME;
     ULONG updated, oldBits, pde, pte, address;
     ULONG cacheBits = uncached ? WH_X86_CACHE : 0;
-    volatile ULONG *directory = contiguousDirectory();
+    volatile ULONG *directory = WhX86Directory();
     if (!directory || ((base | first) & 0xfffUL) || base < 0x80000000UL ||
         base + last < base) {
         WhLog("host: noncached refused: dir %p base %08x phys %08x\n", directory, base, first);
@@ -616,10 +896,10 @@ static BOOLEAN contiguousRetag(const WH_CONTIGUOUS *block, BOOLEAN uncached)
             WhLog("host: retag refused: va %08x pde %08x\n", address, pde);
             return FALSE;
         }
-        pte = contiguousTable(address >> 22)[(address >> 12) & 0x3ffUL];
+        pte = WhX86Table(address >> 22)[(address >> 12) & 0x3ffUL];
         if (!WhContiguousPte(pde, pte, cacheBits, &updated, &oldBits) ||
-            (pte & WH_X86_PS) || (pte & WH_X86_FRAME) != first + offset ||
-            oldBits != (uncached ? 0 : WH_X86_CACHE)) {
+            (pte & WH_X86_FRAME) != first + offset ||
+            (uncached && ((pte & WH_X86_PS) || oldBits != 0))) {
             WhLog("host: retag refused: va %08x pde %08x pte %08x expect frame %08x\n", address, pde, pte, first + offset);
             return FALSE;
         }
@@ -636,9 +916,9 @@ static BOOLEAN contiguousRetag(const WH_CONTIGUOUS *block, BOOLEAN uncached)
         while (pages--) {
             volatile ULONG *leaf;
             address = base + offset;
-            leaf = &contiguousTable(address >> 22)[(address >> 12) & 0x3ffUL];
-            *leaf = WhContiguousCacheBits(*leaf, cacheBits);
-            contiguousInvalidate(address);
+            leaf = &WhX86Table(address >> 22)[(address >> 12) & 0x3ffUL];
+            *leaf = WhContiguousCacheBits(*leaf & ~WH_X86_PS, cacheBits);
+            WhX86Invalidate(address);
             offset += PAGE_SIZE;
         }
         if (uncached) contiguousFlush();
@@ -700,28 +980,51 @@ static PVOID NTAPI mmAllocateContiguousMemorySpecifyCache(SIZE_T bytes, PHYSICAL
     return result;
 }
 
-static VOID NTAPI mmFreeContiguousMemorySpecifyCache(PVOID base, SIZE_T bytes, MEMORY_CACHING_TYPE cache)
+/* A tracked block belongs to the native allocator even when the caller
+ * uses a different free entry point. Restore its recorded cache policy
+ * before returning it to the allocator. A recognized base is handled
+ * even if it must be retained. */
+BOOLEAN WhFreeTrackedContiguousMemory(PVOID base, const SIZE_T *bytes)
 {
     WH_CONTIGUOUS *slot;
     KIRQL old;
-    BOOLEAN freeBlock = FALSE, restoreFailed = FALSE;
-    if (WhContiguousCache(cache, 1, 0) == WH_CACHE_RETAG) bytes = (bytes + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
+    int retag;
+    SIZE_T size;
+
     KeAcquireSpinLock(&contiguousLock, &old);
-    slot = WhContiguousMatch(contiguous, base, (ULONG)bytes, cache);
-    if (slot) {
-        if (WhContiguousCache(cache, 1, 0) == WH_CACHE_RETAG && !contiguousRetag(slot, FALSE))
-            restoreFailed = TRUE;
-        else {
-            WhContiguousRemove(slot);
-            freeBlock = TRUE;
+    slot = WhContiguousLookup(contiguous, base);
+    if (!slot) {
+        KeReleaseSpinLock(&contiguousLock, old);
+        return FALSE;
+    }
+    retag = WhContiguousCache(slot->Cache, 1, 0) == WH_CACHE_RETAG;
+    if (bytes) {
+        size = *bytes;
+        if (retag && size <= 0x7fffffffUL)
+            size = (size + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
+        if (size != slot->Bytes) {
+            KeReleaseSpinLock(&contiguousLock, old);
+            WhLog("host: contiguous free of %p refused: mismatched size\n", base);
+            return TRUE;
         }
     }
+    if (retag && !contiguousRetag(slot, FALSE)) {
+        KeReleaseSpinLock(&contiguousLock, old);
+        /* The allocator must not hand uncached pages to the next caller. */
+        WhLog("host: contiguous free of %p refused: cannot restore cached PTEs\n", base);
+        return TRUE;
+    }
+    WhContiguousRemove(slot);
     KeReleaseSpinLock(&contiguousLock, old);
-    if (freeBlock) MmFreeContiguousMemory(base);
-    /* A block whose pages could not be put back as cached is kept, not freed: the system would hand
-     * uncached pages to the next cached allocation. */
-    else if (restoreFailed) WhLog("host: contiguous free of %p refused: cannot restore cached PTEs\n", base);
-    else WhLog("host: contiguous free of %p refused: unknown base or mismatched size/cache\n", base);
+    MmFreeContiguousMemory(base);
+    return TRUE;
+}
+
+static VOID NTAPI mmFreeContiguousMemorySpecifyCache(PVOID base, SIZE_T bytes, MEMORY_CACHING_TYPE cache)
+{
+    (void)cache;
+    if (!WhFreeTrackedContiguousMemory(base, &bytes))
+        WhLog("host: contiguous free of %p refused: unknown base\n", base);
 }
 
 /* ------------------------------------------------------------------ */
@@ -780,28 +1083,26 @@ static BOOLEAN pagesOfMdl(PMDL mdl)
     return found;
 }
 
-/* MmAdvanceMdl (XP wdm.h, 9657): section 3.6's routine, but for the
- * unlock. NT 3.1 to 4.0's DDK documents no way for a driver to unlock some
- * of an MDL's pages (MmUnlockPages takes an MDL whose pages the system
- * locked), so the pages passed stay locked until the final unlock (question
- * 433, partial against the contract's immediate unlock): the MDL as it was
- * is recorded at its first advance, for one whose pages MmProbeAndLockPages
- * locked or that is mapped, and the host's MmUnlockPages, MmUnmapLockedPages
- * and IoFreeMdl are bound for hosted images (hexport.c). Unmap restores
- * the current mapping, unlock restores the original locked span, and free
- * discards tracking after any unmap. The limit: an MDL the I/O manager unlocks itself at
- * an IRP's completion is unlocked by its span then, the pages passed left
- * locked. */
+/* XP SP3 RVA 0x5f62e and 0x5f751: the end itself is refused and
+ * ordinary lock references are released immediately. Native completion
+ * can bypass this host, so a private record cannot replace the native
+ * partial-unlock protocol. The host can restore mappings of its own
+ * MmAllocatePagesForMdl MDLs, for which no probe locks need release. */
 static NTSTATUS NTAPI mmAdvanceMdl(PMDL mdl, ULONG bytes)
 {
     WH_SPAN s = spanOf(mdl);
     WH_ADVANCED *a;
-    BOOLEAN probed = (mdl->MdlFlags & MDL_PAGES_LOCKED) && !(mdl->MdlFlags & (MDL_PARTIAL | MDL_SOURCE_IS_NONPAGED_POOL)) &&
-        !pagesOfMdl(mdl);
+    BOOLEAN owned, mapped;
     KIRQL old;
-    if (bytes > mdl->ByteCount) return STATUS_INVALID_PARAMETER_2;
+    if (bytes >= mdl->ByteCount) return STATUS_INVALID_PARAMETER_2;
+    if (!bytes) return STATUS_SUCCESS;
+    mapped = (BOOLEAN)((mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) != 0);
+    owned = pagesOfMdl(mdl);
+    if (!owned && (mapped || ((mdl->MdlFlags & MDL_PAGES_LOCKED) &&
+        !(mdl->MdlFlags & (MDL_PARTIAL | MDL_SOURCE_IS_NONPAGED_POOL)) &&
+        bytes >= PAGE_SIZE - mdl->ByteOffset))) return STATUS_NOT_SUPPORTED;
     a = advancedOf(mdl, FALSE);
-    if (!a && (probed || (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA))) {
+    if (!a && mapped) {
         ULONG pages = spanPagesOf(&s), i;
         a = ExAllocatePool(NonPagedPool, sizeof(WH_ADVANCED) + pages * sizeof(unsigned long));
         if (!a) return STATUS_INSUFFICIENT_RESOURCES;
@@ -819,8 +1120,9 @@ static NTSTATUS NTAPI mmAdvanceMdl(PMDL mdl, ULONG bytes)
     }
     /* A later map has its own span, independent of the original locks. */
     if (a && !a->Mapping.MappedVa && (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)) a->Mapping = s;
-    WhSpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl), bytes,
-        (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL | MDL_PARENT_MAPPED_SYSTEM_VA)) != 0);
+    /* XP SP3 RVA 0x5f67f and 0x5f6db only move MappedSystemVa
+     * when the MDL has MDL_MAPPED_TO_SYSTEM_VA itself. */
+    WhSpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl), bytes, mapped);
     spanTo(mdl, &s);
     if (a) {
         KeAcquireSpinLock(&mdlLock, &old);
@@ -852,17 +1154,165 @@ static VOID unmapAdvanced(PMDL mdl, WH_ADVANCED *a)
     KeReleaseSpinLock(&mdlLock, old);
 }
 
+/* XP wdm.h, 9719 to 9739. Keep ownership of the SystemPteSpace range
+ * independently of the MDL. The lock order is mappingLock, then mdlLock. */
+static KSPIN_LOCK mappingLock;
+static WH_MAPPING *mappings;
+
+static PVOID NTAPI mmAllocateMappingAddress(SIZE_T bytes, ULONG tag)
+{
+    PHYSICAL_ADDRESS physical;
+    WH_MAPPING *r;
+    ULONG pages, length;
+    PVOID base;
+    KIRQL old;
+    if (!bytes || bytes > WH_X86_FRAME) return NULL;
+    pages = WhMdlSpanPages(0, 0, (ULONG)bytes);
+    length = pages << PAGE_SHIFT;
+    r = ExAllocatePool(NonPagedPool, sizeof(*r));
+    if (!r) return NULL;
+    physical.QuadPart = 0;
+    base = MmMapIoSpace(physical, length, MmCached);
+    if (!base) {
+        ExFreePool(r);
+        return NULL;
+    }
+    KeAcquireSpinLock(&mappingLock, &old);
+    if (!WhEditReservedPages(base, pages, NULL, 0, TRUE)) {
+        KeReleaseSpinLock(&mappingLock, old);
+        WhReleaseLockedReservation(base, length);
+        ExFreePool(r);
+        return NULL;
+    }
+    r->Base = base;
+    r->Tag = tag;
+    r->Pages = pages;
+    r->Used = 0;
+    r->Mapped = r->Mdl = NULL;
+    r->Next = mappings;
+    mappings = r;
+    KeReleaseSpinLock(&mappingLock, old);
+    return base;
+}
+
+static VOID NTAPI mmFreeMappingAddress(PVOID base, ULONG tag)
+{
+    WH_MAPPING *r, **link;
+    KIRQL old;
+    KeAcquireSpinLock(&mappingLock, &old);
+    for (link = &mappings; *link && (*link)->Base != base; link = &(*link)->Next) { }
+    r = *link;
+    if (!r || r->Tag != tag || r->Mdl) {
+        KeReleaseSpinLock(&mappingLock, old);
+        WhLog("host: reserved mapping free refused (address, tag or still mapped)\n");
+        return;
+    }
+    *link = r->Next;
+    KeReleaseSpinLock(&mappingLock, old);
+    WhReleaseLockedReservation(base, r->Pages << PAGE_SHIFT);
+    ExFreePool(r);
+}
+
+static PVOID NTAPI mmMapLockedPagesWithReservedMapping(PVOID base, ULONG tag, PMDL mdl,
+    MEMORY_CACHING_TYPE cache)
+{
+    WH_MAPPING *r;
+    PVOID mapped = NULL;
+    ULONG pages, bits;
+    KIRQL old;
+    if (!mdl || !mdl->ByteCount || !WhMdlCacheBits(cache, &bits)) return NULL;
+    pages = WhMdlSpanPages((ULONG)mdl->StartVa, mdl->ByteOffset, mdl->ByteCount);
+    KeAcquireSpinLock(&mappingLock, &old);
+    r = WhMappingFind(mappings, base, FALSE);
+    if (r && r->Tag == tag && !r->Mdl && pages <= r->Pages &&
+        !(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) &&
+        WhEditReservedPages(base, pages, mdl, bits, FALSE)) {
+        mapped = (PUCHAR)base + mdl->ByteOffset;
+        /* XP SP3 ntoskrnl RVA 0x5f492: only the return value has the byte offset. */
+        mdl->MappedSystemVa = base;
+        mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
+        if (mdl->MdlFlags & MDL_PARTIAL) mdl->MdlFlags |= MDL_PARTIAL_HAS_BEEN_MAPPED;
+        r->Mapped = mapped;
+        r->Mdl = mdl;
+        r->Used = pages;
+    }
+    KeReleaseSpinLock(&mappingLock, old);
+    return mapped;
+}
+
+static BOOLEAN clearReservedMapping(WH_MAPPING *r, PMDL mdl)
+{
+    WH_ADVANCED *a;
+    KIRQL old;
+    if (!WhEditReservedPages(r->Base, r->Used, NULL, 0, FALSE)) return FALSE;
+    /* XP SP3 ntoskrnl RVA 0x5f60a leaves the VA field alone. */
+    mdl->MdlFlags &= ~(MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL_HAS_BEEN_MAPPED);
+    a = advancedOf(mdl, FALSE);
+    if (a) {
+        KeAcquireSpinLock(&mdlLock, &old);
+        a->Mapping.MappedVa = a->Now.MappedVa = NULL;
+        KeReleaseSpinLock(&mdlLock, old);
+    }
+    r->Mapped = r->Mdl = NULL;
+    r->Used = 0;
+    return TRUE;
+}
+
+static VOID NTAPI mmUnmapReservedMapping(PVOID base, ULONG tag, PMDL mdl)
+{
+    WH_MAPPING *r;
+    BOOLEAN done;
+    KIRQL old;
+    KeAcquireSpinLock(&mappingLock, &old);
+    r = WhMappingFind(mappings, base, TRUE);
+    done = r && r->Tag == tag && mdl && r->Mdl == mdl && clearReservedMapping(r, mdl);
+    KeReleaseSpinLock(&mappingLock, old);
+    if (!done) WhLog("host: reserved unmap refused\n");
+}
+
+typedef enum { WhNoReservedMapping, WhReservedCleared, WhReservedClearFailed } WH_RESERVED_UNMAP;
+
+static WH_RESERVED_UNMAP unmapReservedMdl(PMDL mdl, PVOID base, BOOLEAN byAddress)
+{
+    WH_MAPPING *r;
+    WH_RESERVED_UNMAP result = WhNoReservedMapping;
+    KIRQL old;
+    if (!(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)) return result;
+    KeAcquireSpinLock(&mappingLock, &old);
+    for (r = mappings; r; r = r->Next) {
+        if (r->Mdl != mdl) continue;
+        if (byAddress) {
+            ULONG_PTR offset = (ULONG_PTR)base - (ULONG_PTR)r->Base;
+            ULONG bytes = r->Pages << PAGE_SHIFT;
+            /* An advance of the entire MDL can leave its address just past the reservation. */
+            if (offset >= bytes &&
+                (offset != bytes || mdl->ByteCount || base != mdl->MappedSystemVa)) continue;
+        }
+        result = clearReservedMapping(r, mdl) ? WhReservedCleared : WhReservedClearFailed;
+        break;
+    }
+    KeReleaseSpinLock(&mappingLock, old);
+    if (result == WhReservedClearFailed) WhLog("host: could not clear reserved mapping; MDL retained\n");
+    return result;
+}
+
 static VOID NTAPI mmUnmapLockedPages(PVOID base, PMDL mdl)
 {
-    WH_ADVANCED *a = advancedOf(mdl, FALSE);
+    /* SpecifyCache uses native SystemPteSpace (or a native user mapping).
+     * Even an advanced MDL only needs its mapping span restored for native unmap. */
+    WH_ADVANCED *a;
+    if (unmapReservedMdl(mdl, base, TRUE) != WhNoReservedMapping) return;
+    a = advancedOf(mdl, FALSE);
     if (a && (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) && base == mdl->MappedSystemVa) unmapAdvanced(mdl, a);
     else MmUnmapLockedPages(base, mdl);
 }
 
 static VOID NTAPI mmUnlockPages(PMDL mdl)
 {
-    WH_ADVANCED *a = advancedOf(mdl, FALSE);
+    WH_ADVANCED *a;
     WH_SPAN s;
+    if (unmapReservedMdl(mdl, NULL, FALSE) == WhReservedClearFailed) return;
+    a = advancedOf(mdl, FALSE);
     if (a) {
         if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) unmapAdvanced(mdl, a);
         a = advancedOf(mdl, TRUE);
@@ -870,7 +1320,12 @@ static VOID NTAPI mmUnlockPages(PMDL mdl)
             WhAdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
             s.MappedVa = (unsigned char *)mdl->MappedSystemVa;
             spanTo(mdl, &s);
+            MmUnlockPages(mdl);
+            WhAdvancedAfterSpan(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
+            s.MappedVa = (unsigned char *)mdl->MappedSystemVa;
+            spanTo(mdl, &s);
             ExFreePool(a);
+            return;
         }
     }
     MmUnlockPages(mdl);
@@ -878,7 +1333,9 @@ static VOID NTAPI mmUnlockPages(PMDL mdl)
 
 static VOID NTAPI ioFreeMdl(PMDL mdl)
 {
-    WH_ADVANCED *a = advancedOf(mdl, FALSE);
+    WH_ADVANCED *a;
+    if (unmapReservedMdl(mdl, NULL, FALSE) == WhReservedClearFailed) return;
+    a = advancedOf(mdl, FALSE);
     if (a) {
         if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) unmapAdvanced(mdl, a);
         a = advancedOf(mdl, TRUE);
@@ -919,12 +1376,13 @@ static const WH_PAGES_OPS pageOps = { NULL, pageAllocate, pagePhysical, pageFree
 
 #define WH_PAGES_MDL_MAX ((0x7fffUL - sizeof(MDL)) / sizeof(PFN_NUMBER))
 
-static PMDL NTAPI mmAllocatePagesForMdl(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high, PHYSICAL_ADDRESS skip, SIZE_T total)
+static PMDL allocatePagesForMdl(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high, PHYSICAL_ADDRESS skip,
+                               SIZE_T total, BOOLEAN zero)
 {
     WK_PAGE_RANGES ranges;
     WH_PAGES_RECORD *record;
     PMDL mdl;
-    ULONG want, taken;
+    ULONG want, taken, i;
     KIRQL old;
     if (!WhPagesIrqlServed(KeGetCurrentIrql())) return NULL;
     if (!total || !WkPageRangesStart(&ranges, (WK_U64)low.QuadPart, (WK_U64)high.QuadPart, (WK_U64)skip.QuadPart))
@@ -944,6 +1402,8 @@ static PMDL NTAPI mmAllocatePagesForMdl(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS h
         return NULL;
     }
     mdl->Next = NULL;
+    if (zero)
+        for (i = 0; i < taken; ++i) RtlZeroMemory(record->Pages[i], PAGE_SIZE);
     mdl->Size = (CSHORT)(sizeof(MDL) + want * sizeof(PFN_NUMBER));
     mdl->MdlFlags = MDL_PAGES_LOCKED;
     mdl->Process = NULL;
@@ -959,6 +1419,12 @@ static PMDL NTAPI mmAllocatePagesForMdl(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS h
     return mdl;
 }
 
+static PMDL NTAPI mmAllocatePagesForMdl(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high,
+    PHYSICAL_ADDRESS skip, SIZE_T total)
+{
+    return allocatePagesForMdl(low, high, skip, total, FALSE);
+}
+
 static VOID NTAPI mmFreePagesFromMdl(PMDL mdl)
 {
     WH_PAGES_RECORD *record;
@@ -971,7 +1437,13 @@ static VOID NTAPI mmFreePagesFromMdl(PMDL mdl)
         WhLog("host: MmFreePagesFromMdl of an MDL whose frames are not of the table\n");
         return;
     }
-    /* A mapping left over the pages would outlive them. */
+    /* Keep the allocation record available for a retry if PTE clearing fails. */
+    if (unmapReservedMdl(mdl, NULL, FALSE) == WhReservedClearFailed) {
+        KeAcquireSpinLock(&mdlLock, &old);
+        WhPagesRecordPut(&pagesRecords, record);
+        KeReleaseSpinLock(&mdlLock, old);
+        return;
+    }
     if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) mmUnmapLockedPages(mdl->MappedSystemVa, mdl);
     {
         WH_ADVANCED *a = advancedOf(mdl, TRUE);
@@ -983,12 +1455,31 @@ static VOID NTAPI mmFreePagesFromMdl(PMDL mdl)
     mdl->MdlFlags &= ~MDL_PAGES_LOCKED;
 }
 
-/* The system's MDL routines a hosted image's imports are bound to the
- * host's for (hexport.c), so that an advanced MDL is put back first. */
+PMDL NTAPI WhAllocatePagesForMdlEx(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high,
+    PHYSICAL_ADDRESS skip, SIZE_T bytes, MEMORY_CACHING_TYPE cache, ULONG flags)
+{
+    PMDL mdl;
+    if (!wk600MdlRequest(bytes, cache, flags)) return NULL;
+    mdl = allocatePagesForMdl(low, high, skip, bytes, (BOOLEAN)!(flags & WK600_MDL_DONT_ZERO));
+    if (mdl && wk600MdlShort(mdl, bytes, flags)) {
+        mmFreePagesFromMdl(mdl);
+        ExFreePool(mdl);
+        return NULL;
+    }
+    return mdl;
+}
+
+/* These bindings serialize kernel maps and restore advanced MDLs for
+ * native teardown (hexport.c). */
 const WH_EXPORT WhMdlOverride[] = {
+    { "MmMapLockedPages", (PVOID)WhMapLockedPages },
     { "MmUnlockPages", (PVOID)mmUnlockPages },
     { "MmUnmapLockedPages", (PVOID)mmUnmapLockedPages },
     { "IoFreeMdl", (PVOID)ioFreeMdl },
+    { "MmAllocateMappingAddress", (PVOID)mmAllocateMappingAddress },
+    { "MmFreeMappingAddress", (PVOID)mmFreeMappingAddress },
+    { "MmMapLockedPagesWithReservedMapping", (PVOID)mmMapLockedPagesWithReservedMapping },
+    { "MmUnmapReservedMapping", (PVOID)mmUnmapReservedMapping },
     { NULL, NULL }
 };
 
@@ -1025,90 +1516,8 @@ const WH_EXPORT WhKernelFallback5[] = {
 };
 
 
-/* Approximate only: NT 4.0 NTDDK.H, 11173, MmMapLockedPages maps
- * now; it reserves no address at allocation time. The failure behaviour
- * in KernelMode on NT 3.1 to 4.0 still needs a guest reading. Both the
- * map and the unmap run under mappingLock, at DISPATCH_LEVEL, which NT 4.0
- * documents for both in kernel mode (IRQL <= DISPATCH_LEVEL); the order is
- * mappingLock, then mdlLock (mmUnmapLockedPages), then the system's own. */
-static void *reservedMap(void *mdl) { return MmMapLockedPages((PMDL)mdl, KernelMode); }
-static unsigned long reservedOffset(void *mdl) { return ((PMDL)mdl)->ByteOffset; }
-static void reservedUnmap(void *base, void *mdl)
-{
-    WH_ADVANCED *a = advancedOf((PMDL)mdl, FALSE);
-    /* The record's Mapping is the native base from the map. After an
-     * advance the MDL's span has moved on, so restore and unmap the
-     * complete mapping, then reapply the advance; without one the current
-     * span is the whole mapping. */
-    if (a && (((PMDL)mdl)->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA))
-        unmapAdvanced((PMDL)mdl, a);
-    else
-        mmUnmapLockedPages(base, (PMDL)mdl);
-}
-static const WH_MAPPING_OPS reservedOps = { reservedMap, reservedUnmap, reservedOffset };
-
-static KSPIN_LOCK mappingLock;
-static WH_MAPPING *mappings;
-static PVOID NTAPI mmAllocateMappingAddress(SIZE_T bytes, ULONG tag)
-{
-    WH_MAPPING *r;
-    KIRQL old;
-    if (!bytes) return NULL;
-    r = ExAllocatePool(NonPagedPool, sizeof(*r));
-    if (r) {
-        WhMappingInit(r, tag, (ULONG)bytes);
-        KeAcquireSpinLock(&mappingLock, &old);
-        r->Next=mappings; mappings=r;
-        KeReleaseSpinLock(&mappingLock, old);
-    }
-    return r;
-}
-static VOID NTAPI mmFreeMappingAddress(PVOID base, ULONG tag)
-{
-    WH_MAPPING *r, **link;
-    KIRQL old;
-    KeAcquireSpinLock(&mappingLock, &old);
-    r=WhMappingFind(mappings,base,0);
-    if (!WhMappingFreeable(r,tag)) {
-        KeReleaseSpinLock(&mappingLock, old);
-        WhLog("host: approximate mapping free refused (tag or still mapped)\n");
-        return;
-    }
-    for (link=&mappings; *link!=r; link=&(*link)->Next) { }
-    *link=r->Next;
-    KeReleaseSpinLock(&mappingLock, old);
-    ExFreePool(r);
-}
-static PVOID NTAPI mmMapLockedPagesWithReservedMapping(PVOID base, ULONG tag, PMDL mdl,
-    MEMORY_CACHING_TYPE cache)
-{
-    PVOID p;
-    KIRQL old;
-    KeAcquireSpinLock(&mappingLock, &old);
-    p=WhMappingMap(WhMappingFind(mappings,base,0), tag,
-        mdl ? MmGetMdlByteCount(mdl) : 0, (int)cache, mdl, &reservedOps);
-    KeReleaseSpinLock(&mappingLock, old);
-    if (!p) WhLog("host: approximate reserved mapping refused or failed\n");
-    return p;
-}
-static VOID NTAPI mmUnmapReservedMapping(PVOID base, ULONG tag, PMDL mdl)
-{
-    WH_MAPPING *r;
-    KIRQL old;
-    int done=0;
-    /* BaseAddress: the address the map gave or the reservation's (hpure.h). */
-    KeAcquireSpinLock(&mappingLock, &old);
-    r=WhMappingFind(mappings,base,1);
-    if (!r) r=WhMappingFind(mappings,base,0);
-    done=WhMappingUnmap(r,tag,base,mdl,&reservedOps);
-    KeReleaseSpinLock(&mappingLock, old);
-    if (!done) WhLog("host: approximate reserved unmap refused\n");
-}
+/* hexport.c still uses the table pointer to test the level opt-in. */
 const WH_EXPORT WhApproximateExports[] = {
-    { "MmAllocateMappingAddress", (PVOID)mmAllocateMappingAddress },
-    { "MmFreeMappingAddress", (PVOID)mmFreeMappingAddress },
-    { "MmMapLockedPagesWithReservedMapping", (PVOID)mmMapLockedPagesWithReservedMapping },
-    { "MmUnmapReservedMapping", (PVOID)mmUnmapReservedMapping },
     { NULL, NULL }
 };
 
@@ -1173,8 +1582,13 @@ ULONG WhWdmSelfTest(void)
           "critical region");
     {
         PVOID thread = IMPORT("KeGetCurrentThread") ? ((THREAD)p)() : NULL;
-        KPRIORITY once = thread && IMPORT("KeQueryPriorityThread") ? ((PRIORITY)p)(thread) : -1;
-        CHECK(once > 0 && once < 32 && ((PRIORITY)p)(thread) == once, "KeQueryPriorityThread twice the same");
+        PRIORITY priority = (PRIORITY)WhResolveImport("ntoskrnl.exe", "KeQueryPriorityThread");
+        if (priority && thread) {
+            KPRIORITY once = priority(thread);
+            CHECK(once >= 0 && once < 32 && priority(thread) == once, "KeQueryPriorityThread twice the same");
+        } else {
+            CHECK(!priority && !WhPriorityAvailable(), "KeQueryPriorityThread refused on unverified layout");
+        }
     }
     CHECK(IMPORT("IoWMIAllocateInstanceIds") && NT_SUCCESS(((INSTANCE_IDS)p)(&guid, 3, &first)) &&
           NT_SUCCESS(((INSTANCE_IDS)p)(&guid, 1, &second)) && second == first + 3, "IoWMIAllocateInstanceIds");
@@ -1185,9 +1599,8 @@ ULONG WhWdmSelfTest(void)
           ((LOCK_ACQUIRE)p)(&removeLock, NULL, "", 1, sizeof(removeLock)) == STATUS_DELETE_PENDING, "remove lock");
     RtlInitUnicodeString(&name, L"\\BaseNamedObjects\\WinwdmSelfTest");
     event = IMPORT("IoCreateNotificationEvent") ? ((CREATE_EVENT)p)(&name, &handle) : NULL;
-    /* The self test runs in its caller's thread, a user's: NT 3.1's
-     * NtCreateEvent refuses the kernel's pointers there (hkernel2.c). */
-    CHECK(event ? KeReadStateEvent(event) != 0 : WhNtVersion < 0x0350, "IoCreateNotificationEvent, signaled (refused on NT 3.1)");
+    /* The System helper serves program-thread requests on every version. */
+    CHECK(event != NULL && KeReadStateEvent(event) != 0, "IoCreateNotificationEvent, signaled through the System helper on every version");
     if (event) ZwClose(handle);
     return failures;
 #undef IMPORT

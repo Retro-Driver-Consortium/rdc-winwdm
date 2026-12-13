@@ -14,6 +14,7 @@ The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, 
 - [vmm-stage-2.md](vmm-stage-2.md): the VMM images built again from source, the first stage's image byte for byte; the stage-2 services' host tests; the Windows 95 guest readings of design record 0004.
 - [wwusb-usb-readings.md](wwusb-usb-readings.md): release 2 lane C guest readings: OHCI on six hosts, EHCI, hubs, serial, controller inventory, the q35 NT 3.50 stop, and the Windows 95 retail start-pull regression with its bisect and fix.
 - [w95usb-readings.md](w95usb-readings.md): Windows 95 retail and OSR2 emulator readings on xHCI: USB storage through `rdcumsc.sys` (record 0059: registration trace, drive, compares, pull and replug, late depth-one insertion), the FTDI serial session, removal and shutdown, keyboard input after a CONFIGMG stop and enable, and the retail interrupt and resource lines.
+- [windows-9x-log-readings.md](windows-9x-log-readings.md): design record 0093, the log ring, the trace switch and the log file of `WINWDM.386` and `WKW120.VXD`: the host tests and the QEMU readings on 95 retail and OSR2, 98 second edition and Me (98 first edition in part), and the trace of the Windows 95 xHCI hub stall.
 - [ww95-pci-bus-data.md](ww95-pci-bus-data.md): design record 0065, the four PCI bus-data calls of `WINWDM.386` exact on Windows 95: the host test and the QEMU readings of OSR2 with the xHCI and EHCI controller drivers loaded by default, their controls and what they do not show.
 - [wdm-110-surface.md](wdm-110-surface.md): design record 0005's names, host tests and guest readings on QEMU: a driver that imports every name of WDM 1.10's `wdm.lib` on NT 3.1, 3.5, 3.51 and 4.0 and, with the names the VMM backend supplies, on Windows 95 OSR2.
 - [import-lists.md](import-lists.md): `scripts/check-imports.py` and the lists of `scripts/imports` read on the images built from source, on `bin/`, on a package built on a Windows host with NSIS and by the Makefile's `imports-package` run under WSL, on planted faults and against two other readers; the Makefile's `tree-check` on a fresh clone (roadmap task 0.4); host-only.
@@ -22,6 +23,7 @@ The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, 
 - [nt-imported-readings.md](nt-imported-readings.md): the imported tree's readings of the NT kernel images and of the driver host on NT 3.1 to 4.0, brought from `src/qa/RESULTS.md` as they stand (roadmap task 4.1); nothing run again.
 - [wdm-110-notify.md](wdm-110-notify.md): design record 0005's target device notification on the driver host (section 3.8) and design record 0006's level override (section 12): host tests and guest readings on QEMU on NT 3.1, 3.5, 3.51 and 4.0, with the host before the third part as the reading before; its evidence in [wdm-110-notify/](wdm-110-notify/) and [reported-levels/](reported-levels/).
 - [probe-loader-98se-rig.md](probe-loader-98se-rig.md): a rig finding on Windows 98 SE, option off: probe images through NTKERN directly and behind the `WKW1209.SYS` stub, what loaded, and two open questions; single readings on QEMU, the rest in release 2.
+- [wdm-98-boot-exceptions.md](wdm-98-boot-exceptions.md): structured exceptions in a WDM driver started at system initialisation on Windows 98 FE and 98 SE (NTKERN entered drivers with FS = 0030h) and, on 98 SE and Me, the interrupt flag left clear after a caught hardware fault (devnode problem 11), the two changes in `WKW120.VXD` and their readings on 95, 98 FE, 98 SE and Me; and on Windows 95 the exception record of a hosted driver's hardware fault (code, address, parameters, `INT 3`, continuation) given a code, address and parameters per vector by `WINWDM.386` through `Hook_VMM_Fault` (differences from NT in design record 0007, section 4, step 7), with its readings.
 - [vmm-file-services.md](vmm-file-services.md): the host tests of design record 0008, files for hosted drivers on Windows 95, and the surface they give the VMM backend; host only, the guest readings wait for the combined round.
 - [win3x-imported-readings.md](win3x-imported-readings.md): the imported tree's readings of the VMM kernel images on Windows 3.00, 3.10, 3.11 and Windows for Workgroups 3.11, brought from `src/qa/RESULTS.md` as they stand (roadmap task 2.1); nothing run again.
 - [vmm-win3x.md](vmm-win3x.md): design record 0009's host tests and guest readings on QEMU, single readings: the Windows 3.x platform, its settings, the device tree and the image reads by nested execution at `Init_Complete` on Windows 3.1 and Windows for Workgroups 3.11; on Windows 3.0 the same lines and a return to the MS-DOS prompt, as in a control boot; no driver started yet.
@@ -46,7 +48,11 @@ The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, 
 - [final-round-readiness.md](final-round-readiness.md): which final-round readings can run once rdc-usb-windows 0.1.3.0 exists, their rigs, bases and job counts, and the rigs still missing.
 - [ndis-51-test-miniport.md](ndis-51-test-miniport.md): task 6.11, the NDIS 5.1 WKWLTEST build, registration fallback host test, import checks and guest procedure for 6.10-R.
 - [ndis-lan-readings.md](ndis-lan-readings.md): task 6.13, the LAN miniport readings on the six hosts: the test miniport, usb-wdm-free cdcnet, the hosted 5.1 test miniport, the KMDF builds refused, the real RTL8157 load and Windows 95 retail; records 0069 and 0070.
+- [ndis6-stub-readings.md](ndis6-stub-readings.md): record 0089, the RTL8157 Windows 7 driver (NDIS 6.20, KMDF 1.9) behind `WKN6.SYS` on Windows XP SP3 (passed: DHCP and pings) and Vista SP2 (loads and binds, stops at the KMDF 1.9 framework), with the defects the readings found.
 - [kmdf-2000-readings.md](kmdf-2000-readings.md): task 6.15, vendor KMDF NDIS drivers on Windows 2000 RTM and SP4 on emulator readings: the framework laid by the coinstaller, the stub `WKN51K.SYS` route for the XP build, unplug, replug and removal, and the open data path; record 0071.
+- [kmdf-own-framework-step1.md](kmdf-own-framework-step1.md): design record 0101, step 1: the own `WDF01000.SYS`, its build checks and host tests (the bind checks run on the library's own bind routines; secure device creation as the WDK 7.1 `wdmsec.lib` behaves), the substitutions inside the image, the names each system still owes, and one Windows XP emulator reading of the KMDF 1.9 conformance client on the own loader and framework compared with Microsoft's KMDF 1.9.
+- [kmdf-9x-readings.md](kmdf-9x-readings.md): the vendor KMDF 1.9 AX88179 miniport on Windows 95 OSR2, 98 First and Second Edition and Me on emulator readings: the framework laid by WKWDFX from the coinstaller, wdfldr.sys and wdf01000.sys loaded, the client bound and registered on all four, the open data path; record 0084.
+- [ndis-98-hosting-readings.md](ndis-98-hosting-readings.md): design record 0113's pre-code readings R1, R2, R4 and R5 (R3 not taken, R6 in part) for NT-only NDIS 5 miniports hosted on Windows 98 SE and Me, on emulator readings with trace-only probes: loading, cold start and kernel names, the child, DMA and interrupts.
 - [test-plan.md](test-plan.md): roadmap task 0.8, the target systems, the readings of each kind, where each is recorded and what is still to read; a plan, not a result.
 - [names-check.md](names-check.md): roadmap task 0.9, each output name and whether it is meant to stand where a system file stands; the output-name comparison against six guest directory listings is recorded in the release 1 guest readings.
 - [vmm-pe-loader-readings.md](vmm-pe-loader-readings.md): roadmap task 3.1, the imported tree's first-stage reading of the VMM image's PE loader on Windows 95 and Windows 98 on QEMU, brought in as it stands; nothing run again.
@@ -68,7 +74,8 @@ The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, 
 - [wpa-crypto.md](wpa-crypto.md): design record 0036, the supplicant's crypto (wpa_supplicant 2.12's internal crypto as it arrived): known-answer tests against published and independently derived vectors, and altered copies; host-only.
 - [wpa-door.md](wpa-door.md): design record 0036, the supplicant's door in `WKNDIS.SYS` and the pure part the three doors share: host tests over the host's test kernel and a fake 802.11 miniport, and altered copies; host-only.
 - [wpa-installer.md](wpa-installer.md): design record 0036, standalone and desktop WPA setup, advisory detector host tests and altered copies, Win32 detector build and import check; host-only, no NSIS compiler or guest reading.
-- [wpa-test-miniport.md](wpa-test-miniport.md): design record 0036, the supplicant's test miniport `WKWLTEST.SYS` (a test build only) and the build host's authenticator for its emulator readings: host tests of its radio, altered copies, its build and imports, the authenticator's self-test; host-only.
+- [wpa-test-miniport.md](wpa-test-miniport.md): design record 0036, the supplicant's test miniport `WKWLTEST.SYS` (a test build only) and the build host's authenticator for its emulator readings: host tests of its radio, altered copies, its build and imports, the authenticator's self-test; host-only; its guest readings on Windows XP and Server 2003 are in `wpa-xp-family.md`, section 4.
+- [wpa-xp-family.md](wpa-xp-family.md): design record 0036, section 3.11, the supplicant on Windows XP and Server 2003: the Wireless Zero Configuration decision and the window's stop of that service, the standalone setup's XP gates and the parent Setup's route, host tests and altered copies, and the guest readings of R11 that were run (XP SP3, Server 2003, the 64-bit setup's exit) and those not run, with the faults they found.
 - [host-affinity.md](host-affinity.md): design record 0045, the host's standard processor-affinity routines and object-attribute handling; the private export removed under the maintainers' decision, with msi4nt checking arrival and the PIC-mode processor mask itself. Host checks and the earlier image build are recorded there; no guest reading taken.
 - [win95-configmg-stop-start.md](win95-configmg-stop-start.md): Windows 95 retail and OSR2 CONFIGMG stop and restart procedure for the xHCI-hosted USB keyboard (task 3.2-R).
 - [hosted-nt-real-usb-audio.md](hosted-nt-real-usb-audio.md): single emulator reading for task 5.4-R on NT 4.0 with a real Sound Blaster X4 through QEMU USB passthrough. Playback passed, capture completed below real-time rate, and live removal and standby were not read.
@@ -78,3 +85,114 @@ The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, 
 - [hosted-zwloaddriver.md](hosted-zwloaddriver.md) records design record 0055's sampled NT kernel exports, VMM refusal tests and built-image import checks. The guest readings are owed.
 - [windows-95-resource-reports.md](windows-95-resource-reports.md) records design record 0064's host tests, the 44-call conflict reading on Windows 95 retail, OSR2 and OSR2.1, the loads of `eqn.sys`, `parport.sys` and `rocket.sys` and the controller start.
 - [final-round-rig-readings.md](final-round-rig-readings.md): single QEMU readings of 4.6-R (NT 4.0 boot-disk wait), 0.10-R (NT 4.0 tree and wave play), 1.6-R (NT 4.0 NDIS cap), 3.5-R (Windows 95 OSR2 exit traces, with the CONFIGMG sequence read) and 7.4-R (NT 4.0 desktop installer, exit codes), and what each task still lacks.
+- [cng-contract.md](cng-contract.md): design record 0116's reading of Windows' own BCrypt for the contract the documentation leaves unstated, the host tests of `RDCCNG.SYS` and the static measure of MT7612U's `netr28u.sys`; single readings, no guest.
+- [windows-95-io-probes.md](windows-95-io-probes.md): the Windows 95 I/O services of `WINWDM.386` read by a probe driver on retail and OSR2 (13 probes and a restart leg), with the gateway aliasing legs on the test image; emulator readings.
+
+## Further records
+
+The records below were added as their tasks landed. Each page's own text says what it read and on what; the title is shown here.
+
+- [avstream-native-rig.md](avstream-native-rig.md): Native USB AVStream guest rig
+- [avstream-nt-camera.md](avstream-nt-camera.md): First NT AVStream camera guest readings
+- [avstream-step-2.md](avstream-step-2.md): AVStream Step 2 object dispatch and automation checks
+- [avstream-step-3.md](avstream-step-3.md): AVStream Step 3 streaming checks
+- [avstream-step-4.md](avstream-step-4.md): AVStream step 4 USB and lifetime checks
+- [avstream-step-4b.md](avstream-step-4b.md): AVStream step 4b NT WINUSB provider and Brio reading
+- [avstream-step-5.md](avstream-step-5.md): AVStream step 5 NT capture transport
+- [avstream-step-6.md](avstream-step-6.md): AVStream step 6: Native supplement and kit
+- [gateway-stream-pins.md](gateway-stream-pins.md): Windows 95 video gateway test record
+- [host-controller-inventory.md](host-controller-inventory.md): Hosted PCI USB controller inventory host checks
+- [host-fsd-request-builders.md](host-fsd-request-builders.md): FSD request builders on the driver host
+- [host-shutdown-order.md](host-shutdown-order.md): WDMHOST shutdown order
+- [hosted-driver-unload.md](hosted-driver-unload.md): Hosted driver unload policy
+- [inf-converter-host-sweep.md](inf-converter-host-sweep.md): RDC INF Converter: host sweep over device makers' packages
+- [inf-converter-install.md](inf-converter-install.md): RDC INF Converter installed by Setup, and the XP and Server 2003 routing: guest readings
+- [inf-converter-readings.md](inf-converter-readings.md): RDC INF Converter: parse-only guest readings
+- [kmdf-conformance-reference.md](kmdf-conformance-reference.md): The KMDF conformance client and its two reference logs on Microsoft's framework
+- [kmdf-nt-audit.md](kmdf-nt-audit.md): KMDF 1.9 and 1.11 imports against NT 3.1 to 4.0
+- [kmdf-nt-readings.md](kmdf-nt-readings.md): KMDF 1.9 and 1.11 on NT 3.1 to 4.0: guest readings
+- [kmdf-own-framework-x64.md](kmdf-own-framework-x64.md): The own KMDF framework on amd64
+- [kmdf-setup-readings.md](kmdf-setup-readings.md): KMDF in DESKTOP Setup: readings
+- [kmdf11-x64-readings.md](kmdf11-x64-readings.md): KMDF 1.11 on Windows XP x64 and Server 2003 x64: emulator readings
+- [log-collect.md](log-collect.md): Diagnostic collector host checks
+- [maintainer-wording-review.md](maintainer-wording-review.md): User-visible wording approvals
+- [msi4nt-helper-device.md](msi4nt-helper-device.md): MSI4HLPR helper device checks
+- [ndis-51-buffer-form.md](ndis-51-buffer-form.md): Realtek rtux86xp.sys through the NDIS 5.1 stubs: the timer, the pipe size and the buffer form
+- [ndis-51-catalogs.md](ndis-51-catalogs.md): The name lists of Windows 98, Me and 2000 for the NDIS 5.1 layer
+- [ndis6-host.md](ndis6-host.md): NDIS 6.20 layer: host tests
+- [ndis6-pci-route-c.md](ndis6-pci-route-c.md): NDIS 6 PCI miniports on route C: readings (record 0118, task 6.26-R)
+- [ndis6-pci.md](ndis6-pci.md): NDIS 6 PCI miniports under the host: readings (record 0112, task 6.22-R)
+- [ndis6-usb-95-readings.md](ndis6-usb-95-readings.md): Route A USB NDIS 6 on Windows 95: the own KMDF pair (design record 0123)
+- [ndis6-x64-readings.md](ndis6-x64-readings.md): NDIS 6.20 route C on x64: the RTL8157 Windows 7 x64 driver behind WKN6.SYS
+- [nt-host-sacl.md](nt-host-sacl.md): NT host system ACL getter
+- [nt-usb-gap-readings.md](nt-usb-gap-readings.md): Windows NT 3.1 to 4.0 USB readings: late drive letters, the controller inventory, the tree's fields, the NT 3.1 collision and USB serial
+- [nt3-kmdf-resource-and-stack-readings.md](nt3-kmdf-resource-and-stack-readings.md): KMDF 1.9 on NT 3.50 and 3.51: the release name and the kernel stack, guest readings
+- [nt31-executive-resource-probe-plan.md](nt31-executive-resource-probe-plan.md): NT 3.1 hosted executive resource guest probe
+- [nt31-host-start-and-shared-page.md](nt31-host-start-and-shared-page.md): NT 3.1 host start and the NT 3.x shared page
+- [nt31-zw-wait.md](nt31-zw-wait.md): NT 3.1 hosted ZwWaitForSingleObject
+- [nt35-volatile-services-key.md](nt35-volatile-services-key.md): NT 3.50 and 3.51: the Services volatile key and the SYSTEM file size
+- [release-1-ftdi-faults.md](release-1-ftdi-faults.md): Release 1 FTDI startup faults
+- [rtux-xp-gaps.md](rtux-xp-gaps.md): Realtek rtux86xp.sys on Windows 98 SE, Me and 2000: the three missing imports
+- [shared-list-fragments.md](shared-list-fragments.md): The shared lists' fragments
+- [stream-interrupt-dma.md](stream-interrupt-dma.md): Stream class interrupt and DMA checks
+- [untested-release-1.md](untested-release-1.md): Untested in release 1
+- [wdm-120-98-family.md](wdm-120-98-family.md): WDM 1.20 supplement on Windows 98 FE, 98 SE and Me: guest readings
+- [wdm-120-hosted-reinitialization.md](wdm-120-hosted-reinitialization.md): Hosted driver reinitialization
+- [wdm-120-hosted-timers.md](wdm-120-hosted-timers.md): Hosted NT executive timers
+- [wdm-120-legacy-controller-beep.md](wdm-120-legacy-controller-beep.md): Legacy XP controller and speaker checks
+- [wdm-120-moderate-names.md](wdm-120-moderate-names.md): The moderate WDM 1.20 names, and the easy names the drivers and WDMEX ask for
+- [wdm-120-ndis51-gap.md](wdm-120-ndis51-gap.md): The WDM 1.20 and NDIS 5.1 surfaces: names, each backend's cover, and what closing them would take
+- [wdm-120-q502-probe-plan.md](wdm-120-q502-probe-plan.md): WDM 1.20 supplement: question 502 guest probe plan
+- [wdm-120-s1.md](wdm-120-s1.md): The WDM level checks: the surface check, the readiness gate and the regeneration
+- [wdm-120-s2.md](wdm-120-s2.md): WDM 1.20 on WINWDM.386: the resource conversion and the runtime count
+- [wdm-120-s3.md](wdm-120-s3.md): WDM 1.20, steps 3 and 4: the security descriptors and the MDL group
+- [wdm-120-s4.md](wdm-120-s4.md): WDM 1.20, step 9: the host I/O group
+- [wdm-120-s5.md](wdm-120-s5.md): WDM 1.20, steps 6 and 7: the registry flush, the registry callbacks and the set-file classes
+- [wdm-120-s6.md](wdm-120-s6.md): WDM 1.20 stacks, shutdown notification and host runtime
+- [wdm-120-s7.md](wdm-120-s7.md): WDM 1.20, step 11 of record 0040: the option on NT
+- [wdm-120-supplement-setup.md](wdm-120-supplement-setup.md): WDM 1.20 supplement: setup on Windows 98, Me and 2000, compiled and checked
+- [wdm-120-supplement-stub.md](wdm-120-supplement-stub.md): The WDM 1.20 loader stubs on Windows 2000
+- [wdm-120-supplement-sys.md](wdm-120-supplement-sys.md): WDM 1.20 supplement: WKW120.SYS built and host-tested
+- [wdm-120-supplement-vxd.md](wdm-120-supplement-vxd.md): WDM 1.20 supplement: WKW120.VXD, the table list (design records 0039, 0041, 0042)
+- [wdm-120-trivial-names.md](wdm-120-trivial-names.md): The trivial WDM 1.20 names, closed on both backends
+- [wdm-120-w95-option.md](wdm-120-w95-option.md): WDM 1.20, step 1 of record 0042: the option on Windows 95
+- [wdm-120-xp-debug-frames.md](wdm-120-xp-debug-frames.md): XP x86 debugger, frame and software exception routines
+- [wdm-120-xp-drivers.md](wdm-120-xp-drivers.md): Windows XP driver readings on the Windows 98 family
+- [wdm-120-xp-memory.md](wdm-120-xp-memory.md): XP SP3 memory compatibility on legacy hosts
+- [wdm-120-xp-security-version.md](wdm-120-xp-security-version.md): XP object security, system version and kernel data
+- [wdm-120-xp-step1.md](wdm-120-xp-step1.md): WDM 1.20 XP step 1 checkpoint
+- [wdm-120-xp-step10.md](wdm-120-xp-step10.md): WDM 1.20 XP step 10 checkpoint
+- [wdm-120-xp-step11.md](wdm-120-xp-step11.md): WDM 1.20 XP step 11 checkpoint
+- [wdm-120-xp-step12.md](wdm-120-xp-step12.md): WDM 1.20 XP step 12 checkpoint
+- [wdm-120-xp-step13.md](wdm-120-xp-step13.md): WDM 1.20 XP step 13 reporting checkpoint
+- [wdm-120-xp-step2.md](wdm-120-xp-step2.md): WDM 1.20 XP step 2: PCI bus data and SpecifyCache
+- [wdm-120-xp-step3-gate.md](wdm-120-xp-step3-gate.md): WDM 1.20 XP step 3 gate replay
+- [wdm-120-xp-step3.md](wdm-120-xp-step3.md): WDM 1.20 XP step 3: Partial-binding preflight
+- [wdm-120-xp-step4.md](wdm-120-xp-step4.md): WDM 1.20 XP step 4: Bus data, translation and resource ownership
+- [wdm-120-xp-step5.md](wdm-120-xp-step5.md): WDM 1.20 XP step 5: Memory and mappings
+- [wdm-120-xp-step6.md](wdm-120-xp-step6.md): WDM 1.20 XP step 6: DPCs, dispatcher and locks
+- [wdm-120-xp-step7.md](wdm-120-xp-step7.md): WDM 1.20 XP step 7 - Process, thread and version
+- [wdm-120-xp-step8.md](wdm-120-xp-step8.md): WDM 1.20 XP step 8
+- [wdm-120-xp-step9.md](wdm-120-xp-step9.md): WDM 1.20 XP step 9
+- [wdm-600-9x-readings.md](wdm-600-9x-readings.md): WDM 6.00 on Windows 9x: host tests and QEMU readings
+- [wdm-600-nt-readings.md](wdm-600-nt-readings.md): WDM 6.00 on NT 3.1 to 4.0 under WDMHOST.SYS: emulator readings
+- [windows-95-native-wifi-wait2.md](windows-95-native-wifi-wait2.md): Windows 95 USB Native Wi-Fi start and WPA2 rejoin
+- [winmm95.md](winmm95.md): Windows 95 hosted WinMM readings
+- [winusb-ehci-pointer.md](winusb-ehci-pointer.md): WINUSB EHCI pointer on the split controller boot
+- [winwdm-12-audit.md](winwdm-12-audit.md): Audit of the rdc-winwdm 1.2 names
+- [wkn6-test-miniport.md](wkn6-test-miniport.md): The NDIS 6.20 Ethernet test miniport
+- [wpa-handshake.md](wpa-handshake.md): The WPA handshake: the supplicant's state machine against the build host's authenticator
+- [wpa-port.md](wpa-port.md): The supplicant's port: the library, its link and its imports
+- [wpa-programs.md](wpa-programs.md): The supplicant's programs: host tests, altered copies and builds
+- [wpa-vxd.md](wpa-vxd.md): WKNWPA.VXD, the supplicant's door on Windows 98 and ME: host tests
+- [wwusb4-usb-readings.md](wwusb4-usb-readings.md): Release 2 lane C, third run: the findings of the second run, read again
+- [xp-debug-print.md](xp-debug-print.md): XP debug print and run-time format readings
+- [xp-surface-audit.md](xp-surface-audit.md): XP kernel and HAL surface audit
+- [followups13-emulator-readings.md](followups13-emulator-readings.md) - QEMU emulator readings of Windows 98 SE and Me version helpers, 98 SE KMDF 1.9 binding and bridge v4, and Windows 95 OSR2 shutdown and route A PCI.
+- [ndis6-big-ping.md](ndis6-big-ping.md): record 0089 route C on XP SP3, the 65,500-byte pings lost in the usb-rtl8157 QEMU model (QEMU's EHCI hands a transfer to the device one qTD at a time, and the model did not rejoin the pieces), the model's correction, and three emulator readings on the corrected model (17 of 17).
+- [native-wifi-readings.md](native-wifi-readings.md): design record 0122, step 1, route A: the Windows 7 MT7612U driver through the NDIS 6 layer's Native 802.11 face with the supplicant, emulator readings on QEMU (NT 4.0 open and WPA2-PSK and NT 3.51 open joined, NT 3.51 WPA2-PSK joined with its 1,400-byte ping open, Windows 95 OSR2 open and WPA2-PSK joined on an earlier build); single readings. The Windows 2000 SP4 route B fix12b readings passed open and WPA2-PSK joins, DHCP, both pings and the 1 MiB transfer on emulated OHCI with the final-head images (design record 0122, section 6.6).
+- [win95-ndis-layer-readings.md](win95-ndis-layer-readings.md): LANWIN6.SYS on Windows 95 retail and OSR2 through the NDIS 6.20 layer (20 of 20 each), the RDCN95.SYS stub on retail (19 of 19), and the covn6m-r2 finder runs on XP, Server 2003 and XP x64; emulator readings with hashes.
+- [wkn51-vpowerd-readings.md](wkn51-vpowerd-readings.md): issue 0010, `WKN51.VXD` and VPOWERD: QEMU single readings on Windows 98 SE and Me of the fixed image and of the rdc-winwdm 1.2 image as the control, with VPOWERD absent (the reporter's case, reproduced on 1.2), loaded by the APM node, and loaded statically with ACPI, the configurations read from the boot logs.
+- [wpa-native-client.md](wpa-native-client.md): design record 0126, the Wi-Fi client windows below XP (the new-shell `WKWPA.EXE`, the Program Manager client `RDCWPA3.EXE`, today's window kept on the XP family): host tests, import lists read against NT 3.1 and Windows 95, and emulator readings.
+- [wwusb5-usb-readings.md](wwusb5-usb-readings.md) records Mode 3 and CMSHUT shutdown, normal APM suspend and resume, and USB class stack standby and resume on Windows 95 OSR2 and retail. It also records the hosted NT mode 4 refusal, the NT 4.0 standalone helper boot stops and the unread NT 3.50 and 3.51 jobs.
+- [kmdf-98-own-route.md](kmdf-98-own-route.md): host checks of the own KMDF route and PELDR build on the Windows 98 family (record 0101, section 11, step 7). Emulator readings are owed.

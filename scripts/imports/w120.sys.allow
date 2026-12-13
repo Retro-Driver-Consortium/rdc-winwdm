@@ -8,6 +8,8 @@ hal.dll!KeAcquireSpinLock
 hal.dll!KeReleaseSpinLock
 hal.dll!READ_PORT_UCHAR
 hal.dll!WRITE_PORT_UCHAR
+ntoskrnl.exe!ExAllocatePool
+ntoskrnl.exe!ExFreePool
 ntoskrnl.exe!IoAllocateIrp
 ntoskrnl.exe!IoAttachDeviceByPointer
 ntoskrnl.exe!IoCallDriver
@@ -23,6 +25,8 @@ ntoskrnl.exe!IoInitializeIrp
 ntoskrnl.exe!IoReleaseCancelSpinLock
 ntoskrnl.exe!KeInitializeEvent
 ntoskrnl.exe!KeNumberProcessors
+ntoskrnl.exe!KeQuerySystemTime
+ntoskrnl.exe!KeQueryTimeIncrement
 ntoskrnl.exe!KeSetEvent
 ntoskrnl.exe!KeWaitForSingleObject
 ntoskrnl.exe!NtWaitForSingleObject

@@ -104,6 +104,9 @@ static void good(void)
     WKPB_RESULT r;
     makeImage(f);
     CHECK(WkPbImageSize(f, FILE_SIZE) == IMAGE_SIZE);
+    CHECK(WkPbImageSizeForMachine(f, FILE_SIZE, 0x14c) == IMAGE_SIZE);
+    CHECK(WkPbImageSizeForMachine(f, FILE_SIZE, 0x8664) == 0);
+    CHECK(WkPbImageSizeForMachine(f, 0x30, 0x14c) == 0);
     memset(img, 0xCC, sizeof(img));
     CHECK(bind(f, img, 0x500000UL, &r) == WKPB_OK);
     CHECK(r.EntryRva == 0x1000 && r.ImageSize == IMAGE_SIZE);
@@ -139,7 +142,10 @@ static void refused(void)
     static unsigned char f[FILE_SIZE], img[IMAGE_SIZE];
     WKPB_RESULT r;
     makeImage(f); f[0x44] = 0x64; f[0x45] = 0x86;          /* amd64 */
+    memset(&r, 0xff, sizeof(r));
     CHECK(bind(f, img, BASE, &r) == WKPB_BAD_HEADERS && WkPbImageSize(f, FILE_SIZE) == 0);
+    CHECK(WkPbImageSizeForMachine(f, FILE_SIZE, 0x14c) == 0);
+    CHECK(r.Status == WKPB_BAD_HEADERS && !r.Module[0] && !r.Name[0]);
     makeImage(f); f[0x58] = 0x0B; f[0x59] = 0x02;          /* PE32+ */
     CHECK(bind(f, img, BASE, &r) == WKPB_BAD_HEADERS);
     makeImage(f); f[0] = 'X';
@@ -196,12 +202,68 @@ static void refused(void)
     CHECK(WkPbImageSize(f, 0x30) == 0);
 }
 
+/* The NDIS 6.20 loader's import list (design record 0089). */
+static void importNames(void)
+{
+    unsigned char f[FILE_SIZE];
+    const char *names[2];
+    unsigned count;
+
+    makeImage(f);
+    CHECK(WkPbImportNames(f, FILE_SIZE, "a.sys", NULL, 0, &count) == WKPB_OK && count == 2);
+    CHECK(WkPbImportNames(f, FILE_SIZE, "a.sys", names, 1, &count) == WKPB_SMALL && count == 2);
+    CHECK(!strcmp(names[0], "NameOne"));
+    CHECK(WkPbImportNames(f, FILE_SIZE, "a.sys", names, 2, &count) == WKPB_OK && count == 2);
+    CHECK(!strcmp(names[1], "NameTwo"));
+    CHECK(WkPbImportNames(f, FILE_SIZE, "missing", names, 2, &count) == WKPB_OK && count == 0);
+    CHECK(WkPbImportNames(f, FILE_SIZE, "b.dll", names, 2, &count) == WKPB_OK && count == 1 && !names[0]);
+    w32(f + 0x600, 0);    /* Address table used as lookup table. */
+    CHECK(WkPbImportNames(f, FILE_SIZE, "A.SYS", names, 2, &count) == WKPB_OK && count == 2);
+    w32(f + 0x660, 0x21fd);
+    f[0x7ff] = 'X';       /* The terminator must lie in the mapped section. */
+    CHECK(WkPbImportNames(f, FILE_SIZE, "a.sys", names, 2, &count) == WKPB_BAD_IMPORT);
+    CHECK(WkPbImportNames(f, 0x650, "a.sys", names, 2, &count) == WKPB_BAD_SECTION);
+}
+
+/* The NDIS 6.20 loader's export lookup in a mapped module (design record 0089). */
+static void mappedExports(void)
+{
+    unsigned char img[IMAGE_SIZE];
+    unsigned char *exp = img + 0x2000;
+
+    memset(img, 0, sizeof(img));
+    makeImage(img);
+    w32(img + 0x58 + 96, 0x2000);
+    w32(img + 0x58 + 100, 0x100);
+    w32(exp + 20, 2); w32(exp + 24, 1);
+    w32(exp + 28, 0x2030); w32(exp + 32, 0x2038); w32(exp + 36, 0x203c);
+    w32(exp + 0x34, 0x1000); w32(exp + 0x38, 0x2040); w16(exp + 0x3c, 1);
+    memcpy(exp + 0x40, "Function", sizeof("Function"));
+    CHECK(WkPbFindExportMapped(img, sizeof(img), "Function") == img + 0x1000);
+    CHECK(!WkPbFindExportMapped(img, sizeof(img), "function"));
+    CHECK(!WkPbFindExportMapped(img, sizeof(img) - 1, "Function"));
+    w16(exp + 0x3c, 2);
+    CHECK(!WkPbFindExportMapped(img, sizeof(img), "Function"));
+    w16(exp + 0x3c, 1);
+    w32(exp + 0x34, 0x2080);      /* Forwarder. */
+    CHECK(!WkPbFindExportMapped(img, sizeof(img), "Function"));
+    w32(exp + 0x34, IMAGE_SIZE);
+    CHECK(!WkPbFindExportMapped(img, sizeof(img), "Function"));
+    w32(exp + 0x34, 0x1000);
+    w32(exp + 0x38, IMAGE_SIZE - 1); img[IMAGE_SIZE - 1] = 'X';
+    CHECK(!WkPbFindExportMapped(img, sizeof(img), "Function"));
+    w32(exp + 24, 0x40000000UL);
+    CHECK(!WkPbFindExportMapped(img, sizeof(img), "Function"));
+}
+
 int main(void)
 {
     good();
     unresolved();
     refused();
     CHECK(ordinalCalls > 0);
+    importNames();
+    mappedExports();
     printf("pebind_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

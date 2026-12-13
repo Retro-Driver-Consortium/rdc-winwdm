@@ -7,9 +7,10 @@ bytes, what the host gives and whether the level requires it. This check
 classes each name again by the record's patterns, so that a row classed by
 hand fails, and holds src/ndis/wkndis.def to the rows: a required row the
 host does not export, an export whose argument bytes differ from its row,
-and an export the inventory does not hold (host-owned exports excepted)
-each fail. The ndisExports runtime table must hold the same names as the
-.def exports, except the host-owned exports. The MSVC-only boot handoff
+and an export outside the inventory or the listed host extensions
+(aside from host-owned exports) each fail. The ndisExports runtime table
+must hold the same names as the .def exports, except the host-owned exports.
+The MSVC-only boot handoff
 is also checked against the built image when present. WKN_NDIS_IMPLEMENTED
 may be 5.1 only while this check passes.
 
@@ -33,7 +34,15 @@ DEF = ROOT / "src" / "ndis" / "wkndis.def"
 SOURCE = ROOT / "src" / "ndis" / "wkndis.c"
 PURE = ROOT / "src" / "ndis" / "ndispure.h"
 BOOT_EXPORT = "WkNdisSetBootLevels"
-HOST_OWN = {"DllInitialize", "WkNdisAnchor", "WkNdisNodes", BOOT_EXPORT}
+HOST_OWN = {"DllInitialize", "WkNdisAnchor", "WkNdisNodes", "WkNdisRouteA2",
+            "WkNdisRouteARequestReset", "WkNdisDoorOn", "WkNdisDoorDispatch", "WkNdisDeviceDeleted",
+            "WkNdisDeviceDeleting", "WkNdisHostOwns", "WkNdisHostDispatch", "WkNdisHostRetired",
+            BOOT_EXPORT}
+HOST_EXTENSIONS = {
+    "NdisSetPeriodicTimer": "8",
+    "NdisDprAcquireReadWriteLock": "12",
+    "NdisDprReleaseReadWriteLock": "8",
+}
 
 PROTOCOL = {
     "NdisOpenAdapter", "NdisCloseAdapter", "NdisRegisterProtocol", "NdisDeregisterProtocol",
@@ -150,8 +159,11 @@ def check(rows, exports):
                 faults.append(f"{name}: cdecl in the library, @{exports[name]} in the exports")
         elif exports[name] != args:
             faults.append(f"{name}: @{args} in the library, @{exports[name]} in the exports")
+    for name, args in HOST_EXTENSIONS.items():
+        if exports.get(name) != args:
+            faults.append(f"{name}: host extension must be exported as @{args}")
     for name in exports:
-        if name not in names and name not in HOST_OWN:
+        if name not in names and name not in HOST_OWN and name not in HOST_EXTENSIONS:
             faults.append(f"{name}: exported and not in the inventory")
     return faults, required
 
@@ -168,18 +180,23 @@ def cases():
                           "NdisMMapIoSpace,hardware,yes,20,failing,yes\n"
                           "NdisWriteErrorLogEntry,miniport,yes,cdecl,supplied,yes\n")
     exports = read_def("LIBRARY X\nEXPORTS\n    NdisAllocateMemory@20\n    NdisMMapIoSpace@20\n"
-                       "    NdisWriteErrorLogEntry\n    DllInitialize@4\n")
+                       "    NdisWriteErrorLogEntry\n    DllInitialize@4\n    NdisSetPeriodicTimer@8\n"
+                       "    NdisDprAcquireReadWriteLock@12\n    NdisDprReleaseReadWriteLock@8\n")
     table = read_table('static ENTRY ndisExports[] = {\n'
                        '    { "NdisAllocateMemory", (PVOID)NdisAllocateMemory },\n'
                        '    { "NdisMMapIoSpace", (PVOID)NdisMMapIoSpace },\n'
-                       '    { "NdisWriteErrorLogEntry", (PVOID)NdisWriteErrorLogEntry },\n};')
+                       '    { "NdisWriteErrorLogEntry", (PVOID)NdisWriteErrorLogEntry },\n'
+                       '    { "NdisSetPeriodicTimer", (PVOID)NdisSetPeriodicTimer },\n'
+                       '    { "NdisDprAcquireReadWriteLock", (PVOID)NdisDprAcquireReadWriteLock },\n'
+                       '    { "NdisDprReleaseReadWriteLock", (PVOID)NdisDprReleaseReadWriteLock },\n};')
     results = []
     results.append(check_table(exports, table) == [])
     results.append(check_table(exports, table | {"NdisFoo"}) ==
                    ["NdisFoo: in ndisExports and not exported"])
     results.append(check_table(exports, table - {"NdisMMapIoSpace"}) ==
                    ["NdisMMapIoSpace: exported and not in ndisExports"])
-    results.append(check_table(dict(exports, WkNdisAnchor=None, WkNdisNodes=None, WkNdisSetBootLevels="8"), table) == [])
+    results.append(check_table(dict(exports, WkNdisAnchor=None, WkNdisNodes=None, WkNdisSetBootLevels="8",
+                                    WkNdisRouteA2="0"), table) == [])
     results.append(check(rows, exports)[0] == [])
     results.append(complete(rows))
     results.append(classify("NdisCloseConfiguration") == "miniport")
@@ -193,6 +210,13 @@ def cases():
     results.append(any("required and not exported" in f for f in check(rows, missing)[0]))
     wrong = dict(exports, NdisAllocateMemory="16")
     results.append(any("@20 in the library, @16" in f for f in check(rows, wrong)[0]))
+    wrong = dict(exports, NdisDprAcquireReadWriteLock="8")
+    results.append(check(rows, wrong)[0] ==
+                   ["NdisDprAcquireReadWriteLock: host extension must be exported as @12"])
+    missing = dict(exports)
+    del missing["NdisDprReleaseReadWriteLock"]
+    results.append(check(rows, missing)[0] ==
+                   ["NdisDprReleaseReadWriteLock: host extension must be exported as @8"])
     extra = dict(exports, NdisFoo="4")
     results.append(any("NdisFoo: exported and not in the inventory" in f for f in check(rows, extra)[0]))
     absent = dict(exports, NdisSend="12")

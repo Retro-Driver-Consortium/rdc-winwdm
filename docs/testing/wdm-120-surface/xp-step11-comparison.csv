@@ -465,7 +465,7 @@ NT 4.0,loose/ws2ifsl.sys,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,
 98 FE,loose/dmload.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 98 FE,loose/dxg.sys,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
 98 FE,loose/dxg.sys,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
-98 FE,loose/fltmgr.sys,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+98 FE,loose/fltmgr.sys,ntoskrnl.exe,DbgPrintEx,held,held,exact,0,0,1,1
 98 FE,loose/http.sys,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
 98 FE,loose/http.sys,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
 98 FE,loose/i8042prt.sys,ntoskrnl.exe,DbgBreakPointWithStatus,held,held,held,0,0,0,0
@@ -486,7 +486,7 @@ NT 4.0,loose/ws2ifsl.sys,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,
 98 FE,loose/pci.sys,ntoskrnl.exe,KdDisableDebugger,held,held,held,0,0,0,0
 98 FE,loose/pci.sys,ntoskrnl.exe,KdEnableDebugger,held,held,held,0,0,0,0
 98 FE,loose/rdbss.sys,ntoskrnl.exe,RtlGetCallersAddress,held,held,held,0,0,0,0
-98 FE,loose/scsiport.sys,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+98 FE,loose/scsiport.sys,ntoskrnl.exe,DbgPrintEx,held,held,exact,0,0,1,1
 98 FE,loose/setupdd.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 98 FE,loose/srv.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 98 FE,loose/tcpip.sys,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
@@ -494,7 +494,7 @@ NT 4.0,loose/ws2ifsl.sys,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,
 98 FE,loose/tdasync.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 98 FE,loose/tdi.sys,ntoskrnl.exe,RtlGetCallersAddress,held,held,held,0,0,0,0
 98 FE,loose/videoprt.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
-98 FE,loose/videoprt.sys,ntoskrnl.exe,vDbgPrintEx,held,held,held,0,0,0,0
+98 FE,loose/videoprt.sys,ntoskrnl.exe,vDbgPrintEx,held,held,exact,0,0,1,1
 98 FE,loose/volsnap.sys,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
 98 FE,loose/volsnap.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 98 FE,loose/win32k.sys,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
@@ -537,7 +537,7 @@ NT 4.0,loose/ws2ifsl.sys,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,
 98 SE,loose/dmload.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 98 SE,loose/dxg.sys,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
 98 SE,loose/dxg.sys,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
-98 SE,loose/fltmgr.sys,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+98 SE,loose/fltmgr.sys,ntoskrnl.exe,DbgPrintEx,held,held,exact,0,0,1,1
 98 SE,loose/http.sys,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
 98 SE,loose/http.sys,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
 98 SE,loose/i8042prt.sys,ntoskrnl.exe,DbgBreakPointWithStatus,held,held,held,0,0,0,0
@@ -558,7 +558,7 @@ NT 4.0,loose/ws2ifsl.sys,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,
 98 SE,loose/pci.sys,ntoskrnl.exe,KdDisableDebugger,held,held,held,0,0,0,0
 98 SE,loose/pci.sys,ntoskrnl.exe,KdEnableDebugger,held,held,held,0,0,0,0
 98 SE,loose/rdbss.sys,ntoskrnl.exe,RtlGetCallersAddress,held,held,held,0,0,0,0
-98 SE,loose/scsiport.sys,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+98 SE,loose/scsiport.sys,ntoskrnl.exe,DbgPrintEx,held,held,exact,0,0,1,1
 98 SE,loose/setupdd.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 98 SE,loose/srv.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 98 SE,loose/tcpip.sys,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
@@ -566,7 +566,7 @@ NT 4.0,loose/ws2ifsl.sys,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,
 98 SE,loose/tdasync.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 98 SE,loose/tdi.sys,ntoskrnl.exe,RtlGetCallersAddress,held,held,held,0,0,0,0
 98 SE,loose/videoprt.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
-98 SE,loose/videoprt.sys,ntoskrnl.exe,vDbgPrintEx,held,held,held,0,0,0,0
+98 SE,loose/videoprt.sys,ntoskrnl.exe,vDbgPrintEx,held,held,exact,0,0,1,1
 98 SE,loose/volsnap.sys,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
 98 SE,loose/volsnap.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 98 SE,loose/win32k.sys,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
@@ -609,7 +609,7 @@ Me,loose/dmload.sys,ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,0,0,0,0
 Me,loose/dmload.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 Me,loose/dxg.sys,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
 Me,loose/dxg.sys,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
-Me,loose/fltmgr.sys,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+Me,loose/fltmgr.sys,ntoskrnl.exe,DbgPrintEx,held,held,exact,0,0,1,1
 Me,loose/http.sys,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
 Me,loose/http.sys,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
 Me,loose/i8042prt.sys,ntoskrnl.exe,DbgBreakPointWithStatus,held,held,held,0,0,0,0
@@ -630,7 +630,7 @@ Me,loose/partmgr.sys,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
 Me,loose/pci.sys,ntoskrnl.exe,KdDisableDebugger,held,held,held,0,0,0,0
 Me,loose/pci.sys,ntoskrnl.exe,KdEnableDebugger,held,held,held,0,0,0,0
 Me,loose/rdbss.sys,ntoskrnl.exe,RtlGetCallersAddress,held,held,held,0,0,0,0
-Me,loose/scsiport.sys,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+Me,loose/scsiport.sys,ntoskrnl.exe,DbgPrintEx,held,held,exact,0,0,1,1
 Me,loose/setupdd.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 Me,loose/srv.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 Me,loose/tcpip.sys,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
@@ -638,7 +638,7 @@ Me,loose/tcpip6.sys,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
 Me,loose/tdasync.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 Me,loose/tdi.sys,ntoskrnl.exe,RtlGetCallersAddress,held,held,held,0,0,0,0
 Me,loose/videoprt.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
-Me,loose/videoprt.sys,ntoskrnl.exe,vDbgPrintEx,held,held,held,0,0,0,0
+Me,loose/videoprt.sys,ntoskrnl.exe,vDbgPrintEx,held,held,exact,0,0,1,1
 Me,loose/volsnap.sys,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
 Me,loose/volsnap.sys,ntoskrnl.exe,ZwOpenFile,held,held,exact,0,0,1,1
 Me,loose/win32k.sys,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1

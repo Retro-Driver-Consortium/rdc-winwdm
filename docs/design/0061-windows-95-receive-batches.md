@@ -171,3 +171,7 @@ discarded and counted in `Dropped` as before.
      translator would drain it in `HandleInterruptHandler`, the
      deferred-IRQ context the inbox PCnet driver uses. Allocating a
      usable IRQ on Windows 95 is a risk for that design.
+     Taken up by [record 0091](0091-windows-95-receive-through-ndis-interrupt.md):
+     the interrupt-enabled build did not cure the loss (mixed delivery
+     in the traced run), raised the average at each of the four payload
+     sizes (individual timings overlap) and is compiled out of drivers; the accepted limitation stands.

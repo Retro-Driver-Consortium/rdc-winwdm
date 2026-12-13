@@ -222,3 +222,7 @@ addition, a refusal with a translator key present, a partial removal and
 retry, and version mismatch. It checks the level writes and base driver
 registration through those operations. The actual NT3 release installer
 was built with both optional components. Guest readings remain task 7.7-R.
+
+## KMDF component: compile configurations
+
+`installer/check_nsis.py` compiles `desktop.nsi` with `setup_kmdf.nsh`, plain, with NDIS, and with both NDIS and WPA. Each build uses two KMDF configurations. The combined production configuration defines `KMDF_OWN_PAIR` and packs the x86 pair and metadata. It also packs an amd64 pair when its manifest is present and packs each architecture's owner when its manifest includes one. The package target requires the x86 owner unless the lane-only override is set. The second configuration checks the build without the own payload. `check_nsis.py` also refuses a quoted `../` path in any include file, because a Windows `makensis` is given the main script with those paths converted. `--dummy` creates stand-ins for the paths named by the script, including the own pair, manifest and optional owner. These runs compile and inspect Setup. Setup's route, install and removal behaviour requires the separate runtime checks.

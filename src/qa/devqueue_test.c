@@ -7,15 +7,22 @@
 #include <string.h>
 #include <pthread.h>
 #include <sched.h>
+#undef __cdecl
 #include "vxd_host.h"
 #include "../host/hdevqueue.h"
 static int failures, checks;
 #define CHECK(c) do { __atomic_add_fetch(&checks, 1, __ATOMIC_RELAXED); if (!(c)) { __atomic_add_fetch(&failures, 1, __ATOMIC_RELAXED); printf("FAIL %d: %s\n", __LINE__, #c); } } while (0)
 static _Thread_local KIRQL WkIrqlTest;
 #define WkIrql WkIrqlTest
-static _Thread_local int cancelHeld, queueHeld, stateHeld, transaction;
+static _Thread_local int cancelHeld, queueHeld, stateHeld, cancelCalls;
 static KSPIN_LOCK cancelSpin;
-static PKDEVICE_QUEUE flipBusyAtLock;
+static PKDEVICE_QUEUE flipBusyAtLock, checkedQueue;
+static int expectedCancelHeld, queueLockChecks;
+#ifdef TEST_VMM_QUEUE_POLICY
+#define ALWAYS_CANCEL_LOCK TRUE
+#else
+#define ALWAYS_CANCEL_LOCK FALSE
+#endif
 static DRIVER_OBJECT driver;
 static PDEVICE_OBJECT cancelDevice;
 static void spin(KSPIN_LOCK *p) { while (__atomic_exchange_n(p, 1, __ATOMIC_ACQUIRE)) sched_yield(); }
@@ -26,10 +33,14 @@ static DQ_START *dqExtra(PDEVICE_OBJECT d) { return d->DeviceExtension; }
 static ULONG dqQueueLock(PKDEVICE_QUEUE q, BOOLEAN raise)
 {
     KIRQL old = WkIrql;
-    CHECK(!stateHeld && (!transaction || cancelHeld));
+    CHECK(!stateHeld);
     if (raise) WkIrql = DISPATCH_LEVEL;
     CHECK(WkIrql == DISPATCH_LEVEL);
     spin(&q->Lock); ++queueHeld;
+    if (q == checkedQueue) {
+        CHECK(cancelHeld == expectedCancelHeld);
+        ++queueLockChecks;
+    }
     if (q == flipBusyAtLock) { q->Busy = FALSE; flipBusyAtLock = NULL; }
     return old;
 }
@@ -40,10 +51,13 @@ static ULONG dqStateLock(DQ_START *s)
 static VOID dqStateUnlock(DQ_START *s, ULONG old)
 { --stateHeld; unspin(&s->StartIoLock); dqLower((KIRQL)old); }
 static KIRQL dqCancelLock(VOID)
-{ KIRQL old = dqRaise(); CHECK(!queueHeld && !stateHeld && !cancelHeld); spin(&cancelSpin); ++cancelHeld; return old; }
+{ KIRQL old = dqRaise(); CHECK(!queueHeld && !stateHeld && !cancelHeld); spin(&cancelSpin); ++cancelHeld; ++cancelCalls; return old; }
 static VOID dqCancelUnlock(KIRQL old) { --cancelHeld; unspin(&cancelSpin); dqLower(old); }
 static int noRecords;
 static VOID dqNoRecord(VOID) { ++noRecords; }
+#ifndef TEST_VMM_QUEUE_POLICY
+#define DQ_NEEDS_CANCEL_LOCK(requested) (requested)
+#endif
 #include "../kernel/devqueue.c"
 static PDEVICE_OBJECT makeDevice(void *unused)
 {
@@ -65,13 +79,12 @@ static BOOLEAN cancelIrp(PIRP irp)
     if (cancel) cancel(cancelDevice, irp); else dqCancelUnlock(old);
     return cancel != NULL;
 }
-/* Wrappers mark a packet transaction so direct queue tests can also run. */
 static void packet(PDEVICE_OBJECT d, PIRP i, PULONG k, PDRIVER_CANCEL c)
-{ ++transaction; ioStartPacket(d,i,k,c); --transaction; }
+{ ioStartPacket(d,i,k,c); }
 static void next(PDEVICE_OBJECT d, BOOLEAN c)
-{ ++transaction; ioStartNextPacket(d,c); --transaction; }
+{ ioStartNextPacket(d,c); }
 static void nextKey(PDEVICE_OBJECT d, BOOLEAN c, ULONG k)
-{ ++transaction; ioStartNextPacketByKey(d,c,k); --transaction; }
+{ ioStartNextPacketByKey(d,c,k); }
 static PVOID find(const char *n)
 {
 #define F(nm,fn) if (!strcmp(n,nm)) return (PVOID)fn
@@ -290,6 +303,32 @@ int main(void)
         CHECK(starts == 1 && started[0] == &one && WkIrql == PASSIVE_LEVEL);
         next(&bare, TRUE);
         CHECK(starts == 1 && !bare.CurrentIrp && !bare.DeviceQueue.Busy);
+    }
+    {
+        DEVICE_OBJECT bare = {0};
+        DRIVER_OBJECT noStart = {0};
+        IRP packets[4] = {{0}};
+        int before = cancelCalls;
+        bare.DriverObject = &noStart;
+        checkedQueue = &bare.DeviceQueue;
+        expectedCancelHeld = ALWAYS_CANCEL_LOCK;
+        packet(&bare, packets, NULL, NULL);
+        packet(&bare, packets + 1, NULL, NULL);
+        packet(&bare, packets + 2, NULL, NULL);
+        CHECK(cancelCalls == before + 3 * ALWAYS_CANCEL_LOCK);
+        before = cancelCalls;
+        next(&bare, FALSE);
+        CHECK(cancelCalls == before + ALWAYS_CANCEL_LOCK);
+        CHECK(bare.CurrentIrp == packets + 1);
+        before = cancelCalls;
+        nextKey(&bare, FALSE, 0);
+        CHECK(cancelCalls == before + ALWAYS_CANCEL_LOCK);
+        CHECK(bare.CurrentIrp == packets + 2);
+        expectedCancelHeld = TRUE;
+        packet(&bare, packets + 3, NULL, cancelRoutine);
+        nextKey(&bare, TRUE, 0);
+        CHECK(bare.CurrentIrp == packets + 3 && queueLockChecks == 7);
+        checkedQueue = NULL;
     }
     WkIrql = DISPATCH_LEVEL;
     keInitializeDeviceQueue(&q); keInsertDeviceQueue(&q, &a); keInsertDeviceQueue(&q, &b);

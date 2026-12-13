@@ -16,7 +16,10 @@ no list fails. For the NT3 wizards, --nt3-variant selects the exact list
 for the build. scripts/imports/README.md gives the format of a list.
 
 The import table and the delay import table are read from the image's bytes,
-with no dumper; every table must lie in the bytes the file holds. Two other
+with no dumper, from a PE32 (x86) or a PE32+ (x64) image (design record 0088,
+section 3: the x64 loader stubs; their 8-byte thunks and optional header are
+read as the format gives them, and the relocated IAT jump check, an x86 form,
+does not apply); every table must lie in the bytes the file holds. Two other
 forms are read too (docs/roadmap.md, question 123):
 
 - a 16-bit NE program (the Win16 programs of WIN3): its imports are the
@@ -33,14 +36,23 @@ forms are read too (docs/roadmap.md, question 123):
   of its six bytes: those are the bytes of an instruction whose relocated
   address holds CD 20 (design record 0025, section 5), since a VxD call's
   dword is never relocated, and where the int 20h is the low half of the
-  displacement of a backward near call or jump (E8 or E9 before it, FF FF
-  after the int 20h) that lands in the same object: the linker resolves such a
-  branch with no fixup, and anything else is still read as a call. The fixups
-  are the internal references of the fixup record table; a record of another form fails. An LE image that
-  names an imported module fails, since its fixups to it are not read.
+  displacement of a near call or jump (E8 or E9 before it) that lands in the
+  same object: a backward one of under 64 KB (FF FF after the int 20h), a
+  forward one of 64 KB to 8 MB whose target another E8 or E9 also reaches,
+  or a backward one of 64 KB to 8 MB whose target another E8 or E9 also
+  reaches and the linker's map beside the image (X.map for X.386, JWlink's)
+  names as a symbol of that object, and where the instructions decoded from
+  the nearest map symbol before it start one at the E8 or E9; with no map
+  no backward one is. The linker
+  resolves such a branch with no fixup, and anything else is still read as a
+  call; the limit is in near_branch(). The fixups are the internal
+  references of the fixup record table; a record of another form fails.
+  An LE image that names an imported module fails, since its fixups to it are not read.
+  For WKW120.VXD the CONFIGMG hook targets are also dependencies. They are
+  read from the immediate service number passed to Hook_Device_Service.
 
-The check fails closed: an LX image, an amd64 image, an image it cannot
-parse, and a list it cannot parse are failures. Lists naming systems are also checked against their tracked export catalogs.
+The check fails closed: an LX image, an image of any machine but x86 and x64,
+an image it cannot parse, and a list it cannot parse are failures. Lists naming systems are also checked against their tracked export catalogs.
 
 Before any image is read, the reader and the comparison run on cases in
 memory, each with the result it must give; if one does not, nothing is
@@ -75,6 +87,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LISTS = os.path.join(HERE, "imports")
 NT3_VARIANTS = ("plain", "ndis", "wpa")
 NT3_WIZARDS = ("setup.exe", "info.exe", "uninst.exe", "ntsvc.exe")
+NT3_NDIS_LISTS = ("setup.exe", "uninst.exe")
 NT3_WPA_LISTS = ("setup.exe", "info.exe", "uninst.exe")
 SYSTEMS_98 = {"w98fe", "w98se", "me"}
 
@@ -106,7 +119,10 @@ def u32(data, at):
 
 
 class Image(object):
-    """An x86 PE32 image: its headers, sections and data directories."""
+    """An x86 PE32 or x64 PE32+ image: its headers, sections and data
+    directories. The two formats differ in the optional header's layout, the
+    width of the image base and of the import thunks, and the relocation
+    kinds (design record 0088, section 4)."""
 
     def __init__(self, data):
         self.data = data
@@ -119,22 +135,30 @@ class Image(object):
         if sig != b"PE\0\0":
             raise Fault("no PE signature")
         machine = u16(data, pe + 4)
-        if machine != 0x14C:
-            raise Fault("machine {:#x}, not x86".format(machine))
+        if machine not in (0x14C, 0x8664):
+            raise Fault("machine {:#x}, not x86 or x64".format(machine))
+        self.wide = machine == 0x8664
+        self.step = 8 if self.wide else 4
         sections = u16(data, pe + 6)
         option_size = u16(data, pe + 20)
         opt = pe + 24
-        if u16(data, opt) != 0x10B or option_size < 96:
-            raise Fault("not a PE32 optional header")
+        magic = 0x20B if self.wide else 0x10B
+        # The data directory table starts at 96 (PE32) or 112 (PE32+).
+        self.table = 112 if self.wide else 96
+        if u16(data, opt) != magic or option_size < self.table:
+            raise Fault("not a PE32+ optional header" if self.wide else "not a PE32 optional header")
         if opt + option_size > len(data):
             raise Fault("the optional header is truncated")
-        self.base = u32(data, opt + 28)
-        count = u32(data, opt + 92)
+        if self.wide:
+            self.base = struct.unpack_from("<Q", data, opt + 24)[0]
+        else:
+            self.base = u32(data, opt + 28)
+        count = u32(data, opt + self.table - 4)
         # A count the header has no room for would hide the directories past
         # the room: a fault, not a smaller count.
-        if count > (option_size - 96) // 8:
+        if count > (option_size - self.table) // 8:
             raise Fault("{} data directories in an optional header with room for {}".format(
-                count, (option_size - 96) // 8))
+                count, (option_size - self.table) // 8))
         self.dirs = count
         self.opt = opt
         headers = u32(data, opt + 60)
@@ -159,7 +183,7 @@ class Image(object):
     def directory(self, index):
         if index >= self.dirs:
             return 0, 0
-        at = self.opt + 96 + 8 * index
+        at = self.opt + self.table + 8 * index
         return u32(self.data, at), u32(self.data, at + 4)
 
     def offset(self, rva, size):
@@ -187,17 +211,29 @@ class Image(object):
         into.update(self.thunk_names(rva, delta))
 
     def thunk_names(self, rva, delta=0):
-        """Yield names from a null-ended table of PE32 import lookups."""
+        """Yield names from a null-ended table of import lookups (4-byte
+        thunks in PE32, 8-byte in PE32+, whose ordinal flag is bit 63)."""
         while True:
-            entry = u32(self.data, self.offset(rva, 4))
-            if not entry:
+            if self.wide:
+                entry = struct.unpack_from("<Q", self.data, self.offset(rva, 8))[0]
+                flag = entry >> 63
+                entry &= 0x7FFFFFFFFFFFFFFF
+                if not flag and entry >> 31:
+                    raise Fault("import name RVA {:#x} out of range".format(entry))
+                if flag and entry >> 16:
+                    raise Fault("ordinal thunk with bits above the ordinal set: {:#x}".format(entry))
+            else:
+                entry = u32(self.data, self.offset(rva, 4))
+                flag = entry >> 31
+                entry &= 0x7FFFFFFF
+            if not entry and not flag:
                 return
-            if entry & 0x80000000:
+            if flag:
                 yield "#{}".format(entry & 0xFFFF)
             else:
                 self.offset(entry - delta, 2)
                 yield self.string(entry - delta + 2)
-            rva += 4
+            rva += self.step
 
     def import_slots(self):
         """Yield (module and symbol, IAT RVA) for normal and delay imports."""
@@ -216,12 +252,16 @@ class Image(object):
         empty = True
         for index, symbol in enumerate(self.thunk_names(table, delta)):
             empty = False
-            yield (module, symbol), address + 4 * index if address else None
+            yield (module, symbol), address + self.step * index if address else None
         if empty:
             yield (module, None), None
 
     def highlow_relocations(self):
-        """Yield the RVAs of x86 absolute addresses adjusted by the loader."""
+        """Yield the RVAs of x86 absolute addresses adjusted by the loader.
+        A PE32+ image's code reaches its IAT RIP-relatively, with no
+        relocation, so it has none of these."""
+        if self.wide:
+            return
         rva, length = self.directory(5)
         if not length:
             return
@@ -245,7 +285,25 @@ class Image(object):
             at += size
 
     def indirect_import_branches(self, slots):
-        """Yield (instruction RVA, import) for relocated x86 IAT jumps and calls."""
+        """Yield (instruction RVA, import) for relocated x86 IAT jumps and calls.
+        A PE32+ image's code reaches its IAT by RIP-relative FF 15 and FF 25 with
+        no relocation: every such pair of bytes in an executable section whose
+        target is an IAT slot is read as one (a false reading needs the bytes and
+        an exact slot address, and fails the check, the safe way)."""
+        if self.wide:
+            for start, end in self.executable:
+                at = self.offset(start, end - start)
+                limit = at + (end - start) - 5
+                for opcode in (b"\xff\x15", b"\xff\x25"):
+                    pos = self.data.find(opcode, at, limit)
+                    while pos >= 0:
+                        rva = start + pos - at
+                        target = rva + 6 + struct.unpack_from("<i", self.data, pos + 2)[0]
+                        key = slots.get(target)
+                        if key:
+                            yield rva, key
+                        pos = self.data.find(opcode, pos + 1, limit)
+            return
         for operand in self.highlow_relocations():
             if not any(start <= operand - 2 and operand + 4 <= end
                        for start, end in self.executable):
@@ -387,24 +445,251 @@ def le_fixed(data, le, npages):
     return result
 
 
-def near_branch(code, at):
+def branch_targets(code):
+    """Each target in CODE of an E8 or E9 byte followed by a 32-bit
+    displacement that lands inside CODE, with the offsets of those bytes."""
+    result = {}
+    for found in re.finditer(b"[\xe8\xe9]", bytes(code)):
+        at = found.start()
+        if at + 5 > len(code):
+            break
+        target = at + 5 + struct.unpack_from("<i", code, at + 1)[0]
+        if 0 <= target < len(code):
+            result.setdefault(target, []).append(at)
+    return result
+
+
+# An x86-32 instruction length decoder, for the boundary evidence of a
+# backward branch candidate (near_branch): the one- and two-byte opcode
+# maps of the Intel SDM, volume 2, appendix A, with ModRM, SIB,
+# displacement and immediate sizes, and the operand- and address-size
+# prefixes, and int 20h with the dword that follows it in a VxD as one
+# instruction. An opcode it does not know ends the decoding with no answer.
+
+X86_PREFIXES = {0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3}
+
+
+def x86_modrm_length(code, at, addr16):
+    """Bytes of the ModRM byte at AT and what follows it (SIB, displacement)."""
+    if at >= len(code):
+        return None
+    m = code[at]
+    mod, rm = m >> 6, m & 7
+    if mod == 3:
+        return 1
+    if addr16:
+        if mod == 0:
+            return 3 if rm == 6 else 1
+        return 2 if mod == 1 else 3
+    n = 1
+    if rm == 4:
+        if at + 1 >= len(code):
+            return None
+        n += 1
+        if mod == 0 and (code[at + 1] & 7) == 5:
+            return n + 4
+    if mod == 0:
+        return n + 4 if rm == 5 else n
+    return n + (1 if mod == 1 else 4)
+
+
+def x86_one_byte(op):
+    """(has ModRM, immediate kind) for a one-byte opcode, or None. Immediate
+    kinds: 0 none, 'b' 1, 'w' 2, 'z' 2 or 4, 'a' address, 'p' far pointer,
+    'e' 2+1 (enter), 'f' F6/F7 group."""
+    if op < 0x40:
+        low = op & 7
+        if op in (0x0F, 0x26, 0x2E, 0x36, 0x3E):
+            return None
+        if low < 4:
+            return (True, 0)
+        if low == 4:
+            return (False, 'b')
+        if low == 5:
+            return (False, 'z')
+        return (False, 0)
+    if op < 0x60:
+        return (False, 0)
+    table = {
+        0x60: (False, 0), 0x61: (False, 0), 0x62: (True, 0), 0x63: (True, 0),
+        0x68: (False, 'z'), 0x69: (True, 'z'), 0x6A: (False, 'b'), 0x6B: (True, 'b'),
+        0x80: (True, 'b'), 0x81: (True, 'z'), 0x82: (True, 'b'), 0x83: (True, 'b'),
+        0x9A: (False, 'p'), 0xA8: (False, 'b'), 0xA9: (False, 'z'),
+        0xC0: (True, 'b'), 0xC1: (True, 'b'), 0xC2: (False, 'w'), 0xC3: (False, 0),
+        0xC4: (True, 0), 0xC5: (True, 0), 0xC6: (True, 'b'), 0xC7: (True, 'z'),
+        0xC8: (False, 'e'), 0xC9: (False, 0), 0xCA: (False, 'w'), 0xCB: (False, 0),
+        0xCC: (False, 0), 0xCD: (False, 'b'), 0xCE: (False, 0), 0xCF: (False, 0),
+        0xD4: (False, 'b'), 0xD5: (False, 'b'), 0xD6: (False, 0), 0xD7: (False, 0),
+        0xE8: (False, 'z'), 0xE9: (False, 'z'), 0xEA: (False, 'p'), 0xEB: (False, 'b'),
+        0xF1: (False, 0), 0xF4: (False, 0), 0xF5: (False, 0), 0xF6: (True, 'f'), 0xF7: (True, 'f'),
+        0xFE: (True, 0), 0xFF: (True, 0),
+    }
+    if op in table:
+        return table[op]
+    if 0x6C <= op <= 0x6F or 0x90 <= op <= 0x99 or 0x9B <= op <= 0x9F or 0xA4 <= op <= 0xA7 \
+            or 0xAA <= op <= 0xAF or 0xEC <= op <= 0xEF or 0xF8 <= op <= 0xFD:
+        return (False, 0)
+    if 0x70 <= op <= 0x7F or 0xB0 <= op <= 0xB7 or 0xE0 <= op <= 0xE7:
+        return (False, 'b')
+    if 0xB8 <= op <= 0xBF:
+        return (False, 'z')
+    if 0x84 <= op <= 0x8F or 0xD0 <= op <= 0xD3 or 0xD8 <= op <= 0xDF:
+        return (True, 0)
+    if 0xA0 <= op <= 0xA3:
+        return (False, 'a')
+    return None
+
+
+def x86_two_byte(op):
+    """(has ModRM, immediate kind) for 0F OP, or None."""
+    if 0x80 <= op <= 0x8F:
+        return (False, 'z')
+    if op in (0x06, 0x08, 0x09, 0x0B, 0x30, 0x31, 0x32, 0x33, 0x77, 0xA0, 0xA1, 0xA2, 0xA8, 0xA9, 0xAA) \
+            or 0xC8 <= op <= 0xCF:
+        return (False, 0)
+    if op in (0x70, 0x71, 0x72, 0x73, 0xA4, 0xAC, 0xBA, 0xC2, 0xC4, 0xC5, 0xC6):
+        return (True, 'b')
+    if op <= 0x03 or 0x10 <= op <= 0x17 or 0x18 <= op <= 0x1F or 0x20 <= op <= 0x23 or 0x28 <= op <= 0x2F \
+            or 0x40 <= op <= 0x6F or 0x74 <= op <= 0x76 or 0x7E <= op <= 0x7F or 0x90 <= op <= 0x9F \
+            or op in (0xA3, 0xA5, 0xAB, 0xAD, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xBB,
+                      0xBC, 0xBD, 0xBE, 0xBF, 0xC0, 0xC1, 0xC3, 0xC7) or 0xD0 <= op <= 0xFE:
+        return (True, 0)
+    return None
+
+
+def x86_length(code, at):
+    """The length of the x86-32 instruction at AT, or None when it is not one
+    this decoder knows."""
+    start, op16, addr16 = at, False, False
+    while at < len(code) and code[at] in X86_PREFIXES:
+        if code[at] == 0x66:
+            op16 = True
+        if code[at] == 0x67:
+            addr16 = True
+        at += 1
+        if at - start > 4:
+            return None
+    if at >= len(code):
+        return None
+    op = code[at]
+    at += 1
+    if op == 0xCD and at < len(code) and code[at] == 0x20 and at - 1 == start:
+        # A VxD service call (VMMCall, VxDCall, VxDJmp): int 20h and the
+        # dword of its device and service, six bytes (DDK vmm.h, VxDCall).
+        return 6 if start + 6 <= len(code) else None
+    if op == 0x0F:
+        if at >= len(code):
+            return None
+        kind = x86_two_byte(code[at])
+        at += 1
+    else:
+        kind = x86_one_byte(op)
+    if kind is None:
+        return None
+    has_modrm, imm = kind
+    reg = None
+    if has_modrm:
+        if at >= len(code):
+            return None
+        reg = (code[at] >> 3) & 7
+        n = x86_modrm_length(code, at, addr16)
+        if n is None:
+            return None
+        at += n
+    z = 2 if op16 else 4
+    if imm == 'b':
+        at += 1
+    elif imm == 'w':
+        at += 2
+    elif imm == 'z':
+        at += z
+    elif imm == 'a':
+        at += 2 if addr16 else 4
+    elif imm == 'p':
+        at += z + 2
+    elif imm == 'e':
+        at += 3
+    elif imm == 'f':
+        if reg in (0, 1):
+            at += 1 if op == 0xF6 else z
+    if at > len(code):
+        return None
+    return at - start
+
+
+def x86_starts_at(code, origin, site):
+    """Whether linear decoding from ORIGIN starts an instruction exactly at
+    SITE; None when an opcode is not known first."""
+    at = origin
+    while at < site:
+        n = x86_length(code, at)
+        if n is None:
+            return None
+        at += n
+    return at == site
+
+
+def near_branch(code, at, targets=None, symbols=None):
     """True when the CD 20 at AT is the low half of the 32-bit displacement of
     a near call or jump (E8 or E9 just before it) that lands inside the object:
     the linker resolves such a branch with no fixup, and a layout can make its
-    displacement read CD 20. Only a backward branch is taken so: the two bytes
-    after CD 20 are FF FF, the service word FFFF that no VxD has. Any other
-    bytes, a forward branch included, stay read as a call, so that the check
-    fails closed on what it cannot tell from a call."""
+    displacement read CD 20.
+
+    A backward branch is taken so when the two bytes after CD 20 are FF FF, the
+    service word FFFF that no VxD has. A backward candidate of 64 KB to 8 MB
+    (service words 7F80h to 7FFEh with the jump bit, a byte match alone not
+    being an instruction boundary) is a branch only when SYMBOLS, the
+    object's symbol offsets from the linker's map, holds its target, the
+    instructions decoded from the nearest symbol at or before the E8 or E9
+    start one there (x86_starts_at), and as a forward one below. Any other candidate, forward or backward, is
+    treated as a branch only when its displacement is at least 64 KB and
+    less than 8 MB either way,
+    its target is inside the object, and a different E8 or E9 byte in the
+    object has a signed 32-bit displacement to the same target (TARGETS is
+    branch_targets(CODE), made when not given). Otherwise the candidate is
+    retained as a VxD call.
+
+    The scan does not validate instruction boundaries or check the
+    corroborating bytes for fixups. A genuine int 20h can still be mistaken
+    for a branch if it meets these conditions: one of service 1 to 7Fh whose
+    preceding E8 or E9 byte ends another instruction (an immediate, or a
+    displacement such as [ebp-18h]). No list is consulted, since a list must
+    not decide what an instruction is."""
     if at < 1 or code[at - 1] not in (0xE8, 0xE9) or at + 6 > len(code):
         return False
-    if code[at + 2:at + 4] != bytes((0xFF, 0xFF)):
+    disp = struct.unpack_from("<i", code, at)[0]
+    target = at + 4 + disp
+    if not 0 <= target < len(code):
         return False
-    target = at + 4 + struct.unpack_from("<i", code, at)[0]
-    return 0 <= target < len(code)
+    if code[at + 2:at + 4] == bytes((0xFF, 0xFF)):
+        return True
+    if not (0x10000 <= disp < 0x800000 or -0x800000 <= disp < -0x10000):
+        return False
+    if disp < 0:
+        if symbols is None or target not in symbols:
+            return False
+        origins = [s for s in symbols if s <= at - 1]
+        if not origins or not x86_starts_at(code, max(origins), at - 1):
+            return False
+    if targets is None:
+        targets = branch_targets(code)
+    return any(other != at - 1 for other in targets.get(target, ()))
 
 
-def le_imports(data, le):
-    """The (vxd-DDDD, SSSS) services an LE VxD calls by int 20h."""
+def map_symbols(text):
+    """The symbol offsets of a JWlink map, {object number: {offset}}, from its
+    memory map lines "OOOO:XXXXXXXX[*+] name"."""
+    result = {}
+    for line in text.splitlines():
+        found = re.match(r"([0-9a-fA-F]{4}):([0-9a-fA-F]{8})[*+ ] +\S", line)
+        if found:
+            result.setdefault(int(found.group(1), 16), set()).add(int(found.group(2), 16))
+    return result
+
+
+def le_imports(data, le, hook_targets=False, symbols=None):
+    """The (vxd-DDDD, SSSS) services an LE VxD calls or hooks; SYMBOLS, when
+    given, the linker map's symbol offsets by object number (map_symbols)."""
     if u32(data, le + 0x74):
         raise Fault("an LE image that imports modules, which this check does not read")
     npages, psize = u32(data, le + 0x14), u32(data, le + 0x28)
@@ -441,22 +726,34 @@ def le_imports(data, le):
             for offset, length in fixed.get(page, ()):
                 written.update(range(len(code) + offset, len(code) + offset + length))
             code += data[start:start + size]
+        targets = None
         at = code.find(b"\xcd\x20")
         while at >= 0:
-            if at + 6 <= len(code) and not written.intersection(range(at, at + 6))                     and not near_branch(code, at):
+            if targets is None and code[at - 1:at] in (b"\xe8", b"\xe9"):
+                targets = branch_targets(code)
+            if at + 6 <= len(code) and not written.intersection(range(at, at + 6)) \
+                    and not near_branch(code, at, targets, None if symbols is None else symbols.get(k + 1, set())):
                 service, device = struct.unpack_from("<HH", code, at + 2)
                 result.add(("vxd-{:04x}".format(device), "{:04x}".format(service & 0x7FFF)))
+                # WKW120 loads EAX with the service and ESI with its
+                # HOOK_PROC entry immediately before Hook_Device_Service.
+                if (hook_targets and (device, service) == (1, 0x90) and at >= 10
+                        and code[at - 10] == 0xb8 and code[at - 5] == 0xbe
+                        and not written.intersection(range(at - 10, at - 5))):
+                    target, owner = struct.unpack_from("<HH", code, at - 9)
+                    if owner == 0x33:  # CONFIGMG
+                        result.add(("vxd-{:04x}".format(owner), "{:04x}".format(target)))
             at = code.find(b"\xcd\x20", at + 1)
     return result
 
 
-def imports(data):
+def imports(data, hook_targets=False, symbols=None):
     """Return the set of (module in lower case, name or #ordinal) imported."""
     head, sig = new_header(data)
     if sig == b"NE":
         return ne_imports(data, head)
     if sig == b"LE":
-        return le_imports(data, head)
+        return le_imports(data, head, hook_targets, symbols)
     result = {key for key, _ in Image(data).import_slots()}
     # Keep lists by name when a documented ordinal denotes the same export.
     return {(module, KNOWN_ORDINAL_ALIASES.get((module, int(name[1:])), name)
@@ -517,9 +814,9 @@ def check_data_imports(data, found, declared, systems, list_name):
         if key in declared:
             if address is None:
                 raise Fault("DATA import {}!{} has no IAT slot".format(*key))
-            image.offset(address, 4)
+            image.offset(address, image.step)
             slots[address] = key
-    if slots and not image.directory(5)[1]:
+    if slots and not image.wide and not image.directory(5)[1]:
         raise Fault("DATA import bindings cannot be checked without base relocations")
     for rva, key in image.indirect_import_branches(slots):
         raise Fault("DATA import {}!{} has an IAT branch at RVA {:#x}".format(*key, rva))
@@ -564,12 +861,105 @@ def list_own(text):
     return own
 
 
-def check_systems(rows, systems, catalog, own=()):
+HOSTED_NOTE = re.compile(r"(?<![\w-])hosted:(\S*)(?:\s+(\S+))?")
+ROUTE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+def list_hosted(text):
+    """The rows whose notes carry "hosted: <route>[,<route>...]": a name a
+    route of this project supplies to the image on the systems the route
+    serves, where those systems' own catalogs lack it (design record 0101,
+    section 5). Returns {(module in lower case, name): (route, ...)}."""
+    hosted = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        row, *rest = line.split(None, 1)
+        notes = rest[0] if rest else ""
+        marks = re.findall(r"(?<![\w-])hosted\s*:", notes, re.IGNORECASE)
+        if not marks:
+            continue
+        found = HOSTED_NOTE.findall(notes)
+        if len(marks) != 1 or len(found) != 1 or found[0][0] or not found[0][1]:
+            raise Fault("line {}: malformed hosted note (hosted: <route>[,<route>...])".format(number))
+        routes = found[0][1].split(",")
+        if len(set(routes)) != len(routes) or not all(ROUTE_NAME.fullmatch(r) for r in routes):
+            raise Fault("line {}: empty, repeated or invalid route in hosted note".format(number))
+        module, _, name = row.partition("!")
+        if module.lower().startswith("vxd-") or name.startswith("#"):
+            raise Fault("line {}: a hosted row must be a named PE import".format(number))
+        hosted[(module.lower(), name)] = tuple(routes)
+    return hosted
+
+
+def parse_route(text, where):
+    """A route listing: one "# serves: <system> ..." line naming the systems
+    the route serves, then the MODULE!SYMBOL rows its resolver table holds."""
+    serves, names = None, set()
+    for line in text.splitlines():
+        line = line.strip()
+        if re.match(r"^#\s*serves\s*:", line, re.IGNORECASE):
+            if not line.startswith("# serves: ") or serves is not None:
+                raise Fault("malformed or repeated serves line in " + where)
+            serves = line[len("# serves: "):].split()
+            if not serves or len(set(serves)) != len(serves) or not all(
+                    re.fullmatch(r"[a-z0-9-]+", s) for s in serves):
+                raise Fault("empty, repeated or invalid system in " + where)
+            continue
+        if not line or line.startswith("#"):
+            continue
+        module, bang, name = line.partition("!")
+        if not bang or not module or not name or len(line.split()) != 1 or "!" in name:
+            raise Fault("malformed route row {!r} in {}".format(line, where))
+        key = (module.lower(), name)
+        if key in names:
+            raise Fault("route row {} repeated in {}".format(line, where))
+        names.add(key)
+    if serves is None:
+        raise Fault("no serves line in " + where)
+    return frozenset(serves), names
+
+
+def disk_routes(root):
+    def read(route):
+        path = os.path.join(root, "routes", route + ".names")
+        if not os.path.isfile(path):
+            return None
+        with open(path, "rb") as handle:
+            return parse_route(handle.read().decode("ascii"), path)
+    return read
+
+
+def check_systems(rows, systems, catalog, own=(), hosted=None, routes=None):
     """catalog(system, filename) returns names, or None for a missing file.
-    A row of a module in own is not held to the catalogs."""
+    A row of a module in own is not held to the catalogs. A hosted row
+    (hosted maps a row to its routes; routes(route) returns (serves, names)
+    or None) is held, for each system a named route serves, to every such
+    route's listing instead of the system's catalog, and to the catalog for
+    every other system."""
+    hosted = hosted or {}
+    listings = {}
+    for key, named in sorted(hosted.items()):
+        if key not in rows:
+            raise Fault("hosted note on a row the list does not hold: {}!{}".format(*key))
+        if key[0] in own:
+            raise Fault("an own module's row cannot be hosted: {}!{}".format(*key))
+        for route in named:
+            if route not in listings:
+                listing = routes(route) if routes else None
+                if listing is None:
+                    raise Fault("no listing for route " + route)
+                listings[route] = listing
     for system in systems:
         for module, name in sorted(rows):
             if module in own:
+                continue
+            serving = [r for r in hosted.get((module, name), ()) if system in listings[r][0]]
+            if serving:
+                for route in serving:
+                    if (module, name) not in listings[route][1]:
+                        raise Fault("route {} serves {} but lacks {}!{}".format(route, system, module, name))
                 continue
             files = {"ndis.sys": "ndis.exp", "usbd.sys": "usbd.exp", "ks.sys": "ks.exp",
                      "ntoskrnl.exe": "ntoskrnl.exp", "hal.dll": "hal.exp"}
@@ -616,19 +1006,29 @@ def compare(imported, allowed):
     return faults
 
 
-def list_names(path, nt3_variant):
+def list_names(path, nt3_variant, wide=False):
     folder = os.path.basename(os.path.dirname(os.path.abspath(path))).lower()
     name = os.path.basename(path).lower()
     if name == "wdmhostf.sys":
         return ("wdmhost.sys.allow",)
     if name in NT3_WIZARDS and (folder == "nt3" or (folder == "fail" and nt3_variant == "ndis")):
-        prefix = "nt3-wpa-" if nt3_variant == "wpa" and name in NT3_WPA_LISTS else "nt3-"
+        prefix = "nt3-"
+        if nt3_variant == "wpa" and name in NT3_WPA_LISTS:
+            prefix = "nt3-wpa-"
+        elif nt3_variant == "ndis" and name in NT3_NDIS_LISTS:
+            prefix = "nt3-ndis-"
         return (prefix + name + ".allow",)
-    return (folder + "-" + name + ".allow", name + ".allow")
+    names = (folder + "-" + name + ".allow", name + ".allow")
+    if not wide:
+        return names
+    amd64 = ("x64-" + name + ".allow", name + ".amd64.allow")
+    if name in ("wdf01000.sys", "wkwdfh.sys", "wkwdfb.sys"):
+        return amd64
+    return amd64 + names
 
 
-def list_for(path, lists, nt3_variant):
-    for candidate in list_names(path, nt3_variant):
+def list_for(path, lists, nt3_variant, wide=False):
+    for candidate in list_names(path, nt3_variant, wide):
         full = os.path.join(lists, candidate)
         if os.path.isfile(full):
             return full
@@ -639,7 +1039,7 @@ def list_for(path, lists, nt3_variant):
 
 def make_pe(table=None, delay=None, machine=0x14C, cut=0, va=False, dirs=16,
             import_size=None, delay_size=None):
-    """Build a small PE32 image in memory. table and delay map a module name
+    """Build a small PE32 image (PE32+ for machine 0x8664) in memory. table and delay map a module name
     to its list of names (a str) and ordinals (an int). va writes the delay
     import table in its old form, with VAs; dirs is the header's count of
     data directories; import_size and delay_size replace a directory's size;
@@ -649,13 +1049,19 @@ def make_pe(table=None, delay=None, machine=0x14C, cut=0, va=False, dirs=16,
     struct.pack_into("<I", data, 0x3C, 0x40)
     data[0x40:0x44] = b"PE\0\0"
     struct.pack_into("<HH", data, 0x44, machine, 1)
-    struct.pack_into("<H", data, 0x54, 224)
+    wide = machine == 0x8664
+    first = 112 if wide else 96
+    struct.pack_into("<H", data, 0x54, first + 128)
     opt = 0x58
-    struct.pack_into("<H", data, opt, 0x10B)
-    struct.pack_into("<I", data, opt + 28, 0x10000)
+    struct.pack_into("<H", data, opt, 0x20B if wide else 0x10B)
+    if wide:
+        struct.pack_into("<Q", data, opt + 24, 0x10000)
+    else:
+        struct.pack_into("<I", data, opt + 28, 0x10000)
     struct.pack_into("<I", data, opt + 60, 0x200)
-    struct.pack_into("<I", data, opt + 92, dirs)
-    sect = opt + 224
+    struct.pack_into("<I", data, opt + first - 4, dirs)
+    sect = opt + first + 128
+    step = 8 if wide else 4
     # One section: RVA 0x1000, raw at 0x200, 0x200 bytes.
     struct.pack_into("<IIII", data, sect + 8, 0x200, 0x1000, 0x200, 0x200)
     heap = [0x1100]
@@ -670,10 +1076,11 @@ def make_pe(table=None, delay=None, machine=0x14C, cut=0, va=False, dirs=16,
         rvas = []
         for item in names:
             if isinstance(item, int):
-                rvas.append(0x80000000 | item)
+                rvas.append((1 << (step * 8 - 1)) | item)
             else:
                 rvas.append(base + put(b"\0\0" + item.encode("ascii") + b"\0"))
-        return put(struct.pack("<{}I".format(len(rvas) + 1), *(rvas + [0])))
+        return put(struct.pack("<{}{}".format(len(rvas) + 1, "Q" if wide else "I"),
+                               *(rvas + [0])))
 
     if table:
         descs = []
@@ -681,7 +1088,7 @@ def make_pe(table=None, delay=None, machine=0x14C, cut=0, va=False, dirs=16,
             descs.append((thunk_table(names), put(module.encode("ascii") + b"\0")))
         blob = b"".join(struct.pack("<5I", t, 0, 0, n, t) for t, n in descs) + bytes(20)
         size = len(blob) if import_size is None else import_size
-        struct.pack_into("<II", data, opt + 96 + 8, 0x1000, size)
+        struct.pack_into("<II", data, opt + first + 8, 0x1000, size)
         data[0x200:0x200 + len(blob)] = blob
     if delay:
         base = 0x10000 if va else 0
@@ -692,7 +1099,7 @@ def make_pe(table=None, delay=None, machine=0x14C, cut=0, va=False, dirs=16,
                         for t, n in descs) + bytes(32)
         at = put(blob)
         size = len(blob) if delay_size is None else delay_size
-        struct.pack_into("<II", data, opt + 96 + 8 * 13, at, size)
+        struct.pack_into("<II", data, opt + first + 8 * 13, at, size)
     if cut:
         del data[-cut:]
     return bytes(data)
@@ -709,6 +1116,20 @@ def make_data_pe(name, branch=False):
     struct.pack_into("<IIHH", data, 0x280, 0x1000, 12, 0x3042, 0)
     struct.pack_into("<2sI", data, 0x240, b"\xff\x25" if branch else b"\x8b\x0d",
                      image.base + slot)
+    return bytes(data)
+
+
+def make_data_pe64(name, branch=False):
+    """The PE32+ form of make_data_pe: a RIP-relative load of the IAT slot, or an altered copy
+    with a RIP-relative jump through it."""
+    data = bytearray(make_pe({"ntoskrnl.exe": [name]}, machine=0x8664))
+    image = Image(data)
+    _, slot = next(image.import_slots())
+    struct.pack_into("<I", data, image.opt + 240 + 36, 0x60000020)
+    rva = 0x1040
+    at = rva - 0x1000 + 0x200
+    code = b"\xff\x25" if branch else b"\x8b\x0d"
+    data[at:at + 6] = code + struct.pack("<i", slot - (rva + 6))
     return bytes(data)
 
 
@@ -794,6 +1215,55 @@ def outcome(function):
         return "fault"
 
 
+CALLS = b"\x90\xcd\x20\x0e\x00\x01\x00\x90\xcd\x20\x46\x81\x01\x00\xc3"
+
+
+def forward(op, high, corroborated):
+    """An LE image whose call or jump OP at offset 15 has the displacement
+    HIGH:20CDh. The bytes after OP encode an apparent int 20h for device 4489h
+    with service HIGH; when CORROBORATED, another call at offset 40 reaches the
+    same target."""
+    disp = (high << 16) | 0x20CD
+    target = 20 + disp
+    code = bytearray(CALLS + bytes((op,)) + struct.pack("<I", disp) + bytes((0x89, 0x44, 0x24, 0x10)))
+    code += bytes(40 - len(code))
+    if corroborated:
+        code += bytes((0xE8,)) + struct.pack("<i", target - 45)
+    code += bytes(target + 16 - len(code))
+    return make_le(bytes(code), psize=len(code), pad=0)
+
+
+def backward(op, high, corroborated, mapped=True, before=b""):
+    """An LE image whose call or jump OP at offset 1E000h has the displacement
+    HIGH:20CDh, HIGH of FF80h to FFFEh, a branch back past 64 KB. The bytes
+    after OP encode an apparent int 20h for device 4489h with service HIGH
+    (its jump bit set apart); when CORROBORATED, another call at offset 40
+    reaches the same target; BEFORE, instructions that end just before OP, the
+    decoding reaching their first byte. Returns the
+    image and, when MAPPED, the map's symbols with the target among them,
+    else no map."""
+    at = 0x1E000
+    disp = struct.unpack("<i", struct.pack("<I", (high << 16) | 0x20CD))[0]
+    target = at + 5 + disp
+    assert 45 < target < at
+    code = bytearray(CALLS)
+    code += bytes(40 - len(code))
+    code += bytes((0xE8,)) + struct.pack("<i", (target - 45) if corroborated else 0x100)
+    code += bytes(at - len(code))
+    if before:
+        code[at - len(before):at] = before
+    code += bytes((op,)) + struct.pack("<i", disp) + bytes((0x89, 0x44, 0x24, 0x10))
+    code += bytes(16)
+    symbols = map_symbols("0001:{:08x}  _Target\n0001:00000000* _Start\n".format(target)) if mapped else None
+    return make_le(bytes(code), psize=len(code), pad=0), symbols
+
+
+def cng_backward(before):
+    """backward(E8, FFFEh, corroborated, mapped, BEFORE) as imports' arguments."""
+    image, symbols = backward(0xE8, 0xFFFE, True, before=before)
+    return image, False, symbols
+
+
 def self_test():
     """Run the cases; return the number that gave the wrong result."""
     lx = bytearray(make_pe())
@@ -863,12 +1333,65 @@ def self_test():
          lambda: outcome(lambda: imports(make_ne([(1, 1, 5)])[:0x212])), "fault"),
         ("an LE image: a VxDCall and a VxDJmp",
          lambda: imports(make_le(calls)), {("vxd-0001", "000e"), ("vxd-0001", "0146")}),
+        ("an LE Hook_Device_Service call also names the service being hooked",
+         lambda: imports(make_le(bytes.fromhex("b8 0e 00 33 00 be 00 01 00 00 cd 20 90 00 01 00")),
+                         hook_targets=True),
+         {("vxd-0001", "0090"), ("vxd-0033", "000e")}),
         ("an LE image: an int 20h whose bytes a fixup writes is no call",
          lambda: imports(make_le(relocated, fixups=at_address)), two),
         ("the same bytes with no fixup there are read as a call",
          lambda: imports(make_le(relocated)), two | {("vxd-c300", "02bc")}),
         ("an int 20h that is the displacement of a near call into the object is no call",
          lambda: imports(make_le(bytes(0xE000) + calls + bytes((0xE8, 0xCD, 0x20, 0xFF, 0xFF, 0x39, 0x5D)) + bytes(0x100), psize=0x10000, pad=0x10000)), two),
+        ("a forward near call whose displacement reads CD 20 and that another call matches is no call",
+         lambda: imports(forward(0xE8, 0x0001, True)), two),
+        ("the same with a jump (E9) is no call",
+         lambda: imports(forward(0xE9, 0x0001, True)), two),
+        ("the same with displacement 0x7F20CD is no call",
+         lambda: imports(forward(0xE8, 0x007F, True)), two),
+        ("the same with displacement 0x8020CD is read as a call",
+         lambda: imports(forward(0xE8, 0x0080, True)), two | {("vxd-4489", "0080")}),
+        ("the same under 64 KB (service word 0) is read as a call",
+         lambda: imports(forward(0xE8, 0x0000, True)), two | {("vxd-4489", "0000")}),
+        ("a forward branch no other call matches is read as a call",
+         lambda: imports(forward(0xE8, 0x0001, False)), two | {("vxd-4489", "0001")}),
+        ("a backward near call past 64 KB whose displacement reads CD 20, that another call matches and whose target the map names is no call",
+         lambda: imports(backward(0xE8, 0xFFFE, True)[0], symbols=backward(0xE8, 0xFFFE, True)[1]), two),
+        ("the same with a jump (E9) is no call",
+         lambda: imports(backward(0xE9, 0xFFFE, True)[0], symbols=backward(0xE9, 0xFFFE, True)[1]), two),
+        ("the same with no map is read as a call",
+         lambda: imports(backward(0xE8, 0xFFFE, True, mapped=False)[0]), two | {("vxd-4489", "7ffe")}),
+        ("the same with a map not naming the target is read as a call",
+         lambda: imports(backward(0xE8, 0xFFFE, True)[0], symbols=map_symbols("0001:00000000  _Start\n")),
+         two | {("vxd-4489", "7ffe")}),
+        ("a backward branch past 64 KB no other call matches is read as a call, though the map names its target",
+         lambda: imports(backward(0xE8, 0xFFFE, False)[0], symbols=backward(0xE8, 0xFFFE, False)[1]),
+         two | {("vxd-4489", "7ffe")}),
+        ("the same where the E8 is the immediate of an instruction before it is read as a call",
+         lambda: imports(*cng_backward(bytes((0x90, 0xB0)))), two | {("vxd-4489", "7ffe")}),
+        ("a VxDJmp after a VxD call and mov al, E8h is read as one: the call's dword is no instructions",
+         lambda: imports(*cng_backward(bytes.fromhex("90 cd 20 25 00 01 00 b0"))),
+         two | {("vxd-0001", "0025"), ("vxd-4489", "7ffe")}),
+        ("a backward near call right after a VxD call is a branch, not a VxD call",
+         lambda: imports(*cng_backward(bytes.fromhex("cd 20 4f 00 01 00"))), two | {("vxd-0001", "004f")}),
+        ("the decoder reads int 20h with its dword as six bytes, another int as two",
+         lambda: [x86_length(bytes.fromhex(h), 0) for h in ("cd 20 01 00 01 00", "cd 21", "cd 20 01")], [6, 2, None]),
+        ("the decoder: lengths of a ModRM with SIB and disp32, a 66 immediate, F6 /0 and /2, enter, a 0F jcc",
+         lambda: [x86_length(bytes.fromhex(h), 0) for h in ("8b 84 24 00 01 00 00", "66 b8 34 12", "f6 05 00 00 00 00 01",
+                                                           "f6 d0", "c8 10 00 00", "0f 84 00 00 00 00", "0f 0b", "0f 04")],
+         [7, 4, 7, 2, 4, 6, 2, None]),
+        ("a map's memory map lines are read by object, the rest not",
+         lambda: map_symbols("Segment  Class\n0001:00000010  _A\n0001:00000020* _B\n0002:00000030+ _C\n.text  CODE  AUTO  0001:0003c930   000041e8\n"),
+         {1: {0x10, 0x20}, 2: {0x30}}),
+        ("an int 20h after the end of an immediate (8B 45 E8) with no other call is read as a call",
+         lambda: imports(make_le(calls + bytes((0x8B, 0x45, 0xE8, 0xCD, 0x20, 0x01, 0x00, 0x89, 0x44, 0x24, 0x10)) + bytes(0x12100), psize=0x20000, pad=0x20000)),
+         two | {("vxd-4489", "0001")}),
+        ("a VxDCall to an unlisted device after an immediate ending in E8, no other call to its target, is reported",
+         lambda: imports(make_le(calls + bytes((0xB8, 0, 0, 0, 0xE8, 0xCD, 0x20, 0x01, 0x00, 0xEF, 0xBE)) + bytes(0x12100), psize=0x20000, pad=0x20000)),
+         two | {("vxd-beef", "0001")}),
+        ("a real VxDCall right after a call is read as a call",
+         lambda: imports(make_le(calls + bytes((0xE8, 0x10, 0x00, 0x00, 0x00, 0xCD, 0x20, 0x01, 0x00, 0x01, 0x00)) + bytes(0x100))),
+         two | {("vxd-0001", "0001")}),
         ("an int 20h after an E8 byte that is the end of an immediate and whose service is 0 is read as a call",
          lambda: imports(make_le(bytes((0xB8, 0, 0, 0, 0xE8, 0xCD, 0x20, 0, 0, 0xEF, 0xBE)) + bytes(0x2100), psize=0x4000, pad=0x4000)),
          {("vxd-beef", "0000")}),
@@ -909,7 +1432,20 @@ def self_test():
         ("an LE page numbered past the file's pages fails",
          lambda: outcome(lambda: imports(make_le(calls, entry=(0, 0, 2, 0), pad=0x2000))), "fault"),
         ("an LX image fails", lambda: outcome(lambda: imports(bytes(lx))), "fault"),
-        ("an amd64 image fails", lambda: outcome(lambda: imports(make_pe(machine=0x8664))), "fault"),
+        ("an ARM image fails", lambda: outcome(lambda: imports(make_pe(machine=0x1C0))), "fault"),
+        ("an amd64 image with a PE32 optional header fails",
+         lambda: outcome(lambda: imports(make_pe(machine=0x8664)[:0x58] + b"\x0b\x01" +
+                                          make_pe(machine=0x8664)[0x5a:])), "fault"),
+        ("a PE32+ image reads its 8-byte thunks, names and ordinals",
+         lambda: imports(make_pe({"NTOSKRNL.exe": ["IoCreateDevice", 7]}, machine=0x8664)),
+         {("ntoskrnl.exe", "IoCreateDevice"), ("ntoskrnl.exe", "#7")}),
+        ("a PE32+ image reads its delay imports",
+         lambda: imports(make_pe({"a.dll": ["F"]}, delay={"B.DLL": ["G"]}, machine=0x8664)),
+         {("a.dll", "F"), ("b.dll", "G")}),
+        ("a PE32+ image's data directory count is checked",
+         lambda: outcome(lambda: imports(make_pe({"a.dll": ["F"]}, dirs=17, machine=0x8664))), "fault"),
+        ("a PE32 image is still read as x86",
+         lambda: imports(make_pe({"a.dll": ["F"]})), {("a.dll", "F")}),
         ("no MZ fails", lambda: outcome(lambda: imports(b"ZM" + bytes(0x3FE))), "fault"),
         ("a truncated file fails",
          lambda: outcome(lambda: imports(make_pe({"a.dll": ["F"]}, cut=0x100))), "fault"),
@@ -933,18 +1469,23 @@ def self_test():
          lambda: compare(imports(make_pe({"A.DLL": ["F"]})), parse_list("a.Dll!F\r\n")), []),
         ("NT3 plain wizard has one list",
          lambda: list_names("build/NT3/SETUP.EXE", "plain"), ("nt3-setup.exe.allow",)),
-        ("NT3 NDIS wizard shares the plain import surface",
-         lambda: list_names("other/NT3/UNINST.EXE", "ndis"), ("nt3-uninst.exe.allow",)),
+        ("NT3 NDIS Uninstall has its own list",
+         lambda: list_names("other/NT3/UNINST.EXE", "ndis"), ("nt3-ndis-uninst.exe.allow",)),
+        ("NT3 NDIS Info shares the plain list",
+         lambda: list_names("build/NT3/INFO.EXE", "ndis"), ("nt3-info.exe.allow",)),
         ("NT3 WPA wizard has one list",
          lambda: list_names("build/NT3/INFO.EXE", "wpa"), ("nt3-wpa-info.exe.allow",)),
         ("NT3 WPA service helper shares the plain import surface",
          lambda: list_names("build/NT3/NTSVC.EXE", "wpa"), ("nt3-ntsvc.exe.allow",)),
         ("NT3 NDIS failure fixture shares the NDIS wizard list",
-         lambda: list_names("build/FAIL/SETUP.EXE", "ndis"), ("nt3-setup.exe.allow",)),
+         lambda: list_names("build/FAIL/SETUP.EXE", "ndis"), ("nt3-ndis-setup.exe.allow",)),
         ("FAIL is special only for the NDIS cycle",
          lambda: list_names("build/FAIL/SETUP.EXE", "plain"), ("fail-setup.exe.allow", "setup.exe.allow")),
         ("non-NT3 folders keep their lookup with a variant",
          lambda: list_names("build/DESKTOP/SETUP.EXE", "wpa"), ("desktop-setup.exe.allow", "setup.exe.allow")),
+        ("the USBD detector uses the detect folder list",
+         lambda: list_names("build/detect/WKDUSBP.SYS", "plain"),
+         ("detect-wkdusbp.sys.allow", "wkdusbp.sys.allow")),
         ("helper rollback host uses the ordinary host list",
          lambda: list_names("build/WDMHOSTF.SYS", "plain"), ("wdmhost.sys.allow",)),
     ]
@@ -978,8 +1519,69 @@ def self_test():
         ("own repeated fails", lambda: outcome(lambda: list_own("# own: a.sys a.sys")), "fault"),
         ("own line repeated fails", lambda: outcome(lambda: list_own("# own: a.sys\n# own: b.sys")), "fault"),
     ]
-    def data_case(name, note, branch=False, systems=(), list_name="fixture.sys.allow"):
-        data = make_data_pe(name, branch)
+    # Hosted rows (design record 0101, section 5): a route listing serves
+    # system "old", whose catalog lacks G; "new" has G natively.
+    krows = {("ntoskrnl.exe", "F"), ("ntoskrnl.exe", "G")}
+    kcat = lambda s, f: ({"F", "G"} if s == "new" else {"F"}) if f == "ntoskrnl.exp" else None
+    route_ok = lambda r: (frozenset(["old"]), {("ntoskrnl.exe", "G")}) if r == "host" else None
+    route_lacks = lambda r: (frozenset(["old"]), {("ntoskrnl.exe", "F")}) if r == "host" else None
+    route_elsewhere = lambda r: (frozenset(["other"]), {("ntoskrnl.exe", "G")}) if r == "host" else None
+    hg = {("ntoskrnl.exe", "G"): ("host",)}
+    cases += [
+        ("hosted parsed", lambda: list_hosted("ntoskrnl.exe!G  hosted: host,vmm  why\r\nntoskrnl.exe!F\r\n"),
+         {("ntoskrnl.exe", "G"): ("host", "vmm")}),
+        ("hosted after DATA parsed", lambda: list_hosted("ntoskrnl.exe!S DATA a cell; hosted: vmm\r\n"),
+         {("ntoskrnl.exe", "S"): ("vmm",)}),
+        ("hosted without route fails", lambda: outcome(lambda: list_hosted("ntoskrnl.exe!G hosted:\r\n")), "fault"),
+        ("hosted without space fails", lambda: outcome(lambda: list_hosted("ntoskrnl.exe!G hosted:host\r\n")), "fault"),
+        ("hosted capitalised fails", lambda: outcome(lambda: list_hosted("ntoskrnl.exe!G Hosted: host\r\n")), "fault"),
+        ("hosted twice fails", lambda: outcome(lambda: list_hosted("ntoskrnl.exe!G hosted: a hosted: b\r\n")), "fault"),
+        ("hosted repeated route fails", lambda: outcome(lambda: list_hosted("ntoskrnl.exe!G hosted: a,a\r\n")), "fault"),
+        ("hosted empty route fails", lambda: outcome(lambda: list_hosted("ntoskrnl.exe!G hosted: a,\r\n")), "fault"),
+        ("a word ending in hosted is no note", lambda: list_hosted("ntoskrnl.exe!G unhosted: here\r\n"), {}),
+        ("a hyphenated hosted is no note", lambda: list_hosted("ntoskrnl.exe!G not-hosted: here\r\n"), {}),
+        ("a hyphenated hosted beside a note is not read",
+         lambda: list_hosted("ntoskrnl.exe!G hosted: a not-hosted: b\r\n"), {("ntoskrnl.exe", "G"): ("a",)}),
+        ("route listing comment on serving parsed",
+         lambda: parse_route("# serves: a\r\n# serves as the host\r\nx.sys!G\r\n", "t"),
+         (frozenset(["a"]), {("x.sys", "G")})),
+        ("hosted ordinal fails", lambda: outcome(lambda: list_hosted("ntoskrnl.exe!#5 hosted: a\r\n")), "fault"),
+        ("a hosted row passes where its route serves", lambda: check_systems(krows, ["old", "new"], kcat, (), hg, route_ok), None),
+        ("a hosted row fails where its route lacks it",
+         lambda: outcome(lambda: check_systems(krows, ["old"], kcat, (), hg, route_lacks)), "fault"),
+        ("a hosted row stays held to the catalog where no route serves",
+         lambda: outcome(lambda: check_systems(krows, ["old"], kcat, (), hg, route_elsewhere)), "fault"),
+        ("a row without the note stays held to the catalog",
+         lambda: outcome(lambda: check_systems(krows, ["old"], kcat, (), {}, route_ok)), "fault"),
+        ("a hosted row names a route with no listing",
+         lambda: outcome(lambda: check_systems(krows, ["new"], kcat, (), {("ntoskrnl.exe", "G"): ("none",)}, route_ok)), "fault"),
+        ("every serving route must hold a hosted row",
+         lambda: outcome(lambda: check_systems(krows, ["old"], kcat, (), {("ntoskrnl.exe", "G"): ("host", "two")},
+                                               lambda r: route_ok(r) if r == "host" else route_lacks("host"))), "fault"),
+        ("a hosted note on an own module fails",
+         lambda: outcome(lambda: check_systems({("own.sys", "F")}, ["old"], kcat, ["own.sys"],
+                                               {("own.sys", "F"): ("host",)}, route_ok)), "fault"),
+        ("route listing parsed", lambda: parse_route("# serves: nt31 nt4\r\nNTOSKRNL.EXE!G\r\n", "t"),
+         (frozenset(["nt31", "nt4"]), {("ntoskrnl.exe", "G")})),
+        ("route listing without serves fails", lambda: outcome(lambda: parse_route("a.sys!G\r\n", "t")), "fault"),
+        ("route listing serves repeated fails",
+         lambda: outcome(lambda: parse_route("# serves: a\r\n# serves: b\r\n", "t")), "fault"),
+        ("route listing row repeated fails",
+         lambda: outcome(lambda: parse_route("# serves: a\r\nx.sys!G\r\nX.SYS!G\r\n", "t")), "fault"),
+        ("route listing row with notes fails",
+         lambda: outcome(lambda: parse_route("# serves: a\r\nx.sys!G note\r\n", "t")), "fault"),
+    ]
+    def bad_ordinal64():
+        data = bytearray(make_pe({"a.dll": [5]}, machine=0x8664))
+        image = Image(data)
+        desc = next(image.descriptors(1, 20))
+        lookup = struct.unpack_from("<I", data, desc)[0]
+        # a bit above the ordinal in the one thunk of the one descriptor
+        struct.pack_into("<Q", data, image.offset(lookup, 8), (1 << 63) | (1 << 20) | 5)
+        return bytes(data)
+
+    def data_case(name, note, branch=False, systems=(), list_name="fixture.sys.allow", make64=False):
+        data = (make_data_pe64 if make64 else make_data_pe)(name, branch)
         declared = set()
         parse_list("ntoskrnl.exe!" + name + note, declared)
         check_data_imports(data, imports(data), declared, systems, list_name)
@@ -999,6 +1601,21 @@ def self_test():
          lambda: data_case("IoFileObjectType", " DATA For file handles"), None),
         ("an altered data load jumps through the IAT",
          lambda: outcome(lambda: data_case("IoFileObjectType", " DATA For file handles", True)), "fault"),
+        ("a PE32+ data load uses the IAT",
+         lambda: data_case("IoFileObjectType", " DATA For file handles", False, make64=True), None),
+        ("an altered PE32+ data load jumps through the IAT",
+         lambda: outcome(lambda: data_case("IoFileObjectType", " DATA For file handles", True, make64=True)), "fault"),
+        ("a PE32+ ordinal thunk with bits above the ordinal fails",
+         lambda: outcome(lambda: imports(bad_ordinal64())), "fault"),
+        ("an amd64 image prefers its architecture list",
+         lambda: list_names("build/b64/WKW69T.SYS", "plain", True),
+         ("x64-wkw69t.sys.allow", "wkw69t.sys.amd64.allow", "b64-wkw69t.sys.allow", "wkw69t.sys.allow")),
+        ("the amd64 KMDF framework requires an architecture list",
+         lambda: list_names("build/amd64/WDF01000.SYS", "plain", True),
+         ("x64-wdf01000.sys.allow", "wdf01000.sys.amd64.allow")),
+        ("the x86 KMDF framework uses its original list",
+         lambda: list_names("build/x86/WDF01000.SYS", "plain"),
+         ("x86-wdf01000.sys.allow", "wdf01000.sys.allow")),
         ("a legacy list keeps its existing scope",
          lambda: data_case("IoFileObjectType", "", list_name="win95-ks.sys.allow"), None),
         ("a non-98 catalog keeps its existing scope",
@@ -1057,7 +1674,14 @@ def main(argv):
         try:
             with open(path, "rb") as handle:
                 data = handle.read()
-                found = imports(data)
+            symbols = None
+            mapped = os.path.splitext(path)[0] + ".map"
+            if os.path.isfile(mapped):
+                with open(mapped, "r", encoding="latin-1") as handle:
+                    symbols = map_symbols(handle.read())
+            found = imports(data, hook_targets=os.path.basename(path).lower() == "wkw120.vxd", symbols=symbols)
+            head, signature = new_header(data)
+            wide = signature == b"PE" and u16(data, head + 4) == 0x8664
         except (OSError, IOError, Fault) as error:
             print("FAIL {}: {}".format(path, error))
             failed += 1
@@ -1067,7 +1691,7 @@ def main(argv):
             for module, name in sorted(found, key=lambda k: (k[0], k[1] or "")):
                 print("{}!{}".format(module, name))
             continue
-        listed = list_for(path, lists, nt3_variant)
+        listed = list_for(path, lists, nt3_variant, wide)
         if listed is None:
             print("FAIL {}: no list in {}".format(path, lists))
             failed += 1
@@ -1079,7 +1703,8 @@ def main(argv):
                 allowed = parse_list(listing, declared)
                 systems = list_systems(listing)
                 check_data_imports(data, found, declared, systems, os.path.basename(listed))
-                check_systems(allowed, systems, disk_catalog(lists), list_own(listing))
+                check_systems(allowed, systems, disk_catalog(lists), list_own(listing),
+                              list_hosted(listing), disk_routes(lists))
         except (OSError, IOError, UnicodeDecodeError, Fault) as error:
             print("FAIL {}: list {}: {}".format(path, os.path.basename(listed), error))
             failed += 1

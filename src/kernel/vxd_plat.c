@@ -11,6 +11,9 @@
 #include "vxd_plat31.h"
 #include "vxd_tree31.h"
 #include "vxd_seh.h"
+#include "vxd_vdmad.h"
+#include "vxd_crashdma.h"
+#include "wdmrtl.h"
 
 /* Values from the Windows 98 SE DDK's VMM.H. */
 #define PG_SYS 1
@@ -24,12 +27,14 @@ PVOID WK_CDECL WkVmmHeapAllocate(ULONG bytes, ULONG flags);
 ULONG WK_CDECL WkVmmHeapFree(PVOID address, ULONG flags);
 PVOID WK_CDECL WkVmmPageAllocate(ULONG pages, ULONG type, ULONG vm, ULONG alignMask, ULONG minPhys,
     ULONG maxPhys, PULONG physical, ULONG flags, PULONG handle);
+ULONG WK_CDECL WkVmmGetPhysPageInfo(ULONG first, ULONG count, ULONG flags);
 ULONG WK_CDECL WkVmmPageFree(ULONG handle, ULONG flags);
 ULONG WK_CDECL WkVmmCopyPageTable(ULONG page, ULONG count, PULONG buffer, ULONG flags);
 ULONG WK_CDECL WkVmmMapPhysToLinear(ULONG physical, ULONG bytes, ULONG flags);
 ULONG WK_CDECL WkVmmLinPageLock(ULONG page, ULONG count, ULONG flags);
 ULONG WK_CDECL WkVmmLinPageUnLock(ULONG page, ULONG count, ULONG flags);
 ULONG WK_CDECL WkVmmSystemTime(VOID);
+ULONG WK_CDECL WkVtdInterruptPeriod(VOID);
 ULONG WK_CDECL WkVmmScheduleEvent(VOID);
 VOID WK_CDECL WkVmmCancelEvent(ULONG handle);
 ULONG WK_CDECL WkVmmSetTimeOut(ULONG milliseconds, ULONG which);
@@ -37,6 +42,7 @@ VOID WK_CDECL WkVmmCancelTimeOut(ULONG handle);
 PCSTR WK_CDECL WkVmmConfigDirectory(VOID);
 ULONG WK_CDECL WkVmmGetDdb(PCSTR name);
 ULONG WK_CDECL WkVmmGetVersion(VOID);
+LONG WK_CDECL WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
 ULONG WK_CDECL WkVmmCreateSemaphore(ULONG tokens);
 VOID WK_CDECL WkVmmDestroySemaphore(ULONG handle);
 VOID WK_CDECL WkVmmWaitSemaphore(ULONG handle, ULONG flags);
@@ -50,16 +56,30 @@ VOID WK_CDECL WkPlatSwitchStacks(PULONG fromEsp, ULONG toEsp);
 
 static volatile ULONG passEvent, passTimeOut, tickTimeOut;
 static BOOLEAN started, stopping;
-#ifdef WK_CM_TRACE
 static volatile ULONG tickDelivered;
-#endif
+static BOOLEAN logReady;
 static ULONGLONG bootTime;
+static ULONG lastBiasRefresh;
+static BOOLEAN biasRefreshDue, biasAppyPending;
+VOID WK_CDECL WkBiasAppyThunk(unsigned long unused);
+static volatile ULONG fileSemaphore;
+#define WK_BIAS_REFRESH_MS 1000
 static char windowsDirectory[128];
 
 /* ------------------------------------------------------------ time */
 
 ULONG WkPlatMilliseconds(VOID) { return WkVmmSystemTime(); }
-ULONGLONG WkPlatBootSystemTime(VOID) { return bootTime; }
+ULONGLONG WkPlatBootSystemTime(VOID)
+{
+    return bootTime + (WkPlat31IsWindows95() ? WkVxd95BootBias() : 0);
+}
+
+/* VTD.H and BASEDEF.H return CMS (milliseconds). The 10 ms scheduler
+ * increment is a virtual tick, independent of the actual IRQ0 period. */
+ULONG WkPlatTimerIncrement95(VOID)
+{
+    return WkVtdInterruptPeriod() * 10000;
+}
 
 static ULONG cmos(ULONG index)
 {
@@ -144,7 +164,7 @@ static VOID tellFs(VOID)
             fsToldEntries[i] = entries;
             format(line, sizeof(line), "WINWDM: FS at the VMM's %s: %lu of %lu entries another selector, last %lx\r\n",
                 names[i], other, entries, last);
-            WkPlatDebug(line);
+            WkPlatDebugPort(line);
         }
     }
 }
@@ -152,12 +172,36 @@ static VOID tellFs(VOID)
 #define tellFs() ((void)0)
 #endif
 
+static VOID refreshBiasIfDue(VOID)
+{
+    ULONG flags = WkPlatDisable();
+    BOOLEAN due = biasRefreshDue;
+    biasRefreshDue = FALSE;
+    WkPlatRestore(flags);
+    if (due && !stopping) WkVxd95RefreshTimeBias();
+}
+
+VOID WK_CDECL WkBiasAppyRefresh(unsigned long unused)
+{
+    (void)unused;
+    refreshBiasIfDue();
+    biasAppyPending = FALSE;
+}
+
 VOID WK_CDECL WkPlatOnEvent(VOID)
 {
     passEvent = 0;
     tellFs();
     WkSchedPass();
     WkPnpSubmitNative();
+    /* CONFIGMG appy time supplies a native context even on a VWIN32
+     * without the ring-zero file-thread service. */
+    if (biasRefreshDue && !fileSemaphore && !biasAppyPending && !stopping && !WkSchedInPass() &&
+        WkTree && WkTree->CallAtAppyTime) {
+        biasAppyPending = TRUE;
+        if (WkTree->CallAtAppyTime(WkBiasAppyThunk, 0, 0) != WK_CR_SUCCESS)
+            biasAppyPending = FALSE;
+    }
 }
 
 VOID WkPlatArmTimer(ULONG milliseconds)
@@ -178,10 +222,20 @@ VOID WK_CDECL WkPlatOnTimeOut(VOID)
 VOID WK_CDECL WkPlatOnTick(VOID)
 {
     tickTimeOut = stopping ? 0 : WkVmmSetTimeOut(10, 1);
-#ifdef WK_CM_TRACE
+    /* Trace reports the callback delta even if its mask changes mid-wait. */
     ++tickDelivered;
-#endif
     WkSchedTick();
+    if (WkPlat31IsWindows95()) {
+        ULONG now = WkPlatMilliseconds();
+        WkWdmAdjustLookasides(now);
+        if (!stopping && (ULONG)(now - lastBiasRefresh) >= WK_BIAS_REFRESH_MS) {
+            BOOLEAN wake = !biasRefreshDue;
+            lastBiasRefresh = now;
+            biasRefreshDue = TRUE;
+            if (!fileSemaphore) WkPlatRequestPass();
+            else if (wake) WkPlatFileWorkerWake();
+        }
+    }
 }
 
 /* ------------------------------------------------ masking, debug, ports */
@@ -196,7 +250,6 @@ VOID WkPlatRestore(ULONG token)
     if (token & WK_PLAT_INTERRUPT_FLAG) WkCcEnable();
 }
 
-#ifdef WK_CM_TRACE
 ULONG WkPlatTickCount(BOOLEAN *armed)
 {
     ULONG token = WkPlatDisable();
@@ -205,7 +258,6 @@ ULONG WkPlatTickCount(BOOLEAN *armed)
     WkPlatRestore(token);
     return delivered;
 }
-#endif
 
 #if defined(WK_NO_HALT) && !defined(WK_CM_TRACE)
 #error WK_NO_HALT requires WK_CM_TRACE
@@ -245,9 +297,21 @@ BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
 #endif
 }
 
+VOID WkPlatDebugPort(PCSTR text)
+{
+    if (!text) return;
+    while (*text) WkPlatPortWrite(0xe9, 1, (UCHAR)*text++);
+}
+
+VOID WkPlatDebugPair(PCSTR portText, PCSTR ringText)
+{
+    if (ringText && logReady) WkLogWrite(ringText);
+    if (portText) WkPlatDebugPort(portText);
+}
+
 VOID WkPlatDebug(PCSTR text)
 {
-    while (*text) WkPlatPortWrite(0xe9, 1, (UCHAR)*text++);
+    WkPlatDebugPair(text, text);
 }
 
 ULONG WkPlatPortRead(USHORT port, ULONG width)
@@ -271,6 +335,22 @@ VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value)
 /* The VMM heap without HEAPSWAP is locked. */
 PVOID WkPlatAllocate(ULONG bytes) { return bytes ? WkVmmHeapAllocate(bytes, HEAPZEROINIT) : NULL; }
 VOID WkPlatFree(PVOID address) { if (address) WkVmmHeapFree(address, 0); }
+
+/* _GetSysPageCount is undefined on Windows 95. Count populated RAM
+ * during Init_Complete, before the pageable VMM service is needed at run time. */
+static ULONG physicalPages;
+ULONG WkPlatPhysicalPages(VOID) { return physicalPages; }
+
+static ULONG countPhysicalPages(ULONG first, ULONG count, ULONG limit)
+{
+    ULONG state = WkVmmGetPhysPageInfo(first, count, 0), lower;
+    if (state == 2) return count < limit ? count : limit;  /* PHYSINFO_ALL */
+    if (state != 1 || count == 1) return 0;               /* PHYSINFO_SOME */
+    count >>= 1;
+    lower = countPhysicalPages(first, count, limit);
+    if (lower == limit) return lower;
+    return lower + countPhysicalPages(first + count, count, limit - lower);
+}
 
 PVOID WkPlatAllocatePages(ULONG pages, ULONG lowestPage, ULONG highestPage, ULONG alignPages, PULONG handle)
 {
@@ -340,10 +420,15 @@ BOOLEAN WkPlatLockPages(PVOID address, ULONG bytes, BOOLEAN dirty)
     return TRUE;
 }
 
-VOID WkPlatUnlockPages(PVOID address, ULONG bytes)
+BOOLEAN WkPlatTryUnlockPages(PVOID address, ULONG bytes)
 {
     ULONG first, count = spanOf(address, bytes, &first);
-    if (count) WkVmmLinPageUnLock(first, count, 0);
+    return (BOOLEAN)(!count || WkVmmLinPageUnLock(first, count, 0));
+}
+
+VOID WkPlatUnlockPages(PVOID address, ULONG bytes)
+{
+    (void)WkPlatTryUnlockPages(address, bytes);
 }
 
 PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes)
@@ -518,6 +603,38 @@ VOID WkPlatCallerUnlock(ULONG_PTR address, ULONG bytes)
     if (bytes) WkPlatUnlockPages((PVOID)address, bytes);
 }
 
+/* _LinPageLock with PAGEMAPGLOBAL answers the linear address of a global
+ * alias of the pages, valid in every memory context, 0 on failure; the
+ * pages are then checked as WkPlatCallerLock checks them. The unlock names
+ * the alias's page with PAGEMAPGLOBAL, as the Windows 98 DDK's asyncw32 and
+ * ndis3\packet samples unlock a global lock (record 0029, section 3.12). */
+#define WK_PAGEMAPGLOBAL 0x40000000UL
+
+ULONG_PTR WkPlatCallerLockGlobal(ULONG_PTR address, ULONG bytes, BOOLEAN write)
+{
+    ULONG first, count, i, entry, alias, need = WK_PTE_PRESENT | WK_PTE_USER | (write ? WK_PTE_WRITE : 0);
+    if (!bytes || address < WK_ARENA_LOW || bytes > WK_ARENA_HIGH || address > WK_ARENA_HIGH - bytes) return 0;
+    count = spanOf((PVOID)address, bytes, &first);
+    alias = WkVmmLinPageLock(first, count, WK_PAGEMAPGLOBAL | (write ? WK_PAGEMARKDIRTY : 0));
+    if (!alias) return 0;
+    for (i = 0; i < count; ++i) {
+        entry = 0;
+        if (!WkVmmCopyPageTable(first + i, 1, &entry, 0) || (entry & need) != need) {
+            WkVmmLinPageUnLock(alias >> 12, count, WK_PAGEMAPGLOBAL);
+            return 0;
+        }
+    }
+    return alias + (address & 0xfffUL);
+}
+
+VOID WkPlatCallerUnlockGlobal(ULONG_PTR alias, ULONG bytes)
+{
+    ULONG first, count;
+    if (!alias || !bytes) return;
+    count = spanOf((PVOID)alias, bytes, &first);
+    WkVmmLinPageUnLock(first, count, WK_PAGEMAPGLOBAL);
+}
+
 /* A semaphore made with no token: a token left before the wait is not
  * lost. The wait services interrupts and lets the scheduler run others,
  * the file worker's flags (record 0029, section 3.1). */
@@ -540,10 +657,26 @@ static BOOLEAN pagePresent(ULONG page)
     return WkVmmCopyPageTable(page, 1, &entry, 0) && (entry & WK_PTE_PRESENT);
 }
 static ULONG readShared(ULONG address) { return *(const volatile ULONG *)(ULONG_PTR)address; }
+
+/* The descriptor validators' page check (wdmrtl.c) where WINWDM's own frame
+ * cannot take a fault: a page present (_CopyPageTable's P_PRES, as
+ * MmIsAddressValid reads it) or committed (_PageCheckLinRange, Windows 98
+ * DDK VMM.H), which the VMM pages in when it is read, as NT's validator
+ * would page it in. Both take the linear page number. */
+static int descriptorPageReadable(unsigned long page)
+{
+    return pagePresent(page) || WkVmmPageCheckLinRange(page, 1, 0) == 1;
+}
 BOOLEAN WkPlatProcessEnding(ULONG process)
 {
-    if (WkPlatKind() != WK_PLATFORM_95 || WkPlat31VmmVersion() != 0x0400) return FALSE;
+    if (WkPlatKind() != WK_PLATFORM_95 || !WkPlat31IsWindows95()) return FALSE;
     return WkGateProcessObjectEnding(process, pagePresent, readShared);
+}
+
+VOID WK_CDECL WkVxdDestroyThread(ULONG_PTR thread)
+{
+    WkSchedReapProcesses(WkPlatProcessEnding);
+    WkSchedDestroyThread(thread);
 }
 
 /* ------------------------------------------ the file worker (0008, 3.2) */
@@ -557,7 +690,6 @@ BOOLEAN WkVxdHasService(PCSTR paddedName, ULONG index)
 }
 #define VWIN32_CREATE_RING0_THREAD 0x13 /* _VWIN32_CreateRing0Thread's index (VWIN32.H) */
 
-static volatile ULONG fileSemaphore;
 static VOID (*fileServe)(VOID);
 
 PCSTR WkPlatWindowsDirectory(VOID) { return windowsDirectory; }
@@ -566,7 +698,9 @@ PCSTR WkPlatWindowsDirectory(VOID) { return windowsDirectory; }
  * runs (record 0021, section 3.3), then each time the semaphore wakes it. */
 VOID WK_CDECL WkPlatFileWorkerLoop(VOID)
 {
+    if (WkPlat31IsWindows95()) WkVxd95RefreshTimeBias();
     for (;;) {
+        if (WkPlat31IsWindows95()) refreshBiasIfDue();
         fileServe();
         WkVmmWaitSemaphore(fileSemaphore, BLOCK_SVC_INTS | BLOCK_THREAD_IDLE);
     }
@@ -624,6 +758,8 @@ volatile ULONG *WkSehBlock = 0;     /* declared above too, for WkPlatSwitch */
 static ULONG sehPage;
 /* WINWDM's own code range installed (step 7); vxd_sehx.c's. */
 extern BOOLEAN WkSehOwnCovered;
+VOID WkSehHookFaults(VOID);
+VOID WkSehUnhookFaults(VOID);
 BOOLEAN WkSehCover(ULONG start, ULONG bytes, ULONG handle, const char *name);
 extern UCHAR WkCodeStart[], WkCodeEnd[];
 
@@ -649,18 +785,28 @@ static VOID sehStart(VOID)
     sehPage = handle;
     WkSehBlock = block;
     WkSehSelector = selector;
-    if (WkSehDescribe(selector, &limit, &access, &head))
+    if (WkSehDescribe(selector, &limit, &access, &head)) {
+        format(line, sizeof(line), "WINWDM: structured exceptions: limit %lx, access %lx, chain %s\r\n",
+            limit, (access >> 8) & 0xffffUL, head == ~0UL ? "empty" : "nonempty");
+        WkPlatDebugPair(NULL, line);
         format(line, sizeof(line), "WINWDM: structured exceptions: selector %lx, base %lx, limit %lx, access %lx, head %lx\r\n",
             selector, (ULONG)block, limit, (access >> 8) & 0xffffUL, head);
-    else
+        WkPlatDebugPort(line);
+    } else {
         format(line, sizeof(line), "WINWDM: structured exceptions: selector %lx not readable\r\n", selector);
-    WkPlatDebug(line);
+        WkPlatDebugPair(line, "WINWDM: structured exceptions: selector not readable\r\n");
+    }
     /* WINWDM's own code, whose faults (a hosted routine's __try round a
      * call of WINWDM's) the VMM is to give the chain (step 7). */
-    WkSehOwnCovered = WkSehCover((ULONG)WkCodeStart, (ULONG)WkCodeEnd - (ULONG)WkCodeStart, 0, "WINWDM");
+    if (!WkSehOwnCovered)
+        WkSehOwnCovered = WkSehCover((ULONG)WkCodeStart, (ULONG)WkCodeEnd - (ULONG)WkCodeStart, 0, "WINWDM");
+    WkSehHookFaults();
+    format(line, sizeof(line), "WINWDM: structured exceptions: WINWDM's code %lu bytes %s\r\n",
+        (ULONG)WkCodeEnd - (ULONG)WkCodeStart, WkSehOwnCovered ? "covered" : "not covered: Install_Exception_Handler refused");
+    WkPlatDebugPair(NULL, line);
     format(line, sizeof(line), "WINWDM: structured exceptions: WINWDM's code %lx-%lx %s\r\n", (ULONG)WkCodeStart,
         (ULONG)WkCodeEnd, WkSehOwnCovered ? "covered" : "not covered: Install_Exception_Handler refused");
-    WkPlatDebug(line);
+    WkPlatDebugPort(line);
 }
 
 VOID WK_CDECL WkSehFlatFs(VOID);
@@ -672,6 +818,7 @@ VOID WK_CDECL WkSehFlatFs(VOID);
 static VOID sehStop(VOID)
 {
     ULONG selector = WkSehSelector, page = sehPage, token = WkPlatDisable();
+    WkSehUnhookFaults();
     WkSehSelector = 0;
     WkSehBlock = NULL;
     sehPage = 0;
@@ -684,15 +831,79 @@ static VOID sehStop(VOID)
 
 /* --------------------------------------------- stage 2's entry points */
 
-int WK_CDECL WkStage2Init(void)
+void WK_CDECL WkPlatLogInit(void)
 {
-    if (started) return 1;
+    static const WK_LOG_ENV env = { WkPlatMilliseconds, WkPlatDisable, WkPlatRestore };
+
+    if (logReady) return;
+    WkLogInit(&env);
+#ifdef WK_CM_TRACE
+    WkLogSetTrace(WK_TRACE_ALL);
+#endif
+    logReady = TRUE;
+}
+
+static VOID readLogTrace(VOID)
+{
+    static const char path[] =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\Diagnostics";
+    static BOOLEAN read;
+    WK_HKEY key;
+    ULONG value = 0, type = 0, bytes = sizeof(value), mask = 0;
+    LONG error, autoError;
+    int autoSave = 0;
+
+    if (read) return;
+    read = TRUE;
+    /* Device_Init runs in VMM context. Report this probe through the
+     * logging setting's own messages, without the legacy open diagnostic. */
+    error = WkVmmRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, &key);
+    if (error == WK_ERROR_SUCCESS) {
+        error = WkPlatRegQueryValue(key, "Trace", &type, &value, &bytes);
+        {
+            /* Record 0093, section 4: the automatic save is off unless this is 1. */
+            ULONG autoValue = 0, autoType = 0, autoBytes = sizeof(autoValue);
+            autoError = WkPlatRegQueryValue(key, "AutoSave", &autoType, &autoValue, &autoBytes);
+            if (autoError == WK_ERROR_MORE_DATA ||
+                (autoError == WK_ERROR_SUCCESS &&
+                 !WkLogParseAutoSave(autoValue, autoType, autoBytes, &autoSave)))
+                WkPlatDebug("WINWDM: Diagnostics\\AutoSave is not a DWORD of 0 or 1, ignored\r\n");
+            WkLogSetAutoSave(autoSave);
+        }
+        WkPlatRegCloseKey(key);
+        if (error == WK_ERROR_FILE_NOT_FOUND)
+            WkPlatDebug("WINWDM: Diagnostics\\Trace is missing\r\n");
+        else if (error == WK_ERROR_MORE_DATA ||
+            (error == WK_ERROR_SUCCESS && !WkLogParseTrace(value, type, bytes, &mask))) {
+            WkPlatDebug("WINWDM: Diagnostics\\Trace is not a DWORD of the defined bits, ignored\r\n");
+            error = WK_ERROR_SUCCESS;
+        }
+    }
+    if (error != WK_ERROR_SUCCESS && error != WK_ERROR_FILE_NOT_FOUND &&
+        error != WK_ERROR_PATH_NOT_FOUND)
+        WkPlatDebug("WINWDM: the registry was not readable for Diagnostics\\Trace\r\n");
+#ifdef WK_CM_TRACE
+    mask |= WK_TRACE_ALL;
+#endif
+    WkLogSetTrace(mask);
+}
+
+static int stage2Init(BOOLEAN deviceInit)
+{
+    WkPlatLogInit();
+    if (started && !deviceInit) return 1;
     /* The platform first: nothing outside VMM 3.0's table is called
      * before it is chosen (record 0009, section 3.1). */
     if (WkPlat31Start() == WK_PLATFORM_NONE) return 0;
+    if (deviceInit && WkPlatKind() == WK_PLATFORM_95) readLogTrace();
+    if (started) return 1;
     WkIoSetReportedLevel(WkPlat31WdmLevel(), WkPlat31WdmImplemented(WkPlat31WdmOptedIn()));
     keepWindowsDirectory();
+    WkVxdKmdfStart();
     readBootTime();
+    /* _PageCheckLinRange is not in VMM 3.0's table: Windows 3.x keeps the
+     * direct read. */
+    if (WkPlatKind() != WK_PLATFORM_3X) WkRtlSetDescriptorPageCheck(descriptorPageReadable);
     started = TRUE;
     /* Windows 95 only: on VMM 3.x the steps of record 0007 stay idle. */
     if (WkPlatKind() != WK_PLATFORM_3X) sehStart();
@@ -703,12 +914,25 @@ int WK_CDECL WkStage2Init(void)
         if (WkPlatKind() != WK_PLATFORM_3X) sehStop();
         return 0;
     }
+    if (WkPlatKind() != WK_PLATFORM_3X) WkVxdInitDebugFilters();
+    if (WkPlat31VmmVersion() == 0x0400) {
+        WkDmaReserveStart();
+        WkSetCrashDmaEntry(WkDmaBeginCrash);
+        WkPnpSetDmaRetire(WkDmaRetireDevice);
+    }
+    if (WkPlat31IsWindows95()) {
+        WkVxd95UuidInitialize();
+        WkVxd95BadPointerReserve();
+    }
     WkObjectCallbacks();
     tickTimeOut = WkVmmSetTimeOut(10, 1);
     WkPnpInitialize();
     WkPlatDebug("WINWDM: stage 2 started\r\n");
     return 1;
 }
+
+int WK_CDECL WkStage2DeviceInit(void) { return stage2Init(TRUE); }
+int WK_CDECL WkStage2Init(void) { return stage2Init(FALSE); }
 
 /* W32_DEVICEIOCONTROL, DIOC_OPEN and DIOC_CLOSEHANDLE included, offered
  * to the gateway first; without stage 2 everything is the kit's. Called
@@ -724,7 +948,8 @@ static ULONG gatewayControl(PVOID p) { return WkGateControl((WK_DIOC *)p); }
 
 ULONG WK_CDECL WkStage2Control(WK_DIOC *p)
 {
-    ULONG result = started ? WkSchedEntry(gatewayControl, p) : WK_GATE_PASS;
+    ULONG_PTR process = WkPlat31VmmVersion() >= 0x0400 ? p->Process : 0;
+    ULONG result = started ? WkSchedEntryProcess(gatewayControl, p, process) : WK_GATE_PASS;
     return result == (ULONG)STATUS_INSUFFICIENT_RESOURCES ? 8 : result; /* ERROR_NOT_ENOUGH_MEMORY */
 }
 
@@ -738,13 +963,21 @@ WK_CONFIGRET WK_CDECL WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadT
 
 void WK_CDECL WkStage2InitComplete(void)
 {
-#ifdef WK_CM_TRACE
-    char line[80];
-    format(line, sizeof(line), "WINWDM: Init_Complete, VMM clock %08lx\r\n", WkPlatMilliseconds());
-    WkPlatDebug(line);
-#endif
+    BOOLEAN ring = (WkLogTrace & WK_TRACE_SETUP) != 0;
+    if (WK_VMM_PORT_TRACE || ring) {
+        char line[80];
+        format(line, sizeof(line), "WINWDM: Init_Complete, VMM clock %08lx\r\n", WkPlatMilliseconds());
+        WkPlatDebugPair(WK_VMM_PORT_TRACE ? line : NULL, ring ? line : NULL);
+    }
     if (!WkStage2Init()) return;
     WkPlat31PublishCaps();
+    if (WkPlat31IsWindows95()) {
+        physicalPages = countPhysicalPages(0, 0x100000UL, 0x2000UL);
+        WkVxd95InitExecutive();
+        WkVxd95AnsiInit();
+        WkVxd95VersionInit();
+        lastBiasRefresh = WkPlatMilliseconds();
+    }
     WkFileStart();                     /* before the images are read (record 0008, 3.9) */
     /* VMM 3.x: the tree walked and every image read now (record 0009, 3.5). */
     if (WkPlatKind() == WK_PLATFORM_3X) WkTree31Start(WkPlat31ReadFile);
@@ -755,11 +988,12 @@ void WK_CDECL WkStage2InitComplete(void)
  * thread at ring 0, can be made (record 0021, section 3.2). */
 void WK_CDECL WkStage2Kernel32Initialized(void)
 {
-#ifdef WK_CM_TRACE
-    char line[80];
-    format(line, sizeof(line), "WINWDM: Kernel32_Initialized, VMM clock %08lx\r\n", WkPlatMilliseconds());
-    WkPlatDebug(line);
-#endif
+    BOOLEAN ring = (WkLogTrace & WK_TRACE_SETUP) != 0;
+    if (WK_VMM_PORT_TRACE || ring) {
+        char line[80];
+        format(line, sizeof(line), "WINWDM: Kernel32_Initialized, VMM clock %08lx\r\n", WkPlatMilliseconds());
+        WkPlatDebugPair(WK_VMM_PORT_TRACE ? line : NULL, ring ? line : NULL);
+    }
     if (!started) return;
     WkFileKernel32();
 }
@@ -769,27 +1003,37 @@ BOOLEAN WkAudioAvailable(VOID)
     return started && WkPlatKind() == WK_PLATFORM_95;
 }
 
+VOID WK_CDECL WkFileQueueLogSave(VOID);
+
 void WK_CDECL WkStage2Exit(void)
 {
     ULONG token;
-    if (!started) return;
+    PVOID detachedDma;
+    if (!started) {
+        WkFileQueueLogSave();
+        return;
+    }
     WkAudioShutdown();
     WkPnpShutdown();
     /* Record 0038, section 3.3: masked, the gate closed, then the
      * containment, with no pass between. */
     token = WkPlatDisable();
     WkIrqStop();
-#ifdef WK_CM_TRACE
     {
-        CHAR line[80];
-        format(line, sizeof(line), "WINWDM: interrupt gate closed, clock %lu\r\n", WkPlatMilliseconds());
-        WkPlatDebug(line);
+        BOOLEAN ring = (WkLogTrace & WK_TRACE_SETUP) != 0;
+        if (WK_VMM_PORT_TRACE || ring) {
+            CHAR line[80];
+            format(line, sizeof(line), "WINWDM: interrupt gate closed, clock %lu\r\n", WkPlatMilliseconds());
+            WkPlatDebugPair(WK_VMM_PORT_TRACE ? line : NULL, ring ? line : NULL);
+        }
     }
-#endif
     WkPnpContain();
-#ifdef WK_CM_TRACE
-    WkPlatDebug("WINWDM: containment finished\r\n");
-#endif
+    detachedDma = WkDmaDetachDevice(NULL, TRUE);
+    WkPnpSetDmaRetire(NULL);
+    WkSetCrashDmaEntry(NULL);
+    WkDmaReserveStop();
+    WkPlatDebugPair(WK_VMM_PORT_TRACE ? "WINWDM: containment finished\r\n" : NULL,
+        (WkLogTrace & WK_TRACE_SETUP) ? "WINWDM: containment finished\r\n" : NULL);
     stopping = TRUE;
     if (tickTimeOut) WkVmmCancelTimeOut(tickTimeOut);
     if (passTimeOut) WkVmmCancelTimeOut(passTimeOut);
@@ -797,7 +1041,81 @@ void WK_CDECL WkStage2Exit(void)
     tickTimeOut = passTimeOut = passEvent = 0;
     started = FALSE;
     if (WkPlatKind() == WK_PLATFORM_3X) WkTree31Reset();
+    /* One line on the automatic save (none on Windows 95), before platform teardown. */
+    WkFileQueueLogSave();
     sehStop();
     WkPlat31Exit();
     WkPlatRestore(token);
+    WkDmaReleaseDetached(detachedDma);
 }
+
+/* Windows 95 DDK CONFIGMG.H, DMA_ARB and Query_Arbitrator_Free_Data.
+ * Virtualize_Channel alone does not reject a channel already assigned by
+ * CONFIGMG to another devnode. */
+WK_CONFIGRET WK_CDECL WkCmQueryFreeDma(PVOID data, ULONG length, WK_DEVNODE root, ULONG type, ULONG flags);
+ULONG WK_CDECL WkVdmadVersion(VOID);
+ULONG WK_CDECL WkVdmadClaim(ULONG channel);
+VOID WK_CDECL WkVdmadRelease(ULONG handle);
+VOID WK_CDECL WkVdmadProgram(ULONG handle, PVOID linear, ULONG physical, ULONG bytes, ULONG mode);
+ULONG WK_CDECL WkVdmadCount(ULONG handle, ULONG mask);
+
+static BOOLEAN freeDmaChannel(WK_DEVNODE root, ULONG channel)
+{
+    USHORT freeChannels = 0;
+    return WkCmQueryFreeDma(&freeChannels, sizeof(freeChannels), root, 3 /* ResType_DMA */, 0) ==
+        WK_CR_SUCCESS && (freeChannels & (1U << channel)) != 0;
+}
+
+VOID WkPlatDmaRelease(ULONG handle)
+{
+    WkVdmadRelease(handle);
+}
+
+ULONG WkPlatDmaMaskAndCount(ULONG handle) { return WkVdmadCount(handle, 1); }
+
+/* A rejected claim never reaches WkSlaveDmaDetach. */
+VOID WkPlatDmaDiscardClaim(ULONG handle)
+{
+    ULONG token = WkPlatDisable();
+    WkPlatDmaMaskAndCount(handle);
+    WkPlatRestore(token);
+    WkPlatDmaRelease(handle);
+}
+
+ULONG WkPlatDmaClaim(PDEVICE_OBJECT pdo, ULONG channel)
+{
+    WK_DEVNODE root = 0;
+    ULONG token, handle;
+    BOOLEAN allowed;
+    if (channel > 7 || stopping || WkPlat31VmmVersion() != 0x0400 ||
+        !WkVxdLoaded("VDMAD") || WkVdmadVersion() < 0x0400)
+        return 0;
+    if (!pdo && (WkCmLocateDevNode(&root, NULL, 0) != WK_CR_SUCCESS || !root ||
+                 !freeDmaChannel(root, channel)))
+        return 0;
+    token = WkPlatDisable();
+    allowed = !stopping && (!pdo || WkPnpOwnsDmaChannel(pdo, channel));
+    WkPlatRestore(token);
+    if (!allowed) return 0;
+
+    handle = WkVdmadClaim(channel);
+    if (!handle) return 0;
+    WkVdmadCount(handle, 1);
+    /* CONFIGMG and VDMAD may have yielded. Check ownership again before
+     * handing the driver a channel. CONFIGMG's free mask is independent
+     * of the VDMAD handle, and its query must also run unmasked. */
+    allowed = pdo || freeDmaChannel(root, channel);
+    token = WkPlatDisable();
+    allowed = allowed && !stopping && (!pdo || WkPnpOwnsDmaChannel(pdo, channel));
+    WkPlatRestore(token);
+    if (allowed) return handle;
+    WkPlatDmaDiscardClaim(handle);
+    return 0;
+}
+
+VOID WkPlatDmaProgram(ULONG handle, PVOID linear, ULONG physical, ULONG bytes, ULONG mode)
+{
+    WkVdmadProgram(handle, linear, physical, bytes, mode);
+}
+
+ULONG WkPlatDmaCount(ULONG handle) { return WkVdmadCount(handle, 0); }

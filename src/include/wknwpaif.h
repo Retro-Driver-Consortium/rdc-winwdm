@@ -17,6 +17,14 @@
 #ifndef WINWDM_WKNWPAIF_H
 #define WINWDM_WKNWPAIF_H
 
+/* The native Windows type is 32 bits at both pointer widths. The LP64
+ * dispatch model uses the corresponding 32-bit host type. */
+#ifdef WKN_WPA_HOST_LLP64
+typedef unsigned int WKN_WPA_ULONG;
+#else
+typedef unsigned long WKN_WPA_ULONG;
+#endif
+
 /* Device type 8339h, METHOD_BUFFERED, FILE_ANY_ACCESS, functions from 900h:
  * not 8337h, which the gateway keeps for its own controls (wk_gate.h), so
  * that on Windows 95 every control below passes to the door. */
@@ -30,6 +38,9 @@
 #define WKN_WPA_SEND          (WKN_WPA_BASE + 0x14UL)
 #define WKN_WPA_WAIT          (WKN_WPA_BASE + 0x18UL)
 #define WKN_WPA_EPOCH         (WKN_WPA_BASE + 0x1CUL)
+#define WKN_WPA_BINDING       (WKN_WPA_BASE + 0x20UL)   /* the XP family: which interface a binding is */
+#define WKN_WPA_HOLDING       (WKN_WPA_BASE + 0x24UL)   /* the session's binding now; holds it at each return */
+#define WKN_WPA_RESUME        (WKN_WPA_BASE + 0x28UL)   /* a returned binding verified: writes admitted again */
 
 #define WKN_WPA_LEVEL         1UL           /* WKN_WPA_LIST_REPLY.Level */
 #define WKN_WPA_MAX_OID_DATA  0x10000UL     /* a query's or a set's buffer (section 3.3) */
@@ -39,10 +50,17 @@
 #define WKN_WPA_QUEUE         32UL          /* frames and statuses a session keeps */
 #define WKN_WPA_MAX_ADAPTERS  8UL
 #define WKN_WPA_WAIT_MS       1000UL        /* the longest a Wait blocks */
-#define WKN_WPA_VXD_TIMEOUT_MS 5000UL       /* the VxD door's limit on a pending NDIS call */
+#define WKN_WPA_VXD_TIMEOUT_MS 5000UL       /* the VxD door's limit on a pending query or send */
+/* The VxD door's limit on a pending set: twice the longest the NDIS 6 face
+ * holds an SSID set that starts a connect (WK6W_HOLD_MS, 15 seconds, record
+ * 0115, section 3.4), so that the set returns with the connect, as on the
+ * NT doors, which set no limit (record 0036, section 3.3). The check that
+ * it stays above the hold is in src/qa/wkn6wglue_test.c, not here. */
+#define WKN_WPA_VXD_SET_TIMEOUT_MS 30000UL
 #define WKN_WPA_SETUP_OID_MS  5000UL         /* limit on a pending interface setup OID */
 #define WKN_WPA_DESCRIPTION   128UL         /* OID_GEN_VENDOR_DESCRIPTION kept, with its NUL */
 #define WKN_WPA_ETHERTYPE     0x888EUL      /* NDIS_ETH_TYPE_802_1X */
+#define WKN_WPA_NAME          40UL          /* a binding's interface GUID, "{...}", with its NUL */
 
 /* WKN_WPA_REPLY.Result */
 #define WKN_WPA_OK            0UL
@@ -62,12 +80,13 @@
 #define WKN_WPA_RESOURCES     14UL
 #define WKN_WPA_DENIED        15UL          /* the caller lacks SeTcbPrivilege (NT family) */
 #define WKN_WPA_WRONG_HANDLE  16UL          /* a control on the handle of the other kind */
+#define WKN_WPA_PROBING       17UL          /* HOLDING, RESUME: the binding's address not known yet; ask again */
 
 typedef struct {
-    unsigned long Result;
-    unsigned long NdisStatus;               /* WKN_WPA_NDIS: the miniport's status */
-    unsigned long Epoch;                    /* the session's current epoch, 0 when none */
-    unsigned long Reserved;
+    WKN_WPA_ULONG Result;
+    WKN_WPA_ULONG NdisStatus;               /* WKN_WPA_NDIS: the miniport's status */
+    WKN_WPA_ULONG Epoch;                    /* the session's current epoch, 0 when none */
+    WKN_WPA_ULONG Reserved;
 } WKN_WPA_REPLY;
 
 /* WKN_WPA_ADAPTER.Wireless: from its answer to OID_802_11_BSSID or
@@ -80,9 +99,9 @@ typedef struct {
 #define WKN_WPA_ADAPTER_SESSION 0x00000001UL /* a session holds it */
 
 typedef struct {
-    unsigned long Number;                   /* what WKN_WPA_OPEN_REQUEST.Adapter names */
-    unsigned long Wireless;
-    unsigned long Flags;
+    WKN_WPA_ULONG Number;                   /* what WKN_WPA_OPEN_REQUEST.Adapter names */
+    WKN_WPA_ULONG Wireless;
+    WKN_WPA_ULONG Flags;
     unsigned char Permanent[6];
     unsigned char Current[6];
     char Description[WKN_WPA_DESCRIPTION];  /* NUL-ended, "" when not answered */
@@ -92,28 +111,28 @@ typedef struct {
  * those of the adapters ready now, as many as fit; Total says how many. */
 typedef struct {
     WKN_WPA_REPLY Reply;
-    unsigned long Level;
-    unsigned long Total;
-    unsigned long Count;
-    unsigned long Reserved;
+    WKN_WPA_ULONG Level;
+    WKN_WPA_ULONG Total;
+    WKN_WPA_ULONG Count;
+    WKN_WPA_ULONG Reserved;
 } WKN_WPA_LIST_REPLY;
 
 /* OPEN (a fresh handle): the session of one adapter, the handle its control
  * handle. ATTACH (a second fresh handle): Token names the session, the
  * handle becomes its event handle. */
 typedef struct {
-    unsigned long Adapter;
+    WKN_WPA_ULONG Adapter;
 } WKN_WPA_OPEN_REQUEST;
 
 typedef struct {
     WKN_WPA_REPLY Reply;
-    unsigned long Token;
+    WKN_WPA_ULONG Token;
     unsigned char Current[6];
     unsigned char Permanent[6];
 } WKN_WPA_OPEN_REPLY;
 
 typedef struct {
-    unsigned long Token;
+    WKN_WPA_ULONG Token;
 } WKN_WPA_ATTACH_REQUEST;
 
 /* QUERY and SET (the control handle): Reserved can request a bounded
@@ -122,31 +141,79 @@ typedef struct {
 #define WKN_WPA_OID_SETUP     1UL
 
 typedef struct {
-    unsigned long Epoch;
-    unsigned long Oid;
-    unsigned long Length;
-    unsigned long Reserved;
+    WKN_WPA_ULONG Epoch;
+    WKN_WPA_ULONG Oid;
+    WKN_WPA_ULONG Length;
+    WKN_WPA_ULONG Reserved;
 } WKN_WPA_OID_REQUEST;
 
 typedef struct {
     WKN_WPA_REPLY Reply;
-    unsigned long Done;                     /* bytes written or read */
-    unsigned long Needed;                   /* bytes the miniport needs, when too short */
+    WKN_WPA_ULONG Done;                     /* bytes written or read */
+    WKN_WPA_ULONG Needed;                   /* bytes the miniport needs, when too short */
 } WKN_WPA_OID_REPLY;
 
 /* SEND (the control handle): Length bytes of one frame follow. */
 typedef struct {
-    unsigned long Epoch;
-    unsigned long Length;
+    WKN_WPA_ULONG Epoch;
+    WKN_WPA_ULONG Length;
 } WKN_WPA_SEND_REQUEST;
 
 typedef struct {
     WKN_WPA_REPLY Reply;
-    unsigned long Sequence;                 /* the frame's number in its epoch, from 1 */
-    unsigned long Reserved;
+    WKN_WPA_ULONG Sequence;                 /* the frame's number in its epoch, from 1 */
+    WKN_WPA_ULONG Reserved;
 } WKN_WPA_SEND_REPLY;
 
 /* EPOCH (the control handle): no input; the new epoch in Reply.Epoch. */
+
+/* BINDING (any handle; design record 0036, section 3.11): the interface GUID
+ * of the binding of one adapter of the list, as the system named the adapter
+ * when it bound the door ("\Device\{GUID}"), so that the supplicant asks
+ * Wireless Zero Configuration about that interface and no other. Result
+ * WKN_WPA_OK with Name, the 38 characters "{XXXXXXXX-XXXX-XXXX-XXXX-
+ * XXXXXXXXXXXX}" and a NUL; WKN_WPA_NO_ADAPTER for a number not in the list;
+ * WKN_WPA_REFUSED where the door has no such name (the host's door, a name
+ * that is not a GUID's). A door before this control answers it as an invalid
+ * parameter, which the supplicant takes as no name. */
+typedef struct {
+    WKN_WPA_ULONG Adapter;
+} WKN_WPA_BINDING_REQUEST;
+
+typedef struct {
+    WKN_WPA_REPLY Reply;
+    char Name[WKN_WPA_NAME];
+} WKN_WPA_BINDING_REPLY;
+
+/* HOLDING (the control handle; record 0036, section 3.11): the binding the
+ * session holds now, as the door gave it back at a return (it gives a
+ * session back to a binding of the same permanent address, which may be
+ * another card's): its number in the list, its generation (moving at each
+ * binding, never 0), its current address, its interface GUID ("" when the
+ * door has none) and whether its writes are held. The first HOLDING of a
+ * session makes it a held session: at each return of its adapter its sets
+ * and frames are refused (WKN_WPA_WITHDRAWN) until RESUME names that
+ * binding's generation, so that nothing reaches a returned binding before
+ * the client has asked about it. WKN_WPA_WITHDRAWN while the session has no
+ * binding. RESUME (the control handle): Generation of a HOLDING answer;
+ * WKN_WPA_OK when it is still the session's binding, its writes admitted
+ * again, else WKN_WPA_WITHDRAWN and they stay held. A door before these
+ * controls fails them as invalid parameters. */
+#define WKN_WPA_HOLDING_HELD  0x00000001UL
+
+typedef struct {
+    WKN_WPA_REPLY Reply;
+    WKN_WPA_ULONG Adapter;
+    WKN_WPA_ULONG Generation;
+    WKN_WPA_ULONG Flags;
+    unsigned char Current[6];
+    unsigned char Reserved[2];
+    char Name[WKN_WPA_NAME];
+} WKN_WPA_HOLDING_REPLY;
+
+typedef struct {
+    WKN_WPA_ULONG Generation;
+} WKN_WPA_RESUME_REQUEST;
 
 /* WAIT (the event handle): one event; Length bytes of a frame or a
  * status's buffer follow. */
@@ -170,14 +237,14 @@ typedef struct {
 
 typedef struct {
     WKN_WPA_REPLY Reply;
-    unsigned long Kind;
-    unsigned long State;                    /* WKN_WPA_EVENT_STATE */
-    unsigned long LostFrames;               /* WKN_WPA_EVENT_STATE */
-    unsigned long LostStatuses;             /* WKN_WPA_EVENT_STATE */
-    unsigned long Status;                   /* WKN_WPA_EVENT_STATUS: the NDIS status */
-    unsigned long Length;                   /* bytes following */
-    unsigned long Truncated;                /* WKN_WPA_EVENT_STATUS: the buffer was longer */
-    unsigned long Reserved;
+    WKN_WPA_ULONG Kind;
+    WKN_WPA_ULONG State;                    /* WKN_WPA_EVENT_STATE */
+    WKN_WPA_ULONG LostFrames;               /* WKN_WPA_EVENT_STATE */
+    WKN_WPA_ULONG LostStatuses;             /* WKN_WPA_EVENT_STATE */
+    WKN_WPA_ULONG Status;                   /* WKN_WPA_EVENT_STATUS: the NDIS status */
+    WKN_WPA_ULONG Length;                   /* bytes following */
+    WKN_WPA_ULONG Truncated;                /* WKN_WPA_EVENT_STATUS: the buffer was longer */
+    WKN_WPA_ULONG Reserved;
 } WKN_WPA_EVENT;
 
 #define WKN_WPA_EVENT_MAX (sizeof(WKN_WPA_EVENT) + WKN_WPA_MAX_FRAME)

@@ -52,14 +52,15 @@ static int checkInfo(const char *version)
     return matched;
 }
 
-static HWND waitForButton(const char *title, const char *caption)
+static HWND waitForButton(const char *className, const char *title, const char *caption)
 {
     DWORD start=GetTickCount();
     HWND window, button;
     char text[32];
     do {
-        window=FindWindowA(NULL,title);
-        button=window ? GetDlgItem(window,111) : NULL;
+        window=FindWindowA(className,NULL);
+        button=window && GetWindowTextA(window,text,sizeof(text)) && !strncmp(text,title,strlen(title))
+               ? GetDlgItem(window,111) : NULL;
         if (button && GetWindowTextA(button,text,sizeof(text)) && !lstrcmpA(text,caption))
             return window;
         Sleep(100);
@@ -119,10 +120,10 @@ static int removeThroughWizard(void)
     if (!CreateProcessA(exe,NULL,NULL,NULL,FALSE,0,NULL,NULL,&startup,&process)) return 0;
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
-    window=waitForButton("Remove WINWDM","&Remove");
+    window=waitForButton("Remove WINWDM","Remove RDC WinWDM","&Remove");
     if (!window) return 0;
     PostMessageA(window,WM_COMMAND,111,0);
-    window=waitForButton("Remove WINWDM","&Finish");
+    window=waitForButton("Remove WINWDM","Remove RDC WinWDM","&Finish");
     if (!window) return 0;
     SendMessageA(window,WM_COMMAND,111,0);
     return 1;
@@ -135,17 +136,17 @@ static int installAndTest(unsigned choice)
     BOOL approximate=choice==WK_INDEX_120;
     char name[40],actual[64];
     if (WinExec("A:\\NT3\\SETUP.EXE",SW_SHOW)<=31) return 0;
-    window=waitForButton("WINWDM Setup","&Next >");
+    window=waitForButton("WINWDM Setup","RDC WinWDM Setup","&Next >");
     if (!window) return 0;
     SendMessageA(window,WM_COMMAND,111,0);
-    window=waitForButton("WINWDM Setup","&Next >");
+    window=waitForButton("WINWDM Setup","RDC WinWDM Setup","&Next >");
     if (!window) return 0;
     box=GetDlgItem(window,BOX_APPROXIMATE);
     if (!box || !IsWindowVisible(box) || SendMessageA(box,BM_GETCHECK,0,0)!=BST_UNCHECKED)
         return 0;
     if (approximate) SendMessageA(box,BM_SETCHECK,BST_CHECKED,0);
     SendMessageA(window,WM_COMMAND,111,0);
-    window=waitForButton("WINWDM Setup","&Install");
+    window=waitForButton("WINWDM Setup","RDC WinWDM Setup","&Install");
     if (!window || GetDlgItem(window,BOX_WDM+TARGET_COUNT)) return 0;
     for (n=0;n<TARGET_COUNT;++n) {
         box=GetDlgItem(window,BOX_WDM+n);
@@ -160,7 +161,7 @@ static int installAndTest(unsigned choice)
     fprintf(logFile,"WDM %s selected in Setup\n",targets[choice].version);
     fflush(logFile);
     PostMessageA(window,WM_COMMAND,111,0);
-    window=waitForButton("WINWDM Setup","&Finish");
+    window=waitForButton("WINWDM Setup","RDC WinWDM Setup","&Finish");
     if (!window || !sameDriver(targets[choice].file)) return 0;
     SendMessageA(window,WM_COMMAND,111,0);
     sprintf(name,"C:\\WDMQA\\SEL%u.TXT",choice);
@@ -173,7 +174,7 @@ static HWND openNdisSetup(const char *exe, BOOL select)
 {
     HWND window, box;
     if (WinExec(exe,SW_SHOW)<=31) return NULL;
-    window=waitForButton("WINWDM Setup","&Next >");
+    window=waitForButton("WINWDM Setup","RDC WinWDM Setup","&Next >");
     if (!window) return NULL;
     SendMessageA(window,WM_COMMAND,111,0);
     box=GetDlgItem(window,115);
@@ -181,14 +182,14 @@ static HWND openNdisSetup(const char *exe, BOOL select)
         return NULL;
     if (select) SendMessageA(box,BM_SETCHECK,BST_CHECKED,0);
     SendMessageA(window,WM_COMMAND,111,0);
-    return waitForButton("WINWDM Setup","&Install");
+    return waitForButton("WINWDM Setup","RDC WinWDM Setup","&Install");
 }
 
 static int dismissInstallMessage(HWND setup)
 {
     DWORD start=GetTickCount();
     do {
-        HWND dialog=FindWindowA("#32770","WINWDM");
+        HWND dialog=FindWindowA("#32770","RDC WinWDM");
         if (dialog && GetWindow(dialog,GW_OWNER)==setup) {
             PostMessageA(dialog,WM_COMMAND,IDOK,0);
             return 1;
@@ -228,7 +229,7 @@ static int ndisCycle(void)
             if (!kitFile("WINWDM.SYS",FALSE) || !checkNdis(FALSE)) return 0;
             fputs("PASS forced NDIS copy failure rolled back the NT3 wizard\n",logFile);
         } else {
-            setup=waitForButton("WINWDM Setup","&Finish");
+            setup=waitForButton("WINWDM Setup","RDC WinWDM Setup","&Finish");
             if (!setup || !kitFile("WINWDM.SYS",TRUE) || !checkNdis(i!=0)) return 0;
             SendMessageA(setup,WM_COMMAND,111,0);
             if (!removeThroughWizard() || !kitFile("WINWDM.SYS",FALSE) || !checkNdis(FALSE)) return 0;

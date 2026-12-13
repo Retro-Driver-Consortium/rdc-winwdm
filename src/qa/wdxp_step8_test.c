@@ -131,7 +131,7 @@ static void testCase(void)
     assert(prefix(&ua, &ub, 0));
     ua.Length = 5;
     assert(upcase(0xe9) == 0xc9 && upcase(0xff) == 0x178 &&
-           upcase(0xf7) == 0xf7 && upcase(0x03b1) == 0x03b1);
+           upcase(0xf7) == 0xf7 && upcase(0x03b1) == 0x0391);
     assert(upcaseString(&ut, &ua, 0) == (int32_t)0x80000005 &&
            ut.Length == 1 && ut.Buffer == dest && dest[0] == 1);
     ut.MaximumLength = sizeof(dest);

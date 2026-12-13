@@ -2,9 +2,9 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Wording approval is recorded in roadmap question 566. The hosted NT
-camera, YUY2 and updated compatibility limits are draft wording.
-WINWDM provides AVStream capture services for selected x86 Windows XP
+Wording approval is recorded in roadmap question 566.
+
+RDC WinWDM provides AVStream capture services for selected x86 Windows XP
 minidrivers. The first target is the unmodified Windows XP SP3 `usbvideo.sys` for USB Video
 Class (UVC) cameras. Supply the driver and an INF for the video function
 from your own media. The kit supplies the compatibility code.
@@ -28,7 +28,6 @@ controller driver under WDMHOST, with WINUSB and USBNT absent. For a
 composite camera, bind the video function by its function ID so other
 functions, such as the microphone, can bind independently. The
 Logitech Brio 100 uses `rdcuehci.sys` on the hosted EHCI controller.
-On NT 3.51, closing the capture pin can hang after frames have arrived.
 See the [driver host guide](wdm-driver-host.md) and
 [design record 0050, section 3.5](../design/0050-avstream.md#35-usb-plug-and-play-and-power).
 
@@ -57,8 +56,9 @@ Use the system's native USB device stack and an INF for the camera's
 video function. The supplement uses the system's exports where it can.
 An adopted driver with a missing KS import can use the supplement's
 private AVStream provider when it supplies the entire KS import group.
-The desktop installer offers the supplement on Windows 2000. It keeps
-the WDM 1.20 option unavailable on Windows 98 and Me.
+The desktop installer offers the supplement on Windows 2000. On
+Windows 98, 98 Second Edition and Me, Setup offers WDM 1.20 as an approximate level;
+it is system-wide, and Second Edition and Me keep reporting 1.00 and 1.05.
 
 - **Windows 98 Second Edition.** The qualification path uses a test INF
   that directs the selected devnode's `*NTKERN` loader to `WKW1209.SYS`
@@ -68,6 +68,12 @@ the WDM 1.20 option unavailable on Windows 98 and Me.
   only. Detaching the camera can fault. Windows 98 First Edition camera
   setup is also a qualification path. See the
   [native supplement record](../testing/avstream-step-6.md#qualification-and-limits).
+- **Windows 98 First Edition.** A program opens a capture pin through
+  Windows' own `KSUSER.DLL`, which First Edition places only when a
+  stream device's INF runs its `KS.Registration` (that section also
+  places Windows' `KS.SYS`). The camera's INF therefore includes
+  `Include=ks.inf` and `Needs=KS.Registration`, as First Edition's own
+  camera INFs do. The kit does not supply `KS.SYS` or `KSUSER.DLL`.
 - **Windows Me.** The qualification path uses the native camera devnode
   and Me's native KS for `usbvideo.sys`, with the supplement for WDM gaps.
   Detaching the camera can fault, and a pending read can complete
@@ -128,6 +134,13 @@ Run it separately from `/lifecycle` and `/out`. See
   and limits of 1 MiB per frame and seven live read requests. The client uses
   KS directly. DirectShow, KSProxy, a viewer and general compatibility
   with arbitrary XP minidrivers are outside the capture scope.
+- IEEE 1394 audio and video drivers are refused by name on Windows NT 3.1
+  through 4.0: 1394bus.sys, 1394ohci.sys, ohci1394.sys, 61883.sys, avc.sys,
+  avcstrm.sys, avcaudio.sys, msdv.sys and sonydcam.sys, and any driver that
+  imports from one of them. Those systems have no IEEE 1394 bus driver, OHCI
+  1394 controller driver or AV/C stack, and WINWDM does not supply one
+  (maintainers: "No, refuse by name"). The driver fails to load and the
+  driver host logs the refusal.
 
 [Design record 0050](../design/0050-avstream.md) describes the supported
 contracts. The [later-release coverage list](../testing/untested-later-release.md)

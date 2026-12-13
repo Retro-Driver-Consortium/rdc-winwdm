@@ -16,13 +16,26 @@ The host logs an incompatible request once and leaves native initialization
 results. The free wrapper retires the entry and supplies the native free
 routine with the original zone information.
 
-A normal driver allocation is released by its owner. Associated packets can
-be released by the I/O manager after stack completion. The host wraps the
-last completion slot for submitted associated packets, preserving the
+A normal driver allocation is released by its owner. The I/O manager
+releases an associated packet after stack completion, and an ordinary
+packet whose completion reaches its thread. The host wraps the last
+completion slot of every recorded packet it submits, preserving the
 caller's callback and invocation conditions. It retires the entry if
 completion proceeds to the I/O manager. A callback that stops completion
 keeps the entry until explicit free, resubmission, or final completion.
 Completion with no slots left retires before entering the kernel.
+
+Every native free of a recorded packet therefore passes through the
+wrapper or the hosted free. An entry still armed when its owner frees
+or reinitializes the packet, or whose size, stack count and allocator
+byte differ from what the table last left, describes an earlier lifetime
+of the block. The host drops it and leaves the packet's native fields
+alone. At a hosted submission or completion an armed entry is in flight
+while the wrapper, with that entry as its context, still sits in the
+last slot, wherever the current location stands (a lower driver can skip
+back to the top before passing the packet on): nothing changes. Native
+reinitialization of a reused block clears that slot, so an armed entry
+without its wrapper is dropped the same way.
 
 The table uses a spin lock at or below DISPATCH_LEVEL. A new allocation
 replaces any record at its address, including records left by native
@@ -35,16 +48,19 @@ allocator can raise on failure, which the host reports as a null IRP.
 An associated zone allocation still fails at capacity because it needs
 the native master association.
 
-The completion wrapper checks the record's IRP before restoring the
-callback and again before retiring the record. A driver callback that
-frees the packet and returns success cannot make the wrapper retire an
-empty record or a record for another packet. NT 4.0 keeps its original
-import bindings. Host checks cover native address reuse at full capacity,
-ordinary pool fallback with and without quota, retirement after callback
-free, and the version gate.
+Each recorded allocation takes a new lifetime number. The completion
+wrapper checks the record's IRP before restoring the callback, and the
+IRP and the lifetime number before retiring the record. A driver callback
+that frees the packet, even one whose address and record slot a new
+allocation then takes, cannot make the wrapper retire an empty record or
+a record for another lifetime. NT 4.0 keeps its original import bindings.
+Host checks cover native address reuse at full capacity and with an
+unchanged header after native completion, ordinary pool fallback with and
+without quota, retirement after callback free and after replacement during
+completion, and the version gate.
 [IoAllocateIrp](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioallocateirp)
 [ExAllocatePoolWithQuota](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exallocatepoolwithquota)
-The NT 3.51 camera guest reading is owed for this revision.
+The NT 3.51 simulated-camera reading `wwi-avs351-nt351-v13-1` passed with allocation tracking ([NT 3.51 pin close](../testing/avstream-nt-camera.md#nt-351-pin-close)); the real Brio on NT 3.51 is not read for this revision.
 
 ## 1. Scope
 
@@ -83,7 +99,7 @@ nonzero flags and verifies its normal factory publication and removal.
 
 ### 3.2 Opens, properties, methods and events
 
-`IRP_MJ_CREATE` on a published filter reference resolves its factory, calls the filter create dispatch and installs the file context only on success. A relative pin create uses the parent filter and the standard KS pin connect and format bytes. Validate sizes, interface and medium, direction, pin instance count and format before calling the minidriver's pin create and format dispatch in the DDK order. Pin data ranges enumerate from the descriptor, and data intersection goes through the descriptor's handler when present. The class checks the returned format and keeps it for the lifetime of the connection. On pin open and on a data-format change, a SetDataFormat callback returning STATUS_NO_MATCH moves the search to the next compatible range. A live pin keeps its full descriptor stride. Dynamic pin factory creation validates the stride and copies the supplied base descriptor into a zero-filled slot. [PFNKSPINSETDATAFORMAT](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nc-ks-pfnkspinsetdataformat), [KSFILTER_DESCRIPTOR](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ns-ks-_ksfilter_descriptor). `IRP_MJ_CLEANUP` closes admission and cancels work for the file. `IRP_MJ_CLOSE` releases the file's reference once cleanup and callbacks drain. Preserve separate filter and pin lifetime if they close out of order.
+`IRP_MJ_CREATE` on a published filter reference resolves its factory, calls the filter create dispatch and installs the file context only on success. A relative pin create uses the parent filter and the standard KS pin connect and format bytes. Validate sizes, interface and medium, direction, pin instance count and format before calling the minidriver's pin create and format dispatch in the DDK order. Pin data ranges enumerate from the descriptor, and data intersection goes through the descriptor's handler when present. The class checks the returned format and keeps it for the lifetime of the connection. On pin open and on a data-format change, a SetDataFormat callback returning STATUS_NO_MATCH moves the search to the next compatible range. A live pin keeps its full descriptor stride. Dynamic pin factory creation validates the stride and copies the supplied base descriptor into a zero-filled slot. [PFNKSPINSETDATAFORMAT](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nc-ks-pfnkspinsetdataformat), [KSFILTER_DESCRIPTOR](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ns-ks-_ksfilter_descriptor). `IRP_MJ_CLEANUP` closes admission and cancels work for the file. `IRP_MJ_CLOSE` releases the file's reference once cleanup and callbacks drain. Preserve separate filter and pin lifetime if they close out of order. A pin holds a reference on its filter's file object from its create to the end of its close, as XP ks.sys does, so the system sends the filter's `IRP_MJ_CLOSE` only after its pins have closed. A program that ends with a pin open and a read pending gets the pin's cleanup and close before the filter's close. That order is read on the 98 family, and the pin and filter lifetime with the hold passed unchanged on Windows 95 through the gateway and on hosted NT 4.0 ([readings on the final images](../testing/avstream-step-6.md#readings-on-the-final-images)).
 [Record 0058](0058-avstream-pin-stop-on-close.md) specifies the live pin's
 descent to STOP and its rundown before disconnect and close.
 
@@ -121,6 +137,28 @@ Honor `KSALLOCATOR_FRAMING_EX` from the descriptor or its runtime edit. Publish 
 ### 3.5 USB, Plug and Play and power
 
 Use the camera's real hosted USB PDO. On Windows 95 stage 2 starts the camera over the controller and hub stack assigned to WINWDM. The camera's `IOCTL_INTERNAL_USB_SUBMIT_URB` and other internal USB controls go down that stack. On NT these requests reach the hosted USB stack. The camera-through-WINUSB leg is not applicable (maintainers: "anyone using WDMHOST or RDC USB Windows will not have WINUSB or USBNT installed"). The historical bridge design is recorded in [record 0026, section 7](0026-winusb-beside-the-host.md#7-version-5-client-interface-for-hosted-video-capture). Record 0024 determines `USBD.SYS` helper lookup on those hosts. On 98, Me and 2000, route URBs through the native hub and selected controller stack. Keep one controller owner. The AVStream layer neither parses UVC payloads nor submits on a second USB stack.
+
+The native UHCI shim, `WkAvsUhciCall`, fails
+`IOCTL_INTERNAL_USB_SUBMIT_URB` (`0x220003`) for the affected lower
+device once AVStream dispatches `IRP_MN_SURPRISE_REMOVAL` or
+`IRP_MN_REMOVE_DEVICE`. It returns `STATUS_DEVICE_NOT_CONNECTED` with
+zero bytes and sets `USBD_STATUS_DEVICE_GONE` when the URB header is
+long enough. A successful START clears only its own device's state.
+A failed START leaves that state as it was. START after surprise
+removal is rejected. The device stays registered until after detach.
+The guard follows a Windows 98 Second Edition report of a removal hang associated
+with forwarding the minidriver's final select-configuration URB with no
+descriptor.
+
+This change has host tests only. The Windows 98 Second Edition guest
+reading is blocked because the native AVStream device does not start
+with v1.3 alone in the rig. An earlier 98 Second Edition run recorded a removal hang in `usbhub`
+with the first form of this guard present. A cure for that hang remains
+unverified. The guard checks the state and then forwards: a URB another
+thread sends while removal is being dispatched can still reach the lower
+stack, as it could before. The guard also fails the minidriver's abort
+and select-interface URBs of an orderly removal; no reading covers that
+case. See the [98 Second Edition removal shim readings](../testing/avstream-native-rig.md#windows-98-second-edition-removal-shim).
 
 Read the actual Brio descriptors and the lower stack's IDs before selecting the binding. The XP package matches USB video class 0E. Verify which stack exposes the video function of the composite device and how the video control and streaming interfaces are grouped. A tester INF may bind a verified video-function ID using existing host installation. A whole-device VID/PID match alone cannot establish safe ownership of other functions. If the hosted NT or Windows 95 USB stack lacks the required function PDO or transport, add or coordinate the missing USB support as an explicit prerequisite with tests. Verify supported alternate settings, speed, bandwidth, class probe/commit, pipelining and cancel before treating any negotiated camera mode as usable.
 
@@ -172,7 +210,7 @@ Detect the installed `ks.sys` and each demanded name through the running loader,
 
 | System | Baseline camera gaps | Binding plan |
 |---|---:|---|
-| Windows 98 first edition | 33 | Use `WKW120.VXD`'s detected-absent registration under `ks.sys` only for complete groups that pass the ownership rule below. The camera's native `KsGenerateEvent` and `KsUnregisterWorker` have to pair with the event and worker paths in use. Use an adopted-camera binding if the groups cannot share documented state. |
+| Windows 98 first edition | 33 | Use `WKW120.VXD`'s detected-absent registration under `ks.sys` only for complete groups that pass the ownership rule below. The camera's native `KsGenerateEvent` and `KsUnregisterWorker` have to pair with the event and worker paths in use. Use an adopted-camera binding if the groups cannot share documented state. Without a `KS.SYS` the KS names read absent and the private group binds (section 4.1). |
 | Windows 98 Second Edition | 17 | Use the same detection and registration. Its native initializer and factory APIs are present, but the camera's stream-pointer calls are missing. Require proof that a supported adapter can operate on the native queue. Otherwise use an adopted-camera binding for the whole AVStream group. |
 | Windows Me | 0 | Let native KS answer the camera's entire KS set when detection confirms it. Still apply the WDM supplement for kernel gaps and verify XP callback and format behavior. |
 | Windows 2000 | 5 | Extend the adopted-driver stub of record 0039 with a KS-and-USBD build and a generated native KS address table. Its own static imports must exist in every supported 2000 catalog for that build. Try native KS plus five compatible helpers first. If a helper needs unexposed native state, bind the coherent AVStream group privately to the supplement's AVStream provider for that adopted image. |
@@ -207,10 +245,126 @@ USBD table. Me's native names win when detected.
 
 On 2000 the private class probes pages and uses the native
 `MmMapLockedPagesSpecifyCache` with BugCheckOnFailure false. The 98-family
-probe can exercise native attachment and kernel buffers. User-mode
-mapping remains refused on that private path pending qualification of
-the 98 family's `MDL_MAPPING_CAN_FAIL` behavior (record 0041, section 4.7).
+probe can exercise native attachment and kernel buffers. Where the
+system gives no `MmMapLockedPagesSpecifyCache` (the whole 98 family:
+the stub passes no system lookup there), the private class maps a
+user-mode buffer through `WKW120.VXD`'s user mapper, served to it by the
+AVStream bridge (`WK_AVS_9X_API`, ABI 3): in the requesting thread the
+range must lie in the Win32 arenas (400000h to C0000000h), it is locked
+with `_LinPageLock` and `PAGEMAPGLOBAL`, every original page must then
+read present and user (and writable for a range the class writes) in
+`_CopyPageTable`, and the class uses the global alias; the unlock is
+`_LinPageUnLock` of the alias page with `PAGEMAPGLOBAL`, valid in any
+context (the Windows 98 DDK's `asyncw32` and `ndis3\packet` samples).
+A failed check or lock is the probe failure `STATUS_ACCESS_VIOLATION`
+and nothing stays locked. `MmMapLockedPages` and the 98 family's
+`MDL_MAPPING_CAN_FAIL` behavior (record 0041, section 4.7) are not used
+for user buffers. The bridge ABI rises from 2 to 3 with this entry; the
+bridge and the stub still ship together.
 The exception frame also contains over-limit semaphore notification.
+
+Windows 98 first edition's medium carries the system's `KS.SYS`
+(`DRIVER20.CAB`), but Windows installs it only with a class that needs
+it, so a first-edition system may have none. rdc places no `KS.SYS`
+there (maintainers: "No rdc KS.SYS"). A single-import detector that the
+PE loader refuses because the one module it imports cannot be found or
+loaded (`PELDR_ERR_IMAGE_UNDEFINEDDLL`, -12, Windows 98 DDK `VXDLDR.H`)
+reads as detected-absent, as an undefined import does, and its alias
+detector is not tried: a `ks.sys` the loader cannot load has no native
+object either. With no `KS.SYS` every KS name is absent, so the camera
+takes the private-group bind above, which rebuilds every KS slot from the
+private provider. Every
+other loader error still reads as unknown and refuses. Where Microsoft's
+first-edition `KS.SYS` is installed by Windows' own `KS.Registration`
+(as the camera's INF runs it) but not loaded, the detector reads -12
+all the same and the private group binds: `wwx-ndisks-b98-98fe-r5`,
+with first edition's `KS.SYS` (SHA-256
+ee3656eed9045f0aa7b6de402e0c180922265f12be2342e7379e042e976fdb3b) in
+`SYSTEM32\DRIVERS` and `KS.Registration`'s registry entries, gave
+detector status 0xFFFFFFF4 in both starts. Whether the loader refuses
+it for its folder or for an import of its own is not read, and neither
+is a first-edition `KS.SYS` already loaded by another stream device.
+The qualification image traces a refused detector's loader status.
+
+On first edition the adopted camera's devnode starts at two points of
+the boot. On the guest's first start NTKERN called the stub's
+`DriverEntry` at `SYSSTATE_KERNEL32INITED` (50000000h, Windows 98 DDK
+`VMM.H`) and the IFSMgr ring-0 read of the target image succeeded. On
+every later start CONFIGMG starts the installed devnode at
+`SYSSTATE_PREDEVICEINIT` (10000000h), before IFSMgr's own
+`Device_Init` (their init orders are 16400000h and A0011000h), and
+there the IFSMgr open did not return. First-edition
+`IFSMGR.VXD` walks the DOS character-device chain for the target's
+uppercase, space-padded basename (object 4, offsets 14166h to 1418Ch),
+from a chain head (object 1, offset 5658h) that only its `Device_Init`
+fills, from `int 21h` function 52h (object 3, offsets 0524h and 0673h to
+0682h). The release image's `ZwCreateFile` at that point faulted
+(exception 0Eh).
+
+The image read therefore follows the boot phase, as Windows' own loader
+does. Before `SYSSTATE_KERNEL32INITED`, `WKW120.VXD` reads the target
+image through the route by which first-edition NTKERN has just loaded
+the stub. NTKERN's devnode start (object 8, offset 03FEh) calls VXDLDR
+service 0027:0012. That loader body (object 4, from offset 0304h)
+prepares the V86 transfer space with V86MMGR services 0006:000Ah and
+0006:000Bh. It opens the file with `int 21h` function 3Dh, mode 20h
+(read, deny write; object 4, offset 0333h), seeks with 42h, reads with
+3Fh in pieces of at most 8000h bytes and closes with 3Eh, each through
+`Exec_VxD_Int` (VMM service 0001:008Fh). The DDK warns that
+`Exec_VxD_Int`'s `int 21h` translation is not ready until DOSMGR and
+IFSMgr finish their initialization (record 0009, section 2). The loader
+uses it before then all the same, with its own transfer setup. The
+reader repeats that setup and runs only where NTKERN has just used the
+route, in the synchronous `DriverEntry` of the devnode start. It names
+the file by its short (8.3) path, refuses an image over 16 MB as the
+IFSMgr route does, and returns the untouched bytes to the
+same binder, so the private KS group and the USBD aliases are
+unchanged. If any call of the route fails, the stub returns
+`STATUS_DRIVER_UNABLE_TO_LOAD` before binding. NTKERN then disposes of
+the load and returns `CR_FAILURE` (13h) to CONFIGMG with no retry
+(`NTKERN.VXD` object 8, offset 7D78h; object 6, offsets 06A4h to 075Dh).
+From `SYSSTATE_KERNEL32INITED` on, the existing route stays: in the
+qualification image IFSMgr's ring-0 file services, then `ZwCreateFile`
+if IFSMgr refuses, and in the release image `ZwCreateFile`. Both images
+carry the early reader. The rule follows the init state, not the
+edition, and holds on Second Edition and Me as well, whose loaders take
+the same transfer setup and DOS route: Second Edition's `VXDLDR.VXD`
+(SHA-256 afced75d4cd710ae6e09840b53c26d81349caa2e52613d3062317ec5d1caf2fe;
+object 4, offsets 0304h and 0542h; object 3, offsets 0230h and 02B0h;
+object 8, offsets 1012h to 1045h) and Me's (SHA-256
+e111b99b4908c2b24a27af7bc2cec34e155749499dc8eb081a30cc31fd94268c;
+object 6, offsets 02A9h and 04E5h; object 8, offsets 0250h and 02D0h;
+object 5, offsets 101Bh to 104Eh). The binary readings give the route
+and its register contract; guest readings on a restart of first
+edition, Second Edition and Me show that the call from `DriverEntry`
+works (below). The qualification
+image traces the init state, the route that served the image and each
+DOS call's carry and error.
+
+Readings: on the qualification images listed with the
+[readings of the early image read](../testing/avstream-step-6.md#readings-of-the-early-image-read),
+the first-edition restart reads the image by the DOS route
+(`wwx-ndisks-ksk3-98fe-r7` and `wwx-ndisks-b98-98fe-r5`: init state
+0x10000000, DOS functions 3D20h, 4202h, 4200h, 3F00h and 3E00h each with
+carry 0 and AX error 0, `DriverEntry` NTSTATUS 0, probe PASS in both
+starts; the capture client of `wwx-ndisks-b98-98fe-r5` ran on the first
+start only and captured 8 of 8 frames there, so no capture after the DOS
+route is read). The first start of each ran at init state 0x50000000
+through IFSMgr. Second Edition
+(`wwx-ndisks-b98-98se-r6`) and Me (`wwx-ndisks-b98-me-r6`) passed with
+8 of 8 frames. On the final images
+([readings on the final images](../testing/avstream-step-6.md#readings-on-the-final-images)),
+every edition's restart read the image by the DOS route and the client
+captured after it: first edition (`wwx-ndisks-ksk3-98fe-r8`, and
+`wwx-ndisks-b98-98fe-r6` with its own `KS.Registration` staged), Second
+Edition (`wwx-ndisks-b98-98se-r7`) and Me (`wwx-ndisks-b98-me-r7`) each
+ran the second start at init state 0x10000000 with DOS functions 3D20h,
+4202h, 4200h, 3F00h and 3E00h each with carry 0 and AX error 0, and the
+capture legs captured 8 of 8 frames, passed the read pending at process
+exit and captured 8 of 8 frames after it on both starts. The release
+images passed the same capture leg on Second Edition on both starts
+(`wwx-ndisks-b98rel-98se`). xHCI98 reads no file at this boot stage, so
+it has no early DOS read to compare.
 
 ## 5. The Win32 capture client (question 558)
 

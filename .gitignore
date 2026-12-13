@@ -36,3 +36,6 @@ __pycache__/
 # finishes it (scripts/README.md, "The shared lists' fragments").
 /.gather-journal.json
 *.gather-tmp
+
+# The maintainers' reference files (vendor drivers, packages, captures): never tracked.
+/temp/

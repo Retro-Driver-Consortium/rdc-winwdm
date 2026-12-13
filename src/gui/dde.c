@@ -140,10 +140,10 @@ BOOL WkWirelessGroup(HWND owner,const char *dir,BOOL install)
     char command[2*PATH_CAP+90];
     BOOL ok;
     if (!wkConnect(owner,TRUE)) return FALSE;
-    ok=execute(owner,"[ShowGroup(WINWDM,1)]");
+    ok=execute(owner,"[ShowGroup(RDC WinWDM,1)]");
     if (ok) {
         if (install)
-            wsprintf(command,"[AddItem(%s\\NDIS\\WKWPA.EXE,Wireless networks,%s\\NDIS\\WKWPA.EXE,0)]",dir,dir);
+            wsprintf(command,"[AddItem(%s\\NDIS\\RDCWPA3.EXE,Wireless networks,%s\\NDIS\\RDCWPA3.EXE,0)]",dir,dir);
         else
             strcpy(command,"[DeleteItem(Wireless networks)]");
         ok=execute(owner,command);
@@ -161,7 +161,7 @@ BOOL WkGroup(HWND owner,const char *dir,BOOL install,BOOL wpa)
 #endif
     if (!wkConnect(owner,install)) return FALSE;
     if (install) {
-        strcpy(command,"[CreateGroup(WINWDM)]");
+        strcpy(command,"[CreateGroup(RDC WinWDM)]");
 #ifdef _WIN32
         ok=createGroup(command);
 #else
@@ -171,22 +171,32 @@ BOOL WkGroup(HWND owner,const char *dir,BOOL install,BOOL wpa)
             wkDisconnect(owner);
             return FALSE;
         }
-        wsprintf(command,"[AddItem(%s\\INFO.EXE,WINWDM Info,%s\\INFO.EXE,0)]",dir,dir);
+        wsprintf(command,"[AddItem(%s\\INFO.EXE,RDC WinWDM Info,%s\\INFO.EXE,0)]",dir,dir);
         ok=execute(owner,command);
         if (ok) {
-            wsprintf(command,"[AddItem(%s\\UNINST.EXE,Uninstall WINWDM,%s\\UNINST.EXE,0)]",dir,dir);
+            wsprintf(command,"[AddItem(%s\\UNINST.EXE,Uninstall RDC WinWDM,%s\\UNINST.EXE,0)]",dir,dir);
             ok=execute(owner,command);
         }
+#ifdef _WIN32
+        /* RDC INF Converter, a Win32 program placed by the NT wizard only
+         * (design record 0111, section 14). Draft wording for the
+         * maintainers. */
+        if (ok) {
+            wsprintf(command,"[AddItem(%s\\INFCONV.EXE,RDC INF Converter,%s\\INFCONV.EXE,0)]",dir,dir);
+            ok=execute(owner,command);
+        }
+#endif
 #ifdef WK_WPA
         /* The supplicant's window, opened from the kit's NDIS folder where its
-         * programs live (record 0036, sections 3.6 and 3.13). */
+         * programs live (record 0036, sections 3.6 and 3.13): RDCWPA3.EXE,
+         * the Program Manager client (design record 0126, section 9). */
         if (ok && wpa) {
-            wsprintf(command,"[AddItem(%s\\NDIS\\WKWPA.EXE,Wireless networks,%s\\NDIS\\WKWPA.EXE,0)]",dir,dir);
+            wsprintf(command,"[AddItem(%s\\NDIS\\RDCWPA3.EXE,Wireless networks,%s\\NDIS\\RDCWPA3.EXE,0)]",dir,dir);
             ok=execute(owner,command);
         }
 #endif
         if (!ok) WK_TRACE("DdeClientTransaction",command,DdeGetLastError(instance));
-    } else ok=execute(owner,"[DeleteGroup(WINWDM)]");
+    } else ok=execute(owner,"[DeleteGroup(RDC WinWDM)]");
     wkDisconnect(owner);
     return ok;
 }

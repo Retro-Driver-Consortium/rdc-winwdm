@@ -26,7 +26,7 @@ typedef struct {
 /* Facts obtained by the backend from the running system. CsdUnits counts
  * UTF-16 code units in the provider's buffer, excluding its terminator.
  * An unverified extended provider can supply the basic shape alone. */
-typedef struct {
+typedef struct WK_XP_VERSION_FACTS {
     unsigned int Major;
     unsigned int Minor;
     unsigned int Build;
@@ -50,8 +50,27 @@ typedef unsigned __int64 WK_XP_CONDITIONS;
 typedef unsigned long long WK_XP_CONDITIONS;
 #endif
 
+/* NTDDI baseline for a reported WDM level, independent of the host OS. */
+unsigned int WkXpNtDdiForWdm(unsigned int level);
+const WK_XP_VERSION_FACTS *WkXpFactsForWdm(unsigned int level);
+int WkXpVerifyVersion(const WK_XP_VERSION_EX *current, const WK_XP_VERSION_EX *wanted,
+                      unsigned int types, WK_XP_CONDITIONS mask);
+
+static __inline int WkXpWdmVersionAvailable(unsigned int level, unsigned int major, unsigned int minor)
+{
+    return ((major << 8) | minor) <= level;
+}
+
 WK_XP_CONDITIONS WkXpSetCondition(WK_XP_CONDITIONS mask, unsigned int type,
                                  unsigned char condition);
+unsigned int WkXpNt4Range(unsigned int probe, unsigned int highest);
+unsigned short WkXpSuiteBit(const unsigned short *text, unsigned int units, int ignoreCase);
+int WkXpSuiteMask(const unsigned short *text, unsigned int bytes, unsigned int capacity,
+                  unsigned short *mask);
+void WkXp9xVersionFacts(WK_XP_VERSION_FACTS *facts, unsigned int minor, unsigned int build,
+                          const unsigned short *csd);
+int Wk600VerifyVersion(const WK_XP_VERSION_EX *current, const WK_XP_VERSION_EX *wanted,
+                      unsigned int types, WK_XP_CONDITIONS mask);
 int WkXpVerifyBasicVersion(const WK_XP_VERSION *current, const WK_XP_VERSION_EX *wanted,
                            unsigned int types, WK_XP_CONDITIONS mask);
 

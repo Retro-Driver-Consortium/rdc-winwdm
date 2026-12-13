@@ -16,7 +16,8 @@ struct AVS_REGISTRATION {
     PVOID Target;
     BOOLEAN Referenced;
     BOOLEAN Listed;
-    BOOLEAN Accepted;
+    BOOLEAN Adding;
+    BOOLEAN RemoveOnFinish;
     BOOLEAN Retired;
     BOOLEAN NotifyQueued;
     KPRIORITY Increment;
@@ -48,16 +49,24 @@ static VOID release(AVS_REGISTRATION *r)
     KeReleaseSpinLock(&r->Owner->EventLock, old);
 }
 
-static BOOLEAN detach(AVS_REGISTRATION *r)
+static VOID detach(AVS_REGISTRATION *r)
 {
-    if (r->Retired) return FALSE;
     r->Retired = TRUE;
     r->Entry.Flags |= KSEVENT_ENTRY_DELETED;
     if (r->Listed) {
         RemoveEntryList(&r->Entry.ListEntry);
         r->Listed = FALSE;
     }
-    return TRUE;
+}
+
+/* A minidriver can remove or fire a one-shot entry from within its add
+ * callback. The request owns the entry until the callback completes. */
+static BOOLEAN retire(AVS_REGISTRATION *r)
+{
+    detach(r);
+    if (!r->Adding) return TRUE;
+    r->RemoveOnFinish = TRUE;
+    return FALSE;
 }
 
 /* EventLock protects rundown of registrations and active generation passes. */
@@ -178,7 +187,7 @@ NTSTATUS NTAPI KsGenerateEvent(PKSEVENT_ENTRY entry)
         return STATUS_NOT_FOUND;
     }
     hold(r);
-    if (r->Entry.Flags & KSEVENT_ENTRY_ONESHOT) oneShot = detach(r);
+    if (r->Entry.Flags & KSEVENT_ENTRY_ONESHOT) oneShot = retire(r);
     KeReleaseSpinLock(&r->Owner->EventLock, old);
     return deliver(r, oneShot);
 }
@@ -232,7 +241,7 @@ VOID NTAPI KsGenerateEvents(PVOID publicObject, const GUID *set, ULONG id, ULONG
         if (callMatch(callback, context, &r->Entry)) {
             KeAcquireSpinLock(&object->EventLock, &old);
             if (!r->Retired) {
-                if (r->Entry.Flags & KSEVENT_ENTRY_ONESHOT) oneShot = detach(r);
+                if (r->Entry.Flags & KSEVENT_ENTRY_ONESHOT) oneShot = retire(r);
                 KeReleaseSpinLock(&object->EventLock, old);
                 deliver(r, oneShot);
             } else {
@@ -244,24 +253,32 @@ VOID NTAPI KsGenerateEvents(PVOID publicObject, const GUID *set, ULONG id, ULONG
     }
 }
 
-VOID NTAPI KsAddEvent(PVOID publicObject, PKSEVENT_ENTRY entry)
+static NTSTATUS addEvent(AVS_OBJECT *object, PKSEVENT_ENTRY entry)
 {
-    AVS_OBJECT *object = WkAvsObject(publicObject);
     AVS_REGISTRATION *r = registration(entry);
     KIRQL old;
-    if (!object || !r || r->Owner != object) return;
+    NTSTATUS status = STATUS_SUCCESS;
+    if (!object || !r || r->Owner != object) return STATUS_INVALID_PARAMETER;
     KeAcquireSpinLock(&object->EventLock, &old);
-    if (!object->EventsClosed && !r->Retired) r->Accepted = TRUE;
+    if (object->EventsClosed || r->Retired) status = STATUS_DELETE_PENDING;
+    else if (!r->Listed) {
+        InsertTailList(&object->Events, &entry->ListEntry);
+        r->Listed = TRUE;
+        r->Sequence = ++object->EventSequence;
+    }
     KeReleaseSpinLock(&object->EventLock, old);
+    return status;
+}
+
+VOID NTAPI KsAddEvent(PVOID publicObject, PKSEVENT_ENTRY entry)
+{
+    (void)addEvent(WkAvsObject(publicObject), entry);
 }
 
 NTSTATUS NTAPI KsDefaultAddEventHandler(PIRP irp, PKSEVENTDATA data, PKSEVENT_ENTRY entry)
 {
-    AVS_OBJECT *object = WkAvsFromIrp(irp);
-    AVS_REGISTRATION *r = registration(entry);
-    if (!object || !r || r->Owner != object || data != entry->EventData) return STATUS_INVALID_PARAMETER;
-    KsAddEvent(object, entry);
-    return STATUS_SUCCESS;
+    if (!entry || data != entry->EventData) return STATUS_INVALID_PARAMETER;
+    return addEvent(WkAvsFromIrp(irp), entry);
 }
 
 static VOID removeEvents(AVS_OBJECT *object, PVOID identity, BOOLEAN closing)
@@ -269,6 +286,7 @@ static VOID removeEvents(AVS_OBJECT *object, PVOID identity, BOOLEAN closing)
     KIRQL old;
     for (;;) {
         AVS_REGISTRATION *r = NULL;
+        BOOLEAN destroyNow = FALSE;
         PLIST_ENTRY link;
         KeAcquireSpinLock(&object->EventLock, &old);
         if (closing) object->EventsClosed = TRUE;
@@ -277,13 +295,13 @@ static VOID removeEvents(AVS_OBJECT *object, PVOID identity, BOOLEAN closing)
             AVS_REGISTRATION *candidate = registration(e);
             if (!identity || candidate->Identity == identity) {
                 r = candidate;
-                detach(r);
+                destroyNow = retire(r);
                 break;
             }
         }
         KeReleaseSpinLock(&object->EventLock, old);
         if (!r) return;
-        destroy(r, TRUE);
+        if (destroyNow) destroy(r, TRUE);
     }
 }
 
@@ -399,6 +417,7 @@ NTSTATUS WkAvsEventControl(AVS_REQUEST *request, ULONG code, PKSIDENTIFIER id,
     if (!NT_SUCCESS(status)) { destroy(r, FALSE); return status; }
     r->Entry.Object = r->Target;
     r->Entry.SemaphoreAdjustment = r->Adjustment;
+    r->Adding = TRUE;
     request->Registration = r;
     irp->Tail.Overlay.DriverContext[0] = &r->Entry;
     return item->AddHandler ? item->AddHandler(irp, data, &r->Entry) : KsDefaultAddEventHandler(irp, data, &r->Entry);
@@ -408,18 +427,16 @@ NTSTATUS WkAvsFinishEvent(AVS_REQUEST *request, NTSTATUS status)
 {
     AVS_REGISTRATION *r = request->Registration;
     KIRQL old;
-    BOOLEAN releaseEntry = FALSE;
+    BOOLEAN retired, callRemove;
     KeAcquireSpinLock(&r->Owner->EventLock, &old);
-    if (NT_SUCCESS(status) && r->Accepted && !r->Owner->EventsClosed) {
-        InsertTailList(&r->Owner->Events, &r->Entry.ListEntry);
-        r->Listed = TRUE;
-        r->Sequence = ++r->Owner->EventSequence;
-    } else {
-        releaseEntry = detach(r);
-        if (NT_SUCCESS(status)) status = STATUS_DELETE_PENDING;
-    }
+    r->Adding = FALSE;
+    if (NT_SUCCESS(status) && (r->Owner->EventsClosed || (!r->Listed && !r->Retired)))
+        status = STATUS_DELETE_PENDING;
+    if (!NT_SUCCESS(status) && !r->Retired) detach(r);
+    retired = r->Retired;
+    callRemove = r->RemoveOnFinish;
     KeReleaseSpinLock(&r->Owner->EventLock, old);
-    if (releaseEntry) destroy(r, FALSE);
+    if (retired) destroy(r, callRemove);
     else if (request->Object->Type == AvsClock) WkAvsClockSchedule(request->Object);
     return status;
 }

@@ -21,8 +21,7 @@
  * the child.
  * Every line it writes goes through DbgPrint, which the host copies to its log and to
  * QEMU's debug console, so each line starts "wkbus: " for the test scripts to pick out.
- * The host's DbgPrint knows %d %u %x %p %c %s %S %Z %G with width and zero padding and no
- * size modifier, so ULONGs are printed with %u and %x.
+ * DbgPrint uses %wZ for a counted Unicode string such as a service key name.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -799,7 +798,7 @@ static void funcStarted(FUNC_EXT *f)
     if (!f->HaveLink) {
         status = IoRegisterDeviceInterface(pdo, &WkBusClassGuid, NULL, &f->Link);
         f->HaveLink = NT_SUCCESS(status);
-        DbgPrint("wkbus: func register interface %08x %Z\n", (ULONG)status, f->HaveLink ? &f->Link : NULL);
+        DbgPrint("wkbus: func register interface %08x %wZ\n", (ULONG)status, f->HaveLink ? &f->Link : NULL);
     }
     if (f->HaveLink && !f->LinkOn) {
         status = IoSetDeviceInterfaceState(&f->Link, TRUE);
@@ -1228,7 +1227,7 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 {
     WCHAR id[HWID_CHARS];
     NTSTATUS status = firstHwId(pdo, id);
-    DbgPrint("wkbus: AddDevice service %Z pdo %p id %S (%08x)\n", &driver->DriverExtension->ServiceKeyName, pdo, id,
+    DbgPrint("wkbus: AddDevice service %wZ pdo %p id %S (%08x)\n", &driver->DriverExtension->ServiceKeyName, pdo, id,
              (ULONG)status);
     if (isService(driver, "wkfilt")) return attach(driver, pdo, TAG_FILT, sizeof(FDO_COMMON), id);
     if (!isService(driver, "wkbus") && driver->DriverExtension->ServiceKeyName.Length) {
@@ -1246,7 +1245,7 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 static VOID NTAPI unload(PDRIVER_OBJECT driver)
 {
     UNICODE_STRING link;
-    DbgPrint("wkbus: unload %Z\n", &driver->DriverExtension->ServiceKeyName);
+    DbgPrint("wkbus: unload %wZ\n", &driver->DriverExtension->ServiceKeyName);
     if (gCtl && gCtl->DriverObject == driver) {
         RtlInitUnicodeString(&link, L"\\DosDevices\\WKBUSCTL");
         IoDeleteSymbolicLink(&link);
@@ -1264,7 +1263,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
         KeInitializeEvent(&gLock, SynchronizationEvent, TRUE);
         gInit = TRUE;
     }
-    DbgPrint("wkbus: DriverEntry service %Z\n", &driver->DriverExtension->ServiceKeyName);
+    DbgPrint("wkbus: DriverEntry service %wZ\n", &driver->DriverExtension->ServiceKeyName);
     for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) driver->MajorFunction[i] = dispatch;
     driver->DriverExtension->AddDevice = addDevice;
     driver->DriverUnload = unload;

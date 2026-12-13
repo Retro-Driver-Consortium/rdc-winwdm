@@ -38,6 +38,10 @@ void WhCopy(PVOID to, const VOID *from, SIZE_T bytes);
 void WhWcsCopy(PWCHAR to, PCWSTR from, SIZE_T capacity);
 LONG WhInterlockedAdd(volatile LONG *value, LONG add);
 NTSTATUS WhCallSync(PDEVICE_OBJECT device, PIRP irp);
+/* The NT host marks its calls and waits outside it (record 0098); this
+ * library has no host lock to mark, so they are the kernel's own. */
+#define WhCallDriver IoCallDriver
+#define WhWaitForSingleObject KeWaitForSingleObject
 PVOID WhResolveImport(const char *module, const char *name);
 PVOID WhSystemRoutine(const char *name);
 NTSTATUS NTAPI WhIoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE_STRING name,

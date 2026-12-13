@@ -12,8 +12,8 @@ if ($RR) {
     $Py = "$RR\tools\python\python.exe"; $Qemu = "$RR\tools\qemu\qemu-system-i386.exe"
     $V = "$RR\vm\$Owner"; $Bd = "$RR\bases"
 } else {
-    $Py = "C:\Users\yeokm1\scoop\apps\python\current\python.exe"
-    $Qemu = "C:\Users\yeokm1\scoop\apps\qemu\current\qemu-system-i386.exe"
+    $Py = "$env:USERPROFILE\scoop\apps\python\current\python.exe"
+    $Qemu = "$env:USERPROFILE\scoop\apps\qemu\current\qemu-system-i386.exe"
     $V = "E:\rdc-usb-vm\$Owner"; $Bd = "E:\rdc-usb-vm\bases"
 }
 $Base = switch ($Os) { "rtm" { "$Bd\w2k-rtm.qcow2" } "sp3" { "$Bd\w2k-sp3.qcow2" } "sp4" { "$Bd\win2k-sp4-x86-q35-base.qcow2" } "w2k3" { "$Bd\w2k3-x86-std.qcow2" } "xp" { "$Bd\winxp-sp2-x86.qcow2" } }

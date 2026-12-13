@@ -39,6 +39,36 @@ typedef struct { WCHAR name[96]; ULONG type, bytes; UCHAR data[128]; int live; }
 typedef struct { WCHAR path[160]; VAL v[16]; int live; } KEY;
 static KEY keys[16];
 static unsigned growReads;
+static unsigned keyOpens, keyCloses;
+static ACCESS_MASK firstAccess, lastAccess;
+static int systemProcess;
+static int lastOpenSystem, lastDeleteSystem;
+static unsigned queued, systemOpens, systemCloses, references, userRoots;
+static int allowUserRoot;
+static WCHAR *callerPath, *callerName;
+static ULONG *callerData;
+static WCHAR objectPath[160];
+static unsigned objectNameQueries;
+static int objectNameInSystem;
+static int walkCallerSystem;
+static HANDLE replacementObject;
+static unsigned identityLogs;
+#ifndef KEY_SET_VALUE
+#define KEY_SET_VALUE 2
+#endif
+#define STATUS_INFO_LENGTH_MISMATCH ((NTSTATUS)0xc0000004)
+#define STATUS_ACCESS_DENIED ((NTSTATUS)0xc0000022)
+#ifndef STATUS_OBJECT_TYPE_MISMATCH
+#define STATUS_OBJECT_TYPE_MISMATCH ((NTSTATUS)0xc0000024)
+#endif
+static const WCHAR *const rootNames[] = {
+    u"\\Registry\\Machine\\System\\CurrentControlSet\\Services",
+    u"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\EventLog",
+    u"\\Registry\\Machine\\System\\CurrentControlSet\\Control",
+    u"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Session Manager",
+    u"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion",
+    u"\\Registry\\Machine\\Hardware\\DeviceMap"
+};
 
 static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 static int sameText(const WCHAR *a, const WCHAR *b, ULONG n)
@@ -67,40 +97,14 @@ static int find(const WCHAR *path)
         if (keys[i].live && regLength(keys[i].path) == regLength(path) && sameText(keys[i].path, path, regLength(path))) return i;
     return -1;
 }
-static const WCHAR *const rootNames[] = {
-    u"\\Registry\\Machine\\System\\CurrentControlSet\\Services",
-    u"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\EventLog",
-    u"\\Registry\\Machine\\System\\CurrentControlSet\\Control",
-    u"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Session Manager",
-    u"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion",
-    u"\\Registry\\Machine\\Hardware\\DeviceMap"
-};
-static NTSTATUS regOpenRelative(ULONG relative, PCWSTR path, BOOLEAN create, PHANDLE result)
-{
-    WCHAR full[200];
-    int k;
-    static const int rootOf[] = { -1, 0, 2, 4, 5 };
-    ULONG base = relative & ~(RTL_REGISTRY_OPTIONAL | RTL_REGISTRY_HANDLE);
-    (void)create;
-    if (relative & RTL_REGISTRY_HANDLE) {
-        if (keyOf((HANDLE)path) < 0) return STATUS_INVALID_HANDLE;
-        *result = (HANDLE)path;
-        return STATUS_SUCCESS;
-    }
-    /* RTL_REGISTRY_USER is the guest's own hive: not modelled. */
-    if (base >= 5) return base == 5 ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_INVALID_PARAMETER;
-    join(full, rootOf[base] < 0 ? u"" : rootNames[rootOf[base]], path);
-    k = find(full);
-    if (k < 0) return STATUS_OBJECT_NAME_NOT_FOUND;
-    *result = (HANDLE)(ULONG_PTR)((k + 1) * 4);
-    return STATUS_SUCCESS;
-}
 static NTSTATUS regZwOpenKey(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES at)
 {
     WCHAR full[200], name[96];
     int k, parent = at->RootDirectory ? keyOf(at->RootDirectory) : -1;
     ULONG n = at->ObjectName->Length / 2;
-    (void)access;
+    if (!keyOpens++) firstAccess = access;
+    lastAccess = access;
+    lastOpenSystem = systemProcess;
     memcpy(name, at->ObjectName->Buffer, n * 2);
     name[n] = 0;
     join(full, parent >= 0 ? keys[parent].path : u"", name);
@@ -109,7 +113,34 @@ static NTSTATUS regZwOpenKey(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES
     *out = (HANDLE)(ULONG_PTR)((k + 1) * 4);
     return STATUS_SUCCESS;
 }
-static VOID regClose(HANDLE h) { (void)h; }
+static VOID regClose(HANDLE h) { (void)h; ++keyCloses; }
+static NTSTATUS ntRegQueryObjectName(PVOID object, PUNICODE_STRING name, ULONG bytes, PULONG needed)
+{
+    ULONG length = regLength(objectPath) * sizeof(WCHAR);
+    CHECK(references && keyOf(object) >= 0);
+    ++objectNameQueries;
+    objectNameInSystem = systemProcess;
+    *needed = sizeof(*name) + length;
+    if (bytes < *needed) return STATUS_INFO_LENGTH_MISMATCH;
+    name->Buffer = (PWSTR)(name + 1);
+    name->Length = name->MaximumLength = (USHORT)length;
+    memcpy(name->Buffer, objectPath, length);
+    return STATUS_SUCCESS;
+}
+static NTSTATUS ntRegUserRoot(PSTR buffer, ULONG chars)
+{
+    ++userRoots;
+    if (!allowUserRoot) return STATUS_ACCESS_DENIED;
+    CHECK(!systemProcess && chars >= sizeof("\\Registry\\User\\Caller"));
+    strcpy(buffer, "\\Registry\\User\\Caller");
+    return STATUS_SUCCESS;
+}
+static NTSTATUS regZwCreateKey(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES at,
+    ULONG title, PUNICODE_STRING className, ULONG opt, PULONG disposition)
+{
+    (void)title; (void)className; (void)opt; (void)disposition;
+    return regZwOpenKey(out, access, at);
+}
 static VAL *valueByName(KEY *k, const WCHAR *name, ULONG n)
 {
     int i;
@@ -158,12 +189,75 @@ static NTSTATUS regZwDeleteValueKey(HANDLE h, PUNICODE_STRING name)
 {
     int k = keyOf(h);
     VAL *v = k < 0 ? NULL : valueByName(&keys[k], name->Buffer, name->Length / 2);
+    lastDeleteSystem = systemProcess;
     if (!v) return STATUS_OBJECT_NAME_NOT_FOUND;
     v->live = 0;
     return STATUS_SUCCESS;
 }
 static ULONG WhNtVersion = 0x0400; /* the system the recorded lines came from */
+static NTSTATUS opSet(HANDLE h, PCWSTR name, ULONG type, const VOID *data, ULONG bytes);
+static NTSTATUS regZwSetValueKey(HANDLE h, PUNICODE_STRING name, ULONG title,
+                              ULONG type, PVOID data, ULONG bytes)
+{
+    (void)title;
+    return opSet(h, name->Buffer, type, data, bytes);
+}
+static NTSTATUS WhRunInSystem(NTSTATUS (*action)(PVOID), PVOID context)
+{
+    NTSTATUS status;
+    if (systemProcess) return action(context);
+    ++queued;
+    if (callerPath) *callerPath = 'X';
+    if (callerName) *callerName = 'X';
+    if (callerData) *callerData = 0;
+    systemProcess = 1;
+    status = action(context);
+    systemProcess = 0;
+    return status;
+}
+static NTSTATUS ntRegReference(HANDLE key, PVOID *object)
+{
+    CHECK(systemProcess == walkCallerSystem && keyOf(key) >= 0);
+    *object = references && replacementObject ? replacementObject : key;
+    ++references;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS ntRegOpenObject(PVOID object, PHANDLE key)
+{
+    CHECK(systemProcess && references && keyOf(object) >= 0);
+    ++systemOpens;
+    *key = object;
+    return STATUS_SUCCESS;
+}
+static VOID regRelease(PVOID object)
+{
+    CHECK(systemProcess == walkCallerSystem && references && keyOf(object) >= 0);
+    --references;
+}
+static VOID ZwClose(HANDLE key)
+{
+    CHECK(systemProcess && keyOf(key) >= 0);
+    ++systemCloses;
+}
+static inline VOID ntRegLogIdentityMismatch(void) { ++identityLogs; }
+static unsigned currentIrql, lastPool;
+typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
+static inline unsigned regPassivePool(void) { return currentIrql == 0 ? PagedPool : NonPagedPool; }
+static inline PVOID regAllocPool(unsigned pool, SIZE_T bytes) { lastPool = pool; return regAlloc(bytes); }
+#define WhRunInSystemWithCaller WhRunInSystem
+#include "../host/hregaccess.h"
+static NTSTATUS regOpenRelative(ULONG relative, PCWSTR path, BOOLEAN create, PHANDLE result)
+{
+    if ((relative & RTL_REGISTRY_HANDLE) && keyOf((HANDLE)path) < 0) return STATUS_INVALID_HANDLE;
+    if (relative == RTL_REGISTRY_USER) return STATUS_OBJECT_NAME_NOT_FOUND;
+    return ntRegOpen(relative, path, create, KEY_READ, result);
+}
 #include "../host/hregnt.h"
+static NTSTATUS NTAPI ntRtlQueryRegistryValues(ULONG relative, PCWSTR path,
+    PRTL_QUERY_REGISTRY_TABLE table, PVOID context, PVOID environment)
+{
+    return ntqWalk(relative, path, table, context, environment, FALSE);
+}
 
 /* ---------------------------------------- the battery's registry ops */
 static NTSTATUS opCreate(PCWSTR path, PHANDLE out, PULONG disposition)
@@ -362,15 +456,15 @@ static void growingValue(void)
     stored->type = 3; /* REG_BINARY */
     stored->bytes = 1;
     growReads = 2;
-    CHECK(ntqRead(key, u"N", 0, &value) == STATUS_SUCCESS);
+    CHECK(ntqRead(key, u"N", 0, &value, FALSE) == STATUS_SUCCESS);
     CHECK(value.Bytes == 3 && memcmp(value.Data, "\0xx", 3) == 0);
     ntqFree(&value);
     growReads = 1;
-    CHECK(ntqRead(key, NULL, 0, &value) == STATUS_SUCCESS);
+    CHECK(ntqRead(key, NULL, 0, &value, FALSE) == STATUS_SUCCESS);
     CHECK(value.Bytes == 4 && memcmp(value.Data, "\0xxx", 4) == 0);
     ntqFree(&value);
     growReads = NTQ_READ_RETRIES + 2;
-    CHECK(ntqRead(key, u"N", 0, &value) == STATUS_UNSUCCESSFUL);
+    CHECK(ntqRead(key, u"N", 0, &value, FALSE) == STATUS_UNSUCCESSFUL);
     CHECK(growReads == 1 && outstanding == 0);
     growReads = 0;
 }
@@ -422,11 +516,196 @@ static void longEnvironmentEntry(void)
     CHECK(outstanding == 0);
 }
 
+static NTSTATUS NTAPI queryStatus(PWSTR name, ULONG type, PVOID data, ULONG bytes,
+                                 PVOID context, PVOID entry)
+{
+    (void)name; (void)type; (void)data; (void)bytes;
+    CHECK(!systemProcess);
+    ++*(unsigned *)context;
+    return *(const NTSTATUS *)entry;
+}
+
+static void registryAccess(void)
+{
+    static const WCHAR path[] = u"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\WkAudit";
+    HANDLE key, child;
+    ULONG disposition, data = 7;
+    unsigned visits = 0;
+    NTSTATUS small = STATUS_BUFFER_TOO_SMALL, success = STATUS_SUCCESS, denied = STATUS_ACCESS_DENIED;
+    RTL_QUERY_REGISTRY_TABLE table[3] = { 0 };
+    CHECK(ntRtlQueryRegistryValues(RTL_REGISTRY_HANDLE, NULL, table, &visits, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(opCreate(path, &key, &disposition) == STATUS_SUCCESS);
+    keyOpens = keyCloses = 0;
+    CHECK(ntRegChange(RTL_REGISTRY_CONTROL, u"WkAudit", u"Value", TRUE, 4, &data, sizeof(data)) == STATUS_SUCCESS);
+    CHECK(lastAccess == KEY_SET_VALUE && keyOpens == 1 && keyCloses == 1 && lastOpenSystem && queued == 1);
+    CHECK(ntRegChange(RTL_REGISTRY_HANDLE, (PCWSTR)key, u"Value", FALSE, 0, NULL, 0) == STATUS_SUCCESS);
+    CHECK(keyOpens == 1 && keyCloses == 1 && !lastDeleteSystem && queued == 1);
+    CHECK(opSet(key, u"Value", 4, &data, sizeof(data)) == STATUS_SUCCESS);
+    CHECK(ntRegChange(RTL_REGISTRY_CONTROL, u"WkAudit", u"Value", FALSE, 0, NULL, 0) == STATUS_SUCCESS);
+    CHECK(lastAccess == KEY_SET_VALUE && keyOpens == 2 && keyCloses == 2 && queued == 2);
+    CHECK(ntRegChange(RTL_REGISTRY_USER, u"WkAudit", u"Value", TRUE, 4, &data, sizeof(data)) == STATUS_ACCESS_DENIED);
+    CHECK(keyOpens == 2 && keyCloses == 2);
+    CHECK(opSet(key, u"Value", 4, &data, sizeof(data)) == STATUS_SUCCESS);
+    table[0].Name = u"Value";
+    table[0].QueryRoutine = queryStatus;
+    table[0].EntryContext = &small;
+    table[0].Flags = RTL_QUERY_REGISTRY_DELETE;
+    table[1].QueryRoutine = queryStatus;
+    table[1].EntryContext = &success;
+    table[1].Flags = RTL_QUERY_REGISTRY_NOVALUE;
+    CHECK(ntqDeletes(table));
+    CHECK(ntRtlQueryRegistryValues(RTL_REGISTRY_CONTROL, u"WkAudit", table, &visits, NULL) == STATUS_SUCCESS);
+    CHECK(visits == 2 && lastAccess == KEY_READ && !lastOpenSystem && lastDeleteSystem &&
+          queued == 3 && systemOpens == 1 && systemCloses == 1 && !references);
+    CHECK(!valueByName(&keys[keyOf(key)], u"Value", 5));
+    CHECK(opSet(key, u"Value", 4, &data, sizeof(data)) == STATUS_SUCCESS);
+    CHECK(ntRtlQueryRegistryValues(RTL_REGISTRY_HANDLE, (PCWSTR)key, table, &visits, NULL) == STATUS_SUCCESS);
+    CHECK(!lastDeleteSystem && queued == 3 && systemOpens == 1);
+    table[0] = table[1];
+    table[0].EntryContext = &denied;
+    visits = 0;
+    CHECK(ntRtlQueryRegistryValues(RTL_REGISTRY_CONTROL, u"WkAudit", table, &visits, NULL) == STATUS_ACCESS_DENIED);
+    CHECK(visits == 1 && lastAccess == KEY_READ);
+    CHECK(opCreate(u"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\WkAudit\\Child",
+                   &child, &disposition) == STATUS_SUCCESS);
+    CHECK(opSet(child, u"Value", 4, &data, sizeof(data)) == STATUS_SUCCESS);
+    table[0].Name = u"Child";
+    table[0].QueryRoutine = NULL;
+    table[0].Flags = RTL_QUERY_REGISTRY_SUBKEY;
+    table[1].Name = u"Value";
+    table[1].Flags = RTL_QUERY_REGISTRY_DELETE;
+    keyOpens = keyCloses = visits = 0;
+    CHECK(ntRtlQueryRegistryValues(RTL_REGISTRY_USER, u"WkAudit", table, &visits, NULL) == STATUS_ACCESS_DENIED);
+    CHECK(keyOpens == 0 && keyCloses == 0 && visits == 0);
+    CHECK(ntRtlQueryRegistryValues(RTL_REGISTRY_CONTROL, u"WkAudit", table, &visits, NULL) == STATUS_SUCCESS);
+    CHECK(keyOpens == 2 && keyCloses == 2 && visits == 1 && firstAccess == KEY_READ &&
+          lastAccess == KEY_READ && !lastOpenSystem && lastDeleteSystem && queued == 4);
+    CHECK(opSet(child, u"Value", 4, &data, sizeof(data)) == STATUS_SUCCESS);
+    table[1].Name = NULL; /* Enumerated deletes on a subkey of a borrowed base. */
+    CHECK(ntRtlQueryRegistryValues(RTL_REGISTRY_HANDLE, (PCWSTR)key, table, &visits, NULL) == STATUS_SUCCESS);
+    CHECK(lastAccess == KEY_READ && lastDeleteSystem && queued == 5 && systemOpens == 3 &&
+          systemCloses == 3 && !references && !valueByName(&keys[keyOf(child)], u"Value", 5));
+
+    systemProcess = 1;
+    CHECK(ntRegChange(RTL_REGISTRY_CONTROL, u"WkAudit", u"Value", TRUE, 4, &data, sizeof(data)) == STATUS_SUCCESS);
+    CHECK(lastOpenSystem && queued == 5);
+    systemProcess = 0;
+    CHECK(opDelete(child) == STATUS_SUCCESS);
+    CHECK(opDelete(key) == STATUS_SUCCESS);
+    CHECK(outstanding == 0);
+}
+
+static void registryCallerCopies(void)
+{
+    WCHAR tail[] = u"WkAudit", name[] = u"Value";
+    ULONG data = 7, disposition, copied = 0;
+    HANDLE key;
+    VAL *stored;
+    unsigned roots = userRoots, submissions = queued;
+
+    CHECK(opCreate(u"\\Registry\\User\\Caller\\WkAudit", &key, &disposition) == STATUS_SUCCESS);
+    allowUserRoot = 1;
+    callerPath = tail;
+    callerName = name;
+    callerData = &data;
+    CHECK(ntRegChange(RTL_REGISTRY_USER, tail, name, TRUE, 4, &data, sizeof(data)) == STATUS_SUCCESS);
+    callerPath = callerName = NULL;
+    callerData = NULL;
+    allowUserRoot = 0;
+    stored = valueByName(&keys[keyOf(key)], u"Value", 5);
+    if (stored && stored->bytes == sizeof(copied)) memcpy(&copied, stored->data, sizeof(copied));
+    CHECK(userRoots == roots + 1 && queued == submissions + 1 && lastOpenSystem && !systemProcess);
+    CHECK(tail[0] == 'X' && name[0] == 'X' && data == 0 && copied == 7);
+    CHECK(opDelete(key) == STATUS_SUCCESS && outstanding == 0);
+}
+
+static NTSTATUS NTAPI nt31WalkCallback(PWSTR name, ULONG type, PVOID data, ULONG bytes,
+                                      PVOID context, PVOID entry)
+{
+    (void)name; (void)type; (void)data; (void)bytes; (void)context; (void)entry;
+    CHECK(systemProcess == walkCallerSystem);
+    return STATUS_SUCCESS;
+}
+
+static void registryNt31WalkDelete(void)
+{
+    static const WCHAR path[] = u"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\WkAudit";
+    RTL_QUERY_REGISTRY_TABLE table[2] = { 0 };
+    ULONG data = 7, disposition;
+    HANDLE key;
+    int inSystem;
+
+    table[0].Name = u"Value";
+    table[0].QueryRoutine = nt31WalkCallback;
+    table[0].Flags = RTL_QUERY_REGISTRY_DELETE;
+    CHECK(opCreate(path, &key, &disposition) == STATUS_SUCCESS);
+    WhNtVersion = 0x0310;
+    for (inSystem = 0; inSystem <= 1; ++inSystem) {
+        unsigned submissions = queued, pointerOpens = systemOpens;
+        CHECK(opSet(key, u"Value", 4, &data, sizeof(data)) == STATUS_SUCCESS);
+        memcpy(objectPath, path, sizeof(path));
+        callerPath = objectPath;
+        keyOpens = keyCloses = objectNameQueries = 0;
+        systemProcess = walkCallerSystem = inSystem;
+        CHECK(ntRtlQueryRegistryValues(RTL_REGISTRY_CONTROL, u"WkAudit", table, NULL, NULL) == STATUS_SUCCESS);
+        CHECK(objectNameQueries == 2 && objectNameInSystem == inSystem);
+        CHECK(firstAccess == KEY_READ && lastAccess == KEY_SET_VALUE && lastOpenSystem);
+        CHECK(keyOpens == 2 && keyCloses == 2 && systemOpens == pointerOpens);
+        CHECK(lastDeleteSystem && queued == submissions + !inSystem && !references);
+        CHECK(objectPath[0] == (inSystem ? '\\' : 'X'));
+        CHECK(!valueByName(&keys[keyOf(key)], u"Value", 5) && outstanding == 0);
+        callerPath = NULL;
+    }
+    systemProcess = walkCallerSystem = 0;
+    WhNtVersion = 0x0400;
+    CHECK(opDelete(key) == STATUS_SUCCESS);
+}
+
+static void registryIdentityAndPool(void)
+{
+    RTL_QUERY_REGISTRY_TABLE table[2] = { 0 };
+    NTSTATUS success = STATUS_SUCCESS;
+    ULONG data = 7, disposition, visits = 0;
+    unsigned submissions, logs = identityLogs;
+    HANDLE base, replacement;
+
+    CHECK(opCreate(u"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\WkAudit",
+                   &base, &disposition) == STATUS_SUCCESS);
+    CHECK(opCreate(u"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Replacement",
+                   &replacement, &disposition) == STATUS_SUCCESS);
+    lastPool = NonPagedPool;
+    CHECK(ntRegChange(RTL_REGISTRY_CONTROL, u"WkAudit", u"Value", TRUE, 4, &data, sizeof(data)) == STATUS_SUCCESS);
+    CHECK(lastPool == PagedPool);
+    currentIrql = 1;
+    CHECK(ntRegChange(RTL_REGISTRY_CONTROL, u"WkAudit", u"Value", TRUE, 4, &data, sizeof(data)) == STATUS_SUCCESS);
+    CHECK(lastPool == NonPagedPool);
+    currentIrql = 0;
+    CHECK(opSet(replacement, u"Value", 4, &data, sizeof(data)) == STATUS_SUCCESS);
+    table[0].Name = u"Value";
+    table[0].QueryRoutine = queryStatus;
+    table[0].EntryContext = &success;
+    table[0].Flags = RTL_QUERY_REGISTRY_DELETE;
+    submissions = queued;
+    replacementObject = replacement;
+    CHECK(ntRtlQueryRegistryValues(RTL_REGISTRY_CONTROL, u"WkAudit", table, &visits, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(visits == 1 && queued == submissions && identityLogs == logs + 1 && !references);
+    CHECK(valueByName(&keys[keyOf(base)], u"Value", 5));
+    CHECK(valueByName(&keys[keyOf(replacement)], u"Value", 5));
+    replacementObject = NULL;
+    CHECK(ntRtlQueryRegistryValues(RTL_REGISTRY_CONTROL, u"WkAudit", table, &visits, NULL) == STATUS_SUCCESS);
+    CHECK(!valueByName(&keys[keyOf(base)], u"Value", 5) && !references);
+    CHECK(opDelete(replacement) == STATUS_SUCCESS && opDelete(base) == STATUS_SUCCESS);
+}
+
 int main(int argc, char **argv)
 {
     growingValue();
     emptyMultiValue();
     longEnvironmentEntry();
+    registryAccess();
+    registryCallerCopies();
+    registryNt31WalkDelete();
+    registryIdentityAndPool();
     if (argc == 2 && strcmp(argv[1], "--skip-fixtures") == 0) {
         puts("SKIP ntreg fixtures (--skip-fixtures)");
     } else if (argc > 1) {

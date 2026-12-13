@@ -156,7 +156,7 @@ static void copy(PVOID dst, const VOID *src, ULONG n)
 }
 
 /* A line on the debug console: "WKWLTEST: <what> <value in hexadecimal>". */
-static void say(const char *what, ULONG value)
+static void say(const char *what, ULONG_PTR value)
 {
     static const char digits[] = "0123456789ABCDEF";
     static const char prefix[] = "WKWLTEST: ";
@@ -165,7 +165,7 @@ static void say(const char *what, ULONG value)
     while (*p) WkCcOutByte(0xE9, (UCHAR)*p++);
     while (*what) WkCcOutByte(0xE9, (UCHAR)*what++);
     WkCcOutByte(0xE9, (UCHAR)' ');
-    for (bit = 28; bit >= 0; bit -= 4) WkCcOutByte(0xE9, (UCHAR)digits[(value >> bit) & 15]);
+    for (bit = (int)(sizeof(value) * 8) - 4; bit >= 0; bit -= 4) WkCcOutByte(0xE9, (UCHAR)digits[(value >> bit) & 15]);
     WkCcOutByte(0xE9, (UCHAR)10);
 }
 
@@ -615,7 +615,7 @@ static VOID timer(PVOID s1, PVOID context, PVOID s2, PVOID s3)
 #endif
                 a->Frame = io->Buffer;
                 a->FrameLength = io->Length;
-                NdisMEthIndicateReceive(a->Handle, a, io->Buffer, 14, io->Buffer + 14, io->Length - 14, io->Length - 14);
+                NdisMEthIndicateReceive(a->Handle, a, (PCHAR)io->Buffer, 14, io->Buffer + 14, io->Length - 14, io->Length - 14);
                 a->Frame = NULL;
                 indicated = TRUE;
             }
@@ -651,7 +651,9 @@ static VOID timer(PVOID s1, PVOID context, PVOID s2, PVOID s3)
     if (status) NdisMIndicateStatusComplete(a->Handle);
     for (n = WKWL_EV_MIC_PAIRWISE; n <= WKWL_EV_MIC_GROUP; n <<= 1) {
         ULONG size;
-        if (!(ev & n) || !(size = WkwlMicStatus(&a->Radio, n, a->StatusBuffer, sizeof(a->StatusBuffer)))) continue;
+        if (!(ev & n)) continue;
+        size = WkwlMicStatus(&a->Radio, n, a->StatusBuffer, sizeof(a->StatusBuffer));
+        if (!size) continue;
         /* One buffer for both: each indication completed before it is reused. */
         NdisMIndicateStatus(a->Handle, NDIS_STATUS_MEDIA_SPECIFIC_INDICATION, a->StatusBuffer, size);
         NdisMIndicateStatusComplete(a->Handle);
@@ -721,7 +723,7 @@ static NDIS_STATUS allocateCopyPacket(WKWL_ADAPTER *a)
 static ULONG autoJoin(NDIS_HANDLE wrapperContext)
 {
     (void)wrapperContext;
-    return 5;                  /* wkwl-open, without a supplicant or a registry setting */
+    return 5;                  /* the configured open network, without a supplicant or a registry setting */
 }
 
 static VOID shutdown(NDIS_HANDLE context)
@@ -790,11 +792,46 @@ static NDIS_STATUS registerFeControl(WKWL_ADAPTER *adapter)
 }
 #endif
 
+static int readSsids(NDIS_HANDLE wrapperContext, char ssids[WKWL_NETS][33])
+{
+    WCHAR key[] = L"WKWL_SSID_0";
+    NDIS_STRING name;
+    NDIS_STATUS status;
+    NDIS_HANDLE config;
+    PNDIS_CONFIGURATION_PARAMETER param;
+    ULONG i, j, count;
+    int valid = 0;
+    name.Length = sizeof(key) - sizeof(key[0]);
+    name.MaximumLength = sizeof(key);
+    name.Buffer = key;
+    NdisOpenConfiguration(&status, &config, wrapperContext);
+    if (status != NDIS_STATUS_SUCCESS) return 0;
+    for (i = 0; i < WKWL_NETS; ++i) {
+        key[(sizeof(key) / sizeof(key[0])) - 2] = (WCHAR)(L'0' + i);
+        NdisReadConfiguration(&status, &param, config, &name, NdisParameterString);
+        if (status != NDIS_STATUS_SUCCESS || param->ParameterType != NdisParameterString) goto done;
+        count = param->ParameterData.StringData.Length / sizeof(WCHAR);
+        if (!count || count > 32) goto done;
+        for (j = 0; j < count; ++j) {
+            WCHAR c = param->ParameterData.StringData.Buffer[j];
+            if (!((c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') ||
+                  (c >= L'0' && c <= L'9') || c == L'-' || c == L'_')) goto done;
+            ssids[i][j] = (char)c;
+        }
+        ssids[i][count] = 0;
+    }
+    valid = 1;
+done:
+    NdisCloseConfiguration(config);
+    return valid;
+}
+
 static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDIUM media, UINT mediaCount,
                               NDIS_HANDLE handle, NDIS_HANDLE wrapperContext)
 {
     WKWL_ADAPTER *a = NULL;
     UCHAR mac[6];
+    char ssids[WKWL_NETS][33];
     ULONG join, i;
     NTSTATUS st;
     *openError = NDIS_STATUS_SUCCESS;
@@ -803,6 +840,8 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     }
     if (i == mediaCount) return NDIS_STATUS_UNSUPPORTED_MEDIA;
     *selected = i;
+    zero(ssids, sizeof(ssids));
+    if (!readSsids(wrapperContext, ssids)) return NDIS_STATUS_FAILURE;
     if (NdisAllocateMemoryWithTag((PVOID *)&a, sizeof(*a), WKWL_TAG) != NDIS_STATUS_SUCCESS) return NDIS_STATUS_RESOURCES;
     zero(a, sizeof(*a));
     a->Handle = handle;
@@ -816,7 +855,7 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
         if (dma) say("DMA alignment", dma(handle));
     }
 #endif
-    say("initialize, the device below", (ULONG)a->Next);
+    say("initialize, the device below", (ULONG_PTR)a->Next);
     if (!a->Next) {
         release(a, FALSE);
         return NDIS_STATUS_FAILURE;
@@ -843,7 +882,7 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     NdisInitializeEvent(&a->Idle);
     NdisMInitializeTimer(&a->Timer, handle, timer, a);
     a->TimerMade = TRUE;
-    WkwlInit(&a->Radio, mac);
+    WkwlInit(&a->Radio, mac, ssids);
     /* A test knob (the INF's AutoJoin, 0 by default): network AutoJoin - 1
      * of wkwlpure.c's table joined at once, for a reading with no supplicant. */
     if (join) WkwlAutoJoin(&a->Radio, join - 1);

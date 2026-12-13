@@ -1,0 +1,54 @@
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+# WKWDFXG.EXE is WKWDFX.EXE linked for the GUI subsystem (DESKTOP Setup's embedded copy): the same imports.
+# WKWDFX.EXE resolves cabinet.dll and MoveFileExA at runtime.
+# WKWDFX.EXE takes the security functions of its Setup claims (AddAccessAllowedAce, AllocateAndInitializeSid, EqualSid, FreeSid, GetAce, GetFileSecurityA, the security-descriptor and token functions, RegGetKeySecurity) from advapi32.dll at run time, so it keeps loading on Windows 95, 98 and Me.
+
+advapi32.dll!RegCloseKey
+advapi32.dll!RegCreateKeyExA
+advapi32.dll!RegDeleteKeyA               Setup claims: drops the empty claims key (Windows NT 3.1 on, Windows 95 on)
+advapi32.dll!RegDeleteValueA
+advapi32.dll!RegEnumValueA               Setup claims: lists the claims (Windows NT 3.1 on, Windows 95 on)
+advapi32.dll!RegFlushKey
+advapi32.dll!RegOpenKeyExA
+advapi32.dll!RegQueryInfoKeyA            Setup claims: an empty claims key (Windows NT 3.1 on, Windows 95 on)
+advapi32.dll!RegQueryValueExA
+advapi32.dll!RegSetValueExA
+kernel32.dll!CloseHandle
+kernel32.dll!CreateDirectoryA
+kernel32.dll!CreateFileA
+kernel32.dll!CreateMutexA
+kernel32.dll!DeleteFileA
+kernel32.dll!ExitProcess
+kernel32.dll!FindClose
+kernel32.dll!FindFirstFileA
+kernel32.dll!FlushFileBuffers
+kernel32.dll!FreeLibrary
+kernel32.dll!GetCommandLineA
+kernel32.dll!GetCurrentProcess           Setup claims: the token of the user running the helper (Windows NT 3.1 on, Windows 95 on)
+kernel32.dll!GetFileAttributesA
+kernel32.dll!GetFileInformationByHandle
+kernel32.dll!GetFileSize
+kernel32.dll!GetFullPathNameA
+kernel32.dll!GetLastError
+kernel32.dll!GetModuleFileNameA            Setup claims: the source and report Setup names in the helper's own folder (Windows NT 3.1 on, Windows 95 on)
+kernel32.dll!GetModuleHandleA
+kernel32.dll!GetProcAddress
+kernel32.dll!GetStdHandle
+kernel32.dll!GetSystemDirectoryA
+kernel32.dll!GetVersion
+kernel32.dll!GetVolumeInformationA       trust: whether the drive keeps access rights (Windows NT 3.1 on, Windows 95 on)
+kernel32.dll!GetWindowsDirectoryA
+kernel32.dll!LoadLibraryA
+kernel32.dll!MoveFileA
+kernel32.dll!MultiByteToWideChar         Setup claims: the NT name of the rename target (Windows NT 3.1 on, Windows 95 on)
+kernel32.dll!ReadFile
+kernel32.dll!ReleaseMutex
+kernel32.dll!RemoveDirectoryA
+kernel32.dll!SetFilePointer
+kernel32.dll!SetStdHandle                 Setup claims: the report file Setup reads (Windows NT 3.1 on, Windows 95 on)
+kernel32.dll!VirtualAlloc
+kernel32.dll!VirtualFree
+kernel32.dll!WaitForSingleObject
+kernel32.dll!WriteFile

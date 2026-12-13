@@ -12,11 +12,11 @@
  * records what it says; the class acts on it when the routine returns. The
  * requests the minidriver gives back are completed with the lock released,
  * before the next SRB is given, so that a completion that sends more never
- * runs inside the minidriver. With the class's synchronization off, every
- * routine of the minidriver is called with the lock released (record 0033,
- * section 3.7): a request routine in the sender's thread, a cancel, a
- * time-out, a timer and a High routine at DISPATCH_LEVEL; the request is
- * kept from completion's hand-back while such a call is in progress (Busy).
+ * runs inside the minidriver. With class synchronization off, request,
+ * cancel, time-out and timer routines run with the lock released (record
+ * 0033, section 3.7). A request stays counted while such a call is in
+ * progress (Busy). High and LowToHigh priority routines always synchronize,
+ * with the adapter interrupt if connected (section 11).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -80,16 +80,22 @@ static VOID enter(WKS_DEVICE *d, HOLD *h)
     h->Took = TRUE;
 }
 
-static VOID callContext(WKS_DEVICE *d, WKS_CONTEXT_ROUTINE routine, PVOID context)
+static VOID callContextWith(WKS_DEVICE *d, WKS_CONTEXT_ROUTINE routine, PVOID context,
+                            VOID (*invoke)(WKS_DEVICE *, WKS_CONTEXT_ROUTINE, PVOID))
 {
     PVOID was = d->CallOwner;
     BOOLEAN in = d->InCall;
     d->InCall = TRUE;
     d->CallOwner = d->Plat->Owner();
-    if (d->Invoke) d->Invoke(d, routine, context);
+    if (invoke) invoke(d, routine, context);
     else routine(context);
     d->InCall = in;
     d->CallOwner = was;
+}
+
+static VOID callContext(WKS_DEVICE *d, WKS_CONTEXT_ROUTINE routine, PVOID context)
+{
+    callContextWith(d, routine, context, d->Invoke);
 }
 
 typedef struct WKS_SRB_CALL {
@@ -269,11 +275,7 @@ VOID WksRunSerialized(WKS_DEVICE *d, WKS_CONTEXT_ROUTINE routine, PVOID context)
 {
     HOLD h;
     enter(d, &h);
-    d->InCall = TRUE;
-    d->CallOwner = d->Plat->Owner();
-    routine(context);
-    d->InCall = FALSE;
-    d->CallOwner = NULL;
+    callContextWith(d, routine, context, NULL);
     leave(&h);
 }
 
@@ -286,10 +288,11 @@ static VOID cbInit(WKS_CB *cb, WKS_DEVICE *d)
     cb->TimerContext = NULL;
     cb->TimerGeneration = 0;
     cb->TimerSet = FALSE;
-    cb->PriorityRoutine = NULL;
-    cb->PriorityContext = NULL;
-    cb->Priority = 0;
-    cb->PriorityPending = FALSE;
+    listInit(&cb->Priorities);
+    cb->InlinePriority[0].Routine = NULL;
+    cb->InlinePriority[1].Routine = NULL;
+    cb->PriorityScheduled = FALSE;
+    cb->PriorityDraining = FALSE;
     cb->Running = 0;
     cb->Outstanding = 0;
 }
@@ -302,6 +305,9 @@ VOID WksDeviceInit(WKS_DEVICE *dev, const WKS_PLAT *plat, PVOID platContext, con
     dev->Init = init;
     dev->Sync = !init->TurnOffSynchronization;
     dev->Invoke = NULL;
+    dev->InvokePriority = NULL;
+    dev->AllocatePriority = NULL;
+    dev->FreePriority = NULL;
     dev->BeforeInitialize = NULL;
     dev->HwDeviceExtension = hwDeviceExtension;
     listInit(&dev->Queue.Waiting);
@@ -649,23 +655,44 @@ VOID WksTimerFire(WKS_CB *cb, ULONG generation)
     leave(&h);
 }
 
+/* A holder has only one deferred call queued or running. Defer each head
+ * on the right processor context after the preceding routine has returned. */
+static VOID deferPriority(WKS_CB *cb)
+{
+    WKS_DEVICE *d = cb->Device;
+    WKS_PRIORITY_CALL *call = (WKS_PRIORITY_CALL *)cb->Priorities.Next;
+    cb->PriorityScheduled = TRUE;
+    ++cb->Outstanding;
+    d->Plat->Defer(d->PlatContext, cb, (BOOLEAN)(call->Priority == WKS_PRIORITY_LOW));
+}
+
+static VOID freePriority(WKS_CB *cb, WKS_PRIORITY_CALL *call)
+{
+    if (call == &cb->InlinePriority[0] || call == &cb->InlinePriority[1]) call->Routine = NULL;
+    else cb->Device->FreePriority(call);
+}
+
 VOID WksCallAtPriority(WKS_CB *cb, ULONG priority, WKS_CONTEXT_ROUTINE routine, PVOID context)
 {
     WKS_DEVICE *d = cb->Device;
+    WKS_PRIORITY_CALL *call;
     HOLD h;
     if (!routine || priority > WKS_PRIORITY_LOW_TO_HIGH) return;
     enter(d, &h);
-    if (cb->PriorityPending) {
-        logOnce(d, 32, "stream: a priority routine asked while one is pending, refused\r\n");
+    if (cb->PriorityDraining) { leave(&h); return; }
+    if (!cb->InlinePriority[0].Routine) call = &cb->InlinePriority[0];
+    else if (!cb->InlinePriority[1].Routine) call = &cb->InlinePriority[1];
+    else call = d->AllocatePriority ? d->AllocatePriority(sizeof(*call)) : NULL;
+    if (!call) {
+        logOnce(d, 32, "stream: no memory for a priority routine\r\n");
         leave(&h);
         return;
     }
-    cb->PriorityRoutine = routine;
-    cb->PriorityContext = context;
-    cb->Priority = priority;
-    cb->PriorityPending = TRUE;
-    ++cb->Outstanding;
-    d->Plat->Defer(d->PlatContext, cb, (BOOLEAN)(priority == WKS_PRIORITY_LOW));
+    call->Routine = routine;
+    call->Context = context;
+    call->Priority = priority;
+    listTail(&cb->Priorities, &call->Link);
+    if (!cb->PriorityScheduled) deferPriority(cb);
     leave(&h);
 }
 
@@ -674,14 +701,16 @@ VOID WksPriorityRun(WKS_CB *cb)
     WKS_DEVICE *d = cb->Device;
     HOLD h;
     enter(d, &h);
-    if (cb->PriorityPending) {
-        WKS_CONTEXT_ROUTINE routine = cb->PriorityRoutine;
-        PVOID context = cb->PriorityContext;
-        ULONG priority = cb->Priority;
-        cb->PriorityPending = FALSE;        /* the routine may ask for the next */
+    if (!listEmpty(&cb->Priorities)) {
+        WKS_PRIORITY_CALL *call = (WKS_PRIORITY_CALL *)cb->Priorities.Next;
+        WKS_CONTEXT_ROUTINE routine = call->Routine;
+        PVOID context = call->Context;
+        ULONG priority = call->Priority;
+        listRemove(&call->Link);
+        freePriority(cb, call);
         ++cb->Running;
         if (priority == WKS_PRIORITY_HIGH || priority == WKS_PRIORITY_LOW_TO_HIGH) {
-            callContextAs(&h, routine, context);
+            callContextWith(d, routine, context, d->InvokePriority);
         } else {
             /* Dispatch and Low: with no lock of the class's. */
             leave(&h);
@@ -691,6 +720,8 @@ VOID WksPriorityRun(WKS_CB *cb)
         --cb->Running;
     }
     --cb->Outstanding;
+    cb->PriorityScheduled = FALSE;
+    if (!listEmpty(&cb->Priorities)) deferPriority(cb);
     leave(&h);
 }
 
@@ -705,11 +736,17 @@ VOID WksDrain(WKS_CB *cb)
         if (d->Plat->CancelTimer(d->PlatContext, cb)) --cb->Outstanding;
         cb->TimerSet = FALSE;
     }
-    cb->PriorityPending = FALSE;
+    cb->PriorityDraining = TRUE;
+    while (!listEmpty(&cb->Priorities)) {
+        WKS_PRIORITY_CALL *call = (WKS_PRIORITY_CALL *)cb->Priorities.Next;
+        listRemove(&call->Link);
+        freePriority(cb, call);
+    }
     leave(&h);
     for (;;) {
         enter(d, &h);
         busy = cb->Running || cb->Outstanding;
+        if (!busy) cb->PriorityDraining = FALSE;
         leave(&h);
         if (!busy) break;
         d->Plat->Pause(d->PlatContext);

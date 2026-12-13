@@ -32,6 +32,10 @@ typedef int64_t LONGLONG;
 typedef uintptr_t ULONG_PTR, SIZE_T, *PSIZE_T, PFN_NUMBER, *PPFN_NUMBER;
 typedef PVOID HANDLE, *PHANDLE;
 typedef CCHAR KPROCESSOR_MODE;
+typedef ULONG ACCESS_MASK;
+#define STATUS_NOT_MAPPED_VIEW ((NTSTATUS)0xc0000019L)
+#define STATUS_INVALID_VIEW_SIZE ((NTSTATUS)0xc000001fL)
+typedef enum _MODE { KernelMode, UserMode, MaximumMode } MODE;
 
 typedef union {
     struct { ULONG LowPart; LONG HighPart; } u;
@@ -57,7 +61,9 @@ typedef struct { ULONG Length; HANDLE RootDirectory; PUNICODE_STRING ObjectName;
 #define STATUS_INVALID_PARAMETER ((NTSTATUS)0xc000000dL)
 #define STATUS_INVALID_PARAMETER_2 ((NTSTATUS)0xc00000f0L)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xc000009aL)
+#define STATUS_NOT_SUPPORTED ((NTSTATUS)0xc00000bbL)
 #define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xc0000023L)
+#define STATUS_NOT_SUPPORTED ((NTSTATUS)0xc00000bbL)
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 
 #define PAGE_SIZE 0x1000
@@ -71,7 +77,7 @@ typedef enum { BusRelations, EjectionRelations, PowerRelations, RemovalRelations
 typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
 typedef enum { MmNonCached, MmCached, MmWriteCombined } MEMORY_CACHING_TYPE;
 typedef enum { IoReadAccess, IoWriteAccess, IoModifyAccess } LOCK_OPERATION;
-typedef enum { Internal, Isa, Eisa, MicroChannel, TurboChannel, PCIBus } INTERFACE_TYPE;
+typedef enum { InterfaceTypeUndefined = -1, Internal, Isa, Eisa, MicroChannel, TurboChannel, PCIBus, PNPBus = 15 } INTERFACE_TYPE;
 typedef enum { Cmos, EisaConfiguration, Pos, CbusConfiguration, PCIConfiguration } BUS_DATA_TYPE;
 typedef ULONG DEVICE_TYPE;
 
@@ -100,6 +106,8 @@ typedef struct _MDL {
 #define MDL_PARTIAL_HAS_BEEN_MAPPED 0x0020
 #define MDL_WRITE_OPERATION         0x0080
 #define MDL_PARENT_MAPPED_SYSTEM_VA 0x0100
+#define MDL_IO_SPACE                 0x0800
+#define MDL_MAPPING_CAN_FAIL        0x2000
 
 typedef struct _IRP {
     PMDL MdlAddress;
@@ -113,6 +121,9 @@ typedef struct _DEVICE_OBJECT {
 } DEVICE_OBJECT, *PDEVICE_OBJECT;
 
 typedef struct _DRIVER_OBJECT { PDEVICE_OBJECT DeviceObject; } DRIVER_OBJECT, *PDRIVER_OBJECT;
+
+enum { Width8Bits, Width16Bits, Width32Bits };
+enum { Compatible, TypeA, TypeB, TypeC };
 
 typedef struct _DEVICE_DESCRIPTION {
     ULONG Version;

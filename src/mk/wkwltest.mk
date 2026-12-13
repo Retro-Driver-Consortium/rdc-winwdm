@@ -9,8 +9,8 @@ CHECK_SELFTESTS += qa/wkwltest/wkwl_inf_test.py
 # export catalogs its systems line names, once build_msvc.py has made it.
 NE_LE_IMAGES += build/WKWLTEST.SYS build/ndis51/WKWLTEST.SYS build/ndis51host/WKWLTEST.SYS \
     build/ndisfe/WKWLTEST.SYS build/WKWLCANC.EXE
-build/wkwlpure_test: qa/wkwltest/wkwlpure_test.c qa/wkwltest/wkwlpure.c qa/wkwltest/wkwlpure.h qa/wkwltest/wkwlwire.h mk/wkwltest.mk | build
-	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror $(filter %.c,$^) -o $@
+build/wkwlpure_test: qa/wkwltest/wkwlpure_test.c qa/wkwltest/wkwlpure.c qa/wkwltest/wkwlpure.h qa/wkwltest/wkwlwire.h mk/wkwltest.mk qa/wifi_fixture.h | build
+	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror -Iqa $(filter %.c,$^) -o $@
 build/wkwlreg51_test: qa/wkwltest/wkwlreg51_test.c qa/wkwltest/wkwlreg51.h mk/wkwltest.mk | build
 	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror $< -o $@
 

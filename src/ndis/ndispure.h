@@ -93,6 +93,10 @@ void WkNdisClaimsInit(WKN_CLAIMS *c);
 int WkNdisAdapterReady(WKN_CLAIMS *c, const unsigned char address[6], int *returnedTo);
 /* An adapter withdrawn: its holder, now an orphan keeping the address, or 0. */
 int WkNdisAdapterWithdrawn(WKN_CLAIMS *c, int slot);
+/* As WkNdisAdapterWithdrawn; and where an adapter of the same address became
+ * ready before this one was withdrawn and no one holds it, it is given back
+ * to the holder at once: its slot in *returnedSlot, else WKN_NONE. */
+int WkNdisAdapterWithdrawnReturn(WKN_CLAIMS *c, int slot, int *returnedSlot);
 /* An instance claims: by number when hasNumber, else the first free ready
  * adapter. The slot, or WKN_NONE (nothing to claim yet, or the instance
  * table full). An instance that holds an adapter gets it again, if it is the

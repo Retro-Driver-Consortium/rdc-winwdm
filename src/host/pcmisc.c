@@ -3,6 +3,11 @@
 #include <initguid.h>
 #include "pcint.h"
 
+#ifdef WK_PCLIB
+#define WhRegistryCreateKey(key, access, attributes, title, className, options, disposition, systemHandle) \
+    ZwCreateKey(key, access, attributes, title, className, options, disposition)
+#endif
+
 /* Kernel-mode PortCls drivers use the DDK punknown.h IID_IUnknown, whose
  * third Data4 byte is C0; COM's IID_IUnknown is accepted as well. */
 const GUID WhIidUnknown = {0, 0, 0, {0, 0, 0xc0, 0, 0, 0, 0, 0x46}};
@@ -36,17 +41,24 @@ BOOLEAN PcGuidEqual(const GUID *a, const GUID *b)
 /* ------------------------------------------------------------ service group */
 
 #define PC_GROUP_MEMBERS 16
+typedef struct PC_DELAY PC_DELAY;
 typedef struct {
     const IServiceGroupVtbl *Vtbl;
     LONG References;
     KSPIN_LOCK Lock;
-    KDPC Dpc, TimerDpc, RetryDpc;
-    KTIMER Timer, RetryTimer;
+    KDPC Dpc, RetryDpc;
+    KTIMER RetryTimer;
+    PC_DELAY *Delay;
     volatile LONG ServiceState;
     PSERVICESINK Members[PC_GROUP_MEMBERS];
     ULONG Count;
-    BOOLEAN Delayed;
 } PC_GROUP;
+
+struct PC_DELAY {
+    PC_GROUP *Group;
+    KTIMER Timer;
+    KDPC Dpc;
+};
 
 static NTSTATUS NTAPI groupQuery(PSERVICEGROUP iface, REFIID id, PVOID *out)
 {
@@ -67,10 +79,6 @@ static ULONG NTAPI groupRelease(PSERVICEGROUP iface)
     LONG n = WhInterlockedAdd(&g->References, -1);
     if (!n) {
         ULONG i;
-        if (g->Delayed) {
-            KeCancelTimer(&g->Timer);
-            KeRemoveQueueDpc(&g->TimerDpc);
-        }
         for (i = 0; i < g->Count; ++i) g->Members[i]->lpVtbl->Release(g->Members[i]);
         WhFree(g);
     }
@@ -124,25 +132,69 @@ static VOID NTAPI groupRemoveMember(PSERVICEGROUP iface, PSERVICESINK sink)
 
 static VOID NTAPI groupSupportDelayed(PSERVICEGROUP iface)
 {
-    PC_GROUP *g = (PC_GROUP *)iface;
-    if (!g->Delayed) { KeInitializeTimer(&g->Timer); g->Delayed = TRUE; }
+    (void)iface;
+}
+
+static void groupDropDelay(PC_DELAY *delay)
+{
+    PC_GROUP *g = delay->Group;
+    WhFree(delay);
+    groupRelease((PSERVICEGROUP)g);
+}
+
+static VOID NTAPI groupTimerDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
+{
+    PC_DELAY *delay = context;
+    PC_GROUP *g = delay->Group;
+    BOOLEAN current;
+    KIRQL old;
+    (void)dpc; (void)a; (void)b;
+    KeAcquireSpinLock(&g->Lock, &old);
+    current = g->Delay == delay;
+    if (current) g->Delay = NULL;
+    KeReleaseSpinLock(&g->Lock, old);
+    if (current) groupRequestService((PSERVICEGROUP)g);
+    groupDropDelay(delay);
+}
+
+static void groupReplaceDelay(PC_GROUP *g, PC_DELAY *next, LARGE_INTEGER due)
+{
+    PC_DELAY *prior;
+    KIRQL old;
+    BOOLEAN removed = FALSE;
+    KeAcquireSpinLock(&g->Lock, &old);
+    prior = g->Delay;
+    g->Delay = next;
+    /* A queued or running DPC owns its arm until it has left the group. An
+     * expired arm's DPC is never taken back: on the NT 5 kernels
+     * KeRemoveQueueDpc answers TRUE also for a DPC another processor has just
+     * dequeued and is about to run. Only a timer still in the timer table
+     * gives its arm up here. */
+    if (prior) removed = KeCancelTimer(&prior->Timer);
+    if (next) KeSetTimer(&next->Timer, due, &next->Dpc);
+    KeReleaseSpinLock(&g->Lock, old);
+    if (removed) groupDropDelay(prior);
 }
 
 static VOID NTAPI groupRequestDelayed(PSERVICEGROUP iface, ULONGLONG delay)
 {
     PC_GROUP *g = (PC_GROUP *)iface;
+    PC_DELAY *next = WhAlloc(NonPagedPool, sizeof(*next));
     LARGE_INTEGER due;
-    /* Hold a caller reference until expiry completes or cancellation is
-     * quiescent. KeCancelTimer cannot stop a DPC already executing. */
-    groupSupportDelayed(iface);
+    if (!next) return;
+    next->Group = g;
+    groupAddRef(iface);
+    KeInitializeTimer(&next->Timer);
+    KeInitializeDpc(&next->Dpc, groupTimerDpc, next);
     due.QuadPart = (LONGLONG)delay > 0 ? -(LONGLONG)delay : (LONGLONG)delay;
-    KeSetTimer(&g->Timer, due, &g->TimerDpc);
+    groupReplaceDelay(g, next, due);
 }
 
 static VOID NTAPI groupCancelDelayed(PSERVICEGROUP iface)
 {
-    PC_GROUP *g = (PC_GROUP *)iface;
-    if (g->Delayed) KeCancelTimer(&g->Timer);
+    LARGE_INTEGER due;
+    due.QuadPart = 0;
+    groupReplaceDelay((PC_GROUP *)iface, NULL, due);
 }
 
 static const IServiceGroupVtbl groupVtbl = {
@@ -162,7 +214,6 @@ NTSTATUS NTAPI PcNewServiceGroup(PSERVICEGROUP *out, PUNKNOWN outer)
     g->References = 1;
     KeInitializeSpinLock(&g->Lock);
     KeInitializeDpc(&g->Dpc, groupDpc, g);
-    KeInitializeDpc(&g->TimerDpc, groupTimerDpc, g);
     KeInitializeDpc(&g->RetryDpc, groupDpc, g);
     KeInitializeTimer(&g->RetryTimer);
     *out = (PSERVICEGROUP)g;
@@ -176,8 +227,31 @@ typedef struct {
     LONG References;
     HANDLE Key;
     BOOLEAN Deleted;
+#ifndef WK_PCLIB
+    BOOLEAN SystemHandle;
+#endif
 } PC_KEY;
 extern const IRegistryKeyVtbl PcKeyVtbl;
+
+#ifndef WK_PCLIB
+#define PC_KEY_CALL(k, op, native, index, name, information, buffer, length, result) \
+    ((k)->SystemHandle ? WhRegistryKeyCall(op, (k)->Key, index, name, information, buffer, length, result) : (native))
+#else
+#define PC_KEY_CALL(k, op, native, index, name, information, buffer, length, result) (native)
+#endif
+
+static void keyClose(HANDLE key, BOOLEAN systemHandle)
+{
+#ifndef WK_PCLIB
+    if (systemHandle) {
+        WhRegistryKeyCall(WhKeyClose, key, 0, NULL, 0, NULL, 0, NULL);
+        return;
+    }
+#else
+    (void)systemHandle;
+#endif
+    ZwClose(key);
+}
 
 static NTSTATUS NTAPI keyQuery(PREGISTRYKEY iface, REFIID id, PVOID *out)
 {
@@ -196,47 +270,75 @@ static ULONG NTAPI keyRelease(PREGISTRYKEY iface)
 {
     PC_KEY *k = (PC_KEY *)iface;
     LONG n = WhInterlockedAdd(&k->References, -1);
-    if (!n) { if (k->Key) ZwClose(k->Key); WhFree(k); }
+    if (!n) {
+#ifndef WK_PCLIB
+        __try {
+            if (k->Key) keyClose(k->Key, k->SystemHandle);
+        } __finally {
+            WhFree(k);
+        }
+#else
+        if (k->Key) keyClose(k->Key, FALSE);
+        WhFree(k);
+#endif
+    }
     return (ULONG)n;
 }
 
 static NTSTATUS NTAPI keyQueryKey(PREGISTRYKEY iface, KEY_INFORMATION_CLASS c, PVOID info, ULONG length, PULONG result)
 {
-    return ZwQueryKey(((PC_KEY *)iface)->Key, c, info, length, result);
+    PC_KEY *k = (PC_KEY *)iface;
+    return PC_KEY_CALL(k, WhKeyQuery, ZwQueryKey(k->Key, c, info, length, result),
+        0, NULL, c, info, length, result);
 }
 
 static NTSTATUS NTAPI keyEnumerateKey(PREGISTRYKEY iface, ULONG index, KEY_INFORMATION_CLASS c, PVOID info, ULONG length, PULONG result)
 {
-    return ZwEnumerateKey(((PC_KEY *)iface)->Key, index, c, info, length, result);
+    PC_KEY *k = (PC_KEY *)iface;
+    return PC_KEY_CALL(k, WhKeyEnumerate, ZwEnumerateKey(k->Key, index, c, info, length, result),
+        index, NULL, c, info, length, result);
 }
 
 static NTSTATUS NTAPI keyQueryValue(PREGISTRYKEY iface, PUNICODE_STRING name, KEY_VALUE_INFORMATION_CLASS c, PVOID info, ULONG length, PULONG result)
 {
-    return ZwQueryValueKey(((PC_KEY *)iface)->Key, name, c, info, length, result);
+    PC_KEY *k = (PC_KEY *)iface;
+    return PC_KEY_CALL(k, WhKeyQueryValue, ZwQueryValueKey(k->Key, name, c, info, length, result),
+        0, name, c, info, length, result);
 }
 
 static NTSTATUS NTAPI keyEnumerateValue(PREGISTRYKEY iface, ULONG index, KEY_VALUE_INFORMATION_CLASS c, PVOID info, ULONG length, PULONG result)
 {
-    return ZwEnumerateValueKey(((PC_KEY *)iface)->Key, index, c, info, length, result);
+    PC_KEY *k = (PC_KEY *)iface;
+    return PC_KEY_CALL(k, WhKeyEnumerateValue, ZwEnumerateValueKey(k->Key, index, c, info, length, result),
+        index, NULL, c, info, length, result);
 }
 
 static NTSTATUS NTAPI keySetValue(PREGISTRYKEY iface, PUNICODE_STRING name, ULONG type, PVOID data, ULONG size)
 {
-    return ZwSetValueKey(((PC_KEY *)iface)->Key, name, 0, type, data, size);
+    PC_KEY *k = (PC_KEY *)iface;
+    return PC_KEY_CALL(k, WhKeySetValue, ZwSetValueKey(k->Key, name, 0, type, data, size),
+        0, name, type, data, size, NULL);
 }
 
 static NTSTATUS NTAPI keyQueryValues(PREGISTRYKEY iface, PRTL_QUERY_REGISTRY_TABLE table, PVOID context)
 {
-    return RtlQueryRegistryValues(RTL_REGISTRY_HANDLE, (PWSTR)((PC_KEY *)iface)->Key, table, context, NULL);
+    PC_KEY *k = (PC_KEY *)iface;
+#ifndef WK_PCLIB
+    if (k->SystemHandle) return WhRegistryQueryValues(k->Key, table, context);
+#endif
+    return RtlQueryRegistryValues(RTL_REGISTRY_HANDLE, (PWSTR)k->Key, table, context, NULL);
 }
 
-static NTSTATUS wrapKey(PREGISTRYKEY *out, HANDLE key)
+static NTSTATUS wrapKey(PREGISTRYKEY *out, HANDLE key, BOOLEAN systemHandle)
 {
     PC_KEY *k = WhAlloc(NonPagedPool, sizeof(*k));
-    if (!k) { ZwClose(key); return STATUS_INSUFFICIENT_RESOURCES; }
+    if (!k) { keyClose(key, systemHandle); return STATUS_INSUFFICIENT_RESOURCES; }
     k->Vtbl = &PcKeyVtbl;
     k->References = 1;
     k->Key = key;
+#ifndef WK_PCLIB
+    k->SystemHandle = systemHandle;
+#endif
     *out = (PREGISTRYKEY)k;
     return STATUS_SUCCESS;
 }
@@ -246,20 +348,24 @@ static NTSTATUS NTAPI keyNewSubKey(PREGISTRYKEY iface, PREGISTRYKEY *out, PUNKNO
 {
     OBJECT_ATTRIBUTES a;
     HANDLE key;
-    ULONG d;
+    ULONG d = REG_OPENED_EXISTING_KEY;
+    BOOLEAN systemHandle = FALSE;
     NTSTATUS status;
     (void)outer;
     *out = NULL;
     InitializeObjectAttributes(&a, name, OBJ_CASE_INSENSITIVE, ((PC_KEY *)iface)->Key, NULL);
-    status = ZwCreateKey(&key, access ? access : KEY_ALL_ACCESS, &a, 0, NULL, options, &d);
+#ifndef WK_PCLIB
+    systemHandle = ((PC_KEY *)iface)->SystemHandle;
+#endif
+    status = WhRegistryCreateKey(&key, access ? access : KEY_ALL_ACCESS, &a, 0, NULL, options, &d, &systemHandle);
     if (disposition) *disposition = d;
-    return NT_SUCCESS(status) ? wrapKey(out, key) : status;
+    return NT_SUCCESS(status) ? wrapKey(out, key, systemHandle) : status;
 }
 
 static NTSTATUS NTAPI keyDelete(PREGISTRYKEY iface)
 {
     PC_KEY *k = (PC_KEY *)iface;
-    NTSTATUS status = ZwDeleteKey(k->Key);
+    NTSTATUS status = PC_KEY_CALL(k, WhKeyDelete, ZwDeleteKey(k->Key), 0, NULL, 0, NULL, 0, NULL);
     if (NT_SUCCESS(status)) k->Deleted = TRUE;
     return status;
 }
@@ -275,13 +381,14 @@ NTSTATUS NTAPI PcNewRegistryKey(PREGISTRYKEY *out, PUNKNOWN outer, ULONG type, A
     HANDLE key = NULL;
     NTSTATUS status;
     ULONG d = REG_OPENED_EXISTING_KEY;
+    BOOLEAN systemHandle = FALSE;
     (void)outer; (void)subdevice;
     if (!out) return STATUS_INVALID_PARAMETER;
     *out = NULL;
     switch (type) {
     case GeneralRegistryKey:
         if (!attributes) return STATUS_INVALID_PARAMETER;
-        status = ZwCreateKey(&key, access ? access : KEY_ALL_ACCESS, attributes, 0, NULL, options, &d);
+        status = WhRegistryCreateKey(&key, access ? access : KEY_ALL_ACCESS, attributes, 0, NULL, options, &d, &systemHandle);
         break;
     case DeviceRegistryKey:
         status = WhOpenDeviceKey(device, TRUE, access, &key);
@@ -296,7 +403,7 @@ NTSTATUS NTAPI PcNewRegistryKey(PREGISTRYKEY *out, PUNKNOWN outer, ULONG type, A
     }
     if (disposition) *disposition = d;
     if (!NT_SUCCESS(status)) return status;
-    return wrapKey(out, key);
+    return wrapKey(out, key, systemHandle);
 }
 
 /* -------------------------------------------------------------- DMA channel */
@@ -311,7 +418,8 @@ typedef struct {
     PVOID Buffer;
     PHYSICAL_ADDRESS Physical;
     ULONG Allocated, Size, Maximum;
-    BOOLEAN Slave, Started;
+    BOOLEAN Slave, WriteToDevice;
+    volatile LONG Started;
     PDEVICE_OBJECT Device;
     PMDL Mdl;
     PVOID MapBase;
@@ -347,8 +455,11 @@ static ULONG NTAPI dmaRelease(PDMACHANNELSLAVE iface)
     PC_DMA *d = (PC_DMA *)iface;
     LONG n = WhInterlockedAdd(&d->References, -1);
     if (!n) {
+        KIRQL old;
         dmaFreeBuffer(iface);
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
         d->Adapter->DmaOperations->PutDmaAdapter(d->Adapter);
+        KeLowerIrql(old);
         WhFree(d);
     }
     return (ULONG)n;
@@ -357,19 +468,41 @@ static ULONG NTAPI dmaRelease(PDMACHANNELSLAVE iface)
 static NTSTATUS NTAPI dmaAllocateBuffer(PDMACHANNELSLAVE iface, ULONG size, PPHYSICAL_ADDRESS constraint)
 {
     PC_DMA *d = (PC_DMA *)iface;
-    (void)constraint;
-    if (d->Buffer) return STATUS_UNSUCCESSFUL;
-    if (!size) size = d->Maximum;
-    while (size >= PAGE_SIZE / 4) {
-        d->Buffer = d->Adapter->DmaOperations->AllocateCommonBuffer(d->Adapter, size, &d->Physical, FALSE);
-        if (d->Buffer) break;
-        size /= 2;
+    struct {
+        PVOID Buffer;
+        PHYSICAL_ADDRESS Physical;
+    } rejected[40];
+    ULONG count = 0;
+    ULONGLONG mask = constraint ? (ULONGLONG)constraint->QuadPart : 0xffffffffUL;
+    if (!size || size > d->Maximum) return STATUS_INVALID_PARAMETER;
+    if (constraint && ((LONGLONG)mask < 0 || (mask & (mask + 1)) || size - 1 > mask))
+        return STATUS_INVALID_PARAMETER;
+    if (d->Buffer) return size <= d->Allocated ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+    for (;;) {
+        PHYSICAL_ADDRESS address;
+        PVOID buffer = d->Adapter->DmaOperations->AllocateCommonBuffer(d->Adapter, size, &address, FALSE);
+        ULONGLONG start;
+        if (!buffer) break;
+        start = (ULONGLONG)address.QuadPart;
+        if (start <= 0xffffffffUL - (size - 1) && !((start ^ (start + size - 1)) & ~mask)) {
+            d->Buffer = buffer;
+            d->Physical = address;
+            d->Allocated = d->Size = size;
+            break;
+        }
+        if (count == sizeof(rejected) / sizeof(rejected[0])) {
+            d->Adapter->DmaOperations->FreeCommonBuffer(d->Adapter, size, address, buffer, FALSE);
+            break;
+        }
+        rejected[count].Buffer = buffer;
+        rejected[count++].Physical = address;
     }
-    if (!d->Buffer) return STATUS_INSUFFICIENT_RESOURCES;
-    d->Allocated = d->Size = size;
-    d->Mdl = IoAllocateMdl(d->Buffer, size, FALSE, FALSE, NULL);
-    if (d->Mdl) MmBuildMdlForNonPagedPool(d->Mdl);
-    return STATUS_SUCCESS;
+    while (count) {
+        --count;
+        d->Adapter->DmaOperations->FreeCommonBuffer(d->Adapter, size, rejected[count].Physical,
+                                                   rejected[count].Buffer, FALSE);
+    }
+    return d->Buffer ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 
 static ULONG NTAPI dmaTransferCount(PDMACHANNELSLAVE iface) { return ((PC_DMA *)iface)->Size; }
@@ -425,36 +558,51 @@ static NTSTATUS NTAPI dmaStart(PDMACHANNELSLAVE iface, ULONG size, BOOLEAN write
     ULONG length = size;
     NTSTATUS status;
     KIRQL old;
-    if (!d->Slave || !d->Buffer || !d->Mdl || d->Started) return STATUS_UNSUCCESSFUL;
-    if (length > d->Size) length = d->Size;
+    if (!d->Slave || !d->Buffer || !size || size > d->Size) return STATUS_UNSUCCESSFUL;
+    if (WK_CMPXCHG(&d->Started, -1, 0)) return STATUS_UNSUCCESSFUL;
+    if (!d->Mdl) {
+        d->Mdl = IoAllocateMdl(d->Buffer, d->Allocated, FALSE, FALSE, NULL);
+        if (!d->Mdl) { status = STATUS_INSUFFICIENT_RESOURCES; goto failed; }
+        MmBuildMdlForNonPagedPool(d->Mdl);
+    }
     KeInitializeEvent(&d->Granted, NotificationEvent, FALSE);
     KeRaiseIrql(DISPATCH_LEVEL, &old);
     status = d->Adapter->DmaOperations->AllocateAdapterChannel(d->Adapter, d->Device, d->MapRegisters ? d->MapRegisters : 1, dmaGranted, d);
     KeLowerIrql(old);
-    if (!NT_SUCCESS(status)) return status;
-    KeWaitForSingleObject(&d->Granted, Executive, KernelMode, FALSE, NULL);
+    if (!NT_SUCCESS(status)) goto failed;
+    WhWaitForSingleObject(&d->Granted, Executive, KernelMode, FALSE, NULL);
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
     d->Adapter->DmaOperations->MapTransfer(d->Adapter, d->Mdl, d->MapBase, MmGetMdlVirtualAddress(d->Mdl), &length, write);
-    d->Started = TRUE;
+    if (length != size) d->Adapter->DmaOperations->FreeAdapterChannel(d->Adapter);
+    KeLowerIrql(old);
+    if (length != size) { status = STATUS_UNSUCCESSFUL; goto failed; }
+    d->WriteToDevice = write;
+    WK_XCHG(&d->Started, 1);
     return STATUS_SUCCESS;
+
+failed:
+    WK_XCHG(&d->Started, 0);
+    return status;
 }
 
 static NTSTATUS NTAPI dmaStop(PDMACHANNELSLAVE iface)
 {
     PC_DMA *d = (PC_DMA *)iface;
     KIRQL old;
-    if (!d->Started) return STATUS_SUCCESS;
-    d->Adapter->DmaOperations->FlushAdapterBuffers(d->Adapter, d->Mdl, d->MapBase, MmGetMdlVirtualAddress(d->Mdl), d->Size, TRUE);
+    if (WK_CMPXCHG(&d->Started, -1, 1) != 1) return STATUS_SUCCESS;
     KeRaiseIrql(DISPATCH_LEVEL, &old);
+    d->Adapter->DmaOperations->FlushAdapterBuffers(d->Adapter, d->Mdl, d->MapBase,
+        MmGetMdlVirtualAddress(d->Mdl), d->Allocated, d->WriteToDevice);
     d->Adapter->DmaOperations->FreeAdapterChannel(d->Adapter);
     KeLowerIrql(old);
-    d->Started = FALSE;
+    WK_XCHG(&d->Started, 0);
     return STATUS_SUCCESS;
 }
 
 static ULONG NTAPI dmaReadCounter(PDMACHANNELSLAVE iface)
 {
     PC_DMA *d = (PC_DMA *)iface;
-    return d->Started ? d->Adapter->DmaOperations->ReadDmaCounter(d->Adapter) : 0;
+    return d->Started == 1 ? d->Adapter->DmaOperations->ReadDmaCounter(d->Adapter) : 0;
 }
 
 static NTSTATUS NTAPI dmaWaitForTC(PDMACHANNELSLAVE iface, ULONG timeout)
@@ -523,9 +671,37 @@ static VOID NTAPI eventsAdd(PPORTEVENTS iface, PKSEVENT_ENTRY entry)
     PcPortAddEvent(PC_PORT_FROM_EVENTS(iface), entry);
 }
 
+VOID NTAPI PcPortEventDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
+{
+    PC_PORT *p = context;
+    IPortEvents *events = (IPortEvents *)&p->EventsVtbl;
+    GUID set = p->EventSet;
+    ULONG id = p->EventId, pin = p->EventPin, node = p->EventNode;
+    BOOLEAN hasSet = p->EventHasSet, hasPin = p->EventHasPin, hasNode = p->EventHasNode;
+    (void)dpc; (void)a; (void)b;
+    /* XP SP3 PcGenerateEventDeferredRoutine (RVA 37ff) clears the pending
+     * mark after generating: an elevated call meanwhile is dropped. */
+    PcPortGenerateEvents(p, hasSet ? &set : NULL, id, hasPin, pin, hasNode, node);
+    WK_XCHG(&p->EventPending, 0);
+    eventsRelease(events);
+}
+
 static VOID NTAPI eventsGenerate(PPORTEVENTS iface, GUID *set, ULONG id, BOOL pinEvent, ULONG pin, BOOL nodeEvent, ULONG node)
 {
-    PcPortGenerateEvents(PC_PORT_FROM_EVENTS(iface), set, id, (BOOLEAN)(pinEvent != 0), pin, (BOOLEAN)(nodeEvent != 0), node);
+    PC_PORT *p = PC_PORT_FROM_EVENTS(iface);
+    if (KeGetCurrentIrql() <= DISPATCH_LEVEL) {
+        PcPortGenerateEvents(p, set, id, (BOOLEAN)(pinEvent != 0), pin, (BOOLEAN)(nodeEvent != 0), node);
+    } else if (WK_CMPXCHG(&p->EventPending, 1, 0) == 0) {
+        eventsAddRef(iface);
+        if (set) p->EventSet = *set;
+        p->EventHasSet = set != NULL;
+        p->EventId = id;
+        p->EventHasPin = pinEvent != 0;
+        p->EventPin = pin;
+        p->EventHasNode = nodeEvent != 0;
+        p->EventNode = node;
+        KeInsertQueueDpc(&p->EventDpc, NULL, NULL);
+    }
 }
 
 const IPortEventsVtbl PcPortEventsVtbl = { eventsQuery, eventsAddRef, eventsRelease, eventsAdd, eventsGenerate };

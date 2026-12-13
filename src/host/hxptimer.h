@@ -18,7 +18,8 @@ static NTSTATUS NTAPI xpCreateTimer351(PHANDLE handle, ACCESS_MASK access,
 {
     WH_NT351_CREATE_TIMER create;
     if (KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
-    if (type != NotificationTimer || (attributes && (attributes->Attributes & OBJ_KERNEL_HANDLE)))
+    if (type != NotificationTimer && type != SynchronizationTimer) return STATUS_INVALID_PARAMETER_4;
+    if (type == SynchronizationTimer || (attributes && (attributes->Attributes & OBJ_KERNEL_HANDLE)))
         return STATUS_NOT_SUPPORTED;
     create = (WH_NT351_CREATE_TIMER)WhSystemRoutine("ZwCreateTimer");
     return create ? create(handle, access, attributes) : STATUS_NOT_SUPPORTED;
@@ -28,9 +29,16 @@ static NTSTATUS NTAPI xpSetTimer351(HANDLE handle, PLARGE_INTEGER due,
     WH_XP_TIMER_APC apc, PVOID context, BOOLEAN wake, LONG period, PBOOLEAN previous)
 {
     WH_NT351_SET_TIMER set;
+    NTSTATUS status;
     if (KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
-    if (wake || period || apc || context) return STATUS_NOT_SUPPORTED;
+    if (period < 0) return STATUS_INVALID_PARAMETER_6;
+    if (period) return STATUS_NOT_SUPPORTED;
     set = (WH_NT351_SET_TIMER)WhSystemRoutine("ZwSetTimer");
-    return set ? set(handle, due, NULL, NULL, FALSE, previous) : STATUS_NOT_SUPPORTED;
+    if (!set) return STATUS_NOT_SUPPORTED;
+    /* The NT 3.51 service queues the APC on the issuing thread using its
+     * previous mode (KernelMode via Zw). It rejects a wake request before
+     * arming. XP arms the timer and reports that wake could not be honored. */
+    status = set(handle, due, apc, apc ? context : NULL, FALSE, previous);
+    return wake && status == STATUS_SUCCESS ? STATUS_TIMER_RESUME_IGNORED : status;
 }
 #endif

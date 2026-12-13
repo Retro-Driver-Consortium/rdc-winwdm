@@ -2,7 +2,10 @@
 # common library), design record 0044 section 3.3.2.
 # systems: w98fe
 
+hal.dll!KeGetCurrentIrql
 hal.dll!KfAcquireSpinLock
+hal.dll!KfLowerIrql
+hal.dll!KfRaiseIrql
 hal.dll!KfReleaseSpinLock
 ndis.sys!NdisAcquireSpinLock
 ndis.sys!NdisAllocateMemoryWithTag
@@ -13,16 +16,33 @@ ndis.sys!NdisFreeMemory
 ndis.sys!NdisFreePacket
 ndis.sys!NdisFreePacketPool
 ndis.sys!NdisFreeSpinLock
+ndis.sys!NdisGetSystemUpTime
+ndis.sys!NdisMGetDeviceProperty
 ndis.sys!NdisQueryBuffer
+ndis.sys!NdisQueryBufferOffset
 ndis.sys!NdisReleaseSpinLock
 ntoskrnl.exe!ExAllocatePoolWithTag
 ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!ExInterlockedPopEntrySList
+ntoskrnl.exe!ExInterlockedPushEntrySList
 ntoskrnl.exe!IoCreateDevice
 ntoskrnl.exe!IoCreateSymbolicLink
 ntoskrnl.exe!IoDeleteDevice
 ntoskrnl.exe!IoDeleteSymbolicLink
+ntoskrnl.exe!IoInitializeIrp
+ntoskrnl.exe!IoOpenDeviceRegistryKey
+ntoskrnl.exe!IoReleaseCancelSpinLock
 ntoskrnl.exe!IofCompleteRequest
+ntoskrnl.exe!KeBugCheckEx
 ntoskrnl.exe!KeInitializeMutex
 ntoskrnl.exe!KeInitializeSpinLock
+ntoskrnl.exe!KeQueryInterruptTime
 ntoskrnl.exe!KeReleaseMutex
 ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!KefAcquireSpinLockAtDpcLevel
+ntoskrnl.exe!KefReleaseSpinLockFromDpcLevel
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwQueryValueKey
+ntoskrnl.exe!_aulldiv
+ntoskrnl.exe!_aullrem

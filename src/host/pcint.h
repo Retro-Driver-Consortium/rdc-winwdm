@@ -74,14 +74,20 @@ typedef struct PC_DEVICE {
 #endif
     KTIMER IoTimer;
     KDPC IoTimerDpc;
-    struct { PC_IO_TIMER Routine; PVOID Context; } Timers[4];
-    ULONG TimerCount;
+    KSPIN_LOCK TimerLock;
+    LIST_ENTRY Timers;
 } PC_DEVICE;
 
 typedef struct PC_PORT {
     const void *Vtbl;                  /* IPortWavePci, IPortWaveCyclic, IPortTopology, IPortWaveRT or IPortMidi */
     const IPortEventsVtbl *EventsVtbl;
-    const IServiceSinkVtbl *SinkVtbl;  /* calls the miniport's Service routine */
+    struct PC_PORT_SINK *Sink;         /* calls the miniport's Service routine */
+    WORK_QUEUE_ITEM ReleaseWork;
+    KDPC EventDpc;
+    volatile LONG EventPending;
+    GUID EventSet;
+    ULONG EventId, EventPin, EventNode;
+    BOOLEAN EventHasSet, EventHasPin, EventHasNode;
     LONG References;
     ULONG Kind;
     PC_DEVICE *Device;
@@ -89,7 +95,7 @@ typedef struct PC_PORT {
     PVOID Miniport;                    /* the typed miniport interface */
     PPCFILTER_DESCRIPTOR Description;
     KSPIN_DESCRIPTOR KsPins[PC_MAX_PINS];
-    ULONG Instances[PC_MAX_PINS];
+    LONG Instances[PC_MAX_PINS];
     PSERVICEGROUP Group;
     KSPIN_LOCK Lock;
     BOOLEAN Initialized;
@@ -110,6 +116,7 @@ typedef struct PC_PACKET {
     PIRP Irp;
     PKSSTREAM_HEADER Header;
     PMDL Mdl;
+    PVOID Mapping;                     /* address returned by the mapper */
     PUCHAR System;
     ULONG Length;
     ULONG Offset;                      /* bytes handed to the miniport or copied */
@@ -125,11 +132,15 @@ typedef struct PC_IRP {
     PVOID UserHeaders;
     PKSSTREAM_HEADER Headers;          /* kernel copy, written back on completion */
     PMDL HeaderMdl;                    /* locks a user-mode caller's headers */
+    PVOID HeaderMapping;               /* address returned by the mapper */
     PVOID MappedHeaders;               /* system address of the caller's headers */
     struct PC_PIN *Pin;
     NTSTATUS Status;
     BOOLEAN Capture;
     BOOLEAN EndOfStream;
+    BOOLEAN CancelRegistered;
+    BOOLEAN CancelFinished;
+    BOOLEAN CompletionDeferred;
 } PC_IRP;
 
 typedef struct {
@@ -154,10 +165,12 @@ typedef struct PC_PIN {
     PSERVICEGROUP Group;
     KSSTATE State;
     PKSDATAFORMAT Format;
+    KEVENT FormatGate;
     KSPIN_LOCK Lock;
     LIST_ENTRY Packets;
     PC_MAPPING Map[PC_MAX_MAPPINGS];
     ULONG MapCount;
+    BOOLEAN Revoking, Stopping;
     ULONGLONG Queued, Released;
     /* cyclic buffer (WaveCyclic and the WaveRT copy path) */
     PUCHAR Buffer;
@@ -165,7 +178,10 @@ typedef struct PC_PIN {
     ULONGLONG Written, Played;
     KTIMER Timer;
     KDPC TimerDpc;
-    BOOLEAN TimerArmed;
+    BOOLEAN TimerArmed, TimerPending;
+    LONG StreamCalls;                  /* includes one reference until close */
+    WORK_QUEUE_ITEM CloseWork;
+    PDEVICE_OBJECT CloseDevice;
     PMDL RtMdl;                        /* WaveRT: the cyclic buffer of AllocateAudioBuffer */
     ULONG RtOffset, RtSize;
 #ifndef WK_PCLIB
@@ -178,17 +194,17 @@ typedef struct PC_PIN {
     KSAUDIO_POSITION Position;
     ULONG Trace;
     ULONG Underruns, Overruns;
-    PVOID Clock;                       /* PC_CLOCK opened on this pin */
+    PVOID Clock;                       /* PC_CLOCK opened on this pin, under Lock */
     HANDLE Allocator, MasterClock;     /* KSPROPSETID_Stream settings */
     volatile BOOLEAN Removed;
-    BOOLEAN Closed;                    /* file closed; memory freed a little later */
+    BOOLEAN Closed;                    /* protected by Lock */
+    BOOLEAN Cleaned;                   /* protected by Lock */
 } PC_PIN;
 
 #define PC_PIN_FROM_STREAM(p) CONTAINING_RECORD((p), PC_PIN, PciStreamVtbl)
 #define PC_PIN_FROM_SINK(p) CONTAINING_RECORD((p), PC_PIN, SinkVtbl)
 #define PC_PIN_FROM_RT(p) CONTAINING_RECORD((p), PC_PIN, RtStreamVtbl)
 #define PC_PORT_FROM_EVENTS(p) CONTAINING_RECORD((p), PC_PORT, EventsVtbl)
-#define PC_PORT_FROM_SINK(p) CONTAINING_RECORD((p), PC_PORT, SinkVtbl)
 
 extern const GUID WhIidUnknown;
 
@@ -208,11 +224,14 @@ NTSTATUS NTAPI PcNewRegistryKey(PREGISTRYKEY *out, PUNKNOWN outer, ULONG type, A
 NTSTATUS PcNewMasterDma(PDMACHANNEL *out, PC_DEVICE *dev, PDEVICE_DESCRIPTION description, ULONG maximumLength, BOOLEAN slave);
 NTSTATUS NTAPI PcNewDmaChannel(PDMACHANNEL *out, PUNKNOWN outer, POOL_TYPE pool, PDEVICE_DESCRIPTION description, PDEVICE_OBJECT device);
 extern const IPortEventsVtbl PcPortEventsVtbl;
+VOID NTAPI PcPortEventDpc(PKDPC, PVOID, PVOID, PVOID);
 NTSTATUS PcVersionObject(PVOID *out);
 BOOLEAN PcGuidEqual(const GUID *a, const GUID *b);
 BOOLEAN PcIsUnknown(const GUID *id);
 
 /* pcport.c */
+ULONG PcPinAddRef(PC_PIN *pin);
+ULONG PcPinRelease(PC_PIN *pin);
 NTSTATUS PcCreatePort(PPORT *out, REFCLSID id);
 NTSTATUS PcFilterCreate(PC_PORT *port, PIRP irp, PFILE_OBJECT file);
 NTSTATUS PcPinCreate(PC_FILTER *filter, PIRP irp, PFILE_OBJECT file);
@@ -234,13 +253,12 @@ NTSTATUS PcEnableEvent(PIRP irp, PIO_STACK_LOCATION s, ULONG type, PVOID object)
 NTSTATUS PcDisableEvent(PIRP irp, PIO_STACK_LOCATION s);
 void PcDisableFileEvents(PFILE_OBJECT file);
 void PcSignalEvents(PVOID owner, const GUID *set, ULONG id);
-void PcCheckPositionEvents(PVOID pin, PVOID clock, ULONGLONG bytes, ULONG perSecond);
+void PcCheckPositionEvents(PC_PIN *pin, ULONGLONG bytes, ULONG perSecond);
 void PcPortAddEvent(PC_PORT *port, PKSEVENT_ENTRY entry);
 void PcPortGenerateEvents(PC_PORT *port, const GUID *set, ULONG id, BOOLEAN pinEvent, ULONG pinId, BOOLEAN nodeEvent, ULONG node);
 BOOLEAN PcIsClockCreate(PFILE_OBJECT file);
 BOOLEAN PcIsAllocatorCreate(PFILE_OBJECT file);
 NTSTATUS PcClockCreate(PC_PIN *pin, PFILE_OBJECT file);
-void PcClockDetach(PVOID clock);
 void PcClockClose(PVOID clock);
 NTSTATUS PcClockProperty(PVOID clock, PIRP irp, PKSPROPERTY p, PVOID out, ULONG capacity, ULONG_PTR *information);
 NTSTATUS PcAllocatorCreate(PC_PIN *pin, PFILE_OBJECT file);

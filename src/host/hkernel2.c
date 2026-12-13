@@ -4,12 +4,20 @@
  * lists, interlocked singly linked lists, executive reader/writer spin
  * locks, Plug and Play notification for device interfaces, stack limits and
  * a set of RTL string, GUID and resource-descriptor helpers. */
+#ifndef WH_LINK_HOST_TEST
 #include "host.h"
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
 #include "../kernel/wdmcpu.h"
+#include "../kernel/wdmrtl.h"
 #include "../kernel/wdxpntversion.h"
 #include "haffinity.h"
+#include "h600pure.h"
+#include "hpure.h"
+#include "hactive.h"
+#include "hx86stat.h"
+#include "hntversion.h"
+#include "hdispatcher.h"
 
 NTKERNELAPI VOID NTAPI KeQuerySystemTime(PLARGE_INTEGER time);
 
@@ -27,9 +35,16 @@ static PVOID currentThread(void)
 /* The processor count with whether it was read (design record 0045, section
  * 3.1): 0 and FALSE where *KeNumberProcessors is absent or not
  * positive. */
-static ULONG processorCount(BOOLEAN *known)
+ULONG WhProcessorCount(BOOLEAN *known)
 {
-    PCCHAR count = WhSystemRoutine("KeNumberProcessors");
+    /* The W2K DDK wdm.h declares the import slot as PCCHAR. Looking it
+     * up through WhSystemRoutine would acquire a lock at DISPATCH_LEVEL. */
+#ifdef _MSC_VER
+    PCCHAR count = KeNumberProcessors;
+#else
+    extern const CCHAR * const importedCount __asm__("__imp__KeNumberProcessors");
+    const CCHAR *count = importedCount;
+#endif
     if (known) *known = count && *count > 0;
     return count && *count > 0 ? (ULONG)*count : 0;
 }
@@ -37,11 +52,11 @@ static ULONG processorCount(BOOLEAN *known)
 static ULONG processors(void)
 {
     BOOLEAN known;
-    ULONG n = processorCount(&known);
+    ULONG n = WhProcessorCount(&known);
     return known ? n : 1;
 }
 
-/* Interrupt-safe global lock for the list primitives (uniprocessor hosts). */
+/* These flags mask interrupts on the current processor only. */
 static ULONG lockAll(void)
 {
     return WkCcSaveDisable();
@@ -50,124 +65,323 @@ static void unlockAll(ULONG flags) { WkCcRestore(flags); }
 
 /* ------------------------------------------------- executive resources */
 
-typedef struct {
-    KSPIN_LOCK Lock;
-    LONG Shared;                       /* shared owners (counting recursion) */
-    PVOID Owner;                       /* exclusive owner thread */
-    ULONG Recursion;                   /* exclusive recursion count */
-    ULONG ExclusiveWaiters, SharedWaiters;
-    KEVENT Wake;
-} WH_RESOURCE;
+typedef ULONG_PTR WH_RESOURCE_ID;
+#include "hresource.h"
+
+/* Windows 2000 DDK, ntddk.h, x86 Lite ABI. The two waiter pointers
+ * hold private queues and are never passed to native resource routines. */
 typedef char whResourceFits[sizeof(WH_RESOURCE) <= sizeof(ERESOURCE) ? 1 : -1];
+#define WH_RESOURCE_OFFSET(field) \
+    typedef char whResource_##field[FIELD_OFFSET(WH_RESOURCE, field) == FIELD_OFFSET(ERESOURCE, field) ? 1 : -1]
+WH_RESOURCE_OFFSET(OwnerTable);
+WH_RESOURCE_OFFSET(ActiveCount);
+WH_RESOURCE_OFFSET(Flag);
+WH_RESOURCE_OFFSET(SharedWaiters);
+WH_RESOURCE_OFFSET(ExclusiveWaiters);
+WH_RESOURCE_OFFSET(OwnerThreads);
+WH_RESOURCE_OFFSET(ContentionCount);
+WH_RESOURCE_OFFSET(NumberOfSharedWaiters);
+WH_RESOURCE_OFFSET(NumberOfExclusiveWaiters);
+WH_RESOURCE_OFFSET(SpinLock);
+#undef WH_RESOURCE_OFFSET
+
+typedef struct {
+    WH_RESOURCE_WAIT Request;
+    KEVENT Event;
+} WH_RESOURCE_PENDING;
+
+static void *allocateResourceTable(unsigned int bytes)
+{
+    return ExAllocatePool(NonPagedPool, bytes);
+}
+
+static void freeResourceTable(void *table)
+{
+    ExFreePool(table);
+}
+
+static void wakeResourceWaiter(WH_RESOURCE_WAIT *request)
+{
+    WH_RESOURCE_PENDING *pending = CONTAINING_RECORD(request, WH_RESOURCE_PENDING, Request);
+    KeSetEvent(&pending->Event, 0, FALSE);
+}
+
+static const WH_RESOURCE_OPS resourceOps = {
+    allocateResourceTable, freeResourceTable, wakeResourceWaiter
+};
 
 static NTSTATUS NTAPI exInitializeResourceLite(PVOID r)
 {
     WH_RESOURCE *x = r;
     WhZero(r, sizeof(ERESOURCE));
-    KeInitializeSpinLock(&x->Lock);
-    KeInitializeEvent(&x->Wake, SynchronizationEvent, FALSE);
+    x->SystemResourcesList[0] = x->SystemResourcesList[1] = x->SystemResourcesList;
+    KeInitializeSpinLock(&x->SpinLock);
     return STATUS_SUCCESS;
 }
-static NTSTATUS NTAPI exReinitializeResourceLite(PVOID r) { return exInitializeResourceLite(r); }
-static NTSTATUS NTAPI exDeleteResourceLite(PVOID r) { (void)r; return STATUS_SUCCESS; }
 
-static void sleepShort(WH_RESOURCE *x)
-{
-    LARGE_INTEGER t;
-    t.QuadPart = -100000;              /* 10 ms: one waiter is woken per release, the others poll */
-    KeWaitForSingleObject(&x->Wake, Executive, KernelMode, FALSE, &t);
-}
-
-/* mode 0: exclusive; 1: shared, waits behind exclusive owners only;
- * 2: shared, also waits while exclusive waiters exist. */
-static BOOLEAN acquire(PVOID r, BOOLEAN wait, int mode)
+static NTSTATUS NTAPI exReinitializeResourceLite(PVOID r)
 {
     WH_RESOURCE *x = r;
-    PVOID self = currentThread();
     KIRQL old;
-    for (;;) {
-        BOOLEAN ok;
-        KeAcquireSpinLock(&x->Lock, &old);
-        if (mode == 0) {
-            ok = (!x->Owner && !x->Shared) || x->Owner == self;
-            if (ok) { x->Owner = self; x->Recursion++; }
-        } else {
-            ok = x->Owner == self || (!x->Owner && (mode == 1 || !x->ExclusiveWaiters || x->Shared));
-            if (ok) { if (x->Owner == self) x->Recursion++; else x->Shared++; }
-        }
-        if (ok || !wait) { KeReleaseSpinLock(&x->Lock, old); return ok; }
-        if (mode == 0) x->ExclusiveWaiters++; else x->SharedWaiters++;
-        KeReleaseSpinLock(&x->Lock, old);
-        sleepShort(x);
-        KeAcquireSpinLock(&x->Lock, &old);
-        if (mode == 0) x->ExclusiveWaiters--; else x->SharedWaiters--;
-        KeReleaseSpinLock(&x->Lock, old);
+    int reset;
+    KeAcquireSpinLock(&x->SpinLock, &old);
+    reset = whResourceReset(x, &resourceOps);
+    KeReleaseSpinLock(&x->SpinLock, old);
+    return reset ? STATUS_SUCCESS : STATUS_INVALID_DEVICE_STATE;
+}
+
+static NTSTATUS NTAPI exDeleteResourceLite(PVOID r)
+{
+    return exReinitializeResourceLite(r);
+}
+
+static BOOLEAN acquire(PVOID r, BOOLEAN wait, WH_RESOURCE_MODE mode)
+{
+    WH_RESOURCE *x = r;
+    WH_RESOURCE_ID self = (WH_RESOURCE_ID)KeGetCurrentThread();
+    WH_RESOURCE_PENDING pending;
+    WH_RESOURCE_RESULT result;
+    KIRQL old;
+
+    wait = wait && KeGetCurrentIrql() <= APC_LEVEL;
+    if (wait) KeInitializeEvent(&pending.Event, SynchronizationEvent, FALSE);
+    KeAcquireSpinLock(&x->SpinLock, &old);
+    result = whResourceAcquire(x, &resourceOps, self, mode, wait ? &pending.Request : NULL);
+    KeReleaseSpinLock(&x->SpinLock, old);
+    if (result != WhResourceQueued) return result == WhResourceGranted;
+
+    /* A KernelMode wait keeps this stack resident. Alerts leave the
+     * request queued. Its private event is signaled only after grant. */
+    while (WhWaitForSingleObject(&pending.Event, Executive, KernelMode, TRUE, NULL) != STATUS_SUCCESS) {
     }
+    /* The signaler holds this lock until it is done with our stack. */
+    KeAcquireSpinLock(&x->SpinLock, &old);
+    KeReleaseSpinLock(&x->SpinLock, old);
+    return TRUE;
 }
-static BOOLEAN NTAPI exAcquireResourceExclusiveLite(PVOID r, BOOLEAN wait) { return acquire(r, wait, 0); }
-static BOOLEAN NTAPI exAcquireResourceSharedLite(PVOID r, BOOLEAN wait) { return acquire(r, wait, 2); }
-static BOOLEAN NTAPI exAcquireSharedStarveExclusive(PVOID r, BOOLEAN wait) { return acquire(r, wait, 1); }
-static BOOLEAN NTAPI exAcquireSharedWaitForExclusive(PVOID r, BOOLEAN wait) { return acquire(r, wait, 2); }
 
-static void release(PVOID r)
+static BOOLEAN NTAPI exAcquireResourceExclusiveLite(PVOID r, BOOLEAN wait)
+{ return acquire(r, wait, WhResourceExclusive); }
+
+static BOOLEAN NTAPI exAcquireResourceSharedLite(PVOID r, BOOLEAN wait)
+{ return acquire(r, wait, WhResourceShared); }
+
+static BOOLEAN NTAPI exAcquireSharedStarveExclusive(PVOID r, BOOLEAN wait)
+{ return acquire(r, wait, WhResourceStarveExclusive); }
+
+static BOOLEAN NTAPI exAcquireSharedWaitForExclusive(PVOID r, BOOLEAN wait)
+{ return acquire(r, wait, WhResourceWaitForExclusive); }
+
+static BOOLEAN NTAPI exTryToAcquireResourceExclusiveLite(PVOID r)
+{ return acquire(r, FALSE, WhResourceExclusive); }
+
+static VOID NTAPI exReleaseResourceForThreadLite(PVOID r, ULONG_PTR thread)
 {
     WH_RESOURCE *x = r;
     KIRQL old;
-    BOOLEAN wake;
-    KeAcquireSpinLock(&x->Lock, &old);
-    if (x->Owner) { if (!--x->Recursion) x->Owner = NULL; }
-    else if (x->Shared > 0) x->Shared--;
-    wake = !x->Owner && !x->Shared && (x->ExclusiveWaiters || x->SharedWaiters);
-    if (!x->Owner && x->Shared && x->SharedWaiters && !x->ExclusiveWaiters) wake = TRUE;
-    KeReleaseSpinLock(&x->Lock, old);
-    if (wake) KeSetEvent(&x->Wake, 0, FALSE);
+    KeAcquireSpinLock(&x->SpinLock, &old);
+    whResourceRelease(x, &resourceOps, thread);
+    KeReleaseSpinLock(&x->SpinLock, old);
 }
-static VOID __fastcall exReleaseResourceLite(PVOID r) { release(r); }
-static VOID NTAPI exReleaseResourceForThreadLite(PVOID r, ULONG_PTR thread) { (void)thread; release(r); }
+
+static VOID __fastcall exReleaseResourceLite(PVOID r)
+{
+    exReleaseResourceForThreadLite(r, (WH_RESOURCE_ID)KeGetCurrentThread());
+}
+
+/* NT 3.50 exports the Lite family, ExReleaseResourceForThreadLite among
+ * it, but not the fastcall ExReleaseResourceLite, which NT 3.51 adds
+ * (design record 0096, "NT 3.50"). A resource there is the kernel's own,
+ * made by its ExInitializeResourceLite, so only the kernel may release it:
+ * the release for the current thread, the owner the kernel's acquire
+ * records (KeGetCurrentThread). Found when an image is bound; the kernel's
+ * routine does not move, so a second binding stores the same address. */
+typedef VOID (NTAPI *WH_NATIVE_RELEASE_FOR_THREAD)(PVOID, ULONG_PTR);
+static WH_NATIVE_RELEASE_FOR_THREAD nativeReleaseForThread;
+
+static VOID __fastcall nativeReleaseResourceLite(PVOID r)
+{
+    nativeReleaseForThread(r, (ULONG_PTR)KeGetCurrentThread());
+}
+
+PVOID WhNativeReleaseResourceLite(VOID)
+{
+    WH_NATIVE_RELEASE_FOR_THREAD release =
+        (WH_NATIVE_RELEASE_FOR_THREAD)WhSystemRoutine("ExReleaseResourceForThreadLite");
+    if (!release) return NULL;
+    nativeReleaseForThread = release;
+    return (PVOID)nativeReleaseResourceLite;
+}
 
 static VOID NTAPI exConvertExclusiveToSharedLite(PVOID r)
 {
     WH_RESOURCE *x = r;
+    WH_RESOURCE_ID self = (WH_RESOURCE_ID)KeGetCurrentThread();
     KIRQL old;
-    KeAcquireSpinLock(&x->Lock, &old);
-    if (x->Owner) { x->Shared += (LONG)x->Recursion; x->Recursion = 0; x->Owner = NULL; }
-    KeReleaseSpinLock(&x->Lock, old);
-    KeSetEvent(&x->Wake, 0, FALSE);
+    KeAcquireSpinLock(&x->SpinLock, &old);
+    whResourceConvert(x, &resourceOps, self);
+    KeReleaseSpinLock(&x->SpinLock, old);
 }
-static BOOLEAN NTAPI exIsResourceAcquiredExclusiveLite(PVOID r) { return ((WH_RESOURCE *)r)->Owner == currentThread(); }
-/* Per-thread shared ownership is not tracked: reports the owners' count. */
+
+static BOOLEAN NTAPI exIsResourceAcquiredExclusiveLite(PVOID r)
+{
+    WH_RESOURCE *x = r;
+    WH_RESOURCE_ID self = (WH_RESOURCE_ID)KeGetCurrentThread();
+    KIRQL old;
+    BOOLEAN owned;
+    KeAcquireSpinLock(&x->SpinLock, &old);
+    owned = (BOOLEAN)whResourceIsExclusive(x, self);
+    KeReleaseSpinLock(&x->SpinLock, old);
+    return owned;
+}
+
 static ULONG NTAPI exIsResourceAcquiredSharedLite(PVOID r)
 {
     WH_RESOURCE *x = r;
-    return x->Owner == currentThread() ? x->Recursion : (ULONG)x->Shared;
+    WH_RESOURCE_ID self = (WH_RESOURCE_ID)KeGetCurrentThread();
+    KIRQL old;
+    ULONG count;
+    KeAcquireSpinLock(&x->SpinLock, &old);
+    count = whResourceRecursion(x, self);
+    KeReleaseSpinLock(&x->SpinLock, old);
+    return count;
 }
-static ULONG NTAPI exGetExclusiveWaiterCount(PVOID r) { return ((WH_RESOURCE *)r)->ExclusiveWaiters; }
-static ULONG NTAPI exGetSharedWaiterCount(PVOID r) { return ((WH_RESOURCE *)r)->SharedWaiters; }
+
+static ULONG resourceWaiterCount(WH_RESOURCE *x, BOOLEAN exclusive)
+{
+    KIRQL old;
+    ULONG count;
+    KeAcquireSpinLock(&x->SpinLock, &old);
+    count = exclusive ? x->NumberOfExclusiveWaiters : x->NumberOfSharedWaiters;
+    KeReleaseSpinLock(&x->SpinLock, old);
+    return count;
+}
+
+static ULONG NTAPI exGetExclusiveWaiterCount(PVOID r)
+{ return resourceWaiterCount(r, TRUE); }
+
+static ULONG NTAPI exGetSharedWaiterCount(PVOID r)
+{ return resourceWaiterCount(r, FALSE); }
+
 static VOID NTAPI exSetResourceOwnerPointer(PVOID r, PVOID owner)
 {
     WH_RESOURCE *x = r;
-    if (x->Owner) x->Owner = owner;
+    WH_RESOURCE_ID self = (WH_RESOURCE_ID)KeGetCurrentThread();
+    KIRQL old;
+    KeAcquireSpinLock(&x->SpinLock, &old);
+    whResourceTransfer(x, self, (WH_RESOURCE_ID)owner);
+    KeReleaseSpinLock(&x->SpinLock, old);
 }
+
 
 /* ------------------------------------------------- singly linked lists */
 
+#include "hslistpure.h"
+
+static volatile LONG slistLock;
+static BOOLEAN slistCx8;
+
+static void cpuInfo(WK_CPU_INFO *info);
+
+VOID WhSListInitialize(VOID)
+{
+    WK_CPU_INFO info = { 0 };
+    cpuInfo(&info);
+    slistCx8 = (BOOLEAN)WkCpuFeature(WK_PF_COMPARE_EXCHANGE_DOUBLE, &info);
+}
+
+static ULONG lockSList(BOOLEAN *mp)
+{
+    ULONG flags;
+
+    /* Without a readable count, another CPU can still enter this family. */
+    *mp = WhProcessorCount(NULL) != 1;
+    flags = lockAll();
+    if (*mp) {
+        while (WK_XCHG(&slistLock, 1)) WkCcPause();
+    }
+    return flags;
+}
+
+static void unlockSList(ULONG flags, BOOLEAN mp)
+{
+    if (mp) WK_STORE(&slistLock, 0);
+    unlockAll(flags);
+}
+
+/* With CMPXCHG8B every hosted operation exchanges the whole header, as
+ * XP SP3 x86 does, so a native compare-exchange user on another processor
+ * cannot interleave. Without it every hosted operation takes slistLock. */
+static PSLIST_ENTRY pushAtomic(PSLIST_HEADER h, PSLIST_ENTRY e)
+{
+    volatile LONGLONG *word = (volatile LONGLONG *)&h->Alignment;
+    SLIST_HEADER before, after;
+    LONGLONG observed = WkCcCompareExchange64(word, 0, 0);
+    for (;;) {
+        before.Alignment = (ULONGLONG)observed;
+        after.Alignment = before.Alignment;
+        e->Next = before.Next.Next;
+        WhSListPushHeader(&after, e);
+        observed = WkCcCompareExchange64(word, (LONGLONG)after.Alignment,
+                                        (LONGLONG)before.Alignment);
+        if ((ULONGLONG)observed == before.Alignment) return before.Next.Next;
+    }
+}
+
+static PSLIST_ENTRY popAtomic(PSLIST_HEADER h)
+{
+    volatile LONGLONG *word = (volatile LONGLONG *)&h->Alignment;
+    SLIST_HEADER before, after;
+    PSLIST_ENTRY next;
+    LONGLONG observed = WkCcCompareExchange64(word, 0, 0);
+    for (;;) {
+        before.Alignment = (ULONGLONG)observed;
+        if (!before.Next.Next) return NULL;
+#if defined(_MSC_VER)
+        /* Another processor can pop and free the first entry before this
+         * read; as XP's pop does, retry only when the header has moved. */
+        __try {
+            next = ((volatile SLIST_ENTRY *)before.Next.Next)->Next;
+        } __except (GetExceptionCode() == STATUS_ACCESS_VIOLATION &&
+                    (ULONGLONG)WkCcCompareExchange64(word, 0, 0) != before.Alignment ?
+                    EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+            observed = WkCcCompareExchange64(word, 0, 0);
+            continue;
+        }
+#else
+        next = ((volatile SLIST_ENTRY *)before.Next.Next)->Next;
+#endif
+        after.Alignment = before.Alignment;
+        WhSListPopHeader(&after, next);
+        observed = WkCcCompareExchange64(word, (LONGLONG)after.Alignment,
+                                        (LONGLONG)before.Alignment);
+        if ((ULONGLONG)observed == before.Alignment) return before.Next.Next;
+    }
+}
+
 static PSLIST_ENTRY push(PSLIST_HEADER h, PSLIST_ENTRY e)
 {
-    ULONG f = lockAll();
-    PSLIST_ENTRY first = h->Next.Next;
+    BOOLEAN mp;
+    ULONG f;
+    PSLIST_ENTRY first;
+    if (slistCx8) return pushAtomic(h, e);
+    f = lockSList(&mp);
+    first = h->Next.Next;
     e->Next = first;
-    h->Next.Next = e;
-    h->Depth++;
-    h->Sequence++;
-    unlockAll(f);
+    WhSListPushHeader(h, e);
+    unlockSList(f, mp);
     return first;
 }
 static PSLIST_ENTRY pop(PSLIST_HEADER h)
 {
-    ULONG f = lockAll();
-    PSLIST_ENTRY first = h->Next.Next;
-    if (first) { h->Next.Next = first->Next; h->Depth--; h->Sequence++; }
-    unlockAll(f);
+    BOOLEAN mp;
+    ULONG f;
+    PSLIST_ENTRY first;
+    if (slistCx8) return popAtomic(h);
+    f = lockSList(&mp);
+    first = h->Next.Next;
+    if (first) WhSListPopHeader(h, first->Next);
+    unlockSList(f, mp);
     return first;
 }
 static PSLIST_ENTRY __fastcall exInterlockedPushEntrySList(PSLIST_HEADER h, PSLIST_ENTRY e, PKSPIN_LOCK lock)
@@ -175,21 +389,98 @@ static PSLIST_ENTRY __fastcall exInterlockedPushEntrySList(PSLIST_HEADER h, PSLI
 static PSLIST_ENTRY __fastcall exInterlockedPopEntrySList(PSLIST_HEADER h, PKSPIN_LOCK lock) { (void)lock; return pop(h); }
 static PSLIST_ENTRY __fastcall expInterlockedPushEntrySList(PSLIST_HEADER h, PSLIST_ENTRY e) { return push(h, e); }
 static PSLIST_ENTRY __fastcall expInterlockedPopEntrySList(PSLIST_HEADER h) { return pop(h); }
+/* The x86 W2K DDK SLIST_HEADER places Next, Depth and Sequence in the
+ * same eight bytes. An NT kernel's native push and pop can change those
+ * bytes without taking slistLock, so detach by comparing the entire header.
+ * An empty header is left as it is. */
+static PSLIST_ENTRY flushSListAtomic(PSLIST_HEADER h)
+{
+    volatile LONGLONG *word = (volatile LONGLONG *)&h->Alignment;
+    SLIST_HEADER before, after;
+    LONGLONG observed;
+
+    observed = WkCcCompareExchange64(word, 0, 0);
+    for (;;) {
+        before.Alignment = (ULONGLONG)observed;
+        if (!before.Next.Next) return NULL;
+        after.Alignment = before.Alignment;
+        WhClearNonemptySList(&after);
+        observed = WkCcCompareExchange64(word, (LONGLONG)after.Alignment,
+                                        (LONGLONG)before.Alignment);
+        if ((ULONGLONG)observed == before.Alignment) return before.Next.Next;
+    }
+}
+
 static PSLIST_ENTRY __fastcall exInterlockedFlushSList(PSLIST_HEADER h)
 {
-    ULONG f = lockAll();
-    PSLIST_ENTRY first = h->Next.Next;
-    h->Next.Next = NULL;
-    h->Depth = 0;
-    h->Sequence++;
-    unlockAll(f);
+    BOOLEAN mp;
+    ULONG f;
+    PSLIST_ENTRY first;
+
+    if (slistCx8) return flushSListAtomic(h);
+    f = lockSList(&mp);
+    first = h->Next.Next;
+    if (first) WhClearNonemptySList(h);
+    unlockSList(f, mp);
     return first;
 }
 static VOID __fastcall exInterlockedAddLargeStatistic(PLARGE_INTEGER addend, ULONG increment)
 {
-    ULONG f = lockAll();
-    addend->QuadPart += increment;
-    unlockAll(f);
+    WhAddLargeStatistic(addend, increment);
+}
+
+/* The hosted S-list family is bound whole or not at all (record 0090,
+ * section 3.2): the flush and the push and pop aliases come from the
+ * host's resolver, never from the generic fallback tables. */
+/* NT 3.1 and 3.50 have no KePulseEvent; the host's held-lock form is
+ * XP's on one processor and on several (record 0090, section 3.4). */
+PVOID WhXpPulseEvent(void)
+{
+    return WhPulseEventHosted(WhNtVersion, WhSystemRoutine("KePulseEvent") != NULL) ?
+        (PVOID)kePulseEventEarly : NULL;
+}
+
+static const WH_EXPORT slistFamily[] = {
+    { "ExInterlockedPushEntrySList", (PVOID)exInterlockedPushEntrySList },
+    { "ExInterlockedPopEntrySList", (PVOID)exInterlockedPopEntrySList },
+    { "ExpInterlockedPushEntrySList", (PVOID)expInterlockedPushEntrySList },
+    { "ExpInterlockedPopEntrySList", (PVOID)expInterlockedPopEntrySList },
+    { "InterlockedPushEntrySList", (PVOID)expInterlockedPushEntrySList },
+    { "InterlockedPopEntrySList", (PVOID)expInterlockedPopEntrySList },
+    { "ExInterlockedFlushSList", (PVOID)exInterlockedFlushSList },
+    { NULL, NULL }
+};
+
+static BOOLEAN nativeSListFamily(void)
+{
+    const WH_EXPORT *entry;
+    for (entry = slistFamily; entry->Name; ++entry)
+        if (WhSystemRoutine(entry->Name)) return TRUE;
+    return WhSystemRoutine("ExpInterlockedFlushSList") != NULL ||
+           WhSystemRoutine("InterlockedFlushSList") != NULL;
+}
+
+/* beforeNative: whether the hosted family replaces the kernel's
+ * (legacy uniprocessor kernels without CMPXCHG8B, where the hosted family
+ * masks interrupts as a whole). After the native lookup a recognized name
+ * ends the search even when its binding is withheld. */
+BOOLEAN WhXpSListLookup(const char *name, BOOLEAN beforeNative, PVOID *address)
+{
+    const WH_EXPORT *entry;
+    for (entry = slistFamily; entry->Name; ++entry) {
+        if (!WhStrICmp(name, entry->Name)) {
+            int cx8 = slistCx8;
+            ULONG count = WhProcessorCount(NULL);
+            int native = !beforeNative && !cx8 && count != 1 && nativeSListFamily();
+            if (WhSListBindPair(beforeNative, WhNtVersion < 0x0500, cx8, count, native)) {
+                *address = entry->Address;
+                return TRUE;
+            }
+            *address = NULL;
+            return (BOOLEAN)!beforeNative;
+        }
+    }
+    return FALSE;
 }
 
 /* ------------------------------------------------------ lookaside lists */
@@ -291,7 +582,22 @@ static BOOLEAN __fastcall keTryToAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock)
 {
     return processors() == 1 || !WK_XCHG((volatile LONG *)lock, 1);
 }
-static KAFFINITY NTAPI keQueryActiveProcessors(VOID) { return WhAffinityMask(processors()); }
+static WH_QUERY_ACTIVE nativeActiveProcessors;
+static const volatile KAFFINITY *activeProcessors;
+
+KAFFINITY WhActiveProcessorMask(BOOLEAN *verified)
+{
+    KAFFINITY mask = WhActiveMaskValue(nativeActiveProcessors, activeProcessors);
+    if (verified) *verified = mask != 0;
+    return mask;
+}
+
+BOOLEAN WhActiveMaskAvailable(VOID) { return WhActiveProcessorMask(NULL) != 0; }
+
+static KAFFINITY NTAPI keQueryActiveProcessors(VOID)
+{
+    return WhActiveProcessorMask(NULL);
+}
 
 /* ------------------------------------------------------- processor affinity */
 
@@ -301,6 +607,24 @@ typedef NTSTATUS (NTAPI *WH_SET_INFO)(HANDLE, THREADINFOCLASS, PVOID, ULONG);
 typedef NTSTATUS (NTAPI *WH_DELAY)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER);
 static WH_SET_INFO setInfoThread;
 static WH_DELAY delayThread;
+typedef VOID (NTAPI *WH_NATIVE_SET_AFFINITY)(KAFFINITY);
+typedef VOID (NTAPI *WH_NATIVE_REVERT_AFFINITY)(VOID);
+typedef KAFFINITY (NTAPI *WH_SET_THREAD_AFFINITY)(PKTHREAD, KAFFINITY);
+static WH_NATIVE_SET_AFFINITY nativeSetAffinity;
+static WH_NATIVE_REVERT_AFFINITY nativeRevertAffinity;
+static WH_SET_THREAD_AFFINITY setThreadAffinity;
+typedef HANDLE (NTAPI *WH_CURRENT_PROCESS_ID)(VOID);
+typedef HANDLE (NTAPI *WH_PROCESS_ID)(PEPROCESS);
+static WH_CURRENT_PROCESS_ID currentProcessId;
+static HANDLE systemProcessId;
+
+typedef struct {
+    PKTHREAD Thread;
+    WH_AFFINITY_STATE State;
+} WH_THREAD_AFFINITY;
+
+static WH_THREAD_AFFINITY affinityRecords[32];
+static volatile LONG affinityUntrackedLogged, affinityRestoreLogged, affinitySetterLogged;
 static volatile LONG irqlLogged;        /* the above-PASSIVE_LEVEL line, once per boot: the first to count it logs */
 
 /* The processor's number at any IRQL, answered where the kernel lacks the
@@ -349,7 +673,14 @@ static void arriveWait(void *context)
     LARGE_INTEGER delay;
     (void)context;
     delay.QuadPart = -1;                /* the shortest relative interval */
-    if (delayThread) delayThread(KernelMode, FALSE, &delay);   /* absent: the looks go on with no wait */
+    if (delayThread) {
+        BOOLEAN marked = WhHostOutsideBegin();
+        __try {
+            delayThread(KernelMode, FALSE, &delay);
+        } __finally {
+            WhHostOutsideEnd(marked);
+        }
+    }
 }
 
 /* The caller on a processor of the mask, at PASSIVE_LEVEL (section 3.1). */
@@ -359,7 +690,7 @@ static VOID NTAPI keSetSystemAffinityThread(KAFFINITY affinity)
     BOOLEAN known;
     KAFFINITY m;
     NTSTATUS status;
-    count = processorCount(&known);
+    count = WhProcessorCount(&known);
     if (!known || count == 1) return;   /* one processor, or none known: nothing, as now */
     if (KeGetCurrentIrql() > PASSIVE_LEVEL) {
         if (!irqlLogged && WhInterlockedAdd(&irqlLogged, 1) == 1) {
@@ -379,6 +710,162 @@ static VOID NTAPI keSetSystemAffinityThread(KAFFINITY affinity)
         if (!WhAffinityArrive(arriveLook, arriveWait, &arrive, &waits))
             WhLog("host: KeSetSystemAffinityThread did not arrive on mask %x after %u waits, on processor %u\n", m, waits, arrive.last);
     }
+}
+
+typedef struct {
+    KIRQL Irql;
+    KAFFINITY ArrivalMask;
+} WH_AFFINITY_BIND;
+
+static int bindAffinity(void *context, unsigned long affinity, unsigned long *previous)
+{
+    WH_AFFINITY_BIND *bind = context;
+    KIRQL irql = bind->Irql;
+    /* NT 3.1 through 4.0 lack the native pair that Windows 2000 exports.
+     * These calls at DISPATCH_LEVEL are unreachable on the supported
+     * kernels. Keep the exact native path for a kernel offering the pair. */
+    if (!affinity) {
+        nativeRevertAffinity();
+        return TRUE;
+    }
+    if (nativeSetAffinity && nativeRevertAffinity) {
+        nativeSetAffinity(affinity);
+        return TRUE;
+    }
+    /* Checking the owning PID excludes user threads attached to System.
+     * The active-mask gate avoids a bugcheck outside System's affinity. */
+    if (Wh600AffinitySetter(setThreadAffinity != NULL,
+            irql <= DISPATCH_LEVEL && setThreadAffinity &&
+            IoGetCurrentProcess() == PsInitialSystemProcess &&
+            (!currentProcessId || (systemProcessId && currentProcessId() == systemProcessId)) &&
+            (affinity & keQueryActiveProcessors()) == affinity) == WH600_AFFINITY_SET_THREAD) {
+        KAFFINITY oldMask = setThreadAffinity(KeGetCurrentThread(), affinity);
+        if (previous) *previous = oldMask;
+        bind->ArrivalMask = affinity;
+        return TRUE;
+    }
+    if (!affinitySetterLogged && WhInterlockedAdd(&affinitySetterLogged, 1) == 1)
+        WhLog("host: no exact thread affinity setter for this call (IRQL %u, mask %x); legacy NT cannot query the thread mask or set it exactly outside System\n",
+            (ULONG)irql, affinity);
+    return FALSE;
+}
+
+/* The state is committed before lowering. Only the non-native setter
+ * supplies an arrival mask, and only a PASSIVE caller can wait. */
+static void finishAffinityBind(const WH_AFFINITY_BIND *bind, KIRQL outer)
+{
+    if (bind->Irql < DISPATCH_LEVEL) KeLowerIrql(outer);
+    if (bind->Irql == PASSIVE_LEVEL && bind->ArrivalMask) {
+        ULONG waits;
+        WH_ARRIVE arrive;
+        arrive.mask = bind->ArrivalMask;
+        arrive.last = 0;
+        if (!WhAffinityArrive(arriveLook, arriveWait, &arrive, &waits))
+            WhLog("host: KeSetSystemAffinityThread did not arrive on mask %x after %u waits, on processor %u\n",
+                arrive.mask, waits, arrive.last);
+    }
+}
+
+/* Keep a reference so an unmatched entry cannot alias a new thread. */
+KAFFINITY WhAffinityChange(KAFFINITY affinity)
+{
+    KAFFINITY active, saved = 0;
+    PKTHREAD thread, release[sizeof(affinityRecords) / sizeof(affinityRecords[0])];
+    WH_THREAD_AFFINITY *record = NULL, *current = NULL;
+    LARGE_INTEGER poll;
+    ULONG i, releases = 0;
+    KIRQL old, outer = DISPATCH_LEVEL;
+    WH_AFFINITY_BIND bind;
+    bind.Irql = KeGetCurrentIrql();
+    bind.ArrivalMask = 0;
+    if (bind.Irql > DISPATCH_LEVEL) {
+        if (!affinitySetterLogged && WhInterlockedAdd(&affinitySetterLogged, 1) == 1)
+            WhLog("host: thread affinity set refused above DISPATCH_LEVEL\n");
+        return 0;
+    }
+    active = keQueryActiveProcessors();
+    if (active == 1) return 0;
+    thread = KeGetCurrentThread();
+    poll.QuadPart = 0;
+    /* Exclude DPCs on this thread through the state write, without
+     * holding WhGlobalLock across the kernel affinity setter. */
+    if (bind.Irql < DISPATCH_LEVEL) KeRaiseIrql(DISPATCH_LEVEL, &outer);
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    for (i = 0; i < sizeof(affinityRecords) / sizeof(affinityRecords[0]); ++i) {
+        WH_THREAD_AFFINITY *entry = &affinityRecords[i];
+        PKTHREAD saved = entry->Thread;
+        /* A thread is signalled on exit. A zero timeout permits polling
+         * at DISPATCH_LEVEL while the reference still belongs to the slot. */
+        int exited = saved && saved != thread &&
+            KeWaitForSingleObject(saved, Executive, KernelMode, FALSE, &poll) == STATUS_SUCCESS;
+        int slot = WhAffinitySlot(saved, thread, exited);
+        if (slot == WH_AFFINITY_CURRENT) current = entry;
+        if (slot == WH_AFFINITY_REAP) {
+            release[releases++] = saved;
+            entry->Thread = NULL;
+        }
+        if (!record && !entry->Thread) record = entry;
+    }
+    /* Reserve before setting affinity. Only this running
+     * thread uses the slot's state, and it cannot be reaped. */
+    if (!current && record && NT_SUCCESS(ObReferenceObjectByPointer(thread, 0, NULL, KernelMode))) {
+        WhZero(&record->State, sizeof(record->State));
+        record->Thread = thread;
+    } else record = NULL;
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    if (current || record)
+        saved = WhAffinitySet(current ? &current->State : &record->State,
+            current == NULL, affinity, affinity && (affinity & active) == affinity,
+            nativeSetAffinity && nativeRevertAffinity, bindAffinity, &bind);
+    else if (!affinityUntrackedLogged && WhInterlockedAdd(&affinityUntrackedLogged, 1) == 1)
+        WhLog("host: no affinity record, set refused\n");
+    finishAffinityBind(&bind, outer);
+    /* Only callers already at DISPATCH_LEVEL dereference here at that IRQL.
+     * The slot held a thread reference and ObDereferenceObject allows
+     * DISPATCH_LEVEL (ObDereferenceObject DDI). */
+    for (i = 0; i < releases; ++i) ObDereferenceObject(release[i]);
+    return saved;
+}
+
+void WhAffinityRestore(KAFFINITY affinity)
+{
+    PKTHREAD thread;
+    WH_THREAD_AFFINITY *record = NULL;
+    ULONG i;
+    KIRQL old, outer = DISPATCH_LEVEL;
+    BOOLEAN released = FALSE;
+    WH_AFFINITY_BIND bind;
+    bind.Irql = KeGetCurrentIrql();
+    bind.ArrivalMask = 0;
+    if (bind.Irql > DISPATCH_LEVEL) return;
+    thread = KeGetCurrentThread();
+    if (bind.Irql < DISPATCH_LEVEL) KeRaiseIrql(DISPATCH_LEVEL, &outer);
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    for (i = 0; i < sizeof(affinityRecords) / sizeof(affinityRecords[0]); ++i)
+        if (affinityRecords[i].Thread == thread) {
+            record = &affinityRecords[i];
+            break;
+        }
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    if (record && (!record->State.Native || !affinity || (affinity & keQueryActiveProcessors()) == affinity)) {
+        if (WhAffinityRevert(&record->State, affinity, bindAffinity, &bind)) {
+            KeAcquireSpinLock(&WhGlobalLock, &old);
+            record->Thread = NULL;
+            KeReleaseSpinLock(&WhGlobalLock, old);
+            released = TRUE;
+        } else if (!affinity && !affinityRestoreLogged && WhInterlockedAdd(&affinityRestoreLogged, 1) == 1) {
+            WhLog("host: final affinity restore refused at IRQL %u (original %x, current %x); record kept\n",
+                (ULONG)bind.Irql, record->State.Original, record->State.Current);
+        }
+    }
+    finishAffinityBind(&bind, outer);
+    if (released) ObDereferenceObject(thread);
+}
+
+VOID NTAPI WhSetHostedSystemAffinityThread(KAFFINITY affinity)
+{
+    if (WhApproximate600 && WhSystemLevel == WH_LEVEL_600) WhAffinityChange(affinity);
+    else keSetSystemAffinityThread(affinity);
 }
 
 /* PsCreateSystemThread answered on NT 3.1 to 4.0 (section 3.6): the caller's
@@ -430,25 +917,58 @@ typedef char whObjectAttributesFits[sizeof(WH_OBJECT_ATTRIBUTES) == sizeof(OBJEC
  * processor count are known and before any hosted image's entry runs. */
 void WhAffinityInit(void)
 {
+    WH_PROCESS_ID processId = (WH_PROCESS_ID)WhSystemRoutine("PsGetProcessId");
+    WH_MODULE *kernel = WhFindModule("ntoskrnl.exe");
+    PIMAGE_NT_HEADERS nt = kernel ? WhImageHeaders(kernel->Base) : NULL;
+    currentProcessId = (WH_CURRENT_PROCESS_ID)WhSystemRoutine("PsGetCurrentProcessId");
+    if (currentProcessId) {
+        if (processId) systemProcessId = processId(PsInitialSystemProcess);
+        /* DriverEntry runs in a System thread. Use its owning ID when the
+         * kernel has no PsGetProcessId. */
+        else if (IoGetCurrentProcess() == PsInitialSystemProcess)
+            systemProcessId = currentProcessId();
+    }
+    nativeActiveProcessors = (WH_QUERY_ACTIVE)WhSystemRoutine("KeQueryActiveProcessors");
+    activeProcessors = WhSystemData("KeActiveProcessors", sizeof(*activeProcessors));
+    if (!activeProcessors && nt) {
+        ULONG rva = WhActiveMaskRva(nt->FileHeader.TimeDateStamp, nt->OptionalHeader.CheckSum);
+        activeProcessors = WhKernelDataAt(rva, sizeof(*activeProcessors));
+    }
+    if (!WhActiveMaskAvailable())
+        WhLog("host: KeQueryActiveProcessors unavailable: kernel active mask not verified\n");
     setInfoThread = (WH_SET_INFO)WhSystemRoutine("ZwSetInformationThread");
     delayThread = (WH_DELAY)WhSystemRoutine("KeDelayExecutionThread");
+    nativeSetAffinity = (WH_NATIVE_SET_AFFINITY)WhSystemRoutine("KeSetSystemAffinityThread");
+    nativeRevertAffinity = (WH_NATIVE_REVERT_AFFINITY)WhSystemRoutine("KeRevertToUserAffinityThread");
+    setThreadAffinity = (WH_SET_THREAD_AFFINITY)WhSystemRoutine("KeSetAffinityThread");
 }
 
 /* ----------------------------------------------------------- stack limits */
 
-/* KTHREAD keeps InitialStack at 0x18 and StackLimit at 0x1C from NT 3.1 to XP. */
+/* The x86 stack bounds used by the kernels in design record 0105. */
 static VOID NTAPI ioGetStackLimits(PULONG_PTR low, PULONG_PTR high)
 {
-    PUCHAR t = currentThread();
-    ULONG_PTR sp = (ULONG_PTR)&t, top = t ? *(PULONG_PTR)(t + 0x18) : 0, bottom = t ? *(PULONG_PTR)(t + 0x1c) : 0;
-    if (!(bottom < sp && sp <= top && top - bottom <= 0x10000)) {
-        top = (sp | 0x0fff) + 1;
-        bottom = top - 0x3000;
+    ULONG_PTR bottom, top;
+    __asm {
+        mov eax, fs:[8]
+        mov bottom, eax
+        mov eax, fs:[4]
+        mov top, eax
     }
     *low = bottom;
     *high = top;
 }
-static PVOID NTAPI ioGetInitialStack(VOID) { ULONG_PTR low, high; ioGetStackLimits(&low, &high); return (PVOID)high; }
+static PVOID NTAPI ioGetInitialStack(VOID)
+{
+    PUCHAR thread = currentThread();
+    /* Record 0090: the older kernels have no native accessor, and the
+     * stack pointer alone cannot give the exact initial stack. See the
+     * x86 InitialStack layouts in Geoff Chappell's KTHREAD studies:
+     * https://geoffchappell.com/studies/windows/km/ntoskrnl/inc/ntos/ke/kthread/310.htm
+     * https://www.geoffchappell.com/studies/windows/km/ntoskrnl/structs/kthread/original.htm */
+    ULONG offset = WhNtVersion == 0x0310 ? 0x178 : WhNtVersion == 0x0350 ? 0x168 : 0x18;
+    return *(PVOID *)(thread + offset);
+}
 static BOOLEAN NTAPI ioWithinStackLimits(ULONG_PTR region, SIZE_T size)
 {
     ULONG_PTR low, high;
@@ -460,16 +980,78 @@ static BOOLEAN NTAPI ioWithinStackLimits(ULONG_PTR region, SIZE_T size)
 
 static BOOLEAN NTAPI ioForwardIrpSynchronously(PDEVICE_OBJECT device, PIRP irp)
 {
+    BOOLEAN sent;
+    if (irp->CurrentLocation <= 1) return FALSE;
     IoCopyCurrentIrpStackLocationToNext(irp);
-    WhCallSync(device, irp);
-    return TRUE;
+    WhCallSyncSent(device, irp, &sent);
+    if (!sent) {
+        /* No wait block: not forwarded, and the IRP still the caller's. */
+        irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+        irp->IoStatus.Information = 0;
+    }
+    return sent;
 }
 
-static NTSTATUS NTAPI ioSetCompletionRoutineEx(PDEVICE_OBJECT device, PIRP irp, PIO_COMPLETION_ROUTINE routine,
-                                               PVOID context, BOOLEAN success, BOOLEAN error, BOOLEAN cancel)
+typedef struct {
+    PIO_COMPLETION_ROUTINE Routine;
+    PVOID Context;
+    PDEVICE_OBJECT RegisteredDevice;
+    WH_DRIVER *Owner;
+    BOOLEAN Success, Error, Cancel;
+} WH_COMPLETION_EX;
+
+static NTSTATUS NTAPI completionExThunk(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 {
-    (void)device;
-    IoSetCompletionRoutine(irp, routine, context, success, error, cancel);
+    WH_COMPLETION_EX *completion = context;
+    NTSTATUS status = STATUS_SUCCESS;
+    /* Keep the I/O manager's callback arguments. The registration device
+     * identifies the image to pin even when this device argument is NULL. */
+    if (Wh600InvokeCompletion(NT_SUCCESS(irp->IoStatus.Status), irp->Cancel,
+            completion->Success, completion->Error, completion->Cancel))
+        status = completion->Routine(device, irp, completion->Context);
+    else if (irp->PendingReturned && irp->CurrentLocation <= irp->StackCount)
+        IoMarkIrpPending(irp);
+    ObDereferenceObject(completion->RegisteredDevice);
+    WhDropDriverWork(completion->Owner);
+    WhFree(completion);
+    return status;
+}
+
+NTSTATUS NTAPI ioSetCompletionRoutineEx(PDEVICE_OBJECT device, PIRP irp, PIO_COMPLETION_ROUTINE routine,
+    PVOID context, BOOLEAN success, BOOLEAN error, BOOLEAN cancel)
+{
+    typedef NTSTATUS (NTAPI *WH_NATIVE_COMPLETION_EX)(PDEVICE_OBJECT, PIRP, PIO_COMPLETION_ROUTINE,
+        PVOID, BOOLEAN, BOOLEAN, BOOLEAN);
+    WH_COMPLETION_EX *completion;
+    WH_DRIVER *owner;
+    NTSTATUS status;
+    if (!device || !routine || !irp || irp->CurrentLocation <= 1) return STATUS_INVALID_PARAMETER;
+    if (!WhHoldDriverObjectWork(device->DriverObject, &owner)) return STATUS_DELETE_PENDING;
+    if (!owner) {
+        WH_NATIVE_COMPLETION_EX native = (WH_NATIVE_COMPLETION_EX)WhSystemRoutine("IoSetCompletionRoutineEx");
+        if (native) return native(device, irp, routine, context, success, error, cancel);
+    }
+    completion = WhAlloc(NonPagedPool, sizeof(*completion));
+    if (!completion) {
+        WhDropDriverWork(owner);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    status = ObReferenceObjectByPointer(device, 0, NULL, KernelMode);
+    if (!NT_SUCCESS(status)) {
+        WhFree(completion);
+        WhDropDriverWork(owner);
+        return status;
+    }
+    completion->Routine = routine;
+    completion->Context = context;
+    completion->RegisteredDevice = device;
+    completion->Owner = owner;
+    completion->Success = success;
+    completion->Error = error;
+    completion->Cancel = cancel;
+    /* Run the thunk even when the driver declined this outcome, so the
+     * last stack location needs only its ordinary routine and context. */
+    IoSetCompletionRoutine(irp, completionExThunk, completion, TRUE, TRUE, TRUE);
     return STATUS_SUCCESS;
 }
 
@@ -484,48 +1066,103 @@ static NTSTATUS NTAPI ioValidateDeviceIoControlAccess(PIRP irp, ULONG required)
 }
 
 /* The host's PnP manager enumerates once; there is nothing to re-query. */
-static VOID NTAPI ioInvalidateDeviceState(PDEVICE_OBJECT device) { (void)device; }
 static VOID NTAPI ioRequestDeviceEject(PDEVICE_OBJECT device) { (void)device; }
 
-/* A driver's own event on a device of a node's stack (design record 0005,
- * section 3.8), told in the caller's thread; no lock is taken. */
+/* Both WDK target notifications are dispatched by the PnP notification
+ * thread. The synchronous entry waits for its result at PASSIVE_LEVEL. */
 static NTSTATUS NTAPI ioReportTargetDeviceChange(PDEVICE_OBJECT device, PVOID structure)
 {
-    PVOID target = WhNodeTarget(device);
-    if (!target) return STATUS_INVALID_DEVICE_REQUEST;
-    return WkNotifyCustom(target, structure);
+    return WhQueueCustom(device, structure, NULL, NULL, TRUE);
 }
 
-/* Up to DISPATCH_LEVEL; told later by the host's PnP work, then the routine
- * called. */
 static NTSTATUS NTAPI ioReportTargetDeviceChangeAsynchronous(PDEVICE_OBJECT device, PVOID structure, PVOID callback, PVOID context)
 {
-    PVOID target = WhNodeTarget(device);
+    return WhQueueCustom(device, structure, callback, context, FALSE);
+}
+
+/* Store exactly Length bytes plus a terminator. The caller may pass a
+ * counted volume name with no terminator in its own buffer (record 0090). */
+static NTSTATUS NTAPI ioSetSystemPartition(PUNICODE_STRING volume)
+{
+    static const WCHAR setup[] = L"\\Registry\\Machine\\System\\Setup";
+    PWCHAR name;
+    ULONG bytes;
+    HANDLE key;
     NTSTATUS status;
-    if (!target) return STATUS_INVALID_DEVICE_REQUEST;
-    status = WkNotifyCustomCheck(structure);
-    return NT_SUCCESS(status) ? WhQueueCustom(target, structure, callback, context) : status;
+
+    if (!volume || (volume->Length & 1) || volume->Length > volume->MaximumLength ||
+        (volume->Length && !volume->Buffer)) return STATUS_INVALID_PARAMETER;
+    bytes = volume->Length + sizeof(WCHAR);
+    name = WhAlloc(PagedPool, bytes);
+    if (!name) return STATUS_INSUFFICIENT_RESOURCES;
+    if (volume->Length) WhCopy(name, volume->Buffer, volume->Length);
+    name[volume->Length / sizeof(WCHAR)] = 0;
+    status = WhOpenKeyAccess(&key, NULL, setup, TRUE, KEY_SET_VALUE);
+    if (NT_SUCCESS(status)) {
+        status = WhSetValue(key, L"SystemPartition", REG_SZ, name, bytes);
+        ZwClose(key);
+    }
+    WhFree(name);
+    return status;
 }
 
 typedef NTSTATUS (NTAPI *ZWCREATEEVENT)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, EVENT_TYPE, BOOLEAN);
-static PKEVENT NTAPI ioCreateNotificationEvent(PUNICODE_STRING name, PHANDLE handle)
+typedef struct {
+    PUNICODE_STRING Name;
+    PKEVENT Event;
+    HANDLE Handle;
+    BOOLEAN Direct;
+} WH_NOTIFICATION_EVENT;
+
+static NTSTATUS openImageEvent(PVOID context)
 {
+    typedef NTSTATUS (NTAPI *OPEN)(PVOID, ULONG, PVOID, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE, PHANDLE);
+    WH_NOTIFICATION_EVENT *request = context;
+    OPEN open = (OPEN)WhSystemRoutine("ObOpenObjectByPointer");
+    if (!open) return STATUS_PROCEDURE_NOT_FOUND;
+    return open(request->Event, 0, NULL, EVENT_ALL_ACCESS, NULL, KernelMode, &request->Handle);
+}
+
+static NTSTATUS createNotificationEvent(PVOID context)
+{
+    WH_NOTIFICATION_EVENT *request = context;
     ZWCREATEEVENT create = (ZWCREATEEVENT)WhSystemRoutine("ZwCreateEvent");
     POBJECT_TYPE *type = (POBJECT_TYPE *)WhSystemRoutine("ExEventObjectType");
-    OBJECT_ATTRIBUTES a;
-    PKEVENT event = NULL;
-    HANDLE h;
-    /* NT 3.1 exports no ZwCreateEvent. NtCreateEvent is the same service,
-     * which takes the caller's previous mode: from a user's thread it
-     * refuses the kernel's pointers, and the answer is none. */
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE handle;
+    NTSTATUS status;
+    /* NT 3.1 exports only NtCreateEvent, whose previous-mode check needs
+     * the System thread when the caller came from user mode. */
     if (!create) create = (ZWCREATEEVENT)WhSystemRoutine("NtCreateEvent");
-    if (!create) return NULL;
-    InitializeObjectAttributes(&a, name, OBJ_OPENIF | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    if (!NT_SUCCESS(create(&h, EVENT_ALL_ACCESS, &a, NotificationEvent, TRUE))) return NULL;
-    if (!NT_SUCCESS(ObReferenceObjectByHandle(h, 0, type ? *type : NULL, KernelMode, (PVOID *)&event, NULL))) { ZwClose(h); return NULL; }
-    ObDereferenceObject(event);        /* valid while the handle is open */
-    *handle = h;
-    return event;
+    if (!create) return STATUS_PROCEDURE_NOT_FOUND;
+    InitializeObjectAttributes(&attributes, request->Name, OBJ_OPENIF | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    status = create(&handle, EVENT_ALL_ACCESS, &attributes, NotificationEvent, TRUE);
+    if (!NT_SUCCESS(status)) return status;
+    status = ObReferenceObjectByHandle(handle, 0, type ? *type : NULL, KernelMode,
+        (PVOID *)&request->Event, NULL);
+    if (NT_SUCCESS(status)) {
+        if (request->Direct) {
+            request->Handle = handle;
+            ObDereferenceObject(request->Event);
+            return STATUS_SUCCESS;
+        }
+        /* The temporary System handle keeps the name present until the
+         * image owns its own handle. */
+        status = WhCallOnSystemCaller(openImageEvent, request);
+        ObDereferenceObject(request->Event);
+    }
+    ZwClose(handle);
+    return status;
+}
+
+static PKEVENT NTAPI ioCreateNotificationEvent(PUNICODE_STRING name, PHANDLE handle)
+{
+    WH_NOTIFICATION_EVENT request;
+    request.Name = name;
+    request.Direct = IoGetCurrentProcess() == PsInitialSystemProcess && KeGetCurrentIrql() == PASSIVE_LEVEL;
+    if (!NT_SUCCESS(WhRunInSystemWithCaller(createNotificationEvent, &request))) return NULL;
+    *handle = request.Handle;
+    return request.Event;                /* valid while the image's handle is open */
 }
 
 typedef NTSTATUS (NTAPI *PSCREATESYSTEMTHREAD)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PVOID, PVOID, PVOID);
@@ -546,39 +1183,404 @@ static VOID NTAPI keSetImportanceDpc(PVOID dpc, ULONG importance) { (void)dpc; (
 
 static PVOID NTAPI psGetCurrentThread(VOID) { return currentThread(); }
 
+static WK_XP_VERSION_FACTS whVersion;
+static WCHAR whVersionCsd[128];
+static const WCHAR versionCurrent[] = L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion";
+static ULONG versionImageBuild;
+static volatile LONG versionCachedBuild, versionMissingLogged;
+static KSPIN_LOCK versionBuildLock;
+
+PVOID WhXpVersionFallback(void);
+
+static ULONG versionValue(PCWSTR path, PCWSTR name, ULONG expected, PVOID data, ULONG capacity)
+{
+    UNICODE_STRING keyName;
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE key;
+    ULONG type, bytes = capacity;
+    NTSTATUS status;
+    RtlInitUnicodeString(&keyName, path);
+    InitializeObjectAttributes(&attributes, &keyName, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    status = ZwOpenKey(&key, KEY_QUERY_VALUE, &attributes);
+    if (!NT_SUCCESS(status)) return 0;
+    status = WhQueryValue(key, name, &type, data, &bytes);
+    ZwClose(key);
+    return NT_SUCCESS(status) && type == expected ? bytes : 0;
+}
+
+static ULONG versionTextUnits(const WCHAR *text, ULONG bytes)
+{
+    ULONG units = 0;
+    if (bytes & 1) return 0;
+    while (units < bytes / sizeof(*text) && text[units]) ++units;
+    return units;
+}
+
+static NTSTATUS versionRegistryBuildInSystem(PVOID context)
+{
+    WCHAR text[128];
+    unsigned int *result = context;
+    ULONG bytes, build, units;
+    bytes = versionValue(versionCurrent, L"CurrentBuildNumber", REG_SZ, text, sizeof(text));
+    build = WhVersionBuild(text, versionTextUnits(text, bytes));
+    if (!build) {
+        bytes = versionValue(versionCurrent, L"CurrentBuild", REG_SZ, text, sizeof(text));
+        units = versionTextUnits(text, bytes);
+        build = WhVersionBuild(text, units);
+        if (!build && WhNtVersion == 0x0310) build = WhVersionBuildLabel(text, units);
+    }
+    *result = build;
+    return STATUS_SUCCESS;
+}
+
+static unsigned int versionRegistryBuild(void)
+{
+    unsigned int build = 0;
+    WhRunInSystem(versionRegistryBuildInSystem, &build);
+    return build;
+}
+
+/* The suite names are matched by the shared table (kernel/wdxpversion.c). */
+static USHORT versionSuiteBits(WCHAR *text, ULONG bytes)
+{
+    WCHAR *item, *end = text + bytes / sizeof(WCHAR);
+    USHORT suite = 0;
+
+    *end = 0;
+    for (item = text; item < end && *item; item += WhWcsLen(item) + 1)
+        suite |= WkXpSuiteBit(item, WhWcsLen(item), 1);
+    return suite;
+}
+
+static const WCHAR versionProduct[] =
+    L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\ProductOptions";
+
+VOID WhNtVersionInit(void)
+{
+    static const WCHAR windows[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Windows";
+    WK_XP_PS_VERSION get;
+    const ULONG *kernelBuild;
+    WH_MODULE *kernel;
+    PIMAGE_NT_HEADERS nt;
+    typedef BOOLEAN (NTAPI *GET_PRODUCT)(PULONG);
+    GET_PRODUCT getProduct;
+    HANDLE key;
+    ULONG major = 0, minor = 0, build = 0, suites, packed = 0, bytes, product = 0, type;
+    UNICODE_STRING csd = { 0, 0, NULL };
+    WCHAR text[256];
+
+    if (WhNtVersion >= 0x0500) return;
+    KeInitializeSpinLock(&versionBuildLock);
+    get = (WK_XP_PS_VERSION)WhSystemRoutine("PsGetVersion");
+    if (get) (void)get(&major, &minor, &build, &csd);
+    if (!major) {
+        major = WhNtVersion >> 8;
+        minor = WhNtVersion == 0x0310 ? 10 : WhNtVersion == 0x0350 ? 50 :
+                WhNtVersion == 0x0351 ? 51 : 0;
+    }
+    if (!build) {
+        kernelBuild = WhSystemData("NtBuildNumber", sizeof(*kernelBuild));
+        if (kernelBuild) build = *kernelBuild & 0x3fff;
+    }
+    if (!build) {
+        kernel = WhFindModule("ntoskrnl.exe");
+        nt = kernel ? WhImageHeaders(kernel->Base) : NULL;
+        if (nt) versionImageBuild = WhVersionImageBuild(nt->FileHeader.TimeDateStamp,
+            nt->OptionalHeader.SizeOfImage, nt->OptionalHeader.CheckSum);
+        build = versionRegistryBuild();
+        if (build && versionImageBuild) build = versionImageBuild;
+    }
+
+    bytes = 0;
+    if (csd.Buffer && csd.Length && csd.Length <= csd.MaximumLength && !(csd.Length & 1)) {
+        bytes = csd.Length < sizeof(whVersionCsd) ? csd.Length : sizeof(whVersionCsd) - sizeof(WCHAR);
+        WhCopy(whVersionCsd, csd.Buffer, bytes);
+    }
+    if (!bytes)
+        bytes = versionValue(versionCurrent, L"CSDVersion", REG_SZ, whVersionCsd, sizeof(whVersionCsd));
+    whVersion.Csd = whVersionCsd;
+    whVersion.CsdUnits = versionTextUnits(whVersionCsd, bytes);
+    bytes = versionValue(windows, L"CSDVersion", REG_DWORD, &packed, sizeof(packed));
+    WhVersionServicePack(whVersion.Csd, whVersion.CsdUnits, bytes == sizeof(packed), packed,
+                         &whVersion.ServicePackMajor, &whVersion.ServicePackMinor);
+    getProduct = (GET_PRODUCT)WhSystemRoutine("RtlGetNtProductType");
+    if (getProduct && !getProduct(&product)) product = 0;
+    whVersion.ProductType = (UCHAR)product;
+    (void)WhNtVersionSuite(&suites);
+    if (NT_SUCCESS(WhOpenKey(&key, NULL, versionProduct, FALSE))) {
+        bytes = sizeof(text);
+        if (NT_SUCCESS(WhQueryValue(key, L"ProductType", &type, text, &bytes)) && type == REG_SZ) {
+            product = WhVersionProduct(text, versionTextUnits(text, bytes));
+            if (product) whVersion.ProductType = (UCHAR)product;
+        }
+        bytes = sizeof(text) - sizeof(WCHAR);
+        if (NT_SUCCESS(WhQueryValue(key, L"ProductSuite", &type, text, &bytes)) &&
+            (type == REG_MULTI_SZ || type == REG_SZ) && !(bytes & 1))
+            suites |= versionSuiteBits(text, bytes);
+        ZwClose(key);
+    }
+    /* As in the 6.00 provider, absent product and suite metadata is zero. */
+    whVersion.ExtendedAvailable = TRUE;
+    whVersion.SuiteMask = (USHORT)suites;
+    whVersion.Major = major;
+    whVersion.Minor = minor;
+    versionCachedBuild = build;
+    whVersion.Platform = 2;   /* VER_PLATFORM_WIN32_NT */
+}
+
 static BOOLEAN NTAPI psGetVersion(PULONG major, PULONG minor, PULONG build, PUNICODE_STRING csd)
 {
     PULONG number = WhResolveImport("ntoskrnl.exe", "NtBuildNumber");   /* host value on NT 3.1 */
     if (major) *major = WhNtVersion >> 8;
     if (minor) *minor = WhNtVersion == 0x0310 ? 10 : WhNtVersion == 0x0350 ? 50 : WhNtVersion == 0x0351 ? 51 : WhNtVersion & 0xff;
-    if (build) *build = number ? *number & 0x3fff : 0;
-    if (csd) csd->Length = 0;
-    return FALSE;                      /* free build */
+    if (build) {
+        ULONG exact = WK_LOAD(&versionCachedBuild);
+        if (!exact) exact = versionImageBuild;
+        *build = exact ? exact : number ? *number & 0x3fff : 0;
+    }
+    /* The service pack string read at start, as the kernel lends its own. */
+    if (csd) {
+        csd->Length = (USHORT)(whVersion.CsdUnits * sizeof(WCHAR));
+        csd->MaximumLength = !whVersion.Csd ? 0 : whVersion.CsdUnits < sizeof(whVersionCsd) / sizeof(WCHAR) ?
+            (USHORT)(csd->Length + sizeof(WCHAR)) : csd->Length;
+        csd->Buffer = whVersion.Csd ? whVersionCsd : NULL;
+    }
+    /* A checked kernel only where NtBuildNumber says so (its top nibble C);
+     * the registry text alone cannot tell, so a free build is reported. */
+    return (BOOLEAN)(number && (*number & 0xf0000000UL) == 0xc0000000UL);
 }
 
 static NTSTATUS NTAPI whRtlGetVersion(WK_XP_VERSION *version)
 {
-    return WkXpNtGetVersion((WK_XP_PS_VERSION)WhSystemRoutine("PsGetVersion"), version, 0, 0);
+    if (WhNtVersion < 0x0500) {
+        WK_XP_VERSION_FACTS facts = whVersion;
+        ULONG cached = WK_LOAD(&versionCachedBuild);
+        BOOLEAN passive;
+        if (!version || (version->Size != sizeof(*version) && version->Size != sizeof(WK_XP_VERSION_EX)))
+            return STATUS_INVALID_PARAMETER;
+        passive = KeGetCurrentIrql() == PASSIVE_LEVEL;
+        facts.Build = WhVersionResolveBuild(cached, versionImageBuild,
+            passive ? versionRegistryBuild : NULL);
+        if (!facts.Build) {
+            if (!WK_XCHG(&versionMissingLogged, TRUE))
+                WhLog("host: RtlGetVersion/RtlVerifyVersionInfo: kernel build unavailable\n");
+            return STATUS_NOT_SUPPORTED;
+        }
+        /* An image-only answer at elevated IRQL leaves the registry retry
+         * available when a caller gets to PASSIVE_LEVEL. */
+        if (!cached && passive) {
+            KIRQL old;
+            KeAcquireSpinLock(&versionBuildLock, &old);
+            if (versionCachedBuild) facts.Build = versionCachedBuild;
+            else versionCachedBuild = facts.Build;
+            KeReleaseSpinLock(&versionBuildLock, old);
+        }
+        return WkXpGetVersion(&facts, version);
+    }
+    return WkXpNtGetVersion((WK_XP_PS_VERSION)WhSystemRoutine("PsGetVersion"), version, 0, 0, FALSE, 0);
 }
 
+typedef struct {
+    WK_XP_VERSION Basic;
+    ULONG Product;
+    USHORT Suite;
+} WH_VERSION600_FACTS;
+
+static NTSTATUS version600RegistryInSystem(PVOID context)
+{
+    WH_VERSION600_FACTS *facts = context;
+    HANDLE key;
+    WCHAR text[256];
+    ULONG type, bytes, recordedProduct;
+
+    if (NT_SUCCESS(WhOpenKey(&key, NULL,
+            L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion", FALSE))) {
+        bytes = sizeof(facts->Basic.Csd) - sizeof(WCHAR);
+        if (NT_SUCCESS(WhQueryValue(key, L"CSDVersion", &type, text, &bytes)) &&
+            type == REG_SZ && bytes % sizeof(WCHAR) == 0) {
+            text[bytes / sizeof(WCHAR)] = 0;
+            WhZero(facts->Basic.Csd, sizeof(facts->Basic.Csd));
+            WhCopy(facts->Basic.Csd, text, bytes);
+        }
+        ZwClose(key);
+    }
+    if (NT_SUCCESS(WhOpenKey(&key, NULL,
+            L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\ProductOptions", FALSE))) {
+        bytes = sizeof(text) - sizeof(WCHAR);
+        if (NT_SUCCESS(WhQueryValue(key, L"ProductType", &type, text, &bytes)) &&
+            type == REG_SZ && bytes % sizeof(WCHAR) == 0) {
+            text[bytes / sizeof(WCHAR)] = 0;
+            recordedProduct = Wh600ProductType(text);
+            if (recordedProduct) facts->Product = recordedProduct;
+        }
+        bytes = sizeof(text) - sizeof(WCHAR);
+        if (NT_SUCCESS(WhQueryValue(key, L"ProductSuite", &type, text, &bytes)) &&
+            (type == REG_MULTI_SZ || type == REG_SZ) && bytes % sizeof(WCHAR) == 0) {
+            facts->Suite = versionSuiteBits(text, bytes);
+        }
+        ZwClose(key);
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI WhRtlGetVersion600(WK_XP_VERSION *version)
+{
+    typedef BOOLEAN (NTAPI *GET_PRODUCT)(PULONG);
+    WH_VERSION600_FACTS facts;
+    WK_XP_VERSION_EX *extended;
+    GET_PRODUCT getProduct;
+    WK_XP_PS_VERSION get;
+    NTSTATUS status;
+
+    if (WhNtVersion < 0x0500) return whRtlGetVersion(version);
+
+    get = (WK_XP_PS_VERSION)WhSystemRoutine("PsGetVersion");
+    if (!version || version->Size != sizeof(WK_XP_VERSION_EX))
+        return WkXpNtGetVersion(get, version, 0, 0, FALSE, 0);
+    facts.Basic.Size = sizeof(facts.Basic);
+    status = WkXpNtGetVersion(get, &facts.Basic, 0, 0, FALSE, 0);
+    if (!NT_SUCCESS(status)) return status;
+    facts.Product = 0;
+    facts.Suite = 0;
+    getProduct = (GET_PRODUCT)WhSystemRoutine("RtlGetNtProductType");
+    if (getProduct && !getProduct(&facts.Product)) facts.Product = 0;
+    if (KeGetCurrentIrql() == PASSIVE_LEVEL)
+        WhRunInSystem(version600RegistryInSystem, &facts);
+
+    facts.Basic.Size = sizeof(WK_XP_VERSION_EX);
+    extended = (WK_XP_VERSION_EX *)version;
+    extended->Basic = facts.Basic;
+    Wh600ServicePack(facts.Basic.Csd, &extended->ServicePackMajor, &extended->ServicePackMinor);
+    extended->SuiteMask = facts.Suite;
+    extended->ProductType = (UCHAR)facts.Product;
+    extended->Reserved = 0;
+    return STATUS_SUCCESS;
+}
+
+#endif
+
+static BOOLEAN psVersionFields(PULONG major, PULONG minor, PULONG build, PUNICODE_STRING csd,
+                               ULONG number)
+{
+    if (major) *major = WhNtVersion >> 8;
+    if (minor) *minor = WhNtVersion == 0x0310 ? 10 : WhNtVersion == 0x0350 ? 50 : WhNtVersion == 0x0351 ? 51 : WhNtVersion & 0xff;
+    if (build) *build = number;
+    if (csd) csd->Length = 0;
+    return FALSE;                      /* free build */
+}
+
+#ifdef WH_LINK_HOST_TEST
+static ULONG psBuildNumber(void)
+{
+    PULONG number = WhResolveImport("ntoskrnl.exe", "NtBuildNumber");   /* host value on NT 3.1 */
+    return number ? *number & 0x3fff : 0;
+}
+
+static BOOLEAN NTAPI psGetVersion(PULONG major, PULONG minor, PULONG build, PUNICODE_STRING csd)
+{
+    return psVersionFields(major, minor, build, csd, psBuildNumber());
+}
+
+static NTSTATUS NTAPI whRtlGetVersion(WK_XP_VERSION *version)
+{
+    return WkXpNtGetVersion((WK_XP_PS_VERSION)WhSystemRoutine("PsGetVersion"), version, 0, 0, FALSE, 0);
+}
+
+#endif
+
+static WK_XP_PS_VERSION wdfLdrPsVersion;
+static ULONG wdfLdrBuildNumber;
+
+static BOOLEAN NTAPI WhWdfLdrPsGetVersion(PULONG major, PULONG minor, PULONG build, PUNICODE_STRING csd)
+{
+    BOOLEAN checked;
+    if (wdfLdrPsVersion == psGetVersion)
+        checked = psVersionFields(major, minor, build, csd, wdfLdrBuildNumber);
+    else
+        checked = wdfLdrPsVersion(major, minor, build, csd);
+    if (major) *major = WH_WDFLDR_VERSION >> 8;
+    if (minor) *minor = WH_WDFLDR_VERSION & 0xff;
+    return checked;
+}
+
+PVOID WhBindWdfLdrPsGetVersion(PVOID address)
+{
+    WK_XP_PS_VERSION get = address ? (WK_XP_PS_VERSION)address : psGetVersion;
+    ULONG number = 0;
+    KIRQL old;
+
+    /* Freeze the provider before publishing the IAT entry. The host fallback
+     * needs its build number captured here too, while the resolver can page in
+     * export data. Both values stay valid for the lifetime of WDMHOST. */
+    if (get == psGetVersion) (void)psGetVersion(NULL, NULL, &number, NULL);
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    if (!wdfLdrPsVersion) {
+        wdfLdrBuildNumber = number;
+        wdfLdrPsVersion = get;
+    }
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    return (PVOID)WhWdfLdrPsGetVersion;
+}
+
+/* The basic provider from the kernel's PsGetVersion, which wdfldr.sys is
+ * told through as 5.0 (WhWdfLdrBasicRtlGetVersion). */
+PVOID WhWdfXpVersionFallback(void)
+{
+    return WhSystemRoutine("PsGetVersion") ? (PVOID)whRtlGetVersion : NULL;
+}
+
+static NTSTATUS wdfLdrRtlVersion(WK_XP_GET_VERSION get, WK_XP_VERSION *version)
+{
+    NTSTATUS status = get(version);
+    if (NT_SUCCESS(status)) {
+        version->Major = WH_WDFLDR_VERSION >> 8;
+        version->Minor = WH_WDFLDR_VERSION & 0xff;
+    }
+    return status;
+}
+
+NTSTATUS NTAPI WhWdfLdrRtlGetVersion(WK_XP_VERSION *version)
+{
+    return wdfLdrRtlVersion(WhRtlGetVersion600, version);
+}
+
+NTSTATUS NTAPI WhWdfLdrXpRtlGetVersion(WK_XP_VERSION *version)
+{
+    WK_XP_GET_VERSION get = (WK_XP_GET_VERSION)WhXpVersionFallback();
+    return get ? wdfLdrRtlVersion(get, version) : STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS NTAPI WhWdfLdrBasicRtlGetVersion(WK_XP_VERSION *version)
+{
+    return wdfLdrRtlVersion(whRtlGetVersion, version);
+}
+
+#ifndef WH_LINK_HOST_TEST
 static WK_XP_CONDITIONS NTAPI whVerSetConditionMask(WK_XP_CONDITIONS mask, ULONG type, UCHAR condition)
 {
+    if (WhNtVersion < 0x0500) return WhVersionSetCondition(mask, type, condition);
     return WkXpSetCondition(mask, type, condition);
 }
 
 static NTSTATUS NTAPI whRtlVerifyVersionInfo(const WK_XP_VERSION_EX *wanted, ULONG types,
                                             WK_XP_CONDITIONS mask)
 {
-    WK_XP_VERSION current;
+    WK_XP_VERSION_EX current = { 0 };
     NTSTATUS status;
-    current.Size = sizeof(current);
-    status = whRtlGetVersion(&current);
-    return NT_SUCCESS(status) ? WkXpVerifyBasicVersion(&current, wanted, types, mask) : status;
-}
-
-PVOID WhXpVerifyVersionFallback(void)
-{
-    return WhSystemRoutine("PsGetVersion") ? (PVOID)whRtlVerifyVersionInfo : NULL;
+    if (WhNtVersion < 0x0500) {
+        if (!types) return STATUS_INVALID_PARAMETER;
+        current.Basic.Size = sizeof(current);
+        status = whRtlGetVersion(&current.Basic);
+        return NT_SUCCESS(status) ? WhVersionCheck(&current, wanted, types, mask) : status;
+    }
+    if (WhApproximate600 && WhSystemLevel == WH_LEVEL_600) {
+        current.Basic.Size = sizeof(current);
+        status = WhRtlGetVersion600(&current.Basic);
+        return NT_SUCCESS(status) ? Wh600VerifyVersion(&current, wanted, types, mask) : status;
+    }
+    current.Basic.Size = sizeof(current.Basic);
+    status = whRtlGetVersion(&current.Basic);
+    return NT_SUCCESS(status) ? WkXpVerifyBasicVersion(&current.Basic, wanted, types, mask) : status;
 }
 
 PVOID WhXpConditionMask(void)
@@ -588,9 +1590,14 @@ PVOID WhXpConditionMask(void)
 
 PVOID WhXpVersionFallback(void)
 {
-    WK_XP_GET_VERSION version = whRtlGetVersion;
-    /* The older host's PsGetVersion shim does not report native CSD facts. */
-    return WhSystemRoutine("PsGetVersion") ? (PVOID)version : NULL;
+    if (WhNtVersion < 0x0500)
+        return whVersion.Major ? (PVOID)whRtlGetVersion : NULL;
+    return WhSystemRoutine("PsGetVersion") ? (PVOID)whRtlGetVersion : NULL;
+}
+
+PVOID WhXpVerifyVersionFallback(void)
+{
+    return WhXpVersionFallback() ? (PVOID)whRtlVerifyVersionInfo : NULL;
 }
 
 typedef VOID (NTAPI *EXRAISESTATUS)(NTSTATUS);
@@ -630,18 +1637,19 @@ static void cpuInfo(WK_CPU_INFO *info)
     __asm { mov after, eax }
     if (!((before ^ after) & 0x200000)) return;
     /* The maximum leaf, then leaf 1's EDX and ECX. CPUID as its two bytes,
-     * EBX kept by hand: the compiler does not see what an _emit changes. */
+     * with EBX saved. MSVC cannot see the emitted writes, so the
+     * parsed setup also marks EAX, ECX and EDX as clobbered. */
     __asm { push ebx }
     __asm { xor eax, eax }
     __asm { xor ecx, ecx }
-    __asm { _emit 0x0f } __asm { _emit 0xa2 }
+    __asm { xor edx, edx } __asm { _emit 0x0f } __asm { _emit 0xa2 }
     __asm { pop ebx }
     __asm { mov max, eax }
     if (max < 1) return;
     __asm { push ebx }
     __asm { mov eax, 1 }
     __asm { xor ecx, ecx }
-    __asm { _emit 0x0f } __asm { _emit 0xa2 }
+    __asm { xor edx, edx } __asm { _emit 0x0f } __asm { _emit 0xa2 }
     __asm { mov features, edx }
     __asm { mov featuresEcx, ecx }
     __asm { pop ebx }
@@ -651,30 +1659,24 @@ static void cpuInfo(WK_CPU_INFO *info)
     __asm { push ebx }
     __asm { mov eax, 0x80000000 }
     __asm { xor ecx, ecx }
-    __asm { _emit 0x0f } __asm { _emit 0xa2 }
+    __asm { xor edx, edx } __asm { _emit 0x0f } __asm { _emit 0xa2 }
     __asm { pop ebx }
     __asm { mov max, eax }
-    /* The emitted CPUID wrote EDX and ECX unseen; a write the compiler sees
-     * keeps it from holding a variable in either across it. */
-    __asm { xor edx, edx }
-    __asm { xor ecx, ecx }
     if (max >= 0x80000001UL) {
         __asm { push ebx }
         __asm { mov eax, 0x80000001 }
         __asm { xor ecx, ecx }
-        __asm { _emit 0x0f } __asm { _emit 0xa2 }
+        __asm { xor edx, edx } __asm { _emit 0x0f } __asm { _emit 0xa2 }
         __asm { mov extended, edx }
         __asm { pop ebx }
-        __asm { xor edx, edx }
-        __asm { xor ecx, ecx }
         info->Extended = extended;
     }
     /* CR4 exists where leaf 1 reports one of the features it controls (VME,
      * DE, PSE or PAE); a 486 with CPUID may have none, and MOV from CR4 is
-     * then an invalid opcode. */
-    if (info->Features & 0x4EUL) {
-        /* MOV EAX, CR4 as its bytes: MSVC 6.0's inline assembler has no CR4. */
-        __asm { _emit 0x0f } __asm { _emit 0x20 } __asm { _emit 0xe0 }
+     * then an invalid opcode. Reload the leaf 1 bits from memory. */
+    if (*(volatile ULONG *)&info->Features & 0x4EUL) {
+        /* MSVC 6.0 cannot parse MOV EAX, CR4 or see its emitted write. */
+        __asm { xor eax, eax } __asm { _emit 0x0f } __asm { _emit 0x20 } __asm { _emit 0xe0 }
         __asm { mov cr4val, eax }
         info->Cr4 = cr4val;
     }
@@ -682,15 +1684,18 @@ static void cpuInfo(WK_CPU_INFO *info)
     {
         unsigned long ecx = 0;
         __asm__ volatile ("pushfl; popl %0; movl %0, %1; xorl $0x200000, %1; pushl %1; popfl; pushfl; popl %1; pushl %0; popfl"
-                          : "=&r"(before), "=&r"(after));
+                          : "=&r"(before), "=&r"(after) : : "cc");
         if (!((before ^ after) & 0x200000)) return;
         __asm__ volatile ("cpuid" : "=a"(max) : "a"(0) : "ebx", "ecx", "edx");
         if (max < 1) return;
-        __asm__ volatile ("cpuid" : "=d"(info->Features), "+c"(ecx) : "a"(1) : "ebx");
+        __asm__ volatile ("cpuid" : "=a"(max), "=d"(info->Features), "+c"(ecx) : "0"(1) : "ebx");
         info->FeaturesEcx = ecx;
         __asm__ volatile ("cpuid" : "=a"(max) : "a"(0x80000000) : "ebx", "ecx", "edx");
-        if (max >= 0x80000001U)
-            __asm__ volatile ("cpuid" : "=d"(info->Extended) : "a"(0x80000001), "c"(0) : "ebx");
+        if (max >= 0x80000001U) {
+            ecx = 0;
+            __asm__ volatile ("cpuid" : "=a"(max), "=d"(info->Extended), "+c"(ecx)
+                              : "0"(0x80000001) : "ebx");
+        }
         if (info->Features & 0x4EUL) __asm__ volatile ("movl %%cr4, %0" : "=r"(info->Cr4));
     }
 #endif
@@ -700,8 +1705,72 @@ static BOOLEAN NTAPI exIsProcessorFeaturePresent(ULONG feature)
 {
     WK_CPU_INFO info;
     cpuInfo(&info);
+    info.IntelSignature = 0;
+    WkCpuSystemState(&info);
     return (BOOLEAN)WkCpuFeature(feature, &info);
 }
+
+/* ExUuidCreate on NT 3.1 to 4.0, which lack it (NT 5.0 has it): the
+ * portable core over the system time, the clock sequence kept under
+ * HKEY_LOCAL_MACHINE\Software\WINWDM as UuidSequenceNumber (a REG_DWORD
+ * written here and flushed, as XP's kernel keeps its own), and the
+ * performance counter and tick count as the start's entropy. */
+#undef KeQueryTickCount
+NTKERNELAPI VOID NTAPI KeQueryTickCount(PLARGE_INTEGER count);
+
+static int uuidSequence(unsigned long *sequence, int write)
+{
+    static const WCHAR path[] = L"\\Registry\\Machine\\Software\\WINWDM";
+    UNICODE_STRING keyName, valueName;
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE key;
+    NTSTATUS status;
+    union { KEY_VALUE_PARTIAL_INFORMATION Info; ULONG Storage[4]; } result;
+    ULONG bytes;
+
+    RtlInitUnicodeString(&keyName, path);
+    RtlInitUnicodeString(&valueName, L"UuidSequenceNumber");
+    InitializeObjectAttributes(&attributes, &keyName, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    status = write ? ZwCreateKey(&key, KEY_SET_VALUE, &attributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL)
+                   : ZwOpenKey(&key, KEY_QUERY_VALUE, &attributes);
+    if (!NT_SUCCESS(status)) return 0;
+    if (write) {
+        status = ZwSetValueKey(key, &valueName, 0, REG_DWORD, sequence, sizeof(*sequence));
+        if (NT_SUCCESS(status)) status = ZwFlushKey(key);
+    } else {
+        status = ZwQueryValueKey(key, &valueName, KeyValuePartialInformation, &result, sizeof(result), &bytes);
+        if (NT_SUCCESS(status) && (result.Info.Type != REG_DWORD || result.Info.DataLength != sizeof(*sequence)))
+            status = STATUS_OBJECT_TYPE_MISMATCH;
+        if (NT_SUCCESS(status)) *sequence = *(const ULONG *)result.Info.Data;
+    }
+    ZwClose(key);
+    return NT_SUCCESS(status);
+}
+
+static int uuidRead(unsigned long *sequence) { return uuidSequence(sequence, 0); }
+static int uuidWrite(unsigned long sequence) { return uuidSequence(&sequence, 1); }
+
+static void uuidClock(unsigned long *low, unsigned long *high)
+{
+    LARGE_INTEGER now;
+    KeQuerySystemTime(&now);
+    *low = now.LowPart;
+    *high = (unsigned long)now.HighPart;
+}
+
+static void uuidSample(WK_UUID_ENTROPY *entropy)
+{
+    LARGE_INTEGER counter = KeQueryPerformanceCounter(NULL), ticks;
+    KeQueryTickCount(&ticks);
+    entropy->Low[0] = counter.LowPart;
+    entropy->High[0] = (unsigned long)counter.HighPart;
+    entropy->Low[1] = ticks.LowPart;
+    entropy->High[1] = (unsigned long)ticks.HighPart;
+    entropy->Low[2] = (unsigned long)(ULONG_PTR)currentThread();
+    entropy->High[2] = (unsigned long)(ULONG_PTR)&counter;
+}
+
+#include "huuid.h"
 
 static LONGLONG FASTCALL compareExchange64(volatile LONGLONG *destination,
     LONGLONG *exchange, LONGLONG *comparand)
@@ -727,17 +1796,14 @@ PVOID WhXpDecrementLongFallback(VOID)
 
 static BOOLEAN NTAPI keRegisterBugCheckCallback(PKBUGCHECK_CALLBACK_RECORD record, PVOID routine, PVOID buffer, ULONG length, PUCHAR component)
 {
-    /* Accepted and recorded but never called: the host has no hook into
-     * the NT 3.1 bug check path. */
-    (void)routine; (void)buffer; (void)length; (void)component;
-    if (record) record->State = BufferInserted;
-    return TRUE;
+    /* The NT 3.1 bug check path has no host registration entry point. */
+    (void)record; (void)routine; (void)buffer; (void)length; (void)component;
+    return FALSE;
 }
 static BOOLEAN NTAPI keDeregisterBugCheckCallback(PKBUGCHECK_CALLBACK_RECORD record)
 {
-    if (!record || record->State != BufferInserted) return FALSE;
-    record->State = BufferEmpty;
-    return TRUE;
+    (void)record;
+    return FALSE;
 }
 
 typedef VOID (NTAPI *WH_RAISE_STATUS)(NTSTATUS);
@@ -767,21 +1833,104 @@ PVOID WhXpRaiseLookup(const char *name)
     return address && WhSystemRoutine("ExRaiseStatus") ? address : NULL;
 }
 
-static VOID NTAPI dbgBreakPointWithStatus(ULONG status) { (void)status; WhLog("host: DbgBreakPointWithStatus(%x) ignored\n", status); }
-static NTSTATUS NTAPI kdDisableDebugger(VOID) { return STATUS_SUCCESS; }
-static NTSTATUS NTAPI kdEnableDebugger(VOID) { return STATUS_SUCCESS; }
+#include "hxpframe.h"
+PVOID WhXpNt4RangeFallback(VOID);
+#include "../kernel/wdxpframe.h"
+#include "hxpuserframe.h"
+
+typedef VOID (NTAPI *STACK_LIMITS)(PULONG_PTR, PULONG_PTR);
+static const WH_USER_FRAME_LAYOUT *frameLayout;
+static STACK_LIMITS frameStackLimits;
+static ULONG_PTR frameSystemStart = 0x80000000UL;
+
+VOID WhXpFrameInit(VOID)
+{
+    PULONG_PTR systemStart = (PULONG_PTR)WhSystemData("MmSystemRangeStart", sizeof(*systemStart));
+    if (!systemStart) systemStart = (PULONG_PTR)WhXpNt4RangeFallback();
+    /* Keep the value and routine in resident host data for raised-IRQL walks. */
+    frameSystemStart = systemStart ? *systemStart : 0x80000000UL;
+    frameStackLimits = (STACK_LIMITS)WhSystemRoutine("IoGetStackLimits");
+    frameLayout = qualifiedUserFrame();
+}
+
+/* XP DDK ntddk.h declares this as NTAPI. EAX conveys the status in the
+ * breakpoint context. Calling DbgBreakPoint would lose that register. */
+__declspec(naked) static VOID NTAPI dbgBreakPointWithStatus(ULONG status)
+{
+    __asm {
+        mov eax, [esp + 4]
+        int 3
+        ret 4
+    }
+}
+
+#pragma optimize("y", off)
+static ULONG NTAPI xpWalkFrameChain(PVOID *callers, ULONG count, ULONG flags)
+{
+    ULONG_PTR low = 0, high = 0, frame;
+    ULONG irql = KeGetCurrentIrql();
+    volatile ULONG walked = 0;
+
+    if (!count || !whFrameWalkAllowed(frameLayout, flags, irql))
+        return 0;
+    __asm { mov frame, ebp }
+    __try {
+        if (flags == 1) {
+            walked = walkNtUserFrames(frameLayout, frame, frameSystemStart, callers, count);
+            return walked;
+        }
+        if (irql <= APC_LEVEL && frameStackLimits) frameStackLimits(&low, &high);
+        if (!WkXpFrameFits(frame, low, high) && !readNtPcrStack(frame, &low, &high))
+            return 0;
+        walked = WkXpWalkFrames(frame, low, high, frameSystemStart,
+                                0, callers, count, WkXpReadFrame, NULL);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    return walked;
+}
+#pragma optimize("y", on)
+
+PVOID WhXpFrameLookup(VOID)
+{
+    return (PVOID)xpWalkFrameChain;
+}
+
+#include "../kernel/wdxpkd.h"
+
+static WK_XP_KD_PAIR nativeDebugger;
+
+static PVOID lookupDebugger(PVOID owner, const char *name)
+{
+    return WhModuleExport(owner, name, 0, FALSE);
+}
+
+VOID WhXpDebuggerInit(VOID)
+{
+    /* Export lookup can fault in the kernel's export directory. Capture
+     * the native pair before hosted drivers can call it at raised IRQL. */
+    WH_MODULE *kernel = WhFindModule("ntoskrnl.exe");
+    if (kernel) WkXpKdCapture(&nativeDebugger, lookupDebugger, kernel);
+}
+
+/* NT 3.1 to 4.0 export no pair: no debugger control to report. */
+static NTSTATUS setNativeDebugger(BOOLEAN enable)
+{
+    if (!nativeDebugger.Enable || !nativeDebugger.Disable) return STATUS_NOT_SUPPORTED;
+    return WkXpKdCall(&nativeDebugger, enable);
+}
+static NTSTATUS NTAPI kdDisableDebugger(VOID) { return setNativeDebugger(FALSE); }
+static NTSTATUS NTAPI kdEnableDebugger(VOID) { return setNativeDebugger(TRUE); }
 static NTSTATUS NTAPI kdChangeOption(ULONG option, ULONG inLength, PVOID in, ULONG outLength, PVOID out, PULONG outNeeded)
 { (void)option; (void)inLength; (void)in; (void)outLength; (void)out; if (outNeeded) *outNeeded = 0; return STATUS_DEBUGGER_INACTIVE; }
 static BOOLEAN NTAPI kdRefreshDebuggerNotPresent(VOID) { return TRUE; }
 static ULONG NTAPI vDbgPrintEx(ULONG component, ULONG level, PCCH format, va_list args)
-{ (void)component; (void)level; WhLogV(format, args); return STATUS_SUCCESS; }
+{ return WhLogExV(NULL, component, level, format, args); }
 static ULONG NTAPI vDbgPrintExWithPrefix(PCCH prefix, ULONG component, ULONG level, PCCH format, va_list args)
-{ (void)component; (void)level; WhLog("%s", prefix); WhLogV(format, args); return STATUS_SUCCESS; }
+{ return WhLogExV(prefix, component, level, format, args); }
 
 /* ------------------------------------------------------------------ RTL */
 
-static ULONG NTAPI rtlxAnsiStringToUnicodeSize(PANSI_STRING s) { return (s->Length + 1u) * 2; }
-static ULONG NTAPI rtlxUnicodeStringToAnsiSize(PUNICODE_STRING s) { return s->Length / 2u + 1; }
 static WCHAR NTAPI rtlDowncaseUnicodeChar(WCHAR c)
 {
     if ((c >= 'A' && c <= 'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7)) return c + 32;
@@ -836,8 +1985,11 @@ static NTSTATUS NTAPI rtlStringFromGUID(const GUID *g, PUNICODE_STRING out)
 {
     static const char hex[] = "0123456789ABCDEF";
     const UCHAR *b = (const UCHAR *)g;
-    PWCHAR p = ExAllocatePool(PagedPool, 39 * 2);
+    PWCHAR p;
     ULONG i, n = 0;
+    out->Length = 38 * sizeof(WCHAR);
+    out->MaximumLength = 39 * sizeof(WCHAR);
+    out->Buffer = p = ExAllocatePool(PagedPool, out->MaximumLength);
     if (!p) return STATUS_NO_MEMORY;
     p[n++] = '{';
     for (i = 0; i < 16; ++i) {
@@ -847,9 +1999,6 @@ static NTSTATUS NTAPI rtlStringFromGUID(const GUID *g, PUNICODE_STRING out)
     }
     p[n++] = '}';
     p[n] = 0;
-    out->Buffer = p;
-    out->Length = 38 * 2;
-    out->MaximumLength = 39 * 2;
     return STATUS_SUCCESS;
 }
 static NTSTATUS NTAPI rtlGUIDFromString(PCUNICODE_STRING s, GUID *g)
@@ -874,6 +2023,8 @@ static NTSTATUS NTAPI rtlGUIDFromString(PCUNICODE_STRING s, GUID *g)
     return STATUS_SUCCESS;
 }
 
+/* Preserve the legacy descriptor behavior below WDM 6.00. The opt-in
+ * providers in hcov2b.c use the Windows 7 rules for type, flags and status. */
 /* Large memory descriptors (CM_RESOURCE_MEMORY_LARGE_40/48/64). */
 static ULONG largeShift(USHORT flags) { return flags & 0x200 ? 8 : flags & 0x400 ? 16 : flags & 0x800 ? 32 : 0; }
 static ULONGLONG NTAPI rtlCmDecodeMemIoResource(PCM_PARTIAL_RESOURCE_DESCRIPTOR d, PULONGLONG start)
@@ -935,7 +2086,6 @@ static BOOLEAN sameGuid(const GUID *a, const GUID *b)
 /* The registrations and their calls are the shared ones (kernel/wdmnotify.c). */
 
 NTSTATUS WhListInterfaces(const GUID *category, PDEVICE_OBJECT device, ULONG flags, BOOLEAN started, PWSTR *out);
-KEVENT WhInterfaceLock;
 
 static NTSTATUS NTAPI ioRegisterPlugPlayNotification(ULONG category, ULONG flags, PVOID data, PDRIVER_OBJECT driver,
                                                      WK_NOTIFY_CALL callback, PVOID context, PVOID *entry)
@@ -962,11 +2112,15 @@ static NTSTATUS NTAPI ioRegisterPlugPlayNotification(ULONG category, ULONG flags
     /* The registration and its look at what exists are one against the
      * changes; those whose device has not started are told when it has. */
     class = *(const GUID *)data;
-    KeWaitForSingleObject(&WhInterfaceLock, Executive, KernelMode, FALSE, NULL);
+    status = WhInterfaceLockAcquire();
+    if (!NT_SUCCESS(status)) {
+        if (entry) *entry = NULL;
+        return status;
+    }
     status = WkNotifyAdd(category, &class, NULL, NULL, driver, callback, context, TRUE, entry);
     made = NT_SUCCESS(status) ? *entry : NULL;
     listed = made ? WhListInterfaces(&class, NULL, 0, TRUE, &list) : status;
-    KeSetEvent(&WhInterfaceLock, IO_NO_INCREMENT, FALSE);
+    WhInterfaceLockRelease();
     if (!made) return status;
     if (!NT_SUCCESS(listed)) {
         WkNotifyRemove(made);
@@ -992,7 +2146,7 @@ extern NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *, PDEVICE_OBJECT, ULON
 extern NTSTATUS NTAPI WhIoGetDeviceInterfaceAlias(PUNICODE_STRING, const GUID *, PUNICODE_STRING);
 
 #define E(name, fn) { name, (PVOID)(fn) }
-const WH_EXPORT WhKernelFallback3[] = {
+const WH_EXPORT WhNt31ResourceExports[] = {
     E("ExInitializeResourceLite", exInitializeResourceLite), E("ExReinitializeResourceLite", exReinitializeResourceLite),
     E("ExDeleteResourceLite", exDeleteResourceLite), E("ExAcquireResourceExclusiveLite", exAcquireResourceExclusiveLite),
     E("ExAcquireResourceSharedLite", exAcquireResourceSharedLite), E("ExAcquireSharedStarveExclusive", exAcquireSharedStarveExclusive),
@@ -1001,10 +2155,12 @@ const WH_EXPORT WhKernelFallback3[] = {
     E("ExIsResourceAcquiredExclusiveLite", exIsResourceAcquiredExclusiveLite), E("ExIsResourceAcquiredSharedLite", exIsResourceAcquiredSharedLite),
     E("ExGetExclusiveWaiterCount", exGetExclusiveWaiterCount), E("ExGetSharedWaiterCount", exGetSharedWaiterCount),
     E("ExSetResourceOwnerPointer", exSetResourceOwnerPointer),
-    E("ExInterlockedPushEntrySList", exInterlockedPushEntrySList), E("ExInterlockedPopEntrySList", exInterlockedPopEntrySList),
-    E("ExpInterlockedPushEntrySList", expInterlockedPushEntrySList), E("ExpInterlockedPopEntrySList", expInterlockedPopEntrySList),
-    E("InterlockedPushEntrySList", expInterlockedPushEntrySList), E("InterlockedPopEntrySList", expInterlockedPopEntrySList),
-    E("ExInterlockedFlushSList", exInterlockedFlushSList), E("ExInterlockedAddLargeStatistic", exInterlockedAddLargeStatistic),
+    E("ExTryToAcquireResourceExclusiveLite", exTryToAcquireResourceExclusiveLite),
+    { NULL, NULL }
+};
+
+const WH_EXPORT WhKernelFallback3[] = {
+    E("ExInterlockedAddLargeStatistic", exInterlockedAddLargeStatistic),
     E("ExInitializeNPagedLookasideList", exInitializeNPagedLookasideList), E("ExInitializePagedLookasideList", exInitializePagedLookasideList),
     E("ExDeleteNPagedLookasideList", exDeleteNPagedLookasideList), E("ExDeletePagedLookasideList", exDeletePagedLookasideList),
     E("ExAllocateFromPagedLookasideList", exAllocateFromPagedLookasideList), E("ExFreeToPagedLookasideList", exFreeToPagedLookasideList),
@@ -1013,16 +2169,17 @@ const WH_EXPORT WhKernelFallback3[] = {
     E("ExReleaseSpinLockExclusive", exReleaseSpinLockExclusive), E("ExReleaseSpinLockExclusiveFromDpcLevel", exReleaseSpinLockExclusiveFromDpcLevel),
     E("ExReleaseSpinLockShared", exReleaseSpinLockShared), E("ExReleaseSpinLockSharedFromDpcLevel", exReleaseSpinLockSharedFromDpcLevel),
     E("ExTryConvertSharedSpinLockExclusive", exTryConvertSharedSpinLockExclusive),
-    E("ExIsProcessorFeaturePresent", exIsProcessorFeaturePresent),
+    E("ExIsProcessorFeaturePresent", exIsProcessorFeaturePresent), E("ExUuidCreate", exUuidCreate),
     E("KeTestSpinLock", keTestSpinLock), E("KeTryToAcquireSpinLockAtDpcLevel", keTryToAcquireSpinLockAtDpcLevel),
-    E("KeQueryActiveProcessors", keQueryActiveProcessors), E("KeSetSystemAffinityThread", keSetSystemAffinityThread),
+    E("KeQueryActiveProcessors", keQueryActiveProcessors), E("KeSetSystemAffinityThread", WhSetHostedSystemAffinityThread),
     E("KeGetCurrentProcessorNumber", keGetCurrentProcessorNumber),
     E("KeRegisterBugCheckCallback", keRegisterBugCheckCallback), E("KeDeregisterBugCheckCallback", keDeregisterBugCheckCallback),
     E("IoGetStackLimits", ioGetStackLimits), E("IoGetInitialStack", ioGetInitialStack), E("IoWithinStackLimits", ioWithinStackLimits),
     E("IoForwardIrpSynchronously", ioForwardIrpSynchronously), E("IoSetCompletionRoutineEx", ioSetCompletionRoutineEx),
     E("IoValidateDeviceIoControlAccess", ioValidateDeviceIoControlAccess),
-    E("IoInvalidateDeviceRelations", WhIoInvalidateDeviceRelations), E("IoInvalidateDeviceState", ioInvalidateDeviceState),
-    E("IoRequestDeviceEject", ioRequestDeviceEject), E("IoReportTargetDeviceChange", ioReportTargetDeviceChange),
+    E("IoInvalidateDeviceRelations", WhIoInvalidateDeviceRelations), E("IoInvalidateDeviceState", WhIoInvalidateDeviceState),
+    E("IoRequestDeviceEject", ioRequestDeviceEject), E("IoSetSystemPartition", ioSetSystemPartition),
+    E("IoReportTargetDeviceChange", ioReportTargetDeviceChange),
     E("IoReportTargetDeviceChangeAsynchronous", ioReportTargetDeviceChangeAsynchronous),
     E("IoCreateNotificationEvent", ioCreateNotificationEvent), E("IoCreateSystemThread", ioCreateSystemThread),
     E("IoRegisterPlugPlayNotification", ioRegisterPlugPlayNotification),
@@ -1035,7 +2192,6 @@ const WH_EXPORT WhKernelFallback3[] = {
     E("KdEnableDebugger", kdEnableDebugger), E("KdChangeOption", kdChangeOption),
     E("KdRefreshDebuggerNotPresent", kdRefreshDebuggerNotPresent), E("vDbgPrintEx", vDbgPrintEx),
     E("vDbgPrintExWithPrefix", vDbgPrintExWithPrefix),
-    E("RtlxAnsiStringToUnicodeSize", rtlxAnsiStringToUnicodeSize), E("RtlxUnicodeStringToAnsiSize", rtlxUnicodeStringToAnsiSize),
     E("RtlDowncaseUnicodeChar", rtlDowncaseUnicodeChar), E("RtlInitStringEx", rtlInitStringEx),
     E("RtlInt64ToUnicodeString", rtlInt64ToUnicodeString), E("RtlIntPtrToUnicodeString", rtlIntPtrToUnicodeString),
     E("RtlHashUnicodeString", rtlHashUnicodeString), E("RtlStringFromGUID", rtlStringFromGUID),
@@ -1075,7 +2231,8 @@ ULONG WhKernel2SelfTest(void)
     CHECK(!exIsResourceAcquiredExclusiveLite(&resource) && exAcquireResourceSharedLite(&resource, FALSE) &&
           !exAcquireResourceExclusiveLite(&resource, FALSE), "resource convert to shared, shared reentry, exclusive refused");
     exReleaseResourceLite(&resource);
-    exReleaseResourceForThreadLite(&resource, 0);
+    /* The release names the owning thread, as the kernel's routine requires. */
+    exReleaseResourceForThreadLite(&resource, (ULONG_PTR)KeGetCurrentThread());
     CHECK(exAcquireResourceExclusiveLite(&resource, FALSE), "resource free again");
     exReleaseResourceLite(&resource);
     WhZero(&head, sizeof(head));
@@ -1100,7 +2257,7 @@ ULONG WhKernel2SelfTest(void)
     exReleaseSpinLockExclusive(&rw, old);
     CHECK(rtlStringFromGUID(&audio, &text) == STATUS_SUCCESS && NT_SUCCESS(rtlGUIDFromString(&text, &g)) && sameGuid(&g, &audio),
           "GUID string round trip");
-    if (text.Buffer) { WhLog("selftest: %Z\n", &text); ExFreePool(text.Buffer); }
+    if (text.Buffer) { WhLog("selftest: %wZ\n", &text); ExFreePool(text.Buffer); }
     back.Buffer = digits; back.MaximumLength = sizeof(digits);
     CHECK(NT_SUCCESS(rtlInt64ToUnicodeString(WK_U64C(0x123456789), 16, &back)) && back.Length == 18 && digits[0] == '1' && digits[8] == '9',
           "RtlInt64ToUnicodeString");
@@ -1133,10 +2290,12 @@ ULONG WhKernel2SelfTest(void)
         ULONG major = 0, minor = 0, build = 0;
         psGetVersion(&major, &minor, &build, NULL);
         WhLog("selftest: PsGetVersion %u.%u build %u, processors %x, RDTSC %u CX8 %u MMX %u\n", major, minor, build,
-              keQueryActiveProcessors(), exIsProcessorFeaturePresent(8), exIsProcessorFeaturePresent(2), exIsProcessorFeaturePresent(3));
+              keQueryActiveProcessors(), exIsProcessorFeaturePresent(8),
+              exIsProcessorFeaturePresent(2), exIsProcessorFeaturePresent(3));
         CHECK(major == (WhNtVersion >> 8) && build > 0, "PsGetVersion");
     }
 #undef CHECK
     WhLog("selftest: %u failure(s)\n", failures);
     return failures;
 }
+#endif

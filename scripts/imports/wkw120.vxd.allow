@@ -1,22 +1,66 @@
-# WKW120.VXD (make imports, mk/w120.mk): the services of the VMM and of VXDLDR it calls by int 20h,
+# WKW120.VXD (make imports, mk/w120.mk): the services of VMM, VXDLDR, IFSMgr and the others it calls by int 20h or hooks,
 # vxd-DDDD!SSSS (scripts/imports/README.md); notes from the comments beside each call in
-# src/kernel/wkw120vxd.asm. The static VxD of design records 0039, 0041 and 0042 (section 4.9).
+# src/kernel/wkw120vxd.asm. The own KMDF route reuses the IFSMgr file calls. The static VxD of design records 0039, 0041 and 0042 (section 4.9).
 # Whether each VMM version has each service is not read by this check (README.md here).
 
+vxd-0001!0000   Get_VMM_Version: Me's DriverInit thunks, the image hold (record 0083, section 3.3)
+vxd-0001!000e   Schedule_Global_Event: defer the exit or restart log save to task time
+vxd-0001!003c   Set_Global_Time_Out(EAX = milliseconds, EDX = reference data, ESI = callback): the thread-wait provider's retry timer for a drain that could not run (record 0150, route build default; WkW120SetThreadRetryTimer); in the Windows 3.1 and 95 VMM.INC tables; the --no-thread-route-0150 and --thread-wait-trace diagnostic builds do not import it and are not held to this list
+vxd-0001!003f   Get_System_Time: the millisecond clock
+vxd-0001!0001   Get_Cur_VM_Handle: the VM of the early image read (record 0050, section 4.1)
 vxd-0001!004f   _HeapAllocate(bytes, flags)
 vxd-0001!0051   _HeapFree(address, flags)
+vxd-0001!0053   _PageAllocate(pages, type, vm, mask, minphys, maxphys, &phys, flags)
+vxd-0001!0055   _PageFree(handle, flags)
+vxd-0001!0061   _CopyPageTable(page, count, &buffer, flags): also the private KS user mapper's page check (record 0050, section 4) and the log controls' caller pages
+vxd-0001!0090   Hook_Device_Service: _PELDR_FreeModule and _PELDR_GetEntryPoint, the image hold (record 0083, section 3.3), and NTKERN CONFIGMG callback registrations
+vxd-0001!0101   _CreateMutex(boost, flags): the image hold's loader calls (record 0083, section 3.3)
+vxd-0001!012e   _EnterMutex(mutex, flags)
+vxd-0001!012f   _LeaveMutex(mutex)
 vxd-0001!00b7   Get_Config_Directory: the Windows folder
+vxd-0001!00c2   Out_Debug_String: formatted NTKERN debugger text
+vxd-0001!0108   Get_Cur_Thread_Handle: identify the thread inside an NTKERN wrapper
+vxd-0001!0146   Get_DDB: check VPOWERD and CONFIGMG for their optional services, find NTKERN's control procedure, and check that IFSMgr is loaded (the log save)
+vxd-0001!0199   Load_FS_Service: load the VMM thread selector on NTKERN entry
+vxd-0001!018c   _Call_On_My_Stack(callback, argument, top, bytes)
+vxd-0026!000a   _VPOWERD_Register_Power_Handler
+vxd-0033!007c   _CONFIGMG_Request_Device_Ejection: gated by the CONFIGMG service table
+vxd-0001!0063   _LinPageLock(page, count, flags); with PAGEMAPGLOBAL also the private KS user mapper (record 0050, section 4); keep the log controls' caller pages resident
+vxd-0001!0064   _LinPageUnLock(page, count, flags); of the global alias also the private KS user mapper (record 0050, section 4); the log controls' caller pages
+vxd-0001!00c1   Test_Debug_Installed
+vxd-0001!011d   _PageReserve(arena, pages, flags)
+vxd-0001!011e   _PageCommit(page, pages, pager, pagerdata, flags)
+vxd-0001!011f   _PageDecommit(page, pages, flags)
+vxd-0001!0128   _PageCommitPhys(page, count, physical page, flags)
+vxd-0001!0133   _PageModifyPermissions(page, pages, permand, permor)
+vxd-0001!008f   Exec_VxD_Int: the DOS image read before KERNEL32INITED (record 0050, section 4.1)
+vxd-0001!00a9   _Allocate_Temp_V86_Data_Area: the early image read's transfer area (record 0050, section 4.1)
+vxd-0001!00aa   _Free_Temp_V86_Data_Area: the early image read's transfer area (record 0050, section 4.1)
+vxd-0001!0111   VMM_GetSystemInitState: the boot phase of the image read (record 0050, section 4.1)
 vxd-0001!0148   _RegOpenKey(key, subkey, &result)
 vxd-0001!0149   _RegCloseKey(key)
 vxd-0001!014f   _RegDeleteValue(key, name)
 vxd-0001!0151   _RegQueryValueEx(key, name, reserved, &type, &data, &size)
 vxd-0001!0152   _RegSetValueEx(key, name, reserved, type, &data, size)
 vxd-0001!0155   _RegFlushKey(key)
-vxd-0027!0007   _PELDR_LoadModule: a detector image (design record 0041, section 6)
-vxd-0027!0008   _PELDR_GetModuleHandle: the resident USBD provider (design record 0041, section 4.9)
-vxd-0027!000a   _PELDR_GetEntryPoint: the AVStream probe address detector
+vxd-0006!000a   V86MMGR_Get_Xlat_Buff_State: the early image read (record 0050, section 4.1)
+vxd-0006!000b   V86MMGR_Set_Xlat_Buff_State: the early image read (record 0050, section 4.1)
+vxd-0027!0007   _PELDR_LoadModule: a detector image (design record 0041, section 6) and the image hold's counted reference by base name (record 0083, section 3.3)
+vxd-0027!0008   _PELDR_GetModuleHandle: resident provider and fresh native loads
+vxd-0027!0009   _PELDR_GetModuleUsage: confirm one reference to the fresh native load (0101)
+vxd-0027!000a   _PELDR_GetEntryPoint: the AVStream probe address detector, the mapped KMDF driver entry and the image hold's lazy binding (record 0083, section 3.3)
 vxd-0027!000b   _PELDR_GetProcAddress(module, name, list)
 vxd-0027!000c   _PELDR_AddExportTable
 vxd-0027!000d   _PELDR_RemoveExportTable(table, list)
+vxd-0027!0005   VXDLDR_GetDeviceList: the image hold finds a module by address (record 0083, section 3.3)
 vxd-0027!000e   _PELDR_FreeModule(module, list)
 vxd-0027!0011   _PELDR_LoadModuleEx(module, name, list, flags): the library, PELDR_LOADFLAG_KEEP_INIT
+vxd-0033!000e   _CONFIGMG_Register_Device_Driver (hook target)
+vxd-0033!000f   _CONFIGMG_Register_Enumerator (hook target)
+vxd-0033!0002   _CONFIGMG_Locate_DevNode
+vxd-0033!0003   _CONFIGMG_Get_Parent
+vxd-0033!0004   _CONFIGMG_Get_Child
+vxd-0033!0005   _CONFIGMG_Get_Sibling
+vxd-0033!0007   _CONFIGMG_Get_Device_ID
+vxd-0040!0000   IFSMgr_Get_Version: the image read waits for IFSMgr (record 0109, section 6)
+vxd-0040!0032   IFSMgr_Ring0_FileIO: the 98 first edition's driver image for the 9x loader stub (record 0109, section 6); save the log at task time

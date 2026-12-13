@@ -1,5 +1,5 @@
 # wkw120u.sys.allow: the imports of build/W120/WKW120U.SYS, the Windows 2000
-# WDM 1.20 loader stub with usbd.sys (design record 0039, section 3.2;
+# WDM 1.20 and 6.00 loader stub with usbd.sys (design record 0039, section 3.2;
 # scripts/check-imports.py; the format in README.md here).
 # Every system row is held to the four Windows 2000 catalogs below; the rows of the supplement,
 # this project's own, to its exports by src/installer/mkw120stub.py's self-test.
@@ -8,6 +8,9 @@
 
 ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!HalDispatchTable
+ntoskrnl.exe!InterlockedIncrement
+ntoskrnl.exe!IoDriverObjectType
+ntoskrnl.exe!IoWMIRegistrationControl
 ntoskrnl.exe!KdDebuggerEnabled
 ntoskrnl.exe!KeNumberProcessors
 ntoskrnl.exe!MmHighestUserAddress
@@ -20,11 +23,15 @@ ntoskrnl.exe!InitSafeBootMode
 ntoskrnl.exe!IoAllocateDriverObjectExtension
 ntoskrnl.exe!IoGetDriverObjectExtension
 ntoskrnl.exe!MmGetSystemRoutineAddress
+ntoskrnl.exe!ObReferenceObjectByName
 ntoskrnl.exe!RtlInitUnicodeString
 ntoskrnl.exe!ZwClose
 ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwCreateKey
+ntoskrnl.exe!ZwLoadDriver
 ntoskrnl.exe!ZwOpenKey
 ntoskrnl.exe!ZwQueryInformationFile
+ntoskrnl.exe!ZwQuerySystemInformation
 ntoskrnl.exe!ZwQueryValueKey
 ntoskrnl.exe!ZwReadFile
 usbd.sys!USBD_AllocateDeviceName
@@ -60,6 +67,34 @@ usbd.sys!USBD_WaitDeviceMutex
 usbd.sys!_USBD_CreateConfigurationRequestEx@8
 usbd.sys!_USBD_ParseConfigurationDescriptorEx@28
 usbd.sys!_USBD_ParseDescriptors@16
+ntoskrnl.exe!ExQueueWorkItem
+ntoskrnl.exe!InterlockedCompareExchange
+ntoskrnl.exe!InterlockedExchange
+ntoskrnl.exe!IoConnectInterrupt
+ntoskrnl.exe!IoDisconnectInterrupt
+ntoskrnl.exe!IoGetStackLimits
+ntoskrnl.exe!IoReleaseCancelSpinLock
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeEnterCriticalRegion
+ntoskrnl.exe!KeGetCurrentThread
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeDpc
+ntoskrnl.exe!KeInsertQueueDpc
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeSetImportanceDpc
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!KeLeaveCriticalRegion
+ntoskrnl.exe!KeQueryActiveProcessors
+ntoskrnl.exe!KeQueryInterruptTime
+ntoskrnl.exe!KefAcquireSpinLockAtDpcLevel
+ntoskrnl.exe!KefReleaseSpinLockFromDpcLevel
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!ObfReferenceObject
+ntoskrnl.exe!RtlCompareMemory
+ntoskrnl.exe!_allmul
+ntoskrnl.exe!_aullshr
+ntoskrnl.exe!_vsnprintf
+ntoskrnl.exe!ZwSetValueKey
 wkw120.sys!CmRegisterCallback
 wkw120.sys!CmUnRegisterCallback
 wkw120.sys!ExVerifySuite
@@ -112,6 +147,8 @@ wkw120.sys!MmAllocateMappingAddress
 wkw120.sys!MmFreeMappingAddress
 wkw120.sys!MmGetSystemRoutineAddress
 wkw120.sys!MmIsVerifierEnabled
+wkw120.sys!MmMapLockedPages
+wkw120.sys!MmMapLockedPagesSpecifyCache
 wkw120.sys!MmMapLockedPagesWithReservedMapping
 wkw120.sys!MmProtectMdlSystemAddress
 wkw120.sys!MmUnmapReservedMapping
@@ -132,3 +169,12 @@ wkw120.sys!WkW120SetSystemLookup
 wkw120.sys!WmiQueryTraceInformation
 wkw120.sys!WmiTraceMessage
 wkw120.sys!WmiTraceMessageVa
+
+# Native KMDF boot route and owner protocol (design record 0101).
+hal.dll!KeGetCurrentIrql
+ntoskrnl.exe!IoBuildDeviceIoControlRequest
+ntoskrnl.exe!IofCallDriver
+ntoskrnl.exe!IoGetDeviceObjectPointer
+ntoskrnl.exe!memcpy
+ntoskrnl.exe!memset
+ntoskrnl.exe!RtlEqualUnicodeString

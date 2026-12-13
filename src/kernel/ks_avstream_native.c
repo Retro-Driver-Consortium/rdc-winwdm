@@ -8,6 +8,12 @@
 #include "ks_avstream_trace.h"
 
 #if defined(WK_AVS_QEMU_UHCI) || defined(WK_AVS_NATIVE_TEST)
+#ifdef _MSC_VER
+#include <usbdi.h>
+#else
+#include <usb.h>
+#endif
+
 /* XP DDK 5.1.2600.1106 inc/ddk/wdm/wxp/usbbusif.h. Use the
  * 2000 DDK WDM types where that kit does not yet declare USBDI V1. */
 typedef struct {
@@ -24,6 +30,8 @@ typedef struct {
 
 static const GUID avsUsbBus = {0xb1a96a13, 0x3de0, 0x4574, {0x9b, 0x01, 0xc0, 0x8f, 0xea, 0xb3, 0x18, 0xd6}};
 #define AVS_UHCI_V0_SIZE FIELD_OFFSET(AVS_UHCI_BUS, IsHighSpeed)
+/* CTL_CODE(FILE_DEVICE_USB, USB_SUBMIT_URB, METHOD_NEITHER, FILE_ANY_ACCESS), usbdi.h. */
+#define AVS_IOCTL_SUBMIT_URB 0x00220003UL
 #ifdef _MSC_VER
 typedef char AVS_UHCI_ABI[sizeof(AVS_UHCI_BUS) == 0x24 && AVS_UHCI_V0_SIZE == 0x20 ? 1 : -1];
 #endif
@@ -95,6 +103,19 @@ NTSTATUS FASTCALL WkAvsUhciCall(PDEVICE_OBJECT lower, PIRP irp)
     PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
     AVS_UHCI_BUS bus;
     NTSTATUS status;
+    if (stack->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL &&
+        stack->Parameters.DeviceIoControl.IoControlCode == AVS_IOCTL_SUBMIT_URB &&
+        WkAvsUsbIsRemoving(lower)) {
+        struct _URB_HEADER *urb = stack->Parameters.Others.Argument1;
+        if (urb && urb->Length >= sizeof(*urb))
+            urb->Status = (LONG)0xC0007005UL; /* usbdi.h USBD_STATUS_DEVICE_GONE */
+        /* Enter the lower slot as IoCallDriver would so completion unwinds
+         * to the caller and runs its completion routine. */
+        IoSetNextIrpStackLocation(irp);
+        stack->DeviceObject = lower;
+        irp->IoStatus.Information = 0;
+        return WkAvsComplete(irp, STATUS_DEVICE_NOT_CONNECTED);
+    }
     if (stack->MajorFunction != IRP_MJ_PNP || stack->MinorFunction != IRP_MN_QUERY_INTERFACE ||
         stack->Parameters.QueryInterface.Version != 1 ||
         stack->Parameters.QueryInterface.Size != sizeof(bus) ||
@@ -183,17 +204,18 @@ typedef struct {
     AVS_NATIVE_FILTER *Filter;
     PIRP Irp;
     NTSTATUS Status;
-    BOOLEAN Dispatching, CancelIssued, Cancelling, Completed;
+    BOOLEAN Stream, Dispatching, CancelIssued, Cancelling, Completed;
 } AVS_NATIVE_READ;
 
 static UCHAR nativeFilterKey;
 
-static VOID nativeReadStatus(AVS_NATIVE_FILTER *filter, PIRP irp)
+static VOID nativeReadStatus(AVS_NATIVE_READ *read, PIRP irp)
 {
-    if (filter->Removing) {
+    if (read->Filter->Removing) {
         irp->IoStatus.Status = STATUS_DEVICE_REMOVED;
         irp->IoStatus.Information = 0;
-    } else if (irp->Cancel && irp->IoStatus.Status == STATUS_SUCCESS && !irp->IoStatus.Information) {
+    } else if (read->Stream && irp->Cancel &&
+               irp->IoStatus.Status == STATUS_SUCCESS && !irp->IoStatus.Information) {
         /* Some native queues retire a cancelled, empty request as success. */
         irp->IoStatus.Status = STATUS_CANCELLED;
     }
@@ -215,7 +237,8 @@ static NTSTATUS NTAPI nativeReadDone(PDEVICE_OBJECT device, PIRP irp, PVOID cont
     (void)device;
     if (irp->PendingReturned) IoMarkIrpPending(irp);
     KeAcquireSpinLock(&filter->Lock, &old);
-    nativeReadStatus(filter, irp);
+    nativeReadStatus(read, irp);
+    WkAvsTraceValue("WKW120: native KS I/O completion NTSTATUS=0x", irp->IoStatus.Status);
     read->Completed = TRUE;
     read->Status = irp->IoStatus.Status;
     if (read->Cancelling) {
@@ -229,7 +252,7 @@ static NTSTATUS NTAPI nativeReadDone(PDEVICE_OBJECT device, PIRP irp, PVOID cont
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS nativeRead(AVS_NATIVE_FILTER *filter, PIRP irp)
+static NTSTATUS nativeRead(AVS_NATIVE_FILTER *filter, PIRP irp, BOOLEAN stream)
 {
     AVS_NATIVE_READ *read = WkAvsAlloc(sizeof(*read));
     NTSTATUS status;
@@ -239,12 +262,14 @@ static NTSTATUS nativeRead(AVS_NATIVE_FILTER *filter, PIRP irp)
     if (!read) return WkAvsComplete(irp, STATUS_INSUFFICIENT_RESOURCES);
     read->Filter = filter;
     read->Irp = irp;
+    read->Stream = stream;
     read->Dispatching = TRUE;
     KeAcquireSpinLock(&filter->Lock, &old);
-    if (filter->Removing) {
+    if (filter->Removing || irp->Cancel) {
+        status = filter->Removing ? STATUS_DEVICE_REMOVED : STATUS_CANCELLED;
         KeReleaseSpinLock(&filter->Lock, old);
         WkAvsFree(read);
-        return WkAvsComplete(irp, STATUS_DEVICE_REMOVED);
+        return WkAvsComplete(irp, status);
     }
     if (!filter->Submitting++) KeResetEvent(&filter->Submitted);
     if (IsListEmpty(&filter->Reads)) KeResetEvent(&filter->Drained);
@@ -279,21 +304,28 @@ static VOID nativeCancelReads(AVS_NATIVE_FILTER *filter)
         KeAcquireSpinLock(&filter->Lock, &old);
         for (link = filter->Reads.Flink; link != &filter->Reads; link = link->Flink) {
             AVS_NATIVE_READ *candidate = CONTAINING_RECORD(link, AVS_NATIVE_READ, Link);
+            /* A lower provider may pend a control IRP until cancellation.
+             * A request with no cancel routine still drains on removal. */
             if (!candidate->CancelIssued) { read = candidate; break; }
         }
         if (read) read->CancelIssued = read->Cancelling = TRUE;
         KeReleaseSpinLock(&filter->Lock, old);
         if (!read) return;
         irp = read->Irp;
+        WkAvsTrace("WKW120: cancelling native KS I/O during removal\r\n");
         IoCancelIrp(irp);
         KeAcquireSpinLock(&filter->Lock, &old);
         read->Cancelling = FALSE;
         completed = read->Completed;
-        if (completed) nativeUnlinkRead(read);
         KeReleaseSpinLock(&filter->Lock, old);
         if (completed) {
-            WkAvsFree(read);
+            /* We stopped completion while IoCancelIrp held the IRP.
+             * Keep the entry in the rundown list until it resumes. */
             IoCompleteRequest(irp, IO_NO_INCREMENT);
+            KeAcquireSpinLock(&filter->Lock, &old);
+            nativeUnlinkRead(read);
+            KeReleaseSpinLock(&filter->Lock, old);
+            WkAvsFree(read);
         }
     }
 }
@@ -320,6 +352,8 @@ static NTSTATUS nativeDetach(PDEVICE_OBJECT device, AVS_NATIVE_FILTER *filter, P
     filter->Removing = TRUE;
     filter->Final = final;
     KeReleaseSpinLock(&filter->Lock, old);
+    WkAvsTrace(final ? "WKW120: native KS final removal\r\n" :
+                        "WKW120: native KS surprise removal\r\n");
     nativeCancelReads(filter);
 
     if (!final) {
@@ -334,6 +368,7 @@ static NTSTATUS nativeDetach(PDEVICE_OBJECT device, AVS_NATIVE_FILTER *filter, P
     if (status == STATUS_PENDING) KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
     status = irp->IoStatus.Status;
     KeWaitForSingleObject(&filter->Drained, Executive, KernelMode, FALSE, NULL);
+    WkAvsTrace("WKW120: native KS I/O drained\r\n");
     IoDetachDevice(filter->Lower);
     IoDeleteDevice(device);
     return WkAvsComplete(irp, status);
@@ -353,8 +388,9 @@ static NTSTATUS NTAPI nativeDispatch(PDEVICE_OBJECT device, PIRP irp)
         filter->Signature != AVS_NATIVE_SIGNATURE)
         return state->Major[major](device, irp);
 
-    if (major == IRP_MJ_DEVICE_CONTROL && stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_READ_STREAM)
-        return nativeRead(filter, irp);
+    if (major == IRP_MJ_DEVICE_CONTROL)
+        return nativeRead(filter, irp,
+            (BOOLEAN)(stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_READ_STREAM));
     if (major == IRP_MJ_PNP &&
         (stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL || stack->MinorFunction == IRP_MN_REMOVE_DEVICE))
         return nativeDetach(device, filter, irp, (BOOLEAN)(stack->MinorFunction == IRP_MN_REMOVE_DEVICE));
@@ -429,6 +465,34 @@ NTSTATUS NTAPI WkAvsInstallNativeFilter(PDRIVER_OBJECT driver)
 }
 #endif
 
+#if defined(WK_AVS_NATIVE) || defined(WK_AVS_NATIVE_TEST)
+#include "wkavs9x.h"
+
+/* The AVStream bridge's table, handed over by WKW120.VXD before the
+ * supplement's initialization (WK_AVS_9X_SET_API); its user mapper serves
+ * WkAvsMap where the system has no MmMapLockedPagesSpecifyCache (record
+ * 0050, section 4). A table without the mapper is not kept. On 2000 nothing
+ * hands one over. */
+static const WK_AVS_9X_API *avs9xApi;
+
+static VOID NTAPI WkAvsSet9xApi(const WK_AVS_9X_API *api)
+{
+    avs9xApi = api && api->LockUser && api->UnlockUser ? api : NULL;
+}
+
+BOOLEAN WkAvsHasUserMapper(VOID) { return (BOOLEAN)(avs9xApi != NULL); }
+
+PVOID WkAvsUserLock(PVOID address, ULONG bytes, BOOLEAN write)
+{
+    return avs9xApi ? avs9xApi->LockUser(address, bytes, write) : NULL;
+}
+
+VOID WkAvsUserUnlock(PVOID alias, ULONG bytes)
+{
+    if (avs9xApi) avs9xApi->UnlockUser(alias, bytes);
+}
+#endif
+
 static const WKPB_ENTRY provider[] = {
 #if defined(WK_AVS_NATIVE) || defined(WK_AVS_NATIVE_TEST)
     { "WkAvsInstallNativeFilter", (PVOID)WkAvsInstallNativeFilter },
@@ -436,9 +500,19 @@ static const WKPB_ENTRY provider[] = {
 #define WK_AVS_EXPORT(owner, step, name, bytes, result, args, failure) { #name, (PVOID)name },
 #include "ks_avstream_exports.inc"
 #undef WK_AVS_EXPORT
+    /* Legacy KS helpers are linked into the supplement. Keep them in the
+     * adopted resolver so they follow the provider chosen for the group. */
+    { "KsCreatePin", (PVOID)KsCreatePin },
+    { "KsValidateConnectRequest", (PVOID)KsValidateConnectRequest },
+    { "KsPinDataIntersection", (PVOID)KsPinDataIntersection },
+    { "KsPinPropertyHandler", (PVOID)KsPinPropertyHandler },
+    { "KsTopologyPropertyHandler", (PVOID)KsTopologyPropertyHandler },
     { "KsCompletePendingRequest", (PVOID)KsCompletePendingRequest },
     { "KsPinGetTrailingEdgeStreamPointer", (PVOID)KsPinGetTrailingEdgeStreamPointer },
     { "KsStreamPointerLock", (PVOID)KsStreamPointerLock },
+#if defined(WK_AVS_NATIVE) || defined(WK_AVS_NATIVE_TEST)
+    { WK_AVS_9X_SET_API, (PVOID)WkAvsSet9xApi },
+#endif
 #ifdef WK_AVS_QEMU_UHCI
     { "WkAvsUhciCall", (PVOID)WkAvsUhciCall },
 #endif
@@ -455,5 +529,9 @@ PVOID NTAPI WkW120AvsAddress(const char *name)
         while (*p && *p == *q) { ++p; ++q; }
         if (*p == *q) return provider[i].Address;
     }
+#ifdef WK_AVS_NATIVE
+    return WkW120PrivateIo(name);
+#else
     return NULL;
+#endif
 }

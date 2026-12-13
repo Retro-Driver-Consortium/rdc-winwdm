@@ -40,15 +40,17 @@ typedef struct {
     DWORD Number, Bytes;
 } PACKET;
 
-typedef struct {
+typedef struct direction {
+    struct direction *Next;
     WK_AUDIO_PIN *Pins;
-    DWORD Devnode;
-    UINT Count;
-    BOOL Frozen, Enabled, Pnp;
+    DWORD Devnode, Epoch;
+    UINT Number, Count, Handles, Readers;
+    BOOL Frozen, Enabled, Exiting;
 } DIRECTION;
 
 typedef struct {
     DWORD Id, Direction, Callback, Instance, Serial, HandleId;
+    DIRECTION *Presentation;
     HANDLE Device;
     UINT Flags;
     BOOL Live, Running, Busy, Draining, Failed, PumpWaiting;
@@ -88,11 +90,12 @@ static const UINT finished[] = { WOM_DONE, WIM_DATA, MOM_DONE, MIM_LONGDATA };
 
 static char windowClass[] = "WkHostedAudioPump";
 static STREAM streams[STREAMS];
-static DIRECTION directions[WK_AUDIO_DIRECTIONS];
+static DIRECTION *directions;
 static HINSTANCE instance;
 static HTASK task;
 static HWND window;
 static UINT loads, handles;
+static BOOL freeing;
 static BOOL taskStarted, timerReady, pumping;
 #ifndef WK_WINMM16_HOST_TEST
 static BOOL mediaRemoving;
@@ -177,7 +180,15 @@ void CALLBACK __loadds RemoveMedia(HWND owner, HINSTANCE module, LPSTR arg, int 
     UINT i;
     (void)module;
     (void)show;
-    if (handles || mediaRemoving) return;
+    if (arg && !lstrcmpi(arg, "RETIRE")) {
+        WK_AUDIO_REQUEST r;
+        memset(&r, 0, sizeof(r));
+        r.Header.Version = WK_AUDIO_VERSION;
+        r.Header.Size = sizeof(r);
+        pm(WK_VXD_AUDIO_RETIRE, &r);
+        return;
+    }
+    if (!arg || handles || mediaRemoving) return;
     memcpy(key, prefix, sizeof(prefix) - 1);
     for (i = 0; i < 4; ++i) {
         if (arg[i] < '0' || arg[i] > '9') return;
@@ -231,6 +242,7 @@ static UINT status(UINT answer)
 static UINT streamPm(STREAM *s, UINT operation, WK_AUDIO_REQUEST *r)
 {
     UINT answer;
+    r->Devnode = s->Presentation->Devnode;
     s->PumpWaiting = task && GetCurrentTask() == task;
     answer = pm(operation, r);
     s->PumpWaiting = FALSE;
@@ -515,6 +527,11 @@ static void pumpStream(STREAM *s)
     UINT answer = WK_AUDIO_OK, d = (UINT)s->Direction, n;
     if (!s->Id || !s->Live || s->Busy) return;
     s->Busy = TRUE;
+    if (!s->Presentation->Enabled) {
+        if (s->Running || s->Head || s->Count) cancel(s, TRUE, FALSE);
+        s->Busy = FALSE;
+        return;
+    }
     if (!s->Failed) {
         for (n = 0; s->Count && n < 64; ++n) {
             answer = retire(s);
@@ -597,27 +614,38 @@ static void stopPump(void)
         while (task) mmTaskYield();
 }
 
-static BOOL freeze(UINT d)
+static DIRECTION *direction(UINT d, DWORD devnode)
 {
-    DIRECTION *c = &directions[d];
+    DIRECTION *c;
+    for (c = directions; c; c = c->Next)
+        if (c->Number == d && c->Devnode == devnode) return c;
+    return NULL;
+}
+
+static BOOL freeze(DIRECTION *c)
+{
     IO *io;
     WK_AUDIO_PIN *pins;
     UINT bytes;
-    if (!c->Enabled) return FALSE;
+    DWORD epoch;
+    if (!c || !c->Enabled) return FALSE;
     if (c->Frozen) return TRUE;
     if (pm(WK_VXD_AUDIO_VERSION, NULL) != WK_AUDIO_VERSION) return FALSE;
     io = allocate(sizeof(*io));
     if (!io) return FALSE;
     bytes = WK_AUDIO_MAX_PINS * sizeof(*pins);
-    request(&io->R, d, bytes);
-    if (pm(WK_VXD_AUDIO_CAPS, &io->R) != WK_AUDIO_OK) { release(io); return FALSE; }
+    epoch = c->Epoch;
+    request(&io->R, c->Number, bytes);
+    io->R.Devnode = c->Devnode;
+    if (pm(WK_VXD_AUDIO_CAPS, &io->R) != WK_AUDIO_OK ||
+        io->R.Length > bytes || io->R.Length % sizeof(*pins)) { release(io); return FALSE; }
     bytes = (UINT)io->R.Length;
     pins = bytes ? allocate(bytes) : NULL;
     if (bytes && !pins) { release(io); return FALSE; }
     if (bytes) memcpy(pins, io->Data, bytes);
     release(io);
     /* Another caller may have frozen the IDs while our request was asleep. */
-    if (!c->Enabled || c->Frozen) {
+    if (!c->Enabled || c->Frozen || c->Epoch != epoch) {
         release(pins);
         return c->Enabled && c->Frozen;
     }
@@ -658,22 +686,20 @@ static UINT caps(UINT d, UINT dev, DWORD param, DWORD size)
         { { WAVE_FORMAT_4M08, WAVE_FORMAT_4M16 }, { WAVE_FORMAT_4S08, WAVE_FORMAT_4S16 } }
     };
     union { WAVEOUTCAPS Wo; WAVEINCAPS Wi; MIDIOUTCAPS Mo; MIDIINCAPS Mi; } data;
-    DIRECTION *c = &directions[d];
+    DIRECTION *c = direction(d, size);
     WK_AUDIO_REQUEST r;
     LPVOID out = (LPVOID)param;
     DWORD formats = 0;
     UINT i, channels, bits, n, answer, bestChannels = 0;
     if (!out) return MMSYSERR_INVALPARAM;
-    if (c->Pnp) {
-        const WK_CAPS16 *x = out;
-        if (size != c->Devnode) return MMSYSERR_NOTENABLED;
-        size = x->Size;
-        out = x->Caps;
-        if (!out) return MMSYSERR_INVALPARAM;
-    }
-    if (!freeze(d)) return MMSYSERR_NOTENABLED;
+    if (!c) return MMSYSERR_NOTENABLED;
+    size = ((const WK_CAPS16 FAR *)out)->Size;
+    out = ((const WK_CAPS16 FAR *)out)->Caps;
+    if (!out) return MMSYSERR_INVALPARAM;
+    if (!freeze(c)) return MMSYSERR_NOTENABLED;
     if (dev >= c->Count) return MMSYSERR_BADDEVICEID;
     request(&r, d, 0);
+    r.Devnode = c->Devnode;
     r.Pin = c->Pins[dev];
     memset(&data, 0, sizeof(data));
     if (isMidi(d)) {
@@ -734,9 +760,9 @@ static UINT caps(UINT d, UINT dev, DWORD param, DWORD size)
 
 static UINT open(UINT d, UINT dev, DWORD user, DWORD param, DWORD options)
 {
-    DIRECTION *c = &directions[d];
-    const WK_MIDI_OPEN16 *m = (const void FAR *)param;
-    const WK_WAVE_OPEN16 *w = (const void FAR *)param;
+    const WK_MIDI_OPEN16 FAR *m = (const void FAR *)param;
+    const WK_WAVE_OPEN16 FAR *w = (const void FAR *)param;
+    DIRECTION *c;
     WK_AUDIO_REQUEST r;
     STREAM *s;
     WAVEFMT client;
@@ -744,13 +770,14 @@ static UINT open(UINT d, UINT dev, DWORD user, DWORD param, DWORD options)
     BOOL midi = isMidi(d), query = !midi && (options & WAVE_FORMAT_QUERY);
     if (d == WK_AUDIO_MIDI_OUT && (options & MIDI_IO_COOKED)) return MMSYSERR_NOTSUPPORTED;
     if (!param || (!user && !query)) return MMSYSERR_INVALPARAM;
-    if (c->Pnp && (midi ? m->Devnode : w->Devnode) != c->Devnode) return MMSYSERR_NOTENABLED;
-    if (!freeze(d)) return MMSYSERR_NOTENABLED;
+    c = direction(d, midi ? m->Devnode : w->Devnode);
+    if (!freeze(c)) return MMSYSERR_NOTENABLED;
     if (dev >= c->Count) return MMSYSERR_BADDEVICEID;
     request(&r, d, 0);
+    r.Devnode = c->Devnode;
     r.Pin = c->Pins[dev];
     if (!midi) {
-        const WAVEFMT *f = w->Format;
+        const WAVEFMT FAR *f = w->Format;
         if (!f || f->wFormatTag != WAVE_FORMAT_PCM) return WAVERR_BADFORMAT;
         r.Client.Rate = f->nSamplesPerSec;
         r.Client.Channels = f->nChannels;
@@ -768,6 +795,7 @@ static UINT open(UINT d, UINT dev, DWORD user, DWORD param, DWORD options)
     answer = pm(WK_VXD_AUDIO_OPEN, &r);
     if (answer != WK_AUDIO_OK) { release(s->Io); s->Busy = FALSE; return status(answer); }
     s->Id = r.Stream;
+    s->Presentation = c;
     s->Direction = d;
     s->Live = TRUE;
     if ((!midi && !fillFormat(&s->Pin, &r.Device)) || !startPump()) {
@@ -793,6 +821,7 @@ static UINT open(UINT d, UINT dev, DWORD user, DWORD param, DWORD options)
     *(DWORD FAR *)user = (nextSerial << 8) | i;
     s->HandleId = *(DWORD FAR *)user;
     ++handles;
+    ++c->Handles;
     notify(s, opened[d], 0, 0);
     s->Busy = FALSE;
     return MMSYSERR_NOERROR;
@@ -877,34 +906,61 @@ static UINT position(STREAM *s, LPMMTIME time, DWORD bytes)
     return MMSYSERR_NOERROR;
 }
 
+static void releaseDirection(DIRECTION *c)
+{
+    DIRECTION **link;
+    WK_AUDIO_REQUEST r;
+    if (!c->Exiting || c->Handles || c->Readers) return;
+    for (link = &directions; *link != c; link = &(*link)->Next) ;
+    *link = c->Next;
+    request(&r, c->Number, 0);
+    r.Devnode = c->Devnode;
+    pm(WK_VXD_AUDIO_EXIT, &r);
+    clearCaps(c);
+    release(c);
+}
+
 static UINT lifecycle(UINT d, UINT message, DWORD devnode)
 {
-    DIRECTION *c = &directions[d];
+    DIRECTION *c = direction(d, devnode);
+    WK_AUDIO_REQUEST r;
     UINT i;
+    if (!devnode) return MMSYSERR_INVALPARAM;
     if (message == DRVM_INIT) {
-        if (!devnode || (c->Pnp && c->Devnode != devnode)) return MMSYSERR_INVALPARAM;
-        c->Pnp = TRUE;
+        UINT result;
+        if (c) return c->Exiting ? MMSYSERR_ALLOCATED : MMSYSERR_NOERROR;
+        c = allocate(sizeof(*c));
+        if (!c) return MMSYSERR_NOMEM;
+        request(&r, d, 0);
+        r.Devnode = devnode;
+        result = status(pm(WK_VXD_AUDIO_INIT, &r));
+        if (result) { release(c); return result; }
         c->Devnode = devnode;
-        c->Enabled = FALSE;
-        clearCaps(c);
+        c->Number = d;
+        c->Next = directions;
+        directions = c;
         return MMSYSERR_NOERROR;
     }
-    if (!c->Pnp || c->Devnode != devnode) return MMSYSERR_INVALPARAM;
-    if (message == DRVM_ENABLE) { c->Enabled = TRUE; return MMSYSERR_NOERROR; }
+    if (!c) return MMSYSERR_INVALPARAM;
+    if (message == DRVM_ENABLE) {
+        if (c->Exiting) return MMSYSERR_NOTENABLED;
+        c->Enabled = TRUE;
+        return MMSYSERR_NOERROR;
+    }
     c->Enabled = FALSE;
+    ++c->Epoch;
+    clearCaps(c);
+    if (message == DRVM_EXIT) c->Exiting = TRUE;
+    ++c->Readers;
     for (i = 0; i < STREAMS; ++i) {
         STREAM *s = &streams[i];
-        if (!s->Id || s->Direction != d) continue;
-        if (s->Busy || message == DRVM_EXIT) return MMSYSERR_ALLOCATED;
+        if (!s->Id || s->Presentation != c || s->Busy) continue;
         s->Busy = TRUE;
-        if (cancel(s, TRUE, FALSE) == MMSYSERR_ALLOCATED) {
-            s->Busy = FALSE;
-            return MMSYSERR_ALLOCATED;
-        }
+        cancel(s, TRUE, FALSE);
         s->Busy = FALSE;
     }
-    clearCaps(c);
-    if (message == DRVM_EXIT) { c->Pnp = FALSE; c->Devnode = 0; }
+    --c->Readers;
+    releaseDirection(c);
     return MMSYSERR_NOERROR;
 }
 
@@ -918,22 +974,38 @@ static BOOL queuedHeaders(const STREAM *s)
 
 static DWORD dispatch(UINT d, UINT dev, UINT message, UINT action, DWORD user, DWORD p1, DWORD p2)
 {
-    DIRECTION *c = &directions[d];
+    DIRECTION *c;
     UINT i = (UINT)user & 0xff, result;
+    DWORD resultValue;
     STREAM *s;
-    if (message >= DRVM_INIT && message <= DRVM_DISABLE) return lifecycle(d, message, p2);
+    if (freeing) return action == MSG_COUNT ? 0 : MMSYSERR_NOTENABLED;
+    if (message >= DRVM_INIT && message <= DRVM_ENABLE) return lifecycle(d, message, p2);
     if (action == MSG_OTHER) return MMSYSERR_NOTSUPPORTED;
-    if (action == MSG_COUNT) return (!c->Pnp || p1 == c->Devnode) && freeze(d) ? c->Count : 0;
-    if (action == MSG_CAPS) return caps(d, dev, p1, p2);
-    if (action == MSG_OPEN) {
+    if (action == MSG_COUNT || action == MSG_CAPS || action == MSG_OPEN) {
+        DWORD devnode = p1;
+        if (action == MSG_CAPS) devnode = p2;
+        if (action == MSG_OPEN) {
 #ifndef WK_WINMM16_HOST_TEST
-        if (mediaRemoving) return MMSYSERR_NOTENABLED;
+            if (mediaRemoving) return MMSYSERR_NOTENABLED;
 #endif
-        return open(d, dev, user, p1, p2);
+            if (!p1 || (d == WK_AUDIO_MIDI_OUT && (p2 & MIDI_IO_COOKED))) return open(d, dev, user, p1, p2);
+            devnode = isMidi(d) ? ((const WK_MIDI_OPEN16 FAR *)p1)->Devnode :
+                ((const WK_WAVE_OPEN16 FAR *)p1)->Devnode;
+        }
+        c = direction(d, devnode);
+        if (!c) return action == MSG_COUNT ? 0 : MMSYSERR_NOTENABLED;
+        ++c->Readers;
+        if (action == MSG_COUNT) resultValue = freeze(c) ? c->Count : 0;
+        else if (action == MSG_CAPS) resultValue = caps(d, dev, p1, p2);
+        else resultValue = open(d, dev, user, p1, p2);
+        --c->Readers;
+        releaseDirection(c);
+        return resultValue;
     }
     if (i >= STREAMS) return MMSYSERR_INVALHANDLE;
     s = &streams[i];
     if (!s->Id || s->Direction != d || s->HandleId != user) return MMSYSERR_INVALHANDLE;
+    c = s->Presentation;
     if (action == MSG_ADD || action == MSG_DATA) {
         if (!c->Enabled) return MMSYSERR_NOTENABLED;
         return add(s, p1, action == MSG_DATA);
@@ -957,6 +1029,8 @@ static DWORD dispatch(UINT d, UINT dev, UINT message, UINT action, DWORD user, D
         if (--handles == 0) stopPump();
         notify(s, closed[d], 0, 0);
         memset(s, 0, sizeof(*s));
+        --c->Handles;
+        releaseDirection(c);
         return MMSYSERR_NOERROR;
     case MSG_RESET: result = cancel(s, TRUE, !isInput(d) && c->Enabled); break;
     case MSG_STOP: result = cancel(s, FALSE, FALSE); break;
@@ -1007,11 +1081,11 @@ UINT FAR PASCAL WEP(UINT ending)
 
 LRESULT FAR PASCAL __loadds DriverProc(DWORD id, HANDLE driver, UINT message, LPARAM p1, LPARAM p2)
 {
-    UINT i;
     (void)id;
     (void)driver;
     (void)p1;
     (void)p2;
+    if (freeing) return 0;
     switch (message) {
     case DRV_LOAD:
         if (!loads) {
@@ -1021,17 +1095,25 @@ LRESULT FAR PASCAL __loadds DriverProc(DWORD id, HANDLE driver, UINT message, LP
             wc.hInstance = instance;
             wc.lpszClassName = windowClass;
             if (!RegisterClass(&wc)) return 0;
-            for (i = 0; i < WK_AUDIO_DIRECTIONS; ++i) directions[i].Enabled = TRUE;
         }
         ++loads;
         return 1;
     case DRV_FREE:
-        if (loads == 1 && handles) return 0;
+        if (loads == 1) {
+            DIRECTION *c;
+            if (handles) return 0;
+            for (c = directions; c; c = c->Next)
+                if (c->Readers) return 0;
+        }
         if (loads && !--loads) {
+            freeing = TRUE;
             stopPump();
-            for (i = 0; i < WK_AUDIO_DIRECTIONS; ++i) clearCaps(&directions[i]);
-            memset(directions, 0, sizeof(directions));
+            while (directions) {
+                directions->Exiting = TRUE;
+                releaseDirection(directions);
+            }
             UnregisterClass(windowClass, instance);
+            freeing = FALSE;
         }
         return 1;
     case DRV_OPEN: case DRV_CLOSE: case DRV_ENABLE: case DRV_DISABLE:

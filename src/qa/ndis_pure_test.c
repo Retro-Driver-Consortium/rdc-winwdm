@@ -114,6 +114,32 @@ static void claims(void)
         CHECK(WkNdisClaim(&w, 7, 1, 0, 1) == WKN_NONE);   /* number 0 is gone */
         CHECK(WkNdisClaim(&w, 8, 1, 1, 1) == x);          /* the new node's instance */
     }
+    /* an adapter of the same address ready before the held one is withdrawn:
+     * given back to the holder at the withdrawal */
+    {
+        WKN_CLAIMS g;
+        int x, y, z, r;
+        WkNdisClaimsInit(&g);
+        x = WkNdisAdapterReady(&g, macA, &back);
+        CHECK(WkNdisClaim(&g, 9, 0, 0, 0) == x);
+        y = WkNdisAdapterReady(&g, macA, &back);
+        CHECK(back == 0 && g.Adapter[y].Holder == 0);
+        z = WkNdisAdapterReady(&g, macC, &back);          /* another address, free */
+        r = 77;
+        CHECK(WkNdisAdapterWithdrawnReturn(&g, x, &r) == 9 && r == y);
+        CHECK(g.Adapter[y].Holder == 9 && WkNdisHeld(&g, 9) == y && !g.Adapter[z].Holder);
+        /* none free of that address: an orphan, as WkNdisAdapterWithdrawn leaves it */
+        CHECK(WkNdisAdapterWithdrawnReturn(&g, y, &r) == 9 && r == WKN_NONE);
+        CHECK(WkNdisHeld(&g, 9) == WKN_NONE && WkNdisClaim(&g, 9, 0, 0, 0) == WKN_NONE);
+        /* an exact holder is never given back by address */
+        CHECK(WkNdisClaim(&g, 11, 1, g.Adapter[z].Number, 1) == z);
+        y = WkNdisAdapterReady(&g, macC, &back);
+        CHECK(back == 0 && WkNdisAdapterWithdrawnReturn(&g, z, &r) == 11 && r == WKN_NONE);
+        CHECK(g.Adapter[y].Holder == 0);
+        /* a slot not ready */
+        r = 77;
+        CHECK(WkNdisAdapterWithdrawnReturn(&g, -1, &r) == 0 && r == WKN_NONE);
+    }
     /* a full table */
     {
         WKN_CLAIMS f;

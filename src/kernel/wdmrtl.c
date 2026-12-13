@@ -6,14 +6,21 @@
  * ASCII only, the rule of the VMM backend's registry boundary (vxd_reg.c);
  * a character above 7Fh is refused, never guessed. The case routines of the
  * C run time fold A to Z only, as the "C" locale does; towupper and towlower
- * also fold Latin-1, as RtlUpcaseUnicodeChar does on the VMM backend.
+ * also fold Latin-1.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdarg.h>
 #include "wdmrtl.h"
+#include "wkcharint.h"
+#include "wdxpupcase.h"
 #include "wkcc.h"
+#if defined(WK_VMM) && defined(_MSC_VER)
+#include "wkseh.h"
+#include "wkseh_disp.h"
+#include "vxd_seh.h"
+#endif
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -259,12 +266,14 @@ static int CDECL rIsXDigit(int c) { return rIsDigit(c) || (c >= 'a' && c <= 'f')
 static int CDECL rToLower(int c) { return rIsUpper(c) ? c + 32 : c; }
 static int CDECL rToUpper(int c) { return rIsLower(c) ? c - 32 : c; }
 
-static u16 CDECL rToWLower(u16 c)
+u16 WkRtlDowncaseLatin1(u16 c)
 {
     if (c >= 0xc0 && c <= 0xde && c != 0xd7) return (u16)(c + 32);
     if (c == 0x178) return 0xff;
     return c >= 'A' && c <= 'Z' ? (u16)(c + 32) : c;
 }
+
+static u16 CDECL rToWLower(u16 c) { return WkRtlDowncaseLatin1(c); }
 
 static u16 CDECL rToWUpper(u16 c)
 {
@@ -346,9 +355,23 @@ static void STD rCopyString(RTL_ANSI *target, const RTL_ANSI *source)
     if (target->Length) copyBytes(target->Buffer, source->Buffer, target->Length);
 }
 
+static u8 xpByteCase[] = { 0x7b, 0x7c, 0x7d, 0x7e, 0x7f };
+
+int WkRtlSetXpByteCase(WK_XP_DECODE decode, WK_XP_ENCODE encode)
+{
+    u8 candidate[sizeof(xpByteCase)];
+    if (!WkXpByteCase(decode, encode, WkXpUpcase, candidate)) return 0;
+    copyBytes(xpByteCase, candidate, sizeof(candidate));
+    return 1;
+}
+
+/* XP SP3 RtlUpperChar RVA 0xcb685 and 0x127364. Signed CHAR comparisons
+ * leave high bytes alone. Only 0x7b-0x7f reach the active ANSI conversion. */
 static char STD rUpperChar(char c)
 {
-    return (char)rToUpper((u8)c);
+    u8 byte = (u8)c;
+    if (byte >= 0x7b && byte <= 0x7f) return (char)xpByteCase[byte - 0x7b];
+    return (char)rToUpper(byte);
 }
 
 static void STD rUpperString(RTL_ANSI *target, const RTL_ANSI *source)
@@ -363,7 +386,7 @@ static s32 STD rCompareString(const RTL_ANSI *a, const RTL_ANSI *b, u8 ignoreCas
     u16 i, length = a->Length < b->Length ? a->Length : b->Length;
     for (i = 0; i < length; ++i) {
         u8 x = a->Buffer[i], y = b->Buffer[i];
-        if (ignoreCase) {
+        if (ignoreCase && x != y) {
             x = (u8)rUpperChar((char)x);
             y = (u8)rUpperChar((char)y);
         }
@@ -379,39 +402,120 @@ static u8 STD rEqualString(const RTL_ANSI *a, const RTL_ANSI *b, u8 ignoreCase)
 
 static u16 STD rXpUpcaseChar(u16 c)
 {
-    return rToWUpper(c);
+    return WkXpUpcase(c);
 }
 
-static u8 STD rPrefixUnicode(const RTL_WIDE *prefix, const RTL_WIDE *string, u8 ignoreCase)
+static s32 STD rXpCompareUnicode(const RTL_WIDE *a, const RTL_WIDE *b, u8 ignoreCase)
+{
+    u16 i, length = a->Length < b->Length ? a->Length : b->Length;
+    for (i = 0; i < length / sizeof(u16); ++i) {
+        u16 x = a->Buffer[i], y = b->Buffer[i];
+        if (x == y) continue;
+        if (ignoreCase) {
+            x = WkXpUpcase(x);
+            y = WkXpUpcase(y);
+        }
+        if (x != y) return (s32)x - y;
+    }
+    return (s32)a->Length - b->Length;
+}
+
+static u8 STD rXpEqualUnicode(const RTL_WIDE *a, const RTL_WIDE *b, u8 ignoreCase)
+{
+    return (u8)(a->Length == b->Length && rXpCompareUnicode(a, b, ignoreCase) == 0);
+}
+
+typedef u16 (STD *UPPERCASE_WCHAR)(u16);
+
+#include "xpuppercase.h"
+
+static u16 STD r95UpcaseChar(u16 c)
+{
+    unsigned lo = 0, hi = sizeof(xpUppercase) / sizeof(xpUppercase[0]);
+    while (lo < hi) {
+        unsigned mid = lo + (hi - lo) / 2;
+        if (c < xpUppercase[mid].First) hi = mid;
+        else if (c > xpUppercase[mid].Last) lo = mid + 1;
+        else {
+            if ((c - xpUppercase[mid].First) % xpUppercase[mid].Step == 0)
+                return (u16)(c + xpUppercase[mid].Delta);
+            break;
+        }
+    }
+    return c;
+}
+
+static u8 prefixUnicode(const RTL_WIDE *prefix, const RTL_WIDE *string, UPPERCASE_WCHAR fold)
 {
     u16 i;
     if (prefix->Length > string->Length) return 0;
     for (i = 0; i < prefix->Length / sizeof(u16); ++i) {
         u16 x = prefix->Buffer[i], y = string->Buffer[i];
-        if (ignoreCase) {
-            x = rXpUpcaseChar(x);
-            y = rXpUpcaseChar(y);
+        if (fold) {
+            x = fold(x);
+            y = fold(y);
         }
         if (x != y) return 0;
     }
     return 1;
 }
 
+static u8 STD rPrefixUnicode(const RTL_WIDE *prefix, const RTL_WIDE *string, u8 ignoreCase)
+{
+    return prefixUnicode(prefix, string, ignoreCase ? rXpUpcaseChar : 0);
+}
+
+static u8 STD r95PrefixUnicode(const RTL_WIDE *prefix, const RTL_WIDE *string, u8 ignoreCase)
+{
+    return prefixUnicode(prefix, string, ignoreCase ? r95UpcaseChar : 0);
+}
+
+static s32 STD r95CompareUnicode(const RTL_WIDE *a, const RTL_WIDE *b, u8 ignoreCase)
+{
+    u16 i, length = a->Length < b->Length ? a->Length : b->Length;
+    for (i = 0; i < length / sizeof(u16); ++i) {
+        u16 x = a->Buffer[i], y = b->Buffer[i];
+        if (x == y) continue;
+        if (ignoreCase) {
+            x = r95UpcaseChar(x);
+            y = r95UpcaseChar(y);
+        }
+        if (x != y) return (s32)x - (s32)y;
+    }
+    return (s32)a->Length - (s32)b->Length;
+}
+
+static u8 STD r95EqualUnicode(const RTL_WIDE *a, const RTL_WIDE *b, u8 ignoreCase)
+{
+    return (u8)(a->Length == b->Length && !r95CompareUnicode(a, b, ignoreCase));
+}
+
 /* XP allocates exactly the counted bytes and processes only whole WCHARs. */
-static s32 STD rXpUpcaseString(RTL_WIDE *target, const RTL_WIDE *source, u8 allocate)
+static s32 upcaseString(RTL_WIDE *target, const RTL_WIDE *source, u8 allocate, UPPERCASE_WCHAR fold)
 {
     u16 i, length = source->Length;
     if (allocate) {
         target->MaximumLength = length;
-        target->Buffer = WkRtlAllocate(length);
+        /* XP's string pool allocates a minimum block for zero bytes. */
+        target->Buffer = WkRtlAllocate(length ? length : 1);
         if (!target->Buffer) return NO_MEMORY;
     } else if (length > target->MaximumLength) {
         return (s32)0x80000005;
     }
     for (i = 0; i < length / sizeof(u16); ++i)
-        target->Buffer[i] = rXpUpcaseChar(source->Buffer[i]);
+        target->Buffer[i] = fold(source->Buffer[i]);
     target->Length = length;
     return OK_STATUS;
+}
+
+static s32 STD rXpUpcaseString(RTL_WIDE *target, const RTL_WIDE *source, u8 allocate)
+{
+    return upcaseString(target, source, allocate, rXpUpcaseChar);
+}
+
+static s32 STD r95UpcaseString(RTL_WIDE *target, const RTL_WIDE *source, u8 allocate)
+{
+    return upcaseString(target, source, allocate, r95UpcaseChar);
 }
 
 static void STD rRtlCopyMemory(void *d, const void *s, uptr n) { copyBytes(d, s, n); }
@@ -462,40 +566,94 @@ static int CDECL rWcToMb(u8 *d, u16 c)
 
 static s32 STD rCharToInteger(const char *text, u32 base, u32 *result)
 {
-    u32 value = 0, digit;
-    int negative;
-    if (base && base != 2 && base != 8 && base != 10 && base != 16)
-        return BAD_PARAMETER;
-    while (*text && (signed char)*text <= ' ') ++text;
-    negative = *text == '-';
-    if (negative || *text == '+') ++text;
-    if (!base) {
-        base = 10;
-        if (*text == '0') {
-            switch (text[1]) {
-            case 'b': base = 2; break;
-            case 'o': base = 8; break;
-            case 'x': base = 16; break;
-            }
-            if (base != 10) text += 2;
-        }
-    }
-    for (; *text; ++text) {
-        int c = rToUpper((u8)*text);
-        if (rIsDigit(c)) digit = (u32)(c - '0');
-        else if (c >= 'A' && c <= 'F') digit = (u32)(c - 'A' + 10);
-        else break;
-        if (digit >= base) break;
-        value = value * base + digit;
-    }
-    *result = negative ? 0u - value : value;
-    return OK_STATUS;
+    return WkParseCharInteger(text, base, result) ? OK_STATUS : BAD_PARAMETER;
 }
 
 /* The x86 export returns the two halves in EDX:EAX. */
 static u64 STD rLargeIntegerNegate(u64 value)
 {
     return (u64)0 - value;
+}
+
+/* ExUuidCreate (XP DDK ntddk.h): a version 1 UUID of RFC 9562, sections 5.1
+ * and 6.10. XP's kernel keeps the clock sequence across starts and, with no
+ * network adapter address of its own to use, a random node with the
+ * multicast bit set, and then returns RPC_NT_UUID_LOCAL_ONLY (MS-ERREF
+ * 0x40020056), the status of every UUID made here. As in XP SP3 x86
+ * (RVA 0x103266), a start increments the saved DWORD; only a start with
+ * no saved sequence seeds one from the backend's entropy. A clock
+ * rollback increments the sequence again. Each timestamp is later than
+ * the last even when the clock is not. The backend holds a waitable lock
+ * across this call, including the registry write. Busy is a defensive
+ * check for calls that bypass the backend lock. */
+static u32 uuidMix(u32 hash, u32 value)
+{
+    hash = (hash ^ value) * 0x9e3779b1u;
+    hash = (hash ^ (hash >> 16)) * 0x85ebca6bu;
+    return hash ^ (hash >> 13);
+}
+
+long WkUuidCreate(WK_UUID_STATE *state, void *output, WK_UUID_CLOCK clock,
+                  WK_UUID_READ read, WK_UUID_WRITE write, WK_UUID_SAMPLE sample)
+{
+    u8 *uuid = output;
+    u64 now, timestamp, last;
+    unsigned long low = 0, high = 0, next, previous;
+    u32 seed = 0;
+    unsigned i;
+    long status = (long)0xc000022dL; /* STATUS_RETRY */
+
+    if (WK_XCHG(&state->Busy, 1)) return status;
+    clock(&low, &high);
+    now = (u64)high << 32 | low;
+    if (!now) goto unlock;
+    now += (u64)5748192u * 1000000000u; /* 15 October 1582 to 1 January 1601 */
+    last = (u64)state->LastClock[1] << 32 | state->LastClock[0];
+    if (!state->Initialized || now < last) {
+        if (state->Initialized) next = (u32)state->Sequence + 1u;
+        else {
+            WK_UUID_ENTROPY entropy;
+            sample(&entropy);
+            seed = uuidMix((u32)now, (u32)(now >> 32));
+            for (i = 0; i < 3; ++i) {
+                seed = uuidMix(seed, (u32)entropy.Low[i]);
+                seed = uuidMix(seed, (u32)entropy.High[i]);
+            }
+            seed = uuidMix(seed, (u32)(uptr)&entropy);
+            next = read(&previous) ? (u32)previous + 1u : seed;
+        }
+        if (!write(next)) goto unlock;
+        state->Sequence = next;
+        if (!state->Initialized) {
+            for (i = 0; i < sizeof(state->Node); ++i) {
+                seed = uuidMix(seed, i);
+                state->Node[i] = (u8)(seed >> 24);
+            }
+            state->Node[0] |= 1;
+            state->Initialized = 1;
+        }
+    }
+    last = (u64)state->LastTime[1] << 32 | state->LastTime[0];
+    timestamp = now > last ? now : last + 1;
+    state->LastTime[0] = (unsigned long)timestamp;
+    state->LastTime[1] = (unsigned long)(timestamp >> 32);
+    state->LastClock[0] = (unsigned long)now;
+    state->LastClock[1] = (unsigned long)(now >> 32);
+    /* GUID's Data1, Data2 and Data3 hold the timestamp's low, middle and
+     * high fields little-endian; Data4 the sequence and the node. */
+    for (i = 0; i < 7; ++i) {
+        uuid[i] = (u8)timestamp;
+        timestamp >>= 8;
+    }
+    uuid[7] = (u8)((timestamp & 0x0f) | 0x10);
+    uuid[8] = (u8)(((state->Sequence >> 8) & 0x3f) | 0x80);
+    uuid[9] = (u8)state->Sequence;
+    for (i = 0; i < sizeof(state->Node); ++i) uuid[10 + i] = state->Node[i];
+    status = 0x40020056L;
+
+unlock:
+    (void)WK_XCHG(&state->Busy, 0);
+    return status;
 }
 
 static s32 CDECL rAtoi(const u8 *s)
@@ -564,182 +722,30 @@ static void CDECL rQsort(void *memory, uptr count, uptr size, COMPARE compare)
 /* Formatting                                                          */
 /* ------------------------------------------------------------------ */
 
-typedef struct { u8 *Narrow; u16 *Wide; uptr Size, Used; } OUTPUT;
+#include "wdmfmt.h"
 
-static void put(OUTPUT *o, u16 c)
-{
-    if (o->Used < o->Size) {
-        if (o->Narrow) o->Narrow[o->Used] = (u8)c;
-        else o->Wide[o->Used] = c;
-    }
-    ++o->Used;
-}
-
-static void pad(OUTPUT *o, int count, u16 c) { while (count-- > 0) put(o, c); }
-
-/* One text, narrow or wide: up to its NUL, and at most chars characters
- * when chars is not negative. A character above 7Fh that would change width
- * is written '?'. */
-static void text(OUTPUT *o, const u8 *narrow, const u16 *wide, int chars, int width, int left)
-{
-    int n = 0, i;
-    while ((chars < 0 || n < chars) && (wide ? wide[n] != 0 : narrow[n] != 0)) ++n;
-    if (!left) pad(o, width - n, ' ');
-    for (i = 0; i < n; ++i) {
-        u16 c = wide ? wide[i] : narrow[i];
-        if ((wide != 0) != (o->Wide != 0) && c > 0x7f) c = '?';
-        put(o, c);
-    }
-    if (left) pad(o, width - n, ' ');
-}
-
-/* The format's characters: narrow or wide, one kind given. */
-typedef struct { const u8 *Narrow; const u16 *Wide; } FORMAT;
-static u16 at(const FORMAT *f, uptr i) { return f->Narrow ? f->Narrow[i] : f->Wide[i]; }
-
-static void format(OUTPUT *o, FORMAT f, va_list args)
-{
-    static const u8 noText[] = "(null)";
-    uptr i = 0;
-    u16 c;
-    while ((c = at(&f, i++)) != 0) {
-        int left = 0, plus = 0, space = 0, alternate = 0, zeros = 0, width = 0, precision = -1;
-        int sixtyFour = 0, shortArg = 0, longArg = 0;
-        if (c != '%') { put(o, c); continue; }
-        for (;; ++i) {
-            c = at(&f, i);
-            if (c == '-') left = 1;
-            else if (c == '+') plus = 1;
-            else if (c == ' ') space = 1;
-            else if (c == '#') alternate = 1;
-            else if (c == '0') zeros = 1;
-            else break;
-        }
-        if (c == '*') {
-            width = va_arg(args, int);
-            if (width < 0) { left = 1; width = -width; }
-            c = at(&f, ++i);
-        } else while (c >= '0' && c <= '9') { width = width * 10 + (c - '0'); c = at(&f, ++i); }
-        if (c == '.') {
-            c = at(&f, ++i);
-            precision = 0;
-            if (c == '*') { precision = va_arg(args, int); c = at(&f, ++i); }
-            else while (c >= '0' && c <= '9') { precision = precision * 10 + (c - '0'); c = at(&f, ++i); }
-        }
-        for (;;) {
-            if (c == 'h') shortArg = 1;
-            else if (c == 'l' && longArg) sixtyFour = 1;
-            else if (c == 'l' || c == 'w') longArg = 1;
-            else if (c == 'L') sixtyFour = 1;
-            else if (c == 'I' && at(&f, i + 1) == '6' && at(&f, i + 2) == '4') { sixtyFour = 1; i += 2; }
-            else if (c == 'I' && at(&f, i + 1) == '3' && at(&f, i + 2) == '2') i += 2;
-            else break;
-            c = at(&f, ++i);
-        }
-        if (!c) return;
-        ++i;
-        switch (c) {
-        case '%': put(o, '%'); break;
-        case 'c': case 'C': {
-            /* The result's own width unless h, l or the capital says. */
-            int wide = shortArg ? 0 : longArg ? 1 : (c == 'C') != (o->Wide != 0);
-            u16 v = (u16)va_arg(args, int);
-            if (!wide) v &= 0xff;
-            if (wide != (o->Wide != 0) && v > 0x7f) v = '?';
-            if (!left) pad(o, width - 1, ' ');
-            put(o, v);
-            if (left) pad(o, width - 1, ' ');
-            break;
-        }
-        case 's': case 'S': {
-            int wide = shortArg ? 0 : longArg ? 1 : (c == 'S') != (o->Wide != 0);
-            const void *s = va_arg(args, const void *);
-            if (!s) text(o, noText, 0, precision, width, left);
-            else if (wide) text(o, 0, s, precision, width, left);
-            else text(o, s, 0, precision, width, left);
-            break;
-        }
-        case 'Z': {
-            /* A counted string; its Length is in bytes. */
-            const RTL_ANSI *a = va_arg(args, const RTL_ANSI *);
-            int n = !a || !a->Buffer ? 0 : longArg ? a->Length / 2 : a->Length;
-            if (precision >= 0 && precision < n) n = precision;
-            if (!a || !a->Buffer) text(o, noText, 0, -1, width, left);
-            else if (longArg) text(o, 0, ((const RTL_WIDE *)a)->Buffer, n, width, left);
-            else text(o, a->Buffer, 0, n, width, left);
-            break;
-        }
-        case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': case 'p': {
-            u8 digits[24];
-            u16 prefix[2];
-            int n = 0, prefixes = 0, fill, k;
-            unsigned base = c == 'o' ? 8 : c == 'd' || c == 'i' || c == 'u' ? 10 : 16;
-            const char *set = c == 'x' ? "0123456789abcdef" : "0123456789ABCDEF";
-            u64 v;
-            if (c == 'p') {
-                v = (uptr)va_arg(args, void *);
-                precision = (int)sizeof(void *) * 2;
-            } else if (c == 'd' || c == 'i') {
-                s64 value = sixtyFour ? va_arg(args, s64) : shortArg ? (short)va_arg(args, int) : va_arg(args, int);
-                v = value < 0 ? 0 - (u64)value : (u64)value;
-                if (value < 0) prefix[prefixes++] = '-';
-                else if (plus) prefix[prefixes++] = '+';
-                else if (space) prefix[prefixes++] = ' ';
-            } else v = sixtyFour ? va_arg(args, u64) : shortArg ? (u16)va_arg(args, unsigned) : va_arg(args, unsigned);
-            if (alternate && v && (c == 'x' || c == 'X')) { prefix[prefixes++] = '0'; prefix[prefixes++] = c; }
-            while (v) {
-                u64 r;
-                v = WhUnsignedDivRem(v, base, &r);
-                digits[n++] = (u8)set[(unsigned)r];
-            }
-            if (c == 'o' && alternate && precision <= n) precision = n + 1;
-            fill = (precision < 0 ? 1 : precision) - n;
-            if (fill < 0) fill = 0;
-            if (zeros && !left && precision < 0 && width > prefixes + n + fill) fill = width - prefixes - n;
-            width -= prefixes + fill + n;
-            if (!left) pad(o, width, ' ');
-            for (k = 0; k < prefixes; ++k) put(o, prefix[k]);
-            pad(o, fill, '0');
-            while (n) put(o, digits[--n]);
-            if (left) pad(o, width, ' ');
-            break;
-        }
-        default:
-            /* Nothing a kernel driver may print (floating point) or unknown:
-             * the character itself, and no argument taken. */
-            put(o, c);
-        }
-    }
-}
-
-/* _snprintf's rule: no terminator when the text fills the buffer exactly,
- * -1 when it does not fit. */
-static int finish(OUTPUT *o)
-{
-    if (o->Used > o->Size) return -1;
-    if (o->Used < o->Size) {
-        if (o->Narrow) o->Narrow[o->Used] = 0;
-        else o->Wide[o->Used] = 0;
-    }
-    return (int)o->Used;
-}
+/* The stand-alone library has no platform converter. */
+#if defined(WK_HOST_TEST) || (!defined(WK_HOST) && !defined(WK_VMM) && !defined(WK_W120))
+#define WkFormatAnsiChar 0
+#define WkFormatWideChar 0
+#endif
 
 static int narrowFormat(u8 *out, uptr size, const u8 *f, va_list args)
 {
-    OUTPUT o = { out, 0, size, 0 };
-    FORMAT g = { f, 0 };
+    WK_FMT_OUTPUT o = { out, 0, size, 0, WK_FMT_XP, WkFormatAnsiChar, 0 };
+    WK_FMT_FORMAT g = { f, 0 };
     if (!out) return -1;
-    format(&o, g, args);
-    return finish(&o);
+    wkFmtFormat(&o, g, args);
+    return wkFmtFinish(&o);
 }
 
 static int wideFormat(u16 *out, uptr size, const u16 *f, va_list args)
 {
-    OUTPUT o = { 0, out, size, 0 };
-    FORMAT g = { 0, f };
+    WK_FMT_OUTPUT o = { 0, out, size, 0, WK_FMT_XP, 0, WkFormatWideChar };
+    WK_FMT_FORMAT g = { 0, f };
     if (!out) return -1;
-    format(&o, g, args);
-    return finish(&o);
+    wkFmtFormat(&o, g, args);
+    return wkFmtFinish(&o);
 }
 
 #define UNBOUNDED 0x3fffffffu
@@ -840,9 +846,12 @@ static const u8 guidOrder[16] = { 3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 
 
 static s32 STD rStringFromGuid(const u8 *guid, RTL_WIDE *out)
 {
-    static const char hex[] = "0123456789ABCDEF";
-    u16 *p = WkRtlAllocate(39 * 2);
+    static const char hex[] = "0123456789abcdef";
+    u16 *p;
     u32 i, n = 0;
+    out->Length = 38 * 2;
+    out->MaximumLength = 39 * 2;
+    out->Buffer = p = WkRtlAllocate(out->MaximumLength);
     if (!p) return NO_MEMORY;
     p[n++] = '{';
     for (i = 0; i < 16; ++i) {
@@ -852,9 +861,6 @@ static s32 STD rStringFromGuid(const u8 *guid, RTL_WIDE *out)
     }
     p[n++] = '}';
     p[n] = 0;
-    out->Buffer = p;
-    out->Length = 38 * 2;
-    out->MaximumLength = 39 * 2;
     return OK_STATUS;
 }
 
@@ -902,16 +908,29 @@ static s32 STD rInt64ToUnicode(u64 value, u32 base, RTL_WIDE *out)
 /* RtlHashUnicodeString: algorithm 0 (the default) and 1 are the one
  * multiplier, 65599, of the DDK; the case-insensitive form hashes the upper
  * case of each character. */
-static s32 STD rHashUnicode(const RTL_WIDE *s, u8 insensitive, u32 algorithm, u32 *hash)
+static s32 hashUnicode(const RTL_WIDE *s, u32 algorithm, u32 *hash, UPPERCASE_WCHAR fold)
 {
     u32 h = 0, i;
-    if (!s || !hash || algorithm > 1) return BAD_PARAMETER;
+    if (!s || !hash) return BAD_PARAMETER;
+    *hash = 0;
+    if (algorithm > 1) return BAD_PARAMETER;
     for (i = 0; i < s->Length / 2u; ++i) {
         u16 c = s->Buffer[i];
-        h = h * 65599u + (insensitive ? rToWUpper(c) : c);
+        h = h * 65599u + (fold ? fold(c) : c);
     }
     *hash = h;
     return OK_STATUS;
+}
+
+static s32 STD rHashUnicode(const RTL_WIDE *s, u8 insensitive, u32 algorithm, u32 *hash)
+{
+    return hashUnicode(s, algorithm, hash, insensitive ? rXpUpcaseChar : 0);
+}
+
+static s32 STD r95HashUnicode(const RTL_WIDE *s, u8 insensitive, u32 algorithm, u32 *hash)
+{
+    if (s && hash) *hash = 0;
+    return hashUnicode(s, algorithm, hash, insensitive ? r95UpcaseChar : 0);
 }
 
 /* The S-list of the DDK's fast names: the lock is one of this file's own,
@@ -994,115 +1013,164 @@ static s32 STD rSetDaclSecurityDescriptor(SD_ABSOLUTE *sd, u8 present, void *dac
 }
 
 /* RtlValidSecurityDescriptor and RtlValidRelativeSecurityDescriptor
- * (question 434): the checks ReactOS 0.4.16's sdk/lib/rtl/sd.c, acl.c and
- * sid.c make, taken as facts and each written out below, over the layouts
- * of the Windows 2000 DDK's winnt.h (ACE_HEADER, 3240; the ACE types, 3252
- * to 3270; the object ACE's flags, 3410 and 3411; facts only). Where the
- * implementation read reads a part before it checks the bounds that would
- * refuse it anyway, the bound is checked first, which answers the same.
- * Not checked, as docs/testing/wdm-120-moderate-names.md found the
- * implementation read: the compound ACE and the object ACE types other than
- * the allowed and denied ones are taken as valid unread; a
- * descriptor that cannot be read faults, where NT's routine catches the
- * fault and answers FALSE. */
+ * (question 434), over the layouts of the Windows 2000 DDK's winnt.h (SID,
+ * 2965 and 2966; the ACL revisions, 3205 to 3209; ACE_HEADER, 3240; the ACE
+ * types, 3252 to 3270; the object ACE's flags, 3410 and 3411), facts only.
+ * As XP SP3 x86's RtlValidAcl (RVA 0xa1164) does, the SIDs of ACE types 0
+ * to 8 are checked and any other type, XP's callback ACEs included, is
+ * taken unread once it fits the ACL: the known ACEs have a SID at 8,
+ * the compound ACE has SIDs starting at 12 in a revision 3 ACL or later,
+ * and the object ACEs have a SID after the GUIDs their flags name, with
+ * the reserved object flags ignored, as XP's do. A DACL or SACL
+ * the caller requires must be present (a present null one satisfies it).
+ * Each field is read once into a local, so that a descriptor another
+ * processor changes during the call cannot pass one test and fail the next
+ * unseen; parts are bounded by the address space, and by the descriptor's
+ * length when the caller supplies one. Before a field is read its bytes are
+ * checked readable where the backend gives a page check (see
+ * WkRtlSetDescriptorPageCheck); elsewhere the read is guarded (95 with
+ * WINWDM's range, the NT host) or, where neither is available, direct, as
+ * before. */
 #define V_SID_REVISION 1
 #define V_SID_MAX_SUB_AUTHORITIES 15
 #define V_MIN_ACL_REVISION 2
 #define V_MAX_ACL_REVISION 4
+#define V_ACL_REVISION3 3
 #define V_ACL_REVISION4 4
 #define V_ACE_MAX_MS_V2 3
 #define V_ACE_COMPOUND 4
 #define V_ACE_MIN_MS_OBJECT 5
-#define V_ACE_ALLOWED_OBJECT 5
-#define V_ACE_DENIED_OBJECT 6
 #define V_ACE_MAX_MS_OBJECT 8
 #define V_ACE_OBJECT_TYPE_PRESENT 1
 #define V_ACE_INHERITED_OBJECT_TYPE_PRESENT 2
 #define V_OWNER_INFORMATION 1
 #define V_GROUP_INFORMATION 2
+#define V_SID_HEADER 8          /* SID: Revision, SubAuthorityCount, IdentifierAuthority */
 #define V_ACL_HEADER 8          /* ACL: AclRevision, Sbz1, AclSize, AceCount, Sbz2 */
 #define V_ACE_HEADER 4          /* ACE_HEADER: AceType, AceFlags, AceSize */
 #define V_SID_MINIMUM 12        /* sizeof(SID): one sub-authority */
 #define V_KNOWN_OBJECT_ACE 16   /* header, Mask, Flags, SidStart */
 
-static u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
-static u32 rd32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
-static u32 sidLength(const u8 *sid) { return 8 + 4u * sid[1]; }
+#if defined(WK_SD_READ_TEST)
+/* The host test counts each field read to show each is read once. */
+extern void WkSdTestRead(const volatile void *field);
+#define VREAD(field) (WkSdTestRead(&(field)), (field))
+#else
+#define VREAD(field) (field)
+#endif
 
-static int validSid(const u8 *sid)
+static WK_RTL_DESCRIPTOR_PAGE descriptorPage;
+
+void WkRtlSetDescriptorPageCheck(WK_RTL_DESCRIPTOR_PAGE check) { descriptorPage = check; }
+
+/* Whether length bytes at address may be read: inside the address space,
+ * and every 4 KB page they touch, first to last (no page skipped), passing
+ * the backend's check where it has one. A page number, not an address, is
+ * what the check takes (the VMM's _CopyPageTable and _PageCheckLinRange
+ * take linear page numbers, Windows 98 DDK VMM.H). */
+static int descriptorReadable(const volatile void *address, u32 length)
 {
-    return (sid[0] & 0xF) == V_SID_REVISION && sid[1] <= V_SID_MAX_SUB_AUTHORITIES;
+    uptr first = (uptr)address, last;
+    if (!first || !length || length - 1 > ~(uptr)0 - first) return 0;
+    if (!descriptorPage) return 1;
+    last = (first + length - 1) >> 12;
+    for (first >>= 12; first <= last; ++first)
+        if (!descriptorPage((unsigned long)first)) return 0;
+    return 1;
 }
 
-/* An ACE's SID at offset at of the ACE: its revision exact, its count in
- * bounds, the ACE holding need bytes and the SID. An ACE too short for need
- * and the shortest SID (8 bytes) is refused before the SID is read: the
- * last test would refuse it, and at + 2 <= need + 8 for both callers. */
-static int aceSid(const u8 *ace, u32 size, u32 at, u32 need)
+static u16 rd16(const volatile u8 *p)
 {
-    const u8 *sid = ace + at;
-    if (size < need + 8) return 0;
-    if (sid[0] != V_SID_REVISION || sid[1] > V_SID_MAX_SUB_AUTHORITIES) return 0;
-    return size >= need + sidLength(sid);
+    u8 lo = VREAD(p[0]), hi = VREAD(p[1]);
+    return (u16)(lo | hi << 8);
 }
 
-static int validAcl(const u8 *acl, int strict)
+static u32 rd32(const volatile u8 *p)
 {
-    u8 revision = acl[0];
-    u32 size = rd16(acl + 2), count = rd16(acl + 4), i, at = V_ACL_HEADER;
+    u32 lo = rd16(p), hi = rd16(p + 2);
+    return lo | (hi << 16);
+}
+
+/* A SID in room bytes: its revision (the low nibble for an owner or group
+ * in RtlValidSecurityDescriptor, exact elsewhere), its count of at most 15, its whole
+ * length inside room. The header is checked readable first and then the
+ * whole SID, so that a SID whose header or sub-authorities lie on a page
+ * that cannot be read is refused rather than read. */
+static u32 validSidLength(const volatile u8 *sid, u32 room, int exactRevision)
+{
+    u8 revision, count;
+    u32 length;
+    if (room < V_SID_HEADER || !descriptorReadable(sid, V_SID_HEADER)) return 0;
+    revision = VREAD(sid[0]);
+    count = VREAD(sid[1]);
+    if (!exactRevision) revision &= 0xf;
+    if (revision != V_SID_REVISION || count > V_SID_MAX_SUB_AUTHORITIES) return 0;
+    length = V_SID_HEADER + 4u * count;
+    return length <= room && descriptorReadable(sid, length) ? length : 0;
+}
+
+static int aceSid(const volatile u8 *ace, u32 size, u32 offset)
+{
+    return offset <= size && validSidLength(ace + offset, size - offset, 1) != 0;
+}
+
+static int validAcl(const volatile u8 *acl, u32 room, int strict)
+{
+    u8 revision;
+    u32 size, count, i, at = V_ACL_HEADER;
+    if (room < V_ACL_HEADER || !descriptorReadable(acl, V_ACL_HEADER)) return 0;
+    revision = VREAD(acl[0]);
+    size = rd16(acl + 2);
+    count = rd16(acl + 4);
     if (revision < V_MIN_ACL_REVISION || revision > V_MAX_ACL_REVISION) return 0;
-    if (size & 1) return 0;
-    if (size < V_ACL_HEADER) return 0;
+    if ((strict ? (size & 1) : ((uptr)acl & 1)) || size < V_ACL_HEADER || size > room) return 0;
+    if (strict && count > (size - V_ACL_HEADER) / V_ACE_HEADER) return 0;
     for (i = 0; i < count; ++i) {
-        const u8 *ace = acl + at;
-        u32 aceSize;
-        if (at + V_ACE_HEADER >= size) return 0;
+        const volatile u8 *ace;
+        u8 type;
+        u32 aceSize, sidOffset;
+        if (size - at <= V_ACE_HEADER) return 0;
+        ace = acl + at;
+        if (!descriptorReadable(ace, V_ACE_HEADER)) return 0;
+        type = VREAD(ace[0]);
         aceSize = rd16(ace + 2);
-        if (aceSize & 1) return 0;
-        if (at + aceSize > size) return 0;
-        if (strict && (aceSize < V_ACE_HEADER || (aceSize & 3))) return 0;
-        if (ace[0] <= V_ACE_MAX_MS_V2) {
-            if (aceSize & 3) return 0;
-            if (aceSize < V_ACE_HEADER) return 0;
-            /* The implementation read wants the header and the SID, the SID
-             * read at the ACE's SidStart (after the header and the mask). */
-            if (!aceSid(ace, aceSize, 8, strict ? 8 : V_ACE_HEADER)) return 0;
-        } else if (ace[0] == V_ACE_ALLOWED_OBJECT || ace[0] == V_ACE_DENIED_OBJECT ||
-                   (strict && ace[0] >= V_ACE_MIN_MS_OBJECT && ace[0] <= V_ACE_MAX_MS_OBJECT)) {
-            u32 flags, guids = 0;
-            if (revision < V_ACL_REVISION4) return 0;
-            if (aceSize & 3) return 0;
-            if (aceSize < V_KNOWN_OBJECT_ACE) return 0;
+        if ((strict ? (aceSize < V_ACE_HEADER || (aceSize & 1)) : ((uptr)ace & 1)) ||
+            aceSize > size - at) return 0;
+        if (strict && (aceSize & 3)) return 0;
+        if (type <= V_ACE_MAX_MS_V2) {
+            if ((aceSize & 3) || !aceSid(ace, aceSize, 8)) return 0;
+        } else if (type == V_ACE_COMPOUND) {
+            u32 server;
+            /* XP SP3 x86 ACL validator, RVA 0x1258d4: impersonation
+             * type 1, server SID at 12 followed by the client SID.
+             * XP reserves sizeof(SID) for the client before reading it. */
+            if (revision < V_ACL_REVISION3 || (aceSize & 3) || aceSize < 32 ||
+                !descriptorReadable(ace + 8, 2) || rd16(ace + 8) != 1) return 0;
+            server = validSidLength(ace + 12, aceSize - 12, 1);
+            if (!server || aceSize - 12 - server < V_SID_MINIMUM ||
+                !aceSid(ace, aceSize, 12 + server)) return 0;
+        } else if (type >= V_ACE_MIN_MS_OBJECT && type <= V_ACE_MAX_MS_OBJECT) {
+            u32 flags;
+            if (revision < V_ACL_REVISION4 || (aceSize & 3) || aceSize < V_KNOWN_OBJECT_ACE) return 0;
+            if (!descriptorReadable(ace + 8, 4)) return 0;
             flags = rd32(ace + 8);
-            if (flags & V_ACE_OBJECT_TYPE_PRESENT) guids += 16;
-            if (flags & V_ACE_INHERITED_OBJECT_TYPE_PRESENT) guids += 16;
-            if (!aceSid(ace, aceSize, 12 + guids, V_KNOWN_OBJECT_ACE - 4 + guids)) return 0;
-        } else if (strict && ace[0] == V_ACE_COMPOUND) {
-            if (revision < 3 || !aceSid(ace, aceSize, 12, 12)) return 0;
-        } else if (ace[0] == V_ACE_COMPOUND || (ace[0] >= V_ACE_MIN_MS_OBJECT && ace[0] <= V_ACE_MAX_MS_OBJECT)) {
-            /* taken as valid, unread (above) */
-        } else if (aceSize < V_ACE_HEADER) {
-            return 0;
+            /* XP SP3 x86 ACL validator, RVA 0x1259a0: only bits 0 and 1 affect the SID offset. */
+            sidOffset = 12;
+            if (flags & V_ACE_OBJECT_TYPE_PRESENT) sidOffset += 16;
+            if (flags & V_ACE_INHERITED_OBJECT_TYPE_PRESENT) sidOffset += 16;
+            if (aceSize < sidOffset + V_SID_MINIMUM) return 0;
+            if (!aceSid(ace, aceSize, sidOffset)) return 0;
         }
         at += aceSize;
-        /* An ACE size of 0 would stay in place: the next is read at the
-         * same offset, as the implementation read reads it. */
     }
     return 1;
 }
 
-/* What a descriptor's Owner, Group, Sacl or Dacl names, by sdPart, the ACLs
- * only where their PRESENT bit is set. */
-static u8 STD rValidSecurityDescriptor(const void *sd)
+/* The bytes from input to the end of the address space, at most 4 GB - 1. */
+static u32 addressRoom(const volatile void *input)
 {
-    const SD_ABSOLUTE *a = sd;
-    const u8 *p;
-    if (a->Revision != SD_REVISION) return 0;
-    if ((p = sdPart(sd, 0)) != 0 && !validSid(p)) return 0;
-    if ((p = sdPart(sd, 1)) != 0 && !validSid(p)) return 0;
-    if ((a->Control & SE_DACL_PRESENT) && (p = sdPart(sd, 3)) != 0 && !validAcl(p, 0)) return 0;
-    if ((a->Control & SE_SACL_PRESENT) && (p = sdPart(sd, 2)) != 0 && !validAcl(p, 0)) return 0;
-    return 1;
+    uptr remaining = ~(uptr)0 - (uptr)input;
+    return remaining >= ~(u32)0 ? ~(u32)0 : (u32)remaining + 1;
 }
 
 /* A part's offset in a self-relative descriptor of length bytes: past the
@@ -1111,50 +1179,184 @@ static u8 STD rValidSecurityDescriptor(const void *sd)
 static u32 relativeRoom(u32 offset, u32 length, u32 minimum)
 {
     if (offset < sizeof(SD_RELATIVE) || offset >= length) return 0;
-    if (length - offset < minimum) return 0;
-    if (offset & 3) return 0;
+    if ((offset & 3) || length - offset < minimum) return 0;
     return length - offset;
+}
+
+static int validRelativeSid(const volatile u8 *base, u32 offset, u32 length, u32 minimum, int exactSid)
+{
+    u32 room = relativeRoom(offset, length, minimum);
+    return room && validSidLength(base + offset, room, exactSid);
+}
+
+static int validRelativeAcl(const volatile u8 *base, u32 offset, u32 length, int strict)
+{
+    u32 room = relativeRoom(offset, length, V_ACL_HEADER);
+    return room && validAcl(base + offset, room, strict);
+}
+
+static u8 validRelativeParts(const volatile u8 *base, u32 length, u32 required,
+                             u16 control, u32 minimum, int strict, int exactSid)
+{
+    const volatile SD_RELATIVE *r = (const volatile SD_RELATIVE *)base;
+    u32 owner, group, dacl, sacl;
+    if (!descriptorReadable(&r->Owner, 2 * sizeof(r->Owner))) return 0;
+    if ((control & SE_DACL_PRESENT) && !descriptorReadable(&r->Dacl, sizeof(r->Dacl))) return 0;
+    if ((control & SE_SACL_PRESENT) && !descriptorReadable(&r->Sacl, sizeof(r->Sacl))) return 0;
+    owner = VREAD(r->Owner);
+    group = VREAD(r->Group);
+    dacl = (control & SE_DACL_PRESENT) ? VREAD(r->Dacl) : 0;
+    sacl = (control & SE_SACL_PRESENT) ? VREAD(r->Sacl) : 0;
+    if (owner ? !validRelativeSid(base, owner, length, minimum, exactSid) :
+                (required & V_OWNER_INFORMATION) != 0) return 0;
+    if (group ? (group != owner && !validRelativeSid(base, group, length, minimum, exactSid)) :
+                (required & V_GROUP_INFORMATION) != 0) return 0;
+    /* XP SP3 x86 RtlValidRelativeSecurityDescriptor (RVA 0xffa3b)
+     * tests RequiredInformation only for owner and group. */
+    if (dacl && !validRelativeAcl(base, dacl, length, strict)) return 0;
+    if (sacl && sacl != dacl && !validRelativeAcl(base, sacl, length, strict)) return 0;
+    return 1;
+}
+
+/* What a descriptor's Owner, Group, Sacl or Dacl names, the ACLs only where
+ * their PRESENT bit is set; a self-relative descriptor bounded by the
+ * address space, as it carries no length here. */
+static u8 validSecurityDescriptor(const void *sd)
+{
+    const volatile SD_ABSOLUTE *a = sd;
+    const volatile u8 *owner, *group, *dacl, *sacl;
+    u32 room = addressRoom(sd);
+    u16 control;
+    if (room < sizeof(SD_RELATIVE) || !descriptorReadable(sd, 4) || VREAD(a->Revision) != SD_REVISION) return 0;
+    control = VREAD(a->Control);
+    if (control & SE_SELF_RELATIVE) {
+        const volatile SD_RELATIVE *r = sd;
+        const volatile u8 *base = sd;
+        uptr lastOffset = ~(uptr)0 - (uptr)sd;
+        u32 ownerOffset, groupOffset, daclOffset, saclOffset;
+        if (!descriptorReadable(&r->Owner, 2 * sizeof(r->Owner))) return 0;
+        if ((control & SE_DACL_PRESENT) && !descriptorReadable(&r->Dacl, sizeof(r->Dacl))) return 0;
+        if ((control & SE_SACL_PRESENT) && !descriptorReadable(&r->Sacl, sizeof(r->Sacl))) return 0;
+        ownerOffset = VREAD(r->Owner);
+        groupOffset = VREAD(r->Group);
+        daclOffset = (control & SE_DACL_PRESENT) ? VREAD(r->Dacl) : 0;
+        saclOffset = (control & SE_SACL_PRESENT) ? VREAD(r->Sacl) : 0;
+        /* XP adds each offset to the base with no carry check; an offset that would wrap past the end of the address space is refused here rather than read. */
+        if (ownerOffset > lastOffset || groupOffset > lastOffset ||
+            daclOffset > lastOffset || saclOffset > lastOffset) return 0;
+        owner = ownerOffset ? base + ownerOffset : 0;
+        group = groupOffset ? base + groupOffset : 0;
+        dacl = daclOffset ? base + daclOffset : 0;
+        sacl = saclOffset ? base + saclOffset : 0;
+    } else {
+        if (room < sizeof(*a) || !descriptorReadable(&a->Owner, 2 * sizeof(a->Owner))) return 0;
+        if ((control & SE_DACL_PRESENT) && !descriptorReadable(&a->Dacl, sizeof(a->Dacl))) return 0;
+        if ((control & SE_SACL_PRESENT) && !descriptorReadable(&a->Sacl, sizeof(a->Sacl))) return 0;
+        owner = VREAD(a->Owner);
+        group = VREAD(a->Group);
+        dacl = (control & SE_DACL_PRESENT) ? VREAD(a->Dacl) : 0;
+        sacl = (control & SE_SACL_PRESENT) ? VREAD(a->Sacl) : 0;
+    }
+    if (owner && !validSidLength(owner, addressRoom(owner), 0)) return 0;
+    if (group && group != owner && !validSidLength(group, addressRoom(group), 0)) return 0;
+    if (dacl && !validAcl(dacl, addressRoom(dacl), 0)) return 0;
+    if (sacl && sacl != dacl && !validAcl(sacl, addressRoom(sacl), 0)) return 0;
+    return 1;
+}
+
+#ifdef WK_SD_GUARD_TEST
+void WkSdTestGuard(void);
+#endif
+
+#if defined(WK_VMM) && (defined(_MSC_VER) || defined(WK_SD_GUARD_TEST))
+#ifdef WK_SD_GUARD_TEST
+int WkSehNarrowed(void);
+int WkSehActive(void);
+#endif
+unsigned long WkPlat31VmmVersion(void);
+/* Entry thunks normally set FS, but the fault dispatcher can only use
+ * the chain if the live selector is still WINWDM's, and only VMM 4.00
+ * delivers faults to it (vxd_fault.c, WkFaultHooksSupported): on the
+ * 98 family's VMM the range and selector can be live without the hooks,
+ * and the validators then read directly. */
+#define V_HAS_SEH (WkPlat31VmmVersion() == 0x0400 && WkSehNarrowed() && WkSehActive())
+#elif defined(WK_HOST) && (defined(_MSC_VER) || defined(WK_SD_GUARD_TEST))
+/* NT 3.1 to 4.0 deliver a fault to the host image's own frame, as its
+ * other __try blocks (hbus.c, hkernel.c) take it. */
+#define V_HAS_SEH 1
+#endif
+
+#if defined(V_HAS_SEH) && (defined(_MSC_VER) || defined(WK_SD_GUARD_TEST))
+#define V_GUARDED
+/* MSVC installs the frame at function entry. Only enter these functions
+ * on systems that can deliver the fault to it. */
+static u8 guardedSecurityDescriptor(const void *sd)
+{
+#ifdef WK_SD_GUARD_TEST
+    WkSdTestGuard();
+    return validSecurityDescriptor(sd);
+#else
+    __try {
+        return validSecurityDescriptor(sd);
+    } __except (1) {
+        return 0;
+    }
+#endif
+}
+
+#endif
+
+static u8 STD rValidSecurityDescriptor(const void *sd)
+{
+#ifdef V_GUARDED
+    if (V_HAS_SEH) return guardedSecurityDescriptor(sd);
+#endif
+    return validSecurityDescriptor(sd);
 }
 
 static u8 validRelative(const void *input, u32 length, u32 required, int strict)
 {
-    const SD_RELATIVE *r = input;
-    const u8 *base = input;
-    u32 room;
-    if (length < sizeof(SD_RELATIVE) || r->Revision != SD_REVISION || !(r->Control & SE_SELF_RELATIVE)) return 0;
-    if (r->Owner) {
-        if ((room = relativeRoom(r->Owner, length, strict ? 8 : V_SID_MINIMUM)) == 0) return 0;
-        if ((strict && base[r->Owner] != V_SID_REVISION) ||
-            !validSid(base + r->Owner) || room < sidLength(base + r->Owner)) return 0;
-    } else if (required & V_OWNER_INFORMATION) {
+    const volatile SD_RELATIVE *r = input;
+    u16 control;
+    if (!input || length < sizeof(*r) || length > addressRoom(input) || !descriptorReadable(input, 4)) return 0;
+    if (VREAD(r->Revision) != SD_REVISION) return 0;
+    control = VREAD(r->Control);
+    if (!(control & SE_SELF_RELATIVE)) return 0;
+    return validRelativeParts(input, length, required, control, strict ? V_SID_HEADER : V_SID_MINIMUM, strict, 1);
+}
+
+#ifdef V_GUARDED
+static u8 guardedRelative(const void *input, u32 length, u32 required, int strict)
+{
+#ifdef WK_SD_GUARD_TEST
+    WkSdTestGuard();
+    return validRelative(input, length, required, strict);
+#else
+    __try {
+        return validRelative(input, length, required, strict);
+    } __except (1) {
         return 0;
     }
-    if (r->Group) {
-        if ((room = relativeRoom(r->Group, length, strict ? 8 : V_SID_MINIMUM)) == 0) return 0;
-        if ((strict && base[r->Group] != V_SID_REVISION) ||
-            !validSid(base + r->Group) || room < sidLength(base + r->Group)) return 0;
-    } else if (required & V_GROUP_INFORMATION) {
-        return 0;
-    }
-    /* A DACL or SACL the caller requires and the descriptor lacks is not
-     * refused, as the implementation read notes of Windows; a present one
-     * at offset 0 is a null ACL, which Microsoft's documentation of
-     * RtlSetDaclSecurityDescriptor allows, taken unread (the implementation
-     * read refuses it). */
-    if ((r->Control & SE_DACL_PRESENT) && r->Dacl) {
-        if ((room = relativeRoom(r->Dacl, length, V_ACL_HEADER)) == 0) return 0;
-        if (room < rd16(base + r->Dacl + 2) || !validAcl(base + r->Dacl, strict)) return 0;
-    }
-    if ((r->Control & SE_SACL_PRESENT) && r->Sacl) {
-        if ((room = relativeRoom(r->Sacl, length, V_ACL_HEADER)) == 0) return 0;
-        if (room < rd16(base + r->Sacl + 2) || !validAcl(base + r->Sacl, strict)) return 0;
-    }
-    return 1;
+#endif
+}
+#endif
+
+static u8 checkedRelative(const void *input, u32 length, u32 required, int strict)
+{
+#ifdef V_GUARDED
+    if (V_HAS_SEH) return guardedRelative(input, length, required, strict);
+#endif
+    return validRelative(input, length, required, strict);
 }
 
 static u8 STD rValidRelativeSecurityDescriptor(const void *input, u32 length, u32 required)
 {
-    return validRelative(input, length, required, 0);
+    return checkedRelative(input, length, required, 0);
+}
+
+int WkRtlValidCapturedSecurity(const void *descriptor, u32 length)
+{
+    return validRelative(descriptor, length, 0, 1);
 }
 
 /* SeValidSecurityDescriptor's input is a bounded, system-buffered
@@ -1164,7 +1366,7 @@ static u8 STD rValidRelativeSecurityDescriptor(const void *input, u32 length, u3
 static u8 STD seValidSecurityDescriptor(u32 length, const void *input)
 {
     if (!input || ((uptr)input & 3)) return 0;
-    return validRelative(input, length, V_OWNER_INFORMATION, 1);
+    return checkedRelative(input, length, V_OWNER_INFORMATION, 1);
 }
 
 static int CDECL rPureCall(void) { WkRtlPureCall(); return 0; }
@@ -1182,12 +1384,34 @@ static const WK_RTL_EXPORT WkRtlXpApproximateExports[] = {
     { 0, 0 }
 };
 
+void *WkRtlXpUnicodeLookup(const char *name)
+{
+    if (!nICmp((const u8 *)name, (const u8 *)"RtlCompareUnicodeString")) return (void *)rXpCompareUnicode;
+    if (!nICmp((const u8 *)name, (const u8 *)"RtlEqualUnicodeString")) return (void *)rXpEqualUnicode;
+    if (!nICmp((const u8 *)name, (const u8 *)"RtlUpcaseUnicodeChar")) return (void *)rXpUpcaseChar;
+    if (!nICmp((const u8 *)name, (const u8 *)"RtlUpcaseUnicodeString")) return (void *)rXpUpcaseString;
+    return 0;
+}
+
 void *WkRtlXpApproximateLookup(const char *name, int optedIn)
 {
     const WK_RTL_EXPORT *entry;
     if (!optedIn) return 0;
     for (entry = WkRtlXpApproximateExports; entry->Name; ++entry)
         if (!nICmp((const u8 *)name, (const u8 *)entry->Name)) return entry->Address;
+    return 0;
+}
+
+void *WkRtl95UnicodeLookup(const char *name, int optedIn)
+{
+    const u8 *api = (const u8 *)name;
+    if (!nICmp(api, (const u8 *)"RtlCompareUnicodeString")) return (void *)r95CompareUnicode;
+    if (!nICmp(api, (const u8 *)"RtlEqualUnicodeString")) return (void *)r95EqualUnicode;
+    if (!nICmp(api, (const u8 *)"RtlHashUnicodeString")) return (void *)r95HashUnicode;
+    if (!nICmp(api, (const u8 *)"RtlUpcaseUnicodeChar")) return (void *)r95UpcaseChar;
+    if (!nICmp(api, (const u8 *)"RtlUpcaseUnicodeString")) return (void *)r95UpcaseString;
+    if (optedIn && !nICmp(api, (const u8 *)"RtlPrefixUnicodeString"))
+        return (void *)r95PrefixUnicode;
     return 0;
 }
 

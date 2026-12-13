@@ -507,6 +507,36 @@ cancellation verdict still fails the lifecycle check, even if STOP,
 restart and pending close pass.
 [Win32 DeviceIoControl contract](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-deviceiocontrol)
 
+## Windows 98 Second Edition removal shim
+
+The per-device URB removal guard was tested on the host only.
+`avstream_objects_test` seeds the USB removal flag without changing PnP
+state so it can verify that failed START preserves the flag and
+successful START clears it on the same device. It dispatches PnP IRPs
+for two devices and checks that START after surprise removal is rejected, URBs
+fail only for the removing device, and another device's START leaves
+that failure in place. It checks local URB completion and status,
+including a short header, and exercises URB rejection in the minidriver
+Remove callback. It checks unregistration after REMOVE and AddDevice
+failure.
+
+The Windows 98 Second Edition guest reading is blocked. The fixed
+`avs9xfix-98se-closed-3` and v1.3 baseline `avs9xfix-98se-closed-4`
+jobs both ran to the end. Setup, VxD, probe bridge and group bind passed.
+The verdict "private AVStream device started" was false in both runs,
+so neither reached capture or produced a removal reading. Jobs
+`avs9xfix-98se-closed-1` and `avs9xfix-98se-closed-2` died at startup
+before producing a reading.
+
+Waitable system threads, deferred close and native read cancellation are
+likely prerequisites for the native device to start. These runs did not
+establish that dependency. An earlier 98 Second Edition run recorded a
+removal hang in `usbhub` with the first form of this guard present. A
+cure remains unverified. Not read: any removal on a guest, the window
+between the guard's check and the forward, and an orderly removal with
+the device still attached, where the guard also fails the minidriver's
+abort and select-interface URBs.
+
 ## Running the rig
 
 Build the supplement for QEMU with `build_msvc.py --avstream-qualification

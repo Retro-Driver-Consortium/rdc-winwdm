@@ -41,16 +41,19 @@ def capability(original, nt_exports):
     vmm_opt = wdm.vmm_names(opted=True)
     host = wdm.host_names()
     host_opt = wdm.host_names(opted=True)
-    assert NAMES & vmm == NAMES & vmm_opt == ZONES | REGISTRY | {NORMAL}
-    assert NAMES & host == NAMES & host_opt == REGISTRY | {NORMAL}
+    assert NAMES & vmm == NAMES & vmm_opt == ZONES | REGISTRY | {BOOT, NORMAL}
+    loader = source("kernel/vxd_loader.c")
+    assert 'if (same(name, "ExUuidCreate")) return !halModule ? (PVOID)WkVxd95UuidCreate : NULL;' in loader
+    assert NAMES & host == NAMES & host_opt == REGISTRY | {BOOT, NORMAL, UUID}
     nt_source = source("host/hexport.c")
     adapter = nt_source[nt_source.index("if (WhNtVersion == 0x0351) {"):
-                        nt_source.index('if ((p = real("ntoskrnl.exe", name)))')]
+                        nt_source.index('if ((p = real("ntoskrnl.exe", name, usbdTable)))')]
     assert 'WhSystemRoutine("ZwCreateTimer"))\n                return (PVOID)xpCreateTimer351;' in adapter
     assert 'WhSystemRoutine("ZwSetTimer"))\n                return (PVOID)xpSetTimer351;' in adapter
     assert "approximate" not in adapter
     for backend in ("host/hkernel.c", "kernel/vxd_hio.c"):
         assert "xpQueueReinit(driver, routine, context);" in source(backend)
+        assert "xpQueueBootReinit(driver, routine, context);" in source(backend)
     for backend in ("host/hmain.c", "kernel/vxd_pnp.c"):
         assert "XpRunDriverEntry(" in source(backend)
     assert "WkXpRunTestEntry(" in source("kernel/vxd_loader.c")
@@ -62,7 +65,10 @@ def capability(original, nt_exports):
         assert ('{ "' + name + '", (PVOID)wk' + name + ' }' in source("kernel/wkw120.c")
                 if name in ZONES else
                 f'if (WkW120StrEq(name, "{name}")) return (PVOID)W120_{name};' in source("kernel/wkw120.c"))
-    assert not (NAMES - ZONES - REGISTRY) & {row["name"] for row in wkw120list.names()}
+    # Record 0090's 98-family ExUuidCreate has its own late detector; this
+    # step's receipt keeps its states and step 13 carries the change.
+    assert (NAMES - ZONES - REGISTRY) & {row["name"] for row in wkw120list.names()} == {UUID}
+    assert UUID in {name for _, name, _, _ in wkw120list.XP98_LATE_FORMS}
     assert not NAMES & (set(mkw120stub.supplement_names(mkw120stub.NATIVE))
                         | set(mkw120stub.option_names(mkw120stub.NATIVE))
                         | set(mkw120stub.OVERRIDE_NAMES))
@@ -73,12 +79,13 @@ def capability(original, nt_exports):
     for pair in PAIRS:
         name = pair[1]
         old = original[pair]
+        # Step 9 receipts describe the historical qualification checkpoint.
         vmm_state = ("exact" if name in ZONES else "legacy-partial"
                      if name in REGISTRY | {NORMAL} else "held")
         hosted = []
         for i, profile in enumerate(PROFILES[2:6], 2):
             if nt:
-                expected = "exact" if name in REGISTRY | {NORMAL} else old[i]
+                expected = "exact" if name in REGISTRY | {BOOT, NORMAL} else old[i]
                 assert nt[profile][pair] == {"held": "missing"}.get(expected, expected), (profile, pair)
             changed = name == NORMAL or (name in TIMERS and profile == "NT 3.51")
             hosted.append("legacy-partial" if changed else "system" if name in REGISTRY else old[i])

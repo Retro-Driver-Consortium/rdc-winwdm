@@ -1,0 +1,17 @@
+WINWDM: structured exceptions: selector e0, base c13f7000, limit fff, access 4092, head ffffffff
+WINWDM: structured exceptions: WINWDM's code c0035c90-c0060958 covered
+WINWDM: stage 2 started
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: Register_Enumerator 0
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: WKLIBU.SYS, PCI, Register_Device_Driver 0
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM DIAG: Init_Complete entered
+WINWDM: the file worker asked for, to be made at Kernel32_Initialized
+WINWDM DIAG: making the file worker at Init_Complete (record 0008 order)
+WINWDM DIAG: Create_Semaphore next
+WINWDM DIAG: Create_Semaphore returned c1019750
+WINWDM DIAG: _VWIN32_CreateRing0Thread next
+WINWDM PnP: shutdown begun: 0 started stack(s), waited for up to 25 s
+WINWDM PnP: shutdown pass ended: 0 stack(s) told, 0 passed over
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: shutdown not completed, not a PCI function of the host's: not contained
+WINWDM: structured exceptions: the segment freed

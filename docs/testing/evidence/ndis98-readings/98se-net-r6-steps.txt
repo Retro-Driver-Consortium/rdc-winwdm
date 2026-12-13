@@ -1,0 +1,28 @@
+-- R6A
+PR98CM sleep 30
+PR98CM devnode PCI\VEN_1B36&DEV_0011&SUBSYS_11001AF4&REV_01\BUS_00&DEV_07&FUNC_00 result 0 status 19886ace problem 0
+PR98CM walk BUS_00&DEV_07: 1 shown
+PR98CM devnode PR98\CHILD\0000 result 0 status 19086ace problem 0
+PR98CM devnode ROOT\*PR98ANC\0000 result 0 status 19886acf problem 0
+PR98CM devnode ROOT\*PR98NAM\0000 result 0 status 088006a5 problem 2
+PR98CM walk PR98: 3 shown
+-- R6B
+PR98CM disable PCI\VEN_1B36&DEV_0011&SUBSYS_11001AF4&REV_01\BUS_00&DEV_07&FUNC_00 result 0
+-- R6C
+PR98CM sleep 12
+PR98CM devnode PCI\VEN_1B36&DEV_0011&SUBSYS_11001AF4&REV_01\BUS_00&DEV_07&FUNC_00 result 0 status 199866c6 problem 22
+PR98CM walk BUS_00&DEV_07: 1 shown
+PR98CM devnode PR98\CHILD\0000 result 0 status 19086ac6 problem 0
+PR98CM devnode ROOT\*PR98ANC\0000 result 0 status 19886acf problem 0
+PR98CM devnode ROOT\*PR98NAM\0000 result 0 status 088006a5 problem 2
+PR98CM walk PR98: 3 shown
+-- R6D
+PR98CM enable PCI\VEN_1B36&DEV_0011&SUBSYS_11001AF4&REV_01\BUS_00&DEV_07&FUNC_00 result 0
+-- R6E
+PR98CM sleep 20
+PR98CM devnode PCI\VEN_1B36&DEV_0011&SUBSYS_11001AF4&REV_01\BUS_00&DEV_07&FUNC_00 result 0 status 19986ace problem 0
+PR98CM walk BUS_00&DEV_07: 1 shown
+PR98CM devnode PR98\CHILD\0000 result 0 status 19086ace problem 0
+PR98CM devnode ROOT\*PR98ANC\0000 result 0 status 19886acf problem 0
+PR98CM devnode ROOT\*PR98NAM\0000 result 0 status 088006a5 problem 2
+PR98CM walk PR98: 3 shown

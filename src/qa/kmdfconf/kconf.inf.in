@@ -1,0 +1,71 @@
+; kconf.inf: the KMDF conformance client's INF, filled in by pkg_kconf.py
+; (@MINOR@ the KMDF minor, @MM@ its two digits as the coinstaller names it,
+; @VER@ the DriverVer value). Class System, hardware id @HWID@.
+;
+; Copyright (c) 2026 Retro Driver Consortium.
+; Contributors: ages2001 and yeokm1.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=@VER@
+CatalogFile=@CAT@.cat
+
+[DestinationDirs]
+DefaultDestDir=12
+CoInstaller_CopyFiles=11
+
+[SourceDisksNames]
+1=%DiskName%
+
+[SourceDisksFiles]
+@SYS@.SYS=1
+WdfCoInstaller010@MM@.dll=1
+
+[Manufacturer]
+%Mfg%=Mfg,NTx86
+
+[Mfg.NTx86]
+%DevName%=Install,@HWID@
+
+[Install.NT]
+CopyFiles=Drv_CopyFiles
+
+[Drv_CopyFiles]
+@SYS@.SYS
+
+[Install.NT.Services]
+AddService=@SVC@,0x00000002,Service_Inst
+
+[Service_Inst]
+DisplayName=%SvcName%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\@SYS@.SYS
+
+[Install.NT.CoInstallers]
+AddReg=CoInstaller_AddReg
+CopyFiles=CoInstaller_CopyFiles
+
+[CoInstaller_CopyFiles]
+WdfCoInstaller010@MM@.dll
+
+[CoInstaller_AddReg]
+HKR,,CoInstallers32,0x00010000,"WdfCoInstaller010@MM@.dll,WdfCoInstaller"
+
+[Install.NT.Wdf]
+KmdfService=@SVC@, Wdf_Inst
+
+[Wdf_Inst]
+KmdfLibraryVersion=1.@MINOR@
+
+[Strings]
+Provider="Retro Driver Consortium"
+Mfg="Retro Driver Consortium"
+DevName="KMDF conformance client"
+SvcName="@DISP@"
+DiskName="KMDF conformance client"

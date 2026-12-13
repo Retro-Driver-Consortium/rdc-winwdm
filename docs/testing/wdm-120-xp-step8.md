@@ -122,9 +122,9 @@ No MSVC build or guest replay was run for this checkpoint.
 
 | Guest profiles | Required positive markers | Refusals to judge |
 |---|---|---|
-| 95 retail, 95 OSR2 | `WWXPRTL: failures=0` and `WWXPUP: failures=0` with option off and on. `WWXPNLS: failures=0` with option on. | `WWXPNLS.SYS` with option off must report an unresolved new case-insensitive import. `WWXPDIV.SYS` must report unresolved `RtlLargeIntegerDivide` in both modes. Refused loads must emit no probe marker. |
+| 95 retail, 95 OSR2 | `WWXPRTL: failures=0` and `WWXPUP: failures=0` with option off and on. `WWXPNLS: failures=0` with option on. Since record 0090, `WWXPDIV: failures=0` and `WWXPDVF: failures=0` with option off and on (the divide is WINWDM's, record 0094). | `WWXPNLS.SYS` with option off must report an unresolved new case-insensitive import. Refused loads must emit no probe marker. |
 | NT 3.1, 3.50, 3.51, 4.0 hosted | `WWXPRTL: failures=0`, `WWXPNLS: failures=0` and `WWXPDIV: failures=0` with option off. | Check native divide and the optional remainder. |
-| 98 FE, 98 SE, Me with supplement | `WWXPRTL: failures=0` with option off and on. `WWXPNLS: failures=0` and `WWXPUP: failures=0` with option on. | `WWXPNLS.SYS` and `WWXPUP.SYS` with option off must report an unresolved case import. `WWXPDIV.SYS` must report unresolved `RtlLargeIntegerDivide` in both modes. Refused loads must emit no probe marker. |
+| 98 FE, 98 SE, Me with supplement | `WWXPRTL: failures=0` with option off and on. `WWXPNLS: failures=0` and `WWXPUP: failures=0` with option on. Since record 0090, `WWXPDIV: failures=0` and `WWXPDVF: failures=0` with option off and on (the supplement's divide, its zero divisor raised through the system's `ExRaiseStatus`). | `WWXPNLS.SYS` and `WWXPUP.SYS` with option off must report an unresolved case import. Refused loads must emit no probe marker. |
 | 2000 RTM, SP1, SP3, SP4, adopted | `WWXPRTL: failures=0`, `WWXPNLS: failures=0` and `WWXPDIV: failures=0` with option off and on. | Check the driver was adopted and that its relevant IAT addresses use native providers. |
 | XP SP3 reference | `WWXPDIV: failures=0` and `WWXPDVF: failures=0` from the static kernel export. | The fault probe checks the zero-divisor status under an exception handler and an untouched remainder. |
 

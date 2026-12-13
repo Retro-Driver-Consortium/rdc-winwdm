@@ -107,16 +107,77 @@ static void arrival_retry(void *eloop_ctx, void *timeout_ctx)
  * upstream initializes its address and WPA state from it. Until the list
  * holds it, the arrival waits and the read is tried again every second; a
  * withdrawal or the end cancels it. */
+/* The NT family's return (record 0036, section 3.11): the binding the door
+ * gave the session back to is read from the session itself (HOLDING), not
+ * matched by address; its writes stay held at the door until that binding
+ * passes the gate and is resumed by its own generation. Withdrawn again
+ * meanwhile: dormant still. Anything else (the binding unreadable, the gate
+ * refusing, the resume refused): fenced and released. */
+static unsigned long return_holding(void *ctx, unsigned long *generation)
+{
+    WKN_WPA_HOLDING_REPLY holding;
+    unsigned long result = WkWpaLinkHolding(&WkWpaPortLink, &holding);
+    (void) ctx;
+    if (result != WKN_WPA_OK)
+        return result;
+    /* the binding given back is the one asked about and written to */
+    WkWpaPortAdapter.Number = holding.Adapter;
+    os_memcpy(WkWpaPortAdapter.Current, holding.Current, 6);
+    WkWpaPortLink.Adapter = holding.Adapter;
+    os_memcpy(WkWpaPortLink.Current, holding.Current, 6);
+    *generation = holding.Generation;
+    return WKN_WPA_OK;
+}
+static int return_gate(void *ctx)
+{
+    (void) ctx;
+    WkWpaPortLink.Withdrawn = 0;
+    return !WkWpaPortLink.Gate || WkWpaPortLink.Gate(WkWpaPortLink.GateCtx);
+}
+static unsigned long return_resume(void *ctx, unsigned long generation)
+{
+    (void) ctx;
+    return WkWpaLinkResume(&WkWpaPortLink, generation);
+}
+static const WKWZC_RETURN_OPS return_ops = { return_holding, return_gate, return_resume };
+
+static int port_return(void)
+{
+    switch (WkWzcReturn(&return_ops, NULL)) {
+    case WKWZC_RETURN_RESUMED:
+        return 1;
+    case WKWZC_RETURN_DORMANT:
+        WkWpaPortLink.Withdrawn = 1;
+        return 0;
+    default:
+        WkWpaTrace("returned adapter released", "binding or ownership", 0, 0, 0);
+        WkWpaPortRelease();
+        return 0;
+    }
+}
+
 static void port_arrival(struct wpa_driver_ndis_data *drv)
 {
-    if (WkWpaLinkRefresh(&WkWpaPortLink) != WKN_WPA_OK) {
-        eloop_register_timeout(1, 0, arrival_retry, drv, NULL);
-        return;
+    if (WkWpaHolds()) {
+        if (!port_return())
+            return;
+    } else {
+        /* Windows 95, 98, ME, NT 3.1 to 4.0 and 2000: the adapter found
+         * again by its permanent address, as before, then the gate asked
+         * (it refuses, and releases the adapter, only where Wireless Zero
+         * Configuration manages it). */
+        if (WkWpaLinkRefresh(&WkWpaPortLink) != WKN_WPA_OK) {
+            eloop_register_timeout(1, 0, arrival_retry, drv, NULL);
+            return;
+        }
+        /* the served adapter's record follows it, for the list's "served"
+         * mark and the next open */
+        WkWpaPortAdapter.Number = WkWpaPortLink.Adapter;
+        os_memcpy(WkWpaPortAdapter.Current, WkWpaPortLink.Current, 6);
+        WkWpaPortLink.Withdrawn = 0;
+        if (WkWpaPortLink.Gate && !WkWpaPortLink.Gate(WkWpaPortLink.GateCtx))
+            return;
     }
-    /* the served adapter's record follows it, for the list's "served" mark
-     * and the next open */
-    WkWpaPortAdapter.Number = WkWpaPortLink.Adapter;
-    os_memcpy(WkWpaPortAdapter.Current, WkWpaPortLink.Current, 6);
     /* Upstream reopens its Packet32 adapter on arrival. The door session
      * already survived withdrawal and must stay the same. */
     WkWpaPortReopening = 1;
@@ -178,6 +239,7 @@ void wpa_driver_ndis_event_pipe_cb(void *eloop_data, void *user_data)
         if (actions & WKWPA_ACT_NEW_EPOCH)
             WkWpaLinkEpoch(&WkWpaPortLink);
         if (actions & WKWPA_ACT_REMOVAL) {
+            WkWpaPortLink.Withdrawn = 1;   /* the door's own word: kept dormant */
             eloop_cancel_timeout(arrival_retry, drv, NULL);
             wpa_driver_ndis_event_adapter_removal(drv);
         }

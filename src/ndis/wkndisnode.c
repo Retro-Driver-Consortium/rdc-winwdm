@@ -39,6 +39,12 @@ VOID NTAPI WkNdisNodes(VOID)
     wanted = TRUE;
 }
 
+/* TRUE once WINWDM.386 asked for the nodes: on Windows 95 only. */
+BOOLEAN WkNdisNodesWanted(VOID)
+{
+    return wanted;
+}
+
 static BOOLEAN sameAddress(const UCHAR *a, const UCHAR *b)
 {
     unsigned i;
@@ -66,6 +72,11 @@ void WkNdisNodeReady(WKN_ADAPTER *a)
             DbgPrint("wkndis: no device for the adapter's node\n");
             return;
         }
+        if (!WkNdisTrackDevice(pdo)) {
+            IoDeleteDevice(pdo);
+            DbgPrint("wkndis: no record for the adapter's node\n");
+            return;
+        }
         KeAcquireSpinLock(&nodeLock, &old);
         for (i = 0; i < NODE_MAX && table[i].Fdo; ++i) ;
         if (i < NODE_MAX) {
@@ -76,7 +87,7 @@ void WkNdisNodeReady(WKN_ADAPTER *a)
         }
         KeReleaseSpinLock(&nodeLock, old);
         if (i == NODE_MAX) {
-            IoDeleteDevice(pdo);
+            WkNdisDeleteHostDevice(pdo);
             DbgPrint("wkndis: no room for the adapter's node\n");
             return;
         }
@@ -150,7 +161,7 @@ void WkNdisNodeParentRemoved(WKN_ADAPTER *a)
             table[i].Present = FALSE;
         }
     KeReleaseSpinLock(&nodeLock, old);
-    for (i = 0; i < n; ++i) IoDeleteDevice(gone[i]);
+    for (i = 0; i < n; ++i) WkNdisDeleteHostDevice(gone[i]);
 }
 
 /* A copy of text with two terminating zeros, so that it reads as a string
@@ -258,7 +269,7 @@ BOOLEAN WkNdisNodeDispatch(PDEVICE_OBJECT device, PIRP irp, NTSTATUS *result)
     }
     irp->IoStatus.Status = s;
     IoCompleteRequest(irp, IO_NO_INCREMENT);
-    if (drop) IoDeleteDevice(device);
+    if (drop) WkNdisDeleteHostDevice(device);
     *result = s;
     return TRUE;
 }

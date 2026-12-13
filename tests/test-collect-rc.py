@@ -17,6 +17,7 @@ import importlib.util
 import io
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -27,6 +28,7 @@ spec = importlib.util.spec_from_file_location("collect_rc",
                                               os.path.join(ROOT, "src", "installer", "collect_rc.py"))
 cr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cr)
+from route0150 import CLAIM, IMAGES, identity
 
 LEFT_OUT = ["hostctl.obj", "WKNDIS.exp", "WKNDIS.lib", "HOSTCTL.map", "hmath_test.exe", "wkcc_test.exe",
             "msvc-logs/x.log", "NT3/W100.map", "WIN95/PORTCLS.lib", "kitload/WINWDM.map", "fsdiag/WINWDM.map",
@@ -96,8 +98,51 @@ class CollectRc(unittest.TestCase):
         self.assertIn("WKNDIS95.INF", got)
         self.assertEqual(len(got), len(cr.REQUIRED) + 3 + 1 + 1)
 
+    def write_route_images(self):
+        write(self.build, CLAIM, b"route\n")
+        for name in IMAGES:
+            data = name.encode("ascii")
+            write(self.build, name, data)
+            write(self.build, name + ".ROUTE", identity("route", data).encode("ascii"))
+
+    def desktop_setup(self, images=IMAGES):
+        blocks = [b"header", *[name.encode("ascii") for name in images]]
+        setup = b"\xef\xbe\xad\xdeNullsoftInst" + bytes(8)
+        return setup + b"".join(struct.pack("<I", len(data)) + data for data in blocks)
+
+    def test_route_images_are_collected_together(self):
+        self.write_route_images()
+        out = os.path.join(self.tmp, "rc")
+        code, _, error = self.run_main("--out", out)
+        self.assertEqual(code, 0, error)
+        self.assertTrue(set(IMAGES).issubset(self.names(out)))
+        self.assertFalse(any(name.endswith(".ROUTE") for name in self.names(out)))
+        write(self.build, "DESKTOP/SETUP.EXE", self.desktop_setup(IMAGES[:-1]))
+        code, _, error = self.run_main("--out", out)
+        self.assertEqual(code, 1)
+        self.assertIn("lacks the current N51/WKN6R.SYS payload", error)
+        write(self.build, IMAGES[0], b"stale layer")
+        code, _, error = self.run_main("--out", out)
+        self.assertEqual(code, 1)
+        self.assertIn("lacks a matching route 0150 build receipt", error)
+
+    def test_desktop_requires_claim_and_images(self):
+        write(self.build, "DESKTOP/SETUP.EXE", self.desktop_setup())
+        out = os.path.join(self.tmp, "rc")
+        code, _, error = self.run_main("--out", out)
+        self.assertEqual(code, 1)
+        self.assertIn("lacks a release route 0150 claim", error)
+        self.assertFalse(os.path.exists(out))
+
+        write(self.build, CLAIM, b"route\n")
+        code, _, error = self.run_main("--out", out)
+        self.assertEqual(code, 1)
+        self.assertIn("lacks a matching route 0150 build receipt", error)
+        self.assertFalse(os.path.exists(out))
+
     def test_desktop_present(self):
-        files = {"DESKTOP/SETUP.EXE": b"desktop setup",
+        self.write_route_images()
+        files = {"DESKTOP/SETUP.EXE": self.desktop_setup(),
                  "DESKTOP/INFO.EXE": b"desktop info"}
         for name, data in files.items():
             write(self.build, name, data)
@@ -113,7 +158,7 @@ class CollectRc(unittest.TestCase):
             with open(os.path.join(out, *name.split("/")), "rb") as f:
                 self.assertEqual(f.read(), data)
             self.assertIn("%s\t%d\t%s" % (name, len(data), hashlib.sha256(data).hexdigest()), rows)
-        self.assertEqual(len(rows), len(cr.REQUIRED) + 3 + 1 + len(files))
+        self.assertEqual(len(rows), len(cr.REQUIRED) + 3 + 1 + len(files) + len(IMAGES))
 
     def test_desktop_absent(self):
         out = os.path.join(self.tmp, "rc")
@@ -212,7 +257,8 @@ class CollectRc(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_out_inside_a_collected_folder(self):
-        write(self.build, "DESKTOP/SETUP.EXE", b"desktop setup")
+        self.write_route_images()
+        write(self.build, "DESKTOP/SETUP.EXE", self.desktop_setup())
         for sub in ("NT3", "kitload", "DESKTOP"):
             before = self.names(self.build)
             code, so, se = self.run_main("--build", self.build, "--out", os.path.join(self.build, sub))

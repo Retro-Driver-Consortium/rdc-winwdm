@@ -14,14 +14,23 @@
 #include "vxd_vmm.h"
 
 BOOLEAN WkPnpDevnodeHostedBy(WK_DEVNODE devnode, PDRIVER_OBJECT driver);
+/* Callback passed to the Windows 95 NDIS host. */
+void WkPnpQueryControllerIrqs(void *pdo, unsigned *connected);
 
 #ifdef WK_HOST_TEST
 BOOLEAN WkPnpTestStartWaitContextAvailable(VOID);
+ULONG WkPnpTestDeviceState(PDEVICE_OBJECT pdo);
+LONG WkPnpTestBusy(PDEVICE_OBJECT pdo);
+ULONG WkPnpTestHeldIrps(VOID);
+VOID WkPnpTestBeginShutdown(VOID);
+VOID WkPnpTestOweRemoval(PDEVICE_OBJECT pdo, BOOLEAN serve);
 #endif
 
 /* A CM_RESOURCE_LIST for config on bus, raw or translated; the bytes it
  * needs (0 when config holds no resource, NT's "no resources"). Written
  * only when bytes is large enough. */
+VOID WkPnpTranslateInterrupt(const WK_CMCONFIG *config, ULONG index, BOOLEAN translated,
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR result);
 ULONG WkPnpBuildResources(const WK_CMCONFIG *config, ULONG bus, BOOLEAN translated,
     PCM_RESOURCE_LIST list, ULONG bytes);
 

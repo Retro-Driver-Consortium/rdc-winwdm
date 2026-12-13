@@ -7,6 +7,9 @@ import argparse
 from collections import Counter, defaultdict
 import csv
 import hashlib
+import signal
+import subprocess
+import tempfile
 from pathlib import Path
 
 from wdxp_step1_manifest import DATA, PROFILES, ROOT
@@ -15,6 +18,8 @@ from wdxp_step3_manifest import IMPORTS_SHA256, output, providers
 from wdxp_step4_manifest import default, option
 from xp_surface import mkw120stub, native_cover, nt_cover, source_tables, wdm
 import wkw120list
+from vmm_entry_test import body
+from wdxp_step1_alter import CC, FLAGS
 
 KERNEL = "ntoskrnl.exe"
 COPY, PARSE, BITMAP, NEGATE, DIVIDE = (
@@ -33,6 +38,31 @@ def source(file):
     return (SRC / file).read_text(encoding="ascii")
 
 
+def check_resolver(loader):
+    lookup = body(loader, "WkLoaderLookup")
+    with tempfile.TemporaryDirectory() as temp:
+        directory = Path(temp)
+        include = directory / "wdxp_upcase_resolver.inc"
+        image = directory / "resolver"
+        option_regression = (
+            "a = WkRtl95UnicodeLookup(name, optedIn);\n            if (a) return !halModule ? a : NULL;",
+            "a = WkRtl95UnicodeLookup(name, optedIn);\n            if (a && optedIn) return !halModule ? a : NULL;",
+        )
+        for altered in (False, True):
+            actual = lookup.replace(*option_regression) if altered else lookup
+            assert not altered or actual != lookup
+            include.write_text("PVOID WkLoaderLookup(const char *module, const char *name) {"
+                               + actual + "}\n", encoding="ascii")
+            subprocess.run([*CC, *FLAGS, "-I" + str(directory),
+                            str(SRC / "qa/wdxp_upcase_resolver_test.c"), "-o", str(image)],
+                           check=True, timeout=30)
+            result = subprocess.run([image], cwd=directory, capture_output=True, text=True, timeout=10)
+            if altered:
+                assert result.returncode == -signal.SIGABRT and "RtlUpcaseUnicodeChar" in result.stderr
+            else:
+                result.check_returncode()
+
+
 def capability(baseline, nt_exports):
     tables = source_tables([SRC / p for p in ("kernel/wdmrtl.c", "kernel/wdmext.c",
                                              "kernel/vxd_reg.c")], wdm.VMM_KINDS)
@@ -42,18 +72,23 @@ def capability(baseline, nt_exports):
     assert tables["WkRtlXpApproximateExports"] == FOLDING
     assert not any(DIVIDE in table for table in tables.values())
     loader = source("kernel/vxd_loader.c")
-    assert loader.index("WkLoaderLookupTables(stage2Exports") < loader.index("WkRtlXpApproximateLookup")
+    lookup = source("kernel/vxd_lookup.c").split("PVOID WkLoaderLookupWdm(", 1)[1]
+    assert "WkLoaderLookupTables(base, optedIn, name)" in lookup.split("\n}", 1)[0]
+    assert loader.index("WkLoaderLookupWdm(stage2Exports") < loader.index("WkRtlXpApproximateLookup")
     assert "WkRtlXpApproximateLookup(name, optedIn)" in loader
     host = source("host/hexport.c")
     for table in ("WkRtlExports", "WkExtExports"):
-        assert host.index('real("ntoskrnl.exe", name)') < host.index(f"if ((p = lookup((const WH_EXPORT *){table}, name)))")
+        assert host.index('real("ntoskrnl.exe", name, usbdTable)') < host.index(f"if ((p = lookup((const WH_EXPORT *){table}, name)))")
     assert "return WkRtlXpApproximateLookup(name, TRUE);" in source("kernel/wkw120.c")
     for name in EXACT | FOLDING:
         entry, = [d for d in wkw120list.names() if d["name"] == name]
         assert (entry["module"], entry["library"]) == (KERNEL, "WKW120.SYS")
         assert entry["flags"] == (wkw120list.W120_XP_EXTRA |
                                   (wkw120list.W120_OPTION if name in FOLDING else 0))
-    assert DIVIDE not in {d["name"] for d in wkw120list.names()}
+    # Record 0090 added the 98 family's form with its own late detector;
+    # its states stay this step's receipt and step 13 carries the change.
+    divide, = [d for d in wkw120list.names() if d["name"] == DIVIDE]
+    assert (divide["module"], divide["library"], divide["flags"]) == (KERNEL, "WKW120.SYS", wkw120list.W120_XP_EXTRA)
     assert not {pair[1] for pair in PAIRS}.intersection(
         set(mkw120stub.supplement_names(mkw120stub.NATIVE))
         | set(mkw120stub.option_names(mkw120stub.NATIVE))
@@ -141,6 +176,7 @@ def compare(imports, baseline, previous, current, whole=False):
 
 
 def selftest(write=False, imports=None, nt_exports=None):
+    check_resolver(source("kernel/vxd_loader.c"))
     audit, baseline, previous = providers()
     for step in (1, 2, 4, 5, 6, 7):
         for row in rows(f"xp-step{step}-capabilities.csv"):

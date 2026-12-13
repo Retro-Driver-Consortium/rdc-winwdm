@@ -24,10 +24,10 @@ typedef struct { int Capture, Packets; NTSTATUS Status; } PC_IRP;
 typedef struct { unsigned DataUsed; } Header;
 typedef struct {
     LIST_ENTRY Link;
-    void *Mdl, *System;
+    void *Mdl, *System, *Mapping;
     IRP *Irp;
     Header *Header;
-    unsigned Offset, Done, Length;
+    unsigned Offset, Done, Length, Mappings;
 } PC_PACKET;
 typedef struct { unsigned Kind; } Port;
 typedef struct {
@@ -293,12 +293,11 @@ static void checkWriteNotification(int direct, int busy)
     assert(!group.References && group.Destroyed && group.ServiceState == PC_SERVICE_IDLE);
 }
 
-static void checkDelayedNotification(void)
+static void checkImmediateNotification(void)
 {
     PC_GROUP group = {0};
-    KDPC timerDpc = {groupTimerDpc, 0};
     initGroup(&group);
-    groupTimerDpc(&timerDpc, &group, NULL, NULL);
+    groupRequestService(&group);
     assert(group.Queues == 1 && !group.Passes && group.References == 2);
     dispatchDpc(&group, &group.Dpc);
     assert(group.Passes == 1 && group.References == 1 && !group.Destroyed);
@@ -322,7 +321,7 @@ int main(void)
     checkWriteNotification(1, 0);
     checkWriteNotification(0, 0);
     checkWriteNotification(0, 1);
-    checkDelayedNotification();
+    checkImmediateNotification();
     puts("PortCls MIDI: 15 cases passed (2 admission, 5 retirement, 4 removal, 4 notification).");
     return 0;
 }

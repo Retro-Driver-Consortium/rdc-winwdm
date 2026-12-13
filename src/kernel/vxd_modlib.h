@@ -4,6 +4,7 @@
  * the one already loaded, else the file of that name in WINWDM's own folder
  * (usbd.sys first in the system's folders, design record 0024), mapped and
  * linked as stage 2 maps its images, its DllInitialize called once.
+ * KMDF uses DriverEntry instead (design record 0084, section 3.2).
  * A library stays loaded for the session, as stage 2's images do (record 0004,
  * section 3.15, R3).
  *
@@ -16,6 +17,8 @@
  */
 #ifndef WINWDM_VXD_MODLIB_H
 #define WINWDM_VXD_MODLIB_H
+
+#include "wkalias.h"
 
 #define WK_LIB_NAME_CHARS 64             /* a name, its terminator included */
 #define WK_LIB_PATH_CHARS 260
@@ -36,6 +39,7 @@ typedef struct _WK_LIBRARY {
     unsigned long Size;
     unsigned long Pages;                 /* the loader's handle of the mapping */
     int State;
+    long Status;
 } WK_LIBRARY;
 
 /* What the loader gives. Allocate gives a zeroed block that is never freed
@@ -46,18 +50,25 @@ typedef struct _WK_LIBRARY {
  * check refuses. Map maps, relocates and links bytes, loading the libraries
  * it imports at depth, and returns 0 with the count of names it could not
  * link, or a failure.
- * Unmap gives a mapping back; Initialize calls a DllInitialize and returns its
- * status; Log writes one line about a library. */
+ * Unmap gives a mapping back; Initialize calls DllInitialize. StartDriver
+ * calls DriverEntry and sets started once the image's code can have run.
+ * Both return the routine's status. Log writes one line about a library.
+ * Verify, where the loader gives one, is called for a driver image after its
+ * file is read and before anything else is done with the bytes: a failure
+ * refuses the image with that status (record 0123: the own KMDF pair's size
+ * and SHA-256, checked on the bytes that are then mapped). */
 typedef struct {
     void *(*Allocate)(void *context, unsigned long bytes);
     unsigned char *(*Read)(void *context, const char *path, unsigned long limit, unsigned long *size, int *probe);
     void (*Free)(void *context, unsigned char *bytes);
     int (*Exceptions)(void *context, const unsigned char *bytes, unsigned long size);
-    long (*Map)(void *context, const unsigned char *bytes, unsigned long size, unsigned depth,
+    long (*Map)(void *context, const char *path, const unsigned char *bytes, unsigned long size, unsigned depth,
         unsigned char **base, unsigned long *mappedSize, unsigned long *pages, unsigned long *missing);
     void (*Unmap)(void *context, unsigned long pages);
     long (*Initialize)(void *context, const WK_LIBRARY *library, void *routine);
     void (*Log)(void *context, const char *library, const char *what);
+    long (*StartDriver)(const WK_LIBRARY *library, void *entry, int *started);
+    long (*Verify)(void *context, const char *name, const unsigned char *bytes, unsigned long size);
 } WK_LIB_CALLS;
 
 static __inline int WkLibLower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
@@ -117,6 +128,19 @@ static __inline unsigned long WkLibGet32(const unsigned char *p)
     return p[0] | ((unsigned long)p[1] << 8) | ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
 }
 static __inline unsigned long WkLibGet16(const unsigned char *p) { return p[0] | ((unsigned long)p[1] << 8); }
+
+/* PE/COFF Machine and PE32 AddressOfEntryPoint. The RVA is checked
+ * against the mapped image before it is called. */
+static __inline unsigned long WkLibDriverEntry(const unsigned char *bytes, unsigned long size)
+{
+    unsigned long pe;
+    if (size < 0x40 || WkLibGet16(bytes) != 0x5A4D) return 0;
+    pe = WkLibGet32(bytes + 0x3c);
+    if (pe > size || size - pe < 44 || WkLibGet32(bytes + pe) != 0x4550 ||
+        WkLibGet16(bytes + pe + 4) != 0x014c || WkLibGet16(bytes + pe + 20) < 20 ||
+        WkLibGet16(bytes + pe + 24) != 0x010b) return 0;
+    return WkLibGet32(bytes + pe + 40);
+}
 
 /* Whether the NUL-terminated string at rva lies inside the image. */
 static __inline int WkLibStringInside(const unsigned char *base, unsigned long size, unsigned long rva)
@@ -186,6 +210,15 @@ static __inline unsigned long WkLibSystemFolder(char *out, unsigned long capacit
     return n;
 }
 
+/* The library file opened first for an import of name: its rdc-prefixed
+ * stand-in from the shared alias table (wkalias.h; rdccng.sys for cng.sys,
+ * design record 0116), else name itself. The import name is the fallback. */
+static __inline const char *WkLibFileFor(const char *name)
+{
+    const char *file = WkAliasFile(name);
+    return file ? file : name;
+}
+
 /* The folders an import of name is looked for in, in order, into list,
  * ended by 0 (design record 0024, question 144): usbd.sys in the system's
  * SYSTEM32\DRIVERS, then SYSTEM, where the USB supplement's copy and
@@ -212,6 +245,34 @@ static __inline WK_LIBRARY *WkLibFind(WK_LIBRARY *list, const char *name)
     return 0;
 }
 
+/* Whether an alias file was looked for and found in none of its folders,
+ * so that the import name is tried next; a file there but refused is not
+ * passed over (question 143's rule). */
+static __inline int WkLibAliasAbsent(WK_LIBRARY *list, const char *file)
+{
+    const WK_LIBRARY *l = WkLibFind(list, file);
+    return l && l->State == WK_LIB_ABSENT;
+}
+
+/* For an import of name in an aliased pair (wkalias.h): the name of the
+ * pair's library already held, ready, being loaded or refused, the
+ * rdc-prefixed file's first, so that both names have one provider and a
+ * later import of either keeps the file chosen; 0 when the pair is not
+ * held, or held only as absent (looked for and found nowhere). */
+static __inline const char *WkLibAliasHeld(WK_LIBRARY *list, const char *name)
+{
+    const char *partner = WkAliasPartner(name), *names[2];
+    unsigned i;
+    if (!partner) return 0;
+    names[0] = WkAliasFile(name) ? partner : name;      /* the rdc-prefixed file */
+    names[1] = WkAliasFile(name) ? name : partner;      /* the import name */
+    for (i = 0; i < 2; ++i) {
+        const WK_LIBRARY *l = WkLibFind(list, names[i]);
+        if (l && l->State != WK_LIB_ABSENT) return names[i];
+    }
+    return 0;
+}
+
 static __inline void WkLibCopy(char *out, unsigned long capacity, unsigned long *used, const char *text)
 {
     while (*text && *used + 1 < capacity) out[(*used)++] = *text++;
@@ -230,12 +291,12 @@ static __inline void WkLibCopy(char *out, unsigned long capacity, unsigned long 
  * recorded. A library that is being loaded is an import cycle: it is not
  * given, so the library that imports it is refused. Refusals and searches
  * that find no file are cached for the session and reported once. */
-static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, const char *const *folders,
-    unsigned depth, int mayLoad, const WK_LIB_CALLS *calls, void *context)
+static __inline WK_LIBRARY *WkLibLoadMode(WK_LIBRARY **list, const char *name, const char *const *folders,
+    unsigned depth, int mayLoad, const WK_LIB_CALLS *calls, void *context, int driverImage)
 {
     WK_LIBRARY *library = WkLibFind(*list, name);
     char path[WK_LIB_PATH_CHARS];
-    unsigned long size = 0, missing = 0, used = 0, length, i, f;
+    unsigned long size = 0, missing = 0, used = 0, length, i, f, entry = 0;
     unsigned char *bytes = 0;
     int fits = 1, probe = WK_LIB_NOT_FOUND;
     void *routine;
@@ -266,6 +327,7 @@ static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, c
     library->Size = library->Pages = 0;
     /* In the list before anything waits, so that a cycle, or a second
      * loader meanwhile, finds it. */
+    library->Status = (long)0xC0000001UL; /* STATUS_UNSUCCESSFUL */
     library->State = fits ? WK_LIB_LOADING : WK_LIB_REFUSED;
     library->Next = *list;
     *list = library;
@@ -278,6 +340,7 @@ static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, c
     }
     if (!bytes) {
         library->State = probe == WK_LIB_NOT_FOUND ? WK_LIB_ABSENT : WK_LIB_REFUSED;
+        if (probe == WK_LIB_NOT_FOUND) library->Status = (long)0xC0000034UL; /* STATUS_OBJECT_NAME_NOT_FOUND */
         if (probe == WK_LIB_OPEN_FAILED) calls->Log(context, name, "could not open its file: refused");
         else if (probe == WK_LIB_FOUND && folders[1]) calls->Log(context, name, "found and not read whole (empty, too large or a short read): refused");
         else if (probe == WK_LIB_NOT_FOUND && WkLibSameName(name, "usbd.sys"))
@@ -294,20 +357,56 @@ static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, c
         WkLibCopy(line, sizeof(line), &n, path);
         calls->Log(context, name, line);
     }
+    if (driverImage && calls->Verify) {
+        status = calls->Verify(context, name, bytes, size);
+        if (WK_LIB_FAILED(status)) {
+            calls->Free(context, bytes);
+            library->Status = status;
+            library->State = WK_LIB_REFUSED;
+            calls->Log(context, name, "its size or SHA-256 is not the active build's: refused");
+            return 0;
+        }
+    }
+    if (driverImage && !(entry = WkLibDriverEntry(bytes, size))) {
+        calls->Free(context, bytes);
+        library->Status = (long)0xC000007BUL; /* STATUS_INVALID_IMAGE_FORMAT */
+        library->State = WK_LIB_REFUSED;
+        calls->Log(context, name, "not an x86 driver image with an entry point: refused");
+        return 0;
+    }
     if (calls->Exceptions(context, bytes, size)) {
         calls->Free(context, bytes);
         library->State = WK_LIB_REFUSED;
+        library->Status = (long)0xC00000BBUL; /* STATUS_NOT_SUPPORTED */
         calls->Log(context, name, "uses structured exceptions: refused");
         return 0;
     }
-    status = calls->Map(context, bytes, size, depth + 1, &library->Base, &library->Size, &library->Pages, &missing);
+    status = calls->Map(context, path, bytes, size, depth + 1, &library->Base, &library->Size, &library->Pages, &missing);
     calls->Free(context, bytes);
-    if (WK_LIB_FAILED(status) || missing) {
+    if (WK_LIB_FAILED(status) || missing || (driverImage && entry >= library->Size)) {
         if (!WK_LIB_FAILED(status)) calls->Unmap(context, library->Pages);
         library->Base = 0;
         library->State = WK_LIB_REFUSED;
-        calls->Log(context, name, WK_LIB_FAILED(status) ? "not a valid image: refused" : "has names it imports that cannot be linked: refused");
+        library->Status = WK_LIB_FAILED(status) ? status : missing ? (long)0xC000007AUL : (long)0xC000007BUL;
+        calls->Log(context, name, missing ? "has names it imports that cannot be linked: refused" : "not a valid image: refused");
         return 0;
+    }
+    if (driverImage) {
+        int started = 0;
+        status = calls->StartDriver(library, library->Base + entry, &started);
+        library->Status = status;
+        if (WK_LIB_FAILED(status)) {
+            if (!started) {
+                calls->Unmap(context, library->Pages);
+                library->Base = 0;
+            }
+            library->State = WK_LIB_REFUSED;
+            calls->Log(context, name, "DriverEntry failed: refused");
+            return 0;
+        }
+        library->State = WK_LIB_READY;
+        calls->Log(context, name, "loaded, DriverEntry succeeded");
+        return library;
     }
     routine = WkLibExport(library->Base, library->Size, "DllInitialize", 0, 0, &forwarded);
     if (forwarded) {
@@ -327,9 +426,97 @@ static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, c
             return 0;
         }
     }
+    library->Status = 0;
     library->State = WK_LIB_READY;
     calls->Log(context, name, routine ? "loaded, DllInitialize succeeded" : "loaded, no DllInitialize");
     return library;
+}
+
+static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, const char *const *folders,
+    unsigned depth, int mayLoad, const WK_LIB_CALLS *calls, void *context)
+{
+    return WkLibLoadMode(list, name, folders, depth, mayLoad, calls, context, 0);
+}
+
+
+#define WK_KMDF_LOADER "wdfldr.sys"
+#define WK_KMDF_LIBRARY "wdf01000.sys"
+#define WK_KMDF_SERVICE "System\\CurrentControlSet\\Services\\Wdf01000"
+/* The own pair's library service (record 0101, section 7, item 1; record
+ * 0123): its image is the active build's WDF01000.SYS, never an ImagePath. */
+#define WK_KMDF_OWN_SERVICE "System\\CurrentControlSet\\Services\\WkWdf01000"
+
+static __inline int WkLibKmdfFolder(char *out, const char *kit)
+{
+    unsigned long used;
+    int drive;
+    if (!kit || !kit[0]) return 0;
+    drive = WkLibLower((unsigned char)kit[0]);
+    if (drive < 'a' || drive > 'z' || kit[1] != ':' || kit[2] != '\\') return 0;
+    used = WkLibSystemFolder(out, WK_LIB_PATH_CHARS, kit, "WKWDF\\");
+    return used && used + sizeof(WK_KMDF_LIBRARY) <= WK_LIB_PATH_CHARS;
+}
+
+static __inline int WkLibPrefix(const char **text, const char *prefix)
+{
+    const char *p = *text;
+    for (; *prefix; ++prefix, ++p)
+        if (WkLibLower((unsigned char)*p) != WkLibLower((unsigned char)*prefix)) return 0;
+    *text = p;
+    return 1;
+}
+
+static __inline WK_LIBRARY *WkLibKmdfImage(WK_LIBRARY **list, const char *name, const char *folder,
+    unsigned depth, int mayLoad, const WK_LIB_CALLS *calls, void *context)
+{
+    const char *folders[2];
+    folders[0] = folder;
+    folders[1] = 0;
+    return WkLibLoadMode(list, name, folders, depth, mayLoad, calls, context, 1);
+}
+
+typedef long (*WK_KMDF_IMAGE_PATH)(void *context, char *path, unsigned long capacity);
+
+/* The service key can be absolute NT form or relative to HKLM. The actual
+ * file read is always the kit's fixed DOS path, never a path from the key.
+ * One route per boot (record 0101, question 787): on the own route only the
+ * kit's WkWdf01000 is served and no ImagePath is read; on Microsoft's route
+ * only Wdf01000 (record 0123). */
+static __inline long WkLibKmdfService(WK_LIBRARY **list, int enabled, int own, const char *service, const char *folder,
+    int mayLoad, int unload, WK_KMDF_IMAGE_PATH imagePath, const WK_LIB_CALLS *calls, void *context)
+{
+    char path[WK_LIB_PATH_CHARS];
+    const char *p;
+    WK_LIBRARY *library;
+    long status;
+    if (service) (void)WkLibPrefix(&service, "\\Registry\\Machine\\");
+    if (!enabled || !service || !WkLibSameName(service, own ? WK_KMDF_OWN_SERVICE : WK_KMDF_SERVICE))
+        return (long)0xC00000BBUL; /* STATUS_NOT_SUPPORTED */
+    library = WkLibFind(*list, WK_KMDF_LIBRARY);
+    /* The loader has no rundown for resident driver objects and callbacks. */
+    if (library && library->State == WK_LIB_READY) {
+        if (unload) return (long)0xC0000010UL; /* STATUS_INVALID_DEVICE_REQUEST */
+        return (long)0xC000010EUL; /* STATUS_IMAGE_ALREADY_LOADED */
+    }
+    if (unload) return (long)0xC0000034UL; /* STATUS_OBJECT_NAME_NOT_FOUND */
+    if (!mayLoad || !folder || !folder[0]) return (long)0xC00000BBUL;
+    if (library) return library->Status;
+    if (own) {
+        library = WkLibKmdfImage(list, WK_KMDF_LIBRARY, folder, 0, mayLoad, calls, context);
+        if (library) return 0;
+        library = WkLibFind(*list, WK_KMDF_LIBRARY);
+        return library ? library->Status : (long)0xC000009AUL; /* STATUS_INSUFFICIENT_RESOURCES */
+    }
+    status = imagePath(context, path, sizeof(path));
+    if (WK_LIB_FAILED(status)) return status;
+    p = path;
+    (void)WkLibPrefix(&p, "\\??\\");
+    if (!WkLibPrefix(&p, folder) || !WkLibSameName(p, WK_KMDF_LIBRARY))
+        return (long)0xC00000BBUL;
+    library = WkLibKmdfImage(list, WK_KMDF_LIBRARY, folder, 0, mayLoad, calls, context);
+    if (library) return 0;
+    library = WkLibFind(*list, WK_KMDF_LIBRARY);
+    return library ? library->Status : (long)0xC000009AUL; /* STATUS_INSUFFICIENT_RESOURCES */
 }
 
 /* A library looked for in one folder alone, WINWDM's own (record 0020). */

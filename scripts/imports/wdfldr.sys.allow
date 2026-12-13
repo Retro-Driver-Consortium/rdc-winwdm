@@ -1,0 +1,21 @@
+# wdfldr.sys.allow: the own KMDF loader (design record 0101, section 7, item 1; src/kmdf/ldr).
+# Every row is the image's import as the MSVC 6.0 build makes it. ZwLoadDriver is the default way the library and a class library are loaded, as Microsoft's loader loads them and as the hosted routes must serve it (a route that maps the images itself gives a table through WdfLdrQueryInterface and the call is not made); no ZwUnloadDriver is imported, the 9x systems having none.
+# systems: w2k-rtm w2k-sp1 w2k-sp3 w2k-sp4 w98fe w98se me xp-x86 w2k3-x86
+
+hal.dll!KeGetCurrentIrql
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExAllocatePoolWithTag
+ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!IoGetDeviceObjectPointer
+ntoskrnl.exe!KeGetCurrentThread
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeMutex
+ntoskrnl.exe!KeReleaseMutex
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!ObDereferenceObject
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwLoadDriver
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryValueKey

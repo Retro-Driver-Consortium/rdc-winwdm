@@ -182,7 +182,7 @@ static void testRoutines(void)
 /* The helpers, by both names. Their contract is hmath.asm's, not C's: they
  * are reached only through the harness below. */
 extern char whAllmul[], whAlldiv[], whAulldiv[], whAllrem[], whAullrem[], whAllshl[], whAllshr[], whAullshr[],
-            whAlldvrm[], whAulldvrm[];
+            whAlldvrm[], whAulldvrm[], whChkstk[];
 extern char _allmul[], _alldiv[], _aulldiv[], _allrem[], _aullrem[], _allshl[], _allshr[], _aullshr[];
 
 typedef union { WK_U64 v; struct { unsigned long lo, hi; } h; } HALVES;
@@ -337,6 +337,33 @@ static void testDvrm(const char *name, void *fn, const DIV_V *v, unsigned n)
     }
 }
 
+/* _chkstk: ESP lowered by EAX below the caller's ESP, ECX kept, each
+ * page touched (a guard page left untouched would fault the later write). */
+static unsigned long chkSize, chkBefore, chkAfter, chkEcx;
+static __declspec(naked) void chkstkProbe(void)
+{
+    __asm {
+        mov chkBefore, esp
+        mov ecx, 0x1234abcd
+        mov eax, chkSize
+        call offset whChkstk
+        mov chkAfter, esp
+        mov chkEcx, ecx
+        mov esp, chkBefore
+        ret
+    }
+}
+static void testChkstk(void)
+{
+    static const unsigned long sizes[] = { 0, 4, 0xffc, 0x1000, 0x1004, 0x3000, 0x5010 };
+    unsigned i;
+    for (i = 0; i < COUNT(sizes); ++i) {
+        chkSize = sizes[i];
+        chkstkProbe();
+        check(chkBefore - chkAfter == sizes[i] && chkEcx == 0x1234abcd, "whChkstk", i);
+    }
+}
+
 static void testHelpers(void)
 {
     static const struct { const char *name; void *named, *compiler; } same[] = {
@@ -360,6 +387,7 @@ static void testHelpers(void)
     testStackHelper("whAllrem", whAllrem, sdivV, COUNT(sdivV), 1);
     testDvrm("whAulldvrm", whAulldvrm, udivV, COUNT(udivV));
     testDvrm("whAlldvrm", whAlldvrm, sdivV, COUNT(sdivV));
+    testChkstk();
     for (i = 0; i < COUNT(shiftV); ++i) {
         const SHIFT_V *t = &shiftV[i];
         callShift(whAllshl, t->v, t->count);

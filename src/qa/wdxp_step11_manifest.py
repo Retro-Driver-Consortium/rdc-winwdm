@@ -32,7 +32,7 @@ PROBES = {
     "wwxpdsk": {"ExFreePool", "IoGetDeviceObjectPointer", "IoReadPartitionTable",
                 "ObfDereferenceObject", "RtlInitUnicodeString"},
     "wwxpdsx": {"IoReadPartitionTableEx"},
-    "wwxpfil": {"ZwOpenFile", "ZwClose", "ZwReadFile", "RtlInitUnicodeString",
+    "wwxpfil": {"ZwOpenFile", "ZwCreateFile", "ZwClose", "ZwReadFile", "ZwWriteFile", "RtlInitUnicodeString",
                 "PsCreateSystemThread", "PsTerminateSystemThread", "IoCreateDevice"},
     "wwxpseh": RAISE | {"_except_handler3"},
     "wwxpvol": {"IoVolumeDeviceToDosName", "RtlVolumeDeviceToDosName",
@@ -45,29 +45,44 @@ def check_paths():
     names = {name for _, name in PAIRS}
     for opted in (False, True):
         assert wdm.vmm_names(opted=opted) & names == {"DbgPrintEx"}
-        assert wdm.host_names(opted=opted) & names == DEBUG
+        # Record 0097 withdrew the synthetic status-bearing logger; NT 3.1 to
+        # 3.51 now get a real breakpoint with the status in EAX.
+        # Record 0090: the NT host writes IoSetSystemPartition's value itself.
+        assert wdm.host_names(opted=opted) & names == DEBUG | {"IoSetSystemPartition"}
     loader = source("kernel/vxd_loader.c")
-    assert '''        if (vmmVersion == 0x0400 && !halModule) {
+    assert '''            if (optedIn && same(name, "RtlWalkFrameChain") && WkSehNarrowed())
+                return (PVOID)WkVxdXpWalkFrameChain;
+            if (same(name, "RtlGetCallersAddress")) return (PVOID)WkVxdXpCallersAddress;
+        }
+        if (WkPlat31IsWindows95() && !halModule) {
             a = WkRtlXpApproximateLookup(name, optedIn);
             if (a) return a;
             if (optedIn) {
-                if (same(name, "ZwOpenFile")) return WkVxdXpOpenFile();
                 a = WkVxdXpRaiseLookup(name, same);
                 if (a) return a;
+                if (same(name, "ZwOpenFile")) return WkVxdXpOpenFile();
                 a = WkVxdXpDebugLookup(name, same);
                 if (a) return a;
             }
+            /* The filtered print of record 0108, as DbgPrintEx is bound. */
+            if (same(name, "vDbgPrintEx")) return WkVxdXpDebugLookup(name, same);
         }''' in loader
     seh = source("kernel/vxd_sehx.c")
     assert 'if (!WkSehBlock || !WkSehSelector) return NULL;' in seh
     for name in RAISE:
         assert f'if (same(name, "{name}")) return (PVOID)Wk{name};' in seh
     host = source("host/hexport.c")
-    assert host.index('real("ntoskrnl.exe", name)') < host.index('approximate && (p = WhXpRaiseLookup(name))')
+    assert host.index('real("ntoskrnl.exe", name, usbdTable)') < host.index('if ((p = WhXpRaiseLookup(name)))') < host.index('if (!level600 && approximate && (p = lookup(approximate, name)))')
     assert 'return address && WhSystemRoutine("ExRaiseStatus") ? address : NULL;' in source("host/hkernel2.c")
-    detector, = (r for r in wkw120list.names() if r["name"] in names)
-    assert (detector["name"], detector["module"], detector["flags"]) == (
-        "ZwOpenFile", KERNEL, wkw120list.W120_XP_EXTRA)
+    rows = [r for r in wkw120list.names() if r["name"] in names]
+    detectors = {r["name"]: (r["module"], r["flags"]) for r in rows}
+    assert len(rows) == len(detectors), "a detector name is listed twice"
+    assert detectors == {
+        "ZwOpenFile": (KERNEL, wkw120list.W120_XP_EXTRA),
+        "DbgPrintEx": (KERNEL, wkw120list.W120_XP_EXTRA),
+        "vDbgPrintEx": (KERNEL, wkw120list.W120_XP_EXTRA),
+        "RtlGetCallersAddress": (KERNEL, wkw120list.W120_XP_EXTRA | wkw120list.W120_SE_LATER),
+    }
     stub = source("w120/wkw120stub.c")
     assert '''    if (!address && equal(module, "ntoskrnl.exe", 1) && equal(name, "IoVolumeDeviceToDosName", 0))
         return Wk120SupplementRoutine(&u);''' in stub
@@ -96,6 +111,8 @@ def capabilities(original, nt_dir):
         hosted = tuple("opt-in-partial" if name in RAISE and value == "held" else value
                        for value in old[2:6])
         later = [normalize(native[p][pair]) for p in PROFILES[6:]]
+        if name == "RtlGetCallersAddress":
+            later[1:3] = ["held"] * 2  # The default supplement landed after this checkpoint.
         if name == "ZwOpenFile":
             assert later[:3] == ["exact"] * 3
         if name == "IoVolumeDeviceToDosName":

@@ -47,7 +47,11 @@ typedef struct {
     const PKSDATARANGE *ConstrainedDataRanges;
 } KSPIN_DESCRIPTOR;
 
-typedef struct { ULONG CategoriesCount; const GUID *Categories; ULONG TopologyNodesCount; const void *TopologyNodes; ULONG TopologyConnectionsCount; const void *TopologyConnections; } KSTOPOLOGY;
+NTSTATUS NTAPI KsCreatePin(HANDLE, PKSPIN_CONNECT, ACCESS_MASK, PHANDLE);
+NTSTATUS NTAPI KsValidateConnectRequest(PIRP, ULONG, const KSPIN_DESCRIPTOR *, PKSPIN_CONNECT *);
+
+
+typedef struct { ULONG CategoriesCount; const GUID *Categories; ULONG TopologyNodesCount; const GUID *TopologyNodes; ULONG TopologyConnectionsCount; const void *TopologyConnections; const GUID *TopologyNodesNames; ULONG Reserved; } KSTOPOLOGY;
 
 #define KSPROPERTY_TYPE_GET 0x00000001
 #define KSPROPERTY_TYPE_SET 0x00000002
@@ -101,7 +105,8 @@ typedef struct { ULONG AccessFlags, DescriptionSize; KSIDENTIFIER PropTypeSet; U
 #define KSMEDIUM_STANDARD_DEVIO 0
 #define KSDATAFORMAT_ATTRIBUTES 2
 #define KSDATARANGE_ATTRIBUTES 2
-#define KSDATARANGE_REQUIRED_ATTRIBUTES 1
+#define STATIC_KSDATAFORMAT_SPECIFIER_NONE 0x0f6417d6,0xc318,0x11d0,{0xa4,0x3f,0x00,0xa0,0xc9,0x22,0x31,0x96}
+#define KSDATARANGE_REQUIRED_ATTRIBUTES 4
 #define KSFILTER_NODE MAXULONG
 #define IOCTL_KS_METHOD 0x002f000fUL
 #define IOCTL_KS_ENABLE_EVENT 0x002f0007UL
@@ -179,9 +184,15 @@ typedef struct {
 #define KSCREATE_ITEM_WILDCARD 2
 #define KSCREATE_ITEM_NOPARAMETERS 4
 #define KSCREATE_ITEM_FREEONSTOP 8
+typedef NTSTATUS (*PFNKSINTERSECTHANDLER)(PIRP, PKSP_PIN, PKSDATARANGE, PVOID);
+NTSTATUS NTAPI KsPinDataIntersection(PIRP, PKSP_PIN, PVOID, ULONG, const KSPIN_DESCRIPTOR *, PFNKSINTERSECTHANDLER);
 typedef struct { KSPROPERTY Property; ULONG NodeId, Reserved; } KSP_NODE, *PKSP_NODE;
 typedef struct { ULONG FromNode, FromNodePin, ToNode, ToNodePin; } KSTOPOLOGY_CONNECTION;
-typedef struct { ULONG Unused; } KSATTRIBUTE_LIST, KSCOMPONENTID;
+typedef struct { ULONG Size, Flags; GUID Attribute; } KSATTRIBUTE, *PKSATTRIBUTE;
+#define KSATTRIBUTE_REQUIRED 1
+typedef struct { ULONG Count; PKSATTRIBUTE *Attributes; } KSATTRIBUTE_LIST, *PKSATTRIBUTE_LIST;
+#define KSPROPERTY_ATTRIBUTES_IRP_STORAGE(Irp) ((PKSATTRIBUTE_LIST)(Irp)->Tail.Overlay.DriverContext[2])
+typedef struct { ULONG Unused; } KSCOMPONENTID;
 #define KSALLOCATOR_OPTIONF_VALID 3
 #define KSALLOCATOR_OPTIONF_SYSTEM_MEMORY 2
 #define KSALLOCATOR_REQUIREMENTF_MUST_ALLOCATE 8

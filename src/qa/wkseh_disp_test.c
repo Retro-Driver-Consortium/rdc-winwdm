@@ -59,9 +59,19 @@ void __stdcall WkRtlUnwind(void *target, void *ip, WK_SEH_RECORD *record, void *
     WkSehUnwindCore((WK_SEH_REG *)target, record, context);
 }
 
-int WkSehActive(void) { return 1; }
+static int sehActive = 1;
+int WkSehActive(void) { return sehActive; }
 
 static int unhandled;
+static unsigned int invalidEsp, previousEsp;
+static void *invalidContext;
+void WkSehInvalidContext(unsigned int esp, unsigned int previous, void *context)
+{
+    invalidEsp = esp;
+    previousEsp = previous;
+    invalidContext = context;
+    longjmp(raised, 3);
+}
 void WkSehUnhandled(WK_SEH_RECORD *record)
 {
     ++unhandled;
@@ -263,6 +273,75 @@ static NOINLINE void testNested(void)
     check((flagsB2 & WK_SEH_NESTED_CALL) && !(flagsC2 & WK_SEH_NESTED_CALL), "nested: marked nested up to b, the mark off for c");
 }
 
+/* Test CONTEXT edits through the same raise core used by the assembly. */
+enum {
+    GS = 0x8c / 4, DS = 0x98 / 4, EDI = 0x9c / 4, EAX = 0xb0 / 4,
+    EBP = 0xb4 / 4, EIP = 0xb8 / 4, CS = 0xbc / 4, FLAGS = 0xc0 / 4,
+    ESP = 0xc4 / 4, SS = 0xc8 / 4
+};
+static unsigned int continued[WK_SEH_CONTEXT_BYTES / 4], requested, targetEsp;
+
+static int __cdecl editContext(void *record, void *frame, void *context, void *dispatcher)
+{
+    unsigned int *c = context, i;
+    (void)record; (void)frame; (void)dispatcher;
+    for (i = GS; i <= SS; ++i) c[i] = 0x2000 + i;
+    c[0] = requested;
+    c[FLAGS] = 0x003fffff;
+    c[ESP] = targetEsp;
+    return WK_SEH_CONTINUE_EXECUTION;
+}
+
+static NOINLINE int raiseWithEdit(unsigned int groups, unsigned int esp)
+{
+    REG s[3];
+    WK_SEH_RECORD r = recordOf(0xe0000001u, 0);
+    unsigned int i;
+    int outcome;
+    link3(&s[0], &s[1], &s[2]);
+    s[0].Reg.Handler = (void *)editContext;
+    for (i = GS; i <= SS; ++i) continued[i] = 0x1000 + i;
+    continued[0] = 0x10007;
+    continued[ESP] = 0x8000;
+    continued[FLAGS] = 0x202;
+    requested = groups;
+    targetEsp = esp;
+    outcome = setjmp(raised);
+    if (!outcome) WkSehRaiseCore(&r, continued);
+    head = WK_SEH_END;
+    return outcome;
+}
+
+static void testRaiseContext(void)
+{
+    unsigned int i;
+    int segments = 1, integers = 1;
+    check(!raiseWithEdit(0x10007, 0x8010) && continued[EBP] == 0x2000 + EBP &&
+        continued[EIP] == 0x2000 + EIP && continued[ESP] == 0x8010, "raise: use requested control");
+    check((continued[FLAGS] & ~0x00020000U) == 0x003c0fd7,
+        "raise: mask flags, keep TF IF DF and AC, clear NT IOPL and RF");
+    check(!(continued[FLAGS] & 0x00020000U), "raise: clear VM for a three-word IRETD");
+    for (i = GS; i <= DS; ++i) segments &= continued[i] == 0x1000 + i;
+    check(segments && continued[CS] == 0x1000 + CS && continued[SS] == 0x1000 + SS,
+        "raise: retain all six selectors even with CONTEXT_SEGMENTS");
+    for (i = EDI; i <= EAX; ++i) integers &= continued[i] == 0x2000 + i;
+    check(integers, "raise: use requested integer registers");
+
+    check(!raiseWithEdit(0x10006, 0x7ffc), "raise: no bug check without CONTEXT_CONTROL");
+    check(continued[EBP] == 0x1000 + EBP && continued[EIP] == 0x1000 + EIP &&
+        continued[FLAGS] == 0x202 && continued[ESP] == 0x8000, "raise: retain original control");
+
+    check(!raiseWithEdit(0x10001, 0x8000), "raise: continue without CONTEXT_INTEGER");
+    integers = 1;
+    for (i = EDI; i <= EAX; ++i) integers &= continued[i] == 0x1000 + i;
+    check(integers, "raise: retain original integer registers");
+
+    check(!raiseWithEdit(7, 0x7ffc) && continued[ESP] == 0x8000 && continued[EAX] == 0x1000 + EAX,
+        "raise: CONTEXT groups require the i386 flag");
+    check(raiseWithEdit(0x10001, 0x7ffc) == 3 && invalidEsp == 0x7ffc &&
+        previousEsp == 0x8000 && invalidContext == continued, "raise: reject a lower ESP with CONTEXT_CONTROL");
+}
+
 /* ------------------------------------------------- the unwinding */
 
 static NOINLINE void testUnwindToTarget(void)
@@ -359,6 +438,13 @@ static NOINLINE void testRaiseStatus(void)
     unhandled = 0;
     if (!setjmp(raised)) WkExRaiseStatus(0xC0000017u);
     check(raisedCode == 0xC0000017u && (raisedFlags & WK_SEH_NONCONTINUABLE), "ExRaiseStatus: a non-continuable record of that status");
+    sehActive = 0;
+    raising = 1;
+    if (!setjmp(raised)) WkExRaiseStatus(0xC0000047u);
+    check(unhandled == 1 && raisedCode == 0xC0000047u && raisedFlags == WK_SEH_NONCONTINUABLE,
+          "ExRaiseStatus: inactive SEH sends the exact status to the unhandled path");
+    check(trail[0] == 0, "ExRaiseStatus: inactive SEH does not search the chain");
+    sehActive = 1;
 }
 
 static unsigned int probed(void (*probe)(void), int *raisedOut)
@@ -420,6 +506,7 @@ int main(void)
     testGivenRecord();
     testCollided();
     testRaiseStatus();
+    testRaiseContext();
     {
         int caught;
         unsigned int code = probed(WkExRaiseAccessViolation, &caught);

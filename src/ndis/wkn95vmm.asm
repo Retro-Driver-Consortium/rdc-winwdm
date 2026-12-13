@@ -51,6 +51,22 @@ _Wkn95GetDdb:
     pop edi
     ret
 
+%ifdef W95_NDIS_INTERRUPT
+; Drivers never define W95_NDIS_INTERRUPT (record 0091).
+; OSR2's registration failure at 4:C7F1 returns with IF clear
+; (record 0091). Preserve flags across the native stdcall.
+extern _NdisMRegisterInterrupt@28
+global _Wkn95RegisterInterrupt@28
+_Wkn95RegisterInterrupt@28:
+    pushfd
+%rep 7
+    push dword [esp+32]
+%endrep
+    call _NdisMRegisterInterrupt@28
+    popfd
+    ret 28
+%endif
+
 ; Wkn95Lock(void): the flags, then interrupts off (one processor).
 _Wkn95Lock:
     pushfd

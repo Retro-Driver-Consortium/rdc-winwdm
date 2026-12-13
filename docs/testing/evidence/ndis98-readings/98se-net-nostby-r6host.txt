@@ -1,0 +1,6 @@
+standby flag seen; run state running
+run states after the request: running
+the guest never reached standby within 120 s
+device_del flag seen; present True
+device_del: {}
+function removed by the guest: False

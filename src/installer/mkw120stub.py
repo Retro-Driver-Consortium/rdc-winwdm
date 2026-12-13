@@ -50,6 +50,8 @@ RELEASES_2000 = ("w2k-rtm", "w2k-sp1", "w2k-sp3", "w2k-sp4")
 # The stub's override table (design record 0039, section 3.4; record 0041,
 # section 4.4): every name bound to the supplement's form for the adopted
 # driver alone, whatever the system has. Their order is the table's.
+MDL_MAP_OVERRIDES = ("MmMapLockedPages", "MmMapLockedPagesSpecifyCache")
+
 OVERRIDE_NAMES = (
     "IoIsWdmVersionAvailable",
     "MmGetSystemRoutineAddress",
@@ -73,7 +75,7 @@ OVERRIDE_NAMES = (
     "IoAllocateErrorLogEntry",
     "IoWriteErrorLogEntry",
     "IoFreeErrorLogEntry",
-)
+) + MDL_MAP_OVERRIDES
 
 
 def supplement_names(path):
@@ -150,7 +152,24 @@ def usbd_lines(usbd_exp, usbd):
         convention = "__stdcall" if n is not None else "__cdecl"
         lines += ["__declspec(dllimport) void %s %s(%s);" % (convention, identifier, args)]
     lines += ["", "const WKPB_ENTRY Wk120SystemUsbd[] = {"]
-    lines += ['    { "%s", (void *)&%s },' % (n, identifiers[n]) for n in names]
+    legacy_names = (
+        "USBD_CalculateUsbBandwidth", "USBD_CreateConfigurationRequest",
+        "USBD_GetInterfaceLength", "USBD_GetUSBDIVersion",
+        "USBD_ParseConfigurationDescriptor", "USBD_RegisterHcFilter",
+    )
+    aliases = {}
+    for name in legacy_names:
+        if name in identifiers:
+            _, width = symbols[name]
+            if width is not None:
+                alias = f"_{name}@{width}"
+                if alias not in identifiers:
+                    aliases[alias] = identifiers[name]
+    lines += ['    { "%s", (void *)&%s },' % (n, identifiers[n]) for n in names if not n.startswith('_')]
+    if aliases:
+        lines.append("    /* Compatibility spellings reuse the statically imported plain stdcall cells. */")
+        lines += ['    { "%s", (void *)&%s },' % (alias, identifier) for alias, identifier in aliases.items()]
+    lines += ['    { "%s", (void *)&%s },' % (n, identifiers[n]) for n in names if n.startswith('_')]
     lines += ["};", "const unsigned long Wk120SystemUsbdCount = sizeof(Wk120SystemUsbd) / sizeof(Wk120SystemUsbd[0]);",
               "#endif", ""]
     return lines
@@ -375,7 +394,7 @@ def selftest():
         ]))
         out = Path(t) / "wkw120stubsys.c"
         got = generate(str(native), str(exp), str(lib), str(out))
-        if got != (22, 1, 1):
+        if got != (24, 1, 1):
             return "counts %r" % (got,)
         text = out.read_text(encoding="ascii")
         # The override table holds every override name, in order, and the
@@ -383,6 +402,10 @@ def selftest():
         for n in OVERRIDE_NAMES:
             if '{ "%s", (void *)&%s },' % (n, n) not in text:
                 return "override missing " + n
+        header, tail = text.split("const WKPB_ENTRY Wk120Overrides[]", 1)
+        tracked = (ROOT / "src/w120/wkw120stubsys.c").read_text(encoding="ascii")
+        if not tracked.startswith(header + "const WKPB_ENTRY Wk120Overrides[]" + tail.split("};", 1)[0] + "};"):
+            return "the tracked stub override table is not the generator's"
         if 'Wk120OverrideCount' not in text or 'Wk120SupplementCount' not in text:
             return "counts missing"
         supplement = text.split("const WKPB_ENTRY Wk120Supplement[] = {")[1].split("};")[0]
@@ -438,13 +461,14 @@ def selftest():
     wanted = set(OVERRIDE_NAMES) | set(supplement_names(NATIVE)) | set(option_names(NATIVE)) | set(PRIVATE_IMPORTS)
     if not wanted <= exported:
         return "a stub name WKW120.SYS does not export: %s" % sorted(wanted - exported)
-    for allow in ("wkw120l.sys.allow", "wkw120u.sys.allow"):
+    for allow in ("wkw120l.sys.allow", "wkw120u.sys.allow", "wkw120a.sys.allow"):
         text = (ROOT / "scripts/imports" / allow).read_text(encoding="ascii")
         if "# own: wkw120.sys" not in text.splitlines():
             return allow + " does not name wkw120.sys its own"
         listed = set(l.split("!", 1)[1] for l in text.splitlines() if l.startswith("wkw120.sys!"))
-        if listed != wanted:
-            return "%s: the wkw120.sys rows are not the stub's names: %s" % (allow, sorted(listed ^ wanted))
+        expected = wanted | {"WkW120AvsAddress"} if allow == "wkw120a.sys.allow" else wanted
+        if listed != expected:
+            return "%s: the wkw120.sys rows are not the stub's names: %s" % (allow, sorted(listed ^ expected))
     # The tracked header is the catalogs' generation.
     if ASK_OUT.read_bytes().decode("ascii") != ask_text(*asked(CATALOGS, RELEASES_2000)):
         return "src/kernel/wkw120ask.h is not the catalogs' generation"

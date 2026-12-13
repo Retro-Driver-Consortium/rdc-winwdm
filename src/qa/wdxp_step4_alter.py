@@ -64,20 +64,20 @@ def selftest():
         check(directory, "non-PCI offset read succeeds", pci[0],
               """    if ((ULONG)type != PCI_CONFIGURATION || !buffer || !validHalRequest(bus, slot, offset, length))
         return 0;
-    /* NT's answer for an empty slot:""",
+    return readHalSlot""",
               """    if ((ULONG)type == PCI_CONFIGURATION && (!buffer || !validHalRequest(bus, slot, offset, length)))
         return 0;
-    /* NT's answer for an empty slot:""",
+    return readHalSlot""",
               pci[1], flags, failure="getByOffset(EisaConfiguration, 0, slot(4, 0), buffer, 5, 7) == 0")
         check(directory, "non-PCI offset read writes before refusing", pci[0],
               """    if ((ULONG)type != PCI_CONFIGURATION || !buffer || !validHalRequest(bus, slot, offset, length))
         return 0;
-    /* NT's answer for an empty slot:""",
+    return readHalSlot""",
               """    if ((ULONG)type != PCI_CONFIGURATION && buffer && offset && length)
         ((PUCHAR)buffer)[length - 2] = 0;
     if ((ULONG)type != PCI_CONFIGURATION || !buffer || !validHalRequest(bus, slot, offset, length))
         return 0;
-    /* NT's answer for an empty slot:""",
+    return readHalSlot""",
               pci[1], flags, failure="buffer[i] == 0xee")
     entries = wkw120list.names()
     check_supplement(entries)

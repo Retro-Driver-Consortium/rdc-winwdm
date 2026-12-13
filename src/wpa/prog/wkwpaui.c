@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "wkwpaui.h"
+#include "wkwpastatewords.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -12,8 +13,8 @@
 static const char * const words[] = {
     "Open", "WEP", "WPA-Personal", "WPA2-Personal",
     "WPA3 (cannot be joined with this adapter)", "Not supported",
-    "Not connected.", "Looking for networks.", "Connecting to %s.",
-    "Connected to %s (%s, %s).", "Connected to %s (%s).",
+    WKUI_DISCONNECTED, WKUI_SCANNING, WKUI_CONNECTING_FORMAT,
+    WKUI_CONNECTED_CIPHER_FORMAT, WKUI_CONNECTED_FORMAT,
     "The NDIS layer is not running.",
     "Add and bind the protocol in the network settings, from the kit's NDIS folder.",
     "This program lacks the privilege required by the wireless adapter door.",
@@ -21,8 +22,18 @@ static const char * const words[] = {
     "This Windows lacks the system's random number service, so WPA and WPA2 networks cannot be joined. Open and WEP networks still can.",
     "The key may be wrong.", "The network did not accept the connection.",
     "The network was not found.", "Run ipconfig /renew to get an address.",
-    "Run WINIPCFG and renew to get an address."
+    "Run WINIPCFG and renew to get an address.",
+    "Windows manages this adapter: clear \"Use Windows to configure my wireless network settings\" on its Wireless Networks tab, or stop Wireless Zero Configuration.",
+    "Stop Wireless Zero Configuration",
+    "Stop the Wireless Zero Configuration service and set it to Disabled? Windows will then configure no wireless adapter until the service is set back to Automatic in Services.",
+    "Wireless Zero Configuration is stopped and disabled.",
+    "Wireless Zero Configuration could not be stopped and disabled.",
+    "Wireless Zero Configuration is set to Disabled but did not stop. It will not start with Windows; restart Windows or stop it in Services.",
+    WKUI_CONNECTING_UNNAMED
 };
+/* Draft wording of the XP family (record 0036, section 3.11), for roadmap
+ * question 566's approval: words[21] to words[26]. Draft wording, also for
+ * that approval: words[27]. */
 static unsigned long limited(const char *s, unsigned long max)
 {
     unsigned long n;
@@ -45,6 +56,11 @@ static int hex(int c)
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
 }
+int WkUiDrainAllowsCommand(int result)
+{
+    return result == WKUI_DRAIN_FAILED || result == WKUI_DRAIN_DONE;
+}
+
 int WkUiKeyKind(const char *key)
 {
     unsigned long n, i;
@@ -104,7 +120,10 @@ int WkUiWepKey(const char *key, unsigned char *bytes)
     n = limited(key, 27);
     if (n == 5 || n == 13) {
         for (i = 0; i < n; i++) {
-            if ((unsigned char)key[i] < 0x20 || (unsigned char)key[i] > 0x7e) return 0;
+            if ((unsigned char)key[i] < 0x20 || (unsigned char)key[i] > 0x7e) {
+                WkUiWipe(tmp, sizeof(tmp));   /* the part of the key copied before the bad byte */
+                return 0;
+            }
             tmp[i] = (unsigned char)key[i];
         }
     } else if (n == 10 || n == 26) {
@@ -188,6 +207,21 @@ int WkUiBuildNetwork(const WkUiNetwork *n, unsigned long id, char cmds[][WKUI_CM
     WkUiWipe(wep, sizeof(wep));
     return k;
 }
+/* The rest of a GET_NETWORK after its word: exactly " <id> <variable>", the
+ * id 1 to 10 decimal digits and the variable one that holds no key, or one
+ * whose key the supplicant answers only as "*" (record 0126, section 5.3). */
+static int getNetworkAllowed(const char *rest)
+{
+    static const char * const variables[] = { "priority", "key_mgmt", "wep_key0" };
+    unsigned long digits, i;
+    if (*rest++ != ' ') return 0;
+    for (digits = 0; rest[digits] >= '0' && rest[digits] <= '9'; digits++) {}
+    if (!digits || digits > 10 || rest[digits] != ' ') return 0;
+    rest += digits + 1;
+    for (i = 0; i < sizeof(variables)/sizeof(variables[0]); i++)
+        if (!strcmp(rest, variables[i])) return 1;
+    return 0;
+}
 int WkUiCommandAllowed(const char *command)
 {
     static const char * const allowed[] = {
@@ -205,6 +239,7 @@ int WkUiCommandAllowed(const char *command)
     for (word = 0; word < n && command[word] != ' '; word++) {}
     for (i = 0; i < sizeof(allowed)/sizeof(allowed[0]); i++)
         if (strlen(allowed[i]) == word && !strncmp(command, allowed[i], word)) return 1;
+    if (word == 11 && !strncmp(command, "GET_NETWORK", 11)) return getNetworkAllowed(command + 11);
     return 0;
 }
 int WkUiScanSecurity(const char *flags)
@@ -329,27 +364,105 @@ static int decimal(const char *s, unsigned long *value)
     *value = n;
     return 1;
 }
-int WkUiParseSaved(const char *reply, WkUiSaved *items, int max)
+static int savedBssid(const char *bssid)
+{
+    int i;
+    if (!strcmp(bssid, "any")) return 1;
+    if (strlen(bssid) != 17) return 0;
+    for (i = 0; i < 17; i += 3) {
+        if (hex(bssid[i]) < 0 || hex(bssid[i+1]) < 0) return 0;
+        if (i < 15 && bssid[i+2] != ':') return 0;
+    }
+    return 1;
+}
+/* The supplicant's SSID escapes: backslash with one of \\ \" n r t e, or x and two hex digits. */
+static int savedSsid(const char *text)
+{
+    unsigned long n = 0;
+    while (*text) {
+        if (*text == '\\') {
+            ++text;
+            if (*text == 'x') {
+                if (hex(text[1]) < 0 || hex(text[2]) < 0) return 0;
+                text += 3;
+            } else if (*text && strchr("\\\"nrte", *text)) ++text;
+            else return 0;
+        } else if ((unsigned char)*text < 0x20 || (unsigned char)*text > 0x7e || *text == '"') return 0;
+        else ++text;
+        if (++n > WKUI_SSID_MAX) return 0;
+    }
+    return 1;
+}
+static int savedDisabled(const char *flags)
+{
+    const char *start;
+    int disabled = 0;
+    while (*flags) {
+        if (*flags++ != '[') return 0;
+        start = flags;
+        while ((*flags >= 'A' && *flags <= 'Z') ||
+               (*flags >= '0' && *flags <= '9') || *flags == '-') ++flags;
+        if (flags == start || *flags++ != ']') return 0;
+        if (flags - start == 9 && !strncmp(start, "DISABLED", 8)) disabled = 1;
+    }
+    return disabled;
+}
+/* In the absence check, every row must be accounted for. The display
+ * parser still skips malformed rows and keeps the entries that fit. */
+static int parseSaved(const char *reply, WkUiSaved *items, int max, int checkDisabled)
 {
     char *buf, *v[4];
     WkUiSaved item;
     unsigned long left;
+    static const char header[] = "network id / ssid / bssid / flags";
     int count;
+    size_t length;
+    if (checkDisabled) {
+        if (!reply) return -1;
+        length = strlen(reply);
+        /* ctrl_iface.c can stop before a whole row at its 4096-byte limit.
+         * Leave room for a row even with a fully escaped SSID and flags. */
+        if (!length || length >= 4096 - 256 || reply[length-1] != '\n')
+            return -1;
+    }
     buf = malloc(WKUI_REPLY_MAX+1);
-    if (!buf) return 0;
+    if (!buf) return -1;
     count = 0; left = WKUI_REPLY_MAX;
+    if (checkDisabled && (!line(&reply, &left, buf) || strcmp(buf, header))) {
+        free(buf);
+        return -1;
+    }
     while (line(&reply, &left, buf)) {
-        if (!columns(buf, v, 4)) continue;
         memset(&item, 0, sizeof(item));
-        if (!decimal(v[0], &item.id)) continue;
-        item.ssidLength = WkUiDecodeSsid(v[1], item.ssid);
-        if (!item.ssidLength) continue;
-        item.current = strstr(v[3], "[CURRENT]") != NULL;
-        item.disabled = strstr(v[3], "[DISABLED]") != NULL;
-        if (count < max) items[count++] = item;
+        if (!columns(buf, v, 4) || !decimal(v[0], &item.id)) {
+            if (checkDisabled) { count = -1; break; }
+            continue;
+        }
+        if (checkDisabled) {
+            if (!savedSsid(v[1])) { count = -1; break; }
+            if (!savedBssid(v[2])) { count = -1; break; }
+            if (!savedDisabled(v[3])) { count = -1; break; }
+        } else {
+            item.disabled = strstr(v[3], "[DISABLED]") != NULL;
+            item.ssidLength = WkUiDecodeSsid(v[1], item.ssid);
+            if (!item.ssidLength) continue;
+            item.current = strstr(v[3], "[CURRENT]") != NULL;
+            if (count < max) items[count++] = item;
+        }
     }
     free(buf);
     return count;
+}
+
+int WkUiParseSaved(const char *reply, WkUiSaved *items, int max)
+{
+    int count = parseSaved(reply, items, max, 0);
+    return count < 0 ? 0 : count;
+}
+
+int WkUiNoEnabledSaved(const char *reply)
+{
+    return parseSaved(reply, NULL, 0, 1) >= 0;
 }
 void WkUiParseStatus(const char *reply, WkUiStatus *status)
 {
@@ -366,6 +479,7 @@ void WkUiParseStatus(const char *reply, WkUiStatus *status)
         if (!strcmp(buf, "ssid")) status->ssidLength = WkUiDecodeSsid(v, status->ssid);
         else if (!strcmp(buf, "pairwise_cipher")) copy(status->cipher, sizeof(status->cipher), v);
         else if (!strcmp(buf, "key_mgmt")) {
+            status->securityGiven = 1;
             if (!strcmp(v, "WPA2-PSK") || !strcmp(v, "WPA2-PSK+SAE")) status->security = WKUI_SEC_WPA2;
             else if (!strcmp(v, "WPA-PSK")) status->security = WKUI_SEC_WPA;
             else if (!strcmp(v, "NONE")) status->security = WKUI_SEC_OPEN;
@@ -380,6 +494,10 @@ void WkUiParseStatus(const char *reply, WkUiStatus *status)
     }
     free(buf);
 }
+int WkUiHostLost(int result, int hostResult)
+{
+    return result != WKWPA_OK && (result == WKWPA_ERR_STATE || hostResult != WKWPA_OK);
+}
 const char *WkUiSecurityName(int security)
 {
     return words[security >= 0 && security <= WKUI_SEC_UNSUPPORTED ? security : WKUI_SEC_UNSUPPORTED];
@@ -387,14 +505,27 @@ const char *WkUiSecurityName(int security)
 void WkUiStateText(const WkUiStatus *status, char *out, unsigned long cap)
 {
     char ssid[33], cipher[16], buf[256];
-    WkUiSsidText(status->ssid, status->ssidLength > 32 ? 32 : status->ssidLength, ssid, sizeof(ssid));
+    unsigned long length = status->ssidLength;
+    /* The name is STATUS's alone, which the port gives from ASSOCIATING on
+     * (wkwpajoin.h): never the network last chosen, which an automatic join
+     * of another saved network makes wrong. */
+    WkUiSsidText(status->ssid, length > 32 ? 32 : length, ssid, sizeof(ssid));
     copy(cipher, sizeof(cipher), status->cipher);
     if (status->state == WKUI_STATE_CONNECTED) {
         if (cipher[0]) sprintf(buf, words[9], ssid, WkUiSecurityName(status->security), cipher);
         else sprintf(buf, words[10], ssid, WkUiSecurityName(status->security));
-    } else if (status->state == WKUI_STATE_CONNECTING) sprintf(buf, words[8], ssid);
+    } else if (status->state == WKUI_STATE_CONNECTING) {
+        if (length) sprintf(buf, words[8], ssid);
+        else copy(buf, sizeof(buf), words[27]);
+    }
     else copy(buf, sizeof(buf), words[status->state == WKUI_STATE_SCANNING ? 7 : 6]);
     copy(out, cap, buf);
+}
+int WkUiTrayIcon(int state)
+{
+    if (state == WKUI_STATE_CONNECTED) return WKUI_TRAY_ON;
+    if (state == WKUI_STATE_SCANNING || state == WKUI_STATE_CONNECTING) return WKUI_TRAY_BUSY;
+    return WKUI_TRAY_OFF;
 }
 void WkUiInfoText(unsigned long info, int family, char *out, unsigned long cap)
 {
@@ -402,9 +533,63 @@ void WkUiInfoText(unsigned long info, int family, char *out, unsigned long cap)
     s = "";
     if (info & WKWPA_INFO_NO_DOOR) s = words[family == WKUI_FAMILY_2000 || family == WKUI_FAMILY_98ME ? 12 : 11];
     else if (info & WKWPA_INFO_DENIED) s = words[13];
+    else if (info & WKWPA_INFO_WZC) s = words[21];
     else if (info & WKWPA_INFO_NO_ADAPTER) s = words[14];
     else if (info & WKWPA_INFO_NO_RANDOM) s = words[15];
     copy(out, cap, s);
+}
+const char *WkUiWzcText(int which)
+{
+    return which >= WKUI_WZC_LABEL && which <= WKUI_WZC_HALF_DONE ? words[22 + which] : "";
+}
+int WkUiStopWzc(const WkUiScmOps *ops, void *ctx)
+{
+    void *manager, *service;
+    unsigned long error = 0, state = 0, waited;
+    int stopped = 0, disabled = 0;
+    manager = ops->OpenManager(ctx);
+    if (!manager) return WKUI_WZC_FAILED;
+    service = ops->OpenService(ctx, manager, WKUI_WZC_SERVICE);
+    if (!service) {
+        ops->Close(ctx, manager);
+        return WKUI_WZC_FAILED;
+    }
+    /* Disabled first, so that nothing starts it again once it is stopped. */
+    if (ops->Disable(ctx, service) && (disabled = 1) != 0 &&
+        (ops->Stop(ctx, service, &error) || error == 1062UL)) {
+        for (waited = 0; ; waited += WKUI_WZC_POLL_MS) {
+            if (!ops->Query(ctx, service, &state)) break;
+            if (state == 1UL) { stopped = 1; break; }
+            if (waited >= WKUI_WZC_STOP_MS) break;
+            ops->Sleep(ctx, WKUI_WZC_POLL_MS);
+        }
+    }
+    ops->Close(ctx, service);
+    ops->Close(ctx, manager);
+    return stopped ? WKUI_WZC_STOPPED : disabled ? WKUI_WZC_DISABLED : WKUI_WZC_FAILED;
+}
+int WkUiRunValue(const char *program, char *out, unsigned long cap)
+{
+    unsigned long n;
+    if (!out || !cap) return 0;
+    out[0] = 0;
+    if (!program || !program[0] || strchr(program, '"')) return 0;
+    n = (unsigned long)strlen(program);
+    if (n + sizeof("\"\" /background") > cap) return 0;
+    sprintf(out, "\"%s\" /background", program);
+    return 1;
+}
+int WkUiSetRun(const WkUiRunOps *ops, void *ctx, const char *program, int on)
+{
+    char data[WKUI_RUN_MAX];
+    int state;
+    state = ops->Read(ctx);
+    if (state == WKUI_RUN_UNKNOWN || state == (on ? WKUI_RUN_ON : WKUI_RUN_OFF)) return state;
+    if (on) {
+        if (!WkUiRunValue(program, data, sizeof(data))) return state;
+        (void)ops->Write(ctx, data);
+    } else (void)ops->Delete(ctx);
+    return ops->Read(ctx);
 }
 static int event_is(const char *event, const char *name)
 {
@@ -431,11 +616,19 @@ int WkUiFailureText(const char *event, int family, char *out, unsigned long cap)
         if (event_is(event, "CTRL-EVENT-SSID-TEMP-DISABLED")) s = words[field_is(event, "reason=WRONG_KEY") ? 16 : 17];
         else if (event_is(event, "CTRL-EVENT-DISCONNECTED") && field_is(event, "reason=15")) s = words[16];
         else if (event_is(event, "CTRL-EVENT-ASSOC-REJECT") || event_is(event, "CTRL-EVENT-AUTH-REJECT")) s = words[17];
-        else if (event_is(event, "CTRL-EVENT-NETWORK-NOT-FOUND")) s = words[18];
+        else if (WkUiNetworkNotFound(event)) s = words[18];
         else if (event_is(event, "WKWPA-RENEW-ADVISE")) s = words[family == WKUI_FAMILY_95 || family == WKUI_FAMILY_98ME ? 20 : 19];
     }
     copy(out, cap, s);
     return *s != 0;
+}
+int WkUiNetworkNotFound(const char *event)
+{
+    return event && event_is(event, "CTRL-EVENT-NETWORK-NOT-FOUND");
+}
+int WkUiFailureCleared(const char *event)
+{
+    return event && event_is(event, "CTRL-EVENT-CONNECTED");
 }
 void WkUiRingInit(WkUiRing *ring)
 {

@@ -15,8 +15,9 @@ extern _WkVxdLoad                  ; test builds only (design record 0029, secti
 %ifdef WK_PELDR_PROBE
 extern _WkPeldrProbe               ; the probe of design record 0039, step 0 (qa/pldrprobe.c)
 %endif
-extern _WkStage2Init, _WkStage2InitComplete, _WkStage2Kernel32Initialized, _WkStage2NewDevnode, _WkStage2Exit
-extern _WkSchedDestroyThread
+extern _WkFileQueueLogSave
+extern _WkPlatLogInit, _WkStage2DeviceInit, _WkStage2InitComplete, _WkStage2Kernel32Initialized, _WkStage2NewDevnode, _WkStage2Exit
+extern _WkVxdDestroyThread
 extern _WkStage2Control
 global _WkCreateSemaphore, _WkWaitSemaphore, _WkSignalSemaphore, _WkDestroySemaphore
 global _WkYieldVM
@@ -39,7 +40,9 @@ _WkDescriptor:
 
 ; Every system control comes through here: WINWDM's FS and a chain of its
 ; own for the body, the caller's put back; registers and flags as the body
-; leaves them.
+; leaves them. System_Exit and Device_Reboot_Notify only write the one
+; line that says the automatic log save is off (record 0093, section 4).
+; The restart notification does no containment.
 control:
     SEH_ENTER
     call control_body
@@ -53,6 +56,8 @@ control_body:
     je .ioctl
     cmp eax, 5                     ; System_Exit
     je .shutdown
+    cmp eax, 17h                   ; Device_Reboot_Notify (Windows 98 DDK VMM.INC)
+    je .reboot
     cmp eax, 22h                   ; PNP_NEW_DEVNODE (stage 2's devloader)
     je .devnode
     cmp eax, 2                     ; Init_Complete
@@ -63,6 +68,7 @@ control_body:
     jne .ok
     pushad
     cld
+    call _WkPlatLogInit
 %ifdef WK_PELDR_PROBE
     push dword 1                    ; Device_Init, before the kit's own start
     call _WkPeldrProbe
@@ -87,7 +93,7 @@ control_body:
     pushad
     cld
     push edi
-    call _WkSchedDestroyThread
+    call _WkVxdDestroyThread
     add esp, 4
     popad
     clc
@@ -129,7 +135,8 @@ control_body:
     pop edx
     pop ecx
     pop ebx
-    clc                             ; EAX = CONFIGRET
+    ; Presentation dispatch marks explicit CONFIGRET in the high bit.
+    btr eax, 31
     ret
 .failed:
     mov esi, failed
@@ -142,6 +149,13 @@ control_body:
     cld
     call _WkStage2Exit
     call _WkVxdStop
+    popad
+    clc
+    ret
+.reboot:
+    pushad
+    cld
+    call _WkFileQueueLogSave
     popad
     clc
     ret
@@ -240,7 +254,7 @@ control_body:
 
 ; VMM supplies EBP = Client_Reg_Struc. Return the result through client AX.
 ; Legacy queries and AUDIO_VERSION take no addresses or lengths. Audio
-; 5751h..5758h take a bounded, versioned request at client DS:SI in the
+; 5751h..575Bh take a bounded, versioned request at client DS:SI in the
 ; System VM. WkAudioPm checks and copies it; no selector or address escapes
 ; the synchronous call (design record 0049, section 3).
 pm_api_entry:
@@ -265,7 +279,7 @@ pm_api:
     movzx eax, word [ebp+28]
     cmp eax, 5750h
     jb .control
-    cmp eax, 5758h
+    cmp eax, 575Bh
     ja .control
     test dword [ebp+2ch], 20000h     ; EFLAGS.VM, before reading client DS
     jnz .audio_denied
@@ -308,7 +322,7 @@ pm_api:
 ; Stage 2 starts after the kit's own start; its failure is logged and does
 ; not fail the kit.
 stage2_start:
-    call _WkStage2Init
+    call _WkStage2DeviceInit
     test eax, eax
     jnz .started
     mov esi, stage2_failed

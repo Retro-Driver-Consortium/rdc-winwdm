@@ -15,6 +15,22 @@
 #include "vxd_host.h"
 #include "vxd_vmm.h"
 
+#ifdef WK_VMM_LOG_HOST_TEST
+#include "vxd_plat31.h"
+#include "vxd_tree31.h"
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int testLog, logWouldBlock, logWriteFails, logShortCount;
+static int retireAtClose, retireRefused;
+int WkLogRetire(void);
+static ULONG irqFlags = WK_PLAT_INTERRUPT_FLAG;
+static int dmaExitStep;
+static char detachedDma;
+#endif
+
+ULONG WkPlat31WdmLevel(VOID) { return WK_WDM_IMPLEMENTED; }
+
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
@@ -39,7 +55,17 @@ ULONG WkPlatMilliseconds(VOID) { return clockMs; }
 ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
 VOID WkPlatRequestPass(VOID) { }
 VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
-ULONG WkPlatDisable(VOID) { return 0; }
+ULONG WkPlatDisable(VOID)
+{
+#ifdef WK_VMM_LOG_HOST_TEST
+    if (testLog) {
+        ULONG token = irqFlags;
+        irqFlags = 0;
+        return token;
+    }
+#endif
+    return 0;
+}
 ULONG WkPlatTickCount(BOOLEAN *armed) { *armed = FALSE; return 0; }
 BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
 {
@@ -55,9 +81,33 @@ ULONG WkTree31ImageOpen(PCSTR path) { (void)path; ++tree31Calls; return 0; }
 ULONG WkTree31ImageSize(ULONG handle) { (void)handle; ++tree31Calls; return 0; }
 ULONG WkTree31ImageRead(ULONG handle, ULONG position, PVOID buffer, ULONG bytes) { (void)handle; (void)position; (void)buffer; (void)bytes; ++tree31Calls; return 0; }
 VOID WkTree31ImageClose(ULONG handle) { (void)handle; ++tree31Calls; }
-VOID WkPlatRestore(ULONG t) { (void)t; }
+VOID WkPlatRestore(ULONG token)
+{
+#ifdef WK_VMM_LOG_HOST_TEST
+    if (testLog) irqFlags = token;
+#endif
+    (void)token;
+}
 static char lastLog[160];
-VOID WkPlatDebug(PCSTR text) { strncpy(lastLog, text, sizeof(lastLog) - 1); }
+VOID WkPlatDebug(PCSTR text)
+{
+#ifdef WK_VMM_LOG_HOST_TEST
+    if (testLog) WkLogWrite(text);
+#endif
+    strncpy(lastLog, text, sizeof(lastLog) - 1);
+}
+#ifdef WK_QA_LOG_PORT
+static char lastPort[160];
+VOID WkPlatDebugPort(PCSTR text)
+{
+    if (text) strncpy(lastPort, text, sizeof(lastPort) - 1);
+}
+VOID WkPlatDebugPair(PCSTR portText, PCSTR ringText)
+{
+    if (ringText) WkPlatDebug(ringText);
+    WkPlatDebugPort(portText);
+}
+#endif
 VOID WkRegCloseKey(ULONG_PTR value) { (void)value; }
 
 typedef struct { ucontext_t uc; void *stack; } CONTEXT_;
@@ -117,6 +167,8 @@ PMDL NTAPI WvIoAllocateMdl(PVOID address, ULONG length, BOOLEAN secondary, BOOLE
 }
 VOID NTAPI WvIoFreeMdl(PMDL mdl) { WkPoolFree(mdl); }
 VOID NTAPI WvMmBuildMdlForNonPagedPool(PMDL mdl) { mdl->MappedSystemVa = mdl->StartVa; }
+VOID NTAPI wkMmUnlockPages(PMDL mdl) { (void)mdl; }
+BOOLEAN WkMmLockMdl(PMDL mdl, BOOLEAN write) { (void)mdl; (void)write; return FALSE; }
 VOID WkPnpInvalidateRelations(PDEVICE_OBJECT pdo, DEVICE_RELATION_TYPE type) { (void)pdo; (void)type; }
 
 PCSTR WkPlatWindowsDirectory(VOID) { return "C:\\WINDOWS\\"; }
@@ -179,7 +231,7 @@ typedef struct { char Name[260]; unsigned char Data[8192]; ULONG Size, Attribute
 typedef struct { int File; ULONG Mode; int Used; } MEMOPEN;
 static MEMFILE files[MAXFILES];
 static MEMOPEN opens[MAXOPEN];
-static ULONG lastMode, lastAction, calls, closes;
+static ULONG lastMode, lastAction, lastOpened, calls, closes;
 static char lastPath[260];
 
 /* IFSMgr's ring-0 handle is the address of its own handle structure, a
@@ -214,13 +266,24 @@ static int addFile(const char *name, const char *data)
 }
 static WK_FILE_CALL attributeCalls[16];
 static ULONG attributeCount, deletedFiles, attributeError;
-static ULONG sizeError, readLength;
-static BOOLEAN readReturnsCount;
+static ULONG sizeError, readLength, moveLimit;
+static BOOLEAN writeNone;
+static ULONG overReport;                   /* added to the EAX of a read or write */
 static ULONG fail(WK_FILE_CALL *c, ULONG error) { c->Eax = error; return 1; }
 
 ULONG WkPlatFileCall(WK_FILE_CALL *c)
 {
     ++calls;
+#ifdef WK_VMM_LOG_HOST_TEST
+    if (testLog) {
+        CHECK(irqFlags == WK_PLAT_INTERRUPT_FLAG);
+        if (logWouldBlock) {
+            CHECK(!logWouldBlock); /* A real IFSMgr call would stall here. */
+            return fail(c, 5);
+        }
+        if (logWriteFails && c->Eax == 0xD601) return fail(c, 5);
+    }
+#endif
     switch (c->Eax & 0xFFFF) {
     case 0xD500: {
         const char *path = (const char *)(ULONG_PTR)c->Esi;
@@ -241,7 +304,7 @@ ULONG WkPlatFileCall(WK_FILE_CALL *c)
         opens[h].Used = 1;
         opens[h].File = f;
         opens[h].Mode = c->Ebx;
-        c->Eax = handleOf(h);
+        c->Eax = lastOpened = handleOf(h);
         return 0;
     }
     case 0xD600: case 0xD601: {
@@ -255,17 +318,23 @@ ULONG WkPlatFileCall(WK_FILE_CALL *c)
             readLength = n;
             if (c->Edx >= f->Size) n = 0;
             else if (n > f->Size - c->Edx) n = f->Size - c->Edx;
+            if (moveLimit && n > moveLimit) n = moveLimit;      /* a short read */
             if (n) memcpy((void *)(ULONG_PTR)c->Esi, f->Data + c->Edx, n);
-            /* Windows 95 leaves the requested count in ECX on a short read. */
-            if (readReturnsCount) c->Ecx = n;
         } else {
             if ((opens[h].Mode & 3) == 0) return fail(c, 5);
+            if (moveLimit && n > moveLimit) n = moveLimit;   /* a short write, as on a full disk */
+            if (writeNone) n = 0;
             if (c->Edx + n > sizeof(f->Data)) return fail(c, 0x27);
             memcpy(f->Data + c->Edx, (void *)(ULONG_PTR)c->Esi, n);
             if (c->Edx + n > f->Size) f->Size = c->Edx + n;
-            c->Ecx = n;
         }
-        c->Eax = 0x1234;                   /* EAX does not carry a byte count. */
+        /* The bytes moved are in EAX; ECX keeps the requested count, as
+         * Windows 95 leaves it on a short read (design record 0072). */
+        c->Eax = n + overReport;
+#ifdef WK_VMM_LOG_HOST_TEST
+        /* The log's writes: a short count when the case asks for one. */
+        if (testLog) c->Eax = logShortCount && n ? n - 1 : n;
+#endif
         return 0;
     }
     case 0xD700: {
@@ -273,6 +342,13 @@ ULONG WkPlatFileCall(WK_FILE_CALL *c)
         if (h < 0) return fail(c, 6);
         opens[h].Used = 0;
         ++closes;
+#ifdef WK_VMM_LOG_HOST_TEST
+        /* The uninstaller asks to retire the log while the save runs. */
+        if (testLog && retireAtClose) {
+            retireAtClose = 0;
+            retireRefused = !WkLogRetire();
+        }
+#endif
         return 0;
     }
     case 0xD800: {
@@ -291,6 +367,16 @@ ULONG WkPlatFileCall(WK_FILE_CALL *c)
         ++deletedFiles;
         return 0;
     }
+#ifdef WK_VMM_LOG_HOST_TEST
+    case 0x5600: {
+        int f = findFile((const char *)(ULONG_PTR)c->Esi);
+        const char *destination = (const char *)(ULONG_PTR)c->Edx;
+        if (f < 0) return fail(c, 2);
+        if (findFile(destination) >= 0) return fail(c, 5);
+        strcpy(files[f].Name, destination);
+        return 0;
+    }
+#endif
     case 0x4301: case 0x4303: case 0x4305: case 0x4307:
         if (attributeCount < 16) attributeCalls[attributeCount++] = *c;
         if (attributeError) return fail(c, attributeError);
@@ -318,7 +404,9 @@ unsigned long WkFileRead(unsigned long handle, unsigned long position, void *buf
 {
     WK_FILE_CALL c = { 0xD600, (ULONG)handle, (ULONG)bytes, (ULONG)position, (ULONG_PTR)buffer };
     ++direct;
-    return WkPlatFileCall(&c) ? 0 : c.Ecx;
+    /* As vxd_plat.asm's: EAX, at most the bytes asked. */
+    if (WkPlatFileCall(&c)) return 0;
+    return c.Eax > bytes ? (unsigned long)bytes : (unsigned long)c.Eax;
 }
 void WkFileClose(unsigned long handle) { WK_FILE_CALL c = { 0xD700, (ULONG)handle, 0, 0, 0 }; ++direct; WkPlatFileCall(&c); }
 
@@ -595,7 +683,13 @@ static void jobTransfers(void)
     CHECK(zwRead(plain, NULL, NULL, NULL, &iosb, buffer, 4, NULL, NULL) == STATUS_INVALID_PARAMETER);
     CHECK(zwQuery(plain, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_INVALID_PARAMETER);
     CHECK(zwQuery(plain, &iosb, &basic, sizeof(basic), FileBasicInformation) == STATUS_ACCESS_DENIED);
-    CHECK(zwWait(plain, FALSE, NULL) == STATUS_ACCESS_DENIED);
+    {
+        LARGE_INTEGER zero;
+        zero.QuadPart = 0;
+        CHECK(zwWait(plain, FALSE, &zero) == STATUS_TIMEOUT);
+        CHECK(zwRead(plain, NULL, NULL, NULL, &iosb, buffer, 1, &at, NULL) == STATUS_SUCCESS);
+        CHECK(zwWait(plain, FALSE, &zero) == STATUS_SUCCESS);
+    }
     /* Append only: at the end whatever ByteOffset says. */
     CHECK(open_(&append, "\\??\\C:\\DATA.TXT", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, &iosb) ==
           STATUS_SUCCESS);
@@ -674,26 +768,87 @@ static void jobReadEndOfFile(void)
     checkZeroRead(h, 0);
     checkZeroRead(h, 5);
 
-    /* The failed size call leaves the full request and the ECX result. */
+    /* The failed size call leaves the full request; the count is the
+     * read's EAX, not the requested count ECX still holds. */
     sizeError = 5;
     at.QuadPart = 1;
     memset(buffer, '.', sizeof(buffer));
     before = calls;
     CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, sizeof(buffer), &at, NULL) == STATUS_SUCCESS &&
-          iosb.Information == sizeof(buffer) && !memcmp(buffer, "K.......", sizeof(buffer)));
+          iosb.Information == 1 && !memcmp(buffer, "K.......", sizeof(buffer)));
     CHECK(calls == before + 2 && readLength == sizeof(buffer) &&
           locked == 0 && lockBytes == sizeof(buffer) && unlockBytes == lockBytes);
-    /* A file system that returns a shorter count still has it passed back. */
-    readReturnsCount = TRUE;
+    /* A read shorter than the bounded count reports the read's EAX. */
+    sizeError = 0;
+    moveLimit = 1;
+    at.QuadPart = 0;
+    memset(buffer, '.', sizeof(buffer));
     CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, sizeof(buffer), &at, NULL) == STATUS_SUCCESS &&
-          iosb.Information == 1);
-    readReturnsCount = FALSE;
+          iosb.Information == 1 && !memcmp(buffer, "O.......", sizeof(buffer)));
+    moveLimit = 0;
+    /* An EAX above the request reports the request. */
+    sizeError = 0;
+    overReport = 0x80000000;                  /* above the request when compared unsigned */
+    at.QuadPart = 0;
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, 1, &at, NULL) == STATUS_SUCCESS && iosb.Information == 1);
+    overReport = 0;
+    sizeError = 5;
+    /* At the end of the file with no size: EAX 0 is the end of the file. */
+    at.QuadPart = 2;
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, sizeof(buffer), &at, NULL) == STATUS_END_OF_FILE &&
+          iosb.Information == 0);
     sizeError = 0;
     CHECK(zwClose(h) == STATUS_SUCCESS);
 
     addFile("C:\\EMPTY.TXT", "");
     CHECK(open_(&h, "\\??\\C:\\EMPTY.TXT", GENERIC_READ, FILE_SHARE_READ, FILE_OPEN, 0, &iosb) == STATUS_SUCCESS);
     checkZeroRead(h, 0);
+    CHECK(zwClose(h) == STATUS_SUCCESS);
+}
+
+/* A short write: the bytes written are R0_WRITEFILE's EAX, with ECX left
+ * at the requested count; the position moves by EAX, at a position and at
+ * the end. */
+static void jobShortWrite(void)
+{
+    HANDLE h;
+    IO_STATUS_BLOCK iosb;
+    LARGE_INTEGER end;
+    FILE_POSITION_INFORMATION position;
+    int f;
+
+    f = addFile("C:\\SHORT.TXT", "abcd");
+    CHECK(open_(&h, "\\??\\C:\\SHORT.TXT",GENERIC_READ | GENERIC_WRITE, 0, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT,
+                &iosb) == STATUS_SUCCESS);
+    moveLimit = 2;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, "WXYZ", 4, NULL, NULL) == STATUS_SUCCESS);
+    CHECK(iosb.Status == STATUS_SUCCESS && iosb.Information == 2);
+    CHECK(zwQuery(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_SUCCESS &&
+          position.CurrentByteOffset.QuadPart == 2);
+    CHECK(files[f].Size == 4 && !memcmp(files[f].Data, "WXcd", 4));
+    end.HighPart = -1; end.LowPart = FILE_WRITE_TO_END_OF_FILE;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, "12345", 5, &end, NULL) == STATUS_SUCCESS);
+    CHECK(iosb.Status == STATUS_SUCCESS && iosb.Information == 2);
+    CHECK(zwQuery(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_SUCCESS &&
+          position.CurrentByteOffset.QuadPart == 6);
+    CHECK(files[f].Size == 6 && !memcmp(files[f].Data, "WXcd12", 6));
+    /* Nothing written at all is a success with no bytes moved. */
+    writeNone = TRUE;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, "Q", 1, NULL, NULL) == STATUS_SUCCESS && iosb.Information == 0);
+    CHECK(zwQuery(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_SUCCESS &&
+          position.CurrentByteOffset.QuadPart == 6);
+    writeNone = FALSE;
+    moveLimit = 0;
+    /* An EAX above the request: the request, the position moved by it. */
+    overReport = 100;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, "AB", 2, NULL, NULL) == STATUS_SUCCESS && iosb.Information == 2);
+    CHECK(zwQuery(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_SUCCESS &&
+          position.CurrentByteOffset.QuadPart == 8);
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, "C", 1, &end, NULL) == STATUS_SUCCESS && iosb.Information == 1);
+    CHECK(zwQuery(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_SUCCESS &&
+          position.CurrentByteOffset.QuadPart == 9);
+    overReport = 0;
+    CHECK(files[f].Size == 9 && !memcmp(files[f].Data, "WXcd12ABC", 9));
     CHECK(zwClose(h) == STATUS_SUCCESS);
 }
 
@@ -893,7 +1048,11 @@ static void jobImage(void)
     ULONG h = WkImageFileOpen("C:\\WINDOWS\\SYSTEM32\\DRIVERS\\A.SYS"), size;
     CHECK(h != 0);
     size = WkImageFileSize(h);
-    imageBytes = WkImageFileRead(h, 0, buffer, size < sizeof(buffer) ? size : sizeof(buffer));
+    CHECK(size == 7);
+    /* More asked than the file holds: the bytes read are the read's EAX. */
+    memset(buffer, '.', sizeof(buffer));
+    imageBytes = WkImageFileRead(h, 0, buffer, sizeof(buffer));
+    CHECK(!memcmp(buffer, "MZimage.", 8));
     WkImageFileClose(h);
 }
 
@@ -1140,6 +1299,224 @@ static void jobSetSystem(void)
 
 /* ------------------------------------------------------------------ main */
 
+#ifdef WK_VMM_LOG_HOST_TEST
+static int ifsPresent, kitOpens, kitCloses;
+
+/* The exit callbacks make no registry call (record 0093, section 4). */
+
+LONG WkPlatRegOpenKey(WK_HKEY root, PCSTR path, WK_HKEY *key)
+{
+    CHECK(root == WK_HKEY_LOCAL_MACHINE);
+    CHECK(!strcmp(path, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"));
+    ++kitOpens;
+    *key = 1;
+    return WK_ERROR_SUCCESS;
+}
+
+LONG WkPlatRegCloseKey(WK_HKEY key)
+{
+    CHECK(key == 1);
+    ++kitCloses;
+    return WK_ERROR_SUCCESS;
+}
+
+int WkVxdLoaded(const char *name)
+{
+    CHECK(!strcmp(name, "IFSMGR"));
+    return ifsPresent;
+}
+
+VOID WkCmTraceLog(PCSTR format, ...) { (void)format; }
+#ifdef WK_QA_LOG_PORT
+VOID WkCmTracePort(PCSTR format, ...) { (void)format; }
+VOID WkCmTraceRing(PCSTR format, ...) { (void)format; }
+VOID WkCmTracePair(BOOLEAN port, BOOLEAN ring, PCSTR format, ...)
+{ (void)port; (void)ring; (void)format; }
+#endif
+BOOLEAN WkCmTraceShutdownActive(VOID) { return FALSE; }
+unsigned int WkCmTracePhysicalIf(VOID) { return 1; }
+
+static BOOLEAN started, stopping;
+static ULONG tickTimeOut, passTimeOut, passEvent;
+void WkAudioShutdown(void) { }
+void WkPnpShutdown(void) { }
+void WkIrqStop(void) { }
+void WkPnpContain(void) { CHECK(dmaExitStep++ == 0 && !irqFlags); }
+
+PVOID WkDmaDetachDevice(PDEVICE_OBJECT pdo, BOOLEAN removal)
+{
+    CHECK(dmaExitStep++ == 1 && !irqFlags && !pdo && removal);
+    return &detachedDma;
+}
+VOID WkPnpSetDmaRetire(VOID (*retire)(PDEVICE_OBJECT, BOOLEAN))
+{
+    CHECK(dmaExitStep++ == 2 && !irqFlags && !retire);
+}
+VOID WkDmaReserveStop(VOID) { CHECK(dmaExitStep++ == 3 && !irqFlags); }
+VOID WkDmaReleaseDetached(PVOID detached)
+{
+    CHECK(dmaExitStep++ == 5 && irqFlags == WK_PLAT_INTERRUPT_FLAG && detached == &detachedDma);
+}
+static void WkVmmCancelTimeOut(ULONG id) { (void)id; }
+static void WkVmmCancelEvent(ULONG id) { (void)id; }
+void WkTree31Reset(void) { }
+static int wakesAtSehStop, wakesAtPlatExit;
+static void sehStop(void) { wakesAtSehStop = wakes; }
+void WkPlat31Exit(void) { wakesAtPlatExit = wakes; }
+static void format(char *line, unsigned size, const char *fmt, ...)
+{ line[0] = 0; (void)size; (void)fmt; }
+
+/* Count the shutdown restore separately from the log's own IRQ restores. */
+static void exitRestore(ULONG token)
+{
+    CHECK(dmaExitStep++ == 4 && !irqFlags && token == WK_PLAT_INTERRUPT_FLAG);
+    WkPlatRestore(token);
+}
+
+void WK_CDECL WkFileQueueLogSave(void);
+#define WkPlatRestore exitRestore
+#include "vmm_log_exit.inc"
+#undef WkPlatRestore
+
+static unsigned long logTime(void) { return WkPlatMilliseconds(); }
+static unsigned long logDisable(void) { return WkPlatDisable(); }
+static void logRestore(unsigned long token) { WkPlatRestore((ULONG)token); }
+
+static int fileEquals(const char *name, const char *contents)
+{
+    int f = findFile(name);
+    return f >= 0 && files[f].Size == strlen(contents) &&
+           !memcmp(files[f].Data, contents, files[f].Size);
+}
+
+enum log_scenario {
+    SHUTDOWN, RESTART, DEFAULT_OFF, RESTART_OFF, NO_WORKER, FAIL_WRITE, SHORT_COUNT, NO_IFS, RETIRE_BUSY, RETIRED
+};
+
+static int countOf(const char *text, const char *part)
+{
+    int n = 0;
+    while ((text = strstr(text, part)) != NULL) { ++n; text += strlen(part); }
+    return n;
+}
+
+/* Windows 95: System_Exit and Device_Reboot_Notify save nothing, AutoSave 1
+ * included (the queued save never ran on 95 retail or OSR2, record 0093,
+ * section 4); one line says why, and KITCHK /LOG still saves. */
+static void exitSaveCase(enum log_scenario scenario)
+{
+    static const WK_LOG_ENV env = { logTime, logDisable, logRestore };
+    static const char logPath[] = "C:\\WINDOWS\\WINWDM.LOG";
+    static const char oldPath[] = "C:\\WINDOWS\\WINWDM.OLD";
+    static const char offHere[] = "WINWDM: automatic log save is off on this system, use KITCHK /LOG";
+    static const char offByKey[] = "WINWDM: automatic log save is off (Diagnostics\\AutoSave), use KITCHK /LOG";
+    int autoSave = scenario != DEFAULT_OFF && scenario != RESTART_OFF;
+    int restart = scenario == RESTART || scenario == RESTART_OFF;
+    int saved = scenario == SHUTDOWN || restart || scenario == DEFAULT_OFF ||
+                scenario == NO_WORKER || scenario == RETIRE_BUSY;
+    int wrote = scenario != NO_IFS && scenario != RETIRED;
+    ULONG beforeCalls;
+    int beforeWakes, f, result;
+    char ring[512];
+    unsigned long total, bytes;
+    WK_LOG_INFO_REPLY info;
+
+    testLog = 1;
+    WkLogInit(&env);
+    WkLogSetAutoSave(autoSave);
+    WkLogWrite("this run\r\n");
+    addFile(logPath, "previous");
+    addFile(oldPath, "older");
+    if (scenario == NO_WORKER) WkFileWorkerFailed();
+    ifsPresent = 1;
+    logWouldBlock = 1;                  /* no file call in the exit callbacks */
+    started = scenario != NO_WORKER;
+    beforeCalls = calls;
+    beforeWakes = wakes;
+
+    dmaExitStep = 0;
+    if (restart) WkFileQueueLogSave();            /* Device_Reboot_Notify */
+    else WkStage2Exit();
+    CHECK(dmaExitStep == (!restart && scenario != NO_WORKER ? 6 : 0));
+    /* WkStage2Exit clears started: the case says whether it ran the teardown. */
+    if (!restart && scenario != NO_WORKER)
+        CHECK(wakesAtSehStop == beforeWakes && wakesAtPlatExit == beforeWakes);
+    /* The exit callback itself wrote the line: the key's when AutoSave is
+     * off, this system's when it is on. */
+    bytes = WkLogRead(0, ring, sizeof(ring) - 1, &total);
+    ring[bytes] = 0;
+    CHECK(countOf(ring, "automatic log save is off") == 1);
+    CHECK(countOf(ring, autoSave ? offHere : offByKey) == 1);
+    WkFileQueueLogSave();                         /* duplicate notification */
+    if (scenario != NO_WORKER) runWorker();       /* nothing queued for it */
+    CHECK(calls == beforeCalls && wakes == beforeWakes);
+    CHECK(kitOpens == 0 && kitCloses == 0);
+
+    WkLogInfo(&info);
+    CHECK(info.Saves == 0);
+    CHECK(fileEquals(logPath, "previous") && fileEquals(oldPath, "older"));
+    bytes = WkLogRead(0, ring, sizeof(ring) - 1, &total);
+    ring[bytes] = 0;
+    /* Once per run: the duplicate adds nothing. */
+    CHECK(countOf(ring, "automatic log save is off") == 1);
+    CHECK(strstr(ring, "log not saved") == NULL);
+
+    /* KITCHK /LOG at task time is unchanged. */
+    logWouldBlock = 0;
+    ifsPresent = scenario != NO_IFS;
+    logWriteFails = scenario == FAIL_WRITE;
+    logShortCount = scenario == SHORT_COUNT;
+    retireAtClose = scenario == RETIRE_BUSY;
+    if (scenario == RETIRED) CHECK(WkLogRetire());
+    beforeCalls = calls;
+    result = WkLogSaveNow();
+    CHECK(result == saved);
+    CHECK((calls != beforeCalls) == wrote);
+    WkLogInfo(&info);
+    CHECK(info.Saves == (unsigned long)saved);
+    if (saved) {
+        f = findFile(logPath);
+        CHECK(f >= 0 && files[f].Size >= 21);
+        if (f >= 0) CHECK(!memcmp(files[f].Data + 11, "this run\r\n", 10));
+        CHECK(fileEquals(oldPath, "previous"));
+    } else {
+        CHECK(fileEquals(logPath, "previous"));
+        CHECK(fileEquals(oldPath, "older"));
+    }
+    if (scenario == SHORT_COUNT) {
+        bytes = WkLogRead(0, ring, sizeof(ring) - 1, &total);
+        ring[bytes] = 0;
+        CHECK(info.LastSaveError == 4 && strstr(ring, "could not write WINWDM.NEW") != NULL);
+    }
+    /* Retire waits for a save under way and stops every later one. */
+    if (scenario == RETIRE_BUSY)
+        CHECK(retireRefused && WkLogRetire() && !WkLogSaveNow());
+    CHECK(kitOpens == 0);
+}
+
+static void exitSaveTests(void)
+{
+    enum log_scenario scenario;
+
+    /* Each child gets the same ready worker and a fresh one-shot latch. */
+    for (scenario = SHUTDOWN; scenario <= RETIRED; ++scenario) {
+        pid_t child;
+        int status = 0;
+
+        fflush(stdout);
+        child = fork();
+        if (!child) {
+            exitSaveCase(scenario);
+            fflush(stdout);
+            _exit(failures ? 1 : 0);
+        }
+        CHECK(child > 0 && waitpid(child, &status, 0) == child &&
+              WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+    if (!failures) printf("PASS: Windows 95 exit and restart: no automatic log save, KITCHK /LOG saves\n");
+}
+#endif
+
 int main(void)
 {
     WCHAR b1[64], b2[64];
@@ -1188,6 +1565,10 @@ int main(void)
     direct = 0;
     inThread(jobImage);
     CHECK(direct == 4 && imageBytes == 7);
+    overReport = 100;                         /* EAX above the request: the request */
+    inThread(jobImage);
+    CHECK(imageBytes == 16);
+    overReport = 0;
     blocksBefore = blocksOut;
     inThread(jobHostedSyncOpen);
     inThread(jobHosted);
@@ -1242,6 +1623,10 @@ int main(void)
     calls = 0;
     inThread(jobImage);
     CHECK(direct == 0 && calls == 4 && imageBytes == 7);
+    overReport = 0x80000000;
+    inThread(jobImage);
+    CHECK(direct == 0 && imageBytes == 16);
+    overReport = 0;
 
     /* The worker running. */
     blocksBefore = blocksOut;
@@ -1250,6 +1635,7 @@ int main(void)
     inThread(jobNames);
     inThread(jobTransfers);
     inThread(jobReadEndOfFile);
+    inThread(jobShortWrite);
     CHECK(blocksOut == blocksBefore);
 
     /* Two threads on one synchronous handle: the second's position is taken
@@ -1394,6 +1780,32 @@ int main(void)
     inThread(jobRaised);
     inThread(jobHosted);
     CHECK(tree31Calls == 0);
+#ifdef WK_VMM_LOG_HOST_TEST
+    exitSaveTests();
+#endif
+
+    /* Losing the worker can leave an IFSMgr file open. Its handle belongs
+     * to the legacy port diagnostic because it carries an address. */
+    {
+        ULONG handle;
+
+        inThread(jobOpenForDrop);
+        handle = lastOpened;
+        CHECK((handle & 0xFFFF0000UL) == HANDLE_HIGH);
+        WkObjectDereference(lastObject);
+        WkFileWorkerFailed();
+        CHECK(!strcmp(lastLog, "WINWDM: no file worker: a file of the system's left open\r\n"));
+#ifdef WK_QA_LOG_PORT
+        {
+            char expected[160];
+            snprintf(expected, sizeof(expected),
+                "WINWDM: no file worker: a file of the system's left open, handle %08lXh\r\n",
+                (unsigned long)handle);
+            CHECK(!strcmp(lastPort, expected));
+        }
+#endif
+        WkFileClose(handle);
+    }
 
     if (failures) { printf("vmm_file: %d failure(s) of %d checks\n", failures, checks); return 1; }
     printf("PASS: %d file checks: files of the system's through a worker of the VMM's own (dispositions, access, sharing,\n"

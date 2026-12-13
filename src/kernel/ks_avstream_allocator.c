@@ -53,13 +53,13 @@ VOID WkAvsDropAllocation(AVS_ALLOCATION *item)
 {
     AVS_OBJECT *object = item->Owner, *filter = object->Filter;
     AVS_TRACE(("host: AVStream drop allocation %p allocator %p frame %p\n", item, object, item->Frame));
-    WkAvsLock(&filter->Control);
+    WkAvsLockControl(&filter->Control);
     --item->Users;
     if (!--object->Active) {
         KeSetEvent(&object->Idle, IO_NO_INCREMENT, FALSE);
         WkAvsScheduleClose(object);
     }
-    WkAvsUnlock(&filter->Control);
+    WkAvsUnlockControl(&filter->Control);
     AVS_TRACE(("host: AVStream drop allocation returned\n"));
 }
 
@@ -290,7 +290,7 @@ NTSTATUS WkAvsAllocatorMethod(AVS_REQUEST *request, PKSIDENTIFIER id)
         return STATUS_NOT_FOUND;
     if (request->Outer->RequestorMode != KernelMode) return STATUS_ACCESS_DENIED;
     if (request->OutLength < sizeof(*data)) return STATUS_BUFFER_TOO_SMALL;
-    WkAvsLock(&object->Filter->Control);
+    WkAvsLockControl(&object->Filter->Control);
     if (object->Cleaning) status = STATUS_DELETE_PENDING;
     else if (id->Id == KSMETHOD_STREAMALLOCATOR_ALLOC) {
         status = allocateFrame(object, data);
@@ -305,6 +305,6 @@ NTSTATUS WkAvsAllocatorMethod(AVS_REQUEST *request, PKSIDENTIFIER id)
             }
         }
     }
-    WkAvsUnlock(&object->Filter->Control);
+    WkAvsUnlockControl(&object->Filter->Control);
     return status;
 }

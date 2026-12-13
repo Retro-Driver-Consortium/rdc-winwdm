@@ -45,12 +45,14 @@ if install_trace and ("--out" not in sys.argv or "--nt3-only" not in sys.argv
     sys.exit("build_gui: --qa-install-trace needs a separate --out and plain --nt3-only")
 if ndis_cycle and (qa_info or wpa):
     sys.exit("build_gui: --qa-ndis-cycle cannot be combined with --qa-info or --wpa")
+# The NDIS 6.20 choice places the layer and its CNG stand-in (records 0117 and 0116).
 NDIS_STAGED=(("WKNDIS.SYS",out/"WKNDIS.SYS"),("WKNDIS3.SYS",out/"WKNDIS3.SYS"),
-             ("WKNDIS31.SYS",out/"WKNDIS31.SYS"),("OEMSETUP.INF",root/"ndis"/"oemsetup.inf"))
+             ("WKNDIS31.SYS",out/"WKNDIS31.SYS"),("OEMSETUP.INF",root/"ndis"/"oemsetup.inf"),
+             ("WKNDIS6.SYS",out/"WKNDIS6.SYS"),("RDCCNG.SYS",out/"RDCCNG.SYS"))
 # The supplicant programs (record 0036, section 3.13), staged beside NT3's
 # SETUP.EXE with --wpa, which the wizard's component copies into the NDIS
 # folder and registers.
-WPA_STAGED=(("WKWPA.EXE",out/"WKWPA.EXE"),("WKWPASVC.EXE",out/"WKWPASVC.EXE"))
+WPA_STAGED=(("RDCWPA3.EXE",out/"RDCWPA3.EXE"),("WKWPASVC.EXE",out/"WKWPASVC.EXE"))
 if ndis:
     missing=[str(path) for name,path in NDIS_STAGED if not path.is_file()]
     if missing: sys.exit("build_gui: --ndis: not built: "+", ".join(missing))
@@ -80,7 +82,7 @@ for platform, target, cc in platforms:
         define={"INFO":"WK_INFO","UNINST":"WK_REMOVE"}.get(role,"WK_SETUP")
         defines=["-d"+define] + (["-dWK_NDIS"] if ndis and not win16 else []) + \
             (["-dWK_WPA"] if wpa and not win16 else [])
-        if role=="SETUP" and not win16: defines.append('-dWK_KIT_VERSION='+version[1])
+        defines.append('-dWK_KIT_VERSION='+version[1])
         if role=="NTSVC": defines.append("-dWK_SERVICE_TOOL")
         if qa_info: defines.append("-dWK_INFO_QA")
         if install_trace: defines.append("-dWK_INSTALL_TRACE")
@@ -116,6 +118,7 @@ for platform, target, cc in platforms:
         image=stem+Path(driver).suffix
         shutil.copy2(out/image,dest/image)
     if not win16:
+        shutil.copy2(out/"HOSTCTL.EXE",dest/"HOSTCTL.EXE")
         # The NDIS and WPA files beside NT3's SETUP.EXE with --ndis and --wpa;
         # a plain build takes away any a previous build left, so that what is
         # staged is what the wizard offers.
@@ -130,7 +133,7 @@ for platform, target, cc in platforms:
             failure=out/"FAIL"; failure.mkdir(exist_ok=True)
             missing_host=failure/"WKNDIS.SYS"
             if missing_host.exists(): missing_host.unlink()
-            files=[role+".EXE" for role in roles]
+            files=[role+".EXE" for role in roles]+["HOSTCTL.EXE"]
             files.extend(stem+".SYS" for stem in ("WINWDM","W100","W105","W110","W120","W130"))
             files.extend(name for name,_ in NDIS_STAGED if name!="WKNDIS.SYS")
             for name in files:

@@ -1,0 +1,7 @@
+# rig outputs and local files: packages hold Microsoft binaries, never tracked
+pkg/
+logs/
+results/
+rig/
+site.json
+__pycache__/

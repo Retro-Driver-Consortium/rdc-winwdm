@@ -13,10 +13,14 @@ This extends record [0036](0036-wpa-supplicant.md), section 3.10. In the NT 3.51
 
 ## Strength and testing
 
-The estimated strength is zero credited bits of min-entropy. Timing jitter has no demonstrated unpredictability on these hosts and does not qualify as an [SP 800-90B entropy source](https://csrc.nist.gov/pubs/sp/800/90/b/final). The variation check detects gross failures such as a frozen counter or fewer than four distinct positive short-delay deltas. Predictable sequences can pass. SHA-256 and the DRBG cannot add entropy.
+The estimated strength is zero credited bits of min-entropy. Timing jitter has no demonstrated unpredictability on these hosts and does not qualify as an [SP 800-90B entropy source](https://csrc.nist.gov/pubs/sp/800/90/b/final). The variation check detects gross failures such as a frozen counter or fewer than four distinct positive short-delay deltas (on Windows 95 RTM, deltas of both delays; record 0133). Predictable sequences can pass. SHA-256 and the DRBG cannot add entropy.
 
 Backtracking resistance and compromise recovery are separate properties. Updating after generation limits what current state alone reveals about previous output, assuming the previous state is wiped. Recovery after state compromise requires fresh unpredictable input and is not guaranteed. A VM snapshot or clone can replay the generator when it preserves the state and reproduces the sampled timings. This is a real exposure on emulators, where nominally varying timer readings can be deterministic.
 
 A remote peer can observe or influence association timing and see protocol nonces. A same-host observer can also observe clocks and scheduling, and access to process memory can expose the generator state. The maintainers accept this weaker source for hosts without CryptoAPI, where WPA and WPA2 would otherwise be unavailable.
 
 Host fakes exercise export selection and retry, gross clock failures, sample counts, repeated input, output and post-update values, partial failure, restart cleanup and log capture. Altered copies must fail the corresponding tests. Check the linked programs against their import allow-lists and the i386 instruction check. A follow-up emulator reading must confirm source selection and EAPOL completion on NT 3.51 and CryptoAPI selection where present. The host fakes cannot measure guest timing or entropy.
+
+## Windows 95 RTM amendment
+
+[Record 0133](0133-count-rtm-wpa-timing-deltas.md) amends the variation check above for Windows 95 RTM only (Windows platform, version 4.0, build 950, empty or space-only CSD string). There, when this fallback is selected, the check needs at least four distinct positive deltas across all 512 intervals of one batch, Sleep(0) and Sleep(1) counted together, with the same eight Sleep(1) intervals and no retry. The eight Sleep(1) deltas alone usually meet it, so on RTM the check detects only a frozen counter or one stuck repeating fewer than four positive deltas. The estimated strength stays at zero credited bits of min-entropy. Every other host keeps the Sleep(0) rule above.

@@ -1,6 +1,6 @@
 /* Run inside a disposable Windows 3.x guest with an existing C:\WDMQA folder.
  * /install=1.00 operates the actual wizard. After restarting Windows,
- * /check=1.00 uses the same live VxD entry points as WINWDM Info. */
+ * /check=1.00 uses the same live VxD entry points as RDC WinWDM Info. */
 #include "kit.h"
 #include "wkrt.h"
 #include <string.h>
@@ -17,7 +17,7 @@ static HWND waitForButton(const char *caption)
             DispatchMessage(&message);
         }
         Yield();
-        window = FindWindow(NULL, "WINWDM Setup");
+        window = FindWindow("WINWDM Setup", NULL);
         button = window ? GetDlgItem(window, 111) : NULL;
         if (button && GetWindowText(button, text, sizeof(text)) && !lstrcmp(text, caption))
             return window;

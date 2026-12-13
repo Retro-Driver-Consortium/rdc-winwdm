@@ -19,6 +19,7 @@
  */
 #define _GNU_SOURCE
 #include "ndis.h"
+#include "../ndis/wknwpa.h"
 #include "wkndis_kern.h"
 #include "../include/wknwpaif.h"
 #include <signal.h>
@@ -30,6 +31,7 @@
 
 #define T_OID_PERMANENT 0x01010101UL
 #define T_OID_CURRENT   0x01010102UL
+#define T_OID_MAX_LOOKAHEAD 0x00010105UL
 #define T_OID_VENDOR    0x0001010DUL
 #define T_OID_FILTER    0x0001010EUL
 #define T_OID_LOOKAHEAD 0x0001010FUL
@@ -58,9 +60,24 @@ static int reqMode, sendMode;
 static char mlog[256];                   /* 'F' a frame given, 'K' a key set given */
 static unsigned mlogged;
 static unsigned modelRequests, modelSends, modelCloses;
-static ULONG modelFilter, modelLookahead, auth;
+static ULONG modelFilter, auth;
+static UINT modelLookahead, modelMaxLookahead, modelLookaheadSet;
+static UINT modelLookaheadReply, modelLookaheadReplyBytes;
+static NDIS_STATUS modelLookaheadQueryStatus;
 static int lastSendLoopback, modelReqOut;
 static NDIS_HANDLE openContext;
+static NDIS_HANDLE openContext2;         /* a second binding, while allowSecond */
+static int allowSecond, currentFails;
+static int queryReportsOversize, checkWireKey;
+/* 32-byte header including the padding before KeyRSC, then 16 key bytes. */
+static const unsigned char wireKey[] = {
+    48, 0, 0, 0, 0, 0, 0, 0xc0, 16, 0, 0, 0,
+    0, 0x0c, 0x41, 0x11, 0x22, 0x33, 0, 0, 0, 0, 0, 0,
+    1, 2, 3, 4, 5, 6, 7, 8,
+    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+    0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f
+};
+void WkNdisDoorTestSerial(ULONG next);
 
 typedef struct PREQ { struct PREQ *Next; NDIS_HANDLE Handle; PNDIS_REQUEST Req; NDIS_STATUS Status; } PREQ;
 static PREQ *preqHead, *preqTail;
@@ -74,17 +91,20 @@ static void mnote(char c) { if (mlogged < sizeof(mlog) - 1) mlog[mlogged++] = c;
 
 static void modelBindAdd(NDIS_HANDLE ctx)
 {
+    if (openContext && allowSecond && !openContext2) { openContext2 = ctx; return; }
     if (openContext) kern_fail("a second binding opened at once");
     openContext = ctx;
 }
 
 static void modelBindRemove(NDIS_HANDLE ctx)
 {
+    if (openContext2 && openContext2 == ctx) { openContext2 = NULL; return; }
     KCHECK(openContext == ctx);
     openContext = NULL;
 }
 
 static NDIS_HANDLE modelContext(void) { return openContext; }
+static int modelOpen(NDIS_HANDLE h) { return h && (h == openContext || h == openContext2); }
 
 /* The miniport's answer to an OID, as wkndis_test.c's wifiRequest does. */
 static NDIS_STATUS answerRequest(int set, ULONG oid, PVOID buffer, ULONG length, PULONG done, PULONG needed)
@@ -94,9 +114,15 @@ static NDIS_STATUS answerRequest(int set, ULONG oid, PVOID buffer, ULONG length,
     *done = 0;
     if (!set) {
         if (oid == T_OID_PERMANENT || oid == T_OID_CURRENT) {
+            if (oid == T_OID_CURRENT && currentFails) return NDIS_STATUS_FAILURE;
             if (length < 6) { *needed = 6; return NDIS_STATUS_FAILURE; }
             memcpy(buffer, mac, 6);
             *done = 6;
+        } else if (oid == T_OID_MAX_LOOKAHEAD) {
+            KCHECK(length == sizeof(modelLookaheadReply));
+            memcpy(buffer, &modelLookaheadReply, modelLookaheadReplyBytes);
+            *done = modelLookaheadReplyBytes;
+            return modelLookaheadQueryStatus;
         } else if (oid == T_OID_VENDOR) {
             ULONG n = length < sizeof(name) ? length : sizeof(name);
             memcpy(buffer, name, n);
@@ -105,7 +131,7 @@ static NDIS_STATUS answerRequest(int set, ULONG oid, PVOID buffer, ULONG length,
             if (!wireless) return NDIS_STATUS_NOT_SUPPORTED;
             if (length < 6) return NDIS_STATUS_FAILURE;
             memcpy(buffer, wifiAp, 6);
-            *done = 6;
+            *done = queryReportsOversize ? 0xffffffffU : 6;
         } else if (oid == T_OID_SSID) {
             if (!wireless) return NDIS_STATUS_NOT_SUPPORTED;
             if (length < 36) return NDIS_STATUS_FAILURE;
@@ -120,10 +146,27 @@ static NDIS_STATUS answerRequest(int set, ULONG oid, PVOID buffer, ULONG length,
         }
         return NDIS_STATUS_SUCCESS;
     }
-    if (oid == T_OID_ADD_KEY) mnote('K');
+    if (oid == T_OID_ADD_KEY) {
+        KCHECK(((ULONG_PTR)buffer & 7) == 0);
+        if (checkWireKey) {
+            KCHECK(length == sizeof(wireKey));
+            KCHECK(!memcmp(buffer, wireKey, sizeof(wireKey)));
+        }
+        mnote('K');
+    }
     if (oid == T_OID_AUTH && length >= 4) memcpy(&auth, buffer, 4);
     if (oid == T_OID_FILTER && length >= 4) modelFilter = *(unsigned int *)buffer;
-    if (oid == T_OID_LOOKAHEAD && length >= 4) modelLookahead = *(unsigned int *)buffer;
+    if (oid == T_OID_LOOKAHEAD) {
+        UINT value;
+        if (length != sizeof(value)) {
+            *needed = sizeof(value);
+            return WKN_INVALID_LENGTH;
+        }
+        memcpy(&value, buffer, sizeof(value));
+        modelLookaheadSet = value;
+        if (value > modelMaxLookahead) return WKN_INVALID_LENGTH;
+        modelLookahead = value;
+    }
     *done = length;
     return NDIS_STATUS_SUCCESS;
 }
@@ -155,7 +198,8 @@ static void closeCompleter(void *x)
 VOID NdisRegisterProtocol(PNDIS_STATUS Status, PNDIS_HANDLE NdisProtocolHandle,
     PNDIS_PROTOCOL_CHARACTERISTICS ProtocolCharacteristics, UINT CharacteristicsLength)
 {
-    (void)CharacteristicsLength;
+    KCHECK(CharacteristicsLength == sizeof(chars));
+    KCHECK(ProtocolCharacteristics->MajorNdisVersion == 5 && ProtocolCharacteristics->MinorNdisVersion == 0);
     chars = *ProtocolCharacteristics;
     *NdisProtocolHandle = (NDIS_HANDLE)(ULONG_PTR)1;
     *Status = NDIS_STATUS_SUCCESS;
@@ -202,7 +246,7 @@ VOID NdisRequest(PNDIS_STATUS Status, NDIS_HANDLE NdisBindingHandle, PNDIS_REQUE
     ULONG done, needed, oid, length;
     PVOID buffer;
     int set = Req->RequestType == NdisRequestSetInformation;
-    if (openContext != NdisBindingHandle) { *Status = NDIS_STATUS_ADAPTER_REMOVED; return; }
+    if (!modelOpen(NdisBindingHandle)) { *Status = NDIS_STATUS_ADAPTER_REMOVED; return; }
     if (modelReqOut) kern_fail("a second request given while one is out");
     modelReqOut = 1;
     ++modelRequests;
@@ -215,6 +259,8 @@ VOID NdisRequest(PNDIS_STATUS Status, NDIS_HANDLE NdisBindingHandle, PNDIS_REQUE
         buffer = Req->DATA.QUERY_INFORMATION.InformationBuffer;
         length = Req->DATA.QUERY_INFORMATION.InformationBufferLength;
     }
+    KCHECK((ULONG_PTR)NdisBindingHandle > UINT32_MAX);
+    KCHECK((ULONG_PTR)Req > UINT32_MAX && (ULONG_PTR)buffer > UINT32_MAX);
     s = answerRequest(set, oid, buffer, length, &done, &needed);
     if (set) {
         Req->DATA.SET_INFORMATION.BytesRead = done;
@@ -245,7 +291,12 @@ VOID NdisRequest(PNDIS_STATUS Status, NDIS_HANDLE NdisBindingHandle, PNDIS_REQUE
 
 VOID NdisSend(PNDIS_STATUS Status, NDIS_HANDLE NdisBindingHandle, PNDIS_PACKET Packet)
 {
-    if (openContext != NdisBindingHandle) { *Status = NDIS_STATUS_ADAPTER_REMOVED; return; }
+    if (!modelOpen(NdisBindingHandle)) { *Status = NDIS_STATUS_ADAPTER_REMOVED; return; }
+    KCHECK((ULONG_PTR)NdisBindingHandle > UINT32_MAX);
+    KCHECK((ULONG_PTR)Packet->ProtocolReserved[0] > UINT32_MAX);
+    KCHECK(Packet->Private.Head && Packet->Private.Head == Packet->Private.Tail);
+    KCHECK(Packet->Private.Count == 1 && Packet->Private.TotalLength == Packet->Private.Head->ByteCount);
+    KCHECK((ULONG_PTR)MmGetMdlVirtualAddress(Packet->Private.Head) > UINT32_MAX);
     ++modelSends;
     lastSendLoopback = (Packet->Private.Flags & NDIS_FLAGS_DONT_LOOPBACK) != 0;
     mnote('F');
@@ -269,7 +320,8 @@ VOID NdisSend(PNDIS_STATUS Status, NDIS_HANDLE NdisBindingHandle, PNDIS_PACKET P
 VOID NdisAllocatePacketPool(PNDIS_STATUS Status, PNDIS_HANDLE PoolHandle, UINT NumberOfDescriptors,
     UINT ProtocolReservedLength)
 {
-    (void)NumberOfDescriptors; (void)ProtocolReservedLength;
+    (void)NumberOfDescriptors;
+    KCHECK(ProtocolReservedLength == sizeof(((NDIS_PACKET *)0)->ProtocolReserved));
     *PoolHandle = ExAllocatePoolWithTag(NonPagedPool, 16, 0x504C4F4F);
     *Status = *PoolHandle ? NDIS_STATUS_SUCCESS : NDIS_STATUS_RESOURCES;
 }
@@ -350,7 +402,12 @@ static void dclose(PFILE_OBJECT f)
 
 /* A session on adapter 0: the control handle in *control, the event handle
  * in *events; its token. */
+static ULONG dsessionOn(PFILE_OBJECT *control, PFILE_OBJECT *events, ULONG adapter);
 static ULONG dsession(PFILE_OBJECT *control, PFILE_OBJECT *events)
+{
+    return dsessionOn(control, events, 0);
+}
+static ULONG dsessionOn(PFILE_OBJECT *control, PFILE_OBJECT *events, ULONG adapter)
 {
     WKN_WPA_OPEN_REQUEST o;
     WKN_WPA_OPEN_REPLY r;
@@ -358,7 +415,7 @@ static ULONG dsession(PFILE_OBJECT *control, PFILE_OBJECT *events)
     WKN_WPA_REPLY ar;
     *control = dopen();
     *events = dopen();
-    o.Adapter = 0;
+    o.Adapter = adapter;
     KCHECK(dctl(*control, WKN_WPA_OPEN, &o, sizeof(o), &r, sizeof(r)) == WKN_WPA_OK);
     KCHECK(r.Token != 0 && !memcmp(r.Current, mac, 6) && !memcmp(r.Permanent, mac, 6));
     at.Token = r.Token;
@@ -474,13 +531,18 @@ static void modelDefaults(void)
     mlogged = 0;
     memset(mlog, 0, sizeof(mlog));
     modelRequests = modelSends = modelCloses = 0;
-    modelFilter = modelLookahead = 0;
+    modelFilter = modelLookahead = modelLookaheadSet = 0;
+    modelMaxLookahead = modelLookaheadReply = 1500;
+    modelLookaheadReplyBytes = sizeof(modelLookaheadReply);
+    modelLookaheadQueryStatus = NDIS_STATUS_SUCCESS;
     modelReqOut = 0;
     lastSendLoopback = 0;
     auth = 0;
     preqHead = preqTail = NULL;
     psendHead = psendTail = NULL;
     openContext = NULL;
+    openContext2 = NULL;
+    allowSecond = currentFails = 0;
     pendOpen.Pending = 0;
     pendClose.Pending = 0;
 }
@@ -587,6 +649,353 @@ static void sBind(void *x)
     chars.BindAdapterHandler(&bindStatus, NULL, &name, NULL, NULL);
     KCHECK(bindStatus == NDIS_STATUS_FAILURE);
     KCHECK(openContext == NULL && modelCloses == 2);
+    noLeaks();
+}
+
+/* NDIS 5.0 can enforce a separate maximum when it handles the set. */
+static void sLookahead(void *x)
+{
+    static const struct {
+        UINT Reply, Bytes, SetMaximum, Requested;
+        NDIS_STATUS QueryStatus, BindStatus;
+    } cases[] = {
+        { 128, 4, 128, 128, NDIS_STATUS_SUCCESS, NDIS_STATUS_SUCCESS },
+        { 512, 4, 512, 512, NDIS_STATUS_SUCCESS, NDIS_STATUS_SUCCESS },
+        { 1500, 4, 1500, 512, NDIS_STATUS_SUCCESS, NDIS_STATUS_SUCCESS },
+        { 0, 4, 512, 512, NDIS_STATUS_SUCCESS, NDIS_STATUS_SUCCESS },
+        { 0, 4, 0, 512, NDIS_STATUS_SUCCESS, WKN_INVALID_LENGTH },
+        { 128, 4, 512, 512, NDIS_STATUS_FAILURE, NDIS_STATUS_SUCCESS },
+        { 128, 4, 128, 512, NDIS_STATUS_FAILURE, WKN_INVALID_LENGTH },
+        { 128, 3, 512, 512, NDIS_STATUS_SUCCESS, NDIS_STATUS_SUCCESS },
+        { 128, 3, 128, 512, NDIS_STATUS_SUCCESS, WKN_INVALID_LENGTH }
+    };
+    NDIS_STATUS status;
+    NDIS_STRING name;
+    struct { WKN_WPA_LIST_REPLY H; WKN_WPA_ADAPTER A[1]; } list;
+    PFILE_OBJECT f;
+    unsigned i;
+    (void)x;
+    wifiDefaults();
+    modelDefaults();
+    modelStart();
+    RtlInitUnicodeString(&name, L"adapter0");
+    f = dopen();
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        unsigned closes = modelCloses;
+        modelLookaheadReply = cases[i].Reply;
+        modelLookaheadReplyBytes = cases[i].Bytes;
+        modelLookaheadQueryStatus = cases[i].QueryStatus;
+        modelMaxLookahead = cases[i].SetMaximum;
+        modelLookahead = modelLookaheadSet = modelFilter = 0;
+        chars.BindAdapterHandler(&status, NULL, &name, NULL, NULL);
+        KCHECK(modelLookaheadSet == cases[i].Requested);
+        KCHECK(status == cases[i].BindStatus);
+        KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK);
+        if (status == NDIS_STATUS_SUCCESS) {
+            KCHECK(modelLookahead == cases[i].Requested && modelFilter == 1);
+            KCHECK(list.H.Total == 1 && list.H.Count == 1);
+            chars.UnbindAdapterHandler(&status, modelContext(), NULL);
+            KCHECK(status == NDIS_STATUS_SUCCESS);
+        } else {
+            KCHECK(modelLookahead == 0 && modelFilter == 0);
+            KCHECK(list.H.Total == 0 && list.H.Count == 0);
+        }
+        KCHECK(modelContext() == NULL && modelCloses == closes + 1);
+    }
+    dclose(f);
+    noLeaks();
+}
+
+/* BINDING (record 0036, section 3.11): a binding named \Device\{GUID}
+ * answers that GUID; one named otherwise answers REFUSED; a number not
+ * listed NO_ADAPTER; a short output buffer is refused as a parameter; after
+ * the unbinding the number is not answered. */
+static void sBinding(void *x)
+{
+    NDIS_STATUS s;
+    NDIS_STRING name;
+    struct { WKN_WPA_LIST_REPLY H; WKN_WPA_ADAPTER A[1]; } list;
+    WKN_WPA_BINDING_REQUEST req;
+    WKN_WPA_BINDING_REPLY reply;
+    PFILE_OBJECT f;
+    (void)x;
+    wifiDefaults();
+    modelDefaults();
+    modelStart();
+    RtlInitUnicodeString(&name, L"\\Device\\{0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9}");
+    chars.BindAdapterHandler(&s, NULL, &name, NULL, NULL);
+    KCHECK(s == NDIS_STATUS_SUCCESS);
+    f = dopen();
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK && list.H.Count == 1);
+    req.Adapter = list.A[0].Number;
+    memset(&reply, 0x55, sizeof(reply));
+    KCHECK(dctl(f, WKN_WPA_BINDING, &req, sizeof(req), &reply, sizeof(reply)) == WKN_WPA_OK);
+    KCHECK(!strcmp(reply.Name, "{0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9}"));
+    req.Adapter = list.A[0].Number + 7;
+    KCHECK(dctl(f, WKN_WPA_BINDING, &req, sizeof(req), &reply, sizeof(reply)) == WKN_WPA_NO_ADAPTER);
+    req.Adapter = list.A[0].Number;
+    {
+        ULONG_PTR info = 0;
+        KCHECK(!NT_SUCCESS(kern_ioctl(doorDevice, f, WKN_WPA_BINDING, &req, sizeof(req), &reply,
+                                      sizeof(WKN_WPA_REPLY), &info)));
+    }
+    chars.UnbindAdapterHandler(&s, modelContext(), NULL);
+    KCHECK(s == NDIS_STATUS_SUCCESS);
+    KCHECK(dctl(f, WKN_WPA_BINDING, &req, sizeof(req), &reply, sizeof(reply)) == WKN_WPA_NO_ADAPTER);
+    RtlInitUnicodeString(&name, L"adapter0");
+    chars.BindAdapterHandler(&s, NULL, &name, NULL, NULL);
+    KCHECK(s == NDIS_STATUS_SUCCESS);
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK && list.H.Count == 1);
+    req.Adapter = list.A[0].Number;
+    KCHECK(dctl(f, WKN_WPA_BINDING, &req, sizeof(req), &reply, sizeof(reply)) == WKN_WPA_REFUSED);
+    chars.UnbindAdapterHandler(&s, modelContext(), NULL);
+    dclose(f);
+    noLeaks();
+}
+
+/* HOLDING and RESUME (record 0036, section 3.11): a held session's adapter
+ * withdrawn and given back to another binding of the same permanent address
+ * (another card's GUID): HOLDING names the new binding and says it is held;
+ * a frame and a set are refused before the client resumes, even before it
+ * has read the return's event; RESUME with the old binding's generation is
+ * refused, with the new one admitted, and writes pass again; a session that
+ * never asked HOLDING is not held at a return, but is held when it first asks
+ * on a binding other than the one it opened. */
+static void bindAs(const wchar_t *name)
+{
+    NDIS_STATUS s;
+    NDIS_STRING n;
+    RtlInitUnicodeString(&n, name);
+    chars.BindAdapterHandler(&s, NULL, &n, NULL, NULL);
+    KCHECK(s == NDIS_STATUS_SUCCESS);
+}
+static void sHolding(void *x)
+{
+    PFILE_OBJECT control, events;
+    WKN_WPA_HOLDING_REPLY h1, h2;
+    WKN_WPA_RESUME_REQUEST rq;
+    WKN_WPA_REPLY rr;
+    WKN_WPA_OID_REPLY sr;
+    DEVENT e;
+    ULONG seq;
+    NDIS_STATUS s;
+    (void)x;
+    wifiDefaults();
+    modelDefaults();
+    modelStart();
+    bindAs(L"\\Device\\{11111111-2222-3333-4444-555555555555}");
+    dsession(&control, &events);
+    KCHECK(dctl(control, WKN_WPA_HOLDING, NULL, 0, &h1, sizeof(h1)) == WKN_WPA_OK);
+    KCHECK(h1.Generation != 0 && !(h1.Flags & WKN_WPA_HOLDING_HELD));
+    KCHECK(!strcmp(h1.Name, "{11111111-2222-3333-4444-555555555555}") && !memcmp(h1.Current, mac, 6));
+    KCHECK(dctl(events, WKN_WPA_HOLDING, NULL, 0, &h2, sizeof(h2)) == WKN_WPA_WRONG_HANDLE);
+    KCHECK(dsend(control, 1, 0x04, &seq) == WKN_WPA_OK);
+    /* withdrawn: no binding to name */
+    chars.UnbindAdapterHandler(&s, modelContext(), NULL);
+    KCHECK(s == NDIS_STATUS_SUCCESS);
+    KCHECK(dctl(control, WKN_WPA_HOLDING, NULL, 0, &h2, sizeof(h2)) == WKN_WPA_WITHDRAWN);
+    /* given back to another card of the same permanent address */
+    bindAs(L"\\Device\\{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}");
+    KCHECK(dctl(control, WKN_WPA_HOLDING, NULL, 0, &h2, sizeof(h2)) == WKN_WPA_OK);
+    KCHECK(h2.Generation != 0 && h2.Generation != h1.Generation && (h2.Flags & WKN_WPA_HOLDING_HELD));
+    KCHECK(!strcmp(h2.Name, "{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}"));
+    /* held: nothing written, the return's event not yet read */
+    KCHECK(dsend(control, h2.Reply.Epoch, 0x05, &seq) == WKN_WPA_WITHDRAWN);
+    KCHECK(dsetEnd(dsetStart(control, h2.Reply.Epoch, T_OID_AUTH, 0x06), &sr) == WKN_WPA_WITHDRAWN);
+    KCHECK(!strchr(mlog, 'K'));
+    /* the old binding's generation does not resume it */
+    rq.Generation = h1.Generation;
+    KCHECK(dctl(control, WKN_WPA_RESUME, &rq, sizeof(rq), &rr, sizeof(rr)) == WKN_WPA_WITHDRAWN);
+    rq.Generation = 0;
+    KCHECK(dctl(control, WKN_WPA_RESUME, &rq, sizeof(rq), &rr, sizeof(rr)) == WKN_WPA_WITHDRAWN);
+    KCHECK(dsend(control, h2.Reply.Epoch, 0x05, &seq) == WKN_WPA_WITHDRAWN);
+    rq.Generation = h2.Generation;
+    KCHECK(dctl(control, WKN_WPA_RESUME, &rq, sizeof(rq), &rr, sizeof(rr)) == WKN_WPA_OK);
+    KCHECK(dctl(control, WKN_WPA_HOLDING, NULL, 0, &h2, sizeof(h2)) == WKN_WPA_OK && !(h2.Flags & WKN_WPA_HOLDING_HELD));
+    KCHECK(dsend(control, h2.Reply.Epoch, 0x05, &seq) == WKN_WPA_OK);
+    (void)dnext(events, &e, 3);
+    dclose(events);
+    dclose(control);
+    chars.UnbindAdapterHandler(&s, modelContext(), NULL);
+    /* a session that never asked HOLDING is not held at a return */
+    bindAs(L"\\Device\\{11111111-2222-3333-4444-555555555555}");
+    {
+        struct { WKN_WPA_LIST_REPLY H; WKN_WPA_ADAPTER A[1]; } list;
+        PFILE_OBJECT f = dopen();
+        KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK && list.H.Count == 1);
+        dclose(f);
+        dsessionOn(&control, &events, list.A[0].Number);
+    }
+    chars.UnbindAdapterHandler(&s, modelContext(), NULL);
+    bindAs(L"\\Device\\{11111111-2222-3333-4444-555555555555}");
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK);
+    {
+        WKN_WPA_REPLY ep;
+        KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &ep, sizeof(ep)) == WKN_WPA_OK);
+        KCHECK(dsend(control, ep.Epoch, 0x07, &seq) == WKN_WPA_OK);
+        /* asked first after it was given back another binding than the one
+         * it opened: held then, as a return after asking holds it */
+        KCHECK(dctl(control, WKN_WPA_HOLDING, NULL, 0, &h2, sizeof(h2)) == WKN_WPA_OK);
+        KCHECK(h2.Flags & WKN_WPA_HOLDING_HELD);
+        KCHECK(dsend(control, ep.Epoch, 0x08, &seq) == WKN_WPA_WITHDRAWN);
+    }
+    dclose(events);
+    dclose(control);
+    chars.UnbindAdapterHandler(&s, modelContext(), NULL);
+    noLeaks();
+}
+
+/* A set queued behind a frame when the adapter is withdrawn, and the session
+ * given back to another binding of the same address (another card) while the
+ * old binding waits for that frame: the frame's completion releases the set,
+ * which reaches neither binding, the session being held and the set admitted
+ * on the old binding. */
+static void sHeldQueue(void *x)
+{
+    PFILE_OBJECT control, events;
+    WKN_WPA_HOLDING_REPLY h;
+    WKN_WPA_OID_REPLY sr;
+    PIRP key;
+    ULONG seq;
+    NDIS_STATUS s;
+    unsigned i;
+    int t;
+    (void)x;
+    wifiDefaults();
+    modelDefaults();
+    modelStart();
+    bindAs(L"\\Device\\{11111111-2222-3333-4444-555555555555}");
+    dsession(&control, &events);
+    KCHECK(dctl(control, WKN_WPA_HOLDING, NULL, 0, &h, sizeof(h)) == WKN_WPA_OK);
+    sendMode = MODE_PEND;
+    KCHECK(dsend(control, 1, 0x04, &seq) == WKN_WPA_OK);
+    for (i = 0; i < 1000 && !psendHead; ++i) kern_sleep(1);
+    KCHECK(psendHead != NULL);
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x77);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(key));
+    t = kern_spawn(unbinderBody, NULL, "unbind");
+    for (i = 0; i < 1000 && !(dctl(control, WKN_WPA_HOLDING, NULL, 0, &h, sizeof(h)) == WKN_WPA_WITHDRAWN); ++i)
+        kern_sleep(1);
+    allowSecond = 1;
+    bindAs(L"\\Device\\{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}");
+    KCHECK(openContext2 != NULL);
+    modelCompleteSend(NDIS_STATUS_SUCCESS);
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_WITHDRAWN);
+    KCHECK(!strchr(mlog, 'K'));
+    while (!kern_done(t)) kern_sleep(1);
+    dclose(events);
+    dclose(control);
+    chars.UnbindAdapterHandler(&s, openContext2, NULL);
+    KCHECK(s == NDIS_STATUS_SUCCESS);
+    noLeaks();
+}
+
+/* The same for a session that never asked HOLDING, so never held: the set,
+ * admitted on the old binding, still reaches neither. */
+static void sQueueSerial(void *x)
+{
+    PFILE_OBJECT control, events;
+    WKN_WPA_OID_REPLY sr;
+    DEVENT e;
+    PIRP key;
+    ULONG seq;
+    NDIS_STATUS s;
+    unsigned i;
+    int t;
+    (void)x;
+    wifiDefaults();
+    modelDefaults();
+    modelStart();
+    bindAs(L"\\Device\\{11111111-2222-3333-4444-555555555555}");
+    dsession(&control, &events);
+    sendMode = MODE_PEND;
+    KCHECK(dsend(control, 1, 0x04, &seq) == WKN_WPA_OK);
+    for (i = 0; i < 1000 && !psendHead; ++i) kern_sleep(1);
+    KCHECK(psendHead != NULL);
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x77);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(key));
+    t = kern_spawn(unbinderBody, NULL, "unbind");
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE && (e.H.State & WKN_WPA_STATE_WITHDRAWN));
+    allowSecond = 1;
+    bindAs(L"\\Device\\{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}");
+    KCHECK(openContext2 != NULL);
+    modelCompleteSend(NDIS_STATUS_SUCCESS);
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_WITHDRAWN);
+    KCHECK(!strchr(mlog, 'K'));
+    while (!kern_done(t)) kern_sleep(1);
+    dclose(events);
+    dclose(control);
+    chars.UnbindAdapterHandler(&s, openContext2, NULL);
+    KCHECK(s == NDIS_STATUS_SUCCESS);
+    noLeaks();
+}
+
+/* A return whose current address is not known yet: HOLDING and RESUME
+ * answer PROBING and the session stays held; HOLDING itself asks the address
+ * again, so once the miniport answers, the next HOLDING names it, with no
+ * List in between, and RESUME admits the session. */
+static void sProbing(void *x)
+{
+    PFILE_OBJECT control, events;
+    WKN_WPA_HOLDING_REPLY h1, h2;
+    WKN_WPA_RESUME_REQUEST rq;
+    WKN_WPA_REPLY rr;
+    ULONG seq, asked;
+    NDIS_STATUS s;
+    (void)x;
+    wifiDefaults();
+    modelDefaults();
+    modelStart();
+    bindAs(L"\\Device\\{11111111-2222-3333-4444-555555555555}");
+    dsession(&control, &events);
+    KCHECK(dctl(control, WKN_WPA_HOLDING, NULL, 0, &h1, sizeof(h1)) == WKN_WPA_OK);
+    chars.UnbindAdapterHandler(&s, modelContext(), NULL);
+    currentFails = 1;
+    bindAs(L"\\Device\\{11111111-2222-3333-4444-555555555555}");
+    KCHECK(dctl(control, WKN_WPA_HOLDING, NULL, 0, &h2, sizeof(h2)) == WKN_WPA_PROBING);
+    rq.Generation = h1.Generation + 1;             /* the serial the new binding was given */
+    KCHECK(dctl(control, WKN_WPA_RESUME, &rq, sizeof(rq), &rr, sizeof(rr)) == WKN_WPA_PROBING);
+    KCHECK(dsend(control, 1, 0x05, &seq) == WKN_WPA_WITHDRAWN);
+    currentFails = 0;
+    asked = modelRequests;
+    KCHECK(dctl(control, WKN_WPA_HOLDING, NULL, 0, &h2, sizeof(h2)) == WKN_WPA_OK);
+    KCHECK(modelRequests > asked);                 /* the address asked by HOLDING itself */
+    KCHECK(dsend(control, 1, 0x05, &seq) == WKN_WPA_WITHDRAWN);   /* held until RESUME */
+    KCHECK(h2.Generation == rq.Generation && (h2.Flags & WKN_WPA_HOLDING_HELD) && !memcmp(h2.Current, mac, 6));
+    KCHECK(dctl(control, WKN_WPA_RESUME, &rq, sizeof(rq), &rr, sizeof(rr)) == WKN_WPA_OK);
+    dclose(events);
+    dclose(control);
+    chars.UnbindAdapterHandler(&s, modelContext(), NULL);
+    noLeaks();
+}
+
+/* The binding serials: the last one is given, never 0, and none after it is
+ * (no binding published once they run out). */
+static void sSerials(void *x)
+{
+    PFILE_OBJECT control, events, f;
+    WKN_WPA_HOLDING_REPLY h;
+    struct { WKN_WPA_LIST_REPLY H; WKN_WPA_ADAPTER A[1]; } list;
+    NDIS_STATUS s;
+    (void)x;
+    wifiDefaults();
+    modelDefaults();
+    modelStart();
+    WkNdisDoorTestSerial(0xFFFFFFFEUL);
+    bindAs(L"\\Device\\{11111111-2222-3333-4444-555555555555}");
+    dsession(&control, &events);
+    KCHECK(dctl(control, WKN_WPA_HOLDING, NULL, 0, &h, sizeof(h)) == WKN_WPA_OK && h.Generation == 0xFFFFFFFFUL);
+    chars.UnbindAdapterHandler(&s, modelContext(), NULL);
+    bindAs(L"\\Device\\{11111111-2222-3333-4444-555555555555}");
+    KCHECK(dctl(control, WKN_WPA_HOLDING, NULL, 0, &h, sizeof(h)) == WKN_WPA_WITHDRAWN);
+    f = dopen();
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK && list.H.Count == 0);
+    dclose(f);
+    dclose(events);
+    dclose(control);
+    chars.UnbindAdapterHandler(&s, modelContext(), NULL);
     noLeaks();
 }
 
@@ -828,13 +1237,237 @@ static void sRequestOrder(void *x)
     noLeaks();
 }
 
+/* This client uses the 32-bit ABI's byte offsets instead of C structs
+ * shared with the driver. All pointers in the driver and the model are
+ * native 64-bit pointers. */
+static ULONG wireRead(const unsigned char *p)
+{
+    return (ULONG)p[0] | ((ULONG)p[1] << 8) | ((ULONG)p[2] << 16) | ((ULONG)p[3] << 24);
+}
+
+static void wireWrite(unsigned char *p, ULONG v)
+{
+    unsigned i;
+    for (i = 0; i < 4; ++i) p[i] = (unsigned char)(v >> (8 * i));
+}
+
+enum {
+    IO_LIST = 0x83392400U, IO_OPEN = 0x83392404U, IO_ATTACH = 0x83392408U,
+    IO_QUERY = 0x8339240CU, IO_SET = 0x83392410U, IO_SEND = 0x83392414U,
+    IO_WAIT = 0x83392418U, IO_EPOCH = 0x8339241CU, IO_BINDING = 0x83392420U,
+    IO_HOLDING = 0x83392424U, IO_RESUME = 0x83392428U
+};
+
+#define WIRE_WAIT_CAP 1562
+
+static void wireEnd(PIRP irp, unsigned char *out, ULONG cap, NTSTATUS status, ULONG size)
+{
+    ULONG_PTR info;
+    ULONG i;
+    memset(out, 0xCC, WIRE_WAIT_CAP + 8);
+    KCHECK(kern_ioctl_end(irp, out + 4, cap, &info) == status);
+    if (info != size) kern_fail("wire reply: capacity %u, expected %u bytes, got %zu (result %u)",
+        cap, size, (size_t)info, wireRead(out + 4));
+    for (i = 0; i < 4; ++i) KCHECK(out[i] == 0xCC);
+    for (i = size + 4; i < WIRE_WAIT_CAP + 8; ++i) KCHECK(out[i] == 0xCC);
+    if (size) {
+        KCHECK(size >= 16 && wireRead(out + 4 + 12) == 0);
+    }
+}
+
+static unsigned char *wireCall(PFILE_OBJECT f, ULONG code, const void *in, ULONG len,
+    unsigned char *out, ULONG cap, NTSTATUS status, ULONG size)
+{
+    wireEnd(kern_ioctl_start(doorDevice, f, code, in, len, cap), out, cap, status, size);
+    return out + 4;
+}
+
+static void sWire(void *x)
+{
+    static const char firstGuid[] = "{11111111-2222-3333-4444-555555555555}";
+    static const char returnGuid[] = "{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}";
+    static const struct { ULONG code, in, out; } headers[] = {
+        { IO_LIST, 0, 32 }, { IO_OPEN, 4, 32 }, { IO_ATTACH, 4, 16 },
+        { IO_QUERY, 16, 24 }, { IO_SET, 16, 24 }, { IO_SEND, 8, 24 },
+        { IO_WAIT, 0, 48 }, { IO_EPOCH, 0, 16 }, { IO_BINDING, 4, 56 },
+        { IO_HOLDING, 0, 76 }, { IO_RESUME, 4, 16 }
+    };
+    unsigned char output[WIRE_WAIT_CAP + 8], in[64] = {0}, indication[520];
+    unsigned char *out;
+    PFILE_OBJECT control, events;
+    ULONG generation, returned, epoch;
+    NDIS_STATUS status;
+    PIRP irp;
+    unsigned i;
+    (void)x;
+
+    KCHECK(sizeof(PVOID) == 8 && sizeof(ULONG) == 4 && sizeof(ULONG_PTR) == 8);
+    wifiDefaults();
+    modelDefaults();
+    modelStart();
+    bindAs(L"\\Device\\{11111111-2222-3333-4444-555555555555}");
+    control = dopen();
+    events = dopen();
+
+    for (i = 0; i < sizeof(headers) / sizeof(headers[0]); ++i) {
+        ULONG code = headers[i].code, len = headers[i].in, cap = headers[i].out;
+        wireCall(control, code, in, len, output, cap - 1, STATUS_INVALID_PARAMETER, 0);
+        if (len) wireCall(control, code, in, len - 1, output, cap, STATUS_INVALID_PARAMETER, 0);
+    }
+    wireCall(control, IO_RESUME + 4, in, 4, output, 16, STATUS_INVALID_PARAMETER, 0);
+    wireCall(events, IO_WAIT, in, 0, output, WIRE_WAIT_CAP - 1, STATUS_INVALID_PARAMETER, 0);
+
+    allowSecond = 1;
+    mac[5] ^= 1;
+    bindAs(L"\\Device\\{BBBBBBBB-BBBB-CCCC-DDDD-EEEEEEEEEEEE}");
+    mac[5] ^= 1;
+    /* A second adapter just misses the advertised capacity, then fits. */
+    out = wireCall(control, IO_LIST, in, 0, output, 335, STATUS_SUCCESS, 184);
+    KCHECK(wireRead(out + 20) == 2 && wireRead(out + 24) == 1);
+    out = wireCall(control, IO_LIST, in, 0, output, 336, STATUS_SUCCESS, 336);
+    KCHECK(wireRead(out) == 0 && wireRead(out + 16) == 1 && wireRead(out + 24) == 2);
+    KCHECK(wireRead(out + 32) == 0 && wireRead(out + 184) == 1);
+    KCHECK(!memcmp(out + 44, mac, 6) && out[201] == (unsigned char)(mac[5] ^ 1));
+    chars.UnbindAdapterHandler(&status, openContext2, NULL);
+    KCHECK(status == NDIS_STATUS_SUCCESS);
+
+    out = wireCall(control, IO_BINDING, in, 4, output, 56, STATUS_SUCCESS, 56);
+    KCHECK(wireRead(out) == 0 && !memcmp(out + 16, firstGuid, sizeof(firstGuid)));
+    out = wireCall(control, IO_OPEN, in, 4, output, 32, STATUS_SUCCESS, 32);
+    KCHECK(wireRead(out) == 0 && wireRead(out + 8) == 1 && wireRead(out + 16) != 0);
+    KCHECK(!memcmp(out + 20, mac, 6) && !memcmp(out + 26, mac, 6));
+    wireWrite(in, wireRead(out + 16));
+    out = wireCall(events, IO_ATTACH, in, 4, output, 16, STATUS_SUCCESS, 16);
+    KCHECK(wireRead(out) == 0 && wireRead(out + 8) == 1);
+
+    wireWrite(in, 1);
+    wireWrite(in + 4, T_OID_BSSID);
+    wireWrite(in + 8, 0x10001);
+    irp = kern_ioctl_start(doorDevice, control, IO_QUERY, in, 16, 24 + 0x10001);
+    wireEnd(irp, output, WIRE_WAIT_CAP, STATUS_SUCCESS, 16);
+    KCHECK(wireRead(output + 4) == WKN_WPA_BAD_REQUEST);
+    wireWrite(in + 8, 0x10000);
+    irp = kern_ioctl_start(doorDevice, control, IO_QUERY, in, 16, 24 + 0x10000);
+    wireEnd(irp, output, WIRE_WAIT_CAP, STATUS_SUCCESS, 30);
+    KCHECK(wireRead(output + 4) == WKN_WPA_NDIS && !memcmp(output + 28, wifiAp, 6));
+    wireWrite(in + 8, 6);
+    out = wireCall(control, IO_QUERY, in, 16, output, 29, STATUS_SUCCESS, 16);
+    KCHECK(wireRead(out) == WKN_WPA_BAD_REQUEST);
+    queryReportsOversize = 1;
+    out = wireCall(control, IO_QUERY, in, 16, output, 30, STATUS_SUCCESS, 30);
+    KCHECK(wireRead(out) == WKN_WPA_NDIS && wireRead(out + 4) == 0);
+    KCHECK(wireRead(out + 16) == 0xffffffffU && !memcmp(out + 24, wifiAp, 6));
+    queryReportsOversize = 0;
+
+    wireWrite(in + 4, T_OID_ADD_KEY);
+    out = wireCall(control, IO_QUERY, in, 16, output, 30, STATUS_SUCCESS, 16);
+    KCHECK(wireRead(out) == WKN_WPA_REFUSED);
+    wireWrite(in + 8, sizeof(wireKey));
+    memcpy(in + 16, wireKey, sizeof(wireKey));
+    out = wireCall(control, IO_SET, in, 16 + sizeof(wireKey) - 1, output, 24, STATUS_SUCCESS, 16);
+    KCHECK(wireRead(out) == WKN_WPA_BAD_REQUEST);
+    checkWireKey = 1;
+    reqMode = MODE_PEND;
+    irp = kern_ioctl_start(doorDevice, control, IO_SET, in, 16 + sizeof(wireKey), 24);
+    while (!preqHead) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(irp));
+    modelCompleteRequest();
+    wireEnd(irp, output, 24, STATUS_SUCCESS, 24);
+    KCHECK(wireRead(output + 4) == WKN_WPA_NDIS && wireRead(output + 20) == sizeof(wireKey));
+    reqMode = MODE_NOW;
+    checkWireKey = 0;
+
+    wireWrite(in + 4, 14);
+    memcpy(in + 8, wifiAp, 6);
+    memcpy(in + 14, mac, 6);
+    in[20] = 0x88;
+    in[21] = 0x8E;
+    out = wireCall(control, IO_SEND, in, 21, output, 24, STATUS_SUCCESS, 16);
+    KCHECK(wireRead(out) == WKN_WPA_BAD_REQUEST);
+    sendMode = MODE_PEND;
+    out = wireCall(control, IO_SEND, in, 22, output, 24, STATUS_SUCCESS, 24);
+    KCHECK(wireRead(out) == 0 && wireRead(out + 16) == 1);
+    while (!psendHead) kern_sleep(1);
+    KCHECK(kern_outstanding(KM_MDL) == baseMdl + 1);
+    KCHECK(!memcmp(MmGetMdlVirtualAddress(psendHead->Packet->Private.Head), in + 8, 14));
+    modelCompleteSend(NDIS_STATUS_SUCCESS);
+    KCHECK(kern_outstanding(KM_MDL) == baseMdl);
+    sendMode = MODE_NOW;
+    out = wireCall(control, IO_SEND, in, 22, output, 24, STATUS_SUCCESS, 24);
+    KCHECK(wireRead(out) == 0 && wireRead(out + 16) == 2);
+    kern_quiesce();
+    KCHECK(kern_outstanding(KM_MDL) == baseMdl);
+
+    /* Drain any latched initial state, then cancel a wait and complete a
+     * second wait with a truncated native status indication. */
+    irp = kern_ioctl_start(doorDevice, events, IO_WAIT, in, 0, WIRE_WAIT_CAP);
+    if (kern_ioctl_done(irp)) {
+        wireEnd(irp, output, WIRE_WAIT_CAP, STATUS_SUCCESS, 48);
+        irp = kern_ioctl_start(doorDevice, events, IO_WAIT, in, 0, WIRE_WAIT_CAP);
+    }
+    KCHECK(!kern_ioctl_done(irp));
+    kern_cancel(irp);
+    wireEnd(irp, output, WIRE_WAIT_CAP, (NTSTATUS)0xc0000120U, 0);
+    irp = kern_ioctl_start(doorDevice, events, IO_WAIT, in, 0, WIRE_WAIT_CAP);
+    KCHECK(!kern_ioctl_done(irp));
+    memset(indication, 0x5A, sizeof(indication));
+    chars.StatusHandler(modelContext(), 0x40010012U, indication, sizeof(indication));
+    wireEnd(irp, output, WIRE_WAIT_CAP, STATUS_SUCCESS, 560);
+    out = output + 4;
+    KCHECK(wireRead(out) == 0 && wireRead(out + 16) == WKN_WPA_EVENT_STATUS);
+    KCHECK(wireRead(out + 32) == 0x40010012U && wireRead(out + 36) == 512 && wireRead(out + 40) == 1);
+    KCHECK(!memcmp(out + 48, indication, 512));
+
+    out = wireCall(control, IO_EPOCH, in, 0, output, 16, STATUS_SUCCESS, 16);
+    KCHECK(wireRead(out) == 0 && wireRead(out + 8) == 2);
+    out = wireCall(control, IO_HOLDING, in, 0, output, 76, STATUS_SUCCESS, 76);
+    KCHECK(wireRead(out) == 0 && !memcmp(out + 36, firstGuid, sizeof(firstGuid)));
+    generation = wireRead(out + 20);
+    chars.UnbindAdapterHandler(&status, modelContext(), NULL);
+    KCHECK(status == NDIS_STATUS_SUCCESS);
+    out = wireCall(control, IO_HOLDING, in, 0, output, 76, STATUS_SUCCESS, 16);
+    KCHECK(wireRead(out) == WKN_WPA_WITHDRAWN);
+    bindAs(L"\\Device\\{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}");
+    out = wireCall(control, IO_HOLDING, in, 0, output, 76, STATUS_SUCCESS, 76);
+    epoch = wireRead(out + 8);
+    returned = wireRead(out + 20);
+    KCHECK(wireRead(out) == 0 && returned && returned != generation && (wireRead(out + 24) & 1));
+    KCHECK(!memcmp(out + 28, mac, 6) && !memcmp(out + 36, returnGuid, sizeof(returnGuid)));
+    wireWrite(in, epoch);
+    out = wireCall(control, IO_SEND, in, 22, output, 24, STATUS_SUCCESS, 16);
+    KCHECK(wireRead(out) == WKN_WPA_WITHDRAWN);
+    wireWrite(in, generation);
+    out = wireCall(control, IO_RESUME, in, 4, output, 16, STATUS_SUCCESS, 16);
+    KCHECK(wireRead(out) == WKN_WPA_WITHDRAWN);
+    wireWrite(in, returned);
+    out = wireCall(control, IO_RESUME, in, 4, output, 16, STATUS_SUCCESS, 16);
+    KCHECK(wireRead(out) == 0);
+    wireWrite(in, epoch);
+    out = wireCall(control, IO_SEND, in, 22, output, 24, STATUS_SUCCESS, 24);
+    KCHECK(wireRead(out) == 0);
+    dclose(events);
+    dclose(control);
+    chars.UnbindAdapterHandler(&status, modelContext(), NULL);
+    KCHECK(status == NDIS_STATUS_SUCCESS);
+    noLeaks();
+}
+
+
 /* ------------------------------------------------------------ the runner */
 
 typedef struct { const char *Name; void (*Body)(void *); unsigned Preempt, Seeds; } SCENARIO;
 
 static const SCENARIO scenarios[] = {
     { "bind", sBind, 20, 4 },
+    { "lookahead", sLookahead, 20, 4 },
+    { "binding", sBinding, 20, 4 },
+    { "holding", sHolding, 20, 4 },
+    { "held-queue", sHeldQueue, 20, 4 },
+    { "queue-serial", sQueueSerial, 20, 4 },
+    { "probing", sProbing, 20, 4 },
+    { "serials", sSerials, 20, 4 },
     { "controls", sControls, 20, 4 },
+    { "wow64-wire", sWire, 20, 4 },
     { "inside-call", sInside, 20, 4 },
     { "fence", sFence, 20, 4 },
     { "reset", sReset, 20, 4 },

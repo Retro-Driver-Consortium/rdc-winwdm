@@ -1,0 +1,14 @@
+ExFreePoolWithTag
+InterlockedPopEntrySList
+InterlockedPushEntrySList
+IoCsqInitialize
+IoCsqInsertIrp
+IoCsqRemoveNextIrp
+IoReuseIrp
+KeBugCheck
+RtlCharToInteger
+WmiQueryTraceInformation
+WmiTraceMessage
+ZwOpenFile
+ZwQuerySystemInformation
+_aulldvrm

@@ -8,6 +8,7 @@ Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
 import csv
+import re
 import struct
 import sys
 from pathlib import Path
@@ -24,6 +25,50 @@ USB_ALIASES = {
     'USBD_ParseDescriptors': '_USBD_ParseDescriptors@16',
 }
 WIN2000 = ('2000 RTM', '2000 SP1', '2000 SP3', '2000 SP4')
+# Direct exports of both Windows 2000 KS images identified in
+# docs/testing/avstream-inventory.md, section 1. These companions are
+# outside the AVStream minidriver demand inventory.
+WIN2000_KS_COMPANIONS = {
+    'KsCompletePendingRequest', 'KsCreatePin', 'KsPinDataIntersection',
+    'KsPinGetTrailingEdgeStreamPointer', 'KsPinPropertyHandler',
+    'KsStreamPointerLock', 'KsTopologyPropertyHandler', 'KsValidateConnectRequest',
+}
+
+# Detect these imports before deciding whether the whole KS group must bind
+# privately. Their presence varies by system and is checked at load time.
+KS_REBIND = (
+    'KsAddEvent',
+    'KsCompletePendingRequest',
+    'KsCreatePin',
+    'KsFilterAcquireProcessingMutex',
+    'KsFilterAddTopologyConnections',
+    'KsFilterAttemptProcessing',
+    'KsFilterCreatePinFactory',
+    'KsFilterFactorySetDeviceClassesState',
+    'KsFilterFactoryUpdateCacheData',
+    'KsFilterGetChildPinCount',
+    'KsFilterReleaseProcessingMutex',
+    'KsFreeObjectCreateItemsByContext',
+    'KsGenerateEvents',
+    'KsGetNodeIdFromIrp',
+    'KsPinAttemptProcessing',
+    'KsPinDataIntersection',
+    'KsPinGetAndGate',
+    'KsPinGetConnectedPinDeviceObject',
+    'KsPinGetConnectedPinFileObject',
+    'KsPinGetConnectedPinInterface',
+    'KsPinGetTrailingEdgeStreamPointer',
+    'KsPinPropertyHandler',
+    'KsPinRegisterIrpCompletionCallback',
+    'KsProcessPinUpdate',
+    'KsRemoveItemFromObjectBag',
+    'KsStreamPointerAdvanceOffsets',
+    'KsStreamPointerGetIrp',
+    'KsStreamPointerLock',
+    'KsStreamPointerSetStatusCode',
+    'KsTopologyPropertyHandler',
+    'KsValidateConnectRequest',
+)
 
 
 def read(file):
@@ -32,8 +77,9 @@ def read(file):
 
 
 def common():
-    return tuple(sorted(row['Name'] for row in read('ks-coverage.csv')
-                        if all(row[system] == 'present' for system in WIN2000)))
+    catalog = {row['Name'] for row in read('ks-coverage.csv')
+               if all(row[system] == 'present' for system in WIN2000)}
+    return tuple(sorted(catalog | WIN2000_KS_COMPANIONS))
 
 
 def write_table(path, names):
@@ -48,9 +94,13 @@ def write_table(path, names):
               'sizeof(Wk120SystemKs) / sizeof(Wk120SystemKs[0]);', file=out)
 
 
-def probe_names():
+def camera_probes():
     return sorted({(row['Module'], row['Name']) for row in read('demand.csv')
                    if row['Image'] == 'usbvideo.sys'})
+
+
+def probe_names():
+    return camera_probes() + [('ks.sys', name) for name in KS_REBIND]
 
 
 def detector_numbers():
@@ -78,14 +128,19 @@ def write_probes(header, folder):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     probes = probe_names()
-    aliases = {name: FIRST_DETECTOR + 1 + len(probes) + i
+    camera_count = len(probes) - len(KS_REBIND)
+    aliases = {name: FIRST_DETECTOR + 1 + camera_count + i
                for i, name in enumerate(USB_ALIASES)}
     (folder / name_of(FIRST_DETECTOR, BRIDGE[1])).write_bytes(image(*BRIDGE))
     with open(header, 'w', encoding='ascii', newline='\r\n') as out:
         print('#define WK_AVS_9X_GATE_DETECT %d' % FIRST_DETECTOR, file=out)
         print('static const struct { const char *Module, *Name; unsigned short Detect, Alias; }'
               ' wkAvsNames[] = {', file=out)
-        for number, (module, name) in enumerate(probes, FIRST_DETECTOR + 1):
+        for i, (module, name) in enumerate(probes):
+            number = FIRST_DETECTOR + 1 + i
+            # Keep the detector files already installed under their old numbers.
+            if i >= camera_count:
+                number += len(aliases)
             alias = aliases.get(name, 0) if module == 'usbd.sys' else 0
             print('    { "%s", "%s", %d, %d },' % (module, name, number, alias), file=out)
             (folder / name_of(number, name)).write_bytes(address_detector(module, name))
@@ -103,8 +158,18 @@ def selftest():
         native = {row['Name'] for row in read('ks-coverage.csv') if row[system] == 'present'}
         missing.append(len(camera - native))
     assert missing == [33, 17, 0, 5, 5, 5, 5], missing
-    assert len(camera - set(common())) == 5
-    assert len(probe_names()) == 90 and len(detector_numbers()) == 94
+    native = set(common())
+    assert len(camera - native) == 5
+    assert len(native) == 58
+    provider = (ROOT / 'src/kernel/ks_avstream_native.c').read_text(encoding='ascii')
+    assert all('{ "%s", (PVOID)%s }' % (name, name) in provider for name in WIN2000_KS_COMPANIONS)
+    provider_names = set(re.findall(r'\{ "(\w+)", \(PVOID\)', provider))
+    catalog = (ROOT / 'src/kernel/ks_avstream_exports.inc').read_text(encoding='ascii')
+    provider_names.update(re.findall(r'^WK_AVS_EXPORT\(\w+, \d+, (\w+),', catalog, re.M))
+    assert not camera - provider_names, sorted(camera - provider_names)
+    probes = probe_names()
+    assert len(camera_probes()) == 90
+    assert len(probes) == len(set(probes)) == 121 and len(detector_numbers()) == 125
     from mkdetect import IAT
     for module, name in probe_names() + [('usbd.sys', alias) for alias in USB_ALIASES.values()]:
         data = address_detector(module, name)
@@ -113,6 +178,17 @@ def selftest():
         assert data[code:code + 8] == b'\xe8\0\0\0\0\x58\x8b\x80'
         assert rva + 5 + struct.unpack_from('<i', data, code + 8)[0] == 0x1000 + IAT
         assert data[code + 12] == 0xC3
+    from tempfile import TemporaryDirectory
+    from mkdetect import name_of
+    with TemporaryDirectory() as folder:
+        header = Path(folder) / 'wkavs9x_names.h'
+        write_probes(header, folder)
+        for i, (module, name) in enumerate(camera_probes(), FIRST_DETECTOR + 1):
+            assert (Path(folder) / name_of(i, name)).read_bytes() == address_detector(module, name)
+        for i, (name, alias) in enumerate(USB_ALIASES.items(), FIRST_DETECTOR + 91):
+            assert (Path(folder) / name_of(i, name)).read_bytes() == address_detector('usbd.sys', alias)
+        files = {path.name for path in Path(folder).glob('*.SYS')}
+        assert files == {name_of(i, '') for i in detector_numbers()}
     print('native AVStream camera inventory and address detectors passed')
 
 

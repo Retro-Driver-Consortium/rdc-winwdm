@@ -1,0 +1,100 @@
+# Exercise hpnp.c registration over a persistent registry fixture.
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import tempfile
+
+SRC = Path(__file__).resolve().parents[1]
+NAMES = (
+    "WhGuidText", "growCopyBuffer", "enumerateCopyKey", "deleteInterfaceChildren",
+    "deleteInterfaceTreeChildren", "WhDeleteInterfaceChildren", "rollbackInterface",
+    "interfaceReadBytes", "readInterfaceId", "clearInterfaceValue",
+    "deleteInterfaceKey", "resetInterfaces",
+    "WhInitInterfaces", "sameInterfaceText", "findInterface", "readInterfaceTarget",
+    "registerInterfaceOf", "WhIoRegisterDeviceInterface",
+    "setInterfaceState", "WhIoSetDeviceInterfaceState", "openInterfaceList", "WhRetireTransientInterfaces",
+    "interfaceEntry", "WhListInterfaces", "WhIoGetDeviceInterfaces",
+    "interfaceIdentityAt", "WhIoGetDeviceInterfaceAlias",
+)
+
+
+def extract(source):
+    identity = re.search(r"typedef struct \{\n    GUID Category;.*?\n\} WH_INTERFACE_ID;", source, re.S)[0]
+    # The copy-buffer and target-size constants the functions use.
+    functions = re.findall(r"^#define WH_(?:INTERFACE|ADDREG|COPY)_\w+ [^\n]*$", source, re.M)
+    for name in NAMES:
+        pattern = r"^[^\n]*\b" + name + r"\([^;{}]*?\)\n\{.*?^\}"
+        functions.append(re.search(pattern, source, re.M | re.S)[0])
+    return "\n\n".join([identity] + functions) + "\n"
+
+
+def main():
+    source = (SRC / "host/hpnp.c").read_text(encoding="ascii")
+    pure = (SRC / "host/hpure.h").read_text(encoding="ascii")
+    number = re.search(r"static __inline int WhInterfaceNumber\(.*?^\}", pure, re.M | re.S)[0]
+    # The WDM 6.00 reference rules registration shares (h600pure.h).
+    level600 = (SRC / "host/h600pure.h").read_text(encoding="ascii")
+    number = re.search(r"^#define WH600_REFERENCE_MAX [^\n]*$", level600, re.M)[0] + "\n" + number
+    for name in ("Wh600InterfaceReadBytes", "Wh600ReferenceValid"):
+        number += "\n" + re.search(r"^static __inline \w+ " + name + r"\(.*?^\}", level600, re.M | re.S)[0]
+    code = number + "\n" + extract(source)
+    cc = shlex.split(os.environ.get("CC", "cc"))
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TEMP", SRC / "build")) as path:
+        path = Path(path)
+        header = path / "hpnp_interface_under_test.h"
+        exe = path / ("hpnp_interface_test.exe" if os.name == "nt" else "hpnp_interface_test")
+
+        def run(registration):
+            header.write_text(registration, encoding="ascii")
+            subprocess.run(cc + ["-std=c89", "-fshort-wchar", "-Wall", "-Wextra", "-Werror",
+                                 "-Wdeclaration-after-statement", "-O2", "-I", str(path),
+                                 str(SRC / "qa/hpnp_interface_test.c"), "-o", str(exe)], check=True)
+            return subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+
+        result = run(code)
+        assert result.returncode == 0, result.stdout or result.stderr
+        print(result.stdout, end="")
+        for old, new, expected in (
+                ("status = findInterface(list, &id, &index, &entry);",
+                 "if (0) status = findInterface(list, &id, &index, &entry);\n"
+                 "    status = STATUS_SUCCESS; index = interfaceCount;",
+                 "STATUS_OBJECT_NAME_EXISTS"),
+                ("status = WhOpenKey(&entry, list, key, TRUE);\n        if (!NT_SUCCESS(status)) { entry = NULL; goto done; }",
+                 "status = WhOpenKey(&entry, list, key, TRUE);\n"
+                 "        if (!NT_SUCCESS(status)) { status = STATUS_SUCCESS; entry = NULL; goto done; }",
+                 "STATUS_ACCESS_DENIED"),
+                ("if (NT_SUCCESS(status) && !before == !enable) {",
+                 "if (0 && NT_SUCCESS(status) && !before == !enable) {",
+                 "expect redundant enable"),
+                ("return STATUS_OBJECT_NAME_NOT_FOUND;\n    return status;",
+                 "return STATUS_DATA_ERROR;\n    return status;",
+                 "interfacesInitialized"),
+                ("status = deleteInterfaceKey(entry);\n                if (NT_SUCCESS(status)) {",
+                 "status = clearInterfaceValue(entry, L\"Identity\");\n                if (0 && NT_SUCCESS(status)) {",
+                 "!entries[3].Present"),
+                ("if (previousEnabled && WkNoticeRemoval(&t)) WhNoticesPending();",
+                 "if (0 && previousEnabled && WkNoticeRemoval(&t)) WhNoticesPending();",
+                 "notices == 4"),
+                ("status = WhSetValue(entry, L\"Reference\", REG_SZ, id.Reference,\n                (ULONG)",
+                 "status = STATUS_SUCCESS; if (0) WhSetValue(entry, L\"Reference\", REG_SZ, id.Reference,\n                (ULONG)",
+                 "ReferenceBytes == sizeof(WCHAR)"),
+                ("if (status == STATUS_OBJECT_NAME_NOT_FOUND) {\n            /* Identity is written last",
+                 "if (0) {\n            /* Identity is written last",
+                 "!listed[chars + 1]"),
+                ("            if (!mine) continue;\n", "            continue;\n", "!listed[chars + 1]"),
+                ("sameInterfaceText(id->Device, wantKey) &&", "1 &&", "node.Pdo, 1, &listed) == STATUS_SUCCESS && !listed[0]"),
+                ("sameInterfaceText(id->DeviceId, wantId));",
+                 "wantId != 0);", "node.Pdo, 1, &listed) == STATUS_SUCCESS && !listed[0]"),
+        ):
+            assert code.count(old) == 1, old
+            result = run(code.replace(old, new, 1))
+            assert result.returncode == 1 and expected in result.stdout, result.stdout or result.stderr
+        print("hpnp_interface_test: eleven altered copies caught")
+
+
+if __name__ == "__main__":
+    main()

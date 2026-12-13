@@ -9,10 +9,14 @@
 #endif
 #define _USBD_
 #include <usbdlib.h>
+#if defined(WK_HOST) || defined(WK_VMM)
+#include "usbd_w7.h"
+#endif
 
 #ifdef WK_VMM
 #include "vxd_host.h"
 #include "vxd_modlib.h"
+#include "vxd_plat31.h"
 /* Hosted ExFreePool releases blocks from the stage-2 pool. */
 #define usbdAllocate(bytes) WkPoolAllocate(bytes)
 #define usbdFree(block) WkPoolFree(block)
@@ -143,6 +147,12 @@ PURB NTAPI USBD_CreateConfigurationRequestEx(PUSB_CONFIGURATION_DESCRIPTOR confi
 
 PURB NTAPI USBD_CreateConfigurationRequest(PUSB_CONFIGURATION_DESCRIPTOR config, PUSHORT size)
 {
+#if defined(WK_HOST) || defined(WK_VMM)
+    /* The XP deprecated entry returns NULL. Neither argument is needed. */
+    (void)config;
+    (void)size;
+    return NULL;
+#else
     PUSBD_INTERFACE_LIST_ENTRY list;
     PUSB_INTERFACE_DESCRIPTOR d;
     PVOID next;
@@ -166,6 +176,7 @@ PURB NTAPI USBD_CreateConfigurationRequest(PUSB_CONFIGURATION_DESCRIPTOR config,
 done:
     usbdFree(list);
     return urb;
+#endif
 }
 
 VOID NTAPI USBD_GetUSBDIVersion(PUSBD_VERSION_INFORMATION info)
@@ -207,6 +218,42 @@ ULONG NTAPI USBD_CalculateUsbBandwidth(ULONG maxPacketSize, UCHAR endpointType, 
 #endif
 
 #ifdef WK_HOST
+PVOID WhSystemRoutine(const char *name);
+#endif
+
+#if defined(WK_HOST) || defined(WK_VMM)
+PVOID NTAPI USBD_Debug_GetHeap(ULONG reserved, POOL_TYPE type, ULONG bytes, ULONG tag)
+{
+    typedef PVOID (NTAPI *ALLOCATE_TAGGED)(POOL_TYPE, SIZE_T, ULONG);
+#ifdef WK_VMM
+    ALLOCATE_TAGGED allocate = (ALLOCATE_TAGGED)WkLoaderLookup("ntoskrnl.exe", "ExAllocatePoolWithTag");
+    (void)reserved;
+    return allocate ? allocate(type, bytes, tag) : NULL;
+#else
+    ALLOCATE_TAGGED allocate = (ALLOCATE_TAGGED)WhSystemRoutine("ExAllocatePoolWithTag");
+    (void)reserved;
+    return allocate ? allocate(type, bytes, tag) : ExAllocatePool(type, bytes);
+#endif
+}
+
+VOID NTAPI USBD_Debug_RetHeap(PVOID block, ULONG reserved1, ULONG reserved2)
+{
+#ifdef WK_VMM
+    typedef VOID (NTAPI *FREE_POOL)(PVOID);
+    FREE_POOL release = (FREE_POOL)WkLoaderLookup("ntoskrnl.exe", "ExFreePool");
+#endif
+    (void)reserved1;
+    (void)reserved2;
+#ifdef WK_VMM
+    if (release) release(block);
+#else
+    ExFreePool(block);
+#endif
+}
+
+#endif
+
+#if defined(WK_HOST) || defined(WK_VMM)
 VOID NTAPI USBD_Debug_LogEntry(CHAR *name, ULONG info1, ULONG info2, ULONG info3);
 
 /* The host keeps no debugging log of USBD's: an entry is accepted and dropped,
@@ -235,16 +282,31 @@ static const WK_EXPORT WkUsbdExports[] = {
     { "_USBD_GetUSBDIVersion@4", (PVOID)USBD_GetUSBDIVersion },
     { "USBD_GetInterfaceLength", (PVOID)USBD_GetInterfaceLength },
     { "_USBD_GetInterfaceLength@8", (PVOID)USBD_GetInterfaceLength },
+    { "USBD_Debug_LogEntry", (PVOID)USBD_Debug_LogEntry },
+    { "_USBD_Debug_LogEntry@16", (PVOID)USBD_Debug_LogEntry },
+    { "USBD_Debug_GetHeap", (PVOID)USBD_Debug_GetHeap },
+    { "_USBD_Debug_GetHeap@16", (PVOID)USBD_Debug_GetHeap },
+    { "USBD_Debug_RetHeap", (PVOID)USBD_Debug_RetHeap },
+    { "_USBD_Debug_RetHeap@12", (PVOID)USBD_Debug_RetHeap },
+    /* Windows 7's four (kernel/usbd_w7.c; design record 0089, section 3b). */
+    { "USBD_GetPdoRegistryParameter", (PVOID)WkUsbdGetPdoRegistryParameter },
+    { "_USBD_GetPdoRegistryParameter@20", (PVOID)WkUsbdGetPdoRegistryParameter },
+    { "USBD_QueryBusTime", (PVOID)WkUsbdQueryBusTime },
+    { "_USBD_QueryBusTime@8", (PVOID)WkUsbdQueryBusTime },
+    { "USBD_GetRegistryKeyValue", (PVOID)WkUsbdGetRegistryKeyValue },
+    { "_USBD_GetRegistryKeyValue@20", (PVOID)WkUsbdGetRegistryKeyValue },
+    { "USBD_ValidateConfigurationDescriptor", (PVOID)WkUsbdValidateConfigurationDescriptor },
+    { "_USBD_ValidateConfigurationDescriptor@20", (PVOID)WkUsbdValidateConfigurationDescriptor },
     { "USBD_CalculateUsbBandwidth", (PVOID)USBD_CalculateUsbBandwidth },
     { "_USBD_CalculateUsbBandwidth@12", (PVOID)USBD_CalculateUsbBandwidth },
     { NULL, NULL }
 };
 
-PVOID WkLoaderLookupUsbd(ULONG vmmVersion, const WK_LIBRARY *search, const char *name)
+PVOID WkLoaderLookupUsbd(const WK_LIBRARY *search, const char *name)
 {
     static const WK_EXPORT *const stage2UsbdExports[] = { WkUsbdExports, NULL };
 
-    if (vmmVersion != 0x0400 || !search || search->State != WK_LIB_ABSENT ||
+    if (!WkPlat31IsWindows95() || !search || search->State != WK_LIB_ABSENT ||
         !WkLibSameName(search->Name, "usbd.sys"))
         return NULL;
     return WkLoaderLookupTables(stage2UsbdExports, FALSE, name);

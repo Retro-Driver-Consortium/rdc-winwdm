@@ -1,0 +1,12 @@
+# wkkex.sys.allow: NT host audit probe (design record 0097).
+
+hal.dll!KeRaiseIrqlToSynchLevel
+ntoskrnl.exe!DbgBreakPointWithStatus
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!KeCancelTimer
+ntoskrnl.exe!KeInitializeTimer
+ntoskrnl.exe!KeInitializeTimerEx
+ntoskrnl.exe!KePulseEvent
+ntoskrnl.exe!KeSetTimer
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!PsGetVersion

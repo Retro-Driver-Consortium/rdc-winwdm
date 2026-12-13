@@ -23,6 +23,13 @@
 #define WH_WDM_MAJOR 1u
 #define WH_WDM_MINOR 0x10u
 #define WH_WDM_MINOR_OPTED 0x20u
+#define WH_LEVEL_NONE 0u
+#define WH_LEVEL_10  0x100u
+#define WH_LEVEL_105 0x105u
+#define WH_LEVEL_110 0x110u
+#define WH_LEVEL_120 0x120u
+#define WH_LEVEL_600 0x600u
+#define WH_LEVEL_HOST (WH_WDM_MAJOR << 8 | WH_WDM_MINOR)
 
 #ifndef WH_LEVEL_CONSTANTS_ONLY
 #include "../kernel/wkcc.h"
@@ -134,7 +141,8 @@ typedef struct {
     int (*Flush)(void *context);
 } WH_LEVEL_MARK_OPS;
 int WhLevelStartOptIn(int requested, int ignore, const WH_LEVEL_MARK_OPS *ops);
-unsigned WhLevelImplemented(int optedIn);
+unsigned WhLevelImplemented(int optedLevel);
+unsigned long WhLevelNtDdi(unsigned level);
 const void *WhLevelApproximateTable(int optedIn, const void *table);
 int WhLevelOptIn(int requested, int ignore, int written, int flushed);
 int WhLevelNeedsMark(int optedIn, unsigned chosen, unsigned host);
@@ -151,11 +159,6 @@ int WhWdmVersionAvailable(unsigned major, unsigned minor);
  * level). It only lowers; on NT a system-wide 1.0 is not honoured (section
  * 4.1, question 51); ignore (IgnoreLevels, or the mark of a start that did
  * not finish) leaves every image automatic. */
-#define WH_LEVEL_10  0x100u
-#define WH_LEVEL_105 0x105u
-#define WH_LEVEL_110 0x110u
-#define WH_LEVEL_120 0x120u
-#define WH_LEVEL_HOST (WH_WDM_MAJOR << 8 | WH_WDM_MINOR)
 enum { WH_WHY_AUTOMATIC, WH_WHY_OWN, WH_WHY_SYSTEM, WH_WHY_CAP };
 #define WH_NOTE_OWN_NOT_UNDERSTOOD    1u
 #define WH_NOTE_SYSTEM_NOT_UNDERSTOOD 2u

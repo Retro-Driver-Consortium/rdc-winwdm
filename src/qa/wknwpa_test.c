@@ -456,8 +456,43 @@ static void queue(void)
     CHECK(!WkWpaEventReady(&session));
 }
 
+/* The interface GUID of a binding's adapter name (record 0036, section 3.11). */
+static unsigned long wide(const char *s, unsigned short *out)
+{
+    unsigned long n = 0;
+    while (s[n]) { out[n] = (unsigned char)s[n]; ++n; }
+    return n;
+}
+static void bindingGuid(void)
+{
+    unsigned short w[96];
+    char out[WKN_WPA_NAME];
+    unsigned long n;
+    n = wide("\\Device\\{12345678-9ABC-def0-0123-456789ABCDEF}", w);
+    CHECK(WkWpaBindingGuid(w, n, out) == 1);
+    CHECK(!strcmp(out, "{12345678-9ABC-def0-0123-456789ABCDEF}"));
+    n = wide("{12345678-9ABC-DEF0-0123-456789ABCDEF}", w);
+    CHECK(WkWpaBindingGuid(w, n, out) == 1);
+    n = wide("\\Device\\adapter0", w);
+    CHECK(WkWpaBindingGuid(w, n, out) == 0 && out[0] == 0);
+    n = wide("\\Device\\{12345678-9ABC-DEF0-0123-456789ABCDEF}x", w);
+    CHECK(WkWpaBindingGuid(w, n, out) == 0 && out[0] == 0);
+    n = wide("\\Device\\{12345678-9ABC-DEF0-0123-456789ABCDE}", w);
+    CHECK(WkWpaBindingGuid(w, n, out) == 0);
+    n = wide("\\Device\\{12345678-9ABC-DEF0-0123-456789ABCDEG}", w);
+    CHECK(WkWpaBindingGuid(w, n, out) == 0 && out[0] == 0);
+    n = wide("\\Device\\{12345678_9ABC-DEF0-0123-456789ABCDEF}", w);
+    CHECK(WkWpaBindingGuid(w, n, out) == 0);
+    n = wide("\\Device\\{12345678-9ABC-DEF0-0123-456789ABCDEF}", w);
+    w[n - 1] = 0x017D;                           /* a wide character that is not a brace */
+    CHECK(WkWpaBindingGuid(w, n, out) == 0);
+    CHECK(WkWpaBindingGuid(NULL, 5, out) == 0 && out[0] == 0);
+    CHECK(WkWpaBindingGuid(w, 0, out) == 0);
+}
+
 int main(void)
 {
+    bindingGuid();
     oids();
     wireless();
     frames();

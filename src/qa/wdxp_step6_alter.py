@@ -16,16 +16,18 @@ def selftest():
     flags = ["-DWK_HOST_TEST", "-I" + str(SRC / "qa/vmm_sched_host"), "-I" + str(SRC / "include")]
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
-        check(directory, "active affinity control", "vxd_obj.c", None, None, "vmm_obj_test.c", flags)
+        check(directory, "active affinity control", "vxd_obj.c", None, None, "vmm_obj_test.c", flags, helpers=("host/hmathc.c",))
         check(directory, "wrong active processor bit", "vxd_obj.c",
               "keQueryActiveProcessors(VOID) { return 1; }",
               "keQueryActiveProcessors(VOID) { return 2; }",
-              "vmm_obj_test.c", flags, failure='find("KeQueryActiveProcessors"))() == 1')
+              "vmm_obj_test.c", flags, helpers=("host/hmathc.c",), failure='find("KeQueryActiveProcessors"))() == 1')
         check(directory, "DPC importance control", "vxd_sched.c", None, None,
               "vmm_sched_test.c", flags, helpers=("host/hmathc.c",))
-        check(directory, "low DPC incorrectly schedules an immediate pass", "vxd_sched.c",
-              "request = (BOOLEAN)(dpc->Importance != LowImportance);", "request = TRUE;",
-              "vmm_sched_test.c", flags, helpers=("host/hmathc.c",), failure="passRequests == before")
+        check(directory, "low DPC incorrectly requests a pass below the queue threshold", "vxd_sched.c",
+              "dpcDepth >= WK_DPC_QUEUE_DEPTH || dpcRequestRate < WK_DPC_MINIMUM_RATE",
+              "dpcDepth >= WK_DPC_QUEUE_DEPTH || dpcRequestRate >= WK_DPC_MINIMUM_RATE",
+              "vmm_sched_test.c", flags, helpers=("host/hmathc.c",),
+              failure="passRequests == before + (i == 3)")
         check(directory, "DPC target gated by the option", "vxd_sched.c",
               'if (same(name, "KeSetTargetProcessorDpc"))',
               'if (optedIn && same(name, "KeSetTargetProcessorDpc"))',
@@ -47,7 +49,7 @@ def selftest():
 
         cx8_flags = ["-m32", "-march=pentium", "-pthread", "-DWK_XP_CX8_HOST_TEST",
                      "-I" + str(SRC / "qa/vmm_hio_host"), "-I" + str(SRC / "include")]
-        helpers = ("kernel/vxd_lookup.c", "kernel/wdmcpu.c")
+        helpers = ("kernel/vxd_lookup.c", "kernel/wdmcpu.c", "kernel/vxd_uuid.c", "kernel/wdmrtl.c", "kernel/wdmsd.c", "host/hmathc.c")
         check(directory, "CX8 refusal control", "vxd_approx.c", None, None,
               "vmm_approx_test.c", cx8_flags, helpers=helpers)
         check(directory, "CX8 old value control", "vxd_approx.c", None, None,
@@ -59,14 +61,18 @@ def selftest():
               failure="compare(&value, &exchange, &expected) == expected")
         subprocess.run([sys.executable, str(SRC / "installer/mkw120sys.py"),
                         "--out", str(directory)], capture_output=True, check=True)
+        generated = directory / "wkw120vxdlist.c"
+        subprocess.run([sys.executable, "-I", "-B", str(SRC / "installer/wkw120list.py"),
+                        str(generated)], check=True)
         kit = SRC / "qa/wkw120_host"
-        supplement_flags = ["-D_NTDDK_", "-DWKW120_TEST_HOOKS", "-DWK_AVS_QUALIFICATION",
+        supplement_flags = ["-D_NTDDK_", "-DWK_W120_REMOVE", "-DWKW120_TEST_HOOKS", "-DWK_W600_98", "-DWK_HOST_TEST", "-DWK_AVS_QUALIFICATION",
                             "-DWK_AVS_QEMU_MAP98", "-include", str(kit / "ntddk.h"),
                             "-I" + str(kit), "-I" + str(SRC / "include"), "-pthread"]
         supplement_helpers = (
-            directory / "wkw120tab.c", "kernel/wkw120opt.c", "kernel/wdmcpu.c",
-            "kernel/wdxpversion.c", "kernel/wdmrtl.c", "kernel/wdmsvc.c", "kernel/wdmext.c",
-            "kernel/wdmsd.c", "kernel/bitmap.c", "kernel/csq.c", "kernel/remove_lock.c",
+            directory / "wkw120tab.c", generated, "kernel/wkw120mem.c", "kernel/wkw120opt.c", "kernel/wkw120mdl2k.c",
+            "kernel/wkw120vxd.c", "kernel/wdm600.c", "kernel/wdmcpu.c",
+            "kernel/wdxpversion.c", "kernel/wdmrtl.c", "kernel/wdmsvc.c", "kernel/wdmpower.c", "kernel/wdmext.c", "kernel/wdmrange.c",
+            "kernel/wdmsd.c", "kernel/bitmap.c", "kernel/csq.c", "kernel/remove_lock.c", "kernel/wdremovedbg.c",
             "kernel/memory.c", "host/hmathc.c",
         )
         check(directory, "exchange-add control", "wkw120.c", None, None,

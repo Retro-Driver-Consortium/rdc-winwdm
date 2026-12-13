@@ -157,8 +157,8 @@ xHCI98 looks up `RtlGetVersion` on demand (`src/cm/cm_oscnt.c:337`),
 avoids a general `PsGetVersion` import on 98
 (`scripts/import-gate/xhci98-imports.allow:214`) and imports it in the
 NT power-filter build (`src/pfw/nt/pfw-sys-imports.allow:9`). Take
-capability detection and factual version reporting. Its x86 HCD gate
-does not use the other identity APIs.
+capability detection, with the supplemental version contract below.
+Its x86 HCD gate does not use the other identity APIs.
 
 - **95.** Source thread identity from the scheduler's actual current
   thread, and process identity from a verified VMM process/context
@@ -181,9 +181,17 @@ does not use the other identity APIs.
   suffice.
 - **98/Me.** Keep catalogued process/thread exports where present,
   else use typed native aliases if the object and lifetime agree.
-  Exact NT identity and IDs require a native source. Read system
-  version facts from the running system and use the same version
-  library as 95.
+  Exact NT identity and IDs require a native source. Use the running
+  system's version facts as the fallback for available helpers when
+  the supplemental tier is unavailable. Once the required bindings
+  are published, `PsGetVersion`, `RtlGetVersion` and
+  `RtlVerifyVersionInfo` use Windows XP 5.1.2600 at option 1 and
+  Windows 7 6.1.7601 Service Pack 1 at option 2. Both options use the
+  system's own `IoIsWdmVersionAvailable` answer by import and lookup.
+  The recorded installed-version answers for Second Edition and Me
+  came from earlier supplement builds.
+  [Design record 0042, section 4.2](0042-wdm-120-opt-in.md#interim-wdm-level-on-windows-98-and-me).
+  [Issue 0012](../issues/0012-win98se-option-1-version-helpers.md).
 - **2000.** Use verified `IoGetCurrentProcess` and
   `KeGetCurrentThread` aliases for the absent public spellings, and
   native IDs and product facts. Build the three absent version

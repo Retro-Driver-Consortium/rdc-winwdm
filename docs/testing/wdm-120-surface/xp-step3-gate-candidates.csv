@@ -14,23 +14,34 @@ profile,surface,module,name,previous provider,projection,applied provider,missin
 95 retail,XP,hal.dll,KeReleaseInStackQueuedSpinLock,hosted-pending,withdraw,hosted-pending,Default hosted provider needs evidence for XP queued-lock interoperability and handoff
 95 retail,466,ntoskrnl.exe,CmRegisterCallback,legacy-partial,withdraw,legacy-partial,"Registry callback delivery, veto, and unregister rundown"
 95 retail,466,ntoskrnl.exe,CmUnRegisterCallback,legacy-partial,withdraw,legacy-partial,"Registry callback delivery, veto, and unregister rundown"
-95 retail,XP,ntoskrnl.exe,DbgPrintEx,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
+95 retail,XP,ntoskrnl.exe,DbgPrintEx,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bounded disk I/O, file ownership, unwind or debugger behavior"
 95 retail,466,ntoskrnl.exe,ExAllocatePoolWithTagPriority,legacy-partial,withdraw,legacy-partial,XP pool-priority policy and allocation accounting
+95 retail,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,hosted-pending,withdraw,hosted-pending,Verified per-feature processor and OS support
+95 retail,XP,ntoskrnl.exe,ExUuidCreate,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for native callback phase, handle lifetime, timer delivery or UUID allocation"
 95 retail,XP,ntoskrnl.exe,IoGetConfigurationInformation,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
+95 retail,466,ntoskrnl.exe,IoGetCurrentProcess,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+95 retail,XP,ntoskrnl.exe,IoGetDeviceToVerify,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for XP security, hard-error or verify ownership"
+95 retail,466,ntoskrnl.exe,IoGetDmaAdapter,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 95 retail,466,ntoskrnl.exe,IoGetInitialStack,legacy-partial,withdraw,legacy-partial,The calling thread's actual kernel stack base
 95 retail,466,ntoskrnl.exe,IoGetStackLimits,legacy-partial,withdraw,legacy-partial,The calling thread's actual low and high kernel stack bounds
+95 retail,466,ntoskrnl.exe,IoInvalidateDeviceState,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 95 retail,XP,ntoskrnl.exe,IoRaiseInformationalHardError,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for XP security, hard-error or verify ownership"
+95 retail,466,ntoskrnl.exe,IoRegisterDeviceInterface,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 95 retail,XP,ntoskrnl.exe,IoRegisterDriverReinitialization,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native callback phase, handle lifetime, timer delivery or UUID allocation"
-95 retail,XP,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for XP security, hard-error or verify ownership"
+95 retail,XP,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for XP security, hard-error or verify ownership"
+95 retail,XP,ntoskrnl.exe,IoSetThreadHardErrorMode,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for XP security, hard-error or verify ownership"
 95 retail,XP,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,hosted-pending,withdraw,hosted-pending,Default hosted provider needs evidence for XP queued-lock interoperability and handoff
+95 retail,XP,ntoskrnl.exe,KeFlushQueuedDpcs,hosted-pending,withdraw,hosted-pending,Default hosted provider needs evidence for DPC completion barrier across queues and processors
 95 retail,XP,ntoskrnl.exe,KePulseEvent,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
 95 retail,466,ntoskrnl.exe,KeQueryRuntimeThread,legacy-partial,withdraw,legacy-partial,Native per-thread kernel and user runtime accounting
 95 retail,XP,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,hosted-pending,withdraw,hosted-pending,Default hosted provider needs evidence for XP queued-lock interoperability and handoff
+95 retail,XP,ntoskrnl.exe,KeSetBasePriorityThread,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
 95 retail,XP,ntoskrnl.exe,KeSetImportanceDpc,hosted-pending,withdraw,hosted-pending,Native DPC priority and queue placement
 95 retail,XP,ntoskrnl.exe,KeSetTargetProcessorDpc,legacy-partial,withdraw,legacy-partial,DPC target selection with the XP processor contract
 95 retail,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for cache policy, placement, coherent aliases and matched free"
 95 retail,XP,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for cache policy, placement, coherent aliases and matched free"
 95 retail,XP,ntoskrnl.exe,MmLockPagableSectionByHandle,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for native memory mapping, section residency or pin lifetime"
+95 retail,466,ntoskrnl.exe,ObReferenceObjectByHandle,legacy-partial,withdraw,legacy-partial,"This backend has no validated lookup of the caller's Win32 handles and refuses UserMode before lookup. KernelMode gets the typed lookup of its own handle table, without pseudo-handle handling."
 95 retail,XP,ntoskrnl.exe,PsGetCurrentProcess,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for native process and thread identity or verified system-version facts
 95 retail,XP,ntoskrnl.exe,PsGetCurrentProcessId,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for native process and thread identity or verified system-version facts
 95 retail,XP,ntoskrnl.exe,PsGetCurrentThread,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for native process and thread identity or verified system-version facts
@@ -38,11 +49,18 @@ profile,surface,module,name,previous provider,projection,applied provider,missin
 95 retail,XP,ntoskrnl.exe,RtlCheckRegistryKey,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native callback phase, handle lifetime, timer delivery or UUID allocation"
 95 retail,XP,ntoskrnl.exe,RtlCreateRegistryKey,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native callback phase, handle lifetime, timer delivery or UUID allocation"
 95 retail,466,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,withdraw,legacy-partial,Full XP Unicode case folding and hash semantics
+95 retail,XP,ntoskrnl.exe,RtlLargeIntegerDivide,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for XP case mapping, arithmetic or the linked callable divide form"
 95 retail,XP,ntoskrnl.exe,RtlUpcaseUnicodeChar,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for XP case mapping, arithmetic or the linked callable divide form"
 95 retail,XP,ntoskrnl.exe,RtlUpcaseUnicodeString,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for XP case mapping, arithmetic or the linked callable divide form"
-95 retail,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP bounds and required-field validation
-95 retail,466,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP security descriptor validation
+95 retail,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,hosted-pending,withdraw,hosted-pending,Complete XP bounds and required-field validation
+95 retail,466,ntoskrnl.exe,RtlValidSecurityDescriptor,hosted-pending,withdraw,hosted-pending,Complete XP security descriptor validation
+95 retail,466,ntoskrnl.exe,ZwCreateKey,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+95 retail,466,ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,withdraw,legacy-partial,"The ANSI-only VMM registry cannot preserve arbitrary counted Unicode names or UTF-16 value bytes. Representable names, and the string data of values in the native registry, use IFSMgr UniToBCS/BCSToUni in the system ANSI code page; string data beyond ASCII converts only at PASSIVE_LEVEL and takes the service's own default character when lossy. Lossy names are refused. Volatile overlay values keep their bytes as given."
+95 retail,466,ntoskrnl.exe,ZwEnumerateValueKey,legacy-partial,withdraw,legacy-partial,"The ANSI-only VMM registry cannot preserve arbitrary counted Unicode names or UTF-16 value bytes. Representable names, and the string data of values in the native registry, use IFSMgr UniToBCS/BCSToUni in the system ANSI code page; string data beyond ASCII converts only at PASSIVE_LEVEL and takes the service's own default character when lossy. Lossy names are refused. Volatile overlay values keep their bytes as given. The VMM also lacks the Align64 value information classes and an atomic value snapshot."
+95 retail,466,ntoskrnl.exe,ZwQueryValueKey,legacy-partial,withdraw,legacy-partial,"The ANSI-only VMM registry cannot preserve arbitrary counted Unicode names or UTF-16 value bytes. Representable names, and the string data of values in the native registry, use IFSMgr UniToBCS/BCSToUni in the system ANSI code page; string data beyond ASCII converts only at PASSIVE_LEVEL and takes the service's own default character when lossy. Lossy names are refused. Volatile overlay values keep their bytes as given. The VMM also lacks the Align64 value information classes and an atomic value snapshot."
 95 retail,466,ntoskrnl.exe,ZwSetInformationFile,legacy-partial,withdraw,legacy-partial,"Native file class, handle, status and completion semantics"
+95 retail,466,ntoskrnl.exe,ZwSetValueKey,legacy-partial,withdraw,legacy-partial,"The ANSI-only VMM registry cannot preserve arbitrary counted Unicode names or UTF-16 value bytes. Representable names, and the string data of values in the native registry, use IFSMgr UniToBCS/BCSToUni in the system ANSI code page; string data beyond ASCII converts only at PASSIVE_LEVEL and takes the service's own default character when lossy. Lossy names are refused. Volatile overlay values keep their bytes as given."
+95 retail,XP,ntoskrnl.exe,vDbgPrintEx,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bounded disk I/O, file ownership, unwind or debugger behavior"
 95 OSR2,XP,hal.dll,HalAllocateCommonBuffer,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native DMA, controller, range-list or crash behavior"
 95 OSR2,XP,hal.dll,HalFreeCommonBuffer,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native DMA, controller, range-list or crash behavior"
 95 OSR2,XP,hal.dll,HalGetAdapter,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native DMA, controller, range-list or crash behavior"
@@ -58,23 +76,34 @@ profile,surface,module,name,previous provider,projection,applied provider,missin
 95 OSR2,XP,hal.dll,KeReleaseInStackQueuedSpinLock,hosted-pending,withdraw,hosted-pending,Default hosted provider needs evidence for XP queued-lock interoperability and handoff
 95 OSR2,466,ntoskrnl.exe,CmRegisterCallback,legacy-partial,withdraw,legacy-partial,"Registry callback delivery, veto, and unregister rundown"
 95 OSR2,466,ntoskrnl.exe,CmUnRegisterCallback,legacy-partial,withdraw,legacy-partial,"Registry callback delivery, veto, and unregister rundown"
-95 OSR2,XP,ntoskrnl.exe,DbgPrintEx,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
+95 OSR2,XP,ntoskrnl.exe,DbgPrintEx,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bounded disk I/O, file ownership, unwind or debugger behavior"
 95 OSR2,466,ntoskrnl.exe,ExAllocatePoolWithTagPriority,legacy-partial,withdraw,legacy-partial,XP pool-priority policy and allocation accounting
+95 OSR2,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,hosted-pending,withdraw,hosted-pending,Verified per-feature processor and OS support
+95 OSR2,XP,ntoskrnl.exe,ExUuidCreate,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for native callback phase, handle lifetime, timer delivery or UUID allocation"
 95 OSR2,XP,ntoskrnl.exe,IoGetConfigurationInformation,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
+95 OSR2,466,ntoskrnl.exe,IoGetCurrentProcess,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+95 OSR2,XP,ntoskrnl.exe,IoGetDeviceToVerify,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for XP security, hard-error or verify ownership"
+95 OSR2,466,ntoskrnl.exe,IoGetDmaAdapter,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 95 OSR2,466,ntoskrnl.exe,IoGetInitialStack,legacy-partial,withdraw,legacy-partial,The calling thread's actual kernel stack base
 95 OSR2,466,ntoskrnl.exe,IoGetStackLimits,legacy-partial,withdraw,legacy-partial,The calling thread's actual low and high kernel stack bounds
+95 OSR2,466,ntoskrnl.exe,IoInvalidateDeviceState,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 95 OSR2,XP,ntoskrnl.exe,IoRaiseInformationalHardError,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for XP security, hard-error or verify ownership"
+95 OSR2,466,ntoskrnl.exe,IoRegisterDeviceInterface,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 95 OSR2,XP,ntoskrnl.exe,IoRegisterDriverReinitialization,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native callback phase, handle lifetime, timer delivery or UUID allocation"
-95 OSR2,XP,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for XP security, hard-error or verify ownership"
+95 OSR2,XP,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for XP security, hard-error or verify ownership"
+95 OSR2,XP,ntoskrnl.exe,IoSetThreadHardErrorMode,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for XP security, hard-error or verify ownership"
 95 OSR2,XP,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,hosted-pending,withdraw,hosted-pending,Default hosted provider needs evidence for XP queued-lock interoperability and handoff
+95 OSR2,XP,ntoskrnl.exe,KeFlushQueuedDpcs,hosted-pending,withdraw,hosted-pending,Default hosted provider needs evidence for DPC completion barrier across queues and processors
 95 OSR2,XP,ntoskrnl.exe,KePulseEvent,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
 95 OSR2,466,ntoskrnl.exe,KeQueryRuntimeThread,legacy-partial,withdraw,legacy-partial,Native per-thread kernel and user runtime accounting
 95 OSR2,XP,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,hosted-pending,withdraw,hosted-pending,Default hosted provider needs evidence for XP queued-lock interoperability and handoff
+95 OSR2,XP,ntoskrnl.exe,KeSetBasePriorityThread,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
 95 OSR2,XP,ntoskrnl.exe,KeSetImportanceDpc,hosted-pending,withdraw,hosted-pending,Native DPC priority and queue placement
 95 OSR2,XP,ntoskrnl.exe,KeSetTargetProcessorDpc,legacy-partial,withdraw,legacy-partial,DPC target selection with the XP processor contract
 95 OSR2,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for cache policy, placement, coherent aliases and matched free"
 95 OSR2,XP,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for cache policy, placement, coherent aliases and matched free"
 95 OSR2,XP,ntoskrnl.exe,MmLockPagableSectionByHandle,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for native memory mapping, section residency or pin lifetime"
+95 OSR2,466,ntoskrnl.exe,ObReferenceObjectByHandle,legacy-partial,withdraw,legacy-partial,"This backend has no validated lookup of the caller's Win32 handles and refuses UserMode before lookup. KernelMode gets the typed lookup of its own handle table, without pseudo-handle handling."
 95 OSR2,XP,ntoskrnl.exe,PsGetCurrentProcess,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for native process and thread identity or verified system-version facts
 95 OSR2,XP,ntoskrnl.exe,PsGetCurrentProcessId,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for native process and thread identity or verified system-version facts
 95 OSR2,XP,ntoskrnl.exe,PsGetCurrentThread,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for native process and thread identity or verified system-version facts
@@ -82,11 +111,18 @@ profile,surface,module,name,previous provider,projection,applied provider,missin
 95 OSR2,XP,ntoskrnl.exe,RtlCheckRegistryKey,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native callback phase, handle lifetime, timer delivery or UUID allocation"
 95 OSR2,XP,ntoskrnl.exe,RtlCreateRegistryKey,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native callback phase, handle lifetime, timer delivery or UUID allocation"
 95 OSR2,466,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,withdraw,legacy-partial,Full XP Unicode case folding and hash semantics
+95 OSR2,XP,ntoskrnl.exe,RtlLargeIntegerDivide,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for XP case mapping, arithmetic or the linked callable divide form"
 95 OSR2,XP,ntoskrnl.exe,RtlUpcaseUnicodeChar,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for XP case mapping, arithmetic or the linked callable divide form"
 95 OSR2,XP,ntoskrnl.exe,RtlUpcaseUnicodeString,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for XP case mapping, arithmetic or the linked callable divide form"
-95 OSR2,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP bounds and required-field validation
-95 OSR2,466,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP security descriptor validation
+95 OSR2,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,hosted-pending,withdraw,hosted-pending,Complete XP bounds and required-field validation
+95 OSR2,466,ntoskrnl.exe,RtlValidSecurityDescriptor,hosted-pending,withdraw,hosted-pending,Complete XP security descriptor validation
+95 OSR2,466,ntoskrnl.exe,ZwCreateKey,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+95 OSR2,466,ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,withdraw,legacy-partial,"The ANSI-only VMM registry cannot preserve arbitrary counted Unicode names or UTF-16 value bytes. Representable names, and the string data of values in the native registry, use IFSMgr UniToBCS/BCSToUni in the system ANSI code page; string data beyond ASCII converts only at PASSIVE_LEVEL and takes the service's own default character when lossy. Lossy names are refused. Volatile overlay values keep their bytes as given."
+95 OSR2,466,ntoskrnl.exe,ZwEnumerateValueKey,legacy-partial,withdraw,legacy-partial,"The ANSI-only VMM registry cannot preserve arbitrary counted Unicode names or UTF-16 value bytes. Representable names, and the string data of values in the native registry, use IFSMgr UniToBCS/BCSToUni in the system ANSI code page; string data beyond ASCII converts only at PASSIVE_LEVEL and takes the service's own default character when lossy. Lossy names are refused. Volatile overlay values keep their bytes as given. The VMM also lacks the Align64 value information classes and an atomic value snapshot."
+95 OSR2,466,ntoskrnl.exe,ZwQueryValueKey,legacy-partial,withdraw,legacy-partial,"The ANSI-only VMM registry cannot preserve arbitrary counted Unicode names or UTF-16 value bytes. Representable names, and the string data of values in the native registry, use IFSMgr UniToBCS/BCSToUni in the system ANSI code page; string data beyond ASCII converts only at PASSIVE_LEVEL and takes the service's own default character when lossy. Lossy names are refused. Volatile overlay values keep their bytes as given. The VMM also lacks the Align64 value information classes and an atomic value snapshot."
 95 OSR2,466,ntoskrnl.exe,ZwSetInformationFile,legacy-partial,withdraw,legacy-partial,"Native file class, handle, status and completion semantics"
+95 OSR2,466,ntoskrnl.exe,ZwSetValueKey,legacy-partial,withdraw,legacy-partial,"The ANSI-only VMM registry cannot preserve arbitrary counted Unicode names or UTF-16 value bytes. Representable names, and the string data of values in the native registry, use IFSMgr UniToBCS/BCSToUni in the system ANSI code page; string data beyond ASCII converts only at PASSIVE_LEVEL and takes the service's own default character when lossy. Lossy names are refused. Volatile overlay values keep their bytes as given."
+95 OSR2,XP,ntoskrnl.exe,vDbgPrintEx,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 3.1,XP,hal.dll,HalGetBusDataByOffset,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
 NT 3.1,XP,hal.dll,HalSetBusData,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
 NT 3.1,XP,hal.dll,KeAcquireInStackQueuedSpinLock,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for XP queued-lock interoperability and handoff
@@ -94,15 +130,18 @@ NT 3.1,XP,hal.dll,KeReleaseInStackQueuedSpinLock,legacy-partial,withdraw,legacy-
 NT 3.1,466,ntoskrnl.exe,CmRegisterCallback,legacy-partial,withdraw,legacy-partial,"Registry callback delivery, veto, and unregister rundown"
 NT 3.1,466,ntoskrnl.exe,CmUnRegisterCallback,legacy-partial,withdraw,legacy-partial,"Registry callback delivery, veto, and unregister rundown"
 NT 3.1,XP,ntoskrnl.exe,DbgBreakPointWithStatus,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
-NT 3.1,XP,ntoskrnl.exe,DbgPrintEx,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
+NT 3.1,XP,ntoskrnl.exe,DbgPrintEx,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 3.1,466,ntoskrnl.exe,ExAllocatePoolWithTagPriority,legacy-partial,withdraw,legacy-partial,XP pool-priority policy and allocation accounting
 NT 3.1,XP,ntoskrnl.exe,ExInterlockedFlushSList,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
-NT 3.1,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,withdraw,legacy-partial,Verified per-feature processor and OS support
+NT 3.1,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,hosted-pending,withdraw,hosted-pending,Verified per-feature processor and OS support
+NT 3.1,XP,ntoskrnl.exe,ExUuidCreate,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for native callback phase, handle lifetime, timer delivery or UUID allocation"
 NT 3.1,XP,ntoskrnl.exe,IoRegisterDriverReinitialization,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native callback phase, handle lifetime, timer delivery or UUID allocation"
 NT 3.1,XP,ntoskrnl.exe,IoReportResourceUsage,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
 NT 3.1,XP,ntoskrnl.exe,KdDisableDebugger,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 3.1,XP,ntoskrnl.exe,KdEnableDebugger,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 3.1,XP,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for XP queued-lock interoperability and handoff
+NT 3.1,XP,ntoskrnl.exe,KeFlushQueuedDpcs,hosted-pending,withdraw,hosted-pending,Default hosted provider needs evidence for DPC completion barrier across queues and processors
+NT 3.1,XP,ntoskrnl.exe,KePulseEvent,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
 NT 3.1,XP,ntoskrnl.exe,KeQueryActiveProcessors,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
 NT 3.1,466,ntoskrnl.exe,KeQueryRuntimeThread,legacy-partial,withdraw,legacy-partial,Native per-thread kernel and user runtime accounting
 NT 3.1,466,ntoskrnl.exe,KeRegisterBugCheckCallback,legacy-partial,withdraw,legacy-partial,Callback lifetime and invocation on the native bug-check path
@@ -116,10 +155,10 @@ NT 3.1,466,ntoskrnl.exe,ObGetObjectSecurity,legacy-partial,withdraw,legacy-parti
 NT 3.1,466,ntoskrnl.exe,ObReleaseObjectSecurity,legacy-partial,withdraw,legacy-partial,Native descriptor reference and matching release ownership
 NT 3.1,XP,ntoskrnl.exe,PsGetVersion,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for native process and thread identity or verified system-version facts
 NT 3.1,466,ntoskrnl.exe,RtlDeleteRegistryValue,legacy-partial,withdraw,legacy-partial,"Full XP registry root, access and status semantics"
-NT 3.1,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP bounds and required-field validation
+NT 3.1,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,hosted-pending,withdraw,hosted-pending,Complete XP bounds and required-field validation
 NT 3.1,466,ntoskrnl.exe,RtlWriteRegistryValue,legacy-partial,withdraw,legacy-partial,"Full XP registry root, access and status semantics"
 NT 3.1,466,ntoskrnl.exe,ZwSetInformationFile,legacy-partial,withdraw,legacy-partial,"Native file class, handle, status and completion semantics"
-NT 3.1,XP,ntoskrnl.exe,vDbgPrintEx,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
+NT 3.1,XP,ntoskrnl.exe,vDbgPrintEx,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 3.50,XP,hal.dll,HalGetBusDataByOffset,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
 NT 3.50,XP,hal.dll,HalSetBusData,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
 NT 3.50,XP,hal.dll,KeAcquireInStackQueuedSpinLock,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for XP queued-lock interoperability and handoff
@@ -127,16 +166,19 @@ NT 3.50,XP,hal.dll,KeReleaseInStackQueuedSpinLock,legacy-partial,withdraw,legacy
 NT 3.50,466,ntoskrnl.exe,CmRegisterCallback,legacy-partial,withdraw,legacy-partial,"Registry callback delivery, veto, and unregister rundown"
 NT 3.50,466,ntoskrnl.exe,CmUnRegisterCallback,legacy-partial,withdraw,legacy-partial,"Registry callback delivery, veto, and unregister rundown"
 NT 3.50,XP,ntoskrnl.exe,DbgBreakPointWithStatus,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
-NT 3.50,XP,ntoskrnl.exe,DbgPrintEx,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
+NT 3.50,XP,ntoskrnl.exe,DbgPrintEx,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 3.50,466,ntoskrnl.exe,ExAllocatePoolWithTagPriority,legacy-partial,withdraw,legacy-partial,XP pool-priority policy and allocation accounting
 NT 3.50,XP,ntoskrnl.exe,ExInterlockedFlushSList,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
-NT 3.50,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,withdraw,legacy-partial,Verified per-feature processor and OS support
+NT 3.50,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,hosted-pending,withdraw,hosted-pending,Verified per-feature processor and OS support
+NT 3.50,XP,ntoskrnl.exe,ExUuidCreate,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for native callback phase, handle lifetime, timer delivery or UUID allocation"
 NT 3.50,XP,ntoskrnl.exe,IoRegisterDriverReinitialization,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native callback phase, handle lifetime, timer delivery or UUID allocation"
 NT 3.50,XP,ntoskrnl.exe,IoReportResourceUsage,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
 NT 3.50,XP,ntoskrnl.exe,KdDisableDebugger,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 3.50,XP,ntoskrnl.exe,KdEnableDebugger,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 3.50,XP,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for XP queued-lock interoperability and handoff
 NT 3.50,466,ntoskrnl.exe,KeAreApcsDisabled,legacy-partial,withdraw,legacy-partial,The calling thread's actual APC disable state
+NT 3.50,XP,ntoskrnl.exe,KeFlushQueuedDpcs,hosted-pending,withdraw,hosted-pending,Default hosted provider needs evidence for DPC completion barrier across queues and processors
+NT 3.50,XP,ntoskrnl.exe,KePulseEvent,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
 NT 3.50,XP,ntoskrnl.exe,KeQueryActiveProcessors,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
 NT 3.50,466,ntoskrnl.exe,KeQueryRuntimeThread,legacy-partial,withdraw,legacy-partial,Native per-thread kernel and user runtime accounting
 NT 3.50,XP,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for XP queued-lock interoperability and handoff
@@ -149,9 +191,9 @@ NT 3.50,466,ntoskrnl.exe,ObGetObjectSecurity,legacy-partial,withdraw,legacy-part
 NT 3.50,466,ntoskrnl.exe,ObReleaseObjectSecurity,legacy-partial,withdraw,legacy-partial,Native descriptor reference and matching release ownership
 NT 3.50,XP,ntoskrnl.exe,PsGetVersion,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for native process and thread identity or verified system-version facts
 NT 3.50,466,ntoskrnl.exe,RtlDeleteRegistryValue,legacy-partial,withdraw,legacy-partial,"Full XP registry root, access and status semantics"
-NT 3.50,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP bounds and required-field validation
+NT 3.50,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,hosted-pending,withdraw,hosted-pending,Complete XP bounds and required-field validation
 NT 3.50,466,ntoskrnl.exe,RtlWriteRegistryValue,legacy-partial,withdraw,legacy-partial,"Full XP registry root, access and status semantics"
-NT 3.50,XP,ntoskrnl.exe,vDbgPrintEx,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
+NT 3.50,XP,ntoskrnl.exe,vDbgPrintEx,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 3.51,XP,hal.dll,HalGetBusDataByOffset,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
 NT 3.51,XP,hal.dll,HalSetBusData,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
 NT 3.51,XP,hal.dll,KeAcquireInStackQueuedSpinLock,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for XP queued-lock interoperability and handoff
@@ -159,10 +201,11 @@ NT 3.51,XP,hal.dll,KeReleaseInStackQueuedSpinLock,legacy-partial,withdraw,legacy
 NT 3.51,466,ntoskrnl.exe,CmRegisterCallback,legacy-partial,withdraw,legacy-partial,"Registry callback delivery, veto, and unregister rundown"
 NT 3.51,466,ntoskrnl.exe,CmUnRegisterCallback,legacy-partial,withdraw,legacy-partial,"Registry callback delivery, veto, and unregister rundown"
 NT 3.51,XP,ntoskrnl.exe,DbgBreakPointWithStatus,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
-NT 3.51,XP,ntoskrnl.exe,DbgPrintEx,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
+NT 3.51,XP,ntoskrnl.exe,DbgPrintEx,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 3.51,466,ntoskrnl.exe,ExAllocatePoolWithTagPriority,legacy-partial,withdraw,legacy-partial,XP pool-priority policy and allocation accounting
 NT 3.51,XP,ntoskrnl.exe,ExInterlockedFlushSList,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
-NT 3.51,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,withdraw,legacy-partial,Verified per-feature processor and OS support
+NT 3.51,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,hosted-pending,withdraw,hosted-pending,Verified per-feature processor and OS support
+NT 3.51,XP,ntoskrnl.exe,ExUuidCreate,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for native callback phase, handle lifetime, timer delivery or UUID allocation"
 NT 3.51,XP,ntoskrnl.exe,HalDispatchTable,legacy-partial,retain native cell,legacy-partial,"A typed XP-compatible HAL dispatch table, with callable slots and verified native address and layout"
 NT 3.51,XP,ntoskrnl.exe,IoRegisterDriverReinitialization,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native callback phase, handle lifetime, timer delivery or UUID allocation"
 NT 3.51,XP,ntoskrnl.exe,IoReportResourceUsage,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
@@ -170,6 +213,7 @@ NT 3.51,XP,ntoskrnl.exe,KdDisableDebugger,legacy-partial,withdraw,legacy-partial
 NT 3.51,XP,ntoskrnl.exe,KdEnableDebugger,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 3.51,XP,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for XP queued-lock interoperability and handoff
 NT 3.51,466,ntoskrnl.exe,KeAreApcsDisabled,legacy-partial,withdraw,legacy-partial,The calling thread's actual APC disable state
+NT 3.51,XP,ntoskrnl.exe,KeFlushQueuedDpcs,hosted-pending,withdraw,hosted-pending,Default hosted provider needs evidence for DPC completion barrier across queues and processors
 NT 3.51,XP,ntoskrnl.exe,KeQueryActiveProcessors,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
 NT 3.51,466,ntoskrnl.exe,KeQueryRuntimeThread,legacy-partial,withdraw,legacy-partial,Native per-thread kernel and user runtime accounting
 NT 3.51,XP,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for XP queued-lock interoperability and handoff
@@ -180,20 +224,21 @@ NT 3.51,466,ntoskrnl.exe,ObGetObjectSecurity,legacy-partial,withdraw,legacy-part
 NT 3.51,466,ntoskrnl.exe,ObReleaseObjectSecurity,legacy-partial,withdraw,legacy-partial,Native descriptor reference and matching release ownership
 NT 3.51,XP,ntoskrnl.exe,PsGetVersion,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for native process and thread identity or verified system-version facts
 NT 3.51,466,ntoskrnl.exe,RtlDeleteRegistryValue,legacy-partial,withdraw,legacy-partial,"Full XP registry root, access and status semantics"
-NT 3.51,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP bounds and required-field validation
+NT 3.51,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,hosted-pending,withdraw,hosted-pending,Complete XP bounds and required-field validation
 NT 3.51,466,ntoskrnl.exe,RtlWriteRegistryValue,legacy-partial,withdraw,legacy-partial,"Full XP registry root, access and status semantics"
 NT 3.51,XP,ntoskrnl.exe,ZwCreateTimer,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native callback phase, handle lifetime, timer delivery or UUID allocation"
 NT 3.51,XP,ntoskrnl.exe,ZwSetTimer,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native callback phase, handle lifetime, timer delivery or UUID allocation"
-NT 3.51,XP,ntoskrnl.exe,vDbgPrintEx,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
+NT 3.51,XP,ntoskrnl.exe,vDbgPrintEx,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 4.0,XP,hal.dll,HalGetBusDataByOffset,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
 NT 4.0,XP,hal.dll,HalSetBusData,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
 NT 4.0,XP,hal.dll,KeAcquireInStackQueuedSpinLock,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for XP queued-lock interoperability and handoff
 NT 4.0,XP,hal.dll,KeReleaseInStackQueuedSpinLock,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for XP queued-lock interoperability and handoff
 NT 4.0,466,ntoskrnl.exe,CmRegisterCallback,legacy-partial,withdraw,legacy-partial,"Registry callback delivery, veto, and unregister rundown"
 NT 4.0,466,ntoskrnl.exe,CmUnRegisterCallback,legacy-partial,withdraw,legacy-partial,"Registry callback delivery, veto, and unregister rundown"
-NT 4.0,XP,ntoskrnl.exe,DbgPrintEx,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
+NT 4.0,XP,ntoskrnl.exe,DbgPrintEx,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 4.0,466,ntoskrnl.exe,ExAllocatePoolWithTagPriority,legacy-partial,withdraw,legacy-partial,XP pool-priority policy and allocation accounting
 NT 4.0,XP,ntoskrnl.exe,ExInterlockedFlushSList,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
+NT 4.0,XP,ntoskrnl.exe,ExUuidCreate,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for native callback phase, handle lifetime, timer delivery or UUID allocation"
 NT 4.0,XP,ntoskrnl.exe,HalDispatchTable,legacy-partial,retain native cell,legacy-partial,"A typed XP-compatible HAL dispatch table, with callable slots and verified native address and layout"
 NT 4.0,XP,ntoskrnl.exe,IoRegisterDriverReinitialization,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for native callback phase, handle lifetime, timer delivery or UUID allocation"
 NT 4.0,XP,ntoskrnl.exe,IoReportResourceUsage,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bus translation, configuration or resource ownership"
@@ -201,6 +246,7 @@ NT 4.0,XP,ntoskrnl.exe,KdDisableDebugger,legacy-partial,withdraw,legacy-partial,
 NT 4.0,XP,ntoskrnl.exe,KdEnableDebugger,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
 NT 4.0,XP,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for XP queued-lock interoperability and handoff
 NT 4.0,466,ntoskrnl.exe,KeAreApcsDisabled,legacy-partial,withdraw,legacy-partial,The calling thread's actual APC disable state
+NT 4.0,XP,ntoskrnl.exe,KeFlushQueuedDpcs,hosted-pending,withdraw,hosted-pending,Default hosted provider needs evidence for DPC completion barrier across queues and processors
 NT 4.0,XP,ntoskrnl.exe,KeQueryActiveProcessors,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
 NT 4.0,466,ntoskrnl.exe,KeQueryRuntimeThread,legacy-partial,withdraw,legacy-partial,Native per-thread kernel and user runtime accounting
 NT 4.0,XP,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for XP queued-lock interoperability and handoff
@@ -208,33 +254,66 @@ NT 4.0,466,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,withdraw,legacy-partial,MDL 
 NT 4.0,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for cache policy, placement, coherent aliases and matched free"
 NT 4.0,XP,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for cache policy, placement, coherent aliases and matched free"
 NT 4.0,466,ntoskrnl.exe,RtlDeleteRegistryValue,legacy-partial,withdraw,legacy-partial,"Full XP registry root, access and status semantics"
-NT 4.0,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP bounds and required-field validation
+NT 4.0,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,hosted-pending,withdraw,hosted-pending,Complete XP bounds and required-field validation
 NT 4.0,466,ntoskrnl.exe,RtlWriteRegistryValue,legacy-partial,withdraw,legacy-partial,"Full XP registry root, access and status semantics"
-NT 4.0,XP,ntoskrnl.exe,vDbgPrintEx,legacy-partial,withdraw,legacy-partial,"Retained default needs an exact implementation for bounded disk I/O, file ownership, unwind or debugger behavior"
-98 FE,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,withdraw,legacy-partial,Verified per-feature processor and OS support
+NT 4.0,XP,ntoskrnl.exe,vDbgPrintEx,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for bounded disk I/O, file ownership, unwind or debugger behavior"
+98 FE,XP,hal.dll,ExTryToAcquireFastMutex,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
+98 FE,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,hosted-pending,withdraw,hosted-pending,Verified per-feature processor and OS support
+98 FE,XP,ntoskrnl.exe,ExUuidCreate,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for native callback phase, handle lifetime, timer delivery or UUID allocation"
+98 FE,466,ntoskrnl.exe,IoCreateNotificationEvent,legacy-partial,withdraw,legacy-partial,Refuses \BaseNamedObjects and non-kernel calls. NTKERN lacks a Win32 shared event namespace and XP kernel-handle scope.
+98 FE,466,ntoskrnl.exe,IoCreateSynchronizationEvent,legacy-partial,withdraw,legacy-partial,Refuses \BaseNamedObjects and non-kernel calls. NTKERN lacks a Win32 shared event namespace and XP kernel-handle scope.
+98 FE,466,ntoskrnl.exe,KeDelayExecutionThread,legacy-partial,withdraw,legacy-partial,"Native load: NTKERN's delay answers STATUS_TIMEOUT for an elapsed delay (class C: one export address for every image, no per-image binding)."
+98 FE,466,ntoskrnl.exe,KeEnterCriticalRegion,fingerprint-partial,retain fingerprint gate,fingerprint-partial,Class B. NTKERN raises/restores virtual IRQL and lacks separate normal and special kernel APC deferral.
+98 FE,466,ntoskrnl.exe,KeLeaveCriticalRegion,fingerprint-partial,retain fingerprint gate,fingerprint-partial,Class B. NTKERN raises/restores virtual IRQL and lacks separate normal and special kernel APC deferral.
 98 FE,466,ntoskrnl.exe,KeReadStateEvent,legacy-partial,withdraw,legacy-partial,A non-consuming dispatcher event state read
+98 FE,466,ntoskrnl.exe,MmAllocatePagesForMdl,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 98 FE,466,ntoskrnl.exe,MmGetSystemRoutineAddress,legacy-partial,withdraw,legacy-partial,Module-correct static and dynamic resolution of the same qualified exports
 98 FE,XP,ntoskrnl.exe,MmHighestUserAddress,legacy-partial,withdraw,legacy-partial,Verified typed address-limit cell for the running system
 98 FE,466,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,withdraw,legacy-partial,"XP mapping address, cache and failure policy with paired unmap"
+98 FE,466,ntoskrnl.exe,PoRegisterSystemState,fingerprint-partial,retain fingerprint gate,fingerprint-partial,Class B. NTKERN raises/restores virtual IRQL and lacks separate normal and special kernel APC deferral.
+98 FE,466,ntoskrnl.exe,PoUnregisterSystemState,fingerprint-partial,retain fingerprint gate,fingerprint-partial,Class B. NTKERN raises/restores virtual IRQL and lacks separate normal and special kernel APC deferral.
 98 FE,466,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,withdraw,legacy-partial,Full XP Unicode case folding and hash semantics
+98 FE,XP,ntoskrnl.exe,RtlLargeIntegerDivide,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for XP case mapping, arithmetic or the linked callable divide form"
 98 FE,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP bounds and required-field validation
 98 FE,466,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP security descriptor validation
 98 FE,466,ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for private handle ownership on other native registry delete failures
-98 SE,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,withdraw,legacy-partial,Verified per-feature processor and OS support
+98 SE,XP,hal.dll,ExTryToAcquireFastMutex,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
+98 SE,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,hosted-pending,withdraw,hosted-pending,Verified per-feature processor and OS support
+98 SE,XP,ntoskrnl.exe,ExUuidCreate,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for native callback phase, handle lifetime, timer delivery or UUID allocation"
+98 SE,466,ntoskrnl.exe,IoCreateNotificationEvent,legacy-partial,withdraw,legacy-partial,Refuses \BaseNamedObjects and non-kernel calls. NTKERN lacks a Win32 shared event namespace and XP kernel-handle scope.
+98 SE,466,ntoskrnl.exe,IoCreateSynchronizationEvent,legacy-partial,withdraw,legacy-partial,Refuses \BaseNamedObjects and non-kernel calls. NTKERN lacks a Win32 shared event namespace and XP kernel-handle scope.
+98 SE,466,ntoskrnl.exe,KeDelayExecutionThread,legacy-partial,withdraw,legacy-partial,"Native load: NTKERN's delay answers STATUS_TIMEOUT for an elapsed delay (class C: one export address for every image, no per-image binding)."
+98 SE,466,ntoskrnl.exe,KeEnterCriticalRegion,legacy-partial,retain native APC pair,legacy-partial,Class B. NTKERN raises/restores virtual IRQL and lacks separate normal and special kernel APC deferral.
+98 SE,466,ntoskrnl.exe,KeLeaveCriticalRegion,legacy-partial,retain native APC pair,legacy-partial,Class B. NTKERN raises/restores virtual IRQL and lacks separate normal and special kernel APC deferral.
 98 SE,466,ntoskrnl.exe,KeReadStateEvent,legacy-partial,withdraw,legacy-partial,A non-consuming dispatcher event state read
+98 SE,466,ntoskrnl.exe,MmAllocatePagesForMdl,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 98 SE,466,ntoskrnl.exe,MmGetSystemRoutineAddress,legacy-partial,withdraw,legacy-partial,Module-correct static and dynamic resolution of the same qualified exports
 98 SE,XP,ntoskrnl.exe,MmHighestUserAddress,legacy-partial,withdraw,legacy-partial,Verified typed address-limit cell for the running system
 98 SE,466,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,withdraw,legacy-partial,"XP mapping address, cache and failure policy with paired unmap"
+98 SE,466,ntoskrnl.exe,PoRegisterSystemState,legacy-partial,retain native APC pair,legacy-partial,Class B. NTKERN raises/restores virtual IRQL and lacks separate normal and special kernel APC deferral.
+98 SE,466,ntoskrnl.exe,PoUnregisterSystemState,legacy-partial,retain native APC pair,legacy-partial,Class B. NTKERN raises/restores virtual IRQL and lacks separate normal and special kernel APC deferral.
 98 SE,466,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,withdraw,legacy-partial,Full XP Unicode case folding and hash semantics
+98 SE,XP,ntoskrnl.exe,RtlLargeIntegerDivide,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for XP case mapping, arithmetic or the linked callable divide form"
 98 SE,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP bounds and required-field validation
 98 SE,466,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP security descriptor validation
 98 SE,466,ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for private handle ownership on other native registry delete failures
-Me,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,withdraw,legacy-partial,Verified per-feature processor and OS support
+Me,XP,hal.dll,ExTryToAcquireFastMutex,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for dispatcher and locking protocol, processor detection or SMP behavior"
+Me,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,hosted-pending,withdraw,hosted-pending,Verified per-feature processor and OS support
+Me,XP,ntoskrnl.exe,ExUuidCreate,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for native callback phase, handle lifetime, timer delivery or UUID allocation"
+Me,466,ntoskrnl.exe,IoCreateNotificationEvent,legacy-partial,withdraw,legacy-partial,Refuses \BaseNamedObjects and non-kernel calls. NTKERN lacks a Win32 shared event namespace and XP kernel-handle scope.
+Me,466,ntoskrnl.exe,IoCreateSynchronizationEvent,legacy-partial,withdraw,legacy-partial,Refuses \BaseNamedObjects and non-kernel calls. NTKERN lacks a Win32 shared event namespace and XP kernel-handle scope.
+Me,466,ntoskrnl.exe,KeDelayExecutionThread,legacy-partial,withdraw,legacy-partial,"Native load: NTKERN's delay answers STATUS_TIMEOUT for an elapsed delay (class C: one export address for every image, no per-image binding)."
+Me,466,ntoskrnl.exe,KeEnterCriticalRegion,legacy-partial,retain native APC pair,legacy-partial,Class B. NTKERN raises/restores virtual IRQL and lacks separate normal and special kernel APC deferral.
+Me,466,ntoskrnl.exe,KeLeaveCriticalRegion,legacy-partial,retain native APC pair,legacy-partial,Class B. NTKERN raises/restores virtual IRQL and lacks separate normal and special kernel APC deferral.
 Me,466,ntoskrnl.exe,KeReadStateEvent,legacy-partial,withdraw,legacy-partial,A non-consuming dispatcher event state read
+Me,466,ntoskrnl.exe,MmAllocatePagesForMdl,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 Me,466,ntoskrnl.exe,MmGetSystemRoutineAddress,legacy-partial,withdraw,legacy-partial,Module-correct static and dynamic resolution of the same qualified exports
 Me,XP,ntoskrnl.exe,MmHighestUserAddress,legacy-partial,withdraw,legacy-partial,Verified typed address-limit cell for the running system
 Me,466,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,withdraw,legacy-partial,"XP mapping address, cache and failure policy with paired unmap"
+Me,466,ntoskrnl.exe,PoRegisterSystemState,legacy-partial,retain native APC pair,legacy-partial,Class B. NTKERN raises/restores virtual IRQL and lacks separate normal and special kernel APC deferral.
+Me,466,ntoskrnl.exe,PoUnregisterSystemState,legacy-partial,retain native APC pair,legacy-partial,Class B. NTKERN raises/restores virtual IRQL and lacks separate normal and special kernel APC deferral.
 Me,466,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,withdraw,legacy-partial,Full XP Unicode case folding and hash semantics
+Me,XP,ntoskrnl.exe,RtlLargeIntegerDivide,hosted-pending,withdraw,hosted-pending,"Default hosted provider needs evidence for XP case mapping, arithmetic or the linked callable divide form"
 Me,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP bounds and required-field validation
 Me,466,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP security descriptor validation
 Me,466,ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for private handle ownership on other native registry delete failures

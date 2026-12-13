@@ -33,7 +33,12 @@ static void check_runs(PRTL_BITMAP map, unsigned pattern, unsigned size)
         assert(length==limit-k && (!length || k==index));
     }
     length=RtlFindFirstRunClear(map,&index);
-    assert(n ? length==expected[0].NumberOfBits && index==expected[0].StartingIndex : !length);
+    assert(n ? length==expected[0].NumberOfBits && index==expected[0].StartingIndex :
+               !length && index==MISSING);
+
+    length=RtlFindNextForwardRunClear(map,0,&index);
+    assert(n ? length==expected[0].NumberOfBits && index==expected[0].StartingIndex :
+               !length && index==size);
     for (cap=0;cap<=5;++cap) {
         limit=cap<n ? cap : n;
         assert(RtlFindClearRuns(map,result,cap,0)==limit);

@@ -1,0 +1,94 @@
+== SE ExfInterlockedAddUlong 0x100e2cf
+  0100e2cf 9c                       pushfd 
+  0100e2d0 fa                       cli 
+  0100e2d1 8b01                     mov eax, dword ptr [ecx]
+  0100e2d3 0111                     add dword ptr [ecx], edx
+  0100e2d5 9d                       popfd 
+  0100e2d6 c20400                   ret 4
+  Me signature hits ['0x100ee4a']
+== Me ExfInterlockedAddUlong 0x100ee4a
+  0100ee4a 9c                       pushfd 
+  0100ee4b fa                       cli 
+  0100ee4c 8b01                     mov eax, dword ptr [ecx]
+  0100ee4e 0111                     add dword ptr [ecx], edx
+  0100ee50 9d                       popfd 
+  0100ee51 c20400                   ret 4
+== SE ExfInterlockedInsertHeadList 0x100e314
+  0100e314 9c                       pushfd 
+  0100e315 fa                       cli 
+  0100e316 8b01                     mov eax, dword ptr [ecx]
+  0100e318 8902                     mov dword ptr [edx], eax
+  0100e31a 894a04                   mov dword ptr [edx + 4], ecx
+  0100e31d 8911                     mov dword ptr [ecx], edx
+  0100e31f 895004                   mov dword ptr [eax + 4], edx
+  0100e322 9d                       popfd 
+  0100e323 33c1                     xor eax, ecx
+  0100e325 7402                     je 0x100e329
+  0100e327 33c1                     xor eax, ecx
+  0100e329 c20400                   ret 4
+  Me signature hits ['0x100ee8f']
+== Me ExfInterlockedInsertHeadList 0x100ee8f
+  0100ee8f 9c                       pushfd 
+  0100ee90 fa                       cli 
+  0100ee91 8b01                     mov eax, dword ptr [ecx]
+  0100ee93 8902                     mov dword ptr [edx], eax
+  0100ee95 894a04                   mov dword ptr [edx + 4], ecx
+  0100ee98 8911                     mov dword ptr [ecx], edx
+  0100ee9a 895004                   mov dword ptr [eax + 4], edx
+  0100ee9d 9d                       popfd 
+  0100ee9e 33c1                     xor eax, ecx
+  0100eea0 7402                     je 0x100eea4
+  0100eea2 33c1                     xor eax, ecx
+  0100eea4 c20400                   ret 4
+== SE ExfInterlockedInsertTailList 0x100e32c
+  0100e32c 9c                       pushfd 
+  0100e32d fa                       cli 
+  0100e32e 8b4104                   mov eax, dword ptr [ecx + 4]
+  0100e331 890a                     mov dword ptr [edx], ecx
+  0100e333 894204                   mov dword ptr [edx + 4], eax
+  0100e336 895104                   mov dword ptr [ecx + 4], edx
+  0100e339 8910                     mov dword ptr [eax], edx
+  0100e33b 9d                       popfd 
+  0100e33c 33c1                     xor eax, ecx
+  0100e33e 7402                     je 0x100e342
+  0100e340 33c1                     xor eax, ecx
+  0100e342 c20400                   ret 4
+  Me signature hits ['0x100eea7']
+== Me ExfInterlockedInsertTailList 0x100eea7
+  0100eea7 9c                       pushfd 
+  0100eea8 fa                       cli 
+  0100eea9 8b4104                   mov eax, dword ptr [ecx + 4]
+  0100eeac 890a                     mov dword ptr [edx], ecx
+  0100eeae 894204                   mov dword ptr [edx + 4], eax
+  0100eeb1 895104                   mov dword ptr [ecx + 4], edx
+  0100eeb4 8910                     mov dword ptr [eax], edx
+  0100eeb6 9d                       popfd 
+  0100eeb7 33c1                     xor eax, ecx
+  0100eeb9 7402                     je 0x100eebd
+  0100eebb 33c1                     xor eax, ecx
+  0100eebd c20400                   ret 4
+== SE ExfInterlockedRemoveHeadList 0x100e345
+  0100e345 9c                       pushfd 
+  0100e346 fa                       cli 
+  0100e347 8b01                     mov eax, dword ptr [ecx]
+  0100e349 33c1                     xor eax, ecx
+  0100e34b 7409                     je 0x100e356
+  0100e34d 33c1                     xor eax, ecx
+  0100e34f 8b10                     mov edx, dword ptr [eax]
+  0100e351 894a04                   mov dword ptr [edx + 4], ecx
+  0100e354 8911                     mov dword ptr [ecx], edx
+  0100e356 9d                       popfd 
+  0100e357 c3                       ret 
+  Me signature hits ['0x100eec0']
+== Me ExfInterlockedRemoveHeadList 0x100eec0
+  0100eec0 9c                       pushfd 
+  0100eec1 fa                       cli 
+  0100eec2 8b01                     mov eax, dword ptr [ecx]
+  0100eec4 33c1                     xor eax, ecx
+  0100eec6 7409                     je 0x100eed1
+  0100eec8 33c1                     xor eax, ecx
+  0100eeca 8b10                     mov edx, dword ptr [eax]
+  0100eecc 894a04                   mov dword ptr [edx + 4], ecx
+  0100eecf 8911                     mov dword ptr [ecx], edx
+  0100eed1 9d                       popfd 
+  0100eed2 c3                       ret 

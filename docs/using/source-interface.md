@@ -54,7 +54,11 @@ Wording approval is recorded in roadmap question 566.
 
 A driver hosted by WDMHOST.SYS on NT 3.1 to 4.0 can import
 `ntoskrnl.exe!ZwLoadDriver` by name. WDMHOST resolves the running kernel's
-export and binds the import to its address. Use the DDK declaration and the
+export and binds the import to its address. At the WDM 6.00 level the
+import binds the host's routine, which goes to the system's for every
+service except a registered KMDF library's, apart from the refusals listed in
+[Approximate WDM and NDIS names](approximate-apis.md).
+Use the DDK declaration and the
 NT kernel import library. Call at PASSIVE_LEVEL from a kernel system thread
 with the full Unicode registry path of the installed driver service.
 WINWDM.386 binds the same import for a shared image and returns
@@ -78,3 +82,14 @@ General packet capture and queuing, the PortCls Wave and Topology ports, adapter
 ### Native USB descriptor helpers
 
 `bin/USB/USBD.SYS` is an experimental x86 NT module for parsing USB configuration descriptors and constructing select-configuration requests. Setup leaves it in the optional USB directory of the distribution.
+
+## Debug print filters
+
+WINWDM, WDMHOST and the Windows 98-family supplement read
+`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Debug Print Filter`
+when they start. Use DWORD values named for the XP debug components,
+such as `IHVDRIVER` or `IHVNETWORK`. The `WIN2000` value supplies bits
+shared across components. With no values set, only the error bit is
+enabled by the shared mask. The debugger print calls with component
+`0xffffffff` bypass filtering, and changes by `DbgSetDebugFilterState`
+apply to the current session.

@@ -17,10 +17,10 @@ def selftest():
         check(directory, "system file read control", "vxd_file.c", None, None,
               "vmm_file_test.c", flags, helpers=helpers)
         check(directory, "system file read skips size query", "vxd_file.c",
-              "if (!write && length) {\n        /* Windows 95 leaves ECX",
-              "if (FALSE) {\n        /* Windows 95 leaves ECX",
+              "if (!write && length) {\n        /* Bound the request",
+              "if (FALSE) {\n        /* Bound the request",
               "vmm_file_test.c", flags, helpers=helpers,
-              failure="iosb.Status == cases[i].Status && iosb.Information == cases[i].Moved")
+              failure="calls == before + (cases[i].Moved ? 2 : 1) && readLength == cases[i].Moved")
     print("vmm_file_alter: skipped file size query caught")
 
 

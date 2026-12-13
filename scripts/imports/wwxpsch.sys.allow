@@ -1,0 +1,23 @@
+# WWXPSCH.SYS, scheduling names probe (record 0090).
+hal.dll!KeGetCurrentIrql
+hal.dll!KeRaiseIrqlToDpcLevel
+hal.dll!KfLowerIrql
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeFlushQueuedDpcs
+ntoskrnl.exe!KeGetCurrentThread
+ntoskrnl.exe!KeInitializeDpc
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInsertQueueDpc
+ntoskrnl.exe!KePulseEvent
+ntoskrnl.exe!KeReadStateEvent
+ntoskrnl.exe!KeSetBasePriorityThread
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeSetImportanceDpc
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsGetVersion
+ntoskrnl.exe!PsTerminateSystemThread
+ntoskrnl.exe!ZwClose

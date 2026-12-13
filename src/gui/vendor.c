@@ -243,7 +243,7 @@ void WkChooseVendor(HWND owner, BOOL load)
         error = vendorDriver(path, load);
         if (!error) {
             MessageBoxA(owner, load ? "Windows accepted the driver start request." : "The driver registration has been removed.",
-                        "WINWDM drivers", MB_OK | MB_ICONINFORMATION);
+                        "RDC WinWDM drivers", MB_OK | MB_ICONINFORMATION);
             return;
         }
         FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, error, 0,
@@ -251,7 +251,7 @@ void WkChooseVendor(HWND owner, BOOL load)
         wsprintfA(message, "Windows could not %s this driver (error %lu).\r\n%s",
                   load ? "load" : "unload", error, reason);
     }
-    MessageBoxA(owner, message, "WINWDM drivers", MB_OK | MB_ICONEXCLAMATION);
+    MessageBoxA(owner, message, "RDC WinWDM drivers", MB_OK | MB_ICONEXCLAMATION);
 }
 
 /* Drivers > WDM driver host: the hosted drivers and devices of WDMHOST.SYS
@@ -268,7 +268,7 @@ void WkHostStatus(HWND owner)
         MessageBox(owner, "The WDM driver host (WDMHOST.SYS) is not running.\r\n\r\n"
                    "Install it with HOSTCTL.EXE from the HOST directory of the kit, for example:\r\n"
                    "HOSTCTL install NAME C:\\DRIVERS\\NAME.SYS /inf C:\\DRIVERS\\NAME.INF\r\nHOSTCTL start",
-                   "WINWDM driver host", MB_OK | MB_ICONINFORMATION);
+                   "RDC WinWDM driver host", MB_OK | MB_ICONINFORMATION);
         return;
     }
     DeviceIoControl(h, WK_HOST_STATUS, NULL, 0, status, sizeof(status), &got, NULL);
@@ -280,5 +280,5 @@ void WkHostStatus(HWND owner)
     while (*tail && tail != log && tail[-1] != '\n') ++tail;
     wsprintf(text, "Host running on NT %lx.%02lx with %lu hosted device(s).\r\n\r\nLast log lines:\r\n%s",
              status[0] >> 8, status[0] & 0xff, status[1], tail);
-    MessageBox(owner, text, "WINWDM driver host", MB_OK | MB_ICONINFORMATION);
+    MessageBox(owner, text, "RDC WinWDM driver host", MB_OK | MB_ICONINFORMATION);
 }

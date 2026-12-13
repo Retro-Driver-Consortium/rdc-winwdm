@@ -19,6 +19,7 @@
 
 #define NTAPI
 #define NTKERNELAPI
+#define NTHALAPI
 #define FIELD_OFFSET(type, field) offsetof(type, field)
 #define FASTCALL
 #define __stdcall
@@ -69,6 +70,7 @@ typedef const UNICODE_STRING *PCUNICODE_STRING;
 #define FALSE 0
 #define PASSIVE_LEVEL 0
 #define FILE_READ_DATA 0x0001
+#define FILE_WRITE_DATA 0x0002
 #define APC_LEVEL 1
 #define DISPATCH_LEVEL 2
 #define KernelMode 0
@@ -83,10 +85,13 @@ typedef const UNICODE_STRING *PCUNICODE_STRING;
 #define STATUS_NOINTERFACE ((NTSTATUS)0xC00002B9L)
 #define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022L)
 #define STATUS_SUCCESS ((NTSTATUS)0x00000000L)
+#define STATUS_TIMEOUT ((NTSTATUS)0x00000102L)
 #define STATUS_PENDING ((NTSTATUS)0x00000103L)
+#define STATUS_END_OF_FILE ((NTSTATUS)0xC0000011L)
 #define STATUS_BUFFER_OVERFLOW ((NTSTATUS)0x80000005L)
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001L)
 #define STATUS_NOT_IMPLEMENTED ((NTSTATUS)0xC0000002L)
+#define STATUS_DATATYPE_MISALIGNMENT ((NTSTATUS)0x80000002L)
 #define STATUS_ACCESS_VIOLATION ((NTSTATUS)0xC0000005L)
 #define STATUS_SEMAPHORE_LIMIT_EXCEEDED ((NTSTATUS)0xC0000047L)
 #define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000DL)
@@ -98,6 +103,7 @@ typedef const UNICODE_STRING *PCUNICODE_STRING;
 #define STATUS_OBJECT_NAME_COLLISION ((NTSTATUS)0xC0000035L)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AL)
 #define STATUS_DEVICE_NOT_READY ((NTSTATUS)0xC00000A3L)
+#define STATUS_DEVICE_NOT_CONNECTED ((NTSTATUS)0xC000009DL)
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BBL)
 #define STATUS_DEVICE_BUSY ((NTSTATUS)0x80000011L)
 #define STATUS_INVALID_BUFFER_SIZE ((NTSTATUS)0xC0000206L)
@@ -116,7 +122,7 @@ typedef const UNICODE_STRING *PCUNICODE_STRING;
 
 typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
 typedef enum { NotificationEvent, SynchronizationEvent } EVENT_TYPE;
-typedef enum { Executive } KWAIT_REASON;
+typedef enum { Executive, Suspended = 5 } KWAIT_REASON;
 typedef enum { IoReadAccess, IoWriteAccess, IoModifyAccess } LOCK_OPERATION;
 typedef enum { DelayedWorkQueue, CriticalWorkQueue, HyperCriticalWorkQueue, MaximumWorkQueue } WORK_QUEUE_TYPE;
 typedef enum { Internal = 0, Isa = 1, PCIBus = 5 } INTERFACE_TYPE;
@@ -360,10 +366,14 @@ typedef struct _DMA_ADAPTER { const DMA_OPERATIONS *DmaOperations; } DMA_ADAPTER
 PDMA_ADAPTER IoGetDmaAdapter(struct _DEVICE_OBJECT *, DEVICE_DESCRIPTION *, PULONG);
 
 typedef ULONG FILE_INFORMATION_CLASS;
+#define FileBasicInformation 4
+#define FileStandardInformation 5
 typedef ULONG POWER_ACTION;
 typedef PVOID PDEVICE_CAPABILITIES;
 typedef struct _FILE_OBJECT {
-    PVOID FsContext, FsContext2;
+    PVOID FsContext, FsContext2, PrivateCacheMap;
+    KEVENT Event;
+    NTSTATUS FinalStatus;
     ULONG Flags, References;
     LARGE_INTEGER CurrentByteOffset;
     UNICODE_STRING FileName;
@@ -371,9 +381,16 @@ typedef struct _FILE_OBJECT {
     struct _DEVICE_OBJECT *DeviceObject;
 } FILE_OBJECT, *PFILE_OBJECT;
 
+typedef struct _IO_SECURITY_CONTEXT {
+    PVOID SecurityQos, AccessState;
+    ACCESS_MASK DesiredAccess;
+    ULONG FullCreateOptions;
+} IO_SECURITY_CONTEXT, *PIO_SECURITY_CONTEXT;
+
 typedef struct _IO_STACK_LOCATION {
     UCHAR MajorFunction, MinorFunction, Flags, Control;
     union {
+        struct { PIO_SECURITY_CONTEXT SecurityContext; ULONG Options; USHORT FileAttributes, ShareAccess; ULONG EaLength; } Create;
         struct { ULONG OutputBufferLength, InputBufferLength, IoControlCode; PVOID Type3InputBuffer; } DeviceIoControl;
         struct { PVOID Argument1; } Others;
         struct { const GUID *InterfaceType; USHORT Size, Version; PVOID Interface, InterfaceSpecificData; } QueryInterface;
@@ -390,7 +407,7 @@ typedef struct _IO_STACK_LOCATION {
 
 #define K_IRP_STACK 6
 typedef struct _IRP {
-    ULONG Magic;
+    ULONG Magic, Flags;
     CCHAR CurrentLocation, StackCount;
     IO_STATUS_BLOCK IoStatus;
     union { PVOID SystemBuffer; } AssociatedIrp;
@@ -415,6 +432,7 @@ typedef struct _IRP {
     } Tail;
     IO_STACK_LOCATION Stack[K_IRP_STACK];
     /* The test's. */
+    BOOLEAN BuiltRequest;
     int Completed;                      /* times it reached its originator */
     int MarkedPending;
     PKTHREAD CompletedBy;
@@ -438,8 +456,27 @@ typedef struct _DEVICE_OBJECT {
 } DEVICE_OBJECT, *PDEVICE_OBJECT;
 
 typedef struct _DRIVER_EXTENSION { struct _DRIVER_OBJECT *DriverObject; PDRIVER_ADD_DEVICE AddDevice; } DRIVER_EXTENSION, *PDRIVER_EXTENSION;
+typedef struct { LARGE_INTEGER CreationTime, LastAccessTime, LastWriteTime, ChangeTime; ULONG FileAttributes; } FILE_BASIC_INFORMATION, *PFILE_BASIC_INFORMATION;
+typedef struct { LARGE_INTEGER AllocationSize, EndOfFile; ULONG NumberOfLinks; BOOLEAN DeletePending, Directory; } FILE_STANDARD_INFORMATION, *PFILE_STANDARD_INFORMATION;
+typedef BOOLEAN (NTAPI *PFAST_IO_QUERY_BASIC_INFO)(PFILE_OBJECT, BOOLEAN, FILE_BASIC_INFORMATION *, PIO_STATUS_BLOCK, PDEVICE_OBJECT);
+typedef BOOLEAN (NTAPI *PFAST_IO_QUERY_STANDARD_INFO)(PFILE_OBJECT, BOOLEAN, FILE_STANDARD_INFORMATION *, PIO_STATUS_BLOCK, PDEVICE_OBJECT);
+typedef struct _FAST_IO_DISPATCH {
+    ULONG SizeOfFastIoDispatch;
+    BOOLEAN (NTAPI *FastIoCheckIfPossible)(PFILE_OBJECT, PLARGE_INTEGER, ULONG, BOOLEAN,
+                                          ULONG, BOOLEAN, PIO_STATUS_BLOCK, PDEVICE_OBJECT);
+    BOOLEAN (NTAPI *FastIoRead)(PFILE_OBJECT, PLARGE_INTEGER, ULONG, BOOLEAN,
+                               ULONG, PVOID, PIO_STATUS_BLOCK, PDEVICE_OBJECT);
+    BOOLEAN (NTAPI *FastIoWrite)(PFILE_OBJECT, PLARGE_INTEGER, ULONG, BOOLEAN,
+                                ULONG, PVOID, PIO_STATUS_BLOCK, PDEVICE_OBJECT);
+    PFAST_IO_QUERY_BASIC_INFO FastIoQueryBasicInfo;
+    PFAST_IO_QUERY_STANDARD_INFO FastIoQueryStandardInfo;
+    BOOLEAN (NTAPI *FastIoDeviceControl)(PFILE_OBJECT, BOOLEAN, PVOID, ULONG, PVOID, ULONG,
+                                        ULONG, PIO_STATUS_BLOCK, PDEVICE_OBJECT);
+} FAST_IO_DISPATCH, *PFAST_IO_DISPATCH;
+
 typedef struct _DRIVER_OBJECT {
     PDRIVER_EXTENSION DriverExtension;
+    PFAST_IO_DISPATCH FastIoDispatch;
     PDRIVER_DISPATCH MajorFunction[IRP_MJ_MAXIMUM_FUNCTION + 1];
     PDRIVER_UNLOAD DriverUnload;
     DRIVER_EXTENSION ExtensionStorage;
@@ -495,6 +532,7 @@ extern POBJECT_TYPE *IoFileObjectType, *ExEventObjectType, *ExSemaphoreObjectTyp
 #define FILE_DEVICE_KS 0x2f
 #define EVENT_MODIFY_STATE 2
 #define SEMAPHORE_MODIFY_STATE 2
+#define IRP_SYNCHRONOUS_API 0x00000004
 #define FO_SYNCHRONOUS_IO 2
 #define KEY_SET_VALUE 2
 #define REG_BINARY 3
@@ -511,8 +549,17 @@ typedef struct { HANDLE RootDirectory; PUNICODE_STRING ObjectName; } OBJECT_ATTR
 #define PsGetCurrentThread() KeGetCurrentThread()
 #define RtlCompareMemory(a,b,n) ((SIZE_T)(memcmp((a), (b), (n)) == 0 ? (n) : 0))
 NTSTATUS ObReferenceObjectByHandle(HANDLE, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE, PVOID *, PVOID);
+VOID ObReferenceObject(PVOID);
+KPROCESSOR_MODE ExGetPreviousMode(VOID);
 NTSTATUS ObReferenceObjectByPointer(PVOID, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE);
 LONG ObDereferenceObject(PVOID);
+#define KEY_QUERY_VALUE 1
+#define REG_SZ 1
+typedef enum { KeyValuePartialInformation = 2 } KEY_VALUE_INFORMATION_CLASS;
+typedef struct { ULONG TitleIndex, Type, DataLength; UCHAR Data[1]; } KEY_VALUE_PARTIAL_INFORMATION;
+NTSTATUS ZwOpenKey(PHANDLE, ACCESS_MASK, OBJECT_ATTRIBUTES *);
+NTSTATUS ZwQueryValueKey(HANDLE, PUNICODE_STRING, KEY_VALUE_INFORMATION_CLASS, PVOID, ULONG, PULONG);
+
 NTSTATUS ZwCreateFile(PHANDLE, ACCESS_MASK, OBJECT_ATTRIBUTES *, PIO_STATUS_BLOCK, PVOID, ULONG,
                       ULONG, ULONG, ULONG, PVOID, ULONG);
 NTSTATUS IoOpenDeviceInterfaceRegistryKey(PUNICODE_STRING, ACCESS_MASK, PHANDLE);
@@ -533,7 +580,11 @@ LONG KeResetEvent(PKEVENT);
 VOID ExQueueWorkItem(PWORK_QUEUE_ITEM, WORK_QUEUE_TYPE);
 void MmProbeAndLockPages(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPERATION operation);
 void MmUnlockPages(PMDL mdl);
+typedef enum { MmNonCached, MmCached, MmWriteCombined } MEMORY_CACHING_TYPE;
+#define NormalPagePriority 16
 PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode);
+PVOID MmMapLockedPagesSpecifyCache(PMDL mdl, KPROCESSOR_MODE mode, MEMORY_CACHING_TYPE cache,
+                                  PVOID address, ULONG bugCheck, ULONG priority);
 void MmUnmapLockedPages(PVOID base, PMDL mdl);
 NTSTATUS PsCreateSystemThread(PHANDLE handle, ACCESS_MASK access, PVOID attributes, HANDLE process, PVOID clientId, PKSTART_ROUTINE routine, PVOID context);
 NTSTATUS PsTerminateSystemThread(NTSTATUS status);

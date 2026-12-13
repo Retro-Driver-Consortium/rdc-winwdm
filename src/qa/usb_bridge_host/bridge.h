@@ -17,12 +17,15 @@
 #define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022L)
 #define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023L)
 #define STATUS_IO_TIMEOUT ((NTSTATUS)0xC00000B5L)
+#define STATUS_TIMEOUT ((NTSTATUS)0x00000102L)
 #define STATUS_IO_DEVICE_ERROR ((NTSTATUS)0xC0000185L)
 #define STATUS_DATA_ERROR ((NTSTATUS)0xC000003EL)
 #define WK_ADD_FETCH(p, v) __atomic_add_fetch((p), (v), __ATOMIC_SEQ_CST)
+#define WK_XCHG(p, v) __atomic_exchange_n((p), (v), __ATOMIC_ACQ_REL)
 #define WH_MAX_PDOS 64
 #define WH_TAG_PDO 0x4f44504bUL
 #define FILE_DEVICE_BUS_EXTENDER 0x2a
+#define FILE_DEVICE_CONTROLLER 4
 #define PNPBus ((INTERFACE_TYPE)15)
 #define WH_NODE_STARTED 1
 #define WH_NODE_NODRIVER 6
@@ -65,6 +68,12 @@ void WhUsbCompositeOnline(WH_PDO *pdo, BOOLEAN online);
 void WhUsbCompositeRetire(WH_PDO *pdo);
 NTSTATUS WhUsbCompositeDispatch(WH_PDO *pdo, PIRP irp);
 NTSTATUS WhCallSync(PDEVICE_OBJECT target, PIRP irp);
+#include "../../host/hdefer.h"
+void WhDeferredRelease(ULONG resource);
+typedef void (*WH_SYNC_FILL)(PVOID storage, PIO_STACK_LOCATION next, PVOID context);
+typedef void (*WH_SYNC_CLAIM)(PVOID storage, PVOID context);
+NTSTATUS WhCallOwned(PDEVICE_OBJECT target, PIRP irp, ULONG extra, WH_SYNC_FILL fill,
+    WH_SYNC_CLAIM claim, PVOID context);
 
 extern PDRIVER_OBJECT WhHostDriver, WhBusDriver;
 extern WH_DRIVER *WhDrivers;
@@ -91,7 +100,9 @@ void WhAdoptDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT device);
 void WhPnpSetStarted(WH_PDO *pdo, BOOLEAN started);
 void WhPnpInitPciPdo(WH_PDO *pdo, PUCHAR config);
 NTSTATUS IoCreateSymbolicLink(PUNICODE_STRING link, PUNICODE_STRING name);
-#define WhIoDeleteDevice IoDeleteDevice
+VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device);
+VOID NTAPI WhIoDetachDevice(PDEVICE_OBJECT device);
+PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
 NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, USHORT rev,
                        UCHAR cls, UCHAR sub, UCHAR proto, UCHAR speed, ULONG generation);
 NTSTATUS IoDeleteSymbolicLink(PUNICODE_STRING link);
@@ -99,4 +110,25 @@ void WhUsbRefreshMatches(void);
 ULONG WhUsbList(PVOID buffer, ULONG capacity);
 NTSTATUS WhUsbQueryInterface(WH_PDO *pdo, PIO_STACK_LOCATION stack, NTSTATUS unhandled);
 NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp);
+NTSTATUS WhUsbHcDispatch(PIRP irp);
+VOID NTAPI WhUsbRegisterHcFilter(PDEVICE_OBJECT device, PDEVICE_OBJECT filter);
+PDEVICE_OBJECT NTAPI WhUsbHcAttach(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
+VOID NTAPI WhUsbHcDetach(PDEVICE_OBJECT target);
+VOID NTAPI WhUsbHcDelete(PDEVICE_OBJECT device);
+#ifdef WK_AVS_TEST
+/* The AVStream fixture links the URB transport without the WINUSB bridge. */
+static inline NTSTATUS WhUsbHcReference(PDEVICE_OBJECT *top) { *top = NULL; return STATUS_SUCCESS; }
+static inline void WhUsbHcRelease(PDEVICE_OBJECT top) { (void)top; }
+#else
+NTSTATUS WhUsbHcReference(PDEVICE_OBJECT *top);
+void WhUsbHcRelease(PDEVICE_OBJECT top);
 #endif
+#endif
+
+/* These fixtures have no admission owner. */
+#define WhWaitForSingleObject KeWaitForSingleObject
+#define WhCallDriver IoCallDriver
+#define WhHostOutsideBegin() FALSE
+#define WhHostOutsideEnd(marked) ((void)(marked))
+#define __try if (1)
+#define __finally if (1)

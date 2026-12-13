@@ -6,7 +6,7 @@
 
 static int SetupError(const char *message)
 {
-    MessageBoxA(NULL, message, "WINWDM Setup", MB_OK | MB_ICONSTOP);
+    MessageBoxA(NULL, message, "RDC WinWDM Setup", MB_OK | MB_ICONSTOP);
     return 1;
 }
 
@@ -14,26 +14,29 @@ int PASCAL WinMain(HINSTANCE app, HINSTANCE previous, LPSTR tail, int show)
 {
     static char command[32767]; /* CreateProcess limit including the NUL. */
     char module[MAX_PATH], folder[MAX_PATH], child[MAX_PATH];
-    const char *edition = WkSetupEdition(GetVersion());
+    const char *edition = WkSetupEditionForCommand(GetVersion(), tail);
     STARTUPINFOA startup;
     PROCESS_INFORMATION process;
-    DWORD length, result;
+    DWORD length, result = 0;
     BOOL completed;
 
     (void)app;
     (void)previous;
-    (void)tail;
     (void)show;
     /* Draft wording. */
     if (!edition)
         return SetupError("This Setup supports Windows 95, Windows 98 First and "
                           "Second Edition, Windows Me, Windows NT 3.1, 3.5, "
-                          "3.51 and 4.0, and Windows 2000.");
+                          "3.51 and 4.0, and Windows 2000; on Windows XP and "
+                          "Server 2003 it offers WPA. The WPA Setup also offers "
+                          "NDIS 6.20 when the matching payload is included.");
 
     length = GetModuleFileNameA(NULL, module, sizeof(module));
     if (!length || length >= sizeof(module) ||
         !WkSetupPaths(module, edition, folder, child, sizeof(child)))
         return SetupError("Cannot locate Setup or its installation path is too long.");
+    /* The selected installer validates its switches, including the
+     * NDIS level request. Forward its status and let it handle /S. */
     if (!WkSetupCommand(GetCommandLineA(), child, command, sizeof(command)))
         return SetupError("The Setup command line is too long.");
 

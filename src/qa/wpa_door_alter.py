@@ -54,6 +54,8 @@ COPIES = [
     ("old-answer-current", "an answer of an ended epoch given as current", "wkndwpa.c",
      "        push(&finish, op, current ? WKN_WPA_NDIS : WKN_WPA_EPOCH_ENDED);",
      "        push(&finish, op, WKN_WPA_NDIS);"),
+    ("oid-cap", "a query larger than 64 KiB is passed", "wkndwpa.c",
+     "    if (q.Length > WKN_WPA_MAX_OID_DATA ||\n", "    if (0 ||\n"),
     ("no-privilege-check", "the open's privilege check left out", "wkndwpa.c",
      "    allowed = irp->RequestorMode != UserMode || SeSinglePrivilegeCheck(tcb, UserMode);",
      "    allowed = TRUE; (void)tcb;"),
@@ -110,13 +112,15 @@ def build(cc, ndis, work):
     """Builds the tests over the ndis folder given: the error, or None."""
     t1 = [cc, "-std=gnu99", "-O2", "-I" + ndis, os.path.join(HERE, "wknwpa_test.c"),
           os.path.join(ndis, "wknwpa.c"), "-o", os.path.join(work, "wknwpa_test")]
-    t2 = [cc] + FLAGS + ["-DWK_NETCFG_NDIS_TEST", "-I" + work,
+    t2 = [cc] + FLAGS + ["-DWK_NETCFG_NDIS_TEST", "-DWKN_PCI_PROVIDER", "-I" + work,
                          "-I" + os.path.join(HERE, "wkndis_host"), "-I" + ndis, "-I" + HERE,
                          os.path.join(HERE, "wkndis_test.c"), os.path.join(HERE, "wkndis_kern.c"),
                          os.path.join(HERE, "hpnp_netcfg_test.c"), os.path.join(SRC, "host/htree.c")]
-    t2 += [os.path.join(ndis, f) for f in ("wkndis.c", "ndispure.c", "ndis51.c", "wkndisnode.c", "wkndwpa.c", "wknwpa.c")]
+    t2 += [os.path.join(ndis, f) for f in ("wkndis.c", "wkndishw.c", "wkndisdma.c", "ndispure.c",
+                                      "ndis51.c", "wkndisnode.c", "wkndwpa.c", "wknwpa.c")]
     t2 += ["-o", os.path.join(work, "wkndis_test")]
-    t3 = [cc] + FLAGS + ["-DWKN_DOOR_PROTOCOL", "-I" + os.path.join(HERE, "wknwpap_host"),
+    t3 = [cc] + FLAGS + ["-DWKN_DOOR_PROTOCOL", "-DWKN_DOOR_TEST", "-DWKN_WPA_HOST_LLP64",
+                         "-I" + os.path.join(HERE, "wknwpap_host"),
                          "-I" + os.path.join(HERE, "wkndis_host"), "-I" + ndis, "-I" + HERE,
                          os.path.join(HERE, "wknwpap_test.c"), os.path.join(HERE, "wkndis_kern.c")]
     t3 += [os.path.join(ndis, f) for f in ("wknwpap.c", "wkndwpa.c", "wknwpa.c")]

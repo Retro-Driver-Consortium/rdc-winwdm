@@ -11,7 +11,7 @@ typedef struct packet {
     IO_CSQ_IRP_CONTEXT context;
     struct packet *next, *prev;
     _Atomic unsigned completed, inserted;
-    unsigned group;
+    unsigned group, insertCalls, removeCalls;
 } PACKET;
 
 enum { COUNT=640, ROUNDS=12 };
@@ -44,6 +44,7 @@ static void append(PIO_CSQ q, PIRP irp)
 {
     PACKET *p=(PACKET *)irp;
     (void)q;
+    ++p->insertCalls;
     p->prev=last;
     p->next=NULL;
     if (last) last->next=p;
@@ -63,6 +64,7 @@ static void unlinkIrp(PIO_CSQ q, PIRP irp)
 {
     PACKET *p=(PACKET *)irp;
     (void)q;
+    ++p->removeCalls;
     if (p->prev) p->prev->next=p->next;
     else first=p->next;
     if (p->next) p->next->prev=p->prev;
@@ -140,13 +142,18 @@ static void *claim(void *hint)
 int main(void)
 {
     unsigned i, n, odd=1;
-    PACKET single={0};
+    PACKET single={0}, preCanceled={0};
     pthread_t threads[4];
     assert(NT_SUCCESS(IoCsqInitializeEx(&queue,appendEx,unlinkIrp,peek,take,drop,canceled)));
     assert(IoCsqInsertIrpEx(&queue,&single.irp,&single.context,&reject)==STATUS_INVALID_PARAMETER);
     assert(!single.irp.pending && !single.context.Irp && !first);
     assert(NT_SUCCESS(IoCsqInsertIrpEx(&queue,&single.irp,&single.context,&cancelDuringInsert)));
     assert(single.completed==1 && !single.context.Irp && !first);
+    preCanceled.irp.Cancel=TRUE;
+    assert(NT_SUCCESS(IoCsqInsertIrpEx(&queue,&preCanceled.irp,&preCanceled.context,NULL)));
+    assert(preCanceled.insertCalls==1 && preCanceled.removeCalls==1);
+    assert(preCanceled.completed==1 && !preCanceled.context.Irp && !preCanceled.irp.routine);
+    assert(!first && !last);
     for (n=0;n<ROUNDS;++n) {
         memset(records,0,sizeof(records));
         first=last=NULL;

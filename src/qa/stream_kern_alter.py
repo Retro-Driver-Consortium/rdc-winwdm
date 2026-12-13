@@ -93,16 +93,18 @@ COPIES = [
     return TRUE;""")]),
     ("removal-no-rundown", "removal does not wait for the creates and controls in progress",
      [("while (d->FdoExt->Active) pPause(d);", "(void)0;")]),
-    ("stale-dpc-run", "a timer's DPC that was queued before the timer was set again is taken for the new expiry",
-     [("if (!KeReadStateTimer(&p->Timer)) generation ^= 0x80000000UL;", "(void)0;")]),
-    ("cancelled-timer-dpc-left", "a timer cancelled after it fired leaves its DPC queued",
-     [("return KeRemoveQueueDpc(&p->TimerDpc);", "return FALSE;")]),
+    ("rearm-into-queued-dpc", "a timer set again while the DPC of its earlier expiry is still queued is set at once",
+     [("    if (p->TimerInFlight) {\n        p->TimerDeferred = TRUE;", "    if (0) {\n        p->TimerDeferred = TRUE;")]),
+    ("fired-timer-counted-out", "a cancel of a fired timer whose DPC is still to run answers that its routine will not come",
+     [("    p->TimerInFlight = TRUE;\n    return FALSE;", "    p->TimerInFlight = TRUE;\n    return TRUE;")]),
+    ("tick-dpc-taken-back", "the tick's stop counts out a fired tick on KeRemoveQueueDpc's TRUE",
+     [("if (KeCancelTimer(&d->Tick)) --d->TickOutstanding;", "if (KeCancelTimer(&d->Tick) || KeRemoveQueueDpc(&d->TickDpc)) --d->TickOutstanding;")]),
     ("filter-finished-with-pins", "a filter's instance closed at its own close, with pins still open on it",
      [("done = f->Closed && !f->Pins && !f->Finishing;", "done = f->Closed && !f->Finishing;")]),
     ("filter-not-finished-by-pin", "the last pin's close does not finish a filter closed before it",
      [("    if (f) filterFinish(f);\n", "")]),
     ("instance-closed-twice", "removal's close of a filter's instance is sent again at the filter's close",
-     [("if (f->InstanceOpen && !f->Dead) (void)deviceSrb(", "if (f->InstanceOpen) (void)deviceSrb(")]),
+     [("if (f->InstanceOpen && !f->Dead) {", "if (f->InstanceOpen) {")]),
     ("pin-closed-twice", "a pin closed by removal is closed again at its handle's close",
      [("if (!pin->Dead) closeStream(pin);", "closeStream(pin);")]),
     ("cleanup-keeps-held-reads", "a pin's cleanup does not ask the minidriver for the reads it holds",
@@ -187,13 +189,19 @@ COPIES = [
 {
     IoSkipCurrentIrpStackLocation(irp);""")]),
     ("power-down-order", "a power-down told to the power manager before the minidriver",
-     [("""    changePower(d, state.DeviceState);
-    PoSetPowerState(d->Fdo, DevicePowerState, state);
-    PoStartNextPowerIrp(irp);
-    passPending(d, irp);""", """    PoSetPowerState(d->Fdo, DevicePowerState, state);
-    changePower(d, state.DeviceState);
-    PoStartNextPowerIrp(irp);
-    passPending(d, irp);""")]),
+     [("""    status = changePower(d, state.DeviceState);
+    if (status == STATUS_IO_DEVICE_ERROR) {
+        PoStartNextPowerIrp(irp);
+        (void)complete(irp, status, 0);
+        return;
+    }
+    PoSetPowerState(d->Fdo, DevicePowerState, state);""", """    PoSetPowerState(d->Fdo, DevicePowerState, state);
+    status = changePower(d, state.DeviceState);
+    if (status == STATUS_IO_DEVICE_ERROR) {
+        PoStartNextPowerIrp(irp);
+        (void)complete(irp, status, 0);
+        return;
+    }""")]),
     ("power-up-failure-told", "a power-up the driver below failed is told to the minidriver and the power manager",
      [("        if (NT_SUCCESS(irp->IoStatus.Status)) {\n            changePower(", "        if (1) {\n            changePower(")]),
     ("power-flag-not-copied", "the FDO does not take DO_POWER_PAGABLE from the device below",
@@ -203,6 +211,36 @@ COPIES = [
     ("open-failure-closed", "a stream whose open the minidriver failed is closed when it set its routines",
      [("if (opened) (void)deviceSrb(d, WKS_SRB_CLOSE_STREAM",
        "if (opened || pin->Stream->Object.ReceiveDataPacket) (void)deviceSrb(d, WKS_SRB_CLOSE_STREAM")]),
+    ("priority-single-slot", "a second pending priority request refused",
+     [("""    if (inIrqCallback(d)) irqAction(d, IRQ_PRIORITY, cb, NULL, NULL, priority, routine, context);""",
+       """    if (cb->PriorityScheduled) return;
+    if (inIrqCallback(d)) irqAction(d, IRQ_PRIORITY, cb, NULL, NULL, priority, routine, context);""")]),
+    ("priority-not-interrupt-synchronized", "High and LowToHigh bypass the connected interrupt when class synchronization is off",
+     [("        d->Core.InvokePriority = synchronizedCallback;",
+       "        d->Core.InvokePriority = d->Core.Sync ? synchronizedCallback : NULL;")]),
+    ("unknown-stream-not-sent", "unknown pin controls refused by the class",
+     [("""    default:
+        return unknownControl(d, object, irp);""", """    default:
+        if (*(ULONG *)object == OBJ_PIN) {
+            leaveActive(d->FdoExt);
+            return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+        }
+        return unknownControl(d, object, irp);""")]),
+    ("unknown-device-not-sent", "unknown filter controls refused by the class",
+     [("""    default:
+        return unknownControl(d, object, irp);""", """    default:
+        if (*(ULONG *)object == OBJ_FILTER) {
+            leaveActive(d->FdoExt);
+            return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+        }
+        return unknownControl(d, object, irp);""")]),
+    ("unknown-pnp-not-sent", "unknown PnP passed down with no device SRB",
+     [("if (r) {\n            r->Core.Srb.Irp = irp;",
+       "if (r) { reqRelease(r); }\n        if (0) {\n            r->Core.Srb.Irp = irp;")]),
+    ("format-get-cache-only", "a data format get always answered from the cache",
+     [("                status = getDataFormat(pin, r);", "                status = STATUS_NOT_IMPLEMENTED;")]),
+    ("power-veto-ignored", "STATUS_IO_DEVICE_ERROR still lets power-down reach the power manager and lower driver",
+     [("    if (status == STATUS_IO_DEVICE_ERROR) {", "    if (0) {")]),
 ]
 
 
@@ -225,8 +263,9 @@ CATCH = {
     "cancel-lock-kept": "shares",
     "admission-checked-first": "lateCreate",
     "removal-no-rundown": "admission",
-    "stale-dpc-run": "staleTimer",
-    "cancelled-timer-dpc-left": "staleTimer",
+    "rearm-into-queued-dpc": "staleTimer",
+    "fired-timer-counted-out": "staleTimer",
+    "tick-dpc-taken-back": "tickRace",
     "filter-finished-with-pins": "filterAndPins",
     "filter-not-finished-by-pin": "filterAndPins",
     "instance-closed-twice": "teardown",
@@ -253,6 +292,13 @@ CATCH = {
     "power-flag-not-copied": "power",
     "open-refused-not-closed": "filterAndPins",
     "open-failure-closed": "filterAndPins",
+    "priority-single-slot": "priorityFifo",
+    "priority-not-interrupt-synchronized": "unsynchronizedHardware",
+    "unknown-stream-not-sent": "unknownControls",
+    "unknown-device-not-sent": "unknownControls",
+    "unknown-pnp-not-sent": "unknownPnp",
+    "format-get-cache-only": "formatGet",
+    "power-veto-ignored": "powerVeto",
 }
 
 
@@ -335,16 +381,18 @@ def main(argv):
                 print("%-34s SURVIVED  (%s)%s" % (name, what, "" if code == 0 else ", but not its case " + CATCH[name]))
             else:
                 print("%-34s fails     %-18s %s" % (name, CATCH[name], cline[:80]))
-        core = open(os.path.join(SRC, "kernel", "stream_core.c"), encoding="ascii", newline=None).read()
-        out = os.path.join(tmp, "core-control")
-        r = build_core(cc, os.path.join(SRC, "kernel", "stream_core.c"), out)
-        code, line = (2, r.stderr) if r.returncode else run(out)
-        if code:
-            print("the unaltered core does not pass its test: " + line[:2000])
-            return 2
-        for name, what, edits in CORE_COPIES:
-            if names and name not in names:
-                continue
+        core_copies = [copy for copy in CORE_COPIES if not names or copy[0] in names]
+        if core_copies:
+            core_path = os.path.join(SRC, "kernel", "stream_core.c")
+            with open(core_path, encoding="ascii") as source:
+                core = source.read()
+            out = os.path.join(tmp, "core-control")
+            r = build_core(cc, core_path, out)
+            code, line = (2, r.stderr) if r.returncode else run(out)
+            if code:
+                print("the unaltered core does not pass its test: " + line[:2000])
+                return 2
+        for name, what, edits in core_copies:
             text = core
             for old, new in edits:
                 if text.count(old) != 1:

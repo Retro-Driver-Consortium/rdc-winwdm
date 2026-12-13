@@ -7,9 +7,95 @@
 #ifndef WINWDM_HPURE_H
 #define WINWDM_HPURE_H
 
+#include <stddef.h>
 #include "../kernel/wkcc.h"
 #include "../kernel/wdmpages.h"
+#include "../kernel/wkalias.h"
 #include "htree.h"
+
+enum { WH_PREVIOUS_MODE_UP_BYTES = 13, WH_PREVIOUS_MODE_CODE_BYTES = 14 };
+
+/* The x86 getters in record 0086 differ in how they read the PCR's current
+ * thread. Both zero-extend its byte at disp32 and then return. */
+static __inline unsigned WhPreviousModeOffset(const unsigned char *code, unsigned bytes)
+{
+    static const unsigned char up[] = { 0xa1, 0x24, 0xf1, 0xdf, 0xff, 0x0f, 0xb6, 0x80 };
+    static const unsigned char mp[] = { 0x64, 0xa1, 0x24, 0x01, 0x00, 0x00, 0x0f, 0xb6, 0x80 };
+    const unsigned char *prefix;
+    unsigned i, length, offset;
+
+    if (!code || bytes < WH_PREVIOUS_MODE_UP_BYTES) return 0;
+    prefix = code[0] == 0x64 ? mp : up;
+    length = prefix == mp ? sizeof(mp) : sizeof(up);
+    if (bytes < length + 5 || code[length + 4] != 0xc3) return 0;
+    for (i = 0; i < length; ++i)
+        if (code[i] != prefix[i]) return 0;
+    code += length;
+    offset = (unsigned)code[0] | ((unsigned)code[1] << 8) |
+             ((unsigned)code[2] << 16) | ((unsigned)code[3] << 24);
+    return offset < 0x400 ? offset : 0;
+}
+
+static __inline int WhSetSecurityIrqlAllowed(unsigned irql, unsigned apcLevel)
+{
+    return irql <= apcLevel;
+}
+
+/* WDK 7.1 ntifs.h defines the Windows 7 x86 layout. The WDK 8.1 layout
+ * adds two SIDs that KMDF 1.11's SDDL decoder reads past that prefix.
+ * Legacy NT ends just before SeAuthenticatedUsersSid (record 0086). */
+enum {
+    WH_SE_EXPORTS_LEGACY_BYTES = 0x104,
+    WH_SE_EXPORTS_WIN7_BYTES = 0x18c,
+    WH_SE_EXPORTS_BYTES = 0x194
+};
+
+#define WH_SID_HEADER unsigned char Revision, Count, Authority[6]
+static const struct {
+    WH_SID_HEADER;
+    unsigned int Rid;
+} WhSeExportsSids[] = {
+    { 1, 1, { 0, 0, 0, 0, 0, 5 }, 11 },    /* Authenticated Users */
+    { 1, 1, { 0, 0, 0, 0, 0, 5 }, 12 },    /* Restricted */
+    { 1, 1, { 0, 0, 0, 0, 0, 5 },  7 },    /* Anonymous Logon */
+    { 1, 1, { 0, 0, 0, 0, 0, 5 }, 19 },    /* Local Service */
+    { 1, 1, { 0, 0, 0, 0, 0, 5 }, 20 },    /* Network Service */
+    { 1, 1, { 0, 0, 0, 0, 0, 5 }, 17 },    /* IUser */
+    { 1, 1, { 0, 0, 0, 0, 0,16 }, 0x0000 }, /* Untrusted */
+    { 1, 1, { 0, 0, 0, 0, 0,16 }, 0x1000 }, /* Low */
+    { 1, 1, { 0, 0, 0, 0, 0,16 }, 0x2000 }, /* Medium */
+    { 1, 1, { 0, 0, 0, 0, 0,16 }, 0x3000 }, /* High */
+    { 1, 1, { 0, 0, 0, 0, 0,16 }, 0x4000 }, /* System */
+    { 1, 1, { 0, 0, 0, 0, 0, 3 }, 4 }      /* Owner Rights */
+};
+static const struct { WH_SID_HEADER; unsigned int Rid[2]; }
+    WhSeAllAppPackagesSid = { 1, 2, { 0, 0, 0, 0, 0, 15 }, { 2, 1 } };
+static const struct { WH_SID_HEADER; unsigned int Rid[6]; }
+    WhSeUserModeDriversSid = { 1, 6, { 0, 0, 0, 0, 0, 5 }, { 84, 0, 0, 0, 0, 0 } };
+#undef WH_SID_HEADER
+WK_STATIC_ASSERT(sizeof(unsigned int) == 4 && sizeof(WhSeExportsSids[0]) == 12 &&
+    sizeof(WhSeAllAppPackagesSid) == 16 && sizeof(WhSeUserModeDriversSid) == 32);
+
+static __inline void WhBuildSeExports(unsigned int *block, const void *source, unsigned bytes)
+{
+    static const unsigned offsets[] = {
+        0x104, 0x108, 0x10c, 0x128, 0x12c,
+        0x170, 0x174, 0x178, 0x17c, 0x180, 0x184, 0x188
+    };
+    const unsigned char *legacy = (const unsigned char *)source;
+    unsigned char *out = (unsigned char *)block;
+    unsigned i;
+
+    if (bytes > WH_SE_EXPORTS_LEGACY_BYTES) bytes = WH_SE_EXPORTS_LEGACY_BYTES;
+    for (i = 0; i < bytes; ++i) out[i] = legacy[i];
+    for (; i < WH_SE_EXPORTS_BYTES; ++i) out[i] = 0;
+    for (i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i)
+        block[offsets[i] / 4] = (unsigned int)(size_t)&WhSeExportsSids[i];
+    for (i = 0; i < 3; ++i) block[0x110 / 4 + i * 2] = 25 + i;
+    for (i = 0; i < 8; ++i) block[0x130 / 4 + i * 2] = 28 + i;
+    block[WH_SE_EXPORTS_WIN7_BYTES / 4] = (unsigned int)(size_t)&WhSeAllAppPackagesSid;
+    block[0x190 / 4] = (unsigned int)(size_t)&WhSeUserModeDriversSid;
+}
 
 /* The number of an interface link, \DosDevices\WDMIF<number>, and nothing
  * else; FALSE (0) for any other text. */
@@ -32,6 +118,28 @@ static __inline int WhInterfaceNumber(const unsigned short *text, unsigned long 
     if (!n) return 0;
     *number = value;
     return 1;
+}
+
+/* HalGetBusDataByOffset where the HAL has only the prefix call HalGetBusData:
+ * how much of a prefix to ask for and what to hand back. The request is
+ * clamped to a 256-byte space with no addition that can wrap. *want is the
+ * prefix length to read (offset + clamped length); returns 0 when nothing can
+ * be read (offset past the space or no length). After the read of got bytes,
+ * WhPubPrefixTail gives the bytes to copy from offset (0 when the read did not
+ * reach it). The same rule applies to an empty slot's two-byte Vendor ID:
+ * the WDK's HalGetBusDataByOffset return value is the actual length read. */
+static __inline int WhPubPrefixWant(unsigned long offset, unsigned long length, unsigned long space, unsigned long *want)
+{
+    if (offset >= space || !length) return 0;
+    if (length > space - offset) length = space - offset;
+    *want = offset + length;
+    return 1;
+}
+
+static __inline unsigned long WhPubPrefixTail(unsigned long got, unsigned long offset, unsigned long want)
+{
+    if (got > want) got = want;
+    return got > offset ? got - offset : 0;
 }
 
 /* A thread of the host's own, which must have ended before the host's image
@@ -93,6 +201,15 @@ static __inline int WhDepFileFirst(const char *dll)
     return !*dll && !*want;
 }
 
+/* The file opened first for an import of dll: its rdc-prefixed stand-in
+ * from the shared alias table (kernel/wkalias.h; RDCCNG.SYS for cng.sys,
+ * design record 0116), else dll itself. The import name is the fallback. */
+static __inline const char *WhDependencyFile(const char *dll)
+{
+    const char *file = WkAliasFile(dll);
+    return file ? file : dll;
+}
+
 /* Whether a read failed because there is no such file or folder, by the
  * status ZwCreateFile gave: STATUS_NO_SUCH_FILE, STATUS_OBJECT_NAME_NOT_FOUND,
  * STATUS_OBJECT_PATH_NOT_FOUND. Any other failure (a file there that cannot be
@@ -103,6 +220,21 @@ static __inline int WhDepAbsent(unsigned long status)
     return status == 0xC000000FUL || status == 0xC0000034UL || status == 0xC000003AUL;
 }
 
+/* A failed provider lookup cannot turn a disk refusal into absence.
+ * When the disk is absent, a provider refusal is the only error observed.
+ * No provider device (name not found, no such device) and a name the
+ * provider is not asked for (object name invalid, WhBootName) are the
+ * provider's absence, as WhBootProviderOpenFailure reads them. */
+static __inline int WhDepProviderAbsent(unsigned long provider)
+{
+    return WhDepAbsent(provider) || provider == 0xC000000EUL || provider == 0xC0000033UL;
+}
+
+static __inline unsigned long WhDepReadFailure(unsigned long disk, unsigned long provider)
+{
+    return WhDepAbsent(disk) && !WhDepProviderAbsent(provider) ? provider : disk;
+}
+
 /* After a folder's attempt failed with status: whether the next folder is
  * tried. For usbd.sys only where the file was absent, so that a file found
  * and refused is not passed over (question 143); other libraries as before,
@@ -110,6 +242,12 @@ static __inline int WhDepAbsent(unsigned long status)
 static __inline int WhDepTryNext(int fileFirst, unsigned long status)
 {
     return fileFirst ? WhDepAbsent(status) : 1;
+}
+
+/* NTSTATUS is signed: an initializer can veto a successful load. */
+static __inline long WhDepInitStatus(long loadStatus, int initPresent, long initStatus)
+{
+    return loadStatus >= 0 && initPresent && initStatus < 0 ? initStatus : loadStatus;
 }
 
 /* The length of the importing image's folder in path (chars characters),
@@ -251,6 +389,20 @@ static __inline int WhPeNameIs(const unsigned char *name, const char *want, int 
         if (!a) return 1;
     }
 }
+
+/* KMDF's AuxKlib needs NT major 5 to initialize (record 0086, amendment 2).
+ * The scoped version packs major in the high byte and minor in the low byte. */
+#define WH_WDFLDR_VERSION 0x0500
+static __inline unsigned WhVersionScope(const char *name)
+{
+    return WhPeNameIs((const unsigned char *)name, "wdfldr.sys", 1) ? WH_WDFLDR_VERSION : 0;
+}
+
+static __inline int WhUseNativeZwDriverServices(unsigned ntVersion, int level600, int wdfLoader)
+{
+    return ntVersion < 0x0500 && !level600 && !wdfLoader;
+}
+
 /* MmAllocateContiguousMemorySpecifyCache's limits that NT 3.1 to 4.0's
  * MmAllocateContiguousMemory does not take: a block of the given physical
  * address and length is kept only at or above the lowest acceptable address
@@ -365,7 +517,8 @@ static __inline WH_CONTIGUOUS *WhContiguousMatch(WH_CONTIGUOUS *table, void *bas
     unsigned long bytes, unsigned cache)
 {
     WH_CONTIGUOUS *slot = WhContiguousLookup(table, base);
-    return slot && slot->Cache == cache && slot->Bytes == bytes ? slot : 0;
+    return slot && slot->Cache == cache && bytes && slot->Bytes &&
+        ((slot->Bytes - 1) >> 12) == ((bytes - 1) >> 12) ? slot : 0;
 }
 
 static __inline void WhContiguousRemove(WH_CONTIGUOUS *slot)
@@ -403,6 +556,45 @@ static __inline int WhContiguousCache(unsigned cache, int uniprocessor, int pae)
 #define WH_X86_CACHE 0x18UL             /* PCD and PWT */
 #define WH_X86_PS 0x80UL                /* PAT on a 4 KB leaf instead */
 #define WH_X86_FRAME 0xfffff000UL
+
+/* XP's x86 mapping selectors with the default PAT. PCD alone selects UC-,
+ * which permits an MTRR WC range to supply write combining. */
+static __inline int WhMdlCacheBits(unsigned long cache, unsigned long *bits)
+{
+    switch (cache) {
+    case WH_CACHED:
+    case WH_HARDWARE_COHERENT:
+        *bits = 0;
+        return 1;
+    case WH_NONCACHED:
+    case WH_NONCACHED_UNORDERED:
+        *bits = WH_X86_CACHE;
+        return 1;
+    case WH_WRITE_COMBINED:
+    case WH_USWC:
+        *bits = 0x10UL;
+        return 1;
+    }
+    return 0;
+}
+
+static __inline unsigned long WhMdlSpanPages(unsigned long start, unsigned long offset,
+    unsigned long bytes)
+{
+    return (bytes >> 12) + (((start + offset) & 0xfffUL) + (bytes & 0xfffUL) + 0xfffUL) / 0x1000UL;
+}
+
+static __inline int WhMdlPteMatches(unsigned long pde, unsigned long pte, unsigned long pfn)
+{
+    return (pde & (WH_X86_PRESENT | WH_X86_PS)) == WH_X86_PRESENT &&
+        (pte & WH_X86_PRESENT) && ((pte & WH_X86_FRAME) >> 12) == pfn;
+}
+
+static __inline unsigned long WhMdlPteValue(unsigned long old, unsigned long pfn,
+    unsigned long bits)
+{
+    return (pfn << 12) | (old & 0xfffUL & ~WH_X86_CACHE) | bits;
+}
 
 static __inline unsigned long WhContiguousCacheBits(unsigned long pte, unsigned long cacheBits)
 {
@@ -632,72 +824,25 @@ static __inline int WhSehImageImports(const unsigned char *base, unsigned long i
     }
     return 0;
 }
-/* Approximate reservations: a pool record, never reserved address space.
- * Mapping is deferred to the system and can fail (record 0040, 5.2). */
+/* Microsoft KB 199311: pre-SP4 NT returns the first page's base,
+ * while later kernels already include the MDL's byte offset. */
+static __inline void *WhMappedBufferAddress(void *base, unsigned long offset)
+{
+    return (void *)(((unsigned long)base & ~(unsigned long)0xfff) + offset);
+}
+
 typedef struct WH_MAPPING WH_MAPPING;
 struct WH_MAPPING {
-    unsigned long Tag, Bytes;
-    void *Mapping;                       /* the native base, kept for the unmap */
-    void *Mapped;                        /* the address the map gives the driver */
-    void *Mdl;
+    void *Base, *Mapped, *Mdl;
+    unsigned long Pages, Tag, Used;
     WH_MAPPING *Next;
 };
-/* The record as MmAllocateMappingAddress makes it (hwdm.c): every field a
- * later map, find or unmap reads is set, so pool that was not zeroed is not
- * taken for a record already mapped. */
-static __inline void WhMappingInit(WH_MAPPING *r, unsigned long tag, unsigned long bytes)
-{
-    r->Tag = tag;
-    r->Bytes = bytes;
-    r->Mapping = r->Mapped = r->Mdl = 0;
-}
-/* Found by the handle Allocate gave (mapped 0) or by the address Map gave
- * (mapped 1); on this approximate backend the two differ. Neither is
- * dereferenced until found in the live list. */
-static __inline WH_MAPPING *WhMappingFind(WH_MAPPING *list, void *address, int mapped)
-{
-    for (; list; list=list->Next)
-        if (mapped ? (list->Mapped && list->Mapped==address) : (void *)list==address) return list;
-    return 0;
-}
-typedef struct {
-    void *(*Map)(void *mdl);
-    void (*Unmap)(void *base, void *mdl);
-    unsigned long (*Offset)(void *mdl);
-} WH_MAPPING_OPS;
 
-static __inline void *WhMappingMap(WH_MAPPING *r, unsigned long tag,
-    unsigned long bytes, int cache, void *mdl, const WH_MAPPING_OPS *ops)
+static __inline WH_MAPPING *WhMappingFind(WH_MAPPING *list, const void *address, int mapped)
 {
-    void *base;
-    /* cache 1 is MmCached (NT 4.0 NTDDK.H, 9563); any other is refused. */
-    if (!r || !mdl || tag != r->Tag || !bytes || bytes > r->Bytes || cache != 1 || r->Mapping) return 0;
-    base = ops->Map(mdl);
-    if (!base) return 0;
-    /* MmMapLockedPages on NT 4.0 SP4 and later returns the page base plus the
-     * MDL's byte offset, earlier kernels the page base alone; the driver's
-     * address is the page base plus the offset either way, and the unmap is
-     * given the native result unchanged. */
-    r->Mapping = base;               /* the native base, kept for the unmap */
-    r->Mapped = (void *)(((unsigned long)base & ~(unsigned long)0xfff) + ops->Offset(mdl));
-    r->Mdl = mdl;
-    return r->Mapped;
-}
-/* XP NTDDK.H, 14186, names the unmap's first parameter BaseAddress only.
- * On XP the reservation's address and the address the map gives lie in the
- * same pages, so a driver may pass either; here the two differ, so either
- * is taken: the handle Allocate gave or the address Map gave. What is
- * unmapped is always the mapping recorded. */
-static __inline int WhMappingUnmap(WH_MAPPING *r, unsigned long tag, void *base, void *mdl, const WH_MAPPING_OPS *ops)
-{
-    if (!r || !mdl || tag != r->Tag || !r->Mapping || (r->Mapped != base && (void *)r != base) || r->Mdl != mdl) return 0;
-    ops->Unmap(r->Mapping, mdl);
-    r->Mapping = r->Mapped = r->Mdl = 0;
-    return 1;
-}
-static __inline int WhMappingFreeable(const WH_MAPPING *r, unsigned long tag)
-{
-    return r && r->Tag == tag && !r->Mapping;
+    for (; list; list = list->Next)
+        if (list->Base == address || (mapped && list->Mapped && list->Mapped == address)) return list;
+    return 0;
 }
 
 /* The base name a boot provider is asked for, from a file's path (design
@@ -838,6 +983,18 @@ static __inline int WhTouchSection(int hosted, int passive, unsigned long rva, u
     return -1;
 }
 
+/* NT 3.1 and 3.5 mark their kernels 1.0. KeTickCount distinguishes
+ * them when there is no build number. Later kernels report their version. */
+static __inline unsigned WhNtVersionClassify(unsigned headerVersion, int haveBuild,
+    unsigned build, int haveTickCount)
+{
+    if (headerVersion >= 0x0500) return headerVersion;
+    build = haveBuild ? build & 0x3fff : 0;
+    if (build >= 1381) return 0x0400;
+    if (build >= 1057) return 0x0351;
+    return build || haveTickCount ? 0x0350 : 0x0310;
+}
+
 /* How the host finds the kernel and the HAL (hload.c, WhFindSystemModules):
  * the loader's list through the host's own record, DriverSection, where
  * there is one that reads; then, for whichever of the two the list did not
@@ -868,6 +1025,39 @@ static __inline unsigned WhSystemModules(const WH_SYSTEM_MODULES_OPS *ops, void 
     if (!ops->Found(ops->Context, 1)) { ops->Scan(ops->Context, 1); how |= WH_MODS_SCAN_HAL; }
     if (!ops->Found(ops->Context, 0) || !ops->Found(ops->Context, 1)) how |= WH_MODS_INCOMPLETE;
     return how;
+}
+
+/* In a KMDF service ImagePath only a leading %SystemRoot% is supported.
+ * Reject other complete %VAR% pairs, treating lone or adjacent percent
+ * signs as literal. After the prefix only a relative suffix is valid. */
+static __inline const unsigned short *WhKmdfLiteralPath(const unsigned short *path)
+{
+    static const char prefix[] = "%systemroot%\\";
+    const unsigned short *p, *percent = NULL;
+    unsigned i;
+
+    for (i = 0; prefix[i]; ++i) {
+        unsigned short c = path[i];
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        if (c != (unsigned char)prefix[i]) break;
+    }
+    if (!prefix[i]) {
+        path += i;
+        if (!path[0] || path[0] == '\\' || path[1] == ':') return NULL;
+    }
+    for (p = path; *p; ++p) {
+        if (*p != '%') continue;
+        if (percent && percent + 1 != p) return NULL;
+        percent = p;
+    }
+    return path;
+}
+
+/* Whether an image file is read on a new thread: when less kernel stack is
+ * left here than the margin the read needs (hload.c, readImageFile). */
+static __inline int WhReadOnNewThread(unsigned long left, unsigned long margin)
+{
+    return left < margin;
 }
 
 #endif

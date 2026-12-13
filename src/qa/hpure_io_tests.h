@@ -5,7 +5,15 @@
 #include <stdlib.h>
 #include <pthread.h>
 #include <sched.h>
+#ifndef NTAPI
+#define NTAPI
+#endif
 #include "../host/hiopure.h"
+
+typedef unsigned char (NTAPI *IO_TEST_ISR)(struct _KINTERRUPT *, void *);
+_Static_assert(_Generic((WH_IRQ_ROUTINE)0, IO_TEST_ISR: 1, default: 0), "ISR prototype must match NTAPI");
+_Static_assert(WH_IRQ_ALIASES == 32, "NT 4.0 supports 32 interrupt aliases");
+
 static long ioBlocks, ioRefs;
 static int ioAllocLimit = -1;
 static int ioFailAlloc, ioLogFail, ioLost, ioWrites, ioDirty;
@@ -35,47 +43,115 @@ static WH_IRQ_TABLE ioTable;
 static pthread_mutex_t ioMutex = PTHREAD_MUTEX_INITIALIZER;
 static _Thread_local unsigned char ioIrql;
 static int ioConnectFail, ioDisconnected, ioRefused, ioWaited, ioReconnecting, ioReconnected;
-static int ioObject, ioOtherObject;
-static void *ioGivenLock;
+static int ioObject, ioOtherObject, ioNativeObject, ioNativeDisconnected;
+static void *ioGivenLock, *ioReported, *ioEarlyAlias;
+static unsigned char NTAPI ioDriverIsr(struct _KINTERRUPT *interrupt, void *context)
+{
+    *(void **)context = interrupt;
+    return 1;
+}
 static void ioSerialize(void) { pthread_mutex_lock(&ioMutex); }
 static void ioUnserialize(void) { pthread_mutex_unlock(&ioMutex); }
-static long ioConnect(void *args, void **object, void *lock)
+static long ioConnect(void *args, WH_IRQ_ENTRY *entry, void **object)
 {
     WH_IRQ_BLOCK *b;
     unsigned i;
     for (b = WK_LOAD_PTR(&ioTable.First); b; b = WK_LOAD_PTR(&b->Next))
         for (i = 0; i < WH_IRQ_SLOTS; ++i) {
             WH_IRQ_ENTRY *e = WK_LOAD_PTR(&b->Slots[i]);
-            if (e) CHECK(e->Object && e->Lock && e->Irql);
+            if (e) CHECK((WK_LOAD_PTR(&e->Object) || WK_LOAD_PTR(&e->Aliases[0])) && e->Lock && e->Irql);
         }
-    CHECK(lock != NULL);
-    ioGivenLock = lock;
+    CHECK(entry->Lock != NULL);
+    ioGivenLock = entry->Lock;
+    /* No object has been observed or returned by the system yet. */
+    CHECK(WhIrqFind(&ioTable, args) == NULL);
+    entry->Routine = ioDriverIsr;
+    entry->Context = &ioReported;
+    if (ioEarlyAlias) {
+        CHECK(WhIrqDispatch(entry, ioEarlyAlias) == 1);
+        CHECK(ioReported == ioEarlyAlias && WhIrqFind(&ioTable, ioReported) == entry);
+    }
     if (ioConnectFail) return -1;
     *object = args;
-    /* An entry cannot already be visible when the system is called. */
-    CHECK(WhIrqFind(&ioTable, args) == NULL);
     return 0;
 }
 static void ioDisconnect(void *object)
 {
     WH_IRQ_ENTRY *e = WhIrqFind(&ioTable, object);
+    if (object == &ioNativeObject) { ++ioNativeDisconnected; return; }
     CHECK(e && WK_LOAD(&e->State) == WH_IRQ_CLOSING && WK_LOAD(&e->Holders) == 0);
     __atomic_add_fetch(&ioDisconnected, 1, __ATOMIC_SEQ_CST);
 }
 static unsigned char ioRaise(unsigned char level)
 { unsigned char old = ioIrql; CHECK(level >= old); ioIrql = level; return old; }
 static void ioLower(unsigned char level) { ioIrql = level; }
+static int ioObjectAttempt;
+static _Thread_local int *ioLockAttempt;
 static void ioLock(void *lock)
 {
+    unsigned long held;
     CHECK(ioIrql >= 2);
-    while (__atomic_exchange_n((unsigned long *)lock, 1, __ATOMIC_ACQUIRE)) sched_yield();
+    held = __atomic_exchange_n((unsigned long *)lock, 1, __ATOMIC_ACQUIRE);
+    if (ioLockAttempt) __atomic_store_n(ioLockAttempt, held ? 2 : 1, __ATOMIC_RELEASE);
+    while (held) {
+        sched_yield();
+        held = __atomic_exchange_n((unsigned long *)lock, 1, __ATOMIC_ACQUIRE);
+    }
 }
 static void ioUnlock(void *lock)
 { CHECK(__atomic_load_n((unsigned long *)lock, __ATOMIC_ACQUIRE) == 1); __atomic_store_n((unsigned long *)lock, 0, __ATOMIC_RELEASE); }
 static void ioWait(void) { __atomic_store_n(&ioWaited, 1, __ATOMIC_RELEASE); sched_yield(); }
 static void ioRefuse(void) { __atomic_add_fetch(&ioRefused, 1, __ATOMIC_SEQ_CST); }
+/* Every read-modify-write other than xchg goes through these, which the
+ * host gives in their CPU-selected (386-safe) forms. */
+static long ioFetchAdds, ioCompareExchanges;
+static long ioFetchAdd(volatile long *p, long v)
+{
+    __atomic_add_fetch(&ioFetchAdds, 1, __ATOMIC_SEQ_CST);
+    return __atomic_fetch_add(p, v, __ATOMIC_SEQ_CST);
+}
+static long ioCompareExchange(volatile long *p, long v, long c)
+{
+    __atomic_add_fetch(&ioCompareExchanges, 1, __ATOMIC_SEQ_CST);
+    __atomic_compare_exchange_n(p, &c, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return c;
+}
 static const WH_IRQ_OPS ioIrqOps = { ioAlloc, ioFreeBlock, ioSerialize, ioUnserialize, ioConnect, ioDisconnect,
-    ioRaise, ioLower, ioLock, ioUnlock, ioWait, ioRefuse };
+    ioRaise, ioLower, ioLock, ioUnlock, ioWait, ioRefuse, ioFetchAdd, ioCompareExchange };
+static void *ioAcquireObjectWorker(void *object)
+{
+    unsigned char old;
+    ioLockAttempt = &ioObjectAttempt;
+    old = WhIrqAcquire(&ioTable, &ioIrqOps, object, ioIrql);
+    if (!__atomic_load_n(&ioObjectAttempt, __ATOMIC_RELAXED))
+        __atomic_store_n(&ioObjectAttempt, -1, __ATOMIC_RELEASE);
+    CHECK(ioIrql == 9);
+    WhIrqRelease(&ioTable, &ioIrqOps, object, old);
+    CHECK(ioIrql == 0);
+    return NULL;
+}
+static void ioSmpAliasTest(WH_IRQ_ENTRY *entry, void *object, unsigned long *lock, void *alias)
+{
+    void *reported;
+    int refused = ioRefused;
+    unsigned char old;
+    pthread_t worker;
+    CHECK(WhIrqDispatch(entry, alias) == 1);
+    reported = ioReported;
+    CHECK(reported == alias && reported != object);
+    old = WhIrqAcquire(&ioTable, &ioIrqOps, reported, ioIrql);
+    CHECK(old == 0 && ioIrql == 9 && *lock == 1 && WK_LOAD(&entry->Holders) == 1);
+    if (pthread_create(&worker, NULL, ioAcquireObjectWorker, object) == 0) {
+        while (!__atomic_load_n(&ioObjectAttempt, __ATOMIC_ACQUIRE)) sched_yield();
+        CHECK(ioObjectAttempt == 2 && WK_LOAD(&entry->Holders) == 2);
+        WhIrqRelease(&ioTable, &ioIrqOps, reported, old);
+        pthread_join(worker, NULL);
+    } else {
+        CHECK(0);
+        WhIrqRelease(&ioTable, &ioIrqOps, reported, old);
+    }
+    CHECK(ioIrql == 0 && *lock == 0 && WK_LOAD(&entry->Holders) == 0 && ioRefused == refused);
+}
 static void *ioDisconnectWorker(void *object)
 { WhIrqDisconnect(&ioTable, &ioIrqOps, object); return NULL; }
 static unsigned long ioReconnectLock;
@@ -99,7 +175,7 @@ static void *ioHoldWorker(void *object)
     CHECK(ioIrql == 0);
     return NULL;
 }
-static unsigned char ioThread[64];
+static _Alignas(4) unsigned char ioThread[64];
 static unsigned ioApcAt, ioApcWidth;
 static void ioApcAdjust(int delta)
 {
@@ -109,6 +185,11 @@ static void ioApcAdjust(int delta)
     for (i = 0; i < ioApcWidth; ++i) ioThread[ioApcAt + i] = (unsigned char)(value >> (8 * i));
 }
 static void ioEnter(void) { ioApcAdjust(-1); }
+static void ioNt31Enter(void)
+{
+    WH_APC_ID id = { 0, 0, ioApcAt, 4 };
+    WhApcEnterNt31(ioThread, &id);
+}
 static void ioLeave(void) { ioApcAdjust(1); }
 /* The system worker path (WhSecurityRunWorker): a fake Queue defers the
  * routine and runs it inside Wait, so the reference, queue, routine run,
@@ -203,6 +284,8 @@ static long ioQuerySecurity(void *handle, void *buffer, unsigned long bytes, uns
     CHECK(ioSecurityInside == !ioSecurityInSystemFlag && handle == &ioObject);
     ++ioSecurityCalls;
     if (ioSecurityMode == 5) return 0;
+    if (ioSecurityMode == 6 || (ioSecurityMode == 7 && buffer)) return WH_SECURITY_NONE;
+    if (ioSecurityMode == 8) return WH_SECURITY_SMALL;
     if (ioSecurityMode == 2 || (ioSecurityMode == 4 && buffer)) return -2;
     *needed = ioSecurityMode == 3 && ioSecurityCalls > 1 ? 64 : 32;
     if (bytes < *needed) return WH_SECURITY_SMALL;
@@ -214,6 +297,93 @@ static void ioCloseSecurity(void *handle)
     ++ioSecurityCloses;
 }
 static const WH_SECURITY_OPS ioSecurityOps = { ioSecurityInSystem, ioSecurityRun, ioOpenSecurity, ioQuerySecurity, ioCloseSecurity, ioAlloc, ioFreeBlock };
+#include "../host/hsecurityloan.h"
+
+static WH_SECURITY_LOAN *testLoans;
+static int loanRefs, loanRefFail, loanLocked;
+
+static long loanReference(void *object)
+{
+    CHECK(object == &ioObject);
+    if (loanRefFail) return -1;
+    ++loanRefs;
+    return 0;
+}
+
+static void loanDereference(void *object)
+{
+    CHECK(object == &ioObject && loanRefs > 0 && !loanLocked);
+    --loanRefs;
+}
+
+static unsigned char loanLock(void)
+{
+    CHECK(!loanLocked);
+    loanLocked = 1;
+    return 2;
+}
+
+static void loanUnlock(unsigned char irql)
+{
+    CHECK(loanLocked && irql == 2);
+    loanLocked = 0;
+}
+
+static void testSecurityLoans(void)
+{
+    const WH_SECURITY_LOAN_OPS ops = {
+        &ioSecurityOps, ioAlloc, loanReference, loanDereference, loanLock, loanUnlock, &testLoans
+    };
+    unsigned char allocated = 1;
+    void *first = &ioObject, *second = NULL;
+    long blocks = ioBlocks;
+    ioSecurityInSystemFlag = 1;
+
+    ioSecurityMode = 0;
+    CHECK(WhSecurityBorrow(&ops, &ioObject, &first, &allocated) == 0);
+    CHECK(first && !allocated && loanRefs == 1);
+    CHECK(WhSecurityBorrow(&ops, &ioObject, &second, &allocated) == 0);
+    CHECK(second && second != first && !allocated && loanRefs == 2);
+    WhSecurityReturn(&ops, &ioObject);
+    WhSecurityReturn(&ops, NULL);
+    CHECK(loanRefs == 2);
+    WhSecurityReturn(&ops, first);
+    CHECK(loanRefs == 1 && *(unsigned char *)second == 0x7e);
+    WhSecurityReturn(&ops, second);
+    CHECK(!testLoans && !loanRefs && ioBlocks == blocks);
+
+    ioAllocLimit = 0;
+    CHECK(WhSecurityBorrow(&ops, &ioObject, &first, &allocated) < 0);
+    CHECK(!first && !allocated && !loanRefs);
+    ioAllocLimit = 1;
+    CHECK(WhSecurityBorrow(&ops, &ioObject, &first, &allocated) < 0);
+    CHECK(!first && !allocated && !loanRefs);
+    ioAllocLimit = -1;
+    ioSecurityInSystemFlag = 0;
+    CHECK(WhSecurityBorrow(&ops, &ioObject, &first, &allocated) == 0);
+    CHECK(first && !allocated && loanRefs == 1);
+    WhSecurityReturn(&ops, first);
+    CHECK(!loanRefs && ioBlocks == blocks);
+    ioSecurityInSystemFlag = 1;
+    ioSecurityMode = 1;
+    CHECK(WhSecurityBorrow(&ops, &ioObject, &first, &allocated) < 0);
+    CHECK(!first && !allocated && !loanRefs);
+    ioSecurityMode = 2;
+    CHECK(WhSecurityBorrow(&ops, &ioObject, &first, &allocated) < 0);
+    CHECK(!first && !allocated && !loanRefs);
+    ioSecurityMode = 6;
+    CHECK(WhSecurityBorrow(&ops, &ioObject, &first, &allocated) == 0);
+    CHECK(!first && !allocated && !loanRefs);
+    loanRefFail = 1;
+    CHECK(WhSecurityBorrow(&ops, &ioObject, &first, &allocated) < 0);
+    loanRefFail = 0;
+    CHECK(!first && !allocated && !loanRefs && ioBlocks == blocks);
+    ioSecurityMode = 0;
+    ioSecurityCalls = ioSecurityCloses = ioSecurityRunCalls = 0;
+    ioSecurityInSystemFlag = 0;
+    wkAllocCount = wkFreeCount = wkRefCount = wkDerefCount = wkQueueCount = wkWaitCount = wkOrderAt = 0;
+}
+
 static void ioPureTests(void)
 {
     unsigned char *packet, old;
@@ -221,10 +391,11 @@ static void ioPureTests(void)
     void *object, *other, *descriptor;
     WH_IRQ_ENTRY *first, *second, *third;
     pthread_t disconnectThread, reconnectThread, holders[2];
-    unsigned i, allocatedCount;
-    long baseline;
+    unsigned i;
+    long baseline, epoch;
     unsigned char allocated;
     WH_APC_ID ids[] = { { 10, 20, 16, 1 }, { 30, 40, 32, 4 } };
+    testSecurityLoans();
     CHECK(!WhLogAllocate(&ioLogOps, &ioRefs, 0, 16, 240));
     CHECK(!WhLogAllocate(&ioLogOps, &ioRefs, 241, 16, 240));
     CHECK(!WhLogAllocate(&ioLogOps, &ioRefs, 15, 16, 240) && ioRefs == 0 && ioBlocks == 0);
@@ -243,6 +414,8 @@ static void ioPureTests(void)
     packet = WhLogAllocate(&ioLogOps, &ioRefs, 32, 16, 240); ioLogFail = 1; WhLogWrite(&ioLogOps, packet);
     CHECK(ioLost == 1 && ioWrites == 1 && ioRefs == 0 && ioBlocks == 0);
 
+    WhIrqDisconnect(&ioTable, &ioIrqOps, &ioNativeObject);
+    CHECK(ioNativeDisconnected == 1);
     ioFailAlloc = 1;
     CHECK(WhIrqConnect(&ioTable, &ioIrqOps, &ioObject, &object, NULL, 5) < 0);
     ioFailAlloc = 0; ioAllocLimit = 1;
@@ -250,7 +423,13 @@ static void ioPureTests(void)
     CHECK(ioBlocks == 0 && !ioTable.First); ioAllocLimit = -1;
     ioConnectFail = 1;
     CHECK(WhIrqConnect(&ioTable, &ioIrqOps, &ioObject, &object, NULL, 5) < 0);
-    CHECK(!WhIrqFind(&ioTable, &ioObject)); ioConnectFail = 0;
+    CHECK(!WhIrqFind(&ioTable, &ioObject) && !ioTable.First && !ioBlocks);
+    ioEarlyAlias = &ioThread[WH_IRQ_SLOTS];
+    CHECK(WhIrqConnect(&ioTable, &ioIrqOps, &ioObject, &object, NULL, 5) < 0);
+    /* The entry the ISR published before the failure is reclaimed with its block. */
+    CHECK(!WhIrqFind(&ioTable, ioEarlyAlias) && !ioTable.First && !ioBlocks);
+    ioEarlyAlias = NULL;
+    ioConnectFail = 0;
     CHECK(WhIrqConnect(&ioTable, &ioIrqOps, &ioObject, &object, NULL, 5) == 0);
     first = WhIrqFind(&ioTable, object);
     CHECK(first && first->Lock == &first->OwnLock && ioGivenLock == first->Lock && first->Irql == 5);
@@ -280,54 +459,112 @@ static void ioPureTests(void)
     /* Time for an unserialized connect to run before the check. */
     for (i = 0; i < 20000 && !__atomic_load_n(&ioReconnected, __ATOMIC_ACQUIRE); ++i) sched_yield();
     CHECK(!__atomic_load_n(&ioReconnected, __ATOMIC_ACQUIRE));
+    /* The writer unlinks the retired generation but a reader already in
+     * the table still owns the right to inspect it. */
+    baseline = ioBlocks;
+    epoch = WhIrqBeginRead(&ioTable, &ioIrqOps);
     __atomic_store_n(&ioHoldsRelease, 1, __ATOMIC_RELEASE);
+    while (WhIrqFind(&ioTable, object)) sched_yield();
+    CHECK(ioBlocks == baseline && !ioReconnected);
+    CHECK(WK_LOAD(&first->State) == WH_IRQ_RETIRED);
+    WhIrqEndRead(&ioTable, &ioIrqOps, epoch);
     pthread_join(holders[0], NULL); pthread_join(holders[1], NULL);
     pthread_join(disconnectThread, NULL); pthread_join(reconnectThread, NULL);
     second = WhIrqFind(&ioTable, object);
-    CHECK(WK_LOAD(&first->State) == WH_IRQ_RETIRED && second != first && second->Irql == 7);
-    CHECK(!WhIrqAdmit(first) && WK_LOAD(&first->Holders) == 0);
+    CHECK(second && second->Irql == 7 && second->Lock == &ioReconnectLock);
+    baseline = ioFetchAdds;
     old = WhIrqAcquire(&ioTable, &ioIrqOps, object, 0);
+    /* The reader count in and out, and the hold, each through the hook. */
+    CHECK(ioFetchAdds - baseline == 3);
+    baseline = ioFetchAdds;
     CHECK(ioReconnectLock == 1 && ioIrql == 7); WhIrqRelease(&ioTable, &ioIrqOps, object, old);
-    baseline = ioBlocks; WhIrqDisconnect(&ioTable, &ioIrqOps, object); CHECK(ioBlocks == baseline);
+    CHECK(ioFetchAdds - baseline == 3);
+    baseline = ioFetchAdds;
+    epoch = ioBlocks; WhIrqDisconnect(&ioTable, &ioIrqOps, object); CHECK(ioBlocks == epoch - 1);
+    /* Reclaim's drain reads the old reader count through the hook too. */
+    CHECK(ioFetchAdds - baseline >= 1);
     CHECK(WhIrqAcquire(&ioTable, &ioIrqOps, object, 0) == 0);
+    ioEarlyAlias = &ioThread[WH_IRQ_SLOTS + 1];
     CHECK(WhIrqConnect(&ioTable, &ioIrqOps, &ioObject, &object, &externalLock, 9) == 0);
+    ioEarlyAlias = NULL;
     third = WhIrqFind(&ioTable, object);
-    CHECK(third != second && third != first && third->Lock == &externalLock);
+    CHECK(third && third->Lock == &externalLock);
     old = WhIrqAcquire(&ioTable, &ioIrqOps, object, 0);
     CHECK(ioIrql == 9 && externalLock == 1); WhIrqRelease(&ioTable, &ioIrqOps, object, old);
-    WhIrqDisconnect(&ioTable, &ioIrqOps, object);
-    /* Only the test, after every reader has joined, reclaims the records. */
-    allocatedCount = 0;
-    while (ioTable.First) {
-        WH_IRQ_BLOCK *b = ioTable.First;
-        ioTable.First = b->Next;
-        for (i = 0; i < WH_IRQ_SLOTS; ++i) if (b->Slots[i]) { ioFreeBlock(b->Slots[i]); ++allocatedCount; }
-        ioFreeBlock(b);
+    ioSmpAliasTest(third, object, &externalLock, &ioThread[WH_IRQ_SLOTS]);
+    baseline = ioCompareExchanges;
+    for (i = 2; i < WH_IRQ_ALIASES; ++i) {
+        void *alias = &ioThread[WH_IRQ_SLOTS + i];
+        CHECK(WhIrqDispatch(third, alias) == 1 && WhIrqFind(&ioTable, alias) == third);
     }
-    CHECK(allocatedCount == WH_IRQ_SLOTS + 4 && ioBlocks == 0);
+    /* Each new alias is claimed through the host's compare-exchange. */
+    CHECK(ioCompareExchanges - baseline == WH_IRQ_ALIASES - 2);
+    CHECK(WhIrqDispatch(third, (void *)&ioThread[WH_IRQ_SLOTS + WH_IRQ_ALIASES]) == 1);
+    CHECK(!WhIrqFind(&ioTable, ioReported));
+    for (i = 0; i < WH_IRQ_ALIASES; ++i)
+        CHECK(WhIrqFind(&ioTable, &ioThread[WH_IRQ_SLOTS + i]) == third);
+    {
+        /* A processor's alias is not the object the driver connected. */
+        int refusedBefore = ioRefused, disconnectedBefore = ioDisconnected, nativeBefore = ioNativeDisconnected;
+        WhIrqDisconnect(&ioTable, &ioIrqOps, &ioThread[WH_IRQ_SLOTS]);
+        CHECK(ioRefused == refusedBefore + 1 && ioDisconnected == disconnectedBefore &&
+              ioNativeDisconnected == nativeBefore && WhIrqFind(&ioTable, object) == third);
+    }
+    WhIrqDisconnect(&ioTable, &ioIrqOps, object);
+    for (i = 0; i < WH_IRQ_ALIASES; ++i)
+        CHECK(!WhIrqFind(&ioTable, &ioThread[WH_IRQ_SLOTS + i]));
+    WhIrqDisconnect(&ioTable, &ioIrqOps, other);
+    for (i = 0; i < WH_IRQ_SLOTS; ++i) WhIrqDisconnect(&ioTable, &ioIrqOps, &ioThread[i]);
+    CHECK(!ioTable.First && ioBlocks == 0);
+    /* Reader counts, holder counts and reclaim's drain used the hooks. */
+    CHECK(ioFetchAdds > 0);
     for (i = 0; i < 2; ++i) {
         const WH_APC_ID *id = WhApcIdentity(ids, 2, ids[i].Stamp, ids[i].Checksum);
         WH_APC_ID wrong = ids[i];
         ioApcAt = id->Offset; ioApcWidth = id->Width;
         CHECK(WhApcVerify(id, ioThread, ioEnter, ioLeave));
+        ioEnter();
+        CHECK(WhApcVerify(id, ioThread, ioEnter, ioLeave));
+        CHECK(WhApcValue(ioThread, id) == -1);
+        ioLeave();
         wrong.Offset += 4; CHECK(!WhApcVerify(&wrong, ioThread, ioEnter, ioLeave));
         CHECK(WhApcValue(ioThread, id) == 0);
     }
     CHECK(!WhApcIdentity(ids, 2, 10, 21));
     CHECK(!WhApcIdentity(ids, 2, 11, 20));
     CHECK(!WhApcVerify(NULL, ioThread, ioEnter, ioLeave));
+    CHECK(WhSecurityProvider(1, 1, 0, 0, 0, 0, 0) == WhSecurityNative);
+    CHECK(WhSecurityProvider(1, 0, 0, 0, 0, 0, 0) == WhSecurityUnavailable);
+    CHECK(WhSecurityProvider(0, 1, 1, 1, 0, 0, 0) == WhSecurityZwCopy);
+    CHECK(WhSecurityProvider(0, 0, 1, 0, 1, 1, 0) == WhSecurityUnavailable);
+    CHECK(WhSecurityProvider(0, 0, 0, 0, 1, 1, 1) == WhSecurityUnavailable);
+    CHECK(WhSecurityProvider(0, 0, 1, 0, 0, 1, 1) == WhSecurityUnavailable);
+    CHECK(WhSecurityProvider(0, 0, 1, 0, 1, 0, 1) == WhSecurityUnavailable);
+    CHECK(WhSecurityProvider(0, 0, 1, 0, 1, 1, 1) == WhSecurityNtCopy);
+    CHECK(WhSecurityQueryInContext(1, 0, 1) && WhSecurityQueryInContext(1, 1, 0));
+    CHECK(!WhSecurityQueryInContext(1, 0, 0) && !WhSecurityQueryInContext(0, 1, 1));
+    ioApcAt = 16;
+    ioApcWidth = 4;
+    {
+        WH_APC_ID nt31 = { 0, 0, 16, 4 };
+        CHECK(WhApcVerify(&nt31, ioThread, ioNt31Enter, ioLeave));
+    }
     for (ioSecurityInSystemFlag = 1; ioSecurityInSystemFlag >= 0; --ioSecurityInSystemFlag) {
         /* In the System process the work runs directly and RunInSystem is
          * not called; elsewhere RunInSystem is called once and the open,
          * query and close all run inside it (the hooks check). */
-        for (ioSecurityMode = 0; ioSecurityMode < 6; ++ioSecurityMode) {
+        for (ioSecurityMode = 0; ioSecurityMode < 9; ++ioSecurityMode) {
             long status;
             ioSecurityCalls = ioSecurityCloses = ioSecurityRunCalls = 0;
             status = WhSecurityGet(&ioSecurityOps, &ioObject, &descriptor, &allocated);
             CHECK(ioSecurityRunCalls == (ioSecurityInSystemFlag ? 0 : 1));
             CHECK(ioSecurityCloses == (ioSecurityMode != 1));
-            if (ioSecurityMode == 1 || ioSecurityMode == 2 || ioSecurityMode == 4) CHECK(status < 0 && !descriptor && !allocated);
-            else if (ioSecurityMode == 5) CHECK(status == 0 && !descriptor && !allocated);
+            if (ioSecurityMode == 1 || ioSecurityMode == 2 || ioSecurityMode == 4 || ioSecurityMode == 8)
+                CHECK(status < 0 && !descriptor && !allocated);
+            else if (ioSecurityMode >= 5) {
+                CHECK(status == 0 && !descriptor && !allocated);
+                WhSecurityRelease(&ioSecurityOps, descriptor, allocated);
+            }
             else {
                 CHECK(status == 0 && descriptor && allocated && ((unsigned char *)descriptor)[0] == 0x7e);
                 CHECK(ioSecurityCalls == (ioSecurityMode == 3 ? 3 : 2));
@@ -352,6 +589,12 @@ static void ioPureTests(void)
     CHECK(WhSecurityGet(&ioSecurityOps, &ioObject, &descriptor, &allocated) < 0);
     CHECK(ioSecurityRunCalls == 1 && ioSecurityCloses == 1 && !descriptor && !allocated && ioBlocks == 0);
     ioFailAlloc = 0;
+    descriptor = &ioObject; allocated = 1;
+    wkFailAlloc = 1;
+    ioSecurityCloses = ioSecurityCalls = 0;
+    CHECK(WhSecurityGet(&ioSecurityOps, &ioObject, &descriptor, &allocated) < 0);
+    CHECK(!descriptor && !allocated && !ioSecurityCalls && !ioSecurityCloses && !ioBlocks);
+    wkFailAlloc = 0;
     /* WhSecurityGet with InSystem false runs the work through the worker
      * fakes: the Queue and Wait hooks are each taken once. */
     ioSecurityInSystemFlag = 0;

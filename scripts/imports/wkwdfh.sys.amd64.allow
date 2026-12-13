@@ -1,0 +1,50 @@
+# WDK 7.1 amd64 WKWDFH.SYS imports (records 0101 and 0127).
+# Vista must resolve the imports before DriverEntry can decline the route.
+# systems: xp-x64 w2k3-x64 vista-x64
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExAllocatePoolWithTag
+ntoskrnl.exe!ExFreePoolWithTag
+ntoskrnl.exe!ExQueueWorkItem
+ntoskrnl.exe!InitializeSListHead
+ntoskrnl.exe!IoConnectInterrupt
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoCreateDriver
+ntoskrnl.exe!IoDisconnectInterrupt
+ntoskrnl.exe!IoDriverObjectType  DATA Pointer cell used to look up the carrier's driver object.
+ntoskrnl.exe!IoGetStackLimits
+ntoskrnl.exe!IoReleaseCancelSpinLock
+ntoskrnl.exe!IofCompleteRequest
+ntoskrnl.exe!KeAcquireSpinLockRaiseToDpc
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeEnterCriticalRegion
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeMutex
+ntoskrnl.exe!KeLeaveCriticalRegion
+ntoskrnl.exe!KeQueryActiveProcessors
+ntoskrnl.exe!KeReleaseMutex
+ntoskrnl.exe!KeReleaseSpinLock
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!ObReferenceObjectByName
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!ObfReferenceObject
+ntoskrnl.exe!RtlCompareMemory
+ntoskrnl.exe!RtlEqualUnicodeString
+ntoskrnl.exe!RtlGetVersion
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!RtlLookupFunctionEntry
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwCreateKey
+ntoskrnl.exe!ZwDeleteKey
+ntoskrnl.exe!ZwLoadDriver
+ntoskrnl.exe!ZwOpenFile
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryInformationFile
+ntoskrnl.exe!ZwQuerySystemInformation
+ntoskrnl.exe!ZwQueryValueKey
+ntoskrnl.exe!ZwReadFile
+ntoskrnl.exe!ZwSetInformationFile
+ntoskrnl.exe!ZwSetValueKey
+ntoskrnl.exe!ZwUnloadDriver
+ntoskrnl.exe!ZwWriteFile
+ntoskrnl.exe!_vsnprintf

@@ -13,7 +13,7 @@
 #include <string.h>
 
 typedef WCHAR *PWCHAR;
-typedef struct { uint32_t Data1; USHORT Data2, Data3; UCHAR Data4[8]; } GUID;
+/* GUID: the test kernel's ntddk.h declares it (record 0112). */
 typedef struct { WCHAR Service[16]; } WH_DRIVER;
 typedef struct {
     WH_DRIVER *Function, *AddRegDriver;
@@ -56,6 +56,7 @@ static int infHardware;
 static int usbCalls;
 static WH_DRIVER driver = { L"test" };
 static WH_NODE *current;
+static int queryingInstance;
 static ULONG usbAttachment;
 static UCHAR usbSerial;
 static UNICODE_STRING WhHostRegistryPath = {0, 0, (WCHAR *)L"host"};
@@ -73,7 +74,14 @@ static int equal(PCWSTR a, PCWSTR b)
 
 SIZE_T WhWcsLen(PCWSTR text);
 void WhWcsCopy(PWCHAR to, PCWSTR from, SIZE_T capacity);
-static NTSTATUS deviceKeyOf(WH_NODE *node, BOOLEAN hardware, PHANDLE key);
+static NTSTATUS deviceKeyOf(WH_NODE *node, BOOLEAN hardware, ACCESS_MASK access, PHANDLE key);
+
+static WH_NODE *WhNodeFromDevice(PDEVICE_OBJECT pdo)
+{
+    return current && current->Pdo == pdo ? current : NULL;
+}
+
+static void WhNodeRelease(WH_NODE *node) { CHECK(node == current); }
 
 static ENTRY *findEntry(PCWSTR path, int create)
 {
@@ -90,6 +98,7 @@ static ENTRY *findEntry(PCWSTR path, int create)
     return NULL;
 }
 
+static NTSTATUS WhOpenKeyAccess(PHANDLE out, HANDLE parent, PCWSTR path, BOOLEAN create, ACCESS_MASK access);
 static NTSTATUS WhOpenKey(PHANDLE out, HANDLE parent, PCWSTR path, BOOLEAN create)
 {
     KEY *p = parent, *h;
@@ -113,10 +122,14 @@ static NTSTATUS WhOpenKey(PHANDLE out, HANDLE parent, PCWSTR path, BOOLEAN creat
         entry = p->entry;
     } else return STATUS_OBJECT_NAME_NOT_FOUND;
 
-    if (kind != Root) CHECK(create == (kind == Devices || kind == Instance || kind == Hardware));
+    if (queryingInstance) CHECK(!create);
+    else if (kind != Root) CHECK(create == (kind == Devices || kind == Instance || kind == Hardware));
     ++attempts[kind];
     if ((int)kind == failOpen && attempts[kind] == failAt) return STATUS_UNSUCCESSFUL;
-    if (kind == Instance) entry = findEntry(path, 1);
+    if (kind == Instance) {
+        entry = findEntry(path, create);
+        if (!entry) return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
     CHECK(used < (int)(sizeof(handles) / sizeof(handles[0])));
     h = &handles[used++];
     h->kind = kind;
@@ -127,10 +140,16 @@ static NTSTATUS WhOpenKey(PHANDLE out, HANDLE parent, PCWSTR path, BOOLEAN creat
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS WhOpenKeyAccess(PHANDLE out, HANDLE parent, PCWSTR path, BOOLEAN create, ACCESS_MASK access)
+{
+    if (queryingInstance) CHECK(access == KEY_QUERY_VALUE);
+    return WhOpenKey(out, parent, path, create);
+}
+
 static NTSTATUS WhOpenDeviceKey(PDEVICE_OBJECT pdo, BOOLEAN hardware, ACCESS_MASK access, PHANDLE key)
 {
     CHECK(current && current->Pdo == pdo && access == KEY_ALL_ACCESS);
-    return deviceKeyOf(current, hardware, key);
+    return deviceKeyOf(current, hardware, access, key);
 }
 
 static NTSTATUS fixtureClose(HANDLE key)
@@ -161,14 +180,14 @@ static NTSTATUS WhQueryValue(HANDLE key, PCWSTR name, PULONG type, PVOID data, P
         if (!value) return STATUS_OBJECT_NAME_NOT_FOUND;
         size = (WhWcsLen(value) + 1) * sizeof(WCHAR);
     } else {
-        CHECK(h->kind == Instance && equal(name, keyword));
+        CHECK(h->kind == Instance && equal(name, queryingInstance ? L"FriendlyName" : keyword));
         if (failQuery) return STATUS_UNSUCCESSFUL;
         if (!h->entry->bytes) return STATUS_OBJECT_NAME_NOT_FOUND;
         size = h->entry->bytes;
         value = h->entry->value;
         valueType = h->entry->type;
     }
-    if (*bytes < size) return STATUS_BUFFER_OVERFLOW;
+    if (*bytes < size) { *bytes = size; return STATUS_BUFFER_OVERFLOW; }
     memcpy(data, value, size);
     *bytes = size;
     if (type) *type = valueType;
@@ -197,18 +216,19 @@ static void WhLog(const char *format, ...)
     if (strstr(format, "supplied NetCfgInstanceId")) ++logs;
 }
 
-static void copyTree(HANDLE from, HANDLE to, ULONG depth)
+static NTSTATUS copyTree(HANDLE from, HANDLE to, ULONG depth, BOOLEAN level600)
 {
     KEY *source = from, *target = to;
-    CHECK(source->open && target->open && depth == 0);
+    CHECK(source->open && target->open && depth == 0 && !level600);
     if (source->kind == InfHardware) {
         CHECK(target->kind == Hardware);
-        return;
+        return STATUS_SUCCESS;
     }
     CHECK(source->kind == InfDriver && target->kind == Instance && infValue);
     target->entry->bytes = (WhWcsLen(infValue) + 1) * sizeof(WCHAR);
     memcpy(target->entry->value, infValue, target->entry->bytes);
     target->entry->type = REG_SZ;
+    return STATUS_SUCCESS;
 }
 
 static int serialDescriptor(UCHAR type, UCHAR index, USHORT language, void *buffer,
@@ -276,7 +296,9 @@ void WhUsbRelease(BOOLEAN function)
 #ifndef WK_NETCFG_NDIS_TEST
 #include "../ndis/ndispure.h"
 typedef ULONG WKN_STATUS;
-typedef struct { PDEVICE_OBJECT Pdo; } WKN_ADAPTER;
+/* The driver record as far as NdisOpenConfiguration reads it (record 0117). */
+typedef struct { const void *RouteA; } WKN_DRIVER;
+typedef struct { PDEVICE_OBJECT Pdo; WKN_DRIVER *Driver; } WKN_ADAPTER;
 
 #define NDISAPI
 #define TAG 0
@@ -441,7 +463,8 @@ static void testUsb(void)
     WCHAR first[39];
     int before;
     DEVICE_OBJECT device = {0};
-    WKN_ADAPTER adapter = { &device };
+    WKN_DRIVER ndisDriver = { NULL };
+    WKN_ADAPTER adapter = { &device, &ndisDriver };
     WKN_STATUS status;
     PVOID config;
 
@@ -542,11 +565,42 @@ static void testRegistry(void)
     CHECK(!memcmp(entry->value, configured, sizeof(configured)) && writes == before);
 }
 
+static void testInstanceProperty(void)
+{
+    static const WCHAR name[] = L"Hosted adapter";
+    DEVICE_OBJECT pdo = {0};
+    WH_NODE node = {0};
+    ENTRY *entry;
+    WCHAR out[32];
+    ULONG bytes;
+    node.Pdo = &pdo;
+    WhWcsCopy(node.KeyPath, L"missing-for-query", 160);
+    current = &node;
+    queryingInstance = 1;
+    CHECK(WhQueryDeviceInstanceNameProperty(&pdo, DevicePropertyFriendlyName, sizeof(out), out, &bytes)
+        == STATUS_OBJECT_NAME_NOT_FOUND && !findEntry(node.KeyPath, 0));
+    entry = findEntry(node.KeyPath, 1);
+    memcpy(entry->value, name, sizeof(name));
+    entry->bytes = sizeof(name);
+    entry->type = REG_BINARY;
+    CHECK(WhQueryDeviceInstanceNameProperty(&pdo, DevicePropertyFriendlyName, sizeof(out), out, &bytes)
+        == STATUS_OBJECT_NAME_NOT_FOUND);
+    entry->type = REG_SZ;
+    CHECK(WhQueryDeviceInstanceNameProperty(&pdo, DevicePropertyFriendlyName, 0, out, &bytes)
+        == STATUS_BUFFER_OVERFLOW && bytes == sizeof(name));
+    CHECK(WhQueryDeviceInstanceNameProperty(&pdo, DevicePropertyFriendlyName, sizeof(out), out, &bytes)
+        == STATUS_SUCCESS && bytes == sizeof(name) && !memcmp(out, name, bytes));
+    queryingInstance = 0;
+    current = NULL;
+    balanced();
+}
+
 int main(void)
 {
     testPci();
     testUsb();
     testRegistry();
+    testInstanceProperty();
     printf("hpnp_netcfg_test: %d checks passed\n", checks);
     return 0;
 }

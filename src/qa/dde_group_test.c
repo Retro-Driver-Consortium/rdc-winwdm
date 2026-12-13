@@ -16,14 +16,16 @@
 #define PATH_CAP 260
 #define WK_INSTALL_TRACE
 #define WK_TRACE testTrace
-#define GROUP "[CreateGroup(WINWDM)]"
-#define DELETE_GROUP "[DeleteGroup(WINWDM)]"
+#define GROUP "[CreateGroup(RDC WinWDM)]"
+#define DELETE_GROUP "[DeleteGroup(RDC WinWDM)]"
 
 static DWORD version, ticks, sleepDelay, firstGroupDelay;
 static unsigned inits, disconnects, deinits, sleeps, groups, shortcuts, deletes;
 static unsigned groupFailures, groupError, lastError;
 static BOOL failShortcut, failConnect, failAtom;
+static unsigned failShortcutAt;
 static const char *traceStep;
+static char items[4][2*PATH_CAP+90];
 static DWORD traceStatus;
 static DWORD groupTimeout;
 static int service, conv;
@@ -81,8 +83,9 @@ static HDDEDATA DdeClientTransaction(LPBYTE data,DWORD bytes,HCONV conversation,
         ++deletes;
     } else {
         assert(!strncmp(command,"[AddItem(",9));
+        if (shortcuts<4) strcpy(items[shortcuts],command);
         ++shortcuts;
-        if (failShortcut) {
+        if (failShortcut && (!failShortcutAt || shortcuts==failShortcutAt)) {
             lastError=DMLERR_NOTPROCESSED;
             return NULL;
         }
@@ -146,7 +149,9 @@ static void reset(void)
     groupFailures=lastError=traceStatus=0;
     groupError=DMLERR_NOTPROCESSED;
     failShortcut=failConnect=failAtom=FALSE;
+    failShortcutAt=0;
     traceStep=NULL;
+    memset(items,0,sizeof(items));
 }
 
 static void closed(unsigned expectedDisconnects)
@@ -160,14 +165,24 @@ int main(void)
 
     reset();
     assert(WkGroup(NULL,dir,TRUE,FALSE));
-    assert(groups==1 && shortcuts==2 && !sleeps && !traceStep);
+    assert(groups==1 && shortcuts==3 && !sleeps && !traceStep);
+    /* Info, Uninstall, then RDC INF Converter (record 0111, section 14). */
+    assert(!strcmp(items[0],"[AddItem(C:\\WINNT\\WINWDM\\INFO.EXE,RDC WinWDM Info,C:\\WINNT\\WINWDM\\INFO.EXE,0)]"));
+    assert(!strcmp(items[2],"[AddItem(C:\\WINNT\\WINWDM\\INFCONV.EXE,RDC INF Converter,C:\\WINNT\\WINWDM\\INFCONV.EXE,0)]"));
+    closed(1);
+
+    reset();
+    failShortcut=TRUE;
+    failShortcutAt=3;
+    assert(!WkGroup(NULL,dir,TRUE,FALSE));
+    assert(groups==1 && shortcuts==3 && traceStatus==DMLERR_NOTPROCESSED);
     closed(1);
 
     reset();
     ticks=UINT32_MAX-100;
     groupFailures=2;
     assert(WkGroup(NULL,dir,TRUE,FALSE));
-    assert(groups==3 && sleeps==2 && shortcuts==2 && groupTimeout==4500);
+    assert(groups==3 && sleeps==2 && shortcuts==3 && groupTimeout==4500);
     assert(traceStep && !strcmp(traceStep,"CreateGroup retry recovered") && !traceStatus);
     closed(1);
 
@@ -175,7 +190,7 @@ int main(void)
     groupFailures=1;
     firstGroupDelay=4500;
     assert(WkGroup(NULL,dir,TRUE,FALSE));
-    assert(groups==2 && sleeps==1 && groupTimeout==250 && shortcuts==2);
+    assert(groups==2 && sleeps==1 && groupTimeout==250 && shortcuts==3);
     closed(1);
 
     reset();

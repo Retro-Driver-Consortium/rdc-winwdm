@@ -9,6 +9,7 @@
 #include "host.h"
 #include "hdevqueue.h"
 #include "hpure.h"
+#include "h600pure.h"
 #include "../include/wk_boot.h"
 
 NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
@@ -56,21 +57,102 @@ void WhDropDriverIrp(WH_DRIVER *driver, BOOLEAN pending)
     if (check) WhRequestUnload();
 }
 
+/* A callback published after the unload claim could run from a retired
+ * image. Use the same lock for admission and the claim's snapshot. */
+BOOLEAN WhHoldDriverCallback(PDRIVER_OBJECT object)
+{
+    WH_DRIVER *owner;
+    if (!WhHoldDriverObjectWork(object, &owner)) return FALSE;
+    return owner != NULL ||
+        NT_SUCCESS(ObReferenceObjectByPointer(object, 0, NULL, KernelMode));
+}
+
+void WhReleaseDriverCallback(PDRIVER_OBJECT object)
+{
+    WH_DRIVER *driver;
+    KIRQL old;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    driver = WhDriverFromObject(object);
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    if (driver) WhDropDriverWork(driver);
+    else ObDereferenceObject(object);
+}
+
+static WH_DRIVER *driverForRoutine(PVOID routine)
+{
+    WH_DRIVER *d;
+    ULONG_PTR address = (ULONG_PTR)routine;
+    for (d = WhDrivers; d; d = d->Next) {
+        WH_MODULE *image = d->Image;
+        if (image && address - (ULONG_PTR)image->Base < image->Size) return d;
+    }
+    return NULL;
+}
+
 WH_DRIVER *WhHoldDriverWork(PVOID routine)
 {
     WH_DRIVER *d;
     KIRQL old;
-    ULONG_PTR address = (ULONG_PTR)routine;
     KeAcquireSpinLock(&WhGlobalLock, &old);
-    for (d = WhDrivers; d; d = d->Next) {
-        WH_MODULE *image = d->Image;
-        if (image && address - (ULONG_PTR)image->Base < image->Size) {
-            WhUnloadHold(&d->Rundown.Work, &d->Rundown.WorkUnknown);
-            break;
-        }
-    }
+    d = driverForRoutine(routine);
+    if (d) WhUnloadHold(&d->Rundown.Work, &d->Rundown.WorkUnknown);
     KeReleaseSpinLock(&WhGlobalLock, old);
     return d;
+}
+
+/* Look up the synthetic object and reserve its mapping under the same
+ * lock used to claim unload. An ordinary object needs no host pin. */
+static BOOLEAN holdDriverObjectWork(PDRIVER_OBJECT object, BOOLEAN unloadWork, WH_DRIVER **owner)
+{
+    WH_DRIVER *driver;
+    KIRQL old;
+    *owner = NULL;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    driver = WhDriverFromObject(object);
+    if (driver && Wh600CanHoldObjectOwner(driver->Image != NULL,
+            driver->Image && driver->Image->Retiring, unloadWork)) {
+        WhUnloadHold(&driver->Rundown.Work, &driver->Rundown.WorkUnknown);
+        *owner = driver;
+    }
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    return !driver || *owner != NULL;
+}
+
+BOOLEAN WhHoldDriverObjectWork(PDRIVER_OBJECT object, WH_DRIVER **owner)
+{
+    return holdDriverObjectWork(object, FALSE, owner);
+}
+
+BOOLEAN WhHoldIoObjectWork(PVOID object, WH_DRIVER **owner)
+{
+    /* The DDK gives both I/O object headers a leading SHORT Type.
+     * Deleting a device releases its own image hold before the object
+     * manager releases the work item's reference. */
+    BOOLEAN device = (BOOLEAN)(*(PSHORT)object == IO_TYPE_DEVICE);
+    PDRIVER_OBJECT driver = Wh600WorkDriverObject(device, object,
+        device ? ((PDEVICE_OBJECT)object)->DriverObject : NULL);
+    return holdDriverObjectWork(driver, TRUE, owner);
+}
+
+/* The caller holds WhGlobalLock through any other admission checks. */
+BOOLEAN WhTryHoldDriverWorkLocked(PVOID routine, WH_DRIVER **owner)
+{
+    WH_DRIVER *d = driverForRoutine(routine);
+    BOOLEAN allowed = !d || Wh600CanHoldObjectOwner(d->Image != NULL,
+        d->Image && d->Image->Retiring, FALSE);
+    if (allowed && d) WhUnloadHold(&d->Rundown.Work, &d->Rundown.WorkUnknown);
+    *owner = allowed ? d : NULL;
+    return allowed;
+}
+
+BOOLEAN WhTryHoldDriverWork(PVOID routine, WH_DRIVER **owner)
+{
+    BOOLEAN allowed;
+    KIRQL old;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    allowed = WhTryHoldDriverWorkLocked(routine, owner);
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    return allowed;
 }
 
 void WhDropDriverWork(WH_DRIVER *driver)
@@ -82,6 +164,43 @@ void WhDropDriverWork(WH_DRIVER *driver)
     WhUnloadDrop(&driver->Rundown.Work, &driver->Rundown.WorkUnknown);
     check = driver->Ready && driver->Unload.Removed && !driver->Unload.Devices && !driver->Rundown.Work;
     KeReleaseSpinLock(&WhGlobalLock, old);
+    if (check) WhRequestUnload();
+}
+
+BOOLEAN WhHoldDriverRegistration(PDRIVER_OBJECT object)
+{
+    WH_DRIVER *driver;
+    KIRQL old;
+    BOOLEAN admitted = TRUE;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    driver = WhDriverFromObject(object);
+    if (driver) {
+        /* A detached image with a published object is being destroyed.
+         * Unload already requires no registrations at every WDM level. */
+        admitted = (BOOLEAN)WhRegistrationAdmit(driver->Image && driver->Image->Retiring,
+            driver->Image == NULL);
+        if (admitted) ++driver->Registrations;
+    }
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    if (!driver) return NT_SUCCESS(ObReferenceObjectByPointer(object, 0, NULL, KernelMode));
+    if (!admitted) WhLog("host: notification registration refused for retiring driver %p\n", object);
+    return admitted;
+}
+
+void WhDropDriverRegistration(PDRIVER_OBJECT object)
+{
+    WH_DRIVER *driver;
+    KIRQL old;
+    BOOLEAN check = FALSE;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    driver = WhDriverFromObject(object);
+    if (driver && driver->Registrations) {
+        --driver->Registrations;
+        check = driver->Ready && driver->Unload.Removed && !driver->Unload.Devices &&
+            !driver->Rundown.Work;
+    }
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    if (!driver) ObDereferenceObject(object);
     if (check) WhRequestUnload();
 }
 
@@ -155,13 +274,19 @@ NTSTATUS WhCreateDriver(WH_DRIVER *driver)
 
 void WhDestroyDriver(WH_DRIVER *driver)
 {
-    WH_EXTENSION *extension = driver->Extensions;
-    PVOID block = driver->ObjectBlock;
+    WH_EXTENSION *extension;
+    PVOID block;
+    KIRQL old;
+    WhReleaseDetectionClaims(driver->Object, NULL);
     WhXpDropReinit(driver->Object);
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    extension = driver->Extensions;
+    block = driver->ObjectBlock;
     driver->Object = NULL;
     driver->ObjectBlock = NULL;
     driver->Extensions = NULL;
     driver->Devices = 0;
+    KeReleaseSpinLock(&WhGlobalLock, old);
     while (extension) {
         WH_EXTENSION *next = extension->Next;
         WhFree(extension);

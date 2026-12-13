@@ -45,12 +45,40 @@ typedef union {
     struct { ULONG LowPart; LONG HighPart; };
     LONGLONG QuadPart;
 } LARGE_INTEGER, *PLARGE_INTEGER, PHYSICAL_ADDRESS;
+#ifndef WK_HOST_GUID
+#define WK_HOST_GUID
+typedef struct _GUID { ULONG Data1; USHORT Data2, Data3; UCHAR Data4[8]; } GUID;
+#endif
 typedef union {
     struct { ULONG LowPart; ULONG HighPart; };
     ULONGLONG QuadPart;
 } ULARGE_INTEGER;
 
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
+typedef struct {
+    ULONGLONG Start, End;
+    PVOID UserData, Owner;
+    UCHAR Attributes, Flags;
+} RTL_RANGE, *PRTL_RANGE;
+typedef struct {
+    LIST_ENTRY ListHead;
+    ULONG Flags, Count, Stamp;
+} RTL_RANGE_LIST, *PRTL_RANGE_LIST;
+typedef struct {
+    PLIST_ENTRY RangeListHead, MergedHead;
+    PVOID Current;
+    ULONG Stamp;
+} RTL_RANGE_LIST_ITERATOR, *PRTL_RANGE_LIST_ITERATOR;
+typedef BOOLEAN (*PRTL_CONFLICT_RANGE_CALLBACK)(PVOID, PRTL_RANGE);
+#define RTL_RANGE_SHARED 1
+#define RTL_RANGE_CONFLICT 2
+#define RTL_RANGE_LIST_ADD_IF_CONFLICT 1
+#define RTL_RANGE_LIST_ADD_SHARED 2
+#define RTL_RANGE_LIST_SHARED_OK 1
+#define RTL_RANGE_LIST_NULL_CONFLICT_OK 2
+#ifndef STATUS_NO_MORE_ENTRIES
+#define STATUS_NO_MORE_ENTRIES ((NTSTATUS)0x8000001aL)
+#endif
 typedef struct { USHORT Length, MaximumLength; PWSTR Buffer; } UNICODE_STRING, *PUNICODE_STRING;
 typedef const UNICODE_STRING *PCUNICODE_STRING;
 
@@ -142,7 +170,14 @@ typedef struct _KTIMER {
     struct _KDPC *Dpc;
     ULONG Period;
 } KTIMER, *PKTIMER;
-typedef struct _KWAIT_BLOCK { LIST_ENTRY WaitListEntry; } KWAIT_BLOCK, *PKWAIT_BLOCK;
+typedef struct _KWAIT_BLOCK {
+    LIST_ENTRY WaitListEntry;
+    struct _KTHREAD *Thread;
+    PVOID Object;
+    struct _KWAIT_BLOCK *NextWaitBlock;
+    USHORT WaitKey;
+    USHORT WaitType;
+} KWAIT_BLOCK, *PKWAIT_BLOCK;
 typedef VOID (*PKSTART_ROUTINE)(PVOID);
 typedef VOID (*PWORKER_THREAD_ROUTINE)(PVOID);
 typedef struct _WORK_QUEUE_ITEM { LIST_ENTRY List; PWORKER_THREAD_ROUTINE WorkerRoutine; PVOID Parameter; }
@@ -172,6 +207,7 @@ typedef struct _WORK_QUEUE_ITEM { LIST_ENTRY List; PWORKER_THREAD_ROUTINE Worker
 #define FILE_DEVICE_BUS_EXTENDER 0x0000002a
 
 #define IRP_BUFFERED_IO 0x00000010
+#define IRP_SYNCHRONOUS_API 0x00000004
 #define IRP_DEALLOCATE_BUFFER 0x00000020
 #define IRP_INPUT_OPERATION 0x00000040
 
@@ -274,12 +310,16 @@ typedef struct _DRIVER_OBJECT {
     PDRIVER_DISPATCH MajorFunction[IRP_MJ_MAXIMUM_FUNCTION + 1];
 } DRIVER_OBJECT, *PDRIVER_OBJECT;
 
+#define FO_SYNCHRONOUS_IO 0x00000002
 typedef struct _FILE_OBJECT {
     CSHORT Type;
     CSHORT Size;
     PDEVICE_OBJECT DeviceObject;
     PVOID FsContext;
     PVOID FsContext2;
+    ULONG Flags;
+    NTSTATUS FinalStatus;
+    KEVENT Event;
 } FILE_OBJECT, *PFILE_OBJECT;
 
 typedef struct _IO_STACK_LOCATION {

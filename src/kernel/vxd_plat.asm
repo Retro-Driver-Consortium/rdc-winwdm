@@ -51,8 +51,13 @@ global _WkFsEntries, _WkFsOther, _WkFsLast
 
 ; ------------------------------------------------------------ VMM, cdecl
 VXDCALL _WkVmmHeapAllocate, 0001004Fh, 2    ; _HeapAllocate(bytes, flags)
+VXDCALL _WkIfsUniToBcs, 00400040h, 5
+VXDCALL _WkIfsBcsToUni, 00400042h, 4
+VXDCALL _WkVmmGetPhysPageInfo, 0001015Dh, 3
+VXDCALL _WkVmmThreadExecTime, 00010106h, 1   ; Windows 95 VMM.H: _GetThreadExecTime
 VXDCALL _WkVmmHeapFree, 00010051h, 2    ; _HeapFree(address, flags)
 VXDCALL _WkVmmPageFree, 00010055h, 2    ; _PageFree(handle, flags)
+VXDCALL _WkVmmFreePageCounts, 0001005Ah, 1 ; _GetFreePageCount(flags), EDX:EAX
 VXDCALL _WkVmmCopyPageTable, 00010061h, 4    ; _CopyPageTable(page, count, buffer, flags)
 VXDCALL _WkVmmMapPhysToLinear, 0001006Ch, 3    ; _MapPhysToLinear(physical, bytes, flags)
 VXDCALL _WkVmmPageCheckLinRange, 00010067h, 3
@@ -62,7 +67,14 @@ VXDCALL _WkVmmGetDescriptor, 0001007Bh, 3
 VXDCALL _WkVmmLinPageLock, 00010063h, 3    ; _LinPageLock(page, count, flags)
 VXDCALL _WkVmmLinPageUnLock, 00010064h, 3    ; _LinPageUnLock(page, count, flags)
 VXDCALL _WkVmmPageReserve, 0001011Dh, 3    ; _PageReserve(page, count, flags)
+VXDCALL _WkVmmPageCommit, 0001011Eh, 5    ; _PageCommit(page, count, pager, pagerdata, flags)
 VXDCALL _WkVmmPageDecommit, 0001011Fh, 3    ; _PageDecommit(page, count, flags)
+VXDCALL _WkVmmPageModifyPermissions, 00010133h, 4
+global _WkVmmSupervisorWriteProtect
+_WkVmmSupervisorWriteProtect:
+    mov eax, cr0
+    and eax, 00010000h
+    ret
 VXDCALL _WkVmmPageCommitPhys, 00010128h, 4    ; _PageCommitPhys(page, count, physical page, flags)
 VXDCALL _WkVmmRegOpenKey, 00010148h, 3    ; _RegOpenKey
 VXDCALL _WkVmmRegCloseKey, 00010149h, 1    ; _RegCloseKey
@@ -106,6 +118,19 @@ VXDCALL _WkCmGetDriverRef, 00330048h, 3     ; _CONFIGMG_Get_Device_Driver_Privat
 VXDCALL _WkCmCallAtAppyTime, 0033004Eh, 3  ; _CONFIGMG_Call_At_Appy_Time
 VXDCALL _WkCmSetDevNodeProblem, 0033007Ah, 3 ; _CONFIGMG_Set_DevNode_Problem (guarded in vxd_cm95.c)
 
+; MMDEVLDR's Win95 service takes the CONFIGMG callback and its reference
+; in registers (design record 0049).
+extern _WkMediaConfig
+global _WkMediaRegisterDriver
+_WkMediaRegisterDriver:
+    push ebx
+    mov eax, [esp+8]
+    mov ebx, media_config
+    mov ecx, [esp+12]
+    VMMINT 044A0000h
+    pop ebx
+    ret
+
 ; ---------------------------------------------- VMM, register interfaces
 global _WkVmmPageAllocate, _WkVmmSystemTime, _WkVmmScheduleEvent, _WkVmmCancelEvent
 global _WkVmmSetTimeOut, _WkVmmCancelTimeOut, _WkVmmConfigDirectory, _WkVmmGetDdb, _WkVmmGetVersion
@@ -141,6 +166,16 @@ _WkVmmPageAllocate:
 
 _WkVmmSystemTime:
     VMMINT 0001003Fh                    ; Get_System_Time: EAX = milliseconds
+    ret
+
+global _WkPlatPerformanceTicks
+_WkPlatPerformanceTicks:
+    VMMINT 00050007h                    ; VTD_Get_Real_Time: EDX:EAX = PIT ticks
+    ret
+
+global _WkVtdInterruptPeriod
+_WkVtdInterruptPeriod:
+    VMMINT 00050002h                    ; VTD_Get_Interrupt_Period
     ret
 
 ; WkVmmScheduleEvent(void): the stage-2 pass's global event; handle or 0.
@@ -187,6 +222,17 @@ _WkVmmCancelTimeOut:
 _WkVmmConfigDirectory:
     VMMINT 000100B7h                    ; Get_Config_Directory
     mov eax, edx
+    ret
+
+; Win98 SE DDK VMM.INC and DEBUG.INC: ZF set when no debugger is installed.
+global _WkVmmTestDebugInstalled
+_WkVmmTestDebugInstalled:
+    pushad
+    VMMINT 000100C1h                    ; Test_Debug_Installed
+    setnz al
+    movzx eax, al
+    mov [esp+28], eax
+    popad
     ret
 
 ; WkVmmGetVersion(void): AH.AL, the VMM's version (service 0, in every VMM's
@@ -242,6 +288,25 @@ tick_thunk:
     SEH_LEAVE
     ret
 
+; IFSMgr BCSToUni (Windows 95 DDK IFSMGR.INC and IFS.H). The
+; KMDF caller needs EDX's MAP_FLAG_TRUNCATE; the byte count is in EAX.
+global _WkPlatBcsToUni
+_WkPlatBcsToUni:
+    push ebp
+    mov ebp, esp
+    SEH_OUT
+    push dword 0                       ; BCS_WANSI
+    push dword [ebp+16]                ; source bytes
+    push dword [ebp+12]                ; source
+    push dword [ebp+8]                 ; target
+    int 20h
+    dd 00400042h                       ; BCSToUni
+    lea esp, [esp+16]
+    SEH_LEAVE
+    mov eax, edx
+    pop ebp
+    ret
+
 ; --------------------------------------------- IFSMgr's ring-0 file I/O
 global _WkFileOpen, _WkFileSize, _WkFileRead, _WkFileClose
 
@@ -281,9 +346,13 @@ _WkFileRead:
     mov edx, [esp+16]
     mov esi, [esp+20]
     mov ecx, [esp+24]
-    VMMINT 00400032h                    ; IFSMgr_Ring0_FileIO: ECX = the bytes read
-    mov eax, ecx
-    jnc .done
+    VMMINT 00400032h                    ; IFSMgr_Ring0_FileIO: EAX = the bytes read (ECX unchanged)
+    jc .failed
+    cmp eax, [esp+24]               ; at most the bytes asked (record 0008, section 3.4)
+    jbe .done
+    mov eax, [esp+24]
+    jmp .done
+.failed:
     xor eax, eax
 .done:
     pop esi
@@ -493,6 +562,10 @@ extern _WkPnpConfigHandler, _WkPnpEnumHandler, _WkPnpAppyRemove
 CMTHUNK _WkSehConfigThunk, _WkPnpConfigHandler, 5
 CMTHUNK _WkSehEnumThunk, _WkPnpEnumHandler, 5
 CMTHUNK _WkSehAppyThunk, _WkPnpAppyRemove, 1
+CMTHUNK media_config, _WkMediaConfig, 5
+global _WkBiasAppyThunk
+extern _WkBiasAppyRefresh
+CMTHUNK _WkBiasAppyThunk, _WkBiasAppyRefresh, 1
 
 ; ------------------------------------------- faults (record 0007, step 7)
 global _WkVmmInstallExceptionHandler, _WkVmmRemoveExceptionHandler, _WkSehFaultEntry
@@ -516,6 +589,121 @@ _WkVmmRemoveExceptionHandler:
     sbb eax, eax
     inc eax
     pop esi
+    ret
+
+; VMM.INC BeginProc HOOK_PROC retail header, recognized by the debug
+; VMM's Hook_VMM_Fault at object 12 +1fabh. VMM owns the previous pointer.
+; The temporary return trampoline lets us tell a VMM range redirection
+; from a downstream handler resolving a fault. The previous handler has
+; its original ESP, registers and flags, and returns to its VMM caller.
+; Pass the live CS and the VMM return word to check a direct trap frame.
+; The #DB hook also passes DR6 to distinguish a step out of the range.
+extern _WkSehFaultObserve, _WkSehFaultChained
+%macro FAULT_HOOK 1
+section .text align=4
+    align 4
+    jmp short %%entry
+    jmp dword [%%previous]
+%%entry:
+global _WkVmmFaultHook%1
+_WkVmmFaultHook%1:
+    pushfd
+    pushad
+    cld
+%if %1 = 1
+    ; The CPU clears DR7.GD on #DB entry (Intel SDM Vol. 3, DR7).
+    ; A debugger could set GD again before this hook, so chain before
+    ; accessing DR6 if Test_Debug_Installed reports a debugger.
+    call _WkVmmDebuggerPresent
+    test eax, eax
+    jnz %%chain
+%endif
+    xor eax, eax
+%if %1 = 14
+    mov eax, cr2
+%endif
+    lea edx, [esp+36]              ; key: the VMM call's return word
+%if %1 = 1
+    mov ecx, dr6
+    push ecx
+%else
+    push dword 0
+%endif
+    xor ecx, ecx
+    mov cx, cs
+    push ecx
+    push eax
+    push strict dword %1
+    push edx
+    push ebp
+    call _WkSehFaultObserve
+    add esp, 24
+%if %1 = 1 || %1 = 3 || %1 = 4
+    test eax, eax
+    jz %%chain
+%if %1 = 1
+    ; The CPU leaves BS and B0-B3 behind. Clear them on a claimed #DB
+    ; so a later hook call does not mistake stale status for a step.
+    mov ecx, dr6
+    and ecx, ~0x400f
+    mov dr6, ecx
+%endif
+    popad
+    popfd
+    ret
+%%chain:
+%endif
+    popad
+    popfd
+    jmp dword [%%previous]
+%%previous: dd 0
+%endmacro
+FAULT_HOOK 0
+FAULT_HOOK 1
+FAULT_HOOK 3
+FAULT_HOOK 4
+FAULT_HOOK 5
+FAULT_HOOK 6
+FAULT_HOOK 13
+FAULT_HOOK 14
+
+global _WkSehFaultReturn
+_WkSehFaultReturn:
+    lea esp, [esp-4]
+    pushfd
+    cli
+    pushad
+    cld
+    lea eax, [esp+36]
+    push eax
+    call _WkSehFaultChained
+    add esp, 4
+    mov [esp+36], eax
+    popad
+    popfd
+    ret
+
+; KERNEL.DOC: Hook_VMM_Fault and Unhook_VMM_Fault take EAX and ESI.
+%macro FAULT_SERVICE 2
+global %1
+%1:
+    push esi
+    mov eax, [esp+8]
+    mov esi, [esp+12]
+    VMMINT %2
+    sbb eax, eax
+    inc eax
+    pop esi
+    ret
+%endmacro
+FAULT_SERVICE _WkVmmHookFault, 00010081h
+FAULT_SERVICE _WkVmmUnhookFault, 0001011Bh
+
+global _WkVmmDebuggerPresent
+_WkVmmDebuggerPresent:
+    VMMINT 000100C1h                ; Test_Debug_Installed: ZF clear if attached
+    setnz al
+    movzx eax, al
     ret
 
 ; A range's handler (its stub pushed the range, then jumped here): the VMM
@@ -622,8 +810,9 @@ _WkVmmCurrentThread:
 global _WkPlatCpuInfo
 
 ; WkPlatCpuInfo(info): the CPUID leaves and CR4 ExIsProcessorFeaturePresent
-; answers from (record 0042, section 3.4), as four doublewords at [info]:
-; leaf 1 EDX, leaf 1 ECX, leaf 80000001h EDX, CR4. CPUID is read only when
+; answers from (record 0042, section 3.4), as five doublewords at [info]:
+; leaf 1 EDX, leaf 1 ECX, leaf 80000001h EDX, CR4, Intel leaf 1 EAX.
+; CPUID is read only when
 ; the ID flag of EFLAGS can be toggled, CR4 only on a processor with CPUID.
 _WkPlatCpuInfo:
     push ebx
@@ -634,6 +823,7 @@ _WkPlatCpuInfo:
     mov [esi+4], eax
     mov [esi+8], eax
     mov [esi+12], eax
+    mov [esi+16], eax
     ; EFLAGS.ID toggled: the processor has CPUID if the bit takes.
     pushfd
     pop eax
@@ -654,11 +844,23 @@ _WkPlatCpuInfo:
     cpuid
     cmp eax, 1
     jb .done
+    cmp ebx, 'Genu'
+    jne .leaf1
+    cmp edx, 'ineI'
+    jne .leaf1
+    cmp ecx, 'ntel'
+    jne .leaf1
+    mov dword [esi+16], 1
+.leaf1:
     mov eax, 1
     xor ecx, ecx
     cpuid
     mov [esi], edx
     mov [esi+4], ecx
+    cmp dword [esi+16], 0
+    je .extended
+    mov [esi+16], eax
+.extended:
     ; The extended leaf, where the processor has one.
     mov eax, 0x80000000
     xor ecx, ecx
@@ -680,4 +882,115 @@ _WkPlatCpuInfo:
 .done:
     pop esi
     pop ebx
+    ret
+
+; Windows 95 DDK VDMAD.INC and VDMAD.ASM service ABIs. Only the
+; detected VMM 4.00 platform with VDMAD present reaches these thunks.
+VXDCALL _WkCmQueryFreeDma, 00330013h, 5
+global _WkVdmadVersion, _WkVdmadClaim, _WkVdmadRelease, _WkVdmadProgram, _WkVdmadCount
+_WkVdmadVersion:
+    VMMINT 00040000h
+    movzx eax, ax
+    ret
+
+_WkVdmadClaim:
+    push esi
+    mov eax, [esp+8]
+    xor esi, esi                       ; no VM callback or VM physical programming
+    VMMINT 00040001h                    ; VDMAD_Virtualize_Channel
+    jnc .owned
+    xor eax, eax
+.owned:
+    pop esi
+    ret
+
+_WkVdmadRelease:
+    mov eax, [esp+4]
+    VMMINT 0004001Ah                    ; VDMAD_Unvirtualize_Channel
+    ret
+
+_WkVdmadProgram:
+    push ebp
+    mov ebp, esp
+    push ebx
+    push esi
+    mov eax, [ebp+8]
+    VMMINT 00040018h                    ; VDMAD_Phys_Mask_Channel
+    mov esi, [ebp+12]
+    mov edx, [ebp+16]
+    mov ecx, [ebp+20]
+    mov ebx, 100h                       ; BH = already locked, BL = no VDMAD buffer
+    VMMINT 00040003h                    ; VDMAD_Set_Region_Info
+    VMMINT 00010003h                    ; Get_Sys_VM_Handle in EBX
+    mov eax, [ebp+8]
+    mov edx, [ebp+24]
+    VMMINT 00040006h                    ; VDMAD_Set_Phys_State
+    mov edx, [ebp+8]
+    VMMINT 00040019h                    ; VDMAD_Phys_Unmask_Channel
+    pop esi
+    pop ebx
+    pop ebp
+    ret
+
+_WkVdmadCount:
+    push ebx
+    mov eax, [esp+8]
+    cmp dword [esp+12], 0
+    je .count
+    VMMINT 00040018h                    ; VDMAD_Phys_Mask_Channel
+.count:
+    VMMINT 00010003h                    ; Get_Sys_VM_Handle
+    mov eax, [esp+8]
+    VMMINT 0004001Ch                    ; VDMAD_Get_Phys_Count
+    mov eax, ecx
+    pop ebx
+    ret
+
+; CR0.EM remains readable on x86 processors without CPUID.
+global _WkPlatFpuEmulated
+_WkPlatFpuEmulated:
+    mov eax, cr0
+    shr eax, 2
+    and eax, 1
+    ret
+
+
+; CPUID must report an x87 before this is called. CR0.EM says VMM has
+; selected emulation, in which case leave the hardware alone. Clear TS
+; temporarily without triggering the VMM's lazy-owner path.
+global _WkPlatTestFdiv, _WkPlatReadTscLow
+_WkPlatTestFdiv:
+    pushfd
+    cli
+    xor eax, eax
+    mov ecx, cr0
+    test ecx, 4
+    jnz .restore_flags
+    ; Native exception mode avoids the Pentium no-wait IRQ13 window.
+    mov edx, ecx
+    and edx, ~8
+    or edx, 20h
+    mov cr0, edx
+    sub esp, 120
+    fnsave [esp]                        ; 108-byte protected-mode image
+    fwait
+    mov dword [esp+108], 4195835
+    mov dword [esp+112], 3145727
+    fild dword [esp+108]
+    fidiv dword [esp+112]
+    fimul dword [esp+112]
+    fisubr dword [esp+108]
+    fistp dword [esp+116]              ; affected residual rounds to 256
+    fwait
+    cmp dword [esp+116], 0
+    setne al
+    frstor [esp]
+    add esp, 120
+    mov cr0, ecx
+.restore_flags:
+    popfd
+    ret
+
+_WkPlatReadTscLow:
+    rdtsc
     ret

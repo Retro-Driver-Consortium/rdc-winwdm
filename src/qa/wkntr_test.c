@@ -24,6 +24,11 @@ static void nap(long us) { struct timespec d; d.tv_sec = us / 1000000; d.tv_nsec
 #include "../ndis/wkntr.h"
 #include "../ndis/wknimage.h"
 
+#define TEST_OID 0x0D010102UL /* OID_802_11_SSID, XP DDK ntddndis.h */
+#define SECOND_OID 0x0D010101UL /* OID_802_11_BSSID */
+#define OFFLOAD_OID 0xFC010201UL
+#define POWER_OID 0xFD010101UL
+#define GUIDS_OID 0x00010117UL
 static int failures, checks;
 static const char *scenario;
 #define CHECK(cond) do { ++checks; if (!(cond)) { printf("FAIL %s (%s:%d) %s\n", scenario, __FILE__, __LINE__, #cond); \
@@ -48,6 +53,9 @@ typedef struct {
     int reenter;                         /* Indicate runs WkTrDrain again */
     int realSleep;                       /* a sleep takes real time (stop-race) */
     int noTimer;                         /* a sleep runs no timer (start-no-timer) */
+    int guardDiscoveryStartup, discoveryArmed;
+    struct timespec discoveryStart;
+    unsigned discoverySets, discoveryAge;
     int stuck;                           /* a wait that the timer alone would have ended */
     char log[4096];                      /* in order: Fnn a frame (its first byte), C an end of frames, Snnnnnnnn a status */
     WKT *t;
@@ -64,17 +72,45 @@ static void fUnlock(void *c) { (void)c; held = 0; pthread_mutex_unlock(&mutex); 
 static void fKick(void *c) { (void)c; out(); sys.kicks++; }
 static const WKN_HOST_INTERFACE *fFind(void *c) { (void)c; out(); return ++sys.findTries > sys.findAfter ? &hostTable : 0; }
 static void fRelease(void *c) { (void)c; out(); sys.released++; }
+static void fArmDiscovery(void *c)
+{
+    (void)c;
+    out();
+    sys.discoveryArmed = 1;
+    sys.discoveryAge = 0;
+    ++sys.discoverySets;
+}
 static void markStopWaiting(void);
+static void finishStartupList(void);
 /* A sleep lets the timer run: what an issuer left to WkTrDrain is given.
  * In stop-race a sleep is the halt's wait for the issuer, marked as such. */
 static void fSleep(void *c, unsigned ms)
 {
     (void)c;
     out();
+    if (sys.guardDiscoveryStartup) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        /* The altered-code runner itself times out after 30 seconds. */
+        if (now.tv_sec - sys.discoveryStart.tv_sec >= 5) {
+            printf("FAIL %s: startup still waiting for the unanswered OID list\n", scenario);
+            printf("wkntr_test: %d checks, %d failures\n", checks, failures + 1);
+            exit(1);
+        }
+    }
+    if (ms > 3600000u - sys.slept) { /* an hour of polls: a wait that never ends */
+        printf("FAIL %s: simulated sleep passed an hour\n", scenario);
+        exit(1);
+    }
     sys.slept += ms;
     if (sys.realSleep) { markStopWaiting(); nap(1000); }
     if (sys.noTimer && sys.slept < 60000) return;
     if (sys.noTimer) sys.stuck = 1;      /* a minute with no timer: let it run, and fail */
+    finishStartupList();
+    if (sys.discoveryArmed && (sys.discoveryAge += ms) >= WKT_OID_DISCOVERY_MS) {
+        sys.discoveryArmed = 0;
+        WkTrOidDiscoveryTimeout(sys.t);
+    }
     if (sys.t) WkTrDrain(sys.t);
 }
 static void logf_(const char *text)
@@ -143,6 +179,8 @@ typedef struct {
     int resets;
     unsigned char permanent[6], current[6];
     unsigned long linkSpeed, frameSize, media;
+    unsigned long listBytes;
+    int deferList, listPending;
     int failCurrent;
     int failPermanentOnTry, failCurrentOnTry; /* the claim try whose address query fails */
     int doneInside;                      /* a set's RequestDone delivered before Request returns */
@@ -158,6 +196,22 @@ static unsigned long answerQuery(unsigned long oid, void *buffer, unsigned long 
 {
     *done = 0;
     switch (oid) {
+    case WKT_OID_GEN_SUPPORTED_LIST:
+        if (length < 28) return WKT_INVALID_LENGTH;
+        put(buffer, TEST_OID);
+        put((unsigned char *)buffer + 4, OFFLOAD_OID);
+        put((unsigned char *)buffer + 8, POWER_OID);
+        put((unsigned char *)buffer + 12, WKT_OID_GEN_DRIVER_VERSION);
+        put((unsigned char *)buffer + 16, GUIDS_OID);
+        put((unsigned char *)buffer + 20, SECOND_OID);
+        put((unsigned char *)buffer + 24, TEST_OID);
+        *done = host.listBytes ? host.listBytes : 28;
+        break;
+    case TEST_OID:
+        if (length < 4) return WKT_INVALID_LENGTH;
+        put(buffer, 42);
+        *done = 4;
+        break;
     case WKT_OID_802_3_PERMANENT_ADDRESS: if (host.failPermanentOnTry == host.claimTries) return WKN_FAILURE; if (length < 6) return WKT_INVALID_LENGTH; memcpy(buffer, host.permanent, 6); *done = 6; break;
     case WKT_OID_802_3_CURRENT_ADDRESS: if (host.failCurrent || host.failCurrentOnTry == host.claimTries) return WKN_FAILURE; if (length < 6) return WKT_INVALID_LENGTH; memcpy(buffer, host.current, 6); *done = 6; break;
     case WKT_OID_GEN_LINK_SPEED: put(buffer, host.linkSpeed); *done = 4; break;
@@ -226,6 +280,11 @@ static unsigned long hRequest(void *adapter, int set, unsigned long oid, void *b
         host.client->RequestDone(host.client->Context, cookie, WKN_SUCCESS, length, 0);
         return WKN_PENDING;
     }
+    if (oid == WKT_OID_GEN_SUPPORTED_LIST && host.deferList) {
+        r->pending = 1;
+        host.listPending = host.reqs;
+        return WKN_PENDING;
+    }
     if (set || host.pendQueries) { r->pending = 1; return WKN_PENDING; }
     return host.answerStatus ? host.answerStatus : answerQuery(oid, buffer, length, done);
 }
@@ -239,6 +298,15 @@ static void finishRequest(int i, unsigned long status)
     r->pending = 0;
     if (!r->set && status == WKN_SUCCESS) status = answerQuery(r->oid, r->buffer, r->length, &done);
     host.client->RequestDone(host.client->Context, r->cookie, status, done, 0);
+}
+
+static void finishStartupList(void)
+{
+    if (host.listPending && host.deferList == 1) {
+        int index = host.listPending - 1;
+        host.listPending = 0;
+        finishRequest(index, WKN_SUCCESS);
+    }
 }
 
 static unsigned long hSend(void *adapter, const WKN_PIECE *pieces, unsigned count, void *cookie)
@@ -280,7 +348,7 @@ static void hCancelBinding(void *adapter, void *binding)
     cancelledBinding = binding;
 }
 static WKN_HOST_INTERFACE hostTable = {
-    sizeof(WKN_HOST_INTERFACE), hClaim, hRelease, hRequest, hSend, hReset, 0, hSendBound, hCancelBinding, 0
+    sizeof(WKN_HOST_INTERFACE), hClaim, hRelease, hRequest, hSend, hReset, 0, hSendBound, hCancelBinding, 0, 0
 };
 
 /* ------------------------------------------------------------ helpers */
@@ -1266,8 +1334,288 @@ static void image(void)
     free(mem);
 }
 
+static unsigned oidCompletions;
+static unsigned oidBuffers;
+static int completedSet;
+static unsigned long completedStatus;
+
+static void *oidAllocate(unsigned long size)
+{
+    void *buffer;
+    out();
+    buffer = malloc(size);
+    if (buffer) ++oidBuffers;
+    return buffer;
+}
+
+static void oidFree(void *buffer, unsigned long size)
+{
+    (void)size;
+    out();
+    CHECK(oidBuffers != 0);
+    --oidBuffers;
+    free(buffer);
+}
+
+static void oidComplete(void *c, int set, unsigned long status)
+{
+    (void)c;
+    out();
+    ++oidCompletions;
+    completedSet = set;
+    completedStatus = status;
+}
+
+static void checkOidCompletedBeforeReset(void)
+{
+    CHECK(oidCompletions == 7 && !completedSet && completedStatus == WKN_SUCCESS);
+}
+
+static unsigned long getOid(const unsigned char *b)
+{
+    return b[0] | ((unsigned long)b[1] << 8) | ((unsigned long)b[2] << 16) | ((unsigned long)b[3] << 24);
+}
+
+static void classifiedOids(void)
+{
+    static WKT t;
+    static WKT_OIDS o;
+    unsigned char data[256];
+    unsigned long done, needed, otherDone, otherNeeded, plainLength, i;
+    int request, kicks, resets;
+    scenario = "classified OIDs";
+    WkTrInit(&t, &sysTable, 1, 4, 0);
+    WkTrQuery(&t, WKT_OID_GEN_SUPPORTED_LIST, data, sizeof(data), &plainLength, &needed);
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_NOT_SUPPORTED);
+    sys.t = &t;
+    sys.findAfter = 0;
+    host.claimAfter = 0;
+    host.answerStatus = 0;
+    host.pendQueries = 0;
+    host.reqs = 0;
+    host.handle = &host;
+    host.deferList = 1;
+    o.Complete = oidComplete;
+    o.Allocate = oidAllocate;
+    o.Free = oidFree;
+    t.Oids = &o;
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_FAILURE);
+    CHECK(WkTrStart(&t, 0, 0, 0) == WKN_SUCCESS);
+    CHECK(!host.listPending && o.ListCount == 2);
+    host.deferList = 0;
+    WkTrOpen(&t);
+    CHECK(WkTrQuery(&t, WKT_OID_GEN_SUPPORTED_LIST, data, 0, &done, &needed) == WKT_INVALID_LENGTH);
+    CHECK(!done && needed == plainLength + 8);
+    CHECK(WkTrQuery(&t, WKT_OID_GEN_SUPPORTED_LIST, data, sizeof(data), &done, &needed) == WKN_SUCCESS);
+    CHECK(done == plainLength + 8 && !needed);
+    CHECK(getOid(data + done - 8) == SECOND_OID && getOid(data + done - 4) == TEST_OID);
+    for (i = 4; i < done; i += 4) CHECK(getOid(data + i - 4) < getOid(data + i));
+
+    request = host.reqs;
+    CHECK(WkTrForwardOid(&t, 1, OFFLOAD_OID, data, 4, &done, &needed) == WKN_NOT_SUPPORTED);
+    CHECK(WkTrForwardOid(&t, 1, POWER_OID, data, 4, &done, &needed) == WKN_NOT_SUPPORTED);
+    CHECK(WkTrForwardOid(&t, 0, GUIDS_OID, data, 4, &done, &needed) == WKN_NOT_SUPPORTED);
+    CHECK(WkTrForwardOid(&t, 1, WKT_OID_GEN_DRIVER_VERSION, data, 4, &done, &needed) == WKN_NOT_SUPPORTED);
+    CHECK(WkTrForwardOid(&t, 0, 0x0D010103UL, data, 4, &done, &needed) == WKN_NOT_SUPPORTED);
+    CHECK(host.reqs == request);
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_SUCCESS);
+    CHECK(done == 4 && getOid(data) == 42 && !oidCompletions);
+
+    host.pendQueries = 1;
+    request = host.reqs;
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 2, &done, &needed) == WKN_PENDING);
+    CHECK(WkTrForwardOid(&t, 0, SECOND_OID, data, 4, &otherDone, &otherNeeded) == WKN_RESOURCES);
+    kicks = sys.kicks;
+    host.req[request].pending = 0;
+    host.client->RequestDone(host.client->Context, host.req[request].cookie, WKT_INVALID_LENGTH, 0, 4);
+    host.client->RequestDone(host.client->Context, host.req[request].cookie, WKN_SUCCESS, 0, 0);
+    CHECK(!oidCompletions && !needed && sys.kicks == kicks + 1);
+    WkTrDrain(&t);
+    WkTrDrain(&t);
+    CHECK(oidCompletions == 1 && !completedSet && completedStatus == WKT_INVALID_LENGTH && !done && needed == 4);
+
+    host.doneInside = 1;
+    kicks = sys.kicks;
+    memset(data, 0xab, 4);
+    CHECK(WkTrForwardOid(&t, 1, TEST_OID, data, 4, &done, &needed) == WKN_PENDING);
+    CHECK(oidCompletions == 1 && !done && sys.kicks == kicks + 1);
+    CHECK(host.req[host.reqs - 1].set && host.req[host.reqs - 1].data[0] == 0xab);
+    WkTrDrain(&t);
+    CHECK(oidCompletions == 2 && completedSet && completedStatus == WKN_SUCCESS && done == 4 && !needed);
+
+    request = host.reqs;
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_PENDING);
+    finishRequest(request, WKN_ADAPTER_REMOVED);
+    host.client->Withdrawn(host.client->Context);
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &otherDone, &otherNeeded) == WKN_FAILURE);
+    WkTrDrain(&t);
+    CHECK(oidCompletions == 3 && !completedSet && completedStatus == WKN_ADAPTER_REMOVED && !done && !needed);
+
+    host.listBytes = 27;
+    host.pendQueries = 0;
+    host.client->Returned(host.client->Context, host.handle);
+    WkTrDrain(&t);
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_NOT_SUPPORTED);
+    host.client->Withdrawn(host.client->Context);
+    host.listBytes = WKT_OID_LIST_BYTES + 4;
+    host.client->Returned(host.client->Context, host.handle);
+    WkTrDrain(&t);
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_NOT_SUPPORTED);
+    host.listBytes = 0;
+    host.client->Withdrawn(host.client->Context);
+    WkTrDrain(&t);
+    kicks = sys.statuses;
+    host.deferList = 2;
+    host.client->Returned(host.client->Context, host.handle);
+    WkTrDrain(&t);
+    CHECK(host.listPending && sys.statuses == kicks);
+    host.deferList = 1;
+    finishStartupList();
+    host.deferList = 0;
+    WkTrDrain(&t);
+    CHECK(sys.statuses == kicks + 1 && sys.status[kicks] == WKN_MEDIA_CONNECT);
+    host.pendQueries = 1;
+    request = host.reqs;
+    memset(data, 0xab, 4);
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_PENDING);
+    finishRequest(request, WKN_SUCCESS);
+    CHECK(getOid(data) == 0xababababUL && !done && !needed);
+    WkTrDrain(&t);
+    CHECK(oidCompletions == 4 && !completedSet && completedStatus == WKN_SUCCESS && done == 4 && !needed);
+    CHECK(getOid(data) == 42);
+
+    request = host.reqs;
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_PENDING);
+    host.req[request].pending = 0;
+    host.client->RequestDone(host.client->Context, host.req[request].cookie, WKN_SUCCESS, 5, 0);
+    WkTrDrain(&t);
+    CHECK(oidCompletions == 5 && completedStatus == WKN_FAILURE && !done && !needed);
+
+    host.pendQueries = 0;
+    host.answerStatus = WKN_RESOURCES;
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_RESOURCES);
+    WkTrDrain(&t);
+    CHECK(oidCompletions == 5 && !done && !needed);
+
+    host.pendQueries = 1;
+    request = host.reqs;
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_PENDING);
+    host.resetResult = WKN_SUCCESS;
+    CHECK(WkTrReset(&t) == WKN_SUCCESS);
+    CHECK(o.Phase == WKT_OID_IDLE && !o.SystemBuffer && !o.SystemDone && !o.SystemNeeded);
+    if (o.Phase != WKT_OID_IDLE) {
+        WkTrStop(&t);
+        return;
+    }
+    CHECK(oidBuffers == 1);
+
+    /* Reuse the native request fields while the old host answer can still
+     * arrive. It must neither write them nor complete the new request. */
+    memset(data, 0xcc, 4);
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_PENDING);
+    CHECK(host.req[request].buffer != host.req[request + 1].buffer && oidBuffers == 2);
+    done = 19;
+    needed = 23;
+    finishRequest(request, WKN_SUCCESS);
+    CHECK(o.Phase == WKT_OID_PENDING);
+    if (o.Phase != WKT_OID_PENDING) {
+        WkTrStop(&t);
+        return;
+    }
+    WkTrDrain(&t);
+    CHECK(getOid(data) == 0xccccccccUL && done == 19 && needed == 23);
+    CHECK(oidCompletions == 5 && oidBuffers == 1);
+    finishRequest(request + 1, WKN_SUCCESS);
+    WkTrDrain(&t);
+    CHECK(oidCompletions == 6 && !completedSet && completedStatus == WKN_SUCCESS);
+    CHECK(getOid(data) == 42 && done == 4 && !needed && !oidBuffers);
+
+    /* Reset after the host's answer but before the native timer publishes it. */
+    request = host.reqs;
+    memset(data, 0xee, 4);
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_PENDING);
+    finishRequest(request, WKN_SUCCESS);
+    CHECK(o.Phase == WKT_OID_DONE && oidBuffers == 1);
+    host.onReset = checkOidCompletedBeforeReset;
+    CHECK(WkTrReset(&t) == WKN_SUCCESS && !host.onReset);
+    CHECK(oidCompletions == 7 && getOid(data) == 42 && done == 4 && !needed && !oidBuffers);
+    WkTrDrain(&t);
+    CHECK(oidCompletions == 7);
+
+    /* Even when another reset is outstanding, deliver the OID answer. */
+    host.resetResult = WKN_PENDING;
+    kicks = sys.resetDones;
+    CHECK(WkTrReset(&t) == WKN_PENDING);
+    request = host.reqs;
+    memset(data, 0xee, 4);
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 2, &done, &needed) == WKN_PENDING);
+    host.req[request].pending = 0;
+    host.client->RequestDone(host.client->Context, host.req[request].cookie, WKT_INVALID_LENGTH, 0, 4);
+    resets = host.resets;
+    CHECK(WkTrReset(&t) == WKN_SUCCESS && host.resets == resets);
+    CHECK(oidCompletions == 8 && !completedSet && completedStatus == WKT_INVALID_LENGTH);
+    CHECK(getOid(data) == 0xeeeeeeeeUL && !done && needed == 4 && !oidBuffers);
+    host.client->ResetDone(host.client->Context, WKN_SUCCESS);
+    WkTrDrain(&t);
+    CHECK(sys.resetDones == kicks + 1 && sys.resetStatus == WKN_SUCCESS && oidCompletions == 8);
+
+    CHECK(WkTrForwardOid(&t, 0, TEST_OID, data, 4, &done, &needed) == WKN_PENDING);
+    WkTrStop(&t);
+    WkTrDrain(&t);
+    CHECK(oidCompletions == 8 && o.Phase == WKT_OID_IDLE && !o.SystemBuffer && !o.SystemDone && !o.SystemNeeded);
+    CHECK(!oidBuffers && getOid(data) == 0xeeeeeeeeUL && !done && !needed);
+    CHECK(!sys.outboundLocked && !host.afterRelease);
+}
+
+static void boundedOidDiscovery(void)
+{
+    static WKT_OIDS o;
+    WKT *t;
+    int statuses;
+
+    fresh("bounded OID discovery", 4, 0);
+    t = tr;
+    host.deferList = 2;
+    o.DiscoveryTimer = fArmDiscovery;
+    t->Oids = &o;
+    clock_gettime(CLOCK_MONOTONIC, &sys.discoveryStart);
+    sys.guardDiscoveryStartup = 1;
+    CHECK(WkTrStart(t, 0, 0, 0) == WKN_SUCCESS);
+    sys.guardDiscoveryStartup = 0;
+    CHECK(sys.slept == WKT_OID_DISCOVERY_MS && host.listPending && !o.ListCount);
+    host.deferList = 1;
+    host.listBytes = 27;
+    finishStartupList();
+    CHECK(!o.ListCount);
+    fSleep(NULL, 2000); /* Let the first claim age before the return. */
+    host.deferList = 2;
+    host.listBytes = 0;
+    host.client->Withdrawn(host.client->Context);
+    WkTrDrain(t);
+    statuses = sys.statuses;
+    host.client->Returned(host.client->Context, host.handle);
+    WkTrDrain(t);
+    /* A scheduler turn after startup must leave a mode-2 reply pending. */
+    fSleep(NULL, 1);
+    CHECK(host.listPending && sys.statuses == statuses && o.Reconnecting);
+    CHECK(sys.discoveryArmed && sys.discoverySets == 1);
+    fSleep(NULL, WKT_OID_DISCOVERY_MS - 2);
+    CHECK(o.Reconnecting && sys.discoveryArmed);
+    fSleep(NULL, 1);
+    CHECK(!sys.discoveryArmed && !o.Reconnecting && t->Connected && sys.statuses == statuses);
+    WkTrOpen(t);
+    WkTrDrain(t);
+    CHECK(sys.statuses > statuses && sys.status[sys.statuses - 1] == WKN_MEDIA_CONNECT && !o.ListCount);
+    host.deferList = 1;
+    finishStartupList();
+    CHECK(o.ListCount == 2);
+    WkTrStop(t);
+}
+
 int main(void)
 {
+    classifiedOids();
+    boundedOidDiscovery();
     startWait();
     boundSends();
     startNoTimer();

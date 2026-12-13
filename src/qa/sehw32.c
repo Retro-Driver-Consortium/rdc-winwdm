@@ -40,6 +40,13 @@ void WkSehUnhandled(WK_SEH_RECORD *record)
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line, (DWORD)n, &written, NULL);
     ExitProcess(99);
 }
+void WkSehInvalidContext(unsigned int esp, unsigned int previous, void *context)
+{
+    (void)esp;
+    (void)previous;
+    (void)context;
+    ExitProcess(98);
+}
 static int ownDispatcher;
 #endif
 

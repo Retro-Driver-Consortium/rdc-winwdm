@@ -1,0 +1,16 @@
+LIBRARY RDCCNG.SYS
+EXPORTS
+    BCryptCloseAlgorithmProvider=BCryptCloseAlgorithmProvider@8
+    BCryptCreateHash=BCryptCreateHash@28
+    BCryptDecrypt=BCryptDecrypt@40
+    BCryptDestroyHash=BCryptDestroyHash@4
+    BCryptDestroyKey=BCryptDestroyKey@4
+    BCryptEncrypt=BCryptEncrypt@40
+    BCryptFinishHash=BCryptFinishHash@16
+    BCryptGenerateSymmetricKey=BCryptGenerateSymmetricKey@28
+    BCryptGetProperty=BCryptGetProperty@24
+    BCryptHashData=BCryptHashData@16
+    BCryptOpenAlgorithmProvider=BCryptOpenAlgorithmProvider@16
+    BCryptSetProperty=BCryptSetProperty@20
+    DllInitialize=DllInitialize@4
+    DllUnload=DllUnload@0

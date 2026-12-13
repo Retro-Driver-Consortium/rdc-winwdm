@@ -78,7 +78,7 @@ typedef struct _NDIS_PACKET {
         PNDIS_BUFFER Head, Tail;
         UINT Count, TotalLength;
     } Private;
-    PVOID ProtocolReserved[2];           /* at least 16 bytes */
+    PVOID ProtocolReserved[4];           /* the protocol requests four native pointers */
 } NDIS_PACKET, *PNDIS_PACKET;
 
 typedef VOID (*OPEN_ADAPTER_COMPLETE_HANDLER)(NDIS_HANDLE, NDIS_STATUS, NDIS_STATUS);

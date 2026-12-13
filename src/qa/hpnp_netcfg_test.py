@@ -52,7 +52,7 @@ def extract():
     bodies += [function(pdo, name) for name in
                ("multiBytes", "WhNodeFromPdo", "usbIdentityDescriptor", "usbSerialKey", "winUsbKey")]
     bodies += [function(hpnp, name) for name in
-               ("deviceKeyOf", "classValue", "guidText", "openPath", "WhOpenAddReg",
+               ("deviceKeyOf", "WhQueryDeviceInstanceNameProperty", "classValue", "WhGuidText", "openPath", "WhOpenAddReg",
                 "netCfgHash", "supplyNetCfgInstanceId", "WhApplyAddReg")]
     ndis = (SRC / "ndis/wkndis.c").read_text(encoding="ascii")
     config = ndis[ndis.index("typedef struct PARAM {"):ndis.index("} CONFIG;") + len("} CONFIG;")]

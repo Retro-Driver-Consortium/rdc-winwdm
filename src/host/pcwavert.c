@@ -3,7 +3,7 @@
  * NT 3.1 - 4.0 have no MmAllocatePagesForMdl, so every allocation is one block of
  * contiguous nonpaged memory below the given address with an MDL built for it; it is
  * already mapped in system space, so MapAllocatedPages returns that address. The pin
- * (PC_PIN.RtStreamVtbl) is the object; its lifetime follows the pin's file. */
+ * (PC_PIN.RtStreamVtbl) shares the pin's reference count. */
 #include "pcint.h"
 
 NTKERNELAPI PVOID NTAPI MmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest);
@@ -77,7 +77,7 @@ static NTSTATUS NTAPI rtQuery(PPORTWAVERTSTREAM iface, REFIID id, PVOID *out)
 {
     static const GUID own = {0x1809ce5a, 0x64bc, 0x4e62, {0xbd, 0x7d, 0x95, 0xbc, 0xe4, 0x3d, 0xe3, 0x93}};
     if (PcIsUnknown(id) || PcGuidEqual(id, &own)) {
-        WhInterlockedAdd(&PC_PIN_FROM_RT(iface)->References, 1);
+        PcPinAddRef(PC_PIN_FROM_RT(iface));
         *out = iface;
         return STATUS_SUCCESS;
     }
@@ -85,8 +85,8 @@ static NTSTATUS NTAPI rtQuery(PPORTWAVERTSTREAM iface, REFIID id, PVOID *out)
     return STATUS_NOINTERFACE;
 }
 
-static ULONG NTAPI rtAddRef(PPORTWAVERTSTREAM iface) { return (ULONG)WhInterlockedAdd(&PC_PIN_FROM_RT(iface)->References, 1); }
-static ULONG NTAPI rtRelease(PPORTWAVERTSTREAM iface) { return (ULONG)WhInterlockedAdd(&PC_PIN_FROM_RT(iface)->References, -1); }
+static ULONG NTAPI rtAddRef(PPORTWAVERTSTREAM iface) { return PcPinAddRef(PC_PIN_FROM_RT(iface)); }
+static ULONG NTAPI rtRelease(PPORTWAVERTSTREAM iface) { return PcPinRelease(PC_PIN_FROM_RT(iface)); }
 
 static PMDL NTAPI rtAllocatePages(PPORTWAVERTSTREAM iface, PHYSICAL_ADDRESS high, SIZE_T bytes)
 {
@@ -135,15 +135,16 @@ static ULONG NTAPI rtPageCount(PPORTWAVERTSTREAM iface, PMDL mdl)
     return mdl ? ADDRESS_AND_SIZE_TO_SPAN_PAGES(MmGetMdlVirtualAddress(mdl), MmGetMdlByteCount(mdl)) : 0;
 }
 
-static PHYSICAL_ADDRESS NTAPI rtPageAddress(PPORTWAVERTSTREAM iface, PMDL mdl, ULONG index)
+static PPHYSICAL_ADDRESS NTAPI rtPageAddress(PPORTWAVERTSTREAM iface, PPHYSICAL_ADDRESS result, PMDL mdl, ULONG index)
 {
-    PHYSICAL_ADDRESS a;
-    a.QuadPart = 0;
-    if (mdl && index < rtPageCount(iface, mdl)) a.QuadPart = (LONGLONG)((PPFN_NUMBER)(mdl + 1))[index] << PAGE_SHIFT;
-    return a;
+    result->QuadPart = 0;
+    if (mdl && index < rtPageCount(iface, mdl))
+        result->QuadPart = (LONGLONG)((PPFN_NUMBER)(mdl + 1))[index] << PAGE_SHIFT;
+    return result;
 }
 
 const IPortWaveRTStreamVtbl PcRtStreamVtbl = {
     rtQuery, rtAddRef, rtRelease, rtAllocatePages, rtAllocateContiguous, rtMap, rtUnmap, rtFree,
-    rtPageCount, rtPageAddress
+    rtPageCount,
+    (PHYSICAL_ADDRESS (STDMETHODCALLTYPE *)(IPortWaveRTStream *, PMDL, ULONG))(PVOID)rtPageAddress
 };

@@ -92,7 +92,7 @@ NT 3.1 (14 checks, `WKNDIS31.SYS`, source files from a FAT16 disk of the CD's I3
 
 ## 10. Real ASIX adapters on NT 4.0 and the supplicant service's trace
 
-Real devices, passed by `usb-host` to an NT 4.0 guest on the xHCI of the rig (one device per guest, guest sharing off, the guest shut down at the end, the rig's stop on any libusb line or blue screen applied), on the maintainers' home LAN: subnet 192.168.1.0/24, DHCP from its router. The new `--real-lan` mode of the rig: `ipconfig /all`, `httpget.exe` (a no-C-run-time test tool: it reads the default gateway out of the `ipconfig` text, writes a batch file that pings it four times, then does one HTTP GET of `/` on port 80), no static address, no host network or firewall change. Raw files stay in the lane's local evidence; addresses and hardware addresses are not recorded here. Build: rdc-winwdm `wt/wwlan5` 56de6af4 (whole build run).
+Real devices, passed by `usb-host` to an NT 4.0 guest on the xHCI of the rig (one device per guest, guest sharing off, the guest shut down at the end, the rig's stop on any libusb line or blue screen applied), on the maintainers' home LAN, a /24 subnet with DHCP from its router. The new `--real-lan` mode of the rig: `ipconfig /all`, `httpget.exe` (a no-C-run-time test tool: it reads the default gateway out of the `ipconfig` text, writes a batch file that pings it four times, then does one HTTP GET of `/` on port 80), no static address, no host network or firewall change. Raw files stay in the lane's local evidence; addresses and hardware addresses are not recorded here. Build: rdc-winwdm `wt/wwlan5` 56de6af4 (whole build run).
 
 | Real device | Driver | Result |
 |---|---|---|

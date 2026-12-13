@@ -1,0 +1,130 @@
+# wkn6x64-wkn6.sys.allow: the imports of src/build/WKN6X64/WKN6.SYS, the route C stub for Windows XP x64 and Server 2003 x64 (design records 0089 and 0121: the carrier and the 6.00 supplement; build_x64.py, image wkn6x64) (scripts/check-imports.py; the format in README.md here).
+# The release image includes the Native 802.11 face and CNG table (record 0122). The trace build (WKN6_TRACE=1) is outside this list.
+# Vendor KMDF imports resolve through the boot-selected own KMDF loader (record 0101).
+# systems: w2k3-x64
+
+hal.dll!KeStallExecutionProcessor
+ndis.sys!NdisAllocatePacket
+ndis.sys!NdisAllocatePacketPoolEx
+ndis.sys!NdisCloseConfiguration
+ndis.sys!NdisFreePacket
+ndis.sys!NdisFreePacketPool
+ndis.sys!NdisGetVersion
+ndis.sys!NdisInitializeWrapper
+ndis.sys!NdisMDeregisterDevice
+ndis.sys!NdisMDeregisterIoPortRange
+ndis.sys!NdisMGetDeviceProperty
+ndis.sys!NdisMIndicateStatus
+ndis.sys!NdisMIndicateStatusComplete
+ndis.sys!NdisMMapIoSpace
+ndis.sys!NdisMRegisterDevice
+ndis.sys!NdisMRegisterIoPortRange
+ndis.sys!NdisMRegisterMiniport
+ndis.sys!NdisMQueryAdapterInstanceName
+ndis.sys!NdisMRemoveMiniport
+ndis.sys!NdisMSetAttributesEx
+ndis.sys!NdisMUnmapIoSpace
+ndis.sys!NdisOpenConfiguration
+ndis.sys!NdisOpenConfigurationKeyByIndex
+ndis.sys!NdisOpenConfigurationKeyByName
+ndis.sys!NdisOpenProtocolConfiguration
+ndis.sys!NdisReadConfiguration
+ndis.sys!NdisReadNetworkAddress
+ndis.sys!NdisTerminateWrapper
+ndis.sys!NdisUnchainBufferAtFront
+ndis.sys!NdisWriteConfiguration
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExAllocatePool   the built-in CNG table
+ntoskrnl.exe!ExAllocatePoolWithTag
+ntoskrnl.exe!ExFreePoolWithTag
+ntoskrnl.exe!ExInterlockedAddUlong
+ntoskrnl.exe!ExQueueWorkItem
+ntoskrnl.exe!InitializeSListHead
+ntoskrnl.exe!IoAcquireRemoveLockEx
+ntoskrnl.exe!IoAllocateErrorLogEntry
+ntoskrnl.exe!IoAllocateIrp
+ntoskrnl.exe!IoAllocateMdl
+ntoskrnl.exe!IoAllocateWorkItem
+ntoskrnl.exe!IoAttachDeviceToDeviceStack
+ntoskrnl.exe!IoBuildDeviceIoControlRequest
+ntoskrnl.exe!IoBuildPartialMdl
+ntoskrnl.exe!IoConnectInterrupt
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoCreateSymbolicLink
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoDeleteSymbolicLink
+ntoskrnl.exe!IoDetachDevice
+ntoskrnl.exe!IoDisconnectInterrupt
+ntoskrnl.exe!IoDriverObjectType  DATA a pointer cell to the driver object type, passed to ObReferenceObjectByName to find the carrier's driver object (record 0121)
+ntoskrnl.exe!IoFreeIrp
+ntoskrnl.exe!IoFreeMdl
+ntoskrnl.exe!IoFreeWorkItem
+ntoskrnl.exe!IoGetAttachedDeviceReference
+ntoskrnl.exe!IoGetDeviceObjectPointer
+ntoskrnl.exe!IoGetDeviceProperty
+ntoskrnl.exe!IoGetDmaAdapter
+ntoskrnl.exe!IoGetStackLimits
+ntoskrnl.exe!IoInitializeRemoveLockEx
+ntoskrnl.exe!IoOpenDeviceRegistryKey
+ntoskrnl.exe!IoQueueWorkItem
+ntoskrnl.exe!IoReleaseCancelSpinLock
+ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx
+ntoskrnl.exe!IoReleaseRemoveLockEx
+ntoskrnl.exe!IoWriteErrorLogEntry
+ntoskrnl.exe!IofCallDriver
+ntoskrnl.exe!IofCompleteRequest
+ntoskrnl.exe!KeAcquireSpinLockAtDpcLevel
+ntoskrnl.exe!KeAcquireSpinLockRaiseToDpc
+ntoskrnl.exe!KeCancelTimer
+ntoskrnl.exe!KeClearEvent
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeEnterCriticalRegion
+ntoskrnl.exe!KeInitializeDpc
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeMutex
+ntoskrnl.exe!KeInitializeTimer
+ntoskrnl.exe!KeInsertQueueDpc
+ntoskrnl.exe!KeLeaveCriticalRegion
+ntoskrnl.exe!KeQueryActiveProcessors
+ntoskrnl.exe!KeReleaseMutex
+ntoskrnl.exe!KeReleaseSpinLock
+ntoskrnl.exe!KeReleaseSpinLockFromDpcLevel
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeSetTimer
+ntoskrnl.exe!KeSetTimerEx
+ntoskrnl.exe!KeSynchronizeExecution
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!MmBuildMdlForNonPagedPool
+ntoskrnl.exe!MmGetSystemRoutineAddress
+ntoskrnl.exe!MmMapLockedPagesSpecifyCache
+ntoskrnl.exe!ObOpenObjectByPointer
+ntoskrnl.exe!ObReferenceObjectByHandle
+ntoskrnl.exe!ObReferenceObjectByName
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!ObfReferenceObject
+ntoskrnl.exe!PoCallDriver
+ntoskrnl.exe!PoStartNextPowerIrp
+ntoskrnl.exe!RtlAnsiStringToUnicodeString
+ntoskrnl.exe!RtlCompareMemory
+ntoskrnl.exe!RtlFreeUnicodeString
+ntoskrnl.exe!RtlInitAnsiString
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!RtlAddAccessAllowedAce
+ntoskrnl.exe!RtlLookupFunctionEntry   the unwind check of the placed vendor image (record 0121, step 6)
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwCreateKey   the carrier's volatile service key (record 0121)
+ntoskrnl.exe!ZwDeleteKey   the carrier's key removed at unload (record 0121)
+ntoskrnl.exe!ZwEnumerateKey
+ntoskrnl.exe!ZwLoadDriver   the carrier load (record 0121, section 3)
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryInformationFile
+ntoskrnl.exe!ZwQuerySystemInformation
+ntoskrnl.exe!ZwQueryValueKey
+ntoskrnl.exe!ZwReadFile
+ntoskrnl.exe!ZwSetInformationFile   the carrier file deleted at unload (record 0121)
+ntoskrnl.exe!ZwSetSecurityObject
+ntoskrnl.exe!ZwSetValueKey   the carrier's service values (record 0121)
+ntoskrnl.exe!ZwUnloadDriver   the carrier unload (record 0121, section 3)
+ntoskrnl.exe!ZwWriteFile   the carrier file written (record 0121)
+ntoskrnl.exe!_vsnprintf

@@ -13,6 +13,8 @@
 #include <ucontext.h>
 #include "vxd_host.h"
 
+ULONG WkPlat31WdmLevel(VOID) { return WK_WDM_IMPLEMENTED; }
+
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
@@ -20,6 +22,10 @@ static int failures, checks;
 
 static ULONG clockMs = 1000;
 static long blocksOut;
+static int mdlFrees;
+static PIRP quarantineIrp;
+static PVOID watchedBuffer;
+static int bufferFrees;
 
 static int autoTick;                    /* each reading advances 1 ms: a bounded wait can pass */
 ULONG WkPlatMilliseconds(VOID) { if (autoTick) ++clockMs; return clockMs; }
@@ -35,7 +41,11 @@ BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
     return FALSE;
 }
 VOID WkPlatRestore(ULONG t) { (void)t; }
-VOID WkPlatDebug(PCSTR text) { (void)text; }
+static unsigned hardErrorLines;         /* IoRaiseInformationalHardError's reports */
+VOID WkPlatDebug(PCSTR text)
+{
+    if (!strncmp(text, "WINWDM: hard error ", 19)) ++hardErrorLines;
+}
 VOID WkRegCloseKey(ULONG_PTR value) { (void)value; }
 
 typedef struct { ucontext_t uc; void *stack; } CONTEXT_;
@@ -53,7 +63,8 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
     }
     return c;
 }
-ULONG_PTR WkPlatCurrentThread(VOID) { return 1; }
+static ULONG_PTR platformThread = 1;    /* the VMM thread a gateway caller runs on */
+ULONG_PTR WkPlatCurrentThread(VOID) { return platformThread; }
 VOID WkPlatContextLimits(PVOID p, ULONG_PTR *low, ULONG_PTR *high)
 {
     CONTEXT_ *c = p;
@@ -65,13 +76,21 @@ VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &
 
 static int poolFailAt;                  /* the allocation of this number from now fails */
 PVOID WkPoolAllocate(SIZE_T n) { if (poolFailAt && !--poolFailAt) return NULL; ++blocksOut; return calloc(1, n); }
-VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
+VOID WkPoolFree(PVOID p)
+{
+    if (!p) return;
+    if (p == watchedBuffer && ++bufferFrees > 1) return;
+    --blocksOut;
+    if (p == quarantineIrp) quarantineIrp->AllocationFlags = 0xff;
+    else free(p);
+}
 
 /* MDLs as vxd_mem.c makes them, reduced to what the I/O manager relies on. */
 PMDL NTAPI WvIoAllocateMdl(PVOID address, ULONG length, BOOLEAN secondary, BOOLEAN charge, PIRP irp)
 {
     PMDL mdl = WkPoolAllocate(sizeof(MDL));
     (void)charge;
+    if (!mdl) return NULL;
     mdl->StartVa = address;
     mdl->ByteCount = length;
     if (irp) {
@@ -80,8 +99,34 @@ PMDL NTAPI WvIoAllocateMdl(PVOID address, ULONG length, BOOLEAN secondary, BOOLE
     }
     return mdl;
 }
-VOID NTAPI WvIoFreeMdl(PMDL mdl) { WkPoolFree(mdl); }
+static PMDL lockedMdl;
+
+VOID NTAPI WvIoFreeMdl(PMDL mdl)
+{
+    CHECK(!mdl || lockedMdl != mdl);
+    if (lockedMdl == mdl) lockedMdl = NULL;
+    ++mdlFrees;
+    WkPoolFree(mdl);
+}
+VOID NTAPI wkMmUnlockPages(PMDL mdl)
+{
+    if (lockedMdl == mdl) lockedMdl = NULL;
+}
 VOID NTAPI WvMmBuildMdlForNonPagedPool(PMDL mdl) { mdl->MappedSystemVa = mdl->StartVa; }
+
+static BOOLEAN lockWrite, lockFails;
+static int lockAttempts;
+
+BOOLEAN WkMmLockMdl(PMDL mdl, BOOLEAN write)
+{
+    ++lockAttempts;
+    if (lockFails) return FALSE;
+    CHECK(!lockedMdl);
+    lockedMdl = mdl;
+    lockWrite = write;
+    mdl->MappedSystemVa = mdl->StartVa;
+    return TRUE;
+}
 
 static PDEVICE_OBJECT invalidatedPdo;
 static int invalidations;
@@ -353,8 +398,317 @@ static NTSTATUS asyncDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 {
     (void)device;
     ++*(int *)context;
+    WkPoolFree(irp->AssociatedIrp.SystemBuffer);
+    irp->AssociatedIrp.SystemBuffer = NULL;
+    quarantineIrp = irp;
     WvIoFreeIrp(irp);
     return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* ------------------------------------------- hard errors and device verify */
+
+typedef BOOLEAN (*HARD_MODE)(BOOLEAN);
+typedef VOID (*SET_DEVICE_TO_VERIFY)(PIRP, PDEVICE_OBJECT);
+typedef PDEVICE_OBJECT (*GET_DEVICE_TO_VERIFY)(PVOID);
+typedef BOOLEAN (*RAISE_INFORMATIONAL)(NTSTATUS, PUNICODE_STRING, PVOID);
+
+/* A WINWDM thread sets its own mode and device, then ends holding both. */
+static VOID verifyThread(PVOID context)
+{
+    HARD_MODE mode = (HARD_MODE)find("IoSetThreadHardErrorMode");
+    SET_DEVICE_TO_VERIFY set = (SET_DEVICE_TO_VERIFY)find("IoSetHardErrorOrVerifyDevice");
+    IRP packet = {0};
+    packet.Tail.Overlay.Thread = WkSchedSelf();
+    CHECK(mode(FALSE));
+    set(&packet, context);
+    CHECK(WvIoGetDeviceToVerify(packet.Tail.Overlay.Thread) == context);
+    CHECK(WkSchedHardErrorsDisabled(NULL));
+}
+
+/* A gateway caller on another VMM thread has its own record: a built
+ * request names it, and its state is not the system record's. */
+static PVOID gatewayThread;
+static ULONG gatewayVerify(PVOID context)
+{
+    HARD_MODE mode = (HARD_MODE)find("IoSetThreadHardErrorMode");
+    SET_DEVICE_TO_VERIFY set = (SET_DEVICE_TO_VERIFY)find("IoSetHardErrorOrVerifyDevice");
+    BUILD_IOCTL build = (BUILD_IOCTL)find("IoBuildDeviceIoControlRequest");
+    PIRP request = build(CODE_HOLD, context, NULL, 0, NULL, 0, FALSE, NULL, NULL);
+    gatewayThread = WkSchedSelf();
+    WkObjectReference(gatewayThread);
+    CHECK(mode(FALSE));
+    CHECK(request != NULL);
+    if (request) {
+        CHECK(request->Tail.Overlay.Thread == gatewayThread);
+        set(request, context);
+        WvIoFreeIrp(request);
+    }
+    CHECK(WvIoGetDeviceToVerify(gatewayThread) == context);
+    return 42;
+}
+
+/* A thread ends with one built request pending and another to be reused. */
+static PIRP pendingVerify, reusableVerify;
+static KEVENT verifyCompleted;
+static IO_STATUS_BLOCK verifyStatus;
+static VOID verifyWithPendingIrps(PVOID context)
+{
+    HARD_MODE mode = (HARD_MODE)find("IoSetThreadHardErrorMode");
+    BUILD_IOCTL build = (BUILD_IOCTL)find("IoBuildDeviceIoControlRequest");
+    PDEVICE_OBJECT device = context;
+    CHECK(mode(FALSE));
+    pendingVerify = build(CODE_HOLD, device, NULL, 0, NULL, 0, FALSE, &verifyCompleted, &verifyStatus);
+    reusableVerify = build(CODE_HOLD, device, NULL, 0, NULL, 0, FALSE, NULL, NULL);
+    CHECK(pendingVerify != NULL && reusableVerify != NULL);
+    if (pendingVerify) {
+        CHECK(pendingVerify->Tail.Overlay.Thread == WkSchedSelf());
+        CHECK(WvIofCallDriver(device, pendingVerify) == STATUS_PENDING);
+    }
+}
+
+static VOID hardErrorsAndVerify(PDEVICE_OBJECT a, PDEVICE_OBJECT a2)
+{
+    SET_DEVICE_TO_VERIFY set = (SET_DEVICE_TO_VERIFY)find("IoSetHardErrorOrVerifyDevice");
+    GET_DEVICE_TO_VERIFY get = (GET_DEVICE_TO_VERIFY)find("IoGetDeviceToVerify");
+    HARD_MODE mode = (HARD_MODE)find("IoSetThreadHardErrorMode");
+    RAISE_INFORMATIONAL report = (RAISE_INFORMATIONAL)find("IoRaiseInformationalHardError");
+    typedef VOID (*REUSE)(PIRP, NTSTATUS);
+    REUSE reuse = (REUSE)find("IoReuseIrp");
+    PVOID issuer = WkSchedSelf(), worker = NULL;
+    long before = blocksOut;
+    IRP packet = {0};
+
+    CHECK(set != NULL && get != NULL && mode != NULL && report != NULL && reuse != NULL);
+    if (!set || !get || !mode || !report || !reuse) return;
+    packet.IoStatus.Status = STATUS_UNSUCCESSFUL;
+    packet.IoStatus.Information = 17;
+    /* An IRP that names no thread leaves every thread's state alone. */
+    CHECK(get(issuer) == NULL && get(NULL) == NULL);
+    set(&packet, a);
+    CHECK(get(issuer) == NULL && blocksOut == before);
+    packet.Tail.Overlay.Thread = issuer;
+    set(&packet, a);
+    CHECK(get(issuer) == a);
+    set(&packet, a2);
+    CHECK(get(issuer) == a2);
+    set(&packet, NULL);
+    CHECK(get(issuer) == NULL);
+    CHECK(packet.IoStatus.Status == STATUS_UNSUCCESSFUL && packet.IoStatus.Information == 17);
+
+    /* The mode: the previous one returned; a disabled thread reports nothing. */
+    hardErrorLines = 0;
+    CHECK(mode(FALSE));
+    CHECK(!mode(FALSE));
+    CHECK(!report(STATUS_UNSUCCESSFUL, NULL, issuer) && hardErrorLines == 0);
+    CHECK(!report(STATUS_UNSUCCESSFUL, NULL, NULL) && hardErrorLines == 0);
+
+    /* Another thread's mode and device are its own and end with it; a
+     * late setter on the ended thread keeps nothing. */
+    CHECK(NT_SUCCESS(WkSchedCreateThread(verifyThread, a, &worker)));
+    WkSchedPass();
+    CHECK(get(issuer) == NULL && WkSchedHardErrorsDisabled(issuer));
+    if (worker) {
+        CHECK(get(worker) == NULL && !WkSchedHardErrorsDisabled(worker));
+        packet.Tail.Overlay.Thread = worker;
+        set(&packet, a);
+        CHECK(get(worker) == NULL);
+        WkObjectDereference(worker);
+    }
+    CHECK(!mode(TRUE));
+    CHECK(mode(TRUE));
+    CHECK(!report(STATUS_UNSUCCESSFUL, NULL, issuer) && hardErrorLines == 1);
+    CHECK(blocksOut == before);
+
+    /* A gateway caller on another VMM thread; its record ends with it. */
+    platformThread = 2;
+    CHECK(WkSchedEntry(gatewayVerify, a2) == 42);
+    platformThread = 1;
+    CHECK(WkSchedSelf() == issuer && mode(TRUE) && get(issuer) == NULL);
+    if (gatewayThread) {
+        CHECK(gatewayThread != issuer && get(gatewayThread) == a2);
+        CHECK(WkSchedHardErrorsDisabled(gatewayThread));
+        WkSchedDestroyThread(2);
+        CHECK(get(gatewayThread) == NULL && !WkSchedHardErrorsDisabled(gatewayThread));
+        WkObjectDereference(gatewayThread);
+        gatewayThread = NULL;
+    }
+    CHECK(blocksOut == before);
+
+    /* A pending built request keeps its thread after the thread ends;
+     * reuse and completion each release the reference they hold. */
+    WvKeInitializeEvent(&verifyCompleted, NotificationEvent, FALSE);
+    CHECK(NT_SUCCESS(WkSchedCreateThread(verifyWithPendingIrps, a, NULL)));
+    WkSchedPass();
+    if (pendingVerify && reusableVerify && heldIrp == pendingVerify) {
+        PVOID ended = pendingVerify->Tail.Overlay.Thread;
+        CHECK(ended && ended != issuer && reusableVerify->Tail.Overlay.Thread == ended);
+        CHECK(get(ended) == NULL && !WkSchedHardErrorsDisabled(ended));
+        set(pendingVerify, a);
+        CHECK(get(ended) == NULL);
+        reuse(reusableVerify, STATUS_SUCCESS);
+        CHECK(reusableVerify->Tail.Overlay.Thread == NULL);
+        WvIoFreeIrp(reusableVerify);
+        pendingVerify->IoStatus.Status = STATUS_SUCCESS;
+        WvIofCompleteRequest(pendingVerify, IO_NO_INCREMENT);
+        heldIrp = NULL;
+        CHECK(verifyCompleted.Header.SignalState == 1 && verifyStatus.Status == STATUS_SUCCESS);
+    } else {
+        CHECK(!"the pending verify requests were built and held");
+    }
+    pendingVerify = reusableVerify = NULL;
+    CHECK(blocksOut == before);
+}
+
+static VOID checkAsyncRequestor(PVOID context)
+{
+    PDEVICE_OBJECT device = context;
+    BUILD_ASYNC build = (BUILD_ASYNC)find("IoBuildAsynchronousFsdRequest");
+    IO_STATUS_BLOCK status;
+    PIRP request = build(IRP_MJ_FLUSH_BUFFERS, device, NULL, 0, NULL, &status);
+    CHECK(request && request->Tail.Overlay.Thread == WkSchedSelf());
+    WvIoFreeIrp(request);
+}
+
+static NTSTATUS asyncContinue(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    (void)device; (void)irp;
+    ++*(int *)context;
+    return STATUS_SUCCESS;
+}
+
+static VOID checkAsyncBufferedCompletion(PDEVICE_OBJECT device)
+{
+    BUILD_ASYNC build = (BUILD_ASYNC)find("IoBuildAsynchronousFsdRequest");
+    IO_STATUS_BLOCK status;
+    char buffer[8];
+    long before = blocksOut;
+    int stop, calls = 0;
+
+    for (stop = 0; stop <= 1; ++stop) {
+        PIRP request = build(IRP_MJ_READ, device, buffer, sizeof(buffer), NULL, &status);
+        CHECK(request && (request->Flags & IRP_DEALLOCATE_BUFFER));
+        if (!request) continue;
+        watchedBuffer = request->AssociatedIrp.SystemBuffer;
+        bufferFrees = 0;
+        CHECK(watchedBuffer && blocksOut == before + 2);
+        IoSetCompletionRoutine(request, stop ? stopHere : asyncContinue, &calls, TRUE, TRUE, TRUE);
+        CHECK(WvIofCallDriver(device, request) == STATUS_SUCCESS);
+        if (stop) {
+            CHECK(bufferFrees == 0 && blocksOut == before + 2);
+            WkPoolFree(request->AssociatedIrp.SystemBuffer);
+            WvIoFreeIrp(request);
+        } else {
+            CHECK(status.Status == STATUS_SUCCESS && status.Information == sizeof(buffer));
+        }
+        CHECK(bufferFrees == 1 && blocksOut == before);
+        watchedBuffer = NULL;
+    }
+    CHECK(calls == 2);
+}
+
+static VOID checkAsyncDirectCompletion(PDEVICE_OBJECT device)
+{
+    BUILD_ASYNC build = (BUILD_ASYNC)find("IoBuildAsynchronousFsdRequest");
+    long before = blocksOut;
+    IO_STATUS_BLOCK status;
+    char buffer[8];
+    PIRP request;
+    PMDL mdl;
+    int withRoutine, calls = 0;
+
+    for (withRoutine = 0; withRoutine <= 1; ++withRoutine) {
+        request = build(IRP_MJ_READ, device, buffer, sizeof(buffer), NULL, &status);
+        CHECK(request && request->MdlAddress);
+        if (!request) continue;
+        mdl = request->MdlAddress;
+        /* Direct FSD requests start without a system buffer. Exercise both
+         * cleanup paths by attaching one for the I/O manager to deallocate. */
+        request->AssociatedIrp.SystemBuffer = WkPoolAllocate(sizeof(buffer));
+        request->Flags |= IRP_DEALLOCATE_BUFFER;
+        CHECK(blocksOut == before + 3);
+        if (withRoutine) IoSetCompletionRoutine(request, asyncContinue, &calls, TRUE, TRUE, TRUE);
+        CHECK(WvIofCallDriver(device, request) == STATUS_SUCCESS);
+        CHECK(status.Status == STATUS_SUCCESS && status.Information == sizeof(buffer));
+        CHECK(blocksOut == before && !lockedMdl);
+        if (blocksOut == before + 3 && lockedMdl == mdl && lockedMdl) {
+            WkPoolFree(request->AssociatedIrp.SystemBuffer);
+            request->AssociatedIrp.SystemBuffer = NULL;
+            wkMmUnlockPages(mdl);
+            WvIoFreeMdl(mdl);
+            WvIoFreeIrp(request);
+        }
+    }
+    CHECK(calls == 1);
+
+    request = build(IRP_MJ_READ, device, buffer, sizeof(buffer), NULL, &status);
+    CHECK(request && request->MdlAddress);
+    if (request) {
+        mdl = request->MdlAddress;
+        IoSetCompletionRoutine(request, stopHere, &calls, TRUE, TRUE, TRUE);
+        CHECK(WvIofCallDriver(device, request) == STATUS_SUCCESS);
+        CHECK(calls == 2 && blocksOut == before + 2 && lockedMdl == mdl);
+        if (lockedMdl == mdl && lockedMdl) {
+            wkMmUnlockPages(mdl);
+            WvIoFreeMdl(mdl);
+        }
+        if (blocksOut == before + 1) WvIoFreeIrp(request);
+        CHECK(blocksOut == before && !lockedMdl);
+    }
+
+    request = build(IRP_MJ_READ, device, buffer, sizeof(buffer), NULL, &status);
+    CHECK(request && request->MdlAddress);
+    if (request) {
+        mdl = request->MdlAddress;
+        WvIoFreeIrp(request);
+        CHECK(blocksOut == before + 1 && lockedMdl == mdl);
+        if (lockedMdl == mdl && lockedMdl) {
+            wkMmUnlockPages(mdl);
+            WvIoFreeMdl(mdl);
+        }
+        CHECK(blocksOut == before && !lockedMdl);
+    }
+}
+
+static VOID checkAsyncDirect(PDEVICE_OBJECT device)
+{
+    BUILD_ASYNC build = (BUILD_ASYNC)find("IoBuildAsynchronousFsdRequest");
+    ULONG flags = device->Flags;
+    long before = blocksOut;
+    int attempts = lockAttempts;
+    LARGE_INTEGER offset;
+    IO_STATUS_BLOCK status;
+    char buffer[8];
+    PIRP request;
+    int read;
+    offset.QuadPart = 17;
+    device->Flags = (flags & ~DO_BUFFERED_IO) | DO_DIRECT_IO;
+    for (read = 0; read <= 1; ++read) {
+        request = build(read ? IRP_MJ_READ : IRP_MJ_WRITE, device, buffer, sizeof(buffer), &offset, &status);
+        CHECK(request && request->MdlAddress && lockedMdl == request->MdlAddress && lockWrite == read);
+        if (request) {
+            CHECK(IoGetNextIrpStackLocation(request)->Parameters.Read.Length == sizeof(buffer));
+            CHECK(IoGetNextIrpStackLocation(request)->Parameters.Read.ByteOffset.QuadPart == 17);
+            if (lockedMdl) {
+                /* Model the caller unlocking and freeing the MDL before IoFreeIrp. */
+                PMDL mdl = lockedMdl;
+                wkMmUnlockPages(mdl);
+                WvIoFreeMdl(mdl);
+            }
+            WvIoFreeIrp(request);
+        }
+    }
+    CHECK(lockAttempts == attempts + 2 && blocksOut == before && !lockedMdl);
+    poolFailAt = 2;
+    request = build(IRP_MJ_READ, device, buffer, sizeof(buffer), &offset, &status);
+    CHECK(!request && blocksOut == before && lockAttempts == attempts + 2);
+    WvIoFreeIrp(request);
+    lockFails = TRUE;
+    request = build(IRP_MJ_READ, device, buffer, sizeof(buffer), &offset, &status);
+    lockFails = FALSE;
+    CHECK(!request && blocksOut == before && lockAttempts == attempts + 3 && !lockedMdl);
+    WvIoFreeIrp(request);
+    checkAsyncDirectCompletion(device);
+    device->Flags = flags;
 }
 
 static PDEVICE_OBJECT threadTarget;
@@ -374,6 +728,129 @@ static VOID threadSender(PVOID ctx)
     WvIoFreeIrp(irp);
 }
 
+static VOID builtFileCompletion(PDEVICE_OBJECT dev)
+{
+    BUILD_SYNC buildRead = (BUILD_SYNC)find("IoBuildSynchronousFsdRequest");
+    BUILD_IOCTL buildIoctl = (BUILD_IOCTL)find("IoBuildDeviceIoControlRequest");
+    PFILE_OBJECT file = WkObjectCreate(sizeof(*file), WK_OBJECT_FILE, NULL);
+    PKEVENT event = WkObjectCreate(sizeof(*event), WK_OBJECT_EVENT, NULL);
+    KEVENT local;
+    IO_STATUS_BLOCK io;
+    PIRP irp;
+    long baseline = blocksOut;
+    unsigned i;
+
+    for (i = 0; i < 4; ++i) {
+        PKEVENT userEvent = (i == 0 || i == 3) ? event : (i == 1 ? NULL : &local);
+        file->Flags = i == 1 ? 0 : FO_SYNCHRONOUS_IO;
+        WvKeInitializeEvent(&file->Event, NotificationEvent, FALSE);
+        if (userEvent) WvKeInitializeEvent(userEvent, NotificationEvent, FALSE);
+        file->FinalStatus = STATUS_PENDING;
+        io.Status = STATUS_PENDING;
+        io.Information = 0;
+        if (i >= 2) {
+            irp = buildIoctl(CODE_NEITHER, dev, NULL, 0, NULL, 0, FALSE, userEvent, &io);
+            irp->Flags |= IRP_SYNCHRONOUS_API;
+        } else {
+            irp = buildRead(IRP_MJ_READ, dev, NULL, 0, NULL, userEvent, &io);
+        }
+        WkObjectReference(file);
+        if (i == 0) WkObjectReference(event);
+        irp->Tail.Overlay.OriginalFileObject = file;
+        irp->IoStatus.Status = STATUS_UNSUCCESSFUL;
+        irp->IoStatus.Information = 17;
+        WvIofCompleteRequest(irp, 0);
+        CHECK(io.Status == STATUS_UNSUCCESSFUL && io.Information == 17);
+        CHECK(file->FinalStatus == STATUS_UNSUCCESSFUL && file->Event.Header.SignalState);
+        CHECK(blocksOut == baseline);
+        if (blocksOut < baseline) return; /* An object was freed erroneously. */
+        CHECK(!userEvent || userEvent->Header.SignalState);
+    }
+
+    /* A builder request without a file keeps its existing event ownership. */
+    WvKeClearEvent(event);
+    irp = buildRead(IRP_MJ_READ, dev, NULL, 0, NULL, event, &io);
+    WvIofCompleteRequest(irp, 0);
+    CHECK(event->Header.SignalState && blocksOut == baseline);
+
+    /* An internal request with OriginalFileObject is still caller-owned. */
+    WvKeClearEvent(&file->Event);
+    file->FinalStatus = STATUS_PENDING;
+    irp = WvIoAllocateIrp(dev->StackSize, FALSE);
+    irp->Tail.Overlay.OriginalFileObject = file;
+    WvIofCompleteRequest(irp, 0);
+    CHECK(file->FinalStatus == STATUS_PENDING && !file->Event.Header.SignalState);
+    CHECK(blocksOut == baseline + 1);
+    if (blocksOut == baseline + 1) WvIoFreeIrp(irp);
+    WkObjectDereference(file);
+    WkObjectDereference(event);
+    CHECK(blocksOut == baseline - 2);
+}
+
+/* WKNDIS.SYS's question and report, as the loader sets them (record 0030,
+ * section 3.4f): asked at a device object's last reference, while the
+ * object is still whole, and reported at once for a device the host owns;
+ * here the host owns every device but `notOurs`. */
+static char ndisLog[16];
+static unsigned ndisSteps;
+static PDEVICE_OBJECT ndisAsked, notOurs;
+
+static void ndisStep(char step)
+{
+    if (ndisSteps + 1 < sizeof(ndisLog)) {
+        ndisLog[ndisSteps++] = step;
+        ndisLog[ndisSteps] = 0;
+    }
+}
+
+static PVOID NTAPI ndisDeleting(PDEVICE_OBJECT device)
+{
+    CHECK(device->Type == IO_TYPE_DEVICE && ((WK_DEVICE_EXTRA *)device->DeviceObjectExtension)->Deleted);
+    ndisStep('A');
+    ndisAsked = device;
+    return device == notOurs ? NULL : device;
+}
+
+static VOID NTAPI ndisDeleted(PVOID token)
+{
+    CHECK(token && token == ndisAsked);
+    ndisStep('R');
+}
+
+static int deferredRemovals;
+
+static VOID removeDeferredObject(PVOID object)
+{
+    volatile char stackByte = 0;
+    ULONG_PTR low, high;
+    WkSchedStackLimits(&low, &high);
+    CHECK(WkSchedInThread() && WkIrql == PASSIVE_LEVEL);
+    CHECK(low <= (ULONG_PTR)&stackByte && (ULONG_PTR)&stackByte < high);
+    CHECK(WkObjectIs(object, WK_OBJECT_OTHER));
+    ++deferredRemovals;
+}
+
+static void testDeferredDelete(void)
+{
+    long before = blocksOut;
+    PVOID object = WkObjectCreate(1, WK_OBJECT_OTHER, removeDeferredObject);
+    KIRQL old;
+    CHECK(object != NULL);
+    if (!object) return;
+    WkObjectReference(object);
+    WkVxdDereferenceObjectDeferDelete(object);
+    WkSchedPass();
+    CHECK(deferredRemovals == 0 && blocksOut == before + 1);
+    if (deferredRemovals || blocksOut != before + 1) return;
+
+    old = WvKfRaiseIrql(DISPATCH_LEVEL);
+    WkVxdDereferenceObjectDeferDelete(object);
+    CHECK(deferredRemovals == 0 && blocksOut == before + 1 && WkIrql == DISPATCH_LEVEL);
+    WvKfLowerIrql(old);
+    WkSchedPass();
+    CHECK(deferredRemovals == 1 && blocksOut == before);
+}
+
 int main(void)
 {
     WCHAR b1[64], b2[64], b3[64], b4[64];
@@ -387,15 +864,40 @@ int main(void)
     long baseline;
     int i;
 
-    WkSchedInitialize();
+    poolFailAt = 1;
+    CHECK(!WkSchedInitialize() && poolFailAt == 0 && blocksOut == 0);
+    if (!WkSchedInitialize()) return 1;
     WkSchedPass();
     baseline = blocksOut;
+    testDeferredDelete();
     {
         typedef PVOID (NTAPI *IDENTITY)(VOID);
         IDENTITY process = (IDENTITY)find("PsGetCurrentProcess");
         IDENTITY nativeSpelling = (IDENTITY)find("IoGetCurrentProcess");
+        typedef NTSTATUS (NTAPI *REFERENCE_POINTER)(PVOID, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE);
+        typedef VOID (NTAPI *DEREFERENCE)(PVOID);
+        typedef LONG_PTR (FASTCALL *DEREFERENCE_COUNT)(PVOID);
+        REFERENCE_POINTER reference = (REFERENCE_POINTER)find("ObReferenceObjectByPointer");
+        DEREFERENCE release = (DEREFERENCE)find("ObDereferenceObject");
+        DEREFERENCE_COUNT releaseCount = (DEREFERENCE_COUNT)find("ObfDereferenceObject");
         PVOID borrowed = process();
+        IDENTITY processId = (IDENTITY)find("PsGetCurrentProcessId");
+        ULONG typeCell;
+        NTSTATUS processReference;
         CHECK(borrowed && process() == borrowed && nativeSpelling() == borrowed);
+        processReference = reference(borrowed, 0, (POBJECT_TYPE)&typeCell, KernelMode);
+        CHECK(processReference == STATUS_SUCCESS);
+        if (processReference == STATUS_SUCCESS) {
+            CHECK(reference(borrowed, 0, NULL, KernelMode) == STATUS_SUCCESS);
+            release(borrowed);
+            CHECK(releaseCount(borrowed) == 1 && process() == borrowed);
+        }
+        /* XP x86 SP3: the resident system process and its PID agree. */
+        if (borrowed) {
+            ULONG id;
+            memcpy(&id, (const UCHAR *)borrowed + 0x84, sizeof(id));
+            CHECK((ULONG_PTR)processId() == id && id == 4);
+        }
         CHECK(blocksOut == baseline);
     }
 
@@ -455,6 +957,20 @@ int main(void)
     CHECK(got == filter && file && file->DeviceObject == filter && creates == 1);
     ((OBF)find("ObfDereferenceObject"))(file);
     CHECK(!strcmp(trace, "OFUFXF"));
+    {
+        long before = blocksOut;
+        KIRQL old;
+        trace[0] = 0;
+        file = NULL;
+        CHECK(((GET_POINTER)find("IoGetDeviceObjectPointer"))(&queryName, 0, &file, &got) == STATUS_SUCCESS);
+        old = WvKfRaiseIrql(DISPATCH_LEVEL);
+        CHECK(((OBF)find("ObfDereferenceObject"))(file) == 0);
+        CHECK(!strcmp(trace, "OF"));
+        WvKfLowerIrql(old);
+        WkSchedPass();
+        CHECK(!strcmp(trace, "OFUFXF"));
+        CHECK(blocksOut == before);
+    }
     failCreate = 1;
     trace[0] = 0;
     file = NULL;
@@ -462,6 +978,26 @@ int main(void)
     CHECK(!strcmp(trace, "OF"));
     failCreate = 0;
     CHECK(((GET_POINTER)find("IoGetDeviceObjectPointer"))(&missing, 0, &file, &got) == STATUS_OBJECT_NAME_NOT_FOUND);
+
+    /* The caller owns the MDLs attached to an IoAllocateIrp request. */
+    {
+        typedef VOID (NTAPI *FREE_IRP)(PIRP);
+        char buffer[4];
+        PMDL mdl;
+        int frees = mdlFrees;
+        long before = blocksOut;
+        irp = WvIoAllocateIrp(1, FALSE);
+        CHECK(irp != NULL);
+        mdl = WvIoAllocateMdl(buffer, sizeof(buffer), FALSE, FALSE, irp);
+        CHECK(mdl != NULL);
+        ((FREE_IRP)find("IoFreeIrp"))(irp);
+        CHECK(mdlFrees == frees && blocksOut == before + 1);
+        if (mdlFrees == frees && mdl) {
+            CHECK(mdl->StartVa == buffer && mdl->ByteCount == sizeof(buffer) && !mdl->Next);
+            WvIoFreeMdl(mdl);
+        }
+        CHECK(blocksOut == before);
+    }
 
     /* Device controls, each method, waited on outside a thread. */
     {
@@ -475,11 +1011,26 @@ int main(void)
     }
     {
         char in[3] = { 'a', 'b', 'c' }, out[3] = { 0, 0, 0 };
+        PMDL driverMdl;
+        int frees = mdlFrees;
+        long before = blocksOut;
         WvKeInitializeEvent(&event, NotificationEvent, FALSE);
         irp = ((BUILD_IOCTL)find("IoBuildDeviceIoControlRequest"))(CODE_DIRECT, filter, in, 3, out, 3, FALSE, &event, &iosb);
         CHECK(irp && irp->MdlAddress && irp->MdlAddress->StartVa == out);
+        driverMdl = WvIoAllocateMdl(in, sizeof(in), TRUE, FALSE, irp);
+        CHECK(driverMdl != NULL);
         WvIofCallDriver(filter, irp);
         CHECK(!memcmp(out, "abc", 3) && iosb.Information == 3);
+        CHECK(mdlFrees == frees + 1 && blocksOut == before + 1);
+        if (mdlFrees == frees + 1 && driverMdl) {
+            CHECK(driverMdl->StartVa == in && driverMdl->ByteCount == sizeof(in) && !driverMdl->Next);
+            WvIoFreeMdl(driverMdl);
+        }
+        CHECK(blocksOut == before);
+        poolFailAt = 3; /* IRP and input buffer succeed, output MDL fails. */
+        CHECK(((BUILD_IOCTL)find("IoBuildDeviceIoControlRequest"))(CODE_DIRECT, filter,
+            in, 3, out, 3, FALSE, &event, &iosb) == NULL);
+        CHECK(poolFailAt == 0 && blocksOut == before);
     }
     {
         char in[2] = { 'n', 'x' }, out[2] = { 0, 0 };
@@ -635,6 +1186,7 @@ int main(void)
         int done = 0;
         offset.QuadPart = 512;
         a2->Flags |= DO_BUFFERED_IO;
+        checkAsyncBufferedCompletion(a2);
         memset(buffer, 0, sizeof(buffer));
         WvKeInitializeEvent(&event, NotificationEvent, FALSE);
         irp = ((BUILD_SYNC)find("IoBuildSynchronousFsdRequest"))(IRP_MJ_READ, a2, buffer, 8, &offset, &event, &iosb);
@@ -657,10 +1209,56 @@ int main(void)
         irp = ((BUILD_ASYNC)find("IoBuildAsynchronousFsdRequest"))(IRP_MJ_READ, a2, buffer, 8, NULL, &iosb);
         IoSetCompletionRoutine(irp, asyncDone, &done, TRUE, TRUE, TRUE);
         WvIofCallDriver(a2, irp);
-        CHECK(done == 1);
-        a2->Flags &= ~DO_BUFFERED_IO;
+        CHECK(done == 1 && quarantineIrp && quarantineIrp->AllocationFlags == 0xff);
+        free(quarantineIrp);
+        quarantineIrp = NULL;
+        a2->Flags = (a2->Flags & ~DO_BUFFERED_IO) | DO_DIRECT_IO;
+        {
+            PMDL mdl;
+            int frees = mdlFrees;
+            long before = blocksOut;
+            irp = ((BUILD_ASYNC)find("IoBuildAsynchronousFsdRequest"))(IRP_MJ_READ, a2, buffer, 8, NULL, &iosb);
+            CHECK(irp && irp->MdlAddress);
+            mdl = irp->MdlAddress;
+            IoSetCompletionRoutine(irp, asyncDone, &done, TRUE, TRUE, TRUE);
+            WvIofCallDriver(a2, irp);
+            CHECK(done == 2 && quarantineIrp && quarantineIrp->AllocationFlags == 0xff);
+            free(quarantineIrp);
+            quarantineIrp = NULL;
+            CHECK(lockedMdl == mdl);
+            CHECK(mdlFrees == frees && blocksOut == before + 1);
+            if (mdlFrees == frees && mdl) {
+                CHECK(mdl->StartVa == buffer && mdl->ByteCount == sizeof(buffer));
+                wkMmUnlockPages(mdl);
+                WvIoFreeMdl(mdl);
+            }
+            CHECK(blocksOut == before);
+            irp = ((BUILD_ASYNC)find("IoBuildAsynchronousFsdRequest"))(IRP_MJ_READ, a2, buffer, 8, NULL, &iosb);
+            CHECK(irp && irp->MdlAddress);
+            frees = mdlFrees;
+            WvIofCallDriver(a2, irp);
+            CHECK(mdlFrees == frees + 1 && blocksOut == before && !lockedMdl);
+        }
+        a2->Flags &= ~DO_DIRECT_IO;
     }
     CHECK(blocksOut == baseline + 14);
+
+    /* With no completion routine, the I/O manager owns final cleanup. */
+    {
+        BUILD_ASYNC build = (BUILD_ASYNC)find("IoBuildAsynchronousFsdRequest");
+        long before = blocksOut;
+        irp = build(IRP_MJ_FLUSH_BUFFERS, a2, NULL, 0, NULL, &iosb);
+        CHECK(irp && irp->Tail.Overlay.Thread == WkSchedSelf());
+        if (irp) {
+            WvIofCallDriver(a2, irp);
+            CHECK(blocksOut == before);
+            if (blocksOut == before + 1) WvIoFreeIrp(irp);
+        }
+        CHECK(blocksOut == before);
+        CHECK(WkSchedCreateThread(checkAsyncRequestor, a2, NULL) == STATUS_SUCCESS);
+        WkSchedPass();
+        checkAsyncDirect(a2);
+    }
 
     /* Power. */
     {
@@ -701,6 +1299,36 @@ int main(void)
         CHECK(WkIoReportedLevel() == WK_WDM_IMPLEMENTED_OPTED && !v(2, 0) && !v(6, 0));
         /* The routine follows the level it is given, so that a backend that implements more
          * gets the setting with no change (no setting gives a level below 1.0 here). */
+        WkIoSetReportedLevel(0x120, WK_WDM_IMPLEMENTED_600);
+        CHECK(WkIoReportedLevel() == 0x120 && v(1, 0x20) && !v(6, 0));
+        WkIoSetReportedLevel(0x600, WK_WDM_IMPLEMENTED_600);
+        CHECK(WkIoReportedLevel() == 0x600 && v(1, 0x20) && v(6, 0) && !v(6, 1));
+        /* Record 0123, section 3.5: a driver's own WdmLevel lowers only, to a
+         * level of 1.00 to 1.20, and its routine answers that level whatever
+         * the host reports. */
+        {
+            static const ULONG refused[] = { 0, 0x106, 0x200, 0x600, 0x601, 0xFFFFFFFFUL, 0x10 };
+            unsigned k;
+            WDM_VERSION l;
+            CHECK(WkIoImageLevel(0x100, 0x600) == 0x100 && WkIoImageLevel(0x105, 0x600) == 0x105);
+            CHECK(WkIoImageLevel(0x110, 0x600) == 0x110 && WkIoImageLevel(0x120, 0x600) == 0x120);
+            CHECK(WkIoImageLevel(0x110, 0x120) == 0x110 && !WkIoImageLevel(0x120, 0x120));
+            CHECK(!WkIoImageLevel(0x110, 0x110) && !WkIoImageLevel(0x100, 0x100) && !WkIoImageLevel(0x120, 0x110));
+            CHECK(WkIoImageLevel(0x100, 0x105) == 0x100 && !WkIoImageLevel(0x105, 0x100) && !WkIoImageLevel(0x110, 0x105));
+            for (k = 0; k < sizeof(refused) / sizeof(refused[0]); ++k)
+                CHECK(!WkIoImageLevel(refused[k], 0x600) && !WkIoWdmVersionRoutine(refused[k] == 0x600 ? 0x600 : refused[k]));
+            l = (WDM_VERSION)WkIoWdmVersionRoutine(0x100);
+            CHECK(l && l(1, 0) && !l(1, 0x10) && !l(6, 0) && v(6, 0));
+            l = (WDM_VERSION)WkIoWdmVersionRoutine(0x105);
+            CHECK(l && l(1, 5) && !l(1, 0x10));
+            l = (WDM_VERSION)WkIoWdmVersionRoutine(0x110);
+            CHECK(l && l(1, 0x10) && !l(1, 0x20));
+            l = (WDM_VERSION)WkIoWdmVersionRoutine(0x120);
+            CHECK(l && l(1, 0x20) && !l(1, 0x30) && !l(6, 0));
+            CHECK(WkIoWdmVersionRoutine(0x100) != WkIoWdmVersionRoutine(0x120) && (PVOID)v != WkIoWdmVersionRoutine(0x100));
+        }
+        WkIoSetReportedLevel(0x601, WK_WDM_IMPLEMENTED_600);
+        CHECK(WkIoReportedLevel() == 0x600 && !v(6, 1));
         WkIoSetReportedLevel(0x0F0, WK_WDM_IMPLEMENTED_OPTED);
         CHECK(WkIoReportedLevel() == 0x0F0 && v(0, 0xF0) && !v(0, 0xF1) && !v(1, 0));
         WkIoSetReportedLevel(0x100, WK_WDM_IMPLEMENTED);
@@ -726,6 +1354,23 @@ int main(void)
         WkIoShutdown(leaveRule, NULL, NULL);
         leaveDevice = NULL;
         CHECK(!strcmp(trace, "A") && !WkIoExtra(a2)->ShutdownNotify && WkIoShutdownCount() == 0);
+    }
+    {
+        REG_SHUTDOWN reg = (REG_SHUTDOWN)find("IoRegisterShutdownNotification");
+        PDEVICE_OBJECT doomed = NULL;
+        long before = blocksOut;
+        CHECK(WvIoCreateDevice(lowerDriver, 2, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &doomed) == STATUS_SUCCESS);
+        strcpy((char *)doomed->DeviceExtension, "X");
+        WkObjectReference(doomed);
+        CHECK(reg(doomed) == STATUS_SUCCESS && reg(a) == STATUS_SUCCESS && reg(doomed) == STATUS_SUCCESS);
+        WvIoDeleteDevice(doomed);
+        CHECK(lowerDriver->DeviceObject == a2 && !WkIoExtra(doomed)->ShutdownNotify);
+        CHECK(WkIoShutdownCount() == 1);
+        CHECK(((OBF)find("ObfDereferenceObject"))(doomed) == 0);
+        trace[0] = 0;
+        WkIoShutdown(NULL, NULL, NULL);
+        CHECK(!strcmp(trace, "A") && WkIoShutdownCount() == 0);
+        CHECK(blocksOut == before);
     }
 
     /* The send with a bound (design record 0038, section 3.6): answered in
@@ -857,32 +1502,40 @@ int main(void)
     ((INVALIDATE)find("IoInvalidateDeviceRelations"))(a, BusRelations);
     CHECK(invalidations == 1 && invalidatedPdo == a);
 
-    /* The retained verify setter neither completes the IRP nor owns a
-     * reference. The final pool balance detects a retained device. */
-    {
-        typedef VOID (*SET_VERIFY)(PIRP, PDEVICE_OBJECT);
-        SET_VERIFY set = (SET_VERIFY)find("IoSetHardErrorOrVerifyDevice");
-        IRP packet = {0};
-        packet.IoStatus.Status = STATUS_UNSUCCESSFUL;
-        packet.IoStatus.Information = 17;
-        CHECK(set != NULL && findIn(WkIoExports, "IoGetDeviceToVerify") == NULL);
-        set(&packet, a);
-        set(&packet, a2);
-        set(&packet, NULL);
-        CHECK(packet.IoStatus.Status == STATUS_UNSUCCESSFUL && packet.IoStatus.Information == 17);
-    }
+    /* The verify setter neither completes the IRP nor leaves a reference
+     * once the state is cleared or its thread has ended (record 0090,
+     * section 3.9). The final pool balance detects a retained device. */
+    hardErrorsAndVerify(a, a2);
+
+    builtFileCompletion(a2);
 
     /* Deletion with a reference outstanding. */
     CHECK(((DELETE_LINK)find("IoDeleteSymbolicLink"))(&linkName) == STATUS_SUCCESS);
     CHECK(((DELETE_LINK)find("IoDeleteSymbolicLink"))(&linkName) == STATUS_OBJECT_NAME_NOT_FOUND);
     ((DETACH)find("IoDetachDevice"))(a);
+    /* The NDIS host told of each deletion: not at IoDeleteDevice while a
+     * reference is held, asked and told at the last reference; a device it
+     * does not own asked about, not reported. */
+    WkNdisDeviceDeletingHook = ndisDeleting;
+    WkNdisDeviceDeletedHook = ndisDeleted;
+    notOurs = filter;
     WvIoDeleteDevice(filter);
+    CHECK(!strcmp(ndisLog, "A") && ndisAsked == filter);
+    ndisSteps = 0;
+    ndisLog[0] = 0;
     WkObjectReference(a);
     WvIoDeleteDevice(a);
     CHECK(WkNameResolve(&devName) == NULL && WkIoExtra(a) && WkIoExtra(a)->Deleted && lowerDriver->DeviceObject == a2);
     WvIoDeleteDevice(a);                   /* a second delete changes nothing */
+    CHECK(!ndisSteps);
     WkObjectDereference(a);
+    CHECK(!strcmp(ndisLog, "AR") && ndisAsked == a);
+    ndisSteps = 0;
+    ndisLog[0] = 0;
     WvIoDeleteDevice(a2);
+    CHECK(!strcmp(ndisLog, "AR") && ndisAsked == a2);
+    WkNdisDeviceDeletingHook = NULL;
+    WkNdisDeviceDeletedHook = NULL;
     CHECK(lowerDriver->DeviceObject == NULL);
     /* One configuration block for every caller, its counts zero at the start and
      * a driver's own count kept (design record 0025, section 3.4). */

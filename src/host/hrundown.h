@@ -5,8 +5,8 @@
  * locks, pool and events.
  *
  *   - A registration's routine runs with the lock released; each running
- *     notification is a record from pool linked into the registration, freed
- *     by the notification that made it, so any number of them are known.
+ *     notification links a stack record into the registration for the
+ *     duration of the call, so any number of them are known.
  *   - An unregistration marks the registration gone. It is taken out by
  *     whoever comes last of the unregistration and the running
  *     notifications. An unregistration from another thread waits for that,
@@ -19,11 +19,6 @@
  *     unregistered already, is refused without being read. Two
  *     unregistrations of one registration are the caller's error, as on
  *     Windows; the second is refused, never waits and frees nothing.
- *   - A notification whose record cannot be allocated skips that routine
- *     (and says so) rather than run it unknown to a self-unregistration.
- *   - The detach: the device above is referenced under the lock, the detach
- *     itself runs without it, and the reference is dropped only after the
- *     lock has been taken once more.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -67,8 +62,7 @@ typedef struct {
 /* NULL when allocation fails (the registration or its event) or when a
  * single-registration object has one. */
 WH_RD_REG *WhRdRegister(const WH_RD_OPS *ops, WH_RD_LIST *list, int multiple, void *function, void *context);
-/* Returns how many routines were skipped for want of a record. */
-unsigned WhRdNotify(const WH_RD_OPS *ops, WH_RD_LIST *list, void *argument1, void *argument2);
+void WhRdNotify(const WH_RD_OPS *ops, WH_RD_LIST *list, void *argument1, void *argument2);
 /* Whether list holds reg, comparing pointers only; under the lock. */
 int WhRdHolds(const WH_RD_LIST *list, const WH_RD_REG *reg);
 /* Find is called under the lock and returns the list that holds reg (by
@@ -80,15 +74,8 @@ int WhRdHolds(const WH_RD_LIST *list, const WH_RD_REG *reg);
 typedef WH_RD_LIST *(*WH_RD_FIND)(void *cookie, const WH_RD_REG *reg);
 int WhRdUnregister(const WH_RD_OPS *ops, WH_RD_FIND find, void *cookie, WH_RD_REG *reg);
 
-typedef struct {
-    void (*Lock)(void);
-    void (*Unlock)(void);
-    void *(*Above)(void *target);      /* the device attached to target, read under the lock */
-    void (*Reference)(void *device);   /* under the lock */
-    void (*Dereference)(void *device);
-    void (*Detach)(void *target);      /* without the lock */
-} WH_DETACH_OPS;
-
-void WhDetachWithBarrier(const WH_DETACH_OPS *ops, void *target);
+/* Called with the same stack lock for delete intent and detach completion. */
+int WhDeferDelete(void **table, unsigned count, void *device, int attached);
+int WhTakeDeferredDelete(void **table, unsigned count, void *device, int attached);
 
 #endif

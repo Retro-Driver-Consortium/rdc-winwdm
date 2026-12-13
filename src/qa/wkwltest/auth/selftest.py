@@ -5,6 +5,7 @@
 import argparse
 import os
 from pathlib import Path
+import secrets
 import socket
 import struct
 import subprocess
@@ -22,7 +23,7 @@ def wire(kind, body, bssid=BSSID):
     return bssid + STA + b"\x88\xb5WKWL\x01" + bytes([kind]) + struct.pack("!H", len(body)) + body
 
 
-def assoc(ssid=b"wkwl-wpa2", bssid=BSSID):
+def assoc(ssid, bssid=BSSID):
     return wire(2, bssid + bytes([7, 6, len(ssid)]) + ssid + bytes([len(RSN)]) + RSN, bssid)
 
 
@@ -48,14 +49,14 @@ def recv_frame(sock):
 
 
 class Run:
-    def __init__(self, exe, expectations):
+    def __init__(self, exe, expectations, env):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         self.lines = []
         self.proc = subprocess.Popen([str(exe), "--port", str(port), "--seconds", "20"] +
                                      sum((["--expect", e] for e in expectations), []),
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
         deadline = time.monotonic() + 10
@@ -116,12 +117,16 @@ def main():
             failures += 1
             print("FAIL " + label)
 
+    ssids = [secrets.token_hex(8) for _ in range(6)]
+    env = os.environ.copy()
+    env.update({f"WKWL_SSID_{i}": ssid for i, ssid in enumerate(ssids)})
+    env.update({f"WKWL_PSK_{i}": secrets.token_hex(16) for i in range(3)})
     run = None
     try:
-        run = Run(exe, ["ptk", "gtk"])
+        run = Run(exe, ["ptk", "gtk"], env)
         send_frame(run.sock, wire(1, STA + b"\0\0\0\1", b"\xff" * 6))
         # Split the stream prefix as well as sending ordinary complete frames.
-        packet = assoc()
+        packet = assoc(ssids[0].encode("ascii"))
         framed = struct.pack("!I", len(packet)) + packet
         run.sock.sendall(framed[:2])
         time.sleep(0.02)
@@ -132,7 +137,7 @@ def main():
         check(len(eapol) >= 99 and eapol[1] == 3 and eapol[4] == 2 and
               struct.unpack("!H", eapol[2:4])[0] == len(eapol) - 4 and
               struct.unpack("!H", eapol[5:7])[0] & 0x88 == 0x88, "message 1 descriptor, ACK and pairwise")
-        send_frame(run.sock, assoc(b"wkwl-wpa3", WPA3))
+        send_frame(run.sock, assoc(ssids[3].encode("ascii"), WPA3))
         send_frame(run.sock, wire(3, BSSID + b"\x01"))
         run.sock.settimeout(1.5)
         received = []
@@ -145,12 +150,12 @@ def main():
         check(not received, "DISASSOC cancels handshake retries")
         rc, log = run.finish()
         run = None
-        check("HELLO " in log and "REFUSED wkwl-wpa3" in log and "DISASSOC reason 1" in log, "control events logged")
+        check("HELLO " in log and f"REFUSED {ssids[3]}" in log and "DISASSOC reason 1" in log, "control events logged")
         check(rc == 1 and "result=FAIL" in log and "KEYCHECK PTK match" not in log,
               "unmet ptk/gtk expectations fail")
 
-        run = Run(exe, ["deauth"])
-        send_frame(run.sock, assoc())
+        run = Run(exe, ["deauth"], env)
+        send_frame(run.sock, assoc(ssids[0].encode("ascii")))
         deadline = time.monotonic() + 12
         deauth = False
         retries = 0
@@ -186,17 +191,17 @@ def main():
         # The connection reset rather than closed: the end of the reading,
         # judged by the expectations and the stream as a close is.
         hello = wire(1, STA + b"\0\0\0\1", b"\xff" * 6)
-        run = Run(exe, ["hello"])
+        run = Run(exe, ["hello"], env)
         send_frame(run.sock, hello)
         rc, log = run.finish(reset=True)
         run = None
         check(rc == 0 and "END reset" in log and "result=PASS" in log, "reset after met expectations passes")
-        run = Run(exe, ["hello", "open"])
+        run = Run(exe, ["hello", "open"], env)
         send_frame(run.sock, hello)
         rc, log = run.finish(reset=True)
         run = None
         check(rc == 1 and "END reset" in log and "result=FAIL" in log, "reset with an unmet expectation fails")
-        run = Run(exe, ["hello"])
+        run = Run(exe, ["hello"], env)
         send_frame(run.sock, hello)
         run.sock.sendall(struct.pack("!I", len(hello)) + hello[:8])
         rc, log = run.finish(reset=True)

@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# systems: w98fe w98se me
+ntoskrnl.exe!ExQueueWorkItem
+ntoskrnl.exe!IoIsWdmVersionAvailable
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!MmMapIoSpace
+ntoskrnl.exe!MmUnmapIoSpace

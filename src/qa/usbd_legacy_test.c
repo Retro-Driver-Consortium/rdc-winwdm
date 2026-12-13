@@ -2,6 +2,8 @@
  * host (WK_HOST) builds them: USBD_CalculateUsbBandwidth and
  * USBD_Debug_LogEntry, which the host's table WhUsbdExports gives since
  * design record 0024, section 3.6, and USBD_GetUSBDIVersion beside them.
+ * Windows 7's four, USBD_GetPdoRegistryParameter among them, are
+ * kernel/usbd_w7.c's, held to Windows 7's answers by qa/usbd_w7_test.c.
  * The expected values are rdc-usb-windows' rdcuusbd.sys's (question 255).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
@@ -15,17 +17,31 @@
 ULONG NTAPI USBD_CalculateUsbBandwidth(ULONG maxPacketSize, UCHAR endpointType, BOOLEAN lowSpeed);
 VOID NTAPI USBD_Debug_LogEntry(CHAR *name, ULONG info1, ULONG info2, ULONG info3);
 VOID NTAPI USBD_GetUSBDIVersion(PUSBD_VERSION_INFORMATION info);
+PVOID NTAPI USBD_Debug_GetHeap(ULONG, POOL_TYPE, ULONG, ULONG);
+VOID NTAPI USBD_Debug_RetHeap(PVOID, ULONG, ULONG);
+PURB NTAPI USBD_CreateConfigurationRequest(PUSB_CONFIGURATION_DESCRIPTOR, PUSHORT);
 
 PURB NTAPI USBD_CreateConfigurationRequestEx(PUSB_CONFIGURATION_DESCRIPTOR config,
                                                PUSBD_INTERFACE_LIST_ENTRY list);
 
-static int checks, failures, allocations;
+static int checks, failures, allocations, failAllocate, hasTaggedPool;
+static POOL_TYPE lastPool;
+static KIRQL currentIrql;
+
+KIRQL KeGetCurrentIrql(VOID) { return currentIrql; }
+static size_t lastBytes;
+static ULONG lastTag;
 
 PVOID ExAllocatePool(POOL_TYPE pool, size_t bytes)
 {
-    (void)pool;
+    PVOID block;
+    lastPool = pool;
+    lastBytes = bytes;
+    if (failAllocate) return NULL;
+    block = malloc(bytes);
+    if (!block) return NULL;
     ++allocations;
-    return malloc(bytes);
+    return block;
 }
 
 VOID ExFreePool(PVOID block)
@@ -41,6 +57,44 @@ static void expect(const char *what, unsigned long got, unsigned long want)
         ++failures;
         printf("FAIL: %s: %lu, expected %lu\n", what, got, want);
     }
+}
+
+static PVOID NTAPI taggedPool(POOL_TYPE pool, SIZE_T bytes, ULONG tag)
+{
+    lastTag = tag;
+    return ExAllocatePool(pool, bytes);
+}
+
+PVOID WhSystemRoutine(const char *name)
+{
+    expect("tagged allocator lookup", strcmp(name, "ExAllocatePoolWithTag") == 0, 1);
+    return hasTaggedPool ? (PVOID)taggedPool : NULL;
+}
+
+static void debugHeap(void)
+{
+    PVOID block;
+
+    hasTaggedPool = 1;
+    block = USBD_Debug_GetHeap(11, PagedPool, 27, 0x12345678);
+    expect("tagged allocation", block != NULL, 1);
+    expect("passes pool type", lastPool, PagedPool);
+    expect("passes size", (unsigned long)lastBytes, 27);
+    expect("passes tag", lastTag, 0x12345678);
+    if (block) USBD_Debug_RetHeap(block, 22, 33);
+    expect("tagged block returned", allocations, 0);
+    failAllocate = 1;
+    expect("tagged allocation failure", USBD_Debug_GetHeap(0, PagedPool, 27, 0) == NULL, 1);
+    hasTaggedPool = 0;
+    expect("untagged allocation failure", USBD_Debug_GetHeap(0, NonPagedPool, 17, 0) == NULL, 1);
+    failAllocate = 0;
+    block = USBD_Debug_GetHeap(0, NonPagedPool, 17, 42);
+    expect("untagged allocation", block != NULL, 1);
+    expect("untagged pool type", lastPool, NonPagedPool);
+    expect("untagged size", (unsigned long)lastBytes, 17);
+    expect("tagged allocator not called", lastTag, 0);
+    if (block) USBD_Debug_RetHeap(block, 0, 0);
+    expect("untagged block returned", allocations, 0);
 }
 
 static void bandwidth(ULONG packet, UCHAR type, BOOLEAN low, unsigned long want)
@@ -64,6 +118,7 @@ static void configurationRequest(void)
     };
     USBD_INTERFACE_LIST_ENTRY list[2] = { { &descriptor.interface, NULL }, { NULL, NULL } };
     PURB urb = USBD_CreateConfigurationRequestEx(&descriptor.config, list);
+    USHORT size = 0x1234;
 
     expect("configuration URB allocated", urb != NULL, 1);
     if (urb) {
@@ -76,6 +131,11 @@ static void configurationRequest(void)
         expect("one caller-owned allocation", allocations, 1);
         ExFreePool(urb);
     }
+    urb = USBD_CreateConfigurationRequest(&descriptor.config, &size);
+    expect("deprecated constructor returns NULL", urb == NULL, 1);
+    expect("deprecated constructor leaves size alone", size, 0x1234);
+    if (urb) ExFreePool(urb);
+    expect("deprecated constructor ignores null arguments", USBD_CreateConfigurationRequest(NULL, NULL) == NULL, 1);
     descriptor.config.wTotalLength = sizeof(descriptor.config);
     expect("out-of-range interface rejected",
            USBD_CreateConfigurationRequestEx(&descriptor.config, list) == NULL, 1);
@@ -112,6 +172,7 @@ int main(void)
     expect("USB version", version.Supported_USB_Version, 0x110);
     USBD_GetUSBDIVersion(NULL);
     configurationRequest();
+    debugHeap();
     expect("pool blocks left", (unsigned long)allocations, 0);
 
     if (failures) {

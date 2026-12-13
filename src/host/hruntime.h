@@ -7,11 +7,17 @@
 
 /* No documented service of these kernels returns thread times to a driver.
  * Facts from each image's ThreadTimes case, not an inferred KTHREAD layout.
- * The image hashes, RVAs and reproduction are in wdm-120-s6.md. Unknown
- * identities make the export unavailable, including unexamined NT 3.x. */
+ * The image hashes and RVAs are in wdm-120-s6.md and record 0098.
+ * Unknown identities and NT 3.1's differently represented times leave
+ * the export unavailable. */
 static ULONG WhRuntimeOffset(ULONG stamp, ULONG checksum)
 {
     static const struct { ULONG Stamp, Checksum, Kernel; } known[] = {
+        { 0x2e6a07f7, 0x000bcfce, 0x030 },
+        { 0x2e6a0826, 0x000bc81d, 0x030 },
+        { 0x2fc653bc, 0x000cec3e, 0x138 },
+        { 0x2fc653e6, 0x000cb271, 0x138 },
+        { 0x3255a915, 0x000d90d0, 0x138 },
         { 0x3255a937, 0x000e76ab, 0x138 },
         { 0x37e80077, 0x000f52df, 0x138 },
         { 0x37e8005b, 0x000e5e5d, 0x138 }

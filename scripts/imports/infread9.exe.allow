@@ -1,0 +1,16 @@
+# infread9.exe.allow: the imports of src/build/INFREAD9.EXE, the SETUPX reading of the RDC INF Converter's output on Windows 98 SE and Me (design record 0111, section 12) (scripts/check-imports.py; the format in README.md here).
+# Drafted with check-imports.py --report from the image built from source with the run time of src/rt.
+# SETUPX.DLL is looked up at run time with GetProcAddress, so its names are not imports. The ordinals are the
+# linker's, from the Windows import libraries of the Open Watcom kit.
+
+kernel!#30
+kernel!#353
+kernel!#50
+kernel!#90
+kernel!#91
+kernel!#95
+kernel!#96
+user!#268
+user!#269
+user!#271
+user!#5

@@ -14,15 +14,23 @@ typedef struct _WK_XP_REINIT_CALL {
     PDRIVER_OBJECT Driver;
     WK_XP_REINITIALIZE Routine;
     PVOID Context;
+    BOOLEAN Boot;
 } WK_XP_REINIT_CALL;
 
 typedef struct _WK_XP_REINIT_SCOPE {
     struct _WK_XP_REINIT_SCOPE *Next;
     PDRIVER_OBJECT Driver;
     WK_XP_REINIT_CALL *Head, **Tail;
+    BOOLEAN BootAllowed;
 } WK_XP_REINIT_SCOPE;
 
-#define WK_XP_REINIT_MAX_PASSES 16
+#ifdef WK_XP_REINIT_SEH
+#define WK_REINIT_TRY __try
+#define WK_REINIT_FINALLY __finally
+#else
+#define WK_REINIT_TRY
+#define WK_REINIT_FINALLY
+#endif
 
 static WK_XP_REINIT_SCOPE *xpReinitScopes;
 static WK_XP_REINIT_CALL *xpReinitDeferred;
@@ -30,10 +38,31 @@ static WK_XP_REINIT_CALL **xpReinitTail = &xpReinitDeferred;
 static WK_XP_REINIT_CALL *xpReinitActive;
 static PDRIVER_OBJECT xpReinitDriver;
 static BOOLEAN xpReinitPassing;
+static BOOLEAN xpReinitRunningBoot;
+static unsigned xpReinitStartupDepth;
+
+/* XP drains its boot queue before its normal queue and both use
+ * DriverExtension->Count. See the XP DDK IoRegister*Reinitialization
+ * and DRIVER_REINITIALIZE contracts and the step 9 test record. */
+static VOID xpInsertReinit(WK_XP_REINIT_CALL **head, WK_XP_REINIT_CALL ***tail,
+    WK_XP_REINIT_CALL *call)
+{
+    if (call->Boot) {
+        while (*head && (*head)->Boot) head = &(*head)->Next;
+    } else if (tail) {
+        head = *tail;
+    } else {
+        while (*head) head = &(*head)->Next;
+    }
+    call->Next = *head;
+    *head = call;
+    if (tail && !call->Next) *tail = &call->Next;
+}
 
 /* The backend supplies a lock and nonpaged allocation. DriverEntry and
  * callbacks run without that lock. A scope belongs to one image start. */
-static VOID xpQueueReinit(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVOID context)
+static VOID xpRegisterReinit(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine,
+    PVOID context, BOOLEAN boot)
 {
     WK_XP_REINIT_SCOPE *scope;
     WK_XP_REINIT_CALL *call;
@@ -42,32 +71,44 @@ static VOID xpQueueReinit(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVO
     if (!driver || !driver->DriverExtension || !routine || xpReinitIrql() != PASSIVE_LEVEL) return;
     call = xpReinitAlloc(sizeof(*call));
     if (!call) return;
-    call->Next = NULL;
     call->Driver = driver;
     call->Routine = routine;
     call->Context = context;
+    call->Boot = boot;
     token = xpReinitLock();
     for (scope = xpReinitScopes; scope && scope->Driver != driver; scope = scope->Next) ;
     if (scope) {
-        *scope->Tail = call;
-        scope->Tail = &call->Next;
-        accepted = TRUE;
-    } else if (xpReinitDriver == driver) {
-        *xpReinitTail = call;
-        xpReinitTail = &call->Next;
+        if (!boot || scope->BootAllowed) {
+            xpInsertReinit(&scope->Head, &scope->Tail, call);
+            accepted = TRUE;
+        }
+    } else if (xpReinitDriver == driver && (!boot || xpReinitRunningBoot)) {
+        if (boot) xpInsertReinit(&xpReinitActive, NULL, call);
+        else xpInsertReinit(&xpReinitDeferred, &xpReinitTail, call);
         accepted = TRUE;
     }
     xpReinitUnlock(token);
     if (!accepted) xpReinitFree(call);
 }
 
+static VOID xpQueueReinit(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVOID context)
+{
+    xpRegisterReinit(driver, routine, context, FALSE);
+}
+
+static VOID xpQueueBootReinit(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVOID context)
+{
+    xpRegisterReinit(driver, routine, context, TRUE);
+}
+
 /* The caller holds the lock. Keep both lists in registration order.
  * A NULL driver list takes all calls. */
-static WK_XP_REINIT_CALL *xpTakeReinit(PDRIVER_OBJECT const *drivers, unsigned driverCount)
+static WK_XP_REINIT_CALL *xpTakeReinit(PDRIVER_OBJECT const *drivers,
+                                      unsigned driverCount, BOOLEAN beforeStart)
 {
     WK_XP_REINIT_CALL *calls = NULL, **tail = &calls;
     WK_XP_REINIT_CALL **link = &xpReinitDeferred;
-    if (!drivers) {
+    if (!drivers && !beforeStart) {
         calls = xpReinitDeferred;
         xpReinitDeferred = NULL;
         xpReinitTail = &xpReinitDeferred;
@@ -75,9 +116,16 @@ static WK_XP_REINIT_CALL *xpTakeReinit(PDRIVER_OBJECT const *drivers, unsigned d
     }
     while (*link) {
         WK_XP_REINIT_CALL *call = *link;
+        WK_XP_REINIT_CALL *boot = NULL;
         unsigned i;
-        for (i = 0; i < driverCount && drivers[i] != call->Driver; ++i) ;
-        if (i == driverCount) {
+        for (i = 0; drivers && i < driverCount && drivers[i] != call->Driver; ++i) ;
+        if (beforeStart && !call->Boot) {
+            /* Only this driver's boot registration orders its normal pass. */
+            for (boot = xpReinitDeferred; boot && boot->Boot; boot = boot->Next)
+                if (boot->Driver == call->Driver) break;
+        }
+        if ((drivers && i == driverCount) ||
+            (beforeStart && (call->Boot || (boot && boot->Boot)))) {
             link = &call->Next;
         } else {
             *link = call->Next;
@@ -100,19 +148,33 @@ static VOID xpFreeReinit(WK_XP_REINIT_CALL *call)
 }
 
 /* Keep calls that have yet to run visible to the driver's teardown. */
-static VOID xpRunReinit(WK_XP_REINIT_CALL **head, BOOLEAN shared)
+static VOID xpRunReinit(WK_XP_REINIT_CALL **head, WK_XP_REINIT_CALL ***tail)
 {
     ULONG token = xpReinitLock();
     while (*head) {
         WK_XP_REINIT_CALL *call = *head;
         ULONG count = ++call->Driver->DriverExtension->Count;
+        BOOLEAN returned = FALSE;
         *head = call->Next;
-        if (shared) xpReinitDriver = call->Driver;
+        if (tail) {
+            if (!*head) *tail = head;
+        } else {
+            xpReinitDriver = call->Driver;
+            xpReinitRunningBoot = call->Boot;
+        }
         xpReinitUnlock(token);
-        call->Routine(call->Driver, call->Context, count);
-        xpReinitFree(call);
-        token = xpReinitLock();
-        if (shared) xpReinitDriver = NULL;
+        WK_REINIT_TRY {
+            call->Routine(call->Driver, call->Context, count);
+            returned = TRUE;
+        } WK_REINIT_FINALLY {
+            xpReinitFree(call);
+            token = xpReinitLock();
+            if (!tail) {
+                xpReinitDriver = NULL;
+                xpReinitRunningBoot = FALSE;
+            }
+            if (!returned) xpReinitUnlock(token);
+        }
     }
     xpReinitUnlock(token);
 }
@@ -146,9 +208,11 @@ static VOID xpDropReinit(PDRIVER_OBJECT driver)
     xpFreeReinit(removed);
 }
 
-static VOID xpPushReinitScope(WK_XP_REINIT_SCOPE *scope, PDRIVER_OBJECT driver)
+static VOID xpPushReinitScope(WK_XP_REINIT_SCOPE *scope, PDRIVER_OBJECT driver,
+                             BOOLEAN bootAllowed)
 {
     scope->Driver = driver;
+    scope->BootAllowed = bootAllowed;
     scope->Head = NULL;
     scope->Tail = &scope->Head;
     scope->Next = xpReinitScopes;
@@ -162,27 +226,50 @@ static VOID xpPopReinitScope(WK_XP_REINIT_SCOPE *scope)
     *link = scope->Next;
 }
 
+/* The lock is held. Defer the uncalled entries if a callback unwound. */
+static VOID xpEndReinitPass(VOID)
+{
+    if (xpReinitActive) {
+        WK_XP_REINIT_CALL **tail;
+        for (tail = &xpReinitActive; *tail; tail = &(*tail)->Next) ;
+        *tail = xpReinitDeferred;
+        if (!xpReinitDeferred) xpReinitTail = tail;
+        xpReinitDeferred = xpReinitActive;
+        xpReinitActive = NULL;
+    }
+    xpReinitPassing = FALSE;
+}
+
 static NTSTATUS xpRunEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
     WK_XP_REINIT_SCOPE scope;
     NTSTATUS status;
     ULONG token = xpReinitLock();
-    BOOLEAN overlapping = xpReinitPassing;
-    xpPushReinitScope(&scope, driver);
+    BOOLEAN overlapping = xpReinitPassing, returned = FALSE;
+    xpPushReinitScope(&scope, driver, (BOOLEAN)(xpReinitStartupDepth != 0));
     xpReinitUnlock(token);
 
-    status = entry(driver, path);
-    token = xpReinitLock();
-    xpPopReinitScope(&scope);
+    WK_REINIT_TRY {
+        status = entry(driver, path);
+        returned = TRUE;
+    } WK_REINIT_FINALLY {
+        token = xpReinitLock();
+        xpPopReinitScope(&scope);
+        if (!returned) {
+            xpReinitUnlock(token);
+            xpFreeReinit(scope.Head);
+        }
+    }
     if (!NT_SUCCESS(status)) {
         xpReinitUnlock(token);
         xpFreeReinit(scope.Head);
         return status;
     }
-    if (overlapping || xpReinitPassing) {
-        if (scope.Head) {
-            *xpReinitTail = scope.Head;
-            xpReinitTail = scope.Tail;
+    if (scope.BootAllowed || overlapping || xpReinitPassing) {
+        while (scope.Head) {
+            WK_XP_REINIT_CALL *call = scope.Head;
+            scope.Head = call->Next;
+            xpInsertReinit(&xpReinitDeferred, &xpReinitTail, call);
         }
         xpReinitUnlock(token);
         return status;
@@ -190,10 +277,13 @@ static NTSTATUS xpRunEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUNI
     xpReinitActive = scope.Head;
     xpReinitPassing = TRUE;
     xpReinitUnlock(token);
-    xpRunReinit(&xpReinitActive, TRUE);
-    token = xpReinitLock();
-    xpReinitPassing = FALSE;
-    xpReinitUnlock(token);
+    WK_REINIT_TRY {
+        xpRunReinit(&xpReinitActive, NULL);
+    } WK_REINIT_FINALLY {
+        token = xpReinitLock();
+        xpEndReinitPass();
+        xpReinitUnlock(token);
+    }
     return status;
 }
 
@@ -206,24 +296,18 @@ static BOOLEAN xpTestReinitPassing;
 static NTSTATUS xpRunTestEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
     WK_XP_REINIT_SCOPE scope;
-    WK_XP_REINIT_CALL *calls;
     NTSTATUS status;
-    ULONG pass, token = xpReinitLock();
+    ULONG token = xpReinitLock();
     BOOLEAN overlapping = xpReinitPassing || xpTestReinitPassing;
-    xpPushReinitScope(&scope, driver);
+    xpPushReinitScope(&scope, driver, TRUE);
     xpReinitUnlock(token);
     status = entry(driver, path);
     token = xpReinitLock();
     if (NT_SUCCESS(status) && !overlapping && !xpReinitPassing && !xpTestReinitPassing) {
         xpTestReinitPassing = TRUE;
-        for (pass = 0; pass <= WK_XP_REINIT_MAX_PASSES && scope.Head; ++pass) {
-            calls = scope.Head;
-            scope.Head = NULL;
-            scope.Tail = &scope.Head;
-            xpReinitUnlock(token);
-            xpRunReinit(&calls, FALSE);
-            token = xpReinitLock();
-        }
+        xpReinitUnlock(token);
+        xpRunReinit(&scope.Head, &scope.Tail);
+        token = xpReinitLock();
         xpTestReinitPassing = FALSE;
     }
     /* Any calls still deferred here belong to this temporary driver. */
@@ -234,30 +318,66 @@ static NTSTATUS xpRunTestEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, 
 }
 #endif
 
-static VOID xpFlushReinitFor(PDRIVER_OBJECT const *drivers, unsigned driverCount)
+static VOID xpFlushReinitFor(PDRIVER_OBJECT const *drivers, unsigned driverCount,
+                             BOOLEAN beforeStart)
 {
-    WK_XP_REINIT_CALL *excess = NULL;
-    ULONG pass, token = xpReinitLock();
+    ULONG token = xpReinitLock();
     if (xpReinitPassing) {
         xpReinitUnlock(token);
         return;
     }
     xpReinitPassing = TRUE;
-    for (pass = 0; pass < WK_XP_REINIT_MAX_PASSES; ++pass) {
-        xpReinitActive = xpTakeReinit(drivers, driverCount);
-        if (!xpReinitActive) break;
+    WK_REINIT_TRY {
+        for (;;) {
+            xpReinitActive = xpTakeReinit(drivers, driverCount, beforeStart);
+            if (!xpReinitActive) break;
+            xpReinitUnlock(token);
+            WK_REINIT_TRY {
+                xpRunReinit(&xpReinitActive, NULL);
+            } WK_REINIT_FINALLY {
+                token = xpReinitLock();
+            }
+        }
+    } WK_REINIT_FINALLY {
+        xpEndReinitPass();
         xpReinitUnlock(token);
-        xpRunReinit(&xpReinitActive, TRUE);
-        token = xpReinitLock();
     }
-    if (pass == WK_XP_REINIT_MAX_PASSES) excess = xpTakeReinit(drivers, driverCount);
-    xpReinitPassing = FALSE;
-    xpReinitUnlock(token);
-    xpFreeReinit(excess);
 }
 
-static VOID xpFlushReinit(VOID)
+static VOID xpFlushBeforeStartFor(PDRIVER_OBJECT const *drivers, unsigned driverCount)
 {
-    xpFlushReinitFor(NULL, 0);
+    xpFlushReinitFor(drivers, driverCount, TRUE);
 }
+
+static VOID xpBeginStartup(VOID)
+{
+    ULONG token = xpReinitLock();
+    ++xpReinitStartupDepth;
+    xpReinitUnlock(token);
+}
+
+static VOID xpEndStartupFor(PDRIVER_OBJECT const *drivers, unsigned driverCount)
+{
+    ULONG token = xpReinitLock();
+    if (!xpReinitStartupDepth) {
+        xpReinitUnlock(token);
+        return;
+    }
+    --xpReinitStartupDepth;
+    if (xpReinitPassing) {
+        WK_XP_REINIT_CALL *calls = xpTakeReinit(drivers, driverCount, FALSE);
+        while (calls) {
+            WK_XP_REINIT_CALL *call = calls;
+            calls = call->Next;
+            xpInsertReinit(&xpReinitActive, NULL, call);
+        }
+        xpReinitUnlock(token);
+        return;
+    }
+    xpReinitUnlock(token);
+    xpFlushReinitFor(drivers, driverCount, FALSE);
+}
+
+#undef WK_REINIT_TRY
+#undef WK_REINIT_FINALLY
 #endif

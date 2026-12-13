@@ -17,6 +17,15 @@
  *   GATETEST interfaces <guid> [all]      the interfaces of a class
  *   GATETEST nodes                        the nodes stage 2 hosts
  *   GATETEST remove <device id>           a node removed safely
+ *   GATETEST stream <name> read|write <frames> <bytes> [now|<ms>|hold] [past] [input] [bad]
+ *                                         IOCTL_KS_READ_STREAM or _WRITE_STREAM with this program's own
+ *                                         header array and frames (record 0029 section 3.12); prints
+ *                                         STREAM PASS / STREAM FAIL lines
+ *   GATETEST streamkernel <name>          a frame at a system address: refused by the gateway (87)
+ *   GATETEST streamaccess <name>          a read on a handle opened for writing only: refused (5)
+ *   GATETEST childstream <name>           a child process blocks in a held stream read and ends
+ *                                         (ExitProcess from a second thread); then a read works again
+ *   GATETEST streamexit <name>            the child side of childstream (started by it, not by hand)
  * The names are what follows \\.\ in a CreateFile on Windows 98.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
@@ -30,6 +39,30 @@
 #define WKGATE_FILL  ((0x22UL << 16) | (0x8C1UL << 2) | 2)
 #define WKGATE_TIMER ((0x22UL << 16) | (0x8C2UL << 2) | 0)
 #define WKGATE_HOLD  ((0x22UL << 16) | (0x8C3UL << 2) | 0)
+/* XP DDK inc/crt/ks.h: METHOD_NEITHER, read and write access */
+#define KS_READ_STREAM  ((0x2FUL << 16) | (1UL << 14) | (0x005UL << 2) | 3)
+#define KS_WRITE_STREAM ((0x2FUL << 16) | (2UL << 14) | (0x004UL << 2) | 3)
+
+/* KSSTREAM_HEADER, x86 layout, 48 bytes (gate_drv.c has the same). */
+typedef struct {
+    DWORD Size, TypeSpecificFlags;
+    LONGLONG PresentationTime;
+    DWORD Numerator, Denominator;
+    LONGLONG Duration;
+    DWORD FrameExtent, DataUsed;
+    void *Data;
+    DWORD OptionsFlags;
+} STREAM_HEADER;
+
+#define REPORT_USER_MODE       0x01UL
+#define REPORT_ARRAY_LOCKED    0x02UL
+#define REPORT_FRAME_LOCKED    0x04UL
+#define REPORT_OUTSIDE_ASKED   0x08UL
+#define REPORT_OUTSIDE_REFUSED 0x10UL
+#define REPORT_PENDED          0x20UL
+#define REPORT_TAG             0x57470000UL
+#define STREAM_MAX             16
+#define STREAM_GAP             0x3000UL   /* two pages at least between frames, none of them locked */
 
 static char self[MAX_PATH];
 
@@ -119,6 +152,93 @@ static void hex(const unsigned char *p, DWORD n)
     DWORD i;
     for (i = 0; i < n; ++i) printf("%02x", p[i]);
     printf("\n");
+}
+
+static int failures;
+
+static void verdict(int pass, const char *what, DWORD value)
+{
+    printf("STREAM %s %s (%08lx)\n", pass ? "PASS" : "FAIL", what, value);
+    if (!pass) ++failures;
+}
+
+/* when: 0 at once, -1 held, else ms. Each frame sits in its own pages with
+ * unlocked pages between, the first at a page offset of 800h, so frames
+ * cross page boundaries. */
+static int streamRun(HANDLE h, BOOL read, DWORD count, DWORD bytes, LONGLONG when, BOOL past, BOOL input, BOOL bad,
+                     DWORD *error)
+{
+    STREAM_HEADER headers[STREAM_MAX];
+    DWORD stride = (bytes + STREAM_GAP + 0xFFF) & ~0xFFFUL, got = 0xFFFFFFFF, i, j, start, took, want;
+    unsigned char *base;
+    BOOL ok;
+    void *frames[STREAM_MAX];
+    if (!count || count > STREAM_MAX || !bytes || bytes > 0x100000UL) {
+        printf("stream: FAIL frames 1 to %u of 1 to 1048576 bytes\n", STREAM_MAX);
+        return 2;
+    }
+    base = VirtualAlloc(NULL, count * stride + 0x1000, MEM_COMMIT, PAGE_READWRITE);
+    if (!base) {
+        printf("stream: VirtualAlloc error %lu\n", GetLastError());
+        return 2;
+    }
+    memset(base, '.', count * stride + 0x1000);   /* every page present, the unlocked ones too */
+    memset(headers, 0, sizeof(headers));
+    for (i = 0; i < count; ++i) {
+        headers[i].Size = sizeof(STREAM_HEADER);
+        headers[i].FrameExtent = bytes;
+        headers[i].Data = frames[i] = base + 0x800 + i * stride;
+        if (!read) {
+            headers[i].DataUsed = bytes;
+            memset(headers[i].Data, 'W', bytes);
+            if (bad && i == count - 1) ((unsigned char *)headers[i].Data)[bytes / 2] = 'X';
+        }
+    }
+    headers[0].Duration = when;
+    if (past) headers[0].TypeSpecificFlags = 1;
+    want = count * sizeof(STREAM_HEADER);
+    start = GetTickCount();
+    if (input) ok = DeviceIoControl(h, read ? KS_READ_STREAM : KS_WRITE_STREAM, headers, want, NULL, 0, &got, NULL);
+    else ok = DeviceIoControl(h, read ? KS_READ_STREAM : KS_WRITE_STREAM, NULL, 0, headers, want, &got, NULL);
+    took = GetTickCount() - start;
+    *error = ok ? 0 : GetLastError();
+    printf("stream %s %lu x %lu (%s, %s): %s, error %lu, %lu bytes, after %lu ms\n", read ? "read" : "write", count,
+        bytes, input ? "input array" : "output array", when == 0 ? "now" : when == -1 ? "held" : "timed",
+        ok ? "completed" : "failed", *error, got, took);
+    if (ok && read) {
+        for (i = 0; i < count; ++i) {
+            DWORD same = 0;
+            const unsigned char *d = frames[i];
+            verdict(headers[i].Data == frames[i] && headers[i].Size == sizeof(STREAM_HEADER) &&
+                    headers[i].FrameExtent == bytes, "header's own fields kept", (DWORD)headers[i].Data);
+            for (j = 0; j < bytes; ++j) if (d[j] == (unsigned char)('a' + i)) ++same;
+            printf("stream header %lu: DataUsed %lu, OptionsFlags %08lx, %lu of %lu bytes '%c', byte before %02x, after %02x\n",
+                i, headers[i].DataUsed, headers[i].OptionsFlags, same, bytes, 'a' + (int)i, d[-1], d[bytes]);
+            verdict(same == bytes && d[-1] == '.' && d[bytes] == '.', "frame written in place, nothing around it", same);
+            verdict(headers[i].DataUsed == bytes, "DataUsed written back to the program's header", headers[i].DataUsed);
+            want = REPORT_TAG | REPORT_USER_MODE | REPORT_ARRAY_LOCKED | REPORT_FRAME_LOCKED;
+            verdict((headers[i].OptionsFlags & want) == want, "UserMode IRP, array and frame probed by the driver",
+                headers[i].OptionsFlags);
+            verdict(!(headers[i].OptionsFlags & REPORT_PENDED) == (when == 0), "pended as asked", headers[i].OptionsFlags);
+        }
+        if (past) verdict((headers[0].OptionsFlags & (REPORT_OUTSIDE_ASKED | REPORT_OUTSIDE_REFUSED)) ==
+                          (REPORT_OUTSIDE_ASKED | REPORT_OUTSIDE_REFUSED),
+                          "a probe past the locked frame refused", headers[0].OptionsFlags);
+        verdict(got == count * sizeof(STREAM_HEADER), "count is the array's length", got);
+    }
+    if (when > 0 && when != -1) verdict(ok && took + 500 >= (DWORD)when, "timed read waited past the time", took);
+    VirtualFree(base, 0, MEM_RELEASE);
+    return ok ? 0 : 1;
+}
+
+static DWORD WINAPI exitLater(LPVOID context)
+{
+    (void)context;
+    Sleep(3000);
+    printf("child: second thread ending the process with the stream read held\n");
+    fflush(stdout);
+    ExitProcess(0);
+    return 0;
 }
 
 int main(int argc, char **argv)
@@ -351,7 +471,97 @@ int main(int argc, char **argv)
         CloseHandle(h);
         return 0;
     }
+    if (!stricmp(what, "stream") && argc > 5 && (!stricmp(argv[3], "read") || !stricmp(argv[3], "write"))) {
+        BOOL read = !stricmp(argv[3], "read"), past = FALSE, input = FALSE, bad = FALSE;
+        LONGLONG when = 0;
+        DWORD error = 0;
+        int r;
+        for (i = 6; i < (DWORD)argc; ++i) {
+            if (!stricmp(argv[i], "past")) past = TRUE;
+            else if (!stricmp(argv[i], "input")) input = TRUE;
+            else if (!stricmp(argv[i], "bad")) bad = TRUE;
+            else if (!stricmp(argv[i], "hold")) when = -1;
+            else if (!stricmp(argv[i], "now")) when = 0;
+            else if (argv[i][0] >= '0' && argv[i][0] <= '9') when = strtoul(argv[i], NULL, 0);
+            else {
+                printf("STREAM FAIL unknown option %s\n", argv[i]);
+                return 1;
+            }
+        }
+        if ((h = gateOpen(argv[2], GENERIC_READ | GENERIC_WRITE)) == INVALID_HANDLE_VALUE) return 1;
+        r = streamRun(h, read, strtoul(argv[4], NULL, 0), strtoul(argv[5], NULL, 0), when, past, input, bad, &error);
+        if (bad) verdict(r == 1 && (error == 31 || error == 23), "a write whose frame the driver finds wrong fails (STATUS_DATA_ERROR: 31 through the 95 gateway, 23 on NT)", error);
+        else verdict(r == 0, read ? "stream read completed" : "stream write completed", error);
+        gateClose(h);
+        printf("STREAM RESULT %s (%d failure(s))\n", failures ? "FAIL" : "PASS", failures);
+        return failures ? 1 : 0;
+    }
+    if (!stricmp(what, "streamkernel") && argc > 2) {
+        STREAM_HEADER header;
+        memset(&header, 0, sizeof(header));
+        header.Size = sizeof(header);
+        header.FrameExtent = 4096;
+        header.Data = (void *)0xC0001000UL;
+        if ((h = gateOpen(argv[2], GENERIC_READ | GENERIC_WRITE)) == INVALID_HANDLE_VALUE) return 1;
+        got = 0;
+        if (DeviceIoControl(h, KS_READ_STREAM, NULL, 0, &header, sizeof(header), &got, NULL))
+            verdict(FALSE, "a frame at a system address refused", 0);
+        else verdict(GetLastError() == 87, "a frame at a system address refused (87)", GetLastError());
+        gateClose(h);
+        printf("STREAM RESULT %s (%d failure(s))\n", failures ? "FAIL" : "PASS", failures);
+        return failures ? 1 : 0;
+    }
+    if (!stricmp(what, "streamaccess") && argc > 2) {
+        DWORD error = 0;
+        int r;
+        if ((h = gateOpen(argv[2], GENERIC_WRITE)) == INVALID_HANDLE_VALUE) return 1;
+        streamRun(h, TRUE, 1, 4096, 0, FALSE, FALSE, FALSE, &error);
+        verdict(error == 5, "a read on a handle without read access refused (5)", error);
+        error = 0;
+        r = streamRun(h, FALSE, 1, 4096, 0, FALSE, FALSE, FALSE, &error);
+        verdict(r == 0, "a write on it completes", error);
+        gateClose(h);
+        printf("STREAM RESULT %s (%d failure(s))\n", failures ? "FAIL" : "PASS", failures);
+        return failures ? 1 : 0;
+    }
+    if (!stricmp(what, "streamexit") && argc > 2) {
+        DWORD id, error = 0;
+        if ((h = gateOpen(argv[2], GENERIC_READ | GENERIC_WRITE)) == INVALID_HANDLE_VALUE) return 1;
+        if (!CreateThread(NULL, 0, exitLater, NULL, 0, &id)) return 1;
+        printf("child: stream read held\n");
+        fflush(stdout);
+        streamRun(h, TRUE, 2, 6000, -1, FALSE, FALSE, FALSE, &error);
+        printf("child: FAIL the held stream read returned before the process ended (error %lu)\n", error);
+        return 3;
+    }
+    if (!stricmp(what, "childstream") && argc > 2) {
+        char line[MAX_PATH + 400];
+        STARTUPINFO si;
+        PROCESS_INFORMATION pi;
+        DWORD status = 1, error = 0, start, waited;
+        int r;
+        memset(&si, 0, sizeof(si));
+        si.cb = sizeof(si);
+        sprintf(line, "\"%s\" streamexit %s", self, argv[2]);
+        start = GetTickCount();
+        if (!CreateProcess(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+            printf("child: CreateProcess error %lu\n", GetLastError());
+            return 1;
+        }
+        waited = WaitForSingleObject(pi.hProcess, 60000);
+        GetExitCodeProcess(pi.hProcess, &status);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        verdict(waited == WAIT_OBJECT_0, "the child ended within 60 s with its stream read held", GetTickCount() - start);
+        verdict(status == 0, "the child ended by its second thread's ExitProcess", status);
+        if ((h = gateOpen(argv[2], GENERIC_READ | GENERIC_WRITE)) == INVALID_HANDLE_VALUE) return 1;
+        r = streamRun(h, TRUE, 2, 6000, 0, FALSE, FALSE, FALSE, &error);
+        verdict(r == 0, "a stream read after the child's end", error);
+        gateClose(h);
+        printf("STREAM RESULT %s (%d failure(s))\n", failures ? "FAIL" : "PASS", failures);
+        return failures ? 1 : 0;
+    }
     printf("usage: GATETEST version | echo | control | fill | timer | hold | holdclose | threads | two | reuse | child | childhold |"
-        " interfaces | nodes | remove (see gate_client.c)\n");
+        " interfaces | nodes | remove | stream | streamkernel | streamaccess | childstream (see gate_client.c)\n");
     return 2;
 }

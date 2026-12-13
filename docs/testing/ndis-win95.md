@@ -100,3 +100,32 @@ Host tests (`make check` on the build host, GCC, under Linux):
 Altered copies, each run and put back: the `Driver` check bypassed in `WkPnpEnumHandler` (the lifecycle test fails 1 check); the fallback to the one adapter's node taken out (`wkn95_test` fails 3); the qualifier's skip taken out (fails 13); the NUL-counted length not taken (fails 1).
 
 Not run: any guest. Task 6.3-R's reading on Windows 95 OSR2 is to show the value in the node's key and the adapter claimed; record 0030, section 7, lists the rest.
+
+## 8. The value in either form (question 990)
+
+Record 0030, sections 3.8 and 7. On Windows 95 retail (4.00.950), on QEMU, with two hosted PCI `e1000` adapters by the route A PCI guest rig of branch `wt/ndis6pci95` (record 0120 there), the package built with MSVC 6.0 at that branch's commit `67a6383631481b91406d697265d2575f3c68bf43` (`WINWDM.386` SHA-256 `c30f04c758be0e2ad7c695cbfa24c6ae1d9e083ea9f198e80013bbc6d46d8a66`, `WKNDIS.SYS` `d68e446c0d9380b5a39aa8a624f9851083bd836acb4b0c93bf4900f71ee258f0`, `WKNDIS6.SYS` `7fb63096eeb1612dcc8290f5135d61a1a7e798b1822f05597da1d7648ffd58d1`, `WKNDIS95.SYS` `a1fbacc0ee2420075d3683d730328667082477c94ce2a1091dd7571d4832280a`, the translator before question 990) and Windows 7's Intel PRO/1000 `E1G60I32.SYS` 8.4.1.1 (NDIS 6.0, the vendor's file, SHA-256 `677f7b32c7a45c26f2f0db67ffb526e9742e4b3a8beaea7b814cbca2f56d6d5a`) on QEMU `e1000`, the second adapter hot-added at slot 8 during Windows' set-up, both on one IRQ (the e1000 at slot 8 started first, so that the node bound to TCP/IP, `WKNDIS\ADAPTER\A7340395&525400123456`, is the host's adapter number 1, and the other node left without a driver), the network did not start: the logon was Windows' own, not the network's, and every ping failed at once with Winsock error 10043; one adapter passed, and two passed on OSR2. `WINWDM.386` had written `WkNdisAddress` into the installed node's software key.
+
+Diagnostic readings, single, on QEMU, with a copy of `WKNDIS95.SYS` built outside the tree that wrote what `NdisOpenConfiguration` and `NdisReadConfiguration` gave to the debug port (port E9h), the same two-adapter legs:
+
+- Retail: the configuration opened; `WkNdisAddress` asked as a string with the keyword in 16-bit characters: success, `NdisParameterString`, `Length` 13, `MaximumLength` 13, the bytes `525400123456` and a NUL in 8-bit characters; asked as an integer, `5449A840h`, and as a hexadecimal integer, `00123456h` (the low 32 bits of each); `DriverDesc` the same form, `Length` 23; either keyword given in 8-bit characters: `NDIS_STATUS_FAILURE`. The value was not taken (16-bit form only), the tree's nodes named two addresses, and the initialization failed with reason 2.
+- OSR2 (4.00.950B): `WkNdisAddress` as a string: `Length` 24, `MaximumLength` 26, 16-bit characters and a NUL not counted; `DriverDesc` `Length` 44; a keyword in 8-bit characters not found; the value taken and the adapter claimed (reason 0).
+
+The translator now takes the string in either form, told apart by its length in bytes (24 or 26 for 16-bit characters, 13 with the NUL for 8-bit ones, never an even length for those), by `Wkn95ValueAddress` (`src/ndis/wkn95.c`), reading no byte past `Length`, and takes no `Length` above `MaximumLength`.
+
+Host tests (`make check` on the build host, GCC, under Linux, the NSIS tests left out): `src/qa/wkn95_test.c`'s fake configuration gives the value in 8-bit characters as retail does, the NUL counted, and, in both forms, with `MaximumLength` the whole buffer and the byte after the string not a NUL; with two adapters' nodes each node's 8-bit value claims its own adapter by its number, exactly; the 8-bit forms of the values of 11 and 13 digits, the 8-bit form with the NUL not counted (12 bytes), and a `Length` above `MaximumLength` in either form claim nothing (reason 2); `Wkn95ValueAddress` takes 13 bytes of 8-bit characters and 24 and 26 bytes of 16-bit ones, upper and lower case, all six bytes compared, and refuses 0, 11, 12, 14, 22, 25 and 28 bytes, a 13th byte or character not a NUL (a 13th digit, or a NUL character whose high byte is not 0, included), a high byte not 0 in the 16-bit form, a bad digit in either form and no buffer, and gives the same answer with bytes that are not NULs after the length (the test's buffers run past it, so that no read beyond `Length` is shown by code inspection, not by the test). `wkn95_test: 2808 checks, 0 failures`; with the interrupt build `wkn95_test: 4211 checks, 0 failures`; `make check` ran to exit 0.
+
+Altered copies of `src/ndis/wkn95.c`, each outside the tree, built with the tree's test and run: the 8-bit form not taken (6 failures); a 13th byte of the 8-bit form taken without its NUL check (2 failures); 12 bytes taken as 8-bit characters (4 failures); the 16-bit form's high bytes not checked (1 failure); `MaximumLength` passed for the length (5 failures); a `Length` above `MaximumLength` taken (5 failures).
+
+The image: `build_msvc.py`'s group `ndis` with MSVC 6.0, `build_msvc: ndis done`; `scripts/check-imports.py`: `ok ...WKNDIS95.SYS: 23 imports, list wkndis95.sys.allow`, no import added. `WKNDIS95.SYS` SHA-256 `c04743b5b4bcaadac8e475413e837e548abdf6e7356a43f40336376f16bdb8dc`.
+
+Guest readings, single each, on QEMU, by the same rig and package but this `WKNDIS95.SYS` (an earlier build of the same change, which also took 12 bytes as 8-bit characters and did not compare `Length` with `MaximumLength`, read the same three legs with the same results):
+
+| System, leg | Result |
+|---|---|
+| Windows 95 retail, two `e1000` adapters on one IRQ | 23 of 23 checks: both adapters ready, TCP/IP bound to the node, pings of 32, 982 and 1472 bytes answered through adapter 1 (50 of 50 each, and 30 of 30 each after a disable and an enable restart), the WINWDM device-stack shutdown pass completed |
+| Windows 95 OSR2, two `e1000` adapters | 23 of 23 checks, as before |
+| Windows 95 retail, one `e1000` adapter | 21 of 21 checks, as before |
+
+The known symptom recurred in each of the three legs. Pings of 8000 bytes received 0 of 20 replies before the enable restart and 0 of 10 after it. The cause remains open.
+
+Not read: two adapters' nodes both installed on retail, each with its own value (the host test covers it); OSR1, OSR2.1 and OSR2.5.

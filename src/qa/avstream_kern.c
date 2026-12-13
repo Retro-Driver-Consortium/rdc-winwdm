@@ -18,6 +18,10 @@ POBJECT_TYPE *ExSemaphoreObjectType = &semaphoreType;
 unsigned AvsIrps;
 unsigned AvsFailIrpAt;
 unsigned AvsReferences;
+PVOID AvsWatchedObject;
+unsigned AvsWatchedReferences, AvsWatchedReleases;
+BOOLEAN AvsRefuseWatchedReference;
+VOID (*AvsWatchedLastRelease)(PVOID);
 unsigned AvsCacheWrites;
 unsigned AvsMapFaultAt;
 BOOLEAN AvsSemaphoreLimit;
@@ -151,6 +155,11 @@ NTSTATUS ObReferenceObjectByPointer(PVOID object, ACCESS_MASK mask, POBJECT_TYPE
     (void)type;
     (void)mode;
     if (!object) return STATUS_INVALID_PARAMETER;
+    if (object == AvsWatchedObject) {
+        assert(!mask && !type && mode == KernelMode);
+        if (AvsRefuseWatchedReference) return STATUS_OBJECT_TYPE_MISMATCH;
+        ++AvsWatchedReferences;
+    }
     ++AvsReferences;
     return STATUS_SUCCESS;
 }
@@ -158,20 +167,41 @@ NTSTATUS ObReferenceObjectByPointer(PVOID object, ACCESS_MASK mask, POBJECT_TYPE
 LONG ObDereferenceObject(PVOID object)
 {
     assert(object && AvsReferences);
-    return --AvsReferences;
+    --AvsReferences;
+    if (object == AvsWatchedObject) {
+        assert(AvsWatchedReferences > AvsWatchedReleases);
+        if (++AvsWatchedReleases == AvsWatchedReferences && AvsWatchedLastRelease)
+            AvsWatchedLastRelease(object);
+    }
+    return AvsReferences;
 }
 
 PDEVICE_OBJECT IoGetRelatedDeviceObject(PFILE_OBJECT file) { return file->DeviceObject; }
 
-static NTSTATUS builderDone(PDEVICE_OBJECT dev, PIRP irp, PVOID context)
+VOID ObReferenceObject(PVOID object)
 {
+    assert(ObReferenceObjectByPointer(object, 0, NULL, KernelMode) == STATUS_SUCCESS);
+}
+
+VOID AvsCompleteBuiltRequest(PIRP irp)
+{
+    PFILE_OBJECT file = irp->Tail.Overlay.OriginalFileObject;
     PKEVENT event = irp->UserEvent;
-    (void)dev;
-    (void)context;
+    BOOLEAN synchronousApi = (irp->Flags & IRP_SYNCHRONOUS_API) != 0;
     *irp->UserIosb = irp->IoStatus;
+    if (file) {
+        /* NT signals the file when no caller event was given. */
+        if (!event || (file->Flags & FO_SYNCHRONOUS_IO)) {
+            file->FinalStatus = irp->IoStatus.Status;
+            KeSetEvent(&file->Event, 0, FALSE);
+        }
+        ObDereferenceObject(file);
+    }
     IoFreeIrp(irp);
-    KeSetEvent(event, 0, FALSE);
-    return STATUS_MORE_PROCESSING_REQUIRED;
+    if (event) {
+        KeSetEvent(event, 0, FALSE);
+        if (file && !synchronousApi) ObDereferenceObject(event);
+    }
 }
 
 PIRP IoBuildSynchronousFsdRequest(ULONG major, PDEVICE_OBJECT device, PVOID buffer, ULONG bytes,
@@ -187,6 +217,7 @@ PIRP IoBuildSynchronousFsdRequest(ULONG major, PDEVICE_OBJECT device, PVOID buff
     irp->UserBuffer = buffer;
     irp->UserIosb = iosb;
     irp->UserEvent = event;
+    irp->BuiltRequest = TRUE;
     return irp;
 }
 
@@ -206,7 +237,7 @@ PIRP IoBuildDeviceIoControlRequest(ULONG code, PDEVICE_OBJECT device, PVOID in, 
     irp->UserBuffer = out;
     irp->UserIosb = iosb;
     irp->UserEvent = event;
-    IoSetCompletionRoutine(irp, builderDone, NULL, TRUE, TRUE, TRUE);
+    irp->BuiltRequest = TRUE;
     return irp;
 }
 
@@ -225,10 +256,48 @@ NTSTATUS ZwSetValueKey(HANDLE key, PUNICODE_STRING name, ULONG title, ULONG type
     return STATUS_SUCCESS;
 }
 
+NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, OBJECT_ATTRIBUTES *attrs)
+{
+    (void)key; (void)access; (void)attrs;
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING name, KEY_VALUE_INFORMATION_CLASS type,
+                         PVOID data, ULONG bytes, PULONG result)
+{
+    (void)key; (void)name; (void)type; (void)data; (void)bytes; (void)result;
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+PUNICODE_STRING AvsCreateName;
+HANDLE AvsCreateRoot;
+const HANDLE AvsCreateHandle = &AvsCreateRoot;
+NTSTATUS AvsCreateStatus = STATUS_NOT_SUPPORTED;
+
 NTSTATUS ZwCreateFile(PHANDLE result, ACCESS_MASK access, OBJECT_ATTRIBUTES *name, PIO_STATUS_BLOCK io,
                       PVOID size, ULONG attrs, ULONG share, ULONG disposition, ULONG options, PVOID ea, ULONG eaSize)
 {
-    (void)result; (void)access; (void)name; (void)io; (void)size; (void)attrs;
+    PUNICODE_STRING capture = AvsCreateName;
+    PUNICODE_STRING requested = name->ObjectName;
+    NTSTATUS status = AvsCreateStatus;
+    (void)access; (void)size; (void)attrs;
     (void)share; (void)disposition; (void)options; (void)ea; (void)eaSize;
-    return STATUS_NOT_SUPPORTED;
+    AvsCreateName = NULL;
+    AvsCreateStatus = STATUS_NOT_SUPPORTED;
+    AvsCreateRoot = name->RootDirectory;
+    if (capture) {
+        capture->Length = 0;
+        if (requested && requested->Length) {
+            if (!requested->Buffer) return STATUS_INVALID_PARAMETER;
+            if (requested->Length > capture->MaximumLength) return STATUS_BUFFER_TOO_SMALL;
+            capture->Length = requested->Length;
+            memcpy(capture->Buffer, requested->Buffer, capture->Length);
+        }
+    }
+    if (NT_SUCCESS(status)) {
+        *result = AvsCreateHandle;
+        io->Status = status;
+        io->Information = 0;
+    }
+    return status;
 }

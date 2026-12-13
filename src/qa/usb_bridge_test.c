@@ -11,9 +11,10 @@
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #define ISO_ERROR ((USBD_STATUS)0xc0030000)
-extern unsigned AvsReferences;
+extern unsigned AvsReferences, AvsIrps, AvsFailIrpAt;
 static WH_USBDEV usb;
 static WH_PDO pdo;
 static PIRP activeIrp;
@@ -23,6 +24,8 @@ static UC_FUNCTION_ISO *functionSchedule;
 static const UC_CLIENT *client;
 static UC_DEVINFO arrivalInfo = {.Id = 81, .Vid = 0x1234, .Pid = 0x5678};
 static unsigned arrivalMode, descriptorReads, starts, departures, retired, linkDeletes;
+static PDEVICE_OBJECT hcController, hcDeletePending;
+static unsigned hcRefused;
 static WH_PDO *arrivingPdo, *functionPdos[2];
 static unsigned functionStarts, functionDepartures, pnpRuns, linksCreated;
 static BOOLEAN failAudio, failVideoStart, withdrawVideo, pnpLocked;
@@ -109,7 +112,9 @@ BOOLEAN WhDriverIsFunction(WH_DRIVER *d, PCWSTR id)
 void WhLog(const char *format, ...)
 {
     static const char prefix[] = "host: composite USB UVC ";
+    static const char refused[] = "host: USBD_RegisterHcFilter refused";
     va_list args;
+    if (!strncmp(format, refused, sizeof(refused) - 1)) ++hcRefused;
     if (strncmp(format, prefix, sizeof(prefix) - 1)) return;
     va_start(args, format);
     vsnprintf(compositeHeader, sizeof(compositeHeader), format, args);
@@ -121,8 +126,35 @@ void WhPnpRun(void) { assert(pnpLocked); ++pnpRuns; }
 
 void WhAdoptDevice(PDRIVER_OBJECT owner, PDEVICE_OBJECT device)
 {
-    assert(pnpLocked && owner == WhBusDriver && device->DriverObject == WhHostDriver);
+    assert((pnpLocked || device->DeviceType == FILE_DEVICE_CONTROLLER) &&
+           owner == WhBusDriver && device->DriverObject == WhHostDriver);
     device->DriverObject = owner;
+    if (device->DeviceType == FILE_DEVICE_CONTROLLER) {
+        hcController = device;
+        device->StackSize = 1;
+    }
+}
+
+VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device)
+{
+    if (device == hcController && device->AttachedDevice) hcDeletePending = device;
+    else IoDeleteDevice(device);
+}
+
+PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
+{
+    PDEVICE_OBJECT below = IoAttachDeviceToDeviceStack(source, target);
+    if (below) source->StackSize = below->StackSize + 1;
+    return below;
+}
+
+VOID NTAPI WhIoDetachDevice(PDEVICE_OBJECT device)
+{
+    IoDetachDevice(device);
+    if (device == hcDeletePending) {
+        IoDeleteDevice(device);
+        hcDeletePending = NULL;
+    }
 }
 
 void WhPnpInitPciPdo(WH_PDO *unused, PUCHAR config)
@@ -819,22 +851,24 @@ static VOID isoTransfer(USBD_PIPE_HANDLE pipe)
     mode = 0;
 }
 
+static const GUID busGuid = {0xb1a96a13, 0x3de0, 0x4574, {0x9b, 1, 0xc0, 0x8f, 0xea, 0xb3, 0x18, 0xd6}};
+typedef struct {
+    USHORT Size, Version;
+    PVOID Context;
+    VOID (*Reference)(PVOID), (*Dereference)(PVOID);
+    VOID (*GetVersion)(PVOID, PUSBD_VERSION_INFORMATION, PULONG);
+    NTSTATUS (*Time)(PVOID, PULONG), (*IsoOut)(PVOID, PURB);
+    NTSTATUS (*Information)(PVOID, ULONG, PVOID, PULONG, PULONG);
+    BOOLEAN (*HighSpeed)(PVOID);
+} TEST_BUS;
+
 static VOID busInterface(void)
 {
-    static const GUID guid = {0xb1a96a13, 0x3de0, 0x4574, {0x9b, 1, 0xc0, 0x8f, 0xea, 0xb3, 0x18, 0xd6}};
-    struct {
-        USHORT Size, Version;
-        PVOID Context;
-        VOID (*Reference)(PVOID), (*Dereference)(PVOID);
-        VOID (*GetVersion)(PVOID, PUSBD_VERSION_INFORMATION, PULONG);
-        NTSTATUS (*Time)(PVOID, PULONG), (*IsoOut)(PVOID, PURB);
-        NTSTATUS (*Information)(PVOID, ULONG, PVOID, PULONG, PULONG);
-        BOOLEAN (*HighSpeed)(PVOID);
-    } bus;
+    TEST_BUS bus;
     IO_STACK_LOCATION stack = {0};
     USBD_VERSION_INFORMATION version;
     ULONG capabilities = 1, frame = 81;
-    stack.Parameters.QueryInterface.InterfaceType = &guid;
+    stack.Parameters.QueryInterface.InterfaceType = &busGuid;
     stack.Parameters.QueryInterface.Interface = &bus;
     stack.Parameters.QueryInterface.Size = sizeof(bus);
     stack.Parameters.QueryInterface.Version = 2;
@@ -943,7 +977,6 @@ static VOID arrivalRundown(void)
         K_Settle();
         assert(!arrivingPdo && retiredDevice->Deleted);
         if (i % 10 == 9) {
-            K_FreeDevices();
             assert(AvsReferences == references && !K_PoolLive() && !K_Violations);
             K_Shutdown();
             K_Init();
@@ -1761,11 +1794,45 @@ static BOOLEAN lowerFailConfiguration;
 static PIRP lowerTransfer;
 static char physicalHandle, physicalPipe;
 
+static NTSTATUS lowerBusTime(PVOID context, PULONG frame)
+{
+    assert(context == compositeParent.Pdo);
+    *frame = 1234;
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN lowerBusSpeed(PVOID context)
+{
+    assert(context == compositeParent.Pdo);
+    return TRUE;
+}
+
 NTSTATUS WhCallSync(PDEVICE_OBJECT target, PIRP irp)
 {
     NTSTATUS status = IoCallDriver(target, irp);
     assert(status != STATUS_PENDING && irp->Completed == 1);
     return irp->IoStatus.Status;
+}
+
+void WhDeferredRelease(ULONG resource) { (void)resource; }
+
+/* The URB the lower driver sees is the block's copy, not the caller's. */
+static unsigned ownedCalls;
+NTSTATUS WhCallOwned(PDEVICE_OBJECT target, PIRP irp, ULONG extra, WH_SYNC_FILL fill,
+    WH_SYNC_CLAIM claim, PVOID context)
+{
+    PVOID storage = calloc(1, extra ? extra : 1);
+    NTSTATUS status;
+    assert(storage);
+    fill(storage, IoGetNextIrpStackLocation(irp), context);
+    status = IoCallDriver(target, irp);
+    assert(status != STATUS_PENDING && irp->Completed == 1);
+    status = irp->IoStatus.Status;
+    claim(storage, context);
+    free(storage);
+    IoFreeIrp(irp);
+    ++ownedCalls;
+    return status;
 }
 
 static VOID cancelCompositeTransfer(PDEVICE_OBJECT device, PIRP irp)
@@ -1788,8 +1855,19 @@ static NTSTATUS lowerCompositeDispatch(PDEVICE_OBJECT device, PIRP irp)
     NTSTATUS status = STATUS_SUCCESS;
     assert(device == compositeParent.Pdo && !device->Deleted);
     if (stack->MajorFunction == IRP_MJ_PNP) {
+        TEST_BUS *bus = (TEST_BUS *)stack->Parameters.QueryInterface.Interface;
         assert(stack->MinorFunction == IRP_MN_QUERY_INTERFACE);
         ++lowerQueries;
+        if (stack->Parameters.QueryInterface.Version != 1) status = STATUS_NOT_SUPPORTED;
+        else {
+            assert(stack->Parameters.QueryInterface.InterfaceType == &busGuid &&
+                   stack->Parameters.QueryInterface.Size == sizeof(*bus));
+            bus->Size = sizeof(*bus);
+            bus->Version = 1;
+            bus->Context = device;
+            bus->Time = lowerBusTime;
+            bus->HighSpeed = lowerBusSpeed;
+        }
     } else {
         assert(stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_USB_SUBMIT_URB);
         switch (urb->UrbHeader.Function) {
@@ -1860,18 +1938,27 @@ static NTSTATUS NTAPI dispatchComposite(PDEVICE_OBJECT device, PIRP irp)
     return WhUsbCompositeDispatch(device->DeviceExtension, irp);
 }
 
+static PIRP compositeBusQuery(PDEVICE_OBJECT device, TEST_BUS *bus, USHORT version, NTSTATUS status)
+{
+    PIRP irp = K_NewIrp();
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
+    stack->MajorFunction = IRP_MJ_PNP;
+    stack->MinorFunction = IRP_MN_QUERY_INTERFACE;
+    stack->Parameters.QueryInterface.InterfaceType = &busGuid;
+    stack->Parameters.QueryInterface.Interface = bus;
+    stack->Parameters.QueryInterface.Size = sizeof(*bus);
+    stack->Parameters.QueryInterface.Version = version;
+    assert(IoCallDriver(device, irp) == status);
+    return irp;
+}
+
 static PIRP compositeSubmit(PDEVICE_OBJECT device, PURB urb, NTSTATUS status)
 {
     PIRP irp = K_NewIrp();
     PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
-    if (urb) {
-        stack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
-        stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_USB_SUBMIT_URB;
-        stack->Parameters.Others.Argument1 = urb;
-    } else {
-        stack->MajorFunction = IRP_MJ_PNP;
-        stack->MinorFunction = IRP_MN_QUERY_INTERFACE;
-    }
+    stack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
+    stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_USB_SUBMIT_URB;
+    stack->Parameters.Others.Argument1 = urb;
     assert(IoCallDriver(device, irp) == status);
     return irp;
 }
@@ -2039,13 +2126,32 @@ static void compositePaths(void)
     urb.UrbHeader.Function = URB_FUNCTION_CONTROL_TRANSFER;
     urb.UrbControlTransfer.SetupPacket[1] = USB_REQUEST_SET_CONFIGURATION;
     expect(compositeSubmit(video->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
-    expect(compositeSubmit(video->Self, NULL, STATUS_SUCCESS), STATUS_SUCCESS);
-    assert(lowerQueries == 1);
+    {
+        TEST_BUS bus = {0};
+        ULONG frame = 0;
+        expect(compositeBusQuery(video->Self, &bus, 2, STATUS_NOT_SUPPORTED), STATUS_NOT_SUPPORTED);
+        assert(!bus.Time && !bus.HighSpeed);
+        expect(compositeBusQuery(video->Self, &bus, 1, STATUS_SUCCESS), STATUS_SUCCESS);
+        assert(lowerQueries == 2 && bus.Size == sizeof(bus) && bus.Version == 1);
+        assert(bus.Context == compositeParent.Pdo && bus.HighSpeed(bus.Context));
+        assert(bus.Time(bus.Context, &frame) == STATUS_SUCCESS && frame == 1234);
+    }
     memset(&urb, 0, sizeof(urb));
     urb.UrbIsochronousTransfer.Hdr.Length = sizeof(urb.UrbIsochronousTransfer);
     urb.UrbHeader.Function = URB_FUNCTION_ISOCH_TRANSFER;
     urb.UrbIsochronousTransfer.PipeHandle = &physicalPipe;
     urb.UrbIsochronousTransfer.TransferFlags = USBD_TRANSFER_DIRECTION_IN;
+    expect(compositeSubmit(video->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    urb.UrbIsochronousTransfer.NumberOfPackets = 2;
+    expect(compositeSubmit(video->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    urb.UrbIsochronousTransfer.NumberOfPackets = 1;
+    urb.UrbIsochronousTransfer.PipeHandle = NULL;
+    expect(compositeSubmit(video->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    urb.UrbIsochronousTransfer.PipeHandle = &physicalPipe;
+    urb.UrbHeader.Length = FIELD_OFFSET(struct _URB_ISOCH_TRANSFER, NumberOfPackets);
+    expect(compositeSubmit(video->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    urb.UrbHeader.Length = sizeof(urb.UrbIsochronousTransfer);
+    assert(!lowerTransfer);
     pending = compositeSubmit(video->Self, &urb, STATUS_PENDING);
     assert(pending == lowerTransfer);
     K_CancelIrp(pending);
@@ -2116,6 +2222,339 @@ static void compositePaths(void)
     departComposite();
 }
 
+
+enum HC_ACTION { HcPass, HcFail, HcModify, HcPend, HcBadHandle, HcCancelInDispatch };
+
+static enum HC_ACTION hcAction;
+static PDEVICE_OBJECT hcLower, hcUpper, hcLowerNext, hcUpperNext;
+static PIRP hcOriginal, hcPending;
+static unsigned hcSeen[32], hcCount, hcCancelled;
+static BOOLEAN hcRemoving, hcRemoved;
+
+static NTSTATUS NTAPI hcBottom(PDEVICE_OBJECT device, PIRP irp)
+{
+    assert(device == hcController);
+    hcSeen[hcCount++] = 3;
+    return WhUsbHcDispatch(irp);
+}
+
+static VOID NTAPI hcCancel(PDEVICE_OBJECT device, PIRP irp)
+{
+    (void)device;
+    assert(irp == hcPending && irp->Cancel);
+    hcPending = NULL;
+    ++hcCancelled;
+    IoReleaseCancelSpinLock(irp->CancelIrql);
+    irp->IoStatus.Status = STATUS_CANCELLED;
+    irp->IoStatus.Information = 17;
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+}
+
+static NTSTATUS NTAPI hcLowerCompletion(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    (void)context;
+    assert(device == hcLower);
+    irp->IoStatus.Information = 52;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI hcFilterDispatch(PDEVICE_OBJECT device, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    PURB urb = stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_USB_SUBMIT_URB ?
+               stack->Parameters.Others.Argument1 : NULL;
+    BOOLEAN upper = device == hcUpper;
+    KIRQL old;
+
+    assert(irp != hcOriginal && stack->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL);
+    assert(irp->StackCount == (hcController->AttachedDevice->AttachedDevice ? hcUpper->StackSize : hcLower->StackSize) + 1);
+    hcSeen[hcCount++] = upper ? 1 : 2;
+    if (upper && hcAction == HcFail) {
+        irp->IoStatus.Status = STATUS_ACCESS_DENIED;
+        irp->IoStatus.Information = 31;
+        IoCompleteRequest(irp, IO_NO_INCREMENT);
+        return STATUS_ACCESS_DENIED;
+    }
+    if (upper && (hcAction == HcPend || hcAction == HcCancelInDispatch)) {
+        assert(!hcPending);
+        hcPending = irp;
+        IoAcquireCancelSpinLock(&old);
+        IoSetCancelRoutine(irp, hcCancel);
+        IoMarkIrpPending(irp);
+        IoReleaseCancelSpinLock(old);
+        if (hcAction == HcCancelInDispatch) K_CancelIrp(hcOriginal);
+        return STATUS_PENDING;
+    }
+    if (urb && urb->UrbHeader.Length >= sizeof(urb->UrbHeader)) {
+        assert(urb->UrbHeader.UsbdDeviceHandle == pdo.Self);
+        if (upper && hcAction == HcModify) urb->UrbHeader.Function = URB_FUNCTION_GET_CURRENT_FRAME_NUMBER;
+        if (!upper && hcAction == HcBadHandle) urb->UrbHeader.UsbdDeviceHandle = hcController;
+    }
+    if (upper) {
+        IoSkipCurrentIrpStackLocation(irp);
+        return IoCallDriver(hcUpperNext, irp);
+    }
+    IoCopyCurrentIrpStackLocationToNext(irp);
+    IoSetCompletionRoutine(irp, hcLowerCompletion, NULL, TRUE, TRUE, TRUE);
+    return IoCallDriver(hcLowerNext, irp);
+}
+
+static PIRP hcRequest(ULONG code, PVOID parameter, NTSTATUS immediate, BOOLEAN cancelled)
+{
+    NTSTATUS status;
+    hcOriginal = K_NewIrp();
+    IoSetNextIrpStackLocation(hcOriginal);
+    hcOriginal->Cancel = cancelled;
+    status = send(hcOriginal, code, parameter);
+    assert(status == immediate);
+    return hcOriginal;
+}
+
+static void hcExpect(NTSTATUS status, ULONG information)
+{
+    assert(hcOriginal->Completed == 1 && hcOriginal->IoStatus.Status == status &&
+           hcOriginal->IoStatus.Information == information && !AvsIrps);
+    K_FreeIrp(hcOriginal);
+    hcOriginal = NULL;
+}
+
+static void hcFinishPending(void)
+{
+    PIRP pending = hcPending;
+    KIRQL old;
+    assert(pending);
+    hcPending = NULL;
+    IoAcquireCancelSpinLock(&old);
+    assert(IoSetCancelRoutine(pending, NULL) == hcCancel);
+    IoReleaseCancelSpinLock(old);
+    pending->IoStatus.Status = STATUS_SUCCESS;
+    pending->IoStatus.Information = 64;
+    IoCompleteRequest(pending, IO_NO_INCREMENT);
+}
+
+static void hcRemoveThread(void *context)
+{
+    hcRemoving = TRUE;
+    if (context) {
+        WhUsbHcDetach(hcLower);
+        WhUsbHcDelete(hcUpper);
+    } else WhUsbBridgeStop(FALSE);
+    hcRemoved = TRUE;
+}
+
+static void hcFilterChain(void)
+{
+    static DRIVER_OBJECT filterDriver;
+    static const ULONG codes[] = {
+        IOCTL_INTERNAL_USB_GET_PORT_STATUS, IOCTL_INTERNAL_USB_RESET_PORT,
+        IOCTL_INTERNAL_USB_CYCLE_PORT, IOCTL_INTERNAL_USB_GET_BUS_INFO, 0
+    };
+    unsigned i, baseline = AvsReferences;
+    ULONG port = 0;
+    URB frame = {0};
+    WH_USBDEV otherUsb = {0};
+    WH_PDO otherPdo = {0};
+    PIRP irp;
+    PDEVICE_OBJECT hcd = hcController;
+    PDEVICE_OBJECT unattached;
+
+    assert(hcd && !hcd->Deleted && hcd->DeviceType == FILE_DEVICE_CONTROLLER &&
+           !(hcd->Flags & DO_DEVICE_INITIALIZING));
+    busDriver.MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = hcBottom;
+    filterDriver.MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = hcFilterDispatch;
+    hcLower = K_NewPdo(&filterDriver);
+    hcUpper = K_NewPdo(&filterDriver);
+    unattached = K_NewPdo(&filterDriver);
+    K_FailAttach = 1;
+    assert(!WhUsbHcAttach(hcLower, hcd) && !hcd->AttachedDevice);
+    K_FailAttach = 0;
+    hcLowerNext = WhUsbHcAttach(hcLower, hcd);
+    hcUpperNext = WhUsbHcAttach(hcUpper, hcd);
+    assert(hcLowerNext == hcd && hcUpperNext == hcLower);
+    assert(!WhUsbHcAttach(hcLower, hcd));
+    WhUsbHcDelete(hcd);
+    assert(!hcd->Deleted);
+    WhUsbRegisterHcFilter(pdo.Self, hcLower);
+    WhUsbRegisterHcFilter(hcd, unattached);
+    WhUsbRegisterHcFilter(hcd, NULL);
+    WhUsbRegisterHcFilter(NULL, hcUpper);
+    hcUpper->StackSize = 126;
+    assert(!WhUsbHcAttach(unattached, hcd));
+    WhUsbRegisterHcFilter(hcd, hcUpper);
+    assert(hcRefused == 5 && AvsReferences == baseline);
+    hcUpper->StackSize = hcLower->StackSize + 1;
+
+    AvsFailIrpAt = 1;
+    hcRequest(IOCTL_INTERNAL_USB_GET_PORT_STATUS, &port, STATUS_SUCCESS, FALSE);
+    hcExpect(STATUS_SUCCESS, 0);
+    assert(!hcCount && AvsFailIrpAt == 1 && port == (USBD_PORT_ENABLED | USBD_PORT_CONNECTED));
+    AvsFailIrpAt = 0;
+
+    irp = K_NewIrp();
+    IoGetNextIrpStackLocation(irp)->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
+    assert(IoCallDriver(hcd, irp) == STATUS_INVALID_DEVICE_REQUEST);
+    expect(irp, STATUS_INVALID_DEVICE_REQUEST);
+    hcCount = 0;
+    WhUsbRegisterHcFilter(hcd, hcLower);
+    WhUsbRegisterHcFilter(hcd, hcUpper);
+    WhUsbRegisterHcFilter(hcd, hcLower);
+    assert(AvsReferences == baseline + 1);
+
+    for (i = 0; i < sizeof(codes) / sizeof(codes[0]); ++i) {
+        hcRequest(codes[i], &port, STATUS_PENDING, FALSE);
+        hcExpect(i < 3 ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED, 52);
+        assert(hcCount == 3 && hcSeen[0] == 1 && hcSeen[1] == 2 && hcSeen[2] == 3);
+        hcCount = 0;
+    }
+
+    otherPdo.Usb = &otherUsb;
+    otherPdo.Self = K_NewPdo(NULL);
+    otherUsb.Pdo = &otherPdo;
+    otherUsb.Gone = TRUE;
+    hcOriginal = K_NewIrp();
+    IoSetNextIrpStackLocation(hcOriginal);
+    IoGetCurrentIrpStackLocation(hcOriginal)->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
+    IoGetCurrentIrpStackLocation(hcOriginal)->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_USB_GET_PORT_STATUS;
+    IoGetCurrentIrpStackLocation(hcOriginal)->Parameters.Others.Argument1 = &port;
+    assert(WhUsbInternalControl(&otherPdo, hcOriginal) == STATUS_PENDING);
+    hcExpect(STATUS_SUCCESS, 52);
+    assert(!port && hcCount == 3 && hcSeen[0] == 1 && hcSeen[1] == 2 && hcSeen[2] == 3);
+    hcCount = 0;
+    IoDeleteDevice(otherPdo.Self);
+
+    frame.UrbHeader.Length = sizeof(frame.UrbGetCurrentFrameNumber);
+    frame.UrbHeader.Function = 0xffff;
+    frame.UrbHeader.UsbdDeviceHandle = &port;
+    frame.UrbGetCurrentFrameNumber.FrameNumber = 19;
+
+    hcAction = HcFail;
+    hcRequest(IOCTL_INTERNAL_USB_SUBMIT_URB, &frame, STATUS_PENDING, FALSE);
+    hcExpect(STATUS_ACCESS_DENIED, 31);
+    assert(hcCount == 1 && hcSeen[0] == 1 && frame.UrbGetCurrentFrameNumber.FrameNumber == 19);
+
+    hcAction = HcModify;
+    hcCount = 0;
+    hcRequest(IOCTL_INTERNAL_USB_SUBMIT_URB, &frame, STATUS_PENDING, FALSE);
+    hcExpect(STATUS_SUCCESS, 52);
+    assert(hcCount == 3 && hcSeen[0] == 1 && hcSeen[1] == 2 && hcSeen[2] == 3);
+    assert(!frame.UrbGetCurrentFrameNumber.FrameNumber &&
+           frame.UrbHeader.UsbdDeviceHandle == &port);
+
+    hcAction = HcBadHandle;
+    hcRequest(IOCTL_INTERNAL_USB_SUBMIT_URB, &frame, STATUS_PENDING, FALSE);
+    hcExpect(STATUS_INVALID_PARAMETER, 52);
+    assert(frame.UrbHeader.UsbdDeviceHandle == &port);
+    hcAction = HcPass;
+    hcRequest(IOCTL_INTERNAL_USB_SUBMIT_URB, NULL, STATUS_PENDING, FALSE);
+    hcExpect(STATUS_INVALID_PARAMETER, 52);
+    frame.UrbHeader.Length = 2;
+    hcRequest(IOCTL_INTERNAL_USB_SUBMIT_URB, &frame, STATUS_PENDING, FALSE);
+    hcExpect(STATUS_INVALID_PARAMETER, 52);
+
+    hcCount = 0;
+    K_FailAllocAt = 1;
+    hcRequest(IOCTL_INTERNAL_USB_RESET_PORT, NULL, STATUS_INSUFFICIENT_RESOURCES, FALSE);
+    hcExpect(STATUS_INSUFFICIENT_RESOURCES, 0);
+    AvsFailIrpAt = 1;
+    hcRequest(IOCTL_INTERNAL_USB_RESET_PORT, NULL, STATUS_INSUFFICIENT_RESOURCES, FALSE);
+    hcExpect(STATUS_INSUFFICIENT_RESOURCES, 0);
+    hcRequest(IOCTL_INTERNAL_USB_RESET_PORT, NULL, STATUS_CANCELLED, TRUE);
+    hcExpect(STATUS_CANCELLED, 0);
+    assert(!hcCount && AvsReferences == baseline + 1);
+
+    hcAction = HcPend;
+    hcRequest(IOCTL_INTERNAL_USB_GET_PORT_STATUS, &port, STATUS_PENDING, FALSE);
+    assert(!hcOriginal->Completed && hcPending && hcCount == 1 &&
+           AvsIrps == 1 && AvsReferences == baseline + 3);
+    hcFinishPending();
+    hcExpect(STATUS_SUCCESS, 64);
+
+    hcRequest(IOCTL_INTERNAL_USB_GET_PORT_STATUS, &port, STATUS_PENDING, FALSE);
+    K_CancelIrp(hcOriginal);
+    assert(!hcPending && hcCancelled == 1 && hcCount == 2);
+    hcExpect(STATUS_CANCELLED, 17);
+
+    hcAction = HcCancelInDispatch;
+    hcRequest(IOCTL_INTERNAL_USB_GET_PORT_STATUS, &port, STATUS_PENDING, FALSE);
+    assert(!hcPending && hcCancelled == 2 && hcCount == 3);
+    hcExpect(STATUS_CANCELLED, 17);
+
+    hcAction = HcPend;
+    hcRequest(IOCTL_INTERNAL_USB_RESET_PORT, NULL, STATUS_PENDING, FALSE);
+    K_Spawn("HC filter unload", hcRemoveThread, hcd);
+    K_Settle();
+    assert(hcRemoving && !hcRemoved && !hcUpper->Deleted && hcLower->AttachedDevice == hcUpper);
+    WhUsbRegisterHcFilter(hcd, hcUpper);
+    assert(hcRefused == 6);
+    assert(!WhUsbHcAttach(unattached, hcd));
+    irp = K_NewIrp();
+    IoSetNextIrpStackLocation(irp);
+    assert(send(irp, IOCTL_INTERNAL_USB_RESET_PORT, NULL) == STATUS_DEVICE_BUSY);
+    expect(irp, STATUS_DEVICE_BUSY);
+    hcFinishPending();
+    hcExpect(STATUS_SUCCESS, 64);
+    K_Settle();
+    assert(hcRemoved && hcUpper->Deleted && !hcLower->AttachedDevice && AvsReferences == baseline + 1);
+    hcCount = 0;
+    hcAction = HcPass;
+    hcRequest(IOCTL_INTERNAL_USB_RESET_PORT, NULL, STATUS_PENDING, FALSE);
+    hcExpect(STATUS_SUCCESS, 52);
+    assert(hcCount == 2 && hcSeen[0] == 2 && hcSeen[1] == 3);
+
+    hcUpper = unattached;
+    hcUpperNext = WhUsbHcAttach(hcUpper, hcd);
+    assert(hcUpperNext == hcLower);
+    hcCount = 0;
+    hcRequest(IOCTL_INTERNAL_USB_RESET_PORT, NULL, STATUS_PENDING, FALSE);
+    hcExpect(STATUS_SUCCESS, 52);
+    assert(hcCount == 3 && hcSeen[0] == 1 && hcSeen[1] == 2 && hcSeen[2] == 3);
+    WhUsbHcDetach(hcLower);
+
+    WhUsbHcDelete(hcLower);
+    assert(!hcLower->Deleted && AvsReferences == baseline + 1);
+    WhUsbHcDetach(hcd);
+    WhUsbHcDelete(hcLower);
+    assert(hcLower->Deleted);
+    hcCount = 0;
+    hcRequest(IOCTL_INTERNAL_USB_RESET_PORT, NULL, STATUS_SUCCESS, FALSE);
+    hcExpect(STATUS_SUCCESS, 0);
+    assert(!hcCount && AvsReferences == baseline);
+    WhUsbHcDelete(unattached);
+}
+
+static void hcFilterShutdown(void)
+{
+    static DRIVER_OBJECT filterDriver;
+    unsigned baseline = AvsReferences;
+    PDEVICE_OBJECT hcd = hcController;
+    filterDriver.MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = hcFilterDispatch;
+    hcLower = K_NewPdo(&filterDriver);
+    hcUpper = K_NewPdo(&filterDriver);
+    hcLowerNext = WhUsbHcAttach(hcLower, hcd);
+    hcUpperNext = WhUsbHcAttach(hcUpper, hcd);
+    WhUsbRegisterHcFilter(hcd, hcUpper);
+    hcAction = HcPend;
+    hcRequest(IOCTL_INTERNAL_USB_RESET_PORT, NULL, STATUS_PENDING, FALSE);
+    hcRemoving = hcRemoved = FALSE;
+    K_Spawn("HC bridge shutdown", hcRemoveThread, NULL);
+    K_Settle();
+    assert(hcRemoving && !hcRemoved && !hcd->Deleted && hcPending && !hcOriginal->Completed);
+    assert(!WhUsbHcAttach(K_NewPdo(&filterDriver), hcd));
+    WhUsbRegisterHcFilter(hcd, hcUpper);
+    assert(hcRefused == 7);
+    hcFinishPending();
+    hcExpect(STATUS_SUCCESS, 64);
+    K_Settle();
+    assert(hcRemoved && AvsReferences + 1 == baseline && hcDeletePending == hcd);
+    WhUsbHcDetach(hcLower);
+    WhUsbHcDelete(hcUpper);
+    WhUsbHcDetach(hcd);
+    WhUsbHcDelete(hcLower);
+    assert(!hcDeletePending && hcd->Deleted);
+    assert(!WhUsbHcAttach(K_NewPdo(&filterDriver), hcd));
+    puts("usb_bridge_test: HC filter registration, routing, cancellation and rundown passed");
+}
+
 int main(void)
 {
     USBD_PIPE_HANDLE pipe;
@@ -2127,7 +2566,11 @@ int main(void)
     WhUsbBridgeInit();
     assert(WhUsbBridgeStart() == STATUS_OBJECT_NAME_NOT_FOUND && !AvsReferences);
     providerExtension.If = &bridge;
+    K_FailCreateDeviceAt = 1;
+    assert(WhUsbBridgeStart() == STATUS_INSUFFICIENT_RESOURCES && !AvsReferences && !hcController);
+    K_FailCreateDeviceAt = 0;
     assert(WhUsbBridgeStart() == STATUS_SUCCESS && WhUsbIso && AvsReferences == 1);
+    assert(WhUsbBridgeStart() == STATUS_SUCCESS && AvsReferences == 1);
     usb.Id = 8;
     usb.Pdo = &pdo;
     pdo.Usb = &usb;
@@ -2165,6 +2608,10 @@ int main(void)
     IoSetNextIrpStackLocation(irp);
     assert(send(irp, IOCTL_INTERNAL_USB_CYCLE_PORT, NULL) == STATUS_DEVICE_NOT_CONNECTED);
     expect(irp, STATUS_DEVICE_NOT_CONNECTED);
+    usb.Gone = FALSE;
+    hcFilterChain();
+    hcFilterShutdown();
+    assert(startBridge(&bridge));
     ExFreePool(usb.Config);
     arrivalRundown();
     K_Settle();

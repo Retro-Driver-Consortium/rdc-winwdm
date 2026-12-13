@@ -11,24 +11,52 @@
 #include <string.h>
 #include <ucontext.h>
 #include "vxd_host.h"
+#include "wdm600.h"
 #include "wdmsvc.h"
+#include "wdremovedbg.h"
 #include "wdmsd.h"
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
+#include "halbeep_test.h"
+
 /* ---------------------------------------------------------- the platform */
 
-static ULONG clockMs = 1000;
+static ULONG clockMs = 1000, vmmVersion = 0x0400;
+static KIRQL maskIrql;
+static ULONG masked;
+static ULONG physicalPages;
+static ULONGLONG pitTicks;
+ULONGLONG WK_CDECL WkPlatPerformanceTicks(VOID) { CHECK(masked); return pitTicks; }
+ULONG WkPlatPhysicalPages(VOID) { return physicalPages; }
+ULONG WkPlat31VmmVersion(VOID) { return vmmVersion; }
 static long blocksOut;
 static int allocationsLeft = -1;       /* -1: no limit */
 static char debugText[256];
+static NTSTATUS raisedStatus;
+static VOID NTAPI noteRaisedStatus(NTSTATUS status) { raisedStatus = status; }
+PVOID Wk600LookupBase(const char *name)
+{
+    return !strcmp(name, "ExRaiseStatus") ? (PVOID)noteRaisedStatus : NULL;
+}
+
+static ULONG wdmLevel = WK_WDM_IMPLEMENTED;
+ULONG WkPlat31WdmLevel(VOID) { return wdmLevel; }
 
 ULONG WkPlatMilliseconds(VOID) { return clockMs; }
 ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
 VOID WkPlatRequestPass(VOID) { }
 VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
-ULONG WkPlatDisable(VOID) { return 0; }
+ULONG WkPlatDisable(VOID)
+{
+    ULONG old;
+    if (beepActive) return beepTestDisable();
+    old = masked;
+    masked = 1;
+    maskIrql = WkIrql;
+    return old;
+}
 ULONG WkPlatTickCount(BOOLEAN *armed) { *armed = FALSE; return 0; }
 BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
 {
@@ -36,12 +64,27 @@ BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
     (void)clockAdvanced;
     return FALSE;
 }
-VOID WkPlatRestore(ULONG t) { (void)t; }
+VOID WkPlatRestore(ULONG t)
+{
+    if (beepActive) beepTestRestore(t);
+    else masked = t;
+}
 VOID WkPlatDebug(PCSTR text) { snprintf(debugText, sizeof(debugText), "%s", text); }
 VOID WkRegCloseKey(ULONG_PTR value) { (void)value; }
 static ULONG portValue = 0x44332211, portWrites, portLast;
-ULONG WkPlatPortRead(USHORT port, ULONG width) { CHECK(port == 0x3f8); return width == 1 ? portValue & 0xff : width == 2 ? portValue & 0xffff : portValue; }
-VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value) { CHECK(port == 0x3f8 && width); ++portWrites; portLast = value; }
+ULONG WkPlatPortRead(USHORT port, ULONG width)
+{
+    if (beepActive) { CHECK(width == 1); return beepTestRead(port); }
+    CHECK(port == 0x3f8);
+    return width == 1 ? portValue & 0xff : width == 2 ? portValue & 0xffff : portValue;
+}
+VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value)
+{
+    if (beepActive) { CHECK(width == 1); beepTestWrite(port, (UCHAR)value); return; }
+    CHECK(port == 0x3f8 && width);
+    ++portWrites;
+    portLast = value;
+}
 
 typedef struct { ucontext_t uc; void *stack; } CONTEXT_;
 PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
@@ -88,6 +131,8 @@ PMDL NTAPI WvIoAllocateMdl(PVOID address, ULONG length, BOOLEAN secondary, BOOLE
 }
 VOID NTAPI WvIoFreeMdl(PMDL mdl) { (void)mdl; }
 VOID NTAPI WvMmBuildMdlForNonPagedPool(PMDL mdl) { (void)mdl; }
+VOID NTAPI wkMmUnlockPages(PMDL mdl) { (void)mdl; }
+BOOLEAN WkMmLockMdl(PMDL mdl, BOOLEAN write) { (void)mdl; (void)write; return FALSE; }
 VOID WkPnpInvalidateRelations(PDEVICE_OBJECT pdo, DEVICE_RELATION_TYPE type) { (void)pdo; (void)type; }
 BOOLEAN WkUnicodeToAnsi(PCUNICODE_STRING s, PSTR t, ULONG bytes)
 {
@@ -116,15 +161,34 @@ static PVOID findIn(const WK_EXPORT *table, const char *name)
     for (; table->Name; ++table) if (!strcmp(table->Name, name)) return table->Address;
     return NULL;
 }
-static ULONG bugCode;
+static ULONG bugCode, poolType, poolTag, poolSize;
+static BOOLEAN hidePoolServices;
+static PVOID NTAPI taggedPool(POOL_TYPE type, SIZE_T size, ULONG tag)
+{
+    poolType = (ULONG)type;
+    poolTag = tag;
+    poolSize = (ULONG)size;
+    return WkPoolAllocate(size);
+}
 static VOID NTAPI bugCheck(ULONG code) { bugCode = code; }
+static BOOLEAN hideBugCheckEx;
+static ULONG powerBugChecks;
+static VOID NTAPI powerBugCheck(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d)
+{
+    ++powerBugChecks;
+    CHECK(code == 0xa0 && a == 2 && b == 0x20078 && c == 0 && d == 0);
+}
 PVOID WkLoaderLookup(const char *module, const char *name)
 {
     PVOID p;
     if (!strcmp(module, "hal.dll")) return !strcmp(name, "HalOnly") ? (PVOID)&portValue : NULL;
     if (!strcmp(name, "IoGetDeviceProperty")) return (PVOID)getProperty;
     if (!strcmp(name, "KeBugCheck")) return (PVOID)bugCheck;
+    if (!strcmp(name, "KeBugCheckEx")) return hideBugCheckEx ? NULL : (PVOID)powerBugCheck;
+    if (!strcmp(name, "ExAllocatePoolWithTag")) return hidePoolServices ? NULL : (PVOID)taggedPool;
+    if (!strcmp(name, "ExFreePool")) return hidePoolServices ? NULL : (PVOID)WkPoolFree;
     if (!(p = findIn(WkSchedExports, name)) && !(p = findIn(WkObjectExports, name)) && !(p = findIn(WkIoExports, name)) &&
+        !(p = findIn(WkControllerExports, name)) &&
         !(p = findIn(WkWdmExports, name))) p = findIn((const WK_EXPORT *)WkSvcExports, name);
     return p;
 }
@@ -182,32 +246,46 @@ static PDEVICE_OBJECT makeDevice(const char *name)
 typedef VOID (*LOCK_INIT)(PIO_REMOVE_LOCK, ULONG, ULONG, ULONG, ULONG);
 typedef NTSTATUS (*LOCK_ACQUIRE)(PIO_REMOVE_LOCK, PVOID, PCSTR, ULONG, ULONG);
 typedef VOID (*LOCK_RELEASE)(PIO_REMOVE_LOCK, PVOID, ULONG);
-static IO_REMOVE_LOCK lock;
+static struct {
+    IO_REMOVE_LOCK Lock;
+    WK_REMOVE_DEBUG Debug;
+} checkedLock;
+static ULONG_PTR removerRecord;
 static int removed;
+
 static VOID remover(PVOID context)
 {
-    (void)context;
-    CHECK(CALL(LOCK_ACQUIRE, "IoAcquireRemoveLockEx")(&lock, &lock, "", 1, sizeof(lock)) == STATUS_SUCCESS);
-    CALL(LOCK_RELEASE, "IoReleaseRemoveLockAndWaitEx")(&lock, &lock, sizeof(lock));
+    PIO_REMOVE_LOCK lock = context;
+    CHECK(CALL(LOCK_ACQUIRE, "IoAcquireRemoveLockEx")(lock, lock, "", 1, WK_REMOVE_CHECKED_SIZE)
+        == STATUS_SUCCESS);
+    removerRecord = (ULONG_PTR)checkedLock.Debug.Blocks;
+    CALL(LOCK_RELEASE, "IoReleaseRemoveLockAndWaitEx")(lock, lock, WK_REMOVE_CHECKED_SIZE);
     removed = 1;
 }
 
 static void removeLocks(void)
 {
+    PIO_REMOVE_LOCK lock = &checkedLock.Lock;
     PVOID thread;
-    CALL(LOCK_INIT, "IoInitializeRemoveLockEx")(&lock, 0, 0, 0, sizeof(lock));
-    CHECK(CALL(LOCK_ACQUIRE, "IoAcquireRemoveLockEx")(&lock, NULL, "", 1, sizeof(lock)) == STATUS_SUCCESS);
-    CHECK(WkSchedCreateThread(remover, NULL, &thread) == STATUS_SUCCESS);
+    CHECK((char *)&checkedLock.Debug == (char *)lock + WK_REMOVE_RETAIL_SIZE);
+    CALL(LOCK_INIT, "IoInitializeRemoveLockEx")(lock, 0, 0, 0, WK_REMOVE_CHECKED_SIZE);
+    CHECK(CALL(LOCK_ACQUIRE, "IoAcquireRemoveLockEx")(lock, NULL, "", 1, WK_REMOVE_CHECKED_SIZE)
+        == STATUS_SUCCESS);
+    CHECK(WkSchedCreateThread(remover, lock, &thread) == STATUS_SUCCESS);
     advance(50);
-    CHECK(!removed && lock.Common.Removed);
-    CHECK(CALL(LOCK_ACQUIRE, "IoAcquireRemoveLockEx")(&lock, NULL, "", 1, sizeof(lock)) == STATUS_DELETE_PENDING);
-    CALL(LOCK_RELEASE, "IoReleaseRemoveLockEx")(&lock, NULL, sizeof(lock));
+    CHECK(!removed && lock->Common.Removed && lock->Common.IoCount == 1);
+    CHECK(removerRecord && (ULONG_PTR)checkedLock.Debug.Blocks == removerRecord);
+    CHECK(CALL(LOCK_ACQUIRE, "IoAcquireRemoveLockEx")(lock, NULL, "", 1, WK_REMOVE_CHECKED_SIZE)
+        == STATUS_DELETE_PENDING);
+    CALL(LOCK_RELEASE, "IoReleaseRemoveLockEx")(lock, NULL, WK_REMOVE_CHECKED_SIZE);
     advance(20);
-    CHECK(removed);
+    CHECK(removed && !checkedLock.Debug.Blocks);
     WkObjectDereference(thread);
-    CALL(LOCK_INIT, "IoInitializeRemoveLockEx")(&lock, 0, 0, 0, sizeof(lock));
-    remover(NULL);                     /* nothing else held: no wait */
-    CHECK(lock.Common.IoCount == 0);
+    CALL(LOCK_INIT, "IoInitializeRemoveLockEx")(lock, 0, 0, 0, WK_REMOVE_RETAIL_SIZE);
+    CHECK(CALL(LOCK_ACQUIRE, "IoAcquireRemoveLockEx")(lock, lock, "", 1, WK_REMOVE_RETAIL_SIZE)
+        == STATUS_SUCCESS);
+    CALL(LOCK_RELEASE, "IoReleaseRemoveLockAndWaitEx")(lock, lock, WK_REMOVE_RETAIL_SIZE);
+    CHECK(lock->Common.IoCount == 0);
 }
 
 /* --------------------------------------------------------- device queues */
@@ -244,6 +322,21 @@ typedef BOOLEAN (*INSERT)(PKDEVICE_QUEUE, PKDEVICE_QUEUE_ENTRY);
 typedef BOOLEAN (*INSERT_KEY)(PKDEVICE_QUEUE, PKDEVICE_QUEUE_ENTRY, ULONG);
 typedef PKDEVICE_QUEUE_ENTRY (*REMOVE)(PKDEVICE_QUEUE);
 typedef PKDEVICE_QUEUE_ENTRY (*REMOVE_KEY)(PKDEVICE_QUEUE, ULONG);
+
+static void queueVersion(ULONG version, BOOLEAN windows95)
+{
+    KDEVICE_QUEUE q;
+    KDEVICE_QUEUE_ENTRY e[2];
+    vmmVersion = version;
+    CALL(VOID (*)(PKDEVICE_QUEUE), "KeInitializeDeviceQueue")(&q);
+    e[0].SortKey = 11;
+    e[1].SortKey = 22;
+    CHECK(!CALL(INSERT, "KeInsertDeviceQueue")(&q, &e[0]) && q.Busy && !e[0].Inserted);
+    CHECK(CALL(INSERT, "KeInsertDeviceQueue")(&q, &e[1]) && e[1].Inserted);
+    CHECK(e[0].SortKey == (windows95 ? 11 : 0) && e[1].SortKey == (windows95 ? 22 : 0));
+    CHECK(CALL(BOOLEAN (*)(PKDEVICE_QUEUE, PKDEVICE_QUEUE_ENTRY), "KeRemoveEntryDeviceQueue")(&q, &e[1]));
+    CHECK(maskIrql == (windows95 ? DISPATCH_LEVEL : PASSIVE_LEVEL) && WkIrql == PASSIVE_LEVEL);
+}
 
 static void queues(void)
 {
@@ -395,8 +488,9 @@ static void timers(void)
     ticks[0] = ticks[1] = ticks[2] = 0;
     deleteOnTick = 1;                  /* one routine deletes the other's device */
     advance(1000);
+    CHECK(!ticks[1] && blocksOut == before + 1);
     advance(2000);
-    CHECK(ticks[1] <= 1 && ticks[0] == 3 && ticks[2] == 3 && blocksOut == before + 1);
+    CHECK(!ticks[1] && ticks[0] == 3 && ticks[2] == 3 && blocksOut == before + 1);
     stopOnTick = 0;
     CALL(VOID (*)(PDEVICE_OBJECT), "IoStopTimer")(timed[2]);
     ticks[0] = ticks[2] = 0;
@@ -406,12 +500,20 @@ static void timers(void)
     CALL(VOID (*)(PDEVICE_OBJECT), "IoStartTimer")(timed[2]);
     advance(1100);
     CHECK(ticks[2] == 1);
-    CALL(VOID (*)(PDEVICE_OBJECT), "IoStopTimer")(timed[2]);
     CALL(VOID (*)(PDEVICE_OBJECT), "IoStopTimer")((PDEVICE_OBJECT)&driver);
     WvIoDeleteDevice(timed[0]);
+    CHECK(blocksOut == before - 1);
+
+    /* Keep the device alive so the timer entry and reference can be checked separately. */
+    WkObjectReference(timed[2]);
     WvIoDeleteDevice(timed[2]);
-    advance(1100);
-    CHECK(blocksOut == before - 3);    /* the three devices and their entries */
+    CHECK(blocksOut == before - 2 && WkIoExtra(timed[2])->Deleted);
+    CHECK(CALL(INIT_TIMER, "IoInitializeTimer")(timed[2], onTimer, NULL) == STATUS_INVALID_PARAMETER);
+    WkObjectDereference(timed[2]);
+    CHECK(blocksOut == before - 3);
+    clockMs += 1100;
+    WkSchedTick();
+    CHECK(WkSchedPass() && ticks[2] == 1 && blocksOut == before - 3);
 }
 
 /* ---------------------------------------------------------- share access */
@@ -448,6 +550,19 @@ typedef VOID (*INIT_NPAGED)(PNPAGED_LOOKASIDE_LIST, PVOID, PVOID, ULONG, SIZE_T,
 typedef PVOID (*TAKE)(PPAGED_LOOKASIDE_LIST);
 typedef VOID (*GIVE)(PPAGED_LOOKASIDE_LIST, PVOID);
 
+static PVOID NTAPI allocateEx(POOL_TYPE type, SIZE_T bytes, ULONG tag, PVOID list)
+{
+    CHECK(list != NULL);
+    return ownAllocate(type, bytes, tag);
+}
+
+static VOID NTAPI freeEx(PVOID block, PVOID list)
+{
+    PGENERAL_LOOKASIDE lookaside = list;
+    CHECK(lookaside->Tag == 7 && lookaside->ListHead.Depth == 0);
+    ownFree(block);
+}
+
 static void lookasides(void)
 {
     PAGED_LOOKASIDE_LIST p;
@@ -455,6 +570,7 @@ static void lookasides(void)
     PVOID blocks[6], again;
     long before = blocksOut;
     int i;
+    vmmVersion = 0x0403;
     CALL(INIT_PAGED, "ExInitializePagedLookasideList")(&p, (PVOID)ownAllocate, (PVOID)ownFree, 0, 100, 7, 0);
     for (i = 0; i < 6; ++i) blocks[i] = CALL(TAKE, "ExAllocateFromPagedLookasideList")(&p);
     CHECK(ownAllocations == 6);
@@ -465,13 +581,85 @@ static void lookasides(void)
     CALL(GIVE, "ExFreeToPagedLookasideList")(&p, again);
     CALL(VOID (*)(PPAGED_LOOKASIDE_LIST), "ExDeletePagedLookasideList")(&p);
     CHECK(ownFrees == 6 && blocksOut == before);
+    CHECK(p.L.TotalAllocates == 12 && p.L.AllocateMisses == 7 &&
+          p.L.TotalFrees == 7 && p.L.FreeMisses == 2 && !p.L.ListEntry.Flink);
+    CHECK(p.L.ListHead.Sequence == 10);
+    /* Use the Windows 2000 DDK field and callback contract on a miss. */
     memset(&n, 0xff, sizeof(n));
-    CALL(INIT_NPAGED, "ExInitializeNPagedLookasideList")(&n, NULL, NULL, 0, 1, 7, 2);
-    CHECK(n.L.Depth == 2 && n.L.Size >= sizeof(PVOID) && n.L.Type == NonPagedPool && n.L.Tag == 7 && !n.L.ListHead.Next && !n.Lock__ObsoleteButDoNotDelete);
+    CALL(INIT_NPAGED, "ExInitializeNPagedLookasideList")(&n, NULL, NULL, 0, 1, 7, 0);
+    CHECK(n.L.Depth == 4 && n.L.MaximumDepth == 256 && n.L.Size == 1 &&
+          n.L.Type == NonPagedPool && n.L.Tag == 7 && !n.L.ListHead.Next &&
+          n.Lock__ObsoleteButDoNotDelete == (KSPIN_LOCK)-1 && n.L.ListEntry.Flink);
     again = ((PVOID (*)(POOL_TYPE, SIZE_T, ULONG))n.L.Allocate)(n.L.Type, n.L.Size, n.L.Tag);
+    CHECK(again && poolType == NonPagedPool && poolTag == 7 && poolSize == 1);
     ((VOID (*)(PVOID))n.L.Free)(again);
+    n.L.TotalAllocates = n.L.AllocateMisses = 4294968;
+    WkWdmAdjustLookasides(clockMs + 999);
+    CHECK(n.L.Depth == 4 && n.L.LastTotalAllocates == 0);
+    WkWdmAdjustLookasides(clockMs + 1000);
+    CHECK(n.L.Depth == 34 && n.L.LastTotalAllocates == 4294968 && n.L.LastAllocateMisses == 4294968);
+    WkWdmAdjustLookasides(clockMs + 2000);
+    CHECK(n.L.Depth == 34);
+    WkWdmAdjustLookasides(clockMs + 3000);
+    WkWdmAdjustLookasides(clockMs + 4000);
+    CHECK(n.L.Depth == 24);
     CALL(VOID (*)(PNPAGED_LOOKASIDE_LIST), "ExDeleteNPagedLookasideList")(&n);
+    CHECK(n.L.TotalAllocates == 4294969 && n.L.AllocateMisses == 4294969 && !n.L.ListEntry.Flink);
+    WkWdmAdjustLookasides(clockMs + 5000);
+    WkWdmAdjustLookasides(clockMs + 6000);
+    WkWdmAdjustLookasides(clockMs + 7000);
+    CHECK(n.L.Depth == 24 && blocksOut == before);
+    memset(&p, 0xff, sizeof(p));
+    CALL(INIT_PAGED, "ExInitializePagedLookasideList")(&p, NULL, NULL, 0, 100, 0xAB, 99);
+    CHECK(p.L.Depth == 4 && p.L.MaximumDepth == 99 && p.Lock.Count == -1);
+    again = CALL(TAKE, "ExAllocateFromPagedLookasideList")(&p);
+    CHECK(again && poolType == PagedPool && poolTag == 0xAB && poolSize == 100);
+    CALL(GIVE, "ExFreeToPagedLookasideList")(&p, again);
+    CALL(VOID (*)(PPAGED_LOOKASIDE_LIST), "ExDeletePagedLookasideList")(&p);
     CHECK(blocksOut == before);
+
+    Wk600InitLookaside(&p.L, PagedPool, (PVOID)allocateEx, (PVOID)freeEx, 100, 7, 2);
+    CHECK(p.L.Type == PagedPool && p.L.Size == 100 && p.L.MaximumDepth == 2 && !p.L.ListHead.Depth);
+    again = ((PVOID (NTAPI *)(POOL_TYPE, SIZE_T, ULONG, PVOID))p.L.Allocate)
+        (p.L.Type, p.L.Size, p.L.Tag, &p.L);
+    CALL(GIVE, "ExFreeToPagedLookasideList")(&p, again);
+    CHECK(p.L.ListHead.Depth == 1);
+    Wk600EmptyLookaside(&p.L);
+    Wk600InitLookaside(&p.L, 4 | WK_600_POOL_RAISE, NULL, NULL, 100, 7, 256);
+    allocationsLeft = 0;
+    {
+        PVOID (NTAPI *allocateExDefault)(POOL_TYPE, SIZE_T, ULONG, PVOID) =
+            (PVOID (NTAPI *)(POOL_TYPE, SIZE_T, ULONG, PVOID))p.L.Allocate;
+        CHECK(!allocateExDefault(p.L.Type, p.L.Size, p.L.Tag, &p.L));
+        CHECK(raisedStatus == STATUS_INSUFFICIENT_RESOURCES);
+    }
+    allocationsLeft = -1;
+    CHECK(ownAllocations == 7 && ownFrees == 7 && blocksOut == before);
+    hidePoolServices = TRUE;
+    CALL(INIT_NPAGED, "ExInitializeNPagedLookasideList")(&n, NULL, NULL, 0, 100, 7, 2);
+    CALL(INIT_PAGED, "ExInitializePagedLookasideList")(&p, NULL, NULL, 0, 100, 7, 2);
+    CHECK(n.L.Depth == 2 && n.L.MaximumDepth == 2 && n.L.Allocate && n.L.Free);
+    CHECK(p.L.Depth == 2 && p.L.MaximumDepth == 2 && p.L.Allocate && p.L.Free);
+    if (n.L.Allocate && n.L.Free) {
+        again = ((PVOID (*)(POOL_TYPE, SIZE_T, ULONG))n.L.Allocate)(n.L.Type, n.L.Size, n.L.Tag);
+        CHECK(again != NULL);
+        ((VOID (*)(PVOID))n.L.Free)(again);
+    }
+    if (p.L.Allocate && p.L.Free) {
+        again = CALL(TAKE, "ExAllocateFromPagedLookasideList")(&p);
+        CHECK(again != NULL);
+        if (again) CALL(GIVE, "ExFreeToPagedLookasideList")(&p, again);
+    }
+    WkWdmAdjustLookasides(clockMs + 8000);
+    WkWdmAdjustLookasides(clockMs + 9000);
+    WkWdmAdjustLookasides(clockMs + 10000);
+    WkWdmAdjustLookasides(clockMs + 11000);
+    CHECK(n.L.Depth == 2 && p.L.Depth == 2);
+    CALL(VOID (*)(PNPAGED_LOOKASIDE_LIST), "ExDeleteNPagedLookasideList")(&n);
+    CALL(VOID (*)(PPAGED_LOOKASIDE_LIST), "ExDeletePagedLookasideList")(&p);
+    CHECK(blocksOut == before);
+    hidePoolServices = FALSE;
+    vmmVersion = 0x0400;
 }
 
 /* ------------------------------------------------------------ the others */
@@ -494,7 +682,16 @@ static void events(void)
     CHECK(e && e == f && g && g != e && a != b && e->Header.SignalState == 1);
     CALL(VOID (*)(PKEVENT), "KeClearEvent")(e);
     CHECK(CALL(CLOSE, "ZwClose")(a) == STATUS_SUCCESS && !f->Header.SignalState);
-    CHECK(CALL(BY_HANDLE, "ObReferenceObjectByHandle")(b, 0, *(PVOID *)find("ExEventObjectType"), KernelMode, &body, NULL) == STATUS_SUCCESS && body == f);
+    CHECK(CALL(BY_HANDLE, "ObReferenceObjectByHandle")(b, 0, *(PVOID *)find("IoFileObjectType"),
+        KernelMode, &body, NULL) == STATUS_OBJECT_TYPE_MISMATCH && !body);
+    if (body) WkObjectDereference(body);
+    body = NULL;
+    CHECK(CALL(BY_HANDLE, "ObReferenceObjectByHandle")(b, 0, *(PVOID *)find("IoFileObjectType"),
+        UserMode, &body, NULL) == STATUS_INVALID_HANDLE && !body);   /* record 0029, section 3.14 */
+    if (body) WkObjectDereference(body);
+    body = NULL;
+    CHECK(CALL(BY_HANDLE, "ObReferenceObjectByHandle")(b, 0, *(PVOID *)find("ExEventObjectType"),
+        KernelMode, &body, NULL) == STATUS_SUCCESS && body == f);
     CHECK(CALL(CLOSE, "ZwClose")(b) == STATUS_SUCCESS && blocksOut > before);
     CHECK(CALL(CREATE_EVENT, "IoCreateNotificationEvent")(uni("\\BaseNamedObjects\\One"), &a) == f);
     CALL(CLOSE, "ZwClose")(a);
@@ -584,11 +781,20 @@ static void others(void)
     CHECK(portWrites == 2 && portLast == 6);
     CALL(VOID (*)(PULONG, PULONG, ULONG), "READ_PORT_BUFFER_ULONG")((PULONG)0x3f8, longs, 0);
     CHECK(longs[0] == 5);
-    first = CALL(LONGLONG (*)(PLARGE_INTEGER), "KeQueryPerformanceCounter")(&frequency);
-    advance(250);
-    CHECK(frequency.QuadPart == 10000000 && CALL(LONGLONG (*)(PLARGE_INTEGER), "KeQueryPerformanceCounter")(NULL) - first == 2500000);
+    {
+        LONGLONG (*query)(PLARGE_INTEGER) = CALL(LONGLONG (*)(PLARGE_INTEGER), "KeQueryPerformanceCounter");
+        pitTicks = 0x1ffffffffULL;
+        first = query(&frequency);
+        CHECK(frequency.QuadPart == 1193182 && first == (LONGLONG)pitTicks);
+        ++pitTicks;
+        CHECK(query(NULL) == first + 1);
+        --pitTicks;
+        CHECK(query(NULL) == first + 1);
+    }
     CALL(VOID (*)(VOID), "KeEnterCriticalRegion")();
+    CHECK(CALL(BOOLEAN (*)(VOID), "KeAreApcsDisabled")());
     CALL(VOID (*)(VOID), "KeLeaveCriticalRegion")();
+    CHECK(!CALL(BOOLEAN (*)(VOID), "KeAreApcsDisabled")());
     CALL(VOID (*)(VOID), "KeFlushWriteBuffer")();
     CHECK(CALL(KPROCESSOR_MODE (*)(VOID), "ExGetPreviousMode")() == KernelMode);
     CHECK(CALL(ULONG (*)(ULONG, BOOLEAN), "ExSetTimerResolution")(1000, TRUE) == 100000);
@@ -600,7 +806,17 @@ static void others(void)
     CALL(VOID (*)(PVOID), "PoUnregisterSystemState")(p);
     CALL(VOID (*)(ULONG), "PoSetSystemState")(1);
     CHECK(CALL(NTSTATUS (*)(ULONG, PVOID, ULONG, PVOID, ULONG), "ZwPowerInformation")(0, NULL, 0, NULL, 0) == STATUS_NOT_IMPLEMENTED);
-    CHECK(CALL(ULONG (*)(VOID), "MmQuerySystemSize")() == 0);
+    {
+        ULONG (*querySize)(VOID) = CALL(ULONG (*)(VOID), "MmQuerySystemSize");
+        physicalPages = 0x1300;
+        CHECK(querySize() == 0);
+        ++physicalPages;
+        CHECK(querySize() == 1);
+        physicalPages = 0x1fff;
+        CHECK(querySize() == 1);
+        ++physicalPages;
+        CHECK(querySize() == 2);
+    }
     p = CALL(PVOID (*)(POOL_TYPE, SIZE_T), "ExAllocatePoolWithQuota")(PagedPool, 8);
     CHECK(p && blocksOut == before + 1);
     WkPoolFree(p);
@@ -609,7 +825,27 @@ static void others(void)
     memset(&mdl, 0xff, sizeof(mdl));
     CHECK(CALL(PMDL (*)(PMDL, PVOID, SIZE_T), "MmCreateMdl")(&mdl, (PVOID)0x12ffe, 4) == &mdl && mdl.StartVa == (PVOID)0x12000 && mdl.ByteOffset == 0xffe &&
           mdl.ByteCount == 4 && !mdl.Next && !mdl.MdlFlags && mdl.Size == (CSHORT)(sizeof(MDL) + 8));
+    CHECK(!CALL(PMDL (*)(PMDL, PVOID, SIZE_T), "MmCreateMdl")(NULL, (PVOID)0x12ffe, 0xffffffffUL));
+    CHECK(mdlsMade == 1);
+    CHECK(!CALL(PMDL (*)(PMDL, PVOID, SIZE_T), "MmCreateMdl")(&mdl, (PVOID)0x12ffe, 0xffffffffUL));
+    CHECK(mdl.ByteCount == 4 && mdl.Size == (CSHORT)(sizeof(MDL) + 8));
+    vmmVersion = 0x030a;
+    CHECK(!CALL(PMDL (*)(PMDL, PVOID, SIZE_T), "MmCreateMdl")(&mdl, (PVOID)0x12ffe, 0xffffffffUL));
+    CHECK(mdl.ByteCount == 4 && mdl.Size == (CSHORT)(sizeof(MDL) + 8));
+    vmmVersion = 0x0400;
 
+    {
+        PVOID (*lookup)(PUNICODE_STRING) = CALL(PVOID (*)(PUNICODE_STRING), "MmGetSystemRoutineAddress");
+        UNICODE_STRING *bad = uni("KeSetEventXYZ");
+        bad->Buffer[10] = 0;
+        CHECK(!lookup(bad));
+        bad = uni("KeSetEvent");
+        ++bad->Length;
+        CHECK(!lookup(bad));
+        bad = uni("KeSetEvent");
+        bad->MaximumLength = 0;
+        CHECK(!lookup(bad));
+    }
     CHECK(CALL(PVOID (*)(PUNICODE_STRING), "MmGetSystemRoutineAddress")(uni("KeSetEvent")) == find("KeSetEvent") &&
           CALL(PVOID (*)(PUNICODE_STRING), "MmGetSystemRoutineAddress")(uni("HalOnly")) == (PVOID)&portValue &&
           !CALL(PVOID (*)(PUNICODE_STRING), "MmGetSystemRoutineAddress")(uni("NoSuchRoutine")) &&
@@ -740,12 +976,70 @@ static void descriptorHooks(void)
     }
 }
 
+static void powerRegistration(void)
+{
+    PVOID entry = WkPoRegisterSystemState(NULL, 0x80000001UL);
+    CHECK(entry != NULL);
+    WkPoUnregisterSystemState(entry);
+
+    CHECK(WkPoRegisterSystemState(NULL, 0x10) == NULL);
+    CHECK(powerBugChecks == 1);
+    debugText[0] = 0;
+    hideBugCheckEx = TRUE;
+    CHECK(WkPoRegisterSystemState(NULL, 0x10) == NULL);
+    hideBugCheckEx = FALSE;
+    CHECK(powerBugChecks == 1);
+    CHECK(strstr(debugText, "KeBugCheckEx 000000A0") != NULL);
+}
+
+static void criticalRegions(void)
+{
+    typedef VOID (NTAPI *REGION)(VOID);
+    REGION enter = CALL(REGION, "KeEnterCriticalRegion");
+    REGION leave = CALL(REGION, "KeLeaveCriticalRegion");
+    long originalBlocks = blocksOut;
+    vmmVersion = 0x030a;
+    enter();
+    CHECK(Wk600CriticalRegion(0) == 0 && blocksOut == originalBlocks);
+    leave();
+    CHECK(blocksOut == originalBlocks);
+
+    vmmVersion = 0x0400;
+    wdmLevel = WK_WDM_IMPLEMENTED_600;
+    enter();
+    CHECK(Wk600CriticalRegion(0) == 1);
+    leave();
+    CHECK(Wk600CriticalRegion(0) == 0 && blocksOut == originalBlocks);
+    wdmLevel = WK_WDM_IMPLEMENTED;
+}
+
+#define CONTROLLER_TEST_IRQL WkIrql
+#define CONTROLLER_TEST_ALLOW_ALLOC() (allocationsLeft = -1)
+#define CONTROLLER_TEST_SET_IRQL(level) WkIrql = (level)
+#include "controller_test.h"
+
+static void controllerObjects(void)
+{
+    long before = blocksOut;
+    allocationsLeft = 0;
+    testController(find);
+    allocationsLeft = -1;
+    CHECK(blocksOut == before);
+}
+
 int main(void)
 {
     WkSchedInitialize();
+    criticalRegions();
     sections();
     removeLocks();
+    powerRegistration();
+    queueVersion(0x030a, FALSE);
+    queueVersion(0x0403, TRUE);
+    queueVersion(0x0400, TRUE);
     queues();
+    controllerObjects();
+    testHalBeep(findIn(WkBeepExports, "HalMakeBeep"));
     timers();
     sharing();
     lookasides();

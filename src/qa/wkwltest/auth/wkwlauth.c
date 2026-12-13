@@ -52,7 +52,7 @@ struct station {
 };
 static struct bss bsses[6];
 static struct station stations[STA_MAX];
-static const char *names[] = { "wkwl-wpa2", "wkwl-wpa", "wkwl-mixed", "wkwl-wpa3", "wkwl-open", "wkwl-wep" };
+
 static const char *events[] = { "ptk", "gtk", "rekey", "deauth", "countermeasures", "refused", "open", "hello" };
 static unsigned seen, expect;
 static int show_keys, failed, seconds = 60, rekey_after, mic_after;
@@ -359,7 +359,17 @@ int main(int argc, char **argv)
 #endif
     started = now_ms(); wpa_debug_level = MSG_ERROR; wpa_debug_show_keys = 0;
     for (i = 0; i < 6; ++i) {
-        bsses[i].ssid = names[i]; bsses[i].pass = "wkwl-test-passphrase";
+        char ssid_env[] = "WKWL_SSID_0";
+        char psk_env[] = "WKWL_PSK_0";
+        ssid_env[sizeof(ssid_env) - 2] += i;
+        psk_env[sizeof(psk_env) - 2] += i;
+        bsses[i].ssid = getenv(ssid_env);
+        bsses[i].pass = i < 3 ? getenv(psk_env) : NULL;
+        if (!bsses[i].ssid || !*bsses[i].ssid || strlen(bsses[i].ssid) > 32 ||
+            bsses[i].ssid[strspn(bsses[i].ssid, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")])
+            goto usage;
+        for (j = 0; j < i; ++j)
+            if (!strcmp(bsses[i].ssid, bsses[j].ssid)) goto usage;
         memcpy(bsses[i].addr, "\x02\x57\x4b\x57\x4c", 5); bsses[i].addr[5] = i + 1;
     }
     for (i = 1; i < argc; ++i) {
@@ -378,18 +388,19 @@ int main(int argc, char **argv)
             expect |= 1u << j;
         } else if (!strcmp(argv[i-1], "--psk")) {
             const char *eq = strchr(v, '='); if (!eq || strlen(eq+1) < 8 || strlen(eq+1) > 63) goto usage;
-            for (j = 0; j < 6; ++j) if (strlen(names[j]) == (size_t)(eq-v) && !memcmp(v, names[j], eq-v)) break;
+            for (j = 0; j < 6; ++j) if (strlen(bsses[j].ssid) == (size_t)(eq-v) && !memcmp(v, bsses[j].ssid, eq-v)) break;
             if (j == 6) goto usage;
             bsses[j].pass = eq+1;
         } else goto usage;
     }
-    for (i = 0; i < 4; ++i) {
+    for (i = 0; i < 3; ++i) {
         struct bss *b = &bsses[i]; struct wpa_auth_config c; memset(&c, 0, sizeof(c));
+        if (!b->pass || strlen(b->pass) < 8 || strlen(b->pass) > 63) goto usage;
         c.wpa = i == 1 ? WPA_PROTO_WPA : WPA_PROTO_RSN;
-        c.wpa_key_mgmt = i == 3 ? WPA_KEY_MGMT_SAE : WPA_KEY_MGMT_PSK;
+        c.wpa_key_mgmt = WPA_KEY_MGMT_PSK;
         if (i == 2) c.wpa_key_mgmt |= WPA_KEY_MGMT_SAE;
         c.wpa_pairwise = c.rsn_pairwise = c.wpa_group = i == 1 ? WPA_CIPHER_TKIP : WPA_CIPHER_CCMP;
-        c.ieee80211w = i == 3 ? MGMT_FRAME_PROTECTION_REQUIRED : i == 2 ? MGMT_FRAME_PROTECTION_OPTIONAL : NO_MGMT_FRAME_PROTECTION;
+        c.ieee80211w = i == 2 ? MGMT_FRAME_PROTECTION_OPTIONAL : NO_MGMT_FRAME_PROTECTION;
         c.group_mgmt_cipher = WPA_CIPHER_AES_128_CMAC;
         c.eapol_version = 2; c.wpa_pairwise_update_count = c.wpa_group_update_count = 4;
         c.disable_pmksa_caching = 1; c.ssid_len = strlen(b->ssid); memcpy(c.ssid, b->ssid, c.ssid_len);
@@ -427,6 +438,7 @@ int main(int argc, char **argv)
     log_event("SUMMARY seen=0x%x expected=0x%x result=%s", seen, expect, rc ? "FAIL" : "PASS");
     goto cleanup;
 usage:
+    fprintf(stderr, "Set WKWL_SSID_0 through WKWL_SSID_5 and WKWL_PSK_0 through WKWL_PSK_2.\n");
     fprintf(stderr, "usage: wkwlauth [--port N] [--seconds N] [--psk SSID=passphrase] [--expect WORD] [--rekey-after N] [--micfail-after N] [--log FILE] [--show-keys]\n");
 cleanup:
     for (i = 0; i < STA_MAX; ++i) if (stations[i].b) end_sta(&stations[i]);

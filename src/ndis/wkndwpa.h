@@ -30,6 +30,9 @@ void WkNdisDoorUnmake(void);
  * its translators' calls are refused and before its withdrawal is queued to
  * the loop). */
 void WkNdisDoorReady(struct _WKN_ADAPTER *a, unsigned number, const UCHAR permanent[6]);
+/* The same with the binding's interface GUID (WKN_WPA_NAME, "{...}" and a
+ * NUL), which the door answers BINDING with; NULL for none. WKNWPAP.SYS's. */
+void WkNdisDoorReadyNamed(struct _WKN_ADAPTER *a, unsigned number, const UCHAR permanent[6], const char *name);
 void WkNdisDoorWithdrawn(struct _WKN_ADAPTER *a);
 /* From the adapter's loop, no lock held: a received frame, a status the
  * miniport indicated, and the host's own reset's start and end. */

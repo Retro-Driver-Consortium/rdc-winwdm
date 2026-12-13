@@ -1,251 +1,354 @@
-/* Native IRP allocation provenance for hosted NT 3.x drivers (record 0050).
+/* NT 3.x IRP allocation shims for hosted drivers.
+ *
+ * NT 3.1 to 3.51 give IoAllocateIrp packets from two zones, one for single
+ * slot packets and one for larger ones, and mark them with AllocationFlags
+ * 1; IoFreeIrp picks the pool, the small zone or the large zone from
+ * AllocationFlags and StackCount alone. IoInitializeIrp zeroes the packet,
+ * flags included. A WDM driver that reinitializes its own allocation would
+ * so send zone memory to the pool free, or to the other zone. The shims
+ * below record each zone packet the hosted driver obtains and put its
+ * allocator header back before the kernel frees it.
+ *
+ * Written clean-room from public sources only: the retail NT 3.1 and 3.51
+ * NTOSKRNL.EXE exports IoFreeIrp, IoAllocateIrp and IoInitializeIrp
+ * (disassembled); the public DDK NTDDK.H IRP layout and IoSizeOfIrp;
+ * Microsoft Learn (IoInitializeIrp, ExAllocatePoolWithQuota); ReactOS 0.4.16
+ * ntoskrnl/io/iomgr/irp.c (IofCompleteRequest); and the host's interface,
+ * its callers and src/qa/irp_test.c. See docs/testing/avstream-nt-camera.md.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#ifdef WK_HOST
+#include "host.h"
+#else
 #include "../kernel/nt_legacy.h"
+void WhLog(const char *format, ...);
+NTSTATUS WhCallDriver(PDEVICE_OBJECT device, PIRP irp);
+PVOID NTAPI ExAllocatePoolWithQuota(POOL_TYPE pool, SIZE_T bytes);
+#endif
 #include "hirp.h"
 
-void WhLog(const char *format, ...);
-
-NTKERNELAPI PVOID NTAPI ExAllocatePool(POOL_TYPE pool, SIZE_T bytes);
-NTKERNELAPI PVOID NTAPI ExAllocatePoolWithQuota(POOL_TYPE pool, SIZE_T bytes);
-
-#ifndef WK_AVS_TEST
-/* NT 3.1 NTDDK.H 6610, 7322-7419; NT 3.51 10091, 10891-10988;
- * NT 4.0 11684, 12723-12828. The 2000 DDK uses the later field name. */
-WK_STATIC_ASSERT(sizeof(IRP) == 0x70);
-WK_STATIC_ASSERT(sizeof(IO_STACK_LOCATION) == 0x24);
-WK_STATIC_ASSERT(FIELD_OFFSET(IRP, Size) == 0x02);
-WK_STATIC_ASSERT(FIELD_OFFSET(IRP, StackCount) == 0x22);
-WK_STATIC_ASSERT(FIELD_OFFSET(IRP, AllocationFlags) == 0x27);
-/* MSVC 6.0 does not take a nested member path as a constant expression. */
-#ifndef _MSC_VER
-WK_STATIC_ASSERT(FIELD_OFFSET(IRP, Tail.Overlay.CurrentStackLocation) == 0x60);
-#endif
-#endif
-
-#define WH_INVOKE_COMPLETION (SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL)
+#define INVOKE_ALL (SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL)
 
 typedef struct {
-    PIRP Irp;
-    USHORT Size;
-    CCHAR StackCount;
-    UCHAR Zoned;
-    BOOLEAN Associated;
-    BOOLEAN Armed;
-    UCHAR Control;
-    PIO_COMPLETION_ROUTINE Completion;
+    PIRP Irp;                   /* NULL: the record is free */
+    ULONG Serial;
+    UCHAR AllocFlags;           /* the header the allocator returned */
+    USHORT AllocSize;
+    CCHAR AllocCount;
+    UCHAR SeenFlags;            /* the header as the shim last left it */
+    USHORT SeenSize;
+    CCHAR SeenCount;
+    BOOLEAN Logged;             /* "zone class" already reported */
+    BOOLEAN Armed;              /* the wrapper holds Slot */
+    PIO_STACK_LOCATION Slot;
+    PIO_COMPLETION_ROUTINE Routine;
     PVOID Context;
-} WH_IRP_ALLOCATION;
+    UCHAR Control;
+} WH_NT3_RECORD;
 
-static WH_IRP_ALLOCATION allocations[WH_NT3_IRP_LIMIT];
-static KSPIN_LOCK allocationLock;       /* zero is free */
-static BOOLEAN fullLogged, shapeLogged;
+static WH_NT3_RECORD records[WH_NT3_IRP_LIMIT];
+static KSPIN_LOCK recordLock;   /* zero is the initialized state */
+static ULONG nextSerial;
+static BOOLEAN poolLogged, associatedLogged;
 
-/* Call with allocationLock held. */
-static WH_IRP_ALLOCATION *findAllocation(PIRP irp)
+static NTSTATUS NTAPI provenanceWrapper(PDEVICE_OBJECT device, PIRP irp, PVOID context);
+
+static PIO_STACK_LOCATION slotOf(PIRP irp, CCHAR index)
+{
+    return (PIO_STACK_LOCATION)(irp + 1) + index;
+}
+
+static BOOLEAN oneZone(CCHAR count) { return count == 1; }
+
+/* Serials only tell one record's lifetime from the next. The counter wraps
+ * after 2^32 records and skips 0, which marks a free record; a wrapped
+ * serial could only collide with a record still live after four billion
+ * later allocations. */
+static ULONG newSerial(void)
+{
+    if (++nextSerial == 0) ++nextSerial;
+    return nextSerial;
+}
+
+/* Caller holds the lock. */
+static WH_NT3_RECORD *byIrp(PIRP irp)
 {
     unsigned i;
     for (i = 0; i < WH_NT3_IRP_LIMIT; ++i)
-        if (allocations[i].Irp == irp) return &allocations[i];
+        if (records[i].Irp == irp) return &records[i];
     return NULL;
 }
 
-static BOOLEAN recordAllocation(PIRP irp, BOOLEAN associated)
+static WH_NT3_RECORD *bySerial(ULONG serial)
 {
-    WH_IRP_ALLOCATION *entry;
-    BOOLEAN logFull = FALSE;
-    KIRQL old;
+    unsigned i;
+    if (!serial) return NULL;
+    for (i = 0; i < WH_NT3_IRP_LIMIT; ++i)
+        if (records[i].Irp && records[i].Serial == serial) return &records[i];
+    return NULL;
+}
 
-    KeAcquireSpinLock(&allocationLock, &old);
-    /* Native completion can free a packet without retiring its record. */
-    entry = findAllocation(irp);
-    if (!entry) entry = findAllocation(NULL);
-    if (entry) {
-        entry->Irp = irp;
-        entry->Size = irp->Size;
-        entry->StackCount = irp->StackCount;
-        entry->Zoned = irp->AllocationFlags;
-        entry->Associated = associated;
-        entry->Armed = FALSE;
-    } else if (!fullLogged) {
-        fullLogged = TRUE;
-        logFull = TRUE;
+static void retire(WH_NT3_RECORD *r)
+{
+    r->Irp = NULL;
+    r->Serial = 0;
+    r->Armed = FALSE;
+}
+
+/* The record still describes what the owner holds. */
+static BOOLEAN current(WH_NT3_RECORD *r, PIRP irp)
+{
+    if (irp->AllocationFlags != r->SeenFlags || irp->Size != r->SeenSize ||
+        irp->StackCount != r->SeenCount)
+        return FALSE;
+    if (r->Armed && (r->Slot->CompletionRoutine != provenanceWrapper ||
+                     r->Slot->Context != (PVOID)(ULONG_PTR)r->Serial))
+        return FALSE;
+    return TRUE;
+}
+
+/* The record for irp if it is valid; a stale one is dropped. Lock held. */
+static WH_NT3_RECORD *validRecord(PIRP irp)
+{
+    WH_NT3_RECORD *r = byIrp(irp);
+    if (r && !current(r, irp)) {
+        retire(r);
+        r = NULL;
     }
-    KeReleaseSpinLock(&allocationLock, old);
-    if (logFull) WhLog("host: NT 3.x IRP provenance table full\n");
+    return r;
+}
 
-    return entry != NULL;
+/* The allocator's header; endWalk also leaves the completion walk past the
+ * top slot, so the kernel's loop ends and its free routes correctly. */
+static void restoreHeader(WH_NT3_RECORD *r, PIRP irp, BOOLEAN endWalk)
+{
+    irp->AllocationFlags = r->AllocFlags;
+    irp->Size = r->AllocSize;
+    irp->StackCount = r->AllocCount;
+    if (endWalk) {
+        irp->CurrentLocation = (CCHAR)(r->AllocCount + 1);
+        irp->Tail.Overlay.CurrentStackLocation = slotOf(irp, r->AllocCount);
+    }
+}
+
+/* Lock held; the top slot is StackCount - 1. */
+static void arm(WH_NT3_RECORD *r, PIRP irp)
+{
+    PIO_STACK_LOCATION top = slotOf(irp, (CCHAR)(irp->StackCount - 1));
+    r->Slot = top;
+    /* Completion leaves the routine in a popped slot; an owner that submits
+     * again without a new one must not have the wrapper chain to itself. */
+    r->Routine = top->CompletionRoutine == provenanceWrapper ? NULL : top->CompletionRoutine;
+    r->Context = top->Context;
+    r->Control = top->Control;
+    top->CompletionRoutine = provenanceWrapper;
+    top->Context = (PVOID)(ULONG_PTR)r->Serial;
+    top->Control |= INVOKE_ALL;
+    r->Armed = TRUE;
+}
+
+/* For WhNt3UnwrapSlot: the slot is live and its owner wants it back. */
+static void disarm(WH_NT3_RECORD *r)
+{
+    r->Slot->CompletionRoutine = r->Routine;
+    r->Slot->Context = r->Context;
+    r->Slot->Control = r->Control;
+    r->Armed = FALSE;
+}
+
+/* FALSE when the table is full. */
+static BOOLEAN record(PIRP irp)
+{
+    WH_NT3_RECORD *r;
+    KIRQL old;
+    unsigned i;
+
+    KeAcquireSpinLock(&recordLock, &old);
+    r = byIrp(irp);
+    for (i = 0; !r && i < WH_NT3_IRP_LIMIT; ++i)
+        if (!records[i].Irp) r = &records[i];
+    if (r) {
+        r->Irp = irp;
+        r->Serial = newSerial();
+        r->AllocFlags = r->SeenFlags = irp->AllocationFlags;
+        r->AllocSize = r->SeenSize = irp->Size;
+        r->AllocCount = r->SeenCount = irp->StackCount;
+        r->Logged = FALSE;
+        r->Armed = FALSE;
+        r->Slot = NULL;
+    }
+    KeReleaseSpinLock(&recordLock, old);
+    return r != NULL;
+}
+
+/* Once per boot for each path. */
+static void logFull(BOOLEAN associated)
+{
+    BOOLEAN first;
+    KIRQL old;
+    KeAcquireSpinLock(&recordLock, &old);
+    if (associated) {
+        first = !associatedLogged;
+        associatedLogged = TRUE;
+    } else {
+        first = !poolLogged;
+        poolLogged = TRUE;
+    }
+    KeReleaseSpinLock(&recordLock, old);
+    if (!first) return;
+    if (associated)
+        WhLog("NT 3.x IRP provenance table full (%u records); associated packets go unrecorded\n",
+              (unsigned)WH_NT3_IRP_LIMIT);
+    else
+        WhLog("NT 3.x IRP provenance table full (%u records); using pool packets\n",
+              (unsigned)WH_NT3_IRP_LIMIT);
+}
+
+/* The quota allocation raises on failure (Microsoft Learn). */
+static PVOID poolPacket(SIZE_T bytes, BOOLEAN quota)
+{
+    PVOID block = NULL;
+    if (!quota) return ExAllocatePool(NonPagedPool, bytes);
+#ifdef WK_HOST
+    __try {
+        block = ExAllocatePoolWithQuota(NonPagedPool, bytes);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        block = NULL;
+    }
+#else
+    block = ExAllocatePoolWithQuota(NonPagedPool, bytes);
+#endif
+    return block;
 }
 
 PIRP NTAPI WhNt3AllocateIrp(CCHAR count, BOOLEAN quota)
 {
+    USHORT size;
     PIRP irp = IoAllocateIrp(count, quota);
-    USHORT bytes;
 
-    if (!irp || recordAllocation(irp, FALSE) || !irp->AllocationFlags)
-        return irp;
-
-    /* Native free uses the zero allocator byte to select ExFreePool. */
+    if (!irp || !irp->AllocationFlags || record(irp)) return irp;
+    /* Table full: give the zone packet back and use an unmarked one. */
     IoFreeIrp(irp);
-    bytes = IoSizeOfIrp(count);
-    if (quota) {
-#if defined(_MSC_VER) && !defined(WK_AVS_TEST)
-        /* IoAllocateIrp reports exhaustion with a null return. */
-        __try {
-#endif
-            irp = (PIRP)ExAllocatePoolWithQuota(NonPagedPool, bytes);
-#if defined(_MSC_VER) && !defined(WK_AVS_TEST)
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            return NULL;
-        }
-#endif
-    } else {
-        irp = (PIRP)ExAllocatePool(NonPagedPool, bytes);
-    }
-    if (irp) {
-        IoInitializeIrp(irp, bytes, count);
-        irp->AllocationFlags = 0;
-        /* This address can also match a stale native pool record. */
-        recordAllocation(irp, FALSE);
-    }
+    logFull(FALSE);
+    size = IoSizeOfIrp(count);
+    irp = (PIRP)poolPacket(size, quota);
+    if (irp) IoInitializeIrp(irp, size, count);
     return irp;
 }
 
 PIRP NTAPI WhNt3MakeAssociatedIrp(PIRP master, CCHAR count)
 {
     PIRP irp = IoMakeAssociatedIrp(master, count);
-
-    if (!irp || recordAllocation(irp, TRUE) || !irp->AllocationFlags)
-        return irp;
-
-    IoFreeIrp(irp);
-    return NULL;
+    if (irp && irp->AllocationFlags && !record(irp)) logFull(TRUE);
+    return irp;
 }
 
 VOID NTAPI WkIoInitializeAllocatedIrp(PIRP irp, USHORT size, CCHAR count)
 {
-    WH_IRP_ALLOCATION *entry;
-    UCHAR zoned = 0;
-    BOOLEAN logShape = FALSE;
+    WH_NT3_RECORD *r;
+    BOOLEAN logClass = FALSE;
+    ULONG serial = 0;
+    CCHAR from = 0;
     KIRQL old;
 
-    KeAcquireSpinLock(&allocationLock, &old);
-    entry = findAllocation(irp);
-    if (entry) {
-        if (count > 0 && count <= entry->StackCount && size <= entry->Size &&
-            size >= sizeof(IRP) + (unsigned)count * sizeof(IO_STACK_LOCATION) &&
-            (!entry->Zoned || (count == 1) == (entry->StackCount == 1))) {
-            zoned = entry->Zoned;
-        } else if (!shapeLogged) {
-            shapeLogged = TRUE;
-            logShape = TRUE;
-        }
-    }
-    KeReleaseSpinLock(&allocationLock, old);
-    if (logShape) WhLog("host: NT 3.x IRP reinitialization outside allocation bounds or zone class\n");
-    IoInitializeIrp(irp, size, count);
-    if (zoned) irp->AllocationFlags = zoned;
-}
+    KeAcquireSpinLock(&recordLock, &old);
+    r = validRecord(irp);
+    if (r) serial = r->Serial;
+    KeReleaseSpinLock(&recordLock, old);
 
-/* Called with the lock held. Native free distinguishes one slot from all
- * other counts. Restore that class even if initialization could not. */
-static VOID retireAllocation(WH_IRP_ALLOCATION *entry)
-{
-    PIRP irp = entry->Irp;
-    irp->AllocationFlags = entry->Zoned;
-    if (entry->Zoned && (irp->StackCount == 1) != (entry->StackCount == 1)) {
-        if (irp->CurrentLocation > irp->StackCount)
-            irp->CurrentLocation = (CCHAR)(entry->StackCount + 1);
-        irp->StackCount = entry->StackCount;
+    IoInitializeIrp(irp, size, count);
+    if (!serial) return;
+
+    KeAcquireSpinLock(&recordLock, &old);
+    r = bySerial(serial);
+    if (r && r->Irp == irp) {
+        r->Armed = FALSE;   /* the initialization cleared every slot */
+        if (oneZone(count) == oneZone(r->AllocCount)) {
+            irp->AllocationFlags = r->AllocFlags;
+        } else if (!r->Logged) {
+            r->Logged = TRUE;
+            logClass = TRUE;
+            from = r->AllocCount;
+        }
+        r->SeenFlags = irp->AllocationFlags;
+        r->SeenSize = irp->Size;
+        r->SeenCount = irp->StackCount;
     }
-    entry->Irp = NULL;
+    KeReleaseSpinLock(&recordLock, old);
+    if (logClass)
+        WhLog("NT 3.x IRP %p reinitialized outside its zone class (%d to %d slots)\n",
+              (PVOID)irp, (int)from, (int)count);
 }
 
 VOID NTAPI WhNt3FreeIrp(PIRP irp)
 {
-    WH_IRP_ALLOCATION *entry;
+    WH_NT3_RECORD *r;
     KIRQL old;
 
-    KeAcquireSpinLock(&allocationLock, &old);
-    entry = findAllocation(irp);
-    if (entry) retireAllocation(entry);
-    KeReleaseSpinLock(&allocationLock, old);
+    KeAcquireSpinLock(&recordLock, &old);
+    r = validRecord(irp);
+    if (r) {
+        restoreHeader(r, irp, FALSE);
+        retire(r);
+    }
+    KeReleaseSpinLock(&recordLock, old);
     IoFreeIrp(irp);
 }
 
-static NTSTATUS NTAPI completeAssociated(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+static NTSTATUS NTAPI provenanceWrapper(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 {
-    WH_IRP_ALLOCATION *entry = (WH_IRP_ALLOCATION *)context;
+    ULONG serial = (ULONG)(ULONG_PTR)context;
     PIO_COMPLETION_ROUTINE routine;
-    PIO_STACK_LOCATION top;
-    PVOID originalContext;
+    PVOID original;
     UCHAR control;
+    NTSTATUS status = STATUS_SUCCESS;
+    WH_NT3_RECORD *r;
     KIRQL old;
 
-    KeAcquireSpinLock(&allocationLock, &old);
-    if (entry->Irp != irp) {
-        KeReleaseSpinLock(&allocationLock, old);
+    KeAcquireSpinLock(&recordLock, &old);
+    r = bySerial(serial);
+    if (!r || r->Irp != irp || !r->Armed) {
+        KeReleaseSpinLock(&recordLock, old);
         return STATUS_SUCCESS;
     }
-    top = IoGetCurrentIrpStackLocation(irp) - 1;
-    routine = entry->Completion;
-    originalContext = entry->Context;
-    control = entry->Control;
-    top->CompletionRoutine = routine;
-    top->Context = originalContext;
-    entry->Armed = FALSE;
-    KeReleaseSpinLock(&allocationLock, old);
+    routine = r->Routine;
+    original = r->Context;
+    control = r->Control;
+    /* The kernel has popped the slot; nothing is written back into it. */
+    r->Armed = FALSE;
+    KeReleaseSpinLock(&recordLock, old);
 
     if (routine &&
         ((control & (NT_SUCCESS(irp->IoStatus.Status) ? SL_INVOKE_ON_SUCCESS : SL_INVOKE_ON_ERROR)) ||
-         (irp->Cancel && (control & SL_INVOKE_ON_CANCEL)))) {
-        /* A stopping callback may already have freed or resubmitted the IRP. */
-        if (routine(device, irp, originalContext) == STATUS_MORE_PROCESSING_REQUIRED)
-            return STATUS_MORE_PROCESSING_REQUIRED;
-    }
-    /* The last slot has unwound. Native completion can now free the IRP
-     * and complete its master without going through the hosted free import. */
-    KeAcquireSpinLock(&allocationLock, &old);
-    if (entry->Irp == irp) retireAllocation(entry);
-    KeReleaseSpinLock(&allocationLock, old);
-    return STATUS_SUCCESS;
-}
+         (irp->Cancel && (control & SL_INVOKE_ON_CANCEL))))
+        status = routine(device, irp, original);
+    if (status == STATUS_MORE_PROCESSING_REQUIRED) return status;
 
-static VOID prepareAssociated(PIRP irp, BOOLEAN completing)
-{
-    WH_IRP_ALLOCATION *entry;
-    PIO_STACK_LOCATION top;
-    KIRQL old;
-
-    if (!(irp->Flags & IRP_ASSOCIATED_IRP)) return;
-    KeAcquireSpinLock(&allocationLock, &old);
-    entry = findAllocation(irp);
-    if (entry && entry->Associated) {
-        if (completing && irp->CurrentLocation > irp->StackCount) {
-            retireAllocation(entry);
-        } else if (!entry->Armed) {
-            /* Use the last slot completion can reach, even if the first
-             * submission starts below it. Lower drivers can complete
-             * asynchronously without calling any of the hosted imports. */
-            top = (PIO_STACK_LOCATION)(irp + 1) + irp->StackCount - 1;
-            entry->Completion = top->CompletionRoutine;
-            entry->Context = top->Context;
-            entry->Control = top->Control;
-            entry->Armed = TRUE;
-            top->CompletionRoutine = completeAssociated;
-            top->Context = entry;
-            top->Control = (UCHAR)(top->Control | WH_INVOKE_COMPLETION);
-        }
+    /* The kernel goes on to free or hand off the packet. */
+    KeAcquireSpinLock(&recordLock, &old);
+    r = bySerial(serial);
+    if (r && r->Irp == irp) {
+        restoreHeader(r, irp, TRUE);
+        retire(r);
     }
-    KeReleaseSpinLock(&allocationLock, old);
+    KeReleaseSpinLock(&recordLock, old);
+    return status;
 }
 
 NTSTATUS NTAPI WhNt3CallDriver(PDEVICE_OBJECT device, PIRP irp)
 {
-    prepareAssociated(irp, FALSE);
-    return IoCallDriver(device, irp);
+    WH_NT3_RECORD *r;
+    KIRQL old;
+
+    if (irp->CurrentLocation == irp->StackCount + 1) {
+        KeAcquireSpinLock(&recordLock, &old);
+        r = validRecord(irp);
+        if (r && !r->Armed) arm(r, irp);
+        KeReleaseSpinLock(&recordLock, old);
+    }
+    return WhCallDriver(device, irp);
 }
 
 NTSTATUS FASTCALL WhNt3CallDriverFast(PDEVICE_OBJECT device, PIRP irp)
@@ -255,11 +358,36 @@ NTSTATUS FASTCALL WhNt3CallDriverFast(PDEVICE_OBJECT device, PIRP irp)
 
 VOID NTAPI WhNt3CompleteRequest(PIRP irp, CCHAR boost)
 {
-    prepareAssociated(irp, TRUE);
+    WH_NT3_RECORD *r;
+    KIRQL old;
+
+    KeAcquireSpinLock(&recordLock, &old);
+    r = validRecord(irp);
+    if (r && !r->Armed) {
+        if (irp->CurrentLocation <= irp->StackCount) {
+            arm(r, irp);
+        } else {
+            restoreHeader(r, irp, TRUE);
+            retire(r);
+        }
+    }
+    KeReleaseSpinLock(&recordLock, old);
     IoCompleteRequest(irp, boost);
 }
 
 VOID FASTCALL WhNt3CompleteRequestFast(PIRP irp, CCHAR boost)
 {
     WhNt3CompleteRequest(irp, boost);
+}
+
+VOID WhNt3UnwrapSlot(PIRP irp, PIO_STACK_LOCATION slot)
+{
+    WH_NT3_RECORD *r;
+    KIRQL old;
+
+    if (slot->CompletionRoutine != provenanceWrapper) return;
+    KeAcquireSpinLock(&recordLock, &old);
+    r = bySerial((ULONG)(ULONG_PTR)slot->Context);
+    if (r && r->Irp == irp && r->Armed && r->Slot == slot) disarm(r);
+    KeReleaseSpinLock(&recordLock, old);
 }

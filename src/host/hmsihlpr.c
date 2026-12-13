@@ -20,7 +20,8 @@ static PVOID resolve(const char *name)
 
 PVOID NTAPI WhMsiHostedRoutine(PUNICODE_STRING name)
 {
-    return WhMsiHostedLookup(name->Buffer, name->Length, resolve);
+    if (!name || !name->Buffer) return NULL;
+    return WhMsiHostedLookup(name->Buffer, name->Length, WhResolveHostedRoutine);
 }
 
 PVOID NTAPI WhMsiFindRoutine(PUNICODE_STRING name)

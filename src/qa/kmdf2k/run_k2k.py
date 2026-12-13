@@ -3,7 +3,11 @@
 One run = one guest boot on a fresh overlay of the base, one driver, one scenario:
   --stub none     the vendor INF is installed as the vendor ships it (its WdfCoInstaller lays KMDF);
   --stub adopt    after the install, WinWDM's WKN51 stub adopts the driver's service (HOSTCTL ndis51 adopt) and the
-                  device is disabled and enabled, so the stub loads the vendor image (XP-only NDIS 5.1 builds).
+                  device is disabled and enabled, so the stub loads the vendor image (XP-only NDIS 5.1 builds);
+  --stub kmdf11   after the install (which lays the vendor's own KMDF 1.7 or 1.9 files), the services WdfLdr, Wdf01000
+                  and the vendor's are adopted through copies of the WKW120L (2000) or WKS600L (XP, 2003) stub, the
+                  user's Windows 7 KMDF 1.11 pair under the names WDFLDR11.SYS and WDF0100011.SYS, then a restart:
+                  the framework and the client are loaded by the stubs (design record 0099).
 The emulator (usb-wdm-free axemu.py / ax7emu.py, with tcphost.py on its simulated host 192.168.77.1) is the device and
 the LAN: DHCP, ping, HTTP. Rig code only; nothing here is a driver.
 Guest side: LEG.CMD written below, markers on COM1 ("R ..."), blocks "R LOG-BEGIN x" ... "R LOG-END x".
@@ -86,6 +90,13 @@ def leg_cmd(driver, stub, extra, second=False):
         a("echo R READY>COM1")
         a("ping -n %d 127.0.0.1 >NUL" % extra["flap_sleep"])
         a("echo R AFTERFLAP>COM1")
+        if stub == "kmdf11":
+            # The library's service key after the device came back (guest reading kmdf11-2k-k2k-rtm-r7: its
+            # Parameters were not found at the second load).
+            a('regedit /e %TEMP%\\wdfsvc2.reg "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Wdf01000"')
+            log("wdfsvc-2", "type %TEMP%\\wdfsvc2.reg")
+            log("svc-wdfldr-c", "D:\\RDCUDEV.EXE svc WdfLdr")
+            log("svc-wdf01000-c", "D:\\RDCUDEV.EXE svc Wdf01000")
         net("2")
         log("show3", 'D:\\RDCUDEV.EXE show "%s"' % dev)
         a("echo R LOG-BEGIN uninstall>COM1")
@@ -101,6 +112,18 @@ def leg_cmd(driver, stub, extra, second=False):
         a("echo R BEGIN2>COM1")
         log("version2", "ver")
         log("files2", "dir " + DRV + "wdf*.sys")
+        if stub == "kmdf11":
+            log("svc-wdfldr", "D:\\RDCUDEV.EXE svc WdfLdr")
+            log("svc-wdf01000", "D:\\RDCUDEV.EXE svc Wdf01000")
+            a('regedit /e %TEMP%\\wdfsvc.reg "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Wdf01000"')
+            log("wdfsvc", "type %TEMP%\\wdfsvc.reg")
+            # The status each start returns (net start prints the system error number): the client first, as the
+            # device's own start would load it, then the loader and the library on their own.
+            log("netstart-client", "net start %s" % svc)
+            log("netstart-wdfldr", "net start WdfLdr")
+            log("netstart-wdf01000", "net start Wdf01000")
+            log("svc-wdfldr-b", "D:\\RDCUDEV.EXE svc WdfLdr")
+            log("svc-wdf01000-b", "D:\\RDCUDEV.EXE svc Wdf01000")
         log("show2", 'D:\\RDCUDEV.EXE show "%s"' % dev)
         log("svc2", "D:\\RDCUDEV.EXE svc %s" % svc)
         tail()
@@ -128,6 +151,15 @@ def leg_cmd(driver, stub, extra, second=False):
     log("files1", "dir " + DRV + "wdf*.sys")
     a('regedit /e %TEMP%\\wdfkey.reg "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Wdf"')
     log("wdfkey", "type %TEMP%\\wdfkey.reg")
+    if stub == "kmdf11":
+        a("copy /Y D:\\K11\\*.SYS %s >NUL" % DRV)
+        log("k11files", "dir " + DRV + "WK*11*.SYS " + DRV + "WDF*11.SYS " + DRV + "WKW120*.SYS " + DRV + "WKS600*.SYS")
+        a('ver | find "5.00" >NUL')
+        a("if not errorlevel 1 (regedit /s D:\\K11\\K11-2K.REG) else (regedit /s D:\\K11\\K11.REG)")
+        a("echo exit %ERRORLEVEL% >COM1")
+        a("echo R REBOOT>COM1")
+        a("D:\\RDCUDEV.EXE " + STOPCMD + ">COM1 2>&1")
+        return "\r\n".join(L) + "\r\n"
     if stub == "adopt":
         for n in ("WKN51.SYS", "WKN51U.SYS", "WKN51K.SYS"):
             a("copy /Y D:\\%s %s >NUL" % (n, DRV))
@@ -249,7 +281,7 @@ def main():
     ap.add_argument("--run", type=Path, required=True)
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--driver", choices=sorted(DRIVERS), required=True)
-    ap.add_argument("--stub", choices=("none", "adopt"), default="none")
+    ap.add_argument("--stub", choices=("none", "adopt", "kmdf11"), default="none")
     ap.add_argument("--machine", choices=("pc", "q35"), default="pc")
     ap.add_argument("--label", default="")
     ap.add_argument("--real", action="store_true", help="the one real-device run: usb-host passthrough of 0b95:1790 on EHCI, DHCP LAN, no emulator")
@@ -278,6 +310,38 @@ def main():
         shutil.copyfile(PKG / n, media / n)
     for n in ("WKN51.SYS", "WKN51U.SYS", "WKN51K.SYS"):
         shutil.copyfile((a.stub_dir or PKG) / n, media / n)
+    if a.stub == "kmdf11":
+        k11 = media / "K11"
+        shutil.copytree(PKG / "K11", k11)
+        bs = chr(92)
+        drv = bs + "SystemRoot" + bs + "System32" + bs + "drivers" + bs
+        for name in ("K11.REG", "K11-2K.REG"):
+            stub_l = "WKW120L" if name == "K11-2K.REG" else "WKS600L"
+            cp = "WKK2K" if name == "K11-2K.REG" else "WKK11"
+            names = {"WdfLdr": (stub_l + ".SYS", "WDFLDR11.SYS"), "Wdf01000": (cp + "F.SYS", "WDF0100011.SYS"),
+                     svc: (cp + "C.SYS", Path(inf).stem.lower() + ".sys")}
+            r = ["Windows Registry Editor Version 5.00", "",
+                 "[HKEY_LOCAL_MACHINE" + bs + "SOFTWARE" + bs + "Microsoft" + bs + "Windows" + bs + "CurrentVersion" + bs + "Uninstall" + bs + "WdmKit]",
+                 '"WdmApproximate"=dword:00000002', "",
+                 # The copy the stubs read first: the SYSTEM hive is loaded before a driver the system starts
+                 # with its device at boot (record 0099, question 820).
+                 "[HKEY_LOCAL_MACHINE" + bs + "SYSTEM" + bs + "CurrentControlSet" + bs + "Control" + bs + "WdmKit]",
+                 '"WdmApproximate"=dword:00000002', ""]
+            for sv, (stubfile, image) in names.items():
+                key = "[HKEY_LOCAL_MACHINE" + bs + "SYSTEM" + bs + "CurrentControlSet" + bs + "Services" + bs + sv
+                if sv == "Wdf01000":
+                    # The vendor coinstaller's Wdf01000 key takes values but regedit made no Parameters subkey
+                    # under it (guest reading kmdf11-2k-k2k-rtm-r5): the key is removed and written again whole.
+                    r += ["[-" + key[1:] + "]", "", key + "]", '"DisplayName"="Kernel Mode Driver Frameworks service"',
+                          '"Group"="WdfLoadGroup"']
+                    r += ['"Type"=dword:00000001', '"Start"=dword:00000003', '"ErrorControl"=dword:00000001',
+                          '"ImagePath"="' + (drv + stubfile).replace(bs, bs * 2) + '"', "", key + bs + "Parameters]",
+                          '"WkW120Image"="' + image + '"', ""]
+                    continue
+                r += [key + "]", '"Type"=dword:00000001', '"Start"=dword:00000003', '"ErrorControl"=dword:00000001',
+                      '"ImagePath"="' + (drv + stubfile).replace(bs, bs * 2) + '"', "", key + bs + "Parameters]",
+                      '"WkW120Image"="' + image + '"', ""]
+            (k11 / name).write_bytes((chr(13) + chr(10)).join(r).encode("ascii") + bytes([13, 10]))
     if a.real:
         a.usb = "ehci"
         a.stub = "adopt"
@@ -393,7 +457,7 @@ def main():
                 time.sleep(2)
             if "R SHELL" not in read(serial_path):
                 q.shot(port, str(run / ("shellwait%d.png" % tries)), str(run / "frame.ppm"))
-        if a.stub == "adopt":
+        if a.stub in ("adopt", "kmdf11"):
             wait(proc, deadline, lambda: "R REBOOT" in read(serial_path), "adopt and restart request", watcher)
             q.shot(port, str(run / "reboot.png"), str(run / "frame.ppm"))
             if a.machine == "q35":

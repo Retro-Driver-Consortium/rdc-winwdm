@@ -18,10 +18,12 @@
 #define _GNU_SOURCE
 #include "wkndis_kern.h"
 #include "wkndis.h"
+#include "wkndishw.h"
 #include "wkndisabi.h"
 #include "ndispure.h"
 #include "ndis51.h"
 #include "wkndisif.h"
+#include "wknwpa.h"
 #include "../include/wknwpaif.h"
 #include <signal.h>
 #include <stdio.h>
@@ -36,12 +38,20 @@
 #define WKN_REQUEST_ABORTED 0xC001000CUL
 
 typedef unsigned int UINT;
+#include "../ndis/wkn6routea.h"
+
+const WK_ROUTE_A_HOST *NTAPI WkNdisRouteA2(void);
+
 typedef ULONG NST;
 
 /* ------------------------------------------------------------ the host's names */
 
+void NdisMGetDeviceProperty(PVOID, PDEVICE_OBJECT *, PDEVICE_OBJECT *, PDEVICE_OBJECT *, PVOID *, PVOID *);
 void NdisInitializeWrapper(PVOID *wrapper, PVOID s1, PVOID s2, PVOID s3);
 NST NdisMRegisterMiniport(PVOID wrapper, void *chars, UINT length);
+void NdisTerminateWrapper(PVOID wrapper, PVOID system);
+NST NdisAllocateMemoryWithTag(PVOID *address, UINT length, ULONG tag);
+void NdisWriteErrorLogEntry(PVOID handle, ULONG code, ULONG count, ...);
 void NdisMSetAttributesEx(PVOID h, PVOID ctx, UINT hang, ULONG attributes, ULONG type);
 void NdisMInitializeTimer(WKN_MINIPORT_TIMER *t, PVOID h, PVOID fn, PVOID ctx);
 void NdisMSetTimer(WKN_MINIPORT_TIMER *t, UINT ms);
@@ -49,6 +59,7 @@ void NdisMCancelTimer(WKN_MINIPORT_TIMER *t, PBOOLEAN cancelled);
 void NdisMSetPeriodicTimer(WKN_MINIPORT_TIMER *t, UINT ms);
 void NdisInitializeTimer(WKN_NDIS_TIMER *t, PVOID fn, PVOID ctx);
 void NdisSetTimer(WKN_NDIS_TIMER *t, UINT ms);
+void NdisSetPeriodicTimer(WKN_NDIS_TIMER *t, UINT ms);
 void NdisCancelTimer(WKN_NDIS_TIMER *t, PBOOLEAN cancelled);
 void NdisAllocatePacketPool(NST *s, PVOID *pool, UINT n, UINT reserved);
 UINT NdisSystemProcessorCount(void);
@@ -92,10 +103,18 @@ void NdisCloseConfiguration(PVOID h);
 void NdisReadNetworkAddress(NST *s, PVOID *address, UINT *length, PVOID h);
 extern const WKN_ANCHOR WkNdisAnchor;
 void WkNdisNodes(void);
+VOID NTAPI WkNdisSetIrqQuery(WKN_QUERY_CONTROLLER_IRQS query);
 UINT NdisGetVersion(void);
 
 /* NDIS_CONFIGURATION_PARAMETER as the host gives it on the build host. */
-typedef struct { ULONG Type; union { ULONG Integer; UNICODE_STRING String; } Data; } CPARAM;
+typedef struct {
+    ULONG Type;
+    union {
+        ULONG Integer;
+        UNICODE_STRING String;
+        struct { USHORT Length; PVOID Buffer; } Binary;
+    } Data;
+} CPARAM;
 
 /* NDIS 5.1's characteristics, the miniport's copy; a 5.0 miniport's ends
  * at Co. */
@@ -136,10 +155,17 @@ typedef struct {
     BOOLEAN (*OnHang)(MPA *a);
     NST (*OnReset)(MPA *a, PBOOLEAN addressing);
     void (*OnInitialize)(MPA *a, PVOID config);
+    void (*OnInterrupt)(MPA *a);
     void (*OnShutdown)(MPA *a);
+    void (*OnHalt)(MPA *a);
+    NST InitStatus;
     void (*OnCancel)(PVOID context, PVOID id);
     int Ndis51;                          /* registers NDIS 5.1 characteristics */
     int Junk51;                          /* a 5.0 miniport whose longer structure holds 5.1 handlers */
+    int SurpriseKeepsSends;              /* its surprise notification completes no send */
+    int HaltCompletesSends;              /* its halt completes the sends it still holds, late */
+    int SurpriseFiresHeld;               /* its device interrupts as it is told, and HandleInterrupt is held */
+    int SurpriseDeregisters;             /* it deregisters its interrupt when told of the removal */
 } MPCONF;
 
 struct MPA {
@@ -167,10 +193,16 @@ struct MPA {
     unsigned char Payload[8][64];
     int Events[8];                       /* MiniportPnPEventNotify's, in order */
     unsigned EventCount, RequestsAtEvent[8], HaltsAtEvent[8];
+    WKN_MINIPORT_INTERRUPT Irq;
+    unsigned Isrs, Disables, Enables, Interrupts, Synchronizes;
+    BOOLEAN RecognizeIrq, DeferIrq;
+    BOOLEAN IrqAtSurprise;               /* the interrupt connected when the surprise removal was told */
+    unsigned HaltMasks;                  /* its halt masked the device through NdisMSynchronizeWithInterrupt */
 };
 
 static MPCONF conf;
-static MPA *adapters[8];
+static BOOLEAN pciInterruptTest;
+static MPA *adapters[16];
 static unsigned adapterCount;
 static PVOID wrapper;
 
@@ -224,9 +256,10 @@ static NST mpInitialize(NST *openError, UINT *selected, int *media, UINT count, 
         NdisMInitializeTimer(&a->Timer, handle, (PVOID)mpTimer, a);
         NdisMSetTimer(&a->Timer, 1);
     }
-    return WKN_SUCCESS;
+    return a->Conf.InitStatus;
 }
 
+static int mpCompleteSend(MPA *a, NST status);
 static void mpHalt(PVOID context)
 {
     MPA *a = context;
@@ -234,11 +267,13 @@ static void mpHalt(PVOID context)
     unsigned i;
     KCHECK(kern_irql() == PASSIVE_LEVEL);
     if (a->Halts++) kern_fail("halt called twice");
+    if (a->Conf.HaltCompletesSends) while (mpCompleteSend(a, WKN_FAILURE)) ;
     if (a->PendingCount) kern_fail("halt with %u sends still in the miniport", a->PendingCount);
     if (a->RequestPending) kern_fail("halt with a request still in the miniport");
     if (a->ResetPending) kern_fail("halt with a reset still in the miniport");
     if (a->TransfersPending) kern_fail("halt with %u transfers still pending", a->TransfersPending);
     for (i = 0; i < 4; ++i) if (a->Indicating[i]) kern_fail("halt during an indication");
+    if (a->Conf.OnHalt) a->Conf.OnHalt(a);
     a->Stop = 1;
     if (a->Conf.Timer) {
         NdisMCancelTimer(&a->Timer, &cancelled);
@@ -338,7 +373,10 @@ static int mpCompleteRequest(MPA *a, NST status)
 {
     int kind = a->RequestPending;
     if (!kind) return 0;
-    if (kind == 1 && a->RequestOid == OID_PERMANENT && a->RequestLength >= 6) { memcpy(a->RequestBuffer, a->Conf.Mac, 6); *a->RequestDone = 6; }
+    /* Both addresses (0x01010102 is OID_802_3_CURRENT_ADDRESS), so that a
+       request completed late, the door's deadline winning, answers what an
+       immediate one answers. */
+    if (kind == 1 && (a->RequestOid == OID_PERMANENT || a->RequestOid == 0x01010102UL) && a->RequestLength >= 6) { memcpy(a->RequestBuffer, a->Conf.Mac, 6); *a->RequestDone = 6; }
     else if (kind == 1 && a->RequestLength >= 4) memset(a->RequestBuffer, 0x5A, 4);
     a->RequestPending = 0;
     ((void (*)(PVOID, NST))(kind == 2 ? a->Block->SetCompleteHandler : a->Block->QueryCompleteHandler))(a->Handle, status);
@@ -437,6 +475,7 @@ static void mpCompleteTransfer(MPA *a, WKN_PACKET *p, unsigned bytes)
  * the miniport fails the sends it holds, as one with a WDM lower edge
  * cancels the IRPs they wait on: without the event they would never
  * complete. */
+static BOOLEAN holdIrqHandle, irqHandleHeld;   /* defined with the interrupt fakes below */
 static void mpPnpEvent(PVOID context, int event, PVOID buffer, ULONG length)
 {
     MPA *a = context;
@@ -454,15 +493,93 @@ static void mpPnpEvent(PVOID context, int event, PVOID buffer, ULONG length)
         if (!buffer || length != 4 || *(unsigned *)buffer != 1) kern_fail("power profile not AC in four bytes");
     } else if (event == 2) {             /* NdisDevicePnPEventSurpriseRemoved */
         if (buffer || length) kern_fail("surprise removal with a buffer");
-        KeRaiseIrql(DISPATCH_LEVEL, &old);
-        while (mpCompleteSend(a, WKN_FAILURE)) ;
-        KeLowerIrql(old);
+        /* The interrupt stays connected through the notification and the drain. */
+        a->IrqAtSurprise = kern_irq_connected() && a->Irq.InterruptObject;
+        if (pciInterruptTest && !a->Conf.SurpriseKeepsSends) KCHECK(a->IrqAtSurprise);
+        if (a->Conf.SurpriseDeregisters) {
+            NdisMDeregisterInterrupt(&a->Irq);
+            KCHECK(!kern_irq_connected() && !a->Irq.InterruptObject);
+        }
+        if (a->Conf.SurpriseFiresHeld) {
+            unsigned w;
+            holdIrqHandle = TRUE;
+            KCHECK(kern_irq_fire());
+            for (w = 0; w < 100 && !irqHandleHeld; ++w) kern_sleep(1);   /* HandleInterrupt is in it */
+            KCHECK(irqHandleHeld);
+        }
+        if (!a->Conf.SurpriseKeepsSends) {
+            KeRaiseIrql(DISPATCH_LEVEL, &old);
+            while (mpCompleteSend(a, WKN_FAILURE)) ;
+            KeLowerIrql(old);
+        }
     } else kern_fail("PnP event %d not sent by NDIS 5.1", event);
     leave(a);
 }
 static void mpCancelNever(PVOID context, PVOID id) { (void)context; (void)id; kern_fail("CancelSendPacketsHandler called"); }
 static void mpShutdownNever(PVOID context) { (void)context; kern_fail("AdapterShutdownHandler called"); }
 static void mpPnpNever(PVOID c, int e, PVOID b, ULONG l) { (void)c; (void)e; (void)b; (void)l; kern_fail("a 5.0 miniport's PnP event called"); }
+
+static BOOLEAN irqInitialize, irqHandleHeld, holdIrqHandle;
+static KIRQL irqLevel;
+
+/* pci-interrupt-during: the status the device raises, its mask (an interrupt is
+ * asserted while a status is raised and the mask is open), and what its ISR
+ * latched for HandleInterrupt. */
+typedef struct { volatile unsigned Status, Latched; volatile BOOLEAN Unmasked; } IRQ_DEVICE;
+static IRQ_DEVICE *irqDevice;
+
+static volatile int isrHold, isrHeld;   /* pci-retire-isr: the ISR held before it answers */
+static WKN_ADAPTER *isrWatch;           /* pci-retire-after-quiet: what the held ISR found */
+static volatile int isrSawHeldSend;
+static void mpIsr(PBOOLEAN recognized, PBOOLEAN deferred, PVOID context)
+{
+    MPA *a = context;
+    KCHECK(!a->Halted && kern_irql() == irqLevel);
+    KCHECK(!*recognized && !*deferred);
+    ++a->Isrs;
+    if (isrHold && isrWatch) {           /* a send still held: given and not completed */
+        WKN_SEND *s;
+        for (s = isrWatch->InMiniport; s; s = s->Next) if (!s->Completed) isrSawHeldSend = 1;
+    }
+    while (isrHold) { isrHeld = 1; kern_stall(1); }
+    if (irqDevice) {                     /* an RTL8139-shaped device: mask, acknowledge, latch */
+        if (!irqDevice->Status || !irqDevice->Unmasked) return;
+        irqDevice->Unmasked = FALSE;
+        irqDevice->Latched |= irqDevice->Status;
+        irqDevice->Status = 0;
+        *recognized = *deferred = TRUE;
+        return;
+    }
+    *recognized = a->RecognizeIrq;
+    *deferred = a->DeferIrq;
+}
+
+static void mpDisableInterrupt(PVOID context)
+{
+    MPA *a = context;
+    KCHECK(!a->Halted && kern_irql() == irqLevel);
+    ++a->Disables;
+}
+
+static void mpEnableInterrupt(PVOID context)
+{
+    MPA *a = context;
+    enter(a, DISPATCH_LEVEL);
+    KCHECK(kern_irq_connected() && a->Interrupts > a->Enables);
+    ++a->Enables;
+    leave(a);
+}
+
+static void mpHandleInterrupt(PVOID context)
+{
+    MPA *a = context;
+    enter(a, DISPATCH_LEVEL);
+    KCHECK(!irqInitialize && ((WKN_ADAPTER *)a->Handle)->Running);
+    ++a->Interrupts;
+    if (a->Conf.OnInterrupt) a->Conf.OnInterrupt(a);
+    while (holdIrqHandle) { irqHandleHeld = TRUE; kern_stall(1); }
+    leave(a);
+}
 
 static void mpCharacteristics(CHARS *c)
 {
@@ -481,6 +598,12 @@ static void mpCharacteristics(CHARS *c)
     if (!conf.NoHang) c->CheckForHangHandler = (PVOID)mpHang;
     c->HaltHandler = (PVOID)mpHalt;
     c->InitializeHandler = (PVOID)mpInitialize;
+    if (pciInterruptTest) {
+        c->ISRHandler = (PVOID)mpIsr;
+        c->DisableInterruptHandler = (PVOID)mpDisableInterrupt;
+        c->EnableInterruptHandler = (PVOID)mpEnableInterrupt;
+        c->HandleInterruptHandler = (PVOID)mpHandleInterrupt;
+    }
     c->QueryInformationHandler = (PVOID)mpQuery;
     c->ResetHandler = (PVOID)mpReset;
     c->SetInformationHandler = (PVOID)mpSet;
@@ -544,7 +667,12 @@ static void done(CLIENT *c, int kind, void *cookie, unsigned long status)
     if (c->Done[k]++) kern_fail("cookie %lu completed twice", (unsigned long)k);
     c->Status[k] = status;
 }
-static void clSendDone(void *x, void *cookie, unsigned long status) { done(x, EV_SEND, cookie, status); }
+static void (*sendDoneHook)(CLIENT *c, ULONG_PTR k, unsigned long status);   /* pci-retire-races */
+static void clSendDone(void *x, void *cookie, unsigned long status)
+{
+    done(x, EV_SEND, cookie, status);
+    if (sendDoneHook) sendDoneHook(x, (ULONG_PTR)cookie, status);
+}
 static void clRequestDone(void *x, void *cookie, unsigned long status, unsigned long d, unsigned long n) { (void)d; (void)n; done(x, EV_REQUEST, cookie, status); }
 static void clResetDone(void *x, unsigned long status) { CLIENT *c = x; note(EV_RESET, c, 0, status); c->ResetStatus = status; ++c->Resets; }
 static void clWithdrawn(void *x) { CLIENT *c = x; note(EV_WITHDRAWN, c, 0, 0); c->Withdrawn = 1; }
@@ -640,10 +768,22 @@ typedef struct { PDEVICE_OBJECT Pdo, Fdo; MPA *A; } RIG;
 static PDRIVER_OBJECT driver;
 static long basePool, baseMdl, baseDevice, baseKey;
 
+#ifdef WKNDIS_TEST_RECORDING
+PVOID NTAPI WkNdisDeviceDeleting(PDEVICE_OBJECT);
+VOID NTAPI WkNdisDeviceDeleted(PVOID);
+#endif
+
 static void loadMiniport(void)
 {
     CHARS c;
     NST s;
+#ifdef WKNDIS_TEST_RECORDING
+    /* The handshake every shipped backend makes before any registration
+       (WDMHOST.SYS's hload.c, WINWDM.386's vxd_loader.c): from here on the
+       host records its devices and is told of each deletion. */
+    WkNdisDeviceDeleted(NULL);
+    kern_delete_report(WkNdisDeviceDeleting, WkNdisDeviceDeleted);
+#endif
     driver = kern_make_driver();
     NdisInitializeWrapper(&wrapper, driver, NULL, NULL);
     KCHECK(wrapper != NULL);
@@ -728,6 +868,12 @@ static void sBasic(void *x)
     KCHECK(r.A->SentCount == 3 && r.A->Sent[0][0] == 0x11 && r.A->Sent[2][0] == 0x13);
     KCHECK(request(c, 10, 0, OID_SPEED, &speed, sizeof(speed)));
     KCHECK(awaitDone(c, 10, 1000) && speed == 100000);
+    {
+        unsigned long done = 1, needed = 1;
+        KCHECK(host->Request(c->Handle, 0, OID_SPEED, &speed, 0xffffffffUL, &done, &needed,
+            cookie(c, 11)) == WKN_RESOURCES);
+        KCHECK(!done && !needed && !c->Done[(ULONG_PTR)cookie(c, 11)]);
+    }
     NdisAllocatePacketPool(&s, &pool, 4, 16);
     KCHECK(s == WKN_SUCCESS);
     NdisAllocateBufferPool(&s, &bpool, 4);
@@ -773,6 +919,8 @@ static void sRegistration(void *x)
     NdisInitializeWrapper(&w, driver, NULL, NULL);
     mpCharacteristics(&c);
     c.MinorNdisVersion = 2;
+    KCHECK(NdisMRegisterMiniport(w, (PVOID)1, 0) == WKN_BAD_CHARACTERISTICS);
+    KCHECK(NdisMRegisterMiniport(w, (PVOID)1, 1) == WKN_BAD_CHARACTERISTICS);
     KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_BAD_VERSION);
     c.MinorNdisVersion = 1;
     KCHECK(NdisMRegisterMiniport(w, &c, 0x6C) == WKN_BAD_CHARACTERISTICS);
@@ -1174,6 +1322,9 @@ static void timersInit(MPA *a, PVOID config)
     NdisSetTimer(&t, 5);
     NdisCancelTimer(&t, &cancelled);
     KCHECK(cancelled);
+    NdisSetPeriodicTimer(&t, 5);
+    kern_sleep(20);
+    KCHECK(fired == 2);
     for (i = 0; i < 10; ++i) NdisMInitializeTimer(&a->Timer, a->Handle, (PVOID)mpTimer, a);
 }
 static void sTimers(void *x)
@@ -1211,6 +1362,21 @@ static void sPacketsMemory(void *x)
     KCHECK(NdisAllocateMemory(&p, 64, 2, hi) != WKN_SUCCESS && p == NULL);
     KCHECK(NdisAllocateMemory(&p, 64, 0, hi) == WKN_SUCCESS && p);
     NdisFreeMemory(p, 64, 0);
+    KCHECK(NdisAllocateMemoryWithTag(&p, 64, 0x12345678) == WKN_SUCCESS && p);
+    NdisFreeMemory(p, 64, 0);
+    p = (PVOID)1;
+    kern_fail_pool_after(1);
+    KCHECK(NdisAllocateMemoryWithTag(&p, 64, 0x12345678) == WKN_FAILURE && !p);
+    {
+        char bytes[12];
+        PMDL mdl = (PMDL)1;
+        kern_fail_mdl();
+        NdisAllocateBuffer(&s, &mdl, NULL, bytes, sizeof(bytes));
+        KCHECK(s == WKN_FAILURE && !mdl);
+        NdisAllocateBuffer(&s, &mdl, NULL, bytes, sizeof(bytes));
+        KCHECK(s == WKN_SUCCESS && mdl && mdl->ByteCount == sizeof(bytes));
+        NdisFreeBuffer(mdl);
+    }
     noLeaks();
 }
 
@@ -1219,13 +1385,24 @@ static void sPacketsMemory(void *x)
 void kern_host_netcfg(PDEVICE_OBJECT device, WCHAR expected[39]);
 static WCHAR configInstanceId[39];
 static PDEVICE_OBJECT configPdo;
+NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path);
+VOID NTAPI WkNdisSetBootLevels(ULONG cap, ULONG ignore);
+unsigned WkNdisAccepted(void);
 static void configInit(MPA *a, PVOID config)
 {
     NST s;
     PVOID h;
-    CPARAM *p, w;
+    CPARAM *p, *first, w;
     UNICODE_STRING k;
     static WCHAR big[400];
+    static WCHAR separated[] = L"00-aa-FF-1b";
+    static WCHAR odd[] = L"001";
+    static WCHAR invalid[] = L"0200000000ABZZ";
+    static WCHAR badSeparator[] = L"00--ff";
+    static WCHAR overflow[] = L"4294967296";
+    static const UCHAR blob[] = { 1, 0, 3, 4 }, updated[] = { 0, 0xFE, 0xFF };
+    static UCHAR large[4097];
+    PVOID firstAddress;
     static WCHAR got[400];
     ULONG type, length = sizeof(got);
     UINT n;
@@ -1252,9 +1429,49 @@ static void configInit(MPA *a, PVOID config)
     NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 1);
     KCHECK(s == WKN_SUCCESS && p->Data.Integer == 0x1F);
     RtlInitUnicodeString(&k, L"Blob");
+    NdisReadConfiguration(&s, (PVOID *)&first, h, &k, 4);
+    KCHECK(s == WKN_SUCCESS && first->Type == 4 && first->Data.Binary.Length == sizeof(blob));
+    KCHECK(!memcmp(first->Data.Binary.Buffer, blob, sizeof(blob)));
+    w.Type = 4;
+    w.Data.Binary.Length = sizeof(updated);
+    w.Data.Binary.Buffer = (PVOID)updated;
+    NdisWriteConfiguration(&s, h, &k, (ULONG *)&w);
+    KCHECK(s == WKN_SUCCESS);
     NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 4);
-    KCHECK(s != WKN_SUCCESS);
+    KCHECK(s == WKN_SUCCESS && p->Type == 4 && p->Data.Binary.Length == sizeof(updated));
+    KCHECK(!memcmp(p->Data.Binary.Buffer, updated, sizeof(updated)));
+    KCHECK(!memcmp(first->Data.Binary.Buffer, blob, sizeof(blob)));
+    w.Data.Binary.Buffer = NULL;
+    NdisWriteConfiguration(&s, h, &k, (ULONG *)&w);
+    KCHECK(s == WKN_FAILURE);
+    w.Data.Binary.Length = sizeof(large);
+    w.Data.Binary.Buffer = large;
+    NdisWriteConfiguration(&s, h, &k, (ULONG *)&w);
+    KCHECK(s == WKN_RESOURCES);
+    w.Type = 5;
+    NdisWriteConfiguration(&s, h, &k, (ULONG *)&w);
+    KCHECK(s == WKN_NOT_SUPPORTED);
+    w.Type = 4;
+    for (i = 1; i <= 2; ++i) {
+        kern_fail_pool_after(i);
+        p = (CPARAM *)1;
+        NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 4);
+        KCHECK(s == WKN_RESOURCES && p == (CPARAM *)1);   /* a failure leaves it, as Windows */
+    }
+    w.Data.Binary.Length = 0;
+    w.Data.Binary.Buffer = NULL;
+    NdisWriteConfiguration(&s, h, &k, (ULONG *)&w);
+    KCHECK(s == WKN_SUCCESS);
+    NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 4);
+    KCHECK(s == WKN_SUCCESS && p->Type == 4 && !p->Data.Binary.Length);
+    RtlInitUnicodeString(&k, L"Overflow");
+    kern_reg_set(configPdo, "Overflow", REG_SZ, overflow, sizeof(overflow));
+    p = (CPARAM *)2;
+    NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 0);
+    KCHECK(s == WKN_FAILURE && p == (CPARAM *)2);
     RtlInitUnicodeString(&k, L"Long");
+    NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 4);
+    KCHECK(s == WKN_FAILURE && p == (CPARAM *)2);
     NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 0);
     KCHECK(s != WKN_SUCCESS);
     for (i = 0; i < 350; ++i) big[i] = (WCHAR)('A' + i % 26);
@@ -1269,15 +1486,182 @@ static void configInit(MPA *a, PVOID config)
     KCHECK(type == REG_SZ && length == 351 * 2 && got[349] == big[349] && got[350] == 0);
     NdisReadNetworkAddress(&s, &addr, &n, h);
     KCHECK(s == WKN_SUCCESS && n == 6 && ((PUCHAR)addr)[5] == 0xAB);
+    firstAddress = addr;
+    kern_reg_set(configPdo, "NetworkAddress", REG_SZ, separated, sizeof(separated));
+    NdisReadNetworkAddress(&s, &addr, &n, h);
+    KCHECK(s == WKN_SUCCESS && n == 4 && !memcmp(addr, "\x00\xAA\xFF\x1B", n));
+    KCHECK(addr != firstAddress && ((PUCHAR)firstAddress)[5] == 0xAB);
+    for (i = 1; i <= 2; ++i) {
+        kern_fail_pool_after(i);
+        NdisReadNetworkAddress(&s, &addr, &n, h);
+        KCHECK(s == WKN_FAILURE && !addr && !n);
+    }
+    kern_reg_set(configPdo, "NetworkAddress", REG_SZ, odd, sizeof(odd));
+    NdisReadNetworkAddress(&s, &addr, &n, h);
+    KCHECK(s == WKN_FAILURE && !addr && !n);
+    kern_reg_set(configPdo, "NetworkAddress", REG_SZ, invalid, sizeof(invalid));
+    NdisReadNetworkAddress(&s, &addr, &n, h);
+    KCHECK(s == WKN_FAILURE && !addr && !n);
+    kern_reg_set(configPdo, "NetworkAddress", REG_SZ, badSeparator, sizeof(badSeparator));
+    NdisReadNetworkAddress(&s, &addr, &n, h);
+    KCHECK(s == WKN_FAILURE && !addr && !n);
+    kern_reg_set(configPdo, "NetworkAddress", REG_BINARY, blob, sizeof(blob));
+    NdisReadNetworkAddress(&s, &addr, &n, h);
+    KCHECK(s == WKN_FAILURE && !addr && !n);
     NdisCloseConfiguration(h);
 }
+/* Design record 0117, section 4: with NDIS 6.20 saved, an NDIS 5 miniport
+ * is told 5.1 by NdisGetVersion, and the NdisVersion keyword of its own
+ * handles, the root and its subkeys opened by name and by index, is the
+ * registry's: a value stored there is returned as stored in each numeric
+ * format (REG_DWORD; REG_SZ read as decimal and as hexadecimal), and a
+ * keyword not stored fails. The kit answers the keyword itself only on the
+ * NDIS 6 layer's handles, with the saved level, whatever is stored. */
+void NdisOpenConfigurationKeyByName(NST *s, PVOID h, PUNICODE_STRING name, PVOID *subkey);
+void NdisOpenConfigurationKeyByIndex(NST *s, PVOID h, ULONG index, PUNICODE_STRING name, PVOID *subkey);
+static PDEVICE_OBJECT keywordPdo;
+static const WCHAR keywordDecimal[] = L"393236", keywordHex[] = L"60014";
+static const ULONG keyword620 = 0x00060014U, roamStored = 70;
+static void keywordRead(PVOID h, ULONG type, NST want, ULONG value)
+{
+    NST s;
+    CPARAM *p = (CPARAM *)1;
+    UNICODE_STRING k;
+    RtlInitUnicodeString(&k, L"NdisVersion");
+    NdisReadConfiguration(&s, (PVOID *)&p, h, &k, type);
+    KCHECK(s == want && (want != WKN_SUCCESS ? p == (CPARAM *)1 : (p && p->Type == type && p->Data.Integer == value)));
+}
+/* RegROAMSensitiveLevel (record 0143): 127 on the layer's handles, the stored
+ * value on an NDIS 5 miniport's. */
+static void roamRead(PVOID h, ULONG type, ULONG value, const WCHAR *name)
+{
+    NST s;
+    CPARAM *p = (CPARAM *)1;
+    UNICODE_STRING k;
+    RtlInitUnicodeString(&k, name);
+    NdisReadConfiguration(&s, (PVOID *)&p, h, &k, type);
+    KCHECK(s == WKN_SUCCESS && p && p->Type == type && p->Data.Integer == value);
+}
+/* The stored form of each subkey: none, a DWORD, decimal and hex text. */
+static void keywordSubkey(PVOID sub, const WCHAR *name, ULONG nameBytes)
+{
+    if (nameBytes == sizeof(L"Empty") - sizeof(WCHAR) && !memcmp(name, L"Empty", nameBytes)) {
+        keywordRead(sub, 0, WKN_FAILURE, 0);
+        keywordRead(sub, 1, WKN_FAILURE, 0);
+    } else if (nameBytes == sizeof(L"Dword") - sizeof(WCHAR) && !memcmp(name, L"Dword", nameBytes)) {
+        keywordRead(sub, 0, WKN_SUCCESS, 0x00060014U);
+        keywordRead(sub, 1, WKN_SUCCESS, 0x00060014U);
+    } else if (nameBytes == sizeof(L"Decimal") - sizeof(WCHAR) && !memcmp(name, L"Decimal", nameBytes)) {
+        keywordRead(sub, 0, WKN_SUCCESS, 393236U);
+        keywordRead(sub, 1, WKN_SUCCESS, 0x393236U);
+    } else if (nameBytes == sizeof(L"Hex") - sizeof(WCHAR) && !memcmp(name, L"Hex", nameBytes)) {
+        keywordRead(sub, 0, WKN_SUCCESS, 60014U);
+        keywordRead(sub, 1, WKN_SUCCESS, 0x00060014U);
+    } else {
+        KCHECK(!"a subkey of the keyword rig");
+    }
+}
+static void keywordInit(MPA *a, PVOID config)
+{
+    static const WCHAR *const names[] = { L"Empty", L"Dword", L"Decimal", L"Hex" };
+    static const char hostPath[] = "\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WDMHOST";
+    static const WCHAR hostPathW[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WDMHOST";
+    static const ULONG stored51 = 0x00050001U;
+    NST s;
+    PVOID h, sub, layer;
+    UNICODE_STRING k, name, path;
+    unsigned i, j, seen = 0;
+    (void)a;
+    WkNdisSetBootLevels(0x614, 0);
+    KCHECK(DllInitialize(NULL) == STATUS_SUCCESS && NdisGetVersion() == 0x00050001U &&
+           WkNdisAccepted() == 0x501 && WkNdisRouteA2()->Version() == 0x614);
+    NdisOpenConfiguration(&s, &h, config);
+    KCHECK(s == WKN_SUCCESS);
+    /* The root handle: not stored, then stored in each format. */
+    keywordRead(h, 0, WKN_FAILURE, 0);
+    keywordRead(h, 1, WKN_FAILURE, 0);
+    kern_reg_set(keywordPdo, "NdisVersion", REG_DWORD, &keyword620, sizeof(keyword620));
+    keywordRead(h, 0, WKN_SUCCESS, 0x00060014U);
+    keywordRead(h, 1, WKN_SUCCESS, 0x00060014U);
+    kern_reg_set(keywordPdo, "NdisVersion", REG_SZ, keywordDecimal, sizeof(keywordDecimal));
+    keywordRead(h, 0, WKN_SUCCESS, 393236U);
+    keywordRead(h, 1, WKN_SUCCESS, 0x393236U);
+    kern_reg_set(keywordPdo, "NdisVersion", REG_SZ, keywordHex, sizeof(keywordHex));
+    keywordRead(h, 0, WKN_SUCCESS, 60014U);
+    keywordRead(h, 1, WKN_SUCCESS, 0x00060014U);
+    kern_reg_set(keywordPdo, "RegROAMSensitiveLevel", REG_DWORD, &roamStored, sizeof(roamStored));
+    roamRead(h, 0, 70, L"RegROAMSensitiveLevel");
+    roamRead(h, 1, 70, L"RegROAMSensitiveLevel");
+    /* Its subkeys, by name and by index. */
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        RtlInitUnicodeString(&k, names[i]);
+        NdisOpenConfigurationKeyByName(&s, h, &k, &sub);
+        KCHECK(s == WKN_SUCCESS && sub);
+        if (s != WKN_SUCCESS) continue;
+        keywordSubkey(sub, k.Buffer, k.Length);
+        NdisCloseConfiguration(sub);
+    }
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        NdisOpenConfigurationKeyByIndex(&s, h, i, &name, &sub);
+        KCHECK(s == WKN_SUCCESS && sub && name.Buffer);
+        if (s != WKN_SUCCESS) continue;
+        for (j = 0; j < sizeof(names) / sizeof(names[0]); ++j) {
+            RtlInitUnicodeString(&k, names[j]);
+            if (RtlEqualUnicodeString(&k, &name, FALSE)) seen |= 1u << j;
+        }
+        keywordSubkey(sub, name.Buffer, name.Length);
+        NdisCloseConfiguration(sub);
+    }
+    KCHECK(seen == 15);
+    NdisCloseConfiguration(h);
+    /* The layer's handle: the saved level, over what is stored. */
+    kern_host_key(hostPath);
+    RtlInitUnicodeString(&path, hostPathW);
+    KCHECK(WkNdisRouteA2()->OpenDriverKey(&path, &layer) == WKN_SUCCESS);
+    keywordRead(layer, 0, WKN_SUCCESS, 0x00060014U);
+    keywordRead(layer, 1, WKN_SUCCESS, 0x00060014U);
+    kern_host_set("NdisVersion", REG_DWORD, &stored51, sizeof(stored51));
+    keywordRead(layer, 0, WKN_SUCCESS, 0x00060014U);
+    keywordRead(layer, 1, WKN_SUCCESS, 0x00060014U);
+    roamRead(layer, 0, 127, L"RegROAMSensitiveLevel");   /* absent: still 127 */
+    kern_host_set("RegROAMSensitiveLevel", REG_DWORD, &roamStored, sizeof(roamStored));
+    roamRead(layer, 0, 127, L"regroamsensitivelevel");
+    roamRead(layer, 1, 127, L"RegROAMSensitiveLevel");
+    NdisCloseConfiguration(layer);
+    kern_host_key(NULL);
+    WkNdisSetBootLevels(0, 0);
+    KCHECK(DllInitialize(NULL) == STATUS_SUCCESS && NdisGetVersion() == 0x00050001U &&
+           WkNdisRouteA2()->Version() == 0);
+}
+static void sNdis6Keyword(void *x)
+{
+    RIG r;
+    static const char *const subkeys[] = { "Empty", "Dword", "Decimal", "Hex" };
+    unsigned i;
+    (void)x;
+    defaults();
+    conf.OnInitialize = keywordInit;
+    loadMiniport();
+    r.Pdo = keywordPdo = kern_make_pdo();
+    for (i = 0; i < sizeof(subkeys) / sizeof(subkeys[0]); ++i) kern_reg_subkey(r.Pdo, subkeys[i]);
+    kern_reg_set(r.Pdo, "Dword\\NdisVersion", REG_DWORD, &keyword620, sizeof(keyword620));
+    kern_reg_set(r.Pdo, "Decimal\\NdisVersion", REG_SZ, keywordDecimal, sizeof(keywordDecimal));
+    kern_reg_set(r.Pdo, "Hex\\NdisVersion", REG_SZ, keywordHex, sizeof(keywordHex));
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, r.Pdo)));
+    r.Fdo = r.Pdo->AttachedDevice;
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_START_DEVICE)));
+    r.A = adapters[adapterCount - 1];
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
 static void sConfiguration(void *x)
 {
     RIG r;
     static WCHAR text[301], multi[5] = { 'a', 0, 'b', 0, 0 }, num[5] = { '1', '2', '3', '4', 0 }, hex[3] = { '1', 'f', 0 };
     static WCHAR address[13] = { '0', '2', '0', '0', '0', '0', '0', '0', '0', '0', 'A', 'B', 0 };
     unsigned i;
-    unsigned char blob[4] = { 1, 2, 3, 4 };
+    unsigned char blob[4] = { 1, 0, 3, 4 };
     (void)x;
     defaults();
     conf.OnInitialize = configInit;
@@ -1302,6 +1686,94 @@ static void sConfiguration(void *x)
         KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_START_DEVICE)));
         r.A = adapters[adapterCount - 1];
     }
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* Record 0069, section 10, where no host wrote it (Windows 95): WKNDIS
+ * writes NetCfgInstanceId before the miniport's initialization reads it,
+ * from the device's driver key name: the same name gives the same value,
+ * another name another; a value already there is kept; with no driver key
+ * name none is written. */
+static WCHAR suppliedId[39];
+static NST suppliedStatus;
+static unsigned suppliedReads;
+static void netcfgInit(MPA *a, PVOID config)
+{
+    NST s;
+    PVOID h;
+    CPARAM *p;
+    UNICODE_STRING k;
+    (void)a;
+    ++suppliedReads;
+    NdisOpenConfiguration(&s, &h, config);
+    KCHECK(s == WKN_SUCCESS);
+    RtlInitUnicodeString(&k, L"NetCfgInstanceId");
+    NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 2);
+    suppliedStatus = s;
+    if (s == WKN_SUCCESS) {
+        KCHECK(p->Type == 2 && p->Data.String.Length == 38 * sizeof(WCHAR) && p->Data.String.Buffer);
+        memcpy(suppliedId, p->Data.String.Buffer, 38 * sizeof(WCHAR));
+    }
+    NdisCloseConfiguration(h);
+}
+static void netcfgStart(RIG *r, const WCHAR *driverKey, const WCHAR *existing)
+{
+    NTSTATUS st;
+    unsigned reads = suppliedReads, made = adapterCount;
+    memset(suppliedId, 0, sizeof(suppliedId));
+    suppliedStatus = WKN_FAILURE;
+    r->Pdo = kern_make_pdo();                       /* a device of its own: no value left by another */
+    if (driverKey) kern_driver_key_name(r->Pdo, driverKey);
+    if (existing) kern_reg_set(r->Pdo, "NetCfgInstanceId", REG_SZ, existing, 39 * sizeof(WCHAR));
+    st = driver->DriverExtension->AddDevice(driver, r->Pdo);
+    KCHECK(NT_SUCCESS(st));
+    r->Fdo = r->Pdo->AttachedDevice;
+    KCHECK(NT_SUCCESS(kern_pnp(r->Fdo, IRP_MN_START_DEVICE)));
+    KCHECK(suppliedReads == reads + 1 && adapterCount == made + 1);
+    r->A = adapters[adapterCount - 1];
+}
+static void sNetCfgSupply(void *x)
+{
+    RIG r;
+    static const WCHAR prefix[] = L"{574B4E44-4953-8000-";
+    static const WCHAR kept[39] = L"{11111111-2222-3333-4444-555555555555}";
+    WCHAR first[39], stored[39];
+    ULONG type, length;
+    unsigned i;
+    (void)x;
+    defaults();
+    conf.OnInitialize = netcfgInit;
+    loadMiniport();
+    /* NT (no nodes asked for): the host's rule stands, nothing written. */
+    netcfgStart(&r, L"USB\\0002", NULL);
+    length = sizeof(stored);
+    KCHECK(suppliedStatus != WKN_SUCCESS && !kern_reg_get(r.Pdo, "NetCfgInstanceId", &type, stored, &length));
+    removeAdapter(&r, 0);
+    WkNdisNodes();                                  /* Windows 95 */
+    netcfgStart(&r, L"USB\\0002", NULL);
+    KCHECK(suppliedStatus == WKN_SUCCESS && !memcmp(suppliedId, prefix, 20 * sizeof(WCHAR)));
+    KCHECK(suppliedId[24] == '-' && suppliedId[37] == '}' &&
+           (suppliedId[20] == '8' || suppliedId[20] == '9' || suppliedId[20] == 'A' || suppliedId[20] == 'B'));
+    for (i = 20; i < 37; ++i)
+        KCHECK(i == 24 || (suppliedId[i] >= '0' && suppliedId[i] <= '9') || (suppliedId[i] >= 'A' && suppliedId[i] <= 'F'));
+    length = sizeof(stored);
+    KCHECK(kern_reg_get(r.Pdo, "NetCfgInstanceId", &type, stored, &length) && type == REG_SZ &&
+           length == sizeof(stored) && !stored[38] && !memcmp(stored, suppliedId, 38 * sizeof(WCHAR)));
+    memcpy(first, suppliedId, sizeof(first));
+    removeAdapter(&r, 0);
+    netcfgStart(&r, L"usb\\0002", NULL);         /* the same name in another case: the same value */
+    KCHECK(suppliedStatus == WKN_SUCCESS && !memcmp(first, suppliedId, 38 * sizeof(WCHAR)));
+    removeAdapter(&r, 0);
+    netcfgStart(&r, L"USB\\0003", NULL);
+    KCHECK(suppliedStatus == WKN_SUCCESS && memcmp(first, suppliedId, 38 * sizeof(WCHAR)));
+    removeAdapter(&r, 0);
+    netcfgStart(&r, L"USB\\0002", kept);         /* the installer's value stays */
+    KCHECK(suppliedStatus == WKN_SUCCESS && !memcmp(suppliedId, kept, 38 * sizeof(WCHAR)));
+    removeAdapter(&r, 0);
+    netcfgStart(&r, NULL, NULL);                    /* no name: nothing written, the read fails */
+    length = sizeof(stored);
+    KCHECK(suppliedStatus != WKN_SUCCESS && !kern_reg_get(r.Pdo, "NetCfgInstanceId", &type, stored, &length));
     removeAdapter(&r, 0);
     noLeaks();
 }
@@ -1962,6 +2434,1879 @@ static void sAddressRead(void *x)
     noLeaks();
 }
 
+static const UINT pciSlot = 3 | (2 << 5);
+static ULONG rawMemory;
+static unsigned unmapsAtHalt;
+static PCM_RESOURCE_LIST startRaw, startTranslated;
+
+static PHYSICAL_ADDRESS physical(ULONGLONG address)
+{
+    PHYSICAL_ADDRESS p;
+    p.QuadPart = address;
+    return p;
+}
+
+static void pciInitialize(MPA *a, PVOID config)
+{
+    UCHAR bytes[8], u8;
+    USHORT u16;
+    ULONG u32;
+    UINT size;
+    WKN_STATUS status;
+    PVOID assigned, raw, translated, port, memoryPort, first, second, bad;
+    PVOID h = a->Handle;
+    union {
+        CM_PARTIAL_RESOURCE_LIST List;
+        UCHAR Bytes[sizeof(CM_PARTIAL_RESOURCE_LIST) + 2 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR)];
+    } out;
+
+    NdisMGetDeviceProperty(h, NULL, NULL, NULL, &raw, &translated);
+    KCHECK(raw && translated && raw != startRaw && translated != startTranslated && raw != translated);
+    KCHECK(!memcmp(raw, startRaw, sizeof(out.Bytes) + FIELD_OFFSET(CM_RESOURCE_LIST, List) +
+        FIELD_OFFSET(CM_FULL_RESOURCE_DESCRIPTOR, PartialResourceList)));
+    KCHECK(!memcmp(translated, startTranslated, sizeof(out.Bytes) + FIELD_OFFSET(CM_RESOURCE_LIST, List) +
+        FIELD_OFFSET(CM_FULL_RESOURCE_DESCRIPTOR, PartialResourceList)));
+    size = 0;
+    NdisMQueryAdapterResources(&status, config, NULL, &size);
+    KCHECK(status == 0xC0010016UL && size == sizeof(out.Bytes));
+    --size;
+    memset(&out, 0xcc, sizeof(out));
+    NdisMQueryAdapterResources(&status, config, &out, &size);
+    KCHECK(status == 0xC0010016UL && size == sizeof(out.Bytes) && out.Bytes[0] == 0xcc);
+    ++size;
+    NdisMQueryAdapterResources(&status, config, &out, &size);
+    KCHECK(status == WKN_SUCCESS && size == sizeof(out.Bytes) && out.List.Count == 3);
+    KCHECK(NdisMPciAssignResources(h, ~0UL, &assigned) == WKN_SUCCESS);
+    KCHECK(assigned == &((PCM_RESOURCE_LIST)raw)->List[0].PartialResourceList);
+    KCHECK(!memcmp(&out, assigned, size));
+    KCHECK(NdisMPciAssignResources(NULL, pciSlot, &bad) == WKN_FAILURE && !bad);
+
+    KCHECK(NdisReadPciSlotInformation(h, pciSlot, 0, bytes, 2) == 2 && bytes[0] == 0xec && bytes[1] == 0x10);
+    NdisOverrideBusNumber(config, h, 4);
+    KCHECK(NdisImmediateReadPciSlotInformation(config, pciSlot, 0, bytes, 2) == 2);
+    bytes[0] = 0xaa;
+    bytes[1] = 0xbb;
+    KCHECK(NdisImmediateWritePciSlotInformation(config, pciSlot, 254, bytes, sizeof(bytes)) == 2);
+    memset(bytes, 0, sizeof(bytes));
+    KCHECK(NdisReadPciSlotInformation(h, pciSlot, 254, bytes, sizeof(bytes)) == 2);
+    KCHECK(bytes[0] == 0xaa && bytes[1] == 0xbb && bytes[2] == 0);
+    KCHECK(NdisWritePciSlotInformation(h, pciSlot, 0x44, bytes, 1) == 1);
+    KCHECK(!NdisReadPciSlotInformation(h, pciSlot + 1, 0, bytes, sizeof(bytes)));
+    KCHECK(!NdisReadPciSlotInformation(h, pciSlot | 0x100, 0, bytes, sizeof(bytes)));
+    KCHECK(!NdisReadPciSlotInformation(h, pciSlot, 256, bytes, sizeof(bytes)));
+    KCHECK(!NdisReadPciSlotInformation(h, pciSlot, 0, bytes, 0));
+    KCHECK(!NdisReadPciSlotInformation(h, pciSlot, 0, NULL, sizeof(bytes)));
+    KCHECK(!NdisReadPciSlotInformation(NULL, pciSlot, 0, bytes, sizeof(bytes)));
+    kern_pci_empty(1);
+    KCHECK(!NdisWritePciSlotInformation(h, pciSlot, 0, bytes, 2));
+    KCHECK(!NdisReadPciSlotInformation(h, pciSlot, 1, bytes, 2));
+    KCHECK(!NdisReadPciSlotInformation(h, pciSlot, 0, bytes, 1));
+    KCHECK(NdisReadPciSlotInformation(h, pciSlot, 0, bytes, sizeof(bytes)) == 2);
+    KCHECK(bytes[0] == 0xff && bytes[1] == 0xff && bytes[2] == 0);
+    kern_pci_empty(0);
+
+    NdisImmediateWritePortUchar(config, 0x100, 0x12);
+    NdisImmediateReadPortUchar(config, 0x100, &u8);
+    KCHECK(u8 == 0x12 && kern_last_pci_port() == 0x300);
+    NdisImmediateWritePortUshort(config, 0x102, 0x3456);
+    NdisImmediateReadPortUshort(config, 0x102, &u16);
+    KCHECK(u16 == 0x3456 && kern_last_pci_port() == 0x302);
+    NdisImmediateWritePortUlong(config, 0x104, 0x789abcde);
+    NdisImmediateReadPortUlong(config, 0x104, &u32);
+    KCHECK(u32 == 0x789abcde && kern_last_pci_port() == 0x304);
+    NdisImmediateReadPortUlong(config, 0x10f, &u32);
+    KCHECK(!u32);
+
+    KCHECK(NdisMRegisterIoPortRange(&bad, h, 0x100, 0) == WKN_FAILURE && !bad);
+    KCHECK(NdisMRegisterIoPortRange(&bad, h, 0x10f, 2) == WKN_FAILURE && !bad);
+    kern_fail_pool_after(1);
+    KCHECK(NdisMRegisterIoPortRange(&bad, h, 0x100, 8) == WKN_RESOURCES && !bad);
+    KCHECK(NdisMRegisterIoPortRange(&port, h, 0x100, 8) == WKN_SUCCESS);
+    KCHECK((ULONG_PTR)port == 0x300);
+    NdisMDeregisterIoPortRange(h, 0x101, 8, port);
+    NdisMDeregisterIoPortRange(h, 0x100, 7, port);
+    NdisMDeregisterIoPortRange(h, 0x100, 8, (PUCHAR)port + 1);
+    KCHECK(NdisMRegisterIoPortRange(&bad, h, 0x107, 2) == 0xC001001EUL && !bad);
+    NdisImmediateReadPortUchar(config, 0x100, &u8);
+    KCHECK(!u8);
+    NdisMDeregisterIoPortRange(h, 0x100, 8, port);
+    NdisMDeregisterIoPortRange(h, 0x100, 8, port);
+    NdisImmediateReadPortUchar(config, 0x100, &u8);
+    KCHECK(u8 == 0x12 && kern_last_pci_port() == 0x300);
+    KCHECK(NdisMRegisterIoPortRange(&port, h, 0x100, 8) == WKN_SUCCESS);
+
+    KCHECK(NdisMMapIoSpace(&bad, h, physical(rawMemory - 1), 4) == WKN_FAILURE && !bad);
+    KCHECK(NdisMMapIoSpace(&bad, h, physical(rawMemory + 0xff), 2) == WKN_FAILURE && !bad);
+    KCHECK(NdisMMapIoSpace(&bad, h, physical(rawMemory), 0) == WKN_FAILURE && !bad);
+    kern_fail_pci_mapping(1);
+    KCHECK(NdisMRegisterIoPortRange(&bad, h, 0x200, 4) == WKN_RESOURCES && !bad);
+    KCHECK(NdisMMapIoSpace(&bad, h, physical(rawMemory), 8) == WKN_RESOURCES && !bad);
+    kern_fail_pci_mapping(0);
+    KCHECK(NdisMMapIoSpace(&first, h, physical(rawMemory), 8) == WKN_SUCCESS && first);
+    NdisMUnmapIoSpace(h, first, 7);
+    KCHECK(kern_unmaps() == unmapsAtHalt);
+    NdisMUnmapIoSpace(h, first, 8);
+    NdisMUnmapIoSpace(h, first, 8);
+    KCHECK(kern_unmapped_address(unmapsAtHalt++) == rawMemory + 0x1000);
+    KCHECK(NdisMMapIoSpace(&first, h, physical(rawMemory + 8), 8) == WKN_SUCCESS && first);
+    KCHECK(NdisMRegisterIoPortRange(&memoryPort, h, 0x200, 4) == WKN_SUCCESS && memoryPort);
+    KCHECK(NdisMMapIoSpace(&second, h, physical(rawMemory + 16), 8) == WKN_SUCCESS && second != first);
+}
+
+static void pciHalt(MPA *a)
+{
+    PVOID raw, translated;
+    NdisMGetDeviceProperty(a->Handle, NULL, NULL, NULL, &raw, &translated);
+    KCHECK(raw && translated && kern_unmaps() == unmapsAtHalt);
+    KCHECK(((PCM_RESOURCE_LIST)raw)->List[0].BusNumber == 2);
+}
+
+static void checkPciRelease(void)
+{
+    KCHECK(kern_unmaps() == unmapsAtHalt + 3);
+    KCHECK(kern_unmapped_address(unmapsAtHalt++) == rawMemory + 0x1010);
+    KCHECK(kern_unmapped_address(unmapsAtHalt++) == 0x8000);
+    KCHECK(kern_unmapped_address(unmapsAtHalt++) == rawMemory + 0x1008);
+}
+
+static NST failPciAddress(MPA *a, int set, ULONG oid, PVOID buffer, ULONG length, PULONG done)
+{
+    (void)a; (void)set; (void)buffer; (void)length; (void)done;
+    KCHECK(oid == OID_PERMANENT);
+    return WKN_FAILURE;
+}
+
+static void sPciHardware(void *x)
+{
+    struct { CM_RESOURCE_LIST List; CM_PARTIAL_RESOURCE_DESCRIPTOR Extra[2]; } raw, translated;
+    unsigned attempt;
+    (void)x;
+    memset(&raw, 0, sizeof(raw));
+    raw.List.Count = 1;
+    raw.List.List[0].InterfaceType = PCIBus;
+    raw.List.List[0].BusNumber = 2;
+    raw.List.List[0].PartialResourceList.Version = raw.List.List[0].PartialResourceList.Revision = 1;
+    raw.List.List[0].PartialResourceList.Count = 3;
+    raw.List.List[0].PartialResourceList.PartialDescriptors[0].Type = CmResourceTypePort;
+    raw.List.List[0].PartialResourceList.PartialDescriptors[0].Flags = CM_RESOURCE_PORT_IO;
+    raw.List.List[0].PartialResourceList.PartialDescriptors[0].u.Port.Start = physical(0x100);
+    raw.List.List[0].PartialResourceList.PartialDescriptors[0].u.Port.Length = 16;
+    raw.Extra[0].Type = CmResourceTypePort;
+    raw.Extra[0].Flags = CM_RESOURCE_PORT_IO;
+    raw.Extra[0].u.Port.Start = physical(0x200);
+    raw.Extra[0].u.Port.Length = 16;
+    raw.Extra[1].Type = CmResourceTypeMemory;
+    raw.Extra[1].u.Memory.Length = 256;
+    memcpy(&translated, &raw, sizeof(translated));
+    translated.List.List[0].PartialResourceList.PartialDescriptors[0].u.Port.Start = physical(0x300);
+    translated.Extra[0].Type = CmResourceTypeMemory;
+    translated.Extra[0].u.Memory.Start = physical(0x8000);
+    translated.Extra[0].u.Memory.Length = 16;
+    startRaw = &raw.List;
+    startTranslated = &translated.List;
+    defaults();
+    conf.OnInitialize = pciInitialize;
+    conf.OnHalt = pciHalt;
+    loadMiniport();
+    for (attempt = 0; attempt < 3; ++attempt) {
+        PDEVICE_OBJECT pdo = kern_make_pdo(), fdo;
+        unsigned before = adapterCount;
+        unsigned pass;
+        KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+        fdo = pdo->AttachedDevice;
+        kern_pci_location(pdo, 2, 3, 2);
+        kern_fail_pool_after(2);
+        KCHECK(kern_pci_start(fdo, startRaw, startTranslated) == STATUS_INSUFFICIENT_RESOURCES);
+        KCHECK(adapterCount == before);
+        conf.InitStatus = attempt == 1 ? WKN_FAILURE : WKN_SUCCESS;
+        conf.OnRequest = attempt == 2 ? failPciAddress : NULL;
+        for (pass = 0; pass < (attempt ? 1U : 2U); ++pass) {
+            rawMemory = 0x10000 + pass * 0x10000;
+            raw.Extra[1].u.Memory.Start = physical(rawMemory);
+            translated.Extra[1].u.Memory.Start = physical(rawMemory + 0x1000);
+            raw.List.List[0].BusNumber = 2;
+            if (attempt) {
+                KCHECK(kern_pci_start(fdo, startRaw, startTranslated) == STATUS_UNSUCCESSFUL);
+                KCHECK(adapters[before]->Halts == (attempt == 2));
+            } else {
+                KCHECK(kern_pci_start(fdo, startRaw, startTranslated) == STATUS_SUCCESS);
+                raw.List.List[0].BusNumber = 0;
+                if (!pass) KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_STOP_DEVICE)));
+                else {
+                    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+                    fdo = NULL;
+                }
+                KCHECK(adapters[before + pass]->Halts == 1);
+            }
+            checkPciRelease();
+        }
+        if (fdo) KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+        noLeaks();
+    }
+    KCHECK(kern_logged("releasing NdisMRegisterIoPortRange") == 8);
+    KCHECK(kern_logged("releasing NdisMMapIoSpace") == 8);
+}
+
+static unsigned dmaCallbacks, dmaAtHalt;
+static BOOLEAN dmaInitReturned, dmaAsyncFails;
+static PVOID dmaAsyncContext;
+
+
+static void dmaAllocateComplete(PVOID context, PVOID va, PHYSICAL_ADDRESS *pa, ULONG size, PVOID cookie)
+{
+    MPA *a = context;
+    enter(a, DISPATCH_LEVEL);
+    KCHECK(dmaInitReturned && cookie == dmaAsyncContext && size == 123);
+    if (dmaAsyncFails) KCHECK(!va && !pa->QuadPart);
+    else {
+        KCHECK(va && !((ULONG_PTR)va & (PAGE_SIZE - 1)) && pa->QuadPart == 0x200000);
+        KCHECK(!((PUCHAR)va)[0] && !((PUCHAR)va)[size - 1]);
+        /* This path must free from a passive worker, not the loop DPC. */
+        NdisMFreeSharedMemory(a->Handle, size, TRUE, va, *pa);
+    }
+    ++dmaCallbacks;
+    leave(a);
+}
+
+static void dmaInitialize(MPA *a, PVOID config)
+{
+    WKN_CHARS *chars = &((WKN_ADAPTER *)a->Handle)->Driver->Chars;
+    PVOID h = a->Handle, va;
+    PHYSICAL_ADDRESS pa;
+    unsigned at, i;
+    union { UCHAR Bytes[3 * PAGE_SIZE]; void *Align; } buffer;
+    struct { PHYSICAL_ADDRESS Address; UINT Length; } units[2];
+    PMDL mdl;
+    UCHAR *edge = (PUCHAR)(((ULONG_PTR)buffer.Bytes + PAGE_SIZE - 1) & ~((ULONG_PTR)PAGE_SIZE - 1)) + PAGE_SIZE - 8;
+    UINT count;
+    WKN_STATUS status;
+    (void)config;
+    dmaInitReturned = FALSE;
+    kern_dma_fault = KD_REFUSE_ADAPTER;
+    NdisMAllocateSharedMemory(h, 1, TRUE, &va, &pa);
+    KCHECK(!va && !pa.QuadPart);
+    kern_dma_fault = KD_REFUSE_COMMON;
+    NdisMAllocateSharedMemory(h, 1, TRUE, &va, &pa);
+    KCHECK(!va && !pa.QuadPart && kern_dma_description.Master && kern_dma_description.Dma32BitAddresses &&
+        kern_dma_description.InterfaceType == PCIBus && kern_dma_description.BusNumber == 2);
+    kern_dma_fault = KD_UNALIGNED;
+    NdisMAllocateSharedMemory(h, 1, TRUE, &va, &pa);
+    KCHECK(!va && !pa.QuadPart);
+    kern_dma_fault = KD_ABOVE_LIMIT;
+    NdisMAllocateSharedMemory(h, 1, TRUE, &va, &pa);
+    KCHECK(!va && !pa.QuadPart);
+    kern_dma_fault = 0;
+    NdisMAllocateSharedMemory(h, PAGE_SIZE + 1, TRUE, &va, &pa);
+    KCHECK(va && pa.QuadPart == 0x200000 && !((ULONG_PTR)va & (PAGE_SIZE - 1)));
+    KCHECK(kern_dma_bytes == 2 * PAGE_SIZE && kern_dma_cached);
+    for (i = 0; i < 2 * PAGE_SIZE; ++i) KCHECK(!((PUCHAR)va)[i]);
+    NdisMFreeSharedMemory(h, PAGE_SIZE, TRUE, va, pa); /* still owned */
+    NdisMFreeSharedMemory(h, PAGE_SIZE + 1, TRUE, va, pa);
+    KCHECK(NdisMGetDmaAlignment(h) == 32);
+    chars->AllocateCompleteHandler = NULL;
+    KCHECK(NdisMAllocateSharedMemoryAsync(h, 123, TRUE, NULL) == WKN_RESOURCES);
+    chars->AllocateCompleteHandler = (PVOID)dmaAllocateComplete;
+    KCHECK(NdisMAllocateSharedMemoryAsync(h, 0, TRUE, NULL) == WKN_RESOURCES);
+    dmaAsyncContext = a;
+    KCHECK(NdisMAllocateSharedMemoryAsync(h, 123, TRUE, dmaAsyncContext) == WKN_PENDING);
+
+    KCHECK(NdisMAllocateMapRegisters(h, 3, 3, 2, 1500) == WKN_RESOURCES);
+    KCHECK(NdisMAllocateMapRegisters(h, 3, 1, 0, 1500) == WKN_RESOURCES);
+    KCHECK(NdisMAllocateMapRegisters(h, 3, 1, 33, 1500) == WKN_RESOURCES);
+    kern_dma_fault = KD_FEW_REGISTERS;
+    KCHECK(NdisMAllocateMapRegisters(h, 3, 1, 2, 1500) == WKN_RESOURCES);
+    kern_dma_fault = KD_REFUSE_GRANT;
+    kern_dma_refuse_after = 1;
+    at = kern_dma_count;
+    KCHECK(NdisMAllocateMapRegisters(h, 3, 2, 2, 1500) == WKN_RESOURCES);
+    KCHECK(kern_dma_count == at + 3 && kern_dma_events[at] == KD_GRANT &&
+        kern_dma_events[at + 1] == KD_FREE_MAP && kern_dma_events[at + 2] == KD_PUT);
+    KCHECK(kern_dma_description.Dma64BitAddresses && !kern_dma_description.Dma32BitAddresses &&
+        kern_dma_description.DmaChannel == 3 && kern_dma_description.MaximumLength == 1500);
+    kern_dma_fault = 0;
+    KCHECK(NdisMAllocateMapRegisters(h, 3, 0, 1, 1500) == WKN_SUCCESS);
+    KCHECK(!kern_dma_description.Dma32BitAddresses && !kern_dma_description.Dma64BitAddresses);
+    NdisMFreeMapRegisters(h);
+    NdisMFreeMapRegisters(h);
+    KCHECK(NdisMAllocateMapRegisters(h, 3, 1, 2, 1500) == WKN_SUCCESS);
+    KCHECK(kern_dma_description.Dma32BitAddresses && !kern_dma_description.Dma64BitAddresses);
+    KCHECK(NdisMAllocateMapRegisters(h, 3, 1, 1, 1500) == WKN_RESOURCES);
+
+    NdisAllocateBuffer(&status, &mdl, NULL, edge, 16);
+    KCHECK(status == WKN_SUCCESS);
+    NdisMStartBufferPhysicalMapping(h, mdl, 2, FALSE, units, &count);
+    KCHECK(!count);
+    kern_dma_fault = KD_REFUSE_MAP;
+    NdisMStartBufferPhysicalMapping(h, mdl, 1, TRUE, units, &count);
+    KCHECK(!count);
+    kern_dma_fault = KD_ABOVE_LIMIT;
+    NdisMStartBufferPhysicalMapping(h, mdl, 1, TRUE, units, &count);
+    KCHECK(!count && kern_dma_events[kern_dma_count - 1] == KD_FLUSH);
+    kern_dma_fault = 0;
+    count = 0;  /* output only */
+    NdisMStartBufferPhysicalMapping(h, mdl, 1, FALSE, units, &count);
+    KCHECK(count == 2 && units[0].Address.QuadPart == 0x500000 && units[0].Length == 8 &&
+        units[1].Address.QuadPart == 0x500008 && units[1].Length == 8 && !kern_dma_write);
+    NdisMStartBufferPhysicalMapping(h, mdl, 1, TRUE, units, &count);
+    KCHECK(!count);
+    at = kern_dma_count;
+    NdisMCompleteBufferPhysicalMapping(h, mdl, 1);
+    KCHECK(kern_dma_count == at + 2 && kern_dma_events[at] == KD_FLUSH &&
+        kern_dma_events[at + 1] == KD_FLUSH && !kern_dma_write);
+    NdisMCompleteBufferPhysicalMapping(h, mdl, 1);
+    KCHECK(kern_dma_count == at + 2);
+    NdisFreeBuffer(mdl);
+
+    kern_dma_fault = KD_NO_SCATTER;
+    KCHECK(NdisMInitializeScatterGatherDma(h, FALSE, 1514) == WKN_RESOURCES);
+    kern_dma_fault = 0;
+    KCHECK(NdisMInitializeScatterGatherDma(h, TRUE, 1514) == WKN_SUCCESS);
+    KCHECK(kern_dma_description.Master && kern_dma_description.ScatterGather &&
+        kern_dma_description.Dma64BitAddresses && kern_dma_description.MaximumLength == 1514);
+    NdisMAllocateSharedMemory(h, 77, FALSE, &va, &pa);
+    KCHECK(va && !kern_dma_cached);
+    if (dmaAsyncFails) kern_dma_fault = KD_REFUSE_COMMON;
+    dmaInitReturned = TRUE;
+}
+
+static void dmaHalt(MPA *a)
+{
+    (void)a;
+    dmaAtHalt = kern_dma_count;
+}
+
+static NST scatterSend(MPA *a, WKN_PACKET *packet)
+{
+    PVOID *extension = (PVOID *)(oobOf(packet) + 1);
+    PSCATTER_GATHER_LIST list = extension[5];
+    KCHECK(list && list->NumberOfElements == 2 && list->Elements[0].Address.QuadPart == 0x600000 &&
+        list->Elements[1].Address.QuadPart == 0x700000 &&
+        list->Elements[0].Length == 30 && list->Elements[1].Length == 30);
+    (void)a;
+    return WKN_PENDING;
+}
+
+static void checkDmaRelease(unsigned at)
+{
+    KCHECK(kern_dma_count == at + 6);
+    KCHECK(kern_dma_events[at] == KD_FREE_COMMON && kern_dma_events[at + 1] == KD_PUT &&
+        kern_dma_events[at + 2] == KD_FREE_MAP && kern_dma_events[at + 3] == KD_FREE_MAP &&
+        kern_dma_events[at + 4] == KD_PUT && kern_dma_events[at + 5] == KD_PUT);
+}
+
+static void narrowDmaInitialize(MPA *a, PVOID config)
+{
+    PVOID va;
+    PHYSICAL_ADDRESS pa;
+    (void)config;
+    KCHECK(NdisMGetDmaAlignment(a->Handle) == 1);
+    KCHECK(NdisMInitializeScatterGatherDma(a->Handle, FALSE, 1514) == WKN_NOT_SUPPORTED);
+    KCHECK(NdisMAllocateMapRegisters(a->Handle, 0, 0, 1, 1514) == WKN_NOT_SUPPORTED);
+    NdisMAllocateSharedMemory(a->Handle, 1, FALSE, &va, &pa);
+    KCHECK(va && pa.QuadPart == 0x200000 && kern_dma_description.Master &&
+        !kern_dma_description.Dma32BitAddresses && !kern_dma_description.Dma64BitAddresses);
+    NdisMFreeSharedMemory(a->Handle, 1, FALSE, va, pa);
+}
+
+static void sPciDma(void *x)
+{
+    CM_RESOURCE_LIST raw = {0};
+    RIG r;
+    CLIENT *c = &clients[0];
+    unsigned pass, at;
+    (void)x;
+    raw.Count = 1;
+    raw.List[0].InterfaceType = PCIBus;
+    raw.List[0].BusNumber = 2;
+    defaults();
+    conf.Ndis51 = 1;
+    conf.Attributes = 8;
+    conf.OnInitialize = dmaInitialize;
+    conf.OnHalt = dmaHalt;
+    conf.OnSend = scatterSend;
+    loadMiniport();
+    r.Pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, r.Pdo)));
+    r.Fdo = r.Pdo->AttachedDevice;
+    for (pass = 0; pass != 2; ++pass) {
+        unsigned remaining = 50;
+        dmaAsyncFails = pass != 0;
+        KCHECK(kern_pci_start(r.Fdo, &raw, &raw) == STATUS_SUCCESS);
+        r.A = adapters[pass];
+        while (dmaCallbacks != pass + 1 && remaining--) kern_sleep(1);
+        KCHECK(dmaCallbacks == pass + 1);
+        kern_dma_fault = 0;
+        /* Drain the passive free before taking the send's DMA event baseline. */
+        kern_quiesce();
+        remaining = 50;
+        while (kern_work_pending() && remaining--) kern_sleep(1);
+        KCHECK(!kern_work_pending());
+        KCHECK(claim(c, 1) == WKN_SUCCESS);
+        at = kern_dma_count;
+        KCHECK(sendFrame(c, 3 * pass, 0x31));
+        remaining = 50;
+        while (!r.A->PendingCount && remaining--) kern_sleep(1);
+        KCHECK(r.A->PendingCount == 1);
+        KCHECK(kern_dma_count == at + 1 && kern_dma_events[at] == KD_GET_SCATTER);
+        KCHECK(mpCompleteSend(r.A, WKN_SUCCESS));
+        KCHECK(awaitDone(c, 3 * pass, 50) && c->Status[(ULONG_PTR)cookie(c, 3 * pass)] == WKN_SUCCESS);
+        kern_quiesce();
+        KCHECK(kern_dma_count == at + 2 && kern_dma_events[at + 1] == KD_PUT_SCATTER);
+        kern_dma_fault = KD_REFUSE_SCATTER;
+        KCHECK(sendFrame(c, 3 * pass + 1, 0x32));
+        KCHECK(awaitDone(c, 3 * pass + 1, 50) &&
+            c->Status[(ULONG_PTR)cookie(c, 3 * pass + 1)] == WKN_RESOURCES && r.A->SendCalls == 1);
+        kern_dma_fault = KD_ABOVE_LIMIT;
+        KCHECK(sendFrame(c, 3 * pass + 2, 0x33));
+        KCHECK(awaitDone(c, 3 * pass + 2, 50) &&
+            c->Status[(ULONG_PTR)cookie(c, 3 * pass + 2)] == WKN_RESOURCES && r.A->SendCalls == 1);
+        kern_dma_fault = 0;
+        host->Release(1);
+        KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_STOP_DEVICE)));
+        checkDmaRelease(dmaAtHalt);
+
+    }
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_REMOVE_DEVICE)));
+    noLeaks();
+
+    r.Pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, r.Pdo)));
+    r.Fdo = r.Pdo->AttachedDevice;
+    conf.InitStatus = WKN_FAILURE;
+    dmaAsyncFails = FALSE;
+    at = kern_dma_count;
+    KCHECK(kern_pci_start(r.Fdo, &raw, &raw) == STATUS_UNSUCCESSFUL);
+    KCHECK(adapters[2]->Halts == 0 && dmaCallbacks == 2 && kern_dma_count > at + 6);
+    checkDmaRelease(kern_dma_count - 6);
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_REMOVE_DEVICE)));
+    noLeaks();
+    KCHECK(kern_logged("releasing NdisMAllocateSharedMemory") == 3);
+    KCHECK(kern_logged("releasing NdisMAllocateMapRegisters") == 3);
+
+    conf.InitStatus = WKN_SUCCESS;
+    conf.Attributes = 0;
+    conf.OnInitialize = narrowDmaInitialize;
+    r.Pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, r.Pdo)));
+    r.Fdo = r.Pdo->AttachedDevice;
+    KCHECK(kern_pci_start(r.Fdo, &raw, &raw) == STATUS_SUCCESS);
+    r.A = adapters[3];
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+static void isaDmaInitialize(MPA *a, PVOID config)
+{
+    struct { BOOLEAN Demand, Auto, Specified; DMA_WIDTH Width; DMA_SPEED Speed; ULONG Port, Channel; } desc;
+    UCHAR buffer[PAGE_SIZE + 16];
+    PUCHAR at = (PUCHAR)(((ULONG_PTR)buffer + PAGE_SIZE - 1) & ~((ULONG_PTR)PAGE_SIZE - 1));
+    PVOID channel;
+    PMDL mdl;
+    WKN_STATUS status;
+    (void)config;
+    memset(&desc, 0, sizeof(desc));
+    desc.Width = Width8Bits;
+    desc.Speed = Compatible;
+    desc.Demand = desc.Specified = TRUE;
+    desc.Channel = 3;
+    kern_dma_fault = KD_NO_SLAVE;
+    KCHECK(NdisMRegisterDmaChannel(&channel, a->Handle, 1, FALSE, &desc, 128) == WKN_RESOURCES && !channel);
+    KCHECK(NdisMRegisterDmaChannel(&channel, a->Handle, 1, FALSE, &desc, 128) == WKN_RESOURCES && !channel);
+    NdisSetupDmaTransfer(&status, channel, NULL, 0, 0, FALSE);
+    KCHECK(status == WKN_RESOURCES);
+    NdisCompleteDmaTransfer(&status, channel, NULL, 0, 0, FALSE);
+    KCHECK(status == WKN_RESOURCES && !NdisMReadDmaCounter(channel));
+    NdisMDeregisterDmaChannel(channel);
+    NdisMDeregisterDmaChannel(channel);
+    kern_dma_fault = 0;
+    KCHECK(NdisMRegisterDmaChannel(&channel, a->Handle, 1, FALSE, &desc, 128) == WKN_SUCCESS && channel);
+    KCHECK(kern_dma_description.InterfaceType == Isa && !kern_dma_description.Master &&
+        kern_dma_description.DmaChannel == 3 && kern_dma_description.DemandMode);
+    NdisAllocateBuffer(&status, &mdl, NULL, at, 16);
+    KCHECK(status == WKN_SUCCESS);
+    NdisSetupDmaTransfer(&status, channel, mdl, 8, 9, TRUE);
+    KCHECK(status == WKN_RESOURCES);
+    kern_dma_fault = KD_REFUSE_GRANT;
+    NdisSetupDmaTransfer(&status, channel, mdl, 2, 8, TRUE);
+    KCHECK(status == WKN_RESOURCES);
+    kern_dma_fault = 0;
+    NdisSetupDmaTransfer(&status, channel, mdl, 2, 8, TRUE);
+    KCHECK(status == WKN_SUCCESS && kern_dma_write && NdisMReadDmaCounter(channel) == 17);
+    NdisCompleteDmaTransfer(&status, channel, mdl, 2, 7, TRUE);
+    KCHECK(status == WKN_RESOURCES && NdisMReadDmaCounter(channel) == 17);
+    kern_dma_fault = KD_REFUSE_FLUSH;
+    NdisCompleteDmaTransfer(&status, channel, mdl, 2, 8, TRUE);
+    KCHECK(status == WKN_FAILURE && !NdisMReadDmaCounter(channel));
+    kern_dma_fault = 0;
+    NdisSetupDmaTransfer(&status, channel, mdl, 2, 8, FALSE);
+    KCHECK(status == WKN_SUCCESS && !kern_dma_write);
+    NdisCompleteDmaTransfer(&status, channel, mdl, 2, 8, FALSE);
+    KCHECK(status == WKN_SUCCESS && !NdisMReadDmaCounter(channel));
+    NdisFreeBuffer(mdl);
+    NdisMDeregisterDmaChannel(channel);
+    KCHECK(NdisMRegisterDmaChannel(&channel, a->Handle, 1, FALSE, &desc, 128) == WKN_SUCCESS && channel);
+}
+
+static void sIsaDma(void *x)
+{
+    CM_RESOURCE_LIST raw = {0};
+    RIG r;
+    (void)x;
+    raw.Count = 1;
+    raw.List[0].InterfaceType = Isa;
+    defaults();
+    conf.OnInitialize = isaDmaInitialize;
+    conf.OnHalt = dmaHalt;
+    loadMiniport();
+    r.Pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, r.Pdo)));
+    r.Fdo = r.Pdo->AttachedDevice;
+    KCHECK(kern_pci_start(r.Fdo, &raw, &raw) == STATUS_SUCCESS);
+    r.A = adapters[0];
+    removeAdapter(&r, 0);
+    noLeaks();
+    KCHECK(kern_dma_count == dmaAtHalt + 1 && kern_dma_events[dmaAtHalt] == KD_PUT);
+    KCHECK(kern_logged("NdisMRegisterDmaChannel not supported") == 1);
+    KCHECK(kern_logged("NdisMDeregisterDmaChannel not supported") == 1);
+    KCHECK(kern_logged("NdisSetupDmaTransfer not supported") == 1);
+    KCHECK(kern_logged("NdisCompleteDmaTransfer not supported") == 1);
+    KCHECK(kern_logged("NdisMReadDmaCounter not supported") == 1);
+}
+
+static BOOLEAN irqShared;
+static ULONG irqMode;
+static UINT irqBusVector;
+static BOOLEAN irqSyncAnswer;
+
+static BOOLEAN NTAPI mpSynchronizeIrq(PVOID context)
+{
+    MPA *a = context;
+    KCHECK(kern_irql() == irqLevel && kern_irq_connected());
+    ++a->Synchronizes;
+    return irqSyncAnswer;
+}
+
+static WKN_STATUS registerPciInterrupt(MPA *a)
+{
+    return NdisMRegisterInterrupt(&a->Irq, a->Handle, irqBusVector, 11, irqShared, irqShared, irqMode);
+}
+
+static void initPciInterrupt(MPA *a, PVOID config)
+{
+    WKN_ADAPTER *hostAdapter = a->Handle;
+    WKN_CHARS *chars = &hostAdapter->Driver->Chars;
+    PVOID saved;
+    unsigned calls = kern_irq_connects();
+    (void)config;
+
+    KCHECK(!NdisMSynchronizeWithInterrupt(&a->Irq, mpSynchronizeIrq, a));
+    KCHECK(!NdisMSynchronizeWithInterrupt((PVOID)1, mpSynchronizeIrq, a));
+    NdisMDeregisterInterrupt(&a->Irq);
+    KCHECK(NdisMRegisterInterrupt(NULL, a->Handle, irqBusVector, 11, TRUE, TRUE, irqMode) == WKN_FAILURE);
+    KCHECK(NdisMRegisterInterrupt(&a->Irq, NULL, irqBusVector, 11, TRUE, TRUE, irqMode) == WKN_FAILURE);
+    KCHECK(NdisMRegisterInterrupt(&a->Irq, a->Handle, irqBusVector, 11, FALSE, TRUE, irqMode) == WKN_FAILURE);
+    KCHECK(NdisMRegisterInterrupt(&a->Irq, a->Handle, irqBusVector, 11, TRUE, TRUE, 2) == WKN_FAILURE);
+    KCHECK(NdisMRegisterInterrupt(&a->Irq, a->Handle, irqBusVector, 12, TRUE, TRUE, irqMode) == 0xC001001EUL);
+    KCHECK(NdisMRegisterInterrupt(&a->Irq, a->Handle, irqBusVector + 1, 11, TRUE, TRUE, irqMode) == 0xC001001EUL);
+    saved = chars->HandleInterruptHandler;
+    chars->HandleInterruptHandler = NULL;
+    KCHECK(registerPciInterrupt(a) == WKN_FAILURE);
+    chars->HandleInterruptHandler = saved;
+    saved = chars->ISRHandler;
+    chars->ISRHandler = NULL;
+    KCHECK(NdisMRegisterInterrupt(&a->Irq, a->Handle, irqBusVector, 11, TRUE, TRUE, irqMode) == WKN_FAILURE);
+    chars->ISRHandler = saved;
+    saved = chars->DisableInterruptHandler;
+    chars->DisableInterruptHandler = NULL;
+    KCHECK(NdisMRegisterInterrupt(&a->Irq, a->Handle, irqBusVector, 11, FALSE, FALSE, irqMode) == WKN_FAILURE);
+    chars->DisableInterruptHandler = saved;
+    KCHECK(kern_irq_connects() == calls);
+
+    kern_irq_status(STATUS_INSUFFICIENT_RESOURCES);
+    KCHECK(registerPciInterrupt(a) == WKN_RESOURCES && !a->Irq.InterruptObject);
+    kern_irq_status(STATUS_CONFLICTING_ADDRESSES);
+    KCHECK(registerPciInterrupt(a) == 0xC001001EUL && !a->Irq.InterruptObject);
+    kern_irq_status(STATUS_UNSUCCESSFUL);
+    KCHECK(registerPciInterrupt(a) == WKN_FAILURE && !a->Irq.InterruptObject);
+    kern_irq_status(STATUS_SUCCESS);
+
+    irqInitialize = TRUE;
+    KCHECK(registerPciInterrupt(a) == WKN_SUCCESS);
+    KCHECK(registerPciInterrupt(a) == WKN_FAILURE);
+    KCHECK(kern_irq_connects() == calls + 4);
+    KCHECK(a->Irq.InterruptObject && a->Irq.Miniport == a->Block &&
+        a->Irq.MiniportIsr == mpIsr && a->Irq.MiniportDpc == mpHandleInterrupt &&
+        !a->Irq.DpcCount && !a->Irq.MiniportIdField &&
+        a->Irq.SharedInterrupt == irqShared && a->Irq.IsrRequested == irqShared);
+    KCHECK(!NdisMSynchronizeWithInterrupt(&a->Irq, NULL, a));
+    irqSyncAnswer = TRUE;
+    KCHECK(NdisMSynchronizeWithInterrupt(&a->Irq, mpSynchronizeIrq, a));
+    irqSyncAnswer = FALSE;
+    KCHECK(!NdisMSynchronizeWithInterrupt(&a->Irq, mpSynchronizeIrq, a) && a->Synchronizes == 2);
+
+    a->RecognizeIrq = a->DeferIrq = TRUE;
+    KCHECK(kern_irq_fire() && kern_irq_fire());
+    kern_quiesce();
+    KCHECK(a->Isrs == 2 && !a->Disables && !a->Interrupts);
+    irqInitialize = FALSE;
+}
+
+static void refusePciInterrupt(MPA *a, PVOID config)
+{
+    unsigned calls = kern_irq_connects();
+    (void)config;
+    KCHECK(registerPciInterrupt(a) == (((WKN_ADAPTER *)a->Handle)->RawResources ?
+        0xC001001EUL : WKN_RESOURCES));
+    KCHECK(kern_irq_connects() == calls && !a->Irq.InterruptObject);
+}
+
+/* NDIS 5.1 MiniportHalt (ff549451): with its interrupt still registered the
+ * miniport masks the device through NdisMSynchronizeWithInterrupt, then
+ * deregisters the interrupt, which disconnects it; one it deregistered
+ * earlier stays disconnected. */
+static BOOLEAN NTAPI mpMaskIrq(PVOID context)
+{
+    MPA *a = context;
+    KCHECK(kern_irql() == irqLevel && kern_irq_connected());
+    ++a->HaltMasks;
+    return TRUE;
+}
+static BOOLEAN haltKeepsInterrupt;      /* a halt that leaves it to the host */
+static void haltPciInterrupt(MPA *a)
+{
+    unsigned disconnects = kern_irq_disconnects();
+    KCHECK(!irqHandleHeld);
+    if (haltKeepsInterrupt) {
+        KCHECK(kern_irq_connected() && a->Irq.InterruptObject);
+        return;
+    }
+    if (a->Irq.InterruptObject) {
+        KCHECK(kern_irq_connected());
+        KCHECK(NdisMSynchronizeWithInterrupt(&a->Irq, mpMaskIrq, a) && a->HaltMasks == 1);
+        NdisMDeregisterInterrupt(&a->Irq);
+        KCHECK(kern_irq_disconnects() == disconnects + 1 && !kern_irq_connected() && !a->Irq.InterruptObject);
+        disconnects = kern_irq_disconnects();
+    }
+    KCHECK(!kern_irq_connected());
+    NdisMDeregisterInterrupt(&a->Irq);
+    KCHECK(kern_irq_disconnects() == disconnects);
+    KCHECK(!NdisMSynchronizeWithInterrupt(&a->Irq, mpSynchronizeIrq, a));
+}
+
+static void deregisterPciInterrupt(void *context)
+{
+    MPA *a = context;
+    NdisMDeregisterInterrupt(&a->Irq);
+    KCHECK(!irqHandleHeld && !a->Irq.InterruptObject);
+    NdisMDeregisterInterrupt(&a->Irq);
+}
+
+static void surprisePciInterrupt(void *context)
+{
+    PDEVICE_OBJECT fdo = context;
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_SURPRISE_REMOVAL)));
+}
+
+static void irqTestTimer(PVOID unused1, PVOID context, PVOID unused2, PVOID unused3)
+{
+    MPA *a = context;
+    (void)unused1; (void)unused2; (void)unused3;
+    enter(a, DISPATCH_LEVEL);
+    loopHeld = 1;
+    while (holdLoop) kern_stall(1);
+    leave(a);
+}
+
+static void sPciInterrupt(void *x)
+{
+    CM_RESOURCE_LIST raw, translated;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR r, t;
+    PDEVICE_OBJECT pdo, fdo;
+    MPA *a;
+    int worker;
+    unsigned i;
+    KIRQL old;
+    (void)x;
+    memset(&raw, 0, sizeof(raw));
+    raw.Count = 1;
+    raw.List[0].InterfaceType = PCIBus;
+    raw.List[0].PartialResourceList.Count = 1;
+    r = &raw.List[0].PartialResourceList.PartialDescriptors[0];
+    r->Type = CmResourceTypeInterrupt;
+    r->u.Interrupt.Level = 11;
+    translated = raw;
+    t = &translated.List[0].PartialResourceList.PartialDescriptors[0];
+    defaults();
+    conf.Ndis51 = 1;
+    conf.Attributes = 0x80;              /* NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK */
+    conf.OnInitialize = initPciInterrupt;
+    conf.OnHalt = haltPciInterrupt;
+    pciInterruptTest = TRUE;
+    loadMiniport();
+    pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+    fdo = pdo->AttachedDevice;
+    irqBusVector = r->u.Interrupt.Vector = 12;
+    irqLevel = t->u.Interrupt.Level = 7;
+    t->u.Interrupt.Vector = 0x37;
+    t->u.Interrupt.Affinity = 2;
+    irqMode = LevelSensitive;
+    irqShared = TRUE;
+    kern_irq_expect(0x37, irqLevel, 2, TRUE, LevelSensitive);
+    KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_SUCCESS);
+    a = adapters[0];
+    kern_quiesce();
+    KCHECK(a->Interrupts == 1 && !a->Enables && kern_irq_synchronizes() == 3);
+    KCHECK(registerPciInterrupt(a) == WKN_FAILURE);
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    irqSyncAnswer = TRUE;
+    KCHECK(NdisMSynchronizeWithInterrupt(&a->Irq, mpSynchronizeIrq, a) && kern_irql() == DISPATCH_LEVEL);
+    KeLowerIrql(old);
+
+    a->RecognizeIrq = a->DeferIrq = FALSE;
+    KCHECK(!kern_irq_fire());
+    a->RecognizeIrq = TRUE;
+    KCHECK(kern_irq_fire());
+    kern_quiesce();
+    KCHECK(a->Interrupts == 1 && a->Isrs == 4);
+
+    NdisMInitializeTimer(&a->Timer, a->Handle, irqTestTimer, a);
+    holdLoop = 1;
+    NdisMSetTimer(&a->Timer, 1);
+    for (i = 0; i < 100 && !loopHeld; ++i) kern_sleep(1);
+    KCHECK(loopHeld);
+    a->DeferIrq = TRUE;
+    KCHECK(kern_irq_fire());
+    kern_sleep(5);
+    KCHECK(a->Interrupts == 1);
+    holdLoop = 0;
+    kern_quiesce();
+    KCHECK(a->Interrupts == 2 && a->Isrs == 5);
+    holdIrqHandle = TRUE;
+    KCHECK(kern_irq_fire());
+    for (i = 0; i < 100 && !irqHandleHeld; ++i) kern_sleep(1);
+    KCHECK(irqHandleHeld);
+    KCHECK(kern_irq_fire());              /* another DPC while HandleInterrupt runs */
+    worker = kern_spawn(deregisterPciInterrupt, a, "deregister interrupt");
+    for (i = 0; i < 100 && kern_irq_connected(); ++i) kern_sleep(1);
+    KCHECK(!kern_irq_connected());
+    KCHECK(!kern_done(worker) && !kern_irq_fire());
+    irqHandleHeld = holdIrqHandle = FALSE;
+    for (i = 0; i < 100 && !kern_done(worker); ++i) kern_sleep(1);
+    KCHECK(kern_done(worker));
+    KCHECK(a->Interrupts == 3 && kern_irq_disconnects() == 1);
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_STOP_DEVICE)) && a->Halts == 1);
+
+    irqBusVector = r->u.Interrupt.Vector = 9;
+    irqLevel = t->u.Interrupt.Level = 8;
+    t->u.Interrupt.Vector = 11;
+    t->u.Interrupt.Affinity = 1;
+    irqMode = Latched;
+    irqShared = FALSE;
+    kern_irq_expect(11, irqLevel, 1, FALSE, Latched);
+    KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_SUCCESS);
+    a = adapters[1];
+    kern_quiesce();
+    KCHECK(a->Interrupts == 1 && a->Enables == 1 && !a->Disables);
+    KCHECK(kern_irq_fire());
+    kern_quiesce();
+    KCHECK(a->Interrupts == 2 && a->Enables == 2 && a->Disables == 1 && a->Isrs == 2);
+    /* A DPC removed from the provider queue but not entered still holds
+     * the adapter. The miniport's own deregistration inside its halt
+     * disconnects and waits for it; the work it queues then is dropped. */
+    kern_hold_dpc(&((WKN_ADAPTER *)a->Handle)->Interrupt.Dpc);
+    KCHECK(kern_irq_fire());
+    for (i = 0; i < 100 && !kern_dpc_waiting(); ++i) kern_sleep(1);
+    KCHECK(kern_dpc_waiting());
+    worker = kern_spawn(surprisePciInterrupt, fdo, "surprise interrupt removal");
+    for (i = 0; i < 100 && kern_irq_connected(); ++i) kern_sleep(1);
+    KCHECK(!kern_irq_connected() && !kern_done(worker) && a->Halts == 1 && a->HaltMasks == 1);
+    kern_hold_dpc(NULL);
+    for (i = 0; i < 100 && !kern_done(worker); ++i) kern_sleep(1);
+    KCHECK(kern_done(worker) && a->Halts == 1 && a->Interrupts == 2);
+    KCHECK(kern_irq_disconnects() == 2 && !kern_irq_connected());
+    KCHECK(a->EventCount == 2 && a->Events[1] == 2 && !a->HaltsAtEvent[1]);
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+    noLeaks();
+
+    /* The miniport fails after an ISR asks for deferred work. The host
+     * disconnects without delivering the latched work or calling halt. */
+    conf.InitStatus = WKN_FAILURE;
+    pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+    fdo = pdo->AttachedDevice;
+    KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_UNSUCCESSFUL);
+    a = adapters[2];
+    /* Its storage is not written after its initialize failed (it may be gone):
+     * the object pointer the connect left there is still there. */
+    KCHECK(!a->Halts && !a->Interrupts && kern_irq_disconnects() == 3 && !kern_irq_connected());
+    KCHECK(a->Irq.InterruptObject != NULL);
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+    noLeaks();
+
+    conf.InitStatus = WKN_SUCCESS;
+    conf.OnRequest = failPciAddress;
+    pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+    fdo = pdo->AttachedDevice;
+    KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_UNSUCCESSFUL);
+    KCHECK(adapters[3]->Halts == 1 && kern_irq_disconnects() == 4);
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+    noLeaks();
+
+    conf.OnRequest = NULL;
+    conf.OnInitialize = refusePciInterrupt;
+    for (i = 0; i < 5; ++i) {
+        pdo = kern_make_pdo();
+        KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+        fdo = pdo->AttachedDevice;
+        t->Type = i == 2 ? CmResourceTypeMemory : CmResourceTypeInterrupt;
+        t->u.Interrupt.Vector = i == 3 ? 0 : 11;
+        t->u.Interrupt.Affinity = i == 4 ? 0 : 1;
+        KCHECK(kern_pci_start(fdo, i ? &raw : NULL, i > 1 ? &translated : NULL) == STATUS_SUCCESS);
+        KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+        noLeaks();
+    }
+
+    conf.OnInitialize = initPciInterrupt;
+    t->u.Interrupt.Affinity = 1;
+    pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+    fdo = pdo->AttachedDevice;
+    KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_SUCCESS);
+    a = adapters[adapterCount - 1];
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_STOP_DEVICE)));
+    KCHECK(kern_irq_disconnects() == 5 && a->Halts == 1);
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+    noLeaks();
+}
+
+static unsigned pciSendHang, pciInterruptCauses;
+#define PCI_TX_IRQ 1
+#define PCI_RX_IRQ 2
+
+static NST pciTrafficSend(MPA *a, WKN_PACKET *packet)
+{
+    (void)packet;
+    pciSendHang = a->Hangs;
+    return WKN_PENDING;
+}
+
+static BOOLEAN pciTrafficHang(MPA *a)
+{
+    return a->PendingCount && a->Hangs - pciSendHang >= 2;
+}
+
+static NST pciTrafficReset(MPA *a, PBOOLEAN addressing)
+{
+    KCHECK(kern_irq_connected());
+    a->PendingCount = 0;                 /* the reset abandons the wedged send */
+    a->LastFilter = 0;
+    *addressing = TRUE;
+    return WKN_PENDING;
+}
+
+static void pciTrafficIrq(MPA *a)
+{
+    unsigned causes = pciInterruptCauses;
+    pciInterruptCauses = 0;
+    KCHECK(a->Irq.InterruptObject);
+    irqSyncAnswer = TRUE;
+    KCHECK(NdisMSynchronizeWithInterrupt(&a->Irq, mpSynchronizeIrq, a));
+    if (causes & PCI_TX_IRQ) KCHECK(mpCompleteSend(a, WKN_SUCCESS));
+    if (causes & PCI_RX_IRQ) {
+        UCHAR frame[60];
+        KCHECK(a->LastFilter == 1);        /* directed traffic */
+        memset(frame, 0x5a, sizeof(frame));
+        memcpy(frame, a->Conf.Mac, 6);
+        ((void (*)(PVOID, PVOID, PCHAR, PVOID, UINT, PVOID, UINT, UINT))a->Block->EthRxIndicateHandler)(
+            a->Block->EthDB, NULL, (PCHAR)frame, frame, 14, frame + 14, 46, 46);
+    }
+}
+
+static void initPciTraffic(MPA *a, PVOID config)
+{
+    PVOID buffer;
+    PHYSICAL_ADDRESS physical;
+    (void)config;
+    KCHECK(NdisMAllocateMapRegisters(a->Handle, 0, 1, 1, 2048) == WKN_SUCCESS);
+    NdisMAllocateSharedMemory(a->Handle, PAGE_SIZE, FALSE, &buffer, &physical);
+    KCHECK(buffer && physical.QuadPart);
+    KCHECK(registerPciInterrupt(a) == WKN_SUCCESS);
+    a->RecognizeIrq = a->DeferIrq = TRUE;
+}
+
+static void sPciInterruptReset(void *x)
+{
+    CM_RESOURCE_LIST raw = {0}, translated;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR line;
+    PDEVICE_OBJECT pdo, fdo;
+    CLIENT *c = &clients[0];
+    WKN_ADAPTER *adapter;
+    MPA *a;
+    ULONG filter = 1;
+    unsigned i, dmaEvents, interrupts;
+    (void)x;
+    defaults();
+    conf.HangSeconds = 1;
+    conf.Attributes = 8;                  /* NDIS_ATTRIBUTE_BUS_MASTER */
+    conf.SendPackets = 1;
+    conf.OnSend = pciTrafficSend;
+    conf.OnHang = pciTrafficHang;
+    conf.OnReset = pciTrafficReset;
+    conf.OnInitialize = initPciTraffic;
+    conf.OnInterrupt = pciTrafficIrq;
+    conf.OnHalt = haltPciInterrupt;
+    pciInterruptTest = irqShared = TRUE;
+    irqMode = LevelSensitive;
+    irqBusVector = 20;
+    irqLevel = 10;
+    raw.Count = 1;
+    raw.List[0].InterfaceType = PCIBus;
+    raw.List[0].PartialResourceList.Count = 1;
+    line = &raw.List[0].PartialResourceList.PartialDescriptors[0];
+    line->Type = CmResourceTypeInterrupt;
+    line->u.Interrupt.Level = 11;
+    line->u.Interrupt.Vector = irqBusVector;
+    translated = raw;
+    line = &translated.List[0].PartialResourceList.PartialDescriptors[0];
+    line->u.Interrupt.Vector = 0xb2;
+    line->u.Interrupt.Level = irqLevel;
+    line->u.Interrupt.Affinity = 1;
+    kern_irq_expect(0xb2, irqLevel, 1, TRUE, LevelSensitive);
+    loadMiniport();
+    pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+    fdo = pdo->AttachedDevice;
+    KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_SUCCESS);
+    a = adapters[0];
+    adapter = a->Handle;
+    dmaEvents = kern_dma_count;
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    KCHECK(request(c, 1, TRUE, OID_FILTER, &filter, sizeof(filter)) && awaitDone(c, 1, 100));
+
+    KCHECK(sendFrame(c, 2, 0x22));
+    kern_quiesce();
+    KCHECK(a->PendingCount == 1 && !c->Done[(ULONG_PTR)cookie(c, 2)]);
+    pciInterruptCauses = PCI_TX_IRQ | PCI_RX_IRQ;
+    KCHECK(kern_irq_fire() && awaitDone(c, 2, 100));
+    kern_quiesce();
+    KCHECK(c->Status[(ULONG_PTR)cookie(c, 2)] == WKN_SUCCESS && c->Receives == 1);
+    kern_sleep(2100);
+    KCHECK(a->Hangs >= 2 && !a->Resets);
+
+    KCHECK(sendFrame(c, 3, 0x33));         /* no interrupt for this send */
+    for (i = 0; i < 150 && !a->ResetPending; ++i) kern_sleep(20);
+    KCHECK(a->Resets == 1 && a->ResetPending && kern_irq_disconnects() == 0);
+    KCHECK(registerPciInterrupt(a) == WKN_FAILURE);     /* still connected */
+    NdisMDeregisterInterrupt(&a->Irq);                  /* passive reset worker */
+    KCHECK(!kern_irq_connected() && !kern_irq_fire());
+    kern_irq_status(STATUS_INSUFFICIENT_RESOURCES);
+    KCHECK(registerPciInterrupt(a) == WKN_RESOURCES && !kern_irq_connected());
+    kern_irq_status(STATUS_SUCCESS);
+    interrupts = a->Interrupts;
+    kern_irq_fire_on_connect();                         /* an assertion before connect returns */
+    KCHECK(registerPciInterrupt(a) == WKN_SUCCESS);
+    kern_quiesce();
+    KCHECK(a->Interrupts == interrupts + 1 && kern_irq_connects() == 3 && kern_irq_disconnects() == 1);
+    KCHECK(kern_dma_count == dmaEvents && adapter->DmaMaps && adapter->CommonDma);
+    completeResetNow(a);
+    KCHECK(awaitDone(c, 3, 100) && c->Status[(ULONG_PTR)cookie(c, 3)] == WKN_REQUEST_ABORTED);
+    kern_quiesce();
+    KCHECK(a->LastFilter == filter && a->SetsOf[0] == 2);
+
+    KCHECK(sendFrame(c, 4, 0x44));
+    kern_quiesce();
+    KCHECK(a->PendingCount == 1);
+    pciInterruptCauses = PCI_TX_IRQ;
+    KCHECK(kern_irq_fire() && awaitDone(c, 4, 100));
+    pciInterruptCauses = PCI_RX_IRQ;
+    KCHECK(kern_irq_fire());
+    kern_quiesce();
+    KCHECK(c->Status[(ULONG_PTR)cookie(c, 4)] == WKN_SUCCESS && c->Receives == 2 &&
+        c->LastLength == 60 && !memcmp(c->LastFrame, a->Conf.Mac, 6));
+    kern_sleep(2100);
+    KCHECK(a->Resets == 1);
+    NdisMDeregisterInterrupt(&a->Irq);
+    KCHECK(registerPciInterrupt(a) == WKN_FAILURE);     /* reset already complete */
+    host->Release(1);
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+    noLeaks();
+}
+
+/* pci-interrupt-during: an interrupt that arrives while the miniport is inside
+ * its send or its HandleInterrupt (an RTL8139 raises transmit and receive inside
+ * the transmit-status write; a receive lands while HandleInterrupt runs). The ISR
+ * masks the device and latches the status; HandleInterrupt opens the mask again
+ * at its end, which asserts the line at once when a status is raised. Every
+ * latched status must reach a HandleInterrupt; a receive is never left. */
+#define DURING_TX 1
+#define DURING_RX 2
+enum { DURING_NONE, DURING_MASKED, DURING_OPEN, DURING_TWICE };
+static IRQ_DEVICE duringDevice;
+static int duringMode;
+
+static void duringRaise(unsigned status)
+{
+    duringDevice.Status |= status;
+    if (duringDevice.Unmasked) kern_irq_fire();
+}
+
+static void duringUnmask(void)
+{
+    duringDevice.Unmasked = TRUE;
+    if (duringDevice.Status) KCHECK(kern_irq_fire());
+}
+
+static NST duringSend(MPA *a, WKN_PACKET *packet)
+{
+    (void)a; (void)packet;
+    duringRaise(DURING_TX | DURING_RX);  /* inside the transmit-status write */
+    return WKN_SUCCESS;
+}
+
+static void duringIrq(MPA *a)
+{
+    unsigned causes = duringDevice.Latched;
+    int mode = duringMode;
+    duringDevice.Latched = 0;
+    duringMode = mode == DURING_TWICE ? DURING_OPEN : DURING_NONE;
+    KCHECK(!duringDevice.Unmasked && causes);
+    if (causes & DURING_RX) {
+        UCHAR frame[60];
+        memset(frame, 0x5a, sizeof(frame));
+        memcpy(frame, a->Conf.Mac, 6);
+        ((void (*)(PVOID, PVOID, PCHAR, PVOID, UINT, PVOID, UINT, UINT))a->Block->EthRxIndicateHandler)(
+            a->Block->EthDB, NULL, (PCHAR)frame, frame, 14, frame + 14, 46, 46);
+        ((void (*)(PVOID))a->Block->EthRxCompleteHandler)(a->Block->EthDB);
+    }
+    if (mode == DURING_MASKED) duringRaise(DURING_RX);  /* lands while masked */
+    duringUnmask();
+    if (mode == DURING_OPEN || mode == DURING_TWICE) duringRaise(DURING_RX);  /* after the mask opened */
+}
+
+static void initDuring(MPA *a, PVOID config)
+{
+    (void)config;
+    KCHECK(registerPciInterrupt(a) == WKN_SUCCESS);
+    duringDevice.Unmasked = TRUE;
+}
+
+static void sPciInterruptDuring(void *x)
+{
+    CM_RESOURCE_LIST raw = {0}, translated;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR line;
+    PDEVICE_OBJECT pdo, fdo;
+    CLIENT *c = &clients[0];
+    MPA *a;
+    ULONG filter = 1;
+    unsigned n;
+    (void)x;
+    defaults();
+    conf.OnSend = duringSend;
+    conf.OnInitialize = initDuring;
+    conf.OnInterrupt = duringIrq;
+    conf.OnHalt = haltPciInterrupt;
+    pciInterruptTest = irqShared = TRUE;
+    memset(&duringDevice, 0, sizeof(duringDevice));
+    irqDevice = &duringDevice;
+    irqMode = LevelSensitive;
+    irqBusVector = 24;
+    irqLevel = 10;
+    raw.Count = 1;
+    raw.List[0].InterfaceType = PCIBus;
+    raw.List[0].PartialResourceList.Count = 1;
+    line = &raw.List[0].PartialResourceList.PartialDescriptors[0];
+    line->Type = CmResourceTypeInterrupt;
+    line->u.Interrupt.Level = 11;
+    line->u.Interrupt.Vector = irqBusVector;
+    translated = raw;
+    line = &translated.List[0].PartialResourceList.PartialDescriptors[0];
+    line->u.Interrupt.Vector = 0xb2;
+    line->u.Interrupt.Level = irqLevel;
+    line->u.Interrupt.Affinity = 1;
+    kern_irq_expect(0xb2, irqLevel, 1, TRUE, LevelSensitive);
+    loadMiniport();
+    pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+    fdo = pdo->AttachedDevice;
+    KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_SUCCESS);
+    a = adapters[0];
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    KCHECK(request(c, 1, TRUE, OID_FILTER, &filter, sizeof(filter)) && awaitDone(c, 1, 100));
+
+    /* The status raised inside the send: one HandleInterrupt takes both. */
+    duringMode = DURING_NONE;
+    KCHECK(sendFrame(c, 2, 0x22) && awaitDone(c, 2, 100));
+    kern_quiesce();
+    KCHECK(c->Status[(ULONG_PTR)cookie(c, 2)] == WKN_SUCCESS);
+    KCHECK(a->Interrupts == 1 && c->Receives == 1);
+    KCHECK(duringDevice.Unmasked && !duringDevice.Status && !duringDevice.Latched);
+
+    /* A receive that lands while HandleInterrupt has the device masked: the
+     * line asserts when the mask opens, and HandleInterrupt runs again. */
+    duringMode = DURING_MASKED;
+    KCHECK(sendFrame(c, 3, 0x33) && awaitDone(c, 3, 100));
+    kern_quiesce();
+    KCHECK(a->Interrupts == 3 && c->Receives == 3);
+    KCHECK(duringDevice.Unmasked && !duringDevice.Status && !duringDevice.Latched);
+
+    /* A receive after the mask opened, HandleInterrupt still running: the ISR
+     * runs inside it and HandleInterrupt runs again after it returns. */
+    duringMode = DURING_OPEN;
+    KCHECK(sendFrame(c, 4, 0x44) && awaitDone(c, 4, 100));
+    kern_quiesce();
+    KCHECK(a->Interrupts == 5 && c->Receives == 5);
+    KCHECK(duringDevice.Unmasked && !duringDevice.Status && !duringDevice.Latched);
+
+    /* Twice in a row, then a send with no interrupt work left over. */
+    duringMode = DURING_TWICE;
+    KCHECK(sendFrame(c, 5, 0x55) && awaitDone(c, 5, 100));
+    kern_quiesce();
+    KCHECK(a->Interrupts == 8 && c->Receives == 8);
+    KCHECK(duringDevice.Unmasked && !duringDevice.Status && !duringDevice.Latched);
+    for (n = 6; n < 10; ++n) KCHECK(sendFrame(c, n, (unsigned char)n) && awaitDone(c, n, 100));
+    kern_quiesce();
+    KCHECK(a->Interrupts == 12 && c->Receives == 12 && a->SendCalls == 8);
+
+    /* Removal with a status raised and latched but not yet handled: the host
+     * disconnects and halts without HandleInterrupt. */
+    duringDevice.Unmasked = FALSE;
+    duringDevice.Latched = DURING_RX;
+    host->Release(1);
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+    KCHECK(a->Halts == 1 && a->HaltMasks == 1 && a->Interrupts == 12 && !kern_irq_connected());
+    irqDevice = NULL;
+    noLeaks();
+}
+
+/* The interrupt line of the PCI scenarios below: bus vector, level 11,
+ * translated to 0xb2 at irqLevel, shared, level-sensitive. */
+static void pciLine(CM_RESOURCE_LIST *raw, CM_RESOURCE_LIST *translated, ULONG vector)
+{
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR line;
+    memset(raw, 0, sizeof(*raw));
+    pciInterruptTest = irqShared = TRUE;
+    irqMode = LevelSensitive;
+    irqBusVector = vector;
+    irqLevel = 10;
+    raw->Count = 1;
+    raw->List[0].InterfaceType = PCIBus;
+    raw->List[0].PartialResourceList.Count = 1;
+    line = &raw->List[0].PartialResourceList.PartialDescriptors[0];
+    line->Type = CmResourceTypeInterrupt;
+    line->u.Interrupt.Level = 11;
+    line->u.Interrupt.Vector = irqBusVector;
+    *translated = *raw;
+    line = &translated->List[0].PartialResourceList.PartialDescriptors[0];
+    line->u.Interrupt.Vector = 0xb2;
+    line->u.Interrupt.Level = irqLevel;
+    line->u.Interrupt.Affinity = 1;
+    kern_irq_expect(0xb2, irqLevel, 1, TRUE, LevelSensitive);
+}
+
+/* pci-reset-in-address-read: the address read's time-out resets the miniport
+ * while the adapter is still initializing, after InitializeHandler returned.
+ * Its passive reset worker deregisters and registers the interrupt again, and
+ * the device asserts the line inside the connect. That work must reach a
+ * HandleInterrupt (the reconnect's own handoff) before the start completes:
+ * here HandleInterrupt is what answers the held query. A registration outside
+ * the reset once InitializeHandler has returned is refused. */
+typedef struct { PDEVICE_OBJECT Fdo; CM_RESOURCE_LIST *Raw, *Translated; NTSTATUS Status; } PCI_STARTER;
+static void pciStarter(void *x)
+{
+    PCI_STARTER *s = x;
+    s->Status = kern_pci_start(s->Fdo, s->Raw, s->Translated);
+}
+static NST pendResetDropsQuery(MPA *a, PBOOLEAN addressing) { (void)addressing; a->RequestPending = 0; return WKN_PENDING; }
+static void answerHeldAddress(MPA *a)
+{
+    if (a->RequestPending && a->RequestOid == OID_PERMANENT) KCHECK(mpCompleteRequest(a, WKN_SUCCESS));
+}
+static void initRegisterOnly(MPA *a, PVOID config)
+{
+    (void)config;
+    KCHECK(registerPciInterrupt(a) == WKN_SUCCESS);
+    a->RecognizeIrq = a->DeferIrq = TRUE;
+}
+static void sPciResetInAddressRead(void *x)
+{
+    CM_RESOURCE_LIST raw, translated;
+    PCI_STARTER st;
+    PDEVICE_OBJECT pdo;
+    MPA *a;
+    unsigned i, interrupts;
+    int worker;
+    (void)x;
+    defaults();
+    conf.HangSeconds = 1;
+    conf.OnInitialize = initRegisterOnly;
+    conf.OnRequest = holdAddress;
+    conf.OnReset = pendReset;
+    conf.OnInterrupt = answerHeldAddress;
+    conf.OnHalt = haltPciInterrupt;
+    pciLine(&raw, &translated, 21);
+    loadMiniport();
+    pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+    st.Fdo = pdo->AttachedDevice;
+    st.Raw = &raw;
+    st.Translated = &translated;
+    st.Status = STATUS_PENDING;
+    worker = kern_spawn(pciStarter, &st, "start");
+    for (i = 0; i < 100 && !(adapterCount && adapters[0]->RequestPending); ++i) kern_sleep(1);
+    KCHECK(adapterCount == 1 && adapters[0]->RequestPending);
+    a = adapters[0];
+    KCHECK(registerPciInterrupt(a) == WKN_FAILURE);     /* still connected */
+    for (i = 0; i < 400 && !a->ResetPending; ++i) kern_sleep(10);
+    KCHECK(a->Resets == 1 && a->ResetPending && !kern_done(worker));
+    NdisMDeregisterInterrupt(&a->Irq);                  /* the passive reset worker */
+    KCHECK(!kern_irq_connected());
+    interrupts = a->Interrupts;
+    kern_irq_fire_on_connect();                         /* asserted before connect returns */
+    KCHECK(registerPciInterrupt(a) == WKN_SUCCESS);
+    for (i = 0; i < 100 && a->Interrupts == interrupts; ++i) kern_sleep(1);
+    /* HandleInterrupt answered the held query: the start may now finish. */
+    KCHECK(a->Interrupts == interrupts + 1 && !a->RequestPending);
+    completeResetNow(a);
+    for (i = 0; i < 1000 && !kern_done(worker); ++i) kern_sleep(1);
+    KCHECK(kern_done(worker) && st.Status == STATUS_SUCCESS);
+    /* Ready: a registration outside a reset is refused; the line still works. */
+    NdisMDeregisterInterrupt(&a->Irq);
+    KCHECK(registerPciInterrupt(a) == WKN_FAILURE && !kern_irq_connected());
+    KCHECK(NT_SUCCESS(kern_pnp(st.Fdo, IRP_MN_REMOVE_DEVICE)) && a->Halts == 1);
+    noLeaks();
+
+    /* Again, and this time the worker registers before the reset is given:
+     * InitializeHandler has returned, so it is refused, as at READY. */
+    conf.OnReset = pendResetDropsQuery;
+    pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+    st.Fdo = pdo->AttachedDevice;
+    st.Status = STATUS_PENDING;
+    worker = kern_spawn(pciStarter, &st, "start");
+    for (i = 0; i < 100 && !(adapterCount == 2 && adapters[1]->RequestPending); ++i) kern_sleep(1);
+    a = adapters[1];
+    KCHECK(a->RequestPending && !a->ResetPending);
+    NdisMDeregisterInterrupt(&a->Irq);
+    KCHECK(registerPciInterrupt(a) == WKN_FAILURE && !kern_irq_connected());
+    for (i = 0; i < 400 && !a->ResetPending; ++i) kern_sleep(10);
+    KCHECK(a->ResetPending);
+    KCHECK(registerPciInterrupt(a) == WKN_SUCCESS && kern_irq_connected());
+    completeResetNow(a);
+    for (i = 0; i < 1000 && !kern_done(worker); ++i) kern_sleep(1);
+    KCHECK(kern_done(worker) && st.Status == STATUS_UNSUCCESSFUL);   /* the held query was aborted */
+    KCHECK(a->Halts == 1 && !kern_irq_connected());
+    KCHECK(NT_SUCCESS(kern_pnp(st.Fdo, IRP_MN_REMOVE_DEVICE)));
+    noLeaks();
+}
+
+/* pci-surprise-drain: a surprise removal of a 5.1 miniport whose send is
+ * still in it. First the send's completion is already queued for
+ * HandleInterrupt (its interrupt DPC held) when the removal begins: the
+ * interrupt stays connected through the notification and the drain, so the
+ * completion arrives and the send succeeds; then the disconnect, then the
+ * halt. Then a device that is gone: nothing completes the send, and after
+ * one hang period with no interrupt work the host retires it as aborted; the
+ * record stays until the halt, where the miniport completes it late, which
+ * is recognised. */
+static void surpriseWorker(void *x)
+{
+    PDEVICE_OBJECT fdo = x;
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_SURPRISE_REMOVAL)));
+}
+static void initSurpriseTraffic(MPA *a, PVOID config)
+{
+    (void)config;
+    KCHECK(registerPciInterrupt(a) == WKN_SUCCESS);
+    a->RecognizeIrq = a->DeferIrq = TRUE;
+}
+static void surpriseTrafficIrq(MPA *a)
+{
+    unsigned causes = pciInterruptCauses;
+    pciInterruptCauses = 0;
+    if (causes & PCI_TX_IRQ) KCHECK(mpCompleteSend(a, WKN_SUCCESS));
+}
+static void sPciSurpriseDrain(void *x)
+{
+    CM_RESOURCE_LIST raw, translated;
+    PDEVICE_OBJECT pdo, fdo;
+    CLIENT *c = &clients[0];
+    WKN_ADAPTER *adapter;
+    MPA *a;
+    ULONG filter = 1;
+    unsigned i, round;
+    int worker;
+    (void)x;
+    defaults();
+    conf.Ndis51 = 1;
+    conf.Attributes = 0x80;              /* NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK */
+    conf.HangSeconds = 1;
+    conf.SurpriseKeepsSends = 1;
+    conf.OnSend = pciTrafficSend;
+    conf.OnInitialize = initSurpriseTraffic;
+    conf.OnInterrupt = surpriseTrafficIrq;
+    conf.OnHalt = haltPciInterrupt;
+    pciLine(&raw, &translated, 22);
+    loadMiniport();
+    for (round = 0; round < 2; ++round) {
+        conf.HaltCompletesSends = round == 1;
+        haltKeepsInterrupt = round == 1;     /* then the host disconnects after the halt */
+        a = NULL;
+        pdo = kern_make_pdo();
+        KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+        fdo = pdo->AttachedDevice;
+        KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_SUCCESS);
+        a = adapters[adapterCount - 1];
+        adapter = a->Handle;
+        KCHECK(claim(c, 1) == WKN_SUCCESS);
+        KCHECK(request(c, 1, TRUE, OID_FILTER, &filter, sizeof(filter)) && awaitDone(c, 1, 100));
+        KCHECK(sendFrame(c, 2, 0x22));
+        kern_quiesce();
+        KCHECK(a->PendingCount == 1 && !c->Done[(ULONG_PTR)cookie(c, 2)]);
+        if (round == 0) {
+            /* The completion latched and its DPC taken but not yet entered. */
+            kern_hold_dpc(&adapter->Interrupt.Dpc);
+            pciInterruptCauses = PCI_TX_IRQ;
+            KCHECK(kern_irq_fire());
+            for (i = 0; i < 100 && !kern_dpc_waiting(); ++i) kern_sleep(1);
+            KCHECK(kern_dpc_waiting());
+        }
+        worker = kern_spawn(surpriseWorker, fdo, "surprise removal");
+        for (i = 0; i < 200 && !(a->EventCount == 2 && !a->Inside); ++i) kern_sleep(1);
+        if (round == 0) {
+            /* Released once the notification has returned (a host that
+             * disconnects first waits for this DPC before it notifies). */
+            kern_hold_dpc(NULL);
+            for (i = 0; i < 500 && !kern_done(worker); ++i) kern_sleep(1);
+            KCHECK(kern_done(worker));       /* well inside one hang period */
+            KCHECK(c->Status[(ULONG_PTR)cookie(c, 2)] == WKN_SUCCESS && a->Interrupts == 1);
+        } else {
+            kern_sleep(500);
+            KCHECK(!kern_done(worker) && !c->Done[(ULONG_PTR)cookie(c, 2)]);
+            for (i = 0; i < 3000 && !kern_done(worker); ++i) kern_sleep(1);
+            KCHECK(kern_done(worker));
+            KCHECK(c->Status[(ULONG_PTR)cookie(c, 2)] == WKN_REQUEST_ABORTED && !a->Interrupts);
+            KCHECK(kern_logged("sends the miniport still holds are retired") == 1);
+            KCHECK(kern_logged("not in the miniport") == 0);
+        }
+        KCHECK(a->EventCount == 2 && a->Events[1] == 2 && a->IrqAtSurprise);
+        KCHECK(c->Withdrawn && a->Halts == 1 && a->HaltMasks == (round == 0) && !a->PendingCount && !kern_irq_connected());
+        KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+        host->Release(1);
+        noLeaks();
+    }
+}
+
+/* pci-halt-after-handle: a HandleInterrupt that starts during a surprise
+ * removal's drain (the device interrupts as the deserialized 5.1 miniport is
+ * told) and is still running when the drain is done finishes before the halt
+ * is called; the interrupt is still connected for the halt, which masks and
+ * deregisters it. */
+static void sPciHaltAfterHandle(void *x)
+{
+    CM_RESOURCE_LIST raw, translated;
+    PDEVICE_OBJECT pdo, fdo;
+    MPA *a;
+    unsigned i;
+    int worker;
+    (void)x;
+    defaults();
+    conf.Ndis51 = 1;
+    conf.Attributes = 0x80 | DESERIALIZE;   /* NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK */
+    conf.SurpriseFiresHeld = 1;
+    conf.OnInitialize = initRegisterOnly;
+    conf.OnHalt = haltPciInterrupt;
+    pciLine(&raw, &translated, 26);
+    loadMiniport();
+    pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+    fdo = pdo->AttachedDevice;
+    KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_SUCCESS);
+    a = adapters[0];
+    worker = kern_spawn(surpriseWorker, fdo, "surprise removal");
+    for (i = 0; i < 200 && !irqHandleHeld; ++i) kern_sleep(1);
+    KCHECK(irqHandleHeld);
+    kern_sleep(50);
+    KCHECK(!kern_done(worker) && !a->Halts);
+    irqHandleHeld = holdIrqHandle = FALSE;
+    for (i = 0; i < 200 && !kern_done(worker); ++i) kern_sleep(1);
+    KCHECK(kern_done(worker) && a->Halts == 1 && a->HaltMasks == 1 && a->Interrupts == 1 && !kern_irq_connected());
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+    noLeaks();
+}
+
+/* pci-retire-interrupt, -callback, -isr: the interleavings of a surprise
+ * removal's retirement. 2: as 0, but the device's ISR is still in the
+ * miniport, its deferred work not yet published, when the loop takes the
+ * retirement: the decision waits for the ISR and the send succeeds.
+ * 0: the drain has posted the retirement while the loop is held (a miniport
+ * timer stalls in it), and the device's completion interrupt comes before the
+ * loop takes it: the interrupt work wins, the send succeeds, nothing is
+ * retired. 1: the miniport completes the retired send from inside the abort
+ * callback to its instance: the completion finds the record, which is freed
+ * once the callback returns, and no completion goes unrecognised. */
+static MPA *retireMiniport;
+static void retireCompletesInCallback(CLIENT *c, ULONG_PTR k, unsigned long status)
+{
+    KIRQL old;
+    (void)c;
+    if (k != (ULONG_PTR)cookie(&clients[0], 2) || status != WKN_REQUEST_ABORTED) return;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    KCHECK(mpCompleteSend(retireMiniport, WKN_FAILURE));
+    KeLowerIrql(old);
+}
+static void fireInterrupt(void *x) { (void)x; KCHECK(kern_irq_fire()); }
+
+/* pci-deregister-twice: during a reset the worker deregisters (its close
+ * held in the drain of a DPC) and registers again in the same storage; a
+ * second deregistration of the first registration, waiting for that drain,
+ * then finds the replacement and leaves it connected. */
+static BOOLEAN hungOnce(MPA *a) { return a->Hangs == 2 && !a->Resets; }
+static void deregisterThenRegister(void *x)
+{
+    MPA *a = x;
+    NdisMDeregisterInterrupt(&a->Irq);
+    KCHECK(registerPciInterrupt(a) == WKN_SUCCESS);   /* no wait between: the waiter is still asleep */
+}
+static void deregisterOnly(void *x) { NdisMDeregisterInterrupt(&((MPA *)x)->Irq); }
+static void sPciDeregisterTwice(void *x)
+{
+    CM_RESOURCE_LIST raw, translated;
+    PDEVICE_OBJECT pdo, fdo;
+    WKN_ADAPTER *adapter;
+    MPA *a;
+    unsigned i, connects;
+    int first, second;
+    (void)x;
+    defaults();
+    conf.HangSeconds = 1;
+    conf.OnHang = hungOnce;
+    conf.OnReset = pendReset;
+    conf.OnInitialize = initRegisterOnly;
+    conf.OnHalt = haltPciInterrupt;
+    pciLine(&raw, &translated, 28);
+    loadMiniport();
+    pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+    fdo = pdo->AttachedDevice;
+    KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_SUCCESS);
+    a = adapters[0];
+    adapter = a->Handle;
+    for (i = 0; i < 400 && !a->ResetPending; ++i) kern_sleep(10);
+    KCHECK(a->ResetPending);
+    kern_hold_dpc(&adapter->Interrupt.Dpc);
+    KCHECK(kern_irq_fire());
+    for (i = 0; i < 100 && !kern_dpc_waiting(); ++i) kern_sleep(1);
+    KCHECK(kern_dpc_waiting());
+    connects = kern_irq_connects();
+    first = kern_spawn(deregisterThenRegister, a, "reset worker");
+    for (i = 0; i < 100 && kern_irq_connected(); ++i) kern_sleep(1);
+    KCHECK(!kern_irq_connected() && !kern_done(first));   /* in the drain */
+    second = kern_spawn(deregisterOnly, a, "second deregistration");
+    kern_sleep(5);
+    KCHECK(!kern_done(second));
+    kern_hold_dpc(NULL);
+    for (i = 0; i < 200 && !(kern_done(first) && kern_done(second)); ++i) kern_sleep(1);
+    KCHECK(kern_done(first) && kern_done(second));
+    KCHECK(kern_irq_connects() == connects + 1);
+    KCHECK(kern_irq_connected() && a->Irq.InterruptObject);   /* the replacement survives */
+    completeResetNow(a);
+    kern_quiesce();
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)) && a->Halts == 1 && a->HaltMasks == 1);
+    noLeaks();
+}
+/* pci-retire-after-quiet: right after the retirement's synchronized step the
+ * device's completion ISR starts and is held before it publishes its work.
+ * The retirement was decided and the send moved inside that step, so the ISR
+ * finds no send still held: it never runs beside a decision that missed it. */
+static void isrAfterQuiet(void)
+{
+    isrHold = 1;
+    kern_spawn(fireInterrupt, NULL, "device");
+    while (!isrHeld) kern_stall(1);
+}
+
+/* pci-halt-frees-context: a halt that releases its context, the interrupt
+ * storage in it included, and leaves the deregistration to the host. The
+ * device interrupts before the host's disconnect (at its next acquisition of
+ * the adapter's lock): the ISR does not enter the halted miniport, and the
+ * host's disconnect writes nothing into the released storage. */
+static WKN_ADAPTER *freedAdapter;
+static int interruptAfterHaltRan;
+static void interruptAfterHalt(void *x) { (void)x; KCHECK(!kern_irq_fire()); interruptAfterHaltRan = 1; }
+static void haltFreesContext(MPA *a)
+{
+    KCHECK(kern_irq_connected() && a->Irq.InterruptObject);
+    memset(&a->Irq, 0xa5, sizeof(a->Irq));          /* released, as far as the host may know */
+    kern_interrupt_on_lock(&freedAdapter->Lock, interruptAfterHalt, NULL);
+}
+static void sPciHaltFreesContext(void *x)
+{
+    CM_RESOURCE_LIST raw, translated;
+    PDEVICE_OBJECT pdo, fdo;
+    MPA *a;
+    unsigned k;
+    (void)x;
+    defaults();
+    conf.OnInitialize = initRegisterOnly;
+    conf.OnHalt = haltFreesContext;
+    pciLine(&raw, &translated, 27);
+    loadMiniport();
+    pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+    fdo = pdo->AttachedDevice;
+    KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_SUCCESS);
+    a = adapters[0];
+    freedAdapter = a->Handle;
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+    KCHECK(a->Halts == 1 && interruptAfterHaltRan && !kern_irq_connected() && kern_irq_disconnects() == 1);
+    for (k = 0; k < sizeof(a->Irq); ++k) KCHECK(((PUCHAR)&a->Irq)[k] == 0xa5);
+    noLeaks();
+}
+static void retireRound(unsigned round)
+{
+    CM_RESOURCE_LIST raw, translated;
+    PDEVICE_OBJECT pdo, fdo;
+    CLIENT *c = &clients[0];
+    MPA *a;
+    ULONG filter = 1;
+    unsigned i;
+    int worker;
+    defaults();
+    conf.Ndis51 = 1;
+    conf.Attributes = 0x80;              /* NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK */
+    conf.HangSeconds = 1;
+    conf.SurpriseKeepsSends = 1;
+    conf.OnSend = pciTrafficSend;
+    conf.OnInitialize = initSurpriseTraffic;
+    conf.OnInterrupt = surpriseTrafficIrq;
+    conf.OnHalt = haltPciInterrupt;
+    conf.HaltCompletesSends = round >= 3;  /* its halt relinquishes the send it still holds */
+    conf.SurpriseDeregisters = round == 4; /* pci-retire-deregistered */
+    pciLine(&raw, &translated, 25);
+    loadMiniport();
+    {
+        unsigned retired = kern_logged("sends the miniport still holds are retired");
+        conf.Mac[5] = (unsigned char)(0x60 + round);
+        pdo = kern_make_pdo();
+        KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+        fdo = pdo->AttachedDevice;
+        KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_SUCCESS);
+        a = retireMiniport = adapters[adapterCount - 1];
+        KCHECK(claim(c, 1) == WKN_SUCCESS);
+        KCHECK(request(c, 1, TRUE, OID_FILTER, &filter, sizeof(filter)) && awaitDone(c, 1, 100));
+        KCHECK(sendFrame(c, 2, 0x22));
+        kern_quiesce();
+        KCHECK(a->PendingCount == 1);
+        sendDoneHook = round == 1 ? retireCompletesInCallback : NULL;
+        worker = kern_spawn(surpriseWorker, fdo, "surprise removal");
+        for (i = 0; i < 200 && !(a->EventCount == 2 && !a->Inside); ++i) kern_sleep(1);
+        KCHECK(a->EventCount == 2 && a->Events[1] == 2);
+        if (round == 0 || round == 2 || round == 3) {
+            NdisMInitializeTimer(&a->Timer, a->Handle, irqTestTimer, a);
+            holdLoop = 1;
+            loopHeld = 0;
+            NdisMSetTimer(&a->Timer, 1);
+            for (i = 0; i < 100 && !loopHeld; ++i) kern_sleep(1);
+            KCHECK(loopHeld);
+            for (i = 0; i < 3000 && kern_logged("sends the miniport still holds are retired") == retired; ++i) kern_sleep(1);
+            KCHECK(kern_logged("sends the miniport still holds are retired") == retired + 1);
+            pciInterruptCauses = PCI_TX_IRQ;
+            if (round == 3) {
+                isrWatch = a->Handle;
+                isrSawHeldSend = 0;
+                kern_irq_after_sync(isrAfterQuiet);
+                holdLoop = 0;
+                for (i = 0; i < 200 && !isrHeld; ++i) kern_sleep(1);
+                KCHECK(isrHeld);
+                kern_sleep(20);
+                isrHold = 0;
+            } else if (round == 0) {
+                KCHECK(kern_irq_fire());
+                kern_sleep(5);               /* its DPC queues the interrupt work behind the retirement */
+                holdLoop = 0;
+            } else {
+                /* The ISR is in the miniport, its deferred work not yet
+                 * published, when the loop takes the retirement. */
+                isrHold = 1;
+                kern_spawn(fireInterrupt, NULL, "device");
+                for (i = 0; i < 100 && !isrHeld; ++i) kern_sleep(1);
+                KCHECK(isrHeld);
+                holdLoop = 0;
+                kern_sleep(20);
+                isrHold = 0;
+            }
+            for (i = 0; i < 3000 && !kern_done(worker); ++i) kern_sleep(1);
+            KCHECK(kern_done(worker));
+            if (round == 3) {
+                KCHECK(!isrSawHeldSend);
+                KCHECK(c->Status[(ULONG_PTR)cookie(c, 2)] == WKN_REQUEST_ABORTED);
+            } else {
+                KCHECK(c->Status[(ULONG_PTR)cookie(c, 2)] == WKN_SUCCESS && a->Interrupts == 1);
+            }
+        } else {
+            for (i = 0; i < 3000 && !kern_done(worker); ++i) kern_sleep(1);
+            KCHECK(kern_done(worker));
+            KCHECK(c->Status[(ULONG_PTR)cookie(c, 2)] == WKN_REQUEST_ABORTED && !a->PendingCount);
+        }
+        KCHECK(kern_logged("not in the miniport") == 0);
+        sendDoneHook = NULL;
+        KCHECK(c->Withdrawn && a->Halts == 1 && !kern_irq_connected());
+        KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+        host->Release(1);
+        noLeaks();
+    }
+}
+static void sPciRetireInterrupt(void *x) { (void)x; retireRound(0); }
+static void sPciRetireCallback(void *x) { (void)x; retireRound(1); }
+static void sPciRetireIsr(void *x) { (void)x; retireRound(2); }
+static void sPciRetireAfterQuiet(void *x) { (void)x; retireRound(3); }
+/* pci-retire-deregistered: the miniport deregistered its interrupt when told
+ * of the removal and still holds a send: the closed connection does not hold
+ * the retirement back; the send is told aborted and the halt runs. */
+static void sPciRetireDeregistered(void *x) { (void)x; retireRound(4); }
+
+#ifdef WKN_PCI_TRACE
+/* The trace build's own cases (the build with WKN_PCI_TRACE runs the pci-
+ * scenarios and these). */
+
+/* pci-trace-record, -long, -commit: the ring keeps each record whole and only what its format
+ * names. A record of five values comes back exactly as printf writes it; the
+ * eleven-value connect line is printed at once and never replayed from the
+ * ring; a dump that runs between a writer's taking of its slot and its
+ * commit (an interrupt on the trace lock) prints no stale or partial record,
+ * and every record printed is in order. */
+static WKN_ADAPTER *traceAdapter;
+static unsigned traceLines, traceBad;
+static long traceLast;
+static void traceHook(const char *line)
+{
+    const char *p = strstr(line, "ring seq ");
+    long seq = 0, check = 0;
+    if (!p) return;
+    ++traceLines;
+    if (sscanf(p, "ring seq %ld check %ld", &seq, &check) != 2 || check != seq * 7 + 1 || seq <= traceLast) ++traceBad;
+    traceLast = seq;
+}
+/* pci-trace-stale: records written while another writer is held between
+ * reserving its index and taking its slot, a whole rotation of them. */
+static void traceRotate(void *x)
+{
+    long n;
+    (void)x;
+    for (n = 2001; n <= 2256; ++n) WkNdisPciRecord("wkndis pci %p: ring seq %ld check %ld\n", traceAdapter, n, n * 7 + 1);
+}
+static void traceDumpNow(void *x)
+{
+    (void)x;
+    traceLast = 0;
+    WkNdisPciDump(traceAdapter);
+}
+/* The rig of the three: a started PCI adapter with an interrupt, its
+ * connect printed, then part (0: one record of five values and the ISR's
+ * line; 1: the connect line not replayed; 2: the commit marker). */
+static void traceRingPart(int part)
+{
+    CM_RESOURCE_LIST raw, translated;
+    PDEVICE_OBJECT pdo, fdo;
+    MPA *a;
+    long n;
+    defaults();
+    conf.OnInitialize = initRegisterOnly;
+    conf.OnHalt = haltPciInterrupt;
+    pciLine(&raw, &translated, 23);
+    loadMiniport();
+    pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+    fdo = pdo->AttachedDevice;
+    KCHECK(kern_pci_start(fdo, &raw, &translated) == STATUS_SUCCESS);
+    a = adapters[0];
+    traceAdapter = a->Handle;
+    KCHECK(kern_logged("interrupt connect raw=") == 1);
+    if (part == 0) {
+        KCHECK(kern_irq_fire());
+        kern_quiesce();
+        WkNdisPciRecord("wkndis pci %p: ring five %08lx %u %s %x\n", traceAdapter, 0x1234UL, 7U, "text", 0xabU);
+        WkNdisPciDump(traceAdapter);
+        KCHECK(kern_logged(": ring five 00001234 7 text ab\n") == 1);
+        KCHECK(kern_logged(": ISR #1 recognized=1 queue=1 latched=0\n") == 1);
+    } else if (part == 1) {
+        WkNdisPciDump(traceAdapter);
+        KCHECK(kern_logged("interrupt connect raw=") == 1);   /* printed once, not replayed */
+    } else if (part == 4) {
+        /* The same across the rollover of the index: the held writer's index
+         * is the last but one before it, the newer record's in that slot is
+         * 254 after it. */
+        kern_log_hook(traceHook);
+        traceAdapter->PciRingNext = (ULONG)0 - 302;
+        for (n = 1; n <= 300; ++n) WkNdisPciRecord("wkndis pci %p: ring seq %ld check %ld\n", traceAdapter, n, n * 7 + 1);
+        kern_interrupt_on_lock(&traceAdapter->PciTraceLock, traceRotate, NULL);
+        WkNdisPciRecord("wkndis pci %p: ring seq %ld check %ld\n", traceAdapter, 1000L, 1000L * 7 + 1);
+        traceLines = traceBad = 0;
+        traceDumpNow(NULL);
+        KCHECK(!traceBad && traceLast == 2256 && traceLines == 256);
+        kern_log_hook(NULL);
+    } else if (part == 3) {
+        /* The held writer's index comes round again in the rotation; its
+         * late record must not replace the newer one in that slot. */
+        kern_log_hook(traceHook);
+        for (n = 1; n <= 300; ++n) WkNdisPciRecord("wkndis pci %p: ring seq %ld check %ld\n", traceAdapter, n, n * 7 + 1);
+        kern_interrupt_on_lock(&traceAdapter->PciTraceLock, traceRotate, NULL);
+        WkNdisPciRecord("wkndis pci %p: ring seq %ld check %ld\n", traceAdapter, 1000L, 1000L * 7 + 1);
+        traceLines = traceBad = 0;
+        traceDumpNow(NULL);
+        KCHECK(!traceBad && traceLast == 2256 && traceLines == 256);
+        kern_log_hook(NULL);
+    } else {
+        /* Wrap the ring, then dump from inside the next record's write. */
+        kern_log_hook(traceHook);
+        for (n = 1; n <= 300; ++n) WkNdisPciRecord("wkndis pci %p: ring seq %ld check %ld\n", traceAdapter, n, n * 7 + 1);
+        traceLines = traceBad = 0;
+        kern_interrupt_on_lock(&traceAdapter->PciTraceLock, traceDumpNow, NULL);
+        WkNdisPciRecord("wkndis pci %p: ring seq %ld check %ld\n", traceAdapter, 301L, 301L * 7 + 1);
+        KCHECK(traceLines >= 200 && !traceBad);
+        traceLines = 0;
+        traceDumpNow(NULL);              /* after the commit: the newest is there, in order */
+        KCHECK(traceLines >= 200 && !traceBad && traceLast == 301);
+        kern_log_hook(NULL);
+    }
+    KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+    noLeaks();
+}
+static void sPciTraceRecord(void *x) { (void)x; traceRingPart(0); }
+static void sPciTraceLong(void *x) { (void)x; traceRingPart(1); }
+static void sPciTraceCommit(void *x) { (void)x; traceRingPart(2); }
+static void sPciTraceStale(void *x) { (void)x; traceRingPart(3); }
+static void sPciTraceRollover(void *x) { (void)x; traceRingPart(4); }
+
+/* pci-trace-device: the hang dump reads device registers only of an RTL8139
+ * whose first I/O BAR is assigned as at least its 256 register ports, and the
+ * ring only inside the shared memory that holds the device's ring base and
+ * the whole ring its receive configuration names. Never the vendor context. */
+static ULONG traceRingBytes;
+static PVOID traceRing, traceOther;
+static PHYSICAL_ADDRESS traceRingPhysical, traceOtherPhysical;
+static void initTraceDevice(MPA *a, PVOID config)
+{
+    (void)config;
+    KCHECK(NdisMAllocateMapRegisters(a->Handle, 0, 1, 1, 2048) == WKN_SUCCESS);
+    NdisMAllocateSharedMemory(a->Handle, traceRingBytes, FALSE, &traceRing, &traceRingPhysical);
+    NdisMAllocateSharedMemory(a->Handle, 65536, FALSE, &traceOther, &traceOtherPhysical);
+    KCHECK(traceRing && traceOther);
+}
+/* Case 7: a hosted configuration write, moving BAR 0, attempted just after
+ * the dump read BAR 0. It must not land before the dump's register reads. */
+static WKN_ADAPTER *raceAdapter;
+static ULONG_PTR raceLastPort;
+static int raceArmed;
+static void raceWriter(void *x)
+{
+    ULONG bar = 0xe001;
+    (void)x;
+    KCHECK(NdisWritePciSlotInformation(raceAdapter, 4, 0x10, &bar, 4) == 4);
+    raceLastPort = kern_last_pci_port();  /* the last port read before the write was let through */
+}
+static void raceOnBarRead(ULONG offset)
+{
+    if (offset != 0x10 || !raceArmed) return;
+    raceArmed = 0;
+    kern_spawn(raceWriter, NULL, "configuration writer");
+    kern_sleep(10);
+}
+static void sPciTraceDevice(void *x)
+{
+    struct { CM_RESOURCE_LIST List; CM_PARTIAL_RESOURCE_DESCRIPTOR Extra[1]; } raw, translated;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR r0, t0;
+    unsigned c;
+    (void)x;
+    defaults();
+    conf.Attributes = 8;                 /* NDIS_ATTRIBUTE_BUS_MASTER */
+    conf.OnInitialize = initTraceDevice;
+    memset(&raw, 0, sizeof(raw));
+    raw.List.Count = 1;
+    raw.List.List[0].InterfaceType = PCIBus;
+    raw.List.List[0].PartialResourceList.Count = 1;
+    r0 = &raw.List.List[0].PartialResourceList.PartialDescriptors[0];
+    r0->Type = CmResourceTypePort;
+    r0->Flags = CM_RESOURCE_PORT_IO;
+    r0->u.Port.Start = physical(0xc000);
+    memcpy(&translated, &raw, sizeof(translated));
+    t0 = &translated.List.List[0].PartialResourceList.PartialDescriptors[0];
+    kern_dma_distinct_physical(1);
+    loadMiniport();
+    /* 0: an RTL8139, its ring of 8 KB + 16; 1: its RCR names a 64 KB ring;
+     * 2: an e1000; 3: an RTL8139 whose BAR is 32 ports; 4: a 256-port range
+     * assigned, but BAR 0 elsewhere; 5: I/O decode turned off after the
+     * start; 6: BAR 0 moved by a configuration write after the start;
+     * 7: as 0, with a write attempted between the BAR check and the reads. */
+    for (c = 0; c < 8; ++c) {
+        PDEVICE_OBJECT pdo = kern_make_pdo(), fdo;
+        USHORT device = c == 2 ? 0x100e : 0x8139, vendor = c == 2 ? 0x8086 : 0x10ec, command = 0;
+        ULONG bar0 = c == 4 ? 0xd001 : 0xc001;
+        WKN_ADAPTER *adapter;
+        ULONG_PTR lastPort;
+        unsigned int *ring;
+        unsigned k;
+        KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, pdo)));
+        fdo = pdo->AttachedDevice;
+        kern_pci_location(pdo, 0, 4, 0);
+        KCHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 4, &vendor, 0, 2) == 2);
+        KCHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 4, &device, 2, 2) == 2);
+        KCHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 4, &command, 4, 2) == 2);
+        KCHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 4, &bar0, 0x10, 4) == 4);
+        r0->u.Port.Length = t0->u.Port.Length = c == 3 ? 0x20 : 0x100;
+        traceRingBytes = 8192 + 16 + 1536;
+        KCHECK(kern_pci_start(fdo, &raw.List, &translated.List) == STATUS_SUCCESS);
+        adapter = adapters[adapterCount - 1]->Handle;
+        /* The decode on after the start, as a miniport may set it; off in 5. */
+        command = c == 5 ? 0 : 1;
+        KCHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 4, &command, 4, 2) == 2);
+        if (c == 6) {
+            bar0 = 0xe001;
+            KCHECK(HalSetBusDataByOffset(PCIConfiguration, 0, 4, &bar0, 0x10, 4) == 4);
+        }
+        ring = traceRing;
+        for (k = 0; k < 4; ++k) {
+            ring[(0x100 >> 2) + k] = 0x11111111U * (k + 1);
+            ((unsigned int *)traceOther)[(0x100 >> 2) + k] = 0xdead0000U + k;
+        }
+        WRITE_PORT_ULONG((PULONG)0xc030, (ULONG)traceRingPhysical.QuadPart);
+        WRITE_PORT_ULONG((PULONG)0xc044, c == 1 ? 3UL << 11 : 0);
+        WRITE_PORT_USHORT((PUSHORT)0xc038, 0x100 - 16);
+        WRITE_PORT_ULONG((PULONG)0xbff0, 0);   /* the last port touched: one the dump never reads */
+        lastPort = kern_last_pci_port();
+        if (c == 7) {
+            raceAdapter = adapter;
+            raceLastPort = 0;
+            raceArmed = 1;
+            kern_pci_read_hook(raceOnBarRead);
+        }
+        WkNdisPciDumpHardware(adapter);
+        if (c == 7) {
+            unsigned w;
+            for (w = 0; w < 100 && !raceLastPort; ++w) kern_sleep(1);
+            kern_pci_read_hook(NULL);
+            KCHECK(!raceArmed && raceLastPort >= 0xc000 && raceLastPort < 0xc100);
+        }
+        if (c < 2 || c == 7) {
+            KCHECK(kern_last_pci_port() != lastPort);
+            KCHECK(kern_logged("device CR=") == (c == 7 ? 3U : c + 1));
+        } else {
+            KCHECK(kern_last_pci_port() == lastPort);   /* not one register read */
+        }
+        KCHECK(kern_logged("at CAPR+16 (0100) 11111111 22222222 33333333 44444444") == (c == 7 ? 2U : 1U));
+        KCHECK(kern_logged("dead000") == 0);
+        KCHECK(kern_logged("ctx +") == 0);
+        KCHECK(NT_SUCCESS(kern_pnp(fdo, IRP_MN_REMOVE_DEVICE)));
+        noLeaks();
+    }
+    KCHECK(kern_logged("is not an RTL8139") == 1);
+    KCHECK(kern_logged("BAR 0 is not an assigned, decoded RTL8139 register file") == 4);
+    KCHECK(kern_logged("ring not read") == 1);
+}
+#endif
+
 /* A stop and a start of the adapter's device, as WINWDM's backends send
  * them for a restart (question 265): the stop's query refused while an
  * instance holds the adapter, allowed once it is released; the stop halts
@@ -2297,10 +4642,18 @@ static PDEVICE_OBJECT onlyChild(PDEVICE_OBJECT fdo)
     return child;
 }
 
+static PDEVICE_OBJECT irqQueryPdo;
+static void queryIrqs(void *pdo, unsigned *connected)
+{
+    KCHECK(pdo == irqQueryPdo && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    *connected = 1U << 10;
+}
+
 static void sWin95Nodes(void *x)
 {
     RIG r, q;
     CLIENT *c = &clients[0];
+    unsigned connected;
     PDEVICE_RELATIONS list;
     PDEVICE_OBJECT child;
     ULONG_PTR info = 0;
@@ -2340,8 +4693,16 @@ static void sWin95Nodes(void *x)
     clientInit(c, 1);
     KCHECK(host->Claim(1, 1, number, 1, &c->C, &c->Handle) == WKN_SUCCESS && c->Handle);
     KCHECK(sendFrame(c, 1, 0x41) && awaitDone(c, 1, 1000));
+    host->QueryIrqs(c->Handle, &connected);
+    KCHECK(!connected);
+    irqQueryPdo = r.Pdo;
+    WkNdisSetIrqQuery(queryIrqs);
+    host->QueryIrqs(c->Handle, &connected);
+    KCHECK(connected == (1U << 10));
     /* a stop and a start: the same child */
     host->Release(1);
+    host->QueryIrqs(c->Handle, &connected);
+    KCHECK(!connected);
     KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_QUERY_STOP_DEVICE)));
     KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_STOP_DEVICE)));
     KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_START_DEVICE)));
@@ -2499,29 +4860,27 @@ static void sSystemTime(void *x)
     KCHECK(os.Length == 6 && os.Buffer[0] == 'a' && os.Buffer[1] == 0x20AC && os.Buffer[2] == 'z');
     NdisFreeMemory(os.Buffer, os.MaximumLength, 0);
 
-    NdisAllocateBufferPool(&s, &pool, 1);
-    NdisAllocateBuffer(&s, &mdl, pool, bytes, sizeof(bytes));
-    KCHECK(s == WKN_SUCCESS);
-    NdisQueryBufferSafe(mdl, &va, &len, 16);
-    KCHECK(va == bytes && len == sizeof(bytes));
-    mdl->MdlFlags &= (CSHORT)~(MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL);
-    va = NULL;
-    NdisQueryBufferSafe(mdl, &va, &len, 16);
-    KCHECK(va == bytes && len == sizeof(bytes));
-    KCHECK((kern_map_flags() & 0x2000) && !(mdl->MdlFlags & 0x2000));
-    /* a mapping that fails: no address, a length of zero, the flag as it was; a caller's own flag kept */
-    kern_fail_mapping(1);
-    va = bytes;
-    len = 99;
-    NdisQueryBufferSafe(mdl, &va, &len, 16);
-    KCHECK(va == NULL && len == 0 && !(mdl->MdlFlags & 0x2000));
-    mdl->MdlFlags |= 0x2000;
-    NdisQueryBufferSafe(mdl, &va, &len, 16);
-    KCHECK(va == NULL && len == 0 && (mdl->MdlFlags & 0x2000));
-    mdl->MdlFlags &= (CSHORT)~0x2000;
-    kern_fail_mapping(0);
-    NdisQueryBufferSafe(mdl, NULL, &len, 16);
-    KCHECK(len == sizeof(bytes));
+    {
+        unsigned legacy = kern_legacy_maps(), safe = kern_safe_maps();
+
+        NdisAllocateBufferPool(&s, &pool, 1);
+        NdisAllocateBuffer(&s, &mdl, pool, bytes, sizeof(bytes));
+        KCHECK(s == WKN_SUCCESS);
+        NdisQueryBufferSafe(mdl, &va, &len, 16);
+        KCHECK(va == bytes && len == sizeof(bytes) && kern_safe_maps() == safe);
+        mdl->MdlFlags = 0;
+        va = NULL;
+        NdisQueryBufferSafe(mdl, &va, &len, 16);
+        KCHECK(va == bytes && len == sizeof(bytes) && kern_safe_maps() == ++safe);
+        KCHECK(kern_map_priority() == 16 && kern_last_safe_mdl() == mdl && mdl->MdlFlags == 0);
+        kern_fail_mapping(1);
+        NdisQueryBufferSafe(mdl, &va, &len, 32);
+        KCHECK(va == NULL && len == sizeof(bytes) && kern_safe_maps() == ++safe);
+        KCHECK(kern_map_priority() == 32 && mdl->MdlFlags == 0);
+        NdisQueryBufferSafe(mdl, NULL, &len, 64);
+        KCHECK(len == sizeof(bytes) && kern_safe_maps() == safe && kern_legacy_maps() == legacy);
+        kern_fail_mapping(0);
+    }
     NdisFreeBuffer(mdl);
     NdisFreeBufferPool(pool);
     noLeaks();
@@ -2617,15 +4976,28 @@ static void timerOrders(RIG *r, WKN_MINIPORT_TIMER *mt, TTIMER *t, int bare)
     NdisMCancelTimer(mt, &c);
     KCHECK(c);
 
-    /* an expiry, a cancel, then its DPC: nothing given */
+    /* The plain-name form accepts the miniport timer prefix as well.
+     * Its FALSE result preserves this expiry but drops the period. */
+    t->Runs = 0;
+    NdisMSetPeriodicTimer(mt, 1000);
+    kern_expire_timer((PKTIMER)&mt->Timer);
+    NdisCancelTimer((WKN_NDIS_TIMER *)mt, &c);
+    KCHECK(!c);
+    runTimerDpc(mt);
+    kern_sleep(20);
+    KCHECK(t->Runs == 1 && mt->NextTimer == NULL);
+    NdisMCancelTimer(mt, &c);
+    KCHECK(!c);
+
+    /* An expired one-shot still owes its callback when cancellation fails. */
     NdisMSetTimer(mt, 1000);
     kern_expire_timer((PKTIMER)&mt->Timer);
     NdisMCancelTimer(mt, &c);
-    KCHECK(c);                           /* an arm was owed */
+    KCHECK(!c);                          /* expiry removed the kernel timer */
     t->Runs = 0;
     runTimerDpc(mt);
     kern_sleep(20);
-    KCHECK(t->Runs == 0);
+    KCHECK(t->Runs == 1);
 
     /* an expiry, a newer set, then the stale DPC: nothing from it, the
      * newer deadline kept */
@@ -2653,9 +5025,10 @@ static void timerOrders(RIG *r, WKN_MINIPORT_TIMER *mt, TTIMER *t, int bare)
     kern_sleep(20);
     KCHECK(t->Runs == 1);
 
-    /* a cancel after the loop took a firing: that firing runs, none after;
-     * the next expiry's firing, queued to the loop (a timer with a record)
-     * or its DPC waiting for the loop's mark (one with none), is stopped */
+    /* A periodic cancel while a callback is running never joins it.
+     * If the timer has rearmed, TRUE also withdraws the queued firing.
+     * If its DPC is still waiting to run the expiry, FALSE lets it run
+     * once without rearming. */
     t->Runs = 0;
     if (!bare) {
         t->StallOnce = 1;
@@ -2680,12 +5053,13 @@ static void timerOrders(RIG *r, WKN_MINIPORT_TIMER *mt, TTIMER *t, int bare)
         d2 = kern_spawn(timerDpcBody, mt, "dpc-second");
         for (i = 0; i < 2000; ++i) kern_point();
         NdisMCancelTimer(mt, &c);
-        KCHECK(c);
+        KCHECK(!c);
         t->Hold = 0;
         while (!kern_done(d1) || !kern_done(d2)) kern_sleep(1);
     }
     kern_sleep(40);
-    KCHECK(t->Runs == 1);
+    KCHECK(t->Runs == (bare ? 2u : 1u));
+    KCHECK(mt->NextTimer == NULL);
 
     /* a function that sets its own timer again, then cancels it */
     t->Runs = 0;
@@ -2950,10 +5324,11 @@ static void sControlDevice(void *x)
     NST s;
     (void)x;
     defaults();
-    /* before the miniport's registration: made, then let go */
     NdisInitializeWrapper(&early, kern_make_driver(), NULL, NULL);
-    KCHECK(regDevice(early, L"\\Device\\Early", L"\\DosDevices\\Early", &d, &h) == WKN_SUCCESS && d && h == d);
-    KCHECK(NdisMDeregisterDevice(h) == WKN_SUCCESS && !kern_named("\\Device\\Early") && !kern_link("\\DosDevices\\Early"));
+    KCHECK(regDevice(early, L"\\Device\\Early", L"\\DosDevices\\Early", &d, &h) == WKN_NOT_SUPPORTED);
+    KCHECK(!d && !h && !kern_named("\\Device\\Early") && !kern_link("\\DosDevices\\Early"));
+    NdisTerminateWrapper(early, NULL);
+    KCHECK(regDevice((PVOID)1, L"\\Device\\Early", NULL, &d, &h) == WKN_NOT_SUPPORTED && !d && !h);
     loadMiniport();
 
     KCHECK(regDevice(wrapper, L"\\Device\\Ctl0", L"\\DosDevices\\Ctl0", &d, &h) == WKN_SUCCESS);
@@ -2968,6 +5343,13 @@ static void sControlDevice(void *x)
     KCHECK(kern_irp(kern_named("\\Device\\WkNdis"), IRP_MJ_CREATE, 0) == STATUS_SUCCESS && ctlCreates == 1);
     startAdapter(&r);
     removeAdapter(&r, 0);
+    {
+        UNICODE_STRING link;
+        RtlInitUnicodeString(&link, L"\\DosDevices\\Ctl0");
+        KCHECK(IoDeleteSymbolicLink(&link) == STATUS_SUCCESS);
+        KCHECK(NdisMDeregisterDevice(h) == WKN_FAILURE && kern_named("\\Device\\Ctl0") == d);
+        kern_link_set("\\DosDevices\\Ctl0", "\\Device\\Ctl0");
+    }
     KCHECK(NdisMDeregisterDevice(h) == WKN_SUCCESS);
     KCHECK(!kern_named("\\Device\\Ctl0") && !kern_link("\\DosDevices\\Ctl0"));
     KCHECK(NdisMDeregisterDevice(NULL) == WKN_FAILURE);
@@ -3046,7 +5428,7 @@ static void sOtherNames(void *x)
     startAdapter(&r);
     KCHECK(NdisReadPciSlotInformation(r.A->Handle, 0, 0, cfg, sizeof(cfg)) == 0);
     KCHECK(NdisWritePciSlotInformation(r.A->Handle, 0, 0, cfg, sizeof(cfg)) == 0);
-    KCHECK(NdisMSynchronizeWithInterrupt(NULL, (PVOID)syncFunction, cfg) == TRUE && syncSeen == cfg);
+    KCHECK(!NdisMSynchronizeWithInterrupt(NULL, (PVOID)syncFunction, cfg) && !syncSeen);
     NdisMCompleteBufferPhysicalMapping(r.A->Handle, NULL, 0);
     NdisMRegisterUnloadHandler(wrapper, (PVOID)unloadNever);
     KCHECK(NdisMRemoveMiniport(r.A->Handle) == WKN_FAILURE && kern_logged("NdisMRemoveMiniport refused") == 1);
@@ -3216,16 +5598,40 @@ static void sMaxLevel(void *x)
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
     KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && WkNdisAccepted() == 0x501 &&
           NdisGetVersion() == 0x00050001U && kern_logged("maximum reported NDIS level") == 1);
+    {
+        static const ULONG caps[] = { 0x614, 0x601, 0x600 };
+        static const UINT versions[] = { 0x60014, 0x60001, 0x60000 };
+        UNICODE_STRING keyword;
+        CPARAM *parameter;
+        PVOID config;
+        NST status;
+        unsigned i;
+        RtlInitUnicodeString(&keyword, L"nDISvERSION");
+        for (i = 0; i < sizeof(caps) / sizeof(caps[0]); ++i) {
+            kern_host_set("NdisMaxLevel", REG_DWORD, &caps[i], sizeof(caps[i]));
+            /* NDIS 5 miniports stay at 5.1; the layer is told the level
+             * (record 0117, section 4). */
+            KCHECK(DllInitialize(&path) == STATUS_SUCCESS && NdisGetVersion() == 0x00050001U &&
+                WkNdisAccepted() == 0x501 && WkNdisRouteA2()->Version() == caps[i]);
+            KCHECK(WkNdisRouteA2()->OpenDriverKey(&path, &config) == WKN_SUCCESS);
+            NdisReadConfiguration(&status, (PVOID *)&parameter, config, &keyword, 1);
+            KCHECK(status == WKN_SUCCESS && parameter && parameter->Type == 1 &&
+                parameter->Data.Integer == versions[i]);
+            NdisCloseConfiguration(config);
+        }
+        KCHECK(DllInitialize(NULL) == STATUS_SUCCESS && NdisGetVersion() == 0x50001 &&
+            WkNdisRouteA2()->Version() == 0);
+    }
     /* Not an NDIS level: ignored, logged (4.0 and 3.0 are no cap: nothing is below 5.0). */
     v = 0x400;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("is not 5.0 or 5.1") == 1);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("is not a supported NDIS level") == 1);
     v = 0;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("is not 5.0 or 5.1") == 2);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("is not a supported NDIS level") == 2);
     v = 0x110;                         /* a WDM level is not an NDIS one */
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("is not 5.0 or 5.1") == 3);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("is not a supported NDIS level") == 3);
     /* Another type: ignored, logged. */
     kern_host_set("NdisMaxLevel", REG_SZ, "5.0", 4);
     KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("not a REG_DWORD") == 1);
@@ -3235,10 +5641,10 @@ static void sMaxLevel(void *x)
     v = 1;
     kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
     KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("ignored (IgnoreLevels)") == 1);
-    KCHECK(kern_logged("is not 5.0 or 5.1") == 3);
+    KCHECK(kern_logged("is not a supported NDIS level") == 3);
     v = 0;                             /* IgnoreLevels not 1: not ignored */
     kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && kern_logged("is not 5.0 or 5.1") == 4);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && kern_logged("is not a supported NDIS level") == 4);
     /* A key that is not there, a path of nothing: what is implemented, no key left open. */
     KCHECK(DllInitialize(&other) == STATUS_SUCCESS && WkNdisReported() == 0x501);
     KCHECK(DllInitialize(NULL) == STATUS_SUCCESS && WkNdisReported() == 0x501);
@@ -3472,6 +5878,7 @@ static void s51CancelBinding(void *x)
     CLIENT a, b, next;
     void *stale, *id;
     unsigned char openA, openB;
+    unsigned w, withdrawn = 0, returned = 0;
     (void)x;
     defaults();
     conf.Ndis51 = 1;
@@ -3548,7 +5955,18 @@ static void s51CancelBinding(void *x)
     queueBound(&b, 7, &openB);
     awaitSends(other.A, 2);
     removeAdapter(&other, 0);
-    KCHECK(cancelCount == 7 && cancelTags[6] == 7 && b.Withdrawn);
+    /* Both adapters have one address, and r is free (a and next released
+     * it): Withdrawn, then r given back to b by address (question 208) by
+     * the loop, so b's Returned may come before or after the removal
+     * returns. Withdrawn alone is no reading: the Returned clears it. */
+    for (w = 0; w < 1000 && !b.Returned; ++w) kern_sleep(1);
+    for (w = 0; w < eventCount; ++w) {
+        if (events[w].Client != b.Id) continue;
+        if (events[w].Kind == EV_WITHDRAWN && !withdrawn) withdrawn = w + 1;
+        if (events[w].Kind == EV_RETURNED && !returned) returned = w + 1;
+    }
+    if (!withdrawn || !returned || withdrawn > returned) kern_fail("b's Withdrawn (event %u) not before its Returned (event %u)", withdrawn, returned);
+    KCHECK(cancelCount == 7 && cancelTags[6] == 7 && b.Returned == 1 && !b.Withdrawn);
     KCHECK(b.Done[(ULONG_PTR)cookie(&b, 7)] &&
         b.Status[(ULONG_PTR)cookie(&b, 7)] == WKN_REQUEST_ABORTED);
     host->Release(b.Id);
@@ -3793,9 +6211,14 @@ static void writerBody51(void *x)
 }
 static void s51ReadWrite(void *x)
 {
+    struct { USHORT State; KIRQL Old; } state;
     int a, b, c;
     (void)x; defaults(); loadMiniport();
     CALL51(void, NdisInitializeReadWriteLock, (PVOID), (rw51));
+    CALL51(void, NdisDprAcquireReadWriteLock, (PVOID, BOOLEAN, PVOID), (rw51, TRUE, &state));
+    KCHECK(kern_irql() == DISPATCH_LEVEL);
+    CALL51(void, NdisDprReleaseReadWriteLock, (PVOID, PVOID), (rw51, &state));
+    KCHECK(kern_irql() == PASSIVE_LEVEL);
     a = kern_spawn(reader51, NULL, "reader-a"); b = kern_spawn(reader51, NULL, "reader-b");
     c = kern_spawn(writerBody51, NULL, "writer");
     while (!kern_done(a) || !kern_done(b) || !kern_done(c)) kern_sleep(1);
@@ -3876,6 +6299,31 @@ static void s51Packets(void *x)
     }
     noLeaks();
 }
+/* NdisIMCopySendPerPacketInfo: the five send slots, nothing else. */
+static void s51CopySendInfo(void *x)
+{
+    PVOID pool, *from, *to;
+    WKN_PACKET *p, *q;
+    NST status;
+    UINT i;
+    (void)x; defaults(); loadMiniport();
+    NdisAllocatePacketPool(&status, &pool, 2, 4); KCHECK(status == WKN_SUCCESS);
+    NdisAllocatePacket(&status, &p, pool); KCHECK(status == WKN_SUCCESS);
+    NdisAllocatePacket(&status, &q, pool); KCHECK(status == WKN_SUCCESS);
+    from = (PVOID *)((PUCHAR)oobOf(p) + sizeof(WKN_PACKET_OOB));
+    to = (PVOID *)((PUCHAR)oobOf(q) + sizeof(WKN_PACKET_OOB));
+    for (i = 0; i < 10; ++i) { from[i] = (PVOID)(ULONG_PTR)(i + 100); to[i] = (PVOID)(ULONG_PTR)(i + 200); }
+    CALL51(void, NdisIMCopySendPerPacketInfo, (WKN_PACKET *, WKN_PACKET *), (q, p));
+    for (i = 0; i < 10; ++i) {
+        int copied = i <= 3 || i == 6;
+        KCHECK(to[i] == (PVOID)(ULONG_PTR)(i + (copied ? 100 : 200)));
+        KCHECK(from[i] == (PVOID)(ULONG_PTR)(i + 100));
+    }
+    CALL51(void, NdisIMCopySendPerPacketInfo, (WKN_PACKET *, WKN_PACKET *), (NULL, p));
+    CALL51(void, NdisIMCopySendPerPacketInfo, (WKN_PACKET *, WKN_PACKET *), (q, NULL));
+    NdisFreePacket(p); NdisFreePacket(q); NdisFreePacketPool(pool);
+    noLeaks();
+}
 static void s51Buffers(void *x)
 {
     WKN_PACKET source, dest;
@@ -3903,14 +6351,26 @@ static void s51Buffers(void *x)
     KCHECK(first == a && va == bytes && len == 4 && total == 12);
     CALL51(void, NdisGetFirstBufferFromPacketSafe, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *, UINT), (&source, &first, &va, &len, &total, 0));
     KCHECK(first == a && va == bytes && len == 4 && total == 12);
-    a->MdlFlags = MDL_MAPPING_CAN_FAIL; kern_fail_mapping(1);
-    CALL51(void, NdisGetFirstBufferFromPacketSafe, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *, UINT), (&source, &first, &va, &len, &total, 0));
-    KCHECK(first == a && !va && len == 4 && total == 12);
+    a->MdlFlags = MDL_MAPPING_CAN_FAIL; b->MdlFlags = 0; kern_fail_mapping(1);
+    {
+        unsigned legacy = kern_legacy_maps(), safe = kern_safe_maps();
+        CALL51(void, NdisGetFirstBufferFromPacketSafe, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *, UINT), (&source, &first, &va, &len, &total, 16));
+        KCHECK(first == a && !va && len == 4 && total == 12);
+        KCHECK(kern_legacy_maps() == legacy && kern_safe_maps() == safe + 1);
+        KCHECK(kern_last_safe_mdl() == a && kern_map_priority() == 16);
+        CALL51(void, NdisCopyFromPacketToPacketSafe, (WKN_PACKET *, UINT, UINT, WKN_PACKET *, UINT, UINT *, UINT), (&dest, 1, 1, &source, 4, &done, 32));
+        KCHECK(!done && target[1] == 0 && kern_safe_maps() == safe + 2 && kern_last_safe_mdl() == a);
+    }
     CALL51(void, NdisGetFirstBufferFromPacket, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *), (&source, &first, &va, &len, &total));
     KCHECK(first == a && !va && len == 4 && total == 12);
-    a->MdlFlags = MDL_SOURCE_IS_NONPAGED_POOL; b->MdlFlags = 0;
-    CALL51(void, NdisCopyFromPacketToPacketSafe, (WKN_PACKET *, UINT, UINT, WKN_PACKET *, UINT, UINT *, UINT), (&dest, 1, 10, &source, 1, &done, 0));
-    KCHECK(done == 3 && !memcmp(target + 1, bytes + 1, 3) && target[4] == 0);
+    a->MdlFlags = MDL_SOURCE_IS_NONPAGED_POOL;
+    {
+        unsigned legacy = kern_legacy_maps(), safe = kern_safe_maps();
+        CALL51(void, NdisCopyFromPacketToPacketSafe, (WKN_PACKET *, UINT, UINT, WKN_PACKET *, UINT, UINT *, UINT), (&dest, 1, 10, &source, 1, &done, 32));
+        KCHECK(done == 3 && !memcmp(target + 1, bytes + 1, 3) && target[4] == 0);
+        KCHECK(kern_legacy_maps() == legacy && kern_safe_maps() == safe + 1);
+        KCHECK(kern_last_safe_mdl() == b && kern_map_priority() == 32);
+    }
     kern_fail_mapping(0);
     CALL51(void, NdisCopyFromPacketToPacket, (WKN_PACKET *, UINT, UINT, WKN_PACKET *, UINT, UINT *), (&dest, 2, 8, &source, 3, &done));
     KCHECK(done == 8 && !memcmp(target + 2, bytes + 3, 8));
@@ -3983,6 +6443,77 @@ static void indexInit51(MPA *a, PVOID config)
     KCHECK(status == WKN_FAILURE && !deep && !name.Buffer);
     NdisCloseConfiguration(sub); NdisCloseConfiguration(root);
 }
+static union {
+    IO_ERROR_LOG_PACKET Header;
+    UCHAR Bytes[ERROR_LOG_MAXIMUM_SIZE];
+} errorPacket;
+static PVOID errorObject;
+static unsigned errorAllocations, errorWrites, errorSize;
+static BOOLEAN failErrorAllocation;
+
+static PVOID allocateErrorPacket(PVOID object, UCHAR size)
+{
+    ++errorAllocations;
+    errorObject = object;
+    errorSize = size;
+    KCHECK(size >= sizeof(errorPacket.Header) && size <= sizeof(errorPacket.Bytes));
+    memset(errorPacket.Bytes, 0xFF, size);
+    return failErrorAllocation ? NULL : errorPacket.Bytes;
+}
+
+static void writeErrorPacket(PVOID packet)
+{
+    KCHECK(packet == errorPacket.Bytes);
+    ++errorWrites;
+}
+
+static void sErrorLog(void *x)
+{
+    RIG r;
+    ULONG header = FIELD_OFFSET(IO_ERROR_LOG_PACKET, DumpData);
+    ULONG *dump = (ULONG *)(errorPacket.Bytes + header);
+    const ULONG code = 0xC000138AUL;
+    (void)x;
+    defaults();
+    loadMiniport();
+    startAdapter(&r);
+
+    /* The VMM supplies both names but has no persistent event log. */
+    kern_error_log_provider(0, allocateErrorPacket, writeErrorPacket);
+    KCHECK(DllInitialize(NULL) == STATUS_SUCCESS);
+    NdisWriteErrorLogEntry(r.A->Handle, code, 1, 1UL);
+    KCHECK(!errorAllocations && !errorWrites && kern_logged("miniport error log entry") == 1);
+
+    kern_error_log_provider(1, NULL, writeErrorPacket);
+    KCHECK(DllInitialize(NULL) == STATUS_SUCCESS);
+    NdisWriteErrorLogEntry(r.A->Handle, code, 1, 1UL);
+    kern_error_log_provider(1, allocateErrorPacket, NULL);
+    KCHECK(DllInitialize(NULL) == STATUS_SUCCESS);
+    NdisWriteErrorLogEntry(r.A->Handle, code, 1, 1UL);
+    KCHECK(!errorAllocations && !errorWrites && kern_logged("miniport error log entry") == 3);
+
+    kern_error_log_provider(1, allocateErrorPacket, writeErrorPacket);
+    KCHECK(DllInitialize(NULL) == STATUS_SUCCESS);
+    NdisWriteErrorLogEntry(r.A->Handle, code, 2, 0x12345678UL, 0xABCDEF00UL);
+    KCHECK(errorAllocations == 1 && errorWrites == 1 && errorObject == r.Fdo);
+    KCHECK(errorSize == header + 2 * sizeof(ULONG));
+    KCHECK(errorPacket.Header.ErrorCode == (NTSTATUS)code &&
+           errorPacket.Header.DumpDataSize == 2 * sizeof(ULONG) && !errorPacket.Header.NumberOfStrings);
+    KCHECK(dump[0] == 0x12345678UL && dump[1] == 0xABCDEF00UL);
+    NdisWriteErrorLogEntry(r.A->Handle, code, 0);
+    KCHECK(errorAllocations == 2 && errorWrites == 2 && errorSize == sizeof(errorPacket.Header));
+    KCHECK(!errorPacket.Header.DumpDataSize);
+
+    NdisWriteErrorLogEntry(r.A->Handle, code, (ERROR_LOG_MAXIMUM_SIZE - header) / sizeof(ULONG) + 1);
+    NdisWriteErrorLogEntry((PVOID)1, code, 0);
+    KCHECK(errorAllocations == 2 && errorWrites == 2);
+    failErrorAllocation = TRUE;
+    NdisWriteErrorLogEntry(r.A->Handle, code, 0);
+    KCHECK(errorAllocations == 3 && errorWrites == 2);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
 static void s51ConfigLog(void *x)
 {
     RIG r; ULONG seven = 7; PVOID log; UCHAR bytes[4] = { 0, 1, 2, 3 };
@@ -4031,7 +6562,7 @@ static void s51Hardware(void *x)
     status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
     KCHECK(CALL51(NST, NdisMInitializeScatterGatherDma, (PVOID h, BOOLEAN wide, ULONG max), (NULL, 0, 0)) == WKN_NOT_SUPPORTED);
     status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
-    KCHECK(CALL51(NST, NdisMPciAssignResources, (PVOID h, ULONG slot, PVOID *out), (NULL, 0, &out)) == WKN_RESOURCES);
+    KCHECK(CALL51(NST, NdisMPciAssignResources, (PVOID h, ULONG slot, PVOID *out), (NULL, 0, &out)) == WKN_FAILURE);
     KCHECK(out == NULL);
     status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
     KCHECK(CALL51(ULONG, NdisMReadDmaCounter, (PVOID h), (NULL)) == 0);
@@ -4042,24 +6573,34 @@ static void s51Hardware(void *x)
     CALL51(void, NdisMStartBufferPhysicalMapping, (PVOID h, PMDL b, ULONG reg, BOOLEAN w, PVOID array, PUINT count), (NULL, NULL, 0, 0, bytes, &count));
     KCHECK(count == 0);
     status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
-    KCHECK(CALL51(NST, NdisOverrideBusNumber, (PVOID h, PVOID config, UINT number), (NULL, NULL, 0)) == WKN_NOT_SUPPORTED);
+    CALL51(void, NdisOverrideBusNumber, (PVOID config, PVOID h, ULONG number), (NULL, NULL, 0));
     status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
     KCHECK(CALL51(NST, NdisQueryMapRegisterCount, (int bus, PUINT count), (0, &count)) == WKN_NOT_SUPPORTED);
     KCHECK(count == 0);
     status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
     CALL51(void, NdisReadEisaSlotInformation, (WKN_STATUS *s, PVOID h, PUINT slot, PVOID data), (&status, NULL, &slot, NULL));
-    KCHECK(status == WKN_RESOURCES && slot == 0);
+    KCHECK(status == WKN_NOT_SUPPORTED && slot == 0);
     status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
     CALL51(void, NdisReadEisaSlotInformationEx, (WKN_STATUS *s, PVOID h, PUINT slot, PVOID *data, PUINT count), (&status, NULL, &slot, &out, &count));
-    KCHECK(status == WKN_RESOURCES && slot == 0 && out == NULL && count == 0);
+    KCHECK(status == WKN_NOT_SUPPORTED && slot == 0 && out == NULL && count == 0);
     status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
     CALL51(void, NdisReadMcaPosInformation, (WKN_STATUS *s, PVOID h, PUINT channel, PVOID data), (&status, NULL, &slot, NULL));
-    KCHECK(status == WKN_RESOURCES && slot == 0);
+    KCHECK(status == WKN_NOT_SUPPORTED && slot == 0);
     status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
     KCHECK(CALL51(ULONG, NdisReadPcmciaAttributeMemory, (PVOID h, ULONG o, PVOID b, ULONG n), (NULL, 0, bytes, 0)) == 0);
     status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
     KCHECK(CALL51(ULONG, NdisWritePcmciaAttributeMemory, (PVOID h, ULONG o, PVOID b, ULONG n), (NULL, 0, bytes, 0)) == 0);
     status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisReadEisaSlotInformation, (NST *, PVOID, PUINT, PVOID), (&status, NULL, &slot, bytes));
+    CALL51(void, NdisReadEisaSlotInformationEx, (NST *, PVOID, PUINT, PVOID *, PUINT), (&status, NULL, &slot, &out, &count));
+    CALL51(void, NdisReadMcaPosInformation, (NST *, PVOID, PUINT, PVOID), (&status, NULL, &slot, bytes));
+    CALL51(ULONG, NdisReadPcmciaAttributeMemory, (PVOID, ULONG, PVOID, ULONG), (NULL, 0, bytes, 1));
+    CALL51(ULONG, NdisWritePcmciaAttributeMemory, (PVOID, ULONG, PVOID, ULONG), (NULL, 0, bytes, 1));
+    KCHECK(kern_logged("NdisReadEisaSlotInformation not supported") == 1);
+    KCHECK(kern_logged("NdisReadEisaSlotInformationEx not supported") == 1);
+    KCHECK(kern_logged("NdisReadMcaPosInformation not supported") == 1);
+    KCHECK(kern_logged("NdisReadPcmciaAttributeMemory not supported") == 1);
+    KCHECK(kern_logged("NdisWritePcmciaAttributeMemory not supported") == 1);
     CALL51(void, NdisUpdateSharedMemory, (PVOID h, ULONG n, PVOID v, PHYSICAL_ADDRESS p), (NULL, 0, NULL, physical));
     status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
     CALL51(void, NdisImmediateReadPortUchar, (PVOID h, ULONG port, UCHAR *data), (NULL, 0, &data8));
@@ -4119,27 +6660,54 @@ static void timerScenario51(int miniport)
     while (!kern_done(setter) || !timerNew51) kern_sleep(1);
     kern_quiesce();
     KCHECK(timerSet51 && timerOld51 == 1 && timerNew51 == 1);
-    /* An earlier firing is queued before this set. If it samples after
-     * the write it must get the new context; no never-set context is legal. */
+    /* A miniport firing already in the adapter queue keeps its context.
+     * An ordinary firing samples the kernel DPC's context at dispatch. */
     before = timerNew51;
     if (isMiniTimer51) {
         KIRQL old;
         WKN_ADAPTER *a = r.A->Handle;
         KeAcquireSpinLock(&a->Lock, &old); a->Running = TRUE; KeReleaseSpinLock(&a->Lock, old);
-        NdisMSetTimer(&miniTimer51, 1); kern_sleep(2);
+        CALL51(void, NdisSetTimerEx, (WKN_NDIS_TIMER *, UINT, PVOID), (t, 1, &oldContext51));
+        kern_sleep(2);
         CALL51(void, NdisSetTimerEx, (WKN_NDIS_TIMER *, UINT, PVOID), (t, 30, &newContext51));
         KeAcquireSpinLock(&a->Lock, &old); a->Running = FALSE; KeReleaseSpinLock(&a->Lock, old);
         KeInsertQueueDpc(&a->LoopDpc, NULL, NULL);
-        kern_sleep(2); KCHECK(timerNew51 == before + 1);
+        kern_sleep(2); KCHECK(timerNew51 == before && timerOld51 == 2);
     } else {
         PKDPC dpc = (PKDPC)&t->Dpc;
         KeInsertQueueDpc(dpc, NULL, NULL);
         CALL51(void, NdisSetTimerEx, (WKN_NDIS_TIMER *, UINT, PVOID), (t, 30, &newContext51));
         kern_quiesce(); KCHECK(timerNew51 == before + 1);
     }
-    KCHECK(timerOld51 == 1);
+    KCHECK(timerOld51 == (miniport ? 2u : 1u));
     NdisCancelTimer(t, &cancelled); KCHECK(cancelled); kern_sleep(40);
-    KCHECK(timerNew51 == before + 1);
+    KCHECK(timerNew51 == before + (miniport ? 0u : 1u));
+    if (miniport) {
+        KIRQL old;
+        WKN_ADAPTER *a = r.A->Handle;
+        KeAcquireSpinLock(&a->Lock, &old); a->Running = TRUE; KeReleaseSpinLock(&a->Lock, old);
+        NdisMSetTimer(&miniTimer51, 1);
+        kern_sleep(2);
+        KCHECK(a->WorkHead && a->WorkHead->Kind == WKN_W_TIMER);
+        NdisMCancelTimer(&miniTimer51, &cancelled);
+        KCHECK(!cancelled && a->WorkHead && a->WorkHead->Kind == WKN_W_TIMER);
+        KeAcquireSpinLock(&a->Lock, &old); a->Running = FALSE; KeReleaseSpinLock(&a->Lock, old);
+        KeInsertQueueDpc(&a->LoopDpc, NULL, NULL);
+        kern_sleep(2);
+        KCHECK(timerNew51 == before + 1 && !a->WorkHead);
+
+        KeAcquireSpinLock(&a->Lock, &old); a->Running = TRUE; KeReleaseSpinLock(&a->Lock, old);
+        NdisSetPeriodicTimer(t, 30);
+        kern_sleep(32);
+        KCHECK(a->WorkHead && a->WorkHead->Kind == WKN_W_TIMER);
+        /* The periodic expiry queued work and rearmed the kernel timer.
+         * TRUE must now withdraw the queued work as well as the next arm. */
+        NdisCancelTimer(t, &cancelled);
+        KCHECK(cancelled && !a->WorkHead);
+        KeAcquireSpinLock(&a->Lock, &old); a->Running = FALSE; KeReleaseSpinLock(&a->Lock, old);
+        kern_sleep(40);
+        KCHECK(timerNew51 == before + 1);
+    }
     removeAdapter(&r, 0); noLeaks();
 }
 static void s51TimerOrdinary(void *x) { (void)x; timerScenario51(0); }
@@ -5299,12 +7867,149 @@ static void sDoorRecover(void *x)
     noLeaks();
 }
 
+static WK_DIAG_TABLE hostedDiag;
+static int malformedBss;
+VOID NTAPI WkNdisBindDiag(WK_DIAG_PUBLISH);
+
+static VOID NTAPI publishHostedDiag(ULONG operation, WK_DIAG_TICKET *ticket,
+    const WK_DIAG_ROW *row, ULONG refreshTick)
+{
+    WkDiagPublish(&hostedDiag, operation, ticket, row, refreshTick);
+}
+
+static NST hostedBss(MPA *a, int set, ULONG oid, PVOID buffer, ULONG length, PULONG done)
+{
+    UCHAR *bss = buffer;
+    if (!set && oid == OID_PERMANENT && length >= 6) {
+        memcpy(buffer, a->Conf.Mac, 6);
+        *done = 6;
+    } else if (!set && oid == WKN_OID_802_11_BSSID_LIST && length >= 108) {
+        memset(bss, 0, 108);
+        bss[0] = 1;
+        bss[4] = malformedBss ? 103 : 104;
+        *done = 108;
+    }
+    return WKN_SUCCESS;
+}
+
+static void hostedDiagScenario(void *unused)
+{
+    RIG r;
+    CLIENT *client = &clients[0];
+    UCHAR bss[108];
+    WK_DIAG_REPLY reply;
+    WK_DIAG_REQUEST snapshot = {sizeof(snapshot), WK_DIAG_VERSION};
+    (void)unused;
+
+    defaults();
+    conf.OnRequest = hostedBss;
+    WkNdisBindDiag(publishHostedDiag);
+    loadMiniport();
+    startAdapter(&r);
+    KCHECK(claim(client, 1) == WKN_SUCCESS);
+
+    malformedBss = 1;
+    KCHECK(request(client, 1, 0, WKN_OID_802_11_BSSID_LIST, bss, sizeof(bss)));
+    KCHECK(awaitDone(client, 1, 1000));
+    KCHECK(WkDiagFill(&hostedDiag, 0, 0, &snapshot, sizeof(snapshot), &reply, sizeof(reply)) == WK_DIAG_OK);
+    KCHECK(reply.Count == 1 && !(reply.Rows[0].Valid & WK_DIAG_BSS_COUNT));
+
+    malformedBss = 0;
+    KCHECK(request(client, 2, 0, WKN_OID_802_11_BSSID_LIST, bss, sizeof(bss)));
+    KCHECK(awaitDone(client, 2, 1000));
+    KCHECK(WkDiagFill(&hostedDiag, 0, 0, &snapshot, sizeof(snapshot), &reply, sizeof(reply)) == WK_DIAG_OK);
+    KCHECK(reply.Count == 1 && (reply.Rows[0].Valid & WK_DIAG_BSS_COUNT) && reply.Rows[0].BssCount == 1);
+
+    host->Release(1);
+    removeAdapter(&r, 0);
+    KCHECK(!hostedDiag.Entries[0].Generation && !hostedDiag.Omitted);
+    noLeaks();
+}
+
+static void s51CopySendCompleteInfo(void *x)
+{
+    PVOID pool, *from, *to;
+    WKN_PACKET *p, *q;
+    NST status;
+    UINT i;
+    (void)x;
+    NdisAllocatePacketPool(&status, &pool, 2, 4); KCHECK(status == WKN_SUCCESS);
+    NdisAllocatePacket(&status, &p, pool); KCHECK(status == WKN_SUCCESS);
+    NdisAllocatePacket(&status, &q, pool); KCHECK(status == WKN_SUCCESS);
+    from = (PVOID *)((PUCHAR)oobOf(p) + sizeof(WKN_PACKET_OOB));
+    to = (PVOID *)((PUCHAR)oobOf(q) + sizeof(WKN_PACKET_OOB));
+    for (i = 0; i < 10; ++i) {
+        from[i] = (PVOID)(ULONG_PTR)(i + 100);
+        to[i] = (PVOID)(ULONG_PTR)(i + 200);
+    }
+    CALL51(void, NdisIMCopySendCompletePerPacketInfo, (WKN_PACKET *, WKN_PACKET *), (q, p));
+    for (i = 0; i < 10; ++i) {
+        KCHECK(to[i] == (PVOID)(ULONG_PTR)(i + (i == 2 ? 100 : 200)));
+        KCHECK(from[i] == (PVOID)(ULONG_PTR)(i + 100));
+    }
+    NdisFreePacket(p); NdisFreePacket(q); NdisFreePacketPool(pool);
+    noLeaks();
+}
+
+/* No filter can exist here, so null filter and buffer pointers are safe. */
+struct _ARC_FILTER;
+struct _X_FILTER;
+
+static void s51ArcReceive(void *x)
+{
+    (void)x;
+    CALL51(void, ArcFilterDprIndicateReceive, (struct _ARC_FILTER *, PUCHAR, PUCHAR, UINT),
+        (NULL, NULL, NULL, 8));
+    noLeaks();
+}
+
+static void s51ArcComplete(void *x)
+{
+    (void)x;
+    CALL51(void, ArcFilterDprIndicateReceiveComplete, (struct _ARC_FILTER *), (NULL));
+    noLeaks();
+}
+
+static void s51FddiReceive(void *x)
+{
+    (void)x;
+    CALL51(void, FddiFilterDprIndicateReceive,
+        (struct _X_FILTER *, PVOID, PCHAR, UINT, PVOID, UINT, PVOID, UINT, UINT),
+        (NULL, NULL, NULL, 6, NULL, 13, NULL, 8, 16));
+    noLeaks();
+}
+
+static void s51FddiComplete(void *x)
+{
+    (void)x;
+    CALL51(void, FddiFilterDprIndicateReceiveComplete, (struct _X_FILTER *), (NULL));
+    noLeaks();
+}
+
+static void s51TrReceive(void *x)
+{
+    (void)x;
+    CALL51(void, TrFilterDprIndicateReceive,
+        (struct _X_FILTER *, PVOID, PVOID, UINT, PVOID, UINT, UINT),
+        (NULL, NULL, NULL, 14, NULL, 8, 16));
+    noLeaks();
+}
+
+static void s51TrComplete(void *x)
+{
+    (void)x;
+    CALL51(void, TrFilterDprIndicateReceiveComplete, (struct _X_FILTER *), (NULL));
+    noLeaks();
+}
+
 static const SCENARIO scenarios[] = {
+    { "hosted-diagnostic-bss", hostedDiagScenario, 35, 0 },
     { "ndis51-strings", s51Strings, 35, 0 },
     { "ndis51-lists", s51Lists, 35, 0 },
     { "ndis51-read-write-lock", s51ReadWrite, 35, 0 },
     { "ndis51-block-pools", s51Blocks, 35, 0 },
     { "ndis51-packets", s51Packets, 35, 0 },
+    { "ndis51-copy-send-info", s51CopySendInfo, 35, 0 },
     { "ndis51-cancel-binding", s51CancelBinding, 35, 0 },
     { "ndis51-cancel-reset", s51CancelReset, 35, 0 },
     { "ndis51-cancel-queued", s51CancelQueued, 35, 0 },
@@ -5316,6 +8021,7 @@ static const SCENARIO scenarios[] = {
     { "ndis51-general", s51General, 35, 0 },
     { "ndis51-completions", s51Completions, 35, 0 },
     { "ndis51-config-log", s51ConfigLog, 35, 0 },
+    { "miniport-error-log", sErrorLog, 0, 1 },
     { "ndis51-hardware", s51Hardware, 35, 0 },
     { "ndis51-timer-ordinary", s51TimerOrdinary, 35, 0 },
     { "ndis51-timer-miniport", s51TimerMiniport, 35, 0 },
@@ -5338,6 +8044,7 @@ static const SCENARIO scenarios[] = {
     { "timers", sTimers, 0, 1 },
     { "packets-memory", sPacketsMemory, 0, 1 },
     { "configuration", sConfiguration, 0, 1 },
+    { "NetCfgInstanceId supplied", sNetCfgSupply, 0, 1 },
     { "anchor", sAnchor, 0, 1 },
     { "stale-handle", sStaleHandle, 35, 0 },
     { "resources-after-withdrawal", sResourcesWithdrawn, 35, 0 },
@@ -5359,6 +8066,30 @@ static const SCENARIO scenarios[] = {
     { "address-read", sAddressRead, 20, 4 },
     { "claim-again", sClaimAgain, 0, 1 },
     { "stop-restart", sStopRestart, 20, 4 },
+    { "pci-hardware", sPciHardware, 35, 0 },
+    { "pci-dma", sPciDma, 35, 0 },
+    { "isa-dma", sIsaDma, 35, 0 },
+    { "pci-interrupt", sPciInterrupt, 35, 0 },
+    { "pci-interrupt-reset", sPciInterruptReset, 35, 0 },
+    { "pci-interrupt-during", sPciInterruptDuring, 35, 0 },
+    { "pci-reset-in-address-read", sPciResetInAddressRead, 35, 0 },
+    { "pci-surprise-drain", sPciSurpriseDrain, 35, 0 },
+    { "pci-retire-interrupt", sPciRetireInterrupt, 35, 0 },
+    { "pci-retire-callback", sPciRetireCallback, 35, 0 },
+    { "pci-retire-isr", sPciRetireIsr, 35, 0 },
+    { "pci-retire-after-quiet", sPciRetireAfterQuiet, 35, 0 },
+    { "pci-retire-deregistered", sPciRetireDeregistered, 35, 0 },
+    { "pci-deregister-twice", sPciDeregisterTwice, 35, 0 },
+    { "pci-halt-frees-context", sPciHaltFreesContext, 35, 0 },
+    { "pci-halt-after-handle", sPciHaltAfterHandle, 35, 0 },
+#ifdef WKN_PCI_TRACE
+    { "pci-trace-record", sPciTraceRecord, 35, 0 },
+    { "pci-trace-long", sPciTraceLong, 35, 0 },
+    { "pci-trace-commit", sPciTraceCommit, 35, 0 },
+    { "pci-trace-stale", sPciTraceStale, 35, 0 },
+    { "pci-trace-rollover", sPciTraceRollover, 35, 0 },
+    { "pci-trace-device", sPciTraceDevice, 35, 0 },
+#endif
     { "rdcutnet-shape", sUtnetShape, 30, 0 },
     { "win95-nodes", sWin95Nodes, 20, 4 },
     { "system-time", sSystemTime, 0, 1 },
@@ -5366,6 +8097,7 @@ static const SCENARIO scenarios[] = {
     { "periodic-race", sPeriodicRace, 35, 0 },
     { "files", sFiles, 0, 1 },
     { "config-subkey", sSubkey, 0, 1 },
+    { "ndis6-keyword", sNdis6Keyword, 0, 1 },
     { "control-device", sControlDevice, 0, 1 },
     { "other-names", sOtherNames, 0, 1 },
     { "ndis51-interlocked", s51Interlocked, 50, 0 },
@@ -5388,17 +8120,65 @@ static const SCENARIO scenarios[] = {
     { "door-reset", sDoorReset, 20, 4 },
     { "door-not-wireless", sDoorNotWireless, 0, 1 },
     { "door-recover", sDoorRecover, 0, 1 },
+    { "ndis51-copy-send-complete-info", s51CopySendCompleteInfo, 0, 1 },
+    { "ndis51-arc-receive", s51ArcReceive, 0, 1 },
+    { "ndis51-arc-complete", s51ArcComplete, 0, 1 },
+    { "ndis51-fddi-receive", s51FddiReceive, 0, 1 },
+    { "ndis51-fddi-complete", s51FddiComplete, 0, 1 },
+    { "ndis51-tr-receive", s51TrReceive, 0, 1 },
+    { "ndis51-tr-complete", s51TrComplete, 0, 1 },
 };
+
+NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);
+
+static int check386Startup(unsigned processors)
+{
+    int status;
+    pid_t child = fork();
+
+    if (child < 0) return 0;
+    if (child == 0) {
+        NTSTATUS expected = processors == 1 ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+        LONG value = 15;
+        UCHAR first, second;
+
+        kern_interlock_cpu(0, processors);
+        if (DriverEntry(NULL, NULL) != expected || DriverEntry(NULL, NULL) != expected ||
+            kern_interlock_probes() != 1) _exit(1);
+        if (processors != 1) {
+            _exit(kern_logged("host: interlocked operation on a multiprocessor 386 not supported") != 1 ||
+                  kern_interlock_saves() != 0);
+        }
+
+        if (NdisInterlockedIncrement(&value) != 16 || value != 16 ||
+            NdisInterlockedDecrement(&value) != 15 || value != 15) _exit(1);
+        first = CALL51(UCHAR, NdisGeneratePartialCancelId, (void), ());
+        second = CALL51(UCHAR, NdisGeneratePartialCancelId, (void), ());
+        _exit(first != 1 || second != 2 || kern_interlock_saves() != 4 ||
+              kern_interlock_restores() != 4);
+    }
+    return waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
 
 int main(int argc, char **argv)
 {
     unsigned seeds = argc > 1 ? (unsigned)atoi(argv[1]) : 24;
     const char *only = argc > 2 ? argv[2] : NULL;
     unsigned i, total = 0, failedScenarios = 0;
+    if (!check386Startup(1) || !check386Startup(2)) {
+        fputs("wkndis_test: Intel386 startup or interlocked operations failed\n", stderr);
+        return 1;
+    }
+    if (DriverEntry(NULL, NULL) != STATUS_SUCCESS) return 1;
+#ifdef WKN_PCI_TRACE
+    if (!only) only = "pci-*";           /* the trace build: its PCI scenarios */
+#endif
     for (i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); ++i) {
         const SCENARIO *s = &scenarios[i];
         unsigned n = s->Seeds ? s->Seeds : seeds, seed, failed = 0, first = 0;
-        if (only && strcmp(only, s->Name)) continue;
+        size_t prefix = only ? strlen(only) : 0;
+        /* A name, or a prefix ending in '*'. */
+        if (only && (prefix && only[prefix - 1] == '*' ? strncmp(only, s->Name, prefix - 1) : strcmp(only, s->Name))) continue;
         for (seed = 1; seed <= n; ++seed) {
             pid_t pid;
             int status = 0;

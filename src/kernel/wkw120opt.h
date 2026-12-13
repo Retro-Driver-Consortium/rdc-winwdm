@@ -13,15 +13,18 @@
  * be served by the library's other lookup tables. */
 extern const WK_RTL_EXPORT WkW120ApproxForms[];
 
-/* Called once by WkW120Initialize, at PASSIVE_LEVEL, with the settings it
- * froze: the shutdown event made ready, and on the 98 family with the
- * option the time zone's bias read (section 4.4, "Time"). Nothing is
- * acquired that the image's own data does not hold. */
+/* Called once by WkW120Initialize with the frozen option, at PASSIVE_LEVEL. */
+NTSTATUS NTAPI W120_PoRequestShutdownEvent(PVOID *event);
+VOID NTAPI W120_PoSetSystemState(ULONG flags);
+typedef NTSTATUS (NTAPI *WK_XP_VERIFIER_QUERY)(PULONG flags);
+VOID WkW120SetVerifierQuery(WK_XP_VERIFIER_QUERY query);
 VOID WkW120OptInitialize(BOOLEAN family98, ULONG options);
+NTSTATUS NTAPI WkW120AdvanceMdl(PMDL mdl, ULONG bytes);
+PVOID WkW120OwnedMdlPage(PMDL mdl, ULONG index);
 
 /* The pure parts, given their inputs, for the host test. */
+BOOLEAN WkW600StackLimits(ULONG_PTR sp, PULONG_PTR low, PULONG_PTR high);
 VOID WkW120OptStackPage(ULONG_PTR sp, PULONG_PTR low, PULONG_PTR high);
-KIRQL WkW120OptIntToken(KIRQL irql, ULONG flags);
 LONGLONG WkW120OptBias(void);
 
 /* Step 9's NTKERN registry bridge lives with the common Zw imports. */

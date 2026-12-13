@@ -185,7 +185,7 @@ _WkSehCallHandler:
 
 ; RtlRaiseException(record): dispatched with its caller's context; the core
 ; returns only for a handler that continues execution, which goes on with
-; the context as the handlers left it.
+; the context sanitised by the core.
 _WkRtlRaiseException@4:
     push ebp
     mov ebp, esp
@@ -222,22 +222,35 @@ _WkRtlUnwind@16:
     pop ebp
     ret 16
 
-; Goes on with the context at EBX: EBX, EAX, EFLAGS and EIP put below its
-; ESP first, so that the last four registers come off the target stack and
-; nothing is read from the context once ESP is above it (an interrupt may
-; then use the stack where it lies). The segment registers are loaded from
-; it too, DS after the last read through DS.
+; WkSehContinue(context): the VMM has already returned to the range stub.
+; Resume in the same CS and SS, with the same restore as RtlRaiseException.
+global _WkSehContinue
+_WkSehContinue:
+    mov ebx, [esp+4]
+
+; Put EBX, EAX, EIP, CS and EFLAGS below the target ESP. Same-privilege
+; IRETD pops only EIP, CS and EFLAGS and arms TF for the resumed instruction
+; (Intel SDM Vol. 2 IRET, Vol. 3 Single-Step Exception). CS is WINWDM's
+; saved selector. As in NT's kernel continue, the flags mask clears RF;
+; both capture paths also omit RF in the saved flags used without control.
+; With ESP unchanged, the first write is at context+2bch for the fault
+; entry (FX_BYTES=2cch plus the stub's range word), or context+2c4h
+; for RtlRaiseException (CAPTURE 4: 2cch plus saved EBP, return and argument).
+; ESP cannot be lowered, so neither write range overlaps the fields still
+; read (at or below CX_ESP=0c4h). Load DS last and then switch ESP.
 continue_context:
     mov ecx, [ebx+CX_ESP]
-    sub ecx, 16
+    sub ecx, 20
     mov eax, [ebx+CX_EBX]
     mov [ecx], eax
     mov eax, [ebx+CX_EAX]
     mov [ecx+4], eax
-    mov eax, [ebx+CX_EFLAGS]
-    mov [ecx+8], eax
     mov eax, [ebx+CX_EIP]
+    mov [ecx+8], eax
+    mov eax, [ebx+CX_CS]
     mov [ecx+12], eax
+    mov eax, [ebx+CX_EFLAGS]
+    mov [ecx+16], eax
     mov edi, [ebx+CX_EDI]
     mov esi, [ebx+CX_ESI]
     mov edx, [ebx+CX_EDX]
@@ -251,8 +264,7 @@ continue_context:
     mov ecx, eax
     pop ebx
     pop eax
-    popfd
-    ret
+    iretd
 %endif
 
 ; _abnormal_termination(): nonzero inside a termination handler that an

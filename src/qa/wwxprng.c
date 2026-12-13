@@ -83,6 +83,13 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     RtlFreeRangeList(&list);
     if (copy.Count || list.Count) ++failures;
 
+    RtlInitializeRangeList(&list);
+    RtlInitializeRangeList(&inverted);
+    if (RtlInvertRangeList(&inverted, &list) != STATUS_SUCCESS || inverted.Count ||
+        inverted.ListHead.Flink != &inverted.ListHead || inverted.ListHead.Blink != &inverted.ListHead)
+        ++failures;
+    RtlFreeRangeList(&inverted);
+
     DbgPrint("WWXPRNG: failures=%lu\r\n", failures);
     return failures ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
 }

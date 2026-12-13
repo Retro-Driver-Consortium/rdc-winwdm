@@ -19,6 +19,7 @@ NTSTATUS WkNotifyAdd(ULONG category, const GUID *interfaceClass, PVOID target, P
 VOID WkNotifyExisting(PVOID entry, const GUID *interfaceClass, PUNICODE_STRING link);
 VOID WkNotifyPrimed(PVOID entry);
 NTSTATUS WkNotifyRemove(PVOID entry);
+NTSTATUS WkNotifyRemoveEx(PVOID entry);
 /* A number later than every registration's and event's before it. */
 ULONG WkNotifySequence(VOID);
 

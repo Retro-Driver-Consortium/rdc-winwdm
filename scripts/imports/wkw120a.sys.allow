@@ -7,7 +7,9 @@ ks.sys!KsAcquireControl
 ks.sys!KsAcquireDevice
 ks.sys!KsAddEvent
 ks.sys!KsAddItemToObjectBag
+ks.sys!KsCompletePendingRequest
 ks.sys!KsCreateFilterFactory
+ks.sys!KsCreatePin
 ks.sys!KsDecrementCountedWorker
 ks.sys!KsDefaultAddEventHandler
 ks.sys!KsFilterAcquireProcessingMutex
@@ -29,6 +31,7 @@ ks.sys!KsInitializeDriver
 ks.sys!KsMergeAutomationTables
 ks.sys!KsPinAcquireProcessingMutex
 ks.sys!KsPinAttemptProcessing
+ks.sys!KsPinDataIntersection
 ks.sys!KsPinGetAndGate
 ks.sys!KsPinGetConnectedFilterInterface
 ks.sys!KsPinGetConnectedPinInterface
@@ -36,6 +39,8 @@ ks.sys!KsPinGetLeadingEdgeStreamPointer
 ks.sys!KsPinGetNextSiblingPin
 ks.sys!KsPinGetParentFilter
 ks.sys!KsPinGetReferenceClockInterface
+ks.sys!KsPinGetTrailingEdgeStreamPointer
+ks.sys!KsPinPropertyHandler
 ks.sys!KsPinReleaseProcessingMutex
 ks.sys!KsQueryInformationFile
 ks.sys!KsReadFile
@@ -48,9 +53,12 @@ ks.sys!KsStreamPointerAdvanceOffsetsAndUnlock
 ks.sys!KsStreamPointerClone
 ks.sys!KsStreamPointerDelete
 ks.sys!KsStreamPointerGetIrp
+ks.sys!KsStreamPointerLock
 ks.sys!KsStreamPointerUnlock
 ks.sys!KsSynchronousIoControlDevice
+ks.sys!KsTopologyPropertyHandler
 ks.sys!KsUnregisterWorker
+ks.sys!KsValidateConnectRequest
 ks.sys!KsWriteFile
 ks.sys!_KsEdit
 ntoskrnl.exe!DbgPrint
@@ -70,10 +78,12 @@ ntoskrnl.exe!MmGetSystemRoutineAddress
 ntoskrnl.exe!RtlInitUnicodeString
 ntoskrnl.exe!ZwClose
 ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwCreateKey
 ntoskrnl.exe!ZwOpenKey
 ntoskrnl.exe!ZwQueryInformationFile
 ntoskrnl.exe!ZwQueryValueKey
 ntoskrnl.exe!ZwReadFile
+ntoskrnl.exe!ZwSetValueKey
 usbd.sys!USBD_AllocateDeviceName
 usbd.sys!USBD_CalculateUsbBandwidth
 usbd.sys!USBD_CompleteRequest
@@ -159,6 +169,8 @@ wkw120.sys!MmAllocateMappingAddress
 wkw120.sys!MmFreeMappingAddress
 wkw120.sys!MmGetSystemRoutineAddress
 wkw120.sys!MmIsVerifierEnabled
+wkw120.sys!MmMapLockedPages
+wkw120.sys!MmMapLockedPagesSpecifyCache
 wkw120.sys!MmMapLockedPagesWithReservedMapping
 wkw120.sys!MmProtectMdlSystemAddress
 wkw120.sys!MmUnmapReservedMapping

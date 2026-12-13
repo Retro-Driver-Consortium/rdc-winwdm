@@ -21,7 +21,8 @@ The system is read from `GetVersion` alone, which every target exports and which
 | bit 31 clear, 5.0 | Windows 2000 | `DESKTOP\SETUP.EXE` |
 | bit 31 set, 4.0, 4.10, 4.90 | Windows 95, 98 (First and Second Edition), Me | `DESKTOP\SETUP.EXE` |
 | bit 31 set, any other (Win32s on Windows 3.x reports 3.x) | not supported | message, exit code 1 |
-| bit 31 clear, any other (Windows XP and later, an unknown NT) | not supported | message, exit code 1 |
+| bit 31 clear, 5.1, 5.2 | Windows XP, XP x64, Server 2003 | `DESKTOP\SETUP.EXE`, which installs the kit and then runs the WPA and NDIS 6.20 Setup `DESKTOP\WPA\SETUP.EXE` when it is chosen (design record 0111, section 15). Until then the starter ran `DESKTOP\WPA\SETUP.EXE` alone here (design record 0036, section 3.13, question 854). |
+| bit 31 clear, any other (Windows Vista and later, an unknown NT) | not supported | message, exit code 1 |
 
 Windows 3.x cannot run a Win32 program at all, so its refusal is only the case of Win32s, where the program can run; the zip's `readme.txt` says the rest. The message names the systems the kit installs on. The host test `src/qa/setup_launcher_test.c` covers every row.
 

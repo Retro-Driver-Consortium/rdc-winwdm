@@ -2,6 +2,16 @@
  * IRP dispatcher, subdevice and physical connection registration, power
  * management and the miscellaneous Pc* services. */
 #include "pcint.h"
+
+typedef struct {
+    LIST_ENTRY Link;
+    PC_IO_TIMER Routine;
+    PVOID Context;
+} PC_TIMEOUT;
+
+static void setTimeoutActive(PC_DEVICE *dev, BOOLEAN active, BOOLEAN remove);
+static NTSTATUS removeAdapter(PC_DEVICE *dev, PIRP irp);
+
 #ifndef WK_PCLIB
 #include "hdevqueue.h"
 
@@ -10,8 +20,8 @@ void WhPortClsSurprise(PVOID adapter, PCWSTR nodeName)
     PC_DEVICE *dev = adapter;
     LIST_ENTRY done;
     InitializeListHead(&done);
-    KeWaitForSingleObject(&dev->FilesLock, Executive, KernelMode, FALSE, NULL);
-    dev->Removed = TRUE;
+    WhWaitForSingleObject(&dev->FilesLock, Executive, KernelMode, FALSE, NULL);
+    setTimeoutActive(dev, FALSE, TRUE);
     WhDisableDeviceInterfaces(nodeName);
     PcDrainRemovedPins(dev, &done);
     KeSetEvent(&dev->FilesLock, IO_NO_INCREMENT, FALSE);
@@ -46,7 +56,7 @@ static NTSTATUS forwardSync(PC_DEVICE *dev, PIRP irp)
 static NTSTATUS forward(PC_DEVICE *dev, PIRP irp)
 {
     IoSkipCurrentIrpStackLocation(irp);
-    return IoCallDriver(dev->Next, irp);
+    return WhCallDriver(dev->Next, irp);
 }
 
 static void setPower(PC_DEVICE *dev, DEVICE_POWER_STATE state)
@@ -74,20 +84,21 @@ static NTSTATUS dispatchPnp(PC_DEVICE *dev, PIRP irp, PIO_STACK_LOCATION s)
         WhLog("portcls: StartDevice with %u resources\n", list->lpVtbl->NumberOfEntries(list));
         status = dev->Start(dev->Fdo, irp, list);
         WhLog("portcls: StartDevice -> %x, %u subdevice(s)\n", status, dev->SubCount);
-        if (NT_SUCCESS(status)) dev->Started = TRUE;
+        if (NT_SUCCESS(status)) setTimeoutActive(dev, TRUE, FALSE);
         return complete(irp, status, 0);
     }
     case IRP_MN_REMOVE_DEVICE:
-        dev->Started = FALSE;
-        status = forward(dev, irp);
-        IoDetachDevice(dev->Next);
-        return status;
+        return removeAdapter(dev, irp);
     case IRP_MN_STOP_DEVICE:
-        dev->Started = FALSE;
+        setTimeoutActive(dev, FALSE, FALSE);
+        irp->IoStatus.Status = STATUS_SUCCESS;
+        return forward(dev, irp);
+    case IRP_MN_SURPRISE_REMOVAL:
+        setTimeoutActive(dev, FALSE, TRUE);
         irp->IoStatus.Status = STATUS_SUCCESS;
         return forward(dev, irp);
     case IRP_MN_QUERY_STOP_DEVICE: case IRP_MN_QUERY_REMOVE_DEVICE: case IRP_MN_CANCEL_STOP_DEVICE:
-    case IRP_MN_CANCEL_REMOVE_DEVICE: case IRP_MN_SURPRISE_REMOVAL:
+    case IRP_MN_CANCEL_REMOVE_DEVICE:
         irp->IoStatus.Status = STATUS_SUCCESS;
         return forward(dev, irp);
     default:
@@ -140,15 +151,19 @@ static NTSTATUS dispatchCreate(PC_DEVICE *dev, PIRP irp, PIO_STACK_LOCATION s)
     for (i = 0; i < dev->SubCount; ++i)
         if (sameName(name.Buffer, dev->Sub[i].Name, name.Length / 2u))
             return PcFilterCreate(dev->Sub[i].Port, irp, file);
-    WhLog("portcls: no subdevice %Z\n", &file->FileName);
+    WhLog("portcls: no subdevice %wZ\n", &file->FileName);
     return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
 NTSTATUS NTAPI PcDispatchIrp(PDEVICE_OBJECT device, PIRP irp)
 {
-    PC_DEVICE *dev = PcDeviceFromFdo(device);
-    PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
+    PC_DEVICE *dev;
+    PIO_STACK_LOCATION s;
+    if (!irp) return STATUS_INVALID_PARAMETER;
+    if (!device) return complete(irp, STATUS_INVALID_PARAMETER, irp->IoStatus.Information);
+    dev = PcDeviceFromFdo(device);
     if (!dev) return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+    s = IoGetCurrentIrpStackLocation(irp);
     switch (s->MajorFunction) {
     case IRP_MJ_PNP: return dispatchPnp(dev, irp, s);
     case IRP_MJ_POWER: return dispatchPower(dev, irp, s);
@@ -156,7 +171,7 @@ NTSTATUS NTAPI PcDispatchIrp(PDEVICE_OBJECT device, PIRP irp)
     case IRP_MJ_CREATE: case IRP_MJ_CLOSE: case IRP_MJ_CLEANUP: {
         NTSTATUS status = STATUS_SUCCESS;
 #ifndef WK_PCLIB
-        KeWaitForSingleObject(&dev->FilesLock, Executive, KernelMode, FALSE, NULL);
+        WhWaitForSingleObject(&dev->FilesLock, Executive, KernelMode, FALSE, NULL);
 #endif
         if (s->MajorFunction == IRP_MJ_CREATE)
             status = dev->Removed ? STATUS_DEVICE_REMOVED : dispatchCreate(dev, irp, s);
@@ -196,15 +211,67 @@ PC_EXPORT NTSTATUS NTAPI x_PcInitializeAdapterDriver(PDRIVER_OBJECT driver, PUNI
     return STATUS_SUCCESS;
 }
 
+static void armIoTimer(PC_DEVICE *dev)
+{
+    LARGE_INTEGER due;
+    due.QuadPart = -10000000;
+    KeSetTimer(&dev->IoTimer, due, &dev->IoTimerDpc);
+}
+
+static void setTimeoutActive(PC_DEVICE *dev, BOOLEAN active, BOOLEAN remove)
+{
+    LIST_ENTRY retired, *entry;
+    KIRQL old;
+    InitializeListHead(&retired);
+    KeAcquireSpinLock(&dev->TimerLock, &old);
+    dev->Started = active && !dev->Removed;
+    if (remove) {
+        dev->Removed = TRUE;
+        while (!IsListEmpty(&dev->Timers)) {
+            entry = RemoveHeadList(&dev->Timers);
+            InsertTailList(&retired, entry);
+        }
+    }
+    if (dev->Started && !IsListEmpty(&dev->Timers)) armIoTimer(dev);
+    else {
+        KeCancelTimer(&dev->IoTimer);
+        KeRemoveQueueDpc(&dev->IoTimerDpc);
+    }
+    KeReleaseSpinLock(&dev->TimerLock, old);
+    while (!IsListEmpty(&retired)) {
+        entry = RemoveHeadList(&retired);
+        WhFree(CONTAINING_RECORD(entry, PC_TIMEOUT, Link));
+    }
+}
+
+static NTSTATUS removeAdapter(PC_DEVICE *dev, PIRP irp)
+{
+    NTSTATUS status;
+    setTimeoutActive(dev, FALSE, TRUE);
+    status = forward(dev, irp);
+    IoDetachDevice(dev->Next);
+    /* The lower remove dispatch can register another timeout while the
+     * adapter still exists. Retire those records before teardown ends. */
+    setTimeoutActive(dev, FALSE, TRUE);
+    return status;
+}
+
 static VOID NTAPI ioTimerDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
 {
     PC_DEVICE *dev = context;
-    ULONG i;
-    LARGE_INTEGER due;
+    LIST_ENTRY *entry;
+    KIRQL old;
     (void)dpc; (void)a; (void)b;
-    for (i = 0; i < dev->TimerCount; ++i) dev->Timers[i].Routine(dev->Fdo, dev->Timers[i].Context);
-    due.QuadPart = -10000000;
-    if (dev->TimerCount) KeSetTimer(&dev->IoTimer, due, &dev->IoTimerDpc);
+    /* Unregister runs at PASSIVE_LEVEL and cannot return during a callback. */
+    KeAcquireSpinLock(&dev->TimerLock, &old);
+    if (dev->Started) {
+        for (entry = dev->Timers.Flink; entry != &dev->Timers; entry = entry->Flink) {
+            PC_TIMEOUT *timer = CONTAINING_RECORD(entry, PC_TIMEOUT, Link);
+            timer->Routine(dev->Fdo, timer->Context);
+        }
+        if (!IsListEmpty(&dev->Timers)) armIoTimer(dev);
+    }
+    KeReleaseSpinLock(&dev->TimerLock, old);
 }
 
 PC_EXPORT NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo, PC_START_DEVICE start,
@@ -231,6 +298,8 @@ PC_EXPORT NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJ
     KeInitializeEvent(&dev->FilesLock, SynchronizationEvent, TRUE);
     InitializeListHead(&dev->Pins);
 #endif
+    KeInitializeSpinLock(&dev->TimerLock);
+    InitializeListHead(&dev->Timers);
     KeInitializeTimer(&dev->IoTimer);
     KeInitializeDpc(&dev->IoTimerDpc, ioTimerDpc, dev);
     {
@@ -340,30 +409,57 @@ PC_EXPORT NTSTATUS NTAPI x_PcForwardIrpSynchronous(PDEVICE_OBJECT fdo, PIRP irp)
     return forwardSync(dev, irp);
 }
 
+static PC_TIMEOUT *findTimeout(PC_DEVICE *dev, PC_IO_TIMER routine, PVOID context)
+{
+    LIST_ENTRY *entry;
+    for (entry = dev->Timers.Flink; entry != &dev->Timers; entry = entry->Flink) {
+        PC_TIMEOUT *timer = CONTAINING_RECORD(entry, PC_TIMEOUT, Link);
+        if (timer->Routine == routine && timer->Context == context) return timer;
+    }
+    return NULL;
+}
+
 PC_EXPORT NTSTATUS NTAPI x_PcRegisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER routine, PVOID context)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
-    LARGE_INTEGER due;
+    PC_TIMEOUT *timer;
+    NTSTATUS status = STATUS_SUCCESS;
+    KIRQL old;
     if (!dev || !routine) return STATUS_INVALID_PARAMETER;
-    if (dev->TimerCount >= 4) return STATUS_INSUFFICIENT_RESOURCES;
-    dev->Timers[dev->TimerCount].Routine = routine;
-    dev->Timers[dev->TimerCount].Context = context;
-    if (!dev->TimerCount++) { due.QuadPart = -10000000; KeSetTimer(&dev->IoTimer, due, &dev->IoTimerDpc); }
-    return STATUS_SUCCESS;
+    timer = WhAlloc(NonPagedPool, sizeof(*timer));
+    if (!timer) return STATUS_INSUFFICIENT_RESOURCES;
+    timer->Routine = routine;
+    timer->Context = context;
+    KeAcquireSpinLock(&dev->TimerLock, &old);
+    if (findTimeout(dev, routine, context)) status = STATUS_UNSUCCESSFUL;
+    else {
+        if (dev->Started && IsListEmpty(&dev->Timers)) armIoTimer(dev);
+        InsertTailList(&dev->Timers, &timer->Link);
+    }
+    KeReleaseSpinLock(&dev->TimerLock, old);
+    if (!NT_SUCCESS(status)) WhFree(timer);
+    return status;
 }
 
 PC_EXPORT NTSTATUS NTAPI x_PcUnregisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER routine, PVOID context)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
-    ULONG i;
-    if (!dev) return STATUS_INVALID_PARAMETER;
-    for (i = 0; i < dev->TimerCount; ++i)
-        if (dev->Timers[i].Routine == routine && dev->Timers[i].Context == context) {
-            dev->Timers[i] = dev->Timers[--dev->TimerCount];
-            if (!dev->TimerCount) KeCancelTimer(&dev->IoTimer);
-            return STATUS_SUCCESS;
+    PC_TIMEOUT *timer;
+    KIRQL old;
+    if (!dev || !routine) return STATUS_INVALID_PARAMETER;
+    KeAcquireSpinLock(&dev->TimerLock, &old);
+    timer = findTimeout(dev, routine, context);
+    if (timer) {
+        RemoveEntryList(&timer->Link);
+        if (IsListEmpty(&dev->Timers)) {
+            KeCancelTimer(&dev->IoTimer);
+            KeRemoveQueueDpc(&dev->IoTimerDpc);
         }
-    return STATUS_NOT_FOUND;
+    }
+    KeReleaseSpinLock(&dev->TimerLock, old);
+    if (!timer) return STATUS_NOT_FOUND;
+    WhFree(timer);
+    return STATUS_SUCCESS;
 }
 
 PC_EXPORT NTSTATUS NTAPI x_PcNewPort(PPORT *out, REFCLSID id)
@@ -397,22 +493,257 @@ PC_EXPORT NTSTATUS NTAPI x_PcNewRegistryKeyExport(PREGISTRYKEY *out, PUNKNOWN ou
     return PcNewRegistryKey(out, outer, type, access, dev ? (PVOID)dev->Pdo : device, subdevice, attributes, options, disposition);
 }
 
-/* Digital rights management: content is accepted without restrictions. */
+/* Digital rights management as XP SP3 DRMK.SYS answers it (record 0106).
+ * DRMK keeps IDs handed out by a DRM content source below 0x80000000 and
+ * mixed IDs from 0x80000001 up. NT 3.1-4.0 and Windows 95 have no DRM
+ * source, so a driver can only see ID 0, IDs it never got from a source
+ * and mixed IDs made here; each is answered as DRMK answers it. */
+#define PC_DRM_HIGH 0x80000000UL
+#define PC_DRM_UNKNOWN ((NTSTATUS)0x800000cdUL)
+#define PC_DRM_NO_HANDLER ((NTSTATUS)0x80000073UL)
+#define PC_DRM_DEPTH 32
+
+typedef struct PC_DRM_MIX {
+    struct PC_DRM_MIX *Next;
+    ULONG Id, Count;
+    ULONG Parts[1];                    /* the nonzero input IDs, in order */
+} PC_DRM_MIX;
+
+static KSPIN_LOCK drmLock;
+static PC_DRM_MIX *drmMixes;
+static ULONG drmNextId = PC_DRM_HIGH + 1;
+
+/* Caller holds drmLock. */
+static PC_DRM_MIX *drmFindMix(ULONG id)
+{
+    PC_DRM_MIX *mix;
+    for (mix = drmMixes; mix; mix = mix->Next)
+        if (mix->Id == id) return mix;
+    return NULL;
+}
+
+/* DRMK RVA 466c with drmLock held: ID 0 and an ID below 0x80000000 that
+ * no source registered are unrestricted; an unknown mixed ID sets both
+ * restrictions and answers 0x800000cd; a mixed ID resolves its parts now,
+ * so a part destroyed since counts as unknown. DRMK has no depth bound; a
+ * cycle (a mix naming an ID created later) is cut here as unknown. */
+static NTSTATUS drmRights(ULONG id, PDRMRIGHTS rights, ULONG depth)
+{
+    PC_DRM_MIX *mix;
+    NTSTATUS status;
+    ULONG i;
+    if (id < PC_DRM_HIGH) return STATUS_SUCCESS;
+    mix = depth < PC_DRM_DEPTH ? drmFindMix(id) : NULL;
+    if (!mix) {
+        rights->CopyProtect = TRUE;
+        rights->DigitalOutputDisable = TRUE;
+        return PC_DRM_UNKNOWN;
+    }
+    for (i = 0; i < mix->Count; ++i) {
+        status = drmRights(mix->Parts[i], rights, depth + 1);
+        if (status != STATUS_SUCCESS) return status;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* DRMK RVA 49b0 with drmLock held, for a nonzero ID: a known mixed ID
+ * accepts the handler (its parts have no source entry to take it); any
+ * other ID has no entry and answers 0x80000073. */
+static NTSTATUS drmAddHandler(ULONG id)
+{
+    return id >= PC_DRM_HIGH && drmFindMix(id) ? STATUS_SUCCESS : PC_DRM_NO_HANDLER;
+}
+
+/* DRMK RVA 3244. DRMK reads a NULL array unchecked; refused here. */
 PC_EXPORT NTSTATUS NTAPI x_PcAddContentHandlers(ULONG id, PVOID *handlers, ULONG count)
-{ (void)id; (void)handlers; (void)count; return STATUS_SUCCESS; }
+{
+    NTSTATUS status = STATUS_SUCCESS;
+    KIRQL old;
+    ULONG i;
+    if (!id) return STATUS_SUCCESS;
+    if (count && !handlers) return STATUS_INVALID_PARAMETER;
+    KeAcquireSpinLock(&drmLock, &old);
+    for (i = 0; i < count && NT_SUCCESS(status); ++i)
+        if (handlers[i]) status = drmAddHandler(id);
+    KeReleaseSpinLock(&drmLock, old);
+    return status;
+}
+
+/* DRMK RVAs 3140 and 4dea: the inputs are not looked up; zero IDs are
+ * dropped and the rest kept in order under the next mixed ID. DRMK reads
+ * a NULL array with a nonzero count unchecked; refused here. */
 PC_EXPORT NTSTATUS NTAPI x_PcCreateContentMixed(PULONG ids, ULONG count, PULONG mixed)
-{ (void)ids; (void)count; if (mixed) *mixed = 0; return STATUS_SUCCESS; }
-PC_EXPORT NTSTATUS NTAPI x_PcDestroyContent(ULONG id) { (void)id; return STATUS_SUCCESS; }
-PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToDeviceObject(ULONG id, PVOID reason, PDRMFORWARD info)
-{ (void)id; (void)reason; (void)info; return STATUS_SUCCESS; }
-PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToFileObject(ULONG id, PFILE_OBJECT file) { (void)id; (void)file; return STATUS_SUCCESS; }
-PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToInterface(ULONG id, PUNKNOWN unknown, ULONG methods)
-{ (void)id; (void)unknown; (void)methods; return STATUS_SUCCESS; }
+{
+    PC_DRM_MIX *mix;
+    KIRQL old;
+    ULONG i, parts = 0;
+    if (!ids || !mixed) return STATUS_INVALID_PARAMETER;
+    for (i = 0; i < count; ++i)
+        if (ids[i]) ++parts;
+    if (parts > (0xffffffffUL - sizeof(PC_DRM_MIX)) / sizeof(ULONG)) return STATUS_INSUFFICIENT_RESOURCES;
+    mix = WhAlloc(NonPagedPool, sizeof(PC_DRM_MIX) + parts * sizeof(ULONG));
+    if (!mix) return STATUS_INSUFFICIENT_RESOURCES;
+    mix->Count = 0;
+    for (i = 0; i < count; ++i)
+        if (ids[i]) mix->Parts[mix->Count++] = ids[i];
+    KeAcquireSpinLock(&drmLock, &old);
+    if (drmNextId < PC_DRM_HIGH) {     /* all 2^31 mixed IDs used */
+        KeReleaseSpinLock(&drmLock, old);
+        WhFree(mix);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    mix->Id = drmNextId++;
+    mix->Next = drmMixes;
+    drmMixes = mix;
+    *mixed = mix->Id;
+    KeReleaseSpinLock(&drmLock, old);
+    return STATUS_SUCCESS;
+}
+
+/* DRMK RVA 4f84: ID 0 succeeds, an unknown ID answers 0x800000cd. */
+PC_EXPORT NTSTATUS NTAPI x_PcDestroyContent(ULONG id)
+{
+    PC_DRM_MIX **link, *mix;
+    KIRQL old;
+    if (!id) return STATUS_SUCCESS;
+    KeAcquireSpinLock(&drmLock, &old);
+    for (link = &drmMixes; *link && (*link)->Id != id; link = &(*link)->Next) ;
+    mix = *link;
+    if (mix) *link = mix->Next;
+    KeReleaseSpinLock(&drmLock, old);
+    if (!mix) return PC_DRM_UNKNOWN;
+    WhFree(mix);
+    return STATUS_SUCCESS;
+}
+
+/* DRMK RVAs 3204 and 495e: the rights are cleared, then resolved. DRMK
+ * writes a NULL output unchecked; refused here. */
 PC_EXPORT NTSTATUS NTAPI x_PcGetContentRights(ULONG id, PDRMRIGHTS rights)
 {
-    (void)id;
-    if (rights) { rights->CopyProtect = FALSE; rights->Reserved = 0; rights->DigitalOutputDisable = FALSE; }
-    return STATUS_SUCCESS;
+    NTSTATUS status;
+    KIRQL old;
+    if (!rights) return STATUS_INVALID_PARAMETER;
+    rights->CopyProtect = FALSE;
+    rights->Reserved = 0;
+    rights->DigitalOutputDisable = FALSE;
+    KeAcquireSpinLock(&drmLock, &old);
+    status = drmRights(id, rights, 0);
+    KeReleaseSpinLock(&drmLock, old);
+    return status;
+}
+
+PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToDeviceObject(ULONG id, PVOID reason, PDRMFORWARD info);
+PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToFileObject(ULONG id, PFILE_OBJECT file);
+PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToInterface(ULONG id, PUNKNOWN unknown, ULONG methods);
+
+/* XP DDK drmk.h: property payload and callback order for SetContentId. */
+typedef struct {
+    KSPROPERTY Property;
+    PVOID Context;
+    NTSTATUS (NTAPI *AddHandlers)(ULONG, PVOID *, ULONG);
+    NTSTATUS (NTAPI *CreateMixed)(PULONG, ULONG, PULONG);
+    NTSTATUS (NTAPI *Destroy)(ULONG);
+    NTSTATUS (NTAPI *ForwardDevice)(ULONG, PVOID, PDRMFORWARD);
+    NTSTATUS (NTAPI *ForwardFile)(ULONG, PFILE_OBJECT);
+    NTSTATUS (NTAPI *ForwardInterface)(ULONG, PUNKNOWN, ULONG);
+    NTSTATUS (NTAPI *GetRights)(ULONG, PDRMRIGHTS);
+} PC_DRM_PROPERTY;
+
+/* DRMK RVAs 3678 and 3556: KSPROPERTY_DRMAUDIOSTREAM_CONTENTID set on the
+ * target with the ID and its rights; ID 0 is forwarded too. A rights
+ * failure is returned without a request. Any failure of the target (for
+ * one without DRM, the status it gives an unknown property) is returned
+ * as it is, success as STATUS_SUCCESS. DRMK first registers the target
+ * driver's entry points as handlers for a nonzero ID; with no source ID
+ * there is no entry to take them, so that step has no effect here. */
+static NTSTATUS drmSend(ULONG id, PDEVICE_OBJECT device, PFILE_OBJECT file, PVOID context)
+{
+    static const GUID propertySet = {0x2f2c8ddd, 0x4198, 0x4fac, {0xba, 0x29, 0x61, 0xbb, 0x05, 0xb7, 0xde, 0x06}};
+    PC_DRM_PROPERTY property;
+    struct { ULONG Id; DRMRIGHTS Rights; } content;
+    PIO_STACK_LOCATION stack;
+    PIRP irp;
+    NTSTATUS status;
+    if (!device) return STATUS_INVALID_PARAMETER;
+    content.Id = id;
+    status = x_PcGetContentRights(id, &content.Rights);
+    if (!NT_SUCCESS(status)) return status;
+    property.Property.Set = propertySet;
+    property.Property.Id = 0;
+    property.Property.Flags = KSPROPERTY_TYPE_SET;
+    property.Context = context;
+    property.AddHandlers = x_PcAddContentHandlers;
+    property.CreateMixed = x_PcCreateContentMixed;
+    property.Destroy = x_PcDestroyContent;
+    property.ForwardDevice = x_PcForwardContentToDeviceObject;
+    property.ForwardFile = x_PcForwardContentToFileObject;
+    property.ForwardInterface = x_PcForwardContentToInterface;
+    property.GetRights = x_PcGetContentRights;
+    irp = IoAllocateIrp(device->StackSize, FALSE);
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    irp->RequestorMode = KernelMode;
+    irp->UserBuffer = &content;
+    stack = IoGetNextIrpStackLocation(irp);
+    stack->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    stack->FileObject = file;
+    stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_PROPERTY;
+    stack->Parameters.DeviceIoControl.InputBufferLength = sizeof(property);
+    stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(content);
+    stack->Parameters.DeviceIoControl.Type3InputBuffer = &property;
+    status = WhCallSync(device, irp);
+    IoFreeIrp(irp);
+    return NT_SUCCESS(status) ? STATUS_SUCCESS : status;
+}
+
+/* DRMK RVA 3678: a non-NULL second argument is the target device (the
+ * Windows 2000 form) and the third its context; otherwise DRMFORWARD with
+ * zero Flags names the device, file object and context. DRMK reads a
+ * NULL DRMFORWARD unchecked; refused here. */
+PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToDeviceObject(ULONG id, PVOID reason, PDRMFORWARD info)
+{
+    if (reason) return drmSend(id, reason, NULL, info);
+    if (!info || info->Flags) return STATUS_INVALID_PARAMETER;
+    return drmSend(id, info->DeviceObject, info->FileObject, info->Context);
+}
+
+/* DRMK RVA 3556 (KsSynchronousIoControlDevice on the file object). */
+PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToFileObject(ULONG id, PFILE_OBJECT file)
+{
+    if (!file) return STATUS_INVALID_PARAMETER;
+    return drmSend(id, IoGetRelatedDeviceObject(file), file, file);
+}
+
+/* DRMK RVA 33fa: the IDrmAudioStream query's failure is returned; for a
+ * nonzero ID the first `methods` entries of the caller's own vtable are
+ * added as handlers (a NULL entry fails with STATUS_INVALID_PARAMETER)
+ * and the rights resolved; ID 0 is passed with no restriction. The
+ * stream's SetContentId failure is returned as it is. */
+PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToInterface(ULONG id, PUNKNOWN unknown, ULONG methods)
+{
+    static const GUID streamId = {0x1915c967, 0x3299, 0x48cb, {0xa3, 0xe4, 0x69, 0xfd, 0x1d, 0x1b, 0x30, 0x6e}};
+    typedef NTSTATUS (NTAPI *SET_CONTENT)(PUNKNOWN, ULONG, PCDRMRIGHTS);
+    PUNKNOWN stream;
+    DRMRIGHTS rights;
+    NTSTATUS status;
+    if (!unknown) return STATUS_INVALID_PARAMETER;
+    status = unknown->lpVtbl->QueryInterface(unknown, &streamId, (PVOID *)&stream);
+    if (!NT_SUCCESS(status)) return status;
+    rights.CopyProtect = FALSE;
+    rights.Reserved = 0;
+    rights.DigitalOutputDisable = FALSE;
+    if (id) {
+        PVOID *handlers = (PVOID *)unknown->lpVtbl;
+        KIRQL old;
+        ULONG i;
+        KeAcquireSpinLock(&drmLock, &old);
+        for (i = 0; i < methods && NT_SUCCESS(status); ++i)
+            status = handlers[i] ? drmAddHandler(id) : STATUS_INVALID_PARAMETER;
+        KeReleaseSpinLock(&drmLock, old);
+        if (NT_SUCCESS(status)) status = x_PcGetContentRights(id, &rights);
+    }
+    if (NT_SUCCESS(status)) status = ((SET_CONTENT *)stream->lpVtbl)[3](stream, id, &rights);
+    stream->lpVtbl->Release(stream);
+    return NT_SUCCESS(status) ? STATUS_SUCCESS : status;
 }
 
 #define E(name) { #name, (PVOID)name }

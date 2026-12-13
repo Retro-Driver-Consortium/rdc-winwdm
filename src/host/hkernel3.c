@@ -1,13 +1,17 @@
-/* Kernel names NT 3.1 and 3.5 lack that the RDC USB drivers import
- * (design record 0003): KeTickCount (3.1), callback objects (3.1, 3.5) and
- * ZwWaitForSingleObject (3.1). Each is resolved here only where the running
- * kernel does not export it (hexport.c: the kernel's own export first).
+/* Native tick-based interrupt time and the older NT kernel fallbacks for
+ * the tick counter and callback objects (records 0003 and 0097); NT 3.1's
+ * ZwWaitForSingleObject is its own trap stub (hload.c, record 0105). The
+ * import resolver takes the native kernel's exports first.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "host.h"
 #include "hrundown.h"
+
+#undef KeQueryTickCount
+NTKERNELAPI VOID NTAPI KeQueryTickCount(PLARGE_INTEGER count);
+#include "hclock.h"
 
 NTKERNELAPI NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TYPE type,
     KPROCESSOR_MODE mode, PVOID *object, POBJECT_HANDLE_INFORMATION information);
@@ -19,36 +23,22 @@ NTKERNELAPI NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK 
  * high parts agree. NT 3.1 exports no such variable, so the host keeps one,
  * written in the order that makes that read consistent (High2Time, then
  * LowPart, then High1Time) from KeQueryTickCount, which NT 3.1 exports, by
- * a timer of its own; it lags the system's count by up to one period. */
-static volatile KSYSTEM_TIME hostTickCount;
+ * a timer of its own. A delayed DPC can leave the shadow behind. */
 static KTIMER tickTimer;
 static KDPC tickDpc;
-typedef VOID (NTAPI *WH_QUERY_TICK)(PLARGE_INTEGER);
-static WH_QUERY_TICK queryTick;
-
-static void tickUpdate(void)
-{
-    LARGE_INTEGER now;
-    queryTick(&now);
-    hostTickCount.High2Time = now.HighPart;
-    hostTickCount.LowPart = now.LowPart;
-    hostTickCount.High1Time = now.HighPart;
-}
 
 static VOID NTAPI tickRun(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 {
     LARGE_INTEGER due;
     (void)dpc; (void)context; (void)a1; (void)a2;
     tickUpdate();
-    due.QuadPart = -WK_S64C(10) * 1000 * 10;  /* 10 ms */
+    due.QuadPart = WhNtVersion == 0x0310 ? -WK_S64C(1) : -WK_S64C(100000);
     KeSetTimer(&tickTimer, due, &tickDpc);
 }
 
 void WhTickInit(void)
 {
     if (WhSystemRoutine("KeTickCount")) return;
-    queryTick = (WH_QUERY_TICK)WhSystemRoutine("KeQueryTickCount");
-    if (!queryTick) { WhLog("host: neither KeTickCount nor KeQueryTickCount: no tick count for drivers\n"); return; }
     tickUpdate();
     KeInitializeTimer(&tickTimer);
     KeInitializeDpc(&tickDpc, tickRun, NULL);
@@ -102,7 +92,7 @@ static void *rdNewWaiter(void)
     if (e) KeInitializeEvent(e, NotificationEvent, FALSE);
     return e;
 }
-static void rdWait(void *waiter) { KeWaitForSingleObject(waiter, Executive, KernelMode, FALSE, NULL); }
+static void rdWait(void *waiter) { WhWaitForSingleObject(waiter, Executive, KernelMode, FALSE, NULL); }
 static void rdSignal(void *waiter) { KeSetEvent(waiter, IO_NO_INCREMENT, FALSE); }
 static void rdInvoke(void *function, void *context, void *argument1, void *argument2)
 {
@@ -197,31 +187,16 @@ static VOID NTAPI exUnregisterCallback(PVOID handle)
 static VOID NTAPI exNotifyCallback(PVOID object, PVOID argument1, PVOID argument2)
 {
     WH_CALLBACK *c = object;
-    unsigned skipped;
-    if (!c) return;
-    skipped = WhRdNotify(&rdOps, &c->Registrations, argument1, argument2);
-    if (skipped) WhLog("host: callback notification: %u routine(s) skipped, no pool for their record\n", skipped);
-}
-
-/* ------------------------------------------------------ ZwWaitForSingleObject */
-
-static NTSTATUS NTAPI zwWaitForSingleObject(HANDLE handle, BOOLEAN alertable, PLARGE_INTEGER timeout)
-{
-    PVOID object;
-    NTSTATUS status = ObReferenceObjectByHandle(handle, SYNCHRONIZE, NULL, KernelMode, &object, NULL);
-    if (!NT_SUCCESS(status)) return status;
-    status = KeWaitForSingleObject(object, Executive, KernelMode, alertable, timeout);
-    ObDereferenceObject(object);
-    return status;
+    if (c) WhRdNotify(&rdOps, &c->Registrations, argument1, argument2);
 }
 
 #define E(name, fn) { name, (PVOID)(fn) }
 const WH_EXPORT WhKernelFallback4[] = {
     E("KeTickCount", &hostTickCount),
+    E("KeQueryInterruptTime", keQueryInterruptTime),
     E("ExCreateCallback", exCreateCallback),
     E("ExRegisterCallback", exRegisterCallback),
     E("ExUnregisterCallback", exUnregisterCallback),
     E("ExNotifyCallback", exNotifyCallback),
-    E("ZwWaitForSingleObject", zwWaitForSingleObject),
     { NULL, NULL }
 };

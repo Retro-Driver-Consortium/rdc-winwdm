@@ -64,6 +64,24 @@ typedef struct WKWPA_LINK {
     unsigned char Current[6];
     unsigned char Permanent[6];
     int SetupOids;
+    /* The XP family's ownership gate (record 0036, section 3.11): when Gate
+     * is set, it is asked immediately before the door is taken (Open) and
+     * before every radio write (a Set, a Send); an answer of 0 fences the
+     * link: from then on no Set and no Send reaches the door, each answered
+     * WKN_WPA_REFUSED, until the link is opened again. Queries, the Epoch
+     * control and the close still pass, so that a teardown changes nothing
+     * of the radio. Gate and GateCtx are the caller's and kept by Open;
+     * Withdrawn is the glue's, set while the door has told a withdrawal: a
+     * Set or Send then is refused without asking the gate or fencing. */
+    int (*Gate)(void *gateCtx);
+    void *GateCtx;
+    int Fenced;
+    int Withdrawn;
+    unsigned long Binding;               /* the binding's generation admitted by the last RESUME, or read at the open */
+    /* The caller's, kept by Open: called with Ctx between the tries of a
+     * HOLDING the door answers PROBING (WKWPA_HOLDING_TRIES in all); none
+     * set, the tries follow each other at once. */
+    void (*Pause)(void *ctx);
     unsigned char Scratch[sizeof(WKN_WPA_OID_REPLY) + WKN_WPA_MAX_OID_DATA];
 } WKWPA_LINK;
 
@@ -86,11 +104,48 @@ typedef struct WKWPA_LINK {
 unsigned long WkWpaLinkList(const WKWPA_DOOR_OPS *ops, void *ctx,
                             WKN_WPA_ADAPTER *out, unsigned max, unsigned *count);
 
+/* The interface GUID of the binding of one adapter of the door's list
+ * (BINDING on a fresh handle): WKN_WPA_OK and name ("{...}", NUL-ended), or
+ * the reply's result, WKN_WPA_RESOURCES when no handle opens, the call fails
+ * or the reply is short (a door without the control fails the call), and
+ * WKN_WPA_REFUSED for a name that is not NUL-ended within its field; name is
+ * then empty. */
+unsigned long WkWpaLinkBinding(const WKWPA_DOOR_OPS *ops, void *ctx, unsigned long adapter,
+                               char name[WKN_WPA_NAME]);
+
+/* HOLDING on the control handle: the binding the session holds now (see
+ * wknwpaif.h), and from then on each return of it held until RESUME.
+ * WKN_WPA_OK with *out filled (its Name NUL-ended, its generation not 0),
+ * else the reply's result (WKN_WPA_PROBING still after WKWPA_HOLDING_TRIES
+ * tries, Pause called between them), or WKN_WPA_RESOURCES when the call
+ * fails or the reply is short. */
+#define WKWPA_HOLDING_TRIES 20
+unsigned long WkWpaLinkHolding(WKWPA_LINK *link, WKN_WPA_HOLDING_REPLY *out);
+
+/* A session just opened on the XP family made a held one (record 0036,
+ * section 3.11): HOLDING asked, and the session kept only when the door
+ * names the adapter it was opened on and has not given it another binding
+ * since (no HELD flag); Binding then takes the generation. WKN_WPA_OK, else
+ * HOLDING's failure or WKN_WPA_NO_ADAPTER; the caller closes the link on a
+ * failure. Not asked on other systems, whose doors may have no HOLDING. */
+unsigned long WkWpaLinkTakeHold(WKWPA_LINK *link, unsigned long adapter);
+
+/* RESUME on the control handle for generation: WKN_WPA_OK when the door
+ * admits the session's writes again, and Binding becomes generation; else
+ * the reply's result (WKN_WPA_WITHDRAWN: no longer that binding), or
+ * WKN_WPA_RESOURCES. */
+unsigned long WkWpaLinkResume(WKWPA_LINK *link, unsigned long generation);
+
+/* Fences the link at once (see Gate): no Set or Send reaches the door after it. */
+void WkWpaLinkFence(WKWPA_LINK *link);
+
 /* Opens the session of one adapter: the control handle (Open) and the event
  * handle (a second Open, then Attach with the token). Keeps the token, the
  * addresses and the epoch the door answered (1). Any failure closes what it
  * opened and answers the door's result (WKN_WPA_DENIED, WKN_WPA_IN_USE,
- * WKN_WPA_NO_ADAPTER and the rest), or WKN_WPA_RESOURCES. */
+ * WKN_WPA_NO_ADAPTER and the rest), or WKN_WPA_RESOURCES. With a Gate that
+ * answers 0 nothing is opened, the link is fenced and WKN_WPA_REFUSED
+ * answered. */
 unsigned long WkWpaLinkOpen(WKWPA_LINK *link, const WKWPA_DOOR_OPS *ops, void *ctx, unsigned long adapter);
 
 /* The link's adapter read again from the door's list, for an adapter that

@@ -3,6 +3,7 @@
  */
 #include "wkwpaint.h"
 #include "crypto/sha1.h"
+#include "wkwpajoin.h"
 
 WKWPA_LINK WkWpaPortLink;
 WKN_WPA_ADAPTER WkWpaPortAdapter;
@@ -12,7 +13,7 @@ int WkWpaPortReopening;
 struct command {
     struct command *next;
     char *text, *answer;
-    size_t length;
+    size_t text_size, length;
     HANDLE done;
     unsigned owners;
     int taken, finished, result;
@@ -181,11 +182,43 @@ static int create_configuration(void)
     return result ? -1 : 0;
 }
 
+static void release_served(void *eloop_data, void *user_data);
+/* The session a queued release is for (wkwpawzc.h): each served session's
+ * end moves the ticket on, so a release queued for an ended one does
+ * nothing to its replacement. */
+static WKWZC_TICKETS tickets;
+static void end_session(void);
+
+/* Queues the served session's release, fenced at once; for this session only. */
+void WkWpaPortRelease(void)
+{
+    WkWpaLinkFence(&WkWpaPortLink);
+    WkWpaPortInfo(WKWPA_INFO_WZC, 0);
+    eloop_cancel_timeout(release_served, ELOOP_ALL_CTX, ELOOP_ALL_CTX);
+    eloop_register_timeout(0, 0, release_served, NULL, (void *) (size_t) WkWzcTicket(&tickets));
+}
+
+/* The ownership gate of the served adapter's link (record 0036, section
+ * 3.11): asked by the link immediately before it takes the door and before
+ * every Set and Send. A verdict that is not FREE refuses the write (the link
+ * fences itself) and has the interface removed at once, from the event loop,
+ * behind the fence, so that its teardown reaches nothing of the radio. */
+static int port_gate(void *ctx)
+{
+    const WKWZC_OPS *ops = WkWpaWzcOps();
+    (void) ctx;
+    if (!ops || WkWzcState(ops, NULL, &WkWpaPortAdapter) == WKWZC_FREE)
+        return 1;
+    WkWpaTrace("radio write refused", "Wireless Zero Configuration", 0, 0, 0);
+    WkWpaPortRelease();
+    return 0;
+}
+
 static void choose_adapter(void)
 {
     WKN_WPA_ADAPTER adapters[WKN_WPA_MAX_ADAPTERS];
     unsigned count, i;
-    int choice = -1;
+    int choice, saved, refused;
     unsigned char address[6];
     char mac[13];
     unsigned long result;
@@ -203,30 +236,30 @@ static void choose_adapter(void)
         WkWpaTrace("LIST adapter number wireless flags", mac, adapters[i].Number,
                    adapters[i].Wireless, adapters[i].Flags);
     }
-    if (!saved_address(address)) {
+    saved = !saved_address(address);
+    if (saved) {
         address_text(address, mac);
         WkWpaTrace("saved adapter MAC", mac, 0, 0, 0);
-        for (i = 0; i < count; ++i)
-            if (!os_memcmp(address, adapters[i].Permanent, 6)) {
-                choice = (int) i;
-                break;
-            }
     }
+    /* On the XP family an adapter Wireless Zero Configuration manages, or
+     * may manage, is not taken (record 0036, section 3.11). */
+    choice = WkWzcChoose(adapters, count, saved ? address : NULL, WkWpaWzcOps(), NULL, &refused);
     if (choice < 0) {
-        for (i = 0; i < count; ++i)
-            if (adapters[i].Wireless == WKN_WPA_YES &&
-                (choice < 0 || adapters[i].Number < adapters[choice].Number))
-                choice = (int) i;
-    }
-    if (choice < 0) {
-        WkWpaTrace("no adapter", count ? "no eligible wireless adapter" : "LIST empty", count, 0, 0);
+        WkWpaTrace("no adapter", refused ? "refused: Wireless Zero Configuration" :
+                   count ? "no eligible wireless adapter" : "LIST empty", count, 0, 0);
+        WkWpaPortInfo(refused ? WKWPA_INFO_WZC : 0, refused ? 0 : WKWPA_INFO_WZC);
         goto absent;
     }
+    WkWpaPortInfo(0, WKWPA_INFO_WZC);
     address_text(adapters[choice].Permanent, mac);
     WkWpaTrace("adapter chosen MAC", mac, adapters[choice].Number, 0, 0);
     WkWpaPortAdapter = adapters[choice];
     WkWpaPortAdapter.Description[WKN_WPA_DESCRIPTION - 1] = 0;
     WkWpaPortChosen = 1;
+    /* The link asks the gate again as it opens the door and before every
+     * radio write: the verdict above may be stale by then. */
+    WkWpaPortLink.Gate = port_gate;
+    WkWpaPortLink.GateCtx = NULL;
     os_memset(&iface, 0, sizeof(iface));
     iface.ifname = WKWPA_IFNAME;
     iface.driver = "ndis";
@@ -239,19 +272,67 @@ static void choose_adapter(void)
     if (!served) {
         WkWpaTrace("no adapter: add_iface failed", mac, 0, 0, 0);
         WkWpaLinkClose(&WkWpaPortLink);
+        end_session();
         WkWpaPortChosen = 0;
         goto absent;
     }
-    WkWpaPortInfo(0, WKWPA_INFO_NO_ADAPTER);
+    WkWpaPortInfo(0, WKWPA_INFO_NO_ADAPTER | WKWPA_INFO_WZC);
     return;
 absent:
     WkWpaPortInfo(WKWPA_INFO_NO_ADAPTER, 0);
+}
+/* The served adapter given up to Wireless Zero Configuration (record 0036,
+ * section 3.11, question 853): the link is fenced first, so that the
+ * interface's removal, which would leave the association and remove the
+ * keys, reaches nothing of the radio Windows now configures; then the
+ * interface goes and the session is closed. */
+/* Ends the served session: no release queued for it outlives it. */
+static void end_session(void)
+{
+    eloop_cancel_timeout(release_served, ELOOP_ALL_CTX, ELOOP_ALL_CTX);
+    WkWzcSessionEnded(&tickets);
+}
+static void release_served(void *eloop_data, void *user_data)
+{
+    (void) eloop_data;
+    /* queued for a session since replaced: nothing of the new one is touched */
+    if (!WkWzcTicketDue(&tickets, (unsigned long) (size_t) user_data))
+        return;
+    WkWpaLinkFence(&WkWpaPortLink);
+    if (!served) {
+        end_session();
+        return;
+    }
+    WkWpaTrace("served adapter released", "Wireless Zero Configuration", 0, 0, 0);
+    wpa_supplicant_remove_iface(global, served, 0);
+    served = NULL;
+    WkWpaLinkClose(&WkWpaPortLink);
+    end_session();
+    WkWpaPortChosen = 0;
+    WkWpaPortInfo(WKWPA_INFO_NO_ADAPTER | WKWPA_INFO_WZC, 0);
+}
+/* Every relist while one is served: kept while the verdict is FREE, or while
+ * the door has told its withdrawal (its session dormant, nothing reaching
+ * the radio); else released. A lookup that fails on a live binding is not
+ * a withdrawal and releases it. */
+static void release_if_managed(void)
+{
+    const WKWZC_OPS *ops = WkWpaWzcOps();
+    if (!served || !ops)
+        return;
+    if (WkWzcKeep(WkWpaPortLink.Withdrawn ? WKWZC_UNKNOWN : WkWzcState(ops, NULL, &WkWpaPortAdapter),
+                  WkWpaPortLink.Withdrawn))
+        return;
+    WkWpaLinkFence(&WkWpaPortLink);
+    release_served(NULL, (void *) (size_t) WkWzcTicket(&tickets));
 }
 static void relist(void *eloop_data, void *user_data)
 {
     (void) eloop_data;
     (void) user_data;
-    if (!served)
+    if (served)
+        release_if_managed();
+    else
         choose_adapter();
     eloop_register_timeout(WKWPA_RELIST_MS / 1000, 0, relist, NULL, NULL);
 }
@@ -295,6 +376,7 @@ static char *literal_reply(const char *text, size_t *length)
 static char *process_command(char *text, size_t *length)
 {
     char *answer;
+    int status;
     if (!os_strncmp(text, "WKWPA_ADAPTERS", 14)) {
         if (text[14])
             return literal_reply("FAIL\n", length);
@@ -311,17 +393,24 @@ static char *process_command(char *text, size_t *length)
             served = NULL;
         }
         WkWpaLinkClose(&WkWpaPortLink);
+        end_session();
         WkWpaPortChosen = 0;
         choose_adapter();
         return literal_reply("OK\n", length);
     }
     if (!served)
         return literal_reply("FAIL\n", length);
+    status = !os_strcmp(text, "STATUS");
     answer = wpa_supplicant_ctrl_iface_process(served, text, length);
     /* NULL with length 1 is the processor's own allocation failing: no reply,
      * WKWPA_ERR_FAILED; with length 2 it means "OK" (ctrl_iface_named_pipe.c) */
     if (!answer && *length == 2)
         answer = literal_reply("OK\n", length);
+    /* The window names the network being joined from STATUS alone. */
+    if (status && answer && served->current_ssid)
+        answer = WkWpaJoiningStatus(answer, length, served->wpa_state,
+                                    served->current_ssid->ssid,
+                                    served->current_ssid->ssid_len);
     return answer;
 }
 /* Both owners release under queue_lock. Nothing points into a caller's
@@ -331,6 +420,8 @@ static void release_request(struct command *p)
     if (--p->owners)
         return;
     CloseHandle(p->done);
+    /* SET_NETWORK splits the text in place and may leave a key after a NUL. */
+    forced_memzero(p->text, p->text_size);
     os_free(p->text);
     os_free(p->answer);
     os_free(p);
@@ -533,11 +624,14 @@ int WKWPA_CALL WkWpaCommand(const char *text, char *reply, unsigned long capacit
     p = os_zalloc(sizeof(*p));
     if (!p)
         return WKWPA_ERR_RESOURCES;
-    p->text = os_strdup(text);
+    p->text_size = os_strlen(text) + 1;
+    p->text = os_malloc(p->text_size);
+    if (p->text) os_memcpy(p->text, text, p->text_size);
     p->done = CreateEventA(NULL, TRUE, FALSE, NULL);
     p->owners = 1;
     if (!p->text || !p->done) {
         if (p->done) CloseHandle(p->done);
+        if (p->text) forced_memzero(p->text, p->text_size);
         os_free(p->text);
         os_free(p);
         return WKWPA_ERR_RESOURCES;

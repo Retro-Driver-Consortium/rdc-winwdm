@@ -130,6 +130,10 @@ acquire and release, and checks the return to PASSIVE_LEVEL. Read
 the hosted drain separately with a PASSIVE_LEVEL caller and
 `ntoskrnl.exe!KeFlushQueuedDpcs`, once with the option off to check
 refusal and again with it on to check completion and late insertion.
+Since record 0090 (section 3.3) the 95 barrier is bound without the
+option, so the option-off reading checks completion as well; on NT 3.1
+to 4.0 the host binds record 0086's marker form at every level where
+the kernel has none, except on a multiprocessor NT 3.1 or 3.50.
 
 Build `host` to read NT 3.1, 3.50, 3.51 and 4.0. Use UP and supported
 multiprocessor HALs where applicable. Check the native setters on

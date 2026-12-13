@@ -22,6 +22,35 @@
 /* Ends with { 0, 0 }; the layout of WK_EXPORT and WH_EXPORT. */
 extern const WK_RTL_EXPORT WkSdExports[];
 
+#if defined(_MSC_VER)
+#define WK_SD_CALL __stdcall
+#elif defined(__i386__)
+#define WK_SD_CALL __attribute__((stdcall))
+#else
+#define WK_SD_CALL
+#endif
+
+int WK_SD_CALL WkSdLog(const void *input, void **output, unsigned int refs);
+void WK_SD_CALL WkSdReference(void *descriptor, unsigned int count);
+void WK_SD_CALL WkSdDereference(void *descriptor, unsigned int count);
+/* Windows 2000 DDK ntddk.h. Relative offsets are four bytes on all hosts. */
+#define WK_SD_DACL_PRESENT 0x0004
+#define WK_SD_SACL_PRESENT 0x0010
+#define WK_SD_SELF_RELATIVE 0x8000
+typedef struct {
+    unsigned char Revision, Sbz1;
+    unsigned short Control;
+    unsigned int Owner, Group, Sacl, Dacl;
+} WK_SD_RELATIVE;
+
+/* Span of a trusted self-relative descriptor, including gaps and shared
+ * components. Returns zero if a component offset would wrap. */
+unsigned int WkSdRelativeLength(const void *descriptor);
+
+/* The caller guards reads from input and frees any buffer published in copy,
+ * including when a fault interrupts the capture. */
+int WkSdCaptureRelative(const void *input, void **copy, unsigned int *length);
+
 /* Supplied by each backend: nonpaged memory (NULL when none), and a lock
  * that blocks at PASSIVE_LEVEL, a fast mutex, never a spin lock: the cache
  * is walked and compared under it. */

@@ -6,9 +6,17 @@
 #include "ks_avstream_private.h"
 #include "ks_avstream_trace.h"
 
-typedef struct {
-    KSPIN_LOCK Lock;
+/* The FDO extension starts with the device header, as KS requires: a
+ * minidriver passes *(KSDEVICE_HEADER *)DeviceExtension to the header DDIs
+ * (KsFreeObjectCreateItemsByContext). Here the header is the device object. */
+typedef struct AVS_FDO {
     AVS_OBJECT *Object;
+    KSPIN_LOCK Lock;
+#if defined(WK_AVS_QEMU_UHCI) || defined(WK_AVS_NATIVE_TEST)
+    struct AVS_FDO *UsbNext;
+    PDEVICE_OBJECT UsbLower;
+    BOOLEAN UsbRemoving;
+#endif
 } AVS_FDO;
 
 typedef struct {
@@ -46,6 +54,7 @@ typedef VOID (NTAPI *AVS_DEVICE_VOID)(PDEVICE_OBJECT);
 typedef PDEVICE_OBJECT (NTAPI *AVS_ATTACH)(PDEVICE_OBJECT, PDEVICE_OBJECT);
 typedef NTSTATUS (NTAPI *AVS_REGISTER)(PDEVICE_OBJECT, const GUID *, PUNICODE_STRING, PUNICODE_STRING);
 typedef NTSTATUS (NTAPI *AVS_ENABLE)(PUNICODE_STRING, BOOLEAN);
+PVOID WhSystemRoutine(const char *name);
 #define AvsResolve(type, name) ((type)WhResolveImport("ntoskrnl.exe", #name))
 #define AvsAllocateDriver AvsResolve(AVS_ALLOC_DRIVER, IoAllocateDriverObjectExtension)
 #define AvsGetDriver AvsResolve(AVS_GET_DRIVER, IoGetDriverObjectExtension)
@@ -86,8 +95,13 @@ typedef NTSTATUS (NTAPI *AVS_ENABLE)(PUNICODE_STRING, BOOLEAN);
 PVOID WkAvsTaggedAlloc(ULONG size, ULONG tag)
 {
     PVOID p;
-#if defined(WK_HOST) || defined(WK_AVS_EARLY_NT)
-    /* NT 3.1 has the untagged pool entry. */
+#ifdef WK_HOST
+    typedef PVOID (NTAPI *ALLOCATE_TAGGED)(POOL_TYPE, SIZE_T, ULONG);
+    /* Only _KsEdit calls this path. It runs at PASSIVE_LEVEL. */
+    ALLOCATE_TAGGED allocate = (ALLOCATE_TAGGED)WhSystemRoutine("ExAllocatePoolWithTag");
+    p = allocate ? allocate(NonPagedPool, size, tag) : ExAllocatePool(NonPagedPool, size);
+#elif defined(WK_AVS_EARLY_NT)
+    /* The standalone image can only import the NT 3.1 pool entry. */
     (void)tag;
     p = ExAllocatePool(NonPagedPool, size);
 #else
@@ -97,7 +111,112 @@ PVOID WkAvsTaggedAlloc(ULONG size, ULONG tag)
     return p;
 }
 
-PVOID WkAvsAlloc(ULONG size) { return WkAvsTaggedAlloc(size, AVS_TAG); }
+PVOID WkAvsAlloc(ULONG size)
+{
+#ifdef WK_HOST
+    PVOID p = ExAllocatePool(NonPagedPool, size);
+    if (p) RtlZeroMemory(p, size);
+    return p;
+#else
+    return WkAvsTaggedAlloc(size, AVS_TAG);
+#endif
+}
+
+#if defined(WK_AVS_QEMU_UHCI) || defined(WK_AVS_NATIVE_TEST)
+/* The shim receives the lower device, whose extension belongs to its
+ * driver. Protect each registration and its removal state with this lock.
+ * An x86 DDK spin lock starts at zero. The host fixture also checks its tag. */
+static AVS_FDO *usbDevices;
+#ifdef WK_AVS_NATIVE_TEST
+static KSPIN_LOCK usbDevicesLock = { K_MAGIC_LOCK, NULL, 0 };
+#else
+static KSPIN_LOCK usbDevicesLock;
+#endif
+
+static VOID registerUsbDevice(AVS_FDO *ext, PDEVICE_OBJECT lower)
+{
+    KIRQL old;
+    ext->UsbLower = lower;
+    ext->UsbRemoving = FALSE;
+    KeAcquireSpinLock(&usbDevicesLock, &old);
+    ext->UsbNext = usbDevices;
+    usbDevices = ext;
+    KeReleaseSpinLock(&usbDevicesLock, old);
+}
+
+static VOID unregisterUsbDevice(AVS_FDO *ext)
+{
+    AVS_FDO **entry;
+    KIRQL old;
+    KeAcquireSpinLock(&usbDevicesLock, &old);
+    for (entry = &usbDevices; *entry; entry = &(*entry)->UsbNext) {
+        if (*entry == ext) {
+            *entry = ext->UsbNext;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&usbDevicesLock, old);
+}
+
+static VOID setUsbRemoving(PDEVICE_OBJECT fdo, BOOLEAN removing)
+{
+    AVS_FDO *ext = fdo->DeviceExtension;
+    KIRQL old;
+    KeAcquireSpinLock(&usbDevicesLock, &old);
+    ext->UsbRemoving = removing;
+    KeReleaseSpinLock(&usbDevicesLock, old);
+}
+
+/* The guard assumes the minidriver sends to the FDO's exact lower
+ * device. A different target in the same stack follows the usual path. */
+BOOLEAN WkAvsUsbIsRemoving(PDEVICE_OBJECT lower)
+{
+    AVS_FDO *ext;
+    KIRQL old;
+    BOOLEAN removing = FALSE;
+    KeAcquireSpinLock(&usbDevicesLock, &old);
+    for (ext = usbDevices; ext; ext = ext->UsbNext) {
+        if (ext->UsbLower == lower) {
+            removing = ext->UsbRemoving;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&usbDevicesLock, old);
+    return removing;
+}
+#ifdef WK_AVS_NATIVE_TEST
+VOID WkAvsTestMarkUsbRemoving(PDEVICE_OBJECT fdo)
+{
+    setUsbRemoving(fdo, TRUE);
+}
+
+ULONG WkAvsTestUsbRegistrationCount(VOID)
+{
+    AVS_FDO *ext;
+    KIRQL old;
+    ULONG count = 0;
+    KeAcquireSpinLock(&usbDevicesLock, &old);
+    for (ext = usbDevices; ext; ext = ext->UsbNext) ++count;
+    KeReleaseSpinLock(&usbDevicesLock, old);
+    return count;
+}
+#endif
+#else
+#define registerUsbDevice(ext, lower) ((void)0)
+#define unregisterUsbDevice(ext) ((void)0)
+#define setUsbRemoving(fdo, removing) ((void)0)
+#endif
+
+static VOID deleteFdo(PDEVICE_OBJECT fdo, PDEVICE_OBJECT lower)
+{
+    if (lower) {
+        AvsDetach(lower);
+        /* Keep rejecting late URBs through detach. Unlink immediately
+         * before deletion, since the list entry lives in the extension. */
+        unregisterUsbDevice(fdo->DeviceExtension);
+    }
+    AvsDeleteDevice(fdo);
+}
 
 LONG WkAvsAdjustRef(PKSPIN_LOCK lock, PLONG refs, LONG delta)
 {
@@ -116,8 +235,112 @@ VOID WkAvsFree(PVOID p)
     ExFreePool(p);
     AVS_TRACE(("host: AVStream ExFreePool returned\n"));
 }
-VOID WkAvsLock(PKMUTEX m) { KeWaitForSingleObject(m, Executive, KernelMode, FALSE, NULL); }
-VOID WkAvsUnlock(PKMUTEX m) { KeReleaseMutex(m, FALSE); }
+#if defined(WK_AVS_TEST) && !defined(WK_HOST)
+BOOLEAN WkAvsTestEventMutex;
+#endif
+
+/* See AVS_MUTEX: a kernel mutex, or on NT 3.1 an owned event. */
+VOID WkAvsInitializeMutex(AVS_MUTEX *m)
+{
+    m->Event = AVS_EVENT_MUTEX();
+    m->Owner = NULL;
+    m->Depth = 0;
+    if (m->Event) KeInitializeEvent(&m->Available, SynchronizationEvent, TRUE);
+    else KeInitializeMutex(&m->Mutex, 0);
+}
+
+/* The owner is kept for both forms so a synchronous processing attempt can
+ * tell whether its caller already holds the lock. Only the owner writes it. */
+VOID WkAvsLock(AVS_MUTEX *m)
+{
+    PKTHREAD self = KeGetCurrentThread();
+    if (!m->Event) {
+        KeWaitForSingleObject(&m->Mutex, Executive, KernelMode, FALSE, NULL);
+        if (m->Owner == self) ++m->Depth;
+        else {
+            m->Owner = self;
+            m->Depth = 1;
+        }
+        return;
+    }
+    if (m->Owner == self) {
+        ++m->Depth;
+        return;
+    }
+    KeWaitForSingleObject(&m->Available, Executive, KernelMode, FALSE, NULL);
+    m->Owner = self;
+    m->Depth = 1;
+}
+
+VOID WkAvsUnlock(AVS_MUTEX *m)
+{
+    if (!m->Event) {
+        if (!--m->Depth) m->Owner = NULL;
+        KeReleaseMutex(&m->Mutex, FALSE);
+        return;
+    }
+    if (--m->Depth) return;
+    m->Owner = NULL;
+    KeSetEvent(&m->Available, IO_NO_INCREMENT, FALSE);
+}
+
+PKTHREAD WkAvsMutexOwner(AVS_MUTEX *m) { return m->Owner; }
+
+/* XP SP3 ks.sys 0x14a7d: above PASSIVE_LEVEL the processing mutex is only
+ * tried: a mutex not free (KeReadStateMutex != 1), the caller's own hold
+ * included, is busy, and a free one is taken with a zero-timeout wait. At
+ * PASSIVE_LEVEL the owner takes it again, as a mutex wait would. */
+BOOLEAN WkAvsTryLock(AVS_MUTEX *m)
+{
+    PKTHREAD self = KeGetCurrentThread();
+    LARGE_INTEGER zero;
+    if (m->Owner == self && KeGetCurrentIrql() == PASSIVE_LEVEL) {
+        if (!m->Event) KeWaitForSingleObject(&m->Mutex, Executive, KernelMode, FALSE, NULL);
+        ++m->Depth;
+        return TRUE;
+    }
+    if (m->Owner) return FALSE;
+    zero.QuadPart = 0;
+    /* Only a timeout is a failure: an abandoned mutex is owned all the same. */
+    if (KeWaitForSingleObject(m->Event ? (PVOID)&m->Available : (PVOID)&m->Mutex,
+                              Executive, KernelMode, FALSE, &zero) == STATUS_TIMEOUT) return FALSE;
+    m->Owner = self;
+    m->Depth = 1;
+    return TRUE;
+}
+
+/* A zero-timeout take of the control event, for paths that cannot wait. */
+BOOLEAN WkAvsTryLockControl(AVS_CONTROL_MUTEX *control)
+{
+    LARGE_INTEGER zero;
+    zero.QuadPart = 0;
+    if (KeWaitForSingleObject(&control->Available, Executive, KernelMode, FALSE, &zero) != STATUS_SUCCESS)
+        return FALSE;
+    control->Owner = KeGetCurrentThread();
+    return TRUE;
+}
+
+/* A synchronization event serializes AVStream control without changing
+ * the callback's IRQL or granting a second hold to the owning thread. */
+VOID WkAvsLockControl(AVS_CONTROL_MUTEX *control)
+{
+    KeWaitForSingleObject(&control->Available, Executive, KernelMode, FALSE, NULL);
+    control->Owner = KeGetCurrentThread();
+}
+
+VOID WkAvsUnlockControl(AVS_CONTROL_MUTEX *control)
+{
+    control->Owner = NULL;
+    KeSetEvent(&control->Available, IO_NO_INCREMENT, FALSE);
+}
+
+/* Helpers reachable with control already held can use that hold directly. */
+BOOLEAN WkAvsEnterControl(AVS_CONTROL_MUTEX *control)
+{
+    if (control->Owner == KeGetCurrentThread()) return FALSE;
+    WkAvsLockControl(control);
+    return TRUE;
+}
 
 BOOLEAN WkAvsArray(const VOID *base, ULONG count, ULONG stride, ULONG minimum)
 {
@@ -212,12 +435,12 @@ static AVS_OBJECT *newObject(AVS_TYPE type, AVS_OBJECT *parent)
     InitializeListHead(&object->Requests);
     KeInitializeSpinLock(&object->RefLock);
     KeInitializeSpinLock(&object->EventLock);
-    KeInitializeMutex(&object->Control, 0);
-    KeInitializeMutex(&object->Processing, 0);
+    KeInitializeEvent(&object->Control.Available, SynchronizationEvent, TRUE);
+    WkAvsInitializeMutex(&object->Processing);
     if (type == AvsDevice) {
         InitializeListHead(&object->FilterInstances);
-        KeInitializeMutex(&object->BagLock, 0);
-        KeInitializeMutex(&object->Transition, 0);
+        WkAvsInitializeMutex(&object->BagLock);
+        WkAvsInitializeMutex(&object->Transition);
         KeInitializeSpinLock(&object->PowerLock);
         KeInitializeSpinLock(&object->RemovalLock);
         InitializeListHead(&object->PowerQueue);
@@ -329,22 +552,24 @@ PKSFILTER NTAPI KsPinGetParentFilter(PKSPIN pin)
     return object && object->Type == AvsPin ? &object->Filter->Public.Filter : NULL;
 }
 
-static PKSPIN nextPin(AVS_OBJECT *object, ULONG id)
+static AVS_OBJECT *nextPin(AVS_OBJECT *object, ULONG id, BOOLEAN reserved)
 {
     for (; object; object = KsGetNextSibling(object))
-        if (object->Type == AvsPin && object->Public.Pin.Id == id)
-            return &object->Public.Pin;
+        if (object->Type == AvsPin && object->Public.Pin.Id == id && (reserved || object->File))
+            return object;
     return NULL;
 }
 
 PKSPIN NTAPI KsFilterGetFirstChildPin(PKSFILTER filter, ULONG id)
 {
-    return nextPin(KsGetFirstChild(filter), id);
+    AVS_OBJECT *pin = nextPin(KsGetFirstChild(filter), id, FALSE);
+    return pin ? &pin->Public.Pin : NULL;
 }
 
 PKSPIN NTAPI KsPinGetNextSiblingPin(PKSPIN pin)
 {
-    return pin ? nextPin(KsGetNextSibling(pin), pin->Id) : NULL;
+    AVS_OBJECT *sibling = pin ? nextPin(KsGetNextSibling(pin), pin->Id, FALSE) : NULL;
+    return sibling ? &sibling->Public.Pin : NULL;
 }
 
 ULONG NTAPI KsFilterGetChildPinCount(PKSFILTER filter, ULONG id)
@@ -358,25 +583,25 @@ ULONG NTAPI KsFilterGetChildPinCount(PKSFILTER filter, ULONG id)
 VOID NTAPI KsAcquireControl(PVOID publicObject)
 {
     AVS_OBJECT *object = WkAvsObject(publicObject);
-    if (object && object->Filter) WkAvsLock(&object->Filter->Control);
+    if (object && object->Filter) WkAvsLockControl(&object->Filter->Control);
 }
 
 VOID NTAPI KsReleaseControl(PVOID publicObject)
 {
     AVS_OBJECT *object = WkAvsObject(publicObject);
-    if (object && object->Filter) WkAvsUnlock(&object->Filter->Control);
+    if (object && object->Filter) WkAvsUnlockControl(&object->Filter->Control);
 }
 
 VOID NTAPI KsAcquireDevice(PKSDEVICE device)
 {
     AVS_OBJECT *object = WkAvsObject(device);
-    if (object && object->Type == AvsDevice) WkAvsLock(&object->Control);
+    if (object && object->Type == AvsDevice) WkAvsLockControl(&object->Control);
 }
 
 VOID NTAPI KsReleaseDevice(PKSDEVICE device)
 {
     AVS_OBJECT *object = WkAvsObject(device);
-    if (object && object->Type == AvsDevice) WkAvsUnlock(&object->Control);
+    if (object && object->Type == AvsDevice) WkAvsUnlockControl(&object->Control);
 }
 
 static BOOLEAN topologyEnd(const KSFILTER_DESCRIPTOR *d, ULONG node, ULONG pin)
@@ -430,8 +655,9 @@ NTSTATUS NTAPI KsFilterAddTopologyConnections(PKSFILTER filter, ULONG count,
     PVOID copy;
     ULONG oldBytes, bytes;
     NTSTATUS status;
+    BOOLEAN acquired;
     if (!object || object->Type != AvsFilter) return STATUS_INVALID_PARAMETER;
-    WkAvsLock(&object->Control);
+    acquired = WkAvsEnterControl(&object->Control);
     status = _KsEdit(filter->Bag, (PVOID *)&filter->Descriptor, sizeof(*d), sizeof(*d), AVS_TAG);
     if (NT_SUCCESS(status)) {
         d = (KSFILTER_DESCRIPTOR *)filter->Descriptor;
@@ -449,7 +675,7 @@ NTSTATUS NTAPI KsFilterAddTopologyConnections(PKSFILTER filter, ULONG count,
             }
         }
     }
-    WkAvsUnlock(&object->Control);
+    if (acquired) WkAvsUnlockControl(&object->Control);
     return status;
 }
 
@@ -461,9 +687,11 @@ NTSTATUS NTAPI KsFilterCreatePinFactory(PKSFILTER filter, const KSPIN_DESCRIPTOR
     KSPIN_DESCRIPTOR_EX initial;
     PVOID copy;
     NTSTATUS status;
+    BOOLEAN acquired;
     if (!object || object->Type != AvsFilter || !pin || !id) return STATUS_INVALID_PARAMETER;
-    WkAvsLock(&object->Control);
+    acquired = WkAvsEnterControl(&object->Control);
     stride = filter->Descriptor->PinDescriptorSize;
+    if (!stride && !filter->Descriptor->PinDescriptorsCount) stride = sizeof(*pin);
     if (stride < sizeof(*pin) || (stride & 3)) status = STATUS_INVALID_PARAMETER;
     else if (filter->Descriptor->PinDescriptorsCount >= AVS_MAX_BUFFER / stride)
         status = STATUS_INTEGER_OVERFLOW;
@@ -471,17 +699,18 @@ NTSTATUS NTAPI KsFilterCreatePinFactory(PKSFILTER filter, const KSPIN_DESCRIPTOR
     if (NT_SUCCESS(status)) {
         d = (KSFILTER_DESCRIPTOR *)filter->Descriptor;
         oldBytes = d->PinDescriptorsCount * stride;
-        copy = (PVOID)d->PinDescriptors;
+        copy = oldBytes ? (PVOID)d->PinDescriptors : NULL;
         initial = *pin; /* The source can be in the array that _KsEdit replaces. */
         status = _KsEdit(filter->Bag, &copy, oldBytes + stride, oldBytes, AVS_TAG);
         if (NT_SUCCESS(status)) {
             /* The API supplies a base descriptor. _KsEdit zeroes any new tail. */
             RtlCopyMemory((PUCHAR)copy + oldBytes, &initial, sizeof(initial));
             d->PinDescriptors = copy;
+            d->PinDescriptorSize = stride;
             *id = d->PinDescriptorsCount++;
         }
     }
-    WkAvsUnlock(&object->Control);
+    if (acquired) WkAvsUnlockControl(&object->Control);
     return status;
 }
 
@@ -490,10 +719,11 @@ static NTSTATUS setFactory(AVS_OBJECT *factory, BOOLEAN enable)
     ULONG i;
     NTSTATUS status = STATUS_SUCCESS;
     const KSFILTER_DESCRIPTOR *d = factory->Public.Factory.FilterDescriptor;
-    if (factory->Enabled == enable) return STATUS_SUCCESS;
+    PBOOLEAN enabled = factory->Links ? (PBOOLEAN)(factory->Links + factory->LinkCount) : NULL;
     for (i = 0; i < factory->LinkCount; ++i) {
         UNICODE_STRING *link = &factory->Links[i];
         NTSTATUS one;
+        if (enabled[i] == enable) continue;
         if (enable && !link->Buffer) {
             one = AvsRegister(factory->Device->Public.Device.PhysicalDeviceObject, &d->Categories[i],
                               &factory->Reference, link);
@@ -508,13 +738,17 @@ static NTSTATUS setFactory(AVS_OBJECT *factory, BOOLEAN enable)
         if (!NT_SUCCESS(one)) {
             status = one;
             if (enable) break;
+        } else enabled[i] = enable;
+    }
+    if (enable && !factory->Enabled && !NT_SUCCESS(status)) {
+        /* Remember failed rollbacks too, so stop can retry those links. */
+        while (i) {
+            --i;
+            if (enabled[i] && NT_SUCCESS(AvsEnable(&factory->Links[i], FALSE)))
+                enabled[i] = FALSE;
         }
     }
-    if (enable && !NT_SUCCESS(status)) {
-        while (i) AvsEnable(&factory->Links[--i], FALSE);
-        return status;
-    }
-    factory->Enabled = enable;
+    if (NT_SUCCESS(status)) factory->Enabled = enable;
     return status;
 }
 
@@ -522,10 +756,13 @@ NTSTATUS NTAPI KsFilterFactorySetDeviceClassesState(PKSFILTERFACTORY factory, BO
 {
     AVS_OBJECT *object = WkAvsObject(factory);
     NTSTATUS status;
+    BOOLEAN acquired;
     if (!object || object->Type != AvsFactory) return STATUS_INVALID_PARAMETER;
-    WkAvsLock(&object->Device->Control);
-    status = enable && !object->Device->Public.Device.Started ? STATUS_DEVICE_NOT_READY : setFactory(object, enable);
-    WkAvsUnlock(&object->Device->Control);
+    acquired = WkAvsEnterControl(&object->Device->Control);
+    if (!object->Linked) status = STATUS_DELETE_PENDING;
+    else if (enable && !object->Device->Public.Device.Started) status = STATUS_DEVICE_NOT_READY;
+    else status = setFactory(object, enable);
+    if (acquired) WkAvsUnlockControl(&object->Device->Control);
     return status;
 }
 
@@ -588,7 +825,7 @@ static NTSTATUS newFactory(AVS_OBJECT *device, const KSFILTER_DESCRIPTOR *descri
         }
     }
     if (descriptor->CategoriesCount) {
-        factory->Links = WkAvsAlloc(descriptor->CategoriesCount * sizeof(*factory->Links));
+        factory->Links = WkAvsAlloc(descriptor->CategoriesCount * (sizeof(*factory->Links) + sizeof(BOOLEAN)));
         if (!factory->Links) { status = STATUS_INSUFFICIENT_RESOURCES; goto failure; }
         factory->LinkCount = descriptor->CategoriesCount;
     }
@@ -635,11 +872,12 @@ NTSTATUS NTAPI KsCreateFilterFactory(PDEVICE_OBJECT fdo, const KSFILTER_DESCRIPT
 {
     AVS_OBJECT *device = referenceDevice(fdo);
     NTSTATUS status;
+    BOOLEAN acquired;
     if (result) *result = NULL;
     if (!device) return STATUS_INVALID_DEVICE_STATE;
-    WkAvsLock(&device->Control);
+    acquired = WkAvsEnterControl(&device->Control);
     status = newFactory(device, descriptor, reference, security, flags, sleep, wake, result);
-    WkAvsUnlock(&device->Control);
+    if (acquired) WkAvsUnlockControl(&device->Control);
     WkAvsDereference(device);
     return status;
 }
@@ -651,20 +889,44 @@ static VOID removeFactory(AVS_OBJECT *factory)
     WkAvsDereference(factory);
 }
 
+/* XP SP3 KsFreeObjectCreateItemsByContext (ks.sys 0x23df5, body 0x10a99)
+ * builds a create-item template holding only Context and walks the header's
+ * create items under its mutex. A NULL Context matches every item. Each match
+ * not already marked is marked (entry flag 2) and loses the header's
+ * reference; one whose reference count reaches zero moves to a local list,
+ * newest first, and after the mutex each is given to its free callback (for a
+ * filter factory: device classes off, then the factory released) and freed.
+ * The stored context of a factory's create item is the KSFILTERFACTORY
+ * (object + 0x6c, ks.sys 0x1e4fd). An item whose create callback is running
+ * holds a second reference (0x19f9a): it stays creatable and is freed when
+ * that create returns (0x19fe4). With nothing freed now the result is
+ * STATUS_OBJECT_NAME_NOT_FOUND, else STATUS_SUCCESS. XP has no check on the
+ * header (a bad one faults); here it is refused with STATUS_INVALID_PARAMETER. */
 NTSTATUS NTAPI KsFreeObjectCreateItemsByContext(KSDEVICE_HEADER header, PVOID context)
 {
-    AVS_OBJECT *device = WkAvsObject(header), *factory, *next;
-    NTSTATUS status = STATUS_NOT_FOUND;
+    AVS_OBJECT *device = WkAvsObject(header), *factory;
+    PLIST_ENTRY link, previous;
+    NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
+    BOOLEAN acquired;
     if (!device || device->Type != AvsDevice) return STATUS_INVALID_PARAMETER;
-    WkAvsLock(&device->Control);
-    for (factory = KsGetFirstChild(device); factory; factory = next) {
-        next = KsGetNextSibling(factory);
-        if (factory == context || factory->Public.Factory.Context == context) {
-            removeFactory(factory);
-            status = STATUS_SUCCESS;
-        }
+    acquired = WkAvsEnterControl(&device->Control);
+    for (link = device->Children.Flink; link != &device->Children; link = link->Flink) {
+        factory = CONTAINING_RECORD(link, AVS_OBJECT, Link);
+        if (factory->Type != AvsFactory || factory->FreeMarked) continue;
+        if (context && factory->CreateItem.Context != context) continue;
+        factory->FreeMarked = TRUE;
+        factory->FreeDeferred = factory == device->CreatingFactory;
     }
-    WkAvsUnlock(&device->Control);
+    /* Rescan from the tail after each removal: the list may change under it. */
+    for (link = device->Children.Blink; link != &device->Children; link = previous) {
+        previous = link->Blink;
+        factory = CONTAINING_RECORD(link, AVS_OBJECT, Link);
+        if (factory->Type != AvsFactory || !factory->FreeMarked || factory->FreeDeferred) continue;
+        removeFactory(factory);
+        status = STATUS_SUCCESS;
+        previous = device->Children.Blink;
+    }
+    if (acquired) WkAvsUnlockControl(&device->Control);
     return status;
 }
 
@@ -672,12 +934,13 @@ NTSTATUS NTAPI KsFilterFactoryUpdateCacheData(PKSFILTERFACTORY factory, const KS
 {
     AVS_OBJECT *object = WkAvsObject(factory);
     NTSTATUS status;
+    BOOLEAN acquired;
     if (!object || object->Type != AvsFactory) return STATUS_INVALID_PARAMETER;
-    WkAvsLock(&object->Device->Control);
+    acquired = WkAvsEnterControl(&object->Device->Control);
     if (!desc) desc = factory->FilterDescriptor;
     status = validDescriptor(desc) && object->Enabled && desc->CategoriesCount == object->LinkCount ?
              WkAvsUpdateCache(object, desc) : STATUS_INVALID_PARAMETER;
-    WkAvsUnlock(&object->Device->Control);
+    if (acquired) WkAvsUnlockControl(&object->Device->Control);
     return status;
 }
 
@@ -755,6 +1018,7 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     ext->Object = device;
     ks->NextDeviceObject = AvsAttach(fdo, pdo);
     if (!ks->NextDeviceObject) { status = STATUS_NO_SUCH_DEVICE; goto failure; }
+    registerUsbDevice(ext, ks->NextDeviceObject);
     for (i = 0; i < ks->Descriptor->FilterDescriptorsCount; ++i) {
         status = newFactory(device, ks->Descriptor->FilterDescriptors[i], NULL, NULL, 0, NULL, NULL, NULL);
         if (!NT_SUCCESS(status)) goto failure;
@@ -774,8 +1038,7 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 failure:
     WkAvsTraceValue("AVStream: AddDevice failed NTSTATUS=0x", status);
     while (!IsListEmpty(&device->Children)) removeFactory(KsGetFirstChild(device));
-    if (ks->NextDeviceObject) AvsDetach(ks->NextDeviceObject);
-    if (ks->FunctionalDeviceObject) AvsDeleteDevice(ks->FunctionalDeviceObject);
+    if (ks->FunctionalDeviceObject) deleteFdo(ks->FunctionalDeviceObject, ks->NextDeviceObject);
     WkAvsDereference(device);
     return status;
 }
@@ -837,16 +1100,16 @@ BOOLEAN WkAvsDeviceReady(AVS_OBJECT *device)
 
 VOID WkAvsCreateDone(AVS_OBJECT *device)
 {
-    WkAvsLock(&device->Control);
+    WkAvsLockControl(&device->Control);
     if (!--device->Creates) KeSetEvent(&device->CreateIdle, IO_NO_INCREMENT, FALSE);
-    WkAvsUnlock(&device->Control);
+    WkAvsUnlockControl(&device->Control);
 }
 
 VOID WkAvsControlDone(AVS_OBJECT *device)
 {
-    WkAvsLock(&device->Control);
+    WkAvsLockControl(&device->Control);
     if (!--device->Controls) KeSetEvent(&device->ControlIdle, IO_NO_INCREMENT, FALSE);
-    WkAvsUnlock(&device->Control);
+    WkAvsUnlockControl(&device->Control);
 }
 
 /* The device control mutex closes file admission. The spin lock closes
@@ -875,11 +1138,11 @@ static VOID resumePins(AVS_OBJECT *parent)
 
 static VOID setQuiescing(AVS_OBJECT *device, BOOLEAN quiescing)
 {
-    WkAvsLock(&device->Control);
+    WkAvsLockControl(&device->Control);
     device->Quiescing = quiescing;
     updateProcessing(device);
     if (!quiescing && WkAvsDeviceReady(device)) resumePins(device);
-    WkAvsUnlock(&device->Control);
+    WkAvsUnlockControl(&device->Control);
 }
 
 static VOID resetWalk(AVS_OBJECT *parent)
@@ -926,7 +1189,7 @@ static VOID rundown(AVS_OBJECT *device, AVS_RUNDOWN action)
 {
     AVS_OBJECT *object;
     PLIST_ENTRY link;
-    WkAvsLock(&device->Control);
+    WkAvsLockControl(&device->Control);
     for (link = device->FilterInstances.Flink; link != &device->FilterInstances; link = link->Flink) {
         object = CONTAINING_RECORD(link, AVS_OBJECT, FilterLink);
         object->RundownSeen = FALSE;
@@ -943,22 +1206,22 @@ static VOID rundown(AVS_OBJECT *device, AVS_RUNDOWN action)
         if (!object) break;
         object->RundownSeen = TRUE;
         WkAvsReference(object);
-        WkAvsUnlock(&device->Control);
+        WkAvsUnlockControl(&device->Control);
         if (action == AvsCancel) WkAvsCancelRequests(object);
         else if (action == AvsDrain) KeWaitForSingleObject(&object->Idle, Executive, KernelMode, FALSE, NULL);
         else if (object->Type == AvsPin) {
-            WkAvsLock(&device->Control);
+            WkAvsLockControl(&device->Control);
             if (!device->Removing && !device->Surprise) {
-                WkAvsLock(&object->Filter->Control);
+                WkAvsLockControl(&object->Filter->Control);
                 powerPin(object, (BOOLEAN)(action == AvsResume));
-                WkAvsUnlock(&object->Filter->Control);
+                WkAvsUnlockControl(&object->Filter->Control);
             }
-            WkAvsUnlock(&device->Control);
+            WkAvsUnlockControl(&device->Control);
         }
         WkAvsDereference(object);
-        WkAvsLock(&device->Control);
+        WkAvsLockControl(&device->Control);
     }
-    WkAvsUnlock(&device->Control);
+    WkAvsUnlockControl(&device->Control);
 }
 
 static VOID quiesce(AVS_OBJECT *device)
@@ -979,19 +1242,27 @@ static VOID stopFactories(AVS_OBJECT *device)
         setFactory(factory, FALSE);
 }
 
-static NTSTATUS finishStart(AVS_REQUEST *request, NTSTATUS status)
+/* XP SP3 ks.sys 0x1e2a5 (after Start) and 0x26df3 (the PostStart work
+ * item): PostStart runs first, then the device is started and its factories'
+ * interfaces are turned on. A Start or PostStart answer of STATUS_PENDING
+ * counts as success. An interface that cannot be turned on still fails the
+ * start here (XP ignores that result; kept for the resource-failure path). */
+static NTSTATUS finishStart(AVS_OBJECT *device, NTSTATUS status, BOOLEAN post)
 {
-    AVS_OBJECT *device = request->Object, *factory, *next;
+    AVS_OBJECT *factory, *next;
     PKSDEVICE ks = &device->Public.Device;
-    WkAvsLock(&device->Control);
-    if (device->Removing || device->Surprise) status = STATUS_DELETE_PENDING;
+    WkAvsLockControl(&device->Control);
+    if (NT_SUCCESS(status) && (device->Removing || device->Surprise)) status = STATUS_DELETE_PENDING;
+    if (NT_SUCCESS(status) && post) status = ks->Descriptor->Dispatch->PostStart(ks);
+    if (NT_SUCCESS(status)) status = STATUS_SUCCESS;
     for (factory = KsGetFirstChild(device); NT_SUCCESS(status) && factory; factory = KsGetNextSibling(factory))
         status = setFactory(factory, TRUE);
     ks->Started = NT_SUCCESS(status);
-    if (ks->Started && ks->Descriptor->Dispatch && ks->Descriptor->Dispatch->PostStart)
-        status = ks->Descriptor->Dispatch->PostStart(ks);
-    if (status == STATUS_PENDING) status = STATUS_INVALID_DEVICE_STATE;
-    if (!NT_SUCCESS(status)) stopFactories(device);
+    if (ks->Started) {
+        /* Only the host fixture seeds UsbRemoving before a successful START. */
+        setUsbRemoving(ks->FunctionalDeviceObject, FALSE);
+    }
+    else stopFactories(device);
     for (factory = KsGetFirstChild(device); factory; factory = next) {
         next = KsGetNextSibling(factory);
         if (factory->AddedDuringStart && !NT_SUCCESS(status)) removeFactory(factory);
@@ -1003,32 +1274,33 @@ static NTSTATUS finishStart(AVS_REQUEST *request, NTSTATUS status)
     updateProcessing(device);
     if (WkAvsDeviceReady(device)) resumePins(device);
     KeSetEvent(&device->StartIdle, IO_NO_INCREMENT, FALSE);
-    WkAvsUnlock(&device->Control);
+    WkAvsUnlockControl(&device->Control);
     WkAvsTraceValue("AVStream: StartDevice completed NTSTATUS=0x", status);
     return status;
 }
 
-/* Roll back a query even when the lower driver rejects the matching cancel.
- * The lower failure is still the status returned to PnP. */
+static VOID NTAPI postStartWork(PVOID context)
+{
+    AVS_OBJECT *device = context;
+    finishStart(device, STATUS_SUCCESS, TRUE);
+    WkAvsDereference(device);
+}
+
+/* The cancel IRP PnP sends after a query (also after a refused one) rolls
+ * the query back, even when the lower driver rejects the cancel. The lower
+ * failure is still the status returned to PnP. */
 static VOID cancelQuery(AVS_OBJECT *device, PIRP irp, BOOLEAN stop)
 {
     PKSDEVICE ks = &device->Public.Device;
     const KSDEVICE_DISPATCH *d = ks->Descriptor->Dispatch;
     PFNKSDEVICEIRPVOID cancel = d ? (stop ? d->CancelStop : d->CancelRemove) : NULL;
-    WkAvsLock(&device->Control);
-    if (cancel) {
-        PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
-        UCHAR minor = stack->MinorFunction;
-        /* A rejected query has no separate cancel IRP from PnP. */
-        stack->MinorFunction = stop ? IRP_MN_CANCEL_STOP_DEVICE : IRP_MN_CANCEL_REMOVE_DEVICE;
-        cancel(ks, irp);
-        stack->MinorFunction = minor;
-    }
+    WkAvsLockControl(&device->Control);
+    if (cancel) cancel(ks, irp);
     if (stop) device->QueryStop = FALSE;
     else device->QueryRemove = FALSE;
     updateProcessing(device);
     if (WkAvsDeviceReady(device)) resumePins(device);
-    WkAvsUnlock(&device->Control);
+    WkAvsUnlockControl(&device->Control);
 }
 
 static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
@@ -1046,9 +1318,9 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     d = ks->Descriptor->Dispatch;
     if (minor == IRP_MN_REMOVE_DEVICE || minor == IRP_MN_SURPRISE_REMOVAL) {
         KIRQL old;
-        WkAvsLock(&device->Control);
+        WkAvsLockControl(&device->Control);
         if (device->Removing || (device->Surprise && minor == IRP_MN_SURPRISE_REMOVAL)) {
-            WkAvsUnlock(&device->Control);
+            WkAvsUnlockControl(&device->Control);
             WkAvsDereference(device);
             return WkAvsComplete(irp, STATUS_DELETE_PENDING);
         }
@@ -1058,8 +1330,9 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
         if (minor == IRP_MN_REMOVE_DEVICE) device->Removing = TRUE;
         else device->Surprise = TRUE;
         KeReleaseSpinLock(&device->RemovalLock, old);
+        setUsbRemoving(fdo, TRUE);
         updateProcessing(device);
-        WkAvsUnlock(&device->Control);
+        WkAvsUnlockControl(&device->Control);
     }
     if (minor == IRP_MN_REMOVE_DEVICE) {
         stopPowerThread(device);
@@ -1076,50 +1349,69 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     case IRP_MN_START_DEVICE:
         WkAvsTrace("AVStream: StartDevice\r\n");
     {
-        AVS_REQUEST *request = NULL;
+        /* XP SP3 ks.sys 0x1dd6a / 0x1e2a5: the lower stack starts first, then
+         * the minidriver's Start gets the PnP IRP itself. With a PostStart
+         * the rest is a delayed work item (0x2181a) and the IRP is completed
+         * with Start's answer at once; without one the device starts now.
+         * STATUS_PENDING leaves the IRP to the minidriver, which completes it
+         * with KsCompletePendingRequest (0x12efb: IoCompleteRequest). */
+        BOOLEAN post = FALSE, admitted = FALSE;
         status = lowerSync(ks->NextDeviceObject, irp, FALSE);
         WkAvsTraceValue("AVStream: lower START NTSTATUS=0x", status);
         if (!NT_SUCCESS(status)) break;
-        WkAvsLock(&device->Control);
+        WkAvsLockControl(&device->Control);
         if (device->Removing || device->Surprise) status = STATUS_DELETE_PENDING;
         else if (device->Starting) status = STATUS_DEVICE_BUSY;
         else {
-            request = WkAvsNewRequest(device, irp, finishStart);
-            if (!request) status = STATUS_INSUFFICIENT_RESOURCES;
-            else {
-                device->Starting = TRUE;
-                KeResetEvent(&device->StartIdle);
-                if (d && d->Start) {
-                    status = d->Start(ks, request->Inner,
-                        stack->Parameters.StartDevice.AllocatedResourcesTranslated,
-                        stack->Parameters.StartDevice.AllocatedResources);
-                    WkAvsTraceValue("AVStream: minidriver START NTSTATUS=0x", status);
-                }
+            admitted = TRUE;
+            device->Starting = TRUE;
+            KeResetEvent(&device->StartIdle);
+            if (d && d->Start) {
+                status = d->Start(ks, irp,
+                    stack->Parameters.StartDevice.AllocatedResourcesTranslated,
+                    stack->Parameters.StartDevice.AllocatedResources);
+                WkAvsTraceValue("AVStream: minidriver START NTSTATUS=0x", status);
             }
+            post = NT_SUCCESS(status) && d && d->PostStart;
         }
-        WkAvsUnlock(&device->Control);
-        if (!request) break;
+        WkAvsUnlockControl(&device->Control);
+        if (!admitted) break;
+        if (post) {
+            WkAvsReference(device);
+            ExInitializeWorkItem(&device->StartWork, postStartWork, device);
+            ExQueueWorkItem(&device->StartWork, DelayedWorkQueue);
+        } else {
+            NTSTATUS started = finishStart(device, status, FALSE);
+            if (status != STATUS_PENDING) status = started;
+        }
         WkAvsUnlock(&device->Transition);
         WkAvsDereference(device);
-        return WkAvsReturnRequest(request, status);
+        if (status == STATUS_PENDING) return status;
+        return WkAvsComplete(irp, status);
     }
     case IRP_MN_QUERY_STOP_DEVICE:
     case IRP_MN_QUERY_REMOVE_DEVICE:
-        WkAvsLock(&device->Control);
-        if (minor == IRP_MN_QUERY_STOP_DEVICE && d && d->QueryStop) status = d->QueryStop(ks, irp);
-        if (minor == IRP_MN_QUERY_REMOVE_DEVICE && d && d->QueryRemove) status = d->QueryRemove(ks, irp);
-        if (status == STATUS_PENDING) status = STATUS_INVALID_DEVICE_STATE;
-        if (!NT_SUCCESS(status)) {
-            WkAvsUnlock(&device->Control);
-            break;
-        }
-        if (minor == IRP_MN_QUERY_STOP_DEVICE) device->QueryStop = TRUE;
-        else device->QueryRemove = TRUE;
-        updateProcessing(device);
-        WkAvsUnlock(&device->Control);
-        irp->IoStatus.Status = STATUS_SUCCESS;
+        /* XP SP3 ks.sys 0x2190d / 0x218da: under the device mutex, Information
+         * cleared, the lower stack asked first, and only after its success
+         * I/O is held and the minidriver asked. A refusal is rolled back by
+         * the cancel IRP PnP then sends. STATUS_PENDING leaves the IRP to the
+         * minidriver (KsCompletePendingRequest). */
+        WkAvsLockControl(&device->Control);
+        irp->IoStatus.Information = 0;
         status = lowerSync(ks->NextDeviceObject, irp, FALSE);
-        if (!NT_SUCCESS(status)) cancelQuery(device, irp, (BOOLEAN)(minor == IRP_MN_QUERY_STOP_DEVICE));
+        if (NT_SUCCESS(status)) {
+            if (minor == IRP_MN_QUERY_STOP_DEVICE) device->QueryStop = TRUE;
+            else device->QueryRemove = TRUE;
+            updateProcessing(device);
+            if (minor == IRP_MN_QUERY_STOP_DEVICE && d && d->QueryStop) status = d->QueryStop(ks, irp);
+            if (minor == IRP_MN_QUERY_REMOVE_DEVICE && d && d->QueryRemove) status = d->QueryRemove(ks, irp);
+        }
+        WkAvsUnlockControl(&device->Control);
+        if (status == STATUS_PENDING) {
+            WkAvsUnlock(&device->Transition);
+            WkAvsDereference(device);
+            return status;
+        }
         break;
     case IRP_MN_CANCEL_STOP_DEVICE:
     case IRP_MN_CANCEL_REMOVE_DEVICE:
@@ -1132,10 +1424,10 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     case IRP_MN_REMOVE_DEVICE:
     {
         AVS_OBJECT *factory, *next;
-        WkAvsLock(&device->Control);
+        WkAvsLockControl(&device->Control);
         stopFactories(device);
         updateProcessing(device);
-        WkAvsUnlock(&device->Control);
+        WkAvsUnlockControl(&device->Control);
 
         quiesce(device);
         if (minor == IRP_MN_REMOVE_DEVICE) WkAvsTrace("AVStream: REMOVE_DEVICE quiesced\r\n");
@@ -1152,15 +1444,15 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
             d->Remove(ks, irp);
             WkAvsTrace("AVStream: minidriver Remove returned\r\n");
         }
-        WkAvsLock(&device->Control);
+        WkAvsLockControl(&device->Control);
         for (factory = KsGetFirstChild(device); factory; factory = next) {
             next = KsGetNextSibling(factory);
             if (minor == IRP_MN_REMOVE_DEVICE) WkAvsDrainBag(factory);
             if (minor == IRP_MN_REMOVE_DEVICE || (minor == IRP_MN_STOP_DEVICE &&
-                (factory->CreateItem.Flags & KSCREATE_ITEM_FREEONSTOP) && IsListEmpty(&factory->Children)))
+                (factory->CreateItem.Flags & KSCREATE_ITEM_FREEONSTOP)))
                 removeFactory(factory);
         }
-        WkAvsUnlock(&device->Control);
+        WkAvsUnlockControl(&device->Control);
         if (minor == IRP_MN_REMOVE_DEVICE) {
             WkAvsDrainBag(device);
             WkAvsTrace("AVStream: removal bags drained\r\n");
@@ -1184,8 +1476,7 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
             KeAcquireSpinLock(&ext->Lock, &old);
             ext->Object = NULL;
             KeReleaseSpinLock(&ext->Lock, old);
-            AvsDetach(ks->NextDeviceObject);
-            AvsDeleteDevice(fdo);
+            deleteFdo(fdo, ks->NextDeviceObject);
             WkAvsDereference(device);  /* FDO ownership */
         }
         break;
@@ -1210,9 +1501,9 @@ static BOOLEAN notifyPower(AVS_OBJECT *device, PIRP irp, DEVICE_POWER_STATE next
     PKSDEVICE ks = &device->Public.Device;
     const KSDEVICE_DISPATCH *d = ks->Descriptor->Dispatch;
     AVS_OBJECT *factory;
-    WkAvsLock(&device->Control);
+    WkAvsLockControl(&device->Control);
     if (!ks->Started || device->Removing || device->Surprise) {
-        WkAvsUnlock(&device->Control);
+        WkAvsUnlockControl(&device->Control);
         return FALSE;
     }
     if (d && d->SetPower) d->SetPower(ks, irp, next, previous);
@@ -1220,7 +1511,7 @@ static BOOLEAN notifyPower(AVS_OBJECT *device, PIRP irp, DEVICE_POWER_STATE next
         PFNKSFILTERFACTORYPOWER callback = next == PowerDeviceD0 ? factory->Wake : factory->Sleep;
         if (callback) callback(&factory->Public.Factory, next);
     }
-    WkAvsUnlock(&device->Control);
+    WkAvsUnlockControl(&device->Control);
     return TRUE;
 }
 
@@ -1263,19 +1554,22 @@ static NTSTATUS powerJob(AVS_OBJECT *device, PIRP irp)
 #if defined(WK_AVS_VMM) || defined(WK_HOST) || defined(WK_AVS_TEST)
     PIRP child = NULL;
 #endif
-    WkAvsLock(&device->Control);
+    WkAvsLockControl(&device->Control);
     if (device->Removing || device->Surprise) status = STATUS_DELETE_PENDING;
-    WkAvsUnlock(&device->Control);
+    WkAvsUnlockControl(&device->Control);
     if (!NT_SUCCESS(status)) return status;
     if (s->MinorFunction == IRP_MN_SET_POWER && isDevice) return devicePower(device, irp);
     if (s->MinorFunction == IRP_MN_QUERY_POWER && d && d->QueryPower) {
-        WkAvsLock(&device->Control);
+        WkAvsLockControl(&device->Control);
         status = d->QueryPower(ks, irp, isDevice ? s->Parameters.Power.State.DeviceState : ks->DevicePowerState,
             ks->DevicePowerState, isDevice ? PowerSystemUnspecified : s->Parameters.Power.State.SystemState,
             isDevice ? PowerSystemUnspecified : ks->SystemPowerState, s->Parameters.Power.ShutdownType);
-        WkAvsUnlock(&device->Control);
-        if (status == STATUS_PENDING) return STATUS_INVALID_DEVICE_STATE;
+        WkAvsUnlockControl(&device->Control);
+        /* XP SP3 ks.sys 0x26871: the answer is stored in the IRP; any
+         * success, STATUS_PENDING included, passes the IRP down. */
+        irp->IoStatus.Status = status;
         if (!NT_SUCCESS(status)) return status;
+        if (s->MinorFunction == IRP_MN_QUERY_POWER) return lowerSync(ks->NextDeviceObject, irp, TRUE);
     }
     if (s->MinorFunction == IRP_MN_SET_POWER || s->MinorFunction == IRP_MN_QUERY_POWER)
         irp->IoStatus.Status = STATUS_SUCCESS;
@@ -1472,11 +1766,11 @@ static VOID setFileContext(AVS_OBJECT *object, PFILE_OBJECT file, BOOLEAN opened
 static VOID discardCreate(AVS_OBJECT *object)
 {
     WkAvsDrainBag(object);
-    WkAvsLock(&object->Device->Control);
-    WkAvsLock(&object->Filter->Control);
+    WkAvsLockControl(&object->Device->Control);
+    WkAvsLockControl(&object->Filter->Control);
     unlinkChild(object);
-    WkAvsUnlock(&object->Filter->Control);
-    WkAvsUnlock(&object->Device->Control);
+    WkAvsUnlockControl(&object->Filter->Control);
+    WkAvsUnlockControl(&object->Device->Control);
 }
 
 static NTSTATUS finishRollback(AVS_REQUEST *request, NTSTATUS status)
@@ -1490,8 +1784,8 @@ static NTSTATUS finishRollback(AVS_REQUEST *request, NTSTATUS status)
 static NTSTATUS finishCreate(AVS_REQUEST *request, NTSTATUS status)
 {
     AVS_OBJECT *object = request->Object, *d = object->Device;
-    WkAvsLock(&d->Control);
-    WkAvsLock(&object->Filter->Control);
+    WkAvsLockControl(&d->Control);
+    WkAvsLockControl(&object->Filter->Control);
     RemoveEntryList(&request->Link);
     if (NT_SUCCESS(status)) {
         object->Created = TRUE;
@@ -1508,6 +1802,13 @@ static NTSTATUS finishCreate(AVS_REQUEST *request, NTSTATUS status)
             object->Connected = NT_SUCCESS(status);
         }
         if (NT_SUCCESS(status)) status = WkAvsPrepareStreaming(object, request->Outer->RequestorMode);
+        if (NT_SUCCESS(status)) {
+            PFILE_OBJECT related = request->File->RelatedFileObject;
+            /* XP SP3 ks.sys 0x11db0 / 0x11e3d: keep filter CLOSE behind pin CLOSE
+             * even when the filter handle is cleaned up first. */
+            status = ObReferenceObjectByPointer(related, 0, NULL, KernelMode);
+            if (NT_SUCCESS(status)) object->ParentFile = related;
+        }
     }
     if (NT_SUCCESS(status)) {
         WkAvsReference(object); /* file ownership */
@@ -1526,8 +1827,8 @@ static NTSTATUS finishCreate(AVS_REQUEST *request, NTSTATUS status)
         ExQueueWorkItem(&object->CloseWork, DelayedWorkQueue);
         status = STATUS_PENDING;
     }
-    WkAvsUnlock(&object->Filter->Control);
-    WkAvsUnlock(&d->Control);
+    WkAvsUnlockControl(&object->Filter->Control);
+    WkAvsUnlockControl(&d->Control);
     if (!NT_SUCCESS(status)) discardCreate(object);
     return status;
 }
@@ -1554,8 +1855,14 @@ static NTSTATUS preparePin(AVS_OBJECT *object, PIRP irp)
     if (!NT_SUCCESS(status)) return status;
     live->Id = object->Connect->PinId;
     pin = WkAvsPinDescriptor(filter, live->Id);
-    if (KsFilterGetChildPinCount(&filter->Public.Filter, live->Id) >= pin->InstancesPossible)
-        return STATUS_INSUFFICIENT_RESOURCES;
+    {
+        AVS_OBJECT *instance;
+        ULONG count = 0;
+        /* Pending creates still consume an admission slot. */
+        for (instance = nextPin(KsGetFirstChild(filter), live->Id, TRUE); instance;
+             instance = nextPin(KsGetNextSibling(instance), live->Id, TRUE)) ++count;
+        if (count >= pin->InstancesPossible) return STATUS_INSUFFICIENT_RESOURCES;
+    }
     object->PinDescriptorStorage = WkAvsAlloc(descriptor->PinDescriptorSize);
     if (!object->PinDescriptorStorage) return STATUS_INSUFFICIENT_RESOURCES;
     RtlCopyMemory(object->PinDescriptorStorage, pin, descriptor->PinDescriptorSize);
@@ -1571,10 +1878,12 @@ static NTSTATUS preparePin(AVS_OBJECT *object, PIRP irp)
     live->ResetState = KSRESET_END;
     if (object->Connect->PinToHandle) {
         AVS_OBJECT *peer;
-        status = ObReferenceObjectByHandle(object->Connect->PinToHandle, 0, AVS_TYPE_IMPORT(IoFileObjectType),
+        status = ObReferenceObjectByHandle(object->Connect->PinToHandle, FILE_READ_DATA | FILE_WRITE_DATA,
+                                           AVS_TYPE_IMPORT(IoFileObjectType),
                                            irp->RequestorMode, (PVOID *)&object->Peer, NULL);
         if (!NT_SUCCESS(status)) return status;
         peer = WkAvsFromFile(object->Peer);
+        if (!peer && irp->RequestorMode != KernelMode) return STATUS_ACCESS_DENIED;
         if (peer && (peer->Type != AvsPin || peer->Public.Pin.DataFlow == live->DataFlow))
             return STATUS_NO_MATCH;
     }
@@ -1590,50 +1899,212 @@ typedef BOOLEAN (NTAPI *AVS_ACCESS_CHECK)(PSECURITY_DESCRIPTOR, PSECURITY_SUBJEC
 PVOID WkW120AvsAccessCheckRoutine(VOID);
 #endif
 
+#if defined(WK_AVS_VMM) || defined(WK_AVS_NATIVE) || defined(WK_AVS_TEST)
+/* Windows 95 and 98 have no subject security context, token or
+ * SeAccessCheck (the 98 family exports none). A program there has every
+ * right a program gets on the system: the XP caller it stands for is an
+ * interactive member of the local Administrators, a token of Everyone,
+ * LOCAL, INTERACTIVE, Authenticated Users, BUILTIN\Administrators and
+ * BUILTIN\Users with no privilege enabled (not SYSTEM: an XP program is
+ * not). The factory's descriptor is evaluated against that caller as XP's
+ * SeAccessCheck evaluates it: DACL in order, inherit-only ACEs skipped, ACE
+ * masks not mapped, the owner's implicit READ_CONTROL and WRITE_DAC, no DACL
+ * granting all, ACCESS_SYSTEM_SECURITY needing a privilege the caller does
+ * not hold. */
+#define AVS_SE_DACL_PRESENT   0x0004
+#define AVS_SE_SELF_RELATIVE  0x8000
+#define AVS_INHERIT_ONLY_ACE  0x08
+#define AVS_ACCESS_ALLOWED    0
+#define AVS_ACCESS_DENIED     1
+#define AVS_GENERIC_READ      0x80000000UL
+#define AVS_GENERIC_WRITE     0x40000000UL
+#define AVS_GENERIC_EXECUTE   0x20000000UL
+#define AVS_GENERIC_ALL       0x10000000UL
+#define AVS_MAXIMUM_ALLOWED   0x02000000UL
+#define AVS_SYSTEM_SECURITY   0x01000000UL
+#define AVS_READ_CONTROL      0x00020000UL
+#define AVS_WRITE_DAC         0x00040000UL
+#define AVS_FILE_READ         0x00120089UL     /* FILE_GENERIC_READ (wdm.h) */
+#define AVS_FILE_WRITE        0x00120116UL     /* FILE_GENERIC_WRITE */
+#define AVS_FILE_EXECUTE      0x001200A0UL     /* FILE_GENERIC_EXECUTE */
+#define AVS_FILE_ALL          0x001F01FFUL     /* FILE_ALL_ACCESS */
+#define AVS_STATUS_PRIVILEGE_NOT_HELD ((NTSTATUS)0xC0000061L)
+
+typedef struct { UCHAR Revision, Sbz1; USHORT Control; PVOID Owner, Group, Sacl, Dacl; } AVS_SD_ABSOLUTE;
+typedef struct { UCHAR Revision, Sbz1; USHORT Control; ULONG Owner, Group, Sacl, Dacl; } AVS_SD_RELATIVE;
+
+static const UCHAR avs9xSids[][16] = {
+    {1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0},                         /* S-1-1-0 Everyone */
+    {1, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0},                         /* S-1-2-0 LOCAL */
+    {1, 1, 0, 0, 0, 0, 0, 5, 4, 0, 0, 0},                         /* S-1-5-4 INTERACTIVE */
+    {1, 1, 0, 0, 0, 0, 0, 5, 11, 0, 0, 0},                        /* S-1-5-11 Authenticated Users */
+    {1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 2, 0, 0},         /* S-1-5-32-544 Administrators */
+    {1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x21, 2, 0, 0}          /* S-1-5-32-545 Users */
+};
+
+static BOOLEAN avs9xHasSid(const UCHAR *sid, ULONG room)
+{
+    ULONG i, j, length;
+    if (!sid || room < 8 || sid[0] != 1 || sid[1] > 15) return FALSE;
+    length = 8 + 4 * (ULONG)sid[1];
+    if (length > room) return FALSE;
+    for (i = 0; i < sizeof(avs9xSids) / sizeof(avs9xSids[0]); ++i) {
+        if (8 + 4 * (ULONG)avs9xSids[i][1] != length) continue;
+        for (j = 0; j < length && sid[j] == avs9xSids[i][j]; ++j) ;
+        if (j == length) return TRUE;
+    }
+    return FALSE;
+}
+
+static ACCESS_MASK avsMapFileGeneric(ACCESS_MASK mask)
+{
+    if (mask & AVS_GENERIC_READ) mask |= AVS_FILE_READ;
+    if (mask & AVS_GENERIC_WRITE) mask |= AVS_FILE_WRITE;
+    if (mask & AVS_GENERIC_EXECUTE) mask |= AVS_FILE_EXECUTE;
+    if (mask & AVS_GENERIC_ALL) mask |= AVS_FILE_ALL;
+    return mask & ~(AVS_GENERIC_READ | AVS_GENERIC_WRITE | AVS_GENERIC_EXECUTE | AVS_GENERIC_ALL);
+}
+
+/* The owner and DACL of an absolute or self-relative descriptor: NULL when
+ * absent, *bad when a self-relative offset points into the header. The
+ * descriptor is the minidriver's own kernel memory, trusted as XP's
+ * SeAccessCheck trusts it (no length goes with it). */
+static const UCHAR *avsSdPart(const UCHAR *sd, BOOLEAN dacl, BOOLEAN *bad)
+{
+    USHORT control = ((const AVS_SD_ABSOLUTE *)sd)->Control;
+    if (control & AVS_SE_SELF_RELATIVE) {
+        const AVS_SD_RELATIVE *r = (const AVS_SD_RELATIVE *)sd;
+        ULONG offset = dacl ? r->Dacl : r->Owner;
+        if (!offset) return NULL;
+        if (offset < sizeof(*r)) {
+            *bad = TRUE;
+            return NULL;
+        }
+        return sd + offset;
+    }
+    return (const UCHAR *)(dacl ? ((const AVS_SD_ABSOLUTE *)sd)->Dacl : ((const AVS_SD_ABSOLUTE *)sd)->Owner);
+}
+
+NTSTATUS WkAvsCheck9xAccess(PSECURITY_DESCRIPTOR descriptor, ACCESS_MASK desired, ACCESS_MASK *result)
+{
+    const UCHAR *sd = descriptor, *dacl, *owner, *ace, *end;
+    ACCESS_MASK granted = 0, denied = 0, remaining;
+    BOOLEAN maximum, bad = FALSE;
+    ULONG count, i;
+    USHORT size;
+    *result = 0;
+    if (!sd || sd[0] != 1) return STATUS_ACCESS_DENIED;
+    desired = avsMapFileGeneric(desired);
+    if (!desired) return STATUS_ACCESS_DENIED;
+    if (desired & AVS_SYSTEM_SECURITY) return AVS_STATUS_PRIVILEGE_NOT_HELD;
+    maximum = (desired & AVS_MAXIMUM_ALLOWED) != 0;
+    desired &= ~AVS_MAXIMUM_ALLOWED;
+    dacl = ((const AVS_SD_ABSOLUTE *)sd)->Control & AVS_SE_DACL_PRESENT ? avsSdPart(sd, TRUE, &bad) : NULL;
+    if (bad) return STATUS_ACCESS_DENIED;
+    if (!dacl) {
+        *result = maximum ? desired | AVS_FILE_ALL : desired;
+        return STATUS_SUCCESS;
+    }
+    owner = avsSdPart(sd, FALSE, &bad);
+    if (owner && avs9xHasSid(owner, 8 + 4 * 15)) granted = AVS_READ_CONTROL | AVS_WRITE_DAC;
+    size = *(const USHORT *)(dacl + 2);
+    count = *(const USHORT *)(dacl + 4);
+    if (dacl[0] < 2 || size < 8) return STATUS_ACCESS_DENIED;
+    remaining = desired & ~granted;
+    end = dacl + size;
+    for (ace = dacl + 8, i = 0; i < count; ++i, ace += size) {
+        ACCESS_MASK mask;
+        if ((ULONG)(end - ace) < 8) return STATUS_ACCESS_DENIED;
+        size = *(const USHORT *)(ace + 2);
+        if (size < 8 || size > (ULONG)(end - ace)) return STATUS_ACCESS_DENIED;
+        if (ace[1] & AVS_INHERIT_ONLY_ACE) continue;
+        if (ace[0] != AVS_ACCESS_ALLOWED && ace[0] != AVS_ACCESS_DENIED) continue;
+        if (size < 16 || !avs9xHasSid(ace + 8, (ULONG)size - 8)) continue;
+        mask = *(const ACCESS_MASK *)(ace + 4);
+        if (maximum) {
+            /* ACCESS_SYSTEM_SECURITY comes only from a privilege */
+            if (ace[0] == AVS_ACCESS_ALLOWED) granted |= mask & ~denied & ~AVS_SYSTEM_SECURITY;
+            else denied |= mask & ~granted;
+        } else if (ace[0] == AVS_ACCESS_ALLOWED) remaining &= ~mask;
+        else if (mask & remaining) return STATUS_ACCESS_DENIED;
+        if (!maximum && !remaining) break;
+    }
+    if (maximum) {
+        if ((desired & ~granted) || !granted) return STATUS_ACCESS_DENIED;
+        *result = granted;
+        return STATUS_SUCCESS;
+    }
+    if (remaining) return STATUS_ACCESS_DENIED;
+    *result = desired;
+    return STATUS_SUCCESS;
+}
+#endif
+
+/* XP SP3 ks.sys 0x1a0cf: a create from user mode on a named create item
+ * with a security descriptor is checked by SeAccessCheck against
+ * IO_SECURITY_CONTEXT.DesiredAccess, nothing previously granted, the file
+ * object generic mapping, UserMode; what it grants is added to the access
+ * state (0x20c23). */
 static NTSTATUS accessFactory(AVS_OBJECT *factory, PIRP irp, PIO_STACK_LOCATION stack)
 {
+    ACCESS_MASK granted = 0;
 #if !defined(WK_AVS_VMM) && !defined(WK_AVS_TEST)
-    PACCESS_STATE access;
-    ACCESS_MASK granted;
     NTSTATUS status;
+    PACCESS_STATE access;
     GENERIC_MAPPING mapping = { FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS };
 #ifdef WK_AVS_NATIVE
     AVS_ACCESS_CHECK checkAccess;
 #endif
 #endif
-    if (!factory->CreateItem.SecurityDescriptor || irp->RequestorMode == KernelMode) return STATUS_SUCCESS;
-#if defined(WK_AVS_VMM) || defined(WK_AVS_TEST)
-    (void)stack;
-    /* WINWDM's VMM I/O manager has no security subject or ACL evaluator. */
-    return STATUS_ACCESS_DENIED;
-#else
+    if (!factory->CreateItem.SecurityDescriptor || irp->RequestorMode == KernelMode ||
+        !factory->CreateItem.ObjectClass.Length) return STATUS_SUCCESS;
     if (!stack->Parameters.Create.SecurityContext) return STATUS_ACCESS_DENIED;
-    access = stack->Parameters.Create.SecurityContext->AccessState;
-    if (!access) return STATUS_ACCESS_DENIED;
-#ifdef WK_AVS_NATIVE
-    /* The 98 family has no SeAccessCheck export. */
-    checkAccess = (AVS_ACCESS_CHECK)WkW120AvsAccessCheckRoutine();
-    if (!checkAccess) return STATUS_ACCESS_DENIED;
-    checkAccess(factory->CreateItem.SecurityDescriptor, &access->SubjectSecurityContext, FALSE,
+#if defined(WK_AVS_VMM) || defined(WK_AVS_TEST)
+    /* Windows 95: no access state; the 9x caller (above). */
+    return WkAvsCheck9xAccess(factory->CreateItem.SecurityDescriptor,
+                              stack->Parameters.Create.SecurityContext->DesiredAccess, &granted);
 #else
+    access = stack->Parameters.Create.SecurityContext->AccessState;
+#ifdef WK_AVS_NATIVE
+    /* The 98 family has no SeAccessCheck export: the 9x caller. Where the
+     * system has it, a create without an access state is refused. */
+    checkAccess = (AVS_ACCESS_CHECK)WkW120AvsAccessCheckRoutine();
+    if (checkAccess && !access) return STATUS_ACCESS_DENIED;
+    if (!checkAccess) {
+        status = WkAvsCheck9xAccess(factory->CreateItem.SecurityDescriptor,
+                                    stack->Parameters.Create.SecurityContext->DesiredAccess, &granted);
+    } else
+        checkAccess(factory->CreateItem.SecurityDescriptor, &access->SubjectSecurityContext, FALSE,
+#else
+    if (!access) return STATUS_ACCESS_DENIED;
     SeAccessCheck(factory->CreateItem.SecurityDescriptor, &access->SubjectSecurityContext, FALSE,
 #endif
-                  access->RemainingDesiredAccess, access->PreviouslyGrantedAccess,
-                  NULL, &mapping, irp->RequestorMode, &granted, &status);
+                  stack->Parameters.Create.SecurityContext->DesiredAccess, 0,
+                  NULL, &mapping, UserMode, &granted, &status);
+    if (NT_SUCCESS(status) && access) {
+        access->PreviouslyGrantedAccess |= granted;
+        access->RemainingDesiredAccess &= ~(granted | MAXIMUM_ALLOWED);
+    }
     return status;
 #endif
 }
 
 static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp)
 {
-    AVS_OBJECT *device = referenceDevice(fdo), *object = NULL, *parent;
+    AVS_OBJECT *device = referenceDevice(fdo), *object = NULL, *parent, *creating, *outerCreating = NULL;
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     PFILE_OBJECT file = stack->FileObject;
     const UCHAR *allocator = NULL;
     AVS_REQUEST *request = NULL;
     NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
     if (!device) return WkAvsComplete(irp, STATUS_DELETE_PENDING);
-    WkAvsLock(&device->Control);
+    /* Qualification traces: what the system's I/O manager hands a create. */
+    WkAvsTraceValue("AVStream: create name bytes=0x", file ? file->FileName.Length : 0xffffffffUL);
+    WkAvsTraceValue("AVStream: create related file=0x", file ? (ULONG)(ULONG_PTR)file->RelatedFileObject : 0);
+    WkAvsTraceValue("AVStream: create RequestorMode=0x", (ULONG)irp->RequestorMode);
+    WkAvsTraceValue("AVStream: create stack flags=0x", (ULONG)stack->Flags);
+    WkAvsLockControl(&device->Control);
+    outerCreating = device->CreatingFactory;
     if (!WkAvsDeviceReady(device)) status = STATUS_DEVICE_NOT_READY;
     else if (!file || file->FsContext || file->FsContext2) status = STATUS_INVALID_PARAMETER;
     else if (file->RelatedFileObject) {
@@ -1663,6 +2134,10 @@ static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp)
         if (f) {
             status = accessFactory(f, irp, stack);
             if (NT_SUCCESS(status)) {
+                device->CreatingFactory = f;
+                WkAvsReference(f);
+            }
+            if (NT_SUCCESS(status)) {
                 object = newObject(AvsFilter, f);
                 status = object ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
                 if (object) object->Public.Filter.Descriptor = f->Public.Factory.FilterDescriptor;
@@ -1671,8 +2146,11 @@ static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp)
     }
     if (object) {
         AVS_OBJECT *filter = object->Filter;
-        WkAvsLock(&filter->Control);
-        if (object->Type == AvsPin) status = preparePin(object, irp);
+        WkAvsLockControl(&filter->Control);
+        if (object->Type == AvsPin) {
+            status = preparePin(object, irp);
+            WkAvsTraceValue("AVStream: pin create prepared NTSTATUS=0x", (ULONG)status);
+        }
         if (NT_SUCCESS(status)) {
             object->CloseReserve = WkAvsAllocateRequest();
             if (object->CloseReserve) request = WkAvsNewRequest(object, irp, finishCreate);
@@ -1700,21 +2178,36 @@ static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp)
                 status = WkAvsInitializeAllocator(object, &framing, irp->RequestorMode);
             }
         }
-        WkAvsUnlock(&filter->Control);
+        WkAvsUnlockControl(&filter->Control);
         WkAvsDereference(object);
     }
-    WkAvsUnlock(&device->Control);
+    creating = device->CreatingFactory != outerCreating ? device->CreatingFactory : NULL;
+    device->CreatingFactory = outerCreating;
+    WkAvsUnlockControl(&device->Control);
+    WkAvsTraceValue("AVStream: create dispatch NTSTATUS=0x", (ULONG)status);
+    status = request ? WkAvsReturnRequest(request, status) : WkAvsComplete(irp, status);
+    if (creating) {
+        /* XP drops the create's reference on the item when the factory's
+         * create returns (ks.sys 0x19fe4); a free asked for meanwhile
+         * completes then. */
+        WkAvsLockControl(&device->Control);
+        if (creating->FreeDeferred) {
+            creating->FreeDeferred = FALSE;
+            if (creating->Linked) removeFactory(creating);
+        }
+        WkAvsUnlockControl(&device->Control);
+        WkAvsDereference(creating);
+    }
     WkAvsDereference(device);
-    if (request) return WkAvsReturnRequest(request, status);
-    return WkAvsComplete(irp, status);
+    return status;
 }
 
 static VOID cleanFile(AVS_OBJECT *object)
 {
     AVS_TRACE(("host: AVStream clean object %p waiting for filter control\n", object));
-    WkAvsLock(&object->Filter->Control);
+    WkAvsLockControl(&object->Filter->Control);
     object->Cleaning = TRUE;
-    WkAvsUnlock(&object->Filter->Control);
+    WkAvsUnlockControl(&object->Filter->Control);
     WkAvsCloseClock(object);
     AVS_TRACE(("host: AVStream remove events object %p\n", object));
     WkAvsRemoveEvents(object);
@@ -1741,24 +2234,24 @@ static VOID cleanDevice(AVS_OBJECT *device)
         AVS_OBJECT *object;
         AVS_REQUEST *close = NULL;
         BOOLEAN opened = FALSE;
-        WkAvsLock(&device->Control);
+        WkAvsLockControl(&device->Control);
         object = firstFileLeaf(device);
         if (object) {
             WkAvsReference(object);
             opened = object->File != NULL;
         }
-        WkAvsUnlock(&device->Control);
+        WkAvsUnlockControl(&device->Control);
         if (!object) return;
         if (opened) {
             cleanFile(object);
             KeWaitForSingleObject(&object->Idle, Executive, KernelMode, FALSE, NULL);
-            WkAvsLock(&object->Filter->Control);
+            WkAvsLockControl(&object->Filter->Control);
             if (object->File && object->CloseReserve) {
                 close = object->CloseReserve;
                 object->CloseReserve = NULL;
                 WkAvsBindInternalClose(close, object, finishClose);
             }
-            WkAvsUnlock(&object->Filter->Control);
+            WkAvsUnlockControl(&object->Filter->Control);
             if (close) invokeClose(close);
         }
         /* A pending create rolls back. A close already claimed by the file
@@ -1771,6 +2264,7 @@ static VOID cleanDevice(AVS_OBJECT *device)
 static NTSTATUS NTAPI dispatchCleanup(PDEVICE_OBJECT fdo, PIRP irp)
 {
     AVS_OBJECT *object;
+    WkAvsTraceValue("AVStream: cleanup file=0x", (ULONG)(ULONG_PTR)IoGetCurrentIrpStackLocation(irp)->FileObject);
     AVS_TRACE(("host: AVStream cleanup dispatch enter FDO %p IRP %p file %p\n",
                fdo, irp, IoGetCurrentIrpStackLocation(irp)->FileObject));
     object = referenceFile(fdo, irp);
@@ -1785,24 +2279,32 @@ static NTSTATUS NTAPI dispatchCleanup(PDEVICE_OBJECT fdo, PIRP irp)
 static NTSTATUS finishClose(AVS_REQUEST *request, NTSTATUS status)
 {
     AVS_OBJECT *object = request->Object;
+    PFILE_OBJECT parentFile;
     /* Close has returned and its request still owns the pin and its storage.
      * Run bag callbacks before unlinking and outside device and filter control. */
     AVS_TRACE(("host: AVStream finish close object %p request %p status %08lx\n",
                object, request, (ULONG)status));
     WkAvsDrainBag(object);
     AVS_TRACE(("host: AVStream close object %p waiting for device control\n", object));
-    WkAvsLock(&object->Device->Control);
+    WkAvsLockControl(&object->Device->Control);
     AVS_TRACE(("host: AVStream close object %p waiting for filter control to unlink\n", object));
-    WkAvsLock(&object->Filter->Control);
+    WkAvsLockControl(&object->Filter->Control);
     AVS_TRACE(("host: AVStream close object %p unlink file %p\n", object, request->File));
     setFileContext(object, request->File, FALSE);
     object->File = NULL;
+    parentFile = object->ParentFile;
+    object->ParentFile = NULL;
     unlinkChild(object);
-    WkAvsUnlock(&object->Filter->Control);
-    WkAvsUnlock(&object->Device->Control);
+    WkAvsUnlockControl(&object->Filter->Control);
+    WkAvsUnlockControl(&object->Device->Control);
     AVS_TRACE(("host: AVStream close object %p release file reference\n", object));
     WkAvsDereference(object); /* file ownership */
     AVS_TRACE(("host: AVStream finish close exit request %p\n", request));
+    if (parentFile) {
+        /* Releasing the filter file can dispatch its close synchronously. */
+        WkAvsTraceValue("AVStream: pin close released filter file=0x", (ULONG)(ULONG_PTR)parentFile);
+        ObDereferenceObject(parentFile);
+    }
     return status;
 }
 
@@ -1851,20 +2353,20 @@ static NTSTATUS invokeClose(AVS_REQUEST *request)
      * protects the callback even after releasing the device mutex. */
     if (object->Type == AvsPin) {
         AVS_TRACE(("host: AVStream invoke close object %p waiting for device control\n", object));
-        WkAvsLock(&device->Control);
+        WkAvsLockControl(&device->Control);
         stop = device->Public.Device.Started && !device->Quiescing && !device->Removing && !device->Surprise;
         if (stop && !device->Controls++) KeResetEvent(&device->ControlIdle);
-        WkAvsUnlock(&device->Control);
+        WkAvsUnlockControl(&device->Control);
     }
     AVS_TRACE(("host: AVStream invoke close object %p waiting for filter control\n", object));
-    WkAvsLock(&object->Filter->Control);
+    WkAvsLockControl(&object->Filter->Control);
     if (stop) {
         stopClosingPin(object);
         /* Control rundown takes the device mutex. Drop filter control
          * first to keep the device-then-filter lock order. */
-        WkAvsUnlock(&object->Filter->Control);
+        WkAvsUnlockControl(&object->Filter->Control);
         WkAvsControlDone(device);
-        WkAvsLock(&object->Filter->Control);
+        WkAvsLockControl(&object->Filter->Control);
     }
     if (object->Type == AvsPin) {
         PKSPIN pin = &object->Public.Pin;
@@ -1885,7 +2387,7 @@ static NTSTATUS invokeClose(AVS_REQUEST *request)
         const KSFILTER_DISPATCH *d = filter->Descriptor->Dispatch;
         if (d && d->Close) status = d->Close(filter, request->Inner);
     } else if (object->Type == AvsAllocator) WkAvsCloseAllocator(object);
-    WkAvsUnlock(&object->Filter->Control);
+    WkAvsUnlockControl(&object->Filter->Control);
     AVS_TRACE(("host: AVStream invoke close returning request %p status %08lx\n", request, (ULONG)status));
     return WkAvsReturnRequest(request, status);
 }
@@ -1900,6 +2402,7 @@ static NTSTATUS NTAPI dispatchClose(PDEVICE_OBJECT fdo, PIRP irp)
     AVS_OBJECT *object;
     AVS_REQUEST *request;
     NTSTATUS status;
+    WkAvsTraceValue("AVStream: close file=0x", (ULONG)(ULONG_PTR)IoGetCurrentIrpStackLocation(irp)->FileObject);
     AVS_TRACE(("host: AVStream close dispatch enter FDO %p IRP %p file %p\n",
                fdo, irp, IoGetCurrentIrpStackLocation(irp)->FileObject));
     object = referenceFile(fdo, irp);
@@ -1911,10 +2414,10 @@ static NTSTATUS NTAPI dispatchClose(PDEVICE_OBJECT fdo, PIRP irp)
     }
     cleanFile(object);
     AVS_TRACE(("host: AVStream close dispatch object %p waiting for filter control\n", object));
-    WkAvsLock(&object->Filter->Control);
+    WkAvsLockControl(&object->Filter->Control);
     request = object->CloseReserve;
     if (!request) {
-        WkAvsUnlock(&object->Filter->Control);
+        WkAvsUnlockControl(&object->Filter->Control);
         AVS_TRACE(("host: AVStream close dispatch object %p waiting for unlink\n", object));
         KeWaitForSingleObject(&object->Unlinked, Executive, KernelMode, FALSE, NULL);
         WkAvsDereference(object);
@@ -1931,12 +2434,12 @@ static NTSTATUS NTAPI dispatchClose(PDEVICE_OBJECT fdo, PIRP irp)
         IoMarkIrpPending(irp);
         AVS_TRACE(("host: AVStream close dispatch deferred object %p request %p active %u children %u\n",
                    object, request, (ULONG)object->Active, (ULONG)!IsListEmpty(&object->Children)));
-        WkAvsUnlock(&object->Filter->Control);
+        WkAvsUnlockControl(&object->Filter->Control);
         WkAvsDereference(object);
         AVS_TRACE(("host: AVStream close dispatch exit pending\n"));
         return STATUS_PENDING;
     }
-    WkAvsUnlock(&object->Filter->Control);
+    WkAvsUnlockControl(&object->Filter->Control);
     WkAvsDereference(object);
     status = invokeClose(request);
     AVS_TRACE(("host: AVStream close dispatch exit status %08lx\n", (ULONG)status));

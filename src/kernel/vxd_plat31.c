@@ -41,6 +41,11 @@ static ULONG vmmVersion;                /* Get_VMM_Version's AH.AL, 0 before it 
 static BOOLEAN platformAsked;
 ULONG WkPlatKind(VOID) { return platformKind; }
 ULONG WkPlat31VmmVersion(VOID) { return vmmVersion; }
+BOOLEAN WkPlat31IsWindows95(VOID)
+{
+    ULONG version = WkPlat31VmmVersion();
+    return version >= 0x0400 && version < 0x040A;
+}
 static BOOLEAN win3x(VOID) { return platformKind == WK_PLATFORM_3X; }
 
 /* The V86 area of the image reads, reserved at Device_Init on VMM 3.x. */
@@ -70,9 +75,10 @@ ULONG WkPlat31ReadSettings(WK_PROFILE_FIRST first, WK_PROFILE_NEXT next, PULONG 
             ++taken;
         } else {
             ++*refused;
-            WkPlatDebug("WINWDM: a [WINWDM] Entry line was not taken: ");
-            WkPlatDebug(value);
-            WkPlatDebug("\r\n");
+            WkPlatDebugPair("WINWDM: a [WINWDM] Entry line was not taken: ",
+                "WINWDM: a [WINWDM] Entry line was not taken\r\n");
+            WkPlatDebugPort(value);
+            WkPlatDebugPort("\r\n");
         }
         value = next(value, WK_PLAT31_KEY);
     }
@@ -86,17 +92,22 @@ static ULONG wdmLevel = WK_WDM_IMPLEMENTED;
 static ULONG ndisCap;
 static BOOLEAN capsPublished;
 static ULONG bootIgnoreLevels;
-static BOOLEAN wdmOptedIn;
+static ULONG wdmOption;
+static BOOLEAN bootNdis6Disabled;
 
 ULONG WkPlat31WdmLevel(VOID) { return wdmLevel; }
 ULONG WkPlat31NdisCap(VOID) { return ndisCap; }
 
-ULONG WkPlat31WdmImplemented(BOOLEAN optedIn)
+ULONG WkPlat31WdmImplemented(ULONG option)
 {
-    return optedIn ? WK_WDM_IMPLEMENTED_OPTED : WK_WDM_IMPLEMENTED;
+    switch (option) {
+    case WK_WDM_IMPLEMENTED_600: return WK_WDM_IMPLEMENTED_600;
+    case WK_WDM_IMPLEMENTED_OPTED: return WK_WDM_IMPLEMENTED_OPTED;
+    default: return WK_WDM_IMPLEMENTED;
+    }
 }
 
-BOOLEAN WkPlat31WdmOptedIn(VOID) { return wdmOptedIn; }
+ULONG WkPlat31WdmOptedIn(VOID) { return wdmOption; }
 
 const WK_EXPORT *WkPlat31ApproximateTable(BOOLEAN optedIn, const WK_EXPORT *table)
 {
@@ -109,30 +120,42 @@ VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first)
     unsigned long value;
     PCSTR text;
     wdmLevel = WK_WDM_IMPLEMENTED;
-    wdmOptedIn = FALSE;
     ndisCap = 0;
     /* The opt-in first, so that WdmMaxLevel is judged against what the
      * option implements (record 0042, sections 3.1 and 3.2). */
     text = first(WK_PLAT31_SECTION, WK_PLAT31_WDM_OPTIN_KEY);
-    wdmOptedIn = (BOOLEAN)WkVerCapOptInIni(text, &notes);
+    wdmOption = (ULONG)WkVerCapOptInIniLevel(text, &notes);
     if (notes & WKVC_NOTE_NOT_UNDERSTOOD) {
-        WkPlatDebug("WINWDM: [WINWDM] WdmApproximate is not 0 or 1, ignored: ");
-        WkPlatDebug(text);
-        WkPlatDebug("\r\n");
-    } else if (wdmOptedIn && win3x()) {
+        WkPlatDebugPair("WINWDM: [WINWDM] WdmApproximate is not 0, 1 or 2, ignored: ",
+            "WINWDM: [WINWDM] WdmApproximate is not 0, 1 or 2, ignored\r\n");
+        WkPlatDebugPort(text);
+        WkPlatDebugPort("\r\n");
+    } else if (wdmOption && win3x()) {
         /* Windows 3.x's WDM 1.20 is release 2 (record 0042, section 3.1). */
-        wdmOptedIn = FALSE;
+        wdmOption = 0;
         WkPlatDebug("WINWDM: [WINWDM] WdmApproximate is ignored on Windows 3.x\r\n");
+    } else if (wdmOption == WK_WDM_IMPLEMENTED_600 && !WkPlat31IsWindows95()) {
+        wdmOption = 0;
+        WkPlatDebug("WINWDM: [WINWDM] WdmApproximate=2 is only available on Windows 95\r\n");
     }
     text = first(WK_PLAT31_SECTION, WK_PLAT31_WDM_CAP_KEY);
-    wdmLevel = WkVerCapFromText(WKVC_WDM, WkPlat31WdmImplemented(wdmOptedIn), text, &notes);
+    wdmLevel = WkVerCapFromText(WKVC_WDM, WkPlat31WdmImplemented(wdmOption), text, &notes);
+    /* Without the 6.00 option this spelling was unknown in v1.3. */
+    if (wdmOption != WK_WDM_IMPLEMENTED_600 && (notes & WKVC_NOTE_ABOVE) &&
+        WkVerCapParseText(WKVC_WDM, text, &value) && value == WK_WDM_IMPLEMENTED_600)
+        notes = WKVC_NOTE_NOT_UNDERSTOOD;
     if (notes & WKVC_NOTE_NOT_UNDERSTOOD) {
-        WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel is not 1.0, 1.05, 1.10 or 1.20, ignored: ");
-        WkPlatDebug(text);
-        WkPlatDebug("\r\n");
+        if (wdmOption == WK_WDM_IMPLEMENTED_600)
+            WkPlatDebugPair("WINWDM: [WINWDM] WdmMaxLevel is not 1.0, 1.05, 1.10, 1.20 or 6.00, ignored: ",
+                "WINWDM: [WINWDM] WdmMaxLevel is not 1.0, 1.05, 1.10, 1.20 or 6.00, ignored\r\n");
+        else
+            WkPlatDebugPair("WINWDM: [WINWDM] WdmMaxLevel is not 1.0, 1.05, 1.10 or 1.20, ignored: ",
+                "WINWDM: [WINWDM] WdmMaxLevel is not 1.0, 1.05, 1.10 or 1.20, ignored\r\n");
+        WkPlatDebugPort(text);
+        WkPlatDebugPort("\r\n");
     } else if (notes & WKVC_NOTE_ABOVE) {
         WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel is above the level reported here (");
-        WkPlatDebug(WkVerCapName(WKVC_WDM, WkPlat31WdmImplemented(wdmOptedIn)));
+        WkPlatDebug(WkVerCapName(WKVC_WDM, WkPlat31WdmImplemented(wdmOption)));
         WkPlatDebug("), ignored\r\n");
     } else if (notes & WKVC_NOTE_LOWERED) {
         WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel lowers the reported WDM level\r\n");
@@ -142,9 +165,10 @@ VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first)
         if (WkVerCapParseText(WKVC_NDIS, text, &value)) {
             ndisCap = (ULONG)value;
         } else {
-            WkPlatDebug("WINWDM: [WINWDM] NdisMaxLevel is not 5.0 or 5.1, ignored: ");
-            WkPlatDebug(text);
-            WkPlatDebug("\r\n");
+            WkPlatDebugPair("WINWDM: [WINWDM] NdisMaxLevel is not a supported NDIS level, ignored: ",
+                "WINWDM: [WINWDM] NdisMaxLevel is not a supported NDIS level, ignored\r\n");
+            WkPlatDebugPort(text);
+            WkPlatDebugPort("\r\n");
         }
     }
 }
@@ -182,6 +206,8 @@ VOID WkPlat95BootNdisLevels(PULONG cap, PULONG ignore)
     *ignore = bootIgnoreLevels;
 }
 
+BOOLEAN WkPlat95BootNdis6Disabled(VOID) { return bootNdis6Disabled; }
+
 VOID WkPlat31PublishCaps(VOID)
 {
     WK_HKEY key;
@@ -190,6 +216,7 @@ VOID WkPlat31PublishCaps(VOID)
     BOOLEAN captured = TRUE;
     if (capsPublished || platformKind == WK_PLATFORM_NONE) return;
     bootIgnoreLevels = 0;
+    bootNdis6Disabled = FALSE;
     error = ndisCap ? WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key)
                     : WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key);
     if (error == WK_ERROR_SUCCESS) {
@@ -202,6 +229,12 @@ VOID WkPlat31PublishCaps(VOID)
             captured = captureBootLevels(key);
             if (!ndisCap && error == WK_ERROR_SUCCESS && captured)
                 WkPlatDebug("WINWDM: stale NdisMaxLevel removed\r\n");
+        }
+        if (!win3x()) {
+            ULONG disabled = 0, type = 0, bytes = sizeof(disabled);
+            bootNdis6Disabled = WkPlatRegQueryValue(key, "WkNdis6Disabled", &type,
+                &disabled, &bytes) == WK_ERROR_SUCCESS && type == WK_INI31_TYPE_DWORD &&
+                bytes == sizeof(disabled) && disabled == 1;
         }
         if (!ndisCap && error == WK_ERROR_FILE_NOT_FOUND) error = WK_ERROR_SUCCESS;
         WkPlatRegCloseKey(key);
@@ -251,8 +284,9 @@ VOID WkPlat31Exit(VOID)
 VOID WkPlat31TestReset(VOID)
 {
     platformKind = WK_PLATFORM_NONE; platformAsked = FALSE; dosArea = 0;
-    wdmLevel = WK_WDM_IMPLEMENTED; ndisCap = 0; capsPublished = FALSE; wdmOptedIn = FALSE;
+    wdmLevel = WK_WDM_IMPLEMENTED; ndisCap = 0; capsPublished = FALSE; wdmOption = 0;
     bootIgnoreLevels = 0;
+    bootNdis6Disabled = FALSE;
 }
 #endif
 
@@ -296,6 +330,19 @@ VOID WkPlatDecommit(PVOID base, ULONG count)
 VOID WkPlatRelease(PVOID base)
 {
     if (base) WkVmmPageFree((ULONG)(ULONG_PTR)base, 0);
+}
+
+ULONG WK_CDECL WkVmmPageModifyPermissions(ULONG page, ULONG count, ULONG andFlags, ULONG orFlags);
+ULONG WK_CDECL WkVmmSupervisorWriteProtect(VOID);
+
+/* Windows 95 DDK VMM.H: _PageModifyPermissions and PC_WRITEABLE.
+ * A read-only PTE cannot constrain supervisor writes with CR0.WP clear. */
+BOOLEAN WkPlatProtectFrames(PVOID base, ULONG count, BOOLEAN writable)
+{
+    if (win3x() || !base || !count || (!writable && !WkVmmSupervisorWriteProtect()))
+        return FALSE;
+    return WkVmmPageModifyPermissions((ULONG)(ULONG_PTR)base >> 12, count, 0,
+        writable ? PC_WRITEABLE : 0) != 0xffffffffUL;
 }
 
 /* Scattered frames mapped at a range of their own. */
@@ -393,8 +440,8 @@ LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
         code[8] = 0;
         WkPlatDebug("WINWDM: VMM _RegOpenKey failed: ");
         WkPlatDebug(code);
-        WkPlatDebug(" ");
-        WkPlatDebug(subkey ? subkey : "");
+        WkPlatDebugPort(" ");
+        WkPlatDebugPort(subkey ? subkey : "");
         WkPlatDebug("\r\n");
     }
     return error;

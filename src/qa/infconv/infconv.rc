@@ -1,0 +1,12 @@
+/* infconv.rc - the icon and the manifest of INFCONV.EXE (design record 0111,
+ * section 10). Icon 1, the first, is the program's in the shell and the
+ * window's class icon, drawn by src/resources/infconvicons.py. The manifest:
+ * resource type 24 (RT_MANIFEST), name 1 (CREATEPROCESS_MANIFEST_RESOURCE_ID),
+ * which Windows XP and later read when the program starts and earlier
+ * systems do not. The build binds it with wrc from src.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+1 ICON "resources/infconv.ico"
+1 24 "qa/infconv/infconv.manifest"

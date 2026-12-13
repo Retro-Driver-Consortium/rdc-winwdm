@@ -23,6 +23,15 @@ static POBJECT_ATTRIBUTES expectedAttributes;
 KIRQL KeGetCurrentIrql(void) { return irql; }
 
 typedef VOID (NTAPI *TEST_APC)(PVOID, ULONG, LONG);
+static TEST_APC expectedApc;
+static NTSTATUS setRefusal;
+static PVOID expectedContext;
+
+static VOID NTAPI timerApc(PVOID context, ULONG low, LONG high)
+{
+    (void)context; (void)low; (void)high;
+    assert(0 && "the adapter must leave APC delivery to the kernel");
+}
 
 static NTSTATUS NTAPI create351(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
 {
@@ -35,10 +44,11 @@ static NTSTATUS NTAPI create351(PHANDLE result, ACCESS_MASK access, POBJECT_ATTR
 static NTSTATUS NTAPI set351(HANDLE handle, PLARGE_INTEGER due, TEST_APC apc,
     PVOID context, BOOLEAN wake, PBOOLEAN previous)
 {
-    assert(due->QuadPart == -100 && !apc && !context && !wake);
+    assert(due->QuadPart == -100 && apc == expectedApc && context == expectedContext && !wake);
     ++sets;
     if (handle != timer) return STATUS_INVALID_HANDLE;
-    *previous = TRUE;
+    if (setRefusal) return setRefusal;
+    if (previous) *previous = TRUE;
     return STATUS_SUCCESS;
 }
 
@@ -61,7 +71,11 @@ static void zones(void)
     assert(offsetof(WK_ZONE, BlockSize) == 8 && offsetof(WK_ZONE, TotalSegmentSize) == 12);
     memset(first, 0x5a, sizeof(first));
     memset(next, 0x5a, sizeof(next));
-    assert(wkExInitializeZone(&zone, 16, first, 25) == STATUS_SUCCESS);
+    memset(&zone, 0x5a, sizeof(zone));
+    saved = zone;
+    assert(wkExInitializeZone(&zone, 16, first, 25) == STATUS_INVALID_PARAMETER);
+    assert(!memcmp(&zone, &saved, sizeof(zone)) && first[0] == 0x5a);
+    assert(wkExInitializeZone(&zone, 16, first, 24) == STATUS_SUCCESS);
     assert(zone.TotalSegmentSize == 24 && zone.FreeList.Next == (WK_SINGLE *)(first + 8));
     assert(!((WK_ZONE_SEGMENT *)first)->Reserved && first[24] == 0x5a);
     saved = zone;
@@ -83,6 +97,7 @@ static void timers(void)
     HANDLE handle = (HANDLE)0x55;
     BOOLEAN previous = FALSE;
     due.QuadPart = -100;
+    assert(xpCreateTimer351(&handle, 2, NULL, (TIMER_TYPE)2) == STATUS_INVALID_PARAMETER_4);
     assert(xpCreateTimer351(&handle, 2, NULL, SynchronizationTimer) == STATUS_NOT_SUPPORTED);
     attributes.Attributes = OBJ_KERNEL_HANDLE;
     assert(xpCreateTimer351(&handle, 2, &attributes, NotificationTimer) == STATUS_NOT_SUPPORTED);
@@ -92,20 +107,31 @@ static void timers(void)
     assert(xpCreateTimer351(&handle, 2, &attributes, NotificationTimer) == STATUS_SUCCESS);
     assert(creates == 1 && handle == timer && attributes.Attributes == OBJ_CASE_INSENSITIVE);
     assert(xpSetTimer351(handle, &due, NULL, NULL, FALSE, 1, &previous) == STATUS_NOT_SUPPORTED);
-    assert(xpSetTimer351(handle, &due, NULL, NULL, TRUE, 0, &previous) == STATUS_NOT_SUPPORTED);
+    assert(xpSetTimer351(handle, &due, NULL, NULL, TRUE, -1, &previous) == STATUS_INVALID_PARAMETER_6);
     irql = DISPATCH_LEVEL;
     assert(xpSetTimer351(handle, &due, NULL, NULL, FALSE, 0, &previous) == STATUS_INVALID_DEVICE_STATE);
     assert(xpCreateTimer351(&handle, 2, NULL, NotificationTimer) == STATUS_INVALID_DEVICE_STATE);
     assert(!sets && !previous && creates == 1);
     irql = PASSIVE_LEVEL;
-    assert(xpSetTimer351(NULL, &due, NULL, NULL, FALSE, 0, &previous) == STATUS_INVALID_HANDLE);
+    assert(xpSetTimer351(NULL, &due, NULL, NULL, TRUE, 0, &previous) == STATUS_INVALID_HANDLE);
     assert(sets == 1 && !previous);
     assert(xpSetTimer351(handle, &due, NULL, NULL, FALSE, 0, &previous) == STATUS_SUCCESS);
     assert(sets == 2 && previous);
+    assert(xpSetTimer351(handle, &due, NULL, &attributes, FALSE, 0, NULL) == STATUS_SUCCESS);
+    expectedApc = timerApc;
+    expectedContext = &attributes;
+    previous = FALSE;
+    assert(xpSetTimer351(handle, &due, timerApc, &attributes, TRUE, 0, &previous) == STATUS_TIMER_RESUME_IGNORED);
+    assert(sets == 4 && previous);
+    setRefusal = (NTSTATUS)0xc0000022u;   /* native access denial */
+    previous = FALSE;
+    assert(xpSetTimer351(handle, &due, timerApc, &attributes, TRUE, 0, &previous) == setRefusal);
+    assert(sets == 5 && !previous);
+    setRefusal = 0;
     present = 0;
     assert(xpCreateTimer351(&handle, 2, NULL, NotificationTimer) == STATUS_NOT_SUPPORTED);
     assert(xpSetTimer351(handle, &due, NULL, NULL, FALSE, 0, &previous) == STATUS_NOT_SUPPORTED);
-    assert(creates == 1 && sets == 2 && handle == timer && previous);
+    assert(creates == 1 && sets == 5 && handle == timer && !previous);
 }
 
 static unsigned liveCalls, locked, callbacks;
@@ -148,6 +174,11 @@ static void xpReinitFree(void *block)
 #define xpReinitIrql KeGetCurrentIrql
 #define WK_KIT_LOAD
 #include "wdxpreinit.h"
+
+static void xpFlushReinit(void)
+{
+    xpFlushReinitFor(NULL, 0, FALSE);
+}
 
 static VOID NTAPI reinitialize(PDRIVER_OBJECT driver, PVOID context, ULONG count)
 {
@@ -257,7 +288,7 @@ static unsigned repeats;
 static VOID NTAPI repeat(PDRIVER_OBJECT driver, PVOID context, ULONG count)
 {
     assert(!locked && driver == &owner && !context && count == ++repeats);
-    xpQueueReinit(driver, repeat, NULL);
+    if (count < 40) xpQueueReinit(driver, repeat, NULL);
 }
 
 static NTSTATUS NTAPI repeatEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
@@ -267,16 +298,16 @@ static NTSTATUS NTAPI repeatEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     return STATUS_SUCCESS;
 }
 
-static void flushBound(void)
+static void flushRetries(void)
 {
     UNICODE_STRING path = {0};
     ownerExtension.Count = 0;
     assert(xpRunEntry(repeatEntry, &owner, &path) == STATUS_SUCCESS);
     assert(repeats == 1 && liveCalls == 1);
     xpFlushReinit();
-    assert(repeats == 17 && !liveCalls && !xpReinitScopes);
+    assert(repeats == 40 && !liveCalls && !xpReinitScopes);
     xpFlushReinit();
-    assert(repeats == 17 && !liveCalls);
+    assert(repeats == 40 && !liveCalls);
 }
 
 static unsigned scopedRepeats, outsideQueued, outsideCalls;
@@ -299,7 +330,7 @@ static VOID NTAPI scopedRepeat(PDRIVER_OBJECT driver, PVOID context, ULONG count
     UNICODE_STRING path = {0};
     assert(!locked && driver == &owner && !context && count == ++scopedRepeats);
     if (count == 1) assert(xpRunEntry(outsideEntry, &other, &path) == STATUS_SUCCESS);
-    xpQueueReinit(driver, scopedRepeat, NULL);
+    if (count < 40) xpQueueReinit(driver, scopedRepeat, NULL);
     if (count <= 2) assert(xpRunEntry(outsideEntry, &other, &path) == STATUS_SUCCESS);
 }
 
@@ -317,12 +348,12 @@ static void scopedFlush(void)
     ownerExtension.Count = otherExtension.Count = 0;
     assert(xpRunEntry(scopedEntry, &owner, &path) == STATUS_SUCCESS);
     assert(scopedRepeats == 1 && outsideQueued == 2 && !outsideCalls && liveCalls == 3);
-    xpFlushReinitFor(scope, 1);
-    assert(scopedRepeats == 17 && outsideQueued == 3 && !outsideCalls && liveCalls == 3);
-    xpFlushReinitFor(scope, 1);
-    assert(scopedRepeats == 17 && !outsideCalls && liveCalls == 3);
+    xpFlushReinitFor(scope, 1, FALSE);
+    assert(scopedRepeats == 40 && outsideQueued == 3 && !outsideCalls && liveCalls == 3);
+    xpFlushReinitFor(scope, 1, FALSE);
+    assert(scopedRepeats == 40 && !outsideCalls && liveCalls == 3);
     scope[0] = &other;
-    xpFlushReinitFor(scope, 1);
+    xpFlushReinitFor(scope, 1, FALSE);
     assert(outsideCalls == 3 && !liveCalls && !xpReinitScopes);
 }
 
@@ -388,15 +419,164 @@ static void dropPending(void)
     assert(isolatedCalls == 3 && !liveCalls);
 }
 
+static unsigned phaseCalls, otherPhaseCalls, startedDevices;
+
+static VOID NTAPI normalPhase(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    assert(!locked && irql == PASSIVE_LEVEL && entryReturning);
+    assert(driver == &owner && context == &phaseCalls);
+    assert(startedDevices == 2 && otherPhaseCalls >= 1);
+    assert(count == ++phaseCalls && count >= 41 && count <= 42);
+    if (count == 41) xpQueueReinit(driver, normalPhase, context);
+}
+
+static VOID NTAPI bootPhase(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    assert(!locked && irql == PASSIVE_LEVEL && entryReturning);
+    assert(driver == &owner && context == &phaseCalls);
+    assert(startedDevices == 2);
+    assert(count == ++phaseCalls && count <= 40);
+    if (count < 40) xpQueueBootReinit(driver, bootPhase, context);
+}
+
+static NTSTATUS NTAPI bothPhases(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    DRIVER_OBJECT noExtension = {0};
+    assert(driver == &owner && path && !phaseCalls && !entryReturning);
+    xpQueueBootReinit(NULL, bootPhase, &phaseCalls);
+    xpQueueBootReinit(&noExtension, bootPhase, &phaseCalls);
+    xpQueueBootReinit(driver, NULL, &phaseCalls);
+    xpQueueBootReinit(&other, bootPhase, &phaseCalls);
+    irql = DISPATCH_LEVEL;
+    xpQueueBootReinit(driver, bootPhase, &phaseCalls);
+    irql = PASSIVE_LEVEL;
+    rejectAllocation = 1;
+    xpQueueBootReinit(driver, bootPhase, &phaseCalls);
+    rejectAllocation = 0;
+    assert(!liveCalls);
+    xpQueueReinit(driver, normalPhase, &phaseCalls);
+    xpQueueBootReinit(driver, bootPhase, &phaseCalls);
+    assert(liveCalls == 2 && !phaseCalls);
+    entryReturning = 1;
+    return rejectEntry ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+}
+
+static VOID NTAPI laterBoot(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    assert(!locked && irql == PASSIVE_LEVEL && startedDevices == 2);
+    assert(driver == &other && !context && count == 1 && phaseCalls == 1);
+    ++otherPhaseCalls;
+}
+
+static VOID NTAPI laterNormal(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    assert(!locked && irql == PASSIVE_LEVEL && startedDevices == 2);
+    assert(driver == &other && !context && count == 2 && phaseCalls == 41);
+    ++otherPhaseCalls;
+    xpQueueBootReinit(driver, laterBoot, NULL);  /* The boot phase is over. */
+}
+
+static NTSTATUS NTAPI laterEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    assert(driver == &other && path && !phaseCalls && !startedDevices);
+    xpQueueReinit(driver, laterNormal, NULL);
+    xpQueueBootReinit(driver, laterBoot, NULL);
+    return STATUS_SUCCESS;
+}
+
+static void bootAndNormal(void)
+{
+    UNICODE_STRING path = {0};
+    PDRIVER_OBJECT drivers[] = {&owner, &other};
+    ownerExtension.Count = otherExtension.Count = 0;
+    xpQueueBootReinit(&owner, bootPhase, &phaseCalls);
+    assert(!liveCalls);
+    entryReturning = 0;
+    rejectEntry = 1;
+    xpBeginStartup();
+    assert(xpRunEntry(bothPhases, &owner, &path) == STATUS_UNSUCCESSFUL);
+    xpEndStartupFor(drivers, 2);
+    assert(!ownerExtension.Count && !phaseCalls && !liveCalls);
+    entryReturning = rejectEntry = 0;
+    xpBeginStartup();
+    assert(xpRunEntry(bothPhases, &owner, &path) == STATUS_SUCCESS);
+    assert(xpRunEntry(laterEntry, &other, &path) == STATUS_SUCCESS);
+    xpFlushBeforeStartFor(drivers, 2);
+    assert(!phaseCalls && !otherPhaseCalls && liveCalls == 4);
+    ++startedDevices;
+    assert(!phaseCalls && !otherPhaseCalls);
+    ++startedDevices;
+    xpEndStartupFor(drivers, 2);
+    assert(ownerExtension.Count == 42 && phaseCalls == 42 && !liveCalls);
+    assert(otherExtension.Count == 2 && otherPhaseCalls == 2);
+    ownerExtension.Count = phaseCalls = 0;
+    entryReturning = 0;
+    assert(xpRunTestEntry(bothPhases, &owner, &path) == STATUS_SUCCESS);
+    assert(ownerExtension.Count == 42 && phaseCalls == 42 && !liveCalls);
+}
+
+static unsigned deferredOrder;
+
+static VOID NTAPI deferredOrderCall(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    assert(!locked && count == 1 && driver == context);
+    assert(++deferredOrder == (driver == &owner ? 1 : 2));
+    assert(startedDevices == (driver == &owner ? 0 : 2));
+}
+
+static NTSTATUS NTAPI deferredOrderEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    assert(path && !deferredOrder && !startedDevices);
+    if (driver == &owner) xpQueueReinit(driver, deferredOrderCall, driver);
+    else xpQueueBootReinit(driver, deferredOrderCall, driver);
+    return STATUS_SUCCESS;
+}
+
+static void normalBeforeUnrelatedBoot(void)
+{
+    UNICODE_STRING path = {0};
+    ownerExtension.Count = otherExtension.Count = startedDevices = 0;
+    xpBeginStartup();
+    assert(xpRunEntry(deferredOrderEntry, &owner, &path) == STATUS_SUCCESS);
+    assert(xpRunEntry(deferredOrderEntry, &other, &path) == STATUS_SUCCESS);
+    xpFlushBeforeStartFor(NULL, 0);
+    assert(deferredOrder == 1 && liveCalls == 1);
+    startedDevices = 2;
+    xpEndStartupFor(NULL, 0);
+    assert(deferredOrder == 2 && !liveCalls);
+}
+
+static NTSTATUS NTAPI reloadEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    assert(path && !locked);
+    xpQueueBootReinit(driver, laterBoot, NULL);
+    assert(!liveCalls);
+    return STATUS_SUCCESS;
+}
+
+static void refuseLateBoot(void)
+{
+    UNICODE_STRING path = {0};
+    otherExtension.Count = 0;
+    xpEndStartupFor(NULL, 0);
+    assert(!xpReinitStartupDepth && !locked);
+    assert(xpRunEntry(reloadEntry, &other, &path) == STATUS_SUCCESS);
+    xpFlushReinit();
+    assert(!otherExtension.Count && !liveCalls);
+}
+
 int main(void)
 {
     zones();
     timers();
     startup();
     dependency();
-    flushBound();
+    flushRetries();
     scopedFlush();
     dropPending();
-    puts("wdxp_step9_test: startup order, scoped reinit and pass bounds, x86 zone bounds and NT 3.51 timer ABI passed");
+    bootAndNormal();
+    normalBeforeUnrelatedBoot();
+    refuseLateBoot();
+    puts("wdxp_step9_test: startup order, scoped boot and normal reinit, x86 zone bounds and NT 3.51 timer ABI passed");
     return 0;
 }

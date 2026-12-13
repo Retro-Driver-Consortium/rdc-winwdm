@@ -32,18 +32,23 @@ def selftest():
         directory = Path(temp)
         header_case(directory, "kernel/wdxpreinit.h", "if (scope) {",
                     "if (scope) { routine(driver, context, 1);")
+        header_case(directory, "kernel/wdxpreinit.h", "if (scope.BootAllowed || overlapping",
+                    "if (overlapping")
         header_case(directory, "kernel/wdxpzone.h", "at < used", "at + zone->BlockSize < used")
-        header_case(directory, "host/hxptimer.h", "if (wake || period || apc || context)",
-                    "(void)period; if (wake || apc || context)")
+        header_case(directory, "host/hxptimer.h", "if (period) return STATUS_NOT_SUPPORTED;", "(void)period;")
         subprocess.run([sys.executable, str(SRC / "installer/mkw120sys.py"),
                         "--out", str(directory)], capture_output=True, check=True)
+        generated = directory / "wkw120vxdlist.c"
+        subprocess.run([sys.executable, "-I", "-B", str(SRC / "installer/wkw120list.py"),
+                        str(generated)], check=True)
         kit = SRC / "qa/wkw120_host"
-        flags = ["-D_NTDDK_", "-DWKW120_TEST_HOOKS", "-DWK_AVS_QUALIFICATION",
+        flags = ["-D_NTDDK_", "-DWK_W120_REMOVE", "-DWKW120_TEST_HOOKS", "-DWK_W600_98", "-DWK_HOST_TEST", "-DWK_AVS_QUALIFICATION",
                  "-DWK_AVS_QEMU_MAP98", "-include", str(kit / "ntddk.h"),
                  "-I" + str(kit), "-I" + str(SRC / "include"), "-pthread"]
-        helpers = (directory / "wkw120tab.c", "kernel/wkw120opt.c", "kernel/wdmcpu.c",
-                   "kernel/wdxpversion.c", "kernel/wdmrtl.c", "kernel/wdmsvc.c", "kernel/wdmext.c",
-                   "kernel/wdmsd.c", "kernel/bitmap.c", "kernel/csq.c", "kernel/remove_lock.c",
+        helpers = (directory / "wkw120tab.c", generated, "kernel/wkw120mem.c", "kernel/wkw120opt.c", "kernel/wkw120mdl2k.c",
+                   "kernel/wkw120vxd.c", "kernel/wdm600.c", "kernel/wdmcpu.c",
+                   "kernel/wdxpversion.c", "kernel/wdmrtl.c", "kernel/wdmsvc.c", "kernel/wdmpower.c", "kernel/wdmext.c", "kernel/wdmrange.c",
+                   "kernel/wdmsd.c", "kernel/bitmap.c", "kernel/csq.c", "kernel/remove_lock.c", "kernel/wdremovedbg.c",
                    "kernel/memory.c", "host/hmathc.c")
         close = "    ZwClose(key);\n    return STATUS_SUCCESS;\n}"
         for label, original, altered, diagnostic in (

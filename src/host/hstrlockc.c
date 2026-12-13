@@ -20,7 +20,7 @@ static void tracePause(void)
     LARGE_INTEGER delay;
     delay.QuadPart = -1000000;  /* 100 ms in the test build; see ntddk.h's timed wait. */
     KeInitializeEvent(&event, NotificationEvent, FALSE);
-    KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &delay);
+    WhWaitForSingleObject(&event, Executive, KernelMode, FALSE, &delay);
 }
 #endif
 

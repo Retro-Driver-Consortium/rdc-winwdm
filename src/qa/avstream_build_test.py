@@ -19,10 +19,14 @@ from build_msvc import AVSTREAM_FIXTURES, main
 
 class QualificationBuild(unittest.TestCase):
     def build(self, argv, environ):
-        with patch.dict(os.environ, environ, clear=True), patch("build_msvc.Build") as build:
+        # The builder is mocked, so no image exists for the route receipts of the default build.
+        with patch.dict(os.environ, environ, clear=True), patch("build_msvc.Build") as build, \
+                patch("build_msvc.thread_output", lambda *args: contextlib.nullcontext()):
             with patch("build_msvc.os.path.isfile", return_value=True), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(main(["--msvc", ".", "--w2kddk", ".", "--nt4ddk", ".", *argv]), 0)
-            return build.call_args.args[0]
+            args = build.call_args.args[0]
+            build.return_value.check_peldr_images.assert_called_once_with(set(args.groups))
+            return args
 
     def rejected(self, argv, environ, message):
         output = io.StringIO()

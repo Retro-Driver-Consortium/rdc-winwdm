@@ -26,6 +26,7 @@ ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!ExAllocatePool
 ntoskrnl.exe!ExAllocatePoolWithQuota
 ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!ExRaiseStatus
 ntoskrnl.exe!ExInterlockedAddUlong
 ntoskrnl.exe!ExQueueWorkItem
 ntoskrnl.exe!IoAcquireCancelSpinLock
@@ -73,6 +74,7 @@ ntoskrnl.exe!KeNumberProcessors
 ntoskrnl.exe!KeQuerySystemTime
 ntoskrnl.exe!KeQueryTickCount
 ntoskrnl.exe!KeQueryTimeIncrement
+ntoskrnl.exe!KeReadStateTimer
 ntoskrnl.exe!KeReadStateEvent
 ntoskrnl.exe!KeReleaseMutex
 ntoskrnl.exe!KeReleaseSemaphore
@@ -81,12 +83,16 @@ ntoskrnl.exe!KeRemoveQueueDpc
 ntoskrnl.exe!KeResetEvent
 ntoskrnl.exe!KeSetEvent
 ntoskrnl.exe!KeSetTimer
+ntoskrnl.exe!KeWaitForMultipleObjects
 ntoskrnl.exe!KeWaitForSingleObject
 ntoskrnl.exe!MmAllocateContiguousMemory
+ntoskrnl.exe!MmAllocateNonCachedMemory
 ntoskrnl.exe!MmBuildMdlForNonPagedPool
 ntoskrnl.exe!MmFreeContiguousMemory
+ntoskrnl.exe!MmFreeNonCachedMemory
 ntoskrnl.exe!MmGetPhysicalAddress
 ntoskrnl.exe!MmIsAddressValid
+ntoskrnl.exe!MmMapIoSpace
 ntoskrnl.exe!MmMapLockedPages
 ntoskrnl.exe!MmProbeAndLockPages
 ntoskrnl.exe!MmUnlockPages
@@ -95,6 +101,7 @@ ntoskrnl.exe!ObDereferenceObject
 ntoskrnl.exe!ObQueryNameString
 ntoskrnl.exe!ObReferenceObjectByHandle
 ntoskrnl.exe!ObReferenceObjectByPointer
+ntoskrnl.exe!ProbeForWrite
 ntoskrnl.exe!PsCreateSystemThread
 ntoskrnl.exe!PsInitialSystemProcess
 ntoskrnl.exe!PsTerminateSystemThread
@@ -122,3 +129,6 @@ ntoskrnl.exe!ZwQueryKey
 ntoskrnl.exe!ZwQueryValueKey
 ntoskrnl.exe!ZwReadFile
 ntoskrnl.exe!ZwSetValueKey
+
+# Native KMDF boot route and owner protocol (design record 0101).
+ntoskrnl.exe!KeDelayExecutionThread

@@ -208,6 +208,26 @@ _WkvCancelTimeOut:
     pop esi
     ret
 
+%ifdef WKNWPA_TRACE
+; Keep one line together even if a callback interrupts the caller.
+global _WkvTraceWrite
+_WkvTraceWrite:
+    mov edx, [esp+4]
+    pushfd
+    cli
+.next:
+    mov al, [edx]
+    test al, al
+    jz .done
+    out 0E9h, al
+    inc edx
+    jmp .next
+.done:
+    popfd
+    ret
+    db "WKNWPA_TRACE", 0            ; installer/check_wpa.py rejects this build
+%endif
+
 ; ------------------------------------------------------------ NDIS.VXD, stdcall
 
 %macro NDISJMP 2

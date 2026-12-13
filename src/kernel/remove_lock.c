@@ -1,6 +1,7 @@
 /* Retail WDM remove-lock semantics. The baseline reference is held from
  * initialization to removal. The remover also supplies its own acquired tag. */
 #include "wdm_remove_lock.h"
+#include "wdremovedbg.h"
 #include "wkcc.h"
 
 /* A zero KSPIN_LOCK is unlocked on the supported x86 targets. This lock
@@ -77,10 +78,9 @@ static void waitEvent(PKEVENT event)
 VOID NTAPI IoInitializeRemoveLockEx(PIO_REMOVE_LOCK lock,ULONG poolTag,
     ULONG maxMinutes,ULONG highWatermark,ULONG size)
 {
-    (void)poolTag;
-    (void)maxMinutes;
-    (void)highWatermark;
-    (void)size;
+    if (!lock || (size != WK_REMOVE_RETAIL_SIZE && size != WK_REMOVE_CHECKED_SIZE))
+        return;
+    WkRemoveInitializeDebug(lock, size, poolTag, maxMinutes, highWatermark);
     lock->Common.Removed=FALSE;
     lock->Common.IoCount=1;
     initEvent(&lock->Common.RemoveEvent);
@@ -91,16 +91,14 @@ NTSTATUS NTAPI IoAcquireRemoveLockEx(PIO_REMOVE_LOCK lock,PVOID tag,
 {
     KIRQL irql;
     NTSTATUS status=STATUS_SUCCESS;
-    (void)tag;
-    (void)file;
-    (void)line;
-    (void)size;
     KeAcquireSpinLock(&accounting,&irql);
     if (lock->Common.Removed)
         status=STATUS_DELETE_PENDING;
     else
         ++lock->Common.IoCount;
     KeReleaseSpinLock(&accounting,irql);
+    if (status == STATUS_SUCCESS)
+        WkRemoveTrack(lock, size, tag, file, line);
     return status;
 }
 
@@ -108,8 +106,7 @@ VOID NTAPI IoReleaseRemoveLockEx(PIO_REMOVE_LOCK lock,PVOID tag,ULONG size)
 {
     KIRQL irql;
     BOOLEAN last;
-    (void)tag;
-    (void)size;
+    WkRemoveUntrack(lock, size, tag);
     KeAcquireSpinLock(&accounting,&irql);
     last=--lock->Common.IoCount==0;
     KeReleaseSpinLock(&accounting,irql);
@@ -120,12 +117,13 @@ VOID NTAPI IoReleaseRemoveLockAndWaitEx(PIO_REMOVE_LOCK lock,PVOID tag,ULONG siz
 {
     KIRQL irql;
     BOOLEAN wait;
-    (void)tag;
-    (void)size;
     KeAcquireSpinLock(&accounting,&irql);
     lock->Common.Removed=TRUE;
     lock->Common.IoCount-=2;
-    wait=lock->Common.IoCount!=0;
+    wait=lock->Common.IoCount>0;
     KeReleaseSpinLock(&accounting,irql);
     if (wait) waitEvent(&lock->Common.RemoveEvent);
+    /* XP SP3 IoReleaseRemoveLockAndWaitEx, RVAs 0x142c29-0x142c42:
+     * keep the remover's checked-size tracking block until the wait ends. */
+    WkRemoveUntrack(lock, size, tag);
 }

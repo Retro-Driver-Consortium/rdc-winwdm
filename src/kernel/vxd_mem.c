@@ -13,8 +13,18 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "vxd_host.h"
+#include "vxd_plat31.h"
 #include "wdxpzone.h"
 #include "wdmpages.h"
+int WkSehActive(void);
+VOID NTAPI WkExRaiseStatus(unsigned long status);
+PVOID NTAPI WkVxdMapIoSpace(PHYSICAL_ADDRESS, SIZE_T, MEMORY_CACHING_TYPE);
+VOID NTAPI WkVxdUnmapIoSpace(PVOID, SIZE_T);
+ULONG WkVxd95IoSpaceActive(PHYSICAL_ADDRESS, SIZE_T);
+PVOID NTAPI WkVxdAllocatePriorityPool(POOL_TYPE, SIZE_T, ULONG, ULONG);
+BOOLEAN WkVxdFreePriorityPool(PVOID, ULONG, BOOLEAN);
+BOOLEAN WkVxdPriorityPoolContains(ULONG_PTR);
+ULONG WK_CDECL WkVmmSupervisorWriteProtect(VOID);
 
 #define WK_PAGE 4096UL
 #define WK_PAGE_MASK (WK_PAGE - 1)
@@ -86,17 +96,64 @@ int WK_CDECL memcmp(const void *first, const void *second, size_t count)
 
 /* ------------------------------------------------------------- pool */
 
+typedef struct _WK_POOL_HEADER {
+    struct _WK_POOL_HEADER *Next;
+    PVOID Raw;
+} WK_POOL_HEADER;
+
+/* Track ownership without reading before a pointer from outside this pool.
+ * Such a pointer still goes to the VMM heap unchanged. */
+#define WK_POOL_BUCKETS 64
+static WK_POOL_HEADER *poolBlocks[WK_POOL_BUCKETS] = { 0 };
+
+static ULONG poolBucket(PVOID address)
+{
+    ULONG_PTR value = (ULONG_PTR)address;
+    return (ULONG)(((value >> 3) ^ (value >> 12)) & (WK_POOL_BUCKETS - 1));
+}
+
 PVOID WkPoolAllocate(SIZE_T bytes)
 {
-    if (!bytes || bytes > 0x7fffffffUL)
+    const SIZE_T extra = sizeof(WK_POOL_HEADER) + 7;
+    PVOID raw, address;
+    WK_POOL_HEADER *header;
+    ULONG bucket, token;
+
+    /* x86 WDM pool callers may use the low three pointer bits
+     * (ExAllocatePoolWithTag, Remarks). The VMM heap zeroes the payload. */
+    if (!bytes || bytes > 0x7fffffffUL - extra)
         return NULL;
-    return WkPlatAllocate((ULONG)bytes);
+    raw = WkPlatAllocate((ULONG)(bytes + extra));
+    if (!raw)
+        return NULL;
+    address = (PVOID)(((ULONG_PTR)raw + extra) & ~(ULONG_PTR)7);
+    header = (WK_POOL_HEADER *)((PUCHAR)address - sizeof(*header));
+    header->Raw = raw;
+    bucket = poolBucket(address);
+    token = WkPlatDisable();
+    header->Next = poolBlocks[bucket];
+    poolBlocks[bucket] = header;
+    WkPlatRestore(token);
+    return address;
 }
 
 VOID WkPoolFree(PVOID address)
 {
-    if (address)
-        WkPlatFree(address);
+    WK_POOL_HEADER **link, *header;
+    ULONG token;
+
+    if (!address)
+        return;
+    token = WkPlatDisable();
+    for (link = &poolBlocks[poolBucket(address)]; (header = *link) != NULL; link = &header->Next) {
+        if ((PUCHAR)header + sizeof(*header) == address) {
+            *link = header->Next;
+            address = header->Raw;
+            break;
+        }
+    }
+    WkPlatRestore(token);
+    WkPlatFree(address);
 }
 
 static PVOID NTAPI wkExAllocatePool(POOL_TYPE type, SIZE_T bytes)
@@ -119,23 +176,30 @@ static PVOID NTAPI wkExAllocatePoolWithQuotaTag(POOL_TYPE type, SIZE_T bytes, UL
 
 static VOID NTAPI wkExFreePool(PVOID address)
 {
-    WkPoolFree(address);
+    if (!WkVxdFreePriorityPool(address, 0, FALSE)) WkPoolFree(address);
 }
 
 static VOID NTAPI wkExFreePoolWithTag(PVOID address, ULONG tag)
 {
-    (void)tag;
-    WkPoolFree(address);
+    if (!WkVxdFreePriorityPool(address, tag, TRUE)) WkPoolFree(address);
 }
 
 /* ------------------------------------------------------------ zones */
+
+/* XP accepts trailing bytes in the initial segment (record 0094). */
+static NTSTATUS NTAPI vmmExInitializeZone(WK_ZONE *zone, ULONG blockSize, PVOID segment, ULONG bytes)
+{
+    return WkPlat31IsWindows95() ? initializeZone(zone, blockSize, segment, bytes) :
+        wkExInitializeZone(zone, blockSize, segment, bytes);
+}
 
 /* One processor: masking is the whole lock, as for the backend's spin locks. */
 static NTSTATUS NTAPI wkExInterlockedExtendZone(WK_ZONE *zone, PVOID segment, ULONG bytes, PVOID lock)
 {
     ULONG token = WkPlatDisable();
     NTSTATUS status = STATUS_INVALID_PARAMETER;
-    if (zone && bytes >= sizeof(WK_ZONE_SEGMENT) &&
+    if (WkPlat31IsWindows95()) status = wkExExtendZone(zone, segment, bytes);
+    else if (zone && bytes >= sizeof(WK_ZONE_SEGMENT) &&
         zone->BlockSize <= bytes - sizeof(WK_ZONE_SEGMENT) &&
         bytes <= 0xFFFFFFFFUL - zone->TotalSegmentSize &&
         NT_SUCCESS(wkExExtendZone(zone, segment, bytes)))
@@ -147,14 +211,16 @@ static NTSTATUS NTAPI wkExInterlockedExtendZone(WK_ZONE *zone, PVOID segment, UL
 
 /* ------------------------------------------------- contiguous memory */
 
-typedef struct {
+typedef struct _CONTIGUOUS {
     PVOID Address;
     ULONG Handle;
     SIZE_T Bytes;
     SIZE_T SpecifyBytes;
+    struct _CONTIGUOUS *Next;
 } CONTIGUOUS;
 
 static CONTIGUOUS contiguous[WK_CONTIGUOUS_SLOTS];
+static CONTIGUOUS *contiguous95;
 
 /* The highest frame whose every byte is at or below highest. */
 static ULONG lastFrame(ULONG highest)
@@ -169,22 +235,30 @@ static PVOID contiguousAllocate(SIZE_T bytes, ULONG lowest, ULONG highest, ULONG
 {
     ULONG pages, handle = 0, frame = 0, slot, token, firstPage, lastPage, align = 1, i, next;
     PVOID address;
-    if (!bytes || bytes > WK_MDL_MAX_PAGES * WK_PAGE || highest < WK_PAGE_MASK)
+    CONTIGUOUS *record;
+    BOOLEAN hosted95 = WkPlat31IsWindows95();
+    if (!bytes || bytes > 0xffffffffUL || highest < WK_PAGE_MASK ||
+        (!hosted95 && bytes > WK_MDL_MAX_PAGES * WK_PAGE))
         return NULL;
-    pages = (ULONG)((bytes + WK_PAGE_MASK) >> 12);
+    pages = (ULONG)(((bytes - 1) >> 12) + 1);
     firstPage = (lowest >> 12) + ((lowest & WK_PAGE_MASK) != 0);
     lastPage = lastFrame(highest);
     if (firstPage > lastPage || pages - 1 > lastPage - firstPage)
         return NULL;
-    token = WkPlatDisable();
-    for (slot = 0; slot < WK_CONTIGUOUS_SLOTS && contiguous[slot].Address; ++slot)
-        ;
-    if (slot < WK_CONTIGUOUS_SLOTS)
-        contiguous[slot].Address = (PVOID)1;  /* reserved while the pages are sought */
-    WkPlatRestore(token);
-    if (slot == WK_CONTIGUOUS_SLOTS) {
-        WkPlatDebug("WINWDM: contiguous memory table full\r\n");
-        return NULL;
+    if (hosted95) {
+        record = WkPoolAllocate(sizeof(*record));
+        if (!record) return NULL;
+    } else {
+        token = WkPlatDisable();
+        for (slot = 0; slot < WK_CONTIGUOUS_SLOTS && contiguous[slot].Address; ++slot)
+            ;
+        record = slot < WK_CONTIGUOUS_SLOTS ? &contiguous[slot] : NULL;
+        if (record) record->Address = (PVOID)1;  /* reserved while the pages are sought */
+        WkPlatRestore(token);
+        if (!record) {
+            WkPlatDebug("WINWDM: contiguous memory table full\r\n");
+            return NULL;
+        }
     }
     for (;;) {
         address = WkPlatAllocatePages(pages, firstPage, lastPage, align, &handle);
@@ -193,7 +267,7 @@ static PVOID contiguousAllocate(SIZE_T bytes, ULONG lowest, ULONG highest, ULONG
         /* Check the VMM's answer before giving it to a DMA client. */
         if (!WkPlatPageFrame(address, &frame) || frame < firstPage ||
             frame > lastPage || pages - 1 > lastPage - frame ||
-            (ULONG_PTR)address > (ULONG_PTR)-1 - (pages * WK_PAGE - 1) ||
+            (ULONG_PTR)address > (ULONG_PTR)-1 - ((ULONG_PTR)(pages - 1) * WK_PAGE + WK_PAGE_MASK) ||
             ((ULONG_PTR)address & WK_PAGE_MASK) || (frame & (align - 1))) {
             WkPlatFreePages(handle);
             address = NULL;
@@ -218,11 +292,19 @@ static PVOID contiguousAllocate(SIZE_T bytes, ULONG lowest, ULONG highest, ULONG
         while (align < pages)
             align <<= 1;
     }
+    if (hosted95 && !address) {
+        WkPoolFree(record);
+        return NULL;
+    }
     token = WkPlatDisable();
-    contiguous[slot].Handle = address ? handle : 0;
-    contiguous[slot].Bytes = address ? bytes : 0;
-    contiguous[slot].SpecifyBytes = address && specify ? bytes : 0;
-    contiguous[slot].Address = address;
+    record->Handle = address ? handle : 0;
+    record->Bytes = address ? bytes : 0;
+    record->SpecifyBytes = address && specify ? bytes : 0;
+    record->Address = address;
+    if (hosted95) {
+        record->Next = contiguous95;
+        contiguous95 = record;
+    }
     WkPlatRestore(token);
     if (!address)
         return NULL;
@@ -236,26 +318,45 @@ PVOID WkContiguousAllocate(SIZE_T bytes, ULONG highest, PULONG physical)
     return contiguousAllocate(bytes, 0, highest, 0, FALSE, physical);
 }
 
+PVOID WkContiguousAllocateBoundary(SIZE_T bytes, ULONG highest, ULONG boundary, PULONG physical)
+{
+    if (boundary && bytes > boundary) return NULL;
+    return contiguousAllocate(bytes, 0, highest, boundary, FALSE, physical);
+}
+
 static VOID contiguousFree(PVOID address, SIZE_T specifyBytes)
 {
     ULONG slot, handle = 0, token;
+    CONTIGUOUS **link, *record = NULL;
     BOOLEAN found = FALSE;
     if (!address || address == (PVOID)1)
         return;
     token = WkPlatDisable();
-    for (slot = 0; slot < WK_CONTIGUOUS_SLOTS; ++slot)
-        if (contiguous[slot].Address == address &&
-            (!specifyBytes || contiguous[slot].SpecifyBytes == specifyBytes)) {
-            handle = contiguous[slot].Handle;
-            contiguous[slot].Bytes = 0;
-            contiguous[slot].Address = NULL;
-            found = TRUE;
-            break;
-        }
+    if (WkPlat31IsWindows95()) {
+        for (link = &contiguous95; *link; link = &(*link)->Next)
+            if ((*link)->Address == address && (!specifyBytes || (*link)->SpecifyBytes == specifyBytes)) {
+                record = *link;
+                *link = record->Next;
+                handle = record->Handle;
+                found = TRUE;
+                break;
+            }
+    } else {
+        for (slot = 0; slot < WK_CONTIGUOUS_SLOTS; ++slot)
+            if (contiguous[slot].Address == address &&
+                (!specifyBytes || contiguous[slot].SpecifyBytes == specifyBytes)) {
+                handle = contiguous[slot].Handle;
+                contiguous[slot].Bytes = 0;
+                contiguous[slot].Address = NULL;
+                found = TRUE;
+                break;
+            }
+    }
     WkPlatRestore(token);
-    if (found)
+    if (found) {
         WkPlatFreePages(handle);
-    else
+        if (record) WkPoolFree(record);
+    } else
         WkPlatDebug("WINWDM: contiguous free of an unknown or mismatched allocation\r\n");
 }
 
@@ -322,14 +423,22 @@ static BOOLEAN NTAPI wkMmIsAddressValid(PVOID address)
     return WkPlatPageFrame((PVOID)((ULONG_PTR)address & ~(ULONG_PTR)WK_PAGE_MASK), &frame);
 }
 
-/* The present bit alone says nothing about future residency. Only publish
- * a positive answer for a live PG_SYS/PAGEFIXED allocation in this table. */
+/* A present PTE is not proof of nonpageable backing. Check the address
+ * against the ledgers of the resident allocations that WINWDM owns. */
 static BOOLEAN NTAPI wkMmIsNonPagedSystemAddressValid(PVOID address)
 {
     ULONG slot, token = WkPlatDisable();
     ULONG_PTR query = (ULONG_PTR)address;
     BOOLEAN valid = FALSE;
-    for (slot = 0; slot < WK_CONTIGUOUS_SLOTS; ++slot) {
+    CONTIGUOUS *record;
+    for (record = contiguous95; record; record = record->Next) {
+        ULONG_PTR base = (ULONG_PTR)record->Address;
+        if (query >= base && query - base < record->Bytes) {
+            valid = TRUE;
+            break;
+        }
+    }
+    for (slot = 0; !valid && slot < WK_CONTIGUOUS_SLOTS; ++slot) {
         ULONG_PTR base = (ULONG_PTR)contiguous[slot].Address;
         if (query >= base && query - base < contiguous[slot].Bytes) {
             valid = TRUE;
@@ -337,31 +446,123 @@ static BOOLEAN NTAPI wkMmIsNonPagedSystemAddressValid(PVOID address)
         }
     }
     WkPlatRestore(token);
-    return valid;
+    if (!valid) valid = WkVxdPriorityPoolContains(query);
+    return valid && wkMmIsAddressValid(address);
+}
+
+/* Windows 95 (record 0094): MmMapIoSpace reserves system pages and commits
+ * the device frames with _PageCommitPhys, so MmUnmapIoSpace gives both back.
+ * The 98 family and VMM 3.x keep the cache-typed mappings of wdxpcache.c. */
+typedef struct WK_IO95_MAPPING {
+    struct WK_IO95_MAPPING *Next;
+    PUCHAR Base;
+    ULONG Pages;
+    ULONG Physical;
+    SIZE_T Bytes;
+} WK_IO95_MAPPING;
+static WK_IO95_MAPPING *io95Mappings;
+
+static PVOID mapIoFrames(ULONG first, ULONG pages)
+{
+    ULONG i;
+    ULONG *frames;
+    PVOID linear;
+
+    frames = WkPoolAllocate(pages * sizeof(*frames));
+    if (!frames) return NULL;
+    for (i = 0; i < pages; ++i)
+        frames[i] = first + i;
+    linear = WkPlatReserve(pages);
+    if (linear && !WkPlatCommitFrames(linear, frames, pages)) {
+        WkPlatRelease(linear);          /* the commit helper rolled back the prefix */
+        linear = NULL;
+    }
+    WkPoolFree(frames);
+    return linear;
 }
 
 static PVOID NTAPI wkMmMapIoSpace(PHYSICAL_ADDRESS physical, SIZE_T bytes, MEMORY_CACHING_TYPE cache)
 {
-    ULONG base, offset;
-    ULONG_PTR span;
+    ULONG base, offset, pages, token;
+    ULONGLONG span;
     PUCHAR linear;
-    (void)cache;
-    if (physical.HighPart || physical.QuadPart < 0 || !bytes)
+    WK_IO95_MAPPING *mapping;
+    if (!WkPlat31IsWindows95())
+        return WkVxdMapIoSpace(physical, bytes, cache);
+    /* _PageCommitPhys uses the VMM's cache policy; an invalid type is refused. */
+    if (physical.HighPart || !bytes || bytes - 1 > 0xffffffffUL - physical.LowPart ||
+        (ULONG)cache > (ULONG)MmWriteCombined)
         return NULL;
     offset = physical.LowPart & WK_PAGE_MASK;
     base = physical.LowPart - offset;
-    span = ((ULONG_PTR)offset + bytes + WK_PAGE_MASK) & ~(ULONG_PTR)WK_PAGE_MASK;
+    span = ((ULONGLONG)offset + bytes + WK_PAGE_MASK) & ~(ULONGLONG)WK_PAGE_MASK;
     if (span > 0xffffffffUL || span - 1 > 0xffffffffUL - base)
         return NULL;
-    linear = WkPlatMapPhysical(base, (ULONG)span);
-    return linear ? linear + offset : NULL;
+
+    mapping = WkPoolAllocate(sizeof(*mapping));
+    if (!mapping) return NULL;
+    pages = (ULONG)span >> 12;
+    linear = mapIoFrames(base >> 12, pages);
+    if (!linear) {
+        WkPoolFree(mapping);
+        return NULL;
+    }
+
+    mapping->Base = linear;
+    mapping->Pages = pages;
+    mapping->Physical = physical.LowPart;
+    mapping->Bytes = bytes;
+    token = WkPlatDisable();
+    mapping->Next = io95Mappings;
+    io95Mappings = mapping;
+    WkPlatRestore(token);
+    return linear + offset;
 }
 
-/* Windows 95 cannot unmap what _MapPhysToLinear mapped (vxd_host.h). */
 static VOID NTAPI wkMmUnmapIoSpace(PVOID address, SIZE_T bytes)
 {
-    (void)address;
-    (void)bytes;
+    ULONG token;
+    WK_IO95_MAPPING **link, *mapping;
+    if (!address) return;
+    token = WkPlatDisable();
+    for (link = &io95Mappings; *link; link = &(*link)->Next) {
+        mapping = *link;
+        if (mapping->Base + (mapping->Physical & WK_PAGE_MASK) == address && mapping->Bytes == bytes)
+            break;
+    }
+    mapping = *link;
+    if (mapping) *link = mapping->Next;
+    WkPlatRestore(token);
+    if (!mapping) {
+        /* Not a Windows 95 mapping of this ledger: the cache-typed one's. */
+        WkVxdUnmapIoSpace(address, bytes);
+        return;
+    }
+    WkPlatDecommit(mapping->Base, mapping->Pages);
+    WkPlatRelease(mapping->Base);
+    WkPoolFree(mapping);
+}
+
+/* The Windows 95 ledger's part of MmIsIoSpaceActive (WDK 7.1 wdm.h: a
+ * LOGICAL for a physical byte interval); wdxpcache.c's covers the rest. */
+ULONG WkVxd95IoSpaceActive(PHYSICAL_ADDRESS start, SIZE_T bytes)
+{
+    ULONG token;
+    WK_IO95_MAPPING *mapping;
+    ULONGLONG end;
+    BOOLEAN active = FALSE;
+    if (start.HighPart || !bytes) return FALSE;
+    end = (ULONGLONG)start.LowPart + bytes;
+    token = WkPlatDisable();
+    for (mapping = io95Mappings; mapping; mapping = mapping->Next) {
+        if (mapping->Physical < end &&
+            start.LowPart < (ULONGLONG)mapping->Physical + mapping->Bytes) {
+            active = TRUE;
+            break;
+        }
+    }
+    WkPlatRestore(token);
+    return active;
 }
 
 /* ------------------------------------------------------------ MDLs */
@@ -405,14 +606,14 @@ PMDL NTAPI WvIoAllocateMdl(PVOID address, ULONG length, BOOLEAN secondary, BOOLE
 /* The records of design record 0040, section 3.6, each list walked and
  * changed with interrupts masked, the one processor's whole lock:
  *
- * the mapping of an MDL that MmAdvanceMdl moved on, kept from the first
- * advance of a mapped MDL to its unmap, which frees the mapping by the base
- * and page count mapLocked mapped, not by the moved address; */
+ * the mapping of an MDL, kept from map to unmap so advance can run
+ * without allocating and unmap can recover the original reservation; */
 typedef struct WK_ADVANCED_MAP {
     struct WK_ADVANCED_MAP *Next;
     PMDL Mdl;
-    PVOID Base;
+    PVOID Base, OriginalAddress;     /* the mapped pages; the address the map returned */
     ULONG Pages;
+    BOOLEAN Busy, MayBeReadOnly;
 } WK_ADVANCED_MAP;
 static WK_ADVANCED_MAP *advancedMaps;
 
@@ -423,6 +624,7 @@ typedef struct WK_RESERVATION {
     PUCHAR Base, Mapping;
     ULONG Pages, Tag, Mapped;
     PMDL Mdl;
+    BOOLEAN Busy, MayBeReadOnly;
     ULONG Frames[1];
 } WK_RESERVATION;
 static WK_RESERVATION *reservations;
@@ -445,21 +647,23 @@ static WK_ADVANCED_MAP *takeAdvancedMap(PMDL mdl)
     ULONG token = WkPlatDisable();
     for (link = &advancedMaps; *link; link = &(*link)->Next)
         if ((*link)->Mdl == mdl) {
-            found = *link;
-            *link = found->Next;
+            if (!(*link)->Busy) {
+                found = *link;
+                *link = found->Next;
+            }
             break;
         }
     WkPlatRestore(token);
     return found;
 }
 
-static BOOLEAN hasAdvancedMap(PMDL mdl)
+static BOOLEAN hasAdvancedMap(PMDL mdl, PVOID address)
 {
     WK_ADVANCED_MAP *m;
     BOOLEAN found = FALSE;
     ULONG token = WkPlatDisable();
     for (m = advancedMaps; m && !found; m = m->Next)
-        found = m->Mdl == mdl;
+        found = m->Mdl == mdl && (!address || m->OriginalAddress == address);
     WkPlatRestore(token);
     return found;
 }
@@ -487,26 +691,43 @@ static BOOLEAN pagesOfMdl(PMDL mdl)
     return found;
 }
 
+/* Marking a reservation busy keeps its record alive during VMM calls. */
+static VOID clearReservedMdl(WK_RESERVATION *record)
+{
+    PMDL mdl = record->Mdl;
+    ULONG token;
+    WkPlatDecommit(record->Base, record->Mapped);
+    token = WkPlatDisable();
+    record->Mapped = 0;
+    record->Mapping = NULL;
+    record->Mdl = NULL;
+    record->Busy = FALSE;
+    mdl->MdlFlags &= ~(MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL_HAS_BEEN_MAPPED);
+    mdl->MappedSystemVa = NULL;
+    WkPlatRestore(token);
+}
+
 static VOID unmapOwn(PMDL mdl)
 {
     WK_ADVANCED_MAP *moved;
     WK_RESERVATION *reserved;
     if (!(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA))
         return;
-    moved = takeAdvancedMap(mdl);
-    reserved = findReservation(NULL, mdl);
-    if (reserved) {
-        /* The range stays the reservation's; only its pages are taken out. */
-        WkPlatDebug("WINWDM: a reserved mapping unmapped other than by MmUnmapReservedMapping\r\n");
-        WkPlatDecommit(reserved->Base, reserved->Mapped);
-        reserved->Mapped = 0;
-        reserved->Mdl = NULL;
-    } else if (moved) {
-        WkPlatUnmapFrames(moved->Base, moved->Pages);
-    } else {
-        WkPlatUnmapFrames((PVOID)((ULONG_PTR)mdl->MappedSystemVa & ~(ULONG_PTR)WK_PAGE_MASK),
-            spanPages((ULONG_PTR)mdl->ByteOffset, mdl->ByteCount));
+    {
+        ULONG token = WkPlatDisable();
+        reserved = findReservation(NULL, mdl);
+        if (reserved && !reserved->Busy) reserved->Busy = TRUE;
+        else reserved = NULL;
+        WkPlatRestore(token);
     }
+    if (reserved) {
+        WkPlatDebug("WINWDM: a reserved mapping unmapped other than by MmUnmapReservedMapping\r\n");
+        clearReservedMdl(reserved);
+        return;
+    }
+    moved = takeAdvancedMap(mdl);
+    if (!moved) return;
+    WkPlatUnmapFrames(moved->Base, moved->Pages);
     WkPoolFree(moved);
     mdl->MdlFlags &= ~(MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL_HAS_BEEN_MAPPED);
     mdl->MappedSystemVa = NULL;
@@ -542,6 +763,8 @@ VOID NTAPI WvMmBuildMdlForNonPagedPool(PMDL mdl)
 {
     if (!fillFrames(mdl))
         WkPlatDebug("WINWDM: MmBuildMdlForNonPagedPool on a page not present\r\n");
+    else if (WkPlat31IsWindows95())
+        mdl->Process = NULL;
     mdl->MappedSystemVa = mdlVirtual(mdl);
     mdl->MdlFlags |= MDL_SOURCE_IS_NONPAGED_POOL;
 }
@@ -553,34 +776,120 @@ static VOID clearFrames(PMDL mdl)
         mdlFrames(mdl)[i] = 0;
 }
 
+/* ------------------------------------- the gateway's user windows */
+
+/* Record 0029, section 3.12. An MDL built from a window is marked by its
+ * Process (which NT sets to the locking process for a user lock and no
+ * driver interprets): the request, not the MDL, holds those pages. */
+static struct { PVOID Thread; const WK_USER_RANGE *Ranges; ULONG Count; } userWindows[WK_MEM_USER_WINDOWS];
+static UCHAR windowProcess;
+#define WK_WINDOW_PROCESS ((PVOID)&windowProcess)
+#define WK_SYSTEM_ARENA 0xC0000000UL
+
+BOOLEAN WkMemUserWindow(PVOID thread, const WK_USER_RANGE *ranges, ULONG count)
+{
+    ULONG i, free = WK_MEM_USER_WINDOWS;
+    if (!ranges) count = 0;
+    /* Only WINWDM threads, which do not preempt one another, set and read
+     * the windows (record 0029, section 3.1). */
+    for (i = 0; i < WK_MEM_USER_WINDOWS; ++i) {
+        if (userWindows[i].Thread == thread && thread) break;
+        if (!userWindows[i].Thread && free == WK_MEM_USER_WINDOWS) free = i;
+    }
+    if (i == WK_MEM_USER_WINDOWS) {
+        if (!count) return TRUE;
+        if (free == WK_MEM_USER_WINDOWS || !thread) return FALSE;
+        i = free;
+    }
+    userWindows[i].Thread = count ? thread : NULL;
+    userWindows[i].Ranges = count ? ranges : NULL;
+    userWindows[i].Count = count;
+    return TRUE;
+}
+
+static const WK_USER_RANGE *windowRange(ULONG_PTR start, ULONG bytes, BOOLEAN write)
+{
+    PVOID thread = WkSchedCurrentThread();
+    ULONG i, j;
+    if (!thread) return NULL;
+    for (i = 0; i < WK_MEM_USER_WINDOWS; ++i) {
+        if (userWindows[i].Thread != thread) continue;
+        for (j = 0; j < userWindows[i].Count; ++j) {
+            const WK_USER_RANGE *r = &userWindows[i].Ranges[j];
+            if (start >= r->User && start - r->User <= r->Bytes && bytes <= r->Bytes - (start - r->User) &&
+                (!write || r->Write))
+                return r;
+        }
+    }
+    return NULL;
+}
+
+/* The frames of a window MDL, read through the alias's pages. */
+static BOOLEAN windowFrames(PMDL mdl, ULONG_PTR alias)
+{
+    PPFN_NUMBER frames = mdlFrames(mdl);
+    ULONG pages = spanPages(mdl->ByteOffset, mdl->ByteCount), i, frame;
+    for (i = 0; i < pages; ++i) {
+        if (!WkPlatPageFrame((PVOID)(alias + i * WK_PAGE), &frame)) return FALSE;
+        frames[i] = frame;
+    }
+    return TRUE;
+}
+
 /* The pages are made present and locked through the VMM, then their frames
  * read. NT raises an exception for a page that cannot be, which its callers
  * catch with __try; there is no structured exception handling here, so the
  * failure is logged and the MDL marked WK_MDL_LOCK_FAILED, without
  * MDL_PAGES_LOCKED and with no frames, nothing held; mapping it or handing
  * it to a DMA adapter is then refused. */
-static VOID NTAPI wkMmProbeAndLockPages(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPERATION operation)
+BOOLEAN WkMmLockMdl(PMDL mdl, BOOLEAN write)
 {
     PVOID start = (PUCHAR)mdl->StartVa + mdl->ByteOffset;
-    (void)mode;
     mdl->MdlFlags &= ~WK_MDL_LOCK_FAILED;
+    if ((PVOID)mdl->Process == WK_WINDOW_PROCESS) mdl->Process = NULL;
     /* A device writes into the pages of IoWriteAccess and IoModifyAccess. */
-    if (!WkPlatLockPages(start, mdl->ByteCount, (BOOLEAN)(operation != IoReadAccess))) {
+    if (!WkPlatLockPages(start, mdl->ByteCount, write)) {
         clearFrames(mdl);
         mdl->MdlFlags |= WK_MDL_LOCK_FAILED;
         WkPlatDebug("WINWDM: MmProbeAndLockPages: a page cannot be locked\r\n");
-        return;
+        return FALSE;
     }
     if (!fillFrames(mdl)) {
         WkPlatUnlockPages(start, mdl->ByteCount);
         clearFrames(mdl);
         mdl->MdlFlags |= WK_MDL_LOCK_FAILED;
         WkPlatDebug("WINWDM: MmProbeAndLockPages: a page not present after locking\r\n");
-        return;
+        return FALSE;
     }
     mdl->MdlFlags |= MDL_PAGES_LOCKED;
-    if (operation != IoReadAccess)
+    if (write)
         mdl->MdlFlags |= MDL_WRITE_OPERATION;
+    return TRUE;
+}
+
+static VOID NTAPI wkMmProbeAndLockPages(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPERATION operation)
+{
+    PVOID start = (PUCHAR)mdl->StartVa + mdl->ByteOffset;
+    mdl->MdlFlags &= ~WK_MDL_LOCK_FAILED;
+    /* A program's address from a driver asking with UserMode: only inside
+     * the running thread's user window (record 0029, section 3.12); any
+     * other fails as NT's probe does. A system address keeps the lock below
+     * (a residual: NT raises an access violation there). */
+    if (mode == UserMode && (ULONG_PTR)start < WK_SYSTEM_ARENA) {
+        const WK_USER_RANGE *r = windowRange((ULONG_PTR)start, mdl->ByteCount, (BOOLEAN)(operation != IoReadAccess));
+        if (!r || !windowFrames(mdl, (r->Alias + ((ULONG_PTR)start - r->User)) & ~(ULONG_PTR)WK_PAGE_MASK)) {
+            clearFrames(mdl);
+            mdl->MdlFlags |= WK_MDL_LOCK_FAILED;
+            WkPlatDebug("WINWDM: MmProbeAndLockPages: a user range outside the caller's locked buffers\r\n");
+            return;
+        }
+        mdl->Process = WK_WINDOW_PROCESS;
+        mdl->MdlFlags |= MDL_PAGES_LOCKED;
+        if (operation != IoReadAccess)
+            mdl->MdlFlags |= MDL_WRITE_OPERATION;
+        return;
+    }
+    (void)WkMmLockMdl(mdl, (BOOLEAN)(operation != IoReadAccess));
 }
 
 /* Windows 95's system addresses are one space: a hosted driver's process is
@@ -597,16 +906,18 @@ static VOID NTAPI wkMmProbeAndLockProcessPages(PMDL mdl, PVOID process, KPROCESS
 static BOOLEAN probeLocked(PMDL mdl)
 {
     return (mdl->MdlFlags & MDL_PAGES_LOCKED) && !(mdl->MdlFlags & (MDL_PARTIAL | MDL_SOURCE_IS_NONPAGED_POOL)) &&
-        !pagesOfMdl(mdl);
+        !pagesOfMdl(mdl) && (PVOID)mdl->Process != WK_WINDOW_PROCESS;
 }
 
 /* Only what MmProbeAndLockPages locked is unlocked, by the MDL's span: an
  * MDL that MmAdvanceMdl moved on has had the pages it passed unlocked. */
-static VOID NTAPI wkMmUnlockPages(PMDL mdl)
+VOID NTAPI wkMmUnlockPages(PMDL mdl)
 {
     unmapOwn(mdl);
     if (probeLocked(mdl))
         WkPlatUnlockPages((PUCHAR)mdl->StartVa + mdl->ByteOffset, mdl->ByteCount);
+    if ((PVOID)mdl->Process == WK_WINDOW_PROCESS)
+        mdl->Process = NULL;
     mdl->MdlFlags &= ~(MDL_PAGES_LOCKED | MDL_WRITE_OPERATION);
 }
 
@@ -638,11 +949,13 @@ static VOID NTAPI wkIoBuildPartialMdl(PMDL source, PMDL target, PVOID address, U
     }
 }
 
-static PVOID mapLocked(PMDL mdl)
+PVOID WkMapLockedMdl(PMDL mdl)
 {
-    ULONG pages, i;
+    ULONG pages, i, token;
     ULONG *frames;
     PUCHAR linear;
+    WK_ADVANCED_MAP *map;
+    if (!mdl) return NULL;
     if (mdl->MdlFlags & WK_MDL_LOCK_FAILED) {
         WkPlatDebug("WINWDM: MmMapLockedPages refused: the MDL's pages were not locked\r\n");
         return NULL;
@@ -652,18 +965,32 @@ static PVOID mapLocked(PMDL mdl)
     if (!(mdl->MdlFlags & MDL_PAGES_LOCKED))
         return NULL;                           /* no frames to map */
     pages = spanPages(mdl->ByteOffset, mdl->ByteCount);
-    if (!pages)
+    if (!mdl->ByteCount || mdl->ByteOffset >= WK_PAGE ||
+        mdl->ByteCount > WK_MDL_MAX_PAGES * WK_PAGE ||
+        sizeof(*mdl) + pages * sizeof(PFN_NUMBER) > (ULONG)(USHORT)mdl->Size)
         return NULL;
     /* The MDL's frames are PFN_NUMBERs; the platform takes ULONGs. */
-    frames = WkPoolAllocate(pages * sizeof(ULONG));
-    if (!frames)
+    map = WkPoolAllocate(sizeof(*map) + pages * sizeof(ULONG));
+    if (!map)
         return NULL;
+    frames = (ULONG *)(map + 1);
     for (i = 0; i < pages; ++i)
         frames[i] = (ULONG)mdlFrames(mdl)[i];
     linear = WkPlatMapFrames(frames, pages);
-    WkPoolFree(frames);
-    if (!linear)
+    if (!linear) {
+        WkPoolFree(map);
         return NULL;
+    }
+    map->Mdl = mdl;
+    map->Base = linear;
+    map->OriginalAddress = linear + mdl->ByteOffset;
+    map->Pages = pages;
+    map->Busy = FALSE;
+    map->MayBeReadOnly = FALSE;
+    token = WkPlatDisable();
+    map->Next = advancedMaps;
+    advancedMaps = map;
+    WkPlatRestore(token);
     mdl->MappedSystemVa = linear + mdl->ByteOffset;
     mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
     if (mdl->MdlFlags & MDL_PARTIAL)
@@ -673,70 +1000,137 @@ static PVOID mapLocked(PMDL mdl)
 
 static PVOID NTAPI wkMmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode)
 {
-    (void)mode;
-    return mapLocked(mdl);
+    if (mode == KernelMode) return WkMapLockedMdl(mdl);
+    if (WkSehActive()) WkExRaiseStatus((unsigned long)STATUS_NOT_SUPPORTED);
+    return NULL;
 }
 
 static PVOID NTAPI wkMmMapLockedPagesSpecifyCache(PMDL mdl, KPROCESSOR_MODE mode,
     MEMORY_CACHING_TYPE cache, PVOID base, ULONG bugCheck, ULONG priority)
 {
-    (void)mode; (void)cache; (void)base; (void)bugCheck; (void)priority;
-    return mapLocked(mdl);
+    PVOID mapped = NULL;
+    (void)base;                    /* XP ignores RequestedAddress in kernel mode. */
+    (void)priority;
+    if (mode != KernelMode)
+        return wkMmMapLockedPages(mdl, mode);
+
+    /* XP SP3 RVAs 178f4 and 47a26: RAM keeps its cache attribute,
+     * while I/O PFNs use the requested type. Windows 95 DDK VMM.H
+     * provides no UC or WC physical commit. The legacy cache values
+     * 3, 4 and 5 translate to WB, UC and WC (XP RVA 7a6a8). */
+    if ((ULONG)cache <= 5 && mdl && WkIrql <= DISPATCH_LEVEL &&
+        (!(mdl->MdlFlags & MDL_IO_SPACE) || cache == MmCached || (ULONG)cache == 3))
+        mapped = WkMapLockedMdl(mdl);
+    if (!mapped && bugCheck && (!mdl || !(mdl->MdlFlags & MDL_MAPPING_CAN_FAIL)))
+        WkVxdBugCheck(0x3f);       /* NO_MORE_SYSTEM_PTES */
+    return mapped;
+}
+
+/* XP DDK wdm.h and XP SP3 RVA 5f85e: protect the current MDL
+ * span. The ledger retains the original span for eventual unmap. */
+static NTSTATUS NTAPI wkMmProtectMdlSystemAddress(PMDL mdl, ULONG protection)
+{
+    WK_ADVANCED_MAP *map;
+    WK_RESERVATION *reservation;
+    BOOLEAN writable, wp, *mayBeReadOnly;
+    NTSTATUS status = STATUS_NOT_SUPPORTED;
+    ULONG token, pages, ownedPages;
+    ULONG_PTR va, first, offset;
+    if (!mdl || !(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA))
+        return (NTSTATUS)0xc0000019L;  /* STATUS_NOT_MAPPED_VIEW */
+    switch (protection) {
+    case 2: case 0x20:                 /* PAGE_READONLY, PAGE_EXECUTE_READ */
+        writable = FALSE;
+        break;
+    case 4: case 0x40:                 /* PAGE_READWRITE, PAGE_EXECUTE_READWRITE */
+        writable = TRUE;
+        break;
+    case 1: case 0x10:                 /* PAGE_NOACCESS, PAGE_EXECUTE */
+        return STATUS_NOT_SUPPORTED;
+    default:
+        return (NTSTATUS)0xc0000045L;  /* STATUS_INVALID_PAGE_PROTECTION */
+    }
+    if (WkIrql > DISPATCH_LEVEL)
+        return STATUS_INVALID_PARAMETER;
+    wp = (BOOLEAN)(WkVmmSupervisorWriteProtect() != 0);
+    if (!writable && !wp)
+        return STATUS_NOT_SUPPORTED;
+    token = WkPlatDisable();
+    reservation = findReservation(NULL, mdl);
+    for (map = advancedMaps; map && map->Mdl != mdl; map = map->Next)
+        ;
+    if (!reservation && !map) {
+        WkPlatRestore(token);
+        return writable && !wp ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+    }
+    if (reservation ? reservation->Busy : map->Busy)
+        goto refused;
+    mayBeReadOnly = reservation ? &reservation->MayBeReadOnly : &map->MayBeReadOnly;
+    if (writable && !wp && !*mayBeReadOnly) {
+        WkPlatRestore(token);
+        return STATUS_SUCCESS;
+    }
+    va = (ULONG_PTR)mdl->MappedSystemVa;
+    first = va & ~(ULONG_PTR)WK_PAGE_MASK;
+    pages = spanPages(va, mdl->ByteCount);
+    ownedPages = reservation ? reservation->Mapped : map->Pages;
+    offset = (first - (ULONG_PTR)(reservation ? reservation->Base : map->Base)) >> 12;
+    if (!mdl->ByteCount || !pages || offset >= ownedPages || pages > ownedPages - offset)
+        goto refused;
+    if (reservation) reservation->Busy = TRUE;
+    else map->Busy = TRUE;
+    WkPlatRestore(token);
+    if (WkPlatProtectFrames((PVOID)first, pages, writable))
+        status = STATUS_SUCCESS;
+    token = WkPlatDisable();
+    if (status == STATUS_SUCCESS)
+        *mayBeReadOnly = !writable || (*mayBeReadOnly && pages != ownedPages);
+    if (reservation) reservation->Busy = FALSE;
+    else map->Busy = FALSE;
+refused:
+    WkPlatRestore(token);
+    return status;
 }
 
 static VOID NTAPI wkMmUnmapLockedPages(PVOID base, PMDL mdl)
 {
-    if ((mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) && base == mdl->MappedSystemVa)
+    if (mdl && (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) &&
+        (base == mdl->MappedSystemVa ||
+         (base && hasAdvancedMap(mdl, base))))
         unmapOwn(mdl);
 }
 
 /* ------------------------------------------------ WDM 1.20's MDLs */
 
-/* MmAdvanceMdl (XP wdm.h, 9657; design record 0040, section 3.6, question
- * 433). The contract, from Microsoft's published description of the routine
- * and not from a kit read here: the whole pages advanced past are unlocked
- * at once, and an advance past the end is refused with
- * STATUS_INVALID_PARAMETER_2. ByteOffset, StartVa, ByteCount and the frame
- * array are moved on by the bytes asked; where MmProbeAndLockPages locked
- * the pages, each page that leaves the MDL's span is unlocked, a page at a
- * time, a page only partly passed staying locked while bytes of it remain;
- * MmUnlockPages unlocks by the span, which no longer holds them, so none is
- * unlocked twice. A mapped MDL's MappedSystemVa is moved on with it; its own
- * mapping stays whole until its unmap, recorded here for it (unmapOwn). */
+/* XP DDK wdm.h:9657 and XP SP3 RVA 0x5f62e. Advancing to the end
+ * is refused. Release passed ordinary locks immediately. Keep the
+ * original mapping reservation for unmap even as the visible VA moves. */
 static NTSTATUS NTAPI wkMmAdvanceMdl(PMDL mdl, ULONG bytes)
 {
-    ULONG oldPages, newPages, passed, offset, count, i;
-    PPFN_NUMBER frames = mdlFrames(mdl);
-    if (bytes > mdl->ByteCount)
+    ULONG newPages, passed, offset, count, i;
+    PPFN_NUMBER frames;
+    if (!mdl) return STATUS_INVALID_PARAMETER;
+    frames = mdlFrames(mdl);
+    if (bytes >= mdl->ByteCount)
         return STATUS_INVALID_PARAMETER_2;
-    if ((mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) && !findReservation(NULL, mdl) && !hasAdvancedMap(mdl)) {
-        WK_ADVANCED_MAP *map = WkPoolAllocate(sizeof(WK_ADVANCED_MAP));
-        ULONG token;
-        if (!map)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        map->Mdl = mdl;
-        map->Base = (PVOID)((ULONG_PTR)mdl->MappedSystemVa & ~(ULONG_PTR)WK_PAGE_MASK);
-        map->Pages = spanPages(mdl->ByteOffset, mdl->ByteCount);
-        token = WkPlatDisable();
-        map->Next = advancedMaps;
-        advancedMaps = map;
-        WkPlatRestore(token);
-    }
-    /* The pages of the span; none for an empty one. */
-    oldPages = mdl->ByteCount ? spanPages(mdl->ByteOffset, mdl->ByteCount) : 0;
+    if (!bytes) return STATUS_SUCCESS;
+    if ((mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) && !findReservation(NULL, mdl) && !hasAdvancedMap(mdl, NULL))
+        return STATUS_NOT_SUPPORTED;
     offset = mdl->ByteOffset + bytes;
     passed = offset >> 12;
     count = mdl->ByteCount - bytes;
-    newPages = count ? spanPages(offset & WK_PAGE_MASK, count) : 0;
-    if (probeLocked(mdl))
-        for (i = 0; i < oldPages - newPages; ++i)
-            WkPlatUnlockPages((PUCHAR)mdl->StartVa + i * WK_PAGE, 1);
+    newPages = spanPages(offset & WK_PAGE_MASK, count);
+    if (passed && probeLocked(mdl) && !WkPlatTryUnlockPages(mdl->StartVa, passed * WK_PAGE))
+        return STATUS_UNSUCCESSFUL;
     for (i = 0; i < newPages; ++i)
         frames[i] = frames[i + passed];
     mdl->StartVa = (PUCHAR)mdl->StartVa + passed * WK_PAGE;
     mdl->ByteOffset = offset & WK_PAGE_MASK;
     mdl->ByteCount = count;
-    if (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL | MDL_PARENT_MAPPED_SYSTEM_VA))
+    /* XP DDK help describes the span only. XP SP3 tests MdlFlags bit 0
+     * before updating MappedSystemVa (RVAs 0x5f67f, 0x5f6a5, 0x5f6db).
+     * An inherited or pool VA stays put unless that bit is also set. */
+    if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)
         mdl->MappedSystemVa = (PUCHAR)mdl->MappedSystemVa + bytes;
     return STATUS_SUCCESS;
 }
@@ -758,10 +1152,11 @@ static PVOID NTAPI wkMmAllocateMappingAddress(SIZE_T bytes, ULONG tag)
     WK_RESERVATION *r;
     ULONG pages, token;
     PVOID base;
-    if (!bytes || bytes > WK_MDL_MAX_PAGES * WK_PAGE)
+    BOOLEAN hosted95 = WkPlat31IsWindows95();
+    if (!tag || !bytes || bytes > (hosted95 ? 0xffffffffUL - WK_PAGE_MASK : WK_MDL_MAX_PAGES * WK_PAGE))
         return NULL;
     pages = spanPages(0, bytes);
-    r = WkPoolAllocate(sizeof(WK_RESERVATION) + pages * sizeof(ULONG));
+    r = WkPoolAllocate(sizeof(*r) + (pages - 1) * sizeof(r->Frames[0]));
     if (!r)
         return NULL;
     base = WkPlatReserve(pages);
@@ -771,6 +1166,10 @@ static PVOID NTAPI wkMmAllocateMappingAddress(SIZE_T bytes, ULONG tag)
     }
     r->Base = base;
     r->Mapping = NULL;
+    r->Mdl = NULL;
+    r->Mapped = 0;
+    r->Busy = FALSE;
+    r->MayBeReadOnly = FALSE;
     r->Pages = pages;
     r->Tag = tag;
     token = WkPlatDisable();
@@ -783,25 +1182,23 @@ static PVOID NTAPI wkMmAllocateMappingAddress(SIZE_T bytes, ULONG tag)
 static VOID NTAPI wkMmFreeMappingAddress(PVOID base, ULONG tag)
 {
     WK_RESERVATION **link, *r = NULL;
+    const char *reason = "WINWDM: MmFreeMappingAddress of an address not reserved\r\n";
     ULONG token = WkPlatDisable();
     for (link = &reservations; *link; link = &(*link)->Next)
         if ((*link)->Base == base) {
-            r = *link;
-            if (r->Tag == tag && !r->Mapped)
+            if ((*link)->Tag != tag)
+                reason = "WINWDM: MmFreeMappingAddress refused: not the reservation's tag\r\n";
+            else if ((*link)->Mapped || (*link)->Busy)
+                reason = "WINWDM: MmFreeMappingAddress refused: an MDL is still mapped there\r\n";
+            else {
+                r = *link;
                 *link = r->Next;
+            }
             break;
         }
     WkPlatRestore(token);
     if (!r) {
-        WkPlatDebug("WINWDM: MmFreeMappingAddress of an address not reserved\r\n");
-        return;
-    }
-    if (r->Tag != tag) {
-        WkPlatDebug("WINWDM: MmFreeMappingAddress refused: not the reservation's tag\r\n");
-        return;
-    }
-    if (r->Mapped) {
-        WkPlatDebug("WINWDM: MmFreeMappingAddress refused: an MDL is still mapped there\r\n");
+        WkPlatDebug(reason);
         return;
     }
     WkPlatRelease(r->Base);
@@ -810,59 +1207,81 @@ static VOID NTAPI wkMmFreeMappingAddress(PVOID base, ULONG tag)
 
 static PVOID NTAPI wkMmMapLockedPagesWithReservedMapping(PVOID base, ULONG tag, PMDL mdl, MEMORY_CACHING_TYPE cache)
 {
-    WK_RESERVATION *r = findReservation(base, NULL);
-    ULONG pages, i;
+    WK_RESERVATION *r;
+    ULONG pages, i, token;
     BOOLEAN committed;
-    if (!r || r->Tag != tag) {
-        WkPlatDebug("WINWDM: MmMapLockedPagesWithReservedMapping refused: not a reservation of that tag\r\n");
-        return NULL;
-    }
-    if (cache != MmCached)
-        return NULL;
-    if (r->Mapped) {
-        WkPlatDebug("WINWDM: MmMapLockedPagesWithReservedMapping refused: the reservation is mapped\r\n");
-        return NULL;
-    }
-    /* Frames the MDL holds: locked or partial, not mapped already. */
-    if ((mdl->MdlFlags & WK_MDL_LOCK_FAILED) || !(mdl->MdlFlags & (MDL_PAGES_LOCKED | MDL_PARTIAL)) ||
-        (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL | MDL_PARTIAL_HAS_BEEN_MAPPED)))
+
+    if (!mdl || cache != MmCached || mdl->ByteOffset >= WK_PAGE ||
+        !mdl->ByteCount || mdl->ByteCount > WK_MDL_MAX_PAGES * WK_PAGE ||
+        (mdl->MdlFlags & WK_MDL_LOCK_FAILED) || !(mdl->MdlFlags & (MDL_PAGES_LOCKED | MDL_PARTIAL)) ||
+        (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL |
+                         MDL_PARTIAL_HAS_BEEN_MAPPED | MDL_PARENT_MAPPED_SYSTEM_VA)))
         return NULL;
     pages = spanPages(mdl->ByteOffset, mdl->ByteCount);
-    if (!pages || pages > r->Pages)
+    if (sizeof(*mdl) + pages * sizeof(PFN_NUMBER) > (ULONG)(USHORT)mdl->Size)
         return NULL;
-    /* Conversion storage belongs to the reservation: mapping must not
-     * require a fresh pool allocation to make forward progress. */
+    token = WkPlatDisable();
+    r = findReservation(base, NULL);
+    if (!r || r->Tag != tag || r->Mapped || r->Busy || pages > r->Pages) {
+        WkPlatRestore(token);
+        WkPlatDebug("WINWDM: MmMapLockedPagesWithReservedMapping refused by reservation\r\n");
+        return NULL;
+    }
+    r->Busy = TRUE;
+    WkPlatRestore(token);
+    /* Conversion storage belongs to the reservation, so mapping never
+     * needs to allocate pool or reserve virtual addresses. */
     for (i = 0; i < pages; ++i)
         r->Frames[i] = (ULONG)mdlFrames(mdl)[i];
     committed = WkPlatCommitFrames(r->Base, r->Frames, pages);
-    if (!committed)
+    token = WkPlatDisable();
+    r->Busy = FALSE;
+    if (!committed) {
+        WkPlatRestore(token);
         return NULL;
+    }
     r->Mapped = pages;
+    r->MayBeReadOnly = FALSE;
     r->Mdl = mdl;
     r->Mapping = r->Base + mdl->ByteOffset;
     mdl->MappedSystemVa = r->Mapping;
     mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
     if (mdl->MdlFlags & MDL_PARTIAL)
         mdl->MdlFlags |= MDL_PARTIAL_HAS_BEEN_MAPPED;
+    WkPlatRestore(token);
     return mdl->MappedSystemVa;
 }
 
 static VOID NTAPI wkMmUnmapReservedMapping(PVOID base, ULONG tag, PMDL mdl)
 {
+    ULONG token = WkPlatDisable();
     WK_RESERVATION *r = findReservation(NULL, mdl);
-    /* The address the map returned, or the reservation's base: both name
-     * the reservation's first page, as NT finds it by the page. */
-    if (!r || ((ULONG_PTR)base & ~(ULONG_PTR)WK_PAGE_MASK) != (ULONG_PTR)r->Base || r->Tag != tag || !r->Mapped || r->Mdl != mdl) {
+    if (!r || r->Busy || r->Tag != tag ||
+        (base != r->Base && base != r->Mapping && base != mdl->MappedSystemVa)) {
+        WkPlatRestore(token);
         WkPlatDebug("WINWDM: MmUnmapReservedMapping refused: not that tag's reservation with that MDL mapped\r\n");
         return;
     }
-    WkPlatDecommit(r->Base, r->Mapped);
-    r->Mapped = 0;
-    r->Mapping = NULL;
-    r->Mdl = NULL;
-    WkPoolFree(takeAdvancedMap(mdl));
-    mdl->MdlFlags &= ~(MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL_HAS_BEEN_MAPPED);
-    mdl->MappedSystemVa = NULL;
+    r->Busy = TRUE;
+    WkPlatRestore(token);
+    clearReservedMdl(r);
+}
+
+/* Keep one uncommitted system page resident as an inaccessible sentinel.
+ * Stage 2's start reserves it once, at PASSIVE_LEVEL; it stays for the life
+ * of the resident loader. */
+VOID WkVxd95BadPointerReserve(VOID)
+{
+    extern PVOID Wk600BadPointer;
+    if (!Wk600BadPointer) Wk600BadPointer = WkPlatReserve(1);
+}
+
+/* The import binds the cell, whatever the importer's IRQL. Without the
+ * reservation the name is refused, never bound to a NULL sentinel. */
+PVOID WkVxd95BadPointerAddress(VOID)
+{
+    extern PVOID Wk600BadPointer;
+    return Wk600BadPointer ? &Wk600BadPointer : NULL;
 }
 
 /* MmAllocatePagesForMdl, MmFreePagesFromMdl (XP wdm.h, 9748, 9757;
@@ -919,6 +1338,11 @@ static PMDL NTAPI wkMmAllocatePagesForMdl(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS
         WkPoolFree(record);
         return NULL;
     }
+    mdl->Next = NULL;
+    mdl->Process = NULL;
+    mdl->MappedSystemVa = NULL;
+    mdl->StartVa = NULL;
+    mdl->ByteOffset = 0;
     mdl->Size = (CSHORT)(sizeof(MDL) + want * sizeof(PFN_NUMBER));
     mdl->MdlFlags = MDL_PAGES_LOCKED;
     mdl->ByteCount = taken * WK_PAGE;
@@ -1021,6 +1445,7 @@ const WK_EXPORT WkMemoryExports[] = {
     { "MmMapLockedPagesSpecifyCache", (PVOID)wkMmMapLockedPagesSpecifyCache },
     { "MmUnmapLockedPages", (PVOID)wkMmUnmapLockedPages },
     { "MmAdvanceMdl", (PVOID)wkMmAdvanceMdl },
+    { "MmProtectMdlSystemAddress", (PVOID)wkMmProtectMdlSystemAddress },
     { "MmAllocateMappingAddress", (PVOID)wkMmAllocateMappingAddress },
     { "MmFreeMappingAddress", (PVOID)wkMmFreeMappingAddress },
     { "MmMapLockedPagesWithReservedMapping", (PVOID)wkMmMapLockedPagesWithReservedMapping },
@@ -1032,7 +1457,7 @@ const WK_EXPORT WkMemoryExports[] = {
     { "MmAllocateContiguousMemorySpecifyCache", (PVOID)wkMmAllocateContiguousMemorySpecifyCache },
     { "MmFreeContiguousMemory", (PVOID)wkMmFreeContiguousMemory },
     { "MmFreeContiguousMemorySpecifyCache", (PVOID)wkMmFreeContiguousMemorySpecifyCache },
-    { "ExInitializeZone", (PVOID)wkExInitializeZone },
+    { "ExInitializeZone", (PVOID)vmmExInitializeZone },
     { "ExExtendZone", (PVOID)wkExExtendZone },
     { "ExInterlockedExtendZone", (PVOID)wkExInterlockedExtendZone },
     { "MmMapIoSpace", (PVOID)wkMmMapIoSpace },
@@ -1062,5 +1487,6 @@ const WK_EXPORT WkMemoryExports[] = {
 
 const WK_EXPORT WkMemoryApproximateExports[] = {
     { "MmIsNonPagedSystemAddressValid", (PVOID)wkMmIsNonPagedSystemAddressValid },
+    { "ExAllocatePoolWithTagPriority", (PVOID)WkVxdAllocatePriorityPool },
     { NULL, NULL }
 };

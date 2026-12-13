@@ -136,6 +136,45 @@ int WkSehDispatch(WK_SEH_RECORD *record, void *context)
     return 0;
 }
 
+/* Apply the kernel-mode CONTEXT groups only after a handler continues.
+ * KeContextToTrapFrame uses 003E0FD7h in Windows 2000 (+2fa77h) and XP,
+ * 001E0FD7h in NT 3.51 and 4.0 (NT 4.0 +17939h), and 00060FD7h in NT 3.1
+ * (file offsets where given). NT forces DS/ES to flat data and GS to 0
+ * and accepts FS from the context. WINWDM keeps all its own selectors,
+ * including CS and SS, so IRETD stays within the original privilege level.
+ * Register offsets are from the DDK's i386 CONTEXT. */
+int WkSehDispatchContinue(WK_SEH_RECORD *record, void *context)
+{
+    enum {
+        GS = 0x8c / 4, DS = 0x98 / 4, EDI = 0x9c / 4,
+        EAX = WK_SEH_CONTEXT_EAX / 4, EBP = 0xb4 / 4,
+        EIP = WK_SEH_CONTEXT_EIP / 4, CS = 0xbc / 4, FLAGS = 0xc0 / 4,
+        ESP = WK_SEH_CONTEXT_ESP / 4, SS = 0xc8 / 4
+    };
+    unsigned int *c = context, saved[SS - GS + 1], i;
+
+    for (i = GS; i <= SS; ++i) saved[i - GS] = c[i];
+    if (!WkSehDispatch(record, context)) return 0;
+    if ((c[0] & 0x10001) == 0x10001) {
+        c[FLAGS] &= 0x003e0fd7;
+        /* At CPL 0, IRETD with VM set consumes a virtual-8086 frame
+         * (Intel SDM Vol. 2, IRET). Keep the three-word ring-0 return. */
+        c[FLAGS] &= ~0x00020000U;
+        if (c[ESP] < saved[ESP - GS]) WkSehInvalidContext(c[ESP], saved[ESP - GS], context);
+    } else {
+        c[EBP] = saved[EBP - GS];
+        c[EIP] = saved[EIP - GS];
+        c[ESP] = saved[ESP - GS];
+        c[FLAGS] = saved[FLAGS - GS];
+    }
+    if ((c[0] & 0x10002) != 0x10002)
+        for (i = EDI; i <= EAX; ++i) c[i] = saved[i - GS];
+    for (i = GS; i <= DS; ++i) c[i] = saved[i - GS];
+    c[CS] = saved[CS - GS];
+    c[SS] = saved[SS - GS];
+    return 1;
+}
+
 /* A raise that cannot be continued: dispatched, and with no handler that
  * takes it, the documented end (KeBugCheckEx 1Eh on the VMM backend). */
 void WkSehRaiseRecord(WK_SEH_RECORD *record)
@@ -145,14 +184,14 @@ void WkSehRaiseRecord(WK_SEH_RECORD *record)
 }
 
 /* RtlRaiseException's core, after wkseh.asm has captured the caller's
- * context: returns only to continue that context. */
+ * context: returns only with a sanitised continuation. */
 void __cdecl WkSehRaiseCore(WK_SEH_RECORD *record, void *context)
 {
-    record->Address = (void *)WkSehContextEip(context);
+    record->Address = (void *)(unsigned long)WkSehContextEip(context);
     /* With no chain of WINWDM's in FS (VMM 3.x, the segment refused, or
      * code the switch does not reach) FS:[0] is no chain to walk. */
     if (!WkSehActive()) WkSehUnhandled(record);
-    if (WkSehDispatch(record, context)) return;
+    if (WkSehDispatchContinue(record, context)) return;
     WkSehUnhandled(record);
 }
 
@@ -173,7 +212,7 @@ void __cdecl WkSehUnwindCore(WK_SEH_REG *target, WK_SEH_RECORD *given, void *con
     if (!record) {
         WkSehZero(&own, sizeof(own));
         own.Code = WK_STATUS_UNWIND;
-        own.Address = (void *)WkSehContextEip(context);
+        own.Address = (void *)(unsigned long)WkSehContextEip(context);
         record = &own;
     }
     record->Flags |= WK_SEH_UNWINDING;
@@ -253,7 +292,8 @@ void __stdcall WkExRaiseStatus(unsigned long status)
 extern unsigned long WkProbeLimit;     /* the host test's: its own buffers lie above C0000000h */
 #define WK_PROBE_LIMIT WkProbeLimit
 #else
-#define WK_PROBE_LIMIT 0xC0000000UL
+#include "wdxp9x.h"
+#define WK_PROBE_LIMIT WK_9X_USER_PROBE
 #endif
 
 static void probeRange(const void *address, unsigned long length, unsigned long alignment)

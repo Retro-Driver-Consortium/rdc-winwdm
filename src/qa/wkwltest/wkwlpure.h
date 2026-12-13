@@ -164,6 +164,7 @@ typedef struct {
     WKWL_U8 Mcast[WKWL_MCAST_MAX][6];
     WKWL_U8 DesiredBssid[6];
     int BssidSet;                   /* a BSSID other than the broadcast address was set */
+    char NetworkSsids[WKWL_NETS][33];
     WKWL_U8 Ssid[32];               /* the last SSID set */
     WKWL_U32 SsidLength;
     int Associated, Net;            /* the network joined, an index of the table */
@@ -180,7 +181,6 @@ typedef struct {
 } WKWL_STATE;
 
 typedef struct {
-    const char *Ssid;
     WKWL_U8 Bssid[6];
     WKWL_U32 Kind;                  /* WKWL_NET_ */
     int Rssi;
@@ -196,7 +196,7 @@ typedef struct {
 #define WKWL_NET_WEP        6u
 
 const WKWL_NET *WkwlNet(WKWL_U32 index);
-void WkwlInit(WKWL_STATE *s, const WKWL_U8 address[6]);
+void WkwlInit(WKWL_STATE *s, const WKWL_U8 address[6], const char ssids[WKWL_NETS][33]);
 /* An OID request. Answers an NDIS status; *done is the bytes written or read,
  * *needed the bytes the OID needs where the buffer is too short. */
 WKWL_U32 WkwlQuery(WKWL_STATE *s, WKWL_U32 oid, WKWL_U8 *buf, WKWL_U32 length, WKWL_U32 *done, WKWL_U32 *needed);

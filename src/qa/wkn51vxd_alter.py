@@ -16,6 +16,39 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1]
 ALTERED = (
+    ("omit the SE delegate result", "        seListener(node, WK51_CONFIG_REMOVE_RESULT, result);",
+     "        (void)seListener;"),
+    ("wrap unqualified devnodes", "        if (wkN51RoutedNodes[i] == node) return i;",
+     "        if (wkN51RoutedNodes[i] == node || wkN51RoutedNodes[i] == 3) return i;"),
+    ("read the class during registration", "    unsigned long node = frame[1], address = frame[2];",
+     "    unsigned long node = frame[1], address = frame[2]; (void)wkN51NetDevNode(node);"),
+    ("skip WKW120's selection of the delegate", "        handler = wkN51ConfigSelect(handler);", "        (void)handler;"),
+    ("accept a listener for a pending registration",
+     "wkN51Pending[i].NewStamp == wkN51CfgStamps[slot]) {",
+     "wkN51Pending[i].NewStamp != wkN51CfgStamps[slot]) {"),
+    ("keep CONFIG_REMOVE from the listener", "        function == WKN51_CONFIG_REMOVE;", "        0;"),
+    ("keep the registration after its removal", "if (function == WKN51_CONFIG_REMOVE && result == WKN51_CR_SUCCESS) {", "if (0) {"),
+    ("keep a removed devnode qualified",
+     "            if (route >= 0) wkN51RouteBlocked[route] = 1;", "            (void)route;"),
+    ("forget a refused removal's registration", "if (function == WKN51_CONFIG_REMOVE && result == WKN51_CR_SUCCESS) {", "if (function == WKN51_CONFIG_REMOVE) {"),
+    ("hide the query-remove from the listener", "heard = function == WKN51_CONFIG_TEST ||", "heard = 0 ||"),
+    ("count no listener call", "if (listener || seListener) ++wkN51RemovalCalls;", "(void)0;"),
+    ("keep a refused registration", "if (wkN51Pending[record].Used && result != WKN51_CR_SUCCESS) {",
+     "if (wkN51Pending[record].Used && result == 0xffffffffUL) {"),
+    ("undo over a later registration of the same handler",
+     "if (wkN51CfgStamps[slot] == wkN51Pending[record].NewStamp) {", "if (1) {"),
+    ("leave a refused registration in a later one's record", "wkN51Pending[i].OldStamp == wkN51Pending[record].NewStamp) {", "0) {"),
+    ("share one record", "if (!wkN51Pending[i].Used) record = i;", "record = 0;"),
+    ("give the asker of a devnode's handler the thunk", "            *address = handler;", "            (void)address;"),
+    ("put a refused handler question right",
+     "    if (result != WKN51_CR_SUCCESS || !node || !address) return;",
+     "    if (result == 0xffffffffUL || !node || !address) return;"),
+    ("give the asker a handler in place of another's",
+     "    if (*address == (unsigned long)(size_t)wkN51ConfigThunk) {", "    if (1) {"),
+    ("hook registrations without the handler question's hook", "    if (!wkN51GetHooked) {", "    if (0) {"),
+    ("accept a listener without a captured handler",
+     "        if (slot < 0) {\n            WkN51ProbeRestore(mask);\n            return 0;",
+     "        if (0) {\n            WkN51ProbeRestore(mask);\n            return 0;"),
     ("skip unknown native gate", "if (native < 0)", "if (native < -1)"),
     ("load FE without its publication callback",
      "!WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {",
@@ -29,14 +62,32 @@ ALTERED = (
      "if (miniport < -1 || imDevice < -1)"),
     ("mislabel the unexpected safe query", 'wkN51Log("unexpected native gate present: ", "NdisQueryBufferSafe");',
      'wkN51Log("native gate absent: ", "NdisMRegisterDevice");'),
+    ("allow fallback for a name found in the native table",
+     "(!fullLookup || !WkN51FullLookupHas(name->Name))",
+     "(!fullLookup || WkN51FullLookupHas(name->Name))"),
     ("choose common buffer mapper on Me", 'entry->Library = "WKN51M.SYS";', "(void)entry;"),
-    ("allow an unknown detector", "if (answer < 0) {", "if (answer < -1) {"),
+    ("allow an unknown NDIS detector",
+     'if (answer < 0) {\n            wkN51Log("detector failed: ", entry->Names[i].Name);',
+     'if (answer < -1) {\n            wkN51Log("detector failed: ", entry->Names[i].Name);'),
+    ("allow an unknown FE companion detector",
+     'if (answer < 0) {\n                    wkN51Log("detector failed: ", name->Name);',
+     'if (answer < -1) {\n                    wkN51Log("detector failed: ", name->Name);'),
+    ("accept an FE companion without a table handle", "return !rc && !*table ? -1 : rc;", "return rc;"),
     ("cache by export order", "wkN51Detection[detector - 1] = (signed char)answer;",
      "wkN51Detection[i] = (signed char)answer;"),
     ("keep a native name", "return wkN51Detection[number - 1];", "return 0;"),
     ("ignore detector release failure", "if (WkW120PeldrFreeModule(module, 0) != 0) {",
      "if (WkW120PeldrFreeModule(module, 0) > 0) {"),
     ("return the native IAT cell itself", "return iat ? *iat : 0;", "return iat;"),
+    ("resolve both ends of the driver extent to its start",
+     'WkW120PeldrGetProcAddress(handle, "WkN51ImageEnd", 0)',
+     'WkW120PeldrGetProcAddress(handle, "WkN51ImageStart", 0)'),
+    ("return a whole section for an interior address",
+     "return length - (address - base);", "return length;"),
+    ("look only at the first loaded section",
+     "for (; count; --count, section += 0x14) {", "for (count = count != 0; count; --count, section += 0x14) {"),
+    ("accept addresses beyond a loaded section",
+     "address >= base && address - base < length", "address >= base && length"),
     ("requery the initialization service for the DOS fallback",
      "return wkN51WindowsDirectory[0] ? wkN51WindowsDirectory : 0;",
      "return (void *)WkW120ConfigDirectory();"),
@@ -56,6 +107,7 @@ ALTERED = (
     ("publish twice", "if (wkN51TablePublished || wkN51Publishing) return;",
      "if (wkN51Publishing) return;"),
     ("skip the Device_Init fallback", "    WkN51Publish(0);", "    (void)0;"),
+    ("hook Register_Device_Driver only when Device_Init publishes", "                wkN51ConfigInstall();", "                if (!early) wkN51ConfigInstall();"),
     ("accept a missing table handle", "if (!rc && *table) {", "if (!rc) {"),
     ("ignore the node's problem status", "        (status & WKN51_DN_HAS_PROBLEM) && problem ==", "        problem =="),
     ("count other problem codes",
@@ -85,6 +137,9 @@ ALTERED = (
 )
 
 NO_DETECTOR_ALTERED = (
+    ("continue publication with a missing FE companion detector",
+     'wkN51Log("detector missing: ", name->Name);\n                    return 0;',
+     'wkN51Log("detector missing: ", name->Name);\n                    continue;'),
     ("require a detector for fallback", "if (!*firstEdition) continue;",
      "if (!*firstEdition && WkN51FullLookupBase()) continue;"),
     ("publish names without either reading", "if (!name->Detect) continue;",
@@ -97,6 +152,10 @@ NO_DETECTOR_ALTERED = (
 
 
 FE_ALTERED = (
+    ("copy the FE slot beyond the descriptor",
+     "for (i = 0; i < WK50_SEND_SLOTS; ++i) dst[i] = src[i];",
+     "for (i = 0; i < WK50_SEND_SLOTS; ++i) dst[i] = src[i];\n    dst[6] = src[6];"),
+    ("accept an unqualified FE packet", "packet->Reserved[1] != WK50_NATIVE_PACKET", "0"),
     ("read the NT MDL byte count",
      "    PVOID va;\n    unsigned len;\n\n    NdisQueryBuffer(buffer, &va, &len);\n    return len;",
      "    return MmGetMdlByteCount(buffer);"),
@@ -126,16 +185,16 @@ LIBRARY_ALTERED = (
     ("read the first buffer's MDL count", "queryBuffer(*first, va, length, priority);",
      "queryBuffer(*first, va, length, priority); *length = MmGetMdlByteCount(*first);"),
     ("walk the MDL link", "b = Wk51NextBuffer(*first)", "b = (*first)->Next"),
-    ("check the destination offset against the MDL count", "if (doff >= dl)",
-     "if (doff >= MmGetMdlByteCount(dm))"),
-    ("check the source offset against the MDL count", "if (soff >= sl)",
-     "if (soff >= MmGetMdlByteCount(sm))"),
-    ("wrap the packet total", "if (span > UINT_MAX - *total)", "if (0)"),
+    ("saturate the packet total", "*total += bufferLength(b);",
+     "{ unsigned length = bufferLength(b); *total = length > UINT_MAX - *total ? UINT_MAX : *total + length; }"),
     ("derive a partial ID from the sign of the new count",
      "KIRQL old;\n    ULONG id;\n    KeAcquireSpinLock(&lock, &old);\n    id = cancelCounter++;\n"
      "    KeReleaseSpinLock(&lock, old);\n    return Wk51PartialCancelId(id);",
      "LONG NdisInterlockedIncrement(PLONG);\n"
      "    return Wk51PartialCancelId((ULONG)NdisInterlockedIncrement((PLONG)&cancelCounter) - 1);"),
+    ("forget the unload handler on repeat registration", "(*link)->Handler = handler;",
+     "(*link)->Handler = NULL;"),
+    ("forget a wrapper registration", "*link = record;\n        record = NULL;", "(void)link;"),
     ("keep notifying a stopped subscriber", "*link = listener->Next;", "(void)link;"),
     ("report 5.1 to an unrouted driver", "return 0x00050000;", "return 0x00050001;"),
     ("use shared-data alignment for DMA", "return HalGetDmaAlignmentRequirement();", "return alignment();"),
@@ -147,23 +206,42 @@ LIBRARY_ALTERED = (
     ("accept inconsistent OOB offsets", "oob != packets[1]->Private.NdisPacketOobOffset ||\n        oob != packets[2]->Private.NdisPacketOobOffset", "0"),
 )
 MAPPER_ALTERED = (
-    ("omit the native address output on a later buffer",
-     "NdisQueryBuffer(buffer, &unused, &length);",
-     "(void)unused; NdisQueryBuffer(buffer, NULL, &length);"),
-    ("use the safe mapper on Second Edition", "(void)priority;\n    NdisQueryBuffer(buffer, address, length);",
-     "NdisQueryBufferSafe(buffer, address, length, priority);"),
+    ("report no address where native 98's NdisQueryBuffer maps nothing",
+     "(void)priority;\n    NdisQueryBuffer(buffer, address, length);",
+     "(void)priority;\n    *address = NULL;"),
+    ("map a buffer to read its length", "NdisQueryBufferOffset(buffer, &offset, &length);",
+     "(void)offset; { PVOID address; NdisQueryBuffer(buffer, &address, &length); }"),
 )
 SAFE_ALTERED = (
-    ("omit the native address output after a failed safe mapping",
-     "if (!*address) *length = bufferLength(buffer);",
-     "if (!*address) NdisQueryBuffer(buffer, NULL, length);"),
     ("use the legacy mapper on Me", "NdisQueryBufferSafe(buffer, address, length, priority);",
      "(void)priority; NdisQueryBuffer(buffer, address, length);"),
     ("lose the mapping priority", "NdisQueryBufferSafe(buffer, address, length, priority);",
      "NdisQueryBufferSafe(buffer, address, length, 0); (void)priority;"),
-    ("discard copied bytes on mapping failure", "if (!dv || !sv) break;", "if (!dv || !sv) { *done = 0; break; }"),
+    ("lose the first-buffer length on mapping failure",
+     "if (!*address) *length = bufferLength(buffer);", "if (!*address) *length = 0;"),
+)
+COPY_ALTERED = (
+    ("use the MDL count for the destination chunk", "count = dstLength - dstOffset;",
+     "count = MmGetMdlByteCount(dst) - dstOffset;"),
+    ("use the MDL count for the source chunk",
+     "if (count > srcLength - srcOffset) count = srcLength - srcOffset;",
+     "if (count > MmGetMdlByteCount(src) - srcOffset) count = MmGetMdlByteCount(src) - srcOffset;"),
+    ("discard bytes already copied when the next source map fails", "if (!srcAddress) break;",
+     "if (!srcAddress) { *done = 0; break; }"),
 )
 ROUTE_ALTERED = (
+    ("skip the companion extent bound", "if (bytes > available) return 0;", "(void)available;"),
+    ("skip the companion size cap", "bytes > 16UL * 1024 * 1024", "bytes > 32UL * 1024 * 1024"),
+    ("accept a truncated companion PE header", "bytes - pe < 24", "bytes - pe < 4"),
+    ("accept a wrong PE signature", "header[pe + 2] || header[pe + 3]) return 0;", "header[pe + 3]) return 0;"),
+    ("skip the 9x machine registry path fallback", '            if (!tryOtherPath(status)) break;',
+     '            if (!tryOtherPath(status) || i == 0) break;'),
+    ("omit the routed Me mapper",
+     "    safe = (WKN_SAFE_QUERY)WkN51NativeProbe(WK51_NATIVE_SAFE_QUERY, NULL, NULL);",
+     "    safe = NULL;"),
+    ("omit the translated Me mapper",
+     "        ops.QuerySafe = (WKN_SAFE_QUERY)WkN51NativeProbe(WK51_NATIVE_SAFE_QUERY, NULL, NULL);",
+     "        ops.QuerySafe = NULL;"),
     ("use the sign as the send completion trace count",
      'traceSend(&traces, "send complete", status);',
      'LONG NdisInterlockedIncrement(PLONG);\n'
@@ -177,9 +255,11 @@ ROUTE_ALTERED = (
     ("trace the wrong native send status",
      'if (trace) routeStatus("prepared native send", *status);',
      'if (trace) routeStatus("prepared native send", WK51_FAILURE);'),
-    ("accept a truncated DWORD", "available >= 4", "available >= 3"),
-    ("opt in with any nonzero value", "length == 4 && value == 1", "length == 4 && value != 0"),
-    ("reject the opt-in value", "length == 4 && value == 1", "length == 4 && value == 0"),
+    ("accept a truncated DWORD",
+     "returned < FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(setting)",
+     "returned < FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(setting) - 1"),
+    ("opt in with any nonzero value", 'if (setting > 1) return FALSE;', '(void)setting;'),
+    ("reject the opt-in value", '*enabled = (BOOLEAN)setting;', '*enabled = (BOOLEAN)(setting == 0);'),
     ("accept a nonnumeric Net instance", "path->Buffer[i] > L'9'", "path->Buffer[i] > L'z'"),
     ("allow a non-leaf companion name",
      "if (!WkN51DosCompanion(leaf, n - 1)) return 0;",
@@ -193,14 +273,15 @@ ROUTE_ALTERED = (
     ("leave native sends attached on surprise removal", "retireSends(a->Handle, TRUE);", "(void)a;"),
     ("discard the late-completion guard", "if (surprise && !s->RemovalHold)", "if (surprise && s->RemovalHold)"),
     ("keep a retired adapter handle", "if (!surprise) s->Adapter = NULL;", "(void)surprise;"),
-    ("keep a stale native descriptor", "s->Native = NULL;", "(void)s;"),
+    ("keep a stale native descriptor", "s->State = COMPLETED;\n            s->Native = NULL;", "s->State = COMPLETED;"),
     ("leak unattached sends at unload", "retireSends(NULL, FALSE);", "(void)d;"),
-    ("look up an unsupported native pool query", '!name || equal(name, "NdisGetPoolFromPacket", 0)', "!name"),
-    ("allow an NDIS ordinal from a native companion", '!name || equal(name, "NdisGetPoolFromPacket", 0)',
-     'name && equal(name, "NdisGetPoolFromPacket", 0)'),
+    ("block a named native pool query", 'equal(module, "ndis.sys", 1) && !name',
+     'equal(module, "ndis.sys", 1) && (!name || equal(name, "NdisGetPoolFromPacket", 0))'),
+    ("allow an NDIS ordinal from a native companion", 'equal(module, "ndis.sys", 1) && !name',
+     'equal(module, "ndis.sys", 1) && name && equal(name, "NdisGetPoolFromPacket", 0)'),
     ("fail a deserialized batch on translation allocation failure",
-     "if (deserialized) NdisMSendComplete(a->Handle, packets[i], status);\n        else",
-     "if (deserialized) NdisMSendComplete(a->Handle, packets[i], WK51_FAILURE);\n        else"),
+     "if (deserialized) nativeSendComplete(a, a->Handle, packets[i], status);\n        else",
+     "if (deserialized) nativeSendComplete(a, a->Handle, packets[i], WK51_FAILURE);\n        else"),
     ("retain native ownership after deserialized allocation failure",
      "if (deserialized || status == WK51_ABORTED) put = endOwnership(s);",
      "if (status == WK51_ABORTED) put = endOwnership(s);"),
@@ -213,8 +294,6 @@ ROUTE_ALTERED = (
     ("drop the native ownership reference", "s->Refs += 2;", "s->Refs += 1;"),
     ("send an ineligible native packet", "if (s && s->State != QUEUED) *status = WK51_FAILURE;",
      "if (s && s->State != QUEUED) *status = WK51_OK;"),
-    ("omit the DOS device name", 'dos[] = "\\\\DosDevices\\\\"',
-     'dos[] = "\\\\SystemRoot\\\\"'),
     ("reject a companion value absent from an older adoption",
      "if (status == STATUS_OBJECT_NAME_NOT_FOUND) return 1;",
      "if (status == STATUS_OBJECT_NAME_NOT_FOUND) return 0;"),
@@ -229,18 +308,79 @@ ROUTE_ALTERED = (
      'E("NdisGetVersion", alignment)'),
     ("match only the ID", "s->Binding != binding || s->CancelId != id", "((void)binding, s->CancelId != id)"),
     ("match only the binding", "s->Binding != binding || s->CancelId != id", "s->Binding != binding"),
-    ("reuse the protocol's ID on the miniport shadow", "s->CancelId ? s : NULL", "s->CancelId"),
+    ("reuse the protocol's ID on the miniport shadow",
+     "            s->Miniport.Extension[8] = s->CancelId ? s : NULL;",
+     "            s->Miniport.Extension[8] = s->CancelId;"),
     ("ignore cancellation before native dispatch", "if (s->Cancelled) {", "if (s->Cancelled && s->Adapter) {"),
     ("forget cancellation during dispatch", "status == WK51_PENDING && s->Cancelled &&",
      "status == WK51_PENDING && !s->Cancelled &&"),
     ("complete the miniport shadow natively", "packet = s->Native;", "(void)s->Native;"),
     ("complete a routed send twice", "s->State != DISPATCHING && s->State != MINIPORT_PENDING",
      "s->State != COMPLETED && s->State != DISPATCHING && s->State != MINIPORT_PENDING"),
-    ("lose the new miniport timer context", "m->MiniportTimerContext = c;", "t->Dpc.DeferredContext = c; (void)m;"),
+    ("lose the new miniport timer context", "context = t->Context;", "context = t->DefaultContext;"),
+    ("lose the native miniport timer context", "miniport->MiniportTimerContext = context;",
+     "key->Dpc.DeferredContext = (PVOID)miniport;"),
     ("submit 5.1 to native registration", "translated.MinorNdisVersion = 0;", "translated.MinorNdisVersion = 1;"),
     ("use another adapter's serialization", "else if (a->Attributes & WK51_DESERIALIZE)",
      "else if (adapters->Attributes & WK51_DESERIALIZE)"),
     ("always report AC", "powerProfile = onAc ? 1 : 0;", "powerProfile = onAc ? 1 : 1;"),
+    ("publish a native buffer as an MDL",
+     "s->Miniport.Packet.Private.Head = s->View.Head;",
+     "s->Miniport.Packet.Private.Head = native->Private.Head;"),
+    ("keep the borrowed MDL view after terminal send",
+     "Wk51MdlDetachView(&mdlRegistry, &s->View);", "(void)s;"),
+    ("ignore a translated buffer length change",
+     "Wk51MdlAdjustLength(&mdlRegistry, mdl, length);",
+     "Wk51MdlAdjustLength(&mdlRegistry, mdl, length - 1);"),
+    ("leave the native inline completion slot unwrapped",
+     "        block->SendCompleteHandler = (PVOID)routeSendComplete;\n        block->PacketIndicateHandler",
+     "        (void)block;\n        block->PacketIndicateHandler"),
+    ("lose the late Ethernet indication target",
+     "offset == p->IndicateInitial || offset == p->IndicateEthernet",
+     "offset == p->IndicateInitial"),
+    ("lose the Me callback profile",
+     "{0x57c0, 0x1ea0, 0x1f40, 0x11f0, 0x6b80, {0x7b50, 0x75c0}}",
+     "{0x57c1, 0x1ea0, 0x1f40, 0x11f0, 0x6b80, {0x7b50, 0x75c0}}"),
+    ("lose the Me deserialized send target",
+     "offset == p->SendInitial || offset == p->SendDeserialized",
+     "offset == p->SendInitial"),
+    ("lose the initial send target",
+     "offset == p->SendInitial || offset == p->SendDeserialized",
+     "offset == p->SendDeserialized"),
+    ("lose the Me native media targets",
+     "{0x7b50, 0x75c0}", "{0, 0}"),
+    ("admit a vendor timer during rundown",
+     "if (entry && (a->State == LIVE || a->State == INITIALIZING))",
+     "if (entry && a->State != QUIESCED)"),
+    ("lose timer-driven reset completion",
+     "if (!t->Adapter->SlotsLost)",
+     "if (!t->Adapter->SlotsLost && !t->Adapter->Resetting)"),
+    ("expose receive MDLs to native NDIS", "packet->Private.Head = r->Twins.Head;",
+     "packet->Private.Head = r->Head;"),
+    ("leave the native receive chain installed", "packet->Private.Head = r->Head;\n    packet->Private.Tail",
+     "packet->Private.Head = r->Twins.Head;\n    packet->Private.Tail"),
+    ("lose resource status on inline receive restore",
+     "if (r->Resources) packetStatus(packet, WK51_RESOURCES);", "(void)r;"),
+    ("skip deferred packet return dispatch", "if (queue) KeInsertQueueDpc(&a->ReturnDpc, NULL, NULL);",
+     "(void)queue;"),
+    ("send a native buffer to TransferData", "t->Miniport.Packet.Private.Head = t->View.Head;",
+     "t->Miniport.Packet.Private.Head = packet->Private.Head;"),
+    ("ignore TransferData destination bounds", "if (*done <= t->Limit && status != WK51_PENDING) return status;",
+     "if ((void)t, status != WK51_PENDING) return status;"),
+    ("keep a native TransferData packet after surprise retirement",
+     "for (t = a->Transfers; t; t = t->Next) t->Native = NULL;",
+     "for (t = a->Transfers; t; t = t->Next) (void)t;"),
+    ("admit an NT-form driver with no cache provider", "(!cacheMap || ops.MapSpecifyCache)",
+     "(cacheMap || ops.MapSpecifyCache)"),
+    ("call a failed initialization's receive return",
+     "if (a->NativeSendComplete && !haltOnFailure) a->State = QUIESCED;",
+     "(void)haltOnFailure;"),
+    ("halt before the initialization rollback drains its deferred receive",
+     "        drop(a, 1); waitIdle(a, 0); stopTimers(a);\n#ifdef WK51_MDL_TRANSLATION\n"
+     "        if (haltOnFailure) chars.HaltHandler(a->Context);\n#endif",
+     "#ifdef WK51_MDL_TRANSLATION\n"
+     "        if (haltOnFailure) chars.HaltHandler(a->Context);\n#endif\n"
+     "        drop(a, 1); waitIdle(a, 0); stopTimers(a);"),
     ("skip the 9x halt notification", "if (notify) tellSurprise(a);", "(void)notify;"),
     ("mislabel surprise removal", "chars.PnPEventNotifyHandler(a->Context, WK51_SURPRISE, NULL, 0);",
      "chars.PnPEventNotifyHandler(a->Context, 6, NULL, 0);"),
@@ -415,7 +555,8 @@ HOOK_ALTERED = (
     ("redirect the hook observer", "    call _WkN51ProbeObserve", "    call _WkW120VxdKernel32"),
     ("pass the wrong message register", "    push eax\n    call _WkN51ProbeTrace",
      "    push ebx\n    call _WkN51ProbeTrace"),
-    ("lose the entry flags", "    popfd\n%endif\n    cld", "    add esp, 4\n%endif\n    cld"),
+    ("lose the entry flags", "    call _WkN51ProbeTrace\n    add esp, 8\n    popad\n    popfd",
+     "    call _WkN51ProbeTrace\n    add esp, 8\n    popad\n    add esp, 4"),
     ("place the trace after the critical message check",
      "    pushfd\n    pushad\n    cld\n    push dword probe_control_count",
      "    cmp eax, 0\n    je .probe\n    pushfd\n    pushad\n    cld\n    push dword probe_control_count"),
@@ -443,6 +584,14 @@ HOOK_ALTERED = (
     ("lose the service return registers", "    add esp, 8\n    popad", "    add esp, 8\n    nop"),
     ("lose the service return flags", "    add esp, 8\n    popad\n    popfd",
      "    add esp, 8\n    popad\n    nop"),
+    ("skip the power retry at Init_Complete",
+     "cmp eax, 2                    ; Init_Complete: the power registration retry",
+     "cmp eax, 0FFh                 ; Init_Complete: the power registration retry"),
+    ("drop the power retry call", "    pushad\n    call _WkW120VxdInitComplete\n    popad\n    jmp .done",
+     "    pushad\n    times 5 nop\n    popad\n    jmp .done"),
+    ("retry on every message but Init_Complete",
+     "; Init_Complete: the power registration retry\n    jne .done",
+     "; Init_Complete: the power registration retry\n    je .done"),
 )
 
 
@@ -453,7 +602,8 @@ LOADER_HOOK_ALTERED = (
     ("chain without restoring entry flags", "    popfd\n    call %%chain", "    nop\n    call %%chain"),
     ("lose the loader result", "push eax                      ; loader result", "push edx"),
     ("report the copied frame", "36 + 4 * (%3 + 1)", "36"),
-    ("skip restoring returned flags", "    popfd\n    lea esp", "    nop\n    lea esp"),
+    ("skip restoring returned flags", "    popfd\n    lea esp, [esp + 4 * (%3 + 1)]",
+     "    nop\n    lea esp, [esp + 4 * (%3 + 1)]"),
     ("leave the saved flags on the stack", "lea esp, [esp + 4 * (%3 + 1)]", "lea esp, [esp + 4 * %3]"),
 )
 
@@ -522,6 +672,112 @@ def loader_entries_match(code, calls):
     return True
 
 
+REGISTER_HOOK_ALTERED = (
+    ("skip restoring the registration's returned flags", "    popad\n    popfd\n    lea esp, [esp+4]",
+     "    popad\n    nop\n    lea esp, [esp+4]"),
+    ("chain the registration without its entry flags", "    jz .passthrough\n    popad\n    popfd",
+     "    jz .passthrough\n    popad\n    nop"),
+    ("chain passthrough without its entry flags", ".passthrough:\n    popad\n    popfd",
+     ".passthrough:\n    popad\n    nop"),
+    ("call the predecessor for passthrough", "    jz .passthrough", "    nop\n    nop"),
+    ("move the stack by ADD after the registration", "    lea esp, [esp+16]", "    add esp, 16"),
+    ("clobber entry EAX with the registration record", "    mov [esp+36], eax\n    test eax, eax",
+     "    mov [esp+28], eax\n    test eax, eax"),
+    ("give the completion the answer as the record", "    push dword [esp+36]           ; the record",
+     "    push eax"),
+    ("copy the registration arguments from the wrong place", "%rep 4\n    push dword [esp+20]",
+     "%rep 4\n    push dword [esp+16]"),
+)
+
+
+def register_entry_matches(code, calls):
+    # _WkN51HookRegisterDriver hooks CONFIGMG service 0Eh (record 0119, section 4.7).
+    entries = re.findall(rb"\x56\xb8\x0e\x00\x33\x00\xbe(.{4})\xcd\x20\x90\x00\x01\x00"
+                         rb"\x0f\x93\xc0\x0f\xb6\xc0\x5e\xc3", code, re.DOTALL)
+    if len(entries) != 1:
+        return False
+    entry, = struct.unpack("<I", entries[0])
+    if code[entry - 8:entry - 4] != bytes.fromhex("eb 06 ff 25"):
+        return False
+    # The observer's record stays outside the saved registers.
+    head = bytes.fromhex("6a 00 9c 60 fc 8d 4c 24 28 51 e8")
+    observe = entry + len(head)
+    if code[entry:observe] != head or calls.get(observe) != b"_WkN51ObserveRegisterDriver":
+        return False
+    # The record kept; the four arguments copied last to first; the chain.
+    test = bytes.fromhex("83 c4 04 89 44 24 24 85 c0 74")
+    branch = observe + 4 + len(test)
+    if code[observe + 4:branch] != test:
+        return False
+    passthrough = branch + 1 + struct.unpack_from("<b", code, branch)[0]
+    copy = bytes.fromhex("61 9d") + bytes.fromhex("ff 74 24 14") * 4 + b"\xe8"
+    chain = branch + 1 + len(copy)
+    if (code[branch + 1:chain] != copy or
+            chain + 4 + struct.unpack_from("<i", code, chain)[0] != entry - 6):
+        return False
+    # CONFIGMG's flags and registers saved with the stack moved by LEA; the
+    # answer and the record to the completion; all restored; the record
+    # dropped by LEA; CONFIGMG's EAX returned.
+    after = bytes.fromhex("8d 64 24 10 9c 60 fc ff 74 24 24 50 e8")
+    done = chain + 4 + len(after)
+    if code[chain + 4:done] != after or calls.get(done) != b"_WkN51RegisterDriverDone":
+        return False
+    # The zero-record path restores the entry frame and tail-chains.
+    tail = bytes.fromhex("61 9d 8d 64 24 04 eb")
+    return (code[done + 4:done + 14] == bytes.fromhex("83 c4 08 61 9d 8d 64 24 04 c3") and
+            passthrough == done + 14 and code[passthrough:passthrough + len(tail)] == tail and
+            passthrough + len(tail) + 1 +
+            struct.unpack_from("<b", code, passthrough + len(tail))[0] == entry - 6)
+
+
+HANDLER_HOOK_ALTERED = (
+    ("hook a different service for the handler question", "mov eax, 0033006Fh", "mov eax, 0033006Eh"),
+    ("copy too few arguments of the handler question", "%rep 3\n    push dword [esp+12]",
+     "%rep 2\n    push dword [esp+12]"),
+    ("copy the handler question's arguments from the wrong place", "%rep 3\n    push dword [esp+12]",
+     "%rep 3\n    push dword [esp+8]"),
+    ("skip the handler question's service", "    call handler_chain", "    times 5 nop"),
+    ("move the stack by ADD after the handler question", "    lea esp, [esp+12]\n    pushfd",
+     "    add esp, 12\n    pushfd"),
+    ("give the completion the return address as the arguments",
+     "    lea ecx, [esp+40]             ; the caller's arguments", "    lea ecx, [esp+36]"),
+    ("lose the answer to the handler question",
+     "    push eax                      ; CONFIGMG's answer\n    call _WkN51GetHandlerDone",
+     "    push ebx\n    call _WkN51GetHandlerDone"),
+    ("leave the handler question's answer as CONFIGMG gave it", "    call _WkN51GetHandlerDone", "    times 5 nop"),
+    ("lose the handler question's returned registers",
+     "    call _WkN51GetHandlerDone\n    add esp, 8\n    popad", "    call _WkN51GetHandlerDone\n    add esp, 8\n    nop"),
+    ("lose the handler question's returned flags",
+     "    call _WkN51GetHandlerDone\n    add esp, 8\n    popad\n    popfd",
+     "    call _WkN51GetHandlerDone\n    add esp, 8\n    popad\n    nop"),
+)
+
+
+def handler_entry_matches(code, calls):
+    # _WkN51HookGetHandler hooks CONFIGMG service 6Fh (record 0119, section 4.7).
+    entries = re.findall(rb"\x56\xb8\x6f\x00\x33\x00\xbe(.{4})\xcd\x20\x90\x00\x01\x00"
+                         rb"\x0f\x93\xc0\x0f\xb6\xc0\x5e\xc3", code, re.DOTALL)
+    if len(entries) != 1:
+        return False
+    entry, = struct.unpack("<I", entries[0])
+    if code[entry - 8:entry - 4] != bytes.fromhex("eb 06 ff 25"):
+        return False
+    slot, = struct.unpack_from("<I", code, entry - 4)
+    if slot % 4 or code[slot:slot + 4] != b"\0" * 4:
+        return False
+    # The three arguments copied last to first with the entry flags; the chain.
+    copy = bytes.fromhex("ff 74 24 0c") * 3 + b"\xe8"
+    chain = entry + len(copy)
+    if code[entry:chain] != copy or chain + 4 + struct.unpack_from("<i", code, chain)[0] != entry - 6:
+        return False
+    # The copy dropped by LEA; CONFIGMG's flags and registers saved; its
+    # answer and the caller's own arguments to the completion; all restored.
+    after = bytes.fromhex("8d 64 24 0c 9c 60 fc 8d 4c 24 28 51 50 e8")
+    done = chain + 4 + len(after)
+    return (code[chain + 4:done] == after and calls.get(done) == b"_WkN51GetHandlerDone" and
+            code[done + 4:done + 10] == bytes.fromhex("83 c4 08 61 9d c3"))
+
+
 def devloader_entry_matches(code, calls):
     entries = re.findall(rb"\x56\xb8\x32\x00\x33\x00\xbe(.{4})\xcd\x20"
                          rb"(?:\x90\x00|\x1c\x01)\x01\x00\x0f\x93\xc0\x0f\xb6\xc0\x5e\xc3",
@@ -540,7 +796,8 @@ def check_hook_entry(root):
     source, obj = root / "hook.asm", root / "hook.obj"
     assembler = shlex.split(os.environ.get("NASM", "nasm"))
     # In the COFF image the entry immediates are offsets in .text.
-    for label, old, new in (("unaltered", "", ""),) + HOOK_ALTERED + LOADER_HOOK_ALTERED + DEVLOADER_HOOK_ALTERED:
+    for label, old, new in ((("unaltered", "", ""),) + HOOK_ALTERED + LOADER_HOOK_ALTERED +
+                            DEVLOADER_HOOK_ALTERED + REGISTER_HOOK_ALTERED + HANDLER_HOOK_ALTERED):
         if old and old not in original:
             raise RuntimeError(f"{label}: original missing")
         source.write_text(original.replace(old, new, 1) if old else original, encoding="ascii")
@@ -565,16 +822,21 @@ def check_hook_entry(root):
         if dispatch:
             critical, complete = (control + dispatch.end(branch) + struct.unpack("<b", dispatch[branch])[0]
                                   for branch in ("critical", "complete"))
-            probe = re.match(rb"\x60\x50\xe8(?P<call>.{4})\x83\xc4\x04\x61\xeb(?P<done>.)",
+            # Init_Complete then retries the power registration (issue 0010);
+            # Sys_Critical_Init skips it to the same exit.
+            probe = re.match(rb"\x60\x50\xe8(?P<call>.{4})\x83\xc4\x04\x61"
+                             rb"\x83\xf8\x02\x75(?P<skip>.)\x60\xe8(?P<retry>.{4})\x61\xeb(?P<done>.)",
                              code[complete:], re.DOTALL)
             dispatch_matches = (calls.get(control + dispatch.start("trace")) == b"_WkN51ProbeTrace" and
                                 calls.get(control + dispatch.start("gate")) == b"_WkN51ProbeControl" and
                                 calls.get(control + dispatch.start("init")) == b"_WkW120VxdDeviceInit" and
                                 critical == complete and probe and
-                                calls.get(complete + probe.start("call")) == b"_WkN51ProbeControl")
+                                calls.get(complete + probe.start("call")) == b"_WkN51ProbeControl" and
+                                calls.get(complete + probe.start("retry")) == b"_WkW120VxdInitComplete")
             if dispatch_matches:
                 done = complete + probe.end() + struct.unpack("<b", probe["done"])[0]
-                dispatch_matches = code[done:done + 2] == b"\xf8\xc3"
+                skip = complete + probe.end("skip") + struct.unpack("<b", probe["skip"])[0]
+                dispatch_matches = code[done:done + 2] == b"\xf8\xc3" and skip == done
         # CONFIGMG Call_At_Appy_Time must never be invoked by the VxD.
         appy_call = bytes.fromhex("cd 20 4e 00 33 00")
         matches = False
@@ -592,12 +854,21 @@ def check_hook_entry(root):
                        entry + hook.end("chain") + struct.unpack("<i", hook["chain"])[0] == entry - 6 and
                        calls.get(entry + hook.start("complete")) == b"_WkN51ProbeComplete")
         if bool(matches and dispatch_matches and appy_call not in code and loader_entries_match(code, calls) and
-                devloader_entry_matches(code, calls)) == bool(old):
+                devloader_entry_matches(code, calls) and register_entry_matches(code, calls) and
+                handler_entry_matches(code, calls)) == bool(old):
             raise RuntimeError(f"{label}: unexpected control or hook ABI result")
-    print(f"WKN51 control trace, gate dispatch and hook chain: {len(HOOK_ALTERED + LOADER_HOOK_ALTERED + DEVLOADER_HOOK_ALTERED)} altered copies caught")
+    print(f"WKN51 control trace, gate dispatch and hook chain: "
+          f"{len(HOOK_ALTERED + LOADER_HOOK_ALTERED + DEVLOADER_HOOK_ALTERED + REGISTER_HOOK_ALTERED + HANDLER_HOOK_ALTERED)}"
+          f" altered copies caught")
 
 
 STUB_ALTERED = (
+    ("drop the kit report", 'valid = queryReportVersion(kit, L"Ndis51ReportVersion", &enabled);',
+     'valid = FALSE;'),
+    ("ignore an explicit adapter zero",
+     'if (queryReportVersion(parameters, L"WkNdis51ReportVersion", &enabled))',
+     'if (queryReportVersion(parameters, L"WkNdis51ReportVersion", &enabled) && enabled)'),
+    ("accept a malformed report", 'if (setting > 1) return FALSE;', '(void)setting;'),
     ("lose the Windows 2000 pool export", 'E("NdisGetPoolFromPacket", packetPool)',
      'E("NdisGetPoolFromPacket", NULL), E("HiddenPool", packetPool)'),
     ("return the packet instead of its pool", "return p->Private.Pool;", "return (PUCHAR)p + 1;"),
@@ -634,10 +905,13 @@ PROBE_IO_ALTERED = (
      'unloading, "native close timed out", i)) (void)i;'),
 )
 NET_ADOPTION_ALTERED = (
-    ("adopt without a companion", "if (!ops->exists(ops->context, path)) return 0;\n        length = shortName",
-     "(void)path;\n        length = shortName"),
+    ("adopt without a companion", "if (ops->exists(ops->context, path) != 1) return 0;\n        if (!ops->readFile) return 0;\n        *why = hcNetCheckCompanion",
+     "if (!ops->readFile) return 0;\n        *why = hcNetCheckCompanion"),
+    ("accept a companion whose bytes differ from the driver",
+     " || memcmp(driver, bytes, driverSize))\n        return HC_COMPANION_INVALID;\n    return HC_COMPANION_MATCH;",
+     ")\n        return HC_COMPANION_INVALID;\n    (void)driver;\n    return HC_COMPANION_MATCH;"),
     ("hide an invalid DOS companion name",
-     '*why = "cannot form a DOS name for the companion";', '(void)why;'),
+     '*why = "cannot form a DOS name for the companion";', '*why = "adopted";'),
     ("adopt over an existing saved companion",
      "before[HC_NET_IMAGE].present || before[HC_NET_COMPANION].present) return 0;",
      "before[HC_NET_IMAGE].present) return 0;"),
@@ -652,6 +926,7 @@ NET_ADOPTION_ALTERED = (
 LIBRARY_ENTRY_POINTS = {
     "NdisAllocateFromBlockPool": "allocateBlock",
     "NdisCancelSendPackets": "cancelSend",
+    "NdisClGetProtocolVcContextFromTapiCallId": "WkN51TapiContext",
     "NdisCopyFromPacketToPacketSafe": "copyPackets",
     "NdisCreateBlockPool": "createPool",
     "NdisDestroyBlockPool": "destroyPool",
@@ -659,22 +934,68 @@ LIBRARY_ENTRY_POINTS = {
     "NdisGeneratePartialCancelId": "partialId",
     "NdisGetFirstBufferFromPacketSafe": "firstBuffer",
     "NdisGetPacketCancelId": "getCancel",
+    "NdisGetPoolFromPacket": "packetPool",
     "NdisGetRoutineAddress": "routineAddress",
     "NdisGetSharedDataAlignment": "alignment",
     "NdisGetVersion": "version",
+    "NdisIMCancelInitializeDeviceInstance": "WkN51CancelInitialize",
     "NdisIMGetCurrentPacketStack": "packetStack",
     "NdisIMNotifyPnPEvent": "notify",
+    "NdisMCmRequest": "WkN51MCmRequest",
     "NdisMGetDmaAlignment": "dmaAlignment",
+    "NdisMRegisterUnloadHandler": "registerUnload",
     "NdisPacketSize": "packetSize",
+    "NdisQueryBindInstanceName": "WkN51QueryBindName",
     "NdisQueryPendingIOCount": "pending",
     "NdisSetPacketCancelId": "setCancel",
     "NdisSetPacketStatus": "setStatus",
 }
 
 
+# The FDDI filter library Me lacks (record 0044, section 3.3.4); the Dpr
+# forms share the bodies. Widths: the Windows 2000 DDK's ndis.lib, as
+# ndis/wkn51sys.c's generated argument blocks give them.
+FDDI_ENTRY_POINTS = {
+    "FddiChangeFilterLongAddresses": "fddiChangeLong",
+    "FddiChangeFilterShortAddresses": "fddiChangeShort",
+    "FddiCreateFilter": "fddiCreate",
+    "FddiDeleteFilter": "fddiDelete",
+    "FddiDeleteFilterOpenAdapter": "fddiDeleteOpen",
+    "FddiFilterAdjust": "fddiAdjust",
+    "FddiFilterDprIndicateReceive": "fddiIndicate",
+    "FddiFilterDprIndicateReceiveComplete": "fddiComplete",
+    "FddiFilterIndicateReceive": "fddiIndicate",
+    "FddiFilterIndicateReceiveComplete": "fddiComplete",
+    "FddiNoteFilterOpenAdapter": "fddiNoteOpen",
+    "FddiNumberOfOpenFilterLongAddresses": "fddiOpenLong",
+    "FddiNumberOfOpenFilterShortAddresses": "fddiOpenShort",
+    "FddiQueryGlobalFilterLongAddresses": "fddiGlobalLong",
+    "FddiQueryGlobalFilterShortAddresses": "fddiGlobalShort",
+    "FddiQueryOpenFilterLongAddresses": "fddiQueryLong",
+    "FddiQueryOpenFilterShortAddresses": "fddiQueryShort",
+    "FddiShouldAddressLoopBack": "fddiLoopBack",
+}
+
+
+def fddi_widths():
+    text = (SRC / "ndis/wkn51sys.c").read_text(encoding="ascii")
+    found = {name: width for width, name in
+             re.findall(r"unsigned char Bytes\[(\d+)\]; \} WK51_ARGS_(Fddi\w+);", text)}
+    if set(found) != set(FDDI_ENTRY_POINTS):
+        raise RuntimeError("the 2000 DDK argument blocks do not name the 18 FDDI entry points")
+    return found
+
+
 def check_definition(path, widths):
     expected = ["EXPORTS"]
-    expected.extend(f"{name}=_{symbol}@{widths[name]}" for name, symbol in LIBRARY_ENTRY_POINTS.items())
+    widths = dict(widths)
+    fddi = fddi_widths()
+    for name in ("FddiFilterDprIndicateReceive", "FddiFilterDprIndicateReceiveComplete"):
+        if widths[name] != fddi[name]:
+            raise RuntimeError(f"{name}: the XP and 2000 libraries disagree on its width")
+    widths.update(fddi)
+    entries = dict(LIBRARY_ENTRY_POINTS, **FDDI_ENTRY_POINTS)
+    expected.extend(f"{name}=_{entries[name]}@{widths[name]}" for name in sorted(entries))
     expected.extend(("WkN51NativeProbe=_resolveNative@12", "WkN51Initialize=_WkN51Initialize@0",
                      "WkN51PowerSource=_WkN51PowerSource@4",
                      "WkN51SetNativeLookup=_WkN51SetNativeLookup@4",
@@ -688,6 +1009,9 @@ def check_definition(path, widths):
         raise RuntimeError("native NDIS export definition differs from the expected aliases or argument widths")
     altered = (
         definition.replace("=_cancelSend@8", "=_cancelSend@4"),
+        definition.replace("=_registerUnload@8", "=_registerUnload@4"),
+        definition.replace("=_fddiCreate@36", "=_fddiCreate@32"),
+        definition.replace("FddiFilterIndicateReceive=_fddiIndicate@36\n", ""),
         definition.replace("=_allocateBlock@4", "=_freeBlock@4").replace("NdisFreeToBlockPool=_freeBlock@4",
                                                                         "NdisFreeToBlockPool=_allocateBlock@4"),
     )
@@ -718,33 +1042,83 @@ def check_fixture_imports(root, stub, widths):
     stub_names = set(re.findall(r'\bE\("([^"]+)"', stub))
     fe_fixture = imports["parse_list"]((lists / "ndisfe-wkwltest.sys.allow").read_text(encoding="ascii"))
     fe_widths = {name: f"{symbol}@{widths[name]}" for name, symbol in LIBRARY_ENTRY_POINTS.items()}
+    del fe_widths["NdisGetPoolFromPacket"]
     fe_widths.update({
         "NdisBufferLength": "WkN50BufferLength@4",
         "NdisGetVersion": "WkN50GetVersion@0",
         "NdisMDeregisterDevice": "WkN50DeregisterDevice@4",
         "NdisMRegisterDevice": "WkN50RegisterDevice@24",
+        "NdisInitializeString": "WkN50InitializeString@8",
+        "NdisGetCurrentProcessorCounts": "WkN50ProcessorCounts@12",
+        "NdisIMCopySendPerPacketInfo": "WkN50CopySendInfo@8",
+        "NdisMQueryAdapterInstanceName": "WkN50InstanceName@8",
+        "NdisQueryBufferSafe": "WkN50QueryBufferSafe@16",
+        "NdisCoAssignInstanceName": "WkN50AssignInstanceName@12",
+        "NdisGetReceivedPacket": "WkN50GetReceivedPacket@8",
+        "NdisIMAssociateMiniport": "WkN50AssociateMiniport@8",
+        "NdisReEnumerateProtocolBindings": "WkN50ReEnumerateBindings@4",
+        "NdisSetProtocolFilter": "WkN50SetProtocolFilter@32",
+        "NdisAcquireReadWriteLock": "WkN50AcquireReadWriteLock@12",
+        "NdisInitializeReadWriteLock": "WkN50InitializeReadWriteLock@4",
+        "NdisMSetMiniportSecondary": "WkN50SetMiniportSecondary@8",
+        "NdisReleaseReadWriteLock": "WkN50ReleaseReadWriteLock@8",
         "WkN50Initialize": "WkN50Initialize@0",
         "WkW120SetRegistered": "WkW120SetRegistered@8",
     })
 
+    fe_companions = {
+        "ntoskrnl.exe": {
+            "ExFreePoolWithTag": "_Wk51ExFreePoolWithTag@8",
+            "InterlockedPopEntrySList": "@Wk51InterlockedPopEntrySList@4",
+            "InterlockedPushEntrySList": "@Wk51InterlockedPushEntrySList@8",
+            "IoCsqInitialize": "_Wk51IoCsqInitialize@28",
+            "IoCsqInsertIrp": "_Wk51IoCsqInsertIrp@12",
+            "IoCsqRemoveNextIrp": "_Wk51IoCsqRemoveNextIrp@8",
+            "IoReuseIrp": "_Wk51IoReuseIrp@8",
+            "KeBugCheck": "_Wk51KeBugCheck@4",
+            "RtlCharToInteger": "_Wk51RtlCharToInteger@12",
+            "WmiQueryTraceInformation": "_Wk51WmiQueryTraceInformation@20",
+            "WmiTraceMessage": "Wk51WmiTraceMessage",
+            "ZwOpenFile": "_Wk51ZwOpenFile@24",
+            "ZwQuerySystemInformation": "_Wk51QuerySystemInformation@16",
+            "_aulldvrm": "_Wk51Aulldvrm@0",
+        },
+        "hal.dll": {
+            "KeLowerIrql": "_Wk51KeLowerIrql@4",
+            "KeRaiseIrqlToDpcLevel": "_Wk51KeRaiseIrqlToDpcLevel@0",
+        },
+    }
+    aliases = {name: "_" + symbol for name, symbol in fe_widths.items()}
+    for module, entries in fe_companions.items():
+        stem = module.split(".")[0]
+        if native("w98fe", stem + "-ndis50.exp") != entries.keys() or native("w98fe", stem + ".exp") & entries.keys():
+            raise RuntimeError(f"{module} First Edition supplement disagrees with its catalogs")
+        aliases.update(entries)
+
     def matches_fe(text):
-        return text.splitlines() == ["EXPORTS"] + [f"    {name}=_{fe_widths[name]}" for name in sorted(fe_widths)]
+        lines = text.splitlines()
+        return lines[0] == "EXPORTS" and sorted(lines[1:]) == sorted(
+            f"    {name}={symbol}" for name, symbol in aliases.items())
 
     definition = (root / "wkn50f.def").read_text(encoding="ascii")
     if not matches_fe(definition):
         raise RuntimeError("First Edition export definition differs from the documented ABI")
     altered = (
         definition.replace("    NdisGetRoutineAddress=_routineAddress@4\n", ""),
+        definition.replace("NdisSetProtocolFilter=_WkN50SetProtocolFilter@32", "NdisSetProtocolFilter=_WkN50SetProtocolFilter@28"),
         definition.replace("NdisGetVersion=_WkN50GetVersion@0", "NdisGetVersion=_version@0"),
         definition.replace("    WkW120SetRegistered=_WkW120SetRegistered@8\n", ""),
         definition + "    WkN51NativeProbe=_resolveNative@12\n",
     )
     if any(matches_fe(copy) for copy in altered):
         raise RuntimeError("First Edition export definition accepted an altered export")
-    print(f"wkn50f export definition: {len(fe_widths)} aliases, {len(altered)} altered copies caught")
+    print(f"wkn50f export definition: {len(aliases)} aliases, {len(altered)} altered copies caught")
     fe_exports = native("w98fe", "ndis50.exp")
     if fe_exports != fe_widths.keys() - {"WkN50Initialize", "WkW120SetRegistered"}:
         raise RuntimeError("First Edition supplement catalog differs from its export definition")
+    unload = "NdisMRegisterUnloadHandler"
+    if unload in native("w98se", "ndis.exp") or unload not in native("me", "ndis.exp"):
+        raise RuntimeError("native unload registration differs between Second Edition and Me")
     fe_native = native("w98fe", "ndis.exp")
     if len(fe_native) != 261 or fe_exports & fe_native:
         raise RuntimeError("First Edition supplement overlaps the native registration array")
@@ -768,10 +1142,21 @@ def check_fixture_imports(root, stub, widths):
     print("WKN50F fixture imports: native and supplement catalogs, four altered tables refused")
     detectors = root / "detect"
     for number, name in ((18, "NdisMRegisterDevice"), (19, "NdisQueryBufferSafe"),
-                         (20, "NdisMGetDmaAlignment"), (21, "WkN51NativeProbe"), (22, "NdisPacketSize")):
+                         (20, "NdisMGetDmaAlignment"), (21, "WkN51NativeProbe"), (22, "NdisPacketSize"),
+                         (23, "NdisMRegisterMiniport"), (24, "NdisIMRegisterDevice"),
+                         (25, "NdisBufferLength"), (26, "NdisMDeregisterDevice"),
+                         (27, "NdisMRegisterUnloadHandler"), (28, "NdisGetPoolFromPacket"),
+                         (29, "NdisInitializeString")):
         image = detectors / f"WKD{number:05d}.SYS"
         if imports["imports"](image.read_bytes()) != {("ndis.sys", name)}:
             raise RuntimeError(f"{image.name} does not detect {name}")
+
+    detected = {pair for file in detectors.glob("WKD*.SYS") for pair in imports["imports"](file.read_bytes())}
+    for module, entries in fe_companions.items():
+        if not {(module, name) for name in entries} <= detected:
+            raise RuntimeError(f"missing module-qualified First Edition detector for {module}")
+    fe_static = imports["parse_list"]((lists / "wkn50f.sys.allow").read_text(encoding="ascii"))
+    imports["check_systems"](fe_static, ["w98fe"], native)
 
     def check(system, supplements):
         def catalog(platform, file):
@@ -803,14 +1188,53 @@ def check_fixture_imports(root, stub, widths):
     if private not in route:
         raise RuntimeError("routed stub lacks its private resolver import")
     imports["check_systems"](route - {private}, ["w98se", "me"], native)
+    # WKN6R.SYS, the NDIS 6.20 routed stub (record 0119, section 4.1): the same rule.
+    route6 = imports["parse_list"]((lists / "wkn6r.sys.allow").read_text(encoding="ascii"))
+    if private not in route6:
+        raise RuntimeError("NDIS 6.20 routed stub lacks its private resolver import")
+    imports["check_systems"](route6 - {private}, ["w98se", "me"], native)
     sys.path.insert(0, str(SRC / "installer"))
-    from wkn51probe import companion, required_imports
+    from wkn51probe import NDIS5_SHARED_PROVIDERS, companion, required_imports
+    imports["check_systems"](NDIS5_SHARED_PROVIDERS, ["w98se", "me"], native)
     rows = {("ndis.sys", "NdisMRegisterMiniport"), ("ndis.sys", "NdisRegisterProtocol"),
-            ("usbd.sys", "#123"), ("vendor.sys", "VendorEntry")}
+            ("ndis.sys", "NdisReadConfiguration"), ("usbd.sys", "#123"),
+            ("vendor.sys", "VendorEntry")}
     expected = rows - {("ndis.sys", "NdisMRegisterMiniport")}
     data = companion(rows, "fixture.sys")
     if imports["imports"](data) != rows or required_imports(data) != expected:
-        raise RuntimeError("native companion lost a module, ordinal or override")
+        raise RuntimeError("native companion lost a forwarded override, module or ordinal")
+
+    demo_source = '/* native */ E("Forwarded", wrapper), E("Local", replacement), E("Other", other)'
+    demo_rows = {("ndis.sys", "Forwarded"), ("ndis.sys", "Local"), ("ndis.sys", "Ordinary"),
+                 ("vendor.sys", "Local")}
+    demo = companion(demo_rows, "demo.sys")
+    selected = required_imports(demo, demo_source)
+    if selected != demo_rows - {("ndis.sys", "Local")}:
+        raise RuntimeError("forwarding overrides must keep their native companion imports")
+    if required_imports(demo, demo_source.replace("/* native */ ", "", 1)) != (
+            selected - {("ndis.sys", "Forwarded")}):
+        raise RuntimeError("the companion ignored the forwarding marker")
+    # The stub's own kernel names (Wk51Kernel) and its unload handler are
+    # never bound through the companion: 98 SE lacks both, Me the first.
+    xp_rows = {("ntoskrnl.exe", "_vsnwprintf"), ("ntoskrnl.exe", "KeSetEvent"),
+               ("ndis.sys", "NdisMRegisterUnloadHandler"), ("ndis.sys", "NdisAllocatePacket"),
+               ("usbd.sys", "_vsnwprintf")}
+    if required_imports(companion(xp_rows, "xp.sys")) != xp_rows - {
+            ("ntoskrnl.exe", "_vsnwprintf"), ("ndis.sys", "NdisMRegisterUnloadHandler")}:
+        raise RuntimeError("the companion binds a name the routed stub answers itself")
+    kernel_demo = 'K("Mine", mine), E("Local", replacement)'
+    kernel_rows = {("ntoskrnl.exe", "Mine"), ("hal.dll", "Mine"), ("ndis.sys", "Mine"),
+                   ("ntoskrnl.exe", "Local")}
+    if required_imports(companion(kernel_rows, "kernel.sys"), kernel_demo) != kernel_rows - {
+            ("ntoskrnl.exe", "Mine")}:
+        raise RuntimeError("a kernel-table name was dropped outside ntoskrnl.exe")
+    additions = {("ntoskrnl.exe", "KeBugCheck"), ("ntoskrnl.exe", "RtlCharToInteger"),
+                 ("ntoskrnl.exe", "ZwOpenFile"), ("ntoskrnl.exe", "WmiTraceMessage"),
+                 ("ntoskrnl.exe", "WmiQueryTraceInformation"), ("hal.dll", "KeLowerIrql"),
+                 ("hal.dll", "KeRaiseIrqlToDpcLevel")}
+    mismatched = {("ntoskrnl.exe", "KeLowerIrql"), ("hal.dll", "KeBugCheck")}
+    if required_imports(companion(additions | mismatched, "coverage.sys")) != mismatched:
+        raise RuntimeError("NDIS 5 coverage excluded the wrong module-qualified imports")
     ordinal_driver = companion({("NDIS.SYS", "#1")}, "ordinal.sys")
 
     def reject_ordinal(read_imports):
@@ -832,7 +1256,7 @@ def check_fixture_imports(root, stub, widths):
     exec(compile(altered_probe, str(probe_file), "exec"), altered_exports)
     if reject_ordinal(altered_exports["required_imports"]):
         raise RuntimeError("the NDIS ordinal case did not detect an altered companion generator")
-    probe = companion(expected, "fixture.sys.W51.SYS")
+    probe = companion(expected, "fixture.sys.W51.SYS", data)
     if imports["imports"](probe) != expected:
         raise RuntimeError("native companion does not bind the required imports")
 
@@ -847,22 +1271,38 @@ def check_fixture_imports(root, stub, widths):
         exports, = struct.unpack_from("<I", data, 0x40 + 24 + 0x60)
         header = pe.offset(exports, 40)
         _, names, addresses, strings, ordinals = struct.unpack_from("<5I", data, header + 20)
+        extent = {}
         for i in range(names):
             name_rva, = struct.unpack_from("<I", data, pe.offset(strings + i * 4, 4))
             ordinal, = struct.unpack_from("<H", data, pe.offset(ordinals + i * 2, 2))
             address, = struct.unpack_from("<I", data, pe.offset(addresses + ordinal * 4, 4))
-            if imports_by_cell.pop(address, None) != pe.string(name_rva):
+            name = pe.string(name_rva)
+            if name in ("WkN51ImageStart", "WkN51ImageEnd"):
+                extent[name] = address
+            elif imports_by_cell.pop(address, None) != name:
                 return False
-        return not imports_by_cell
+        start = extent.get("WkN51ImageStart", 0)
+        end = extent.get("WkN51ImageEnd", 0)
+        if imports_by_cell or end - start != len(original) or end >= exports:
+            return False
+        offset = pe.offset(start, len(original))
+        return data[offset:offset + len(original)] == original
 
+    original = data
     if not cells(probe):
-        raise RuntimeError("native probe exports do not point to their IAT cells")
+        raise RuntimeError("companion exports do not point to the IAT cells and original image")
     altered = bytearray(probe)
     export_rva, = struct.unpack_from("<I", probe, 0x40 + 24 + 0x60)
-    struct.pack_into("<I", altered, export_rva - 0x1000 + 0x200 + 40, 0)
+    functions_offset = export_rva - 0x1000 + 0x200 + 40
+    struct.pack_into("<I", altered, functions_offset + 8, 0)
     if cells(altered):
         raise RuntimeError("native probe test accepted an altered address")
-    print("WKN51 native probe: name and ordinal cells verified, two altered copies caught")
+    altered = bytearray(probe)
+    start_rva, = struct.unpack_from("<I", probe, functions_offset + 4)
+    altered[start_rva - 0x1000 + 0x200] ^= 1
+    if cells(altered):
+        raise RuntimeError("native probe test accepted altered driver bytes")
+    print("WKN51 native probe: IAT cells and original bytes verified, three altered copies caught")
     try:
         check_tdi_catalogs(lambda system, file: native(system, file) | {"NdisDeregisterTdiCallBack"})
     except RuntimeError:
@@ -889,6 +1329,8 @@ def check_altered(original, source, exe, command, altered, runs=((),)):
 def main():
     platform = (SRC / "kernel/wkw120vxd_plat.c").read_text(encoding="ascii")
     library = (SRC / "ndis/wkn51.c").read_text(encoding="ascii")
+    # The routed stub's shared 98-family pieces are altered where wkn51.c includes them.
+    library = library.replace('#include "wkn9xroute.h"', (SRC / "ndis/wkn9xroute.h").read_text(encoding="ascii"), 1)
     compiler = shlex.split(os.environ.get("CC", "cc")) + ["-std=c11", "-Wall", "-Wextra", "-Werror"]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -916,10 +1358,15 @@ def main():
         original_names = names.read_text(encoding="ascii")
         shared_names, marker, fe_names = original_names.partition("static const WKW120_NAME feNames[]")
         without_detectors, changed = re.subn(
-            r'("(?:NdisAllocateFromBlockPool|NdisCopyFromPacketToPacketSafe)", )\d+',
+            # The table's first name (the FDDI names sort first) and the name
+            # applyWithoutDetectors (qa/wkn51vxd_test.c) looks up.
+            r'("(?:FddiChangeFilterLongAddresses|NdisCopyFromPacketToPacketSafe)", )\d+',
             r'\g<1>0', shared_names)
         if changed != 2:
             raise RuntimeError("expected two names for the detector-free fixture")
+        fe_names, changed = re.subn(r'("ExFreePoolWithTag", )\d+', r'\g<1>0', fe_names)
+        if changed != 1:
+            raise RuntimeError("expected one FE companion for the detector-free fixture")
         names.write_text(without_detectors + marker + fe_names, encoding="ascii")
         check_altered(platform, source, exe, vxd_command + [str(probe_file)],
                       NO_DETECTOR_ALTERED, runs=(("--no-detector",),))
@@ -928,29 +1375,40 @@ def main():
         command = compiler + ["-I" + str(SRC / "ndis"), str(SRC / "qa/ndisexp_test.c"),
                               str(source), "-o", str(exe)]
         check_altered(decoder, source, exe, command, EXPORT_PROBE_ALTERED)
-        command = compiler + ["-DWK50_TEST", "-I" + str(SRC / "qa"),
+        command = compiler + ["-m32", "-DWK50_TEST", "-I" + str(SRC / "qa"),
                               str(SRC / "qa/wkn50fe_test.c"), str(source), "-o", str(exe)]
         fe = (SRC / "ndis/wkn50fe.c").read_text(encoding="ascii")
         check_altered(fe, source, exe, command, FE_ALTERED)
         command = compiler + [
             "-DWK51_TEST", "-DWK51_9X", "-I" + str(SRC / "ndis"),
-            str(SRC / "qa/wkn51lib_test.c"), str(SRC / "ndis/ndis51.c"), str(source), "-o", str(exe),
+            str(SRC / "qa/wkn51lib_test.c"), str(SRC / "ndis/ndis51.c"), str(SRC / "ndis/ndisfddi.c"),
+            str(source), "-o", str(exe),
         ]
         check_altered(library, source, exe, command, LIBRARY_ALTERED + MAPPER_ALTERED)
-        check_altered(library, source, exe, command + ["-DWK51_QUERY_SAFE"], SAFE_ALTERED)
+        safe_command = command + ["-DWK51_QUERY_SAFE"]
+        check_altered(library, source, exe, safe_command, SAFE_ALTERED)
+        copy_source = (SRC / "ndis/wknpacketsafe.h").read_text(encoding="ascii")
+        check_altered(library.replace('#include "wknpacketsafe.h"', copy_source),
+                      source, exe, safe_command, COPY_ALTERED)
         command = compiler + [
-            "-pthread", "-DWK51_TEST", f'-DWK51_SOURCE="{source.as_posix()}"',
+            "-pthread", "-fshort-wchar", "-DWK51_TEST", f'-DWK51_SOURCE="{source.as_posix()}"',
             "-I" + str(SRC / "ndis"), str(SRC / "qa/wkn51_test.c"),
-            str(SRC / "ndis/ndis51.c"), "-o", str(exe),
+            str(SRC / "ndis/ndis51.c"), str(SRC / "ndis/wkn51fmt.c"), str(SRC / "host/hmathc.c"),
+            "-o", str(exe),
         ]
+        timer_file = SRC / "ndis/wkn51timer.h"
+        stub = library.replace('#include "wkn51timer.h"', timer_file.read_text(encoding="ascii"))
         check_altered(library, source, exe, command, STUB_ALTERED)
-        check_altered(library, source, exe, command + ["-DWK51_ROUTE_9X"], ROUTE_ALTERED)
+        check_altered(stub, source, exe, command + ["-DWK51_ROUTE_9X", str(SRC / "kernel/pebind.c"),
+                                                     str(SRC / "ndis/ndisfddi.c")],
+                      ROUTE_ALTERED)
         command = compiler + [f'-DPROBE_IO_SOURCE="{source.as_posix()}"',
                               str(SRC / "qa/wkwltest/wkwlprobeio_test.c"), "-o", str(exe)]
         check_altered((SRC / "qa/wkwltest/wkwlprobeio.h").read_text(encoding="ascii"),
                       source, exe, command, PROBE_IO_ALTERED)
         command = compiler + [f'-DHOSTCTL_LIB_SOURCE="{source.as_posix()}"', "-I" + str(SRC / "qa"),
-                              str(SRC / "qa/hostctl_test.c"), "-o", str(exe)]
+                              str(SRC / "qa/hostctl_net_alter_test.c"),
+                              str(SRC / "rt/rtsha256.c"), "-o", str(exe)]
         check_altered((SRC / "qa/hostctl_lib.h").read_text(encoding="ascii"),
                       source, exe, command, NET_ADOPTION_ALTERED)
     print(f"WKWLTEST completion waits: {len(PROBE_IO_ALTERED)} altered copies caught")
@@ -962,7 +1420,7 @@ def main():
     print(f"WKN51 devloader observer altered copies: {len(DEVLOADER_ALTERED)} caught")
     print(f"WKN51 full lookup without detectors: {len(NO_DETECTOR_ALTERED)} altered copies caught")
     print(f"wkn50fe control altered copies: {len(FE_ALTERED)} caught")
-    print(f"wkn51 library altered copies: {len(LIBRARY_ALTERED + MAPPER_ALTERED + SAFE_ALTERED)} caught")
+    print(f"wkn51 library altered copies: {len(LIBRARY_ALTERED + MAPPER_ALTERED + SAFE_ALTERED + COPY_ALTERED)} caught")
     print(f"wkn51 Windows 2000 stub altered copies: {len(STUB_ALTERED)} caught")
     print(f"wkn51 route altered copies: {len(ROUTE_ALTERED)} caught")
 

@@ -18,7 +18,10 @@ static WK_GATE_TOKEN filterToken, pinToken, readToken, otherToken;
 static WK_GATE_WAIT_OUT waitResult, nestedWait;
 static ULONG nestedError, wantedTime, videoNestedChecks;
 static UCHAR videoOutput[VIDEO_SIZE + 2];
-static union { ULONGLONG Align; UCHAR Bytes[512]; } videoInput[2];
+static union {
+    ULONGLONG Align;
+    UCHAR Bytes[sizeof(WK_GATE_FILTER_IN) + WK_GATE_NAME_CHARS + 2];
+} videoInput[2];
 static WK_GATE_U32 videoCount[2];
 
 VOID WkGateVideoForceReadGeneration(ULONG slot, ULONG low, ULONG high);
@@ -89,7 +92,7 @@ static WK_GATE_VIDEO_HEADER testVideoHeader(ULONG bytes)
 
 static ULONG videoFilter(ULONG device, ULONG access, WK_GATE_TOKEN *reply)
 {
-    struct { WK_GATE_FILTER_IN Q; char Name[WK_GATE_NAME_CHARS]; } q;
+    struct { WK_GATE_FILTER_IN Q; char Name[WK_GATE_NAME_CHARS + 1]; } q;
     ULONG bytes = sizeof(q.Q) + strlen(ifaceName) + 1;
     q.Q.Header = testVideoHeader(bytes);
     q.Q.Access = access;
@@ -371,6 +374,16 @@ static void testVideoMulti(ULONG count, ULONG kind)
     CHECK(!WkGateRequestsInFlight());
 }
 
+static void videoRemoveDuringWait(void)
+{
+    waitHook = NULL;
+    CHECK(heldCount == 2);
+    if (heldCount != 2) return;
+    videoFinishHeld(1, VIDEO_REMOVED, 0);
+    CHECK(videoWaitAs(PROCESS, VIDEO_PIN_HANDLE, otherToken, 0, &nestedWait) == 1167);
+    videoFinishHeld(0, VIDEO_REMOVED, 0);
+}
+
 static void testVideo(void)
 {
     static const GUID pinSet = {STATIC_KSPROPSETID_Pin}, connection = {STATIC_KSPROPSETID_Connection};
@@ -402,6 +415,22 @@ static void testVideo(void)
     info.Capabilities = 0;
     CHECK(!WK_GATE_VIDEO_CAPABLE(info, sizeof(info)));
     testVideoVersions();
+    {
+        struct { WK_GATE_FILTER_IN Q; char Name[WK_GATE_NAME_CHARS + 2]; } q;
+        ULONG n = sizeof(q.Name) - 1;
+        memset(q.Name, 'x', n);
+        q.Name[n] = 0;
+        q.Q.Access = 1;
+        q.Q.NameBytes = n + 1;
+        q.Q.Header = testVideoHeader(sizeof(q.Q) + q.Q.NameBytes);
+        CHECK(videoCall(WK_GATE_VIDEO_OPEN_FILTER, PROCESS, VIDEO_FILTER_HANDLE, &q,
+            q.Q.Header.Bytes, &filterToken, sizeof(filterToken)) == 87);
+        q.Name[--n] = 0;
+        q.Q.NameBytes = n + 1;
+        q.Q.Header = testVideoHeader(sizeof(q.Q) + q.Q.NameBytes);
+        CHECK(videoCall(WK_GATE_VIDEO_OPEN_FILTER, PROCESS, VIDEO_FILTER_HANDLE, &q,
+            q.Q.Header.Bytes, &filterToken, sizeof(filterToken)) == 2);
+    }
     CHECK(videoFilter(VIDEO_FILTER_HANDLE, WK_GATE_GENERIC_READ, &filterToken) == 87);
     ifaceEnabled = 0;
     CHECK(videoFilter(VIDEO_FILTER_HANDLE, 3, &filterToken) == 2);
@@ -551,6 +580,17 @@ static void testVideo(void)
     CHECK(videoWaitTest(otherToken, 0) == 1167 && !videoCount[0]);
     CHECK(videoEndTest(otherToken, 0) == 0);
     passes(4);
+
+    videoMode = 2;
+    CHECK(videoSubmitTest(VIDEO_SIZE, 1, 0, &readToken) == 0);
+    CHECK(videoSubmitTest(VIDEO_SIZE, 1, 0, &otherToken) == 0);
+    passes(4);
+    waitHook = videoRemoveDuringWait;
+    CHECK(videoWaitTest(readToken, 60000) == 1167 && !videoCount[0]);
+    CHECK(videoEndTest(readToken, 0) == 0 && videoEndTest(otherToken, 0) == 0);
+    passes(4);
+    CHECK(!heldCount && !WkGateRequestsInFlight());
+    videoMode = 1;
 
     for (i = 1; i <= 4; ++i) {
         CHECK(videoSubmitTest(VIDEO_SIZE, 1, 0, &readToken) == 0);

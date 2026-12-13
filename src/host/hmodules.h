@@ -16,6 +16,9 @@
 
 #include "../kernel/wdmmodhook.h"
 
+#include "../ndis/wkn6lookup.h"
+
+/* Without an importing image, the NDIS 5 host is the default provider. */
 PVOID WhNdisLookup(const char *name);
 
 static const WK_MODULE_HOOK WhHostModules[] = {

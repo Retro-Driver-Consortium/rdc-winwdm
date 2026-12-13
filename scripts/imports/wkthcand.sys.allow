@@ -1,0 +1,17 @@
+# WKTHCAND.SYS, the non-shipping private provider fixture (design record 0137).
+ntoskrnl.exe!KeGetCurrentThread
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeQueryInterruptTime
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!ObReferenceObjectByHandle
+ntoskrnl.exe!ObfDereferenceObject
+wkw120.sys!WkW120ThreadReady
+wkw120.sys!WkW120Thread_KeWaitForMultipleObjects
+wkw120.sys!WkW120Thread_KeWaitForSingleObject
+wkw120.sys!WkW120Thread_ObReferenceObjectByHandle
+wkw120.sys!WkW120Thread_ObfDereferenceObject
+wkw120.sys!WkW120Thread_PsCreateSystemThread
+wkw120.sys!WkW120Thread_PsTerminateSystemThread
+wkw120.sys!WkW120Thread_ZwClose
+wkw120.sys!WkW120Thread_ZwWaitForSingleObject

@@ -118,3 +118,35 @@ and returns with `ret 4`. It makes no separate link deletion call.
 These are observations of the retail binary from section 1. The FE
 provider uses the module-qualified NTKERN name catalog for its own
 device-object calls.
+
+## 7. Native miniport unload registration
+
+Read the retail images from section 1 using the LE object reader from
+section 5 and x86 disassembly, with the Windows 98 DDK's `VXDLDR.H`
+service numbers. First and Second Edition's native `NdisTerminateWrapper`
+entries (LE object 4, 6ED0h and 7BA0h) each return immediately with
+`ret 8`. Me's `NdisMRegisterUnloadHandler` (4:8060h) stores its second
+argument at offset 1Ch of the block from the wrapper's second word.
+Me's NDIS cleanup at 4:11AB0h has a guarded call through that slot
+(4:11ACCh). The direct caller at 4:11287h passes zero for the guard.
+
+The retail First and Second Edition `NDIS.VXD` images have no direct
+`_PELDR_FreeModule` call in their executable objects. Their VXDLDR
+service 2 call is `VXDLDR_UnloadDevice`, the VxD unload service.
+`NTKERN.VXD` does have a general PE release path (First Edition
+8:0652h to 8:03CEh) and a general worker at 8:740Ah that can call the
+driver object's unload slot. These sites do not establish a call to
+the slot for an NDIS-owned `NTMPDriver` miniport. The First Edition
+miniport registration writes its CREATE dispatch at 4:6AD9h and
+leaves the x86 `DRIVER_OBJECT.DriverUnload` slot at offset 34h alone.
+The First Edition traffic readings in `ndis-host.md`, section 28,
+observe adapter halt and reinitialization on unplug and replug.
+They do not show a driver-wide unload. The layer uses the
+registration-only approximation for 98 and leaves native Me in charge.
+
+In the single QEMU reading `kmdf-9x-98fe-4`, `run2-debug.log` lines
+2019 and 2020 show `LoadModule2` returning FFFFFFF7h on
+`AX88179.SYS` with missing import `NdisMRegisterUnloadHandler`, after
+`WKN51.VXD` selected `WKN50F.SYS` and published `ndis.sys` through
+`Register_DevLoader`. The retail native catalogs lack the name on
+both editions of Windows 98 and include it on Me.

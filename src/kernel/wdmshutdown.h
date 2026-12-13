@@ -66,6 +66,38 @@ static __inline NTSTATUS WkShutdownRequest(WK_SHUTDOWN *state, const WK_SHUTDOWN
     return STATUS_SUCCESS;
 }
 
+/* The NT coordinator can wait independently of the shutdown dispatch
+ * thread. Sequential waits avoid a dispatcher group limit and duplicates;
+ * they share the one deadline INTERVAL (100 ns) from the signal (record
+ * 0040, section 4.5), and every entry is released once it has passed,
+ * its thread ended or not, so no thread strands those after it. */
+static __inline VOID WkShutdownDrain(WK_SHUTDOWN *state, const WK_SHUTDOWN_OPS *ops, ULONGLONG interval)
+{
+    WK_SHUTDOWN_THREAD *head, *entry;
+    ULONGLONG deadline, now;
+    LARGE_INTEGER remaining;
+    ULONG token = ops->Lock();
+    if (state->Begun) { ops->Unlock(token); return; }
+    state->Begun = TRUE;
+    head = state->Threads;
+    state->Threads = NULL;
+    ops->Unlock(token);
+    deadline = ops->Now() + interval;
+    ops->Signal();
+    while (head) {
+        entry = head;
+        head = head->Next;
+        now = ops->Now();
+        if (now < deadline) {
+            remaining.QuadPart = -(LONGLONG)(deadline - now);
+            ops->Wait(1, &entry->Thread, &remaining);
+        }
+        if (!ops->Ended(entry->Thread)) ops->Log(entry->Thread);
+        ops->Dereference(entry->Thread);
+        ops->Free(entry);
+    }
+}
+
 static __inline VOID WkShutdownBegin(WK_SHUTDOWN *state, const WK_SHUTDOWN_OPS *ops, PVOID self, ULONG capacity)
 {
     WK_SHUTDOWN_THREAD *head, *entry;

@@ -5,5 +5,7 @@ ntoskrnl.exe!PsCreateSystemThread
 ntoskrnl.exe!PsTerminateSystemThread
 ntoskrnl.exe!RtlInitUnicodeString
 ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateFile
 ntoskrnl.exe!ZwOpenFile
 ntoskrnl.exe!ZwReadFile
+ntoskrnl.exe!ZwWriteFile

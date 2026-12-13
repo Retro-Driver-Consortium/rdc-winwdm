@@ -10,7 +10,7 @@
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-#include "vxd_host.h"
+#include "vxd_plat31.h"
 
 /* ------------------------------------------------------------------ */
 /* IRQL and interlocked operations (record 0025, section 3.1)          */
@@ -78,10 +78,21 @@ static VOID handleClosed(PVOID body)
 }
 
 /* A handle for the event, counted; the caller's reference goes with it. */
-static NTSTATUS handleFor(WK_EVENT_OBJECT *event, PHANDLE handle)
+/* Event generic mapping (DDK event rights, ReactOS ex/event.c). */
+static ACCESS_MASK eventAccess(ACCESS_MASK access)
+{
+    ACCESS_MASK granted = access & ~(GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE | GENERIC_ALL | MAXIMUM_ALLOWED);
+    if (access & GENERIC_READ) granted |= STANDARD_RIGHTS_READ | EVENT_QUERY_STATE;
+    if (access & GENERIC_WRITE) granted |= STANDARD_RIGHTS_WRITE | EVENT_MODIFY_STATE;
+    if (access & GENERIC_EXECUTE) granted |= STANDARD_RIGHTS_EXECUTE | SYNCHRONIZE;
+    if (access & (GENERIC_ALL | MAXIMUM_ALLOWED)) granted |= EVENT_ALL_ACCESS;
+    return granted;
+}
+
+static NTSTATUS handleFor(WK_EVENT_OBJECT *event, PHANDLE handle, ACCESS_MASK access)
 {
     WkObjectHandleClosed = handleClosed;
-    *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)event);
+    *handle = WkHandleCreateAccess(WK_HANDLE_OBJECT, (ULONG_PTR)event, eventAccess(access));
     if (!*handle) {
         if (!event->Handles) dropName(event);
         WkObjectDereference(event);
@@ -100,7 +111,6 @@ static NTSTATUS NTAPI zwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_
     UCHAR kind;
     PVOID value;
     NTSTATUS status;
-    (void)access;
     if (!handle) return STATUS_INVALID_PARAMETER;
     *handle = NULL;
     if (type != NotificationEvent && type != SynchronizationEvent) return STATUS_INVALID_PARAMETER;
@@ -130,7 +140,7 @@ static NTSTATUS NTAPI zwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_
             event->Name = name;        /* kept until the last handle goes */
         }
     }
-    if (!NT_SUCCESS(handleFor(event, handle))) return STATUS_INSUFFICIENT_RESOURCES;
+    if (!NT_SUCCESS(handleFor(event, handle, access))) return STATUS_INSUFFICIENT_RESOURCES;
     return status;
 }
 
@@ -140,7 +150,6 @@ static NTSTATUS NTAPI zwOpenEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_AT
     UCHAR kind;
     PVOID value;
     NTSTATUS status;
-    (void)access;
     if (!handle) return STATUS_INVALID_PARAMETER;
     *handle = NULL;
     status = WkNameForObject(attributes, &name, &kind, &value);
@@ -150,18 +159,21 @@ static NTSTATUS NTAPI zwOpenEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_AT
     if (!kind) return STATUS_OBJECT_NAME_NOT_FOUND;
     if (kind != WK_NAME_EVENT) return STATUS_OBJECT_TYPE_MISMATCH;
     WkObjectReference(value);
-    return handleFor(value, handle);
+    return handleFor(value, handle, access);
 }
 
 static NTSTATUS NTAPI zwSetEvent(HANDLE handle, PLONG previous)
 {
-    ULONG_PTR value;
+    PVOID value;
     LONG state;
-    if (!WkHandleLookup(handle, WK_HANDLE_OBJECT, &value)) return STATUS_INVALID_HANDLE;
-    if (!WkObjectIs((PVOID)value, WK_OBJECT_EVENT)) return STATUS_OBJECT_TYPE_MISMATCH;
-    state = WvKeSetEvent(&((WK_EVENT_OBJECT *)value)->Event, 0, FALSE);
-    if (previous) *previous = state;
-    return STATUS_SUCCESS;
+    NTSTATUS status = WkHandleReferenceObject(handle, 0, 0, &value, NULL);
+    if (!NT_SUCCESS(status)) return status;
+    if (WkObjectIs(value, WK_OBJECT_EVENT)) {
+        state = WvKeSetEvent(&((WK_EVENT_OBJECT *)value)->Event, 0, FALSE);
+        if (previous) *previous = state;
+    } else status = STATUS_OBJECT_TYPE_MISMATCH;
+    WkObjectDereference(value);
+    return status;
 }
 
 /* ------------------------------------------------------------------ */
@@ -178,28 +190,34 @@ static NTSTATUS NTAPI zwSetEvent(HANDLE handle, PLONG previous)
 typedef struct {
     PVOID Owner;                       /* NULL: a free slot */
     ULONG Count;                       /* shared holds */
-    ULONG Reserved;                    /* waiting requests of the owner that hold the slot */
+    USHORT Reserved;                    /* waiting requests of the owner that hold the slot */
 } WK_SHARER;
 
+static VOID clearSharers(WK_SHARER *first, ULONG count)
+{
+    while (count--) {
+        first->Owner = NULL;
+        first->Count = 0;
+        first->Reserved = 0;
+        ++first;
+    }
+}
+
 /* Kept in the caller's ERESOURCE. */
-typedef struct {
+typedef struct _WK_RESOURCE {
     ULONG Signature;
     PVOID Owner;                       /* the exclusive owner, or NULL */
-    ULONG Recursion;                   /* its count, shared requests it made included */
-    ULONG Shared;                      /* shared holds of every owner */
-    ULONG ExclusiveWaiters, SharedWaiters;
+    ULONG Recursion;                  /* its count, shared requests it made included */
+    USHORT ExclusiveWaiters, SharedWaiters, Granted;
+    USHORT Shared, Slots;              /* number of shared owners, and table capacity */
+    USHORT Epoch;                      /* advances when shared waiters are granted */
     WK_SHARER *Sharers;                /* in pool */
-    ULONG Slots;
-    ULONG Granted;                     /* shared waiters let in by the last exclusive release or conversion, not yet in */
-    ULONG Epoch;                       /* counts those releases and conversions; a waiter keeps the value it waited at */
     KEVENT Wake;                       /* notification: set and cleared at a release or conversion */
+    WK_SHARER Inline;
 } WK_RESOURCE;
 typedef char wkResourceFits[sizeof(WK_RESOURCE) <= sizeof(ERESOURCE) ? 1 : -1];
 
-/* The owner a request is made for: the running WINWDM thread, or one value
- * for every caller outside the threads; the value ExGetCurrentResourceThread
- * gives a driver (PsGetCurrentThread), so that ExReleaseResourceForThreadLite
- * finds the owner by it. */
+/* Match the identity returned by the DDK ExGetCurrentResourceThread macro. */
 static PVOID owner(VOID) { return WkSchedSelf(); }
 
 static WK_RESOURCE *resourceOf(PERESOURCE resource)
@@ -217,9 +235,15 @@ static NTSTATUS NTAPI exInitializeResourceLite(PERESOURCE resource)
     WK_RESOURCE *r = (WK_RESOURCE *)resource;
     ULONG i;
     for (i = 0; i < sizeof(ERESOURCE); ++i) ((PUCHAR)resource)[i] = 0;
-    r->Sharers = WkPoolAllocate(WK_SHARERS_FIRST * sizeof(WK_SHARER));
-    if (!r->Sharers) return STATUS_INSUFFICIENT_RESOURCES;
-    r->Slots = WK_SHARERS_FIRST;
+    if (WkPlat31IsWindows95()) {
+        r->Sharers = &r->Inline;
+        r->Slots = 1;
+    } else {
+        r->Sharers = WkPoolAllocate(WK_SHARERS_FIRST * sizeof(WK_SHARER));
+        if (!r->Sharers) return STATUS_INSUFFICIENT_RESOURCES;
+        r->Slots = WK_SHARERS_FIRST;
+        clearSharers(r->Sharers, r->Slots);
+    }
     WvKeInitializeEvent(&r->Wake, NotificationEvent, FALSE);
     r->Signature = WK_RESOURCE_SIGNATURE;
     return STATUS_SUCCESS;
@@ -229,15 +253,11 @@ static NTSTATUS NTAPI exInitializeResourceLite(PERESOURCE resource)
 static NTSTATUS NTAPI exReinitializeResourceLite(PERESOURCE resource)
 {
     WK_RESOURCE *r = (WK_RESOURCE *)resource;
-    ULONG i;
     if (!r || r->Signature != WK_RESOURCE_SIGNATURE || !r->Sharers) return exInitializeResourceLite(resource);
     r->Owner = NULL;
-    r->Recursion = r->Shared = r->ExclusiveWaiters = r->SharedWaiters = r->Granted = r->Epoch = 0;
-    for (i = 0; i < r->Slots; ++i) {
-        r->Sharers[i].Owner = NULL;
-        r->Sharers[i].Count = 0;
-        r->Sharers[i].Reserved = 0;
-    }
+    r->Shared = 0;
+    r->Recursion = r->ExclusiveWaiters = r->SharedWaiters = r->Granted = r->Epoch = 0;
+    clearSharers(r->Sharers, r->Slots);
     WvKeInitializeEvent(&r->Wake, NotificationEvent, FALSE);
     return STATUS_SUCCESS;
 }
@@ -246,7 +266,7 @@ static NTSTATUS NTAPI exDeleteResourceLite(PERESOURCE resource)
 {
     WK_RESOURCE *r = resourceOf(resource);
     if (!r) return STATUS_INVALID_PARAMETER;
-    WkPoolFree(r->Sharers);
+    if (r->Sharers != &r->Inline) WkPoolFree(r->Sharers);
     r->Sharers = NULL;
     r->Slots = 0;
     r->Signature = 0;
@@ -274,11 +294,14 @@ static WK_SHARER *sharerOf(WK_RESOURCE *r, PVOID who)
 /* The table doubled; FALSE when the pool refuses. */
 static BOOLEAN growSharers(WK_RESOURCE *r)
 {
-    WK_SHARER *grown = WkPoolAllocate(r->Slots * 2 * sizeof(WK_SHARER));
+    WK_SHARER *grown;
     ULONG i;
+    if (r->Slots >= 0x8000) return FALSE;
+    grown = WkPoolAllocate(r->Slots * 2 * sizeof(WK_SHARER));
     if (!grown) return FALSE;
     for (i = 0; i < r->Slots; ++i) grown[i] = r->Sharers[i];
-    WkPoolFree(r->Sharers);
+    clearSharers(grown + i, r->Slots);
+    if (r->Sharers != &r->Inline) WkPoolFree(r->Sharers);
     r->Sharers = grown;
     r->Slots *= 2;
     return TRUE;
@@ -326,8 +349,7 @@ static VOID unreserveSharer(WK_RESOURCE *r, PVOID who, BOOLEAN hold)
     if (!s || !s->Reserved) return;
     --s->Reserved;
     if (hold) {
-        ++s->Count;
-        ++r->Shared;
+        if (!s->Count++) ++r->Shared;
     } else if (!s->Count && !s->Reserved) {
         s->Owner = NULL;
     }
@@ -385,7 +407,13 @@ static BOOLEAN NTAPI exAcquireResourceExclusiveLite(PERESOURCE resource, BOOLEAN
 
 static BOOLEAN NTAPI exTryToAcquireResourceExclusiveLite(PERESOURCE resource)
 {
-    return acquireExclusive(resource, FALSE);
+    BOOLEAN acquired;
+    ULONG flags;
+    if (!WkPlat31IsWindows95()) return acquireExclusive(resource, FALSE);
+    flags = WkPlatDisable();
+    acquired = acquireExclusive(resource, FALSE);
+    WkPlatRestore(flags);
+    return acquired;
 }
 
 /* The three shared forms (record 0025, section 3.3; the two of WDM 1.20 as
@@ -440,7 +468,6 @@ static BOOLEAN acquireShared(PERESOURCE resource, BOOLEAN wait, int form)
             s = sharerOf(r, me);
             if (s) {
                 ++s->Count;
-                ++r->Shared;
                 if (reserved) unreserveSharer(r, me, FALSE);
                 return TRUE;
             }
@@ -452,11 +479,13 @@ static BOOLEAN acquireShared(PERESOURCE resource, BOOLEAN wait, int form)
                     unreserveSharer(r, me, TRUE);
                     return TRUE;
                 }
-                if ((s = freeSharer(r)) != NULL) {
+                /* Another request can have reserved this identity's slot.
+                 * Leave its reservation for that request to consume. */
+                s = slotOf(r, me);
+                if (!s) s = freeSharer(r);
+                if (s) {
                     s->Owner = me;
-                    s->Count = 1;
-                    s->Reserved = 0;
-                    ++r->Shared;
+                    if (!s->Count++) ++r->Shared;
                     return TRUE;
                 }
             }
@@ -510,8 +539,10 @@ static VOID releaseFor(PERESOURCE resource, PVOID who)
             }
         }
     } else if (who && (s = sharerOf(r, who)) != NULL) {
-        --r->Shared;
-        if (!--s->Count && !s->Reserved) s->Owner = NULL;
+        if (!--s->Count) {
+            --r->Shared;
+            if (!s->Reserved) s->Owner = NULL;
+        }
     } else {
         WkPlatDebug("WINWDM: executive resource released by a caller that holds nothing\r\n");
         return;
@@ -542,13 +573,62 @@ static VOID NTAPI exReleaseResourceForThreadLite(PERESOURCE resource, ULONG_PTR 
 static VOID NTAPI exSetResourceOwnerPointer(PERESOURCE resource, PVOID pointer)
 {
     WK_RESOURCE *r = resourceOf(resource);
-    PVOID me = owner();
-    WK_SHARER *s;
+    PVOID me;
+    WK_SHARER *s = NULL;
     if (!r) return;
     if (!pointer) {
         WkPlatDebug("WINWDM: executive resource given no owner pointer\r\n");
         return;
     }
+    if (WkPlat31IsWindows95()) {
+        ULONG flags;
+        WK_SHARER *grown = NULL, *old = NULL;
+        ULONG capacity = 0;
+        if (((ULONG_PTR)pointer & 3) != 3) return;
+        for (;;) {
+            WK_SHARER *slot;
+            BOOLEAN held = TRUE;
+            flags = WkPlatDisable();
+            me = owner();
+            if (r->Owner == me) r->Owner = pointer;
+            else if ((s = sharerOf(r, me)) != NULL) {
+                if (!s->Reserved) s->Owner = pointer;
+                else {
+                    slot = slotOf(r, NULL);
+                    if (!slot && grown && capacity > r->Slots) {
+                        ULONG i;
+                        for (i = 0; i < r->Slots; ++i) grown[i] = r->Sharers[i];
+                        clearSharers(grown + i, capacity - i);
+                        slot = &grown[i];
+                        old = r->Sharers == &r->Inline ? NULL : r->Sharers;
+                        s = &grown[s - r->Sharers];
+                        r->Sharers = grown;
+                        r->Slots = (USHORT)capacity;
+                        grown = NULL;
+                    }
+                    if (!slot) {
+                        capacity = r->Slots < 0x8000 ? r->Slots * 2u : 0;
+                        WkPlatRestore(flags);
+                        WkPoolFree(grown);
+                        grown = capacity ? WkPoolAllocate(capacity * sizeof(*grown)) : NULL;
+                        if (grown) continue;
+                        WkPlatDebug("WINWDM: executive resource owner pointer not set, no pool\r\n");
+                        return;
+                    }
+                    slot->Owner = pointer;
+                    slot->Count = s->Count;
+                    slot->Reserved = 0;
+                    s->Count = 0;
+                }
+            } else held = FALSE;
+            WkPlatRestore(flags);
+            WkPoolFree(grown);
+            WkPoolFree(old);
+            if (!held) WkPlatDebug("WINWDM: executive resource owner pointer set by a caller that holds nothing\r\n");
+            return;
+        }
+    }
+    me = owner();
     if (r->Owner == me) r->Owner = pointer;
     else if ((s = sharerOf(r, me)) != NULL && !s->Reserved) s->Owner = pointer;
     else if (s) {
@@ -603,8 +683,8 @@ static VOID NTAPI exConvertExclusiveToSharedLite(PERESOURCE resource)
         s->Count = 0;
         s->Reserved = 0;
     }
+    if (!s->Count) ++r->Shared;
     s->Count += r->Recursion;
-    r->Shared += r->Recursion;
     r->Owner = NULL;
     r->Recursion = 0;
     if (r->SharedWaiters) {
@@ -620,18 +700,29 @@ static VOID NTAPI exConvertExclusiveToSharedLite(PERESOURCE resource)
 static BOOLEAN NTAPI exIsResourceAcquiredExclusiveLite(PERESOURCE resource)
 {
     WK_RESOURCE *r = resourceOf(resource);
-    return r && r->Owner == owner();
+    BOOLEAN owned;
+    ULONG flags;
+    if (!WkPlat31IsWindows95()) return r && r->Owner == owner();
+    flags = WkPlatDisable();
+    owned = r && r->Owner == owner();
+    WkPlatRestore(flags);
+    return owned;
 }
 
 static ULONG NTAPI exIsResourceAcquiredSharedLite(PERESOURCE resource)
 {
     WK_RESOURCE *r = resourceOf(resource);
-    PVOID me = owner();
+    BOOLEAN hosted95 = WkPlat31IsWindows95();
+    ULONG flags, count = 0;
+    PVOID me;
     WK_SHARER *s;
     if (!r) return 0;
-    if (r->Owner == me) return r->Recursion;
-    s = sharerOf(r, me);
-    return s ? s->Count : 0;
+    flags = hosted95 ? WkPlatDisable() : 0;
+    me = owner();
+    if (r->Owner == me) count = r->Recursion;
+    else if ((s = sharerOf(r, me)) != NULL) count = s->Count;
+    if (hosted95) WkPlatRestore(flags);
+    return count;
 }
 
 static ULONG NTAPI exGetExclusiveWaiterCount(PERESOURCE resource)

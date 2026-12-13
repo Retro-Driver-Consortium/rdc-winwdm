@@ -677,11 +677,20 @@ The archive's own bytes do not reproduce (its `bin/` holds the Open Watcom progr
 **The commands at the cut** (a clean checkout of the release commit; the Windows build host with WSL; kits as section 13.1; `<V>` the release's version):
 
 ```
+(Windows PowerShell, in src)
+$env:WKN6_TRACE = '1'
+try {
+    python -B installer/build_x64.py --kit $wdk71 --src . --out $traceOut wkn6xp wkn6x64 wkn6x64wifi
+    if ($LASTEXITCODE -ne 0) { throw "WKN6 trace build failed (exit $LASTEXITCODE)" }
+} finally {
+    Remove-Item Env:WKN6_TRACE
+}
 python src/installer/build_msvc.py <kits as in 13.1>
 (WSL, in src)  make build/wpa/libwkwpa.a
 python src/installer/build_msvc.py <kits as in 13.1> w32
 python src/installer/build_gui.py --nt3-only --ndis --wpa
 python -I -B src/installer/check_nsis.py
+(Windows, in src, with ANSI NSIS on PATH)  make setup-kmdf-files-compile-check
 (WSL, in src)  make build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/FEAUDIO/QEMUAUD.INF
 (WSL, in src)  make -o package imports imports-package check
 python src/qa/check_media.py <archive>
@@ -691,6 +700,12 @@ python scripts/write-release-entry.py --version <V> --archive <archive> --manife
 python -I -B scripts/check-text.py
 ```
 
+Set `$wdk71` to the local WDK 7.1 root and `$traceOut` to a dedicated scratch output folder outside the release build tree. Stop the cut if the trace build fails. `wkn6xp`, `wkn6x64` and `wkn6x64wifi` enable tracing. `wknwpapx64` builds the supplicant door without the trace option.
+
 `<archive>` is `WINWDM-X86.zip`, given by the same path to the three commands that name it. `--version 1.1` refuses an archive holding `WIN3` files, as the script's check does; any other version may be given. `SHA256SUMS` lives in two places and is tracked in neither: inside the archive (`WINWDM/SHA256SUMS`, written by `release.py`) and, as each file's hash, in the entry under `releases/` (question 2, decided). `make tree-check` runs in a clone that WSL's git can follow.
 
 What this section does not cover: `src/installer/cloud-build.sh` was not run (it needs a provisioned Linux workspace with Open Watcom for Linux, NSIS and a MinGW root, which neither host has); the installer here uses the stock NSIS stub (3.13) and not the source-built i386 one; Open Watcom 2's commit is not recorded; no guest ran the installer; every build was made from a worktree, none from a clean clone.
+
+## KMDF inputs of the package step
+
+`make package` needs `WDF_REDIST`, the Windows Driver Kit 8.1 `redist/wdf` folder. The step `installer/stage_kmdf.py --wdf <folder>` copies `WdfCoInstaller01009.dll` and `license.rtf` to `build/kmdf` only if both match the SHA-256 values pinned in design record 0100 (both are checked before either is published), and `installer/stage_kmdf.py --verify` re-checks the staged pair immediately before NSIS runs. `build/WKWDFX.EXE` is a prerequisite of the package. Neither Microsoft file is tracked.

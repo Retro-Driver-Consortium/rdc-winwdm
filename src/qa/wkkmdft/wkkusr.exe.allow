@@ -1,0 +1,9 @@
+# Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
+# SPDX-License-Identifier: GPL-2.0-or-later
+KERNEL32.dll!CloseHandle
+KERNEL32.dll!CreateFileA
+KERNEL32.dll!DeviceIoControl
+KERNEL32.dll!ExitProcess
+KERNEL32.dll!GetLastError
+KERNEL32.dll!GetStdHandle
+KERNEL32.dll!WriteFile

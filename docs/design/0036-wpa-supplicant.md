@@ -8,6 +8,8 @@ The move from wpa_supplicant 2.11 to 2.12, its latest release, which the build t
 
 Release 3 (maintainers): the Windows 3.x form of the supplicant (section 3.14) moves to release 3, together with the full Windows 3.x NDIS layer of tasks 6.6 and 6.8 that it runs on (`docs/roadmap-release-2.md`). Where this record says release 2 for the supplicant on Windows for Workgroups 3.11, Windows 3.0 or 3.1 (sections 1 and 3.14, the table of section 3.2, row 12 of the table of section 7, questions 398 and 489, and section 9's line on questions 398 and 399), read release 3. Those lines keep their wording as agreed.
 
+The XP family (maintainers: "ok shall we do as you suggested for WPA2 support?"): the maintainers took the suggestion put to them after a user reported that Windows XP's Wireless Zero Configuration refuses a network offering WPA2 and WPA3 together (WPA3 transition mode), which this supplicant joins over WPA2: the supplicant is offered on Windows XP, XP Professional x64 Edition and Windows Server 2003 in v1.3 (the 64-bit editions once the amd64 door of section 3.11 is built; until then Setup refuses there), through the card's own vendor NDIS 5.1 driver and the protocol door `WKNWPAP.SYS` of Windows 2000, taking only adapters that Wireless Zero Configuration does not manage, the window telling the user to clear the documented per-adapter setting "Use Windows to configure my wireless network settings" or offering to stop Wireless Zero Configuration on the user's choice, Setup offering the component there unticked, and the join behaviour unchanged. This reopens question 385, whose earlier answer (a), not offered, is kept below as history; section 3.11 is rewritten for it, and the table of section 3.2, sections 3.6, 3.7 and 3.13, section 6 (R11), section 7 (step 13) and questions 850 to 859 follow. **Amendment status: proposed**, until an independent review agrees it.
+
 ## 1. What this record is
 
 Roadmap task 6.9: the WPA and WPA2 supplicant that the maintainers asked to be planned with the NDIS 5.1 host (maintainers: "Plan it now"), one supplicant for every NDIS 5 Wi-Fi miniport the host carries that implements the WPA OIDs. It says where the supplicant runs on each system, how it reaches the miniport, how it joins a WPA-PSK or WPA2-PSK network (the 4-way and the group key handshakes), which OIDs it needs from the miniport, its user interface, where the keys are kept and how safe that is, where its crypto code comes from and under which licence, how it is installed and removed, the readings it needs, and the steps, each with a size. Section 3.14 covers tasks 6.6 and 6.8, the NDIS layer of Windows 3.0 in 386 enhanced mode and plain Windows 3.1, which stay release 2, as far as the supplicant meets them; their own record is still to come (record 0002, section 5).
@@ -61,10 +63,13 @@ That is Windows 95 and NT 3.1 to 4.0. On Windows 98 first edition, SE, ME and 20
 | Windows 98 SE, ME | the system's `NDIS.VXD` (NDIS 5.0, the same table), a 5.1 miniport through `WKN51.SYS` (task 6.10, record 0044) | `WKWPA.EXE`, as on Windows 95 | `WKNWPA.VXD`, as on 98 first edition |
 | NT 3.1, 3.5, 3.51, 4.0 | `WKNDIS.SYS` on `WDMHOST.SYS` | `WKWPASVC.EXE`, a service; `WKWPA.EXE`, the window, its client by a named pipe | `\\.\WKNWPA` |
 | Windows 2000 | the system's `NDIS.SYS` (NDIS 5.0), a 5.1 miniport through `WKN51.SYS` (record 0044) | as on NT | `WKNWPAP.SYS`, the NDIS 5.0 protocol door, `\\.\WKNWPA` (2000 has no `NDISUIO`) |
-| Windows XP | the system's `NDIS.SYS` (NDIS 5.1) | not offered (question 385) | none |
+| Windows XP, Server 2003 (x86) | the system's `NDIS.SYS` (NDIS 5.1), the card's own vendor driver | as on NT, for adapters Wireless Zero Configuration does not manage (section 3.11) | `WKNWPAP.SYS`, as on 2000 |
+| Windows XP x64, Server 2003 x64 | the system's `NDIS.SYS` (NDIS 5.2), the card's own vendor driver | the same two programs, 32-bit, under WOW64 | native `WKNWPAP.SYS` AMD64, specified in sections 3.11 and 3.13 (R11 readings in section 6) |
 | Windows for Workgroups 3.11, Windows 3.0 and 3.1 | `WKNDIS.SYS` on `WINWDM.386` (release 2) | the form inside the driver (section 3.14) | the door from ring 0 |
 
 On Windows 98, ME and 2000 the protocol doors bind to every 802.11 adapter of the system's NDIS, so they serve a vendor's build that the system loads alone as well as a 5.1 miniport loaded through `WKN51.SYS` (question 480).
+
+The Wi-Fi miniport may also be a Windows 7 Native 802.11 image (an NDIS 6 miniport whose medium is `NdisMediumNative802_11`) hosted by the NDIS 6 layer with the face of design record 0115, which presents it as an NDIS 5.1 802.11 miniport: on Windows 95 and NT 3.1 to 4.0 through `WKNDIS6.SYS` on `WKNDIS.SYS` (the host's door), on Windows 2000 and the XP family through `WKN6.SYS` (`WKNWPAP.SYS`), on Windows 98 and ME through record 0119's layer (`WKNWPA.VXD`); the supplicant and its doors are unchanged (design record 0122, sections 3 and 4).
 
 ### 3.3 The path to the miniport: the doors
 
@@ -72,11 +77,17 @@ The supplicant needs four things of the miniport: queries and sets of the 802.11
 
 So the supplicant gets a door of its own (question 384), with one set of controls (below) on every system:
 
-- **On Windows 95 and NT 3.1 to 4.0, in the host:** a device of `WKNDIS.SYS`, `\Device\WkNdisWpa`, with the link `\DosDevices\WKNWPA` (wording approval in roadmap question 566), made through WINWDM's `IoCreateDevice` and `IoCreateSymbolicLink` as the host makes `\Device\WkNdis` (record 0030, section 3.5). A program opens `\\.\WKNWPA`; on Windows 95 it opens `\\.\WDMKIT` and binds the handle to `WKNWPA` (record 0029, section 3.2).
+- **On Windows 95 and NT 3.1 to 4.0, in the host:** a device of `WKNDIS.SYS`, `\Device\WkNdisWpa`, with the link `\DosDevices\WKNWPA` (wording approval in roadmap question 566), made through WINWDM's `IoCreateDevice` and `IoCreateSymbolicLink` as the host makes `\Device\WkNdis` (record 0030, section 3.5). The host makes it once and keeps it for its own lifetime, whatever kind of miniport comes first (record 0122, question 976): at the registration of an NDIS 5 miniport, or, where only NDIS 6 images on route A are hosted (record 0112), at the first adapter of a route A wrapper, once that image's `DriverEntry` has succeeded; on that wrapper's driver object, which no host then unloads (`WDMHOST.SYS` unloads no hosted driver that still has a device object; the Windows 95 backend keeps every image it hosts resident), the route's dispatch passing the door's requests to the host. It is on no route's list of control devices, and a miniport's `NdisMDeregisterDevice` of it is refused (`src/ndis/wkndis.c`, `WkNdisHostDevice`; the host test `src/qa/wkn6routea_test.c`, its variant `door`). A program opens `\\.\WKNWPA`; on Windows 95 it opens `\\.\WDMKIT` and binds the handle to `WKNWPA` (record 0029, section 3.2).
 - **On Windows 98, ME and 2000, a protocol** (question 480): there the system's NDIS holds the miniport, so `WKNDIS.SYS` sees none of its traffic, and the door is a protocol of the system's NDIS bound to each adapter whose medium is 802.3 and that answers an 802.11 OID as below. It sets its own binding's packet filter to directed frames, asks the OIDs by `NdisRequest`, sends EAPOL frames by `NdisSend`, takes them from its receive handlers by their type and the 802.11 statuses in its status handler; the adapter's unbinding is its withdrawal, a new binding of the same address its return. Two builds of one source for the controls:
-  - **Windows 2000:** `WKNWPAP.SYS`, an NDIS 5.0 protocol driver (`NdisRegisterProtocol`), its device and link made by the system's `IoCreateDevice` and `IoCreateSymbolicLink`, the open's privilege check as on NT.
+  - **Windows 2000:** `WKNWPAP.SYS`, an NDIS 5.0 protocol driver (`NdisRegisterProtocol`), its device and link made by the system's `IoCreateDevice` and `IoCreateSymbolicLink`, the open's privilege check as on NT. At bind, `WKNWPAP.SYS` queries `OID_GEN_MAXIMUM_LOOKAHEAD` and asks for the lesser of that value and 512 bytes through `OID_GEN_CURRENT_LOOKAHEAD` (Windows 2000 DDK, `inc/ntddndis.h`). A failed query, a short reply or a zero maximum leaves the request at 512 bytes, and the set decides whether the binding proceeds (record 0122, section 5.4, which also gives the host door suite's cases).
   - **Windows 98 first edition, SE and ME:** `WKNWPA.VXD`, an NDIS 3.1 protocol VxD of the Windows 98 DDK's packet sample's form (section 2), which a Win32 program opens by its VxD name, `\\.\WKNWPA.VXD`, as that sample's README says, its controls served by its `W32_DEVICEIOCONTROL` handler under the VxD transport of the next bullet; one VxD for the three, since first edition's NDIS is 4.1 and an NDIS 5.0 protocol is not a documented form there. That an NDIS 3.1 protocol on these systems is given the 802.11 OIDs' answers and the media-specific statuses of an NDIS 5 miniport is read (R6).
-  - **The VxD transport** (question 492): the same logical controls, carried differently from the WDM doors. Each control is synchronous: `lpoOverlapped` is not used (the packet sample's overlapped completion through `VWIN32_DIOCCompletionRoutine` is not taken), and the program's input is copied into a buffer the VxD owns during the call and the output copied back before it returns, so that no program address is kept. A control whose work pends (an `NdisRequest` or an `NdisSend` that returns pending) blocks the calling thread on a VMM semaphore of its own record with a time limit of 5 seconds; at the limit the call answers "timed out", and the record, detached from the caller, is kept until NDIS completes it and then freed, its answer never copied anywhere. `Wait` blocks the event handle's thread the same way for at most 1 second. The control and event handles are two VxD handles of one session, as in the WDM doors; `DIOC_CLOSEHANDLE`, which the system sends for each handle when the program closes it or ends (the packet sample's `vxd/PACKET.C`, line 306), ends the session at the control handle's and wakes every blocked thread with "ended"; the session's records with NDIS stay until their completions come.
+  - **The dynamic VxD image.** Ordinal 1 exports the device descriptor block (DDB). JWlink's `RESIDENT` directive sets object bit `0200h`. Windows 98 SE and Me `VXDLDR` classifies the DDB object using its flag mask table. `2245h & E714h = 2204h` gives type 5, which `PreScanObjects` rejects before initialization along with types 3, 4 and 6. `2045h & E754h = 2044h` gives type 1. Link the DDB, code and state in one locked, preloaded, nondiscardable object with flags `2045h`. The Windows 98 DDK packet sample's `VPACKET.DEF` places its ordinal-1 DDB in locked, preloaded, nondiscardable code. The post-link host check reads the DDB export, the object flags and the control procedure fixup.
+  - **The VxD transport** (question 492): the same logical controls, carried differently from the WDM doors. Each control is synchronous: `lpoOverlapped` is not used (the packet sample's overlapped completion through `VWIN32_DIOCCompletionRoutine` is not taken), and the program's input is copied into a buffer the VxD owns during the call and the output copied back before it returns, so that no program address is kept. A control whose work pends (an `NdisRequest` or an `NdisSend` that returns pending) blocks the calling thread on a VMM semaphore of its own record with a time limit: 5 seconds for a query or a send (`WKN_WPA_VXD_TIMEOUT_MS`), 30 seconds for a set (`WKN_WPA_VXD_SET_TIMEOUT_MS`). At the limit the call answers "timed out", and the record, detached from the caller, is kept until NDIS completes it and then freed, its answer never copied anywhere.
+    - *Why a set waits longer.* The NDIS 6 face holds an SSID set that starts a connect until the connect ends or 15 seconds pass (record 0115, section 3.4, `WK6W_HOLD_MS`). With a 5-second limit for every control, the door gave that set up while the face still held it. On the real TP-Link T2UB under Windows ME (reading `t2ub98bsod-me-81`), the supplicant then took the association as failed (`driver_ndis.c`'s associate returned -1: "Association request to the driver failed") and armed its 5-second authentication timeout. When that timeout ran out it disconnected with reason 3, through a random-SSID set. That set waited in NDIS behind the held one and reached the face as soon as the hold ended, just after the media connect, so it ended the association before the 4-way handshake. The 98 SE reading `t2ub98bsod-98se-92` shows the door giving up the set the same way. The NT doors pend a set with no limit, and the same adapter joined under XP.
+    - *Why there is still a limit.* A VxD has no cancel for a blocked thread, so the program could not end while NDIS kept a set it never completes. So the set's limit is a bound, set at twice the face's hold. The host checks keep it above the hold (`src/qa/wkn6wglue_test.c`).
+    - *A late completion.* A request that NDIS completes after its caller gave up writes only into its own record, and the completion frees that record once. The caller's buffers were the door's own copies, released when the call returned. A completion that lands as the time-out fires, before the caller resumes, leaves the answer with the caller, which frees the record itself (`src/qa/wknwpav_test.c`, `late-set-completion`). The 98 SE reading also reset the guest about 2.7 seconds after the door gave up, while the face was still sending the connect's policy and before the held set had completed, so no late completion had reached the door by then. That reset is not explained by the door's records and remains open.
+
+    `Wait` blocks the event handle's thread the same way for at most 1 second. The control and event handles are two VxD handles of one session, as in the WDM doors; `DIOC_CLOSEHANDLE`, which the system sends for each handle when the program closes it or ends (the packet sample's `vxd/PACKET.C`, line 306), ends the session at the control handle's and wakes every blocked thread with "ended"; the session's records with NDIS stay until their completions come.
   - **The protocol's contract:** an `NdisSend` that does not return pending settles its send at once with the status it returns, one that pends settles in `ProtocolSendComplete`; an `NdisRequest` is made in storage the door owns, settled at once or in `ProtocolRequestComplete`, its answer copied to the program only if its session, generation and epoch are still the ones that asked; `NDIS_STATUS_RESET_START` closes the binding's admission, a control then answering "resetting", which the port retries, and `NDIS_STATUS_RESET_END` reopens it while the binding is live, a failed reset (its end with a failure status) leaving it closed until an unbinding and a new binding; either the start of a reset or an unbinding ends the association (below), an epoch advanced meanwhile changing nothing of admission; while every packet, buffer and request still with NDIS stays the door's until NDIS completes it or the binding's close completes; the fence gives a held request only once the sends before it have settled; a late completion finds the retained record of its binding and session generation, never a released program buffer or a later binding's record.
 
 The rules below are the same for every door; where they name the host's queues, a protocol's are the system's NDIS's, which orders one binding's requests itself, and its completions are those of the protocol's contract above.
@@ -139,11 +150,13 @@ The indications, through the session's state and queue: `NDIS_STATUS_MEDIA_CONNE
 ### 3.6 The programs: the supplicant, the service and the window
 
 - **One supplicant build** from wpa_supplicant 2.12 (2.11 when this record was agreed; question 386): its core (`wpa_supplicant/`: the configuration, the scan and the choice of network, the events, the control interface), `src/rsn_supp`, `src/common`, `src/utils`, the crypto of section 3.9 and `src/drivers/driver_ndis.c`, with the features PSK does not need left out by its own build switches (802.1X and EAP, TLS, WPS, P2P, the mesh, tunnelled direct link setup, Hotspot 2.0; question 391). Its file list is made and counted in step 2; until then its size is an estimate (section 7).
-- **What is written new, in the port:** a transport for `driver_ndis.c` in place of `NDISUIO` and WinPcap: its `ndis_get_oid` and `ndis_set_oid` over the door's `Query` and `Set`; an `l2_packet` over `Send`; its events from `Wait` in place of WMI (`ndis_events.c` is left out), read by a thread of the port that calls `Wait` on the event handle and signals a Win32 event that wpa_supplicant's loop (`eloop_win.c`) waits on, so no `OVERLAPPED` is needed (the gateway has none, and the VxD door's transport takes none) and no socket (the loop's `WSAEventSelect` is not used). `ndis_add_multicast` is answered done (section 3.5). The turning off of Wireless Zero Configuration is left out: no system of section 3.2 has it.
+- **What is written new, in the port:** a transport for `driver_ndis.c` in place of `NDISUIO` and WinPcap: its `ndis_get_oid` and `ndis_set_oid` over the door's `Query` and `Set`; an `l2_packet` over `Send`; its events from `Wait` in place of WMI (`ndis_events.c` is left out), read by a thread of the port that calls `Wait` on the event handle and signals a Win32 event that wpa_supplicant's loop (`eloop_win.c`) waits on, so no `OVERLAPPED` is needed (the gateway has none, and the VxD door's transport takes none) and no socket (the loop's `WSAEventSelect` is not used). `ndis_add_multicast` is answered done (section 3.5). The turning off of Wireless Zero Configuration through `wzcsapi.dll` is left out; on the XP family the port instead reads, by documented calls, whether Wireless Zero Configuration manages an adapter and serves none it manages (section 3.11).
 - **NT 3.1 to 4.0 and 2000:** `WKWPASVC.EXE`, the supplicant as a service of the account LocalSystem (wpa_supplicant's `main_winsvc.c`), started at the system's start so that a network is joined before anyone logs on and whoever logs on; `WKWPA.EXE`, the window, a client of the service's control interface on a named pipe (`ctrl_iface_named_pipe.c`, its client `src/common/wpa_ctrl.c`), the pipe's security descriptor built with the calls NT 3.1 has (`InitializeSecurityDescriptor`, `AddAccessAllowedAce`), in place of an SDDL string, which needs Windows 2000, so that one build serves all: the Administrators group and LocalSystem only (question 387).
 - **Windows 95, 98 and ME:** no services and no named-pipe server, so `WKWPA.EXE` is one program holding the supplicant and the window, the window calling the control interface's command handler directly with the same text commands; it is started before logon by a value under `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunServices` (the key's behaviour not read in a guest), so that the network is joined at start, and its window opened from its icon in the notification area (question 387).
 - **The same text commands** (`SCAN`, `SCAN_RESULTS`, `ADD_NETWORK`, `SET_NETWORK`, `SELECT_NETWORK`, `STATUS`, `REMOVE_NETWORK`, `SAVE_CONFIG`, `DISCONNECT`) serve both forms, so the window's source is one, built with the pipe for the NT family and the direct call for Windows 95, 98 and ME.
+- **Service registration:** `WKWPASVC.EXE reg` registers the executable with the service control manager. On NT 3.1 and 3.50 its `ImagePath` is the unquoted absolute path, since those versions reject the quoted form at start. A path containing a byte at or below ASCII space, or a double quote, is refused before the service is created. The helper returns 2 and the NT 3.x wizard treats the refusal as a failed install and rolls back the steps it performed. The default folder is `%WINDIR%\WINWDM` and the service is in its `NDIS` subfolder. Neither appended folder name contains a space, so the default is suitable when the Windows directory path is space-free. On NT 3.51 and later the registered executable path is quoted. The host service test checks both forms and the early-NT refusal.
 - **The toolchain** (question 395): the repository's Win32 programs are built with Open Watcom 2 without its runtime, `src/rt` in its place (`AGENTS.md`, "Coding style"; record 0023). wpa_supplicant uses more of the C library than the programs of today (formatted output, strings, memory, time, a file for the debug log); what it calls is measured against `src/rt` in step 2 and the gaps are added to `src/rt`, each held by `src/rt`'s host tests. The programs are held to the import lists of `scripts/imports` for the oldest system each runs on (NT 3.1, Windows 95 RTM).
+  The port performs its own interlocked exchange so `WKWPA.EXE` and both copies of `RDCWPA3.EXE` import no `Interlocked` function.
 - **The address after joining** (section 9): NT 3.1 to 4.0 and Windows 95 are not known to ask DHCP again when a link comes up (R5). The supplicant attempts to join a saved network as soon as it starts; whether that comes before the protocols' DHCP gives up, and what renewal is then needed, is R5's reading. After a later join it asks for a renewal by `IpRenewAddress` of `IPHLPAPI.DLL` where the system has it, found at run time; elsewhere the window tells the user to renew (`ipconfig /renew` on the NT family, `WINIPCFG` on Windows 95, 98 and ME).
 
 ### 3.7 The user interface
@@ -151,11 +164,12 @@ The indications, through the session's state and queue: `NDIS_STATUS_MEDIA_CONNE
 `WKWPA.EXE`, "Wireless networks" (wording approval in roadmap question 566):
 
 - **The adapter:** a list when the host has more than one 802.11 adapter, else its name; an adapter with no confirmed WPA-PSK support says that WPA and WPA2 networks cannot be joined with it; with no adapter the door serves, "No wireless adapter that this program can use was found."
-- **The state:** not connected; connecting to a network; connected to a network, its security (WPA2-Personal, WPA-Personal, WEP, open) and its cipher; the last failure, plainly ("The key may be wrong").
+- **The state:** not connected; connecting to a network; connected to a network, its security (WPA2-Personal, WPA-Personal, WEP, open) and its cipher; the last failure, plainly ("The key may be wrong"), until a later join succeeds (a `CTRL-EVENT-CONNECTED` event clears it; a failure after it in the same batch of events stays).
 - **The networks seen:** name, security, signal, with "Refresh"; a WPA3-only network listed as one that cannot be joined with this adapter, a transition-mode network as WPA2; hidden networks joined by "Add a network by name".
 - **Connect:** asks for the key only when the network has none saved: a passphrase of 8 to 63 characters, or 64 hexadecimal digits, checked before it is used, shown as dots, never shown again once saved; for WEP the key in its forms; "Connect automatically" kept with the network.
 - **Saved networks:** their order (the first seen and saved is joined), and "Forget", which removes the network and its key.
-- **Where it shows:** on Windows 95, 98, ME, NT 4.0 and 2000 an icon in the notification area (state as its tip) opening the window; on NT 3.1 to 3.51 an icon in Program Manager's group and a window.
+- **Wireless Zero Configuration** (the XP family, section 3.11): while it manages the adapter, a notice saying so and naming the setting to clear, and a button "Stop Wireless Zero Configuration", which, after the user confirms, sets that service to Disabled and stops it.
+- **Where it shows:** on Windows 95, 98, ME, NT 4.0, 2000 and the XP family an icon in the notification area (state as its tip) opening the window; on NT 3.1 to 3.51 an icon in Program Manager's group and a window.
 
 ### 3.8 Where keys are kept, and how safe that is
 
@@ -183,14 +197,207 @@ The SNonce and wpa_supplicant's other random values come from `os_get_random`, w
 
 Record [0076](0076-wpa-legacy-random.md) describes the maintainers' later direction for a fallback when the CryptoAPI entry points are absent.
 
-### 3.11 Windows XP
+### 3.11 Windows XP, XP x64 and Server 2003
 
-Windows XP loads its NDIS 5.1 miniports itself, needs neither `WKNDIS.SYS` nor `WKN51.SYS`, and has Wireless Zero Configuration, its own supplicant, which takes WPA and WPA2 at the levels Microsoft updated (which levels is not read here) and manages every wireless adapter unless turned off for it. The supplicant is not offered there (question 385): beside Wireless Zero Configuration it would be a second supplicant on the same radio, and turning that off needs XP's `NDISUIO` path and the undocumented calls that turn Wireless Zero Configuration off for an interface, which wpa_supplicant's own comment doubts beyond SP2 (section 2). The user document says that Windows XP's own wireless settings are used.
+As first agreed, the supplicant was not offered on Windows XP (question 385, answer (a)): beside Wireless Zero Configuration it would be a second supplicant on the same radio, and turning that off needs XP's `NDISUIO` path and the undocumented calls that turn Wireless Zero Configuration off for an interface, which wpa_supplicant's own comment doubts beyond SP2 (section 2). The maintainers have since asked for it on the XP family (the status line), on the design below, which needs neither of those.
+
+- **The radio.** Windows XP, XP Professional x64 Edition and Server 2003 load the card's own vendor NDIS 5.1 miniport themselves; neither `WKNDIS.SYS` nor `WKN51.SYS` is used. The supplicant asks the vendor miniport the standard `OID_802_11_` set of section 3.5, as on Windows 2000. Where the card has only a Windows 7 Native 802.11 driver, `WKN6.SYS` hosts it with the face of design record 0115 and the system sees an NDIS 5.1 802.11 miniport, served the same way, the Wireless Zero Configuration ownership gate below unchanged (design record 0122, question 974).
+- **The door** (question 850): `WKNWPAP.SYS`, the protocol of Windows 2000, one source for 2000 and the XP family, with three controls added for the XP family (questions 856 and 857): `BINDING`, which answers, for an adapter of its list, the interface GUID of its binding, taken from the name the system bound the protocol with (`\Device\{GUID}`, the last component, accepted only in the exact form of a GUID in braces), so that the supplicant asks Wireless Zero Configuration about the very interface it would drive; the host's door answers that it has no name, and a door without the control fails the call, either way refused. `HOLDING`, asked on a session's control handle, marks the session as one that is held at a return and answers the binding it is on now: its adapter number, address, binding name and generation (the serial the door gave that binding when it was made, from one count over all its bindings, so never given to another binding and not changed by another adapter's); `RESUME`, given that generation, admits the session's writes again only while it is still the current one. A held session's sets and sends are refused (`WITHDRAWN`) from the moment the door gives it a binding back until a `RESUME` with that binding's generation, whatever the program has read by then; a session that never asked `HOLDING`, as on 2000 and the 9x family, is never held, but one given back another binding between its `OPEN` and its first `HOLDING` is held from that `HOLDING` on, and the supplicant, finding its new session already held, does not use it. A set waiting in the session's queue (behind a frame, or behind an old epoch's requests) carries the serial of the binding it was admitted on and reaches no other binding, and none while the session is held, whenever its turn comes. Until the returned binding's current address is known, `HOLDING` and `RESUME` answer `PROBING` and the session stays held, so that nothing is sent from an address of zeros; each `HOLDING` that finds it unknown asks the miniport for it once more itself (one bounded probe, outside the door's lock, submitted and its answer kept for the serial `HOLDING` saw and no other, the session then read again), and the supplicant asks `HOLDING` again, up to 20 times 50 ms apart, then gives the adapter up. Serials are never given twice: once the last (`FFFFFFFFh`) is given, no binding is published again until the driver is loaded anew. Nothing else of the door changes. It registers as an NDIS 5.0 protocol (`MajorNdisVersion` 5, `MinorNdisVersion` 0), a form NDIS 5.1 takes beside its own 5.1 protocols; it imports only names of `NDIS.SYS`, `NTOSKRNL.EXE` and `HAL.DLL` that the 2000 DDK's libraries carry (`scripts/imports/wknwpap.sys.allow`), whether XP's and Server 2003's images export each of them being read with R11 rather than assumed; its INF (class `NetTrans`, `LowerRange` `ndis5`) is installed by the user from the network settings, on XP from the wireless connection's properties (Install, Protocol, Have Disk), as on 2000 (question 490). Its PnP handler answers every event with success, the XP events among them.
+- **XP's own `NDISUIO`, compared.** It is wpa_supplicant's original Windows backend (section 2). Not taken: its controls are those of the DDK's sample header (`nuiouser.h`, section 2), not an interface documented for the system's own `NDISUIO.SYS`; Wireless Zero Configuration itself reaches the adapters through it; it has none of the door's send fence, epochs and latched events (section 3.3) that the port is written to; and Windows 2000 has no `NDISUIO`, so it would be a second transport for one family of systems.
+- **Wireless Zero Configuration** (questions 851 and 853). On the XP family the Wireless Networks tab of a wireless connection's properties carries the setting "Use Windows to configure my wireless network settings"; cleared, Wireless Zero Configuration leaves that adapter to another program, the arrangement vendors' own wireless utilities rely on. The supplicant serves only an adapter that Wireless Zero Configuration does not manage, and finds that out by documented calls only, when it chooses an adapter and again every `WKWPA_RELIST_MS` (10 seconds) while it serves one:
+  1. the service `WZCSVC` through the service control manager (`OpenSCManagerA`, `OpenServiceA`, `QueryServiceStatus`): not installed, or stopped, and no adapter is managed;
+  2. running (`SERVICE_RUNNING`; a starting, stopping, paused or continuing service never allows an adapter, being on its way to or from managing it): the interface GUID of the door's own binding of the adapter (`BINDING`), no address matched, so that no other interface can answer for it; then the Native Wifi API of `WLANAPI.DLL` (in Windows XP SP3, and in SP2 with the Wireless LAN API update): `WlanOpenHandle` with client version 1, `WlanEnumInterfaces`, and `WlanQueryInterface` with `wlan_intf_opcode_autoconf_enabled`, one of the opcodes its documentation lists as valid on XP ("WlanQueryInterface function", Microsoft Learn), the per-interface form of that setting: false, the adapter is not managed; true, it is;
+  3. whatever is not established (the service pending or unreadable, no binding name, no `WLANAPI.DLL` or one of its calls failing, as on Server 2003 and XP SP2 without the update, the interface not in its list) counts as managed: the adapter is refused, and the user's way is to stop Wireless Zero Configuration.
+
+  **When it is asked** (questions 853 and 857): when an adapter is chosen; again immediately before the control that takes the door (`OPEN`, its handle already opened and closed again on a refusal), so that a verdict gone stale between the choice and the open does not count; again before every radio write, each OID set and each EAPOL frame, a retried one included; at every relist while serving (`WKWPA_RELIST_MS`); and when a withdrawn adapter comes back, before it is used. A session opened on the XP family, and only there (NT 5.1 and 5.2 by `GetVersion`; 2000 keeps its return path, since a 2000 door built before these controls has neither), asks `HOLDING` at once, and its binding's generation is what it writes under. At a return the door holds the session, so that no write reaches the returned binding before the supplicant has looked at it; the supplicant reads the binding the door gave the session back to by `HOLDING` (never by matching an address, which two adapters may share), asks the gate about that binding, and only then gives `RESUME` with the generation it read; a generation that is no longer current (the binding replaced in between) is refused. A withdrawal again before `HOLDING` or `RESUME` answers leaves the session dormant; any other failure, `HOLDING` unreadable, the gate refusing or `RESUME` refused, fences the link and releases the adapter. (A generation carried on every write was weighed instead; the door's hold at the return and the generation checked once at `RESUME` give the same guarantee with one control, since no write passes in between and the session's binding, and with it the generation, cannot change without a new return, which holds the session again.) The link carries the gate (`wkwpadr.c`): the first verdict that is not free fences it, after which no set and no frame of that session reaches the door, whatever later verdicts say; queries, the epoch control and the close still pass. The interface is then removed behind the fence, so that its teardown, which would disassociate and remove keys, reaches nothing of the radio that Windows now configures (question 858). A release queued for later carries the ticket of the session it was queued for; ending that session, a selection replacing it included, moves the ticket on, so that a queued release never acts on the session after it. An adapter whose withdrawal the door has told is kept, its session dormant: its writes are refused without asking and without fencing; a lookup that fails on a binding the door has not withdrawn is not a withdrawal and releases the adapter.
+
+  Each name is found at run time by `GetProcAddress`, so nothing is added to the programs' import lists and the same build runs on every system; on Windows 95, 98 and ME no check is made, and on NT 3.1 to 4.0 and 2000, where `WZCSVC` is not installed, the first step answers (a Windows 2000 that has it, which is not read here, is held to the same rule as XP). Neither wpa_supplicant's `wzcsapi.dll` calls nor Wireless Zero Configuration's own registry values are used: they are undocumented, the former doubted by its own comment beyond SP2 and neither read on SP3, x64 or Server 2003. When the setting is ticked again, or the service started with it ticked, while the supplicant serves the adapter (a service starting, or one whose setting cannot be read, counts the same way), the next of those checks fences the link and removes the interface, and the adapter is not taken again until Wireless Zero Configuration lets it go. Between that change and the next check Wireless Zero Configuration may already act on the radio while the supplicant has written nothing since; the supplicant writes nothing more once it has seen the change. What it cannot do is notice a change before Wireless Zero Configuration acts on it: the first check after the change is the supplicant's next write or relist, up to 10 seconds away while it is idle, the limit of documented calls that answer only when asked, and the user documents say to clear the setting, or stop the service, before using the supplicant.
+- **The handover in the window** (question 852). While an adapter is refused for Wireless Zero Configuration the window says so and names the setting to clear (section 3.7), and shows "Stop Wireless Zero Configuration". That button asks first, defaulting to No, and says that Windows will then configure no wireless adapter until the service is set back to Automatic in Services; on Yes the window, run by an administrator (the pipe of section 3.6 is open to no one else), sets the service's start type to Disabled (`ChangeServiceConfigA`) and then stops it (`ControlService`), waiting up to 10 seconds for it to stop, disabled first so that nothing starts it again meanwhile. A failure at any step is reported and the steps after it are not taken; where the start type was changed but the service was not seen to stop, the window says that it is set to Disabled and did not stop, so that the user knows it will not start with Windows; every handle is closed on every path.
+#### AMD64 door amendment (question 855)
+
+**Status:** agreed under the maintainers' blanket decision, an independent
+design review agreeing with the INF and scope wording amendments.
+Question 855 already settled the choice of an AMD64 door with WOW64
+clients. Use the existing native NDIS 5 protocol source on both x64
+editions of NT 5.2. The window and
+LocalSystem service stay x86 under WOW64. The protocol binds to a native
+NDIS 5 miniport or to route C's NDIS 5-facing adapter (record 0122), using
+the same 802.3/EAPOL and 802.11 OID interface in either case. The door is a
+normal PE32+ driver loaded by Windows. Record 0121's carrier is for the
+vendor NDIS 6 image behind route C.
+
+**Buffered controls.** `src/include/wknwpaif.h` defines device type 0x8339,
+functions 0x900 through 0x90A, `FILE_ANY_ACCESS`, and `METHOD_BUFFERED`.
+`src/wpa/port/wkwpaw32.c` opens `\\.\WKNWPA` and calls `DeviceIoControl`.
+The I/O manager supplies the byte buffer and separate input/output lengths
+in the IRP. The driver checks `SeTcbPrivilege` on a user-mode open in
+`wkndwpa.c`. The expected x86 and AMD64 wire layouts below follow from
+Windows's 4-byte `unsigned long`, 1-byte characters, and the declarations'
+normal packing (maximum member alignment 4). There is no implicit padding
+in these records. The two reserved bytes in HOLDING are explicit. Offsets
+and sizes are in bytes from the start of each record; a nested Reply is
+always at 0.
+
+| Control (hex) | Input | Output |
+|---|---|---|
+| Common reply | | `WKN_WPA_REPLY` 16: Result 0, NdisStatus 4, Epoch 8, Reserved 12 |
+| LIST (83392400) | none | `LIST_REPLY` 32: Level 16, Total 20, Count 24, Reserved 28; Count `ADAPTER` records follow, stride 152: Number 0, Wireless 4, Flags 8, Permanent 12, Current 18, Description 24 |
+| OPEN (83392404) | `OPEN_REQUEST` 4: Adapter 0 | `OPEN_REPLY` 32: Token 16, Current 20, Permanent 26 |
+| ATTACH (83392408) | `ATTACH_REQUEST` 4: Token 0 | common reply |
+| QUERY (8339240C) | `OID_REQUEST` 16: Epoch 0, Oid 4, Length 8, Reserved 12 | `OID_REPLY` 24: Done 16, Needed 20; returned data starts at 24 |
+| SET (83392410) | same OID header; Length data bytes start at 16 | same OID reply header |
+| SEND (83392414) | `SEND_REQUEST` 8: Epoch 0, Length 4; frame starts at 8 | `SEND_REPLY` 24: Sequence 16, Reserved 20 |
+| WAIT (83392418) | none | `EVENT` 48: Kind 16, State 20, LostFrames 24, LostStatuses 28, Status 32, Length 36, Truncated 40, Reserved 44; frame or status bytes start at 48 |
+| EPOCH (8339241C) | none | common reply |
+| BINDING (83392420) | `BINDING_REQUEST` 4: Adapter 0 | `BINDING_REPLY` 56: Name 16 (40 ANSI bytes) |
+| HOLDING (83392424) | none | `HOLDING_REPLY` 76: Adapter 16, Generation 20, Flags 24, Current 28, Reserved 34, Name 36 |
+| RESUME (83392428) | `RESUME_REQUEST` 4: Generation 0 | common reply |
+
+The records carry no `size_t`, `HANDLE`, embedded pointer, or native NDIS
+descriptor. The OPEN token and the generation are 32-bit identifiers. The
+two file handles are obtained via separate opens and stay in Win32 API
+arguments. ATTACH passes the token, and WAIT uses the event file object
+associated with that open. There is no named event at the kernel boundary.
+The service and port's Win32 events are unnamed local objects; their named
+pipe to the window is a separate user-mode interface (`wkwpapipe.*`).
+WOW64 handles the API arguments. The buffered bytes need no thunking or
+`IoIs32bitProcess` branch.
+
+`wkndwpa.c` checks the control and minimum lengths in `sized` before casting
+`Irp->AssociatedIrp.SystemBuffer`. Unsupported controls and short fixed
+buffers give `STATUS_INVALID_PARAMETER` and zero
+`Irp->IoStatus.Information`. It saves inputs before overwriting the shared
+buffer. Requests check the OID and direction against `wknwpa.c`, cap data at
+64 KiB, and check the SET input or QUERY output space after the header.
+SEND checks its input extent, caps the frame at 1514 bytes and checks the
+minimum Ethernet header, source and EAPOL type before sending. LIST limits
+Count to the output space. WAIT requires a header at dispatch and the
+full 1562-byte capacity (48 + 1514) before accepting a wait. Error replies
+can consist of the common header alone. The native `Information` field is a
+pointer-sized **byte count**, set to the actual header plus bytes copied
+(QUERY copies at most the requested capacity even if Done is larger).
+User mode gets that bounded count as a DWORD; neither the IRP nor its
+status block is part of this wire layout.
+
+**Payloads.** The OID allowlist in `wknwpa.c` is the extent of the QUERY/SET
+contract. In WDK 7.1 `inc/api/ntddndis.h` and the port's upstream
+`driver_ndis.c` declarations, the mode, authentication, encryption,
+privacy, connect state and RSSI values are 32-bit scalars; addresses are six
+bytes; SSID is a 32-bit length and 32 bytes; vendor description is bytes.
+The scan and disassociate sets need no structure. Scan results are BSSID
+lists with length-delimited entries and inline IEs; association information
+locates its IEs by 32-bit byte offsets. Capability and PMKID lists contain
+counts and inline entries. WEP and remove-key are inline records. The
+WDK 7.1 and `driver_ndis.c` ADD_KEY declarations put the six BSSID bytes at
+12, six implicit padding bytes at offsets 18 through 23, the 64-bit KeyRSC
+at 24 and KeyMaterial at 32. The WDK declaration has size 40 and alignment
+8 on x86 and AMD64. In `wpa_driver_ndis_set_key`, `driver_ndis.c` sets
+both the record's Length and the OID payload length to
+`12 + 6 + 6 + 8 + key_len` (32 plus KeyLength). `ndis_set_oid` passes
+that count to the port's `PacketRequest` in `wkwpapk.c`, which passes it
+to the door. The count ends at the last key byte and excludes the
+declaration's tail padding. `wkwpapk.c` already checks the client-side
+offsets. EAPOL is Ethernet bytes. WAIT's
+media-specific records consumed by the port (authentication/MIC and PMKID
+candidate indications) use fixed-width fields and inline entries. The door
+copies status data as opaque bytes up to 512 and marks truncation; an
+arbitrary miniport-private status buffer has no promised cross-width
+layout. The door checks outer extents and copies bytes, leaving the OID
+and indication contents to the miniport/face and the port's decoders.
+Require real 8-byte alignment of the native ADD_KEY staging address handed
+to NDIS, including `POP.Data` in `wknwpap.c` (a byte array after Length).
+Assert its offset or align that member explicitly in the x64 build.
+The wire offset assertion alone cannot establish the address alignment.
+
+**Native NDIS.** Keep the NDIS 5.0 protocol registration (`NDIS50=1`,
+major/minor 5/0) on the native 5.1/5.2 generation rather than changing the
+callbacks to a miniport or an NDIS 6 protocol. WDK 7.1 `inc/ddk/ndis.h`
+selects `NDIS50_PROTOCOL_CHARACTERISTICS` for `NDIS50`; compile and pass
+the native `sizeof(c)`. `wknwpap.c` keeps binding and receive contexts,
+request buffers, descriptors and cookies as pointers or `NDIS_HANDLE`;
+`CONTAINING_RECORD` finds the request's enclosing operation. The ULONG
+numbers, lengths, generations, NDIS status and OIDs are values, not
+addresses. The WAIT serial in `wkndwpa.c` goes through `ULONG_PTR` into
+`DriverContext[0]` and back to ULONG, carrying only the original serial.
+Packet allocation reserves four native pointers (32 bytes on AMD64);
+send and completion store and read one `POP *` in `ProtocolReserved`.
+Check its actual native offset/alignment, and use the DDK packet macros
+for chaining and flags. Those macros and `NdisSend`/`NdisRequest` may
+touch native NDIS structures the host shims do not model. The send's
+`NDIS_BUFFER` is an MDL over nonpaged operation bytes from
+`NdisAllocateBuffer`. The send completion owns their release. Receive
+copies full EAPOL lookahead and does no transfer or DMA mapping. The
+protocol does not program DMA, inspect PFNs or cast physical addresses;
+the miniport and NDIS own the DMA path. The AMD64 build and guest bind,
+request, send, receive and withdrawal check the real descriptor and
+callback path.
+
+**WOW64 and WZC.** Keep Setup, Uninstall, the service and the window in the
+default x86 SOFTWARE view (the private WINWDM supplicant keys are seen
+through `Wow6432Node`; do not spell that node in the programs). The
+shared SYSTEM hive and the native service control manager are separate
+from that redirection. `wkwpasvc.c` registers the LocalSystem Win32
+service via `CreateServiceA` using the full quoted path outside System32
+in `%WINDIR%\WKWPASVC`; SCM starts that x86 EXE under WOW64. The protocol
+service is installed through the native network settings in section 3.13.
+Keep file-system redirection enabled in Setup and the programs: an x86
+path to System32 is subject to WOW64 and cannot select native code merely
+by spelling System32. The native network UI performs INF copy and service
+registration in its own view. See Microsoft's [Registry Keys Affected by
+WOW64](https://learn.microsoft.com/windows/win32/winprog64/shared-registry-keys)
+and [File System Redirector](https://learn.microsoft.com/windows/win32/winprog64/file-system-redirector).
+
+`wkwpawzc32.c` first checks `WZCSVC` through SCM. When it runs, the port
+gets the binding GUID from the door, loads `wlanapi.dll` at run time and
+uses client version 1, enumeration, and
+`WlanQueryInterface(wlan_intf_opcode_autoconf_enabled)` for that GUID.
+WOW64 needs a working **x86** DLL and these calls must succeed against that
+guest's service. A read-only NTFS file inventory of the two bases used in
+record 0122 section 6.5 found no `wlanapi.dll` in either `System32` or
+`SysWOW64`. The base SHA-256s are
+`68a3c6049d0407e80db9e7e8f10b7a61d0e8f5ce6206d43be79fe1290a799f13` (XP x64)
+and `bde9a45beb493c0b3395074a8f2d3f0ad78ea7eeb76a5d6721dc9b5a5f05708c`
+(Server 2003 x64). Both have native WZC and separate x86 and AMD64
+`wzcsapi.dll` files. The port's WLAN API check therefore has no system
+DLL to use on these bases. R11 verifies the actual WOW64 DLL load and
+call results, including on a configuration that supplies the x86 API
+if one is used. When the DLL or an export is absent, the call is
+unsupported or fails, or the GUID/setting is unavailable, the running WZC
+case is unknown and the port refuses the adapter. A confirmed absent or
+stopped service permits it; a running service permits it only after a
+positive per-adapter OFF answer. The existing window can ask the user to
+stop and disable WZC; a refused or pending stop gives no permission.
+There is no private `wzcsapi.dll` fallback. Verify ownership again before
+writes to a returned binding using HOLDING/RESUME and on the periodic
+ownership check.
+
+**Build and signature.** Add `wknwpapx64` to `src/installer/build_x64.py`,
+with WDK 7.1's AMD64 compiler and `lib/wnet/amd64`, `-DNDIS50=1` and
+`-DWKN_DOOR_PROTOCOL` on `wknwpap.c`, `wkndwpa.c` and `wknwpa.c`.
+Link the group's native 5.02 PE32+ driver with `ndis.lib` in addition
+to the group libraries. Use `src/build/WKNWPAPX64/WKNWPAP.SYS` and
+`scripts/imports/wknwpapx64-wknwpap.sys.allow`, following the architecture
+folders and lists of `wkn6x64` and `wkn6x64wifi`. Keep the x86 build in
+`build_msvc.py`'s `ndis` group with its own list and same basename.
+Derive the AMD64 list from the linked PE and verify all imports against
+both guests' native exports. `w2k3-x64` provides the reference catalog;
+its ndis.exp is from the kit, and the `xp-x64` catalog is incomplete.
+Collect actual NDIS, kernel and HAL export evidence from both guests.
+There is no WDF or carrier import exception for this driver.
+
+Record 0088 section 3 records no kernel signature enforcement on these
+two NT 5.2 x64 systems. Record 0121 section 6 names a test-signed
+`WKN6.SYS`; that precedent demonstrates the build and import-check path,
+not an unsigned WKNWPAP install. R11 uses a deliberately unsigned door
+and records any INF/catalog policy or prompts separately from the
+kernel's load result. Follow the maintainers' release signing policy;
+no test key or test-mode setting is needed for this proposed reading.
+- **Unchanged:** the joins of section 3.4 (WPA-PSK, WPA2-PSK, open and WEP; a transition-mode network joined over WPA2; a WPA3-only network listed as not joinable), the keys of section 3.8 under the NT family's rules, and the service and its pipe of section 3.6.
 
 ### 3.12 What it does not do
 
 - WPA-Enterprise and WPA2-Enterprise (802.1X with EAP), which need TLS, certificates and their user interface (question 391); WPA3 (SAE and management frame protection), as decided; ad hoc networks; fast roaming (802.11r) and pre-authentication.
-- NDIS 6 and Native 802.11 miniports (`OID_DOT11_`), which the NDIS 5 host does not load.
+- `OID_DOT11_` requests: the supplicant never issues one. A Native 802.11 miniport is served only through the NDIS 6 layer with the face of design record 0115, which presents it as an NDIS 5.1 802.11 miniport and turns the `OID_802_11_` set of section 3.5 into the image's DOT11 requests (design record 0122); without the face, an NDIS 6 or Native 802.11 miniport is outside this record.
 - More than one supplicant per adapter.
 - Any change to the translators' answers to the system, the system's NDIS or its protocols.
 
@@ -199,11 +406,25 @@ Windows XP loads its NDIS 5.1 miniports itself, needs neither `WKNDIS.SYS` nor `
 The supplicant is a component of rdc-winwdm's installers that the user selects; it is never installed with NDIS, NDIS 5.1 or a network driver without being chosen (maintainers, the status line). rdc-usb-windows' installer carries nothing of rdc-winwdm (its design record 0054), so the files and the component are rdc-winwdm's (question 481).
 
 - **The original box** (question 482): in `desktop.nsi`'s components page (and, on Windows 98, ME and 2000, in the installer that installs task 6.10's layer there, as record 0044 has it), under "NDIS layer (optional)", a section "WPA and WPA2 for Wi-Fi (optional)" that can be ticked only while the NDIS layer is ticked or already installed; in the NT 3.x wizard the same, on its components page. Always unticked by default: only the user's tick, or `/WPA`, selects it.
-- **Changed maintainers' decision** (maintainers: "WPA supplicant should be a separate option that is automatically checked when NDIS 5.1 is selected but user can uncheck") (maintainers: "When NDIS 5.1 is chosen"). Both wizards put "WPA and WPA2 for Wi-Fi" below NDIS 5.1 in the NDIS level group on Reported levels. Selecting 5.1 checks it and selecting 5.0 clears it. The user may change the checkbox until the next radio selection. Setup uses the selected level on first entry and the installed WPA state in maintenance, subject to explicit switches. Windows 98 Second Edition, Me and 2000 can use the system's NDIS with the layer off. Windows 95 and NT 3.x/4.0 require the layer and show the checkbox cleared and disabled while it is off. Windows 98 First Edition requires its NDIS supplement to be offered and selected. The checkbox selects the same install and removal paths. Silent installation still requires /WPA to add the supplicant. Host tests exercise the radio defaults, manual overrides, native NDIS installation and removal choices, and silent selections.
+- **Changed maintainers' decision** (maintainers: "WPA supplicant should be a separate option that is automatically checked when NDIS 5.1 is selected but user can uncheck") (maintainers: "When NDIS 5.1 is chosen"). Both wizards put "WPA and WPA2 for Wi-Fi" below NDIS 5.1 in the NDIS level group on Reported levels. This bullet's radio-driven behaviour (selecting 5.1 checks the box, selecting 5.0 clears it, the choice lasting until the next radio selection, and Setup using the selected level on first entry) is superseded in full by the next bullet. Windows 98 Second Edition, Me and 2000 can use the system's NDIS with the layer off. Windows 95 and NT 3.x/4.0 require the layer and show the checkbox cleared and disabled while it is off. Windows 98 First Edition requires its NDIS supplement to be offered and selected. The checkbox selects the same install and removal paths. Silent installation still requires /WPA to add the supplicant. Host tests exercise native NDIS installation and removal choices and silent selections.
+- **Default unticked in both wizards** (maintainers: the Wi-Fi client choice starts unticked by default, even when NDIS 5.1 is chosen). Each wizard's box (DESKTOP Setup and the NT 3.x one) no longer follows the NDIS level radios: it starts unticked on a first run, whichever level is chosen, and choosing 5.0 or 5.1 leaves the user's own tick or clear as it is, across Back and Next. In maintenance it still starts ticked where the supplicant is installed. `/WPA` still selects it for an unattended install. The label stays "WPA and WPA2 for Wi-Fi". This supersedes the previous bullet's radio-driven behaviour: its sentences that selecting 5.1 checks the box, selecting 5.0 clears it, and that Setup uses the selected level on first entry no longer hold. Only `/WPA` (the exact switch) or an installed supplicant in maintenance start the box ticked. Where the system's own NDIS carries WPA (Windows 98 SE, Me and 2000), clearing the optional NDIS layer clears the saved box and the section, and the user may tick the box again; on the systems that need the layer it stays cleared and disabled. The previous bullet's radio-driven behaviour no longer holds in any part: no radio selection sets, clears or resets the box, and only the user, `/WPA`, an installed supplicant in maintenance, and clearing the optional layer where the system's own NDIS carries WPA change it. In maintenance on those three systems, clearing the optional layer likewise clears the box, though WPA is installed; the user must tick it again to keep it after re-adding the layer. The NT 3.x wizard's note "Choosing NDIS 5.1 checks the WPA box." is gone. DESKTOP Setup's host page cases read the unticked start and the unchanged box after each level choice.
 - **Adapter detection:** Setup displays no adapter-detection note. The existing DESKTOP probe still looks for the WPA OID values in driver images. Its result has no effect on the checkbox, defaults or availability.
-- **`/WPA`** (question 483): selects the component for an unattended install, as `/NDIS` selects the NDIS layer; `/WPA` where the NDIS layer is neither installed nor selected is refused with a message, the run doing nothing else. An unattended run without `/WPA` installs no supplicant and removes none.
-- **What it installs:** `WKWPA.EXE` (and on the NT family `WKWPASVC.EXE`) in the kit's `NDIS` folder; on the NT family the service, created stopped and set to start with the system, and the `Supplicant` key with its security descriptor (section 3.8); on Windows 95, 98 and ME the `RunServices` value; a shortcut to the window; its own Add/Remove Programs entry, "WINWDM WPA supplicant" (wording approval in roadmap question 566). On 98, ME and 2000 also the protocol door and its INF in the kit's `NDIS` folder: `WKNWPA.VXD` with an INF of the Windows 98 DDK sample's form (a protocol for the Network Control Panel), `WKNWPAP.SYS` with an INF of the `NetTrans` class for 2000; the protocol itself is installed and bound by the user through the system's network settings, from that folder, as the NDIS component already has the user add its adapters (record 0031, section 3.5; question 490); the window, finding no door, says how. A failure of any step undoes the steps before it, as the NDIS section's copies do (record 0031, section 3.2).
-- **Removing it alone, and adding it later** (question 484): its own uninstall entry removes the supplicant alone: the service stopped and deleted, the value, the shortcut, its files and the `Supplicant` key with the saved networks; on 98, ME and 2000 it first checks that the protocol door is no longer installed in the system's network settings and, where it is, stops and says to remove it there (and restart, where the system asks) before running again, so that no file is deleted under a bound protocol. The NDIS layer and WDM stay. Adding the supplicant to a kit already installed is done by a setup of its own in the kit, `WPA\SETUP.EXE` (wording approval in roadmap question 566), the same steps as the box, refused where the NDIS layer is not installed. Removing the NDIS component or the kit removes the supplicant first (task 7.4).
+- **`/WPA`** (question 483): selects the component for an unattended install, as `/NDIS` selects the NDIS layer; in the kit's installers (not the XP family's standalone setup, below) `/WPA` where the NDIS layer is neither installed nor selected is refused with a message, the run doing nothing else, except on a fresh DESKTOP Setup on Windows 98 SE, Me and 2000, which accepts `/WPA` alone and uses the system's native NDIS. An unattended run without `/WPA` installs no supplicant and removes none.
+- **What it installs:** `WKWPA.EXE` (and on the NT family `WKWPASVC.EXE`) in the kit's `NDIS` folder; on the NT family the service, created stopped and set to start with the system, and the `Supplicant` key with its security descriptor (section 3.8); on Windows 95, 98 and ME the `RunServices` value; a shortcut to the window, "Wireless networks", in the kit's Start menu group "RDC WinWDM" for all users and never on the desktop (record 0111, section 14; earlier kits placed it on the desktop); its own Add/Remove Programs entry, "WINWDM WPA supplicant" (wording approval in roadmap question 566). On 98, ME and 2000 also the protocol door and its INF in the kit's `NDIS` folder: `WKNWPA.VXD` with an INF of the Windows 98 DDK sample's form (a protocol for the Network Control Panel), `WKNWPAP.SYS` with an INF of the `NetTrans` class for 2000; the protocol itself is installed and bound by the user through the system's network settings, from that folder, as the NDIS component already has the user add its adapters (record 0031, section 3.5; question 490); the window, finding no door, says how. A failure of any step undoes the steps before it, as the NDIS section's copies do (record 0031, section 3.2). <!-- Draft wording for the maintainers. --> On 98 First Edition and Second Edition Setup also copies `WKNWPA.INF` into the system's `INF` folder, as `%windir%\INF\WKNWPA.INF`, and deletes that folder's driver index, `DRVIDX.BIN` and `DRVDATA.BIN`, which Windows rebuilds at its next driver search. Have Disk installs the protocol's first instance from the kit's folder, but when the protocol is then bound to each further adapter the Network panel looks for the device ID `WKNWPA` in the `INF` folder only, not in `INF\OTHER` where Have Disk left its copy, finds none and shows a Select Device list; cancelling it left the door unbound to that adapter, the Wi-Fi adapter among them, and the supplicant's window showed no networks. With the copy in place and the index deleted, no list appeared and the door bound to all three adapters of the guest reading (`4965sedoorinf-k7-2`, Windows 98 Second Edition, the copy made by hand). Me looks in `INF\OTHER` itself and gets no copy. The copy is made only when no file of that name is there, so another's is never overwritten; a file already there that declares the device ID `WKNWPA` from this project's provider is kept and serves, the index deleted for it, and any other is kept and named. The copy's file identity is recorded in the supplicant's install record (`SystemInfId`); its removal, and a failed install's rollback, delete it only while it is still that file and still declares the door, then delete the index again; a record that cannot be read, or a file that cannot be told from another's (its identity unread, or the recorded identity without the door), keeps the install for a retry. The index is a cache Windows makes and rebuilds itself, and the only system files the fix touches; it is deleted on First Edition and Second Edition alone (deleting it is the method the guest reading proved; the maintainers approved it as an exception under "beside, not instead"). The file keeps the name of the INF in the `NDIS` folder: it is this project's own INF, no stand-in for a file of Windows.
+- **Removing it alone, and adding it later** (question 484): its own uninstall entry removes the supplicant alone: the service stopped and deleted, the value, the shortcut, its files and the `Supplicant` key with the saved networks; on 98, ME and 2000 it first checks that the protocol door is no longer installed in the system's network settings and, where it is, stops and says to remove it there (and restart, where the system asks) before running again, so that no file is deleted under a bound protocol; on 98 First Edition and Second Edition it also deletes the door INF it placed in the system's `INF` folder, as above. The NDIS layer and WDM stay. Adding the supplicant to a kit already installed is done by a setup of its own in the kit, `WPA\SETUP.EXE` (wording approval in roadmap question 566), the same steps as the box, refused where the NDIS layer is not installed. Removing the NDIS component or the kit removes the supplicant first (task 7.4).
+- **The XP family** (question 854): On Windows XP and Server 2003, the kit's parent `SETUP.EXE` runs `WPA\SETUP.EXE` through DESKTOP Setup (record 0111, section 15). On the XP family the components page offers "WPA and WPA2 for Wi-Fi" unticked, so that only the user's tick, or, on an unattended run (`/S`), `/WPA` as a whole word, installs it (an interactive run shows it unticked whatever the switches say); it needs neither the kit nor an NDIS layer there, and its folder is always `%WINDIR%\WKWPASVC`, a folder of its own in the Windows folder, whatever a kit records and whatever `/D=` says, since the LocalSystem service runs from it (question 859). Like every system service's, its protection rests on the Windows folder's own: were the Windows folder writable by ordinary users, the system would already be theirs, so Setup does not read the Windows folder's ACL (an earlier form checked the effective rights of a few groups, which could not cover every trustee; that check is gone with the need for it). Setup never changes the security of a folder that is already there. It refuses unless that path is its own canonical form (`GetFullPathNameA`), the Windows folder is a plain folder, and `WKWPASVC` is not there at all (naming the folder, and saying to remove the supplicant with its own uninstaller or remove the folder). Then, before anything is placed, it opens and holds the Windows folder (`CreateFileA` with `FILE_LIST_DIRECTORY | READ_CONTROL | FILE_READ_ATTRIBUTES`, a listing access so that the missing `FILE_SHARE_DELETE` keeps it from being renamed or deleted while held, and `FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT`) and reads by that handle that it is a folder and not a reparse point; it makes `WKWPASVC` with its final descriptor given at creation (`CreateDirectoryA` with the descriptor: the Administrators group its owner; a protected DACL, SYSTEM and Administrators full control, Users read and execute, inherited), holds and reads it the same way, and keeps both held until the files are placed and the service registered. On a Windows volume that keeps no ACLs (FAT: the volume holding the Windows folder, found by `GetVolumePathNameA`, without `FILE_PERSISTENT_ACLS` in `GetVolumeInformationA`), where any user can already replace the system's own files, the folder cannot be kept for administrators alone; the install goes on, Setup's log saying so and its install record carrying `NoPersistentAcls` (either call failing notes nothing; decided by main under the maintainers' standing instruction; delegated). A refusal there removes only the empty folder that run made and changes nothing else. The programs, the door with its INF, and the uninstaller all go into `WKWPASVC`, every file a new one. A record an earlier run left whose entry names no uninstaller (a failed removal clears it) does not count as an install, the record's `UninstallString` read directly by the registry's own status (not by walking the uninstall entries), its absence or emptiness meaning stale, a record that cannot be read refusing the install; it is deleted before an install writes anything, so that none of that run's state is read for this one. A failed install afterwards marks its record as a rollback and takes back what it placed while the folders are still held, then lets them go and removes the empty folders it made; the cleanup reports whether it could take everything back rather than stopping Setup inside it, and a retry by the uninstaller reads the mark and takes back the same; where the mark, the record's folders or the INF's state cannot be written no retry is offered, the entry cleared and the user told exactly what is left of this install's to remove by hand, in messages of bounded length so that no path is cut off (the service only when it is known as this install's and still there, each of its files and the shortcut still there, each folder it made still there, each read by its own status and a path that cannot be read named to be looked at; an earlier INF's kept copy as the original to put back after a failed install, and as one more file to delete after a finished one), and a folder that run made and could not remove is queued for the restart the same way, or named. A service named `WKWPASVC` already there refuses the install before anything is placed (one that cannot be looked for refuses as well), so that no rollback can take it for one that run made. The service's program reports its own rollback: a service it made and could not delete again is told apart (exit 3) from a failure that left none, and a service of the name it found there, or one already marked for deletion (exit 4), is left alone, the record saying so for a retry (a record that cannot say so offers no retry); on any other failure of its registration (a helper that died midway among them) Setup removes a service whose image is this install's by the service control manager before any file goes. On the other systems, where the kit's `NDIS` and `WPA` folders are shared, a door INF that was there before is copied beside itself (`.BAK`) before it is replaced and put back by a failed install whatever becomes of the service, the copy kept and named when that fails; only an INF that run made is deleted, and a kit's `SETUP.EXE` stays. The INF's state (its name, that run's INF placed, or the copy kept) is written to the record before the INF is replaced and again once it is put back, so that a retry keeps an INF already put back, or puts it back from the copy that is still there. The install record's folders are written right after the uninstaller, before the service is registered, and the entry is shown in Add or Remove Programs (its name and uninstaller) only once all is in place, each of its writes checked (a finished install's copy of an earlier INF deleted, a record of it that cannot be cleared noted in Setup's log); on the XP family the removal takes its fixed folder and layout as a whole, whatever the record holds. The service is removed by the service control manager itself rather than by its program: a service that is not there is already removed, and one that is there is stopped and deleted only when its registered image, read whole as UTF-16 (`QueryServiceConfigW`) and one quoted absolute path with no arguments, is this install's `WKWPASVC.EXE`: the same file by identity (both opened with `FILE_READ_ATTRIBUTES`; volume serial number and file index, so that a short and a long spelling agree), its spelling then recorded for a retry (a record that cannot be written logged, the service removed even so), or, that file already gone (`ERROR_FILE_NOT_FOUND` or `ERROR_PATH_NOT_FOUND` alone; any other failure to read either file leaves the service, told, for a retry), its exact path or the spelling an earlier removal recorded (one of that name that is not is left in place, the user told, and the removal goes on; a deletion an earlier removal already asked for completes at the next restart). Every write and removal is checked, the entry's own values among them, each value's presence read by the registry's own status (only `ERROR_FILE_NOT_FOUND` counts as absent; any other failure stops the removal for a retry): each file's and the shortcut's, the saved networks' key's and, on Windows 95, 98 and ME, the startup value's. A file that stays is queued for deletion at the next restart, on NT by `MoveFileExA` with `MOVEFILE_DELAY_UNTIL_REBOOT` called directly and its answer read, which Setup tells, also when a later step fails; where that cannot be arranged, and always on Windows 95, 98 and ME, whose only queue is `WININIT.INI`, a write Windows does not report, the removal stops and its record stays for a retry once the supplicant's programs are closed or Windows restarted. The uninstaller is the last file to go, after the rest that could be retried, and the record goes last; where the record itself cannot be deleted, its entry's name and uninstaller are. Each folder this setup made goes when it is empty; one left with nothing but the supplicant's own files waiting for the restart, or held open, is queued the same way after its contents on NT, a failure to queue it stopping the removal (on Windows 95, 98 and ME such a folder stops the removal for a retry); one holding anything else is kept and named, to be cleared before the supplicant is installed again; each folder is removed by `RemoveDirectoryA`, its status read (removed, or not there, settled; anything else through the listing), and what is left in a folder is listed by `FindFirstFileA` and `FindNextFileA`, a listing that fails other than at its end (`ERROR_NO_MORE_FILES`) stopping the removal for a retry, and each entry counts as the supplicant's only when it is one of the exact paths this removal queued. While a folder this setup made is still to be removed (each read by its own status), the uninstaller is first copied to `%WINDIR%\WKWPAUN.EXE`, outside the folders, made exclusively (the copy fails if a file of the name is there), then its identity (volume serial number and file index) and ownership written to the record, and the entry pointed at it and read back before the original goes, on every retry as well, each time only while the file there is still the one recorded; that copy is the retry entry's program until the folders are settled, when it goes too. A file of that name the record does not name, or not with its identity, is another's and is kept; a copy that cannot be made stops the removal with the uninstaller in place, and one that cannot be recorded is taken away again (or named for deletion); a handoff that fails keeps the uninstaller as the retry. The retry entry is shown only while its uninstaller is there and not queued for deletion; otherwise the entry is cleared and the user told what to remove by hand. While any of the supplicant's paths wait for deletion at the restart (`PendingFileRenameOperations`, read whole, a queue that cannot be read counted as one; the folders, the files in them, the Start menu item and the retry's copy), checked before the folder's own checks so that a folder waiting for the restart is told as such, Setup refuses to install it again until Windows restarts, so that the queued deletions cannot take the new files. `/WPA` is read as Windows divides a command line, whitespace ending an argument only outside quotes, a quote after an odd number of backslashes a character of the argument, two quotes inside quotes one quote of it, and any other quote not part of it, and only the whole argument `/WPA`, compared with its case, counts; the door is for the user to add from that folder, as on 2000. On a 64-bit system it refuses with a message while no amd64 door is built (section 3.11). Its install record names its folder, the folders of the programs and of the uninstaller, and which folders the setup made (`WKWPASVC` on the XP family; on the other systems the kit's folder and its `NDIS` and `WPA` folders, a record without the `WPA` entry, from before it, removing that folder as before, only when empty); its own uninstall entry removes it alone from the folder its record names, after the protocol is removed from the network settings, as on 2000 (the guard opening the `NetTrans` class and walking its instances with the registry's own wide calls, `RegOpenKeyExW` and `RegEnumKeyExW`, until `ERROR_NO_MORE_ITEMS` and no other answer, the class and its instances opened and walked by the wide calls (`RegOpenKeyExW`, `RegEnumKeyExW`, each instance's name kept as UTF-16 and passed back unconverted), reading each instance's `ComponentId` as stored, UTF-16, with `RegQueryValueExW` into a buffer of 260 bytes with its type and byte count, and refusing where the class or an instance does not open, the walk fails otherwise, or the value is there but is not a `REG_SZ` of an even byte count from 2 to 260 whose first UTF-16 NUL is its last character; only then is it compared, as UTF-16 with the ASCII letters' case folded, never converted; only a value that is not there is passed over; each key closed and the buffer freed on every path), and then removes the folders it made, each only if it is left empty. On the other systems it stays as it is. DESKTOP Setup installs the kit and then runs its embedded copy of this Setup when the user selects its box or supplies `/WPA` or `/NDISLEVEL=6.20`. The kit's Uninstall removes the supplicant, then NDIS 6.20, before the kit. Run directly, this Setup is unchanged.
+- **Two choices on XP SP3 x86.** With the XP `WKN6.SYS` payload embedded,
+  `DESKTOP\WPA\SETUP.EXE` offers "NDIS 6.20 (Windows 7)" alongside "WPA and
+  WPA2 for Wi-Fi". Both start unticked. Selecting either leaves the other
+  choice as it is. In silent Setup `/NDISLEVEL=6.20` selects the route C
+  loader and `/WPA` selects the supplicant. Each component has its own
+  install record, uninstall entry and retry path. If one fails after the
+  other completes, the completed component stays installed. The loader
+  requires the compatible RDC WinWDM KMDF pair. WPA uses native NDIS 5.1
+  and needs neither the route C loader nor its KMDF pair. Server 2003 and
+  x64 have no route C component offer. The decision was taken on the
+  recommended option while the maintainers were away (record 0117,
+  section 9.2). The new wording is draft.
 - **rdc-usb-windows' installer** shows one line of its plan and summary, "WPA supplicant (rdc-winwdm): installed" or "not installed; offered by rdc-winwdm's setup" (drafts, within 79 columns as its screens are), reading only whether the supplicant's service or value exists; it installs nothing of it. That line is rdc-usb-windows' change, on a branch of that repository for a later batch (question 485).
 
 **Amendment status: Proposed.** Question 484 retains the standalone setup and
@@ -222,19 +443,101 @@ Tasks 6.6 and 6.8 are the NDIS layer itself on Windows 3.0 and 3.1 (record 0002,
 - **What it shares with the Windows for Workgroups 3.11 translator (task 6.3):** the host interface's client and the queueing of `wkn95.c` (frames copied into a ring, completions from a timer), not the registration with a system NDIS, which plain 3.0 and 3.1 have not.
 - **Sizes:** the packet driver face, about 1,500 lines and 800 of host tests; the NDIS 3.1 protocol interface, about 3,000 lines and 1,500 of tests; each with readings on both systems.
 
+**AMD64 installation (question 855).** `wpasetup.nsi` currently
+refuses `RunningX64` on the XP family. Its x86 path stages the INF and door
+in `%WINDIR%\WKWPASVC` and registers the Win32 service. Make
+`src/mk/wpa.mk`'s `DESKTOP/WPA/SETUP.EXE` depend on the checked AMD64
+image and INF payload as well as the x86 files. `src/installer/release.py`
+already packages that Setup. Select the pair by the native system
+architecture before staging. Refuse unsupported architectures, including
+non-AMD64 x64 systems, and missing or mismatched payloads before
+installation. Keep the opt-in rules above. Unattended Setup stages the
+pair and installs the Win32 service. Protocol binding requires the native
+UI.
+
+Use separate native NetTrans INFs. Keep `src/ndis/wknwpap.inf` as the
+x86 INF with its undecorated `[RDC]` model, which Windows 2000 needs
+(it reads no decorated Models section) and which XP x64 and Server 2003
+x64 ignore. Use that INF in both the kit's x86 NDIS layout and
+standalone Setup's x86 staging path. Add a separate AMD64 INF with
+`NTamd64` in Manufacturer and only the `[RDC.NTamd64]` model, with no
+undecorated model. Both have component ID `WKNWPAP`.
+
+Setup stages only the matching pair side by side in the protected WPA
+folder. Keep the staged INF name
+`WKNWPAP.INF` on both and the x86 source name `WKNWPAP.SYS`. Give the
+AMD64 source the distinct staged name `WKNWPA64.SYS`. Its
+`SourceDisksFiles` and copy list must require `WKNWPA64.SYS`, with
+`WKNWPAP.SYS,WKNWPA64.SYS` as the destination and source. The x86 INF
+requires only `WKNWPAP.SYS`. Mark both copies required with
+`COPYFLG_NOSKIP` (WDK 7.1 `inc/api/setupapi.h`). The AMD64 layout keeps its
+image out of reach of the old undecorated x86 INF's source lookup when
+an old INF is pointed at the AMD64 staging folder. Setup and the package
+check verify the actual PE machine of each source
+(`IMAGE_FILE_MACHINE_I386` or `IMAGE_FILE_MACHINE_AMD64` in WDK 7.1
+`inc/api/winnt.h`) and refuse a mismatch. Rollback and uninstall track
+and remove the staged source by its actual name.
+
+Both INFs preserve the `WKNWPAP.ndi` install and service/removal sections,
+`Ndi\Service` and CoServices, `ndis5` and `noupper` ranges, DIRID 12,
+and the demand-start kernel service (`ServiceType=1`, `StartType=3`,
+`ServiceBinary=%12%\WKNWPAP.SYS`). The remove list names only the
+installed `WKNWPAP.SYS`. Check model selection, source, and destination
+in the native SetupAPI log. The existing route C x64 vendor PnP INF path and
+WDM 6.00 stub adoption (record 0088) serve different classes and provide
+no WPA protocol installer.
+
+From native Windows Network Connections, an administrator opens the
+wireless adapter's Properties, chooses Install > Protocol > Have Disk
+and points it at the staged INF. Native network configuration copies the
+AMD64 image to the native drivers directory, registers WKNWPAP and binds
+it. For removal, disconnect the project client, remove the protocol
+through the same native UI, restart if required, then run the WPA
+uninstaller. Keep its fail-closed NetTrans `ComponentId` check under
+`SYSTEM\CurrentControlSet\Control\Class` and `Control\Network`
+(`NETTRANS` and `NETCOMP` in `wpasetup.nsi`) and verify it sees the
+native registration from WOW64. The driver has no `DriverUnload` or
+success-path `NdisDeregisterProtocol`. Confirm unbinding, service and
+installed image removal after any required restart. Preserve the folder
+and rollback safeguards.
+
+Microsoft's [INetCfg interface](https://learn.microsoft.com/windows-hardware/drivers/ddi/netcfgx/nn-netcfgx-inetcfg)
+excludes use from a 32-bit process under WOW64. The WPA installer and
+parent kit have no native protocol-install helper for this path. Use the
+manual procedure already specified for x86, through the native UI. The
+two inventoried x64 bases have AMD64 `ncpa.cpl` in `System32` and no
+`netcfg.exe` in `System32` or `SysWOW64`. Creating a kernel service and
+copying the file alone does not create the NetTrans binding.
+
 ## 4. What changes, what stays
 
-Nothing changes until this record is agreed. Added: the door in `WKNDIS.SYS` and its second owner kind; the protocol doors, `WKNWPAP.SYS` for Windows 2000 and `WKNWPA.VXD` for 98 first edition, SE and ME; the name `SeSinglePrivilegeCheck` where a backend lacks it; wpa_supplicant 2.11's files, with their provenance; the port's transport; `WKWPASVC.EXE` and `WKWPA.EXE`; the supplicant component of rdc-winwdm's installers (task 7.4); `docs/using/wireless.md`; the test miniport and the authenticator of section 5; one line in rdc-usb-windows' installer, there. Unchanged: the translators and their host interface, the system's NDIS, protocols and other drivers, the NDIS component's files, and WDM alone.
+Nothing changes until this record is agreed. Added: the door in `WKNDIS.SYS` and its second owner kind; the protocol doors, `WKNWPAP.SYS` for Windows 2000 and `WKNWPA.VXD` for 98 first edition, SE and ME; the name `SeSinglePrivilegeCheck` where a backend lacks it; wpa_supplicant 2.11's files, with their provenance; the port's transport; `WKWPASVC.EXE` and `WKWPA.EXE`; the supplicant component of rdc-winwdm's installers (task 7.4); `docs/using/wireless.md`; the test miniport and the authenticator of section 5; one line in rdc-usb-windows' installer, there. Unchanged: the translators and their host interface, the system's NDIS, protocols and other drivers, the NDIS component's files, and WDM alone. For the XP family (section 3.11): added, the port's check of Wireless Zero Configuration and its refusal, the window's notice and its button, `WPA\SETUP.EXE`'s components page on the XP family, its staging in the kit's `DESKTOP\WPA` folder and the parent `SETUP.EXE`'s route to it; the door's `BINDING` control and the binding's name it keeps; for XP x64 and Server 2003 x64 (question 855), the AMD64 `WKNWPAP.SYS` built by `build_x64.py`, its `NTamd64` INF and staged `WKNWPA64.SYS`, and `WPA\SETUP.EXE` selecting the pair by native architecture; the x86 INF's driver copy marked `COPYFLG_NOSKIP` and its removal list naming the installed `WKNWPAP.SYS` alone (section 3.13); unchanged, the door's other controls and wire layout, the x86 INF's model, the joins and the other systems' installation.
 
 ## 5. How it will be tested
 
-- **Host tests** (`make check`): each crypto function against published vectors (HMAC-SHA1 and HMAC-MD5, RFC 2202; PBKDF2-HMAC-SHA1, RFC 6070, and the passphrase vectors, both of which `crypto_module_tests.c` carries; AES key wrap, RFC 3394, which it carries too; the PRF, PTK and MIC vectors of the IEEE 802.11 standard's annex, written from the standard where it is read, else derived by the build host's authenticator below and marked so); the handshake by the supplicant's state machine against an authenticator built on the build host from hostapd's `src/ap` (the same project; its files and licence read when they come in), over recorded and live exchanges, a message 3 sent again and a group key given twice among them; the host's door over a model miniport answering the 802.11 OIDs: the OIDs and directions passed and refused, the exclusive session and its second owner kind, `Attach`, a `Wait` with nothing queued never delaying a `Send` or a `Set` on the control handle, the queue and its overflow with frames, with statuses alone and with a frame arriving at a queue of statuses alone, the latched state over a reset begun and ended between two `Wait`s, the send fence over each terminal status (the send handler's own return, `NdisMSendComplete`, a reset, a withdrawal, a failure), a failed send spoiling its epoch and a new epoch then associating again, after a failure and after a reset or a withdrawal, old completions counting for nothing in it, a reset and a withdrawal and a return, a released session never written; the protocol doors' shared part over a model of the system's NDIS: `NdisSend` and `NdisRequest` returning at once and pending, `ProtocolSendComplete` and `ProtocolRequestComplete` after the session's release and after an unbinding and a new binding, a reset indication with sends and a request still out, the fence over the protocol's completions; a held key set and a request given to the miniport across an `Epoch`, each then completed with success and with failure, neither touching the new epoch; controls before, during and after a reset, a failed reset, and an epoch advanced during a reset; the VxD transport's blocking controls at their time limit, a detached record completed later, and the control and event handles closed, and the program ended, with a `Wait`, a request and a send blocked or out; the port's transport over a model door; the installer's detection over images that carry the values and images that do not, the box never ticked by it, `/WPA`'s and the removal's rules, the removal refused while the protocol is installed; each with altered copies that must fail.
+- **Host tests** (`make check`): each crypto function against published vectors (HMAC-SHA1 and HMAC-MD5, RFC 2202; PBKDF2-HMAC-SHA1, RFC 6070, and the passphrase vectors, both of which `crypto_module_tests.c` carries; AES key wrap, RFC 3394, which it carries too; the PRF, PTK and MIC vectors of the IEEE 802.11 standard's annex, written from the standard where it is read, else derived by the build host's authenticator below and marked so); the handshake by the supplicant's state machine against an authenticator built on the build host from hostapd's `src/ap` (the same project; its files and licence read when they come in), over recorded and live exchanges, a message 3 sent again and a group key given twice among them; the host's door over a model miniport answering the 802.11 OIDs: the OIDs and directions passed and refused, the exclusive session and its second owner kind, `Attach`, a `Wait` with nothing queued never delaying a `Send` or a `Set` on the control handle, the queue and its overflow with frames, with statuses alone and with a frame arriving at a queue of statuses alone, the latched state over a reset begun and ended between two `Wait`s, the send fence over each terminal status (the send handler's own return, `NdisMSendComplete`, a reset, a withdrawal, a failure), a failed send spoiling its epoch and a new epoch then associating again, after a failure and after a reset or a withdrawal, old completions counting for nothing in it, a reset and a withdrawal and a return, a released session never written; the protocol doors' shared part over a model of the system's NDIS: `NdisSend` and `NdisRequest` returning at once and pending, `ProtocolSendComplete` and `ProtocolRequestComplete` after the session's release and after an unbinding and a new binding, a reset indication with sends and a request still out, the fence over the protocol's completions; a held key set and a request given to the miniport across an `Epoch`, each then completed with success and with failure, neither touching the new epoch; controls before, during and after a reset, a failed reset, and an epoch advanced during a reset; the VxD transport's blocking controls at their time limits (a set's above the NDIS 6 face's hold), a detached record completed later (among them a set given up while NDIS still held it, completed after another set was given and after its session ended and another began on the adapter), a completion landing as the time-out fires, and the control and event handles closed, and the program ended, with a `Wait`, a request and a send blocked or out; the port's transport over a model door; the installer's detection over images that carry the values and images that do not, the box never ticked by it, `/WPA`'s and the removal's rules, the removal refused while the protocol is installed; each with altered copies that must fail. For the XP family (section 3.11): the Wireless Zero Configuration decision over model calls (the service absent, stopped, running, pending, paused and unreadable; the setting off, on, the interface not listed, the API missing, a call failing; the binding's name missing or malformed), every handle and buffer of the model released once on each path, the door's `BINDING` control and the binding name it keeps, the link's gate (asked immediately before the `OPEN` control and every set and frame, never before a query; the first refusal fencing the session for good; a withdrawn link refusing writes without asking), the door's `HOLDING` and `RESUME` (a session held at a return on another binding of the same address, its writes refused before its event is read, a stale or missing generation refused, a session that never asked not held at a return but held when it first asks on a binding other than the one it opened, a set queued behind a frame across a withdrawal and a return to another binding reaching neither, held session or not, `PROBING` until the returned binding's address is known, a failed first probe recovered by `HOLDING` itself with no List, the writes held until `RESUME`, the last serial given and none after it) and the return's steps over model calls, `HOLDING` asked again on `PROBING` up to its bound, the open's hold kept only on its own adapter and binding, a 2000 door without the controls serving as before, the XP family told by `GetVersion` (NT 5.1 and 5.2 alone), the release tickets across a selection that replaces the session, what a served adapter keeps, the choice of adapter refusing a managed or unknown one (a saved one included) and taking the next free one, the window's stop of the service (Disabled before the stop, a failure at each step ending it, every handle closed, the wait's bound), the parent `SETUP.EXE`'s route on NT 5.1 and 5.2, and `WPA\SETUP.EXE`'s gates read from its script (the XP family accepted without the kit or an NDIS layer and its folder fixed, a supported native AMD64 NT 5.2 system accepted with the matching payload, and a 64-bit system refused by the x86-only installer or when the native architecture is unsupported or its payload is missing or mismatched, the component unticked but for an unattended exact `/WPA`, its selection followed over command lines with quoted arguments, a quoted argument holding `/WPA`, backslash-escaped and doubled quotes among them, the service's own folder checked, made with its descriptor and held, a refusal there removing only the empty folders it made (the calls as written in the script; their effect on a real volume is read with R11), the removal's folder from its own record and only the folders it made removed, its guard on the XP family refusing an unreadable instance).
 - **Emulator readings** (section 6, R4): QEMU models no Wi-Fi adapter (the device list of QEMU 11.1.0 on the build host, `qemu-system-i386 -device help`, names none). A test miniport of this repository (`WKWLTEST.SYS`, test builds only) answers the 802.11 OIDs of section 3.5 over QEMU's `usb-net`: it offers a few networks, associates by answering media connect, passes EAPOL frames to the wire and records the keys it is given; the authenticator runs on the build host on QEMU's network. Each system is read joining WPA2-PSK with CCMP, WPA-PSK with TKIP, a transition-mode network, a WPA3-only network refused, a wrong passphrase, a group rekey, a MIC failure reported twice, and the adapter removed and plugged again; the keys the test miniport records are compared with the authenticator's. Each reading is named an emulator reading.
 - **Real devices** (R9, extra evidence): a USB Wi-Fi adapter whose image is one of section 2's list (an RTL8187 or RTL8187B, an AR9170 or AR9271, an RTL8192CU or RTL8192SU) on each system with a real access point, if the maintainers want it; emulator readings may close the task (roadmap question 44).
 
+- **AMD64 door ABI.** Compile the interface header with the Windows x86 and AMD64 WDK 7.1 compilers using static assertions or generated layout tables. Compare every control value, record size, member offset and alignment, including the LIST stride, byte arrays, reserved bytes and variable-data starts in section 3.11. Check the x86 port declarations against the WDK's 802.11 payload types at both widths, including variable-list strides, association offsets, KeyRSC and the key bytes. An LP64 build or a compatibility shim alone cannot establish the Windows ABI.
+- **Native package selection.** Check both INF model lists
+  and their exact copy sources against the kit's x86 NDIS folder and
+  the two actual standalone Setup staging layouts. Use swapped PE
+  machines and missing sources as failure cases. Test native Have Disk
+  on x86 and AMD64 with the other architecture's staged pair and with
+  each INF beside only the other architecture's source. Require that
+  no driver is copied and no service is registered in those cases.
+  On AMD64, include the previous x86 staged pair and the old undecorated
+  x86 INF beside the AMD64 source alone.
+  Verify the x86 INF still installs and removes the door on Windows 2000
+  and on XP and Server 2003 x86, and that native Have Disk on AMD64 lists
+  no model from it.
+
+- **Mixed-width dispatch.** Extend `src/qa/wknwpap_test.c` and the `wpa.mk` host check. Feed AMD64-built `wknwpap.c`, `wkndwpa.c` and `wknwpa.c` little-endian byte fixtures emitted by an independent x86 producer or defined by the wire offsets. Cover all controls, success and short/error replies, exact and short headers and tails, count and OID caps, oversized NDIS completion counts, ADD_KEY alignment and contents through to the native request, LIST stride, and WAIT completion, truncation and cancellation. Assert IRP status and exact Information, check output guards, and exercise OPEN/ATTACH and HOLDING/RESUME across withdrawal. Use native-width shims, exercise request/send contexts above 4 GiB in the model to catch truncation, and check packet reserve and MDL ownership for synchronous and pending operations. The WDK kernel build, import checks and R11 cover the actual NDIS ABI.
+
 ## 6. The readings it needs
 
-None is run by this lane; each owed reading becomes task 6.9-R.
+Outstanding readings are tracked under task 6.9-R. The R11 guest readings are recorded below.
 
 - **R1** (done for this record, the build host): the OID values in usb-wdm-nonfree's Wi-Fi images (section 2).
 - **R2** (build host, step 2): what the supplicant build calls of the C library against `src/rt`, and its imports against each system's `KERNEL32.DLL`, `ADVAPI32.DLL` and `USER32.DLL` exports, NT 3.1 and Windows 95 RTM first.
@@ -246,6 +549,165 @@ None is run by this lane; each owed reading becomes task 6.9-R.
 - **R8** (guest): the gateway serving `Wait` on the event handle while the control handle sends, on Windows 95.
 - **R9** (machine, a real USB Wi-Fi device and a real access point): extra evidence.
 - **R10** (guest): the installers' component, its box, `/WPA`, `WPA\SETUP.EXE` and its removal, the protocol doors' installation and removal through the system's network settings, on each system of R4.
+- **R11** (guest, emulator; the XP family): on Windows XP SP3 and Server 2003, x86: `WKNWPAP.SYS` added from the network settings and bound to the test miniport `WKWLTEST.SYS` over QEMU's `usb-net`, as R4 has it on 2000, and the joins of R4 read through it; whether each system's `NDIS.SYS`, `NTOSKRNL.EXE` and `HAL.DLL` export every name of the door's import list; with Wireless Zero Configuration running, the adapter refused while "Use Windows to configure my wireless network settings" is ticked and served once it is cleared, on SP3 (where `WLANAPI.DLL` answers), and refused whatever the setting on Server 2003 and on SP2 without the Wireless LAN API update; the setting ticked again while served, the interface removed within 10 seconds; the window's button stopping and disabling the service; the parent `SETUP.EXE` starting `WPA\SETUP.EXE`, its unticked component, `/S /WPA`, its removal refused while the protocol is installed.
+
+  **R11 on AMD64:** Run separately on XP Professional x64 SP2
+  and Server 2003 x64 SP2. Record guest identity, PE machines and hashes
+  of the INF/package, unsigned door, test miniport, Setup, service and window.
+  Verify the actual export sets. Exercise Setup's refusal with an x86-only
+  kit, its unticked x64 selection and the explicit `/S /WPA` install.
+  Include the native wrong-architecture Have Disk cases of section 5.
+  Confirm protocol installation and binding from native Network Connections,
+  the installed image's AMD64 machine and hash, actual AMD64 load (with INF
+  warnings and the kernel load result recorded separately),
+  and SCM starting the LocalSystem service under WOW64. Check that Setup,
+  service, window and removal see their respective registry state.
+
+  Use AMD64 `WKWLTEST.SYS` over QEMU usb-net for the R4 joins and protocol
+  checks. It needs an AMD64 test build and its own import verification.
+  Read the WOW64 door's list, session, OIDs, EAPOL send/receive, key install,
+  wait and binding return. With WZC running, demonstrate refusal without
+  a write to the managed adapter. Record the x86 WLAN API outcomes. If
+  the per-adapter query works, clear and restore the setting and check
+  admission and release within 10 seconds or before writes on a returned
+  binding. If the DLL or query fails, show refusal with WZC running and
+  handover after a confirmed stop. Exercise the existing window action.
+  Repeat join and withdrawal after handover. Try uninstall while the
+  protocol is registered and require refusal. Remove it through native
+  Network Connections, restart if needed, then complete WPA uninstall
+  and verify no remaining binding, service or installed door.
+
+  Record 0122 section 6.5 records both halves of the route C x64
+  MT7612U USB cell on XP x64 SP2 and Server 2003 x64 SP2. The WOW64
+  supplicant over the AMD64 door passed open and WPA2-PSK (CCMP)
+  readings after WZC handover through the test-only trace carrier.
+  Section 6.5 records the XP installation limits and the evidence
+  still owed.
+
+### R11 guest readings
+
+**AMD64 part read (automated gates).** Each job passed all 46 gates and
+exited 0 in a single QEMU emulator reading on a pinned base with the
+unsigned AMD64 WKWLTEST miniport over usb-net (AutoJoin 0) and the R4
+loopback authenticator.
+
+| Guest | Queue job | Result |
+|---|---|---|
+| Windows XP Professional x64 SP2 | `wifi-amd64door-xp64-r8` | Pass |
+| Windows Server 2003 x64 SP2 | `wifi-amd64door-2003x64-r8` | Pass |
+
+The guest export probes resolved all 38 door and 25 test-miniport
+imports. The x86-only Setup refused with exit 2 and left no WPA folder.
+Interactive Setup offered WPA unticked. Standalone and kit parent
+`/S /WPA` each exited 0 and staged four byte-matched files. SCM started
+the service as LocalSystem under WOW64. The uninstall entry was visible
+in the WOW64 registry view, and SCM's service ImagePath was visible in
+the native view.
+
+The native Have Disk picker rejected the x86 model. The incomplete
+AMD64 source prompted for `WKNWPA64.SYS` and cancelled with
+`0x800704C7`. The negative cases left no protocol registration, and the
+incomplete source left no installed driver. The complete source
+installed and bound the native protocol. XP showed the unsigned model
+indicator and Server 2003 also showed a third-party INF security
+prompt. SCM reported the door running, and the installed
+`WKNWPAP.SYS` and test miniport matched their staged AMD64 images.
+
+The WOW64 WLAN API load returned error 126 on both guests. The service
+withheld the adapter while WZC ran, and the trace placed the first SET
+and SEND after the WOW64 window stopped and disabled WZC. Open and
+WPA2 joins, USB withdrawal and return, and WPA2 rejoin passed. The
+WOW64 trace recorded LIST, OPEN, ATTACH, QUERY, SET, SEND, WAIT, EPOCH,
+BINDING, HOLDING and RESUME. It showed HOLDING and RESUME after USB
+return. The binding generation value was unread. The authenticator
+recorded an open frame, EAPOL in both directions, three PTK and three
+GTK byte matches per guest, and exit 0.
+
+Uninstall while registered exited 2 and retained the protocol, service
+and payload. Native INetCfg removal requested a restart
+(`NETCFG_S_REBOOT`, `0x0004A020`). After that restart the protocol and
+installed driver were absent. The uninstaller then exited 0 and
+removed the WPA folder before the final restart. The final restart
+confirmed both SCM entries, the protocol, driver, WPA folder, retry
+copy and both uninstall registry views were clear.
+
+Earlier AMD64 rig history comprises `wifi-amd64door-xp64-r1`,
+`wifi-amd64door-xp64-r3`, `wifi-amd64door-xp64-r4`,
+`wifi-amd64door-xp64-r5`, `wifi-amd64door-xp64-r6`,
+`wifi-amd64door-2003x64-r1`, `wifi-amd64door-2003x64-r2`,
+`wifi-amd64door-2003x64-r3`, `wifi-amd64door-2003x64-r4` and
+`wifi-amd64door-2003x64-r5` (missing pinned base, rig input and
+checkpoint defects, and earlier authenticator exit failures), followed
+by the superseded standalone passes `wifi-amd64door-xp64-r7` and
+`wifi-amd64door-2003x64-r7` (45 gates each). The r8 runs added parent
+Setup coverage with the same staged product images.
+
+Manual navigation through the shell's Network Connections adapter
+properties for installation and removal remains unread. The rig
+drove the native picker and binding engine directly. The route C
+MT7612U supplicant half is recorded in record 0122 section 6.5.
+xHCI and PCI readings are separate from these USB fixture runs.
+
+**AMD64 door ABI (section 5).** WDK 7.1 `cl /Zs /W3 /WX` compiled `src/qa/wknwpa_layout.c` with `WKN_WPA_WDK_ABI` for x86 (`WKN_WPA_POINTER_BYTES=4`) and AMD64 (`=8`), exit 0 each, together with a probe of the port's `driver_ndis.c` payload declarations; this is a manual step on the Windows build host, not part of `make check`, which compiles the same file with MinGW without the WDK block. A scratch copy with HOLDING's reserved bytes widened, and one without `POP.Data`'s alignment, each failed to compile.
+
+**x86 regression readings.** Each job exited 0 in a single QEMU reading
+with WKWLTEST on the UHCI usb-net fixture.
+
+| Guest | Queue job | Result |
+|---|---|---|
+| Windows XP SP3 x86 | `wifi-amd64door-rb-xpsp3` | Pass via native NetCfg |
+| Windows Server 2003 x86 | `wifi-amd64door-rb-2003x86` | Pass via native NetCfg |
+| Windows 2000 SP4 x86 | `wifi-amd64door-rb-w2ksp4-ui-r3` | Pass, 28 recorded checks, using the native Have Disk dialog |
+
+XP and Server 2003 passed Setup, payload and installed-driver byte
+comparisons, binding, WZC refusal and handover, WPA2 join, DHCP and
+ICMP. The guard retained the bound protocol's files and service.
+After protocol removal and successful Setup uninstall, the installed
+driver, staged pair, registration and both services were absent after
+restart. The full x86 R11 matrix still has outstanding cases, including
+the per-adapter WZC setting transitions and full guest export audit.
+
+Windows 2000 passed with the x86 INF now carrying
+`COPYFLG_NOSKIP` (`0x2`) on the driver copy. The helper logged the
+source and exact model selection, NetCfg applied the protocol, and the
+installed driver matched the staged image. The guest passed binding,
+WPA2 join, DHCP and ICMP. After the guard, native protocol removal
+requested a restart. The supplicant uninstaller exited 0, and the
+driver, staged INF/SYS pair and NetTrans registration were absent
+after restart. The Have Disk screenshots were overwritten by desktop
+frames when the helper's markers were replayed to COM1. The install
+reading rests on the helper checkpoints, NetCfg result and byte
+comparison. Windows 2000 supplicant service deletion remains
+unverified because the rig searched display-name output for the
+service key.
+
+The earlier Windows 2000 jobs `wifi-amd64door-rb-w2ksp4` and
+`wifi-amd64door-rb-w2ksp4-ui` stopped before Setup at a rig desktop
+check, and `wifi-amd64door-rb-w2ksp4-ui-r2` was withdrawn before launch
+for a restart helper correction. All three final x86 runs recorded
+matching PTK and GTK and all expected authenticator events. Their
+authenticator process returned 1 at teardown.
+
+The rig A package manifest and each r8 `result.json`, and rig B's
+staged input manifest, give these SHA-256 values. The queue jobs'
+evidence directories retain their serial and authenticator logs,
+screenshots and `SHA256SUMS`.
+
+| Staged file | PE machine | SHA-256 |
+|---|---|---|
+| AMD64 protocol `WKNWPA64.SYS` | 0x8664 | `b789329ef3509d3039a0048d25529a326686bd611651ecbae4e662d5aba250d8` |
+| AMD64 protocol `WKNWPAP.INF` | - | `a7cda570a5802220ff6ed30d515182a388864d1e0e03df5adbdb613c54aa7a41` |
+| AMD64 `WKWLTEST.SYS` | 0x8664 | `453abe5308d10cb362e57bbeb68952a6a64d36895c4a0e12cd78076af18608f5` |
+| AMD64 `WKWLTESTNT64.INF` | - | `8925509c60bdcadacdb89033d8cb5fef520720c0a10654bc427db734a3b05d9c` |
+| x86 protocol `WKNWPAP.SYS` | 0x014c | `aab2d58219cf33e3718dba2ba1e0b5545d3d8c69e3d9eb47ad30c236a30b94fa` |
+| x86 protocol `WKNWPAP.INF` | - | `140c07ba2dda6580b25592faf3918d4ce8dfe430bbec9b4792afdc3f03b5a6e0` |
+| x86 `WKWLTEST.SYS` | 0x014c | `26e7e651562c3f1146b51df508444f58bfb7c41bf592b430b5c216474ec24c28` |
+| Standalone `WPA\SETUP.EXE` (both rigs) | 0x014c | `9ecf298ae29f99c4967eedfb545dfc62c3e199ed853f0ca049f8cf3ad8496b50` |
+| r8 kit parent `SETUP.EXE` | 0x014c | `145d24e2bfd3e03055dc467a66a3086dac0e65004fd224ad39a8de0fbb2ee298` |
+| x86 regression kit `SETUP.EXE` | 0x014c | `a8271630a4503f59d98c74baccd0e6729bf15eac15e6e7abd2ffa1d93bda2e68` |
+| x86-only WPA Setup used for r8 refusal | 0x014c | `804b7ce5c0c1f7a3646626b6065bddd7380c7dc5f195436d4b8329d926fd8854` |
+| `WKWPASVC.EXE` (both rigs) | 0x014c | `cc629a41bdf00fb28dea09cf72d12e35ff7f60f886e700fa340262b63e78c213` |
+| `WKWPA.EXE` (both rigs) | 0x014c | `efad89f95aa737c2c21bca1dcdb4bfd36124935c4b5af7436eb53b1435e568cc` |
 
 ## 7. The steps, with sizes
 
@@ -266,6 +728,7 @@ Sizes are lines of new code and of host tests, estimated; "upstream" counts line
 | 10 | `docs/using/wireless.md` (wording approval in roadmap question 566) | docs | | | small |
 | 11 | The test miniport `WKWLTEST.SYS` and its rig, for the final round | 1,500 | 300 | R4 | large |
 | 12 | Windows 3.x (section 3.14), release 2, after task 6.8 | 2,500 | 1,200 | on each 3.x system | large |
+| 13 | The XP family (section 3.11): the Wireless Zero Configuration check and refusal in the port, the window's notice and button, `WPA\SETUP.EXE` on the XP family, its staging and the parent `SETUP.EXE`'s route; AMD64 extension: build/import gate, native INF and Setup staging, ABI/dispatch tests and the x64 legs | 600 | 500 | R11 | medium |
 
 Steps 1 to 10 are release 1's code; step 11 prepares its readings; steps 1, 1b, 2 and 3 can go in parallel, step 4 needs 1 and 2, steps 5 to 8 need 4.
 
@@ -274,7 +737,8 @@ Steps 1 to 10 are release 1's code; step 11 prepares its readings; steps 1, 1b, 
 Each is also a numbered question of `docs/roadmap.md`. A question taken by the recommended option under the maintainers' standing instruction is recorded as delegated, not as the maintainers' pick; questions 398 and 399 are left to the Windows 3.x tasks.
 
 - **384. The supplicant's path to the miniport** (task 6.9; section 3.3). (a) On Windows 95 and NT 3.1 to 4.0 a door of the host, `\Device\WkNdisWpa`: a supplicant session with the 802.11 OIDs of one adapter, its EAPOL frames and its status indications, reached by its link (through the gateway on Windows 95); on 98, ME and 2000 the protocol door of question 480 with the same controls; (b) a protocol driver of each system's NDIS on every system, as the description given to the maintainers named it, with the NT translators changed to pass the 802.11 OIDs and the indications; (c) on Windows 95 a protocol through the translator, which passes OIDs, the host's door on NT. **Recommended: (a)**: where `WKNDIS.SYS` hosts the miniport it is the one place that holds its OIDs, frames and indications, and where the system's NDIS holds it a protocol is; (b) changes the translators' agreed answers (record 0030, section 3.7a), still loses the indications the systems' NDIS does not define (its section 3.9), and needs a protocol driver per system, Windows 95's a VxD; (c) keeps a third path. It departs from the wording the maintainers were given ("a protocol driver and a Win32 program"), not from a decision of theirs: the door is the small path to the driver that wording asked for. **Decided** under the maintainers' standing instruction: (a); delegated.
-- **385. Windows XP** (task 6.9; section 3.11). (a) Not offered: Windows XP's own wireless settings are used; (b) offered over XP's `NDISUIO`, Wireless Zero Configuration turned off for the interface by wpa_supplicant's undocumented calls; (c) offered only on XP levels whose Wireless Zero Configuration has no WPA. **Recommended: (a)**: XP has a supplicant of its own that manages every wireless adapter, and rdc-winwdm adds no NDIS layer there; (b) rests on structures wpa_supplicant's own comment doubts beyond SP2, and puts two supplicants on one system; (c) needs a reading of which XP levels carry WPA, and the same undocumented calls. **Decided** under the maintainers' standing instruction: (a); delegated.
+- **385. Windows XP** (task 6.9; section 3.11). (a) Not offered: Windows XP's own wireless settings are used; (b) offered over XP's `NDISUIO`, Wireless Zero Configuration turned off for the interface by wpa_supplicant's undocumented calls; (c) offered only on XP levels whose Wireless Zero Configuration has no WPA. **Recommended: (a)**: XP has a supplicant of its own that manages every wireless adapter, and rdc-winwdm adds no NDIS layer there; (b) rests on structures wpa_supplicant's own comment doubts beyond SP2, and puts two supplicants on one system; (c) needs a reading of which XP levels carry WPA, and the same undocumented calls. **Decided** under the maintainers' standing instruction: (a); delegated. **Reopened** (maintainers: "ok shall we do as you suggested for WPA2 support?"), the suggestion put to them being (d): offered on Windows XP, XP x64 and Server 2003 through `WKNWPAP.SYS` over the card's own NDIS 5.1 driver, only for adapters Wireless Zero Configuration does not manage, the user clearing the documented per-adapter setting or stopping that service on the user's choice, no undocumented call relied on; the maintainers' answer: (d), section 3.11; (a) is history.
+  Design record 0122 (question 974) qualifies (d) beside it: the NDIS 5.1 driver may also be a Windows 7 Native 802.11 image hosted by `WKN6.SYS` with record 0115's face, the ownership gate unchanged.
 - **386. The supplicant's form** (task 6.9; section 3.6). (a) wpa_supplicant whole as a Win32 program (a service on the NT family), its NDIS backend kept with a new transport, as the maintainers' decision reads ("port its per-system path"); (b) the ring-0 form of Windows 3.x (section 3.14) on every system, with only a window in Win32. **Recommended: (a)**: it is the decided base taken as decided, keeps the handshakes and the parsing of what an access point sends out of ring 0, where a fault stops the system, and uses wpa_supplicant's own service and control interface; (b) would make one build of the handshakes serve every system, which can be weighed again when the Windows 3.x form exists. **Decided** under the maintainers' standing instruction: (a); delegated.
 - **387. The service and the window** (task 6.9; section 3.6). (a) On the NT family a service under LocalSystem with the window as a client of its named pipe, the pipe open to LocalSystem and the Administrators group; on Windows 95, 98 and ME one program holding both, started by `RunServices`; one source for the window, built for both; (b) one program holding both on every system, run at logon; (c) a service on the NT family, with no window: settings by `wpa_cli`. **Recommended: (a)**: on the NT family the network is joined at start for whoever logs on and the keys stay out of reach of users who are not administrators; Windows 95, 98 and ME have neither services nor named-pipe servers, so one program is what they can run; (b) leaves the NT family's network down until someone logs on and puts the keys in reach of the user's program; (c) gives no user interface. **Decided** under the maintainers' standing instruction: (a); delegated.
 - **388. Who may open the door** (task 6.9; section 3.3). (a) On the NT family only a caller with `SeTcbPrivilege` (LocalSystem, the service's account, among them); on Windows 95, 98 and ME any program, one session per adapter; (b) any program on every system, one session per adapter; (c) on the NT family only administrators. **Recommended: (a)**: a program that opens the door can join the radio to another network and read the EAPOL frames it passes, so on the NT family it is kept to callers with the privilege LocalSystem holds; Windows 95, 98 and ME have no rights to check, and the exclusive session keeps a second program off a radio in use; (c) would let any administrator's program take the radio from the service. **Decided** under the maintainers' standing instruction: (a); delegated.
@@ -303,12 +767,24 @@ Each is also a numbered question of `docs/roadmap.md`. A question taken by the r
 - **489. Task 6.9 in release 1** (task 6.9). The maintainers brought the supplicant into release 1 on Windows 95, 98, ME, NT 3.1 to 4.0 and 2000 (the status line). (a) Task 6.9 moves from `docs/roadmap-release-2.md` back into `docs/roadmap.md`'s Phase 6, with its reading task 6.9-R for what this lane cannot read, Windows 3.x's part staying release 2 under tasks 6.6 and 6.8; (b) task 6.9 stays in release 2 with a new release 1 task. **Recommended: (a)**: one task keeps the number the records cite, as the roadmap's rule asks; the Windows 3.x part is already tasks 6.6 and 6.8's. **Decided** under the maintainers' standing instruction: (a); delegated.
 - **490. How the protocol door is installed** (task 6.9; section 3.13). (a) The installer places the door and its INF in the kit's `NDIS` folder, and the user installs and binds the protocol through the system's network settings from there, as the NDIS component's adapters are added (record 0031, section 3.5), the window and the user document saying how; the uninstall refuses while the protocol is installed; (b) the installer installs and binds it itself through the system's network configuration interface (on 2000 its network configuration COM interface, on 98 and ME its network setup). **Recommended: (a)**: it is how this repository's NDIS component already meets each system's network setup, with nothing new driven behind the user's back; (b) adds a configuration engine per system and its readings, a later step if wanted. **Decided** under the maintainers' standing instruction: (a); delegated.
 - **491. The association attempt's epoch** (task 6.9; section 3.3). (a) A session's sends and sets belong to its current epoch; a failed send spoils that epoch's later sets; the port begins a new epoch by a control, after a failure, a loss, a reset, a withdrawal or a return, the door then failing at once every old set not yet given, discarding the old epoch's unsent frames, queued events and failure history, giving the new epoch's first request only once the old epoch's given requests have settled, the old epoch's late completions changing nothing of the new epoch; (b) a failed send ends the session, the port opening a new one; (c) failures forgotten after a time. **Recommended: (a)**: the session must outlive a failed attempt, since it is kept over a withdrawal and a return, and a new attempt must not be refused for an old one's frame; (b) drops the exclusive hold on the radio between two sessions, where another program could take it; (c) lets a set pass behind a failed message 4 within the time. **Decided** under the maintainers' standing instruction: (a); delegated.
-- **492. The VxD door's transport** (task 6.9; section 3.3). (a) Synchronous controls with the program's buffers copied in and out during the call, a pending NDIS operation blocking the calling thread on a semaphore for at most 5 seconds and then answered "timed out", its record kept until NDIS completes it, `Wait` blocking for at most 1 second, two VxD handles per session, `DIOC_CLOSEHANDLE` ending the session and waking blocked threads; (b) overlapped controls completed by `VWIN32_DIOCCompletionRoutine`, as the Windows 98 DDK's packet sample does; (c) polling. **Recommended: (a)**: it keeps the port's one transport model, the reader thread and synchronous controls, on every system, and keeps no program address past a call; (b) would hold the program's buffers and `OVERLAPPED` in ring 0 until completion and give the port a second model; (c) adds delay to each handshake message. **Decided** under the maintainers' standing instruction: (a); delegated.
+- **492. The VxD door's transport** (task 6.9; section 3.3). (a) Synchronous controls with the program's buffers copied in and out during the call, a pending NDIS operation blocking the calling thread on a semaphore for at most 5 seconds (a set for at most 30 seconds, beyond the NDIS 6 face's held SSID set: section 3.3) and then answered "timed out", its record kept until NDIS completes it, `Wait` blocking for at most 1 second, two VxD handles per session, `DIOC_CLOSEHANDLE` ending the session and waking blocked threads; (b) overlapped controls completed by `VWIN32_DIOCCompletionRoutine`, as the Windows 98 DDK's packet sample does; (c) polling. **Recommended: (a)**: it keeps the port's one transport model, the reader thread and synchronous controls, on every system, and keeps no program address past a call; (b) would hold the program's buffers and `OVERLAPPED` in ring 0 until completion and give the port a second model; (c) adds delay to each handshake message. **Decided** under the maintainers' standing instruction: (a); delegated.
+- **850. The door on the XP family** (task 6.9; section 3.11). (a) `WKNWPAP.SYS`, the NDIS 5.0 protocol of Windows 2000, unchanged; (b) XP's own `NDISUIO`, wpa_supplicant's original backend; (c) WinPcap's driver. **Recommended: (a)**, the door the maintainers' answer names: one source and one transport for 2000 and the XP family with the fence, epochs and events of section 3.3; (b) rests on controls documented only by a DDK sample, is the path Wireless Zero Configuration itself uses, and is absent from 2000; (c) is a third party's driver to carry. **Decided** by the maintainers' answer to question 385 (the status line).
+- **851. How Wireless Zero Configuration's hold on an adapter is found** (task 6.9; section 3.11). (a) Documented calls only: the service's state through the service control manager, then, while it runs, `WlanQueryInterface`'s `wlan_intf_opcode_autoconf_enabled` for the interface of the door's binding (question 856); anything not established, a pending service included, counted as managed; (b) Wireless Zero Configuration's own per-interface registry values; (c) wpa_supplicant's `wzcsapi.dll` calls. **Recommended: (a)**: the maintainers asked that no undocumented call be relied on; it refuses rather than guesses where the documented calls are missing (Server 2003, XP SP2 without the update), where stopping the service remains; (b) and (c) are undocumented and unread on SP3, x64 and Server 2003. **Decided** by the recommended option under the maintainers' standing instruction; delegated.
+- **852. The handover the window offers** (task 6.9; section 3.11). (a) A notice naming the setting to clear, and a button that, once the user confirms, sets Wireless Zero Configuration to Disabled and stops it; (b) the window clearing the setting itself by `WlanSetInterface`; (c) the notice alone. **Recommended: (a)**, as the maintainers' answer has it: the user clears the setting or chooses to stop the service; (b) needs `WLANAPI.DLL`, missing on Server 2003 and XP SP2 without the update, and changes a setting of Windows without the user's own hand on it; (c) leaves those systems without a way. **Decided** by the recommended option under the maintainers' standing instruction; delegated.
+- **853. When Wireless Zero Configuration takes an adapter already served** (task 6.9; section 3.11). (a) Checked again every 10 seconds while served, the interface removed when it is managed; (b) checked only when an adapter is chosen. **Recommended: (a)**: two supplicants must not go on driving one radio; the 10 seconds are the port's existing relist period. **Decided** by the recommended option under the maintainers' standing instruction; delegated.
+- **854. How Setup offers it on the XP family** (task 6.9 and 7.4; section 3.13). (a) `WPA\SETUP.EXE` staged in the kit's `DESKTOP\WPA` folder and started there by the parent `SETUP.EXE`, showing the one component unticked, `/WPA` selecting it unattended, needing neither the kit nor an NDIS layer; (b) `DESKTOP\SETUP.EXE` gaining a path for the XP family, with the box on its Reported levels page. **Recommended: (a)**: `DESKTOP\SETUP.EXE` refuses the XP family in v1.3 and its levels and maintenance carry nothing for it; (a) gives the component its own unticked box now, and (b) can follow when `DESKTOP\SETUP.EXE` takes the XP family for record 0087's stubs. **Decided** by the recommended option under the maintainers' standing instruction; delegated; put to the maintainers through main as well, since their answer named Setup.
+- **856. How the supplicant knows which interface the door drives** (task 6.9; section 3.11). (a) A control of the door, `BINDING`, answering the interface GUID of the binding from the name the system bound the protocol with; (b) the adapter's address matched in `GetAdaptersInfo`; (c) the adapter's description matched in the Native Wifi list. **Recommended: (a)**: only the binding itself says which interface it is; an address may be shared, overridden or changed, and a description repeats across like cards, so (b) and (c) can authorize another interface's setting for this radio. **Decided** by the recommended option under the maintainers' standing instruction; delegated.
+- **857. When ownership is asked again** (task 6.9; section 3.11). (a) At the choice, immediately before the door's `OPEN` control, before every radio write, at each relist and at a return, the first refusal fencing the session for good, a return read by the binding the door gave back and its writes held by the door until the supplicant resumes it by that binding's generation; (b) at the choice and each relist only. **Recommended: (a)**: a verdict is only as good as its moment, and the writes are where two supplicants would collide; (b) leaves up to 10 seconds of writes after Wireless Zero Configuration has taken the adapter. **Decided** by the recommended option under the maintainers' standing instruction; delegated.
+- **858. Giving the adapter up** (task 6.9; section 3.11). (a) The session fenced first, then the interface removed locally, its disassociation and key removal never reaching the radio; (b) the interface removed as `WKWPA_SELECT` does, with its disassociation and key removal. **Recommended: (a)**: once Windows configures the radio, a disassociation or a key removal from the supplicant would undo Windows' own connection. **Decided** by the recommended option under the maintainers' standing instruction; delegated.
+- **859. The standalone setup's folder on the XP family** (task 6.9 and 7.4; section 3.13). (a) Always `%WINDIR%\WKWPASVC`, a folder of its own that Setup makes with its final descriptor, the Windows folder only held, its own protection trusted, `/D=` and a kit's folder not followed, the folders made recorded for the removal; (b) wherever `/D=` says; (c) the kit's `NDIS` folder, its security changed in place. **Recommended: (a)**: the folder holds the executable of a LocalSystem service, so no ordinary user may be able to change or replace it; a folder made with its descriptor is so from its first moment, while changing a folder already there cannot take back rights already granted to open handles. **Decided** (a) by main under the maintainers' standing instruction; delegated.
+- **855. The XP family's 64-bit editions** (task 6.9; section 3.11). (a) The 32-bit service and window under WOW64 with an amd64 `WKNWPAP.SYS` from the 64-bit build group, Setup refusing on a 64-bit system until that image is built; (b) x86 only. **Recommended: (a)**, the maintainers' answer naming XP x64; the gap is the build group, not the design. **Decided** by the recommended option under the maintainers' standing instruction; delegated.
+  **Implementation amendment (question 855), agreed:** The 64-bit build group now exists (records 0088 and 0121). The amendment uses it for the separate AMD64 protocol image with the agreed WOW64 programs. Its ABI, packaging and native Network Connections install and removal are specified in sections 3.11 and 3.13. Section 6 records the automated AMD64 gates and the outstanding readings.
 
 ## 9. Open points
 
 - Questions 398 and 399, with the Windows 3.x tasks (release 2).
 - The OID lists and the door's place in the host, agreed with task 6.10 (records 0043 and 0044).
 - The address after a join on systems whose DHCP does not ask again (section 3.6; R5).
-- Every reading of section 6 but R1, owed as task 6.9-R.
+- Section 6 records the R11 automated AMD64 and x86 regression readings. The outstanding section 6 readings remain under task 6.9-R.
+- For question 855, the manual x64 shell path remains unread. Record 0122 section 6.5 records the route C MT7612U supplicant readings. xHCI and PCI readings are separate.
 - The user-visible names and strings, with wording approval recorded in roadmap question 566.

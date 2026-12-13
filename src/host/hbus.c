@@ -52,15 +52,29 @@ static KTIMER surpriseTimer;
 static KDPC surpriseDpc;
 static void finishWaits(void);
 static void retryReloadNodes(void);
-/* IoReportTargetDeviceChangeAsynchronous's events, told in order by the PnP
- * work, the lock held (design record 0005, section 3.8). */
+/* Custom PnP events have their own worker so a synchronous reporter can
+ * wait even while starting a device under the host's tree mutex. */
+typedef struct {
+    KEVENT Done;
+    NTSTATUS Status;
+} WH_CUSTOM_WAIT;
+
 typedef struct WH_CUSTOM {
     struct WH_CUSTOM *Next;
-    PVOID Target;
+    WH_NODE *Node;
+    PDEVICE_OBJECT Pdo;
+    WH_DRIVER *Owner;
     PVOID Callback, Context;
-    ULONGLONG Structure[1];            /* the caller's structure, copied */
+    WH_CUSTOM_WAIT *Wait;
+    ULONGLONG Structure[1];
 } WH_CUSTOM;
-static WH_CUSTOM *customFirst, *customLast;
+/* Synchronous reports, told by the notification thread; asynchronous ones,
+ * told by the PnP worker under the PnP lock. */
+static WH_CUSTOM *customFirst, *customLast, *asyncFirst, *asyncLast;
+static KEVENT customReady;
+static PKTHREAD customThread;
+static BOOLEAN customAvailable;
+static BOOLEAN customRunning[2];   /* synchronous and asynchronous, under treeLock */
 
 typedef struct WH_NAME {
     struct WH_NAME *Next;
@@ -83,28 +97,40 @@ static BOOLEAN portRecordLost;         /* under treeLock */
 static WH_NODE *inventoryStarting;    /* read only by the PnP owner */
 
 static VOID NTAPI pnpWorker(PVOID context);
+static VOID NTAPI customWorker(PVOID context);
+static void drainCustom(BOOLEAN async);
 
 static VOID NTAPI surpriseTick(PKDPC dpc, PVOID context, PVOID a1, PVOID a2);
 
 NTSTATUS WhBusInit(void)
 {
+    typedef NTSTATUS (NTAPI *CREATE)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID, PKSTART_ROUTINE, PVOID);
+    CREATE create = (CREATE)WhSystemRoutine("PsCreateSystemThread");
+    HANDLE thread;
+    NTSTATUS status;
     KeInitializeSpinLock(&treeLock);
     KeInitializeEvent(&pnpMutex, SynchronizationEvent, TRUE);
     ExInitializeWorkItem(&pnpWork, pnpWorker, NULL);
     KeInitializeTimer(&surpriseTimer);
     KeInitializeDpc(&surpriseDpc, surpriseTick, NULL);
+    KeInitializeEvent(&customReady, SynchronizationEvent, FALSE);
+    /* WhBusInit runs after the last fallible step of host initialization. */
+    status = create ? create(&thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, customWorker, NULL) : STATUS_PROCEDURE_NOT_FOUND;
+    if (NT_SUCCESS(status)) {
+        ZwClose(thread);
+        customAvailable = TRUE;
+    } else WhLog("host: custom notification thread unavailable (%x); using PnP worker for async reports\n", status);
     return STATUS_SUCCESS;
 }
 
 /* ------------------------------------------------------------ the PnP lock */
 
-/* The thread holding the PnP lock, so that a boot provider's request sent
- * from inside PnP work is refused rather than waited for (record 0035). */
+/* The event is nonrecursive. Track its owner for kernel requests. */
 static PKTHREAD pnpOwner;
 
 static NTSTATUS pnpLockWait(PLARGE_INTEGER timeout)
 {
-    NTSTATUS status = KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, timeout);
+    NTSTATUS status = WhWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, timeout);
     if (status == STATUS_SUCCESS) pnpOwner = KeGetCurrentThread();
     return status;
 }
@@ -114,17 +140,74 @@ void WhPnpLock(void)
     pnpLockWait(NULL);
 }
 
+BOOLEAN WhPnpTryLock(void)
+{
+    LARGE_INTEGER zero;
+    zero.QuadPart = 0;
+    return (BOOLEAN)(pnpLockWait(&zero) == STATUS_SUCCESS);
+}
+
+/* A deadline's wait is recomputed just before it; an expired deadline is
+ * refused even when the lock is free, and a deadline that passed while
+ * waiting gives the lock back (records 0035 and 0098). */
+NTSTATUS WhPnpLockBy(const WH_DEADLINE *deadline)
+{
+    LARGE_INTEGER wait;
+    BOOLEAN expired, tryOnly = (BOOLEAN)(deadline && deadline->TryPnp);
+    PLARGE_INTEGER timeout = WhDeadlineWait(deadline, &wait, &expired);
+    /* The retry's phase asks for the release before its try, so a release
+     * just after it is kept; a success clears only this phase's wait. */
+    if (tryOnly) WhDeferredWant(deadline->Phase, WH_WAIT_PNP);
+    if (expired || pnpLockWait(timeout) != STATUS_SUCCESS) return STATUS_TIMEOUT;
+    if (tryOnly) WhDeferredGot(deadline->Phase, WH_WAIT_PNP);
+    WhDeadlineWait(deadline, &wait, &expired);
+    if (expired) {
+        WhPnpUnlock();
+        return STATUS_TIMEOUT;
+    }
+    return STATUS_SUCCESS;
+}
+
 BOOLEAN WhPnpHeldByMe(void)
 {
     return (BOOLEAN)(pnpOwner == KeGetCurrentThread());
 }
 
+NTSTATUS WhPnpRequestLock(BOOLEAN kernel)
+{
+    NTSTATUS status;
+    if (!kernel) return pnpLockWait(NULL);
+    if (WhPnpHeldByMe()) return STATUS_INVALID_DEVICE_STATE;
+    status = WhWaitHostLock(&pnpMutex, FALSE, FALSE);
+    if (status == STATUS_SUCCESS) {
+        BOOLEAN accepted = FALSE;
+        pnpOwner = KeGetCurrentThread();
+        __try {
+            accepted = (BOOLEAN)!WhHostOutside();
+        } __finally {
+            if (!accepted) WhPnpUnlock();
+        }
+        if (accepted) return STATUS_SUCCESS;
+        status = STATUS_INVALID_DEVICE_STATE;
+    }
+    WhLog("host: PnP request while a host lock owner is outside, refused\n");
+    return status;
+}
+
+static BOOLEAN stateQueryReady(struct WH_NODE *n);
+
 static BOOLEAN anyPending(void)
 {
     WH_NODE *n;
-    if (customFirst || unloadPending || reloadWake || reloadRetry || WhPubPending()) return TRUE;
-    for (n = allNodes; n; n = n->NextAll) if (n->EnumPending) return TRUE;
+    if (asyncFirst || unloadPending || reloadWake || reloadRetry || WhPubPending()) return TRUE;
+    for (n = allNodes; n; n = n->NextAll) if (n->EnumPending || stateQueryReady(n)) return TRUE;
     return FALSE;
+}
+
+/* Checked under treeLock. A blocked query must not keep the worker spinning. */
+static BOOLEAN stateQueryReady(struct WH_NODE *n)
+{
+    return (BOOLEAN)(n->StatePending && n->State == WH_NODE_STARTED && !n->Wait && !n->RemoveComplete);
 }
 
 static void queueWorker(void)
@@ -175,6 +258,7 @@ void WhPnpUnlock(void)
 {
     pnpOwner = NULL;
     KeSetEvent(&pnpMutex, IO_NO_INCREMENT, FALSE);
+    WhDeferredRelease(WH_WAIT_PNP);
     queueWorker();
 }
 
@@ -199,8 +283,20 @@ static void callUnload(void *context)
 {
     WH_UNLOAD_CONTEXT *c = context;
     WH_DRIVER *d = c->Driver;
+    BOOLEAN marked, returned = FALSE;
     WhXpDropReinit(d->Object);
-    d->Object->DriverUnload(d->Object);
+    marked = WhHostOutsideBegin();
+    __try {
+        d->Object->DriverUnload(d->Object);
+        returned = TRUE;
+    } __finally {
+        WhHostOutsideEnd(marked);
+        if (!returned) {
+            unloadLock(c);
+            d->Unload.Phase = WH_UNLOAD_RESIDENT;
+            unloadUnlock(c);
+        }
+    }
 }
 
 static int freeDriverImage(void *context)
@@ -211,12 +307,12 @@ static int freeDriverImage(void *context)
     WH_UNLOAD_BLOCKERS b = { 0 };
     unloadLock(c);
     WhUnloadSnapshot(&d->Rundown, &b);
-    if (!b.RundownKnown || b.Work || b.PendingIrps || b.DeviceObjects) {
+    if (!b.RundownKnown || b.Work || b.PendingIrps || b.DeviceObjects || d->Registrations) {
         unloadUnlock(c);
         return 0;
     }
     image = d->Image;
-    d->Image = NULL;
+    d->Image = NULL;   /* Keep registration closed until the object is unpublished. */
     unloadUnlock(c);
     WhDestroyDriver(d);
     WhRetireModule(image);
@@ -227,23 +323,30 @@ static const WH_UNLOAD_OPS unloadOps = { unloadLock, unloadUnlock, callUnload, f
 
 /* PnP serialization closes AddDevice before the global lock closes image
  * lookup. No caller that merely completes REMOVE may make this claim. */
-static WH_DRIVER *claimUnload(void)
+static WH_DRIVER *claimUnload(WH_DRIVER *only)
 {
     WH_DRIVER *d;
     KIRQL old;
     if (KeGetCurrentIrql() != PASSIVE_LEVEL) return NULL;
     for (d = WhDrivers; d; d = d->Next) {
         WH_UNLOAD_BLOCKERS b = { 0 };
+        if (only && d != only) continue;
         KeAcquireSpinLock(&WhGlobalLock, &old);
-        if (d->Ready && d->Unload.Removed) {
+        if (d->Ready && (d->Unload.Removed || only)) {
+            WH_UNLOAD candidate = d->Unload;
             WH_MODULE *image = d->Image;
+            /* Explicit unload is also valid for a driver that never had a
+             * stack. The same admission and rundown blockers still apply. */
+            if (only) candidate.Removed = 1;
             WhUnloadSnapshot(&d->Rundown, &b);
             b.DependenciesKnown = image->Hosted && !d->Rundown.ReferencesUnknown;
             b.Dependents = image->Pinned || d->InboundAttachment;
+            b.Registrations = d->Registrations != 0;
             b.DeviceObjects = b.DeviceObjects || d->Object->DeviceObject != NULL;
             b.Retained = !image->Hosted;
-            if (WhUnloadClaim(&d->Unload, d->Object->DriverUnload != NULL,
+            if (WhUnloadClaim(&candidate, d->Object->DriverUnload != NULL,
                 TRUE, &b)) {
+                d->Unload = candidate;
                 d->Ready = FALSE;
                 image->Retiring = TRUE;
                 KeReleaseSpinLock(&WhGlobalLock, old);
@@ -253,6 +356,28 @@ static WH_DRIVER *claimUnload(void)
         KeReleaseSpinLock(&WhGlobalLock, old);
     }
     return NULL;
+}
+
+NTSTATUS WhUnloadHostedService(const WCHAR *service)
+{
+    WH_UNLOAD_CONTEXT unload;
+    LARGE_INTEGER zero;
+    WH_DRIVER *driver;
+    zero.QuadPart = 0;
+    if (pnpLockWait(&zero) != STATUS_SUCCESS) return STATUS_DEVICE_BUSY;
+    __try {
+        driver = WhDriverByService(service);
+        unload.Driver = driver ? claimUnload(driver) : NULL;
+    } __finally {
+        WhPnpUnlock();
+    }
+    /* DllInitialize libraries do not own a hosted DRIVER_OBJECT. The
+     * dependency linker has no unbind/rundown contract for their imports. */
+    if (!driver)
+        return WhHasHostedLibrary(service) ? STATUS_DEVICE_BUSY : STATUS_INVALID_PARAMETER;
+    if (!unload.Driver) return STATUS_DEVICE_BUSY;
+    WhUnloadRun(&driver->Unload, &unloadOps, &unload);
+    return driver->Unload.Phase == WH_UNLOAD_UNMAPPED ? STATUS_SUCCESS : STATUS_DEVICE_BUSY;
 }
 
 /* The worker never waits for the lock: a hosted driver's start may wait
@@ -271,14 +396,17 @@ static VOID NTAPI pnpWorker(PVOID context)
     KeReleaseSpinLock(&treeLock, old);
     zero.QuadPart = 0;
     if (pnpLockWait(&zero) != STATUS_SUCCESS) return;
-    WhPnpRun();
-    KeAcquireSpinLock(&treeLock, &old);
-    checkUnload = unloadPending;
-    reload = reloadWake;
-    unloadPending = reloadWake = FALSE;
-    KeReleaseSpinLock(&treeLock, old);
-    unload.Driver = checkUnload ? claimUnload() : NULL;
-    WhPnpUnlock();
+    __try {
+        WhPnpRun();
+        KeAcquireSpinLock(&treeLock, &old);
+        checkUnload = unloadPending;
+        reload = reloadWake;
+        unloadPending = reloadWake = FALSE;
+        KeReleaseSpinLock(&treeLock, old);
+        unload.Driver = checkUnload ? claimUnload(NULL) : NULL;
+    } __finally {
+        WhPnpUnlock();
+    }
     if (unload.Driver) {
         WhUnloadRun(&unload.Driver->Unload, &unloadOps, &unload);
         if (unload.Driver->Unload.Phase == WH_UNLOAD_RESIDENT) WhQueueReloadRetry();
@@ -406,9 +534,12 @@ static void forgetName(PDEVICE_OBJECT device)
 }
 
 /* Devices whose deletion waits for the devices attached above them: a
- * fixed table, so that holding a deletion never depends on an allocation. */
+ * fixed table, so that holding a deletion never depends on an allocation;
+ * once it is full, the device's own extension holds the request
+ * (WhMarkDeletePending): the start record every device WhIoCreateDevice
+ * made has, or the WH_PDO of a PDO the host made itself. */
 #define WH_DEFERRED_MAX 64
-static PDEVICE_OBJECT deferred[WH_DEFERRED_MAX];
+static void *deferred[WH_DEFERRED_MAX];
 
 /* IoDeleteDevice for hosted drivers. A WDM bus driver deletes a missing
  * child's PDO in IRP_MN_REMOVE_DEVICE, which reaches it before the function
@@ -420,76 +551,123 @@ static PDEVICE_OBJECT deferred[WH_DEFERRED_MAX];
 static void deleteHostedObject(PDEVICE_OBJECT device)
 {
     WH_DRIVER *d = WhDriverFromObject(device->DriverObject);
+    WH_DEVICE_DELETED deleted = WhNdisDeviceDeleted;
+    WH_DEVICE_DELETING deleting = WhNdisDeviceDeleting;
     KIRQL old;
+    /* The NDIS host keeps a device it asked to delete as its own until now,
+     * a filter above having been able to send it requests until it
+     * detached. Its token is taken while the address is still this
+     * device's: once IoDeleteDevice has returned the object may be gone and
+     * its address another device's, and the token ends only this device's
+     * record, however late the report comes. */
+    PVOID token = deleted && deleting ? deleting(device) : NULL;
+    if (d) WhReleaseDetectionClaims(device->DriverObject, device);
     IoDeleteDevice(device);
+    if (token) deleted(token);
     if (!d) return;
     KeAcquireSpinLock(&WhGlobalLock, &old);
     WhUnloadDrop(&d->Rundown.DeviceObjects, &d->Rundown.ReferencesUnknown);
     KeReleaseSpinLock(&WhGlobalLock, old);
 }
 
+typedef struct WH_DETACHING {
+    struct WH_DETACHING *Next;
+    PDEVICE_OBJECT Target;
+    BOOLEAN Delete;
+} WH_DETACHING;
+static WH_DETACHING *detaching;
+
+static WH_DETACHING *findDetach(PDEVICE_OBJECT device)
+{
+    WH_DETACHING *op;
+    for (op = detaching; op && op->Target != device; op = op->Next) ;
+    return op;
+}
+
+/* The caller owns the stack record until finishDetach unlinks it. */
+static void beginDetach(WH_DETACHING *op, PDEVICE_OBJECT target, BOOLEAN delete)
+{
+    op->Target = target;
+    op->Delete = delete;
+    op->Next = detaching;
+    (void)WK_XCHG_PTR(&detaching, op);
+}
+
+static void finishDetach(WH_DETACHING *op)
+{
+    WH_DETACHING **link;
+    for (link = &detaching; *link != op; link = &(*link)->Next) ;
+    *link = op->Next;
+}
+
 VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device)
 {
-    if (device->AttachedDevice) {
-        KIRQL old;
-        ULONG i;
-        WH_NAME *name;
-        KeAcquireSpinLock(&treeLock, &old);
-        /* Do not advertise a port after its owner has requested deletion. */
+    KIRQL old;
+    WH_DETACHING *op, direct;
+    WH_NAME *name;
+    int result;
+    KeAcquireSpinLock(&treeLock, &old);
+    op = findDetach(device);
+    if (op) {
+        op->Delete = TRUE;
+        result = 1;
+    } else {
+        result = WhDeferDelete(deferred, WH_DEFERRED_MAX, device, device->AttachedDevice != NULL);
+        if (result < 0 && WhMarkDeletePending(device)) result = 1;
+    }
+    if (result) {
+        /* Stop advertising a port as soon as its owner requests deletion. */
         for (name = names; name; name = name->Next)
             if (name->Device == device) { retirePort(name); break; }
-        for (i = 0; i < WH_DEFERRED_MAX && deferred[i]; ++i) ;
-        if (i < WH_DEFERRED_MAX) deferred[i] = device;
-        KeReleaseSpinLock(&treeLock, old);
-        if (i < WH_DEFERRED_MAX) WhLog("host: deletion of %p waits for %p above it to detach\n", device, device->AttachedDevice);
-        /* With the table full the device is kept, never deleted under an
-         * attached device: a leak, not the 0x36 stop. */
-        else WhLog("host: deletion of %p with %p attached refused: table full, device kept\n", device, device->AttachedDevice);
-        return;
     }
-    forgetName(device);
-    deleteHostedObject(device);
-}
-
-VOID NTAPI WhCompleteDeferredDelete(PDEVICE_OBJECT device)
-{
-    KIRQL old;
-    ULONG i;
-    BOOLEAN found = FALSE;
-    if (device->AttachedDevice) return;
-    KeAcquireSpinLock(&treeLock, &old);
-    for (i = 0; i < WH_DEFERRED_MAX; ++i)
-        if (deferred[i] == device) { deferred[i] = NULL; found = TRUE; break; }
+    if (!result) {
+        if (!NT_SUCCESS(ObReferenceObjectByPointer(device, 0, NULL, KernelMode))) {
+            KeReleaseSpinLock(&treeLock, old);
+            WhLog("host: could not pin %p for deletion\n", device);
+            return;
+        }
+        (void)WhTakeDeferredDelete(deferred, WH_DEFERRED_MAX, device, FALSE);
+        (void)WhTakeDeletePending(device);
+        beginDetach(&direct, device, TRUE);
+    }
     KeReleaseSpinLock(&treeLock, old);
-    if (!found) return;
-    WhLog("host: deferred deletion of %p done\n", device);
+    if (result < 0) WhLog("host: deletion of %p: no table room and no record to hold it; device kept\n", device);
+    if (result) return;
     forgetName(device);
     deleteHostedObject(device);
+    KeAcquireSpinLock(&treeLock, &old);
+    finishDetach(&direct);
+    KeReleaseSpinLock(&treeLock, old);
+    ObDereferenceObject(device);
 }
 
-/* ----------------------------------------------------- attach and detach */
-
-/* A stack's AttachedDevice links are read under the tree lock (node lookups,
- * open counts, possibly at DISPATCH_LEVEL). Attaching takes the lock around
- * the kernel's routine. Detaching cannot (IoDetachDevice is a PASSIVE_LEVEL
- * routine whose unload path may wait): the device to be detached is
- * referenced under the lock first, the kernel's routine runs without it, and
- * the reference is dropped only after the lock has been taken once more, by
- * which time every walk that could have reached the device has ended; so a
- * device a driver detaches and then deletes is never freed under a walk. */
+/* The NT 4 DDK names IoAttachDeviceByPointer in ntddk.h. The NT 3.1, 3.5
+ * and 3.51 exports walk to the top, install the forward attachment and
+ * adjust StackSize. Their paired IoDetachDevice clears that forward link
+ * and checks the kernel's own delete-pending state. Let the kernel own
+ * the connection on those systems too. */
 typedef PDEVICE_OBJECT (NTAPI *WH_ATTACH)(PDEVICE_OBJECT, PDEVICE_OBJECT);
-typedef VOID (NTAPI *WH_DETACH)(PDEVICE_OBJECT);
-VOID NTAPI WhCompleteDeferredDelete(PDEVICE_OBJECT device);
+typedef NTSTATUS (NTAPI *WH_ATTACH_POINTER)(PDEVICE_OBJECT, PDEVICE_OBJECT);
 
 PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
 {
-    static WH_ATTACH attach;
-    PDEVICE_OBJECT below;
+    WH_ATTACH attach = (WH_ATTACH)WhSystemRoutine("IoAttachDeviceToDeviceStack");
+    WH_ATTACH_POINTER byPointer = NULL;
+    PDEVICE_OBJECT below = NULL, top = NULL, scan;
     KIRQL old;
-    if (!attach) attach = (WH_ATTACH)WhSystemRoutine("IoAttachDeviceToDeviceStack");
-    if (!attach) attach = WhAttachFallback;
+    if (!attach) byPointer = (WH_ATTACH_POINTER)WhSystemRoutine("IoAttachDeviceByPointer");
     KeAcquireSpinLock(&treeLock, &old);
-    below = attach(source, target);
+    for (scan = target; scan && !findDetach(scan); scan = scan->AttachedDevice) top = scan;
+    if (!scan) {
+        if (attach) below = attach(source, target);
+        else if (byPointer && NT_SUCCESS(byPointer(source, top))) {
+            for (below = top; below && below->AttachedDevice != source; below = below->AttachedDevice) ;
+            if (below) {
+                source->AlignmentRequirement = below->AlignmentRequirement;
+                source->Flags |= below->Flags & (DO_BUFFERED_IO | DO_DIRECT_IO);
+            }
+        }
+    }
     if (below && below->DriverObject != source->DriverObject) {
         KIRQL beforePin;
         WH_DRIVER *owner;
@@ -503,26 +681,50 @@ PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVIC
     return below;
 }
 
-/* The sequence itself is hrundown.c's WhDetachWithBarrier, host-tested. */
-static KIRQL detachIrql;
-static WH_DETACH kernelDetach;
-static void dLock(void) { KIRQL old; KeAcquireSpinLock(&treeLock, &old); detachIrql = old; }
-static void dUnlock(void) { KeReleaseSpinLock(&treeLock, detachIrql); }
-static void *dAbove(void *target) { return ((PDEVICE_OBJECT)target)->AttachedDevice; }
-static void dReference(void *device) { ObReferenceObjectByPointer(device, 0, NULL, KernelMode); }
-static void dDereference(void *device) { ObDereferenceObject(device); }
-static void dDetach(void *target)
-{
-    if (kernelDetach) kernelDetach(target);
-    else { dLock(); ((PDEVICE_OBJECT)target)->AttachedDevice = NULL; dUnlock(); }
-}
-static const WH_DETACH_OPS detachOps = { dLock, dUnlock, dAbove, dReference, dDereference, dDetach };
-
 VOID NTAPI WhIoDetachDevice(PDEVICE_OBJECT target)
 {
-    if (!kernelDetach) kernelDetach = (WH_DETACH)WhSystemRoutine("IoDetachDevice");
-    WhDetachWithBarrier(&detachOps, target);
-    WhCompleteDeferredDelete(target);
+    WH_DETACHING op;
+    PDEVICE_OBJECT above;
+    KIRQL old;
+    BOOLEAN lost = FALSE;
+    KeAcquireSpinLock(&treeLock, &old);
+    above = target->AttachedDevice;
+    if (!above || findDetach(target)) { KeReleaseSpinLock(&treeLock, old); return; }
+    if (!NT_SUCCESS(ObReferenceObjectByPointer(above, 0, NULL, KernelMode))) {
+        KeReleaseSpinLock(&treeLock, old);
+        WhLog("host: could not pin %p for detach\n", above);
+        return;
+    }
+    if (!NT_SUCCESS(ObReferenceObjectByPointer(target, 0, NULL, KernelMode))) {
+        KeReleaseSpinLock(&treeLock, old);
+        ObDereferenceObject(above);
+        WhLog("host: could not pin %p for detach\n", target);
+        return;
+    }
+    beginDetach(&op, target, FALSE);
+    KeReleaseSpinLock(&treeLock, old);
+
+    /* Native detach can run its unload path. Keep the two references until
+     * all tree walks that could see the old link have passed the barrier. */
+    IoDetachDevice(target);
+    KeAcquireSpinLock(&treeLock, &old);
+    if (WhTakeDeferredDelete(deferred, WH_DEFERRED_MAX, target, target->AttachedDevice != NULL) ||
+        (!target->AttachedDevice && WhTakeDeletePending(target)))
+        op.Delete = TRUE;
+    if (op.Delete && !target->AttachedDevice) {
+        KeReleaseSpinLock(&treeLock, old);
+        forgetName(target);
+        deleteHostedObject(target);
+        KeAcquireSpinLock(&treeLock, &old);
+    } else if (op.Delete) {
+        if (WhDeferDelete(deferred, WH_DEFERRED_MAX, target, TRUE) < 0 && !WhMarkDeletePending(target))
+            lost = TRUE;
+    }
+    finishDetach(&op);
+    KeReleaseSpinLock(&treeLock, old);
+    if (lost) WhLog("host: deletion of %p: no table room and no record to hold it; device kept\n", target);
+    ObDereferenceObject(above);
+    ObDereferenceObject(target);
 }
 
 /* IoGetAttachedDevice and IoGetAttachedDeviceReference for kernels that do
@@ -541,14 +743,33 @@ PDEVICE_OBJECT NTAPI WhIoGetAttachedDevice(PDEVICE_OBJECT device)
     return device;
 }
 
-PDEVICE_OBJECT NTAPI WhIoGetAttachedDeviceReference(PDEVICE_OBJECT device)
+static PDEVICE_OBJECT referenceAttachedDevice(PDEVICE_OBJECT device, BOOLEAN power)
 {
     KIRQL old;
     KeAcquireSpinLock(&treeLock, &old);
     while (device->AttachedDevice) device = device->AttachedDevice;
-    ObReferenceObjectByPointer(device, 0, NULL, KernelMode);
+    if (power && device->DriverObject != WhBusDriver &&
+        !WhHoldDriverCallback(device->DriverObject)) device = NULL;
+    if (device) ObReferenceObjectByPointer(device, 0, NULL, KernelMode);
     KeReleaseSpinLock(&treeLock, old);
     return device;
+}
+
+PDEVICE_OBJECT NTAPI WhIoGetAttachedDeviceReference(PDEVICE_OBJECT device)
+{
+    return referenceAttachedDevice(device, FALSE);
+}
+
+PDEVICE_OBJECT WhReferencePowerTarget(PDEVICE_OBJECT device)
+{
+    return referenceAttachedDevice(device, TRUE);
+}
+
+void WhReleasePowerTarget(PDEVICE_OBJECT device)
+{
+    PDRIVER_OBJECT object = device->DriverObject;
+    ObDereferenceObject(device);
+    if (object != WhBusDriver) WhReleaseDriverCallback(object);
 }
 
 /* -------------------------------------------------------------- nodes */
@@ -694,7 +915,8 @@ ULONG WhNodesMade(BOOLEAN *pending)
     ULONG n;
     KeAcquireSpinLock(&treeLock, &old);
     n = nextNumber;
-    *pending = (BOOLEAN)(workQueued || pnpRunning || anyPending());
+    *pending = (BOOLEAN)(workQueued || pnpRunning || customFirst || asyncFirst ||
+                         customRunning[FALSE] || customRunning[TRUE] || anyPending());
     KeReleaseSpinLock(&treeLock, old);
     return n;
 }
@@ -718,6 +940,10 @@ static void nodeDelete(WH_NODE *n)
     n->Gone = TRUE;
     n->Parent = n->Child = n->Sibling = n->NextAll = NULL;
     KeReleaseSpinLock(&treeLock, old);
+    /* XP disables a removed device's interfaces; their identity and
+     * parameters stay for its return (IoSetDeviceInterfaceState, WDK). */
+    WhDisableDeviceInterfaces(n->Name);
+    WhRetireTransientInterfaces(n);
     WhNodeRelease(n);
 }
 
@@ -946,8 +1172,9 @@ static NTSTATUS addOne(WH_NODE *n, WH_DRIVER *d, ULONG slot, const char *role)
 {
     WH_UNLOAD_DEVICE *member = &n->Membership[slot];
     PDEVICE_OBJECT before, after;
-    NTSTATUS status;
+    NTSTATUS status = STATUS_UNSUCCESSFUL;
     KIRQL old, treeIrql;
+    BOOLEAN marked, returned = FALSE;
     KeAcquireSpinLock(&WhGlobalLock, &old);
     if (!d->Ready || !WhUnloadAddBegin(&d->Unload, member)) {
         KeReleaseSpinLock(&WhGlobalLock, old);
@@ -956,18 +1183,25 @@ static NTSTATUS addOne(WH_NODE *n, WH_DRIVER *d, ULONG slot, const char *role)
     KeReleaseSpinLock(&WhGlobalLock, old);
     before = n->Pdo;
     while (before->AttachedDevice) before = before->AttachedDevice;
-    status = ((WH_ADD_DEVICE)d->Object->DriverExtension->AddDevice)(d->Object, n->Pdo);
-    KeAcquireSpinLock(&treeLock, &treeIrql);
-    KeAcquireSpinLock(&WhGlobalLock, &old);
-    if (NT_SUCCESS(status)) {
-        for (after = n->Pdo; after->AttachedDevice; after = after->AttachedDevice) ;
-        if (after == before || after->DriverObject != d->Object)
-            d->Rundown.IrpsUnknown = 1;
-        else if (slot == WH_MAX_FILTERS) n->FunctionDevice = after;
+    marked = WhHostOutsideBegin();
+    __try {
+        status = ((WH_ADD_DEVICE)d->Object->DriverExtension->AddDevice)(d->Object, n->Pdo);
+        returned = TRUE;
+    } __finally {
+        WhHostOutsideEnd(marked);
+        KeAcquireSpinLock(&treeLock, &treeIrql);
+        KeAcquireSpinLock(&WhGlobalLock, &old);
+        if (!returned) d->Rundown.IrpsUnknown = 1;
+        if (NT_SUCCESS(status)) {
+            for (after = n->Pdo; after->AttachedDevice; after = after->AttachedDevice) ;
+            if (after == before || after->DriverObject != d->Object)
+                d->Rundown.IrpsUnknown = 1;
+            else if (slot == WH_MAX_FILTERS) n->FunctionDevice = after;
+        }
+        WhUnloadAddEnd(&d->Unload, member, NT_SUCCESS(status));
+        KeReleaseSpinLock(&WhGlobalLock, old);
+        KeReleaseSpinLock(&treeLock, treeIrql);
     }
-    WhUnloadAddEnd(&d->Unload, member, NT_SUCCESS(status));
-    KeReleaseSpinLock(&WhGlobalLock, old);
-    KeReleaseSpinLock(&treeLock, treeIrql);
     WhLog("host: node %u %s %S AddDevice -> %x\n", n->Number, role, d->Service, status);
     return status;
 }
@@ -981,7 +1215,7 @@ static NTSTATUS finalRemove(WH_NODE *n)
     ULONG i;
     KIRQL old;
     NTSTATUS status;
-    BOOLEAN completed, pending;
+    BOOLEAN completed = FALSE, pending = FALSE, returned = FALSE;
     KIRQL treeIrql;
     WH_NAME *name;
     if (n->RemoveComplete) return STATUS_SUCCESS;
@@ -1002,31 +1236,40 @@ static NTSTATUS finalRemove(WH_NODE *n)
         if (owners[i]) WhUnloadHold(&d->Rundown.PendingIrps, &d->Rundown.IrpsUnknown);
     }
     KeReleaseSpinLock(&WhGlobalLock, old);
-    status = WhSendRemove(n->Pdo, &completed, &pending);
-    KeAcquireSpinLock(&treeLock, &treeIrql);
-    n->FunctionDevice = NULL;
-    storageChanges += WhInventoryRemoveNodeUnits(storageUnits, n->Number);
-    KeAcquireSpinLock(&WhGlobalLock, &old);
-    if (bus) {
-        if (pending) bus->Rundown.IrpsUnknown = 1;
-        WhUnloadDrop(&bus->Rundown.PendingIrps, &bus->Rundown.IrpsUnknown);
+    __try {
+        status = WhSendRemove(n->Pdo, &completed, &pending);
+        returned = TRUE;
+    } __finally {
+        KeAcquireSpinLock(&treeLock, &treeIrql);
+        n->FunctionDevice = NULL;
+        storageChanges += WhInventoryRemoveNodeUnits(storageUnits, n->Number);
+        KeAcquireSpinLock(&WhGlobalLock, &old);
+        if (bus) {
+            if (pending || !returned) bus->Rundown.IrpsUnknown = 1;
+            WhUnloadDrop(&bus->Rundown.PendingIrps, &bus->Rundown.IrpsUnknown);
+        }
+        for (i = 0; i < sizeof(owners) / sizeof(owners[0]); ++i) {
+            WH_DRIVER *d = owners[i];
+            PDEVICE_OBJECT stillAttached;
+            if (!d) continue;
+            if (pending || !returned) d->Rundown.IrpsUnknown = 1;
+            WhUnloadDrop(&d->Rundown.PendingIrps, &d->Rundown.IrpsUnknown);
+            for (stillAttached = n->Pdo->AttachedDevice; stillAttached; stillAttached = stillAttached->AttachedDevice)
+                if (stillAttached->DriverObject == d->Object) break;
+            WhUnloadRemoveFinish(&d->Unload, &n->Membership[i], completed && NT_SUCCESS(status) && !stillAttached);
+        }
+        /* Keep retries for incomplete requests and live unload memberships.
+         * WH_NODE_FAILED alone also describes a bus still waiting for its children. */
+        n->RemoveComplete = (BOOLEAN)(completed &&
+            !WhUnloadNeedsRemove(n->Membership, sizeof(n->Membership) / sizeof(n->Membership[0])));
+        if (n->RemoveComplete) n->StatePending = FALSE;
+        KeReleaseSpinLock(&WhGlobalLock, old);
+        KeReleaseSpinLock(&treeLock, treeIrql);
     }
-    for (i = 0; i < sizeof(owners) / sizeof(owners[0]); ++i) {
-        WH_DRIVER *d = owners[i];
-        PDEVICE_OBJECT stillAttached;
-        if (!d) continue;
-        if (pending) d->Rundown.IrpsUnknown = 1;
-        WhUnloadDrop(&d->Rundown.PendingIrps, &d->Rundown.IrpsUnknown);
-        for (stillAttached = n->Pdo->AttachedDevice; stillAttached; stillAttached = stillAttached->AttachedDevice)
-            if (stillAttached->DriverObject == d->Object) break;
-        WhUnloadRemoveFinish(&d->Unload, &n->Membership[i], completed && NT_SUCCESS(status) && !stillAttached);
-    }
-    /* Keep retries for incomplete requests and live unload memberships.
-     * WH_NODE_FAILED alone also describes a bus still waiting for its children. */
-    n->RemoveComplete = (BOOLEAN)(completed &&
-        !WhUnloadNeedsRemove(n->Membership, sizeof(n->Membership) / sizeof(n->Membership[0])));
-    KeReleaseSpinLock(&WhGlobalLock, old);
-    KeReleaseSpinLock(&treeLock, treeIrql);
+    /* Disabled at every removal, the node kept or not (a failed restart, an
+     * explicit removal of the root): XP leaves no interface of a removed
+     * device enabled (IoSetDeviceInterfaceState, WDK). */
+    WhDisableDeviceInterfaces(n->Name);
     if (completed) WhRequestUnload();
     WhLog("host: node %u remove -> %x\n", n->Number, status);
     return status;
@@ -1105,10 +1348,22 @@ void WhNodeChooseDrivers(WH_NODE *n)
 
 static void removeBelow(WH_NODE *n);
 
+/* Only this start's dispatch may claim a port for the node, even if it unwinds. */
+static NTSTATUS nodeStartDispatch(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST translated)
+{
+    NTSTATUS status;
+    inventoryStarting = n;
+    __try {
+        status = WhSendPnp(n->Pdo, IRP_MN_START_DEVICE, raw, translated, NULL);
+    } __finally {
+        inventoryStarting = NULL;
+    }
+    return status;
+}
+
 NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST translated)
 {
     NTSTATUS status;
-    ULONG_PTR state = 0;
     DEVICE_CAPABILITIES caps;
     if (!n->Function && !n->UpperCount && !n->LowerCount && !(n->HaveCaps && n->Caps.RawDeviceOK) && !n->UsbComposite) {
         n->State = WH_NODE_NODRIVER;
@@ -1130,9 +1385,7 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
     caps.Version = 1;
     caps.Address = caps.UINumber = (ULONG)-1;
     if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_CAPABILITIES, &caps, NULL, NULL))) { n->Caps = caps; n->HaveCaps = TRUE; }
-    inventoryStarting = n;
-    status = WhSendPnp(n->Pdo, IRP_MN_START_DEVICE, raw, translated, NULL);
-    inventoryStarting = NULL;
+    status = nodeStartDispatch(n, raw, translated);
     WhLog("host: node %u %S start device -> %x\n", n->Number, n->Function ? n->Function->Service : L"(raw)", status);
     if (WhBootStorageStarted(n->DeviceId,
                              n->Function && WK_LOAD(&n->Function->BootScsiPort),
@@ -1152,22 +1405,23 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
         return status;
     }
     n->State = WH_NODE_STARTED;
+    n->PnpState = 0;
     n->TargetLive = TRUE;
     if (n->HostPdo) {
         POWER_STATE power;
         power.SystemState = PowerSystemWorking;
         WhSendPower(n->Pdo, IRP_MN_SET_POWER, SystemPowerState, power);
     }
-    if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_PNP_DEVICE_STATE, NULL, NULL, &state)) && state)
-        WhLog("host: node %u device state %x\n", n->Number, (ULONG)state);
+    WhIoInvalidateDeviceState(n->Pdo);
     countStack(n, 1);
     n->EnumPending = TRUE;
-    /* Its drivers' interfaces are told of now that it can be opened. The
-     * state and the notices against a change under way. */
-    KeWaitForSingleObject(&WhInterfaceLock, Executive, KernelMode, FALSE, NULL);
+    /* Tell of the interfaces now that the device can be opened. Serialize
+     * the readiness flag and its notices against concurrent changes. */
+    status = WhInterfaceLockAcquire();
+    if (!NT_SUCCESS(status)) return status;
     n->InterfacesReady = TRUE;
     if (WkNoticeStarted(n)) WhNoticesPending();
-    KeSetEvent(&WhInterfaceLock, IO_NO_INCREMENT, FALSE);
+    WhInterfaceLockRelease();
     return STATUS_SUCCESS;
 }
 
@@ -1259,6 +1513,8 @@ static void surpriseAll(WH_NODE *root, BOOLEAN withRoot)
             /* No query before (record 0005, section 3.8): a driver that
              * closes its handle now no longer holds the removal below. */
             tellGone(n);
+            /* Its interfaces go now, not when the last handle closes. */
+            WhDisableDeviceInterfaces(n->Name);
         }
 }
 
@@ -1430,6 +1686,51 @@ static void enumerate(WH_NODE *n)
         if (c->State == WH_NODE_ADDED && !hasStack(c)) setupChild(c);
 }
 
+/* Only the PnP owner queries or acts on a node. It may remove this node
+ * and its descendants, so the worker starts its next search at the head. */
+static void queryDeviceState(WH_NODE *n)
+{
+    ULONG_PTR state = 0;
+    ULONG open;
+    if (!NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_PNP_DEVICE_STATE, NULL, NULL, &state))) return;
+    n->PnpState = (ULONG)state;
+    if ((state & PNP_DEVICE_REMOVED) &&
+        (!n->HostPdo || WhPdoIsUsb(n->HostPdo) || n->HostPdo->Pub.Published)) {
+        depart(n);
+        return;
+    }
+    if (state & PNP_DEVICE_RESOURCE_REQUIREMENTS_CHANGED)
+        WhLog("host: node %u requested resource rebalance; no runtime allocator\n", n->Number);
+    if (state & (PNP_DEVICE_REMOVED | PNP_DEVICE_DISABLED | PNP_DEVICE_FAILED)) {
+        UCHAR after = (state & (PNP_DEVICE_REMOVED | PNP_DEVICE_DISABLED)) ? WH_NODE_REMOVED : WH_NODE_FAILED;
+        surpriseAll(n, TRUE);
+        open = subtreeOpen(n);
+        if (open) holdBelow(n, open, after);
+        else {
+            n->AfterState = after;
+            finishBelow(n);
+        }
+    }
+}
+
+static void runDeviceStateQueries(void)
+{
+    KIRQL old;
+    ULONG number = 0;
+    for (;;) {
+        WH_NODE *n;
+        KeAcquireSpinLock(&treeLock, &old);
+        for (n = allNodes; n && !(n->Number >= number && stateQueryReady(n)); n = n->NextAll) ;
+        if (n) {
+            n->StatePending = FALSE;
+            number = n->Number + 1;
+        }
+        KeReleaseSpinLock(&treeLock, old);
+        if (!n) break;
+        queryDeviceState(n);
+    }
+}
+
 void WhPnpRun(void)
 {
     KIRQL old;
@@ -1441,35 +1742,34 @@ void WhPnpRun(void)
     retryAdd = reloadRetry;
     reloadRetry = FALSE;
     KeReleaseSpinLock(&treeLock, old);
-    if (retry) finishWaits();
-    if (retryAdd) retryReloadNodes();
-    WhPubRun();
-    for (;;) {
-        WH_NODE *n;
-        KIRQL old;
+    __try {
+        if (retry) finishWaits();
+        if (retryAdd) retryReloadNodes();
+        WhPubRun();
+        runDeviceStateQueries();
+        for (;;) {
+            WH_NODE *n;
+            KIRQL old;
+            KeAcquireSpinLock(&treeLock, &old);
+            for (n = allNodes; n && !n->EnumPending; n = n->NextAll) ;
+            if (n) n->EnumPending = FALSE;
+            KeReleaseSpinLock(&treeLock, old);
+            if (!n) break;
+            enumerate(n);
+        }
+        /* An asynchronous report made while a PnP request is in dispatch
+         * is told after that request has unwound (WDK,
+         * IoReportTargetDeviceChangeAsynchronous): WhPnpRun's callers hold
+         * the PnP lock, which the host holds over each request it sends, and
+         * this point follows the pass's requests. The notification thread
+         * never takes that lock, so a synchronous report from a lock holder
+         * is still told. */
+        if (asyncFirst) drainCustom(TRUE);
+    } __finally {
         KeAcquireSpinLock(&treeLock, &old);
-        for (n = allNodes; n && !n->EnumPending; n = n->NextAll) ;
-        if (n) n->EnumPending = FALSE;
+        --pnpRunning;
         KeReleaseSpinLock(&treeLock, old);
-        if (!n) break;
-        enumerate(n);
     }
-    for (;;) {
-        WH_CUSTOM *c;
-        KeAcquireSpinLock(&treeLock, &old);
-        c = customFirst;
-        if (c && !(customFirst = c->Next)) customLast = NULL;
-        KeReleaseSpinLock(&treeLock, old);
-        if (!c) break;
-        WkNotifyCustom(c->Target, c->Structure);
-        /* The DDK declares the routine with no convention and builds with
-         * /Gz, so it is __stdcall, as mingw-w64's wdm.h declares it. */
-        if (c->Callback) ((VOID (NTAPI *)(PVOID))c->Callback)(c->Context);
-        WhFree(c);
-    }
-    KeAcquireSpinLock(&treeLock, &old);
-    --pnpRunning;
-    KeReleaseSpinLock(&treeLock, old);
 }
 
 /* After drivers were added (design record 0035, section 3): every node
@@ -1513,25 +1813,122 @@ static void retryReloadNodes(void)
     }
 }
 
-/* IoReportTargetDeviceChangeAsynchronous's queue, up to DISPATCH_LEVEL: the
- * structure, already checked, is copied, so that the caller's may go. */
-NTSTATUS WhQueueCustom(PVOID target, PVOID structure, PVOID callback, PVOID context)
+static void drainCustom(BOOLEAN async)
 {
-    USHORT size = ((PUSHORT)structure)[1];
-    WH_CUSTOM *c = WhAlloc(NonPagedPool, FIELD_OFFSET(WH_CUSTOM, Structure) + size);
     KIRQL old;
-    if (!c) return STATUS_INSUFFICIENT_RESOURCES;
+    for (;;) {
+        WH_CUSTOM *c;
+        WH_CUSTOM_WAIT *wait;
+        NTSTATUS status;
+
+        KeAcquireSpinLock(&treeLock, &old);
+        if (async) {
+            c = asyncFirst;
+            if (c && !(asyncFirst = c->Next)) asyncLast = NULL;
+        } else {
+            c = customFirst;
+            if (c && !(customFirst = c->Next)) customLast = NULL;
+        }
+        customRunning[async] = (BOOLEAN)(c != NULL);
+        KeReleaseSpinLock(&treeLock, old);
+        if (!c) return;
+        status = STATUS_UNSUCCESSFUL;
+        __try {
+            BOOLEAN marked = WhHostOutsideBegin();
+            __try {
+                status = WkNotifyCustom(targetOf(c->Node), c->Structure);
+                /* The DDK declares the routine with no convention and builds with
+                 * /Gz, so it is __stdcall, as mingw-w64's wdm.h declares it. */
+                if (c->Callback) ((VOID (NTAPI *)(PVOID))c->Callback)(c->Context);
+            } __finally {
+                WhHostOutsideEnd(marked);
+            }
+        } __finally {
+            WhDropDriverWork(c->Owner);
+            ObDereferenceObject(c->Pdo);
+            WhNodeRelease(c->Node);
+            wait = c->Wait;
+            WhFree(c);
+            if (wait) {
+                wait->Status = status;
+                KeSetEvent(&wait->Done, IO_NO_INCREMENT, FALSE);
+            }
+        }
+    }
+}
+
+static VOID NTAPI customWorker(PVOID context)
+{
+    (void)context;
+    customThread = KeGetCurrentThread();
+    for (;;) {
+        KeWaitForSingleObject(&customReady, Executive, KernelMode, FALSE, NULL);
+        drainCustom(FALSE);
+    }
+}
+
+BOOLEAN WhCustomAvailable(void) { return customAvailable; }
+
+NTSTATUS WhQueueCustom(PDEVICE_OBJECT device, PVOID structure, PVOID callback, PVOID context, BOOLEAN wait)
+{
+    WH_CUSTOM_WAIT completion;
+    WH_CUSTOM *c;
+    WH_NODE *node;
+    ULONG size;
+    KIRQL old;
+    NTSTATUS status;
+
+    if (wait) {
+        /* The PnP worker may be waiting for the caller to finish a start. */
+        if (!customAvailable) return STATUS_NOT_SUPPORTED;
+        if (KeGetCurrentThread() == customThread) return STATUS_INVALID_DEVICE_REQUEST;
+    }
+    status = WkNotifyCustomCheck(structure);
+    if (!NT_SUCCESS(status)) return status;
+    if (*(PUSHORT)structure != 1) return STATUS_INVALID_DEVICE_REQUEST;
+    node = WhNodeFromDevice(device);
+    if (!node) return STATUS_INVALID_DEVICE_REQUEST;
+    if (node->Pdo != device) {
+        WhNodeRelease(node);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+    size = ((PUSHORT)structure)[1];
+    c = WhAlloc(NonPagedPool, FIELD_OFFSET(WH_CUSTOM, Structure) + size);
+    if (!c) {
+        WhNodeRelease(node);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    status = ObReferenceObjectByPointer(device, 0, NULL, KernelMode);
+    if (!NT_SUCCESS(status)) {
+        WhFree(c);
+        WhNodeRelease(node);
+        return status;
+    }
+    if (wait) KeInitializeEvent(&completion.Done, NotificationEvent, FALSE);
     RtlCopyMemory(c->Structure, structure, size);
     c->Next = NULL;
-    c->Target = target;
+    c->Node = node;
+    c->Pdo = device;
     c->Callback = callback;
     c->Context = context;
+    c->Owner = callback ? WhHoldDriverWork(callback) : NULL;
+    c->Wait = wait ? &completion : NULL;
     KeAcquireSpinLock(&treeLock, &old);
-    if (customLast) customLast->Next = c; else customFirst = c;
-    customLast = c;
+    if (wait) {
+        if (customLast) customLast->Next = c; else customFirst = c;
+        customLast = c;
+    } else {
+        if (asyncLast) asyncLast->Next = c; else asyncFirst = c;
+        asyncLast = c;
+    }
     KeReleaseSpinLock(&treeLock, old);
-    queueWorker();
-    return STATUS_SUCCESS;
+    if (wait) KeSetEvent(&customReady, IO_NO_INCREMENT, FALSE);
+    else queueWorker();
+    /* The Windows 2000 DDK's Driver Development Reference, "Custom
+     * Device Events", specifies STATUS_SUCCESS for a successful enqueue. */
+    if (!wait) return STATUS_SUCCESS;
+    KeWaitForSingleObject(&completion.Done, Executive, KernelMode, FALSE, NULL);
+    return completion.Status;
 }
 
 void WhQueueEnumeration(WH_NODE *n)
@@ -1541,6 +1938,23 @@ void WhQueueEnumeration(WH_NODE *n)
     n->EnumPending = TRUE;
     KeReleaseSpinLock(&treeLock, old);
     queueWorker();
+}
+
+/* WDK IoInvalidateDeviceState: PDO input, callable at DISPATCH_LEVEL.
+ * The queued bit lives on the tree's node and dies with that node. */
+VOID NTAPI WhIoInvalidateDeviceState(PDEVICE_OBJECT device)
+{
+    WH_NODE *n;
+    KIRQL old;
+    BOOLEAN found = FALSE;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (n = allNodes; n; n = n->NextAll)
+        if (n->Pdo == device && !n->RemoveComplete) {
+            n->StatePending = found = TRUE;
+            break;
+        }
+    KeReleaseSpinLock(&treeLock, old);
+    if (found) queueWorker();
 }
 
 /* IoInvalidateDeviceRelations: callable up to DISPATCH_LEVEL, so it only
@@ -1566,19 +1980,21 @@ VOID NTAPI WhIoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_
 
 /* ------------------------------------------------ removal and restart on request */
 
+/* The control handlers acquire PnP before entering these actions. */
+
 NTSTATUS WhNodeRemove(ULONG number)
 {
     WH_NODE *root, *n, *next;
     NTSTATUS status = STATUS_SUCCESS;
-    WhPnpLock();
     root = nodeByNumber(number);
-    if (!root || root->State == WH_NODE_REMOVED) { WhPnpUnlock(); return STATUS_NO_SUCH_DEVICE; }
+    if (!root || root->State == WH_NODE_REMOVED) return STATUS_NO_SUCH_DEVICE;
     if (root->Wait == WH_WAIT_BELOW) {
         /* Its removal is already under way, held for open handles. */
         WhLog("host: node %u: removal already held\n", root->Number);
-        WhPnpUnlock();
         return STATUS_SUCCESS;
     }
+    /* PNP_DEVICE_NOT_DISABLEABLE describes disabling. For an orderly
+     * removal the stack can veto IRP_MN_QUERY_REMOVE_DEVICE (WDK). */
     /* Every started node of the subtree is asked first, those registered on
      * it before its stack (record 0005, section 3.8); one refusal cancels,
      * each cancellation told after its IRP. A refusal by a registration
@@ -1628,7 +2044,6 @@ NTSTATUS WhNodeRemove(ULONG number)
             root->State = WH_NODE_REMOVED;
         }
     }
-    WhPnpUnlock();
     return status;
 }
 
@@ -1637,15 +2052,13 @@ NTSTATUS WhNodeRestart(ULONG number)
     WH_NODE *n;
     NTSTATUS status;
     PCM_RESOURCE_LIST raw, translated;
-    WhPnpLock();
     n = nodeByNumber(number);
-    if (!n) { WhPnpUnlock(); return STATUS_NO_SUCH_DEVICE; }
-    if (n->Wait) { WhPnpUnlock(); return STATUS_DEVICE_BUSY; }   /* its removal is still held */
+    if (!n) return STATUS_NO_SUCH_DEVICE;
+    if (n->Wait) return STATUS_DEVICE_BUSY;   /* its removal is still held */
     raw = n->HostPdo ? n->HostPdo->Raw : NULL;
     translated = n->HostPdo ? n->HostPdo->Translated : NULL;
     if (n->HostPdo && !WhPdoIsUsb(n->HostPdo) && !raw) {
         /* A PCI function whose resources were never assigned cannot start. */
-        WhPnpUnlock();
         return STATUS_INVALID_DEVICE_STATE;
     }
     if (n->State == WH_NODE_STARTED) {
@@ -1655,7 +2068,6 @@ NTSTATUS WhNodeRestart(ULONG number)
         WhLog("host: node %u query stop -> %x\n", n->Number, status);
         if (!NT_SUCCESS(status)) {
             WhSendPnp(n->Pdo, IRP_MN_CANCEL_STOP_DEVICE, NULL, NULL, NULL);
-            WhPnpUnlock();
             return status;
         }
         status = WhSendPnp(n->Pdo, IRP_MN_STOP_DEVICE, NULL, NULL, NULL);
@@ -1664,7 +2076,6 @@ NTSTATUS WhNodeRestart(ULONG number)
         n->State = WH_NODE_STOPPED;
         countStack(n, -1);
     } else if (n->State != WH_NODE_REMOVED && n->State != WH_NODE_STOPPED && n->State != WH_NODE_FAILED) {
-        WhPnpUnlock();
         return STATUS_INVALID_DEVICE_STATE;
     }
     if (n->State != WH_NODE_STOPPED && !hasStack(n)) {
@@ -1674,7 +2085,6 @@ NTSTATUS WhNodeRestart(ULONG number)
     }
     status = WhNodeStart(n, raw, translated);
     WhPnpRun();
-    WhPnpUnlock();
     return status;
 }
 
@@ -1683,7 +2093,6 @@ NTSTATUS WhNodeRescan(ULONG number)
     WH_NODE *n;
     NTSTATUS status = STATUS_NO_SUCH_DEVICE;
     KIRQL old;
-    WhPnpLock();
     KeAcquireSpinLock(&treeLock, &old);
     for (n = allNodes; n; n = n->NextAll)
         if ((number == 0xffffffffUL || n->Number == number) && n->State == WH_NODE_STARTED) {
@@ -1692,7 +2101,6 @@ NTSTATUS WhNodeRescan(ULONG number)
         }
     KeReleaseSpinLock(&treeLock, old);
     WhPnpRun();
-    WhPnpUnlock();
     return status;
 }
 
@@ -1758,13 +2166,17 @@ void WhShutdownNonStorage(void)
     LARGE_INTEGER wait;
     ULONG count = 0;
     wait.QuadPart = -WK_S64C(10) * 1000 * 1000 * 10;  /* 10 s */
-    if (KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, &wait) != STATUS_SUCCESS) {
+    if (WhPnpHeldByMe()) return;
+    if (pnpLockWait(&wait) != STATUS_SUCCESS) {
         WhLog("host: shutdown: PnP lock busy for 10 s, stacks not told\n");
         return;
     }
-    WhShutdownOrder(&treeOps, &shutdownOps, allNodes, &count);
-    WhLog("host: shutdown: %u stack(s) given shutdown power\n", count);
-    KeSetEvent(&pnpMutex, IO_NO_INCREMENT, FALSE);
+    __try {
+        WhShutdownOrder(&treeOps, &shutdownOps, allNodes, &count);
+        WhLog("host: shutdown: %u stack(s) given shutdown power\n", count);
+    } __finally {
+        WhPnpUnlock();
+    }
 }
 
 /* ------------------------------------------------------------ the tree as text */
@@ -1866,7 +2278,7 @@ static void inventoryDiskLog(WH_DISK_SCAN *scan, const char *format, ...)
     if (!scan->LogLeft) return;
     --scan->LogLeft;
     va_start(args, format);
-    WhLogV(format, args);
+    WhLogInternalV(format, args);
     va_end(args);
 }
 
@@ -2024,10 +2436,10 @@ static BOOLEAN inventoryDiskAddress(WH_DISK_SCAN *scan, ULONG disk, SCSI_ADDRESS
         if (owner.Length % sizeof(WCHAR) ||
             !WhInventoryDiskClassAlias(owner.Buffer, owner.Length / sizeof(WCHAR))) {
             if (owner.Length > 80) owner.Length = 80;
-            inventoryDiskLog(scan, "inv: disk %u: driver name mismatch %Z\n", disk, &owner);
+            inventoryDiskLog(scan, "inv: disk %u: driver name mismatch %wZ\n", disk, &owner);
             goto done;
         }
-        inventoryDiskLog(scan, "inv: disk %u: class alias %Z\n", disk, &owner);
+        inventoryDiskLog(scan, "inv: disk %u: class alias %wZ\n", disk, &owner);
     }
     status = ObQueryNameString(device, &actual.Info, sizeof(actual), &needed);
     if (!NT_SUCCESS(status) || !RtlEqualUnicodeString(&name, &actual.Info.Name, TRUE)) {
@@ -2125,6 +2537,7 @@ static NTSTATUS inventoryWait(void)
     LARGE_INTEGER timeout;
     NTSTATUS status;
     timeout.QuadPart = -10000000;       /* one second in relative 100 ns units */
+    if (WhPnpHeldByMe() || WhHostOutside()) return STATUS_INVALID_DEVICE_STATE;
     status = pnpLockWait(&timeout);
     return status == STATUS_TIMEOUT ? STATUS_DEVICE_BUSY : status;
 }
@@ -2146,92 +2559,95 @@ NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written,
     if (KeGetCurrentIrql() != PASSIVE_LEVEL || WhPnpHeldByMe()) return STATUS_INVALID_DEVICE_STATE;
     if (capacity < WK_HOST_INV_PREFIX_SIZE) return STATUS_BUFFER_TOO_SMALL;
 
-    status = inventoryWait();
-    if (status != STATUS_SUCCESS) return status;
-    status = inventorySnapshot(&snapshot, &controllers);
-    if (!NT_SUCCESS(status)) goto unlock;
-    if (disks) {
-        BOOLEAN eligible;
-        scan = WhAlloc(NonPagedPool, sizeof(*scan));
-        if (!scan) { status = STATUS_INSUFFICIENT_RESOURCES; goto unlock; }
-        scan->References = 1;
-        KeAcquireSpinLock(&treeLock, &old);
-        scan->StorageChanges = storageChanges;
-        eligible = inventoryStorage(&scan->Before, snapshot, controllers);
-        KeReleaseSpinLock(&treeLock, old);
-        if (eligible) {
-            LARGE_INTEGER timeout;
-            /* Class requests may complete on a worker or call into a
-             * hosted port. Neither inventory lock can span these calls. */
-            if (WK_XCHG(&diskScanBusy, 1)) { status = STATUS_DEVICE_BUSY; goto unlock; }
-            scan->References = 2;
-            KeInitializeEvent(&scan->Done, NotificationEvent, FALSE);
-            ExInitializeWorkItem(&scan->Work, inventoryDiskWorker, scan);
-            WhPnpUnlock();
-            WhFree(snapshot);
-            snapshot = NULL;
-            ExQueueWorkItem(&scan->Work, CriticalWorkQueue);
-            timeout.QuadPart = -10000000;
-            if (KeWaitForSingleObject(&scan->Done, Executive, KernelMode, FALSE, &timeout) != STATUS_SUCCESS) {
-                WK_XCHG(&scan->Abandoned, 1);
-                status = STATUS_DEVICE_BUSY;
-                goto done;
-            }
+    __try {
+        for (;;) {
+            BOOLEAN scanDisks = FALSE;
             status = inventoryWait();
-            if (status != STATUS_SUCCESS) goto done;
-            status = inventorySnapshot(&snapshot, &controllers);
-            if (!NT_SUCCESS(status)) goto unlock;
+            if (status != STATUS_SUCCESS) break;
+            __try {
+                status = inventorySnapshot(&snapshot, &controllers);
+                if (!NT_SUCCESS(status)) __leave;
+                if (disks && !scan) {
+                    scan = WhAlloc(NonPagedPool, sizeof(*scan));
+                    if (!scan) { status = STATUS_INSUFFICIENT_RESOURCES; __leave; }
+                    scan->References = 1;
+                    KeAcquireSpinLock(&treeLock, &old);
+                    scan->StorageChanges = storageChanges;
+                    scanDisks = inventoryStorage(&scan->Before, snapshot, controllers);
+                    KeReleaseSpinLock(&treeLock, old);
+                    if (scanDisks) {
+                        if (WK_XCHG(&diskScanBusy, 1)) { status = STATUS_DEVICE_BUSY; __leave; }
+                        scan->References = 2;
+                        KeInitializeEvent(&scan->Done, NotificationEvent, FALSE);
+                        ExInitializeWorkItem(&scan->Work, inventoryDiskWorker, scan);
+                        __leave;
+                    }
+                }
+                flags = WhPciInventoryOverflow() ? WK_HOST_INV_PCI_OVERFLOW : 0;
+                KeAcquireSpinLock(&treeLock, &old);
+                if (portRecordLost) flags |= WK_HOST_INV_PORT_RECORD_LOST;
+                for (name = names; name; name = name->Next) {
+                    if (name->PortNumber == WK_HOST_INV_UNKNOWN) continue;
+                    ++ports;
+                }
+                if (scan) {
+                    flags |= scan->Flags;
+                    if (scan->Count) {
+                        inventoryStorage(&scan->After, snapshot, controllers);
+                        count = WhInventoryBindDisks(scan->Disks, scan->Count, &scan->Before, &scan->After,
+                            scan->StorageChanges == storageChanges);
+                    }
+                }
+                reply = WhInventoryReply(buffer, capacity, header, disks, controllers, ports, flags, count, &bytes);
+                if (reply == WH_INV_REPLY_FULL) {
+                    WK_HOST_INV_PORT *row = (WK_HOST_INV_PORT *)((PUCHAR)buffer + header +
+                        controllers * sizeof(WK_HOST_INV_CONTROLLER));
+                    for (name = names; name; name = name->Next) {
+                        if (name->PortNumber == WK_HOST_INV_UNKNOWN) continue;
+                        row->ControllerNode = inventoryPortController(name->StorageNode, snapshot, controllers);
+                        row->StorageNode = row->ControllerNode == WK_HOST_INV_UNKNOWN ? WK_HOST_INV_UNKNOWN : name->StorageNode;
+                        row->PortNumber = name->PortNumber;
+                        row->PathId = row->TargetId = row->Lun = row->DiskNumber = WK_HOST_INV_UNKNOWN;
+                        ++row;
+                    }
+                    if (count) WhCopy(row, scan->Disks, count * sizeof(WK_HOST_INV_DISK));
+                }
+                KeReleaseSpinLock(&treeLock, old);
+                if (reply == WH_INV_REPLY_INVALID) status = STATUS_INVALID_PARAMETER;
+                else if (reply == WH_INV_REPLY_FULL &&
+                         !WhInventoryFill((WK_HOST_INV_CONTROLLER *)((PUCHAR)buffer + header),
+                                          controllers, snapshot, controllers))
+                    status = STATUS_INVALID_DEVICE_STATE;
+                else {
+                    *written = bytes;
+                    if (scan)
+                        logJoin = WhInventorySummaryChanged(&joinSummary, scan->Before.Count, scan->Count, count);
+                }
+            } __finally {
+                WhPnpUnlock();
+            }
+            if (!NT_SUCCESS(status) || !scanDisks) break;
+            {
+                LARGE_INTEGER timeout;
+                /* The disk worker can call back into a hosted port. */
+                WhFree(snapshot);
+                snapshot = NULL;
+                ExQueueWorkItem(&scan->Work, CriticalWorkQueue);
+                timeout.QuadPart = -10000000;
+                if (WhWaitForSingleObject(&scan->Done, Executive, KernelMode, FALSE, &timeout) != STATUS_SUCCESS) {
+                    WK_XCHG(&scan->Abandoned, 1);
+                    status = STATUS_DEVICE_BUSY;
+                    break;
+                }
+            }
         }
+        if (logJoin)
+            WhLog("inv: scan registered units %u candidates %u joined %u\n",
+                scan->Before.Count, scan->Count, count);
+    } __finally {
+        if (snapshot) WhFree(snapshot);
+        if (scan) inventoryDiskRelease(scan);
     }
-    flags = WhPciInventoryOverflow() ? WK_HOST_INV_PCI_OVERFLOW : 0;
-    KeAcquireSpinLock(&treeLock, &old);
-    if (portRecordLost) flags |= WK_HOST_INV_PORT_RECORD_LOST;
-    for (name = names; name; name = name->Next) {
-        if (name->PortNumber == WK_HOST_INV_UNKNOWN) continue;
-        ++ports;
-    }
-    if (scan) {
-        flags |= scan->Flags;
-        if (scan->Count) {
-            inventoryStorage(&scan->After, snapshot, controllers);
-            count = WhInventoryBindDisks(scan->Disks, scan->Count, &scan->Before, &scan->After,
-                scan->StorageChanges == storageChanges);
-        }
-    }
-    reply = WhInventoryReply(buffer, capacity, header, disks, controllers, ports, flags, count, &bytes);
-    if (reply == WH_INV_REPLY_FULL) {
-        WK_HOST_INV_PORT *row = (WK_HOST_INV_PORT *)((PUCHAR)buffer + header +
-            controllers * sizeof(WK_HOST_INV_CONTROLLER));
-        for (name = names; name; name = name->Next) {
-            if (name->PortNumber == WK_HOST_INV_UNKNOWN) continue;
-            row->ControllerNode = inventoryPortController(name->StorageNode, snapshot, controllers);
-            row->StorageNode = row->ControllerNode == WK_HOST_INV_UNKNOWN ? WK_HOST_INV_UNKNOWN : name->StorageNode;
-            row->PortNumber = name->PortNumber;
-            row->PathId = row->TargetId = row->Lun = row->DiskNumber = WK_HOST_INV_UNKNOWN;
-            ++row;
-        }
-        if (count) WhCopy(row, scan->Disks, count * sizeof(WK_HOST_INV_DISK));
-    }
-    KeReleaseSpinLock(&treeLock, old);
-    if (reply == WH_INV_REPLY_INVALID) status = STATUS_INVALID_PARAMETER;
-    else if (reply == WH_INV_REPLY_FULL &&
-             !WhInventoryFill((WK_HOST_INV_CONTROLLER *)((PUCHAR)buffer + header),
-                              controllers, snapshot, controllers))
-        status = STATUS_INVALID_DEVICE_STATE;
-    else {
-        *written = bytes;
-        if (scan)
-            logJoin = WhInventorySummaryChanged(&joinSummary, scan->Before.Count, scan->Count, count);
-    }
-
-unlock:
-    WhPnpUnlock();
-    if (logJoin)
-        WhLog("inv: scan registered units %u candidates %u joined %u\n",
-            scan->Before.Count, scan->Count, count);
-done:
-    if (snapshot) WhFree(snapshot);
-    if (scan) inventoryDiskRelease(scan);
     return status;
 }
 
@@ -2242,7 +2658,6 @@ ULONG WhTreeText(PCHAR buffer, ULONG capacity)
     ULONG i;
     WCHAR name[WH_CLASS_CHARS], guid[WH_CLASS_CHARS];
     t.Out = buffer; t.Used = 0; t.Capacity = capacity;
-    WhPnpLock();
     for (n = allNodes; n; n = n->NextAll) {
         /* Parents come before their children in the list; the order of a
          * pre-order walk is rebuilt here from it. */
@@ -2274,6 +2689,5 @@ ULONG WhTreeText(PCHAR buffer, ULONG capacity)
             }
         }
     }
-    WhPnpUnlock();
     return t.Used;
 }

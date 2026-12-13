@@ -38,9 +38,63 @@ static const KSIDENTIFIER defaultMedium = {
 #endif
 static const GUID wildcard = {0};
 
+/* KSDATAFORMAT.FormatSize excludes the quadword-aligned attribute list.
+ * A create caller supplies its own format, while the receive side supplies
+ * the actual length of the captured name. */
+static NTSTATUS formatExtent(const KSDATAFORMAT *format, ULONG capacity, PULONG extent)
+{
+    ULONG size = format->FormatSize;
+    KSMULTIPLE_ITEM list;
+    const UCHAR *cursor;
+    ULONG remaining, i;
+    if (size < sizeof(*format) || size > capacity) return STATUS_INVALID_BUFFER_SIZE;
+    *extent = size;
+    if (!(format->Flags & KSDATAFORMAT_ATTRIBUTES)) return STATUS_SUCCESS;
+    size = (size + 7) & ~7UL;
+    if (size > capacity || capacity - size < sizeof(list)) return STATUS_INVALID_BUFFER_SIZE;
+    cursor = (const UCHAR *)format + size;
+    RtlCopyMemory(&list, cursor, sizeof(list));
+    if (list.Size < sizeof(list) || list.Size > capacity - size) return STATUS_INVALID_BUFFER_SIZE;
+    cursor += sizeof(list);
+    remaining = list.Size - sizeof(list);
+    for (i = 0; i < list.Count; ++i) {
+        ULONG itemSize;
+        if (remaining < sizeof(KSATTRIBUTE)) return STATUS_INVALID_BUFFER_SIZE;
+        RtlCopyMemory(&itemSize, cursor, sizeof(itemSize));
+        if (itemSize < sizeof(KSATTRIBUTE) || itemSize > remaining) return STATUS_INVALID_BUFFER_SIZE;
+        itemSize = (itemSize + 7) & ~7UL;
+        if (itemSize > remaining) return STATUS_INVALID_BUFFER_SIZE;
+        cursor += itemSize;
+        remaining -= itemSize;
+    }
+    if (remaining) return STATUS_INVALID_BUFFER_SIZE;
+    *extent = size + list.Size;
+    return STATUS_SUCCESS;
+}
+
+#if defined(WK_AVS_QEMU_MAP98) || (defined(WK_AVS_NATIVE) && !defined(WK_AVS_TEST))
+#define AVS_POINTER_CONNECT
+BOOLEAN WkAvsHasUserMapper(VOID);
+#if defined(WK_AVS_QEMU_MAP98) || defined(WK_AVS_NATIVE)
+BOOLEAN WkW120AvsUses9xMapper(VOID);
+#endif
+
+/* The 98 family's pointer form, through the qualification mapper, the
+ * reserved mappings under the approximate option or the bridge's user
+ * mapper (record 0050, section 4). */
+static BOOLEAN pointerConnect(VOID)
+{
+#if defined(WK_AVS_QEMU_MAP98) || defined(WK_AVS_NATIVE)
+    if (WkW120AvsUses9xMapper()) return TRUE;
+#endif
+    return WkAvsHasUserMapper();
+}
+#endif
+
 NTSTATUS NTAPI KsCreatePin(HANDLE filter, PKSPIN_CONNECT connect, ACCESS_MASK access, PHANDLE result)
 {
     const KSDATAFORMAT *format;
+    const VOID *tail = connect;
     UNICODE_STRING name;
     OBJECT_ATTRIBUTES attributes;
     IO_STATUS_BLOCK io;
@@ -49,16 +103,25 @@ NTSTATUS NTAPI KsCreatePin(HANDLE filter, PKSPIN_CONNECT connect, ACCESS_MASK ac
     if (!result) return STATUS_INVALID_PARAMETER;
     *result = NULL;
     if (!filter || !connect) return STATUS_INVALID_PARAMETER;
-    format = (const KSDATAFORMAT *)(connect + 1);
-    if (format->FormatSize < sizeof(*format)) return STATUS_INVALID_BUFFER_SIZE;
-    if (format->FormatSize > limit) return STATUS_NAME_TOO_LONG;
-    if (format->Flags & KSDATAFORMAT_ATTRIBUTES) return STATUS_NOT_SUPPORTED;
-    bytes = sizeof(*connect) + format->FormatSize;
+#ifdef AVS_POINTER_CONNECT
+    if (pointerConnect()) {
+        bytes = sizeof(connect);
+        tail = &connect;
+    } else
+#endif
+    {
+        format = (const KSDATAFORMAT *)(connect + 1);
+        if (format->FormatSize < sizeof(*format)) return STATUS_INVALID_BUFFER_SIZE;
+        if (format->FormatSize > limit) return STATUS_NAME_TOO_LONG;
+        status = formatExtent(format, limit, &bytes);
+        if (!NT_SUCCESS(status)) return status;
+        bytes += sizeof(*connect);
+    }
     name.Length = name.MaximumLength = (USHORT)(PIN_PREFIX_BYTES + ((bytes + 1) & ~1UL));
     name.Buffer = ExAllocatePool(PagedPool, name.Length);
     if (!name.Buffer) return STATUS_INSUFFICIENT_RESOURCES;
     RtlCopyMemory(name.Buffer, pinName, PIN_PREFIX_BYTES);
-    RtlCopyMemory((PUCHAR)name.Buffer + PIN_PREFIX_BYTES, connect, bytes);
+    RtlCopyMemory((PUCHAR)name.Buffer + PIN_PREFIX_BYTES, tail, bytes);
     if (bytes & 1) ((PUCHAR)name.Buffer)[name.Length - 1] = 0;
     InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, filter, NULL);
     status = ZwCreateFile(result, access, &attributes, &io, NULL, FILE_ATTRIBUTE_NORMAL, 0,
@@ -81,7 +144,6 @@ static BOOLEAN supportsId(const KSIDENTIFIER *id, const KSIDENTIFIER *items, ULO
 static NTSTATUS supportsFormat(const KSPIN_DESCRIPTOR *pin, const KSDATAFORMAT *format)
 {
     ULONG i;
-    if (format->Flags & KSDATAFORMAT_ATTRIBUTES) return STATUS_NOT_SUPPORTED;
     if (format->Reserved || (pin->DataRangesCount && !pin->DataRanges)) return STATUS_INVALID_PARAMETER;
     for (i = 0; i < pin->DataRangesCount; ++i) {
         const KSDATARANGE *range = pin->DataRanges[i];
@@ -91,40 +153,86 @@ static NTSTATUS supportsFormat(const KSPIN_DESCRIPTOR *pin, const KSDATAFORMAT *
         if (!IsEqualGUID(&range->MajorFormat, &format->MajorFormat)) continue;
         if (IsEqualGUID(&range->SubFormat, &wildcard)) return STATUS_SUCCESS;
         if (IsEqualGUID(&range->SubFormat, &format->SubFormat) &&
-            IsEqualGUID(&range->Specifier, &format->Specifier)) return STATUS_SUCCESS;
+            (IsEqualGUID(&range->Specifier, &format->Specifier) ||
+             IsEqualGUID(&range->Specifier, &wildcard))) return STATUS_SUCCESS;
     }
     return STATUS_NO_MATCH;
 }
 
-#ifdef WK_AVS_QEMU_MAP98
-BOOLEAN WkW120AvsUses9xMapper(VOID);
+#ifdef AVS_POINTER_CONNECT
+/* NTKERN can label a private-arena caller KernelMode. Its request still
+ * runs on the calling thread (record 0050, section 4), so the alias mapper
+ * can capture it. For shared and system addresses use a guarded direct
+ * read when 98 SE KS.SYS would skip ProbeForRead (VA 0x18df8). */
+static NTSTATUS read9xConnect(PVOID address, ULONG offset, ULONG size,
+                              BOOLEAN useMapper, PVOID target)
+{
+    PVOID mapped, view;
+    PMDL mdl;
+    NTSTATUS status;
+    if (!address || (ULONG_PTR)address > ~(ULONG_PTR)0 - offset - size)
+        return STATUS_INVALID_USER_BUFFER;
+    address = (PUCHAR)address + offset;
+    if (useMapper) {
+        status = WkAvsMap(address, size, UserMode, IoReadAccess, &mdl, &mapped, &view);
+        if (!NT_SUCCESS(status)) return status;
+        RtlCopyMemory(target, view, size);
+        WkAvsUnmap(mdl, mapped);
+        return STATUS_SUCCESS;
+    }
+#ifdef WK_AVS_TEST
+    {
+        NTSTATUS WkAvsTestCopyConnect(PVOID destination, const VOID *source, ULONG bytes);
+        return WkAvsTestCopyConnect(target, address, size);
+    }
+#else
+    __try {
+        RtlCopyMemory(target, address, size);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+    return STATUS_SUCCESS;
+#endif
+}
 
-/* 98 SE's KSUSER passes the address of the connect request in the counted
- * file name. Capture it through the same guarded mapper as KS properties. */
-static NTSTATUS capture9xConnect(const UCHAR *data, PKSPIN_CONNECT *result, PULONG bytes)
+static NTSTATUS capture9xConnect(const UCHAR *data, BOOLEAN probe,
+                                 PKSPIN_CONNECT *result, PULONG bytes)
 {
     struct { KSPIN_CONNECT Connect; KSDATAFORMAT Format; } prefix;
-    PVOID user, mapped, view;
-    PMDL mdl;
+    KSMULTIPLE_ITEM list;
+    PVOID address;
+    PKSPIN_CONNECT copy;
+    BOOLEAN useMapper;
     ULONG size;
     NTSTATUS status;
-    RtlCopyMemory(&user, data, sizeof(user));
-    if (sizeof(ULONG_PTR) == 4 && (ULONG_PTR)user >= 0x80000000UL - AVS_MAX_BUFFER)
+
+    RtlCopyMemory(&address, data, sizeof(address));
+    if (probe && sizeof(ULONG_PTR) == 4 && (ULONG_PTR)address >= 0x80000000UL - AVS_MAX_BUFFER)
         return STATUS_INVALID_USER_BUFFER;
-    status = WkAvsMap(user, sizeof(prefix), UserMode, IoReadAccess, &mdl, &mapped, &view);
+    useMapper = probe || (ULONG_PTR)address < 0x80000000UL;
+    status = read9xConnect(address, 0, sizeof(prefix), useMapper, &prefix);
     if (!NT_SUCCESS(status)) return status;
-    RtlCopyMemory(&prefix, view, sizeof(prefix));
-    WkAvsUnmap(mdl, mapped);
     size = prefix.Format.FormatSize;
     if (size < sizeof(prefix.Format) || size > AVS_MAX_BUFFER - sizeof(prefix.Connect))
         return STATUS_INVALID_BUFFER_SIZE;
     *bytes = sizeof(prefix.Connect) + size;
-    status = WkAvsMap(user, *bytes, UserMode, IoReadAccess, &mdl, &mapped, &view);
-    if (!NT_SUCCESS(status)) return status;
-    *result = ExAllocatePool(NonPagedPool, *bytes);
-    if (*result) RtlCopyMemory(*result, view, *bytes);
-    WkAvsUnmap(mdl, mapped);
-    return *result ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    if (prefix.Format.Flags & KSDATAFORMAT_ATTRIBUTES) {
+        *bytes = sizeof(prefix.Connect) + ((size + 7) & ~7UL);
+        if (*bytes > AVS_MAX_BUFFER - sizeof(list)) return STATUS_INVALID_BUFFER_SIZE;
+        status = read9xConnect(address, *bytes, sizeof(list), useMapper, &list);
+        if (!NT_SUCCESS(status)) return status;
+        if (list.Size < sizeof(list) || list.Size > AVS_MAX_BUFFER - *bytes)
+            return STATUS_INVALID_BUFFER_SIZE;
+        *bytes += list.Size;
+    }
+    copy = ExAllocatePool(NonPagedPool, *bytes);
+    if (!copy) return STATUS_INSUFFICIENT_RESOURCES;
+    status = read9xConnect(address, 0, *bytes, useMapper, copy);
+    if (NT_SUCCESS(status))
+        *result = copy;
+    else
+        ExFreePool(copy);
+    return status;
 }
 #endif
 
@@ -135,11 +243,15 @@ NTSTATUS NTAPI KsValidateConnectRequest(PIRP irp, ULONG count, const KSPIN_DESCR
     PFILE_OBJECT peer;
     UNICODE_STRING item, expected;
     const UCHAR *data;
-    ULONG bytes;
+    ULONG bytes, formatBytes;
     PKSPIN_CONNECT captured;
     PKSDATAFORMAT format;
     const KSPIN_DESCRIPTOR *pin;
     NTSTATUS status;
+#ifdef AVS_POINTER_CONNECT
+    BOOLEAN mapper, pointerForm;
+    UCHAR forceAccess;
+#endif
     if (!result) return STATUS_INVALID_PARAMETER;
     *result = NULL;
     if (!irp || !pins || !count) return STATUS_INVALID_PARAMETER;
@@ -157,15 +269,31 @@ NTSTATUS NTAPI KsValidateConnectRequest(PIRP irp, ULONG count, const KSPIN_DESCR
     RtlInitUnicodeString(&expected, pinName);
     if (!RtlEqualUnicodeString(&item, &expected, TRUE)) return STATUS_OBJECT_NAME_INVALID;
     data = (const UCHAR *)item.Buffer + PIN_PREFIX_BYTES;
-#ifdef WK_AVS_QEMU_MAP98
-    if (bytes == sizeof(PVOID) && irp->RequestorMode == UserMode && WkW120AvsUses9xMapper()) {
-        status = capture9xConnect(data, &captured, &bytes);
+#ifdef AVS_POINTER_CONNECT
+    mapper = pointerConnect();
+    pointerForm = mapper && bytes == sizeof(PVOID);
+    /* Windows 2000 DDK wdm.h: SL_FORCE_ACCESS_CHECK is bit 0 for CREATE.
+     * 98 SE KS.SYS skips probing when that bit is set. */
+    forceAccess = stack->Flags & 0x01;
+    WkAvsTraceValue("AVStream: pin connect name bytes=0x", bytes);
+    WkAvsTraceValue("AVStream: pin connect RequestorMode=0x", (ULONG)irp->RequestorMode);
+    WkAvsTraceValue("AVStream: pin connect user mapper=0x", (ULONG)mapper);
+    WkAvsTraceValue("AVStream: pin connect pointer form=0x", (ULONG)pointerForm);
+    WkAvsTraceValue("AVStream: pin connect force access flag=0x", (ULONG)forceAccess);
+    if (pointerForm) {
+        status = capture9xConnect(data, (BOOLEAN)(irp->RequestorMode != KernelMode && !forceAccess),
+                                  &captured, &bytes);
         WkAvsTraceValue("AVStream: 98-family pin connect capture NTSTATUS=0x", status);
         if (!NT_SUCCESS(status)) return status;
     } else
 #endif
     {
-        if (bytes < sizeof(*captured) + sizeof(*format)) return STATUS_INVALID_BUFFER_SIZE;
+        if (bytes < sizeof(*captured) + sizeof(*format)) {
+#ifdef AVS_POINTER_CONNECT
+            WkAvsTraceValue("AVStream: pin connect inline too short, bytes=0x", bytes);
+#endif
+            return STATUS_INVALID_BUFFER_SIZE;
+        }
         /* The I/O manager captured the counted name. Its binary tail can
          * be only WCHAR-aligned. */
         captured = ExAllocatePool(NonPagedPool, bytes);
@@ -173,8 +301,8 @@ NTSTATUS NTAPI KsValidateConnectRequest(PIRP irp, ULONG count, const KSPIN_DESCR
         RtlCopyMemory(captured, data, bytes);
     }
     format = (PKSDATAFORMAT)(captured + 1);
-    status = STATUS_INVALID_BUFFER_SIZE;
-    if (format->FormatSize < sizeof(*format) || format->FormatSize > bytes - sizeof(*captured)) goto fail;
+    status = formatExtent(format, bytes - sizeof(*captured), &formatBytes);
+    if (!NT_SUCCESS(status)) goto fail;
     status = STATUS_INVALID_PARAMETER;
     if (captured->PinId >= count) goto fail;
     pin = &pins[captured->PinId];

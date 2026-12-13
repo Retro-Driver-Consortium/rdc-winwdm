@@ -1,0 +1,7 @@
+# WWXPPFT.SYS, processor-feature probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExIsProcessorFeaturePresent
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryValueKey

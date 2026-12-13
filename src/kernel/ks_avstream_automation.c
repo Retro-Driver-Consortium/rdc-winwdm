@@ -153,7 +153,17 @@ static VOID putTable(KSAUTOMATION_TABLE *table, AVS_KIND kind, const AVS_TABLE *
     }
 }
 
-static VOID mergeKind(AVS_KIND kind, AVS_TABLE *out, const AVS_TABLE *a, const AVS_TABLE *b, UCHAR *items)
+static VOID setGuid(PVOID set, AVS_KIND kind, const GUID *id)
+{
+    switch (kind) {
+    case AvsProperty: ((PKSPROPERTY_SET)set)->Set = id; break;
+    case AvsMethod: ((PKSMETHOD_SET)set)->Set = id; break;
+    case AvsEvent: ((PKSEVENT_SET)set)->Set = id; break;
+    }
+}
+
+static VOID mergeKind(AVS_KIND kind, AVS_TABLE *out, const AVS_TABLE *a, const AVS_TABLE *b,
+                      GUID *guids, UCHAR *items)
 {
     ULONG source, i, j, n;
     const AVS_TABLE *inputs[2];
@@ -168,7 +178,9 @@ static VOID mergeKind(AVS_KIND kind, AVS_TABLE *out, const AVS_TABLE *a, const A
             if (findSet(out, kind, set.Id, &existing)) continue;
             target = (UCHAR *)out->Sets + out->Count++ * setSize[kind];
             RtlCopyMemory(target, set.Set, setSize[kind]);
-            run.Id = set.Id;
+            /* A previous merge may have allocated the GUID in its own table. */
+            *guids = *set.Id;
+            setGuid(target, kind, guids++);
             run.Count = 0;
             run.Items = items;
             /* A's item wins even if B uses a different item stride. */
@@ -196,9 +208,10 @@ NTSTATUS NTAPI KsMergeAutomationTables(PKSAUTOMATION_TABLE *result, PKSAUTOMATIO
                                        PKSAUTOMATION_TABLE b, KSOBJECT_BAG bag)
 {
     AVS_TABLE av[3], bv[3], out[3];
-    ULONG kind, sizes[3], offsets[3], bytes = (sizeof(KSAUTOMATION_TABLE) + 7) & ~7UL;
+    ULONG kind, sizes[3], offsets[3], setBytes[3], bytes = (sizeof(KSAUTOMATION_TABLE) + 7) & ~7UL;
     KSAUTOMATION_TABLE *table;
     NTSTATUS status;
+    if (!a && !b) return STATUS_SUCCESS;
     if (!result) return STATUS_INVALID_PARAMETER;
     for (kind = 0; kind < 3; ++kind) {
         ULONG ai, bi, sets;
@@ -208,7 +221,8 @@ NTSTATUS NTAPI KsMergeAutomationTables(PKSAUTOMATION_TABLE *result, PKSAUTOMATIO
             return STATUS_INVALID_PARAMETER;
         out[kind].Stride = av[kind].Stride > bv[kind].Stride ? av[kind].Stride : bv[kind].Stride;
         sets = av[kind].Count + bv[kind].Count;
-        offsets[kind] = (sets * setSize[kind] + 7) & ~7UL;
+        setBytes[kind] = (sets * setSize[kind] + 7) & ~7UL;
+        offsets[kind] = setBytes[kind] + sets * sizeof(GUID);
         if (offsets[kind] > AVS_MAX_BUFFER - bytes ||
             (out[kind].Stride && ai + bi > (AVS_MAX_BUFFER - bytes - offsets[kind]) / out[kind].Stride))
             return STATUS_INTEGER_OVERFLOW;
@@ -221,13 +235,17 @@ NTSTATUS NTAPI KsMergeAutomationTables(PKSAUTOMATION_TABLE *result, PKSAUTOMATIO
     for (kind = 0; kind < 3; ++kind) {
         out[kind].Count = 0;
         out[kind].Sets = (PUCHAR)table + bytes;
-        mergeKind(kind, &out[kind], &av[kind], &bv[kind], (PUCHAR)table + bytes + offsets[kind]);
+        mergeKind(kind, &out[kind], &av[kind], &bv[kind],
+                  (GUID *)((PUCHAR)table + bytes + setBytes[kind]), (PUCHAR)table + bytes + offsets[kind]);
         putTable(table, kind, &out[kind]);
         bytes += sizes[kind];
     }
     status = bag ? KsAddItemToObjectBag(bag, table, NULL) : STATUS_SUCCESS;
-    if (NT_SUCCESS(status)) *result = table;
-    else WkAvsFree(table);
+    if (NT_SUCCESS(status)) {
+        *result = table;
+        if (bag && a) KsRemoveItemFromObjectBag(bag, a, TRUE);
+        if (bag && b && b != a) KsRemoveItemFromObjectBag(bag, b, TRUE);
+    } else WkAvsFree(table);
     return status;
 }
 
@@ -253,23 +271,41 @@ NTSTATUS WkAvsCopyResult(PIRP irp, PVOID buffer, const VOID *value, ULONG bytes)
     return status;
 }
 
+/* As XP SP3: a zero-length buffer gets the list's size in Information, a
+ * ULONG buffer gets the size as its value, a header-only buffer gets the
+ * header, and a longer buffer short of the list gets the header written
+ * before STATUS_BUFFER_TOO_SMALL. The NULL, missing-buffer and overflow
+ * refusals are this library's guards; XP SP3 has none. */
 NTSTATUS NTAPI KsHandleSizedListQuery(PIRP irp, ULONG count, ULONG size, const VOID *items)
 {
     PKSMULTIPLE_ITEM output;
     ULONG available, bytes;
-    NTSTATUS status;
-    if (!irp || (count && (!items || !size))) return STATUS_INVALID_PARAMETER;
-    if (count && count > (MAXULONG - sizeof(*output)) / size) return STATUS_INTEGER_OVERFLOW;
+    if (!irp || (count && size && !items)) return STATUS_INVALID_PARAMETER;
+    if (size && count > (MAXULONG - sizeof(*output)) / size) return STATUS_INTEGER_OVERFLOW;
     bytes = sizeof(*output) + count * size;
-    output = irp->AssociatedIrp.SystemBuffer;
     available = IoGetCurrentIrpStackLocation(irp)->Parameters.DeviceIoControl.OutputBufferLength;
-    status = WkAvsReserve(irp, output, available == sizeof(*output) ? sizeof(*output) : bytes);
-    if (NT_SUCCESS(status)) {
-        output->Size = bytes;
-        output->Count = count;
-        if (available >= bytes && count) RtlCopyMemory(output + 1, items, bytes - sizeof(*output));
+    if (!available) {
+        irp->IoStatus.Information = bytes;
+        return STATUS_BUFFER_OVERFLOW;
     }
-    return status;
+    output = irp->AssociatedIrp.SystemBuffer;
+    if (!output) return STATUS_INVALID_USER_BUFFER;
+    if (available == sizeof(ULONG)) {
+        *(PULONG)output = bytes;
+        irp->IoStatus.Information = sizeof(ULONG);
+        return STATUS_SUCCESS;
+    }
+    if (available < sizeof(*output)) return STATUS_BUFFER_TOO_SMALL;
+    output->Size = bytes;
+    output->Count = count;
+    if (available < bytes) {
+        if (available != sizeof(*output)) return STATUS_BUFFER_TOO_SMALL;
+        irp->IoStatus.Information = sizeof(*output);
+        return STATUS_SUCCESS;
+    }
+    if (bytes > sizeof(*output)) RtlCopyMemory(output + 1, items, bytes - sizeof(*output));
+    irp->IoStatus.Information = bytes;
+    return STATUS_SUCCESS;
 }
 
 ULONG NTAPI KsGetNodeIdFromIrp(PIRP irp)
@@ -369,9 +405,9 @@ NTSTATUS WkAvsAutomation(AVS_REQUEST *request)
     if (code == IOCTL_KS_DISABLE_EVENT) return WkAvsEventControl(request, code, id, NULL, NULL);
     if (code == IOCTL_KS_RESET_STATE) {
         NTSTATUS reset;
-        WkAvsLock(&filter->Control);
+        WkAvsLockControl(&filter->Control);
         reset = WkAvsReset(request);
-        WkAvsUnlock(&filter->Control);
+        WkAvsUnlockControl(&filter->Control);
         return reset;
     }
     if (code == IOCTL_KS_PROPERTY) kind = AvsProperty;
@@ -389,8 +425,8 @@ NTSTATUS WkAvsAutomation(AVS_REQUEST *request)
                              op == KSEVENT_TYPE_ENABLEBUFFERED || op == KSEVENT_TYPE_QUERYBUFFER)))
         return STATUS_INVALID_PARAMETER;
     global = kind == AvsProperty && object->Type == AvsFilter && WkAvsGlobalPinQuery(id);
-    if (global) WkAvsLock(&object->Device->Control);
-    WkAvsLock(&filter->Control);
+    if (global) WkAvsLockControl(&object->Device->Control);
+    WkAvsLockControl(&filter->Control);
     if (id->Flags & KSPROPERTY_TYPE_TOPOLOGY) {
         const KSNODE_DESCRIPTOR *node = WkAvsNodeDescriptor(filter, KsGetNodeIdFromIrp(irp));
         if (!node) { status = STATUS_INVALID_PARAMETER; goto unlock; }
@@ -410,14 +446,14 @@ NTSTATUS WkAvsAutomation(AVS_REQUEST *request)
     }
     if (found) item = findItem(&set, view.Stride, id->Id);
     if (item) {
-        WkAvsUnlock(&filter->Control);
-        if (global) WkAvsUnlock(&object->Device->Control);
+        WkAvsUnlockControl(&filter->Control);
+        if (global) WkAvsUnlockControl(&object->Device->Control);
         return callItem(request, id, kind, &set, item, input);
     }
     if (kind == AvsProperty && !(id->Flags & KSPROPERTY_TYPE_TOPOLOGY))
         status = WkAvsStandard(request, id);
 unlock:
-    WkAvsUnlock(&filter->Control);
-    if (global) WkAvsUnlock(&object->Device->Control);
+    WkAvsUnlockControl(&filter->Control);
+    if (global) WkAvsUnlockControl(&object->Device->Control);
     return status;
 }

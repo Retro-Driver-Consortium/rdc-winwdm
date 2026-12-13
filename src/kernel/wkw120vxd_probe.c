@@ -614,6 +614,7 @@ void WK_CDECL WkN51ProbeControl(unsigned message)
 {
     int removed, trace, early, apply;
 
+    WkN51RegistrationControl(message);
     if (message == 0) {              /* Sys_Critical_Init */
         enabled = probeGate(message, &trace, &early, &captureApply);
         applyReady = 0;
