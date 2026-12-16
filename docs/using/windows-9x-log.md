@@ -15,7 +15,7 @@ The log is saved to `WINWDM.LOG` in the Windows folder when you ask: run `KITCHK
 
 ## The commands
 
-Run `KITCHK.EXE` (at the top of the kit folder, or in the Windows folder's kit copy) with one of these; its answer is written to `KITCHK.TXT` beside the program, as its other checks are.
+Run `tools\KITCHK.EXE` from the unpacked kit (or `KITCHK.EXE` from the Windows folder's kit copy) with one of these; its answer is written to `KITCHK.TXT` beside the program, as its other checks are.
 
 | Command | What it does |
 |---|---|

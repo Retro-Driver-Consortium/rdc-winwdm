@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed, an independent review agreeing (`AGENTS.md`, "How work is done": the blanket decision). It amends record 0076. The guest reading of section "Verification" is pending.
+**Status:** agreed, an independent review agreeing (`AGENTS.md`, "How work is done": the blanket decision). It amends record 0076. The guest reading of section "Verification" is pending. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 ## RTM measurement
 

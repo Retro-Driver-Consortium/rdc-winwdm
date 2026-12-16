@@ -64,4 +64,4 @@ This list covers the WINWDM readings assigned to release 2 under roadmap questio
 | 7.4-R | Windows 95 retail | Add `WKNDIS95.SYS` using the new hardware wizard and the kit's `WKNDIS95.INF`. Check that it starts and passes traffic. | owed |
 | 7.4-R | Windows 2000 RTM | Run the desktop NDIS component with `/NDIS51=SERVICE`. Check the loader stubs are placed, the named test miniport is adopted, and uninstall releases it. | read on QEMU with the stock NSIS 3.13 x86-Unicode installer. Both stubs were placed and `WKWLTEST` was adopted. Uninstall released it, removed both stubs and restored the original service image path and native driver image. [Record](release-1-guest-readings.md#74-r---nt-350-oem-option). |
 
-See [the NDIS coverage gaps](untested-later-release.md#ndis) for the outstanding translator and traffic checks. The installer rows above cover task 7.4-R.
+The v1.3 NDIS section of `docs/testing/untested-later-release.md` listed the outstanding translator and traffic checks. Record 0172 removed that section in v1.4. The installer rows above cover task 7.4-R.

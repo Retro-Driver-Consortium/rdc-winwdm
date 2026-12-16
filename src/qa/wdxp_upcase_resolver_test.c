@@ -25,6 +25,7 @@ typedef struct { const char *Name; PVOID Address; } EXPORT, WK_EXPORT;
 #define Wk9xQueryVersionAndCsd(o, r, c, minor, csd) (*(minor) = 0, 0)
 #define WkVxdXpCompareExchange64(...) NULL
 #define WkLoaderLookupVersions(...) NULL
+#define WkLoaderLookup600(...) NULL
 #define WkLoaderLookupWdm(base, tier, hal, opted, level, name) \
     WkLoaderLookupTables(base, opted, name)
 #define rangeExports empty

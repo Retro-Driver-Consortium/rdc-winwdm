@@ -12,7 +12,7 @@
  *       the address each import was bound to; none is called.
  *   WKPRBIMP.SYS (WK_PRB_IMP)  the probe's test names: ntoskrnl.exe
  *       WkProbeName, hal.dll KeFlushWriteBuffer (which the three systems
- *       register under ntoskrnl.exe only) and ndis.sys WkProbeNdisName, each
+ *       register under ntoskrnl.exe only) and sample.sys WkProbeSampleName, each
  *       a routine of the probe's returning a magic value, which the entry
  *       calls; and ntoskrnl.exe IofCallDriver and hal.dll
  *       KeQueryPerformanceCounter, whose bound addresses show which table a
@@ -65,7 +65,7 @@ long __stdcall DriverEntry(ULONG *out, ULONG key)
 #ifdef WK_PRB_IMP
 IMPORT(WkProbeName);
 IMPORT(KeFlushWriteBuffer);
-IMPORT(WkProbeNdisName);
+IMPORT(WkProbeSampleName);
 IMPORT(IofCallDriver);
 IMPORT(KeQueryPerformanceCounter);
 
@@ -74,12 +74,12 @@ long __stdcall DriverEntry(ULONG *out, ULONG key)
     if (key == WK_PRB_KEY) {
         out[0] = (ULONG)WkProbeName;
         out[1] = (ULONG)KeFlushWriteBuffer;
-        out[2] = (ULONG)WkProbeNdisName;
+        out[2] = (ULONG)WkProbeSampleName;
         out[3] = (ULONG)IofCallDriver;
         out[4] = (ULONG)KeQueryPerformanceCounter;
         out[5] = WkProbeName();
         out[6] = KeFlushWriteBuffer();
-        out[7] = WkProbeNdisName();
+        out[7] = WkProbeSampleName();
     }
     return 0;
 }

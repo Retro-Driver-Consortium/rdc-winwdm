@@ -50,8 +50,8 @@ FIXTURES = ("WK_AVS_QEMU_UHCI", "WK_AVS_QEMU_WPP", "WK_AVS_QEMU_MAP98", "WK_AVS_
 OUTPUT_ROUTINES = (
     "DbgPrint", "DbgPrintEx", "vDbgPrintEx", "KdPrint", "KdPrintEx", "Out_Debug_String",     # kernel and VMM
     "Log",                       # the 98-family bridge's log (WK_AVS_9X_API, ->Log), WkW120Debug behind it
-    "WkW120Debug", "WkW120RefusalOnce", "wkLog", "wkLogWrite", "wkDebugHex", "wkN51Log",     # WKW120.VXD
-    "wkPortClsFailure", "wkFeCriticalMismatch", "wkN51ReportDevNodes",
+    "WkW120Debug", "WkW120RefusalOnce", "wkLog", "wkLogWrite", "wkDebugHex",     # WKW120.VXD
+    "wkPortClsFailure", "wkFeCriticalMismatch",
     "WkPlatDebug", "WkPlatPortWrite", "WkCmTraceLog", "debugText", "routeText", "routeStatus", "routeName",
     "WkCcOutByte", "WkCcOutWord", "WkCcOutDword",                                             # wkcc.h
     "WRITE_PORT_UCHAR", "WRITE_PORT_USHORT", "WRITE_PORT_ULONG", "_outp", "_outpw", "_outpd",
@@ -368,7 +368,7 @@ def selftest():
     assert names(call_sites(pp("static void (*out)(const char *) = DbgPrint;" + lf + 'out("q");'))) == [(1, "DbgPrint")]
     assert names(call_sites(pp("#pragma message(DbgPrint)" + lf + "Log(1);"))) == [(2, "Log")]
     # the wrappers and primitives of the table count, each with its arguments
-    for r in ("wkDebugHex", "wkN51Log", "WkCcOutWord", "WkCcOutDword", "WkPlatDebug", "WkCmTraceLog"):
+    for r in ("wkDebugHex", "WkCcOutWord", "WkCcOutDword", "WkPlatDebug", "WkCmTraceLog"):
         assert names(call_sites(pp(r + "(1, 2);"))) == [(1, r)], r
     # complete expressions: same routine and line but other arguments or another receiver differ
     rel = call_sites(pp('Log("a"); Log("b");'))
@@ -453,7 +453,7 @@ def selftest():
             pass
     assert authored_line_directives({"a.c"}, lambda p: "#lineup x;" + lf + "int line;" + lf) == []
     # the table's added wrappers, and the table grown from the expansions: callers of callers
-    for r in ("wkPortClsFailure", "wkFeCriticalMismatch", "wkN51ReportDevNodes"):
+    for r in ("wkPortClsFailure", "wkFeCriticalMismatch"):
         assert names(call_sites(pp(r + "(1);"))) == [(1, r)], r
     bodies = function_bodies(pp("static void a(int n) { if (n) { DbgPrint(\"x\"); } }" + lf +
                                 "static void b(void) { a(1); }" + lf + "static void c(void) { b(); }" + lf +

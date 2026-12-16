@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Status: agreed under the maintainers' blanket decision following independent design review.
+Status: agreed under the maintainers' blanket decision following independent design review. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 This corrects the WKWPA window of records 0036 and 0126. When its
 single-instance mutex already exists, the launcher waits for the first

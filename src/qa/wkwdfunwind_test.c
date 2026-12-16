@@ -10,7 +10,7 @@
 #include "../kmdf/wkwdfunwind.h"
 #include "../include/wkwdfroute.h"
 #include "../kernel/pebind.h"
-#include "../ndis/wkn6carrier.h"
+#include "../kernel/wkcarrier.h"
 
 static struct {
     IMAGE_DOS_HEADER dos;

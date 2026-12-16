@@ -38,7 +38,7 @@ NTSTATUS NTAPI WhDbgSetDebugFilterState(ULONG component, ULONG level, BOOLEAN en
     do {
         old = *target;
         updated = enabled ? old | mask : old & ~mask;
-    } while ((ULONG)WK_CMPXCHG(target, updated, old) != old);
+    } while ((ULONG)WhInterlockedCompareExchange((volatile LONG *)target, (LONG)updated, (LONG)old) != old);
     return STATUS_SUCCESS;
 }
 

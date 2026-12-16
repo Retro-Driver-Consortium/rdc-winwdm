@@ -83,20 +83,6 @@ int WK_CDECL WkIrqDispatchByHandle(unsigned long handle)
 static volatile BOOLEAN stopped;
 VOID WkIrqStop(VOID) { stopped = TRUE; }
 
-unsigned WkIrqConnected(unsigned mask)
-{
-    ULONG token = WkPlatDisable();
-    unsigned connected = 0;
-    WK_IRQ *line;
-    if (!stopped) {
-        for (line = lines; line; line = line->Next)
-            if (line->First && line->First->Shared && line->First->Mode == LevelSensitive)
-                connected |= 1U << line->Number;
-    }
-    WkPlatRestore(token);
-    return connected & mask;
-}
-
 int WK_CDECL WkIrqDispatch(unsigned long reference)
 {
     WK_IRQ *line = (WK_IRQ *)reference;

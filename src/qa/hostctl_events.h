@@ -28,8 +28,6 @@ static const char *HcEventTag(ULONG tag)
     switch (tag) {
     case WK_EVLOG_HOST: return "HOST";
     case WK_EVLOG_W120: return "W120";
-    case WK_EVLOG_WKN6: return "WKN6";
-    case WK_EVLOG_WKN5: return "WKN5";
     case WK_EVLOG_KMDF: return "KMDF";
     case WK_EVLOG_SETP: return "SETP";
     }

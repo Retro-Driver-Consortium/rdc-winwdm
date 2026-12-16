@@ -34,7 +34,6 @@ NTSTATUS WkLoaderMap(const char *path, const UCHAR *file, ULONG size, PUCHAR *ba
     PVOID *entry, PULONG imports, PULONG missing,
     VOID (*note)(PVOID context, const char *module, const char *name), PVOID context);
 VOID WkLoaderUnmap(ULONG pageHandle);
-VOID WkNdisEntryResult(PDRIVER_OBJECT object, NTSTATUS status);
 
 enum { NODE_NEW, NODE_OWNED, NODE_STARTED, NODE_STOPPED, NODE_REMOVED, NODE_FAILED };
 enum { REQUEST_START = 1, REQUEST_RELATIONS, REQUEST_STOP, REQUEST_REMOVE, REQUEST_APM,
@@ -1242,7 +1241,6 @@ static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName, BOOLEAN function
             ("%s: DriverEntry with registry path of %u bytes", logName, (unsigned)image->RegistryPath.Length));
     }
     image->EntryStatus = WkXpRunDriverEntry((PDRIVER_INITIALIZE)entry, image->Driver, &image->RegistryPath);
-    WkNdisEntryResult(image->Driver, image->EntryStatus);
     if (!NT_SUCCESS(image->EntryStatus)) WkXpDropReinit(image->Driver);
     pnpLogKey(PNP_LOG_BOTH, fileName, logName, 0, ": DriverEntry returned %08lx", image->EntryStatus);
     return image;
@@ -1756,31 +1754,6 @@ static WK_CONFIGRET readStartConfig(WK_NODE *node, WK_DEVNODE devnode, WK_CMCONF
     zero(config, sizeof(*config));
     if (node->Parent) return WK_CR_NO_MORE_LOG_CONF;
     return WkTree->GetAllocLogConf(config, devnode, WK_CM_GET_ALLOC_LOG_CONF_ALLOC);
-}
-
-static unsigned sharedLevelIrqs(const WK_CMCONFIG *config)
-{
-    unsigned i, mask = 0;
-    if (config->wNumIRQs > WK_MAX_IRQS) return 0;
-    for (i = 0; i < config->wNumIRQs; ++i) {
-        unsigned irq = config->bIRQRegisters[i];
-        unsigned attrs = WK_FIRQD_SHARE | WK_FIRQD_LEVEL;
-        if (irq == 2) irq = 9;           /* Windows 95 NDIS uses the cascaded PIC's alias. */
-        if (irq >= 3 && irq < 16 && (config->bIRQAttrib[i] & attrs) == attrs)
-            mask |= 1U << irq;
-    }
-    return mask;
-}
-
-void WkPnpQueryControllerIrqs(void *pdo, unsigned *connected)
-{
-    WK_NODE *node = nodeOfPdo(pdo);
-    WK_NODE *controller;
-    *connected = 0;
-    if (!node || shutdownBegun) return;
-    controller = rootOf(node);
-    if (!controller || controller->State != NODE_STARTED || !controller->Devnode) return;
-    *connected = WkIrqConnected(sharedLevelIrqs(&controller->Config));
 }
 
 static BOOLEAN refreshStartConfig(WK_NODE *node, WK_CMCONFIG *config)
@@ -4827,26 +4800,6 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
             d.MaximumLength = (USHORT)(d.Length + sizeof(WCHAR));
             if (WkUnicodeToAnsi(&d, ids, sizeof(ids)))
                 WkTree->WriteRegistryValue(devnode, NULL, "DeviceDesc", WK_REG_SZ, ids, length(ids) + 1, WK_CM_REGISTRY_HARDWARE);
-        }
-        /* A WKNDIS\ADAPTER node tells WKNDIS95.SYS which adapter it stands
-         * for: Windows 95 OSR2's NDIS.VXD reads a miniport's configuration
-         * from the node's software key and refuses NdisWriteConfiguration,
-         * so the translator reads this value there (design record 0030,
-         * section 3.8; question 520). Written before CONFIGMG starts the new
-         * node, and only into an installed node's key (a Driver value in its
-         * hardware key), so that no software key is made here. */
-        {
-            char address[13];
-            unsigned long bytes = sizeof(ids);
-            if (WkPnpNdisNodeAddress(node->IdDevice, node->IdInstance, address, sizeof(address))
-                    && WkTree->ReadRegistryValue(devnode, NULL, "Driver", WK_REG_SZ, ids, &bytes, WK_CM_REGISTRY_HARDWARE) == WK_CR_SUCCESS)
-            {
-                unsigned long size = length(address) + 1;
-                WK_CONFIGRET result = WkTree->WriteRegistryValue(devnode, NULL, "WkNdisAddress",
-                    WK_REG_SZ, address, size, WK_CM_REGISTRY_SOFTWARE);
-                plogPair(("%s: WkNdisAddress %s, %lx", node->DeviceId, address, result),
-                    ("stack %lu: WkNdisAddress %lu bytes, %lx", node->Number, size, result));
-            }
         }
     }
     --owner->PublishingChildren;

@@ -8,6 +8,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -20,17 +21,14 @@ typedef ULONG DWORD, UINT, REGSAM;
 typedef int BOOL;
 typedef int32_t LONG;
 typedef unsigned char BYTE;
-typedef void *PVOID, *HANDLE, *HKEY, *HWND, *HMODULE, *SC_HANDLE;
+typedef void *PVOID, *HANDLE, *HKEY, *HMODULE;
 typedef const char *LPCSTR;
 typedef char *LPSTR;
-typedef intptr_t LPARAM, LRESULT;
-typedef uintptr_t WPARAM, DWORD_PTR;
 typedef struct {
     DWORD dwOSVersionInfoSize, dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformId;
     char szCSDVersion[128];
 } OSVERSIONINFOA, *LPOSVERSIONINFOA;
 typedef struct { unsigned wProcessorArchitecture; } SYSTEM_INFO, *LPSYSTEM_INFO;
-typedef struct { DWORD dwCurrentState; } SERVICE_STATUS, *LPSERVICE_STATUS;
 typedef struct {
     DWORD dwFileAttributes, nFileSizeLow, nFileSizeHigh, dwVolumeSerialNumber, nFileIndexLow, nFileIndexHigh;
     struct { DWORD dwLowDateTime, dwHighDateTime; } ftLastWriteTime;
@@ -49,8 +47,6 @@ typedef struct {
 #define CREATE_NEW 1
 #define FILE_TYPE_DISK 1
 #define FILE_BEGIN 0
-#define SC_MANAGER_CONNECT 1
-#define SERVICE_QUERY_STATUS 4
 #define REG_SZ 1
 #define REG_EXPAND_SZ 2
 #define REG_BINARY 3
@@ -79,15 +75,11 @@ typedef struct {
 #define LOBYTE(n) ((n) & 255)
 #define HIBYTE(n) ((n) >> 8)
 #define WM_GETTEXT 13
-#define SMTO_ABORTIFHUNG 2
-#define SMTO_BLOCK 1
 
 static DWORD GetLastError(void);
 static void SetLastError(DWORD error);
 static DWORD GetVersion(void);
 static HMODULE GetModuleHandleA(LPCSTR name);
-static HMODULE LoadLibraryA(LPCSTR name);
-static BOOL FreeLibrary(HMODULE module);
 static void *GetProcAddress(HMODULE module, LPCSTR name);
 static UINT GetWindowsDirectoryA(LPSTR out, UINT capacity);
 static UINT GetSystemDirectoryA(LPSTR out, UINT capacity);
@@ -110,11 +102,7 @@ static LONG RegQueryValueExA(HKEY key, LPCSTR name, DWORD *reserved, DWORD *type
                              BYTE *data, DWORD *bytes);
 static LONG RegEnumKeyA(HKEY key, DWORD index, LPSTR name, DWORD capacity);
 static LONG RegCloseKey(HKEY key);
-static SC_HANDLE OpenSCManagerA(LPCSTR server, LPCSTR database, DWORD access);
-static SC_HANDLE OpenServiceA(SC_HANDLE manager, LPCSTR name, DWORD access);
-static BOOL CloseServiceHandle(SC_HANDLE service);
 static DWORD GetPrivateProfileStringA(LPCSTR section, LPCSTR name, LPCSTR fallback,
                                       LPSTR out, DWORD capacity, LPCSTR path);
-static BOOL pipeRequest(const char *command, char *reply, DWORD capacity, DWORD *bytes);
 
 #endif

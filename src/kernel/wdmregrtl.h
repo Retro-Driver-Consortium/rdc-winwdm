@@ -5,10 +5,11 @@
  * backends. The table walk and data delivery retain the VMM rules. */
 #include "wdmregroot.h"
 
-#ifdef WK_REG_VMM95
-#define reg95Behavior() WkPlat31IsWindows95()
+/* WDK 8.1 wdm.h encodes the expected type in the high byte. */
 #define REG_TYPECHECK 0x00000100UL
 #define REG_TYPE_MISMATCH ((NTSTATUS)0xc0000024L)
+#ifdef WK_REG_VMM95
+#define reg95Behavior() WkPlat31IsWindows95()
 #else
 #define reg95Behavior() FALSE
 #endif
@@ -298,9 +299,13 @@ static NTSTATUS queryOne(PRTL_QUERY_REGISTRY_TABLE entry, HANDLE key, BOOLEAN ha
         }
     }
     if (status == STATUS_OBJECT_NAME_NOT_FOUND) {
-        type = reg95Behavior() ? entry->DefaultType & 0xff : entry->DefaultType;
+        type = entry->DefaultType;
+        if (entry->Flags & REG_TYPECHECK) type &= 0x00ffffffUL;
+        else if (reg95Behavior()) type &= 0xff;
         if ((entry->Flags & RTL_QUERY_REGISTRY_REQUIRED) && (!reg95Behavior() || type == WK_REG_NONE))
             return status;
+        /* TYPECHECK checks a stored value; the caller's own default is
+         * applied as given, whatever its type. */
         if (type == WK_REG_NONE) return STATUS_SUCCESS;
         bytes = entry->DefaultLength;
         if (!bytes && entry->DefaultData) {
@@ -315,12 +320,9 @@ static NTSTATUS queryOne(PRTL_QUERY_REGISTRY_TABLE entry, HANDLE key, BOOLEAN ha
         return hand(entry, wideName, type, entry->DefaultData, bytes, context, environment);
     }
     if (!NT_SUCCESS(status)) return status;
-#ifdef WK_REG_VMM95
-    if (reg95Behavior() && (entry->Flags & RTL_QUERY_REGISTRY_DIRECT) &&
-        (entry->Flags & REG_TYPECHECK) && type != entry->DefaultType >> 24)
+    if ((entry->Flags & REG_TYPECHECK) && type != entry->DefaultType >> 24)
         status = REG_TYPE_MISMATCH;
     else
-#endif
         status = hand(entry, wideName, type, data, bytes, context, environment);
     regFree(allocated);
     if (NT_SUCCESS(status) && (entry->Flags & RTL_QUERY_REGISTRY_DELETE)) status = regZwDeleteValueKey(key, &name);

@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Status: superseded. The interrupt path is unproven and inactive: Windows 95 drivers no longer register an NDIS interrupt (build switch `W95_NDIS_INTERRUPT`, off, host tests only), and the receive drain is the timer path of record 0061 with a 0 ms first arm. See Results and Status.
+Status: superseded. The interrupt path is unproven and inactive: Windows 95 drivers no longer register an NDIS interrupt (build switch `W95_NDIS_INTERRUPT`, off, host tests only), and the receive drain is the timer path of record 0061 with a 0 ms first arm. See Results and Status. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 **Roadmap** - Task 6.3-R, the Windows 95 translator reading, and open
 point 573 of [record 0061](0061-windows-95-receive-batches.md). The

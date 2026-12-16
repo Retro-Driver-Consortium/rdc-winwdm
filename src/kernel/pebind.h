@@ -1,11 +1,5 @@
-/* The image binder shared by the NDIS 5.1 layer's loader stub on Windows
- * 2000 (design record 0044, section 3.5) and the WDM 1.20 stub of design
- * record 0039. The build selects x86 PE32 by default and x64 PE32+ with
- * WK_PE64 (design record 0088, section 4.1). The binder maps the file into
- * a buffer, relocates it, and binds its imports by an ordered list of
- * resolvers. The NDIS 6.20 loader (design record 0089) also lists an
- * image's imports from one module before binding and finds a named export
- * in a module the system has already mapped.
+/* The binder for the WDM supplement and adopted-driver stubs maps,
+ * relocates and binds PE32 images, or PE32+ when built with WK_PE64.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -71,15 +65,6 @@ int WkPbBind(const unsigned char *file, unsigned long fileSize,
              unsigned char *image, unsigned long imageSize, WKPB_ADDR imageBase,
              const WKPB_RESOLVER *resolvers, unsigned count, WKPB_RESULT *result);
 
-/* Additional PE32 checks for an owned, verified KMDF file. The mapped
- * executable check also applies to a private export before it is called. */
-#ifndef WK_PE64
-int WkPbColdHeaders(const unsigned char *file, unsigned long length,
-                    unsigned long imageSize, unsigned long entryRva);
-int WkPbColdExports(const unsigned char *base, unsigned long size);
-int WkPbExecutableRva(const unsigned char *base, unsigned long size, unsigned long rva);
-#endif
-
 /* WkPbBind with flags. WKPB_SYSTEM_UNWIND (PE32+ only): the bound image will
  * run inside a module the system loaded, whose exception directory the
  * system's own function table names (design record 0121), so an unwind entry
@@ -89,20 +74,6 @@ int WkPbExecutableRva(const unsigned char *base, unsigned long size, unsigned lo
 int WkPbBindEx(const unsigned char *file, unsigned long fileSize,
                unsigned char *image, unsigned long imageSize, WKPB_ADDR imageBase,
                const WKPB_RESOLVER *resolvers, unsigned count, unsigned flags, WKPB_RESULT *result);
-
-/* Lists one module's imports in file order, case-insensitive by module.
- * Names point into file. Ordinals occupy NULL slots and count toward cap.
- * Pass names == NULL for sizing. On WKPB_SMALL, count is the required cap.
- * On other errors, ignore any partial output. */
-int WkPbImportNames(const unsigned char *file, unsigned long size, const char *module,
-                    const char **names, unsigned cap, unsigned *count);
-
-/* Read all import names from the original file. A NULL name denotes an
- * ordinal. The visitor may reject an import by returning zero. Delay imports
- * are rejected because the regular binder does not mediate their resolution. */
-typedef int (*WKPB_IMPORT_VISITOR)(void *, const char *, const char *);
-int WkPbVisitImports(const unsigned char *file, unsigned long size,
-                     WKPB_IMPORT_VISITOR visit, void *context);
 
 /* Finds a named, non-forwarded export in a mapped image of the build's PE format. */
 const unsigned char *WkPbFindExportMapped(const unsigned char *base, unsigned long size, const char *name);

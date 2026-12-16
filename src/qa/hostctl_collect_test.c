@@ -5,22 +5,34 @@
 #define HOSTCTL_COLLECT_FAKE
 #include "hostctl_collect_win.c"
 
-enum { KERNEL = 1, USER, ADVAPI, HOST, VXD, NDIS, LOG, OLD, SETUP, CHILD_LOG,
-       DRIVER, TEMP_OUT, ARP, CONTROL, SERVICES, SVC, PARAMETERS, MANAGER,
-       WPA, WINDOW, LABEL, STALE, STALE_PARAMETERS, W120, NDIS51_9X, NDIS51_NT, NET_CLASS, NET_SLOT, WDF_MAPPING, WDF_SERVICE, WDF_ROOT, WDF_SETUP, WDF_LEDGER, NT_LEDGER };
+/* The production bridge calls this same bounded scanner in hostctl.c. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "hostctl_lib.h"
+#pragma GCC diagnostic pop
+
+enum { KERNEL = 1, HOST, VXD, LOG, OLD, SETUP, DRIVER, TEMP_OUT,
+       ARP, CONTROL, SERVICES, SVC, PARAMETERS, STALE, STALE_PARAMETERS, W120,
+       WDF_MAPPING, WDF_SERVICE, WDF_ROOT, WDF_SETUP, WDF_LEDGER, NT_LEDGER,
+       WDF_BOOT, WDF_DECISION, WDF_READY };
 #define ID(n) ((void *)(intptr_t)(n))
 
 static DWORD lastError, position, outputBytes;
 static int nineX, extended, native, redirected, currentFile, sourceMode, failure;
 static int exists, closed, published, discarded, writes, ringReads, restored;
-static int windowMode, pipeMode, sourceFailure, largeFile;
+static int sourceFailure, largeFile;
 static int osMajor, kmdfRegistration, kmdfOwn, kmdfSetupDenied;
 static DWORD kmdfSetupType, kmdfLedgerView;
 static const char *kmdfSetup, *kmdfLedgerRecord;
 static unsigned kmdfLedgerQueries;
 static int ntLedger;
-static const char *ndis6Path, *ndis6Loader;
-enum { FAIL_READ = 1, FAIL_CONTROL, FAIL_INFO, FAIL_VALUE, FAIL_PARAMS, FAIL_ENUM, FAIL_MARKER, FAIL_9X_MARKER };
+static const char *wdmPath, *wdmCopyName, *adoptedLeaf;
+static const char *configuredRoute, *bootRoute, *pendingRoute, *bootPair, *activeBuild;
+static unsigned vendorOpens, staleOpens, scans;
+static int routeChanges, bootUnready, decisionUnready, imageChanges, vendorOpen;
+static int osMinor, osBuild, markerError, importReadFails;
+static DWORD markerType;
+enum { FAIL_READ = 1, FAIL_CONTROL, FAIL_INFO, FAIL_VALUE, FAIL_PARAMS, FAIL_ENUM, FAIL_MARKER };
 static char output[HC_REPORT_BYTES + 1], fixture[HC_TAIL_BYTES + 2048];
 static unsigned char driver[512];
 static const char destination[] = "C:\\OUT\\REPORT.TXT";
@@ -43,17 +55,9 @@ static DWORD GetVersion(void) { return nineX ? 0x80000004UL : (528UL << 16) | (1
 static HMODULE GetModuleHandleA(LPCSTR name)
 {
     if (!strcmp(name, "KERNEL32.DLL")) return ID(KERNEL);
-    assert(!strcmp(name, "ADVAPI32.DLL"));
-    return ID(ADVAPI);
+    assert(0);
+    return NULL;
 }
-
-static HMODULE LoadLibraryA(LPCSTR name)
-{
-    assert(nineX && !strcmp(name, "USER32.DLL"));
-    return ID(USER);
-}
-
-static BOOL FreeLibrary(HMODULE module) { return module == ID(USER); }
 
 static UINT copyString(LPSTR out, UINT capacity, LPCSTR in)
 {
@@ -75,8 +79,9 @@ static BOOL versionEx(LPOSVERSIONINFOA version)
     assert(version->dwOSVersionInfoSize == sizeof(*version));
     version->dwPlatformId = nineX ? VER_PLATFORM_WIN32_WINDOWS : VER_PLATFORM_WIN32_NT;
     version->dwMajorVersion = osMajor ? osMajor : (nineX ? 4 : 5);
-    version->dwMinorVersion = nineX ? 10 : 2;
-    version->dwBuildNumber = nineX ? 0xff0008aeUL : 3790;
+    version->dwMinorVersion = osMinor >= 0 ? (DWORD)osMinor : (nineX ? 10 : 2);
+    version->dwBuildNumber = osBuild ? (DWORD)osBuild :
+                             (nineX ? 0xff0008aeUL : 3790);
     strcpy(version->szCSDVersion, nineX ? "" : "Service Pack 2");
     return 1;
 }
@@ -98,42 +103,6 @@ static BOOL revert(PVOID state)
 }
 static DWORD fileType(HANDLE file) { return file ? FILE_TYPE_DISK : 0; }
 
-static HWND findWindow(LPCSTR name, LPCSTR title)
-{
-    assert(!strcmp(name, "WkWpaWindow") && !title);
-    return windowMode ? ID(WINDOW) : NULL;
-}
-
-static HWND child(HWND hwnd, int id)
-{
-    assert(hwnd == ID(WINDOW) && id == WKID_STATE);
-    return ID(LABEL);
-}
-
-static int controlId(HWND hwnd) { assert(hwnd == ID(LABEL)); return WKID_STATE; }
-static int className(HWND hwnd, LPSTR out, int capacity)
-{
-    assert(hwnd == ID(LABEL));
-    return copyString(out, (UINT)capacity, "Static");
-}
-
-static LRESULT send(HWND hwnd, UINT msg, WPARAM cap, LPARAM text, UINT flags, UINT ms, DWORD_PTR *length)
-{
-    assert(hwnd == ID(LABEL) && msg == WM_GETTEXT && cap == HC_INPUT_LINE + 2);
-    assert(flags == (SMTO_BLOCK | SMTO_ABORTIFHUNG) && ms == 500);
-    if (windowMode == 2) return 0;
-    *length = copyString((char *)text, (UINT)cap,
-                         windowMode == 3 ? "" : windowMode == 4 ? "unlisted" : fixture);
-    return 1;
-}
-
-static BOOL queryService(SC_HANDLE service, LPSERVICE_STATUS state)
-{
-    assert(service == ID(WPA));
-    state->dwCurrentState = 4;
-    return 1;
-}
-
 static void *GetProcAddress(HMODULE module, LPCSTR name)
 {
     if (module == ID(KERNEL)) {
@@ -145,15 +114,6 @@ static void *GetProcAddress(HMODULE module, LPCSTR name)
         if (!strcmp(name, "GetFileType")) return fileType;
         if (!strcmp(name, "Wow64DisableWow64FsRedirection")) return disable;
         if (!strcmp(name, "Wow64RevertWow64FsRedirection")) return revert;
-    } else if (module == ID(USER)) {
-        if (!strcmp(name, "FindWindowA")) return findWindow;
-        if (!strcmp(name, "GetDlgItem")) return child;
-        if (!strcmp(name, "GetDlgCtrlID")) return controlId;
-        if (!strcmp(name, "GetClassNameA")) return className;
-        if (!strcmp(name, "SendMessageTimeoutA")) return send;
-    } else if (module == ID(ADVAPI) && !strcmp(name, "QueryServiceStatus")) {
-        assert(!nineX);
-        return queryService;
     }
     assert(0);
     return NULL;
@@ -172,8 +132,7 @@ static int fileId(LPCSTR path)
     if (!strcmp(path, "C:\\WIN\\WINWDM.LOG")) return LOG;
     if (!strcmp(path, "C:\\WIN\\WINWDM.OLD")) return OLD;
     if (!strcmp(path, "C:\\TEMP\\WINWDM-SETUP.LOG")) return SETUP;
-    if (!strcmp(path, "C:\\TEMP\\WINWDM-NDIS620.LOG")) return CHILD_LOG;
-    if (!strcasecmp(path, "C:\\WIN\\SYSTEM32\\Drivers\\WKN6.SYS") ||
+    if (!strcasecmp(path, "C:\\WIN\\SYSTEM32\\Drivers\\WKW120L.SYS") ||
         !strcasecmp(path, "C:\\WIN\\SYSTEM32\\Drivers\\ADOPT.SYS")) return DRIVER;
     return 0;
 }
@@ -224,8 +183,8 @@ static HANDLE CreateFileA(LPCSTR path, DWORD access, DWORD share, void *security
         return ID(TEMP_OUT);
     }
     assert(action == OPEN_EXISTING && (access == GENERIC_READ || !access));
-    assert(!contains(path, "WKNWPA"));
     assertNoProfile(path);
+    if (contains(path, "\\STALE.SYS")) ++staleOpens;
     if (sourceMode && !strcmp(path, "\\\\.\\WDMHOST")) {
         assert(access == GENERIC_READ);
         return ID(HOST);
@@ -238,21 +197,11 @@ static HANDLE CreateFileA(LPCSTR path, DWORD access, DWORD share, void *security
         assert(access == 0);
         return ID(W120);
     }
-    if (sourceMode == 4 && nineX && !strcmp(path, "\\\\.\\WKN51")) {
-        assert(access == 0);
-        return ID(NDIS51_9X);
-    }
-    if (sourceMode == 1 && !nineX && !strcmp(path, "\\\\.\\WKN51DIAG7")) {
-        assert(access == GENERIC_READ);
-        return ID(NDIS51_NT);
-    }
-    if (sourceMode && !strcmp(path, "\\\\.\\WKN6DIAG3")) {
-        assert(access == GENERIC_READ);
-        return ID(NDIS);
-    }
     if (sourceMode && (id = fileId(path)) != 0) {
         assert(access == GENERIC_READ && share == FILE_SHARE_READ && !currentFile);
         if (id == DRIVER && native) assert(redirected);
+        vendorOpen = id == DRIVER && contains(path, "\\ADOPT.SYS");
+        if (vendorOpen) ++vendorOpens;
         currentFile = id;
         position = 0;
         return ID(id);
@@ -281,7 +230,8 @@ static BOOL GetFileInformationByHandle(HANDLE file, BY_HANDLE_FILE_INFORMATION *
     if (sourceFailure == FAIL_INFO && currentFile == LOG) return 0;
     memset(out, 0, sizeof(*out));
     out->nFileSizeLow = fileBytes();
-    out->ftLastWriteTime.dwLowDateTime = sourceMode == 3 && position != 0;
+    out->ftLastWriteTime.dwLowDateTime =
+        (sourceMode == 3 || (vendorOpen && imageChanges)) && position != 0;
     return 1;
 }
 
@@ -290,6 +240,7 @@ static BOOL ReadFile(HANDLE file, void *out, DWORD bytes, DWORD *got, void *over
     const void *data = currentFile == DRIVER ? (const void *)driver : fixture;
     assert(file == ID(currentFile) && !overlapped && !redirected && position <= fileBytes());
     if (sourceFailure == FAIL_READ && currentFile == LOG) return 0;
+    if (vendorOpen && importReadFails && position == 452) return 0;
     if (largeFile && currentFile == LOG) {
         assert(bytes == WK_LOG_RING_BYTES && position == fileBytes() - bytes);
         memset(out, '\n', bytes);
@@ -303,6 +254,15 @@ static BOOL ReadFile(HANDLE file, void *out, DWORD bytes, DWORD *got, void *over
     position += bytes;
     *got = bytes;
     return 1;
+}
+
+int HcReadDriverImports(HC_IMPORT_READ read, void *context, ULONG size,
+                        const char *module, unsigned machine)
+{
+    assert(currentFile == DRIVER && vendorOpen && !redirected);
+    assert(size == sizeof(driver) && !strcmp(module, "WDFLDR.SYS"));
+    ++scans;
+    return hcReadWks600Imports(read, context, size, module, machine);
 }
 
 static BOOL WriteFile(HANDLE file, const void *text, DWORD bytes, DWORD *got, void *overlapped)
@@ -366,7 +326,7 @@ static BOOL DeviceIoControl(HANDLE file, DWORD code, void *input, DWORD inputByt
         *header = (WK_EVLOG_REPLY){1, sizeof(*items), 256, 256, 7, 2, 4};
         for (i = 0; i < 256; ++i)
             items[i] = (WK_EVLOG_RECORD){i, i, WK_EVLOG_HOST, WK_EVLOG_START, 3, 0, {0}};
-        items[1].Tag = WK_EVLOG_WKN6;
+        items[1].Tag = 0xffff;
         items[2].ArgCount = 1;
         items[3] = (WK_EVLOG_RECORD){3, 3, WK_EVLOG_HOST, WK_EVLOG_FAIL, 1, 1, {0xc0000001UL}};
         *got = capacity;
@@ -402,31 +362,7 @@ static BOOL DeviceIoControl(HANDLE file, DWORD code, void *input, DWORD inputByt
         *got = capacity;
         return 1;
     }
-    case WH_IOCTL_NDIS_SNAPSHOT: case WK_GATE_NDIS_SNAPSHOT:
-    case IOCTL_WKN_NDIS_SNAPSHOT: case WK51_DIAG_SNAPSHOT: case IOCTL_WK51_NDIS_SNAPSHOT: {
-        WK_DIAG_REQUEST *r = input;
-        WK_DIAG_REPLY *reply = out;
-        assert(inputBytes == 8 && r->cbSize == 8 && r->Version == 1 && capacity == 3088);
-        assert((code == WH_IOCTL_NDIS_SNAPSHOT && file == ID(HOST)) ||
-               (code == WK_GATE_NDIS_SNAPSHOT && file == ID(VXD)) ||
-               (code == IOCTL_WKN_NDIS_SNAPSHOT && file == ID(NDIS)) ||
-               (code == WK51_DIAG_SNAPSHOT && file == ID(NDIS51_9X)) ||
-               (code == IOCTL_WK51_NDIS_SNAPSHOT && file == ID(NDIS51_NT)));
-        memset(reply, 0, capacity);
-        reply->cbSize = capacity;
-        reply->Version = sourceMode == 2 ? 2 : 1;
-        reply->Count = 1;
-        reply->Rows[0] = (WK_DIAG_ROW){0, 4, 1, 2, WK_DIAG_OIDS | WK_DIAG_ASSOCIATION,
-                                     42, 4, 3, 0, 0, 0, 0};
-        if (file == ID(NDIS51_9X) || file == ID(NDIS51_NT)) {
-            reply->Rows[0].Route = file == ID(NDIS51_9X) ? WK_DIAG_ROUTE_B : WK_DIAG_ROUTE_2000;
-            reply->Rows[0].Provider = WK_DIAG_WKN51;
-        }
-        *got = capacity;
-        return 1;
-    }
     default:
-        assert(0 && "unexpected control");
         return 0;
     }
 }
@@ -434,10 +370,6 @@ static BOOL DeviceIoControl(HANDLE file, DWORD code, void *input, DWORD inputByt
 static LONG RegOpenKeyExA(HKEY base, LPCSTR name, DWORD options, REGSAM access, HKEY *key)
 {
     assert(!options);
-    if (native && base == HKEY_LOCAL_MACHINE && !strcmp(name, HC_ARP "WdmKitWpa")) {
-        assert(access == KEY_READ || access == (KEY_READ | HC_NATIVE_VIEW));
-        return ERROR_FILE_NOT_FOUND;
-    }
     if (base == HKEY_LOCAL_MACHINE && !strcmp(name, KMDF_OWN_KEY)) {
         assert(access == (KEY_READ | HC_KMDF_VIEW_32) || access == (KEY_READ | HC_KMDF_VIEW_64));
         if (access != (KEY_READ | kmdfLedgerView)) return ERROR_FILE_NOT_FOUND;
@@ -459,16 +391,24 @@ static LONG RegOpenKeyExA(HKEY base, LPCSTR name, DWORD options, REGSAM access, 
         *key = ID(WDF_MAPPING);
     else if (kmdfRegistration && base == HKEY_LOCAL_MACHINE && !strcmp(name, HC_KMDF_SERVICES "Wdf01000"))
         *key = ID(WDF_SERVICE);
-    else if (kmdfOwn && base == HKEY_LOCAL_MACHINE && !strcmp(name, WK_WDF_ROOT_A))
+    else if ((kmdfOwn || configuredRoute || activeBuild || bootRoute || bootUnready) &&
+             base == HKEY_LOCAL_MACHINE && !strcmp(name, WK_WDF_ROOT_A))
         *key = ID(WDF_ROOT);
+    else if (base == ID(WDF_ROOT) && !strcmp(name, "Boot") && (bootRoute || bootUnready))
+        *key = ID(WDF_BOOT);
+    else if (base == ID(WDF_BOOT) && !strcmp(name, "Decision") && (bootPair || decisionUnready))
+        *key = ID(WDF_DECISION);
+    else if ((base == ID(WDF_BOOT) && !bootUnready) ||
+             (base == ID(WDF_DECISION) && !decisionUnready)) {
+        if (strcmp(name, "Ready")) return ERROR_FILE_NOT_FOUND;
+        *key = ID(WDF_READY);
+    }
     else if (ntLedger && base == HKEY_LOCAL_MACHINE && !strcmp(name, WKWDFX_NT_KEY)) {
         assert(!nineX);
         *key = ID(NT_LEDGER);
     }
     else if (base == HKEY_LOCAL_MACHINE && !strcmp(name, HC_CONTROL)) *key = ID(CONTROL);
     else if (base == HKEY_LOCAL_MACHINE && !strcmp(name, HC_SERVICES)) *key = ID(SERVICES);
-    else if (sourceMode == 5 && base == HKEY_LOCAL_MACHINE && !strcmp(name, HC_NET_CLASS)) *key = ID(NET_CLASS);
-    else if (base == ID(NET_CLASS) && !strcmp(name, "0001")) *key = ID(NET_SLOT);
     else if (base == ID(SERVICES) && !strcmp(name, "fixture")) *key = ID(SVC);
     else if (base == ID(SERVICES) && !strcmp(name, "stale")) *key = ID(STALE);
     else if (base == ID(SVC) && !strcmp(name, "Parameters")) {
@@ -484,27 +424,19 @@ static LONG RegQueryValueExA(HKEY key, LPCSTR name, DWORD *reserved, DWORD *type
                              BYTE *data, DWORD *bytes)
 {
     const char *text = NULL;
+    DWORD valueType = REG_SZ;
     assert(!reserved);
     assertNoProfile(name);
-    if (sourceFailure == FAIL_VALUE && key == ID(CONTROL) && !strcmp(name, "Ndis51ReportVersion"))
+    if (sourceFailure == FAIL_VALUE && key == ID(CONTROL) && !strcmp(name, "WdmApproximate"))
         return ERROR_INVALID_FUNCTION;
     if (sourceFailure == FAIL_MARKER && key == ID(SVC) && !strcmp(name, "ImagePath"))
         return ERROR_ACCESS_DENIED;
-    if (key == ID(CONTROL) && !strcmp(name, "Ndis51ReportVersion")) {
+    if (key == ID(CONTROL) && !strcmp(name, "WdmApproximate")) {
         DWORD value = 1;
         assert(*bytes == sizeof(value));
         *type = REG_DWORD;
         memcpy(data, &value, sizeof(value));
         return ERROR_SUCCESS;
-    }
-    if (key == ID(NET_SLOT)) {
-        if (!strcmp(name, "WkNdis6Image")) text = "ADOPT.SYS";
-        if (!strcmp(name, "WkNdis6Companion")) {
-            if (sourceFailure == FAIL_9X_MARKER) return ERROR_ACCESS_DENIED;
-            text = "ADOPT~1.SYS";
-        }
-        if (!strcmp(name, "NTMPDriver") || !strcmp(name, "DeviceVxDs")) text = "WKN6R.SYS";
-        if (!strcmp(name, "WkNdis6OriginalDriver")) text = "ADOPT.SYS";
     }
     /* On NT the ownership ledger is read from the WkWdf key only. */
     if (key == ID(ARP) && !strcmp(name, WKWDFX_FILES_NAME)) assert(nineX);
@@ -537,16 +469,27 @@ static LONG RegQueryValueExA(HKEY key, LPCSTR name, DWORD *reserved, DWORD *type
         *bytes = 32;
         return ERROR_SUCCESS;
     }
-    if (key == ID(WDF_ROOT) && !strcmp(name, "Route")) text = "own";
+    if (key == ID(WDF_ROOT) && !strcmp(name, "Route"))
+        text = routeChanges && scans ? "microsoft" : (kmdfOwn ? "own" : configuredRoute);
+    if (key == ID(WDF_ROOT) && !strcmp(name, "PendingRoute")) text = pendingRoute;
+    if (key == ID(WDF_BOOT) && !strcmp(name, "Route")) text = bootRoute;
+    if (key == ID(WDF_DECISION) && !strcmp(name, "Pair")) text = bootPair;
+    if ((key == ID(WDF_ROOT) || key == ID(WDF_BOOT)) && !strcmp(name, "ActiveBuild"))
+        text = activeBuild;
     if (key == ID(ARP) && !strcmp(name, "InstallLocation")) text = "C:\\WIN\\WINWDM";
-    if (key == ID(SVC) && !strcmp(name, "ImagePath")) text = ndis6Path;
-    if (key == ID(PARAMETERS) && !strcmp(name, "WkNdis6Loader")) text = ndis6Loader;
+    if (key == ID(SVC) && !strcmp(name, "ImagePath")) text = wdmPath;
+    if (key == ID(PARAMETERS) && !strcmp(name, "WkW120StubCopy")) text = wdmCopyName;
     if (key == ID(STALE) && !strcmp(name, "ImagePath")) text = "\\SystemRoot\\System32\\drivers\\OTHER.SYS";
-    if ((key == ID(PARAMETERS) || key == ID(STALE_PARAMETERS)) && !strcmp(name, "WkNdis6Image"))
-        text = key == ID(PARAMETERS) ? "ADOPT.SYS" : "STALE.SYS";
-    if (key == ID(PARAMETERS) && !strcmp(name, "WkNdis6Conversion")) text = "fixture";
+    if (key == ID(PARAMETERS) && !strcmp(name, "WkW120Image")) {
+        if (markerError) return markerError;
+        valueType = markerType;
+        text = adoptedLeaf;
+    }
+    if (key == ID(STALE_PARAMETERS) && !strcmp(name, "WkW120Image"))
+        text = "STALE.SYS";
+    if (key == ID(PARAMETERS) && !strcmp(name, "WkW120OriginalImagePath")) text = "\\SystemRoot\\System32\\Drivers\\ADOPT.SYS";
     if (!text) return ERROR_FILE_NOT_FOUND;
-    *type = REG_SZ;
+    *type = valueType;
     if (strlen(text) >= *bytes) return ERROR_MORE_DATA;
     *bytes = (DWORD)strlen(text) + 1;
     memcpy(data, text, *bytes);
@@ -555,11 +498,6 @@ static LONG RegQueryValueExA(HKEY key, LPCSTR name, DWORD *reserved, DWORD *type
 
 static LONG RegEnumKeyA(HKEY key, DWORD index, LPSTR name, DWORD capacity)
 {
-    if (key == ID(NET_CLASS)) {
-        if (index) return ERROR_NO_MORE_ITEMS;
-        copyString(name, capacity, "0001");
-        return ERROR_SUCCESS;
-    }
     assert(key == ID(SERVICES));
     if (index >= 2) return ERROR_NO_MORE_ITEMS;
     if (!index && sourceFailure == FAIL_ENUM) return ERROR_MORE_DATA;
@@ -569,22 +507,6 @@ static LONG RegEnumKeyA(HKEY key, DWORD index, LPSTR name, DWORD capacity)
 
 static LONG RegCloseKey(HKEY key) { assert(key); return ERROR_SUCCESS; }
 
-static SC_HANDLE OpenSCManagerA(LPCSTR server, LPCSTR database, DWORD access)
-{
-    assert(!nineX && !server && !database && access == SC_MANAGER_CONNECT);
-    return ID(MANAGER);
-}
-
-static SC_HANDLE OpenServiceA(SC_HANDLE manager, LPCSTR name, DWORD access)
-{
-    assert(manager == ID(MANAGER) && !strcmp(name, WKUI_SERVICE_NAME) && access == SERVICE_QUERY_STATUS);
-    if (sourceMode) return ID(WPA);
-    lastError = ERROR_SERVICE_DOES_NOT_EXIST;
-    return NULL;
-}
-
-static BOOL CloseServiceHandle(SC_HANDLE service) { return service == ID(MANAGER) || service == ID(WPA); }
-
 static DWORD GetPrivateProfileStringA(LPCSTR section, LPCSTR name, LPCSTR fallback,
                                       LPSTR out, DWORD capacity, LPCSTR path)
 {
@@ -592,36 +514,28 @@ static DWORD GetPrivateProfileStringA(LPCSTR section, LPCSTR name, LPCSTR fallba
     return copyString(out, capacity, !strcmp(name, "WdmApproximate") ? "2" : "");
 }
 
-static BOOL pipeRequest(const char *command, char *reply, DWORD capacity, DWORD *bytes)
-{
-    assert(!nineX && !strcmp(command, "STATUS") && capacity == WKUI_REPLY_MAX);
-    if (!pipeMode) {
-        lastError = ERROR_FILE_NOT_FOUND;
-        return 0;
-    }
-    if (pipeMode == 2) return 0;
-    if (pipeMode == 3) {
-        *bytes = capacity + 1;
-        return 1;
-    }
-    *bytes = copyString(reply, capacity, fixture);
-    return 1;
-}
-
 static void reset(void)
 {
     lastError = outputBytes = 0;
     output[0] = 0;
-    sourceFailure = largeFile = 0;
+    sourceFailure = largeFile = importReadFails = 0;
     osMajor = kmdfRegistration = kmdfOwn = kmdfSetupDenied = 0;
     kmdfSetupType = kmdfLedgerView = 0;
     kmdfSetup = kmdfLedgerRecord = NULL;
     kmdfLedgerQueries = 0;
     ntLedger = 0;
-    ndis6Path = "\\SystemRoot\\System32\\drivers\\WKN6.SYS";
-    ndis6Loader = NULL;
+    wdmPath = "\\SystemRoot\\System32\\drivers\\WKW120L.SYS";
+    wdmCopyName = NULL;
+    adoptedLeaf = "ADOPT.SYS";
+    vendorOpens = staleOpens = scans = 0;
+    osMinor = -1;
+    osBuild = markerError = 0;
+    markerType = REG_SZ;
+    routeChanges = bootUnready = decisionUnready = imageChanges = vendorOpen = 0;
+    configuredRoute = bootRoute = pendingRoute = bootPair = activeBuild = NULL;
+    memset(driver, 0, sizeof(driver));
     sourceMode = failure = exists = closed = published = discarded = writes = ringReads = 0;
-    currentFile = redirected = restored = nineX = extended = native = windowMode = pipeMode = 0;
+    currentFile = redirected = restored = nineX = extended = native = 0;
 }
 
 static void checkText(void)
@@ -657,6 +571,7 @@ static void buildDriver(int pe64)
     putWord(driver, 0x5a4d);
     putDword(driver + 60, 64);
     putDword(coff, 0x4550);
+    putWord(coff + 4, pe64 ? HC_MACHINE_AMD64 : HC_MACHINE_X86);
     putWord(coff + 6, 1);
     putWord(coff + 20, dir + 24);
     putWord(opt, pe64 ? 0x20b : 0x10b);
@@ -687,24 +602,20 @@ static void buildDriver(int pe64)
 
 static void allMissing(void)
 {
-    const char *section1, *section2, *section3;
+    const char *events, *config;
     reset();
     assert(saveReport(destination) == 0 && closed && published && !discarded);
     assert(!strncmp(output, "RDC WinWDM diagnostic report\r\nFormat=1\r\nCollectorVersion=" HC_STRINGIFY(WK_KIT_VERSION) "\r\n"
                     "SystemVersion=NT 3.10.528 x86\r\nSystemServicePack=not available: not yet observed\r\n\r\n",
                     strlen("RDC WinWDM diagnostic report\r\nFormat=1\r\nCollectorVersion=" HC_STRINGIFY(WK_KIT_VERSION) "\r\n"
                            "SystemVersion=NT 3.10.528 x86\r\nSystemServicePack=not available: not yet observed\r\n\r\n")));
-    section1 = strstr(output, "[Event log rings]\r\n");
-    section2 = strstr(output, "\r\n[NDIS and Wi-Fi state]\r\n");
-    section3 = strstr(output, "\r\n[Install/config snapshot]\r\n");
-    assert(section1 && section2 && section3 && section1 < section2 && section2 < section3);
+    events = strstr(output, "[Event log rings]\r\n");
+    config = strstr(output, "\r\n[Install/config snapshot]\r\n");
+    assert(events && config && events < config);
     assert(strstr(output, "WDMHOST.Status=not available: source missing"));
-    assert(strstr(output, "WKN6.Status=not available: source missing"));
-    assert(strstr(output, "WKN51.Status=not available: source missing"));
-    assert(strstr(output, "WKWPA.ServiceState=not available: not installed"));
     assert(strstr(output, "WdmKit.Status=not available: not installed"));
+    assert(!strstr(output, ".Adoption."));
     assert(strstr(output, "WINWDM-SETUP.LOG.Status=not available: source missing"));
-    assert(strstr(output, "WINWDM-NDIS620.LOG.Status=not available: source missing"));
     checkText();
 }
 
@@ -713,8 +624,7 @@ static void nativeSources(void)
     unsigned char hash[32];
     char digest[65];
     reset();
-    sourceMode = extended = native = pipeMode = ntLedger = 1;
-    strcpy(fixture, "ssid=A\\x00\\xff\nwpa_state=COMPLETED\n");
+    sourceMode = extended = native = ntLedger = 1;
     buildDriver(1);
     WkSha256(driver, sizeof(driver), hash);
     HcDigestHex(hash, sizeof(hash), digest);
@@ -725,50 +635,43 @@ static void nativeSources(void)
     assert(strstr(output, "WDMHOST.Event.2=not available: redacted"));
     assert(strstr(output, "WDMHOST.Event.3=00000003 HOST 1 0002 c0000001"));
     assert(strstr(output, "WDMHOST.Lost=7\r\n"));
-    assert(strstr(output, "WKN6.3.Adapter.1.OidFailed=4\r\n"));
-    assert(strstr(output, "WKN51.7.Adapter.2.Route=3\r\n"));
-    assert(strstr(output, "WKN6.3.Adapter.1.BssAgeMs=not available: not yet observed\r\n"));
-    assert(strstr(output, "WKWPA.SsidDigest=1e6c48aa\r\n"));
-    assert(strstr(output, "WdmKit.Control.Ndis51ReportVersion=1\r\n"));
-    assert(strstr(output, "NDIS6.Adoption.0.File=ADOPT.SYS\r\n"));
+    assert(strstr(output, "WdmKit.Control.WdmApproximate=1\r\n"));
+    assert(strstr(output, "WDM.Adoption.0.File=ADOPT.SYS\r\n"));
     assert(strstr(output, digest));
-    assert(strstr(output, "NDIS6.Adoption.0.Version=1.2.3.4\r\n"));
-    assert(strstr(output, "NDIS6.Adoption.1.Binding=stale or pending\r\n"));
+    assert(strstr(output, "WDM.Adoption.0.Version=1.2.3.4\r\n"));
+    assert(strstr(output, "WDM.Adoption.1.Binding=stale or pending\r\n"));
     assert(strstr(output, "KMDF.Ownership=recorded\r\n"));
-    assert(!strstr(output, "STALE.SYS") && !strstr(output, "A\\x00\\xff"));
+    assert(strstr(output, "WDM.Adoption.1.File=STALE.SYS\r\n") && !staleOpens);
     checkText();
-    reset();
-    sourceMode = 2;
-    assert(saveReport(destination) == 0);
-    assert(strstr(output, "WKN6.3.Status=not available: invalid reply"));
-    assert(strstr(output, "WKWPA.ServiceState=running"));
 }
 
 static void ntLoaderCopies(void)
 {
     static const char *const paths[] = {
-        "System32\\drivers\\w60ab12v.sys",
-        "System32\\drivers\\w60ab12v.sys",
-        "System32\\drivers\\W60AB12Z.SYS"
+        "System32\\drivers\\wkl0ab12.sys",
+        "System32\\drivers\\wkl0ab12.sys",
+        "System32\\drivers\\WKL0AB1Z.SYS"
     };
-    static const char *const marks[] = {"W60AB12V.SYS", "W60AB12U.SYS", "W60AB12Z.SYS"};
+    static const char *const marks[] = {"WKL0AB12.SYS", "WKL0AB13.SYS", "WKL0AB1Z.SYS"};
     unsigned i;
 
     for (i = 0; i < sizeof(paths) / sizeof(*paths); ++i) {
         reset();
         sourceMode = 1;
-        ndis6Path = paths[i];
-        ndis6Loader = marks[i];
+        wdmPath = paths[i];
+        wdmCopyName = marks[i];
         assert(saveReport(destination) == 0);
-        assert(strstr(output, i ? "NDIS6.Adoption.0.Binding=stale or pending\r\n"
-                                : "NDIS6.Adoption.0.Binding=current\r\n"));
+        assert(strstr(output, i ? "WDM.Adoption.0.Binding=stale or pending\r\n"
+                                : "WDM.Adoption.0.Binding=current\r\n"));
+        if (i) {
+            assert(strstr(output, "WDM.Adoption.0.File=ADOPT.SYS\r\n"));
+            assert(!vendorOpens && !staleOpens && !scans);
+        }
     }
 }
 
 static void nineXSources(void)
 {
-    unsigned i;
-    char expected[96];
     reset();
     nineX = extended = sourceMode = 1;
     strcpy(fixture, "[00000001] 00000009 W120 3 0000\r\n[00000002] 00000009 W120 1 0002 12345678\r\n");
@@ -780,22 +683,6 @@ static void nineXSources(void)
     assert(strstr(output, "WINWDM.OLD.Event.0=00000009 W120 3 0000\r\n"));
     assert(strstr(output, "SYSTEM.INI.WdmApproximate=2\r\n"));
     assert(!strstr(output, "12345678"));
-    checkText();
-    for (i = 0; i < 5; ++i) {
-        static const char *const expectations[] = {"source missing", "connected", "read failed",
-                                                    "not yet observed", "invalid reply"};
-        reset();
-        nineX = 1;
-        windowMode = (int)i;
-        sprintf(fixture, WKUI_CONNECTED_FORMAT, "fixture", "Open");
-        assert(saveReport(destination) == 0);
-        assert(strstr(output, "SystemVersion=9x 4.0.unknown x86\r\n"));
-        sprintf(expected, "WKWPA.WindowState=%s%s\r\n",
-                i == 1 ? "" : "not available: ", expectations[i]);
-        assert(strstr(output, expected));
-        checkText();
-        assert(!strstr(output, "fixture"));
-    }
     reset();
     nineX = 1;
     sourceMode = 3;
@@ -810,21 +697,12 @@ static void nineXSources(void)
     assert(saveReport(destination) == 0 && ringReads == 2);
     assert(strstr(output, "WKW120.Event.0=00000009 W120 3 0000\r\n"));
     assert(strstr(output, "WKW120.Text.Event.0=00000009 W120 3 0000\r\n"));
-    assert(strstr(output, "WKN51.Adapter.0.Provider=2\r\n"));
     checkText();
 }
 
 static void projections(void)
 {
-    static const char *const windows[] = {
-        WKUI_DISCONNECTED, WKUI_SCANNING, WKUI_CONNECTING_FORMAT, WKUI_CONNECTED_CIPHER_FORMAT,
-        WKUI_CONNECTED_FORMAT, WKUI_START, WKUI_DENIED, WKUI_SERVICE, WKUI_TRANSPORT
-    };
-    static const char *const expected[] = {
-        "disconnected", "scanning", "connecting", "connected", "connected",
-        "not yet observed", "access denied", "not running", "read failed"
-    };
-    char secret[5][65], shown[128], key[100], line[512];
+    char secret[5][65], line[512];
     unsigned i, j;
     HC_REPORT report = {output, 0, sizeof(output) - 1};
     for (i = 0; i < 5; ++i) {
@@ -832,40 +710,19 @@ static void projections(void)
         for (j = 0; j < size[i]; ++j) secret[i][j] = "0123456789abcdef"[(i * 3 + j * 11 + j / 5) & 15];
         secret[i][size[i]] = 0;
     }
-    for (i = 0; i < sizeof(windows) / sizeof(*windows); ++i) {
-        sprintf(shown, windows[i], secret[0], "Open", "CCMP");
-        HcWindowState(&report, shown);
-        output[report.Used] = 0;
-        sprintf(key, "WKWPA.WindowState=%s%s\r\n", i < 5 ? "" : "not available: ", expected[i]);
-        assert(strstr(output, key));
-    }
-    j = (unsigned)report.Used;
-    HcWindowState(&report, WKUI_CONNECTING_UNNAMED);
-    output[report.Used] = 0;
-    assert(strstr(output + j, "WKWPA.WindowState=connecting\r\n"));
     sprintf(line, "[00000001] %s\r\n[00000002] %s.sys\r\n[00000003] %s\r\n",
             secret[0], secret[1], secret[2]);
     HcTextLog(&report, "WINWDM.LOG", line, strlen(line), 0, 0);
     HcTextLog(&report, "WINWDM.OLD", line, strlen(line), 0, 0);
-    sprintf(line, "Setup: %s\r\nNdis620: %s\r\n", secret[3], secret[4]);
+    sprintf(line, "Setup: %s\r\nSetup: %s\r\n", secret[3], secret[4]);
     HcTextLog(&report, "WINWDM-SETUP.LOG", line, strlen(line), 0, 1);
-    HcTextLog(&report, "WINWDM-NDIS620.LOG", line, strlen(line), 0, 1);
-    sprintf(line, "ssid=%s\nwpa_state=COMPLETED\nbssid=%s\nkey=%s\n", secret[3], secret[4], secret[2]);
-    HcPipeStatus(&report, line, strlen(line));
     output[report.Used] = 0;
     for (i = 0; i < 5; ++i) assert(!strstr(output, secret[i]));
     assert(strstr(output, "WINWDM.LOG.Omitted=3\r\n"));
     assert(strstr(output, "WINWDM-SETUP.LOG.Omitted=2\r\n"));
     assert(strstr(output, "WINWDM.OLD.Omitted=3\r\n"));
-    assert(strstr(output, "WINWDM-NDIS620.LOG.Omitted=2\r\n"));
-    assert(strstr(output, "WKWPA.SsidDigest="));
     outputBytes = (DWORD)report.Used;
     checkText();
-    report.Used = 0;
-    strcpy(line, "ssid=\\x0\nwpa_state=COMPLETED\n");
-    HcPipeStatus(&report, line, strlen(line));
-    output[report.Used] = 0;
-    assert(strstr(output, "not available: invalid reply"));
 }
 
 static void savedLogPrivacy(void)
@@ -885,7 +742,6 @@ static void savedLogPrivacy(void)
     assert(strstr(output, "WINWDM.LOG.Omitted=2\r\n"));
     assert(strstr(output, "WINWDM.OLD.Omitted=2\r\n"));
     assert(strstr(output, "WINWDM-SETUP.LOG.Omitted=2\r\n"));
-    assert(strstr(output, "WINWDM-NDIS620.LOG.Omitted=2\r\n"));
     checkText();
 }
 
@@ -895,40 +751,25 @@ static void failedSources(void)
         "WINWDM.LOG.Status=not available: read failed\r\n",
         "WDMHOST.Status=not available: read failed\r\n",
         "WINWDM.LOG.Status=not available: read failed\r\n",
-        "WdmKit.Control.Ndis51ReportVersion=not available: read failed\r\n",
+        "WdmKit.Control.WdmApproximate=not available: read failed\r\n",
         "NTServices.Status=not available: access denied\r\n",
         "NTServices.Status=not available: size limit\r\n",
-        "NDIS6.Adoption.0.Status=not available: access denied\r\n",
-        "NDIS6.Adoption.0.Status=not available: access denied\r\n"
+        "WDM.Adoption.0.Status=not available: access denied\r\n",
     };
     unsigned i;
     for (i = 0; i < sizeof(expected) / sizeof(*expected); ++i) {
         reset();
         sourceMode = 1;
         sourceFailure = i + 1;
-        nineX = sourceFailure == FAIL_READ || sourceFailure == FAIL_INFO || sourceFailure == FAIL_9X_MARKER;
-        if (sourceFailure == FAIL_9X_MARKER) sourceMode = 5;
+        nineX = sourceFailure == FAIL_READ || sourceFailure == FAIL_INFO;
         strcpy(fixture, "[00000001] 00000009 W120 3 0000\r\n");
         assert(saveReport(destination) == 0 && published);
         if (!strstr(output, expected[i])) fprintf(stderr, "Missing source line: %s", expected[i]);
         assert(strstr(output, expected[i]));
-        assert(strstr(output, "WINWDM-NDIS620.LOG.Omitted="));
         if (nineX) assert(strstr(output, "WINWDM.OLD.Event.0="));
         checkText();
     }
     reset();
-    nineX = 1;
-    sourceMode = 5;
-    assert(saveReport(destination) == 0);
-    assert(strstr(output, "NDIS6.Adoption.0.Binding=current\r\n"));
-    reset();
-    pipeMode = 2;
-    assert(saveReport(destination) == 0);
-    assert(strstr(output, "WKWPA.Status=not available: read failed\r\n"));
-    reset();
-    pipeMode = 3;
-    assert(saveReport(destination) == 0);
-    assert(strstr(output, "WKWPA.Status=not available: size limit\r\n"));
 }
 
 static void projectionLimits(void)
@@ -940,8 +781,6 @@ static void projectionLimits(void)
         {2, 3, WK_EVLOG_HOST, WK_EVLOG_START, 3, 0, {0}},
         {3, 4, WK_EVLOG_HOST, WK_EVLOG_STOP, 0, 0, {0}}
     };
-    WK_DIAG_REPLY bad = {0};
-    ULONG ordinal = 0;
     HC_REPORT report = {output, 0, 268};
     HC_MACHINE machine = {0};
     HcEvents(&report, "WDMHOST", &header, events, sizeof(header) + sizeof(events));
@@ -954,10 +793,6 @@ static void projectionLimits(void)
     output[report.Used] = 0;
     assert(!strcmp(output, "SystemVersion=NT 3.10.528 x86\r\n"));
     report.Used = 0;
-    HcAdapters(&report, "WDMHOST", &bad, sizeof(bad), &ordinal);
-    output[report.Used] = 0;
-    assert(strstr(output, "WDMHOST.Status=not available: invalid reply\r\n") && !ordinal);
-    assert(!strcmp(HcOmission((HC_RESULT)-1), HcOmission(HC_INVALID)));
     report.Used = report.Limit + 1;
     assert(!HcRaw(&report, "x"));
     assert(!HcStatus(&report, "NT", HC_LIMIT));
@@ -965,7 +800,6 @@ static void projectionLimits(void)
     report.Used = 0;
     output[report.Limit] = '~';
     machine.NineX = nineX = 1;
-    network(&report, &machine);
     snapshot(&report, &machine);
     assert(report.Used <= report.Limit && report.Limit == 60 && output[60] == '~');
     reset();
@@ -998,15 +832,13 @@ static void boundsAndPublish(void)
     nineX = sourceMode = 1;
     for (i = 0; i < sizeof(fixture) - 1; ++i) fixture[i] = (i & 1) ? '\n' : 'X';
     fixture[sizeof(fixture) - 1] = 0;
-    strcpy(fixture + sizeof(fixture) - 90, "NDIS 6.20 Uninstall could not start.\r\n");
+    strcpy(fixture + sizeof(fixture) - 90, "Setup: could not complete the component change.\r\n");
     /* Saved and Setup snapshots have independent input and output budgets. */
     sourceMode = 2;
     assert(saveReport(destination) == 0 && outputBytes <= HC_REPORT_BYTES);
     assert(strstr(output, "WINWDM.LOG.Status=not available: size limit"));
     assert(strstr(output, "WINWDM.OLD.Status=not available: size limit"));
     assert(strstr(output, "WINWDM-SETUP.LOG.Status=not available: size limit"));
-    assert(strstr(output, "WINWDM-NDIS620.LOG.Status=not available: size limit"));
-    assert(strstr(output, "WINWDM-NDIS620.LOG.Line."));
     checkText();
 }
 
@@ -1055,14 +887,146 @@ static void kmdfRoutes(void)
     }
 }
 
-int main(void)
+static void adoptionFixture(int pe64, unsigned imports)
 {
+    unsigned char *opt = driver + 64 + 24;
+    unsigned char *directory = opt + (pe64 ? 112 : 96);
+    unsigned char *entry = driver + 452;
+
+    reset();
+    sourceMode = extended = 1;
+    native = pe64;
+    buildDriver(pe64);
+    if (!imports) return;
+    putDword(directory + 8, 0x1000 + 180);
+    putDword(directory + 12, imports == 2 ? 20 : 40); /* No terminator in case 2. */
+    putDword(entry + 12, 0x1000 + 220);
+    memcpy(entry + 40, "wDfLdR.sYs", sizeof("wDfLdR.sYs"));
+    if (imports == 3)
+        putWord(driver + 64 + 4, pe64 ? HC_MACHINE_X86 : HC_MACHINE_AMD64);
+}
+
+static int adoptionField(unsigned ordinal, const char *field, const char *value)
+{
+    char line[160];
+    sprintf(line, "\r\nWDM.Adoption.%u.%s=%s%s", ordinal, field,
+            value ? value : "", value ? "\r\n" : "");
+    return strstr(output, line) != NULL;
+}
+
+static void adoptionImages(int dump)
+{
+    unsigned imports;
+
+    for (imports = 0; imports < 5; ++imports) {
+        int kmdf = imports == 1;
+        adoptionFixture(0, imports == 4 ? 1 : imports);
+        imageChanges = imports == 4;
+        configuredRoute = "own";
+        activeBuild = "x86-1";
+        assert(saveReport(destination) == 0 && vendorOpens == 1 && scans == 1 && !staleOpens);
+        assert(adoptionField(0, "Binding", "current"));
+        assert(adoptionField(0, "File", "ADOPT.SYS") == !imageChanges);
+        assert(adoptionField(0, "Version", "1.2.3.4") == !imageChanges);
+        assert(!adoptionField(0, "Converted", NULL));
+        assert(adoptionField(0, "Kmdf", "1") == kmdf);
+        assert(adoptionField(0, "Framework", "own") == kmdf);
+        if (!kmdf) assert(!adoptionField(0, "Framework", NULL));
+        if (imageChanges)
+            assert(adoptionField(0, "Status", HcOmission(HC_CHANGED)));
+        assert(adoptionField(1, "Binding", "stale or pending"));
+        assert(adoptionField(1, "File", "STALE.SYS"));
+        assert(!adoptionField(1, "Kmdf", NULL));
+        assert(!adoptionField(1, "Framework", NULL));
+        assert(!adoptionField(1, "Sha256", NULL));
+        assert(!adoptionField(1, "Version", NULL));
+        assert(!strstr(output, "C:\\WIN"));
+        if (dump && imports == 1) fputs(output, stdout);
+    }
+
+    adoptionFixture(0, 1);
+    importReadFails = 1;
+    assert(saveReport(destination) == 0 && vendorOpens == 1 && scans == 1);
+    assert(adoptionField(0, "Binding", "current"));
+    assert(adoptionField(0, "Sha256", NULL));
+    assert(adoptionField(0, "Kmdf", HcOmission(HC_READ_FAILED)));
+    assert(!adoptionField(0, "Framework", NULL));
+    if (dump) fputs(output, stdout);
+
+    adoptionFixture(0, 1);
+    adoptedLeaf = "PRIVATE\\INVALID.SYS";
+    assert(saveReport(destination) == 0 && !vendorOpens && !scans);
+    assert(adoptionField(0, "Status", HcOmission(HC_INVALID)));
+    assert(!adoptionField(0, "File", NULL) && !strstr(output, adoptedLeaf));
+
+    adoptionFixture(0, 1);
+    markerType = REG_EXPAND_SZ;
+    assert(saveReport(destination) == 0 && !vendorOpens && !scans);
+    assert(adoptionField(0, "Status", HcOmission(HC_INVALID)));
+    assert(!adoptionField(0, "File", NULL));
+
+    adoptionFixture(0, 1);
+    markerError = ERROR_ACCESS_DENIED;
+    assert(saveReport(destination) == 0 && !vendorOpens && !scans);
+    assert(adoptionField(0, "Status", HcOmission(HC_DENIED)));
+    assert(!adoptionField(0, "File", NULL));
+}
+
+static void adoptionRoutes(void)
+{
+    static const struct {
+        const char *configured, *boot, *pair, *pending;
+        int changing, unready, legacy;
+        const char *framework;
+    } nt[] = {
+        {"own", NULL, NULL, NULL, 0, 0, 0, "own"},
+        {NULL, NULL, NULL, NULL, 0, 0, 1, "microsoft"},
+        {NULL, NULL, NULL, NULL, 0, 0, 0, "not available: source missing"},
+        {"own", "microsoft", NULL, NULL, 0, 0, 0, "microsoft"},
+        {"microsoft", "own", NULL, NULL, 0, 0, 0, "own"},
+        {"own", "own", "microsoft", NULL, 0, 0, 0, "microsoft"},
+        {"own", "own", "own", "own", 0, 0, 0, "own"},
+        {"own", "own", "own", "microsoft", 0, 0, 0, "not available: not yet observed"},
+        {"own", NULL, NULL, NULL, 1, 0, 0, "not available: snapshot changed"},
+        {"own", "own", NULL, NULL, 0, 1, 0, "not available: snapshot changed"},
+        {"own", "own", "microsoft", NULL, 0, 2, 0, "not available: snapshot changed"},
+        {"own", "off", NULL, NULL, 0, 0, 0, "not available: source missing"}
+    };
+    unsigned i;
+    for (i = 0; i < sizeof(nt) / sizeof(*nt); ++i) {
+        adoptionFixture(i % 3 == 2, 1);
+        osMinor = i % 3;
+        osBuild = osMinor == 0 ? 2195 : osMinor == 1 ? 2600 : 3790;
+        configuredRoute = nt[i].configured;
+        bootRoute = nt[i].boot;
+        bootPair = nt[i].pair;
+        pendingRoute = nt[i].pending;
+        routeChanges = nt[i].changing;
+        bootUnready = nt[i].unready == 1;
+        decisionUnready = nt[i].unready == 2;
+        kmdfRegistration = nt[i].legacy;
+        activeBuild = configuredRoute ? (native ? "amd64-1" : "x86-1") : NULL;
+        assert(saveReport(destination) == 0 && vendorOpens == 1 && scans == 1);
+        assert(adoptionField(0, "Kmdf", "1"));
+        assert(adoptionField(0, "Framework", nt[i].framework));
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "--adoptions")) {
+        adoptionImages(1);
+        return 0;
+    }
+    assert(argc == 1);
     allMissing();
     nativeSources();
     ntLoaderCopies();
     nineXSources();
     projections();
     kmdfRoutes();
+    adoptionImages(0);
+    adoptionRoutes();
     savedLogPrivacy();
     failedSources();
     projectionLimits();

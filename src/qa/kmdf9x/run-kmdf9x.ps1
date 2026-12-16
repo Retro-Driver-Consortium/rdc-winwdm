@@ -33,7 +33,7 @@ function End([int]$code) {
     exit $code
 }
 Say "start $($t0.ToString('HH:mm:ss')) owner $Owner system $System id $Id remote $([bool]$RR) port $Port base $Base"
-foreach ($f in @($Base, $Q, $Py, "$L\kmdf9x_rig.py", "$L\run.py", "$L\pay\WKW120.VXD", "$L\pay\AX88179_178A.SYS")) {
+foreach ($f in @($Base, $Q, $Py, "$L\kmdf9x_rig.py", "$L\run.py", "$L\pay\KMDFCLNT.SYS")) {
     if (-not (Test-Path -LiteralPath $f)) { Say "missing: $f"; End 4 }
 }
 Say ((Get-Content "$L\pay\SHA256.txt" -ErrorAction SilentlyContinue) -join "`n")

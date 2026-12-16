@@ -277,7 +277,7 @@ int main(void)
     checkExportOmits("C:\\Kit\\WKWDF\\");
     checkExportOmits("0xC29C7AC0");
     checkExportOmits("C:\\WINDOWS\\SYSTEM\\DRIVER.SYS.W51.SYS");
-    checkExportOmits("C:\\WINDOWS\\SYSTEM\\WKN51\\WKD00018.SYS");
+    checkExportOmits("C:\\WINDOWS\\SYSTEM\\HOSTED\\WKD00018.SYS");
 
     reset();
     movement=WRAP;

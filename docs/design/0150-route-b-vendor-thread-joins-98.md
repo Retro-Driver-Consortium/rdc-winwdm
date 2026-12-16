@@ -9,7 +9,7 @@ met, and the delta review of the default flip (verdict MERGE) agreed the flip.
 Its questions were decided by the recommended option under the standing
 instruction (delegated). Implemented and on by default; the replay of the cut
 kit's non-trace images on 98 Second Edition and Me is owed (section 6.1).
-Roadmap task 6.27 (route B on the 98 family).
+Roadmap task 6.27 (route B on the 98 family). Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 This record answers record [0137](0137-exact-system-thread-waits-98.md)'s
 question 4 for one image: the T2UB Nano's supported route (route B on the 98

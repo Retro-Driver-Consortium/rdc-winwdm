@@ -6,7 +6,7 @@ The documents of this repository:
 
 - [Building](build.md): the build, the PCI test device and QEMU
 - [Architecture](architecture.md): an overview of the parts of RDC WinWDM, the systems and the plans after 1.3; [the drawing](architecture.svg): the parts and how they sit on each system, in one picture
-- [Using RDC WinWDM](using/install.md): installing, the source interface and the WDM driver host, with [the NDIS layer](using/ndis.md), [AVStream capture drivers](using/avstream.md) and the other pages of `using/`, [scope](using/scope.md), [the package](using/package.md) and [known limitations](using/known-limitations.md)
+- [Using RDC WinWDM](using/install.md): installing, the source interface and the WDM driver host, with [KMDF support](using/kmdf.md), [AVStream capture drivers](using/avstream.md) and the other pages of `using/`, [scope](using/scope.md), [the package](using/package.md) and [known limitations](using/known-limitations.md)
 - [Roadmap](roadmap.md): RDC USB release scope, later-release RDC WinWDM phases and tasks, decisions and open questions; [Roadmap, release 2](roadmap-release-2.md): additional tasks of release 2 and later
 - [Design records](design/README.md)
 - [Test records](testing/README.md)

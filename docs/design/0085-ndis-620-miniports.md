@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), the independent reviews of branch `wt/ndis6` before its merge agreeing and their findings written in. A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Questions 720 to 737 are decided by their recommended options under the maintainers' standing instruction and recorded as delegated, except the questions the maintainers answered. User-visible strings are drafts.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), the independent reviews of branch `wt/ndis6` before its merge agreeing and their findings written in. A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Questions 720 to 737 are decided by their recommended options under the maintainers' standing instruction and recorded as delegated, except the questions the maintainers answered. User-visible strings are drafts. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 ## 1. What this record is
 

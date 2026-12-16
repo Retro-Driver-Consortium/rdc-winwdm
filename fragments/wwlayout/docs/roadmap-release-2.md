@@ -1,0 +1,4 @@
+<!-- end of list in section ## Phase 7 - The first release from this repository -->
+- [ ] 7.18 The release kit organised by Windows level, with Setup split per level (maintainers: "Adjust the release folder structure to be by OS level similar to usb-windows"; design record 0153): `95\`, `98-me\` (with `fe\`), `nt3-4\` (with `nt4\`), `nt-x86\` and `nt-x64\`, shared `tools\` and `sdk\`; one Setup per level from one source; the 98 SE and Me NetDi libraries as loose payloads (NetDi part superseded by record 0172); a build that gives the same bytes from the same inputs.
+<!-- end of list in section ## Phase 7 - The first release from this repository -->
+- [ ] 7.18-R Read task 7.18 on an emulator: through the real Setup UI, a fresh install, and the v1.3 refusal, then removal and a fresh install, on Windows 95, 98 SE, Me, NT 4.0, 2000, XP and XP x64, then uninstall (record 0172 superseded the upgrade and loose-payload parts).

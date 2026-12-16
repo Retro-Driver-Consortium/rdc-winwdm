@@ -17,9 +17,7 @@
  * used by two threads at once, as the CNG documentation says.
  */
 #include <ntddk.h>
-#ifndef NTDDI_VERSION                   /* the WDK 7.1 builds (WKN6.SYS for XP) declare these themselves */
 #include "wkddk.h"
-#endif
 #include "wkcng.h"
 #include "wkcngalg.h"
 

@@ -1,62 +1,9 @@
 /* HOSTCTL.EXE - configures the WINWDM driver host (WDMHOST.SYS) on native
  * NT 3.1 - 4.0 and exercises the Kernel Streaming audio filters it exposes.
- * The ndis51 and wdm120 commands also configure loader-stub adoption on
- * Windows 2000. On Windows 98 Second Edition and Me, ndis51 adopts a Net
- * instance using a companion that matches the installed driver.
- *
- *   HOSTCTL ndis95 adopt NNNN | release NNNN | release all | scan | inuse
- *                            manage per-adapter NDIS stubs on Windows 95
- *   HOSTCTL ndis51 adopt SERVICE|NNNN
- *   HOSTCTL ndis51 release SERVICE|NNNN
- *   HOSTCTL ndis51 version SERVICE|NNNN 0|1
- *     Adoption inherits the kit's machine-wide Ndis51ReportVersion. Version
- *     writes the explicit override WkNdis51ReportVersion for the adopted
- *     adapter (0 for 5.0, 1 for 5.1). Release clears the override.
- *   HOSTCTL ndis51 transact recover
- *   HOSTCTL ndis51 transact adopt SERVICE [0|1]
- *   HOSTCTL ndis51 transact release SERVICE
- *   HOSTCTL ndis51 transact version SERVICE 0|1
- *   HOSTCTL ndis51 transact uninstall
- *                            journal and recover device and adoption changes
- *                            under one lock on Windows 2000, XP and Server
- *                            2003 (adopt only on Windows 2000). A level given
- *                            to adopt is written as the adapter's explicit
- *                            override; Setup gives none. Exit 0 done,
- *                            1 operation failed, 2 usage or unsupported OS,
- *                            3 (adopt) USBD.SYS missing, adoption skipped,
- *                            4 recovery outstanding, 5 another service is
- *                            recorded, 6 transaction lock timed out, 7 a
- *                            miniport is still adopted or the services could
- *                            not be read (uninstall and scan), or
- *                            the lock failed other than by a timeout (scan).
- *                            On Windows 2000 release and uninstall exit 8
- *                            when a released miniport would lack an import
- *                            the system does not export, 9 when whether it
- *                            binds could not be established.
- *   HOSTCTL ndis51 devices SERVICE disable|enable
- *   HOSTCTL ndis51 inuse       print the miniports still adopted through the
- *                            loader stubs; exit 0 when none is left, 1 when
- *                            some remain (each named), 2 when a key or value
- *                            could not be read
- *   HOSTCTL ndis51 oldstub     for Setup on Windows 2000: delete the exact
- *                            System32\drivers\WKN51K.SYS left by v1.2;
- *                            exit 0 deleted, 1 absent, 2 another file,
- *                            3 unreadable, 4 deletion could not be confirmed
- *   HOSTCTL ndis51 native [FILE]  for the uninstaller on Windows 2000: whether
- *                            each adopted miniport the system would load
- *                            (Start below 3, or a device instance, present
- *                            or not, naming its service) binds on this
- *                            Windows once released (its saved original's
- *                            imports against the system's own modules,
- *                            forwarders followed); exit 0 all would, 1 some
- *                            would not (each named), 2 unreadable. FILE, when
- *                            given, receives the names or the reason. ndis51
- *                            release refuses (exit 2) the same case.
  *
  *   HOSTCTL wdm120 adopt SERVICE
  *   HOSTCTL wdm120 release SERVICE
- *   HOSTCTL wdm120 inuse       the WDM 1.20 loader stubs (Windows 2000 only),
- *                            mirroring the ndis51 forms above
+ *   HOSTCTL wdm120 inuse       list services still using the WDM loader stubs
  *   HOSTCTL wdm120 placed      the kit's record of the stubs it placed on
  *                            Windows 2000, for the uninstaller: exit 0 none,
  *                            100 + the count of files moved, 2 unreadable
@@ -133,15 +80,14 @@
 #ifndef HOSTCTL_KMDF_TEST
 #include <windows.h>
 #include <winsvc.h>
-#include <setupapi.h>
-#include <ddk/cfg.h>
 #include <winioctl.h>
 #include "wkrt.h"
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
 #include "hostctl_lib.h"
-#include "hostctl_ndis6_win.h"
+#include "hostctl_win.h"
+#include "hostctl_collect.h"
 #include "hostctl_inf.h"
 #include "wkwdfx/wkwdfx_win.h"
 #include "hostctl_inventory.h"
@@ -430,15 +376,13 @@ typedef struct {
     HKEY service, parameters;
     int madeParameters;
     const HcAdopt *desc;
-    unsigned char *reportData;
     unsigned machine;
     const char *serviceName;
 } AdoptionKeys;
 
 /* The value name of index WHICH: 0 ImagePath, 1 and 2 the scheme's saved and
  * image values, 3 Start, 4 and 5 the other scheme's saved and image values,
- * 6 the stub copy name, 7 its identity, and HC_ADOPT_REPORT the NDIS 5.1
- * adapter override in Parameters. */
+ * 6 the stub copy name and 7 its identity. */
 static const char *adoptionValueName(const HcAdopt *desc, int which)
 {
     if (which == 0) return "ImagePath";
@@ -447,7 +391,6 @@ static const char *adoptionValueName(const HcAdopt *desc, int which)
     if (which == 5) return desc->otherImage;
     if (which == 6) return desc->copyValue;
     if (which == 7) return desc->copyIdValue;
-    if (which == HC_ADOPT_REPORT) return desc->report;
     return desc->valueName[which];
 }
 
@@ -455,8 +398,7 @@ static int adoptionRead(void *context, int which, HcValue *v)
 {
     AdoptionKeys *k = (AdoptionKeys *)context;
     HKEY key = (which == 0 || which == 3) ? k->service : k->parameters;
-    return adoptionQueryValue(key, adoptionValueName(k->desc, which), v,
-                              which == HC_ADOPT_REPORT ? &k->reportData : NULL);
+    return adoptionQueryValue(key, adoptionValueName(k->desc, which), v);
 }
 
 static int adoptionWrite(void *context, int which, const HcValue *v)
@@ -499,18 +441,6 @@ static int adoptionForeign(void *context, const char *path, char *out, int outCa
     return result;
 }
 
-static int adoptionStubExists(void *context, const char *path)
-{
-    DWORD attributes;
-    (void)context;
-    attributes = GetFileAttributes(path);
-    if (attributes == 0xFFFFFFFF) {
-        DWORD error = GetLastError();
-        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? 0 : -1;
-    }
-    return !(attributes & FILE_ATTRIBUTE_DIRECTORY);
-}
-
 /* The registry operations of hostctl_lib.h's in-use scan on the real
  * registry. next maps RegEnumKey's ERROR_NO_MORE_ITEMS to the clean end and
  * any other failure to unreadable; openParameters and readImage map
@@ -550,14 +480,6 @@ static int inuseOpenParameters(void *context)
     return r == ERROR_SUCCESS ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
 }
 
-static int inuseReadImage(void *context, char *value, int capacity)
-{
-    InuseKeys *k = (InuseKeys *)context;
-    DWORD size = (DWORD)capacity, type;
-    LONG r = RegQueryValueEx(k->parameters, "WkNdis51Image", NULL, &type, (BYTE *)value, &size);
-    return r == ERROR_SUCCESS || r == ERROR_MORE_DATA ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
-}
-
 static int inuseReadImageWdm120(void *context, char *value, int capacity)
 {
     InuseKeys *k = (InuseKeys *)context;
@@ -573,1009 +495,7 @@ static void inuseCloseKeys(void *context)
     if (k->service) { RegCloseKey(k->service); k->service = NULL; }
 }
 
-/* The native-load check shares the in-use scan's keys and takes one
- * loaded-module snapshot for all the saved images in the check. */
-typedef struct {
-    InuseKeys keys;                  /* first: the in-use scan's operations take it */
-    char system[MAX_PATH];           /* System32 */
-    char windows[MAX_PATH];
-    unsigned char *loadedBuffer;
-    unsigned long loadedCount;
-    int loadedStatus;
-} NativeKeys;
-
-static int nativeOpenService(void *context, const char *name)
-{
-    InuseKeys *k = (InuseKeys *)context;
-    LONG r;
-    k->service = NULL;
-    r = RegOpenKey(k->services, name, &k->service);
-    return r == ERROR_SUCCESS ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
-}
-
-/* A REG_SZ or REG_EXPAND_SZ value read whole and NUL-ended: 1, 0 absent,
- * HC_STRING_LONG longer than the buffer, -1 any other failure, another
- * type or an embedded NUL. */
-static int nativeQueryString(HKEY key, const char *name, char *value, int capacity)
-{
-    DWORD size = (DWORD)capacity - 1, type = 0;
-    LONG r = RegQueryValueEx(key, name, NULL, &type, (BYTE *)value, &size);
-    if (r == ERROR_FILE_NOT_FOUND) return 0;
-    if (r == ERROR_MORE_DATA && (type == REG_SZ || type == REG_EXPAND_SZ)) return HC_STRING_LONG;
-    if (r != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) || size >= (DWORD)capacity) return -1;
-    value[size] = 0;
-    if (hcStringLength(value, size) < 0) return -1;
-    return 1;
-}
-
-static int nativeReadString(void *context, int where, const char *name, char *value, int capacity)
-{
-    InuseKeys *k = (InuseKeys *)context;
-    return nativeQueryString(where ? k->parameters : k->service, name, value, capacity);
-}
-
-static int nativeStart(void *context, unsigned long *start)
-{
-    InuseKeys *k = (InuseKeys *)context;
-    DWORD value = 0, size = sizeof(value), type = 0;
-    LONG r = RegQueryValueEx(k->service, "Start", NULL, &type, (BYTE *)&value, &size);
-    if (r == ERROR_FILE_NOT_FOUND) return 0;
-    if (r != ERROR_SUCCESS || type != REG_DWORD || size != sizeof(value)) return -1;
-    *start = value;
-    return 1;
-}
-
-static int nativeSubkey(void *context, const char *path, unsigned index, char *name, int capacity)
-{
-    HKEY key;
-    LONG r = RegOpenKey(HKEY_LOCAL_MACHINE, path, &key);
-    (void)context;
-    if (r == ERROR_FILE_NOT_FOUND) return 0;
-    if (r != ERROR_SUCCESS) return -1;
-    r = RegEnumKey(key, index, name, capacity);
-    RegCloseKey(key);
-    return r == ERROR_SUCCESS ? 1 : r == ERROR_NO_MORE_ITEMS ? 0 : -1;
-}
-
-static int nativeValue(void *context, const char *path, const char *name, char *value, int capacity)
-{
-    HKEY key;
-    int result;
-    LONG r = RegOpenKey(HKEY_LOCAL_MACHINE, path, &key);
-    (void)context;
-    if (r == ERROR_FILE_NOT_FOUND) return 0;
-    if (r != ERROR_SUCCESS) return -1;
-    result = nativeQueryString(key, name, value, capacity);
-    RegCloseKey(key);
-    return result;
-}
-
-/* RegQueryValueEx gives the required length before the allocation. Check
- * the type again on the read, in case it changed between the calls. */
-static int nativeMultiValue(void *context, const char *path, const char *name,
-                            char **data, unsigned long *length)
-{
-    HKEY key;
-    DWORD size = 0, type = 0, capacity;
-    char *buffer;
-    LONG r;
-    (void)context;
-    r = RegOpenKey(HKEY_LOCAL_MACHINE, path, &key);
-    if (r == ERROR_FILE_NOT_FOUND) return 0;
-    if (r != ERROR_SUCCESS) return -1;
-    r = RegQueryValueEx(key, name, NULL, &type, NULL, &size);
-    if (r != ERROR_SUCCESS || type != REG_MULTI_SZ) {
-        RegCloseKey(key);
-        return r == ERROR_FILE_NOT_FOUND ? 0 : -1;
-    }
-    capacity = size ? size : 1;
-    buffer = (char *)malloc(capacity);
-    if (!buffer) {
-        RegCloseKey(key);
-        return -1;
-    }
-    r = RegQueryValueEx(key, name, NULL, &type, (BYTE *)buffer, &size);
-    RegCloseKey(key);
-    if (r != ERROR_SUCCESS || type != REG_MULTI_SZ || size > capacity) {
-        free(buffer);
-        return -1;
-    }
-    *data = buffer;
-    *length = size;
-    return 1;
-}
-
-static unsigned char *nativeReadFile(void *context, const char *path, unsigned long *length)
-{
-    (void)context;
-    return readWholeFile(path, length, NULL);
-}
-
-/* Read the selected copy in System32 or its Drivers subdirectory. */
-static int nativeModuleFile(void *context, const char *name, int inDrivers,
-                            unsigned char **data, unsigned long *size)
-{
-    NativeKeys *n = (NativeKeys *)context;
-    char path[MAX_PATH + HC_IMPORT_CAP];
-    int absent = 0;
-    if (!*name || strchr(name, '\\') || strchr(name, '/') || strchr(name, ':') ||
-        strlen(n->system) + strlen(name) + 10 > sizeof(path)) return -1;
-    strcpy(path, n->system);
-    strcat(path, inDrivers ? "\\Drivers\\" : "\\");
-    strcat(path, name);
-    *data = readWholeFile(path, size, &absent);
-    if (*data) return 1;
-    return absent ? 0 : -1;
-}
-
-static int nativeDirectoryInfo(const char *path, BY_HANDLE_FILE_INFORMATION *info)
-{
-    typedef BOOL (WINAPI *FileInformation)(HANDLE, LPBY_HANDLE_FILE_INFORMATION);
-    HMODULE kernel = GetModuleHandle("kernel32.dll");
-    FileInformation query;
-    HANDLE directory;
-    int ok;
-    if (!kernel) return 0;
-    query = (FileInformation)GetProcAddress(kernel, "GetFileInformationByHandle");
-    if (!query) return 0;
-    directory = CreateFile(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    if (directory == INVALID_HANDLE_VALUE) return 0;
-    ok = query(directory, info) && (info->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
-    CloseHandle(directory);
-    return ok;
-}
-
-static int nativeSameDirectory(void *context, const char *path, const char *expected)
-{
-    BY_HANDLE_FILE_INFORMATION a, b;
-    (void)context;
-    if (!nativeDirectoryInfo(path, &a) || !nativeDirectoryInfo(expected, &b)) return -1;
-    return a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
-           a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
-}
-
-static int nativeLoadModules(NativeKeys *keys)
-{
-    typedef LONG (WINAPI *QuerySystemInformation)(ULONG, PVOID, ULONG, PULONG);
-    typedef HMODULE (WINAPI *LoadModuleLibrary)(LPCSTR);
-    typedef BOOL (WINAPI *FreeModuleLibrary)(HMODULE);
-    typedef UINT (WINAPI *WindowsDirectory)(LPSTR, UINT);
-    HMODULE kernel = GetModuleHandle("kernel32.dll"), ntdll;
-    LoadModuleLibrary loadLibrary;
-    FreeModuleLibrary freeLibrary;
-    WindowsDirectory windowsDirectory;
-    QuerySystemInformation query;
-    unsigned char *buffer = NULL;
-    ULONG capacity = 16384, length;
-    UINT pathLength;
-    LONG status = -1;
-
-    /* HOSTCTL also runs on Windows versions that do not use this check. */
-    if (!kernel) return -1;
-    loadLibrary = (LoadModuleLibrary)GetProcAddress(kernel, "LoadLibraryA");
-    freeLibrary = (FreeModuleLibrary)GetProcAddress(kernel, "FreeLibrary");
-    windowsDirectory = (WindowsDirectory)GetProcAddress(kernel, "GetSystemWindowsDirectoryA");
-    if (!windowsDirectory)
-        windowsDirectory = (WindowsDirectory)GetProcAddress(kernel, "GetWindowsDirectoryA");
-    if (!loadLibrary || !freeLibrary || !windowsDirectory) return -1;
-    pathLength = windowsDirectory(keys->windows, sizeof(keys->windows));
-    if (!pathLength || pathLength >= sizeof(keys->windows)) return -1;
-    ntdll = loadLibrary("ntdll.dll");
-    if (!ntdll) return -1;
-    query = (QuerySystemInformation)GetProcAddress(ntdll, "NtQuerySystemInformation");
-    if (query) {
-        while (capacity <= 1024UL * 1024) {
-            buffer = (unsigned char *)malloc(capacity);
-            if (!buffer) break;
-            length = 0;
-            status = query(11, buffer, capacity, &length);
-            if (status != (LONG)0xC0000004UL) break;
-            free(buffer);
-            buffer = NULL;
-            capacity *= 2;
-        }
-    }
-    freeLibrary(ntdll);
-    if (!buffer) return -1;
-    if (status >= 0 && HcParseModuleList(buffer, capacity, length, &keys->loadedCount) == 1) {
-        keys->loadedBuffer = buffer;
-        return 1;
-    }
-    free(buffer);
-    return -1;
-}
-
-static int nativeFileSystem(void *context, char *service, unsigned size)
-{
-    typedef BOOL (WINAPI *VolumeInformation)(LPCSTR, LPSTR, DWORD, LPDWORD,
-                                              LPDWORD, LPDWORD, LPSTR, DWORD);
-    NativeKeys *keys = (NativeKeys *)context;
-    HMODULE kernel;
-    VolumeInformation query;
-    const char *name;
-    char root[] = "X:\\", fsname[MAX_PATH];
-    if (!keys->system[0] || keys->system[1] != ':' ||
-        (keys->system[2] && keys->system[2] != '\\')) return 0;
-    root[0] = keys->system[0];
-    kernel = GetModuleHandle("kernel32.dll");
-    if (!kernel) return -1;
-    query = (VolumeInformation)GetProcAddress(kernel, "GetVolumeInformationA");
-    if (!query || !query(root, NULL, 0, NULL, NULL, NULL, fsname, sizeof(fsname))) return -1;
-    name = hcFileSystemService(fsname);
-    if (!name) return 0;
-    if (strlen(name) >= size) return -1;
-    strcpy(service, name);
-    return 1;
-}
-
-static int nativeLoadedNext(void *context, unsigned index, HcLoadedImage *image)
-{
-    NativeKeys *keys = (NativeKeys *)context;
-    if (!keys->loadedStatus) keys->loadedStatus = nativeLoadModules(keys);
-    if (keys->loadedStatus < 0) return -1;
-    return HcModuleListEntry(keys->loadedBuffer, keys->loadedCount, index, image);
-}
-
-/* The note HOSTCTL ndis51 native leaves for the uninstaller's message. */
-static void nativeNote(const char *file, const char *text)
-{
-    HANDLE h;
-    DWORD wrote;
-    if (!file) return;
-    h = CreateFile(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return;
-    WriteFile(h, text, (DWORD)strlen(text), &wrote, NULL);
-    CloseHandle(h);
-}
-
-/* The operations, System32 and System32\Drivers (DRIVERS); 0 when the system
- * folder cannot be had. */
-static int nativeOps(HcNative *ops, NativeKeys *keys, char drivers[MAX_PATH])
-{
-    UINT length;
-    memset(keys, 0, sizeof(*keys));
-    memset(ops, 0, sizeof(*ops));
-    length = GetSystemDirectory(keys->system, MAX_PATH);
-    if (!length || length >= MAX_PATH - 20) return 0;
-    if (length > 3) keys->system[hcModuleFolderLength(keys->system)] = 0;
-    strcpy(drivers, keys->system);
-    strcat(drivers, "\\Drivers");
-    ops->context = keys;
-    ops->next = inuseNext;
-    ops->openService = nativeOpenService;
-    ops->openParameters = inuseOpenParameters;
-    ops->readString = nativeReadString;
-    ops->start = nativeStart;
-    ops->closeKeys = inuseCloseKeys;
-    ops->subkey = nativeSubkey;
-    ops->value = nativeValue;
-    ops->multiValue = nativeMultiValue;
-    ops->readFile = nativeReadFile;
-    ops->loaded.context = keys;
-    ops->loaded.next = nativeLoadedNext;
-    ops->loaded.read = nativeModuleFile;
-    ops->loaded.windows = keys->windows;
-    ops->loaded.system = keys->system;
-    ops->loaded.sameDirectory = nativeSameDirectory;
-    ops->loaded.fileSystem = nativeFileSystem;
-    return 1;
-}
-
-/* The words the uninstaller's message and HOSTCTL share for a miniport that
- * cannot load once released. */
-#define NATIVE_REFUSAL " cannot load on this Windows without the kit: released, it would stop " \
-    "Windows at the next start (STOP c0000263). Remove that device first (for a driver that starts " \
-    "with Windows, set its service to start on demand), then try again."
-
-static int nativeHostSupported(void)
-{
-    typedef BOOL (WINAPI *QueryWow64)(HANDLE, PBOOL);
-    typedef HANDLE (WINAPI *CurrentProcess)(void);
-    HMODULE kernel;
-    QueryWow64 queryWow64;
-    CurrentProcess currentProcess;
-    BOOL wow64;
-
-    if ((GetVersion() & 0x8000FFFFUL) != 5) return 0;
-    kernel = GetModuleHandle("kernel32.dll");
-    if (!kernel) return 0;
-    queryWow64 = (QueryWow64)GetProcAddress(kernel, "IsWow64Process");
-    if (!queryWow64) return 1;       /* Windows 2000 RTM has no WOW64. */
-    currentProcess = (CurrentProcess)GetProcAddress(kernel, "GetCurrentProcess");
-    return currentProcess && queryWow64(currentProcess(), &wow64) && !wow64;
-}
-
-/* HOSTCTL ndis51 native [FILE] (record 0044, section 3.4): exit 0 when every
- * adopted miniport the system would load binds natively once released, 1
- * when some would not (named), 2 when a key, value or image could not be
- * read. */
-static int ndis51Native(const char *file)
-{
-    NativeKeys keys;
-    HcNative ops;
-    char names[4096], what[1024], drivers[MAX_PATH];
-    LONG r;
-    int result;
-    if (!nativeHostSupported()) {
-        printf("ndis51 native: for Windows 2000\n");
-        nativeNote(file, "HOSTCTL ndis51 native is for Windows 2000");
-        return HC_NATIVE_UNREADABLE;
-    }
-    if (!nativeOps(&ops, &keys, drivers)) {
-        printf("ndis51 native: cannot find the system directory\n");
-        nativeNote(file, "cannot find the system directory");
-        return HC_NATIVE_UNREADABLE;
-    }
-    r = RegOpenKey(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services", &keys.keys.services);
-    if (r != ERROR_SUCCESS) {
-        printf("ndis51 native: cannot open the Services key, error %ld\n", r);
-        nativeNote(file, "cannot open the Services key");
-        return HC_NATIVE_UNREADABLE;
-    }
-    result = HcNdis51Native(&ops, drivers, names, sizeof(names), what, sizeof(what));
-    RegCloseKey(keys.keys.services);
-    free(keys.loadedBuffer);
-    if (result == HC_NATIVE_MISSING) {
-        printf("ndis51 native: %s" NATIVE_REFUSAL "\n", names);
-        nativeNote(file, names);
-    } else if (result == HC_NATIVE_UNREADABLE) {
-        printf("ndis51 native: %s\n", what);
-        nativeNote(file, what);
-    } else printf("ndis51 native: every adopted miniport the system would load binds natively\n");
-    return result;
-}
-
-/* HOSTCTL ndis51 release SERVICE on Windows 2000 (record 0044, section 3.4).
- * The native check returns 0 to continue, 2 for a missing import that
- * would cause STOP c0000263, and 3 when it cannot read the load state. */
-static int ndis51NativeRelease(const char *service)
-{
-    NativeKeys keys;
-    HcNative ops;
-    char names[1024], what[1024], drivers[MAX_PATH];
-    int result;
-    if (!nativeHostSupported()) {
-        printf("ndis51 native: for Windows 2000\n");
-        return HcNativeReleaseCode(HC_NATIVE_UNREADABLE);
-    }
-    names[0] = what[0] = 0;
-    if (!nativeOps(&ops, &keys, drivers)) {
-        printf("ndis51 %s: release refused: could not read the system directory\n", service);
-        return HcNativeReleaseCode(HC_NATIVE_UNREADABLE);
-    }
-    if (RegOpenKey(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services", &keys.keys.services) != ERROR_SUCCESS) {
-        printf("ndis51 %s: release refused: could not read the Services key\n", service);
-        return HcNativeReleaseCode(HC_NATIVE_UNREADABLE);
-    }
-    result = HcNdis51NativeService(&ops, drivers, service, names, sizeof(names), what, sizeof(what));
-    RegCloseKey(keys.keys.services);
-    free(keys.loadedBuffer);
-    if (result == HC_NATIVE_LOADS) return 0;
-    if (result == HC_NATIVE_MISSING) printf("ndis51 %s: release refused: %s" NATIVE_REFUSAL "\n", service, names);
-    else printf("ndis51 %s: release refused: could not establish native-load state (%s)\n", service, what);
-    return HcNativeReleaseCode(result);
-}
-
-/* HOSTCTL ndis51 oldstub: v1.2's uninstaller left its WKN51K.SYS in
- * System32\drivers on Windows 2000 (it read the kit's Ndis51K mark after
- * deleting the kit's key). Setup asks this before refusing a WKN51K.SYS it
- * finds on a fresh install: only v1.2's exact file (size and SHA-256) is
- * deleted through the handle used to read it. */
-static int ndis51OldStub(void)
-{
-    /* NT x86 ABI: ntifs.h NtSetInformationFile and IO_STATUS_BLOCK,
-     * ntddk.h FILE_DISPOSITION_INFORMATION. Resolve at run time. */
-    typedef struct {
-        union {
-            LONG status;
-            PVOID pointer;
-        } result;
-        ULONG_PTR information;
-    } OldStubIoStatus;
-    typedef LONG (WINAPI *SetFileInfo)(HANDLE, OldStubIoStatus *, PVOID, ULONG, int);
-    enum { OldStubDisposition = 13 }; /* FileDispositionInformation */
-    OldStubIoStatus ioStatus;
-    BOOLEAN disposition = TRUE; /* FILE_DISPOSITION_INFORMATION.DeleteFile */
-    HMODULE ntdll;
-    SetFileInfo setFileInfo;
-    LONG status;
-    char path[MAX_PATH];
-    HANDLE file;
-    DWORD size, high = 0, got = 0, error;
-    unsigned char *data;
-    int result;
-    UINT length = GetSystemDirectory(path, MAX_PATH - 20);
-    if (!length || length >= MAX_PATH - 20) {
-        printf("ndis51 oldstub: cannot find the system directory\n");
-        return HC_OLDSTUB_UNREADABLE;
-    }
-    strcat(path, "\\drivers\\WKN51K.SYS");
-    /* Exclude writes, renames and deletion from open through disposition. */
-    file = CreateFile(path, GENERIC_READ | DELETE, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (file == INVALID_HANDLE_VALUE) {
-        error = GetLastError();
-        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
-            printf("ndis51 oldstub: no %s\n", path);
-            return HC_OLDSTUB_ABSENT;
-        }
-        printf("ndis51 oldstub: cannot open %s, error %lu\n", path, (unsigned long)error);
-        return HC_OLDSTUB_UNREADABLE;
-    }
-    size = GetFileSize(file, &high);
-    if (size == 0xFFFFFFFF && GetLastError() != NO_ERROR) result = HC_OLDSTUB_UNREADABLE;
-    else if (high || size != HC_V12_WKN51K_SIZE) result = HC_OLDSTUB_OTHER;
-    else if ((data = (unsigned char *)malloc(size)) == NULL) result = HC_OLDSTUB_UNREADABLE;
-    else {
-        if (!ReadFile(file, data, size, &got, NULL) || got != size) result = HC_OLDSTUB_UNREADABLE;
-        else result = HcOldStubImage(data, size);
-        free(data);
-    }
-    if (result == HC_OLDSTUB_V12) {
-        ntdll = GetModuleHandle("ntdll.dll");
-        setFileInfo = ntdll ? (SetFileInfo)GetProcAddress(ntdll, "NtSetInformationFile") : NULL;
-        if (!setFileInfo) result = HC_OLDSTUB_DELETE_FAILED;
-        else {
-            status = setFileInfo(file, &ioStatus, &disposition, sizeof(disposition), OldStubDisposition);
-            if (status != 0) result = HC_OLDSTUB_DELETE_FAILED;
-        }
-    }
-    if (!CloseHandle(file) && result == HC_OLDSTUB_V12)
-        result = HC_OLDSTUB_DELETE_FAILED;
-    if (result == HC_OLDSTUB_V12 &&
-        (GetFileAttributes(path) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND))
-        result = HC_OLDSTUB_DELETE_FAILED;
-    printf("ndis51 oldstub: %s %s\n", path,
-           result == HC_OLDSTUB_V12 ? "was the v1.2 kit's WKN51K.SYS and was deleted" :
-           result == HC_OLDSTUB_DELETE_FAILED ? "is the v1.2 kit's WKN51K.SYS but deletion could not be confirmed" :
-           result == HC_OLDSTUB_OTHER ? "is not the v1.2 kit's WKN51K.SYS" : "could not be read");
-    return result;
-}
-
-/* HOSTCTL ndis51 inuse: whether any service under System\CurrentControlSet\Services
- * is still adopted through the NDIS 5.1 loader stubs (record 0044, section
- * 3.4; question 466). Exit 0 when none is left, 1 when one or more remain
- * (each name printed), 2 when a key or value could not be read. The
- * uninstaller runs it before deleting the stubs, since NSIS's EnumRegKey
- * cannot tell a clean end of the services from a failure. */
-static int ndis51InUse(void)
-{
-    InuseKeys keys;
-    HcInuse ops;
-    char names[4096], what[512];
-    LONG r;
-    int result;
-    memset(&keys, 0, sizeof(keys));
-    r = RegOpenKey(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services", &keys.services);
-    if (r != ERROR_SUCCESS) {
-        printf("ndis51 inuse: cannot open the Services key, error %ld\n", r);
-        return 2;
-    }
-    ops.context = &keys;
-    ops.next = inuseNext;
-    ops.openService = inuseOpenService;
-    ops.readImagePath = inuseReadImagePath;
-    ops.openParameters = inuseOpenParameters;
-    ops.readImage = inuseReadImage;
-    ops.closeKeys = inuseCloseKeys;
-    result = HcNdis51InUse(&ops, names, sizeof(names), what, sizeof(what));
-    RegCloseKey(keys.services);
-    if (result == HC_INUSE_FOUND) printf("ndis51 inuse: adopted miniport(s): %s\n", names);
-    else if (result == HC_INUSE_UNREADABLE) printf("ndis51 inuse: %s\n", what);
-    else printf("ndis51 inuse: no adopted miniport remains\n");
-    return result;
-}
-
-static int ndis51Version(const char *target, const char *setting)
-{
-    HKEY key;
-    char path[512];
-    DWORD value, type, size = 0;
-    LONG error;
-    if ((strcmp(setting, "0") && strcmp(setting, "1")) ||
-        !HcNdis51VersionKey(path, target, (GetVersion() & 0x80000000UL) != 0)) {
-        printf("usage: HOSTCTL ndis51 version SERVICE|NNNN 0|1\n");
-        return 2;
-    }
-    value = (DWORD)(setting[0] - '0');
-    error = RegOpenKey(HKEY_LOCAL_MACHINE, path, &key);
-    if (error == ERROR_SUCCESS) {
-        error = RegQueryValueEx(key, "WkNdis51Image", NULL, &type, NULL, &size);
-        if (error == ERROR_SUCCESS && (type != REG_SZ || size <= 1)) error = ERROR_INVALID_DATA;
-        if (error == ERROR_SUCCESS)
-            error = RegSetValueEx(key, "WkNdis51ReportVersion", 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
-        /* Flushed, so that a transaction's rollback record outlives it. */
-        if (error == ERROR_SUCCESS) error = RegFlushKey(key);
-        RegCloseKey(key);
-    }
-    if (error != ERROR_SUCCESS) {
-        printf("ndis51 version %s: cannot set the adopted driver's version, error %ld\n", target, error);
-        return 1;
-    }
-    printf("ndis51 version %s: NDIS 5.%lu after reload\n", target, value);
-    return 0;
-}
-
-static int netAdoptionRead(void *context, int which, HcValue *v)
-{
-    NetAdoptionKeys *keys = (NetAdoptionKeys *)context;
-    return adoptionQueryValue(keys->key, hcNetNames[which], v,
-                              which == HC_NET_REPORT ? &keys->reportData : NULL);
-}
-
-/* Check names alone so an empty or binary value also blocks Route A. The
- * managed NDIS 5 adoption's record and intent block the manual ndis51 path
- * too (record 0148, section 3.3): its release is ndis6 release. */
-static int netAdoptionRouteBValues(void *context)
-{
-    NetAdoptionKeys *keys = (NetAdoptionKeys *)context;
-    static const char prefix[] = "WkNdis6";
-    const DWORD capacity = 16384;
-    char *name = (char *)malloc(capacity);
-    DWORD index;
-    int result = -1;
-    if (!name) return -1;
-    for (index = 0; ; ++index) {
-        DWORD length = capacity;
-        LONG error = RegEnumValue(keys->key, index, name, &length, NULL, NULL, NULL, NULL);
-        if (error == ERROR_NO_MORE_ITEMS) result = 0;
-        if (error != ERROR_SUCCESS) break;
-        if (hcModulePrefix(name, prefix, sizeof(prefix) - 1) ||
-            hcSame(name, "WkNdis51Cleanup") || hcSame(name, "WkNdis51Intent")) {
-            result = 1;
-            break;
-        }
-    }
-    free(name);
-    return result;
-}
-
-static int netAdoptionWrite(void *context, int which, const HcValue *v)
-{
-    NetAdoptionKeys *keys = (NetAdoptionKeys *)context;
-    return adoptionSetValue(keys->key, hcNetNames[which], v);
-}
-
-static int ndis51Net(const char *target, int release)
-{
-    NetAdoptionKeys keys;
-    HANDLE mutex;
-    DWORD wait;
-    HcAdoption ops;
-    char path[512], system[MAX_PATH];
-    const char *why;
-    int result;
-    LONG error;
-    UINT length = GetSystemDirectory(system, sizeof(system));
-    memset(&keys, 0, sizeof(keys));
-    memset(&ops, 0, sizeof(ops));
-    ops.context = &keys;
-    ops.read = netAdoptionRead;
-    ops.write = netAdoptionWrite;
-    ops.exists = adoptionStubExists;
-    ops.readFile = netAdoptionReadFile;
-    if (!HcNdis51VersionKey(path, target, 1) || !length || length >= sizeof(system)) {
-        printf("ndis51: a four-digit Net class instance and a SYSTEM directory are required\n");
-        return 2;
-    }
-    mutex = CreateMutex(NULL, FALSE, "WINWDM-NDIS51-Net-Adoption");
-    if (!mutex) return fail("ndis51 adoption mutex");
-    wait = WaitForSingleObject(mutex, INFINITE);
-    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
-        CloseHandle(mutex);
-        return fail("ndis51 wait for adoption mutex");
-    }
-    error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, path, 0, KEY_READ | KEY_WRITE, &keys.key);
-    if (error != ERROR_SUCCESS) {
-        printf("ndis51: cannot open Net class instance %s, error %ld\n", target, error);
-        result = 0;
-    } else {
-        result = HcNdis51Net(&ops, netShortCompanion, netAdoptionRouteBValues, system, target, release, &why);
-        while (keys.imageCount) CloseHandle(keys.images[--keys.imageCount]);
-        free(keys.reportData);
-        RegCloseKey(keys.key);
-        printf("ndis51 %s: %s\n", target, why);
-    }
-    ReleaseMutex(mutex);
-    CloseHandle(mutex);
-    return result == 1 ? 0 : 1;
-}
-
-static void ndis95Usage(void)
-{
-    printf("HOSTCTL ndis95 adopt NNNN | release NNNN | release all | scan | inuse\n");
-}
-
-typedef struct {
-    NetAdoptionKeys net;
-    HANDLE copy;
-    unsigned char *large[HC_95_VALUES];
-} Ndis95Keys;
-
-static int ndis95Read(void *context, int field, HcValue *value)
-{
-    Ndis95Keys *keys = (Ndis95Keys *)context;
-    return adoptionQueryValue(keys->net.key, hcNdis95Values[field], value, &keys->large[field]);
-}
-
-static int ndis95Write(void *context, int field, const HcValue *value)
-{
-    Ndis95Keys *keys = (Ndis95Keys *)context;
-    return adoptionSetValue(keys->net.key, hcNdis95Values[field], value);
-}
-
-static int ndis95ReadFile(void *context, const char *path, unsigned char **data, unsigned long *size)
-{
-    Ndis95Keys *keys = (Ndis95Keys *)context;
-    int absent;
-    *data = netReadHeld(&keys->net, path, size, &absent);
-    return *data ? 1 : absent ? 0 : -1;
-}
-
-static int ndis95ReadCopy(void *context, const char *path, unsigned char **data, unsigned long *size)
-{
-    int absent;
-    (void)context;
-    /* The checked copy must be closed before Windows 95 can delete it. */
-    *data = readWholeFile(path, size, &absent);
-    return *data ? 1 : absent ? 0 : -1;
-}
-
-static int ndis95ReferencesCopy(void *context, const char *copyName)
-{
-    Ndis95Keys *keys = (Ndis95Keys *)context;
-    const DWORD capacity = 16384;
-    char *name = (char *)malloc(capacity);
-    DWORD index;
-    int result = -1;
-    if (!name) return -1;
-    for (index = 0; ; ++index) {
-        DWORD length = capacity;
-        HcValue value;
-        unsigned char *data = NULL;
-        LONG error;
-        /* Enumerate names only. Do not depend on RegEnumValue sizing data
-         * with a NULL buffer on Windows 95. */
-        error = RegEnumValue(keys->net.key, index, name, &length, NULL, NULL, NULL, NULL);
-        if (error == ERROR_NO_MORE_ITEMS) result = 0;
-        if (error != ERROR_SUCCESS) break;
-        value.present = adoptionQueryValue(keys->net.key, name, &value, &data);
-        if (value.present > 0 && hc95ValueNamesCopy(&value, copyName)) result = 1;
-        free(data);
-        if (value.present <= 0 || result == 1) break;
-    }
-    free(name);
-    return result;
-}
-
-static int ndis95Copy(void *context, const char *path, const unsigned char *data, unsigned long size)
-{
-    Ndis95Keys *keys = (Ndis95Keys *)context;
-    DWORD put;
-    /* Write the template bytes we checked, with exclusive access until the
-     * target field is set. CREATE_NEW also protects unrelated files. */
-    keys->copy = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
-    if (keys->copy == INVALID_HANDLE_VALUE) return 0;
-    return WriteFile(keys->copy, data, size, &put, NULL) && put == size ? 1 : -1;
-}
-
-static int ndis95CloseCopy(Ndis95Keys *keys)
-{
-    if (keys->copy == INVALID_HANDLE_VALUE) return 1;
-    if (!CloseHandle(keys->copy)) return 0;
-    keys->copy = INVALID_HANDLE_VALUE;
-    return 1;
-}
-
-static int ndis95Patch(void *context, unsigned long offset, const char *target)
-{
-    Ndis95Keys *keys = (Ndis95Keys *)context;
-    DWORD put;
-    return SetFilePointer(keys->copy, (LONG)offset, NULL, FILE_BEGIN) == offset &&
-           WriteFile(keys->copy, target, 16, &put, NULL) && put == 16 &&
-           ndis95CloseCopy(keys);
-}
-
-static int ndis95Remove(void *context, const char *path)
-{
-    DWORD error;
-    if (!ndis95CloseCopy((Ndis95Keys *)context)) return 0;
-    if (DeleteFile(path)) return 1;
-    error = GetLastError();
-    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
-}
-
-typedef struct {
-    HKEY root;
-    char system[MAX_PATH];
-} Ndis95List;
-
-static int ndis95Apply(void *context, const char *instance, int mode, const char **why)
-{
-    Ndis95List *list = (Ndis95List *)context;
-    Ndis95Keys keys;
-    HcNdis95Ops ops = {NULL, ndis95Read, ndis95Write, ndis95ReadFile, ndis95ReadCopy,
-                      ndis95ReferencesCopy, ndis95Copy, ndis95Patch, ndis95Remove};
-    char path[512];
-    int result, i;
-    memset(&keys, 0, sizeof(keys));
-    ops.context = &keys;
-    keys.copy = INVALID_HANDLE_VALUE;
-    *why = "expected a four-digit Net class instance";
-    if (!HcNdis51VersionKey(path, instance, 1)) return HC_95_FAILED;
-    *why = "cannot open Net class instance";
-    if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, path, 0,
-                     mode == HC_95_INUSE ? KEY_READ : KEY_READ | KEY_WRITE,
-                     &keys.net.key) != ERROR_SUCCESS) return HC_95_FAILED;
-    result = HcNdis95Net(&ops, list->system, instance, mode, why);
-    for (i = 0; i < HC_95_VALUES; ++i) free(keys.large[i]);
-    ndis95CloseCopy(&keys);
-    while (keys.net.imageCount) CloseHandle(keys.net.images[--keys.net.imageCount]);
-    RegCloseKey(keys.net.key);
-    return result;
-}
-
-static int ndis95Next(void *context, unsigned index, char *name, int capacity)
-{
-    Ndis95List *list = (Ndis95List *)context;
-    LONG error = RegEnumKey(list->root, index, name, capacity);
-    return error == ERROR_SUCCESS ? 1 : error == ERROR_NO_MORE_ITEMS ? 0 : -1;
-}
-
-static void ndis95Report(void *context, const char *name, const char *why)
-{
-    (void)context;
-    if (name) printf("ndis95 %s: %s\n", name, why);
-    else printf("ndis95: %s\n", why);
-}
-
-static int ndis95(int argc, char **argv)
-{
-    DWORD version = GetVersion(), wait;
-    HANDLE mutex;
-    Ndis95List state;
-    HcNdis95List list = {NULL, ndis95Next, ndis95Apply, ndis95Report};
-    char path[512];
-    const char *target = NULL, *why;
-    int mode, result;
-    UINT length;
-    LONG error;
-    list.context = &state;
-    if (!(version & 0x80000000UL) || (version & 0xffff) != 4) {
-        printf("ndis95 requires Windows 95\n");
-        return 2;
-    }
-    if (argc == 3 && !stricmp(argv[2], "scan")) mode = HC_95_ADOPT;
-    else if (argc == 3 && !stricmp(argv[2], "inuse")) mode = HC_95_INUSE;
-    else if (argc == 4 && !stricmp(argv[2], "adopt")) {
-        mode = HC_95_ADOPT;
-        target = argv[3];
-    } else if (argc == 4 && !stricmp(argv[2], "release")) {
-        mode = HC_95_RELEASE;
-        if (stricmp(argv[3], "all")) target = argv[3];
-    } else {
-        ndis95Usage();
-        return 2;
-    }
-    if (target && !HcNdis51VersionKey(path, target, 1)) {
-        ndis95Usage();
-        return 2;
-    }
-
-    mutex = CreateMutex(NULL, FALSE, "WINWDM-NDIS95-Adoption");
-    if (!mutex) {
-        printf("ndis95: cannot create adoption mutex, error %lu\n", GetLastError());
-        return mode == HC_95_INUSE ? 2 : 1;
-    }
-    wait = WaitForSingleObject(mutex, INFINITE);
-    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
-        printf("ndis95: cannot take adoption mutex, wait result %lu\n", wait);
-        CloseHandle(mutex);
-        return mode == HC_95_INUSE ? 2 : 1;
-    }
-    memset(&state, 0, sizeof(state));
-    length = mode == HC_95_INUSE ? 0 : GetSystemDirectory(state.system, sizeof(state.system));
-    if (mode != HC_95_INUSE && (!length || length >= sizeof(state.system))) {
-        ndis95Report(&state, NULL, "cannot find SYSTEM");
-        result = 1;
-    } else if (target) {
-        result = ndis95Apply(&state, target, mode, &why);
-        ndis95Report(&state, target, why);
-        result = hc95SingleExit(mode, result);
-    } else {
-        error = RegOpenKey(HKEY_LOCAL_MACHINE, hcNetClassKey, &state.root);
-        if (error == ERROR_SUCCESS) {
-            result = HcNdis95All(&list, mode);
-            RegCloseKey(state.root);
-        } else {
-            result = 0;
-            if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
-                ndis95Report(&state, NULL, "cannot open Net class");
-                result = mode == HC_95_INUSE ? 2 : 1;
-            }
-        }
-    }
-    ReleaseMutex(mutex);
-    CloseHandle(mutex);
-    return result;
-}
-
 static int adoptionApply(const HcAdopt *desc, const char *name, int release, int win2000);
-/* MODE: 0 adopt, 1 release, 2 settle (HcAdoptSettle), 3 settle of a
- * journaled release (HcAdoptSettle with RELEASE). */
-enum { ADOPTION_ADOPT, ADOPTION_RELEASE, ADOPTION_SETTLE, ADOPTION_SETTLE_RELEASE };
-static int adoptionCore(const HcAdopt *desc, const char *name, int mode, int win2000,
-                        const char *journalCopy, const char *journalId, int transaction,
-                        const char **whyOut);
-static int ndisIntend(void *context, const char *copyName, const char *copyId);
-static int ndis51TransactionTake(HANDLE *mutex, int win9x)
-{
-    DWORD wait;
-    int result;
-    /* Win9x has one namespace and does not accept the Global prefix. */
-    if (win9x) *mutex = CreateMutex(NULL, FALSE, N6_NET_MUTEX);
-    else *mutex = CreateMutex(NULL, FALSE, "Global\\WINWDM-NDIS51-Transaction");
-    if (!*mutex) return fail("ndis51 transaction mutex");
-    wait = WaitForSingleObject(*mutex, 60000);
-    if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED) return 0;
-    if (wait == WAIT_TIMEOUT) {
-        printf("ndis51: another NDIS 5.1 adoption or release is in progress\n");
-        result = 6;
-    } else result = fail("ndis51 wait for transaction mutex");
-    CloseHandle(*mutex);
-    return result;
-}
-
-static void ndis51TransactionDrop(HANDLE mutex)
-{
-    if (!mutex) return;
-    ReleaseMutex(mutex);
-    CloseHandle(mutex);
-}
-
-static int ndis51Devices(const char *name, int enable);
-static int ndis51Transact(int argc, char **argv);
-static int ndisJournalRead(void *context, HcNdis51Journal *j);
-
-/* Called under the transaction mutex: a standalone change must not touch
- * a service while the journal of an interrupted transaction is there. */
-static int ndis51PendingRefused(void)
-{
-    HcNdis51Journal j;
-    memset(&j, 0, sizeof(j));
-    if (ndisJournalRead(NULL, &j)) {
-        printf("ndis51: the recovery journal cannot be read; run HOSTCTL ndis51 transact recover\n");
-        return 1;
-    }
-    if (!*j.service && !*j.op && !*j.level && !*j.phase && !*j.copy && !*j.copyId && !*j.prior) return 0;
-    printf("ndis51: recovery is outstanding for %s; run HOSTCTL ndis51 transact recover first\n",
-           *j.service ? j.service : "an orphan journal value");
-    return 1;
-}
-
-/* The uninstaller holds this named mutex while it removes the kit; Windows
- * frees the name when the uninstaller ends. The Global prefix is invalid
- * on 9x and NT 4.0. Access denied can mean the uninstaller's mutex
- * exists under a different security descriptor. */
-static int ndis51RemovalActive(void)
-{
-    HANDLE marker = CreateMutex(NULL, FALSE, "Global\\WINWDM-NDIS51-Removal");
-    int active;
-    if (!marker) return GetLastError() == ERROR_ACCESS_DENIED;
-    active = GetLastError() == ERROR_ALREADY_EXISTS;
-    CloseHandle(marker);
-    return active;
-}
-
-static int ndis51RemovalRefused(void)
-{
-    if (!ndis51RemovalActive()) return 0;
-    printf("ndis51: the kit is being removed; nothing changed\n");
-    return 1;
-}
-
-static void ndis51Usage(void)
-{
-    printf("HOSTCTL ndis51 adopt SERVICE|NNNN  (inherits the kit's NDIS level)\n"
-           "HOSTCTL ndis51 release SERVICE|NNNN  (clears the adapter override)\n"
-           "HOSTCTL ndis51 version SERVICE|NNNN 0|1  (override to 5.0 or 5.1 while adopted)\n"
-           "HOSTCTL ndis51 devices SERVICE disable|enable\n"
-           "HOSTCTL ndis51 inuse\n"
-           "HOSTCTL ndis51 oldstub\n"
-           "HOSTCTL ndis51 native [FILE]\n"
-           "HOSTCTL ndis51 transact recover [level 0|1]\n"
-           "HOSTCTL ndis51 transact adopt SERVICE [0|1] [level 0|1]\n"
-           "  level: the machine-wide NDIS level, set under the lock once recovery succeeds;\n"
-           "         an adoption that does not take place puts the earlier one back\n"
-           "HOSTCTL ndis51 transact release SERVICE\n"
-           "HOSTCTL ndis51 transact version SERVICE 0|1\n"
-           "HOSTCTL ndis51 transact uninstall\n"
-           "HOSTCTL ndis51 transact scan\n"
-           "transact exits: 0 done, 1 failed, 2 usage or unsupported system,\n"
-           "                3 (adopt) USBD.SYS missing, adoption skipped,\n"
-           "                4 recovery outstanding, 5 another service recorded, 6 lock timeout,\n"
-           "                7 a miniport is still adopted or the services could not be read,\n"
-           "                  or (scan) the lock failed other than by a timeout,\n"
-           "                8 (release, uninstall on Windows 2000) a released miniport would lack an import,\n"
-           "                9 whether it would bind could not be established\n");
-}
-
-static int ndis51(int argc, char **argv)
-{
-    DWORD version, ntVersion;
-    int release, win2000, win9x, result;
-    HANDLE transaction;
-    version = GetVersion();
-    win9x = (version & 0x80000000UL) != 0;
-    if (argc == 3 && !stricmp(argv[2], "inuse")) return ndis51InUse();
-    if (argc == 3 && !stricmp(argv[2], "oldstub")) return ndis51OldStub();
-    if ((argc == 3 || argc == 4) && !stricmp(argv[2], "native")) return ndis51Native(argc == 4 ? argv[3] : NULL);
-    if (argc >= 3 && !stricmp(argv[2], "transact")) return ndis51Transact(argc, argv);
-    if (argc == 5 && !stricmp(argv[2], "version")) {
-        if (ndis51TransactionTake(&transaction, win9x)) return 1;
-        if (!win9x && (ndis51RemovalRefused() || ndis51PendingRefused())) {
-            ndis51TransactionDrop(transaction);
-            return 1;
-        }
-        result = ndis51Version(argv[3], argv[4]);
-        ndis51TransactionDrop(transaction);
-        return result;
-    }
-    if (argc == 5 && !stricmp(argv[2], "devices") &&
-        (!stricmp(argv[4], "disable") || !stricmp(argv[4], "enable"))) {
-        if ((version & 0x8000ffffUL) != 5) {
-            printf("ndis51 devices is for Windows 2000 only\n");
-            return 2;
-        }
-        if (ndis51TransactionTake(&transaction, 0)) return 1;
-        if (ndis51RemovalRefused() || ndis51PendingRefused()) {
-            ndis51TransactionDrop(transaction);
-            return 1;
-        }
-        result = ndis51Devices(argv[3], !stricmp(argv[4], "enable"));
-        ndis51TransactionDrop(transaction);
-        return result;
-    }
-    if (argc != 4 || (stricmp(argv[2], "adopt") && stricmp(argv[2], "release"))) {
-        ndis51Usage();
-        return 2;
-    }
-    release = !stricmp(argv[2], "release");
-    ntVersion = version & 0xffffUL;
-    win2000 = ntVersion == 5;
-    if (!win9x && !win2000 && !(release && (ntVersion == 0x0105 || ntVersion == 0x0205))) {
-        printf("ndis51 adopt is for Windows 2000 only, release for Windows 2000, XP and Server 2003\n");
-        return 2;
-    }
-    if (!win9x && (!argv[3][0] || strchr(argv[3], '\\') || strchr(argv[3], '/') || strlen(argv[3]) > 400)) {
-        printf("ndis51: invalid service name\n"); return 1;
-    }
-    if (!release && HcHostServiceRefused(argv[3], version)) {
-        printf("ndis51 adopt: " HC_HOST_SERVICE_REFUSAL);
-        return 2;
-    }
-    if (ndis51TransactionTake(&transaction, win9x)) return 1;
-    /* 9x keeps no journal and no removal marker. */
-    if (!win9x && (ndis51RemovalRefused() || ndis51PendingRefused())) {
-        ndis51TransactionDrop(transaction);
-        return 1;
-    }
-    /* A released miniport is loaded by Windows 2000 itself: one whose saved
-     * original imports a name the system lacks, and which the system would
-     * load, stays adopted (record 0044, section 3.8). */
-    if (release && win2000) {
-        result = ndis51NativeRelease(argv[3]);
-        if (result) {
-            ndis51TransactionDrop(transaction);
-            return result;
-        }
-    }
-    result = win9x ? ndis51Net(argv[3], release) :
-                     adoptionApply(&HcNdis51Desc, argv[3], release, win2000);
-    ndis51TransactionDrop(transaction);
-    return result;
-}
-
 /* XP (NT 5.1), Server 2003/XP x64 (5.2) and Vista (6.0) use these stubs.
  * Windows 2000 uses WKW120; Windows 7 and later are outside record 0088. */
 static int wdm600System(void)
@@ -1586,8 +506,8 @@ static int wdm600System(void)
 
 /* HOSTCTL wdm120 inuse: whether any service under System\CurrentControlSet\Services
  * is still adopted through the WDM 1.20 loader stubs (record 0039, section
- * 3.2). Exit 0 when none is left, 1 when one or more remain (each name
- * printed), 2 when a key or value could not be read. */
+ * 3.2). Exit 0 when none is left, 1 when one or more remain (one name
+ * per line), 2 when the list is unreadable or too long. */
 static int wdm120InUse(void)
 {
     InuseKeys keys;
@@ -1611,7 +531,15 @@ static int wdm120InUse(void)
     result = wdm600System() ? HcWdm600InUse(&ops, names, sizeof(names), what, sizeof(what))
                             : HcWdm120InUse(&ops, names, sizeof(names), what, sizeof(what));
     RegCloseKey(keys.services);
-    if (result == HC_INUSE_FOUND) printf("wdm120 inuse: adopted driver(s): %s\n", names);
+    if (result == HC_INUSE_FOUND) {
+        char *name = names, *end;
+        printf("wdm120 inuse: adopted driver(s):\n");
+        while ((end = strchr(name, '\n')) != NULL) {
+            *end = 0;
+            printf("wdm120 inuse:   %s\n", name);
+            name = end + 1;
+        }
+    }
     else if (result == HC_INUSE_UNREADABLE) printf("wdm120 inuse: %s\n", what);
     else printf("wdm120 inuse: no adopted driver remains\n");
     return result;
@@ -1869,114 +797,10 @@ static int wksCopyRemove(void *context, const char *path)
     return removeHeldStub(path, 0);
 }
 
-/* The stream of a stub copy that holds its ownership token: sixteen
- * lowercase hex digits, written once when the copy is made. */
-#define STUB_TOKEN_STREAM ":WKN51OWN"
-
-/* The ownership token the stream of the file at PATH holds, into TOKEN:
- * 1 read, 0 none (no such stream, a volume with no streams, or anything
- * but a token in it). The caller holds the file itself open with delete
- * rights and shares nothing; NTFS refuses a stream open that does not
- * share read, write and delete beside such a handle (sharing violation),
- * so the stream is opened sharing all three. The file's own data stream
- * stays unshared through its handle. */
-static int stubTokenRead(const char *path, char token[17])
-{
-    char name[HC_PATH_CAP + sizeof(STUB_TOKEN_STREAM)], data[18];
-    DWORD got = 0;
-    HANDLE stream;
-    int readOk;
-    if (strlen(path) >= HC_PATH_CAP) return 0;
-    strcpy(name, path);
-    strcat(name, STUB_TOKEN_STREAM);
-    stream = CreateFile(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                        OPEN_EXISTING, 0, NULL);
-    if (stream == INVALID_HANDLE_VALUE) return 0;
-    readOk = ReadFile(stream, data, sizeof(data), &got, NULL) && got == 16;
-    CloseHandle(stream);
-    data[16] = 0;
-    if (!readOk || !hcIdentityHex(data, 16)) return 0;
-    memcpy(token, data, 17);
-    return 1;
-}
-
-/* A new ownership token: RtlGenRandom (SystemFunction036 of ADVAPI32, not
- * on every system), else a mix of the tick count, the performance counter,
- * the process id and SEED, the copy's identity text. */
-static void stubTokenNew(const char *seed, char token[17])
-{
-    typedef BOOLEAN (WINAPI *GenRandom)(PVOID, ULONG);
-    typedef BOOL (WINAPI *PerfCounter)(LARGE_INTEGER *);
-    typedef DWORD (WINAPI *ProcessId)(void);
-    HMODULE advapi = GetModuleHandle("ADVAPI32.DLL"), kernel = GetModuleHandle("KERNEL32.DLL");
-    GenRandom genRandom = advapi ? (GenRandom)GetProcAddress(advapi, "SystemFunction036") : NULL;
-    unsigned char bytes[8];
-    unsigned long word[2];
-    int i;
-    if (genRandom && genRandom(bytes, sizeof(bytes))) {
-        word[0] = (unsigned long)bytes[0] << 24 | (unsigned long)bytes[1] << 16 | (unsigned long)bytes[2] << 8 | bytes[3];
-        word[1] = (unsigned long)bytes[4] << 24 | (unsigned long)bytes[5] << 16 | (unsigned long)bytes[6] << 8 | bytes[7];
-    } else {
-        PerfCounter perfCounter = kernel ? (PerfCounter)GetProcAddress(kernel, "QueryPerformanceCounter") : NULL;
-        ProcessId processId = kernel ? (ProcessId)GetProcAddress(kernel, "GetCurrentProcessId") : NULL;
-        DWORD counter[2];   /* a LARGE_INTEGER: low part, then high part */
-        unsigned long mix[4];
-        const unsigned char *p;
-        counter[0] = counter[1] = 0;
-        if (perfCounter) perfCounter((LARGE_INTEGER *)counter);
-        mix[0] = GetTickCount();
-        mix[1] = counter[0];
-        mix[2] = counter[1];
-        mix[3] = processId ? processId() : 0;
-        word[0] = 2166136261UL;
-        word[1] = 0x9E3779B9UL;
-        for (i = 0; i < 16; ++i) {
-            unsigned long b = (mix[i / 4] >> (8 * (i % 4))) & 0xFFUL;
-            word[0] = ((word[0] ^ b) * 16777619UL) & 0xFFFFFFFFUL;
-            word[1] = ((word[1] ^ b) * 2246822519UL + 374761393UL) & 0xFFFFFFFFUL;
-        }
-        for (p = (const unsigned char *)seed; *p; ++p) {
-            word[0] = ((word[0] ^ *p) * 16777619UL) & 0xFFFFFFFFUL;
-            word[1] = ((word[1] ^ *p) * 2246822519UL + 374761393UL) & 0xFFFFFFFFUL;
-        }
-    }
-    sprintf(token, "%08lx%08lx", word[0] & 0xFFFFFFFFUL, word[1] & 0xFFFFFFFFUL);
-}
-
-/* Writes TOKEN into the new stream of the copy at PATH, made only where
- * none is, sharing read, write and delete as stubTokenRead says, beside the
- * copy's own unshared handle. 1 written; 0 the stream could not be made (a
- * volume that holds no stream, FAT, refuses it), ERROR the reason; -1 the
- * write failed, and the stream is taken away again. */
-static int stubTokenWrite(const char *path, const char token[17], DWORD *error)
-{
-    char name[HC_PATH_CAP + sizeof(STUB_TOKEN_STREAM)];
-    DWORD put = 0;
-    HANDLE stream;
-    int written;
-    *error = ERROR_FILENAME_EXCED_RANGE;
-    if (strlen(path) >= HC_PATH_CAP) return 0;
-    strcpy(name, path);
-    strcat(name, STUB_TOKEN_STREAM);
-    stream = CreateFile(name, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (stream == INVALID_HANDLE_VALUE) {
-        *error = GetLastError();
-        return 0;
-    }
-    written = WriteFile(stream, token, 16, &put, NULL) && put == 16 && FlushFileBuffers(stream);
-    *error = written ? ERROR_SUCCESS : GetLastError();
-    CloseHandle(stream);
-    if (!written) DeleteFile(name);
-    return written ? 1 : -1;
-}
-
-/* The identity text of FILE, open as PATH, read from its start
- * (hcIdentityText): its size, the two content hashes, its volume serial
- * number and its file index, then the ownership token its stream holds,
- * read while FILE is held, if it holds one. 1 read, 2 read but the file has
+/* A stub copy fingerprint (hcIdentityText): its size, the two content hashes, its volume serial
+ * number and its file index. 1 read, 2 read but the file has
  * more than one link, -1 unreadable. */
-static int stubFingerprint(HANDLE file, const char *path, char *out, int cap)
+static int stubFingerprint(HANDLE file, char *out, int cap)
 {
     typedef BOOL (WINAPI *GetFileInfo)(HANDLE, LPBY_HANDLE_FILE_INFORMATION);
     GetFileInfo getInfo = (GetFileInfo)GetProcAddress(GetModuleHandle("KERNEL32.DLL"), "GetFileInformationByHandle");
@@ -1984,7 +808,7 @@ static int stubFingerprint(HANDLE file, const char *path, char *out, int cap)
     unsigned char data[4096];
     unsigned long fnv = 2166136261UL, second = 0;
     DWORD size, high = 0, total = 0, got, i;
-    char identity[HC_IDENTITY_CAP], token[17];
+    char identity[HC_IDENTITY_CAP];
     int length;
     if (!getInfo || !getInfo(file, &info) || SetFilePointer(file, 0, NULL, FILE_BEGIN) != 0) return -1;
     size = GetFileSize(file, &high);
@@ -1994,7 +818,6 @@ static int stubFingerprint(HANDLE file, const char *path, char *out, int cap)
             if (total != size) return -1;
             length = sprintf(identity, "%lu-%08lx-%08lx-%08lx-%08lx%08lx", (unsigned long)size, fnv, second,
                              info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow);
-            if (stubTokenRead(path, token)) length += sprintf(identity + length, "-%s", token);
             if (length >= cap) return -1;
             memcpy(out, identity, length + 1);
             return info.nNumberOfLinks > 1 ? 2 : 1;
@@ -2010,16 +833,16 @@ static int stubFingerprint(HANDLE file, const char *path, char *out, int cap)
 }
 
 /* The adoption's copy (HcAdoption's copy): TO is made only where no file
- * is (CREATE_NEW), shared with no other open, filled from FROM, with
- * WITHTOKEN (NDIS 5.1) given a new ownership token in its stream, and read back
+ * is (CREATE_NEW), shared with no other open, filled from FROM and read back
  * through the same handle, which stays held so that the commit keeps and
  * the rollback deletes (copyRemove) the very file this run made. */
-static int stubCopyMake(const char *from, const char *to, char *id, int cap, int withToken)
+static int stubCopyPlain(void *context, const char *from, const char *to, char *id, int cap)
 {
     unsigned char data[4096];
     DWORD got, put;
     HANDLE source, file;
     int copied = 1;
+    (void)context;
     stubHeldClose();
     source = CreateFile(from, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (source == INVALID_HANDLE_VALUE) return 0;
@@ -2042,55 +865,8 @@ static int stubCopyMake(const char *from, const char *to, char *id, int cap, int
         }
     }
     CloseHandle(source);
-    /* A WDM 1.20 copy (record 0039) gets no stream; the core records its
-     * content part alone. */
-    if (copied && !withToken) return stubFingerprint(file, to, id, cap) == 1 ? 1 : copyRemove(NULL, to) ? 0 : -1;
-    if (copied && stubFingerprint(file, to, id, cap) == 1) {
-        char token[17];
-        DWORD error;
-        int written;
-        stubTokenNew(id, token);
-        written = stubTokenWrite(to, token, &error);
-        if (stubFingerprint(file, to, id, cap) == 1) {
-            /* The read back decides with the write (HcStubTokenOutcome): the
-             * token this run wrote and read back makes the copy the kit's
-             * own. A copy with no token is kept and works, but is never
-             * deleted automatically (hcIdentityHasToken); a token read back
-             * after a failed write, or any other token, is not proof, and
-             * the copy is removed. */
-            int mine = HcStubTokenOutcome(written, hcIdentityTokenIs(id, token));
-            if (mine > 0) return 1;
-            if (mine == 0) {
-                if (written == 0)
-                    printf("%s: no ownership token, as the volume holds no streams or refused one (error %lu); "
-                           "this copy will not be deleted automatically\n", to, (unsigned long)error);
-                else if (written < 0)
-                    printf("%s: the ownership token could not be written (error %lu); "
-                           "this copy will not be deleted automatically\n", to, (unsigned long)error);
-                else
-                    printf("%s: the ownership token could not be read back; "
-                           "this copy will not be deleted automatically\n", to);
-                return 1;
-            }
-            printf("%s: the ownership token read back is not one this run wrote and kept; "
-                   "the copy is removed and the adoption refused\n", to);
-        }
-    }
+    if (copied && stubFingerprint(file, id, cap) == 1) return 1;
     return copyRemove(NULL, to) ? 0 : -1;
-}
-
-/* The NDIS 5.1 copy, with its ownership token (record 0044). */
-static int stubCopyNew(void *context, const char *from, const char *to, char *id, int cap)
-{
-    (void)context;
-    return stubCopyMake(from, to, id, cap, 1);
-}
-
-/* The WDM 1.20 copy, with no stream (record 0039). */
-static int stubCopyPlain(void *context, const char *from, const char *to, char *id, int cap)
-{
-    (void)context;
-    return stubCopyMake(from, to, id, cap, 0);
 }
 
 /* A WOW64 HOSTCTL must use the native Drivers directory even on XP x64,
@@ -2140,11 +916,17 @@ static int wksNativeDrivers(WksNativeFs *fs, char drivers[MAX_PATH], unsigned *m
     return 0;
 }
 
+int HcReadDriverImports(HC_IMPORT_READ read, void *context, ULONG size,
+                        const char *module, unsigned machine)
+{
+    return hcReadWks600Imports(read, context, size, module, machine);
+}
+
 static int wksDriverImports(void *context, const char *path, const char *module)
 {
     const AdoptionKeys *keys = (const AdoptionKeys *)context;
     unsigned long size;
-    unsigned char *data = readWholeFile(path, &size, NULL);
+    unsigned char *data = readWholeFile(path, &size);
     int result = data ? HcWks600Imports(data, size, module, keys->machine) : -1;
     free(data);
     return result;
@@ -2154,7 +936,7 @@ static int wksDriverClassify(void *context, const char *path, int *usb, char *fo
 {
     const AdoptionKeys *keys = (const AdoptionKeys *)context;
     unsigned long size;
-    unsigned char *data = readWholeFile(path, &size, NULL);
+    unsigned char *data = readWholeFile(path, &size);
     int result = data ? HcWks600Classify(data, size, keys->machine, usb, foreign) : -1;
     free(data);
     return result;
@@ -2209,7 +991,7 @@ static int wksCopyNew(void *context, const char *from, const char *to, char *id,
     unsigned char *data;
     int copied;
     if (strlen(to) >= MAX_PATH) return 0;
-    data = readWholeFile(from, &size, NULL);
+    data = readWholeFile(from, &size);
     if (!data) return 0;
     if (!hcWks600Template(data, size, hcPathLeaf(from), keys->machine)) {
         free(data);
@@ -2229,6 +1011,7 @@ static int wksCopyNew(void *context, const char *from, const char *to, char *id,
     return wksCopyRemove(NULL, to) ? 0 : -1;
 }
 
+/* A stale copy record still reserves the name even if its file is missing. */
 static int stubValueTaken(HKEY parameters, const char *value, const char *name)
 {
     char copy[HC_VALUE_CAP + 1];
@@ -2259,7 +1042,7 @@ static int stubTaken(void *context, const char *name)
         result = inuseOpenParameters(&keys);
         if (result == 1) {
             result = stubValueTaken(keys.parameters, HcWdm120Desc.copyValue, name);
-            if (!result) result = stubValueTaken(keys.parameters, HcNdis51Desc.copyValue, name);
+            if (!result) result = stubValueTaken(keys.parameters, "WkNdis51StubCopy", name);
         }
         inuseCloseKeys(&keys);
         if (result != 0) break;
@@ -2286,7 +1069,7 @@ static int wksCopyTaken(void *context, const char *name)
         if (hcSame(adoption->serviceName, service)) continue;
         result = inuseOpenService(&keys, service);
         if (result < 0) break;
-        result = adoptionQueryValue(keys.service, "ImagePath", &path, NULL);
+        result = adoptionQueryValue(keys.service, "ImagePath", &path);
         path.present = result == 1;
         if (result == 1)
             result = hcString(&path) && hcSame(hcPathLeaf((const char *)path.data), name);
@@ -2294,7 +1077,7 @@ static int wksCopyTaken(void *context, const char *name)
             result = inuseOpenParameters(&keys);
             if (result == 1) {
                 result = stubValueTaken(keys.parameters, HcWdm600Desc.copyValue, name);
-                if (!result) result = stubValueTaken(keys.parameters, HcNdis51Desc.copyValue, name);
+                if (!result) result = stubValueTaken(keys.parameters, "WkNdis51StubCopy", name);
             }
         }
         inuseCloseKeys(&keys);
@@ -2311,18 +1094,16 @@ static int stubIdentity(void *context, const char *path, char *out, int cap, int
     (void)context;
     /* The copy this run made answers through the handle that made it. */
     if (stubHeldFile != INVALID_HANDLE_VALUE && !stricmp(stubHeldPath, path))
-        return stubFingerprint(stubHeldFile, path, out, cap);
+        return stubFingerprint(stubHeldFile, out, cap);
     stubHeldClose();
     /* A removal that follows needs delete rights, and other opens excluded
-     * from the fingerprint through the deletion; a read alone (settle on XP
-     * and 2003) asks for reading only, so a copy whose ACL denies delete
-     * still reads. */
+     * from the fingerprint through the deletion. */
     file = CreateFile(path, remove ? GENERIC_READ | DELETE | FILE_WRITE_ATTRIBUTES : GENERIC_READ,
                       remove ? 0 : FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) return stubNotFound(GetLastError()) ? 0 : -1;
-    result = stubFingerprint(file, path, out, cap);
+    result = stubFingerprint(file, out, cap);
     /* Held for a removal also with a second link: WDM 1.20 removes by
-     * content (record 0039), NDIS 5.1 never removes such a file. */
+     * content (record 0039). */
     if (result > 0 && remove) {
         stubHeldFile = file;
         strcpy(stubHeldPath, path);
@@ -2354,273 +1135,8 @@ static int serviceStopped(void *context, const char *service)
     return result;
 }
 
-/* Net class GUID from devguid.h. The CM calls use the cfgmgr32.h ABI:
- * DEVINST and CONFIGRET are DWORDs, MAX_DEVICE_ID_LEN is 200, and
- * CM_DISABLE_UI_NOT_OK is 4. Resolve the calls to keep the NT 3.1 imports. */
-typedef HDEVINFO (WINAPI *NdisGetClass)(const GUID *, PCSTR, HWND, DWORD);
-typedef BOOL (WINAPI *NdisEnumDevice)(HDEVINFO, DWORD, PSP_DEVINFO_DATA);
-typedef BOOL (WINAPI *NdisGetProperty)(HDEVINFO, PSP_DEVINFO_DATA, DWORD, PDWORD, PBYTE, DWORD, PDWORD);
-typedef BOOL (WINAPI *NdisDestroyList)(HDEVINFO);
-typedef DWORD (WINAPI *NdisCmStatus)(PULONG, PULONG, DWORD, ULONG);
-typedef DWORD (WINAPI *NdisCmGetId)(DWORD, PSTR, ULONG, ULONG);
-typedef DWORD (WINAPI *NdisCmLocate)(PDWORD, PSTR, ULONG);
-typedef DWORD (WINAPI *NdisCmChange)(DWORD, ULONG);
-typedef int (WINAPI *NdisCompare)(LPCSTR, LPCSTR);
-
-typedef struct {
-    const char *service;
-    char parameters[512];
-    HDEVINFO list;
-    SP_DEVINFO_DATA device;
-    NdisGetClass getClass;
-    NdisEnumDevice next;
-    NdisGetProperty property;
-    NdisCmStatus status;
-    NdisCmGetId id;
-    NdisCmLocate locate;
-    NdisCmChange disable, enable;
-} NdisDevices;
-
-static unsigned long ndisDeviceNext(void *context, unsigned long index, char *service, int *found)
-{
-    static const GUID net = { 0x4d36e972, 0xe325, 0x11ce, { 0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18 } };
-    NdisDevices *d = context;
-    NdisGetClass getClass = d->getClass;
-    DWORD type, length, error;
-    *found = 0;
-    if (d->list == INVALID_HANDLE_VALUE) {
-        d->list = getClass(&net, NULL, NULL, DIGCF_PRESENT);
-        if (d->list == INVALID_HANDLE_VALUE) return GetLastError();
-    }
-    d->device.cbSize = sizeof(d->device);
-    if (!d->next(d->list, index, &d->device)) {
-        error = GetLastError();
-        return error == ERROR_NO_MORE_ITEMS ? 0 : error;
-    }
-    *found = 1;
-    service[0] = 0;
-    if (!d->property(d->list, &d->device, SPDRP_SERVICE, &type, (BYTE *)service,
-                     HC_NDIS51_SERVICE_CAP, &length)) {
-        error = GetLastError();
-        /* No service, or a name longer than any accepted service name. */
-        if (error != ERROR_INVALID_DATA && error != ERROR_INSUFFICIENT_BUFFER) return error;
-        service[0] = 0;
-    } else if (type != REG_SZ || !length || length > HC_NDIS51_SERVICE_CAP || service[length - 1]) {
-        return ERROR_INVALID_DATA;
-    }
-    return 0;
-}
-
-static DWORD ndisDeviceDisabled(NdisDevices *d, DWORD node, int *disabled)
-{
-    ULONG status, problem;
-    DWORD error = d->status(&status, &problem, node, 0);
-    if (!error) *disabled = (status & DN_HAS_PROBLEM) && problem == CM_PROB_DISABLED;
-    return error;
-}
-
-static unsigned long ndisDeviceIdentify(void *context, char *id, int *disabled)
-{
-    NdisDevices *d = context;
-    DWORD error = ndisDeviceDisabled(d, d->device.DevInst, disabled);
-    if (error) return error;
-    error = d->id(d->device.DevInst, id, HC_NDIS51_ID_CAP + 1, 0);
-    id[HC_NDIS51_ID_CAP] = 0;
-    if (!error && strlen(id) >= HC_NDIS51_ID_CAP) return ERROR_INVALID_DATA;
-    return error;
-}
-
-static unsigned long ndisDeviceDisable(void *context)
-{
-    NdisDevices *d = context;
-    return d->disable(d->device.DevInst, 4); /* CM_DISABLE_UI_NOT_OK */
-}
-
-static unsigned long ndisDeviceEnable(void *context, char *id, int *gone)
-{
-    NdisDevices *d = context;
-    DWORD node, error = d->locate(&node, id, 0); /* CM_LOCATE_DEVNODE_NORMAL */
-    int disabled;
-    *gone = 0;
-    if (error == 0x0d) { /* CR_NO_SUCH_DEVNODE */
-        error = d->locate(&node, id, 1); /* CM_LOCATE_DEVNODE_PHANTOM */
-        if (!error) {
-            printf("%s is not present; plug it in and run enable again\n", id);
-            return 0x0d;
-        }
-        if (error == 0x0d) *gone = 1;
-        return error;
-    }
-    if (error) return error;
-    error = ndisDeviceDisabled(d, node, &disabled);
-    if (error) return error;
-    if (!disabled) return 0;
-    return d->enable(node, 0);
-}
-
-static const char ndisDisabledValue[] = "WkNdis51Disabled";
-
-static unsigned long ndisDeviceRead(void *context, char **ids, size_t *size)
-{
-    NdisDevices *d = context;
-    HKEY key;
-    DWORD type, length;
-    LONG error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, d->parameters, 0, KEY_QUERY_VALUE, &key);
-    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return 0;
-    if (error != ERROR_SUCCESS) return error;
-    error = RegQueryValueEx(key, ndisDisabledValue, NULL, &type, NULL, &length);
-    if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
-    else if (error == ERROR_SUCCESS) {
-        if (type != REG_MULTI_SZ || !length) error = ERROR_INVALID_DATA;
-        else if (!(*ids = malloc(length))) error = ERROR_NOT_ENOUGH_MEMORY;
-        else {
-            error = RegQueryValueEx(key, ndisDisabledValue, NULL, &type, (BYTE *)*ids, &length);
-            if (error == ERROR_SUCCESS && (type != REG_MULTI_SZ || !length)) error = ERROR_INVALID_DATA;
-            if (error == ERROR_SUCCESS) *size = length;
-        }
-    }
-    RegCloseKey(key);
-    return error;
-}
-
-static unsigned long ndisDeviceWrite(void *context, const char *ids, size_t size)
-{
-    NdisDevices *d = context;
-    HKEY key, service;
-    char path[512];
-    DWORD access = KEY_SET_VALUE | KEY_QUERY_VALUE; /* RegFlushKey requires query access. */
-    LONG error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, d->parameters, 0, access, &key);
-    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
-        if (!size) return 0;
-        sprintf(path, "System\\CurrentControlSet\\Services\\%s", d->service);
-        error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, path, 0, KEY_CREATE_SUB_KEY, &service);
-        if (error != ERROR_SUCCESS) return error;
-        error = RegCreateKeyEx(service, "Parameters", 0, NULL, REG_OPTION_NON_VOLATILE,
-                               access, NULL, &key, NULL);
-        RegCloseKey(service);
-    }
-    if (error != ERROR_SUCCESS) return error;
-    if (size) error = RegSetValueEx(key, ndisDisabledValue, 0, REG_MULTI_SZ, (const BYTE *)ids, (DWORD)size);
-    else {
-        error = RegDeleteValue(key, ndisDisabledValue);
-        if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
-    }
-    if (error == ERROR_SUCCESS) error = RegFlushKey(key);
-    RegCloseKey(key);
-    return error;
-}
-
-static int ndisDeviceCompare(const char *a, const char *b)
-{
-    NdisCompare compare = (NdisCompare)GetProcAddress(GetModuleHandle("KERNEL32.DLL"), "lstrcmpiA");
-    return compare ? compare(a, b) : !hcSame(a, b);
-}
-
-static unsigned long ndisDeviceTicks(void *context)
-{
-    (void)context;
-    return GetTickCount();
-}
-
-static void ndisDeviceSleep(void *context, unsigned long delay)
-{
-    (void)context;
-    Sleep(delay);
-}
-
-/* Set by the transaction around its disable (HcNdis51DevicesKeep). */
-static int ndisKeepRecord;
-
-static int ndis51Devices(const char *name, int enable)
-{
-    NdisDevices devices;
-    HcNdis51DeviceOps ops = { NULL, ndisDeviceNext, ndisDeviceIdentify, ndisDeviceDisable, ndisDeviceEnable,
-                            ndisDeviceRead, ndisDeviceWrite, ndisDeviceCompare, serviceStopped,
-                            ndisDeviceTicks, ndisDeviceSleep };
-    HANDLE mutex;
-    HMODULE cfg = NULL, setup = NULL;
-    NdisDestroyList destroy = NULL;
-    DWORD wait;
-    int result = 1;
-    if (!HcNdis51VersionKey(devices.parameters, name, 0)) {
-        printf("ndis51: invalid service name\n");
-        return 1;
-    }
-    devices.service = name;
-    devices.list = INVALID_HANDLE_VALUE;
-    ops.context = &devices;
-    /* Two HOSTCTL processes must not overwrite each other's recovery record. */
-    mutex = CreateMutex(NULL, FALSE, "Global\\WINWDM-NDIS51-Devices");
-    if (!mutex) {
-        result = fail("ndis51 devices mutex");
-        goto done;
-    }
-    wait = WaitForSingleObject(mutex, 60000);
-    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
-        if (wait == WAIT_TIMEOUT)
-            printf("ndis51 devices %s: timed out waiting for the devices mutex\n", name);
-        else result = fail("ndis51 devices wait for mutex");
-        goto done;
-    }
-    cfg = LoadLibrary("CFGMGR32.DLL");
-    if (!cfg) {
-        result = fail("ndis51 devices load CFGMGR32.DLL");
-        goto unlock;
-    }
-    devices.status = (NdisCmStatus)GetProcAddress(cfg, "CM_Get_DevNode_Status");
-    devices.locate = (NdisCmLocate)GetProcAddress(cfg, "CM_Locate_DevNodeA");
-    devices.enable = (NdisCmChange)GetProcAddress(cfg, "CM_Enable_DevNode");
-    if (!devices.status || !devices.locate || !devices.enable) {
-        printf("ndis51 devices %s: Configuration Manager enable API unavailable\n", name);
-        goto unlock;
-    }
-    if (!enable) {
-        setup = LoadLibrary("SETUPAPI.DLL");
-        if (!setup) {
-            result = fail("ndis51 devices load SETUPAPI.DLL");
-            goto unlock;
-        }
-        devices.getClass = (NdisGetClass)GetProcAddress(setup, "SetupDiGetClassDevsA");
-        destroy = (NdisDestroyList)GetProcAddress(setup, "SetupDiDestroyDeviceInfoList");
-        devices.next = (NdisEnumDevice)GetProcAddress(setup, "SetupDiEnumDeviceInfo");
-        devices.property = (NdisGetProperty)GetProcAddress(setup, "SetupDiGetDeviceRegistryPropertyA");
-        devices.id = (NdisCmGetId)GetProcAddress(cfg, "CM_Get_Device_IDA");
-        devices.disable = (NdisCmChange)GetProcAddress(cfg, "CM_Disable_DevNode");
-        if (!devices.getClass || !destroy || !devices.next || !devices.property ||
-            !devices.id || !devices.disable) {
-            printf("ndis51 devices %s: SetupAPI or Configuration Manager disable API unavailable\n", name);
-            goto unlock;
-        }
-    }
-    result = HcNdis51DevicesKeep(&ops, name, enable, ndisKeepRecord);
-    if (devices.list != INVALID_HANDLE_VALUE) destroy(devices.list);
-unlock:
-    if (setup) FreeLibrary(setup);
-    if (cfg) FreeLibrary(cfg);
-    ReleaseMutex(mutex);
-done:
-    if (mutex) CloseHandle(mutex);
-    return result;
-}
-
-/* The standalone adopt and release: 0 done, 1 failed or refused, 3 an
- * adoption skipped as USBD.SYS is missing (HcAdoptExitCode). */
+/* Return the adoption result after releasing the service lock and kit mark. */
 static int adoptionApply(const HcAdopt *desc, const char *name, int release, int win2000)
-{
-    const char *why;
-    int core = adoptionCore(desc, name, release ? ADOPTION_RELEASE : ADOPTION_ADOPT, win2000, NULL, NULL, 0, &why);
-    return HcAdoptExitCode(core, why);
-}
-
-/* The core's own result (1, 0, -1; for MODE settle 1, 2, 0, -1), 0 when the
- * lock, the mark or a key cannot be had. TRANSACTION: an NDIS 5.1 transaction,
- * whose adoption records its stub copy name in the journal before making it
- * and the copy's identity before the service values; settle gets both.
- * WHYOUT, when given, receives the core's reason, or NULL when the core did
- * not run. */
-static int adoptionCore(const HcAdopt *desc, const char *name, int mode, int win2000,
-                        const char *journalCopy, const char *journalId, int transaction,
-                        const char **whyOut)
 {
     typedef SC_LOCK (WINAPI *LockDatabase)(SC_HANDLE);
     typedef BOOL (WINAPI *UnlockDatabase)(SC_LOCK);
@@ -2634,15 +1150,11 @@ static int adoptionCore(const HcAdopt *desc, const char *name, int mode, int win
     WksNativeFs fs = {0};
     HcAdoption ops = {0};
     char service[512], drivers[MAX_PATH];
-    const char *why;
+    const char *why = NULL;
     LONG r;
     UINT length;
-    int wdm120 = desc == &HcWdm120Desc;
-    int copySupported;
-    const char *command = wdm120 ? "wdm120" : "ndis51";
-    int release = mode == ADOPTION_RELEASE, coreResult = 0;
-    int settle = mode == ADOPTION_SETTLE || mode == ADOPTION_SETTLE_RELEASE;
-    if (whyOut) *whyOut = NULL;
+    int copySupported, coreResult = 0;
+    const char *command = "wdm120";
     /* Acquire the lock before opening the service key or making the WDM
      * kit's mark. The stopped check then excludes new SCM starts. */
     if (lockDatabase && unlockDatabase) {
@@ -2654,11 +1166,11 @@ static int adoptionCore(const HcAdopt *desc, const char *name, int mode, int win
         printf("%s %s: cannot lock the service database, error %lu; nothing changed\n",
                command, name, (unsigned long)error);
         if (scm) CloseServiceHandle(scm);
-        return 0;
+        return 1;
     }
     /* The mark serializes the service writes and rollback with setup and
      * the uninstaller's scan and deletes. */
-    if (wdm120) {
+    {
         int held = wdm120Take(&r);
         if (held != HC_MARK_MADE) {
             if (held == HC_MARK_TAKEN)
@@ -2676,15 +1188,7 @@ static int adoptionCore(const HcAdopt *desc, const char *name, int mode, int win
     strcpy(service, "System\\CurrentControlSet\\Services\\"); strcat(service, name);
     r = RegOpenKey(HKEY_LOCAL_MACHINE, service, &keys.service);
     if (r) {
-        if (settle && (r == ERROR_FILE_NOT_FOUND || r == ERROR_PATH_NOT_FOUND)) {
-            printf("%s %s: settle: the service no longer exists; nothing to settle\n", command, name);
-            if (journalCopy && *journalCopy)
-                printf("%s %s: delete %s from System32\\Drivers by hand if it is the kit's stub copy\n",
-                       command, name, journalCopy);
-            coreResult = 1;
-        } else {
-            printf("%s: cannot open service %s, error %ld\n", command, name, r);
-        }
+        printf("%s: cannot open service %s, error %ld\n", command, name, r);
         goto removeMark;
     }
     r = RegOpenKey(keys.service, "Parameters", &keys.parameters);
@@ -2693,7 +1197,7 @@ static int adoptionCore(const HcAdopt *desc, const char *name, int mode, int win
         goto closeService;
     }
     /* A release of an older WKW120 binding retains its existing scheme. */
-    if (wdm120 && !settle && wdm600System()) {
+    if (wdm600System()) {
         if (!release) keys.desc = &HcWdm600Desc;
         else {
             HcValue image = {0};
@@ -2730,16 +1234,13 @@ static int adoptionCore(const HcAdopt *desc, const char *name, int mode, int win
     }
     ops.context = &keys; ops.read = adoptionRead; ops.write = adoptionWrite;
     ops.imports = adoptionImports; ops.exists = adoptionStubExists;
-    ops.foreign = wdm120 ? adoptionForeign : NULL;
+    ops.foreign = adoptionForeign;
     ops.service = name; ops.stopped = serviceStopped;
-    /* Each WDM scheme owns its own copy names. WDM copies keep record
-     * 0039's content record. NDIS 5.1 copies carry an ownership token. */
     copySupported = win2000 || keys.desc == &HcWdm600LegacyDesc;
-    ops.copy = !copySupported ? NULL : keys.desc->strictCopy ? stubCopyNew : stubCopyPlain;
+    ops.copy = copySupported ? stubCopyPlain : NULL;
     ops.remove = copySupported ? copyRemove : NULL;
     ops.taken = copySupported ? stubTaken : NULL;
-    ops.identity = copySupported || settle ? stubIdentity : NULL;
-    ops.intend = transaction && !wdm120 && !settle ? ndisIntend : NULL;
+    ops.identity = copySupported ? stubIdentity : NULL;
     if (keys.desc->perService) {
         ops.wks600Classify = wksDriverClassify;
         ops.copy = wksCopyNew;
@@ -2747,12 +1248,7 @@ static int adoptionCore(const HcAdopt *desc, const char *name, int mode, int win
         ops.taken = wksCopyTaken;
         ops.identity = wksCopyIdentity;
     }
-    if (settle)
-        coreResult = HcAdoptSettle(&ops, desc, drivers, journalCopy ? journalCopy : "",
-                                   journalId ? journalId : "", mode == ADOPTION_SETTLE_RELEASE, &why);
-    else if (!wdm120)
-        coreResult = HcNdis51(&ops, drivers, release, &why);
-    else if (keys.desc == &HcWdm600LegacyDesc)
+    if (keys.desc == &HcWdm600LegacyDesc)
         coreResult = HcAdoptCore(&ops, keys.desc, drivers, release, &why);
     else
         coreResult = keys.desc == &HcWdm600Desc ? HcWdm600(&ops, drivers, release, &why)
@@ -2760,18 +1256,16 @@ static int adoptionCore(const HcAdopt *desc, const char *name, int mode, int win
     stubHeldClose();
     if (fs.revert && !fs.revert(fs.previous))
         printf("wdm120: cannot restore WOW64 file redirection\n");
-    free(keys.reportData);
     if (keys.parameters) RegCloseKey(keys.parameters);
     if (!coreResult && keys.madeParameters) {
         r = RegDeleteKey(keys.service, "Parameters");
         if (r) printf("%s: cannot remove new Parameters key, error %ld\n", command, r);
     }
-    printf("%s %s: %s%s\n", command, name, settle ? "settle: " : "", why);
-    if (whyOut) *whyOut = why;
+    printf("%s %s: %s\n", command, name, why);
 closeService:
     RegCloseKey(keys.service);
 removeMark:
-    if (wdm120) {
+    {
         r = RegDeleteKey(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY);
         if (r != ERROR_SUCCESS) {
             printf("wdm120: cannot take away the kit's mark, error %ld; delete the key HKEY_LOCAL_MACHINE\\%s with the registry editor\n",
@@ -2782,461 +1276,7 @@ removeMark:
 unlock:
     unlockDatabase(lock);
     CloseServiceHandle(scm);
-    return coreResult;
-}
-
-static const char ndisKitKey[] = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit";
-static const char *const ndisJournalValues[HC_N51_FIELDS] = {
-    "Ndis51PendingOp", "Ndis51PendingLevel", "Ndis51PendingPhase", "Ndis51PendingCopy", "Ndis51PendingCopyId",
-    "Ndis51Pending", "Ndis51PendingPrior"
-};
-static const char ndisOwnerValue[] = "Ndis51Service";
-
-static LONG ndisReadString(HKEY key, const char *value, char *buffer, DWORD capacity)
-{
-    DWORD type, size = capacity;
-    LONG error = RegQueryValueEx(key, value, NULL, &type, (BYTE *)buffer, &size);
-    if (error == ERROR_FILE_NOT_FOUND) buffer[0] = 0;
-    if (error == ERROR_SUCCESS &&
-        (type != REG_SZ || !size || size > capacity || buffer[size - 1] || strlen(buffer) + 1 != size))
-        error = ERROR_INVALID_DATA;
-    return error;
-}
-
-static int ndisMissing(LONG error)
-{
-    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
-}
-
-/* Every field is read whether or not Pending is there, so that recovery
- * can clear what a stop left before Pending was written or after it went. */
-static int ndisJournalRead(void *context, HcNdis51Journal *j)
-{
-    HKEY key;
-    char *values[HC_N51_FIELDS];
-    DWORD capacity[HC_N51_FIELDS];
-    int i;
-    LONG error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, ndisKitKey, 0, KEY_QUERY_VALUE, &key);
-    int allowEmptyOp = context && *(const int *)context;
-    if (ndisMissing(error)) return 0;
-    values[HC_N51_OP] = j->op; capacity[HC_N51_OP] = sizeof(j->op);
-    values[HC_N51_LEVEL] = j->level; capacity[HC_N51_LEVEL] = sizeof(j->level);
-    values[HC_N51_PHASE] = j->phase; capacity[HC_N51_PHASE] = sizeof(j->phase);
-    values[HC_N51_COPY] = j->copy; capacity[HC_N51_COPY] = sizeof(j->copy);
-    values[HC_N51_COPY_ID] = j->copyId; capacity[HC_N51_COPY_ID] = sizeof(j->copyId);
-    values[HC_N51_PENDING] = j->service; capacity[HC_N51_PENDING] = sizeof(j->service);
-    values[HC_N51_PRIOR] = j->prior; capacity[HC_N51_PRIOR] = sizeof(j->prior);
-    if (error == ERROR_SUCCESS) {
-        for (i = 0; i < HC_N51_FIELDS && error == ERROR_SUCCESS; ++i) {
-            error = ndisReadString(key, ndisJournalValues[i], values[i], capacity[i]);
-            if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
-            else if (error != ERROR_SUCCESS) values[i][0] = 0;
-            /* Recovery requires a present operation value to name one. */
-            else if (i == HC_N51_OP && !allowEmptyOp && !*j->op) error = ERROR_INVALID_DATA;
-            /* A present but empty service or rollback record would read as
-             * absent (no journal, or a committed level): malformed instead. */
-            else if (!HcNdis51JournalValueValid(i, values[i])) error = ERROR_INVALID_DATA;
-        }
-        RegCloseKey(key);
-    }
-    if (error != ERROR_SUCCESS)
-        printf("ndis51 transact %s: cannot read the journal, error %ld\n", j->service, error);
-    return error != ERROR_SUCCESS;
-}
-
-static LONG ndisKitWrite(const char *value, const char *data)
-{
-    HKEY key;
-    DWORD access = KEY_SET_VALUE | KEY_QUERY_VALUE;
-    LONG error;
-    if (data)
-        error = RegCreateKeyEx(HKEY_LOCAL_MACHINE, ndisKitKey, 0, NULL, REG_OPTION_NON_VOLATILE,
-                               access, NULL, &key, NULL);
-    else
-        error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, ndisKitKey, 0, access, &key);
-    if (!data && ndisMissing(error)) return ERROR_SUCCESS;
-    if (error != ERROR_SUCCESS) return error;
-    if (data)
-        error = RegSetValueEx(key, value, 0, REG_SZ, (const BYTE *)data, (DWORD)strlen(data) + 1);
-    else {
-        error = RegDeleteValue(key, value);
-        if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
-    }
-    if (error == ERROR_SUCCESS) error = RegFlushKey(key);
-    RegCloseKey(key);
-    return error;
-}
-
-static int ndisJournalWrite(void *context, int field, const char *value)
-{
-    LONG error = ndisKitWrite(ndisJournalValues[field], value);
-    (void)context;
-    if (error != ERROR_SUCCESS)
-        printf("ndis51 transact: cannot %s %s, error %ld\n",
-               value ? "write" : "delete", ndisJournalValues[field], error);
-    return error != ERROR_SUCCESS;
-}
-
-/* The apply's hook: the stub copy name goes into the journal before the
- * copy is made or deleted, its identity (COPYID) once it is verified and
- * before any service value changes. */
-static int ndisIntend(void *context, const char *copyName, const char *copyId)
-{
-    int field = copyId ? HC_N51_COPY_ID : HC_N51_COPY;
-    const char *data = copyId ? copyId : copyName;
-    LONG error = ndisKitWrite(ndisJournalValues[field], data);
-    (void)context;
-    printf("ndis51 transact: write %s %s, result %ld\n", ndisJournalValues[field], data, error);
-    return error == ERROR_SUCCESS;
-}
-
-static int ndisOwnerRead(void *context, char *owner)
-{
-    HKEY key;
-    LONG error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, ndisKitKey, 0, KEY_QUERY_VALUE, &key);
-    (void)context;
-    *owner = 0;
-    if (error == ERROR_SUCCESS) {
-        error = ndisReadString(key, ndisOwnerValue, owner, HC_NDIS51_SERVICE_CAP);
-        RegCloseKey(key);
-    }
-    if (ndisMissing(error)) return 0;
-    if (error != ERROR_SUCCESS) printf("ndis51 transact: cannot read %s, error %ld\n", ndisOwnerValue, error);
-    return error != ERROR_SUCCESS;
-}
-
-static int ndisOwnerWrite(void *context, const char *name)
-{
-    LONG error = ndisKitWrite(ndisOwnerValue, name);
-    (void)context;
-    printf("ndis51 transact %s: write %s, result %ld\n", name, ndisOwnerValue, error);
-    return error != ERROR_SUCCESS;
-}
-
-static int ndisTransactAdopted(void *context, const char *name)
-{
-    char path[512], image[512];
-    HKEY key;
-    LONG error;
-    (void)context;
-    if (!HcNdis51VersionKey(path, name, 0)) return -1;
-    error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &key);
-    if (error == ERROR_SUCCESS) {
-        error = ndisReadString(key, "WkNdis51Image", image, sizeof(image));
-        RegCloseKey(key);
-    }
-    if (ndisMissing(error)) return 0;
-    if (error == ERROR_SUCCESS) return *image != 0;
-    printf("ndis51 transact %s: cannot read WkNdis51Image, error %ld\n", name, error);
-    return -1;
-}
-
-static int ndisTransactVersion(void *context, const char *name, const char *level)
-{
-    (void)context;
-    return ndis51Version(name, level);
-}
-
-/* 0 done, 1 refused or rolled back, 4 a failed rollback or cleanup (unresolved). */
-static int ndisTransactApply(void *context, const char *name, int release, int win2000)
-{
-    const char *why;
-    int core;
-    (void)context;
-    core = adoptionCore(&HcNdis51Desc, name, release ? ADOPTION_RELEASE : ADOPTION_ADOPT, win2000,
-                        NULL, NULL, 1, &why);
-    return HcAdoptApplyResult(core, why);
-}
-
-static int ndisTransactSettle(void *context, const char *name, const char *journalCopy,
-                              const char *journalId, int release, int win2000)
-{
-    (void)context;
-    return adoptionCore(&HcNdis51Desc, name, release ? ADOPTION_SETTLE_RELEASE : ADOPTION_SETTLE, win2000,
-                        journalCopy, journalId, 1, NULL);
-}
-
-/* The native-load checks of a transaction on Windows 2000 (record 0044,
- * section 3.8), in the transact exits: those of ndis51NativeRelease for
- * one service, of ndis51Native for every adopted miniport. */
-static int ndisTransactNative(void *context, const char *service)
-{
-    int result;
-    (void)context;
-    result = ndis51NativeRelease(service);
-    return !result ? 0 : result == 2 ? HC_N51_NATIVE_MISSING : HC_N51_NATIVE_UNREADABLE;
-}
-
-static int ndisTransactNativeAll(void *context)
-{
-    int result;
-    (void)context;
-    result = ndis51Native(NULL);
-    return result == HC_NATIVE_LOADS ? 0 : result == HC_NATIVE_MISSING ? HC_N51_NATIVE_MISSING :
-           HC_N51_NATIVE_UNREADABLE;
-}
-
-static int ndisTransactDevices(void *context, const char *name, int enable)
-{
-    int result;
-    (void)context;
-    ndisKeepRecord = !enable;
-    result = ndis51Devices(name, enable);
-    ndisKeepRecord = 0;
-    return result;
-}
-
-static int ndisRecordedAndStopped(void *context, const char *name)
-{
-    NdisDevices devices;
-    char *ids = NULL;
-    size_t size = 0;
-    int recorded;
-    unsigned long error;
-    if (!HcNdis51VersionKey(devices.parameters, name, 0)) return 0;
-    error = ndisDeviceRead(&devices, &ids, &size);
-    recorded = !error && size && hcNdis51IdsValid(ids, size) && *ids;
-    free(ids);
-    return recorded && serviceStopped(context, name) == 1;
-}
-
-static int ndisTransactRemoving(void *context)
-{
-    (void)context;
-    return ndis51RemovalActive();
-}
-
-/* One of the kit's ownership marks in its open uninstall entry KEY: 0
- * absent, 1 REG_DWORD 1, -1 any other value or one that cannot be read. */
-static int ndisMarkRead(HKEY key, const char *name)
-{
-    DWORD type, value = 0, size = sizeof(value);
-    LONG error = RegQueryValueEx(key, name, NULL, &type, (BYTE *)&value, &size);
-    if (ndisMissing(error)) return 0;
-    if (error == ERROR_SUCCESS && (type != REG_DWORD || size != sizeof(value))) error = ERROR_INVALID_DATA;
-    if (error == ERROR_SUCCESS && value == 1) return 1;
-    if (error == ERROR_SUCCESS) error = ERROR_INVALID_DATA;
-    printf("ndis51 transact uninstall: %s is not REG_DWORD 1 or cannot be read, error %ld; scanning the services\n",
-           name, error);
-    return -1;
-}
-
-/* The in-use scan of the uninstall, when either of the kit's marks for the
- * NDIS 5.1 stubs (its uninstall entry's DWORDs Ndis51 and Ndis51K) is there:
- * one that is there but cannot be read is not taken as clear, and the scan
- * is skipped only when both are absent (HcNdis51MarksScan). ALWAYS (transact
- * scan, for component removal): the scan runs whatever the marks. */
-static int ndisTransactInUse(void *context, int always)
-{
-    HKEY key;
-    LONG error;
-    int ndis51 = -1, ndis51k = -1;
-    (void)context;
-    if (always) return ndis51InUse();
-    error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, ndisKitKey, 0, KEY_QUERY_VALUE, &key);
-    if (ndisMissing(error)) return 0;
-    if (error == ERROR_SUCCESS) {
-        ndis51 = ndisMarkRead(key, "Ndis51");
-        ndis51k = ndisMarkRead(key, "Ndis51K");
-        RegCloseKey(key);
-    } else {
-        printf("ndis51 transact uninstall: cannot open the kit's entry, error %ld; scanning the services\n", error);
-    }
-    if (!HcNdis51MarksScan(ndis51, ndis51k)) return 0;
-    return ndis51InUse();
-}
-
-/* The machine-wide Ndis51ReportVersion (record 0044, section 3.2.1), the
- * value the stubs read at load, for the transaction's level. */
-static const char ndisMachineKey[] = "System\\CurrentControlSet\\Control\\WdmKit";
-
-static int ndisMachineRead(void *context, char *prior)
-{
-    HKEY key;
-    DWORD type, value = 0, size = sizeof(value);
-    LONG error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, ndisMachineKey, 0, KEY_QUERY_VALUE, &key);
-    (void)context;
-    if (error == ERROR_SUCCESS) {
-        error = RegQueryValueEx(key, "Ndis51ReportVersion", NULL, &type, (BYTE *)&value, &size);
-        RegCloseKey(key);
-    }
-    if (ndisMissing(error)) {
-        strcpy(prior, "-");
-        return 0;
-    }
-    if (error == ERROR_SUCCESS && (type != REG_DWORD || size != sizeof(value) || value > 1))
-        error = ERROR_INVALID_DATA;
-    if (error != ERROR_SUCCESS) {
-        printf("ndis51 transact: cannot read Ndis51ReportVersion as REG_DWORD 0 or 1, error %ld\n", error);
-        return 1;
-    }
-    strcpy(prior, value ? "1" : "0");
-    return 0;
-}
-
-static int ndisMachineWrite(void *context, const char *value)
-{
-    HKEY key;
-    DWORD data = value && *value == '1';
-    LONG error;
-    (void)context;
-    if (value)
-        error = RegCreateKeyEx(HKEY_LOCAL_MACHINE, ndisMachineKey, 0, NULL, REG_OPTION_NON_VOLATILE,
-                               KEY_SET_VALUE | KEY_QUERY_VALUE, NULL, &key, NULL);
-    else
-        error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, ndisMachineKey, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &key);
-    if (!value && ndisMissing(error)) return 0;
-    if (error == ERROR_SUCCESS) {
-        if (value) error = RegSetValueEx(key, "Ndis51ReportVersion", 0, REG_DWORD, (const BYTE *)&data, sizeof(data));
-        else if ((error = RegDeleteValue(key, "Ndis51ReportVersion")) == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
-        if (error == ERROR_SUCCESS) error = RegFlushKey(key);
-        RegCloseKey(key);
-    }
-    if (error != ERROR_SUCCESS)
-        printf("ndis51 transact: cannot %s Ndis51ReportVersion, error %ld\n", value ? "write" : "delete", error);
-    return error != ERROR_SUCCESS;
-}
-
-/* Setup's migration on Windows 2000 (record 0044, section 3.2.1): the
- * override of SERVICE's adapters, journaled ("-" none, "0", "1") before
- * it goes so that a rollback puts it back. */
-static int ndisMachineReadOverride(void *context, const char *service, char *prior)
-{
-    char path[512];
-    HKEY key;
-    DWORD type, value = 0, size = sizeof(value);
-    LONG error;
-    (void)context;
-    if (!HcNdis51VersionKey(path, service, 0)) return 1;
-    error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &key);
-    if (error == ERROR_SUCCESS) {
-        error = RegQueryValueEx(key, "WkNdis51ReportVersion", NULL, &type, (BYTE *)&value, &size);
-        RegCloseKey(key);
-    }
-    if (ndisMissing(error)) {
-        strcpy(prior, "-");
-        return 0;
-    }
-    if (error == ERROR_SUCCESS && (type != REG_DWORD || size != sizeof(value) || value > 1))
-        error = ERROR_INVALID_DATA;
-    if (error != ERROR_SUCCESS) {
-        printf("ndis51 transact %s: cannot read WkNdis51ReportVersion as REG_DWORD 0 or 1, error %ld\n",
-               service, error);
-        return 1;
-    }
-    strcpy(prior, value ? "1" : "0");
-    return 0;
-}
-
-/* VALUE "0" or "1" (a put-back), NULL deletes (the migration); a flush
- * follows a change that took effect. */
-static int ndisMachineWriteOverride(void *context, const char *service, const char *value)
-{
-    char path[512];
-    HKEY key;
-    DWORD data = value && *value == '1';
-    LONG error;
-    (void)context;
-    if (!HcNdis51VersionKey(path, service, 0)) return 1;
-    error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, path, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &key);
-    if (!value && ndisMissing(error)) return 0;
-    if (error == ERROR_SUCCESS) {
-        if (value) {
-            error = RegSetValueEx(key, "WkNdis51ReportVersion", 0, REG_DWORD, (const BYTE *)&data, sizeof(data));
-            if (error == ERROR_SUCCESS) error = RegFlushKey(key);
-        } else {
-            error = RegDeleteValue(key, "WkNdis51ReportVersion");
-            if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
-            else if (error == ERROR_SUCCESS) error = RegFlushKey(key);
-        }
-        RegCloseKey(key);
-    }
-    if (error != ERROR_SUCCESS)
-        printf("ndis51 transact %s: cannot %s WkNdis51ReportVersion, error %ld\n", service,
-               value ? "write" : "delete", error);
-    return error != ERROR_SUCCESS;
-}
-
-static int ndis51Transact(int argc, char **argv)
-{
-    static const HcNdis51TransactionOps ops = {
-        NULL, ndisJournalRead, ndisJournalWrite, ndisOwnerRead, ndisOwnerWrite,
-        ndisTransactAdopted, ndisTransactVersion, ndisTransactApply,
-        ndisTransactDevices, ndisRecordedAndStopped, serviceStopped, ndisTransactSettle,
-        ndisTransactRemoving, ndisTransactInUse, ndisTransactNative, ndisTransactNativeAll
-    };
-    DWORD version = GetVersion() & 0x8000ffffUL;
-    HANDLE transaction;
-    HcNdis51Machine machine = { NULL, ndisMachineRead, ndisMachineWrite, NULL, ndisMachineReadOverride,
-                                ndisMachineWriteOverride };
-    const char *name = "", *level = "";
-    char path[512];
-    int command, result;
-    /* A trailing "level 0|1" (recover and adopt): the machine-wide level,
-     * taken only where the command's shape leaves room for it, so that a
-     * service named "level" can still be given an adapter level. */
-    if (!stricmp(argv[argc - 2], "level") &&
-        ((argc == 6 && !stricmp(argv[3], "recover")) ||
-         ((argc == 7 || argc == 8) && !stricmp(argv[3], "adopt")))) {
-        machine.value = argv[argc - 1];
-        argc -= 2;
-        if (strcmp(machine.value, "0") && strcmp(machine.value, "1")) {
-            ndis51Usage();
-            return 2;
-        }
-    }
-    if (argc == 4 && !stricmp(argv[3], "recover")) command = HC_N51_RECOVER;
-    else if (argc == 4 && !stricmp(argv[3], "uninstall")) command = HC_N51_UNINSTALL;
-    else if (argc == 4 && !stricmp(argv[3], "scan")) command = HC_N51_SCAN;
-    else if ((argc == 5 || argc == 6) && !stricmp(argv[3], "adopt")) command = HC_N51_ADOPT;
-    else if (argc == 5 && !stricmp(argv[3], "release")) command = HC_N51_RELEASE;
-    else if (argc == 6 && !stricmp(argv[3], "version")) command = HC_N51_VERSION;
-    else {
-        ndis51Usage();
-        return 2;
-    }
-    if (argc == 6) {
-        level = argv[5];
-        if (strcmp(level, "0") && strcmp(level, "1")) {
-            ndis51Usage();
-            return 2;
-        }
-    }
-    if (command != HC_N51_RECOVER && command != HC_N51_UNINSTALL && command != HC_N51_SCAN) {
-        name = argv[4];
-        if (!HcNdis51VersionKey(path, name, 0)) {
-            printf("ndis51 transact: invalid service name\n");
-            return 2;
-        }
-    }
-    /* An upgrade can carry NDIS 5.1 state onto an unsupported system: keep
-     * the kit and its recovery records if any state remains, and its stubs
-     * while a miniport is still adopted through them, decided under the
-     * transaction mutex (HcNdis51Elsewhere). */
-    if ((command == HC_N51_UNINSTALL || command == HC_N51_SCAN) &&
-        version != 5 && version != 0x0105 && version != 0x0205) {
-        HcNdis51TransactionOps elsewhere = ops;
-        int allowEmptyOp = 1;
-        elsewhere.context = &allowEmptyOp;
-        result = ndis51TransactionTake(&transaction, 0);
-        if (result) return HcNdis51LockExit(command, result);
-        result = HcNdis51Elsewhere(&elsewhere, command);
-        ndis51TransactionDrop(transaction);
-        return result;
-    }
-    if (version != 5 && (command == HC_N51_ADOPT || (version != 0x0105 && version != 0x0205))) {
-        printf("ndis51 transact requires Windows 2000, XP or Server 2003; adopt requires Windows 2000\n");
-        return 2;
-    }
-    if (command == HC_N51_ADOPT && HcHostServiceRefused(name, version)) {
-        printf("ndis51 transact adopt: " HC_HOST_SERVICE_REFUSAL);
-        return 2;
-    }
-    result = ndis51TransactionTake(&transaction, 0);
-    if (result) return HcNdis51LockExit(command, result);
-    result = HcNdis51TransactMachine(&ops, &machine, version == 5, command, name, level);
-    ndis51TransactionDrop(transaction);
-    return result;
+    return HcAdoptExitCode(coreResult, why);
 }
 
 /* Keep the error of a failed staging, copy or move before removing the
@@ -3293,7 +1333,7 @@ static void placeStreamLibrary(const char *driverFile)
 /* Apply Setup's pending settings only to a newly created service. */
 static int applySetupLevels(const char *drivers)
 {
-    static const char *const names[] = { "WdmApproximate", "WdmMaxLevel", "NdisMaxLevel" };
+    static const char *const names[] = { "WdmApproximate", "WdmMaxLevel" };
     HKEY settings, service;
     LONG result;
     int refused = 0;
@@ -3313,9 +1353,9 @@ static int applySetupLevels(const char *drivers)
                 }
                 if (result!=ERROR_SUCCESS) break;
                 if (type!=REG_DWORD || bytes!=4 ||
-                    (i==0 ? value>2 : !HcHostCapLevel(i==1 ? WKVC_WDM : WKVC_NDIS,value))) continue;
-                if ((i==0 && value==2) || (i==2 && value==0x614)) {
-                    const char *record=i==0 ? "SetupWdmApproximate" : "SetupNdisMaxLevel";
+                    (i==0 ? value>2 : !HcHostCapLevel(WKVC_WDM,value))) continue;
+                if (i==0 && value==2) {
+                    const char *record="SetupWdmApproximate";
                     DWORD previous=2, live;
                     bytes=4;
                     result=RegQueryValueEx(service,names[i],NULL,&type,(BYTE *)&live,&bytes);
@@ -3324,15 +1364,6 @@ static int applySetupLevels(const char *drivers)
                         continue;
                     }
                     if (result!=ERROR_FILE_NOT_FOUND) break;
-                    if (i==2) {
-                        bytes=4;
-                        result=RegQueryValueEx(settings,record,NULL,&type,(BYTE *)&previous,&bytes);
-                        if (result==ERROR_FILE_NOT_FOUND) previous=1;
-                        else if (result!=ERROR_SUCCESS || type!=REG_DWORD || bytes!=4 || !previous) {
-                            if (result==ERROR_SUCCESS) result=ERROR_INVALID_DATA;
-                            break;
-                        }
-                    }
                     result=RegSetValueEx(service,record,0,REG_DWORD,(BYTE *)&previous,4);
                     if (result!=ERROR_SUCCESS) break;
                 }
@@ -4032,8 +2063,7 @@ static int wdm120(int argc, char **argv)
         return 2;
     }
     if (choice == 2 && (version & 0x8000ffffUL) == 6 && !wdm600VistaOptInAvailable()) {
-        printf("wdm120: on NT 6.0, WDM 6.00 for adopted drivers requires 32-bit Windows Vista. "
-               "Support for 64-bit Vista is deferred to the next release with NDIS route D.\n");
+        printf("wdm120: on NT 6.0, WDM 6.00 for adopted drivers requires 32-bit Windows Vista.\n");
         return 2;
     }
     /* The kit's mark serializes the write with another HOSTCTL wdm120 run,
@@ -4095,7 +2125,7 @@ static int wdm120(int argc, char **argv)
 }
 
 #ifndef HOSTCTL_KMDF_TEST
-/* Draft wording. The host reads EtwLog once per start. */
+/* The host reads EtwLog once per start. */
 static int etwLogOption(int argc, char **argv)
 {
     const char *key;
@@ -4178,10 +2208,8 @@ static int setLevel(const char *name, const char *value)
 
 #endif
 
-/* HOSTCTL maxlevel [wdm|ndis LEVEL|auto] reads or writes the host's
- * WdmMaxLevel and NdisMaxLevel settings (design record 0006, section 13).
- * The ceilings take effect at the next start. WDM 1.20 requires the host
- * opt-in. The NDIS 6 settings select the advertised level. */
+/* The configured ceiling takes effect at the next start. WDM 1.20
+ * requires the host opt-in (design record 0006, section 13). */
 static const char *maxName(DWORD kind, DWORD level)
 {
     return HcHostCapLevel(kind, level) ? WkVerCapName(kind, level) : "not a level";
@@ -4189,11 +2217,11 @@ static const char *maxName(DWORD kind, DWORD level)
 
 static int maxLevel(int argc, char **argv)
 {
-    static const char *const values[2] = { "WdmMaxLevel", "NdisMaxLevel" };
-    static const char *const kinds[2] = { "WDM", "NDIS" };
+    static const char value[] = "WdmMaxLevel";
+    static const char kindName[] = "WDM";
     HKEY h;
     LONG result;
-    DWORD kind, level = 0, type, bytes, data;
+    DWORD level = 0, type, bytes, data;
     HANDLE mutex = NULL;
     if (argc == 2) {
         int failed = 0;
@@ -4201,67 +2229,62 @@ static int maxLevel(int argc, char **argv)
             printf("maxlevel: the host's key could not be opened, error %ld\n", result);
             return 1;
         }
-        for (kind = 0; kind < 2; ++kind) {
-            DWORD above = kind == 0 ? configuredWdmLevel() : 0x614;
+        {
+            DWORD above = configuredWdmLevel();
             bytes = 4;
             data = 0;
-            result = RegQueryValueEx(h, values[kind], NULL, &type, (BYTE *)&data, &bytes);
-            if (result == ERROR_FILE_NOT_FOUND) printf("%s: no maximum (the default)\n", kinds[kind]);
+            result = RegQueryValueEx(h, value, NULL, &type, (BYTE *)&data, &bytes);
+            if (result == ERROR_FILE_NOT_FOUND) printf("%s: no maximum (the default)\n", kindName);
             else if (result == ERROR_MORE_DATA || (result == ERROR_SUCCESS && (type != REG_DWORD || bytes != 4)))
-                printf("%s: %s is not a REG_DWORD level; it is ignored\n", kinds[kind], values[kind]);
-            else if (result != ERROR_SUCCESS) { printf("%s: %s could not be read, error %ld\n", kinds[kind], values[kind], result); failed = 1; }
-            else if (!strcmp(maxName(kind, data), "not a level")) printf("%s: %s is %lX, which is not a level; it is ignored\n", kinds[kind], values[kind], (unsigned long)data);
-            else if (data > above) printf("%s: set to %s, above what is reported; it is ignored\n", kinds[kind], maxName(kind, data));
-            else printf("%s: maximum %s\n", kinds[kind], maxName(kind, data));
+                printf("%s: %s is not a REG_DWORD level; it is ignored\n", kindName, value);
+            else if (result != ERROR_SUCCESS) { printf("%s: %s could not be read, error %ld\n", kindName, value, result); failed = 1; }
+            else if (!strcmp(maxName(WKVC_WDM, data), "not a level")) printf("%s: %s is %lX, which is not a level; it is ignored\n", kindName, value, (unsigned long)data);
+            else if (data > above) printf("%s: set to %s, above what is reported; it is ignored\n", kindName, maxName(WKVC_WDM, data));
+            else printf("%s: maximum %s\n", kindName, maxName(WKVC_WDM, data));
         }
         RegCloseKey(h);
         if (hostText(WH_IOCTL_LEVELS, "maxlevel")) failed = 1;
         return failed;
     }
-    if (argc != 4) { printf("maxlevel: HOSTCTL maxlevel [wdm|ndis LEVEL|auto]\n"); return 2; }
-    kind = !stricmp(argv[2], "wdm") ? 0 : !stricmp(argv[2], "ndis") ? 1 : 2;
-    if (kind == 2) { printf("maxlevel: %s is not wdm or ndis\n", argv[2]); return 2; }
+    if (argc != 4) { printf("maxlevel: HOSTCTL maxlevel [wdm LEVEL|auto]\n"); return 2; }
+    if (stricmp(argv[2], "wdm")) { printf("maxlevel: %s is not wdm\n", argv[2]); return 2; }
     {
         unsigned long parsed;
-        if (HcParseHostCap(kind, argv[3], &parsed)) level = parsed;
+        if (HcParseHostCap(WKVC_WDM, argv[3], &parsed)) level = parsed;
     }
     if (!level && stricmp(argv[3], "auto")) {
-        printf("maxlevel: %s is not %s or auto\n", argv[3], kind == 0 ? "1.0, 1.05, 1.10, 1.20" : "5.0, 5.1, 6.0, 6.1, 6.20");
+        printf("maxlevel: %s is not %s or auto\n", argv[3], "1.0, 1.05, 1.10, 1.20");
         return 2;
     }
     {
         DWORD os = GetVersion();
         unsigned major = os & 0xff;
         int win9x = (os & 0x80000000UL) != 0;
-        if (kind == 1 && !HcMaxLevelNdisApplies(major, win9x, level)) {
-            printf("maxlevel: on Windows 2000 and later only 6.0, 6.1, 6.20 or auto apply; nothing was changed.\n");
-            return 2;
-        }
-        if (kind == 0 && !HcMaxLevelWdmApplies(major, win9x, level)) {
+        if (!HcMaxLevelWdmApplies(major, win9x, level)) {
             printf("maxlevel: on Windows 2000 and later the WDM level is the system's own; use HOSTCTL wdm120 for adopted drivers. Nothing was changed.\n");
             return 2;
         }
     }
-    if (kind == 0 && level > configuredWdmLevel()) { printf("%s is above what this host implements with the configured option; nothing was changed.\n", argv[3]); return 1; }
-    if (kind == 0 && level && !wdmLegacyCanLower(GetVersion(), &mutex)) return 1;
+    if (level > configuredWdmLevel()) { printf("%s is above what this host implements with the configured option; nothing was changed.\n", argv[3]); return 1; }
+    if (level && !wdmLegacyCanLower(GetVersion(), &mutex)) return 1;
     if ((result = RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h)) != ERROR_SUCCESS) {
         wdmLegacyUnlock(mutex);
         printf("maxlevel: the host's key is not there, error %ld; nothing was changed.\n", result);
         return 1;
     }
-    if (level) result = RegSetValueEx(h, values[kind], 0, REG_DWORD, (BYTE *)&level, 4);
+    if (level) result = RegSetValueEx(h, value, 0, REG_DWORD, (BYTE *)&level, 4);
     else {
-        result = RegDeleteValue(h, values[kind]);
+        result = RegDeleteValue(h, value);
         if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
     }
     RegCloseKey(h);
     wdmLegacyUnlock(mutex);
     if (result != ERROR_SUCCESS) {
-        printf("maxlevel: %s could not be changed, error %ld; nothing was changed.\n", values[kind], result);
+        printf("maxlevel: %s could not be changed, error %ld; nothing was changed.\n", value, result);
         return 1;
     }
-    if (level) printf("The maximum reported %s level is %s from the next start of the system.\n", kinds[kind], argv[3]);
-    else printf("The maximum reported %s level is removed from the next start of the system.\n", kinds[kind]);
+    if (level) printf("The maximum reported %s level is %s from the next start of the system.\n", kindName, argv[3]);
+    else printf("The maximum reported %s level is removed from the next start of the system.\n", kindName);
     return 0;
 }
 
@@ -6832,197 +4855,6 @@ static int serviceLoad(const char *name)
     return error ? 1 : 0;
 }
 
-#include "hostctl_ndis6_scan_win.h"
-
-static int ndis6Image(HcNdis6Action action, unsigned major, int win9x, int ini, char **argv)
-{
-    char path[512], image[MAX_PATH];
-    HKEY key, service;
-    const char *name;
-    size_t parent;
-    DWORD type = 0, bytes = sizeof(image);
-    LONG result;
-    if (!HcNdis6ImageKey(path, argv[3], major, win9x, ini, &name, &parent)) {
-        printf("ndis6: an adapter service name or a four-digit Net instance is required\n");
-        return 2;
-    }
-    if (action == HC_NDIS6_IMAGE && HcHostServiceRefused(argv[3], GetVersion())) {
-        printf("ndis6 image: " HC_HOST_SERVICE_REFUSAL);
-        return 2;
-    }
-    if (parent && action == HC_NDIS6_IMAGE) {
-        path[parent] = 0;
-        result = RegOpenKey(HKEY_LOCAL_MACHINE, path, &service);
-        if (result == ERROR_SUCCESS) {
-            result = RegCreateKey(service, path + parent + 1, &key);
-            RegCloseKey(service);
-        }
-    } else result = RegOpenKey(HKEY_LOCAL_MACHINE, path, &key);
-    if (result == ERROR_SUCCESS) {
-        if (action == HC_NDIS6_IMAGE && !strcmp(name, "NTMPDriver")) {
-            result = RegQueryValueEx(key, "DevLoader", NULL, &type, (BYTE *)image, &bytes);
-            if (result != ERROR_SUCCESS || type != REG_SZ || bytes != sizeof("*WDMKIT") ||
-                image[bytes - 1] != 0 || stricmp(image, "*WDMKIT")) {
-                RegCloseKey(key);
-                printf("ndis6 %s: select an adapter already configured for RDC WinWDM\n", argv[3]);
-                return 1;
-            }
-            bytes = sizeof(image);
-        }
-        if (action == HC_NDIS6_IMAGE) {
-            image[0] = 0;
-            if (!win9x && major < 5) strcpy(image, "\\SystemRoot\\System32\\Drivers\\");
-            if (strlen(image) + strlen(argv[4]) >= sizeof(image)) {
-                RegCloseKey(key);
-                return 2;
-            }
-            strcat(image, argv[4]);
-            result = RegSetValueEx(key, name, 0, REG_SZ, (const BYTE *)image,
-                (DWORD)strlen(image) + 1);
-        }
-        if (result == ERROR_SUCCESS)
-            result = RegQueryValueEx(key, name, NULL, &type, (BYTE *)image, &bytes);
-        RegCloseKey(key);
-        if (result == ERROR_SUCCESS) {
-            if (type == REG_SZ && bytes && bytes <= sizeof(image) &&
-                image[bytes - 1] == 0 && strlen(image) + 1 == bytes) {
-                printf("ndis6 %s: %s%s\n", argv[3], image,
-                    action == HC_NDIS6_IMAGE ? " (from the next load)" : "");
-                return 0;
-            }
-            result = ERROR_INVALID_DATA;
-        }
-        if (action == HC_NDIS6_IMAGE_STATUS && result == ERROR_FILE_NOT_FOUND) {
-            printf("ndis6 %s: no vendor image configured\n", argv[3]);
-            return 0;
-        }
-    }
-    printf("ndis6 %s: could not access the vendor image setting, error %ld\n", argv[3], result);
-    return 1;
-}
-
-static int ndis6(int argc, char **argv)
-{
-    unsigned long level = 0;
-    HcNdis6Action action = HcNdis6Command(argc, argv, &level);
-    DWORD os = GetVersion(), disabled = 0, cap = 0, type, bytes;
-    unsigned major = os & 0xff, minor = (os >> 8) & 0xff;
-    int win9x = (os & 0x80000000UL) != 0;
-    int ini = win9x && major == 4 && minor == 0;
-    int iniLevel = HcNdis6LevelIni(win9x);
-    const char *path = HcNdis6Key(major, minor, win9x);
-    HKEY key = NULL;
-    LONG result;
-    char text[32];
-    if (argc == 4 && hcSame(argv[2], "settle-removed") && ndis6NetSystem(os)) {
-        HANDLE transaction;
-        int changed = ndis51TransactionTake(&transaction, 1);
-        if (changed) return changed;
-        changed = ndis6SettleRemoved(argv[3]);
-        ndis51TransactionDrop(transaction);
-        return changed;
-    }
-    if (action == HC_NDIS6_USAGE) {
-        printf("usage: HOSTCTL ndis6 on|off|status\n"
-               "       HOSTCTL ndis6 version 6.0|6.1|6.20|auto\n"
-               "       HOSTCTL ndis6 image SERVICE|NNNN FILE.SYS\n"
-               "       HOSTCTL ndis6 status SERVICE|NNNN\n"
-               "       HOSTCTL ndis6 adopt [NNNN [PATH\\]VENDOR.SYS] (98 SE/Me)\n"
-               "       HOSTCTL ndis6 release [NNNN] (98 SE/Me)\n"
-               "       HOSTCTL ndis6 list (98 SE/Me)\n"
-               "       HOSTCTL ndis6 settle-removed NNNN (98 SE/Me)\n");
-        return 2;
-    }
-    if (action == HC_NDIS6_ADOPT_ALL || action == HC_NDIS6_RELEASE_ALL || action == HC_NDIS6_LIST) {
-        /* Every Net instance, each through its own transaction (98 SE/Me). */
-        HANDLE transaction;
-        int changed, list = action == HC_NDIS6_LIST;
-        if (!ndis6NetSystem(os)) {
-            printf("ndis6: Net class adoption and release require Windows 98 SE or Me\n");
-            return 2;
-        }
-        changed = ndis51TransactionTake(&transaction, 1);
-        if (changed) return list ? 2 : changed;
-        changed = ndis6ScanAll(action == HC_NDIS6_ADOPT_ALL ? 'a' : action == HC_NDIS6_RELEASE_ALL ? 'r' : 'l');
-        ndis51TransactionDrop(transaction);
-        return changed;
-    }
-    if (action == HC_NDIS6_ADOPT || action == HC_NDIS6_RELEASE ||
-        (win9x && action == HC_NDIS6_IMAGE)) {
-        HANDLE transaction;
-        int changed;
-        if (action != HC_NDIS6_IMAGE && !ndis6NetSystem(os)) {
-            printf("ndis6: Net class adoption and release require Windows 98 SE or Me\n");
-            return 2;
-        }
-        /* The kit's 9x removal scan and Route A take this same mutex. */
-        changed = ndis51TransactionTake(&transaction, 1);
-        if (changed) return changed;
-        changed = action == HC_NDIS6_IMAGE ? ndis6Image(action, major, win9x, ini, argv) :
-            action == HC_NDIS6_RELEASE ? ndis6Release(argv[3]) :
-            ndis6Net(argv[3], argv[4], NULL, NULL, NULL);
-        ndis51TransactionDrop(transaction);
-        return changed;
-    }
-    if (action == HC_NDIS6_IMAGE || action == HC_NDIS6_IMAGE_STATUS)
-        return ndis6Image(action, major, win9x, ini, argv);
-    if ((action == HC_NDIS6_ON || action == HC_NDIS6_OFF) &&
-        !HcNdis6SwitchApplies(major, minor, win9x)) {
-        printf("ndis6: on and off apply to NT 3.1 to 4.0 and Windows 95 only\n");
-        return 2;
-    }
-    if (action == HC_NDIS6_VERSION && iniLevel) {
-        if (!WritePrivateProfileString("WINWDM", HC_NDIS6_LEVEL,
-                level ? WkVerCapName(WKVC_NDIS, level) : NULL, "system.ini"))
-            return fail("ndis6: write SYSTEM.INI");
-        action = HC_NDIS6_STATUS;
-    }
-    if (action == HC_NDIS6_STATUS || ini || (!win9x && major < 5))
-        result = RegOpenKey(HKEY_LOCAL_MACHINE, path, &key);
-    else result = RegCreateKey(HKEY_LOCAL_MACHINE, path, &key);
-    if (result != ERROR_SUCCESS && !(action == HC_NDIS6_STATUS && result == ERROR_FILE_NOT_FOUND))
-        goto error;
-    if (action == HC_NDIS6_ON || action == HC_NDIS6_OFF) {
-        disabled = action == HC_NDIS6_OFF;
-        result = RegSetValueEx(key, HC_NDIS6_DISABLED, 0, REG_DWORD,
-            (const BYTE *)&disabled, sizeof(disabled));
-        if (result != ERROR_SUCCESS) goto error;
-    }
-    if (action == HC_NDIS6_VERSION) {
-        cap = (DWORD)level;
-        result = cap ? RegSetValueEx(key, HC_NDIS6_LEVEL, 0, REG_DWORD,
-            (const BYTE *)&cap, sizeof(cap)) : RegDeleteValue(key, HC_NDIS6_LEVEL);
-        if (result != ERROR_SUCCESS && !(cap == 0 && result == ERROR_FILE_NOT_FOUND)) goto error;
-    }
-    if (key) {
-        bytes = sizeof(disabled);
-        result = RegQueryValueEx(key, HC_NDIS6_DISABLED, NULL, &type, (BYTE *)&disabled, &bytes);
-        if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND && result != ERROR_MORE_DATA)
-            goto error;
-        if (result != ERROR_SUCCESS || type != REG_DWORD || bytes != sizeof(disabled)) disabled = 0;
-        if (!iniLevel) {
-            bytes = sizeof(cap);
-            result = RegQueryValueEx(key, HC_NDIS6_LEVEL, NULL, &type, (BYTE *)&cap, &bytes);
-            if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND && result != ERROR_MORE_DATA)
-                goto error;
-            if (result != ERROR_SUCCESS || type != REG_DWORD || bytes != sizeof(cap)) cap = 0;
-        }
-        RegCloseKey(key);
-    }
-    if (iniLevel && GetPrivateProfileString("WINWDM", HC_NDIS6_LEVEL, "", text,
-            sizeof(text), "system.ini") < sizeof(text) - 1 &&
-            WkVerCapParseText(WKVC_NDIS, text, &level)) cap = (DWORD)level;
-    printf("ndis6: %s; NdisMaxLevel %s (settings apply at the next load)\n",
-        disabled == 1 ? "disabled" : "enabled when installed",
-        WkVerCapIsLevel(WKVC_NDIS, cap) ? WkVerCapName(WKVC_NDIS, cap) : "auto");
-    return 0;
-
-error:
-    if (key) RegCloseKey(key);
-    printf("ndis6: could not access the layer settings, error %ld\n", result);
-    return 1;
-}
-
 static void probeKey(char *line, size_t capacity, const char *key, const char *subkey)
 {
     typedef LONG (WINAPI *OpenKeyEx)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
@@ -7095,9 +4927,6 @@ static LONG listDebugFilter(HKEY key)
 
 static int usage(void)
 {
-    ndis95Usage();
-    printf("HOSTCTL ndis6 on|off|status|version|image|adopt|release|list\n");
-    ndis51Usage();
     printf("HOSTCTL wdm120 adopt SERVICE\n"
            "HOSTCTL wdm120 release SERVICE\n"
            "HOSTCTL wdm120 inuse\n"
@@ -7130,7 +4959,7 @@ static int usage(void)
            "HOSTCTL level [NAME 1.0|1.05|1.10|1.20|6.00|auto]   the WDM level each image is told, or a driver's setting\n"
            "HOSTCTL etwlog on|off        log hosted ETW writes from the next host start\n"
            "HOSTCTL wdm120 [on|off|600]   configure the WDM level for hosted or adopted drivers\n"
-           "HOSTCTL maxlevel [wdm 1.0|1.05|1.10|1.20|auto | ndis 5.0|5.1|6.0|6.1|6.20|auto]   the maximum WDM or NDIS level reported\n");
+           "HOSTCTL maxlevel [wdm 1.0|1.05|1.10|1.20|auto]   the maximum WDM level reported\n");
     return 2;
 }
 
@@ -7182,9 +5011,6 @@ int main(int argc, char **argv)
     if (argc < 2) return usage();
     if (!stricmp(argv[1], "debugfilter")) return debugFilter(argc, argv);
     if (!stricmp(argv[1], "kmdf")) return kmdf(argc, argv);
-    if (!stricmp(argv[1], "ndis6")) return ndis6(argc, argv);
-    if (!stricmp(argv[1], "ndis95")) return ndis95(argc, argv);
-    if (!stricmp(argv[1], "ndis51")) return ndis51(argc, argv);
     if (!stricmp(argv[1], "probe")) return probe(argc, argv);
     if (!stricmp(argv[1], "install")) return install(argc, argv);
     if (!stricmp(argv[1], "host") && argc > 2 && !stricmp(argv[2], "register")) return hostRegister(argc, argv);

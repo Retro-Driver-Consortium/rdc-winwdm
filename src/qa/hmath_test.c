@@ -178,6 +178,8 @@ static void testRoutines(void)
 }
 
 #if defined(_MSC_VER)
+#include <windows.h>
+#include "hmath_chkstk.h"
 
 /* The helpers, by both names. Their contract is hmath.asm's, not C's: they
  * are reached only through the harness below. */
@@ -337,30 +339,72 @@ static void testDvrm(const char *name, void *fn, const DIV_V *v, unsigned n)
     }
 }
 
-/* _chkstk: ESP lowered by EAX below the caller's ESP, ECX kept, each
- * page touched (a guard page left untouched would fault the later write). */
-static unsigned long chkSize, chkBefore, chkAfter, chkEcx;
-static __declspec(naked) void chkstkProbe(void)
+/* A skipped guard page can fault the write of the return address on the
+ * lowered stack. Both probes must also preserve the two fastcall arguments. */
+static unsigned long chkSize, chkBefore, chkAfter, chkEcx, chkEdx;
+static int localChkOk, referenceChkOk;
+static __declspec(naked) void __fastcall chkstkProbe(unsigned long a, unsigned long b)
 {
     __asm {
         mov chkBefore, esp
-        mov ecx, 0x1234abcd
         mov eax, chkSize
         call offset whChkstk
         mov chkAfter, esp
         mov chkEcx, ecx
+        mov chkEdx, edx
         mov esp, chkBefore
         ret
     }
 }
+
+static __declspec(naked) void __fastcall localChkstkProbe(unsigned long a, unsigned long b)
+{
+    __asm {
+        mov chkBefore, esp
+        mov eax, chkSize
+        call localChkstk
+        mov chkAfter, esp
+        mov chkEcx, ecx
+        mov chkEdx, edx
+        mov esp, chkBefore
+        ret
+    }
+}
+
+static DWORD WINAPI testChkstkSize(LPVOID context)
+{
+    const unsigned long ecx = 0x1234abcd, edx = 0x5678ef90;
+    (void)context;
+
+    /* Each size starts on a new thread stack. The reference probe runs
+     * second and can find the pages already touched by the local probe. */
+    localChkstkProbe(ecx, edx);
+    localChkOk = chkBefore - chkAfter == chkSize && chkEcx == ecx && chkEdx == edx;
+    chkstkProbe(ecx, edx);
+    referenceChkOk = chkBefore - chkAfter == chkSize && chkEcx == ecx && chkEdx == edx;
+    return 0;
+}
+
 static void testChkstk(void)
 {
     static const unsigned long sizes[] = { 0, 4, 0xffc, 0x1000, 0x1004, 0x3000, 0x5010 };
     unsigned i;
+    HANDLE thread;
     for (i = 0; i < COUNT(sizes); ++i) {
         chkSize = sizes[i];
-        chkstkProbe();
-        check(chkBefore - chkAfter == sizes[i] && chkEcx == 0x1234abcd, "whChkstk", i);
+        thread = CreateThread(NULL, 0, testChkstkSize, NULL, 0, NULL);
+        if (!thread) {
+            check(0, "create probe thread", i);
+            return;
+        }
+        if (WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0) {
+            CloseHandle(thread);
+            check(0, "join probe thread", i);
+            return;
+        }
+        CloseHandle(thread);
+        check(localChkOk, "localChkstk", i);
+        check(referenceChkOk, "whChkstk", i);
     }
 }
 

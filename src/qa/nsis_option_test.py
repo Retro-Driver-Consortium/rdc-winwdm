@@ -137,21 +137,10 @@ def selftest():
     assert 'Abort\n    wdm120_count_read:' in uninstall
     assert cleanup.count('DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"') == 1
     assert cleanup.index('  w120_clean_record:') < cleanup.index('DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"')
-    # Every DESKTOP build takes back the supplement on failure. The WPA
-    # child includes only the shared transaction and has its own callback.
     at = text.index('Function .onInstFailed')
-    guards = []
-    for line in text[:at].splitlines():
-        directive = line.split(';', 1)[0].strip()
-        if directive.startswith(('!ifdef ', '!ifndef ', '!if ')):
-            guards.append(directive)
-        elif directive.startswith('!else'):
-            guards[-1] = directive
-        elif directive == '!endif':
-            guards.pop()
-    assert guards == ['!ifndef NDIS620_TRANSACTION_ONLY']
     body = text[at:text.index('FunctionEnd', at)]
     assert 'Call Wdm120Cleanup' in body and body.rfind('!endif') < body.index('Call Wdm120Cleanup')
+    assert module.desktop_page_source(text, levels) == []
     print("nsis_option selftest passed")
 
 

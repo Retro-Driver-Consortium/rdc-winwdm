@@ -4,9 +4,9 @@
 ; The one place DESKTOP Setup turns its command line into text a switch
 ; reader may search: SwitchLine leaves in $0 the parameters with the quotes
 ; dropped. A quoted stretch that holds a space or a tab (a value with several
-; words, such as /OTHER="notes /NDIS more") is replaced by underscores, so a
+; words, such as /OTHER="notes /WDM120 more") is replaced by underscores, so a
 ; switch name inside it can never be read as a switch; a quoted stretch
-; without one ("1.20", "/NDIS") keeps its text, as the level reader always
+; without one ("1.20", "/WDM120") keeps its text, as the level reader always
 ; took it. An unbalanced quote makes the rest of the line the stretch.
 ; The KMDF switches, whose values are needed as typed, are read by
 ; ReadKmdfSwitches in setup_kmdf.nsh from the same quote rule.

@@ -134,31 +134,10 @@ static void wkDisconnect(HWND owner)
 }
 #endif
 
-#if defined(WK_WPA) && defined(WK_SETUP)
-BOOL WkWirelessGroup(HWND owner,const char *dir,BOOL install)
-{
-    char command[2*PATH_CAP+90];
-    BOOL ok;
-    if (!wkConnect(owner,TRUE)) return FALSE;
-    ok=execute(owner,"[ShowGroup(RDC WinWDM,1)]");
-    if (ok) {
-        if (install)
-            wsprintf(command,"[AddItem(%s\\NDIS\\RDCWPA3.EXE,Wireless networks,%s\\NDIS\\RDCWPA3.EXE,0)]",dir,dir);
-        else
-            strcpy(command,"[DeleteItem(Wireless networks)]");
-        ok=execute(owner,command);
-    }
-    wkDisconnect(owner);
-    return ok;
-}
-#endif
 
-BOOL WkGroup(HWND owner,const char *dir,BOOL install,BOOL wpa)
+BOOL WkGroup(HWND owner,const char *dir,BOOL install)
 {
     char command[2*PATH_CAP+90]; BOOL ok;
-#ifndef WK_WPA
-    (void)wpa;
-#endif
     if (!wkConnect(owner,install)) return FALSE;
     if (install) {
         strcpy(command,"[CreateGroup(RDC WinWDM)]");
@@ -179,19 +158,9 @@ BOOL WkGroup(HWND owner,const char *dir,BOOL install,BOOL wpa)
         }
 #ifdef _WIN32
         /* RDC INF Converter, a Win32 program placed by the NT wizard only
-         * (design record 0111, section 14). Draft wording for the
-         * maintainers. */
+         * (design record 0111, section 14). */
         if (ok) {
             wsprintf(command,"[AddItem(%s\\INFCONV.EXE,RDC INF Converter,%s\\INFCONV.EXE,0)]",dir,dir);
-            ok=execute(owner,command);
-        }
-#endif
-#ifdef WK_WPA
-        /* The supplicant's window, opened from the kit's NDIS folder where its
-         * programs live (record 0036, sections 3.6 and 3.13): RDCWPA3.EXE,
-         * the Program Manager client (design record 0126, section 9). */
-        if (ok && wpa) {
-            wsprintf(command,"[AddItem(%s\\NDIS\\RDCWPA3.EXE,Wireless networks,%s\\NDIS\\RDCWPA3.EXE,0)]",dir,dir);
             ok=execute(owner,command);
         }
 #endif

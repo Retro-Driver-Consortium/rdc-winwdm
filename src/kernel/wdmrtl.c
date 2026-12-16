@@ -71,11 +71,22 @@ u64 WK_CDECL WhUnsignedDivRem(u64 n, u64 d, u64 *rem);
  * kernel's own routines. The VMM has one processor and its spin locks are
  * the IRQL alone, so there masking is the whole lock: an interrupt handler
  * may then take a lock whose holder it interrupted, as on a uniprocessor
- * NT kernel. Nothing here needs more than an i386. */
+ * NT kernel. The driver host selects the compare/exchange by CPU. */
+#if defined(WK_HOST) && defined(_MSC_VER)
+long WhInterlockedCompareExchange(volatile long *value, long exchange, long compare);
+#endif
 static uptr lockEnter(volatile uptr *lock)
 {
     uptr flags = 0;
-#if defined(__i386__)
+#if defined(WK_HOST) && defined(_MSC_VER)
+    flags = WkCcSaveDisable();
+    if (lock)
+        for (;;) {
+            uptr was = *lock;
+            if (!(was & 1) && (uptr)WhInterlockedCompareExchange(
+                    (volatile long *)lock, (long)(was | 1), (long)was) == was) break;
+        }
+#elif defined(__i386__)
     __asm__ volatile ("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
 #ifndef WK_VMM
     if (lock)
@@ -108,7 +119,16 @@ static uptr lockEnter(volatile uptr *lock)
 
 static void lockLeave(volatile uptr *lock, uptr flags)
 {
-#if defined(__i386__)
+#if defined(WK_HOST) && defined(_MSC_VER)
+    if (lock) {
+        uptr was;
+        do {
+            was = *lock;
+        } while ((uptr)WhInterlockedCompareExchange(
+                    (volatile long *)lock, (long)(was & ~1u), (long)was) != was);
+    }
+    WkCcRestore(flags);
+#elif defined(__i386__)
 #ifndef WK_VMM
     if (lock) __asm__ volatile ("lock; btrl $0, %0" : "+m"(*lock) : : "memory", "cc");
 #endif

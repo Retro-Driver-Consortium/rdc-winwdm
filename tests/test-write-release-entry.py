@@ -122,7 +122,7 @@ class WriteReleaseEntry(unittest.TestCase):
 
     def test_kit_layout(self):
         # The kit zip: files at the root, SHA256SUMS beside them, no source.
-        kit = {"SETUP.EXE": b"parent", "DESKTOP/SETUP.EXE": b"explorer", "readme.txt": b"text"}
+        kit = {"SETUP.EXE": b"parent", "95/SETUP.EXE": b"explorer", "readme.txt": b"text"}
         with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_DEFLATED) as archive:
             lines = []
             for name, data in sorted(kit.items()):

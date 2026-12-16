@@ -28,6 +28,9 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from pe_normalise import normalise_file
+
 SRC = os.path.dirname(HERE)
 
 TARGETS = {
@@ -77,10 +80,10 @@ def build(wdk, out, name):
     flags = ['/nologo', '/c', '/Zl', '/W3', '/WX', '/Gm-', '/Oi', '/Gy', '/GS-', '/Zp8',
              '/D_WIN32_WINNT=0x0502', '/DNTDDI_VERSION=0x05020100', '/DWINVER=0x0502', '/DWINNT=1']
     flags += ['/D' + d for d in t['defs']]
-    flags += ['/I' + os.path.join(SRC, 'kmdf', 'ldr'), '/I' + os.path.join(SRC, 'include')] + ['/I' + i for i in inc]
+    flags += ['/Ikmdf/ldr', '/Iinclude'] + ['/I' + i for i in inc]
     if name == 'x86':
         flags.append('/Gz')
-    run([cl] + flags + ['/Fo' + obj, os.path.join(SRC, 'kmdf', 'ldr', 'wdfldr.c')], env, os.path.join(odir, 'cl.log'), SRC)
+    run([cl] + flags + ['/Fo' + obj, 'kmdf/ldr/wdfldr.c'], env, os.path.join(odir, 'cl.log'), SRC)
     deffile = os.path.join(odir, 'wdfldr.def')
     with open(deffile, 'w', encoding='ascii', newline='\r\n') as f:
         # NAME keeps the PE executable driver accepted by the own-package
@@ -103,6 +106,7 @@ def build(wdk, out, name):
     for output in (image, os.path.join(odir, 'WDFLDR.map'), os.path.join(odir, 'WDFLDR.lib')):
         if not os.path.isfile(output):
             raise SystemExit('build_wdfldr_wdk: the link did not write %s' % output)
+    normalise_file(image)
     # The linked image is checked at once (entry point and exports against
     # the map, imports against the lists and catalogs); a failure fails the build.
     check = subprocess.run([sys.executable, '-IB', os.path.join(SRC, 'qa', 'wdfldr_image_test.py'),

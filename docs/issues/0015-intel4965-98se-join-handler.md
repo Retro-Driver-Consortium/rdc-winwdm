@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Fixed by the allocation reserve in v1.3 (design record 0138, section 1.6); readings in progress. Single QEMU readings. Draft wording for the maintainers.
+**State** - Fixed by the allocation reserve in v1.3 (design record 0138, section 1.6); readings in progress. Single QEMU readings. Draft wording for the maintainers; removed with networking in v1.4 (record 0172).
 
 ## On what
 

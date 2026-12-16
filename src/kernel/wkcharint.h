@@ -1,4 +1,4 @@
-/* XP DDK RtlCharToInteger conversion shared with the native NDIS 5 shim.
+/* XP DDK RtlCharToInteger conversion shared by the WDM backends.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later

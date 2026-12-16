@@ -471,7 +471,7 @@ static void Privacy(void)
     Init(WK_EVLOG_WARN, 1);
     CHECK("private fixture inputs", producer.Mac == FIXTURE_MAC && producer.Key == FIXTURE_KEY);
     for (i = 0; i < WK_EVLOG_CAPACITY; ++i)
-        WkEvLogEvent(WK_EVLOG_WKN6, WK_EVLOG_FAIL, WK_EVLOG_ERROR, 1, producer.Status, 0, 0, 0);
+        WkEvLogEvent(WK_EVLOG_W120, WK_EVLOG_FAIL, WK_EVLOG_ERROR, 1, producer.Status, 0, 0, 0);
     CHECK("privacy full ring", Read() == WK_EVLOG_CAPACITY);
     for (i = 0; i < WK_EVLOG_CAPACITY; ++i) {
         const WK_EVLOG_RECORD *record = &Snapshot.Records[i];

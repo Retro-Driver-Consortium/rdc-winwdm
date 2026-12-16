@@ -425,8 +425,8 @@ static void noMemory(void)
  * each answers as the table of that note says, called through the table. */
 static void wdm120(void)
 {
-    typedef NTSTATUS (*OPEN)(GUID *, ULONG, PVOID *);
-    typedef NTSTATUS (*CALL3)(PVOID, PVOID, PVOID);
+    typedef NTSTATUS (NTAPI *OPEN)(GUID *, ULONG, PVOID *);
+    typedef NTSTATUS (NTAPI *CALL3)(PVOID, PVOID, PVOID);
     typedef NTSTATUS (*CALL4)(PVOID, PVOID, PVOID, PVOID);
     typedef NTSTATUS (*CALL5)(PVOID, PVOID, PVOID, PVOID, PVOID);
     typedef NTSTATUS (*CALL6)(PVOID, PVOID, PVOID, PVOID, PVOID, PVOID);
@@ -438,7 +438,8 @@ static void wdm120(void)
     GUID guid = { 1, 2, 3, { 4, 5, 6, 7, 8, 9, 10, 11 } };
     PVOID object = (PVOID)&guid, p, q;
     DRIVER_OBJECT driver = {0};
-    ULONG flags = 7;
+    ULONG flags = 7, size = 1;
+    UCHAR buffer = 0xab;
     int i;
     CHECK(((OPEN)find("IoWMIOpenBlock"))(&guid, 1, &object) == (NTSTATUS)0xc0000295 && object == NULL);
     CHECK(((OPEN)find("IoWMIOpenBlock"))(&guid, 1, NULL) == (NTSTATUS)0xc0000295);
@@ -448,7 +449,10 @@ static void wdm120(void)
     CHECK(((CALL5)find("IoWMIQuerySingleInstanceMultiple"))(NULL, NULL, NULL, NULL, NULL) == STATUS_INVALID_HANDLE);
     CHECK(((CALL5)find("IoWMISetSingleInstance"))(NULL, NULL, NULL, NULL, NULL) == STATUS_INVALID_HANDLE);
     CHECK(((CALL6)find("IoWMISetSingleItem"))(NULL, NULL, NULL, NULL, NULL, NULL) == STATUS_INVALID_HANDLE);
-    CHECK(((CALL6)find("IoWMIExecuteMethod"))(NULL, NULL, NULL, NULL, NULL, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(((CALL3)find("IoWMIQueryAllData"))(&guid, &size, &buffer) == STATUS_INVALID_HANDLE);
+    CHECK(size == 1 && buffer == 0xab);
+    CHECK(((CALL6)find("IoWMIExecuteMethod"))(&guid, NULL, NULL, NULL, &size, &buffer) == STATUS_INVALID_HANDLE);
+    CHECK(size == 1 && buffer == 0xab);
     CHECK(((TRACE)find("WmiTraceMessage"))(1, 2, NULL, 3, 4, 5) == STATUS_INVALID_HANDLE);
     CHECK(((TRACE_VA)find("WmiTraceMessageVa"))(1, 2, NULL, 3, NULL) == STATUS_INVALID_HANDLE);
     CHECK(((CALL5)find("WmiQueryTraceInformation"))(NULL, NULL, NULL, NULL, NULL) == STATUS_NOT_SUPPORTED);

@@ -316,7 +316,6 @@ int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR args,int show)
     }
     if (!nt) {
         checkVxdRegistration("WKW120",report);
-        checkVxdRegistration("WKN51",report);
     }
     dev=CreateFileA("\\\\.\\WDMKIT",0,0,NULL,OPEN_EXISTING,0,NULL);
     if (dev==INVALID_HANDLE_VALUE) {

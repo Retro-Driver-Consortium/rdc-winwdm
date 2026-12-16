@@ -38,7 +38,7 @@ typedef struct {
 typedef struct {
     const char *path;
     int exists, handles;
-    Value values[5];
+    Value values[3];
 } Key;
 
 typedef Key *HKEY;
@@ -47,7 +47,7 @@ typedef void *HANDLE;
 #define HKEY_LOCAL_MACHINE ((HKEY)0)
 static Key pending = { "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", 0, 0, {{0}} };
 static Key host = { "System\\CurrentControlSet\\Services\\WDMHOST", 0, 0, {{0}} };
-enum { APPROXIMATE, WDM, NDIS, SETUP_APPROXIMATE, SETUP_NDIS };
+enum { APPROXIMATE, WDM, SETUP_APPROXIMATE };
 static Key driver = { "System\\CurrentControlSet\\Services\\WDMHOST\\Drivers\\TEST", 1, 0, {{0}} };
 static HKEY deniedKey;
 static unsigned deniedIndex;
@@ -66,7 +66,7 @@ static int arpIndex(const char *name)
 
 static unsigned valueIndex(const char *name)
 {
-    static const char *const names[] = {"WdmApproximate", "WdmMaxLevel", "NdisMaxLevel", "SetupWdmApproximate", "SetupNdisMaxLevel"};
+    static const char *const names[] = {"WdmApproximate", "WdmMaxLevel", "SetupWdmApproximate"};
     unsigned i;
     for (i = 0; i < sizeof(names)/sizeof(names[0]); ++i)
         if (!strcmp(name, names[i])) return i;
@@ -235,64 +235,55 @@ int main(void)
     assert(applySetupLevels("drivers"));
     assert(!pending.exists && !host.exists);
 
-    assert(WkSaveLevels(0x105, 0x501));
+    assert(WkSaveLevels(0x105));
     expectDword(&pending, WDM, 0x105);
-    expectDword(&pending, NDIS, 0x501);
-    assert(!WkSaveLevels(0x110, 0x500));
+    assert(!WkSaveLevels(0x110));
     expectDword(&pending, WDM, 0x105);
-    expectDword(&pending, NDIS, 0x501);
     pending.values[APPROXIMATE] = (Value){REG_DWORD, 4, 1};
 
     host.exists = 1;
     assert(applySetupLevels("drivers"));
     expectDword(&host, APPROXIMATE, 1);
     expectDword(&host, WDM, 0x105);
-    expectDword(&host, NDIS, 0x501);
     assert(WkClearPendingLevels() && WkClearPendingLevels());
-    assert(!pending.values[WDM].type && !pending.values[NDIS].type);
+    assert(!pending.values[WDM].type);
     expectDword(&pending, APPROXIMATE, 1);
-    expectDword(&host, NDIS, 0x501);
 
     deniedKey = &pending;
-    deniedIndex = NDIS;
-    assert(!WkSaveLevels(0x110, 0x500));
-    assert(!pending.values[WDM].type && !pending.values[NDIS].type);
-    assert(WkSaveLevels(0x110, 0));
+    deniedIndex = WDM;
+    assert(!WkSaveLevels(0x110));
+    assert(!pending.values[WDM].type);
+    deniedKey = NULL;
+    assert(WkSaveLevels(0x110));
     expectDword(&pending, WDM, 0x110);
-    assert(!pending.values[NDIS].type);
 
     memset(host.values, 0, sizeof(host.values));
     pending.values[APPROXIMATE] = (Value){REG_DWORD, 4, 3};    /* neither 1 (1.20) nor 2 (6.00): carried to no one */
     pending.values[WDM] = (Value){REG_SZ, 4, 0x110};
-    pending.values[NDIS] = (Value){REG_DWORD, 8, 0x501};
     assert(applySetupLevels("drivers"));
-    assert(!host.values[APPROXIMATE].type && !host.values[WDM].type && !host.values[NDIS].type);
+    assert(!host.values[APPROXIMATE].type && !host.values[WDM].type);
     pending.values[APPROXIMATE] = (Value){REG_DWORD, 4, 2};    /* 6.00 is carried as Setup chose it */
     pending.values[WDM] = (Value){REG_DWORD, 4, 0x106};
-    pending.values[NDIS] = (Value){REG_DWORD, 4, 0x614};
-    pending.values[SETUP_NDIS] = (Value){REG_DWORD, 4, 0x501};
     host.values[APPROXIMATE] = (Value){REG_DWORD, 4, 2};
-    host.values[NDIS] = (Value){REG_DWORD, 4, 0x614};
     assert(applySetupLevels("drivers"));
-    assert(!host.values[SETUP_APPROXIMATE].type && !host.values[SETUP_NDIS].type);
+    assert(!host.values[SETUP_APPROXIMATE].type);
     memset(host.values, 0, sizeof(host.values));
     assert(applySetupLevels("drivers"));
     assert(!host.values[WDM].type);
     expectDword(&host, APPROXIMATE, 2);
-    expectDword(&host, NDIS, 0x614);
     expectDword(&host, SETUP_APPROXIMATE, 2);
-    expectDword(&host, SETUP_NDIS, 0x501);
 
     deniedKey = &host;
+    deniedIndex = APPROXIMATE;
     memset(host.values, 0, sizeof(host.values));
     assert(!applySetupLevels("drivers"));
     assert(removals == 1 && !host.exists);
     assert(strstr(output, "could not be saved in the host's service key, error 5."));
     host.exists = 1;
-    deniedIndex = SETUP_NDIS;
+    deniedIndex = SETUP_APPROXIMATE;
+    memset(host.values, 0, sizeof(host.values));
     assert(!applySetupLevels("drivers"));
     assert(removals == 2 && !host.exists);
-    expectDword(&pending, SETUP_NDIS, 0x501);
     assert(!pending.handles && !host.handles);
     deniedKey = NULL;
     microsoftKmdf = 1;
@@ -348,11 +339,9 @@ int main(void)
     assert(!WkApproximateChoice(TRUE, 1));
     assert(WkApproximateChoice(FALSE, 1));
     expectDword(&pending, APPROXIMATE, 2);
-    assert(WkSaveLevels(0, 0x614));
+    assert(WkSaveLevels(0));
     assert(!pending.values[WDM].type);
-    expectDword(&pending, NDIS, 0x614);
     assert(WkClearPendingLevels());
-    expectDword(&pending, NDIS, 0x614);
     strcpy(arpValues[0],"WINWDM");
     strcpy(arpValues[1],"RDC");
     strcpy(arpValues[2],"UNINST.EXE");
@@ -363,7 +352,6 @@ int main(void)
     deniedArp=-1;
     arpValuesRemoved=0;
     assert(WkKeepSetupRecord(&kept) && kept && arpValuesRemoved==3);
-    expectDword(&pending, NDIS, 0x614);
     assert(WkApproximateChoice(FALSE, 2));
     assert(!pending.values[APPROXIMATE].type);
 

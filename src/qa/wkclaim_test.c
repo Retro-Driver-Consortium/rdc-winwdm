@@ -311,6 +311,34 @@ static void test_boot_removal(void)
           WKCLAIM_BOOT_READY, "resume after deleting files and the disabled start value");
 }
 
+static void test_two_pass_service_claims(void)
+{
+    WkclaimRecord publisher = sample(), owner = sample();
+    enum WkclaimBootPhase phase = WKCLAIM_BOOT_UNRECORDED;
+
+    strcpy(publisher.target, "C:\\WINDOWS\\System32\\Drivers\\WKWDFB.SYS");
+    strcpy(owner.target, "C:\\WINWDM\\KMDF\\amd64\\WKWDFH.SYS");
+    ++owner.id.index_low;
+
+    CHECK(WkclaimBootRemoval(phase, WKCLAIM_BOOT_ENABLED, 0) == WKCLAIM_BOOT_DISABLE,
+          "first pass starts retirement before the SCM requests");
+    phase = WKCLAIM_BOOT_RETIRING;
+    CHECK(WkclaimBootRemoval(phase, WKCLAIM_BOOT_DISABLED, 0) == WKCLAIM_BOOT_FINISH,
+          "disabled publisher can commit retirement intent");
+    phase = WKCLAIM_BOOT_RETIRED;
+    CHECK(WkclaimBootRemoval(phase, WKCLAIM_BOOT_DISABLED, 0) == WKCLAIM_BOOT_READY &&
+          WkclaimJudge(&publisher, WKCLAIM_LOCKED, &publisher.id, 0, NULL) == WKCLAIM_RETRY &&
+          WkclaimJudge(&owner, WKCLAIM_LOCKED, &owner.id, 0, NULL) == WKCLAIM_RETRY,
+          "SCM requests leave both loaded images under their receipts");
+
+    CHECK(WkclaimBootRemoval(phase, WKCLAIM_BOOT_ABSENT, 1) == WKCLAIM_BOOT_READY &&
+          WkclaimJudge(&publisher, WKCLAIM_OPENED, &publisher.id, 0, publisher.digest) == WKCLAIM_DELETE &&
+          WkclaimJudge(&owner, WKCLAIM_OPENED, &owner.id, 0, owner.digest) == WKCLAIM_DELETE,
+          "after one restart both released images can be removed");
+    CHECK(WkclaimJudge(&owner, WKCLAIM_OPENED, &publisher.id, 0, owner.digest) == WKCLAIM_FOREIGN,
+          "a replacement owner must survive the second pass");
+}
+
 int main(void)
 {
     test_record();
@@ -321,6 +349,7 @@ int main(void)
     test_own_journal();
     test_boot_claim();
     test_boot_removal();
+    test_two_pass_service_claims();
     printf("wkclaim_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

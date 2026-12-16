@@ -100,32 +100,30 @@ BOOL WkApproximateChoice(BOOL install, unsigned choice)
 /* NT3 Setup leaves the host unregistered. HOSTCTL applies these settings
  * when it creates the service. Preserve settings already staged by a kit. */
 static const char pendingLevels[]="Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit";
-static const char *const levelNames[]={"WdmMaxLevel","NdisMaxLevel"};
+static const char wdmLevelName[]="WdmMaxLevel";
 
 #ifndef WK_SERVICE_TOOL
 /* An unowned level can share the uninstall key with the wizard's entry. */
 BOOL WkKeepSetupRecord(BOOL *kept)
 {
-    static const char *const names[]={"WdmApproximate","NdisMaxLevel"};
-    static const DWORD expected[]={2,0x614};
     HKEY key;
-    unsigned i;
+    DWORD value, type, bytes=4;
     LONG result=RegOpenKeyA(HKEY_LOCAL_MACHINE,pendingLevels,&key);
     *kept=FALSE;
     if (result==ERROR_FILE_NOT_FOUND) return TRUE;
     if (result!=ERROR_SUCCESS) return FALSE;
-    for (i=0;i<2;++i) {
-        DWORD value, type, bytes=4;
-        result=RegQueryValueExA(key,names[i],NULL,&type,(BYTE *)&value,&bytes);
-        if (result==ERROR_FILE_NOT_FOUND || result==ERROR_MORE_DATA) continue;
-        if (result!=ERROR_SUCCESS) { RegCloseKey(key); return FALSE; }
-        if (type==REG_DWORD && bytes==4 && value==expected[i]) *kept=TRUE;
+    result=RegQueryValueExA(key,"WdmApproximate",NULL,&type,(BYTE *)&value,&bytes);
+    if (result!=ERROR_SUCCESS && result!=ERROR_FILE_NOT_FOUND && result!=ERROR_MORE_DATA) {
+        RegCloseKey(key);
+        return FALSE;
     }
+    *kept=result==ERROR_SUCCESS && type==REG_DWORD && bytes==4 && value==2;
     if (*kept) {
         static const char *const arp[]={"DisplayName","Publisher","UninstallString"};
         BYTE saved[3][PATH_CAP];
         DWORD types[3], sizes[3];
         BOOL removed[3]={FALSE,FALSE,FALSE};
+        unsigned i;
         for (i=0;i<3;++i) {
             sizes[i]=sizeof(saved[i]);
             result=RegQueryValueExA(key,arp[i],NULL,&types[i],saved[i],&sizes[i]);
@@ -224,53 +222,50 @@ static LONG openLevels(HKEY *key, REGSAM access)
     return result;
 }
 
-BOOL WkReadLevels(unsigned *wdm,unsigned *ndis,unsigned *approximate)
+BOOL WkReadLevels(unsigned *wdm,unsigned *approximate)
 {
     HKEY key;
-    DWORD w, n, a;
+    DWORD w, a;
     BOOL ok;
     LONG result=openLevels(&key,KEY_QUERY_VALUE);
     if (result==ERROR_FILE_NOT_FOUND) {
-        *wdm=*ndis=0;
+        *wdm=0;
         *approximate=FALSE;
         return TRUE;
     }
     if (result!=ERROR_SUCCESS) return FALSE;
-    ok=readLevel(key,levelNames[0],&w) && readLevel(key,levelNames[1],&n) &&
+    ok=readLevel(key,wdmLevelName,&w) &&
        readLevel(key,"WdmApproximate",&a);
     RegCloseKey(key);
     if (!ok) return FALSE;
-    *wdm=w; *ndis=n; *approximate=(unsigned)a;
+    *wdm=w; *approximate=(unsigned)a;
     return TRUE;
 }
 
-BOOL WkChangeLevels(unsigned wdm,unsigned ndis,int optIn,BOOL ownedApproximate,BOOL owned600,
-                    BOOL (*finish)(void *),void *context)
+BOOL WkChangeLevels(unsigned wdm,int optIn,BOOL ownedApproximate,BOOL owned600)
 {
     HKEY key;
-    DWORD value, previousWdm=0, previousNdis=0, previousApproximate=0;
-    DWORD ndisRecord=0, approximateRecord=0;
+    DWORD value, previousWdm=0, previousApproximate=0;
+    DWORD approximateRecord=0;
     LONG result;
-    BOOL wdmChanged=FALSE, ndisChanged=FALSE, ndisMarked=FALSE, approximateMarked=FALSE;
+    BOOL wdmChanged=FALSE, approximateMarked=FALSE;
     BOOL approximateChanged=FALSE;
-    if (!wdm && !ndis && optIn<0) return !finish || finish(context);
+    if (!wdm && optIn<0) return TRUE;
     if (openLevels(&key,KEY_SET_VALUE|KEY_QUERY_VALUE)!=ERROR_SUCCESS) return FALSE;
-    if (((wdm || optIn==2) && !readLevel(key,levelNames[0],&previousWdm)) ||
-        (ndis && !readLevel(key,levelNames[1],&previousNdis)) ||
+    if (((wdm || optIn==2) && !readLevel(key,wdmLevelName,&previousWdm)) ||
         (optIn>=0 && !readLevel(key,"WdmApproximate",&previousApproximate)) ||
         (optIn==2 && (!readLevel(key,"SetupWdmApproximate",&approximateRecord) ||
                       (previousApproximate &&
                        !(previousApproximate==1 && ownedApproximate) &&
-                       !(previousApproximate==2 && (approximateRecord==2 || owned600))))) ||
-        (ndis==0x614 && !readLevel(key,"SetupNdisMaxLevel",&ndisRecord)))
+                       !(previousApproximate==2 && (approximateRecord==2 || owned600))))))
         goto failed;
     if (optIn==2) {
-        result=RegDeleteValueA(key,levelNames[0]);
+        result=RegDeleteValueA(key,wdmLevelName);
         if (result!=ERROR_SUCCESS && result!=ERROR_FILE_NOT_FOUND) goto failed;
         wdmChanged=result==ERROR_SUCCESS;
     } else if (wdm) {
         value=wdm;
-        if (RegSetValueExA(key,levelNames[0],0,REG_DWORD,(BYTE *)&value,4)!=ERROR_SUCCESS)
+        if (RegSetValueExA(key,wdmLevelName,0,REG_DWORD,(BYTE *)&value,4)!=ERROR_SUCCESS)
             goto failed;
         wdmChanged=TRUE;
     }
@@ -285,23 +280,6 @@ BOOL WkChangeLevels(unsigned wdm,unsigned ndis,int optIn,BOOL ownedApproximate,B
             goto failed;
         approximateChanged=TRUE;
     }
-    /* The NDIS level last (design record 0117): a failed write before it
-     * leaves the NDIS level as it was, in step with the NDIS 6.20 layer that
-     * Setup places before the save and takes back when it fails, or takes
-     * away only after it succeeds. */
-    if (ndis) {
-        value=ndis;
-        if (ndis==0x614 && previousNdis!=ndis) {
-            DWORD saved=previousNdis+1;
-            if (RegSetValueExA(key,"SetupNdisMaxLevel",0,REG_DWORD,(BYTE *)&saved,4)!=ERROR_SUCCESS)
-                goto failed;
-            ndisMarked=TRUE;
-        }
-        if (RegSetValueExA(key,levelNames[1],0,REG_DWORD,(BYTE *)&value,4)!=ERROR_SUCCESS)
-            goto failed;
-        ndisChanged=TRUE;
-    }
-    if (finish && !finish(context)) goto failed;
     RegCloseKey(key);
     return TRUE;
 
@@ -311,67 +289,12 @@ failed:
         WK_TRACE("restore level","WdmApproximate",1);
     else if (approximateMarked && !restoreLevel(key,"SetupWdmApproximate",0))
         WK_TRACE("restore level","SetupWdmApproximate",1);
-    if (ndisChanged && !restoreLevel(key,levelNames[1],previousNdis))
-        WK_TRACE("restore level",levelNames[1],1);
-    else if (ndisMarked && !restoreLevel(key,"SetupNdisMaxLevel",ndisRecord))
-        WK_TRACE("restore level","SetupNdisMaxLevel",1);
-    if (wdmChanged && !restoreLevel(key,levelNames[0],previousWdm))
-        WK_TRACE("restore level",levelNames[0],1);
+    if (wdmChanged && !restoreLevel(key,wdmLevelName,previousWdm))
+        WK_TRACE("restore level",wdmLevelName,1);
     RegCloseKey(key);
     return FALSE;
 }
 #endif
-
-/* Restore the caps Setup supplied before taking the checked layer. On
- * failure the ownership records stay, and maintenance may keep the lower
- * pending cap already saved for a parent removal (record 0117). */
-BOOL WkRemoveNdis6Levels(BOOL (*removeLayer)(void *),void *context,BOOL pendingLayer,BOOL keepPending)
-{
-    static const char *const paths[]={hostLevels,pendingLevels};
-    static const char name[]="NdisMaxLevel", record[]="SetupNdisMaxLevel";
-    HKEY keys[2]={NULL,NULL};
-    DWORD current[2]={0,0}, previous[2]={0,0};
-    BOOL changed[2]={FALSE,FALSE}, ok=FALSE;
-    unsigned i;
-    LONG result;
-    for (i=0;i<2;++i) {
-        result=RegOpenKeyExA(HKEY_LOCAL_MACHINE,paths[i],0,KEY_QUERY_VALUE|KEY_SET_VALUE,&keys[i]);
-        if (result!=ERROR_SUCCESS) {
-            keys[i]=NULL;
-            if (result!=ERROR_FILE_NOT_FOUND) goto done;
-        } else if (!readLevel(keys[i],record,&previous[i])) goto done;
-    }
-    for (i=0;i<2;++i) {
-        BOOL fallback=i==1 && pendingLayer;
-        DWORD value, type, bytes=sizeof(current[i]);
-        if (!keys[i] || (!fallback && !previous[i])) continue;
-        result=RegQueryValueExA(keys[i],name,NULL,&type,(BYTE *)&current[i],&bytes);
-        if (result==ERROR_SUCCESS && (type!=REG_DWORD || bytes!=sizeof(current[i])))
-            result=ERROR_MORE_DATA;
-        if (result==ERROR_MORE_DATA) continue;
-        if (result!=ERROR_SUCCESS && result!=ERROR_FILE_NOT_FOUND) goto undo;
-        if (current[i]!=0x614) continue;
-        value=previous[i] ? previous[i]-1 : 0;
-        if (!value && i==1) value=0x501;
-        if (current[i]!=value) {
-            if (!restoreLevel(keys[i],name,value)) goto undo;
-            changed[i]=TRUE;
-        }
-    }
-    if (!removeLayer(context)) goto undo;
-    ok=TRUE;
-    for (i=0;i<2;++i)
-        if (previous[i] && !restoreLevel(keys[i],record,0)) ok=FALSE;
-    goto done;
-
-undo:
-    for (i=0;i<2;++i)
-        if (changed[i] && !(i==1 && keepPending) && !restoreLevel(keys[i],name,current[i]))
-            WK_TRACE("restore level",name,1);
-done:
-    for (i=0;i<2;++i) if (keys[i]) RegCloseKey(keys[i]);
-    return ok;
-}
 
 /* A HOSTCTL registration does not make the service itself Setup-owned. */
 static BOOL clearSetupValue(const char *path,BOOL requireRecord)
@@ -403,25 +326,17 @@ BOOL WkClearSetupChoice(void)
 }
 #endif
 
-BOOL WkSaveLevels(unsigned wdm, unsigned ndis)
+BOOL WkSaveLevels(unsigned wdm)
 {
     HKEY key;
-    DWORD wdmValue=wdm, ndisValue=ndis;
+    DWORD value, bytes=4, wdmValue=wdm;
     LONG result;
-    unsigned i;
     if (RegCreateKeyA(HKEY_LOCAL_MACHINE,pendingLevels,&key)!=ERROR_SUCCESS) return FALSE;
-    for (i=0;i<2;++i) {
-        DWORD value, bytes=4;
-        if (RegQueryValueExA(key,levelNames[i],NULL,NULL,(BYTE *)&value,&bytes)!=ERROR_FILE_NOT_FOUND) {
-            RegCloseKey(key);
-            return FALSE;
-        }
+    if (RegQueryValueExA(key,wdmLevelName,NULL,NULL,(BYTE *)&value,&bytes)!=ERROR_FILE_NOT_FOUND) {
+        RegCloseKey(key);
+        return FALSE;
     }
-    result=wdm ? RegSetValueExA(key,levelNames[0],0,REG_DWORD,(BYTE *)&wdmValue,4) : ERROR_SUCCESS;
-    if (result==ERROR_SUCCESS && ndis) {
-        result=RegSetValueExA(key,levelNames[1],0,REG_DWORD,(BYTE *)&ndisValue,4);
-        if (result!=ERROR_SUCCESS && wdm) RegDeleteValueA(key,levelNames[0]);
-    }
+    result=wdm ? RegSetValueExA(key,wdmLevelName,0,REG_DWORD,(BYTE *)&wdmValue,4) : ERROR_SUCCESS;
     RegCloseKey(key);
     return result==ERROR_SUCCESS;
 }
@@ -429,17 +344,10 @@ BOOL WkSaveLevels(unsigned wdm, unsigned ndis)
 BOOL WkClearPendingLevels(void)
 {
     HKEY key;
-    LONG result, other;
-    DWORD value, type, bytes=4;
-    result=RegOpenKeyA(HKEY_LOCAL_MACHINE,pendingLevels,&key);
+    LONG result=RegOpenKeyA(HKEY_LOCAL_MACHINE,pendingLevels,&key);
     if (result==ERROR_FILE_NOT_FOUND) return TRUE;
     if (result!=ERROR_SUCCESS) return FALSE;
-    result=RegDeleteValueA(key,levelNames[0]);
-    other=RegQueryValueExA(key,levelNames[1],NULL,&type,(BYTE *)&value,&bytes);
-    if (other==ERROR_MORE_DATA ||
-        (other==ERROR_SUCCESS && (type!=REG_DWORD || bytes!=4 || value!=0x614)))
-        other=RegDeleteValueA(key,levelNames[1]);
+    result=RegDeleteValueA(key,wdmLevelName);
     RegCloseKey(key);
-    return (result==ERROR_SUCCESS || result==ERROR_FILE_NOT_FOUND) &&
-           (other==ERROR_SUCCESS || other==ERROR_FILE_NOT_FOUND);
+    return result==ERROR_SUCCESS || result==ERROR_FILE_NOT_FOUND;
 }

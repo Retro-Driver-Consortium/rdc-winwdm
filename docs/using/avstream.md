@@ -81,9 +81,9 @@ it is system-wide, and Second Edition and Me keep reporting 1.00 and 1.05.
   it. To open a native capture interface in the test client, use
   `AVSTEST /native` or `AVSTEST /path LINK`.
 - **Windows 2000.** Select **Report WDM 1.20 (approximate)** in
-  `DESKTOP\SETUP.EXE` to place the supplement. Install the driver on the
+  `nt-x86\SETUP.EXE` to place the supplement. Install the driver on the
   native device stack, then run `HOSTCTL wdm120 adopt usbvideo` from the
-  kit's `HOST` folder before loading the driver. Substitute the installed
+  unpacked kit's `tools` folder before loading the driver. Substitute the installed
   service name if it differs. The command selects `WKW120A.SYS` for the
   camera's KS and USBD imports. Open its native capture link with
   `AVSTEST /path LINK`.

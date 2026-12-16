@@ -25,7 +25,7 @@ KIT = BASE + "\\Kit"
 CONTROL = BASE + "\\System\\CurrentControlSet\\Control\\WkWdf"
 SERVICE = BASE + "\\System\\CurrentControlSet\\Services\\WkWdf01000"
 VERSIONS = CONTROL + "\\Kmdf\\KmdfLibrary\\Versions\\1"
-FILES = {"WDFLDR.SYS": b"loader " * 300, "WDF01000.SYS": b"framework " * 900, "WKDPROV.SYS": b"detector " * 40}
+FILES = {"WDFLDR.SYS": b"loader " * 300, "WDF01000.SYS": b"framework " * 900}
 VXD = b"cold vxd " * 100
 POINTS = range(2, 8)
 
@@ -48,7 +48,6 @@ RequestExecutionLevel user
 !include "KMDF98.NSH"
 !define KMDF98_LOADER "WDFLDR.SYS"
 !define KMDF98_LIBRARY "WDF01000.SYS"
-!define KMDF98_PROVIDER "WKDPROV.SYS"
 Var KmdfResult
 Var KmdfExplicit
 Var Kmdf98Record
@@ -64,6 +63,7 @@ Function AppendSetupLog
   Exch $0
   Push $1
   FileOpen $1 "$EXEDIR\setup.log" a
+  FileSeek $1 0 END
   FileWrite $1 "$0$\r$\n"
   FileClose $1
   Pop $1
@@ -105,7 +105,7 @@ SectionEnd
 
 def nsh(ident, entry=4096, image=8192):
     lines = ["!define KMDF98_BUILD " + ident]
-    for leaf, short in (("WDFLDR.SYS", "LDR"), ("WDF01000.SYS", "LIB"), ("WKDPROV.SYS", "PROV")):
+    for leaf, short in (("WDFLDR.SYS", "LDR"), ("WDF01000.SYS", "LIB")):
         data = FILES[leaf]
         lines += ["!define KMDF98_%s_SIZE %d" % (short, len(data)),
                   "!define KMDF98_%s_SHA %s" % (short, hashlib.sha256(data).hexdigest().upper())]
@@ -191,7 +191,7 @@ class Rig:
             args.append("/STOP=%d" % stop)
         code = subprocess.run(args, cwd=self.scratch, timeout=60,
                               creationflags=subprocess.CREATE_NO_WINDOW).returncode
-        if stop in POINTS:
+        if stop == 1 or stop in POINTS:
             assert code == 9 and not result.exists(), ("stop", stop, code)
             return None
         return result.read_text(encoding="ascii")
@@ -277,7 +277,7 @@ def cases(rig):
     # A repair: a deleted file comes back.
     rig.reset()
     rig.run()
-    (rig.folder() / "WKDPROV.SYS").unlink()
+    (rig.folder() / "WDFLDR.SYS").unlink()
     assert rig.run() == "|"
     rig.installed()
     count += 1

@@ -4,10 +4,6 @@
 # DDKs on a Windows build host, which writes them into build/ (design record
 # 0028, step 7). Make builds none of them: it takes them from build/, and a
 # missing one stops it with a message naming the script (MSVC_IMAGES below).
-# The i686 MinGW-w64 cross compiler is kept for one compile-only check that
-# builds no image, mk/ndis.mk's layouts (record 0028, question 215).
-CC32 ?= i686-w64-mingw32-gcc
-DRIVER_CFLAGS = -m32 -march=i386 -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-ident -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Iinclude
 NASM ?= nasm
 
 # The build is this file and one fragment per part of the work under mk/,
@@ -22,7 +18,6 @@ NASM ?= nasm
 #   mk/v95.mk   the VMM backend's images, its stage-2 modules, their test drivers and tests
 #   mk/w3x.mk   the VMM backend on Windows 3.x (empty so far)
 #   mk/w120.mk  the WDM level surface drivers and the surface script's check
-#   mk/ndis.mk  the NDIS 5 host and its translators (empty so far)
 #   mk/bld.mk   the SDK, the package and the media
 #   mk/gui.mk   the Win16 and Win32 programs built with Open Watcom
 
@@ -83,17 +78,12 @@ build/bitmap_test: qa/bitmap_test.c kernel/bitmap.c kernel/check.c include/wdm_b
 WK_CC_HEADERS = kernel/wkcc.h kernel/wkddk.h
 build/remove_test build/vmm_remove_test: $(WK_CC_HEADERS)
 
-include mk/ref.mk mk/nt.mk mk/v95.mk mk/w3x.mk mk/w120.mk mk/ndis.mk mk/bld.mk mk/gui.mk mk/wpa.mk mk/wpaprog.mk mk/wpaport.mk
-include mk/wpavxd.mk
-include mk/wkwltest.mk
+include mk/ref.mk mk/nt.mk mk/v95.mk mk/w3x.mk mk/w120.mk mk/bld.mk mk/gui.mk
 include mk/kmdf.mk
 include mk/wkwdfx.mk
 include mk/kmdfldr.mk
 include qa/portcls_lifetime.mk
 include mk/infconv.mk
-
-# The Route C host test includes the WDF table with host import stand-ins.
-build/wkn6load_test: qa/wkn6load_host.h ndis/wkn6wdf.c
 
 # The images build_msvc.py writes: none is made here. A missing one stops the
 # build; its file is not touched, so that a stale image is never taken.
@@ -128,17 +118,17 @@ build/kmdf_usb_default.h: kmdf/upstream/src/framework/shared/targets/usb/fxusbde
 build/kmdf_usb_default_test: qa/kmdf_usb_default_test.c build/kmdf_usb_default.h kmdf/port/rdckmdfusb.h | build
 	$(CC) -Ibuild -Ikmdf/port -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
-CHECK_SELFTESTS += qa/kmdf_98_imports_test.py
+CHECK_SELFTESTS += qa/kmdf_98_imports_test.py qa/kmdf9x/kmdf9x_judge_test.py
 # Setup's own KMDF cold payload on 98 SE and Me (design record 0146).
 CHECK_SELFTESTS += qa/kmdf98_payload_test.py
 # The system-thread join guest probe (design record 0137): source, import list and build group agree.
 CHECK_SELFTESTS += qa/wkthwait_check.py
 # Check the Win32 programs against their own C run time.
 CHECK_SELFTESTS += qa/rt_calls_test.py
-CHECK_SELFTESTS += qa/wifi95/test_lifecycle.py qa/wifi95/test_key_gate.py
 
 # Every part's host tests in the order the fragments add them, then the
 # scripts' own cases; the first to fail stops the check.
 check: $(CHECK_TESTS)
 	for t in $(CHECK_TESTS); do ./$$t || exit 1; done
 	for s in $(CHECK_SELFTESTS); do python3 $$s selftest || exit 1; done
+	python3 -I -B ../scripts/check-links.py

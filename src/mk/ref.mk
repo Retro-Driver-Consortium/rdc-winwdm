@@ -77,7 +77,7 @@ CHECK_TESTS += build/avstream_map9x_test
 build/avstream_map9x_test: qa/avstream_map9x_test.c kernel/ks_avstream_map9x.c kernel/wdxp9xpages.h kernel/wdxp9x.h kernel/wkcc.h qa/wkw120_host/ntddk.h | build
 	$(CC) -DWK_AVS_MAP9X_TEST -Iqa/wkw120_host -Ikernel -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 CHECK_SELFTESTS += qa/avstream_imports.py
-build/avstream_bind_test: qa/avstream_bind_test.c host/hxpdata.h kernel/wdxpdata.h \
+build/avstream_bind_test: qa/avstream_bind_test.c kernel/wkimpwalk.h host/hxpdata.h kernel/wdxpdata.h \
     host/hload.c host/hkernel2.c host/hmodules.h host/hpure.h host/h600pure.h host/htree.h \
     include/wkwdfroute.h \
     include/wkwdfx_image.h include/wkwdfx_ledger.h rt/rtsha256.c rt/rtsha256.h \

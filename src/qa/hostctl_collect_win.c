@@ -7,18 +7,13 @@
 #include "hostctl_collect_fake.h"
 #else
 #include "wkrt.h"
-#include "../wpa/prog/wkwpapipe.h"
 #endif
 #include "../host/hcontrol.h"
 #include "../include/wk_log.h"
-#include "../include/wkn51path.h"
 #include "hostctl_kmdf_registry.h"
 #include "hostctl_registry_paths.h"
 #include "../include/wkwdfx_ledger.h"
 #include "../rt/rtsha256.h"
-#include "../wpa/prog/wkwpaui.h"
-#include "../wpa/prog/wkwpares.h"
-#include "../wpa/prog/wkwpastatewords.h"
 
 #define HC_STRINGIFY_INNER(value) #value
 #define HC_STRINGIFY(value) HC_STRINGIFY_INNER(value)
@@ -32,7 +27,6 @@ typedef char HC_VERSION_REQUIRED[sizeof(HC_STRINGIFY(WK_KIT_VERSION)) > 1 ? 1 : 
 #define HC_OPEN_REPARSE_POINT 0x00200000UL
 #define HC_SERVICES "System\\CurrentControlSet\\Services"
 #define HC_CONTROL "System\\CurrentControlSet\\Control\\WdmKit"
-#define HC_NET_CLASS HC_SERVICES "\\Class\\Net"
 #define HC_HOST_DRIVERS HC_SERVICES "\\WDMHOST\\Drivers"
 
 typedef BOOL (WINAPI *HC_DISABLE_FS)(PVOID *);
@@ -43,7 +37,8 @@ typedef struct {
     HC_DISABLE_FS DisableFs;
     HC_REVERT_FS RevertFs;
     REGSAM View;
-    int NineX, X64, Reparse, VistaOrLater;
+    int NineX, X64, Reparse, VistaOrLater, Nt5;
+    unsigned ImageMachine;
     char Windows[MAX_PATH], Drivers[MAX_PATH], System[MAX_PATH], Temp[MAX_PATH];
 } HC_MACHINE;
 
@@ -56,8 +51,7 @@ typedef struct {
 static char reportData[HC_REPORT_BYTES];
 static char tailData[HC_TAIL_BYTES];
 static unsigned char readBuffer[8192];
-typedef char HC_TAIL_FITS[(HC_TAIL_BYTES >= WK_LOG_RING_BYTES &&
-                           HC_TAIL_BYTES >= WKUI_REPLY_MAX) ? 1 : -1];
+typedef char HC_TAIL_FITS[(HC_TAIL_BYTES >= WK_LOG_RING_BYTES) ? 1 : -1];
 
 static HC_RESULT errorReason(DWORD error)
 {
@@ -187,6 +181,7 @@ static void machineInfo(HC_MACHINE *machine, HC_REPORT *report)
         build = HIWORD(raw);
         knownBuild = !machine->NineX;
     }
+    machine->Nt5 = !machine->NineX && major == 5;
     machine->Reparse = !machine->NineX && major >= 5;
     machine->VistaOrLater = !machine->NineX && major >= 6;
     system = (INFO_FN)GetProcAddress(machine->Kernel, "GetNativeSystemInfo");
@@ -195,9 +190,9 @@ static void machineInfo(HC_MACHINE *machine, HC_REPORT *report)
         memset(&info, 0xff, sizeof(info));
         system(&info);
         switch (info.wProcessorArchitecture) {
-        case 0: arch = "x86"; break;
+        case 0: arch = "x86"; machine->ImageMachine = 0x014c; break;
         case 6: arch = "ia64"; break;
-        case 9: arch = "x64"; machine->X64 = 1; break;
+        case 9: arch = "x64"; machine->X64 = 1; machine->ImageMachine = 0x8664; break;
         case 12: arch = "arm64"; machine->X64 = 1; break;
         }
     }
@@ -442,119 +437,6 @@ static void fileLog(HC_REPORT *report, const HC_MACHINE *machine, const char *di
     else HcTextLog(report, leaf, tailData, (unsigned)bytes, partial, setup);
 }
 
-static void adapterSource(HC_REPORT *report, const char *source, const char *device,
-                          DWORD code, DWORD access, int numberedDevices, ULONG *ordinal)
-{
-    const WK_DIAG_REQUEST request = {sizeof(request), WK_DIAG_VERSION};
-    static WK_DIAG_REPLY reply;
-    HC_RESULT missing = HC_MISSING;
-    unsigned i, count = numberedDevices ? 64 : 1;
-    int found = 0;
-    for (i = 0; i < count; ++i) {
-        HANDLE dev;
-        DWORD got;
-        HC_RESULT result;
-        char path[40], label[32];
-        if (HcRemaining(report) < 128) {
-            HcStatus(report, source, HC_LIMIT);
-            return;
-        }
-        if (numberedDevices) {
-            sprintf(path, "\\\\.\\%s%u", device, i);
-            sprintf(label, "%s.%u", source, i);
-        } else {
-            sprintf(path, "\\\\.\\%s", device);
-            strcpy(label, source);
-        }
-        dev = controlOpen(path, access);
-        if (dev == INVALID_HANDLE_VALUE) {
-            result = errorReason(GetLastError());
-            if (result != HC_MISSING) missing = result;
-            if (!numberedDevices || result != HC_MISSING) {
-                HcStatus(report, label, result);
-                found = 1;
-            }
-            continue;
-        }
-        found = 1;
-        result = controlRead(dev, code, (void *)&request, sizeof(request), &reply, sizeof(reply), &got);
-        CloseHandle(dev);
-        if (result == HC_OK) HcAdapters(report, label, &reply, got, ordinal);
-        else HcStatus(report, label, result);
-    }
-    if (!found) HcStatus(report, source, missing);
-}
-
-static void serviceState(HC_REPORT *report)
-{
-    typedef BOOL (WINAPI *QUERY_SERVICE_FN)(SC_HANDLE, LPSERVICE_STATUS);
-    static const char *const state[] = {"", "stopped", "starting", "stopping", "running",
-                                        "continuing", "pausing", "paused"};
-    HMODULE dll = GetModuleHandleA("ADVAPI32.DLL");
-    QUERY_SERVICE_FN query = dll ? (QUERY_SERVICE_FN)GetProcAddress(dll, "QueryServiceStatus") : NULL;
-    SC_HANDLE manager, service;
-    SERVICE_STATUS status;
-    HC_RESULT result = HC_NOT_APPLICABLE;
-    if (query) {
-        manager = OpenSCManagerA(NULL, NULL, SC_MANAGER_CONNECT);
-        if (!manager) result = errorReason(GetLastError());
-        else {
-            service = OpenServiceA(manager, WKUI_SERVICE_NAME, SERVICE_QUERY_STATUS);
-            if (!service) {
-                DWORD error = GetLastError();
-                result = error == ERROR_SERVICE_DOES_NOT_EXIST ? HC_NOT_INSTALLED : errorReason(error);
-            } else {
-                if (!query(service, &status)) result = errorReason(GetLastError());
-                else if (status.dwCurrentState < 1 || status.dwCurrentState > 7) result = HC_INVALID;
-                else result = HC_OK;
-                CloseServiceHandle(service);
-            }
-            CloseServiceHandle(manager);
-        }
-    }
-    HcField(report, "WKWPA", "ServiceState", result == HC_OK ?
-            state[status.dwCurrentState] : HcOmission(result));
-}
-
-static void windowState(HC_REPORT *report)
-{
-    typedef HWND (WINAPI *FIND_FN)(LPCSTR, LPCSTR);
-    typedef HWND (WINAPI *CHILD_FN)(HWND, int);
-    typedef int (WINAPI *ID_FN)(HWND);
-    typedef int (WINAPI *CLASS_FN)(HWND, LPSTR, int);
-    typedef LRESULT (WINAPI *SEND_FN)(HWND, UINT, WPARAM, LPARAM, UINT, UINT, DWORD_PTR *);
-    HMODULE user = LoadLibraryA("USER32.DLL");
-    HC_RESULT result = HC_NOT_APPLICABLE;
-    char value[HC_INPUT_LINE + 2], className[16];
-    if (user) {
-        FIND_FN find = (FIND_FN)GetProcAddress(user, "FindWindowA");
-        CHILD_FN child = (CHILD_FN)GetProcAddress(user, "GetDlgItem");
-        ID_FN id = (ID_FN)GetProcAddress(user, "GetDlgCtrlID");
-        CLASS_FN windowClass = (CLASS_FN)GetProcAddress(user, "GetClassNameA");
-        SEND_FN read = (SEND_FN)GetProcAddress(user, "SendMessageTimeoutA");
-        if (find && child && id && windowClass && read) {
-            HWND window = find(WKUI_WINDOW_CLASS, NULL);
-            HWND label = window ? child(window, WKID_STATE) : NULL;
-            DWORD_PTR length = 0;
-            if (!window) result = HC_MISSING;
-            else if (!label || id(label) != WKID_STATE ||
-                     !windowClass(label, className, sizeof(className)) || stricmp(className, "STATIC"))
-                result = HC_INVALID;
-            else if (!read(label, WM_GETTEXT, sizeof(value), (LPARAM)value,
-                           SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, &length)) result = HC_READ_FAILED;
-            else if (length > HC_INPUT_LINE) result = HC_LIMIT;
-            else {
-                value[length] = 0;
-                result = HC_OK;
-            }
-        }
-        FreeLibrary(user);
-    }
-    if (result == HC_OK) HcWindowState(report, value);
-    else HcField(report, "WKWPA", "WindowState", HcOmission(result));
-    HcField(report, "WKWPA", "SsidDigest", HcOmission(HC_NOT_APPLICABLE));
-}
-
 static size_t budgetEnd(size_t start, size_t end, size_t budget)
 {
     return start < end && budget < end - start ? start + budget : end;
@@ -563,39 +445,6 @@ static size_t budgetEnd(size_t start, size_t end, size_t budget)
 static size_t reserveBudget(const HC_REPORT *report, size_t reserve)
 {
     return HcRemaining(report) > reserve ? report->Limit - reserve : report->Used;
-}
-
-static void network(HC_REPORT *report, const HC_MACHINE *machine)
-{
-    ULONG ordinal = 0;
-    size_t end = report->Limit, start = report->Used;
-    if (machine->NineX) {
-        report->Limit = budgetEnd(start, end, 48 * 1024);
-        adapterSource(report, "WDMKIT", "WDMKIT", WK_GATE_NDIS_SNAPSHOT, 0, 0, &ordinal);
-        report->Limit = budgetEnd(start, end, 96 * 1024);
-        adapterSource(report, "WKN51", "WKN51", WK51_DIAG_SNAPSHOT, 0, 0, &ordinal);
-        report->Limit = end;
-        windowState(report);
-    } else {
-        DWORD got = 0;
-        HC_RESULT result;
-        report->Limit = budgetEnd(start, end, 32 * 1024);
-        adapterSource(report, "WDMHOST", "WDMHOST", WH_IOCTL_NDIS_SNAPSHOT, GENERIC_READ, 0, &ordinal);
-        report->Limit = budgetEnd(start, end, 78 * 1024);
-        adapterSource(report, "WKN6", "WKN6DIAG", IOCTL_WKN_NDIS_SNAPSHOT, GENERIC_READ, 1, &ordinal);
-        report->Limit = budgetEnd(start, end, 124 * 1024);
-        adapterSource(report, "WKN51", "WKN51DIAG", IOCTL_WK51_NDIS_SNAPSHOT, GENERIC_READ, 1, &ordinal);
-        report->Limit = end;
-        SetLastError(NO_ERROR);
-        if (!pipeRequest("STATUS", tailData, WKUI_REPLY_MAX, &got)) result = errorReason(GetLastError());
-        else result = got <= WKUI_REPLY_MAX ? HC_OK : HC_LIMIT;
-        if (result == HC_OK) HcPipeStatus(report, tailData, got);
-        else {
-            HcStatus(report, "WKWPA", result);
-            HcField(report, "WKWPA", "SsidDigest", HcOmission(HC_NOT_OBSERVED));
-            serviceState(report);
-        }
-    }
 }
 
 static HC_RESULT keyOpen(const HC_MACHINE *machine, HKEY base, const char *name, HKEY *key)
@@ -661,8 +510,8 @@ static HC_RESULT readyKey(const HC_MACHINE *machine, HKEY base, const char *name
     return result == HC_MISSING ? HC_NOT_OBSERVED : result;
 }
 
-static void imageFile(HC_REPORT *, const HC_MACHINE *, const char *, const char *,
-                      const char *, const char *, int);
+static int imageFile(HC_REPORT *, const HC_MACHINE *, const char *, const char *,
+                     const char *, const char *, int, int *);
 
 static void ownKmdfImages(HC_REPORT *report, const HC_MACHINE *machine, HKEY root, HKEY source,
                           const char *label)
@@ -682,65 +531,124 @@ static void ownKmdfImages(HC_REPORT *report, const HC_MACHINE *machine, HKEY roo
         char sourceLabel[48];
         HcField(report, label, "Framework", "own");
         sprintf(sourceLabel, "%s.Loader", label);
-        imageFile(report, machine, sourceLabel, "kit", path, "WDFLDR.SYS", 0);
+        imageFile(report, machine, sourceLabel, "kit", path, "WDFLDR.SYS", 0, NULL);
         sprintf(sourceLabel, "%s.Library", label);
-        imageFile(report, machine, sourceLabel, "kit", path, "WDF01000.SYS", 0);
+        imageFile(report, machine, sourceLabel, "kit", path, "WDF01000.SYS", 0, NULL);
     }
 }
 
-static void kmdf(HC_REPORT *report, const HC_MACHINE *machine)
+enum { CONFIGURED_ROUTE, PENDING_ROUTE, BOOT_ROUTE, BOOT_PAIR, ROUTE_COUNT };
+
+typedef struct {
+    int Route[ROUTE_COUNT];
+    HC_RESULT Result[ROUTE_COUNT], Boot;
+    char Build[WK_WDF_BUILD_CHARS];
+} HC_KMDF_ROUTES;
+
+static void kmdf(HC_REPORT *report, const HC_MACHINE *machine, HC_KMDF_ROUTES *routes)
 {
     const char *const values[] = {"Route", "PendingRoute", "Route"};
     const char *const labels[] = {"Route", "PendingRoute", "Boot.Route"};
     char value[HC_INPUT_LINE + 1];
     HKEY root, boot;
-    HC_RESULT result = keyOpen(machine, HKEY_LOCAL_MACHINE, WK_WDF_ROOT_A, &root), bootResult;
+    HC_RESULT result = keyOpen(machine, HKEY_LOCAL_MACHINE, WK_WDF_ROOT_A, &root);
+    HC_RESULT bootResult;
     unsigned i;
+    memset(routes, 0, sizeof(*routes));
+    routes->Boot = HC_MISSING;
+    for (i = 0; i < ROUTE_COUNT; ++i) routes->Result[i] = HC_MISSING;
     if (result != HC_OK) {
         int route = 0;
         if (result == HC_MISSING) {
             LONG error = kmdfMicrosoftLegacy(machine->View, machine->VistaOrLater, &route);
             if (error != ERROR_SUCCESS) result = errorReason(error);
         }
-        if (route == WK_WDF_MICROSOFT || route == HC_KMDF_BUILT_IN)
-            HcField(report, "KMDF", "Route", kmdfRouteToken(route));
-        else
-            HcStatus(report, "KMDF", result);
+        routes->Route[CONFIGURED_ROUTE] = route;
+        routes->Result[CONFIGURED_ROUTE] = result;
+        if (report) {
+            if (route == WK_WDF_MICROSOFT || route == HC_KMDF_BUILT_IN)
+                HcField(report, "KMDF", "Route", kmdfRouteToken(route));
+            else HcStatus(report, "KMDF", result);
+        }
         return;
     }
-    bootResult = readyKey(machine, root, "Boot", &boot);
-    for (i = 0; i < 3; ++i) {
+    routes->Boot = bootResult = readyKey(machine, root, "Boot", &boot);
+    for (i = CONFIGURED_ROUTE; i <= BOOT_ROUTE; ++i) {
         int route = 0;
-        result = i < 2 || bootResult == HC_OK ?
-                 stringValue(i < 2 ? root : boot, values[i], value, sizeof(value), 0) : bootResult;
+        HKEY source = i == BOOT_ROUTE && bootResult == HC_OK ? boot : root;
+        result = i != BOOT_ROUTE || bootResult == HC_OK ?
+                 stringValue(source, values[i], value, sizeof(value), 0) : bootResult;
         if (result == HC_OK) {
-            route = WkWdfRouteParse(value, (unsigned)strlen(value) + 1, 1, i != 1);
+            route = WkWdfRouteParse(value, (unsigned)strlen(value) + 1, 1, i != PENDING_ROUTE);
             if (!route) result = HC_INVALID;
-        } else if (i == 0 && result == HC_MISSING) {
+        }
+        if (i == CONFIGURED_ROUTE && result == HC_MISSING) {
             int legacy = 0;
             LONG error = kmdfMicrosoftLegacy(machine->View, 0, &legacy);
             if (error != ERROR_SUCCESS) result = errorReason(error);
             else if (legacy == WK_WDF_MICROSOFT) route = legacy;
         }
-        HcField(report, "KMDF", labels[i], route ? kmdfRouteToken(route) : HcOmission(result));
-        if (route == WK_WDF_OWN && i != 1)
-            ownKmdfImages(report, machine, root, i == 0 ? root : boot,
-                          i == 0 ? "KMDF.Configured" : "KMDF.Boot");
+        routes->Route[i] = route;
+        routes->Result[i] = result;
+        if (report)
+            HcField(report, "KMDF", labels[i], route ? kmdfRouteToken(route) : HcOmission(result));
+        if (report && route == WK_WDF_OWN && i != PENDING_ROUTE)
+            ownKmdfImages(report, machine, root, source,
+                          i == CONFIGURED_ROUTE ? "KMDF.Configured" : "KMDF.Boot");
     }
     if (bootResult == HC_OK) {
         HKEY decision;
-        result = readyKey(machine, boot, "Decision", &decision);
+        HC_RESULT decisionResult = readyKey(machine, boot, "Decision", &decision);
+        result = decisionResult;
         if (result == HC_OK) {
             result = stringValue(decision, "Pair", value, sizeof(value), 0);
             RegCloseKey(decision);
         }
         if (result == HC_OK) {
-            int route = WkWdfRouteParse(value, (unsigned)strlen(value) + 1, 1, 1);
-            HcField(report, "KMDF", "Boot.Decision", route ? kmdfRouteToken(route) : HcOmission(HC_INVALID));
-        } else HcField(report, "KMDF", "Boot.Decision", HcOmission(result));
-        RegCloseKey(boot);
-    } else HcField(report, "KMDF", "Boot.Decision", HcOmission(bootResult));
+            routes->Route[BOOT_PAIR] = WkWdfRouteParse(value, (unsigned)strlen(value) + 1, 1, 1);
+            if (!routes->Route[BOOT_PAIR]) result = HC_INVALID;
+        }
+        routes->Result[BOOT_PAIR] = decisionResult == HC_OK && result == HC_MISSING ?
+                                    HC_INVALID : result;
+        if (report)
+            HcField(report, "KMDF", "Boot.Decision", result == HC_OK ?
+                    kmdfRouteToken(routes->Route[BOOT_PAIR]) : HcOmission(result));
+    } else if (report) HcField(report, "KMDF", "Boot.Decision", HcOmission(bootResult));
+    if (machine->Nt5) {
+        unsigned selected = bootResult == HC_OK ? BOOT_ROUTE : CONFIGURED_ROUTE;
+        if (routes->Route[selected] == WK_WDF_OWN &&
+            stringValue(selected == BOOT_ROUTE ? boot : root, "ActiveBuild",
+                        routes->Build, sizeof(routes->Build), 0) != HC_OK)
+            routes->Build[0] = 0;
+    }
+    if (bootResult == HC_OK) RegCloseKey(boot);
     RegCloseKey(root);
+}
+
+static const char *adoptionFramework(const HC_MACHINE *machine, const HC_KMDF_ROUTES *before)
+{
+    HC_KMDF_ROUTES after;
+    unsigned i;
+    int selected;
+
+    if (!machine->Nt5) return HcOmission(HC_MISSING);
+    kmdf(NULL, machine, &after);
+    for (i = 0; i < ROUTE_COUNT; ++i)
+        if (before->Route[i] != after.Route[i] || before->Result[i] != after.Result[i])
+            return HcOmission(HC_CHANGED);
+    if (before->Boot != after.Boot || strcmp(before->Build, after.Build))
+        return HcOmission(HC_CHANGED);
+    if (after.Boot == HC_NOT_OBSERVED) return HcOmission(HC_CHANGED);
+    selected = after.Boot == HC_MISSING ? after.Route[CONFIGURED_ROUTE] : after.Route[BOOT_ROUTE];
+    if (after.Boot == HC_OK && selected == WK_WDF_OWN) {
+        /* Only an own boot route can elect a fallback pair. */
+        if (after.Result[BOOT_PAIR] == HC_NOT_OBSERVED) return HcOmission(HC_CHANGED);
+        if (after.Result[BOOT_PAIR] != HC_MISSING) selected = after.Route[BOOT_PAIR];
+    }
+    if (selected != WK_WDF_OWN && selected != WK_WDF_MICROSOFT) return HcOmission(HC_MISSING);
+    if (after.Route[PENDING_ROUTE] && after.Route[PENDING_ROUTE] != selected)
+        return HcOmission(HC_NOT_OBSERVED);
+    return kmdfRouteToken(selected);
 }
 
 static int imageRead(void *context, ULONG at, void *out, unsigned bytes)
@@ -750,8 +658,21 @@ static int imageRead(void *context, ULONG at, void *out, unsigned bytes)
     return seekFile(file, at) == HC_OK && ReadFile(file, out, bytes, &got, NULL) && got == bytes;
 }
 
-static void imageFile(HC_REPORT *report, const HC_MACHINE *machine, const char *source,
-                      const char *scope, const char *dir, const char *leaf, int native)
+typedef struct {
+    HANDLE File;
+    int Failed;
+} HC_IMPORT_SOURCE;
+
+static int imageImportRead(void *context, unsigned long at, void *out, unsigned bytes)
+{
+    HC_IMPORT_SOURCE *source = context;
+    if (imageRead(source->File, at, out, bytes)) return 1;
+    source->Failed = 1;
+    return 0;
+}
+
+static int imageFile(HC_REPORT *report, const HC_MACHINE *machine, const char *source,
+                     const char *scope, const char *dir, const char *leaf, int native, int *kmdfImport)
 {
     char path[MAX_PATH], digestText[65], versionText[32];
     HANDLE file;
@@ -759,18 +680,21 @@ static void imageFile(HC_REPORT *report, const HC_MACHINE *machine, const char *
     HC_RESULT result = HC_READ_FAILED;
     WK_SHA256 hash;
     unsigned char digest[32];
+    HC_IMPORT_SOURCE imports;
     DWORD left, got;
     unsigned version[4];
     int hasVersion = 0;
 
+    imports.Failed = 0;
+
     if (!joinPath(path, dir, leaf)) {
         HcStatus(report, source, *dir ? HC_INVALID : HC_MISSING);
-        return;
+        return 0;
     }
     file = openRegular(machine, path, native);
     if (file == INVALID_HANDLE_VALUE) {
         HcStatus(report, source, errorReason(GetLastError()));
-        return;
+        return 0;
     }
     if (!regularInfo(machine, file, &before)) goto done;
     if (before.nFileSizeHigh || before.nFileSizeLow > 64UL * 1024 * 1024) {
@@ -786,19 +710,28 @@ static void imageFile(HC_REPORT *report, const HC_MACHINE *machine, const char *
     }
     WkSha256End(&hash, digest);
     hasVersion = HcImageVersion(imageRead, file, before.nFileSizeLow, version);
+    if (kmdfImport && machine->ImageMachine) {
+        imports.File = file;
+        *kmdfImport = HcReadDriverImports(imageImportRead, &imports, before.nFileSizeLow,
+                                          "WDFLDR.SYS", machine->ImageMachine) == 1;
+    }
     if (regularInfo(machine, file, &after)) result = sameFile(&before, &after) ? HC_OK : HC_CHANGED;
 done:
     if (!CloseHandle(file) && result == HC_OK) result = HC_READ_FAILED;
     if (result != HC_OK) {
         HcStatus(report, source, result);
-        return;
+        return 0;
     }
     HcDigestHex(digest, sizeof(digest), digestText);
     if (hasVersion) sprintf(versionText, "%u.%u.%u.%u", version[0], version[1], version[2], version[3]);
     if (!HcField(report, source, "Scope", scope) || !HcField(report, source, "File", leaf) ||
         !HcField(report, source, "Sha256", digestText) ||
-        !HcField(report, source, "Version", hasVersion ? versionText : HcOmission(HC_NOT_OBSERVED)))
+        !HcField(report, source, "Version", hasVersion ? versionText : HcOmission(HC_NOT_OBSERVED)) ||
+        (imports.Failed && !HcField(report, source, "Kmdf", HcOmission(HC_READ_FAILED)))) {
         HcStatus(report, source, HC_LIMIT);
+        return 0;
+    }
+    return 1;
 }
 
 static const char *driverBinding(const HC_MACHINE *machine, const char *path)
@@ -821,179 +754,108 @@ static const char *driverBinding(const HC_MACHINE *machine, const char *path)
     return driverLeaf(path) ? path : NULL;
 }
 
-static int kitStub(const char *leaf, unsigned kind)
+static int kitStub(const char *leaf)
 {
-    static const char *const names[][6] = {
-        {"WKN6.SYS", NULL},
-        {"WKN51.SYS", "WKN51U.SYS", "WKN51K.SYS", NULL},
-        {"WKW120L.SYS", "WKW120U.SYS", "WKW120A.SYS", "WKS600L.SYS", "WKS600U.SYS", NULL}
+    static const char *const names[] = {
+        "WKW120L.SYS", "WKW120U.SYS", "WKW120A.SYS", "WKS600L.SYS", "WKS600U.SYS"
     };
     unsigned i;
-    for (i = 0; names[kind][i]; ++i)
-        if (!stricmp(names[kind][i], leaf)) return 1;
+    for (i = 0; i < sizeof(names) / sizeof(*names); ++i)
+        if (!stricmp(names[i], leaf)) return 1;
     return 0;
 }
 
-static int copyStub(const char *stub, unsigned kind)
+static int copyStub(const char *stub)
 {
-    static const char *const prefixes[] = {"W6", "WN", "WK"};
-    const char *letters = kind == 1 ? "NUK" : "LUA";
     unsigned i;
-    if (strlen(stub) != 12 || strnicmp(stub, prefixes[kind], 2) || stricmp(stub + 8, ".SYS")) return 0;
-    if (kind && !strchr(letters, ((unsigned char)stub[2]) & ~32)) return 0;
-    for (i = kind ? 3 : 2; i < 8; ++i) {
+    if (strlen(stub) != 12 || strnicmp(stub, "WK", 2) || stricmp(stub + 8, ".SYS")) return 0;
+    if (!strchr("LUA", ((unsigned char)stub[2]) & ~32)) return 0;
+    for (i = 3; i < 8; ++i) {
         unsigned ch = (unsigned char)stub[i] | 32;
-        if ((stub[i] < '0' || stub[i] > '9') && (ch < 'a' || ch > (kind ? 'f' : 'v'))) return 0;
+        if ((stub[i] < '0' || stub[i] > '9') && (ch < 'a' || ch > 'f')) return 0;
     }
     return 1;
+}
+
+static void currentAdoption(HC_REPORT *report, const HC_MACHINE *machine, char *label,
+                            const char *image, const char *stub,
+                            const HC_KMDF_ROUTES *routes)
+{
+    const char *dir = machine->NineX ? machine->System : machine->Drivers;
+    int native = !machine->NineX, kmdfImport = 0;
+
+    HcField(report, label, "Binding", "current");
+    if (imageFile(report, machine, label, "adopted", dir, image, native,
+                  routes ? &kmdfImport : NULL) && kmdfImport) {
+        HcNumber(report, label, "Kmdf", 1);
+        HcField(report, label, "Framework", adoptionFramework(machine, routes));
+    }
+    strcat(label, ".Stub");
+    imageFile(report, machine, label, "kit", dir, stub, native, NULL);
 }
 
 static void readNtAdoption(HC_REPORT *report, const HC_MACHINE *machine, HKEY service,
-                           HKEY params, const char *serviceName, ULONG *ordinal)
+                           HKEY params, ULONG *ordinal,
+                           const HC_KMDF_ROUTES *routes)
 {
-    static const char *const imageNames[] = {"WkNdis6Image", "WkNdis51Image", "WkW120Image"};
-    static const char *const originalNames[] = {"WkNdis6Conversion", "WkNdis51OriginalImagePath", "WkW120OriginalImagePath"};
-    static const char *const copyNames[] = {"WkNdis6Loader", "WkNdis51StubCopy", "WkW120StubCopy"};
-    static const char *const reportNames[] = {"NDIS6", "NDIS51", "WDM"};
     char image[MAX_PATH], path[MAX_PATH], original[MAX_PATH], label[64];
     const char *stub, *saved;
-    unsigned kind;
+    HC_RESULT result = stringValue(params, "WkW120Image", image, sizeof(image), 0);
 
-    for (kind = 0; kind < sizeof(imageNames) / sizeof(*imageNames); ++kind) {
-        HC_RESULT result = stringValue(params, imageNames[kind], image, sizeof(image), 0);
-        if (result == HC_MISSING) continue;
-        sprintf(label, "%s.Adoption.%lu", reportNames[kind], (unsigned long)(*ordinal)++);
-        if (result != HC_OK || !driverLeaf(image)) {
-            HcStatus(report, label, result == HC_OK ? HC_INVALID : result);
-            continue;
-        }
-        result = stringValue(service, "ImagePath", path, sizeof(path), 1);
-        stub = result == HC_OK ? driverBinding(machine, path) : NULL;
+    if (result == HC_MISSING) return;
+    sprintf(label, "WDM.Adoption.%lu", (unsigned long)(*ordinal)++);
+    if (result != HC_OK || !driverLeaf(image)) {
+        HcStatus(report, label, result == HC_OK ? HC_INVALID : result);
+        return;
+    }
+    result = stringValue(service, "ImagePath", path, sizeof(path), 1);
+    stub = result == HC_OK ? driverBinding(machine, path) : NULL;
+    if (result != HC_OK && result != HC_MISSING) {
+        HcStatus(report, label, result);
+        return;
+    }
+    if (!stub) {
+        HcField(report, label, "Binding", "stale or pending");
+        HcField(report, label, "File", image);
+        return;
+    }
+    if (!kitStub(stub)) {
+        char copy[MAX_PATH];
+        result = copyStub(stub) ?
+                 stringValue(params, "WkW120StubCopy", copy, sizeof(copy), 0) : HC_MISSING;
         if (result != HC_OK && result != HC_MISSING) {
             HcStatus(report, label, result);
-            continue;
+            return;
         }
-        if (!stub) {
+        if (result == HC_MISSING || stricmp(copy, stub)) {
             HcField(report, label, "Binding", "stale or pending");
-            continue;
-        }
-        if (!kitStub(stub, kind)) {
-            char copy[MAX_PATH];
-            result = copyStub(stub, kind) ?
-                     stringValue(params, copyNames[kind], copy, sizeof(copy), 0) : HC_MISSING;
-            if (result != HC_OK && result != HC_MISSING) {
-                HcStatus(report, label, result);
-                continue;
-            }
-            if (result == HC_MISSING || stricmp(copy, stub)) {
-                HcField(report, label, "Binding", "stale or pending");
-                continue;
-            }
-        }
-        result = stringValue(params, originalNames[kind], original, sizeof(original), kind != 0);
-        if (result != HC_OK && result != HC_MISSING) {
-            HcStatus(report, label, result);
-            continue;
-        }
-        saved = kind != 0 && result == HC_OK ? driverBinding(machine, original) : NULL;
-        if ((kind == 0 && (result != HC_OK || stricmp(original, serviceName))) ||
-            (kind != 0 && result != HC_MISSING && (!saved || stricmp(saved, image))) ||
-            !stricmp(image, stub) || kitStub(image, kind)) {
-            HcField(report, label, "Binding", "stale or pending");
-            continue;
-        }
-        HcField(report, label, "Binding", "current");
-        imageFile(report, machine, label, "adopted", machine->Drivers, image, 1);
-        strcat(label, ".Stub");
-        imageFile(report, machine, label, "kit", machine->Drivers, stub, 1);
-    }
-}
-
-static int sameOrMissing(HC_RESULT result, const char *value, const char *expected)
-{
-    return result == HC_MISSING || (result == HC_OK && !stricmp(value, expected));
-}
-
-static int private9xStub(const char *stub, unsigned kind)
-{
-    const char *prefix = kind ? "WK51" : "WK6R";
-    unsigned i;
-    if (!stricmp(stub, kind ? "WKN51R.SYS" : "WKN6R.SYS")) return 1;
-    if (strlen(stub) != 12 || strnicmp(stub, prefix, 4) || stricmp(stub + 8, ".SYS")) return 0;
-    for (i = 4; i < 8; ++i)
-        if (stub[i] < '0' || stub[i] > '9') return 0;
-    return 1;
-}
-
-static void read9xBinding(HC_REPORT *report, const HC_MACHINE *machine, HKEY key, ULONG *ordinal)
-{
-    static const char *const markers[][4] = {
-        {"WkNdis6Image", "WkNdis6Companion", "WkNdis6OriginalDriver", "WkNdis6OriginalVxDs"},
-        {"WkNdis51Image", "WkNdis51Companion", "WkNdis51OriginalDriver", "WkNdis51OriginalVxDs"}
-    };
-    char image[MAX_PATH], stub[MAX_PATH], original[MAX_PATH], current[MAX_PATH], alias[13], label[64];
-    unsigned i;
-    int found = 0;
-    for (i = 0; i < 2; ++i) {
-        HC_RESULT result = stringValue(key, markers[i][0], image, sizeof(image), 0);
-        HC_RESULT originalDriver = HC_MISSING, originalVxd;
-        if (result == HC_MISSING) continue;
-        found = 1;
-        sprintf(label, "%s.Adoption.%lu", i ? "NDIS51" : "NDIS6", (unsigned long)(*ordinal)++);
-        if (result != HC_OK || !driverLeaf(image)) {
-            HcStatus(report, label, result == HC_OK ? HC_INVALID : result);
-            continue;
-        }
-        result = stringValue(key, markers[i][1], alias, sizeof(alias), 0);
-        if (result == HC_OK && !WkN51DosCompanion(alias, (unsigned)strlen(alias))) result = HC_MISSING;
-        if (result == HC_OK) result = stringValue(key, "NTMPDriver", stub, sizeof(stub), 0);
-        if (result == HC_OK && !private9xStub(stub, i)) result = HC_MISSING;
-        if (result == HC_OK) result = stringValue(key, "DeviceVxDs", current, sizeof(current), 0);
-        if (result == HC_OK && stricmp(current, stub)) result = HC_MISSING;
-        if (result == HC_OK) {
-            originalDriver = stringValue(key, markers[i][2], original, sizeof(original), 0);
-            if (!sameOrMissing(originalDriver, original, image))
-                result = originalDriver == HC_OK ? HC_MISSING : originalDriver;
-        }
-        if (result == HC_OK) {
-            originalVxd = stringValue(key, markers[i][3], original, sizeof(original), 0);
-            if (!sameOrMissing(originalVxd, original, image) ||
-                (originalDriver == HC_MISSING && originalVxd == HC_MISSING))
-                result = originalVxd == HC_OK ? HC_MISSING : originalVxd;
-        }
-        if (result != HC_OK) {
-            if (result == HC_MISSING) HcField(report, label, "Binding", "stale or pending");
-            else HcStatus(report, label, result);
-            continue;
-        }
-        HcField(report, label, "Binding", "current");
-        imageFile(report, machine, label, "adopted", machine->System, image, 0);
-        strcat(label, ".Stub");
-        imageFile(report, machine, label, "kit", machine->System, stub, 0);
-    }
-    if (!found) {
-        HKEY ndis;
-        int hosted = stringValue(key, "NTMPDriver", current, sizeof(current), 0) == HC_OK &&
-                     !stricmp(current, "WKNDIS95.SYS");
-        if (!hosted && keyOpen(machine, key, "NDIS", &ndis) == HC_OK) {
-            hosted = stringValue(ndis, "LogDriverName", current, sizeof(current), 0) == HC_OK &&
-                     !stricmp(current, "WKNDIS95");
-            RegCloseKey(ndis);
-        }
-        if (hosted) {
-            sprintf(label, "WKNDIS.Binding.%lu", (unsigned long)(*ordinal)++);
-            HcField(report, label, "Configured", "hosted");
+            HcField(report, label, "File", image);
+            return;
         }
     }
+    result = stringValue(params, "WkW120OriginalImagePath", original, sizeof(original), 1);
+    if (result != HC_OK && result != HC_MISSING) {
+        HcStatus(report, label, result);
+        return;
+    }
+    saved = result == HC_OK ? driverBinding(machine, original) : NULL;
+    if ((result != HC_MISSING && (!saved || stricmp(saved, image))) ||
+        !stricmp(image, stub) || kitStub(image)) {
+        HcField(report, label, "Binding", "stale or pending");
+        HcField(report, label, "File", image);
+        return;
+    }
+    currentAdoption(report, machine, label, image, stub, routes);
 }
 
-static void bindings(HC_REPORT *report, const HC_MACHINE *machine, int hosted)
+static void bindings(HC_REPORT *report, const HC_MACHINE *machine, int hosted,
+                     const HC_KMDF_ROUTES *routes)
 {
     static const HC_SETTING hostSettings[] = {
         {"Start", 4}, {"WdmLevel", 0x600}, {"PortQuirks", 7}, {NULL, 0}
     };
-    const char *source = hosted ? "WDMHOST.Drivers" : (machine->NineX ? "NetClass" : "NTServices");
-    const char *path = hosted ? HC_HOST_DRIVERS : (machine->NineX ? HC_NET_CLASS : HC_SERVICES);
+    const char *source = hosted ? "WDMHOST.Drivers" : "NTServices";
+    const char *path = hosted ? HC_HOST_DRIVERS : HC_SERVICES;
     HKEY root;
     ULONG ordinal = 0;
     unsigned i;
@@ -1021,13 +883,10 @@ static void bindings(HC_REPORT *report, const HC_MACHINE *machine, int hosted)
         if (hosted) {
             sprintf(label, "WDMHOST.Binding.%lu", (unsigned long)ordinal++);
             settings(report, label, key, hostSettings);
-        } else if (machine->NineX) {
-            ULONG slot;
-            if (strlen(name) == 4 && HcDecimal(name, &slot)) read9xBinding(report, machine, key, &ordinal);
         } else {
             result = keyOpen(machine, key, "Parameters", &params);
             if (result == HC_OK) {
-                readNtAdoption(report, machine, key, params, name, &ordinal);
+                readNtAdoption(report, machine, key, params, &ordinal, routes);
                 RegCloseKey(params);
             } else if (result != HC_MISSING) HcStatus(report, source, result);
         }
@@ -1058,7 +917,7 @@ static int iniLevel(const char *value, ULONG *number)
 
 static void iniSettings(HC_REPORT *report, const HC_MACHINE *machine)
 {
-    static const char *const names[] = {"WdmApproximate", "WdmMaxLevel", "NdisMaxLevel"};
+    static const char *const names[] = {"WdmApproximate", "WdmMaxLevel"};
     char path[MAX_PATH], value[HC_INPUT_LINE + 2];
     unsigned i;
     if (!machine->NineX) {
@@ -1088,23 +947,19 @@ static void installedImages(HC_REPORT *report, const HC_MACHINE *machine, const 
 {
     static const char *const nativeFiles[] = {
         "WINWDM.SYS", "W100.SYS", "W105.SYS", "W110.SYS", "W120.SYS", "W130.SYS",
-        "WDMHOST.SYS", "WKNDIS.SYS", "WKNDIS3.SYS", "WKNDIS31.SYS", "WKNDIS6.SYS",
+        "WDMHOST.SYS",
         "WKW120.SYS", "WKW120A.SYS", "WKW120L.SYS", "WKW120U.SYS", "WKKE2.SYS",
-        "WKS600L.SYS", "WKS600U.SYS", "WKN51.SYS", "WKN51U.SYS", "WKN51K.SYS",
-        "WKN6.SYS", "WKNWPA.SYS", "WKNWPAP.SYS", "RDCCNG.SYS", "STREAM.SYS"
+        "WKS600L.SYS", "WKS600U.SYS", "RDCCNG.SYS", "STREAM.SYS"
     };
     static const char *const vxdFiles[] = {
         "WINWDM.386", "W100.386", "W105.386", "W110.386", "W120.386", "W130.386",
-        "WKW120.VXD", "WKN51.VXD", "WKNDIS.SYS", "WKNDIS95.SYS", "WKNDIS6.SYS",
-        "WKN51R.SYS", "WKN6R.SYS", "WKN50F.SYS", "WKNWPA.SYS", "RDCCNG.SYS",
+        "WKW120.VXD", "RDCCNG.SYS",
         "RDCPCLS.SYS", "RDCKS.SYS"
     };
     static const struct { const char *Folder, *Leaf; } kitFiles[] = {
         {"", "WINWDM.SYS"}, {"", "WINWDM.386"},
         {"HOST", "WDMHOST.SYS"}, {"HOST", "STREAM.SYS"},
-        {"NDIS", "WKNDIS.SYS"}, {"NDIS", "WKNDIS3.SYS"}, {"NDIS", "WKNDIS31.SYS"},
-        {"NDIS", "WKNDIS95.SYS"}, {"NDIS", "WKNDIS6.SYS"}, {"NDIS", "WKNWPA.SYS"},
-        {"NDIS", "WKNWPAP.SYS"}, {"NDIS", "RDCCNG.SYS"}, {"AUDIO", "PORTCLS.SYS"},
+        {"", "RDCCNG.SYS"}, {"AUDIO", "PORTCLS.SYS"},
         {"AUDIO", "KS.SYS"}, {"USB", "USBD.SYS"},
         {"", "PORTCLS.SYS"}, {"", "KS.SYS"}, {"", "STREAM.SYS"}
     };
@@ -1116,7 +971,7 @@ static void installedImages(HC_REPORT *report, const HC_MACHINE *machine, const 
     for (i = 0; i < count; ++i) {
         sprintf(source, "SystemImage.%u", i);
         HcField(report, source, "ExpectedFile", files[i]);
-        imageFile(report, machine, source, "system", dir, files[i], !machine->NineX);
+        imageFile(report, machine, source, "system", dir, files[i], !machine->NineX, NULL);
     }
     if (!*root) {
         HcStatus(report, "KitImage", HC_NOT_INSTALLED);
@@ -1132,153 +987,125 @@ static void installedImages(HC_REPORT *report, const HC_MACHINE *machine, const 
             }
             dir = folder;
         } else dir = root;
-        imageFile(report, machine, source, "kit", dir, kitFiles[i].Leaf, 0);
+        imageFile(report, machine, source, "kit", dir, kitFiles[i].Leaf, 0, NULL);
     }
 }
 
 static void arp(HC_REPORT *report, const HC_MACHINE *machine, char *install)
 {
-    static const char products[][16] = {HC_DESKTOP_PRODUCT, "WdmKitWpa", "WdmKitNdis620"};
     static const HC_SETTING components[] = {
         {"Wdm600Files", 1}, {"WdmApproximate", 2}, {"Wdm120Supplement", 3},
-        {"Wdm120Moved", 4}, {"Ndis51", 1}, {"Ndis51K", 1}, {"Ndis51Vxd", 1},
-        {"Ndis620", 4}, {NULL, 0}
-    };
-    static const HC_SETTING wpa[] = {
-        {"MadeFolder", 1}, {"MadeNdisFolder", 1}, {"MadeWpaFolder", 1},
-        {"ServiceForeign", 1}, {"Rollback", 1}, {NULL, 0}
-    };
-    static const HC_SETTING ndis[] = {
-        {"NdisLevelOwned", 1}, {"Ndis620", 4}, {"RemovalDeferred", 1},
-        {"RemovalReady", 1}, {"UninstallerRefresh", 1}, {NULL, 0}
+        {"Wdm120Moved", 4}, {NULL, 0}
     };
     static const HC_SETTING diagnostics[] = {
         {"LogLevel", 4}, {"LogMirror", 1}, {"Trace", 7}, {"AutoSave", 1}, {NULL, 0}
     };
-    unsigned i;
-    for (i = 0; i < sizeof(products) / sizeof(*products); ++i) {
-        HKEY key, diagnostic;
-        HC_MACHINE arpView = *machine;
-        char path[sizeof(HC_ARP) + sizeof(products[0])], label[48], folder[MAX_PATH];
-        char value[HC_INPUT_LINE + 1];
-        HC_RESULT result;
-        memcpy(path, HC_ARP, sizeof(HC_ARP) - 1);
-        memcpy(path + sizeof(HC_ARP) - 1, products[i], sizeof(products[i]));
-        if (i < 2) arpView.View = 0;
-        result = keyOpen(&arpView, HKEY_LOCAL_MACHINE, path, &key);
-        if (result == HC_MISSING && arpView.View != machine->View) {
-            arpView.View = machine->View;
-            result = keyOpen(&arpView, HKEY_LOCAL_MACHINE, path, &key);
-        }
-        if (result != HC_OK) {
-            HcStatus(report, products[i], result == HC_MISSING ? HC_NOT_INSTALLED : result);
-            continue;
-        }
-        HcField(report, products[i], "Registered", "1");
-        result = stringValue(key, "InstallLocation", folder, sizeof(folder), 0);
-        if (result == HC_OK && (!localPath(folder) || strlen(folder) <= 3)) result = HC_INVALID;
-        HcField(report, products[i], "InstallLocation", result == HC_OK ? "configured" : HcOmission(result));
-        if (!i) {
-            WkwdfxLedger ledger;
-            BYTE data[sizeof(ledger) + 28];
-            DWORD type, bytes = sizeof(data);
-            LONG err;
-            HKEY ledgerKey;
+    HKEY key, diagnostic, ledgerKey;
+    HC_MACHINE arpView = *machine;
+    char folder[MAX_PATH], value[HC_INPUT_LINE + 1];
+    HC_RESULT result;
+    WkwdfxLedger ledger;
+    BYTE data[sizeof(ledger) + 28];
+    DWORD type, bytes = sizeof(data);
+    LONG err;
 
-            if (result == HC_OK) strcpy(install, folder);
-            settings(report, products[i], key, components);
-            result = stringValue(key, "HostService", value, sizeof(value), 0);
-            HcField(report, products[i], "HostService", result == HC_OK && !strcmp(value, "1") ?
-                    "1" : HcOmission(result == HC_OK ? HC_INVALID : result));
-            result = stringValue(key, "KmdfVersion", value, sizeof(value), 0);
-            if (result == HC_OK && strcmp(value, "1.9") && strcmp(value, "1.11") && strcmp(value, "cleanup"))
-                result = HC_INVALID;
-            HcField(report, "KMDF", "KitVersion", result == HC_OK ? value : HcOmission(result));
-            /* On NT the ledger lives under the protected WkWdf key (record 0101);
-             * on 9x it stays in the kit's uninstall key. */
-            ledgerKey = key;
-            result = machine->NineX ? HC_OK :
-                keyOpen(machine, HKEY_LOCAL_MACHINE, WKWDFX_NT_KEY, &ledgerKey);
-            if (result == HC_OK) {
-                err = RegQueryValueExA(ledgerKey, WKWDFX_FILES_NAME, NULL, &type, data, &bytes);
-                if (ledgerKey != key) RegCloseKey(ledgerKey);
-                if (err == ERROR_SUCCESS) {
-                    result = HC_INVALID;
-                    if (type == REG_BINARY && bytes >= sizeof(ledger) && bytes <= sizeof(data)) {
-                        memcpy(&ledger, data, sizeof(ledger));
-                        if (ledger.version == WKWDFX_LEDGER_VERSION && ledger.made_dir <= 1 &&
-                            ledger.owner[0] <= 2 && ledger.owner[1] <= 2) result = HC_OK;
-                    }
-                } else result = errorReason(err);
-            }
-            HcField(report, "KMDF", "Ownership", result == HC_OK ? "recorded" : HcOmission(result));
-            HcField(report, "KMDF", "SourceKind", HcOmission(HC_NOT_OBSERVED));
-        } else settings(report, products[i], key, i == 1 ? wpa : ndis);
-        strcpy(label, products[i]);
-        strcat(label, ".Diagnostics");
-        result = keyOpen(&arpView, key, "Diagnostics", &diagnostic);
-        if (result != HC_OK) HcStatus(report, label, result);
-        else {
-            settings(report, label, diagnostic, diagnostics);
-            RegCloseKey(diagnostic);
-        }
-        RegCloseKey(key);
+    arpView.View = 0;
+    result = keyOpen(&arpView, HKEY_LOCAL_MACHINE, HC_DESKTOP_ARP, &key);
+    if (result == HC_MISSING && arpView.View != machine->View) {
+        arpView.View = machine->View;
+        result = keyOpen(&arpView, HKEY_LOCAL_MACHINE, HC_DESKTOP_ARP, &key);
     }
+    if (result != HC_OK) {
+        HcStatus(report, HC_DESKTOP_PRODUCT, result == HC_MISSING ? HC_NOT_INSTALLED : result);
+        return;
+    }
+    HcField(report, HC_DESKTOP_PRODUCT, "Registered", "1");
+    result = stringValue(key, "InstallLocation", folder, sizeof(folder), 0);
+    if (result == HC_OK && (!localPath(folder) || strlen(folder) <= 3)) result = HC_INVALID;
+    HcField(report, HC_DESKTOP_PRODUCT, "InstallLocation", result == HC_OK ? "configured" : HcOmission(result));
+    if (result == HC_OK) strcpy(install, folder);
+    settings(report, HC_DESKTOP_PRODUCT, key, components);
+    result = stringValue(key, "HostService", value, sizeof(value), 0);
+    HcField(report, HC_DESKTOP_PRODUCT, "HostService", result == HC_OK && !strcmp(value, "1") ?
+            "1" : HcOmission(result == HC_OK ? HC_INVALID : result));
+    result = stringValue(key, "KmdfVersion", value, sizeof(value), 0);
+    if (result == HC_OK && strcmp(value, "1.9") && strcmp(value, "1.11") && strcmp(value, "cleanup"))
+        result = HC_INVALID;
+    HcField(report, "KMDF", "KitVersion", result == HC_OK ? value : HcOmission(result));
+    /* On NT the ledger lives under the protected WkWdf key (record 0101);
+     * on 9x it stays in the kit's uninstall key. */
+    ledgerKey = key;
+    result = machine->NineX ? HC_OK :
+        keyOpen(machine, HKEY_LOCAL_MACHINE, WKWDFX_NT_KEY, &ledgerKey);
+    if (result == HC_OK) {
+        err = RegQueryValueExA(ledgerKey, WKWDFX_FILES_NAME, NULL, &type, data, &bytes);
+        if (ledgerKey != key) RegCloseKey(ledgerKey);
+        if (err == ERROR_SUCCESS) {
+            result = HC_INVALID;
+            if (type == REG_BINARY && bytes >= sizeof(ledger) && bytes <= sizeof(data)) {
+                memcpy(&ledger, data, sizeof(ledger));
+                if (ledger.version == WKWDFX_LEDGER_VERSION && ledger.made_dir <= 1 &&
+                    ledger.owner[0] <= 2 && ledger.owner[1] <= 2) result = HC_OK;
+            }
+        } else result = errorReason(err);
+    }
+    HcField(report, "KMDF", "Ownership", result == HC_OK ? "recorded" : HcOmission(result));
+    HcField(report, "KMDF", "SourceKind", HcOmission(HC_NOT_OBSERVED));
+    result = keyOpen(&arpView, key, "Diagnostics", &diagnostic);
+    if (result != HC_OK) HcStatus(report, HC_DESKTOP_PRODUCT ".Diagnostics", result);
+    else {
+        settings(report, HC_DESKTOP_PRODUCT ".Diagnostics", diagnostic, diagnostics);
+        RegCloseKey(diagnostic);
+    }
+    RegCloseKey(key);
 }
 
 static void snapshot(HC_REPORT *report, const HC_MACHINE *machine)
 {
     static const HC_SETTING host[] = {
         {"Start", 4}, {"Type", 1}, {"ErrorControl", 3}, {"WdmApproximate", 2},
-        {"WdmMaxLevel", 0x600}, {"NdisMaxLevel", 0x614}, {"WdmLevel", 0x600},
+        {"WdmMaxLevel", 0x600}, {"WdmLevel", 0x600},
         {"IgnoreLevels", 1}, {"LevelsPending", 1}, {"BootQuietMs", 0xffffffffUL},
         {"BootWaitMs", 0xffffffffUL}, {"BootDiskWaitMs", 25000},
         {"LogLevel", 4}, {"LogMirror", 1}, {NULL, 0}
     };
     static const HC_SETTING control[] = {
-        {"WdmApproximate", 2}, {"WdmMaxLevel", 0x600}, {"NdisMaxLevel", 0x614},
-        {"Ndis51ReportVersion", 1}, {"LogLevel", 4}, {"LogMirror", 1}, {NULL, 0}
-    };
-    static const HC_SETTING ndis[] = {
-        {"Start", 4}, {"Type", 1}, {"NdisMaxLevel", 0x614}, {"Ndis51ReportVersion", 1}, {NULL, 0}
+        {"WdmApproximate", 2}, {"WdmMaxLevel", 0x600},
+        {"LogLevel", 4}, {"LogMirror", 1}, {NULL, 0}
     };
     char install[MAX_PATH] = "";
+    HC_KMDF_ROUTES routes;
     size_t end = report->Limit;
     report->Limit = reserveBudget(report, 128 * 1024);
     arp(report, machine, install);
     settingsKey(report, machine, "WdmKit.Control", HC_CONTROL, control);
     settingsKey(report, machine, "WDMHOST.Config", HC_SERVICES "\\WDMHOST", host);
     settingsKey(report, machine, "WDMHOST.Parameters", HC_SERVICES "\\WDMHOST\\Parameters", control);
-    settingsKey(report, machine, "WKNDIS.Config", HC_SERVICES "\\WKNDIS", ndis);
-    settingsKey(report, machine, "WKNDIS.Parameters", HC_SERVICES "\\WKNDIS\\Parameters", ndis);
-    settingsKey(report, machine, "WKNDIS3.Config", HC_SERVICES "\\WKNDIS3", ndis);
-    settingsKey(report, machine, "WKNDIS31.Config", HC_SERVICES "\\WKNDIS31", ndis);
-    kmdf(report, machine);
+    kmdf(report, machine, &routes);
     iniSettings(report, machine);
     installedImages(report, machine, install);
     if (!machine->NineX) {
         size_t max = report->Limit;
         report->Limit = budgetEnd(report->Used, max, 64 * 1024);
-        bindings(report, machine, 1);
+        bindings(report, machine, 1, &routes);
         report->Limit = max;
     }
-    bindings(report, machine, 0);
+    if (!machine->NineX) bindings(report, machine, 0, &routes);
     report->Limit = end;
     report->Limit = reserveBudget(report, 64 * 1024);
     fileLog(report, machine, machine->Temp, "WINWDM-SETUP.LOG", 1);
     report->Limit = end;
-    fileLog(report, machine, machine->Temp, "WINWDM-NDIS620.LOG", 1);
 }
 
 static int inputDestination(const HC_MACHINE *machine, const char *destination)
 {
     static const char *const leaves[] = {
-        "WINWDM-SETUP.LOG", "WINWDM-NDIS620.LOG", "WINWDM.LOG", "WINWDM.OLD", "SYSTEM.INI"
+        "WINWDM-SETUP.LOG", "WINWDM.LOG", "WINWDM.OLD", "SYSTEM.INI"
     };
     char path[MAX_PATH];
     unsigned i;
     for (i = 0; i < sizeof(leaves) / sizeof(*leaves); ++i)
-        if (joinPath(path, i < 2 ? machine->Temp : machine->Windows, leaves[i]) &&
+        if (joinPath(path, i == 0 ? machine->Temp : machine->Windows, leaves[i]) &&
             !stricmp(path, destination)) return 1;
     return 0;
 }
@@ -1286,7 +1113,7 @@ static int inputDestination(const HC_MACHINE *machine, const char *destination)
 static int collectReport(HC_REPORT *report, const char *destination)
 {
     HC_MACHINE machine;
-    size_t headerBytes, eventBytes, networkBytes;
+    size_t headerBytes;
     report->Limit = HC_SNAPSHOT_BYTES;
     HcRaw(report, "RDC WinWDM diagnostic report\r\nFormat=1\r\nCollectorVersion="
           HC_STRINGIFY(WK_KIT_VERSION) "\r\n");
@@ -1312,14 +1139,7 @@ static int collectReport(HC_REPORT *report, const char *destination)
     }
     report->Limit = headerBytes + HC_EVENT_BYTES;
     HcRaw(report, "\r\n");
-    eventBytes = report->Used - headerBytes;
-    report->Limit = report->Used + HC_NETWORK_BYTES - 2;
-    HcRaw(report, "[NDIS and Wi-Fi state]\r\n");
-    network(report, &machine);
-    report->Limit += 2;
-    HcRaw(report, "\r\n");
-    networkBytes = report->Used - headerBytes - eventBytes;
-    report->Limit = eventBytes + networkBytes + HC_SNAPSHOT_BYTES;
+    report->Limit = report->Used - headerBytes + HC_SNAPSHOT_BYTES;
     HcRaw(report, "[Install/config snapshot]\r\n");
     snapshot(report, &machine);
     return 1;

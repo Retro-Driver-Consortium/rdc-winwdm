@@ -815,6 +815,7 @@ static void runHeldWorkItem(void)
 }
 /* The resolver's MmProbeAndLockProcessPages gate; no case imports it. */
 static BOOLEAN WhProcessProbeAvailable(void) { return TRUE; }
+#define WhInterlockedAdd(p, v) __atomic_add_fetch((p), (v), __ATOMIC_SEQ_CST)
 #include "systhread-production.h"
 
 static NTSTATUS ntRegPath(ULONG relative, PCWSTR path, ULONG extra, POOL_TYPE pool,

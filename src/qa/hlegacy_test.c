@@ -96,6 +96,7 @@ static NTSTATUS extendZone(PZONE_HEADER zone, PVOID segment, ULONG bytes)
 static unsigned tickInterruptMasks;
 static unsigned long WkCcSaveDisable(void) { ++tickInterruptMasks; return 0x200; }
 static void WkCcRestore(unsigned long flags) { assert(flags == 0x200); }
+#define WhInterlockedCompareExchange WK_CMPXCHG
 #include "../host/hkelegacy.h"
 #include "../host/hclock.h"
 #include "../host/hsuite.h"
@@ -189,6 +190,11 @@ static LARGE_INTEGER statistic;
 static atomic_uint writersReady;
 static atomic_bool startWriters;
 
+static LONG statFetchAdd(volatile LONG *value, LONG add)
+{
+    return __atomic_fetch_add(value, add, __ATOMIC_SEQ_CST);
+}
+
 static void *addRepeatedly(void *unused)
 {
     unsigned i;
@@ -196,7 +202,7 @@ static void *addRepeatedly(void *unused)
     atomic_fetch_add(&writersReady, 1);
     while (!atomic_load(&startWriters)) sched_yield();
     for (i = 0; i < ADD_COUNT; ++i)
-        WhAddLargeStatistic(&statistic, UINT32_MAX);
+        WhAddLargeStatistic(&statistic, UINT32_MAX, statFetchAdd);
     return NULL;
 }
 
@@ -205,9 +211,9 @@ static void testStatistic(void)
     pthread_t threads[4];
     unsigned i;
     statistic.QuadPart = UINT64_MAX - 1;
-    WhAddLargeStatistic(&statistic, 0);
+    WhAddLargeStatistic(&statistic, 0, statFetchAdd);
     assert(statistic.QuadPart == UINT64_MAX - 1);
-    WhAddLargeStatistic(&statistic, 2);
+    WhAddLargeStatistic(&statistic, 2, statFetchAdd);
     assert(statistic.QuadPart == 0);
     for (i = 0; i < 4; ++i)
         assert(!pthread_create(&threads[i], NULL, addRepeatedly, NULL));

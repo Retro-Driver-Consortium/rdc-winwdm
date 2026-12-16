@@ -35,14 +35,9 @@
 #include "vxd_libinit.h"
 #ifndef WK_LOADER_HOST_TEST
 #include "vxd_pnp.h"
-#include "../ndis/wkndisif.h"
 #endif
 #include "wkmoduleinfo.h"
-#include "../ndis/wkn6lookup.h"
-#ifndef WK_LOADER_HOST_TEST
-#include "../include/wk_diag_table.h"
-VOID NTAPI WkGateNdisPublish(ULONG, WK_DIAG_TICKET *, const WK_DIAG_ROW *, ULONG);
-#endif
+#include "wkimpwalk.h"
 #include "vxd_imagesection.h"
 
 #ifndef IMAGE_REL_BASED_ABSOLUTE
@@ -364,13 +359,9 @@ static PVOID ntpnpLookup(const char *name)
  * resolved by its own lookup (wdmmodhook.h). The kernel and the HAL are never
  * in it: they are looked up below. Any other module is a library
  * (vxd_modlib.h). */
-static PVOID ndisLookup(const char *name);
-static PVOID ndis6Lookup(const char *name);
 
 static const WK_MODULE_HOOK loaderModules[] = {
     { "ntpnp.sys", (WK_MODULE_LOOKUP)ntpnpLookup },
-    { "ndis.sys", (WK_MODULE_LOOKUP)ndisLookup },
-    { "wkndis6.sys", (WK_MODULE_LOOKUP)ndis6Lookup },
     { NULL, NULL }
 };
 
@@ -406,6 +397,33 @@ static PVOID win95AddressLimit(const char *name)
     return NULL;
 }
 
+/* Record 0165, section 7.2: imports bind even when the endpoint cannot open. */
+static NTSTATUS NTAPI win95DeviceIoControlFile(HANDLE FileHandle, HANDLE Event,
+    PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock,
+    ULONG IoControlCode, PVOID InputBuffer, ULONG InputBufferLength,
+    PVOID OutputBuffer, ULONG OutputBufferLength)
+{
+    (void)FileHandle;
+    (void)Event;
+    (void)ApcRoutine;
+    (void)ApcContext;
+    (void)IoControlCode;
+    (void)InputBuffer;
+    (void)InputBufferLength;
+    (void)OutputBuffer;
+    (void)OutputBufferLength;
+    if (IoStatusBlock) {
+        IoStatusBlock->Status = STATUS_NOT_SUPPORTED;
+        IoStatusBlock->Information = 0;
+    }
+    return STATUS_NOT_SUPPORTED;
+}
+
+static const WK_RTL_EXPORT Wk95FileExports[] = {
+    { "ZwDeviceIoControlFile", (PVOID)win95DeviceIoControlFile },
+    { NULL, NULL }
+};
+
 /* Refuse incomplete implementations before the shared tables can bind
  * them. The ordinary import path records the unresolved name (0094). The
  * section lock routines are not here: hosted images are always resident,
@@ -419,8 +437,7 @@ static BOOLEAN win95RefusedImport(const char *name)
         "MmMapVideoDisplay", "MmUnmapVideoDisplay", "MmMapUserAddressesToPage",
         "MmMapViewInSessionSpace", "MmUnmapViewInSessionSpace",
         "MmMapViewInSystemSpace", "MmUnmapViewInSystemSpace",
-        "MmSecureVirtualMemory", "MmUnsecureVirtualMemory",
-        "KeRegisterBugCheckReasonCallback", "KeDeregisterBugCheckReasonCallback"
+        "MmSecureVirtualMemory", "MmUnsecureVirtualMemory"
     };
     ULONG i;
     for (i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
@@ -556,6 +573,10 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         if (a) return a;
         a = WkVxdXpMemoryLookup(halModule, optedIn, name);
         if (a) return a;
+        a = WkLoaderLookup600(Wk95ReasonExports, halModule, WkPlat31WdmLevel(), name);
+        if (a) return a;
+        a = WkLoaderLookup600(Wk95FileExports, halModule, WkPlat31WdmLevel(), name);
+        if (a) return a;
         a = WkLoaderLookupWdm(stage2Exports, Wk600Exports, halModule,
             optedIn, WkPlat31WdmLevel(), name);
         if (a) return a;
@@ -604,10 +625,7 @@ PVOID WkLoaderLookup(const char *module, const char *name)
 
 #else
 /* The import-link test supplies the built-in lookup and models file I/O. */
-static PVOID ndisLookup(const char *name);
-static PVOID ndis6Lookup(const char *name);
 static const WK_MODULE_HOOK loaderModules[] = {
-    { "ndis.sys", (WK_MODULE_LOOKUP)ndisLookup },
     { NULL, NULL }
 };
 #endif
@@ -791,10 +809,12 @@ static long libInitialize(void *context, const WK_LIBRARY *library, void *routin
     (void)context;
 #ifdef WK_LOADER_HOST_TEST
     if (library) return WkLoaderTestInitialize(library, routine);
+#else
+    (void)library;
 #endif
     if (!libraryRegistryPath.Buffer)
         RtlInitUnicodeString(&libraryRegistryPath, L"System\\CurrentControlSet\\Services\\WinWdm");
-    return WkLibInitialize(library, (DLL_INITIALIZE)routine, &libraryRegistryPath, WkLibExport);
+    return ((DLL_INITIALIZE)routine)(&libraryRegistryPath);
 }
 
 static const char *logBasename(const char *path)
@@ -871,95 +891,6 @@ static const WK_LIB_CALLS libraryCalls = {
 };
 
 #ifndef WK_LOADER_HOST_TEST
-static void libraryFolders(const char *name, const char *list[WK_LIB_FOLDERS + 1]);
-static void noNote(PVOID context, const char *module, const char *name) { (void)context; (void)module; (void)name; }
-
-extern UCHAR WkDescriptor[];            /* vxd.asm: this VxD's descriptor */
-#define DDB_REFERENCE_DATA 0x2C          /* VxD_Desc_Block's DDB_Reference_Data */
-
-/* ndis.sys: WKNDIS.SYS, the NDIS 5 miniport host, as a library of its own
- * name (design record 0030, section 3.2); the names it lacks are logged as
- * the importing image's. Once loaded, its WkNdisAnchor is published in the
- * descriptor's reference data, where a translator loaded by NDIS.VXD finds
- * it (section 3.5). */
-static PVOID ndisLookup(const char *name)
-{
-    LIBRARY_CONTEXT c;
-    const char *folders[WK_LIB_FOLDERS + 1];
-    WK_LIBRARY *library;
-    int forwarded;
-    c.Note = noNote;
-    c.Context = NULL;
-    c.CheckOpenError = 0;
-    libraryFolders("wkndis.sys", folders);
-    library = WkLibLoadFrom(&libraries, "wkndis.sys", folders, 0, WkSchedInThread(), &libraryCalls, &c);
-    if (!library) return NULL;
-    if (!*(PULONG)(WkDescriptor + DDB_REFERENCE_DATA)) {
-        PVOID anchor = WkLibExport(library->Base, library->Size, "WkNdisAnchor", 0, 0, &forwarded);
-        PVOID setQuery = WkLibExport(library->Base, library->Size, "WkNdisSetIrqQuery", 0, 0, &forwarded);
-        if (setQuery) ((VOID (NTAPI *)(WKN_QUERY_CONTROLLER_IRQS))setQuery)(WkPnpQueryControllerIrqs);
-        if (anchor) *(PULONG)(WkDescriptor + DDB_REFERENCE_DATA) = (ULONG)(ULONG_PTR)anchor;
-        {
-            WK_DIAG_BIND bind = (WK_DIAG_BIND)WkLibExport(library->Base, library->Size,
-                "WkNdisBindDiag", 0, 0, &forwarded);
-            if (bind) bind(WkGateNdisPublish);
-        }
-        /* Each device object's deletion asked about and reported to the
-         * host (section 3.4f); NULL first, to say this backend reports. The
-         * question's hook is set before the report's, which removeDevice
-         * tests. */
-        {
-            PVOID deleted = WkLibExport(library->Base, library->Size, "WkNdisDeviceDeleted", 0, 0, &forwarded);
-            PVOID deleting = WkLibExport(library->Base, library->Size, "WkNdisDeviceDeleting", 0, 0, &forwarded);
-            if (deleted && deleting && !WkNdisDeviceDeletedHook) {
-                ((VOID (NTAPI *)(PVOID))deleted)(NULL);
-                WkNdisDeviceDeletingHook = (PVOID (NTAPI *)(PDEVICE_OBJECT))deleting;
-                WkNdisDeviceDeletedHook = (VOID (NTAPI *)(PVOID))deleted;
-            }
-        }
-        /* Windows 95's device nodes, one per ready adapter, on which the
-         * translator's INF installs (section 3.8; question 266). */
-        {
-            PVOID nodes = WkLibExport(library->Base, library->Size, "WkNdisNodes", 0, 0, &forwarded);
-            if (nodes) ((VOID (NTAPI *)(VOID))nodes)();
-        }
-    }
-    return WkLibExport(library->Base, library->Size, name, 0, 0, &forwarded);
-}
-
-typedef VOID (NTAPI *WK_NDIS_ENTRY_RESULT)(PDRIVER_OBJECT, NTSTATUS);
-static WK_NDIS_ENTRY_RESULT ndis6EntryResult;
-
-VOID WkNdisEntryResult(PDRIVER_OBJECT object, NTSTATUS status)
-{
-    if (ndis6EntryResult) ndis6EntryResult(object, status);
-}
-
-static PVOID ndis6Lookup(const char *name)
-{
-    typedef BOOLEAN (NTAPI *BIND_NAMES)(WK6_NAME_LOOKUP);
-    typedef PVOID (NTAPI *LOOKUP)(const char *);
-    LIBRARY_CONTEXT c;
-    const char *folders[WK_LIB_FOLDERS + 1];
-    WK_LIBRARY *library;
-    BIND_NAMES bind;
-    LOOKUP lookup;
-    int forwarded;
-    c.Note = noNote;
-    c.Context = NULL;
-    c.CheckOpenError = 0;
-    if (WkPlatKind() != WK_PLATFORM_95) return NULL;
-    libraryFolders("wkndis6.sys", folders);
-    library = WkLibLoadFrom(&libraries, "wkndis6.sys", folders, 0, WkSchedInThread(), &libraryCalls, &c);
-    if (!library) return NULL;
-    bind = (BIND_NAMES)WkLibExport(library->Base, library->Size, "Wk6BindLowerNames", 0, 0, &forwarded);
-    lookup = (LOOKUP)WkLibExport(library->Base, library->Size, "Wk6Lookup", 0, 0, &forwarded);
-    if (!bind || !lookup || !bind(ndisLookup)) return NULL;
-    ndis6EntryResult = (WK_NDIS_ENTRY_RESULT)
-        WkLibExport(library->Base, library->Size, "Wk6HostedEntryResult", 0, 0, &forwarded);
-    return lookup(name);
-}
-
 #endif
 
 /* WINWDM's own folder (record 0020, section 3.3): that of the StaticVxD value
@@ -1223,22 +1154,13 @@ static NTSTATUS mapImage(const char *path, const UCHAR *file, ULONG size, unsign
             const IMAGE_IMPORT_DESCRIPTOR *d, *first;
             ULONG descriptors = Wk6ImportSlots(imageSize, dir->VirtualAddress, dir->Size, sizeof(*d));
             ULONG index;
-            const char *ndis6Module = NULL;
             if (!descriptors) goto bad;
             first = (const IMAGE_IMPORT_DESCRIPTOR *)(image + dir->VirtualAddress);
             for (index = 0; index < descriptors && first[index].Name; ++index) {
                 d = &first[index];
                 if (!Wk6ImportString(image, imageSize, d->Name, 0)) goto bad;
-                if (same((const char *)image + d->Name, "ndis.sys") &&
-                    Wk6ImportsRegistration(image, imageSize, d->OriginalFirstThunk ?
-                        d->OriginalFirstThunk : d->FirstThunk)) ndis6Module = (const char *)image + d->Name;
             }
             if (index == descriptors) goto bad;
-            if (ndis6Module && !ndis6Lookup("NdisMRegisterMiniportDriver")) {
-                ++*missing;
-                note(context, ndis6Module, "NdisMRegisterMiniportDriver");
-                goto missingNdis6;
-            }
             /* Required built-in bindings for data cannot use a code stub.
              * Check them before importing any session-resident libraries. */
             for (d = first; d->Name; ++d) {
@@ -1272,11 +1194,6 @@ static NTSTATUS mapImage(const char *path, const UCHAR *file, ULONG size, unsign
         }
         if (dir->Size) {
             const IMAGE_IMPORT_DESCRIPTOR *d, *first = (const IMAGE_IMPORT_DESCRIPTOR *)(image + dir->VirtualAddress);
-            const char *ndis6Module = NULL;
-            for (d = first; d->Name; ++d)
-                if (same((const char *)image + d->Name, "ndis.sys") &&
-                    Wk6ImportsRegistration(image, imageSize, d->OriginalFirstThunk ?
-                        d->OriginalFirstThunk : d->FirstThunk)) ndis6Module = (const char *)image + d->Name;
             for (d = first; d->Name; ++d) {
                 const char *module = (const char *)image + d->Name;
                 ULONG lookupRva = d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk;
@@ -1285,7 +1202,6 @@ static NTSTATUS mapImage(const char *path, const UCHAR *file, ULONG size, unsign
                 PULONG names, slots;
                 WK_LIBRARY *library = NULL;
                 const WK_LIBRARY *usbdSearch = NULL;
-                WK6_NAME_LOOKUP ndisUpper = ndis6Module && same(module, "ndis.sys") ? ndis6Lookup : NULL;
                 if (!lookupRva || lookupRva >= imageSize || !slotsRva || slotsRva >= imageSize)
                     goto bad;
                 thunks = (imageSize - (lookupRva > slotsRva ? lookupRva : slotsRva)) / sizeof(ULONG);
@@ -1351,7 +1267,6 @@ static NTSTATUS mapImage(const char *path, const UCHAR *file, ULONG size, unsign
                         if (!address) {
                             ++*missing;
                             note(context, module, forwarded ? "#ordinal (forwarded)" : "#ordinal");
-                            if (ndisUpper) goto missingNdis6;
                             address = (PVOID)notImplemented;
                         }
                         slots[i] = (ULONG)(ULONG_PTR)address;
@@ -1365,8 +1280,6 @@ static NTSTATUS mapImage(const char *path, const UCHAR *file, ULONG size, unsign
                             address = WkLibExport(library->Base, library->Size, name, 0, 0, &forwarded);
                         else if (usbdSearch)
                             address = WkLoaderLookupUsbd(usbdSearch, name);
-                        else if (ndisUpper)
-                            address = Wk6LookupForImage(ndisUpper, ndisLookup, name);
                         else if (ownLevel && same(module, "ntoskrnl.exe") &&
                                  same(name, "IoIsWdmVersionAvailable") &&
                                  (address = WkIoWdmVersionRoutine(ownLevel)) != NULL)
@@ -1377,7 +1290,6 @@ static NTSTATUS mapImage(const char *path, const UCHAR *file, ULONG size, unsign
                     if (!address) {
                         ++*missing;
                         note(context, module, (const char *)image + names[i] + 2);
-                        if (ndisUpper) goto missingNdis6;
                         address = (PVOID)notImplemented;
                     }
                     slots[i] = (ULONG)(ULONG_PTR)address;
@@ -1403,12 +1315,6 @@ static NTSTATUS mapImage(const char *path, const UCHAR *file, ULONG size, unsign
     (void)WkSehCover((ULONG)(ULONG_PTR)image, imageSize, *pageHandle, "a hosted image");
     if (module) recordImage(module);
     return STATUS_SUCCESS;
-    /* Both exits can follow WkImageSectionsAdd: its record goes with the
-     * pages. */
-missingNdis6:
-    returnImage(*pageHandle);
-    *pageHandle = 0;
-    return STATUS_PROCEDURE_NOT_FOUND;
 bad:
     returnImage(*pageHandle);
     return STATUS_INVALID_IMAGE_FORMAT;
@@ -1503,7 +1409,6 @@ int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
             RtlInitUnicodeString(&path, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WinWdmLoad");
             r->EntryStatus = WkXpRunTestEntry((ENTRY)(image + nt->OptionalHeader.AddressOfEntryPoint),
                 &driver->Object, &path);
-            WkNdisEntryResult(&driver->Object, r->EntryStatus);
             debugText(NT_SUCCESS(r->EntryStatus) ? "WINWDM loader: DriverEntry succeeded\r\n" : "WINWDM loader: DriverEntry failed\r\n");
         }
     }

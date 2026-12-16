@@ -189,12 +189,12 @@ def build_helper(out):
         w.cc(stem, os.path.join("qa", "wkwdfx", stem + ".c"), obj, RT_WARN)
         objs.append(obj)
     carrier = str(out / "wkclaim_carrier.obj")
-    w.cc("wkclaim_carrier", os.path.join("ndis", "wkn6carrier.c"), carrier, RT_WARN)
+    w.cc("wkclaim_carrier", os.path.join("kernel", "wkcarrier.c"), carrier, RT_WARN)
     objs.append(carrier)
     obj = str(out / "wkwdfxt.obj")
     w.cc("wkwdfxt", os.path.join("qa", "wkwdfx", "wkwdfx.c"), obj, RT_WARN + ["-dWKWDFX_TEST_STOP"])
     exe = str(out / "WKWDFXT.EXE")
-    w.link_con_gui("WKWDFXT", exe, [obj] + objs, [lib, "advapi32"])
+    w.link_program("WKWDFXT", exe, [obj] + objs, [lib, "advapi32"], con_start=True)
     return Path(exe)
 
 
@@ -230,6 +230,13 @@ def harness_text(arp, helper, notice, licence, coinstaller, stage_root, log, dig
     # case's log instead of the temporary folder's.
     desktop = Path(os.environ.get("DESKTOP_NSI") or INSTALLER / "desktop.nsi")
     desktop_text = desktop.read_text(encoding="ascii").replace("\r\n", "\n")
+    if "Call KmdfMaintenanceResult" in functions:
+        for name in ("KmdfMaintenanceResult", "MaintenanceFailed"):
+            match = re.search(rf"^Function {name}\n.*?^FunctionEnd\n", desktop_text,
+                              re.M | re.S)
+            if not match:
+                raise RuntimeError(f"DESKTOP does not define {name}")
+            functions += "\n" + match.group()
     # Compile the same amd64 extraction code as DESKTOP with test payloads.
     payload_match = re.search(r"^Function Wdm600PayloadAmd64\n.*?^FunctionEnd\n",
                               desktop_text, re.M | re.S)

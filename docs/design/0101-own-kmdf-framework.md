@@ -56,7 +56,24 @@ the running boot still references the private pair, removal clears the
 own selection and waits for a restart before removing the files.
 On XP, Server 2003 and Vista, Uninstall keeps both WdmApproximate values,
 the WDM 6.00 templates and their receipts until KMDF removal succeeds.
-The retry also deletes the claimed WkWdfH service registration through SCM.
+On native NT 5.x x86 and amd64 (record 0173), the first removal pass
+flushes the retirement intent and detaches the selection before
+disabling WkWdfBoot. After flushing the disabled Start value and the
+retired phase, it requests deletion through SCM even while the publisher
+is resident. In the same retired phase, the pass verifies WkWdfH against
+its registration and image receipt, flushes its disabled Start value,
+and requests deletion when SCM has an entry for it. A registry-only owner registration is disabled in the
+same pass and cleaned up after restart. WkWdf01000 is a registration for
+the library mapped by the owner. Its claimed values are removed with the
+pair after restart.
+
+The publisher, owner and private pair stay under their receipts until
+the boot capture is gone. The next pass accepts services whose keys SCM
+has already removed and settles the verified files. A retry before
+restart still reports the running boot and preserves its files. An
+interrupted removal can resume from the detaching, retiring or retired
+phase. The Windows journal test exercises a resident owner and publisher
+marked in the first pass, then removed by SCM during one restart.
 The guest readings of step 9 remain pending.
 
 ## 1. What this record is
@@ -765,3 +782,22 @@ describes Setup's automatic selection and the removal dependency. The
 [planned amd64 readings](../testing/kmdf-own-framework-x64.md#planned-readings)
 exercise the own boot pair with an adopted KMDF client alongside NDIS
 6.20 and with a separately installed native Microsoft framework present.
+
+## 15. Amendment: WKN51R as a cold adopted-entry client
+
+**Status:** proposed, pending independent agreement under the maintainers'
+blanket decision. Draft wording for the maintainers.
+
+On Windows 98 Second Edition and Me, every WKN51R vendor entry goes
+through WKW120's cold adopted-entry callback when the service is
+available, as on NDIS 6 route B. The callback scopes the loader context
+to the vendor's DriverEntry only when the stub's entry matches a fresh
+native NTKERN load and the adopted-entry bridge is active. If there is
+no match or no active bridge, the callback forwards the vendor call
+unchanged, as it does for a non-KMDF miniport. If the service is
+unavailable, WKN51R calls the vendor directly.
+
+Deferring the call until IFSMgr is ready was rejected because NTKERN's
+load and bind context is available only during the load. The host tests
+cover the adopted call and direct fallback, including the entry
+addresses, arguments, returned status and cleanup after a failed entry.

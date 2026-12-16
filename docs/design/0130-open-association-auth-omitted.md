@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (`AGENTS.md`, "How work is done"): the independent final review of the Intel 4965 product stack agreed it.
+**Status:** agreed under the maintainers' blanket decision (`AGENTS.md`, "How work is done"): the independent final review of the Intel 4965 product stack agreed it. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 The Intel 4965 miniport on Windows Me reports success for both the
 Native 802.11 association and connection of an open profile, but sets

@@ -426,7 +426,7 @@ static PSLIST_ENTRY __fastcall exInterlockedFlushSList(PSLIST_HEADER h)
 }
 static VOID __fastcall exInterlockedAddLargeStatistic(PLARGE_INTEGER addend, ULONG increment)
 {
-    WhAddLargeStatistic(addend, increment);
+    WhAddLargeStatistic(addend, increment, WhInterlockedFetchAdd);
 }
 
 /* The hosted S-list family is bound whole or not at all (record 0090,
@@ -549,7 +549,7 @@ static void spinExclusive(volatile LONG *lock)
 {
     for (;;) {
         LONG v = *lock;
-        if (!v && WK_CMPXCHG(lock, EX_EXCLUSIVE, 0) == 0) return;
+        if (!v && WhInterlockedCompareExchange(lock, EX_EXCLUSIVE, 0) == 0) return;
         WkCcPause();
     }
 }
@@ -557,7 +557,7 @@ static void spinShared(volatile LONG *lock)
 {
     for (;;) {
         LONG v = *lock;
-        if (!(v & (LONG)EX_EXCLUSIVE) && WK_CMPXCHG(lock, v + 1, v) == v) return;
+        if (!(v & (LONG)EX_EXCLUSIVE) && WhInterlockedCompareExchange(lock, v + 1, v) == v) return;
         WkCcPause();
     }
 }
@@ -567,11 +567,11 @@ static KIRQL NTAPI exAcquireSpinLockShared(volatile LONG *lock) { KIRQL old; KeR
 static VOID NTAPI exAcquireSpinLockSharedAtDpcLevel(volatile LONG *lock) { spinShared(lock); }
 static VOID NTAPI exReleaseSpinLockExclusiveFromDpcLevel(volatile LONG *lock) { WK_STORE(lock, 0); }
 static VOID NTAPI exReleaseSpinLockExclusive(volatile LONG *lock, KIRQL old) { exReleaseSpinLockExclusiveFromDpcLevel(lock); KeLowerIrql(old); }
-static VOID NTAPI exReleaseSpinLockSharedFromDpcLevel(volatile LONG *lock) { WK_FETCH_ADD(lock, -1); }
+static VOID NTAPI exReleaseSpinLockSharedFromDpcLevel(volatile LONG *lock) { WhInterlockedFetchAdd(lock, -1); }
 static VOID NTAPI exReleaseSpinLockShared(volatile LONG *lock, KIRQL old) { exReleaseSpinLockSharedFromDpcLevel(lock); KeLowerIrql(old); }
 static ULONG NTAPI exTryConvertSharedSpinLockExclusive(volatile LONG *lock)
 {
-    return WK_CMPXCHG(lock, EX_EXCLUSIVE, 1) == 1;
+    return WhInterlockedCompareExchange(lock, EX_EXCLUSIVE, 1) == 1;
 }
 
 /* ------------------------------------------------------- spin lock tests */
@@ -1786,7 +1786,9 @@ PVOID WhXpCompareExchange64(VOID)
 
 static LONG FASTCALL exfi386InterlockedDecrementLong(PLONG value)
 {
-    return WkCcDecrementResult(value);
+    LONG result = WhInterlockedAdd(value, -1);
+    /* XP DDK ntddk.h:6782-6802 encodes the result in the x86 SF/ZF bits. */
+    return result < 0 ? 0x8000 : result == 0 ? 0x4000 : 0;
 }
 
 PVOID WhXpDecrementLongFallback(VOID)

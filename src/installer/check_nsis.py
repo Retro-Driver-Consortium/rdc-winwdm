@@ -1,4 +1,4 @@
-"""Compile the desktop and standalone WPA installers and read what they pack
+"""Compile the desktop installers and read what they pack
 (docs/roadmap.md, task 7.4; docs/testing/installer-compile-check.md).
 
     python3 installer/check_nsis.py [--makensis PATH] [--build DIR]
@@ -10,20 +10,14 @@ the one README.md runs. So on Windows this check compiles a scratch copy of
 installer/desktop.nsi whose quoted "../" paths are rewritten to backslashes,
 and it fails if the tracked script itself has a backslash there, since the
 Linux build must keep reading it. The scratch tree links the build folder and
-src/resources and src/ndis, so every file packed is the one the build made.
+src/resources, so every file packed is the one the build made.
 It is always a uniquely named folder the check makes: with --scratch, a child
 of that folder, so files the caller keeps there are never removed; --keep
 leaves the child for reading.
 
-The standalone WPA setup is built first, followed by the desktop installer
-plain, with WITH_NDIS, and with both WITH_NDIS and WITH_WPA, each with and
-without KMDF_OWN_PAIR. The combined build with KMDF_OWN_PAIR is production.
---dummy creates
-stand-in inputs in the scratch child, including WKWPA.EXE, WKWPASVC.EXE and
-WPADET.EXE. These are not programs or release images. The standalone setup
-then replaces its stand-in before the desktop build packs it. Real-input
-checks require the WKS600 x86 and amd64 pairs. --wks600-inputs checks just
-those four files and exits without invoking makensis.
+The check compiles the combined installer and each edition installer, with and
+without the own KMDF pair. --dummy uses stand-in inputs and checks repeatable
+compilation. --wks600-inputs checks the loader stubs without compiling Setup.
 
 Each output installer is read back: its zlib blocks are inflated and each
 File line of the compiler's -V4 log is held to the built file of that name,
@@ -33,7 +27,9 @@ compile that fails, is a failure; the exit is 1.
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
+import glob
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -42,21 +38,14 @@ import subprocess
 import sys
 import tempfile
 import zlib
+from pathlib import Path
+from time import perf_counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(HERE)
-WKN6_TARGETS = {"WKN6XP": "WKN6_XP_ID", "WKN62K": "WKN6_2K_ID", "WKN6X64": "WKN6_X64_ID"}
-WKN6_DEFINES = tuple("-DWITH_" + target for target in WKN6_TARGETS)
-BUILDS = (("wpa-setup", (), "wpasetup.nsi"),)
-BUILDS += tuple(("wpa-setup-" + target.lower(), (define,), "wpasetup.nsi")
-                for target, define in zip(WKN6_TARGETS, WKN6_DEFINES))
-BUILDS += (("wpa-setup-all", WKN6_DEFINES, "wpasetup.nsi"),
-           ("plain", (), "desktop.nsi"),
-           ("ndis", ("-DWITH_NDIS",), "desktop.nsi"),
-           ("wpa-held", ("-DWITH_NDIS", "-DWITH_WPA"), "desktop.nsi"),
-           ("plain-own", ("-DKMDF_OWN_PAIR",), "desktop.nsi"),
-           ("ndis-own", ("-DWITH_NDIS", "-DKMDF_OWN_PAIR"), "desktop.nsi"),
-           ("wpa", ("-DWITH_NDIS", "-DWITH_WPA", "-DKMDF_OWN_PAIR"), "desktop.nsi"))
+BUILDS = (("plain", (), "desktop.nsi"),
+          ("own", ("-DKMDF_OWN_PAIR",), "desktop.nsi"))
+KIT_LEVELS = ("95", "98ME", "NT4", "NT5X86", "NT5X64")
 PREFIX = "winwdm-nsis-"
 WKS600_INPUTS = {
     "W600S/WKS600L.SYS": (0x014c, 0x010b),
@@ -68,8 +57,6 @@ SIGNATURE = b"NullsoftInst"
 FILE_LINE = re.compile(r'^File: "([^"]+)"(?:->"([^"]*)")? \[compress\] (\d+)(?:/(\d+))?\s+bytes',
                        re.MULTILINE)
 PATH = re.compile(r'"(\.\./[^"]*)"')
-
-
 def installer_files(log, contexts=False, include_uninstaller=False):
     """The File lines of the installer itself: a File in an uninstaller
     function or section packs its data into the uninstaller (the KMDF
@@ -128,7 +115,7 @@ def cleanup(scratch):
     could take the build it points at with it."""
     if not os.path.basename(os.path.normpath(scratch)).startswith(PREFIX):
         raise ValueError("not a folder this check made: %s" % scratch)
-    for name in ("build", "resources", "ndis"):
+    for name in ("build", "resources"):
         path = os.path.join(scratch, name)
         try:
             if os.path.islink(path):
@@ -160,7 +147,7 @@ def system_pointer_faults(installer):
 def prepare(scratch, build):
     installer = os.path.join(scratch, "installer")
     os.makedirs(installer)
-    for script in ("desktop.nsi", "wpasetup.nsi", "setup_kmdf.nsh"):
+    for script in ("desktop.nsi", "setup_kmdf.nsh"):
         text = open(os.path.join(HERE, script), "rb").read().decode("latin-1")
         if re.search(r'"\.\.\\', text):
             fail("tracked installer/%s has a backslash in a quoted relative path" % script)
@@ -178,20 +165,15 @@ def prepare(scratch, build):
     for header in ("winmm95.nsh", "setup_levels.nsh", "setup_system.nsh",
                    "setup_level_data.nsh", "kit_version.nsh",
                    "setup_cmdline.nsh", "setup_sha256.nsh", "setup_wks600.nsh",
-                   "setup_ndis620.nsh", "setup_ndis620_cng.nsh", "setup_wkn6xp.nsh",
-                   "setup_kmdf98.nsh", "setup_xp_native_kmdf.nsh",
-                   "setup_wkn6_guard.nsh", "setup_wkn6_own_signals.nsh",
-                   "setup_pending_renames.nsh"):
+                   "setup_kmdf98.nsh"):
         shutil.copyfile(os.path.join(HERE, header), os.path.join(installer, header))
     link(build, os.path.join(scratch, "build"))
     link(os.path.join(SRC, "resources"), os.path.join(scratch, "resources"))
-    link(os.path.join(SRC, "ndis"), os.path.join(scratch, "ndis"))
-    os.makedirs(os.path.join(build, "DESKTOP", "WPA"), exist_ok=True)
-
-
-def compile(makensis, scratch, defines, script):
+def compile(makensis, scratch, defines, script, output=None):
     cmd = [makensis, "-V4"] + list(defines)
     cmd.append(os.path.join("installer", script))
+    if output is not None:
+        cmd.append(f'-XOutFile "{output}"')
     try:
         p = subprocess.run(cmd, cwd=scratch, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -373,7 +355,7 @@ def approximate_option(log, header):
     return faults
 
 
-def maximum_level_options(log, with_ndis):
+def maximum_level_options(log):
     """Check the destinations and values emitted for the legacy ceilings."""
     host = r"HKLM\System\CurrentControlSet\Services\WDMHOST"
     arp = r"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit"
@@ -388,16 +370,10 @@ def maximum_level_options(log, with_ndis):
     def query_dword(key, name):
         return key_operation(key, 1, f'RegQueryValueExA(i r3, t "{name}", i 0, *i .r5, *i .r4, *i 4r6) i .r2')
 
-    ndis_query = key_operation(arp, 1, 'RegQueryValueExA(i r3, t "NdisMaxLevelWritten", '
-                               'i 0, *i .r5, t .r4, *i 1024r6) i .r2')
     base = 'Section: "-WINWDM base"'
-    ndis = 'Section: "NDIS layer (optional)" ->(SecNdis)'
     uninstall = 'Section: "Uninstall"'
-    cleanup = 'Function: "NdisCleanup"'
     remove_records = [f"DeleteRegValue: {arp}\\WdmMaxLevelValue",
                       f"DeleteRegValue: {arp}\\WdmMaxLevelWritten"]
-    if with_ndis:
-        remove_records.append(f"DeleteRegValue: {arp}\\NdisMaxLevelWritten")
     expected = {
         base: [
             f"WriteRegDWORD: {host}\\WdmMaxLevel=$WdmValue",
@@ -432,53 +408,12 @@ def maximum_level_options(log, with_ndis):
             f"ReadRegStr $9 {arp}\\HostService",
             'ExecWait: ""$INSTDIR\\HOST\\HOSTCTL.EXE" host unregister" (->$0)',
             'Call "un.RemoveWdm95Ceiling"',
-            f"ReadRegStr $0 {arp}\\NdisMaxLevelWritten",
-            *([ndis_query] if with_ndis else []),
-            f"ReadINIStr $1 [WINWDM]:NdisMaxLevel from {ini}",
-            f"DeleteINIStr: [WINWDM] NdisMaxLevel in {ini}",
-            f"DeleteRegValue: {arp}\\NdisMaxLevelWritten",
         ] + remove_records,
     }
-    if with_ndis:
-        expected[receipt].extend((
-            f"ReadINIStr $0 [WINWDM]:NdisMaxLevel from {ini}",
-            f"ReadRegStr $1 {arp}\\NdisMaxLevelWritten",
-            f"WriteRegStr: {arp}\\NdisMaxLevelWritten=$0",
-        ))
-        # On Windows 95 the kit's record of the entry, the text written, is
-        # written first (record 0117).
-        expected[ndis] = [
-            f"ReadINIStr $0 [WINWDM]:NdisMaxLevel from {ini}",
-            f"ReadRegStr $1 {arp}\\NdisMaxLevelWritten",
-            f"WriteRegDWORD: {host}\\NdisMaxLevel=$NdisValue",
-            f"ReadINIStr $0 [WINWDM]:NdisMaxLevel from {ini}",
-            f"WriteRegStr: {arp}\\NdisMaxLevelWritten=$NdisLevel",
-            f"WriteINIStr: [WINWDM] NdisMaxLevel=$NdisLevel in {ini}",
-            f"ReadINIStr $0 [WINWDM]:NdisMaxLevel from {ini}",
-        ]
-        expected[cleanup] = [
-            f"DeleteRegValue: {host}\\NdisMaxLevel",
-            f"DeleteINIStr: [WINWDM] NdisMaxLevel in {ini}",
-            key_operation(arp, 2, 'RegDeleteValueA(i r3, t "NdisMaxLevelWritten") i .r2'),
-        ]
-        # Removing the NDIS layer resets a 6.20 level the kit saved, the
-        # WDMHOST service's or the SYSTEM.INI entry the kit wrote (design
-        # record 0117).
-        expected['Function: "Ndis620ResetLevel"'] = [
-            query_dword(host, "NdisMaxLevel"),
-            f"DeleteRegValue: {host}\\NdisMaxLevel",
-            ndis_query,
-            f"ReadINIStr $R1 [WINWDM]:NdisMaxLevel from {ini}",
-            f"DeleteINIStr: [WINWDM] NdisMaxLevel in {ini}",
-            f"DeleteRegValue: {arp}\\NdisMaxLevelWritten",
-        ]
-
     if 'Function: "ReadMaintenance"' in log:
         expected['Function: "ReadMaintenance"'] = [
             f"ReadINIStr $0 [WINWDM]:WdmMaxLevel from {ini}",
-            f"ReadINIStr $0 [WINWDM]:NdisMaxLevel from {ini}",
             f"ReadRegDWORD $0 {host}\\WdmMaxLevel",
-            f"ReadRegDWORD $0 {host}\\NdisMaxLevel",
         ]
         writes = [
             f"ReadINIStr $0 [WINWDM]:WdmMaxLevel from {ini}",
@@ -490,25 +425,7 @@ def maximum_level_options(log, with_ndis):
             f"DeleteRegValue: {host}\\WdmMaxLevel",
             f"WriteRegDWORD: {host}\\WdmMaxLevel=$R8",
         ]
-        if with_ndis:
-            # On Windows 95 the kit's record of the entry is written before
-            # the level, and taken back if the level is not (record 0117).
-            writes.extend((
-                f"ReadRegStr $1 {arp}\\NdisMaxLevelWritten",
-                f"ReadINIStr $2 [WINWDM]:NdisMaxLevel from {ini}",
-                f"WriteRegStr: {arp}\\NdisMaxLevelWritten=$2",
-                f"ReadRegStr $R0 {arp}\\NdisMaxLevelWritten",
-                f"WriteINIStr: [WINWDM] NdisMaxLevel=$NdisLevel in {ini}",
-                f"DeleteRegValue: {arp}\\NdisMaxLevelWritten",
-                f"WriteRegStr: {arp}\\NdisMaxLevelWritten=$1",
-                f"WriteRegStr: {arp}\\NdisMaxLevelWritten=$NdisLevel",
-                query_dword(host, "NdisMaxLevel"),
-                f"WriteRegDWORD: {host}\\NdisMaxLevel=$NdisValue",
-                f"DeleteRegValue: {host}\\NdisMaxLevel",
-                f"WriteRegDWORD: {host}\\NdisMaxLevel=$R7",
-            ))
         expected['Function: "SaveMaintenanceLevels"'] = writes
-    level_name = re.compile("WdmMaxLevel|NdisMaxLevel", re.I)
     actual = {}
     context = ""
     opened_key = ""
@@ -523,7 +440,7 @@ def maximum_level_options(log, with_ndis):
             opened_key = line
         elif line.startswith(plugin + "RegCloseKey"):
             opened_key = ""
-        elif level_name.search(line):
+        elif "wdmmaxlevel" in line.lower():
             if line.startswith(("WriteReg", "WriteINI", "DeleteReg", "DeleteINI", "ReadReg", "ReadINI")):
                 actual.setdefault(context, []).append(line)
             elif line.startswith(plugin + "Reg"):
@@ -532,7 +449,7 @@ def maximum_level_options(log, with_ndis):
                 line.startswith("ReadRegStr ") and line.endswith("\\HostService")
                 or line.startswith("ExecWait:") and "host unregister" in line
                 or line == 'Call "un.RemoveWdm95Ceiling"'):
-            # Removing the owned service removes both NT registry settings.
+            # Removing the owned service removes the NT registry ceiling.
             actual.setdefault(context, []).append(line)
     return [f"compiled maximum-level operations differ in {section or 'global code'}"
             for section in sorted(expected.keys() | actual.keys())
@@ -641,16 +558,6 @@ def wdm9x_source(text, levels):
         if expected not in body:
             faults.append(message)
 
-    if "!ifdef WITH_NDIS" in text:
-        # Question 908: a SYSTEM.INI WdmMaxLevel ceiling below what NDIS 6.20
-        # needs refuses it (record 0117).
-        require(text, "Function CheckWdm95Choice", '''
-            ${If} $0 != ""
-            ${AndIf} $0 < $WdmValue
-            !ifdef WITH_NDIS
-            Call CheckNdis620Ceiling
-            !endif
-            ''', "a Windows 95 WdmMaxLevel ceiling below 1.20 must refuse NDIS 6.20")
     require(text, r"Function \.onInit", '''
         ${If} $LevelSystem == "WIN95"
         ${OrIf} $LevelSystem == "WIN95R2"
@@ -707,7 +614,8 @@ def wdm9x_source(text, levels):
         ${EndIf}
         ''', "both approximate choices must select the supplement on the 98 family")
     section = r'Section /o "Report WDM 1\.20 \(approximate\)" SecWdm120'
-    require(text, section, r'''
+    supplement = re.sub(r"(?m)^!ifdef L98ME\n([ \t]+File [^\n]+)\n!endif$", r"\1", text)
+    require(supplement, section, r'''
         File "../build/WKW120.VXD"
         File "../build/W120/WKW120.SYS"
         File "../build/W120/WKW1209.SYS"
@@ -720,12 +628,12 @@ def wdm9x_source(text, levels):
         WriteRegDWORD HKLM "${ARP}" "WdmApproximate" $Approximate
         ${Else}
         ClearErrors
-        ReadRegDWORD $Wdm120ApproxBefore HKLM "${N51REPORTKEY}" "WdmApproximate"
+        ReadRegDWORD $Wdm120ApproxBefore HKLM "${WDMREPORTKEY}" "WdmApproximate"
         ${If} ${Errors}
         StrCpy $Wdm120ApproxBefore ""
         ${EndIf}
         ClearErrors
-        WriteRegDWORD HKLM "${N51REPORTKEY}" "WdmApproximate" $Approximate
+        WriteRegDWORD HKLM "${WDMREPORTKEY}" "WdmApproximate" $Approximate
         ${If} ${Errors}
         SetErrors
         ${Else}
@@ -847,22 +755,6 @@ def wdm9x_source(text, levels):
         DeleteRegKey /ifempty HKLM "${W120VXD}"
         Delete "$SYSDIR\WKW120\WKW120.VXD"
         ''', "cleanup must confirm StaticVxD removal before deleting the binaries")
-    # Draft wording for the maintainers: the page header is neutral, and the
-    # NDIS 6.20 information line stands on Windows 98 SE and Me only.
-    flat = levels.replace("\r\n", "\n")
-    page = re.search(r"^Function TargetPage\n(.*?)^FunctionEnd$", flat, re.M | re.S)
-    page = page[1] if page else ""
-    if "only if" in page or "Choose reported levels." not in page:
-        faults.append("the Reported levels header must be neutral about the NDIS layer")
-    if not re.search(r'\$\{If\} \$LevelSystem == "WIN98SE"\s+\$\{OrIf\} \$LevelSystem == "WINME"\s+'
-                     r'(?:;[^\n]*\s+)*\$\{NSD_CreateLabel\} 6u 111u 177u 9u "NDIS 6\.20 drivers: [^"\n]*NDIS layer[^"\n]*"\s+Pop \$0\s+\$\{EndIf\}', page):
-        faults.append("the NDIS 6.20 information line must stand on Windows 98 SE and Me only")
-    if page.count("NDIS 6.20 drivers: through the NDIS layer") != 1:
-        faults.append("the NDIS 6.20 information line must appear exactly once")
-    place = re.search(r"^Function PlaceNdis620Choice\n(.*?)^FunctionEnd$", flat, re.M | re.S)
-    place = place[1] if place else ""
-    if not re.search(r'"WIN98SE"\s+\$\{OrIf\} \$LevelSystem == "WINME"\s+StrCpy \$NdisNoteTop 121u\s+StrCpy \$NdisNoteHeight 18u', place):
-        faults.append("the NDIS note must move below the 6.20 line on Windows 98 SE and Me")
     return faults
 
 
@@ -996,8 +888,8 @@ def system_usbd_source(text):
                       'StrCpy $UsbdReserved ""', 'usbd_temp_released:', 'StrCmp $UsbdScratch "" usbd_missing')):
             faults.append("setup does not track the USBD.SYS scratch directory and reservation")
         warning = ('MessageBox MB_OK|MB_ICONEXCLAMATION "Setup could not place Windows\' own USBD.SYS '
-                   'from the Driver Cache (the installed service pack\'s cab, then driver.cab). WKW120U.SYS, '
-                   'WKW120A.SYS, WKN51U.SYS and WKN51K.SYS import it and cannot load until USBD.SYS is in '
+                   'from the Driver Cache (the installed service pack\'s cab, then driver.cab). WKW120U.SYS and '
+                   'WKW120A.SYS import it and cannot load until USBD.SYS is in '
                    'System32\\Drivers." /SD IDOK')
         if not block(helper, 'usbd_missing:', r'IfFileExists "$SYSDIR\drivers\usbd.sys" usbd_finish',
                      warning, 'IfSilent 0 usbd_finish',
@@ -1012,7 +904,7 @@ def system_usbd_source(text):
     scratch_warning = '"USBD.SYS cleanup could not remove scratch directory $UsbdScratch"'
     reserve_warning = '"USBD.SYS cleanup could not remove reservation file $UsbdReserved"'
     if not (block(helper, *finish) and
-            all(block(function(name), 'Call RemoveUsbdScratch') for name in ('NdisCleanup', 'Wdm120Remove')) and
+            block(function('Wdm120Remove'), 'Call RemoveUsbdScratch') and
             block(cleanup, 'ClearErrors', 'StrCmp $UsbdScratch "" usbd_remove_reservation', scratch_delete,
                   'ClearErrors', 'RMDir "$UsbdScratch"', 'IfErrors usbd_scratch_failed', 'StrCpy $UsbdScratch ""',
                   'Goto usbd_remove_reservation', 'usbd_scratch_failed:',
@@ -1031,24 +923,6 @@ def system_usbd_source(text):
                                                 'usbd_restore_registers:', 'Pop $3', 'Pop $2', 'Pop $1', 'Pop $0')))):
         faults.append("setup does not preserve the error flag and registers when placing USBD.SYS")
 
-    adoption = function('ConfigureNdis51Service')
-    skip = '"USBD.SYS missing: ndis51 adopt of $Ndis51Service skipped"'
-    warning = ('MessageBox MB_OK|MB_ICONEXCLAMATION "Setup did not adopt $Ndis51Service: USBD.SYS is not in '
-               'System32\\Drivers. After USBD.SYS is placed there, run '
-               r'$\"$INSTDIR\HOST\HOSTCTL.EXE$\" ndis51 transact adopt $\"$Ndis51Service$\"." /SD IDOK')
-    # The adoption runs as one HOSTCTL transaction (record 0044); its exit 3
-    # (USBD.SYS missing) skips the adoption and lets Setup finish.
-    # HOSTCTL sets the machine-wide level under its lock ($3, " level 0|1").
-    exec_adopt = """ExecWait '"$INSTDIR\\HOST\\HOSTCTL.EXE" ndis51 transact $1$2$3' $0"""
-    if not (block(adoption, 'StrCpy $1 "adopt"', 'StrCpy $2 \' "$Ndis51Service"\'') and
-            block(adoption, 'StrCpy $3 " level 0"', 'StrCmp $NdisValue 0x501 0 +2', 'StrCpy $3 " level 1"') and
-            block(adoption, 'ClearErrors', exec_adopt) and
-            block(adoption, 'StrCmp $0 0 done', 'StrCmp $0 3 usbd_missing') and
-            block(adoption, 'usbd_missing:', 'DetailPrint ' + skip, warning, 'IfSilent 0 adopt_skipped',
-                  'Push ' + skip, 'Call AppendSetupLog', 'adopt_skipped:', 'Goto done')):
-        faults.append("setup does not handle the missing USBD.SYS exit from NDIS 5.1 adoption")
-    if 'usbd.sys' in adoption.partition(exec_adopt)[0].lower():
-        faults.append("setup checks for USBD.SYS before running NDIS 5.1 adoption")
     if not block(function('AppendSetupLog'), r'FileOpen $1 "$TEMP\WINWDM-SETUP.LOG" a',
                  'IfErrors setup_log_done', 'FileSeek $1 0 END', 'IfErrors setup_log_close',
                  r'FileWrite $1 "$0$\r$\n"', 'setup_log_close:', 'FileClose $1', 'setup_log_done:', 'Pop $1', 'Pop $0'):
@@ -1079,14 +953,10 @@ def system_usbd_source(text):
 
     call = '    Call PlaceSystemUsbd'
     maintenance = {
-        'SecNdis': ('  ${If} $InstalledNdis == 1', '    ${If} ${IsWin2000}',
-                    '      Call PlaceSystemUsbd', '      Call ConfigureNdis51Service'),
         'SecWdm120': ('  ${If} $InstalledWdm120 != 0', '  ${AndIf} $InstalledWdm120 != ""',
                       '    ${If} ${IsWin2000}', '    ${AndIf} $InstalledWdm120 == 2'),
     }
-    for section, condition, first_stub in (
-            ('SecWdm120', 'ElseIf', '../build/W120/WKW120.SYS'),
-            ('SecNdis', 'If', '../build/WKN51.SYS')):
+    for section, condition, first_stub in (('SecWdm120', 'ElseIf', '../build/W120/WKW120.SYS'),):
         body = re.search(r'^Section [^\n]+ ' + section + r'\n(.*?)^SectionEnd$', source, re.M | re.S)
         # SecWdm120: the 98-family recovery block may sit between the condition and the 2000 call.
         wanted = maintenance[section]
@@ -1135,7 +1005,7 @@ def system_usbd_source(text):
                 body = None
         if body is None:
             faults.append("setup does not place USBD.SYS before the Windows 2000 stubs in " + section)
-    if len(re.findall(r'^[ \t]*Call PlaceSystemUsbd[ \t]*$', source, re.M | re.I)) != 4:
+    if len(re.findall(r'^[ \t]*Call PlaceSystemUsbd[ \t]*$', source, re.M | re.I)) != 2:
         faults.append("setup must call PlaceSystemUsbd from the four Windows 2000 install and maintenance paths")
 
     if (re.search(r'^[ \t]*(?:WriteReg\w+|WriteINIStr)\b[^\n]*usbd', source, re.M | re.I) or
@@ -1177,8 +1047,8 @@ def supplement2000_source(text):
     take = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $0"
     setup = [l.strip() for l in body.split("\n") if l.strip() and not l.strip().startswith(";")]
     write98 = 'WriteRegDWORD HKLM "${ARP}" "WdmApproximate" $Approximate'
-    write_system = 'WriteRegDWORD HKLM "${N51REPORTKEY}" "WdmApproximate" $Approximate'
-    save_system = ['ClearErrors', 'ReadRegDWORD $Wdm120ApproxBefore HKLM "${N51REPORTKEY}" "WdmApproximate"',
+    write_system = 'WriteRegDWORD HKLM "${WDMREPORTKEY}" "WdmApproximate" $Approximate'
+    save_system = ['ClearErrors', 'ReadRegDWORD $Wdm120ApproxBefore HKLM "${WDMREPORTKEY}" "WdmApproximate"',
                    '${If} ${Errors}', 'StrCpy $Wdm120ApproxBefore ""', '${EndIf}']
     write_arp = 'WriteRegDWORD HKLM "${ARP}" "WdmApproximate" $Approximate'
     fresh = ['ClearErrors', '${If} $Wdm120Placed == "1"', write98, '${Else}',
@@ -1186,10 +1056,10 @@ def supplement2000_source(text):
              '${If} ${Errors}']
     if not any(setup[i:i + len(fresh)] == fresh for i in range(len(setup))):
         faults.append("setup must save the SYSTEM WdmApproximate and write it, then the kit's copy, before checking errors")
-    delete_system = 'DeleteRegValue HKLM "${N51REPORTKEY}" "WdmApproximate"'
-    delete_key = 'DeleteRegKey /ifempty HKLM "${N51REPORTKEY}"'
+    delete_system = 'DeleteRegValue HKLM "${WDMREPORTKEY}" "WdmApproximate"'
+    delete_key = 'DeleteRegKey /ifempty HKLM "${WDMREPORTKEY}"'
     delete_arp = 'DeleteRegValue HKLM "${ARP}" "WdmApproximate"'
-    restore_system = 'WriteRegDWORD HKLM "${N51REPORTKEY}" "WdmApproximate" $Wdm120ApproxBefore'
+    restore_system = 'WriteRegDWORD HKLM "${WDMREPORTKEY}" "WdmApproximate" $Wdm120ApproxBefore'
     # Only a failed write of the kit's copy takes the SYSTEM copy back.
     restore_warning = ('MessageBox MB_OK|MB_ICONEXCLAMATION "Setup could not restore the previous SYSTEM '
                        'WdmApproximate setting. The new value may still be set." /SD IDOK')
@@ -1206,7 +1076,7 @@ def supplement2000_source(text):
     deletes = [line.strip() for line in removal[1].splitlines()
                if line.strip() and not line.lstrip().startswith(';')] if removal else []
     checked_delete = [
-        "System::Call 'advapi32::RegOpenKeyExA(i 0x80000002, t \"${N51REPORTKEY}\", i 0, i 2, *i .r3) i .r2'",
+        "System::Call 'advapi32::RegOpenKeyExA(i 0x80000002, t \"${WDMREPORTKEY}\", i 0, i 2, *i .r3) i .r2'",
         '${If} $2 == 0',
         "System::Call 'advapi32::RegDeleteValueA(i r3, t \"WdmApproximate\") i .r2'",
         "System::Call 'advapi32::RegCloseKey(i r3)'",
@@ -1435,117 +1305,10 @@ def supplement2000_source(text):
 
 
 def uninstall_removals(body):
-    # Set aside the two cleanup commands in the unique native-note block.
-    note = re.search(r'^ *GetTempFileName \$4 "\$TEMP"\n.*?^ *ndis51_native_done:\n( *Delete "\$4")$',
-                     body, re.M | re.S)
-    return [m for m in re.finditer(
-        r'^[ \t]*(?:Delete\w* |RMDir |Rename |!insertmacro (?:ClearNdis51Report|RemoveNdis51\w+) |!insertmacro RemoveKit(?:Records|Display)\b|'
+    return list(re.finditer(
+        r'^[ \t]*(?:Delete\w* |RMDir |Rename |!insertmacro RemoveKit(?:Records|Display)\b|'
         r'Call un\.Winmm95Remove|ExecWait .*?(?:\\UNINST\.EXE"| (?:midi remove|host unregister|wave remove|remove)\b))',
-        body, re.M) if not (note and note.start() <= m.start() < note.end()
-                            and body[m.start():].splitlines()[0].strip() == 'Delete "$4"')]
-
-
-def ndis51_record_removal(body):
-    return re.search(
-        r'^[ \t]*(?:!insertmacro[ \t]+RemoveKitRecords|'
-        r'DeleteRegKey[ \t]+(?:/ifempty[ \t]+)?HKLM[ \t]+"\$\{ARP\}"|'
-        r'DeleteRegValue[ \t]+HKLM[ \t]+"\$\{ARP\}"[ \t]+"Ndis51(?:K|Vxd|Service)?")(?=[ \t;]|$)',
-        body, re.M | re.I)
-
-
-def ndis51_source(text):
-    """Check native-load preflight, stub ownership and verified cleanup."""
-    text = text.replace("\r\n", "\n")
-    uninstaller = re.search(r'^Section "Uninstall"$(.*?)^SectionEnd$', text, re.M | re.S)
-    install = re.search(r'^Section /o "NDIS layer \(optional\)" SecNdis$(.*?)^SectionEnd$',
-                        text, re.M | re.S)
-    if not uninstaller or not install:
-        return ["no NDIS install section or Uninstall section in the source"]
-    faults = []
-    body = uninstaller[1]
-    lines = [line.strip() for line in body.splitlines() if not line.lstrip().startswith(';')]
-    native = r"""ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 native "$4"' $1"""
-    # The one NDIS 5.1 uninstall transaction (record 0044) recovers, checks
-    # native loading again under its lock, releases and scans.
-    transact = r"""ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 transact uninstall' $1"""
-    done = 'ndis51_uninstall_done:'
-    wdm_mark = r"""ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 mark' $5"""
-    removals = uninstall_removals(body)
-    order = [body.find(command) for command in (native, transact, done, wdm_mark)]
-    if (min(order) < 0 or order != sorted(order) or
-            any(lines.count(command) != 1 for command in (native, transact, done, wdm_mark)) or
-            any(position <= order[2] for position in (m.start() for m in removals))):
-        faults.append("the uninstaller must check native loading, release and scan NDIS 5.1 before removing any component or taking the WDM 1.20 mark")
-    if 'wkn51nat.txt' in text.lower() or not re.search(
-            r'GetTempFileName \$4 "\$TEMP"\n\s*IfErrors ndis51_native_unread\n\s*' +
-            re.escape(native) + r'\n\s*IfErrors ndis51_native_keep\n\s*StrCmp \$1 0 ndis51_native_done',
-            body) or lines.count('Delete "$4"') != 2 or not re.search(
-                r'FileOpen \$3 "\$4" r.*?ndis51_native_read:\s+Delete "\$4".*?'
-                r'ndis51_native_done:\s+Delete "\$4"', body, re.S):
-        faults.append("the NDIS 5.1 native check must only use and delete its uniquely created note")
-    if transact not in lines or lines[lines.index(transact) + 1:lines.index(transact) + 9] != [
-            '!insertmacro Ndis51Result "$6" "transact uninstall" $1', 'StrCmp $1 0 ndis51_uninstall_done',
-            'StrCmp $1 6 ndis51_busy', 'StrCmp $1 4 ndis51_recovery', 'StrCmp $1 7 ndis51_scan_keep',
-            'StrCmp $1 8 ndis51_native_late', 'StrCmp $1 9 ndis51_native_late_unread', 'Goto ndis51_keep']:
-        faults.append("the NDIS 5.1 release must refuse native exits 2 and 3 before checking for a prior release")
-    record = "!insertmacro RemoveKitRecords"
-    checks = [
-        '${If} $Ndis51Installed == 1',
-        '!insertmacro RemoveNdis51Stub WKN51.SYS ndis51_stub_kept',
-        '!insertmacro RemoveNdis51Stub WKN51U.SYS ndis51_stub_kept',
-        '${EndIf}',
-        '${If} $Ndis51KPlaced == 1',
-        '!insertmacro RemoveNdis51Stub WKN51K.SYS ndis51_stub_kept',
-        '${EndIf}',
-        'Goto ndis51_stubs_done',
-        'ndis51_stub_kept:',
-    ]
-    stub = re.search(r'^!macro RemoveNdis51Stub name failure\n(.*?)^!macroend$', text, re.M | re.S)
-    first_removal = ndis51_record_removal(body)
-    kept = (lines[lines.index('ndis51_registry_done:') + 1:lines.index(record)]
-            if first_removal and first_removal[0].strip() == record
-            and 'ndis51_registry_done:' in lines and lines.count(record) == 1 else [])
-    direct_delete = re.search(r'^\s*Delete(?: /REBOOTOK)? "\$SYSDIR\\drivers\\WKN51[UK]?\.SYS"', body, re.M | re.I)
-    if (direct_delete or any(lines.count(command) != 1 for command in (checks[1], checks[2], checks[5]))
-            or kept[:len(checks)] != checks or len(kept) != len(checks) + 5 or kept[-4:] != [
-            'SetErrorLevel 2', 'Abort', 'ndis51_stubs_done:', '!endif']
-            or not kept[len(checks)].startswith('MessageBox ') or not stub or not re.search(
-                r'Delete /REBOOTOK "\$0"\n\s*System::Call .*GetFileAttributesA.*\n\s*Pop \$2\n'
-                r'\s*\$\{If\} \$1 == -1\n\s*StrCmp \$2 2 0 \$\{failure\}\n\s*\$\{Else\}\n'
-                r'.*?MoveFileExA\(t r0, p 0, i 4\) i \.r1.\n\s*StrCmp \$1 0 \$\{failure\}\n'
-                r'\s*SetRebootFlag true', stub[1], re.S)):
-        faults.append("the uninstaller must confirm each placed NDIS 5.1 stub is gone or queued before removing the record")
-    records = re.search(r'^!macro RemoveKitRecords$(.*?)^!macroend$', text, re.M | re.S)
-    lines = [x.strip() for x in records[1].splitlines()] if records else []
-    marks = ['DeleteRegValue HKLM "${ARP}" "%s"' % name
-             for name in ("Ndis51", "Ndis51K", "Ndis51Vxd", "Ndis51Service")]
-    final = 'DeleteRegKey /ifempty HKLM "${ARP}"'
-    places = [lines.index(x) if lines.count(x) == 1 else -1 for x in marks]
-    # Only these instructions may appear: a label, another conditional or any
-    # other command could skip or add a removal.
-    # No comments and no line ending in a backslash: NSIS continues such a line
-    # (a comment too), which would swallow the next command.
-    allowed = re.compile(r'(?:!insertmacro RemoveKitDisplay|!ifdef WITH_NDIS|!endif|' +
-                         re.escape(final) + r'|DeleteRegValue HKLM "\$\{ARP\}" "\w+")$')
-    whitelisted = all(not x or (allowed.match(x) and not x.endswith('\\')) for x in lines)
-    active = (whitelisted and -1 not in places and lines.count('!ifdef WITH_NDIS') == 1 and
-              lines.count('!endif') == 1 and
-              lines.index('!ifdef WITH_NDIS') < min(places) and max(places) < lines.index('!endif'))
-    if (not records or -1 in places or places != sorted(places) or lines.count(final) != 1 or
-            lines.index(final) < max(places) or lines[-1] != final or not active):
-        faults.append("RemoveKitRecords must delete each NDIS ownership value before its only DeleteRegKey /ifempty of the record")
-    if (not re.search(r'^\s*ExecWait .+ ndis51 oldstub', install[1], re.M) or
-            re.search(r'^\s*Delete(?: /REBOOTOK)? "\$SYSDIR\\drivers\\WKN51K\.SYS"', install[1], re.M | re.I)):
-        faults.append("Setup must use HOSTCTL oldstub to delete the verified v1.2 stub")
-    return faults
-
-
-def wpa_section(log, with_wpa):
-    sections = re.findall(r'^Section: [^\r\n]* ->\(SecWpa\)(?=\r?$)', log, re.M)
-    expected = ['Section: "-WPA supplicant" ->(SecWpa)'] if with_wpa else []
-    if sections != expected:
-        return ["the combined installer must have one hidden WPA section; other variants must omit it"]
-    return []
+        body, re.M))
 
 
 def nsis_words(line):
@@ -1645,56 +1408,9 @@ START_MENU_CONTEXT = (
     "${If} ${IsNT}", "  SetShellVarContext all", "${Else}",
     "  SetShellVarContext current", "${EndIf}",
 )
-WPA_LINK = r"$SMPROGRAMS\RDC WinWDM\Wireless networks.lnk"
-
-
-def wpa_start_menu_source(source):
-    """Check the shortcut and its cleanup in the shared installer paths."""
-    faults = []
-    text = source.replace("\r\n", "\n")
-    link = '"' + WPA_LINK + '"'
-    group = '"' + STARTMENU + '"'
-    cleanup = text.partition("!macro Cleanup prefix\n")[2].partition("!macroend")[0]
-    for label, body, steps in (
-            ("creation", text.partition('Section "WPA and WPA2 for Wi-Fi" SecSupplicant\n')[2].partition("SectionEnd")[0],
-             (*START_MENU_CONTEXT,
-              "CreateDirectory " + group, "CreateShortcut " + link + ' "$Prog\\WKWPA.EXE"',
-              "SetShellVarContext all", "IfErrors failed")),
-            ("preflight", text.partition("Function WpaPreflight\n")[2].partition("FunctionEnd")[0],
-             ("SetShellVarContext current", "StrCpy $0 " + link, "SetShellVarContext all",
-              'IfFileExists "$0" in_use', "IfFileExists " + link + " in_use")),
-            ("pending removal", text.partition("!macro WpaQueuedPaths\n")[2].partition("!macroend")[0],
-             ("SetShellVarContext current", "StrCpy $2 " + link, "SetShellVarContext all",
-              "StrCmp $7 $2 q_hit", "StrCmp $7 " + link + " q_hit")),
-            ("cleanup", cleanup,
-             ("SetShellVarContext current", "StrCpy $DelPath " + link, "Call ${prefix}DelFile",
-              'StrCpy $1 ""', "${If} $DelState == 2", "StrCpy $1 $DelPath", "${EndIf}",
-              "RMDir " + group, "SetShellVarContext all",
-              '!insertmacro DeleteWpaFile "${prefix}" ' + link, "RMDir " + group,
-              '${If} $1 != ""', 'StrCpy $CleanupReason "Could not remove file $1."', "Goto keep", "${EndIf}")),
-            ("cleanup diagnostics", cleanup,
-             ("!insertmacro LeftFile " + link, "SetShellVarContext current",
-              "!insertmacro LeftFile " + link, "SetShellVarContext all"))):
-        commands = nsis_lines(body)
-        expected = nsis_lines("\n".join(steps))
-        if not any(commands[i:i + len(expected)] == expected for i in range(len(commands))):
-            faults.append("wpasetup.nsi: incorrect Start menu context in " + label)
-    for header, end, call in (
-            ('Section "WPA and WPA2 for Wi-Fi" SecSupplicant', "SectionEnd", "Cleanup"),
-            ("Function .onInstFailed", "FunctionEnd", "Cleanup"),
-            ('Section "Uninstall"', "SectionEnd", "un.Cleanup")):
-        body = text.partition(header + "\n")[2].partition(end)[0]
-        if ("call", call) not in nsis_lines(body):
-            faults.append("wpasetup.nsi: %s must call %s for Start menu cleanup" % (header, call))
-    for prefix in ('""', '"un."'):
-        if "!insertmacro Cleanup " + prefix + "\n" not in text:
-            faults.append("wpasetup.nsi: missing Start menu cleanup for " + prefix)
-    return faults
-
-
 def installer_scripts():
     """Every tracked installer script and include, by file name."""
-    return {name: open(os.path.join(HERE, name), encoding="ascii").read()
+    return {name: Path(HERE, name).read_text(encoding="ascii")
             for name in sorted(os.listdir(HERE)) if name.endswith((".nsi", ".nsh"))}
 
 
@@ -1711,10 +1427,8 @@ def no_desktop_shortcuts(scripts):
 
 
 def converter_source(source):
-    """RDC INF Converter on every system (design record 0111, section 14):
-    both programs placed before Setup branches by system, the Start menu
-    items made for every system after the branches join, both refreshed
-    during maintenance, and both cleaned up on rollback and Uninstall."""
+    """Check base tools and Start menu items on every system (records 0111,
+    section 14, and 0170, section 7), including maintenance and cleanup."""
     faults = []
     text = source.replace("\r\n", "\n")
     try:
@@ -1723,27 +1437,102 @@ def converter_source(source):
         finish = text.split("Function FinishNativeAddon\n", 1)[1].split("FunctionEnd", 1)[0]
     except IndexError:
         return ["desktop.nsi: the base section, Uninstall or FinishNativeAddon is missing"]
-    extract = base.find('StrCpy $BaseOperation "extract base kit files"')
-    branch = base.find('${If} $NativeWdm != ""', extract)
-    placed = [base.find('File "../build/%s"\n  IfErrors failed' % name, extract)
-              for name in ("INFCONV.EXE", "INFCONVC.EXE")]
-    if extract < 0 or branch < 0 or not all(extract < at < branch for at in placed):
-        faults.append("DESKTOP must place INFCONV.EXE and INFCONVC.EXE for every system, before the system branches")
+    close_info = text.partition("!macro CloseInfo\n")[2].partition("!macroend")[0]
+    if nsis_lines(close_info) != nsis_lines(
+            'close_info:\nFindWindow $0 "WINWDM Info" ""\nStrCmp $0 0 info_closed\n'
+            'SendMessage $0 ${WM_CLOSE} 0 0 /TIMEOUT=1000\nFindWindow $1 "WINWDM Info" ""\n'
+            'StrCmp $1 $0 info_closed close_info\ninfo_closed:\n'):
+        faults.append("DESKTOP must share the bounded Info window close loop")
+    close_before_update = (
+        '    Call CheckInstallDestination\n  ${EndIf}\n  Call PreflightWindows7\n'
+        '  ${If} $Maintenance == 1\n  ${OrIf} $RepairInstall != ""\n'
+        '    !insertmacro CloseInfo\n'
+        r'    IfFileExists "$INSTDIR\INFO.EXE" 0 info_replaceable' '\n'
+        '    StrCpy $0 20\n'
+        '    info_try_open:\n'
+        '    ClearErrors\n'
+        r'    FileOpen $1 "$INSTDIR\INFO.EXE" a' '\n'
+        '    IfErrors 0 info_opened\n'
+        '    IntOp $0 $0 - 1\n'
+        '    StrCmp $0 0 info_locked\n'
+        '    Sleep 250\n'
+        '    Goto info_try_open\n'
+        '    info_opened:\n'
+        '    FileClose $1\n'
+        '    Goto info_replaceable\n'
+        '    info_locked:\n'
+        '      Push "Setup aborted: Close RDC WinWDM Info and run Setup again."\n'
+        '      Call AppendSetupLog\n'
+        '      SetErrorLevel 2\n'
+        '      Abort "Close RDC WinWDM Info and run Setup again."\n'
+        '    info_replaceable:\n'
+        '  ${EndIf}\n')
+    preflight, guard, _ = base.partition(close_before_update)
+    # Only preflight checks and logging may precede the Info guard.
+    preflight_commands = {
+        "strcpy", "strcmp", "push", "detailprint", "${if}", "${elseif}",
+        "${andif}", "${orif}", "${endif}",
+    }
+    preflight_calls = {
+        "KmdfUpdateLevel600", "ResolveLevels", "ApplyLevelComponents", "InvalidLevels",
+        "AppendSetupLog", "CheckNativeWdmChoice", "PlanNativeAddon",
+    }
+    info_window_lookup = any(
+        len(line) > 2 and line[0] == "findwindow" and line[2].lower() == "winwdm info"
+        for line in nsis_lines(base))
+    if not guard or info_window_lookup or any(
+            line[0] not in preflight_commands and not line[0].startswith((";", "#"))
+            and not (line[0] == "call" and len(line) == 2 and line[1] in preflight_calls)
+            for line in nsis_lines(preflight)):
+        faults.append("DESKTOP must log and refuse maintenance or repair if installed INFO.EXE "
+                      "cannot be opened for append after bounded retries, before modifying the kit")
+    close_at = uninstall.find("\n  !insertmacro CloseInfo\n")
+    delete_at = uninstall.find(r'Delete "$INSTDIR\INFO.EXE"')
+    if close_at < 0 or delete_at < close_at:
+        faults.append("DESKTOP Uninstall must close Info before removing it")
+    extraction = (
+        '  StrCpy $BaseOperation "create the kit directory"\n  SetOutPath "$INSTDIR"\n  IfErrors failed\n',
+        '  StrCpy $BaseOperation "extract base kit files"',
+        '  File "../build/HOSTCTL.EXE"', '  IfErrors failed',
+        '  File "../build/INFCONV.EXE"', '  IfErrors failed',
+        '  File "../build/INFCONVC.EXE"', '  IfErrors failed',
+        '  File "../build/NT3/INFO.EXE"', '  IfErrors failed',
+        '  ${If} $NativeWdm != ""',
+    )
+    commands = "\n".join(line for line in base.splitlines() if not line.lstrip().startswith(";"))
+    if extraction[0] not in base or "\n".join(extraction[1:]) not in commands:
+        faults.append("DESKTOP must place HOSTCTL, the converter and Info in the kit root before the system branches")
+    fresh_flush = (
+        '  ${If} ${IsNT}',
+        '    StrCpy $BaseOperation "flush volume $INSTDIR"',
+        '    !insertmacro FlushSetupVolume "$INSTDIR" flush_failed',
+        '  ${Else}',
+        r'    StrCpy $BaseOperation "flush path $INSTDIR\UNINST.EXE"',
+        r'    !insertmacro FlushSetupPath "$INSTDIR\UNINST.EXE" flush_failed',
+        r'    StrCpy $BaseOperation "flush path $INSTDIR\INFO.EXE"',
+        r'    !insertmacro FlushSetupPath "$INSTDIR\INFO.EXE" flush_failed',
+        '    ${If} $NativeWdm == ""',
+    )
+    if "\n".join(fresh_flush) not in base:
+        faults.append("DESKTOP must flush Info on every 9x fresh install or repair")
     if "\n    ${AndIf} $Wdm9x == 1\n      Return\n" in base:
         faults.append("DESKTOP must place the base kit on the 98 family with no component too")
     joined = base.find("  write_uninstall_entry:\n")
     shortcut = base[joined:base.find("  StrCpy $Wdm95RegistrationStarted 1", joined)] if joined >= 0 else ""
-    steps = ['CreateDirectory "' + STARTMENU + '"', '${If} $NativeWdm == ""',
-             INFO_LINK, "${EndIf}", CONVERTER_LINK, "SetShellVarContext current", "IfErrors rollback"]
+    menu = ('ClearErrors', 'CreateDirectory "' + STARTMENU + '"',
+            INFO_LINK, CONVERTER_LINK, 'SetShellVarContext current')
     maintenance = "\n".join((
+        '    ClearErrors', '    SetOutPath "$INSTDIR"', '    IfErrors 0 +2', '      Call MaintenanceFailed',
         '    File "../build/HOSTCTL.EXE"', '    IfErrors 0 +2', '      Call MaintenanceFailed',
         '    File "../build/INFCONV.EXE"', '    IfErrors 0 +2', '      Call MaintenanceFailed',
         '    File "../build/INFCONVC.EXE"', '    IfErrors 0 +2', '      Call MaintenanceFailed',
+        '    File "../build/NT3/INFO.EXE"', '    IfErrors maintenance_info_failed',
+        '    ${IfNot} ${IsNT}',
+        r'      !insertmacro FlushSetupPath "$INSTDIR\INFO.EXE" maintenance_info_failed',
+        '    ${EndIf}',
         '    StrCpy $BaseOperation "create the Start menu items"',
-        *("    " + line for line in START_MENU_CONTEXT),
-        '    ClearErrors', '    CreateDirectory "' + STARTMENU + '"',
-        '    ${If} $NativeWdm == ""', '      ' + INFO_LINK, '    ${EndIf}', '    ' + CONVERTER_LINK,
-        '    SetShellVarContext current', '    IfErrors 0 +2', '      Call MaintenanceFailed',
+        *("    " + line for line in START_MENU_CONTEXT + menu),
+        '    IfErrors 0 +2', '      Call MaintenanceFailed',
         '    ${IfNot} ${IsNT}', '      Call RetireLegacyStartMenu', '    ${EndIf}',
         '    ${If} $AdoptLegacyKit == 1', '      ${If} $WdmNtAddon != 1', '        ClearErrors',
         '        StrCpy $BaseOperation "write UNINST.EXE"', r'        WriteUninstaller "$INSTDIR\UNINST.EXE"',
@@ -1755,29 +1544,44 @@ def converter_source(source):
     branch = re.search(r'^  Call CheckWdm95Choice\n  \$\{If\} \$Maintenance == 1\n'
                        r'(.*?)^  \$\{EndIf\}$', base, re.M | re.S)
     if not branch or not branch[1].endswith(maintenance + "\n"):
-        faults.append("DESKTOP maintenance must place both converter programs and the Start menu items after "
-                      "HOSTCTL, then refresh the adopted legacy uninstaller before recording the version")
-    context = "\n".join("  " + line for line in START_MENU_CONTEXT)
-    context += '\n  ClearErrors\n  CreateDirectory "' + STARTMENU + '"'
-    if context not in shortcut:
-        faults.append("DESKTOP must create the Start menu items in All Users on NT and the current Start menu on 9x")
-    at = 0
-    for step in steps:
-        at = shortcut.find(step, at)
-        if at < 0:
-            faults.append("DESKTOP must make the Start menu items, Info where it is installed and the converter "
-                          "on every system, where the system branches join, and roll back when one fails")
-            break
+        faults.append("DESKTOP maintenance must place the converter and Info after HOSTCTL, flush Info on 9x, "
+                      "make both shortcuts, then refresh the adopted legacy uninstaller before recording the version")
+    if "\n  maintenance_info_failed:\n    Call MaintenanceFailed\n" not in base:
+        faults.append("DESKTOP maintenance must abort when Info extraction or flushing fails")
+    steps = START_MENU_CONTEXT + menu + ("IfErrors rollback",)
+    if "\n".join("  " + line for line in steps) not in shortcut:
+        faults.append("DESKTOP must make both Start menu items on every system, in All Users on NT "
+                      "and the current Start menu on 9x, and roll back on error")
+    retire = text.partition("Function RetireLegacyStartMenu\n")[2].partition("FunctionEnd")[0]
+    retire_steps = (
+        'ClearErrors',
+        'GetFullPathName /SHORT $R2 "$SMPROGRAMS"', 'IfErrors done',
+        'SetShellVarContext all',
+        'GetFullPathName /SHORT $R3 "$SMPROGRAMS"', 'IfErrors done',
+        'StrCmp $R2 $R3 done',
+        'StrCpy $R0 "' + STARTMENU + r'\RDC WinWDM Info.lnk"',
+        r'StrCpy $R1 "$INSTDIR\INFO.EXE"', 'Call RetireOwnedShortcut',
+        'StrCpy $R0 "' + STARTMENU + r'\RDC INF Converter.lnk"',
+        r'StrCpy $R1 "$INSTDIR\INFCONV.EXE"', 'Call RetireOwnedShortcut',
+        'RMDir "' + STARTMENU + '"',
+        'done:', 'SetShellVarContext current', 'ClearErrors',
+    )
+    if nsis_lines(retire) != nsis_lines("\n".join(retire_steps)):
+        faults.append("DESKTOP must retire owned all-users shortcuts on 9x only when the menu paths differ")
     rollback = base[base.find("\n  rollback:\n"):base.find("\n  failed:\n")]
     failed = base[base.find("\n  failed:\n"):]
     remove_menu = "!insertmacro RemoveDesktopStartMenu"
     for label, body, lines in (
             ("the base rollback", rollback, [remove_menu]),
-            ("the failed install", failed, ['Delete "$INSTDIR\\INFCONV.EXE"', 'Delete "$INSTDIR\\INFCONVC.EXE"']),
-            ("the native add-on rollback", finish,
-             ['Delete /REBOOTOK "$INSTDIR\\INFCONV.EXE"', 'Delete /REBOOTOK "$INSTDIR\\INFCONVC.EXE"', remove_menu]),
+            ("the failed install", failed, [r'Delete "$INSTDIR\INFO.EXE"', r'Delete "$INSTDIR\INFCONV.EXE"',
+                                            r'Delete "$INSTDIR\INFCONVC.EXE"']),
+            ("the native add-on rollback", finish.partition(r'RMDir /REBOOTOK "$INSTDIR"')[0],
+             [r'Delete /REBOOTOK "$INSTDIR\INFO.EXE"', r'Delete /REBOOTOK "$INSTDIR\INFCONV.EXE"',
+              r'Delete /REBOOTOK "$INSTDIR\INFCONVC.EXE"', remove_menu]),
             ("Uninstall", uninstall,
-             [remove_menu, 'Delete "$INSTDIR\\INFCONV.EXE"\n  IfErrors 0 infconv_removed\n    Sleep 250\n'
+             [remove_menu, 'Delete "$INSTDIR\\INFO.EXE"\n  IfErrors 0 info_removed\n    Sleep 250\n'
+              '    Delete /REBOOTOK "$INSTDIR\\INFO.EXE"',
+              'Delete "$INSTDIR\\INFCONV.EXE"\n  IfErrors 0 infconv_removed\n    Sleep 250\n'
               '    Delete /REBOOTOK "$INSTDIR\\INFCONV.EXE"',
               'Delete "$INSTDIR\\INFCONVC.EXE"\n  IfErrors 0 infconvc_removed\n    Sleep 250\n'
               '    Delete /REBOOTOK "$INSTDIR\\INFCONVC.EXE"'])):
@@ -1796,322 +1600,18 @@ def converter_source(source):
     return faults
 
 
-XP_NATIVE_KMDF_SECTION = 'Section "-XP native KMDF for NDIS 6.20"\n'
-XP_CHILD_SECTION = 'Section "-XP Wi-Fi and NDIS 6.20 Setup"\n'
-
-
-def xp_chain_source(source):
-    """XP and Server 2003 (design record 0111, section 15): DESKTOP takes the
-    child's switches right after reading the level switches, runs the child
-    last and handles its exit code. Uninstall removes the child's WPA, then
-    its NDIS 6.20, between the NDIS 5.1 refusal gates and the WDM 6.00 check."""
-    faults = []
-    text = source.replace("\r\n", "\n")
-
-    def body(start, end):
-        try:
-            return text.split(start, 1)[1].split(end, 1)[0]
-        except IndexError:
-            return None
-
-    def ordered(part, steps):
-        at = 0
-        for step in steps:
-            at = -1 if part is None else part.find(step, at)
-            if at < 0:
-                return False
-            at += len(step)
-        return True
-
-    init = body("Function .onInit\n", "\nFunctionEnd")
-    if not ordered(init, ["  Call ReadLevelSwitches\n!ifdef WITH_WPA\n  ${If} $LevelSystem == \"WINXP\"\n"
-                          "  ${OrIf} $LevelSystem == \"WIN2003\"\n    Call XpChildSwitches\n"]):
-        faults.append("DESKTOP must take the child's switches on XP and Server 2003 right after ReadLevelSwitches")
-    if not ordered(init, ["Call WpaDetect", "Call XpChildPlan"]):
-        faults.append("DESKTOP must plan the XP child after WpaDetect")
-    switches = body("Function XpChildSwitches\n", "\nFunctionEnd")
-    if not ordered(switches, ['StrCpy $AddWpaRequested ""', 'StrCpy $NdisRequested ""', 'StrCpy $NdisExplicit ""',
-                              '  ${GetOptions} $0 "/WKN6UNINSTALL" $1\n'
-                              '  ${If} ${Errors}\n  ${OrIf} $1 != ""\n  ${OrIfNot} ${Silent}\n'
-                              '    Return\n  ${EndIf}\n  Call ExtractXpChild\n',
-                              'ExecWait \'"$PLUGINSDIR\\WPA\\SETUP.EXE" /S /WKN6UNINSTALL\' $0',
-                              "IfErrors xp_child_start", "SetErrorLevel $0", "Quit"]):
-        faults.append("DESKTOP must keep the child's switches from its own level reading and pass "
-                      "/S /WKN6UNINSTALL with an empty value to the child, returning its exit code")
-    refuse = body("Function XpChildRefuse\n", "\nFunctionEnd")
-    if not ordered(refuse, ["Call AppendSetupLog", "/SD IDOK", "SetErrorLevel 2", "Quit"]):
-        faults.append("DESKTOP's child refusal must log, show its reason and exit 2")
-    child = text.find(XP_CHILD_SECTION)
-    later = re.search(r"^Section\b(?! \"Uninstall\")", text[child + len(XP_CHILD_SECTION):], re.M) if child >= 0 else None
-    if child < 0 or later:
-        faults.append("DESKTOP's XP child section must be the last install section")
-    section = body(XP_CHILD_SECTION, "\nSectionEnd")
-    if not ordered(section, ["StrCmp $XpChildRun 1 0 xp_child_done", "Call ExtractXpChild", "IfErrors xp_child_failed",
-                             "IfSilent xp_child_silent", 'StrCmp $Wdm600Machine "amd64" 0 xp_child_x86',
-                             'StrCpy $1 " /XPX64DESKTOP"', "Goto xp_child_ndis",
-                             "xp_child_x86:", 'StrCpy $1 " /XPX86DESKTOP"', "Goto xp_child_ndis",
-                             "xp_child_silent:",
-                             'StrCpy $1 " /S"',
-                             "xp_child_ndis:",
-                             "StrCpy $2 $XpChildWpa", 'StrCmp $WpaPageChoice "" +2', "StrCpy $2 $WpaPageChoice",
-                             "StrCmp $2 1 0 +2", 'StrCpy $1 "$1 /WPA"',
-                             "StrCmp $XpChildNdis 1 0 +2", 'StrCpy $1 "$1 /NDISLEVEL=6.20"',
-                             'ExecWait \'"$PLUGINSDIR\\WPA\\SETUP.EXE"$1\' $0', "IfErrors xp_child_failed",
-                             'StrCmp $0 0 xp_child_done\n  StrCmp $0 3010 0 xp_child_error\n'
-                             '    SetRebootFlag true\n'
-                             '    Push "Setup: the Wi-Fi and NDIS 6.20 Setup completed (restart flagged)."\n'
-                             '    Call AppendSetupLog\n    Goto xp_child_done\n  xp_child_error:',
-                             "Call AppendSetupLog", "SetErrorLevel $0",
-                             "xp_child_failed:", "Call AppendSetupLog", "SetErrorLevel 2", "xp_child_done:"]):
-        faults.append("DESKTOP's XP child section must pass the architecture-specific interactive NDIS choice or the silent "
-                      "switches to the child, log and flag a restart on exit 3010, and pass on failure codes")
-    wpa = body("Section /o \"-WPA supplicant\" SecWpa\n", "\nSectionEnd")
-    if not ordered(wpa, ['${If} $LevelSystem == "WINXP"', '${OrIf} $LevelSystem == "WIN2003"',
-                         "StrCpy $XpChildRun 1", "Goto wpa_done", "${EndIf}", "StrCmp $InstalledWpa 1 wpa_done"]):
-        faults.append("DESKTOP's WPA section must leave XP and Server 2003 to the child section")
-    remove = body("Function un.XpChildRemove\n", "\nFunctionEnd")
-    if not ordered(remove, ['ReadRegStr $0 HKLM "${XPWPA_ARP}" "UninstallString"',
-                            "ExecWait '\"$PLUGINSDIR\\WPAUN.EXE\" /S _?=$WINDIR\\WKWPASVC' $1",
-                            "StrCmp $1 0 0 xp_remove_failed", 'ReadRegStr $0 HKLM "${XPWPA_ARP}" "UninstallString"',
-                            "StrCmp $0 \"\" 0 xp_remove_restart",
-                            'ReadRegStr $0 HKLM "${XPWKN6_ARP}" "UninstallString"',
-                            "ExecWait '\"$PLUGINSDIR\\WKN6UN.EXE\" /S /WKN6UNINSTALL _?=$PLUGINSDIR' $1",
-                            "StrCmp $1 0 0 xp_remove_failed", 'ReadRegStr $0 HKLM "${XPWKN6_ARP}" "UninstallString"',
-                            "StrCmp $0 \"\" 0 xp_remove_restart", "Return",
-                            "xp_remove_restart:", "SetErrorLevel 2", "Abort", "xp_remove_failed:",
-                            "SetErrorLevel 2", "Abort"]):
-        faults.append("DESKTOP Uninstall must remove the child's WPA, then its NDIS 6.20, waiting for each, "
-                      "and keep the kit when one fails or waits for a restart")
-    uninstall = body('Section "Uninstall"\n', "\nSectionEnd")
-    if (not ordered(uninstall, [
-            '    ndis51_uninstall_done:\n  ${EndIf}\n!endif\n'
-            '!ifdef WITH_WPA\n  ${If} $LevelSystem == "WINXP"\n  ${OrIf} $LevelSystem == "WIN2003"\n'
-            '    Call un.XpChildRemove\n', '  ${EndIf}\n!endif\n',
-            '!insertmacro Ndis620ReadValue DWORD $InstalledWdm600', 'Call un.Wdm600Take', 'Call un.Wdm600Unused'])
-            or uninstall.count('Call un.XpChildRemove') != 1):
-        faults.append("DESKTOP Uninstall must remove the XP child's components after the NDIS 5.1 refusal "
-                      "gates and before the WDM 6.00 in-use check")
-    return faults
-
-
-def expand_wkn6_source(source, guard, signals):
-    """Expose the shared functions as instantiated by the WPA child."""
-    signal_body = signals.split("!macro Wkn6OwnSignals check kit\n", 1)[1].split("!macroend", 1)[0]
-    signal_body = signal_body.replace("${check}", "Wkn6RejectOwnSignal").replace("${kit}", "${KIT}")
-    signal_body = signal_body.replace(r"SYSTEM\CurrentControlSet\Services", "${WKN6_SERVICES}")
-    signal_body = signal_body.replace(r"SYSTEM\CurrentControlSet\Control\WkWdf", "${WKN6_OWN_CONTROL}")
-    guard_body = guard.split("!macro Wkn6ServiceFunctions prefix clean final away\n", 1)[1]
-    guard_body = guard_body.rsplit("!macroend", 1)[0]
-    guard_body = re.sub(r'^!if "\$\{clean\}" == "0"\n.*?^!endif\n', "", guard_body, flags=re.M | re.S)
-    guard_body = re.sub(r'^!(?:if "\$\{clean\}" == "1"|endif)\n', "", guard_body, flags=re.M)
-    guard_body = (guard_body.replace("${prefix}", "un.").replace("${final}", "${NDIS620_FINAL}")
-                  .replace("${away}", "${NDIS620_AWAY}"))
-    return (source.replace('  !insertmacro Wkn6OwnSignals Wkn6RejectOwnSignal "${KIT}"\n', signal_body)
-            .replace('!insertmacro Wkn6ServiceFunctions "un." 1 "${NDIS620_FINAL}" "${NDIS620_AWAY}"\n',
-                     guard_body))
-
-
-def xp_native_kmdf_source(desktop, native):
-    """Check the native x86 framework lifecycle around the existing child."""
-    faults = []
-
-    def part(source, start, end):
-        return source.partition(start)[2].partition(end)[0]
-
-    def require(body, name, *steps):
-        for step in steps:
-            _, found, body = body.partition(step)
-            if not found:
-                faults.append("XP native KMDF: " + name)
-                return
-
-    require(desktop, "carry the child's x86 pins and place before the child",
-            '!ifdef WITH_WPA & WITH_NDIS & KMDF_OWN_PAIR',
-            'Call XpNativePreflight', 'Call XpNativeMaintenance',
-            r'!define /file XP_NATIVE_LOADER_ID "../build/WKN6XP/WDFLDR.ID"',
-            r'!define /file XP_NATIVE_CORE_ID "../build/WKN6XP/WDF01000.ID"',
-            XP_NATIVE_KMDF_SECTION, 'Call XpNativeInstall', XP_CHILD_SECTION, 'ExecWait')
-    child = part(desktop, XP_CHILD_SECTION, "SectionEnd")
-    require(child, "undo a failed child and preserve its status",
-            "Call XpNativeGuid", 'StrCpy $1 "$1 /WKN6RUN=$XpNativeChildRunId"',
-            "xp_child_error:", "StrCpy $XpChildFailed 1", "Push $0",
-            '$XpNativeChildRunId != ""', "/S /WKN6UNINSTALL /WKN6RUN=$XpNativeChildRunId",
-            "Call XpNativeUndo", "Pop $0", "SetErrorLevel $0",
-            "xp_child_failed:", "StrCpy $XpChildFailed 1", "Call XpNativeUndo", "SetErrorLevel 2")
-    if "XpNativeRemoveChild" in child:
-        faults.append("XP native KMDF: child failure cannot authorize NDIS removal")
-    require(part(desktop, 'Section "Uninstall"', "SectionEnd"), "remove the child first",
-            'Call un.XpChildRemove', 'Call un.XpNativeRemove')
-    require(part(native, "!macro XpNativePlatform", "!macroend"), "restrict placement and teardown to XP/2003 x86",
-            '$Wdm600Machine != "x86"', 'Return', '$LevelSystem != "WINXP"',
-            '$LevelSystem != "WIN2003"', 'Return')
-    require(part(native, "Function XpNativeCheck\n", "FunctionEnd"), "preflight both files and the registration",
-            "Wkn6OwnSignals XpNativeNoOwnSignal", "Call XpNativeDriverDirectory",
-            "XpNativeMember WDFLDR Loader", "Call XpNativeCheckFile", "IfErrors file_conflict",
-            "XpNativeMember WDF01000 Core", "Call XpNativeCheckFile", "IfErrors file_conflict",
-            'Str $0 "${XP_KMDF_VERSION}" "Service" failed', "Call XpNativeOpenService")
-    require(part(native, "Function XpNativeCheckFile\n", "FunctionEnd"), "refuse a different final file",
-            "final:", "Call XpNativeIdentity", 'StrCmp $R1 "" valid',
-            'StrCmpS $R1 $XpNativeId 0 failed')
-    require(part(native, "Function XpNativeStage\n", "FunctionEnd"), "reserve and journal before copying",
-            'CreateFileA(t "$XpNativeFile.WKN", i 0xC0010000, i 0, p 0, i 1',
-            "Call Wkn6HeldImageId", '"S:$XpNativeId|$XpNativeReceiptId"',
-            "Ndis620FlushRecord", "ReadFile", "WriteFile", "FlushFileBuffers")
-    require(part(native, "!macro XpNativePlace", "!macroend"), "journal a no-replace move and skip identical files",
-            'Call XpNativeCheckFile', '${If} $R1 == ""', 'Call XpNativeTakeFile', 'Call XpNativeStage',
-            'StrCmpS $R1 $XpNativeId 0 failed', 'StrCmpS $XpNativeFileId $XpNativeReceiptId 0 failed',
-            '"P:$XpNativeId|$XpNativeReceiptId"', "Ndis620FlushRecord",
-            'MoveFileExA(t "$XpNativeFile.WKN", t "$XpNativeFile", i 8)',
-            'StrCpy $R5 P', 'Call XpNativeMovedFile', 'IfErrors failed',
-            '"I:$XpNativeId|$XpNativeFileId"', '${Else}', 'Call XpNativeMovedFile',
-            '"I:$XpNativeId|$XpNativeFileId"', '"$XpNativeRecord" "0"')
-    require(part(native, "Function ${prefix}XpNativeMovedFile\n", "FunctionEnd"),
-            "accept a changed file index only with a pending FAT receipt and matching digest",
-            "StrCmpS $R1 $XpNativeReceiptHash 0 different",
-            'StrCmp $XpNativeFileId "" different', "StrCmpS $XpNativeFileId $XpNativeReceiptId match",
-            "StrCmp $R5 P 0 different", "StrCmp $XpNativeFat 1 0 different")
-    require(part(native, "Function ${prefix}XpNativeServiceConfig\n", "FunctionEnd"), "require the typed service configuration",
-            "QueryServiceConfigA", "StrCmp $2 1 0 invalid", "StrCmp $3 3 0 invalid",
-            "StrCmp $4 1 0 invalid", 'StrCmp $0 "${XP_KMDF_PATH}" valid')
-    require(part(native, "Function XpNativeInstall\n", "FunctionEnd"), "place both kit pins before registering the service",
-            "XpNativePlace WDFLDR Loader", "${KMDF_OWN_X86_LOADER}",
-            "XpNativePlace WDF01000 Core", "${KMDF_OWN_X86_LIBRARY}", "Call XpNativeOpenService",
-            '${If} $XpNativeService == 0', 'Call XpNativeJournalService',
-            'CreateServiceA(p $XpNativeScm, t "WkWdf01000", t "$XpNativeServiceTag", i 0x10005, i 1, i 3, i 1,',
-            '"Ndis620KmdfService" 1', '${Else}', '"Ndis620KmdfService" 0')
-    require(part(native, "Function XpNativeUndo\n", "FunctionEnd"), "roll back only this run's claims in reverse order",
-            "Call XpNativeAcquire", "Call XpNativeRemovalGuard",
-            '$XpNativeNewService == 1', 'Call XpNativeTakeService',
-            '$XpNativeNewCore == 1', 'XpNativeMember WDF01000 Core', 'Call XpNativeTakeFile',
-            '$XpNativeNewLoader == 1', 'XpNativeMember WDFLDR Loader', 'Call XpNativeTakeFile')
-    require(part(native, "Function ${prefix}XpNativeRemovalGuard\n", "FunctionEnd"), "check the layer, adapters, and loaded drivers",
-            'Call ${prefix}XpNativeLayerState', 'StrCmp $XpNativeLayer 2 0 blocked',
-            'Call ${prefix}XpNativeLayerFilesAbsent', 'Call ${prefix}XpNativeProviderOwnedOrAbsent',
-            'IfErrors blocked', 'Call ${prefix}Wkn6ServiceGuard', 'IfErrors blocked',
-            'Call ${prefix}XpNativeDriversIdle')
-    require(part(native, "Function ${prefix}XpNativeLayerFilesAbsent\n", "FunctionEnd"),
-            "refuse live, parked, or staged WKN6 files outside the child record",
-            r'\WKN6.SYS"', 'Call ${prefix}Ndis620Absent', 'StrCmp $R1 1 0 blocked',
-            r'\WKN6.OLD"', 'Call ${prefix}Ndis620Absent', 'StrCmp $R1 1 0 blocked',
-            r'\WKN6.NEW"', 'Call ${prefix}Ndis620Absent', 'StrCmp $R1 1 0 blocked')
-    require(part(native, "Function XpNativeJournalService\n", "FunctionEnd"),
-            "write and flush the service identifier before calling the SCM",
-            "Call XpNativeGuid", '"Ndis620KmdfServiceTag" "$XpNativeServiceTag"', "Ndis620FlushRecord")
-    require(part(native, "Function ${prefix}XpNativeTakeService\n", "FunctionEnd"),
-            "delete only the registered, stopped service with Setup's identifier",
-            'Call ${prefix}XpNativeReadServiceTag', 'Call ${prefix}XpNativeOpenService',
-            'StrCmp $XpNativeServiceTag "" failed',
-            'StrCmpS $XpNativeServiceDisplay $XpNativeServiceTag 0 failed',
-            'Call ${prefix}XpNativeServiceConfig', 'QueryServiceStatus',
-            'StrCmp $1 1 0 failed', 'DeleteService', 'Call ${prefix}XpNativeRegState',
-            'StrCmp $2 2 0 failed', '"Ndis620KmdfServiceTag" failed')
-    require(part(native, "Function ${prefix}XpNativeTakeFile\n", "FunctionEnd"), "delete only by an owned identity",
-            'Call ${prefix}XpNativeReadReceipt', 'StrCmp $XpNativeReceipt 0 done',
-            'StrCpy $Ndis620TakeId $XpNativeReceiptHash', 'StrCpy $Ndis620TakeId ""',
-            'Call ${prefix}XpNativeMovedFile', 'IfErrors replaced',
-            'StrCpy $XpNativeTakeFileId $XpNativeFileId', 'StrCpy $Ndis620TakeRecord 3',
-            'Call ${prefix}Ndis620Take', 'StrCmp $Ndis620Taken "none" 0 failed',
-            'replaced:', 'Call ${prefix}AppendSetupLog', 'forget:', 'DeleteKitValue')
-    require(part(native, "Function ${prefix}XpNativeRemove\n", "FunctionEnd"),
-            "log retained receipts and continue kit Uninstall",
-            'kept:', 'Call ${prefix}AppendSetupLog', '!if "${prefix}" == "un."',
-            "remove the devices and drivers that still use it", 'ClearErrors', 'Return', '!else', 'Abort')
-    require(part(native, "Function XpNativeMaintenance\n", "FunctionEnd"), "remove the layer before the native pair during maintenance",
-            'Call XpNativeRemoveChild', 'IfErrors blocked', 'Call XpNativeRemove')
-    require(part(native, "Function ${prefix}XpNativeDriverDirectory\n", "FunctionEnd"),
-            "compare both directory attribute masks numerically",
-            "IntOp $0 $0 & 0x410", "IntCmp $0 0x10 0 invalid invalid",
-            "IntOp $0 $0 & 0x410", "IntCmp $0 0x10 0 invalid invalid",
-            "GetVolumeInformationA", '$3 == "FAT"', '$3 == "FAT32"', "StrCpy $XpNativeFat 1")
-    require(part(native, "Function ${prefix}XpNativeAcquire\n", "FunctionEnd"),
-            "accept abandoned writer mutex ownership", "WaitForSingleObject", "IntCmp $1 0x80 acquired_writer")
-    require(part(native, "Function ${prefix}XpNativeProviderOwnedOrAbsent\n", "FunctionEnd"),
-            "keep a foreign provider and its framework files",
-            "Call ${prefix}XpNativeReadServiceTag", "Call ${prefix}XpNativeOpenService",
-            "IfErrors blocked", 'StrCmp $XpNativeServiceTag "" blocked',
-            'StrCmpS $XpNativeServiceDisplay $XpNativeServiceTag 0 blocked',
-            'EnumDependentServicesA', 'StrCmp $1 0 blocked', 'StrCmp $3 0 0 blocked')
-    require(part(desktop, "Function ${prefix}Ndis620Take\n", "FunctionEnd"), "check the deletion handle",
-            "take_check:", "CreateFile", "Call ${prefix}Wkn6HeldImageId",
-            'StrCmp $2 "" take_close', "StrCmpS $2 $XpNativeTakeFileId +3",
-            'StrCpy $Ndis620Taken "none"', "Call ${prefix}Ndis620HeldId",
-            "$2 == $Ndis620TakeId", "NtSetInformationFile", "take_close:")
-    require(part(desktop, "Function XpChildSwitches\n", "FunctionEnd"), "refuse contradictory switches",
-            'StrCmp $NdisRequested "6.20"', 'StrCmp $RemoveNdisRequested 1 xp_child_conflict',
-            'StrCpy $NdisRequested ""', 'xp_child_conflict:', 'Call XpChildRefuse')
-    require(part(desktop, "Function .onInstSuccess\n", "FunctionEnd"), "publish 3010 only for successful silent NDIS",
-            "IfRebootFlag setup_finished_reboot", "$SetupComponentFailed != 1",
-            "$XpChildFailed != 1", "$XpChildRun == 1",
-            "$XpChildNdis == 1", "${Silent}", "SetErrorLevel 3010")
-    for function, call in (("Function XpNativeCheck\n", "Call XpNativeQueued"),
-                           ("Function ${prefix}XpNativeRemovalGuard\n", "Call ${prefix}XpNativeQueued")):
-        require(part(native, function, "FunctionEnd"), "reject pending renames and inconclusive reads",
-                call, "StrCmp $QueuedHit 0")
-    require(native, "queue guard covers the two fixed native files and their stages",
-            "XpNativeQueuedMember WDFLDR", "XpNativeQueuedMember WDF01000",
-            r'\${member}.SYS" q_hit', r'\${member}.SYS.WKN" q_hit')
-    if 'Delete /REBOOTOK' in native or re.search(r'WriteReg\w+.*XP_KMDF_VERSION', native):
-        faults.append("XP native KMDF: preserve the optional mapping and avoid queued deletion")
-    return faults
-
-
 def installer_review_source(scripts):
     """Check repair, shared registry guards, restart results and shortcut ownership."""
     desktop = scripts["desktop.nsi"]
-    guard = scripts["setup_wkn6_guard.nsh"]
     kmdf = scripts["setup_kmdf.nsh"]
-    wpa = scripts["wpasetup.nsi"]
-    queue = scripts["setup_pending_renames.nsh"]
-    native = scripts["setup_xp_native_kmdf.nsh"]
-    child = scripts["setup_wkn6xp.nsh"]
 
     def part(source, marker):
         return source.partition(marker)[2].partition("FunctionEnd")[0]
 
     checks = (
-        (part(guard, "Function ${prefix}Wkn6ScanServices\n"),
-         ("RegEnumKeyExW", "RegOpenKeyExW(p R6", "Call ${prefix}Wkn6CheckFrameworkDependency",
-          "IfErrors service_guard_cleanup", 'w "Type"'), "scan registrations before filtering drivers"),
-        (part(guard, "Function ${prefix}Wkn6CheckFrameworkDependency\n"),
-         ('w "WKN6"', 'w "Wdf"', 'StrCmp $0 2 0 blocked', r'w "Parameters\Wdf"',
-          "StrCmp $0 2 clear blocked", "Call ${prefix}Wkn6FrameworkServiceStopped",
-          "IfErrors blocked", "Call ${prefix}Wkn6CheckServiceInstances"),
-         "retain KMDF for a live client or an inconclusive read"),
-        (part(guard, "Function ${prefix}Wkn6CheckServiceInstances\n"),
-         ("$Wkn6PresentOnly == 1", "instances_close instances_list", "RegEnumValueW",
-          "CM_Locate_DevNodeW", "IntCmp $0 0x0D instances_metadata"),
-         "ignore absent devices and keep present or inconclusive instances"),
-        (part(guard, "Function ${prefix}Wkn6FrameworkServiceStopped\n"),
-         ("OpenServiceW", "StrCmp $2 1060 clear blocked", "QueryServiceStatus",
-          "StrCmp $0 0 blocked", "StrCmp $2 1 clear"), "keep loaded services and inconclusive checks"),
-        (part(kmdf, "Function KmdfConfigure\n"),
-         ("Call ReadKmdfSwitches", "Call XpNativeReadRepairRoute", '$KmdfRequested != "none"',
-          "Call InvalidKmdf", '$KmdfOwnRecord != ""', '"BootRemoval"',
-          "$XpNativeRepairRoute == 1", "UnselectSection", "Return", 'StrCpy $KmdfRequested "own"'),
-         "preserve native KMDF before defaulting to the private route on repair"),
         (part(kmdf, "Function KmdfReadInstalled\n"),
          ("${ElseIf} $RepairInstall == 1", 'ReadRegStr $KmdfOwnRecord', 'StrCpy $KmdfInstalled "own"'),
          "read the own-route journal during repair"),
-        (desktop[desktop.find('Section "-WINWDM base"'):].partition("SectionEnd")[0],
-         ("Call XpNativeResumeRepairJournal", "Call XpNativePreflight"), "resume before native preflight"),
-        (part(native, "Function XpNativeResumeRepairJournal\n"),
-         ("StrCmp $XpNativeRepairRoute 1 0 done", 'StrCmp $KmdfOwnRecord "" done',
-          "Call KmdfMaintainOwn", "Call KmdfMaintenanceResult"), "settle the private-route journal"),
-        (part(child, "Function Wkn6Install\n"),
-         ("Call Wkn6Lock", '"DesktopRun" install_refused', 'DeleteKitValue "${WKN6_ARP}" "DesktopRun"',
-          "Call Wkn6PrepareUninstaller", "Call Ndis620Apply", "Call Wkn6WriteLevel",
-          "$Wkn6NewRegistration == 1", "$Ndis620Written == 1", '"DesktopRun" "$Wkn6Run"'),
-         "only a fresh child install can claim rollback, and subsequent installers revoke that claim"),
-        (part(child, "Function un.Wkn6Remove\n"),
-         ("Call un.Wkn6Lock", '"DesktopRun" removal_retry', "StrCmp $2 2 removal_skip",
-          "StrCmpS $0 $Wkn6Run 0 removal_skip", '"RemovalReady" removal_retry'),
-         "verify the rollback token under the removal lock before changing the layer"),
-        (part(child, "Function Wkn6RunSilentRemoval\n"),
-         ('StrCpy $1 " /WKN6RUN=$Wkn6Run"', "/S$1 /WKN6UNINSTALL _?="),
-         "forward the rollback token to the executing uninstaller"),
-        (part(wpa, "Function .onInstSuccess\n"),
-         ("${SectionIsSelected} ${SecNdis620}", "IfRebootFlag", "SetErrorLevel 3010"),
-         "return 3010 for a selected NDIS install with a restart pending"),
         (desktop.partition("  write_uninstall_entry:")[2].partition("  flush_rollback:")[0],
          ("CreateShortcut", "IfErrors rollback", "Call Winmm95Commit", "Call MaintenanceFailed",
           "${IfNot} ${IsNT}", "Call RetireLegacyStartMenu"),
@@ -2127,14 +1627,6 @@ def installer_review_source(scripts):
           'GetFullPathName /SHORT $R3 "$SMPROGRAMS"', "StrCmp $R2 $R3 done",
           "Call RetireOwnedShortcut", "Call RetireOwnedShortcut", "SetShellVarContext current"),
          "keep the new shortcuts if common and current menus resolve to the same directory"),
-        (queue, ("PendingFileRenameOperations", "q_scan:", "WideCharToMultiByte",
-                 "StrCmp $2 0 q_next", "StrCmp $0 0 0 q_next", "!insertmacro ${paths}", "Goto q_scan"),
-         "scan both sides of each rename and skip unrelated unrepresentable entries"),
-        (native.partition("!macro XpNativeQueuedMember")[2].partition("!macroend")[0],
-         ('GetFullPathName /SHORT $2 "$7"', '${IfNot} ${Errors}', '${EndIf}', "ClearErrors"),
-         "clear errors even if the short-path lookup fails"),
-        (native, ('!include "setup_pending_renames.nsh"', "ScanPendingRenames XpNativeQueued",
-                  "ScanPendingRenames un.XpNativeQueued"), "share the queue reader in both directions"),
     )
     faults = decimal_string_comparisons(scripts)
     for body, steps, message in checks:
@@ -2146,369 +1638,6 @@ def installer_review_source(scripts):
     return faults
 
 
-def xp_kmdf_source(desktop, kmdf, wpa, wkn6):
-    """Hold the x64 setup dependency and the two x86 payload rows."""
-    faults = []
-
-    def block(source, start, end):
-        return source.partition(start + "\n")[2].partition("\n" + end)[0]
-
-    def require(text, reason, *parts):
-        at = 0
-        for part in parts:
-            at = text.find(part, at)
-            if at < 0:
-                faults.append(reason)
-                return
-            at += len(part)
-
-    for old in ("NDIS 6.20 cannot be installed while the own KMDF",
-                "NDIS 6.20 cannot be installed with the own KMDF",
-                "NDIS 6.20 cannot share the KMDF framework",
-                "xp_kmdf_keep"):
-        if old in desktop or old in wpa or old in wkn6:
-            faults.append("XP Setup still contains the old KMDF coexistence refusal")
-            break
-    if re.search(r"WKN6_X64_WDF(?:LDR|CORE)|WITH_WKN6X64_KMDF|Wkn6Kmdf(?:Place|Plan|Undo)", wpa + wkn6):
-        faults.append("WPA Setup must not pin or place an amd64 KMDF pair")
-    if any("createservice" in line.lower() and "wkwdf01000" in line.lower()
-           for line in (wpa + wkn6).splitlines()):
-        faults.append("WPA Setup must not create the WkWdf01000 service")
-
-    rows = block(wkn6, "!macro Wkn6Payloads action", "!macroend")
-    for define, target, suffix in (("XP", "xp", "XP"), ("2K", "w2k", "2K"), ("X64", "x64", "X64")):
-        pins = '"${WKN6_WDFLDR_ID}" "${WKN6_WDFCORE_ID}"' if target != "x64" else '"" ""'
-        require(rows, "WPA Setup changed the KMDF inputs for the WKN6 " + target + " row",
-                f'!ifdef WITH_WKN6{define}\n  !insertmacro ${{action}} {target} '
-                f'"${{WKN6_{suffix}_IMAGE}}" "${{WKN6_{suffix}_ID}}" {pins}\n!endif')
-
-    install = block(wkn6, "Function Wkn6Install", "FunctionEnd")
-    require(install, "WPA Setup must check own KMDF in the native view before the amd64 NDIS transaction",
-            "Call Wkn6Lock", "Call Wkn6Enter", "IfErrors install_refused",
-            'StrCmp $Wkn6Target "x64" 0 kmdf_pinned', "Call Wkn6RequireOwnKmdf",
-            "IfErrors install_stop", "Goto kmdf_ready", "kmdf_pinned:",
-            'StrCmp $Wkn6LoaderId "" kmdf_missing', 'StrCmp $Wkn6CoreId "" kmdf_missing',
-            r'StrCpy $R0 "$Wkn6SystemDir\drivers\WDFLDR.SYS"', "Call Ndis620Identity",
-            "StrCmpS $R1 $Wkn6LoaderId 0 kmdf_missing",
-            r'StrCpy $R0 "$Wkn6SystemDir\drivers\WDF01000.SYS"', "Call Ndis620Identity",
-            "StrCmpS $R1 $Wkn6CoreId 0 kmdf_missing",
-            '"${WKN6_KMDF_VERSION}" "Service" kmdf_unregistered',
-            '"${WKN6_KMDF_LIBRARY}" "Type" kmdf_unregistered',
-            '"${WKN6_KMDF_LIBRARY}" "Start" kmdf_unregistered',
-            'ReadRegStr $0 HKLM "${WKN6_KMDF_LIBRARY}" "ImagePath"',
-            "kmdf_ready:", "Call Wkn6PrepareUninstaller", "Call Ndis620Apply",
-            "install_stop:", "Call Wkn6Leave", "Call Wkn6RemovalLog",
-            "SetErrorLevel 2", "Abort")
-    if any(install.find(step) < install.find("Call Wkn6RequireOwnKmdf")
-           for step in ("Call Wkn6PrepareUninstaller", "Call Ndis620Apply")):
-        faults.append("WPA Setup must complete the own KMDF probe before any NDIS placement")
-    require(install, "WPA Setup must stop x86 installation on an own-route conflict before checking the pinned pair",
-            "  kmdf_pinned:\n  Call Wkn6CheckX86KmdfRoute\n  IfErrors install_stop\n"
-            '  StrCmp $Wkn6LoaderId "" kmdf_missing')
-    require(block(wkn6, "!macro Wkn6RejectOwnSignal key value", "!macroend"),
-            "WPA Setup must reject present or unreadable x86 own-route signals",
-            'StrCpy $R0 "${key}"', "StrCpy $R2 $Wkn6QueryAccess", 'StrCpy $R3 "${value}"',
-            "Call Wkn6RegState\n  StrCmp $R1 1 0 kmdf_own_conflict")
-    require(block(wkn6, "Function Wkn6CheckX86KmdfRoute", "FunctionEnd"),
-            "WPA Setup must check x86 own-route receipts, services and boot state",
-            '!insertmacro Wkn6RejectOwnSignal "${KIT}" "KmdfOwnSetup"',
-            r'!insertmacro Wkn6RejectOwnSignal "Software\WINWDM\KmdfOwnSetup" ""',
-            r'!insertmacro Wkn6RejectOwnSignal "${WKN6_SERVICES}\WkWdfH" ""',
-            r'!insertmacro Wkn6RejectOwnSignal "${WKN6_SERVICES}\WkWdfBoot" ""',
-            r'!insertmacro Wkn6RejectOwnSignal "${WKN6_SERVICES}\WkWdfLdr_wkc" ""',
-            r'!insertmacro Wkn6RejectOwnSignal "${WKN6_SERVICES}\WkWdf01000_wkc" ""',
-            '!insertmacro Wkn6RejectOwnSignal "${WKN6_OWN_CONTROL}" "ActiveBuild"',
-            r'!insertmacro Wkn6RejectOwnSignal "${WKN6_OWN_CONTROL}\Boot" ""',
-            "ClearErrors\n  Return\n  kmdf_own_conflict:",
-            'StrCpy $Wkn6RemovalMessage "NDIS 6.20 on 32-bit Windows needs the framework pair in '
-            "Windows' standard location (System32\\Drivers), and Setup found the kit's own KMDF route "
-            "on this computer, or could not confirm that it is absent. Run the kit's DESKTOP Setup, "
-            'untick KMDF (or run it with /REMOVE-KMDF), restart Windows, then run this Setup again. '
-            'Nothing was changed."', "\n    SetErrors")
-    enter = block(wkn6, "Function ${prefix}Wkn6Enter", "FunctionEnd")
-    require(enter, "WPA Setup must use native filesystem and registry views on amd64",
-            'StrCmp $Wkn6Target "x64" 0 enter_done', "Wow64DisableWow64FsRedirection",
-            "StrCmp $0 0 enter_failed", "SetRegView 64")
-    own = block(wkn6, "Function Wkn6RequireOwnKmdf", "FunctionEnd")
-    require(own, "WPA Setup must verify both KMDF ownership records and the enabled native own route",
-            "SetRegView 32", 'ReadRegStr $0 HKLM "${KIT}" "KmdfOwnSetup"',
-            'StrCmp $0 "installed" 0 own_missing_32', 'StrCpy $R0 "${WKN6_OWN_JOURNAL}"',
-            "StrCpy $R2 0x201", 'StrCpy $R3 "Prepared"', "Call Wkn6RegState",
-            "StrCmp $R1 0 0 own_missing_32", 'StrCpy $R3 "BootRemoval"', "Call Wkn6RegState",
-            "StrCmp $R1 1 0 own_missing_32", "SetRegView 64",
-            'ReadRegStr $0 HKLM "${WKN6_OWN_CONTROL}" "Route"', 'StrCmp $0 "own" 0 own_missing',
-            'StrCpy $R3 "PendingRoute"', "Call Wkn6RegState", "StrCmp $R1 1 own_route_ready",
-            'ReadRegStr $0 HKLM "${WKN6_OWN_CONTROL}" "PendingRoute"', 'StrCmp $0 "own" 0 own_missing',
-            'ReadRegStr $1 HKLM "${WKN6_OWN_CONTROL}" "KitRoot"',
-            'ReadRegStr $0 HKLM "${WKN6_OWN_CONTROL}" "ActiveBuild"', 'StrCmp $0 "amd64-" 0 own_missing',
-            r'ReadRegDWORD $0 HKLM "${WKN6_SERVICES}\WkWdfH" "Type"', "StrCmp $0 1 0 own_missing",
-            r'ReadRegDWORD $0 HKLM "${WKN6_SERVICES}\WkWdfH" "Start"', "StrCmp $0 3 0 own_missing",
-            r'ReadRegStr $0 HKLM "${WKN6_SERVICES}\WkWdfH" "ImagePath"',
-            r'StrCmp $0 "$1\KMDF\amd64\WKWDFH.SYS" 0 own_missing',
-            r'ReadRegDWORD $0 HKLM "${WKN6_SERVICES}\WkWdfBoot" "Type"', "StrCmp $0 1 0 own_missing",
-            r'ReadRegDWORD $0 HKLM "${WKN6_SERVICES}\WkWdfBoot" "Start"', "StrCmp $0 0 0 own_missing",
-            r'ReadRegStr $0 HKLM "${WKN6_SERVICES}\WkWdfBoot" "Group"', 'StrCmp $0 "Boot Bus Extender" 0 own_missing',
-            r'ReadRegStr $0 HKLM "${WKN6_SERVICES}\WkWdfBoot" "ImagePath"',
-            r'StrCmp $0 "System32\Drivers\WKWDFB.SYS" own_ready',
-            "own_missing_32:", "SetRegView 64", "own_missing:", "StrCpy $Wkn6RemovalMessage",
-            "SetErrors", "Return", "own_ready:", "ClearErrors")
-    if any(line[0] not in ("setregview", "readregstr", "readregdword", "strcmp", "strcpy", "seterrors",
-                           "clearerrors", "return") and line != ("call", "Wkn6RegState")
-           and not line[0].startswith(";") and not line[0].endswith(":")
-           for line in nsis_lines(own)):
-        faults.append("WPA Setup's own KMDF probe must be read-only")
-
-    plan = block(desktop, "Function XpChildPlan", "FunctionEnd")
-    require(plan, "DESKTOP must refuse silent x86 NDIS 6.20 with explicit or installed own KMDF before selecting components",
-            '  ${If} $XpChildNdis == 1\n  ${AndIf} $Wdm600Machine != "amd64"\n  ${AndIf} ${Silent}\n'
-            '    Call XpChildReadX86Kmdf\n    ${If} $KmdfExplicit == 1\n'
-            '    ${AndIf} $KmdfRequested == "own"\n    ${OrIf} $2 == "own"\n',
-            'StrCpy $0 "NDIS 6.20 on x86 requires the native KMDF pair and is not offered with the own KMDF framework. Remove the own KMDF (/REMOVE-KMDF) or leave out /KMDF=own, then run Setup again. Setup stopped before making changes."',
-            "Call XpChildRefuse", "SelectSection ${SecWpa}")
-    require(plan, "DESKTOP must select own KMDF for silent amd64 NDIS 6.20 and leave it out for the silent x86 default",
-            '    ${If} $XpChildNdis == 1\n    ${AndIf} $Wdm600Machine == "amd64"\n'
-            '    ${AndIf} ${Silent}\n      Call XpChildSelectKmdf\n'
-            '    ${ElseIf} $KmdfExplicit != 1\n    ${AndIf} $KmdfInstalled == ""\n',
-            '      ${If} $XpChildNdis != 1\n      ${OrIf} $Wdm600Machine == "amd64"\n'
-            '      ${OrIf} ${Silent}\n        !insertmacro UnselectSection ${SecKmdf}\n')
-    require(desktop, "DESKTOP must collect the XP family NDIS choice before installation",
-            "Page custom XpChildNdisPage XpChildNdisLeave",
-            "!define MUI_PAGE_CUSTOMFUNCTION_PRE XpChildKmdfPre", "!insertmacro MUI_PAGE_INSTFILES")
-    require(block(desktop, "Function XpChildNdisPage", "FunctionEnd"),
-            "DESKTOP must offer and remember the NDIS choice on both XP architectures when WPA is selected",
-            '  ${If} $LevelSystem != "WINXP"\n  ${AndIf} $LevelSystem != "WIN2003"\n    Abort\n  ${EndIf}\n'
-            '  ${IfNot} ${SectionIsSelected} ${SecWpa}\n    Abort\n  ${EndIf}\n',
-            '${NSD_CreateCheckbox} 0 5u 100% 12u "NDIS 6.20 (Windows 7)"',
-            '  ${If} $XpChildNdis == 1\n    ${NSD_Check} $XpChildNdisBox\n  ${EndIf}\n',
-            '${If} $Wdm600Machine == "amd64"',
-            '"NDIS 6.20 selects the own KMDF framework. Restart Windows after Setup before using NDIS 6.20."',
-            '  ${Else}\n    ${NSD_CreateLabel}',
-            '"NDIS 6.20 on 32-bit Windows uses the framework in Windows\' standard location. '
-            'Setup places the kit\'s framework files there and leaves out the kit\'s own KMDF framework. Restart Windows after Setup before using NDIS 6.20."',
-            "nsDialogs::Show")
-    require(block(desktop, "Function XpChildNdisLeave", "FunctionEnd"),
-            "DESKTOP must refuse an installed x86 own route before temporarily deselecting KMDF",
-            '${NSD_GetState} $XpChildNdisBox $XpChildNdis',
-            '  ${If} $Wdm600Machine == "amd64"\n    Return\n  ${EndIf}\n',
-            '  ${If} $XpChildNdis == 1\n    Call XpChildReadX86Kmdf\n    ${If} $2 == "own"\n',
-            'StrCpy $0 "NDIS 6.20 on 32-bit Windows cannot be used while the kit\'s own KMDF framework '
-            'is installed. Remove the own KMDF (run Setup again, untick KMDF, or use /REMOVE-KMDF), '
-            'restart Windows, then run Setup again. Setup stopped before making changes."',
-            'Call XpChildRefuse\n    ${EndIf}\n    ${If} ${SectionIsSelected} ${SecKmdf}\n'
-            '      StrCpy $XpChildRestoreKmdf 1\n      !insertmacro UnselectSection ${SecKmdf}\n    ${EndIf}\n'
-            '  ${Else}\n    Call XpChildRestoreX86Kmdf\n  ${EndIf}')
-    require(block(desktop, "Function XpChildRestoreX86Kmdf", "FunctionEnd"),
-            "DESKTOP must restore KMDF only if the NDIS page deselected it",
-            '  ${If} $XpChildRestoreKmdf == 1\n    !insertmacro SelectSection ${SecKmdf}\n'
-            '    StrCpy $XpChildRestoreKmdf ""\n  ${EndIf}')
-    require(block(desktop, "Function XpChildReadX86Kmdf", "FunctionEnd"),
-            "DESKTOP must read the x86 own route receipt in repair mode",
-            '  StrCpy $2 $KmdfInstalled\n  ${If} $RepairInstall == 1\n',
-            '    ReadRegStr $2 HKLM "${ARP}" "KmdfOwnSetup"\n'
-            '    ${If} $2 != ""\n      StrCpy $2 "own"\n    ${EndIf}\n  ${EndIf}')
-    pre = block(desktop, "Function XpChildKmdfPre", "FunctionEnd")
-    require(pre, "DESKTOP must select own KMDF for interactive amd64 NDIS 6.20 and restore x86 KMDF if WPA was cleared",
-            '  ${If} $LevelSystem != "WINXP"\n  ${AndIf} $LevelSystem != "WIN2003"\n    Return\n  ${EndIf}\n',
-            '  ${If} $Wdm600Machine == "amd64"\n  ${AndIf} $XpChildNdis == 1\n'
-            '    !insertmacro SelectSection ${SecWpa}\n    Call XpChildSelectKmdf\n'
-            '  ${ElseIf} $Wdm600Machine != "amd64"\n  ${AndIfNot} ${SectionIsSelected} ${SecWpa}\n',
-            "Call XpChildRestoreX86Kmdf")
-    if "MessageBox" in pre or "UnselectSection" in pre:
-        faults.append("DESKTOP must select the amd64 dependency without a coexistence prompt")
-    select = block(desktop, "Function XpChildSelectKmdf", "FunctionEnd")
-    require(select, "DESKTOP must check the kit's Microsoft KMDF route during repair before selecting own KMDF",
-            '  StrCpy $2 $KmdfInstalled\n  ${If} $RepairInstall == 1\n',
-            '    !insertmacro KmdfReadMicrosoftRoute $2\n  ${EndIf}\n'
-            '  ${If} $2 != ""\n  ${AndIf} $2 != "own"\n')
-    require(select, "DESKTOP must refuse an installed non-own KMDF route before selecting own KMDF",
-            '  ${If} $2 != ""\n  ${AndIf} $2 != "own"\n',
-            'StrCpy $0 "NDIS 6.20 on x64 requires the own KMDF framework.',
-            "    Call XpChildRefuse\n  ${EndIf}\n", "SelectSection ${SecKmdf}")
-    microsoft_route = block(kmdf, "!macro KmdfReadMicrosoftRoute route", "!macroend")
-    if microsoft_route != (
-            '  ReadRegStr ${route} HKLM "${ARP}" "KmdfVersion"\n'
-            '  ${If} ${route} == ""\n'
-            '    ReadRegStr $0 HKLM "${ARP}" "KmdfSetupPending"\n'
-            '    ReadRegStr $1 HKLM "${ARP}" "KmdfHelperWritten"\n'
-            '    StrCmp "$0$1" "" +2\n'
-            '      StrCpy ${route} "pending"\n'
-            '  ${EndIf}'):
-        faults.append("DESKTOP must read only the installed and pending Microsoft KMDF records for the route check")
-    require(block(kmdf, "Function KmdfReadInstalled", "FunctionEnd"),
-            "DESKTOP must classify a pending own KMDF receipt as own",
-            '  ${If} $Maintenance == 1\n'
-            '    ReadRegStr $KmdfInstalled HKLM "${ARP}" "KmdfVersion"\n'
-            '    ReadRegStr $KmdfOwnRecord HKLM "${ARP}" "KmdfOwnSetup"\n'
-            '    ${If} $KmdfInstalled == ""\n'
-            '      ReadRegStr $0 HKLM "${ARP}" "KmdfSetupPending"\n'
-            '      ReadRegStr $1 HKLM "${ARP}" "KmdfHelperWritten"\n'
-            '      StrCmp "$0$1" "" +2\n'
-            '        StrCpy $KmdfInstalled "pending"\n'
-            '    ${EndIf}\n',
-            '    ${If} $KmdfInstalled == ""\n    ${AndIf} $KmdfOwnRecord != ""\n'
-            '      StrCpy $KmdfInstalled "own"')
-    require(select,
-            "DESKTOP must refuse an explicit contradiction and log the own KMDF selection",
-            "${If} $KmdfExplicit == 1", '${AndIf} $KmdfRequested != "own"',
-            "${OrIf} $KmdfRemoveRequested == 1", "Call XpChildRefuse",
-            "SelectSection ${SecKmdf}", 'StrCpy $KmdfRequested "own"',
-            'Push "Setup: selected the own KMDF component for amd64 NDIS 6.20."', "Call AppendSetupLog")
-    require(block(kmdf, "Function KmdfInstall", "FunctionEnd"),
-            "DESKTOP must request a restart after own KMDF installation on amd64",
-            "Call KmdfInstallOwn", '${If} $KmdfOwnArch == "amd64"',
-            '${AndIf} $KmdfResult == ""', "SetRebootFlag true")
-    require(block(wpa, 'Section /o "NDIS 6.20 (Windows 7)" SecNdis620', "SectionEnd"),
-            "WPA Setup must report the amd64 restart after NDIS placement",
-            "Call Wkn6Install", '${If} $Wkn6Target == "x64"', '${OrIf} $Wkn6Target == "xp"',
-            "SetRebootFlag true", '${If} $Wkn6Target == "x64"', "Call Wkn6RemovalLog")
-    success = block(wpa, "Function .onInstSuccess", "FunctionEnd")
-    require(success, "WPA Setup must return 3010 for successful NDIS 6.20 with a restart pending",
-            '  ${If} ${SectionIsSelected} ${SecNdis620}\n'
-            "    IfRebootFlag 0 +2\n      SetErrorLevel 3010\n  ${EndIf}")
-    if nsis_lines(wpa).count(("seterrorlevel", "3010")) != 1:
-        faults.append("WPA Setup must publish 3010 only on install success")
-    require(block(desktop, "!macro GuardXpKmdfRemoval prefix", "!macroend"),
-            "DESKTOP must lock and check the native WKN6 receipt before removing own KMDF",
-            '${If} $Wdm600Machine == "amd64"', r't "Global\WdmKitNdis620"', "StrCmp $1 183",
-            't "${XPWKN6_ARP}", i 0, i 0x101', "StrCmp $2 2 ${prefix}wkn6_kmdf_clear",
-            "SetErrorLevel 2", "Abort")
-    require(block(desktop, 'Section "-WINWDM base"', "SectionEnd"),
-            "DESKTOP maintenance must guard KMDF removal before writing the kit",
-            "Call CheckXpKmdfMaintenance", "Call RemoveDeselectedComponents")
-    require(block(desktop, "Function CheckXpKmdfMaintenance", "FunctionEnd"),
-            "DESKTOP must guard deselection of the installed own KMDF during maintenance",
-            '${AndIf} $KmdfOwnRecord != ""', '${AndIfNot} ${SectionIsSelected} ${SecKmdf}',
-            '!insertmacro GuardXpKmdfRemoval ""')
-    require(block(desktop, 'Section "Uninstall"', "SectionEnd"),
-            "DESKTOP Uninstall must guard own KMDF removal after removing the WPA and NDIS child",
-            "Call un.XpChildRemove", '!insertmacro GuardXpKmdfRemoval "un."', "Call un.KmdfRemove")
-    return faults
-
-
-def ndis_label_source(source):
-    """Check the DESKTOP components page's NDIS titles."""
-    faults = []
-    lines = [line for line in nsis_lines(source) if not line[0].startswith((";", "#"))]
-    for line in lines:
-        if line[:2] == ("section", "/o") and line[3:4] == ("SecNdis",) and len(line[2]) > 28:
-            faults.append("DESKTOP SecNdis section title must be at most 28 characters")
-        if line[:2] == ("sectionsettext", "${SecNdis}") and len(line[2]) > 28:
-            faults.append("DESKTOP SecNdis label must be at most 28 characters")
-
-    # Windows 98 SE and Me keep the section title "NDIS layer (optional)"; only
-    # Windows 2000 is relabelled, because its NDIS 6.20 is a separate component.
-    native_branch = (
-        ("${if}", "$NativeNdis", "==", "5.0"),
-        ("${andif}", "$LevelSystem", "==", "WIN2000"),
-        ("sectionsettext", "${SecNdis}", "NDIS 5.1 layer (optional)"),
-        ("${endif}",),
-    )
-    if native_branch not in zip(*(lines[i:] for i in range(len(native_branch)))):
-        faults.append('DESKTOP must label native NDIS 5.0 on Windows 2000 "NDIS 5.1 layer (optional)"')
-    # No later write may replace that label: the only other one is the
-    # Windows 98 First Edition label, under its own system test.
-    writes = [i for i, line in enumerate(lines)
-              if line[:2] == ("sectionsettext", "${SecNdis}") and line[2]]
-    first_edition = ("${if}", "$LevelSystem", "==", "WIN98")
-    if ([lines[i][2] for i in writes] != ["NDIS 5.1 layer (optional)", "NDIS 5.0 layer (optional)"]
-            or first_edition not in lines[writes[0]:writes[1]]):
-        faults.append("DESKTOP must write one SecNdis label for native NDIS 5.0 and one for "
-                      "Windows 98 First Edition alone")
-    return faults
-
-
-# The interactive first window's defaults (design record 0031): the highest
-# offered levels per system, as the all-options readings install them with
-# their switches (WDM, NDIS level; None where DESKTOP shows no NDIS layer, the
-# XP family and Vista; there NDIS 6.20 is the Wi-Fi and NDIS 6.20 Setup's).
-FULL_DEFAULT_LEVELS = {
-    "WIN95": ("6.00", "6.20"), "WIN95R2": ("6.00", "6.20"),
-    "WIN98": ("6.00", "5.0"), "WIN98SE": ("6.00", "5.1"), "WINME": ("6.00", "5.1"),
-    "NT3": ("6.00", "6.20"), "NT4": ("6.00", "6.20"), "NT4SP3": ("6.00", "6.20"),
-    "WIN2000": ("6.00", "5.1"),
-    "WINXP": ("6.00", None), "WIN2003": ("6.00", None), "WINVISTA": ("6.00", None),
-}
-WDM_VERSIONS = ("1.00", "1.05", "1.10", "1.20", "6.00")
-NDIS_VERSIONS = ("5.0", "5.1", "6.20")
-NDIS_HIDDEN = ("WINXP", "WIN2003", "WINVISTA")
-
-
-def level_policy(level_data):
-    """{system: (WdmStates, NdisStates)} from setup_level_data.nsh."""
-    policy, system = {}, None
-    for line in level_data.replace("\r\n", "\n").split("\n"):
-        found = re.search(r'\$LevelSystem == "([A-Z0-9]+)"', line)
-        if found:
-            system = found.group(1)
-        found = re.search(r'StrCpy \$(Wdm|Ndis)States "([A-Z]+)"', line)
-        if found and system:
-            wdm, ndis = policy.get(system, ("", ""))
-            policy[system] = (found.group(2), ndis) if found.group(1) == "Wdm" else (wdm, found.group(2))
-    return policy
-
-
-def full_default_levels(policy):
-    """The levels the first window opens with, by the rule ApplyFullDefaults
-    applies: the highest WDM choice offered (O) or approximate (A), the
-    highest NDIS choice offered, and no NDIS level where the layer is hidden."""
-    chosen = {}
-    for system, (wdm, ndis) in policy.items():
-        high_wdm = [v for v, s in zip(WDM_VERSIONS, wdm) if s in "OA"]
-        high_ndis = [v for v, s in zip(NDIS_VERSIONS, ndis) if s == "O"]
-        chosen[system] = (high_wdm[-1] if high_wdm else None,
-                          None if system in NDIS_HIDDEN or not high_ndis else high_ndis[-1])
-    return chosen
-
-
-def full_defaults_source(source, level_data):
-    """The interactive Setup opens with every offered component and the
-    highest levels; /S, maintenance, a repair and any switch keep the earlier
-    defaults; refused or hidden components stay off."""
-    faults = []
-    text = source.replace("\r\n", "\n")
-    init = text.partition("Function .onInit\n")[2].partition("FunctionEnd")[0]
-    if "    Call XpChildSwitches\n  ${EndIf}\n!endif\n  Call NoteFullDefaults\n" not in init:
-        faults.append("DESKTOP .onInit must note the full defaults right after the XP family's switches")
-    if "  Call KmdfConfigure\n  Call ApplyFullDefaults\n  Call ResolveLevels\n" not in init:
-        faults.append("DESKTOP .onInit must apply the full defaults after KmdfConfigure, before ResolveLevels")
-    note = text.partition("Function NoteFullDefaults\n")[2].partition("FunctionEnd")[0]
-    for need in ("${IfNot} ${Silent}", '$WdmRequested == ""', '$NdisRequested == ""',
-                 '$NdisOptionRequested == ""', '$NdisAdoptRequested == ""',
-                 '$AddWpaRequested == ""', '$RemoveNdisRequested == ""',
-                 '$RemoveWpaRequested == ""', '$Approximate == ""',
-                 '$XpChildWpa == ""', '$XpChildNdis == ""', "StrCpy $FullDefaults 1"):
-        if need not in note:
-            faults.append("DESKTOP NoteFullDefaults must test " + need)
-    body = text.partition("Function ApplyFullDefaults\n")[2].partition("FunctionEnd")[0]
-    for need in ("StrCmp $FullDefaults 1 0 full_done", "StrCmp $Maintenance 1 full_done",
-                 'StrCmp $RepairInstall "" 0 full_done', "StrCmp $KmdfExplicit 1 full_done",
-                 "StrCmp $KmdfRemoveRequested 1 full_done", "StrCmp $KmdfAccepted 1 full_done",
-                 '${If} $Wdm600Machine != "amd64"', "!insertmacro WdmLevels FullWdmLevel",
-                 "Call ValidateNativeWdmChoice", "SectionGetText ${SecNdis} $0",
-                 "!insertmacro NdisLevels FullNdisLevel", "${If} $WpaEnabled == 1",
-                 '${AndIf} $KmdfOwnArch == "x86-98"', "${If} $KmdfAvail == 1",
-                 '${DirState} "$WINDIR\\WINWDM" $0\n  StrCmp $0 1 full_done',
-                 "${If} ${IsWinNT4}", 't "${HOSTKEY}"', "${If} $6 == 1\n    ${AndIf} $1 == \"6.00\"",
-                 "${If} $6 == 1\n    ${AndIf} $3 == \"6.20\"", "Call XpNativeCheck\n      ${IfNot} ${Errors}"):
-        if need not in body:
-            faults.append("DESKTOP ApplyFullDefaults must keep " + need)
-    if body.find("StrCpy $FullDefaults 2") < body.find("StrCmp $0 1 full_done"):
-        faults.append("DESKTOP ApplyFullDefaults must mark the defaults only after every exception")
-    wdm_rule = text.partition("!macro FullWdmLevel kind index version number label\n")[2].partition("!macroend")[0]
-    ndis_rule = text.partition("!macro FullNdisLevel kind index version number label\n")[2].partition("!macroend")[0]
-    if ('${If} $0 == "O"\n  ${OrIf} $0 == "A"' not in wdm_rule or "$WdmStates 1 ${index}" not in wdm_rule
-            or '${If} $0 == "O"\n' not in ndis_rule or "${OrIf}" in ndis_rule or "$NdisStates 1 ${index}" not in ndis_rule):
-        faults.append("DESKTOP full defaults must take the highest offered WDM (O or A) and NDIS (O) choices")
-    chosen = full_default_levels(level_policy(level_data))
-    for system, expected in sorted(FULL_DEFAULT_LEVELS.items()):
-        if chosen.get(system) != expected:
-            faults.append("DESKTOP full defaults on %s give %r, not the all-options levels %r"
-                          % (system, chosen.get(system), expected))
-    for system in sorted(set(chosen) - set(FULL_DEFAULT_LEVELS)):
-        faults.append("DESKTOP full defaults have no all-options levels for " + system)
-    return faults
-
-
 def desktop_init_refusals(source, levels, kmdf):
     """Check that each early exit 2 records its reason in both Setup modes."""
     faults = []
@@ -2516,15 +1645,11 @@ def desktop_init_refusals(source, levels, kmdf):
         (source, "!macro LockKit prefix", "!macroend", 1, "${prefix}AppendSetupLog"),
         (levels, "Function DetectLevelSystem", "FunctionEnd", 1, "AppendSetupLog"),
         (levels, "Function InvalidLevels", "FunctionEnd", 1, "AppendSetupLog"),
-        (source, "Function ReadMaintenance", "FunctionEnd", 3, "AppendSetupLog"),
+        (source, "Function ReadMaintenance", "FunctionEnd", 1, "AppendSetupLog"),
         (source, "Function CheckNativeWdmChoice", "FunctionEnd", 1, "AppendSetupLog"),
-        (source, "Function WpaOption", "FunctionEnd", 1, "AppendSetupLog"),
         (kmdf, "Function InvalidKmdf", "FunctionEnd", 1, "AppendSetupLog"),
         (kmdf, "Function KmdfConfigure", "FunctionEnd", 3, "AppendSetupLog"),
-        # The uninstaller's stops before anything is removed on 98 SE and Me.
-        (source, "!macro CheckNdis9xRemoval prefix", "!macroend", 1, "${prefix}AppendSetupLog"),
         (source, "    log_retire_unsure:", "    log_retire_done:", 1, "un.AppendSetupLog"),
-        (source, "    un_wpa_keep:", "  wpa_removed:", 1, "un.AppendSetupLog"),
     ):
         body = script.replace("\r\n", "\n").partition(start + "\n")[2].partition(end)[0]
         body = body.replace("\\\n", "")
@@ -2540,422 +1665,208 @@ def desktop_init_refusals(source, levels, kmdf):
     return faults
 
 
-def wpa_door_refusal_source(wpa, source):
-    """The supplicant's uninstaller logs why it refuses, decides on the 98
-    family by the door's registration rather than its file, deletes a VxD the
-    removed protocol left, and the kit's uninstaller shows that reason."""
-    faults = []
-    wpa = wpa.replace("\r\n", "\n")
-    init = wpa.partition("Function un.onInit\n")[2].partition("FunctionEnd")[0]
-    lines = [line for line in nsis_lines(init.replace("\\\n", "")) if not line[0].startswith(";")]
-    exits = [i for i, line in enumerate(lines) if line == ("seterrorlevel", "2")]
-    door = [i for i in exits if lines[i - 1][0] == "messagebox"
-            and any("supplicant protocol" in word for word in lines[i - 1])]
-    if len(door) != 1 or lines[door[0] - 2] != ("call", "un.WpaSetupLog") or \
-            lines[door[0] + 1:door[0] + 2] != [("abort",)]:
-        faults.append("wpasetup.nsi un.onInit must log the door refusal before exit 2")
-    pushes = [line for line in lines if line[0] == "push" and len(line) == 2]
-    if len([p for p in pushes if p[1].startswith("WPA supplicant removal refused: ")]) != 2:
-        faults.append("wpasetup.nsi un.onInit must log a reason for both door refusals")
-    if 'IfFileExists "$SYSDIR\\WKNWPA.VXD" door_installed' in init or \
-            'IfFileExists "$SYSDIR\\WKNWPA.VXD" 0 door_clear\n    Call un.Door9xRegistered' not in init or \
-            "StrCpy $Door9xLeft 1" not in init:
-        faults.append("wpasetup.nsi un.onInit must decide the 98-family door by its registration")
-    registered = wpa.partition("Function un.Door9xRegistered\n")[2].partition("FunctionEnd")[0]
-    if 'EnumRegKey $R5 HKLM "Enum\\Network\\WKNWPA" 0' not in registered or \
-            'ReadRegStr $R7 HKLM "System\\CurrentControlSet\\Services\\Class\\NetTrans\\$R5" "DeviceVxDs"' not in registered:
-        faults.append("wpasetup.nsi: the 98-family door check must read Enum\\Network\\WKNWPA and the NetTrans class")
-    if '${If} $Door9xLeft == 1\n    StrCpy $DelPath "$SYSDIR\\WKNWPA.VXD"\n    Call un.DelFile' not in wpa:
-        faults.append("wpasetup.nsi: the uninstaller must delete the VxD a removed door left")
-    keep = source.replace("\r\n", "\n").partition("    un_wpa_keep:\n")[2].partition("  wpa_removed:")[0]
-    if not keep.startswith("      Call un.WpaRefusalReason\n") or \
-            not re.search(r'MessageBox MB_OK\|MB_ICONSTOP "[^"\n]*\$6" /SD IDOK', keep):
-        faults.append("desktop.nsi: the uninstaller must show the supplicant's own refusal reason")
-    return faults
-
-
-
-def wpa_system_inf_source(wpa):
-    """On 98 first edition and SE the door INF is also placed in the system's
-    INF folder, never over a file there, and its identity recorded; the
-    removal and a failed install delete it only while it is that file and
-    declares the door, and the driver index is dropped each time, on those
-    two systems alone (record 0036, section 3.13)."""
-    faults = []
-    wpa = wpa.replace("\r\n", "\n")
-    place = wpa.partition("Function PlaceSystemInf\n")[2].partition("FunctionEnd")[0]
-    cleanup = wpa.partition("Function ${prefix}Cleanup\n")[2].partition("FunctionEnd")[0]
-    init = wpa.partition("Function un.onInit\n")[2].partition("FunctionEnd")[0]
-    index = wpa.partition("Function ${prefix}DropDriverIndex\n")[2].partition("FunctionEnd")[0]
-    sys_inf = "$WINDIR\\INF\\WKNWPA.INF"
-    if ('    ${If} $LevelSystem == "WIN98"\n    ${OrIf} $LevelSystem == "WIN98SE"\n'
-            '      Call PlaceSystemInf\n      StrCmp $InfOk 1 0 failed\n') not in wpa or \
-            len(re.findall(r"^[ \t]*Call[ \t]+PlaceSystemInf\b", wpa, re.I | re.M)) != 1:
-        faults.append("wpasetup.nsi: 98 first edition and SE alone must place the door INF in the INF folder")
-    if "t \"" + sys_inf + "\", i 1) i .r0'\n  StrCmp $0 0 sys_failed" not in place or \
-            'IfFileExists "' + sys_inf + '" 0 sys_copy\n    Call DoorInfCheck\n' not in place or \
-            len(re.findall(r"CopyFile[AW]?\([^\n]*" + re.escape(sys_inf), wpa, re.I)) != 1 or \
-            re.search(r'^[ \t]*(?:SetOutPath[ \t]+"?\$WINDIR\\INF|(?:File|CopyFiles|Rename)\b[^\n]*\$WINDIR\\INF)',
-                      wpa, re.I | re.M):
-        faults.append("wpasetup.nsi: the door INF must never be copied over a file in the INF folder")
-    if ('  StrCpy $SysInfId "$IdValue"\n  ClearErrors\n  WriteRegStr HKLM "${ARP}" "SystemInfId" "$IdValue"\n'
-            '  IfErrors sys_record\n  Call DropDriverIndex\n') not in place:
-        faults.append("wpasetup.nsi: the door INF's identity must be recorded and the driver index dropped")
-    deletes = re.findall(r'^[ \t]*(?:!insertmacro[ \t]+DeleteWpaFile[ \t]+"\$\{prefix\}"[ \t]+|Delete\b[^\n"$]*)"?'
-                         + re.escape(sys_inf) + r'(?:["\s]|$)', wpa, re.I | re.M)
-    if 'ReadRegStr $SysInfId HKLM "${ARP}" "SystemInfId"' not in init or len(deletes) != 1 or \
-            re.search(r"DeleteFile[AW]?\([^\n]*" + re.escape(sys_inf), wpa, re.I) or \
-            ('      ReadRegStr $SysInfId HKLM "${ARP}" "SystemInfId"\n'
-             '      StrCpy $CleanupReason "Could not read SystemInfId in the supplicant uninstall record."\n'
-             '      IfErrors keep\n      StrCpy $CleanupReason "SystemInfId in the supplicant uninstall record is empty."\n      StrCmp $SysInfId "" keep\n') not in cleanup or \
-            '    Pop $0\n    ${If} $0 != 0\n' not in cleanup or \
-            ('      ${If} $IdValue == $SysInfId\n      ${AndIf} $InfDoor == 1\n'
-             '        !insertmacro DeleteWpaFile "${prefix}" "' + sys_inf + '"\n'
-             '        ; gone only when its absence is read (FolderKind 0)\n'
-             '        Push "' + sys_inf + '"\n        Call ${prefix}FolderKind\n        Pop $0\n'
-             '        StrCpy $CleanupReason "Could not confirm the removal of ' + sys_inf + '."\n'
-             '        StrCmp $0 0 0 keep\n'
-             '        Call ${prefix}DropDriverIndex\n      ${ElseIf} $IdValue == ""\n'
-             '      ${OrIf} $IdValue == $SysInfId\n') not in cleanup or \
-            ('inspect it."\n        Goto keep\n      ${Else}\n') not in cleanup or \
-            "  door_inf_done:\n  ClearErrors\n" not in wpa or \
-            "the index still dropped\n      Call ${prefix}DropDriverIndex\n    ${EndIf}\n" not in cleanup or \
-            cleanup.count("!insertmacro LeftAdd \"" + sys_inf + " (could not be told from another's: inspect it)\"") != 2:
-        faults.append("wpasetup.nsi: the removal must delete the INF folder's door INF only while it is its own")
-    if not index.startswith('  ${If} $LevelSystem == "WIN98"\n  ${OrIf} $LevelSystem == "WIN98SE"\n'
-                            '    Delete "$WINDIR\\INF\\DRVIDX.BIN"\n    Delete "$WINDIR\\INF\\DRVDATA.BIN"\n') or \
-            not index.endswith("  ${EndIf}\n  ClearErrors\n") or \
-            '!insertmacro DropDriverIndex "un."' not in wpa:
-        faults.append("wpasetup.nsi: the driver index must be dropped on 98 first edition and SE by Setup and its uninstaller")
-    return faults
-
-
-def wpa_cleanup_source(wpa, desktop):
-    """The 9x child leaves its running image to the kit, and names each refusal."""
-    def commands(text, start, end):
-        body = text.partition(start + "\n")[2].partition(end)[0]
-        return [line for line in nsis_lines(body.replace("\\\n", ""))
-                if not line[0].startswith((";", "#"))]
-
-    faults = []
-    uninstall = commands(desktop, 'Section "Uninstall"', "SectionEnd")
-    launch = nsis_lines(r"""
-        ${If} ${IsNT}
-          ClearErrors
-          ExecWait '"$INSTDIR\WPA\UNINST.EXE" /S _?=$INSTDIR\WPA' $0
-        ${Else}
-          ClearErrors
-          ExecWait '"$INSTDIR\WPA\UNINST.EXE" /S /KITMAINT _?=$INSTDIR\WPA' $0
-        ${EndIf}
-        IfErrors un_wpa_keep
-        StrCmp $0 0 wpa_removed
-    """)
-    child = [i for i, line in enumerate(uninstall)
-             if line[0] == "execwait" and any(r"\wpa\uninst.exe" in word.lower() for word in line[1:])]
-    if len(child) != 2 or child[0] < 2 or uninstall[child[0] - 2:child[0] - 2 + len(launch)] != launch:
-        faults.append("desktop.nsi: kit Uninstall must pass /KITMAINT to the WPA child only on 9x")
-
-    identity = commands(wpa, "!macro FileIdentityFunction prefix", "!macroend")
-    open_identity = nsis_lines(r"""
-        ${If} ${IsNT}
-          System::Call 'kernel32::CreateFileA(t "$IdPath", i 0x80, i 7, i 0, i 3, i 0, i 0) i .r1'
-        ${Else}
-          System::Call 'kernel32::CreateFileA(t "$IdPath", i 0x80000000, i 3, i 0, i 3, i 0, i 0) i .r1'
-        ${EndIf}
-    """)
-    opens = [i for i, line in enumerate(identity)
-             if line[0] == "system::call" and "createfilea(" in line[1].lower()]
-    if len(opens) != 2 or opens[0] < 1 or identity[opens[0] - 1:opens[0] + 4] != open_identity:
-        faults.append("wpasetup.nsi: FileIdentity must open on 9x without FILE_SHARE_DELETE")
-
-    cleanup = commands(wpa, "!macro Cleanup prefix", "!macroend")
-    delete_file = commands(wpa, "!macro DeleteWpaFile prefix path", "!macroend")
-    keep = cleanup.index(("keep:",)) if ("keep:",) in cleanup else len(cleanup)
-    logger = [("push", "WPA supplicant removal refused: $CleanupReason"),
-              ("call", "${prefix}WpaSetupLog")]
-    if cleanup[keep + 1:keep + 3] != logger:
-        faults.append("wpasetup.nsi: Cleanup must log its refusal at keep")
-
-    def sets_reason(line):
-        return (len(line) == 3 and line[:2] == ("strcpy", "$CleanupReason")
-                and bool(line[2].strip()) and not line[2].startswith("$"))
-
-    # Conditional jumps preserve the reason set on the preceding line.
-    # The handlers for copy, identity and handoff errors join at keep too.
-    for body in (cleanup[:keep], delete_file):
-        for i, line in enumerate(body):
-            targets = {word.lower() for word in line[1:]}
-            if "keep" in targets and (i == 0 or not sets_reason(body[i - 1])):
-                faults.append("wpasetup.nsi: Cleanup jump to keep has no reason: " + " ".join(line))
-            if "keep_manual" in targets:
-                faults.append("wpasetup.nsi: Cleanup must log before keep_manual")
-            # The folder probes skip a single assignment. Other relative
-            # jumps could enter a refusal without executing its reason.
-            if any(re.fullmatch(r"[+-]\d+", target) for target in targets) and body[i:i + 2] != [
-                    ("strcmp", "$0", "0", "+2"), ("strcpy", "$1", "1")]:
-                faults.append("wpasetup.nsi: unexpected relative jump in Cleanup: " + " ".join(line))
-    # The recording failure falls through to the copy handler's message.
-    # Each entry to that handler must already have its own reason.
-    copy_jumps = [i for i, line in enumerate(cleanup) if "keep_copy" in (word.lower() for word in line[1:])]
-    copy_reason = ("strcpy", "$CleanupReason", r"Could not copy $Unin\UNINST.EXE to $Retry.")
-    ownership_reason = ("strcpy", "$CleanupReason", "Could not record the identity and ownership of $Retry.")
-    if (len(copy_jumps) != 1 or copy_jumps[0] < 1
-            or cleanup[copy_jumps[0] - 1:copy_jumps[0] + 1] != [copy_reason, ("strcmp", "$0", "0", "keep_copy")]
-            or keep < 3 or cleanup[keep - 3:keep - 1] != [ownership_reason, ("keep_copy:",)]
-            or cleanup[keep - 1][0] != "messagebox"):
-        faults.append("wpasetup.nsi: Cleanup fallthrough to keep must set a reason for each copy failure")
-    if ("strcpy", "$CleanupReason", "Could not remove file $DelPath.") not in delete_file:
-        faults.append("wpasetup.nsi: Cleanup file refusal must name the file path")
-
-    child_section = commands(wpa, 'Section "Uninstall"', "SectionEnd")
-    exits = [i for i, line in enumerate(child_section) if line == ("seterrorlevel", "2")]
-    record_log = [("svc_record_unread:",),
-                  ("push", "WPA supplicant removal refused: Could not read ServiceForeign in the supplicant uninstall record."),
-                  ("call", "un.WpaSetupLog")]
-    if len(exits) != 2 or exits[0] < 4 or not all(
-            child_section[i + 1:i + 2] == [("abort",)] for i in exits) or (
-            child_section[exits[0] - 4:exits[0] - 1] != record_log
-            or child_section[exits[0] - 1][0] != "messagebox"
-            or child_section[exits[1] - 2:exits[1]] !=
-                [("call", "un.Cleanup"), ("strcmp", "$CleanOk", "1", "+3")]):
-        faults.append("wpasetup.nsi: every exit 2 in the WPA Uninstall section must log a refusal")
-    return faults
-
-
-MEMORY_WARNING = ("This computer has $0 MB of memory. On Windows 2000 the driver for this Wi-Fi adapter "
-                  "can need more than 120 MB of system memory when it starts, and with less than 768 MB "
-                  "of memory installed the adapter may not start. You can continue; if the adapter does "
-                  "not start, add memory and restart Windows.")
-
-
-def memory_policy(target, megabytes):
-    """Model of Wkn6MemoryPolicy: warn on Windows 2000 below 768 MB, after rounding up to 16 MB."""
-    return target == "w2k" and (megabytes + 15) // 16 * 16 < 768
-
-
-def wkn6_memory_source(wkn6):
-    """The Windows 2000 low-memory warning: a default-Continue warning, logged, never a refusal."""
-    wkn6 = wkn6.replace("\r\n", "\n")
-    policy = wkn6.partition("Function Wkn6MemoryPolicy\n")[2].partition("FunctionEnd")[0]
-    warn = wkn6.partition("Function Wkn6MemoryWarn\n")[2].partition("FunctionEnd")[0]
-    install = wkn6.partition("Function Wkn6Install\n")[2]
-    faults = []
-    if 'StrCmp $Wkn6Target "w2k" 0 policy_done' not in policy or "IntCmp $0 768 0 policy_warn policy_done" not in policy:
-        faults.append("the memory policy must warn only on the Windows 2000 target below 768 MB")
-    if ("MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION|MB_DEFBUTTON1 \"$2\" /SD IDOK IDOK memory_done" not in warn
-            or ('StrCpy $2 "%s"' % MEMORY_WARNING) not in warn
-            or "Call Wkn6RemovalLog" not in warn):
-        faults.append("the low-memory warning must keep its text, log it and default to Continue, also when silent")
-    if install.find("Call Wkn6Enter") < 0 or not 0 <= install.find("Call Wkn6Enter") < install.find("Call Wkn6MemoryWarn") < install.find("Call Wkn6ReadLevel"):
-        faults.append("Setup must warn about memory after the target is known and before it changes anything")
-    return faults
-
-
-def wkn6_level_source(wkn6):
-    """The NDIS 6.20 child accepts the three levels HOSTCTL ndis6 version leaves (6.0, 6.1, 6.20)."""
-    wkn6 = wkn6.replace("\r\n", "\n")
-    read = wkn6.partition("Function ${prefix}Wkn6ReadLevel\n")[2].partition("FunctionEnd")[0]
-    accept = nsis_lines("""
-        IntCmp $Wkn6Value 0x614 level_done
-        IntCmp $Wkn6Value 0x601 level_done
-        IntCmp $Wkn6Value 0x600 level_done level_failed level_failed
-        level_done:
-    """)
-    lines = nsis_lines(read)
-    if not any(lines[i:i + len(accept)] == accept for i in range(len(lines))):
-        return ["Wkn6ReadLevel must accept NdisMaxLevel 0x600, 0x601 and 0x614 and refuse any other"]
+def full_defaults_source(source):
+    """Hold the WDM and KMDF defaults to the interactive fresh-install path."""
+    init = source.partition("Function .onInit\n")[2].partition("FunctionEnd")[0]
+    note = source.partition("Function NoteFullDefaults\n")[2].partition("FunctionEnd")[0]
+    defaults = source.partition("Function ApplyFullDefaults\n")[2].partition("FunctionEnd")[0]
+    choose = source.partition("!macro FullWdmLevel")[2].partition("!macroend")[0]
+    checks = (
+        (init, ("Call ReadLevelSwitches", "Call NoteFullDefaults", "Call ReadMaintenance",
+                "Call KmdfConfigure", "Call ApplyFullDefaults", "Call ResolveLevels")),
+        (note, ("${IfNot} ${Silent}", '$WdmRequested == ""', '$Approximate == ""',
+                "StrCpy $FullDefaults 1")),
+        (defaults, ("StrCmp $FullDefaults 1 0 full_done", "StrCmp $Maintenance 1 full_done",
+                    'StrCmp $RepairInstall "" 0 full_done', "StrCmp $KmdfExplicit 1 full_done",
+                    "StrCmp $KmdfRemoveRequested 1 full_done", "StrCmp $KmdfAccepted 1 full_done",
+                    r'${DirState} "$WINDIR\WINWDM" $0', "StrCmp $0 1 full_done",
+                    "StrCpy $FullDefaults 2", 't "${HOSTKEY}"', '$Wdm600Machine != "amd64"',
+                    "!insertmacro WdmLevels FullWdmLevel", 'StrCpy $1 "1.20"',
+                    "Call ValidateNativeWdmChoice", '$KmdfOwnArch == "x86-98"',
+                    "!insertmacro SelectSection ${SecKmdf}")),
+        (choose, ("$WdmStates 1 ${index}", '${If} $0 == "O"', '${OrIf} $0 == "A"',
+                  'StrCpy $1 "${version}"', "StrCpy $2 $0")),
+    )
+    for body, steps in checks:
+        for step in steps:
+            _, found, body = body.partition(step)
+            if not found:
+                return ["Setup full defaults: missing or out of order " + step]
     return []
 
 
-def wpa_level_source(source):
-    source = source.replace("\r\n", "\n")
-    init = nsis_lines(source.partition("Function .onInit")[2].partition("FunctionEnd")[0])
-    init = [line for line in init if not line[0].startswith(";")]
-    # The shell folders are the all-users ones first: the shortcut is in the
-    # kit's Start menu group (record 0111, section 14).
-    early = nsis_lines(r"""
-        SetShellVarContext all
-        Call ReadLevelSystem
-        StrCmp $LevelSystem "WINXP" xp_family
-        StrCmp $LevelSystem "WIN2003" xp_family
-        ReadRegStr $0 HKLM "Software\Microsoft\Windows NT\CurrentVersion" "CurrentVersion"
-        ClearErrors
-        StrCmp $0 "5.1" xp_family
-        StrCmp $0 "5.2" 0 validate_levels
-        xp_family:
-        StrCpy $XpFamily 1
-        validate_levels:
-        Call XpSelection
-        !ifdef WITH_WKN6
-        Call Wkn6ReadRun
-        IfErrors invalid_run_token
-        IfSilent 0 wpa_install
-        ${GetParameters} $0
-        ClearErrors
-        ${GetOptions} $0 "/WKN6UNINSTALL" $1
-        IfErrors wpa_install
-        StrCmp $1 "" 0 wpa_install
-        Call Wkn6RunSilentRemoval
-        Goto wpa_install
-        invalid_run_token:
-        SetErrorLevel 2
-        Abort
-        wpa_install:
-        !endif
-        StrCmp $XpFamily 1 door_xp
-    """)
-    if init[:len(early)] != early:
-        return ["WPA Setup must validate level switches before probing WPA or installing"]
-    selection = source.partition("Function XpSelection")[2].partition("FunctionEnd")[0]
-    refusal = [line for line in nsis_lines(selection.partition("invalid_level:")[2])
-               if not line[0].startswith(";")]
-    if refusal != nsis_lines("""
-        Push "Invalid or unavailable reported level or Setup switch."
-        Call Wkn6RemovalLog
-        MessageBox MB_OK|MB_ICONSTOP "Invalid or unavailable reported level or Setup switch." /SD IDOK
-        SetErrorLevel 2
-        Abort
-    """):
-        return ["WPA Setup's unavailable level refusal must exit 2 and suppress the message in silent mode"]
-    token_block = selection.partition("  token:\n")[2].partition(
-        "!ifdef WITH_WKN6\n    StrCmp $Wkn6Available")[0]
-    checks = nsis_lines("""
-        StrCpy $5 $2 11
-        StrCmp $5 "/NDISLEVEL=" level_token
-        StrCpy $5 $2 10
-        StrCmp $5 "/NDISLEVEL" invalid_level
-        StrCpy $5 $2 6
-        StrCmp $5 "/NDIS6" invalid_level
-        !ifdef WITH_WKN6
-        StrCmpS $2 "/XPX64DESKTOP" 0 +2
-        StrCpy $8 1
-        StrCmpS $2 "/XPX86DESKTOP" 0 +2
-        StrCpy $9 1
-        !endif
-        StrCmpS $2 "/WPA" 0 +2
-        StrCpy $6 1
-        Goto token_done
-        level_token:
-        StrCmp $3 0 0 invalid_level
-        StrCmp $7 0 0 invalid_level
-        StrCmp $2 "/NDISLEVEL=6.20" 0 invalid_level
-        StrCpy $7 1
-        token_done:
-        StrCpy $2 ""
-        StrCmp $1 "" 0 next_char
-        !ifdef WITH_WKN6
-        Call Wkn6Target
-        StrCmp $Wkn6Target "x64" 0 desktop_ndis_done
-        ${If} $8 == 1
-        !insertmacro SetSectionFlag ${SecNdis620} ${SF_RO}
-        ${If} $7 == 1
-        !insertmacro SelectSection ${SecNdis620}
-        ${EndIf}
-        ${EndIf}
-        desktop_ndis_done:
-        ${If} $Wkn6Target == "xp"
-        ${If} $9 == 1
-        !insertmacro SetSectionFlag ${SecNdis620} ${SF_RO}
-        ${If} $7 == 1
-        !insertmacro SelectSection ${SecNdis620}
-        ${EndIf}
-        ${EndIf}
-        ${EndIf}
-        ${If} $Wkn6Available == 1
-        ${If} $7 == 1
-        IfSilent 0 ndis_selection_done
-        !insertmacro SelectSection ${SecNdis620}
-        ndis_selection_done:
-        ${EndIf}
-        ${Else}
-        !insertmacro SetSectionFlag ${SecNdis620} ${SF_RO}
-        SectionSetText ${SecNdis620} ""
-        StrCmp $7 1 invalid_level
-        ${EndIf}
-        !else
-        StrCmp $7 1 invalid_level
-        !endif
-    """)
-    if [line for line in nsis_lines(token_block) if not line[0].startswith(";")] != checks:
-        return ["WPA Setup must lock DESKTOP choices by XP target and reject malformed, duplicate and unavailable level tokens"]
-    tick_block = selection.partition("!ifdef WITH_WKN6\n    StrCmp $Wkn6Available 1 wpa_optional")[2].partition("  done:")[0]
-    if [line for line in nsis_lines(tick_block) if not line[0].startswith(";")] != nsis_lines("""
-        !endif
-        StrCmp $XpFamily 1 0 done
-        wpa_optional:
-        StrCmp $6 1 done
-        untick:
-        !insertmacro UnselectSection ${SecSupplicant}
-    """):
-        return ["WPA Setup must start its supplicant box ticked for /WPA in an interactive run, and unticked without it"]
+def desktop_page_source(source, levels):
+    faults = []
+    pages = re.findall(r"^(?:Page \S.*|!insertmacro MUI_PAGE_\w+.*)$", source, re.M)
+    if pages != [
+        "!insertmacro MUI_PAGE_WELCOME", "Page custom TargetPage TargetLeave",
+        "Page custom KmdfRoutePage KmdfRouteLeave",
+        '!insertmacro MUI_PAGE_LICENSE "../build/kmdf/WDF-LICENSE.RTF"',
+        "!insertmacro MUI_PAGE_INSTFILES", "!insertmacro MUI_PAGE_FINISH",
+    ]:
+        faults.append("Setup must show welcome, WDM levels, KMDF route, licence, install and finish in order")
+    if '!define MUI_WELCOMEPAGE_TEXT "Choose support for WDM drivers on this computer."' not in source:
+        faults.append("Setup must use the approved welcome text")
+    page = levels.partition("Function TargetPage\n")[2].partition("FunctionEnd")[0]
+    leave = levels.partition("Function TargetLeave\n")[2].partition("FunctionEnd")[0]
+    if not (re.search(r'SectionGetText \$\{SecKmdf\} \$0.*?\$\{NSD_CreateCheckbox\}[^\n]*'
+                      r'"KMDF framework \(optional\)"\s+Pop \$KmdfBox', page, re.S)
+            and "${NSD_GetState} $KmdfBox" in leave and "SecKmdf" in leave):
+        faults.append("The WDM levels page must display and apply the KMDF checkbox")
+    # The allowlist also catches old switches returning to the parser.
+    switches = levels.partition("Function ReadLevelSwitches\n")[2].partition("FunctionEnd")[0]
+    allowed = {"/WDM=", "/WDM120", "/KMDF=", "/KMDFDIR=", "/ACCEPTMSLICENSE",
+               "/REMOVE-KMDF", "/WINMM95TEST", "/D=", "/S", "/NCRC"}
+    if set(re.findall(r'"(/[A-Z][A-Z0-9=-]*)"', switches.upper())) != allowed:
+        faults.append("Setup must accept only the WDM, KMDF and engine switches")
+    init = source.partition("Function .onInit\n")[2].partition("FunctionEnd")[0]
+    maintenance = source.partition("Function ReadMaintenance\n")[2].partition("FunctionEnd")[0]
+    if not (re.search(r'!define ARP ".*\\Uninstall\\WdmKit"', source) and re.search(
+            r'RegOpenKeyExA\([^\n]*"\$\{ARP\}Ndis620"[^\n]*\n\s+\$\{If\} \$2 == 0\s+'
+            r'[^\n]*RegCloseKey[^\n]*\n\s+Goto refuse', maintenance)
+            and maintenance.index("Ndis620") < maintenance.find("Call ReadInstallRecordState")
+            and re.search(r'refuse:.*?Use its original uninstaller before running Setup again\.'
+                          r'.*?SetErrorLevel 2\s+Abort', maintenance, re.S)
+            and "Call ReadMaintenance" in init):
+        faults.append("Setup must refuse a surviving WdmKitNdis620 record before checking the base kit")
+    return faults
+
+
+def approved_release_notes_source():
+    """Check the approved v1.3 history heading and absence of draft wording markers."""
+    notes = Path(SRC).parent / "docs/using/release-notes.md"
+    text = notes.read_text(encoding="ascii")
+    if re.search(r"Draft\s+wording", text, re.IGNORECASE):
+        return ["release-notes.md: remove the draft marker from the approved release notes"]
+    if "## Known limitations of the v1.3 kit (history)" not in text.splitlines():
+        return ["release-notes.md: keep the approved v1.3 history heading"]
     return []
 
 
-WKN6_DELETE_CALLS = {
-    "un.Wkn6CleanOrphan": 'advapi32::DeleteService(p R3) i .r0 ?e',
-    "un.Wkn6StopOrphan": 'advapi32::ControlService(p r7, i 1, p r6) i .r0 ?e',
-    "un.Wkn6CleanVendor": 'ntdll::NtSetInformationFile(p R2, *l 0, *i 1, i 1, i 13) i .r0',
-    "un.Wkn6CleanLoader": 'ntdll::NtSetInformationFile(p R2, *l 0, *i 1, i 1, i 13) i .r0',
-    "un.Wkn6CleanEvent": 'advapi32::RegDeleteKeyW(p R1, w "$Wkn6Orphan") i .r0',
-}
-
-
-def wkn6_cleanup_calls(log, enabled):
-    """Pin the service, driver-file and Event Log mutations in the XP child."""
-    actual = []
-    function = ""
-    for line in log.splitlines():
-        if line.startswith('Function: "'):
-            function = line.split('"')[1]
-        elif line.startswith("FunctionEnd"):
-            function = ""
-        elif line.startswith(("Plugin command: Call advapi32::DeleteService(p R3)",
-                              "Plugin command: Call advapi32::ControlService(p ",
-                              "Plugin command: Call ntdll::NtSetInformationFile(p R2,",
-                              "Plugin command: Call advapi32::RegDeleteKeyW(")):
-            actual.append((function, line.removeprefix("Plugin command: Call ")))
-    expected = list(WKN6_DELETE_CALLS.items()) if enabled else []
-    if actual != expected:
-        return ["the child may remove generated services, driver files and Event Log sources only through the XP cleanup functions"]
+def wdm600_cng_source(source, helpers):
+    """Check the edition gates, ownership record and fail-closed removal."""
+    checks = (
+        (source.partition('Section "-WINWDM base"')[2].partition("SectionEnd")[0],
+         ('Call Wdm600CngPreflight\n    ${If} ${Errors}\n      SetErrorLevel 2\n      Abort',
+          '"write DESKTOP.VER (pending)"', '!ifdef L95 | LNT4',
+          '$Target == "6.00"', 'Call Wdm600CngPath', 'Call Wdm600CngApply',
+          '${If} ${Errors}\n'
+          '      Push "Setup could not $BaseOperation. Run Setup again to resume installation."\n'
+          '      Call AppendSetupLog\n'
+          '      MessageBox MB_OK|MB_ICONSTOP "Setup could not $BaseOperation. '
+          'Run Setup again to resume installation." /SD IDOK\n'
+          '      SetErrorLevel 2\n      Abort\n    ${EndIf}', '!endif',
+          r'CopyFiles /SILENT "$INSTDIR\HOST\WDMHOST.SYS" "$SYSDIR\drivers"' + '\n        IfErrors rollback',
+          '!insertmacro FlushSetupVolume "$SYSDIR" flush_rollback',
+          'host register\' $0\n    IfErrors rollback',
+          r'IfFileExists "$SYSDIR\drivers\WDMHOST.SYS" 0 rollback' + '\n'
+          '    Call CheckInstalledHostImage\n    IfErrors 0 rollback',
+          'StrCpy $BaseInstallError "Setup could not verify the WDMHOST.SYS in the system\'s DRIVERS folder."\n'
+          '    Goto rollback',
+          '"write WDMHOST WdmApproximate"',
+          r'WriteRegStr HKLM "${VXD}" "StaticVxD" "$INSTDIR\WINWDM.386"' + '\n    IfErrors rollback',
+          'WriteINIStr "$WINDIR\\SYSTEM.INI" "WINWDM" "WdmMaxLevel"',
+          '"write ARP InstallLocation"',
+          'flush_rollback:\n    StrCpy $BaseOperation "$BaseOperation (system status $SetupFlushStatus)"\n'
+          '  rollback:\n    Call RestoreWdm95Choice',
+          'Call AppendSetupLog', 'win95_unregistered:',
+          '${If} $Target == "6.00"\n      Call Wdm600CngPath\n      Call Wdm600CngRemove\n'
+          '      IfErrors recovery_failed', '\n  failed:', r'Delete "$INSTDIR\${DESKTOP_RECEIPT}"')),
+        (source, ('!ifdef L95 | LNT4\nSection "-WDM 6.00 CNG companion"',
+                  '$Maintenance == 1',
+                  '$Target == "6.00"', "Call Wdm600CngPath", "Call Wdm600CngApply",
+                  "IfErrors 0 +2", "Call MaintenanceFailed", "SectionEnd\n!endif")),
+        (source.partition('Section "-Native add-on result"')[2].partition("SectionEnd")[0],
+         ("$Maintenance == 1", "Call SaveMaintenanceLevels", "!ifdef L95 | LNT4",
+          '$Target != "6.00"', "Call Wdm600CngPath", "Call Wdm600CngRemove",
+          "IfErrors 0 +2", "Call MaintenanceFailed")),
+        (source.partition('Section "Uninstall"')[2].partition("SectionEnd")[0],
+         ("!ifdef L95 | LNT4", "Call un.Wdm600CngPath", "Call un.Wdm600CngRemove",
+          "IfErrors 0 cng_removed", "SetErrorLevel 2", "Abort", "cng_removed:",
+          "!insertmacro RemoveKitRecords")),
+        (helpers.partition("!macro Wdm600CngPath")[2].partition("!macroend")[0],
+         ('StrCpy $Wdm600CngFolder "$INSTDIR"', '${If} ${IsNT}',
+          'StrCpy $Wdm600CngFolder "$SYSDIR\\drivers"')),
+        (helpers.partition("Function Wdm600CngPreflight\n")[2].partition("FunctionEnd")[0],
+         ('StrCpy $R0 $R7\n  Call Wdm600CngIdentity',
+          'failed:\n'
+          '  StrCpy $R1 "Setup could not verify $R0 for the WDM 6.00 companion."',
+          'Push $R1\n  Call AppendSetupLog\n  MessageBox MB_OK|MB_ICONSTOP "$R1" /SD IDOK',
+          "SetErrors")),
+        (source.partition("Function CheckInstallDestination\n")[2].partition("FunctionEnd")[0],
+         ('Call ReadDesktopReceipt', 'Call CheckLegacySetup', 'StrCmp $0 1 recover',
+          '!ifdef L95\n      Call OnlyLegacyCngStage\n      StrCmp $0 1 destination_ready\n!endif',
+          'The WINWDM folder is already in use.', 'destination_ready:',
+          'IfFileExists "$DESKTOP\\WINWDM Info.lnk"')),
+        (source.partition("Function OnlyLegacyCngStage\n")[2].partition("FunctionEnd")[0],
+         ('FindFirstFileA(t "$INSTDIR\\*", p r3) p .r1', 'StrCmp $1 -1 free',
+          'StrCmp $2 "." advance', 'StrCmp $2 ".." advance',
+          'StrCmp $2 "RDCCNG.NEW" 0 blocked', 'IntOp $2 $2 & 0x410',
+          'StrCmp $2 0 0 blocked', 'StrCpy $0 1',
+          "FindNextFileA(p r1, p r3) i .r2 ?e'\n    Pop $4\n    StrCmp $2 0 0 next\n"
+          '    StrCmp $4 18 close ; ERROR_NO_MORE_FILES\n  blocked:\n    StrCpy $0 0',
+          'FindClose(p r1)', 'System::Free $3')),
+        (helpers.partition("Function Wdm600CngApply\n")[2].partition("FunctionEnd")[0],
+         ("Call Wdm600CngPreflight", "Call Wdm600CngRead",
+          "Call Wdm600CngRemoveScratch\n  IfErrors failed", "StrCmp $R5 I flush_installed",
+          'StrCpy $R8 "$Wdm600CngFolder\\RDCCNG.TMP"',
+          'Call Wdm600CngAbsent\n  StrCmp $R1 1 0 scratch_collision',
+          '"Wdm600Cng" "T:RDCCNG.TMP:${WDM600_CNG_ID}"\n  IfErrors failed\n'
+          '  Call Wdm600CngFlushRecord\n  IfErrors failed',
+          'Call Wdm600CngPayload\n  IfErrors failed',
+          'CopyFileA(t "$PLUGINSDIR\\WDM600-CNG.BIN", t R8, i 1)',
+          "Wdm600CngFlushFile $R8", 'Rename "$R8" "$R7"', '"Wdm600Cng" "Q:', '"Wdm600Cng" "P:',
+          'Rename "$R7" "$Wdm600CngFolder\\RDCCNG.SYS"', '"Wdm600Cng" "I:',
+          "flush_installed:", "Call Wdm600CngFlushRecord", "IfErrors failed")),
+        (helpers.partition("Function ${prefix}Wdm600CngRead\n")[2].partition("FunctionEnd")[0],
+         ('StrCpy $R8 ""', 'StrCmpS $R5 T 0 identity',
+          'StrCmpS $R0 "RDCCNG.TMP:" 0 old_scratch', 'StrCpy $R8 "RDCCNG.TMP"',
+          'StrCmp $R0 "ns" 0 identity', "Call ${prefix}Wdm600CngScratchForm\n  IfErrors invalid",
+          "Call ${prefix}Wdm600CngIdForm\n  StrCmp $R0 1 0 invalid")),
+        (helpers.partition("Function ${prefix}Wdm600CngScratchForm\n")[2].partition("FunctionEnd")[0],
+         ('IntCmp $1 6 invalid 0 invalid', 'Push "0123456789abcdef"',
+          'StrCmp $2 1 0 invalid', 'StrCmp $1 2 invalid',
+          'StrCmp $2 ".tmp:" 0 invalid', 'StrCpy $R8 $R6 $1')),
+        (helpers.partition("Function ${prefix}Wdm600CngScratchMatches\n")[2].partition("FunctionEnd")[0],
+         ('Call ${prefix}Wdm600CngHeldId', 'StrCmp $R1 $R6 matched',
+          'StrCmp $0 "0:" matched', 'StrCmp $R6 "${WDM600_CNG_ID}" 0 mismatch',
+          'Call ${prefix}Wdm600CngPayload\n  IfErrors mismatch',
+          'Push $1\n  Call ${prefix}Wdm600CngHeldId\n  Pop $R1\n  StrCmp $R1 $R6 0 close',
+          'ReadFile(p R2, *i .r2, i 4, *i .r4, p 0)',
+          'StrCmp $0 0 close\n    StrCmp $4 0 end_of_scratch',
+          'ReadFile(p r1, *i .r3, i r4, *i .r5, p 0)',
+          'StrCmp $6 0 close\n    StrCmp $4 $5 0 close', 'IntCmp $2 $3 compare close close')),
+        (helpers.partition("Function ${prefix}Wdm600CngRemoveScratch\n")[2].partition("FunctionEnd")[0],
+         ('StrCmp $R8 "" done', 'StrCpy $R0 "$Wdm600CngFolder\\$R8"',
+          'CreateFile(t R0, i r2, i 0, p 0, i 3, i 0, p 0)',
+          'Call ${prefix}Wdm600CngScratchMatches', '${If} $R1 == 1\n    ${If} ${IsNT}',
+          'NtSetInformationFile(p R2,', 'SetFilePointer(p R2, i 0, p 0, i 0) i .r2',
+          '${If} $2 == 0', 'SetEndOfFile(p R2) i .R1',
+          'CloseHandle(p R2)', 'StrCmp $R1 1 0 failed',
+          '${IfNot} ${IsNT}', 'CreateFile(t R0, i 0x80000000, i 0, p 0, i 3, i 0, p 0)',
+          'StrCmp $R2 -1 failed', 'GetFileSize(p R2, *i .r2) i .R1', 'IntOp $2 $2 | $R1',
+          'CloseHandle(p R2) i .R1', 'StrCmp $R1 0 failed', 'StrCmp $2 0 0 failed',
+          'DeleteFileA(t R0)', 'Call ${prefix}Wdm600CngAbsent',
+          'Call ${prefix}AppendSetupLog\n    MessageBox MB_OK|MB_ICONSTOP "$R1" /SD IDOK\n    SetErrors')),
+        (helpers.partition("Function ${prefix}Wdm600CngRemove\n")[2].partition("FunctionEnd")[0],
+         ('Call ${prefix}Wdm600CngRead\n  IfErrors failed',
+          'Call ${prefix}Wdm600CngRemoveScratch\n  IfErrors failed',
+          '"Wdm600Cng" "R:', 'Rename "$Wdm600CngFolder\\RDCCNG.SYS" "$R7"',
+          "Call ${prefix}Wdm600CngDeletePrivate", 'DeleteKitValue "${ARP}" "Wdm600Cng"')),
+        (helpers, ('!insertmacro Wdm600CngFunctions "" "${WDM600_CNG_PAYLOAD}"',
+                   '!insertmacro Wdm600CngFunctions "un." "${WDM600_CNG_PAYLOAD}"')),
+    )
+    if "GetTempFileName" in helpers.partition("!macro Wdm600CngPath")[2]:
+        return ["WDM 6.00 CNG extraction must reserve its name before creating the scratch file"]
+    for body, steps in checks:
+        for step in steps:
+            _, found, body = body.partition(step)
+            if not found:
+                return ["WDM 6.00 CNG placement or removal is missing " + step]
     return []
 
 
-def wkn6_identity(build, target):
-    folder = os.path.join(build, target)
-    with open(os.path.join(folder, "WKN6.SYS"), "rb") as f:
-        payload = f.read()
-    expected = "%d:%s" % (len(payload), hashlib.sha256(payload).hexdigest().upper())
-    with open(os.path.join(folder, "WKN6.ID"), encoding="ascii") as f:
-        if f.read() != expected:
-            raise ValueError("%s/WKN6.ID does not match its image" % target)
-    return payload, expected
-
-
-def route_a_cng_wiring(source):
-    """Check both DESKTOP placement paths before packaging."""
-    apply = re.search(r"^Function Ndis620Apply\s*$(.*?)^FunctionEnd$",
-                      source, re.M | re.S)
-    lines = [line.strip() for line in apply[1].splitlines()] if apply else []
-    call = "Call Ndis620CngApply"
-    try:
-        first = lines.index(call)
-        second = lines.index(call, first + 1)
-        branch = lines.index("StrCmp $Ndis620State 2 apply_companion")
-        start = lines.index("StrCpy $Ndis620Started 1")
-        flush = lines.index("!insertmacro Ndis620FlushFile $Ndis620Stage")
-        rename = lines.index('Rename "$Ndis620Stage" "$Ndis620File"')
-        companion = lines.index("apply_companion:")
-        done = lines.index("apply_done:")
-        if (lines.count(call) == 2 and branch < start < flush < first < rename < companion < second < done
-                and lines[companion + 1:second][-1:] == ['StrCmp $Ndis620Started "" 0 apply_done']
-                and lines[first + 1] == lines[second + 1] == "IfErrors apply_failed"):
-            return
-    except (ValueError, IndexError):
-        pass
-    raise ValueError("desktop.nsi must call Ndis620CngApply before the new layer move and on the existing layer branch")
-
-
-def route_a_cng_payload(build, embedded):
+def wdm600_cng_payload(build, embedded):
     """Verify that DESKTOP carries the current CNG stand-in and identity."""
     path = os.path.join(build, "RDCCNG.SYS")
     with open(path, "rb") as f:
@@ -2966,58 +1877,17 @@ def route_a_cng_payload(build, embedded):
             raise ValueError("RDCCNG.ID does not match RDCCNG.SYS")
     if (not embedded or payload not in embedded[1:]
             or b"P:" + identity.encode("ascii") + b"\0" not in embedded[0]):
-        raise ValueError("DESKTOP/SETUP.EXE lacks the current RDCCNG.SYS payload or identity")
+        raise ValueError("Setup lacks the current RDCCNG.SYS payload or identity")
     if embedded[1:].count(payload) != 1:
-        raise ValueError("DESKTOP/SETUP.EXE contains more than one RDCCNG.SYS payload")
+        raise ValueError("Setup contains more than one RDCCNG.SYS payload")
 
 
-def ndis95_time_payload(build, embedded):
-    with open(os.path.join(build, "RDCN95.SYS"), "rb") as f:
-        payload = f.read()
-    if embedded[1:].count(payload) != 1:
-        raise ValueError("DESKTOP/SETUP.EXE must contain the current RDCN95.SYS payload exactly once")
-
-
-def wkn6_release_payloads(build, embedded):
-    """Verify the bytes and identities in the actual child being staged."""
-    expected = {target: wkn6_identity(build, target) for target in WKN6_TARGETS}
-    header = embedded[0] if embedded else b""
-    for target, (payload, identity) in expected.items():
-        if payload not in embedded[1:] or identity.encode("ascii") + b"\0" not in header:
-            raise ValueError("DESKTOP/WPA/SETUP.EXE lacks the current %s payload or identity" % target)
-
-
-def wkn6_kmdf_payload(files):
-    """WPA Setup has no KMDF images among its embedded files."""
-    return ["WPA Setup must not embed " + os.path.basename(src)
-            for src, _, _, _ in files
-            if os.path.basename(src).upper() in ("WDFLDR.SYS", "WDF01000.SYS")]
-
-
-def wkn6_payload(defines, files, data, build, log):
-    targets = [target for target in WKN6_TARGETS if "-DWITH_" + target in defines]
-    matches = [entry for entry in files if os.path.basename(entry[0]).lower() == "wkn6.sys"]
-    if len(matches) != len(targets) or len(data) != len(targets):
-        return ["the installer must pack WKN6.SYS once for each enabled WKN6 target"]
-    faults = []
-    for target, (_, oname, _, size), embedded in zip(targets, matches, data):
-        if oname != "$Ndis620Stage":
-            faults.append("%s/WKN6.SYS must extract to the transaction's staged path" % target)
-        try:
-            payload, identity = wkn6_identity(build, target)
-        except (OSError, ValueError) as error:
-            faults.append(str(error))
-            continue
-        if size != len(payload) or embedded != payload:
-            faults.append("embedded WKN6.SYS does not match build/%s/WKN6.SYS" % target)
-        if ('!define: "%s"="%s"' % (WKN6_TARGETS[target], identity)) not in log.splitlines():
-            faults.append("the compiled %s/WKN6.SYS identity does not match its image" % target)
-    return faults
-
-def wks600_input_problems(build):
+def wks600_input_problems(build, no_amd64=False):
     """Check the architecture and native subsystem of each production stub."""
     problems = []
     for name, (machine, magic) in WKS600_INPUTS.items():
+        if no_amd64 and machine == 0x8664:
+            continue
         path = os.path.join(build, name)
         try:
             with open(path, "rb") as file:
@@ -3051,38 +1921,228 @@ def wks600_input_problems(build):
     return problems
 
 
-def check(makensis, build, scratch):
-    """Compile every variant, then put back the release installers the
-    compiles wrote over (the last variant is not the release one)."""
-    kept = []
-    for parts in (("DESKTOP", "SETUP.EXE"), ("DESKTOP", "WPA", "SETUP.EXE")):
-        path = os.path.join(build, *parts)
-        if os.path.isfile(path):
-            copy = os.path.join(scratch, "release-" + "-".join(parts))
-            shutil.copyfile(path, copy)
-            kept.append((copy, path))
+def payload_table():
+    def unique_rows(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate payload table entry {key}")
+            result[key] = value
+        return result
+
+    sources = set()
+    definitions = {}
+    pending = [Path(HERE) / "desktop.nsi"]
+    seen = set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        for line in path.read_text(encoding="ascii").splitlines():
+            line = line.strip()
+            if line.startswith(";"):
+                continue
+            include = re.match(r'^!include "([^"]+)"', line)
+            if include and (path.parent / include[1]).is_file():
+                pending.append(path.parent / include[1])
+            if not line.startswith(("File ", "!define ", "!insertmacro ", "!include ")):
+                continue
+            for match in PATH.finditer(line):
+                name = match[1]
+                if "${dir}" in name:
+                    for folder, ext in (("", "386"), ("NT3/", "SYS")):
+                        sources.add(name.replace("${dir}/", folder)
+                                    .replace("${extension}", ext).replace("${ext}", ext))
+                else:
+                    sources.add(name)
+                    define = re.match(r'^!define (?:/file )?(\w+) ', line)
+                    if define:
+                        definitions.setdefault(name, set()).add(define[1])
+                    elif line.startswith("!include "):
+                        definitions.setdefault(name, set()).add(None)
+            if line.startswith("File ") and not PATH.search(line):
+                # The local include macros take their File source from a
+                # named path or macro argument supplied by desktop.nsi.
+                leaf = re.search(r'"(\$\{[^"]+})"$', line)
+                if not leaf:
+                    raise ValueError(f"{path.name}: unlisted File source: {line}")
+    table = json.loads((Path(HERE) / "levels-payload.json").read_text(encoding="ascii"),
+                       object_pairs_hook=unique_rows)
+    missing, unused = sources - table.keys(), table.keys() - sources
+    if missing or unused:
+        raise ValueError(f"payload table missing {sorted(missing)}; unused rows {sorted(unused)}")
+    for name, row in table.items():
+        selected = row["levels"]
+        if (not isinstance(selected, list)
+                                    or len(selected) != len(set(selected))
+                                    or set(selected) - set(KIT_LEVELS)):
+            raise ValueError(f"{name}: invalid payload levels")
+    return table, definitions
+
+
+def payload_blocks(table, build, require_inputs=False):
+    """Read each known File input and expand detector wildcards."""
+    roots = {"build": build, "resources": os.path.join(SRC, "resources")}
+    for source, row in table.items():
+        prefix, root, leaf = source.split("/", 2)
+        if prefix != ".." or root not in roots:
+            raise ValueError(f"{source}: unknown installer payload root")
+        matches = sorted(path for path in glob.glob(os.path.join(roots[root], leaf))
+                         if os.path.isfile(path))
+        if require_inputs and not matches:
+            raise ValueError(f"{source}: no installer payload input")
+        for match in matches:
+            suffix = Path(match).suffix.upper()
+            # These are read by the preprocessor or MUI, not File blocks.
+            if suffix not in (".ID", ".SHA", ".NSH", ".ICO", ".BMP"):
+                yield source, row["levels"], Path(match).read_bytes()
+
+
+def kit_folder_source(source):
+    guard = re.search(r"^\s*Function[ \t]+CheckKitFolder[ \t]*\n(.*?)^FunctionEnd\b",
+                      source, re.M | re.S | re.I)
+    init = source.partition("Function .onInit\n")[2].partition("FunctionEnd")[0]
+    versions = ("0004", "0a04", "5a04", "0004", "0a03", "3203", "3303", "0005", "0105", "0205", "0205")
+    if not guard:
+        raise ValueError("desktop.nsi is missing its Windows version guard")
+    guard = guard[1]
+    comparisons = re.findall(r"\$\{(?:If|ElseIf|OrIf)\}\s+\$1\s+=\s+0x([0-9a-f]{4})", guard, re.I)
+    if (tuple(value.lower() for value in comparisons) != versions
+            or not re.search(r"Call CheckKitFolder.*?!insertmacro LockKit", init, re.S)):
+        raise ValueError("desktop.nsi must compare Windows version numbers before opening the kit")
+    if re.search(r"\$1\s+(?:==|!=)\s+0x", guard, re.I):
+        raise ValueError("desktop.nsi must compare the raw Windows version numerically")
+    routes = (
+        r"IntOp \$0 \$0 & 0x80000000",
+        r'StrCpy \$2 ""\s+StrCpy \$3 ""\s+\$\{If\} \$0 <> 0',
+        r"\$\{If\}\s+\$1\s+=\s+0x0004\s+StrCpy \$2 95",
+        r"0x0a04\s+\$\{OrIf\}\s+\$1\s+=\s+0x5a04\s+StrCpy \$2 98ME",
+        r"\$\{ElseIf\}\s+\$1\s+=\s+0x0004\s+StrCpy \$2 NT4",
+        r'0x3303\s+StrCpy \$3 "nt3-4"\s+\$\{ElseIf\}\s+\$1\s+=\s+0x0005\s+StrCpy \$2 NT5X86',
+        r"0x0205\s+Push \$1\s+Call Wdm600NativeMachine\s+Pop \$1",
+        r'\$\{If\} \$Wdm600Machine == "x86"\s+StrCpy \$2 NT5X86',
+        r'\$\{AndIf\} \$Wdm600Machine == "amd64"\s+StrCpy \$2 NT5X64',
+        r'StrCmp \$2 "\$\{KIT_FOLDER_LEVEL\}" accepted',
+        r"SetErrorLevel 2\s+Abort\s+accepted:\s*$",
+    )
+    if not all(re.search(route, guard, re.I) for route in routes):
+        raise ValueError("desktop.nsi has an incorrect Windows version route or refusal")
+
+
+def payload_definition_used(log, source, name):
+    if name is None:
+        path = source.removeprefix("../")
+        return re.search(r'^!include: "[^"\n]*' + re.escape(path) + '"',
+                         log.replace("\\", "/"), re.M | re.I) is not None
+    return re.search(r'^!define: "' + re.escape(name) + r'"="[^"\r\n]+', log, re.M) is not None
+
+
+def check_date_save(log, label):
+    first_file = re.search(FILE_LINE.pattern, log, re.M)
+    commands = re.findall(r"^SetDateSave: (\w+)", log, re.M)
+    if not first_file or commands != ["off"] or log.index("SetDateSave: off") > first_file.start():
+        raise ValueError(f"{label}: SetDateSave must be off before packing files")
+
+
+def check_level_variants(makensis, build, scratch, table, definitions, dummy):
+    start = perf_counter()
+    payloads = list(payload_blocks(table, build, require_inputs=True))
+    for label, defines, script in BUILDS:
+        baseline = set(blocks(Path(scratch) / f"SETUP-{label}.EXE")[1:])
+        baseline_log = Path(scratch, f"{label}.log").read_text(encoding="latin-1")
+        baseline_definitions = {(source, name) for source, names in definitions.items()
+                                for name in names if payload_definition_used(baseline_log, source, name)}
+        for level in KIT_LEVELS:
+            output = Path(scratch) / f"SETUP-{label}-{level}.EXE"
+            level_defines = (*defines, "-DKIT_FOLDER_LEVEL=" + level)
+            code, log = compile(makensis, scratch, level_defines, script, output)
+            Path(scratch, f"{label}-{level}.log").write_text(log, encoding="latin-1")
+            if code:
+                raise ValueError(f"{label}/{level}: makensis exit {code}\n{log[-3000:]}")
+            prefix = log.partition('Function: ".onInit"')[2].partition("FunctionEnd")[0]
+            guard = log.partition('Function: "CheckKitFolder"')[2].partition("FunctionEnd")[0]
+            if (not re.search(r'Call "CheckKitFolder".*?CreateMutex', prefix, re.S)
+                    or "SetErrorLevel: 2" not in guard or "Abort:" not in guard
+                    or not re.search(r'StrCmp[^\n]*"' + level + r'"[^\n]*accepted', guard)):
+                raise ValueError(f"{label}/{level}: missing early level guard or refusal")
+            check_date_save(log, f"{label}/{level}")
+            image = output.read_bytes()
+            data = blocks(output, image)
+            embedded = set(data[1:])
+            expected = {content: name for name, selected, content in payloads
+                        if level in selected and (label == "own" or content in baseline)}
+            for content, name in expected.items():
+                if content not in embedded:
+                    raise ValueError(f"{label}/{level}: missing {name}")
+            for name, _, content in payloads:
+                if content in embedded and content not in expected:
+                    raise ValueError(f"{label}/{level}: unexpected {name}")
+            for source, names in definitions.items():
+                selected = table[source]["levels"]
+                for name in names:
+                    wanted = (level in selected
+                              and (label == "own" or (source, name) in baseline_definitions))
+                    if payload_definition_used(log, source, name) != wanted:
+                        raise ValueError(f"{label}/{level}: unexpected definition state for {source} ({name})")
+            if level in ("95", "NT4"):
+                wdm600_cng_payload(build, data)
+            if dummy:
+                code, _ = compile(makensis, scratch, level_defines, script, output)
+                if code or output.read_bytes() != image:
+                    raise ValueError(f"{label}/{level}: repeated compile differed (exit {code})")
+            print(f"  {label}/{level}: {len(image)} bytes, level payloads and guard verified"
+                  + (", byte-identical repeat" if dummy else ""))
+    if dummy:
+        output = Path(scratch) / "SETUP-x86-only.EXE"
+        code, log = compile(makensis, scratch, ("-DKMDF_OWN_PAIR",
+                                              "-DKIT_FOLDER_LEVEL=NT5X86", "-DKIT_NO_AMD64"),
+                            "desktop.nsi", output)
+        guard = log.partition('Function: "CheckKitFolder"')[2].partition("FunctionEnd")[0]
+        if code or "This kit has no Setup for this Windows." not in guard or '"nt-x64"' in guard:
+            raise ValueError(f"NT5X86 x86-only folder refusal: makensis exit {code}\n{log[-3000:]}")
+    print(f"  level compiles and audits: {perf_counter() - start:.2f} seconds")
+    return 0
+
+
+def check_installer_constant_strings(installer):
+    command = re.compile(r"^\s*(?:[\w.$-]+:[ \t]+)*([^\s;#]+)[ \t]+")
+    # NSIS allows three quoting styles and uses dollar-backslash for escapes.
+    argument = re.compile(r'''(["'\x60])((?:\$\\.|(?!\1).)*)\1|[;#].*|\S+''')
+    constant = re.compile(r"\\\$\{[^{}\s]+\}")
+    after_space = re.compile(r"\s" + constant.pattern)
+    string_commands = {"strcpy", "messagebox", "abort", "push"}
+    paths = sorted(path for path in installer.iterdir() if path.suffix in (".nsi", ".nsh"))
+    for path in paths:
+        line_number = 1
+        for statement in re.split(r"(?<!\\)\n", path.read_text(encoding="ascii")):
+            line = statement.replace("\\\n", "")
+            instruction = command.match(line)
+            if instruction:
+                for token in argument.finditer(line, instruction.end()):
+                    if token[2] is None and token[0].startswith((";", "#")):
+                        break
+                    value = token[0] if token[2] is None else token[2]
+                    # A backslash attached to a path component can be a separator.
+                    if (constant.fullmatch(value) or after_space.search(value)
+                            or (instruction[1].lower() in string_commands and value.startswith(r"\${"))):
+                        raise ValueError(f"{path.name}:{line_number}: "
+                                         f"backslash before an NSIS constant in {instruction[1]}")
+            line_number += statement.count("\n") + 1
+
+
+def check(makensis, build, scratch, dummy=False):
+    """Compile and audit the desktop installers in the scratch directory."""
     try:
-        return check_variants(makensis, build, scratch)
-    finally:
-        for copy, path in kept:
-            shutil.copyfile(copy, path)
-
-
-def wpa_payload_sources(files, build):
-    """The payloads of the same installed name need distinct build paths."""
-    ndis = os.path.join(SRC, "ndis")
-    required = {
-        ("wknwpap.sys", "wknwpap.sys"): os.path.join(build, "WKNWPAP.SYS"),
-        ("wknwpap.sys", "wknwpa64.sys"): os.path.join(build, "WKNWPAPX64", "WKNWPAP.SYS"),
-        ("wknwpap.inf", "wknwpap.inf"): os.path.join(ndis, "wknwpap.inf"),
-        ("wknwpa64.inf", "wknwpap.inf"): os.path.join(ndis, "wknwpa64.inf"),
-    }
-    present = {(os.path.basename(src).lower(), (oname or os.path.basename(src)).lower())
-               for src, oname, _, _ in files}
-    missing = [f"{src} -> {name}" for src, name in required if (src, name) not in present]
-    return required, missing
-
-
+        check_installer_constant_strings(Path(HERE))
+        kit_folder_source(Path(HERE, "desktop.nsi").read_text(encoding="ascii"))
+        table, definitions = payload_table()
+        result = check_variants(makensis, build, scratch)
+        if result:
+            return result
+        return check_level_variants(makensis, build, scratch, table, definitions, dummy)
+    except (OSError, ValueError) as error:
+        fail(str(error))
 WKS600_FUNCTIONS = {"Wdm600PayloadX86": "W600S", "Wdm600PayloadAmd64": "W600SX64"}
 WKS600_STUBS = ("WKS600L.SYS", "WKS600U.SYS")
 
@@ -3102,13 +2162,14 @@ def wks600_staging_source(desktop, kmdf):
         body = re.search(rf"^Function {scope}\s*\n(.*?)^FunctionEnd\b", desktop, re.M | re.S)
         lines = [] if not body else [line for line in map(str.strip, body[1].splitlines())
                                      if line and not line.startswith((";", "#"))]
-        expected = ["ClearErrors"]
+        level = "LNT5X86" if folder == "W600S" else "LNT5X64"
+        expected = [f"!ifdef {level}", "ClearErrors"]
         for stub in WKS600_STUBS:
             expected += [f'File "/oname=$Wdm600Stage\\{stub}" "../build/{folder}/{stub}"',
                          "IfErrors failed"]
         # IfErrors clears the flag. Each File failure must jump to SetErrors,
         # and successful extraction must return before reaching that label.
-        if lines != expected + ["Return", "failed:", "SetErrors"]:
+        if lines != expected + ["Return", "failed:", "SetErrors", "!else", "SetErrors", "!endif"]:
             problems.append(f"{scope} must start with ClearErrors, extract both stubs by full path, "
                             "and return File errors")
     return problems
@@ -3163,7 +2224,7 @@ def wks600_uninstall_source(desktop):
                         r'\$\{If\} \$KmdfResult != ""\n'
                         r'\$\{If\} \$KmdfResult != "\$\{KMDF_RESTART\}"\n'
                         r'Abort .+\n\$\{EndIf\}\n'
-                        r'MessageBox .+\nSetErrorLevel 2\nAbort "\$KmdfResult"\n'
+                        r'MessageBox .+\nSetErrorLevel 2\nAbort "\$\{KMDF_UNINSTALL_RESTART\}"\n'
                         r'\$\{EndIf\}\n\$\{EndIf\}$', code, re.M)
     for call in ("Wdm600Remove", "WdmNtPublish"):
         calls = list(re.finditer(rf'^Call[ \t]+un\.{call}(?=[ \t;#]|$)', code, re.M | re.I))
@@ -3179,7 +2240,7 @@ def wks600_payload_source(source, destination, scope, outpath, script, build):
     if leaf not in WKS600_STUBS and destination.replace("\\", "/").split("/")[-1].upper() not in WKS600_STUBS:
         return None
     if script != "desktop.nsi":
-        raise ValueError("standalone WPA Setup packs " + source)
+        raise ValueError("unexpected installer packs " + source)
     folder = WKS600_FUNCTIONS.get(scope)
     if folder is None or outpath:
         raise ValueError(f"{source}: unexpected WKS600 extraction scope or path: {scope} {outpath}")
@@ -3242,7 +2303,7 @@ def kmdf98_source(desktop, kmdf, kmdf98):
         ordered(flush.group(1), "FlushRegistry9x", '${IsNT}', 'FlushSetupKey "System"',
                 'FlushSetupKey "Software"', "software_bad:", "Pop $3")
     ordered(body(desktop, "CheckRegistry9x"), "CheckRegistry9x", "Call FlushRegistry9x",
-            '"${VXD}" "StaticVxD"', '"${W120VXD}" "StaticVxD"', '"${N51VXD}" "StaticVxD"')
+            '"${VXD}" "StaticVxD"', '"${W120VXD}" "StaticVxD"')
     durable = re.search(r'^Section "-Registry durability"\n(.*?)^SectionEnd', desktop, re.M | re.S)
     if not durable:
         faults.append('missing section "-Registry durability"')
@@ -3250,9 +2311,8 @@ def kmdf98_source(desktop, kmdf, kmdf98):
         ordered(durable.group(1), "Registry durability", "Call CheckRegistry9x",
                 "SetRebootFlag false", "SetErrorLevel 2", "Abort")
         later = desktop[durable.end():].split('Section "Uninstall"', 1)[0]
-        if any(line.strip() not in (XP_NATIVE_KMDF_SECTION.strip(), XP_CHILD_SECTION.strip())
-               for line in re.findall(r"^Section\b.*$", later, re.M)):
-            faults.append('Only the XP KMDF and child sections may follow "-Registry durability" among install sections')
+        if re.search(r"^Section\b", later, re.M):
+            faults.append('No install section may follow "-Registry durability"')
     for name in (".onInstFailed", "un.onUninstFailed"):
         if "!insertmacro FlushRegistryQuietly" not in body(desktop, name):
             faults.append(name + " must flush the registry")
@@ -3262,10 +2322,10 @@ def kmdf98_source(desktop, kmdf, kmdf98):
             'Delete /REBOOTOK "$INSTDIR\\UNINST.EXE"')
     records = desktop.split("!macro RemoveKitRecords\n", 1)[-1].split("!macroend", 1)[0]
     ordered(records, "RemoveKitRecords", 'DeleteRegValue HKLM "${ARP}" "KmdfRegistrationMissing"',
-            "!ifdef WITH_NDIS", 'DeleteRegKey /ifempty HKLM "${ARP}"')
+            'DeleteRegKey /ifempty HKLM "${ARP}"')
     install = body(kmdf98, "Kmdf98Install")
     ordered(install, "Kmdf98Install", "Call Kmdf98Check", '"Kmdf98Setup" "pending"',
-            '"WDFLDR.SYS"', '"WDF01000.SYS"', '"WKDPROV.SYS"', '"WdfLdrSize"',
+            '"WDFLDR.SYS"', '"WDF01000.SYS"', '"WdfLdrSize"',
             '"ActiveBuild" "${KMDF98_BUILD}"', '"Route" "own"', '"Kmdf98Setup" "installed"')
     # Flush after recording the install, then read back the selection.
     ordered(install, "Kmdf98Install durability", '"Route" "own"', '"Kmdf98Setup" "installed"',
@@ -3307,7 +2367,7 @@ def kmdf98_source(desktop, kmdf, kmdf98):
         faults.append("missing function ${prefix}Kmdf98Remove")
     else:
         text = remove.group(1)
-        ordered(text, "Kmdf98Remove", '"Route"', '"ActiveBuild"', "Builds\\$3", 'Delete "$1\\WKDPROV.SYS"',
+        ordered(text, "Kmdf98Remove", '"Route"', '"ActiveBuild"', "Builds\\$3",
                 "IfFileExists", '"Kmdf98Setup"',
                 'DeleteRegValue ${KMDF98_HROOT} "${KMDF98_KIT}" "KmdfRegistrationMissing"')
         if "/REBOOTOK" in text:
@@ -3327,8 +2387,7 @@ def kmdf98_source(desktop, kmdf, kmdf98):
                 "Call ${prefix}KmdfStage")
     # After every removal refusal (a refused maintenance changes nothing),
     # before any supplement or level change.
-    ordered(body(desktop, "RemoveDeselectedComponents"), "maintenance", "Call CheckNdis9xRemoval",
-            "Call CheckNdisRemoval", '"Kmdf98Setup"', "Call KmdfRemove",
+    ordered(body(desktop, "RemoveDeselectedComponents"), "maintenance", '"Kmdf98Setup"', "Call KmdfRemove",
             "Call Wdm600Remove", "Call Wdm120Remove")
     uninstall = desktop[desktop.find('Section "Uninstall"'):]
     ordered(uninstall, "uninstaller", '"Kmdf98Setup"', "$Kmdf98Record != \"\"", "Call un.KmdfRemove",
@@ -3340,57 +2399,32 @@ def kmdf98_source(desktop, kmdf, kmdf98):
 
 def check_variants(makensis, build, scratch):
     prepare(scratch, build)
-    roots = [build, os.path.join(SRC, "resources"), os.path.join(SRC, "ndis")]
-    index = inputs(roots)
-    hashes = {}
+    index = inputs([build, os.path.join(SRC, "resources")])
     faults = 0
     with open(os.path.join(HERE, "desktop.nsi"), encoding="ascii") as f:
         source = f.read()
-    try:
-        route_a_cng_wiring(source)
-    except ValueError as error:
-        print("  FAIL " + str(error))
-        faults += 1
-    with open(os.path.join(HERE, "setup_levels.nsh"), encoding="ascii") as f:
-        levels = f.read()
-    with open(os.path.join(HERE, "wpasetup.nsi"), encoding="ascii") as f:
-        wpa = f.read()
-    with open(os.path.join(HERE, "setup_kmdf.nsh"), encoding="ascii") as f:
-        kmdf = f.read()
-    with open(os.path.join(HERE, "setup_level_data.nsh"), encoding="ascii") as f:
-        level_data = f.read()
-    with open(os.path.join(HERE, "setup_wkn6xp.nsh"), encoding="ascii") as f:
-        wkn6_text = f.read()
-    from pathlib import Path
-    wkn6_text = expand_wkn6_source(
-        wkn6_text, (Path(HERE) / "setup_wkn6_guard.nsh").read_text(encoding="ascii"),
-        (Path(HERE) / "setup_wkn6_own_signals.nsh").read_text(encoding="ascii"))
-    native = (Path(HERE) / "setup_xp_native_kmdf.nsh").read_text(encoding="ascii")
-    with open(os.path.join(HERE, "setup_kmdf98.nsh"), encoding="ascii") as f:
-        kmdf98_text = f.read()
-    for fault in (system_pointer_faults(HERE) + wkn6_memory_source(wkn6_text) + wkn6_level_source(wkn6_text)
+    scripts = installer_scripts()
+    levels = scripts["setup_levels.nsh"]
+    kmdf = scripts["setup_kmdf.nsh"]
+    for fault in (system_pointer_faults(HERE) + desktop_page_source(source, levels)
                   + display_name_source(source) + approximate_source(source)
                   + wdm9x_source(source, levels) + supplement2000_source(source)
-                  + ndis51_source(source) + wpa_level_source(wpa)
-                  + desktop_init_refusals(source, levels, kmdf) + wpa_door_refusal_source(wpa, source)
-                  + wpa_cleanup_source(wpa, source) + wpa_system_inf_source(wpa)
+                  + desktop_init_refusals(source, levels, kmdf)
                   + wks600_staging_source(source, kmdf)
                   + wks600_stage_directory_source(source) + wks600_uninstall_source(source)
-                  + kmdf98_source(source, kmdf, kmdf98_text)
-                  + converter_source(source) + wpa_start_menu_source(wpa)
-                  + no_desktop_shortcuts(installer_scripts())
-                  + ndis_label_source(source) + full_defaults_source(source, level_data)
-                  + xp_chain_source(source) + xp_kmdf_source(source, kmdf, wpa, wkn6_text)
-                  + xp_native_kmdf_source(source, native)
-                  + installer_review_source(installer_scripts())):
+                  + kmdf98_source(source, kmdf, scripts["setup_kmdf98.nsh"])
+                  + converter_source(source) + no_desktop_shortcuts(scripts)
+                  + installer_review_source(scripts) + full_defaults_source(source)
+                  + approved_release_notes_source()
+                  + wdm600_cng_source(source, scripts["setup_wks600.nsh"])):
         print("  FAIL " + fault)
         faults += 1
-    # Build the child for every payload selection, even when checking
-    # an existing release tree. Leave the supported child in place so that
-    # the parent WPA variant checks the same bytes it takes into the kit.
     for label, defines, script in BUILDS:
+        out = os.path.join(scratch, "SETUP-%s.EXE" % label)
         flags = "".join(" " + d for d in defines)
-        exit_code, log = compile(makensis, scratch, defines, script)
+        exit_code, log = compile(makensis, scratch, defines, script, out)
+        if exit_code == 0:
+            check_date_save(log, label)
         with open(os.path.join(scratch, label + ".log"), "wb") as f:
             f.write(log.encode("latin-1"))
         print("%s: makensis -V4%s installer/%s exit %d" % (label, flags, script, exit_code))
@@ -3406,15 +2440,12 @@ def check_variants(makensis, build, scratch):
             print("  not zlib: this check reads zlib blocks only")
             faults += 1
             continue
-        index = inputs(roots)
         hashes = {}
-        out = os.path.join(build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
         if not os.path.isfile(out):
             print("  no SETUP.EXE at %s" % out)
             faults += 1
             continue
-        saved = os.path.join(scratch, "SETUP-%s.EXE" % label)
-        shutil.copyfile(out, saved)
+        saved = out
         lines = []
         for m in re.finditer(r"^Install: (.*)$", log, re.MULTILINE):
             lines.append(m.group(1))
@@ -3424,82 +2455,28 @@ def check_variants(makensis, build, scratch):
         # "N/M bytes"; either way the uncompressed size is the last number,
         # which a stored file's line names once.
         logged = installer_files(log, True)
-        route6_stages = {"WKN6R.SYS": "$pluginsdir\\n6rtpl.tmp",
-                         "WKN6ADPT.DLL": "$pluginsdir\\n6adpt.tmp",
-                         "WKN6A32.DLL": "$pluginsdir\\n6a32.tmp"}
-        with_ndis = script == "desktop.nsi" and "-DWITH_NDIS" in defines
-        expected = {}
-        for name, stage in route6_stages.items():
-            key = (name.lower(), stage)
-            entries = [(os.path.basename(src).lower(), oname.lower())
-                       for src, oname, _, _, _, _ in logged
-                       if os.path.basename(src).lower() == key[0] or oname.lower() in key]
-            if with_ndis:
-                expected[key] = os.path.join(build, "N51", name)
-                if entries != [key]:
-                    print("  FAIL missing or renamed %s staging payload" % name)
-                    faults += 1
-            elif entries:
-                print("  FAIL %s must be omitted from this variant" % name)
-                faults += 1
-        for fault in wks600_payloads(log, script, build):
-            print("  FAIL " + fault)
-            faults += 1
         files = [(src, oname, int(compressed), int(usize or compressed), scope, path)
                  for src, oname, compressed, usize, scope, path in logged
-                 if (not oname.startswith("$PLUGINSDIR\\")
-                     or oname.lower() in route6_stages.values()
-                     or os.path.basename(src).lower() == "wpadet.exe")]
-        if script == "desktop.nsi" and "-DWITH_WPA" in defines and not any(os.path.basename(src).lower() == "wpadet.exe"
-                                      for src, *_ in files):
-            print("  FAIL WPADET.EXE is missing from the combined installer")
-            faults += 1
-        if not files:
-            print("  the compiler packed no File: the script names none")
+                 if not oname.startswith("$PLUGINSDIR\\")
+                 or oname == "$PLUGINSDIR\\WDM600-CNG.BIN"]
+        data = blocks(saved)
+        if not data:
+            print("  FAIL no installer header block")
             faults += 1
             continue
-        if script == "wpasetup.nsi":
-            expected, absent = wpa_payload_sources([line[:4] for line in files], build)
-            for payload in absent:
-                print("  FAIL missing WPA protocol payload " + payload)
-                faults += 1
-        data = blocks(saved)
-        if script == "desktop.nsi":
-            cng = [entry for entry in files if os.path.basename(entry[0]).lower() == "rdccng.sys"]
-            if len(cng) != int("-DWITH_NDIS" in defines):
-                print("  FAIL RDCCNG.SYS must be packed once and only with NDIS")
-                faults += 1
-            if "-DWITH_NDIS" in defines:
-                try:
-                    route_a_cng_payload(build, data)
-                except (OSError, ValueError) as error:
-                    print("  FAIL " + str(error))
-                    faults += 1
-        time_stubs = [entry for entry in logged
-                      if os.path.basename(entry[0]).lower() == "rdcn95.sys"]
-        if len(time_stubs) != int(with_ndis):
-            print("  FAIL RDCN95.SYS must be packed once and only with DESKTOP NDIS")
+        if not files:
+            print("  no File commands in the compile log")
             faults += 1
-        if with_ndis:
-            try:
-                ndis95_time_payload(build, data)
-            except (OSError, ValueError) as error:
-                print("  FAIL " + str(error))
-                faults += 1
-        if set(WKN6_DEFINES) <= set(defines):
-            try:
-                wkn6_release_payloads(build, data)
-            except (OSError, ValueError) as error:
-                print("  FAIL " + str(error))
-                faults += 1
-        # The approximate WDM section is the desktop installer's alone.
-        if script == "desktop.nsi":
-            options = approximate_option(log, data[0] if data else b"")
-            options += maximum_level_options(log, "-DWITH_NDIS" in defines)
-            options += wpa_section(log, "-DWITH_WPA" in defines)
-            for fault in options:
-                print("  FAIL " + fault)
-                faults += 1
+            continue
+        try:
+            wdm600_cng_payload(build, data)
+        except (OSError, ValueError) as error:
+            print("  FAIL " + str(error))
+            faults += 1
+        for fault in (approximate_option(log, data[0]) + maximum_level_options(log)
+                      + wks600_payloads(log, script, build)):
+            print("  FAIL " + fault)
+            faults += 1
         # The first File line's block: the first one that holds its built file.
         start = None
         first_name, first_size = os.path.basename(files[0][0]).lower(), int(files[0][3])
@@ -3522,7 +2499,6 @@ def check_variants(makensis, build, scratch):
         at = start
         matched = 0
         packed = {}
-        wkn6_data = []
         for source_path, oname, compressed, usize, scope, path in files:
             src, usize = os.path.basename(source_path), int(usize)
             name = oname or src
@@ -3531,9 +2507,7 @@ def check_variants(makensis, build, scratch):
                 exact = wks600_payload_source(source_path, oname, scope, path, script, build)
             except ValueError:
                 exact = None  # Already reported by wks600_payloads.
-            if exact is None:
-                exact = expected.get((src.lower(), name.lower()))
-            else:
+            if exact is not None:
                 # Identical basenames in the two architecture folders are distinct inputs.
                 key = (exact, usize)
             if int(compressed) == 0:
@@ -3570,8 +2544,6 @@ def check_variants(makensis, build, scratch):
                 continue
             block = data[at]
             at += 1
-            if src.lower() == "wkn6.sys":
-                wkn6_data.append(block)
             if len(block) != usize:
                 print("  FAIL %-24s %8d bytes, block holds %d" % (src, usize, len(block)))
                 faults += 1
@@ -3592,18 +2564,6 @@ def check_variants(makensis, build, scratch):
             packed.setdefault(key, set()).add(h)
             matched += 1
             print("  %-24s -> %-12s %8d  %s" % (src, name, usize, h))
-        with_wkn6 = bool(set(WKN6_DEFINES).intersection(defines))
-        for fault in wkn6_payload(defines, [entry[:4] for entry in files], wkn6_data, build, log):
-            print("  FAIL " + fault)
-            faults += 1
-        if script == "wpasetup.nsi":
-            for fault in wkn6_cleanup_calls(log, with_wkn6) + wkn6_kmdf_payload([entry[:4] for entry in files]):
-                print("  FAIL " + fault)
-                faults += 1
-            ndis_section = 'Section: "NDIS 6.20 (Windows 7)" ->(SecNdis620)'
-            if (ndis_section in log) != with_wkn6:
-                print("  FAIL the child NDIS 6.20 offer must follow its payload")
-                faults += 1
         tail = len(data) - at
         if tail == 0:
             print("  no data block after the last File: the uninstaller is missing")
@@ -3622,7 +2582,7 @@ def check_variants(makensis, build, scratch):
 def dummy_kmdf98_nsh():
     """A syntactically complete KMDF98.NSH for the dummy compile."""
     lines = ["!define KMDF98_BUILD K0000000"]
-    for short in ("LDR", "LIB", "PROV", "VXD"):
+    for short in ("LDR", "LIB", "VXD"):
         lines += ["!define KMDF98_%s_SIZE 1" % short, "!define KMDF98_%s_SHA %s" % (short, "0" * 64)]
     for short in ("LDR", "LIB"):
         lines += ["!define KMDF98_%s_ENTRY 4096" % short, "!define KMDF98_%s_IMAGE 8192" % short]
@@ -3632,8 +2592,8 @@ def dummy_kmdf98_nsh():
 def dummy_inputs(build):
     """Stand-ins for absent programs and drivers; never claim a release build."""
     names = set(WKS600_INPUTS)
-    for script in ("desktop.nsi", "wpasetup.nsi", "setup_kmdf.nsh"):
-        text = open(os.path.join(HERE, script), encoding="ascii").read()
+    for script in ("desktop.nsi", "setup_kmdf.nsh"):
+        text = Path(HERE, script).read_text(encoding="ascii")
         names.update(re.findall(r'"\.\./build/([^"$]+)"', text))
     for prefix, ext in (("NT3/", "SYS"), ("", "386")):
         names.update(prefix + stem + "." + ext
@@ -3655,14 +2615,6 @@ def dummy_inputs(build):
         names.update("detect/WKD%05d.SYS" % e["detect"] for e in wkw120list.names() if e["detect"])
         names.update("detect/WKD%05d.SYS" % number for number in detector_numbers())
         patterns.discard("detect/WKD*.SYS")
-    if "N51/detect/WKD*.SYS" in patterns:
-        sys.path.insert(0, HERE)
-        try:
-            from wkn51list import detector_numbers
-        finally:
-            sys.path.pop(0)
-        names.update("N51/detect/WKD%05d.SYS" % n for n in detector_numbers())
-        patterns.discard("N51/detect/WKD*.SYS")
     if patterns:
         fail("no stand-ins for %s" % ", ".join(sorted(patterns)))
     for name in sorted(names):
@@ -3675,34 +2627,17 @@ def dummy_inputs(build):
                 f.write(dummy_kmdf98_nsh())
             else:
                 f.write(("dummy input " + name).encode("ascii"))
-    identities = [("", "RDCCNG")] + [(target, "WKN6") for target in WKN6_TARGETS]
-    identities += [("WKN6XP", name) for name in ("WDFLDR", "WDF01000")]
-    for target, name in identities:
-        folder = os.path.join(build, target)
-        if name in ("WKN6", "RDCCNG"):
-            with open(os.path.join(folder, name + ".SYS"), "rb") as f:
-                data = f.read()
-        else:
-            with open(os.path.join(build, {"WDFLDR": "WDFLDR.SYS",
-                                           "WDF01000": "kmdf/x86/WDF01000.SYS"}[name]), "rb") as f:
-                data = f.read()
-        with open(os.path.join(folder, name + ".ID"), "w", encoding="ascii") as f:
-            f.write("%d:%s" % (len(data), hashlib.sha256(data).hexdigest().upper()))
+    data = Path(build, "RDCCNG.SYS").read_bytes()
+    Path(build, "RDCCNG.ID").write_text(
+        "%d:%s" % (len(data), hashlib.sha256(data).hexdigest().upper()), encoding="ascii")
 
 
 def main(argv):
     makensis = "makensis"
     build = os.path.join(SRC, "build")
-    if argv[1:] == ["--wkn6-identities"]:
-        try:
-            for target in WKN6_TARGETS:
-                wkn6_identity(build, target)
-        except (OSError, ValueError) as error:
-            fail(str(error))
-        return 0
     scratch = None
     keep = False
-    dummy = inputs_only = False
+    dummy = inputs_only = no_amd64 = False
     args = argv[1:]
     while args:
         a = args.pop(0)
@@ -3716,17 +2651,21 @@ def main(argv):
             dummy = True
         elif a == "--wks600-inputs":
             inputs_only = True
+        elif a == "--no-amd64":
+            no_amd64 = True
         elif a == "--keep":
             keep = True
         else:
             print("usage: python3 installer/check_nsis.py [--makensis PATH] [--build DIR] "
-                  "[--scratch DIR] [--keep] [--dummy | --wks600-inputs]")
+                  "[--scratch DIR] [--keep] [--dummy | --wks600-inputs [--no-amd64]]")
             return 2
     build = os.path.abspath(build)
     if dummy and inputs_only:
         fail("--dummy and --wks600-inputs cannot be used together")
+    if no_amd64 and not inputs_only:
+        fail("--no-amd64 requires --wks600-inputs")
     if not dummy:
-        problems = wks600_input_problems(build)
+        problems = wks600_input_problems(build, no_amd64)
         if problems:
             fail("\n".join(problems))
     if inputs_only:
@@ -3740,7 +2679,7 @@ def main(argv):
         if dummy:
             build = os.path.join(scratch, "dummy")
             dummy_inputs(build)
-        return check(makensis, build, scratch)
+        return check(makensis, build, scratch, dummy)
     finally:
         if not keep:
             cleanup(scratch)

@@ -13,7 +13,6 @@
 #include "../include/wk_boot.h"
 #include "../include/wkhostinv.h"
 #include "../include/wkhoststor.h"
-#include "../include/wk_diag_table.h"
 
 VOID WhXpVersionInit(VOID);
 VOID WhXpIdentityInit(VOID);
@@ -32,8 +31,6 @@ typedef char WhEventCodeHolds[(WH_IOCTL_EVENTS ==
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x910, METHOD_BUFFERED, FILE_READ_ACCESS)) ? 1 : -1];
 typedef char WhEventLevelCodeHolds[(WH_IOCTL_EVENTS_LEVEL ==
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x911, METHOD_BUFFERED, FILE_WRITE_ACCESS)) ? 1 : -1];
-typedef char WhDiagCodeHolds[(WH_IOCTL_NDIS_SNAPSHOT ==
-    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x912, METHOD_BUFFERED, FILE_READ_ACCESS)) ? 1 : -1];
 #define WH_SAVED_LOG 16384
 typedef char WhNodeCodesHold[(
     WH_IOCTL_REMOVE == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x905, METHOD_BUFFERED, FILE_WRITE_ACCESS) &&
@@ -50,7 +47,6 @@ typedef char WhKmdfRegistryCodeHolds[(WH_IOCTL_KMDF_REGISTRY ==
 typedef char WhBootCodesHold[(WK_BOOT_IOCTL_IMAGE == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90A, METHOD_NEITHER, FILE_ANY_ACCESS) &&
                               WK_BOOT_IOCTL_HOST == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90B, METHOD_BUFFERED, FILE_ANY_ACCESS)) ? 1 : -1];
 ULONG WhKernel2SelfTest(void);
-VOID WhNdisEntryResult(PDRIVER_OBJECT object, NTSTATUS status);
 VOID WhXpDebuggerInit(VOID);
 void WhAffinityInit(void);
 void WhWdm600Init(void);
@@ -128,10 +124,7 @@ static void hostEventStore(volatile ULONG *value, ULONG level)
 
 static void hostEventLost(volatile ULONG *value)
 {
-    __asm {
-        mov ecx, value
-        lock inc dword ptr [ecx]
-    }
+    (void)WhInterlockedFetchAdd((volatile LONG *)value, 1);
 }
 
 static void hostEventMirror(const char *line, ULONG bytes)
@@ -377,7 +370,7 @@ static NTSTATUS systemStartThread(PKSTART_ROUTINE routine, PVOID argument)
 
 static void systemRelease(WH_SYSTEM_POST *request)
 {
-    if (WK_ADD_FETCH(&request->Parties, -1) == 0) {
+    if (WhInterlockedAdd(&request->Parties, -1) == 0) {
         if (request->Destroy) request->Destroy(request);
         WhFree(request);
     }
@@ -459,7 +452,7 @@ static NTSTATUS systemPost(WH_SYSTEM_POST *request, const WH_SYSTEM_BOUND *bound
     timeout = systemTimeout(bound, &relative);
     if (timeout && !timeout->QuadPart) return STATUS_TIMEOUT;
     KeInitializeEvent(&request->Done, NotificationEvent, FALSE);
-    WK_ADD_FETCH(&request->Parties, 1);
+    WhInterlockedAdd(&request->Parties, 1);
     KeAcquireSpinLock(&systemPostLock, &old);
     InsertTailList(&systemRequests, &request->Link);
     KeReleaseSpinLock(&systemPostLock, old);
@@ -786,51 +779,6 @@ static void kmdfRegistryCreate(PIRP irp, PIO_STACK_LOCATION s);
 static NTSTATUS kmdfRegistryControl(PIRP irp, PIO_STACK_LOCATION s);
 static NTSTATUS kmdfRegistryRelease(PFILE_OBJECT file, BOOLEAN cleanup);
 
-static WK_DIAG_TABLE diagTable;
-static KSPIN_LOCK diagLock;
-
-/* Windows 2000 DDK ndis.h query/set/completion contracts and NT 4.0
- * DDK ntddk.h spin locks. Resident publication may run at <= DISPATCH_LEVEL.
- * Lock order is producer lock, then the snapshot table lock. */
-VOID NTAPI WhNdisDiagPublish(ULONG operation, WK_DIAG_TICKET *ticket,
-    const WK_DIAG_ROW *row, ULONG refreshTick)
-{
-    KIRQL old;
-    KeAcquireSpinLock(&diagLock, &old);
-    WkDiagPublish(&diagTable, operation, ticket, row, refreshTick);
-    KeReleaseSpinLock(&diagLock, old);
-}
-
-static ULONG diagNow(void)
-{
-    LARGE_INTEGER ticks;
-    /* Same InterruptTime source as WKNDIS6's NdisGetSystemUpTimeEx.
-     * NT 4.0 DDK ntddk.h tick and increment primitives. */
-    KeQueryTickCount(&ticks);
-    return (ULONG)WkDiagMilliseconds((ULONGLONG)ticks.QuadPart * KeQueryTimeIncrement());
-}
-
-/* PASSIVE_LEVEL. NT 4.0 DDK ntddk.h IRP and IO_STACK_LOCATION, and
- * DDK Defining I/O Control Codes and Buffer Descriptions for I/O
- * Control Codes: FILE_READ_ACCESS gates this METHOD_BUFFERED request. */
-static NTSTATUS diagControl(PIRP irp, PIO_STACK_LOCATION sp)
-{
-    PVOID buffer = irp->AssociatedIrp.SystemBuffer;
-    KIRQL old;
-    int result;
-    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
-    if (irp->RequestorMode != UserMode || !sp->FileObject) return STATUS_ACCESS_DENIED;
-    KeAcquireSpinLock(&diagLock, &old);
-    result = WkDiagFill(&diagTable, 0, diagNow(), buffer,
-        sp->Parameters.DeviceIoControl.InputBufferLength, buffer,
-        sp->Parameters.DeviceIoControl.OutputBufferLength);
-    KeReleaseSpinLock(&diagLock, old);
-    if (result == WK_DIAG_SHORT) return STATUS_BUFFER_TOO_SMALL;
-    if (result != WK_DIAG_OK) return STATUS_INVALID_PARAMETER;
-    irp->IoStatus.Information = sizeof(WK_DIAG_REPLY);
-    return STATUS_SUCCESS;
-}
-
 static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
 {
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
@@ -842,9 +790,6 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
         switch (s->Parameters.DeviceIoControl.IoControlCode) {
         case WH_IOCTL_LOG:
             irp->IoStatus.Information = WhLogCopy(irp->AssociatedIrp.SystemBuffer, out);
-            break;
-        case WH_IOCTL_NDIS_SNAPSHOT:
-            status = diagControl(irp, s);
             break;
         case WH_IOCTL_EVENTS:
         case WH_IOCTL_EVENTS_LEVEL: {
@@ -1061,7 +1006,6 @@ static NTSTATUS loadGeneration(WH_DRIVER *driver, HANDLE key, PCWSTR value, BOOL
     status = STATUS_UNSUCCESSFUL;
     __try {
         status = WhXpRunDriverEntry(entry, driver->Object, &driver->RegistryPath);
-        WhNdisEntryResult(driver->Object, status);
         WhLog("host: %S DriverEntry -> %x\n", driver->Service, status);
         returned = TRUE;
     } __finally {
@@ -2387,7 +2331,6 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     NTSTATUS status;
     WhHostDriver = driver;
     KeInitializeSpinLock(&WhGlobalLock);
-    KeInitializeSpinLock(&diagLock);
     WhHostRegistryPath.Length = registryPath->Length;
     WhHostRegistryPath.MaximumLength = registryPath->Length + 2;
     WhHostRegistryPath.Buffer = WhAlloc(NonPagedPool, WhHostRegistryPath.MaximumLength);
@@ -2512,6 +2455,12 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
 {
     NTSTATUS status;
     hostEventInit(registryPath);
+    /* Reference counts and lock protocols used by startup have no failure return. */
+    if (!WhInterlockedInit()) {
+        status = STATUS_NOT_SUPPORTED;
+        WkEvLogEvent(WK_EVLOG_HOST, WK_EVLOG_FAIL, WK_EVLOG_ERROR, 1, (ULONG)status, 0, 0, 0);
+        return status;
+    }
     KeInitializeEvent(&hostNewLock, SynchronizationEvent, FALSE);
     hostNewOwner = KeGetCurrentThread();
     __try {

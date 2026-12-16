@@ -391,15 +391,6 @@ VOID WhReleaseDetectionClaims(PDRIVER_OBJECT driver, PDEVICE_OBJECT device);
 NTSTATUS WhReportHostedUsage(PUNICODE_STRING className, PDRIVER_OBJECT driver, PDRIVER_OBJECT real,
     PCM_RESOURCE_LIST driverList, ULONG driverSize, PDEVICE_OBJECT device,
     PCM_RESOURCE_LIST deviceList, ULONG deviceSize, BOOLEAN override, PBOOLEAN conflict);
-/* hload.c: WKNDIS.SYS's WkNdisDeviceDeleting and WkNdisDeviceDeleted once it
- * is loaded, both or neither, else NULL; hbus.c asks the first for a token
- * before deleting a hosted device, while its address is still its own, and
- * gives a token it got to the second once the deletion is done (record
- * 0030, section 3.4f). */
-typedef PVOID (NTAPI *WH_DEVICE_DELETING)(PDEVICE_OBJECT device);
-typedef VOID (NTAPI *WH_DEVICE_DELETED)(PVOID token);
-extern WH_DEVICE_DELETING WhNdisDeviceDeleting;
-extern WH_DEVICE_DELETED WhNdisDeviceDeleted;
 NTSTATUS NTAPI WhInvalidRequest(PDEVICE_OBJECT device, PIRP irp);
 ULONG WhMajorFunctions(PDRIVER_OBJECT object);
 extern PDRIVER_OBJECT WhBusDriver;
@@ -572,6 +563,7 @@ volatile ULONG *WhX86Table(ULONG dir);
 void WhX86Invalidate(ULONG address);
 void WhX86Init(void);
 BOOLEAN WhX86PageCache(void);
+BOOLEAN WhInterlockedInit(void);
 BOOLEAN WhInterlockedSupported(void);
 LONG WhInterlockedFetchAdd(volatile LONG *v, LONG x);           /* CPU-selected: a 386 too */
 LONG WhInterlockedCompareExchange(volatile LONG *v, LONG x, LONG c);

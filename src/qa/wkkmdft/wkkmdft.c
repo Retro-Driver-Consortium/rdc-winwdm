@@ -61,6 +61,49 @@ static ULONG wkkPrint(const char *format, ...)
 #define DbgPrint wkkPrint
 #endif
 
+#if defined(WKK_PNP) && defined(WKK_E9_SUMMARY)
+/* The x86 WDK declaration imports WRITE_PORT_UCHAR from the HAL.
+ * Use the compiler's port instruction for the 9x test fixture. */
+void __cdecl __outbyte(unsigned short port, unsigned char value);
+#pragma intrinsic(__outbyte)
+#undef WRITE_PORT_UCHAR
+#define WRITE_PORT_UCHAR(port, value) __outbyte((USHORT)(ULONG_PTR)(port), (value))
+
+static void write_e9_text(const char *text)
+{
+    while (*text)
+        WRITE_PORT_UCHAR((PUCHAR)(ULONG_PTR)0xE9, (UCHAR)*text++);
+}
+
+static void write_e9_decimal(int value)
+{
+    char digits[10];
+    char *digit = digits + sizeof(digits);
+    unsigned int magnitude = (unsigned int)value;
+
+    if (value < 0) {
+        write_e9_text("-");
+        magnitude = 0U - magnitude;
+    }
+    do {
+        *--digit = (char)('0' + magnitude % 10);
+        magnitude /= 10;
+    } while (magnitude);
+    while (digit != digits + sizeof(digits))
+        WRITE_PORT_UCHAR((PUCHAR)(ULONG_PTR)0xE9, (UCHAR)*digit++);
+}
+
+static void write_e9_hex(ULONG value)
+{
+    static const char digits[] = "0123456789abcdef";
+    int shift;
+
+    for (shift = 28; shift >= 0; shift -= 4)
+        WRITE_PORT_UCHAR((PUCHAR)(ULONG_PTR)0xE9,
+            (UCHAR)digits[(value >> shift) & 0xf]);
+}
+#endif
+
 static void report(const char *name, NTSTATUS st, int ok)
 {
     if (ok)
@@ -68,6 +111,13 @@ static void report(const char *name, NTSTATUS st, int ok)
     else
         g_fail++;
     DbgPrint("KMDFT %s %s %08lx\n", name, ok ? "PASS" : "FAIL", (ULONG)st);
+#if defined(WKK_PNP) && defined(WKK_E9_SUMMARY)
+    write_e9_text("KMDFT ");
+    write_e9_text(name);
+    write_e9_text(ok ? " PASS " : " FAIL ");
+    write_e9_hex((ULONG)st);
+    write_e9_text("\n");
+#endif
 }
 
 #ifdef WKK_UNWIND
@@ -113,6 +163,9 @@ static VOID EvtUnload(WDFDRIVER driver)
 {
     UNREFERENCED_PARAMETER(driver);
     DbgPrint("KMDFT UNLOAD\n");
+#if defined(WKK_PNP) && defined(WKK_E9_SUMMARY)
+    write_e9_text("KMDFT UNLOAD\n");
+#endif
     WALK("unload");
 #ifdef WKK_UNWIND
     queueHold();
@@ -264,6 +317,15 @@ static void test_version(void)
     a11 = WdfDriverIsVersionAvailable(g_driver, &p);
     DbgPrint("KMDFT version 1.9 available=%d 1.11 available=%d (built for 1.%d)\n",
         (int)a9, (int)a11, WKK_KMDF_MINOR);
+#if defined(WKK_PNP) && defined(WKK_E9_SUMMARY)
+    write_e9_text("KMDFT version 1.9 available=");
+    write_e9_decimal((int)a9);
+    write_e9_text(" 1.11 available=");
+    write_e9_decimal((int)a11);
+    write_e9_text(" (built for 1.");
+    write_e9_decimal(WKK_KMDF_MINOR);
+    write_e9_text(")\n");
+#endif
     report("version", STATUS_SUCCESS,
         a9 != FALSE && (WKK_KMDF_MINOR < 11 || a11 != FALSE));   /* the runtime decides whether 1.11 is also available: the reading judges that */
 }
@@ -507,6 +569,13 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER driver, PWDFDEVICE_INIT init)
         test_workitem();
     }
     DbgPrint("KMDFT PNP SUMMARY pass=%d fail=%d\n", g_pass, g_fail);
+#if defined(WKK_PNP) && defined(WKK_E9_SUMMARY)
+    write_e9_text("KMDFT PNP SUMMARY pass=");
+    write_e9_decimal(g_pass);
+    write_e9_text(" fail=");
+    write_e9_decimal(g_fail);
+    write_e9_text("\n");
+#endif
     return st;
 }
 #endif
@@ -854,6 +923,11 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver_object, PUNICODE_STRING reg_path)
     st = WdfDriverCreate(driver_object, reg_path, WDF_NO_OBJECT_ATTRIBUTES,
         &config, &g_driver);
     DbgPrint("KMDFT WdfDriverCreate %08lx\n", (ULONG)st);
+#if defined(WKK_PNP) && defined(WKK_E9_SUMMARY)
+    write_e9_text("KMDFT WdfDriverCreate ");
+    write_e9_hex((ULONG)st);
+    write_e9_text("\n");
+#endif
     if (!NT_SUCCESS(st))
         return st;
 
@@ -895,5 +969,12 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver_object, PUNICODE_STRING reg_path)
     }
 #endif
     DbgPrint("KMDFT SUMMARY pass=%d fail=%d\n", g_pass, g_fail);
+#if defined(WKK_PNP) && defined(WKK_E9_SUMMARY)
+    write_e9_text("KMDFT SUMMARY pass=");
+    write_e9_decimal(g_pass);
+    write_e9_text(" fail=");
+    write_e9_decimal(g_fail);
+    write_e9_text("\n");
+#endif
     return STATUS_SUCCESS;
 }

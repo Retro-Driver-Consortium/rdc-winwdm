@@ -621,6 +621,59 @@ static NTSTATUS NTAPI refuse(PWSTR name, ULONG type, PVOID data, ULONG length, P
 
 static void resetTable(RTL_QUERY_REGISTRY_TABLE *t, int n) { memset(t, 0, sizeof(*t) * n); }
 
+#include "qrv_8260.h"
+
+static void testTypedRegistry98(void)
+{
+    QUERYTABLE query = service("RtlQueryRegistryValues");
+    WRITEVALUE write = service("RtlWriteRegistryValue");
+    const ULONG types[] = { REG_NONE, REG_SZ, REG_DWORD };
+    QRV_8260 fixture, before;
+    uint32_t major = 19, minor = 10;
+    unsigned at;
+
+    win95 = FALSE;
+    CHECK(write(RTL_REGISTRY_SERVICES, u"Qrv8260", qrvMajor, REG_DWORD, &major, 4) == STATUS_SUCCESS);
+    CHECK(write(RTL_REGISTRY_SERVICES, u"Qrv8260", qrvMinor, REG_DWORD, &minor, 4) == STATUS_SUCCESS);
+    for (at = 0; at < sizeof(types) / sizeof(types[0]); ++at) {
+        NTSTATUS status;
+        qrvInit(&fixture);
+        before = fixture;
+        if (types[at] == REG_SZ)
+            CHECK(write(RTL_REGISTRY_SERVICES, u"Qrv8260", qrvName, REG_SZ, qrvPresent, sizeof(qrvPresent)) == STATUS_SUCCESS);
+        else if (types[at] == REG_DWORD)
+            CHECK(write(RTL_REGISTRY_SERVICES, u"Qrv8260", qrvName, REG_DWORD, &major, 4) == STATUS_SUCCESS);
+        status = query(RTL_REGISTRY_SERVICES, u"Qrv8260", fixture.Table, NULL, NULL);
+        qrvCheck(&fixture, &before, types[at], status);
+    }
+    /* A default of another type than the expected one is applied as given;
+     * TYPECHECK checks stored values only. */
+    {
+        uint32_t fallback = 7;
+        CHECK(write(RTL_REGISTRY_SERVICES, u"Qrv8260d", qrvMinor, REG_DWORD, &minor, 4) == STATUS_SUCCESS);
+        qrvInit(&fixture);
+        fixture.Table[1].DefaultType = 0x01000000 | REG_DWORD;
+        fixture.Table[1].DefaultData = &fallback;
+        CHECK(query(RTL_REGISTRY_SERVICES, u"Qrv8260d", fixture.Table, NULL, NULL) == STATUS_SUCCESS);
+        CHECK(fixture.Major == 7 && fixture.Minor == 10);
+    }
+    /* A typed entry with a routine and no DIRECT is checked too: a stored
+     * value of another type never reaches the routine. */
+    {
+        RTL_QUERY_REGISTRY_TABLE t[2];
+        resetTable(t, 2);
+        t[0].QueryRoutine = record;
+        t[0].Flags = 0x100;
+        t[0].Name = qrvMajor;
+        t[0].DefaultType = (ULONG)REG_SZ << 24;
+        calls = 0;
+        CHECK(query(RTL_REGISTRY_SERVICES, u"Qrv8260", t, NULL, NULL) == (NTSTATUS)0xc0000024L && calls == 0);
+        t[0].DefaultType = (ULONG)REG_DWORD << 24;
+        CHECK(query(RTL_REGISTRY_SERVICES, u"Qrv8260", t, NULL, NULL) == STATUS_SUCCESS);
+        CHECK(calls == 1 && lastType == REG_DWORD && lastLength == 4 && !memcmp(lastData, &major, 4));
+    }
+}
+
 static void testQueryTable(void)
 {
     QUERYTABLE query = service("RtlQueryRegistryValues");
@@ -2899,6 +2952,7 @@ int main(void)
     testAnsi1252();
     testVersion95();
     testRegistry95();
+    testTypedRegistry98();
     testInstanceString();
     testCallbacks();
     win95 = TRUE;

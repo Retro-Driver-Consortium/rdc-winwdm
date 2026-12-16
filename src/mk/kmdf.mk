@@ -9,7 +9,7 @@ build/kmdf_sec_test: qa/kmdf_sec_test.c qa/kmdf_sec_host.h kmdf/port/rdckmdfsec.
 
 # The auxiliary library's module list as Windows 2000 and later answer it (issue 0009).
 CHECK_TESTS += build/kmdf_aux_test build/kmdf_aux_test64
-CHECK_SELFTESTS += qa/wkwdf_owner_image_test.py
+CHECK_SELFTESTS += qa/wkwdf_owner_image_test.py qa/check_i386_test.py
 
 # Windows Python uses WK_WDK71 to find the kit. The default host-only check
 # needs neither Windows Python nor the kit. WK_WDK71 may also be passed to make.

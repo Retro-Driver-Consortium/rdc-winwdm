@@ -182,8 +182,17 @@ int main(int argc, char **argv)
             subprocess.run([str(executable), case], check=True, timeout=5)
 
 
-def selftest():
-    loader = (SRC / "kernel/vxd_loader.c").read_text(encoding="ascii")
+def selftest(loader_path=SRC / "kernel/vxd_loader.c"):
+    loader = loader_path.read_text(encoding="ascii")
+    tier = (SRC / "kernel/wdm600.c").read_text(encoding="ascii")
+    start = tier.index("const WK_RTL_EXPORT Wk95ReasonExports[]")
+    reason_exports = tier[start:tier.index("\n};", start) + 3]
+    tables = (SRC / "kernel/vxd_lookup.c").read_text(encoding="ascii")
+    compare = tables[tables.index("static char lookupLower("):tables.index("PVOID WkLoaderLookupTables(")]
+    start = tables.index("static PVOID lookup95Kernel(")
+    first = tables.index("PVOID WkLoaderLookupVersions(", start)
+    second = tables.index("/* A lower reporting ceiling", first)
+    lookup600 = tables[start:first] + tables[second:tables.index("PVOID WkLoaderLookupWdm(", second)]
     platform = (SRC / "kernel/vxd_plat31.c").read_text(encoding="ascii")
     start = platform.index("BOOLEAN WkPlat31IsWindows95(")
     predicate = platform[start:platform.index("\n}", start) + 2]
@@ -224,7 +233,11 @@ def selftest():
 #include <setjmp.h>
 #include <string.h>
 
+#ifdef __i386__
+#define NTAPI __attribute__((stdcall))
+#else
 #define NTAPI
+#endif
 #define WK_CDECL
 #define FALSE 0
 #define TRUE 1
@@ -236,6 +249,11 @@ typedef void VOID;
 typedef void *PVOID;
 typedef uint32_t ULONG;
 typedef uintptr_t ULONG_PTR;
+typedef PVOID HANDLE;
+typedef int32_t NTSTATUS;
+typedef struct { NTSTATUS Status; ULONG_PTR Information; } IO_STATUS_BLOCK, *PIO_STATUS_BLOCK;
+typedef VOID (NTAPI *PIO_APC_ROUTINE)(PVOID, PIO_STATUS_BLOCK, ULONG);
+#define STATUS_NOT_SUPPORTED ((NTSTATUS)0xc00000bbL)
 typedef unsigned char *PUCHAR;
 typedef int BOOLEAN;
 static ULONG modeledVersion;
@@ -507,11 +525,75 @@ static PVOID WkLoaderLookupWdm(const EXPORT *base, int tier, BOOLEAN hal, BOOLEA
         if (same(name, base->Name)) return base->Address;
     return NULL;
 }
-""" + lookup + r"""
+typedef EXPORT WK_RTL_EXPORT;
+#include "wdmbugreason.h"
+""" + reason_exports + "\n" + compare + lookup600 + lookup + r"""
 static PVOID lookup(ULONG vmmVersion, const char *name)
 {
     modeledVersion = vmmVersion;
     return WkLoaderLookup("ntoskrnl.exe", name);
+}
+
+static void checkBugCheckReasons(ULONG version)
+{
+    typedef BOOLEAN (NTAPI *REGISTER)(PVOID, PVOID, ULONG, PUCHAR);
+    typedef BOOLEAN (NTAPI *DEREGISTER)(PVOID);
+    const char *registration = "KeRegisterBugCheckReasonCallback";
+    const char *removal = "KeDeregisterBugCheckReasonCallback";
+    ULONG record[8] = { 0 }, empty[8] = { 0 };
+    unsigned char component[] = "probe";
+    REGISTER reg;
+    DEREGISTER dereg;
+
+    modeledLevel = 0x120;
+    assert(!lookup(version, registration) && !lookup(version, removal));
+    modeledLevel = WK_WDM_IMPLEMENTED_600;
+    reg = (REGISTER)lookup(version, registration);
+    dereg = (DEREGISTER)lookup(version, removal);
+    assert(reg && dereg);
+    assert(!reg(record, (PVOID)fpStub, 2, component));
+    assert(!dereg(record));
+    assert(!memcmp(record, empty, sizeof(record)));
+    assert(!WkLoaderLookup("hal.dll", registration));
+    assert(!WkLoaderLookup("hal.dll", removal));
+}
+
+typedef NTSTATUS (NTAPI *DEVICE_CONTROL)(HANDLE, HANDLE, PIO_APC_ROUTINE,
+    PVOID, PIO_STATUS_BLOCK, ULONG, PVOID, ULONG, PVOID, ULONG);
+_Static_assert(__builtin_types_compatible_p(__typeof__(&win95DeviceIoControlFile), DEVICE_CONTROL),
+               "Windows 95 device-control prototype");
+
+static VOID NTAPI deviceControlApc(PVOID context, PIO_STATUS_BLOCK status, ULONG reserved)
+{
+    (void)context; (void)status; (void)reserved;
+    assert(0);
+}
+
+static void checkDeviceControl(ULONG version)
+{
+    const char *name = "ZwDeviceIoControlFile";
+    IO_STATUS_BLOCK io = { 0, 7 };
+    unsigned char input = 0x12, output = 0x34;
+    DEVICE_CONTROL control;
+    unsigned i;
+    static const ULONG lowerLevels[] = { 0x100, 0x110, 0x120 };
+
+    for (i = 0; i < sizeof(lowerLevels) / sizeof(lowerLevels[0]); ++i) {
+        modeledLevel = lowerLevels[i];
+        assert(!lookup(version, name));
+    }
+    modeledLevel = WK_WDM_IMPLEMENTED_600;
+    assert(!lookup(0x030a, name));
+    assert(!lookup(0x040a, name));
+    control = (DEVICE_CONTROL)lookup(version, name);
+    assert(control);
+    assert(!WkLoaderLookup("hal.dll", name));
+    assert(control(&input, &output, deviceControlApc, &io, &io, 1, &input, 1, &output, 1)
+           == STATUS_NOT_SUPPORTED);
+    assert(io.Status == STATUS_NOT_SUPPORTED && io.Information == 0);
+    assert(input == 0x12 && output == 0x34);
+    assert(control(NULL, NULL, NULL, NULL, NULL, 0, NULL, 0, NULL, 0)
+           == STATUS_NOT_SUPPORTED);
 }
 
 static void checkClocks(ULONG version)
@@ -695,6 +777,10 @@ int main(void)
     assert(lookup(0x0400, "RtlAddRange") == (PVOID)profileRangeStub);
     assert(lookup(0x0403, "RtlAddRange") == (PVOID)profileRangeStub);
     assert(!lookup(0x040a, "RtlAddRange"));
+    checkBugCheckReasons(0x0400);
+    checkBugCheckReasons(0x0403);
+    checkDeviceControl(0x0400);
+    checkDeviceControl(0x0403);
     modeledLevel = 0;
     /* RtlCaptureStackBackTrace only with KMDF on, which only Windows 95's
      * start turns on (test_kmdf_start). */
@@ -763,8 +849,9 @@ int main(void)
         fixture = Path(directory) / "vmm_95ke.c"
         executable = fixture.with_suffix(".exe")
         fixture.write_text(source, encoding="ascii")
-        subprocess.run([*CC, *FLAGS, str(fixture), str(SRC / "host/hmathc.c"), "-o", str(executable)], check=True)
-        subprocess.run([str(executable)], check=True, timeout=5)
+        subprocess.run([*CC, *FLAGS, "-I" + str(SRC / "kernel"), str(fixture),
+                        str(SRC / "host/hmathc.c"), "-o", str(executable)], check=True, capture_output=True)
+        subprocess.run([str(executable)], cwd=directory, check=True, timeout=5, capture_output=True)
 
 
 def test_kmdf_start():
@@ -909,7 +996,12 @@ int main(void)
 
 if __name__ == "__main__":
     test_dispatcher_snapshot()
-    selftest()
+    try:
+        selftest()
+    except subprocess.CalledProcessError as error:
+        if error.stderr:
+            print(error.stderr.decode("ascii", errors="replace"), end="")
+        raise
     test_sharers()
     test_kmdf_start()
     approx = SRC / "build/vmm_approx_test"

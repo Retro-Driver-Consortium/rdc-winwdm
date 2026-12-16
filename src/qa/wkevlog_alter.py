@@ -32,7 +32,7 @@ CASES = (
      "           (level <= WK_EVLOG_WARN || level <= WkEvEnv.Load(&WkEvLevel));"),
     ("record size", HEADER, "    ULONG Args[4];", "    ULONG Args[5];"),
     ("renderer redaction scan", CORE, "    out[13] = ' ';",
-     "    if (record->Tag == WK_EVLOG_WKN6) {\n"
+     "    if (record->Tag == WK_EVLOG_W120) {\n"
      "        out[9] = 'k';\n"
      "        out[10] = 'e';\n"
      "        out[11] = 'y';\n"

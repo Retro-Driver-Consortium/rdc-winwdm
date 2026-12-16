@@ -1,8 +1,7 @@
 """Check C library calls in the Win32 sources inventoried from build_w32.py.
 
-The supplicant programs (WKWPASVC, WKWPA and RDCWPA3) and their separate
-library are outside this audit, as are the Win32 GUI editions delegated to
-build_gui.py (NT3 SETUP, INFO, UNINST and NTSVC, and QAINFO).
+The Win32 GUI editions delegated to build_gui.py (NT3 SETUP, INFO, UNINST
+and NTSVC, and QAINFO) are outside this audit.
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -126,7 +125,7 @@ def inventory(build):
     for name in ('HOSTCTL', 'WKWDFX'):
         programs[name].extend((f'qa/wkwdfx/{stem}.c', []) for stem in build.WKWDFX_C
                               if name == 'WKWDFX' or 'wkclaim' not in stem)
-    programs['WKWDFX'].append(('ndis/wkn6carrier.c', []))
+    programs['WKWDFX'].append(('kernel/wkcarrier.c', []))
     for name in ('INFCONV', 'INFCONVC'):
         programs[name].extend((f'qa/infconv/{stem}.c', []) for stem in build.INFCONV_C)
     media = {stem: (f'qa/{stem}.c', []) for stem in build.MEDIA_C}
@@ -134,8 +133,6 @@ def inventory(build):
         programs[name].extend([('qa/gate_video_client.c', []), media['camera_sample']])
     programs['WAVETEST'].extend(media[stem] for stem in ('wave_soak', 'soak_analysis'))
     programs['KE2CALL'] = [build.KE2CALL_C]
-    programs['WKN6A32'] = [build.WKN6A32_C]
-    programs['WPADET'] = [(f'wpa/{stem}.c', []) for stem in build.WPADET_C]
     programs['WDMWAVE'] = [('mmdrv/wdmwave.c', []), ('mmdrv/wavepcm.c', [])]
     return programs
 

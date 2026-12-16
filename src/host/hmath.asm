@@ -152,7 +152,7 @@ __aullshr:
 ; _chkstk, MSVC's x86 stack probe, which Vista's kernel exports and an XP
 ; or Windows 7 driver may import: the frame size in EAX; return with ESP
 ; lowered by it below the caller's ESP before the call, each page of the
-; new frame touched in order from the top, ECX kept (as src/ndis/wkn6lmath.h).
+; new frame touched in order from the top, ECX kept.
 _whChkstk:
         push    ecx
         lea     ecx, [esp+8]            ; ESP before the caller's call
@@ -164,8 +164,10 @@ _whChkstk:
         test    [eax], eax              ; touch the next page down
         jmp     .probe
 .last:  test    [ecx], eax
-        mov     eax, esp                ; the saved ECX, the return address above it
-        mov     esp, ecx
-        mov     ecx, [eax]
-        push    dword [eax+4]
+        ; Recover both values before moving ESP so an interrupt cannot
+        ; overwrite anything still needed below the new stack pointer.
+        mov     eax, [esp+4]
+        xchg    ecx, [esp]
+        mov     esp, [esp]
+        push    eax
         ret

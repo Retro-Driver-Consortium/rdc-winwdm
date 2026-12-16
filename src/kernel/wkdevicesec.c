@@ -749,6 +749,17 @@ static NTSTATUS ApplySecurity(PDEVICE_OBJECT device, const CREATION_SETTINGS *se
     status = SecInfo(settings->Sd, &defaulted, &info);
     if (!NT_SUCCESS(status))
         return status;
+#if defined(WK_DEVICESEC_KMDF) && !defined(_WIN64)
+    {
+        UNICODE_STRING capability = WK_SEC_STRING(L"WkKmdfHasNoObjectSecurity");
+        BOOLEAN (NTAPI *hasNoObjectSecurity)(void);
+
+        /* The 98-family host can create the device but cannot secure it. */
+        hasNoObjectSecurity = (BOOLEAN (NTAPI *)(void))MmGetSystemRoutineAddress(&capability);
+        if (hasNoObjectSecurity && hasNoObjectSecurity())
+            return STATUS_SUCCESS;
+    }
+#endif
     if (info & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION))
         access = WRITE_OWNER;
     if (info & DACL_SECURITY_INFORMATION)

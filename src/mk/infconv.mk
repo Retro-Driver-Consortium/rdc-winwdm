@@ -2,22 +2,23 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 CHECK_TESTS += build/infconv_test
-# The 98 SE import cells against the NDIS 5.1 resolver tables.
-CHECK_SELFTESTS += qa/drvnames_wkn51_test.py
+# The Windows 95 kernel and HAL import cells against the loader tables.
+CHECK_SELFTESTS += qa/drvnames_kernel_test.py
 # The icon of INFCONV.EXE against the drawing that makes it.
 CHECK_SELFTESTS += resources/infconvicons.py resources/setupicons.py
 
 INFCONV_CORE = qa/infconv/infconv_core.c
-INFCONV_HEADER = qa/infconv/infconv_core.h include/wkn6imports.h
+INFCONV_HEADER = qa/infconv/infconv_core.h
 INFCONV_VERSION_INPUTS = include/rdckver.h installer/kit_version.nsh
 INFCONV_VERSION_FLAG = -dWK_KIT_VERSION=$(KIT_VERSION)
-INFCONV_NAMES = qa/infconv/drvnames.h qa/hostctl_ndis6_names.h
+INFCONV_NAMES = qa/infconv/drvnames.h
 INFCONV_GENERATOR = installer/mkdrvnames.py
 INFCONV_INPUTS = $(wildcard ../scripts/imports/systems/*/*.exp) \
-    $(addprefix ../docs/testing/wdm-120-surface/,xp-step13-bindings.csv xp-surface.csv ndis51-new.csv) \
-    host/hwdm600.c host/h600pure.h host/hkernel2.c installer/wkw120list-600.txt installer/wkw120list.py \
-    kernel/vxd_hio.c kernel/vxd_obj.c kernel/vxd_sched.c \
-    kernel/wdm600.c w120/wk600nt.c ndis/wkn51.c ndis/wkn6usbd.c ndis/wkndis.def ndis/wkndis6.def \
+    $(addprefix ../docs/testing/wdm-120-surface/,xp-step13-bindings.csv xp-surface.csv) \
+    host/hwdm600.c host/h600pure.h host/hkernel.c host/hkernel2.c installer/wkw120list-600.txt installer/wkw120list.py \
+    kernel/vxd_hio.c kernel/vxd_loader.c kernel/vxd_obj.c kernel/vxd_sched.c kernel/vxd_sync.c \
+    kernel/vxd_section.c kernel/vxd_xpaccess.h kernel/wdmkmdf.c kernel/wdxpdata.h kernel/wkcngtab.c kmdf/ldr/wdfldr.def \
+    kernel/wdm600.c \
     $(addprefix kernel/,usbd.def ks.def portcls.def portcls95.def stream.def rdccng.def)
 
 build/drvnames.h: $(INFCONV_GENERATOR) $(INFCONV_INPUTS) | build
@@ -30,6 +31,10 @@ build/drvnames-checked: build/drvnames.h qa/infconv/drvnames.h
 build/infconv_test: qa/infconv_test.c $(INFCONV_CORE) rt/rtsha256.c \
         $(INFCONV_HEADER) include/rdckver.h $(INFCONV_NAMES) rt/rtsha256.h rt/wkrt.h build/drvnames-checked | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+.PHONY: check-infconv
+check-infconv: build/infconv_test
+	./build/infconv_test
 
 build/infconv_core.obj: $(INFCONV_CORE) $(INFCONV_HEADER) $(INFCONV_NAMES) rt/rtsha256.h rt/wkrt.h $(INFCONV_VERSION_INPUTS) | build
 	$(W32CC) $(RT_WARN) $(INFCONV_VERSION_FLAG) -fo=$@ $<
@@ -54,16 +59,19 @@ build/INFCONV.EXE: build/infconv.obj $(INFCONV_OBJS) $(RT32) $(RT_GUI32) qa/infc
 	$(W32_WIN) name build/INFCONV.tmp option map=build/INFCONV.map file build/infconv.obj,build/infconv_core.obj,build/infconv_win.obj library $(RT32),user32,gdi32,comdlg32
 	wrc -q -r -bt=nt -fo=build/infconv.res qa/infconv/infconv.rc
 	wrc -q -bt=nt build/infconv.res build/INFCONV.tmp
+	$(PE_NORMALISE) build/INFCONV.tmp
 	mv build/INFCONV.tmp $@
 
 build/INFCONVC.EXE: build/infconvc.obj $(INFCONV_OBJS) $(RT32) $(RT_CON32)
 	$(W32_CON) name $@ option map=build/INFCONVC.map file build/infconvc.obj,build/infconv_core.obj,build/infconv_win.obj library $(RT32)
+	$(PE_NORMALISE) $@
 
 build/infread.obj: qa/infread.c rt/wkrt.h | build
 	$(W32CC) $(RT_WARN) -fo=$@ $<
 
 build/INFREAD.EXE: build/infread.obj $(RT32) $(RT_CON32)
 	$(W32_CON) name $@ option map=build/INFREAD.map file build/infread.obj library $(RT32)
+	$(PE_NORMALISE) $@
 
 # INFREAD9.EXE, the SETUPX reading of its output on 98 SE and Me (section 12;
 # a Win16 QA program, not in the kit).
@@ -74,8 +82,9 @@ build/infread9.obj: qa/infread9.c rt/wkrt.h | build
 	$(W16CC) $(RT_WARN) -fo=$@ $<
 
 build/INFREAD9.EXE: build/infread9.obj $(RT16) $(RT_GUI16)
-	wlink system windows option quiet,nodefaultlibs,stack=8192,version=3.10,map=build/INFREAD9.map name $@ \
-	    file $(RT_GUI16),build/infread9.obj library $(RT16)
+	cd "$(@D)" && wlink system windows option quiet,nodefaultlibs,stack=8192,version=3.10,map=INFREAD9.map name "$(@F)" \
+	    file "$(patsubst $(abspath $(@D))/%,%,$(abspath $(RT_GUI16)))",infread9.obj \
+	    library "$(patsubst $(abspath $(@D))/%,%,$(abspath $(RT16)))"
 
 imports: build/INFCONV.EXE build/INFCONVC.EXE
 # The kit carries both programs (src/installer/release.py): the package builds

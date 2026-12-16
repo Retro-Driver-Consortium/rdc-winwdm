@@ -1,5 +1,5 @@
 # nt3-info.exe.allow: the imports of src/build/NT3/INFO.EXE, Info for NT 3.x's Program Manager (scripts/check-imports.py; the format in README.md here).
-# Exact import list for the plain and NDIS builds (design record 0060).
+# Exact import list for the NT 3.x Info program (design record 0060).
 # Redrafted with check-imports.py --report from the image built from source with the run time of src/rt
 # in place of Open Watcom's (design record 0023, section 6); first drafted at commit 9d06ab2.
 # Whether the systems it runs on export each name is not read by this check (README.md here).
@@ -69,6 +69,7 @@ user32.dll!GetMessageA
 user32.dll!GetSystemMetrics
 user32.dll!InvalidateRect
 user32.dll!IsDialogMessageA
+user32.dll!IsWindowEnabled
 user32.dll!LoadCursorA
 user32.dll!LoadIconA
 user32.dll!MessageBoxA

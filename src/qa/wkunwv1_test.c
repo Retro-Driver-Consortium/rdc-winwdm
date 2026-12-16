@@ -865,6 +865,19 @@ static void refusals(void)
     codes[0] = 6; codes[1] = 0x01;
     entry(begin, end, record(1, 0, 6, 0, codes, 1, NULL, 0));
     CHECK(fixStatus() == WKUNW_CODES);
+    /* The same missing operand in version 2, after a one-slot epilog descriptor. */
+    fixStart();
+    begin = simple(RET, 1, &e, &end);
+    codes[0] = 2; codes[1] = 0x16; codes[2] = 6; codes[3] = 0x01;
+    entry(begin, end, record(2, 0, 6, 0, codes, 2, NULL, 0));
+    CHECK(fixStatus() == WKUNW_CODES);
+    /* The record header fits at the end of .rdata, with no room for its counted slots. */
+    fixStart();
+    begin = simple(RET, 1, &e, &end);
+    dataAt = 0x25FC;
+    entry(begin, end, record(2, 0, 6, 0, NULL, 0, NULL, 0));
+    at(0x25FC)[2] = 1;
+    CHECK(fixStatus() == WKUNW_RANGE);
     /* a record outside the file's sections, and an unaligned one */
     fixStart();
     begin = simple(RET, 1, &e, &end);

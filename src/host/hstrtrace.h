@@ -20,16 +20,16 @@ static long WhStreamLockOverlap(WH_STREAM_LOCK_TRACE *trace, long thread, void (
     long witness = 0;
     long owner;
 
-    *count = WK_ADD_FETCH(&trace->Active, 1);
-    owner = WK_CMPXCHG(&trace->Thread, thread, 0);
+    *count = WhInterlockedAdd(&trace->Active, 1);
+    owner = WhInterlockedCompareExchange(&trace->Thread, thread, 0);
     if (!owner) {
         pause();
-        WK_CMPXCHG(&trace->Thread, 0, thread);
+        WhInterlockedCompareExchange(&trace->Thread, 0, thread);
     } else if (*count >= 2 && owner != thread && owner != -1 &&
-               WK_CMPXCHG(&trace->Thread, -1, owner) == owner) {
+               WhInterlockedCompareExchange(&trace->Thread, -1, owner) == owner) {
         witness = owner;
     }
-    WK_FETCH_ADD(&trace->Active, -1);
+    WhInterlockedFetchAdd(&trace->Active, -1);
     return witness;
 }
 

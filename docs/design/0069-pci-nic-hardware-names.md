@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Its questions are decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"); the blanket decision covers the record once an independent review agrees. The record is design only: its code waits for the providers of record 0063, steps 2, 4 and 5 (section 6).
+**Status:** proposed. Its questions are decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"); the blanket decision covers the record once an independent review agrees. The record is design only: its code waits for the providers of record 0063, steps 2, 4 and 5 (section 6). Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 **Roadmap:** 6.14 and 6.14-R (question 588, maintainers: "(b), with a design record first and QEMU's emulated adapters with their XP-era drivers, where the licences allow, and a probe of this project's own as test subjects").
 

@@ -28,7 +28,6 @@ import tempfile
 
 
 OBJDUMP = "i686-w64-mingw32-objdump"
-WPA_IMAGES = {"wkwpasvc.exe", "wkwpa.exe", "wpacheck.exe"}
 INSTRUCTION = re.compile(r"^\s*[0-9a-f]+:\s+(.*?)\s*$")
 PREFIXES = set("addr16 data16 cs ds es fs gs ss lock rep repe repne repz repnz".split())
 CONDITIONS = "a ae b be c e g ge l le na nae nb nbe nc ne ng nge nl nle no np ns nz o p pe po s z".split()
@@ -58,9 +57,7 @@ I386.add("pause")
 LATER_REGISTER = re.compile(r"\b(?:[xyz]mm\d+|mm[0-7]|cr[4-9])\b")
 
 
-STACK_SUB = re.compile(
-    r"(?:esp,\s*(0x[0-9a-f]+|[0-9]+)|\$(0x[0-9a-f]+|[0-9]+),\s*%esp)"
-)
+
 
 
 def jump_tables(data):
@@ -352,8 +349,8 @@ def masked_image(data, entries=(), index=None):
     return bytes(out), filled
 
 
-def violations(output, check_stack=False):
-    """Yield unsupported instructions and, for WPA images, unprobed frames."""
+def violations(output):
+    """Yield instructions outside the i386 instruction set."""
     member = ""
     for line in output.splitlines():
         if "file format" in line:
@@ -368,12 +365,7 @@ def violations(output, check_stack=False):
                 (parts[0] == "nop" and len(parts) > 1) or
                 LATER_REGISTER.search(" ".join(parts[1:]).split("<", 1)[0])):
             yield f"{member}: {line.strip()}"
-        elif check_stack and parts[0] == "sub":
-            stack = STACK_SUB.fullmatch(" ".join(parts[1:]))
-            if stack:
-                size = stack[1] or stack[2]
-                if int(size, 16 if size.startswith("0x") else 10) >= 0x1000:
-                    yield f"{member}: {line.strip()} (unprobed stack allocation)"
+
 
 
 def candidates(folder):
@@ -397,10 +389,8 @@ def candidates(folder):
                 # GNU PE ld uses linker major version 2, as does Watcom.
                 # Watcom's DOS stub identifies it separately.
                 file.seek(64)
-                if (pe.startswith(b"PE\0\0\x4c\x01") and
-                        (path.name.lower() in WPA_IMAGES or
-                         (pe[26:27] == b"\x02" and
-                          b"This is a Windows" not in file.read(64)))):
+                if (pe.startswith(b"PE\0\0\x4c\x01") and pe[26:27] == b"\x02"
+                        and b"This is a Windows" not in file.read(64)):
                     yield path
 
 
@@ -488,7 +478,7 @@ def check(path, objdump=None, map_path=None):
             print(f"i386 check: could not disassemble {artifact}: {detail.strip()}")
             failed = True
             continue
-        bad = list(violations(output, artifact.name.lower() in WPA_IMAGES))
+        bad = list(violations(output))
         if bad:
             print(f"i386 check: {artifact}: {len(bad)} unsupported instructions")
             for line in bad[:20]:

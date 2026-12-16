@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open, unexplained.
+**State** - Open, unexplained; removed with networking in v1.4 (record 0172).
 
 **Observed.** On Windows 95 OSR2 under QEMU, LANWIN 1.1 was installed from its own INF. The control runs used no rdc-winwdm stub. Windows did not finish loading normally. Job `n95time-w95osr2-1` came up in Safe mode. Jobs `n95time-w95osr2-2` and `n95time-w95osr2-3` returned to the Startup Menu after the failed start.
 

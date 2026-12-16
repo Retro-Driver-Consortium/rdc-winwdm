@@ -92,7 +92,7 @@ build/vmm_sched_test: qa/vmm_sched_test.c qa/wwxpdpc.c qa/wwxpsch.c kernel/vxd_s
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter-out qa/wwxpdpc.c qa/wwxpsch.c,$(filter %.c,$^)) -o $@
 build/vmm_obj_test: qa/vmm_obj_test.c kernel/vxd_obj.c kernel/wdmfmt.h kernel/wdmdpfilter.h host/hmathc.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
-build/vmm_reg_test: kernel/wdmdpfilter.h kernel/wdmfmt.h kernel/vxd_plat31.h kernel/wdmregabi.h kernel/wdmregcb.h kernel/wdmregwrap.h kernel/wdmregrtl.h kernel/wdmregroot.h kernel/wdmregstr.h qa/vmm_reg_test.c kernel/vxd_reg.c kernel/vxd_obj.c kernel/vxd_ansi.c kernel/xp1252.h kernel/vxd_version.c kernel/wdxpversion.c kernel/wdxpversion.h kernel/wdmrtl.c kernel/wkcharint.h kernel/wdmrtl.h kernel/xpuppercase.h host/hmathc.c kernel/vxd_host.h qa/vmm_reg_host/ntddk.h | build
+build/vmm_reg_test: kernel/wdmdpfilter.h kernel/wdmfmt.h kernel/vxd_plat31.h kernel/wdmregabi.h kernel/wdmregcb.h kernel/wdmregwrap.h kernel/wdmregrtl.h kernel/wdmregroot.h kernel/wdmregstr.h qa/qrv_8260.h qa/vmm_reg_test.c kernel/vxd_reg.c kernel/vxd_obj.c kernel/vxd_ansi.c kernel/xp1252.h kernel/vxd_version.c kernel/wdxpversion.c kernel/wdxpversion.h kernel/wdmrtl.c kernel/wkcharint.h kernel/wdmrtl.h kernel/xpuppercase.h host/hmathc.c kernel/vxd_host.h qa/vmm_reg_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_reg_host $(filter %.c,$^) -o $@
 CHECK_TESTS += build/vmm_section_test
 CHECK_SELFTESTS += qa/vmm_section_alter.py qa/vmm_dma_memory_alter.py
@@ -122,7 +122,7 @@ build/edu_pnp_test: qa/edu_pnp_test.c qa/edu_pnp_core.c qa/edu_pnp_core.h qa/vmm
 	$(VMM2_HOST_CC) -Iqa/vmm_pnp_host $(filter %.c,$^) -o $@
 # The gateway for Win32 programs (docs/design/0029-vmm-win32-gateway.md,
 # section 5): its release build and its WK_KIT_LOAD build.
-build/vmm_gate_test build/vmm_gate_load_test build/vmm_gate_video_test: include/wk_diag_table.h include/wk_diag_snapshot.h include/wk_evlog.h
+build/vmm_gate_test build/vmm_gate_load_test build/vmm_gate_video_test: include/wk_diag_snapshot.h include/wk_evlog.h
 
 VMM_GATE_SOURCES = qa/vmm_gate_test.c kernel/vxd_gate.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c
 VMM_GATE_HEADERS = kernel/wdmfmt.h kernel/wdmdpfilter.h kernel/wdxpreinit.h kernel/vxd_gate_video.inc qa/vmm_gate_video_test.inc qa/vmm_gate_host/ks.h qa/vmm_gate_host/ksmedia.h
@@ -161,7 +161,8 @@ build/wdmcpu_test: qa/wdmcpu_test.c kernel/wdmcpu.c kernel/wdmcpu.h | build
 	$(VMM2_HOST_CC) -DWK_CPU_STATE_TEST $(filter %.c,$^) -o $@
 # The 6.00 service object is linked into the VMM images by group_vmm.
 CHECK_TESTS += build/wdm600_test
-build/wdm600_test: qa/wdm600_test.c kernel/wdm600.c kernel/wdm600p2.h kernel/wdm600more.h qa/wdm600_host/resource.h kernel/wdmscanf.h kernel/wdm7rt.h kernel/wdmcrts.h kernel/wdmpcw.h kernel/wdmfmt.h kernel/wkw120downcase.h kernel/wdm600.h kernel/wdm600irq.h kernel/wdmrtl.h kernel/wdmsvc.h kernel/wdxpversion.c kernel/wdxpversion.h kernel/vxd_lookup.c kernel/vxd_approx.c kernel/wdmcpu.c kernel/csq.c include/wdm_csq.h qa/wdm600_host/ntddk.h qa/vmm_hio_host/ntddk.h kernel/vxd_plat31.h | build
+WDM600_TEST_INPUTS = qa/wdm600_test.c kernel/wdm600.c kernel/wdmbugreason.h kernel/wdm600p2.h kernel/wdm600more.h qa/wdm600_host/resource.h kernel/wdmscanf.h kernel/wdm7rt.h kernel/wdmcrts.h kernel/wdmpcw.h kernel/wdmfmt.h kernel/wkw120downcase.h kernel/wdm600.h kernel/wdm600irq.h kernel/wdmrtl.h kernel/wdmsvc.h kernel/wdxpversion.c kernel/wdxpversion.h kernel/vxd_lookup.c kernel/vxd_approx.c kernel/wdmcpu.c kernel/csq.c include/wdm_csq.h qa/wdm600_host/ntddk.h qa/vmm_hio_host/ntddk.h kernel/vxd_plat31.h
+build/wdm600_test: $(WDM600_TEST_INPUTS) | build
 	$(VMM2_HOST_CC) -D_NTDDK_ -include qa/wdm600_host/ntddk.h -Iqa/wdm600_host -pthread $(filter %.c,$^) -o $@
 # Portable KMDF additions and backend contracts (record 0084).
 CHECK_TESTS += build/wdmkmdf_test
@@ -174,7 +175,7 @@ build/wdmkmdf_test: qa/wdmkmdf_test.c kernel/wdmkmdf.c kernel/wdmkmdf.h kernel/w
 # declared as the WDK 7.1 and 8.1 headers declare it (qa/wdm600_host/kitcache.h),
 # so that a name the kits own fails here and not only on the build host.
 build/wdm600_test: build/wdm600_kitcache.o kernel/wdm600compat.h kernel/wdm600memory.h
-build/wdm600_kitcache.o: kernel/wdm600.c kernel/wdm600p2.h kernel/wdm600more.h qa/wdm600_host/resource.h kernel/wdm600compat.h kernel/wdm600memory.h kernel/wdmscanf.h kernel/wdm7rt.h kernel/wdmcrts.h kernel/wdmpcw.h kernel/wdmfmt.h kernel/wdm600.h qa/wdm600_host/ntddk.h qa/wdm600_host/kitcache.h | build
+build/wdm600_kitcache.o: kernel/wdm600.c kernel/wdmbugreason.h kernel/wdm600p2.h kernel/wdm600more.h qa/wdm600_host/resource.h kernel/wdm600compat.h kernel/wdm600memory.h kernel/wdmscanf.h kernel/wdm7rt.h kernel/wdmcrts.h kernel/wdmpcw.h kernel/wdmfmt.h kernel/wdm600.h qa/wdm600_host/ntddk.h qa/wdm600_host/kitcache.h | build
 	$(VMM2_HOST_CC) -D_NTDDK_ -include qa/wdm600_host/ntddk.h -include qa/wdm600_host/kitcache.h -Iqa/wdm600_host -c $< -o $@
 $(VMM2_TESTS): kernel/wdm600.h
 build/vmm_irq_test: kernel/wdm600irq.h
@@ -199,15 +200,13 @@ build/vmm_seh_test: qa/vmm_seh_test.c kernel/vxd_seh.c kernel/vxd_seh.h | build
 build/vmm_modlib_test: qa/vmm_modlib_test.c kernel/wkalias.h kernel/vxd_libinit.h kernel/vxd_kmdf.h kernel/vxd_modlib.h kernel/vxd_plat31.h kernel/vxd_host.h include/wkwdfx_ledger.h qa/vmm_reg_host/ntddk.h rt/rtsha256.c rt/rtsha256.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_reg_host $< rt/rtsha256.c -o $@
 CHECK_TESTS += build/vmm_usbd_test
-build/vmm_usbd_test: kernel/wkmoduleinfo.h kernel/wkalias.h qa/vmm_usbd_test.c kernel/usbd_legacy.c kernel/usbd_w7.c kernel/usbd_w7.h qa/usbd_w7_vectors.h kernel/vxd_lookup.c kernel/vxd_loader.c kernel/vxd_imagesection.h kernel/vxd_libinit.h rt/rtsha256.h kernel/vxd_host.h kernel/vxd_modlib.h kernel/wkpe.h kernel/wkddk.h include/wkwdfx_ledger.h qa/usbd_host/vmm/ntddk.h qa/vmm_reg_host/ntddk.h qa/usbd_host/usb.h qa/usbd_host/usbdlib.h kernel/vxd_plat31.h | build
+build/vmm_usbd_test: kernel/wkimpwalk.h kernel/wkmoduleinfo.h kernel/wkalias.h qa/vmm_usbd_test.c kernel/usbd_legacy.c kernel/usbd_w7.c kernel/usbd_w7.h qa/usbd_w7_vectors.h kernel/vxd_lookup.c kernel/vxd_loader.c kernel/vxd_imagesection.h kernel/vxd_libinit.h rt/rtsha256.h kernel/vxd_host.h kernel/vxd_modlib.h kernel/wkpe.h kernel/wkddk.h include/wkwdfx_ledger.h qa/usbd_host/vmm/ntddk.h qa/vmm_reg_host/ntddk.h qa/usbd_host/usb.h qa/usbd_host/usbdlib.h kernel/vxd_plat31.h | build
 	$(VMM2_HOST_CC) -DWK_VMM -Iqa/usbd_host/vmm -Iqa/usbd_host $(filter-out kernel/vxd_loader.c,$(filter %.c,$^)) -o $@
 
 build/vmm_file_test build/vmm_gate_test build/vmm_gate_load_test build/vmm_gate_video_test: kernel/wdmfile.h
 # One shutdown deadline and identified runtime fields (record 0040, steps 8, 10).
 CHECK_TESTS += build/wdm_shutdown_test
 CHECK_SELFTESTS += qa/vmm_entry_test.py
-# The handshake with the NDIS host's deletion records (record 0030, section 3.4f).
-CHECK_SELFTESTS += qa/vxd_ndis_report_test.py
 build/wdm_shutdown_test: qa/wdm_shutdown_test.c kernel/wdmshutdown.h host/hruntime.h kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $< -o $@
 # Rebuild users of the scheduler when its shared policy changes.

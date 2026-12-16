@@ -1,7 +1,5 @@
-/* Platform adapter for WKW120.VXD and WKN51.VXD. It passes the services
- * in wkw120vxd.asm to WkW120VxdRun at Device_Init. Each VxD loads its library
- * and detectors from its own SYSTEM subfolder, WKW120 or WKN51, under
- * the Windows folder returned by the VMM's Get_Config_Directory.
+/* Platform adapter for WKW120.VXD. VXDLDR maps the supplement and its
+ * detectors while the VxD registers the missing WDM names with NTKERN.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -11,19 +9,6 @@
 #include "wkw120vxd.h"
 #include "wkvercap.h"
 #include "wkavs9x.h"
-#if defined(WK_N51_VXD) && (!defined(WK_N51_VXD_TEST) || defined(WK_N51_DIAG_TEST))
-#define WK_N51_DIAG
-#include "wkw120vxd_types.h"
-#ifdef _MSC_VER
-typedef unsigned __int64 ULONGLONG;
-#else
-typedef unsigned long long ULONGLONG;
-#endif
-#define NTAPI WKW120_STDCALL
-#include "wk_diag_table.h"
-#undef NTAPI
-#endif
-#ifndef WK_N51_VXD
 #include "wkw120cold.h"
 #include "../rt/rtsha256.h"
 #include "wklog.h"
@@ -32,12 +17,11 @@ typedef unsigned long long ULONGLONG;
 #include "wk_diag_snapshot.h"
 #include "wk_evlog.h"
 #include "vxd_kmdf.h"
-#endif
 #include "ks_avstream_trace.h"
 #include "wkwdfx_ledger.h"
-#include "wkwdfx_image.h"
+#include "wkwdfx_layout.h"
 
-#if !defined(WK_N51_VXD) && (defined(_MSC_VER) || defined(WKW120_PLAT_TEST))
+#if defined(_MSC_VER) || defined(WKW120_PLAT_TEST)
 #define WKW120_600_PLATFORM
 #endif
 
@@ -47,11 +31,9 @@ void WK_CDECL WkW120HeapFree(void *address, unsigned long flags);
 long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file,
     unsigned long list, unsigned long flags);
 long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, unsigned long list);
-#ifndef WK_N51_VXD
 void *WK_CDECL WkW120PeldrGetEntryPoint(unsigned long module);
 unsigned long WK_CDECL WkW120MaskInterrupts(void);
 void WK_CDECL WkW120RestoreInterrupts(unsigned long flags);
-#endif
 unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name);
 long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list);
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list);
@@ -62,12 +44,10 @@ long WK_CDECL WkW120PeldrRemoveExportTable(unsigned long table, unsigned long li
 const char *WK_CDECL WkW120ConfigDirectory(void);
 unsigned long WK_CDECL WkW120VmmVersion(void);
 void WK_CDECL WkW120Debug(const char *text);
-#ifndef WK_N51_VXD
 void WK_CDECL WkW120OutDebugString(const char *text);
 void WK_CDECL WkW120DebugPort(const char *text);
 void WK_CDECL WkW120DebugPair(const char *portText, const char *ringText);
 void WK_CDECL WkW120DebugPath(const char *prefix, const char *path, const char *suffix);
-#endif
 long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *subkey, unsigned long *result);
 long WK_CDECL WkW120RegCloseKey(unsigned long key);
 long WK_CDECL WkW120RegDeleteValue(unsigned long key, const char *name);
@@ -77,32 +57,22 @@ long WK_CDECL WkW120RegSetValueEx(unsigned long key, const char *name, unsigned 
     unsigned long type, const void *data, unsigned long bytes);
 long WK_CDECL WkW120RegFlushKey(unsigned long key);
 
-#ifdef WK_N51_VXD
-/* CONFIGMG.H, CONFIGMG.INC, CFG.H and VMMREG.H (record 0080). */
-#define WKN51_CM_PROB_DEVLOADER_FAILED 2UL
-#define WKN51_DN_HAS_PROBLEM 0x400UL
-#define WKN51_CM_REGISTRY_HARDWARE 0UL
-#define WKN51_REG_SZ 1UL
 
-unsigned long WK_CDECL WkN51LocateDevNode(unsigned long *node, const char *id, unsigned long flags);
-unsigned long WK_CDECL WkN51GetParent(unsigned long *parent, unsigned long node, unsigned long flags);
-unsigned long WK_CDECL WkN51GetChild(unsigned long *child, unsigned long node, unsigned long flags);
-unsigned long WK_CDECL WkN51GetSibling(unsigned long *sibling, unsigned long node, unsigned long flags);
-unsigned long WK_CDECL WkN51GetDevNodeStatus(unsigned long *status, unsigned long *problem,
-    unsigned long node, unsigned long flags);
-unsigned long WK_CDECL WkN51ReadRegistryValue(unsigned long node, const char *subkey, const char *name,
-    unsigned long type, void *data, unsigned long *bytes, unsigned long flags);
-
-typedef struct {
-    int FirstEdition;
-    int Early;
-    unsigned long OrdinalBase;
-} WKN51_PUBLICATION;
-
-static int wkN51TablePublished, wkN51Publishing;
-static const char *wkN51PublishedLibrary;
-static void wkN51ReportDevNodes(const char *phase);
-const char *WK_CDECL WkN51ProfileString(const char *section, const char *key);
+#if defined(WK_AVS_9X)
+static int wkNameEqual(const char *a, const char *b, int fold)
+{
+    unsigned x, y;
+    do {
+        x = (unsigned char)*a++;
+        y = (unsigned char)*b++;
+        if (fold) {
+            if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
+            if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
+        }
+        if (x != y) return 0;
+    } while (x);
+    return 1;
+}
 #endif
 
 static int wkExactName(const char *a, const char *b)
@@ -120,7 +90,6 @@ static int wkExactName(const char *a, const char *b)
 #define WKW120_PELDR_UNDEFINEDIMPORT (-9L)
 #define WKW120_PELDR_UNDEFINEDDLL (-12L)
 
-#ifndef WK_N51_VXD
 #include "wdxp9xversion.h"
 #include "wdxpcmbus.h"
 #include "wdxp9xpages.h"
@@ -229,22 +198,15 @@ static int wkMarkDelete;
 static int wkKmdfOption;
 static unsigned long wkUsbdTable;
 static unsigned long wkPortClsTable;
-#endif
 
 /* The active supplement's SYSTEM subfolder, built once. */
 static char wkFolder[256];
 static int wkFolderReady;
-#ifdef WK_N51_VXD
-static char wkN51WindowsDirectory[WK_AVS_9X_CONFIG_DIRECTORY_MAX + 1];
-static char wkN51NdisLevel[8];           /* record 0119, section 4.8 */
-#else
 static char wkLogWindowsDirectory[sizeof(wkFolder) - 32 + 2];
-#endif
 #ifdef WK_AVS_9X
 static char wkAvsWindowsDirectory[sizeof(wkFolder) - 32 + 1];
 #endif
 
-#ifndef WK_N51_VXD
 /* The system's ANSI code page from the registry, 0 when it cannot be read. */
 static unsigned long wkAcp(void)
 {
@@ -261,7 +223,6 @@ static unsigned long wkAcp(void)
     WkW120RegCloseKey(key);
     return value;
 }
-#endif
 
 /* Whether the last character of the folder is a backslash. The last byte
  * is a backslash for a character of a double-byte code page whose trail
@@ -278,9 +239,7 @@ static int wkTrailingSeparator(const char *dir, unsigned long n)
     for (i = 0; i < n; ++i)
         if ((unsigned char)dir[i] >= 0x81) high = 1;
     if (!high) return 1;
-#ifndef WK_N51_VXD
     acp = wkAcp();
-#endif
     if (acp != 932 && acp != 936 && acp != 949 && acp != 950) return 1;
     for (i = 0; i < n; ) {
         unsigned char c = (unsigned char)dir[i];
@@ -308,14 +267,6 @@ static const char *wkSystemFolder(void)
     if (!dir || !dir[0]) return (const char *)0;
     while (dir[n]) ++n;
     if (n > WK_AVS_9X_CONFIG_DIRECTORY_MAX) return (const char *)0;
-#ifdef WK_N51_VXD
-    /* VMM.H marks Get_Config_Directory as VMM_ICODE. The routed
-     * callbacks can run after that service and its string are gone. */
-    {
-        unsigned long i;
-        for (i = 0; i <= n; ++i) wkN51WindowsDirectory[i] = dir[i];
-    }
-#endif
 #ifdef WK_AVS_9X
     /* Get_Config_Directory is an initialization service (VMM.H). Its bytes
      * are kept for the image routes and for the stub, which converts them
@@ -329,7 +280,6 @@ static const char *wkSystemFolder(void)
     while (*dir) *p++ = *dir++;
     if (p == wkFolder || !wkTrailingSeparator(wkFolder, (unsigned long)(p - wkFolder)))
         *p++ = '\\';
-#ifndef WK_N51_VXD
     /* Keep the Windows prefix for task time, after VMM_ICODE is gone. */
     {
         size_t i, bytes = (size_t)(p - wkFolder);
@@ -339,14 +289,9 @@ static const char *wkSystemFolder(void)
         } else
             wkLogWindowsDirectory[0] = 0;
     }
-#endif
     *p++ = 'S'; *p++ = 'Y'; *p++ = 'S'; *p++ = 'T'; *p++ = 'E'; *p++ = 'M';
     *p++ = '\\';
-#ifdef WK_N51_VXD
-    *p++ = 'W'; *p++ = 'K'; *p++ = 'N'; *p++ = '5'; *p++ = '1';
-#else
     *p++ = 'W'; *p++ = 'K'; *p++ = 'W'; *p++ = '1'; *p++ = '2'; *p++ = '0';
-#endif
     *p++ = '\\';
     *p = 0;
     wkFolderOk = 1;
@@ -414,7 +359,6 @@ static void wkDebugHex(unsigned long value)
     WkW120Debug(hex);
 }
 
-#ifndef WK_N51_VXD
 static void wkDebugPortHex(unsigned long value)
 {
     char hex[11];
@@ -714,7 +658,6 @@ failed:
     }
     WkW120Debug("WKW120: PortCls interrupt synchronization alias registration failed\r\n");
 }
-#endif
 
 static void *WK_CDECL wkAllocate(void *ctx, unsigned long bytes)
 {
@@ -728,433 +671,7 @@ static void WK_CDECL wkFree(void *ctx, void *address)
     if (address) WkW120HeapFree(address, 0);
 }
 
-#ifdef WK_N51_VXD
-#include "wkn51detect.h"
-#include <limits.h>
 
-typedef void *(WK_CDECL *WK51_LOOKUP)(unsigned, void *, const char *);
-typedef void (WKW120_STDCALL *WK51_SET_LOOKUP)(WK51_LOOKUP);
-typedef void (WKW120_STDCALL *WK51_POWER_SOURCE)(unsigned);
-static WK51_POWER_SOURCE wkN51Power;
-#ifdef WK_N51_DIAG
-static WK_DIAG_TABLE wkN51Diag, wkN51Snapshot;
-static WK_DIAG_CLOCK wkN51DiagClock;
-static int wkN51SnapshotBusy;
-unsigned WK_CDECL WkN51ProbeMask(void);
-void WK_CDECL WkN51ProbeRestore(unsigned);
-unsigned WK_CDECL WkN51ProbeCopyPageTable(unsigned page, unsigned count,
-                                        unsigned *entries, unsigned flags);
-
-/* Loader rollback, before freeing the mapped library. Preserve the
- * sequence so a retired ticket cannot name a row in the next load. */
-static void wkN51ResetDiag(void)
-{
-    unsigned flags = WkN51ProbeMask();
-    unsigned i;
-
-    wkN51TablePublished = 0;
-    wkN51DiagClock = 0;
-    wkN51Diag.Omitted = 0;
-    for (i = 0; i < WK_DIAG_ROWS; ++i) wkN51Diag.Entries[i].Generation = 0;
-    WkN51ProbeRestore(flags);
-}
-
-/* Called by resident NDIS adapters at <= DISPATCH_LEVEL (Windows 98
- * DDK ndis.h), with the producer lock held. On the uniprocessor VMM
- * this takes only the interrupt mask and retains only scalars. */
-static void WKW120_STDCALL wkN51DiagPublish(ULONG operation, WK_DIAG_TICKET *ticket,
-    const WK_DIAG_ROW *row, ULONG refreshTick)
-{
-    unsigned flags = WkN51ProbeMask();
-    if (wkN51DiagClock)
-        WkDiagPublish(&wkN51Diag, operation, ticket, row, refreshTick);
-    WkN51ProbeRestore(flags);
-}
-#endif
-static void wkN51Log(const char *message, const char *name);
-static void *wkN51RemovalListen(void *listener, unsigned long node);
-static unsigned long wkN51RouteDevNode(void *pdo, const char *listener);
-static int wkN51SeRegistration, wkN51InitComplete;
-static void wkN51DropRouteDevNode(unsigned long node);
-unsigned long WK_CDECL WkN51PdoToDevNode(void *pdo);
-
-typedef struct {
-    unsigned char AcLine, BatteryFlag, BatteryPercent, Reserved;
-    unsigned long BatteryLife, BatteryFullLife;
-} WK51_VPOWER_STATUS;
-int WK_CDECL WkN51GetPowerStatus(WK51_VPOWER_STATUS *status);
-long WK_CDECL WkN51RegisterPower(long (WK_CDECL *handler)(unsigned long, unsigned long),
-    unsigned long priority);
-int WK_CDECL WkW120VpowerdService(unsigned long service);
-static enum {
-    WKN51_POWER_UNTRIED,
-    WKN51_POWER_RETRY,
-    WKN51_POWER_DONE
-} wkN51PowerState;
-
-/* Windows 98 DDK VPOWERD.INC and Me DDK vpowerd.h: only the power
- * status change callback reports the state of the AC line. */
-static long WK_CDECL wkN51PowerEvent(unsigned long function, unsigned long flags)
-{
-    WK51_VPOWER_STATUS status;
-    (void)flags;
-    if (function == 7 && wkN51Power && WkN51GetPowerStatus(&status) && status.AcLine <= 1)
-        wkN51Power(status.AcLine);
-    return 0;  /* PR_SUCCESS: never veto a power transition */
-}
-
-/* A system set up without APM or ACPI loads no VPOWERD, and APM shares
- * its device ID; an int 20h link to an absent device or service stops the
- * boot (docs/issues/0010). Both services are checked before either is
- * called. VPOWERD may finish its Device_Init after this VxD's, so an
- * absent answer at Device_Init is asked again once at Init_Complete. */
-static void wkN51TryPowerRegistration(int retry)
-{
-    wkN51PowerState = WKN51_POWER_DONE;
-    if (!wkN51Power) return;
-    if (!WkW120VpowerdService(0x0a) || !WkW120VpowerdService(0x0c)) {
-        if (!retry) {
-            wkN51PowerState = WKN51_POWER_RETRY;
-            return;
-        }
-        wkN51Log("VPOWERD power services unavailable, no AC line reports for: ",
-            wkN51PublishedLibrary ? wkN51PublishedLibrary : "the library");
-        return;
-    }
-    wkN51PowerEvent(7, 0);
-    if (WkN51RegisterPower(wkN51PowerEvent, 0x80000000UL) != 0)
-        wkN51Log("could not register power callback: ",
-            wkN51PublishedLibrary ? wkN51PublishedLibrary : "the library");
-}
-
-static size_t wkN51LoaderValue(const unsigned char *p, unsigned bytes)
-{
-    size_t value = 0;
-    while (bytes) value = (value << 8) | p[--bytes];
-    return value;
-}
-
-/* VXDLDR.H exposes HPEMODULE without a bounds query. The 98 SE and Me
- * VXDLDR _PELDR_GetProcAddress checks its result against the live handle's
- * section table: pointer at 21h, count at 3Ch, records of 14h bytes with
- * linear base and byte count at offsets 0 and 4 (the 98 first-edition
- * VXDLDR.VXD has the same instruction sequence). Use the containing section
- * because separately loaded sections need not form one contiguous image.
- * The handle comes from LoadModuleEx with KEEP_INIT and stays referenced.
- */
-static size_t wkN51SectionBytes(const unsigned char *module, size_t address)
-{
-    const unsigned char *section;
-    unsigned count;
-    if (!module || !address) return 0;
-    section = (const unsigned char *)wkN51LoaderValue(module + 0x21, sizeof(size_t));
-    count = (unsigned)wkN51LoaderValue(module + 0x3c, 4);
-    if (!section) return 0;
-    for (; count; --count, section += 0x14) {
-        size_t base = wkN51LoaderValue(section, 4);
-        size_t length = wkN51LoaderValue(section + 4, 4);
-        if (base && address >= base && address - base < length)
-            return length - (address - base);
-    }
-    return 0;
-}
-
-static unsigned wkN51RouteThreadTable(unsigned long module,
-    const WKW120_ROUTE_THREAD_TABLE_V1 **table)
-{
-    WKW120_ROUTE_THREAD_QUERY_FN query;
-    const WKW120_ROUTE_THREAD_TABLE_V1 *candidate = 0;
-    unsigned result;
-
-    *table = 0;
-    query = module ? (WKW120_ROUTE_THREAD_QUERY_FN)WkW120PeldrGetProcAddress(
-        module, WKW120_ROUTE_THREAD_QUERY, 0) : 0;
-    if (!query)
-        return WKW120_ROUTE_THREAD_UNAVAILABLE;
-    result = query(&candidate);
-    if (result != WKW120_ROUTE_THREAD_READY)
-        return result;
-    if (!candidate || candidate->Size != sizeof(*candidate) ||
-        !candidate->CreateOwned || !candidate->NewOwner)
-        return WKW120_ROUTE_THREAD_NOT_READY;
-#define WKW120_ROUTE_THREAD_REQUIRE(name) \
-    if (!candidate->name) return WKW120_ROUTE_THREAD_NOT_READY;
-    WKW120_THREAD_NAMES(WKW120_ROUTE_THREAD_REQUIRE)
-#undef WKW120_ROUTE_THREAD_REQUIRE
-    *table = candidate;
-    return WKW120_ROUTE_THREAD_READY;
-}
-
-static int wkN51SeNameAbsent(const char *name);
-
-static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *name)
-{
-    const char *dir;
-    char path[300], *end = path;
-    unsigned long handle = (unsigned long)(size_t)lease;
-    void **iat;
-    long rc;
-    switch (operation) {
-    case WK51_ROUTE_THREAD_TABLE_V1:
-        if (!lease) return 0;
-        handle = WkW120PeldrGetModuleHandle(WKW120_SUPPLEMENT);
-        return (void *)(size_t)wkN51RouteThreadTable(handle, lease);
-    case WK51_ROUTE_THREAD_STOPPING_V1: {
-        const WKW120_ROUTE_THREAD_TABLE_V1 *table;
-        handle = WkW120PeldrGetModuleHandle(WKW120_SUPPLEMENT);
-        if (wkN51RouteThreadTable(handle, &table) != WKW120_ROUTE_THREAD_READY)
-            return 0;
-        return WkW120PeldrGetProcAddress(handle, WKW120_ROUTE_THREAD_STOPPING, 0);
-    }
-    case WK51_KMDF_ADOPTED_ENTRY_V1:
-        /* The registered WKW120 supplement owns this export for the boot. */
-        handle = WkW120PeldrGetModuleHandle(WKW120_SUPPLEMENT);
-        return handle ? WkW120PeldrGetProcAddress(handle, WKW120_KMDF_ADOPTED_ENTRY, 0) : 0;
-    case WK51_NATIVE_DIRECTORY:
-        return wkN51WindowsDirectory[0] ? wkN51WindowsDirectory : 0;
-    case WK51_NATIVE_OPEN:
-        dir = wkN51WindowsDirectory;
-        if (!dir || !*dir || !name || !*name) return 0;
-        while (*dir && end < path + sizeof(path) - 1) *end++ = *dir++;
-        if (*dir || end > path + sizeof(path) - 9) return 0;
-        if (end[-1] != '\\') *end++ = '\\';
-        for (dir = "SYSTEM\\"; *dir; ++dir) *end++ = *dir;
-        while (*name && end < path + sizeof(path) - 1) *end++ = *name++;
-        if (*name) return 0;
-        *end = 0;
-        wkN51Log("companion file: ", path);
-        rc = WkW120PeldrLoadModuleEx(&handle, path, 0, WKW120_PELDR_KEEP_INIT);
-        if (rc || !handle) {
-            static const char digits[] = "0123456789abcdef";
-            char status[9];
-            unsigned i;
-            for (i = 0; i < sizeof(status) - 1; ++i)
-                status[i] = digits[((unsigned long)rc >> (28 - i * 4)) & 15];
-            status[i] = 0;
-            wkN51Log("companion loader status: ", status);
-            return 0;
-        }
-        return (void *)(size_t)handle;
-    case WK51_IMAGE_START:
-        return handle ? WkW120PeldrGetProcAddress(handle, "WkN51ImageStart", 0) : 0;
-    case WK51_IMAGE_END:
-        return handle ? WkW120PeldrGetProcAddress(handle, "WkN51ImageEnd", 0) : 0;
-    case WK51_IMAGE_SECTION_BYTES:
-        return (void *)wkN51SectionBytes(lease, (size_t)name);
-    case WK51_NATIVE_FIND:
-        if (!handle || !name) return 0;
-        iat = WkW120PeldrGetProcAddress(handle, name, 0);
-        return iat ? *iat : 0;
-    case WK51_NATIVE_CLOSE:
-        if (handle) WkW120PeldrFreeModule(handle, 0);
-        return 0;
-    case WK51_NDIS_LEVEL:
-        return wkN51NdisLevel[0] ? wkN51NdisLevel : 0;
-    case WK51_PDO_DEVNODE:
-        return lease ? (void *)(size_t)WkN51PdoToDevNode(lease) : 0;
-    case WK51_REMOVAL_LISTEN:
-        return wkN51RemovalListen(lease, (unsigned long)(size_t)name);
-    case WK51_ROUTE_DEVNODE_ADD:
-        return (void *)(size_t)wkN51RouteDevNode(lease, 0);
-    case WK51_SE_REGISTRATION:
-        return (void *)(size_t)(wkN51SeRegistration ? 1 + wkN51InitComplete : 0);
-    case WK51_SE_NDIS_ABSENT:
-        return wkN51SeNameAbsent(name) ? (void *)1 : 0;
-    case WK51_SE_ROUTE_DEVNODE_ADD:
-        return wkN51SeRegistration && name ? (void *)(size_t)wkN51RouteDevNode(lease, name) : 0;
-    case WK51_ROUTE_DEVNODE_REMOVE:
-        wkN51DropRouteDevNode((unsigned long)(size_t)lease);
-        return 0;
-    }
-    return 0;
-}
-
-static signed char wkN51Detection[WKN51_DETECTOR_COUNT];
-
-static unsigned wkN51SeAbsent;
-
-static int wkN51FeSeDetector(unsigned detector)
-{
-    return detector >= WKN51_FE_SE_FIRST && detector < WKN51_FE_SE_FIRST + WKN51_FE_SE_COUNT;
-}
-
-static int wkN51SeNameAbsent(const char *name)
-{
-    const WKW120_ENTRY *entry = &WkW120Entries[0];
-    unsigned i;
-    if (!name || !wkN51SeRegistration) return 0;
-    for (i = 0; i < entry->Count; ++i) {
-        unsigned detector = entry->Names[i].Detect;
-        if (wkN51FeSeDetector(detector) && wkExactName(entry->Names[i].Name, name))
-            return (wkN51SeAbsent & (1u << (detector - WKN51_FE_SE_FIRST))) != 0;
-    }
-    return 0;
-}
-
-static long wkReadDetection(unsigned short number);
-
-static void wkN51Log(const char *message, const char *name)
-{
-    WkW120Debug("WKN51: ");
-    WkW120Debug(message);
-    WkW120Debug(name);
-    WkW120Debug("\r\n");
-}
-
-/* Capture every answer before loading a library that the core can
- * register. Unknown is fatal for this table, including its platform gate. */
-static int wkN51Prepare(WKW120_ENTRY *entry, int *firstEdition)
-{
-    long native = wkReadDetection(WKN51_NATIVE_NDIS);
-    long safe;
-    unsigned short i;
-    if (native < 0) {
-        wkN51Log("native gate could not be determined: ", "NdisMRegisterDevice");
-        return 0;
-    }
-    safe = wkReadDetection(WKN51_SAFE_QUERY);
-    if (safe < 0) {
-        wkN51Log("detector failed: ", "NdisQueryBufferSafe");
-        return 0;
-    }
-    if (!native) {
-        long miniport = wkReadDetection(WKN50_MINIPORT);
-        long imDevice = wkReadDetection(WKN50_IM_DEVICE);
-        if (miniport < 0 || imDevice < 0) {
-            wkN51Log("detector failed (could not be determined): ",
-                miniport < 0 ? "NdisMRegisterMiniport" : "NdisIMRegisterDevice");
-            return 0;
-        }
-        if (!miniport || !imDevice) {
-            wkN51Log("native gate absent: ", !miniport ? "NdisMRegisterMiniport" : "NdisIMRegisterDevice");
-            return 0;
-        }
-        if (safe) {
-            wkN51Log("unexpected native gate present: ", "NdisQueryBufferSafe");
-            return 0;
-        }
-        *entry = WkN50Entry;
-        *firstEdition = 1;
-    } else if (safe) {
-        entry->Library = "WKN51M.SYS";
-    }
-    if (*firstEdition) {
-        const WKW120_ENTRY *const companions[] = { &WkN50KernelEntry, &WkN50HalEntry };
-        unsigned k;
-        for (k = 0; k < sizeof(companions) / sizeof(companions[0]); ++k) {
-            for (i = 0; i < companions[k]->Count; ++i) {
-                const WKW120_NAME *name = &companions[k]->Names[i];
-                long answer;
-                if (!name->Detect) {
-                    wkN51Log("detector missing: ", name->Name);
-                    return 0;
-                }
-                answer = wkReadDetection(name->Detect);
-                /* Deliberately withhold all First Edition tables on an unknown answer. */
-                if (answer < 0) {
-                    wkN51Log("detector failed: ", name->Name);
-                    return 0;
-                }
-                wkN51Detection[name->Detect - 1] = (signed char)answer;
-            }
-        }
-    }
-    for (i = 0; i < entry->Count; ++i) {
-        unsigned short detector = entry->Names[i].Detect;
-        long answer;
-        if (!detector) {
-            if (!*firstEdition) continue;
-            wkN51Log("detector missing: ", entry->Names[i].Name);
-            return 0;
-        }
-        if (safe && wkN51FeSeDetector(detector)) continue;
-        answer = detector == WKN51_NATIVE_NDIS ? native : wkReadDetection(detector);
-        if (answer < 0) {
-            wkN51Log("detector failed: ", entry->Names[i].Name);
-            return 0;
-        }
-        /* A native deregistration routine cannot consume our handle. */
-        if (!native && detector == WKN50_DEREGISTER && answer) {
-            wkN51Log("control pair differs from First Edition: ", entry->Names[i].Name);
-            return 0;
-        }
-        wkN51Detection[detector - 1] = (signed char)answer;
-    }
-    wkN51SeRegistration = native && !safe;
-    wkN51SeAbsent = 0;
-    if (wkN51SeRegistration) {
-        unsigned fullLookup = WkN51FullLookupBase();
-        for (i = 0; i < entry->Count; ++i) {
-            const WKW120_NAME *name = &entry->Names[i];
-            unsigned detector = name->Detect;
-            if (wkN51FeSeDetector(detector) && !wkN51Detection[detector - 1] &&
-                (!fullLookup || !WkN51FullLookupHas(name->Name)))
-                wkN51SeAbsent |= 1u << (detector - WKN51_FE_SE_FIRST);
-        }
-    }
-    return 1;
-}
-
-void WK_CDECL WkN51RegistrationControl(unsigned message)
-{
-    if (message == 2) wkN51InitComplete = 1;  /* INIT_COMPLETE, Windows 98 DDK VMM.H */
-}
-
-/* The detector cache still drives the ordinary path if we refuse the full
- * lookup. Keep the original order of the names that both readings lack. */
-static unsigned long wkN51Apply(WKW120_ENTRY *entry, WKW120_NAME *missing)
-{
-    unsigned base = WkN51FullLookupBase();
-    unsigned short i, kept = 0;
-    if (!base) return 0;
-    for (i = 0; i < entry->Count; ++i) {
-        const WKW120_NAME *name = &entry->Names[i];
-        int hooked = WkN51FullLookupHas(name->Name);
-        int detected = name->Detect && wkN51Detection[name->Detect - 1];
-        if (name->Detect && hooked != detected)
-            wkN51Log("full lookup disagrees with detector: ", name->Name);
-        if (!hooked && !detected) missing[kept++] = *name;
-    }
-    if (kept && (unsigned)(kept - 1) > UINT_MAX - base) {
-        wkN51Log("supplement exceeds the ordinal range", "");
-        return 0;
-    }
-    entry->Names = missing;
-    entry->Count = kept;
-    return base;
-}
-
-/* Me owns the four common entries, even if a companion or a native
- * lookup exposes only a subset of its names. */
-static void wkN51KeepPlatformNames(WKW120_ENTRY *entry, WKW120_NAME *names)
-{
-    unsigned short i, kept = 0;
-    for (i = 0; i < entry->Count; ++i) {
-        unsigned detector = entry->Names[i].Detect;
-        if (!wkN51FeSeDetector(detector))
-            names[kept++] = entry->Names[i];
-    }
-    entry->Names = names;
-    entry->Count = kept;
-}
-
-static void wkN51Fallback(WKW120_ENTRY *entry, WKW120_NAME *missing)
-{
-    unsigned short i, kept = 0;
-    int haveNames = WkN51FullLookupBase() != 0;
-    for (i = 0; i < entry->Count; ++i) {
-        const WKW120_NAME *name = &entry->Names[i];
-        if (!name->Detect) continue;
-        /* Ordinal overflow does not invalidate known native names. */
-        if (haveNames && WkN51FullLookupHas(name->Name)) continue;
-        missing[kept++] = *name;
-    }
-    entry->Names = missing;
-    entry->Count = kept;
-}
-#endif
-
-#ifndef WK_N51_VXD
 unsigned WK_CDECL WkW120PageAllocate(unsigned first, unsigned last, unsigned *linear);
 unsigned WK_CDECL WkW120GetDdb(unsigned device);
 
@@ -1596,9 +1113,7 @@ static void wkSetNativeVersion(unsigned long module)
 
     if (set && wkReadNativeVersion(values)) set(values[0], values[1], values[2]);
 }
-#endif
 
-#ifndef WK_N51_VXD
 unsigned long WK_CDECL WkW600VmmCurrentThread(void);
 unsigned long WK_CDECL WkW120ScheduleThreadDrain(void);
 unsigned long WK_CDECL WkW120Mask(void);
@@ -1980,7 +1495,6 @@ static int WK_CDECL wkPrepareThreadGroup(void *ctx, unsigned long module,
 #endif
     return wkPrepareThreadProfiles(module, profiles, activate, ready);
 }
-#endif
 
 #ifdef WKW120_600_PLATFORM
 typedef void (WKW120_STDCALL *WK600_NOTIFY)(unsigned long, unsigned long);
@@ -2150,21 +1664,6 @@ static WK_ENTRY_SLOT wkEntries[WK_ENTRY_SLOTS];
 static unsigned long wkEntriesBusy;
 static int wkEntryFull, wkGuardLive, wkFreeHooked;
 
-#ifdef WK_AVS_9X
-#define WK_PREDEVICEINIT 0x10000000UL
-typedef struct {
-    unsigned long Module, Thread, Vm;
-    void *Entry;
-    void *Driver;
-} WK_COLD_NATIVE;
-static WK_COLD_NATIVE wkColdNative;
-static WK_COLD_NATIVE wkColdScope;
-static int wkColdBootSelected;
-static int wkIfsMgrReady(void);
-unsigned long WK_CDECL WkW120CurrentVm(void);
-long WK_CDECL WkW120PeldrGetModuleUsage(unsigned long module);
-static int wkColdBoot(void);
-#endif
 
 static int wkCodeIs(const unsigned char *at, const char *bytes, unsigned count)
 {
@@ -2532,10 +2031,6 @@ long WK_CDECL WkW120LoadHook(const unsigned long *args, const unsigned char *cal
 {
     const char *path;
     unsigned long seq, keyHash, module, retired;
-#ifdef WK_AVS_9X
-    unsigned long thread = 0, vm = 0;
-    char key[2 * WK_IMAGE_NAME_PART + 1];
-#endif
     unsigned i;
     long result;
     if (!wkImageLive || !wkNtkernCaller(caller, WK_CALLER_LOAD))
@@ -2544,19 +2039,6 @@ long WK_CDECL WkW120LoadHook(const unsigned long *args, const unsigned char *cal
     path = (const char *)(size_t)args[1];
     if (wkImageLoadKept(path, &seq, &keyHash)) goto refused_unlocked;
 
-#ifdef WK_AVS_9X
-    if (wkColdBoot()) {
-        unsigned long flags;
-        thread = WkW600VmmCurrentThread();
-        vm = WkW120CurrentVm();
-        flags = WkW120Mask();
-        if (wkColdNative.Thread == thread) wkColdNative.Module = 0;
-        WkW120Unmask(flags);
-        wkImageLoadKey(key, path);
-        /* VXDLDR.H: distinguish a file load from a cached handle. */
-        if (!key[0] || WkW120PeldrGetModuleHandle(key)) thread = 0;
-    }
-#endif
     result = WkW120LoadModule2Below(args);
     if (result != 0) return result;
 
@@ -2576,19 +2058,6 @@ long WK_CDECL WkW120LoadHook(const unsigned long *args, const unsigned char *cal
     }
     if (retired <= WK_IMAGE_RETIRE_SLOTS) {
         WkW120LeaveMutex(wkImageMutex);
-#ifdef WK_AVS_9X
-        if (thread && vm && module && wkColdBoot() &&
-            thread == WkW600VmmCurrentThread() && vm == WkW120CurrentVm() &&
-            WkW120PeldrGetModuleUsage(module) == 1) {
-            unsigned long flags = WkW120Mask();
-            wkColdNative.Module = module;
-            wkColdNative.Thread = thread;
-            wkColdNative.Vm = vm;
-            wkColdNative.Entry = 0;
-            WkW120Unmask(flags);
-            WkW120DebugPath("WKW120: KMDF cold observed fresh NTKERN LoadModule2 ", key, "");
-        }
-#endif
         return result;
     }
     WkW120Debug("WKW120: image retirement history overflowed\r\n");
@@ -2640,19 +2109,6 @@ int WK_CDECL WkW120EntryAsked(unsigned long module, void *entry, const unsigned 
             return 1;
         }
     }
-#ifdef WK_AVS_9X
-    if (wkColdBoot()) {
-        unsigned long thread = WkW600VmmCurrentThread(), vm = WkW120CurrentVm();
-        flags = WkW120Mask();
-        if (wkColdNative.Module == module) {
-            if (wkColdNative.Thread == thread && wkColdNative.Vm == vm && !wkColdNative.Entry)
-                wkColdNative.Entry = entry;
-            else
-                wkColdNative.Module = 0;
-        }
-        WkW120Unmask(flags);
-    }
-#endif
     if (!wkGuardLive) return 0;
     flags = WkW120Mask();
     for (i = 0; i < WK_ENTRY_SLOTS; ++i) {
@@ -2684,9 +2140,6 @@ static int wkEntryClose(unsigned long module, int completed)
     unsigned char *driver = 0;
     unsigned i;
     int found = 0;
-#ifdef WK_AVS_9X
-    if (wkColdNative.Module == module) wkColdNative.Module = 0;
-#endif
     if (wkEntriesBusy) for (i = 0; i < WK_ENTRY_SLOTS; ++i)
         if (wkEntries[i].Entry && wkEntries[i].Module == module) {
             driver = wkEntries[i].Driver;
@@ -2709,11 +2162,7 @@ static int wkEntryClose(unsigned long module, int completed)
  * The window has no effect on the image reference. */
 int WK_CDECL WkW120EntryFreed(unsigned long module, const unsigned char *caller)
 {
-    return module && (wkEntriesBusy
-#ifdef WK_AVS_9X
-        || wkColdNative.Module == module
-#endif
-        ) && wkNtkernCaller(caller, WK_CALLER_FREE) && wkEntryClose(module, 0);
+    return module && wkEntriesBusy && wkNtkernCaller(caller, WK_CALLER_FREE) && wkEntryClose(module, 0);
 }
 
 /* Under the mutex, after the owner's free: drop Base and drain a slot
@@ -2776,11 +2225,7 @@ static long WK_CDECL wkFreeKmdf(void *ctx, unsigned long module)
 /* The _PELDR_InitCompleted hook, before the service: DriverEntry succeeded. */
 void WK_CDECL WkW120EntryCompleted(unsigned long module, const unsigned char *caller)
 {
-    if (module && (wkEntriesBusy
-#ifdef WK_AVS_9X
-        || wkColdNative.Module == module
-#endif
-        ) && wkNtkernCaller(caller, WK_CALLER_DONE)) (void)wkEntryClose(module, 1);
+    if (module && wkEntriesBusy && wkNtkernCaller(caller, WK_CALLER_DONE)) (void)wkEntryClose(module, 1);
 }
 
 /* The guard (WkW120SetDeleteGuard), from the IoDeleteDevice form at
@@ -2893,7 +2338,6 @@ static void wkBindDeleteGuard(void)
 }
 #endif
 
-#ifndef WK_N51_VXD
 /* A supplement load's hand-offs. The primary open (wkLoad) also gives the
  * debug sink and, with the option or the KMDF option, the native version,
  * the 6.00 module and the image hold; the AVStream probe's own open
@@ -3008,52 +2452,20 @@ static void wkSupplementLoaded(unsigned long module, int option, int primary)
             wkOemQualified = setLookup(wkNativeExport) != 0;
     }
 }
-#endif
 
 static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 {
     char path[280];
     long rc;
-#ifdef WK_N51_VXD
-    int firstEdition = ((const WKN51_PUBLICATION *)ctx)->FirstEdition;
-    WK51_SET_LOOKUP setLookup;
-#endif
     if (!wkLibraryPath(path, file)) {
         WkW120Debug("WKW120: the Windows folder is not known; nothing loaded\r\n");
         return -1;
     }
-#ifdef WK_N51_VXD
-    rc = WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
-    if (rc || !*module) return rc ? rc : -1;
-    setLookup = firstEdition ? 0 :
-        (WK51_SET_LOOKUP)WkW120PeldrGetProcAddress(*module, "WkN51SetNativeLookup", 0);
-    if ((!firstEdition && !setLookup) ||
-        !WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {
-        if (WkW120PeldrFreeModule(*module, 0) != 0)
-            wkN51Log("could not release library: ", file);
-        *module = 0;
-        return -1;
-    }
-#ifdef WK_N51_DIAG
-    {
-        /* Bind all mapped variants, including FE, which has no
-         * WkN51NativeProbe export. Older libraries still load normally. */
-        WK_DIAG_BIND_9X bind = (WK_DIAG_BIND_9X)
-            WkW120PeldrGetProcAddress(*module, WK51_BIND_DIAG, 0);
-        if (bind) wkN51DiagClock = bind(wkN51DiagPublish);
-    }
-#endif
-    if (!setLookup) return 0;
-    setLookup(wkN51Lookup);
-    wkN51Power = (WK51_POWER_SOURCE)WkW120PeldrGetProcAddress(*module, "WkN51PowerSource", 0);
-    return 0;
-#else
     rc = WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
     if (rc || !*module) return rc;
     if (!wkListEq(file, WKW120_SUPPLEMENT)) return 0;
     wkSupplementLoaded(*module, ctx ? *(const int *)ctx : 0, 1);
     return 0;
-#endif
 }
 
 #if defined(WKW120_600_PLATFORM) && !defined(WKW120_PLAT_TEST)
@@ -3087,7 +2499,6 @@ static void *WK_CDECL wkResolve(void *ctx, unsigned long module, const char *nam
     return WkW120PeldrGetProcAddress(module, name, 0);
 }
 
-#ifndef WK_N51_VXD
 static void *wkBoundDetectorImport(const char *path)
 {
     unsigned long module = 0;
@@ -3113,7 +2524,6 @@ void *WK_CDECL WkW120SehNativeHandler(void)
      * Let VXDLDR bind the detector's import before publishing our table. */
     return wkLibraryPath(path, "WKDSEH3.SYS") ? wkBoundDetectorImport(path) : 0;
 }
-#endif
 
 static long wkDetectorStatus(unsigned short number)
 {
@@ -3125,10 +2535,6 @@ static long wkDetectorStatus(unsigned short number)
     if (rc) return rc;
     if (!module) return -1;
     if (WkW120PeldrFreeModule(module, 0) != 0) {
-#ifdef WK_N51_VXD
-        wkN51Log("could not release detector: ", path);
-        return -1;
-#endif
     }
     return 0;
 }
@@ -3142,11 +2548,6 @@ static long wkReadDetection(unsigned short number)
 
 static long WK_CDECL wkDetect(void *ctx, unsigned short number)
 {
-#ifdef WK_N51_VXD
-    (void)ctx;
-    if (!number || number > WKN51_DETECTOR_COUNT) return -1;
-    return wkN51Detection[number - 1];
-#else
     unsigned short e, k;
     int baselineVersion = ctx && *(const int *)ctx;
     if (!wkVersionQualified || !wkLaterVersionQualified || !wkPageQueryQualified ||
@@ -3171,7 +2572,6 @@ static long WK_CDECL wkDetect(void *ctx, unsigned short number)
             }
     }
     return wkReadDetection(number);
-#endif
 }
 
 static long WK_CDECL wkAddTable(void *ctx, unsigned long *table, const char *module,
@@ -3179,41 +2579,9 @@ static long WK_CDECL wkAddTable(void *ctx, unsigned long *table, const char *mod
     const char **nameList, const unsigned short *ordinals, void **addresses)
 {
     long rc;
-#ifdef WK_N51_VXD
-    const WKN51_PUBLICATION *publication = (const WKN51_PUBLICATION *)ctx;
-    unsigned long override = publication->OrdinalBase;
-
-    if (override) ordinalBase = override;
-    if (publication->FirstEdition && !wkExactName(module, "ndis.sys")) {
-        /* Keep the companion tables away from native and WKW120 ranges. */
-        ordinalBase = wkExactName(module, "hal.dll") ? 0x1200 : 0x1100;
-        rc = WkW120PeldrAddExportTable(table, module, functions, names, ordinalBase,
-            nameList, ordinals, addresses, 0);
-        return !rc && !*table ? -1 : rc;
-    }
-    if (publication->Early) {
-        /* CONFIGMG is still setting up devloaders. Walk the tree only
-         * when Device_Init handles publication. */
-        WkW120Debug("WKN51: Register_DevLoader publishing ndis.sys\r\n");
-    } else {
-        wkN51ReportDevNodes("Device_Init before ndis.sys publication");
-        WkW120Debug("WKN51: Device_Init publishing ndis.sys\r\n");
-    }
-#else
     (void)ctx;
-#endif
     rc = WkW120PeldrAddExportTable(table, module, functions, names, ordinalBase,
         nameList, ordinals, addresses, 0);
-#ifdef WK_N51_VXD
-    if (!rc && *table) {
-        wkN51TablePublished = 1;
-        WkW120Debug(publication->Early ? "WKN51: registered ndis.sys via Register_DevLoader\r\n" :
-            "WKN51: registered ndis.sys via Device_Init\r\n");
-    }
-#endif
-#ifdef WK_N51_VXD
-    if (publication->FirstEdition && !rc && !*table) return -1;
-#endif
     return rc;
 }
 
@@ -3226,14 +2594,7 @@ static long WK_CDECL wkRemoveTable(void *ctx, unsigned long table)
 static long WK_CDECL wkFreeLibrary(void *ctx, unsigned long module)
 {
     (void)ctx;
-#ifdef WK_N51_VXD
-    wkN51Power = 0;
-#ifdef WK_N51_DIAG
-    wkN51ResetDiag();
-#else
-    wkN51TablePublished = 0;
-#endif
-#elif defined(WKW120_600_PLATFORM)
+#if defined(WKW120_600_PLATFORM)
     if (module == wk600Module) {
         /* VPOWERD may still call the registered handler after the free. */
         wk600Notify = 0;
@@ -3245,7 +2606,6 @@ static long WK_CDECL wkFreeLibrary(void *ctx, unsigned long module)
     return WkW120PeldrFreeModule(module, 0);
 }
 
-#ifndef WK_N51_VXD
 /* WkLogWrite restores the caller's interrupt state before port output. */
 void WK_CDECL WkW120DebugPair(const char *portText, const char *ringText)
 {
@@ -3282,16 +2642,11 @@ void WK_CDECL WkW120DebugPath(const char *prefix, const char *path, const char *
 {
     wkDebugPathPair(prefix, path, suffix, suffix);
 }
-#endif
 
 /* The core supplies a bounded, NUL-terminated body without a line ending.
  * Preserve the complete body at the port, even when it exceeds the ring limit. */
 static void WK_CDECL wkLog(void *ctx, const char *text)
 {
-#ifdef WK_N51_VXD
-    (void)ctx;
-    WkW120Debug(text);
-#else
     char line[WK_LOG_MAX_LINE];
     unsigned long at = 0;
 
@@ -3305,14 +2660,12 @@ static void WK_CDECL wkLog(void *ctx, const char *text)
     line[at] = 0;
     WkW120DebugPair(text, line);
     WkW120DebugPort("\r\n");
-#endif
 }
 
 /* The option in force (0042, sections 4.1 and 4.5): the setting read by
  * WkVerCapOptIn's rule; with it on, the mark found ignores it for the start
  * (logged) and is deleted at Kernel32_Initialized, or the mark is written
  * and flushed first, the selected option returned only when both succeeded. */
-#if !defined(WK_N51_VXD) || defined(WK_N51_DIAG)
 #define WKW120_ERROR_INVALID_FUNCTION 1UL
 #define WKW120_ERROR_NOT_READY        21UL
 #define WKW120_ERROR_WRITE_FAULT      29UL
@@ -3323,12 +2676,7 @@ static void WK_CDECL wkLog(void *ctx, const char *text)
 
 unsigned long WK_CDECL WkW120LinPageLock(unsigned long page, unsigned long count, unsigned long flags);
 unsigned long WK_CDECL WkW120LinPageUnLock(unsigned long page, unsigned long count, unsigned long flags);
-#ifdef WK_N51_DIAG
-#define WK_CALLER_LIMIT (sizeof(WK_DIAG_REQUEST) > sizeof(WK_DIAG_REPLY) ? \
-                         sizeof(WK_DIAG_REQUEST) : sizeof(WK_DIAG_REPLY))
-#else
 #define WK_CALLER_LIMIT WK_LOG_RING_BYTES
-#endif
 
 /* Windows 98 SE DDK VWIN32.H DIOCParams and VMM.H DIOC_OPEN (0) and
  * DIOC_CLOSEHANDLE (-1), as in the WINWDM.386 gateway. */
@@ -3346,11 +2694,7 @@ static void wkUnlockCaller(unsigned long address, unsigned long bytes)
 static int wkLockCaller(unsigned long address, unsigned long bytes, int write)
 {
     unsigned long first, last, page;
-#ifdef WK_N51_DIAG
-    unsigned entry;
-#else
     unsigned long entry;
-#endif
     /* VMM.H P_PRES, P_USER and P_WRITE; see vxd_plat.c's caller arena. */
     unsigned long need = write ? 7UL : 5UL;
 
@@ -3363,11 +2707,7 @@ static int wkLockCaller(unsigned long address, unsigned long bytes, int write)
         /* PAGEMARKDIRTY (VMM.H). Keep the caller's pages resident
          * across the copy. */
         if (!WkW120LinPageLock(page, 1, write ? 0x80000000UL : 0)) break;
-#ifdef WK_N51_DIAG
-        if (!WkN51ProbeCopyPageTable((unsigned)page, 1, &entry, 0) || (entry & need) != need) {
-#else
         if (!WkW120CopyPageTable(page, 1, &entry, 0) || (entry & need) != need) {
-#endif
             WkW120LinPageUnLock(page, 1, 0);
             break;
         }
@@ -3377,86 +2717,10 @@ static int wkLockCaller(unsigned long address, unsigned long bytes, int write)
     return 0;
 }
 
-#endif
 
-#ifdef WK_N51_DIAG
-/* W32_DEVICEIOCONTROL runs in the issuing Win32 thread (PASSIVE_LEVEL
- * equivalent), per the Windows 98 DDK VMM documentation and VWIN32.H
- * DIOCParams. Pin the caller pages first. The mask protects the table
- * copy and its resident uptime thunk against publication and rollback.
- * Encode the reply and touch caller pages with the incoming flags restored. */
-unsigned long WK_CDECL WkN51VxdControl(const WKW120_DIOC *p)
-{
-    const unsigned long inBytes = sizeof(WK_DIAG_REQUEST);
-    const unsigned long outBytes = sizeof(WK_DIAG_REPLY);
-    const unsigned long countBytes = sizeof(WK_DIAG_U32);
-    unsigned long status = WKW120_ERROR_INVALID_PARAMETER;
-    WK_DIAG_REQUEST request;
-    unsigned flags;
-    ULONG now = 0;
 
-    if (!p) return status;
-    if (p->Code == 0 || p->Code == 0xffffffffUL) return 0;
-    if (p->Code != WK51_DIAG_SNAPSHOT) return WKW120_ERROR_INVALID_FUNCTION;
-    if (p->Overlapped) return WKW120_ERROR_NOT_SUPPORTED;
-    if (p->InBytes != inBytes) return status;
-    if (p->OutBytes < outBytes) return WKW120_ERROR_INSUFFICIENT_BUFFER;
-    if (!p->Returned ||
-        (p->Returned >= p->Out ? p->Returned - p->Out < outBytes :
-                                p->Out - p->Returned < countBytes))
-        return status;
-
-    if (!wkLockCaller(p->In, inBytes, 0)) return status;
-    request = *(const WK_DIAG_REQUEST *)p->In;
-    wkUnlockCaller(p->In, inBytes);
-    if (request.cbSize != inBytes || request.Version != WK_DIAG_VERSION) return status;
-    if (!wkLockCaller(p->Out, outBytes, 1)) return status;
-    if (wkLockCaller(p->Returned, countBytes, 1)) {
-        flags = WkN51ProbeMask();
-        if (!wkN51TablePublished || !wkN51DiagClock) {
-            status = WKW120_ERROR_NOT_READY;
-        } else if (wkN51SnapshotBusy) {
-            status = WKW120_ERROR_BUSY;
-        } else {
-            unsigned i;
-            wkN51SnapshotBusy = 1;
-            wkN51Snapshot.Omitted = wkN51Diag.Omitted;
-            for (i = 0; i < WK_DIAG_ROWS; ++i)
-                wkN51Snapshot.Entries[i] = wkN51Diag.Entries[i];
-            now = wkN51DiagClock();
-            status = 0;
-        }
-        WkN51ProbeRestore(flags);
-        if (!status) {
-            int fill = WkDiagFill(&wkN51Snapshot, 0, now, &request, inBytes,
-                (WK_DIAG_REPLY *)p->Out, outBytes);
-            flags = WkN51ProbeMask();
-            wkN51SnapshotBusy = 0;
-            WkN51ProbeRestore(flags);
-            if (fill == WK_DIAG_OK) *(WK_DIAG_U32 *)p->Returned = outBytes;
-            else status = WKW120_ERROR_INVALID_PARAMETER;
-        }
-        wkUnlockCaller(p->Returned, countBytes);
-    }
-    wkUnlockCaller(p->Out, outBytes);
-    return status;
-}
-#endif
-
-#ifdef WK_N51_VXD
-static long WK_CDECL wkReadOption(void *ctx)
-{
-    (void)ctx;
-    return 0;
-}
-
-void WK_CDECL WkW120VxdKernel32(void)
-{
-}
-#else
 /* The clock and interrupt thunks use the driver's default convention,
  * the same as the WK_LOG_ENV callbacks. */
-unsigned long WkW120LogTime(void);
 unsigned long WkW120LogDisable(void);
 void WkW120LogRestore(unsigned long token);
 unsigned long WK_CDECL WkW120IfsPresent(void);
@@ -3860,6 +3124,10 @@ static int WK_CDECL wkKmdfImagePath(char *path)
 }
 
 static WKW120_KMDF_IMAGE wkKmdfImages[WK_KMDF_OWN_IMAGES];
+static struct {
+    WK_WDF_IMAGE_LAYOUT Layout;
+    int Valid;
+} wkKmdfLayouts[WK_KMDF_OWN_IMAGES];
 #if defined(WK_KMDF_COLD_ENABLED)
 #include "wkw120cold-builds.h"
 #endif
@@ -3869,44 +3137,7 @@ static const WK_COLD_BUILD wkKmdfColdBuilds[] = {
 #endif
     { 0, { { 0, { 0 }, { 0, 0 } }, { 0, { 0 }, { 0, 0 } } } }
 };
-typedef struct {
-    const char *Module, *Name, *Export;
-} WK_COLD_PROVIDER;
-typedef struct {
-    const char *Build;
-    const WK_COLD_PROVIDER *Names;
-    unsigned Count, Length;
-    unsigned char Hash[32];
-} WK_COLD_PROVIDERS;
-#if defined(_M_IX86) || defined(__i386__)
-typedef char WK_COLD_PROVIDERS_X86_LAYOUT[
-    (sizeof(WK_COLD_PROVIDERS) == 48 && offsetof(WK_COLD_PROVIDERS, Names) == 4 &&
-     offsetof(WK_COLD_PROVIDERS, Count) == 8 && offsetof(WK_COLD_PROVIDERS, Length) == 12 &&
-     offsetof(WK_COLD_PROVIDERS, Hash) == 16) ? 1 : -1];
-#endif
-#define WK_COLD_PROVIDER_MAX 192
-#ifdef WK_KMDF_COLD_PROVIDERS
-WK_KMDF_COLD_PROVIDERS
-#endif
-static const WK_COLD_PROVIDERS wkKmdfProviderSets[] = {
-#ifdef WK_KMDF_COLD_PROVIDER_SETS
-    WK_KMDF_COLD_PROVIDER_SETS
-#endif
-    { 0, 0, 0, 0, { 0 } }
-};
-static struct {
-    const WK_COLD_PROVIDERS *Set;
-    unsigned long Module;
-    void *Addresses[WK_COLD_PROVIDER_MAX];
-} wkKmdfLease;
-static char wkKmdfProviderPath[WKW120_KMDF_PATH];
-static const WK_COLD_BUILD *wkKmdfColdBuild;
-static long wkKmdfColdSelection;
-static long WK_CDECL wkKmdfColdContext(void *driver, void **proof);
-static long WKW120_STDCALL wkKmdfColdAdoptedEntry(void *stub, const WKW120_KMDF_VENDOR *vendor,
-                                                void *driver, void *path);
-static const WK_COLD_IO wkKmdfColdIo;
-
+static long WK_CDECL wkKmdfColdContext(void);
 static WK_KMDF_OWN wkKmdfOwn;
 
 static int wkKmdfDword(unsigned long key, const char *name, unsigned long *value)
@@ -3951,10 +3182,9 @@ static int wkKmdfReadRoute(int qualified)
     char route[sizeof("microsoft") + 1];
     char path[sizeof(WK_KMDF_KIT_KEY "\\Builds\\") + WK_KMDF_BUILD_CHARS];
     unsigned long key = 0, n = 0;
+    const WK_COLD_BUILD *coldBuild;
     long rc = WkW120RegOpenKey(WKW120_HKEY_LOCAL_MACHINE, WK_KMDF_KIT_KEY, &key);
     wkKmdfOwn.Build[0] = 0;
-    wkKmdfColdBuild = 0;
-    wkKmdfColdSelection = 0;
     wkKmdfSelectionMissing = 0;
     if (rc == WKW120_ERROR_FILE_NOT_FOUND || rc == 3 /* ERROR_PATH_NOT_FOUND */) {
         wkKmdfSelectionMissing = 1;
@@ -3978,28 +3208,20 @@ static int wkKmdfReadRoute(int qualified)
     rc = wkReadRegString(key, "ActiveBuild", wkKmdfOwn.Build, sizeof(wkKmdfOwn.Build));
     WkW120RegCloseKey(key);
     if (rc || !WkLibKmdfBuildName(wkKmdfOwn.Build)) {
-        if (qualified && wkKmdfColdBuilds[0].Build) {
-            wkKmdfColdSelection = rc ? WK_COLD_HASH : WK_COLD_PATH;
-            return WK_KMDF_ROUTE_OWN;
-        }
         WkW120Debug("WKW120: KMDF off: the own route has no valid ActiveBuild\r\n");
         return WK_KMDF_ROUTE_OFF;
     }
-    if (qualified) wkKmdfColdBuild = WkColdSelect(wkKmdfColdBuilds, wkKmdfOwn.Build);
-    if (wkKmdfColdBuild) {
+    coldBuild = qualified ? WkColdSelect(wkKmdfColdBuilds, wkKmdfOwn.Build) : 0;
+    if (coldBuild) {
         unsigned i, j;
         for (i = 0; i < WK_KMDF_OWN_IMAGES; ++i) {
-            const WK_COLD_METADATA *record = &wkKmdfColdBuild->Images[i];
+            const WK_COLD_METADATA *record = &coldBuild->Images[i];
             wkKmdfOwn.Size[i] = record->Length;
             wkKmdfImages[i] = record->Image;
             for (j = 0; j < sizeof(record->Hash); ++j)
                 wkKmdfOwn.Sha256[i][j] = record->Hash[j];
         }
         return WK_KMDF_ROUTE_OWN;
-    }
-    if (qualified && wkKmdfColdBuilds[0].Build) {
-        const char *end = WkColdComponent(wkKmdfOwn.Build);
-        wkKmdfColdSelection = !end || *end ? WK_COLD_PATH : WK_COLD_HASH;
     }
     WkLibCopy(path, sizeof(path), &n, WK_KMDF_KIT_KEY "\\Builds\\");
     WkLibCopy(path, sizeof(path), &n, wkKmdfOwn.Build);
@@ -4036,13 +3258,33 @@ static long WK_CDECL wkValidateKmdfImage(int framework, const char *path,
         address - record->EntryRva > 0xffffffffUL - (record->Size - 1))
         goto bad;
     base = (unsigned long)(address - record->EntryRva);
-    last = (base + (record->Size - 1)) >> 12;
-    for (page = base >> 12; page <= last; ++page) {
-        unsigned long pte = 0;
-        unsigned long flags = WkW120MaskInterrupts();
-        int present = WkW120CopyPageTable(page, 1, &pte, 0) && (pte & 1);
-        WkW120RestoreInterrupts(flags);
-        if (!present) goto bad;
+    if (wkKmdfLayouts[framework].Valid) {
+        const WK_WDF_IMAGE_LAYOUT *layout = &wkKmdfLayouts[framework].Layout;
+        unsigned i;
+
+        /* PELDR can discard headers and sections such as .reloc. The
+         * verified file bounds each required range within record->Size. */
+        for (i = 0; i < layout->Count; ++i) {
+            const WK_WDF_IMAGE_RANGE *range = &layout->Ranges[i];
+            unsigned long start = base + range->Rva;
+            last = (start + (range->Size - 1)) >> 12;
+            for (page = start >> 12; page <= last; ++page) {
+                unsigned long pte = 0;
+                unsigned long flags = WkW120MaskInterrupts();
+                int present = WkW120CopyPageTable(page, 1, &pte, 0) && (pte & 1);
+                WkW120RestoreInterrupts(flags);
+                if (!present) goto bad;
+            }
+        }
+    } else {
+        last = (base + (record->Size - 1)) >> 12;
+        for (page = base >> 12; page <= last; ++page) {
+            unsigned long pte = 0;
+            unsigned long flags = WkW120MaskInterrupts();
+            int present = WkW120CopyPageTable(page, 1, &pte, 0) && (pte & 1);
+            WkW120RestoreInterrupts(flags);
+            if (!present) goto bad;
+        }
     }
     *image = *record;
     {
@@ -4120,8 +3362,7 @@ static int wkKmdfInstalled(unsigned long key)
 {
     static const WKW120_KMDF_LOADER platform = {
         &wkKmdfLoader, WkW120PeldrGetEntryPoint, wkKmdfImagePath, wkValidateKmdfImage,
-        wkKmdfNativeRemoveLockRelease, wkLoadOwnKmdf, wkKmdfColdContext,
-        wkKmdfColdAdoptedEntry, &wkKmdfColdIo
+        wkKmdfNativeRemoveLockRelease, wkLoadOwnKmdf, wkKmdfColdContext
     };
     char folder[WKW120_KMDF_PATH], kit[WKW120_KMDF_PATH];
     unsigned long pending, size = sizeof(pending), type = 0;
@@ -4132,36 +3373,18 @@ static int wkKmdfInstalled(unsigned long key)
         build = Wk9xQueryVersion(WkW120RegOpenKey, WkW120RegQueryValueEx,
                                   WkW120RegCloseKey, &minor);
     coldEdition = WkColdEdition(vmm, minor, build);
-    wkColdBootSelected = 0;
-    wkKmdfProviderPath[0] = 0;
     route = wkKmdfReadRoute(coldEdition);
     wkKmdfNoteMissing(key);
     if (route == WK_KMDF_ROUTE_OFF) return 0;
     if (route == WK_KMDF_ROUTE_OWN) {
+        int coldSelected = coldEdition && wkKmdfColdBuilds[0].Build;
         if (!wkReadPath(key, "InstallLocation", kit) ||
             !WkLibKmdfOwnFolder(folder, kit, wkKmdfOwn.Build)) {
             WkW120Debug("WKW120: KMDF off: the active build's folder is unavailable\r\n");
             return 0;
         }
-        if (!WkW120KmdfPrepareOwn(&platform, folder, WkW120DebugPath)) return 0;
-        if (coldEdition && wkKmdfColdBuilds[0].Build) {
-            unsigned end = 0;
-            while (folder[end]) ++end;
-            /* WkLibKmdfOwnFolder appends one delimiter for PELDR. */
-            if (!end || folder[end - 1] != '\\' ||
-                end > sizeof(wkKmdfProviderPath) - sizeof("WKDPROV.SYS")) {
-                if (!wkKmdfColdSelection) wkKmdfColdSelection = WK_COLD_PATH;
-            } else {
-                static const char leaf[] = "WKDPROV.SYS";
-                unsigned i;
-                for (i = 0; i < end; ++i) wkKmdfProviderPath[i] = folder[i];
-                for (i = 0; i < sizeof(leaf); ++i) wkKmdfProviderPath[end + i] = leaf[i];
-                folder[end - 1] = 0;
-            }
-            WkW120KmdfSetColdBuild(wkKmdfColdBuild, folder, wkKmdfColdSelection);
-            wkColdBootSelected = wkKmdfColdBuild && !wkKmdfColdSelection;
-            WkW120Debug("WKW120: KMDF cold Device_Init captured build\r\n");
-        }
+        if (!WkW120KmdfPrepareOwn(&platform, folder, WkW120DebugPath, coldSelected)) return 0;
+        if (coldSelected) WkW120Debug("WKW120: KMDF cold Device_Init captured build\r\n");
         WkW120Debug("WKW120: own KMDF active build registered\r\n");
         return 1;
     }
@@ -4276,24 +3499,8 @@ void WK_CDECL WkW120VxdKernel32(void)
     WkW120RegCloseKey(key);
 }
 
-#endif
 
 #ifdef WK_AVS_9X
-static int wkNameEqual(const char *a, const char *b, int fold)
-{
-    unsigned x, y;
-    do {
-        x = (unsigned char)*a++;
-        y = (unsigned char)*b++;
-        if (fold) {
-            if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
-            if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
-        }
-        if (x != y) return 0;
-    } while (x);
-    return 1;
-}
-
 #include "wkavs9x.h"
 #include "wkavs9x_names.h"
 #include "ks_avstream_trace.h"
@@ -4531,83 +3738,41 @@ static __declspec(naked) unsigned long WK_CDECL wkAvsDosInt(WK_AVS_DOS_REGS *reg
 
 static unsigned long wkAvsDosCall(unsigned long ax, unsigned long handle,
                                   unsigned long count, const void *buffer,
-                                  unsigned long *result, int cold)
+                                  unsigned long *result)
 {
     WK_AVS_DOS_REGS regs = { ax, handle, count, 0, buffer };
     unsigned long carry = wkAvsDosInt(&regs);
     WkAvsTraceValue("WKW120: DOS function=0x", ax);
     WkAvsTraceValue("WKW120: DOS carry=0x", carry);
     WkAvsTraceValue("WKW120: DOS AX error=0x", carry ? regs.Ax : 0);
-    if (cold) {
-        char detail[] = " function 0x00000000 carry 0x00000000 AX 0x00000000";
-        wkFormatHex(detail + sizeof(" function ") - 1, ax);
-        detail[sizeof(" function 0x00000000") - 1] = ' ';
-        wkFormatHex(detail + sizeof(" function 0x00000000 carry ") - 1, carry);
-        detail[sizeof(" function 0x00000000 carry 0x00000000") - 1] = ' ';
-        wkFormatHex(detail + sizeof(" function 0x00000000 carry 0x00000000 AX ") - 1, regs.Ax);
-        WkW120DebugPath("WKW120: KMDF cold DOS", detail, "");
-    }
     *result = (regs.Dx << 16) | regs.Ax;
     return carry;
 }
 
-/* An unsuccessful close or restore can leave the DOS context owned by
- * this attempt. Prevent a new transaction from using that context. */
-static int wkKmdfDosRetained;
-static int wkKmdfProviderHandleUncertain;
-
-static int wkDosTransferEqual(const WK_AVS_XLAT *a, const WK_AVS_XLAT *b)
-{
-    return a->Available == b->Available && a->Capacity == b->Capacity &&
-           a->Segment == b->Segment && a->Vm == b->Vm;
-}
-
-typedef long (*WK_DOS_INSPECT)(const char *path, const unsigned char *buffer, void *context);
-
 static long wkDosReadImage(const char *path, unsigned char **buffer, unsigned long *size,
-                           WK_AVS_IMAGE_ALLOC allocate, WK_DOS_INSPECT inspect, void *context)
+                           WK_AVS_IMAGE_ALLOC allocate)
 {
     unsigned long area = 0, result, handle, bytes = 0, copied = 0, count;
-    WK_AVS_XLAT saved, temporary, observed = { 0, 0, 0, 0 };
-    const int cold = allocate == 0;
-    int restore = 0;
+    WK_AVS_XLAT saved, temporary;
     long status = WK_COLD_UNABLE;
 
     wkAvsGetXlat(&saved);
     if (!saved.Available) {
         area = wkAvsAllocXlat();
-        if (!area) {
-            if (cold) WkW120Debug("WKW120: KMDF cold V86 allocation failed\r\n");
-            return status;
-        }
+        if (!area) return status;
         temporary.Available = temporary.Capacity = WK_AVS_XLAT_BYTES;
         temporary.Segment = (area >> 4) & 0xffffUL;
         temporary.Vm = saved.Vm;
         wkAvsSetXlat(&temporary);
     }
-    if (cold) {
-        wkAvsGetXlat(&observed);
-        if (!observed.Available || !observed.Capacity || !observed.Segment ||
-            observed.Available > observed.Capacity || observed.Vm != saved.Vm ||
-            (area && !wkDosTransferEqual(&temporary, &observed))) {
-            WkW120Debug("WKW120: KMDF cold V86 setup failed\r\n");
-            goto done;
-        }
-        WkW120Debug("WKW120: KMDF cold V86 transfer ready\r\n");
-    }
-
     /* Record 0050, section 4.1: read-only, deny-write DOS open; positive
      * short reads are consumed until the exact selected length is read. */
-    if (wkAvsDosCall(0x3d20, 0, 0, path, &result, cold)) goto done;
+    if (wkAvsDosCall(0x3d20, 0, 0, path, &result)) goto done;
     handle = result & 0xffffUL;
-    if (wkAvsDosCall(0x4202, handle, 0, 0, &bytes, cold)) goto close;
-    if (cold && bytes != *size) {
-        status = WK_COLD_HASH;
-        goto close;
-    }
+    if (wkAvsDosCall(0x4202, handle, 0, 0, &bytes)) goto close;
     if (!bytes || bytes > 0x1000000UL ||
-        wkAvsDosCall(0x4200, handle, 0, 0, &result, cold) || result) goto close;
-    if (allocate) *buffer = allocate(bytes);
+        wkAvsDosCall(0x4200, handle, 0, 0, &result) || result) goto close;
+    *buffer = allocate(bytes);
     if (!*buffer) {
         status = WK_COLD_RESOURCES;
         goto close;
@@ -4615,56 +3780,18 @@ static long wkDosReadImage(const char *path, unsigned char **buffer, unsigned lo
     while (copied != bytes) {
         count = bytes - copied;
         if (count > 0x8000UL) count = 0x8000UL;
-        if (cold && count > observed.Available) count = observed.Available;
-        if (wkAvsDosCall(0x3f00, handle, count, *buffer + copied, &result, cold)) goto close;
+        if (wkAvsDosCall(0x3f00, handle, count, *buffer + copied, &result)) goto close;
         result &= 0xffffUL;
         if (!result || result > count) goto close;
         copied += result;
     }
-    status = inspect ? inspect(path, *buffer, context) : 0;
-    if (cold && inspect) {
-        WK_AVS_XLAT current;
-        wkAvsGetXlat(&current);
-        if (!wkDosTransferEqual(&observed, &current)) {
-            status = WK_COLD_UNABLE;
-            restore = 1;
-            WkW120Debug("WKW120: KMDF cold nested loader changed V86 state\r\n");
-            wkAvsSetXlat(&observed);
-            wkAvsGetXlat(&current);
-            if (!wkDosTransferEqual(&observed, &current)) {
-                wkKmdfDosRetained = 1;
-                WkW120Debug("WKW120: KMDF cold DOS handle state uncertain\r\n");
-                goto done;
-            }
-        }
-    }
+    status = 0;
 close:
-    if (wkAvsDosCall(0x3e00, handle, 0, 0, &result, cold)) {
-        if (cold) {
-            wkKmdfDosRetained = 1;
-            WkW120Debug("WKW120: KMDF cold DOS handle state uncertain\r\n");
-        }
-        if (cold || !status) status = WK_COLD_UNABLE;
-    }
+    if (wkAvsDosCall(0x3e00, handle, 0, 0, &result) && !status) status = WK_COLD_UNABLE;
 done:
-    if (area || restore) {
+    if (area) {
         wkAvsSetXlat(&saved);
-        if (cold) {
-            wkAvsGetXlat(&observed);
-            if (!wkDosTransferEqual(&saved, &observed)) {
-                wkKmdfDosRetained = 1;
-                WkW120Debug("WKW120: KMDF cold V86 restore failed; transfer storage retained\r\n");
-                return WK_COLD_UNABLE;
-            }
-            WkW120Debug("WKW120: KMDF cold V86 transfer restored\r\n");
-        }
-        if (area && !wkAvsFreeXlat()) {
-            if (cold) {
-                wkKmdfDosRetained = 1;
-                WkW120Debug("WKW120: KMDF cold V86 release failed\r\n");
-            }
-            return WK_COLD_UNABLE;
-        }
+        if (!wkAvsFreeXlat()) return WK_COLD_UNABLE;
     }
     if (!status) *size = bytes;
     return status;
@@ -4693,33 +3820,11 @@ static void *WK_CDECL wkAvsReadDosImage(const char *leaf, WK_AVS_IMAGE_ALLOC all
     for (s = subdir; *s; ++s) *p++ = *s;
     while ((*p++ = *leaf++) != 0) { }
 
-    if (wkDosReadImage(path, &data, size, allocate, 0, 0)) {
+    if (wkDosReadImage(path, &data, size, allocate)) {
         if (data) release(data);
         return 0;
     }
     return data;
-}
-
-static int wkColdBoot(void)
-{
-    return wkColdBootSelected && wkAvsInitState() == WK_PREDEVICEINIT && !wkIfsMgrReady();
-}
-
-static int wkKmdfSameRoute(const WK_COLD_NATIVE *proof)
-{
-    return proof && proof == &wkColdScope && proof->Module &&
-           proof->Thread == WkW600VmmCurrentThread() && proof->Vm == WkW120CurrentVm() &&
-           wkColdBoot() && !wkKmdfDosRetained;
-}
-
-static long WK_CDECL wkKmdfColdRead(void *context, const char *path, unsigned char *bytes,
-                                  unsigned long length)
-{
-    if (!wkKmdfSameRoute(context)) {
-        WkW120Debug("WKW120: KMDF cold DOS read refused; native scope lost\r\n");
-        return WK_COLD_UNABLE;
-    }
-    return wkDosReadImage(path, &bytes, &length, 0, 0, 0);
 }
 
 #ifdef WK_AVS_QEMU_TRACE
@@ -4907,176 +4012,15 @@ static int wkIfsMgrReady(void)
     return WkW120IfsMgrVersion() != 0;
 }
 
-static long WKW120_STDCALL wkKmdfColdAdoptedEntry(void *stub, const WKW120_KMDF_VENDOR *vendor,
-                                                void *driver, void *path)
+static long WK_CDECL wkKmdfColdContext(void)
 {
-    unsigned long flags, thread, vm;
-    long status;
-    if (!driver || !stub || !wkColdBoot() ||
-        wkImageEntryOf(*(void **)((unsigned char *)driver + WK_DRIVER_INIT)) != stub)
-        return vendor->Invoke(vendor->Entry, driver, path);
-
-    thread = WkW600VmmCurrentThread();
-    vm = WkW120CurrentVm();
-    flags = WkW120Mask();
-    if (wkColdScope.Module || !wkColdNative.Module || wkColdNative.Entry != stub ||
-        wkColdNative.Thread != thread || wkColdNative.Vm != vm) {
-        WkW120Unmask(flags);
-        WkW120Debug("WKW120: KMDF cold adopted entry has no matching fresh VXDLDR load\r\n");
-        return vendor->Invoke(vendor->Entry, driver, path);
-    }
-    wkColdScope = wkColdNative;
-    wkColdNative.Module = 0;
-    wkColdScope.Driver = driver;
-    WkW120Unmask(flags);
-    WkW120Debug("WKW120: KMDF cold adopted entry matched native VXDLDR load\r\n");
-    status = vendor->Invoke(vendor->Entry, driver, path);
-    flags = WkW120Mask();
-    wkColdScope.Module = 0;
-    WkW120Unmask(flags);
-    WkW120Debug("WKW120: KMDF cold adopted entry scope closed\r\n");
-    return status;
-}
-
-static long WK_CDECL wkKmdfColdContext(void *driver, void **proof)
-{
-    const WK_COLD_NATIVE *scope = &wkColdScope;
-    unsigned long state = wkAvsInitState();
     char stateText[11];
-    if (proof) *proof = 0;
-    if (wkKmdfDosRetained) return WK_COLD_UNABLE;
     if (wkIfsMgrReady()) return WK_COLD_USE_PELDR;
 
-    wkFormatHex(stateText, state);
+    wkFormatHex(stateText, wkAvsInitState());
     WkW120DebugPath("WKW120: KMDF cold IFSMgr unready, VMM init state ", stateText, "");
-    /* DOSMGR.H declares no readiness query for this translation. Its DDB
-     * is diagnostic only. Record 0050 section 4.1 reads the early path
-     * through the NTKERN _PELDR_LoadModule2 call recognized above. */
-    wkFormatHex(stateText, WkW120GetDdb(0x15) != 0);
-    WkW120DebugPath("WKW120: KMDF cold DOSMGR descriptor present ", stateText, "");
-    if (!proof || !wkKmdfSameRoute(scope) || scope->Driver != driver ||
-        !WkColdContext(state, 1, 0, 1)) {
-        WkW120Debug("WKW120: KMDF cold native DOS route unproven\r\n");
-        return WK_COLD_UNABLE;
-    }
-    *proof = (void *)scope;
-    WkW120Debug("WKW120: KMDF cold native DOS route admitted\r\n");
-    return 0;
+    return WK_COLD_UNABLE;
 }
-
-static void WK_CDECL wkKmdfColdTrace(const char *message, const char *detail, long value);
-
-static void WK_CDECL wkKmdfColdRelease(void *context, void *lease)
-{
-    (void)context;
-    if (lease != &wkKmdfLease || !wkKmdfLease.Module) return;
-    wkKmdfLease.Set = 0;
-    if (WkW120PeldrFreeModule(wkKmdfLease.Module, 0)) {
-        WkW120Debug("WKW120: KMDF cold provider release failed; handle retained\r\n");
-        return;
-    }
-    wkKmdfLease.Module = 0;
-    WkW120Debug("WKW120: KMDF cold provider lease released\r\n");
-}
-
-static long wkKmdfLoadProviders(const char *path, const unsigned char *bytes, void *context)
-{
-    const WK_COLD_PROVIDERS *set = context;
-    unsigned char digest[32];
-    unsigned i;
-    long status;
-    WkSha256(bytes, set->Length, digest);
-    for (i = 0; i < sizeof(digest); ++i)
-        if (set->Hash[i] != digest[i]) {
-            WkW120DebugPath("WKW120: KMDF cold provider detector SHA-256 mismatch ", path, "");
-            return WK_COLD_HASH;
-        }
-    if (WkW120PeldrGetModuleHandle("WKDPROV.SYS")) return WKW120_KMDF_NOT_READY;
-    WkW120DebugPath("WKW120: KMDF cold provider detector SHA-256 verified ", path, "");
-    status = WkW120PeldrLoadModuleEx(&wkKmdfLease.Module, path, 0, WKW120_PELDR_KEEP_INIT);
-    if (!status && wkKmdfLease.Module) return 0;
-    /* An error with a nonzero handle gives no verified ownership.
-     * Leave that handle quarantined without publishing any addresses. */
-    if (wkKmdfLease.Module) wkKmdfProviderHandleUncertain = 1;
-    wkKmdfColdTrace("WKW120: KMDF cold provider detector load refused ", path, status);
-    return WKW120_KMDF_NOT_READY;
-}
-
-static long wkKmdfPinProviders(const WK_COLD_PROVIDERS *set, const char *path, void **lease)
-{
-    unsigned i;
-    unsigned long length = set->Length;
-    unsigned char *bytes;
-    long status;
-    if (!set->Build || !set->Count || set->Count > WK_COLD_PROVIDER_MAX ||
-        !length || length > 24576 || !*path || wkKmdfLease.Module) {
-        WkW120Debug("WKW120: KMDF cold provider inventory or fresh handle unavailable\r\n");
-        return WKW120_KMDF_NOT_READY;
-    }
-
-    /* Only the generated, data-only import detector goes through PELDR.
-     * Its imports name the native kernel/HAL and the resident supplement's
-     * registered kernel names. The held detector reference outlives both
-     * private mappings. The binder only reads the completed address table. */
-    bytes = wkAllocate(0, length);
-    if (!bytes) return WK_COLD_RESOURCES;
-    /* The deny-write DOS handle stays open until PELDR has read the verified file. */
-    status = wkDosReadImage(path, &bytes, &length, 0, wkKmdfLoadProviders, (void *)set);
-    wkFree(0, bytes);
-    if (status) {
-        if (!wkKmdfProviderHandleUncertain) wkKmdfColdRelease(0, &wkKmdfLease);
-        wkKmdfColdTrace("WKW120: KMDF cold provider gate refused ", path, status);
-        return status == WK_COLD_UNABLE && !wkKmdfDosRetained ? WKW120_KMDF_NOT_READY : status;
-    }
-    for (i = 0; i < set->Count; ++i) {
-        const WK_COLD_PROVIDER *name = &set->Names[i];
-        void **slot = (void **)WkW120PeldrGetProcAddress(wkKmdfLease.Module, name->Export, 0);
-        if (!slot || !*slot) {
-            WkW120DebugPath("WKW120: KMDF cold provider absent ", name->Export, "");
-            wkKmdfColdRelease(0, &wkKmdfLease);
-            return WKW120_KMDF_NOT_READY;
-        }
-        wkKmdfLease.Addresses[i] = *slot;
-        WkW120DebugPath("WKW120: KMDF cold provider leased ", name->Export, "");
-    }
-    wkKmdfLease.Set = set;
-    *lease = &wkKmdfLease;
-    WkW120Debug("WKW120: KMDF cold provider lease complete; resolver loads disabled\r\n");
-    return 0;
-}
-
-static long WK_CDECL wkKmdfColdAcquire(void *context, const WK_COLD_BUILD *build, void **lease)
-{
-    const WK_COLD_PROVIDERS *set = wkKmdfProviderSets;
-    *lease = 0;
-    if (!wkKmdfSameRoute(context)) return WK_COLD_UNABLE;
-    while (set->Build && !wkNameEqual(set->Build, build->Build, 1)) ++set;
-    return wkKmdfPinProviders(set, wkKmdfProviderPath, lease);
-}
-
-static void *WK_CDECL wkKmdfColdLookup(void *lease, const char *module, const char *name, unsigned ordinal)
-{
-    const WK_COLD_PROVIDERS *set = wkKmdfLease.Set;
-    unsigned i;
-    if (lease != &wkKmdfLease || !set || !name || ordinal) return 0;
-    for (i = 0; i < set->Count; ++i)
-        if (wkNameEqual(module, set->Names[i].Module, 1) && wkNameEqual(name, set->Names[i].Name, 0))
-            return wkKmdfLease.Addresses[i];
-    return 0;
-}
-
-static void WK_CDECL wkKmdfColdTrace(const char *message, const char *detail, long value)
-{
-    char text[sizeof(" 0x00000000")];
-    text[0] = ' ';
-    wkFormatHex(text + 1, (unsigned long)value);
-    WkW120DebugPath(message, detail, text);
-}
-
-static const WK_COLD_IO wkKmdfColdIo = {
-    0, 0, 0, wkKmdfColdAcquire, wkKmdfColdRelease, wkKmdfColdLookup,
-    wkKmdfColdRead, wkKmdfColdTrace, 0
-};
 
 static long WK_CDECL wkLoadOwnKmdf(int framework, const char *path, unsigned long *module)
 {
@@ -5085,6 +4029,8 @@ static long WK_CDECL wkLoadOwnKmdf(int framework, const char *path, unsigned lon
     void *bytes = 0;
     long rc;
     const char *reason = "WKW120: KMDF cannot open active build image ";
+
+    wkKmdfLayouts[framework].Valid = 0;
 
     /* IFS.H has read sharing with writes denied and no delete sharing
      * option. Keep the open file protected from replacement while PELDR
@@ -5116,6 +4062,12 @@ static long WK_CDECL wkLoadOwnKmdf(int framework, const char *path, unsigned lon
         reason = "WKW120: KMDF wrong active build SHA-256 ";
         rc = (long)(int)WK_KMDF_BAD_HASH;
     }
+    if (!rc && !WkWdfImageFileLayout((const unsigned char *)bytes, length,
+            wkKmdfImages[framework].EntryRva, wkKmdfImages[framework].Size,
+            &wkKmdfLayouts[framework].Layout)) {
+        reason = "WKW120: KMDF active build image layout invalid ";
+        rc = WKW120_KMDF_BAD_IMAGE;
+    }
     if (bytes) wkFree(0, bytes);
     if (!rc) {
         rc = wkLoadKmdf(0, path, module);
@@ -5125,6 +4077,7 @@ static long WK_CDECL wkLoadOwnKmdf(int framework, const char *path, unsigned lon
         }
     }
     if (rc) WkW120DebugPath(reason, path, "");
+    else wkKmdfLayouts[framework].Valid = 1;
     /* Once PELDR maps the image, the caller owns it. A close error
      * cannot undo that map. */
     if (WkW120Ring0FileIo(WKW120_R0_CLOSEFILE, handle, 0, 0, 0, &ignored))
@@ -5211,8 +4164,7 @@ static long WK_CDECL wkAvsReadDriverImage(const char *name, void *buffer, unsign
  * must then read present and user, and writable for a range the class
  * writes, in _CopyPageTable (VMM.H P_PRES, P_WRITE, P_USER), as WINWDM's
  * caller lock checks them (vxd_plat.c). The unlock names the alias's page
- * with PAGEMAPGLOBAL, as the Windows 98 DDK's asyncw32 and ndis3\packet
- * samples unlock a global lock; it is valid in any memory context. */
+ * with PAGEMAPGLOBAL, as the Windows 98 DDK's asyncw32 sample unlock a global lock; it is valid in any memory context. */
 unsigned long WK_CDECL WkW120LinPageLock(unsigned long page, unsigned long count, unsigned long flags);
 unsigned long WK_CDECL WkW120LinPageUnLock(unsigned long page, unsigned long count, unsigned long flags);
 #define WK_AVS_PAGEMAPGLOBAL  0x40000000UL
@@ -5377,552 +4329,7 @@ static void wkInstallAvsProbe(void)
 }
 #endif
 
-#ifdef WK_N51_VXD
-static int wkN51DevloaderFailed(unsigned long node)
-{
-    unsigned long status, problem;
 
-    return WkN51GetDevNodeStatus(&status, &problem, node, 0) == 0 &&
-        (status & WKN51_DN_HAS_PROBLEM) && problem == WKN51_CM_PROB_DEVLOADER_FAILED;
-}
-
-static int wkN51NetDevNode(unsigned long node)
-{
-    char className[4];
-    unsigned long bytes = sizeof(className);
-
-    if (WkN51ReadRegistryValue(node, 0, "Class", WKN51_REG_SZ, className, &bytes,
-            WKN51_CM_REGISTRY_HARDWARE) != 0 || bytes != sizeof(className))
-        return 0;
-    return (className[0] == 'N' || className[0] == 'n') &&
-        (className[1] == 'E' || className[1] == 'e') &&
-        (className[2] == 'T' || className[2] == 't') && !className[3];
-}
-
-/* A routed devnode's configuration handler (NDIS.VXD's) is called
- * through this VxD, so that the routed image (WKN6R.SYS) hears of a removal
- * before NDIS.VXD acts on it: NDIS.VXD closes the protocols' bindings inside
- * the removal, and a close waits for the open's sends, which an NDIS 6 image
- * completes only once told that the device is gone (record 0119, section
- * 4.7). The calls of every other devnode are unchanged, and every call is
- * handed on with its own arguments. Windows 98 DDK CONFIGMG.H:
- * CMCONFIGHANDLER and the CONFIG_ functions. */
-#define WKN51_CFG_SLOTS 16
-#define WKN51_CONFIG_TEST 0x03UL
-#define WKN51_CONFIG_REMOVE 0x04UL
-#define WKN51_CONFIG_TEST_FAILED 0x09UL
-#define WKN51_CONFIG_PREREMOVE 0x0CUL
-#define WKN51_CONFIG_PREREMOVE2 0x0EUL
-#define WKN51_CR_SUCCESS 0x00UL
-#define WKN51_CR_DEFAULT 0x01UL
-
-typedef unsigned long (WK_CDECL *WKN51_CONFIG_HANDLER)(unsigned long, unsigned long,
-    unsigned long, unsigned long, unsigned long);
-typedef void (WKW120_STDCALL *WKN51_REMOVAL_LISTENER)(unsigned long, unsigned long, unsigned long);
-typedef int (WKW120_STDCALL *WKN51_SE_REMOVAL_LISTENER)(unsigned long, unsigned long, unsigned long);
-
-typedef WKN51_CONFIG_HANDLER (WK_CDECL *WKN51_CONFIG_SELECT)(WKN51_CONFIG_HANDLER);
-WKN51_CONFIG_SELECT WK_CDECL WkN51GetConfigSelector(WKN51_CONFIG_HANDLER);
-int WK_CDECL WkN51HookRegisterDriver(void);
-int WK_CDECL WkN51HookGetHandler(void);
-unsigned WK_CDECL WkN51ProbeMask(void);
-void WK_CDECL WkN51ProbeRestore(unsigned);
-static unsigned long wkN51RoutedNodes[WKN51_CFG_SLOTS];
-static WKN51_SE_REMOVAL_LISTENER wkN51SeListeners[WKN51_CFG_SLOTS];
-static unsigned char wkN51RouteBlocked[WKN51_CFG_SLOTS];
-static unsigned long wkN51CfgNodes[WKN51_CFG_SLOTS];
-static WKN51_CONFIG_SELECT wkN51ConfigSelect;
-static unsigned wkN51RegTrace[2];
-static WKN51_CONFIG_HANDLER wkN51CfgHandlers[WKN51_CFG_SLOTS];
-static WKN51_REMOVAL_LISTENER volatile wkN51Removal;
-static int wkN51CfgHooked, wkN51CfgFullLogged, wkN51PendingFullLogged;
-static int wkN51GetHooked;
-static unsigned wkN51GetTrace;
-/* Calls of the listener under way: the image may go only when none is. */
-static unsigned wkN51RemovalCalls;
-/* The registrations under way, one record each (nested or interleaved
- * calls each have their own): the slot, what it held, and the number of the
- * call's own registration; a refused call puts the slot back if it still
- * holds its own. */
-#define WKN51_PENDING 8
-static struct {
-    int Used, Slot;
-    unsigned long OldStamp, NewStamp;    /* the slot's registration before and by this call */
-    unsigned long OldNode;
-    WKN51_CONFIG_HANDLER OldHandler;
-    unsigned long TraceNode, TraceHandler;
-} wkN51Pending[WKN51_PENDING];
-/* Each slot's registration, numbered: a later registration of the same
- * handler is told from this call's own. */
-static unsigned long wkN51CfgStamps[WKN51_CFG_SLOTS], wkN51CfgClock;
-
-static int wkN51CfgSlot(unsigned long node)
-{
-    int i;
-    for (i = 0; i < WKN51_CFG_SLOTS; ++i)
-        if (wkN51CfgNodes[i] == node) return i;
-    return -1;
-}
-
-/* The adapter owns this qualification from native AddDevice to teardown.
- * A live delegate with no qualification can still receive CONFIGMG calls;
- * refuse to associate it with a new adapter reusing the same devnode. */
-static int wkN51RouteSlot(unsigned long node)
-{
-    int i;
-    for (i = 0; i < WKN51_CFG_SLOTS; ++i)
-        if (wkN51RoutedNodes[i] == node) return i;
-    return -1;
-}
-
-static unsigned long wkN51RouteDevNode(void *pdo, const char *listener)
-{
-    unsigned long node;
-    unsigned mask;
-    int slot = -1;
-
-    if (!pdo || !wkN51CfgHooked || !wkN51ConfigSelect) return 0;
-    node = WkN51PdoToDevNode(pdo);
-    if (!node) return 0;
-    mask = WkN51ProbeMask();
-    if (wkN51RouteSlot(node) < 0 && wkN51CfgSlot(node) < 0)
-        slot = wkN51RouteSlot(0);
-    if (slot >= 0) {
-        wkN51RoutedNodes[slot] = node;
-        wkN51SeListeners[slot] = (WKN51_SE_REMOVAL_LISTENER)(size_t)listener;
-    }
-    WkN51ProbeRestore(mask);
-    return slot >= 0 ? node : 0;
-}
-
-static void wkN51DropRouteDevNode(unsigned long node)
-{
-    unsigned mask;
-    int slot;
-
-    if (!node) return;
-    mask = WkN51ProbeMask();
-    slot = wkN51RouteSlot(node);
-    if (slot >= 0) {
-        wkN51RoutedNodes[slot] = 0;
-        wkN51SeListeners[slot] = 0;
-        wkN51RouteBlocked[slot] = 0;
-    }
-    WkN51ProbeRestore(mask);
-}
-
-static void wkN51RegLog(const char *message, unsigned long node, unsigned long handler)
-{
-    WkW120Debug(message);
-    wkDebugHex(node);
-    WkW120Debug(" handler=");
-    wkDebugHex(handler);
-    WkW120Debug("\r\n");
-}
-
-static unsigned long WK_CDECL wkN51ConfigThunk(unsigned long function, unsigned long sub,
-    unsigned long node, unsigned long reference, unsigned long flags)
-{
-    WKN51_REMOVAL_LISTENER listener = 0;
-    WKN51_SE_REMOVAL_LISTENER seListener = 0;
-    WKN51_CONFIG_HANDLER handler;
-    unsigned long result, stamp;
-    unsigned mask;
-    int slot, heard, route, report = 0;
-
-    heard = function == WKN51_CONFIG_TEST || function == WKN51_CONFIG_TEST_FAILED ||
-        function == WKN51_CONFIG_PREREMOVE || function == WKN51_CONFIG_PREREMOVE2 ||
-        function == WKN51_CONFIG_REMOVE;
-    mask = WkN51ProbeMask();
-    slot = node ? wkN51CfgSlot(node) : -1;
-    handler = slot >= 0 ? wkN51CfgHandlers[slot] : 0;
-    stamp = slot >= 0 ? wkN51CfgStamps[slot] : 0;
-    route = node ? wkN51RouteSlot(node) : -1;
-    if (handler && heard && route >= 0 && !wkN51RouteBlocked[route]) {
-        /* Counted with the read, so a stop that finds no call under way
-         * finds none about to start. */
-        seListener = wkN51SeListeners[route];
-        if (!seListener) listener = wkN51Removal;
-        if (listener || seListener) ++wkN51RemovalCalls;
-    }
-    WkN51ProbeRestore(mask);
-    if (!handler) return WKN51_CR_DEFAULT;
-    /* The listener reads the query-remove (CONFIG_TEST) and its failure,
-     * and is told of each removal call before NDIS.VXD. */
-    if (seListener) report = seListener(node, function, sub);
-    else if (listener) listener(node, function, sub);
-    if ((seListener || listener) && !report) {
-        mask = WkN51ProbeMask();
-        --wkN51RemovalCalls;
-        WkN51ProbeRestore(mask);
-    }
-    result = handler(function, sub, node, reference, flags);
-    if (function == WKN51_CONFIG_REMOVE && result == WKN51_CR_SUCCESS) {
-        /* The registration ends with the devnode's removal; one the
-         * handler did not accept keeps reaching it. */
-        mask = WkN51ProbeMask();
-        slot = wkN51CfgSlot(node);
-        if (slot >= 0 && wkN51CfgStamps[slot] == stamp) {
-            /* The devnode may be reused before the old adapter releases it. */
-            route = wkN51RouteSlot(node);
-            if (route >= 0) wkN51RouteBlocked[route] = 1;
-            wkN51CfgNodes[slot] = 0;
-            wkN51CfgHandlers[slot] = 0;
-            wkN51CfgStamps[slot] = ++wkN51CfgClock;   /* an undo under way finds it gone */
-        }
-        WkN51ProbeRestore(mask);
-    }
-    if (report) {
-        seListener(node, WK51_CONFIG_REMOVE_RESULT, result);
-        mask = WkN51ProbeMask();
-        --wkN51RemovalCalls;
-        WkN51ProbeRestore(mask);
-    }
-    return result;
-}
-
-/* frame[0] is the caller's return address. Only a qualified devnode can
- * get a replacement handler. The predecessor's SEH selector must see the
- * original callback, even when it runs under an active NTKERN scope. */
-unsigned long WK_CDECL WkN51ObserveRegisterDriver(unsigned long *frame)
-{
-    unsigned long node = frame[1], address = frame[2];
-    WKN51_CONFIG_HANDLER handler = (WKN51_CONFIG_HANDLER)(size_t)address;
-    unsigned mask;
-    int slot, record = -1, i, route, routed, trace;
-    const char *limit = 0;
-
-    mask = WkN51ProbeMask();
-    route = node ? wkN51RouteSlot(node) : -1;
-    routed = handler && handler != wkN51ConfigThunk && route >= 0 && !wkN51RouteBlocked[route];
-    trace = wkN51RegTrace[routed] < 32;
-    if (trace) ++wkN51RegTrace[routed];
-    WkN51ProbeRestore(mask);
-    if (trace) wkN51RegLog("WKN51: reg hook enter devnode=", node, address);
-    if (routed) {
-        handler = wkN51ConfigSelect(handler);
-        mask = WkN51ProbeMask();
-        if (wkN51RoutedNodes[route] == node && !wkN51RouteBlocked[route]) {
-            slot = wkN51CfgSlot(node);
-            if (slot < 0) slot = wkN51CfgSlot(0);
-            for (i = 0; i < WKN51_PENDING && record < 0; ++i)
-                if (!wkN51Pending[i].Used) record = i;
-            if (slot < 0) {
-                if (!wkN51CfgFullLogged) {
-                    wkN51CfgFullLogged = 1;
-                    limit = "WKN51: routed configuration handler table full\r\n";
-                }
-                record = -1;
-            } else if (record < 0) {
-                /* The native call could replace an earlier captured handler. */
-                wkN51RouteBlocked[route] = 1;
-                if (!wkN51PendingFullLogged) {
-                    wkN51PendingFullLogged = 1;
-                    limit = "WKN51: routed configuration registration records full\r\n";
-                }
-            } else {
-                wkN51Pending[record].Used = 1;
-                wkN51Pending[record].Slot = slot;
-                wkN51Pending[record].OldNode = wkN51CfgNodes[slot];
-                wkN51Pending[record].OldHandler = wkN51CfgHandlers[slot];
-                wkN51Pending[record].OldStamp = wkN51CfgStamps[slot];
-                wkN51Pending[record].NewStamp = wkN51CfgStamps[slot] = ++wkN51CfgClock;
-                wkN51Pending[record].TraceNode = node;
-                wkN51Pending[record].TraceHandler = trace ? address : 0;
-                wkN51CfgHandlers[slot] = handler;
-                wkN51CfgNodes[slot] = node;
-                frame[2] = (unsigned long)(size_t)wkN51ConfigThunk;
-            }
-        }
-        WkN51ProbeRestore(mask);
-    }
-    if (limit) WkW120Debug(limit);
-    if (record >= 0) return (unsigned long)record + 1;
-    if (trace) wkN51RegLog("WKN51: reg hook exit passthrough devnode=", node, address);
-    return 0;
-}
-
-/* CONFIGMG's answer (CR_SUCCESS or a refusal) to the registration whose
- * record the observer gave (0: none). A refused registration is taken out
- * of the slot's history: if the slot still holds it, the slot gets back
- * what it held before; if a later registration under way took the slot
- * after it, that one's record is given what it held before instead, so its
- * own refusal never brings this one back. */
-void WK_CDECL WkN51RegisterDriverDone(unsigned long result, unsigned long record)
-{
-    unsigned mask;
-    int slot, i;
-    unsigned long node, handler;
-    if (!record || record > WKN51_PENDING) return;
-    --record;
-    mask = WkN51ProbeMask();
-    slot = wkN51Pending[record].Slot;
-    if (wkN51Pending[record].Used && result != WKN51_CR_SUCCESS) {
-        if (wkN51CfgStamps[slot] == wkN51Pending[record].NewStamp) {
-            wkN51CfgNodes[slot] = wkN51Pending[record].OldNode;
-            wkN51CfgHandlers[slot] = wkN51Pending[record].OldHandler;
-            wkN51CfgStamps[slot] = wkN51Pending[record].OldStamp;
-        } else {
-            for (i = 0; i < WKN51_PENDING; ++i)
-                if (wkN51Pending[i].Used && (unsigned long)i != record && wkN51Pending[i].Slot == slot &&
-                        wkN51Pending[i].OldStamp == wkN51Pending[record].NewStamp) {
-                    wkN51Pending[i].OldNode = wkN51Pending[record].OldNode;
-                    wkN51Pending[i].OldHandler = wkN51Pending[record].OldHandler;
-                    wkN51Pending[i].OldStamp = wkN51Pending[record].OldStamp;
-                }
-        }
-    }
-    node = wkN51Pending[record].TraceNode;
-    handler = wkN51Pending[record].TraceHandler;
-    wkN51Pending[record].Used = 0;
-    WkN51ProbeRestore(mask);
-    if (handler) wkN51RegLog("WKN51: reg hook exit devnode=", node, handler);
-}
-
-/* CONFIGMG's answer to _CONFIGMG_Get_DevNode_Handler (Windows 98 DDK
- * CONFIGMG.H; arguments[0] the devnode, arguments[1] the place of the
- * address). NDIS.VXD reads a WDM devnode's handler, NTKERN's, with this
- * service before it registers its own, keeps it, and calls it from its own
- * handler for every function but CONFIG_STOP and CONFIG_REMOVE. Both
- * registrations of a qualified devnode are this VxD's one thunk to CONFIGMG,
- * and the thunk calls the devnode's newest handler: given the thunk as
- * NTKERN's handler, NDIS.VXD's handler would reach itself through it without
- * end at the devnode's first configuration call. So an asker is given the
- * handler the thunk stands for at that moment, which is what CONFIGMG would
- * hold without this VxD (record 0119, section 4.7). */
-void WK_CDECL WkN51GetHandlerDone(unsigned long result, unsigned long *arguments)
-{
-    unsigned long node = arguments[0], *address = (unsigned long *)(size_t)arguments[1];
-    unsigned long handler = 0;
-    unsigned mask;
-    int slot, trace = 0;
-
-    if (result != WKN51_CR_SUCCESS || !node || !address) return;
-    mask = WkN51ProbeMask();
-    if (*address == (unsigned long)(size_t)wkN51ConfigThunk) {
-        slot = wkN51CfgSlot(node);
-        if (slot >= 0 && wkN51CfgHandlers[slot]) {
-            handler = (unsigned long)(size_t)wkN51CfgHandlers[slot];
-            *address = handler;
-            trace = wkN51GetTrace < 32;
-            if (trace) ++wkN51GetTrace;
-        }
-    }
-    WkN51ProbeRestore(mask);
-    if (trace) wkN51RegLog("WKN51: handler asked devnode=", node, handler);
-}
-
-static void wkN51ConfigInstall(void)
-{
-    if (wkN51CfgHooked) return;
-    /* The thunk is given to CONFIGMG only once what CONFIGMG then says of
-     * the devnode's handler can be put right. */
-    if (!wkN51GetHooked) wkN51GetHooked = WkN51HookGetHandler();
-    if (!wkN51GetHooked) {
-        WkW120Debug("WKN51: Get_DevNode_Handler hook refused\r\n");
-        return;
-    }
-    wkN51CfgHooked = WkN51HookRegisterDriver();
-    if (wkN51CfgHooked) {
-        wkN51ConfigSelect = WkN51GetConfigSelector(wkN51ConfigThunk);
-        if (!wkN51ConfigSelect) WkW120Debug("WKN51: CONFIGMG selector unavailable\r\n");
-    }
-    WkW120Debug(wkN51CfgHooked ? "WKN51: Register_Device_Driver hooked\r\n" :
-        "WKN51: Register_Device_Driver hook refused\r\n");
-}
-
-/* WK51_REMOVAL_LISTEN: the image's listener, and the answer whether
- * removals can reach it; or NULL to stop, and the answer whether no call of
- * the old listener is under way (the image may go only then; it asks
- * again). */
-static void *wkN51RemovalListen(void *listener, unsigned long node)
-{
-    unsigned mask, calls;
-    int slot, i, route;
-
-    mask = WkN51ProbeMask();
-    if (listener) {
-        route = node ? wkN51RouteSlot(node) : -1;
-        slot = route >= 0 && !wkN51RouteBlocked[route] ? wkN51CfgSlot(node) : -1;
-        if (slot >= 0) {
-            for (i = 0; i < WKN51_PENDING; ++i)
-                if (wkN51Pending[i].Used &&
-                        wkN51Pending[i].NewStamp == wkN51CfgStamps[slot]) {
-                    slot = -1;
-                    break;
-                }
-        }
-        if (slot < 0) {
-            WkN51ProbeRestore(mask);
-            return 0;
-        }
-    }
-    calls = wkN51RemovalCalls;
-    wkN51Removal = (WKN51_REMOVAL_LISTENER)(size_t)listener;
-    WkN51ProbeRestore(mask);
-    return (void *)(size_t)(listener || !calls);
-}
-
-/* Use the parent links so even a deep device tree needs no extra stack. */
-static unsigned long wkN51NextDevNode(unsigned long node, unsigned long root)
-{
-    unsigned long next;
-    if (WkN51GetChild(&next, node, 0) == 0) return next;
-    while (node != root) {
-        if (WkN51GetSibling(&next, node, 0) == 0) return next;
-        if (WkN51GetParent(&next, node, 0) != 0) break;
-        node = next;
-    }
-    return 0;
-}
-
-static void wkN51ReportDevNodes(const char *phase)
-{
-    unsigned long root, node, failed = 0, net = 0;
-    unsigned long result = WkN51LocateDevNode(&root, 0, 0);
-
-    WkW120Debug("WKN51: ");
-    WkW120Debug(phase);
-    if (result != 0) {
-        WkW120Debug(": CONFIGMG root unavailable, result ");
-        wkDebugHex(result);
-        WkW120Debug("\r\n");
-        return;
-    }
-    for (node = wkN51NextDevNode(root, root); node; node = wkN51NextDevNode(node, root)) {
-        if (!wkN51DevloaderFailed(node)) continue;
-        ++failed;
-        if (wkN51NetDevNode(node)) ++net;
-    }
-    WkW120Debug(": Problem-02 devnodes ");
-    wkDebugHex(failed);
-    WkW120Debug(", Net ");
-    wkDebugHex(net);
-    WkW120Debug("\r\n");
-}
-
-/* Record 0119, section 4.8: the NDIS 6 level Setup wrote, NdisMaxLevel in
- * SYSTEM.INI's [WINWDM] section, for the routed NDIS 6.20 stub, which cannot
- * read SYSTEM.INI. Read before ndis.sys is published (the routed stubs
- * load from the early publication, before this VxD's Device_Init), while
- * Get_Profile_String still answers; the text is copied, since VMM's copy of
- * SYSTEM.INI goes after initialization. The uninstall key's IgnoreLevels
- * (REG_DWORD 1) suppresses it. A text longer than any level is kept as one
- * character no level has, so the stub gives it the core's answer for an
- * invalid value. */
-#define WKN51_LEVEL_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"
-static void wkN51ReadNdisLevel(void)
-{
-    const char *text;
-    unsigned long key = 0, type = 0, bytes = sizeof(unsigned int);
-    unsigned int ignore = 0;
-    unsigned i;
-    wkN51NdisLevel[0] = 0;
-    text = WkN51ProfileString("WINWDM", "NdisMaxLevel");
-    if (!text) return;
-    if (WkW120RegOpenKey(0x80000002UL, WKN51_LEVEL_KEY, &key) == 0 && key) {
-        if (WkW120RegQueryValueEx(key, "IgnoreLevels", 0, &type, &ignore, &bytes) == 0 &&
-            type == 4UL && bytes == sizeof(ignore) && ignore == 1) text = 0;
-        WkW120RegCloseKey(key);
-    }
-    if (!text) {
-        wkN51Log("NdisMaxLevel ignored: ", "IgnoreLevels");
-        return;
-    }
-    for (i = 0; i + 1 < sizeof(wkN51NdisLevel) && text[i]; ++i) wkN51NdisLevel[i] = text[i];
-    wkN51NdisLevel[i] = 0;
-    if (text[i]) {
-        wkN51NdisLevel[0] = '?';
-        wkN51NdisLevel[1] = 0;
-    }
-    wkN51Log("NdisMaxLevel from SYSTEM.INI: ", wkN51NdisLevel);
-}
-
-void WK_CDECL WkN51Publish(int early)
-{
-    WKW120_ENTRY entry = WkW120Entries[0], firstEdition[3];
-    WKN51_PUBLICATION publication;
-    WKW120_NAME missing[WKN51_EXPORT_COUNT];
-    const WKW120_LOADER loader = {
-        &publication, wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
-        wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, wkReadOption, 0, 0, 0
-    };
-
-    if (wkN51TablePublished || wkN51Publishing) return;
-    wkN51Publishing = 1;
-    wkN51ReadNdisLevel();
-    publication.FirstEdition = 0;
-    publication.Early = early;
-    if (wkN51Prepare(&entry, &publication.FirstEdition)) {
-        /* The FE native array occupies ordinals 1 through 261. */
-        if (publication.FirstEdition) publication.OrdinalBase = 0x1000;
-        else {
-            if (!wkN51SeRegistration) wkN51KeepPlatformNames(&entry, missing);
-            publication.OrdinalBase = wkN51Apply(&entry, missing);
-            if (publication.OrdinalBase) WkN51FullLookupReport(entry.Count);
-            else wkN51Fallback(&entry, missing);
-        }
-        if (entry.Count) {
-            wkN51Log("selected library: ", entry.Library);
-            if (publication.FirstEdition) {
-                /* Register NDIS last so no failed companion can expose it. */
-                firstEdition[0] = WkN50KernelEntry;
-                firstEdition[1] = WkN50HalEntry;
-                firstEdition[2] = entry;
-                WkW120VxdRun(&loader, firstEdition, 3);
-            } else
-                WkW120VxdRun(&loader, &entry, 1);
-            if (wkN51TablePublished) {
-                wkN51PublishedLibrary = entry.Library;
-                /* The hook goes in with the publication: at the early one
-                 * (NDIS.VXD's Register_DevLoader) the routed image loads,
-                 * NDIS.VXD registers the Net devnode's handler and the image
-                 * asks for the listener, all before this VxD's Device_Init
-                 * (record 0119, section 4.7). */
-                wkN51ConfigInstall();
-            }
-        }
-    }
-    wkN51Publishing = 0;
-}
-
-#ifdef WK_N51_VXD_TEST
-void WK_CDECL WkN51TestResetPublication(void)
-{
-    unsigned i;
-    for (i = 0; i < WKN51_CFG_SLOTS; ++i) {
-        wkN51RoutedNodes[i] = wkN51CfgNodes[i] = 0;
-        wkN51RouteBlocked[i] = 0;
-        wkN51CfgHandlers[i] = 0;
-        wkN51SeListeners[i] = 0;
-    }
-    wkN51SeRegistration = wkN51InitComplete = 0;
-    wkN51CfgHooked = wkN51CfgFullLogged = wkN51PendingFullLogged = 0;
-    wkN51RegTrace[0] = wkN51RegTrace[1] = 0;
-    wkN51GetHooked = 0;
-    wkN51GetTrace = 0;
-    wkN51ConfigSelect = 0;
-    wkN51Removal = 0;
-    wkN51RemovalCalls = 0;
-    for (i = 0; i < WKN51_PENDING; ++i) wkN51Pending[i].Used = 0;
-    wkN51Power = 0;
-#ifdef WK_N51_DIAG
-    wkN51ResetDiag();
-#else
-    wkN51TablePublished = 0;
-#endif
-    wkN51PublishedLibrary = 0;
-    wkN51PowerState = WKN51_POWER_UNTRIED;
-}
-#endif
-
-void WK_CDECL WkW120VxdInitComplete(void)
-{
-    if (wkN51PowerState == WKN51_POWER_RETRY) wkN51TryPowerRegistration(1);
-}
-#endif
-
-#ifndef WK_N51_VXD
 typedef struct {
     int Option;          /* wkReadOption receives this initial member. */
     int AddedOtherTables;
@@ -5942,17 +4349,9 @@ static void WK_CDECL wkAddOtherTables(void *ctx)
     wkInstallAvsProbe();
 #endif
 }
-#endif
 
 void WK_CDECL WkW120VxdDeviceInit(void)
 {
-#ifdef WK_N51_VXD
-    WkW120Debug("WKN51: Device_Init\r\n");
-    WkN51Publish(0);
-    if (!wkN51TablePublished)
-        WkW120Debug("WKN51: Device_Init did not publish ndis.sys\r\n");
-    wkN51TryPowerRegistration(0);
-#else
     WK_W120_START start = { 0, 0 };
     unsigned long supplement;
     const WKW120_LOADER loader = {
@@ -5978,5 +4377,4 @@ void WK_CDECL WkW120VxdDeviceInit(void)
     if (wkKmdfOption)
         WkW120KmdfPublish(supplement, start.Option == 2 ? 0x600UL : start.Option ? 0x120UL : 0,
                          WkW120KmdfNames, WkW120KmdfNameCount);
-#endif
 }

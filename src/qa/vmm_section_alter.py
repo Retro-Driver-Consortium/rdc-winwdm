@@ -1,4 +1,4 @@
-"""Verify that the owned section tests reject altered lifetime and view rules.
+"""Verify that section tests reject altered lifetime, view and virtual memory rules.
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -40,7 +40,44 @@ def main():
               "WvExQueueWorkItem(&release->Release, DelayedWorkQueue);",
               "releaseImage(release);", test, flags,
               helpers=("kernel/vxd_section.c",), failure="!releasedImage && pendingImageRelease")
-    print("vmm_section_alter: view namespace, zero view size and section retirement checked")
+        check(directory, "missing virtual memory export", view,
+              '"ZwAllocateVirtualMemory"', '"ZwAllocateVirtualMemoryAltered"',
+              test, flags, helpers=view_helpers, failure="allocate && release")
+        check(directory, "decommit leaves nonzero pages", view,
+              "*word++ = 0;", "*word++ = 0xff;", test, flags, helpers=view_helpers,
+              failure="allBytesEqual(region + 4096, 8192, 0)")
+        check(directory, "decommit clears all remaining pages under one mask", view,
+              "SIZE_T count = SECTION_PAGE / sizeof(*word);",
+              "SIZE_T count = remaining / sizeof(*word);", test, flags, helpers=view_helpers,
+              failure="decommitRestores >= 3 ? 0 : 0xa5")
+        check(directory, "decommit clears pages after release", view,
+              "if (!link || (ULONG_PTR)*link != regionAddress || (*link)->Generation != generation) {",
+              "if (!remaining && (!link || (ULONG_PTR)*link != regionAddress || (*link)->Generation != generation)) {",
+              test, flags, helpers=view_helpers,
+              failure="allBytesEqual(region + 8192, 4096, 0xa5)")
+        check(directory, "release leaks region pages", view,
+              "WkPlatFreePages(region->Handle);", "(void)region->Handle;", test, flags,
+              helpers=view_helpers, failure="livePages == 1 && liveBlocks == 1")
+        check(directory, "release refuses a whole region by size", view,
+              "*bytes > whole || *bytes <= whole - SECTION_PAGE",
+              "*bytes != 0 || *bytes <= whole - SECTION_PAGE",
+              test, flags, helpers=view_helpers, failure="== cases[i].status")
+        check(directory, "release allows a partial region", view,
+              "*bytes > whole || *bytes <= whole - SECTION_PAGE", "*bytes > whole",
+              test, flags, helpers=view_helpers, failure="== cases[i].status")
+        check(directory, "free uses the wrong status for an unallocated address", view,
+              "status = STATUS_MEMORY_NOT_ALLOCATED;", "status = STATUS_UNABLE_TO_FREE_VM;",
+              test, flags, helpers=view_helpers,
+              failure="MEM_DECOMMIT) == STATUS_MEMORY_NOT_ALLOCATED")
+        check(directory, "decommit ignores the region generation", view,
+              "(*link)->Generation != generation", "((void)generation, FALSE)",
+              test, flags, helpers=view_helpers,
+              failure="allBytesEqual(replacement, 8192, 0x5a)")
+        check(directory, "commit accepts PAGE_NOACCESS", view,
+              "!(protect == VM_NOACCESS && !(allocationType & VM_COMMIT))",
+              "protect != VM_NOACCESS", test, flags, helpers=view_helpers,
+              failure="MEM_COMMIT, PAGE_NOACCESS) == STATUS_INVALID_PAGE_PROTECTION")
+    print("vmm_section_alter: section views, retirement and virtual memory checked")
 
 
 if __name__ == "__main__":

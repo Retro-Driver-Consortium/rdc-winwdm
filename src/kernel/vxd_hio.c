@@ -79,22 +79,10 @@ PDEVICE_OBJECT WkIoBottom(PDEVICE_OBJECT device)
     return device;
 }
 
-/* WKNDIS.SYS's WkNdisDeviceDeleting and WkNdisDeviceDeleted, set by the
- * loader once it has loaded the NDIS host (vxd_loader.c), the second last:
- * a device object's last reference is where its deletion is done here, a
- * filter above or a file holding one until it lets go (design record 0030,
- * section 3.4f). */
-PVOID (NTAPI *WkNdisDeviceDeletingHook)(PDEVICE_OBJECT) = NULL;
-VOID (NTAPI *WkNdisDeviceDeletedHook)(PVOID) = NULL;
-
 static VOID removeDevice(PVOID body)
 {
     PDEVICE_OBJECT device = body;
     WK_DEVICE_PRIVATE *private = (WK_DEVICE_PRIVATE *)device->DeviceObjectExtension;
-    if (WkNdisDeviceDeletedHook) {
-        PVOID token = WkNdisDeviceDeletingHook(device);
-        if (token) WkNdisDeviceDeletedHook(token);
-    }
     if (private->Name.Buffer) {
         WkNameRemove(&private->Name, WK_NAME_DEVICE);
         WkPoolFree(private->Name.Buffer);

@@ -404,9 +404,8 @@ static ULONG walk(PMDL mdl, PVOID va, ULONG length, PSCATTER_GATHER_LIST list, P
 }
 
 /* Record 0112: the elements of a list for a virtual range (no MDL) and a
- * list's size, in 64 bits, so that the page offset plus the length and the
- * element count times the element size cannot wrap on x86 (the NDIS 6 layer
- * asks for the largest maximum mapping at the worst page offset). */
+ * list's size, in 64 bits so the page offset, length and element count
+ * cannot wrap before the final byte count is checked. */
 static ULONGLONG rangeElements(PVOID va, ULONG length)
 {
     return ((ULONGLONG)((ULONG_PTR)va & (PAGE_SIZE - 1)) + length + PAGE_SIZE - 1) >> PAGE_SHIFT;

@@ -667,7 +667,7 @@ static void traceForward(WH_USB_COMPOSITE_FUNCTION *f, PIRP irp, PURB urb)
         if (t->Hdr.Length < FIELD_OFFSET(struct _URB_ISOCH_TRANSFER, IsoPacket) ||
             !(t->TransferFlags & USBD_TRANSFER_DIRECTION_IN)) return;
         /* Bound debug-port output during sustained capture. */
-        seq = (ULONG)WK_FETCH_ADD(&f->IsoRequests, 1);
+        seq = (ULONG)WhInterlockedFetchAdd(&f->IsoRequests, 1);
         if (seq >= 32 && (seq & 511)) return;
         WhLog("host: composite USB iso IN forward %u IRP %p pipe %p flags %08x start %u packets %u bytes %u\n",
               seq, irp, t->PipeHandle, t->TransferFlags, t->StartFrame, t->NumberOfPackets, t->TransferBufferLength);

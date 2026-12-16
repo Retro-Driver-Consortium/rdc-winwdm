@@ -3,7 +3,7 @@
  * 0036, section 7, step 4). Included by rtfmt.c alone; it needs wkrt.h's
  * FILE, streams and va_list before it.
  *
- * What the supplicant asks of it: the flags '-', '0', ' ', '+' and '#', a
+ * The formatter supports the flags '-', '0', ' ', '+' and '#', a
  * width and a precision, each a number or '*', the lengths 'h', 'hh', 'l',
  * 'll' and 'z', and the conversions d, i, u, x, X, o, c, s, p and %.
  * vsnprintf returns the length the whole output would have, as C99 has it,

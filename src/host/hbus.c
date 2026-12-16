@@ -551,19 +551,9 @@ static void *deferred[WH_DEFERRED_MAX];
 static void deleteHostedObject(PDEVICE_OBJECT device)
 {
     WH_DRIVER *d = WhDriverFromObject(device->DriverObject);
-    WH_DEVICE_DELETED deleted = WhNdisDeviceDeleted;
-    WH_DEVICE_DELETING deleting = WhNdisDeviceDeleting;
     KIRQL old;
-    /* The NDIS host keeps a device it asked to delete as its own until now,
-     * a filter above having been able to send it requests until it
-     * detached. Its token is taken while the address is still this
-     * device's: once IoDeleteDevice has returned the object may be gone and
-     * its address another device's, and the token ends only this device's
-     * record, however late the report comes. */
-    PVOID token = deleted && deleting ? deleting(device) : NULL;
     if (d) WhReleaseDetectionClaims(device->DriverObject, device);
     IoDeleteDevice(device);
-    if (token) deleted(token);
     if (!d) return;
     KeAcquireSpinLock(&WhGlobalLock, &old);
     WhUnloadDrop(&d->Rundown.DeviceObjects, &d->Rundown.ReferencesUnknown);
@@ -2293,7 +2283,7 @@ typedef struct WH_DISK_REQUEST {
 
 static void inventoryRequestRelease(WH_DISK_REQUEST *request)
 {
-    if (WK_ADD_FETCH(&request->References, -1) != 0) return;
+    if (WhInterlockedAdd(&request->References, -1) != 0) return;
     IoFreeIrp(request->Irp);
     ObDereferenceObject(request->File);
     WK_XCHG(&diskRequestBusy[request->Disk], 0);
@@ -2381,7 +2371,7 @@ static BOOLEAN inventoryQueryAddress(WH_DISK_SCAN *scan, ULONG disk, PFILE_OBJEC
 
 static void inventoryDiskRelease(WH_DISK_SCAN *scan)
 {
-    if (WK_ADD_FETCH(&scan->References, -1) == 0) WhFree(scan);
+    if (WhInterlockedAdd(&scan->References, -1) == 0) WhFree(scan);
 }
 
 static BOOLEAN inventoryDiskAddress(WH_DISK_SCAN *scan, ULONG disk, SCSI_ADDRESS *address)

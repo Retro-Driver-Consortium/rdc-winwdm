@@ -78,6 +78,10 @@ Var KmdfMsRollback
 !define KMDF_OWNERSHIP_REFUSED 5
 !define KMDF_LOCKED_CODE 6
 !define KMDF_RESTART "Restart Windows and retry KMDF removal."
+!define KMDF_MAINTAIN_RESTART "Restart Windows and run Setup again. The framework was detached, so the component change is not complete until then."
+!define KMDF_UNINSTALL_RESTART "Setup detached the KMDF framework. Restart Windows and run Uninstall again. The kit will be kept until then."
+!define KMDF_RUNNING_BOOT "The running boot still references "
+!define KMDF_RESTART_PENDING "Restart Windows to finish "
 !define KMDF_RECOVER_CODE 11
 ; WKWDFX_REPORT: the helper could not make its report file new; it did nothing.
 !define KMDF_REPORT_CODE 12
@@ -99,7 +103,6 @@ Section "KMDF framework (optional)" SecKmdf
     ${If} $Kmdf98Why == ""
       MessageBox MB_OK|MB_ICONEXCLAMATION "KMDF was not installed. $KmdfResult WDM and the other chosen components were kept." /SD IDOK
     ${Else}
-      ; Draft wording for the maintainers.
       MessageBox MB_OK|MB_ICONEXCLAMATION "KMDF was not installed. $KmdfResult" /SD IDOK
     ${EndIf}
     SetErrorLevel 2
@@ -377,18 +380,6 @@ FunctionEnd
 Function KmdfConfigure
   Call KmdfAvailable
   Call ReadKmdfSwitches
-!ifdef XP_NATIVE_KMDF
-  Call XpNativeReadRepairRoute
-  ${If} $XpNativeRepairRoute == 1
-    ${If} $KmdfRequested != ""
-    ${AndIf} $KmdfRequested != "none"
-    ${OrIf} $KmdfRemoveRequested == 1
-    ${OrIf} $KmdfDir != ""
-    ${OrIf} $KmdfAccepted == 1
-      Call InvalidKmdf
-    ${EndIf}
-  ${EndIf}
-!endif
   ${If} $KmdfOwnRecord != ""
     StrCpy $KmdfAvail 1
     ; The helper validates and resumes this journal under the writer mutex.
@@ -411,13 +402,6 @@ Function KmdfConfigure
       ${EndIf}
     ${EndIf}
   ${EndIf}
-!ifdef XP_NATIVE_KMDF
-  ${If} $XpNativeRepairRoute == 1
-    !insertmacro UnselectSection ${SecKmdf}
-    !insertmacro SetSectionFlag ${SecKmdf} ${SF_RO}
-    Return
-  ${EndIf}
-!endif
   ${If} $KmdfRequested == "none"
   ${AndIf} $KmdfRemoveRequested == 0
   ${AndIf} $KmdfDir == ""
@@ -517,7 +501,7 @@ Function KmdfConfigure
     ${AndIf} $KmdfOwnArch == "x86-98"
       StrCpy $KmdfRequested "own"
     ${EndIf}
-    ; Selected, so that unticking it on the components page removes it.
+    ; Selected, so that unticking it on the levels page removes it.
     !insertmacro SelectSection ${SecKmdf}
     Goto configured
   ${EndIf}
@@ -560,10 +544,12 @@ Function KmdfRoutePage
   ${EndIf}
   ${If} $KmdfOwnArch == ""
     StrCpy $KmdfRequested "1.9"
+    Call KmdfApplyRouteLevel
     Abort
   ${EndIf}
   ${If} $KmdfMsAvail != 1
     StrCpy $KmdfRequested "own"
+    Call KmdfApplyRouteLevel
     Abort
   ${EndIf}
   !insertmacro MUI_HEADER_TEXT "KMDF framework" "Choose the framework that KMDF drivers run on."
@@ -596,6 +582,25 @@ Function KmdfRouteLeave
     StrCpy $KmdfRequested "1.9"
   ${Else}
     StrCpy $KmdfRequested "own"
+  ${EndIf}
+  Call KmdfApplyRouteLevel
+FunctionEnd
+
+Function KmdfApplyRouteLevel
+  Call KmdfUpdateLevel600
+  ; The Microsoft route makes WDM 6.00 the only UI choice on NT 4.0.
+  ; A conflicting explicit WDM switch still goes through level validation.
+  ${If} $KmdfNeedsLevel600 == 2
+  ${AndIf} $WdmRequested == ""
+    StrCpy $Target "6.00"
+    StrCpy $Approximate 1
+  ${ElseIf} $KmdfNeedsLevel600 == 1
+  ${AndIf} $WdmRequested == ""
+  ${AndIf} $WdmPageChanged != 1
+    ; Taking the default route still raises the default WDM level.
+    StrCpy $Target "6.00"
+    Call ResolveLevels
+    Call ApplyLevelComponents
   ${EndIf}
 FunctionEnd
 
@@ -702,6 +707,7 @@ Function ${prefix}KmdfPinStageParents
 FunctionEnd
 
 Function ${prefix}KmdfStage
+!ifdef KMDF_HELPER
   ; The callers keep their $R registers (KmdfRemove holds its state there).
   Push $R1
   Push $R2
@@ -1017,6 +1023,9 @@ Function ${prefix}KmdfStage
   Pop $R3
   Pop $R2
   Pop $R1
+!else
+  StrCpy $KmdfResult "The KMDF helper is unavailable."
+!endif
 FunctionEnd
 
 ; Delete what a held handle names, through that handle (the private folder
@@ -1362,6 +1371,16 @@ FunctionEnd
   ExecWait '"$KmdfStage\WKWDFX.EXE" ${args}' $0
 !macroend
 
+; Only LOCKED reports that ask for a restart take the restart branch.
+!macro KmdfRestartReport restart failed
+  StrLen $1 "${KMDF_RUNNING_BOOT}"
+  StrCpy $1 $KmdfPlaceOutput $1
+  StrCmp $1 "${KMDF_RUNNING_BOOT}" ${restart}
+  StrLen $1 "${KMDF_RESTART_PENDING}"
+  StrCpy $1 $KmdfPlaceOutput $1
+  StrCmp $1 "${KMDF_RESTART_PENDING}" ${restart} ${failed}
+!macroend
+
 Function KmdfMaintainOwn
   Call KmdfStage
   StrCmp $KmdfResult "" 0 done
@@ -1371,7 +1390,9 @@ Function KmdfMaintainOwn
   Call KmdfReadLog
   StrCmp $0 0 done
   ${If} $0 == ${KMDF_LOCKED_CODE}
-    StrCpy $KmdfResult "\${KMDF_RESTART}"
+    !insertmacro KmdfRestartReport restart failed
+    restart:
+    StrCpy $KmdfResult "${KMDF_MAINTAIN_RESTART}"
     Goto done
   ${EndIf}
   failed:
@@ -1392,6 +1413,7 @@ Function KmdfInstallOwn
   StrCmp $KmdfResult "" 0 own_log
   ClearErrors
   ${If} $KmdfOwnArch == "x86"
+!ifdef KMDF_OWN_X86_LOADER
     StrCpy $KmdfOwnOperation "extract OWN.MET"
     File "/oname=$KmdfStage\OWN.MET" "${KMDF_OWN_X86_METADATA}"
     IfErrors own_failed
@@ -1403,6 +1425,7 @@ Function KmdfInstallOwn
     IfErrors own_failed
     ; WDMHOST loads the pair on NT 4.0. The shared manifest still describes
     ; all x86 images, but only native Setup needs the service payload.
+!ifdef KMDF_OWN_X86_OWNER
     ${If} $KmdfOwnHosted != 1
       StrCpy $KmdfOwnOperation "extract WKWDFH.SYS"
       File "/oname=$KmdfStage\WKWDFH.SYS" "${KMDF_OWN_X86_OWNER}"
@@ -1411,7 +1434,11 @@ Function KmdfInstallOwn
       File "/oname=$KmdfStage\WKWDFB.SYS" "${KMDF_OWN_X86_BOOT}"
       IfErrors own_failed
     ${EndIf}
+!endif
     StrCpy $R0 "${KMDF_OWN_X86_SHA}"
+!else
+    Goto own_failed
+!endif
 !ifdef KMDF_OWN_AMD64
   ${ElseIf} $KmdfOwnArch == "amd64"
     StrCpy $KmdfOwnOperation "extract OWN.MET"
@@ -1758,6 +1785,8 @@ Function KmdfInstall
   ${If} $KmdfRequested == ""
     ${If} $KmdfOwnRecord != ""
       Call KmdfMaintainOwn
+      StrCmp $KmdfResult "${KMDF_MAINTAIN_RESTART}" 0 +2
+        Call KmdfMaintenanceResult
     ${EndIf}
     Return
   ${EndIf}
@@ -1767,6 +1796,7 @@ Function KmdfInstall
   ${If} $KmdfInstalled != ""
     Return
   ${EndIf}
+!ifdef KMDF_COINSTALLER
   StrCmp $KmdfRequested "1.11" 0 bundled
   StrCpy $KmdfVersion "1.11"
   StrCpy $KmdfSourceKind "folder"
@@ -1861,6 +1891,9 @@ Function KmdfInstall
     Goto rollback
   DeleteRegValue HKLM "${ARP}" "KmdfSetupPending"
   Goto cleanup
+!else
+  Return
+!endif
   route_conflict:
     StrCpy $KmdfResult "Remove the installed KMDF route before selecting a different one."
     Return
@@ -1943,7 +1976,9 @@ Function ${prefix}KmdfRemove
     Call ${prefix}KmdfReadLog
     StrCpy $R9 $KmdfPlaceOutput
     ${If} $0 == ${KMDF_LOCKED_CODE}
-      StrCpy $KmdfResult "\${KMDF_RESTART}"
+      !insertmacro KmdfRestartReport restart fail
+      restart:
+      StrCpy $KmdfResult "${KMDF_RESTART}"
       Goto done
     ${EndIf}
     StrCmp $0 ${KMDF_RECOVER_CODE} recover

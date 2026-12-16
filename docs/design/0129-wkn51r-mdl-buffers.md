@@ -4,7 +4,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 **Status:** agreed under the maintainers' blanket decision (`AGENTS.md`, "How work is done"): the independent review of the merge gate agreed it. It is merged in v1.3. The folded
 route passed QEMU readings for both RTL8168E packages on Windows 98 SE
-and Me. The remaining qualification is listed in section 7.
+and Me. The remaining qualification is listed in section 7. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 **Roadmap:** tasks 6.10 and 6.10-R, the routed path of record [0044](0044-ndis-51-beside-ndis-50.md).
 
@@ -30,6 +30,8 @@ Use one classifier on the original PE, after the routed companion or file has su
 Define a positive mixed signature for this cut as AllocateBuffer and both free imports. This may classify an image using independent WDM MDLs as ambiguous. A DLL that consumes the translated NDIS objects behind the stub's back is outside the admitted contract. Treat any discovered unhandled native consumer listed below as unsupported, even with a positive NT signature. Do not use image name, file hash, declared NDIS minor version, a mapping import alone, or the version-reporting preference as a switch.
 
 For a candidate, set the immutable per-image mode to translated only when the routed 98 SE/Me path is selected, every required operation for the detected native provider profile has bound, and every audited buffer-facing import can be intercepted or safely passed. Otherwise trace `WKN51R: buffer ABI refused c000026c` and take the load-failure cleanup path. Ambiguous candidates take that refusal even when the translator is built. On each translated adapter initialize, confirm the three callback slots and install all applicable wrappers as one admission step before the vendor can run. A failure there fails that initialize and leaves no adapter entry or modified slot. There is no retry through the native-buffer path. The routed build enables this boundary by default for both the common and native-safe-query provider profiles. Its admission decision requires the provider set described in section 8, independent of guest qualification. Successful provider binding establishes availability. Callback ABI and ownership for each profile still require the section 7 guest readings. There is no new configuration value. First Edition, shared-table consumers and the Windows 2000 stubs continue under their existing rules.
+
+An NT-form candidate is admitted only on the routed path, so it must never be started by the system's NDIS outside it. A converted package (record 0148, rule W25) therefore binds the placeholder `RDCN51P.SYS` until adoption, and adoption, release and recovery never write the vendor image back as the device's binding (record [0161](0161-asd-skipped-tcpip-start-98se.md), section 8).
 
 ## 3. Descriptors and buffer calls
 

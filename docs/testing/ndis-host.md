@@ -366,7 +366,7 @@ handler after surprise removal.
 
 ## 12. Windows 98 Second Edition and Me: export table gate
 
-The [cabinet reading](ndis-51-catalogs.md#5-windows-98-second-edition-and-me-registration-arrays)
+The [cabinet reading](ndis-51-catalogs.md#5-windows-98-and-me-registration-arrays)
 decoded the name arrays. The startup probes below used separate QEMU
 emulator boots with copied system disks and no emulated network adapter.
 They exercised the loader with test images. The original
@@ -977,7 +977,7 @@ on release, or reported notification when shutdown had fenced it.
 
 For Windows 98 Second Edition and Me, question 474 supersedes the
 timer refusal in question 471 for the routed stub. The stub supplies
-NdisSetTimerEx in [wkn51.c](../../src/ndis/wkn51.c) through
+NdisSetTimerEx in the v1.3 source `src/ndis/wkn51.c` through
 Wk51SetTimerEx and its supplemental export table. It distinguishes
 miniport timers by the DPC routine recorded by the wrapper for
 NdisMInitializeTimer. The shared supplement still leaves native

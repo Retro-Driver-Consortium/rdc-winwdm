@@ -21,7 +21,7 @@ A record carries no date, copies no code of another project, names no review too
 | Record | Title | Status | Roadmap task |
 |---|---|---|---|
 | [0001](0001-winwdm-as-found.md) | WINWDM as found | agreed | 0.2 |
-| [0002](0002-ndis-beside-the-system.md) | NDIS 5 miniports beside each system's NDIS | agreed (its decisions the maintainers') | 6.1, 6.8 |
+| [0002](0002-ndis-beside-the-system.md) | NDIS 5 miniports beside each system's NDIS | replaced by 0172 | 6.1, 6.8 |
 | [0003](0003-wdmhost-bus-drivers.md) | WDMHOST.SYS as the host of bus drivers on NT 3.1 to 4.0 | agreed | 4.4, 4.5, 4.6 |
 | [0004](0004-vmm-stage-2.md) | The VMM backend's second stage: WDM driver binaries on Windows 95 | agreed, including the resident devloader amendment | 3.2 |
 | [0005](0005-wdm-110-surface.md) | The WDM 1.10 import surface on both backends | agreed | 1.4 |
@@ -39,21 +39,21 @@ A record carries no date, copies no code of another project, names no review too
 | [0027](0027-no-distribution-floppy.md) | No distribution floppy: the release is plain files to copy | agreed | 0.7 |
 | [0028](0028-kernel-images-with-msvc.md) | The kernel images built with MSVC 6.0 and the DDKs | agreed | 0.4, 0.7 |
 | [0029](0029-vmm-win32-gateway.md) | The gateway: Win32 programs reaching hosted drivers on Windows 95 | agreed (questions 181, 182, 187 and 188 the maintainers') | 3.4 |
-| [0030](0030-ndis-host-and-translators.md) | The NDIS 5 miniport host and its translators for Windows 95 and NT 3.1 to 4.0 | agreed | 6.2, 6.3, 6.4, 6.5 |
+| [0030](0030-ndis-host-and-translators.md) | The NDIS 5 miniport host and its translators for Windows 95 and NT 3.1 to 4.0 | replaced by 0172 | 6.2, 6.3, 6.4, 6.5 |
 | [0031](0031-desktop-installer-components.md) | The Explorer installer's components: WDM, and the optional NDIS layer | agreed | 7.4 |
 | [0032](0032-shared-list-fragments.md) | The shared lists' fragments | agreed | none; how work is done |
 | [0033](0033-stream-class-library.md) | STREAM.SYS: the stream class as a library for hosted minidrivers on Windows 95 and NT 3.1 to 4.0 | agreed, including the completion, teardown, admission and power amendments | 5.3 |
 | [0034](0034-device-list-class-and-capabilities.md) | The device lists' class and capabilities: the driver host's tree and the gateway's nodes | agreed | 3.4, 4.6 |
 | [0035](0035-host-at-the-system-start.md) | The driver host at the system's start: hosted images from a boot provider where no file opens, a request to host the drivers not yet hosted, a bounded wait for the tree, a boot start | agreed | 4.6 |
-| [0036](0036-wpa-supplicant.md) | The WPA and WPA2 supplicant | agreed | 6.9 (6.6, 6.8 in part) |
+| [0036](0036-wpa-supplicant.md) | The WPA and WPA2 supplicant | replaced by 0172 | 6.9 (6.6, 6.8 in part) |
 | [0037](0037-published-pci-functions.md) | Published PCI functions and the buses behind a walked bridge: the driver host's side of PCI hot plug on NT 3.1 to 4.0 | agreed | 4.7 |
 | [0038](0038-windows-95-sleep-and-shutdown-pass.md) | APM standby and suspend on Windows 95, and a shutdown pass that ends | agreed | 3.5, 3.5-R, 4.6, 6.10-R |
 | [0039](0039-wdm-120-beside-a-native-wdm.md) | WDM 1.20 beside a system's own WDM: Windows 98, 98 Second Edition, Millennium Edition and 2000 | agreed | 1.5 |
 | [0040](0040-wdm-120-remaining-names.md) | WDM 1.20: the remaining names on WINWDM.386 and WDMHOST.SYS | agreed | 1.5 |
 | [0041](0041-wdm-120-supplement-names.md) | WDM 1.20 supplement names: what WKW120.SYS gives on Windows 98, 98 Second Edition, Millennium Edition and 2000 | agreed | 1.5 |
 | [0042](0042-wdm-120-opt-in.md) | The WDM 1.20 opt-in on Windows 95 and beside the system's own WDM on Windows 98, 98 Second Edition, Millennium Edition and 2000 | agreed | 1.5 |
-| [0043](0043-ndis-51-level.md) | NDIS 5.1, the level of Windows XP, in the NDIS 5 miniport host on Windows 95 and NT 3.1 to 4.0 | agreed | 6.10 |
-| [0044](0044-ndis-51-beside-ndis-50.md) | NDIS 5.1 miniports on Windows 98, Me and 2000, beside the systems' own NDIS | agreed | 6.10 |
+| [0043](0043-ndis-51-level.md) | NDIS 5.1, the level of Windows XP, in the NDIS 5 miniport host on Windows 95 and NT 3.1 to 4.0 | replaced by 0172 | 6.10 |
+| [0044](0044-ndis-51-beside-ndis-50.md) | NDIS 5.1 miniports on Windows 98, Me and 2000, beside the systems' own NDIS | replaced by 0172 | 6.10 |
 | [0045](0045-msi4nt-affinity-under-the-host.md) | The processor affinity a hosted msi4nt image needs on NT 3.1 to 4.0, and the host's word for it | agreed | 4.8 |
 | [0046](0046-msi4nt-helper-device.md) | The host answers the MSI4HLPR device protocol with its hosted routine resolver | agreed | 4.9 |
 | [0047](0047-hosted-driver-unload.md) | Hosted driver unload after final removal | proposed | 544 to 549 |
@@ -70,7 +70,7 @@ A record carries no date, copies no code of another project, names no review too
 | [0058](0058-avstream-pin-stop-on-close.md) | Stop AVStream pins during close | agreed | 5.5-R |
 | [0059](0059-hosted-child-publication.md) | Enumerate hosted children through CONFIGMG | proposed | none; storage guest reading is task 5.3-R in rdc-usb-function-drivers |
 | [0060](0060-nt3-wizard-import-variants.md) | Import lists for the NT 3.x wizard builds | agreed | 0.4 |
-| [0061](0061-windows-95-receive-batches.md) | Bound Windows 95 receive indications per timer firing | agreed | 6.3-R |
+| [0061](0061-windows-95-receive-batches.md) | Bound Windows 95 receive indications per timer firing | replaced by 0172 | 6.3-R |
 | [0062](0062-nt-wizard-group-retry.md) | Retry NT wizard group creation | agreed | 0.10-R |
 | [0063](0063-wdm-120-xp-standard.md) | WDM 1.20 to the XP standard | agreed | 1.8, 1.8-R |
 | [0064](0064-windows-95-resource-reports.md) | Windows 95 resource reports, exact | proposed | 1.8 |
@@ -78,27 +78,27 @@ A record carries no date, copies no code of another project, names no review too
 | [0066](0066-nt-host-registry-query-and-cache-pair.md) | NT host: RtlQueryRegistryValues and the SpecifyCache pair | proposed | 1.8, 1.8-R |
 | [0067](0067-nt40-uncached-contiguous-large-pages.md) | NT 4.0 uncached contiguous blocks under 4 MB pages | proposed | 1.8, 1.8-R |
 | [0068](0068-nt-host-wc-uswc-mp-pae.md) | NT host SpecifyCache on WC, USWC, multiprocessor and PAE profiles | proposed | 1.8, 1.8-R |
-| [0069](0069-pci-nic-hardware-names.md) | Hardware names of NDIS 5.1 miniports for PCI network adapters | proposed | 6.14, 6.14-R |
-| [0070](0070-ndis-vxd-full-table-lookup.md) | Full NDIS.VXD table lookup on Windows 98 and Me | proposed | 6.12, 6.12-R |
+| [0069](0069-pci-nic-hardware-names.md) | Hardware names of NDIS 5.1 miniports for PCI network adapters | replaced by 0172 | 6.14, 6.14-R |
+| [0070](0070-ndis-vxd-full-table-lookup.md) | Full NDIS.VXD table lookup on Windows 98 and Me | replaced by 0172 | 6.12, 6.12-R |
 | [0071](0071-kmdf-on-windows-2000.md) | KMDF 1.9 and 1.7 NDIS drivers on Windows 2000 under WinWDM | proposed; its questions decided by the recommended option under the maintainers' standing instruction (delegated) | see the record |
 | [0072](0072-win95-system-file-read-eof.md) | Windows 95 system file reads at end of file | proposed; agreement pending | see the record |
 | [0073](0073-win95-usbd-names.md) | Windows 95 USBD names | proposed; agreement pending | see the record |
-| [0075](0075-wpa-pipe-and-service-lifecycle.md) | WPA pipe authentication and service lifecycle | agreed | 6.9 |
-| [0076](0076-wpa-legacy-random.md) | WPA random fallback on legacy Win32 | agreed | 6.9 |
+| [0075](0075-wpa-pipe-and-service-lifecycle.md) | WPA pipe authentication and service lifecycle | replaced by 0172 | 6.9 |
+| [0076](0076-wpa-legacy-random.md) | WPA random fallback on legacy Win32 | replaced by 0172 | 6.9 |
 | [0077](0077-nt-common-buffer-above-16mb.md) | Early NT host common-buffer reserve | agreed | 4.6, 4.6-R |
-| [0078](0078-wpa-startup-and-shutdown.md) | WPA start-up and shutdown hazards on Windows 95, 98 and Me | agreed | 6.9 |
-| [0080](0080-wkn51-cold-start-load-order.md) | Publish the NDIS.SYS table before NDIS registers its devloader | proposed; early publication is the shipped default (maintainers) | see the record |
+| [0078](0078-wpa-startup-and-shutdown.md) | WPA start-up and shutdown hazards on Windows 95, 98 and Me | replaced by 0172 | 6.9 |
+| [0080](0080-wkn51-cold-start-load-order.md) | Publish the NDIS.SYS table before NDIS registers its devloader | replaced by 0172 | see the record |
 | [0081](0081-parent-setup-launcher.md) | The parent SETUP.EXE of the release zip | proposed | 0.11 |
-| [0082](0082-wkn51-adopted-image-read.md) | Carry the adopted 9x miniport image in the PE-loader companion | agreed under the maintainers' blanket decision | see the record |
+| [0082](0082-wkn51-adopted-image-read.md) | Carry the adopted 9x miniport image in the PE-loader companion | replaced by 0172 | see the record |
 | [0083](0083-wdm-600-on-windows-9x.md) | WDM 6.0 at the Windows 7 level (approximate) on Windows 95, 98 First Edition, 98 Second Edition and Millennium Edition | proposed; its questions decided by the recommended option under the standing instruction (delegated) | see the record |
 | [0084](0084-kmdf-on-windows-9x.md) | KMDF 1.7, 1.9 and 1.11 drivers on Windows 95, 98 First Edition, 98 Second Edition and Millennium Edition under WinWDM | proposed; implemented, readings under way | see the record |
-| [0085](0085-ndis-620-miniports.md) | NDIS 6.20 miniports on every system below Windows 7, over the NDIS 5 hosts | agreed under the maintainers' blanket decision | see the record |
+| [0085](0085-ndis-620-miniports.md) | NDIS 6.20 miniports on every system below Windows 7, over the NDIS 5 hosts | replaced by 0172 | see the record |
 | [0086](0086-nt-wdm600-and-kmdf.md) | WDM 6.00 (the Windows 7 level) and KMDF 1.9 and 1.11 under WDMHOST.SYS on NT 3.1, 3.50, 3.51 and 4.0 | agreed under the maintainers' blanket decision | see the record |
 | [0087](0087-wdm-600-adopted-drivers-2000-to-vista.md) | WDM 6.00 (the Windows 7 level) and KMDF 1.9 and 1.11 for adopted drivers on Windows 2000, Windows XP, Server 2003 and Windows Vista, x86 and x64 | proposed; its questions decided by the recommended option under the standing instruction (delegated) | see the record |
 | [0088](0088-wdm-600-adopted-stub-implementation.md) | The loader stub for WDM 6.00 on Windows 2000, XP, Server 2003 and Vista, x86 and x64: what each system exports, the 64-bit build path, the steps | proposed; its questions decided by the recommended option under the standing instruction (delegated) | see the record |
-| [0089](0089-ndis6-stubs-routes-b-c-d.md) | The NDIS 6.20 stubs: routes B, C and D of record 0085 | proposed; not yet agreed | see the record |
+| [0089](0089-ndis6-stubs-routes-b-c-d.md) | The NDIS 6.20 stubs: routes B, C and D of record 0085 | replaced by 0172 | see the record |
 | [0090](0090-approximate-names-triage.md) | Making the approximate names exact in v1.3 | proposed | - |
-| [0091](0091-windows-95-receive-through-ndis-interrupt.md) | Windows 95 receive through a virtual NDIS interrupt | superseded | 6.3-R |
+| [0091](0091-windows-95-receive-through-ndis-interrupt.md) | Windows 95 receive through a virtual NDIS interrupt | replaced by 0172 | 6.3-R |
 | [0092](0092-nt35-volatile-services-key.md) | NT 3.50 and 3.51: a volatile key under Services stops the next start | agreed under the maintainers' blanket decision | see the record |
 | [0093](0093-windows-9x-log-file-and-trace-switch.md) | Windows 95, 98 and Me: a log file and a run-time trace switch | implemented; the automatic save is off by default | see the record |
 | [0094](0094-win95-dispatch-stall-and-mappings.md) | Windows 95 dispatcher releases, stalls and I/O mappings | agreed under the maintainers' blanket decision | see the record |
@@ -116,43 +116,55 @@ A record carries no date, copies no code of another project, names no review too
 | [0107](0107-nt-host-security-and-synch-timer.md) | NT host security services and synchronization timers | agreed under the maintainers' blanket decision | see the record |
 | [0108](0108-xp-debug-print.md) | XP diagnostic formatting and startup filter masks | agreed | 1.5 |
 | [0109](0109-wdm-120-98-family-exact-bindings.md) | WDM 1.20 supplement on Windows 98 First Edition, Second Edition and Me: the bindings made exact, the refusals and their reasons | agreed | - |
-| [0110](0110-pci-nic-hosting-as-built.md) | PCI NIC hosting in WKNDIS.SYS as built and its NT 4.0 readings | as built | 6.14, 6.14-R |
+| [0110](0110-pci-nic-hosting-as-built.md) | PCI NIC hosting in WKNDIS.SYS as built and its NT 4.0 readings | replaced by 0172 | 6.14, 6.14-R |
 | [0111](0111-inf-converter.md) | RDC INF Converter: a newer system's driver package rewritten for the running or chosen system | proposed | 7.9, 7.9-R |
-| [0112](0112-pci-ndis6-miniports-route-a.md) | PCI NDIS 6 miniports under the NDIS 6 layer, route A first | proposed | 6.22, 6.22-R |
-| [0113](0113-nt-only-ndis-miniports-on-98.md) | NT-only NDIS 5 miniports on Windows 98 Second Edition and Me: hosted by WKNDIS.SYS behind an NDIS 5 translator | agreed design and pre-code probes; implementation pending | - |
-| [0114](0114-wpa-window-icons.md) | The icons of the Wireless networks window and the tray icon by state | proposed | 6.9, 6.9-R |
-| [0115](0115-native-wifi-through-the-ndis-6-layer.md) | Native 802.11 miniports through the NDIS 6 layer: the NDIS 5.1 802.11 face | agreed | 6.23, 6.23-R |
+| [0112](0112-pci-ndis6-miniports-route-a.md) | PCI NDIS 6 miniports under the NDIS 6 layer, route A first | replaced by 0172 | 6.22, 6.22-R |
+| [0113](0113-nt-only-ndis-miniports-on-98.md) | NT-only NDIS 5 miniports on Windows 98 Second Edition and Me: hosted by WKNDIS.SYS behind an NDIS 5 translator | replaced by 0172 | - |
+| [0114](0114-wpa-window-icons.md) | The icons of the Wireless networks window and the tray icon by state | replaced by 0172 | 6.9, 6.9-R |
+| [0115](0115-native-wifi-through-the-ndis-6-layer.md) | Native 802.11 miniports through the NDIS 6 layer: the NDIS 5.1 802.11 face | replaced by 0172 | 6.23, 6.23-R |
 | [0116](0116-kernel-cng-stand-in.md) | Kernel-mode CNG for Windows 7 drivers: the BCrypt names, served by RDCCNG.SYS | proposed | 6.24, 6.24-R |
-| [0117](0117-ndis-620-setup-choice.md) | NDIS 6.20 as a choice of Setup: route A placed and recorded, route C staged | proposed | 6.25, 6.25-R |
-| [0118](0118-pci-ndis6-miniports-route-c.md) | PCI NDIS 6 miniports on route C (XP and 2000) | agreed; its questions decided by the recommended option under the standing instruction (delegated) | see the record |
-| [0119](0119-ndis6-route-b-98-family.md) | NDIS 6.20 miniports on Windows 98 Second Edition, Me and 98 first edition: route B in the 98 family's own driver world | agreed | 6.27, 6.27-R |
-| [0120](0120-windows-95-chain-dma-and-shared-interrupts.md) | Windows 95: a chain-capable DMA provider and shared interrupts for PCI NDIS 6 miniports on route A | agreed | 6.28, 6.28-R |
-| [0121](0121-route-c-x64-carrier.md) | Route C on Windows XP x64 and Server 2003 x64: the vendor image inside a carrier the system loads | proposed | 6.29, 6.29-R |
-| [0122](0122-native-wifi-on-every-system.md) | Native Wi-Fi on every supported system: the 802.11 face on every route, the Wi-Fi client of each system, Intel PCIe Wi-Fi | agreed in part (route A) | 6.30, 6.30-R |
+| [0117](0117-ndis-620-setup-choice.md) | NDIS 6.20 as a choice of Setup: route A placed and recorded, route C staged | replaced by 0172 | 6.25, 6.25-R |
+| [0118](0118-pci-ndis6-miniports-route-c.md) | PCI NDIS 6 miniports on route C (XP and 2000) | replaced by 0172 | see the record |
+| [0119](0119-ndis6-route-b-98-family.md) | NDIS 6.20 miniports on Windows 98 Second Edition, Me and 98 first edition: route B in the 98 family's own driver world | replaced by 0172 | 6.27, 6.27-R |
+| [0120](0120-windows-95-chain-dma-and-shared-interrupts.md) | Windows 95: a chain-capable DMA provider and shared interrupts for PCI NDIS 6 miniports on route A | replaced by 0172 | 6.28, 6.28-R |
+| [0121](0121-route-c-x64-carrier.md) | Route C on Windows XP x64 and Server 2003 x64: the vendor image inside a carrier the system loads, with an [unwind version 2 finding](0121-route-c-x64-carrier.md#8-amendment-version-2-unwind-information-in-route-c) | replaced by 0172 | 6.29, 6.29-R |
+| [0122](0122-native-wifi-on-every-system.md) | Native Wi-Fi on every supported system: the 802.11 face on every route, the Wi-Fi client of each system, Intel PCIe Wi-Fi | replaced by 0172 | 6.30, 6.30-R |
 | [0123](0123-windows-95-own-kmdf-route.md) | Windows 95: the own KMDF pair on WINWDM.386's loader, for route A USB NDIS 6 miniports | agreed (questions 986 and 987 with the maintainers) | 6.32, 6.32-R |
 | [0124](0124-module-list-reading.md) | Reading the system's module list on every NT: the size from a buffer that holds the count, bounded re-reads (issue 0009) | agreed | - |
-| [0125](0125-windows-95-sends-done-when-copied.md) | Windows 95: each send completed to the system once the host holds its copy (the 8000-byte ping loss of route A) | agreed | 6.33, 6.33-R |
-| [0126](0126-wpa-native-client-windows.md) | The Wi-Fi client windows below XP: a new-shell client and a Program Manager client | agreed | - |
+| [0125](0125-windows-95-sends-done-when-copied.md) | Windows 95: each send completed to the system once the host holds its copy (the 8000-byte ping loss of route A) | replaced by 0172 | 6.33, 6.33-R |
+| [0126](0126-wpa-native-client-windows.md) | The Wi-Fi client windows below XP: a new-shell client and a Program Manager client | replaced by 0172 | - |
 | [0127](0127-kmdf-111-x64-carriers.md) | KMDF 1.11 on Windows XP x64 and Server 2003 x64: the framework and its clients in carriers with a translated unwind table | agreed | 6.35, 6.35-R |
-| [0128](0128-ndis6-route-b-98-first-edition.md) | NDIS 6.20 miniports on Windows 98 first edition: the first edition step of route B | agreed design; implementation pending | 6.36, 6.36-R |
-| [0129](0129-wkn51r-mdl-buffers.md) | NT-form NDIS buffers in the routed Windows 98 SE and Me stub | agreed | - |
-| [0130](0130-open-association-auth-omitted.md) | Open association with an omitted authentication algorithm | agreed | - |
+| [0128](0128-ndis6-route-b-98-first-edition.md) | NDIS 6.20 miniports on Windows 98 first edition: the first edition step of route B | replaced by 0172 | 6.36, 6.36-R |
+| [0129](0129-wkn51r-mdl-buffers.md) | NT-form NDIS buffers in the routed Windows 98 SE and Me stub | replaced by 0172 | - |
+| [0130](0130-open-association-auth-omitted.md) | Open association with an omitted authentication algorithm | replaced by 0172 | - |
 | [0132](0132-windows-95-child-start-registration.md) | Queue Windows 95 child START during driver registration | agreed | - |
-| [0133](0133-count-rtm-wpa-timing-deltas.md) | Count WPA timing deltas across both delays on Windows 95 RTM | agreed | - |
-| [0134](0134-route-b-tagged-allocation-reserve.md) | Route B tagged allocation reserve capacity | agreed | - |
-| [0135](0135-route-b-automatic-adoption.md) | Automatic Route B adoption on Windows 98 SE and Me | agreed | - |
-| [0136](0136-route-b-firmware-filenames.md) | Route B native firmware filenames | agreed (maintainers) | - |
+| [0133](0133-count-rtm-wpa-timing-deltas.md) | Count WPA timing deltas across both delays on Windows 95 RTM | replaced by 0172 | - |
+| [0134](0134-route-b-tagged-allocation-reserve.md) | Route B tagged allocation reserve capacity | replaced by 0172 | - |
+| [0135](0135-route-b-automatic-adoption.md) | Automatic Route B adoption on Windows 98 SE and Me | replaced by 0172 | - |
+| [0136](0136-route-b-firmware-filenames.md) | Route B native firmware filenames | replaced by 0172 | - |
 | [0137](0137-exact-system-thread-waits-98.md) | Exact system-thread waits on Windows 98 Second Edition and Me | agreed | - |
-| [0138](0138-wkn51r-intel4965-ndis5-additions.md) | WKN51R additions for the Intel 4965AGN NDIS 5 miniport | agreed under the maintainers' blanket decision | see the record |
+| [0138](0138-wkn51r-intel4965-ndis5-additions.md) | WKN51R additions for the Intel 4965AGN NDIS 5 miniport | replaced by 0172 | see the record |
 | [0140](0140-common-event-log.md) | Common event log | agreed | - |
-| [0141](0141-native-wifi-scan-completion.md) | Native Wi-Fi scan completion | agreed | - |
-| [0142](0142-rtl8157-usb-and-receive.md) | RTL8157 USB transfer size and Windows 98 SE receive ownership | agreed | - |
-| [0143](0143-no-scan-while-connected.md) | Native Wi-Fi scans while connected | agreed | - |
-| [0144](0144-ndis6-failed-initialize-rundown.md) | NDIS 6 timer and work-item rundown after failed initialize | agreed | - |
+| [0141](0141-native-wifi-scan-completion.md) | Native Wi-Fi scan completion | replaced by 0172 | - |
+| [0142](0142-rtl8157-usb-and-receive.md) | RTL8157 USB transfer size and Windows 98 SE receive ownership | replaced by 0172 | - |
+| [0143](0143-no-scan-while-connected.md) | Native Wi-Fi scans while connected | replaced by 0172 | - |
+| [0144](0144-ndis6-failed-initialize-rundown.md) | NDIS 6 timer and work-item rundown after failed initialize | replaced by 0172 | - |
 | [0145](0145-shipped-log-collector.md) | Shipped log collector | agreed | - |
 | [0146](0146-setup-own-kmdf-98-cold-payload.md) | Setup stages the own KMDF cold payload on Windows 98 SE and Me | agreed | - |
-| [0148](0148-converter-ndis5-nt-form-on-98.md) | NT-form NDIS 5 miniports on Windows 98 SE and Me through the INF Converter and Have Disk | proposed | - |
-| [0149](0149-ndis6-shared-memory-async.md) | NdisMAllocateSharedMemoryAsync for NDIS 6 miniports on routes A, B and C | proposed | - |
-| [0150](0150-route-b-vendor-thread-joins-98.md) | Route B vendor system threads and their joins on Windows 98 Second Edition and Me | proposed; its questions decided by the recommended option under the standing instruction (delegated); 1059 put the route on by default in the v1.3 build after proof | 6.27 |
-| [0151](0151-windows-95-ndis-time-stub.md) | NdisGetCurrentSystemTime for native Windows 95 NDIS miniports | agreed | - |
-| [0152](0152-wkwpa-window-opening.md) | Opening the Wireless Networks window | agreed | - |
+| [0148](0148-converter-ndis5-nt-form-on-98.md) | NT-form NDIS 5 miniports on Windows 98 SE and Me through the INF Converter and Have Disk | replaced by 0172 | - |
+| [0149](0149-ndis6-shared-memory-async.md) | NdisMAllocateSharedMemoryAsync for NDIS 6 miniports on routes A, B and C | replaced by 0172 | - |
+| [0150](0150-route-b-vendor-thread-joins-98.md) | Route B vendor system threads and their joins on Windows 98 Second Edition and Me | replaced by 0172 | 6.27 |
+| [0151](0151-windows-95-ndis-time-stub.md) | NdisGetCurrentSystemTime for native Windows 95 NDIS miniports | replaced by 0172 | - |
+| [0152](0152-wkwpa-window-opening.md) | Opening the Wireless Networks window | replaced by 0172 | - |
+| [0153](0153-release-kit-by-windows-level.md) | The release kit by Windows level | agreed | 7.18 |
+| [0158](0158-route-b-98se-files-before-init-complete.md) | Route B on Windows 98 Second Edition and Me: the vendor's file maps before Init_Complete | replaced by 0172 | - |
+| [0159](0159-inf-converter-9x-source-disks-catalog.md) | RDC INF Converter for Windows 95, 98 and Me: source disk entries, the catalog line and NT copy flags | agreed | 7.17 |
+| [0160](0160-ndis6-null-message-interrupt-toggles.md) | The NDIS 6 layer accepts NULL message-interrupt disable and enable handlers | replaced by 0172 | - |
+| [0161](0161-asd-skipped-tcpip-start-98se.md) | A TCP/IP start skipped by Automatic Skip Driver on Windows 98 Second Edition, and Adopt clearing the mark | replaced by 0172 | - |
+| [0165](0165-intel-ac-8260-on-98-se.md) | Intel Wireless-AC 8260 and 8265 on NT 4.0 (route A, Windows 95 pending the 8260 guest reading), 98 SE and Me (route B), and 2000, XP and Server 2003 x86 (route C, XP x64 and Server 2003 x64 held pending the unwind reading) | replaced by 0172 | - |
+| [0170](0170-info-on-every-system.md) | RDC WinWDM Info on every system the kit installs on | agreed as revised (independent review of the four-tab revision, with its findings addressed); implemented on `wt/infoall`; [guest readings partly recorded](../testing/info-every-system-readings.md) | - |
+| [0171](0171-wdm-kernel-names-95.md) | Windows 95 WDM kernel names | proposed | - |
+| [0156](0156-route-b-requests-answered-at-shutdown-98.md) | Route B on Windows 98 Second Edition and Me: requests answered at once after CONFIG_PRESHUTDOWN | replaced by 0172 | 7.14 |
+| [0163](0163-ndis6-repeat-registration.md) | Repeat NDIS 6 registration attributes during initialize | replaced by 0172 | - |
+| [0172](0172-wdm-and-kmdf-only.md) | rdc-winwdm keeps only WDM and KMDF: networking and the supplicant removed | agreed | - |
+| [0173](0173-native-kmdf-removal-pass.md) | Retire native KMDF services in one removal pass | agreed | - |

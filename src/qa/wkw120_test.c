@@ -19,6 +19,7 @@
 #define _GNU_SOURCE
 #endif
 #include "../kernel/wkw120vxd.h"
+#include "../kernel/wkw120cold.h"
 #include <pthread.h>
 #include <setjmp.h>
 #include <sched.h>
@@ -7471,6 +7472,9 @@ static void kmdfCheckDriverObjectLog(const char *returned, const char *object)
                   "WKW120: KMDF driver object count 0x40000000 flags 0x00000001"));
 }
 
+static long kmdfColdStatus;
+static long WK_CDECL kmdfColdContext(void) { return kmdfColdStatus; }
+
 static void kmdfPublish(void)
 {
     static const WKW120_LOADER loader = {
@@ -7478,7 +7482,7 @@ static void kmdfPublish(void)
         .RemoveTable = kmdfRemove, .FreeLibrary = kmdfFree, .Log = kmdfLog
     };
     static const WKW120_KMDF_LOADER platform = {
-        &loader, kmdfGetEntry, kmdfServicePath, kmdfValidateImage, kmdfFindNativeRelease, kmdfOwnLoad, NULL, NULL, NULL
+        &loader, kmdfGetEntry, kmdfServicePath, kmdfValidateImage, kmdfFindNativeRelease, kmdfOwnLoad, kmdfColdContext
     };
     static const WKW120_NAME names[] = {
         { "IoReleaseRemoveLockAndWaitEx", 3, 0, -1 },
@@ -7491,7 +7495,7 @@ static void kmdfPublish(void)
         { "ZwQueryValueKey", 0, 0, -1 }, { "ZwUnloadDriver", 0, 0, -1 }
     };
     if (kmdf.own) {
-        CHECK(WkW120KmdfPrepareOwn(&platform, "C:\\Kit\\KMDF\\Build1\\", NULL));
+        CHECK(WkW120KmdfPrepareOwn(&platform, "C:\\Kit\\KMDF\\Build1\\", NULL, kmdfColdStatus != 0));
     } else {
         CHECK(!WkW120KmdfPrepare(&platform, "C:\\Other\\WKWDF", "C:\\Kit"));
         CHECK(WkW120KmdfPrepare(&platform, "C:\\Kit\\WKWDF", "c:\\kit\\"));
@@ -7915,70 +7919,52 @@ static void kmdfOwnMissingExport(void)
     puts("PASS: a partial own KMDF export set is discarded before unmapping");
 }
 
-extern long NTAPI WkW120KmdfAdoptedEntryV1(void *, const WKW120_KMDF_VENDOR *, void *, void *);
-
-static long WK_CDECL adoptedService(int unload)
+static void kmdfColdContract(void)
 {
-    (void)unload;
-    return 0;
-}
-
-static long WKW120_STDCALL adoptedVendor(void *entry, void *driver, void *path)
-{
-    CHECK(entry == &kmdf && driver == &kmdf && path == &kmdf);
-    return -77;
-}
-
-static long WKW120_STDCALL adoptedEntry(void *stub, const WKW120_KMDF_VENDOR *vendor,
-                                       void *driver, void *path)
-{
-    CHECK(stub == &kmdf);
-    return vendor->Invoke(vendor->Entry, driver, path) - 1;
-}
-
-static void kmdfAdoptedContract(void)
-{
-    static WKW120_KMDF_BRIDGE bridge;
-    const WKW120_KMDF_VENDOR vendor = { adoptedVendor, &kmdf };
-    void *allocation;
+    void *globals = &kmdf;
 
     asDefault();
-    CHECK(WkW120KmdfAdoptedEntryV1(&kmdf, NULL, &kmdf, &kmdf) == STATUS_INVALID_PARAMETER);
-    bridge.Service = adoptedService;
-    bridge.Level = WKW120_KMDF_ENTRY_OFFER;
-    WkW120SetRegisteredLevel((const void *)&bridge, WKW120_KMDF_REGISTERED, 0);
-    CHECK(!bridge.Api && bridge.Level == WKW120_KMDF_ENTRY_OFFER);
-    bridge.AdoptedEntry = adoptedEntry;
-    WkW120SetRegisteredLevel((const void *)&bridge, WKW120_KMDF_REGISTERED, 0);
-    CHECK(bridge.Api && bridge.Level == WKW120_KMDF_ENTRY_ACCEPTED);
-    if (!bridge.Api) return;
-    irql = DISPATCH_LEVEL;
-    CHECK(WkW120KmdfAdoptedEntryV1(&kmdf, &vendor, &kmdf, &kmdf) == STATUS_INVALID_DEVICE_STATE);
-    CHECK(!bridge.Api->ColdAllocate(NULL, 16));
-    irql = PASSIVE_LEVEL;
-    CHECK(WkW120KmdfAdoptedEntryV1(&kmdf, &vendor, &kmdf, &kmdf) == -78);
-    CHECK(!bridge.Api->ColdAllocate(NULL, 0));
-    CHECK(!bridge.Api->ColdAllocate(NULL, 0x200001));
-    bridge.Api->ColdFree(NULL, NULL);
-    allocation = bridge.Api->ColdAllocate(NULL, 16);
-    CHECK(allocation);
-    bridge.Api->ColdFree(NULL, allocation);
+    memset(&kmdf, 0, sizeof(kmdf));
+    kmdf.own = 1;
+    kmdfColdStatus = WK_COLD_UNABLE;
+    kmdfPublish();
+    CHECK(kmdf.exports[4] != NULL);
+    if (!kmdf.exports[4]) {
+        kmdfColdStatus = 0;
+        return;
+    }
+    CHECK(((KMDF_BIND)kmdf.exports[4])(&kmdf, &kmdf.order, &kmdf.exports, &globals) ==
+          WK_COLD_UNABLE);
+    CHECK(!globals && !kmdf.loads && !kmdf.starts);
+
+    kmdfColdStatus = WK_COLD_USE_PELDR;
+    CHECK(kmdfCallBind() == 44 && kmdf.loads == 1 && kmdf.starts == 1);
+    kmdfColdStatus = 0;
 }
 
 static void kmdfOwnService(void)
 {
     typedef NTSTATUS (NTAPI *ZW_DRIVER)(PUNICODE_STRING);
+    typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
+    typedef BOOLEAN (NTAPI *NO_OBJECT_SECURITY)(VOID);
     WCHAR buffer[100];
     UNICODE_STRING path;
     ZW_DRIVER load;
+    LOOKUP lookup = form("MmGetSystemRoutineAddress");
+    NO_OBJECT_SECURITY capability;
     int own;
 
     asDefault();
+    kmdfUnicode(&path, buffer, "WkKmdfHasNoObjectSecurity");
+    CHECK(lookup(&path) == NULL);
     for (own = 0; own <= 1; ++own) {
         memset(&kmdf, 0, sizeof(kmdf));
         kmdf.own = own;
         kmdfPublish();
         CHECK(kmdf.loads == !own);
+        kmdfUnicode(&path, buffer, "WkKmdfHasNoObjectSecurity");
+        capability = (NO_OBJECT_SECURITY)lookup(&path);
+        CHECK(own ? capability && capability() : capability == NULL);
         if (own) {
             irql = DISPATCH_LEVEL;
             kmdfOwnThunksUnavailable(WKW120_KMDF_UNSUPPORTED);
@@ -9018,7 +9004,7 @@ int main(int argc, char **argv)
     as2000();
     ownedQueueFamily();
     testMdl2k();
-    kmdfAdoptedContract();
+    kmdfColdContract();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.SYS checks\n", checks);
     return 0;

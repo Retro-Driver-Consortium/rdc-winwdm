@@ -3,8 +3,7 @@
  * USBD_QueryBusTime, as rdc-winwdm answers them where the running usbd.sys
  * has none (design record 0089, section 3b): the NT host's table
  * (host/hksusb.c), the VMM backend's USBD.SYS (kernel/usbd_legacy.c), the
- * 98-family alias of WKW120.SYS (kernel/wkw120vxd_plat.c) and WKN6.SYS
- * (ndis/wkn6usbd.c). Each answers as Windows 7's x86 usbd.sys, file version
+ * 98-family alias of WKW120.SYS (kernel/wkw120vxd_plat.c). Each answers as Windows 7's x86 usbd.sys, file version
  * 6.1.7600.16385, its quirks kept: rdc-usb-windows' design record 0024,
  * section 3.4, names each and why, and its rdcu_usbd.c is the same code. The
  * cases and Windows 7's answers are qa/usbd_w7_vectors.h, carried byte for
@@ -12,16 +11,13 @@
  *
  * Builds: WK_VMM (the VMM backend: the kernel routines looked up, its pool),
  * WK_HOST (the NT host: its own IoOpenDeviceRegistryKey), else the system's
- * kernel (WKW120.SYS, WKN6.SYS). WK_USBD_W7_TWO builds the two routines the
+ * kernel (WKW120.SYS). WK_USBD_W7_TWO builds the two routines the
  * 98 family's usbd.sys lacks alone, so that WKW120.SYS imports nothing new.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <ntddk.h>
-#if defined(WK_HOST) || defined(WK_VMM) || defined(WK_W120) || !defined(_MSC_VER)
-/* The 2000 DDK's names (WKN6.SYS's XP and x64 builds take WDK 7.1's, which wkddk.h would declare again). */
 #include "wkddk.h"
-#endif
 #include "usbd_w7.h"
 #ifdef WK_VMM
 #include "vxd_host.h"

@@ -45,10 +45,14 @@ typedef int s32;
 #define C_BAD_PARAMETER ((s32)0xc000000d)
 #define C_NO_RESOURCES ((s32)0xc000009a)
 
-/* The interlocked forms: lock xadd and lock cmpxchg on the driver host;
- * the VMM backend, built for the i386 and one processor, masks interrupts
- * around a plain read and write (wkcc.h). */
-#if defined(WK_VMM) && defined(_MSC_VER)
+/* WDMHOST supplies the CPU-selected operations for its cache. The
+ * VMM backend masks interrupts around the update on its single CPU. */
+#if defined(WK_HOST) && defined(_MSC_VER)
+long WhInterlockedAdd(volatile long *p, long v);
+long WhInterlockedCompareExchange(volatile long *p, long v, long c);
+#define addFetch WhInterlockedAdd
+#define compareExchange WhInterlockedCompareExchange
+#elif defined(WK_VMM) && defined(_MSC_VER)
 static long addFetch(volatile long *p, long v)
 {
     unsigned long f = WkCcSaveDisable();

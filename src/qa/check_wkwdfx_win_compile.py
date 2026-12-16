@@ -100,7 +100,7 @@ def run_watcom(args, scratch, env):
 
 def win_file_selftest(compiler, scratch, env):
     env = dict(env, PATH=os.pathsep.join((os.path.dirname(compiler), env["PATH"])))
-    for source in ("qa/wkclaim_win_test.c", "rt/rtsha256.c", "ndis/wkn6carrier.c"):
+    for source in ("qa/wkclaim_win_test.c", "rt/rtsha256.c", "kernel/wkcarrier.c"):
         code = run_watcom([compiler, "-zq", "-bt=nt", "-3r", "-wx", "-we",
                            "-i=" + os.path.join(SRC, "rt"), os.path.join(SRC, source)],
                           scratch, env)
@@ -110,7 +110,7 @@ def win_file_selftest(compiler, scratch, env):
     linker = os.path.join(os.path.dirname(compiler), "wlink.exe")
     with open(os.path.join(scratch, "wkclaim_win_test.lnk"), "w", encoding="ascii") as commands:
         commands.write("option quiet\nsystem nt\nname " + exe + "\n"
-                       "file wkclaim_win_test.obj,wkclaim.obj,wkwdfx_core.obj,rtsha256.obj,wkn6carrier.obj\n"
+                       "file wkclaim_win_test.obj,wkclaim.obj,wkwdfx_core.obj,rtsha256.obj,wkcarrier.obj\n"
                        "library advapi32\n")
     code = run_watcom([linker, "@wkclaim_win_test.lnk"], scratch, env)
     return code or run_watcom([os.path.join(scratch, exe), scratch], scratch, env)

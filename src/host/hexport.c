@@ -29,7 +29,7 @@ extern const WH_EXPORT WhRegistryOverride[], WhFileFallback[], WhApproximateExpo
 extern const WH_EXPORT WhFsdOverride[], WhNt3IrpOverride[], WhNt31ResourceExports[];
 PVOID WhApcRoutine(VOID);
 extern const WH_EXPORT WhWdm600Exports[];
-BOOLEAN WhWdm600MaySupplyExport(int requirement);
+BOOLEAN WhWdm600MaySupplyExport(int requirement, const char *name);
 PVOID WhNt31ZoneRoutine(void);
 PVOID WhNativeReleaseResourceLite(VOID);
 PVOID WhNt4SuiteRoutine(void);
@@ -110,7 +110,7 @@ static PVOID findApproximate(const char *name, int level600)
         native = WhSystemRoutine(name);
         if (native) return native;
     }
-    return WhWdm600MaySupplyExport(requirement) ? lookup(WhWdm600Exports, name) : NULL;
+    return WhWdm600MaySupplyExport(requirement, name) ? lookup(WhWdm600Exports, name) : NULL;
 }
 
 static PVOID WhLookupApproximate(const char *name)
@@ -178,6 +178,15 @@ static ULONG NTAPI whIsResourceAcquiredShared16(PERESOURCE resource)
     return native ? WhResourceSharedWiden(native(resource)) : 0;
 }
 
+static BOOLEAN fastMutexFallbackAllowed(const char *name)
+{
+    return !(sameImport(name, "ExAcquireFastMutex") ||
+             sameImport(name, "ExReleaseFastMutex") ||
+             sameImport(name, "ExTryToAcquireFastMutex") ||
+             sameImport(name, "ExAcquireFastMutexUnsafe") ||
+             sameImport(name, "ExReleaseFastMutexUnsafe")) || WhInterlockedSupported();
+}
+
 static PVOID resolveImport(const char *module, const char *name, BOOLEAN runtime, BOOLEAN usbdTable)
 {
     PVOID p;
@@ -230,7 +239,8 @@ static PVOID resolveImport(const char *module, const char *name, BOOLEAN runtime
         if ((p = lookup(WhMdlOverride, name))) return p;      /* hwdm.c: advanced MDLs put back */
         /* The cache's three names are the host's always, never mixed with a
          * system's that would not know its copies (kernel/wdmsd.c). */
-        if ((p = lookup((const WH_EXPORT *)WkSdExports, name))) return p;
+        if ((p = lookup((const WH_EXPORT *)WkSdExports, name)))
+            return WhInterlockedSupported() ? p : NULL;
         if (WhNtVersion < 0x0400 && (p = lookup(exactInterlocked, name))) return p;
         if (WhNtVersion < 0x0500 && listed(WhNt3Formats, name)) return lookup((const WH_EXPORT *)WkRtlExports, name);
         if ((p = nt3IrpOverride(name))) return p;
@@ -298,6 +308,7 @@ static PVOID resolveImport(const char *module, const char *name, BOOLEAN runtime
                 (p = WhSystemRoutine("MmUnmapIoSpace"))) return p;
         }
         if ((p = real("hal.dll", name, usbdTable))) return p;      /* moved between modules across releases */
+        if (!fastMutexFallbackAllowed(name)) return NULL;
         /* The hosted S-list family, whole or withheld (record 0090, 3.2). */
         if (WhXpSListLookup(name, FALSE, &p)) return p;
         /* Record 0090, sections 3.3 and 3.4, where the kernel has none. */
@@ -382,6 +393,7 @@ static PVOID resolveImport(const char *module, const char *name, BOOLEAN runtime
         if (WhXpSListLookup(name, TRUE, &p)) return p;
         if ((p = real("hal.dll", name, usbdTable))) return p;
         if ((p = real("ntoskrnl.exe", name, usbdTable))) return p;
+        if (!fastMutexFallbackAllowed(name)) return NULL;
         if (WhXpSListLookup(name, FALSE, &p)) return p;
         /* NT 3.1's wait under either module's name is the trap stub (record 0105). */
         if (!WhStrICmp(name, "ZwWaitForSingleObject")) return WhNtVersion == 0x0310 ? WhNt31ZwWait() : NULL;

@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open pending the reading `wpame-me-trace-r4`; not a product fault. Single QEMU readings (`wpame-me-trace-r1` to `wpame-me-trace-r3`). Draft wording for the maintainers.
+**State** - Open pending the reading `wpame-me-trace-r4`; not a product fault. Single QEMU readings (`wpame-me-trace-r1` to `wpame-me-trace-r3`). Draft wording for the maintainers; removed with networking in v1.4 (record 0172).
 
 ## On what
 

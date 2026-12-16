@@ -24,8 +24,8 @@ section 4.3: a held flag that permits detection and suppresses registration,
 the option flag, and a flag for the four remove-lock forms (0083, 4.3).
 Without the option, the wait form still requires the acquire form absent.
 
-Further entries (record 0039, section 3.5: record 0044's ndis.sys entry,
-for one) come from files installer/wkw120list-*.txt, one name per line,
+Further entries (record 0039, section 3.5) come from files
+installer/wkw120list-*.txt, one name per line,
 'module library initializer name' separated by spaces, the initializer '-'
 for none, '#' starting a comment; their names follow this record's in the
 list, numbered on, so that each has its detector. A name of such a file
@@ -870,21 +870,21 @@ def selftest():
             return "the thread table is incomplete or out of order"
         # A further entry from a list file: numbered on, its own library, no
         # initializer; the two replacements stay last.
-        with open(os.path.join(t, "wkw120list-ndis.txt"), "w") as f:
-            f.write("# record 0044\nndis.sys WKN51L.SYS - NdisFoo\n")
+        with open(os.path.join(t, "wkw120list-sample.txt"), "w") as f:
+            f.write("# Further module fixture\nsample.sys SAMPLE.SYS - SampleExport\n")
         got = names(n, t)
-        ndis = [g for g in got if g["library"] == "WKN51L.SYS"]
-        if [(g["module"], g["library"], g["init"], g["detect"]) for g in ndis] != [("ndis.sys", "WKN51L.SYS", None, 6)]:
-            return "the further entry %r" % ndis
+        sample = [g for g in got if g["library"] == "SAMPLE.SYS"]
+        if [(g["module"], g["library"], g["init"], g["detect"]) for g in sample] != [("sample.sys", "SAMPLE.SYS", None, 6)]:
+            return "the further entry %r" % sample
         if [row["name"] for row in got[-1-len(FORMAT_REPLACEMENTS):]] != ["IoIsWdmVersionAvailable", *FORMAT_REPLACEMENTS]:
             return "the replacement must still follow the level entry"
         emit(got, out)
         with open(out, newline="", encoding="ascii") as f:
             text = f.read()
-        if '    { "ndis.sys", "WKN51L.SYS", 0, wkNames2, 1 },' not in text:
+        if '    { "sample.sys", "SAMPLE.SYS", 0, wkNames2, 1 },' not in text:
             return "the further entry's table"
         with open(os.path.join(t, "wkw120list-bad.txt"), "w") as f:
-            f.write("ndis.sys WKN51L.SYS\n")
+            f.write("sample.sys SAMPLE.SYS\n")
         try:
             names(n, t)
         except SystemExit:

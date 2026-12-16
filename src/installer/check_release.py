@@ -4,14 +4,14 @@ as a stub with the loader header check_media.py reads, in a copy of the
 tree's script folders, so that no real build is needed.
 
 What it checks for STREAM.SYS (design record 0033, section 3.9): release.py
-stages it as HOST/STREAM.SYS from build/STREAM.SYS and refuses to stage
+stages it as nt3-4/host/STREAM.SYS from build/STREAM.SYS and refuses to stage
 anything when it is not built; check_media.py counts it among the host's files,
 refuses a build without it, and finds it in the release archive; the Explorer
 installer's script names it for the NT host folder, for Windows 95's kit
 folder, and for the failed install and the uninstall of both.
 
 What it checks for RDC INF Converter (design record 0111): release.py
-stages INFCONV.EXE and INFCONVC.EXE at the kit's top level, each the built
+stages INFCONV.EXE and INFCONVC.EXE beside the level Setups and in tools/, each the built
 file, in the stage, in SHA256SUMS and in the archive, refuses to stage
 anything when either is not built, and leaves INFREAD.EXE, a QA program,
 out of both the stage and the archive; the Makefile's package target
@@ -37,8 +37,10 @@ Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
 import hashlib
+import json
 import runpy
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -48,19 +50,21 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kmdf98 import setup_pins as kmdf98_setup_pins
 from mkdetect import SECTION_ALIGNMENT, image as detector_image
+from route0150 import SETUP_LEVELS
 from package_own_kmdf import checked_manifest, package
 
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 failures = []
-# The RDC INF Converter's programs, at the kit's top level, and the QA program
+# The RDC INF Converter's programs, beside the level Setups and in tools/, and the QA program
 # built beside them that is not in the kit.
 CONVERTER = ("INFCONV.EXE", "INFCONVC.EXE")
 QA_ONLY = ("INFREAD.EXE", "INFREAD9.EXE")
-KMDF = {"KMDF/WDFLDR.SYS": "WDFLDR.SYS", "KMDF/WDF01000.SYS": "kmdf/x86/WDF01000.SYS"}
-KMDF_SERVICES = {"KMDF/WKWDFH.SYS": "WKWDFH.SYS", "KMDF/WKWDFB.SYS": "WKWDFB.SYS"}
+KMDF = {"nt3-4/kmdf/WDFLDR.SYS": "WDFLDR.SYS", "nt3-4/kmdf/WDF01000.SYS": "kmdf/x86/WDF01000.SYS"}
+KMDF_SERVICES = {"nt3-4/kmdf/WKWDFH.SYS": "WKWDFH.SYS", "nt3-4/kmdf/WKWDFB.SYS": "WKWDFB.SYS"}
 KMDF_HELPER = "WKWDFX.EXE"
-KMDF_MEDIA = {**KMDF, "KMDF/" + KMDF_HELPER: KMDF_HELPER}
+KMDF_MEDIA = {**KMDF, "nt3-4/kmdf/" + KMDF_HELPER: KMDF_HELPER}
 KMDF_PREREQUISITES = tuple("build/" + name for name in (*KMDF_MEDIA.values(), *KMDF_SERVICES.values()))
 
 WKS600 = {f"build/{folder}/WKS600{variant}.SYS"
@@ -90,7 +94,7 @@ def stub(edition, name, subsystem=None):
     data[0x80:0x84] = b"PE\0\0"
     data[0x84:0x86] = b"\x4c\x01"
     opt = 0x80 + 24
-    major, minor = (4, 0) if edition == "DESKTOP" else (3, 10)
+    major, minor = (4, 0) if edition == "NSIS" else (3, 10)
     data[opt + 48:opt + 52] = struct.pack("<HH", major, minor)
     if subsystem is None:
         subsystem = 1 if name.upper().endswith(".SYS") else 2
@@ -105,7 +109,7 @@ def build_tree(root, leave_out=None, with_win3=False):
     os.makedirs(os.path.join(src, "qa"))
     os.makedirs(os.path.join(src, "resources"))
     for script in ("release.py", "check_nsis.py", "desktop.nsi", "package_own_kmdf.py",
-                   "kmdf98.py", "pe_layout.py", "route0150.py"):
+                   "kmdf98.py", "pe_layout.py", "route0150.py", "setup_wks600.nsh", "levels-payload.json"):
         shutil.copy(os.path.join(SRC, "installer", script), os.path.join(src, "installer"))
     shutil.copy(os.path.join(SRC, "installer", "DISK.TXT"), os.path.join(src, "installer"))
     shutil.copy(os.path.join(SRC, "installer", "kit_version.nsh"), os.path.join(src, "installer"))
@@ -113,19 +117,18 @@ def build_tree(root, leave_out=None, with_win3=False):
     for icon in ("kit.ico", "remove.ico", "setup.ico"):
         shutil.copy(os.path.join(SRC, "resources", icon), os.path.join(src, "resources"))
     for name in ("README.md", "LICENSE", ".gitignore", ".gitattributes"):
-        open(os.path.join(root, name), "wb").write(b"x")
+        Path(root, name).write_bytes(b"x")
     os.makedirs(os.path.join(root, "licenses"))
-    open(os.path.join(src, "Makefile"), "wb").write(b"x")
+    Path(root, "licenses", "test.txt").write_bytes(b"synthetic notice")
+    Path(src, "Makefile").write_bytes(b"x")
     for folder in ("gui", "host", "include", "kernel", "mk", "mmdrv", "rt"):
         os.makedirs(os.path.join(src, folder))
     build = os.path.join(src, "build")
 
     def put(relative, data):
-        if relative == leave_out:
-            return
         path = os.path.join(build, relative)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, "wb").write(data)
+        Path(path).write_bytes(data)
 
     for name in ("winwdm.lib", "winwdm-vmm.lib", "KITCHK.EXE", "FEAUDIO/QEMUAUD.INF"):
         put(name, b"fake")
@@ -141,13 +144,10 @@ def build_tree(root, leave_out=None, with_win3=False):
         struct.pack_into("<I", image, pe + 24 + 56, 0x2000)
         data = bytes(image) + path.encode("ascii")
         put(relative, data)
-        identity = "%d:%s" % (len(data), hashlib.sha256(data).hexdigest().upper())
-        put("WKN6XP/" + Path(relative).stem + ".ID", identity.encode("ascii"))
         if relative == "WDFLDR.SYS":
             put("WKWDFH.SYS", data + struct.pack("<8sIII", b"WKWFOWN1", 0x14C, 1, 2))
             put("WKWDFB.SYS", data + b"boot publisher")
-    if leave_out not in (*KMDF.values(), *KMDF_SERVICES.values()):
-        put("kmdf/x86/OWN.MET", package(Path(build), "x86", 1)["OWN.MET"])
+    put("kmdf/x86/OWN.MET", package(Path(build), "x86", 1)["OWN.MET"])
     editions = [("NT3", "WINWDM.SYS")]
     if with_win3:
         editions.append(("WIN3", "WINWDM.386"))
@@ -155,39 +155,19 @@ def build_tree(root, leave_out=None, with_win3=False):
         names = ["SETUP.EXE", "INFO.EXE", "UNINST.EXE", driver]
         names += [stem + os.path.splitext(driver)[1] for stem in ("W100", "W105", "W110", "W120", "W130")]
         for name in names:
-            put(edition + "/" + name, stub(edition, name))
-    for name in ("WKNDIS.SYS", "WKNDIS3.SYS", "WKNDIS31.SYS", "OEMSETUP.INF", "WKNDIS6.SYS"):
-        put("NT3/" + name, stub("NT3", name))
-    for name in ("RDCWPA3.EXE", "WKWPASVC.EXE"):
-        put("NT3/" + name, stub("NT3", name))
+            put(edition + "/" + name, stub(edition, name) + name.encode("ascii"))
     cng = stub("NT3", "RDCCNG.SYS", 1)
     cng_id = ("%d:%s" % (len(cng), hashlib.sha256(cng).hexdigest().upper())).encode("ascii")
     put("RDCCNG.SYS", cng)
     put("RDCCNG.ID", cng_id)
-    put("NT3/RDCCNG.SYS", cng)
-    time_stub = stub("NT3", "RDCN95.SYS", 1) + b"native NDIS time stub"
-    put("RDCN95.SYS", time_stub)
-    desktop = stub("DESKTOP", "SETUP.EXE") + b"\xef\xbe\xad\xdeNullsoftInst" + bytes(8)
-    desktop_blocks = [b"P:" + cng_id + b"\0", cng, time_stub]
-    put("DESKTOP/WPA/SELECTION", (" ".join(WKN6_DEFINES) + "\n").encode("ascii"))
-    images, identities = [], []
-    for target in WKN6_TARGETS:
-        image = ("fake " + target).encode("ascii")
-        identity = ("%d:%s" % (len(image), hashlib.sha256(image).hexdigest().upper())).encode("ascii")
-        put(target + "/WKN6.SYS", image)
-        put(target + "/WKN6.ID", identity)
-        images.append(image)
-        identities.append(identity)
-    # The loader header for check_media.py, followed by NSIS stored blocks.
-    blocks = [b"\0".join(identities) + b"\0", *images]
-    child = stub("DESKTOP", "SETUP.EXE") + b"\xef\xbe\xad\xdeNullsoftInst" + bytes(8)
-    put("DESKTOP/WPA/SETUP.EXE", child + b"".join(struct.pack("<I", len(b)) + b for b in blocks))
     put("SETUP.EXE", stub("NT3", "SETUP.EXE"))
     for relative in ("AUDIO/PORTCLS.SYS", "AUDIO/KS.SYS", "USB/USBD.SYS"):
         put(relative, b"fake")
     for name, subsystem in (("WDMHOST.SYS", 1), ("HOSTCTL.EXE", 3), ("WDMWAVE.DLL", 2), ("WAVETEST.EXE", 3), ("STREAM.SYS", 1)):
-        put(name, stub("NT3", name, subsystem))
-    put("NT3/HOSTCTL.EXE", stub("NT3", "HOSTCTL.EXE", 3))
+        put(name, stub("NT3", name, subsystem) + name.encode("ascii"))
+    put("NT3/HOSTCTL.EXE", Path(build, "HOSTCTL.EXE").read_bytes())
+    for leaf in CONVERTER:
+        put("NT3/" + leaf, Path(build, leaf).read_bytes())
     put("WIN95/WDMWAV16.DRV", stub("WIN95", "WDMWAV16.DRV"))
     # The 98 SE and Me cold payload (design record 0146) and its VxD row.
     kmdf98 = runpy.run_path(os.path.join(SRC, "installer", "kmdf98.py"))
@@ -198,35 +178,86 @@ def build_tree(root, leave_out=None, with_win3=False):
         data = bytes(data)
         pair[leaf] = (data, *kmdf98["peldr_fields"](data, leaf))
     loader, library = (pair[leaf][0] for leaf, _, _ in kmdf98["IMAGES"])
-    provider = kmdf98["provider_image"]({("ntoskrnl.exe", "KeBugCheck")})
     ident = kmdf98["build_id"](loader, library)
     vxd = (b"LE" + ident.encode("ascii") + b"\0" + b"".join(kmdf98["vxd_row"](pair))
-           + struct.pack("<I", len(provider)) + hashlib.sha256(provider).digest())
+           )
     route = runpy.run_path(os.path.join(SRC, "installer", "route0150.py"))
     put(route["CLAIM"], b"route\n")
-    for name, payload in zip(route["IMAGES"], (b"fake W120 provider", vxd, b"fake route B stub")):
+    for name, payload in zip(route["IMAGES"], (b"fake W120 provider", vxd)):
         put(name, payload)
         put(name + ".ROUTE", route["identity"]("route", payload).encode("ascii"))
-        desktop_blocks.append(payload)
-    put("DESKTOP/SETUP.EXE", desktop + b"".join(struct.pack("<I", len(b)) + b for b in desktop_blocks))
     put("KMDF98/WDFLDR.SYS", loader)
     put("KMDF98/WDF01000.SYS", library)
-    put("KMDF98/WKDPROV.SYS", provider)
-    put("KMDF98/KMDF98.NSH", kmdf98["nsh_text"](ident, pair, provider, vxd).encode("ascii"))
+    put("KMDF98/KMDF98.NSH", kmdf98["nsh_text"](ident, pair, vxd).encode("ascii"))
+    # Supply a distinct synthetic input for each assignment that the fixture
+    # does not already model. The amd64 pair and services are added by callers.
+    for name, row in fixture_payload_table(build).items():
+        if not row["levels"]:
+            continue
+        relative = name.removeprefix("../build/") if name.startswith("../build/") else name
+        path = Path(build, relative.replace("*", "-test"))
+        if not path.exists() and relative not in AMD64_FIXTURE_INPUTS:
+            put(relative.replace("*", "-test"), b"fake " + name.encode("ascii"))
+    for folder in SETUP_LEVELS:
+        fixture_setup(build, folder)
+    if leave_out:
+        path = Path(build, leave_out)
+        if not path.is_file():
+            raise AssertionError(f"fixture did not create {leave_out}")
+        path.unlink()
     return src
 
 
-def wpa_child(build, pinned=(), selection=None, carried=()):
-    """Rewrite the fake WPA child, its header pinning PINNED identities too,
-    and carrying the CARRIED payloads after its WKN6 images."""
+def nsis_image(blocks):
+    header = stub("NSIS", "SETUP.EXE") + b"\xef\xbe\xad\xdeNullsoftInst" + bytes(8)
+    return header + b"".join(struct.pack("<I", len(block)) + block for block in blocks)
+
+
+AMD64_FIXTURE_INPUTS = {
+    "wdfldr-wdk/amd64/WDFLDR.SYS", "kmdf/amd64/WDF01000.SYS",
+    "kmdf/amd64/WKWDFH.SYS", "kmdf/amd64/WKWDFB.SYS",
+    "kmdf/amd64/OWN.MET", "kmdf/amd64/OWN.SHA",
+    "W600SX64/WKS600L.SYS", "W600SX64/WKS600U.SYS",
+}
+
+
+def fixture_payload_table(build):
+    path = Path(build, "../installer/levels-payload.json")
+    return json.loads(path.read_text(encoding="ascii"))
+
+
+def fixture_setup(build, folder):
     build = Path(build)
-    images = [(build / target / "WKN6.SYS").read_bytes() for target in WKN6_TARGETS]
-    identities = [(build / target / "WKN6.ID").read_bytes() for target in WKN6_TARGETS]
-    blocks = [b"\0".join(identities + list(pinned)) + b"\0", *images, *carried]
-    child = stub("DESKTOP", "SETUP.EXE") + b"\xef\xbe\xad\xdeNullsoftInst" + bytes(8)
-    (build / "DESKTOP" / "WPA" / "SETUP.EXE").write_bytes(
-        child + b"".join(struct.pack("<I", len(b)) + b for b in blocks))
-    (build / "DESKTOP" / "WPA" / "SELECTION").write_bytes((" ".join(selection or WKN6_DEFINES) + "\n").encode("ascii"))
+    # Refresh the fixture's build-time pins when a test replaces its KMDF package.
+    for relative in ("WKWDFXG.EXE", "kmdf/x86/OWN.MET", "kmdf/amd64/OWN.MET"):
+        path = build / relative
+        if path.is_file():
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).hexdigest().upper()
+            path.with_suffix(".SHA").write_bytes(digest.encode("ascii"))
+    header = [b"header"]
+    payloads = []
+    for name, row in fixture_payload_table(build).items():
+        levels = row["levels"]
+        if SETUP_LEVELS[folder] not in levels:
+            continue
+        path = build / name.removeprefix("../build/") if name.startswith("../build/") else build / name
+        path = path.with_name(path.name.replace("*", "-test"))
+        if not path.is_file():
+            continue
+        if name == "../build/KMDF98/KMDF98.NSH":
+            header.extend(sorted(kmdf98_setup_pins(path.read_text(encoding="ascii"))))
+        if path.suffix.upper() in (".ICO", ".BMP", ".NSH"):
+            continue
+        data = path.read_bytes()
+        if path.suffix.upper() in (".ID", ".SHA"):
+            pin = data.strip()
+            header.append(b"P:" + pin if path.name == "RDCCNG.ID" else pin)
+        elif data not in payloads:
+            payloads.append(data)
+    target = build / "setup" / folder / "SETUP.EXE"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(nsis_image([b"\0".join(header) + b"\0", *payloads]))
 
 
 def run(script, *args):
@@ -248,12 +279,12 @@ def release_problems(root, src, kit, label):
     sums = open(os.path.join(stage, "SHA256SUMS"), "rb").read().decode("ascii").splitlines()
     with zipfile.ZipFile(archive) as z:
         members = {name: z.read(name) for name in z.namelist()}
-    payload = {**dict(zip(CONVERTER, CONVERTER)), **KMDF_MEDIA,
-               **KMDF_SERVICES, "KMDF/OWN.MET": "kmdf/x86/OWN.MET"}
+    payload = {**{"tools/" + name: name for name in CONVERTER}, **KMDF_MEDIA,
+               **KMDF_SERVICES, "nt3-4/kmdf/OWN.MET": "kmdf/x86/OWN.MET"}
     for name, relative in payload.items():
         built = open(os.path.join(src, "build", relative), "rb").read()
         staged = os.path.join(stage, name)
-        location = name + (" at its top level" if name in CONVERTER else "")
+        location = name
         if not os.path.isfile(staged) or open(staged, "rb").read() != built:
             problems.append("the stage does not hold the built " + location)
         if members.get(name) != built:
@@ -266,7 +297,7 @@ def release_problems(root, src, kit, label):
     for name in QA_ONLY:
         for folder, _, files in os.walk(stage):
             if any(f.upper() == name for f in files):
-                problems.append("the stage holds %s in %s" % (name, os.path.relpath(folder, stage)))
+                problems.append("the stage holds %s in %s" % (name, Path(folder).relative_to(stage).as_posix()))
         if any(m.split("/")[-1].upper() == name for m in members):
             problems.append("the archive holds " + name)
         if any(line.upper().endswith(name) for line in sums):
@@ -280,38 +311,32 @@ NOT_RUN = "release.py does not stage the build: "
 # Altered copies of release.py that the checks above must each refuse, each
 # with the problem it must be refused for.
 RELEASE_ALTERATIONS = (
-    ("drops INFCONV.EXE", '"KITCHK.EXE", "INFCONV.EXE", ', '"KITCHK.EXE", ',
-     "the stage does not hold the built INFCONV.EXE at its top level"),
-    ("drops INFCONVC.EXE", ', "INFCONVC.EXE")]', ')]',
-     "the stage does not hold the built INFCONVC.EXE at its top level"),
-    ("adds INFREAD.EXE", '"INFCONVC.EXE")]', '"INFCONVC.EXE", "INFREAD.EXE")]',
-     "the stage holds INFREAD.EXE in ."),
-    ("adds INFREAD9.EXE", '"INFCONVC.EXE")]', '"INFCONVC.EXE", "INFREAD9.EXE")]',
-     "the stage holds INFREAD9.EXE in ."),
-    ("stages INFCONV.EXE as INFCONVC.EXE", 'def built_file(relative):\n',
-     'def built_file(relative):\n    if relative.name == "INFCONVC.EXE":\n'
-     '        return source / "build" / "INFCONV.EXE"\n',
-     "the stage does not hold the built INFCONVC.EXE at its top level"),
-    ("stages INFREAD.EXE in HOST", '("WDMHOST.SYS", "HOSTCTL.EXE",', '("WDMHOST.SYS", "INFREAD.EXE", "HOSTCTL.EXE",',
-     "the stage holds INFREAD.EXE in HOST"),
-    ("drops the loose KMDF helper", "outputs.append(kmdf_helper)\n", "",
-     "the stage does not hold the built KMDF/WKWDFX.EXE"),
-    ("drops WDFLDR.SYS", 'for name, data in payload.items()}',
-     'for name, data in payload.items() if name != "WDFLDR.SYS"}',
-     "the stage does not hold the built KMDF/WDFLDR.SYS"),
-    ("drops WDF01000.SYS", 'for name, data in payload.items()}',
-     'for name, data in payload.items() if name != "WDF01000.SYS"}',
-     "the stage does not hold the built KMDF/WDF01000.SYS"),
-    ("drops WKWDFB.SYS", 'for name, data in payload.items()}',
-     'for name, data in payload.items() if name != "WKWDFB.SYS"}',
-     "the stage does not hold the built KMDF/WKWDFB.SYS"),
+    ("drops INFCONV.EXE", ', "INFCONV.EXE", "INFCONVC.EXE")', ', "INFCONVC.EXE")',
+     "the stage does not hold the built tools/INFCONV.EXE"),
+    ("drops INFCONVC.EXE", ', "INFCONVC.EXE")', ')',
+     "the stage does not hold the built tools/INFCONVC.EXE"),
+    ("adds INFREAD.EXE", '("tools", "tools/KITCHK.EXE", "KITCHK.EXE"),',
+     '("tools", "tools/KITCHK.EXE", "KITCHK.EXE"), ("tools", "tools/INFREAD.EXE", "INFREAD.EXE"),',
+     "the stage holds INFREAD.EXE in tools"),
+    ("adds INFREAD9.EXE", '("tools", "tools/KITCHK.EXE", "KITCHK.EXE"),',
+     '("tools", "tools/KITCHK.EXE", "KITCHK.EXE"), ("tools", "tools/INFREAD9.EXE", "INFREAD9.EXE"),',
+     "the stage holds INFREAD9.EXE in tools"),
+    ("stages INFCONV.EXE as INFCONVC.EXE", 'else name)\n              for level',
+     'else ("INFCONV.EXE" if level == "tools" and name == "INFCONVC.EXE" else name))\n              for level',
+     NOT_RUN + "release.py: tools/INFCONVC.EXE does not match the built INFCONVC.EXE; run make package"),
+    ("stages INFREAD.EXE in the host folder", '("nt3-4", "nt3-4/host/WAVETEST.EXE", "WAVETEST.EXE"),',
+     '("nt3-4", "nt3-4/host/INFREAD.EXE", "INFREAD.EXE"),', "the stage holds INFREAD.EXE in nt3-4/host"),
+    ("drops the loose KMDF helper", '    ("nt3-4", "nt3-4/kmdf/WKWDFX.EXE", "WKWDFX.EXE"),\n', "",
+     "the stage does not hold the built nt3-4/kmdf/WKWDFX.EXE"),
+    *[(f"drops {Path(member).name}", f'    ("nt3-4", "{member}", "{relative}"),\n', "",
+       NOT_RUN + f"release.py: {member} does not match the built KMDF payload; run make package")
+      for member, relative in {**KMDF, **KMDF_SERVICES}.items()],
 )
 
-
 def refused_for(problems, expected):
-    """The checks found EXPECTED, and release.py ran: a release.py that
-    fails for another reason is not the problem an alteration makes."""
-    return expected in problems and not any(p.startswith(NOT_RUN) for p in problems)
+    """Require the expected staging or release diagnostic for the mutation."""
+    return expected in problems and (expected.startswith(NOT_RUN) or
+                                     not any(problem.startswith(NOT_RUN) for problem in problems))
 
 
 def make_texts():
@@ -321,7 +346,7 @@ def make_texts():
     return [open(path, "rb").read().decode("ascii").replace("\r\n", "\n") for path in paths]
 
 
-def make_rules(texts):
+def make_rules(texts, include_order_only=False):
     """Each target of the make TEXTS with its prerequisites (every rule of
     the target together) and its recipe lines. A comment is no
     prerequisite, and a recipe line the shell takes as a comment is not
@@ -343,8 +368,15 @@ def make_rules(texts):
             if not sep or rest.startswith("=") or line.lstrip().startswith("#") or "=" in head:
                 continue
             current = head.split()
+            pattern = re.match(r"\s*[^ \t:]*%[^ \t:]*:\s", rest)
+            if pattern:
+                rest = rest[pattern.end():]
+            needs, _, order_only = rest.partition("|")
+            prerequisites = needs.split()
+            if include_order_only:
+                prerequisites.extend(order_only.split())
             for target in current:
-                rules.setdefault(target, ([], []))[0].extend(rest.split("|")[0].split())
+                rules.setdefault(target, ([], []))[0].extend(prerequisites)
     return rules
 
 
@@ -377,11 +409,55 @@ def cloud_text():
     return open(os.path.join(SRC, "installer", "cloud-build.sh"), "rb").read().decode("ascii").replace("\r\n", "\n")
 
 
-DESKTOP_SETUPS = ("DESKTOP/SETUP.EXE", "DESKTOP/WPA/SETUP.EXE")
-WKN6_TARGETS = ("WKN6XP", "WKN62K", "WKN6X64")
-WKN6_DEFINES = tuple("-DWITH_" + target for target in WKN6_TARGETS)
-WPA_CHILD = "build/" + DESKTOP_SETUPS[1]
-IDENTITY_AUDIT = ["python3", "-I", "-B", "installer/check_nsis.py", "--wkn6-identities"]
+SETUPS = {f"{folder}/SETUP.EXE": f"setup/{level}/SETUP.EXE"
+          for folder, level in (("95", "95"), ("98-me", "98-me"), ("nt3-4/nt4", "nt4"),
+                                ("nt-x86", "nt-x86"), ("nt-x64", "nt-x64"))}
+X86_SETUPS = {member: relative for member, relative in SETUPS.items()
+              if not member.startswith("nt-x64/")}
+def amd64_wiring_problems(texts, no_amd64):
+    """Check the package's architecture-dependent prerequisites and audits."""
+    condition = r"(?ms)^ifeq \(\$\(PACKAGE_NO_AMD64\),\)\n(.*?)^endif\n"
+    active = [re.sub(condition, "" if no_amd64 else r"\1", source) for source in texts]
+    make = "\n".join(active)
+    rules = make_rules(active)
+    problems = []
+
+    def words(variable):
+        return set(word for line in make.splitlines() if line.startswith(variable + " ")
+                   for word in shell_words(line)[2:])
+
+    if "PACKAGE_NO_AMD64 = $(filter --no-amd64,$(KMDF_PACKAGE_OPTIONS))" not in make.splitlines():
+        problems.append("package does not select the architecture from KMDF_PACKAGE_OPTIONS")
+
+    inputs, validator = rules.get("wks600-inputs", ([], []))
+    stubs = words("WKS600_IMAGES") if "$(WKS600_IMAGES)" in inputs else set()
+    expected = {name for name in WKS600 if not no_amd64 or "/W600SX64/" not in name}
+    if "python3 -I -B installer/check_nsis.py --wks600-inputs $(PACKAGE_NO_AMD64)" not in validator:
+        problems.append("wks600-inputs does not validate the selected PE architectures")
+    audit_needs, audit_recipe = rules.get("imports-wks600", ([], []))
+    if "wks600-inputs" not in audit_needs:
+        problems.append("imports-wks600 does not require the WKS600 input check")
+    audited = (words("WKS600_IMAGES")
+               if "python3 -I -B ../scripts/check-imports.py $(WKS600_IMAGES)" in audit_recipe
+               and "imports-wks600" in rules.get("imports-package", ([], []))[0] else set())
+    for name in sorted(expected - stubs):
+        problems.append("wks600-inputs does not require " + name)
+    for name in sorted(expected - audited):
+        problems.append("imports-package does not audit " + name)
+    for name in sorted((stubs | (set(inputs) - {"$(WKS600_IMAGES)"}) | audited) - expected):
+        problems.append("the WKS600 inputs or audit take in " + name)
+
+    for name, present in (
+            ("Setup folder", "nt-x64:NT5X64" in words("PACKAGE_SETUP_LEVELS")),
+            ("own KMDF import audit", "imports-own-kmdf-amd64" in rules.get("imports-package", ([], []))[0])):
+        if present == no_amd64:
+            problems.append("package has the wrong amd64 " + name + " selection")
+    package_recipe = rules.get("package", ([], []))[1]
+    if not any('[ "$$define" = NT5X86 ] && [ -n "$(PACKAGE_NO_AMD64)" ]' in line
+               and 'options=-DKIT_NO_AMD64;' in line
+               and '-DKIT_FOLDER_LEVEL=$$define $$options ' in line for line in package_recipe):
+        problems.append("package does not pass the x86-only refusal define")
+    return problems
 
 
 def wiring_problems(texts, cloud):
@@ -408,30 +484,13 @@ def wiring_problems(texts, cloud):
     for image in required:
         if image not in audited:
             problems.append("imports-package does not hold %s to its import list" % image)
-    inputs, validator = rules.get("wks600-inputs", ([], []))
     if "wks600-inputs" not in rules.get("nsis-check", ([], []))[0]:
         problems.append("nsis-check does not require the WKS600 input check")
     if "imports-wks600" not in package:
         problems.append("package does not require the WKS600 import audit")
-    if "wks600-inputs" not in rules.get("imports-wks600", ([], []))[0]:
-        problems.append("imports-wks600 does not require the WKS600 input check")
-    if not any(shell_words(line) == ["python3", "-I", "-B", "installer/check_nsis.py", "--wks600-inputs"]
-               for line in validator):
-        problems.append("wks600-inputs does not validate the PE architecture")
     imports_package = rules.get("imports-package", ([], []))[0]
-    _, recipe = rules.get("imports-wks600", ([], []))
-    audited_stubs = set()
-    if "imports-wks600" in imports_package:
-        for line in recipe:
-            words = shell_words(line)
-            if words[:4] == ["python3", "-I", "-B", "../scripts/check-imports.py"]:
-                audited_stubs.update(words[4:])
-    for name in sorted(WKS600 - set(inputs)):
-        problems.append("wks600-inputs does not require " + name)
-    for name in sorted(WKS600 - audited_stubs):
-        problems.append("imports-package does not audit " + name)
-    for name in sorted((set(inputs) | audited_stubs) - WKS600):
-        problems.append("the WKS600 inputs or audit take in " + name)
+    problems.extend(amd64_wiring_problems(texts, no_amd64=False))
+    problems.extend(amd64_wiring_problems(texts, no_amd64=True))
     if "package" not in imports_package:
         problems.append("imports-package does not depend on the package")
     # The words of each make command the script runs, up to a comment.
@@ -439,39 +498,10 @@ def wiring_problems(texts, cloud):
     built = [words[1:] for words in commands if words[:1] == ["make"]]
     if not any("package" in targets and "imports-package" in targets for targets in built):
         problems.append("cloud-build.sh does not build package and imports-package together")
-    if WPA_CHILD not in package:
-        problems.append("the package does not require the WPA child")
-    child_needs, child_recipe = rules.get(WPA_CHILD, ([], []))
-    if "build/DESKTOP/WPA/SELECTION" not in child_needs:
-        problems.append("the WPA child does not rebuild when the payload selection changes")
-    if ["makensis", "$(WPA_WKN6_DEFINES)", "installer/wpasetup.nsi"] not in [
-            shell_words(line) for line in child_recipe]:
-        problems.append("the WPA child compile does not receive the payload selection")
-    setup_needs, setup_recipe = rules.get("imports-wpa-setup", ([], []))
-    setup_commands = [shell_words(line) for line in setup_recipe]
-    if "imports-wpa-setup" not in rules.get("imports-package", ([], []))[0]:
-        problems.append("imports-package does not run the WPA child audit")
-    if WPA_CHILD not in audited or WPA_CHILD not in setup_needs or [
-            "python3", "-I", "-B", "../scripts/check-imports.py", "$(filter-out", "%.ID,$^)"
-    ] not in setup_commands:
-        problems.append("imports-wpa-setup does not audit the child and its loader imports")
-    if IDENTITY_AUDIT not in setup_commands:
-        problems.append("imports-wpa-setup does not audit WKN6 identities")
-    for target in WKN6_TARGETS:
-        image = "build/%s/WKN6.SYS" % target
-        identity = "build/%s/WKN6.ID" % target
-        for name, needs in (("package", package), ("the WPA child", child_needs),
-                            ("imports-wpa-setup", setup_needs)):
-            if image not in needs or identity not in needs:
-                problems.append("%s does not require the %s image and identity" % (name, target))
-        if image not in rules.get(identity, ([], []))[0]:
-            problems.append("the %s identity does not depend on its image" % target)
-    make_text = "\n".join(texts)
-    for assignment in ("WPA_WKN6_DEFINES += -DWITH_WKN6XP",
-                       "WPA_WKN6_DEFINES += -DWITH_WKN62K -DWITH_WKN6X64",
-                       "override WPA_WKN6_EXTRA := 1"):
-        if assignment not in make_text.splitlines():
-            problems.append("package payload selection is missing " + assignment)
+    package_recipe = rules.get("package", ([], []))[1]
+    if not any('folder=$${level%:*}; define=$${level#*:}' in line
+               and '-DKIT_FOLDER_LEVEL=$$define' in line for line in package_recipe):
+        problems.append("package does not pass each folder and level to makensis")
     for name in QA_ONLY:
         if "build/" + name in package or "build/" + name in audited:
             problems.append("the package or its import audit takes in " + name)
@@ -525,35 +555,14 @@ WIRING_ALTERATIONS = (
      "imports-package does not hold build/INFCONV.EXE to its import list"),
     ("imports-package's package dependency in a comment", "make", "imports-package: package\n",
      "imports-package: # package\n", "imports-package does not depend on the package"),
-    ("package without the WPA child", "make", "package: build/DESKTOP/WPA/SETUP.EXE\n",
-     "", "the package does not require the WPA child"),
-    ("WPA child without payload selection invalidation", "make", "build/DESKTOP/WPA/SELECTION ",
-     "", "the WPA child does not rebuild when the payload selection changes"),
-    ("WPA child compiled without payload definitions", "make", "makensis $(WPA_WKN6_DEFINES) installer/wpasetup.nsi",
-     "makensis installer/wpasetup.nsi", "the WPA child compile does not receive the payload selection"),
-    ("no child audit", "make", "imports-package: imports-wpa-setup\n", "",
-     "imports-package does not run the WPA child audit"),
-    ("strict audit missing the child", "make", "imports-wpa-setup: build/DESKTOP/WPA/SETUP.EXE\n",
-     "", "imports-wpa-setup does not audit the child and its loader imports"),
-    ("audit omits identity check", "make", "\t" + " ".join(IDENTITY_AUDIT) + "\n",
-     "", "imports-wpa-setup does not audit WKN6 identities"),
-    ("selection omits x64", "make", "WPA_WKN6_DEFINES += -DWITH_WKN62K -DWITH_WKN6X64",
-     "WPA_WKN6_DEFINES += -DWITH_WKN62K", "package payload selection is missing WPA_WKN6_DEFINES += -DWITH_WKN62K -DWITH_WKN6X64"),
+    ("x86-only package takes amd64 stubs", "make",
+     "ifeq ($(PACKAGE_NO_AMD64),)\nWKS600_IMAGES += build/W600SX64/WKS600L.SYS build/W600SX64/WKS600U.SYS\nendif",
+     "WKS600_IMAGES += build/W600SX64/WKS600L.SYS build/W600SX64/WKS600U.SYS",
+     "the WKS600 inputs or audit take in build/W600SX64/WKS600L.SYS"),
+    ("x86-only Setup compiled without the refusal define", "make", "options=-DKIT_NO_AMD64;",
+     "options=;", "package does not pass the x86-only refusal define"),
+
 )
-for target in WKN6_TARGETS:
-    image, identity = ("build/%s/WKN6.%s" % (target, ext) for ext in ("SYS", "ID"))
-    for rule, name in (("package", "package"), (WPA_CHILD, "the WPA child"),
-                       ("imports-wpa-setup", "imports-wpa-setup")):
-        WIRING_ALTERATIONS += (
-            ("%s without the %s image" % (name, target), "make", "%s: %s %s" % (rule, image, identity),
-             "%s: %s" % (rule, identity), "%s does not require the %s image and identity" % (name, target)),
-        )
-    WIRING_ALTERATIONS += (
-        ("%s identity without its image" % target, "make", "%s: %s" % (identity, image),
-         identity + ":", "the %s identity does not depend on its image" % target),
-    )
-
-
 # Match the literal prerequisite rules in mk/bld.mk before removing an image.
 for rule, diagnostic in (
     ("package: build/WDFLDR.SYS build/kmdf/x86/WDF01000.SYS build/WKWDFH.SYS build/WKWDFB.SYS\n",
@@ -642,21 +651,15 @@ def check_gui_versions():
           and "RT_WARN + ([version_flag] if stem == 'infconv_core' else [])" in w32
           and "flags + ([version_flag] if name == 'INFCONV' else [])" in w32,
           "build_w32 passes the kit version to INFCONV and its core")
-    check("version_flags = ['-dWK_KIT_VERSION=' + self.kit_version()]" in w32
-          and "self.cc('wkwpa', source, obj, flags + version_flags)" in w32
-          and "flags + (version_flags if stem == 'wkwpa3' else [])" in w32,
-          "build_w32 passes the kit version to WKWPA and RDCWPA3")
-
     infconv = (src / "mk" / "infconv.mk").read_text(encoding="ascii")
     check("INFCONV_VERSION_FLAG = -dWK_KIT_VERSION=$(KIT_VERSION)" in infconv
           and infconv.count("$(W32CC) $(RT_WARN) $(INFCONV_VERSION_FLAG)") == 2,
           "make passes the kit version to INFCONV and its core")
 
-    for script, caption in (("desktop.nsi", "${KIT_DISPLAY_NAME} Setup"),
-                            ("wpasetup.nsi", "RDC WinWDM WPA supplicant Setup")):
-        lines = (src / "installer" / script).read_text(encoding="ascii").splitlines()
-        check('!include "kit_version.nsh"' in lines and f'Caption "{caption} ${{KIT_VERSION}}"' in lines,
-              script + " uses the kit version in its Setup caption")
+    lines = (src / "installer" / "desktop.nsi").read_text(encoding="ascii").splitlines()
+    check('!include "kit_version.nsh"' in lines and
+          'Caption "${KIT_DISPLAY_NAME} Setup ${KIT_VERSION}"' in lines,
+          "desktop.nsi uses the kit version in its Setup caption")
 
 
 def selftest():
@@ -668,7 +671,7 @@ def selftest():
         with tempfile.TemporaryDirectory() as root:
             src = build_tree(root)
             os.unlink(os.path.join(src, "build", copy))
-            code, out = run(os.path.join(src, "qa", "check_media.py"))
+            code, out = run(os.path.join(src, "qa", "check_media.py"), "--no-amd64")
             check(code != 0 and copy + " is missing or unreadable" in out and "Traceback" not in out,
                   "check_media.py diagnoses a missing collector copy: " + out.strip())
     # The RDC INF Converter's programs and INFREAD.EXE, over release.py as it is.
@@ -760,38 +763,25 @@ def selftest():
         archive = Path(root, "owner.zip")
         options = ("--x86-sequence", "2", "--amd64-sequence", "7",
                    "--amd64-owner-min", "6", "--amd64-owner-max", "8")
-        # The amd64 framework belongs to DESKTOP. Neither image nor its
-        # identity should be present in the WPA child.
-        for path in (amd_loader, amd_library):
-            image = path.read_bytes()
-            identity = ("%d:%s" % (len(image), hashlib.sha256(image).hexdigest().upper())).encode("ascii")
-            for label, pins, carried in (("pins", (identity,), ()), ("embeds", (), (image,))):
-                wpa_child(build, pinned=pins, carried=carried)
-                code, log = run(os.path.join(src, "installer", "release.py"), str(archive), *options)
-                check(code != 0 and "still embeds or pins amd64 " + path.name in log and not archive.exists(),
-                      f"release.py refuses a child that {label} {path.name}: " + log.strip())
-        wpa_child(build, selection=(*WKN6_DEFINES, "-DWITH_WKN6X64_KMDF"))
-        code, log = run(os.path.join(src, "installer", "release.py"), str(archive), *options)
-        check(code != 0 and "was not built with all three WKN6 payloads" in log and not archive.exists(),
-              "release.py refuses the obsolete WPA child selection: " + log.strip())
-        wpa_child(build)
+        for folder in ("nt4", "nt-x86", "nt-x64"):
+            fixture_setup(build, folder)
         code, log = run(os.path.join(src, "installer", "release.py"), str(archive), *options)
         check(code == 0, "release stages the x86 services and both pairs: " + log.strip())
         if code == 0:
             with zipfile.ZipFile(archive) as z:
-                check(z.read("KMDF/WKWDFH.SYS") == owner.read_bytes(), "archive holds the exact owner")
-                check(z.read("KMDF/OWN.MET") == data, "archive holds the package manifest")
+                check(z.read("nt3-4/kmdf/WKWDFH.SYS") == owner.read_bytes(), "archive holds the exact owner")
+                check(z.read("nt3-4/kmdf/OWN.MET") == data, "archive holds the package manifest")
                 check([name for name in z.namelist() if Path(name).name == KMDF_HELPER] ==
-                      ["KMDF/" + KMDF_HELPER], "the archive carries the console helper only in KMDF/")
-                check(z.read("KMDF/amd64/WDFLDR.SYS") == amd_loader.read_bytes(),
+                      ["nt3-4/kmdf/" + KMDF_HELPER], "the archive carries the console helper only in nt3-4/kmdf/")
+                check(z.read("nt-x64/kmdf/WDFLDR.SYS") == amd_loader.read_bytes(),
                       "archive holds the amd64 loader")
-                check(z.read("KMDF/amd64/WDF01000.SYS") == amd_library.read_bytes(),
+                check(z.read("nt-x64/kmdf/WDF01000.SYS") == amd_library.read_bytes(),
                       "archive holds the amd64 library")
                 sums = z.read("SHA256SUMS").decode("ascii").splitlines()
                 stage = Path(root, "releases", kit)
                 staged_sums = (stage / "SHA256SUMS").read_text(encoding="ascii").splitlines()
                 for slot, path in enumerate((amd_loader, amd_library, amd_owner, amd_boot, *sorted(stubs.iterdir()))):
-                    member = f"KMDF/amd64/{path.name}"
+                    member = f"nt-x64/kmdf/{path.name}"
                     data64 = path.read_bytes()
                     digest = hashlib.sha256(data64)
                     entry = f"{digest.hexdigest()}  {member}"
@@ -802,7 +792,7 @@ def selftest():
                     offset = 24 + slot * 36
                     check(amd_metadata[offset:offset + 36] == struct.pack("<I32s", len(data64), digest.digest()),
                           f"amd64 manifest binds {path.name}")
-                check(z.read("KMDF/amd64/OWN.MET") == amd_metadata,
+                check(z.read("nt-x64/kmdf/OWN.MET") == amd_metadata,
                       "archive holds the amd64 manifest")
         boot = build / "WKWDFB.SYS"
         original = boot.read_bytes()
@@ -839,40 +829,73 @@ def selftest():
             code, log = run(tool, "--build", str(build))
             check(code == 1 and name in log and "required x86 KMDF service image is missing" in log,
                   "manifest requires " + name + ": " + log.strip())
-            code, log = run(os.path.join(src, "installer", "release.py"))
+            code, log = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
             check(code == 1 and "not built:" in log and name in log,
                   "release requires " + name + ": " + log.strip())
             check(not Path(root, "releases").exists(), "missing service leaves releases untouched")
-    with tempfile.TemporaryDirectory() as root:
-        src = build_tree(root, leave_out="RDCN95.SYS")
-        code, out = run(os.path.join(src, "installer", "release.py"))
-        check(code == 1 and "not built:" in out and "RDCN95.SYS" in out,
-              "release requires the Windows 95 template build input")
-        check(not Path(root, "releases").exists(), "missing template leaves releases untouched")
-    for copies in (0, 2):
+    for name in ("KMDF98/WDFLDR.SYS", "KMDF98/WDF01000.SYS", "HOSTCTL.EXE"):
         with tempfile.TemporaryDirectory() as root:
             src = build_tree(root)
-            desktop = Path(src, "build", "DESKTOP", "SETUP.EXE")
-            image = Path(src, "build", "RDCN95.SYS").read_bytes()
-            block = struct.pack("<I", len(image)) + image
-            desktop.write_bytes(desktop.read_bytes().replace(block, block * copies, 1))
-            code, out = run(os.path.join(src, "installer", "release.py"))
-            check(code == 1 and "current RDCN95.SYS payload exactly once" in out,
-                  "release refuses %d embedded copies of RDCN95.SYS" % copies)
-            check(not Path(root, "releases").exists(), "wrong template count leaves releases untouched")
+            build = Path(src, "build")
+            desktop = build / "setup/98-me/SETUP.EXE"
+            payload = (build / name).read_bytes()
+            block = struct.pack("<I", len(payload)) + payload
+            original = desktop.read_bytes()
+            check(original.count(block) == 1, "the current 98/Me Setup has one " + name + " block")
+            desktop.write_bytes(original.replace(block, b"", 1))
+            code, log = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
+            check(code == 1 and f"98-me/SETUP.EXE lacks a current ../build/{name} payload" in log,
+                  "release refuses an installer missing " + name + ": " + log.strip())
+            check(not Path(root, "releases").exists(), "missing installer block leaves releases untouched")
+
+    with tempfile.TemporaryDirectory() as root:
+        src = build_tree(root)
+        build = Path(src, "build")
+        desktop = build / "setup/98-me/SETUP.EXE"
+        payload = (build / "W100.386").read_bytes()
+        desktop.write_bytes(desktop.read_bytes() + struct.pack("<I", len(payload)) + payload)
+        code, log = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
+        check(code == 1 and "98-me/SETUP.EXE embeds an unassigned ../build/W100.386" in log,
+              "release refuses a 98/Me installer with a Windows 95 block: " + log.strip())
+
+    with tempfile.TemporaryDirectory() as root:
+        src = build_tree(root)
+        build = Path(src, "build")
+        desktop = build / "setup/98-me/SETUP.EXE"
+        payload = (build / "HOSTCTL.EXE").read_bytes()
+        block = struct.pack("<I", len(payload)) + payload
+        desktop.write_bytes(desktop.read_bytes() + block)
+        code, log = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
+        check(code == 1 and "98-me/SETUP.EXE duplicates a current ../build/HOSTCTL.EXE payload" in log,
+              "release refuses a duplicate assigned installer block: " + log.strip())
+
+    with tempfile.TemporaryDirectory() as root:
+        src = build_tree(root)
+        build = Path(src, "build")
+        desktop = build / "setup/nt-x86/SETUP.EXE"
+        original = desktop.read_bytes()
+        offset = original.index(b"NullsoftInst") + len(b"NullsoftInst") + 8
+        size, = struct.unpack_from("<I", original, offset)
+        end = offset + 4 + size
+        extra = b"123:" + b"A" * 64 + b"\0"
+        desktop.write_bytes(original[:offset] + struct.pack("<I", size + len(extra))
+                            + original[offset + 4:end] + extra + original[end:])
+        code, log = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
+        check(code == 1 and "nt-x86/SETUP.EXE embeds an unexpected identity pin" in log,
+              "release refuses a stale or extra installer pin: " + log.strip())
 
     # A stale or missing 98 cold payload stops the release (record 0146).
-    for name in ("KMDF98/WKDPROV.SYS", "KMDF98/KMDF98.NSH"):
+    for name in ("KMDF98/WDFLDR.SYS", "KMDF98/KMDF98.NSH"):
         with tempfile.TemporaryDirectory() as root:
             src = build_tree(root, leave_out=name)
-            code, log = run(os.path.join(src, "installer", "release.py"))
+            code, log = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
             check(code == 1 and "own KMDF for 98 SE and Me" in log,
                   "release requires " + name + ": " + log.strip())
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root)
-        Path(src, "build", "KMDF98", "WKDPROV.SYS").write_bytes(b"other detector")
-        code, log = run(os.path.join(src, "installer", "release.py"))
-        check(code == 1 and "own KMDF for 98 SE and Me" in log, "release refuses a stale 98 detector: " + log.strip())
+        Path(src, "build", "KMDF98", "WDFLDR.SYS").write_bytes(b"other loader")
+        code, log = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
+        check(code == 1 and "own KMDF for 98 SE and Me" in log, "release refuses a stale 98 loader: " + log.strip())
     route = runpy.run_path(os.path.join(SRC, "installer", "route0150.py"))
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root)
@@ -934,10 +957,10 @@ def selftest():
         for what, _, _, expected in RELEASE_ALTERATIONS:
             check(not refused_for(problems, expected),
                   "a release.py that does not run is not taken for one that " + what)
-    for name in (*CONVERTER, *DESKTOP_SETUPS):
+    for name in (*CONVERTER, *X86_SETUPS.values()):
         with tempfile.TemporaryDirectory() as root:
             src = build_tree(root, leave_out=name)
-            code, out = run(os.path.join(src, "installer", "release.py"))
+            code, out = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
             check(code != 0 and name in out.replace("\\", "/"), "release.py refuses a build without " + name + ": " + out.strip())
             check(not os.path.exists(os.path.join(root, "releases")), "a build without %s leaves releases/ as it was" % name)
     for relative in KMDF_MEDIA.values():
@@ -948,84 +971,14 @@ def selftest():
             if relative == "WDFLDR.SYS":
                 check(all(Path(src, "build", name).is_file() for name in KMDF_SERVICES.values()),
                       "the missing loader fixture still has both service images")
-            code, out = run(os.path.join(src, "installer", "release.py"), archive)
-            check(code == 1 and out.strip() == "release.py: not built: " + missing,
+            code, out = run(os.path.join(src, "installer", "release.py"), archive, "--no-amd64")
+            check(code == 1 and "release.py: not built: " in out and missing in out,
                   "release.py refuses a build without %s: %s" % (relative, out.strip()))
-            code, out = run(os.path.join(src, "qa", "check_media.py"))
+            code, out = run(os.path.join(src, "qa", "check_media.py"), "--no-amd64")
             check(code == 1 and out.strip() == missing + " is missing",
                   "check_media.py refuses a build without %s: %s" % (relative, out.strip()))
             check(not os.path.exists(os.path.join(root, "releases")) and not os.path.exists(archive),
                   "a build without %s produces neither a stage nor an archive" % relative)
-    incomplete_selections = [" ".join(d for d in WKN6_DEFINES if d != missing).encode("ascii")
-                             for missing in WKN6_DEFINES]
-    for selection in (b"\n", None, *incomplete_selections):
-        with tempfile.TemporaryDirectory() as root:
-            src = build_tree(root, leave_out="DESKTOP/WPA/SELECTION" if selection is None else None)
-            if selection is not None:
-                Path(src, "build", "DESKTOP", "WPA", "SELECTION").write_bytes(selection)
-            code, out = run(os.path.join(src, "installer", "release.py"))
-            check(code != 0 and
-                  "DESKTOP/WPA/SETUP.EXE was not built with all three WKN6 payloads; run make package" in out,
-                  "release.py refuses a WPA build without the full WKN6 selection: " + out.strip())
-            check(not Path(root, "releases").exists(), "a refused WPA build leaves releases/ as it was")
-    for target in WKN6_TARGETS:
-        for extension in ("SYS", "ID"):
-            name = "%s/WKN6.%s" % (target, extension)
-            with tempfile.TemporaryDirectory() as root:
-                src = build_tree(root, leave_out=name)
-                code, out = run(os.path.join(src, "installer", "release.py"))
-                check(code != 0 and name in out.replace("\\", "/"), "release.py refuses a missing " + name)
-                check(not Path(root, "releases").exists(), "missing payload input leaves the release stage untouched")
-        with tempfile.TemporaryDirectory() as root:
-            src = build_tree(root)
-            image = Path(src, "build", target, "WKN6.SYS")
-            image.write_bytes(image.read_bytes()[::-1])
-            code, out = run(os.path.join(src, "installer", "release.py"))
-            check(code != 0 and "does not match" in out, "release.py refuses a stale " + target + "/WKN6.ID")
-            check(not Path(root, "releases").exists(), "stale payload identity leaves the release stage untouched")
-        with tempfile.TemporaryDirectory() as root:
-            src = build_tree(root)
-            child = Path(src, "build", "DESKTOP", "WPA", "SETUP.EXE")
-            child.write_bytes(child.read_bytes().replace(("fake " + target).encode("ascii"),
-                                                         ("old! " + target).encode("ascii")))
-            code, out = run(os.path.join(src, "installer", "release.py"))
-            check(code != 0 and "lacks the current %s payload or identity" % target in out,
-                  "release.py refuses a stale child with the full selection and current " + target + " identity")
-            check(not Path(root, "releases").exists(), "stale child leaves the release stage untouched")
-    for name in ("WDFLDR.ID", "WDF01000.ID"):
-        for contents in (b"1:" + b"0" * 64, None):
-            with tempfile.TemporaryDirectory() as root:
-                relative = "WKN6XP/" + name
-                src = build_tree(root, leave_out=relative if contents is None else None)
-                identity = Path(src, "build", relative)
-                if contents is not None:
-                    identity.write_bytes(contents)
-                archive = os.path.join(root, "release.zip")
-                code, out = run(os.path.join(src, "installer", "release.py"), archive)
-                check(code == 1 and out.strip() == "release.py: " + str(identity) +
-                      " does not match the kit's KMDF pair; run make package",
-                      "release.py refuses a missing or mismatched XP KMDF identity: " + out.strip())
-                check(not Path(root, "releases").exists() and not Path(archive).exists(),
-                      "a refused XP KMDF identity leaves no stage or archive")
-    for image, marker, loose in (
-        ("WKN6R.SYS", b"WKN6T: call sample", False),
-        ("WKN6R.SYS", b"WKN6R: native firmware path open ", False),
-        ("WKNDIS.SYS", b"wkndis pci %p: ring of the last 256 lines before the hang", False),
-        ("WKNDIS.SYS", b"wkndis pci %p: ring of the last 256 lines before the hang", True),
-    ):
-        with tempfile.TemporaryDirectory() as root:
-            src = build_tree(root)
-            if loose:
-                path = Path(src, "build", "NT3", image)
-                path.write_bytes(path.read_bytes() + marker)
-            else:
-                path = Path(src, "build", "DESKTOP", "SETUP.EXE")
-                payload = stub("NT3", image) + marker
-                path.write_bytes(path.read_bytes() + struct.pack("<I", len(payload)) + payload)
-            code, out = run(os.path.join(src, "installer", "release.py"))
-            check(code == 1 and "trace strings from " + image in out,
-                  "release refuses traced " + image + ": " + out.strip())
-            check(not Path(root, "releases").exists(), "trace rejection leaves releases untouched")
     check_make_wiring()
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root)
@@ -1045,77 +998,82 @@ def selftest():
         check(code == 0, "package_own_kmdf.py permits an explicit x86-only build: " + out.strip())
         code, out = run(os.path.join(src, "installer", "release.py"), archive, "--no-amd64")
         check(code == 0, "release.py stages an explicit x86-only build: " + out.strip())
-        staged = os.path.join(project, "releases", kit, "HOST", "STREAM.SYS")
-        check(os.path.isfile(staged), "releases/%s/HOST/STREAM.SYS is staged" % kit)
+        staged = os.path.join(project, "releases", kit, "nt3-4", "host", "STREAM.SYS")
+        check(os.path.isfile(staged), "releases/%s/nt3-4/host/STREAM.SYS is staged" % kit)
         if os.path.isfile(staged):
             built = open(os.path.join(src, "build", "STREAM.SYS"), "rb").read()
             check(open(staged, "rb").read() == built, "the staged STREAM.SYS is the built file")
         with zipfile.ZipFile(archive) as z:
-            check("HOST/STREAM.SYS" in z.namelist(), "the archive holds HOST/STREAM.SYS")
+            check("nt3-4/host/STREAM.SYS" in z.namelist(), "the archive holds nt3-4/host/STREAM.SYS")
             collector = Path(src, "build", "HOSTCTL.EXE").read_bytes()
-            for path in ("HOSTCTL.EXE", "NT3/HOSTCTL.EXE", "HOST/HOSTCTL.EXE"):
+            for path in ("tools/HOSTCTL.EXE", "nt3-4/HOSTCTL.EXE", "nt3-4/host/HOSTCTL.EXE"):
                 check(path in z.namelist() and z.read(path) == collector,
                       "the archive holds the built collector at " + path)
                 staged = Path(project, "releases", kit, path)
                 check(staged.is_file() and staged.read_bytes() == collector,
                       "the release stage holds the built collector at " + path)
-            for path in ("DESKTOP/SETUP.EXE", "DESKTOP/WPA/SETUP.EXE"):
-                check(path in z.namelist(), "the archive contains " + path)
-                if path in z.namelist():
-                    with open(os.path.join(src, "build", path), "rb") as f:
-                        check(z.read(path) == f.read(), "the archive preserves the built " + path)
             check(not any(name.upper().split("/")[-1] in ("WKS600L.SYS", "WKS600U.SYS")
                           for name in z.namelist()), "the WKS600 stubs have no loose archive entries")
-            for diagnostic in ("WIN3/WINWDM.386", "NT3/WINWDM.SYS", "NT3/W130.SYS"):
+            for diagnostic in ("WIN3/WINWDM.386", "nt3-4/WINWDM.SYS", "nt3-4/W130.SYS"):
                 check(diagnostic not in z.namelist(), "the archive excludes " + diagnostic)
-        code, out = run(os.path.join(src, "qa", "check_media.py"), archive)
+        code, out = run(os.path.join(src, "qa", "check_media.py"), archive, "--no-amd64")
         check(code == 0, "check_media.py passes over the archive: " + out.strip())
-        check("nineteen" in out, "check_media.py counts 19 executable files: " + out.strip())
+        check(f"{len(X86_SETUPS) + 2} Setup binaries checked" in out, "check_media.py counts the Setup binaries: " + out.strip())
         with zipfile.ZipFile(archive) as z:
-            for container in DESKTOP_SETUPS:
-                built = Path(src, "build", container).read_bytes()
+            for container, relative in X86_SETUPS.items():
+                built = Path(src, "build", relative).read_bytes()
                 staged = Path(project, "releases", kit, container)
                 check(staged.is_file() and staged.read_bytes() == built,
                       "release stage contains the built " + container)
                 check(container in z.namelist() and z.read(container) == built,
                       "release archive contains the built " + container)
-            check("DESKTOP/WPA/SELECTION" not in z.namelist(), "the archive omits the build selection")
-            check(not any(Path(name).name.upper() == "WKN6.SYS" for name in z.namelist()),
-                  "release archive has no loose WKN6.SYS")
-            check([name for name in z.namelist() if Path(name).name.upper() == "RDCCNG.SYS"] ==
-                  ["NT3/RDCCNG.SYS"], "only the NT3 wizard has a loose RDCCNG.SYS")
-            check(z.read("NT3/RDCCNG.SYS") == Path(src, "build", "RDCCNG.SYS").read_bytes(),
-                  "the loose NT3 stand-in matches the built RDCCNG.SYS")
-
         with zipfile.ZipFile(archive) as z:
-            check("WIN95/WDMWAV16.DRV" in z.namelist(), "the archive holds WDMWAV16.DRV")
-            check("WIN95/WDMWAV16.INF" not in z.namelist(), "the archive omits the retired MEDIA INF")
+            for path in ("95/WDMWAV16.DRV", "98-me/fe/QEMUAUD.INF", "nt3-4/audio/PORTCLS.SYS",
+                         "nt3-4/audio/KS.SYS", "nt3-4/usb/USBD.SYS"):
+                check(path in z.namelist(), "the archive holds " + path)
+            check("95/WDMWAV16.INF" not in z.namelist(), "the archive omits the retired MEDIA INF")
+
+        code, out = run(os.path.join(src, "qa", "check_media.py"))
+        check(code == 0 and f"{len(SETUPS) + 2} Setup binaries checked" in out,
+              "check_media.py checks both architectures: " + out.strip())
 
         # An older archive may still contain a WIN3 payload.
         legacy = os.path.join(root, "out", "legacy.zip")
         shutil.copyfile(archive, legacy)
         with zipfile.ZipFile(legacy, "a") as z:
             z.writestr("WIN3/SETUP.EXE", b"old")
-        code, out = run(os.path.join(src, "qa", "check_media.py"), legacy)
+        code, out = run(os.path.join(src, "qa", "check_media.py"), legacy, "--no-amd64")
         check(code != 0 and "omits WIN3" in out, "check_media.py refuses a WIN3 archive: " + out.strip())
 
         # The archive without the file is refused.
         broken = os.path.join(root, "out", "broken.zip")
         with zipfile.ZipFile(archive) as z, zipfile.ZipFile(broken, "w") as w:
             for item in z.infolist():
-                if item.filename != "HOST/STREAM.SYS":
+                if item.filename != "nt3-4/host/STREAM.SYS":
                     w.writestr(item, z.read(item.filename))
-        code, out = run(os.path.join(src, "qa", "check_media.py"), broken)
-        check(code != 0 and "HOST/STREAM.SYS" in out, "check_media.py refuses an archive without STREAM.SYS: " + out.strip())
+        code, out = run(os.path.join(src, "qa", "check_media.py"), broken, "--no-amd64")
+        check(code != 0 and "nt3-4/host/STREAM.SYS" in out, "check_media.py refuses an archive without STREAM.SYS: " + out.strip())
+
+        for extra in (False, True):
+            with zipfile.ZipFile(archive) as z, zipfile.ZipFile(broken, "w") as w:
+                for item in z.infolist():
+                    if extra or item.filename != "sdk/winwdm.lib":
+                        w.writestr(item, z.read(item))
+                if extra:
+                    w.writestr("unlisted.txt", b"unlisted")
+            code, out = run(os.path.join(src, "qa", "check_media.py"), broken, "--no-amd64")
+            expected = ("SHA256SUMS does not list unlisted.txt" if extra else
+                        "sdk/winwdm.lib is listed in SHA256SUMS but absent from the archive")
+            check(code == 1 and expected in out, "check_media.py requires exact manifest coverage: " + out.strip())
 
         # The archive without one of the converter or KMDF files is refused.
-        for lost in (*CONVERTER, *KMDF_MEDIA):
+        for lost in (*("tools/" + name for name in CONVERTER), *KMDF_MEDIA):
             nolost = os.path.join(root, "out", "no-" + lost.replace("/", "-") + ".zip")
             with zipfile.ZipFile(archive) as z, zipfile.ZipFile(nolost, "w") as w:
                 for item in z.infolist():
                     if item.filename != lost:
                         w.writestr(item, z.read(item.filename))
-            code, out = run(os.path.join(src, "qa", "check_media.py"), nolost)
+            code, out = run(os.path.join(src, "qa", "check_media.py"), nolost, "--no-amd64")
             check(code != 0 and lost + " is not in the archive" in out, "check_media.py refuses an archive without " + lost + ": " + out.strip())
 
         for lost in KMDF_MEDIA:
@@ -1127,7 +1085,7 @@ def selftest():
                         data = b"".join(line for line in data.splitlines(keepends=True)
                                         if not line.rstrip().endswith(b"  " + lost.encode("ascii")))
                     w.writestr(item, data)
-            code, out = run(os.path.join(src, "qa", "check_media.py"), nosum)
+            code, out = run(os.path.join(src, "qa", "check_media.py"), nosum, "--no-amd64")
             check(code != 0 and "SHA256SUMS does not list the built " + lost in out,
                   "check_media.py refuses an archive without the checksum for " + lost)
 
@@ -1136,10 +1094,10 @@ def selftest():
         with zipfile.ZipFile(archive) as z, zipfile.ZipFile(other, "w") as w:
             for item in z.infolist():
                 data = z.read(item.filename)
-                if item.filename == "HOST/STREAM.SYS":
+                if item.filename == "nt3-4/host/STREAM.SYS":
                     data = data + b"x"
                 w.writestr(item, data)
-        code, out = run(os.path.join(src, "qa", "check_media.py"), other)
+        code, out = run(os.path.join(src, "qa", "check_media.py"), other, "--no-amd64")
         check(code != 0 and "differs" in out, "check_media.py refuses a changed STREAM.SYS: " + out.strip())
 
     # A full development build and stale staging must yield the same release.
@@ -1163,92 +1121,59 @@ def selftest():
     # Not built: nothing is staged, and the check names the file.
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root, leave_out="STREAM.SYS")
-        code, out = run(os.path.join(src, "installer", "release.py"))
+        code, out = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
         check(code != 0 and "STREAM.SYS" in out, "release.py refuses a build without STREAM.SYS: " + out.strip())
         check(not os.path.exists(os.path.join(root, "releases")), "a refused staging leaves releases/ as it was")
-        code, out = run(os.path.join(src, "qa", "check_media.py"))
+        code, out = run(os.path.join(src, "qa", "check_media.py"), "--no-amd64")
         check(code != 0, "check_media.py refuses a build without STREAM.SYS")
 
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root)
         with open(os.path.join(src, "build", "WIN95", "WDMWAV16.INF"), "wb") as f:
             f.write(b"retired")
-        code, out = run(os.path.join(src, "qa", "check_media.py"))
+        code, out = run(os.path.join(src, "qa", "check_media.py"), "--no-amd64")
         check(code != 0 and "retired installer INF" in out, "the media check rejects a stale build INF")
 
-    for relative in ("RDCCNG.SYS", "RDCCNG.ID", "NT3/RDCCNG.SYS", "DESKTOP/SETUP.EXE"):
+    for relative in ("RDCCNG.SYS", "RDCCNG.ID", "setup/95/SETUP.EXE"):
         with tempfile.TemporaryDirectory() as root:
             src = build_tree(root, leave_out=relative)
-            code, out = run(os.path.join(src, "installer", "release.py"))
+            code, out = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
             missing_path = os.path.join(src, "build", *relative.split("/"))
             check(code != 0 and "release.py: not built:" in out and missing_path in out and "Traceback" not in out,
                   "release.py diagnoses missing " + relative)
             check(not Path(root, "releases").exists(), "refused CNG staging leaves releases alone")
-    for member, listing in (
-            ("NT3/RDCCNG.SYS", b' "RDCCNG.SYS"'),
-            ("DESKTOP/SETUP.EXE", b'outputs.append(Path("DESKTOP/SETUP.EXE"))')):
-        with tempfile.TemporaryDirectory() as root:
-            src = build_tree(root)
-            script = Path(src, "installer", "release.py")
-            script.write_bytes(script.read_bytes().replace(listing, b"", 1))
-            code, out = run(str(script))
-            check(code != 0 and "release manifest lacks " + member in out and "Traceback" not in out,
-                  "release.py diagnoses an omitted manifest member " + member)
-
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root)
-        Path(src, "build", "NT3", "RDCCNG.SYS").write_bytes(b"stale")
-        code, out = run(os.path.join(src, "installer", "release.py"))
-        check(code != 0 and "NT3/RDCCNG.SYS does not match" in out, "release refuses a stale loose stand-in")
-
-    with tempfile.TemporaryDirectory() as root:
-        src = build_tree(root)
-        desktop = Path(src, "build", "DESKTOP", "SETUP.EXE")
+        desktop = Path(src, "build", "setup/95/SETUP.EXE")
         cng = Path(src, "build", "RDCCNG.SYS").read_bytes()
         desktop.write_bytes(desktop.read_bytes().replace(cng, b"x" * len(cng)))
-        code, out = run(os.path.join(src, "installer", "release.py"))
+        code, out = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
         check(code != 0 and "lacks the current RDCCNG.SYS" in out, "release refuses a stale embedded stand-in")
 
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root)
-        desktop = Path(src, "build", "DESKTOP", "SETUP.EXE")
+        desktop = Path(src, "build", "setup/95/SETUP.EXE")
         cng = Path(src, "build", "RDCCNG.SYS").read_bytes()
         desktop.write_bytes(desktop.read_bytes() + struct.pack("<I", len(cng)) + cng)
-        code, out = run(os.path.join(src, "installer", "release.py"))
+        code, out = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
         check(code != 0 and "more than one RDCCNG.SYS payload" in out,
               "release refuses two embedded copies of the stand-in")
 
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root)
         desktop = Path(src, "installer", "desktop.nsi")
-        script = desktop.read_bytes().replace(b"Call Ndis620CngApply", b"; companion call missing", 1)
+        script = desktop.read_bytes().replace(b"Call Wdm600CngApply", b"; companion call missing", 1)
         desktop.write_bytes(script)
-        code, out = run(os.path.join(src, "installer", "release.py"))
-        check(code != 0 and "desktop.nsi must call Ndis620CngApply" in out,
-              "release refuses a DESKTOP source missing a companion call")
-
-    for misplaced in ("after the rename", "twice on the existing layer branch"):
-        with tempfile.TemporaryDirectory() as root:
-            src = build_tree(root)
-            desktop = Path(src, "installer", "desktop.nsi")
-            call = "  Call Ndis620CngApply\n  IfErrors apply_failed"
-            script = desktop.read_text(encoding="ascii").replace(call, "", 1)
-            if misplaced == "after the rename":
-                rename = '  Rename "$Ndis620Stage" "$Ndis620File"\n  IfErrors apply_failed'
-                script = script.replace(rename, rename + "\n" + call, 1)
-            else:
-                script = script.replace(call, call + "\n" + call, 1)
-            desktop.write_text(script, encoding="ascii")
-            code, out = run(os.path.join(src, "installer", "release.py"))
-            check(code != 0 and "desktop.nsi must call Ndis620CngApply" in out,
-                  "release refuses a companion call " + misplaced)
+        code, out = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
+        check(code != 0 and "WDM 6.00 CNG placement or removal is missing Call Wdm600CngApply" in out,
+              "release refuses a desktop.nsi source missing a companion call")
 
     name = "WDMWAV16.DRV"
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root, leave_out="WIN95/" + name)
-        code, out = run(os.path.join(src, "installer", "release.py"))
+        code, out = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
         check(code != 0 and name in out, "release.py requires " + name)
-        code, out = run(os.path.join(src, "qa", "check_media.py"))
+        code, out = run(os.path.join(src, "qa", "check_media.py"), "--no-amd64")
         check(code != 0 and name in out, "check_media.py requires " + name)
 
     # The Explorer installer's script.
@@ -1283,11 +1208,8 @@ def selftest():
     if failures:
         print("FAIL: %d of the checks failed" % len(failures))
         return 1
-    print("PASS: release staging and media checks cover STREAM.SYS and the Windows 95 audio driver. Staging and ZIP omit WIN3 with or without WIN3 development outputs."
-          " The RDC INF Converter's two programs are staged and archived as built, INFREAD.EXE is in neither, and the package builds and audits both."
-          " The own KMDF pairs, owners, boot publishers and x86 console helper are checked in the stage, archive and package import audit."
-          " Both DESKTOP installers are staged as built, and the WPA child requires and audits all three WKN6 payloads."
-          " DESKTOP embeds the current RDCCNG.SYS and the NT3 wizard carries the matching loose copy.")
+    print("PASS: synthetic release staging, ZIP and media checks, Setup block and pin checks, "
+          "and source checks for package and import-audit wiring.")
     return 0
 
 

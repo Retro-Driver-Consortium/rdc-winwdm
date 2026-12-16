@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kmdf9x_judge as J  # noqa: E402
 
 BS = chr(92)
-NODE = "ROOT" + BS + "*WWAX179" + BS + "0000"
+NODE = "ROOT" + BS + "*WWKMDF" + BS + "0000"
 GOOD_CMST = "CONFIGMG devnode %s result 0 status 180a62cf problem 0\nWWCMST: 1 devnode(s) walked, 1 shown\n" % NODE
 BAD_CMST = "CONFIGMG devnode %s result 0 status 088006a5 problem 2\n" % NODE
 LAY = "Laid.\nerrorlevel-after-install-9\n"
@@ -55,6 +55,18 @@ def main():
     bad = "WKW120: Device_Init\nWKW120: KMDF WdfRegisterLibrary returned 0\nWKW120: KMDF WdfVersionBind returned -1073741670\n"
     assert {"kmdf_bind", "no_kmdf_failure_line"} <= set(failed(J.judge("98se", bad, GOOD_CMST, LAY, DIR)))
     assert "extractor_exit_0" in failed(J.judge("98se", INIT, GOOD_CMST, "errorlevel-after-install-9\nnonzero\n", DIR))
+    plain = b"KMDFT PNP SUMMARY pass=%d fail=%d\n\0"
+    e9 = plain + b"KMDFT PNP SUMMARY pass=\0"
+    assert not J.has_e9_pnp_summary(plain)
+    assert J.has_e9_pnp_summary(e9)
+
+    summary = "KMDFT PNP SUMMARY pass=7 fail=0\n"
+    assert not failed(J.judge("98se", INIT + summary, GOOD_CMST, LAY, DIR, require_pnp_summary=True))
+    for debug in (INIT, INIT + "KMDFT PNP SUMMARY pass=0 fail=0\n",
+                  INIT + "KMDFT PNP SUMMARY pass=7 fail=1\n",
+                  INIT + "KMDFT PNP SUMMARY pass=7 fail=",
+                  INIT + summary + "KMDFT PNP SUMMARY pass=8 fail=1\n"):
+        assert failed(J.judge("me", debug, GOOD_CMST, LAY, DIR, require_pnp_summary=True)) == ["pnp_summary"]
     print("kmdf9x_judge_test: ok")
 
 

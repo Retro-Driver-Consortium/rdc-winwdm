@@ -105,6 +105,8 @@ def host_import_case(directory):
     native_end = source.index('        /* Resolve the legacy version fallback', start)
     fallback = source.index('        if (!WhStrICmp(name, "Exfi386InterlockedDecrementLong")', native_end)
     end = source.index('        if (!WhStrICmp(name, "VerSetConditionMask"))', fallback)
+    mutex_start = source.index("static BOOLEAN fastMutexFallbackAllowed(")
+    mutex_end = source.index("static PVOID resolveImport(", mutex_start)
     fixture = directory / "host_import.c"
     fixture.write_text(r"""
 #include <assert.h>
@@ -139,7 +141,9 @@ static PVOID WhXpIdentityLookup(int process)
 static PVOID WhXpNt31ProductLookup(void) { return product ? &nativeProduct : NULL; }
 static PVOID WhXpDecrementLongFallback(void) { return NULL; }
 /* The resolver's other NT routes, idle here. */
+typedef int BOOLEAN;
 #define sameImport(a, b) (!strcmp(a, b))
+#define WhInterlockedSupported() TRUE
 #define WhXpSListLookup(name, beforeNative, address) ((void)(name), (void)(beforeNative), (void)(address), FALSE)
 #define WhXpPulseEvent() NULL
 #define WhFlushQueuedDpcsRoutine() NULL
@@ -149,6 +153,7 @@ static int WhRuntimeAvailable(void) { return 1; }
 static int WhActiveMaskAvailable(void) { return 1; }
 static PVOID WhNt31ZoneRoutine(void) { return NULL; }
 static PVOID WhNt4SuiteRoutine(void) { return NULL; }
+""" + source[mutex_start:mutex_end] + r"""
 static PVOID resolve(const char *name)
 {
     PVOID p;

@@ -135,6 +135,8 @@ ULONGLONG WK_CDECL WkPlatPerformanceTicks(VOID);
  * highestPage, the first aligned to alignPages (a power of two, 1 for any).
  * *handle frees them. */
 PVOID WkPlatAllocatePages(ULONG pages, ULONG lowestPage, ULONG highestPage, ULONG alignPages, PULONG handle);
+/* Fixed, zeroed system pages with a contiguous linear address range. */
+PVOID WkPlatAllocateRegion(ULONG pages, PULONG handle);
 VOID WkPlatFreePages(ULONG handle);
 /* One locked page, zeroed, its frame from lowestPage to highestPage; its
  * frame in *frame, *handle frees it by WkPlatFreePages. NULL when none. */
@@ -327,7 +329,6 @@ extern PVOID (*WkSchedWaitObject)(PVOID object);
 /* The interrupt time in 100 ns units. */
 #define WK_SYSTEM_PROCESS_ID 4UL
 ULONGLONG WkSchedInterruptTime(VOID);
-ULONG WkSchedNdisMilliseconds(VOID);
 VOID WkSchedSuspendClock(BOOLEAN suspended);
 
 VOID NTAPI WvKeInitializeEvent(PRKEVENT event, EVENT_TYPE type, BOOLEAN state);
@@ -530,8 +531,6 @@ NTSTATUS NTAPI WvIoCreateDevice(PDRIVER_OBJECT driver, ULONG extension,
     PUNICODE_STRING name, DEVICE_TYPE type, ULONG characteristics,
     BOOLEAN exclusive, PDEVICE_OBJECT *device);
 VOID NTAPI WvIoDeleteDevice(PDEVICE_OBJECT device);
-extern PVOID (NTAPI *WkNdisDeviceDeletingHook)(PDEVICE_OBJECT); /* vxd_hio.c */
-extern VOID (NTAPI *WkNdisDeviceDeletedHook)(PVOID);             /* vxd_hio.c */
 extern VOID (NTAPI *WkIoDeleteTimerHook)(PDEVICE_OBJECT device);
 PDEVICE_OBJECT NTAPI WvIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
 

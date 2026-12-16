@@ -168,7 +168,6 @@ OVERRIDE_EXTRA = frozenset((
 # and the VxD resolve these private helpers by name.
 PRIVATE = (("WkW120AvsAddress", 4), ("WkW120Initialize", 0), ("WkW120SetOptions", 4),
            ("WkW120SetRegisteredLevel", 12), ("WkW120SetNativeWorkFamily", 8),
-           ("WkW120KmdfAdoptedEntryV1", 16),
            ("WkW120SetNativeVersion", 12), ("WkW120SetSystemLookup", 4), ("WkW120HasCx8", 0),
            ("WkW120BuildUsbRequest", 8), ("WkW120SetPortClsFactory", 4),
            ("W120_PcNewInterruptSync", 20), ("WkW120Get98Anchor", 0),

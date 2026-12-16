@@ -6,6 +6,14 @@
 #include "ks_avstream_private.h"
 #include "wkcc.h"
 
+#ifdef WK_HOST
+LONG WhInterlockedAdd(volatile LONG *value, LONG add);
+LONG WhInterlockedCompareExchange(volatile LONG *value, LONG exchange, LONG compare);
+#else
+#define WhInterlockedAdd WK_ADD_FETCH
+#define WhInterlockedCompareExchange WK_CMPXCHG
+#endif
+
 #define AVS_PROCESS_PINS 64
 #define AVS_PROCESS_PASSES 64
 
@@ -51,12 +59,12 @@ static VOID gateInput(PKSGATE gate, LONG delta)
 {
     LONG threshold = delta > 0 ? 1 : 0;
     for (; gate; gate = gate->NextGate)
-        if (WK_ADD_FETCH(&gate->Count, delta) != threshold) break;
+        if (WhInterlockedAdd(&gate->Count, delta) != threshold) break;
 }
 
 static BOOLEAN captureGate(AVS_OBJECT *pin)
 {
-    if (WK_CMPXCHG(&pin->Gate.Count, 0, 1) != 1) return FALSE;
+    if (WhInterlockedCompareExchange(&pin->Gate.Count, 0, 1) != 1) return FALSE;
     gateInput(pin->Gate.NextGate, -1);
     return TRUE;
 }
@@ -357,7 +365,7 @@ static BOOLEAN runPin(AVS_OBJECT *pin, BOOLEAN tryLocks, AVS_LOCKS *locks)
     KIRQL old = PASSIVE_LEVEL;
 #ifdef WK_AVSTREAM_TRACE
     static volatile LONG tracePasses;
-    BOOLEAN trace = WK_ADD_FETCH(&tracePasses, 1) <= 128;
+    BOOLEAN trace = WhInterlockedAdd(&tracePasses, 1) <= 128;
 #endif
     BOOLEAN control;
     *locks = lockPass(pin, tryLocks, &control);

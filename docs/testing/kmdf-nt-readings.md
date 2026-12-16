@@ -8,6 +8,8 @@ Draft record. What it shows: the first guest readings of design record 0086 sect
 
 The lane's scratch rig (not tracked): a floppy with HOSTCTL, WDMHOST.SYS, the client and RUN.CMD, run through the guest queue as machine "either". For KMDF 1.9 the coinstaller `WdfCoInstaller01009.dll` (WDK 8.1 redistributable, renamed WDFCO9.DLL) is also offered on a second disk (QEMU vvfat folder, drive D:), and the framework files themselves are on the floppy for the folder form. RUN.CMD: `kmdf extract` of the coinstaller (1.9 only), `kmdf extract A:\`, a byte compare of the laid files against the floppy, `kmdf register 1`, `kmdf status`, `install` of the client against the emulator's PCI test device, `wdm120 600`, `start`, `log`.
 
+The PnP clients `WKKMDP9.SYS` and `WKKMDP11.SYS` send the summary through `DbgPrint`. The fixture builder's `--e9-summary` option also sends the same line to QEMU's debug console at port 0xE9 for Windows 98 SE and Me guests.
+
 ## Readings, eleventh round (the stricter exit-code check and the revised refusal text)
 
 Why this round: the batch of the previous round checked an expected-zero exit with `if errorlevel 1`, which does not see a negative exit code. The batch now also tests `if not errorlevel 0` (a negative exit fails the leg), and HOSTCTL's "still has subkeys" refusal now qualifies its first remedy. The four 9l and 9p legs were read again on that batch and on the rebuilt HOSTCTL; the five logs of the previous round were also replayed through the judge unchanged (all PASS), which shows only that their saved outputs hold the expected texts, not their exit codes.

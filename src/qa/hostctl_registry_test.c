@@ -21,6 +21,15 @@ typedef unsigned char BYTE;
 typedef long LONG;
 typedef struct { DWORD dwLowDateTime, dwHighDateTime; } FILETIME;
 typedef void *HANDLE;
+typedef HANDLE HMODULE;
+typedef unsigned UINT;
+typedef long HRESULT;
+typedef struct {
+    DWORD Data1;
+    USHORT Data2, Data3;
+    BYTE Data4[8];
+} GUID;
+typedef struct { char cFileName[260], cAlternateFileName[14]; } WIN32_FIND_DATAA;
 typedef struct { unsigned key, access; int open; } FakeHandle;
 typedef FakeHandle *HKEY;
 
@@ -52,12 +61,15 @@ typedef FakeHandle *HKEY;
 #define REG_CREATED_NEW_KEY 1
 #define REG_OPENED_EXISTING_KEY 2
 #define MAX_PATH 260
+#define FILE_ATTRIBUTE_READONLY 1
 #define FILE_ATTRIBUTE_DIRECTORY 16
 #define INFINITE (-1)
 #define FALSE 0
 #define WAIT_OBJECT_0 0
 #define WAIT_ABANDONED 128
 #define WAIT_TIMEOUT 258
+#define WINAPI
+#define GENERIC_READ 0x80000000UL
 #define GENERIC_WRITE 0x40000000UL
 #define FILE_SHARE_READ 1
 #define FILE_SHARE_WRITE 2
@@ -78,7 +90,7 @@ typedef struct {
     char name[64];
     unsigned key;
     DWORD type, bytes;
-    BYTE data[260];
+    BYTE data[2 * HC_VALUE_CAP];
 } FakeValue;
 
 typedef struct {
@@ -226,6 +238,7 @@ static LONG RegOpenKeyEx(HKEY parent, const char *path, DWORD reserved, DWORD ac
         return fakeCall(ERROR_FILE_NOT_FOUND);
     if (fakeNativeDefault && !(access & 0x0200) && hcSame(path, HC_DESKTOP_ARP))
         access |= KEY_WOW64_64KEY;
+    if (!parent) return fakeCall(ERROR_FILE_NOT_FOUND);
     key = fakePath(parent->key, fakeSoftwarePath(path, access), 0);
 
     if (fakeInCommand) {
@@ -268,7 +281,8 @@ static LONG RegCloseKey(HKEY handle)
 static LONG RegFlushKey(HKEY handle)
 {
     assert(handle->open);
-    return fakeCall(fakeWrite() ? ERROR_SUCCESS : ERROR_ACCESS_DENIED);
+    return fakeCall(fakeWrite() ?
+                    ERROR_SUCCESS : ERROR_ACCESS_DENIED);
 }
 
 static LONG RegQueryValueEx(HKEY handle, const char *name, DWORD *reserved, DWORD *type,
@@ -451,9 +465,48 @@ static void ReleaseMutex(HANDLE mutex)
     fakeLocked = 0;
 }
 
+/* In-memory SYSTEM files for the Net adoption callbacks. */
+typedef struct {
+    char path[MAX_PATH];
+    BYTE data[8192];
+    DWORD size;
+    unsigned opens;
+} FakeSystemFile;
+
+static FakeSystemFile fakeFiles[8];
+
+static FakeSystemFile *fakeFile(const char *path, int create)
+{
+    FakeSystemFile *available = NULL;
+    unsigned i;
+
+    for (i = 0; i < sizeof(fakeFiles) / sizeof(fakeFiles[0]); ++i) {
+        FakeSystemFile *file = &fakeFiles[i];
+        if (*file->path && hcSame(file->path, path)) return file;
+        if (!*file->path && !available) available = file;
+    }
+    if (!create) return NULL;
+    assert(available && strlen(path) < sizeof(available->path));
+    strcpy(available->path, path);
+    available->size = 0;
+    return available;
+}
+
 static HANDLE CreateFile(const char *name, DWORD access, DWORD share, void *security,
                          DWORD disposition, DWORD flags, HANDLE templateFile)
 {
+    if (strcmp(name, "\\\\.\\WDMHOST")) {
+        FakeSystemFile *file = fakeFile(name, 0);
+        assert((access == GENERIC_READ || access == GENERIC_WRITE) &&
+               (share == 0 || share == FILE_SHARE_READ) &&
+               !security && disposition == OPEN_EXISTING && !flags && !templateFile);
+        if (!file) {
+            fakeLastError = ERROR_FILE_NOT_FOUND;
+            return INVALID_HANDLE_VALUE;
+        }
+        ++file->opens;
+        return file;
+    }
     ++fakeHostOpenCalls;
     assert(!strcmp(name, "\\\\.\\WDMHOST") && access == GENERIC_WRITE &&
            share == (FILE_SHARE_READ | FILE_SHARE_WRITE) && !security &&
@@ -502,14 +555,19 @@ static DWORD GetLastError(void)
 
 static void CloseHandle(HANDLE file)
 {
-    assert(file == &fakeLocked || file == &fakeHostOpen);
     if (file == &fakeHostOpen) fakeHostOpen = fakeHostHeld = 0;
+    else if (file != &fakeLocked) {
+        FakeSystemFile *disk = file;
+        assert(disk->opens);
+        --disk->opens;
+    }
 }
 
 static DWORD GetFileAttributes(const char *path)
 {
-    assert(strstr(path, "\\Drivers\\wdf"));
-    return 0;
+    if (strstr(path, "\\Drivers\\wdf") || fakeFile(path, 0)) return 0;
+    fakeLastError = ERROR_FILE_NOT_FOUND;
+    return 0xffffffffUL;
 }
 
 static DWORD GetSystemDirectory(char *path, DWORD size)
@@ -1270,7 +1328,8 @@ static void fakeWdm120Selector(void)
     sw = fakePath(1, software, 1);
     fakeSetNumber(sw, "WdmApproximate", 1);
     fakeVistaOptIn = 0;
-    CHECK(fakeWdmCommand(6, "600", 0) == 2 && strstr(fakeOutput, "64-bit Vista is deferred"));
+    CHECK(fakeWdmCommand(6, "600", 0) == 2 &&
+          strstr(fakeOutput, "requires 32-bit Windows Vista") && !strstr(fakeOutput, "NDIS"));
     CHECK(!fakeWdmAttemptCount && !fakePath(1, WDM120_MARK_KEY, 0) && !fakePath(1, system, 0));
     fakeWdmValue(sw, 1);
 

@@ -887,7 +887,6 @@ unsigned long WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_EN
     return supplement;
 }
 
-#ifndef WK_N51_VXD
 #include "wkw120cold.h"
 #include "wkmoduleinfo.h"
 
@@ -916,18 +915,8 @@ static struct {
     void *volatile LoaderOwner;
     int LoaderAttempted, FrameworkStarted, Own;
     long LoaderStatus;
-    volatile long ModuleCount;
-    const WK_COLD_BUILD *ColdBuild;
-    char ColdPaths[2][WKW120_KMDF_PATH];
-    WK_COLD_PAIR ColdPair;
-    WK_COLD_IO ColdIo;
-    volatile long ColdFlight;
-    long ColdResult, ColdStatus, ColdConfigError;
-    volatile long ColdSelected;
-    int ColdRan, ColdRetained;
-    volatile long ExitLogged;
-    int ColdCallback;
-    void *ColdToken;
+    volatile long ModuleCount, ExitLogged;
+    int ColdSelected;
     WK_MODULE_INFORMATION Modules[2];
 } wkKmdf;
 
@@ -973,9 +962,9 @@ void wkKmdfRecordModule(int framework, const char *path, const void *entry,
 
 #if defined(_M_IX86) || defined(__i386__)
 typedef char WK_KMDF_BRIDGE_X86_LAYOUT[
-    (sizeof(WKW120_KMDF_API) == 40 && offsetof(WKW120_KMDF_API, InstallHost) == 24 &&
-     sizeof(WKW120_KMDF_BRIDGE) == 40 && offsetof(WKW120_KMDF_BRIDGE, AdoptedEntry) == 36 &&
-     sizeof(WKW120_KMDF_LOADER) == 36 && offsetof(WKW120_KMDF_LOADER, ColdContext) == 24) ? 1 : -1];
+    (sizeof(WKW120_KMDF_API) == 24 && offsetof(WKW120_KMDF_API, Yield) == 20 &&
+     sizeof(WKW120_KMDF_BRIDGE) == 36 && offsetof(WKW120_KMDF_BRIDGE, QueryValueTrace) == 32 &&
+     sizeof(WKW120_KMDF_LOADER) == 28 && offsetof(WKW120_KMDF_LOADER, ColdContext) == 24) ? 1 : -1];
 #endif
 
 static unsigned wkKmdfFold(unsigned c)
@@ -994,7 +983,7 @@ static int wkKmdfPathEqual(const char *a, const char *b)
 
 /* The own folder is already checked and includes a trailing separator. */
 static int wkKmdfPrepare(const WKW120_KMDF_LOADER *platform, const char *folder,
-    WKW120_LOG_PATH logPath, int own)
+    WKW120_LOG_PATH logPath, int own, int coldSelected)
 {
     char *p;
     if (wkKmdf.Loader || wkKmdf.Framework || wkKmdf.KernelTable || wkKmdf.WdfTable) return 0;
@@ -1002,6 +991,7 @@ static int wkKmdfPrepare(const WKW120_KMDF_LOADER *platform, const char *folder,
     WK_STORE(&wkKmdf.LoaderStarted, 0);
     wkKmdf.FrameworkStarted = 0;
     wkKmdf.Own = own;
+    wkKmdf.ColdSelected = coldSelected;
     p = wkKmdf.LoaderPath;
     wkText(&p, folder);
     if (!own) *p++ = '\\';
@@ -1018,9 +1008,9 @@ static int wkKmdfPrepare(const WKW120_KMDF_LOADER *platform, const char *folder,
 }
 
 int WK_CDECL WkW120KmdfPrepareOwn(const WKW120_KMDF_LOADER *platform, const char *folder,
-    WKW120_LOG_PATH logPath)
+    WKW120_LOG_PATH logPath, int coldSelected)
 {
-    return platform->LoadOwn && wkKmdfPrepare(platform, folder, logPath, 1);
+    return platform->LoadOwn && wkKmdfPrepare(platform, folder, logPath, 1, coldSelected);
 }
 
 int WK_CDECL WkW120KmdfPrepareWithLogPath(const WKW120_KMDF_LOADER *platform, const char *folder,
@@ -1042,7 +1032,7 @@ int WK_CDECL WkW120KmdfPrepareWithLogPath(const WKW120_KMDF_LOADER *platform, co
     wkText(&p, "WKWDF");
     *p = 0;
     if (!wkKmdfPathEqual(expected, folder)) return 0;
-    return wkKmdfPrepare(platform, folder, logPath, 0);
+    return wkKmdfPrepare(platform, folder, logPath, 0, 0);
 }
 
 int WK_CDECL WkW120KmdfPrepare(const WKW120_KMDF_LOADER *platform, const char *folder,
@@ -1122,17 +1112,6 @@ static long wkKmdfMap(int framework, const char *path, WKW120_KMDF_IMAGE *image,
     return rc;
 }
 
-void WK_CDECL WkW120KmdfSetColdBuild(const WK_COLD_BUILD *build, const char *folder,
-    long selectionStatus)
-{
-    /* The platform supplies a boot-resident, immutable build descriptor. */
-    wkKmdf.ColdBuild = build;
-    if (!selectionStatus && build && !WkColdPaths(folder, build->Build, wkKmdf.ColdPaths))
-        selectionStatus = WK_COLD_PATH;
-    wkKmdf.ColdConfigError = selectionStatus;
-    WK_STORE(&wkKmdf.ColdSelected, 1);
-}
-
 static void wkKmdfStatus(char **p, unsigned long status);
 
 static void WK_CDECL wkKmdfEntryTrace(int framework, int entering, long status,
@@ -1194,28 +1173,6 @@ static long wkKmdfLoadLoader(const char **missing)
     return 0;
 }
 
-/* Positive flight counts are one owner plus its waiters. A negative count
- * pins the completed result until those waiters have consumed it. */
-static int wkKmdfJoinCold(const WKW120_KMDF_API *api, long *result)
-{
-    unsigned waits = 0;
-    long flight, next;
-    do {
-        flight = WK_LOAD(&wkKmdf.ColdFlight);
-        if (flight <= 0) return 0;
-    } while (WK_CMPXCHG(&wkKmdf.ColdFlight, flight + 1, flight) != flight);
-
-    /* The native API yields for 10 ms. Bound a wait on a stuck owner
-     * without taking ownership or allowing a second transaction. */
-    while (WK_LOAD(&wkKmdf.ColdFlight) > 0 && waits++ < 1000) api->Yield();
-    do {
-        flight = WK_LOAD(&wkKmdf.ColdFlight);
-        *result = flight < 0 ? wkKmdf.ColdResult : WKW120_KMDF_NOT_READY;
-        next = flight < 0 ? flight + 1 : flight - 1;
-    } while (WK_CMPXCHG(&wkKmdf.ColdFlight, next, flight) != flight);
-    return 1;
-}
-
 static long wkKmdfEnsureLoader(unsigned index)
 {
     const WKW120_LOADER *loader;
@@ -1232,7 +1189,6 @@ static long wkKmdfEnsureLoader(unsigned index)
         if (!api || !api->AtPassive()) return rc;
         /* A call back from DriverEntry cannot wait for its own start. */
         if (api->CurrentThread() == WK_LOAD_PTR(&wkKmdf.LoaderOwner)) return rc;
-        if (wkKmdfJoinCold(api, &rc)) return rc;
         api->Yield();
     }
     if (WK_LOAD(&wkKmdf.Ready)) {
@@ -1242,13 +1198,11 @@ static long wkKmdfEnsureLoader(unsigned index)
             rc = 0;
         } else if (!api->AtPassive()) {
             wkLogWrite(loader, "WKW120: KMDF loader start requires passive level", 0, rc);
-        } else if (wkKmdf.ColdRan) {
-            rc = wkKmdf.ColdStatus;
-        } else if (WK_LOAD(&wkKmdf.ColdSelected) &&
+        } else if (wkKmdf.ColdSelected &&
                    (!wkKmdf.Platform->ColdContext ||
-                    wkKmdf.Platform->ColdContext(0, 0) != WK_COLD_USE_PELDR)) {
-            /* Only VersionBind starts the cold pair. */
-            rc = wkKmdf.ColdConfigError ? wkKmdf.ColdConfigError : WK_COLD_UNABLE;
+                    wkKmdf.Platform->ColdContext() != WK_COLD_USE_PELDR)) {
+            /* Leave the start available for requests made after IFSMgr is ready. */
+            rc = WK_COLD_UNABLE;
         } else if (wkKmdf.LoaderAttempted) {
             rc = wkKmdf.LoaderStatus;
         } else {
@@ -1338,208 +1292,12 @@ static long WKW120_STDCALL wkWdfRegister(void *info, void *path, void *bind)
     return rc;
 }
 
-/* Windows 2000 DDK ntdef.h's x86 UNICODE_STRING; the VxD has no DDK
- * header dependency. The loader guarantees a counted kernel string. */
-typedef struct {
-    unsigned short Length, MaximumLength;
-    const unsigned short *Buffer;
-} WK_COLD_SERVICE;
-
-static int wkKmdfColdService(const WK_COLD_SERVICE *service)
-{
-    static const char name[] = WKW120_KMDF_REGISTRY WKW120_KMDF_OWN_SERVICE;
-    unsigned i;
-    if (!service || !service->Buffer || service->Length != 2 * (sizeof(name) - 1) ||
-        service->MaximumLength < service->Length) return 0;
-    for (i = 0; i < sizeof(name) - 1; ++i)
-        if (wkKmdfFold(service->Buffer[i]) != wkKmdfFold((unsigned char)name[i])) return 0;
-    return 1;
-}
-
-static WK_KMDF_HOST_STATUS WKW120_STDCALL wkKmdfColdLoad(struct _UNICODE_STRING *path, void **token)
-{
-    WK_COLD_MAP *map = &wkKmdf.ColdPair.Maps[1];
-    const WKW120_KMDF_API *api = wkKmdf.Api;
-    void *expected;
-    long rc;
-
-    if (!token) return WK_COLD_INTERNAL;
-    *token = 0;
-    if (!wkKmdfColdService((const void *)path)) return WKW120_KMDF_UNSUPPORTED;
-    if (!api || api->CurrentThread() != WK_LOAD_PTR(&wkKmdf.LoaderOwner) ||
-        wkKmdf.ColdCallback != 1 || !map->Base || !wkKmdf.ColdToken)
-        return WK_COLD_INTERNAL;
-
-    expected = wkKmdf.ColdToken;
-    wkKmdf.ColdCallback = 2;
-    rc = api->Start(map->Base + map->Image.EntryRva, &map->Image,
-                    WKW120_KMDF_START_FRAMEWORK | WKW120_KMDF_START_OWN,
-                    &wkKmdf.FrameworkDriver, wkKmdfEntryTrace);
-    if (rc < 0) return rc;
-    if (wkKmdf.ColdCallback != 2 || wkKmdf.ColdToken != expected ||
-        !wkKmdf.FrameworkDriver) return WK_COLD_INTERNAL;
-
-    *token = expected;
-    wkKmdf.ColdCallback = 3;
-    return rc;
-}
-
-static long wkKmdfStartCold(void *driver, void *path, void *bind, void **globals, long *pairStatus, void *proof)
-{
-    const WKW120_LOADER *loader = wkKmdf.Platform->Loader;
-    const WKW120_KMDF_API *api = wkKmdf.Api;
-    WK_COLD_MAP *map = &wkKmdf.ColdPair.Maps[0];
-    unsigned i;
-    long rc, registered;
-    int retain;
-
-    *pairStatus = 0;
-    if (!wkKmdf.ColdBuild) {
-        rc = WK_COLD_HASH;
-        goto refused;
-    }
-    if (!wkKmdf.Platform->ColdIo || !api->InstallHost || !api->CheckHost ||
-        !api->ColdAllocate || !api->ColdFree) {
-        rc = WKW120_KMDF_NOT_READY;
-        goto refused;
-    }
-    wkKmdf.ColdIo = *wkKmdf.Platform->ColdIo;
-    wkKmdf.ColdIo.Allocate = api->ColdAllocate;
-    wkKmdf.ColdIo.Free = api->ColdFree;
-    wkKmdf.ColdIo.CallDriver = api->Lookup("IofCallDriver");
-    if (!wkKmdf.ColdIo.CallDriver) {
-        wkLogWrite(loader, "WKW120: KMDF cold IofCallDriver provider unavailable", 0, 0L);
-        rc = WKW120_KMDF_NOT_READY;
-        goto refused;
-    }
-    wkKmdf.ColdIo.Context = proof;
-    rc = WkColdPrepare(&wkKmdf.ColdIo, wkKmdf.ColdBuild, wkKmdf.ColdPaths,
-                       wkWdfNames, WK_WDF_EXPORTS, wkKmdf.WdfAddresses, &wkKmdf.ColdPair);
-    wkKmdf.ColdIo.Context = 0;
-    if (rc) goto refused;
-
-    rc = api->Start(map->Base + map->Image.EntryRva, &map->Image,
-                    WKW120_KMDF_START_OWN, &wkKmdf.LoaderDriver, wkKmdfEntryTrace);
-    if (rc < 0) goto refused;
-    rc = api->InstallHost(wkKmdf.WdfAddresses[1], wkKmdfColdLoad);
-    wkLogWrite(loader, "WKW120: KMDF cold host installation returned", 0, rc);
-    if (rc < 0) goto refused;
-
-    wkKmdf.ColdToken = &wkKmdf.ColdPair.Maps[1];
-    wkKmdf.ColdCallback = 1;
-    rc = ((WK_WDF_CALL4)wkKmdf.WdfAddresses[4])(driver, path, bind, globals);
-    registered = wkKmdf.ColdCallback == 3 ?
-        api->CheckHost(wkKmdf.WdfAddresses[1], wkKmdf.ColdToken, wkKmdfColdLoad) : WK_COLD_INTERNAL;
-    wkLogWrite(loader, "WKW120: KMDF cold completed registration check", 0, registered);
-    if (registered < 0) {
-        if (rc >= 0) {
-            (void)((WK_WDF_CALL3)wkKmdf.WdfAddresses[6])(path, bind, *globals);
-            *globals = 0;
-            rc = registered;
-        }
-        goto refused;
-    }
-
-    wkKmdf.ColdCallback = 0;
-    for (i = 0; i < 2; ++i) {
-        map = &wkKmdf.ColdPair.Maps[i];
-        WkModuleInformationEntry(&wkKmdf.Modules[i], (unsigned int)(size_t)map->Base,
-                                 (unsigned int)map->Image.Size, i, wkKmdf.ColdPaths[i]);
-    }
-    WK_STORE(&wkKmdf.ModuleCount, 2);
-    wkKmdf.FrameworkStarted = 1;
-    WK_STORE(&wkKmdf.LoaderStarted, 1);
-    return rc;
-
-refused:
-    retain = wkKmdf.ColdCallback >= 2;
-    wkKmdf.ColdCallback = 0;
-    wkKmdf.ColdToken = 0;
-    for (i = 0; i < WK_WDF_EXPORTS; ++i) wkKmdf.WdfAddresses[i] = 0;
-    /* Framework entry may leave registration or native references even
-     * if Start did not return a driver object. Keep every dependency. */
-    if (retain || !wkKmdfStopDriver(&wkKmdf.LoaderDriver)) {
-        wkKmdf.ColdRetained = 1;
-        wkLogWrite(loader, "WKW120: KMDF cold rundown gate closed; pair retained", 0, rc);
-    } else if (wkKmdf.ColdPair.Lease) {
-        WkColdRelease(&wkKmdf.ColdIo, &wkKmdf.ColdPair);
-    }
-    *pairStatus = rc;
-    return rc;
-}
-
-static long wkKmdfColdBind(void *driver, void *path, void *bind, void **globals, int *handled)
-{
-    const WKW120_KMDF_API *api;
-    long rc, result;
-    void *proof = 0;
-
-    *handled = 0;
-    if (!WK_LOAD(&wkKmdf.ColdSelected) || WK_LOAD(&wkKmdf.LoaderStarted) || !WK_LOAD(&wkKmdf.Ready))
-        return 0;
-    *handled = 1;
-    api = WK_LOAD_PTR(&wkKmdf.Api);
-    if (!api || !api->AtPassive()) return WKW120_KMDF_UNSUPPORTED;
-    if (!globals) return WK_COLD_INTERNAL;
-    *globals = 0;
-
-    for (;;) {
-        if (WK_LOAD(&wkKmdf.LoaderStarted)) {
-            *handled = 0;
-            return 0;
-        }
-        if (api->CurrentThread() == WK_LOAD_PTR(&wkKmdf.LoaderOwner)) return WK_COLD_INTERNAL;
-        if (wkKmdfJoinCold(api, &rc)) {
-            *handled = rc != 0;
-            return rc;
-        }
-        if (WK_CMPXCHG(&wkKmdf.Busy, 1, 0) == 0) {
-            if (WK_LOAD(&wkKmdf.ColdFlight) == 0) break;
-            WK_STORE(&wkKmdf.Busy, 0);
-        }
-        api->Yield();
-    }
-
-    if (WK_LOAD(&wkKmdf.LoaderStarted) || wkKmdf.LoaderAttempted) {
-        *handled = 0;
-        rc = 0;
-    } else if (wkKmdf.ColdRan) {
-        rc = wkKmdf.ColdStatus;
-    } else {
-        rc = wkKmdf.Platform->ColdContext ?
-            wkKmdf.Platform->ColdContext(driver, &proof) : WK_COLD_UNABLE;
-        if (rc == WK_COLD_USE_PELDR) {
-            *handled = 0;
-        } else {
-            long flight, waiters;
-            if (wkKmdf.ColdConfigError) rc = wkKmdf.ColdConfigError;
-            (void)WK_XCHG_PTR(&wkKmdf.LoaderOwner, api->CurrentThread());
-            WK_STORE(&wkKmdf.ColdFlight, 1);
-            wkKmdf.ColdRan = 1;
-            if (rc) wkKmdf.ColdResult = rc;
-            else rc = wkKmdfStartCold(driver, path, bind, globals, &wkKmdf.ColdResult, proof);
-            wkKmdf.ColdStatus = wkKmdf.ColdResult;
-            (void)WK_XCHG_PTR(&wkKmdf.LoaderOwner, 0);
-            do {
-                flight = WK_LOAD(&wkKmdf.ColdFlight);
-                waiters = 1 - flight;
-            } while (WK_CMPXCHG(&wkKmdf.ColdFlight, waiters, flight) != flight);
-        }
-    }
-    result = *handled ? rc : 0;
-    WK_STORE(&wkKmdf.Busy, 0);
-    return result;
-}
-
 static long WKW120_STDCALL wkWdfBind(void *driver, void *path, void *bind, void **globals)
 {
-    int handled;
-    long rc = wkKmdfColdBind(driver, path, bind, globals, &handled);
-    if (!handled) {
-        rc = wkKmdfEnsureLoader(4);
-        if (rc) return rc;
-        rc = ((WK_WDF_CALL4)wkKmdf.WdfAddresses[4])(driver, path, bind, globals);
-    }
+    long rc = wkKmdfEnsureLoader(4);
+    if (rc == WK_COLD_UNABLE && globals) *globals = 0;
+    if (rc && rc != WK_COLD_UNABLE) return rc;
+    if (!rc) rc = ((WK_WDF_CALL4)wkKmdf.WdfAddresses[4])(driver, path, bind, globals);
     if (wkKmdf.Platform)
         wkLogWrite(wkKmdf.Platform->Loader, "WKW120: KMDF WdfVersionBind returned", 0, rc);
     return rc;
@@ -1610,7 +1368,7 @@ static long WK_CDECL wkKmdfService(int unload)
     if (WK_CMPXCHG(&wkKmdf.Busy, 1, 0) != 0)
         return WKW120_KMDF_UNSUPPORTED;
     if (wkKmdfCallLeft) (void)wkKmdfRemove(&wkKmdfCallLeft);
-    if (wkKmdf.ColdRan || !WK_LOAD(&wkKmdf.Ready) || !WK_LOAD(&wkKmdf.LoaderStarted)) {
+    if (!WK_LOAD(&wkKmdf.Ready) || !WK_LOAD(&wkKmdf.LoaderStarted)) {
         rc = WKW120_KMDF_UNSUPPORTED;
     } else if (!unload && !wkKmdf.Own && (!wkKmdf.Platform->ImagePath(path) ||
                           !wkKmdfPathEqual(path, wkKmdf.FrameworkPath))) {
@@ -1722,10 +1480,6 @@ void WK_CDECL WkW120KmdfPublish(unsigned long supplement, unsigned long level,
     if (!setRegistered) goto failed;
     wkKmdf.Bridge.Service = wkKmdfService;
     wkKmdf.Bridge.Level = level | (wkKmdf.Own ? WKW120_KMDF_OWN_OFFER : 0);
-    if (WK_LOAD(&wkKmdf.ColdSelected) && wkKmdf.Platform->AdoptedEntry) {
-        wkKmdf.Bridge.AdoptedEntry = wkKmdf.Platform->AdoptedEntry;
-        wkKmdf.Bridge.Level |= WKW120_KMDF_ENTRY_OFFER;
-    }
     wkKmdf.Bridge.Names = wkKmdf.Names;
     wkKmdf.Bridge.Addresses = wkKmdf.Addresses;
     wkKmdf.Bridge.Api = 0;
@@ -1741,12 +1495,6 @@ void WK_CDECL WkW120KmdfPublish(unsigned long supplement, unsigned long level,
     if (wkKmdf.Own && !(wkKmdf.Bridge.Level & WKW120_KMDF_OWN_ACCEPTED)) {
         wkKmdf.Bridge.Level = level;
         goto failed;
-    }
-    if ((wkKmdf.Bridge.Level & WKW120_KMDF_ENTRY_OFFER) &&
-        !(wkKmdf.Bridge.Level & WKW120_KMDF_ENTRY_ACCEPTED)) {
-        /* An older SYS still serves the ordinary PELDR path. Keep cold
-         * selected so an early request fails without reading the API tail. */
-        wkKmdf.ColdConfigError = WKW120_KMDF_UNSUPPORTED;
     }
     for (i = 0; i < count; ++i) {
         long detected = names[i].Detect ? loader->Detect(loader->Ctx, names[i].Detect) : 0;
@@ -1820,13 +1568,6 @@ void WK_CDECL WkW120KmdfExit(void)
 {
     /* System_Exit runs once per run; a second call adds no lines. */
     if (WK_XCHG(&wkKmdf.ExitLogged, 1)) return;
-    if (wkKmdf.ColdPair.Lease)
-        wkLogWrite(wkKmdf.Platform->Loader, "WKW120: KMDF cold provider lease held at System_Exit",
-                   0, WKW120_NO_NUM);
-    /* System_Exit does not guarantee passive WDM context or quiescence. */
-    if (wkKmdf.ColdRetained)
-        wkLogWrite(wkKmdf.Platform->Loader, "WKW120: KMDF cold refused pair retained at System_Exit",
-                   0, wkKmdf.ColdStatus);
     if (WK_LOAD(&wkKmdf.Ready))
         wkLogWrite(wkKmdf.Platform->Loader, "WKW120: KMDF remains resident at System_Exit",
                    0, WKW120_NO_NUM);
@@ -1839,5 +1580,4 @@ void wkKmdfTestReset(void)
     wkKmdfCallLeft = 0;
     wkKmdf.ExitLogged = 0;
 }
-#endif
 #endif

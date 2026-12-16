@@ -25,6 +25,8 @@ typedef struct {
 
 static TestKey registry[48], durable[2][48], before[48];
 static unsigned flush_count, fail_flush_at;
+static int scm_marked, owner_marked;
+static int durable_scm_marked, durable_owner_marked;
 static int refuse_service_write_open;
 static const char *system_fixture, *fail_key, *fail_value;
 static PSID fixture_owner;
@@ -241,9 +243,15 @@ static unsigned test_hive(const TestKey *key)
 
 static LONG test_flush(HKEY key)
 {
+    unsigned hive = test_hive((TestKey *)key);
+
     if (++flush_count == fail_flush_at)
         return ERROR_WRITE_FAULT;
-    memcpy(durable[test_hive((TestKey *)key)], registry, sizeof(registry));
+    memcpy(durable[hive], registry, sizeof(registry));
+    if (hive) {
+        durable_scm_marked = scm_marked;
+        durable_owner_marked = owner_marked;
+    }
     return ERROR_SUCCESS;
 }
 
@@ -318,9 +326,9 @@ static int fake_rename_run(LONG first, unsigned calls, int ok)
 }
 
 static unsigned scm_stops, scm_deletes;
-static int scm_present, scm_running, scm_marked, scm_can_stop, scm_fail_flush;
+static int scm_present, scm_running, scm_can_stop, scm_fail_flush;
 static unsigned owner_deletes, owner_queries;
-static int owner_present, owner_marked, owner_held;
+static int owner_present, owner_held;
 
 static SC_HANDLE WINAPI mock_manager(LPCSTR machine, LPCSTR database, DWORD access)
 {
@@ -341,7 +349,7 @@ static SC_HANDLE WINAPI mock_open(SC_HANDLE manager, LPCSTR name, DWORD access)
         return NULL;
     }
     if (manager != (SC_HANDLE)&scm_present || strcmp(name, OWN_BOOT_NAME) ||
-        (access != (SERVICE_STOP | DELETE) && access != SERVICE_QUERY_STATUS)) {
+        (access != (SERVICE_STOP | DELETE) && access != DELETE && access != SERVICE_QUERY_STATUS)) {
         SetLastError(ERROR_ACCESS_DENIED);
         return NULL;
     }
@@ -370,6 +378,10 @@ static BOOL WINAPI mock_stop(SC_HANDLE service, DWORD control, LPSERVICE_STATUS 
         }
     }
     ++scm_stops;
+    if (!scm_running) {
+        SetLastError(ERROR_SERVICE_NOT_ACTIVE);
+        return FALSE;
+    }
     if (!scm_can_stop) {
         SetLastError(ERROR_INVALID_SERVICE_CONTROL);
         return FALSE;
@@ -381,9 +393,16 @@ static BOOL WINAPI mock_stop(SC_HANDLE service, DWORD control, LPSERVICE_STATUS 
 static BOOL WINAPI mock_delete(SC_HANDLE service)
 {
     if (service == (SC_HANDLE)&owner_present) {
-        if (scm_present) {
-            SetLastError(ERROR_ACCESS_DENIED);
-            return FALSE;
+        TestKey *boot = find_key(OWN_CONTROL "\\Boot", 0);
+
+        if (scm_running && boot && find_value(boot, "ActiveBuild", 0)) {
+            OwnValue start;
+
+            own_value(&start, OWN_OWNER, "Start", REG_DWORD, SERVICE_DISABLED, NULL);
+            if (!scm_marked || own_compare(&start) != ERROR_SUCCESS) {
+                SetLastError(ERROR_ACCESS_DENIED);
+                return FALSE;
+            }
         }
         ++owner_deletes;
         owner_marked = 1;
@@ -477,7 +496,7 @@ static int journal_records(void)
     r.owner = 1;
     r.count = WKWDFX_OWN_FILES;
     for (r.set_route = 0; r.set_route <= 1; ++r.set_route) {
-        n = own_values(&r, values, "build", r.root, "owner", "x86-1", SERVICE_BOOT_START);
+        n = own_values(&r, values, "build", r.root, "owner", "x86-1", SERVICE_BOOT_START, SERVICE_DEMAND_START);
         build = own_build_count(&r);
         CHECK(n == 30 + r.set_route && n <= OWN_REG_MAX && build == 15);
         CHECK(!strcmp(values[build - 1].name, "BootSha256"));
@@ -632,8 +651,58 @@ static int orphaned_publisher(const char *root)
     return 1;
 }
 
+/* Leave the durable state written by older x86 helpers before restart. */
+static int detach_old_x86(const char *root)
+{
+    OwnState s;
+    OwnValue pending, route;
+
+    if (own_read_state(root, &s) != WKWDFX_OK || !s.boot)
+        return WKWDFX_OWNERSHIP;
+    own_value(&pending, OWN_CONTROL, "PendingRoute", REG_SZ, 0, "own");
+    own_value(&route, OWN_CONTROL, "Route", REG_SZ, 0, "own");
+    return own_retire_publisher(&s, WKCLAIM_BOOT_DISABLE, SERVICE_BOOT_START, &pending, &route,
+                                0, NULL);
+}
+
+typedef struct {
+    unsigned at, count;
+    int lose_power, retry_running;
+} RemovalFlushFailure;
+
+static int remove_first_pass(const char *kit, RemovalFlushFailure *failure)
+{
+    int rc;
+
+    /* Seed both hives and hold the owner entry so either service's deletion
+     * mark can survive a failed flush in memory or be lost with power. */
+    CHECK(own_flush(own_journal_root()) && own_flush(OWN_SESSION));
+    flush_count = 0;
+    fail_flush_at = failure->at;
+    rc = WkclaimWinRemoveOwn(kit, NULL);
+    fail_flush_at = 0;
+    if (failure->at) {
+        CHECK(rc == WKWDFX_WRITE && flush_count == failure->at);
+        if (failure->lose_power) {
+            power_loss();
+            scm_marked = durable_scm_marked;
+            owner_marked = durable_owner_marked;
+        }
+        if (failure->retry_running)
+            rc = WkclaimWinRemoveOwn(kit, NULL);
+    } else {
+        failure->count = flush_count;
+    }
+    if (!failure->at || failure->retry_running) {
+        CHECK(rc == WKWDFX_LOCKED);
+        CHECK(scm_marked && owner_marked && !scm_stops);
+    }
+    return 1;
+}
+
 static int remove_own_boot(const char *root, unsigned detach_failure, unsigned retire_failure,
-                           int restore_durable, unsigned *detach_flushes, unsigned *retire_flushes)
+                           int restore_durable, unsigned *detach_flushes, unsigned *retire_flushes,
+                           RemovalFlushFailure *first_pass)
 {
     OwnRecord r = {0};
     WkclaimRecord other;
@@ -676,7 +745,7 @@ static int remove_own_boot(const char *root, unsigned detach_failure, unsigned r
     for (i = 0; i < WKWDFX_OWN_FILES; ++i)
         CHECK(put_file_claim(&r, files_key, i, files[i]));
     CHECK(own_record_put(journal_key, &r));
-    n = own_values(&r, v, buildkey, ntroot, owner, id, SERVICE_BOOT_START);
+    n = own_values(&r, v, buildkey, ntroot, owner, id, SERVICE_BOOT_START, SERVICE_DEMAND_START);
     for (i = 0; i < n; ++i)
         CHECK(own_put(&v[i]) == 1);
     CHECK(find_key(OWN_SESSION, 1));
@@ -693,6 +762,48 @@ static int remove_own_boot(const char *root, unsigned detach_failure, unsigned r
     if (restore_durable == 1)
         CHECK(test_set(boot_key, path.name, REG_SZ, OWN_BOOT_LEGACY_IMAGE,
                        sizeof(OWN_BOOT_LEGACY_IMAGE)) == ERROR_SUCCESS);
+
+    if (first_pass) {
+        scm_present = scm_running = owner_present = owner_held = 1;
+        scm_can_stop = 0;
+        scm_stops = scm_deletes = owner_deletes = 0;
+        scm_marked = owner_marked = 0;
+        CHECK(remove_first_pass(root, first_pass));
+        if (!first_pass->at) {
+            CHECK(scm_marked && owner_marked && durable_scm_marked && durable_owner_marked);
+            CHECK(scm_deletes == 1 && owner_deletes == 1 && !scm_stops);
+            power_loss();
+            start.number = SERVICE_DISABLED;
+            CHECK(own_compare(&start) == ERROR_SUCCESS);
+            own_value(&start, OWN_OWNER, "Start", REG_DWORD, SERVICE_DISABLED, NULL);
+            CHECK(own_compare(&start) == ERROR_SUCCESS);
+            CHECK(!own_key_absent(OWN_SERVICE) && !own_key_absent(OWN_JOURNAL));
+            for (i = 0; i < WKWDFX_OWN_FILES; ++i)
+                CHECK(!own_file_absent(files[i]));
+            CHECK(WkclaimWinRemoveOwn(root, NULL) == WKWDFX_LOCKED);
+            CHECK(scm_deletes == 1 && owner_deletes == 1);
+        }
+
+        CHECK(test_delete_key(capture.key) == ERROR_SUCCESS);
+        scm_running = owner_held = 0;
+        CHECK(mock_close((SC_HANDLE)&scm_running) && mock_close((SC_HANDLE)&owner_present));
+        if (owner_present) {
+            /* A flush failure before the owner mark leaves its SCM entry
+             * after restart. Hold it open during the next removal pass. */
+            owner_held = 1;
+            CHECK(WkclaimWinRemoveOwn(root, NULL) == WKWDFX_LOCKED);
+            CHECK(owner_marked && durable_owner_marked);
+            owner_held = 0;
+            CHECK(mock_close((SC_HANDLE)&owner_present));
+        }
+        CHECK(WkclaimWinRemoveOwn(root, NULL) == WKWDFX_OK);
+        CHECK(own_key_absent(OWN_BOOT) && own_key_absent(OWN_OWNER) &&
+              own_key_absent(OWN_SERVICE) && own_key_absent(OWN_JOURNAL));
+        for (i = 0; i < WKWDFX_OWN_FILES; ++i)
+            CHECK(own_file_absent(files[i]));
+        CHECK(own_file_absent(kmdf) && RemoveDirectoryA(drivers));
+        return 1;
+    }
 
     if (extra) {
         CHECK(test_set(boot_key, path.name, path.type, path.data, path.bytes) == ERROR_SUCCESS);
@@ -774,7 +885,7 @@ static int remove_own_boot(const char *root, unsigned detach_failure, unsigned r
     flush_count = 0;
     fail_flush_at = detach_failure;
     if (detach_failure) {
-        CHECK(WkclaimWinRemoveOwn(root, NULL) == WKWDFX_WRITE);
+        CHECK(detach_old_x86(root) == WKWDFX_WRITE);
         CHECK(flush_count == detach_failure);
         fail_flush_at = 0;
         if (restore_durable)
@@ -783,7 +894,7 @@ static int remove_own_boot(const char *root, unsigned detach_failure, unsigned r
         for (i = 0; i < WKWDFX_OWN_FILES; ++i)
             CHECK(!own_file_absent(files[i]));
     }
-    CHECK(WkclaimWinRemoveOwn(root, NULL) == WKWDFX_LOCKED);
+    CHECK(detach_old_x86(root) == WKWDFX_LOCKED);
     if (detach_flushes)
         *detach_flushes = flush_count;
 
@@ -799,7 +910,7 @@ static int remove_own_boot(const char *root, unsigned detach_failure, unsigned r
           (extra ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND));
     CHECK(own_compare(&v[n - 1]) == ERROR_FILE_NOT_FOUND);
     memcpy(before, registry, sizeof(before));
-    CHECK(WkclaimWinRemoveOwn(root, NULL) == WKWDFX_LOCKED);
+    CHECK(detach_old_x86(root) == WKWDFX_LOCKED);
     CHECK(!memcmp(before, registry, sizeof(before)));
     for (i = 0; i < WKWDFX_OWN_FILES; ++i) {
         CHECK(own_claim(&r, 0, i, files[i], &other));
@@ -816,7 +927,7 @@ static int remove_own_boot(const char *root, unsigned detach_failure, unsigned r
         CHECK(test_set((HKEY)find_key(buildkey, 0), v[0].name, REG_DWORD,
                        (BYTE *)&start.number, sizeof(start.number)) == ERROR_SUCCESS);
         memcpy(before, registry, sizeof(before));
-        CHECK(own_remove_first(root, SERVICE_BOOT_START, NULL) == WKWDFX_OWNERSHIP);
+        CHECK(own_remove_first(root, SERVICE_BOOT_START, SERVICE_DEMAND_START, NULL) == WKWDFX_OWNERSHIP);
         CHECK(!memcmp(before, registry, sizeof(before)) && !own_file_absent(files[0]));
         CHECK(test_set((HKEY)find_key(buildkey, 0), v[0].name, v[0].type,
                        v[0].data, v[0].bytes) == ERROR_SUCCESS);
@@ -880,17 +991,22 @@ static int remove_own_boot(const char *root, unsigned detach_failure, unsigned r
         CHECK(own_key_absent(OWN_OWNER) && own_key_absent(OWN_JOURNAL));
     }
     if (scm_case == 1) {
-        scm_present = scm_running = 1;
+        scm_present = scm_running = owner_present = owner_held = 1;
         scm_can_stop = 0;
+        owner_deletes = 0;
         CHECK(WkclaimWinRemoveOwn(root, NULL) == WKWDFX_LOCKED);
-        CHECK(scm_marked && scm_stops == 1 && scm_deletes == 1);
+        CHECK(scm_marked && scm_stops == 1 && scm_deletes == 1 && owner_deletes == 1);
+        CHECK(owner_marked && durable_scm_marked && durable_owner_marked);
+        CHECK(!own_key_absent(OWN_SERVICE) && !own_key_absent(OWN_JOURNAL));
         CHECK(!own_file_absent(files[3]) && !own_key_absent(OWN_BOOT));
         CHECK(WkclaimWinRemoveOwn(root, NULL) == WKWDFX_LOCKED);
-        CHECK(scm_stops == 1 && scm_deletes == 1);
-        /* SCM completes the mark on restart before the next retry. */
-        scm_running = 0;
-        CHECK(mock_close((SC_HANDLE)&scm_running));
+        CHECK(scm_stops == 1 && scm_deletes == 1 && owner_deletes == 1);
+        /* SCM completes both marks on restart before the next retry. */
+        scm_running = owner_held = 0;
+        CHECK(mock_close((SC_HANDLE)&scm_running) && mock_close((SC_HANDLE)&owner_present));
         CHECK(own_key_absent(OWN_BOOT) && !own_file_absent(files[WKWDFX_OWN_PUBLISHER]));
+        CHECK(own_key_absent(OWN_OWNER) && !own_file_absent(files[WKWDFX_OWN_OWNER]));
+        CHECK(WkclaimWinRemoveOwn(root, NULL) == WKWDFX_OK);
     } else if (scm_case == 2) {
         scm_present = scm_running = scm_can_stop = owner_present = 1;
         scm_stops = scm_deletes = owner_deletes = owner_queries = 0;
@@ -927,7 +1043,7 @@ static int remove_own_boot(const char *root, unsigned detach_failure, unsigned r
 
         /* Restart releases the file and registers the claimed service in SCM. */
         CloseHandle(loaded);
-        own_owner_values(owner_values, owner);
+        own_owner_values(owner_values, owner, SERVICE_DEMAND_START);
         for (i = 0; i < OWN_OWNER_VALUES; ++i)
             CHECK(own_put(&owner_values[i]) == 1);
         owner_present = 1;
@@ -1244,16 +1360,131 @@ static int amd64_service_paths(void)
     return 1;
 }
 
-static int amd64_install(const char *scratch)
+enum Amd64Owner {
+    AMD64_OWNER_PRESENT, AMD64_OWNER_HELD, AMD64_OWNER_REGISTRY_ONLY,
+    AMD64_OWNER_PUBLISHER_MARKED
+};
+
+static int amd64_remove(const char *kit, enum Amd64Owner owner_case, OwnState *state,
+                        const char *owner_image)
+{
+    OwnRecord record;
+    OwnValue v;
+    HKEY owner_key, journal_key;
+    enum WkclaimBootPhase phase;
+
+    CHECK(test_open(OWN_OWNER, &owner_key, 0) == ERROR_SUCCESS);
+    CHECK(test_open(own_journal_root(), &journal_key, 0) == ERROR_SUCCESS);
+    if (owner_case == AMD64_OWNER_HELD) {
+        own_value(&v, OWN_OWNER, "ImagePath", REG_SZ, 0, "foreign.sys");
+        CHECK(test_set(owner_key, v.name, v.type, v.data, v.bytes) == ERROR_SUCCESS);
+        CHECK(WkclaimWinRemoveOwn(kit, NULL) == WKWDFX_OWNERSHIP);
+        CHECK(!scm_deletes && !owner_deletes);
+        own_value(&v, OWN_OWNER, "ImagePath", REG_SZ, 0, state->owner);
+        CHECK(test_set(owner_key, v.name, v.type, v.data, v.bytes) == ERROR_SUCCESS);
+        /* Interrupt after detachment, before disabling the publisher. */
+        fail_key = OWN_BOOT;
+        fail_value = "Start";
+        CHECK(WkclaimWinRemoveOwn(kit, NULL) == WKWDFX_WRITE);
+        fail_key = NULL;
+        CHECK(own_boot_phase(journal_key, &phase) == ERROR_SUCCESS && phase == WKCLAIM_BOOT_RETIRING);
+        own_value(&v, OWN_BOOT, "Start", REG_DWORD, SERVICE_BOOT_START, NULL);
+        CHECK(own_compare(&v) == ERROR_SUCCESS);
+        CHECK(!scm_marked && !owner_marked && !scm_deletes && !scm_stops && !owner_deletes);
+    }
+    if (owner_case == AMD64_OWNER_HELD || owner_case == AMD64_OWNER_PUBLISHER_MARKED) {
+        /* Interrupt between the durable publisher retirement and the owner's disable. */
+        fail_key = OWN_OWNER;
+        fail_value = "Start";
+        CHECK(WkclaimWinRemoveOwn(kit, NULL) == WKWDFX_WRITE);
+        fail_key = NULL;
+        CHECK(own_boot_phase(journal_key, &phase) == ERROR_SUCCESS && phase == WKCLAIM_BOOT_RETIRED);
+        CHECK(scm_marked && scm_deletes == 1 && !scm_stops && !owner_marked && !owner_deletes);
+        own_value(&v, OWN_OWNER, "Start", REG_DWORD, SERVICE_DEMAND_START, NULL);
+        CHECK(own_compare(&v) == ERROR_SUCCESS);
+    }
+    if (owner_case == AMD64_OWNER_HELD) {
+        /* A live owner still needs every claimed service value. */
+        CHECK(test_delete_value(owner_key, "Start") == ERROR_SUCCESS);
+        CHECK(WkclaimWinRemoveOwn(kit, NULL) == WKWDFX_OWNERSHIP);
+        CHECK(!owner_deletes && !own_file_absent(owner_image));
+        own_value(&v, OWN_OWNER, "Start", REG_DWORD, SERVICE_DEMAND_START, NULL);
+        CHECK(own_put(&v) == 1);
+    } else if (owner_case == AMD64_OWNER_REGISTRY_ONLY) {
+        CHECK(find_key(OWN_OWNER "\\Enum", 1));
+    }
+
+    if (owner_case != AMD64_OWNER_PUBLISHER_MARKED) {
+        CHECK(WkclaimWinRemoveOwn(kit, NULL) == WKWDFX_LOCKED);
+        CHECK(scm_marked && scm_deletes == 1 && !scm_stops);
+        CHECK(owner_deletes == (owner_case == AMD64_OWNER_REGISTRY_ONLY ? 0 : 1));
+        CHECK(own_boot_phase(journal_key, &phase) == ERROR_SUCCESS && phase == WKCLAIM_BOOT_RETIRED);
+        own_value(&v, OWN_BOOT, "Start", REG_DWORD, SERVICE_DISABLED, NULL);
+        CHECK(own_compare(&v) == ERROR_SUCCESS);
+        if (owner_case != AMD64_OWNER_PRESENT) {
+            own_value(&v, OWN_OWNER, "Start", REG_DWORD, SERVICE_DISABLED, NULL);
+            CHECK(own_compare(&v) == ERROR_SUCCESS);
+        }
+        CHECK(own_read_state(kit, state) == WKWDFX_OK && state->boot && !state->active);
+        CHECK(!own_file_absent(state->publisher) && !own_file_absent(owner_image));
+        if (owner_case == AMD64_OWNER_HELD) {
+            CHECK(owner_marked);
+            CHECK(WkclaimWinRemoveOwn(kit, NULL) == WKWDFX_LOCKED);
+            CHECK(scm_deletes == 1 && !scm_stops && owner_deletes == 1);
+            CHECK(own_record_get(journal_key, &record) == ERROR_SUCCESS);
+        }
+    }
+
+    /* One restart clears the capture, drops the volatile Enum subkey and
+     * lets SCM complete the marks. Both files are still under receipts. */
+    CHECK(test_delete_key(OWN_CONTROL "\\Boot") == ERROR_SUCCESS);
+    scm_running = owner_held = 0;
+    CHECK(mock_close((SC_HANDLE)&scm_running));
+    CHECK(own_key_absent(OWN_BOOT) && !own_file_absent(state->publisher));
+    if (owner_case == AMD64_OWNER_REGISTRY_ONLY) {
+        CHECK(test_delete_key(OWN_OWNER "\\Enum") == ERROR_SUCCESS);
+    } else if (owner_case == AMD64_OWNER_PUBLISHER_MARKED) {
+        CHECK(owner_present && !owner_marked && own_compare(&v) == ERROR_SUCCESS);
+    } else {
+        CHECK(mock_close((SC_HANDLE)&owner_present));
+        CHECK(own_key_absent(OWN_OWNER) && !own_file_absent(owner_image));
+        /* An open can still report a deletion mark after the key is gone. */
+        owner_marked = owner_case == AMD64_OWNER_HELD;
+    }
+    CHECK(WkclaimWinRemoveOwn(kit, NULL) == WKWDFX_OK);
+    owner_marked = 0;
+    CHECK(owner_deletes == (owner_case == AMD64_OWNER_REGISTRY_ONLY ? 0 : 1) && scm_deletes == 1 &&
+          !scm_stops && !owner_present);
+    return 1;
+}
+
+static int amd64_remove_flush(const char *kit, RemovalFlushFailure *failure)
+{
+    int rc;
+
+    CHECK(remove_first_pass(kit, failure));
+    CHECK(test_delete_key(OWN_CONTROL "\\Boot") == ERROR_SUCCESS);
+    scm_running = owner_held = 0;
+    CHECK(mock_close((SC_HANDLE)&scm_running));
+    CHECK(mock_close((SC_HANDLE)&owner_present));
+    rc = WkclaimWinRemoveOwn(kit, NULL);
+    if (rc != WKWDFX_OK)
+        printf("amd64 removal after restart returned %d, expected %d\n", rc, WKWDFX_OK);
+    CHECK(rc == WKWDFX_OK);
+    CHECK(!scm_present && !owner_present);
+    return 1;
+}
+
+static int amd64_install(const char *scratch, enum Amd64Owner owner_case,
+                         RemovalFlushFailure *failure)
 {
     char source[WKCLAIM_PATH], kit[WKCLAIM_PATH], drivers[WKCLAIM_PATH], path[WKCLAIM_PATH];
     char active[WKCLAIM_PATH], owner_image[WKCLAIM_PATH];
     OwnState state;
-    OwnRecord record;
     OwnValue v;
-    HKEY owner_key, journal_key;
     unsigned i;
 
+    armed = refreshes = carrier_deletes = 0;
     memset(registry, 0, sizeof(registry));
     CHECK(find_key(OWN_SESSION, 1));
     machine_fixture = 0x8664;
@@ -1322,36 +1553,19 @@ static int amd64_install(const char *scratch)
     CHECK(WkwdfxPath(path, kit, "KMDF\\amd64-1\\WDFLDR.SYS") && own_file_absent(path));
     CHECK(amd64_carriers());
 
-    owner_present = owner_held = 1;
-    owner_deletes = owner_queries = scm_stops = 0;
-    CHECK(test_open(OWN_OWNER, &owner_key, 0) == ERROR_SUCCESS);
-    own_value(&v, OWN_OWNER, "DisplayName", REG_SZ, 0, OWN_OWNER_NAME);
-    CHECK(own_put(&v) == 1);
-    CHECK(WkclaimWinRemoveOwn(kit, NULL) == WKWDFX_LOCKED);
-    CHECK(!owner_deletes && !scm_stops);
-    CHECK(test_delete_key(OWN_CONTROL "\\Boot") == ERROR_SUCCESS);
-
-    /* A live entry needs every claimed service value. */
-    CHECK(test_open(own_journal_root(), &journal_key, 0) == ERROR_SUCCESS);
-    CHECK(test_delete_value(owner_key, "Start") == ERROR_SUCCESS);
-    CHECK(WkclaimWinRemoveOwn(kit, NULL) == WKWDFX_OWNERSHIP);
-    CHECK(!owner_deletes && !own_file_absent(owner_image));
-    CHECK(own_record_get(journal_key, &record) == ERROR_SUCCESS);
-    own_value(&v, OWN_OWNER, "Start", REG_DWORD, SERVICE_DEMAND_START, NULL);
-    CHECK(own_put(&v) == 1);
-
-    CHECK(WkclaimWinRemoveOwn(kit, NULL) == WKWDFX_LOCKED);
-    CHECK(owner_present && owner_marked && owner_deletes == 1 && owner_queries == 1 && !scm_stops);
-    CHECK(WkclaimWinRemoveOwn(kit, NULL) == WKWDFX_LOCKED);
-    CHECK(owner_deletes == 1 && !own_key_absent(OWN_OWNER) && !own_file_absent(owner_image));
-    CHECK(own_record_get(journal_key, &record) == ERROR_SUCCESS);
-
-    /* The other handle closes before the next removal attempt. */
-    owner_held = 0;
-    CHECK(mock_close((SC_HANDLE)&owner_present));
-    CHECK(!owner_present && own_key_absent(OWN_OWNER) && !own_file_absent(owner_image));
-    CHECK(WkclaimWinRemoveOwn(kit, NULL) == WKWDFX_OK);
-    CHECK(owner_deletes == 1 && !scm_stops);
+    owner_present = owner_case != AMD64_OWNER_REGISTRY_ONLY;
+    owner_held = failure != NULL || owner_case == AMD64_OWNER_HELD;
+    owner_deletes = owner_queries = scm_stops = scm_deletes = 0;
+    scm_marked = owner_marked = 0;
+    scm_present = scm_running = 1;
+    scm_can_stop = 0;
+    if (failure) {
+        CHECK(amd64_remove_flush(kit, failure));
+    } else {
+        CHECK(amd64_remove(kit, owner_case, &state, owner_image));
+    }
+    CHECK(own_key_absent(OWN_SERVICE));
+    CHECK(own_file_absent(state.publisher) && own_file_absent(owner_image));
     CHECK(WkwdfxPath(path, kit, "KMDF") && own_file_absent(path));
     CHECK(own_key_absent(OWN_OWNER) && own_key_absent(OWN_BOOT) && own_key_absent(own_journal_root()));
     for (i = 0; i < WKWDFX_OWN_FILES + OWN_AMD64_EXTRAS; ++i)
@@ -1387,6 +1601,7 @@ int main(int argc, char **argv)
     Trusted fixture;
     int ok;
     unsigned i, detach_flushes = 0, retire_flushes = 0;
+    RemovalFlushFailure x86 = {0}, amd64 = {0};
     own_machine = mock_machine;
     publisher_scm.manager = mock_manager;
     publisher_scm.open = mock_open;
@@ -1404,25 +1619,52 @@ int main(int argc, char **argv)
     fixture_owner = fixture.admins;
     sec.key_sec = test_key_security;
     ok = InitializeAcl(&fixture_acl, sizeof(fixture_acl), ACL_REVISION) &&
-         remove_own_boot(argv[1], 0, 0, 0, NULL, NULL) && orphaned_publisher(argv[1]) &&
-         remove_own_boot(argv[1], 0, 0, 1, NULL, NULL) &&
-         remove_own_boot(argv[1], 0, 0, 2, NULL, NULL) &&
-         remove_own_boot(argv[1], 0, 0, 3, NULL, NULL) &&
-         remove_own_boot(argv[1], 0, 0, 4, NULL, NULL) &&
-         remove_own_boot(argv[1], 0, 0, 5, NULL, NULL) &&
-         remove_own_boot(argv[1], 0, 0, 0, &detach_flushes, &retire_flushes);
-    for (i = 1; ok && i <= detach_flushes; ++i)
-        ok = remove_own_boot(argv[1], i, 0, 0, NULL, NULL) &&
-             remove_own_boot(argv[1], i, 0, 1, NULL, NULL);
-    for (i = 1; ok && i <= retire_flushes; ++i)
-        ok = remove_own_boot(argv[1], 0, i, 0, NULL, NULL) &&
-             remove_own_boot(argv[1], 0, i, 1, NULL, NULL);
+         remove_own_boot(argv[1], 0, 0, 0, NULL, NULL, &x86);
+    for (x86.at = 1; ok && x86.at <= x86.count; ++x86.at) {
+        for (i = 0; ok && i < 4; ++i) {
+            x86.lose_power = (i & 1) != 0;
+            x86.retry_running = (i & 2) != 0;
+            ok = remove_own_boot(argv[1], 0, 0, 0, NULL, NULL, &x86);
+            if (!ok)
+                printf("x86 removal flush %u: power loss %d, retry before restart %d\n",
+                       x86.at, x86.lose_power, x86.retry_running);
+        }
+    }
     if (ok)
-        ok = amd64_service_paths() && amd64_install(argv[1]);
+        ok = remove_own_boot(argv[1], 0, 0, 0, NULL, NULL, NULL) &&
+             orphaned_publisher(argv[1]) &&
+             remove_own_boot(argv[1], 0, 0, 1, NULL, NULL, NULL) &&
+             remove_own_boot(argv[1], 0, 0, 2, NULL, NULL, NULL) &&
+             remove_own_boot(argv[1], 0, 0, 3, NULL, NULL, NULL) &&
+             remove_own_boot(argv[1], 0, 0, 4, NULL, NULL, NULL) &&
+             remove_own_boot(argv[1], 0, 0, 5, NULL, NULL, NULL) &&
+             remove_own_boot(argv[1], 0, 0, 0, &detach_flushes, &retire_flushes, NULL);
+    for (i = 1; ok && i <= detach_flushes; ++i)
+        ok = remove_own_boot(argv[1], i, 0, 0, NULL, NULL, NULL) &&
+             remove_own_boot(argv[1], i, 0, 1, NULL, NULL, NULL);
+    for (i = 1; ok && i <= retire_flushes; ++i)
+        ok = remove_own_boot(argv[1], 0, i, 0, NULL, NULL, NULL) &&
+             remove_own_boot(argv[1], 0, i, 1, NULL, NULL, NULL);
+    if (ok)
+        ok = amd64_service_paths() && amd64_install(argv[1], AMD64_OWNER_PRESENT, NULL) &&
+             amd64_install(argv[1], AMD64_OWNER_HELD, NULL) &&
+             amd64_install(argv[1], AMD64_OWNER_REGISTRY_ONLY, NULL) &&
+             amd64_install(argv[1], AMD64_OWNER_PUBLISHER_MARKED, NULL) &&
+             amd64_install(argv[1], AMD64_OWNER_PRESENT, &amd64);
+    for (amd64.at = 1; ok && amd64.at <= amd64.count; ++amd64.at) {
+        for (i = 0; ok && i < 4; ++i) {
+            amd64.lose_power = (i & 1) != 0;
+            amd64.retry_running = (i & 2) != 0;
+            ok = amd64_install(argv[1], AMD64_OWNER_PRESENT, &amd64);
+            if (!ok)
+                printf("amd64 removal flush %u: power loss %d, retry before restart %d\n",
+                       amd64.at, amd64.lose_power, amd64.retry_running);
+        }
+    }
     trusted_close(&fixture);
     if (!ok)
         return 1;
-    printf("wkclaim_win: amd64 install, refresh, upgrade, retirement and removal passed; two-boot removal passed, with retries at %u detach and %u retirement flushes\n",
-           detach_flushes, retire_flushes);
+    printf("wkclaim_win: x86 and amd64 removal after one restart passed; amd64 install, refresh, upgrade and retirement passed; retries at %u legacy detach, %u retirement, %u x86 and %u amd64 first-pass flushes passed\n",
+           detach_flushes, retire_flushes, x86.count, amd64.count);
     return 0;
 }

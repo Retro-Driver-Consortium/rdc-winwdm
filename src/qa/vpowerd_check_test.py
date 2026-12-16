@@ -1,6 +1,6 @@
-"""Run the VxDs' VPOWERD check, as assembled, against synthetic descriptors.
+"""Run the VxD's VPOWERD check, as assembled, against synthetic descriptors.
 
-WKW120.VXD and WKN51.VXD call VPOWERD only where _WkW120VpowerdService
+WKW120.VXD calls VPOWERD only where _WkW120VpowerdService
 answers nonzero (docs/issues/0010). The check is cut out of
 kernel/wkw120vxd.asm, its int 20h replaced by a call into a fake Get_DDB that
 skips the service dword, assembled for i386 and run in a 32-bit user process.

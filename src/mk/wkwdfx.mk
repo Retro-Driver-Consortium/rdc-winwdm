@@ -22,13 +22,13 @@ build/wkclaim_test: qa/wkclaim_test.c qa/wkwdfx/wkclaim.c qa/wkwdfx/wkclaim.h | 
 build/wkclaim.obj: qa/wkwdfx/wkclaim.c qa/wkwdfx/wkclaim.h | build
 	$(W32CC) $(RT_WARN) -fo=$@ $<
 
-build/wkclaim_win.obj: qa/wkwdfx/wkclaim_win.c qa/wkwdfx/wkclaim.h qa/wkwdfx/wkwdfx_win.h $(WKWDFX_HEADER) rt/wkrt.h rt/rtsha256.h ndis/wkn6carrier.h | build
+build/wkclaim_win.obj: qa/wkwdfx/wkclaim_win.c qa/wkwdfx/wkclaim.h qa/wkwdfx/wkwdfx_win.h $(WKWDFX_HEADER) rt/wkrt.h rt/rtsha256.h kernel/wkcarrier.h | build
 	$(W32CC) $(RT_WARN) -fo=$@ $<
 
-build/wkclaim_carrier.obj: ndis/wkn6carrier.c ndis/wkn6carrier.h | build
+build/wkclaim_carrier.obj: kernel/wkcarrier.c kernel/wkcarrier.h | build
 	$(W32CC) $(RT_WARN) -fo=$@ $<
 
-build/wkwdfx.obj: qa/wkwdfx/wkwdfx.c $(WKWDFX_HEADER) qa/wkwdfx/wkwdfx_win.h rt/wkrt.h rt/rtsha256.h ndis/wkn6carrier.h | build
+build/wkwdfx.obj: qa/wkwdfx/wkwdfx.c $(WKWDFX_HEADER) qa/wkwdfx/wkwdfx_win.h rt/wkrt.h rt/rtsha256.h kernel/wkcarrier.h | build
 	$(W32CC) $(RT_WARN) -fo=$@ $<
 
 build/wkwdfx_core.obj: $(WKWDFX_CORE) $(WKWDFX_HEADER) | build
@@ -42,21 +42,24 @@ build/wkwdfx_win.obj: qa/wkwdfx/wkwdfx_win.c $(WKWDFX_WIN_HEADER) qa/wkwdfx/wkca
 
 build/WKWDFX.EXE: build/wkwdfx.obj build/wkwdfx_core.obj build/wkwdfx_win.obj build/wkcab.obj build/wkclaim.obj build/wkclaim_win.obj build/wkclaim_carrier.obj $(WKWDFX_WIN_HEADER) $(RT32) $(RT_CON32)
 	$(W32_CON) name $@ option map=build/WKWDFX.map file build/wkwdfx.obj,build/wkwdfx_core.obj,build/wkwdfx_win.obj,build/wkcab.obj,build/wkclaim.obj,build/wkclaim_win.obj,build/wkclaim_carrier.obj library $(RT32),advapi32
+	$(PE_NORMALISE) $@
 
 # DESKTOP Setup carries the same program linked for the GUI subsystem, so a
 # silent Setup shows no console, and holds the copy it unpacks to this digest.
 build/WKWDFXG.EXE: build/wkwdfx.obj build/wkwdfx_core.obj build/wkwdfx_win.obj build/wkcab.obj build/wkclaim.obj build/wkclaim_win.obj build/wkclaim_carrier.obj $(WKWDFX_WIN_HEADER) $(RT32) $(RT_CON32)
 	$(W32_CONGUI) name $@ option map=build/WKWDFXG.map file build/wkwdfx.obj,build/wkwdfx_core.obj,build/wkwdfx_win.obj,build/wkcab.obj,build/wkclaim.obj,build/wkclaim_win.obj,build/wkclaim_carrier.obj library $(RT32),advapi32
+	$(PE_NORMALISE) $@
 
 build/WKWDFXG.SHA: build/WKWDFXG.EXE
 	python3 -c "import hashlib,sys; open(sys.argv[2],'w').write(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest().upper())" $< $@
 
 # Guest interruption readings use this executable directly.
-build/wkwdfxt.obj: qa/wkwdfx/wkwdfx.c $(WKWDFX_HEADER) qa/wkwdfx/wkwdfx_win.h ndis/wkn6carrier.h rt/wkrt.h | build
+build/wkwdfxt.obj: qa/wkwdfx/wkwdfx.c $(WKWDFX_HEADER) qa/wkwdfx/wkwdfx_win.h kernel/wkcarrier.h rt/wkrt.h | build
 	$(W32CC) $(RT_WARN) -dWKWDFX_TEST_STOP -fo=$@ $<
 
 build/WKWDFXT.EXE: build/wkwdfxt.obj build/wkwdfx_core.obj build/wkwdfx_win.obj build/wkcab.obj build/wkclaim.obj build/wkclaim_win.obj build/wkclaim_carrier.obj $(RT32) $(RT_CON32)
 	$(W32_CON) name $@ option map=build/WKWDFXT.map file build/wkwdfxt.obj,build/wkwdfx_core.obj,build/wkwdfx_win.obj,build/wkcab.obj,build/wkclaim.obj,build/wkclaim_win.obj,build/wkclaim_carrier.obj library $(RT32),advapi32
+	$(PE_NORMALISE) $@
 
 imports: build/WKWDFX.EXE build/WKWDFXG.EXE
 rt-check: build/WKWDFX.EXE build/WKWDFXG.EXE

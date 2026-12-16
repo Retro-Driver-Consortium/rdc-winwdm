@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"). Questions 950 to 959 are decided by the recommended option under the maintainers' standing instruction (delegated). It answers the maintainers' decision that NDIS 6 PCI and USB miniports run on every supported system but Windows 3.x, for the two x64 systems of route C (record 0089, section 3). The WPA child offers the x64 row on XP x64 and Server 2003 x64 with any service pack, by version and bitness alone (maintainers' request; record 0117, section 9.5); the readings are at SP2, and earlier service packs are unread (release 2 task 6.36).
+**Status:** proposed. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"). Questions 950 to 959 are decided by the recommended option under the maintainers' standing instruction (delegated). It answers the maintainers' decision that NDIS 6 PCI and USB miniports run on every supported system but Windows 3.x, for the two x64 systems of route C (record 0089, section 3). The WPA child offers the x64 row on XP x64 and Server 2003 x64 with any service pack, by version and bitness alone (maintainers' request; record 0117, section 9.5); the readings are at SP2, and earlier service packs are unread (release 2 task 6.36). Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 ## 1. The problem
 
@@ -81,3 +81,91 @@ provisioned by DESKTOP Setup, as described in record 0117's amendment.
 The carrier and unwind path in sections 3 and 4 still serve the vendor
 image. The new guest checks are listed under
 [Planned readings](../testing/ndis6-x64-readings.md#planned-readings).
+
+## 8. Amendment: version 2 unwind information in route C
+
+**Status:** finding and proposed admission criteria, pending independent
+agreement under the maintainers' blanket decision.
+
+Microsoft's [x64 exception handling](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64)
+describes the version 1 record, its aligned array of 16-bit unwind
+slots, and instruction scanning for epilogs. The unwinder simulates the
+rest of a recognized epilog and returns no language handler on that path.
+For a body address it can return the handler selected by the unwind
+flags. See also [x64 prolog and epilog](https://learn.microsoft.com/en-us/cpp/build/prolog-and-epilog).
+
+The variant described in record 0127, section 2, sets Version to 2. The
+public LLVM header `llvm/Support/Win64EH.h` identifies epilog as opcode
+6, spare as 7, and the far XMM save as 9. Its `UnwindCode` layout gives the
+16-bit slot format. The following descriptor semantics come from the
+retail PE reading in record 0127, section 2, and are pinned by the
+synthetic fixtures in wkunwv1_test. Each epilog descriptor occupies one
+slot in CountOfCodes. The leading descriptor gives the size in CodeOffset
+and uses OpInfo bit 0 to mark an epilog at the end of the function.
+Subsequent leading opcode-6 slots give distances back from the function
+end, `(OpInfo << 8) | CodeOffset`. A zero distance is padding counted in
+CountOfCodes. The alignment slot after an odd CountOfCodes is separate.
+A version 2 record can have no
+epilog descriptors. The first refusal in record 0165, section 8.3, is
+such a record: its only slot is UWOP_ALLOC_SMALL.
+
+The WKN6 path sets the carrier's PE exception directory before the
+system loads the carrier. It binds and relocates the image into pool,
+validates the unwind data, copies the bound bytes, validates again, and
+asks RtlLookupFunctionEntry to confirm discovery. The system loader
+publishes the directory, and the system unwinder consumes its records.
+NT 5.2 exports no RtlAddFunctionTable for this use. Record 0127,
+section 2, records that the observed NT 5.2 unwinder ignores Version
+and can loop on a skipped opcode 6 because its skip count is zero.
+Relaxing the version check would expose the vendor's codes to that
+unwinder.
+
+Keep the version 1 requirement for the directory the system sees.
+Record 0127's carrier-owned WKUNW table is the translation path to
+evaluate for route C. It prepares separate version 1 records, dropping
+the leading epilog slots, correcting CountOfCodes and locating the
+aligned handler or chain tail again. The repository's rule against
+patching another party's binary applies to rewriting that party's
+unwind bytes in the loaded copy (record 0127, section 3). A carrier-owned
+table leaves those bytes in place and uses the existing interop design.
+
+The untracked Netwsw04.sys host reading gives carrier plan 0, bind 0
+with placeholder addresses, and carrier code check 5 with the vendor
+table. The existing translator produces a 188948-byte WKUNW table for
+10019 entries. The same host carrier validator returns 0 with that
+table before and after the copy. The frame model reports no differences
+at its tested positions, including 15 points inside the described epilogs.
+Handler selection outside those epilogs was checked by a separate
+untracked retail scan.
+
+The scan walked all 10,019 exception entries, following chains to their
+handler flags. Of the 1,395 entries with an exception or unwind handler,
+only one uses version 2. The other 1,394 already use the version 1 scan.
+The version 2 entry has 64 instruction starts at or beyond the end of the
+prologue, including both call returns, 0x1FB185 and 0x1FB18F. The scan
+applied the version 1 epilog rules of record 0127, section 2, at every
+eligible start outside the version 2 epilog interval. It found exactly
+one handler-selection site.
+
+| Function RVA | Version 1 scan starts at RVA | Version 2 epilog starts at RVA | Handler RVA |
+|---|---|---|---|
+| 0x1FB0A4 | 0x1FB185 (call return) | 0x1FB189 | 0x4390 |
+
+The version 2 record at RVA 0x25C6AC declares both handler flags. At
+0x1FB185 the version 1 scan recognizes the stack release and return as
+an epilog and suppresses the handler. The version 2 metadata puts the
+start at the return instruction, leaving 0x1FB185 in the body. The
+handler data format and the scope of the call at 0x1FB180 remain
+unverified.
+
+Keep route C's refusal on XP x64 and Server 2003 x64 until the native
+unwinders are read at both instruction addresses, 0x1FB185 and
+0x1FB189. Use the version-2-aware Windows 11 x64 RtlVirtualUnwind with
+the retail version 2 table as the reference. On XP x64 and Server
+2003 x64, use their native RtlVirtualUnwind with the translated table.
+Compare the returned handler, the handler data it identifies and the
+recovered frame for each address, using the same unwind flags and
+equivalent input contexts. The synthetic host tests exercise the
+carrier's refusal of raw version 2 and 3, and the existing translator's
+one-slot interpretation, output counts and rejection of malformed
+records.

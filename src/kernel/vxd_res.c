@@ -1,4 +1,5 @@
-/* Hosted resource reports on the VMM backend (design record 0064).
+/* Track hosted resource reports alongside CONFIGMG allocations so drivers
+ * can check for conflicts on the VMM backend (design record 0064).
  *
  * Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
  * SPDX-License-Identifier: GPL-2.0-or-later

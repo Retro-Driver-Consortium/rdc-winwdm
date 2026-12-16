@@ -1,0 +1,15 @@
+<!-- end of list in section ## Decided -->
+- **WDM and KMDF from v1.4** (maintainers: "rdc-winwdm keeps only its WDM and KMDF abilities"). [Record 0172](design/0172-wdm-and-kmdf-only.md) supersedes the networking parts of "The scope", "The first release's scope", "WDM 6.0 and KMDF in v1.3", and "RDC USB release 1 and WINWDM", and the decisions titled "The NDIS level hosted", "NDIS beside each system's own NDIS", "NDIS: Windows 95 first", "A full NDIS layer on Windows 3.0 in enhanced mode and plain Windows 3.1", "A WPA and WPA2 supplicant", "The supplicant's base", "WPA3", "The installer's choice", and "Windows 95 OSR2 8000-byte ping loss (task 6.3-R)" for v1.4 and later. It also supersedes the earlier Windows 98 SE networking gate and networking goals of the [v1.4 scope](roadmap-release-2.md#the-scope-of-v14).
+<!-- question 1061 -->
+1061. **Where should Setup install RDCCNG.SYS?** **Answered** (maintainers). Option A. Keep the WDM-side stand-in and install it with WDM 6.00 on Windows 95 and NT 4.0 (record 0172, section 4.1).
+<!-- question 1062 -->
+1062. **Which Setup page order and wording should v1.4 use?** **Answered** (maintainers). The levels page follows Welcome and carries the optional KMDF checkbox. The separate components page goes. The welcome line and checkbox wording in section 4.3 of record 0172 are approved as drafted.
+<!-- question 1063 -->
+1063. **Does WKW120 keep the cold KMDF adopted entry?** **Answered** (maintainers). Remove it in v1.4. Keep the cold KMDF handshake for the remaining loader path (record 0172, section 3.2).
+<!-- question 1064 -->
+1064. **What happens to the KMDF roadmap tasks for network drivers?** **Answered** (maintainers). Supersede those tasks and move the remaining KMDF readings to a plain KMDF task (record 0172, sections 8.3 and 9).
+<!-- end of list in section ## Phase 6 - KMDF and kernel support -->
+- [ ] 6.38 KMDF qualification with the kit's test clients. Carry the framework coverage from tasks 6.15, 6.16 and 6.32 forward with WDM/KMDF test devices. See [record 0172, section 8.3, leg 6](design/0172-wdm-and-kmdf-only.md#83-guest-readings-emulator).
+- [ ] 6.38-R Read the kit's KMDF test driver on Windows 98 Second Edition and Me. Verify the device works through `WK_COLD_USE_PELDR`. Cold boot with the device present and record the WKW120 log, including any `WK_COLD_UNABLE` before IFSMgr is ready. On Windows 95 read the own pair with a KMDF test client, altered-library refusal, the selection held for the boot and the fallback to Microsoft's pair (record 0123, section 6). Read KMDF 1.7 and 1.9 clients on Windows 2000 RTM, SP1, SP3 and SP4, and a KMDF 1.9 client on Windows 98 First Edition with the user-supplied framework where available. Check install, start, I/O and removal where the system supports the chosen test driver.
+<!-- end of list in section ## Superseded -->
+- [~] After v1.3, address the cancel routine finding in `src/ndis/wkndwpa.c`. Superseded because v1.4 removed the supplicant and its protocol driver (record 0172).

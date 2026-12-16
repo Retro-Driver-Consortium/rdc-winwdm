@@ -821,6 +821,31 @@ typedef NTSTATUS (NTAPI *ETW_ACTIVITY)(ULONG, GUID *);
 typedef VOID (NTAPI *WAKE_SET)(PIRP);
 typedef BOOLEAN (NTAPI *WAKE_GET)(PIRP);
 
+static void testBugCheckReasons(void)
+{
+    typedef BOOLEAN (NTAPI *REGISTER)(PVOID, PVOID, ULONG, PUCHAR);
+    typedef BOOLEAN (NTAPI *DEREGISTER)(PVOID);
+    const char *registration = "KeRegisterBugCheckReasonCallback";
+    const char *removal = "KeDeregisterBugCheckReasonCallback";
+    REGISTER reg = (REGISTER)WkLoaderLookup600(Wk95ReasonExports, FALSE, 0x600, registration);
+    DEREGISTER dereg = (DEREGISTER)WkLoaderLookup600(Wk95ReasonExports, FALSE, 0x600, removal);
+    ULONG record[8], saved[8];
+    UCHAR component[] = "probe";
+
+    CHECK(!WkLoaderLookup600(Wk95ReasonExports, FALSE, 0x120, registration));
+    CHECK(!WkLoaderLookup600(Wk95ReasonExports, FALSE, 0x120, removal));
+    CHECK(!WkLoaderLookup600(Wk95ReasonExports, TRUE, 0x600, registration));
+    CHECK(!WkLoaderLookup600(Wk95ReasonExports, TRUE, 0x600, removal));
+    CHECK(reg && dereg);
+    if (!reg || !dereg) return;
+    memset(record, 0xa5, sizeof(record));
+    memcpy(saved, record, sizeof(saved));
+    CHECK(!reg(record, (PVOID)unexpectedCallback, 2, component));
+    CHECK(!memcmp(record, saved, sizeof(record)));
+    CHECK(!dereg(record));
+    CHECK(!memcmp(record, saved, sizeof(record)));
+}
+
 static void testRegistrations(void)
 {
     PO_REGISTER registerPower = (PO_REGISTER)api("PoRegisterPowerSettingCallback");
@@ -1222,6 +1247,7 @@ static ULONG __cdecl baseDbgPrint(const char *format, ...)
     ++debugPrints;
     return 0;
 }
+
 
 PVOID Wk600LookupBase(const char *name)
 {
@@ -2050,6 +2076,7 @@ int main(void)
     testCsq();
     testInterrupt();
     testRegistrations();
+    testBugCheckReasons();
     testMisc();
     testTierBCpu();
     testTierBBackend();

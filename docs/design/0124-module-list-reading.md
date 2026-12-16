@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (`AGENTS.md`, "How work is done"): the independent review of the merge gate agreed it. It was written after the code of issue 0009's first fix, when that review asked for a record of the shared policy. It answers issue [0009](../issues/0009-w2k-module-list-size-probe.md).
+**Status:** agreed under the maintainers' blanket decision (`AGENTS.md`, "How work is done"): the independent review of the merge gate agreed it. It was written after the code of issue 0009's first fix, when that review asked for a record of the shared policy. It answers issue [0009](../issues/0009-w2k-module-list-size-probe.md). Record 0172 replaces the network loader uses of the loaded-module list reader.
 
 ## 1. What changes
 

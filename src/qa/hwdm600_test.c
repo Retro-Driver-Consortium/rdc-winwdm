@@ -5,6 +5,54 @@
 #include <string.h>
 #include "../host/h600pure.h"
 #include "../host/hunload.h"
+#include "stream_kern_host/ntddk.h"
+
+static KSPIN_LOCK compatLock;
+static LIST_ENTRY bugChecks;
+static KIRQL currentIrql;
+
+KIRQL KeGetCurrentIrql(void) { return currentIrql; }
+
+void KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL old)
+{
+    *old = currentIrql;
+    currentIrql = DISPATCH_LEVEL;
+    lock->Held = 1;
+}
+
+void KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old)
+{
+    lock->Held = 0;
+    currentIrql = old;
+}
+
+#include <h600bugreason_under_test.h>
+
+static int bugCheckReasons(void)
+{
+    WH_BUGCHECK_RECORD first = { 0 }, second = { 0 }, unknown = { 0 };
+    UCHAR component[] = "probe";
+    ULONG routine;
+
+    InitializeListHead(&bugChecks);
+    if (!keRegisterBugCheckReasonCallback(&first, &routine, 2, component) ||
+        first.State != 1 || first.Routine != &routine || first.Component != component ||
+        first.Reason != 2 || first.Checksum || bugChecks.Flink != &first.Entry)
+        return 0;
+    if (keRegisterBugCheckReasonCallback(&first, &routine, 3, component) || first.Reason != 2 ||
+        !keRegisterBugCheckReasonCallback(&second, &routine, 3, component) ||
+        bugChecks.Blink != &second.Entry || keDeregisterBugCheckReasonCallback(&unknown))
+        return 0;
+    currentIrql = DISPATCH_LEVEL + 1;
+    if (keDeregisterBugCheckReasonCallback(&first) ||
+        keRegisterBugCheckReasonCallback(&unknown, &routine, 2, component))
+        return 0;
+    currentIrql = 0;
+    return keDeregisterBugCheckReasonCallback(&first) && !first.State &&
+        bugChecks.Flink == &second.Entry && !keDeregisterBugCheckReasonCallback(&first) &&
+        keDeregisterBugCheckReasonCallback(&second) && !second.State &&
+        IsListEmpty(&bugChecks) && !compatLock.Held && !currentIrql;
+}
 
 static const char *const kmdfNames[] = {
     "IoConnectInterruptEx", "IoDisconnectInterruptEx", "IoSetCompletionRoutineEx",
@@ -101,9 +149,12 @@ static int restrictedExports(void)
 {
     static const char *const nativeOnly[] = {
         "KeEnterGuardedRegion", "KeLeaveGuardedRegion", "KeAreAllApcsDisabled",
-        "KeInitializeGuardedMutex", "KeAcquireGuardedMutex", "KeReleaseGuardedMutex",
-        "KeTryToAcquireGuardedMutex", "KeAcquireGuardedMutexUnsafe", "KeReleaseGuardedMutexUnsafe",
+        "KeAcquireGuardedMutexUnsafe", "KeReleaseGuardedMutexUnsafe",
         "ObDereferenceObjectDeferDelete"
+    };
+    static const char *const guarded[] = {
+        "KeInitializeGuardedMutex", "KeAcquireGuardedMutex", "KeReleaseGuardedMutex",
+        "KeTryToAcquireGuardedMutex"
     };
     static const char *const properties[] = {
         "IoGetDevicePropertyData", "IoSetDevicePropertyData",
@@ -121,6 +172,11 @@ static int restrictedExports(void)
         int requirement = Wh600ExportRequirement(nativeOnly[i]);
         if (requirement != WH600_NATIVE_ONLY ||
             Wh600MaySupplyExport(requirement, 1, WH600_APC_CRITICAL)) return 0;
+    }
+    for (i = 0; i < sizeof(guarded) / sizeof(guarded[0]); ++i) {
+        int requirement = Wh600ExportRequirement(guarded[i]);
+        if (requirement != WH600_NATIVE_FIRST || !Wh600PrefersNative(requirement) ||
+            !Wh600MaySupplyExport(requirement, 0, WH600_APC_UNAVAILABLE)) return 0;
     }
     for (i = 0; i < sizeof(properties) / sizeof(properties[0]); ++i) {
         int requirement = Wh600ExportRequirement(properties[i]);
@@ -453,6 +509,11 @@ int main(void)
 
     printf("hwdm600: KMDF counted service selection: %u failures\n", serviceFailures);
     if (serviceFailures) return 1;
+    if (!bugCheckReasons()) {
+        puts("hwdm600: reason callback bookkeeping failed");
+        return 1;
+    }
+    puts("hwdm600: reason callback bookkeeping passed");
     if (!affinitySetterSelection()) {
         puts("hwdm600: affinity setter selection failed");
         return 1;

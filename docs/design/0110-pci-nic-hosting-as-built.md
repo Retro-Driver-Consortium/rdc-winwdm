@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** as built, for the NT 4.0 readings. Windows 95 retail and OSR2 and NT 3.1, 3.50 and 3.51 readings are owed (section 6). It amends record 0069, which stays the design.
+**Status:** as built, for the NT 4.0 readings. Windows 95 retail and OSR2 and NT 3.1, 3.50 and 3.51 readings are owed (section 6). It amends record 0069, which stays the design. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 ## 1. What this record is
 

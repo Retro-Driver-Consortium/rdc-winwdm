@@ -123,6 +123,8 @@ These are image and source readings. A KMDF start and client under the
 option on Windows 98 Second Edition are still owed on the interim
 images.
 
+For the own KMDF route on Windows 98 Second Edition and Me, the host reports that 9x has no object security, so the secure-create fallback succeeds at descriptor application without opening a device handle (maintainers). SDDL parsing and device creation still run, and an NT open or apply failure still deletes the device.
+
 ### 3.4 The client's USB
 
 `wdf01000.sys` builds its own URBs and sends them to the lower stack by IRPs. On Windows 95 that is WINWDM's USBD stand-in over the bridge, on the 98 family the system's USB stack with the RDC host controller driver beneath it: the same stack records 0071 read on Windows 2000, with the same unknowns (pipe handles, cancel, the continuous reader, `IoReuseIrp`), which the readings of section 6 exercise.

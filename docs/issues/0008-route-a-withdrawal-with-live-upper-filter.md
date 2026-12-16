@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Fixed in v1.3 (design record 0085, section 3.10a). Found by reading the code and exercised by a host test. The failure has not been seen in a guest.
+**State** - Fixed in v1.3 (design record 0085, section 3.10a). Found by reading the code and exercised by a host test. The failure has not been seen in a guest; removed with networking in v1.4 (record 0172).
 
 ## On what
 

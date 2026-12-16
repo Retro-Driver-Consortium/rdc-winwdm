@@ -110,6 +110,8 @@ static unsigned long lockedPages;
 static unsigned pte[16];
 static size_t firstPage, lastPage, lastQuery;
 static unsigned pageQueries;
+static const unsigned long *expectedImagePages;
+static unsigned expectedImagePageCount;
 static int interruptsMasked, queryFails;
 typedef unsigned long (WK_CDECL *COPY_PTES)(unsigned long, unsigned long, unsigned long *, unsigned long);
 
@@ -123,7 +125,10 @@ unsigned long WK_CDECL WkW120CopyPageTable(unsigned long page, unsigned long cou
     }
     if (interruptsMasked) {
         CHECK(count == 1 && flags == 0);
-        CHECK(pageQueries == 0 || page == lastQuery + 1);
+        if (expectedImagePages)
+            CHECK(pageQueries < expectedImagePageCount && page == expectedImagePages[pageQueries]);
+        else
+            CHECK(pageQueries == 0 || page == lastQuery + 1);
         ++pageQueries;
         lastQuery = page;
         *entries = page >= firstPage && page <= lastPage && page != absentPage;
@@ -590,30 +595,10 @@ void *WK_CDECL WkW120HeapAllocate(unsigned long bytes, unsigned long flags)
 { heapFlags = flags; return calloc(1, bytes); }
 void WK_CDECL WkW120HeapFree(void *address, unsigned long flags) { (void)flags; free(address); }
 static void checkKmdfOpenFile(const char *file);
-static int providerFixture, providerMissing, providerOpen, providerLoadFails;
-static int providerLookups, providerFrees, providerChangesXlat;
-static int xlatInstalled;
-static const char providerPath[] = "C:\\WDMKIT\\H598PELD\\WKDPROV.SYS";
-static void *providerSlots[] = { (void *)0x1000, (void *)0x2000 };
-static long nativeUsage;
-static unsigned long nativeThread, nativeVm;
-static int nativeCached;
 static unsigned long avsInitState = 0x20000000;
-unsigned long WK_CDECL WkW120CurrentVm(void) { return nativeVm; }
-long WK_CDECL WkW120PeldrGetModuleUsage(unsigned long module)
-{
-    CHECK(module != 0);
-    return nativeUsage;
-}
 long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file, unsigned long list, unsigned long flags)
 {
     ++loadExs;
-    if (providerFixture) {
-        CHECK(!strcmp(file, providerPath) && providerOpen && flags == 4 && !list);
-        if (providerChangesXlat) xlatInstalled = 0;
-        *module = providerLoadFails == 1 ? 0 : 0x44;
-        return providerLoadFails ? -9 : 0;
-    }
     checkKmdfOpenFile(file);
     if (strstr(file, "\\WKW120.SYS")) ++supplementOpens;
     strcpy(loaded, file);
@@ -691,8 +676,6 @@ unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name)
         CHECK(!strcmp(name, "portcls.sys"));
         return portClsResident;
     }
-    if (!strcmp(name, "WKDPROV.SYS")) return 0;
-    if (!strcasecmp(name, "driver3.sys")) return nativeCached;
     if (!strcmp(name, "ntoskrnl.exe")) return nativeNamespaces == 0 ? 0 : TEST_NTKERN;
     if (!strcmp(name, "hal.dll")) return nativeNamespaces == 0 ? 0 : TEST_HAL;
     if ((deviceInitTest || checkThreadDeviceInit) && strcmp(name, "usbd.sys")) return 0;  /* no resident KS, DRMK or PortCls */
@@ -704,7 +687,6 @@ long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list)
 {
     long result;
     (void)list;
-    if (providerFixture && module == 0x44) { ++providerFrees; return 0; }
     if (mockImageFree(module, &result)) return result;
     if ((usbdTest || portClsTest) && frees < (int)(sizeof(freedModules) / sizeof(freedModules[0]))) freedModules[frees] = module;
     ++frees;
@@ -738,7 +720,7 @@ static void WKW120_STDCALL platformNotify(unsigned long event, unsigned long thr
     }
 }
 static unsigned long vmmCurrentThread;
-unsigned long WK_CDECL WkW600VmmCurrentThread(void) { return vmmCurrentThread ? vmmCurrentThread : nativeThread; }
+unsigned long WK_CDECL WkW600VmmCurrentThread(void) { return vmmCurrentThread; }
 void WK_CDECL WkW600CallOnMyStack(void (WK_CDECL *callback)(void *), void *argument,
     void *top, unsigned long bytes)
 { (void)callback; (void)argument; (void)top; (void)bytes; }
@@ -828,7 +810,7 @@ static int WKW120_STDCALL kmdfAtPassive(void) { return 1; }
 static void *WKW120_STDCALL kmdfCurrentThread(void) { return &kmdfLogCase; }
 static void WKW120_STDCALL kmdfYield(void) { }
 static const WKW120_KMDF_API kmdfLogApi = {
-    NULL, kmdfAtPassive, NULL, NULL, kmdfCurrentThread, kmdfYield, NULL, NULL, NULL, NULL
+    NULL, kmdfAtPassive, NULL, NULL, kmdfCurrentThread, kmdfYield
 };
 static void WKW120_STDCALL setBootRegistered(const WKW120_REGISTERED *names,
     unsigned long count, unsigned long level)
@@ -974,12 +956,6 @@ void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name,
                 ++threadResolves;
                 return threadMissingExport == i + 1 ? NULL : addresses[i];
             }
-    }
-    if (providerFixture && module == 0x44) {
-        ++providerLookups;
-        if (!strcmp(name, "ntoskrnl.exe!First")) return &providerSlots[0];
-        CHECK(!strcmp(name, "hal.dll!Second"));
-        return providerMissing ? NULL : &providerSlots[1];
     }
     if ((module == 1 || module == 77 || module == TEST_SUPPLEMENT) && !strcmp(name, WKW120_SET98_PLATFORM))
         return noPlatform98 ? NULL : (void *)capturePlatform;
@@ -1159,6 +1135,9 @@ static const WkwdfxLedger *kmdfLedger;
 static const char *const imageValues[] = {
     "KmdfLdrEntryRva", "KmdfLdrImageSize", "KmdfLibEntryRva", "KmdfLibImageSize"
 };
+#define KMDF_TEST_ENTRY 0x4010
+#define KMDF_TEST_IMAGE_SIZE 0x9000
+#define KMDF_TEST_FILE_SIZE KMDF_TEST_IMAGE_SIZE
 static unsigned int imageValuesData[] = { 0xb03e, 0x12000, 0x1100, 0x4000 };
 static int imageValueMissing = -1, imageValueWrongType = -1, imageValueShort = -1;
 static unsigned long approximateType, approximateData, approximateSize;
@@ -1263,7 +1242,8 @@ long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigne
         unsigned j;
         for (i = 0; i < 2; ++i) {
             for (j = 0; j < 4; ++j) {
-                unsigned int value = j == 0 ? 256 : j == 2 ? (i + 1) * 0x30 : 4096;
+                unsigned int value = j == 0 ? KMDF_TEST_FILE_SIZE :
+                    j == 2 ? KMDF_TEST_ENTRY + i : KMDF_TEST_IMAGE_SIZE;
                 if (strcmp(name, names[i][j])) continue;
                 if (j == 1 && i == 1 && kmdfBadBuildMetadata) return 2;
                 CHECK(*bytes == (j == 1 ? 32 : 4));
@@ -1410,7 +1390,7 @@ static const WKW120_ENTRY xpEntries[] = {
 /* IFSMgr_Ring0_FileIO over one fake file (IFS.H: R0_OPENCREATFILE 0D500h,
  * R0_READFILE 0D600h, R0_CLOSEFILE 0D700h, R0_GETFILESIZE 0D800h). */
 static const char *r0Path;
-static unsigned char r0Bytes[0x300];
+static unsigned char r0Bytes[KMDF_TEST_FILE_SIZE];
 static unsigned long r0Size, r0ReadAnswer;
 static int r0ReadAnswerSet;
 static unsigned long r0Fail[4];
@@ -1679,7 +1659,6 @@ enum DOS_CASE {
 static enum DOS_CASE dosCase;
 static char dosOps[20];
 static unsigned dosCalls, dosReads, dosCopied, dosFrees;
-static int coldDos, failXlatSetup, failXlatRestore;
 static unsigned char dosData[0x8003];
 
 static void dosOp(char op)
@@ -1697,22 +1676,16 @@ void WK_CDECL wkAvsGetXlat(WK_AVS_XLAT *state)
     state->Capacity = 0x9000;
     state->Segment = 0x70;
     state->Vm = 0x12345678;
-    if (coldDos && xlatInstalled) {
-        state->Available = state->Capacity = 0x10000;
-        state->Segment = 0x1234;
-    }
 }
 
 void WK_CDECL wkAvsSetXlat(const WK_AVS_XLAT *state)
 {
     CHECK(state->Vm == 0x12345678);
     if (state->Available) {
-        if (coldDos && !failXlatSetup) xlatInstalled = 1;
         dosOp('S');
         CHECK(state->Available == 0x10000 && state->Capacity == 0x10000);
         CHECK(state->Segment == 0x1234);
     } else {
-        if (coldDos && !failXlatRestore) xlatInstalled = 0;
         dosOp('T');
         CHECK(state->Capacity == 0x9000 && state->Segment == 0x70);
     }
@@ -1738,10 +1711,8 @@ unsigned long WK_CDECL wkAvsDosInt(WK_AVS_DOS_REGS *r)
     switch (ax) {
     case 0x3d20:
         dosOp('O');
-        CHECK(r->Cx == 0 && !strcmp(r->Buffer, providerFixture ? providerPath :
-            coldDos ? "C:\\WDMKIT\\H98PELD1\\WDFLDR.SYS" :
-                      "D:\\WIN98~1\\SYS.123\\SYSTEM32\\DRIVERS\\abcdefgh.sys"));
-        if (providerFixture) providerOpen = dosCase != DOS_OPEN;
+        CHECK(r->Cx == 0 &&
+              !strcmp(r->Buffer, "D:\\WIN98~1\\SYS.123\\SYSTEM32\\DRIVERS\\abcdefgh.sys"));
         r->Ax = 7;
         if (dosCase != DOS_OPEN) return 0;
         break;
@@ -1749,7 +1720,7 @@ unsigned long WK_CDECL wkAvsDosInt(WK_AVS_DOS_REGS *r)
         dosOp('E');
         CHECK(r->Cx == 0 && !r->Buffer);
         r->Ax = dosCase == DOS_EMPTY || dosCase == DOS_LARGE || dosCase == DOS_LIMIT
-            ? 0 : providerFixture ? 512 : sizeof(dosData);
+            ? 0 : sizeof(dosData);
         r->Dx = dosCase == DOS_LARGE ? 0x101 : dosCase == DOS_LIMIT ? 0x100 : 0;
         if (dosCase != DOS_SIZE) return 0;
         break;
@@ -1762,12 +1733,6 @@ unsigned long WK_CDECL wkAvsDosInt(WK_AVS_DOS_REGS *r)
     case 0x3f00:
         dosOp('R');
         ++dosReads;
-        if (providerFixture) {
-            CHECK(providerOpen && r->Cx == 512 && dosReads == 1);
-            memset((void *)r->Buffer, 0x5a, r->Cx);
-            r->Ax = r->Cx;
-            return 0;
-        }
         CHECK(r->Buffer == dosData + dosCopied);
         CHECK(r->Cx == (dosReads == 1 ? 0x8000 : sizeof(dosData) - dosCopied));
         if (dosCase == DOS_READ || (dosCase == DOS_SECOND_READ && dosReads == 2)) break;
@@ -1782,7 +1747,6 @@ unsigned long WK_CDECL wkAvsDosInt(WK_AVS_DOS_REGS *r)
         return 0;
     case 0x3e00:
         dosOp('C');
-        if (providerFixture) { CHECK(providerOpen); providerOpen = 0; }
         CHECK(r->Cx == 0 && !r->Buffer);
         if (dosCase != DOS_CLOSE) return 0;
         break;
@@ -1864,120 +1828,6 @@ static void dosImageCases(void)
     }
 }
 
-
-static void coldDosCases(void)
-{
-    static const char path[] = "C:\\WDMKIT\\H98PELD1\\WDFLDR.SYS";
-    static const struct {
-        enum DOS_CASE Dos;
-        int Setup, Restore;
-        unsigned long Length;
-        long Status;
-        const char *Ops;
-    } cases[] = {
-        { DOS_OK, 0, 0, sizeof(dosData), 0, "GASGOEBRRCTGF" },
-        { DOS_REUSE, 0, 0, sizeof(dosData), 0, "GGOEBRRC" },
-        { DOS_SHORT, 0, 0, sizeof(dosData), 0, "GASGOEBRRCTGF" },
-        { DOS_OK, 1, 0, sizeof(dosData), WK_COLD_UNABLE, "GASGTGF" },
-        { DOS_OK, 0, 1, sizeof(dosData), WK_COLD_UNABLE, "GASGOEBRRCTG" },
-        { DOS_FREE, 0, 0, sizeof(dosData), WK_COLD_UNABLE, "GASGOEBRRCTGF" },
-        { DOS_NO_AREA, 0, 0, sizeof(dosData), WK_COLD_UNABLE, "GA" },
-        { DOS_OK, 0, 0, sizeof(dosData) - 1, WK_COLD_HASH, "GASGOECTGF" },
-        { DOS_OPEN, 0, 0, sizeof(dosData), WK_COLD_UNABLE, "GASGOTGF" },
-        { DOS_SIZE, 0, 0, sizeof(dosData), WK_COLD_UNABLE, "GASGOECTGF" },
-        { DOS_SEEK, 0, 0, sizeof(dosData), WK_COLD_UNABLE, "GASGOEBCTGF" },
-        { DOS_SECOND_READ, 0, 0, sizeof(dosData), WK_COLD_UNABLE, "GASGOEBRRCTGF" },
-        { DOS_EOF, 0, 0, sizeof(dosData), WK_COLD_UNABLE, "GASGOEBRCTGF" },
-        { DOS_CLOSE, 0, 0, sizeof(dosData), WK_COLD_UNABLE, "GASGOEBRRCTGF" },
-        { DOS_CLOSE, 0, 0, sizeof(dosData) - 1, WK_COLD_UNABLE, "GASGOECTGF" }
-    };
-    unsigned i;
-    coldDos = 1;
-    wkColdBootSelected = 1;
-    avsInitState = WK_PREDEVICEINIT;
-    nativeThread = 1;
-    nativeVm = 0x12345678;
-    wkColdScope.Module = 1;
-    wkColdScope.Thread = nativeThread;
-    wkColdScope.Vm = nativeVm;
-    CHECK(wkKmdfColdRead(NULL, path, dosData, sizeof(dosData)) == WK_COLD_UNABLE);
-    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
-        dosCase = cases[i].Dos;
-        failXlatSetup = cases[i].Setup;
-        failXlatRestore = cases[i].Restore;
-        wkKmdfDosRetained = xlatInstalled = 0;
-        dosCalls = dosReads = dosCopied = 0;
-        dosOps[0] = traceBuf[0] = 0;
-        CHECK(wkKmdfColdRead(&wkColdScope, path, dosData, cases[i].Length) == cases[i].Status);
-        CHECK(!strcmp(dosOps, cases[i].Ops));
-        if (!cases[i].Status)
-            CHECK(dosCopied == sizeof(dosData) && dosData[0] == 1 && dosData[sizeof(dosData) - 1] == 2);
-        if (dosCase == DOS_OPEN || dosCase == DOS_SIZE || dosCase == DOS_SEEK ||
-            dosCase == DOS_SECOND_READ || dosCase == DOS_CLOSE) {
-            CHECK(strstr(traceBuf, "DOS carry=0x00000001"));
-            CHECK(strstr(traceBuf, "DOS AX error=0x00000005"));
-        }
-        if (failXlatRestore || dosCase == DOS_FREE || dosCase == DOS_CLOSE) {
-            dosCalls = dosReads = dosCopied = 0;
-            CHECK(wkKmdfColdRead(&wkColdScope, path, dosData, sizeof(dosData)) == WK_COLD_UNABLE);
-            CHECK(!dosCalls);
-        }
-    }
-    coldDos = wkKmdfDosRetained = xlatInstalled = 0;
-    wkColdBootSelected = wkColdScope.Module = nativeThread = nativeVm = 0;
-    avsInitState = 0x20000000;
-    dosCalls = 0;
-}
-
-static void coldProviderCases(void)
-{
-    static const WK_COLD_PROVIDER names[] = {
-        { "ntoskrnl.exe", "First", "ntoskrnl.exe!First" },
-        { "hal.dll", "Second", "hal.dll!Second" }
-    };
-    WK_COLD_PROVIDERS set = { "H598PELD", names, 2, 512, { 0 } };
-    unsigned char file[512];
-    unsigned i;
-    memset(file, 0x5a, sizeof(file));
-    WkSha256(file, sizeof(file), set.Hash);
-    providerFixture = coldDos = 1;
-    for (i = 0; i < 7; ++i) {
-        void *lease = 0;
-        long status;
-        loadExs = providerLookups = providerFrees = 0;
-        dosCalls = dosReads = dosCopied = 0;
-        dosCase = i == 4 ? DOS_CLOSE : DOS_OK;
-        providerMissing = i == 2;
-        providerLoadFails = i == 3 ? 1 : i == 6 ? 2 : 0;
-        providerChangesXlat = i == 5;
-        if (i == 1) set.Hash[0] ^= 1;
-        status = wkKmdfPinProviders(&set, providerPath, &lease);
-        if (i == 1) set.Hash[0] ^= 1;
-        if (!i) {
-            CHECK(!status && lease && wkKmdfLease.Module == 0x44);
-            CHECK(providerLookups == 2 && loadExs == 1 && !providerFrees);
-            CHECK(wkKmdfColdLookup(lease, "HAL.DLL", "Second", 0) == providerSlots[1]);
-            CHECK(!wkKmdfColdLookup(lease, "ntoskrnl.exe", "Second", 0));
-            CHECK(!wkKmdfColdLookup(lease, "hal.dll", "Second", 1));
-            CHECK(providerLookups == 2 && loadExs == 1);
-            wkKmdfColdRelease(0, lease);
-            CHECK(!wkKmdfColdLookup(lease, "hal.dll", "Second", 0));
-        } else {
-            CHECK(status && !lease && !wkKmdfLease.Set);
-            CHECK(wkKmdfLease.Module == (i == 6 ? 0x44 : 0));
-            CHECK(wkKmdfProviderHandleUncertain == (i == 6));
-        }
-        CHECK(loadExs == (i != 1));
-        CHECK(providerFrees == (i == 0 || i == 2 || i == 4 || i == 5));
-        CHECK(!providerOpen && !xlatInstalled);
-        if (i == 5) CHECK(strstr(dosOps, "GSGCTGF") != NULL);
-        wkKmdfDosRetained = 0;
-    }
-    wkKmdfProviderHandleUncertain = 0;
-    wkKmdfLease.Module = 0;
-    providerFixture = coldDos = 0;
-    dosCalls = 0;
-}
 
 static void regReset(void)
 {
@@ -2111,13 +1961,13 @@ static void kmdfRegistrationMissingTests(void)
     CHECK(wkKmdfInstalled(1));
     CHECK(strstr(logBuf, "KMDF registration missing") != NULL && kmdfMissingFlag == 1);
 
-    /* The own route still reaches the cold-table path with no ActiveBuild. */
+    /* An incomplete own registration is distinct from a missing route. */
     regReset();
     kmdfRoute = "own";
     versionValue = "4.10.2222";
     vmmVersion = 0x040a;
-    CHECK(!wkKmdfInstalled(1) && wkKmdfColdSelection == WK_COLD_HASH);
-    CHECK(strstr(logBuf, "the active build's folder is unavailable") != NULL);
+    CHECK(!wkKmdfInstalled(1));
+    CHECK(strstr(logBuf, "the own route has no valid ActiveBuild") != NULL);
     CHECK(strstr(logBuf, "registration missing") == NULL && kmdfMissingFlag == 0);
     versionValue = savedVersion;
     vmmVersion = savedVmm;
@@ -3701,67 +3551,6 @@ static void retireDifferentName(MOCK_IMAGE *image)
     memcpy(image->Name, name, sizeof(name));
 }
 
-static void *coldDriver;
-static int coldVendorAdmitted;
-static long WKW120_STDCALL coldVendor(void *entry, void *driver, void *path)
-{
-    void *proof = 0;
-    CHECK(entry == ENTRY(3) && driver == coldDriver && path == &coldDriver);
-    CHECK(wkKmdfColdContext(&path, &proof) == WK_COLD_UNABLE && !proof);
-    if (coldVendorAdmitted) {
-        CHECK(!wkKmdfColdContext(driver, &proof) && proof == &wkColdScope);
-        ++nativeVm;
-        CHECK(!wkKmdfSameRoute(proof));
-        --nativeVm;
-        ++nativeThread;
-        CHECK(!wkKmdfSameRoute(proof));
-        --nativeThread;
-    } else {
-        CHECK(wkKmdfColdContext(driver, &proof) == WK_COLD_UNABLE && !proof);
-    }
-    return -87;
-}
-
-static void coldNativeEntryCases(void)
-{
-    unsigned long args[8] = { 0 }, module = 0;
-    unsigned char driver[0x40] = { 0 };
-    unsigned char otherCaller[sizeof(ntkernLoad)];
-    const WKW120_KMDF_VENDOR vendor = { coldVendor, ENTRY(3) };
-    unsigned mode;
-    args[0] = (unsigned long)(size_t)&module;
-    args[1] = (unsigned long)(size_t)"C:\\WINDOWS\\DRIVER3.SYS";
-    memcpy(otherCaller, ntkernLoad, sizeof(ntkernLoad));
-    otherCaller[10] = 0x0e;
-    *(void **)(driver + WK_DRIVER_INIT) = ENTRY(3);
-    coldDriver = driver;
-    wkColdBootSelected = wkImageLive = imageLoader = 1;
-    wkNtkernFreeKnown = 0;
-    nativeThread = 1;
-    nativeVm = 2;
-    for (mode = 0; mode < 8; ++mode) {
-        void *proof = NULL;
-        memset(images, 0, sizeof(images));
-        wkColdNative.Module = 0;
-        nativeCached = mode == 2;
-        nativeUsage = mode == 3 ? 2 : 1;
-        avsInitState = mode == 4 ? 0x20000000 : WK_PREDEVICEINIT;
-        CHECK(!WkW120LoadHook(args, (mode == 1 ? otherCaller : ntkernLoad) + 14));
-        if (mode == 5) ++nativeVm;
-        CHECK(!WkW120EntryAsked(module, mode == 6 ? ENTRY(4) : ENTRY(3), ntkernAsk + 5));
-        if (mode == 5) --nativeVm;
-        if (mode == 7) (void)WkW120EntryFreed(module, ntkernFree + 11);
-        coldVendorAdmitted = mode == 0;
-        CHECK(wkKmdfColdAdoptedEntry(ENTRY(3), &vendor, driver, &coldDriver) == -87);
-        CHECK(wkKmdfColdContext(driver, &proof) == WK_COLD_UNABLE && !proof);
-        CHECK(!wkColdScope.Module);
-    }
-    memset(images, 0, sizeof(images));
-    wkColdBootSelected = imageLoader = wkImageLive = nativeThread = nativeVm = 0;
-    wkColdNative.Module = 0;
-    avsInitState = 0x20000000;
-}
-
 static void testImageHold(void)
 {
     typedef long (WKW120_STDCALL *BIND)(void *, int, void **);
@@ -4616,6 +4405,148 @@ static void kmdfImageTests(void)
     CHECK(pageQueries == 0);
 }
 
+enum {
+    KMDF_TEST_NT = 0x80,
+    KMDF_TEST_OPT = KMDF_TEST_NT + WK_PE_NT_OPTIONAL,
+    KMDF_TEST_OPT_SIZE = 0xe0,
+    KMDF_TEST_SECTIONS = KMDF_TEST_OPT + KMDF_TEST_OPT_SIZE
+};
+
+static void kmdfPeField(unsigned char *bytes, unsigned offset, unsigned width, unsigned long value)
+{
+    unsigned i;
+    for (i = 0; i < width; ++i) {
+        bytes[offset + i] = (unsigned char)value;
+        value >>= 8;
+    }
+}
+
+static void kmdfPeHeader(unsigned char *bytes, unsigned count, unsigned long entry,
+    unsigned long size, unsigned long exportRva, unsigned long exportSize)
+{
+    kmdfPeField(bytes, 0, 2, 0x5a4d);
+    kmdfPeField(bytes, WK_PE_DOS_LFANEW, 4, KMDF_TEST_NT);
+    kmdfPeField(bytes, KMDF_TEST_NT, 4, 0x4550);
+    kmdfPeField(bytes, KMDF_TEST_NT + WK_PE_NT_MACHINE, 2, 0x14c);
+    kmdfPeField(bytes, KMDF_TEST_NT + WK_PE_NT_SECTION_COUNT, 2, count);
+    kmdfPeField(bytes, KMDF_TEST_NT + WK_PE_NT_OPTIONAL_SIZE, 2, KMDF_TEST_OPT_SIZE);
+    kmdfPeField(bytes, KMDF_TEST_OPT + WK_PE_OPT_MAGIC, 2, 0x10b);
+    kmdfPeField(bytes, KMDF_TEST_OPT + WK_PE_OPT_ENTRY, 4, entry);
+    kmdfPeField(bytes, KMDF_TEST_OPT + WK_PE_OPT_IMAGE_SIZE, 4, size);
+    kmdfPeField(bytes, KMDF_TEST_OPT + WK_PE_OPT_DIRECTORY_COUNT, 4, 16);
+    kmdfPeField(bytes, KMDF_TEST_OPT + WK_PE_OPT_EXPORT_RVA, 4, exportRva);
+    kmdfPeField(bytes, KMDF_TEST_OPT + WK_PE_OPT_EXPORT_SIZE, 4, exportSize);
+}
+
+static void kmdfPeSection(unsigned char *bytes, unsigned index, const char *name,
+    unsigned long rva, unsigned long size, unsigned long rawSize, unsigned long flags)
+{
+    unsigned char *section = bytes + KMDF_TEST_SECTIONS + index * WK_PE_SECTION_BYTES;
+    memcpy(section, name, strlen(name));
+    kmdfPeField(section, WK_PE_SEC_RVA, 4, rva);
+    kmdfPeField(section, WK_PE_SEC_VIRTUAL_SIZE, 4, size);
+    kmdfPeField(section, WK_PE_SEC_RAW_SIZE, 4, rawSize);
+    kmdfPeField(section, WK_PE_SEC_RAW_OFFSET, 4, rawSize ? rva : 0);
+    kmdfPeField(section, WK_PE_SEC_FLAGS, 4, flags);
+}
+
+static void kmdfOwnPeFile(unsigned framework)
+{
+    memset(r0Bytes, 0, sizeof(r0Bytes));
+    kmdfPeHeader(r0Bytes, 4, KMDF_TEST_ENTRY + framework, KMDF_TEST_IMAGE_SIZE, 0x6000, 0x149);
+    kmdfPeSection(r0Bytes, 0, ".text", 0x1000, 0xf81, 0x1000, 0x60000020);
+    kmdfPeSection(r0Bytes, 1, "INIT", 0x4000, 0x100, 0x200, 0xe2000020);
+    kmdfPeSection(r0Bytes, 2, ".edata", 0x6000, 0, 0x200, 0x40000040);
+    kmdfPeSection(r0Bytes, 3, ".reloc", 0x7000, 0x2000, 0x2000, 0x42000040);
+}
+
+static void kmdfImageFileLayoutTests(void)
+{
+    static unsigned char bytes[0x66000 + 1];
+    WK_WDF_IMAGE_LAYOUT layout = { 0 };
+    unsigned i, j;
+    /* Section tables of the own PELDR builds with zero-filled section data. */
+    static const struct {
+        unsigned long Entry, Size, ExportRva, ExportSize;
+        struct {
+            const char *Name;
+            unsigned long Rva, Size, RawSize, Flags;
+        } Sections[6];
+    } images[] = {
+        { 0x4bf70, 0x66000, 0, 0, {
+            { ".text",    0x01000, 0x5119c, 0x52000, 0x68000020 },
+            { ".rdata",   0x53000,  0x69d4,  0x7000, 0x48000040 },
+            { ".data",    0x5a000,  0x164c,  0x2000, 0xc8000040 },
+            { "PAGEWdfV", 0x5c000,  0x32f1,  0x4000, 0x60000020 },
+            { "INIT",     0x60000,  0x1056,  0x2000, 0xe2000020 },
+            { ".reloc",   0x62000,  0x3e00,  0x4000, 0x42000040 }
+        } },
+        { 0x3467, 0x9000, 0x6000, 0x149, {
+            { ".text",  0x1000, 0x2488, 0x3000, 0x68000020 },
+            { ".rdata", 0x4000,   0xac, 0x1000, 0x48000040 },
+            { ".data",  0x5000,  0x9a0, 0x1000, 0xc8000040 },
+            { ".edata", 0x6000,  0x149, 0x1000, 0x40000040 },
+            { "INIT",   0x7000,  0x1dc, 0x1000, 0xe2000020 },
+            { ".reloc", 0x8000,  0x1d4, 0x1000, 0x42000040 }
+        } }
+    };
+
+    for (i = 0; i < sizeof(images) / sizeof(images[0]); ++i) {
+        unsigned lastSection = KMDF_TEST_SECTIONS + 5 * WK_PE_SECTION_BYTES;
+
+        memset(bytes, 0, sizeof(bytes));
+        kmdfPeHeader(bytes, 6, images[i].Entry, images[i].Size, images[i].ExportRva, images[i].ExportSize);
+        for (j = 0; j < 6; ++j)
+            kmdfPeSection(bytes, j, images[i].Sections[j].Name, images[i].Sections[j].Rva,
+                          images[i].Sections[j].Size, images[i].Sections[j].RawSize, images[i].Sections[j].Flags);
+        CHECK(WkWdfImageFileLayout(bytes, images[i].Size, images[i].Entry, images[i].Size, &layout));
+        CHECK(layout.Count == 4);
+        for (j = 0; j < 4; ++j)
+            CHECK(layout.Ranges[j].Rva == images[i].Sections[j].Rva &&
+                  layout.Ranges[j].Size == images[i].Sections[j].Size);
+        CHECK(!WkWdfImageFileLayout(bytes, KMDF_TEST_SECTIONS + 6 * WK_PE_SECTION_BYTES - 1,
+                                   images[i].Entry, images[i].Size, &layout));
+
+        /* Even the discardable last section must fit both the file and the image. */
+        kmdfPeField(bytes, lastSection + WK_PE_SEC_RAW_OFFSET, 4, images[i].Sections[5].Rva - 1);
+        CHECK(!WkWdfImageFileLayout(bytes, images[i].Size, images[i].Entry, images[i].Size, &layout));
+        kmdfPeField(bytes, lastSection + WK_PE_SEC_RAW_OFFSET, 4, images[i].Sections[5].Rva);
+        CHECK(!WkWdfImageFileLayout(bytes, images[i].Size - 1, images[i].Entry, images[i].Size, &layout));
+        kmdfPeField(bytes, lastSection + WK_PE_SEC_RAW_SIZE, 4, images[i].Sections[5].RawSize + 1);
+        CHECK(!WkWdfImageFileLayout(bytes, images[i].Size + 1, images[i].Entry, images[i].Size, &layout));
+    }
+}
+
+static void kmdfOwnMappedPages(unsigned framework, const char *path)
+{
+    static const unsigned long pages[] = { 0xc1001, 0xc1002, 0xc1004, 0xc1006 };
+    static const unsigned absent[] = { 0xc1000, 0xc1007, 0xc1008, 0xc1009, 0xc1002, 0xc1004, 0xc1006 };
+    size_t entry = 0xc1000080UL + KMDF_TEST_ENTRY + framework;
+    WKW120_KMDF_IMAGE image;
+    unsigned i;
+
+    expectedImagePages = pages;
+    expectedImagePageCount = sizeof(pages) / sizeof(pages[0]);
+    firstPage = 0xc1000;
+    lastPage = 0xc1009;
+    for (i = 0; i < sizeof(absent) / sizeof(absent[0]); ++i) {
+        pageQueries = 0;
+        absentPage = absent[i];
+        if (i < 4) {
+            CHECK(wkValidateKmdfImage(framework, path, (void *)entry, &image) == 0);
+            CHECK(image.EntryRva == KMDF_TEST_ENTRY + framework && image.Size == KMDF_TEST_IMAGE_SIZE);
+            CHECK(pageQueries == expectedImagePageCount);
+        } else {
+            CHECK(wkValidateKmdfImage(framework, path, (void *)entry, &image) == WKW120_KMDF_BAD_IMAGE);
+            CHECK(lastQuery == absentPage);
+        }
+        CHECK(!interruptsMasked);
+    }
+    absentPage = 0;
+    expectedImagePages = NULL;
+    pageQueries = 0;
+}
+
 static void kmdfLedgerTests(void)
 {
     WkwdfxLedger ledger;
@@ -4655,13 +4586,54 @@ static void kmdfPendingBoot(void)
     WkW120VxdKernel32();
 }
 
+static void kmdfColdContextCases(void)
+{
+    static const char path[] = "C:\\Kit\\KMDF\\Build1\\wdfldr.sys";
+    unsigned *ddb = (unsigned *)IFS_DDB_ADDRESS;
+    unsigned c;
+
+    for (c = 0; c < 5; ++c) {
+        r0Reset(path, 256);
+        switch (c) {
+        case 1: ifsDdbAddress = 0; break;
+        case 2: *(unsigned short *)((unsigned char *)ddb + 10) = 1; break;
+        case 3: ((unsigned *)IFS_TABLE_ADDRESS)[0x32] = 0; break;
+        case 4: ifsVersion = 0; break;
+        }
+        CHECK(wkKmdfColdContext() == (c == 0 ? WK_COLD_USE_PELDR : WK_COLD_UNABLE));
+        CHECK(r0Calls == 0);
+    }
+    r0Reset(path, 256);
+    CHECK(wkKmdfColdContext() == WK_COLD_USE_PELDR);
+}
+
 static void kmdfOwnFiles(void)
 {
     static const char *const paths[] = {
         "C:\\Kit\\KMDF\\Build1\\wdfldr.sys", "C:\\Kit\\KMDF\\Build1\\wdf01000.sys"
     };
+    static const struct {
+        unsigned Offset, Width;
+        unsigned long Value;
+    } malformed[] = {
+        { 0, 2, 0 },
+        { WK_PE_DOS_LFANEW, 4, 0xffffffffUL },
+        { KMDF_TEST_NT, 4, 0 },
+        { KMDF_TEST_NT + WK_PE_NT_MACHINE, 2, 0x8664 },
+        { KMDF_TEST_NT + WK_PE_NT_SECTION_COUNT, 2, 0 },
+        { KMDF_TEST_NT + WK_PE_NT_SECTION_COUNT, 2, WK_WDF_IMAGE_MAX_SECTIONS + 1 },
+        { KMDF_TEST_NT + WK_PE_NT_OPTIONAL_SIZE, 2, 0xffff },
+        { KMDF_TEST_OPT + WK_PE_OPT_MAGIC, 2, 0x20b },
+        { KMDF_TEST_OPT + WK_PE_OPT_ENTRY, 4, KMDF_TEST_ENTRY + 2 },
+        { KMDF_TEST_OPT + WK_PE_OPT_IMAGE_SIZE, 4, KMDF_TEST_IMAGE_SIZE + 0x1000 },
+        { KMDF_TEST_SECTIONS + WK_PE_SEC_VIRTUAL_SIZE, 4, 0xffffffffUL },
+        { KMDF_TEST_SECTIONS + WK_PE_SECTION_BYTES + WK_PE_SEC_VIRTUAL_SIZE, 4, 0x10 },
+        { KMDF_TEST_OPT + WK_PE_OPT_EXPORT_RVA, 4, 0x7000 },
+        { KMDF_TEST_OPT + WK_PE_OPT_EXPORT_SIZE, 4, 0x300 },
+        { KMDF_TEST_OPT + WK_PE_OPT_EXPORT_SIZE, 4, 0xffffffffUL }
+    };
     unsigned long module;
-    unsigned i;
+    unsigned i, j;
 
     regReset();
     kitFolder = "C:\\Kit";
@@ -4677,53 +4649,68 @@ static void kmdfOwnFiles(void)
     CHECK(!wkKmdfInstalled(1));
     kmdfBadBuildMetadata = 0;
     versionValue = "4.10.2222";
-    wkColdBootSelected = 1;
     for (i = 0; i < 2; ++i) {
-        r0Reset(paths[i], 256);
-        r0Bytes[0] ^= (unsigned char)i;
+        r0Reset(paths[i], KMDF_TEST_FILE_SIZE);
+        kmdfOwnPeFile(i);
         WkSha256(r0Bytes, r0Size, kmdfDigest[i]);
     }
-    CHECK(wkKmdfInstalled(1) && wkKmdfImages[0].EntryRva == 0x30 &&
-          wkKmdfImages[1].EntryRva == 0x60 && wkKmdfImages[1].Size == 4096);
-    CHECK(!wkColdBootSelected && wkKmdfColdSelection == WK_COLD_HASH);
+    CHECK(wkKmdfInstalled(1) && wkKmdfImages[0].EntryRva == KMDF_TEST_ENTRY &&
+          wkKmdfImages[1].EntryRva == KMDF_TEST_ENTRY + 1 &&
+          wkKmdfImages[1].Size == KMDF_TEST_IMAGE_SIZE);
     kmdfRoute = "microsoft"; /* The installed boot route and digest are already copied. */
     memset(kmdfDigest, 0, sizeof(kmdfDigest));
     kmdfVerifyPeldr = 1;
     for (i = 0; i < 2; ++i) {
         kmdfPeldrCalls = 0;
-        r0Reset(paths[i], 255);
+        r0Reset(paths[i], KMDF_TEST_FILE_SIZE - 1);
         module = 0;
         CHECK(wkLoadOwnKmdf(i, paths[i], &module) == (long)(int)WK_KMDF_BAD_HASH);
         CHECK(!kmdfPeldrCalls && !r0Reads && r0Closes == 1 && !module);
         CHECK(strstr(logBuf, "wrong active build file size") != NULL);
-        r0Reset(paths[i], 256);
-        r0Bytes[0] ^= (unsigned char)i;
+        r0Reset(paths[i], KMDF_TEST_FILE_SIZE);
+        kmdfOwnPeFile(i);
         r0Bytes[10] ^= 1;
         CHECK(wkLoadOwnKmdf(i, paths[i], &module) == (long)(int)WK_KMDF_BAD_HASH);
         CHECK(!kmdfPeldrCalls && r0Reads == 1 && r0Closes == 1 && !module);
         CHECK(strstr(logBuf, "wrong active build SHA-256") != NULL);
-        r0Reset(paths[i], 256);
-        r0Bytes[0] ^= (unsigned char)i;
+        r0Reset(paths[i], KMDF_TEST_FILE_SIZE);
+        kmdfOwnPeFile(i);
         ifsVersion = 0;
         CHECK(wkLoadOwnKmdf(i, paths[i], &module) == WKW120_KMDF_NOT_READY);
         CHECK(!r0Calls && !kmdfPeldrCalls && !module);
         ifsVersion = 0x22;
         CHECK(wkLoadOwnKmdf(i, paths[i], &module) == 0);
-        CHECK(kmdfPeldrCalls == 1 && r0Closes == 1 && module);
-        r0Reset(paths[i], 256);
-        r0Bytes[0] ^= (unsigned char)i;
+        CHECK(kmdfPeldrCalls == 1 && r0Closes == 1 && module && wkKmdfLayouts[i].Valid);
+        kmdfOwnMappedPages(i, paths[i]);
+        r0Reset(paths[i], KMDF_TEST_FILE_SIZE);
+        kmdfOwnPeFile(i);
         r0Fail[2] = 6;
         module = 0;
         CHECK(wkLoadOwnKmdf(i, paths[i], &module) == 0);
         CHECK(kmdfPeldrCalls == 2 && r0Closes == 1 && module);
         CHECK(strstr(logBuf, "cannot close active build image") != NULL);
-        r0Reset(paths[i], 256);
+        r0Reset(paths[i], KMDF_TEST_FILE_SIZE);
         r0ReadAnswerSet = 1;
         r0Fail[2] = 6;
         r0ReadAnswer = 100;
         module = 0;
         CHECK(wkLoadOwnKmdf(i, paths[i], &module) == WKW120_KMDF_BAD_IMAGE);
-        CHECK(kmdfPeldrCalls == 2 && r0Closes == 1 && !module);
+        CHECK(kmdfPeldrCalls == 2 && r0Closes == 1 && !module && !wkKmdfLayouts[i].Valid);
+
+        for (j = 0; j < sizeof(malformed) / sizeof(malformed[0]); ++j) {
+            WK_WDF_IMAGE_LAYOUT layout;
+
+            r0Reset(paths[i], KMDF_TEST_FILE_SIZE);
+            kmdfOwnPeFile(i);
+            kmdfPeField(r0Bytes, malformed[j].Offset, malformed[j].Width, malformed[j].Value);
+            CHECK(!WkWdfImageFileLayout(r0Bytes, r0Size, KMDF_TEST_ENTRY + i, KMDF_TEST_IMAGE_SIZE, &layout));
+            /* A matching digest must still lead to a layout refusal before PELDR. */
+            WkSha256(r0Bytes, r0Size, wkKmdfOwn.Sha256[i]);
+            logBuf[0] = 0;
+            CHECK(wkLoadOwnKmdf(i, paths[i], &module) == WKW120_KMDF_BAD_IMAGE);
+            CHECK(kmdfPeldrCalls == 2 && r0Reads == 1 && r0Closes == 1 && !module && !wkKmdfLayouts[i].Valid);
+            CHECK(strstr(logBuf, "active build image layout invalid") != NULL);
+        }
     }
     kmdfVerifyPeldr = 0;
     r0Reset(NULL, 0);
@@ -6418,6 +6405,7 @@ int main(int argc, char **argv)
     kmdfOptionTests();
     kmdfPendingBoot();
     kmdfImageTests();
+    kmdfImageFileLayoutTests();
     kmdfLogTests();
     kmdfOwnFiles();
     kmdfOnlyBindings();
@@ -6425,16 +6413,7 @@ int main(int argc, char **argv)
     deviceInitConfigurations();
     formatterAfterAliases();
 
-    {
-        unsigned long savedIfsDdb = ifsDdbAddress;
-        void *proof = &savedIfsDdb;
-        CHECK(wkKmdfColdContext(NULL, &proof) == WK_COLD_USE_PELDR && !proof);
-        ifsDdbAddress = 0;
-        coldNativeEntryCases();
-        coldDosCases();
-        coldProviderCases();
-        ifsDdbAddress = savedIfsDdb;
-    }
+    kmdfColdContextCases();
     dosImageCases();
 #ifdef WK_AVS_TRACE_TEST
     {

@@ -1,18 +1,7 @@
-/*
- * The maximum reported level (design record 0006, section 13): the pure
- * part, shared by the driver host, the VMM backend and WKNDIS.SYS. A user
- * sets a cap for the WDM level and, apart, for the NDIS level; the cap can
- * only lower what a host reports when applied to its implemented level.
- * The NDIS 6 selection can also advertise the layer through NDIS 5 providers.
- * The caller logs invalid or unsupported values. No kernel call and no
- * C library: every routine is a plain function of its arguments, host-tested
- * (qa/vercap_test.c), and static so that each image carries what it uses.
- *
- * A level is the version as the kits write it: major in the high byte, minor
- * in the low (WDM 1.0 is 0x100, 1.05 0x105, 1.10 0x110, 1.20 0x120, 6.00 0x600; NDIS 5.0 is 0x500,
- * 5.1 0x501). What a host reports below the lowest level of its kind does
- * not exist: nothing is below WDM 1.0, and the NDIS host hosts NDIS 5
- * miniports, so nothing is below NDIS 5.0.
+/* The driver host and VMM backend share these WDM level checks so a cap
+ * can only lower the level reported by a host. The caller logs rejected
+ * settings. A level encodes the major and minor versions in the high and
+ * low bytes respectively.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -21,7 +10,6 @@
 #define WINWDM_WKVERCAP_H
 
 #define WKVC_WDM  0u
-#define WKVC_NDIS 1u
 
 /* What was made of a setting (flags). */
 #define WKVC_NOTE_NOT_UNDERSTOOD 1u    /* not a level of its kind: ignored */
@@ -31,33 +19,19 @@
 /* Whether value is one of the levels a cap can name for kind. */
 static __inline int WkVerCapIsLevel(unsigned kind, unsigned long value)
 {
-    if (kind == WKVC_WDM) return value == 0x100UL || value == 0x105UL || value == 0x110UL ||
-        value == 0x120UL || value == 0x600UL;
-    return value == 0x500UL || value == 0x501UL || value == 0x600UL ||
-        value == 0x601UL || value == 0x614UL;
-}
-
-/* The shared NDIS 6 report selection (record 0085, section 3.8a),
- * independent of the NDIS 5 ABI used for registration beneath it. */
-static __inline unsigned WkVerCapNdis6Level(unsigned long value)
-{
-    return value >= 0x600UL && WkVerCapIsLevel(WKVC_NDIS, value) ? (unsigned)value : 0;
+    return kind == WKVC_WDM && (value == 0x100UL || value == 0x105UL || value == 0x110UL ||
+        value == 0x120UL || value == 0x600UL);
 }
 
 /* The level as text, "1.10" and so on; "?" for a value that is no level. */
 static __inline const char *WkVerCapName(unsigned kind, unsigned long level)
 {
     if (!WkVerCapIsLevel(kind, level)) return "?";
-    if (kind == WKVC_WDM) return level == 0x100UL ? "1.0" : level == 0x105UL ? "1.05" : level == 0x110UL ? "1.10" :
+    return level == 0x100UL ? "1.0" : level == 0x105UL ? "1.05" : level == 0x110UL ? "1.10" :
         level == 0x120UL ? "1.20" : "6.00";
-    if (level == 0x500UL) return "5.0";
-    if (level == 0x501UL) return "5.1";
-    return level == 0x600UL ? "6.0" : level == 0x601UL ? "6.1" : "6.20";
 }
 
-/* A SYSTEM.INI value: the level as text (WDM "1.0", "1.05", "1.10", "1.20", "6.00"; NDIS "5.0",
- * "5.1", "6.0", "6.1", "6.20") or the registry number ("0x110"), with blanks
- * round it. 1 and *value for a level of kind, else 0 and *value untouched. */
+/* Accept the displayed WDM level or its hexadecimal registry value. */
 static __inline int WkVerCapParseText(unsigned kind, const char *text, unsigned long *value)
 {
     unsigned long v = 0, candidate;
@@ -80,13 +54,13 @@ static __inline int WkVerCapParseText(unsigned kind, const char *text, unsigned 
         for (i = digits; text[i] == ' ' || text[i] == '\t'; ++i) ;
         if (text[i]) return 0;
     } else {
-        for (candidate = kind == WKVC_WDM ? 0x100UL : 0x500UL; candidate <= (kind == WKVC_WDM ? 0x600UL : 0x614UL);
-             candidate = kind == WKVC_WDM && candidate == 0x120UL ? 0x600UL : candidate + 1) {
+        for (candidate = 0x100UL; candidate <= 0x600UL;
+             candidate = candidate == 0x120UL ? 0x600UL : candidate + 1) {
             const char *name, *p = text;
             if (!WkVerCapIsLevel(kind, candidate)) continue;
             for (name = WkVerCapName(kind, candidate); *name && *p == *name; ++name, ++p) ;
             if (*name) continue;
-            if (kind == WKVC_WDM && candidate == 0x100UL && *p == '0') ++p;
+            if (candidate == 0x100UL && *p == '0') ++p;
             while (*p == ' ' || *p == '\t') ++p;
             if (*p) continue;
             v = candidate;
@@ -126,14 +100,6 @@ static __inline unsigned WkVerCapFromText(unsigned kind, unsigned implemented, c
     if (!text) { *notes = 0; return implemented; }
     ok = WkVerCapParseText(kind, text, &value);
     return WkVerCapApply(kind, implemented, 1, ok ? value : 0UL, notes);
-}
-
-/* NdisGetVersion's UINT for a level of the NDIS kind: the major version in the
- * high word and the minor in the low (0x00050000 for 5.0, 0x00050001 for 5.1),
- * not the compact form used inside the images. */
-static __inline unsigned long WkVerCapNdisApi(unsigned level)
-{
-    return ((unsigned long)(level >> 8) << 16) | (unsigned long)(level & 0xffu);
 }
 
 /* Whether a version asked for, major.minor, is within what is reported. */

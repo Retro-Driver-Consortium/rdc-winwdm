@@ -39,6 +39,7 @@ typedef VOID (FASTCALL *MUTEX_OP)(PFAST_MUTEX);
 typedef BOOLEAN (FASTCALL *MUTEX_TRY)(PFAST_MUTEX);
 typedef VOID (NTAPI *VOID_CALL)(VOID);
 typedef BOOLEAN (NTAPI *BOOLEAN_CALL)(VOID);
+typedef KIRQL (NTAPI *IRQL_CALL)(VOID);
 
 /* Optional exports are looked up so their absence does not prevent the
  * rest of the probe from loading on a legacy kernel. */
@@ -65,18 +66,34 @@ static VOID testMutex(void)
     VOID_CALL enter = (VOID_CALL)FIND("KeEnterGuardedRegion");
     VOID_CALL leave = (VOID_CALL)FIND("KeLeaveGuardedRegion");
     BOOLEAN_CALL disabled = (BOOLEAN_CALL)FIND("KeAreAllApcsDisabled");
-    if (!init) {
-        CHECK(GuardedMutexExports, !acquire && !release && !tryAcquire && !acquireUnsafe &&
-            !releaseUnsafe && !enter && !leave && !disabled);
-        return;
-    }
-    CHECK(GuardedMutexExports, acquire && release && tryAcquire && acquireUnsafe && releaseUnsafe &&
-        enter && leave && disabled);
-    if (!acquire || !release || !tryAcquire || !acquireUnsafe || !releaseUnsafe ||
-        !enter || !leave || !disabled) return;
+    IRQL_CALL currentIrql = (IRQL_CALL)FIND("KeGetCurrentIrql");
+    KIRQL old;
+
+    CHECK(GuardedMutexExports, init && acquire && release && tryAcquire);
+    if (!init || !acquire || !release || !tryAcquire) return;
 
     init(&mutex);
     CHECK(KeInitializeGuardedMutex, mutex.Count == 1);
+    if (!disabled) {
+        CHECK(GuardedRegionExports, !acquireUnsafe && !releaseUnsafe && !enter && !leave);
+        CHECK(KeGetCurrentIrql, currentIrql != NULL);
+        if (!currentIrql) return;
+        old = currentIrql();
+        acquire(&mutex);
+        CHECK(KeAcquireGuardedMutex, mutex.Count == 0 && currentIrql() == APC_LEVEL);
+        release(&mutex);
+        CHECK(KeReleaseGuardedMutex, mutex.Count == 1 && currentIrql() == old);
+        tried = tryAcquire(&mutex);
+        CHECK(KeTryToAcquireGuardedMutex, tried && currentIrql() == APC_LEVEL);
+        if (tried) {
+            release(&mutex);
+            CHECK(GuardedMutexRestoresIrql, currentIrql() == old);
+        }
+        return;
+    }
+
+    CHECK(GuardedRegionExports, acquireUnsafe && releaseUnsafe && enter && leave);
+    if (!acquireUnsafe || !releaseUnsafe || !enter || !leave) return;
     acquire(&mutex);
     CHECK(KeAcquireGuardedMutex, disabled());
     release(&mutex);
@@ -316,13 +333,15 @@ static VOID testRegistration(void)
     ULONGLONG handle = 0;
     PVOID power = NULL;
     GUID id, saved = { 0 }, created = { 0 };
-    BOOLEAN registered, good;
+    BOOLEAN registered, removed, good;
     NTSTATUS status;
     registered = CALL(KeRegisterBugCheckReasonCallback, BOOLEAN (NTAPI *)(BUGCHECK_RECORD_7 *, BUGCHECK_CB, ULONG, PUCHAR))
         (&record, bugCheck, 2, component);       /* KbCallbackSecondaryDumpData */
-    CHECK(KeRegisterBugCheckReasonCallback, registered);
-    CHECK(KeDeregisterBugCheckReasonCallback, registered &&
-        CALL(KeDeregisterBugCheckReasonCallback, BOOLEAN (NTAPI *)(BUGCHECK_RECORD_7 *))(&record));
+    CHECK(KeRegisterBugCheckReasonCallback, registered && record.State == 1 &&
+        record.Routine == (PVOID)bugCheck && record.Component == component && record.Reason == 2);
+    removed = registered &&
+        CALL(KeDeregisterBugCheckReasonCallback, BOOLEAN (NTAPI *)(BUGCHECK_RECORD_7 *))(&record);
+    CHECK(KeDeregisterBugCheckReasonCallback, removed && !record.State);
     status = CALL(PoRegisterPowerSettingCallback, POWER_REGISTER)(NULL, &acGuid, powerChanged, &ac, &power);
     check("PoRegisterPowerSettingCallback", status == STATUS_SUCCESS && (!power || ac.Calls != 1 || !ac.Ac) ? STATUS_UNSUCCESSFUL : status);
     CHECK_STATUS(PoUnregisterPowerSettingCallback, power ? CALL(PoUnregisterPowerSettingCallback, POWER_UNREGISTER)(power)

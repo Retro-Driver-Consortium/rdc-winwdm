@@ -1,2 +1,2 @@
 <!-- note to task 7.9-R -->
-  Owed, on the v1.3 kit: the Intel 4965AGN on Windows Me through the converted INF and Have Disk with no hand edit (record 0111, rules W19 and W22; docs/using/ndis.md, the 4965AGN example): what Device Manager's Driver File Details show for the adopted adapter, the "working properly" state, the DHCP lease and pings (step 7). The converter's output for the real package is host-checked only. Also owed: the RTL8157 converted from Realtek's 7.61.20 package with its commented-out line enabled by the converter (rule S10) and installed with Have Disk on 98 SE and Me.
+  The networking follow-up was superseded when networking was removed (record 0172).

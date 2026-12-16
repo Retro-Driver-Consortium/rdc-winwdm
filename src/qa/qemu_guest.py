@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -12,19 +13,46 @@ def info(path, env):
     return json.loads(result)
 
 
+FLOPPY_CLUSTER_SIZE = 512
+# A 1440 KiB FAT12 floppy has 2847 data sectors after the FATs and root directory.
+FLOPPY_DATA_CLUSTERS = 2847
+SHORT_NAME_CHARS = r"[A-Z0-9!#$%&'()@^_`{}~-]"
+SHORT_NAME = re.compile(rf"{SHORT_NAME_CHARS}{{1,8}}(?:\.{SHORT_NAME_CHARS}{{1,3}})?")
+
+
+def floppy_clusters(folder):
+    """Count FAT12 data clusters for a directory copied below the floppy root."""
+    entries = 2  # . and ..
+    clusters = 0
+    for path in folder.iterdir():
+        entries += 1
+        if not SHORT_NAME.fullmatch(path.name):
+            # Reserve long-name entries wherever a plain uppercase 8.3 entry
+            # may not be enough. Each long-name entry holds 13 UTF-16 units.
+            units = len(path.name.encode("utf-16-le", errors="surrogatepass")) // 2
+            entries += (units + 12) // 13
+        if path.is_dir():
+            clusters += floppy_clusters(path)
+        else:
+            size = path.stat().st_size
+            clusters += (size + FLOPPY_CLUSTER_SIZE - 1) // FLOPPY_CLUSTER_SIZE
+    entries_per_cluster = FLOPPY_CLUSTER_SIZE // 32
+    return clusters + (entries + entries_per_cluster - 1) // entries_per_cluster
+
+
 def make_test_media(build, edition, image, parser):
-    """A 1.44 MB FAT floppy holding the edition's folder (and the driver host's files beside NT3), made with mtools."""
-    folders = [build / edition]
-    if not folders[0].is_dir():
-        parser.error("%s is not built: run make package in src, or name a floppy image with --media" % folders[0])
+    """A 1.44 MB FAT floppy holding the build's edition folder, made with mtools."""
+    folder = build / edition
+    if not folder.is_dir():
+        parser.error("%s is not built: run make package in src, or name a floppy image with --media" % folder)
+    if edition == "NT3":
+        clusters = floppy_clusters(folder)
+        if clusters > FLOPPY_DATA_CLUSTERS:
+            parser.error("%s exceeds the 1.44 MB floppy capacity (%d clusters); use --media" % (folder, clusters))
     if image.exists():
         image.unlink()
     subprocess.check_call(["mformat", "-C", "-i", str(image), "-f", "1440", "-v", "WDMKIT", "::"])
-    subprocess.check_call(["mcopy", "-s", "-i", str(image), str(folders[0]), "::"])
-    if edition == "NT3":
-        subprocess.check_call(["mmd", "-i", str(image), "::HOST"])
-        for name in ("WDMHOST.SYS", "HOSTCTL.EXE", "WDMWAVE.DLL", "WAVETEST.EXE"):
-            subprocess.check_call(["mcopy", "-i", str(image), str(build / name), "::HOST"])
+    subprocess.check_call(["mcopy", "-s", "-i", str(image), str(folder), "::"])
     return image
 
 
@@ -37,7 +65,9 @@ def main():
     parser.add_argument("overlay", type=Path, help="create once, reuse after reboot")
     project = Path(__file__).resolve().parents[2]
     parser.add_argument("--media", type=Path, help="a floppy image of your own to attach instead of the test floppy")
-    parser.add_argument("--edition", choices=("WIN3", "NT3", "DESKTOP"),
+    editions = {"win3": "WIN3", "win95": "setup/95", "win98": "setup/98-me", "win98fe": "setup/98-me",
+                "nt31": "NT3", "nt35": "NT3", "nt351": "NT3", "nt4": "setup/nt4"}
+    parser.add_argument("--edition", choices=tuple(dict.fromkeys(editions.values())),
                         help="the edition folder of src/build to put on the test floppy; default: the system's own")
     parser.add_argument("--boot-floppy", type=Path, help="optional raw DOS boot floppy in A:")
     parser.add_argument("--chs", nargs=3, metavar=("CYLS", "HEADS", "SECS"), type=int,
@@ -64,7 +94,7 @@ def main():
         media = args.media.resolve(strict=True)
     else:
         # The kit is shipped as plain files (question 133); this floppy only carries them into the guest.
-        edition = args.edition or {"win3": "WIN3", "nt31": "NT3", "nt35": "NT3", "nt351": "NT3"}.get(args.system, "DESKTOP")
+        edition = args.edition or editions[args.system]
         overlay_path = args.overlay.resolve()
         image = overlay_path.with_name(overlay_path.name + ".kit.img")
         # The test floppy is deleted and made again: never a disk the guest or the launch names.

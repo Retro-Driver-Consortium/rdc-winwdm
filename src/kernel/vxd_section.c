@@ -8,6 +8,228 @@
 #define SECTION_COMMIT 0x08000000UL
 #define SECTION_READWRITE 4
 
+/* ntstatus.h names missing from some DDK and host test headers. */
+#ifndef STATUS_INVALID_HANDLE
+#define STATUS_INVALID_HANDLE ((NTSTATUS)0xc0000008L)
+#endif
+#ifndef STATUS_NO_MEMORY
+#define STATUS_NO_MEMORY ((NTSTATUS)0xc0000017L)
+#endif
+#ifndef STATUS_CONFLICTING_ADDRESSES
+#define STATUS_CONFLICTING_ADDRESSES ((NTSTATUS)0xc0000018L)
+#endif
+#ifndef STATUS_UNABLE_TO_FREE_VM
+#define STATUS_UNABLE_TO_FREE_VM ((NTSTATUS)0xc000001aL)
+#endif
+#ifndef STATUS_INVALID_PAGE_PROTECTION
+#define STATUS_INVALID_PAGE_PROTECTION ((NTSTATUS)0xc0000045L)
+#endif
+#ifndef STATUS_FREE_VM_NOT_AT_BASE
+#define STATUS_FREE_VM_NOT_AT_BASE ((NTSTATUS)0xc000009fL)
+#endif
+
+#ifndef STATUS_MEMORY_NOT_ALLOCATED
+#define STATUS_MEMORY_NOT_ALLOCATED ((NTSTATUS)0xc00000a0L)
+#endif
+#ifndef STATUS_INVALID_PARAMETER_3
+#define STATUS_INVALID_PARAMETER_3 ((NTSTATUS)0xc00000f1L)
+#endif
+#ifndef STATUS_INVALID_PARAMETER_4
+#define STATUS_INVALID_PARAMETER_4 ((NTSTATUS)0xc00000f2L)
+#endif
+#ifndef STATUS_INVALID_PARAMETER_5
+#define STATUS_INVALID_PARAMETER_5 ((NTSTATUS)0xc00000f3L)
+#endif
+
+#ifndef NtCurrentProcess
+#define NtCurrentProcess() ((HANDLE)(ULONG_PTR)-1)
+#endif
+
+#define VM_COMMIT 0x1000UL
+#define VM_RESERVE 0x2000UL
+#define VM_DECOMMIT 0x4000UL
+#define VM_RELEASE 0x8000UL
+#define VM_RESET 0x80000UL
+#define VM_TOP_DOWN 0x100000UL
+#define VM_WRITE_WATCH 0x200000UL
+#define VM_PHYSICAL 0x400000UL
+#define VM_LARGE_PAGES 0x20000000UL
+#define VM_UNSUPPORTED_ALLOC (VM_RESET | VM_WRITE_WATCH | VM_PHYSICAL | VM_LARGE_PAGES)
+#define VM_NOACCESS 1
+#define VM_READONLY 2
+#define VM_READWRITE 4
+#define VM_EXECUTE_READ 0x20
+#define VM_EXECUTE_READWRITE 0x40
+
+typedef struct WK_VM_REGION {
+    struct WK_VM_REGION *Next;
+    PVOID Base;
+    ULONG Pages;
+    ULONG Handle;
+    ULONG Generation;
+} WK_VM_REGION;
+
+static WK_VM_REGION *regions;
+static ULONG regionGeneration;
+
+/* Called with interrupts masked so that the returned link stays valid. */
+static WK_VM_REGION **findRegion(PVOID base)
+{
+    WK_VM_REGION **link;
+
+    for (link = &regions; *link; link = &(*link)->Next)
+        if ((ULONG_PTR)base - (ULONG_PTR)(*link)->Base < (*link)->Pages * SECTION_PAGE)
+            return link;
+    return NULL;
+}
+
+/* Bound the unrounded request first, so neither rounding nor a wrapped
+ * end address can take the request past the region. */
+static BOOLEAN roundRegionRange(WK_VM_REGION *region, PVOID *base, PSIZE_T bytes)
+{
+    ULONG_PTR offset = (ULONG_PTR)*base - (ULONG_PTR)region->Base;
+    ULONG_PTR leading = offset & (SECTION_PAGE - 1);
+
+    if (*bytes > region->Pages * SECTION_PAGE - offset) return FALSE;
+    *base = (PUCHAR)region->Base + offset - leading;
+    *bytes = (*bytes + leading + SECTION_PAGE - 1) & ~((SIZE_T)SECTION_PAGE - 1);
+    return TRUE;
+}
+
+/* WDK ZwAllocateVirtualMemory, BaseAddress, RegionSize, AllocationType
+ * and Protect. The VMM system arena has one address space, and its
+ * pages are always writable and executable. A reservation here commits
+ * the entire region up front, so an explicit commit just returns the
+ * page range. Pages are zeroed when the region is first allocated. */
+static NTSTATUS NTAPI allocateVirtualMemory(HANDLE process, PVOID *base, ULONG_PTR zeroBits,
+    PSIZE_T bytes, ULONG allocationType, ULONG protect)
+{
+    WK_VM_REGION **link, *region;
+    PVOID linear;
+    ULONG pages, handle, token;
+    BOOLEAN fits;
+
+    if (WkIrql != PASSIVE_LEVEL) return STATUS_INVALID_PARAMETER;
+    if (!base || !bytes) return STATUS_INVALID_PARAMETER;
+    if (zeroBits > 21) return STATUS_INVALID_PARAMETER_3;
+    if (zeroBits) return STATUS_NOT_SUPPORTED;
+    if (allocationType & ~(VM_COMMIT | VM_RESERVE | VM_TOP_DOWN | VM_UNSUPPORTED_ALLOC))
+        return STATUS_INVALID_PARAMETER_5;
+    if (allocationType & VM_UNSUPPORTED_ALLOC) return STATUS_NOT_SUPPORTED;
+    if (!(allocationType & (VM_COMMIT | VM_RESERVE))) return STATUS_INVALID_PARAMETER_5;
+    if (protect != VM_READONLY && protect != VM_READWRITE &&
+        protect != VM_EXECUTE_READ && protect != VM_EXECUTE_READWRITE &&
+        !(protect == VM_NOACCESS && !(allocationType & VM_COMMIT)))
+        return STATUS_INVALID_PAGE_PROTECTION;
+    if (!*bytes) return STATUS_INVALID_PARAMETER_4;
+    if (process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+    if (*bytes > SECTION_LIMIT) return STATUS_NO_MEMORY;
+
+    if (*base) {
+        if (allocationType & VM_RESERVE) return STATUS_CONFLICTING_ADDRESSES;
+        token = WkPlatDisable();
+        link = findRegion(*base);
+        fits = link && roundRegionRange(*link, base, bytes);
+        WkPlatRestore(token);
+        return fits ? STATUS_SUCCESS : STATUS_CONFLICTING_ADDRESSES;
+    }
+
+    /* Subtract first to avoid overflow in the round-up; the limit bounds
+     * the resulting page count and its conversion back to bytes. */
+    pages = (ULONG)((*bytes - 1) / SECTION_PAGE + 1);
+    linear = WkPlatAllocateRegion(pages, &handle);
+    if (!linear) return STATUS_NO_MEMORY;
+    region = WkPoolAllocate(sizeof(*region));
+    if (!region) {
+        WkPlatFreePages(handle);
+        return STATUS_NO_MEMORY;
+    }
+    region->Base = linear;
+    region->Pages = pages;
+    region->Handle = handle;
+    token = WkPlatDisable();
+    region->Generation = ++regionGeneration;
+    region->Next = regions;
+    regions = region;
+    WkPlatRestore(token);
+    *base = linear;
+    *bytes = pages * SECTION_PAGE;
+    return STATUS_SUCCESS;
+}
+
+/* WDK ZwFreeVirtualMemory, BaseAddress, RegionSize and FreeType.
+ * Decommit clears the range so a later commit sees zeroed pages. VMM's
+ * fixed system pages cannot fault on access to a decommitted range. */
+static NTSTATUS NTAPI freeVirtualMemory(HANDLE process, PVOID *base, PSIZE_T bytes, ULONG freeType)
+{
+    WK_VM_REGION **link, *region;
+    ULONG_PTR pageAddress = 0;
+    SIZE_T remaining = 0;
+    ULONG_PTR regionAddress = 0;
+    ULONG generation = 0;
+    ULONG token;
+    NTSTATUS status = STATUS_SUCCESS;
+
+    if (WkIrql != PASSIVE_LEVEL) return STATUS_INVALID_PARAMETER;
+    if (!base || !bytes) return STATUS_INVALID_PARAMETER;
+    if (freeType != VM_RELEASE && freeType != VM_DECOMMIT) return STATUS_INVALID_PARAMETER_4;
+    if (process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+
+    token = WkPlatDisable();
+    link = findRegion(*base);
+    region = link ? *link : NULL;
+    if (!region)
+        status = STATUS_MEMORY_NOT_ALLOCATED;
+    else if (!*bytes && *base != region->Base)
+        status = STATUS_FREE_VM_NOT_AT_BASE;
+    else if (*bytes && freeType == VM_RELEASE) {
+        SIZE_T whole = region->Pages * SECTION_PAGE;
+
+        /* A size in the last page rounds to the whole region. Reject
+         * other ranges before changing the caller's arguments. */
+        if (*base != region->Base || *bytes > whole || *bytes <= whole - SECTION_PAGE)
+            status = STATUS_UNABLE_TO_FREE_VM;
+    } else if (*bytes && !roundRegionRange(region, base, bytes))
+        status = STATUS_UNABLE_TO_FREE_VM;
+    if (status == STATUS_SUCCESS) {
+        if (!*bytes || freeType == VM_RELEASE) *bytes = region->Pages * SECTION_PAGE;
+        if (freeType == VM_RELEASE) {
+            *base = region->Base;
+            *link = region->Next;
+        } else {
+            pageAddress = (ULONG_PTR)*base;
+            remaining = *bytes;
+            regionAddress = (ULONG_PTR)region;
+            generation = region->Generation;
+        }
+    }
+    WkPlatRestore(token);
+
+    if (status == STATUS_SUCCESS && freeType == VM_RELEASE) {
+        WkPlatFreePages(region->Handle);
+        WkPoolFree(region);
+    }
+
+    /* Let interrupts run between pages even for a large range. Recheck
+     * ownership under the mask in case a release ran in the gap. */
+    for (; remaining; pageAddress += SECTION_PAGE, remaining -= SECTION_PAGE) {
+        PULONG word;
+        SIZE_T count = SECTION_PAGE / sizeof(*word);
+
+        token = WkPlatDisable();
+        link = findRegion((PVOID)pageAddress);
+        if (!link || (ULONG_PTR)*link != regionAddress || (*link)->Generation != generation) {
+            WkPlatRestore(token);
+            break;
+        }
+        word = (PULONG)pageAddress;
+        while (count--)
+            *word++ = 0;
+        WkPlatRestore(token);
+    }
+    return status;
+}
+
 typedef struct WK_SECTION {
     struct WK_SECTION *Next;
     ULONG Count;
@@ -156,5 +378,7 @@ const WK_EXPORT WkSectionExports[] = {
     { "MmUnmapViewInSystemSpace", (PVOID)unmapSystem },
     { "MmMapViewInSessionSpace", (PVOID)mapSession },
     { "MmUnmapViewInSessionSpace", (PVOID)unmapSession },
+    { "ZwAllocateVirtualMemory", (PVOID)allocateVirtualMemory },
+    { "ZwFreeVirtualMemory", (PVOID)freeVirtualMemory },
     { NULL, NULL }
 };

@@ -9,17 +9,24 @@ typedef struct { unsigned value; const char *version, *label; } WK_SETUP_LEVEL;
 #include "setup_level_data.h"
 
 typedef struct {
-    const char *native, *wdmStates, *ndisStates;
-    unsigned wdmDefault, ndisDefault;
+    const char *native, *wdmStates;
+    unsigned wdmDefault;
 } WK_SETUP_POLICY;
 
 #define WK_SETUP_ROW(system) { WK_NATIVE_##system, WK_WDM_STATES_##system, \
-                               WK_NDIS_STATES_##system, WK_DEFAULT_WDM_##system, \
-                               WK_DEFAULT_NDIS_##system }
+                               WK_DEFAULT_WDM_##system }
 
 static __inline int WkSetupIsNt4(unsigned long version)
 {
     return (version & 0x8000ffffUL) == 4;
+}
+
+static __inline int WkSetupNtWizardSupported(unsigned long version)
+{
+    /* GetVersion sets bit 31 for both Win32s and Windows 9x. */
+    unsigned long system = version & 0x8000ffffUL;
+    return system == 0x0a03UL || system == 0x3203UL ||
+           system == 0x3303UL || WkSetupIsNt4(version);
 }
 
 static __inline const WK_SETUP_POLICY *WkSetupNtPolicy(unsigned long version,
@@ -32,8 +39,8 @@ static __inline const WK_SETUP_POLICY *WkSetupNtPolicy(unsigned long version,
     const char *prefix = "Service Pack ";
     unsigned pack = 0;
     /* The legacy wizard has no native-machine probe or WKS600 staging. */
-    static const WK_SETUP_POLICY later = { WK_NATIVE_WIN2000, "GGOAG", WK_NDIS_STATES_WIN2000,
-                                            WK_DEFAULT_WDM_WIN2000, WK_DEFAULT_NDIS_WIN2000 };
+    static const WK_SETUP_POLICY later = { WK_NATIVE_WIN2000, "GGOAG",
+                                            WK_DEFAULT_WDM_WIN2000 };
     if ((version & 0x8000ffffUL) == 5) return &win2000;
     if (!(version & 0x80000000UL) && (version & 0xffUL) >= 5) return &later;
     if (!WkSetupIsNt4(version)) return &nt3;
@@ -48,21 +55,15 @@ static __inline const WK_SETUP_POLICY *WkSetupNtPolicy(unsigned long version,
 #undef WK_SETUP_ROW
 
 #define WK_WDM_CHOICES (sizeof(setupWdm)/sizeof(setupWdm[0]))
-#define WK_NDIS_CHOICES (sizeof(setupNdis)/sizeof(setupNdis[0]))
 
 typedef struct {
-    unsigned wdm, ndis;
-    int silent, approximate, network, wireless, removeNetwork, removeWireless;
+    unsigned wdm;
+    int silent, approximate;
 } WK_SETUP_CHOICES;
 
 static __inline int WkSetupAllowed(char state, int optIn)
 {
     return state == 'O' || (state == 'A' && optIn);
-}
-
-static __inline int WkSetupWpaOffered(const WK_SETUP_POLICY *policy)
-{
-    return WkSetupAllowed(policy->ndisStates[0], 0) || WkSetupAllowed(policy->ndisStates[1], 0);
 }
 
 static __inline int WkSetupToken(const char *arg, const char *text)
@@ -90,18 +91,17 @@ static __inline unsigned WkSetupLevel(const char *arg, const WK_SETUP_LEVEL *opt
 }
 
 /* WinMain receives the arguments without the executable name. Resolve
- * levels after the component switches so their order is immaterial. */
-static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices, int haveNdis,
+ * levels after the approximate switch so their order is immaterial. */
+static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices,
                                  const WK_SETUP_POLICY *policy)
 {
     const char *end;
-    char arg[32], wdm[32], ndis[32];
+    char arg[32], wdm[32];
     unsigned n, i;
     int valid = 1;
-    choices->wdm = choices->ndis = 0;
-    choices->silent = choices->approximate = choices->network = 0;
-    choices->wireless = choices->removeNetwork = choices->removeWireless = 0;
-    wdm[0] = ndis[0] = 0;
+    choices->wdm = 0;
+    choices->silent = choices->approximate = 0;
+    wdm[0] = 0;
     /* Even on error, find a trailing /S before the caller reports it. */
     while (*cmd) {
         if (*cmd == ' ' || *cmd == '\t') { ++cmd; continue; }
@@ -115,14 +115,8 @@ static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices, int
         arg[n] = 0;
         if (WkSetupToken(arg, "/S") && n == 2) choices->silent = 1;
         else if (WkSetupToken(arg, "/WDM120") && n == 7) choices->approximate = 1;
-        else if (WkSetupToken(arg, "/NDIS") && n == 5 && haveNdis) choices->network = 1;
-        else if (WkSetupToken(arg, "/WPA") && n == 4 && haveNdis) choices->wireless = 1;
-        else if (WkSetupToken(arg, "/REMOVE-NDIS") && n == 12 && haveNdis) choices->removeNetwork = 1;
-        else if (WkSetupToken(arg, "/REMOVE-WPA") && n == 11 && haveNdis) choices->removeWireless = 1;
         else if (WkSetupToken(arg, "/WDM=") && n > 5 && !wdm[0]) {
             for (i = 5; i <= n; ++i) wdm[i - 5] = arg[i];
-        } else if (WkSetupToken(arg, "/NDISLEVEL=") && n > 11 && !ndis[0]) {
-            for (i = 11; i <= n; ++i) ndis[i - 11] = arg[i];
         } else valid = 0;
     }
     if (!valid) return 0;
@@ -131,12 +125,7 @@ static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices, int
                                     policy->wdmStates, choices->approximate);
         if (!choices->wdm) return 0;
     }
-    if (ndis[0]) {
-        choices->ndis = WkSetupLevel(ndis, setupNdis, WK_NDIS_CHOICES, policy->ndisStates, 0);
-        if (!choices->ndis) return 0;
-    }
-    return !(choices->removeNetwork && (choices->network || choices->wireless || choices->ndis)) &&
-           !(choices->removeWireless && choices->wireless);
+    return 1;
 }
 
 /* WDM 6.00 is the opt-in value 2 with no WdmMaxLevel. An explicit 6.00 in
@@ -147,15 +136,5 @@ static __inline int WkSetupWdmRepair(int maintenance, int explicitWdm, unsigned 
                                      unsigned currentApproximate, unsigned ceiling)
 {
     return maintenance && explicitWdm && wdm == 0x600 && currentApproximate == 2 && ceiling != 0;
-}
-
-static __inline int WkSetupComponents(WK_SETUP_CHOICES *choices, int maintenance,
-                                      int installedNdis, int installedWpa, int haveWpa)
-{
-    if ((!maintenance && (choices->removeNetwork || choices->removeWireless)) ||
-        (!haveWpa && (choices->wireless || choices->removeWireless))) return 0;
-    if (installedNdis && !choices->removeNetwork) choices->network = 1;
-    if (installedWpa && !choices->removeWireless && choices->network) choices->wireless = 1;
-    return (!choices->wireless && !choices->ndis) || choices->network;
 }
 #endif

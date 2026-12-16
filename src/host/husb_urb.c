@@ -303,7 +303,7 @@ static VOID publishPipes(WH_USBDEV *u, PUSBD_INTERFACE_INFORMATION info)
     for (i = 0; i < count; ++i) {
         PUSBD_PIPE_INFORMATION pipe = &info->Pipes[i];
         ULONG slot = WhIsoEndpoint(pipe->EndpointAddress);
-        ULONG serial = (ULONG)WK_ADD_FETCH(&pipeSequence, 1);
+        ULONG serial = (ULONG)WhInterlockedAdd(&pipeSequence, 1);
         ULONG token = 0x80000000UL | (serial << 5) | slot;
         WH_USB_PIPE *selected = &selection[slot];
         selected->Interface = number;

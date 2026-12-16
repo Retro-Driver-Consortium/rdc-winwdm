@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "infconv/infconv_core.h"
-#include "../include/wkn6imports.h"
 #include "../rt/rtsha256.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,9 +27,6 @@ typedef struct {
     int dir;
 } Item;
 
-#define WKN6_FIXTURE_LOADER "W6E6P6U6.SYS"
-#define WKN6_FIXTURE_SERVICE "rdcwkn6_c24378c616ed078a6b9cf73f8c8ef22c_a5f72ce30d0bbc7f"
-
 typedef struct {
     Item files[256];
     size_t count;
@@ -40,10 +36,6 @@ typedef struct {
     int x64;
     unsigned long build;
     int system_calls, export_calls, write_limit, details, cyrillic;
-    unsigned char loader[1536];
-    int no_driver, driver_result, driver_reads, driver_releases;
-    int installed_loader, check_image_user, image_user_calls, write_calls;
-    const char *image_owner;
     /* A folder replaced by a link the moment the run creates it: from then
      * on link_from names link_to, as a junction would. */
     const char *link_from, *link_to;
@@ -183,37 +175,10 @@ static int read_file(void *ctx, const char *path, const unsigned char **p, size_
     return 1;
 }
 
-static int read_driver(void *ctx, const char *leaf, const unsigned char **p, size_t *n)
-{
-    Fs *fs = ctx;
-    if (!p) {
-        CHECK("WKN6 checks the generated leaf in the drivers folder",
-              !n && !strcmp(leaf, WKN6_FIXTURE_LOADER));
-        return fs->installed_loader;
-    }
-    CHECK("WKN6 asks for the system loader", !strcmp(leaf, "WKN6.SYS"));
-    ++fs->driver_reads;
-    if (fs->driver_result == 1) {
-        *p = fs->loader;
-        *n = sizeof(fs->loader);
-    }
-    return fs->driver_result;
-}
-
-static int image_user(void *ctx, const char *leaf, const char *service)
-{
-    Fs *fs = ctx;
-    ++fs->image_user_calls;
-    CHECK("WKN6 checks ownership of the generated loader for the generated service",
-          !strcmp(leaf, WKN6_FIXTURE_LOADER) && !strcmp(service, WKN6_FIXTURE_SERVICE));
-    return fs->image_owner ? strcmp(fs->image_owner, service) != 0 : -1;
-}
-
 static void release(void *ctx, const unsigned char *p)
 {
-    Fs *fs = ctx;
-    if (p == fs->loader)
-        ++fs->driver_releases;
+    (void)ctx;
+    (void)p;
 }
 
 static int write_file(void *ctx, const char *path, const void *p, size_t n)
@@ -223,7 +188,6 @@ static int write_file(void *ctx, const char *path, const void *p, size_t n)
     /* The limit stands for a failing disk under the package, not the log. */
     int log = length >= 11 && !strcmp(path + length - 11, "INFCONV.LOG");
     char buf[512];
-    ++fs->write_calls;
     if (fs->swap_on_write && !fs->linked && !fs->link_held && under(fs->link_from, path)) {
         if (!find(fs, fs->link_to))
             item(fs, fs->link_to, NULL, 0);
@@ -487,8 +451,6 @@ static int run(Fs *fs, const InfConvCatalog *cat, char **missing,
     io.unicode = fs->cyrillic ? unicode : NULL;
     io.pin = fs->no_pin ? NULL : pin;
     io.unpin = fs->no_pin ? NULL : unpin;
-    io.driver = fs->no_driver ? NULL : read_driver;
-    io.image_user = fs->check_image_user ? image_user : NULL;
     return InfConvRun(argc, argv, &io, missing);
 }
 
@@ -1040,7 +1002,7 @@ static void exact_rewrite(void)
         "This target warns about the unsigned package and installs if accepted." N
         "I7 Names looked up at run time are not checked." N
         "INF: dev.inf" N "S2/S3 models: Models" N
-        "W11 [Install] *IfType=6 -> dropped | target setup route" N
+        "W11 [Install] *IfType=6 -> dropped | keyword unknown to Windows before Vista" N
         "W7 [Install] Include=machine.inf -> dropped | system INF sections on target" N
         "W7 [Install] Needs=PciASPMOptOut -> dropped | system INF sections on target" N
         "W2 [Version] Signature=\"$CHICAGO$\" -> Signature = \"$Windows NT$\" | NT INF signature" N
@@ -1110,15 +1072,22 @@ static void rewriting(void)
         CHECK("W conversion writes", target(&fs, s, "x86") != 2);
         CHECK("W4 DriverVer kept", strstr(inf(&fs), "DriverVer=%FixtureVersion%"));
         CHECK("W5 directory mapping", strstr(inf(&fs), "%12%\\file") && !strstr(inf(&fs), "%13%"));
-        CHECK("W12 keywords and params retained", strstr(inf(&fs), "*SpeedDuplex") &&
+        CHECK("Unrecognized registry values retained", strstr(inf(&fs), "*SpeedDuplex") &&
               strstr(inf(&fs), "Ndi\\params\\JumboPacket"));
-        CHECK("W18 catalog kept and reported", find(&fs, "/out/good.cat") &&
-              !find(&fs, "/out/wrong.cat") && strstr(report(&fs), "catalog no longer matches"));
+        if (i == 1 || i == 2) {
+            CHECK("W18 catalogs dropped and reported on 9x", !strstr(inf(&fs), "CatalogFile") &&
+                  !find(&fs, "/out/good.cat") && !find(&fs, "/out/wrong.cat") &&
+                  occurrences(report(&fs), "W18 catalog dropped: the 9x setup engine asks for it and checks no signature" N) == 2);
+        } else {
+            CHECK("W18 applicable catalog kept and reported on NT", strstr(inf(&fs), "CatalogFile=good.cat" N) &&
+                  find(&fs, "/out/good.cat") && !strstr(inf(&fs), "CatalogFile.NTamd64") &&
+                  !find(&fs, "/out/wrong.cat") && strstr(report(&fs), "catalog no longer matches"));
+        }
         CHECK("W13 recent directives dropped", !strstr(inf(&fs), "FeatureScore=") &&
               !strstr(inf(&fs), "[I.NT.Components]") && !strstr(inf(&fs), "[I.NT.Software]") &&
               !strstr(inf(&fs), "AddEventProvider=") && !strstr(inf(&fs), "[I.NT.Filters]"));
         if (i < 6) {
-            CHECK("W3 lockdown and W11 NDIS metadata dropped",
+            CHECK("W3 lockdown and W11 pre-Vista keywords dropped",
                   !strstr(inf(&fs), "PnpLockdown") && !strstr(inf(&fs), "*IfType") &&
                   !strstr(inf(&fs), "*PhysicalMediaType") && !strstr(inf(&fs), "AddProperty"));
             CHECK("W14 KMDF omissions", !strstr(inf(&fs), "KmdfService") &&
@@ -1138,26 +1107,22 @@ static void rewriting(void)
                   strstr(inf(&fs), "\"$CHICAGO$\"") && !strstr(inf(&fs), "BusType=") &&
                   !strstr(inf(&fs), "[I.Services]") && !strstr(inf(&fs), "[I.HW]") &&
                   !strstr(inf(&fs), "[I.Interfaces]") && !strstr(inf(&fs), "[I.CoInstallers]"));
-            CHECK("W6 legacy destination", strstr(inf(&fs), i == 1 ?
-                  "DefaultDestDir = 10,system32\\drivers" N : "DefaultDestDir = 11" N));
+            CHECK("W6 legacy destination", strstr(inf(&fs), "DefaultDestDir = 10,system32\\drivers" N));
             CHECK("W10 DWORD, expandable and multi-string",
                   strstr(inf(&fs), "HKR,,Dword,0x00000003,78,56,34,12" N) &&
                   strstr(inf(&fs), "HKR,,Expand,0x00000000,\"%12%\\file\"") &&
                   strstr(inf(&fs), "HKR,,Multi,0x00010000,a,b") && strstr(report(&fs), "multi-string retained"));
-            if (i == 1) {
-                CHECK("W9a Win95 node and class", strstr(inf(&fs), "Class = System") &&
-                      strstr(inf(&fs), "4D36E97D") && strstr(inf(&fs), "DevLoader,,*WDMKIT") &&
-                      strstr(inf(&fs), "NTMPDriver,,driver.sys") && !strstr(inf(&fs), "Ndi\\Interfaces"));
-                CHECK("W9a Win95 keeps the miniport's Ndi Service", strstr(inf(&fs), "HKR,Ndi,Service,0,DeviceSvc") &&
-                      !strstr(inf(&fs), "HKLM,Ndi,Service") && !strstr(inf(&fs), "HKR,Ndi,DeviceID,0,Vendor"));
-            } else {
-                CHECK("W9 W98SE Ethernet loader", strstr(inf(&fs), "DevLoader,,*ndis") &&
-                      strstr(inf(&fs), "DeviceVxDs,,driver.sys") && strstr(inf(&fs), "LogDriverName,,DeviceSvc") && strstr(inf(&fs), "HKR,Ndi,DeviceID,,\"USB\\YES\"") &&
-                      strstr(inf(&fs), "UpperRange,,\"ndis3,ndis4,ndis5\"") &&
-                      strstr(inf(&fs), "Ndi\\Install,ndis5,,") &&
-                      strstr(inf(&fs), dp_name("I", ".INFCONV.Ndi")) &&
-                      strstr(inf(&fs), "WDMAUDIO.Registration" N));
-            }
+            CHECK("W9 the 9x WDM loader preserves the INF's class",
+                  strstr(inf(&fs), "Class=Net" N) && strstr(inf(&fs), "ClassGuid={4D36E972-") &&
+                  strstr(inf(&fs), i == 1 ? "DevLoader,,*WDMKIT" : "DevLoader,,*ntkern") &&
+                  strstr(inf(&fs), "NTMPDriver,,driver.sys") && !strstr(inf(&fs), "DeviceVxDs"));
+            CHECK("W9 leaves the vendor's registry values",
+                  strstr(inf(&fs), "HKR,Ndi,Service,0,DeviceSvc") &&
+                  strstr(inf(&fs), "HKLM,Ndi,Service,0,Absolute") &&
+                  strstr(inf(&fs), "HKR,Ndi,DeviceID,0,Vendor") &&
+                  strstr(inf(&fs), "HKR,Ndi\\Interfaces,LowerRange,0,ethernet"));
+            if (i == 2)
+                CHECK("W7 the 98 SE audio Needs spelling", strstr(inf(&fs), "WDMAUDIO.Registration" N));
         } else {
             CHECK("S7 installed service and event closure", strstr(inf(&fs), "[EventLog]") &&
                   strstr(inf(&fs), "[EventReg]"));
@@ -1179,8 +1144,7 @@ static void rewriting(void)
         "[Two.NT]" N "[Two.NT.Services]" N "AddService = Svc,2,SvcInst" N
         "[SvcInst]" N "ServiceType=1" N "StartType=3" N "ErrorControl=1" N "ServiceBinary=%12%\\svc.sys" N);
     target(&fs, "nt4", "x86");
-    CHECK("W16 steps once per INF", occurrences(report(&fs), "W16 HOSTCTL install Svc svc.sys /inf dev.inf") == 1 &&
-          occurrences(report(&fs), "W16 NDIS: install the WinWDM NDIS component.") == 1);
+    CHECK("W16 steps once per INF", occurrences(report(&fs), "W16 HOSTCTL install Svc svc.sys /inf dev.inf") == 1);
     clear(&fs);
 
     setup(&fs);
@@ -1223,57 +1187,6 @@ static void added_rules(void)
           strstr(inf(&fs), "V = M,NTamd64" N) &&
           strstr(inf(&fs), "[M.NTamd64]" N "Generic = I,HW" N) &&
           strstr(text(&fs, "/out/INFCONV.LOG"), "Windows match M.NT; used M.NT; S2"));
-    clear(&fs);
-}
-
-static void firmware_alias(void)
-{
-    static const char *const systems[] = {"w98se", "me", "w98", "w95", "w2k"};
-    static const char vendor[] =
-        "[Version]" N "Signature=\"$Windows NT$\"" N "Class=Net" N
-        "[Manufacturer]" N "Vendor=Models" N "[Models]" N "Device=Install,USB\\VID_0001" N
-        "[Install.NT]" N "CopyFiles=NT.CopyFiles" N
-        "[DestinationDirs]" N "NT.CopyFiles = 12" N
-        "[SourceDisksFiles]" N "Patch_7662.bin=1" N "FW_7662.bin=1" N
-        "[SourceDisksNames]" N "1=Disk" N
-        "[NT.CopyFiles]" N "Patch_7662.bin,,,2" N "FW_7662.bin,,,2" N;
-    static const char alias[] = "PAT7662.BIN,Patch_7662.bin";
-    const char *firmware_row = strstr(vendor, "FW_7662.bin,,,2" N);
-    char existing[sizeof(vendor) + sizeof(alias) + sizeof(N)];
-    Fs fs;
-    size_t i;
-
-    for (i = 0; i < COUNT(systems); ++i) {
-        setup(&fs);
-        string_file(&fs, "/in/dev.inf", vendor);
-        string_file(&fs, "/in/Patch_7662.bin", "patch");
-        string_file(&fs, "/in/FW_7662.bin", "firmware");
-        CHECK("firmware package converts", target(&fs, systems[i], "x86") == 0);
-        if (i < 2) {
-            CHECK("firmware retains all three system copies",
-                  strstr(inf(&fs), "[NT.CopyFiles]" N
-                         "PATCH_76.BIN,,,2" N "PAT7662.BIN,PATCH_76.BIN" N "FW_7662.bin,,,2" N) &&
-                  strstr(inf(&fs), "[DestinationDirs]" N "NT.CopyFiles = 11" N));
-            CHECK("only the original filenames are needed on the source disk",
-                  find(&fs, "/out/PATCH_76.BIN") && find(&fs, "/out/FW_7662.bin") &&
-                  !find(&fs, "/out/PAT7662.BIN") && occurrences(inf(&fs), "PAT7662.BIN") == 1);
-            CHECK("W24 reported", strstr(report(&fs), "W24"));
-        } else {
-            CHECK("firmware alias is limited to 98 SE and Me", !strstr(inf(&fs), "PAT7662.BIN"));
-        }
-        clear(&fs);
-    }
-
-    sprintf(existing, "%.*s%s" N "%s", (int)(firmware_row - vendor),
-            vendor, alias, firmware_row);
-    setup(&fs);
-    string_file(&fs, "/in/dev.inf", existing);
-    string_file(&fs, "/in/Patch_7662.bin", "patch");
-    string_file(&fs, "/in/FW_7662.bin", "firmware");
-    CHECK("firmware package with an alias converts", target(&fs, "w98se", "x86") == 0);
-    CHECK("existing firmware alias is kept once after the patch row",
-          strstr(inf(&fs), N "PATCH_76.BIN,,,2" N "PAT7662.BIN,PATCH_76.BIN" N) &&
-          occurrences(inf(&fs), "PAT7662.BIN,") == 1);
     clear(&fs);
 }
 
@@ -1418,75 +1331,64 @@ static void image(unsigned char *b, int x64, const char *module,
     }
 }
 
-static int raw_import_visit(void *context, const char *module, const char *name,
-                            unsigned ordinal, unsigned long iat)
+static void network_imports(void)
 {
-    unsigned *seen = context;
-    CHECK("raw import visitor reports the module basename", !strcmp(module, "other.sys"));
-    if ((*seen)++ == 0) {
-        CHECK("raw import visitor reports a named import and its IAT slot",
-              name && !strcmp(name, "NdisMRegisterMiniportDriver") && !ordinal && iat == 0x1080);
-        return 1;
+    static const char input[] =
+        "[Version]" N "Signature=\"$Windows NT$\"" N "Class=Net" N
+        "ClassGuid={4D36E972-E325-11CE-BFC1-08002BE10318}" N
+        "[Manufacturer]" N "Vendor=Models" N "[Models]" N "Device=Install,PCI\\VEN_0001" N
+        "[Install.NT]" N "CopyFiles=@net.sys" N
+        "[Install.NT.Services]" N "AddService=NetDevice,2,Service" N
+        "[Service]" N "ServiceBinary=%12%\\net.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=12" N;
+    static const char *const names[] = {"NdisMRegisterMiniportDriver", "NdisMSetMiniportAttributes"};
+    static const char *const native[] = {"NdisMRegisterMiniport"};
+    static const char *const targets[] = {"w98se", "nt4"};
+    static const char network_note[] =
+        "Network drivers: rdc-winwdm has no NDIS layer; this conversion covers the WDM parts only "
+        "and the adapter is not expected to work." N;
+    unsigned char binary[1536];
+    size_t i;
+    Fs fs;
+
+    image(binary, 0, "ndis.sys", names, COUNT(names), 0);
+    for (i = 0; i < COUNT(targets); ++i) {
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", input);
+        item(&fs, "/in/net.sys", binary, sizeof(binary));
+        CHECK(targets[i], target(&fs, targets[i], "x86") == 1 &&
+              strstr(inf(&fs), "Class=Net" N) && strstr(inf(&fs), "ClassGuid={4D36E972-") &&
+              find(&fs, "/out/net.sys"));
+        CHECK("Network conversion adds no NetDi registration",
+              !strstr(inf(&fs), "HKR,Ndi") && !strstr(inf(&fs), "DeviceVxDs"));
+        if (i == 0)
+            CHECK("98 SE uses the WDM loader and destination",
+                  strstr(inf(&fs), "HKR,,DevLoader,,*ntkern" N) &&
+                  strstr(inf(&fs), "HKR,,NTMPDriver,,net.sys" N) &&
+                  strstr(inf(&fs), "DefaultDestDir = 10,system32\\drivers" N));
+        else
+            CHECK("NT 4.0 retains the service and reports the generic host step",
+                  strstr(inf(&fs), "AddService=NetDevice,2,Service" N) &&
+                  strstr(inf(&fs), "ServiceBinary=%12%\\net.sys" N) &&
+                  strstr(report(&fs), "W16 HOSTCTL install NetDevice net.sys /inf dev.inf" N));
+        CHECK("Network imports missing on the target appear in the summary",
+              strstr(report(&fs), "I8 missing: ndis.sys!NdisMRegisterMiniportDriver" N) &&
+              strstr(report(&fs), "I8 missing: ndis.sys!NdisMSetMiniportAttributes" N) &&
+              strstr(report(&fs), "Missing functions:" N
+                     "ndis.sys!NdisMRegisterMiniportDriver" N "ndis.sys!NdisMSetMiniportAttributes" N));
+        CHECK("Network compatibility note occurs once", occurrences(report(&fs), network_note) == 1);
+        clear(&fs);
     }
-    CHECK("raw import visitor reports a non-NDIS ordinal and its IAT slot",
-          !name && ordinal == 23 && iat == 0x1084);
-    return 0;
-}
 
-static void raw_ndis_imports(void)
-{
-    static const char *const modern[] = {"NdisMRegisterMiniportDriver"};
-    static const char *const legacy[] = {"NdisMRegisterMiniport"};
-    static const char *const mixed[] = {"NdisMRegisterMiniportDriver", "NdisMRegisterMiniport"};
-    static const char *const ordinal[] = {"NdisMRegisterMiniportDriver", "#23"};
-    static const char *const lower[] = {"ndisMRegisterMiniportDriver"};
-    unsigned seen = 0;
-    unsigned char b[1536];
-    unsigned char *delay = b + 0x98 + 96 + 13 * 8;
-
-    image(b, 0, "path\\NDIS.SYS", modern, COUNT(modern), 0);
-    CHECK("raw NDIS 6 classifier accepts a case-insensitive module basename and IAT fallback",
-          Wk6ClassifyRawImports(b, sizeof(b), NULL, NULL) == WK6_IMPORT_NDIS6);
-    put32(b + 0x200, 0x1090);
-    memcpy(b + 0x290, b + 0x280, 8);
-    put32(b + 0x280, 1);
-    CHECK("raw NDIS 6 classifier prefers the original import lookup table",
-          Wk6ClassifyRawImports(b, sizeof(b), NULL, NULL) == WK6_IMPORT_NDIS6);
-    put32(delay, 0x1100);
-    put32(delay + 4, 64);
-    CHECK("raw NDIS 6 classifier accepts an empty delay import table",
-          Wk6ClassifyRawImports(b, sizeof(b), NULL, NULL) == WK6_IMPORT_NDIS6);
-    b[0x320] = 1;
-    CHECK("raw NDIS 6 classifier refuses nonempty delay imports",
-          Wk6ClassifyRawImports(b, sizeof(b), NULL, NULL) == WK6_IMPORT_DELAY);
-    CHECK("raw NDIS 6 classifier refuses a truncated raw section",
-          Wk6ClassifyRawImports(b, sizeof(b) - 1, NULL, NULL) == WK6_IMPORT_MALFORMED);
-    image(b, 0, "ndis.sys", legacy, COUNT(legacy), 0);
-    CHECK("raw NDIS 6 classifier distinguishes legacy registration",
-          Wk6ClassifyRawImports(b, sizeof(b), NULL, NULL) == WK6_IMPORT_LEGACY);
-    image(b, 0, "ndis.sys", mixed, COUNT(mixed), 0);
-    CHECK("raw NDIS 6 classifier refuses mixed registration",
-          Wk6ClassifyRawImports(b, sizeof(b), NULL, NULL) == WK6_IMPORT_MIXED);
-    image(b, 0, "ndis.sys", ordinal, COUNT(ordinal), 0);
-    CHECK("raw NDIS 6 classifier refuses NDIS ordinals",
-          Wk6ClassifyRawImports(b, sizeof(b), NULL, NULL) == WK6_IMPORT_NDIS_ORDINAL);
-    image(b, 0, "ndis.sys", lower, COUNT(lower), 0);
-    CHECK("raw NDIS 6 classifier matches the import name case-sensitively",
-          Wk6ClassifyRawImports(b, sizeof(b), NULL, NULL) == WK6_IMPORT_OTHER);
-    image(b, 0, "other.sys", modern, COUNT(modern), 0);
-    CHECK("raw NDIS 6 classifier ignores registration imports from other providers",
-          Wk6ClassifyRawImports(b, sizeof(b), NULL, NULL) == WK6_IMPORT_OTHER);
-    image(b, 0, "path/other.sys", ordinal, COUNT(ordinal), 0);
-    CHECK("raw NDIS 6 classifier can report route-specific visitor refusal",
-          Wk6ClassifyRawImports(b, sizeof(b), raw_import_visit, &seen) ==
-          WK6_IMPORT_VISITOR_REFUSED && seen == 2);
-    image(b, 1, "ndis.sys", modern, COUNT(modern), 0);
-    CHECK("raw NDIS 6 classifier refuses PE32+",
-          Wk6ClassifyRawImports(b, sizeof(b), NULL, NULL) == WK6_IMPORT_WRONG_ARCH);
-    image(b, 0, "ndis.sys", modern, COUNT(modern), 0);
-    put32(b + 0x98 + 96 + 12, 20);
-    CHECK("raw NDIS 6 classifier requires an import descriptor terminator",
-          Wk6ClassifyRawImports(b, sizeof(b), NULL, NULL) == WK6_IMPORT_MALFORMED);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", input);
+    image(binary, 0, "ndis.sys", native, COUNT(native), 0);
+    item(&fs, "/in/net.sys", binary, sizeof(binary));
+    CHECK("98 SE native NDIS export is available and the network note is informational",
+          target(&fs, "w98se", "x86") == 0 &&
+          strstr(report(&fs), "I2 native: ndis.sys!NdisMRegisterMiniport" N) &&
+          occurrences(report(&fs), network_note) == 1);
+    clear(&fs);
 }
 
 static void imports(void)
@@ -1582,22 +1484,38 @@ static void imports(void)
         clear(&fs);
     }
 
+    image(b, 0, "cng.sys", bcrypt, 1, 0);
+    for (i = 0; i < 3; ++i) {
+        const char *os = i < 2 ? "w95" : "nt4";
+        setup(&fs);
+        if (i < 2) {
+            fs.system = "w95";
+            fs.build = i == 0 ? 950 : 1212;
+        }
+        string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
+        item(&fs, "/in/driver.sys", b, sizeof(b));
+        CHECK("I8 RDCCNG requires the WDM 6.00 level",
+              target(&fs, os, "x86") == 3 &&
+              strstr(report(&fs), "I8 WinWDM option: cng.sys!BCryptEncrypt | WDM 6.00 level" N) &&
+              strstr(fs.console, "I8 WinWDM option required: cng.sys!BCryptEncrypt" N));
+        clear(&fs);
+    }
+
     setup(&fs);
     string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
     image(b, 0, "cng.sys", bcrypt, COUNT(bcrypt), 0);
     item(&fs, "/in/driver.sys", b, sizeof(b));
-    target(&fs, "nt4", "x86");
-    CHECK("I8 Route A CNG uses the import name and identifies the stand-in",
-          strstr(report(&fs), "cng.sys!BCryptEncrypt | NDIS 6.20 level (RDCCNG.SYS)") &&
-          strstr(report(&fs), "missing: cng.sys!BCryptGenRandom"));
+    CHECK("I8 RDCCNG has no BCryptGenRandom export",
+          target(&fs, "nt4", "x86") == 1 &&
+          strstr(report(&fs), "I8 missing: cng.sys!BCryptGenRandom" N));
     clear(&fs);
 
     setup(&fs);
     string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
     item(&fs, "/in/driver.sys", b, sizeof(b));
     target(&fs, "w98se", "x86");
-    CHECK("I8 Route A CNG option is absent on 98 SE",
-          !strstr(report(&fs), "RDCCNG.SYS") && strstr(report(&fs), "not checked: cng.sys!BCryptEncrypt"));
+    CHECK("I8 CNG is unchecked on 98 SE",
+          strstr(report(&fs), "I8 not checked: cng.sys!BCryptEncrypt" N));
     clear(&fs);
 
     setup(&fs);
@@ -1625,6 +1543,208 @@ static void imports(void)
           strstr(report(&fs), "image machine differs from target"));
     clear(&fs);
 }
+
+static void wdm600_import_names(void)
+{
+    const char *const names[] = {
+        "KeRegisterBugCheckReasonCallback", "KeDeregisterBugCheckReasonCallback", "ZwDeviceIoControlFile"
+    };
+    const char *const systems[] = { "nt4", "w95" };
+    unsigned char image_bytes[1536];
+    char line[128];
+    size_t i, j;
+    Fs fs;
+
+    image(image_bytes, 0, "ntoskrnl.exe", names, COUNT(names), 0);
+    for (i = 0; i < COUNT(systems); ++i) {
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@intel.sys" N);
+        item(&fs, "/in/intel.sys", image_bytes, sizeof(image_bytes));
+        CHECK(systems[i], target(&fs, systems[i], "x86") == 3);
+        for (j = 0; j < COUNT(names) - 1; ++j) {
+            sprintf(line, "I8 WinWDM option: ntoskrnl.exe!%s | WDM 6.00 level" N, names[j]);
+            CHECK(names[j], strstr(report(&fs), line));
+        }
+        CHECK(systems[i], occurrences(report(&fs), "I8 missing:") == 0);
+        CHECK(names[2], strstr(report(&fs), i == 0 ?
+              "I2 native: ntoskrnl.exe!ZwDeviceIoControlFile" N :
+              "I8 WinWDM option: ntoskrnl.exe!ZwDeviceIoControlFile | WDM 6.00 level" N));
+        clear(&fs);
+    }
+}
+
+static void module_imports(unsigned char *b, int x64, const char *module,
+                           const char *const *names, size_t n)
+{
+    unsigned char *dir = b + 0x98 + (x64 ? 112 : 96);
+    size_t i, pos = 0x480, width = x64 ? 8 : 4;
+    put32(dir + 12, 60);
+    put32(b + 0x214 + 12, 0x1060);
+    put32(b + 0x214 + 16, 0x10c0);
+    strcpy((char *)b + 0x260, module);
+    for (i = 0; i < n; ++i) {
+        put32(b + 0x2c0 + width * i, (unsigned long)(pos - 0x200 + 0x1000));
+        strcpy((char *)b + pos + 2, names[i]);
+        pos += strlen(names[i]) + 3;
+    }
+}
+
+static void athr_import_names(void)
+{
+    const char *const kernel_names[] = {
+        "_allshl", "_allmul", "_aulldiv", "_aullshr", "_aullrem", "_chkstk",
+        "KeInitializeGuardedMutex", "KeAcquireGuardedMutex", "KeReleaseGuardedMutex",
+        "KeTryToAcquireGuardedMutex", "KeNoSuchCall"
+    };
+    const char *const early[] = {
+        "ZwCreateSection", "MmMapViewInSystemSpace", "MmUnmapViewInSystemSpace",
+        "MmMapViewInSessionSpace", "MmUnmapViewInSessionSpace",
+        "MmMapVideoDisplay", "MmUnmapVideoDisplay", "ExfInterlockedCompareExchange64",
+        "RtlWalkFrameChain", "MmBadPointer"
+    };
+    const char *const refused[] = {
+        "RtlAssert", "KeSaveFloatingPointState", "KeRestoreFloatingPointState"
+    };
+    const char *const guard_option = "I8 WinWDM option: ntoskrnl.exe!%s | WDM 6.00 level" N;
+    const char *const input = BASIC "CopyFiles=@athr.sys" N;
+    unsigned char b[1536];
+    char line[128];
+    size_t i, j;
+    Fs fs;
+
+    for (i = 0; i < 2; ++i) {
+        setup(&fs);
+        fs.system = "w95";
+        fs.build = i == 0 ? 950 : 1212;
+        string_file(&fs, "/in/dev.inf", input);
+        image(b, 0, "ntoskrnl.exe", kernel_names, COUNT(kernel_names) - 1, 0);
+        item(&fs, "/in/athr.sys", b, sizeof(b));
+        CHECK("athr on Windows 95 needs the WDM 6.00 option",
+              target(&fs, "w95", "x86") == 3 &&
+              strstr(report(&fs), i == 0 ? "I2 Windows 95 catalog profile: retail" :
+                                           "I2 Windows 95 catalog profile: OSR2") &&
+              !strstr(report(&fs), "I8 missing:") && !strstr(report(&fs), "I8 not checked:"));
+        for (j = 0; j < 6; ++j) {
+            sprintf(line, "I2 WinWDM: ntoskrnl.exe!%s" N, kernel_names[j]);
+            CHECK(kernel_names[j], strstr(report(&fs), line));
+        }
+        for (; j < COUNT(kernel_names) - 1; ++j) {
+            sprintf(line, guard_option, kernel_names[j]);
+            CHECK(kernel_names[j], strstr(report(&fs), line));
+        }
+        clear(&fs);
+
+        setup(&fs);
+        fs.system = "w95";
+        fs.build = i == 0 ? 950 : 1212;
+        string_file(&fs, "/in/dev.inf", input);
+        image(b, 0, "ntoskrnl.exe", kernel_names, COUNT(kernel_names), 0);
+        item(&fs, "/in/athr.sys", b, sizeof(b));
+        CHECK("athr on Windows 95 still reports an unknown import missing",
+              target(&fs, "w95", "x86") == 1 &&
+              strstr(report(&fs), "I8 missing: ntoskrnl.exe!KeNoSuchCall" N));
+        clear(&fs);
+
+        setup(&fs);
+        fs.system = "w95";
+        fs.build = i == 0 ? 950 : 1212;
+        string_file(&fs, "/in/dev.inf", input);
+        image(b, 0, "ntoskrnl.exe", early, COUNT(early), 0);
+        item(&fs, "/in/athr.sys", b, sizeof(b));
+        CHECK("Windows 95 imports served before the refusal table",
+              target(&fs, "w95", "x86") == 3 &&
+              !strstr(report(&fs), "I8 missing:") && !strstr(report(&fs), "I8 not checked:") &&
+              strstr(report(&fs), "I8 WinWDM option: ntoskrnl.exe!RtlWalkFrameChain | WDM 6.00 option and the narrowed SEH setup" N) &&
+              strstr(report(&fs), "I8 WinWDM option: ntoskrnl.exe!ExfInterlockedCompareExchange64 | conditional on a CPU with CMPXCHG8B" N) &&
+              strstr(report(&fs), "I8 WinWDM option: ntoskrnl.exe!MmBadPointer | WDM 6.00 level and a successful address reservation" N));
+        for (j = 0; j < COUNT(early) - 3; ++j) {
+            sprintf(line, "I2 WinWDM: ntoskrnl.exe!%s" N, early[j]);
+            CHECK(early[j], strstr(report(&fs), line));
+        }
+        clear(&fs);
+
+        setup(&fs);
+        fs.system = "w95";
+        fs.build = i == 0 ? 950 : 1212;
+        string_file(&fs, "/in/dev.inf", input);
+        image(b, 0, "ntoskrnl.exe", refused, COUNT(refused), 0);
+        item(&fs, "/in/athr.sys", b, sizeof(b));
+        CHECK("Windows 95 reports loader refusals missing in both profiles",
+              target(&fs, "w95", "x86") == 1 &&
+              strstr(report(&fs), "I8 missing: ntoskrnl.exe!RtlAssert" N) &&
+              strstr(report(&fs), "I8 missing: ntoskrnl.exe!KeSaveFloatingPointState" N) &&
+              strstr(report(&fs), "I8 missing: ntoskrnl.exe!KeRestoreFloatingPointState" N));
+        clear(&fs);
+    }
+
+    image(b, 0, "ntoskrnl.exe", kernel_names, COUNT(kernel_names) - 1, 0);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", input);
+    item(&fs, "/in/athr.sys", b, sizeof(b));
+    CHECK("98 SE needs WDM 6.00 and reports unsupplied kernel imports missing",
+          target(&fs, "w98se", "x86") == 1 &&
+          strstr(report(&fs), "I8 missing: ntoskrnl.exe!_chkstk" N));
+    for (j = 6; j < COUNT(kernel_names) - 1; ++j) {
+        sprintf(line, guard_option, kernel_names[j]);
+        CHECK(kernel_names[j], strstr(report(&fs), line));
+    }
+    clear(&fs);
+
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", input);
+    item(&fs, "/in/athr.sys", b, sizeof(b));
+    CHECK("athr on NT 4.0 needs the WDM 6.00 option",
+          target(&fs, "nt4", "x86") == 3 &&
+          !strstr(report(&fs), "I8 missing:") && !strstr(report(&fs), "I8 not checked:"));
+    for (j = 6; j < COUNT(kernel_names) - 1; ++j) {
+        sprintf(line, guard_option, kernel_names[j]);
+        CHECK(kernel_names[j], strstr(report(&fs), line));
+    }
+    clear(&fs);
+}
+
+static void win95_kernel_import_names(void)
+{
+    const char *const hal[] = {"KeLowerIrql", "KeRaiseIrql"};
+    const char *const kernel[] = {"ZwAllocateVirtualMemory", "ZwFreeVirtualMemory", "ZwCreateEvent"};
+    const char *const systems[] = {"w95", "w95", "nt4", "w98se", "me"};
+    unsigned char b[1536];
+    char line[128];
+    size_t i, j;
+    Fs fs;
+
+    image(b, 0, "hal.dll", hal, COUNT(hal), 0);
+    module_imports(b, 0, "ntoskrnl.exe", kernel, COUNT(kernel));
+    for (i = 0; i < COUNT(systems); ++i) {
+        int windows95 = i < 2;
+        setup(&fs);
+        if (windows95) {
+            fs.system = "w95";
+            fs.build = i == 0 ? 950 : 1212;
+        }
+        string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
+        item(&fs, "/in/driver.sys", b, sizeof(b));
+        target(&fs, systems[i], "x86");
+        if (windows95) {
+            CHECK("I2 checks the requested Windows 95 profile",
+                  strstr(report(&fs), i == 0 ? "I2 Windows 95 catalog profile: retail" :
+                                               "I2 Windows 95 catalog profile: OSR2") &&
+                  !strstr(report(&fs), "I8 missing:"));
+        }
+        for (j = 0; j < COUNT(kernel); ++j) {
+            sprintf(line, "I2 %s: ntoskrnl.exe!%s" N, windows95 ? "WinWDM" : "native", kernel[j]);
+            CHECK(line, strstr(report(&fs), line));
+        }
+        for (j = 0; j < COUNT(hal); ++j) {
+            /* The synthetic image imports only kernel and HAL names. */
+            sprintf(line, "%s: hal.dll!%s" N,
+                    windows95 ? "I2 WinWDM" : i == 2 ? "I2 native" : "I8 missing", hal[j]);
+            CHECK(line, strstr(report(&fs), line));
+        }
+        clear(&fs);
+    }
+}
+
 
 static int crlf_ascii(const char *s)
 {
@@ -3563,320 +3683,14 @@ static void devices_large_9x(void)
           !strstr(text(&fs, "/out/wl.inf"), "[Reg_Region_2]") &&
           strstr(text(&fs, "/out/wl.inf"), "Desc137 = ") &&
           !strstr(text(&fs, "/out/wl.inf"), "Desc136") &&
-          strstr(text(&fs, "/out/wl.inf"), "HKR,Ndi,DeviceID,,\"PCI\\VEN_8086&DEV_4229&SUBSYS_10898086\""));
+           strstr(text(&fs, "/out/wl.inf"), "HKR,,DevLoader,,*ntkern" N) &&
+           strstr(text(&fs, "/out/wl.inf"), "HKR,,NTMPDriver,,wl.sys" N));
     clear(&fs);
     free(input);
-}
-
-/* W22: no co-installer and no Windows 2000 property page provider is
- * registered on 95, 98 and Me; NT targets keep both. W9: a LowerRange
- * naming Ethernet among others gets the Ethernet interfaces. */
-static void wireless_9x(void)
-{
-    const char input[] = "[Version]" N "Signature = \"$Windows NT$\"" N "Class = Net" N
-        "[Manufacturer]" N "V = M" N "[M]" N "D = I, PCI\\VEN_1&DEV_2" N
-        "[I]" N "AddReg = R, Co, Pp" N "[I.Services]" N "AddService = W, 2, S" N
-        "[S]" N "ServiceBinary = %12%\\w.sys" N
-        "[R]" N "HKR, Ndi\\Interfaces, UpperRange, 0, \"ndis5,wifipro\"" N
-        "HKR, Ndi\\Interfaces, LowerRange, 0, \"ethernet,wifimon\"" N
-        "[Co]" N "HKR,,CoInstallers32,0x00010000,\"wc.dll,Entry\"" N
-        "[Pp]" N "HKR,,EnumPropPages32,0,\"wc.dll,Pages\"" N "HKR,,Kept,0,1" N;
-    Fs fs;
-    setup(&fs);
-    string_file(&fs, "/in/dev.inf", input);
-    choose_run(&fs, "me", NULL, 0);
-    CHECK("W22 the co-installer and property page provider are not registered on Me",
-          !strstr(inf(&fs), "CoInstallers32") && !strstr(inf(&fs), "EnumPropPages32") &&
-          strstr(inf(&fs), "HKR,,Kept,0,1") &&
-          strstr(report(&fs), "W22 co-installer not registered") &&
-          strstr(report(&fs), "W22 property page provider not registered") &&
-          strstr(fs.console, "W22 co-installer not registered"));
-    CHECK("W16 no registration report for a non-image",
-          !strstr(report(&fs), "W16"));
-    CHECK("W9 a LowerRange naming Ethernet among others gets the Ethernet interfaces",
-          strstr(inf(&fs), "HKR,Ndi\\Interfaces,LowerRange,,ethernet") &&
-          strstr(inf(&fs), "HKR,Ndi\\Interfaces,DefUpper,,ndis3") &&
-          !strstr(report(&fs), "W9 network medium retained") &&
-          strstr(report(&fs), "W9 LowerRange names Ethernet among other interfaces"));
-    clear(&fs);
-    setup(&fs);
-    string_file(&fs, "/in/dev.inf", input);
-    choose_run(&fs, "xp", NULL, 0);
-    CHECK("W22 an NT target keeps the co-installer and the property page provider",
-          strstr(inf(&fs), "CoInstallers32") && strstr(inf(&fs), "EnumPropPages32") &&
-          !strstr(report(&fs), "W22"));
-    clear(&fs);
-    {
-        /* W9: the last write of LowerRange counts; a write not of an HKR
-         * string leaves it unknown. */
-        static const char *const later[] = {
-            "HKR, Ndi\\Interfaces, LowerRange, 0, \"ethernet,wifimon\"" N
-            "HKR, Ndi\\Interfaces, LowerRange, 0, \"token\"" N,
-            "HKLM, Ndi\\Interfaces, LowerRange, 0, \"ethernet,wifimon\"" N,
-            "HKR, Ndi\\Interfaces, LowerRange, 0x10001, 1" N
-        };
-        char text_inf[1024];
-        size_t i;
-        for (i = 0; i < COUNT(later); ++i) {
-            sprintf(text_inf, "%s%s",
-                    "[Version]" N "Signature = \"$Windows NT$\"" N "Class = Net" N
-                    "[Manufacturer]" N "V = M" N "[M]" N "D = I, PCI\\VEN_1&DEV_2" N
-                    "[I]" N "AddReg = R" N "[I.Services]" N "AddService = W, 2, S" N
-                    "[S]" N "ServiceBinary = %12%\\w.sys" N "[R]" N, later[i]);
-            setup(&fs);
-            string_file(&fs, "/in/dev.inf", text_inf);
-            choose_run(&fs, "me", NULL, 0);
-            CHECK(i ? "W9 a LowerRange not written as an HKR string is not read as Ethernet" :
-                      "W9 the last LowerRange written counts",
-                  !strstr(inf(&fs), "HKR,Ndi\\Interfaces,LowerRange,,ethernet") &&
-                  strstr(report(&fs), "W9 network medium retained") &&
-                  (i ? strstr(report(&fs), "W9 the effective LowerRange cannot be determined") != NULL :
-                   !strstr(report(&fs), "W9 the effective LowerRange cannot be determined")));
-            clear(&fs);
-        }
-    }
-    {
-        /* W9: the AddReg operation flags, in order. ethernet: the Ethernet
-         * interfaces are written; unknown: the value cannot be determined. */
-        static const struct {
-            const char *lines, *name;
-            int ethernet, unknown;
-        } flagged[] = {
-            {"HKR, Ndi\\Interfaces, LowerRange, 0, \"ethernet\"" N
-             "HKR, Ndi\\Interfaces, LowerRange, 0x2, \"token\"" N,
-             "W9 NOCLOBBER after a written LowerRange keeps it", 1, 0},
-            {"HKR, Ndi\\Interfaces, LowerRange, 0, \"token\"" N
-             "HKR, Ndi\\Interfaces, LowerRange, 0x2, \"ethernet\"" N,
-             "W9 NOCLOBBER does not replace a written LowerRange", 0, 0},
-            {"HKR, Ndi\\Interfaces, LowerRange, 0x2, \"ethernet\"" N,
-             "W9 NOCLOBBER with no earlier write is unknown", 0, 1},
-            {"HKR, Ndi\\Interfaces, LowerRange, 0x4" N
-             "HKR, Ndi\\Interfaces, LowerRange, 0x2, \"ethernet\"" N,
-             "W9 NOCLOBBER after DELVAL writes", 1, 0},
-            {"HKR, Ndi\\Interfaces, LowerRange, 0, \"ethernet\"" N
-             "HKR, Ndi\\Interfaces, LowerRange, 0x4" N,
-             "W9 DELVAL leaves no LowerRange", 0, 0},
-            {"HKR, Ndi\\Interfaces, LowerRange, 0, \"ethernet\"" N
-             "HKR, Ndi\\Interfaces, LowerRange, 0x10" N,
-             "W9 KEYONLY writes no value", 1, 0},
-            {"HKR, Ndi\\Interfaces, LowerRange, 0, \"token\"" N
-             "HKR, Ndi\\Interfaces, LowerRange, 0x20, \"ethernet\"" N,
-             "W9 OVERWRITEONLY replaces a written LowerRange", 1, 0},
-            {"HKR, Ndi\\Interfaces, LowerRange, 0x20, \"ethernet\"" N,
-             "W9 OVERWRITEONLY with no earlier write is unknown", 0, 1},
-            {"HKR, Ndi\\Interfaces, LowerRange, 0, \"ethernet\"" N
-             "HKR, Ndi\\Interfaces, LowerRange, 0x10003, 1" N,
-             "W9 a skipped NOCLOBBER DWORD write leaves the string read", 1, 0},
-            {"HKR, Ndi\\Interfaces, LowerRange, 0x10001, 1" N
-             "HKR, Ndi\\Interfaces, LowerRange, 0x20, \"ethernet,wifimon\"" N,
-             "W9 OVERWRITEONLY after a DWORD write replaces it", 1, 0},
-            {"HKR, Ndi\\Interfaces, LowerRange, 0x10001, 1" N
-             "HKR, Ndi\\Interfaces, LowerRange, 0x2, \"ethernet\"" N,
-             "W9 NOCLOBBER after a DWORD write leaves it unknown as text", 0, 1},
-            {"HKR, Ndi\\Interfaces, LowerRange, 0x10" N,
-             "W9 KEYONLY alone leaves the value to the registry, no warning", 0, 0},
-            {"HKLM, Ndi\\Interfaces, LowerRange, 0x10" N,
-             "W9 an HKLM key-only line alone writes nothing", 0, 0},
-            {"HKR, Ndi\\Interfaces, LowerRange, 0, \"ethernet\"" N
-             "HKLM, Ndi\\Interfaces, LowerRange, 0x2000" N,
-             "W9 an HKLM key-only line after the Ethernet write keeps it", 1, 0},
-        };
-        char text_inf[1024];
-        size_t i;
-        for (i = 0; i < COUNT(flagged); ++i) {
-            sprintf(text_inf, "%s%s",
-                    "[Version]" N "Signature = \"$Windows NT$\"" N "Class = Net" N
-                    "[Manufacturer]" N "V = M" N "[M]" N "D = I, PCI\\VEN_1&DEV_2" N
-                    "[I]" N "AddReg = R" N "[I.Services]" N "AddService = W, 2, S" N
-                    "[S]" N "ServiceBinary = %12%\\w.sys" N "[R]" N, flagged[i].lines);
-            setup(&fs);
-            string_file(&fs, "/in/dev.inf", text_inf);
-            CHECK(flagged[i].name,
-                  choose_run(&fs, "me", NULL, 0) != 2 && find(&fs, "/out/dev.inf") &&
-                  !strstr(inf(&fs), "HKR,Ndi\\Interfaces,DefUpper,,ndis3") == !flagged[i].ethernet &&
-                  !strstr(report(&fs), "W9 the effective LowerRange cannot be determined") ==
-                      !flagged[i].unknown);
-            clear(&fs);
-        }
-    }
-}
-
-/* W16: an image whose code stores 5 and 1 into adjacent bytes before it
- * calls NdisMRegisterMiniport is reported on 98 SE, Me and 2000. */
-static void registration_51(void)
-{
-    static const unsigned char bytes51[] = {
-        0xC6, 0x45, 0xF0, 0x05, 0x90, 0xC6, 0x45, 0xF1, 0x01, 0x8D, 0x45, 0xF0, 0x50,
-        0xFF, 0x15, 0x80, 0x10, 0x00, 0x00};
-    static const unsigned char word51[] = {
-        0x66, 0xC7, 0x44, 0x24, 0x10, 0x05, 0x01, 0x8D, 0x44, 0x24, 0x10, 0x50,
-        0xA1, 0x80, 0x10, 0x00, 0x00, 0xFF, 0xD0};
-    static const unsigned char bytes50[] = {
-        0xC6, 0x45, 0xF0, 0x05, 0xC6, 0x45, 0xF1, 0x00, 0x8D, 0x45, 0xF0, 0x50,
-        0xFF, 0x15, 0x80, 0x10, 0x00, 0x00};
-    /* 5 and 1 stored to bytes that are not adjacent. */
-    static const unsigned char apart[] = {
-        0xC6, 0x45, 0xF0, 0x05, 0xC6, 0x45, 0xE0, 0x01, 0x8D, 0x45, 0xF0, 0x50,
-        0xFF, 0x15, 0x80, 0x10, 0x00, 0x00};
-    /* 5.1, the call, then 5.0 and the call again: a 5.0 retry. */
-    static const unsigned char retry[] = {
-        0xC6, 0x45, 0xF0, 0x05, 0xC6, 0x45, 0xF1, 0x01, 0x8D, 0x45, 0xF0, 0x50,
-        0xFF, 0x15, 0x80, 0x10, 0x00, 0x00,
-        0xC6, 0x45, 0xF0, 0x05, 0xC6, 0x45, 0xF1, 0x00, 0x8D, 0x45, 0xF0, 0x50,
-        0xFF, 0x15, 0x80, 0x10, 0x00, 0x00};
-    static const unsigned char *const code[] = {bytes51, word51, bytes50, apart, retry};
-    static const size_t sizes[] = {sizeof(bytes51), sizeof(word51), sizeof(bytes50),
-                                   sizeof(apart), sizeof(retry)};
-    static const char *const systems[] = {"me", "w98se", "w2k", "xp"};
-    const char *const names[] = {"NdisMRegisterMiniport"};
-    unsigned char b[1536];
-    size_t i, k;
-    Fs fs;
-    for (i = 0; i < COUNT(code); ++i) {
-        for (k = 0; k < COUNT(systems); ++k) {
-            int expect = (i < 2 || i == 4) && k < 3;
-            image(b, 0, "ndis.sys", names, COUNT(names), 0);
-            put32(b + 0x98 + 224 + 36, 0x60000020UL);
-            memcpy(b + 0x500, code[i], sizes[i]);
-            setup(&fs);
-            string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
-            item(&fs, "/in/driver.sys", b, sizeof(b));
-            target(&fs, systems[k], "x86");
-            CHECK(expect ? (i == 4 ? "W16 a 5.1 call followed by a 5.0 retry is still reported as possible" :
-                            i ? "W16 a word store of 5.1 before the call is reported" :
-                                "W16 byte stores of 5 and 1 before the call are reported") :
-                           i == 2 ? "W16 a 5.0 registration is not reported" :
-                           i == 3 ? "W16 stores to bytes not adjacent are not reported" :
-                                    "W16 the registration is not reported on XP",
-                  !strstr(report(&fs), "W16 possible NDIS 5.1 registration") == !expect &&
-                  (!expect || strstr(report(&fs),
-                                     "W16 if the adapter does not start: HOSTCTL ndis51 adopt")) &&
-                  !strstr(report(&fs), "W16 adoption:"));
-            clear(&fs);
-        }
-    }
-}
-
-static void ndis51_override_imports(void)
-{
-    static const char *const names[] = {
-        "NdisMRegisterMiniport", "NdisMRegisterUnloadHandler", "NdisIMCopySendPerPacketInfo",
-        "NdisInitializeString", "NdisMSetTimer"
-    };
-    static const char *const systems[] = {"w98", "w98se"};
-    unsigned char b[1536];
-    char line[160];
-    size_t i, k;
-    Fs fs;
-
-    image(b, 0, "ndis.sys", names, COUNT(names), 0);
-    for (i = 0; i < COUNT(systems); ++i) {
-        setup(&fs);
-        string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
-        item(&fs, "/in/driver.sys", b, sizeof(b));
-        CHECK("NDIS import check exit code", target(&fs, systems[i], "x86") == (i == 0 ? 1 : 3));
-        for (k = 1; k < COUNT(names) - (i == 0); ++k) {
-            const char *option = i == 0 ? "NDIS 5.0 stub" : "NDIS 5.1 adopt step";
-            sprintf(line, "I8 WinWDM option: ndis.sys!%s | %s" N, names[k], option);
-            CHECK(line, strstr(report(&fs), line));
-            sprintf(line, "I8 WinWDM option required: ndis.sys!%s" N, names[k]);
-            CHECK(line, strstr(report(&fs), line));
-        }
-        if (i == 0) {
-            /* The FE NDIS catalog turns an empty cell into a missing import. */
-            CHECK("98 FE reports NdisMSetTimer without an option",
-                  strstr(report(&fs), "I8 missing: ndis.sys!NdisMSetTimer" N) &&
-                  !strstr(report(&fs), "I8 WinWDM option: ndis.sys!NdisMSetTimer"));
-        } else {
-            CHECK("98 SE override imports are available", !strstr(report(&fs), "Missing functions:"));
-            CHECK("98 SE override imports report adoption",
-                  strstr(report(&fs), "W16 adoption:") && strstr(fs.console, "W16 adoption:"));
-        }
-        clear(&fs);
-    }
 }
 
 #define NET_MODELS "[Version]" N "Signature=\"$Windows NT$\"" N "Class=Net" N \
     "[Manufacturer]" N "Vendor=Models,NTx86.6.0" N "[Models.NTx86.6.0]" N
-#define NET_DRIVER NET_MODELS "Device=Install,PCI\\VEN_0001" N \
-    "[Install.NT]" N
-#define ROUTE_B_HOOK "HKR,Ndi,NdiInstaller,,\"WKN6ADPT.DLL,WkN6AdoptNdi\"" N
-#define ROUTE_B_SHA "HKR,Ndi,WkN6Adopt,,\""
-
-static void adoption_fixture(Fs *fs, const char *leaf, const char *extra,
-                             const unsigned char *bytes, size_t length)
-{
-    char source[2048];
-    setup(fs);
-    sprintf(source, NET_DRIVER "CopyFiles=Files" N "%s"
-            "[Install.NT.Services]" N "AddService=NetSvc,2,Service" N
-            "[Service]" N "ServiceBinary=\"%%12%%\\%s\"" N
-            "[Files]" N "\"%s\",payload.sys" N
-            "[DestinationDirs]" N "Files=12" N, extra, leaf, leaf);
-    string_file(fs, "/in/dev.inf", source);
-    item(fs, "/in/payload.sys", bytes, length);
-}
-
-static void adoption_digest(const unsigned char *image_bytes, size_t size, char *line)
-{
-    unsigned char digest[32];
-    size_t i;
-    WkSha256(image_bytes, size, digest);
-    strcpy(line, ROUTE_B_SHA);
-    for (i = 0; i < sizeof(digest); ++i)
-        sprintf(line + strlen(line), "%02x", (unsigned)digest[i]);
-    strcat(line, "\"" N);
-}
-
-static const char *adoption_reg(const char *converted, const char *install)
-{
-    const char *addreg = strstr(section_of(converted, install), "AddReg = ");
-    char section[32];
-    return addreg && sscanf(addreg, "AddReg = %31s", section) == 1 ?
-           section_of(converted, section) : "";
-}
-
-static void ndis6_setupx_limits(void)
-{
-    static const char *const refusals[] = {
-        "NDIS 6 converted INF exceeds the SETUPX line or section name limit.",
-        "NDIS 6 converted INF exceeds the SETUPX package limits."
-    };
-    static const char advice[] =
-        " Choose fewer devices (pick them in the device list of RDC INF Converter, "
-        "or use /device: or /model: with INFCONVC) and convert again." N;
-    static const char *const modern[] = {"NdisMRegisterMiniportDriver"};
-    unsigned char binary[1536];
-    char *input = malloc(65536), *p, expected[256];
-    size_t i;
-    int j;
-    Fs fs;
-
-    if (!input)
-        abort();
-    image(binary, 0, "ndis.sys", modern, COUNT(modern), 0);
-    for (i = 0; i < COUNT(refusals); ++i) {
-        p = input + sprintf(input, "%s", NET_DRIVER "AddReg=Limits" N "CopyFiles=Files" N
-                           "[Install.NT.Services]" N "AddService=NetSvc,2,Service" N
-                           "[Service]" N "ServiceBinary=%12%\\vendor.sys" N
-                           "[Files]" N "vendor.sys" N "[DestinationDirs]" N "Files=12" N
-                           "[Limits]" N);
-        if (i)
-            for (j = 0; j < 5200; ++j)
-                p += sprintf(p, "HKR,,A" N);
-        else
-            sprintf(p, "HKR,,A,,%0260d" N, 0);
-        sprintf(expected, "%s%s", refusals[i], advice);
-        setup(&fs);
-        string_file(&fs, "/in/dev.inf", input);
-        item(&fs, "/in/vendor.sys", binary, sizeof(binary));
-        CHECK(refusals[i], target(&fs, "w98se", "x86") == 2 &&
-              strstr(fs.console, expected) && !find(&fs, "/out/dev.inf"));
-        clear(&fs);
-    }
-    free(input);
-}
-
 static void virtual_wifi_9x(void)
 {
     static const char *const systems[] = {"w98se", "me", "w95"};
@@ -3908,8 +3722,8 @@ static void virtual_wifi_9x(void)
         string_file(&fs, "/in/dev.inf", input);
         item(&fs, "/in/rtwlanu.sys", binary, sizeof(binary));
         CHECK(systems[i], target(&fs, systems[i], "x86") != 2);
-        CHECK("W7 resolves the NDIS 6 image without Virtual Wi-Fi",
-              !strstr(fs.console, "cannot resolve") && find(&fs, "/out/rtwlanu.sys"));
+        CHECK("W7 stages the image with missing imports", find(&fs, "/out/rtwlanu.sys"));
+        CHECK("W9 uses the WDM loader", strstr(inf(&fs), "HKR,,NTMPDriver,,rtwlanu.sys" N));
         written = inf(&fs);
         CHECK("W7 drops the Virtual Wi-Fi Include and Needs",
               *written && !strstr(written, "netvwifibus.inf") && !strstr(written, "VWiFiBus."));
@@ -3919,219 +3733,227 @@ static void virtual_wifi_9x(void)
     }
 }
 
-static void adoption_9x(void)
+static void pci_aspm_fixture(Fs *fs, const char *include, const char *needs)
 {
-    static const char *const systems[] = {"w98se", "me", "w95", "w98", "w2k"};
     static const char *const modern[] = {"NdisMRegisterMiniportDriver"};
-    static const char *const legacy[] = {"NdisMRegisterMiniport"};
-    static const char *const mixed[] = {"NdisMRegisterMiniportDriver", "NdisMRegisterMiniport"};
-    static const char *const ordinal[] = {"NdisMRegisterMiniportDriver", "#17"};
-    static const char *const unsupported[] = {"NdisMRegisterMiniportDriver", "NdisUnknownApi"};
-    static const char *const chosen[] = {"/device:PCI\\VEN_0002"};
-    static const char *const variants[] = {
-        "legacy", "mixed", "ordinal", "delay", "wrong architecture", "malformed", "wrong module"
+    static const char format[] =
+        "[Version]" N "Signature=\"$Windows NT$\"" N "Class=Net" N
+        "[Manufacturer]" N "Vendor=Models,NTx86" N
+        "[Models.NTx86]" N "Wireless Adapter=X.ndi,PCI\\VEN_FFFF&DEV_0001" N
+        "[X.ndi.NTX86]" N "Characteristics=0x84" N "BusType=5" N
+        "AddReg=RadioReg" N "CopyFiles=RadioFiles" N
+        "*IfType=71" N "*MediaType=16" N "*PhysicalMediaType=9" N
+        "Include = %s" N "%s"
+        "[X.ndi.NTX86.Services]" N "AddService=Radio,2,RadioService,RadioEventLog" N
+        "[RadioService]" N "ServiceType=1" N "StartType=3" N "ErrorControl=1" N
+        "ServiceBinary=%%12%%\\radio.sys" N
+        "[RadioEventLog]" N "AddReg=EventReg" N
+        "[EventReg]" N "HKR,,EventMessageFile,0x00020000,\"%%12%%\\radio.sys\"" N
+        "[RadioReg]" N "HKR,Ndi\\Interfaces,LowerRange,0,ethernet" N
+        "[RadioFiles]" N "radio.sys" N "[DestinationDirs]" N "RadioFiles=12" N;
+    unsigned char binary[1536];
+    char input[sizeof(format) + sizeof("machine.inf,netvwifibus.inf") +
+               sizeof("Needs = PciASPMOptOut,,VWiFiBus.CopyFiles" N
+                      "[PciASPMOptIn]" N "AddReg=ASPM.Reg" N
+                      "[ASPM.Reg]" N "HKR,,LocalASPM,0,yes" N)];
+    int length;
+
+    length = snprintf(input, sizeof(input), format, include, needs);
+    if (length < 0 || (size_t)length >= sizeof(input))
+        abort();
+    setup(fs);
+    string_file(fs, "/in/dev.inf", input);
+    image(binary, 0, "ndis.sys", modern, COUNT(modern), 0);
+    item(fs, "/in/radio.sys", binary, sizeof(binary));
+}
+
+static void pci_aspm_opt_in(void)
+{
+    enum { FIRST_NT = 3, VISTA_TARGET = 6 };
+    enum { UNKNOWN = 1, BOTH_ASPM, MIXED };
+    static const struct {
+        const char *name;
+        int success_rc;
+    } systems[] = {
+        {"w98se", 1}, {"me", 1}, {"w95", 1}, {"xp", 1},
+        {"w2k", 1}, {"nt4", 1}, {"vista", 1}, {"w7", 1}
     };
-    static const char *const collisions[] = {
-        "AddReg=Vendor" N "[Vendor]" N "HKR,\"nDI\",\"NdiInstaller\",,other.dll" N,
-        "Needs=Shared" N "[Shared]" N "AddReg=Vendor" N "[Vendor]" N
-            "HKR,Ndi,WkN6Adopt,,oldhash" N,
-        "DelReg=Vendor" N "[Vendor]" N "HKR,Ndi" N,
-        "AddReg=Vendor" N "[Vendor]" N "HKR,,NTMPDriver,,other.sys" N,
-        "CopyFiles=Extra" N "[Extra]" N "WKN6ADPT.DLL,other.dll" N
+    static const char *const needs[] = {
+        "Needs = PciASPMOptIn" N,
+        "Needs = SomeUnknownSection" N,
+        "Needs = PciASPMOptIn,PciASPMOptOut" N,
+        "Needs = PciASPMOptIn,SomeUnknownSection" N
     };
-    unsigned char b[1536], second[1536];
-    char hash[100], hash2[100], leaf[260];
-    const char *converted;
-    size_t i;
+    const char *written, *notes, *install;
+    size_t i, j;
+    int rc;
     Fs fs;
 
-    image(b, 0, "NDIS.SYS", modern, COUNT(modern), 0);
-    adoption_digest(b, sizeof(b), hash);
     for (i = 0; i < COUNT(systems); ++i) {
-        adoption_fixture(&fs, "Renamed.sys", "", b, sizeof(b));
-        CHECK(systems[i], target(&fs, systems[i], "x86") != 2);
-        converted = inf(&fs);
-        CHECK("NDIS 6 per-target hook", occurrences(converted, ROUTE_B_HOOK) == (i < 2) &&
-              occurrences(converted, hash) == (i < 2) &&
-              occurrences(converted, "WKN6ADPT.DLL") == (i < 2));
-        if (i < 3) {
-            CHECK("NDIS 6 registration reached by the selected install",
-                  strstr(adoption_reg(converted, "Install"),
-                         i < 2 ? ROUTE_B_HOOK : "HKR,,DevLoader,,*WDMKIT" N) &&
-                  strstr(converted, i < 2 ? "HKR,,DeviceVxDs,,Renamed.sys" N :
-                                           "HKR,,NTMPDriver,,Renamed.sys" N));
-            CHECK("NDIS 6 selected image copied unchanged",
-                  find(&fs, "/out/payload.sys") &&
-                  !memcmp(find(&fs, "/out/payload.sys")->data, b, sizeof(b)) &&
-                  !find(&fs, "/out/WKN6ADPT.DLL"));
-        }
-        CHECK("NDIS 6 does not suggest NDIS 5.1 adoption", !strstr(report(&fs), "ndis51 adopt"));
-        clear(&fs);
-    }
+        for (j = 0; j < COUNT(needs); ++j) {
+            int before_vista = i < VISTA_TARGET;
+            int unknown = j == UNKNOWN || j == MIXED || j == BOTH_ASPM;
 
-    for (i = 0; i < COUNT(variants); ++i) {
-        image(second, i == 4, i == 6 ? "other.sys" : "ndis.sys",
-              i == 0 ? legacy : i == 1 ? mixed : i == 2 ? ordinal : modern,
-              i == 1 || i == 2 ? 2 : 1, 0);
-        if (i == 3) {
-            put32(second + 0x98 + 96 + 13 * 8, 0x1200);
-            put32(second + 0x98 + 96 + 13 * 8 + 4, 32);
-            second[0x400] = 1;
-        }
-        if (i == 5)
-            put32(second + 0x98 + 96 + 12, 20); /* Missing terminator. */
-        adoption_fixture(&fs, "legacy.sys", "", second, sizeof(second));
-        CHECK(variants[i], target(&fs, "me", "x86") != 2 &&
-              !strstr(inf(&fs), "NdiInstaller") && !strstr(inf(&fs), "WkN6Adopt") &&
-              strstr(inf(&fs), "HKR,,DeviceVxDs,,legacy.sys" N));
-        clear(&fs);
-        adoption_fixture(&fs, "legacy.sys", "", second, sizeof(second));
-        if (i > 0 && i < 6) {
-            CHECK("Windows 95 refuses a rejected NDIS 6 image",
-                  target(&fs, "w95", "x86") == 2 && !find(&fs, "/out/dev.inf"));
-        } else {
-            CHECK("Windows 95 preserves the ordinary W9a route",
-                  target(&fs, "w95", "x86") != 2 &&
-                  strstr(inf(&fs), "HKR,,NTMPDriver,,legacy.sys" N));
-        }
-        clear(&fs);
-    }
-
-    for (i = 0; i < COUNT(collisions); ++i) {
-        adoption_fixture(&fs, "vendor.sys", collisions[i], b, sizeof(b));
-        CHECK("NDIS 6 refuses shadowing install entries",
-              target(&fs, "w98se", "x86") == 2 && !find(&fs, "/out/dev.inf") &&
-              strstr(fs.console, "conflict"));
-        clear(&fs);
-    }
-    adoption_fixture(&fs, "vendor.sys", collisions[3], b, sizeof(b));
-    CHECK("NDIS 6 refuses a second Windows 95 loader binding",
-          target(&fs, "w95", "x86") == 2 && strstr(fs.console, "conflict"));
-    clear(&fs);
-    adoption_fixture(&fs, "vendor.sys", "CopyFiles=Extra" N "[Extra]" N
-                     "vendor.sys,other.sys" N, b, sizeof(b));
-    CHECK("NDIS 6 refuses an ambiguous copy even when the other source is missing",
-          target(&fs, "me", "x86") == 2 && strstr(fs.console, "one service image"));
-    clear(&fs);
-
-    image(second, 0, "ndis.sys", unsupported, COUNT(unsupported), 0);
-    adoption_fixture(&fs, "vendor.sys", "", second, sizeof(second));
-    CHECK("NDIS 6 Route B checks accompanying NDIS imports",
-          target(&fs, "me", "x86") == 2 && strstr(fs.console, "PE import"));
-    clear(&fs);
-    {
-        /* Record 0119, section 4.3: the NDIS 5.1 alignment pair Realtek's
-         * rt86win7.sys imports is the layer's own on the 98 family. */
-        static const char *const aligned[] = {
-            "NdisMRegisterMiniportDriver", "NdisGetSharedDataAlignment", "NdisMGetDmaAlignment"
-        };
-        image(second, 0, "ndis.sys", aligned, COUNT(aligned), 0);
-        adoption_fixture(&fs, "vendor.sys", "", second, sizeof(second));
-        CHECK("Route B takes the NDIS 5.1 alignment pair on 98 SE",
-              target(&fs, "w98se", "x86") != 2 && occurrences(inf(&fs), ROUTE_B_HOOK) == 1);
-        clear(&fs);
-    }
-
-    {
-        static const char *const instanceName[] = {
-            "NdisMRegisterMiniportDriver", "NdisMQueryAdapterInstanceName"
-        };
-        const char *const targets[] = { "w98se", "me" };
-        image(second, 0, "ndis.sys", instanceName, COUNT(instanceName), 0);
-        for (i = 0; i < COUNT(targets); ++i) {
-            adoption_fixture(&fs, "e1q6032.sys", "", second, sizeof(second));
-            CHECK("Route B accepts the instance name import",
-                  target(&fs, targets[i], "x86") != 2 && occurrences(inf(&fs), ROUTE_B_HOOK) == 1);
-            CHECK("Route B reports the instance name as supplied",
-                  strstr(report(&fs), "I8 WinWDM option: ndis.sys!NdisMQueryAdapterInstanceName | ") &&
-                  !strstr(report(&fs), "I8 missing: ndis.sys!NdisMQueryAdapterInstanceName"));
+            pci_aspm_fixture(&fs, "machine.inf", needs[j]);
+            rc = target(&fs, systems[i].name, "x86");
+            written = inf(&fs);
+            notes = report(&fs);
+            install = section_of(written, i < FIRST_NT ? "X.ndi" : "X.ndi.NTX86");
+            CHECK("W7 writes the converted ASPM fixture and service image",
+                  rc == systems[i].success_rc && *written && find(&fs, "/out/radio.sys"));
+            if (i < FIRST_NT)
+                CHECK("W9 uses the WDM loader", strstr(written, "HKR,,NTMPDriver,,radio.sys" N));
+            CHECK("W7 reports SomeUnknownSection as unknown when present",
+                  !!strstr(notes, "W7 Needs not known on target: SomeUnknownSection" N) == (j == UNKNOWN || j == MIXED));
+            CHECK("W7 uses the legacy opt-out path for the mixed ASPM list",
+                  !!strstr(notes, "W7 Needs not known on target: PciASPMOptIn" N) ==
+                  (j == BOTH_ASPM) &&
+                  !strstr(notes, "W7 Needs not known on target: PciASPMOptOut" N));
+            if (before_vista && j != UNKNOWN && j != BOTH_ASPM)
+                CHECK("W7 drops ASPM Needs before Vista",
+                      !strstr(written, "PciASPMOptIn") && !strstr(written, "PciASPMOptOut"));
+            if (before_vista && !unknown) {
+                CHECK("W7 drops and reports machine.inf when only ASPM Needs are removed",
+                      *install && !strstr(install, "Include") && !strstr(install, "Needs") &&
+                      !strstr(written, "Include = machine.inf" N) &&
+                      strstr(notes, "Include = machine.inf -> dropped"));
+                CHECK("W7 reports dropped ASPM Needs",
+                      strstr(notes, "Needs = PciASPMOptIn -> dropped | system INF sections on target"));
+            } else {
+                CHECK("W7 keeps machine.inf and the expected Needs in the install section",
+                      strstr(install, "Include = machine.inf" N) &&
+                      strstr(install, before_vista && j == BOTH_ASPM ? needs[0] :
+                                      needs[before_vista ? UNKNOWN : j]));
+            }
+            if (before_vista && j == MIXED)
+                CHECK("W7 reports removing ASPM opt-in from mixed Needs before Vista",
+                      strstr(notes, "Needs = PciASPMOptIn,SomeUnknownSection -> "
+                                    "Needs = SomeUnknownSection | system INF sections on target" N));
+            CHECK("W7 reports unverified ASPM opt-in availability on Vista only",
+                  !!strstr(notes, "W7 Vista availability unverified: PciASPMOptIn" N) ==
+                  (i == VISTA_TARGET && (j == 0 || j == MIXED)));
+            CHECK("W7 reports unverified ASPM opt-out availability for both names on Vista only",
+                  !!strstr(notes, "W7 Vista availability unverified: PciASPMOptOut" N) ==
+                  (i == VISTA_TARGET && j == BOTH_ASPM));
             clear(&fs);
         }
     }
+}
 
-    /* W23: every installed SYS leaf reaches the 9x loader values by its
-     * 8.3 name, so a quoted, spaced or long leaf is installed so. */
-    adoption_fixture(&fs, "vendor, quoted.sys", "", b, sizeof(b));
-    CHECK("Windows 95 installs a quoted SYS leaf by its 8.3 name",
-          target(&fs, "w95", "x86") != 2 &&
-          strstr(inf(&fs), "HKR,,NTMPDriver,,VENDORQU.SYS" N) &&
-          strstr(inf(&fs), "VENDORQU.SYS,payload.sys" N));
-    clear(&fs);
-    adoption_fixture(&fs, "vendor name.sys", "", b, sizeof(b));
-    CHECK("Route B installs a spaced SYS leaf by its 8.3 name",
-          target(&fs, "me", "x86") != 2 && strstr(inf(&fs), hash) &&
-          strstr(inf(&fs), "HKR,,DeviceVxDs,,VENDORNA.SYS" N));
-    clear(&fs);
-    adoption_fixture(&fs, "WK6R0001.SYS", "", b, sizeof(b));
-    CHECK("Route B refuses a leaf outside the transaction's accepted syntax",
-          target(&fs, "me", "x86") == 2 && strstr(fs.console, "limits"));
-    clear(&fs);
-    memset(leaf, 'a', 110);
-    strcpy(leaf + 110, ".sys");
-    adoption_fixture(&fs, leaf, "", b, sizeof(b));
-    CHECK("Route B accepts a long installed SYS leaf by its 8.3 name",
-          target(&fs, "me", "x86") != 2 && strstr(inf(&fs), hash) &&
-          strstr(inf(&fs), "HKR,,DeviceVxDs,,AAAAAAAA.SYS" N));
-    clear(&fs);
-    adoption_fixture(&fs, leaf, "", b, sizeof(b));
-    CHECK("Windows 95 installs a leaf beyond its loader buffer by its 8.3 name",
-          target(&fs, "w95", "x86") != 2 && strstr(inf(&fs), "HKR,,NTMPDriver,,AAAAAAAA.SYS" N));
-    clear(&fs);
-    memset(leaf, 'a', 234);
-    strcpy(leaf + 234, ".sys");
-    adoption_fixture(&fs, leaf, "", b, sizeof(b));
-    CHECK("Route B keeps a leaf beyond the SETUPX line limit within it by its 8.3 name",
-          target(&fs, "me", "x86") != 2 && strstr(inf(&fs), "HKR,,DeviceVxDs,,AAAAAAAA.SYS" N));
-    clear(&fs);
+static void pci_aspm_local(void)
+{
+    static const char *const targets[] = {"w98se", "me", "w95", "xp", "vista", "w7"};
+    static const char *const names[] = {"PciASPMOptIn", "PciASPMOptOut"};
+    char needs[128], line[64];
+    const char *install;
+    size_t i, j;
+    int unknown, rc;
+    Fs fs;
 
-    setup(&fs);
-    string_file(&fs, "/in/dev.inf", NET_DRIVER
-                "CopyFiles=@vendor.sys" N
-                "[Install.NT.Services]" N "AddService=One,2,Service" N
-                "AddService=Two,2,Service" N "[Service]" N
-                "ServiceBinary=%12%\\vendor.sys" N
-                "[DestinationDirs]" N "DefaultDestDir=12" N);
-    item(&fs, "/in/vendor.sys", b, sizeof(b));
-    CHECK("NDIS 6 refuses multiple associated services",
-          target(&fs, "me", "x86") == 2 && strstr(fs.console, "one service image"));
-    clear(&fs);
-    setup(&fs);
-    string_file(&fs, "/in/dev.inf", NET_DRIVER
-                "CopyFiles=@vendor.sys" N
-                "[Install.NT.Services]" N "AddService=One,2,Service" N
-                "[Service]" N "ServiceBinary=%12%\\vendor.sys" N
-                "[DestinationDirs]" N "DefaultDestDir=12" N);
-    item(&fs, "/in/vendor.sys", b, sizeof(b));
-    CHECK("NDIS 6 recognizes a direct CopyFiles entry",
-          target(&fs, "me", "x86") == 3 && strstr(adoption_reg(inf(&fs), "Install"), hash) &&
-          strstr(report(&fs), "NdisMRegisterMiniportDriver | NDIS 6 Route B"));
-    clear(&fs);
+    for (i = 0; i < COUNT(targets); ++i) {
+        for (j = 0; j < COUNT(names); ++j) {
+            for (unknown = 0; unknown <= 1; ++unknown) {
+                sprintf(line, "Needs = %s%s" N, names[j], unknown ? ",SomeUnknownSection" : "");
+                sprintf(needs, "%s[%s]" N "AddReg=ASPM.Reg" N
+                        "[ASPM.Reg]" N "HKR,,LocalASPM,0,yes" N, line, names[j]);
+                pci_aspm_fixture(&fs, "machine.inf", needs);
+                rc = target(&fs, targets[i], "x86");
+                install = section_of(inf(&fs), i < 3 ? "X.ndi" : "X.ndi.NTX86");
+                CHECK("v1.4 keeps the Include for a local opt-in, an unknown Need, or Vista and later",
+                      !!strstr(install, "Include = machine.inf" N) == (j == 0 || unknown || i >= 4));
+                CHECK("The v1.4 install reaches the local ASPM registry data when its Need is kept",
+                      rc != 2 &&
+                      !!strstr(install, line) == (j == 0 || i >= 4) &&
+                      !!strstr(section_of(inf(&fs), names[j]), "AddReg=ASPM.Reg" N) ==
+                      (j == 0 || i >= 4) &&
+                      !!strstr(section_of(inf(&fs), "ASPM.Reg"), "HKR,,LocalASPM,0,yes" N) ==
+                      (j == 0 || i >= 4));
+                clear(&fs);
+            }
+        }
+    }
+}
 
-    memcpy(second, b, sizeof(second));
-    second[sizeof(second) - 1] = 1;
-    adoption_digest(second, sizeof(second), hash2);
-    for (i = 0; i < 2; ++i) {
+static void source_disks_and_copy_flags_9x(void)
+{
+    static const char *const systems[] = {"w95", "w98", "w98se", "me", "w2k", "xp"};
+    static const struct {
+        const char *input, *output;
+    } disks[] = {
+        {"1 = %DiskDescription%", "1 = %DiskDescription%,,,"},
+        {"2 = Disk,", "2 = Disk,,,"},
+        {"3 = Disk,tag,", "3 = Disk,tag,,"},
+        {"4 = Disk,,,", "4 = Disk,,,"},
+        {"5 = Disk,,,,0x10", "5 = Disk,,,,0x10"},
+        {"6 = \"Disk, \"\"quoted\"\"\", tag", "6 = \"Disk, \"\"quoted\"\"\", tag,,"},
+        {"7 =", "7 = ,,,"}
+    }, files[] = {
+        {"RTNICPRO.DLL,,,0x00006000", "RTNICPRO.DLL,,,0x0"},
+        {"a.dat,,,0x1000", "a.dat,,,0x0"},
+        {"b.dat,,,0x2002", "b.dat,,,0x2"},
+        {"c.dat,,,8194", "c.dat,,,2"},
+        {"d.dat,,,flags", "d.dat,,,flags"},
+        {"e.dat,,,0x00000002", "e.dat,,,0x00000002"},
+        {"f.dat,,,0x100004abc", "f.dat,,,0xabc"},
+        {"g.dat,,,0x6000junk", "g.dat,,,0x6000junk"}
+    };
+    const char *const decorated = "8 = Decorated";
+    const char *const deleted = "old.dat,,,0x1000";
+    const char *const renamed = "new.dat,old.dat,,8194";
+    char input[2048], row[128];
+    const char *rows;
+    size_t i, j;
+    int nt;
+    Fs fs;
+
+    strcpy(input, BASIC "CopyFiles=RTLDLL.CopyFiles" N "DelFiles=Old" N "RenFiles=New" N
+           "[RTLDLL.CopyFiles]" N);
+    for (j = 0; j < COUNT(files); ++j) {
+        strcat(input, files[j].input);
+        strcat(input, N);
+    }
+    strcat(input, "[Old]" N);
+    strcat(input, deleted);
+    strcat(input, N "[New]" N);
+    strcat(input, renamed);
+    strcat(input, N "[SourceDisksNames]" N);
+    for (j = 0; j < COUNT(disks); ++j) {
+        strcat(input, disks[j].input);
+        strcat(input, N);
+    }
+    strcat(input, "[SourceDisksNames.x86]" N);
+    strcat(input, decorated);
+    strcat(input, N "[Strings]" N "DiskDescription=Disk" N);
+
+    for (i = 0; i < COUNT(systems); ++i) {
+        nt = i >= 4;
         setup(&fs);
-        string_file(&fs, "/in/dev.inf", NET_MODELS
-                    "DeviceA=A,PCI\\VEN_0001" N "DeviceB=B,PCI\\VEN_0002" N
-                    "[A.NT]" N "CopyFiles=FilesA" N
-                    "[A.NT.Services]" N "AddService=SvcA,2,Service" N
-                    "[B.NT]" N "Needs=B.Copy" N
-                    "[B.Copy]" N "CopyFiles=FilesB" N
-                    "[B.NT.Services]" N "AddService=SvcB,2,Service" N
-                    "[Service]" N "ServiceBinary=%12%\\same.sys" N
-                    "[FilesA]" N "same.sys,a.sys" N "[FilesB]" N "same.sys,b.sys" N
-                    "[DestinationDirs]" N "DefaultDestDir=13" N);
-        item(&fs, "/in/a.sys", b, sizeof(b));
-        item(&fs, "/in/b.sys", second, sizeof(second));
-        CHECK("NDIS 6 same installed name resolved separately per model",
-              (i ? choose_run(&fs, "me", chosen, COUNT(chosen)) :
-                   target(&fs, "me", "x86")) != 2 &&
-              strstr(adoption_reg(inf(&fs), "B"), hash2) &&
-              (i ? !strstr(inf(&fs), hash) :
-                   strstr(adoption_reg(inf(&fs), "A"), hash) != NULL));
-        CHECK("NDIS 6 model filtering preserves only the required image",
-              find(&fs, "/out/b.sys") && (!find(&fs, "/out/a.sys") == !!i));
+        string_file(&fs, "/in/dev.inf", input);
+        CHECK(systems[i], target(&fs, systems[i], "x86") != 2);
+        rows = section_of(inf(&fs), "SourceDisksNames");
+        for (j = 0; j < COUNT(disks); ++j) {
+            sprintf(row, "%s" N, nt ? disks[j].input : disks[j].output);
+            CHECK("W26 source disk fields", strstr(rows, row));
+        }
+        sprintf(row, "%s%s" N, decorated, nt ? "" : ",,,");
+        CHECK("W26 decorated source disk section", strstr(section_of(inf(&fs), "SourceDisksNames.x86"), row));
+        CHECK("W26 only padded rows reported", occurrences(report(&fs), "W26 [") == (nt ? 0 : 6));
+        if (!nt)
+            CHECK("W26 report text", strstr(report(&fs),
+                  "W26 [SourceDisksNames] 1 = %DiskDescription% -> 1 = %DiskDescription%,,,"
+                  " | the form the 9x setup engine installs from" N));
+
+        rows = section_of(inf(&fs), "RTLDLL.CopyFiles");
+        for (j = 0; j < COUNT(files); ++j) {
+            sprintf(row, "%s" N, nt ? files[j].input : files[j].output);
+            CHECK("W27 copy flags", strstr(rows, row));
+        }
+        CHECK("W27 delete list untouched", strstr(section_of(inf(&fs), "Old"), deleted));
+        CHECK("W27 rename list untouched", strstr(section_of(inf(&fs), "New"), renamed));
+        CHECK("W27 only changed flags reported", occurrences(report(&fs), "W27 [") == (nt ? 0 : 5));
+        if (!nt)
+            CHECK("W27 report text", strstr(report(&fs),
+                  "W27 [RTLDLL.CopyFiles] RTNICPRO.DLL,,,0x00006000 -> RTNICPRO.DLL,,,0x0 | NT copy flags" N));
         clear(&fs);
     }
 }
@@ -4141,28 +3963,26 @@ static void adoption_9x(void)
  * (rtump62x86.cat, rtump62x86.sys, RtNicProp32.dll). */
 static void names_83_9x(void)
 {
-    static const char *const systems[] = {"w98se", "me", "w95", "w2k", "xp"};
+    static const char *const systems[] = {"w98se", "me", "w95", "w98", "w2k", "xp"};
     static const char *const modern[] = {"NdisMRegisterMiniportDriver"};
     unsigned char b[1536];
     const char *converted, *copy;
-    char hash[100];
     size_t i;
     Fs fs;
 
     image(b, 0, "ndis.sys", modern, COUNT(modern), 0);
-    adoption_digest(b, sizeof(b), hash);
     for (i = 0; i < COUNT(systems); ++i) {
-        int nine = i < 3;
+        int nine = i < 4;
         setup(&fs);
         string_file(&fs, "/in/dev.inf", "[Version]" N "Signature=\"$Windows NT$\"" N "Class=Net" N
-                    "CatalogFile=rtump62x86.cat" N
+                    "CatalogFile=rtump62x86.cat" N "CatalogFile.NTamd64=RTNICPRO.DLL" N
                     "[Manufacturer]" N "Vendor=Models,NTx86.6.0" N "[Models.NTx86.6.0]" N
                     "Device=Install,USB\\VID_0BDA&PID_8157" N
                     "[Install.NT]" N "CopyFiles=Files,Prop" N
                     "[Install.NT.Services]" N "AddService=rtump62x86,2,Service" N
                     "[Service]" N "ServiceBinary=%12%\\rtump62x86.sys" N
                     "[Files]" N "rtump62x86.sys" N
-                    "[Prop]" N "RtNicProp32.dll" N "longnam1.dll" N
+                    "[Prop]" N "RtNicProp32.dll,,,0x2002" N "longnam1.dll" N
                     "[DestinationDirs]" N "Files=12" N "Prop=11" N
                     "[SourceDisksNames]" N "1=\"Disk\",,,drv" N
                     "[SourceDisksFiles]" N "rtump62x86.sys=1" N "RtNicProp32.dll=1" N
@@ -4175,16 +3995,21 @@ static void names_83_9x(void)
         converted = inf(&fs);
         copy = section_of(converted, "Files");
         if (nine) {
-            CHECK("W23 the catalog, copy lists and sources by their 8.3 names",
-                  strstr(converted, "CatalogFile = RTUMP62X.CAT" N) &&
+            CHECK("W18 catalog dropped and reported", !strstr(converted, "CatalogFile") &&
+                  occurrences(report(&fs), "W18 catalog dropped: the 9x setup engine asks for it and checks no signature" N) == 2);
+            CHECK("W23 only copy lists and sources get 8.3 names",
                   strstr(copy, "RTUMP62X.SYS" N) &&
-                  strstr(section_of(converted, "Prop"), "RTNICPRO.DLL" N) &&
+                  strstr(section_of(converted, "Prop"), "RTNICPRO.DLL,,,0x2" N) &&
                   strstr(section_of(converted, "Prop"), "longnam1.dll" N) &&
                   strstr(section_of(converted, "SourceDisksFiles"), "RTUMP62X.SYS = 1" N) &&
                   strstr(section_of(converted, "SourceDisksFiles"), "RTNICPRO.DLL = 1" N) &&
                   !strstr(converted, "rtump62x86.") && !strstr(converted, "RtNicProp32"));
+            if (i == 0)
+                CHECK("W27 masks copy flags after the 8.3 rename on 98 SE",
+                      strstr(report(&fs), "W27 [Prop] RTNICPRO.DLL,,,0x2002 -> RTNICPRO.DLL,,,0x2"
+                             " | NT copy flags" N));
             CHECK("W23 the files written under their 8.3 names",
-                  find(&fs, "/out/RTUMP62X.CAT") && find(&fs, "/out/drv/RTUMP62X.SYS") &&
+                  !find(&fs, "/out/RTUMP62X.CAT") && find(&fs, "/out/drv/RTUMP62X.SYS") &&
                   find(&fs, "/out/drv/RTNICPRO.DLL") && find(&fs, "/out/drv/longnam1.dll") &&
                   !memcmp(find(&fs, "/out/drv/RTUMP62X.SYS")->data, b, sizeof(b)) &&
                   !find(&fs, "/out/rtump62x86.cat") && !find(&fs, "/out/drv/rtump62x86.sys") &&
@@ -4192,16 +4017,19 @@ static void names_83_9x(void)
             CHECK("W23 reported, the renamed files not reported as skipped",
                   strstr(report(&fs), "W23 8.3 name for the 9x setup engine: rtump62x86.sys -> RTUMP62X.SYS") &&
                   strstr(report(&fs), "W23 8.3 name for the 9x setup engine: RtNicProp32.dll -> RTNICPRO.DLL") &&
-                  !strstr(report(&fs), "P6 skipped"));
+                  !strstr(report(&fs), "rtump62x86.cat ->") &&
+                  occurrences(report(&fs), "P6 skipped: ") == 1 &&
+                  strstr(report(&fs), "P6 skipped: rtump62x86.cat" N));
             CHECK("W23 the 9x loader values name the 8.3 image",
-                  strstr(converted, i == 2 ? "HKR,,NTMPDriver,,RTUMP62X.SYS" N :
-                                             "HKR,,DeviceVxDs,,RTUMP62X.SYS" N) != NULL);
-            if (i < 2)
-                CHECK("W23 Route B adopts the image by its 8.3 name", strstr(converted, hash) != NULL);
+                  strstr(converted, "HKR,,NTMPDriver,,RTUMP62X.SYS" N));
         } else {
             CHECK("W23 NT targets keep the long names",
                   strstr(converted, "rtump62x86.sys") && strstr(converted, "RtNicProp32.dll") &&
                   find(&fs, "/out/drv/rtump62x86.sys") && !strstr(report(&fs), "W23"));
+            CHECK("W18 NT keeps the applicable catalog",
+                  strstr(converted, "CatalogFile=rtump62x86.cat" N) &&
+                  !strstr(converted, "CatalogFile.NTamd64") &&
+                  find(&fs, "/out/rtump62x86.cat") && strstr(report(&fs), "catalog no longer matches"));
         }
         clear(&fs);
     }
@@ -4228,7 +4056,7 @@ static void names_83_9x(void)
           find(&fs, "/out/LONGNAM1.SYS") && find(&fs, "/out/LONGNAM2.SYS") &&
           find(&fs, "/out/LONGNAME.SYS") &&
           !strcmp((const char *)find(&fs, "/out/LONGNAME.SYS")->data, "taken") &&
-          strstr(converted, "HKR,,DeviceVxDs,,LONGNAM1.SYS" N));
+          strstr(converted, "HKR,,NTMPDriver,,LONGNAM1.SYS" N));
     CHECK("W23 a single-file CopyFiles by its 8.3 name",
           strstr(converted, "@LONGNAME.DLL") && find(&fs, "/out/LONGNAME.DLL") &&
           !find(&fs, "/out/longname_extra.dll"));
@@ -4404,7 +4232,22 @@ static void w23_registry(void)
     }
 }
 
-static const char wkn6_inf[] =
+/* Replace the first FROM in BUF (of CAP bytes) with TO; 0 when absent. */
+static int replace_once(char *buf, size_t cap, const char *from, const char *to)
+{
+    char *at = strstr(buf, from);
+    size_t tail;
+    if (!at || strlen(buf) - strlen(from) + strlen(to) >= cap)
+        return 0;
+    tail = strlen(at + strlen(from)) + 1;
+    memmove(at + strlen(to), at + strlen(from), tail);
+    memcpy(at, to, strlen(to));
+    return 1;
+}
+static const char aspm_package_original[] =
+    "Include=netvwifibus.inf,ks.inf\nNeeds=VWiFiBus.CopyFiles,KS.Registration";
+
+static const char aspm_inf[] =
     "[Version]\nSignature=\"$Windows NT$\"\nClass=Net\nCatalogFile=vendor.cat\n"
     "[Manufacturer]\nMaker=Models,NTx86.5.1\n"
     "[Models]\nDevice=Install,PCI\\VEN_1234\n"
@@ -4431,1013 +4274,606 @@ static const char wkn6_inf[] =
     "[SourceDisksNames]\n1=\"Driver disk\",,,disk\n"
     "[Strings]\nSvc=\"InboxSvc\"\n";
 
-static void wkn6_host(Fs *fs, const char *os, int x64)
-{
-    fs->system = os;
-    fs->x64 = x64;
-    fs->driver_result = 1;
-    image(fs->loader, x64, NULL, NULL, 0, 0);
-}
-
-static int wkn6_convert(Fs *fs, const char *os, const char *arch)
-{
-    const char *args[] = {"infconvc", "/in", "/os", os, "/arch", arch, "/out", "/out", "/WKN6"};
-    return run(fs, NULL, NULL, COUNT(args), args);
-}
-
-static int wkn6_run(Fs *fs, const char *os, const char *arch)
-{
-    wkn6_host(fs, os, !strcmp(arch, "x64"));
-    return wkn6_convert(fs, os, arch);
-}
-
-static void wkn6_fixture(Fs *fs, const char *from, const char *to, int x64, const char *import)
+static void aspm_fixture(Fs *fs, const char *directives, const char *import)
 {
     unsigned char binary[1536];
     const char *names[] = {import};
-    char input[sizeof(wkn6_inf) + 512];
-    const char *at = from ? strstr(wkn6_inf, from) : NULL;
+    char input[sizeof(aspm_inf) + 512];
     setup(fs);
-    if (at)
-        sprintf(input, "%.*s%s%s", (int)(at - wkn6_inf), wkn6_inf, to, at + strlen(from));
-    else
-        strcpy(input, wkn6_inf);
-    string_file(fs, "/in/dev.inf", input);
-    string_file(fs, "/in/vendor.cat", "catalog");
-    string_file(fs, "/in/disk/WdfCoInstaller01009.dll", "coinstaller");
-    image(binary, x64, "ndis.sys", names, COUNT(names), 0);
-    item(fs, "/in/disk/drivers/vendor.sys", binary, sizeof(binary));
-}
-
-static int wkn6_loader_from(const char *written, char leaf[13])
-{
-    static const char binary[] = "ServiceBinary = %12%\\";
-    static const char digits[] = "0123456789ABCDEFGHIJKLMNOPQRSTUV";
-    const char *at = strstr(written, binary);
-    if (!at)
-        return 0;
-    at += sizeof(binary) - 1;
-    if (strncmp(at, "W6", 2) || strspn(at + 2, digits) != 6 ||
-        strncmp(at + 8, ".SYS\r\n", 6))
-        return 0;
-    memcpy(leaf, at, 12);
-    leaf[12] = 0;
-    return 1;
-}
-
-static void wkn6_check_loader(Fs *fs, const char *subdir, int direct, char leaf[13])
-{
-    static const char *const hashes[] = {
-        "da960d85c79248ca9d22084fe4d851004453db6bf503f828ddd5f495e4f22e84",
-        "3e876bbd24835a4dbe34e051a141d989d50e8ed4673aa66c1d5bfdefeb978c5a"
-    };
-    const char *written = inf(fs);
-    char line[128], path[128];
-    int found = wkn6_loader_from(written, leaf);
-    CHECK("WKN6 ServiceBinary has an 8.3 loader leaf", found && strlen(leaf) == 12);
-    if (!found)
-        return;
-    sprintf(path, "/out/disk/%s/%s", subdir, leaf);
-    same(fs, path, fs->loader, sizeof(fs->loader), "WKN6 package loader bytes");
-    sprintf(line, "%s = 1,%s\r\n", leaf, subdir);
-    CHECK("WKN6 loader source disk mapping", strstr(written, line));
-    sprintf(line, direct ? ",@%s\r\n" : "\r\n%s\r\n", leaf);
-    CHECK("WKN6 loader copy entry appears once", occurrences(written, line) == 1);
-    sprintf(line, "HKR,Parameters,WkNdis6Loader,0,\"%s\"", leaf);
-    CHECK("WKN6 loader leaf in Parameters", strstr(written, line));
-    sprintf(line, "HKR,Parameters,WkNdis6LoaderSha256,0,\"%s\"", hashes[fs->x64]);
-    CHECK("WKN6 loader SHA-256 in Parameters", strstr(written, line));
-    sprintf(line, "WKN6 loader copy: %s", leaf);
-    CHECK("WKN6 reports its loader copy", strstr(report(fs), line));
-    CHECK("WKN6 Have Disk instruction",
-          strstr(report(fs), "WKN6 install: in Device Manager, update the adapter's driver, "
-                 "choose Have Disk and select dev.inf"));
-    CHECK("WKN6 reads and releases the installed loader once",
-          fs->driver_reads == 1 && fs->driver_releases == 1);
-}
-
-static void wkn6_loader_copies(void)
-{
-    Fs fs;
-    const char *registration = "NdisMRegisterMiniportDriver";
-    char first[13] = "", second[13] = "";
-    char line[128];
-    wkn6_fixture(&fs, NULL, NULL, 0, registration);
-    CHECK("WKN6 first package converted", wkn6_run(&fs, "xp", "x86") != 2);
-    wkn6_check_loader(&fs, "drivers", 0, first);
-    /* Python hashlib SHA-256 of the fixture service, encoded from its
-     * first 30 bits using the base-32 alphabet, gives W6E6P6U6.SYS. */
-    CHECK("WKN6 known fixture service and loader name",
-          strstr(inf(&fs), "AddService = " WKN6_FIXTURE_SERVICE ",") &&
-          !strcmp(first, WKN6_FIXTURE_LOADER));
-    clear(&fs);
-
-    wkn6_fixture(&fs, "PCI\\VEN_1234", "PCI\\VEN_4321", 0, registration);
-    CHECK("WKN6 second package converted", wkn6_run(&fs, "xp", "x86") != 2);
-    wkn6_check_loader(&fs, "drivers", 0, second);
-    CHECK("WKN6 different packages have different loader leaves", *first && *second && strcmp(first, second));
-    sprintf(line, "/out/disk/drivers/%s", first);
-    CHECK("WKN6 second package has only its own loader", !find(&fs, line));
-    clear(&fs);
-}
-
-
-static void wkn6_installed_loader(void)
-{
-    static const struct {
-        int present, probe;
-        const char *owner, *refusal;
-    } cases[] = {
-        {1, 1, "OtherService",
-         "WKN6 loader copy name is already used by another service on this system: " WKN6_FIXTURE_LOADER},
-        {1, 1, WKN6_FIXTURE_SERVICE, NULL},
-        {1, 1, NULL, "WKN6 cannot read this system's services: " WKN6_FIXTURE_LOADER},
-        {1, 0, "OtherService", NULL},
-        {0, 1, "OtherService", NULL},
-        {-1, 1, NULL, "WKN6 cannot check this system's loader copy: " WKN6_FIXTURE_LOADER}
-    };
-    Fs fs;
-    size_t i;
-    int rc;
-    for (i = 0; i < COUNT(cases); ++i) {
-        wkn6_fixture(&fs, NULL, NULL, 0, "NdisMRegisterMiniportDriver");
-        fs.installed_loader = cases[i].present;
-        fs.check_image_user = cases[i].probe;
-        fs.image_owner = cases[i].owner;
-        rc = wkn6_run(&fs, "xp", "x86");
-        if (cases[i].refusal)
-            CHECK(cases[i].refusal, rc == 2 && !fs.write_calls && !find(&fs, "/out") &&
-                  strstr(fs.console, cases[i].refusal));
-        else
-            CHECK("WKN6 installed loader allows conversion", rc != 2 &&
-                  find(&fs, "/out/disk/drivers/" WKN6_FIXTURE_LOADER));
-        CHECK("WKN6 only queries ownership of a present loader",
-              fs.image_user_calls == (cases[i].present == 1 && cases[i].probe));
-        clear(&fs);
-    }
-}
-
-static void wkn6_loader_refusals(void)
-{
-    static const char *const reasons[] = {
-        "WKN6 converts on the system the adapter is for",
-        "WKN6 needs this system's WKN6.SYS",
-        "WKN6 needs this system's WKN6.SYS",
-        "WKN6 cannot read this system's WKN6.SYS",
-        "WKN6 this system's WKN6.SYS is not an x86 loader",
-        "WKN6 reserved package file",
-        "WKN6 loader copy name collision"
-    };
-    Fs fs;
-    size_t i;
-    for (i = 0; i < COUNT(reasons); ++i) {
-        wkn6_fixture(&fs, NULL, NULL, 0, "NdisMRegisterMiniportDriver");
-        wkn6_host(&fs, i == 0 ? "w2k" : "xp", 0);
-        if (i == 1)
-            fs.no_driver = 1;
-        if (i == 2 || i == 3)
-            fs.driver_result = i == 2 ? 0 : -1;
-        if (i == 4)
-            image(fs.loader, 1, NULL, NULL, 0, 0);
-        if (i == 5)
-            string_file(&fs, "/in/w6a01vuf.sYs", "foreign");
-        if (i == 6)
-            string_file(&fs, "/in/disk/drivers/" WKN6_FIXTURE_LOADER, "foreign");
-        CHECK(reasons[i], wkn6_convert(&fs, "xp", "x86") == 2 && !find(&fs, "/out") &&
-              strstr(fs.console, reasons[i]));
-        CHECK("WKN6 IO releases only successful driver reads",
-              fs.driver_reads == (i >= 2) && fs.driver_releases == (i >= 4));
-        clear(&fs);
-    }
-}
-
-static void wkn6_binding(void)
-{
-    Fs fs;
-    const char *targets[] = {"xp", "w2k", "ws03"};
-    const char *registration = "NdisMRegisterMiniportDriver";
-    const char *name, *end, *written;
-    char service[80] = "", line[256], path[256];
-    Item *original;
-    size_t i;
-    static const char *const refused[][2] = {
-        {"[Install.NT.Services]", "[Another.Services]"},
-        {"[Install.NT]", "[Missing.Install]"},
-        {"AddService=%Svc%,0x2,Svc.Install", "AddService=%Svc%,2,Svc.Install\nAddService=Other,2,Svc.Install"},
-        {"AddService=%Svc%,0x2,Svc.Install", "AddService=%Svc%,2,Svc.Install\nAddService=InboxSvc,0,Svc.Install"},
-        {"[Svc.Install]", "[Svc.Install]\n[Svc.Install]"},
-        {"[Svc.Install]", "[Missing.Install]"},
-        {"CopyFiles=Driver.Copy", "CopyFiles=Missing.Copy"},
-        {"Ndi,Service,0,\"%Svc%\"", "Ndi,Service,0,\"AnotherSvc\""},
-        {"vendor.sys,,,2", "vendor.sys,,,2\nvendor.sys,,,2"},
-        {"vendor.sys,,,2", "vendor.sys,,,2\nWKN6.SYS"},
-        {"vendor.sys,,,2", "vendor.sys,,,2\nw6a01vuf.sYs"},
-        {"vendor.sys,,,2", "vendor.sys,,,2\nRDCWKN6_collision.sys"},
-        {"vendor.sys,,,2", "vendor.sys,vendor.sys,temp.sys,2"},
-        {"vendor.sys=1,drivers", "vendor.sys=1,drivers\nVENDOR.SYS=1,elsewhere"},
-        {"vendor.sys=1,drivers", "vendor.sys=1,drivers\n[SourceDisksFiles]\n"
-                                 "vendor.sys=1,drivers\nVENDOR.SYS=1,elsewhere"},
-        {"Driver.Copy=12", "Driver.Copy=11"},
-        {"Other,0,keep", "WkNdis6Image,0,foreign.sys"},
-        {"Other,0,keep", "WkNdis6Conversion,0,foreign"},
-        {"Other,0,keep", "WkNdis6Event,0,foreign"},
-        {"Other,0,keep", "WkNdis6Loader,0,foreign.sys"},
-        {"Other,0,keep", "WkNdis6LoaderSha256,0,foreign"},
-        {"Parameters,Other,0,keep", ",ImagePath,0,foreign.sys"},
-        {"vendor.sys,,,2", "vendor.sys,another.sys,,2"},
-        {"%Svc%,Wdf.Install", "%Svc%,Missing.Wdf"},
-        {"StartType=0", "StartType=junk"},
-        {"StartType=0", "StartType=5"},
-        {"AddService=%Svc%,0x2", "AddService=%Svc%,0x100000002"},
-        {"vendor.sys,,,2", "vendor.sys,,,junk"},
-        {"vendor.sys,,,2", "vendor.sys,,,0x100000002"},
-        {"1=\"Driver disk\",,,disk", "1=\"Driver disk\",,,disk\n"
-                                    "[SourceDisksNames.x86]\n1=\"Other disk\",,,different"},
-        {"1=\"Driver disk\",,,disk", "1=\"Driver disk\",,,disk,0\n"
-                                    "[SourceDisksNames.x86]\n1=\"Driver disk\",,,disk,0x10"},
-        {"AddReg=Net.Reg", "AddReg=Install.NT.Services,Net.Reg"},
-        {"Include=netvwifibus.inf,ks.inf\nNeeds=VWiFiBus.CopyFiles,KS.Registration",
-         "Include=netvwifibus.inf\nNeeds=OtherExternal.Install"},
-        {"VWiFiBus.CopyFiles", "VWiFiBus.Unknown"},
-        {"Ndi,Service,0,\"%Svc%\"", "Ndi,Service,0,\"%Svc%\"\n"
-                                    "HKR,,Other,0,\"%12%\\vendor.sys;%12%\\other.sys\""},
-        {"Ndi,Service,0,\"%Svc%\"", "Ndi,Service,0,\"%Svc%\"\n"
-                                    "HKR,,EventMessageFile,0,\"%12%\\vendor.sys,%12%\\other.sys\""}
-    };
-    for (i = 0; i < COUNT(targets); ++i) {
-        wkn6_fixture(&fs, NULL, NULL, 0, registration);
-        CHECK("WKN6 bound package written", wkn6_run(&fs, targets[i], "x86") != 2 && *inf(&fs));
-        written = inf(&fs);
-        name = strstr(written, "WkNdis6Image,0,\"rdcwkn6_");
-        CHECK("WKN6 vendor image binding", name != NULL);
-        if (name) {
-            name += strlen("WkNdis6Image,0,\"");
-            end = strstr(name, ".sys\"");
-            CHECK("WKN6 leaf", end && end - name < (int)sizeof(service));
-            if (end && end - name < (int)sizeof(service)) {
-                if (!i) {
-                    memcpy(service, name, (size_t)(end - name));
-                    service[end - name] = 0;
-                }
-                CHECK("WKN6 naming across targets", strlen(service) == (size_t)(end - name) &&
-                      !strncmp(service, name, strlen(service)));
-                sprintf(line, "AddService = %s,0x2,Svc.Install", service);
-                CHECK("WKN6 associated service and flag", strstr(written, line));
-                sprintf(line, "AddReg = Service.Reg,%s.Parameters", service);
-                CHECK("WKN6 attaches the marks to the associated service install", strstr(written, line));
-                sprintf(line, "HKR,Parameters,WkNdis6Conversion,2,\"%s\"", service);
-                CHECK("WKN6 marks the associated service", strstr(written, line));
-                sprintf(line, "HKR,Ndi,Service,0,\"%s\"", service);
-                CHECK("WKN6 Ndi service", strstr(written, line));
-                sprintf(line, "KmdfService = %s,Wdf.Install", service);
-                CHECK("WKN6 KMDF service", strstr(written, line));
-                sprintf(line, "HKLM,SYSTEM\\CurrentControlSet\\Services\\%s\\Parameters,X,0,yes", service);
-                CHECK("WKN6 absolute service registry path", strstr(written, line));
-                sprintf(line, "%s.sys,,,2", service);
-                CHECK("WKN6 copy list and flags", strstr(written, line));
-                sprintf(line, "%s.sys = 1,drivers", service);
-                CHECK("WKN6 source disk mapping", strstr(written, line));
-                sprintf(path, "/out/disk/drivers/%s.sys", service);
-                original = find(&fs, "/in/disk/drivers/vendor.sys");
-                same(&fs, path, original->data, original->size, "WKN6 vendor bytes");
-            }
-        }
-        CHECK("WKN6 service settings", strstr(written, "ServiceType = 1") && strstr(written, "StartType = 3") &&
-              strstr(written, "ServiceBinary = %12%\\" WKN6_FIXTURE_LOADER) &&
-              strstr(written, "LoadOrderGroup=NDIS"));
-        CHECK("WKN6 does not claim an absent Event Log source", !strstr(written, "WkNdis6Event"));
-        CHECK("WKN6 removes just virtual Wi-Fi", strstr(written, "KS.Registration") && strstr(written, "ks.inf") &&
-              !strstr(written, "VWiFiBus.") && !strstr(written, "netvwifibus.inf"));
-        CHECK("WKN6 keeps KMDF closure", strstr(written, "KmdfLibraryVersion=1.9") && strstr(written, "CoInstallers32") &&
-              find(&fs, "/out/disk/WdfCoInstaller01009.dll"));
-        CHECK("WKN6 model selection", strstr(written, "[Models]\r\n") &&
-              (strstr(written, "XP Device") != NULL) == (i != 1));
-        CHECK("WKN6 package omits the original image names", !strstr(written, "WKN6.SYS") &&
-              !find(&fs, "/out/WKN6.SYS") && !find(&fs, "/out/disk/drivers/vendor.sys"));
-        CHECK("WKN6 signing policy", find(&fs, "/out/vendor.cat") && strstr(report(&fs), "no longer matches"));
-        clear(&fs);
-
-        wkn6_fixture(&fs, NULL, NULL, 0, registration);
-        CHECK("native conversion stays native", target(&fs, targets[i], "x86") <= 1 &&
-              strstr(inf(&fs), "ServiceBinary=%12%\\vendor.sys") &&
-              strstr(inf(&fs), "AddService=%Svc%,0x2,Svc.Install") &&
-              !strstr(inf(&fs), "WkNdis6Conversion") &&
-              strstr(inf(&fs), "VWiFiBus.CopyFiles") && !strstr(inf(&fs), "KmdfService") &&
-              find(&fs, "/out/disk/drivers/vendor.sys"));
-        clear(&fs);
-    }
-    for (i = 0; i < COUNT(refused); ++i) {
-        wkn6_fixture(&fs, refused[i][0], refused[i][1], 0, registration);
-        CHECK(refused[i][1], wkn6_run(&fs, "xp", "x86") == 2 && !find(&fs, "/out"));
-        clear(&fs);
-    }
-    wkn6_fixture(&fs, NULL, NULL, 0, registration);
-    if (*service) {
-        sprintf(path, "/in/disk/drivers/%s.sys", service);
-        string_file(&fs, path, "foreign");
-    }
-    CHECK("WKN6 refuses existing generated leaf", *service &&
-          wkn6_run(&fs, "xp", "x86") == 2 && !find(&fs, "/out"));
-    clear(&fs);
-    wkn6_fixture(&fs, "CopyFiles=Driver.Copy", "CopyFiles=@vendor.sys", 0, registration);
-    CHECK("WKN6 supports a direct vendor copy to DefaultDestDir",
-          wkn6_run(&fs, "xp", "x86") != 2 && strstr(inf(&fs), "CopyFiles = @rdcwkn6_"));
-    {
-        char leaf[13] = "";
-        wkn6_check_loader(&fs, "drivers", 1, leaf);
-    }
-    clear(&fs);
-    /* A size in the vendor's SourceDisksFiles row is the vendor image's own. */
-    wkn6_fixture(&fs, "vendor.sys=1,drivers", "vendor.sys=1,drivers,12345", 0, registration);
-    CHECK("WKN6 converts a sized vendor source row", wkn6_run(&fs, "xp", "x86") != 2);
-    {
-        char leaf[13] = "";
-        wkn6_check_loader(&fs, "drivers", 0, leaf);
-        sprintf(line, "%s = 1,drivers,", leaf);
-        CHECK("WKN6 loader source row carries no vendor size", *leaf && !strstr(inf(&fs), line) &&
-              strstr(inf(&fs), ".sys = 1,drivers,12345"));
-    }
-    clear(&fs);
-    wkn6_fixture(&fs, "Include=netvwifibus.inf,ks.inf\nNeeds=VWiFiBus.CopyFiles,KS.Registration",
-                 "Include=other.inf,ks.inf\nNeeds=VWiFiBus.CopyFilesBackup,KS.Registration",
-                 0, registration);
-    CHECK("WKN6 preserves unrelated similarly named sections",
-          wkn6_run(&fs, "xp", "x86") != 2 && strstr(inf(&fs), "Include=other.inf,ks.inf") &&
-          strstr(inf(&fs), "Needs=VWiFiBus.CopyFilesBackup,KS.Registration"));
-    clear(&fs);
-    wkn6_fixture(&fs, "Include=netvwifibus.inf,ks.inf\nNeeds=VWiFiBus.CopyFiles,KS.Registration",
-                 "Include=netvwifibus.inf,ks.inf\nNeeds=KS.Registration", 0, registration);
-    CHECK("WKN6 drops a virtual Wi-Fi Include even without a paired Needs",
-          wkn6_run(&fs, "xp", "x86") != 2 && strstr(inf(&fs), "Include = ks.inf") &&
-          !strstr(inf(&fs), "netvwifibus.inf"));
-    clear(&fs);
-    wkn6_fixture(&fs, "Include=netvwifibus.inf,ks.inf\nNeeds=VWiFiBus.CopyFiles,KS.Registration",
-                 "Include=netvwifibus.inf,other.inf\nNeeds=VWiFiBus.CopyFiles,OtherExternal.Install",
-                 0, registration);
-    CHECK("WKN6 preserves an Include that may supply a retained Needs",
-          wkn6_run(&fs, "xp", "x86") != 2 &&
-          strstr(inf(&fs), "Include=netvwifibus.inf,other.inf") &&
-          strstr(inf(&fs), "Needs = OtherExternal.Install") &&
-          !strstr(inf(&fs), "VWiFiBus.CopyFiles"));
-    clear(&fs);
-    wkn6_fixture(&fs, "1=\"Driver disk\",,,disk",
-                 "1=\"Driver disk\",,,disk\n[SourceDisksNames.x86]\n1=\"Other description\",,,disk",
-                 0, registration);
-    CHECK("WKN6 allows two descriptions for the same medium", wkn6_run(&fs, "xp", "x86") != 2);
-    clear(&fs);
-    wkn6_fixture(&fs, "1=\"Driver disk\",,,disk",
-                 "1=\"Driver disk\",other.cab,,disk,0x10\n"
-                 "[SourceDisksNames.x86]\n1=\"Driver disk\",,,disk", 0, registration);
-    CHECK("WKN6 ignores cabinet media on a shadowed disk row",
-          wkn6_run(&fs, "xp", "x86") != 2 && *inf(&fs));
-    clear(&fs);
-    wkn6_fixture(&fs, "1=\"Driver disk\",,,disk",
-                 "1=\"Driver disk\",,,disk\n"
-                 "[SourceDisksNames.x86]\n1=\"Driver disk\",other.cab,,disk", 0, registration);
-    CHECK("WKN6 accepts a missing cabinet tag with a loose vendor image",
-          wkn6_run(&fs, "xp", "x86") != 2 && *inf(&fs));
-    clear(&fs);
-    wkn6_fixture(&fs, "1=\"Driver disk\",,,disk",
-                 "1=\"Driver disk\",vendor.cab,,disk,0x10,vendor.tag", 0, registration);
-    CHECK("WKN6 rejects forced cabinet media even with a loose vendor image",
-          wkn6_run(&fs, "xp", "x86") == 2 && !find(&fs, "/out"));
-    clear(&fs);
-    wkn6_fixture(&fs, "vendor.sys,,,2", "vendor.sys,,,,2", 0, registration);
-    CHECK("WKN6 normalizes a five-field vendor copy with omitted source",
-          wkn6_run(&fs, "xp", "x86") != 2 &&
-          strstr(inf(&fs), ".sys,,,2") && !strstr(inf(&fs), ".sys,,,,2"));
-    clear(&fs);
-    wkn6_fixture(&fs, "AddReg=Service.Reg", "AddReg=,Service.Reg, ; comment", 0, registration);
-    CHECK("WKN6 appends the parameter section to parsed AddReg entries",
-          wkn6_run(&fs, "xp", "x86") != 2 &&
-          strstr(inf(&fs), "AddReg = Service.Reg,rdcwkn6_"));
-    clear(&fs);
-    wkn6_fixture(&fs, NULL, NULL, 0, "NdisMRegisterMiniport");
-    CHECK("WKN6 needs NDIS 6 import", wkn6_run(&fs, "xp", "x86") == 2 && !find(&fs, "/out"));
-    clear(&fs);
-    wkn6_fixture(&fs, NULL, NULL, 1, registration);
-    CHECK("WKN6 needs PE32 x86", wkn6_run(&fs, "xp", "x86") == 2 && !find(&fs, "/out"));
-    clear(&fs);
-    wkn6_fixture(&fs, "vendor.sys=1,drivers", "vendor.sys=1,missing", 0, registration);
-    CHECK("WKN6 needs vendor media", wkn6_run(&fs, "xp", "x86") == 2 && !find(&fs, "/out"));
-    clear(&fs);
-    wkn6_fixture(&fs, NULL, NULL, 0, registration);
-    CHECK("WKN6 refuses XP x64 without amd64 models", wkn6_run(&fs, "xp", "x64") == 2 && !find(&fs, "/out"));
-    CHECK("WKN6 refuses Windows 2000 x64", wkn6_run(&fs, "w2k", "x64") == 2 && !find(&fs, "/out"));
-    CHECK("WKN6 refuses Vista x86", wkn6_run(&fs, "vista", "x86") == 2 && !find(&fs, "/out"));
-    clear(&fs);
-}
-
-/* Intel 4965's shape: the event-log section of every AddService is defined
- * twice. Identical definitions read once; differing ones stay refused. */
-static void wkn6_repeated_event(void)
-{
-    static const char *const targets[] = {"xp", "w2k"};
-    static const char head[] =
-        "AddService=%Svc%,0x2,Svc.Install,common.EventLog\n"
-        "[common.EventLog]\nAddReg=Event.Reg\n";
-    static const char reg[] =
-        "[Event.Reg]\nHKR,,EventMessageFile,0x00020000,"
-        "\"%%SystemRoot%%\\System32\\netevent.dll;%%SystemRoot%%\\System32\\drivers\\VENDOR.SYS\"\n"
-        "HKR,,TypesSupported,0x00010001,7";
-    char identical[512], differ[512], more[768], service[80], line[160], loader[13];
-    const char *registration = "NdisMRegisterMiniportDriver";
-    const char *written, *binding;
-    Item *original;
-    size_t i;
-    Fs fs;
-    sprintf(identical, "%s[COMMON.EVENTLOG]\naddreg = Event.Reg\n%s", head, reg);
-    sprintf(differ, "%s[common.EventLog]\nAddReg=Other.Reg\n%s\n"
-            "[Other.Reg]\nHKR,,TypesSupported,0x00010001,7", head, reg);
-    for (i = 0; i < COUNT(targets); ++i) {
-        wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install", identical, 0, registration);
-        CHECK("WKN6 takes an identically repeated event-log section once",
-              wkn6_run(&fs, targets[i], "x86") != 2 && find(&fs, "/out/dev.inf"));
-        written = inf(&fs);
-        CHECK("WKN6 claims the repeated Event Log source once",
-              occurrences(written, "HKR,Parameters,WkNdis6Event,0x10003,2") == 1);
-        binding = strstr(written, "WkNdis6Image,0,\"rdcwkn6_");
-        service[0] = 0;
-        if (binding)
-            sscanf(binding, "WkNdis6Image,0,\"%79[^.]", service);
-        CHECK("WKN6 repeated Event Log has a vendor image binding", *service);
-        sprintf(line, "AddService = %s,0x2,Svc.Install,common.EventLog", service);
-        CHECK("WKN6 repeated Event Log binds the associated service", strstr(written, line));
-        sprintf(line, "/out/disk/drivers/%s.sys", service);
-        original = find(&fs, "/in/disk/drivers/vendor.sys");
-        same(&fs, line, original->data, original->size, "WKN6 repeated Event Log vendor bytes");
-        sprintf(line, "\\System32\\drivers\\%s.sys\"", service);
-        CHECK("WKN6 repeated Event Log rewrites the message module", strstr(written, line));
-        wkn6_check_loader(&fs, "drivers", 0, loader);
-        CHECK("WKN6 writes the repeated event-log section once",
-              occurrences(written, "[common.EventLog]") + occurrences(written, "[COMMON.EVENTLOG]") == 1);
-        clear(&fs);
-        sprintf(more, "%s[common.EventLog]\nAddReg=Event.Reg\n[common.EventLog]\nAddReg=Event.Reg\n%s", head, reg);
-        wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install", more, 0, registration);
-        CHECK("WKN6 takes three identical definitions once", wkn6_run(&fs, targets[i], "x86") != 2);
-        clear(&fs);
-        sprintf(more, "%s[common.EventLog]\nAddReg=Event.Reg\n[common.EventLog]\nAddReg=Event.Reg\n"
-                "[common.EventLog]\nAddReg=Event.Reg,Other.Reg\n%s\n[Other.Reg]\nHKR,,TypesSupported,0x00010001,7",
-                head, reg);
-        wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install", more, 0, registration);
-        CHECK("WKN6 refuses when only the last of three definitions differs",
-              wkn6_run(&fs, targets[i], "x86") == 2 && !find(&fs, "/out"));
-        clear(&fs);
-        sprintf(more, "%s[common.EventLog]\n[common.EventLog]\nAddReg=Event.Reg\n%s", head, reg);
-        wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install", more, 0, registration);
-        CHECK("WKN6 refuses an empty first definition against a filled second",
-              wkn6_run(&fs, targets[i], "x86") == 2 && !find(&fs, "/out"));
-        clear(&fs);
-        sprintf(more, "%s[common.EventLog]\n=Event.Reg\n[common.EventLog]\nEvent.Reg\n%s", head, reg);
-        wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install", more, 0, registration);
-        CHECK("WKN6 refuses a positional row against an explicit empty-key row",
-              wkn6_run(&fs, targets[i], "x86") == 2 && !find(&fs, "/out"));
-        clear(&fs);
-        wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install", differ, 0, registration);
-        CHECK("WKN6 refuses a repeated event-log section whose definitions differ",
-              wkn6_run(&fs, targets[i], "x86") == 2 && !find(&fs, "/out") &&
-              strstr(fs.console, "repeated section in install closure: common.EventLog"));
-        clear(&fs);
-    }
-    sprintf(differ, "%s[COMMON.EVENTLOG]\nAddReg=Event.Reg\n%s\n[common.EventLog]", head, reg);
-    wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install", differ, 0, registration);
-    CHECK("WKN6 refuses an empty third definition after two matching Event Log definitions",
-          wkn6_run(&fs, "xp", "x86") == 2 && !find(&fs, "/out") &&
-          strstr(fs.console, "repeated section in install closure: common.EventLog"));
-    clear(&fs);
-}
-
-static void wkn6_vendor_shapes(void)
-{
-    static const char input[] =
-        "[Version]\nSignature=\"$Windows NT$\"\nClass=Net\n"
-        "[Manufacturer]\nVendor=Models,NTx86.6.1\n"
-        "[Models.NTx86.6.1]\nDevice=Install.NT,USB\\VID_1234&PID_5678\n"
-        "[Install.NT]\nCopyFiles=Driver.Copy\n"
-        "[Install.NT.Services]\nAddService=TestSvc,2,Svc.Install,common.EventLog\n"
-        "[Svc.Install]\nServiceType=1\nStartType=3\n"
-        "ServiceBinary=%12%\\vendor.sys\nLoadOrderGroup=NDIS\n"
-        "[common.EventLog]\nAddReg=Event.Reg\n[Event.Reg]\n"
-        "HKR,,EventMessageFile,0x00020000,"
-        "\"%%SystemRoot%%\\System32\\netevent.dll,%%SystemRoot%%\\System32\\drivers\\media.sys\"\n"
-        "[Driver.Copy]\nvendor.sys,media.sys,,,2\n"
-        "[DestinationDirs]\nDriver.Copy=12\n"
-        "[SourceDisksFiles]\nmedia.sys=1\n[SourceDisksNames]\n1=\"Driver disk\"\n";
-    const char *registration = "NdisMRegisterMiniportDriver";
-    const char *imports[] = {registration};
-    const char *name, *end;
-    unsigned char binary[1536];
-    char line[256], path[256], auxiliary[sizeof(input) + 128];
-    int length;
-    Fs fs;
-
-    wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install",
-                 "AddService=%Svc%,0x2,Svc.Install,common.EventLog\n"
-                 "[common.EventLog]\nAddReg=Event.Reg\n[Event.Reg]\n"
-                 "HKR,,EventMessageFile,0x00020000,"
-                 "\"%%SystemRoot%%\\System32\\netevent.dll;%%SystemRoot%%\\System32\\drivers\\VENDOR.SYS\"",
-                 0, registration);
-    CHECK("WKN6 rewrites the Intel event message path",
-          wkn6_run(&fs, "xp", "x86") != 2 &&
-          strstr(inf(&fs), "\"%%SystemRoot%%\\System32\\netevent.dll;%%SystemRoot%%\\System32\\drivers\\rdcwkn6_") &&
-          strstr(inf(&fs), "HKR,Parameters,WkNdis6Event,0x10003,2") &&
-          !strstr(inf(&fs), "VENDOR.SYS"));
-    clear(&fs);
-    wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install",
-                 "AddService=%Svc%,0x2,Svc.Install,common.EventLog\n"
-                 "[common.EventLog]\nAddReg=Event.Reg\n[Event.Reg]\n"
-                 "HKR,,EventMessageFile,0x00020000,\"%%SystemRoot%%\\System32\\foreign.dll\"",
-                 0, registration);
-    CHECK("WKN6 does not claim an unrelated Event Log source",
-          wkn6_run(&fs, "xp", "x86") != 2 && !strstr(inf(&fs), "WkNdis6Event"));
-    clear(&fs);
-    wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install",
-                 "AddService=%Svc%,0x2,Svc.Install,common.EventLog\n"
-                 "[common.EventLog]\nAddReg=Event.Reg\n[Event.Reg]\n"
-                 "HKR,,EventMessageFile,0x00020000,"
-                 "\"%%SystemRoot%%\\System32\\drivers\\vendor.sys,%%SystemRoot%%\\System32\\foreign.dll\"",
-                 0, registration);
-    CHECK("WKN6 normalizes a separator after the renamed Event Log module",
-          wkn6_run(&fs, "xp", "x86") != 2 &&
-          strstr(inf(&fs), ".sys;%%SystemRoot%%\\System32\\foreign.dll\"") &&
-          !strstr(inf(&fs), "WkNdis6Event"));
-    clear(&fs);
-    wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install",
-                 "AddService=%Svc%,0x2,Svc.Install,common.EventLog\n"
-                 "[common.EventLog]\nAddReg=Event.Reg\nAddReg=OtherEvent.Reg\n"
-                 "[Event.Reg]\nHKR,,EventMessageFile,0x20000,"
-                 "\"%%SystemRoot%%\\System32\\drivers\\vendor.sys\"\n"
-                 "[OtherEvent.Reg]\nHKR,,EventMessageFile,0x20000,"
-                 "\"%%SystemRoot%%\\System32\\foreign.dll\"",
-                 0, registration);
-    CHECK("WKN6 rewrites the event module without claiming ambiguous AddReg",
-          wkn6_run(&fs, "xp", "x86") != 2 &&
-          strstr(inf(&fs), "drivers\\rdcwkn6_") && !strstr(inf(&fs), "WkNdis6Event"));
-    clear(&fs);
-    wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install",
-                 "AddService=%Svc%,0x2,Svc.Install,common.EventLog,Application\n"
-                 "[common.EventLog]\nAddReg=Event.Reg\n"
-                 "[Event.Reg]\nHKR,,EventMessageFile,0x20000,"
-                 "\"%%SystemRoot%%\\System32\\drivers\\vendor.sys\"",
-                 0, registration);
-    CHECK("WKN6 does not mark an Application Event Log source as a System source",
-          wkn6_run(&fs, "xp", "x86") != 2 &&
-          strstr(inf(&fs), "drivers\\rdcwkn6_") && !strstr(inf(&fs), "WkNdis6Event"));
-    clear(&fs);
-    wkn6_fixture(&fs, "AddService=%Svc%,0x2,Svc.Install",
-                 "AddService=%Svc%,0x2,Svc.Install,common.EventLog,System,ExplicitSource\n"
-                 "[common.EventLog]\nAddReg=Event.Reg\n"
-                 "[Event.Reg]\nHKR,,EventMessageFile,0x20000,"
-                 "\"%%SystemRoot%%\\System32\\drivers\\vendor.sys\"",
-                 0, registration);
-    CHECK("WKN6 does not mark an explicit Event Log source as a same-name source",
-          wkn6_run(&fs, "xp", "x86") != 2 &&
-          strstr(inf(&fs), "drivers\\rdcwkn6_") && !strstr(inf(&fs), "WkNdis6Event"));
-    clear(&fs);
-    wkn6_fixture(&fs, "CopyFiles=Driver.Copy",
-                 "CopyFiles=Driver.Copy\nDelReg=RegRemove.delReg\n"
-                 "[RegRemove.delReg]\nHKR,NDI\\params\\CountryRegion\nHKR,,SingleBuf",
-                 0, registration);
-    CHECK("WKN6 keeps the MT7612U registry deletions",
-          wkn6_run(&fs, "xp", "x86") != 2 && strstr(inf(&fs), "DelReg=RegRemove.delReg") &&
-          strstr(inf(&fs), "[RegRemove.delReg]\r\nHKR,NDI\\params\\CountryRegion\r\nHKR,,SingleBuf"));
-    clear(&fs);
-
-    wkn6_fixture(&fs, "CopyFiles=Driver.Copy", "CopyFiles=Driver.Copy\nDelReg=Missing.DelReg",
-                 0, registration);
-    CHECK("WKN6 refuses missing DelReg section",
-          wkn6_run(&fs, "xp", "x86") == 2 && !find(&fs, "/out"));
-    clear(&fs);
-
-    name = strstr(input, "[Svc.Install]");
-    sprintf(auxiliary, "%.*sAddService=Aux,0,Aux.Install\n"
-            "[Aux.Install]\nServiceBinary=%%12%%\\media.sys\n%s",
-            (int)(name - input), input, name);
-    setup(&fs);
-    string_file(&fs, "/in/dev.inf", auxiliary);
-    image(binary, 0, "ndis.sys", imports, COUNT(imports), 0);
-    item(&fs, "/in/media.sys", binary, sizeof(binary));
-    CHECK("WKN6 refuses an auxiliary service using the vendor source leaf",
-          wkn6_run(&fs, "xp", "x86") == 2 &&
-          strstr(fs.console, "auxiliary service collides") && !find(&fs, "/out"));
-    clear(&fs);
-
-    setup(&fs);
-    string_file(&fs, "/in/dev.inf", input);
-    image(binary, 0, "ndis.sys", imports, COUNT(imports), 0);
-    item(&fs, "/in/media.sys", binary, sizeof(binary));
-    CHECK("WKN6 resolves the MT7612U copy source",
-          wkn6_run(&fs, "xp", "x86") != 2 &&
-          strstr(inf(&fs), "netevent.dll;%%SystemRoot%%\\System32\\drivers\\rdcwkn6_") &&
-          !strstr(inf(&fs), "media.sys") && !find(&fs, "/out/media.sys"));
-    name = strstr(inf(&fs), "WkNdis6Image,0,\"rdcwkn6_");
-    if (name)
-        name += strlen("WkNdis6Image,0,\"");
-    end = name ? strchr(name, '"') : NULL;
-    CHECK("WKN6 emits a vendor image", end && end - name < 80);
-    if (end && end - name < 80) {
-        length = (int)(end - name);
-        sprintf(line, "%.*s,%.*s,,2\r\n", length, name, length, name);
-        CHECK("WKN6 emits both renamed copy fields and the XP flags", strstr(inf(&fs), line));
-        sprintf(line, "%.*s = 1", length, name);
-        CHECK("WKN6 replaces the actual source mapping", strstr(inf(&fs), line));
-        sprintf(path, "/out/%.*s", length, name);
-        same(&fs, path, binary, sizeof(binary), "WKN6 aliased vendor bytes");
-    }
-    clear(&fs);
-}
-
-/* Replace the first FROM in BUF (of CAP bytes) with TO; 0 when absent. */
-static int replace_once(char *buf, size_t cap, const char *from, const char *to)
-{
-    char *at = strstr(buf, from);
-    size_t tail;
-    if (!at || strlen(buf) - strlen(from) + strlen(to) >= cap)
-        return 0;
-    tail = strlen(at + strlen(from)) + 1;
-    memmove(at + strlen(to), at + strlen(from), tail);
-    memcpy(at, to, strlen(to));
-    return 1;
-}
-
-/* The x64 form of the WKN6 fixture: amd64 models and media beside the x86
- * ones, an x64 vendor image under disk/amd64 and an x86 one under
- * disk/drivers, so that the run shows which architecture it took. */
-static void wkn6_fixture64(Fs *fs, const char *from, const char *to, int x64, const char *import)
-{
-    unsigned char binary[1536];
-    const char *names[] = {import};
-    char input[sizeof(wkn6_inf) + 1024];
-    strcpy(input, wkn6_inf);
-    CHECK("WKN6 x64 fixture",
-          replace_once(input, sizeof(input), "Maker=Models,NTx86.5.1\n",
-                       "Maker=Models,NTx86.5.1,NTamd64\n") &&
-          replace_once(input, sizeof(input), "[Install.NT]\n",
-                       "[Models.NTamd64]\nX64 Device=Install,PCI\\VEN_1234\n[Install.NT]\n") &&
-          replace_once(input, sizeof(input), "[SourceDisksNames]\n",
-                       "[SourceDisksFiles.amd64]\nvendor.sys=1,amd64\nWdfCoInstaller01009.dll=1\n"
-                       "[SourceDisksNames]\n") &&
-          (!from || replace_once(input, sizeof(input), from, to)));
-    setup(fs);
+    strcpy(input, aspm_inf);
+    CHECK("ASPM fixture has an Include and Needs to replace",
+          replace_once(input, sizeof(input), aspm_package_original, directives));
     string_file(fs, "/in/dev.inf", input);
     string_file(fs, "/in/vendor.cat", "catalog");
     string_file(fs, "/in/disk/WdfCoInstaller01009.dll", "coinstaller");
     image(binary, 0, "ndis.sys", names, COUNT(names), 0);
     item(fs, "/in/disk/drivers/vendor.sys", binary, sizeof(binary));
-    image(binary, x64, "ndis.sys", names, COUNT(names), 0);
-    item(fs, "/in/disk/amd64/vendor.sys", binary, sizeof(binary));
 }
 
-/* The file PATH of the fixture, given new contents. */
-static void refill(Fs *fs, const char *path, const void *data, size_t n)
+static void pci_aspm_paths(void)
 {
-    Item *f = find(fs, path);
-    if (!f || !(f->data = realloc(f->data, n + 1)))
-        abort();
-    memcpy(f->data, data, n);
-    f->data[n] = 0;
-    f->size = n;
-}
-
-/* A second import descriptor, ntoskrnl.exe with NAMES, beside image()'s
- * ndis.sys one (descriptors at file 0x200, thunks at 0x2c0, names at 0x480). */
-static void module_imports(unsigned char *b, int x64, const char *module,
-                           const char *const *names, size_t n);
-
-static void kernel_imports(unsigned char *b, int x64, const char *const *names, size_t n)
-{
-    module_imports(b, x64, "ntoskrnl.exe", names, n);
-}
-
-static void module_imports(unsigned char *b, int x64, const char *module,
-                           const char *const *names, size_t n)
-{
-    unsigned char *dir = b + 0x98 + (x64 ? 112 : 96);
-    size_t i, pos = 0x480, width = x64 ? 8 : 4;
-    put32(dir + 12, 60);
-    put32(b + 0x214 + 12, 0x1060);
-    put32(b + 0x214 + 16, 0x10c0);
-    strcpy((char *)b + 0x260, module);
-    for (i = 0; i < n; ++i) {
-        put32(b + 0x2c0 + width * i, (unsigned long)(pos - 0x200 + 0x1000));
-        strcpy((char *)b + pos + 2, names[i]);
-        pos += strlen(names[i]) + 3;
-    }
-}
-
-/* /WKN6: the function check counts what WKN6.SYS binds itself: the NDIS 6
- * layer's ndis.sys names and the kernel names of its WDM 6.00 table; a name
- * neither it nor the system has stays missing; without /WKN6 nothing changes. */
-static void wkn6_served(void)
-{
-    static const char *const targets[] = {"w2k", "xp", "ws03"};
-    static const char *const ndis[] = {"NdisMRegisterMiniportDriver",
-                                       "NdisMIndicateReceiveNetBufferLists", "NdisNoSuchCall"};
-    static const char *const kernel[] = {"PoRegisterPowerSettingCallback",
-                                         "PoUnregisterPowerSettingCallback", "sscanf_s", "KeNoSuchCall",
-                                         "IoRequestDeviceEjectEx"};
-    unsigned char b[1536];
-    size_t i;
-    int x64;
+    static const struct {
+        const char *file;
+        const char *need;
+        int opt_in;
+    } spellings[] = {
+        {"machine.inf", "PciASPMOptIn", 1},
+        {"machine.inf", "PciASPMOptOut", 0},
+        {"MACHINE.INF", "PCIASPMOPTIN", 1},
+        {"Machine.Inf", "pciaspmoptout", 0}
+    };
+    static const struct {
+        const char *name;
+        int success_rc;
+        int drops_aspm;
+    } nt_targets[] = {
+        {"xp", 1, 1}, {"w2k", 1, 1}, {"nt4", 1, 1}, {"vista", 1, 0}, {"w7", 1, 0}
+    };
+    static const char *const targets_9x[] = {"w98se", "me", "w95"};
+    char needs[32], unknown[80], include_line[32];
+    const char *file, *need, *install;
+    size_t i, j;
+    int rc;
     Fs fs;
-    for (x64 = 0; x64 < 2; ++x64)
-        for (i = x64; i < COUNT(targets); ++i) {
-            const char *arch = x64 ? "x64" : "x86";
-            image(b, x64, "ndis.sys", ndis, COUNT(ndis), 0);
-            kernel_imports(b, x64, kernel, COUNT(kernel));
-            if (x64)
-                wkn6_fixture64(&fs, NULL, NULL, 1, "NdisMRegisterMiniportDriver");
+
+    for (i = 0; i < COUNT(spellings); ++i) {
+        file = spellings[i].file;
+        need = spellings[i].need;
+        sprintf(needs, "Needs = %s" N, need);
+        sprintf(unknown, "W7 Needs not known on target: %s" N, need);
+        sprintf(include_line, "Include = %s" N, file);
+        for (j = 0; j < COUNT(nt_targets); ++j) {
+            pci_aspm_fixture(&fs, file, needs);
+            rc = target(&fs, nt_targets[j].name, "x86");
+            install = section_of(inf(&fs), "X.ndi.NTX86");
+            CHECK(nt_targets[j].name,
+                  rc == nt_targets[j].success_rc && *install && !strstr(report(&fs), unknown));
+            if (nt_targets[j].drops_aspm)
+                CHECK("W7 drops the ASPM Include and Needs before Vista",
+                      !strstr(install, "Include") && !strstr(install, "Needs") &&
+                      !strstr(inf(&fs), file) && !strstr(inf(&fs), need));
             else
-                wkn6_fixture(&fs, NULL, NULL, 0, "NdisMRegisterMiniportDriver");
-            refill(&fs, x64 ? "/in/disk/amd64/vendor.sys" : "/in/disk/drivers/vendor.sys", b, sizeof(b));
-            CHECK(targets[i], wkn6_run(&fs, targets[i], arch) != 2 && *inf(&fs));
-            CHECK("WKN6 the layer's NDIS 6 names are served by the loader",
-                  strstr(report(&fs), "I2 WKN6.SYS loader: ndis.sys!NdisMRegisterMiniportDriver") &&
-                  strstr(report(&fs), "I2 WKN6.SYS loader: ndis.sys!NdisMIndicateReceiveNetBufferLists") &&
-                  !strstr(fs.console, "ndis.sys!NdisMRegisterMiniportDriver"));
-            CHECK("WKN6 the WDM 6.00 table's kernel names are served by the loader",
-                  strstr(report(&fs), "I2 WKN6.SYS loader: ntoskrnl.exe!PoRegisterPowerSettingCallback") &&
-                  strstr(report(&fs), "I2 WKN6.SYS loader: ntoskrnl.exe!PoUnregisterPowerSettingCallback") &&
-                  strstr(report(&fs), "I2 WKN6.SYS loader: ntoskrnl.exe!sscanf_s") &&
-                  !strstr(fs.console, "ntoskrnl.exe!sscanf_s") && !strstr(fs.console, "PowerSettingCallback"));
-            CHECK("WKN6 a name nobody serves stays in the list",
-                  strstr(fs.console, "ndis.sys!NdisNoSuchCall") &&
-                  strstr(fs.console, "ntoskrnl.exe!KeNoSuchCall"));
-            CHECK("WKN6 a WKW120.SYS 6.00 tier name WKN6's table lacks stays in the list",
-                  strstr(fs.console, "ntoskrnl.exe!IoRequestDeviceEjectEx") &&
-                  !strstr(report(&fs), "loader: ntoskrnl.exe!IoRequestDeviceEjectEx"));
+                CHECK("W7 Vista/Windows 7 keep the ASPM Include and Needs in the install section",
+                      strstr(install, include_line) && strstr(install, needs));
+            clear(&fs);
+
+            pci_aspm_fixture(&fs, "ks.inf", needs);
+            rc = target(&fs, nt_targets[j].name, "x86");
+            install = section_of(inf(&fs), "X.ndi.NTX86");
+            CHECK("W7 keeps ks.inf and the unknown ASPM Needs in the install section",
+                  rc == nt_targets[j].success_rc && strstr(install, "Include = ks.inf" N) &&
+                  strstr(install, needs) && strstr(report(&fs), unknown));
             clear(&fs);
         }
+        for (j = 0; j < COUNT(targets_9x); ++j) {
+            pci_aspm_fixture(&fs, "ks.inf", needs);
+            CHECK("9x keeps ks.inf and the unknown ASPM Needs with the WDM loader",
+                  target(&fs, targets_9x[j], "x86") == 1 &&
+                  strstr(inf(&fs), "HKR,,NTMPDriver,,radio.sys" N) &&
+                  strstr(section_of(inf(&fs), "X.ndi"), "Include = ks.inf" N) &&
+                  strstr(section_of(inf(&fs), "X.ndi"), needs) &&
+                  strstr(report(&fs), unknown));
+            clear(&fs);
+        }
+    }
+}
+
+static void aspm_package_sibling(Fs *fs, const char *path, const char *directives)
+{
+    char sibling[sizeof(aspm_inf) + 128];
+    Item *vendor = find(fs, "/in/disk/drivers/vendor.sys");
+    strcpy(sibling, aspm_inf);
+    CHECK("The package sibling has its own model and image",
+          replace_once(sibling, sizeof(sibling), "\\vendor.sys", "\\other.sys") &&
+          replace_once(sibling, sizeof(sibling), "vendor.sys,,,2", "other.sys,,,2") &&
+          replace_once(sibling, sizeof(sibling), "vendor.sys=1,drivers", "other.sys=1,drivers") &&
+          replace_once(sibling, sizeof(sibling), "XP Device=Install,PCI\\VEN_1234",
+                       "Other Device=Install,PCI\\VEN_5678") &&
+          replace_once(sibling, sizeof(sibling), aspm_package_original, directives));
+    item(fs, "/in/disk/drivers/other.sys", vendor->data, vendor->size);
+    string_file(fs, path, sibling);
+}
+
+static void pci_aspm_package(void)
+{
+    static const char *const device[] = {"/device:PCI\\VEN_1234"};
+    static const char aspm_section[] =
+        "[PciASPMOptIn]\nAddReg=ASPM.Reg\n[ASPM.Reg]\nHKR,,PackageASPM,0,yes";
+    char directives[sizeof("Needs=PciASPMOptIn\n") + sizeof(aspm_section)];
+    const char *install, *machine;
+    Fs fs;
+    int mode, rc;
+
+    for (mode = 0; mode < 3; ++mode) {
+        aspm_fixture(&fs, "Include=MaChInE.InF\nNeeds=PciASPMOptIn", "NdisMRegisterMiniportDriver");
+        if (mode) {
+            sprintf(directives, "Needs=PciASPMOptIn\n%s", aspm_section);
+            aspm_package_sibling(&fs, "/in/machine.inf", directives);
+        }
+        if (mode == 2)
+            rc = choose_run(&fs, "xp", device, COUNT(device));
+        else
+            rc = target(&fs, "xp", "x86");
+        install = section_of(inf(&fs), "Install.NT");
+        machine = text(&fs, "/out/machine.inf");
+        if (!mode) {
+            CHECK("XP drops the inbox machine.inf Include and ASPM Needs",
+                  rc != 2 && *install && !strstr(install, "Include") &&
+                  !strstr(install, "Needs") && !find(&fs, "/out/machine.inf"));
+        } else {
+            CHECK("Ordinary XP keeps the package Include and warns on the external Needs",
+                  rc == 1 && strstr(install, "Include=MaChInE.InF" N) &&
+                  strstr(install, "Needs=PciASPMOptIn" N) &&
+                  occurrences(report(&fs), "W7 Needs not known on target: PciASPMOptIn" N) == 1);
+            if (mode == 1)
+                CHECK("Whole XP conversion keeps the sibling's own reachable ASPM data",
+                      strstr(section_of(machine, "PciASPMOptIn"), "AddReg=ASPM.Reg" N) &&
+                      strstr(section_of(machine, "ASPM.Reg"), "HKR,,PackageASPM,0,yes" N));
+            else
+                CHECK("Device selection omits the unrelated sibling as in v1.4",
+                      !*machine && !strstr(report(&fs), "S9 converted whole"));
+        }
+        clear(&fs);
+    }
+
     {
-        static const char *const version[] = {"RtlGetVersion"};
-        static const char *const usbd[] = {"USBD_ValidateConfigurationDescriptor",
-                                           "USBD_GetRegistryKeyValue", "USBD_NoSuchCall"};
-        image(b, 0, "ndis.sys", ndis, 1, 0);
-        kernel_imports(b, 0, version, COUNT(version));
-        wkn6_fixture(&fs, NULL, NULL, 0, "NdisMRegisterMiniportDriver");
-        refill(&fs, "/in/disk/drivers/vendor.sys", b, sizeof(b));
-        CHECK("WKN6 on 2000 does not credit RtlGetVersion, which its table lacks",
-              wkn6_run(&fs, "w2k", "x86") != 2 &&
-              !strstr(report(&fs), "loader: ntoskrnl.exe!RtlGetVersion") &&
-              strstr(report(&fs), "ntoskrnl.exe!RtlGetVersion"));
-        clear(&fs);
-        image(b, 0, "ndis.sys", ndis, 1, 0);
-        module_imports(b, 0, "usbd.sys", usbd, COUNT(usbd));
-        wkn6_fixture(&fs, NULL, NULL, 0, "NdisMRegisterMiniportDriver");
-        refill(&fs, "/in/disk/drivers/vendor.sys", b, sizeof(b));
-        CHECK("WKN6 on XP credits the Windows 7 usbd.sys names it answers itself",
-              wkn6_run(&fs, "xp", "x86") != 2 &&
-              strstr(report(&fs), "I2 WKN6.SYS loader: usbd.sys!USBD_ValidateConfigurationDescriptor") &&
-              strstr(report(&fs), "I2 WKN6.SYS loader: usbd.sys!USBD_GetRegistryKeyValue") &&
-              strstr(fs.console, "usbd.sys!USBD_NoSuchCall"));
+        aspm_fixture(&fs, "Include=MaChInE.InF\nNeeds=PciASPMOptIn", "NdisMRegisterMiniportDriver");
+        aspm_package_sibling(&fs, "/in/machine.inf", aspm_section);
+        rc = target(&fs, "xp", "x86");
+        install = section_of(inf(&fs), "Install.NT");
+        machine = text(&fs, "/out/machine.inf");
+        CHECK("Ordinary XP retains the Include and unverified package-only Needs",
+              rc == 1 && strstr(install, "Include=MaChInE.InF" N) &&
+              strstr(install, "Needs=PciASPMOptIn" N) &&
+              strstr(report(&fs), "W7 Needs not known on target: PciASPMOptIn" N));
+        CHECK("Ordinary XP keeps the unrelated model and omits its unreferenced ASPM section",
+              strstr(machine, "Other Device") && !strstr(machine, "[PciASPMOptIn]" N) &&
+              !strstr(machine, "[ASPM.Reg]" N));
         clear(&fs);
     }
-    image(b, 0, "ndis.sys", ndis, COUNT(ndis), 0);
-    kernel_imports(b, 0, kernel, COUNT(kernel));
-    wkn6_fixture(&fs, NULL, NULL, 0, "NdisMRegisterMiniportDriver");
-    refill(&fs, "/in/disk/drivers/vendor.sys", b, sizeof(b));
-    CHECK("without /WKN6 the loader serves nothing",
-          target(&fs, "xp", "x86") != 2 && !strstr(report(&fs), "WKN6.SYS loader") &&
-          strstr(fs.console, "ndis.sys!NdisMRegisterMiniportDriver") &&
-          strstr(fs.console, "ntoskrnl.exe!sscanf_s"));
-    clear(&fs);
 }
 
-static void wkn6_loader_cache(void)
+static void pci_aspm_opt_out_virtual_wifi(void)
 {
+    static const char *const includes[] = {
+        "machine.inf,netvwifibus.inf", "netvwifibus.inf,machine.inf"
+    };
+    static const struct {
+        const char *input;
+        const char *xp_needs;
+    } needs[] = {
+        {"Needs=PciASPMOptOut,VWiFiBus.CopyFiles", "Needs = VWiFiBus.CopyFiles"},
+        {"Needs=VWiFiBus.CopyFiles,pciaspmoptout", "Needs = VWiFiBus.CopyFiles"},
+        {"Needs=PciASPMOptOut,,VWiFiBus.CopyFiles", "Needs = ,VWiFiBus.CopyFiles"},
+        {"Needs=PciASPMOptOut,", "Needs = "}
+    };
+    static const char *const targets_9x[] = {"w95", "w98se", "me"};
+    static const char reason[] = "system INF sections on target";
+    char input[128], expected[192];
+    const char *install, *notes;
     Fs fs;
-    char other[sizeof(wkn6_inf) + 32], first[13], second[13], path[128];
-    Item *vendor;
-    wkn6_fixture(&fs, NULL, NULL, 0, "NdisMRegisterMiniportDriver");
-    strcpy(other, wkn6_inf);
-    CHECK("WKN6 second INF uses separate vendor media",
-          replace_once(other, sizeof(other), "\\vendor.sys", "\\other.sys") &&
-          replace_once(other, sizeof(other), "vendor.sys,,,2", "other.sys,,,2") &&
-          replace_once(other, sizeof(other), "vendor.sys=1,drivers", "other.sys=1,drivers"));
-    vendor = find(&fs, "/in/disk/drivers/vendor.sys");
-    item(&fs, "/in/disk/drivers/other.sys", vendor->data, vendor->size);
-    string_file(&fs, "/in/other.inf", other);
-    CHECK("WKN6 shares one loader read across two INFs",
-          wkn6_run(&fs, "xp", "x86") != 2 && fs.driver_reads == 1 && fs.driver_releases == 1);
-    if (wkn6_loader_from(inf(&fs), first) && wkn6_loader_from(text(&fs, "/out/other.inf"), second)) {
-        CHECK("WKN6 generates two loader leaves in one run", strcmp(first, second));
-        sprintf(path, "/out/disk/drivers/%s", first);
-        same(&fs, path, fs.loader, sizeof(fs.loader), "WKN6 first cached loader copy");
-        sprintf(path, "/out/disk/drivers/%s", second);
-        same(&fs, path, fs.loader, sizeof(fs.loader), "WKN6 second cached loader copy");
-    } else {
-        CHECK("WKN6 both converted INFs bind a loader", 0);
+    size_t i, j, k;
+    int rc;
+
+    for (i = 0; i < COUNT(includes); ++i) {
+        for (j = 0; j < COUNT(needs); ++j) {
+            sprintf(input, "%s" N, needs[j].input);
+            for (k = 0; k < COUNT(targets_9x); ++k) {
+                pci_aspm_fixture(&fs, includes[i], input);
+                rc = target(&fs, targets_9x[k], "x86");
+                CHECK(targets_9x[k], rc == 1 &&
+                      strstr(inf(&fs), "HKR,,NTMPDriver,,radio.sys" N) &&
+                      !strstr(section_of(inf(&fs), "X.ndi"), "VWiFiBus.CopyFiles"));
+                clear(&fs);
+            }
+
+            pci_aspm_fixture(&fs, includes[i], input);
+            rc = target(&fs, "xp", "x86");
+            install = section_of(inf(&fs), "X.ndi.NTX86");
+            notes = report(&fs);
+            sprintf(expected, "Include = %s" N, includes[i]);
+            CHECK("XP keeps both Includes for the mixed ASPM opt-out", rc == 1 &&
+                  strstr(install, expected) && !strstr(notes, "W7 [X.ndi.NTX86] Include"));
+            sprintf(expected, "%s" N, needs[j].xp_needs);
+            CHECK("XP keeps the Needs remaining after the opt-out is dropped", strstr(install, expected));
+            sprintf(expected, "W7 [X.ndi.NTX86] %s -> %s | %s" N,
+                    needs[j].input, needs[j].xp_needs, reason);
+            CHECK("XP reports the ASPM opt-out rewrite", strstr(notes, expected) &&
+                  strstr(notes, "W7 Include not known on target: netvwifibus.inf" N) &&
+                  !!strstr(notes, "W7 Needs not known on target: VWiFiBus.CopyFiles" N) ==
+                  !!strstr(needs[j].input, "VWiFiBus.CopyFiles"));
+            clear(&fs);
+
+        }
     }
-    clear(&fs);
 }
 
-static void wkn6_source_precedence(void)
+static void pci_aspm_local_virtual_wifi(void)
 {
+    static const char *const includes[] = {
+        "machine.inf,netvwifibus.inf", "netvwifibus.inf,machine.inf"
+    };
+    static const struct {
+        const char *input;
+        const char *xp_needs;
+    } needs[] = {
+        {"PciASPMOptOut,VWiFiBus.CopyFiles", "VWiFiBus.CopyFiles"},
+        {"VWiFiBus.CopyFiles,PciASPMOptOut", "VWiFiBus.CopyFiles"},
+        {"PciASPMOptOut,,VWiFiBus.CopyFiles", ",VWiFiBus.CopyFiles"},
+        {"VWiFiBus.CopyFiles,,PciASPMOptOut", "VWiFiBus.CopyFiles,"}
+    };
+    static const char *const targets_9x[] = {"w95", "w98se", "me"};
+    static const char local[] =
+        "[PciASPMOptOut]" N "AddReg=ASPM.Reg" N
+        "[ASPM.Reg]" N "HKR,,LocalASPM,0,yes" N;
+    char input[192], expected[80];
+    const char *install;
+    size_t i, j, k;
     Fs fs;
-    const char *arches[] = {"x86", "x64"};
-    const char *source[] = {"/in/disk/drivers/vendor.sys", "/in/disk/amd64/vendor.sys"};
-    const char *input[] = {"/in/i386/vendor.sys", "/in/amd64/drivers/vendor.sys"};
-    const char *output[] = {"/out/i386", "/out/amd64/drivers"};
-    char leaf[13], line[128], path[128];
-    Item *original;
+
+    for (i = 0; i < COUNT(includes); ++i) {
+        for (j = 0; j < COUNT(needs); ++j) {
+            sprintf(input, "Needs = %s" N "%s", needs[j].input, local);
+            for (k = 0; k < COUNT(targets_9x); ++k) {
+                pci_aspm_fixture(&fs, includes[i], input);
+                CHECK(targets_9x[k], target(&fs, targets_9x[k], "x86") == 1 &&
+                      strstr(inf(&fs), "HKR,,NTMPDriver,,radio.sys" N) &&
+                      !strstr(section_of(inf(&fs), "X.ndi"), "VWiFiBus.CopyFiles"));
+                clear(&fs);
+            }
+
+            pci_aspm_fixture(&fs, includes[i], input);
+            CHECK("XP converts the local opt-out and Virtual Wi-Fi pair",
+                  target(&fs, "xp", "x86") == 1);
+            install = section_of(inf(&fs), "X.ndi.NTX86");
+            sprintf(expected, "Include = %s" N, includes[i]);
+            CHECK("XP keeps both Includes", strstr(install, expected));
+            sprintf(expected, "Needs = %s" N, needs[j].xp_needs);
+            CHECK("XP drops the local opt-out Need and its registry data",
+                  strstr(install, expected) && !strstr(inf(&fs), "LocalASPM"));
+            clear(&fs);
+
+        }
+    }
+}
+
+static void pci_aspm_opt_out_package(void)
+{
+    static const char *const targets_9x[] = {"w98se", "w95"};
+    static const char *const directives[] = {
+        "Include=machine.inf\nNeeds=PciASPMOptOut",
+        "Include=machine.inf\nNeeds=PciASPMOptOut\n"
+        "[PciASPMOptOut]\nAddReg=LocalASPM.Reg\n[LocalASPM.Reg]\nHKR,,LocalASPM,0,yes"
+    };
+    static const char sibling[] =
+        "[PciASPMOptOut]\nAddReg=ASPM.Reg\n[ASPM.Reg]\nHKR,,PackageASPM,0,yes";
+    static const char registration[] = "NdisMRegisterMiniportDriver";
+    const char *install;
     size_t i, j;
-    for (i = 0; i < COUNT(arches); ++i) {
-        wkn6_fixture64(&fs,
-                       "[SourceDisksFiles.x86]\nvendor.sys=1,drivers\nWdfCoInstaller01009.dll=1\n"
-                       "[SourceDisksFiles.amd64]\nvendor.sys=1,amd64\nWdfCoInstaller01009.dll=1\n"
-                       "[SourceDisksNames]\n1=\"Driver disk\",,,disk\n",
-                       "[SourceDisksFiles]\nvendor.sys=1\nWdfCoInstaller01009.dll=1\n"
-                       "[SourceDisksFiles.amd64]\nvendor.sys=1,drivers\n"
-                       "[SourceDisksNames]\n1=\"Driver disk\",,,\\i386\n"
-                       "[SourceDisksNames.amd64]\n1=\"Driver disk\",,,\\amd64\n",
-                       1, "NdisMRegisterMiniportDriver");
-        for (j = 0; j < COUNT(source); ++j) {
-            original = find(&fs, source[j]);
-            item(&fs, input[j], original->data, original->size);
+    Fs fs;
+
+    for (i = 0; i < COUNT(directives); ++i) {
+        aspm_fixture(&fs, directives[i], registration);
+        aspm_package_sibling(&fs, "/in/machine.inf", sibling);
+        CHECK("Ordinary XP converts with a package machine.inf and an opt-out Needs",
+              target(&fs, "xp", "x86") == 1 && find(&fs, "/out/machine.inf"));
+        install = section_of(inf(&fs), "Install.NT");
+        CHECK("Ordinary XP handles an opt-out Needs as before with a package machine.inf: Include dropped",
+              !strstr(install, "Include=machine.inf" N) && !strstr(install, "Include = machine.inf" N));
+        CHECK("Ordinary XP drops both external and local opt-out Needs",
+              !strstr(install, "PciASPMOptOut") &&
+              !strstr(inf(&fs), "LocalASPM"));
+        CHECK("Ordinary XP reports the dropped Include and Needs",
+              strstr(report(&fs), "Include=machine.inf -> dropped | system INF sections on target") &&
+              strstr(report(&fs), "Needs=PciASPMOptOut -> dropped | system INF sections on target"));
+        clear(&fs);
+
+        for (j = 0; j < COUNT(targets_9x); ++j) {
+            aspm_fixture(&fs, directives[i], registration);
+            aspm_package_sibling(&fs, "/in/machine.inf", sibling);
+            CHECK("9x converts an opt-out Needs with a package machine.inf",
+                  target(&fs, targets_9x[j], "x86") == 1 &&
+                  strstr(inf(&fs), "HKR,,NTMPDriver,,vendor.sys" N) &&
+                  find(&fs, "/out/disk/drivers/vendor.sys"));
+            clear(&fs);
         }
-        string_file(&fs, "/in/i386/WdfCoInstaller01009.dll", "coinstaller");
-        CHECK("WKN6 takes the target source file and disk rows",
-              wkn6_run(&fs, "xp", arches[i]) != 2 && *inf(&fs) &&
-              find(&fs, output[i]) && !find(&fs, output[1 - i]));
-        if (i == 1 && wkn6_loader_from(inf(&fs), leaf)) {
-            sprintf(line, "%s = 1\r\n", leaf);
-            CHECK("WKN6 keeps the plain loader source row", strstr(inf(&fs), line));
-            sprintf(line, "%s = 1,drivers\r\n", leaf);
-            CHECK("WKN6 keeps the decorated loader source row", strstr(inf(&fs), line));
-            sprintf(path, "%s/%s", output[i], leaf);
-            same(&fs, path, fs.loader, sizeof(fs.loader), "WKN6 uses the decorated loader media path");
-        }
+    }
+}
+
+static void pci_aspm_package_9x(void)
+{
+    static const char *const targets[] = {"w95", "w98se"};
+    const char *written;
+    size_t i;
+    Fs fs;
+
+    for (i = 0; i < COUNT(targets); ++i) {
+        aspm_fixture(&fs, "Include=machine.inf,netvwifibus.inf\nNeeds=PciASPMOptIn",
+                     "NdisMRegisterMiniport");
+        aspm_package_sibling(&fs, "/in/machine.inf", "");
+        string_file(&fs, "/in/netvwifibus.inf", "[PciASPMOptIn]" N "AddReg=ASPM.Reg" N
+                    "[ASPM.Reg]" N "HKR,,PackageASPM,0,yes" N);
+        CHECK(targets[i], target(&fs, targets[i], "x86") != 2 &&
+              strstr(inf(&fs), "HKR,,NTMPDriver,,vendor.sys" N));
+        written = inf(&fs);
+        CHECK("9x keeps both package Includes for the unverified ASPM Needs",
+              strstr(written, "Include=machine.inf,netvwifibus.inf" N) &&
+              strstr(written, "Needs=PciASPMOptIn" N) &&
+              strstr(report(&fs), "W7 Needs not known on target: PciASPMOptIn" N));
         clear(&fs);
     }
 }
 
-static void wkn6_x64(void)
+static void aspm_vendor_registration(void)
 {
+    static const char include[] = "machine.inf,netvwifibus.inf,wdmaudio.inf";
+    static const char *const targets[] = {"w95", "w98se", "me", "xp"};
+    static const char *const names[] = {"WDMAUDIO.Registration.Vendor", "VendorConfig"};
+    char needs[96], directives[160], provider[160];
     Fs fs;
-    char loader_leaf[13];
-    const char *targets[] = {"xp", "ws03"};
-    const char *registration = "NdisMRegisterMiniportDriver";
-    const char *name, *end, *written;
-    char service[80] = "", line[256], path[256];
-    Item *original;
-    size_t i;
-    for (i = 0; i < COUNT(targets); ++i) {
-        wkn6_fixture64(&fs, NULL, NULL, 1, registration);
-        CHECK("WKN6 x64 package written", wkn6_run(&fs, targets[i], "x64") != 2 && *inf(&fs));
-        written = inf(&fs);
-        name = strstr(written, "WkNdis6Image,0,\"rdcwkn6_");
-        CHECK("WKN6 x64 vendor image binding", name != NULL);
-        if (name) {
-            name += strlen("WkNdis6Image,0,\"");
-            end = strstr(name, ".sys\"");
-            CHECK("WKN6 x64 leaf", end && end - name < (int)sizeof(service));
-            if (end && end - name < (int)sizeof(service)) {
-                if (!i) {
-                    memcpy(service, name, (size_t)(end - name));
-                    service[end - name] = 0;
-                }
-                CHECK("WKN6 x64 naming across targets", strlen(service) == (size_t)(end - name) &&
-                      !strncmp(service, name, strlen(service)));
-                sprintf(line, "AddService = %s,0x2,Svc.Install", service);
-                CHECK("WKN6 x64 associated service", strstr(written, line));
-                sprintf(line, "HKR,Parameters,WkNdis6Conversion,2,\"%s\"", service);
-                CHECK("WKN6 x64 marks the associated service", strstr(written, line));
-                sprintf(line, "HKR,Ndi,Service,0,\"%s\"", service);
-                CHECK("WKN6 x64 Ndi service", strstr(written, line));
-                sprintf(line, "%s.sys = 1,amd64", service);
-                CHECK("WKN6 x64 takes the amd64 source mapping", strstr(written, line));
-                sprintf(path, "/out/disk/amd64/%s.sys", service);
-                original = find(&fs, "/in/disk/amd64/vendor.sys");
-                same(&fs, path, original->data, original->size, "WKN6 x64 vendor bytes");
-                sprintf(path, "/out/disk/drivers/%s.sys", service);
-                CHECK("WKN6 x64 copies no x86 image", !find(&fs, path) &&
-                      !find(&fs, "/out/disk/drivers/vendor.sys") &&
-                      !find(&fs, "/out/disk/amd64/vendor.sys"));
+    size_t i, j;
+
+    for (i = 0; i < COUNT(names); ++i) {
+        sprintf(needs, "Needs=PciASPMOptIn,%s" N, names[i]);
+        sprintf(directives, "Include=%s" N "%s", include, needs);
+        sprintf(provider, "Needs=%s" N "[%s]" N "AddReg=Vendor.Reg" N
+                "[Vendor.Reg]" N "HKR,,VendorSetting,0,yes" N, names[i], names[i]);
+        for (j = 0; j < COUNT(targets); ++j) {
+            aspm_fixture(&fs, directives, "NdisMRegisterMiniport");
+            aspm_package_sibling(&fs, "/in/netvwifibus.inf", provider);
+            CHECK(targets[j], target(&fs, targets[j], "x86") != 2 &&
+                  strstr(inf(&fs), include) && strstr(inf(&fs), names[i]) &&
+                  !strstr(inf(&fs), "PciASPMOptIn") &&
+                  strstr(text(&fs, "/out/netvwifibus.inf"), "VendorSetting"));
+            clear(&fs);
+
+            if (j < COUNT(targets) - 1) {
+                pci_aspm_fixture(&fs, include, needs);
+                CHECK(targets[j], target(&fs, targets[j], "x86") == 1 &&
+                      strstr(inf(&fs), "HKR,,NTMPDriver,,radio.sys" N) &&
+                      strstr(report(&fs), "W7 Needs not known on target:"));
+                clear(&fs);
             }
         }
-        CHECK("WKN6 x64 keeps the amd64 models", strstr(written, "[Models.NTamd64]\r\n") &&
-              strstr(written, "X64 Device") && !strstr(written, "XP Device") &&
-              !strstr(written, "Models.NTx86"));
-        CHECK("WKN6 x64 service settings", strstr(written, "ServiceType = 1") &&
-              strstr(written, "StartType = 3") && strstr(written, "LoadOrderGroup=NDIS") &&
-              !strstr(written, "WKN6.SYS") && !find(&fs, "/out/WKN6.SYS"));
-        {
-            char leaf[13] = "";
-            wkn6_check_loader(&fs, "amd64", 0, leaf);
-        }
-        CHECK("WKN6 x64 drops the WDF coinstaller", !strstr(written, "KmdfService") &&
-              !strstr(written, "KmdfLibraryVersion") && !strstr(written, "CoInstallers32") &&
-              !strstr(written, "Install.NT.Wdf") && !find(&fs, "/out/disk/WdfCoInstaller01009.dll"));
-        CHECK("WKN6 x64 reports each coinstaller change",
-              strstr(report(&fs), "W14 [Install.NT.Wdf] KmdfService=%Svc%,Wdf.Install -> dropped") &&
-              strstr(report(&fs), "W14 [Wdf.Reg] HKR,,CoInstallers32") &&
-              strstr(report(&fs), "framework coinstaller omitted") &&
-              strstr(report(&fs), "W14 [Wdf.Copy] WdfCoInstaller01009.dll -> dropped"));
-        CHECK("WKN6 x64 removes just virtual Wi-Fi", strstr(written, "KS.Registration") &&
-              !strstr(written, "VWiFiBus.") && !strstr(written, "netvwifibus.inf"));
-        clear(&fs);
-
-        wkn6_fixture64(&fs, NULL, NULL, 1, registration);
-        CHECK("x64 native conversion stays native", target(&fs, targets[i], "x64") <= 1 &&
-              strstr(inf(&fs), "ServiceBinary=%12%\\vendor.sys") &&
-              !strstr(inf(&fs), "WkNdis6") && !strstr(report(&fs), "WKN6 install:") &&
-              !fs.driver_reads &&
-              find(&fs, "/out/disk/amd64/vendor.sys"));
-        clear(&fs);
     }
-    /* x86 WKN6 on the same package keeps the KMDF closure and the x86 image. */
-    wkn6_fixture64(&fs, NULL, NULL, 1, registration);
-    CHECK("x86 WKN6 beside amd64 sections keeps KMDF", wkn6_run(&fs, "xp", "x86") != 2 &&
-          strstr(inf(&fs), "KmdfLibraryVersion=1.9") && strstr(inf(&fs), "CoInstallers32") &&
-          find(&fs, "/out/disk/WdfCoInstaller01009.dll") && strstr(report(&fs), "WKN6 install:") &&
-          strstr(inf(&fs), "= 1,drivers") && !strstr(inf(&fs), "amd64"));
-    clear(&fs);
+}
 
-    /* The Windows 7 packages of the Realtek T2UB and RTL8157 decorate their
-     * amd64 models for 6.1, which XP x64 and Server 2003 x64 do not match. */
-    wkn6_fixture64(&fs, "Maker=Models,NTx86.5.1,NTamd64\n", "Maker=Models,NTx86.6.1,NTamd64.6.1\n",
-                   1, registration);
-    {
-        Item *dev = find(&fs, "/in/dev.inf");
-        char decorated[sizeof(wkn6_inf) + 1024];
-        snprintf(decorated, sizeof(decorated), "%.*s", (int)dev->size, (const char *)dev->data);
-        CHECK("WKN6 x64 fixture for 6.1",
-              replace_once(decorated, sizeof(decorated), "[Models.NTamd64]", "[Models.NTamd64.6.1]"));
-        free(dev->data);
-        dev->size = strlen(decorated);
-        dev->data = malloc(dev->size + 1);
-        CHECK("WKN6 x64 fixture for 6.1 stored", dev->data != NULL);
-        if (!dev->data) {
-            dev->size = 0;
+static const char *const matrix_includes[] = {
+    "machine.inf", "netvwifibus.inf", "wdmaudio.inf", "ks.inf", "other.inf"
+};
+static const char *const matrix_needs[] = {
+    "PciASPMOptIn", "PciASPMOptOut", "VWiFiBus.CopyFiles", "KS.Registration",
+    "WDMAUDIO.Registration", "WDMAUDIO.Registration.NT",
+    "WDMAUDIO.Registration.Vendor", "VendorConfig"
+};
+enum {
+    MATRIX_MACHINE = 1, MATRIX_VWIFI = 2, MATRIX_AUDIO = 4, MATRIX_KS = 8
+};
+
+enum {
+    MATRIX_ASPM_IN = 1, MATRIX_ASPM_OUT = 2, MATRIX_VWIFI_NEED = 4
+};
+
+static const struct {
+    const char *name;
+    int win9x;
+} matrix_targets[] = {
+    {"xp", 0}, {"w2k", 0}, {"w95", 1}, {"w98se", 1}, {"me", 1}
+};
+
+typedef struct {
+    unsigned total, written, refused;
+} MatrixCounts;
+
+static unsigned matrix_fields(const char *section, const char *key,
+                              const char *const *names, size_t count)
+{
+    unsigned fields = 0;
+    const char *line;
+    size_t key_len = strlen(key);
+    for (line = section; *line; ) {
+        const char *end = strstr(line, N);
+        if (!end)
+            end = line + strlen(line);
+        if ((size_t)(end - line) > key_len && !strncasecmp(line, key, key_len)) {
+            const char *field = line + key_len;
+            while (field < end && *field == ' ')
+                ++field;
+            if (field < end && *field++ == '=') {
+                while (field < end) {
+                    const char *comma = field;
+                    const char *last;
+                    size_t i;
+                    while (comma < end && *comma != ',')
+                        ++comma;
+                    while (field < comma && *field == ' ')
+                        ++field;
+                    last = comma;
+                    while (last > field && last[-1] == ' ')
+                        --last;
+                    for (i = 0; i < count; ++i)
+                        if ((size_t)(last - field) == strlen(names[i]) &&
+                            !strncasecmp(field, names[i], last - field))
+                            fields |= 1U << i;
+                    field = comma < end ? comma + 1 : end;
+                }
+            }
+        }
+        line = *end ? end + sizeof(N) - 1 : end;
+    }
+    return fields;
+}
+
+static void matrix_fixture(Fs *fs, const char *includes, const char *needs,
+                           const char *local)
+{
+    char directives[384] = "", input[sizeof(BASIC) + sizeof(directives) + 96];
+    if (*includes)
+        sprintf(directives, "iNcLuDe=%s" N, includes);
+    if (*needs)
+        sprintf(directives + strlen(directives), "nEeDs=%s" N, needs);
+    if (*local)
+        sprintf(directives + strlen(directives), "[%s]" N "AddReg=Matrix.Reg" N
+                "[Matrix.Reg]" N "HKR,,LocalNeed,0,yes" N, local);
+    setup(fs);
+    sprintf(input, "%sAddReg=Matrix.Install.Reg" N "%s"
+            "[Matrix.Install.Reg]" N "HKR,,Install,0,yes" N, BASIC, directives);
+    string_file(fs, "/in/dev.inf", input);
+}
+
+static void matrix_upper(char *out, const char *in)
+{
+    for (; *in; ++in, ++out)
+        *out = (char)toupper((unsigned char)*in);
+    *out = 0;
+}
+
+static void matrix_case(const char *includes, unsigned input_includes, const char *needs,
+                        unsigned input_needs, const char *local,
+                        unsigned local_bit, MatrixCounts *counts)
+{
+    static const unsigned providers[] = {
+        MATRIX_MACHINE, MATRIX_MACHINE, MATRIX_VWIFI, MATRIX_KS, MATRIX_AUDIO, MATRIX_AUDIO, 0, 0
+    };
+    char upper_includes[96], upper_needs[128], upper_local[32], label[352];
+    size_t i, j;
+    Fs fs;
+
+    matrix_upper(upper_includes, includes);
+    matrix_upper(upper_needs, needs);
+    matrix_upper(upper_local, local);
+    /* Every matrix target is pre-Vista and the fixture uses inbox machine.inf. */
+    for (i = 0; i < COUNT(matrix_targets); ++i) {
+        const char *target_name = matrix_targets[i].name;
+        unsigned external_needs = input_needs & ~local_bit;
+        unsigned drop_needs = MATRIX_ASPM_IN | local_bit;
+        int inbox_opt_in = (input_includes & MATRIX_MACHINE) &&
+                           (external_needs & MATRIX_ASPM_IN) && !(input_needs & MATRIX_ASPM_OUT);
+        int rc, repeat_rc;
+        char *written;
+        const char *install;
+        unsigned out_includes, out_needs;
+
+        sprintf(label, "matrix %s Include=%s Needs=%s local=%s", target_name, includes, needs, local);
+        matrix_fixture(&fs, includes, needs, local);
+        rc = target(&fs, target_name, "x86");
+        ++counts[i].total;
+        if (rc == 2)
+            ++counts[i].refused;
+        CHECK(label, rc == 0 || rc == 1 || rc == 3 || rc == 2);
+        CHECK(label, (*inf(&fs) != 0) == (rc != 2));
+        written = dupstr(inf(&fs));
+        if (*written) {
+            ++counts[i].written;
+            install = section_of(written, "Install");
+            CHECK(label, *install);
+            out_includes = matrix_fields(install, "Include", matrix_includes, COUNT(matrix_includes));
+            out_needs = matrix_fields(install, "Needs", matrix_needs, COUNT(matrix_needs));
+            if (local_bit & MATRIX_ASPM_IN) {
+                CHECK(label, out_needs & MATRIX_ASPM_IN);
+                CHECK(label, strstr(section_of(written, local), "AddReg=Matrix.Reg" N));
+                CHECK(label, strstr(section_of(written, "Matrix.Reg"), "HKR,,LocalNeed,0,yes" N));
+            }
+            if (inbox_opt_in) {
+                CHECK(label, !(out_needs & MATRIX_ASPM_IN));
+                CHECK(label, !(out_needs & ~local_bit) || out_includes);
+                if (matrix_targets[i].win9x && (input_includes & MATRIX_VWIFI))
+                    drop_needs |= MATRIX_VWIFI_NEED;
+                if (!(input_needs & ~drop_needs))
+                    CHECK(label, !(out_includes & MATRIX_MACHINE));
+                for (j = 2; j < COUNT(matrix_needs); ++j) {
+                    unsigned bit = 1U << j;
+                    unsigned provider = providers[j] & input_includes;
+                    if ((external_needs & bit) && !provider) {
+                        CHECK(label, out_needs & bit);
+                        CHECK(label, (out_includes & input_includes) == input_includes);
+                    }
+                    if ((out_needs & external_needs & bit) && provider)
+                        CHECK(label, out_includes & provider);
+                }
+            }
+        }
+        clear(&fs);
+
+        if (*written) {
+            matrix_fixture(&fs, includes, needs, local);
+            repeat_rc = target(&fs, target_name, "x86");
+            CHECK(label, rc == repeat_rc && !strcmp(written, inf(&fs)));
             clear(&fs);
-            return;
         }
-        memcpy(dev->data, decorated, dev->size + 1);
-    }
-    CHECK("WKN6 x64 takes 6.1-decorated amd64 models", wkn6_run(&fs, "xp", "x64") != 2 &&
-          strstr(inf(&fs), "Maker = Models,NTamd64\r\n") && strstr(inf(&fs), "X64 Device") &&
-          strstr(inf(&fs), "ServiceBinary = %12%\\W6"));
-    clear(&fs);
-    wkn6_fixture64(&fs, "CopyFiles=Wdf.Copy", "CopyFiles=@WdfCoInstaller01009.dll", 1, registration);
-    CHECK("WKN6 x64 drops a direct coinstaller copy", wkn6_run(&fs, "xp", "x64") != 2 &&
-          !strstr(inf(&fs), "WdfCoInstaller01009.dll,") && !strstr(inf(&fs), "@WdfCoInstaller") &&
-          !find(&fs, "/out/disk/WdfCoInstaller01009.dll"));
-    clear(&fs);
-    wkn6_fixture64(&fs, "\"WdfCoInstaller01009.dll,WdfCoInstaller\"",
-                   "\"vendorco.dll,VendorEntry\",\"WdfCoInstaller01009.dll,WdfCoInstaller\"",
-                   1, registration);
-    CHECK("WKN6 x64 keeps a vendor coinstaller beside the dropped framework one",
-          wkn6_run(&fs, "xp", "x64") != 2 &&
-          strstr(inf(&fs), "CoInstallers32,0x10000,\"vendorco.dll,VendorEntry\"") &&
-          !strstr(inf(&fs), "WdfCoInstaller01009.dll,WdfCoInstaller"));
-    clear(&fs);
 
-    wkn6_fixture64(&fs, NULL, NULL, 0, registration);
-    CHECK("WKN6 x64 refuses an x86 vendor image", wkn6_run(&fs, "xp", "x64") == 2 &&
-          !find(&fs, "/out") && strstr(fs.console, "WKN6 needs PE32+ x64"));
-    clear(&fs);
-    wkn6_fixture64(&fs, NULL, NULL, 1, "NdisMRegisterMiniport");
-    CHECK("WKN6 x64 refuses a driver that is not an NDIS 6 miniport",
-          wkn6_run(&fs, "ws03", "x64") == 2 && !find(&fs, "/out") &&
-          strstr(fs.console, "ndis.sys!NdisMRegisterMiniportDriver"));
-    clear(&fs);
-    wkn6_fixture(&fs, NULL, NULL, 1, registration);
-    CHECK("WKN6 x64 refuses an INF without amd64 models", wkn6_run(&fs, "xp", "x64") == 2 &&
-          !find(&fs, "/out") && strstr(fs.console, "WKN6 needs an amd64 (NTamd64) models section") &&
-          strstr(fs.console, "No INF has models for the requested target."));
-    clear(&fs);
-    /* A package with an x86-only INF beside the x64 one: that INF is left
-     * out, as in any x64 conversion, and the x64 one is converted. */
-    wkn6_fixture64(&fs, NULL, NULL, 1, registration);
-    string_file(&fs, "/in/x86only.inf", wkn6_inf);
-    CHECK("WKN6 x64 leaves out an x86-only INF beside an x64 one",
-          wkn6_run(&fs, "xp", "x64") != 2 && wkn6_loader_from(inf(&fs), loader_leaf) &&
-          !find(&fs, "/out/x86only.inf") &&
-          strstr(report(&fs), "WKN6 needs an amd64 (NTamd64) models section for x64; not written: x86only.inf"));
-    clear(&fs);
-    wkn6_fixture64(&fs, "Class=Net", "Class=System", 1, registration);
-    CHECK("WKN6 x64 refuses a non-network INF", wkn6_run(&fs, "xp", "x64") == 2 && !find(&fs, "/out"));
-    clear(&fs);
-    wkn6_fixture64(&fs, "1=\"Driver disk\",,,disk", "1=\"Driver disk\",vendor.cab,,disk,0x10,vendor.tag",
-                   1, registration);
-    CHECK("WKN6 x64 rejects forced cabinet media on Server 2003",
-          wkn6_run(&fs, "ws03", "x64") == 2 && !find(&fs, "/out"));
-    clear(&fs);
-    wkn6_fixture64(&fs, NULL, NULL, 1, registration);
-    CHECK("WKN6 x86 Server 2003 keeps KMDF and the x86 image beside amd64 sections",
-          wkn6_run(&fs, "ws03", "x86") != 2 && strstr(inf(&fs), "KmdfLibraryVersion=1.9") &&
-          strstr(inf(&fs), "CoInstallers32") && find(&fs, "/out/disk/WdfCoInstaller01009.dll") &&
-          strstr(inf(&fs), "= 1,drivers") && strstr(report(&fs), "WKN6 install:"));
-    clear(&fs);
-    wkn6_fixture64(&fs, NULL, NULL, 1, registration);
-    CHECK("WKN6 refuses Windows 2000 x64, which is no target of the converter",
-          wkn6_run(&fs, "w2k", "x64") == 2 && !find(&fs, "/out") &&
-          strstr(fs.console, "Unsupported target system or architecture"));
-    CHECK("WKN6 refuses Vista x64 with the target message", wkn6_run(&fs, "vista", "x64") == 2 &&
-          !find(&fs, "/out") &&
-          strstr(fs.console, "/WKN6 requires a Windows 2000 x86, XP or Server 2003 target"));
-    CHECK("WKN6 refuses Windows 7 x64", wkn6_run(&fs, "w7", "x64") == 2 && !find(&fs, "/out"));
-    clear(&fs);
+        matrix_fixture(&fs, upper_includes, upper_needs, upper_local);
+        repeat_rc = target(&fs, target_name, "x86");
+        CHECK(label, rc == repeat_rc && !strcasecmp(written, inf(&fs)));
+        clear(&fs);
+        free(written);
+    }
+}
+
+static void matrix_needs_list(const char *includes, unsigned input_includes,
+                              const size_t *order, size_t count, int empty,
+                              MatrixCounts *counts)
+{
+    char needs[128] = "";
+    unsigned input_needs = 0;
+    size_t i;
+    for (i = 0; i < count; ++i) {
+        sprintf(needs + strlen(needs), "%s%s", i ? (empty && i == 1 ? ",," : ",") : "",
+                matrix_needs[order[i]]);
+        input_needs |= 1U << order[i];
+    }
+    if (empty && count == 1)
+        strcat(needs, ",");
+    matrix_case(includes, input_includes, needs, input_needs, "", 0, counts);
+    if (count && order[0] != 1)
+        matrix_case(includes, input_includes, needs, input_needs,
+                    matrix_needs[order[0]], 1U << order[0], counts);
+}
+
+/* Include subsets up to three names and sampled three-element Needs lists. */
+static void include_needs_matrix(void)
+{
+    MatrixCounts counts[COUNT(matrix_targets)] = {{0}};
+    unsigned subset;
+    size_t i, j, k, count, order[3];
+    char includes[96];
+
+    for (subset = 0; subset < (1U << COUNT(matrix_includes)); ++subset) {
+        includes[0] = 0;
+        count = 0;
+        for (i = 0; i < COUNT(matrix_includes); ++i)
+            if (subset & (1U << i))
+                sprintf(includes + strlen(includes), "%s%s", count++ ? "," : "", matrix_includes[i]);
+        if (count > 3)
+            continue;
+        matrix_needs_list(includes, subset, order, 0, 0, counts);
+        for (i = 0; i < COUNT(matrix_needs); ++i) {
+            order[0] = i;
+            matrix_needs_list(includes, subset, order, 1, 0, counts);
+            if ((1U << i) & (MATRIX_ASPM_IN | MATRIX_ASPM_OUT))
+                matrix_needs_list(includes, subset, order, 1, 1, counts);
+            for (j = 0; j < COUNT(matrix_needs); ++j) {
+                if (i == j)
+                    continue;
+                order[1] = j;
+                matrix_needs_list(includes, subset, order, 2, 0, counts);
+                matrix_needs_list(includes, subset, order, 2, 1, counts);
+                /* Distribute three-name lists across the Include subsets. */
+                k = (i + j + subset) % COUNT(matrix_needs);
+                if (i < j && j < k) {
+                    order[2] = k;
+                    matrix_needs_list(includes, subset, order, 3, 0, counts);
+                }
+            }
+        }
+    }
+    for (i = 0; i < COUNT(matrix_targets); ++i) {
+        char label[64];
+        sprintf(label, "Include/Needs matrix %s", matrix_targets[i].name);
+        printf("%s: %u total, %u written, %u refused\n",
+               label, counts[i].total, counts[i].written, counts[i].refused);
+        CHECK(label, counts[i].written == counts[i].total && !counts[i].refused);
+    }
 }
 
 static void renamed_vendor_sections(void)
@@ -5573,178 +5009,22 @@ static void empty_and_page_lists_9x(void)
                   strstr(section_of(inf(&fs), "Helper"), "Reboot = 1"));
             CHECK("W22 keeps a shared empty section and unresolved or single-file operands",
                   strstr(inf(&fs), "[KeepEmpty]") && strstr(inf(&fs), "AddReg = R,KeepEmpty,DP") &&
-                  strstr(inf(&fs), "CopyFiles = DriverFiles,@direct.dat,External.Copy"));
-            CHECK("W22 and W14 both report removals from the same CopyFiles directive",
-                  strstr(report(&fs), "W22 [I] CopyFiles = DriverFiles, CopyFiles_NCPA32, @WdfCoInstaller01011.dll") &&
+                  strstr(inf(&fs), "CopyFiles = DriverFiles,CopyFiles_NCPA32,@direct.dat,External.Copy"));
+            CHECK("W14 reports dropping the framework coinstaller from CopyFiles",
                   strstr(report(&fs), "W14 [I] CopyFiles = DriverFiles, CopyFiles_NCPA32, @WdfCoInstaller01011.dll"));
-            CHECK("W22 only the known Intel page payload is omitted from setup and staging",
-                  !strstr(inf(&fs), "CopyFiles_NCPA32") && !strstr(inf(&fs), "NETw4c32.dll") &&
-                  !strstr(inf(&fs), "NETw4r32.dll") && !find(&fs, "/out/NETw4c32.dll") &&
-                  !find(&fs, "/out/NETw4r32.dll") && find(&fs, "/out/w.sys"));
-            CHECK("W9 the surviving loader registration exposes Ethernet ndis3",
-                  strstr(inf(&fs), "HKR,,DeviceVxDs,,w.sys") &&
-                  strstr(inf(&fs), "UpperRange,,\"ndis3,ndis4,ndis5\"") &&
-                  strstr(inf(&fs), "LowerRange,,ethernet"));
+            CHECK("W22 retains the property page payload and its source rows",
+                  strstr(inf(&fs), "CopyFiles_NCPA32") && strstr(inf(&fs), "NETw4c32.dll = 1" N) &&
+                  strstr(inf(&fs), "NETw4r32.dll = 1" N) && find(&fs, "/out/NETw4c32.dll") &&
+                  find(&fs, "/out/NETw4r32.dll") && find(&fs, "/out/w.sys"));
+            CHECK("W9 the surviving loader registration uses the WDM loader",
+                  strstr(inf(&fs), "HKR,,DevLoader,,*ntkern" N) &&
+                  strstr(inf(&fs), "HKR,,NTMPDriver,,w.sys" N));
         } else {
             CHECK("W22 the NT package retains its property page files and registration",
                   strstr(inf(&fs), "[CopyFiles_NCPA32]") && strstr(inf(&fs), "EnumPropPages32") &&
                   find(&fs, "/out/NETw4c32.dll") && find(&fs, "/out/NETw4r32.dll"));
         }
         clear(&fs);
-    }
-}
-
-/* The Windows 7 Intel 4965AGN package's shape (netw5v32.inf: UTF-16, the
- * NTx86.6.1 models, the 37-character Vista install section with its .HW and
- * .Services siblings, the empty co-installer and page lists, NDIS 6 Net
- * values) with an NDIS 6 image, converted for one device on 98 SE and Me:
- * the INF a user selects with Have Disk, unedited. */
-static const char *const route_b_4965_id[] = {"/device:PCI\\VEN_8086&DEV_4229&SUBSYS_11028086"};
-
-static void route_b_4965_fixture(Fs *fs, const char *disk_rows)
-{
-    static const char base[] =
-        "[version]" N "Signature   = \"$Windows NT$\"" N "Compatible  = 1" N "Class       = net" N
-        "ClassGUID   = {4d36e972-e325-11ce-bfc1-08002be10318}" N "Provider    = %MSFT%" N
-        "[Manufacturer]" N "%COMPANY_NAME% = Device, NTx86.6.1" N
-        "[Device.NTx86.6.1]" N
-        "%NIC_4965% = Install_MPCIEX_GEN_4965_AGN_VISTA_RoW    ,   PCI\\VEN_8086&DEV_4229&SUBSYS_11028086 ; RoW" N
-        "%NIC_4965% = Install_MPCIEX_GEN_4965_AGN_VISTA_JPN    ,   PCI\\VEN_8086&DEV_4229&SUBSYS_11208086 ; JPN" N
-        "[Install_MPCIEX_GEN_4965_AGN_VISTA_RoW]" N
-        "AddReg         = Reg_Common, Reg_NDIS_VISTA, Reg_CoInstaller32, Reg_NDI" N
-        "Characteristics = 0x84; NCF_HAS_UI, NCF_PHYSICAL" N "BusType         = 5; PCI bus" N
-        "CopyFiles       = CopyFiles_Driver_VISTA, CopyFiles_NCPA32" N
-        "*IfType = 71             ; IF_TYPE_IEEE80211" N
-        "[Install_MPCIEX_GEN_4965_AGN_VISTA_RoW.HW]" N "AddReg      = MSI_NDIS.reg" N
-        "[Install_MPCIEX_GEN_4965_AGN_VISTA_RoW.Services]" N
-        "AddService      = netw5v32, 2, NIC_Service_VISTA" N
-        "[Install_MPCIEX_GEN_4965_AGN_VISTA_JPN]" N "AddReg = Reg_Common" N
-        "CopyFiles = CopyFiles_Driver_VISTA" N
-        "[Reg_Common]" N "HKR,,RadioEnable,0x00010001,1" N
-        "[Reg_NDIS_VISTA]" N "HKR, Ndi\\Interfaces,  UpperRange,   0, \"ndis5,wifipro\"" N
-        "HKR, Ndi\\Interfaces,  LowerRange,   0, \"ethernet,wlan\"" N "HKR, Ndi, Service, 0, \"netw5v32\"" N
-        "[Reg_NDI]" N "HKR, Ndi\\params\\IbssChannel, ParamDesc, 0, \"Ad Hoc Channel\"" N
-        "[Reg_CoInstaller32]" N
-        "[MSI_NDIS.reg]" N "HKR, \"Interrupt Management\", 0x00000010" N
-        "[NIC_Service_VISTA]" N "ServiceType = 1" N "StartType = 3" N "ErrorControl = 1" N
-        "ServiceBinary = %12%\\netw5v32.sys" N
-        "[CopyFiles_Driver_VISTA]" N "netw5v32.sys,,,2" N
-        "[CopyFiles_NCPA32]" N
-        "[SourceDisksFiles]" N "netw5v32.sys   = 1,," N
-        "[DestinationDirs]" N "DefaultDestDir            = 11 ; Windows\\System32" N
-        "CopyFiles_Driver_VISTA=12;Windows\\System32\\Drivers" N "CopyFiles_NCPA32          = 11" N
-        "[Strings]" N "MSFT = \"Microsoft\"" N "COMPANY_NAME = \"Intel\"" N
-        "NIC_4965 = \"Intel(R) Wireless WiFi Link 4965AGN\"" N "SOURCEDISK1 = \"Disk\"" N;
-    char input[sizeof(base) + 128];
-    int length = snprintf(input, sizeof(input), "%s[SourceDisksNames]" N "%s", base, disk_rows);
-    if (length < 0 || (size_t)length >= sizeof(input))
-        abort();
-    setup(fs);
-    utf16(fs, "/in/dev.inf", input);
-}
-
-static void route_b_4965_9x(void)
-{
-    static const char *const systems[] = {"w98se", "me", "xp"};
-    static const char *const modern[] = {"NdisMRegisterMiniportDriver"};
-    unsigned char b[1536];
-    char hash[100], expected[160];
-    const char *converted, *install;
-    size_t i;
-    Fs fs;
-    image(b, 0, "NDIS.SYS", modern, COUNT(modern), 0);
-    adoption_digest(b, sizeof(b), hash);
-    install = dp_name("Install_MPCIEX_GEN_4965_AGN_VISTA_RoW", ".INFCONV.Install");
-    for (i = 0; i < COUNT(systems); ++i) {
-        route_b_4965_fixture(&fs, "1=%SOURCEDISK1%,," N);
-        item(&fs, "/in/netw5v32.sys", b, sizeof(b));
-        CHECK(systems[i], choose_run(&fs, systems[i], route_b_4965_id, 1) != 2);
-        converted = inf(&fs);
-        if (i == 2) {
-            CHECK("4965 the NT target keeps the vendor install name and adds no 9x hook",
-                  strstr(converted, "[Install_MPCIEX_GEN_4965_AGN_VISTA_RoW]") &&
-                  !strstr(converted, "WKN6ADPT.DLL"));
-            clear(&fs);
-            continue;
-        }
-        sprintf(expected, "%%NIC_4965%% = %s,PCI\\VEN_8086&DEV_4229&SUBSYS_11028086", install);
-        CHECK("4965 the model row and the header name the short install section",
-              !strcmp(install, "DPCF50CFA5") && strstr(section_of(converted, "Device"), expected) &&
-              occurrences(converted, "Install_MPCIEX_GEN_4965_AGN_VISTA") == 0 &&
-              strstr(section_of(converted, install), "CopyFiles = CopyFiles_Driver_VISTA"));
-        CHECK("4965 only the chosen device is written", !strstr(converted, "SUBSYS_11208086"));
-        CHECK("4965 the empty co-installer and page lists are gone",
-              !strstr(converted, "Reg_CoInstaller32") && !strstr(converted, "CopyFiles_NCPA32"));
-        CHECK("4965 the install section reaches the route B hook and the image's digest",
-              strstr(section_of(converted, install),
-                     "AddReg = Reg_Common,Reg_NDIS_VISTA,Reg_NDI,DP0302DFDC" N) &&
-              strstr(section_of(converted, "DP0302DFDC"), ROUTE_B_HOOK) &&
-              occurrences(converted, hash) == 1 &&
-              strstr(converted, "HKR,,DeviceVxDs,,netw5v32.sys" N) &&
-              strstr(converted, "UpperRange,,\"ndis3,ndis4,ndis5\"") &&
-              strstr(converted, "LowerRange,,ethernet" N));
-        CHECK("4965 the image is copied unchanged and no kit file is staged",
-              find(&fs, "/out/netw5v32.sys") &&
-              !memcmp(find(&fs, "/out/netw5v32.sys")->data, b, sizeof(b)) &&
-              !find(&fs, "/out/WKN6ADPT.DLL"));
-        CHECK("4965 the report names the rename and suggests no hand step",
-              strstr(report(&fs), "short 9x section name") &&
-              !strstr(report(&fs), "W19 section name longer") &&
-              !strstr(report(&fs), "ndis51 adopt"));
-        clear(&fs);
-    }
-}
-
-static void route_b_disk_root_9x(void)
-{
-    static const char *const systems[] = {"w98se", "me"};
-    static const char *const modern[] = {"NdisMRegisterMiniportDriver"};
-    static const struct {
-        const char *rows;
-        int accepted;
-    } cases[] = {
-        {"1=%SOURCEDISK1%,,,\\i386" N, 1},
-        {"1=%SOURCEDISK1%,,,wrong" N "[SourceDisksNames.x86]" N "1=%SOURCEDISK1%,,,\\i386" N, 1},
-        {"1=%SOURCEDISK1%,,,/i386" N, 1},
-        {"1=%SOURCEDISK1%,,,\\\\i386" N, 0},
-        {"1=%SOURCEDISK1%,,,\\\\server\\share" N, 0},
-        {"1=%SOURCEDISK1%,,,\\..\\x" N, 0},
-        {"1=%SOURCEDISK1%,,,C:\\i386" N, 0}
-    };
-    unsigned char b[1536];
-    size_t i, j;
-    Fs fs;
-    image(b, 0, "NDIS.SYS", modern, COUNT(modern), 0);
-    for (i = 0; i < COUNT(systems); ++i) {
-        for (j = 0; j < COUNT(cases); ++j) {
-            const char *converted, *diagnostics;
-            int code;
-            route_b_4965_fixture(&fs, cases[j].rows);
-            item(&fs, "/in/i386", NULL, 0);
-            item(&fs, "/in/i386/netw5v32.sys", b, sizeof(b));
-            code = choose_run(&fs, systems[i], route_b_4965_id, 1);
-            converted = inf(&fs);
-            diagnostics = report(&fs);
-            if (cases[j].accepted) {
-                /* Route B still reports the NDIS 6 option requirement. */
-                CHECK("P3 route B accepts a disk-root path without a P3 refusal",
-                      code == 3 &&
-                      strstr(diagnostics, "I8 WinWDM option required: ndis.sys!NdisMRegisterMiniportDriver") &&
-                      !strstr(diagnostics, "P3 refused source path"));
-                CHECK("P3 route B adds the hook and DeviceVxDs",
-                      strstr(converted, ROUTE_B_HOOK) &&
-                      strstr(converted, "HKR,,DeviceVxDs,,netw5v32.sys" N));
-                same(&fs, "/out/i386/netw5v32.sys", b, sizeof(b),
-                     "P3 route B copies the disk-root image unchanged");
-            } else {
-                CHECK("P3 route B reports the refused source path",
-                      strstr(diagnostics, "P3 refused source path: netw5v32.sys"));
-                CHECK("P3 route B writes no hook or image for a refused path",
-                      *converted && !strstr(converted, ROUTE_B_HOOK) &&
-                      !find(&fs, "/out/i386/netw5v32.sys"));
-            }
-            clear(&fs);
-        }
     }
 }
 
@@ -5961,201 +5241,6 @@ static void long_section_before_commented_model(void)
     clear(&fs);
 }
 
-/* W25 (record 0148): an NT-form NDIS 5 miniport on 98 SE and Me gets the
- * route B hook with WKN51R.SYS's package value, in a vendor 9x install
- * section kept as written and in W9's loader section alike. */
-static void image_nt_form(unsigned char *b, const char *const *ndis, size_t n,
-                          const char *const *kernel, size_t k)
-{
-    size_t i, pos = 0x4a0;
-    image(b, 0, "ndis.sys", ndis, n, 0);
-    put32(b + 0x98 + 96 + 12, 60);
-    put32(b + 0x214 + 12, 0x1068);
-    put32(b + 0x214 + 16, 0x10c0);
-    strcpy((char *)b + 0x268, "ntoskrnl.exe");
-    for (i = 0; i < k; ++i) {
-        put32(b + 0x2c0 + 4 * i, (unsigned long)(pos - 0x200 + 0x1000));
-        strcpy((char *)b + pos + 2, kernel[i]);
-        pos += strlen(kernel[i]) + 3;
-    }
-}
-
-#define KEPT_9X "[Version]" N "Signature=\"$Chicago$\"" N "Class=Net" N \
-    "[Manufacturer]" N "Vendor=Models" N "[Models]" N "Device=Install,PCI\\VEN_0001" N
-
-static void kept_fixture(Fs *fs, const char *install, const char *extra,
-                         const unsigned char *bytes, size_t length)
-{
-    char source[2048];
-    setup(fs);
-    sprintf(source, KEPT_9X "[Install]" N "%s" "[Bind]" N "HKR,,DevLoader,0,\"*ndis\"" N
-            "HKR,,DeviceVxDs,0,\"vendor.sys\"" N "HKR,Ndi,DeviceID,0,\"PCI\\VEN_0001\"" N
-            "[Files]" N "vendor.sys" N "[DestinationDirs]" N "Files=11" N "%s", install, extra);
-    string_file(fs, "/in/dev.inf", source);
-    item(fs, "/in/vendor.sys", bytes, length);
-}
-
-static void ndis5_9x(void)
-{
-    static const char *const systems[] = {"w98se", "me", "w95", "w98", "w2k"};
-    static const char *const nt_form[] = {"NdisMRegisterMiniport", "NdisAllocateBuffer"};
-    static const char *const native_form[] = {"NdisMRegisterMiniport", "NdisAllocateBuffer", "NdisFreeBuffer"};
-    static const char *const alloc_only[] = {"NdisMRegisterMiniport", "NdisAllocateBuffer"};
-    static const char *const ordinal[] = {"NdisMRegisterMiniport", "NdisAllocateBuffer", "#17"};
-    static const char *const io_free[] = {"IoFreeMdl"};
-    static const char *const kernel_other[] = {"KeInitializeEvent"};
-    static const char *const install = "AddReg=Bind" N "CopyFiles=Files" N;
-    unsigned char b[1536], other[1536];
-    char hash[128], other_hash[100];
-    const char *converted, *added;
-    size_t i;
-    Fs fs;
-
-    image_nt_form(b, nt_form, COUNT(nt_form), io_free, COUNT(io_free));
-    adoption_digest(b, sizeof(b), other_hash);
-    sprintf(hash, "HKR,Ndi,WkN51Adopt,,\"%s", other_hash + strlen(ROUTE_B_SHA));
-    for (i = 0; i < COUNT(systems); ++i) {
-        kept_fixture(&fs, install, "", b, sizeof(b));
-        CHECK(systems[i], target(&fs, systems[i], "x86") != 2);
-        converted = inf(&fs);
-        added = strstr(section_of(converted, "Install"), "AddReg = Bind,");
-        if (added) {
-            char name[32];
-            added = sscanf(added, "AddReg = Bind,%31[A-Za-z0-9_]", name) == 1 ?
-                    section_of(converted, name) : "";
-        } else
-            added = "";
-        CHECK("W25 hook on a kept 9x section on 98 SE and Me only",
-              occurrences(converted, ROUTE_B_HOOK) == (i < 2) &&
-              occurrences(converted, hash) == (i < 2) && !strstr(converted, "WkN6Adopt,,"));
-        if (i < 2) {
-            CHECK("W25 the hook's section is on the kept section's AddReg line",
-                  strstr(added, ROUTE_B_HOOK) && strstr(added, hash));
-            CHECK("W25 the vendor binding and image stay as written",
-                  strstr(converted, "HKR,,DeviceVxDs,0,\"vendor.sys\"") &&
-                  find(&fs, "/out/vendor.sys") &&
-                  !memcmp(find(&fs, "/out/vendor.sys")->data, b, sizeof(b)) &&
-                  strstr(report(&fs), "W25 [Install]"));
-        }
-        clear(&fs);
-    }
-
-    /* The native form, a kernel without IoFreeMdl, and NDIS 6: as before. */
-    image_nt_form(other, native_form, COUNT(native_form), kernel_other, COUNT(kernel_other));
-    kept_fixture(&fs, install, "", other, sizeof(other));
-    CHECK("W25 a native-form miniport stays as written",
-          target(&fs, "w98se", "x86") != 2 && !strstr(inf(&fs), "NdiInstaller") &&
-          !strstr(report(&fs), "W25"));
-    clear(&fs);
-    image_nt_form(other, alloc_only, COUNT(alloc_only), kernel_other, COUNT(kernel_other));
-    kept_fixture(&fs, install, "", other, sizeof(other));
-    CHECK("W25 a form the imports leave open stays as written, with a warning",
-          target(&fs, "me", "x86") != 2 && !strstr(inf(&fs), "NdiInstaller") &&
-          strstr(report(&fs), "W25 the NDIS 5 miniport's buffer form cannot be told"));
-    clear(&fs);
-
-    /* W9's loader section: an NT install section converted for 98 SE. */
-    adoption_fixture(&fs, "legacy.sys", "", b, sizeof(b));
-    CHECK("W25 W9's loader section carries the NDIS 5 package value",
-          target(&fs, "w98se", "x86") != 2 &&
-          strstr(adoption_reg(inf(&fs), "Install"), ROUTE_B_HOOK) &&
-          strstr(adoption_reg(inf(&fs), "Install"), hash) &&
-          strstr(inf(&fs), "HKR,,DeviceVxDs,,legacy.sys" N) && !strstr(inf(&fs), "WkN6Adopt,,"));
-    clear(&fs);
-
-    for (i = 0; i < 2; ++i) {
-        char input[1024];
-        static const char fixture[] = NET_DRIVER
-            "CopyFiles=ATHER.CopyFiles.nt,DEFAULTDESTDIRS" N
-            "DelFiles=ATHER.DelIniFiles" N
-            "[Install.NT.Services]" N "AddService=NetSvc,2,Service" N
-            "[Service]" N "ServiceBinary=%%12%%\\legacy.sys" N
-            "[ATHER.CopyFiles.nt]" N "legacy.sys" N
-            "[DestinationDirs]" N "ATHER.CopyFiles.nt=12" N
-            "[ATHER.DelIniFiles]" N "%s" N;
-
-        sprintf(input, fixture, "stale.ini");
-        setup(&fs);
-        string_file(&fs, "/in/dev.inf", input);
-        item(&fs, "/in/legacy.sys", b, sizeof(b));
-        CHECK("W25 adopts with stray DEFAULTDESTDIRS and an INI delete list",
-              target(&fs, systems[i], "x86") != 2 &&
-              strstr(adoption_reg(inf(&fs), "Install"), ROUTE_B_HOOK) &&
-              strstr(adoption_reg(inf(&fs), "Install"), hash) &&
-              find(&fs, "/out/legacy.sys"));
-        clear(&fs);
-
-        sprintf(input, fixture, "legacy.sys");
-        setup(&fs);
-        string_file(&fs, "/in/dev.inf", input);
-        item(&fs, "/in/legacy.sys", b, sizeof(b));
-        CHECK("W25 refuses a delete list naming the selected miniport",
-              target(&fs, systems[i], "x86") == 2 && !find(&fs, "/out/dev.inf") &&
-              strstr(fs.console, "NDIS 5 cannot resolve one service image and loader destination"));
-        clear(&fs);
-    }
-
-    /* Refusals: nothing is written. */
-    image_nt_form(other, ordinal, COUNT(ordinal), io_free, COUNT(io_free));
-    kept_fixture(&fs, install, "", other, sizeof(other));
-    CHECK("W25 refuses an NT-form miniport importing NDIS by ordinal",
-          target(&fs, "w98se", "x86") == 2 && !find(&fs, "/out/dev.inf") &&
-          strstr(fs.console, "NDIS 5 image does not meet"));
-    clear(&fs);
-    adoption_fixture(&fs, "legacy.sys", "", other, sizeof(other));
-    CHECK("W25 refuses it on W9's loader section too",
-          target(&fs, "me", "x86") == 2 && strstr(fs.console, "NDIS 5 image does not meet"));
-    clear(&fs);
-    image_nt_form(other, nt_form, COUNT(nt_form), io_free, COUNT(io_free));
-    put32(other + 0x98 + 96 + 13 * 8, 0x1200);
-    put32(other + 0x98 + 96 + 13 * 8 + 4, 32);
-    other[0x400] = 1;
-    kept_fixture(&fs, install, "", other, sizeof(other));
-    CHECK("W25 refuses an NT-form miniport with delay imports",
-          target(&fs, "me", "x86") == 2 && !find(&fs, "/out/dev.inf") &&
-          strstr(fs.console, "NDIS 5 image does not meet"));
-    clear(&fs);
-    kept_fixture(&fs, "AddReg=Bind,Hook" N "CopyFiles=Files" N,
-                 "[Hook]" N "HKR,Ndi,NdiInstaller,,other.dll" N, b, sizeof(b));
-    CHECK("W25 refuses a vendor NdiInstaller",
-          target(&fs, "w98se", "x86") == 2 && strstr(fs.console, "conflict"));
-    clear(&fs);
-    kept_fixture(&fs, "AddReg=Bind" N "CopyFiles=Files,More" N,
-                 "[More]" N "vendor.sys,copy.sys" N, b, sizeof(b));
-    item(&fs, "/in/copy.sys", b, sizeof(b));
-    CHECK("W25 refuses two copies of the miniport",
-          target(&fs, "me", "x86") == 2 && strstr(fs.console, "one miniport image"));
-    clear(&fs);
-
-    /* A binding that is not one leaf is left as written. */
-    kept_fixture(&fs, "AddReg=Bind,Two" N "CopyFiles=Files" N,
-                 "[Two]" N "HKR,,NTMPDriver,0,\"other.sys\"" N, b, sizeof(b));
-    CHECK("W25 leaves a section with two bound leaves as written",
-          target(&fs, "w98se", "x86") != 2 && !strstr(inf(&fs), "NdiInstaller"));
-    clear(&fs);
-    setup(&fs);
-    string_file(&fs, "/in/dev.inf", KEPT_9X "[Install]" N "AddReg=Bind" N "CopyFiles=Files" N
-                "[Bind]" N "HKR,,DeviceVxDs,0,\"vendor.sys\"" N "[Files]" N "vendor.sys" N
-                "[DestinationDirs]" N "Files=11" N);
-    item(&fs, "/in/vendor.sys", b, sizeof(b));
-    CHECK("W25 leaves a section that names no NDIS loader as written",
-          target(&fs, "w98se", "x86") != 2 && !strstr(inf(&fs), "NdiInstaller"));
-    clear(&fs);
-    setup(&fs);
-    string_file(&fs, "/in/dev.inf", KEPT_9X "[Install]" N "AddReg=Bind" N "CopyFiles=Files" N
-                "[Bind]" N "HKR,,DevLoader,0,\"*ndis\"" N "HKR,,NTMPDriver,0,\"vendor.sys\"" N
-                "[Files]" N "vendor.sys" N "[DestinationDirs]" N "Files=11" N);
-    item(&fs, "/in/vendor.sys", b, sizeof(b));
-    CHECK("W25 leaves a section whose binding writes no DeviceVxDs as written",
-          target(&fs, "w98se", "x86") != 2 && !strstr(inf(&fs), "NdiInstaller"));
-    clear(&fs);
-    kept_fixture(&fs, "AddReg=Bind,Both" N "CopyFiles=Files" N,
-                 "[Both]" N "HKR,,NTMPDriver,0,\"vendor.sys\"" N, b, sizeof(b));
-    CHECK("W25 hooks a section whose binding writes the leaf to DeviceVxDs and NTMPDriver",
-          target(&fs, "w98se", "x86") != 2 && strstr(inf(&fs), "NdiInstaller"));
-    clear(&fs);
-}
-
 int main(void)
 {
     reading();
@@ -6165,9 +5250,11 @@ int main(void)
     rewriting();
     package();
     package_disk_paths();
-    raw_ndis_imports();
-    firmware_alias();
     imports();
+    network_imports();
+    athr_import_names();
+    win95_kernel_import_names();
+    wdm600_import_names();
     debug_log();
     cli();
     encodings();
@@ -6199,33 +5286,26 @@ int main(void)
     output_kept();
     devices_keys();
     devices_large_9x();
-    wireless_9x();
-    registration_51();
-    ndis51_override_imports();
-    adoption_9x();
-    ndis6_setupx_limits();
     virtual_wifi_9x();
+    pci_aspm_opt_in();
+    pci_aspm_local();
+    source_disks_and_copy_flags_9x();
     names_83_9x();
     names_83_review();
     w23_registry();
-    wkn6_loader_copies();
-    wkn6_loader_refusals();
-    wkn6_installed_loader();
-    wkn6_loader_cache();
-    wkn6_binding();
-    wkn6_repeated_event();
-    wkn6_vendor_shapes();
-    wkn6_source_precedence();
-    wkn6_x64();
-    wkn6_served();
+    pci_aspm_paths();
+    pci_aspm_package();
+    pci_aspm_opt_out_package();
+    pci_aspm_opt_out_virtual_wifi();
+    pci_aspm_local_virtual_wifi();
+    pci_aspm_package_9x();
+    aspm_vendor_registration();
+    include_needs_matrix();
     renamed_vendor_sections();
     renamed_win_install();
     empty_and_page_lists_9x();
-    route_b_4965_9x();
-    route_b_disk_root_9x();
     commented_models();
     long_section_before_commented_model();
-    ndis5_9x();
     printf("INF converter: %u checks, %u failures\n", checks, errors);
     return errors != 0;
 }

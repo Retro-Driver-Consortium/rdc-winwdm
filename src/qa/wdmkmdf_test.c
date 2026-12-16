@@ -283,7 +283,7 @@ static void testBackendCalls(void)
     UCHAR chars[] = { 'a', 0x80 };
     UCHAR pair[] = { 0x81, 0x41, 0x81, 0 };
     PUCHAR cursor = chars;
-    HANDLE handle = NULL;
+    HANDLE handle = &device;
 
     CHECK(reg(&device) == STATUS_SUCCESS && shutdownDevice == &device);
     CHECK(query(9, &data, sizeof(data), &length) == STATUS_NOT_SUPPORTED);
@@ -300,7 +300,8 @@ static void testBackendCalls(void)
     CHECK(ansi(&cursor) == '?' && cursor == pair + 1);
     WkIrql = PASSIVE_LEVEL;
     CHECK(open(&device, 0, NULL, 0, NULL, KernelMode, &handle) == STATUS_NOT_SUPPORTED);
-    CHECK(set(handle, 0, NULL) == STATUS_SUCCESS);
+    CHECK(handle == &device);
+    CHECK(set(NULL, 0, NULL) == STATUS_SUCCESS);
 }
 
 int main(void)

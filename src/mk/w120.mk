@@ -104,18 +104,14 @@ build/wdxpversion_test: qa/wdxpversion_test.c kernel/wdxpversion.c kernel/wdxpve
 build/wdxpqlock_test: qa/wdxpqlock_test.c kernel/vxd_xplock.c kernel/vxd_host.h kernel/wdxpqlock.c kernel/wdxpqlock.h kernel/wkcc.h kernel/wkddk.h qa/vmm_sched_host/ntddk.h kernel/vxd_plat31.h | build
 	$(CC) -m32 -DWK_XP_QUEUE_HOST_TEST -Iqa/vmm_sched_host -Iinclude -std=c11 -Wall -Wextra -Werror -O2 -pthread $< kernel/vxd_xplock.c -o $@
 
-# The table list's core over a fake loader (0039, section 8; 0041, section 10).
-WKW120_COLD_SOURCES = kernel/wkw120cold.c kernel/pebind.c rt/rtsha256.c
-WKW120_COLD_HEADERS = kernel/wkw120cold.h kernel/pebind.h rt/rtsha256.h kernel/wkavs9x.h
-
 CHECK_TESTS += build/wkw120cold_test
-build/wkw120cold_test: qa/wkw120cold_test.c kernel/wkw120vxd.c kernel/wkw120vxd.h kernel/wkw120thread_platform.h \
-    kernel/wkmoduleinfo.h kernel/wkcc.h $(WKW120_COLD_SOURCES) $(WKW120_COLD_HEADERS) | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -Ikernel -pthread $< $(WKW120_COLD_SOURCES) -o $@
+build/wkw120cold_test: qa/wkw120cold_test.c kernel/wkw120cold.c kernel/wkw120cold.h kernel/wkw120vxd.h kernel/wkcc.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -Ikernel $(filter %.c,$^) -o $@
 
+# The table list's core over a fake loader (0039, section 8; 0041, section 10).
 CHECK_TESTS += build/wkw120vxd_test build/wkw120vxd_candidate_test
 build/wkw120vxd_candidate_test: THREAD_WAIT_TEST_FLAGS = -DWK_W120_THREAD_CANDIDATE
-build/wkw120vxd_test build/wkw120vxd_candidate_test: qa/wkw120vxd_test.c kernel/wkw120vxd.c build/wkw120vxdlist-test.c kernel/wkw120vxd.h kernel/wkw120thread_platform.h kernel/wkmoduleinfo.h kernel/wkcc.h $(WKW120_COLD_SOURCES) $(WKW120_COLD_HEADERS) | build
+build/wkw120vxd_test build/wkw120vxd_candidate_test: qa/wkw120vxd_test.c kernel/wkw120vxd.c build/wkw120vxdlist-test.c kernel/wkw120vxd.h kernel/wkw120thread_platform.h kernel/wkmoduleinfo.h kernel/wkcc.h kernel/wkw120cold.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Ikernel $(THREAD_WAIT_TEST_FLAGS) $(filter %.c,$^) -o $@
 build/wkw120vxdlist-test.c: installer/wkw120list.py kernel/wdmkmdf.c ../docs/testing/wdm-120-surface/native.csv $(wildcard installer/wkw120list-*.txt) | build
 	python3 -I -B installer/wkw120list.py $@
@@ -123,8 +119,8 @@ CHECK_TESTS += $(WKW120_PLAT_TESTS)
 $(WKW120_PLAT_TESTS): include/wk_diag_snapshot.h include/wk_evlog.h
 build/wkw120plat_candidate_test: THREAD_WAIT_TEST_FLAGS = -DWK_W120_THREAD_CANDIDATE
 build/wkw120plat_route_0150_test: THREAD_WAIT_TEST_FLAGS = -DWK_W120_THREAD_CANDIDATE -DWK_W120_THREAD_ROUTE_0150
-$(WKW120_PLAT_TESTS): build/wkavs9x_names.h kernel/wkw120thread_platform.h kernel/wkmoduleinfo.h include/wkwdfx_ledger.h include/wkwdfx_image.h qa/wkw120plat_test.c qa/avstream_rebind_names.h kernel/wkw120vxd_plat.c kernel/wkw120vxd.c kernel/wkw120vxd.h kernel/wdxp9xversion.h \
-    kernel/vxd_kmdf.h kernel/vxd_modlib.h $(WKW120_COLD_SOURCES) $(WKW120_COLD_HEADERS) \
+$(WKW120_PLAT_TESTS): build/wkavs9x_names.h kernel/wkw120thread_platform.h kernel/wkmoduleinfo.h include/wkwdfx_ledger.h include/wkwdfx_image.h include/wkwdfx_layout.h qa/wkw120plat_test.c qa/avstream_rebind_names.h kernel/wkw120vxd_plat.c kernel/wkw120vxd.c kernel/wkw120vxd.h kernel/wdxp9xversion.h \
+    kernel/vxd_kmdf.h kernel/vxd_modlib.h kernel/wkw120cold.c kernel/wkw120cold.h rt/rtsha256.c rt/rtsha256.h \
     kernel/wkavs9x.h kernel/wkcc.h kernel/ks_avstream_trace.h include/wkvercap.h installer/mkavstream.py installer/mkdetect.py \
     kernel/wklog.c kernel/wklog.h kernel/wklogfile.c kernel/wklogfile.h include/wk_log.h \
     kernel/wkevlog.c kernel/wkw120vxd_types.h include/wk_evlog.h \
@@ -135,7 +131,7 @@ build/wkavs9x_names.h: installer/mkavstream.py ../docs/testing/avstream-surface/
 	python3 -I -B installer/mkavstream.py probe9x $@ build/avstream-probe-test
 
 WKW120_PLAT_FLAGS = -m32 -std=c99 -Wall -Wextra -Werror -O2 -DWK_AVS_9X -DWK_AVS_QUALIFICATION -DWK_AVS_QEMU_TRACE -DWK_AVS_TRACE_TEST -DWK_W120_THREAD_TRACE -Ikernel -Iinclude -Ibuild -DWK_EVLOG_VXD
-WKW120_PLAT_SOURCES = qa/wkw120plat_test.c kernel/wkw120vxd.c kernel/wklog.c kernel/wklogfile.c kernel/wkevlog.c $(WKW120_COLD_SOURCES)
+WKW120_PLAT_SOURCES = qa/wkw120plat_test.c kernel/wkw120vxd.c kernel/wklog.c kernel/wklogfile.c kernel/wkevlog.c kernel/wkw120cold.c rt/rtsha256.c
 
 check: check-wkw120provider-mutations
 .PHONY: check-wkw120provider-mutations
@@ -230,8 +226,8 @@ build/sdk_remove_lock_test: qa/sdk_remove_lock_test.c kernel/remove_lock.c kerne
 build/wdmrange_callback_test: qa/wdmrange_callback_test.c kernel/wdmrange.c kernel/wdmrange.h kernel/wdmrtl.h kernel/wdmsd.h | build
 	$(CC) -m32 -Ikernel -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
-WKW120_TEST_DEPS = $(WKW120_COLD_SOURCES) $(WKW120_COLD_HEADERS) include/wkwdfldr.h kernel/wkw120thread_if.h kernel/wkw120thread_platform.h qa/wkw120mdl2k_test.h kernel/wkw120mdl2k.c kernel/wkw120mdl2k.h kernel/controller.c kernel/halbeep.c qa/controller_test.h qa/halbeep_test.h kernel/wdxp9xframe.h kernel/wdxpframe.h kernel/wkw120mem.c kernel/wdxpmemory.h kernel/wdxplog.c kernel/wdxpqueue.c kernel/wdxpshutdown.c kernel/wdmshutdown.h kernel/wdxppower.c kernel/wdxppower.h kernel/wdxp9x.h kernel/wdxp9xapi.h kernel/wdxpupcase.h kernel/wdxpupcase.inc kernel/wdxpnls.h qa/wkw120_test.c kernel/wkw120vxd.c kernel/wkw120kmdf.c kernel/wdmkmdf.c kernel/wdmkmdf.h kernel/wkmoduleinfo.h build/wkw120vxdlist-test.c kernel/wkw120vxd.h kernel/wdmrange.h kernel/wdremovedbg.h kernel/wkw120.c kernel/wdxpirp.h kernel/wdxpstandalone.h kernel/wdxpdebug.h kernel/wkw120_private.h kernel/wkw120downcase.h kernel/wdxpzone.h qa/wkw69t/resource.h kernel/wdm600.c kernel/wdmscanf.h kernel/wdm7rt.h kernel/wdmcrts.h kernel/wdmpcw.h kernel/wdm600.h kernel/wdm600irq.h kernel/wkddk.h kernel/wkw120opt.c kernel/wkw120opt.h kernel/wdmcpu.c kernel/wdxpversion.c kernel/wdxpversion.h kernel/wdxpntversion.h kernel/wdmrtl.c kernel/wkcharint.h kernel/xpuppercase.h kernel/wdmfmt.h kernel/wdmdpnt.h kernel/wdmdpfilter.h kernel/wdmsvc.c kernel/wdmpower.c kernel/wdmext.c kernel/wdmrange.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/wdremovedbg.c kernel/memory.c host/hmathc.c kernel/wkcc.h kernel/wkw120ask.h kernel/wdmpages.h kernel/wdmcpu.h kernel/wdmrtl.h kernel/wdmsvc.h kernel/wdmext.h kernel/wdmsd.h include/wdm_bitmap.h include/wdm_csq.h include/wdm_remove_lock.h qa/wkw120_host/ntddk.h installer/mkw120sys.py installer/wkw120list.py installer/wkw120list-600.txt ../docs/testing/wdm-120-surface/native.csv ../docs/testing/wdm-600-surface/win7-delta.csv kernel/wkw120.common build/wkw600_line_under_test.h kernel/wdm600compat.h kernel/wdm600memory.h kernel/wdm600p2.h kernel/wdm600more.h qa/wdm600_host/resource.h
-WKW120_TEST_SOURCES = $(WKW120_COLD_SOURCES) kernel/wkw120mem.c kernel/wkw120mdl2k.c qa/wkw120_test.c kernel/wkw120vxd.c build/wkw120vxdlist-test.c kernel/wkw120.c kernel/wkw120opt.c kernel/wdm600.c kernel/wdmcpu.c kernel/wdxpversion.c build/W120/wkw120tab.c kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmpower.c kernel/wdmext.c kernel/wdmrange.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/wdremovedbg.c kernel/memory.c host/hmathc.c
+WKW120_TEST_DEPS = kernel/wkw120cold.h kernel/wkw120thread_if.h kernel/wkw120thread_platform.h qa/wkw120mdl2k_test.h kernel/wkw120mdl2k.c kernel/wkw120mdl2k.h kernel/controller.c kernel/halbeep.c qa/controller_test.h qa/halbeep_test.h kernel/wdxp9xframe.h kernel/wdxpframe.h kernel/wkw120mem.c kernel/wdxpmemory.h kernel/wdxplog.c kernel/wdxpqueue.c kernel/wdxpshutdown.c kernel/wdmshutdown.h kernel/wdxppower.c kernel/wdxppower.h kernel/wdxp9x.h kernel/wdxp9xapi.h kernel/wdxpupcase.h kernel/wdxpupcase.inc kernel/wdxpnls.h qa/wkw120_test.c kernel/wkw120vxd.c kernel/wkw120kmdf.c kernel/wdmkmdf.c kernel/wdmkmdf.h kernel/wkmoduleinfo.h build/wkw120vxdlist-test.c kernel/wkw120vxd.h kernel/wdmrange.h kernel/wdremovedbg.h kernel/wkw120.c kernel/wdxpirp.h kernel/wdxpstandalone.h kernel/wdxpdebug.h kernel/wkw120_private.h kernel/wkw120downcase.h kernel/wdxpzone.h qa/wkw69t/resource.h kernel/wdm600.c kernel/wdmscanf.h kernel/wdm7rt.h kernel/wdmcrts.h kernel/wdmpcw.h kernel/wdm600.h kernel/wdm600irq.h kernel/wkddk.h kernel/wkw120opt.c kernel/wkw120opt.h kernel/wdmcpu.c kernel/wdxpversion.c kernel/wdxpversion.h kernel/wdxpntversion.h kernel/wdmrtl.c kernel/wkcharint.h kernel/xpuppercase.h kernel/wdmfmt.h kernel/wdmdpnt.h kernel/wdmdpfilter.h kernel/wdmsvc.c kernel/wdmpower.c kernel/wdmext.c kernel/wdmrange.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/wdremovedbg.c kernel/memory.c host/hmathc.c kernel/wkcc.h kernel/wkw120ask.h kernel/wdmpages.h kernel/wdmcpu.h kernel/wdmrtl.h kernel/wdmsvc.h kernel/wdmext.h kernel/wdmsd.h include/wdm_bitmap.h include/wdm_csq.h include/wdm_remove_lock.h qa/wkw120_host/ntddk.h installer/mkw120sys.py installer/wkw120list.py installer/wkw120list-600.txt ../docs/testing/wdm-120-surface/native.csv ../docs/testing/wdm-600-surface/win7-delta.csv kernel/wkw120.common build/wkw600_line_under_test.h kernel/wdm600compat.h kernel/wdm600memory.h kernel/wdm600p2.h kernel/wdm600more.h qa/wdm600_host/resource.h
+WKW120_TEST_SOURCES = kernel/wkw120mem.c kernel/wkw120mdl2k.c qa/wkw120_test.c kernel/wkw120vxd.c build/wkw120vxdlist-test.c kernel/wkw120.c kernel/wkw120opt.c kernel/wdm600.c kernel/wdmcpu.c kernel/wdxpversion.c build/W120/wkw120tab.c kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmpower.c kernel/wdmext.c kernel/wdmrange.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/wdremovedbg.c kernel/memory.c host/hmathc.c
 WKW120_TEST_FLAGS = -D_NTDDK_ -DWK_W120 -DWK_W120_REMOVE -DWKW120_TEST_HOOKS -DWK_W600_98 -DWK_HOST_TEST -DWK_AVS_QUALIFICATION -DWK_AVS_QEMU_MAP98 -include qa/wkw120_host/ntddk.h -DWK_W600_LINE_TEST -Ibuild -Iqa/wkw120_host -Iinclude -Ikernel -std=c11 -Wall -Wextra -Werror -O2 -pthread
 build/wkw120_test: $(WKW120_TEST_DEPS) | build
 	python3 -I -B installer/mkw120sys.py --out build/W120
@@ -275,7 +271,7 @@ build/wkwdfboot_test64: qa/wkwdfboot_test.c qa/wkwdfboot_host/ntddk.h kmdf/wkwdf
 # The module test includes wkwdfmod.c for its private module-list fixture.
 build/wkwdfmod_test64: qa/wkwdfmod_test.c qa/wks600stub_host.h w120/wkwdfmod.c w120/wkwdfmod.h kmdf/wkwdfclient.h kmdf/wkwdfboot.h include/wkwdfldr.h include/wkwdfroute.h kernel/wkw120ask.h | build
 	$(CC) -m64 -D_WIN64 -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -DWKWDF_TEST -DWK_WDF_NATIVE_ROUTE $< -o $@
-build/wkwdfunwind_test64: qa/wkwdfunwind_test.c qa/wkwdfboot_host/ntddk.h qa/wkwdfboot_host/ntimage.h kmdf/wkwdfunwind.h include/wkwdfroute.h kernel/pebind.c kernel/pebind.h ndis/wkn6carrier.c ndis/wkn6carrier.h | build
+build/wkwdfunwind_test64: qa/wkwdfunwind_test.c qa/wkwdfboot_host/ntddk.h qa/wkwdfboot_host/ntimage.h kmdf/wkwdfunwind.h include/wkwdfroute.h kernel/pebind.c kernel/pebind.h kernel/wkcarrier.c kernel/wkcarrier.h | build
 	$(CC) -m64 -D_WIN64 -DWK_PE64 -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -Iqa/wkwdfboot_host $(filter %.c,$^) -o $@
 build/wkwdfboot_test: qa/wkwdfboot_test.c qa/wkwdfboot_host/ntddk.h kmdf/wkwdfbootsys.c kmdf/wkwdfboot.c kmdf/wkwdfboot.h kmdf/wkwdfclient.c kmdf/wkwdfclient.h include/wkwdfldr.h include/wkwdfroute.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -Iqa/wkwdfboot_host -DWK_WDF_PUBLISH_BOOT $(filter %.c,$^) -o $@
@@ -286,6 +282,20 @@ build/wkwdfmod_test_native: qa/wkwdfmod_test.c qa/wks600stub_host.h w120/wkwdfmo
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -DWKWDF_TEST -DWK_WDF_NATIVE_ROUTE $< -o $@
 
 # The PE32+ binder over an in-memory x64 image (record 0088, section 4.1).
+CHECK_SELFTESTS += installer/pe_layout.py qa/peldr_images_test.py
+CHECK_SELFTESTS += qa/vpowerd_check_test.py
+
+CHECK_TESTS += build/pebind_test
+build/pebind_test: qa/pebind_test.c kernel/pebind.c kernel/pebind.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+# The shared x64 carrier and KMDF pair transaction (design records 0121 and 0127).
+WK_CARRIER_TESTS = build/wkcarrier_test
+CHECK_TESTS += $(WK_CARRIER_TESTS)
+
+$(WK_CARRIER_TESTS): qa/wkcarrier_test.c qa/wkcarrier_host.h qa/wdm_host/ntddk.h kmdf/wkwdfpair.h kmdf/wkwdfverify.h rt/rtsha256.c rt/rtsha256.h kernel/wkcarrier.c kernel/wkcarrier.h kernel/wkcarload.c kernel/wkcarload.h kernel/pebind.c kernel/pebind.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -fshort-wchar -DWK_PE64 -Iqa/wdm_host qa/wkcarrier_test.c rt/rtsha256.c kernel/wkcarrier.c kernel/pebind.c -o $@
+
 CHECK_TESTS += build/pebind64_test
 build/pebind64_test: qa/pebind64_test.c kernel/pebind.c kernel/pebind.h | build
 	$(CC) -std=c11 -DWK_PE64 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
@@ -309,13 +319,14 @@ build/avstream_trace_test: qa/avstream_trace_test.c kernel/ks_avstream_trace.h |
 
 # The x86 NT backend over the Windows 2000 primitives.
 CHECK_TESTS += build/wk600nt_test
-build/wk600nt_test: qa/wk600nt_test.c w120/wk600nt.c qa/wk600nt_host/ntddk.h qa/wkw120_host/ntddk.h qa/wdm600_host/resource.h kernel/wdm600.h kernel/wdm600irq.h kernel/wdmsvc.h kernel/wkmodquery.h | build
+WK600NT_TEST_INPUTS = qa/wk600nt_test.c w120/wk600nt.c qa/wk600nt_host/ntddk.h qa/wkw120_host/ntddk.h qa/wdm600_host/resource.h kernel/wdm600.h kernel/wdm600irq.h kernel/wdmsvc.h kernel/wkmodquery.h
+build/wk600nt_test: $(WK600NT_TEST_INPUTS) | build
 	$(CC) -U_WIN64 -Iqa/wk600nt_host -std=c11 -Wall -Wextra -Werror -Wno-cast-function-type -O2 -ffunction-sections -Wl,--gc-sections $(filter %.c,$^) -o $@
 
 # XP-to-Vista adoption with the PE32+ binder and fake NT and USBD exports.
 CHECK_TESTS += build/wks600stub_test
-build/wks600stub_test: qa/wks600stub_test.c qa/wks600stub_host.h w120/wkw600stub.c kernel/pebind.c kernel/pebind.h kernel/wkcarload.c kernel/wkcarload.h kernel/wkunwv1.c kernel/wkunwv1.h ndis/wkn6carrier.c ndis/wkn6carrier.h kernel/wdm600.h kernel/wdmrtl.h kernel/wdxpdata.h kernel/wkw120ask.h kernel/wdxpversion.c kernel/wdxpversion.h kernel/wkcc.h include/wkvercap.h include/wkvercap_registry.h w120/wkstubreg.c w120/wkstubreg.h | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -DWK_PE64 -DWKS600_TEST -DWKS600_USBD qa/wks600stub_test.c kernel/pebind.c kernel/wdxpversion.c kernel/wkunwv1.c ndis/wkn6carrier.c -o $@
+build/wks600stub_test: qa/wks600stub_test.c qa/wks600stub_host.h w120/wkw600stub.c kernel/pebind.c kernel/pebind.h kernel/wkcarload.c kernel/wkcarload.h kernel/wkunwv1.c kernel/wkunwv1.h kernel/wkcarrier.c kernel/wkcarrier.h kernel/wdm600.h kernel/wdmrtl.h kernel/wdxpdata.h kernel/wkw120ask.h kernel/wdxpversion.c kernel/wdxpversion.h kernel/wkcc.h include/wkvercap.h include/wkvercap_registry.h w120/wkstubreg.c w120/wkstubreg.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -DWK_PE64 -DWKS600_TEST -DWKS600_USBD qa/wks600stub_test.c kernel/pebind.c kernel/wdxpversion.c kernel/wkunwv1.c kernel/wkcarrier.c -o $@
 
 # The translated unwind table of the x64 carriers and the model of the NT 5.2 unwinder (record 0127).
 CHECK_TESTS += build/wkunwv1_test

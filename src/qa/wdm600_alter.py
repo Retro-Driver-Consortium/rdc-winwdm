@@ -4,11 +4,76 @@ Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
 
-from wdxp_step1_alter import SRC, check
+from vmm_95ke_test import selftest as check_95_loader
+from wdxp_step1_alter import CC, FLAGS, SRC, check
+
+
+def check_reason_bindings(directory):
+    original = (SRC / "kernel/vxd_loader.c").read_text(encoding="ascii")
+    binding = "        a = WkLoaderLookup600(Wk95ReasonExports, halModule, WkPlat31WdmLevel(), name);\n"
+    if original.count(binding) != 1:
+        raise SystemExit("wdm600_alter: expected one Windows 95 reason binding")
+    loader = directory / "vxd_loader.c"
+    loader.write_text(original.replace(binding, ""), encoding="ascii")
+    try:
+        check_95_loader(loader)
+    except subprocess.CalledProcessError as error:
+        if error.returncode == -signal.SIGABRT and b"reg && dereg" in (error.stderr or b""):
+            return
+        raise
+    raise SystemExit("wdm600_alter: missing Windows 95 reason binding passed the loader test")
+
+
+def check_device_control(directory):
+    original = (SRC / "kernel/vxd_loader.c").read_text(encoding="ascii")
+    start = original.index("static NTSTATUS NTAPI win95DeviceIoControlFile(")
+    end = original.index("\n}", start) + 2
+    body = original[start:end]
+    loader = directory / "vxd_loader.c"
+    mutants = (
+        ("wrong status", original[:start] + body.replace("return STATUS_NOT_SUPPORTED;", "return 0;") +
+         original[end:], -signal.SIGABRT, b"control(&input"),
+        ("wrong argument count", original[:start] +
+         body.replace(", ULONG OutputBufferLength)", ")").replace("    (void)OutputBufferLength;\n", "") +
+         original[end:], 1, b"Windows 95 device-control prototype"),
+        ("still refused", original.replace("refused[] = {", 'refused[] = { "ZwDeviceIoControlFile",', 1),
+         -signal.SIGABRT, b"Assertion `control'"),
+    )
+    for label, source, status, diagnostic in mutants:
+        loader.write_text(source, encoding="ascii")
+        try:
+            check_95_loader(loader)
+        except subprocess.CalledProcessError as error:
+            if error.returncode != status or diagnostic not in (error.stderr or b""):
+                print((error.stderr or b"").decode("ascii", errors="replace"), end="")
+                raise
+        else:
+            raise SystemExit("wdm600_alter: Windows 95 device control passed with " + label)
+    print("wdm600_alter: wrong device-control status, wrong argument count and refusal caught")
+
+
+def check_nt_reason_bookkeeping(directory):
+    host = (SRC / "host/hwdm600.c").read_text(encoding="ascii")
+    start = host.index("/* WDK 7.1 wdm.h: KBUGCHECK_REASON_CALLBACK_RECORD")
+    end = host.index("typedef NTSTATUS (NTAPI *POWER_CALLBACK)", start)
+    functions = host[start:end]
+    header = directory / "h600bugreason_under_test.h"
+    probe = directory / "hwdm600_probe"
+    for result in ("added", "removed"):
+        original = f"    return {result};"
+        if functions.count(original) != 1:
+            raise SystemExit("wdm600_alter: expected one NT reason callback return for " + result)
+        header.write_text(functions.replace(original, f"    (void){result};\n    return FALSE;"), encoding="ascii")
+        subprocess.run([*CC, *FLAGS, "-I" + str(directory), str(SRC / "qa/hwdm600_test.c"),
+                        "-o", str(probe)], check=True)
+        run = subprocess.run([str(probe)], cwd=directory, capture_output=True, text=True, timeout=5)
+        if run.returncode != 1 or "reason callback bookkeeping failed" not in run.stdout:
+            raise SystemExit("wdm600_alter: NT reason callback refusal passed for " + result)
 
 
 def selftest():
@@ -49,6 +114,18 @@ def selftest():
               "static VOID NTAPI ioUninitializeWorkItem(WK_600_WORK_ITEM *item)\n{\n"
               "    KIRQL saved = WkSvcLock();\n    ULONG token = Wk600WorkLock();\n    WkSvcUnlock(saved);",
               "wdm600_test.c", services, helpers=helpers, failure="old <= DISPATCH_LEVEL")
+        check_reason_bindings(directory)
+        check_device_control(directory)
+        check_nt_reason_bookkeeping(directory)
+        reason_header = (SRC / "kernel/wdmbugreason.h").read_text(encoding="ascii")
+        for function, failure in (("wkRegisterBugCheckReason", "!reg(record"),
+                                  ("wkDeregisterBugCheckReason", "!dereg(record)")):
+            start = reason_header.index(function)
+            altered = reason_header[:start] + reason_header[start:].replace("return FALSE;", "return TRUE;", 1)
+            (directory / "altered-reason.h").write_text(altered, encoding="ascii")
+            check(directory, function + " reports success", "wdm600.c",
+                  '#include "wdmbugreason.h"', '#include "altered-reason.h"',
+                  "wdm600_test.c", services, helpers=helpers, failure=failure)
         subprocess.run([sys.executable, str(SRC / "installer/mkw120sys.py"), "--out", str(directory)],
                        capture_output=True, check=True)
         kit = SRC / "qa/wkw120_host"
@@ -72,7 +149,8 @@ def selftest():
               "        return WkW600QueueWork(item, NULL, routine, type, context);",
               "wkw120_test.c", supplement, helpers=shared + ("kernel/wdm600.c",),
               failure="extendedRuns == Items + 1")
-    print("wdm600_alter: incomplete tiers, 98-family level override, wrong stack limits, work-item regressions and missing delete route caught")
+    print("wdm600_alter: tier, stack, work-item and delete-route mutants caught")
+    print("wdm600_alter: missing Windows 95 loader binding, Windows 95 success and NT refusal mutants caught")
 
 
 if __name__ == "__main__":

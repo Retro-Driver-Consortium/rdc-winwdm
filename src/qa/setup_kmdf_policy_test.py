@@ -56,11 +56,12 @@ CASES_OWN_PAIR = [
     ("WIN2000", "", "/KMDF=own", "1|1|0|own|"),
     ("WINXP", "", "", "1|1|0|own|"),
     ("WINXP", "", "/KMDF=own", "1|1|0|own|"),
-    ("WINXP", "", "/NDISLEVEL=6.20", "1|0|0|own|"),
-    ("WINXP", "", "/NDISLEVEL=6.20 /KMDF=own", None),
-    ("WINXP", "own", "/NDISLEVEL=6.20", None),
-    ("WINXP", "own", "/TESTREPAIR=1 /NDISLEVEL=6.20", None),
-    ("WIN2003", "", "/NDISLEVEL=6.20", "1|0|0|own|"),
+    # WDM 6.00 keeps the own KMDF default and accepts an explicit choice.
+    ("WINXP", "", "/WDM=6.00", "1|1|0|own|"),
+    ("WINXP", "", "/WDM=6.00 /KMDF=own", "1|1|0|own|"),
+    ("WINXP", "", "/WDM=6.00 /KMDF=none", "1|0|0|none|"),
+    ("WINXP", "own", "/WDM=6.00", "1|1|0|own|"),
+    ("WIN2003", "", "/WDM=6.00", "1|1|0|own|"),
     ("WINXP", "own", "", "1|1|0|own|"),
     ("WINXP", "own", "/REMOVE-KMDF", "1|0|0||"),
     ("WINXP", "", "/KMDF=none", "1|0|0|none|"),
@@ -86,7 +87,7 @@ CASES_OWN_PAIR = [
 CASES_AMD64 = [case for case in CASES_OWN_PAIR if case[0] != "AMD64"] + [
     ("AMD64", "", "", "1|1|0|own|"),
     ("AMD64", "", "/KMDF=own", "1|1|0|own|"),
-    ("AMD64", "", "/NDISLEVEL=6.20", "1|1|0|own|"),
+    ("AMD64", "", "/WDM=6.00", "1|1|0|own|"),
     ("AMD64", "own", "/REMOVE-KMDF", "1|0|0||"),
     ("VISTA64", "", "/KMDF=own", None),
 ]
@@ -184,6 +185,8 @@ Var LevelSystem
 Var Wdm600Machine
 Var Target
 Var WdmRequested
+Var CurrentApproximate
+Var DefaultWdm
 Var WdmLevelPageChoice
 Var KmdfNeedsLevel600
 Var KmdfPreviousWdmTarget
@@ -211,11 +214,7 @@ Var Kmdf98Record
 Var KmdfOwnArch
 Var KmdfOwnHosted
 Var KmdfMsAvail
-Var XpChildNdis
-Var XpChildWpa
 Section /o "KMDF" SecKmdf
-SectionEnd
-Section /o "WPA" SecWpa
 SectionEnd
 @FUNCTIONS@
 Function AppendSetupLog
@@ -229,6 +228,7 @@ Function .onInit
   ${GetOptions} $0 "/TESTOS=" $LevelSystem
   ${GetOptions} $0 "/TESTINST=" $TestInstalled
   ${GetOptions} $0 "/TESTREPAIR=" $RepairInstall
+  ${GetOptions} $0 "/WDM=" $WdmRequested
   StrCpy $TestX64 0
   StrCpy $TestNt52 0
   StrCpy $Test2000 0
@@ -268,18 +268,9 @@ Function .onInit
   StrCpy $Approximate ""
   StrCpy $Wdm9x ""
   StrCpy $WdmNtAddon ""
+  Call ApplyWdmRequest
   Call KmdfReadInstalled
   Call KmdfConfigure
-  ${If} $LevelSystem == "WINXP"
-  ${OrIf} $LevelSystem == "WIN2003"
-    ${GetParameters} $0
-    ${GetOptions} $0 "/NDISLEVEL=" $1
-    ${If} $1 == "6.20"
-      StrCpy $XpChildNdis 1
-      Call XpChildPlan
-      Call KmdfUpdateLevel600
-    ${EndIf}
-  ${EndIf}
 FunctionEnd
 Section "-x"
   FileOpen $0 "$EXEDIR\result.txt" w
@@ -288,9 +279,11 @@ Section "-x"
     StrCpy $1 1
   ${EndIf}
   FileWrite $0 "$KmdfAvail|$1|$KmdfAccepted|$KmdfRequested|$KmdfDir|$KmdfOwnHosted|$KmdfNeedsLevel600"
-  ; Model the automatic WDM choice and the user going Back to untick KMDF.
+  ; Model an automatic WDM choice and going Back to untick KMDF.
   ${If} $KmdfNeedsLevel600 == 1
-    StrCpy $Target "6.00"
+    ${If} $WdmRequested == ""
+      StrCpy $Target "6.00"
+    ${EndIf}
     !insertmacro UnselectSection ${SecKmdf}
     Call KmdfUpdateLevel600
     FileWrite $0 "|$KmdfNeedsLevel600|$Target"
@@ -338,13 +331,13 @@ SectionEnd
 
 # (command line, text the result must not contain, text it must contain)
 SWITCHLINE_CASES = [
-    ('/A /OTHER="notes /NDIS more" /B', "/NDIS", "/A /OTHER=_"),
-    ('/A /OTHER="notes /WPA more" /Winmm95Test', "/WPA", "/Winmm95Test"),
-    ('/OTHER="never closed /NDIS /WPA', "/NDIS", "/OTHER=_"),
-    ("/NDIS /WPA", "", "/NDIS /WPA"),
+    ('/A /OTHER="notes /WDM120 more" /B', "/WDM120", "/A /OTHER=_"),
+    ('/A /OTHER="notes /REMOVE-KMDF more" /Winmm95Test', "/REMOVE-KMDF", "/Winmm95Test"),
+    ('/OTHER="never closed /WDM120 /REMOVE-KMDF', "/WDM120", "/OTHER=_"),
+    ("/WDM120 /REMOVE-KMDF", "", "/WDM120 /REMOVE-KMDF"),
     ('/WDM="1.20" /X', "", "/WDM=1.20 /X"),
-    ('"/NDIS" /X', "", "/NDIS /X"),
-    ('/KMDFDIR="C:\\a /NDIS b" /WPA', "/NDIS", "/WPA"),
+    ('"/WDM120" /X', "", "/WDM120 /X"),
+    ('/KMDFDIR="C:\\a /WDM120 b" /REMOVE-KMDF', "/WDM120", "/REMOVE-KMDF"),
 ]
 
 
@@ -399,7 +392,8 @@ def run_cases(makensis, functions, define, cases, compile_only=False):
             microsoft = (system in ("NT4", "NT4SP3") and fields[1:2] == ["1"] and
                          fields[3:4] in (["1.9"], ["1.11"]) and installed not in ("1.9", "1.11"))
             installed_ms = (system in ("NT3", "NT4", "NT4SP3") and installed in ("1.9", "1.11"))
-            level_result = ("3" if installed_ms else "1|0|1.20" if needs_600
+            back_level = "6.00" if "/WDM=6.00" in switches.split() else "1.20"
+            level_result = ("3" if installed_ms else f"1|0|{back_level}" if needs_600
                             else "2|0|1.20|" if microsoft else "0")
             installed_result = "|" if "/TESTREPAIR=1" in switches.split() else ""
             want = ((2, None) if expected is None else
@@ -483,7 +477,8 @@ SectionEnd
 
 def main():
     source = (INSTALLER / "setup_kmdf.nsh").read_text(encoding="ascii").replace("\r\n", "\n")
-    functions = ""
+    levels = (INSTALLER / "setup_levels.nsh").read_text(encoding="ascii")
+    functions = function(levels, "ApplyWdmRequest")
     for name in ("KmdfAvailable", "InvalidKmdf", "ReadKmdfSwitches", "KmdfUpdateLevel600",
                  "KmdfReadInstalled", "KmdfConfigure"):
         functions += function(source, name)
@@ -505,20 +500,6 @@ def main():
     functions = functions.replace(read98, '${If} $TestInstalled == "own98"\n'
                                   '      StrCpy $Kmdf98Record "installed"\n'
                                   '      StrCpy $KmdfInstalled ""\n    ${EndIf}')
-    desktop = (INSTALLER / "desktop.nsi").read_text(encoding="ascii")
-    route_macro = source.partition("!macro KmdfReadMicrosoftRoute route\n")[2].partition("!macroend\n")[0]
-    functions += "!macro KmdfReadMicrosoftRoute route\n" + route_macro + "!macroend\n"
-    for name in ("XpChildPlan", "XpChildReadX86Kmdf", "XpChildSelectKmdf", "XpChildRefuse"):
-        policy = function(desktop, name)
-        # This harness exercises route selection without a native child
-        # receipt. The desktop source policy covers the maintenance probe.
-        policy = re.sub(r"(?m)^!ifdef XP_NATIVE_KMDF\n(?s:.*?)^!endif\n", "", policy)
-        functions += policy
-    repair_receipt = 'ReadRegStr $2 HKLM "${ARP}" "KmdfOwnSetup"'
-    if functions.count(repair_receipt) != 1:
-        raise RuntimeError("Missing x86 XP child repair receipt read")
-    functions = functions.replace(repair_receipt,
-                                  '${If} $TestInstalled == "own"\n      StrCpy $2 "installed"\n    ${EndIf}')
     if sys.argv[1:] == ["--source-only"]:
         print("DESKTOP Setup KMDF policy: source checks passed")
         return 0

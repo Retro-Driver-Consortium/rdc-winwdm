@@ -211,6 +211,7 @@ static const char *const required[] = {
     "ExAcquireResourceExclusiveLite", "ExAcquireResourceSharedLite", "ExAcquireSharedWaitForExclusive"
 };
 
+
 static PVOID NTAPI lookup(const char *name)
 {
     unsigned i;
@@ -232,6 +233,7 @@ static PVOID NTAPI lookup(const char *name)
         if (!strcmp(name, required[i])) return (PVOID)required[i];
     return NULL;
 }
+
 
 static void flushCase(KAFFINITY mask)
 {

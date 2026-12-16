@@ -6,42 +6,18 @@
 
 #include <string.h>
 
-static const char *WkSetupEdition(unsigned long version)
-{
-    unsigned major = version & 0xff;
-    unsigned minor = (version >> 8) & 0xff;
+enum WkSetupMachine {
+    WK_SETUP_X86,
+    WK_SETUP_AMD64,
+    WK_SETUP_OTHER_WOW64
+};
 
-    /* GetVersion sets bit 31 on both Win32s and Windows 9x.
-     * Win32s reports a major version below 4. */
-    if (version & 0x80000000UL) {
-        if (major == 4 && (minor == 0 || minor == 10 || minor == 90))
-            return "DESKTOP";
-    } else {
-        if (major == 3 && (minor == 10 || minor == 50 || minor == 51))
-            return "NT3";
-        /* XP and Server 2003 run DESKTOP Setup too, which installs the base
-         * kit and RDC INF Converter and then runs the independent WPA and
-         * NDIS 6.20 child when it is chosen (design record 0111, section
-         * 15; records 0036 and 0117). */
-        if (major == 4 && minor == 0)
-            return "DESKTOP";
-        if (major == 5 && minor <= 2)
-            return "DESKTOP";
-    }
-    return NULL;
-}
-
-/* Windows 2000 otherwise uses the desktop installer. The child decides
- * whether this request and the exact platform are eligible. */
-static const char *WkSetupEditionForCommand(unsigned long version, const char *tail)
+static int WkSetupHasSwitch(const char *tail, const char *option)
 {
-    static const char level[] = "/NDISLEVEL=6.20";
-    const char *match = level;
+    const char *match = option;
     unsigned slashes = 0;
     int quoted = 0;
 
-    if ((version & 0x8000ffffUL) != 5)
-        return WkSetupEdition(version);
     while (*tail) {
         char ch = *tail++;
         if (ch == '"' && !(slashes & 1)) {
@@ -53,18 +29,61 @@ static const char *WkSetupEditionForCommand(unsigned long version, const char *t
             }
         } else if (!quoted && (ch == ' ' || ch == '\t')) {
             if (match && !*match)
-                return "DESKTOP\\WPA";
-            match = level;
+                return 1;
+            match = option;
         } else if (match) {
-            if (ch >= 'a' && ch <= 'z')
-                ch -= 'a' - 'A';
             match = *match && ch == *match ? match + 1 : NULL;
         }
         slashes = ch == '\\' ? slashes + 1 : 0;
     }
-    if (!quoted && match && !*match)
-        return "DESKTOP\\WPA";
-    return WkSetupEdition(version);
+    return !quoted && match && !*match;
+}
+
+static const char *WkSetupFolder(unsigned long version, enum WkSetupMachine machine)
+{
+    unsigned major = version & 0xff;
+    unsigned minor = (version >> 8) & 0xff;
+
+    /* GetVersion sets bit 31 on both Win32s and Windows 9x.
+     * Win32s reports a major version below 4. */
+    if (version & 0x80000000UL) {
+        if (major == 4 && minor == 0)
+            return "95";
+        if (major == 4 && (minor == 10 || minor == 90))
+            return "98-me";
+    } else {
+        if (major == 3 && (minor == 10 || minor == 50 || minor == 51))
+            return "nt3-4";
+        if (major == 4 && minor == 0)
+            return "nt3-4\\nt4";
+        if (major == 5 && minor == 0)
+            return "nt-x86";
+        if (major == 5 && (minor == 1 || minor == 2) && machine == WK_SETUP_X86)
+            return "nt-x86";
+        if (major == 5 && minor == 2 && machine == WK_SETUP_AMD64)
+            return "nt-x64";
+    }
+    return NULL;
+}
+
+static int WkSetupRefusal(const char *edition, const char *tail,
+                          const char **message)
+{
+    *message = NULL;
+    if (!edition)
+        *message = "This Setup supports Windows 95, Windows 98 First and "
+                   "Second Edition, Windows Me, Windows NT 3.1, 3.50, "
+                   "3.51 and 4.0, Windows 2000, and Windows XP and "
+                   "Server 2003 on x86 and x64.";
+    else if (!strcmp(edition, "nt-x64"))
+        *message = "This kit has no Setup for this Windows.";
+    else
+        return 0;
+
+    /* NSIS uses the case-sensitive /S switch. */
+    if (WkSetupHasSwitch(tail, "/S"))
+        *message = NULL;
+    return 2;
 }
 
 static int WkSetupPaths(const char *module, const char *edition, char *folder,

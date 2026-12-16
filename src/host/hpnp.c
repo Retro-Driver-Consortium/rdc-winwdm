@@ -284,7 +284,7 @@ static VOID NTAPI syncFreeWork(PVOID context)
  * APC_LEVEL a work item frees it and the block. */
 static void syncRelease(WH_SYNC_IRP *sync)
 {
-    if (WK_ADD_FETCH(&sync->Refs, -1)) return;
+    if (WhInterlockedAdd(&sync->Refs, -1)) return;
     if (syncUnclaimedPool(sync) && KeGetCurrentIrql() > APC_LEVEL) {
         ExInitializeWorkItem(&sync->Work, syncFreeWork, sync);
         ExQueueWorkItem(&sync->Work, DelayedWorkQueue);
@@ -498,7 +498,7 @@ typedef struct {
 
 static void timedRelease(WH_TIMED *t)
 {
-    if (WK_ADD_FETCH(&t->Parties, -1) == 0) {
+    if (WhInterlockedAdd(&t->Parties, -1) == 0) {
         IoFreeIrp(t->Irp);
         ObDereferenceObject(t->Target);
         /* A completion on another processor can still return into the driver. */
@@ -2438,46 +2438,6 @@ NTSTATUS WhOpenAddReg(WH_DRIVER *driver, PCWSTR id, PCWSTR part, PHANDLE key)
     return status;
 }
 
-static ULONGLONG netCfgHash(ULONGLONG hash, PCWSTR text)
-{
-    const ULONGLONG prime = ((ULONGLONG)0x100UL << 32) | 0x1b3UL;
-    for (; *text; ++text) {
-        WCHAR ch = *text;
-        if (ch >= L'a' && ch <= L'z') ch = (WCHAR)(ch - L'a' + L'A');
-        hash = (hash ^ ch) * prime;
-    }
-    return hash;
-}
-
-static void supplyNetCfgInstanceId(WH_NODE *n, HANDLE inf)
-{
-    static const WCHAR value[] = L"NetCfgInstanceId";
-    WCHAR class[WH_CLASS_CHARS], text[39];
-    ULONG bytes = sizeof(WCHAR);
-    HANDLE key;
-    NTSTATUS status;
-    ULONGLONG hash = ((ULONGLONG)0xcbf29ce4UL << 32) | 0x84222325UL;
-    GUID guid = { 0x574b4e44UL, 0x4953, 0x8000, { 0 } };
-    int i;
-
-    if (!(classValue(inf, L"Class", class) &&
-          WhIdEqual((const WH_WCHAR *)class, (const WH_WCHAR *)L"Net")) &&
-        !(classValue(inf, L"ClassGuid", class) &&
-          WhIdEqual((const WH_WCHAR *)class, (const WH_WCHAR *)L"{4D36E972-E325-11CE-BFC1-08002BE10318}"))) return;
-    if (n->AttachmentKey || !n->KeyPath[0] || !NT_SUCCESS(deviceKeyOf(n, FALSE, KEY_ALL_ACCESS, &key))) return;
-    /* Any existing value, even one too large for the probe, belongs to the installer. */
-    if (WhQueryValue(key, value, NULL, text, &bytes) == STATUS_OBJECT_NAME_NOT_FOUND) {
-        hash = netCfgHash(hash, n->KeyPath);
-        /* Fold the FNV-1a hash into the WKNDIS namespace, with UUID version 8 and variant bits. */
-        for (i = 7; i >= 0; --i, hash >>= 8) guid.Data4[i] = (UCHAR)hash;
-        guid.Data4[0] = (UCHAR)((guid.Data4[0] & 0x3f) | 0x80);
-        WhGuidText(text, &guid, sizeof(text) / sizeof(text[0]));
-        status = WhSetValue(key, value, REG_SZ, text, sizeof(text));
-        if (NT_SUCCESS(status)) WhLog("host: node %u supplied NetCfgInstanceId %S\n", n->Number, text);
-    }
-    ZwClose(key);
-}
-
 /* Copies a driver's INF settings for one of the device's IDs into its
  * driver key (PLUGPLAY_REGKEY_DRIVER) and hardware key. */
 void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *n, PCWSTR id)
@@ -2496,7 +2456,6 @@ void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *n, PCWSTR id)
         if (NT_SUCCESS(WhOpenDeviceKey(n->Pdo, TRUE, KEY_ALL_ACCESS, &target))) { copyTree(source, target, 0, FALSE); ZwClose(target); }
         ZwClose(source);
     }
-    if (driver == n->Function) supplyNetCfgInstanceId(n, inf);
     ZwClose(inf);
     WhLog("host: INF settings of %S (%S) applied to node %u\n", id, driver->Service, n->Number);
 }
@@ -2846,7 +2805,7 @@ typedef struct {
 
 static void winUsbProbeRelease(WH_WINUSB_PROBE *probe)
 {
-    if (!WK_ADD_FETCH(&probe->Parties, -1)) WhFree(probe);
+    if (!WhInterlockedAdd(&probe->Parties, -1)) WhFree(probe);
 }
 
 static VOID NTAPI winUsbProbe(PVOID context)

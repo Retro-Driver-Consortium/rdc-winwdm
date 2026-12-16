@@ -15,7 +15,7 @@
 #include "wkwdfx_win.h"
 #include "wkclaim.h"
 #include "rtsha256.h"
-#include "../../ndis/wkn6carrier.h"
+#include "../../kernel/wkcarrier.h"
 
 #ifndef FILE_ATTRIBUTE_REPARSE_POINT
 #define FILE_ATTRIBUTE_REPARSE_POINT WKWDFX_ATTR_REPARSE_POINT
@@ -1357,10 +1357,10 @@ static void own_value(OwnValue *v, const char *key, const char *name, DWORD type
 
 #define OWN_OWNER_VALUES 4
 
-static void own_owner_values(OwnValue *v, const char *owner_path)
+static void own_owner_values(OwnValue *v, const char *owner_path, DWORD start)
 {
     own_value(v++, OWN_OWNER, "Type", REG_DWORD, SERVICE_KERNEL_DRIVER, NULL);
-    own_value(v++, OWN_OWNER, "Start", REG_DWORD, SERVICE_DEMAND_START, NULL);
+    own_value(v++, OWN_OWNER, "Start", REG_DWORD, start, NULL);
     own_value(v++, OWN_OWNER, "ErrorControl", REG_DWORD, SERVICE_ERROR_NORMAL, NULL);
     own_value(v, OWN_OWNER, "ImagePath", REG_SZ, 0, owner_path);
 }
@@ -1384,7 +1384,7 @@ static unsigned own_build_count(const OwnRecord *r)
 
 static unsigned own_values(const OwnRecord *r, OwnValue *v, const char *buildkey,
                            const char *ntroot, const char *owner_path, const char *id,
-                           DWORD publisher_start)
+                           DWORD publisher_start, DWORD owner_start)
 {
     const WkwdfxOwnManifest *m = &r->manifest;
     OwnValue *start = v;
@@ -1409,7 +1409,7 @@ static unsigned own_values(const OwnRecord *r, OwnValue *v, const char *buildkey
         own_value(v++, buildkey, "BootSha256", REG_BINARY, 0, m->sha256[WKWDFX_OWN_PUBLISHER]);
     }
     if (r->owner) {
-        own_owner_values(v, owner_path);
+        own_owner_values(v, owner_path, owner_start);
         v += OWN_OWNER_VALUES;
     }
     if (m->sizes[WKWDFX_OWN_PUBLISHER]) {
@@ -2025,7 +2025,8 @@ static int own_finish_journal(HKEY key, int prepared)
 
 static int own_owner_key_result(void);
 
-static int own_remove_first(const char *root, DWORD publisher_start, WkwdfxWinStep on_step)
+static int own_remove_first(const char *root, DWORD publisher_start, DWORD owner_start,
+                            WkwdfxWinStep on_step)
 {
     OwnValue values[OWN_REG_MAX], pending, boot, route;
     OwnRecord r;
@@ -2052,7 +2053,7 @@ static int own_remove_first(const char *root, DWORD publisher_start, WkwdfxWinSt
     if (status != ERROR_SUCCESS || !WkwdfxEqual(root, r.root) ||
         !own_plan(&r, kmdf, folder, buildkey, ntroot, owner, id))
         goto done;
-    n = own_values(&r, values, buildkey, ntroot, owner, id, publisher_start);
+    n = own_values(&r, values, buildkey, ntroot, owner, id, publisher_start, owner_start);
     status = own_compare(&values[n - 1]);
     if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
         goto done;
@@ -2105,7 +2106,8 @@ static int own_remove_first(const char *root, DWORD publisher_start, WkwdfxWinSt
     }
     if (r.owner && !own_key_absent(OWN_OWNER)) {
         rc = own_owner_key_result();
-        goto done;
+        if (rc != WKWDFX_OK)
+            goto done;
     }
     if ((r.made_owner_dir &&
          (!own_owner_dir(owner, kmdf, r.manifest.machine) ||
@@ -2310,7 +2312,7 @@ static int own_read_state(const char *root, OwnState *s)
 
 static unsigned own_build_values(const OwnState *s, const OwnBuild *b, OwnValue *v)
 {
-    own_values(&b->record, v, b->key, s->ntroot, s->owner, b->id, SERVICE_BOOT_START);
+    own_values(&b->record, v, b->key, s->ntroot, s->owner, b->id, SERVICE_BOOT_START, SERVICE_DEMAND_START);
     return own_build_count(&b->record);
 }
 
@@ -2401,7 +2403,8 @@ static int own_file_absent(const char *path)
     return GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES && missing(GetLastError());
 }
 
-static enum WkclaimBootAction own_publisher_removal(const OwnState *s, DWORD *start)
+static enum WkclaimBootAction own_publisher_removal(const OwnState *s, DWORD *start,
+                                                    int retire_running)
 {
     OwnValue v[OWN_PUBLISHER_VALUES];
     enum WkclaimBootStart seen = WKCLAIM_BOOT_FOREIGN;
@@ -2428,10 +2431,13 @@ static enum WkclaimBootAction own_publisher_removal(const OwnState *s, DWORD *st
     /* SCM deletion precedes file settlement. A retry can find the service
      * gone and its image still held by the receipt. An earlier cleanup can
      * leave only registry values after the image is gone. */
-    released = !s->active && !s->boot &&
-               (own_key_absent(OWN_BOOT) || own_file_absent(s->publisher));
+    released = !s->active &&
+               (((!s->boot || retire_running) && own_key_absent(OWN_BOOT)) ||
+                (!s->boot && own_file_absent(s->publisher)));
     action = WkclaimBootRemoval(s->boot_phase, seen, released);
-    if (action == WKCLAIM_BOOT_REFUSE || (seen == WKCLAIM_BOOT_ABSENT && s->active))
+    if (action == WKCLAIM_BOOT_REFUSE ||
+        (seen == WKCLAIM_BOOT_ABSENT &&
+         (s->active || (s->boot && s->boot_phase != WKCLAIM_BOOT_RETIRED))))
         return WKCLAIM_BOOT_REFUSE;
     /* Partial first publication or final cleanup can leave Start absent.
      * Every publisher value still present must belong to this receipt. */
@@ -2515,6 +2521,8 @@ static int own_owner_key_result(void)
             if (enum_only)
                 return WKWDFX_LOCKED;
         }
+        if (own_key_absent(OWN_OWNER))
+            return WKWDFX_OK;
         printf("%s remains with content not claimed by the kit.\n", OWN_OWNER);
         return WKWDFX_OWNERSHIP;
     }
@@ -2528,7 +2536,44 @@ void WkclaimWinPrepare(void)
     (void)own_publisher_scm();
 }
 
-static int own_delete_service(const OwnState *s, unsigned index)
+static int own_disable_owner(const OwnState *s, DWORD start)
+{
+    OwnValue v[OWN_OWNER_VALUES];
+    OwnFileHold hold = {0};
+    const DWORD disabled = SERVICE_DISABLED;
+    HKEY key;
+    LONG status;
+    unsigned i;
+    int rc = WKWDFX_OWNERSHIP;
+
+    status = RegOpenKeyExA(HKEY_LOCAL_MACHINE, OWN_OWNER, 0, KEY_QUERY_VALUE | KEY_SET_VALUE,
+                           &key);
+    if (status == ERROR_FILE_NOT_FOUND)
+        return WKWDFX_OK;
+    if (status != ERROR_SUCCESS)
+        return WKWDFX_WRITE;
+    own_owner_values(v, s->owner, start);
+    if (!s->installed[0] || !own_hold_claim(&s->service_claim[0], own_fixed(s, 0), &hold))
+        goto done;
+    /* The publisher's retired phase is durable before the owner's Start
+     * can change. The boot still owns the image even without an SCM entry. */
+    for (i = 0; i < OWN_OWNER_VALUES; ++i)
+        if (own_compare_at(key, &v[i]) != ERROR_SUCCESS)
+            goto done;
+    rc = WKWDFX_WRITE;
+    if (start != SERVICE_DISABLED)
+        status = RegSetValueExA(key, "Start", 0, REG_DWORD, (const BYTE *)&disabled, sizeof(disabled));
+    if (status == ERROR_SUCCESS)
+        status = RegFlushKey(key);
+    if (status == ERROR_SUCCESS)
+        rc = WKWDFX_OK;
+done:
+    RegCloseKey(key);
+    own_release_file(&hold);
+    return rc;
+}
+
+static int own_delete_service(const OwnState *s, unsigned index, DWORD owner_start)
 {
     const char *name = index ? OWN_BOOT_NAME : OWN_OWNER_NAME;
     const char *key = index ? OWN_BOOT : OWN_OWNER;
@@ -2549,14 +2594,14 @@ static int own_delete_service(const OwnState *s, unsigned index)
     if (index)
         own_publisher_values(v, SERVICE_DISABLED);
     else
-        own_owner_values(v, s->owner);
-    service = publisher_scm.open(manager, name, index ? SERVICE_STOP | DELETE : DELETE);
+        own_owner_values(v, s->owner, owner_start);
+    service = publisher_scm.open(manager, name, index && !s->boot ? SERVICE_STOP | DELETE : DELETE);
     if (!service) {
         error = GetLastError();
         /* A registry-only claim can remain after partial Setup. */
         if (error == ERROR_SERVICE_DOES_NOT_EXIST) {
             absent = own_key_absent(key);
-            if (!absent && !index) {
+            if (!absent && !index && !s->boot) {
                 if (!own_values_match(v, count, 1)) {
                     rc = WKWDFX_OWNERSHIP;
                     goto done;
@@ -2568,12 +2613,14 @@ static int own_delete_service(const OwnState *s, unsigned index)
                 absent = own_key_absent(OWN_OWNER);
                 if (!absent) {
                     rc = own_owner_key_result();
+                    absent = rc == WKWDFX_OK;
                     goto done;
                 }
             }
             rc = WKWDFX_OK;
         } else if (error == ERROR_SERVICE_MARKED_FOR_DELETE) {
-            rc = WKWDFX_LOCKED;
+            absent = own_key_absent(key);
+            rc = absent ? WKWDFX_OK : WKWDFX_LOCKED;
         }
         goto done;
     }
@@ -2587,8 +2634,9 @@ static int own_delete_service(const OwnState *s, unsigned index)
         publisher_scm.close(service);
         goto done;
     }
-    /* The owner has no unload routine. */
-    if (index && !publisher_scm.control(service, SERVICE_CONTROL_STOP, &state)) {
+    /* Both services can stay loaded for the boot while SCM marks them
+     * for deletion. */
+    if (index && !s->boot && !publisher_scm.control(service, SERVICE_CONTROL_STOP, &state)) {
         error = GetLastError();
         if (error != ERROR_SERVICE_NOT_ACTIVE)
             printf("WkWdfBoot stop returned %lu. Requesting service deletion.\n", error);
@@ -2598,10 +2646,6 @@ static int own_delete_service(const OwnState *s, unsigned index)
     else
         error = GetLastError();
     publisher_scm.close(service);
-    if (!index && error == ERROR_SERVICE_MARKED_FOR_DELETE) {
-        rc = WKWDFX_LOCKED;
-        goto done;
-    }
     if (error != ERROR_SUCCESS && error != ERROR_SERVICE_MARKED_FOR_DELETE) {
         printf("%s deletion returned %lu.\n", name, error);
         goto done;
@@ -2612,22 +2656,20 @@ static int own_delete_service(const OwnState *s, unsigned index)
         rc = WKWDFX_LOCKED;
     } else {
         error = GetLastError();
-        if (error == ERROR_SERVICE_DOES_NOT_EXIST) {
+        if (error == ERROR_SERVICE_DOES_NOT_EXIST || error == ERROR_SERVICE_MARKED_FOR_DELETE) {
             absent = own_key_absent(key);
             rc = absent ? WKWDFX_OK : WKWDFX_LOCKED;
-        } else if (error == ERROR_SERVICE_MARKED_FOR_DELETE) {
-            rc = WKWDFX_LOCKED;
         }
     }
 
 done:
-    /* Make SCM's deletion durable before releasing the image, including
-     * when SCM finished deleting the service between removal attempts. */
-    if (absent && !own_flush(OWN_SESSION))
+    /* Make SCM's deletion durable before releasing the image or asking
+     * for a restart, even if the service was marked by an earlier pass. */
+    if ((absent || rc == WKWDFX_LOCKED) && !own_flush(OWN_SESSION))
         rc = WKWDFX_WRITE;
     own_release_file(&hold);
     publisher_scm.close(manager);
-    if (rc == WKWDFX_LOCKED)
+    if (rc == WKWDFX_LOCKED && !s->boot)
         printf("Restart Windows to finish removing %s, then retry KMDF removal.\n", name);
     return rc;
 }
@@ -2650,7 +2692,7 @@ static int own_detach(const OwnState *s, const OwnValue *pending, const OwnValue
 
 static int own_retire_publisher(const OwnState *s, enum WkclaimBootAction action, DWORD start,
                                 const OwnValue *pending, const OwnValue *route,
-                                WkwdfxWinStep on_step)
+                                int retire_running, WkwdfxWinStep on_step)
 {
     OwnFileHold hold = {0};
     OwnValue v[OWN_PUBLISHER_VALUES];
@@ -2676,7 +2718,7 @@ static int own_retire_publisher(const OwnState *s, enum WkclaimBootAction action
         goto done;
     }
     rc = WKWDFX_WRITE;
-    if (s->boot) {
+    if (s->boot && !retire_running) {
         /* Remember the removal for Setup maintenance, including a restart
          * after only some of the SYSTEM changes reached disk. */
         if (s->boot_phase != WKCLAIM_BOOT_DETACHING) {
@@ -2687,8 +2729,6 @@ static int own_retire_publisher(const OwnState *s, enum WkclaimBootAction action
         }
         if (!own_detach(s, pending, route))
             goto done;
-        printf("The running boot still references %s. Restart Windows and retry KMDF removal.\n",
-               s->build[s->boot - 1].id);
         rc = WKWDFX_LOCKED;
         goto done;
     }
@@ -2943,9 +2983,9 @@ int WkclaimWinRemoveOwn(const char *root, WkwdfxWinStep on_step)
     enum WkclaimBootAction action;
     char captured_route[sizeof("microsoft")];
     LONG captured;
-    DWORD start;
+    DWORD start, owner_start = SERVICE_DEMAND_START;
     unsigned i, n;
-    int rc;
+    int rc, retire_running;
 
     if (claim_test)
         return WKWDFX_USAGE;
@@ -2969,7 +3009,8 @@ int WkclaimWinRemoveOwn(const char *root, WkwdfxWinStep on_step)
         printf("Cannot verify the own KMDF removal journal.\n");
         return WKWDFX_OWNERSHIP;
     }
-    action = own_publisher_removal(&s, &start);
+    retire_running = s.boot && s.publisher[0];
+    action = own_publisher_removal(&s, &start, retire_running);
     if (action == WKCLAIM_BOOT_REFUSE) {
         printf("Cannot verify the KMDF boot publisher registration or file for removal.\n");
         return WKWDFX_OWNERSHIP;
@@ -2977,17 +3018,23 @@ int WkclaimWinRemoveOwn(const char *root, WkwdfxWinStep on_step)
     if (s.boot) {
         const OwnBuild *b = &s.build[s.boot - 1];
 
-        if ((s.publisher[0] && action != WKCLAIM_BOOT_DISABLE) ||
-            (b->record.owner && !s.installed[0]) ||
+        if ((b->record.owner && !s.installed[0]) ||
             !own_verified(&b->record, s.boot - 1, b->folder, s.kmdf, WKWDFX_FILE_COUNT))
             return WKWDFX_OWNERSHIP;
+    }
+    if (s.publisher[0] && s.boot_phase == WKCLAIM_BOOT_RETIRED && !s.active) {
+        OwnValue disabled;
+
+        own_value(&disabled, OWN_OWNER, "Start", REG_DWORD, SERVICE_DISABLED, NULL);
+        if (own_compare(&disabled) == ERROR_SUCCESS)
+            owner_start = SERVICE_DISABLED;
     }
     for (i = 0; i < OWN_SLOTS; ++i) {
         const OwnBuild *b = &s.build[i];
 
         if (b->id[0]) {
             n = i ? own_build_values(&s, b, values) :
-                own_values(&b->record, values, b->key, s.ntroot, s.owner, b->id, start) -
+                own_values(&b->record, values, b->key, s.ntroot, s.owner, b->id, start, owner_start) -
                 1 - b->record.set_route;
             if (!own_values_match(values, n, 1))
                 return WKWDFX_OWNERSHIP;
@@ -3002,9 +3049,39 @@ int WkclaimWinRemoveOwn(const char *root, WkwdfxWinStep on_step)
             printf("Cannot verify a fixed KMDF service image for removal.\n");
             return WKWDFX_OWNERSHIP;
         }
-    rc = own_retire_publisher(&s, action, start, &pending, &route, on_step);
+    rc = own_retire_publisher(&s, action, start, &pending, &route, retire_running, on_step);
+    if (rc == WKWDFX_OK && (retire_running || !s.boot)) {
+        if (action != WKCLAIM_BOOT_READY)
+            start = SERVICE_DISABLED;
+        if (s.publisher[0])
+            rc = own_delete_service(&s, 1, owner_start);
+        if (rc != WKWDFX_OK && rc != WKWDFX_LOCKED)
+            return rc;
+        /* A pending publisher deletion still allows the owner to be
+         * marked for deletion before the same restart. */
+        if (s.build[0].record.owner) {
+            int owner_rc;
+
+            if (retire_running) {
+                owner_rc = own_disable_owner(&s, owner_start);
+                if (owner_rc != WKWDFX_OK)
+                    return owner_rc;
+                owner_start = SERVICE_DISABLED;
+            }
+            owner_rc = own_delete_service(&s, 0, owner_start);
+            if (owner_rc != WKWDFX_OK)
+                rc = owner_rc;
+        }
+    }
+    if (s.boot && (rc == WKWDFX_OK || rc == WKWDFX_LOCKED)) {
+        /* Keep the capture and its files until the next boot, even if SCM
+         * has already removed both service registrations. */
+        printf("The running boot still references %s. Restart Windows and retry KMDF removal.\n",
+               s.build[s.boot - 1].id);
+        rc = WKWDFX_LOCKED;
+    }
     if (s.build[0].record.manifest.machine == 0x8664 &&
-        (rc == WKWDFX_OK || (rc == WKWDFX_LOCKED && s.boot))) {
+        (rc == WKWDFX_OK || rc == WKWDFX_LOCKED)) {
         int carriers = s.queued ? WKWDFX_LOCKED : own_remove_carriers(s.boot != 0);
 
         if (carriers != WKWDFX_OK)
@@ -3012,18 +3089,6 @@ int WkclaimWinRemoveOwn(const char *root, WkwdfxWinStep on_step)
     }
     if (rc != WKWDFX_OK)
         return rc;
-    if (action != WKCLAIM_BOOT_READY)
-        start = SERVICE_DISABLED;
-    if (s.publisher[0]) {
-        rc = own_delete_service(&s, 1);
-        if (rc != WKWDFX_OK)
-            return rc;
-    }
-    if (s.build[0].record.owner) {
-        rc = own_delete_service(&s, 0);
-        if (rc != WKWDFX_OK)
-            return rc;
-    }
     for (i = s.publisher[0] ? 2 : 1; i; --i) {
         unsigned service = i - 1;
         int refused;
@@ -3037,8 +3102,8 @@ int WkclaimWinRemoveOwn(const char *root, WkwdfxWinStep on_step)
         if (verdict == WKCLAIM_FOREIGN)
             return WKWDFX_OWNERSHIP;
     }
-    /* Remove every versioned pair before releasing the shared registrations
-     * and KMDF directory held by the first-install record. */
+    /* Remove every versioned pair before releasing the private library's
+     * WkWdf01000 registration and the first install's KMDF directory. */
     rc = own_retire(&s, 0, own_keep(&s, 0), on_step);
     if (rc != WKWDFX_OK)
         return rc;
@@ -3048,7 +3113,7 @@ int WkclaimWinRemoveOwn(const char *root, WkwdfxWinStep on_step)
             if (rc != WKWDFX_OK)
                 return rc;
         }
-    return own_remove_first(root, start, on_step);
+    return own_remove_first(root, start, owner_start, on_step);
 }
 
 static int own_publish(const char *previous, const char *next)
@@ -3574,7 +3639,7 @@ static int own_install_upgrade(const OwnRecord *r, const char *source, WkwdfxWin
         !own_verified(&active->record, s.active - 1, active->folder, s.kmdf, WKWDFX_FILE_COUNT))
         return WKWDFX_OWNERSHIP;
     n = own_values(&s.build[0].record, values, s.build[0].key, s.ntroot, s.owner, s.build[0].id,
-                   SERVICE_BOOT_START);
+                   SERVICE_BOOT_START, SERVICE_DEMAND_START);
     i = own_build_count(&s.build[0].record);
     if (!own_values_match(values + i, n - i - 1 - s.build[0].record.set_route, 0))
         return WKWDFX_OWNERSHIP;
@@ -3849,7 +3914,7 @@ int WkclaimWinInstallOwn(const char *source, const char *root, WkwdfxWinStep on_
     } else {
         r.set_route = 1;
     }
-    n = own_values(&r, values, buildkey, ntroot, owner, id, SERVICE_BOOT_START);
+    n = own_values(&r, values, buildkey, ntroot, owner, id, SERVICE_BOOT_START, SERVICE_DEMAND_START);
     for (i = 0; i < n; ++i)
         if (own_compare(&values[i]) != ERROR_FILE_NOT_FOUND)
             goto close;

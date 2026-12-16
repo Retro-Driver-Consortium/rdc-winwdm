@@ -174,7 +174,6 @@ def check_route_output():
     trace = ["--thread-wait-trace"]
     candidate = ["--thread-wait-candidate"]
     primary = ["w120", "wkw120vxd"]
-    paired = [*primary, "wkn6r"]
     provider_define = ["WK_W120_THREAD_CANDIDATE"]
     route_define = ["WK_W120_THREAD_ROUTE_0150"]
     translated_defines = (provider_define, route_define + ["WK_ROUTE0150_REF_TRANSLATE=1"])
@@ -182,6 +181,7 @@ def check_route_output():
     with tempfile.TemporaryDirectory(dir=SRC) as repo, \
             patch.object(build_msvc, "Build") as build, \
             patch.object(os.path, "isfile", return_value=True), \
+            patch.dict(os.environ), \
             contextlib.redirect_stdout(io.StringIO()):
         src = os.path.join(repo, "src")
         command = ["--src", src, "--msvc", ".", "--w2kddk", ".", "--nt4ddk", ".",
@@ -192,17 +192,14 @@ def check_route_output():
 
         def write_image(group):
             args = build.call_args.args[0]
-            if group == "wkn6r" and os.environ.get("WKN6R_TRACE") == "1":
-                name = "N51T/WKN6R.SYS"
-            else:
-                name = dict(zip(("w120", "wkw120vxd", "wkn6r"), route0150.IMAGES))[group]
+            name = dict(zip(primary, route0150.IMAGES))[group]
             image = Path(args.out) / name
             image.parent.mkdir(parents=True, exist_ok=True)
             image.write_bytes(name.encode("ascii"))
 
-        for group in ("w120", "wkw120vxd", "wkn6r", "ndis51vxd"):
+        for group in primary:
             method = getattr(build.return_value, "group_" + group)
-            method.side_effect = lambda group=group: write_image("wkn6r" if group == "ndis51vxd" else group)
+            method.side_effect = lambda group=group: write_image(group)
 
         def accept(argv, defines, fixture=False):
             build.reset_mock()
@@ -229,38 +226,42 @@ def check_route_output():
 
         default = (provider_define, route_define)
         args = accept([], default)
-        check(args.out == os.path.join(src, "build") and "ndis51vxd" in args.groups,
-              "the whole route build must use the normal release layout and include WKN6R")
+        check(args.out == os.path.join(src, "build") and set(primary) <= set(args.groups),
+              "the whole route build must use the normal release layout and include both WDM images")
         check(set(route0150.release_images(args.out)) == set(route0150.IMAGES),
-              "the whole build did not record the three release inputs")
-        for group in paired + ["ndis51vxd"]:
+              "the whole build did not record the two release inputs")
+        for group in primary:
             accept([group], default)
             reject(off + [group], "requires a separate --out")
         check(set(route0150.release_images(args.out)) == set(route0150.IMAGES),
               "partial rebuild lost a release input")
 
+        images = route0150.release_images(args.out)
+        table = route0150.payload_levels()
+        route0150.check_payloads(images, [b"header", *images.values()], "98ME", table)
+        for missing in images:
+            try:
+                route0150.check_payloads(images, [b"header", *(data for name, data in images.items() if name != missing)], "98ME", table)
+            except ValueError as error:
+                check(f"lacks the current {missing} payload" in str(error), "wrong Setup rejection")
+            else:
+                check(False, "Setup accepted an incomplete route")
+
         split = ["--out", os.path.join(repo, "split")]
         accept(split + primary, default)
-        accept(split + ["wkn6r"], default)
-        reject(off + split + paired, "mode differs")
+        reject(off + split + primary, "mode differs")
         reject(trace + split + ["wkw120vxd"], "mode differs")
         accept(trace + ["--out", os.path.join(repo, "trace"), "wkw120vxd"], ([], []))
-        trace_stub = Path(repo) / "trace-stub"
-        with patch.dict(os.environ, {"WKN6R_TRACE": "1"}):
-            accept(["--out", str(trace_stub), *paired], default)
-        check(route0150.receipt(trace_stub / "N51T/WKN6R.SYS").is_file() and
-              not (trace_stub / route0150.IMAGES[2]).exists(),
-              "a traced stub was recorded as a release input")
         disabled = ["--out", os.path.join(repo, "off")]
-        accept(off + disabled + paired, ([], []))
+        accept(off + disabled + primary, ([], []))
         reject(disabled + ["wkw120vxd"], "mode differs")
         old = Path(repo) / "old"
-        (old / "N51").mkdir(parents=True)
-        (old / route0150.IMAGES[2]).write_bytes(b"old stub")
+        (old / "W120").mkdir(parents=True)
+        (old / route0150.IMAGES[0]).write_bytes(b"old SYS")
         reject(["--out", str(old), "wkw120vxd"], "unclaimed thread images")
         (old / route0150.CLAIM).write_text("route\n", encoding="ascii")
         reject(["--out", str(old), "wkw120vxd"], "lacks a matching route 0150 build receipt")
-        accept(["--out", str(old), *paired], default)
+        accept(["--out", str(old), *primary], default)
         (old / route0150.BUILDING).touch()
         reject(["--out", str(old), "wkw120vxd"], "another thread provider build")
         (old / route0150.BUILDING).unlink()
@@ -277,31 +278,30 @@ def check_route_output():
         reject(["--out", str(old), "w120"], "lacks a matching route 0150 build receipt")
         accept(["--out", str(old), "wkw120vxd"], default)
         release = ["--out", os.path.join(repo, "releases", "kit")]
-        accept(route + release + paired, (provider_define, route_define))
+        accept(route + release + primary, (provider_define, route_define))
         accept(candidate + candidate_out + primary, (provider_define, []), fixture=True)
-        accept(route_out + paired, default)
-        accept(route + route_out + primary + ["ndis51vxd"], (provider_define, route_define))
-        args = accept(route + translate + translated_out + paired, translated_defines)
+        accept(route_out + primary, default)
+        args = accept(route + translate + translated_out + primary, translated_defines)
         with open(os.path.join(args.out, ".thread-provider-build"), encoding="ascii") as marker:
             check(marker.read() == "route ref-translate=1\n", "translated route claim missing")
-        accept(route + translate + translated_out + paired, translated_defines)
-        reject(route + translated_out + paired, "same reference-mask choice")
-        reject(route + translate + route_out + paired, "same reference-mask choice")
-        reject(translate + paired, "requires --thread-route-0150")
+        accept(route + translate + translated_out + primary, translated_defines)
+        reject(route + translated_out + primary, "same reference-mask choice")
+        reject(route + translate + route_out + primary, "same reference-mask choice")
+        reject(translate + primary, "requires --thread-route-0150")
         reject(translate + candidate + candidate_out + primary, "requires --thread-route-0150")
-        reject(route + translate + candidate + candidate_out + paired, "cannot be combined")
-        reject(route + translate + candidate_out + paired, "separate from candidate output")
-        reject(route + candidate_out + paired, "separate from candidate output")
+        reject(route + translate + candidate + candidate_out + primary, "cannot be combined")
+        reject(route + translate + candidate_out + primary, "separate from candidate output")
+        reject(route + candidate_out + primary, "separate from candidate output")
         reject(candidate + route_out + primary, "separate from candidate output")
         legacy = os.path.join(repo, "legacy-candidate")
         os.mkdir(legacy)
         with open(os.path.join(legacy, "WKTHCAND.SYS"), "wb"):
             pass
-        reject(route + ["--out", legacy] + paired, "separate from candidate output")
-        reject(route + candidate + route_out + paired, "cannot be combined")
-        reject(route + ["--thread-wait-trace"] + route_out + paired, "cannot be combined")
-        for missing in paired:
-            reject(route + [group for group in paired if group != missing], "requires w120")
+        reject(route + ["--out", legacy] + primary, "separate from candidate output")
+        reject(route + candidate + route_out + primary, "cannot be combined")
+        reject(route + ["--thread-wait-trace"] + route_out + primary, "cannot be combined")
+        for missing in primary:
+            reject(route + [group for group in primary if group != missing], "requires w120")
 
 
 def compile_check():

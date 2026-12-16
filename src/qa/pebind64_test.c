@@ -241,7 +241,7 @@ int main(void)
     w32(file + PDATA_RAW + 0x74, 0x1000);              /* handler RVA, no unwind codes */
     CHECK(bind(file, FILE_SIZE, image, &result) == WKPB_HANDLERS);
     /* The system-unwind form (record 0121): a handler is not refused here; the caller checks the
-     * table on the module the system loaded (wkn6carrier_test). */
+     * table on the module the system loaded (wkcarrier_test). */
     CHECK(bindSystem(file, FILE_SIZE, image, &result) == WKPB_OK && result.Status == WKPB_OK);
     CHECK(r64(image + 0x2010) == LOAD_BASE + 0x1100);  /* the system-unwind bind still relocates */
     CHECK(bind(file, FILE_SIZE, image, &result) == WKPB_HANDLERS);     /* and the plain bind still refuses */
@@ -285,24 +285,9 @@ int main(void)
     CHECK(WkPbImageSize(file, FILE_SIZE) == 0);
     CHECK(bind(file, FILE_SIZE, image, &result) == WKPB_BAD_HEADERS);
 
-    /* The NDIS 6.20 loader's import list and mapped-export lookup (record 0089). */
+    /* Named exports in a mapped PE32+ image. */
     {
-        const char *names[2];
-        unsigned count;
         unsigned char *exp = image + 0x2300;
-        makeImage(file, 1);
-        CHECK(WkPbImportNames(file, FILE_SIZE, "a.sys", names, 2, &count) == WKPB_OK &&
-              count == 1 && !strcmp(names[0], "NameOne"));
-        CHECK(WkPbImportNames(file, FILE_SIZE, "b.dll", names, 2, &count) == WKPB_OK &&
-              count == 1 && !names[0]);
-        w64(file + IMPORT_RAW + 0x70, 0x8000000000010007ULL);   /* reserved bits of an ordinal thunk */
-        CHECK(WkPbImportNames(file, FILE_SIZE, "b.dll", names, 2, &count) == WKPB_BAD_IMPORT);
-        makeImage(file, 1);
-        w32(file + OPT_OFFSET + 124, IMAGE_SIZE);          /* import directory past the image */
-        CHECK(WkPbImportNames(file, FILE_SIZE, "b.dll", names, 2, &count) == WKPB_BAD_DIRECTORY);
-        makeImage(file, 0);
-        CHECK(WkPbImportNames(file, FILE_SIZE, "a.sys", names, 2, &count) == WKPB_BAD_HEADERS);
-
         makeImage(file, 1);
         CHECK(bind(file, FILE_SIZE, image, &result) == WKPB_OK);
         w32(image + OPT_OFFSET + 112, 0x2300);          /* export directory */

@@ -63,7 +63,6 @@ typedef size_t ULONG_PTR;
 typedef void *PVOID;
 typedef unsigned short USHORT, WCHAR;
 typedef uint64_t ULONGLONG;
-#include "../include/wk_diag_table.h"
 typedef struct WH_DRIVER {
     struct WH_DRIVER *Object;
     WH_UNLOAD Unload;
@@ -245,17 +244,8 @@ static NTSTATUS ObReferenceObjectByPointer(PDEVICE_OBJECT device, int access, vo
 }
 PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
 
-/* hbus.c's deleteHostedObject and hload.c's WhNdisLookup run as they are
- * (record 0030, section 3.4f): the kernel's deletion (D), the NDIS host's
- * question before it (A) and report after it (R), its loading (L), its
- * DllInitialize (I) and its handshake (H), logged in order. */
-typedef PVOID (NTAPI *WH_DEVICE_DELETING)(PDEVICE_OBJECT device);
-typedef VOID (NTAPI *WH_DEVICE_DELETED)(PVOID token);
-static WH_DEVICE_DELETING WhNdisDeviceDeleting;
-static WH_DEVICE_DELETED WhNdisDeviceDeleted;
 static char deletionLog[16];
 static unsigned deletionSteps;
-static PDEVICE_OBJECT askedFor;
 
 static void logStep(char step)
 {
@@ -267,7 +257,6 @@ static void logReset(void)
 {
     deletionSteps = 0;
     deletionLog[0] = 0;
-    askedFor = NULL;
 }
 static void WhReleaseDetectionClaims(WH_DRIVER *driver, PDEVICE_OBJECT device)
 {
@@ -281,67 +270,6 @@ static void IoDeleteDevice(PDEVICE_OBJECT device)
     if (attachDuringDelete) CHECK(!WhIoAttachDeviceToDeviceStack(&attachment, device));
     ++device->Deleted;
     logStep('D');
-}
-static PVOID NTAPI askDeleting(PDEVICE_OBJECT device)
-{
-    CHECK(!device->Deleted && !treeLock);
-    logStep('A');
-    askedFor = device;
-    return device;
-}
-static VOID NTAPI ndisDeleted(PVOID token)
-{
-    CHECK(!treeLock);
-    if (!token) {
-        logStep('H');
-        return;
-    }
-    CHECK(token == askedFor && askedFor->Deleted);
-    logStep('R');
-}
-
-typedef struct { int Unused; } WH_MODULE;
-typedef struct { const wchar_t *Buffer; } UNICODE_STRING, *PUNICODE_STRING;
-typedef NTSTATUS (NTAPI *DLLINIT)(PUNICODE_STRING);
-static WH_MODULE ndisModule;
-static unsigned diagBinds;
-static int WhInterlockedSupported(void) { return 1; }
-static void RtlInitUnicodeString(UNICODE_STRING *u, const wchar_t *s) { u->Buffer = s; }
-static NTSTATUS WhLoadImage(UNICODE_STRING *u, const char *name, WH_MODULE **out)
-{
-    CHECK(u->Buffer && !strcmp(name, "wkndis.sys"));
-    logStep('L');
-    *out = &ndisModule;
-    return STATUS_SUCCESS;
-}
-static WH_MODULE *WhFindModule(const char *name) { CHECK(!strcmp(name, "wkndis.sys")); return &ndisModule; }
-static NTSTATUS NTAPI ndisInitialize(PUNICODE_STRING path) { (void)path; logStep('I'); return STATUS_SUCCESS; }
-static NTSTATUS callDllInit(DLLINIT init) { return init(NULL); }
-static VOID NTAPI WhNdisDiagPublish(ULONG operation, WK_DIAG_TICKET *ticket,
-                                  const WK_DIAG_ROW *row, ULONG refreshTick)
-{
-    (void)operation;
-    (void)ticket;
-    (void)row;
-    (void)refreshTick;
-}
-static void NTAPI ndisBindDiag(WK_DIAG_PUBLISH publish)
-{
-    CHECK(publish == WhNdisDiagPublish);
-    ++diagBinds;
-}
-static void NTAPI ndisTestExport(void) {}
-static PVOID WhModuleExport(WH_MODULE *module, const char *name, unsigned ordinal, BOOLEAN byOrdinal)
-{
-    CHECK(module == &ndisModule && !ordinal && !byOrdinal);
-    if (!strcmp(name, "DllInitialize")) return (PVOID)ndisInitialize;
-    if (!strcmp(name, "WkNdisBindDiag")) return (PVOID)ndisBindDiag;
-    if (!strcmp(name, "WkNdisDeviceDeleted")) return (PVOID)ndisDeleted;
-    if (!strcmp(name, "WkNdisDeviceDeleting")) return (PVOID)askDeleting;
-    if (!strcmp(name, "NdisMRegisterMiniport") || !strcmp(name, "NdisMSendComplete"))
-        return (PVOID)ndisTestExport;
-    CHECK(0 && "unexpected NDIS export");
-    return NULL;
 }
 static void forgetName(PDEVICE_OBJECT device) { (void)device; }
 static DQ_START *dqExtra(PDEVICE_OBJECT device)
@@ -606,29 +534,14 @@ int main(void)
         for (slot = 0; slot < WH_DEFERRED_MAX; ++slot) deferred[slot] = NULL;
     }
 
-    /* Until the NDIS host is loaded, a deletion is neither asked about nor
-     * reported. */
-    init(&n, &pdo, WH_NODE_STARTED);
-    logReset();
-    WhIoDeleteDevice(&pdo);
-    CHECK(!strcmp(deletionLog, "D"));
-    /* Loaded: DllInitialize, then the handshake, then the question and the
-     * report taken; once only. */
-    logReset();
-    CHECK(WhNdisLookup("NdisMRegisterMiniport") == (PVOID)ndisTestExport);
-    CHECK(!strcmp(deletionLog, "LIH"));
-    CHECK(WhNdisDeviceDeleting == askDeleting && WhNdisDeviceDeleted == ndisDeleted);
-    CHECK(WhNdisLookup("NdisMSendComplete") == (PVOID)ndisTestExport);
-    CHECK(diagBinds == 1 && !strcmp(deletionLog, "LIH"));
-    /* A direct deletion: asked before the kernel's deletion, reported after. */
     init(&n, &pdo, WH_NODE_STARTED);
     pdo.DriverObject = &function;
     logReset();
     WhIoDeleteDevice(&pdo);
-    CHECK(!strcmp(deletionLog, "ADR") && askedFor == &pdo);
+    CHECK(!strcmp(deletionLog, "D"));
     CHECK(pdo.DetectionClaimsReleased == 1);
     /* A deletion held for a device above: nothing until the last detach,
-     * then asked, deleted and reported, from the table or the device's own
+     * then deleted, from the table or the device's own
      * record alike. */
     {
         unsigned slot, full;
@@ -641,11 +554,11 @@ int main(void)
             WhIoDeleteDevice(&pdo);
             CHECK(!deletionSteps && !pdo.Deleted);
             WhIoDetachDevice(&pdo);
-            CHECK(!strcmp(deletionLog, "ADR") && askedFor == &pdo && pdo.Deleted);
+            CHECK(!strcmp(deletionLog, "D") && pdo.Deleted);
             for (slot = 0; slot < WH_DEFERRED_MAX; ++slot) deferred[slot] = NULL;
         }
     }
 
-    puts("hbus_remove_test: removal, device-state, native detach and deletion report scenarios passed");
+    puts("hbus_remove_test: removal, device-state, native detach and deferred deletion scenarios passed");
     return 0;
 }

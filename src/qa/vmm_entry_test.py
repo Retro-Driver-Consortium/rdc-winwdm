@@ -111,7 +111,7 @@ def check(src=SRC):
     for entry, dispatch in (("WkStage2NewDevnode", "WkPnpNewDevnode"),
                             ("WkStage2InitComplete", "WkPnpInitComplete")):
         control = body(plat, entry)
-        assert control.index("WkPlat31PublishCaps();") < control.index(dispatch)
+        assert control.index("WkStage2Init()") < control.index(dispatch)
     loader = (kernel / "vxd_loader.c").read_text()
     lookup = body(loader, "WkLoaderLookup")
     assert re.search(r"WkLoaderLookupWdm\(stage2Exports, Wk600Exports, halModule,\s*"
@@ -121,7 +121,7 @@ def check(src=SRC):
     base = "WkLoaderLookupTables(base, optedIn, name)"
     assert bindings.index('lookupSame(name, "KeAreApcsDisabled")') < bindings.index(tier600)
     assert bindings.index(tier600) < bindings.index(base) < bindings.rindex(tier600)
-    assert "WkLibInitialize(library, (DLL_INITIALIZE)routine, &libraryRegistryPath, WkLibExport)" in body(loader, "libInitialize")
+    assert "((DLL_INITIALIZE)routine)(&libraryRegistryPath)" in body(loader, "libInitialize")
     assert "WkSchedEntryProcess(gatewayControl, p, process)" in body(plat, "WkStage2Control")
     assert "WkGateControl" in body(plat, "gatewayControl")
     on_event = body(plat, "WkPlatOnEvent")

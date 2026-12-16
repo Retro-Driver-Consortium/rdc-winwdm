@@ -77,15 +77,15 @@ static const WKW120_NAME thirdName[] = { { "NameT", 8, 0, -1 } };
 static const WKW120_ENTRY entries3[] = {
     { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", ntNames, 6 },
     { "hal.dll", "WKW120.SYS", "WkW120Initialize", halNames, 1 },
-    { "ndis.sys", "WKW120.SYS", "WkW120Initialize", thirdName, 1 },
+    { "sample.sys", "WKW120.SYS", "WkW120Initialize", thirdName, 1 },
 };
 
 /* Two libraries, for the independence of a failure of one from the other. */
 static const WKW120_NAME oneName[] = { { "NameB", 2, 0, -1 } };
-static const WKW120_NAME ndisName[] = { { "NdisFoo", 8, 0, -1 } };
+static const WKW120_NAME sampleName[] = { { "SampleExport", 8, 0, -1 } };
 static const WKW120_ENTRY entries2[] = {
     { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", oneName, 1 },
-    { "ndis.sys", "WKN51L.SYS", "WkN51Initialize", ndisName, 1 },
+    { "sample.sys", "SAMPLE.SYS", "SampleInitialize", sampleName, 1 },
 };
 
 typedef struct {
@@ -481,7 +481,7 @@ static void testStopAfterFailure(void)
 static void testLibraries(void)
 {
     reset(0, 0);
-    world.LoadFailFor = "WKN51L.SYS";
+    world.LoadFailFor = "SAMPLE.SYS";
     world.Present[2] = 0;
     world.Present[8] = 0;
     WkW120VxdRun(&loader, entries2, 2);
@@ -489,13 +489,13 @@ static void testLibraries(void)
     CHECK(world.Adds == 1 && addedIs(0, "ntoskrnl.exe", oneKept, 1));
     CHECK(world.SetRegistered == 1 && world.RegisteredCount == 1);
     CHECK(!strcmp(world.Registered[0].Name, "NameB"));
-    CHECK(world.Log && strstr(world.Log, "load of WKN51L.SYS") != NULL);
+    CHECK(world.Log && strstr(world.Log, "load of SAMPLE.SYS") != NULL);
 }
 
 /* An entry with no initializer (record 0044's, for one) is registered with
  * none called. */
 static const WKW120_ENTRY entriesNoInit[] = {
-    { "ndis.sys", "WKN51L.SYS", 0, ndisName, 1 },
+    { "sample.sys", "SAMPLE.SYS", 0, sampleName, 1 },
 };
 static void testNoInitializer(void)
 {
@@ -517,7 +517,7 @@ static void testNoMemory(void)
  * the level entry is not registered (0042, sections 4.2 and 4.3). */
 static void testOptionOff(void)
 {
-    const WKW120_ENTRY other = { "ndis.sys", "WKN51L.SYS", NULL, &ntOptNames[6], 1 };
+    const WKW120_ENTRY other = { "sample.sys", "SAMPLE.SYS", NULL, &ntOptNames[6], 1 };
 
     reset(0, 0);
     world.Present[1] = 1;
@@ -1157,14 +1157,14 @@ static void testKmdfRemoveLockRouting(void)
         { "ntoskrnl.exe", WKW120_SUPPLEMENT, "WkW120Initialize", names, 6 },
     };
     static const WKW120_KMDF_API api = {
-        lockLookup, lockAtPassive, NULL, NULL, lockCurrentThread, lockYield, NULL, NULL, NULL, NULL
+        lockLookup, lockAtPassive, NULL, NULL, lockCurrentThread, lockYield
     };
     static const WKW120_LOADER kmdfLoader = {
         &world, tAlloc, tFree, tLoad, tResolve, tKmdfWaitDetect, tAddKmdfWait,
         tRemove, tFreeLib, tLog, tReadOption, tNativeAddress, 0, 0
     };
     static const WKW120_KMDF_LOADER platform = {
-        &kmdfLoader, NULL, NULL, NULL, tNativeLockRelease, NULL, NULL, NULL, NULL
+        &kmdfLoader, NULL, NULL, NULL, tNativeLockRelease, NULL, NULL
     };
     int native, option;
     testKmdfApi = &api;
@@ -1204,10 +1204,10 @@ static void testKmdfPublishRefusalsLogged(void)
         { "KeQueryActiveProcessors", 0, 0, -1 },
     };
     static const WKW120_KMDF_API api = {
-        missingLookup, lockAtPassive, NULL, NULL, lockCurrentThread, lockYield, NULL, NULL, NULL, NULL
+        missingLookup, lockAtPassive, NULL, NULL, lockCurrentThread, lockYield
     };
     static const WKW120_KMDF_LOADER platform = {
-        &loader, NULL, NULL, NULL, tNativeLockRelease, NULL, NULL, NULL, NULL
+        &loader, NULL, NULL, NULL, tNativeLockRelease, NULL, NULL
     };
     reset(0, 0);
     CHECK(WkW120KmdfPrepare(&platform, "C:\\Kit\\WKWDF", "C:\\Kit"));

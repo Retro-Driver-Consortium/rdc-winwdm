@@ -41,7 +41,6 @@ typedef long LPARAM;
 typedef long LRESULT;
 typedef unsigned int DWORD;
 BOOL WkClearSetupChoice(void);
-BOOL WkRemoveNdis6Levels(BOOL (*removeLayer)(void *),void *context,BOOL pendingLayer,BOOL keepPending);
 typedef char *LPSTR;
 
 #ifndef TRUE
@@ -116,6 +115,7 @@ int vsprintf(char *out, const char *format, va_list a);
 
 /* The Windows names install.c calls. */
 UINT GetWindowsDirectory(char *dir, UINT cap);
+UINT GetSystemDirectory(char *dir, UINT cap);
 DWORD GetVersion(void);
 DWORD GetModuleFileName(HINSTANCE app, char *file, DWORD cap);
 int MessageBox(HWND w, const char *text, const char *title, UINT type);
@@ -129,23 +129,19 @@ BOOL CreateProcessA(char *app, char *command, void *pa, void *ta, BOOL inherit,
                     DWORD flags, void *env, void *cwd, STARTUPINFOA *start,
                     PROCESS_INFORMATION *child);
 BOOL CloseHandle(HANDLE h);
-/* The handle-bound deletion of the NDIS 6.20 layer (install.c,
- * ndis6DeleteOpen). */
+/* Setup creates its WDM level marker without overwriting an existing one. */
 #define WINAPI
 #define GENERIC_READ 0x80000000UL
+#define FILE_SHARE_READ 1UL
+#define OPEN_EXISTING 3UL
 #define GENERIC_WRITE 0x40000000UL
 #define CREATE_NEW 1UL
-#define OPEN_EXISTING 3UL
 #define INVALID_HANDLE_VALUE ((HANDLE)-1)
-typedef void *HMODULE;
-typedef void (*FARPROC)(void);
 HANDLE CreateFileA(const char *path, DWORD access, DWORD share, void *security, DWORD disposition,
                    DWORD flags, HANDLE templ);
-BOOL ReadFile(HANDLE h, void *data, DWORD size, DWORD *read, void *overlapped);
+BOOL ReadFile(HANDLE h,void *data,DWORD size,DWORD *read,void *overlapped);
+HANDLE GetModuleHandleA(const char *name);
 BOOL WriteFile(HANDLE h, const void *data, DWORD size, DWORD *written, void *overlapped);
-BOOL FlushFileBuffers(HANDLE h);
-HMODULE GetModuleHandleA(const char *name);
-FARPROC GetProcAddress(HMODULE module, const char *name);
 DWORD GetLastError(void);
 BOOL MoveFileExA(char *from, char *to, DWORD flags);
 UINT WinExec(const char *command, UINT show);
@@ -157,6 +153,8 @@ int stricmp(const char *a, const char *b);
 typedef void *HKEY;
 typedef long LONG;
 typedef unsigned char BYTE;
+typedef LONG (*FARPROC)(HANDLE,void *,void *,DWORD,DWORD);
+FARPROC GetProcAddress(HANDLE module,const char *name);
 typedef struct { DWORD lo, hi; } FILETIME;
 #define HKEY_LOCAL_MACHINE ((HKEY)0x80000002UL)
 #define KEY_READ 0x20019UL
@@ -190,7 +188,7 @@ DWORD WaitForSingleObject(HANDLE h, DWORD ms);
 BOOL GetExitCodeProcess(HANDLE h, DWORD *code);
 
 /* The driver and Program Manager registration install.c calls. */
-BOOL WkGroup(HWND w, const char *dir, BOOL install, BOOL wpa);
+BOOL WkGroup(HWND w, const char *dir, BOOL install);
 BOOL WkService(const char *path, BOOL install);
 BOOL WkEditVxd(const char *path, BOOL install);
 

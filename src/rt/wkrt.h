@@ -50,7 +50,6 @@ int vsnprintf(char *out, size_t cap, const char *format, va_list a);
 int snprintf(char *out, size_t cap, const char *format, ...);
 int vfprintf(FILE *file, const char *format, va_list a);
 int vprintf(const char *format, va_list a);
-int sscanf(const char *text, const char *format, ...);
 #endif
 int remove(const char *path);
 int rename(const char *from, const char *to);

@@ -2,14 +2,12 @@
 # Use the locally provisioned cloud toolchain. No system installation is needed.
 # The kernel images and the test drivers are built first on a Windows build
 # host by src/installer/build_msvc.py (MSVC 6.0 and the DDKs, design record
-# 0028), including group wkn6 for WKN62K. Build the XP-family stubs and
-# AMD64 protocol door with WDK 7.1 (build_x64.py wkn6xp wkn6x64
-# wknwpapx64), and the own KMDF loader (build_msvc.py wdfldr) and x86
-# framework (build_kmdf.py) whose identities the XP child checks. Build
+# 0028). Build the own KMDF loader (build_msvc.py wdfldr) and x86
+# framework (build_kmdf.py). Build
 # WKS600 with build_msvc.py w600s and build_x64.py wks600l wks600u
 # (--out src/build/W600SX64). Copy
 # the builders' outputs into src/build before running this script. Include
-# w120, wkw120vxd and ndis51vxd, their three .ROUTE receipts and the
+# w120 and wkw120vxd, their .ROUTE receipts and the
 # .thread-provider-build claim. The package checks these before embedding
 # the images in Desktop Setup.
 set -eu

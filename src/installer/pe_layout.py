@@ -8,10 +8,8 @@ of a data section past its file-backed bytes unzeroed (the Windows Me reading
 of WKW69T.SYS, docs/testing/wdm-600-9x-readings.md). An MSVC driver link
 places the zero-initialized data at the end of .data, past the file-backed
 bytes; once it reaches a new page, the next section's file offset lies a page
-below its address. In WKN6R.SYS that put the discardable INIT section's bytes
-over the tail of .data, and on Windows Me the static list head there held
-foreign text when the vendor's NdisMRegisterMiniportDriver walked it (page
-fault 0E in findDriver, record 0119).
+below its address. With this layout, PELDR can load the discardable INIT
+section over the zero-initialized tail of .data (design record 0119).
 
 lay(data) gives every section raw data at its own address, padded with zeros
 to its virtual size rounded up to the section alignment, so that no section
@@ -152,7 +150,7 @@ def lay(data):
 
 
 # ---------------------------------------------------------------------------
-# selftest: a synthetic image in the shape of WKN6R.SYS
+# selftest: a synthetic PE image with INIT overlapping the virtual .data tail
 # ---------------------------------------------------------------------------
 
 def _image(rows, entry=0x1010, tail=b'', directories=None):

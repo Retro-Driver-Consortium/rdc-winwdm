@@ -6,7 +6,7 @@
 ; KmdfRemove call these functions first on the 98-family route
 ; ($KmdfOwnArch "x86-98" or the record Kmdf98Setup); they never stage WKWDFX.
 ;
-; The kit's pair, its provider detector and the values Setup compiles in come
+; The kit's pair and the values Setup compiles in come
 ; from installer/kmdf98.py (build/KMDF98, KMDF98.NSH). Installation writes the
 ; record first, then the files (each held to its size and SHA-256), the
 ; build's metadata and service keys, ActiveBuild and, last, Route = own.
@@ -350,7 +350,6 @@ Function Kmdf98ReadSha
   StrCpy $0 1
   Goto done
 
-  ; Draft wording for the maintainers.
   bytes_differ:
   Push "KMDF: digest $2 not confirmed (bytes differ)"
   Goto log_failure
@@ -490,10 +489,9 @@ Function Kmdf98Install
     ${Else}
       Push "KMDF: the own KMDF for Windows 98 was left out: $Kmdf98Error"
       Call AppendSetupLog
-      ; Ticked on the components page, for example with a WDM level below
+      ; Ticked on the levels page, for example with a WDM level below
       ; 6.00 chosen: say why it was left out. Silent Setup only logs.
       ${IfNot} ${Silent}
-        ; Draft wording for the maintainers.
         MessageBox MB_OK|MB_ICONINFORMATION "The own KMDF for Windows 98 was left out: $Kmdf98Error Setup goes on with the other chosen components." /SD IDOK
       ${EndIf}
     ${EndIf}
@@ -524,7 +522,6 @@ Function Kmdf98Install
   !insertmacro Kmdf98Place "${KMDF98_LOADER}" "WDFLDR.SYS" ${KMDF98_LDR_SIZE} ${KMDF98_LDR_SHA}
   !insertmacro Kmdf98Point 3
   !insertmacro Kmdf98Place "${KMDF98_LIBRARY}" "WDF01000.SYS" ${KMDF98_LIB_SIZE} ${KMDF98_LIB_SHA}
-  !insertmacro Kmdf98Place "${KMDF98_PROVIDER}" "WKDPROV.SYS" ${KMDF98_PROV_SIZE} ${KMDF98_PROV_SHA}
   SetOutPath "$INSTDIR"
   StrCpy $1 "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}"
   ClearErrors
@@ -607,7 +604,6 @@ Function Kmdf98Install
     Call Kmdf98Remove
     StrCmp $KmdfResult "" 0 notclean
       ${If} $Kmdf98Why != ""
-        ; Draft wording for the maintainers.
         StrCpy $KmdfResult "Setup could not register the own KMDF for Windows 98 ($Kmdf98Why); what it placed was removed, and no restart is needed for it."
       ${Else}
         StrCpy $KmdfResult "Setup could not install the own KMDF files for Windows 98; what it placed was removed."
@@ -677,10 +673,8 @@ Function ${prefix}Kmdf98Remove
   StrCpy $1 "$INSTDIR\KMDF\$3"
   Delete "$1\WDFLDR.SYS"
   Delete "$1\WDF01000.SYS"
-  Delete "$1\WKDPROV.SYS"
   IfFileExists "$1\WDFLDR.SYS" locked
   IfFileExists "$1\WDF01000.SYS" locked
-  IfFileExists "$1\WKDPROV.SYS" locked
   RMDir "$1"
   RMDir "$INSTDIR\KMDF"
   record:
@@ -694,7 +688,6 @@ Function ${prefix}Kmdf98Remove
     StrCpy $KmdfResult "${KMDF98_LOCKED}"
     Goto kept
   selection_kept:
-    ; Draft wording for the maintainers.
     StrCpy $KmdfResult "Setup could not remove the KMDF selection. The files and their record were kept."
   kept:
     Push "KMDF: $KmdfResult"

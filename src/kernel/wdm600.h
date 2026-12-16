@@ -9,6 +9,7 @@
 #include "wdmrtl.h"
 
 extern const WK_RTL_EXPORT Wk600Exports[];
+extern const WK_RTL_EXPORT Wk95ReasonExports[];
 extern const WK_RTL_EXPORT Wk600VersionExports[];
 extern PVOID Wk600BadPointer;
 

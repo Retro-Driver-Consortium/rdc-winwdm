@@ -257,11 +257,7 @@ def selftest():
     trace = ["-DWK_W120_THREAD_TRACE"]
     with TemporaryDirectory() as directory:
         root = Path(directory)
-        primary, wkn51 = root / "primary.o", root / "wkn51.o"
-        check_call(["nasm", "-f", "elf32", "-DWK_N51_VXD", *trace, source, "-o", wkn51])
-        references = undefined(wkn51)
-        assert not callbacks & references, "WKN51 references a thread callback"
-        assert not shutdown & references, "WKN51 references a shutdown callback"
+        primary = root / "primary.o"
         code = source.read_text(encoding="ascii")
         schedule = "    mov esi, thread_drain_event\n    int 20h\n    dd 0001000Eh"
         assert code.count(schedule) == 1

@@ -34,6 +34,7 @@ static void spinCallback(void)
 #define WkCcPause spinCallback
 #include "../kernel/wdxpqlock.c"
 #undef WkCcPause
+#define WhInterlockedCompareExchange WK_CMPXCHG
 #include "../host/hqlock.h"
 
 enum { WAITERS = 3, ITERATIONS = 6000 };
