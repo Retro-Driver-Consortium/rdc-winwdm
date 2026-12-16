@@ -101,6 +101,8 @@ typedef struct {
 
 static KEY Keys[8];
 static unsigned KeyCount, Handles, Opens, Closes, RegistryCalls, FailRegistry;
+static unsigned ObjectOpenCalls;
+static BOOLEAN NoObjectSecurity;
 static unsigned FullQueries, PartialQueries, FullOverflows;
 static DEVICE_OBJECT Created, Sentinel;
 static int DeviceHandle, DeviceTypeObject;
@@ -603,8 +605,15 @@ static NTSTATUS NativeCreate(PDRIVER_OBJECT driver, ULONG size, PUNICODE_STRING 
     return STATUS_ACCESS_DENIED;
 }
 
+static BOOLEAN NTAPI TestHasNoObjectSecurity(void)
+{
+    return TRUE;
+}
+
 void *MmGetSystemRoutineAddress(PUNICODE_STRING name)
 {
+    if (NameIs(name, L"WkKmdfHasNoObjectSecurity"))
+        return NoObjectSecurity ? (void *)TestHasNoObjectSecurity : NULL;
     if (NameIs(name, L"IoCreateDeviceSecure")) {
         ++NativeLookups;
         return Native ? (void *)NativeCreate : NULL;
@@ -647,6 +656,7 @@ NTSTATUS ObOpenObjectByPointer(PDEVICE_OBJECT device, ULONG attributes, void *ac
 {
     CHECK(device == &Created && attributes == OBJ_KERNEL_HANDLE && mode == KernelMode);
     CHECK(accessState == NULL);
+    ++ObjectOpenCalls;
     RequestedAccess = access;
     OpenedObjectType = objectType;
     if (!NT_SUCCESS(OpenStatus))
@@ -702,6 +712,7 @@ static void Reset(void)
     NativeCapture = ExportObjectType = ExportValidRelative = FALSE;
     CaptureRevision = 0;
     WdmVersion = -1;
+    NoObjectSecurity = FALSE;
 }
 
 static NTSTATUS CreateWithName(PCUNICODE_STRING sddl, LPCGUID guid, PUNICODE_STRING name,
@@ -711,6 +722,7 @@ static NTSTATUS CreateWithName(PCUNICODE_STRING sddl, LPCGUID guid, PUNICODE_STR
     NTSTATUS status;
 
     Opens = Closes = RegistryCalls = FullQueries = FullOverflows = PartialQueries = 0;
+    ObjectOpenCalls = 0;
     Creates = Deletes = Sets = AllocationCalls = NonzeroFrees = 0;
     VersionCalls = Captures = ProbeCaptures = ValidRelativeCalls = 0;
     RequestedAccess = AppliedInformation = AppliedControl = 0;
@@ -1387,6 +1399,30 @@ static void TestCleanup(void)
     Exports.SeWorldSid = &World;
 }
 
+static void TestNtObjectOpenFailure(void)
+{
+    OpenStatus = STATUS_NOT_SUPPORTED;
+    CHECK(CreateWithName(&SystemSddl, NULL, &DeviceName, 0) == STATUS_NOT_SUPPORTED);
+    CHECK(Creates == 1 && Deletes == 1 && ObjectOpenCalls == 1);
+    CHECK(Opens == 0 && Closes == 0 && Sets == 0);
+}
+
+static void TestNoObjectSecurity(void)
+{
+    NoObjectSecurity = TRUE;
+    OpenStatus = STATUS_NOT_SUPPORTED;
+    CHECK(CreateWithName(&SystemSddl, NULL, &DeviceName, 0) == STATUS_SUCCESS);
+    CHECK(Creates == 1 && Deletes == 0 && PassedName == &DeviceName);
+    CHECK(Created.Flags & DO_DEVICE_INITIALIZING);
+    CHECK(ObjectOpenCalls == 0 && Opens == 0 && Closes == 0 && Sets == 0);
+
+    CHECK(CreateWithName(&BadSddl, NULL, &DeviceName, 0) == STATUS_INVALID_PARAMETER);
+    CHECK(Creates == 0 && Deletes == 0 && ObjectOpenCalls == 0);
+    CreateStatus = STATUS_ACCESS_DENIED;
+    CHECK(CreateWithName(&SystemSddl, NULL, &DeviceName, 0) == STATUS_ACCESS_DENIED);
+    CHECK(Creates == 1 && Deletes == 0 && ObjectOpenCalls == 0);
+}
+
 static void TestCountedSddl(void)
 {
     WCHAR noNul[] = { L'D', L':', L'P' };
@@ -1498,6 +1534,8 @@ static const struct {
     { "11", "device names", TestDeviceName },
     { "12", "failure cleanup and allocation paths", TestCleanup },
     { "13", "counted SDDL and embedded NUL", TestCountedSddl },
+    { "nt-open", "NT rejects an unsupported object open", TestNtObjectOpenFailure },
+    { "9x-apply", "9x succeeds without applying object security", TestNoObjectSecurity },
     { "diag-sddl", "diagnostic DACL and PASSIVE_LEVEL admission", TestDiagSddl },
     { "acl-size", "ACL size exceeds the wire field", TestOversizedAcl },
     { "native", "native routine preference and untouched output", TestNative },

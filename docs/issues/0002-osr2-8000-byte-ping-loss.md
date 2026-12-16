@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open, accepted limit. The VIP fragment allocation failures were observed. The reason for the zero returns is not determined. The virtual NDIS interrupt of [record 0091](../design/0091-windows-95-receive-through-ndis-interrupt.md) did not remove the loss in the mixed delivery that was read. The maintainers accepted the single pre-replug timeout in the normal-build rerun as a known limitation for release 1. See the [maintainer decision](../roadmap.md#decided).
+**State** - Open, accepted limit. The VIP fragment allocation failures were observed. The reason for the zero returns is not determined. The virtual NDIS interrupt of [record 0091](../design/0091-windows-95-receive-through-ndis-interrupt.md) did not remove the loss in the mixed delivery that was read. The maintainers accepted the single pre-replug timeout in the normal-build rerun as a known limitation for release 1. See the [maintainer decision](../roadmap.md#decided); removed with networking in v1.4 (record 0172).
 
 ## On what
 

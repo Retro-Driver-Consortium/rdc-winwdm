@@ -12,9 +12,14 @@ static VOID FASTCALL keAcquireInStackQueuedSpinLockAtDpcLevel(PKSPIN_LOCK lock,
     WkXpAcquireQueuedLock(lock, handle);
 }
 
+static KSPIN_LOCK compareTailHost(PKSPIN_LOCK lock, KSPIN_LOCK exchange, KSPIN_LOCK compare)
+{
+    return (KSPIN_LOCK)WhInterlockedCompareExchange((volatile LONG *)lock, (LONG)exchange, (LONG)compare);
+}
+
 static VOID FASTCALL keReleaseInStackQueuedSpinLockFromDpcLevel(PKLOCK_QUEUE_HANDLE handle)
 {
-    WkXpReleaseQueuedLock(handle, NULL);
+    WkXpReleaseQueuedLock(handle, compareTailHost);
 }
 
 static VOID FASTCALL keAcquireInStackQueuedSpinLock(PKSPIN_LOCK lock, PKLOCK_QUEUE_HANDLE handle)

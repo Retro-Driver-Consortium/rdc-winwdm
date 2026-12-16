@@ -4,9 +4,7 @@
  */
 #include "infconv_core.h"
 #include "drvnames.h"
-#include "../hostctl_ndis6_names.h"
 #include "../../include/rdckver.h"
-#include "../../include/wkn6imports.h"
 #include "../../rt/wkrt.h"
 #include "../../rt/rtsha256.h"
 #include <limits.h>
@@ -78,7 +76,7 @@ struct File {
     const char *path;
     const unsigned char *data;
     size_t size;
-    int from_io, image, route_b;
+    int from_io, image;
 };
 
 typedef struct Created Created;
@@ -100,11 +98,8 @@ typedef struct {
     const char *input, *out, *extra;
     /* W17 or P8: why the run refuses, when it has a reason to name. */
     const char *refusal;
-    int os, x64, profile, running, quiet, warning, adopt, unicode, out_ready, source;
-    int logged, pinned, wkn6, ndis6_import;
-    const unsigned char *wkn6_loader;
-    size_t wkn6_loader_size;
-    char wkn6_loader_sha[65];
+    int os, x64, profile, running, quiet, warning, unicode, out_ready, source;
+    int logged, pinned;
     unsigned long build;
     /* S9: the hardware or compatible IDs chosen with /device (none chosen:
      * every device), and which of them a kept model line carried;
@@ -113,10 +108,6 @@ typedef struct {
     char *device_hit, *device_model;
     size_t device_count;
     int list_devices;
-    /* W16: the import address slot of ndis.sys!NdisMRegisterMiniport in
-     * the image being read, 0 when it has none. */
-    unsigned long register_slot;
-    int adopt_possible;
     /* W22: the property page providers already reported. */
     Map providers;
     /* W23 on 9x: each long file name (lower case) to its 8.3 name, and
@@ -145,36 +136,26 @@ struct Line {
 };
 
 enum { OTHER, ADDREG, COPYLIST, MODELS, MANUFACTURER, CONTROL, VERSION,
-       DESTINATIONS, STRINGS, SOURCES, DELREG };
-typedef struct SectionBoundary SectionBoundary;
-struct SectionBoundary {
-    SectionBoundary *previous;
-    /* The insertion link also marks an empty definition. */
-    Line **start;
-};
+       DESTINATIONS, STRINGS, SOURCES };
 typedef struct Section Section;
 struct Section {
     Section *next, *queued;
     const char *name, *output;
     size_t header_at, header_end;
-    int headers, keep_empty, omitted_copy;
+    int headers, keep_empty;
     Section *install_parent;
     const char *install_suffix;
     Line *first, **last;
-    SectionBoundary *boundary;
     Map keys;
     Buffer rewrite;
     /* W9 on 9x: the mark written in place of the loader section's name
      * until settle_9x names it on the converted INF. */
     const char *loader;
-    /* W9: the first hardware ID of the first model line naming this install section. */
-    const char *device_id;
-    int used, kind, ethernet, fallback_probe, model_declared, has_models, repeated;
-    /* W9 on 9x: the service and image of the loader section (w9_loader). */
-    const char *w9_service, *w9_image;
-    int w9_ambiguous;
+    int used, kind, fallback_probe, model_declared, has_models;
+    /* W9 on 9x: the image named by the loader section. */
+    const char *w9_image;
     /* S5: reached as a models section, as an install section. */
-    int models_role, install_role, wkn6_directives;
+    int models_role, install_role;
     /* S9: /devices has listed this models section (two [Manufacturer]
      * entries can name one). */
     int listed;
@@ -204,7 +185,7 @@ typedef struct {
     Section *strings, *local, *names[2], *sources[2];
     const Line *current;
     const char *inf;
-    int encoding, net, probe, generic, ndis6, wkn6_probe;
+    int encoding, probe, generic;
     size_t models, expansion_limit;
     /* S9: model lines left out because no chosen ID is on them. */
     size_t unchosen;
@@ -590,10 +571,8 @@ static Section *section(Inf *in, const char *name)
 static Section *new_section(Inf *in, const char *name)
 {
     Section *s = section(in, name);
-    if (s) {
-        s->repeated = 1;
+    if (s)
         return s;
-    }
     s = allocate(&in->mem, sizeof(*s));
     if (!s || !put(&in->mem, &in->sections, name, s))
         return NULL;
@@ -920,14 +899,6 @@ static int parse(Inf *in, char *text)
                 s = new_section(in, trim(start + 1));
                 if (!s)
                     return 0;
-                if (in->run->wkn6 && s->repeated) {
-                    SectionBoundary *boundary = allocate(&in->mem, sizeof(*boundary));
-                    if (!boundary)
-                        return 0;
-                    boundary->previous = s->boundary;
-                    boundary->start = s->last;
-                    s->boundary = boundary;
-                }
                 s->header_at = at;
                 s->header_end = end;
                 ++s->headers;
@@ -975,7 +946,7 @@ static Line *lookup(Inf *in, Section *s, const char *key)
 }
 
 static int expand_into(Inf *in, Buffer *b, const char *text, Line **active,
-                       unsigned depth, size_t *budget)
+                       unsigned depth, size_t *budget, int strict)
 {
     const char *p, *end, *key, *value;
     Line *l;
@@ -1008,10 +979,10 @@ static int expand_into(Inf *in, Buffer *b, const char *text, Line **active,
         if (l && i == depth && depth < 16) {
             active[depth] = l;
             value = unquote(&in->mem, field(l, 0));
-            if (!value || !expand_into(in, b, value, active, depth + 1, budget))
+            if (!value || !expand_into(in, b, value, active, depth + 1, budget, strict))
                 return 0;
         } else {
-            if ((size_t)(end - p + 1) > in->expansion_limit - b->n)
+            if (strict || (size_t)(end - p + 1) > in->expansion_limit - b->n)
                 return 0;
             append(b, p, (size_t)(end - p + 1));
         }
@@ -1023,20 +994,25 @@ static int expand_into(Inf *in, Buffer *b, const char *text, Line **active,
     return !b->failed;
 }
 
-static const char *expand(Inf *in, const char *text)
+static const char *expand_text(Inf *in, const char *text, int strict)
 {
     Buffer b = {0};
     Line *active[16];
     size_t budget = in->expansion_limit;
-    const char *result = text;
+    const char *result = strict ? NULL : text;
     if (!text || !strchr(text, '%'))
         return text;
-    if (expand_into(in, &b, text, active, 0, &budget))
+    if (expand_into(in, &b, text, active, 0, &budget, strict))
         result = slice(&in->mem, b.s, b.n);
     if (b.failed)
         in->mem.failed = 1;
     free(b.s);
     return result;
+}
+
+static const char *expand(Inf *in, const char *text)
+{
+    return expand_text(in, text, 0);
 }
 
 static const char *value(Inf *in, const char *text)
@@ -1188,11 +1164,10 @@ static int pe_export(const Pe *p, const char *name)
 
 static const char *const option_text[] = {
     "approximate WDM 1.20", "WDM 6.00 level", "conditional on the system build",
-    "NDIS layer", "NDIS layer and HOSTCTL ndis6 on", "NDIS 5.1 adopt step",
-    "NDIS 5.0 stub", "WinWDM class module", "NDIS 6 Route B",
-    "NDIS 6.20 level (RDCCNG.SYS)"
+    "WinWDM class module"
 };
-static const char option_codes[] = "OVCDXASKBG";
+static const char option_codes[] = "OVCK";
+
 static const InfConvCatalog default_catalog = {
     InfNameModules, COUNT(InfNameModules), InfNameRows, COUNT(InfNameRows)
 };
@@ -1252,32 +1227,6 @@ static char classify(Run *r, const char *module, const char *name)
     return code;
 }
 
-/* The WDM 6.00 table WKN6.SYS binds: on 2000 x86 (installer/build_msvc.py,
- * group_wkn6) and XP and Server 2003 x86 (installer/build_x64.py, 'wkn6xp',
- * WKN6_TABLE) through ndis/wkn6xp2.c, on XP and Server 2003 x64 ('wkn6x64')
- * through ndis/wkn6w600.c; both over kernel/wdm600.c's Wk600Exports and
- * w120/wk600nt.c's supplement (InfWdm600Names). The usbd.sys names it
- * answers itself come from ndis/wkn6usbd.c WkN6UsbdOwn (InfWkn6UsbdNames). */
-
-static int wkn6_table_name(const char *module, const char *name)
-{
-    size_t lo = 0, hi = COUNT(InfWdm600Names), mid;
-    int cmp;
-    if (!equal(module, "ntoskrnl.exe"))
-        return 0;
-    while (lo < hi) {
-        mid = lo + (hi - lo) / 2;
-        cmp = strcmp(InfWdm600Names[mid], name);
-        if (!cmp)
-            return 1;
-        if (cmp < 0)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    return 0;
-}
-
 static void report_only(Run *r, const char *prefix, const char *detail)
 {
     add(&r->report, prefix);
@@ -1285,18 +1234,13 @@ static void report_only(Run *r, const char *prefix, const char *detail)
     add(&r->report, "\r\n");
 }
 
-static int route_b_name(const char *const *names, const char *name)
-{
-    for (; *names; ++names)
-        if (!strcmp(*names, name))
-            return 1;
-    return 0;
-}
-
 static void import_name(Run *r, const File *image, const char *module, const char *name)
 {
     char *key, *p;
-    const char *option, *where;
+    const char *reported;
+    char class_prefix[2] = {0, 0};
+    const char *option, *where, *requirement;
+    size_t i;
     char code;
     r->source = 0;
     if (equal(module, "wdfldr.sys")) {
@@ -1304,24 +1248,8 @@ static void import_name(Run *r, const File *image, const char *module, const cha
         name = "KMDF";
         code = r->os <= NT4 || (r->os >= XP && r->os < VISTA) ? 'W' :
                r->os < XP ? 'M' : 'N';
-    } else if (image->route_b && ((Wk6IsNdisModule(module) && route_b_name(hcN6Layer, name)) ||
-               (equal(module, "ntoskrnl.exe") && route_b_name(hcN6Local, name)) ||
-               (equal(module, "hal.dll") && route_b_name(hcN6LocalHal, name)))) {
-        /* Route B's layer, and the kernel forms its loader answers itself. */
-        code = 'B';
     } else {
         code = classify(r, module, name);
-        /* /WKN6: WKN6.SYS binds the image itself: ndis.sys names of its
-         * NDIS 6 layer, ntoskrnl.exe names its WDM 6.00 table answers where
-         * the system has none (ndis/wkn6load.c, resolveKernel), and the four
-         * Windows 7 usbd.sys names it answers itself beside the system's
-         * USBD.SYS (ndis/wkn6load.c resolveUsbd, then ndis/wkn6usbd.c
-         * WkN6UsbdOwn). */
-        if (r->wkn6 && code != 'N' &&
-            ((Wk6IsNdisModule(module) && route_b_name(hcN6Layer, name)) ||
-             wkn6_table_name(module, name) ||
-             (equal(module, "usbd.sys") && route_b_name(InfWkn6UsbdNames, name))))
-            code = 'L';
     }
     key = join(&r->mem, module, "!", name);
     if (!key)
@@ -1329,18 +1257,29 @@ static void import_name(Run *r, const File *image, const char *module, const cha
     for (p = key; *p && *p != '!'; ++p)
         *p = (char)lower((unsigned char)*p);
     option = strchr(option_codes, code);
+    requirement = option ? option_text[option - option_codes] : "";
+    if (code == 'C' && r->os == W95)
+        for (i = 0; i < COUNT(InfWin95Conditions); ++i)
+            if (!strcmp(name, InfWin95Conditions[i].name)) {
+                requirement = InfWin95Conditions[i].condition;
+                break;
+            }
     where = code == 'M' ? "missing" : code == '-' ? "not checked" :
-            code == 'W' ? "WinWDM by default" : code == 'L' ? "WKN6.SYS loader" :
+            code == 'W' ? "WinWDM by default" :
+            code == 'C' ? "WinWDM, " :
             option ? "WinWDM with the " :
             r->source == 2 ? "the package" :
             r->source == 1 ? "native, the running system's export table" :
             "native, the target's table";
     logv(r, "import", image->path, " ", key, " ", where,
-         option && code != 'M' && code != '-' ? option_text[option - option_codes] : "",
+         requirement,
          (char *)NULL);
-    if (get(&r->imports, key))
+    /* The same import can have different providers in different images. */
+    class_prefix[0] = code;
+    reported = join(&r->mem, class_prefix, "", key);
+    if (!reported || get(&r->imports, reported))
         return;
-    if (!put(&r->mem, &r->imports, key, key))
+    if (!put(&r->mem, &r->imports, reported, key))
         return;
     /* W23 on 9x: an import of a file the package renamed is not changed. */
     if (!InfConvTargets[r->os].nt && get(&r->short83, module) &&
@@ -1354,21 +1293,20 @@ static void import_name(Run *r, const File *image, const char *module, const cha
         add(&r->report, "I8 WinWDM option: ");
         ascii(&r->report, key);
         add(&r->report, " | ");
-        line(&r->report, option_text[option - option_codes]);
+        line(&r->report, requirement);
         note(r, 1, "I8 WinWDM option required: ", key);
-        if (code == 'A')
-            r->adopt = 1;
     } else {
-        report_only(r, code == 'N' ? "I2 native: " : code == 'L' ? "I2 WKN6.SYS loader: " :
-                    "I2 WinWDM: ", key);
+        report_only(r, code == 'N' ? "I2 native: " : "I2 WinWDM: ", key);
     }
 }
 
 static const char *basename_of(const char *s);
 
-static int pe_imports_compatible(const Pe *p, WK6_RAW_IMPORT_VISITOR visit, void *context)
+typedef int (*ImportVisitor)(void *, const char *, const char *, unsigned);
+
+static int pe_imports_compatible(const Pe *p, ImportVisitor visit, void *context)
 {
-    unsigned long address, size, thunk, entry, high, module_rva, slot_address;
+    unsigned long address, size, thunk, entry, high, module_rva;
     const unsigned char *d, *t;
     const char *module, *name;
     size_t n, at, width = p->x64 ? 8 : 4, available;
@@ -1392,7 +1330,6 @@ static int pe_imports_compatible(const Pe *p, WK6_RAW_IMPORT_VISITOR visit, void
         t = thunk ? rva(p, thunk, width, &n) : NULL;
         if (!module || !*module || !t)
             return 0;
-        slot_address = dword(d + 16);
         while (n >= width) {
             entry = dword(t);
             high = p->x64 ? dword(t + 4) : entry;
@@ -1408,11 +1345,10 @@ static int pe_imports_compatible(const Pe *p, WK6_RAW_IMPORT_VISITOR visit, void
                 if (!name || !*name)
                     return 0;
             }
-            if (!visit(context, basename_of(module), name, ordinal, slot_address))
+            if (!visit(context, basename_of(module), name, ordinal))
                 return 0;
             n -= width;
             t += width;
-            slot_address += (unsigned long)width;
         }
         if (n < width)
             return 0;
@@ -1423,11 +1359,9 @@ static int pe_imports_compatible(const Pe *p, WK6_RAW_IMPORT_VISITOR visit, void
 typedef struct {
     Run *run;
     const File *image;
-    int x64;
 } ImportReport;
 
-static int report_import(void *context, const char *module, const char *name,
-                         unsigned ordinal, unsigned long iat)
+static int report_import(void *context, const char *module, const char *name, unsigned ordinal)
 {
     ImportReport *report = context;
     char ordinal_name[8];
@@ -1435,13 +1369,6 @@ static int report_import(void *context, const char *module, const char *name,
         sprintf(ordinal_name, "#%u", ordinal);
         name = ordinal_name;
     }
-    if (equal(module, "ndis.sys") && !strcmp(name, "NdisMRegisterMiniportDriver"))
-        report->run->ndis6_import = 1;
-    /* The WKN6 probe reads only the NDIS 6 marker: no image, no report. */
-    if (!report->image)
-        return 1;
-    if (!report->x64 && iat && Wk6IsNdisModule(module) && !strcmp(name, "NdisMRegisterMiniport"))
-        report->run->register_slot = iat;
     import_name(report->run, report->image, module, name);
     return 1;
 }
@@ -1449,125 +1376,10 @@ static int report_import(void *context, const char *module, const char *name,
 static int pe_imports(Run *r, const Pe *p, const File *image)
 {
     ImportReport report;
-    WK6_IMPORT_CLASS kind;
-    /* Keep the ordinary import report for PE32+ and for images outside
-     * the stricter adoption contract, including images with delay imports. */
     report.run = r;
     report.image = image;
-    report.x64 = p->x64;
-    if (p->x64 || ((p->size >> 16) >> 16) != 0)
-        return pe_imports_compatible(p, report_import, &report);
-    kind = Wk6ClassifyRawImports(p->data, (unsigned long)p->size, NULL, NULL);
-    if (kind == WK6_IMPORT_MALFORMED || kind == WK6_IMPORT_WRONG_ARCH ||
-        kind == WK6_IMPORT_DELAY)
-        return pe_imports_compatible(p, report_import, &report);
-    Wk6ClassifyRawImports(p->data, (unsigned long)p->size, report_import, &report);
+    return pe_imports_compatible(p, report_import, &report);
     return 1;
-}
-
-/* W16: a store of an immediate into memory (C6 byte, C7 dword, 66 C7
- * word) with a displacement form of the ModR/M byte. Returns its length and
- * fills the addressing bytes, the displacement and the immediate; 0 for
- * any other bytes. */
-static size_t store(const unsigned char *b, size_t n, unsigned width,
-                    unsigned *form, long *disp, unsigned long *imm)
-{
-    size_t at = width == 2 ? 1 : 0, pos, size;
-    unsigned modrm, mod, rm, sib = 0;
-    if (width == 2 && (n < 1 || b[0] != 0x66))
-        return 0;
-    if (n < at + 2 || b[at] != (width == 1 ? 0xC6 : 0xC7))
-        return 0;
-    modrm = b[at + 1];
-    mod = modrm >> 6;
-    rm = modrm & 7;
-    if (mod == 3 || ((modrm >> 3) & 7))
-        return 0;
-    pos = at + 2;
-    if (rm == 4) {
-        if (n <= pos)
-            return 0;
-        sib = b[pos++];
-    }
-    size = mod == 1 ? 1 : mod == 2 ? 4 :
-           (rm == 5 || (rm == 4 && (sib & 7) == 5)) ? 4 : 0;
-    if (n < pos + size + width)
-        return 0;
-    *disp = size == 1 ? (long)(signed char)b[pos] :
-            size == 4 ? (long)dword(b + pos) : 0;
-    *imm = width == 1 ? b[pos + size] : width == 2 ? word(b + pos + size) :
-           dword(b + pos + size);
-    *form = (modrm << 8) | sib;
-    return pos + size + width;
-}
-
-/* W16: the bytes before a call of NdisMRegisterMiniport set the
- * characteristics' MajorNdisVersion to 5 and MinorNdisVersion to 1 (the
- * structure's first two bytes, NDIS_MINIPORT_CHARACTERISTICS in the
- * Windows XP DDK's ndis.h): two byte stores to adjacent addresses of one
- * form, a word store of 0x0105, or a dword store of 0x00000105. */
-#define REGISTER_WINDOW 1024
-
-static int version_5(const unsigned char *b, size_t n, unsigned minor)
-{
-    size_t i, len, j, second;
-    unsigned form, form2;
-    long disp, disp2;
-    unsigned long imm, imm2, both = ((unsigned long)minor << 8) | 5;
-    for (i = 0; i < n; ++i) {
-        if (store(b + i, n - i, 2, &form, &disp, &imm) && imm == both)
-            return 1;
-        if (store(b + i, n - i, 4, &form, &disp, &imm) && imm == both)
-            return 1;
-        len = store(b + i, n - i, 1, &form, &disp, &imm);
-        if (!len || imm != 5)
-            continue;
-        for (j = i + len; j < n && j < i + len + 48; ++j) {
-            second = store(b + j, n - j, 1, &form2, &disp2, &imm2);
-            if (second && imm2 == minor && form2 == form && disp2 == disp + 1)
-                return 1;
-        }
-    }
-    return 0;
-}
-
-/* W16: 1 when a call of the import slot (FF 15, or a load of it into a
- * register, 8B with a disp32 ModR/M, or A1) has the 5.1 stores before it in
- * its executable section. A match is a possibility, not a proof: the
- * stores may belong to something else, and a 5.0 retry after a refusal is
- * not looked for, so the report is advice. */
-static int registers_51(const Pe *p, unsigned long slot)
-{
-    const unsigned char *s, *code;
-    unsigned long base, target, length, raw, flags;
-    size_t k, from;
-    unsigned i;
-    int five_one = 0;
-    const unsigned char *opt = span(p, dword(p->data + 60) + 24, 32);
-    if (!opt)
-        return 0;
-    base = dword(opt + 28);
-    target = (base + slot) & 0xffffffffUL;
-    for (i = 0; i < p->count; ++i) {
-        s = p->data + p->sections + 40 * i;
-        flags = dword(s + 36);
-        length = dword(s + 16);
-        raw = dword(s + 20);
-        code = span(p, raw, length);
-        if (!(flags & 0x20000020UL) || !code || length < 6)
-            continue;
-        for (k = 0; k + 6 <= length; ++k) {
-            if (!(code[k] == 0xA1 && dword(code + k + 1) == target) &&
-                (dword(code + k + 2) != target ||
-                 !((code[k] == 0xFF && code[k + 1] == 0x15) ||
-                   (code[k] == 0x8B && (code[k + 1] & 0xC7) == 0x05))))
-                continue;
-            from = k > REGISTER_WINDOW ? k - REGISTER_WINDOW : 0;
-            if (version_5(code + from, k - from, 1))
-                five_one = 1;
-        }
-    }
-    return five_one;
 }
 
 static int separator(char c)
@@ -1741,7 +1553,6 @@ static File *add_file(Run *r, const char *rel, const unsigned char *data,
     f->data = data;
     f->size = size;
     f->from_io = from_io;
-    f->route_b = 0;
     f->image = ends(rel, ".sys") ? 1 : ends(rel, ".dll") ? 2 : 0;
     f->next = NULL;
     *r->last = f;
@@ -1750,55 +1561,6 @@ static File *add_file(Run *r, const char *rel, const unsigned char *data,
                     ends(rel, ".exe") || ends(rel, ".vxd")))
         put(&r->mem, &r->modules, basename_of(f->path), f);
     return f;
-}
-
-#define WKN6_PREFIX "rdcwkn6_"
-#define WKN6_BINARY "WKN6.SYS"
-
-static int wkn6_loader_leaf(const char *leaf)
-{
-    size_t i;
-    int ch;
-    if (strlen(leaf) != 12 || !starts(leaf, "W6") || !equal(leaf + 8, ".SYS"))
-        return 0;
-    for (i = 2; i < 8; ++i) {
-        ch = lower((unsigned char)leaf[i]);
-        if ((ch < '0' || ch > '9') && (ch < 'a' || ch > 'v'))
-            return 0;
-    }
-    return 1;
-}
-
-static int wkn6_reserved(const char *leaf)
-{
-    return equal(leaf, WKN6_BINARY) || starts(leaf, WKN6_PREFIX) != NULL ||
-           wkn6_loader_leaf(leaf);
-}
-
-/* x86 WKN6 keeps the vendor's KMDF closure. On XP x64 and Server 2003 x64
- * the WPA child Setup places the amd64 pair WKN6.SYS binds through, and
- * Microsoft's coinstaller fails the device install beside that pair with
- * 0xF00D (record 0117, section 9.4), so the framework pieces go by rule W14
- * as in a native conversion for a system before Vista. */
-static int wkn6_keeps_kmdf(const Run *r)
-{
-    return r->wkn6 && !r->x64;
-}
-
-static int wkn6_refuse_run(Run *r, const char *reason, const char *name)
-{
-    const char *detail;
-    if (!r->refusal) {
-        detail = join(&r->mem, reason, "", name);
-        r->refusal = detail ? join(&r->mem, detail, "", "\r\n") : NULL;
-    }
-    note(r, 1, reason, name);
-    return 0;
-}
-
-static int wkn6_refuse(Inf *in, const char *reason, const char *name)
-{
-    return wkn6_refuse_run(in->run, reason, name);
 }
 
 static File *copy_file(Inf *in, const char *rel, int compressed, int optional)
@@ -1810,10 +1572,6 @@ static File *copy_file(Inf *in, const char *rel, int compressed, int optional)
     int rc;
     char *other;
     File *f = get(&r->files, rel);
-    if (r->wkn6 && (wkn6_reserved(basename_of(rel)) || get(&r->renamed, rel))) {
-        wkn6_refuse(in, "WKN6 reserved package file: ", rel);
-        return NULL;
-    }
     if (f)
         return f;
     rc = read_inside(r, &in->mem, rel, &data, &size);
@@ -1848,11 +1606,8 @@ static File *copy_file(Inf *in, const char *rel, int compressed, int optional)
 
 /* W23 on 9x: SETUPX, the 16-bit setup engine of 95, 98 and Me, opens a
  * source file by its 8.3 name only; a long name is never found and Setup
- * asks for the disk (docs/testing/kmdf-9x-readings.md, kmdf-9x-net-98se-1
- * to 4; the autoadopt readings of rtump62x86.cat, rtump62x86.sys and
- * RtNicProp32.dll). Every long file name the INF copies, lists as a source
- * or names as its catalog or service image is given an 8.3 name: the file is
- * written under it and every line naming the file names it so. */
+ * asks for the disk (docs/testing/kmdf-9x-readings.md). Use the same
+ * 8.3 name for a staged file and every INF reference to it. */
 static int dos_char(int c)
 {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
@@ -1879,12 +1634,10 @@ static int dos_name(const char *name)
     return !*p && ext >= 1 && ext <= 3;
 }
 
-/* A name route B keeps for itself (route_b_leaf) or another reserved
- * form an 8.3 name is not to take. */
 static int short_reserved(const char *name)
 {
     static const char *const devices[] = { "CON", "PRN", "AUX", "NUL", "CLOCK$" };
-    const char *digits = starts(name, "WK6R"), *dot = strchr(name, '.');
+    const char *dot = strchr(name, '.');
     size_t base = dot ? (size_t)(dot - name) : strlen(name), i;
     /* A DOS device name opens the device, whatever the extension. */
     for (i = 0; i < COUNT(devices); ++i)
@@ -1892,12 +1645,7 @@ static int short_reserved(const char *name)
             return 1;
     if (base == 4 && (starts(name, "COM") || starts(name, "LPT")) && name[3] >= '1' && name[3] <= '9')
         return 1;
-    if (!digits)
-        digits = starts(name, "WK51");
-    if (equal(name, "WKN6R.SYS") || equal(name, "WKN51R.SYS") || equal(name, "WKN6ADPT.DLL") ||
-        equal(name, "WKN6A32.DLL"))
-        return 1;
-    return digits && strlen(name) == 12 && equal(digits + 4, ".SYS");
+    return 0;
 }
 
 static const char *fields83(Inf *in, const Line *l, size_t first, size_t last);
@@ -2042,7 +1790,7 @@ static int rename83(Inf *in, File *f, const char *short_leaf)
  * and a cabinet, so the files of that disk come from it; 0 it is present
  * and not a cabinet, or absent; -1 its path is refused. The package copies
  * a tag found; the x64 probe only reads it, so both take the same medium. */
-static int tag_cabinet(Inf *in, Line *disk, const char *diskpath, const char **shown)
+static int tag_cabinet(Inf *in, Line *disk, const char *diskpath, int inspect, const char **shown)
 {
     const char *tag = value(in, field(disk, 1)), *path;
     const unsigned char *data;
@@ -2060,7 +1808,7 @@ static int tag_cabinet(Inf *in, Line *disk, const char *diskpath, const char **s
             return i ? 0 : -1;
         *shown = path;
         cabinet = ends(path, ".cab");
-        if (in->probe || in->wkn6_probe) {
+        if (inspect) {
             if (read_inside(in->run, &in->mem, path, &data, &size) == 1) {
                 cabinet = cabinet || (size >= 4 && !memcmp(data, "MSCF", 4));
                 in->run->io->release(in->run->io->context, data);
@@ -2107,8 +1855,6 @@ static int source_file(Inf *in, const char *name, File **selected)
         diskpath = value(in, field(disk, 3));
     rel = media_path(in, diskpath, subdir, name);
     if (!rel) {
-        if (in->run->wkn6 && !in->probe)
-            return wkn6_refuse(in, "WKN6 invalid copy source: ", name);
         if (!in->probe)
             note(in->run, 1, "P3 refused source path: ", name);
         return 0;
@@ -2116,7 +1862,7 @@ static int source_file(Inf *in, const char *name, File **selected)
     /* A disk whose tag is a cabinet ships the file from the cabinet: the
      * probe cannot read the member, so the image is not checked. A refused
      * tag path leaves the loose file, for the package and the probe. */
-    result = disk ? tag_cabinet(in, disk, diskpath, &tagpath) : 0;
+    result = disk ? tag_cabinet(in, disk, diskpath, in->probe, &tagpath) : 0;
     if (in->probe) {
         if (result > 0)
             return 0;
@@ -2130,8 +1876,6 @@ static int source_file(Inf *in, const char *name, File **selected)
     if (result < 0) {
         note(in->run, 1, "P3 refused tag path: ", tagpath);
     } else if (result > 0) {
-        if (in->run->wkn6)
-            return wkn6_refuse(in, "WKN6 cannot check cabinet members: ", tagpath);
         note(in->run, 1, "P3 cabinet images not checked: ", tagpath);
         return 1;
     }
@@ -2140,8 +1884,6 @@ static int source_file(Inf *in, const char *name, File **selected)
         put(&in->mem, &in->requested, name, media);
     if (selected)
         *selected = media;
-    if (!media && in->run->wkn6)
-        return wkn6_refuse(in, "WKN6 cannot resolve selected copy source: ", name);
     return media != NULL;
 }
 
@@ -2527,121 +2269,6 @@ static const char *field_replace(Inf *in, Line *l, size_t index, const char *val
     return with_fields(in, l->key, array, l->count);
 }
 
-/* 1 when the comma-separated list holds the name, without regard to case. */
-static int in_list(const char *list, const char *name)
-{
-    size_t n = strlen(name), k;
-    const char *p = list, *end;
-    for (;;) {
-        while (whitespace(*p))
-            ++p;
-        end = strchr(p, ',');
-        k = end ? (size_t)(end - p) : strlen(p);
-        while (k && whitespace(p[k - 1]))
-            --k;
-        if (k == n) {
-            size_t i;
-            for (i = 0; i < n && lower((unsigned char)p[i]) == lower((unsigned char)name[i]); ++i)
-                ;
-            if (i == n)
-                return 1;
-        }
-        if (!end)
-            return 0;
-        p = end + 1;
-    }
-}
-
-/* W9: 1 when the install section's LowerRange is the wanted medium alone,
- * 2 when it names it among others (the Windows XP wireless miniports'
- * "ethernet,wifimon": an NDIS 5 wireless miniport presents itself to the
- * protocols as Ethernet, the other names being interfaces of their own
- * that the 9x systems have no protocol for), 0 otherwise. */
-static int registry_ethernet(Inf *in, Section *s, const char *wanted)
-{
-    Line *l, *reg;
-    Section *target;
-    size_t i;
-    const char *range = NULL, *flags;
-    char *end;
-    unsigned long type;
-    /* touched: the INF writes or deletes the value at all; known: whether
-     * the value is there after the lines so far does not depend on the
-     * registry; present: it is there; text: its string is range. */
-    int touched = 0, known = 0, present = 0, text = 0;
-    /* The effective value: the last write in AddReg order (the sections of
-     * each AddReg line in order, then their lines). Only a string written
-     * under HKR is read; any other write of the value makes it unknown. */
-    for (l = s->first; l; l = l->next) {
-        if (!split(in, l))
-            return 0;
-        if (!equal(l->key, "AddReg"))
-            continue;
-        for (i = 0; i < l->count; ++i) {
-            target = section(in, value(in, l->fields[i]));
-            for (reg = target ? target->first : NULL; reg; reg = reg->next) {
-                if (!split(in, reg))
-                    return 0;
-                if (!equal(value(in, field(reg, 1)), "Ndi\\Interfaces") ||
-                    !equal(value(in, field(reg, 2)), "LowerRange"))
-                    continue;
-                flags = value(in, field(reg, 3));
-                type = *flags ? strtoul(flags, &end, 0) : 0;
-                /* A key-only line writes no value under any root. */
-                if (!(*flags && *end) && (type & 0x2010UL))
-                    continue;
-                if (!equal(value(in, field(reg, 0)), "HKR") || (*flags && *end)) {
-                    touched = 1;
-                    known = 0;
-                    continue;
-                }
-                /* The operation flags (Windows 2000 DDK setupapi.h,
-                 * FLG_ADDREG_*), in AddReg order: KEYONLY (0x10) and
-                 * KEYONLY_COMMON (0x2000) write no value; DELVAL (0x4)
-                 * deletes it; NOCLOBBER (0x2) writes only when the value is
-                 * absent and OVERWRITEONLY (0x20) only when it is present,
-                 * which the INF decides only once its earlier lines have
-                 * decided whether the value is there; otherwise it depends
-                 * on the registry. A line these flags skip writes nothing,
-                 * whatever its type and data. */
-                if (type & 0x2010UL)
-                    continue;
-                touched = 1;
-                if (type & 0x4UL) {
-                    known = 1;
-                    present = 0;
-                    range = NULL;
-                    continue;
-                }
-                if (type & 0x22UL) {
-                    if (!known)
-                        continue;
-                    if ((type & 0x2UL) ? present : !present)
-                        continue;
-                }
-                known = 1;
-                present = 1;
-                if (((type & 0xffff0001UL) != 0 && (type & 0xffff0001UL) != 0x00020000UL) ||
-                    (type & 0x8UL) || reg->count < 5) {
-                    /* There, but not a string read here. */
-                    text = 0;
-                    range = NULL;
-                    continue;
-                }
-                text = 1;
-                range = value(in, field(reg, 4));
-            }
-        }
-    }
-    if (!touched)
-        return 0;
-    if (!known || (present && !text))
-        return 3;
-    if (!present || !range || !in_list(range, wanted))
-        return 0;
-    return equal(range, wanted) ? 1 : 2;
-}
-
 /* W19: the longest section name the 9x setup engine reads: the Windows 95
  * DDK's INC16/SETUPX.H sets MAX_SECT_NAME_LEN at 32 with the terminating
  * zero, and 98 SE's SETUPX read a 31-character name and refused 32 and
@@ -2663,9 +2290,6 @@ static int registry_ethernet(Inf *in, Section *s, const char *wanted)
  * were seen to read whole (record 0111, section 12; the Windows 95 DDK's
  * INC16/SETUPX.H has LINE_LEN 256). */
 #define INF_LINE_9X 250
-#define SETUPX_DEVICE_ADVICE \
-    " Choose fewer devices (pick them in the device list of RDC INF Converter, " \
-    "or use /device: or /model: with INFCONVC) and convert again.\r\n"
 
 /* TEXT as the ASCII form writes it (W17), quotes followed as there, with
  * nothing reported. */
@@ -2712,8 +2336,6 @@ static const char *setupx_name(Inf *in, const char *text)
     return result;
 }
 
-/* W19: reserve NAME as written (W17) and as SETUPX reads that, without
- * regard to case. */
 static int reserve(Inf *in, const char *name)
 {
     const char *written, *read;
@@ -2752,8 +2374,8 @@ static int reserve_lines(Inf *in, Inf *from)
     return !from->mem.failed;
 }
 
-/* W19: the name of a section the conversion adds (W9's loader and network
- * sections, W20's joined sections): DP and 8 hex digits of a hash of the
+/* W19: the name of a section the conversion adds (W9's loader section
+ * and W20's joined sections): DP and 8 hex digits of a hash of the
  * section it serves and its role, letters, digits and _ only, with _2, _3
  * and so on while the name is reserved; reserved in its turn. */
 static const char *added_name(Inf *in, const char *base, const char *suffix)
@@ -2774,10 +2396,8 @@ static const char *added_name(Inf *in, const char *base, const char *suffix)
     return taken;
 }
 
-/* W9 on 9x: the loader section's name is given on the converted INF
- * (settle_9x); until then a mark stands in its place: the byte 0xFF, a
- * number and 0xFF. Nothing else a 9x conversion writes has a byte over
- * 0x7F (W17 writes every line in plain ASCII). */
+/* Until settle_9x names the loader section, use a marker outside the
+ * ASCII range of written INF lines. */
 #define MARK 0xff
 
 static int loader_mark(Inf *in, Section *s)
@@ -2858,99 +2478,32 @@ static const char *inf_literal(Inf *in, const char *text)
     return result;
 }
 
-/* W9 on 9x: the loader section named REG_NAME that serves S and, for an
- * Ethernet adapter, the empty network install section named NDI_NAME
- * (NULL otherwise), written at the end of OUT, the converted INF. */
-static int w9_loader(Inf *in, Section *s, const char *reg_name, const char *ndi_name,
-                     const char *digest, int ndis5, Buffer *out)
+/* W9 adds a loader section because 9x does not process .Services. */
+static int w9_loader(Inf *in, Section *s, const char *reg_name, Buffer *out)
 {
     Run *r = in->run;
-    const char *entry, *image, *service;
+    const char *entry, *image;
     Section section_reg, *reg = &section_reg;
     const char *rule = r->os == W95 ? "W9a" : "W9";
-    size_t i;
     int ok;
     in->current = NULL;
     memset(reg, 0, sizeof(*reg));
     reg->name = reg->output = reg_name;
     reg->last = &reg->first;
     image = inf_literal(in, s->w9_image);
-    service = inf_literal(in, s->w9_service);
-    if (!image || !service)
+    if (!image)
         return 0;
-    if (!in->net || r->os == W95) {
-        entry = r->os == W95 ? "HKR,,DevLoader,,*WDMKIT" : "HKR,,DevLoader,,*ntkern";
-        out_line(in, reg, entry);
-        change(in, rule, reg, NULL, entry, "9x loader");
-        entry = join(&in->mem, "HKR,,NTMPDriver,,", "", image);
-        out_line(in, reg, entry);
-        change(in, rule, reg, NULL, entry, "driver image");
-        goto written;
-    }
-    entry = join(&in->mem, "HKR,,DeviceVxDs,,", "", image);
-    out_line(in, reg, "HKR,,DevLoader,,*ndis");
-    change(in, rule, reg, NULL, "HKR,,DevLoader,,*ndis", "system network loader");
+    entry = r->os == W95 ? "HKR,,DevLoader,,*WDMKIT" : "HKR,,DevLoader,,*ntkern";
     out_line(in, reg, entry);
-    change(in, rule, reg, NULL, entry, "miniport image");
-    if (digest) {
-        entry = "HKR,Ndi,NdiInstaller,,\"WKN6ADPT.DLL,WkN6AdoptNdi\"";
-        out_line(in, reg, entry);
-        change(in, ndis5 ? "W25" : rule, reg, NULL, entry,
-               ndis5 ? "NDIS 5 NetDi installer: adoption through WKN51R.SYS" : "NDIS 6 NetDi installer");
-        entry = join(&in->mem, ndis5 ? "HKR,Ndi,WkN51Adopt,,\"" : "HKR,Ndi,WkN6Adopt,,\"", digest, "\"");
-        out_line(in, reg, entry);
-        change(in, ndis5 ? "W25" : rule, reg, NULL, entry, "selected miniport SHA-256");
-    }
-    entry = join(&in->mem, "HKR,NDIS,LogDriverName,,", "", service);
+    change(in, rule, reg, NULL, entry, "9x loader");
+    entry = join(&in->mem, "HKR,,NTMPDriver,,", "", image);
     out_line(in, reg, entry);
-    change(in, rule, reg, NULL, entry, "miniport service");
-    out_line(in, reg, "HKR,NDIS,MajorNdisVersion,1,05");
-    change(in, rule, reg, NULL, "HKR,NDIS,MajorNdisVersion,1,05", "native NDIS level");
-    out_line(in, reg, "HKR,NDIS,MinorNdisVersion,1,00");
-    change(in, rule, reg, NULL, "HKR,NDIS,MinorNdisVersion,1,00", "native NDIS level");
-    if (s->device_id && *s->device_id && !strchr(s->device_id, '"')) {
-        /* The 9x network class installer ties the adapter to its INF entry by Ndi\DeviceID. */
-        entry = join(&in->mem, "HKR,Ndi,DeviceID,,\"", s->device_id, "\"");
-        if (entry) {
-            out_line(in, reg, entry);
-            change(in, rule, reg, NULL, entry, "network device ID");
-        }
-    }
-    if (!ndi_name) {
-        note(r, 1, "W9 network medium retained: ", s->name);
-    } else {
-        const char *const ranges[] = {
-            "HKR,Ndi\\Interfaces,DefUpper,,ndis3",
-            "HKR,Ndi\\Interfaces,UpperRange,,\"ndis3,ndis4,ndis5\"",
-            "HKR,Ndi\\Interfaces,DefLower,,ethernet",
-            "HKR,Ndi\\Interfaces,LowerRange,,ethernet"
-        };
-        if (s->ethernet == 2)
-            note(r, 0, "W9 LowerRange names Ethernet among other interfaces; "
-                 "the Ethernet interfaces are written: ", s->name);
-        for (i = 0; i < COUNT(ranges); ++i) {
-            out_line(in, reg, ranges[i]);
-            change(in, rule, reg, NULL, ranges[i], "Ethernet interfaces");
-        }
-        for (i = 3; i <= 5; ++i) {
-            char base[40];
-            sprintf(base, "HKR,Ndi\\Install,ndis%u,,", (unsigned)i);
-            entry = join(&in->mem, base, "", ndi_name);
-            out_line(in, reg, entry);
-            change(in, rule, reg, NULL, entry, "Ethernet install interface");
-        }
-    }
-written:
+    change(in, rule, reg, NULL, entry, "driver image");
     add(out, "\r\n[");
     add(out, reg_name);
     line(out, "]");
     if (reg->rewrite.n)
         append(out, reg->rewrite.s, reg->rewrite.n);
-    if (ndi_name) {
-        add(out, "\r\n[");
-        add(out, ndi_name);
-        line(out, "]");
-    }
     ok = !reg->rewrite.failed && !out->failed;
     free(reg->rewrite.s);
     return ok;
@@ -2960,8 +2513,7 @@ static void service_info(Inf *in, Section *s, Section *services)
 {
     Line *l, *b, *binary = NULL;
     const char *service, *image, *command;
-    unsigned candidates = 0, associated = 0;
-    int primary = 0, selected_duplicate = 0, is_primary;
+    int primary = 0, is_primary;
     Section *install;
     Run *r = in->run;
     for (l = services->first; l; l = l->next) {
@@ -2972,23 +2524,14 @@ static void service_info(Inf *in, Section *s, Section *services)
         install = section(in, value(in, field(l, 2)));
         b = lookup(in, install, "ServiceBinary");
         is_primary = (strtoul(value(in, field(l, 1)), NULL, 0) & 2) != 0;
-        associated += is_primary;
         if (!b)
             continue;
-        ++candidates;
         if (!binary || (!primary && is_primary)) {
             binary = b;
             service = value(in, field(l, 0));
             primary = is_primary;
-            if (InfConvTargets[r->os].nt && primary)
+            if (primary)
                 break;
-            selected_duplicate = 0;
-            for (b = b->next; b; b = b->next) {
-                if (!split(in, b))
-                    return;
-                if (equal(b->key, "ServiceBinary"))
-                    selected_duplicate = 1;
-            }
         }
     }
     if (!binary)
@@ -2997,11 +2540,8 @@ static void service_info(Inf *in, Section *s, Section *services)
     if (!*image)
         return;
     if (!InfConvTargets[r->os].nt) {
-        s->w9_service = service;
         /* W23: the image as the converted copy list names it. */
         s->w9_image = short83(r, image);
-        s->w9_ambiguous = selected_duplicate || associated > 1 ||
-                          (!primary && (candidates > 1 || associated));
     } else if (r->os <= NT4) {
         command = join(&in->mem, "HOSTCTL install", " ", service);
         if (command)
@@ -3013,14 +2553,6 @@ static void service_info(Inf *in, Section *s, Section *services)
         if (command && r->report.s && r->report.n && strstr(r->report.s, command))
             return;
         note(r, 0, "W16 ", command);
-        if (in->net) {
-            note(r, 0, "W16 NDIS: ", "install the WinWDM NDIS component.");
-            note(r, 0, "W16 NDIS: ", r->os == NT4 ?
-                 "Open Control Panel, Network, Adapters, Add, Have Disk." :
-                 "Open Control Panel, Network, Add Adapter, Other.");
-            note(r, 0, "W16 NDIS: ", "Give the kit's NDIS folder, select the WINWDM network adapter "
-                 "for this NT version, bind TCP/IP, configure its address or DHCP, and restart.");
-        }
     }
 }
 
@@ -3030,7 +2562,7 @@ static int sibling_drop(Run *r, size_t index)
         return 13;
     if (!InfConvTargets[r->os].nt && index <= 4)
         return 8;
-    if (r->os < VISTA && index == 4 && !wkn6_keeps_kmdf(r))
+    if (r->os < VISTA && index == 4)
         return 14;
     return 0;
 }
@@ -3045,20 +2577,11 @@ static void install_closure(Inf *in, Section *s, const char *base)
     const char *text;
     if (s->used)
         return;
-    s->ethernet = in->net ? registry_ethernet(in, s, "ethernet") : 0;
-    if (s->ethernet == 3) {
-        s->ethernet = 0;
-        if (!InfConvTargets[r->os].nt)
-            note(r, 1, "W9 the effective LowerRange cannot be determined (not one string "
-                 "written under HKR); the INF's own values are kept: ", s->name);
-    }
     if (!InfConvTargets[r->os].nt && !equal(s->name, base) && !ends(s->name, ".Win")) {
         s->output = base;
         change(in, "S6", s, s->name, s->output, "9x install section name");
     }
     enqueue(in, s, OTHER);
-    if (r->wkn6)
-        s->wkn6_directives = 1;
     for (i = 0; i < COUNT(siblings); ++i) {
         extra = decorated(in, s->name, siblings[i]);
         if (!extra)
@@ -3106,8 +2629,6 @@ static void install_closure(Inf *in, Section *s, const char *base)
         extra->install_parent = s;
         extra->install_suffix = siblings[i];
         enqueue(in, extra, OTHER);
-        if (r->wkn6)
-            extra->wkn6_directives = 1;
     }
 }
 
@@ -3275,8 +2796,6 @@ static int models(Inf *in, Section *manufacturer)
                 text = value(in, field(model, 0));
                 install = install_section(in, text);
                 if (!install || (generic && install->fallback_probe != 1)) {
-                    if (r->wkn6 && !r->list_devices)
-                        return wkn6_refuse(in, "WKN6 missing selected install section: ", text);
                     change(in, "S6", chosen, model->raw, NULL, "no compatible install section");
                     logv(r, "model", in->inf, " [", chosen->name, "] line ", number(in, model),
                          " dropped: no install section ", text, " for the target", (char *)NULL);
@@ -3307,8 +2826,6 @@ static int models(Inf *in, Section *manufacturer)
                                       " is also an install section; nothing is written.\r\n");
                     return 0;
                 }
-                if (!install->device_id && model->count > 1)
-                    install->device_id = value(in, model->fields[1]);
                 install_closure(in, install, text);
                 in->current = model;
                 out_line(in, chosen, model->raw);
@@ -3406,9 +2923,7 @@ static const char *directory_line(Inf *in, Section *s, Line *l)
     }
     if (!InfConvTargets[in->run->os].nt && driver) {
         before = result;
-        if (in->net && in->run->os != W95) {
-            result = field_replace(in, l, 0, "11");
-        } else if (l->count > 1 && *field(l, 1)) {
+        if (l->count > 1 && *field(l, 1)) {
             const char **fields = allocate(&in->mem, l->count * sizeof(*fields));
             const char *folder = value(in, field(l, 1));
             if (!fields)
@@ -3439,26 +2954,12 @@ static const char *registry_line(Inf *in, Section *s, Line *l)
 {
     const char *flags = value(in, field(l, 3));
     const char *subkey = value(in, field(l, 1));
-    const char *result;
+    const char *result, *data;
     unsigned long type, number;
     char flag_text[12], bytes[12];
     const char *fields[5];
     char *end;
     size_t i;
-    /* The device's own Ndi key's Service value (HKR) stays: the miniport
-     * may read it as its own configuration (the Windows 7 RTL8157 driver
-     * returns from its initialization with no adapter without it; record
-     * 0123). */
-    if (in->run->os == W95 && in->net &&
-        (equal(subkey, "Ndi") || starts(subkey, "Ndi\\")) &&
-        !(equal(value(in, field(l, 0)), "HKR") && equal(subkey, "Ndi") &&
-          equal(value(in, field(l, 2)), "Service"))) {
-        if (!starts(subkey, "Ndi\\params") ||
-            (subkey[10] && subkey[10] != '\\')) {
-            change(in, "W9a", s, l->raw, NULL, "network setup binds the WinWDM child");
-            return NULL;
-        }
-    }
     if (!InfConvTargets[in->run->os].nt && l->count >= 3 &&
         equal(value(in, field(l, 0)), "HKR") && !*subkey &&
         (equal(value(in, field(l, 2)), "CoInstallers32") ||
@@ -3489,7 +2990,8 @@ static const char *registry_line(Inf *in, Section *s, Line *l)
 #endif
     switch (type & 0xffff0001UL) {
     case 0x00010001UL:
-        number = strtoul(value(in, field(l, 4)), &end, 0);
+        data = value(in, field(l, 4));
+        number = strtoul(data, &end, 0);
         if (*end)
             return l->raw;
         sprintf(flag_text, "0x%08lX", type & 0xffffUL);
@@ -3623,27 +3125,94 @@ static int other_virtual_wifi_needs(Inf *in, Section *s)
     return 0;
 }
 
+/* Mixed opt-in and opt-out sections use the v1.4 rules. */
+static int inbox_aspm_opt_in(Inf *in, Section *s)
+{
+    Line *l;
+    size_t i;
+    int found = 0;
+    const char *path;
+
+    for (l = s->first; l; l = l->next) {
+        if (!split(in, l))
+            return 0;
+        if (!equal(l->key, "Needs"))
+            continue;
+        for (i = 0; i < l->count; ++i) {
+            const char *name = value(in, field(l, i));
+            if (equal(name, "PciASPMOptOut"))
+                return 0;
+            if (equal(name, "PciASPMOptIn") && !section(in, name))
+                found = 1;
+        }
+    }
+    if (!found || !includes(in, s, "machine.inf"))
+        return 0;
+    path = join(&in->mem, in->run->input, "/", "machine.inf");
+    return path && in->run->io->exists(in->run->io->context, path) == 0;
+}
+
+static const char *opt_in_need_inf(const char *name)
+{
+    if (equal(name, "PciASPMOptIn"))
+        return "machine.inf";
+    if (starts(name, "WDMAUDIO.Registration") &&
+        !equal(name, "WDMAUDIO.Registration") && !equal(name, "WDMAUDIO.Registration.NT"))
+        return NULL;
+    return external_need_inf(name);
+}
+
+/* An unknown Need can come from any Include, even with a known pair nearby. */
+static int other_opt_in_needs(Inf *in, Section *s, int wifi)
+{
+    Line *l;
+    size_t i;
+
+    for (l = s->first; l; l = l->next) {
+        if (!split(in, l))
+            return 1;
+        if (!equal(l->key, "Needs"))
+            continue;
+        for (i = 0; i < l->count; ++i) {
+            const char *name = value(in, field(l, i));
+            const char *file;
+            if (!*name || section(in, name))
+                continue;
+            file = opt_in_need_inf(name);
+            if (!file || !includes(in, s, file))
+                return 1;
+            if (!wifi && virtual_wifi_need(name) &&
+                InfConvTargets[in->run->os].nt)
+                return 1;
+        }
+    }
+    return 0;
+}
+
 static const char *include_line(Inf *in, Section *s, Line *l, int needs)
 {
     const char **fields;
     const char *name, *result;
     size_t i, n = 0;
     int changed = 0, os = in->run->os;
+    int opt_in = inbox_aspm_opt_in(in, s);
     fields = allocate(&in->mem, l->count * sizeof(*fields));
     if (!fields)
         return NULL;
     for (i = 0; i < l->count; ++i) {
         name = value(in, l->fields[i]);
         fields[n] = l->fields[i];
-        if ((in->run->wkn6 || !InfConvTargets[os].nt) &&
+        if (!InfConvTargets[os].nt &&
             (needs ? virtual_wifi_need(name) && !section(in, name) &&
                      includes(in, s, "netvwifibus.inf") :
-                     equal(name, "netvwifibus.inf") && !other_virtual_wifi_needs(in, s))) {
+                     equal(name, "netvwifibus.inf") &&
+                     !(opt_in ? other_opt_in_needs(in, s, 1) : other_virtual_wifi_needs(in, s)))) {
             changed = 1;
             continue;
         }
         if (!needs) {
-            if (equal(name, "machine.inf") && os < VISTA && !other_machine_needs(in, s)) {
+            if (equal(name, "machine.inf") && os < VISTA &&
+                !(opt_in ? other_opt_in_needs(in, s, 0) : other_machine_needs(in, s))) {
                 changed = 1;
                 continue;
             }
@@ -3654,7 +3223,8 @@ static const char *include_line(Inf *in, Section *s, Line *l, int needs)
                 put(&in->run->mem, &in->run->included,
                     slice(&in->run->mem, name, strlen(name)), in->run);
             }
-        } else if (equal(name, "PciASPMOptOut") && includes(in, s, "machine.inf")) {
+        } else if ((opt_in && equal(name, "PciASPMOptIn")) ||
+                   (equal(name, "PciASPMOptOut") && includes(in, s, "machine.inf"))) {
             if (os < VISTA) {
                 changed = 1;
                 continue;
@@ -3703,10 +3273,10 @@ static const char *drop_rule(Inf *in, Section *s, Line *l)
     if (os < VISTA && (equal(key, "AddProperty") || equal(key, "DelProperty") ||
         equal(key, "DriverPackageType") || equal(key, "DriverPackageDisplayName")))
         return "W13";
-    if (os < VISTA && !wkn6_keeps_kmdf(in->run) &&
+    if (os < VISTA &&
         (equal(key, "KmdfService") || equal(key, "KmdfLibraryVersion")))
         return "W14";
-    if (os < VISTA && !wkn6_keeps_kmdf(in->run) && s->kind == COPYLIST &&
+    if (os < VISTA && s->kind == COPYLIST &&
         wdf_coinstaller(value(in, l->raw)))
         return "W14";
     if (os < VISTA && equal(key, "CopyINF"))
@@ -3738,39 +3308,6 @@ static const char *coinstaller_reg(Inf *in, Section *s, Line *l, const char *tex
     return result;
 }
 
-static int intel_page_registration(Inf *in, const char *list, const char *key,
-                                   const char *provider)
-{
-    Section *s = section(in, list);
-    Line *l = s ? s->first : NULL;
-    return l && !l->next && split(in, l) && l->count == 5 &&
-           equal(value(in, field(l, 0)), "HKR") && !*value(in, field(l, 1)) &&
-           equal(value(in, field(l, 2)), key) && equal(value(in, field(l, 4)), provider);
-}
-
-static const char *const intel_page_dlls[] = {"NETw4c32.dll", "NETw4r32.dll"};
-
-static int intel_page_copy(Inf *in, Line *l, const char *file)
-{
-    return split(in, l) && !*l->key && l->count == 4 &&
-           equal(value(in, field(l, 0)), file) && !*value(in, field(l, 1)) &&
-           !*value(in, field(l, 2)) && equal(value(in, field(l, 3)), "2");
-}
-
-/* The Intel W2K property-page list includes its resource DLL. Match both
- * registrations and the complete copy list before treating it as UI-only. */
-static int intel_page_files(Inf *in, Section *list)
-{
-    Line *a = list->first, *b = a ? a->next : NULL;
-    return in->run->os >= W98SE && in->run->os <= ME &&
-           equal(list->name, "CopyFiles_NCPA32") && b && !b->next &&
-           intel_page_copy(in, a, intel_page_dlls[0]) && intel_page_copy(in, b, intel_page_dlls[1]) &&
-           intel_page_registration(in, "Reg_CoInstaller32", "CoInstallers32",
-                                   "NETw4c32.dll,ClassCoInstallerEntryPoint") &&
-           intel_page_registration(in, "Reg_NCPA32", "EnumPropPages32",
-                                   "NETw4c32.dll,AddWirelessPPToNCPA");
-}
-
 static const char *copyfiles_line(Inf *in, Section *s, Line *l)
 {
     size_t i, n = 0;
@@ -3778,7 +3315,7 @@ static const char *copyfiles_line(Inf *in, Section *s, Line *l)
     Section *list;
     File *media;
     int renamed = 0;
-    int omitted_page = 0, omitted_framework = 0;
+    int omitted_framework = 0;
     fields = allocate(&in->mem, l->count * sizeof(*fields));
     if (!fields)
         return NULL;
@@ -3786,7 +3323,7 @@ static const char *copyfiles_line(Inf *in, Section *s, Line *l)
         name = copy_item(in, field(l, i));
         fields[n] = l->fields[i];
         if (*name == '@') {
-            if (in->run->os < VISTA && !wkn6_keeps_kmdf(in->run) && wdf_coinstaller(name + 1)) {
+            if (in->run->os < VISTA && wdf_coinstaller(name + 1)) {
                 omitted_framework = 1;
                 continue;
             }
@@ -3806,10 +3343,6 @@ static const char *copyfiles_line(Inf *in, Section *s, Line *l)
         } else if (*name) {
             list = section(in, name);
             if (list && matching_section(in, name) && !list->model_declared) {
-                if (intel_page_files(in, list)) {
-                    omitted_page = list->omitted_copy = 1;
-                    continue;
-                }
                 enqueue(in, list, COPYLIST);
             }
         }
@@ -3818,8 +3351,6 @@ static const char *copyfiles_line(Inf *in, Section *s, Line *l)
     if (n == l->count && !renamed)
         return l->raw;
     result = n ? with_fields(in, l->key, fields, n) : NULL;
-    if (omitted_page)
-        change(in, "W22", s, l->raw, result, "Intel Windows 2000 property page files omitted");
     if (omitted_framework)
         change(in, "W14", s, l->raw, result, "framework coinstaller omitted");
     if (renamed)
@@ -3846,33 +3377,52 @@ static void follow(Inf *in, Section *s, Line *l)
     }
 }
 
-static Line *folder_line(Inf *e, const char *list);
-
-/* Use the original patch as the source so the alias is made by Setup. */
-static Line *patch_alias_row(Inf *in, Section *s)
+/* W27: retain the low 12 bits of a decimal or 0x-prefixed flags field. */
+static const char *copy_flags_9x(Inf *in, Section *s, Line *l, const char *text)
 {
-    Line *dir, *l, *patch = NULL;
-    const char *dest, *source;
-    if (!in->net || (in->run->os != W98SE && in->run->os != ME))
-        return NULL;
-    dir = folder_line(in, s->name);
-    if (!dir)
-        dir = folder_line(in, "DefaultDestDir");
-    if (!dir || !equal(value(in, field(dir, 0)), "12"))
-        return NULL;
-    for (l = s->first; l; l = l->next) {
-        if (!split(in, l))
+    Line edited = {0};
+    const char *p, *out;
+    unsigned base, digit, flags = 0;
+    int changed = 0;
+    char number[8];
+
+    if (!text || l->count < 4 || InfConvTargets[in->run->os].nt)
+        return text;
+    if (text != l->raw) {
+        edited.raw = text;
+        if (!split(in, &edited))
             return NULL;
-        dest = value(in, field(l, 0));
-        if (equal(dest, "PAT7662.BIN"))
-            return NULL;
-        if (!patch && equal(dest, "Patch_7662.bin")) {
-            source = value(in, field(l, 1));
-            if (!*source || equal(source, dest))
-                patch = l;
+        l = &edited;
+    }
+    p = field(l, 3);
+    base = starts(p, "0x") ? 16 : 10;
+    if (base == 16)
+        p += 2;
+    if (!*p)
+        return text;
+    for (; *p; ++p) {
+        int c = lower((unsigned char)*p);
+        if (c >= '0' && c <= '9')
+            digit = c - '0';
+        else if (base == 16 && c >= 'a' && c <= 'f')
+            digit = c - 'a' + 10;
+        else
+            return text;
+        /* Mask as we go so even a value wider than unsigned long retains
+         * its low bits on both the Windows and host builds. */
+        flags = flags * base + digit;
+        if (flags > 0xfff) {
+            changed = 1;
+            flags &= 0xfff;
         }
     }
-    return patch;
+    if (!changed)
+        return text;
+    sprintf(number, base == 16 ? "0x%x" : "%u", flags);
+    out = field_replace(in, l, 3, number);
+    if (out)
+        change(in, "W27", s, text, out, "NT copy flags");
+    return out;
 }
 
 static const char *copy_list_line(Inf *in, Section *s, Line *l)
@@ -3902,17 +3452,14 @@ static const char *copy_list_line(Inf *in, Section *s, Line *l)
         key = slice(&in->run->mem, dest, strlen(dest));
         put(&in->run->mem, &in->run->modules, key, media);
     }
-    return text;
+    return copy_flags_9x(in, s, l, text);
 }
 
 static Line *catalog_line(Inf *in, Section *s)
 {
-    Line *l = NULL;
-    if (InfConvTargets[in->run->os].nt) {
-        l = lookup(in, s, in->run->x64 ? "CatalogFile.NTamd64" : "CatalogFile.NTx86");
-        if (!l)
-            l = lookup(in, s, "CatalogFile.NT");
-    }
+    Line *l = lookup(in, s, in->run->x64 ? "CatalogFile.NTamd64" : "CatalogFile.NTx86");
+    if (!l)
+        l = lookup(in, s, "CatalogFile.NT");
     return l ? l : lookup(in, s, "CatalogFile");
 }
 
@@ -3954,25 +3501,17 @@ static const char *version_line(Inf *in, Section *s, Line *l, Line *catalog)
         return NULL;
     } else if (starts(l->key, "CatalogFile") &&
                (equal(l->key, "CatalogFile") || l->key[11] == '.')) {
+        if (!InfConvTargets[r->os].nt) {
+            note(r, 0, "W18 catalog dropped: the 9x setup engine asks for it and checks no signature",
+                 NULL);
+            return NULL;
+        }
         if (l != catalog) {
             change(in, "P4", s, l->raw, NULL, "catalog does not apply to target");
             return NULL;
         }
         copy_named(in, value(in, field(l, 0)), 1);
         note(r, 0, "W18 catalog no longer matches converted INF: ", value(in, field(l, 0)));
-        /* W23 on 9x: the catalog, which SETUPX copies too, by its 8.3 name. */
-        out = fields83(in, l, 0, 0);
-        if (out && out != l->raw) {
-            const char *rel = media_path(in, "", "", value(in, field(l, 0)));
-            rename83(in, rel ? get(&r->files, rel) : NULL, short83(r, value(in, field(l, 0))));
-            change(in, "W23", s, l->raw, out, "8.3 names for the 9x setup engine");
-        }
-    } else if (in->net && r->os == W95 && equal(l->key, "Class")) {
-        out = "Class = System";
-        change(in, "W9a", s, l->raw, out, "network setup binds the WinWDM child");
-    } else if (in->net && r->os == W95 && equal(l->key, "ClassGuid")) {
-        out = "ClassGuid = {4D36E97D-E325-11CE-BFC1-08002BE10318}";
-        change(in, "W9a", s, l->raw, out, "System class GUID");
     }
     return out;
 }
@@ -4079,19 +3618,33 @@ static int merge_items(Inf *in, Section *s)
     return 1;
 }
 
+/* W26: SETUPX needs three fields after the description. Keep the spelling
+ * of the existing fields, including commas inside a quoted description. */
+static const char *disk_name_9x(Inf *in, Section *s, Line *l)
+{
+    static const char commas[] = ",,,";
+    const char *out;
+    if (!split(in, l))
+        return NULL;
+    if (!*l->key || l->count >= 4)
+        return l->raw;
+    out = join(&in->mem, l->raw, l->count == 1 && !*field(l, 0) ? " " : "",
+               &commas[l->count - 1]);
+    if (out)
+        change(in, "W26", s, l->raw, out, "the form the 9x setup engine installs from");
+    return out;
+}
+
 static void rewrite(Inf *in, Section *s)
 {
-    Line *l, *catalog = NULL, *addreg = NULL, *patch = NULL, edited;
+    Line *l, *catalog = NULL, *addreg = NULL, edited;
     Run *r = in->run;
     const char *text, *rule, *item;
-    const char *const system_guid = "ClassGuid = {4D36E97D-E325-11CE-BFC1-08002BE10318}";
     size_t i;
     if (s->kind == MODELS || s->kind == MANUFACTURER)
         return;
-    if (s->kind == VERSION)
+    if (s->kind == VERSION && InfConvTargets[r->os].nt)
         catalog = catalog_line(in, s);
-    if (s->kind == COPYLIST)
-        patch = patch_alias_row(in, s);
     if (s->kind == OTHER && !InfConvTargets[r->os].nt && !merge_items(in, s))
         return;
     if (s->loader) {
@@ -4126,14 +3679,21 @@ static void rewrite(Inf *in, Section *s)
             continue;
         }
         if (s->kind == STRINGS || s->kind == SOURCES) {
-            out_line(in, s, s->kind == STRINGS ? dir_tokens(in, s, l->raw) : l->raw);
+            text = l->raw;
+            if (s->kind == STRINGS)
+                text = dir_tokens(in, s, text);
+            else if (!InfConvTargets[r->os].nt && (s == in->names[0] || s == in->names[1]))
+                text = disk_name_9x(in, s, l);
+            if (text)
+                out_line(in, s, text);
             continue;
         }
         if (!split(in, l))
             break;
         rule = drop_rule(in, s, l);
         if (rule) {
-            change(in, rule, s, l->raw, NULL, "target setup route");
+            change(in, rule, s, l->raw, NULL, equal(rule, "W11") ?
+                   "keyword unknown to Windows before Vista" : "target setup route");
             continue;
         }
         text = l->raw;
@@ -4149,10 +3709,8 @@ static void rewrite(Inf *in, Section *s)
             break;
         case ADDREG:
             text = registry_line(in, s, l);
-            if (r->os < VISTA && !wkn6_keeps_kmdf(r))
+            if (r->os < VISTA)
                 text = coinstaller_reg(in, s, l, text);
-            break;
-        case DELREG:
             break;
         case COPYLIST:
             text = copy_list_line(in, s, l);
@@ -4193,32 +3751,12 @@ static void rewrite(Inf *in, Section *s)
             out_loader(in, s, text, ",");
         } else if (text) {
             out_line(in, s, text);
-            if (l == patch) {
-                /* The source is the patch as the conversion ships it (rule W23 may have
-                 * given it its 8.3 name), so Setup makes the alias from that file. */
-                const char *comma = strchr(text, ',');
-                size_t n = comma ? (size_t)(comma - text) : strlen(text);
-                char *source = allocate(&in->mem, n + 1);
-                const char *alias;
-                if (!source)
-                    return;
-                memcpy(source, text, n);
-                source[n] = 0;
-                alias = join(&in->mem, "PAT7662.BIN,", "", source);
-                out_line(in, s, alias);
-                change(in, "W24", s, l->raw, alias,
-                       "8.3 copy of the patch for route B's native NdisOpenFile (record 0136)");
-            }
         }
     }
     if (s->loader && !addreg) {
         later(in, r->os == W95 ? "W9a" : "W9", s, NULL,
               join(&in->mem, "AddReg", " = ", s->loader), "9x loader registration");
         out_loader(in, s, "AddReg", " = ");
-    }
-    if (s->kind == VERSION && r->os == W95 && in->net && !lookup(in, s, "ClassGuid")) {
-        out_line(in, s, system_guid);
-        change(in, "W9a", s, NULL, system_guid, "System class GUID");
     }
 }
 
@@ -4606,373 +4144,6 @@ static Line *folder_line(Inf *e, const char *list)
         if (split(e, d) && *d->key && equal(value(e, d->key), list))
             return d;
     return NULL;
-}
-
-typedef struct {
-    Inf *in;
-    const char *leaf, *loader;
-    File *image;
-    WK6_IMPORT_CLASS kind;
-    Map visited;
-    unsigned copies;
-    int uncertain, ndis6_uncertain, shadowed;
-    /* W25 (record 0148): the image is an NT-form NDIS 5 miniport (ndis5),
-     * or one whose buffer form its imports leave open (ambiguous). KEPT: a
-     * vendor 9x install section, whose own DeviceVxDs and NTMPDriver are
-     * the binding; COLLECT: its first pass, reading only that binding. */
-    int ndis5, ambiguous, kept, collect, ndis_loader;
-    /* KEPT: the binding writes DeviceVxDs (NTMPDriver alone is not one). */
-    int vxds;
-} NetInstall;
-
-/* W25: what the imports say of an NDIS 5 miniport's buffer form, by record
- * 0129, section 2's signature: NdisAllocateBuffer with IoFreeMdl and no
- * NdisFreeBuffer is the NT form; NdisAllocateBuffer with neither free or
- * with both, or NdisCopyBuffer alone with no native free, cannot be told. */
-typedef struct {
-    int registers, modern, allocate, native_free, io_free, copy;
-} Ndis5Form;
-
-static int ndis5_visit(void *context, const char *module, const char *name,
-                       unsigned ordinal, unsigned long iat)
-{
-    Ndis5Form *f = context;
-    (void)ordinal;
-    (void)iat;
-    if (!name)
-        return 1;
-    if (Wk6IsNdisModule(module)) {
-        f->registers |= !strcmp(name, "NdisMRegisterMiniport");
-        f->modern |= !strcmp(name, "NdisMRegisterMiniportDriver");
-        f->allocate |= !strcmp(name, "NdisAllocateBuffer");
-        f->native_free |= !strcmp(name, "NdisFreeBuffer");
-        f->copy |= !strcmp(name, "NdisCopyBuffer");
-    } else if (equal(module, "ntoskrnl.exe")) {
-        f->io_free |= !strcmp(name, "IoFreeMdl");
-    }
-    return 1;
-}
-
-/* 1: an NT-form NDIS 5 miniport; 2: an NDIS 5 miniport whose form cannot
- * be told; 0: anything else. The import table is read whatever the delay
- * imports or ordinals, which the adoption refuses afterwards. */
-static int ndis5_form(const File *image)
-{
-    Pe pe;
-    Ndis5Form f;
-    memset(&f, 0, sizeof(f));
-    if (!pe_open(&pe, image->data, image->size) || pe.x64)
-        return 0;
-    pe_imports_compatible(&pe, ndis5_visit, &f);
-    if (!f.registers || f.modern)
-        return 0;
-    if (f.allocate && f.io_free && !f.native_free)
-        return 1;
-    return (f.allocate && (!f.native_free || f.io_free)) ||
-           (f.copy && !f.allocate && !f.native_free) ? 2 : 0;
-}
-
-static int ndis6_copy_folder(Inf *written, const char *list)
-{
-    Line *d = list ? folder_line(written, list) : NULL;
-    const char *id, *subdir;
-    if (!d)
-        d = folder_line(written, "DefaultDestDir");
-    if (!d)
-        return 0;
-    id = value(written, field(d, 0));
-    subdir = value(written, field(d, 1));
-    return (equal(id, "11") && !*subdir) ||
-           (written->run->os == W95 && equal(id, "10") &&
-            equal(subdir, "system32\\drivers"));
-}
-
-static int route_b_import(void *context, const char *module, const char *name,
-                          unsigned ordinal, unsigned long iat);
-
-static int find_ndis6_marker(void *context, const char *module, const char *name,
-                             unsigned ordinal, unsigned long iat)
-{
-    int *found = context;
-    (void)ordinal;
-    (void)iat;
-    if (name && Wk6IsNdisModule(module) && Wk6IsRegistrationName(name, strlen(name) + 1))
-        *found = 1;
-    return !*found;
-}
-
-static void ndis6_copy(Inf *written, NetInstall *net, const char *list,
-                       const char *dest, const char *source)
-{
-    File *image;
-    WK6_IMPORT_CLASS kind;
-    Pe pe;
-    int found = 0;
-    if (written->run->os != W95 && equal(dest, "WKN6ADPT.DLL"))
-        net->shadowed = 1;
-    if (!equal(dest, net->leaf))
-        return;
-    ++net->copies;
-    image = get(&net->in->requested, source);
-    if (!ndis6_copy_folder(written, list) || !image)
-        net->uncertain = 1;
-    if (!image || ((image->size >> 16) >> 16) != 0)
-        return;
-    kind = Wk6ClassifyRawImports(image->data, (unsigned long)image->size, NULL, NULL);
-    if (kind == WK6_IMPORT_NDIS6 && written->run->os != W95)
-        kind = Wk6ClassifyRawImports(image->data, (unsigned long)image->size, route_b_import, NULL);
-    if (written->run->os == W95 && kind != WK6_IMPORT_NDIS6 &&
-        kind != WK6_IMPORT_OTHER && kind != WK6_IMPORT_LEGACY &&
-        pe_open(&pe, image->data, image->size))
-        pe_imports_compatible(&pe, find_ndis6_marker, &found);
-    if (kind == WK6_IMPORT_NDIS6 || kind == WK6_IMPORT_VISITOR_REFUSED || found) {
-        net->image = image;
-        net->kind = kind;
-    } else if (written->run->os == W98SE || written->run->os == ME) {
-        int form = ndis5_form(image);
-        if (form == 1) {
-            net->image = image;
-            net->kind = kind;
-            net->ndis5 = 1;
-        }
-        net->ambiguous |= form == 2;
-    }
-}
-
-/* The generated values belong only to this device's software key.
- * An absolute write to a Net class key cannot be bound to this instance. */
-static int ndis6_shadow(Inf *written, Line *l, int deleting)
-{
-    const char *root = value(written, field(l, 0));
-    const char *subkey = value(written, field(l, 1));
-    const char *name = value(written, field(l, 2));
-    int w95 = written->run->os == W95;
-    if (equal(root, "HKLM"))
-        return starts(subkey, "System\\CurrentControlSet\\Services\\Class\\Net\\") != NULL;
-    if (!equal(root, "HKR"))
-        return 0;
-    if (!*subkey)
-        return (deleting && !*name) || equal(name, "DevLoader") ||
-               equal(name, "NTMPDriver") || (!w95 && equal(name, "DeviceVxDs"));
-    return !w95 && equal(subkey, "Ndi") &&
-           ((deleting && !*name) || equal(name, "NdiInstaller") || equal(name, "WkN6Adopt") ||
-            equal(name, "WkN51Adopt"));
-}
-
-/* W25 on a kept vendor 9x install section: its own HKR binding values are
- * read, not refused; the adoption hook's values are refused as above. The
- * binding is one string in DeviceVxDs (and in NTMPDriver if the section
- * writes it; Rtenic's does not), with DevLoader *ndis. */
-static int ndis51_kept_row(Inf *written, Line *l, int deleting, NetInstall *net)
-{
-    const char *root = value(written, field(l, 0));
-    const char *subkey = value(written, field(l, 1));
-    const char *name = value(written, field(l, 2));
-    const char *flags = value(written, field(l, 3));
-    const char *data = value(written, field(l, 4));
-    if (!equal(root, "HKR") || *subkey)
-        return ndis6_shadow(written, l, deleting);
-    if (!(deleting && !*name) && !equal(name, "DevLoader") && !equal(name, "NTMPDriver") &&
-        !equal(name, "DeviceVxDs"))
-        return 0;
-    if (deleting || (*flags && strtoul(flags, NULL, 0) != 0) || l->count != 5) {
-        net->uncertain = 1;
-        return 0;
-    }
-    if (equal(name, "DevLoader")) {
-        net->uncertain |= !equal(data, "*ndis");
-        net->ndis_loader = 1;
-        return 0;
-    }
-    if (!*data || strchr(data, ',') || (net->leaf && !equal(net->leaf, data)))
-        net->uncertain = 1;
-    else if (net->collect)
-        net->leaf = data;
-    net->vxds |= equal(name, "DeviceVxDs");
-    return 0;
-}
-
-/* Inspect the same install and local Needs sections that reach SETUPX.
- * Do not infer a copy or an effective registry value from a package-wide
- * module table: another model can install a different image at that leaf. */
-static void ndis6_install(Inf *written, Section *install, NetInstall *net, unsigned depth)
-{
-    Line *l, *row;
-    Section *list;
-    const char *name, *dest, *source;
-    size_t i, j;
-    int copy, needs, include, addreg, delreg, rename, change_files, saw_copy = 0;
-    if (!install || depth == PROBE_DEPTH) {
-        net->uncertain = 1;
-        return;
-    }
-    if (get(&net->visited, install->name) ||
-        !put(&written->mem, &net->visited, install->name, install))
-        return;
-    for (l = install->first; l && split(written, l); l = l->next) {
-        rename = equal(l->key, "RenFiles");
-        change_files = rename || equal(l->key, "DelFiles");
-        /* Keep the NDIS 6 rules for adoption. */
-        net->ndis6_uncertain |= change_files;
-        copy = equal(l->key, "CopyFiles");
-        needs = equal(l->key, "Needs");
-        include = equal(l->key, "Include");
-        addreg = equal(l->key, "AddReg");
-        delreg = equal(l->key, "DelReg");
-        if (copy && saw_copy++)
-            net->uncertain = 1;
-        if (!copy && !needs && !include && !addreg && !delreg && !change_files)
-            continue;
-        for (i = 0; i < l->count; ++i) {
-            name = copy ? copy_item(written, field(l, i)) : value(written, field(l, i));
-            if (!*name || (addreg && net->loader && !strcmp(name, net->loader)))
-                continue;
-            if (include) {
-                if (!equal(name, written->inf))
-                    net->uncertain = 1;
-                continue;
-            }
-            if (needs) {
-                ndis6_install(written, section(written, name), net, depth + 1);
-                continue;
-            }
-            if (copy && *name == '@') {
-                if (!net->collect)
-                    ndis6_copy(written, net, NULL, name + 1, name + 1);
-                continue;
-            }
-            list = section(written, name);
-            if (!list) {
-                if (copy && equal(name, "DEFAULTDESTDIRS"))
-                    net->ndis6_uncertain = 1;
-                else
-                    net->uncertain = 1;
-                continue;
-            }
-            for (row = list->first; row && split(written, row); row = row->next) {
-                if (copy) {
-                    dest = value(written, field(row, 0));
-                    source = value(written, field(row, 1));
-                    if (!net->collect)
-                        ndis6_copy(written, net, name, dest, *source ? source : dest);
-                } else if (change_files) {
-                    for (j = 0; j < (rename ? 2U : 1U) && j < row->count; ++j) {
-                        dest = value(written, field(row, j));
-                        if (equal(dest, net->leaf) || equal(dest, net->loader) || ends(dest, ".sys"))
-                            net->uncertain = 1;
-                    }
-                } else if (net->kept ? ndis51_kept_row(written, row, delreg, net) :
-                           ndis6_shadow(written, row, delreg)) {
-                    net->shadowed = 1;
-                }
-            }
-        }
-    }
-}
-
-static int route_b_import(void *context, const char *module, const char *name,
-                          unsigned ordinal, unsigned long iat)
-{
-    size_t length = strlen(module);
-    (void)context;
-    (void)ordinal;
-    (void)iat;
-    /* Route B's companion keys are module!symbol. The installed helper
-     * also resolves the native providers on the target at adoption time. */
-    if (length > 248)
-        return 0;
-    if (Wk6IsNdisModule(module)) {
-        if (!name)
-            return 0;
-        if (route_b_name(hcN6Layer, name))
-            return 1;
-        if (!route_b_name(hcN6Forward, name))
-            return 0;
-    }
-    if (name && equal(module, "ntoskrnl.exe") && route_b_name(hcN6Local, name))
-        return 1;
-    return !strchr(module, '!') && (!name || strlen(name) <= 254 - length);
-}
-
-static int route_b_leaf(const char *leaf)
-{
-    size_t i, n = strlen(leaf);
-    if (equal(leaf, "WKN6R.SYS") || equal(leaf, "WKN51R.SYS"))
-        return 0;
-    if (n == 12 && (starts(leaf, "WK6R") || starts(leaf, "WK51")) &&
-        leaf[4] >= '0' && leaf[4] <= '9' && leaf[5] >= '0' && leaf[5] <= '9' &&
-        leaf[6] >= '0' && leaf[6] <= '9' && leaf[7] >= '0' && leaf[7] <= '9')
-        return 0;
-    for (i = 0; i < n; ++i) {
-        unsigned c = lower((unsigned char)leaf[i]);
-        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')
-            continue;
-        if (c != '.' || !i || leaf[i - 1] == '.')
-            return 0;
-    }
-    return n >= 5;
-}
-
-static void sha_hex(const unsigned char *data, size_t size, char sha[65]);
-
-static int ndis6_intent(Inf *in, Inf *written, Section *s, const char *header,
-                        char digest[65], int *ndis5)
-{
-    Run *r = in->run;
-    NetInstall net;
-    const char *why = NULL, *literal;
-    int w95 = r->os == W95;
-    digest[0] = 0;
-    *ndis5 = 0;
-    if (!in->net || r->x64 || (!w95 && r->os != W98SE && r->os != ME) ||
-        !ends(s->w9_image, ".sys"))
-        return 1;
-    memset(&net, 0, sizeof(net));
-    net.in = in;
-    net.leaf = s->w9_image;
-    net.loader = s->loader;
-    ndis6_install(written, section(written, header), &net, 0);
-    if (written->mem.failed)
-        return 0;
-    if (!net.image) {
-        if (net.ambiguous)
-            note(r, 1, "W25 the NDIS 5 miniport's buffer form cannot be told from its imports "
-                 "(record 0129); it is installed through the system's NDIS as written: ", s->name);
-        return 1;
-    }
-    literal = inf_literal(in, net.leaf);
-    if (!literal)
-        return 0;
-    if (s->w9_ambiguous || net.uncertain || (!net.ndis5 && net.ndis6_uncertain) || net.copies != 1)
-        why = "cannot resolve one service image and loader destination";
-    else if (net.shadowed)
-        why = net.ndis5 ? "existing INF entries conflict with the generated NDIS 5 adoption hook" :
-                          "existing INF entries conflict with the generated NDIS 6 binding";
-    else if (!safe_relative(net.leaf) ||
-             strlen(literal) + strlen("HKR,,NTMPDriver,,") > INF_LINE_9X ||
-             (w95 ? strlen(net.leaf) >= 64 : !route_b_leaf(net.leaf)))
-        why = "installed SYS leaf is outside the loader or SETUPX limits";
-    else if (net.kind != (net.ndis5 ? WK6_IMPORT_LEGACY : WK6_IMPORT_NDIS6) ||
-             (!w95 && net.image->size > 16UL * 1024 * 1024))
-        why = "image does not meet the route's PE import or size limits";
-    if (why) {
-        r->refusal = join(&r->mem, net.ndis5 ? "NDIS 5 " : "NDIS 6 ", why, ": ");
-        if (r->refusal)
-            r->refusal = join(&r->mem, r->refusal, s->name, "\r\n");
-        return 0;
-    }
-    if (net.ndis5) {
-        /* W25: WKN51R.SYS's adoption at the install (record 0148). */
-        *ndis5 = 1;
-        sha_hex(net.image->data, net.image->size, digest);
-        return 1;
-    }
-    in->ndis6 = 1;
-    if (!w95) {
-        net.image->route_b = 1;
-        sha_hex(net.image->data, net.image->size, digest);
-    }
-    return 1;
 }
 
 /* M1: two [DestinationDirs] values name one folder as SETUPX reads them:
@@ -5410,7 +4581,7 @@ static int rewrite_written_9x(Inf *in, Inf *e, Buffer *out, Map *renamed, int *r
 {
     Buffer tail = {0};
     Edit *edits = NULL;
-    Section *s, *t, *target, *page_files;
+    Section *s, *t, *target;
     Line *l;
     const char **fields, *key, *name, *text;
     size_t i, n, end;
@@ -5467,29 +4638,17 @@ static int rewrite_written_9x(Inf *in, Inf *e, Buffer *out, Map *renamed, int *r
             change(in, "W19", t, t->name, t->output, "short 9x section name");
         }
     }
-    page_files = section(in, "CopyFiles_NCPA32");
     for (t = e->first; t; t = t->next) {
         for (l = t->first; l; l = l->next) {
             if (!split(e, l))
                 return 0;
             key = l->key;
-            if (page_files && page_files->omitted_copy && starts(t->name, "SourceDisksFiles")) {
-                name = value(e, key);
-                if (listed(intel_page_dlls, COUNT(intel_page_dlls), name) &&
-                    !get(&in->requested, name)) {
-                    if (!edit_text(e, &edits, l->at, past_line(out, l->end), ""))
-                        return 0;
-                    continue;
-                }
-            }
             if (t->kind == DESTINATIONS && *key) {
                 name = value(e, key);
                 if (equal(name, "DefaultDestDir"))
                     continue;
                 target = section(e, name);
-                s = section(in, name);
-                if (prune_empty && ((target && empty_list(target)) ||
-                                    (!target && s && s->omitted_copy))) {
+                if (prune_empty && target && empty_list(target)) {
                     if (!edit_text(e, &edits, l->at, past_line(out, l->end), ""))
                         return 0;
                     continue;
@@ -5536,124 +4695,7 @@ static int rewrite_written_9x(Inf *in, Inf *e, Buffer *out, Map *renamed, int *r
     }
     return !e->mem.failed && !in->mem.failed && (!edits || apply_edits(out, edits, &tail));
 }
-
-#define W25_HOOK "HKR,Ndi,NdiInstaller,,\"WKN6ADPT.DLL,WkN6AdoptNdi\""
-
-/* W25 on a vendor 9x install section kept as written: the binding its own
- * AddReg closure writes (one leaf in DeviceVxDs and NTMPDriver), the one
- * copy of that leaf to directory 11, and, for an NT-form NDIS 5 miniport,
- * an added section on its AddReg line with the adoption hook and the
- * image's SHA-256, named under W19 and kept on the line by W20. A section
- * whose binding is not one leaf is left as written. */
-static int w25_kept(Inf *in, Buffer *out, Map *added)
-{
-    Run *r = in->run;
-    Inf e;
-    Edit *edits = NULL;
-    Buffer tail = {0};
-    Section *s, *t;
-    NetInstall net;
-    Line *l;
-    const char *header, *name, *why, *leaf, *text, *entry, **fields;
-    char digest[65];
-    size_t i;
-    int ok = 0, reserved = 0;
-    if (!parse_written(in, &e, out->s, out->n))
-        goto done;
-    for (s = in->first; s; s = s->next) {
-        if (!s->install_role || !s->used || !s->output || s->loader || s->kind != OTHER)
-            continue;
-        header = header_name(in, s->output);
-        t = header ? section(&e, header) : NULL;
-        if (!t)
-            continue;
-        memset(&net, 0, sizeof(net));
-        net.in = in;
-        net.kept = net.collect = 1;
-        ndis6_install(&e, t, &net, 0);
-        if (e.mem.failed)
-            goto done;
-        if (!net.leaf || net.uncertain || !net.ndis_loader || !net.vxds)
-            continue;
-        leaf = net.leaf;
-        memset(&net, 0, sizeof(net));
-        net.in = in;
-        net.kept = 1;
-        net.leaf = leaf;
-        ndis6_install(&e, t, &net, 0);
-        if (e.mem.failed)
-            goto done;
-        if (!net.ndis5) {
-            if (net.ambiguous)
-                note(r, 1, "W25 the NDIS 5 miniport's buffer form cannot be told from its imports "
-                     "(record 0129); it is installed through the system's NDIS as written: ", s->name);
-            continue;
-        }
-        why = NULL;
-        if (net.uncertain || net.copies != 1)
-            why = "cannot resolve one miniport image and loader destination";
-        else if (net.shadowed)
-            why = "existing INF entries conflict with the generated NDIS 5 adoption hook";
-        else if (!safe_relative(leaf) || !route_b_leaf(leaf))
-            why = "installed SYS leaf is outside the loader or SETUPX limits";
-        else if (net.kind != WK6_IMPORT_LEGACY || net.image->size > 16UL * 1024 * 1024)
-            why = "image does not meet the route's PE import or size limits";
-        if (why) {
-            r->refusal = join(&r->mem, "NDIS 5 ", why, ": ");
-            if (r->refusal)
-                r->refusal = join(&r->mem, r->refusal, s->name, "\r\n");
-            goto done;
-        }
-        if (!reserved) {
-            if (!reserve_written(in, &e, &reserved))
-                goto done;
-        }
-        sha_hex(net.image->data, net.image->size, digest);
-        name = added_name(in, s->output, ".INFCONV.W25");
-        if (!name || !add_name(in, added, name, 1, header, "AddReg"))
-            goto done;
-        in->current = NULL;
-        l = lookup(&e, t, "AddReg");
-        if (l) {
-            fields = allocate(&e.mem, (l->count + 1) * sizeof(*fields));
-            if (!fields)
-                goto done;
-            for (i = 0; i < l->count; ++i)
-                fields[i] = l->fields[i];
-            fields[i] = name;
-            text = with_fields(&e, l->key, fields, l->count + 1);
-            if (!text || !edit_text(&e, &edits, l->at, l->end, text))
-                goto done;
-            change(in, "W25", s, l->raw, text, "adoption hook for an NT-form NDIS 5 miniport");
-        } else {
-            text = join(&e.mem, "AddReg = ", name, "\r\n");
-            if (!text || !edit_text(&e, &edits, past_line(out, t->header_end),
-                                    past_line(out, t->header_end), text))
-                goto done;
-            change(in, "W25", s, NULL, join(&in->mem, "AddReg = ", "", name),
-                   "adoption hook for an NT-form NDIS 5 miniport");
-        }
-        add(&tail, "\r\n[");
-        add(&tail, name);
-        line(&tail, "]");
-        line(&tail, W25_HOOK);
-        change(in, "W25", s, NULL, W25_HOOK, "NDIS 5 NetDi installer: adoption through WKN51R.SYS");
-        entry = join(&in->mem, "HKR,Ndi,WkN51Adopt,,\"", digest, "\"");
-        if (!entry)
-            goto done;
-        line(&tail, entry);
-        change(in, "W25", s, NULL, entry, "selected miniport SHA-256");
-    }
-    ok = (!edits && !tail.n) || apply_edits(out, edits, &tail);
-done:
-    if (!ok && !r->refusal)
-        in->mem.failed = 1;
-    free_arena(&e.mem);
-    free(tail.s);
-    return ok;
-}
-
-/* W9, W19 and W20 on 9x, on OUT, the converted INF (above). */
+/* Resolve loader marks and SETUPX section and line limits on the written INF. */
 static int settle_9x(Inf *in, Buffer *out)
 {
     Run *r = in->run;
@@ -5663,12 +4705,11 @@ static int settle_9x(Inf *in, Buffer *out)
     Section *s, *t;
     Line *l;
     Edit *edits = NULL;
-    const char **names = NULL, *ndi, *header, *install;
+    const char **names = NULL, *header, *install;
     unsigned long *uses = NULL;
-    char digest[65];
     struct Later *k;
     size_t i;
-    int ok = 0, reserved = 0, ndis5;
+    int ok = 0, reserved = 0;
     memset(&e, 0, sizeof(e));
     if (in->marks) {
         /* W9: each loader section is named clear of every name the INF given
@@ -5686,13 +4727,8 @@ static int settle_9x(Inf *in, Buffer *out)
             i = (size_t)strtoul(s->loader + 1, NULL, 10);
             install = header_name(in, s->output);
             names[i] = install ? added_name(in, s->output, ".INFCONV.Reg") : NULL;
-            ndi = names[i] && in->net && r->os != W95 && s->ethernet ?
-                  added_name(in, s->output, ".INFCONV.Ndi") : NULL;
-            if (!names[i] || (in->net && r->os != W95 && s->ethernet && !ndi) ||
-                !add_name(in, &added, names[i], 0, install, "AddReg") ||
-                (ndi && !add_name(in, &added, ndi, 3, names[i], "")) ||
-                !ndis6_intent(in, &e, s, install, digest, &ndis5) ||
-                !w9_loader(in, s, names[i], ndi, *digest ? digest : NULL, ndis5, &tail))
+            if (!names[i] || !add_name(in, &added, names[i], 0, install, "AddReg") ||
+                !w9_loader(in, s, names[i], &tail))
                 goto done;
         }
         if (!unmark(in, &text, out->s, out->n, names, uses))
@@ -5719,10 +4755,6 @@ static int settle_9x(Inf *in, Buffer *out)
         free_arena(&e.mem);
         reserved = 0;
     }
-    /* W25 on 98 SE and Me: a kept vendor 9x install section whose miniport
-     * is an NT-form NDIS 5 image gets the adoption hook (record 0148). */
-    if (in->net && !r->x64 && (r->os == W98SE || r->os == ME) && !w25_kept(in, out, &added))
-        goto done;
     /* W20: the long item lines of the install sections, as written. */
     if (!parse_written(in, &e, out->s, out->n))
         goto done;
@@ -5773,12 +4805,6 @@ static int settle_9x(Inf *in, Buffer *out)
         for (l = t->first; l; l = l->next) {
             if (!split(&e, l))
                 goto done;
-            if (in->ndis6 && (strlen(t->name) > SECTION_NAME_9X ||
-                              strlen(l->raw) > INF_LINE_9X)) {
-                r->refusal = "NDIS 6 converted INF exceeds the SETUPX line or section name limit."
-                             SETUPX_DEVICE_ADVICE;
-                goto done;
-            }
             if (strlen(l->raw) > INF_LINE_9X && memchr(out->s + l->at, '\n', l->end - l->at)) {
                 char number[24];
                 sprintf(number, "%lu", l->number);
@@ -5853,881 +4879,13 @@ static void sha_hex(const unsigned char *data, size_t size, char sha[65])
     sha[64] = 0;
 }
 
-typedef struct {
-    Section *service, *event;
-    Line *binary, *type, *start, *reg, *event_reg;
-    const char *old_service, *old_image, *source_image, *name, *leaf;
-    const char *loader;
-    Map vendor_lists;
-    int different_events, event_rows, owned_event;
-} Wkn6Binding;
-
-static const char *resolved(Inf *in, const Line *l, size_t i)
-{
-    return value(in, field(l, i));
-}
-
-static int wkn6_edit(Inf *in, Section *s, Line *l, const char *text)
-{
-    if (!text)
-        return 0;
-    in->current = l;
-    change(in, "WKN6", s, l->raw, text, "loader binding");
-    l->raw = text;
-    l->fields = NULL;
-    return split(in, l);
-}
-
-static int wkn6_append(Inf *in, Section *s, const char *text)
-{
-    Line *l = allocate(&in->mem, sizeof(*l));
-    if (!l || !text)
-        return 0;
-    memset(l, 0, sizeof(*l));
-    l->raw = text;
-    *s->last = l;
-    s->last = &l->next;
-    return 1;
-}
-
-/* Keep one copy only when each definition matches the first, including
- * line order and count. Multiple rows within one definition stay intact. */
-static int wkn6_fold_section(Inf *in, Section *s)
-{
-    SectionBoundary *first = s->boundary, *b;
-    Line **end = s->last, **a, **c;
-    size_t i;
-    if (!first || s->kind == MODELS || s->kind == MANUFACTURER || s->kind == STRINGS)
-        return 1;
-    while (first->previous)
-        first = first->previous;
-    for (b = s->boundary; b; b = b->previous) {
-        a = &s->first;
-        c = b->start;
-        while (a != first->start && c != end) {
-            if (!split(in, *a) || !split(in, *c))
-                return 0;
-            if (!equal((*a)->key, (*c)->key) || (*a)->count != (*c)->count ||
-                (!*(*a)->key && ((*a)->raw[0] == '=') != ((*c)->raw[0] == '=')))
-                return 1;
-            for (i = 0; i < (*a)->count; ++i)
-                if (strcmp(field(*a, i), field(*c, i)))
-                    return 1;
-            a = &(*a)->next;
-            c = &(*c)->next;
-        }
-        if (a != first->start || c != end)
-            return 1;
-        end = b->start;
-    }
-    s->last = first->start;
-    *s->last = NULL;
-    s->repeated = 0;
-    /* A lookup before binding may have indexed a discarded line. */
-    memset(&s->keys, 0, sizeof(s->keys));
-    return 1;
-}
-
-/* Use the same case-insensitive, token-resolved keys Setup uses, while
- * rejecting duplicate rows whose effective value might differ. */
-static int wkn6_row(Inf *in, Section *s, const char *key, Line **row)
-{
-    Line *l;
-    *row = NULL;
-    for (l = s ? s->first : NULL; l; l = l->next) {
-        if (!split(in, l))
-            return 0;
-        if (equal(value(in, l->key), key)) {
-            if (*row || s->repeated)
-                return wkn6_refuse(in, "WKN6 ambiguous key: ", key);
-            *row = l;
-        }
-    }
-    return 1;
-}
-
-static int wkn6_number(const char *text, unsigned long *n)
-{
-    unsigned long base = 10, number = 0, digit;
-    const char *hex = starts(text, "0x");
-    if (hex) {
-        base = 16;
-        text = hex;
-    }
-    if (!*text)
-        return 0;
-    for (; *text; ++text) {
-        if (*text >= '0' && *text <= '9')
-            digit = (unsigned long)(*text - '0');
-        else if (*text >= 'a' && *text <= 'f')
-            digit = (unsigned long)(*text - 'a' + 10);
-        else if (*text >= 'A' && *text <= 'F')
-            digit = (unsigned long)(*text - 'A' + 10);
-        else
-            return 0;
-        if (digit >= base || number > (0xffffffffUL - digit) / base)
-            return 0;
-        number = number * base + digit;
-    }
-    *n = number;
-    return 1;
-}
-
-/* The associated-service bit and service-install field are the NT
- * AddService form used by the reference INFs in record 0089, section 3. */
-static int wkn6_service(Inf *in, Wkn6Binding *b, Section *root)
-{
-    Section *s = decorated(in, root->name, ".Services"), *install, *found = NULL;
-    Section *event = NULL;
-    Line *l, *group;
-    const char *service = NULL, *binary, *leaf;
-    unsigned long flags, type, start;
-    if (!s || s->repeated)
-        return wkn6_refuse(in, "WKN6 missing or repeated .Services section: ", root->name);
-    for (l = s->first; l; l = l->next) {
-        if (!split(in, l))
-            return 0;
-        if (!equal(l->key, "AddService"))
-            continue;
-        flags = 0;
-        if (*resolved(in, l, 1) && !wkn6_number(resolved(in, l, 1), &flags))
-            return wkn6_refuse(in, "WKN6 invalid AddService flags: ", l->raw);
-        if (!(flags & 2))
-            continue;
-        service = resolved(in, l, 0);
-        install = section(in, resolved(in, l, 2));
-        if (found || !install || install->repeated || !*service ||
-            !safe_relative(service) || basename_of(service) != service ||
-            strchr(service, '%') || strchr(service, ',') ||
-            equal(service, "WKN6") || wkn6_reserved(service) ||
-            (b->service && (install != b->service || !equal(b->old_service, service))))
-            return wkn6_refuse(in, "WKN6 ambiguous or unsupported associated service: ", l->raw);
-        found = install;
-        /* XP DDK, INF AddService Directive: the log defaults to System
-         * and the source to the service name. Uninstall only checks that source. */
-        if ((!*resolved(in, l, 4) || equal(resolved(in, l, 4), "System")) &&
-            !*resolved(in, l, 5))
-            event = section(in, resolved(in, l, 3));
-    }
-    if (!found)
-        return wkn6_refuse(in, "WKN6 no associated service: ", s->name);
-    if (b->service) {
-        if (b->event != event)
-            b->different_events = 1;
-        return 1;
-    }
-    b->service = found;
-    b->event = event;
-    b->old_service = service;
-    if (!wkn6_row(in, found, "ServiceBinary", &b->binary) ||
-        !wkn6_row(in, found, "ServiceType", &b->type) ||
-        !wkn6_row(in, found, "StartType", &b->start) ||
-        !wkn6_row(in, found, "LoadOrderGroup", &group) ||
-        !wkn6_row(in, found, "AddReg", &b->reg))
-        return 0;
-    binary = b->binary ? resolved(in, b->binary, 0) : "";
-    leaf = starts(binary, "%12%");
-    if (!b->binary || b->binary->count != 1 || !leaf || !separator(*leaf) ||
-        !*++leaf || basename_of(leaf) != leaf || !safe_relative(leaf) ||
-        strchr(leaf, '%') || !ends(leaf, ".sys") || wkn6_reserved(leaf) ||
-        !b->type || b->type->count != 1 || !wkn6_number(resolved(in, b->type, 0), &type) ||
-        type != 1 || !b->start || b->start->count != 1 ||
-        !wkn6_number(resolved(in, b->start, 0), &start) || start > 4 ||
-        !group || group->count != 1 || !*resolved(in, group, 0))
-        return wkn6_refuse(in, "WKN6 needs a kernel service with a drivers-directory image and load-order group: ",
-                          found->name);
-    b->old_image = b->source_image = leaf;
-    return 1;
-}
-
-static int wkn6_read_loader(Inf *in)
-{
-    Run *r = in->run;
-    const unsigned char *data;
-    size_t size;
-    Pe pe;
-    int rc;
-    if (!r->running)
-        return wkn6_refuse(in, "WKN6 converts on the system the adapter is for: "
-                          "run the converter on that system after installing NDIS 6.20 (Windows 7) "
-                          "from DESKTOP\\WPA\\SETUP.EXE: ", in->inf);
-    if (r->wkn6_loader)
-        return 1;
-    rc = r->io->driver ? r->io->driver(r->io->context, WKN6_BINARY, &data, &size) : 0;
-    if (rc == 0)
-        return wkn6_refuse(in, "WKN6 needs this system's WKN6.SYS: install NDIS 6.20 (Windows 7) "
-                          "from DESKTOP\\WPA\\SETUP.EXE first, then convert: ", in->inf);
-    if (rc != 1)
-        return wkn6_refuse(in, "WKN6 cannot read this system's WKN6.SYS: ", in->inf);
-    if (!pe_open(&pe, data, size) || !pe.x64 != !r->x64 ||
-        pe.machine != (r->x64 ? 0x8664U : 0x14cU)) {
-        r->io->release(r->io->context, data);
-        return wkn6_refuse(in, r->x64 ? "WKN6 this system's WKN6.SYS is not an x64 loader: " :
-                                       "WKN6 this system's WKN6.SYS is not an x86 loader: ", in->inf);
-    }
-    r->wkn6_loader = data;
-    r->wkn6_loader_size = size;
-    sha_hex(data, size, r->wkn6_loader_sha);
-    return 1;
-}
-
-/* Windows loads one image file per service. Give each package a loader
- * copy beside its renamed vendor image (record 0117, question 916). */
-static int wkn6_loader_media(Inf *in, Wkn6Binding *b, const char *diskpath, const char *subdir)
-{
-    static const char digits[] = "0123456789ABCDEFGHIJKLMNOPQRSTUV";
-    Run *r = in->run;
-    unsigned char digest[32];
-    unsigned long bits;
-    char leaf[] = "W6000000.SYS";
-    const char *output, *path;
-    File *file;
-    size_t i;
-    int rc;
-    WkSha256(b->name, strlen(b->name), digest);
-    bits = (unsigned long)digest[0] << 22 | (unsigned long)digest[1] << 14 |
-           (unsigned long)digest[2] << 6 | (unsigned long)digest[3] >> 2;
-    for (i = 8; i > 2; bits >>= 5)
-        leaf[--i] = digits[bits & 31];
-    if (r->io->image_user) {
-        rc = r->io->driver(r->io->context, leaf, NULL, NULL);
-        if (rc < 0)
-            return wkn6_refuse(in, "WKN6 cannot check this system's loader copy: ", leaf);
-        if (rc == 1) {
-            rc = r->io->image_user(r->io->context, leaf, b->name);
-            if (rc < 0)
-                return wkn6_refuse(in, "WKN6 cannot read this system's services: ", leaf);
-            if (rc == 1)
-                return wkn6_refuse(in, "WKN6 loader copy name is already used by another service on this system: ",
-                                  leaf);
-        }
-    }
-    b->loader = slice(&in->mem, leaf, sizeof(leaf) - 1);
-    output = media_path(in, diskpath, subdir, leaf);
-    path = output ? join(&in->mem, r->input, "/", output) : NULL;
-    if (!b->loader || !path || section(in, leaf) || r->io->exists(r->io->context, path) != 0 ||
-        get(&r->files, output) || get(&r->modules, leaf) ||
-        !(file = add_file(r, output, r->wkn6_loader, r->wkn6_loader_size, 1)))
-        return wkn6_refuse(in, "WKN6 loader copy name collision: ", leaf);
-    logv(r, "file", WKN6_BINARY, " -> ", output, " (WKN6 loader copy)", (char *)NULL);
-    return put(&in->mem, &in->requested, b->loader, file);
-}
-
-static int wkn6_media(Inf *in, Wkn6Binding *b, const char *inf_sha)
-{
-    Run *r = in->run;
-    Line *file = NULL, *disk = NULL, *row;
-    size_t i, size;
-    const char *id, *diskpath, *subdir, *input, *output, *path, *tagpath;
-    const unsigned char *data;
-    char sha[65], service[sizeof(WKN6_PREFIX) + 49];
-    File *media;
-    Pe pe;
-    unsigned long flags;
-    int cabinet;
-    /* P2 gives each decorated row precedence. Check both sections for
-     * duplicate keys before using the effective media mapping. */
-    for (i = 0; i < 2; ++i) {
-        if (!wkn6_row(in, in->sources[i], b->source_image, &row))
-            return 0;
-        if (!file)
-            file = row;
-    }
-    if (!file)
-        return wkn6_refuse(in, "WKN6 no SourceDisksFiles entry: ", b->source_image);
-    id = resolved(in, file, 0);
-    for (i = 0; i < 2; ++i) {
-        if (!wkn6_row(in, in->names[i], id, &row))
-            return 0;
-        if (!disk)
-            disk = row;
-    }
-    if (!disk || !*id)
-        return wkn6_refuse(in, "WKN6 no source disk: ", id);
-    /* XP DDK, INF SourceDisksNames Section: 0x10 forces cabinet media
-     * even with a loose file present. Server 2003 (5.2) follows the same rule. */
-    if ((r->os == XP || r->os == WS03) &&
-        wkn6_number(resolved(in, disk, 4), &flags) && flags == 0x10)
-        return wkn6_refuse(in, "WKN6 needs a loose vendor image: ", b->source_image);
-    diskpath = resolved(in, disk, 3);
-    subdir = resolved(in, file, 1);
-    input = media_path(in, diskpath, subdir, b->source_image);
-    in->wkn6_probe = 1;
-    cabinet = tag_cabinet(in, disk, diskpath, &tagpath);
-    in->wkn6_probe = 0;
-    if (!input || get(&r->files, input) || cabinet != 0 ||
-        read_inside(r, &in->mem, input, &data, &size) != 1)
-        return wkn6_refuse(in, "WKN6 needs a loose vendor image: ", b->source_image);
-    r->ndis6_import = 0;
-    if (!pe_open(&pe, data, size) || !pe.x64 != !r->x64 ||
-        pe.machine != (r->x64 ? 0x8664U : 0x14cU) ||
-        !pe_imports(r, &pe, NULL) || !r->ndis6_import) {
-        r->io->release(r->io->context, data);
-        return wkn6_refuse(in, r->x64 ?
-                          "WKN6 needs PE32+ x64 with ndis.sys!NdisMRegisterMiniportDriver: " :
-                          "WKN6 needs PE32 x86 with ndis.sys!NdisMRegisterMiniportDriver: ",
-                          b->source_image);
-    }
-    if (!wkn6_read_loader(in)) {
-        r->io->release(r->io->context, data);
-        return 0;
-    }
-    /* The image and INF hashes keep the name stable for the same package
-     * and separate it from other images and INFs. */
-    sha_hex(data, size, sha);
-    sprintf(service, WKN6_PREFIX "%.32s_%.16s", sha, inf_sha);
-    b->name = slice(&in->mem, service, strlen(service));
-    b->leaf = join(&in->mem, service, "", ".sys");
-    output = b->leaf ? media_path(in, diskpath, subdir, b->leaf) : NULL;
-    path = output ? join(&in->mem, r->input, "/", output) : NULL;
-    if (!path || !b->name || section(in, b->name) || section(in, b->leaf) ||
-        r->io->exists(r->io->context, path) != 0 ||
-        get(&r->files, output) || get(&r->modules, b->leaf) ||
-        !(media = add_file(r, output, data, size, 1))) {
-        r->io->release(r->io->context, data);
-        return wkn6_refuse(in, "WKN6 vendor image name collision: ", b->leaf ? b->leaf : b->source_image);
-    }
-    logv(r, "file", input, " -> ", output, " (WKN6 vendor image)", (char *)NULL);
-    return put(&in->mem, &in->requested, b->leaf, media) &&
-           put(&r->mem, &r->renamed, slice(&r->mem, input, strlen(input)), r) &&
-           wkn6_loader_media(in, b, diskpath, subdir);
-}
-
-static int wkn6_external_needs(Inf *in, Section *s, const char *need)
-{
-    const char *file = external_need_inf(need);
-    Line *l;
-    size_t i;
-    /* Use the existing system-INF rules where the association is known.
-     * Other external pairs retain the ordinary W7 warning. With no
-     * remaining Include, a missing Needs can only be an unresolved local
-     * section. */
-    if (file)
-        return includes(in, s, file);
-    if (starts(need, "VWiFiBus.") && includes(in, s, "netvwifibus.inf"))
-        return 0;
-    for (l = s->first; l; l = l->next) {
-        if (!split(in, l))
-            return 0;
-        if (equal(l->key, "Include"))
-            for (i = 0; i < l->count; ++i) {
-                const char *name = resolved(in, l, i);
-                if (*name && !equal(name, in->inf) && !equal(name, "netvwifibus.inf"))
-                    return 1;
-            }
-    }
-    return 0;
-}
-
-static int wkn6_follow(Inf *in, const char *name, int kind)
-{
-    Section *target = section(in, name);
-    if (!target || target->model_declared || !matching_section(in, name) ||
-        (target->kind != OTHER && target->kind != kind) ||
-        (kind != OTHER && target->wkn6_directives))
-        return wkn6_refuse(in, "WKN6 missing or incompatible section: ", name);
-    if (kind == OTHER)
-        target->wkn6_directives = 1;
-    enqueue(in, target, kind);
-    return 1;
-}
-
-/* Discover the selected install closure before editing any references.
- * A section's kind determines how its positional fields are interpreted. */
-static int wkn6_closure(Inf *in)
-{
-    Section *s;
-    Line *l;
-    size_t i;
-    const char *name;
-    for (s = in->queue; s; s = s->queued) {
-        if (s->kind != MODELS && s->kind != MANUFACTURER && s->kind != STRINGS && s->repeated)
-            return wkn6_refuse(in, "WKN6 repeated section in install closure: ", s->name);
-        if (s->kind != OTHER)
-            continue;
-        for (l = s->first; l; l = l->next) {
-            if (!split(in, l))
-                return 0;
-            if (equal(l->key, "RenFiles") || equal(l->key, "DelFiles") ||
-                equal(l->key, "DelService") ||
-                equal(l->key, "CopyINF") || equal(l->key, "UmdfService"))
-                return wkn6_refuse(in, "WKN6 unsupported install directive: ", l->raw);
-            if (equal(l->key, "Needs") || equal(l->key, "CopyFiles") ||
-                equal(l->key, "AddReg") || equal(l->key, "DelReg")) {
-                for (i = 0; i < l->count; ++i) {
-                    name = equal(l->key, "CopyFiles") ? copy_item(in, field(l, i)) :
-                           resolved(in, l, i);
-                    if (!*name)
-                        continue;
-                    if (equal(l->key, "Needs") && !section(in, name) &&
-                        wkn6_external_needs(in, s, name))
-                        continue;
-                    if (equal(l->key, "CopyFiles") && *name == '@')
-                        continue;
-                    if (!wkn6_follow(in, name, equal(l->key, "CopyFiles") ? COPYLIST :
-                                    equal(l->key, "AddReg") ? ADDREG :
-                                    equal(l->key, "DelReg") ? DELREG : OTHER))
-                        return 0;
-                }
-            } else if (equal(l->key, "AddService")) {
-                if (!wkn6_follow(in, resolved(in, l, 2), OTHER) ||
-                    (*resolved(in, l, 3) && !wkn6_follow(in, resolved(in, l, 3), OTHER)))
-                    return 0;
-            } else if (equal(l->key, "KmdfService") && !wkn6_keeps_kmdf(in->run)) {
-                continue;
-            } else if (equal(l->key, "KmdfService")) {
-                const char *wdf = resolved(in, l, 1);
-                Line *version;
-                if (!wkn6_follow(in, wdf, OTHER) ||
-                    !wkn6_row(in, section(in, wdf), "KmdfLibraryVersion", &version))
-                    return 0;
-                if (!version || version->count != 1 || !*resolved(in, version, 0))
-                    return wkn6_refuse(in, "WKN6 missing KMDF library version: ", wdf);
-            } else if (equal(l->key, "Include")) {
-                for (i = 0; i < l->count; ++i) {
-                    const char *path;
-                    name = resolved(in, l, i);
-                    if (!*name || equal(name, in->inf))
-                        continue;
-                    path = safe_relative(name) && basename_of(name) == name ?
-                           join(&in->mem, in->run->input, "/", name) : NULL;
-                    if (!path || in->run->io->exists(in->run->io->context, path) != 0)
-                        return wkn6_refuse(in, "WKN6 unsupported package-local Include: ", name);
-                }
-            } else if (!drop_rule(in, s, l)) {
-                follow(in, s, l);
-            }
-        }
-    }
-    return 1;
-}
-
-static int wkn6_copy_dir(Inf *in, const char *key)
-{
-    Section *dirs = section(in, "DestinationDirs");
-    Line *l;
-    unsigned long dir;
-    return wkn6_row(in, dirs, key, &l) &&
-           (l || wkn6_row(in, dirs, "DefaultDestDir", &l)) &&
-           l && wkn6_number(resolved(in, l, 0), &dir) && dir == 12 &&
-           !*resolved(in, l, 1);
-}
-
-static int wkn6_copy_list(Inf *in, Wkn6Binding *b, Section *s)
-{
-    Line *l;
-    Line *vendor = NULL;
-    unsigned long flags;
-    for (l = s->first; l; l = l->next) {
-        const char *dest, *src;
-        if (!split(in, l))
-            return 0;
-        dest = resolved(in, l, 0);
-        src = resolved(in, l, 1);
-        if (*l->key || !*dest || !safe_relative(dest) || basename_of(dest) != dest ||
-            (*src && (!safe_relative(src) || basename_of(src) != src)) ||
-            wkn6_reserved(dest) || wkn6_reserved(src))
-            return wkn6_refuse(in, "WKN6 unsupported or reserved CopyFiles entry: ", l->raw);
-        if (!equal(dest, b->old_image)) {
-            if (equal(src, b->old_image))
-                return wkn6_refuse(in, "WKN6 unexpected destination for vendor image: ", l->raw);
-            continue;
-        }
-        if (vendor || *resolved(in, l, 2) || l->count > 5 ||
-            (*field(l, 1) && !*src) ||
-            (l->count == 5 && (*resolved(in, l, 3) ||
-                               !wkn6_number(resolved(in, l, 4), &flags))) ||
-            (l->count == 4 && *field(l, 3) && !wkn6_number(resolved(in, l, 3), &flags)) ||
-            !wkn6_copy_dir(in, s->name))
-            return wkn6_refuse(in, "WKN6 ambiguous or unsupported vendor copy row: ", l->raw);
-        if (!*src)
-            src = dest;
-        if (!ends(src, ".sys") || strchr(src, '%') ||
-            (b->vendor_lists.count && !equal(src, b->source_image)))
-            return wkn6_refuse(in, "WKN6 conflicting vendor copy source: ", l->raw);
-        b->source_image = src;
-        vendor = l;
-    }
-    return !vendor || put(&in->mem, &b->vendor_lists, s->name, vendor);
-}
-
-static int wkn6_rename_copy(Inf *in, Wkn6Binding *b, Section *s, Line *l)
-{
-    const char *fields[4];
-    fields[0] = b->leaf;
-    fields[1] = *field(l, 1) ? b->leaf : "";
-    fields[2] = field(l, 2);
-    /* Some vendor rename rows leave an extra empty field before the flags.
-     * XP's copy row places the flags in field four. */
-    fields[3] = field(l, l->count == 5 ? 4 : 3);
-    return wkn6_edit(in, s, l, with_fields(in, "", fields, l->count == 5 ? 4 : l->count)) &&
-           wkn6_append(in, s, b->loader);
-}
-
-static int wkn6_copy_directive(Inf *in, Wkn6Binding *b, Section *s, Line *l, size_t *copies)
-{
-    const char *name, *file, **fields;
-    size_t i;
-    int changed = 0;
-    fields = allocate(&in->mem, (l->count + 1) * sizeof(*fields));
-    if (!fields)
-        return 0;
-    for (i = 0; i < l->count; ++i) {
-        fields[i] = field(l, i);
-        name = copy_item(in, fields[i]);
-        if (*name != '@') {
-            if (get(&b->vendor_lists, name))
-                ++*copies;
-            continue;
-        }
-        file = name + 1;
-        if (!*file || !safe_relative(file) || basename_of(file) != file || wkn6_reserved(file))
-            return wkn6_refuse(in, "WKN6 unsupported or reserved direct copy: ", name);
-        if (!equal(file, b->old_image)) {
-            if (equal(file, b->source_image))
-                return wkn6_refuse(in, "WKN6 vendor source has another copy destination: ", name);
-            continue;
-        }
-        if (!s->install_role || !equal(b->source_image, b->old_image) ||
-            !wkn6_copy_dir(in, "DefaultDestDir"))
-            return wkn6_refuse(in, "WKN6 direct vendor copy must install in directory 12: ", s->name);
-        fields[i] = join(&in->mem, "@", "", b->leaf);
-        if (!fields[i])
-            return 0;
-        ++*copies;
-        changed = 1;
-    }
-    if (!changed)
-        return 1;
-    fields[l->count] = join(&in->mem, "@", "", b->loader);
-    return fields[l->count] &&
-           wkn6_edit(in, s, l, with_fields(in, l->key, fields, l->count + 1));
-}
-
-static int wkn6_service_setting(const char *entry)
-{
-    return equal(entry, "ImagePath") || equal(entry, "Start") ||
-           equal(entry, "Type") || equal(entry, "Group");
-}
-
-/* XP reads EventMessageFile as a semicolon-separated list of modules. */
-static int wkn6_event_message(Inf *in, Wkn6Binding *b, Section *s, Line *l, const char *data)
-{
-    static const char drivers[] = "%SystemRoot%\\System32\\drivers\\";
-    static const char messages[] = "%SystemRoot%\\System32\\netevent.dll;";
-    const char *part, *leaf, *end, *text;
-    Buffer out = {0};
-    int changed = 0;
-    size_t i;
-    Line *reg = b->event_reg;
-    unsigned long flags;
-    int event = 0;
-    for (i = 0; reg && i < reg->count; ++i)
-        if (equal(resolved(in, reg, i), s->name))
-            event = 1;
-    if (event)
-        ++b->event_rows;
-    if (l->count != 5 || !wkn6_number(resolved(in, l, 3), &flags) || flags != 0x20000)
-        return 1;
-    for (part = data; *part; part = *end ? end + 1 : end) {
-        for (end = part; *end && *end != ';' && *end != ','; ++end)
-            ;
-        leaf = starts(part, drivers);
-        if (leaf && leaf < end &&
-            (starts(leaf, b->old_image) == end || starts(leaf, b->source_image) == end)) {
-            append(&out, part, (size_t)(leaf - part));
-            add(&out, b->leaf);
-            changed = 1;
-        } else {
-            append(&out, part, (size_t)(end - part));
-        }
-        if (*end)
-            add(&out, ";");
-    }
-    text = changed && !out.failed ? inf_literal(in, out.s) : NULL;
-    if (event && text) {
-        part = starts(out.s, messages);
-        leaf = starts(part ? part : out.s, drivers);
-        if (leaf && equal(leaf, b->leaf))
-            b->owned_event = part ? 2 : 1;
-    }
-    free(out.s);
-    return !changed || (text && wkn6_edit(in, s, l, field_replace(in, l, 4, text)));
-}
-
-/* An AddReg data field can contain a list of module paths. */
-static int wkn6_image_reference(const Wkn6Binding *b, const char *data)
-{
-    const char *end, *leaf, *p;
-    while (*data) {
-        while (whitespace(*data))
-            ++data;
-        leaf = data;
-        for (end = data; *end && *end != ',' && *end != ';'; ++end)
-            if (separator(*end))
-                leaf = end + 1;
-        p = end;
-        while (p > leaf && whitespace(p[-1]))
-            --p;
-        if (starts(leaf, b->old_image) == p || starts(leaf, b->source_image) == p)
-            return 1;
-        data = *end ? end + 1 : end;
-    }
-    return 0;
-}
-
-static int wkn6_registry(Inf *in, Wkn6Binding *b, Section *s, Line *l)
-{
-    const char *root = resolved(in, l, 0), *key = resolved(in, l, 1);
-    const char *entry = resolved(in, l, 2), *data = resolved(in, l, 4);
-    const char *services = starts(key, "SYSTEM\\CurrentControlSet\\Services\\");
-    const char *tail, *replacement;
-    size_t i;
-    const char **fields;
-    int changed = 0;
-    if (b->reg && equal(root, "HKR") && !*key && wkn6_service_setting(entry))
-        for (i = 0; i < b->reg->count; ++i)
-            if (equal(resolved(in, b->reg, i), s->name))
-                return wkn6_refuse(in, "WKN6 registry override of service configuration: ", l->raw);
-    if (equal(entry, "WkNdis6Image") || equal(entry, "WkNdis6Conversion") ||
-        equal(entry, "WkNdis6Event") || equal(entry, "WkNdis6Loader") ||
-        equal(entry, "WkNdis6LoaderSha256"))
-        return wkn6_refuse(in, "WKN6 existing loader parameter: ", l->raw);
-    if (equal(root, "HKR") && equal(key, "Ndi") && equal(entry, "Service")) {
-        unsigned long flags = 0;
-        const char *f = resolved(in, l, 3);
-        if (l->count != 5 || !equal(data, b->old_service) ||
-            (*f && (!wkn6_number(f, &flags) || flags != 0)))
-            return wkn6_refuse(in, "WKN6 conflicting Ndi service: ", l->raw);
-        replacement = join(&in->mem, "\"", b->name, "\"");
-        return replacement && wkn6_edit(in, s, l, field_replace(in, l, 4, replacement));
-    }
-    if (equal(root, "HKR") && equal(key, "Ndi") && equal(entry, "CoServices")) {
-        fields = allocate(&in->mem, l->count * sizeof(*fields));
-        if (!fields)
-            return 0;
-        for (i = 0; i < l->count; ++i) {
-            fields[i] = field(l, i);
-            if (i >= 4 && equal(resolved(in, l, i), b->old_service)) {
-                fields[i] = inf_literal(in, b->name);
-                if (!fields[i])
-                    return 0;
-                changed = 1;
-            }
-        }
-        return !changed || wkn6_edit(in, s, l, with_fields(in, "", fields, l->count));
-    }
-    if (equal(root, "HKLM") && services) {
-        if (starts(services, WKN6_PREFIX) || within("WKN6", services))
-            return wkn6_refuse(in, "WKN6 reserved registry service: ", l->raw);
-        tail = starts(services, b->old_service);
-        if (tail && (!*tail || *tail == '\\')) {
-            if (!*tail && wkn6_service_setting(entry))
-                return wkn6_refuse(in, "WKN6 registry override of service configuration: ", l->raw);
-            replacement = join(&in->mem, "SYSTEM\\CurrentControlSet\\Services\\", b->name, tail);
-            if (replacement)
-                replacement = inf_literal(in, replacement);
-            if (!replacement || !wkn6_edit(in, s, l, field_replace(in, l, 1, replacement)))
-                return 0;
-        }
-    }
-    if (equal(root, "HKR") && !*key && equal(entry, "EventMessageFile")) {
-        if (!wkn6_event_message(in, b, s, l, data))
-            return 0;
-        data = resolved(in, l, 4);
-    }
-    for (i = 4; i < l->count; ++i)
-        if (wkn6_image_reference(b, i == 4 ? data : resolved(in, l, i)))
-            return wkn6_refuse(in, "WKN6 unsupported registry reference to vendor image: ", l->raw);
-    return 1;
-}
-
-static int wkn6_service_reference(Inf *in, Wkn6Binding *b, Section *s, Line *l)
-{
-    const char *name = resolved(in, l, 0);
-    int service = equal(l->key, "AddService");
-    unsigned long flags = 0;
-    Section *install, *other;
-    Line *binary;
-    if (!service) {
-        if (!equal(name, b->old_service))
-            return wkn6_refuse(in, "WKN6 conflicting KMDF service: ", l->raw);
-    } else {
-        install = section(in, resolved(in, l, 2));
-        if (!*name || wkn6_reserved(name) || equal(name, "WKN6") ||
-            (*resolved(in, l, 1) && !wkn6_number(resolved(in, l, 1), &flags)))
-            return wkn6_refuse(in, "WKN6 invalid or reserved service reference: ", l->raw);
-        if (!(flags & 2)) {
-            binary = lookup(in, install, "ServiceBinary");
-            if (install == b->service || equal(name, b->old_service) ||
-                (binary && (wkn6_image_reference(b, resolved(in, binary, 0)) ||
-                            wkn6_reserved(basename_of(resolved(in, binary, 0))))))
-                return wkn6_refuse(in, "WKN6 auxiliary service collides with loader binding: ", l->raw);
-            return 1;
-        }
-        other = ends(s->name, ".Services") ?
-                section(in, slice(&in->mem, s->name, strlen(s->name) - strlen(".Services"))) : NULL;
-        if (!other || !other->install_role || install != b->service || !equal(name, b->old_service))
-            return wkn6_refuse(in, "WKN6 conflicting associated service: ", l->raw);
-    }
-    return wkn6_edit(in, s, l, field_replace(in, l, 0, b->name));
-}
-
-static int wkn6_references(Inf *in, Wkn6Binding *b)
-{
-    Section *s;
-    Line *l, *vendor;
-    size_t copies;
-    /* Rewrite references in every reached section, but claim the Event
-     * Log source only when its AddReg directive is unambiguous. */
-    for (l = b->event && !b->different_events ? b->event->first : NULL; l; l = l->next) {
-        if (!equal(l->key, "AddReg"))
-            continue;
-        if (b->event_reg) {
-            b->event_reg = NULL;
-            break;
-        }
-        b->event_reg = l;
-    }
-    for (s = in->queue; s; s = s->queued) {
-        if (s->kind == COPYLIST) {
-            vendor = get(&b->vendor_lists, s->name);
-            for (l = s->first; l; l = l->next)
-                if (l != vendor && equal(resolved(in, l, *field(l, 1) ? 1 : 0), b->source_image))
-                    return wkn6_refuse(in, "WKN6 vendor source has another copy destination: ", l->raw);
-            if (vendor && !wkn6_rename_copy(in, b, s, vendor))
-                return 0;
-        }
-    }
-    for (s = in->queue; s; s = s->queued) {
-        copies = 0;
-        for (l = s->first; l && (s->kind == ADDREG || s->kind == OTHER); l = l->next) {
-            if (!split(in, l))
-                return 0;
-            if (s->kind == ADDREG) {
-                if (!wkn6_registry(in, b, s, l))
-                    return 0;
-            } else if (equal(l->key, "AddService") ||
-                       (equal(l->key, "KmdfService") && wkn6_keeps_kmdf(in->run))) {
-                if (!wkn6_service_reference(in, b, s, l))
-                    return 0;
-            } else if (equal(l->key, "CopyFiles") && !wkn6_copy_directive(in, b, s, l, &copies)) {
-                return 0;
-            }
-        }
-        if ((s->install_role && copies != 1) || (!s->install_role && copies))
-            return wkn6_refuse(in, "WKN6 requires one vendor copy per device install: ", s->name);
-    }
-    return 1;
-}
-
-static int wkn6_finish(Inf *in, Wkn6Binding *b)
-{
-    Section *s, *reg;
-    Line *l;
-    size_t i;
-    const char *key, *out, *reg_name;
-    for (i = 0; i < 2; ++i) {
-        Line *vendor = NULL;
-        s = in->sources[i];
-        if (i && s == in->sources[0])
-            continue;
-        for (l = s ? s->first : NULL; l; l = l->next) {
-            if (!split(in, l))
-                return 0;
-            key = value(in, l->key);
-            if (wkn6_reserved(key))
-                return wkn6_refuse(in, "WKN6 reserved SourceDisksFiles name: ", key);
-            if (equal(key, b->source_image))
-                vendor = l;
-        }
-        if (vendor &&
-            (!wkn6_edit(in, s, vendor, with_fields(in, b->leaf, vendor->fields, vendor->count)) ||
-             /* The disk ID and subdirectory only: a size field is the vendor image's. */
-             !wkn6_append(in, s, with_fields(in, b->loader, vendor->fields,
-                                             vendor->count < 2 ? vendor->count : 2))))
-            return 0;
-    }
-    reg_name = join(&in->mem, b->name, "", ".Parameters");
-    if (!reg_name || section(in, reg_name))
-        return wkn6_refuse(in, "WKN6 parameter section name collision: ", b->service->name);
-    s = b->service;
-    if (!wkn6_edit(in, s, b->type, "ServiceType = 1") ||
-        !wkn6_edit(in, s, b->start, "StartType = 3") ||
-        !wkn6_edit(in, s, b->binary, join(&in->mem, "ServiceBinary = %12%\\", "", b->loader)))
-        return 0;
-    if (b->reg) {
-        const char **fields = allocate(&in->mem, (b->reg->count + 1) * sizeof(*fields));
-        size_t n = 0;
-        if (!fields)
-            return 0;
-        for (i = 0; i < b->reg->count; ++i)
-            if (*resolved(in, b->reg, i))
-                fields[n++] = field(b->reg, i);
-        fields[n++] = reg_name;
-        out = with_fields(in, b->reg->key, fields, n);
-        if (!wkn6_edit(in, s, b->reg, out))
-            return 0;
-    } else if (!wkn6_append(in, s, join(&in->mem, "AddReg = ", "", reg_name))) {
-        return 0;
-    }
-    reg = new_section(in, reg_name);
-    out = join(&in->mem, "HKR,Parameters,WkNdis6Image,0,\"", b->leaf, "\"");
-    if (!reg || !wkn6_append(in, reg, out))
-        return 0;
-    out = join(&in->mem, "HKR,Parameters,WkNdis6Conversion,2,\"", b->name, "\"");
-    if (!wkn6_append(in, reg, out))
-        return 0;
-    out = join(&in->mem, "HKR,Parameters,WkNdis6Loader,0,\"", b->loader, "\"");
-    if (!wkn6_append(in, reg, out))
-        return 0;
-    out = join(&in->mem, "HKR,Parameters,WkNdis6LoaderSha256,0,\"", in->run->wkn6_loader_sha, "\"");
-    if (!wkn6_append(in, reg, out))
-        return 0;
-    if (!b->different_events && b->event_rows == 1 && b->owned_event) {
-        out = b->owned_event == 1 ? "HKR,Parameters,WkNdis6Event,0x10003,1" :
-                                    "HKR,Parameters,WkNdis6Event,0x10003,2";
-        if (!wkn6_append(in, reg, out))
-            return 0;
-    }
-    enqueue(in, reg, ADDREG);
-    note(in->run, 0, "WKN6 associated service: ", b->name);
-    note(in->run, 0, "WKN6 vendor image: ", b->leaf);
-    note(in->run, 0, "WKN6 loader copy: ", b->loader);
-    note(in->run, 0, "WKN6 install: in Device Manager, update the adapter's driver, "
-         "choose Have Disk and select ", in->inf);
-    return 1;
-}
-
-static int wkn6_bind(Inf *in, const char *sha)
-{
-    Wkn6Binding binding;
-    Section *s;
-    memset(&binding, 0, sizeof(binding));
-    if (!in->net)
-        return wkn6_refuse(in, "WKN6 requires a network INF: ", in->inf);
-    for (s = in->first; s; s = s->next)
-        if (!wkn6_fold_section(in, s))
-            return 0;
-    for (s = in->queue; s; s = s->queued)
-        if (s->install_role && !wkn6_service(in, &binding, s))
-            return 0;
-    if (!binding.service || !wkn6_closure(in))
-        return 0;
-    for (s = in->queue; s; s = s->queued)
-        if (s->kind == COPYLIST && !wkn6_copy_list(in, &binding, s))
-            return 0;
-    return wkn6_media(in, &binding, sha) &&
-           wkn6_references(in, &binding) && wkn6_finish(in, &binding);
-}
-
 /* Passes over the queue writing sections again after a change of kind; a
  * list section's lines lead to no other section, so two passes suffice for
  * every INF the rules accept, and more means the kinds do not settle. */
 #define REWRITE_PASSES 8
 
 /* W23 on 9x: every 8.3 file name the INF gives (copy lists and their
- * sources, CopyFiles=@ files, [SourceDisksFiles] keys, the catalog and the
+ * sources, CopyFiles=@ files, [SourceDisksFiles] keys and the
  * service images) is taken before any long name is given one; the long
  * names are given theirs as the conversion reaches the lines that ship them,
  * so a file the package never ships (another architecture's list, an
@@ -6755,9 +4913,8 @@ static int prepare83(Inf *in)
                     disk = lookup(in, in->names[0], value(in, field(l, 0)));
                     if (!disk)
                         disk = lookup(in, in->names[1], value(in, field(l, 0)));
-                    in->wkn6_probe = 1;
-                    cabinet = disk ? tag_cabinet(in, disk, value(in, field(disk, 3)), &tagpath) : 0;
-                    in->wkn6_probe = 0;
+                    cabinet = disk ? tag_cabinet(in, disk, value(in, field(disk, 3)),
+                                                 1, &tagpath) : 0;
                     if (cabinet > 0) {
                         name = slice(&r->mem, names[0], strlen(names[0]));
                         if (!name || !put(&r->mem, &r->short83, name, (void *)name))
@@ -6767,8 +4924,6 @@ static int prepare83(Inf *in)
                 }
             } else if (equal(l->key, "ServiceBinary")) {
                 names[0] = basename_of(value(in, field(l, 0)));
-            } else if (equal(s->name, "Version") && starts(l->key, "CatalogFile")) {
-                names[0] = value(in, field(l, 0));
             } else if (equal(l->key, "CopyFiles")) {
                 for (i = 0; i < l->count; ++i) {
                     name = copy_item(in, field(l, i));
@@ -7274,7 +5429,6 @@ static int convert(Run *r, const char *rel)
     }
     class_line = lookup(&in, version, "Class");
     class_name = class_line ? value(&in, field(class_line, 0)) : "";
-    in.net = equal(class_name, "Net");
     if (!prepare83(&in))
         goto done;
     if (!models(&in, manufacturer))
@@ -7288,17 +5442,15 @@ static int convert(Run *r, const char *rel)
         ok = 1;
         goto done;
     }
-    if (!in.models && r->wkn6 && r->x64) {
-        note(r, 1, "WKN6 needs an amd64 (NTamd64) models section for x64; not written: ", rel);
-        ok = 1;
-        goto done;
-    }
     if (!in.models) {
         note(r, 1, r->x64 ? "S4 this INF has no models for x64: " :
                             "S4 this INF has no models for x86: ", rel);
         ok = 1;
         goto done;
     }
+    if (equal(class_name, "Net"))
+        line(&r->report, "Network drivers: rdc-winwdm has no NDIS layer; this conversion "
+             "covers the WDM parts only and the adapter is not expected to work.");
     enqueue(&in, manufacturer, MANUFACTURER);
     enqueue(&in, version, VERSION);
     enqueue(&in, section(&in, "ControlFlags"), CONTROL);
@@ -7315,8 +5467,6 @@ static int convert(Run *r, const char *rel)
         else
             note(r, 0, "W17 language section not written: ", s->name);
     }
-    if (r->wkn6 && !wkn6_bind(&in, sha))
-        goto done;
     /* W9 on 9x: a mark in place of each loader section's name, named on the
      * converted INF (settle_9x). */
     for (s = in.first; s && !r->refusal && !in.mem.failed; s = s->next)
@@ -7377,12 +5527,6 @@ static int convert(Run *r, const char *rel)
                 ++lines;
             if (output.s[k] == '[' && (k == 0 || output.s[k - 1] == '\n'))
                 ++headers;
-        }
-        if (in.ndis6 && (output.n > INF_BYTES_9X || lines > INF_LINES_9X ||
-                         (r->os == ME && headers > INF_SECTIONS_ME))) {
-            r->refusal = "NDIS 6 converted INF exceeds the SETUPX package limits."
-                         SETUPX_DEVICE_ADVICE;
-            goto done;
         }
         if (output.n > INF_BYTES_9X || lines > INF_LINES_9X)
             note(r, 1, "W21 INF exceeds the conservative bounds for the 9x setup engine "
@@ -7478,24 +5622,9 @@ static int written_checks(Run *r)
                 note(r, 1, "x64 driver requires an accepted signature, or a test signature and "
                            "bcdedit /set testsigning on: ", f->path);
         }
-        r->register_slot = 0;
         if (!pe_imports(r, &p, f))
             note(r, 1, "I1 malformed PE import directory: ", f->path);
-        if (r->register_slot && (r->os == W98SE || r->os == ME || r->os == W2K) &&
-            registers_51(&p, r->register_slot)) {
-            note(r, 1, "W16 possible NDIS 5.1 registration: its code stores 5 and 1 before "
-                 "calling NdisMRegisterMiniport (a 5.0 retry is not looked for); the "
-                 "system's NDIS 5.0 refuses 5.1, so if the adapter does not start, adopt it: ",
-                 f->path);
-            r->adopt_possible = 1;
-        }
     }
-    if (r->adopt && (r->os == W98SE || r->os == ME || r->os == W2K))
-        note(r, 1, "W16 adoption: ", r->os == W2K ?
-             "HOSTCTL ndis51 adopt SERVICE" : "HOSTCTL ndis51 adopt NNNN");
-    else if (r->adopt_possible)
-        note(r, 1, "W16 if the adapter does not start: ", r->os == W2K ?
-             "HOSTCTL ndis51 adopt SERVICE" : "HOSTCTL ndis51 adopt NNNN");
     if (r->missing.n) {
         line(&r->report, "Missing functions:");
         append(&r->report, r->missing.s, r->missing.n);
@@ -7589,8 +5718,6 @@ static int skipped(Run *r, const char *prefix, PathItem *item)
         if (!rel)
             return 0;
         if (!item->folder) {
-            if (r->wkn6 && wkn6_loader_leaf(item->rel))
-                return wkn6_refuse_run(r, "WKN6 reserved package file: ", rel);
             if (!get(&r->files, rel) && !get(&r->renamed, rel)) {
                 report_only(r, "P6 skipped: ", rel);
                 logv(r, "file", rel, " skipped", (char *)NULL);
@@ -7653,10 +5780,8 @@ static int usage(Run *r)
     r->io->output(r->io->context, TOOL " ");
     r->io->output(r->io->context, InfConvVersion);
     r->io->output(r->io->context, "\r\nINFCONVC <driver folder> [/os ID] [/arch x86|x64] "
-                  "[/out DIR] [/inf NAME] [/report FILE] [/unicode] [/quiet] [/WKN6]\r\n"
+                  "[/out DIR] [/inf NAME] [/report FILE] [/unicode] [/quiet]\r\n"
                   "         [/device:ID]... | /devices\r\n");
-    r->io->output(r->io->context, "/WKN6 binds an NDIS 6 miniport through the WINWDM loader "
-                  "on Windows XP SP3 or Windows 2000 SP4 x86.\r\n");
     for (i = 0; i < InfConvTargetCount; ++i) {
         r->io->output(r->io->context, InfConvTargets[i].id);
         r->io->output(r->io->context, "  ");
@@ -7930,10 +6055,6 @@ static int execute(Run *r, int argc, const char *const *argv)
             r->devices[r->device_count++] = id;
             continue;
         }
-        if (equal(argv[i], "/WKN6") && !r->wkn6) {
-            r->wkn6 = 1;
-            continue;
-        }
         if (equal(argv[i], "/quiet") && !r->quiet) {
             r->quiet = 1;
             continue;
@@ -7966,8 +6087,6 @@ static int execute(Run *r, int argc, const char *const *argv)
     logv(r, "target", InfConvTargets[r->os].id, " ", r->x64 ? "x64" : "x86",
          options[0] ? ", system chosen" : ", system detected",
          options[1] ? ", architecture chosen" : ", architecture detected", (char *)NULL);
-    if (r->wkn6 && r->os != XP && r->os != WS03 && (r->x64 || r->os != W2K))
-        return fail(r, "/WKN6 requires a Windows 2000 x86, XP or Server 2003 target.\r\n");
     if (r->unicode && r->os < W2K)
         return fail(r, "/unicode is for Windows 2000 and later: the setup engines of "
                     "Windows 95, 98 and Me and HOSTCTL on NT 3.x and 4.0 read INFs "
@@ -8025,8 +6144,6 @@ static int execute(Run *r, int argc, const char *const *argv)
         line(&r->report, "I2 Windows 2000 catalog profile: SP4.");
     if (r->os == W95)
         note(r, 0, "I2 Windows 95 catalog profile: ", r->profile == 5 ? "OSR2" : "retail");
-    if (r->profile >= 6 && r->profile <= 8)
-        line(&r->report, "I2 9x NDIS export names are inferred from NDIS.VXD.");
     line(&r->report, signing[r->os < W2K ? 0 : (r->x64 && r->os >= VISTA) ? 2 : 1]);
     line(&r->report, "I7 Names looked up at run time are not checked.");
     for (item = items; item; item = item->next) {
@@ -8204,17 +6321,12 @@ int InfConvRun(int argc, const char *const *argv, const InfConvIO *io, char **mi
                 !io->remove(io->context, c->path, 1) && io->output)
                 io->output(io->context, "Could not remove a partial output folder.\r\n");
     }
-    /* Every package copy borrows the same loader buffer from the run. */
     for (f = r.first; f; f = f->next) {
-        if (r.wkn6_loader && f->data == r.wkn6_loader)
-            continue;
         if (f->from_io)
             io->release(io->context, f->data);
         else
             free((void *)f->data);
     }
-    if (r.wkn6_loader)
-        io->release(io->context, r.wkn6_loader);
     if (missing && result != 2)
         *missing = r.missing.s;
     else

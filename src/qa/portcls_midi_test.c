@@ -192,6 +192,7 @@ static void KeSetTimer(KTIMER *timer, LARGE_INTEGER due, PKDPC dpc)
 }
 
 static void groupServiceMembers(PC_GROUP *group);
+#define WhInterlockedCompareExchange WK_CMPXCHG
 #include "../host/pcservice.h"
 
 static void fakeMidiUpdate(PC_GROUP *group)

@@ -364,6 +364,19 @@ PVOID WkPlatAllocatePages(ULONG pages, ULONG lowestPage, ULONG highestPage, ULON
     return linear;
 }
 
+PVOID WkPlatAllocateRegion(ULONG pages, PULONG handle)
+{
+    ULONG physical = 0;
+    PVOID linear;
+
+    *handle = 0;
+    if (!pages) return NULL;
+    linear = WkVmmPageAllocate(pages, PG_SYS, 0, 0, 0, 0, &physical,
+        PAGEFIXED | PAGEZEROINIT, handle);
+    if (!linear) *handle = 0;
+    return linear;
+}
+
 VOID WkPlatFreePages(ULONG handle) { if (handle) WkVmmPageFree(handle, 0); }
 
 /* One page, not contiguous with any other: _PageAllocate (VMM.H, 1362)
@@ -606,8 +619,8 @@ VOID WkPlatCallerUnlock(ULONG_PTR address, ULONG bytes)
 /* _LinPageLock with PAGEMAPGLOBAL answers the linear address of a global
  * alias of the pages, valid in every memory context, 0 on failure; the
  * pages are then checked as WkPlatCallerLock checks them. The unlock names
- * the alias's page with PAGEMAPGLOBAL, as the Windows 98 DDK's asyncw32 and
- * ndis3\packet samples unlock a global lock (record 0029, section 3.12). */
+ * the alias's page with PAGEMAPGLOBAL, as the Windows 98 DDK's asyncw32 sample
+ * unlocks a global lock (record 0029, section 3.12). */
 #define WK_PAGEMAPGLOBAL 0x40000000UL
 
 ULONG_PTR WkPlatCallerLockGlobal(ULONG_PTR address, ULONG bytes, BOOLEAN write)
@@ -957,7 +970,6 @@ WK_CONFIGRET WK_CDECL WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadT
 {
     /* No platform, no stage 2: the devnode is left to the system. */
     if (!WkStage2Init()) return WK_CR_DEFAULT;
-    WkPlat31PublishCaps();
     return WkPnpNewDevnode(devnode, loadType);
 }
 
@@ -970,7 +982,6 @@ void WK_CDECL WkStage2InitComplete(void)
         WkPlatDebugPair(WK_VMM_PORT_TRACE ? line : NULL, ring ? line : NULL);
     }
     if (!WkStage2Init()) return;
-    WkPlat31PublishCaps();
     if (WkPlat31IsWindows95()) {
         physicalPages = countPhysicalPages(0, 0x100000UL, 0x2000UL);
         WkVxd95InitExecutive();

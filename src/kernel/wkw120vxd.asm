@@ -1,10 +1,9 @@
 ; Static descriptor, control entry and VXDLDR (device 27h) and VMM
-; thunks for the WDM 1.20 and NDIS 5.1 supplements. Code and data stay resident.
+; thunks for the WDM 1.20 supplement. Code and data stay resident.
 ;
 ; WKW120 runs at 16210000h, after NTKERN's export tables and before CONFIGMG
-; first loads WDM drivers (design record 0039, section 3.5). WKN51 runs at
-; 54002001h, after NDIS.VXD publishes its table (0044, section 3.3.1).
-; Neither VxD has its own FS or structured-exception chain. The thunks call
+; first loads WDM drivers (design record 0039, section 3.5).
+; This VxD uses the caller's FS and structured-exception chain. The thunks call
 ; int 20h directly, without the switch of vxd_seh.inc.
 ;
 ; Copyright (c) 2026 Retro Driver Consortium.
@@ -12,24 +11,10 @@
 bits 32
 section .text align=4
 
-; Private Directed_Sys_Control message (Windows 98 DDK VMM.H). EBX is
-; WKN51's thunk. EDX points to a zeroed slot for WKW120's selector.
-%define WKW120_N51_CONFIG 70005751h
-
-; Match the WKN51 C control's production and host test configurations.
-%ifndef WK_N51_VXD
-    %define WKW120_IOCTL
-%elifdef WK_N51_DIAG_TEST
-    %define WKW120_IOCTL
-%elifndef WK_N51_VXD_TEST
-    %define WKW120_IOCTL
-%endif
-
 global _WkW120Descriptor
 extern _WkW120VxdDeviceInit
 extern _WkW120VxdKernel32
 extern _WkW120VxdInitComplete
-%ifndef WK_N51_VXD
 extern _WkW600DestroyThread, _WkW120ThreadControl
 %ifdef WK_W120_THREAD_TRACE
 extern _WkW120ThreadTrace
@@ -37,21 +22,10 @@ extern _WkW120ThreadTrace
 extern _WkW120ImageFreeHook, _WkW120LoadHook
 extern _WkW120EntryAsked, _WkW120EntryCompleted
 extern _WkW120KmdfExit
-%endif
-%ifdef WK_N51_VXD
-extern _WkN51ProbeTrace, _WkN51ProbeControl, _WkN51ProbeObserve
-extern _WkN51LoaderObserve, _WkN51ObserveDevLoader, _WkN51ObserveRegisterDriver, _WkN51RegisterDriverDone
-extern _WkN51GetHandlerDone
-extern _WkN51ProbeComplete
-%ifdef WKW120_IOCTL
-extern _WkN51VxdControl
-%endif
-%else
 extern _WkW120SehInstall, _WkW120SehEnter, _WkW120SehLeave
 extern _WkW120SehSelect, _WkW120SehOriginal, _WkW120SehTargets
 extern _WkW120SehInstallHandler
 extern _WkW120LogInit, _WkW120VxdSystemExit, _WkW120LogSaveEvent, _WkW120VxdControl, _WkLogWrite@4
-%endif
 
 ; The VxD_Desc_Block (Windows 98 DDK VMM.H) uses the build's name and
 ; order, no device number and only the control procedure.
@@ -60,36 +34,13 @@ _WkW120Descriptor:
     dw 0300h, 0                   ; DDB_SDK_Version, DDB_Req_Device_Number
     db 0, 0                       ; DDB_Dev_Major_Version, DDB_Dev_Minor_Version
     dw 0                          ; DDB_Flags: static, no Win32 service table
-%ifdef WK_N51_VXD
-    db 'WKN51   '
-    dd 54002001h, control, 0, 0   ; after NDIS.VXD (record 0044, section 3.3.1)
-%else
     db 'WKW120  '
     dd 16210000h, control, 0, 0   ; DDB_Init_Order, control, V86 and PM entries
-%endif
     dd 0, 0, 0, 0, 0              ; the reference data and service tables
 
-; Device_Init runs the table list. Init_Complete reports WKN51's probe
-; results and retries either VxD's power registration. Kernel32_Initialized
-; deletes the WDM build's mark
-; (0042, section 4.5). The VxD stays loaded whatever the list's answer is
-; (0039, section 3.5, "Rollback"). WKW120 reports KMDF residency at
-; System_Exit. Both shutdown messages reach its log handler.
-; WKN51 has neither shutdown handler.
+; The VxD stays loaded even if registering a table fails. System_Exit
+; and Device_Reboot_Notify both save the event log.
 control:
-%ifdef WK_N51_VXD
-    ; Report the incoming message before dispatch or any VMM service call.
-    pushfd
-    pushad
-    cld
-    push dword probe_control_count
-    push eax
-    call _WkN51ProbeTrace
-    add esp, 8
-    popad
-    popfd
-%endif
-%ifndef WK_N51_VXD
     pushfd
 %ifdef WK_W120_THREAD_TRACE
     cmp eax, 1dh                  ; CREATE_THREAD through DESTROY_THREAD (VMM.INC)
@@ -112,14 +63,7 @@ control:
     je .thread_control
     popfd
 .normal_control:
-%endif
     cld
-%ifdef WK_N51_VXD
-    cmp eax, 0                    ; Sys_Critical_Init (Windows 98 DDK VMM.INC)
-    je .probe
-    cmp eax, 2                    ; Init_Complete
-    je .probe
-%else
     cmp eax, 0                    ; Sys_Critical_Init (VMM.INC)
     je .log_init
     cmp eax, 5                    ; System_Exit
@@ -128,38 +72,16 @@ control:
     je .system_exit
     cmp eax, 23h                  ; W32_DEVICEIOCONTROL
     je .ioctl
-%endif
     cmp eax, 1                    ; Device_Init
     jne .kernel32
     pushad
     cld
-%ifdef WK_N51_VXD
-    ; Read the gates and finish the early publication window.
-    push eax
-    call _WkN51ProbeControl
-    add esp, 4
-%else
     call _WkW120SehInstall
-%endif
     call _WkW120VxdDeviceInit
-%ifndef WK_N51_VXD
     call _WkW120SehInstallHandler
-%endif
     popad
     jmp .done
 .kernel32:
-%ifndef WK_N51_VXD
-    cmp eax, WKW120_N51_CONFIG
-    jne .destroy_thread
-    test ebx, ebx
-    jz .done
-    test edx, edx
-    jz .done
-    cmp byte [seh_driver_hooked], 0
-    je .done
-    mov [seh_route_thunk], ebx
-    mov dword [edx], _WkW120SehSelect
-    jmp .done
 .destroy_thread:
     cmp eax, 21h                  ; DESTROY_THREAD without a thread sidecar
     jne .check_kernel32
@@ -179,13 +101,6 @@ control:
     popfd
     jmp .done
 .kernel32_message:
-%endif
-%ifdef WKW120_IOCTL
-%ifdef WK_N51_VXD
-    cmp eax, 23h                  ; W32_DEVICEIOCONTROL (Windows 98 DDK VMM.H)
-    je .ioctl
-%endif
-%endif
     cmp eax, 31h                  ; Kernel32_Initialized
     jne .done
     pushad
@@ -195,7 +110,6 @@ control:
 .done:
     clc
     ret
-%ifndef WK_N51_VXD
 .thread_control:
     pushad
     cld
@@ -218,21 +132,6 @@ control:
     popad
     popfd
     jmp .normal_control
-%endif
-%ifdef WK_N51_VXD
-.probe:
-    pushad
-    push eax
-    call _WkN51ProbeControl
-    add esp, 4
-    popad
-    cmp eax, 2                    ; Init_Complete: the power registration retry
-    jne .done
-    pushad
-    call _WkW120VxdInitComplete
-    popad
-    jmp .done
-%else
 .log_init:
     pushad
     call _WkW120LogInit
@@ -248,21 +147,14 @@ control:
     call _WkW120VxdSystemExit
     popad
     jmp .done
-%endif
-%ifdef WKW120_IOCTL
 .ioctl:
     pushad
     push esi                      ; Windows 98 DDK VWIN32.H: linear DIOCParams in ESI
-%ifdef WK_N51_VXD
-    call _WkN51VxdControl
-%else
     call _WkW120VxdControl
-%endif
     add esp, 4
     mov [esp+28], eax             ; Win32 status through the saved EAX
     popad
     jmp .done
-%endif
 
 ; A cdecl service of N stack arguments, called from C, as VXDCALL in
 ; vxd_seh.inc is but without its switch of FS: the arguments are copied so
@@ -284,7 +176,6 @@ global %1
     ret
 %endmacro
 
-%ifndef WK_N51_VXD
 WKW120_VXDCALL _WkW120CopyPageTable, 00010061h, 4 ; Windows 98 DDK VMM.INC
 WKW120_VXDCALL _WkW120PageReserve, 0001011Dh, 3
 WKW120_VXDCALL _WkW120PageCommit, 0001011Eh, 5
@@ -312,32 +203,17 @@ _WkW120TestDebugInstalled:
     mov [esp+28], eax
     popad
     ret
-%endif
 
 ; ------------------------------------------------------------ VXDLDR
 WKW120_VXDCALL _WkW120PeldrLoadModuleEx, 00270011h, 4    ; _PELDR_LoadModuleEx(module, name, list, flags): VXDLDR.H, service 11h
 WKW120_VXDCALL _WkW120PeldrLoadModule, 00270007h, 3      ; _PELDR_LoadModule(module, name, list)
 WKW120_VXDCALL _WkW120PeldrGetModuleHandle, 00270008h, 1 ; _PELDR_GetModuleHandle(name)
-%ifndef WK_N51_VXD
-global _WkW120CurrentVm
-_WkW120CurrentVm:
-    push ebx
-    int 20h
-    dd 00010001h                  ; Get_Cur_VM_Handle returns EBX
-    mov eax, ebx
-    pop ebx
-    ret
-WKW120_VXDCALL _WkW120PeldrGetModuleUsage, 00270009h, 1  ; _PELDR_GetModuleUsage(handle)
-%endif
 WKW120_VXDCALL _WkW120PeldrFreeModule, 0027000Eh, 2      ; _PELDR_FreeModule(module, list)
-%ifndef WK_N51_VXD
 WKW120_VXDCALL _WkW120PeldrGetEntryPoint, 0027000Ah, 1   ; _PELDR_GetEntryPoint(module)
-%endif
 WKW120_VXDCALL _WkW120PeldrGetProcAddress, 0027000Bh, 3  ; _PELDR_GetProcAddress(module, name, list)
 WKW120_VXDCALL _WkW120PeldrAddExportTable, 0027000Ch, 9  ; _PELDR_AddExportTable
 WKW120_VXDCALL _WkW120PeldrRemoveExportTable, 0027000Dh, 2 ; _PELDR_RemoveExportTable(table, list)
 
-%ifndef WK_N51_VXD
 ; docs/testing/wdm-98-boot-exceptions.md, sections 2 and 3: the VMM's
 ; ring-0 entries load the thread selector, but NTKERN's boot entries
 ; on those systems can inherit the flat data selector from CONFIGMG.
@@ -429,7 +305,7 @@ _WkW120SehControl:
 
 ; CONFIGMG.H: both registration services take the handler second.
 ; BeginProc HOOK_PROC in VMM.INC specifies the preceding two jumps.
-%macro WKW120_SEH_HOOK 3
+%macro WKW120_SEH_HOOK 2
 global %1
 %1:
     pushad
@@ -438,9 +314,6 @@ global %1
     int 20h
     dd 00010090h                  ; Hook_Device_Service
     setnc al
-%if %3
-    mov [seh_driver_hooked], al
-%endif
     movzx eax, al
     mov [esp+28], eax
     popad
@@ -453,16 +326,10 @@ align 4
     pushfd
     pushad
     cld
-%if %3
-    mov eax, [esp+44]
-    cmp eax, [seh_route_thunk]
-    je %%selected                 ; WKN51 already used our selector
-%endif
     push dword [esp+44]
     call _WkW120SehSelect
     add esp, 4
     mov [esp+44], eax
-%%selected:
     popad
     popfd
     jmp %%chain
@@ -470,11 +337,9 @@ align 4, db 0
 %%previous: dd 0
 %endmacro
 
-WKW120_SEH_HOOK _WkW120SehHookDriver, 0033000Eh, 1
-WKW120_SEH_HOOK _WkW120SehHookEnumerator, 0033000Fh, 0
+WKW120_SEH_HOOK _WkW120SehHookDriver, 0033000Eh
+WKW120_SEH_HOOK _WkW120SehHookEnumerator, 0033000Fh
 align 4, db 0
-seh_route_thunk: dd 0
-seh_driver_hooked: db 0
 
 ; CONFIGMG.H CMCONFIGHANDLER and CMENUMHANDLER are both cdecl with five
 ; dword arguments. Copy from last to first as ESP moves, leaving the
@@ -506,9 +371,7 @@ _WkW120SehThunks:
     dd _WkW120SehThunk %+ seh_index
 %assign seh_index seh_index + 1
 %endrep
-%endif
 
-%ifndef WK_N51_VXD
 ; Windows 98 DDK VMM.INC and VXDWRAPS.H (_WkW120PageFree and
 ; _WkW120CopyPageTable are defined with the page services above).
 
@@ -542,344 +405,11 @@ WKW120_VXDCALL _WkW120CmParent, 00330003h, 3
 WKW120_VXDCALL _WkW120CmChild, 00330004h, 3
 WKW120_VXDCALL _WkW120CmSibling, 00330005h, 3
 WKW120_VXDCALL _WkW120CmId, 00330007h, 4
-%endif
 
-%ifdef WK_N51_VXD
-; Windows 98 SE DDK CONFIGMG.INC and CONFIGMG.H (record 0080).
-WKW120_VXDCALL _WkN51LocateDevNode, 00330002h, 3
-WKW120_VXDCALL _WkN51GetParent, 00330003h, 3
-WKW120_VXDCALL _WkN51GetChild, 00330004h, 3
-WKW120_VXDCALL _WkN51GetSibling, 00330005h, 3
-WKW120_VXDCALL _WkN51GetDevNodeStatus, 00330036h, 4
-WKW120_VXDCALL _WkN51ReadRegistryValue, 0033003Eh, 7
-
-; Windows 98 DDK NTKERN.H/VXDWRAPS.H: DEVNODE _cdecl
-; _NtKernPhysicalDeviceObjectToDevNode(PDEVICE_OBJECT), NTKERN service 9.
-WKW120_VXDCALL _WkN51PdoToDevNode, 004B0009h, 1
-
-; Windows 98 DDK VPOWERD.INC and Me DDK vpowerd.h.
-WKW120_VXDCALL _WkN51RegisterPower, 0026000Ah, 2 ; _VPOWERD_Register_Power_Handler
-WKW120_VXDCALL _WkN51GetPowerStatus, 0026000Ch, 1 ; _VPOWERD_W32_Get_System_Power_Status
-
-; WkN51ProfileString(section, key): Get_Profile_String (98 and Me VMM.H), ESI
-; the SYSTEM.INI section, EDI the entry name, EDX the default (none); the
-; value in EDX, carry set when there is none. Valid during initialization.
-global _WkN51ProfileString
-_WkN51ProfileString:
-    push esi
-    push edi
-    mov esi, [esp+12]
-    mov edi, [esp+16]
-    xor edx, edx
-    int 20h
-    dd 000100B3h                    ; Get_Profile_String
-    mov eax, edx
-    jnc .done
-    xor eax, eax
-.done:
-    pop edi
-    pop esi
-    ret
-
-global _WkN51ProbeInitState
-global _WkN51ProbeHook, _WkN51ProbeUnhook
-
-_WkN51ProbeInitState:
-    int 20h
-    dd 00010111h                  ; VMM_GetSystemInitState, EAX is SYSSTATE_*
-    ret
-
-_WkN51ProbeHook:
-    push esi
-    mov eax, 0027000Ch
-    mov esi, probe_hook
-    int 20h
-    dd 00010090h                  ; Hook_Device_Service
-    setnc al
-    movzx eax, al
-    pop esi
-    ret
-
-_WkN51ProbeUnhook:
-    push esi
-    mov eax, 0027000Ch
-    mov esi, probe_hook
-    int 20h
-    dd 0001011Ch                  ; Unhook_Device_Service
-    setnc al
-    movzx eax, al
-    pop esi
-    ret
-
-align 4
-; VMM.INC BeginProc HOOK_PROC places the eight-byte header before
-; the entry passed in ESI. VMM fills the slot named by its second jump.
-    jmp short probe_hook
-probe_chain:
-    jmp dword [probe_previous]
-probe_hook:
-    pushfd
-    pushad
-    cld
-    lea ecx, [esp+36]             ; original return address and nine arguments
-    push ecx
-    call _WkN51ProbeObserve
-    add esp, 4
-    popad
-    popfd
-    ; VXDLDR.H declares nine cdecl arguments. Leave the caller's frame
-    ; intact and pass a copy to the previous hook with its entry flags.
-%rep 9
-    push dword [esp+36]
-%endrep
-    call probe_chain
-    lea esp, [esp+36]
-    pushfd
-    pushad
-    cld
-    lea ecx, [esp+36]             ; original frame identifies this snapshot
-    push eax                     ; previous service's PELDR status
-    push ecx
-    call _WkN51ProbeComplete
-    add esp, 8
-    popad
-    popfd
-    ret
-
-; CONFIGMG.H: _CONFIGMG_Register_DevLoader(PVMMDDB, ULONG).
-%macro WKN51_DEVLOADER_HOOK_CONTROL 2
-global %1
-%1:
-    push esi
-    mov eax, 00330032h
-    mov esi, devloader_hook
-    int 20h
-    dd %2
-    setnc al
-    movzx eax, al
-    pop esi
-    ret
-%endmacro
-
-WKN51_DEVLOADER_HOOK_CONTROL _WkN51HookDevLoader, 00010090h
-WKN51_DEVLOADER_HOOK_CONTROL _WkN51UnhookDevLoader, 0001011Ch
-
-align 4
-    jmp short devloader_hook
-devloader_chain:
-    jmp dword [devloader_previous]
-devloader_hook:
-    pushfd
-    pushad
-    cld
-    lea ecx, [esp+36]
-    push ecx
-    call _WkN51ObserveDevLoader
-    add esp, 4
-    popad
-    popfd
-    jmp devloader_chain
-
-align 4, db 0
-devloader_previous: dd 0
-
-; Connect the two hooks while publishing, outside the registration path.
-; A WKW120 without this message leaves the selector slot zero.
-global _WkN51GetConfigSelector
-_WkN51GetConfigSelector:
-    pushad
-    xor eax, eax
-    mov edi, wkw120_name
-    int 20h
-    dd 00010146h                  ; Get_DDB, by name (Windows 98 DDK VMM.H)
-    test ecx, ecx
-    jz .done
-    push dword 0
-    mov edx, esp
-    mov ebx, [esp+40]             ; WKN51's thunk
-    mov eax, WKW120_N51_CONFIG
-    int 20h
-    dd 00010147h                  ; Directed_Sys_Control
-    pop eax
-    mov [esp+28], eax
-    jmp .return
-.done:
-    xor eax, eax
-    mov [esp+28], eax
-.return:
-    popad
-    ret
-wkw120_name: db 'WKW120  ', 0
-
-; CONFIGMG.H: _CONFIGMG_Register_Device_Driver(DEVNODE, CMCONFIGHANDLER,
-; ULONG, ULONG), CONFIGMG service 0Eh. The observer may put its own handler
-; in the caller's second argument before CONFIGMG reads it (record 0119,
-; section 4.7). The hook stays for the life of the system.
-global _WkN51HookRegisterDriver
-_WkN51HookRegisterDriver:
-    push esi
-    mov eax, 0033000Eh
-    mov esi, register_hook
-    int 20h
-    dd 00010090h                  ; Hook_Device_Service
-    setnc al
-    movzx eax, al
-    pop esi
-    ret
-
-align 4
-    jmp short register_hook
-register_chain:
-    jmp dword [register_previous]
-register_hook:
-    push dword 0                  ; private record, outside the saved registers
-    pushfd
-    pushad
-    cld
-    lea ecx, [esp+40]             ; the caller's return address, then the arguments
-    push ecx
-    call _WkN51ObserveRegisterDriver
-    add esp, 4
-    mov [esp+36], eax
-    test eax, eax
-    jz .passthrough
-    popad
-    popfd
-    ; Call on with a copy of the four arguments (the observer may have put
-    ; its handler in the second), then report CONFIGMG's answer with this
-    ; call's record. LEA moves the stack without changing the flags.
-%rep 4
-    push dword [esp+20]
-%endrep
-    call register_chain
-    lea esp, [esp+16]
-    pushfd
-    pushad
-    cld
-    push dword [esp+36]           ; the record
-    push eax                      ; CONFIGMG's answer
-    call _WkN51RegisterDriverDone
-    add esp, 8
-    popad
-    popfd
-    lea esp, [esp+4]
-    ret
-.passthrough:
-    popad
-    popfd
-    lea esp, [esp+4]
-    jmp register_chain
-
-align 4, db 0
-register_previous: dd 0
-
-; CONFIGMG.H: _CONFIGMG_Get_DevNode_Handler(DEVNODE, PFARULONG, ULONG),
-; CONFIGMG service 6Fh. NDIS.VXD reads a WDM devnode's handler (NTKERN's)
-; with it before it registers its own, and calls what it read from its own;
-; the asker is given the handler this VxD's thunk stands for (record 0119,
-; section 4.7). The hook stays for the life of the system.
-global _WkN51HookGetHandler
-_WkN51HookGetHandler:
-    push esi
-    mov eax, 0033006Fh
-    mov esi, handler_hook
-    int 20h
-    dd 00010090h                  ; Hook_Device_Service
-    setnc al
-    movzx eax, al
-    pop esi
-    ret
-
-align 4
-    jmp short handler_hook
-handler_chain:
-    jmp dword [handler_previous]
-handler_hook:
-    ; Call on with a copy of the three arguments, then put the answer right
-    ; in the caller's own place for it.
-%rep 3
-    push dword [esp+12]
-%endrep
-    call handler_chain
-    lea esp, [esp+12]
-    pushfd
-    pushad
-    cld
-    lea ecx, [esp+40]             ; the caller's arguments
-    push ecx
-    push eax                      ; CONFIGMG's answer
-    call _WkN51GetHandlerDone
-    add esp, 8
-    popad
-    popfd
-    ret
-
-align 4, db 0
-handler_previous: dd 0
-
-; VXDLDR.H: these C services leave their arguments on the stack. Copy
-; the arguments for the call through the chain so the original return
-; address stays in place, including during nested calls to these hooks.
-%macro WKN51_LOADER_HOOK 3
-global %1
-%1:
-    push esi
-    mov eax, 00270000h | %2
-    mov esi, %%hook
-    int 20h
-    dd 00010090h                  ; Hook_Device_Service
-    setnc al
-    movzx eax, al
-    pop esi
-    ret
-
-align 4
-    jmp short %%hook
-%%chain:
-    jmp dword [%%previous]
-%%hook:
-    pushfd
-%rep %3
-    push dword [esp + 4 * (%3 + 1)]
-%endrep
-    push dword [esp + 4 * %3]
-    popfd
-    call %%chain
-    pushfd
-    pushad
-    cld
-    lea ecx, [esp + 36 + 4 * (%3 + 1)]
-    push ecx                      ; original return address and arguments
-    push eax                      ; loader result
-    push dword %2
-    call _WkN51LoaderObserve
-    add esp, 12
-    popad
-    popfd
-    lea esp, [esp + 4 * (%3 + 1)] ; discard copy without changing flags
-    ret
-
-align 4, db 0
-%%previous: dd 0
-%endmacro
-
-WKN51_LOADER_HOOK _WkN51HookLoadModule,   07h, 3
-WKN51_LOADER_HOOK _WkN51HookLoadModuleEx, 11h, 4
-WKN51_LOADER_HOOK _WkN51HookLoadModule2,  12h, 8
-WKN51_LOADER_HOOK _WkN51HookGetProc,      0Bh, 3
-
-; Keep these words in the resident code object. VMM can reject a separate
-; non-executable LE object before calling the control entry.
-align 4, db 0
-probe_previous: dd 0
-probe_control_count: dd 0
-%endif
 
 ; ------------------------------------------------------------ VMM
 ; Windows 98 DDK VMM.INC: Get_DDB takes AX and EDI and returns ECX.
-global _WkN51ProbeGetDdb
 global _WkW120GetDdb
-_WkN51ProbeGetDdb:
 _WkW120GetDdb:
     push edi
     mov eax, [esp+8]              ; device id in AX, no name needed
@@ -891,24 +421,14 @@ _WkW120GetDdb:
     ret
 
 ; Windows 98 SE DDK VMM.H, _CopyPageTable(page, count, buffer, flags).
-%ifdef WK_N51_VXD
-WKW120_VXDCALL _WkN51ProbeCopyPageTable, 00010061h, 4
-global _WkN51ProbeMask, _WkN51ProbeRestore
-_WkN51ProbeMask:
-%else
 global _WkW120MaskInterrupts, _WkW120RestoreInterrupts
 _WkW120MaskInterrupts:
-%endif
     pushfd
     cli
     pop eax
     ret
 
-%ifdef WK_N51_VXD
-_WkN51ProbeRestore:
-%else
 _WkW120RestoreInterrupts:
-%endif
     push dword [esp+4]
     popfd
     ret
@@ -947,7 +467,6 @@ _WkW120VpowerdService:
 .done:
     ret
 
-%ifndef WK_N51_VXD
 global _WkW600PowerAvailable
 _WkW600PowerAvailable:
     push dword 0Ah                ; _VPOWERD_Register_Power_Handler
@@ -1188,7 +707,6 @@ completed_hook:
     popfd
     jmp completed_chain           ; the caller's frame, as the service expects
 
-%ifndef WK_N51_VXD
 ; WkW120Ring0FileIo(function, ebx, ecx, edx, esi, unsigned long *result):
 ; IFSMgr_Ring0_FileIO (Windows 98 DDK IFS.H and IFSMGR.INC: device 0040h,
 ; service 32h), the function in EAX and its operands in EBX, ECX, EDX and
@@ -1245,7 +763,6 @@ _WkW120IfsMgrVersion:
 .done:
     pop edi
     ret
-%endif
 
 ; Get_VMM_Version: AH.AL is the VMM's version (VMM.H), 4.90 on Me.
 global _WkW120VmmVersion
@@ -1274,7 +791,6 @@ image_free_previous: dd 0
 load_previous: dd 0
 entry_previous: dd 0
 completed_previous: dd 0
-%endif
 WKW120_VXDCALL _WkW120HeapAllocate, 0001004Fh, 2    ; _HeapAllocate(bytes, flags)
 WKW120_VXDCALL _WkW120HeapFree, 00010051h, 2        ; _HeapFree(address, flags)
 WKW120_VXDCALL _WkW120RegOpenKey, 00010148h, 3      ; _RegOpenKey(key, subkey, &result)
@@ -1296,14 +812,14 @@ _WkW120ConfigDirectory:
     mov eax, edx
     ret
 
-%ifndef WK_N51_VXD
-
-global _WkW120LogTime@0, _WkW120LogDisable@0, _WkW120LogRestore@4
+global _WkW120LogTime@0
 _WkW120LogTime@0:
     int 20h
     dd 0001003Fh                  ; VMM.INC: Get_System_Time, milliseconds in EAX
     ret
 
+
+global _WkW120LogDisable@0, _WkW120LogRestore@4
 _WkW120LogDisable@0:
     pushfd
     cli
@@ -1437,19 +953,16 @@ _WkW120OutDebugString:
     dd 000100C2h
     popad
     ret
-%endif
 
 ; WkW120Debug sends shared text to the ring where present, then falls
 ; through to the port-only entry used for the legacy form.
 global _WkW120Debug
 _WkW120Debug:
-%ifndef WK_N51_VXD
     cmp dword [esp+4], 0
     je _WkW120DebugPort
     cld
     push dword [esp+4]
     call _WkLogWrite@4            ; the MSVC driver build uses stdcall
-%endif
 global _WkW120DebugPort
 _WkW120DebugPort:
     push esi

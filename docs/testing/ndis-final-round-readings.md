@@ -642,7 +642,7 @@ the mark at line 2105). Commit fc12c2d3 reads the mark first, and adds
 `HOSTCTL ndis51 oldstub`, through which Setup deletes only kit 1.2's exact
 `WKN51K.SYS` (57344 bytes, SHA-256
 e367b08b1a4ed5c85ea6860b54ba83c2aea480b4f364582cdb322e42533ccf24) before it
-places its own (design record 0044; [NDIS](../using/ndis.md)).
+places its own (design record 0044; the v1.3 page `docs/using/ndis.md`, removed in v1.4 (record 0172)).
 xHCI98 (read-only check): its installer, `xhciinst/inst_core.c`, is a C
 program, not an NSIS script, and orders its uninstall by device and service
 rank (`inst_remove_rank`); a read of a record after deleting it has no

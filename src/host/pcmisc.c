@@ -4,6 +4,8 @@
 #include "pcint.h"
 
 #ifdef WK_PCLIB
+/* The Windows 95 library has no host interlocked helper; it keeps the instruction. */
+#define WhInterlockedCompareExchange(target, exchange, compare) WK_CMPXCHG(target, exchange, compare)
 #define WhRegistryCreateKey(key, access, attributes, title, className, options, disposition, systemHandle) \
     ZwCreateKey(key, access, attributes, title, className, options, disposition)
 #endif
@@ -559,7 +561,7 @@ static NTSTATUS NTAPI dmaStart(PDMACHANNELSLAVE iface, ULONG size, BOOLEAN write
     NTSTATUS status;
     KIRQL old;
     if (!d->Slave || !d->Buffer || !size || size > d->Size) return STATUS_UNSUCCESSFUL;
-    if (WK_CMPXCHG(&d->Started, -1, 0)) return STATUS_UNSUCCESSFUL;
+    if (WhInterlockedCompareExchange(&d->Started, -1, 0)) return STATUS_UNSUCCESSFUL;
     if (!d->Mdl) {
         d->Mdl = IoAllocateMdl(d->Buffer, d->Allocated, FALSE, FALSE, NULL);
         if (!d->Mdl) { status = STATUS_INSUFFICIENT_RESOURCES; goto failed; }
@@ -589,7 +591,7 @@ static NTSTATUS NTAPI dmaStop(PDMACHANNELSLAVE iface)
 {
     PC_DMA *d = (PC_DMA *)iface;
     KIRQL old;
-    if (WK_CMPXCHG(&d->Started, -1, 1) != 1) return STATUS_SUCCESS;
+    if (WhInterlockedCompareExchange(&d->Started, -1, 1) != 1) return STATUS_SUCCESS;
     KeRaiseIrql(DISPATCH_LEVEL, &old);
     d->Adapter->DmaOperations->FlushAdapterBuffers(d->Adapter, d->Mdl, d->MapBase,
         MmGetMdlVirtualAddress(d->Mdl), d->Allocated, d->WriteToDevice);
@@ -691,7 +693,7 @@ static VOID NTAPI eventsGenerate(PPORTEVENTS iface, GUID *set, ULONG id, BOOL pi
     PC_PORT *p = PC_PORT_FROM_EVENTS(iface);
     if (KeGetCurrentIrql() <= DISPATCH_LEVEL) {
         PcPortGenerateEvents(p, set, id, (BOOLEAN)(pinEvent != 0), pin, (BOOLEAN)(nodeEvent != 0), node);
-    } else if (WK_CMPXCHG(&p->EventPending, 1, 0) == 0) {
+    } else if (WhInterlockedCompareExchange(&p->EventPending, 1, 0) == 0) {
         eventsAddRef(iface);
         if (set) p->EventSet = *set;
         p->EventHasSet = set != NULL;

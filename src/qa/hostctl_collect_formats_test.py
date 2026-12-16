@@ -8,6 +8,7 @@ from collections import Counter
 import hashlib
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 SRC = Path(__file__).resolve().parents[1]
@@ -29,13 +30,15 @@ BODY = re.compile(
     r"(?m)^[A-Za-z_][^;{}=\n]*(?:\([^;{}]*?\))\s*\{"
 )
 EVENT = re.compile(r"\bWkEvLogEvent\s*\(([^;]+?)\);")
-EXPECTED_EVENTS = {
+EXPECTED_EVENTS = [
     ("host/hmain.c", "HOST", "START", "INFO", "0,0,0,0,0"),
     ("host/hmain.c", "HOST", "STOP", "INFO", "0,0,0,0,0"),
     ("host/hmain.c", "HOST", "FAIL", "ERROR", "1,(ULONG)status,0,0,0"),
+    # The start-up refusal when no interlocked form fits the CPU (record 0104).
+    ("host/hmain.c", "HOST", "FAIL", "ERROR", "1,(ULONG)status,0,0,0"),
     ("kernel/wkw120vxd_plat.c", "W120", "START", "INFO", "0,0,0,0,0"),
     ("kernel/wkw120vxd_plat.c", "W120", "STOP", "INFO", "0,0,0,0,0"),
-}
+]
 
 
 def tokens(text):
@@ -43,7 +46,7 @@ def tokens(text):
 
 
 def paths():
-    for folder in ("kernel", "host", "ndis", "kmdf/port"):
+    for folder in ("kernel", "host", "kmdf/port"):
         for file in sorted((SRC / folder).rglob("*")):
             if file.suffix in (".c", ".h", ".asm"):
                 yield file
@@ -63,7 +66,8 @@ def audit_events(files):
                 # Check the source assignment as well as the call expression.
                 source = text[max(0, match.start() - 3000):match.start()]
                 loads = re.findall(r"\bstatus\s*=\s*([^;]+);", source)
-                if not loads or loads[-1] != "hostStart(driver, registryPath)":
+                if not loads or loads[-1] not in ("hostStart(driver, registryPath)",
+                                                  "STATUS_NOT_SUPPORTED"):
                     raise AssertionError("HOST fail argument lost its loader result")
     if actual != Counter(EXPECTED_EVENTS):
         raise AssertionError(f"unexpected 0140 producers: {actual - Counter(EXPECTED_EVENTS)}")
@@ -118,6 +122,24 @@ def manifest(records):
     ]
 
 
+def audit_adoptions():
+    reports = subprocess.check_output([SRC / "build/hostctl_collect_test", "--adoptions"])
+    lines = reports.decode("ascii").split("\r\n")
+    actual = Counter(line for line in lines if re.match(
+        r"\w+\.Adoption\.\d+\.(Binding|File|Converted|Kmdf|Framework|Status)=", line))
+    expected = Counter({
+        "WDM.Adoption.0.Binding=current": 2,
+        "WDM.Adoption.0.File=ADOPT.SYS": 2,
+        "WDM.Adoption.0.Kmdf=1": 1,
+        "WDM.Adoption.0.Framework=own": 1,
+        "WDM.Adoption.0.Kmdf=not available: read failed": 1,
+        "WDM.Adoption.1.Binding=stale or pending": 2,
+        "WDM.Adoption.1.File=STALE.SYS": 2,
+    })
+    if actual != expected:
+        raise AssertionError(f"unexpected adoption lines {actual - expected}, missing {expected - actual}")
+
+
 def selftest(dump=False):
     files = {p.relative_to(SRC).as_posix(): p.read_text(encoding="latin-1") for p in paths()}
     audit_events(files)
@@ -141,8 +163,9 @@ def selftest(dump=False):
         if text.startswith('"') and text not in producer_literals and (
                 text[:-1] + r'\r\n"' not in producer_literals):
             raise AssertionError(f"ring projection lacks a corresponding producer: {text}")
+    audit_adoptions()
     print(f"PASS hostctl_collect_formats_test: {len(records)} 0093 producer entries and "
-          f"{len(EXPECTED_EVENTS)} 0140 producer calls")
+          f"{len(EXPECTED_EVENTS)} 0140 producer calls and Format 1 adoption fields")
 
 
 if __name__ == "__main__":

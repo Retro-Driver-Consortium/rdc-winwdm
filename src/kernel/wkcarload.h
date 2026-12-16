@@ -1,4 +1,4 @@
-/* The carrier's life cycle shared by WKN6.SYS and the x64 adopted-driver
+/* The carrier's life cycle for the x64 adopted-driver
  * stubs (design records 0121 and 0127, section 4.1); wkcarload.c says how a
  * driver builds it in.
  *
@@ -8,7 +8,7 @@
 #ifndef WINWDM_WKCARLOAD_H
 #define WINWDM_WKCARLOAD_H
 
-#include "../ndis/wkn6carrier.h"
+#include "wkcarrier.h"
 
 /* The longest carrier name before "_wkc" (wkcarload.c, WkCarName), and the longest registry path. */
 #define WKCAR_NAME_MAX 64

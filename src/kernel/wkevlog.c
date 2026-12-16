@@ -20,8 +20,6 @@ static int WkEvValidTag(ULONG tag)
     switch (tag) {
     case WK_EVLOG_HOST:
     case WK_EVLOG_W120:
-    case WK_EVLOG_WKN6:
-    case WK_EVLOG_WKN5:
     case WK_EVLOG_KMDF:
     case WK_EVLOG_SETP:
         return 1;

@@ -8,8 +8,9 @@ readme, LICENSE and licenses/, and SHA256SUMS. The source is the repository at
 the tag, not part of the zip. The version is KIT_VERSION of kit_version.nsh.
 """
 import argparse
+from collections import Counter
 import hashlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import runpy
 import shutil
@@ -27,9 +28,61 @@ def write_entry(archive, name, data):
     archive.writestr(entry, data)
 
 
+def audit_level_payloads(nsis, table, build, setups):
+    blocks = {}
+    for row, _, data in nsis["payload_blocks"](table, build):
+        blocks.setdefault(row, set()).add(data)
+    for folder, embedded in setups.items():
+        member = f"{folder}/SETUP.EXE"
+        level = SETUP_LEVELS[Path(folder).name]
+        header, *payloads = embedded
+        present = Counter(payloads)
+        expected = set()
+        expected_pins = set()
+        # ANSI NSIS strings can prefix an identity (for example P: for RDCCNG).
+        pins = set(re.findall(rb"(?<![0-9A-Fa-f])(?:[0-9]+:)?[0-9A-Fa-f]{64}(?=\x00)", header))
+        for name, row in table.items():
+            if level not in row["levels"]:
+                continue
+            path = build / name
+            suffix = path.suffix.upper()
+            if name == "../build/KMDF98/KMDF98.NSH":
+                cold_pins = kmdf98["setup_pins"](path.read_text(encoding="ascii"))
+                if not cold_pins <= pins:
+                    raise ValueError(f"{member} lacks the current {name} identities")
+                expected_pins.update(cold_pins)
+                continue
+            if suffix in (".ICO", ".BMP", ".NSH"):
+                # MUI resources and preprocessor input have no standalone block.
+                continue
+            if suffix in (".ID", ".SHA"):
+                # These identities are expanded into the ANSI string table.
+                pin = path.read_bytes().strip()
+                if pin not in pins:
+                    raise ValueError(f"{member} lacks the current {name} identity")
+                expected_pins.add(pin)
+                continue
+            if name not in blocks:
+                raise ValueError(f"{member}: not built: {name}")
+            for data in blocks[name]:
+                if present[data] == 0:
+                    raise ValueError(f"{member} lacks a current {name} payload")
+                if present[data] > 1:
+                    raise ValueError(f"{member} duplicates a current {name} payload")
+            expected.update(blocks[name])
+        if pins != expected_pins:
+            raise ValueError(f"{member} embeds an unexpected identity pin")
+        unexpected = present.keys() - expected
+        for name, data in blocks.items():
+            if data & unexpected:
+                raise ValueError(f"{member} embeds an unassigned {name} payload")
+
+
 source = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(source / "installer"))
-from package_own_kmdf import ARCHITECTURES, add_package_arguments, checked_manifest, package_settings
+from package_own_kmdf import AMD64_STUBS, ARCHITECTURES, add_package_arguments, checked_manifest, package_settings
+from route0150 import SETUP_LEVELS, embeds, package_images, payload_levels
+from route0150 import reject_unassigned_payloads
 from route0150 import check_payloads as check_route0150_payloads
 project = source.parent
 parser = argparse.ArgumentParser(description=__doc__)
@@ -41,143 +94,152 @@ version = re.search(r'^!define KIT_VERSION "([0-9.]+)"\s*$',
                     (source / "installer" / "kit_version.nsh").read_text(encoding="ascii"), re.M)[1]
 name = "rdc-winwdm-" + version
 stage = args.out if args.out is not None else project / "releases" / name
+build = source / "build"
+# Level, path in the kit, and the input file relative to build/ unless absolute.
+layout = [
+    ("", "SETUP.EXE", "SETUP.EXE"),
+    ("", "readme.txt", source / "installer/DISK.TXT"),
+    ("", "LICENSE", project / "LICENSE"),
+    *[("", "licenses/" + p.name, p) for p in sorted((project / "licenses").glob("*.txt"))],
+    ("95", "95/SETUP.EXE", "setup/95/SETUP.EXE"),
+    ("95", "95/WDMWAV16.DRV", "WIN95/WDMWAV16.DRV"),
+    ("98-me", "98-me/SETUP.EXE", "setup/98-me/SETUP.EXE"),
+    ("98-me", "98-me/fe/QEMUAUD.INF", "FEAUDIO/QEMUAUD.INF"),
+    *[("nt3-4", "nt3-4/" + name, "NT3/" + name) for name in (
+        "SETUP.EXE", "INFO.EXE", "UNINST.EXE", "W100.SYS", "W105.SYS", "W110.SYS", "W120.SYS",
+    )],
+    ("nt3-4", "nt3-4/RDCCNG.ID", "RDCCNG.ID"),
+    ("nt3-4", "nt3-4/RDCCNG.SYS", "RDCCNG.SYS"),
+    ("nt3-4", "nt3-4/nt4/SETUP.EXE", "setup/nt4/SETUP.EXE"),
+    ("nt3-4", "nt3-4/host/WDMHOST.SYS", "WDMHOST.SYS"),
+    ("nt3-4", "nt3-4/host/HOSTCTL.EXE", "HOSTCTL.EXE"),
+    ("nt3-4", "nt3-4/host/WDMWAVE.DLL", "WDMWAVE.DLL"),
+    ("nt3-4", "nt3-4/host/STREAM.SYS", "STREAM.SYS"),
+    ("nt3-4", "nt3-4/host/WAVETEST.EXE", "WAVETEST.EXE"),
+    ("nt3-4", "nt3-4/audio/PORTCLS.SYS", "AUDIO/PORTCLS.SYS"),
+    ("nt3-4", "nt3-4/audio/KS.SYS", "AUDIO/KS.SYS"),
+    ("nt3-4", "nt3-4/usb/USBD.SYS", "USB/USBD.SYS"),
+    ("nt3-4", "nt3-4/kmdf/WDFLDR.SYS", "WDFLDR.SYS"),
+    ("nt3-4", "nt3-4/kmdf/WDF01000.SYS", "kmdf/x86/WDF01000.SYS"),
+    ("nt3-4", "nt3-4/kmdf/WKWDFH.SYS", "WKWDFH.SYS"),
+    ("nt3-4", "nt3-4/kmdf/WKWDFB.SYS", "WKWDFB.SYS"),
+    ("nt3-4", "nt3-4/kmdf/OWN.MET", "kmdf/x86/OWN.MET"),
+    ("nt3-4", "nt3-4/kmdf/WKWDFX.EXE", "WKWDFX.EXE"),
+    ("nt-x86", "nt-x86/SETUP.EXE", "setup/nt-x86/SETUP.EXE"),
+    ("nt-x64", "nt-x64/SETUP.EXE", "setup/nt-x64/SETUP.EXE"),
+    *[("nt-x64", "nt-x64/kmdf/" + Path(path).name, path) for path in (
+        *ARCHITECTURES["amd64"][1:], "kmdf/amd64/OWN.MET", *sorted(AMD64_STUBS),
+    )],
+    ("tools", "tools/KITCHK.EXE", "KITCHK.EXE"),
+    ("sdk", "sdk/winwdm.lib", "winwdm.lib"),
+    ("sdk", "sdk/winwdm-vmm.lib", "winwdm-vmm.lib"),
+]
 
-outputs = [Path(n) for n in ("winwdm.lib", "winwdm-vmm.lib", "KITCHK.EXE", "INFCONV.EXE", "INFCONVC.EXE")]
-wizards = ("SETUP.EXE", "INFO.EXE", "UNINST.EXE")
-targets = ("W100", "W105", "W110", "W120")
-outputs += [Path("NT3") / n for n in wizards]
-outputs += [Path("NT3") / (stem + ".SYS") for stem in targets]
-# The NT 3.x wizard's optional NDIS component copies these from its own folder
-# (design record 0031, section 3.5); desktop.nsi carries its own inside it.
-outputs += [Path("NT3") / n for n in ("WKNDIS.SYS", "WKNDIS3.SYS", "WKNDIS31.SYS", "OEMSETUP.INF")]
-# Route A's additional NDIS 6.20 files (design records 0117 and 0116).
-outputs += [Path("NT3") / n for n in ("WKNDIS6.SYS", "RDCCNG.SYS")]
-# The wizard's WPA component copies these from its own folder too (record
-# 0036, section 3.13); build_gui.py stages them beside NT3's SETUP.EXE.
-outputs += [Path("NT3") / n for n in ("RDCWPA3.EXE", "WKWPASVC.EXE")]
-# Desktop Setup embeds RDCN95.SYS and the rest of the optional NDIS payload,
-# including the WKN6R.SYS
-# template it places on Windows 98 Second Edition and Me (record 0119).
-outputs.append(Path("DESKTOP/SETUP.EXE"))
-# DESKTOP Setup on XP and Server 2003 runs its embedded WPA child
-# (design record 0111, section 15). The child is also available as a
-# loose file. It embeds all three WKN6.SYS images and their identities
-# (design record 0117). The amd64 own KMDF is a DESKTOP component.
-outputs.append(Path("DESKTOP/WPA/SETUP.EXE"))
-outputs.append(Path("AUDIO/PORTCLS.SYS"))
-outputs.append(Path("AUDIO/KS.SYS"))
-outputs.append(Path("WIN95") / "WDMWAV16.DRV")
-outputs.append(Path("USB/USBD.SYS"))
-outputs.append(Path("FEAUDIO/QEMUAUD.INF"))
-outputs += [Path("HOST") / n for n in ("WDMHOST.SYS", "HOSTCTL.EXE", "WDMWAVE.DLL", "WAVETEST.EXE", "STREAM.SYS")]
-# The parent SETUP.EXE at the top of the kit starts the folder's Setup for the
-# system it runs on (design record 0081).
-outputs.append(Path("SETUP.EXE"))
-# The diagnostic collector is also a loose tool at the kit root. NT3 Setup
-# copies its sibling into the installed kit folder (design record 0145).
-outputs += [Path("HOSTCTL.EXE"), Path("NT3/HOSTCTL.EXE")]
-# The own-pair install takes its source from the console helper's folder.
-kmdf_helper = Path("KMDF/WKWDFX.EXE")
-outputs.append(kmdf_helper)
-# DISK.TXT is the text beside the edition folders; the kit's readme.txt.
-outputs.append(Path("readme.txt"))
-outputs.append(Path("LICENSE"))
-licenses = sorted((project / "licenses").glob("*.txt"))
-outputs += [Path("licenses") / p.name for p in licenses]
-
-
-def built_file(relative):
-    if relative.name == "readme.txt":
-        return source / "installer" / "DISK.TXT"
-    if relative.name == "LICENSE":
-        return project / "LICENSE"
-    if relative.parts[0] == "licenses":
-        return project / "licenses" / relative.name
-    if relative.parts[0] == "HOST" or relative == kmdf_helper:
-        return source / "build" / relative.name
-    return source / "build" / relative
-
+tools = ("HOSTCTL.EXE", "INFCONV.EXE", "INFCONVC.EXE")
+tool_folders = ("95", "98-me", "nt3-4", "nt-x86", "nt-x64", "tools")
+layout.extend((level, f"{level}/{name}", f"NT3/{name}" if level == "nt3-4" else name)
+              for level in tool_folders for name in tools)
+if args.no_amd64:
+    layout = [row for row in layout if row[0] != "nt-x64"]
+    tool_folders = tuple(level for level in tool_folders if level != "nt-x64")
 
 # Check every input first, so that a partial build leaves the stage as it was.
-build = source / "build"
-audit_inputs = [Path("RDCCNG.SYS"), Path("RDCCNG.ID"), Path("RDCN95.SYS")]
-required = [built_file(relative) for relative in outputs + audit_inputs]
-required.extend(build / name for name in ARCHITECTURES["x86"][1:])
-missing = [str(path) for path in required if not path.is_file()]
+required = [build / path for level, _, path in layout if level != "nt-x64"]
+missing = sorted({str(path) for path in required if not path.is_file()})
 if missing:
-    raise SystemExit("release.py: not built: " + ", ".join(missing))
-
-selection = built_file(Path("DESKTOP/WPA/SELECTION"))
-wkn6_targets = ("WKN6XP", "WKN62K", "WKN6X64")
-expected_selection = ["-DWITH_" + target for target in wkn6_targets]
-if not selection.is_file() or selection.read_text(encoding="ascii").split() != expected_selection:
-    sys.exit("release.py: DESKTOP/WPA/SETUP.EXE was not built with all three WKN6 payloads; run make package")
-for target in wkn6_targets:
-    image = built_file(Path(target, "WKN6.SYS"))
-    identity = image.with_suffix(".ID")
-    if not image.is_file() or not identity.is_file():
-        sys.exit("release.py: not built: %s and %s" % (image, identity))
+    sys.exit("release.py: not built: " + ", ".join(missing))
 
 nsis = runpy.run_path(str(source / "installer" / "check_nsis.py"))
-child = "DESKTOP/WPA/SETUP.EXE"
-desktop = "DESKTOP/SETUP.EXE"
-loose_cng = "NT3/RDCCNG.SYS"
-try:
-    members = {relative.as_posix(): built_file(relative).read_bytes() for relative in outputs}
-    for member in (desktop, loose_cng, child):
-        if member not in members:
-            raise ValueError("release manifest lacks " + member)
-    nsis["route_a_cng_wiring"]((source / "installer" / "desktop.nsi").read_text(encoding="ascii"))
-    desktop_payloads = nsis["blocks"](desktop, members[desktop])
-    nsis["route_a_cng_payload"](build, desktop_payloads)
-    check_route0150_payloads(build, desktop_payloads)
-    nsis["ndis95_time_payload"](build, desktop_payloads)
-    if members[loose_cng] != built_file(Path("RDCCNG.SYS")).read_bytes():
-        raise ValueError("NT3/RDCCNG.SYS does not match the built RDCCNG.SYS")
-    child_payloads = nsis["blocks"](child, members[child])
-    nsis["wkn6_release_payloads"](build, child_payloads)
-    for image, markers in (
-        ("WKN6R.SYS", (b"WKN6T: ", b"WKN6R: native firmware path open ")),
-        ("WKNDIS.SYS", (b"wkndis pci %p: ring of the last 256 lines before the hang",)),
-    ):
-        for payload in (*desktop_payloads[1:], *child_payloads[1:], members["NT3/WKNDIS.SYS"]):
-            if any(marker in payload for marker in markers):
-                raise ValueError("trace strings from " + image + " in a release payload")
-except (OSError, ValueError) as error:
-    sys.exit("release.py: %s; run make package" % error)
-
-# The 98 SE and Me cold payload is inside DESKTOP/SETUP.EXE; the built
-# WKW120.VXD must carry its row (design record 0146). make package ran the
-# full check (kmdf98.py package and check, the detector regenerated).
 kmdf98 = runpy.run_path(str(source / "installer" / "kmdf98.py"))
 try:
-    kmdf98["check_staged"](build)
-except (OSError, ValueError) as error:
-    sys.exit("release.py: own KMDF for 98 SE and Me: %s; run make package" % error)
-
-try:
+    kmdf_payloads = {}
     for arch, sequence, low, high in package_settings(args):
         payload = checked_manifest(build, arch, sequence, low, high)
         if payload is None:
+            if arch == "x86":
+                raise ValueError("x86 KMDF payload is missing")
             if not args.no_amd64:
                 raise ValueError("amd64 KMDF payload is missing; use --no-amd64 for an x86-only build")
             continue
-        for stem in ("WDFLDR", "WDF01000"):
-            name = stem + ".SYS"
-            image = payload[name]
-            expected = "%d:%s" % (len(image), hashlib.sha256(image).hexdigest().upper())
-            if arch == "amd64":
-                # DESKTOP provisions the private owner and the WPA child uses it.
-                if image in child_payloads[1:] or expected.encode("ascii") + b"\0" in child_payloads[0]:
-                    raise ValueError("DESKTOP/WPA/SETUP.EXE still embeds or pins amd64 " + name + "; run make package")
-            else:
-                identity = build / "WKN6XP" / (stem + ".ID")
-                if not identity.is_file() or identity.read_bytes() != expected.encode("ascii"):
-                    raise ValueError(f"{identity} does not match the kit's KMDF pair; run make package")
-        folder = "KMDF" if arch == "x86" else f"KMDF/{arch}"
-        members.update({f"{folder}/{name}": data for name, data in payload.items()})
-except (OSError, ValueError) as exc:
-    raise SystemExit(f"release.py: {exc}") from exc
+        if arch == "x86" or not args.no_amd64:
+            folder = "nt3-4/kmdf" if arch == "x86" else "nt-x64/kmdf"
+            kmdf_payloads.update({f"{folder}/{leaf}": data for leaf, data in payload.items()})
+    missing = sorted({str(build / path) for _, _, path in layout if not (build / path).is_file()})
+    if missing:
+        raise ValueError("not built: " + ", ".join(missing))
+
+    if len({member.lower() for _, member, _ in layout}) != len(layout):
+        raise ValueError("duplicate release manifest path")
+    members = {member: (build / path).read_bytes() for _, member, path in layout}
+    for member, data in kmdf_payloads.items():
+        if members.get(member) != data:
+            raise ValueError(member + " does not match the built KMDF payload")
+    extra_kmdf = {"nt3-4/kmdf/WKWDFX.EXE",
+                  *("nt-x64/kmdf/" + Path(path).name for path in AMD64_STUBS)}
+    for member in members:
+        if (str(PurePosixPath(member).parent) in ("nt3-4/kmdf", "nt-x64/kmdf")
+                and member not in kmdf_payloads and member not in extra_kmdf):
+            raise ValueError(member + " is not in the built KMDF payload")
+    for name in tools:
+        image = (build / name).read_bytes()
+        folders = (*tool_folders, "nt3-4/host") if name == "HOSTCTL.EXE" else tool_folders
+        for folder in folders:
+            member = f"{folder}/{name}"
+            if member not in members:
+                raise ValueError("release manifest lacks " + member)
+            if members[member] != image:
+                raise ValueError(member + " does not match the built " + name)
+    stream = "nt3-4/host/STREAM.SYS"
+    if ([member for member in members if Path(member).name == "STREAM.SYS"] != [stream]
+            or members[stream] != (build / "STREAM.SYS").read_bytes()):
+        raise ValueError(stream + " must be the single loose copy of the built STREAM.SYS")
+
+    faults = nsis["wdm600_cng_source"](
+        (source / "installer/desktop.nsi").read_text(encoding="ascii"),
+        (source / "installer/setup_wks600.nsh").read_text(encoding="ascii"))
+    if faults:
+        raise ValueError(faults[0])
+
+    setups = ("95", "98-me", "nt3-4/nt4", "nt-x86")
+    if not args.no_amd64:
+        setups += ("nt-x64",)
+    table = payload_levels()
+    images = package_images(build)
+    parent_payloads = {}
+    for folder in setups:
+        member = f"{folder}/SETUP.EXE"
+        if member not in members:
+            raise ValueError("release manifest lacks " + member)
+        embedded = nsis["blocks"](member, members[member])
+        try:
+            if not embedded:
+                raise ValueError("Setup has no header block")
+            level = SETUP_LEVELS[Path(folder).name]
+            if embeds(table, level, "RDCCNG.SYS"):
+                nsis["wdm600_cng_payload"](build, embedded)
+            elif ((build / "RDCCNG.SYS").read_bytes() in embedded[1:]
+                  or (build / "RDCCNG.ID").read_bytes().strip() + b"\0" in embedded[0]):
+                raise ValueError("Setup embeds or pins another level's RDCCNG.SYS")
+            if any(embeds(table, level, image) for image in images):
+                check_route0150_payloads(images, embedded, level, table)
+            reject_unassigned_payloads(images, embedded, level, table)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise ValueError(f"{member}: {error}") from error
+        parent_payloads[folder] = embedded
+
+except (OSError, ValueError, KeyError, TypeError) as error:
+    sys.exit("release.py: %s; run make package" % error)
+
+try:
+    kmdf98["check_staged"](build)
+except (OSError, ValueError, KeyError, TypeError) as error:
+    sys.exit("release.py: own KMDF for 98 SE and Me: %s; run make package" % error)
+
+try:
+    audit_level_payloads(nsis, table, build, parent_payloads)
+except (OSError, ValueError, KeyError, TypeError) as error:
+    sys.exit("release.py: %s; run make package" % error)
+
 checksums = "".join("%s  %s\n" % (hashlib.sha256(data).hexdigest(), member) for member, data in sorted(members.items()))
 members["SHA256SUMS"] = checksums.encode("utf-8")
 

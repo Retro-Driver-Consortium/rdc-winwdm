@@ -47,7 +47,6 @@ vxd-0006!000a   V86MMGR_Get_Xlat_Buff_State: the early image read (record 0050, 
 vxd-0006!000b   V86MMGR_Set_Xlat_Buff_State: the early image read (record 0050, section 4.1)
 vxd-0027!0007   _PELDR_LoadModule: a detector image (design record 0041, section 6) and the image hold's counted reference by base name (record 0083, section 3.3)
 vxd-0027!0008   _PELDR_GetModuleHandle: resident provider and fresh native loads
-vxd-0027!0009   _PELDR_GetModuleUsage: confirm one reference to the fresh native load (0101)
 vxd-0027!000a   _PELDR_GetEntryPoint: the AVStream probe address detector, the mapped KMDF driver entry and the image hold's lazy binding (record 0083, section 3.3)
 vxd-0027!000b   _PELDR_GetProcAddress(module, name, list)
 vxd-0027!000c   _PELDR_AddExportTable

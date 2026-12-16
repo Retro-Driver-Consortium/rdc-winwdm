@@ -333,6 +333,7 @@ struct SinkVtbl { ULONG (*Release)(PSERVICESINK); };
 typedef struct { int unused; } IServiceGroupVtbl;
 typedef void *PSERVICEGROUP;
 static void groupServiceMembers(void *group);
+#define WhInterlockedCompareExchange WK_CMPXCHG
 #include "group_source.h"
 static unsigned groupServices, sinkReleases;
 static void groupServiceMembers(void *group) { assert(((PC_GROUP *)group)->References); ++groupServices; }

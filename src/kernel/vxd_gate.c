@@ -17,7 +17,6 @@
 #include "vxd_host.h"
 #include "protocol.h"
 #include "wk_gate.h"
-#include "../include/wk_diag_table.h"
 #include <ks.h>
 #ifndef WK_HOST_TEST
 #include <windef.h>
@@ -1200,54 +1199,6 @@ static ULONG logControl(WK_DIOC *p)
 }
 #endif
 
-static WK_DIAG_TABLE diagTable;
-
-/* Resident, <= DISPATCH_LEVEL. On this single-processor VMM backend the
- * saved interrupt mask is the table lock. Windows 95 DDK VMM.H/VMM.INC. */
-VOID NTAPI WkGateNdisPublish(ULONG operation, WK_DIAG_TICKET *ticket,
-    const WK_DIAG_ROW *row, ULONG refreshTick)
-{
-    ULONG token = WkPlatDisable();
-    WkDiagPublish(&diagTable, operation, ticket, row, refreshTick);
-    WkPlatRestore(token);
-}
-
-/* Caller thread level (PASSIVE_LEVEL equivalent), VWIN32.H DIOCParams
- * and W32_DEVICEIOCONTROL, VMM.H/VMM.INC _LinPageLock/_LinPageUnLock.
- * Copy the request first and map both output ranges before masking. */
-static ULONG ndisSnapshot(WK_DIOC *p)
-{
-    WK_DIAG_REQUEST request;
-    ULONG token;
-    int fill;
-
-    if (p->Overlapped) return ERROR_NOT_SUPPORTED_;
-    if (!mayBlock()) return ERROR_BUSY_;
-    if (p->InBytes < sizeof(request) || p->OutBytes < sizeof(WK_DIAG_REPLY))
-        return ERROR_INSUFFICIENT_BUFFER_;
-    if (p->InBytes != sizeof(request) || p->OutBytes > WK_GATE_MAX_BUFFER ||
-        !p->Returned || (p->Returned >= p->Out ?
-            p->Returned - p->Out < sizeof(WK_DIAG_REPLY) :
-            p->Out - p->Returned < sizeof(ULONG)) ||
-        !fetch(&request, p->In, sizeof(request)))
-        return ERROR_INVALID_PARAMETER_;
-    if (!WkPlatCallerLock(p->Out, sizeof(WK_DIAG_REPLY), TRUE))
-        return ERROR_INVALID_PARAMETER_;
-    if (!WkPlatCallerLock(p->Returned, sizeof(ULONG), TRUE)) {
-        WkPlatCallerUnlock(p->Out, sizeof(WK_DIAG_REPLY));
-        return ERROR_INVALID_PARAMETER_;
-    }
-
-    token = WkPlatDisable();
-    fill = WkDiagFill(&diagTable, 0, WkSchedNdisMilliseconds(),
-        &request, sizeof(request), (WK_DIAG_REPLY *)p->Out, sizeof(WK_DIAG_REPLY));
-    WkPlatRestore(token);
-    *(ULONG *)p->Returned = fill == WK_DIAG_OK ? sizeof(WK_DIAG_REPLY) : 0;
-    WkPlatCallerUnlock(p->Returned, sizeof(ULONG));
-    WkPlatCallerUnlock(p->Out, sizeof(WK_DIAG_REPLY));
-    return fill == WK_DIAG_OK ? 0 : ERROR_INVALID_PARAMETER_;
-}
-
 #include "vxd_gate_video.inc"
 
 ULONG WkGateControl(WK_DIOC *p)
@@ -1294,7 +1245,6 @@ ULONG WkGateControl(WK_DIOC *p)
             return storeCount(p, 0) ? 0 : ERROR_INVALID_PARAMETER_;
         case WK_GATE_INTERFACES: return interfaces(p);
         case WK_GATE_NODES: return listNodes(p);
-        case WK_GATE_NDIS_SNAPSHOT: return ndisSnapshot(p);
 #ifdef WK_VMM_LOGGING
         case WK_LOG_INFO:
         case WK_LOG_READ:

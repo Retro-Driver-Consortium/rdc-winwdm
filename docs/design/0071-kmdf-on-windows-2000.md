@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Its questions are decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"); the blanket decision covers the record once an independent review agrees.
+**Status:** proposed. Its questions are decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"); the blanket decision covers the record once an independent review agrees. Record 0172 replaces the NDIS 5.1 KMDF adoption stub and vendor network-driver procedure.
 
 **Roadmap:** task 6.15 and its reading task 6.15-R (the fragment of lane `kmdf2k` adds them). The maintainers decided that KMDF on WinWDM starts with Windows 2000, RTM and service packs 1 to 4, and that Windows NT 3.x and 4.0 and the 9x systems are decided later, with the numbers this record and its readings give (maintainers).
 

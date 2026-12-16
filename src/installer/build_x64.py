@@ -8,16 +8,6 @@ target), optionally test signs them. The 32-bit images stay with build_msvc.py.
 usage: build_x64.py --kit KITDIR --src SRCDIR --out OUTDIR [--sign PFX --pass-file FILE] IMAGE...
        IMAGE is a name of IMAGES below, or "smoke" for the toolchain's proof image.
 
-The route C stub WKN6.SYS (design record 0089) is built here too, from the same kit: wkn6xp
-for Windows XP and Server 2003 x86 (the x86 compilers and lib/wxp/i386, with the portable
-WDM 6.00 table built in) and wkn6x64 for Windows XP x64 and Server 2003 x64. Each is written
-to OUTDIR/WKN6XP/WKN6.SYS and OUTDIR/WKN6X64/WKN6.SYS, as scripts/imports names them. The
-image is for the release; with WKN6_TRACE=1 in the environment the image is the trace build,
-written to OUTDIR/WKN6XPT or OUTDIR/WKN6X64T and never the release's folder.
-Both normal targets build the Native 802.11 face and the built-in CNG table (record 0122).
-The wkn6x64wifi target retains the qualification output path OUTDIR/WKN6X64WIFI/WKN6.SYS
-(WKN6X64WIFIT for tracing) for the same build configuration.
-
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
@@ -28,6 +18,9 @@ import struct
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pe_normalise import normalise_file
+
 # image name -> (output file, sources relative to src, extra defines[, options])
 # options: 'imports' = [(dll, [.inc files of WK_IMPORT(name) rows])], names the kit's
 # libraries lack, imported through a library made here from those names (the x64
@@ -35,27 +28,10 @@ import sys
 # What the stubs build in beside their own source: the portable 6.00 table and its NT backend.
 SUPPLEMENT = ['kernel/wdm600.c', 'w120/wk600nt.c', 'w120/wk600nt64.asm', 'kernel/wdmcpu.c',
               'kernel/wdxpversion.c', 'kernel/csq.c', 'w120/wkwdfmod.c', 'w120/wkstubreg.c']
-# The route C stub: the loader, the 32 bit NDIS 6 layer, the PE binder and the WDF binder; on
-# x86 the portable 6.00 table (and the lookup that gives the loader its names) is built in.
-WKN6_CORE = ['ndis/wkn6load.c', 'ndis/wkn6wdf.c', 'ndis/ndis6pure.c', 'kernel/pebind.c', 'ndis/wkn6sys.c',
-             'ndis/wkn6usbd.c', 'kernel/usbd_w7.c', 'kernel/wkdevicesec.c']
-WKN6_TABLE = ['kernel/wdm600.c', 'w120/wk600nt.c', 'kernel/wdmsvc.c', 'kernel/wdmcpu.c', 'kernel/wdxpversion.c',
-              'kernel/csq.c', 'kernel/wdmext.c', 'kernel/bitmap.c', 'kernel/wdmpower.c',
-              'w120/wks600stubsys.c', 'ndis/wkn6xp2.c', 'host/hmathc.c',
-              # The cng.sys names the loader binds from WkCngExports (record 0116; record 0122, section 5.1).
-              'kernel/wkcng.c', 'kernel/wkcngalg.c', 'kernel/wkcngtab.c']
-WKN6_DEFINES = ['-DNDIS_MINIPORT_DRIVER=1', '-DNDIS51_MINIPORT=1']
-CARRIER = ['ndis/wkn6carrier.c', 'kernel/wkunwv1.c']
+CARRIER = ['kernel/wkcarrier.c', 'kernel/wkunwv1.c']
 WKS600 = ['w120/wkw600stub.c', 'w120/wks600stubsys.c', 'kernel/pebind.c',
           'kmdf/wkwdfboot.c', 'kmdf/wkwdfclient.c'] + SUPPLEMENT + CARRIER
 WKS600_DEFINES = ['-DWK_PE64', '-DWK_WDF_NATIVE_ROUTE']
-WKN6_WIFI = ['ndis/wkn6wglue.c', 'ndis/wkn6wifi.c']
-WKN6_X64 = (WKN6_CORE + ['ndis/wkn6carrier.c', 'ndis/wkn6w600.c', 'w120/wks600stubsys.c']
-            + ['kmdf/wkwdfboot.c', 'kmdf/wkwdfclient.c']
-            + SUPPLEMENT + WKN6_WIFI + ['kernel/wkcng.c', 'kernel/wkcngalg.c', 'kernel/wkcngtab.c'])
-WKN6_X64_DEFINES = WKN6_DEFINES + ['-DWK_PE64', '-DWKN6_W600', '-DWKN6_NATIVE_WIFI', '-DWKN6_CNG',
-                                  '-DWKN6_OWN_KMDF']
-WKN6_X64_OPTIONS = {'libs': ['ndis.lib'], 'fixed': False, 'trace': True}
 IMAGES = {
     'smoke': ('WKX64S.SYS', ['installer/x64smoke.c'], []),
     'wk6usb': ('WK6USB.SYS', ['qa/wk6usb.c'], [], {'libs': ['usbd.lib'], 'relocs': True}),
@@ -72,26 +48,6 @@ IMAGES = {
                 {'relocs': True, 'imports': [('ntoskrnl.exe', ['qa/wkw69t/events.inc'])]}),
     'wkw69b': ('WKW69B.SYS', ['qa/wkw69t/probe.c'], ['-DWK_BASELINE_ONLY'],
                 {'relocs': True, 'imports': [('ntoskrnl.exe', ['qa/wkw69t/events.inc'])]}),
-    # WKN6.SYS (record 0089, section 3). 'arch' x86 takes the kit's x86 compilers and lib/wxp/i386;
-    # 'wdf' the KMDF library whose binder the image links; 'fixed' False leaves the linker's default.
-    'wkn6xp': ('WKN6.SYS', WKN6_CORE + WKN6_TABLE + WKN6_WIFI,
-               WKN6_DEFINES + ['-DWKN6_XP_TABLE', '-DWKN6_NATIVE_WIFI', '-DWK_WDK71'],
-               {'arch': 'x86', 'folder': 'WKN6XP', 'libs': ['ndis.lib'], 'wdf': '1.9', 'fixed': False,
-                'trace': True, 'subsystem': '5.01'}),
-    # x64: the vendor image in a carrier the system loads, the 6.00 supplement as the kernel
-    # resolver's second source (record 0121).
-    'wkn6x64': ('WKN6.SYS', WKN6_X64, WKN6_X64_DEFINES, dict(WKN6_X64_OPTIONS, folder='WKN6X64')),
-    'wkn6x64wifi': ('WKN6.SYS', WKN6_X64, WKN6_X64_DEFINES,
-                    dict(WKN6_X64_OPTIONS, folder='WKN6X64WIFI')),
-    # Supplicant protocol door and the test-only USB miniport for R11 (record 0036).
-    'wknwpapx64': ('WKNWPAP.SYS',
-                   ['ndis/wknwpap.c', 'ndis/wkndwpa.c', 'ndis/wknwpa.c', 'kernel/memory.c'],
-                   ['-DNDIS50=1', '-DWKN_DOOR_PROTOCOL', '-DWK_LOCAL_MEMSET', '-Oi-'],
-                   {'libs': ['ndis.lib'], 'folder': 'WKNWPAPX64', 'warnings': '-W4'}),
-    'wkwltestx64': ('WKWLTEST.SYS',
-                    ['qa/wkwltest/wkwltest.c', 'qa/wkwltest/wkwlpure.c', 'kernel/memory.c'],
-                    ['-DWK_LOCAL_MEMSET', '-Oi-'],
-                    {'libs': ['ndis.lib'], 'folder': 'WKWLTESTX64', 'warnings': '-W4'}),
 }
 
 DEFINES = ['-D_WIN64', '-D_AMD64_', '-DAMD64', '-DNTDDI_VERSION=0x05020000',
@@ -178,25 +134,10 @@ class Build:
                 raise SystemExit('build_x64: use a separate --out folder for WKS600_TRACE')
             extra = list(extra) + ['-DWKS600_TRACE']   # a test build: the stub says what it does on port 0xE9
         objdir = 'obj-' + name
-        traced = False
-        if options.get('trace') and os.environ.get('WKN6_TRACE') == '1':
-            extra = list(extra) + ['-DWKN6_TRACE']     # a test build: the image traces to the debugger; its own folder
-            objdir += 'T'                               # and its own object folder: a trace never reuses a plain object
-            traced = True
-        if 'folder' in options:
-            folder = os.path.join(self.out, options['folder'] + ('T' if traced else ''))
-            os.makedirs(folder, exist_ok=True)
         inc = [os.path.join(self.kit, 'inc', d) for d in ('ddk', 'api', 'crt')]
-        incs = ['-I' + os.path.join(self.src, 'include'), '-I' + os.path.join(self.src, 'kernel')]
-        if 'folder' in options:
-            incs += ['-I' + os.path.join(self.src, 'ndis'), '-I' + os.path.join(self.src, 'w120')]
+        incs = ['-Iinclude', '-Ikernel']
         incs += ['-I' + d for d in inc]
         flags = list(CFLAGS)
-        if options.get('warnings') == '-W4':
-            # WDK ndis.h uses anonymous unions and explicitly aligned structures.
-            # Keep warnings about conversions and pointer widths enabled.
-            flags.remove('-W3')
-            flags += ['-W4', '-wd4201', '-wd4324']
         defines = DEFINES_X86 if x86 else DEFINES
         objs = []
         for s in sources:
@@ -205,16 +146,14 @@ class Build:
             obj = os.path.join(objdir, os.path.splitext(os.path.basename(s))[0] + '.obj')
             if s.endswith('.asm'):
                 self.run([self.ml, '-nologo', '-c', '-Fo' + os.path.join(self.out, obj),
-                          os.path.join(self.src, s)], self.out)
+                          s], self.src)
             else:
                 cflags = [f for f in flags if f != '-WX'] if s in options.get('nowx', []) else flags
                 self.run([cl] + cflags + defines + extra + incs + ['-Fo' + os.path.join(self.out, obj),
-                          os.path.join(self.src, s)], self.out, env)
+                          s], self.src, env)
             objs.append(os.path.join(self.out, obj))
         target = os.path.join(folder, out)
         libs = [os.path.join(libdir, l) for l in (LIBS_X86 if x86 else LIBS) + options.get('libs', [])]
-        if 'wdf' in options:
-            libs.append(os.path.join(self.kit, 'lib', 'wdf', 'kmdf', 'i386' if x86 else 'amd64', options['wdf'], 'wdfldr.lib'))
         for dll, files in options.get('imports', []):
             libs.insert(0, self.import_lib(os.path.splitext(out)[0].lower() + '-' + os.path.splitext(dll)[0].lower() + '-imports', dll, files))
         argv = [link, '-nologo', '-DRIVER', '-SUBSYSTEM:NATIVE,' + options.get('subsystem', '5.02'), '-ENTRY:DriverEntry',
@@ -224,6 +163,7 @@ class Build:
         if options.get('repro'):
             argv += ['/Brepro', '/debug:none', '/PDBPATH:NONE']
         self.run(argv + ['-OUT:' + target] + objs + libs, self.out, env)
+        normalise_file(target)
         if options.get('relocs') and not self.has_relocations(target):
             raise SystemExit('build_x64: %s has no base relocation directory, which the stub binder needs' % out)
         if self.pfx:

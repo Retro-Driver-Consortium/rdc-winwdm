@@ -26,7 +26,6 @@ ULONG WkPlat31WdmLevel(VOID) { return WK_WDM_IMPLEMENTED; }
 #include "vxd_vmm.h"
 #include "protocol.h"
 #include "wk_gate.h"
-#include "../include/wk_diag_table.h"
 #include <ks.h>
 #include <ksmedia.h>
 
@@ -727,40 +726,6 @@ static ULONG gate(ULONG code, ULONG device, const void *in, ULONG inBytes, void 
     p.Returned = (ULONG_PTR)&lastReturned;
     return WkGateControl(&p);
 }
-VOID NTAPI WkGateNdisPublish(ULONG, WK_DIAG_TICKET *, const WK_DIAG_ROW *, ULONG);
-
-static void snapshotCases(void)
-{
-    WK_DIAG_REQUEST request = {sizeof(request), WK_DIAG_VERSION};
-    WK_DIAG_REPLY reply;
-    WK_DIAG_TICKET ticket = {0};
-    WK_DIAG_ROW row = {0};
-
-    layOut(&request, sizeof(request), R_PRESENT);
-    layOut(&reply, sizeof(reply), R_PRESENT | R_WRITE);
-    row.Route = WK_DIAG_ROUTE_A;
-    row.Provider = WK_DIAG_HOSTED;
-    row.Lifecycle = WK_DIAG_RUNNING;
-    row.Valid = WK_DIAG_OIDS;
-    row.OidSubmitted = 21;
-    WkGateNdisPublish(WK_DIAG_REGISTER, &ticket, &row, 0);
-    CHECK(gate(WK_GATE_NDIS_SNAPSHOT, 0x39, &request, sizeof(request),
-        &reply, sizeof(reply) - 1) == 122);
-    ++request.Version;
-    CHECK(gate(WK_GATE_NDIS_SNAPSHOT, 0x39, &request, sizeof(request),
-        &reply, sizeof(reply)) == 87 && lastReturned == 0);
-    --request.Version;
-    CHECK(gate(WK_GATE_NDIS_SNAPSHOT, 0x39, &request, sizeof(request),
-        &reply, sizeof(reply)) == 0 && lastReturned == sizeof(reply));
-    CHECK(reply.Count == 1 && reply.Rows[0].OidSubmitted == 21 && reply.Rows[1].Valid == 0);
-    WkGateNdisPublish(WK_DIAG_WITHDRAW, &ticket, NULL, 0);
-    CHECK(gate(WK_GATE_NDIS_SNAPSHOT, 0x39, &request, sizeof(request),
-        &reply, sizeof(reply)) == 0 && reply.Count == 0);
-    CHECK(locks == 0);
-    layOut(&request, 0, 0);
-    layOut(&reply, 0, 0);
-}
-
 static ULONG dioc(ULONG code, ULONG process, ULONG device)
 {
     WK_DIOC p;
@@ -2155,7 +2120,6 @@ int main(void)
         passes(20);
     }
 
-    snapshotCases();
     streamCases();
     relativeCases(driver);
     ksControlCases(deviceA);

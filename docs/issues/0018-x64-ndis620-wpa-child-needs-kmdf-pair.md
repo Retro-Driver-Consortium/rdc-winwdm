@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Fixed in v1.3: the WPA child Setup places the kit's amd64 KMDF pair and its library service itself (see the NDIS guide); the guest reading is owed (design record 0117, section 11). Draft wording for the maintainers.
+**State** - Fixed in v1.3: the WPA child Setup places the kit's amd64 KMDF pair and its library service itself (see the NDIS guide); the guest reading is owed (design record 0117, section 11). Draft wording for the maintainers; removed with networking in v1.4 (record 0172).
 
 ## What was observed
 

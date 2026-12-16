@@ -7,7 +7,7 @@ Wording approval is recorded in roadmap question 566.
 ## Windows NT 3.1 to 4.0
 
 With WDMHOST and a hosted driver that publishes a streaming MIDI pin installed,
-run `HOSTCTL midi install` from the kit's HOST directory. Open or restart the
+run `HOSTCTL midi install` from `nt3-4\host\` in the unpacked kit. Open or restart the
 MIDI application and select the hosted port in its MIDI input or output list.
 The port uses the interface's friendly name, or its hosted reference if it
 has no friendly name. Enumerating MIDI devices can start a demand-start
@@ -34,7 +34,7 @@ live hosted audio filters. Its four device lists have separate IDs. A pin
 removed after enumeration keeps its slot until the registration is loaded
 again or the devnode is re-enabled.
 
-Desktop Setup stages WDMWAV16.DRV in the kit's AUDIO folder. For a guest
+`95\SETUP.EXE` stages `WDMWAV16.DRV` in the installed kit's `AUDIO` folder. For a guest
 reading, run the desktop Setup with `/Winmm95Test` and restart Windows.
 Setup copies the driver to the Windows system folder and writes the
 `Enabled` DWORD with value 1 under `HKLM\Software\WdmKit\Winmm95`.

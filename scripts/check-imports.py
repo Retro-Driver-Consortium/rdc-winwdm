@@ -11,9 +11,9 @@ list allow a name nobody has looked at, so it is a fault as well.
 The list of an image is scripts/imports/<folder>-<file>.allow, where <folder>
 is the name of the folder the image is in, if that list exists, and otherwise
 scripts/imports/<file>.allow; both names in lower case. The folder form is for
-two images of one name, as NT3/SETUP.EXE and DESKTOP/SETUP.EXE. An image with
-no list fails. For the NT3 wizards, --nt3-variant selects the exact list
-for the build. scripts/imports/README.md gives the format of a list.
+images that share a name, such as NT3/SETUP.EXE and setup/95/SETUP.EXE. An image with
+no list fails. The NT3 wizards use the lists for the NT3 folder.
+scripts/imports/README.md gives the format of a list.
 
 The import table and the delay import table are read from the image's bytes,
 with no dumper, from a PE32 (x86) or a PE32+ (x64) image (design record 0088,
@@ -59,7 +59,7 @@ memory, each with the result it must give; if one does not, nothing is
 checked and the exit is 1.
 
     python3 -I -B scripts/check-imports.py [--self-test] [--report]
-        [--lists DIR] [--nt3-variant plain|ndis|wpa] IMAGE...
+        [--lists DIR] [--nt3-variant plain] IMAGE...
 
 --self-test runs the cases only. --report prints each image's imports as the
 rows of a list and checks nothing: it is how a list is drafted. --lists reads
@@ -85,10 +85,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LISTS = os.path.join(HERE, "imports")
-NT3_VARIANTS = ("plain", "ndis", "wpa")
 NT3_WIZARDS = ("setup.exe", "info.exe", "uninst.exe", "ntsvc.exe")
-NT3_NDIS_LISTS = ("setup.exe", "uninst.exe")
-NT3_WPA_LISTS = ("setup.exe", "info.exe", "uninst.exe")
 SYSTEMS_98 = {"w98fe", "w98se", "me"}
 
 # These existing class/host images use the NT or WINWDM backends. Their
@@ -166,6 +163,7 @@ class Image(object):
         # not its virtual size, bounds what an RVA may reach.
         self.spans = [(0, min(headers, len(data)), 0)]
         self.executable = []
+        self.sections = {}
         table = opt + option_size
         for index in range(sections):
             at = table + 40 * index
@@ -176,6 +174,7 @@ class Image(object):
             raw = u32(data, at + 20)
             if raw_size and raw + raw_size > len(data):
                 raise Fault("section {} is truncated".format(index))
+            self.sections[bytes(data[at:at + 8])] = (u32(data, at + 8), raw_size, raw)
             self.spans.append((rva, raw_size, raw))
             if u32(data, at + 36) & 0x20000000:
                 self.executable.append((rva, rva + raw_size))
@@ -961,7 +960,7 @@ def check_systems(rows, systems, catalog, own=(), hosted=None, routes=None):
                     if (module, name) not in listings[route][1]:
                         raise Fault("route {} serves {} but lacks {}!{}".format(route, system, module, name))
                 continue
-            files = {"ndis.sys": "ndis.exp", "usbd.sys": "usbd.exp", "ks.sys": "ks.exp",
+            files = {"usbd.sys": "usbd.exp", "ks.sys": "ks.exp",
                      "ntoskrnl.exe": "ntoskrnl.exp", "hal.dll": "hal.exp"}
             filename = files.get(module)
             names = catalog(system, filename) if filename else None
@@ -1006,18 +1005,17 @@ def compare(imported, allowed):
     return faults
 
 
-def list_names(path, nt3_variant, wide=False):
+def list_names(path, wide=False):
     folder = os.path.basename(os.path.dirname(os.path.abspath(path))).lower()
     name = os.path.basename(path).lower()
+    parts = os.path.normcase(os.path.abspath(path)).lower().replace("\\", "/").split("/")
+    levels = ("95", "98-me", "nt4", "nt-x86", "nt-x64")
+    if name == "setup.exe" and parts[-4:-2] == ["build", "setup"] and folder in levels:
+        return ("desktop-setup.exe.allow",)
     if name == "wdmhostf.sys":
         return ("wdmhost.sys.allow",)
-    if name in NT3_WIZARDS and (folder == "nt3" or (folder == "fail" and nt3_variant == "ndis")):
-        prefix = "nt3-"
-        if nt3_variant == "wpa" and name in NT3_WPA_LISTS:
-            prefix = "nt3-wpa-"
-        elif nt3_variant == "ndis" and name in NT3_NDIS_LISTS:
-            prefix = "nt3-ndis-"
-        return (prefix + name + ".allow",)
+    if name in NT3_WIZARDS and folder == "nt3":
+        return ("nt3-" + name + ".allow",)
     names = (folder + "-" + name + ".allow", name + ".allow")
     if not wide:
         return names
@@ -1027,8 +1025,8 @@ def list_names(path, nt3_variant, wide=False):
     return amd64 + names
 
 
-def list_for(path, lists, nt3_variant, wide=False):
-    for candidate in list_names(path, nt3_variant, wide):
+def list_for(path, lists, wide=False):
+    for candidate in list_names(path, wide):
         full = os.path.join(lists, candidate)
         if os.path.isfile(full):
             return full
@@ -1468,29 +1466,29 @@ def self_test():
         ("the module is matched without case",
          lambda: compare(imports(make_pe({"A.DLL": ["F"]})), parse_list("a.Dll!F\r\n")), []),
         ("NT3 plain wizard has one list",
-         lambda: list_names("build/NT3/SETUP.EXE", "plain"), ("nt3-setup.exe.allow",)),
-        ("NT3 NDIS Uninstall has its own list",
-         lambda: list_names("other/NT3/UNINST.EXE", "ndis"), ("nt3-ndis-uninst.exe.allow",)),
-        ("NT3 NDIS Info shares the plain list",
-         lambda: list_names("build/NT3/INFO.EXE", "ndis"), ("nt3-info.exe.allow",)),
-        ("NT3 WPA wizard has one list",
-         lambda: list_names("build/NT3/INFO.EXE", "wpa"), ("nt3-wpa-info.exe.allow",)),
-        ("NT3 WPA service helper shares the plain import surface",
-         lambda: list_names("build/NT3/NTSVC.EXE", "wpa"), ("nt3-ntsvc.exe.allow",)),
-        ("NT3 NDIS failure fixture shares the NDIS wizard list",
-         lambda: list_names("build/FAIL/SETUP.EXE", "ndis"), ("nt3-ndis-setup.exe.allow",)),
-        ("FAIL is special only for the NDIS cycle",
-         lambda: list_names("build/FAIL/SETUP.EXE", "plain"), ("fail-setup.exe.allow", "setup.exe.allow")),
-        ("non-NT3 folders keep their lookup with a variant",
-         lambda: list_names("build/DESKTOP/SETUP.EXE", "wpa"), ("desktop-setup.exe.allow", "setup.exe.allow")),
+         lambda: list_names("build/NT3/SETUP.EXE"), ("nt3-setup.exe.allow",)),
+        ("FAIL uses its own wizard list",
+         lambda: list_names("build/FAIL/SETUP.EXE"), ("fail-setup.exe.allow", "setup.exe.allow")),
+        ("an ordinary Setup tries its folder list before the generic list",
+         lambda: list_names("build/other/SETUP.EXE"), ("other-setup.exe.allow", "setup.exe.allow")),
+        ("an ordinary Setup uses its folder list when present",
+         lambda: list_for("build/WIN3/SETUP.EXE", LISTS),
+         os.path.join(LISTS, "win3-setup.exe.allow")),
+        ("an ordinary Setup uses the generic list when the folder list is absent",
+         lambda: list_for("build/other/SETUP.EXE", LISTS),
+         os.path.join(LISTS, "setup.exe.allow")),
+        *[(f"{level} Setup uses the desktop import list",
+           lambda level=level: list_for(f"build/setup/{level}/SETUP.EXE", LISTS),
+           os.path.join(LISTS, "desktop-setup.exe.allow"))
+          for level in ("95", "98-me", "nt4", "nt-x86", "nt-x64")],
         ("the USBD detector uses the detect folder list",
-         lambda: list_names("build/detect/WKDUSBP.SYS", "plain"),
+         lambda: list_names("build/detect/WKDUSBP.SYS"),
          ("detect-wkdusbp.sys.allow", "wkdusbp.sys.allow")),
         ("helper rollback host uses the ordinary host list",
-         lambda: list_names("build/WDMHOSTF.SYS", "plain"), ("wdmhost.sys.allow",)),
+         lambda: list_names("build/WDMHOSTF.SYS"), ("wdmhost.sys.allow",)),
     ]
-    rows = {("ndis.sys", "F")}
-    both = lambda system, filename: {"F"} if filename == "ndis.exp" else None
+    rows = {("usbd.sys", "F")}
+    both = lambda system, filename: {"F"} if filename == "usbd.exp" else None
     cases += [
         ("systems row in every catalog", lambda: check_systems(rows, ["a", "b"], both), None),
         ("systems row missing from one catalog", lambda: outcome(lambda: check_systems(rows, ["a", "b"], lambda s, f: {"F"} if s == "a" else set())), "fault"),
@@ -1510,7 +1508,7 @@ def self_test():
         ("systems empty fails", lambda: outcome(lambda: list_systems("# systems:")), "fault"),
         ("systems path fails", lambda: outcome(lambda: list_systems("# systems: ../other")), "fault"),
         ("systems repeated fails", lambda: outcome(lambda: list_systems("# systems: me me")), "fault"),
-        ("own module passes the catalogs", lambda: check_systems({("own.sys", "F"), ("ndis.sys", "F")}, ["a"], both, ["own.sys"]), None),
+        ("own module passes the catalogs", lambda: check_systems({("own.sys", "F"), ("usbd.sys", "F")}, ["a"], both, ["own.sys"]), None),
         ("own module does not excuse another", lambda: outcome(lambda: check_systems({("other.sys", "F")}, ["a"], both, ["own.sys"])), "fault"),
         ("own parsed", lambda: list_own("# own: wkw120.sys"), ["wkw120.sys"]),
         ("own absent", lambda: list_own("# systems: me"), []),
@@ -1608,13 +1606,13 @@ def self_test():
         ("a PE32+ ordinal thunk with bits above the ordinal fails",
          lambda: outcome(lambda: imports(bad_ordinal64())), "fault"),
         ("an amd64 image prefers its architecture list",
-         lambda: list_names("build/b64/WKW69T.SYS", "plain", True),
+         lambda: list_names("build/b64/WKW69T.SYS", True),
          ("x64-wkw69t.sys.allow", "wkw69t.sys.amd64.allow", "b64-wkw69t.sys.allow", "wkw69t.sys.allow")),
         ("the amd64 KMDF framework requires an architecture list",
-         lambda: list_names("build/amd64/WDF01000.SYS", "plain", True),
+         lambda: list_names("build/amd64/WDF01000.SYS", True),
          ("x64-wdf01000.sys.allow", "wdf01000.sys.amd64.allow")),
         ("the x86 KMDF framework uses its original list",
-         lambda: list_names("build/x86/WDF01000.SYS", "plain"),
+         lambda: list_names("build/x86/WDF01000.SYS"),
          ("x86-wdf01000.sys.allow", "wdf01000.sys.allow")),
         ("a legacy list keeps its existing scope",
          lambda: data_case("IoFileObjectType", "", list_name="win95-ks.sys.allow"), None),
@@ -1650,13 +1648,11 @@ def main(argv):
             return 1
         lists = args[at + 1]
         del args[at:at + 2]
-    nt3_variant = "plain"
     if "--nt3-variant" in args:
         at = args.index("--nt3-variant")
-        if at + 1 >= len(args) or args[at + 1] not in NT3_VARIANTS:
-            print("check-imports: --nt3-variant needs plain, ndis or wpa")
+        if at + 1 >= len(args) or args[at + 1] != "plain":
+            print("check-imports: --nt3-variant needs plain")
             return 1
-        nt3_variant = args[at + 1]
         del args[at:at + 2]
     bad_options = [a for a in args if a.startswith("--")]
     if bad_options:
@@ -1691,7 +1687,7 @@ def main(argv):
             for module, name in sorted(found, key=lambda k: (k[0], k[1] or "")):
                 print("{}!{}".format(module, name))
             continue
-        listed = list_for(path, lists, nt3_variant, wide)
+        listed = list_for(path, lists, wide)
         if listed is None:
             print("FAIL {}: no list in {}".format(path, lists))
             failed += 1

@@ -173,6 +173,7 @@ typedef struct { USHORT Length, MaximumLength; PCHAR Buffer; } STRING, *PSTRING;
 typedef void VOID;
 #include "../host/hcov2d.h"
 
+#define WhInterlockedCompareExchange WK_CMPXCHG
 #include "../host/hlog.c"
 
 static char callbackText[WK_DEBUG_BYTES];

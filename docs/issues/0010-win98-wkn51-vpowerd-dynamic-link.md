@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Fixed in v1.3, host-tested, and read in QEMU on Windows 98 SE with VPOWERD absent and on 98 SE and Me with VPOWERD loaded; VPOWERD absent on Me was not reachable ([readings](../testing/wkn51-vpowerd-readings.md)). Field report against rdc-winwdm 1.2; the cause is confirmed from the shipped image. The fix ships only in v1.3, with no update of 1.2 (maintainers: "Only in v1.3").
+**State** - Fixed in v1.3, host-tested, and read in QEMU on Windows 98 SE with VPOWERD absent and on 98 SE and Me with VPOWERD loaded; VPOWERD absent on Me was not reachable ([readings](../testing/wkn51-vpowerd-readings.md)). Field report against rdc-winwdm 1.2; the cause is confirmed from the shipped image. The fix ships only in v1.3, with no update of 1.2 (maintainers: "Only in v1.3"); removed with networking in v1.4 (record 0172).
 
 ## On what
 

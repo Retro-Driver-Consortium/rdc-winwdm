@@ -1,11 +1,73 @@
 /* Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include <stdlib.h>
+
+static void *modelAlignedAlloc(size_t alignment, size_t size);
+static void modelFree(void *address);
+#define aligned_alloc modelAlignedAlloc
+#define free modelFree
 #define WkObjectCreate unusedObjectCreate
 #define WkObjectDereference unusedObjectDereference
+#define WkPlatRestore modelRestore
+#define WkPlatFreePages modelFreePages
 #include "model.h"
 #undef WkObjectCreate
 #undef WkObjectDereference
+#undef WkPlatRestore
+#undef WkPlatFreePages
+#undef aligned_alloc
+#undef free
+
+/* Recycle the actual addresses through the model's normal allocation
+ * and free paths, independent of the host allocator's reuse policy. */
+static struct {
+    void *address;
+    size_t size;
+    BOOLEAN available;
+} recycle[2];
+
+static void *modelAlignedAlloc(size_t alignment, size_t size)
+{
+    for (size_t i = 0; i < sizeof(recycle) / sizeof(recycle[0]); ++i)
+        if (recycle[i].available && recycle[i].size == size) {
+            recycle[i].available = FALSE;
+            return recycle[i].address;
+        }
+    return aligned_alloc(alignment, size);
+}
+
+static void modelFree(void *address)
+{
+    for (size_t i = 0; i < sizeof(recycle) / sizeof(recycle[0]); ++i)
+        if (recycle[i].address == address) {
+            CHECK(!recycle[i].available);
+            recycle[i].available = TRUE;
+            return;
+        }
+    free(address);
+}
+
+static void (*afterMaskRestore)(void);
+static ULONG deferredPageHandle;
+static BOOLEAN deferPageFree;
+
+VOID WkPlatRestore(ULONG token)
+{
+    modelRestore(token);
+    if (afterMaskRestore)
+        afterMaskRestore();
+}
+
+VOID WkPlatFreePages(ULONG handle)
+{
+    if (deferPageFree) {
+        CHECK(!disableDepth && !deferredPageHandle);
+        deferredPageHandle = handle;
+    } else {
+        modelFreePages(handle);
+    }
+}
 
 #include "vxd_imagesection.h"
 
@@ -59,6 +121,379 @@ typedef NTSTATUS (NTAPI *MAP_VIEW)(PVOID, PVOID *, SIZE_T *);
 typedef NTSTATUS (NTAPI *UNMAP_VIEW)(PVOID);
 typedef PVOID (NTAPI *LOCK_DATA)(PVOID);
 typedef VOID (NTAPI *SECTION_LOCK)(PVOID);
+
+typedef NTSTATUS (NTAPI *ALLOCATE_VM)(HANDLE, PVOID *, ULONG_PTR, PSIZE_T, ULONG, ULONG);
+typedef NTSTATUS (NTAPI *FREE_VM)(HANDLE, PVOID *, PSIZE_T, ULONG);
+
+#define CURRENT_PROCESS ((HANDLE)(ULONG_PTR)-1)
+#define MEM_COMMIT 0x1000UL
+#define MEM_RESERVE 0x2000UL
+#define MEM_DECOMMIT 0x4000UL
+#define MEM_RELEASE 0x8000UL
+#define MEM_RESET 0x80000UL
+#define MEM_TOP_DOWN 0x100000UL
+#define MEM_WRITE_WATCH 0x200000UL
+#define MEM_PHYSICAL 0x400000UL
+#define MEM_LARGE_PAGES 0x20000000UL
+#define MEM_DOS_LIM 0x40000000UL
+#define MEM_4MB_PAGES 0x80000000UL
+#define PAGE_NOACCESS 1
+#define PAGE_GUARD 0x100
+#define PAGE_NOCACHE 0x200
+#define PAGE_WRITECOMBINE 0x400
+#define PAGE_READONLY 2
+#define PAGE_READWRITE 4
+#define PAGE_EXECUTE_READ 0x20
+#define PAGE_EXECUTE_READWRITE 0x40
+#define STATUS_INVALID_HANDLE ((NTSTATUS)0xc0000008L)
+#define STATUS_NO_MEMORY ((NTSTATUS)0xc0000017L)
+#define STATUS_CONFLICTING_ADDRESSES ((NTSTATUS)0xc0000018L)
+#define STATUS_UNABLE_TO_FREE_VM ((NTSTATUS)0xc000001aL)
+#define STATUS_INVALID_PAGE_PROTECTION ((NTSTATUS)0xc0000045L)
+#define STATUS_FREE_VM_NOT_AT_BASE ((NTSTATUS)0xc000009fL)
+#define STATUS_MEMORY_NOT_ALLOCATED ((NTSTATUS)0xc00000a0L)
+#define STATUS_INVALID_PARAMETER_3 ((NTSTATUS)0xc00000f1L)
+#define STATUS_INVALID_PARAMETER_4 ((NTSTATUS)0xc00000f2L)
+#define STATUS_INVALID_PARAMETER_5 ((NTSTATUS)0xc00000f3L)
+
+static void testVirtualMemoryRefusals(ALLOCATE_VM allocate, FREE_VM release)
+{
+    static const ULONG unsupportedFlags[] = {
+        MEM_RESET, MEM_WRITE_WATCH, MEM_PHYSICAL, MEM_LARGE_PAGES
+    };
+    PVOID base = NULL;
+    SIZE_T bytes = 1, i;
+    ULONG attempts;
+
+    WkIrql = APC_LEVEL;
+    CHECK(allocate(NULL, &base, 22, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_INVALID_PARAMETER);
+    CHECK(release(NULL, &base, &bytes, 0) == STATUS_INVALID_PARAMETER);
+    WkIrql = PASSIVE_LEVEL;
+    CHECK(allocate(NULL, &base, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_INVALID_HANDLE);
+    CHECK(release((HANDLE)4, &base, &bytes, MEM_DECOMMIT) == STATUS_INVALID_HANDLE);
+    CHECK(allocate(CURRENT_PROCESS, NULL, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_INVALID_PARAMETER);
+    CHECK(allocate(CURRENT_PROCESS, &base, 0, NULL, MEM_COMMIT, PAGE_READWRITE) == STATUS_INVALID_PARAMETER);
+    CHECK(release(CURRENT_PROCESS, NULL, &bytes, MEM_DECOMMIT) == STATUS_INVALID_PARAMETER);
+    CHECK(release(CURRENT_PROCESS, &base, NULL, MEM_DECOMMIT) == STATUS_INVALID_PARAMETER);
+    CHECK(allocate(NULL, &base, 1, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_NOT_SUPPORTED);
+    CHECK(allocate(CURRENT_PROCESS, &base, 21, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_NOT_SUPPORTED);
+    CHECK(allocate(NULL, &base, 0, &bytes, MEM_TOP_DOWN, PAGE_GUARD) == STATUS_INVALID_PARAMETER_5);
+    CHECK(allocate(NULL, &base, 0, &bytes, MEM_COMMIT | MEM_DECOMMIT, PAGE_READWRITE) == STATUS_INVALID_PARAMETER_5);
+    CHECK(allocate(NULL, &base, 0, &bytes, MEM_RESET | MEM_DECOMMIT, PAGE_READWRITE) == STATUS_INVALID_PARAMETER_5);
+    CHECK(allocate(NULL, &base, 0, &bytes, MEM_COMMIT | MEM_DOS_LIM, PAGE_READWRITE) == STATUS_INVALID_PARAMETER_5);
+    CHECK(allocate(NULL, &base, 0, &bytes, MEM_COMMIT | MEM_4MB_PAGES, PAGE_READWRITE) == STATUS_INVALID_PARAMETER_5);
+    for (i = 0; i < sizeof(unsupportedFlags) / sizeof(unsupportedFlags[0]); ++i) {
+        CHECK(allocate(NULL, &base, 0, &bytes, unsupportedFlags[i], PAGE_READWRITE) == STATUS_NOT_SUPPORTED);
+        CHECK(allocate(NULL, &base, 0, &bytes, MEM_COMMIT | unsupportedFlags[i], PAGE_GUARD) == STATUS_NOT_SUPPORTED);
+    }
+    CHECK(allocate(NULL, &base, 0, &bytes, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD) == STATUS_INVALID_PAGE_PROTECTION);
+    CHECK(allocate(NULL, &base, 0, &bytes, MEM_COMMIT, PAGE_READWRITE | PAGE_NOCACHE) == STATUS_INVALID_PAGE_PROTECTION);
+    CHECK(allocate(NULL, &base, 0, &bytes, MEM_COMMIT, PAGE_READWRITE | PAGE_WRITECOMBINE) == STATUS_INVALID_PAGE_PROTECTION);
+    base = (PVOID)4096;
+    CHECK(allocate(CURRENT_PROCESS, &base, 0, &bytes, MEM_COMMIT, PAGE_NOACCESS) == STATUS_INVALID_PAGE_PROTECTION);
+    CHECK(allocate(CURRENT_PROCESS, &base, 0, &bytes, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS) == STATUS_INVALID_PAGE_PROTECTION);
+    CHECK(release((HANDLE)4, &base, &bytes, 0) == STATUS_INVALID_PARAMETER_4);
+    CHECK(release(CURRENT_PROCESS, &base, &bytes, MEM_RELEASE | MEM_DECOMMIT) == STATUS_INVALID_PARAMETER_4);
+    CHECK(base == (PVOID)4096 && bytes == 1 && !livePages && !liveBlocks && !liveContiguous);
+    CHECK(release(CURRENT_PROCESS, &base, &bytes, MEM_RELEASE) == STATUS_MEMORY_NOT_ALLOCATED);
+    CHECK(release(CURRENT_PROCESS, &base, &bytes, MEM_DECOMMIT) == STATUS_MEMORY_NOT_ALLOCATED);
+    CHECK(base == (PVOID)4096 && bytes == 1);
+    base = NULL;
+    bytes = 0;
+    CHECK(allocate(NULL, &base, 22, &bytes, 0, PAGE_GUARD) == STATUS_INVALID_PARAMETER_3);
+    CHECK(allocate(NULL, &base, 0, &bytes, 0, PAGE_GUARD) == STATUS_INVALID_PARAMETER_5);
+    CHECK(allocate(NULL, &base, 0, &bytes, MEM_COMMIT, PAGE_GUARD) == STATUS_INVALID_PAGE_PROTECTION);
+    CHECK(allocate(NULL, &base, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_INVALID_PARAMETER_4);
+    CHECK(!base && !bytes && !livePages && !liveBlocks && !liveContiguous);
+    attempts = heapAttempts;
+    bytes = TEST_SECTION_LIMIT + 1;
+    CHECK(allocate(CURRENT_PROCESS, &base, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_NO_MEMORY);
+    CHECK(!base && bytes == TEST_SECTION_LIMIT + 1 && !livePages && !liveBlocks && !liveContiguous);
+    bytes = (SIZE_T)-1;
+    CHECK(allocate(CURRENT_PROCESS, &base, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_NO_MEMORY);
+    CHECK(!base && bytes == (SIZE_T)-1 && !livePages && !liveBlocks && !liveContiguous);
+    CHECK(heapAttempts == attempts);
+
+    bytes = TEST_SECTION_LIMIT;
+    attempts = heapAttempts;
+    failPages = 1;
+    CHECK(allocate(CURRENT_PROCESS, &base, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_NO_MEMORY);
+    CHECK(!failPages && heapAttempts == attempts);
+    CHECK(!base && bytes == TEST_SECTION_LIMIT && !livePages && !liveBlocks && !liveContiguous);
+
+    bytes = 4097;
+    attempts = heapAttempts;
+    failPool = 1;
+    CHECK(allocate(CURRENT_PROCESS, &base, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_NO_MEMORY);
+    CHECK(!failPool && heapAttempts == attempts + 1);
+    CHECK(!base && bytes == 4097 && !livePages && !liveBlocks && !liveContiguous);
+}
+
+static int allBytesEqual(const UCHAR *base, SIZE_T bytes, UCHAR value)
+{
+    while (bytes--)
+        if (*base++ != value) return 0;
+    return 1;
+}
+
+static void testVirtualMemoryRelease(ALLOCATE_VM allocate, FREE_VM release)
+{
+    static const struct {
+        SIZE_T offset;
+        SIZE_T size;
+        NTSTATUS status;
+    } cases[] = {
+        { 0, 8192, STATUS_SUCCESS },
+        { 0, 4097, STATUS_SUCCESS },
+        { 0, 4096, STATUS_UNABLE_TO_FREE_VM },
+        { 0, 8193, STATUS_UNABLE_TO_FREE_VM },
+        { 1, 8191, STATUS_UNABLE_TO_FREE_VM },
+        { 1, 0, STATUS_FREE_VM_NOT_AT_BASE }
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        PVOID base = NULL, request;
+        SIZE_T bytes = 8192;
+
+        CHECK(allocate(CURRENT_PROCESS, &base, 0, &bytes, MEM_RESERVE, PAGE_NOACCESS) == STATUS_SUCCESS);
+        if (!base) return;
+        CHECK(bytes == 8192);
+        CHECK(allocate(CURRENT_PROCESS, &base, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+        CHECK(livePages == 2 && liveBlocks == 1 && !liveContiguous);
+        memset(base, 0xa5, 8192);
+
+        request = (UCHAR *)base + cases[i].offset;
+        bytes = cases[i].size;
+        CHECK(release(CURRENT_PROCESS, &request, &bytes, MEM_RELEASE) == cases[i].status);
+        if (cases[i].status == STATUS_SUCCESS) {
+            CHECK(request == base && bytes == 8192);
+            CHECK(!livePages && !liveBlocks && !liveContiguous);
+        } else {
+            CHECK(request == (UCHAR *)base + cases[i].offset && bytes == cases[i].size);
+            CHECK(livePages == 2 && liveBlocks == 1 && !liveContiguous);
+            if (livePages) CHECK(allBytesEqual(base, 8192, 0xa5));
+        }
+        if (liveBlocks) {
+            bytes = 0;
+            CHECK(release(CURRENT_PROCESS, &base, &bytes, MEM_RELEASE) == STATUS_SUCCESS);
+            CHECK(bytes == 8192 && !livePages && !liveBlocks && !liveContiguous);
+        }
+    }
+}
+
+static const UCHAR *decommitPages;
+static ULONG decommitRestores;
+static FREE_VM releaseDuringDecommit;
+
+static void observeDecommit(void)
+{
+    CHECK(!disableDepth);
+    ++decommitRestores;
+    CHECK(allBytesEqual(decommitPages, 4096, decommitRestores >= 2 ? 0 : 0xa5));
+    CHECK(allBytesEqual(decommitPages + 4096, 4096, decommitRestores >= 3 ? 0 : 0xa5));
+    if (releaseDuringDecommit && decommitRestores == 2) {
+        PVOID base = (PVOID)(decommitPages - 4096);
+        SIZE_T bytes = 0;
+
+        afterMaskRestore = NULL;
+        /* Keep the backing store readable so an erroneous write can be detected. */
+        deferPageFree = TRUE;
+        CHECK(releaseDuringDecommit(CURRENT_PROCESS, &base, &bytes, MEM_RELEASE) == STATUS_SUCCESS);
+        deferPageFree = FALSE;
+        CHECK(bytes == 16384 && deferredPageHandle);
+    }
+}
+
+static void testVirtualMemoryDecommit(ALLOCATE_VM allocate, FREE_VM release)
+{
+    PVOID base = NULL, request;
+    SIZE_T bytes = 16384;
+    UCHAR *region;
+
+    CHECK(allocate(CURRENT_PROCESS, &base, 0, &bytes, MEM_RESERVE, PAGE_READWRITE) == STATUS_SUCCESS);
+    if (!base) return;
+    CHECK(bytes == 16384);
+    region = base;
+    decommitPages = region + 4096;
+
+    memset(region, 0xa5, 16384);
+    request = region + 8191;
+    bytes = 2;
+    decommitRestores = 0;
+    afterMaskRestore = observeDecommit;
+    CHECK(release(CURRENT_PROCESS, &request, &bytes, MEM_DECOMMIT) == STATUS_SUCCESS);
+    afterMaskRestore = NULL;
+    CHECK(decommitRestores == 3 && !disableDepth);
+    CHECK(request == region + 4096 && bytes == 8192);
+    CHECK(allBytesEqual(region, 4096, 0xa5));
+    CHECK(allBytesEqual(region + 4096, 8192, 0));
+    CHECK(allBytesEqual(region + 12288, 4096, 0xa5));
+
+    memset(region, 0xa5, 16384);
+    request = region + 8191;
+    bytes = 2;
+    decommitRestores = 0;
+    releaseDuringDecommit = release;
+    afterMaskRestore = observeDecommit;
+    CHECK(release(CURRENT_PROCESS, &request, &bytes, MEM_DECOMMIT) == STATUS_SUCCESS);
+    afterMaskRestore = NULL;
+    releaseDuringDecommit = NULL;
+    CHECK(decommitRestores == 2 && !disableDepth);
+    CHECK(request == region + 4096 && bytes == 8192);
+    CHECK(allBytesEqual(region + 8192, 4096, 0xa5));
+    if (deferredPageHandle) {
+        modelFreePages(deferredPageHandle);
+        deferredPageHandle = 0;
+    } else {
+        bytes = 0;
+        CHECK(release(CURRENT_PROCESS, &base, &bytes, MEM_RELEASE) == STATUS_SUCCESS);
+    }
+    CHECK(!livePages && !liveBlocks);
+}
+
+static void testVirtualMemoryRanges(ALLOCATE_VM allocate, FREE_VM release)
+{
+    PVOID base = NULL, other = NULL, request;
+    SIZE_T bytes = 8193, otherBytes = 1;
+    UCHAR *region;
+
+    CHECK(allocate(CURRENT_PROCESS, &base, 0, &bytes, MEM_RESERVE | MEM_TOP_DOWN, PAGE_READONLY) == STATUS_SUCCESS);
+    CHECK(base && !((ULONG_PTR)base & 4095) && bytes == 12288);
+    if (!base) return;
+    region = base;
+    CHECK(livePages == 3 && liveBlocks == 1 && !liveContiguous);
+    CHECK(allBytesEqual(region, 12288, 0));
+    memset(region, 0xa5, 12288);
+
+    CHECK(allocate(CURRENT_PROCESS, &other, 0, &otherBytes, MEM_RESERVE | MEM_COMMIT,
+                   PAGE_EXECUTE_READWRITE) == STATUS_SUCCESS);
+    CHECK(other && other != base && otherBytes == 4096);
+    request = region + 4095;
+    bytes = 2;
+    CHECK(allocate(CURRENT_PROCESS, &request, 0, &bytes, MEM_COMMIT, PAGE_EXECUTE_READ) == STATUS_SUCCESS);
+    CHECK(request == base && bytes == 8192 && allBytesEqual(region, 12288, 0xa5));
+    request = region + 1;
+    bytes = 1;
+    CHECK(allocate(CURRENT_PROCESS, &request, 0, &bytes, MEM_RESERVE | MEM_COMMIT,
+                   PAGE_READWRITE) == STATUS_CONFLICTING_ADDRESSES);
+    CHECK(request == region + 1 && bytes == 1);
+    bytes = 0;
+    CHECK(allocate(CURRENT_PROCESS, &request, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_INVALID_PARAMETER_4);
+    request = (PVOID)4096;
+    bytes = 1;
+    CHECK(allocate(CURRENT_PROCESS, &request, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_CONFLICTING_ADDRESSES);
+    request = region + 12287;
+    bytes = 2;
+    CHECK(allocate(CURRENT_PROCESS, &request, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_CONFLICTING_ADDRESSES);
+    CHECK(release(CURRENT_PROCESS, &request, &bytes, MEM_DECOMMIT) == STATUS_UNABLE_TO_FREE_VM);
+    bytes = (SIZE_T)-1;
+    CHECK(allocate(CURRENT_PROCESS, &request, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_NO_MEMORY);
+    CHECK(release(CURRENT_PROCESS, &request, &bytes, MEM_DECOMMIT) == STATUS_UNABLE_TO_FREE_VM);
+    CHECK(request == region + 12287 && bytes == (SIZE_T)-1);
+
+    bytes = 0;
+    CHECK(release(CURRENT_PROCESS, &request, &bytes, MEM_RELEASE) == STATUS_FREE_VM_NOT_AT_BASE);
+    CHECK(release(CURRENT_PROCESS, &request, &bytes, MEM_DECOMMIT) == STATUS_FREE_VM_NOT_AT_BASE);
+    request = region + 8191;
+    bytes = 2;
+    CHECK(release(CURRENT_PROCESS, &request, &bytes, MEM_DECOMMIT) == STATUS_SUCCESS);
+    CHECK(request == region + 4096 && bytes == 8192);
+    CHECK(allBytesEqual(region, 4096, 0xa5) && allBytesEqual(region + 4096, 8192, 0));
+    request = region + 8193;
+    bytes = 1;
+    CHECK(allocate(CURRENT_PROCESS, &request, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+    CHECK(request == region + 8192 && bytes == 4096 && allBytesEqual(region + 8192, 4096, 0));
+
+    request = base;
+    bytes = 0;
+    CHECK(release(CURRENT_PROCESS, &request, &bytes, MEM_DECOMMIT) == STATUS_SUCCESS);
+    CHECK(request == base && bytes == 12288 && allBytesEqual(region, 12288, 0));
+    CHECK(livePages == 4 && liveBlocks == 2 && !liveContiguous);
+    bytes = 0;
+    CHECK(release(CURRENT_PROCESS, &request, &bytes, MEM_RELEASE) == STATUS_SUCCESS);
+    CHECK(request == base && bytes == 12288);
+    CHECK(livePages == 1 && liveBlocks == 1);
+    bytes = 0;
+    CHECK(release(CURRENT_PROCESS, &request, &bytes, MEM_RELEASE) == STATUS_MEMORY_NOT_ALLOCATED);
+    CHECK(request == base && !bytes);
+    CHECK(release(CURRENT_PROCESS, &other, &bytes, MEM_RELEASE) == STATUS_SUCCESS);
+    CHECK(bytes == 4096 && !livePages && !liveBlocks && !liveContiguous);
+}
+
+static FREE_VM recycleRelease;
+static ALLOCATE_VM recycleAllocate;
+static PVOID replacement;
+
+static void replaceDuringDecommit(void)
+{
+    PVOID base = recycle[0].address;
+    SIZE_T bytes = 0;
+
+    if (++decommitRestores != 2) return;
+    afterMaskRestore = NULL;
+    CHECK(allBytesEqual(base, 4096, 0));
+    CHECK(recycleRelease(CURRENT_PROCESS, &base, &bytes, MEM_RELEASE) == STATUS_SUCCESS);
+    CHECK(bytes == 8192 && !livePages && !liveBlocks);
+    CHECK(recycle[0].available && recycle[1].available);
+    CHECK(recycleAllocate(CURRENT_PROCESS, &replacement, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+    CHECK(replacement == base && !recycle[0].available && !recycle[1].available);
+    CHECK(lastHeapAllocation == (UCHAR *)recycle[1].address + sizeof(ULONG));
+    if (replacement) memset(replacement, 0x5a, 8192);
+}
+
+static void testVirtualMemoryReuse(ALLOCATE_VM allocate, FREE_VM release)
+{
+    PVOID base = NULL, request;
+    SIZE_T bytes = 8192;
+
+    CHECK(allocate(CURRENT_PROCESS, &base, 0, &bytes, MEM_COMMIT, PAGE_READWRITE) == STATUS_SUCCESS);
+    if (!base) return;
+    memset(base, 0xa5, 8192);
+    recycle[0].address = base;
+    recycle[0].size = 8192;
+    recycle[1].address = (UCHAR *)lastHeapAllocation - sizeof(ULONG);
+    recycle[1].size = 4096;
+    recycleRelease = release;
+    recycleAllocate = allocate;
+
+    decommitRestores = 0;
+    afterMaskRestore = replaceDuringDecommit;
+    request = base;
+    CHECK(release(CURRENT_PROCESS, &request, &bytes, MEM_DECOMMIT) == STATUS_SUCCESS);
+    afterMaskRestore = NULL;
+    CHECK(request == base && bytes == 8192 && decommitRestores == 2 && !disableDepth);
+    CHECK(replacement == base);
+    if (replacement) {
+        CHECK(allBytesEqual(replacement, 8192, 0x5a));
+        bytes = 0;
+        CHECK(release(CURRENT_PROCESS, &replacement, &bytes, MEM_RELEASE) == STATUS_SUCCESS);
+    }
+    CHECK(!livePages && !liveBlocks && !liveContiguous);
+    for (size_t i = 0; i < sizeof(recycle) / sizeof(recycle[0]); ++i) {
+        CHECK(recycle[i].available);
+        if (recycle[i].available) free(recycle[i].address);
+    }
+    memset(recycle, 0, sizeof(recycle));
+}
+
+static void testVirtualMemory(void)
+{
+    const WK_EXPORT *entry;
+    ALLOCATE_VM allocate = NULL;
+    FREE_VM release = NULL;
+
+    for (entry = WkSectionExports; entry->Name; ++entry) {
+        if (!strcmp(entry->Name, "ZwAllocateVirtualMemory")) allocate = (ALLOCATE_VM)entry->Address;
+        if (!strcmp(entry->Name, "ZwFreeVirtualMemory")) release = (FREE_VM)entry->Address;
+    }
+    CHECK(allocate && release);
+    if (!allocate || !release) return;
+    testVirtualMemoryRefusals(allocate, release);
+    testVirtualMemoryRanges(allocate, release);
+    testVirtualMemoryRelease(allocate, release);
+    testVirtualMemoryDecommit(allocate, release);
+    testVirtualMemoryReuse(allocate, release);
+}
 
 static ULONG releasedImage;
 static PWORK_QUEUE_ITEM pendingImageRelease;
@@ -222,6 +657,7 @@ int main(void)
     CHECK(!livePages && !liveMapped && !liveBlocks && !references);
 
     testImageSections();
+    testVirtualMemory();
     printf("vmm_section_test: %s\n", failures ? "FAIL" : "PASS");
     return failures != 0;
 }

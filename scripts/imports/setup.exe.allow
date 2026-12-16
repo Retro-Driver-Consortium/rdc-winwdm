@@ -15,6 +15,7 @@ kernel32.dll!GetExitCodeProcess  reads the terminated process exit status
 kernel32.dll!GetLastError  reads the process creation error from the calling thread
 kernel32.dll!GetModuleFileNameA  resolves the running image path
 kernel32.dll!GetModuleHandleA  supplies the current module to the runtime GUI startup
+kernel32.dll!GetProcAddress  probes for IsWow64Process on systems that export it
 kernel32.dll!GetVersion  reads the original packed Win32 version and platform bits
 kernel32.dll!WaitForSingleObject  waits for the child process handle to be signaled
 user32.dll!MessageBoxA  reports launcher errors through the ANSI USER dialog

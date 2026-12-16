@@ -18,7 +18,7 @@ static VOID NTAPI groupRequestService(PSERVICEGROUP iface)
         state = g->ServiceState;
         if (state == PC_SERVICE_QUEUED || state == PC_SERVICE_PENDING) return;
         next = state == PC_SERVICE_IDLE ? PC_SERVICE_QUEUED : PC_SERVICE_PENDING;
-    } while (WK_CMPXCHG(&g->ServiceState, next, state) != state);
+    } while (WhInterlockedCompareExchange(&g->ServiceState, next, state) != state);
 
     if (next == PC_SERVICE_QUEUED) {
         groupAddRef(iface);
@@ -36,7 +36,7 @@ static VOID NTAPI groupDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
     groupServiceMembers(g);
 
     /* One reference spans the queued DPC and any timer-paced follow-ups. */
-    if (WK_CMPXCHG(&g->ServiceState, PC_SERVICE_IDLE, PC_SERVICE_RUNNING) == PC_SERVICE_RUNNING) {
+    if (WhInterlockedCompareExchange(&g->ServiceState, PC_SERVICE_IDLE, PC_SERVICE_RUNNING) == PC_SERVICE_RUNNING) {
         /* The last reference can release remaining members at DISPATCH_LEVEL. */
         groupRelease((PSERVICEGROUP)g);
     } else {

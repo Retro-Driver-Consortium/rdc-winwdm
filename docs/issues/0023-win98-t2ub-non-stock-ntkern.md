@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open in v1.3. Identified by reading the code.
+**State** - Open in v1.3. Identified by reading the code; removed with networking in v1.4 (record 0172).
 
 On Windows 98 SE and Me, the route 0150 provider check compares the native
 thread provider with the stock profile. An updated or patched `NTKERN.VXD`

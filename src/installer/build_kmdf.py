@@ -40,6 +40,7 @@ SRC = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import pe_layout  # noqa: E402
 from kits import tools_kit  # noqa: E402
+from pe_normalise import normalise, normalise_file  # noqa: E402
 
 UP = os.path.join(SRC, 'kmdf', 'upstream', 'src')
 FW = os.path.join(UP, 'framework')
@@ -198,7 +199,7 @@ def tracing_includes(out):
     return str(headers)
 
 
-def compile_amd64(cl, flags, language_flags, env, source, obj):
+def compile_source(cl, flags, language_flags, env, source, obj):
     """Keep source locations in diagnostics without embedding the checkout path."""
     # CL 15 has no /pathmap and expands __FILE__ in some included headers to
     # a full path even when the source and include directories are relative.
@@ -211,8 +212,20 @@ def compile_amd64(cl, flags, language_flags, env, source, obj):
         return preprocessed.returncode
     # /E writes the filenames in #line directives and __FILE__ strings
     # with escaped backslashes. Keep the path relative to src.
-    prefix = (SRC + os.sep).replace('\\', '\\\\').encode('ascii')
-    text = re.sub(rb'(?<=")' + re.escape(prefix), b'', preprocessed.stdout, flags=re.IGNORECASE)
+    root = SRC.replace('\\', '/').encode('mbcs')
+    separator = rb'(?:/|\\\\)'
+    prefix = separator.join(map(re.escape, root.split(b'/'))) + separator
+    # Limit path rewriting to line markers and the source filename arguments
+    # of the framework's assertion and reference-counting macros.
+    filename = prefix + rb'(?P<name>[^"\r\n]+\.(?:c|cpp|h|hpp))"'
+    source_locations = (
+        rb'(?P<lead>^\s*#(?:line\s+|\s*)\d+\s+"|'
+        rb'\b(?:RtlAssert|WdfObjectReferenceActual|WdfObjectDereferenceActual|'
+        rb'WdfDeviceStopIdleActual|WdfDeviceResumeIdleActual|AddRef|Release|'
+        rb'AddRefOverride|ReleaseOverride)\s*\([^;\r\n]*?,\s*(?:\d+\s*,\s*)?")'
+    )
+    text = re.sub(source_locations + filename, rb'\g<lead>\g<name>"',
+                  preprocessed.stdout, flags=re.IGNORECASE | re.MULTILINE)
     intermediate = Path(obj).with_suffix('.i')
     try:
         intermediate.write_bytes(text)
@@ -247,9 +260,8 @@ def main():
     a.kit = a.kit or os.environ.get('WK_WDK71') or tools_kit(['WinDDK71'], tool)
     if not a.kit or not os.path.isfile(os.path.join(a.kit, tool)):
         raise SystemExit('build_kmdf: no Windows Driver Kit 7.1 (--kit, WK_WDK71 or tools/WinDDK71)')
-    if a.arch == 'amd64':
-        a.kit = os.path.abspath(a.kit)
-        a.out = os.path.abspath(a.out)
+    a.kit = os.path.abspath(a.kit)
+    a.out = os.path.abspath(a.out)
     out = os.path.join(a.out, 'peldr-x86' if a.peldr_loader else a.arch)
     obj = os.path.join(out, 'obj')
     os.makedirs(obj, exist_ok=True)
@@ -257,11 +269,10 @@ def main():
     env['TEMP'] = env['TMP'] = os.path.abspath(obj)
     env['PATH'] = os.pathsep.join([os.path.join(a.kit, 'bin', 'x86', a.arch),
                                    os.path.join(a.kit, 'bin', 'x86'), env.get('PATH', '')])
-    # The framework uses __FILE__ in diagnostics, including in headers.
-    # Give CL repository-relative source and include paths for amd64.
-    cwd = SRC if a.arch == 'amd64' else None
-    includes = [os.path.relpath(path, cwd) for path in INCLUDES] if cwd else INCLUDES
-    env['INCLUDE'] = ';'.join(includes + [tracing_includes(out)] +
+    # Start with relative paths before removing paths CL expands in headers.
+    includes = [os.path.relpath(path, SRC) if Path(path).is_relative_to(SRC) else path
+                for path in (*INCLUDES, tracing_includes(out))]
+    env['INCLUDE'] = ';'.join(includes +
                               [os.path.join(a.kit, 'inc', d) for d in ('api', 'ddk', 'crt')])
     env['LIB'] = ''
     if a.arch == 'amd64':
@@ -288,16 +299,7 @@ def main():
             language_flags.append('/DRDC_KMDF_DPC_CANCEL')
         if base == 'fxusbdevice' and a.peldr_loader:
             language_flags.append('/FIrdckmdfusb.h')
-        if cwd:
-            result = compile_amd64(cl, flags, language_flags, env, os.path.relpath(s, cwd), o)
-        else:
-            r = subprocess.run([cl] + flags + language_flags + ['/Fo' + o, s], env=env,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               creationflags=subprocess.CREATE_NO_WINDOW)
-            text = r.stdout.decode('ascii', 'replace').replace('\r\n', '\n')
-            if r.returncode or 'warning ' in text:
-                sys.stdout.write(text)
-            result = r.returncode
+        result = compile_source(cl, flags, language_flags, env, os.path.relpath(s, SRC), o)
         if result:
             sys.stdout.flush()
             failed.append(base)
@@ -377,6 +379,8 @@ def link(a, env, out, objs):
         # Give PELDR the same native subsystem version as the kit's loader.
         path = Path(image)
         path.write_bytes(lay_peldr(path.read_bytes(), path, subsystem_version=(3, 10)))
+    else:
+        normalise_file(image)
     print('build_kmdf: linked %s' % image)
     # The 386/387 baseline (record 0101, question 782), the image named alone:
     # check_i386's folder form passes over images of Microsoft's linker.
@@ -400,22 +404,18 @@ def link(a, env, out, objs):
 
 
 def lay_peldr(data, path, *, subsystem_version=None):
-    """Lay a cold payload copy and renew its checksum when its bytes change."""
-    from pe_checksum import checksum
+    """Lay and normalise a cold payload image before its metadata is written."""
 
     try:
         if pe_layout.mismatches(data):
             data = pe_layout.lay(data)
-        elif subsystem_version is None:
-            return data
     except pe_layout.LayoutError as error:
         raise SystemExit('build_kmdf: %s: %s' % (path, error)) from error
     data = bytearray(data)
     optional = struct.unpack_from('<I', data, 0x3c)[0] + 24
     if subsystem_version is not None:
         struct.pack_into('<HH', data, optional + 48, *subsystem_version)
-    struct.pack_into('<I', data, optional + 64, checksum(bytes(data), optional + 64))
-    return bytes(data)
+    return normalise(data)
 
 
 def peldr_metadata(data, prefix):

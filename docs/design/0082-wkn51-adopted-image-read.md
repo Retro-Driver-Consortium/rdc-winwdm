@@ -3,7 +3,7 @@
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 **Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"), an independent review of the branch agreeing with it. Guest readings on 98 SE, Me and 2000 are
-in docs/testing/ndis-final-round-readings.md.
+in docs/testing/ndis-final-round-readings.md. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 This record updates the original-image read in record 0044, section 3.2.1.
 In QEMU an already adopted Net instance on 98 SE and Me reached the native

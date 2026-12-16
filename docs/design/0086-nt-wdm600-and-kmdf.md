@@ -54,12 +54,24 @@ A level chosen once reaches every driver the host serves, with no per-driver ste
 
 ### 3.5 Exact where the system allows (question 744)
 
+On NT 3.1, drivers could already bind the five hosted fast-mutex fallbacks
+by their own names at every WDM level. Those fallbacks used instructions
+that fault on a 386. They now use record 0104's CPU-selected count
+operations. The host supplies the guarded-mutex family only when the
+fast-mutex providers are present and the CPU can run them. On a 386
+with any processor count other than one, WDMHOST refuses startup, which
+supersedes the per-name gates kept as defence in depth. Record 0104 also
+covers work-item admission, executive and queued spin locks, activity IDs
+and the internal operations used by PnP, USB, logging, and hosted PortCls
+and AVStream.
+
 The maintainers' rule is that a form is exact where an NT 3.1 to 4.0 facility allows and an approximation names the facility that is missing. The classification of each name as the code has it (comments in `src/host/hwdm600.c` carry the same words; `docs/using/approximate-apis.md`, a shared file, takes them through main). Two properties hold throughout: `RtlIsNtDdiVersionAvailable` answers by a ceiling (NTDDI_WIN7 at 6.00) while `RtlIsServicePackVersionInstalled` tests the reported service pack for equality, and device property data is implemented over the registry.
 
 | Names | Classification |
 |---|---|
 | `IoCsqInitializeEx`, `IoCsqInsertIrpEx` | Exact |
-| `KeInitializeGuardedMutex`, `KeAcquireGuardedMutex`, `KeReleaseGuardedMutex`, `KeTryToAcquireGuardedMutex`, `KeAcquireGuardedMutexUnsafe`, `KeReleaseGuardedMutexUnsafe`, `KeEnterGuardedRegion`, `KeLeaveGuardedRegion`, `KeAreAllApcsDisabled` | Not supplied (fix of review finding 1). NT 3.1 exports `KeLeaveCriticalRegion` but not `KeEnterCriticalRegion`, so a guarded-region pair over them was unmatched, and no NT 3.1 to 4.0 facility excludes special kernel APCs across calls. A guarded mutex and the region names are therefore resolved only from a kernel that exports them itself (`WH600_NATIVE_ONLY`, `src/host/h600pure.h`); a driver that imports them is refused by name, which is the honest answer. The host's own locks use the pairing of the next row |
+| `KeInitializeGuardedMutex`, `KeAcquireGuardedMutex`, `KeReleaseGuardedMutex`, `KeTryToAcquireGuardedMutex` | Supplied on NT 3.1 to 4.0 with WDM 6.00 enabled. The maintainers chose to supply these four names for the version after v1.3 under the [v1.4 goal list](../roadmap-release-2.md#the-scope-of-v14), task 1.10. They ship if ready and are outside the release gate. The system's export takes precedence. The four host forms require all three fast-mutex routines to resolve, including the existing NT 3.1 fallbacks. |
+| `KeAcquireGuardedMutexUnsafe`, `KeReleaseGuardedMutexUnsafe`, `KeEnterGuardedRegion`, `KeLeaveGuardedRegion`, `KeAreAllApcsDisabled` | Native only. Region entry has no storage for a saved IRQL, and the unsafe forms rely on the caller's region. |
 | `EtwActivityIdControl` and the device property locks (host-internal) | Binary semaphores (NT 3.1 checks mutex levels). Each critical section keeps kernel APCs out: `KeEnterCriticalRegion`/`KeLeaveCriticalRegion` where both exist, on NT 3.1 the verified thread APC-disable count with the native leave, APC_LEVEL raise for the activity lock. Where neither is available the four property names are not supplied (`WH600_PROPERTY_LOCK`) |
 | `KeQueryActiveProcessorCount`, `KeQueryActiveProcessorCountEx`, `KeQueryMaximumProcessorCount`, `KeQueryMaximumProcessorCountEx`, `KeQueryActiveGroupCount`, `KeQueryMaximumGroupCount`, `KeQueryGroupAffinity`, `KeGetCurrentProcessorNumberEx`, `KeGetProcessorNumberFromIndex`, `KeGetProcessorIndexFromNumber` | Exact for the host's single processor group |
 | `KeSetSystemAffinityThreadEx`, `KeRevertToUserAffinityThreadEx`, `KeSetSystemGroupAffinityThread`, `KeRevertToUserGroupAffinityThread` | Exact where a kernel setter exists, class C elsewhere. Exact: where the kernel exports `KeSetSystemAffinityThread` and `KeRevertToUserAffinityThread` (none of NT 3.1 to 4.0 does) the host uses them; on NT 4.0, the only one of the four that exports `KeSetAffinityThread` (and `PsGetCurrentProcessId` for the owning-process check), a System thread (current process System, owning process ID the System ID captured at start, mask inside the active processors, so no bugcheck 0x3 `INVALID_AFFINITY_SET`) is bound through it at any IRQL up to `DISPATCH_LEVEL`: the previous mask it returns is the thread's real affinity, the revert applies exactly that mask, and nested sets return the real current mask. The set and its record, and the revert and its release, run with the IRQL raised to `DISPATCH_LEVEL` (the arrival wait after lowering), so a DPC on the same thread can neither see a half-written record nor save the outer mask as the original, and the record also refuses a re-entrant call as a second guard (`Busy`). A final revert the system refused keeps its record and marks it stale: the next set on that thread starts a new first level (it returns 0, not the stale mask) and its final revert restores the true original. xHCI98: its MSI helper resolves only the native `KeSetSystemAffinityThread`/`KeRevertToUserAffinityThread` pair at run time and has no NT 4.0 form. At `DISPATCH_LEVEL` the kernel defers the migration until the IRQL drops, so the host does not wait for arrival there (it waits only at `PASSIVE_LEVEL`); what NT 4.0 does for `KeSetAffinityThread` at `DISPATCH_LEVEL` is taken from the routine's contract, not read in a guest. Class C (no exact form): any other thread on NT 3.1 to 4.0. The facilities missing are (1) no system of the four exports `ZwQueryInformationThread`, so a thread's own affinity can never be read (on NT 3.51 and 4.0 only the process mask is readable through `ZwQueryInformationProcess`, which can be wider than the thread's own, so a revert to it would widen a thread that was narrower) and (2) `KeSetAffinityThread` is unsafe for a non-System thread, because the check against the process affinity needs the process lock, which is not exported, and a concurrent `SetProcessAffinityMask` would bugcheck 0x3 (not read on NT 4.0 whether a thread attached to another process is checked against the attached or the owning one; the owning-process ID gate is what protects a user thread attached to System, and refusing a System thread attached to a user process is conservative). `ZwSetInformationThread` can set the mask but returns no previous one and needs `PASSIVE_LEVEL`. Building the missing facility ourselves is not safe: the thread's mask lives at an offset in `KTHREAD` that differs by system and service pack and is not read from any of the four kernels, and taking the dispatcher or process lock by an unexported address would be a guess on a locked path. So the host does not bind, does not pretend, and does not restore a guessed mask: the set is refused, logged once (`no exact thread affinity setter`) and returns the unchanged mask, so a hosted driver that needs the processor stays unmoved exactly as on a uniprocessor. NT 3.1 and 3.50 have no setter at all and refuse the same way. A set when all 32 record slots are taken is refused and logged (`no affinity record, set refused`), never bound without a record; a final revert the setter refuses (the thread attached elsewhere, say) keeps its record, is logged once and can be retried; an unmatched revert changes nothing. With one active processor nothing is bound. A refusal is host-tested; the two-processor readings are in the readings record (section 3b) |
@@ -91,7 +103,39 @@ The maintainers' rule is that a form is exact where an NT 3.1 to 4.0 facility al
 | `RtlRandomEx` | Approximate. Legacy NT lacks the `RtlRandomEx` generator |
 | `MmAllocateMappingAddress`, `MmFreeMappingAddress`, `MmMapLockedPagesWithReservedMapping`, `MmUnmapReservedMapping` | Approximate. Legacy NT lacks a system PTE reservation facility, so the host's reserved mapping can still fail at map time |
 
+The guarded mutex uses the x86 `FAST_MUTEX` layout (Windows 2000 DDK
+`ntddk.h`; compare WDK 7.1 `wdm.h`'s `KGUARDED_MUTEX`): 32 bytes, with
+the synchronization event at offset 12 and the saved IRQL at offset 28
+in place of the APC-disable counts. Count is 1 when free, 0 when owned
+and negative with waiters. As specified for the guarded-mutex calls,
+callers run at IRQL <= APC_LEVEL and a recursive acquire deadlocks.
+Release guarded mutexes, fast mutexes and other locks that raise IRQL
+in reverse acquisition order (LIFO). Release restores the IRQL saved
+at acquisition, so releasing a guarded mutex while a later-acquired
+fast mutex is still held lowers IRQL too early.
+Mutual exclusion is exact. The approximation is visible through
+`KeGetCurrentIrql`: the fast mutex holds IRQL at APC_LEVEL to exclude
+kernel APCs, while a native guarded mutex leaves IRQL unchanged.
+Release restores the saved IRQL after waking a waiter when needed.
+An unsuccessful try restores its caller's IRQL.
+
+`src/qa/h600gmutex_test.c` checks name matching, initialization, both
+caller IRQLs, try success and failure, and a contended handoff. The
+`h600gmutex-mutations` target in `src/mk/nt.mk` checks that altered
+implementations fail. `restrictedExports` in `src/qa/hwdm600_test.c`
+checks the export requirements. The `src/qa/wkw600t.c` probe checks
+binding and IRQL in the guest. The single NT 3.51 and NT 4.0 QEMU
+readings are in [the guarded mutex readings](../testing/nt-guarded-mutex-readings.md).
+
 ### Files changed
+
+- `src/host/h600gmutex.h` and `src/host/hwdm600.c` implement the adapter
+  and resolve its fast-mutex providers.
+- `src/host/h600pure.h` and `src/host/hexport.c` classify and resolve
+  the opt-in exports.
+- `src/qa/h600gmutex_test.c`, `src/qa/hwdm600_test.c` and `src/mk/nt.mk`
+  provide the host checks and mutation target. `src/qa/wkw600t.c`
+  provides the guest probe recorded in `docs/testing/nt-guarded-mutex-readings.md`.
 
 ### 3.6 What stays
 
@@ -248,9 +292,13 @@ The matrix is held to by the readings' ids and package hashes in `docs/testing/w
 
 ## 8. How it will be tested
 
-Host (in `make check`): `htree_test` and `vercap_test` (the three-way option value, the level choice at 6.00, the mark rule, `IoIsWdmVersionAvailable` (6,0), (6,1) TRUE and (6,2) FALSE at 6.00 and the default and 1.20 unchanged); `hwdm600_test` (processor masks, interrupt connection modes, version conditions over every VER_ flag, the run-time lookup rule: the nine names at each level); `hsdpure_test` (the descriptor getter over absolute, self-relative, absent and wrong-revision descriptors); `hostctl_test` (the `600` form, `kmdf register` decisions); the fallback table check of `kmdf_nt_audit.py` against the four catalogs (every audited name resolves on each of the four systems, the kernel's own first); the build of `WDMHOST.SYS` with MSVC 6.0 and its import list; the host's own `selftest` ioctl extended for the 6.00 names (guarded mutex, processor numbers, a caller-allocated work item, `RtlIsNtDdiVersionAvailable`, `IoIsWdmVersionAvailable`, the lookup agreeing with the static resolution).
+Host (in `make check`): `htree_test` and `vercap_test` (the three-way option value, the level choice at 6.00, the mark rule, `IoIsWdmVersionAvailable` (6,0), (6,1) TRUE and (6,2) FALSE at 6.00 and the default and 1.20 unchanged); `hwdm600_test` (processor masks, interrupt connection modes, version conditions over every VER_ flag, the run-time lookup rule: the nine names at each level, and guarded-mutex export requirements in `restrictedExports`); `h600gmutex_test` and `h600gmutex-mutations` (name matching, fast-mutex contract and rejection of altered implementations); `hsdpure_test` (the descriptor getter over absolute, self-relative, absent and wrong-revision descriptors); `hostctl_test` (the `600` form, `kmdf register` decisions); the fallback table check of `kmdf_nt_audit.py` against the four catalogs (every audited name resolves on each of the four systems, the kernel's own first); the build of `WDMHOST.SYS` with MSVC 6.0 and its import list; the host's own `selftest` ioctl extended for the 6.00 names (guarded mutex, processor numbers, a caller-allocated work item, `RtlIsNtDdiVersionAvailable`, `IoIsWdmVersionAvailable`, the lookup agreeing with the static resolution).
 
 Guest, emulator readings (single QEMU readings; real-device readings only after the maintainers' word): (1) on NT 3.1, 3.50, 3.51 and 4.0, the host's self-test at the default level (the 6.00 names do not resolve; the answer is 1.10), at 1.20, and at 6.00 (every name resolves; (6,0) and (6,1) TRUE, (6,2) FALSE) and a WDM 6.00 test driver (a driver importing every name of section 3.1 and calling each, reporting through the debug console) loaded by the host; `LevelsPending` left behind by a start that did not finish making the next start ignore the option; every hosted driver (one with its own `WdmLevel` and one without) seeing the chosen level at once; (2) the vendor KMDF 1.9 AX88179 build (`ax88179_178a.sys`, the rig `src/qa/kmdf2k` with the emulator `axemu`) started under the host on NT 4.0, then NT 3.51, 3.50 and 3.1, with the user's files placed and registered by section 5.2, reading its install, start, ping and unload; then the same with a KMDF 1.11 client built from the WDK 8.1 kit, and the 1.9 client on the 1.11 runtime. Each reading records the package's and the framework files' SHA-256.
+
+The guarded-mutex probe in `src/qa/wkw600t.c` checks the four bindings,
+the native-only refusals and IRQL during and after use. The NT 3.51 and
+4.0 QEMU readings are in `docs/testing/nt-guarded-mutex-readings.md`.
 
 ## 9. What stays and what is owed
 

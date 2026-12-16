@@ -2,7 +2,7 @@
 
 Usage: python3 -I -B src/installer/mkw120stub.py USBD.EXP USBD.LIB
        python3 -I -B src/installer/mkw120stub.py asked
-Catalogs: the 2000 RTM usbd.exp, on wt/ndis51 as
+Catalogs: the 2000 RTM usbd.exp, kept as
 scripts/imports/systems/w2k-rtm/usbd.exp.
 Decorated symbols: Windows 2000 DDK libfre/i386/usbd.lib, read with
 qa/wdm_level_surface.py's ar_members. No library bytes are emitted.
@@ -16,7 +16,7 @@ docs/testing/wdm-120-surface/native.csv is exact, its partial forms and
 approximations when opted in, and, in the usbd build, usbd.sys. The
 override, supplement and option names are WKW120.SYS exports imported
 undecorated from its import library. The usbd names are imported decorated
-from the 2000 RTM catalog, as the NDIS 5.1 stub does.
+from the 2000 RTM catalog.
 
 The second form writes src/kernel/wkw120ask.h, the names the stub and the
 supplement may give the system's MmGetSystemRoutineAddress on 2000, from the
@@ -127,8 +127,7 @@ def decorations(path):
 
 
 def usbd_lines(usbd_exp, usbd):
-    """The usbd.sys table (design record 0039, section 3.2), as the NDIS 5.1
-    stub's wkn51gen.py writes it, under the WKW120 guard and identifiers."""
+    """The WKW120 usbd.sys import table (design record 0039, section 3.2)."""
     symbols = decorations(usbd)
     names = Path(usbd_exp).read_text(encoding="ascii").splitlines()
     names = sorted(n for n in names if n and not n.startswith("#"))

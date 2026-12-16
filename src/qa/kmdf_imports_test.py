@@ -36,20 +36,10 @@ def check_loader_def(parser):
         m = re.match(r"\s*(\w+)\s*=\s*_?(\w+)@(\d+)\s*$", line)
         if m:
             exported[m.group(1)] = (m.group(2), int(m.group(3)))
-    # The client's decorated imports are pinned by the NDIS KMDF stub build.
-    client_build = (SRC / "installer/build_msvc.py").read_text(encoding="ascii")
-    client_defs = re.search(r"self\.import_lib\('ndis/wdfldr'.*?\[(.*?)\]",
-                            client_build, re.DOTALL)
-    if not client_defs:
-        parser.exit(1, "Cannot find the embedded KMDF client's import names.\n")
-    client = {name: int(size) for name, size in
-              re.findall(r"'(\w+)@(\d+)'", client_defs.group(1))}
-    if not client:
-        parser.exit(1, "The embedded KMDF client has no decorated imports.\n")
     # Each argument in these declarations is a pointer. Count 32-bit slots
     # independently of the host pointer size.
     header = (SRC / "kmdf/ldr/wdfldr.h").read_text(encoding="ascii")
-    expected = {**pinned, **client, "DllInitialize": 4}
+    expected = {**pinned, "DllInitialize": 4}
     for name, size in expected.items():
         declaration = re.search(r"\bNTAPI\s+" + name + r"\s*\(([^)]*)\);", header)
         if not declaration:
@@ -62,7 +52,7 @@ def check_loader_def(parser):
         if exported.get(name) != (name, size):
             parser.exit(1, "wdfldr.def does not export %s with %d argument bytes: %r\n"
                         % (name, size, exported.get(name)))
-    print("wdfldr.def: %d framework, client and host entry points match their x86 ABI" % len(expected))
+    print("wdfldr.def: %d framework and host entry points match their x86 ABI" % len(expected))
 
 
 def check_x86_list(parser, pe, path):

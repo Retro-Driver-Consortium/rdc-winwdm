@@ -249,9 +249,7 @@ int main(void)
         CHECK(connect(&g, isr, (PVOID)0, NULL, 0x40, irql, irql, LevelSensitive, TRUE, affinity, FALSE) == STATUS_INVALID_PARAMETER);
         CHECK(connect(&g, isr, (PVOID)0, NULL, v, irql, irql, LevelSensitive, TRUE, affinity, FALSE) == STATUS_SUCCESS);
         CHECK(virtualized[6] == 1 && unmasked[6] == 1);
-        CHECK(WkIrqConnected((1U << 6) | (1U << 9)) == (1U << 6));
         disconnect(g);
-        CHECK(WkIrqConnected(1U << 6) == 0);
         vmm4Version = 0x040a;
         CHECK(vector(Isa, 0, 10, 10, &irql, &affinity) == 10 && irql == 17 && affinity == 1);
         CHECK(connect(&g, isr, (PVOID)0, NULL, 0x3a, irql, irql, LevelSensitive, TRUE, affinity, FALSE) == STATUS_INVALID_PARAMETER);
@@ -325,7 +323,6 @@ int main(void)
         calls[1] = 0;
         CHECK(WkIrqDispatch(ref) == 1 && calls[1] == 1);
         WkIrqStop();
-        CHECK(WkIrqConnected(1U << 12) == 0);
         CHECK(WkIrqDispatch(ref) == 0 && calls[1] == 1 && WkIrql == PASSIVE_LEVEL);
         disconnect(g);
     }

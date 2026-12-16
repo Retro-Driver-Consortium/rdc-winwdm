@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Fixed on branch `wt/wkn51l` for Windows 98 SE and Me (early publication from a `Sys_Critical_Init` hook, before NDIS calls `Register_DevLoader`; the appy-time retry was removed). Confirmed in a guest by an A/B on one build and by cold starts of the final build, see "The fix and its readings". First Edition: the cold start loads the miniport and starts USB (`wkn51l-fin-fe`), but its traffic gates fail on a separate rig or fixture problem (no DHCP frames, APIPA address), recorded in the readings below. Seen on an emulator only (QEMU); not read on a real machine.
+**State** - Fixed on branch `wt/wkn51l` for Windows 98 SE and Me (early publication from a `Sys_Critical_Init` hook, before NDIS calls `Register_DevLoader`; the appy-time retry was removed). Confirmed in a guest by an A/B on one build and by cold starts of the final build, see "The fix and its readings". First Edition: the cold start loads the miniport and starts USB (`wkn51l-fin-fe`), but its traffic gates fail on a separate rig or fixture problem (no DHCP frames, APIPA address), recorded in the readings below. Seen on an emulator only (QEMU); not read on a real machine; removed with networking in v1.4 (record 0172).
 
 ## On what
 

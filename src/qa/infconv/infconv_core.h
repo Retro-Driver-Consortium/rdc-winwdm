@@ -7,7 +7,7 @@
 #include <stddef.h>
 
 /* S10: the end of a /devices description of a model line the INF has
- * commented out (draft wording). */
+ * commented out. */
 #define INFCONV_COMMENTED_ROW " (commented out in the INF)"
 
 typedef struct {
@@ -107,14 +107,6 @@ typedef struct {
      * after the run's own files are removed and before its folders are,
      * since a held folder cannot be removed. */
     void (*unpin)(void *);
-    /* Optional: read a leaf in the running system's native drivers directory.
-     * Pass NULL for both outputs to check only whether the file exists.
-     * 1 file, 0 absent, -1 error. Release successful reads with release. */
-    int (*driver)(void *, const char *leaf, const unsigned char **, size_t *);
-    /* Optional: compare service names and ImagePath leaves case-insensitively.
-     * 1 if another service names leaf, 0 if none, -1 if the services cannot
-     * be read. NULL means no other user. */
-    int (*image_user)(void *, const char *leaf, const char *service);
 } InfConvIO;
 
 /* argv[0] is the program. On return, *missing is NULL or an owned CRLF

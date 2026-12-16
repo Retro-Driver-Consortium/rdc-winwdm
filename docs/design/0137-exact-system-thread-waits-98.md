@@ -7,7 +7,7 @@ pool and IRQ adapters, and drain and retry plumbing are implemented.
 The production profile mask is zero and the 98 family keeps the native
 WDM predicate. Stock emulator readings reproduce the fault. An opt-in
 private candidate can collect provider readings on SE and Me. Live
-profile qualification is pending.
+profile qualification is pending. Record 0172 replaces the network adoption legs of the Windows 98 family thread-wait work.
 
 This record proposes option B, a private wait target with native thread identity.
 It amends [0042](0042-wdm-120-opt-in.md), sections 4.2, 4.6 and 4.9, and

@@ -5,9 +5,7 @@
 #ifndef WH_LINK_HOST_TEST
 #include "host.h"
 #include "hcov2d.h"
-#include "../include/wk_diag_table.h"
 
-VOID NTAPI WhNdisDiagPublish(ULONG, WK_DIAG_TICKET *, const WK_DIAG_ROW *, ULONG);
 #include "hkmdfroute.h"
 #include "hmsihlpr.h"
 #include "../kernel/wdxpversion.h"
@@ -128,7 +126,6 @@ static int sameDataImport(const char *a, const char *b)
 }
 
 #include "hmodules.h"
-static PVOID ndis6Lookup(const char *name);
 #include "htree.h"
 #include "hpure.h"
 #include "h600pure.h"
@@ -2045,7 +2042,7 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
      * kernel's, is given the host's whole set of the compiler's handlers in
      * every one; any other keeps the kernel's own (design record 0007,
      * section 4a; hpure.h). */
-    BOOLEAN imageSeh3, usbdTable = FALSE, useNdis6 = FALSE;
+    BOOLEAN imageSeh3, usbdTable = FALSE;
 #ifndef WH_LINK_HOST_TEST
     BOOLEAN loaderEvent = WhKmdfOwnLoaderNeedsEvent(WhNtVersion, ownLoader) != 0;
 #else
@@ -2062,16 +2059,6 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
         }
     }
     imageSeh3 = WhSehImageImports(base, rva) != 0;
-    {
-        PIMAGE_IMPORT_DESCRIPTOR pd;
-        for (pd = (PIMAGE_IMPORT_DESCRIPTOR)(base + rva); !importEnd(pd); ++pd)
-            if (pd->Name && !WhStrICmp((const char *)base + pd->Name, "ndis.sys") &&
-                Wk6ImportsRegistration(base, module->Size,
-                    pd->OriginalFirstThunk ? pd->OriginalFirstThunk : pd->FirstThunk)) {
-                useNdis6 = ndis6Lookup("NdisMRegisterMiniportDriver") != NULL;
-                break;
-            }
-    }
     for (; bytes >= sizeof(IMAGE_IMPORT_DESCRIPTOR);
          rva += sizeof(IMAGE_IMPORT_DESCRIPTOR), bytes -= sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
         PIMAGE_IMPORT_DESCRIPTOR d = (PIMAGE_IMPORT_DESCRIPTOR)(base + rva);
@@ -2081,7 +2068,6 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
         WH_MODULE *target = NULL;
         BOOLEAN fileFirst, ksModule, virtualModule;
         BOOLEAN seh3, absent = FALSE;
-        WK6_NAME_LOOKUP ndisUpper = NULL;
         NTSTATUS status = STATUS_SUCCESS;
 
         if (importEnd(d)) {
@@ -2105,13 +2091,6 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
         virtualModule = !WhStrICmp(dll, "portcls.sys") || ksModule ||
                         !WhStrICmp(dll, "ntoskrnl.exe") || !WhStrICmp(dll, "hal.dll") ||
                         WhHookedModule(dll) != NULL;
-        if (!WhStrICmp(dll, "ndis.sys")) {
-            KIRQL old;
-            KeAcquireSpinLock(&WhGlobalLock, &old);
-            module->Pinned = TRUE;
-            KeReleaseSpinLock(&WhGlobalLock, old);
-            if (useNdis6) ndisUpper = ndis6Lookup;
-        }
         if (!virtualModule) {
             /* An aliased import opens its rdc-prefixed stand-in first, then
              * the import name (kernel/wkalias.h; RDCCNG.SYS for cng.sys). */
@@ -2181,8 +2160,7 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
                     }
                 }
 #endif
-                if (ndisUpper) address = Wk6LookupForImage(ndisUpper, WhNdisLookup, name);
-                else if (target)
+                if (target)
                     address = WhModuleExportForLink(target, name, 0, FALSE, usbdTable);
                 else if (fileFirst)
                     address = usbdImport(name, absent, TRUE);
@@ -2401,110 +2379,4 @@ NTSTATUS WhLoadFreshImage(PCUNICODE_STRING path, const char *name, WH_MODULE **o
 
 #ifndef WH_LINK_HOST_TEST
 PIMAGE_NT_HEADERS WhImageHeaders(PVOID base) { return headers(base); }
-
-/* ndis.sys for hosted images: WKNDIS.SYS, the NDIS 5 miniport host (design
- * record 0030, section 3.2), loaded once from System32\Drivers, beside this
- * host, with its DllInitialize called; never the system's own ndis.sys. A
- * host that is not there or not loaded is tried once and said once. */
-WH_DEVICE_DELETED WhNdisDeviceDeleted = NULL;
-WH_DEVICE_DELETING WhNdisDeviceDeleting = NULL;
-
-PVOID WhNdisLookup(const char *name)
-{
-    static WH_MODULE *host;
-    static BOOLEAN tried;
-    if (!WhInterlockedSupported()) return NULL;
-    if (!tried) {
-        UNICODE_STRING u;
-        tried = TRUE;
-        RtlInitUnicodeString(&u, L"\\SystemRoot\\System32\\Drivers\\WKNDIS.SYS");
-        if (NT_SUCCESS(WhLoadImage(&u, "wkndis.sys", &host))) {
-            DLLINIT init;
-            host = WhFindModule("wkndis.sys");
-            init = (DLLINIT)WhModuleExport(host, "DllInitialize", 0, FALSE);
-            if (init) callDllInit(init);
-            {
-                WK_DIAG_BIND bind = (WK_DIAG_BIND)WhModuleExport(host, "WkNdisBindDiag", 0, FALSE);
-                if (bind) bind(WhNdisDiagPublish);
-            }
-            /* The host's question before each hosted device's deletion and
-             * its report after it (record 0030, section 3.4f); NULL first,
-             * to say this backend reports. */
-            {
-                WH_DEVICE_DELETED deleted = (WH_DEVICE_DELETED)WhModuleExport(host, "WkNdisDeviceDeleted", 0, FALSE);
-                WH_DEVICE_DELETING deleting = (WH_DEVICE_DELETING)WhModuleExport(host, "WkNdisDeviceDeleting", 0, FALSE);
-                if (deleted && deleting) {
-                    deleted(NULL);
-                    WhNdisDeviceDeleting = deleting;
-                    WhNdisDeviceDeleted = deleted;
-                }
-            }
-        } else {
-            host = NULL;
-            WhLog("host: ndis.sys: WKNDIS.SYS not loaded; NDIS names are not linked\n");
-        }
-    }
-    return host ? WhModuleExport(host, name, 0, FALSE) : NULL;
-}
-
-typedef VOID (NTAPI *WH_NDIS_ENTRY_RESULT)(PDRIVER_OBJECT, NTSTATUS);
-static WH_NDIS_ENTRY_RESULT ndis6EntryResult;
-
-VOID WhNdisEntryResult(PDRIVER_OBJECT object, NTSTATUS status)
-{
-    if (ndis6EntryResult) {
-        BOOLEAN marked = WhHostOutsideBegin();
-        __try {
-            ndis6EntryResult(object, status);
-        } __finally {
-            WhHostOutsideEnd(marked);
-        }
-    }
-}
-
-static PVOID ndis6Lookup(const char *name)
-{
-    typedef BOOLEAN (NTAPI *BIND_NAMES)(WK6_NAME_LOOKUP);
-    typedef PVOID (NTAPI *LOOKUP)(const char *);
-    static LOOKUP lookup;
-    static BOOLEAN tried;
-    if (!tried) {
-        UNICODE_STRING path;
-        WH_MODULE *host;
-        tried = TRUE;
-        RtlInitUnicodeString(&path, L"\\SystemRoot\\System32\\Drivers\\WKNDIS6.SYS");
-        if (NT_SUCCESS(WhLoadImage(&path, "wkndis6.sys", &host))) {
-            DLLINIT init;
-            BIND_NAMES bind;
-            host = WhFindModule("wkndis6.sys");   /* the bound IATs retain library addresses */
-            if (!host) return NULL;
-            init = (DLLINIT)WhModuleExport(host, "DllInitialize", 0, FALSE);
-            bind = (BIND_NAMES)WhModuleExport(host, "Wk6BindLowerNames", 0, FALSE);
-            if (init && bind && NT_SUCCESS(callDllInit(init))) {
-                BOOLEAN bound;
-                BOOLEAN marked = WhHostOutsideBegin();
-                __try {
-                    bound = bind(WhNdisLookup);
-                } __finally {
-                    WhHostOutsideEnd(marked);
-                }
-                if (!bound) return NULL;
-                ndis6EntryResult = (WH_NDIS_ENTRY_RESULT)
-                    WhModuleExport(host, "Wk6HostedEntryResult", 0, FALSE);
-                lookup = (LOOKUP)WhModuleExport(host, "Wk6Lookup", 0, FALSE);
-            }
-        }
-    }
-    if (lookup) {
-        PVOID result;
-        BOOLEAN marked = WhHostOutsideBegin();
-        __try {
-            result = lookup(name);
-        } __finally {
-            WhHostOutsideEnd(marked);
-        }
-        return result;
-    }
-    return NULL;
-}
 #endif

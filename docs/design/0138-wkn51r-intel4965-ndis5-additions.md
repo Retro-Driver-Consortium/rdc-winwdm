@@ -3,7 +3,7 @@
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 **Status:** agreed under the maintainers' blanket decision (`AGENTS.md`,
-"How work is done"): the independent design review agreed this record.
+"How work is done"): the independent design review agreed this record. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 **Roadmap:** task 6.10 and its readings, extending records
 [0044](0044-ndis-51-beside-ndis-50.md) and [0129](0129-wkn51r-mdl-buffers.md).

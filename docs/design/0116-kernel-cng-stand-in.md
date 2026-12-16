@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. It is agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11) once an independent review agrees. Questions 890 to 893 are decided by their recommended options under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick. Tasks 6.24 and 6.24-R.
+**Status:** proposed. It is agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11) once an independent review agrees. Questions 890 to 893 are decided by their recommended options under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick. Tasks 6.24 and 6.24-R. Record 0172 replaces the network loader bindings and NDIS-only Setup placement of RDCCNG.SYS.
 
 CNG integration for the MT7612U on Windows 98 Second Edition and Me, and for Native Wi-Fi on Windows 98 First Edition, remains next-release work (maintainers). On Windows 98 Second Edition and Me, v1.3 includes Native Wi-Fi for the Intel 4965 with the Windows 7 `netw5v32.sys` driver (maintainers). Native Wi-Fi on Windows 98 First Edition and Vista comes in the next release (maintainers). The v1.2 WPA/WPA2 supplicant for vendor NDIS 5 Wi-Fi cards stays in v1.3 on Windows 98 First Edition, Second Edition and Me (maintainers). See record 0122, section 6.5, for the v1.3 system list.
 

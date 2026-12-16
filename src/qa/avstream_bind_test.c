@@ -84,9 +84,7 @@ static const ULONG ksAddress = 0x12345678;
 static const ULONG initializeAddress = 0x23456789;
 static const ULONG streamAddress = 0x3456789a;
 #include "../host/hxpdata.h"
-static unsigned routineWraps, ndis6Lookups;
-static int ndis6Present;
-PVOID WhNdisLookup(const char *name);
+static unsigned routineWraps;
 static unsigned WhNtVersion = 0x0400, WhSystemLevel = 0x120;
 static BOOLEAN WhApproximate600;
 static ULONG seExportsBlock[0x130 / 4];
@@ -221,7 +219,6 @@ static PVOID WhResolveImport(const char *dll, const char *name)
     if (!WhStrICmp(dll, "usbd.sys")) {
         return WhLookupUsbdTable(name);
     }
-    if (!WhStrICmp(dll, "ndis.sys")) return WhNdisLookup(name);
     assert(!WhStrICmp(dll, "ks.sys"));
     ++tableLookups;
     if (!strcmp(name, "KsInitializeDriver"))
@@ -287,17 +284,6 @@ static void WhLog(const char *format, ...)
 }
 
 /* Other modules and NT-specific import substitutions are outside this fixture. */
-PVOID WhNdisLookup(const char *name)
-{
-    return strcmp(name, "NdisGetVersion") ? NULL : (PVOID)(ULONG_PTR)ksAddress;
-}
-
-static PVOID ndis6Lookup(const char *name)
-{
-    ++ndis6Lookups;
-    if (!ndis6Present) return NULL;
-    return (PVOID)(ULONG_PTR)(strcmp(name, "NdisGetVersion") ? streamAddress : initializeAddress);
-}
 static PVOID WhLevelRoutine(unsigned level) { (void)level; abort(); }
 static PVOID WhDirectKernelRoutine(const char *name) { (void)name; abort(); }
 static PVOID WhSehRoutine(const char *name) { (void)name; abort(); }
@@ -1914,46 +1900,6 @@ static void checkCngIdentity(void)
     puts("avstream_bind_test: cng.sys and rdccng.sys have one provider in either load order and during initialization");
 }
 
-static void checkNdisLink(void)
-{
-    struct {
-        IMAGE_NT_HEADERS nt;
-        IMAGE_IMPORT_DESCRIPTOR imports[2];
-        ULONG iat[3];
-        char dll[9];
-        struct { USHORT hint; char name[32]; } version, registration;
-    } image = {0};
-    WH_MODULE driver = { .Name = "network.sys", .Base = (PUCHAR)&image, .Size = sizeof(image) };
-    PIMAGE_DATA_DIRECTORY dir = &image.nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    ULONG version = (ULONG)((PUCHAR)&image.version - driver.Base);
-    ULONG registration = (ULONG)((PUCHAR)&image.registration - driver.Base);
-    dir->VirtualAddress = (ULONG)((PUCHAR)&image.imports - driver.Base);
-    dir->Size = sizeof(image.imports);
-    image.imports[0].Name = (ULONG)((PUCHAR)&image.dll - driver.Base);
-    image.imports[0].FirstThunk = (ULONG)((PUCHAR)&image.iat - driver.Base);
-    strcpy(image.dll, "NDIS.SYS");
-    strcpy(image.version.name, "NdisGetVersion");
-    strcpy(image.registration.name, "NdisMRegisterMiniportDriver");
-    diagnosis[0] = 0;
-    ndis6Present = 1;
-    image.iat[0] = version;
-    assert(link(&driver, &image.nt, NULL, FALSE, FALSE) == STATUS_SUCCESS);
-    assert(image.iat[0] == ksAddress && !ndis6Lookups && driver.Pinned);
-
-    image.iat[0] = version;
-    image.iat[1] = registration;
-    assert(link(&driver, &image.nt, NULL, FALSE, FALSE) == STATUS_SUCCESS);
-    assert(image.iat[0] == initializeAddress && image.iat[1] == streamAddress && ndis6Lookups == 3);
-
-    ndis6Present = 0;
-    image.iat[0] = version;
-    image.iat[1] = registration;
-    assert(link(&driver, &image.nt, NULL, FALSE, FALSE) == STATUS_PROCEDURE_NOT_FOUND);
-    assert(image.iat[0] == ksAddress && image.iat[1] == registration && ndis6Lookups == 4);
-    assert(strstr(diagnosis, "NDIS.SYS!NdisMRegisterMiniportDriver"));
-    puts("avstream_bind_test: NDIS provider selection passed with and without WKNDIS6");
-}
-
 static void checkReadStack(void)
 {
     static const TEST_PE image = {0};
@@ -2015,7 +1961,6 @@ int main(int argc, char **argv)
     checkBootProviderFailure();
     checkTruncatedImage();
     checkImportBounds();
-    checkNdisLink();
     checkReadStack();
     checkRelocationBounds();
     puts("avstream_bind_test: import and relocation bounds passed");

@@ -164,7 +164,7 @@ int main(void)
     const char *dir="C:\\WINNT\\WINWDM";
 
     reset();
-    assert(WkGroup(NULL,dir,TRUE,FALSE));
+    assert(WkGroup(NULL,dir,TRUE));
     assert(groups==1 && shortcuts==3 && !sleeps && !traceStep);
     /* Info, Uninstall, then RDC INF Converter (record 0111, section 14). */
     assert(!strcmp(items[0],"[AddItem(C:\\WINNT\\WINWDM\\INFO.EXE,RDC WinWDM Info,C:\\WINNT\\WINWDM\\INFO.EXE,0)]"));
@@ -174,14 +174,14 @@ int main(void)
     reset();
     failShortcut=TRUE;
     failShortcutAt=3;
-    assert(!WkGroup(NULL,dir,TRUE,FALSE));
+    assert(!WkGroup(NULL,dir,TRUE));
     assert(groups==1 && shortcuts==3 && traceStatus==DMLERR_NOTPROCESSED);
     closed(1);
 
     reset();
     ticks=UINT32_MAX-100;
     groupFailures=2;
-    assert(WkGroup(NULL,dir,TRUE,FALSE));
+    assert(WkGroup(NULL,dir,TRUE));
     assert(groups==3 && sleeps==2 && shortcuts==3 && groupTimeout==4500);
     assert(traceStep && !strcmp(traceStep,"CreateGroup retry recovered") && !traceStatus);
     closed(1);
@@ -189,13 +189,13 @@ int main(void)
     reset();
     groupFailures=1;
     firstGroupDelay=4500;
-    assert(WkGroup(NULL,dir,TRUE,FALSE));
+    assert(WkGroup(NULL,dir,TRUE));
     assert(groups==2 && sleeps==1 && groupTimeout==250 && shortcuts==3);
     closed(1);
 
     reset();
     groupFailures=100;
-    assert(!WkGroup(NULL,dir,TRUE,FALSE));
+    assert(!WkGroup(NULL,dir,TRUE));
     assert(groups==20 && sleeps==19 && groupTimeout==250 && !shortcuts);
     assert(traceStep && !strcmp(traceStep,"CreateGroup retry failed"));
     assert(traceStatus==DMLERR_NOTPROCESSED);
@@ -204,51 +204,51 @@ int main(void)
     reset();
     groupFailures=1;
     sleepDelay=5000;
-    assert(!WkGroup(NULL,dir,TRUE,FALSE));
+    assert(!WkGroup(NULL,dir,TRUE));
     assert(groups==1 && sleeps==1 && !shortcuts);
     closed(1);
 
     reset();
     groupFailures=1;
     groupError=DMLERR_EXECACKTIMEOUT;
-    assert(!WkGroup(NULL,dir,TRUE,FALSE));
+    assert(!WkGroup(NULL,dir,TRUE));
     assert(groups==1 && !sleeps && traceStatus==DMLERR_EXECACKTIMEOUT);
     closed(1);
 
     reset();
     failShortcut=TRUE;
-    assert(!WkGroup(NULL,dir,TRUE,FALSE));
+    assert(!WkGroup(NULL,dir,TRUE));
     assert(groups==1 && shortcuts==1 && !sleeps && traceStatus==DMLERR_NOTPROCESSED);
     closed(1);
 
     reset();
     version=3;
     groupFailures=1;
-    assert(!WkGroup(NULL,dir,TRUE,FALSE));
+    assert(!WkGroup(NULL,dir,TRUE));
     assert(groups==1 && !sleeps && !shortcuts);
     closed(1);
 
     reset();
     version=0xC0000004UL;
     groupFailures=1;
-    assert(!WkGroup(NULL,dir,TRUE,FALSE));
+    assert(!WkGroup(NULL,dir,TRUE));
     assert(groups==1 && !sleeps && !shortcuts);
     closed(1);
 
     reset();
     failConnect=TRUE;
-    assert(!WkGroup(NULL,dir,TRUE,FALSE));
+    assert(!WkGroup(NULL,dir,TRUE));
     assert(!groups && !sleeps && traceStatus==DMLERR_NO_CONV_ESTABLISHED);
     closed(0);
 
     reset();
     failAtom=TRUE;
-    assert(!WkGroup(NULL,dir,TRUE,FALSE));
+    assert(!WkGroup(NULL,dir,TRUE));
     assert(!groups && !sleeps);
     closed(0);
 
     reset();
-    assert(WkGroup(NULL,dir,FALSE,FALSE));
+    assert(WkGroup(NULL,dir,FALSE));
     assert(deletes==1 && !groups && !sleeps && !shortcuts);
     closed(1);
     puts("NT wizard DDE group tests passed");

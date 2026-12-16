@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with it and with each of its questions, questions 450 to 459 (`docs/roadmap.md`, "Open questions"), decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"). Its code is in `src/ndis/wkndis.c` and `ndis51.c`, host-tested (`docs/testing/ndis-host.md`); its guest readings are task 6.10-R.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with it and with each of its questions, questions 450 to 459 (`docs/roadmap.md`, "Open questions"), decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"). Its code is in `src/ndis/wkndis.c` and `ndis51.c`, host-tested (`docs/testing/ndis-host.md`); its guest readings are task 6.10-R. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 **Roadmap:** task 6.10 (release 1; the maintainers put NDIS 5.1 in the first release for Windows 95 and NT 3.1 to 4.0, and for Windows 98, Me and 2000 beside their own NDIS 5.0, which design record 0044 designs).
 

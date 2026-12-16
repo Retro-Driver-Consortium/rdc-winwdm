@@ -1615,6 +1615,16 @@ PVOID Wk600BadPointer = (PVOID)0x7fff0000UL;
 
 #include "wdm600more.h"
 
+#if defined(WK_VMM) || defined(WK_HOST_TEST)
+#include "wdmbugreason.h"
+
+const WK_RTL_EXPORT Wk95ReasonExports[] = {
+    { "KeRegisterBugCheckReasonCallback", (PVOID)wkRegisterBugCheckReason },
+    { "KeDeregisterBugCheckReasonCallback", (PVOID)wkDeregisterBugCheckReason },
+    { NULL, NULL }
+};
+#endif
+
 const WK_RTL_EXPORT Wk600Exports[] = {
     { "MmIsIoSpaceActive", (PVOID)mmIsIoSpaceActive },
     { "KeQueryGroupAffinity", (PVOID)keQueryGroupAffinity },

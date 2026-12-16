@@ -9,10 +9,12 @@ import sys
 def checksum(data, offset):
     total = 0
     size = len(data)
-    padded = data + b'\0' * (size & 1)
+    padded = bytearray(data)
+    # The field can straddle word boundaries when the PE header is unaligned.
+    struct.pack_into('<I', padded, offset, 0)
+    if size & 1:
+        padded.append(0)
     for i in range(0, len(padded), 2):
-        if i == offset or i == offset + 2:
-            continue
         total += padded[i] | (padded[i + 1] << 8)
         total = (total & 0xffff) + (total >> 16)
     total = (total & 0xffff) + (total >> 16)

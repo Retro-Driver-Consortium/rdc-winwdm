@@ -24,8 +24,6 @@ def check(directory, case, source, old, new, test, flags, diagnostic=None,
     copy.write_text(original if old is None else original.replace(old, new), encoding="ascii")
     if source == "vxd_sched.c" or "kernel/vxd_sched.c" in helpers:
         helpers = (*helpers, "qa/vmm_sched_model.c")
-    if source == "wkw120vxd.c" or "kernel/wkw120vxd.c" in helpers:
-        helpers = (*helpers, "kernel/wkw120cold.c", "kernel/pebind.c", "rt/rtsha256.c")
     image = directory / "probe"
     build = subprocess.run(
         [*CC, *FLAGS, *flags, "-I" + str(SRC / "kernel"), str(SRC / "qa" / test),

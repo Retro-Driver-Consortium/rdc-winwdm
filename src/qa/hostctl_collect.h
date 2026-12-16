@@ -18,8 +18,7 @@ typedef uint8_t UCHAR;
 
 #define HC_REPORT_BYTES (1024UL * 1024)
 #define HC_EVENT_BYTES (256UL * 1024)
-#define HC_NETWORK_BYTES (128UL * 1024)
-#define HC_SNAPSHOT_BYTES (HC_REPORT_BYTES - HC_EVENT_BYTES - HC_NETWORK_BYTES)
+#define HC_SNAPSHOT_BYTES (640UL * 1024)
 #define HC_TAIL_BYTES 65536UL
 #define HC_INPUT_LINE 1024U
 
@@ -53,17 +52,13 @@ int HcDecimal(const char *text, ULONG *value);
 void HcReportSystem(HC_REPORT *report, const char *family, ULONG major, ULONG minor,
                     int knownBuild, ULONG build, const char *machine, const char *csd);
 void HcDigestHex(const unsigned char *digest, unsigned bytes, char *out);
-int HcReplyValid(const WK_DIAG_REPLY *reply, ULONG bytes);
-void HcAdapters(HC_REPORT *report, const char *source, const WK_DIAG_REPLY *reply,
-                ULONG bytes, ULONG *ordinal);
 void HcEvents(HC_REPORT *report, const char *source, const WK_EVLOG_REPLY *header,
               const WK_EVLOG_RECORD *records, ULONG bytes);
 void HcTextLog(HC_REPORT *report, const char *source, char *text, unsigned bytes,
                int partial, int setup);
-void HcPipeStatus(HC_REPORT *report, const char *text, unsigned bytes);
-void HcWindowState(HC_REPORT *report, const char *value);
-
 typedef int (*HC_IMAGE_READ)(void *context, ULONG at, void *out, unsigned bytes);
+int HcReadDriverImports(int (*read)(void *, unsigned long, void *, unsigned),
+                        void *context, ULONG size, const char *module, unsigned machine);
 int HcImageVersion(HC_IMAGE_READ read, void *context, ULONG size, unsigned version[4]);
 
 #endif

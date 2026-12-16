@@ -1,4 +1,4 @@
-"""Host tests for the WPA build's 386 instruction check.
+"""Host tests for the 386 instruction check.
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -6,7 +6,6 @@ SPDX-License-Identifier: GPL-2.0-or-later
 import contextlib
 import io
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -37,21 +36,22 @@ def test_disassembly():
     assert len(list(violations(listing(extensions)))) == len(extensions)
 
 
-def test_stack_frames():
-    for large, small, probed in [
-        ("sub esp,0x1000", "sub esp,0xfff", "sub esp,eax"),
-        ("sub $0x163c,%esp", "sub $32, %esp", "sub %eax,%esp"),
-    ]:
-        output = listing([large, small, probed])
-        assert not list(violations(output))
-        bad = list(violations(output, check_stack=True))
-        assert len(bad) == 1 and large in bad[0] and "unprobed stack" in bad[0]
 
 
 def test_build_flags():
-    makefile = (SRC / "mk/wpaport.mk").read_text(encoding="ascii")
-    flags = re.search(r"^WPA_CFLAGS\s*=\s*(.*)", makefile.replace("\\\n", " "), re.M)[1]
-    assert re.findall(r"-march=\S+", flags) == ["-march=i386"]
+    compiler = shutil.which("i686-w64-mingw32-gcc")
+    objdump = shutil.which(OBJDUMP)
+    if not (compiler and objdump):
+        print("check_i386 test: compiled COFF sample skipped (MinGW compiler or objdump unavailable)")
+        return
+    flags = ["-std=gnu99", "-O2", "-ffreestanding", "-fno-builtin", "-march=i386"]
+    source = "int minimum(int a, int b) { return a < b ? a : b; }\n"
+    with tempfile.TemporaryDirectory() as directory:
+        sample = Path(directory) / "baseline.o"
+        subprocess.run([compiler, *flags, "-x", "c", "-c", "-o", sample, "-"],
+                       check=True, input=source, text=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert check(sample, objdump) == 0
 
 
 def test_objdump():
@@ -242,8 +242,7 @@ if __name__ == "__main__":
     test_unread_gaps()
     test_kmdf_image()
     test_disassembly()
-    test_stack_frames()
     test_build_flags()
     test_objdump()
     test_missing_objdump_fails()
-    print("check_i386 test: baseline, unsupported instructions, stack frames and build flags passed")
+    print("check_i386 test: baseline, unsupported instructions and build flags passed")

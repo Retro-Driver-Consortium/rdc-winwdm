@@ -35,12 +35,6 @@ typedef BOOL (WINAPI *RedirectOffFn)(void **);
 typedef BOOL (WINAPI *RedirectOnFn)(void *);
 typedef DWORD (WINAPI *FinalPathFn)(HANDLE, LPSTR, DWORD, DWORD);
 typedef WORD (WINAPI *LanguageFn)(void);
-typedef HMODULE (WINAPI *LoadLibraryFn)(LPCSTR);
-typedef BOOL (WINAPI *FreeLibraryFn)(HMODULE);
-typedef LONG (WINAPI *RegOpenFn)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
-typedef LONG (WINAPI *RegEnumFn)(HKEY, DWORD, LPSTR, DWORD);
-typedef LONG (WINAPI *RegQueryFn)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
-typedef LONG (WINAPI *RegCloseFn)(HKEY);
 
 static FARPROC kernel(const char *name)
 {
@@ -685,7 +679,7 @@ static int pe_exports(const unsigned char *d, size_t n, const char *name)
 /* The running system's file of a module: ntoskrnl.exe and hal.dll in
  * System32, the rest in System32\drivers. A 32-bit process on x64 reads
  * the real System32 through Sysnative or with redirection turned off. */
-static int module_file(InfConvWin *w, const char *module, int drivers_only,
+static int module_file(InfConvWin *w, const char *module,
                        unsigned char **data, size_t *size)
 {
     char dir[PATH_CAP], path[PATH_CAP];
@@ -698,7 +692,7 @@ static int module_file(InfConvWin *w, const char *module, int drivers_only,
     if (!*module || strchr(module, '\\') || strchr(module, '/') || strchr(module, ':') ||
         strlen(module) > 64)
         return -1;
-    sub = !drivers_only && (!stricmp(module, "ntoskrnl.exe") || !stricmp(module, "hal.dll")) ?
+    sub = !stricmp(module, "ntoskrnl.exe") || !stricmp(module, "hal.dll") ?
           "" : "drivers\\";
     if (w->x64) {
         n = GetWindowsDirectoryA(dir, sizeof(dir) - 12);
@@ -728,115 +722,6 @@ static int module_file(InfConvWin *w, const char *module, int drivers_only,
     return rc;
 }
 
-static int driver_file(void *ctx, const char *leaf, const unsigned char **data, size_t *size)
-{
-    unsigned char *buf = NULL;
-    int rc = module_file(ctx, leaf, 1, data ? &buf : NULL, size);
-    if (rc == 1 && data)
-        *data = buf;
-    return rc;
-}
-
-/* ImagePath may be relative, rooted or quoted. Only the leaf matters. */
-static int service_image(RegQueryFn query, HKEY key, const char *leaf)
-{
-    char *image, *start, *end, *p;
-    DWORD type, size = 0;
-    LONG rc;
-    int result = -1;
-    rc = query(key, "ImagePath", NULL, &type, NULL, &size);
-    if (rc == ERROR_FILE_NOT_FOUND)
-        return 0;
-    if (rc != ERROR_SUCCESS)
-        return -1;
-    if (type != REG_SZ && type != REG_EXPAND_SZ)
-        return 0;
-    if (size == UINT_MAX || !(image = malloc((size_t)size + 1)))
-        return -1;
-    rc = query(key, "ImagePath", NULL, &type, (LPBYTE)image, &size);
-    if (rc == ERROR_FILE_NOT_FOUND)
-        result = 0;
-    else if (rc == ERROR_SUCCESS) {
-        image[size] = 0;
-        start = image;
-        while (*start == ' ' || *start == '\t')
-            ++start;
-        end = start + strlen(start);
-        if (*start == '"') {
-            ++start;
-            p = strchr(start, '"');
-            if (p)
-                end = p;
-        }
-        while (end > start && (end[-1] == ' ' || end[-1] == '\t'))
-            --end;
-        *end = 0;
-        for (p = start; *p; ++p)
-            if (*p == '\\' || *p == '/')
-                start = p + 1;
-        result = (type == REG_SZ || type == REG_EXPAND_SZ) && !stricmp(start, leaf);
-    }
-    free(image);
-    return result;
-}
-
-static int image_user(void *ctx, const char *leaf, const char *service)
-{
-    /* The console program has no static library-loading imports. */
-    LoadLibraryFn load = (LoadLibraryFn)kernel("LoadLibraryA");
-    FreeLibraryFn unload = (FreeLibraryFn)kernel("FreeLibrary");
-    HMODULE advapi;
-    RegOpenFn reg_open;
-    RegEnumFn enumerate;
-    RegQueryFn query;
-    RegCloseFn reg_close;
-    HKEY root, key;
-    char name[256];
-    DWORD i;
-    LONG rc;
-    int result = -1;
-    (void)ctx;
-    if (!load || !unload || !(advapi = load("advapi32.dll")))
-        return -1;
-    reg_open = (RegOpenFn)GetProcAddress(advapi, "RegOpenKeyExA");
-    enumerate = (RegEnumFn)GetProcAddress(advapi, "RegEnumKeyA");
-    query = (RegQueryFn)GetProcAddress(advapi, "RegQueryValueExA");
-    reg_close = (RegCloseFn)GetProcAddress(advapi, "RegCloseKey");
-    if (!reg_open || !enumerate || !query || !reg_close ||
-        reg_open(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Services", 0,
-             KEY_ENUMERATE_SUB_KEYS, &root) != ERROR_SUCCESS)
-        goto done;
-    for (i = 0; ; ++i) {
-        rc = enumerate(root, i, name, sizeof(name));
-        if (rc == ERROR_NO_MORE_ITEMS) {
-            result = 0;
-            break;
-        }
-        if (rc != ERROR_SUCCESS)
-            break;
-        if (!stricmp(name, service))
-            continue;
-        rc = reg_open(root, name, 0, KEY_QUERY_VALUE, &key);
-        /* A key closed to this user names no converted service: those are
-         * written by SetupAPI with the default service ACL. Skip it rather
-         * than refuse every re-conversion on such a system. */
-        if (rc == ERROR_FILE_NOT_FOUND || rc == ERROR_ACCESS_DENIED)
-            continue;
-        if (rc != ERROR_SUCCESS)
-            break;
-        rc = service_image(query, key, leaf);
-        reg_close(key);
-        if (rc) {
-            result = (int)rc;
-            break;
-        }
-    }
-    reg_close(root);
-done:
-    unload(advapi);
-    return result;
-}
-
 static int exports(void *ctx, const char *module, const char *name)
 {
     InfConvWin *w = ctx;
@@ -852,7 +737,7 @@ static int exports(void *ctx, const char *module, const char *name)
         free(m->data);
         memset(m, 0, sizeof(*m));
         strcpy(m->name, module);
-        m->state = module_file(w, module, 0, &m->data, &m->size) == 1 ? 1 : -1;
+        m->state = module_file(w, module, &m->data, &m->size) == 1 ? 1 : -1;
     }
     return m->state == 1 ? pe_exports(m->data, m->size, name) : -1;
 }
@@ -978,8 +863,6 @@ void InfConvWinSetup(InfConvWin *w, InfConvIO *io,
     io->unicode = from_ansi;
     io->pin = pin_folder;
     io->unpin = unpin_folders;
-    io->driver = driver_file;
-    io->image_user = image_user;
 }
 
 void InfConvWinClose(InfConvWin *w)

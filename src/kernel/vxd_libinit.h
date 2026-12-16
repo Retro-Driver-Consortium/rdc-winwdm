@@ -144,37 +144,4 @@ static __inline int WkLibKmdfRoute(WK_KMDF_OWN *own)
 }
 
 typedef NTSTATUS (NTAPI *DLL_INITIALIZE)(PUNICODE_STRING);
-typedef void *(*WK_LIB_EXPORT_LOOKUP)(const unsigned char *, unsigned long,
-    const char *, unsigned, int, int *);
-
-static __inline NTSTATUS WkLibInitialize(const WK_LIBRARY *library, DLL_INITIALIZE initialize,
-    PUNICODE_STRING path, WK_LIB_EXPORT_LOOKUP lookup)
-{
-    typedef VOID (NTAPI *SET_BOOT_LEVELS)(ULONG, ULONG);
-    BOOLEAN ndis6;
-    int forwarded;
-    ULONG cap, ignore;
-    NTSTATUS status = STATUS_SUCCESS;
-    SET_BOOT_LEVELS setLevels;
-
-    if (WkPlatKind() != WK_PLATFORM_95) return initialize(path);
-    ndis6 = (BOOLEAN)WkLibSameName(library->Name, "wkndis6.sys");
-    if (!ndis6 && !WkLibSameName(library->Name, "wkndis.sys")) return initialize(path);
-    /* Hosted registry access can fail before the native worker starts. */
-    if (ndis6 && WkPlat95BootNdis6Disabled()) return STATUS_INVALID_DEVICE_REQUEST;
-    setLevels = (SET_BOOT_LEVELS)
-        lookup(library->Base, library->Size, "WkNdisSetBootLevels", 0, 0, &forwarded);
-    if (!setLevels) return initialize(path);
-
-    /* WKNDIS consumes the levels during initialization. WKNDIS6 may read
-     * them there, so apply the native snapshot after initialization. */
-    if (ndis6) {
-        status = initialize(path);
-        if (!NT_SUCCESS(status)) return status;
-    }
-    WkPlat95BootNdisLevels(&cap, &ignore);
-    setLevels(cap, ignore);
-    return ndis6 ? status : initialize(path);
-}
-
 #endif

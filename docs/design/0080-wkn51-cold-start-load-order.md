@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Early publication is the shipped default (maintainers). The appy-time retry this record first proposed was built, read and removed; see "The retry that was removed".
+**Status:** proposed. Early publication is the shipped default (maintainers). The appy-time retry this record first proposed was built, read and removed; see "The retry that was removed". Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 ## The failure
 

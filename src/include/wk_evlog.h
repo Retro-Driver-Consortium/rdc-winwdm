@@ -17,8 +17,6 @@
 /* The least significant byte is the first character on the wire. */
 #define WK_EVLOG_HOST 0x54534f48UL
 #define WK_EVLOG_W120 0x30323157UL
-#define WK_EVLOG_WKN6 0x364e4b57UL
-#define WK_EVLOG_WKN5 0x354e4b57UL
 #define WK_EVLOG_KMDF 0x46444d4bUL
 #define WK_EVLOG_SETP 0x50544553UL
 

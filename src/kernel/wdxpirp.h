@@ -66,11 +66,6 @@ static NTSTATUS NTAPI WkW120Completion(PDEVICE_OBJECT device, PIRP irp, PVOID co
     return status;
 }
 
-/* The routine installed: WkW120Completion, or an includer's entry that wraps it (ndis/wkn6xp2.c). */
-#ifndef WK_XP_COMPLETION_ENTRY
-#define WK_XP_COMPLETION_ENTRY WkW120Completion
-#endif
-
 static NTSTATUS NTAPI W120_IoSetCompletionRoutineEx(PDEVICE_OBJECT device, PIRP irp,
     PIO_COMPLETION_ROUTINE routine, PVOID context, BOOLEAN success, BOOLEAN error, BOOLEAN cancel)
 {
@@ -93,7 +88,7 @@ static NTSTATUS NTAPI W120_IoSetCompletionRoutineEx(PDEVICE_OBJECT device, PIRP 
     completion->OnError = error;
     completion->OnCancel = cancel;
     ObfReferenceObject(device);
-    IoSetCompletionRoutine(irp, WK_XP_COMPLETION_ENTRY, completion, TRUE, TRUE, TRUE);
+    IoSetCompletionRoutine(irp, WkW120Completion, completion, TRUE, TRUE, TRUE);
     return STATUS_SUCCESS;
 }
 

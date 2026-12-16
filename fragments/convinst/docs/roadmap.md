@@ -1,2 +1,2 @@
 <!-- note to task 7.9 -->
-  RDC INF Converter installed by Setup on every system, Start menu items only, and XP and Server 2003 routed through DESKTOP Setup with the WPA and NDIS 6.20 child (design record 0111, sections 14 and 15). Host-tested; guest readings owed (`docs/testing/inf-converter-install.md`). <!-- TODO(win95lvl): the box name "WPA and WPA2 for Wi-Fi" in sections 14 and 15, `docs/using/install.md`, `docs/using/wireless.md` and `README.md` waits for wt/win95lvl. -->
+  Setup installs RDC INF Converter on each supported system with a program group entry (design record 0111, sections 14 and 15). See [the install readings](testing/inf-converter-install.md).

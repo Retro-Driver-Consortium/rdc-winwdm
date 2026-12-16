@@ -224,8 +224,6 @@ int WK_CDECL WkIrqDispatch(unsigned long reference);
 /* System_Exit: from here WkIrqDispatch calls no hosted routine and claims
  * nothing (design record 0038, section 3.5). */
 VOID WkIrqStop(VOID);
-/* Filter allocated shared IRQs to lines with a live hosted VPICD hook. */
-unsigned WkIrqConnected(unsigned mask);
 
 /* ------------------------------------------------------------------ */
 /* Stage 2's entry points from the control procedure (vxd.asm)          */

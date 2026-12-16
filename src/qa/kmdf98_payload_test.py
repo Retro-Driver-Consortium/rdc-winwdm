@@ -7,7 +7,6 @@ on Windows 98 SE and Me (design record 0146), with synthetic PELDR images."""
 import hashlib
 import json
 from pathlib import Path
-import shutil
 import struct
 import sys
 import tempfile
@@ -64,7 +63,7 @@ def metadata(pair):
     return values
 
 
-def tree(root, loader=None, library=None, vxd_edit=None, provider_edit=None, meta_edit=None):
+def tree(root, loader=None, library=None, vxd_edit=None, meta_edit=None):
     loader = loader or image("KeBugCheck")
     library = library or image("ExAllocatePool")
     pair_dir = root / "kmdf" / "peldr-x86"
@@ -77,15 +76,9 @@ def tree(root, loader=None, library=None, vxd_edit=None, provider_edit=None, met
     (pair_dir / "build-metadata.json").write_text(json.dumps(meta), encoding="ascii")
     pair = kmdf98.read_pair(pair_dir) if not meta_edit else None
     ident = kmdf98.build_id(loader, library)
-    provider = kmdf98.detector(pair) if pair else b"x"
-    if provider_edit:
-        provider = provider_edit(provider)
-    (root / "kmdf-providers" / ident).mkdir(parents=True)
-    (root / "kmdf-providers" / ident / kmdf98.PROVIDER).write_bytes(provider)
     vxd = b"LE\0" + ident.encode("ascii") + b"\0"
     if pair:
         vxd += b"".join(kmdf98.vxd_row(pair))
-    vxd += struct.pack("<I", len(provider)) + hashlib.sha256(provider).digest()
     if vxd_edit:
         vxd = vxd_edit(vxd, ident)
     (root / "WKW120.VXD").write_bytes(vxd)
@@ -121,7 +114,7 @@ def main():
             ("ntoskrnl.exe", "KeBugCheck"), ("ntoskrnl.exe", "ExAllocatePool")}
         checks += 1
         got, members = kmdf98.payload(root)
-        assert got == ident and set(members) == {"WDFLDR.SYS", "WDF01000.SYS", "WKDPROV.SYS", "KMDF98.NSH"}
+        assert got == ident and set(members) == {"WDFLDR.SYS", "WDF01000.SYS", "KMDF98.NSH"}
         nsh = members["KMDF98.NSH"].decode("ascii")
         for line in ("!define KMDF98_BUILD " + ident,
                      "!define KMDF98_LDR_SIZE %d" % len(loader),
@@ -131,10 +124,16 @@ def main():
                      "!define KMDF98_VXD_SHA " + hashlib.sha256((root / "WKW120.VXD").read_bytes()).hexdigest().upper()):
             assert line + "\r\n" in nsh, line
             checks += 1
+        assert kmdf98.setup_pins(nsh) == {
+            hashlib.sha256(data).hexdigest().upper().encode("ascii")
+            for data in (loader, library, (root / "WKW120.VXD").read_bytes())
+        }
+        checks += 1
         assert kmdf98.main(["package", "--build", str(root)]) == 0
         assert kmdf98.main(["check", "--build", str(root)]) == 0
         assert kmdf98.check_staged(root) == ident
-        (root / "KMDF98" / "WKDPROV.SYS").write_bytes(b"stale")
+        (root / "KMDF98" / "WDFLDR.SYS").write_bytes(b"stale")
+        checks += expect_error("stale staged pair", kmdf98.check_staged, root)
         try:
             kmdf98.main(["check", "--build", str(root)])
             raise AssertionError("stale payload accepted")
@@ -147,12 +146,14 @@ def main():
         build.src, build.out, build.obj = str(kmdf98.SRC), str(root), str(root)
         build.kmdf_cold_builds = [(ident, str(pair_dir))]
         build.kmdf_cold_header()
-        provider = members[kmdf98.PROVIDER]
-        assert (root / "kmdf-providers" / ident / kmdf98.PROVIDER).read_bytes() == provider
         header = (root / "wkw120cold-builds.h").read_text(encoding="ascii")
-        digest = ", ".join("0x%02x" % byte for byte in hashlib.sha256(provider).digest())
-        assert f', 2, {len(provider)}, {{ {digest} }}' in header
-        checks += 2
+        assert f'{{ "{ident}",' in header
+        pair = kmdf98.read_pair(pair_dir)
+        for leaf, _, _ in kmdf98.IMAGES:
+            data, entry, extent = pair[leaf]
+            digest = ", ".join("0x%02x" % byte for byte in hashlib.sha256(data).digest())
+            assert f'{{ {len(data)}UL, {{ {digest} }}, {{ {entry}UL, {extent}UL }} }}' in header
+        checks += 3
         # build_msvc.py --kmdf-cold-kit derives the same ID.
         assert build_msvc.kmdf98_kit_id(str(root / "kmdf/peldr-x86"), lambda m: (_ for _ in ()).throw(AssertionError(m))) == ident
         checks += 1
@@ -163,22 +164,13 @@ def main():
         checks += expect_error("metadata mismatch", kmdf98.read_pair, root / "kmdf/peldr-x86")
         checks += expect_error("not PELDR", kmdf98.peldr_fields, image("KeBugCheck", peldr=False), "x")
         checks += expect_error("not PE", kmdf98.peldr_fields, b"MZ" + bytes(100), "x")
-        root, _ = fresh("provider", provider_edit=lambda p: p + b"\0")
-        checks += expect_error("detector mismatch", kmdf98.payload, root)
         root, _ = fresh("noid", vxd_edit=lambda v, i: v.replace(i.encode("ascii") + b"\0", b"K0000000\0"))
         checks += expect_error("VxD without the ID", kmdf98.payload, root)
         root, _ = fresh("stale", vxd_edit=lambda v, i: v[:12] + bytes([v[12] ^ 1]) + v[13:])
         checks += expect_error("VxD with a stale row", kmdf98.payload, root)
-        root, _ = fresh("digest", vxd_edit=lambda v, i: v[:-1] + bytes([v[-1] ^ 1]))
-        checks += expect_error("VxD with another detector digest", kmdf98.payload, root)
-        root, _ = fresh("size", vxd_edit=lambda v, i: v[:-36] + bytes(4) + v[-32:])
-        checks += expect_error("VxD with another detector size", kmdf98.payload, root)
-        long_names = {("ntoskrnl.exe", "A" * 220 + str(i)) for i in range(192)}
-        checks += expect_error("laid detector exceeds its byte budget", kmdf98.provider_image, long_names)
         root, _ = fresh("missing")
         (root / "WKW120.VXD").unlink()
         checks += expect_error("no VxD", kmdf98.payload, root)
-        shutil.rmtree(scratch / "good")
     print("kmdf98_payload_test: %d checks passed" % checks)
     return 0
 

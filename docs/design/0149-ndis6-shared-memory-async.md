@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed; agreed once an independent review agrees it.
+**Status:** proposed; agreed once an independent review agrees it. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 ## 1. What needs it
 

@@ -15,7 +15,7 @@ static BOOLEAN __fastcall exTryToAcquireFastMutex(PFAST_MUTEX mutex)
 {
     KIRQL old;
     KeRaiseIrql(APC_LEVEL, &old);
-    if (WK_CMPXCHG(&mutex->Count, 0, 1) == 1) {
+    if (WhInterlockedCompareExchange(&mutex->Count, 0, 1) == 1) {
         mutex->Owner = KeGetCurrentThread();
         mutex->OldIrql = old;
         return TRUE;

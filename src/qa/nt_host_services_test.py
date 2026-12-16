@@ -75,7 +75,8 @@ def extract():
         "\n".join(re.findall(r"^BOOLEAN WhReadable\([^;\n]*\);$", host, re.M)),
         functions(loader, "nt31ZwIndex", "nt31WriteZwStub", "nt31FindServiceTable", "nt31FindService",
                   "nt31NativeStub", "nt31WaitIndex"),
-        functions(resolve, "lookup"),
+        "static BOOLEAN WhInterlockedSupported(void) { return TRUE; }",
+        functions(resolve, "lookup", "fastMutexFallbackAllowed"),
         table[table.index("#define E(name"):],
         # The video mapper bindWait can return; no call reaches it here.
         "static PVOID NTAPI WhMapVideoDisplay(void) { return NULL; }\n",

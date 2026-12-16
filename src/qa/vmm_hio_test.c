@@ -787,36 +787,6 @@ static VOID builtFileCompletion(PDEVICE_OBJECT dev)
     CHECK(blocksOut == baseline - 2);
 }
 
-/* WKNDIS.SYS's question and report, as the loader sets them (record 0030,
- * section 3.4f): asked at a device object's last reference, while the
- * object is still whole, and reported at once for a device the host owns;
- * here the host owns every device but `notOurs`. */
-static char ndisLog[16];
-static unsigned ndisSteps;
-static PDEVICE_OBJECT ndisAsked, notOurs;
-
-static void ndisStep(char step)
-{
-    if (ndisSteps + 1 < sizeof(ndisLog)) {
-        ndisLog[ndisSteps++] = step;
-        ndisLog[ndisSteps] = 0;
-    }
-}
-
-static PVOID NTAPI ndisDeleting(PDEVICE_OBJECT device)
-{
-    CHECK(device->Type == IO_TYPE_DEVICE && ((WK_DEVICE_EXTRA *)device->DeviceObjectExtension)->Deleted);
-    ndisStep('A');
-    ndisAsked = device;
-    return device == notOurs ? NULL : device;
-}
-
-static VOID NTAPI ndisDeleted(PVOID token)
-{
-    CHECK(token && token == ndisAsked);
-    ndisStep('R');
-}
-
 static int deferredRemovals;
 
 static VOID removeDeferredObject(PVOID object)
@@ -1513,29 +1483,14 @@ int main(void)
     CHECK(((DELETE_LINK)find("IoDeleteSymbolicLink"))(&linkName) == STATUS_SUCCESS);
     CHECK(((DELETE_LINK)find("IoDeleteSymbolicLink"))(&linkName) == STATUS_OBJECT_NAME_NOT_FOUND);
     ((DETACH)find("IoDetachDevice"))(a);
-    /* The NDIS host told of each deletion: not at IoDeleteDevice while a
-     * reference is held, asked and told at the last reference; a device it
-     * does not own asked about, not reported. */
-    WkNdisDeviceDeletingHook = ndisDeleting;
-    WkNdisDeviceDeletedHook = ndisDeleted;
-    notOurs = filter;
     WvIoDeleteDevice(filter);
-    CHECK(!strcmp(ndisLog, "A") && ndisAsked == filter);
-    ndisSteps = 0;
-    ndisLog[0] = 0;
     WkObjectReference(a);
     WvIoDeleteDevice(a);
     CHECK(WkNameResolve(&devName) == NULL && WkIoExtra(a) && WkIoExtra(a)->Deleted && lowerDriver->DeviceObject == a2);
-    WvIoDeleteDevice(a);                   /* a second delete changes nothing */
-    CHECK(!ndisSteps);
+    WvIoDeleteDevice(a);                   /* The retained reference still owns the device. */
+    CHECK(WkIoExtra(a) && lowerDriver->DeviceObject == a2);
     WkObjectDereference(a);
-    CHECK(!strcmp(ndisLog, "AR") && ndisAsked == a);
-    ndisSteps = 0;
-    ndisLog[0] = 0;
     WvIoDeleteDevice(a2);
-    CHECK(!strcmp(ndisLog, "AR") && ndisAsked == a2);
-    WkNdisDeviceDeletingHook = NULL;
-    WkNdisDeviceDeletedHook = NULL;
     CHECK(lowerDriver->DeviceObject == NULL);
     /* One configuration block for every caller, its counts zero at the start and
      * a driver's own count kept (design record 0025, section 3.4). */

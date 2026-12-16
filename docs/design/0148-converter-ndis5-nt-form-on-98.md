@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. An independent review has not yet agreed it.
+**Status:** proposed. An independent review has not yet agreed it. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 **Roadmap:** tasks 6.37 and 6.37-R; questions 1042 to 1045.
 
@@ -95,6 +95,15 @@ Refused, with nothing written, each with a report line naming the section (draft
 ### 3.5 Setup and the uninstallers
 
 No generated file is Setup's: the cleanup record owns `WK51NNNN.SYS` and the companion, and the adapter's removal or `HOSTCTL ndis6 release` deletes them. Setup's NDIS removal check (`CheckNdis9xRemoval`) refuses while an adapter holds either scheme's records: it adds `WkNdis51Companion`, `WkNdis51Cleanup`, `WkNdis51Intent`, `WkNdis51OriginalDriver` and `WkNdis51OriginalVxDs` to the markers it already reads (`WkNdis51Image` is there), a binding naming `WK51NNNN.SYS` or `WKN51R.SYS`, and a non-empty `Software\WINWDM\Ndis51Pending`. Its message stays as it is (draft wording).
+
+### 3.5a Amendment: the placeholder binding (record 0161, section 8; agreed by independent review)
+
+Record 0161 section 8 found that a W25 package as written above lets Device Manager start the vendor image through the system's NDIS, un-routed, in the boot it is installed in. It changes this record's contract as follows; where the two differ, 0161 section 8 governs.
+
+- **Converter (section 3.4).** The added section also writes `HKR,,DeviceVxDs,,RDCN51P.SYS` (and `NTMPDriver` with the same leaf when the closure writes `NTMPDriver`) and `HKR,Ndi,WkN51Vendor,,"<vendor 8.3 leaf>"`, and comes last on the `AddReg` line, so the binding is the placeholder; the generated W9 section writes the same. Added to section 3.4's refusals: an existing `Ndi` `WkN51Vendor` write, or a `DelReg` of it, in the closure; a `DeviceVxDs` or `NTMPDriver` write in a `Needs` or `Include` section of the closure; a `DelReg` of `DeviceVxDs` or `NTMPDriver`; a copy or rename to `RDCN51P.SYS`.
+- **Adoption (section 3.3).** The scheme's table gains: package values `Ndi\WkN51Adopt` and `Ndi\WkN51Vendor`; binding before adoption `RDCN51P.SYS`; saved binding the placeholder pair. Release, rollback, recovery and the pending removal restore the placeholder. A binding lost to a reinstall the hook did not see is re-adopted from the scheme's records or refused; `CONFIGFLAG_REINSTALL` and `CONFIGFLAG_FAILEDINSTALL` are cleared when the private stub is published. Bindings written by earlier converters are moved to the placeholder at install by the hook, and otherwise migrated in a fixed order, verified, and never written back; the manual `ndis51 adopt` and `release` follow the same rule for images of the W25 kind (0161 section 8.2 items 3 and 4).
+- **Setup (section 3.5).** `RDCN51P.SYS` is Setup's file: placed in `SYSTEM` with the NDIS layer, restored by repair, deleted by NDIS removal. Repair also restores a missing `SYSTEM\WKN51\WKN51R.SYS`. The removal check also refuses while a binding names `RDCN51P.SYS`, and while an instance has `Ndi\WkN51Adopt` and a binding naming a plain leaf (a waiting instance of an earlier converter). Since release now leaves the placeholder, which still blocks NDIS removal, the check's message (draft wording) tells the user to remove the adapter in Device Manager first.
+- **Tests (section 4).** As 0161 section 8.4.
 
 ### 3.6 What stays
 

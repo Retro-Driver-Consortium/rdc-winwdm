@@ -2,6 +2,8 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
+The NDIS and supplicant test records describe v1.3 and earlier (record 0172).
+
 Records of test runs: what was run, on what, and what was read. A record carries no date; it names the commit it read and the versions of what it ran on (`AGENTS.md`, "Commits and tracked text"). A reading on an emulator is called that, and a single reading is called single.
 
 The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, read as they stand; every guest reading in them is on QEMU. They are brought into this folder as the phases of `docs/roadmap.md` take each system up.
@@ -105,6 +107,8 @@ The records below were added as their tasks landed. Each page's own text says wh
 - [host-fsd-request-builders.md](host-fsd-request-builders.md): FSD request builders on the driver host
 - [host-shutdown-order.md](host-shutdown-order.md): WDMHOST shutdown order
 - [hosted-driver-unload.md](hosted-driver-unload.md): Hosted driver unload policy
+- [athr-import-analysis.md](athr-import-analysis.md): The Windows 7 Atheros AR9220 driver's kernel imports against each route: converter analysis, host tests and the guest test driver
+- [wdm-kernel-names-95.md](wdm-kernel-names-95.md): Windows 95 WDM kernel names: converter reruns and host tests (record 0171)
 - [inf-converter-host-sweep.md](inf-converter-host-sweep.md): RDC INF Converter: host sweep over device makers' packages
 - [inf-converter-install.md](inf-converter-install.md): RDC INF Converter installed by Setup, and the XP and Server 2003 routing: guest readings
 - [inf-converter-readings.md](inf-converter-readings.md): RDC INF Converter: parse-only guest readings
@@ -124,6 +128,7 @@ The records below were added as their tasks landed. Each page's own text says wh
 - [ndis6-pci.md](ndis6-pci.md): NDIS 6 PCI miniports under the host: readings (record 0112, task 6.22-R)
 - [ndis6-usb-95-readings.md](ndis6-usb-95-readings.md): Route A USB NDIS 6 on Windows 95: the own KMDF pair (design record 0123)
 - [ndis6-x64-readings.md](ndis6-x64-readings.md): NDIS 6.20 route C on x64: the RTL8157 Windows 7 x64 driver behind WKN6.SYS
+- [nt-guarded-mutex-readings.md](nt-guarded-mutex-readings.md): The guarded mutex on NT 3.51 and NT 4.0 under WDMHOST.SYS: emulator readings (record 0086, section 3.5)
 - [nt-host-sacl.md](nt-host-sacl.md): NT host system ACL getter
 - [nt-usb-gap-readings.md](nt-usb-gap-readings.md): Windows NT 3.1 to 4.0 USB readings: late drive letters, the controller inventory, the tree's fields, the NT 3.1 collision and USB serial
 - [nt3-kmdf-resource-and-stack-readings.md](nt3-kmdf-resource-and-stack-readings.md): KMDF 1.9 on NT 3.50 and 3.51: the release name and the kernel stack, guest readings
@@ -190,7 +195,9 @@ The records below were added as their tasks landed. Each page's own text says wh
 - [xp-surface-audit.md](xp-surface-audit.md): XP kernel and HAL surface audit
 - [followups13-emulator-readings.md](followups13-emulator-readings.md) - QEMU emulator readings of Windows 98 SE and Me version helpers, 98 SE KMDF 1.9 binding and bridge v4, and Windows 95 OSR2 shutdown and route A PCI.
 - [ndis6-big-ping.md](ndis6-big-ping.md): record 0089 route C on XP SP3, the 65,500-byte pings lost in the usb-rtl8157 QEMU model (QEMU's EHCI hands a transfer to the device one qTD at a time, and the model did not rejoin the pieces), the model's correction, and three emulator readings on the corrected model (17 of 17).
+- [ndis-98se-adapter-readings.md](ndis-98se-adapter-readings.md): the v1.4 gate's network adapter readings on Windows 98 Second Edition and Me (design records 0158 to 0161, issues 0021 and 0027): the RTL8111F and Intel 4965 with their Windows 7 drivers through route B, the real T2UB Nano and the T2UB QEMU model, and the RTL8111F with Realtek's Windows XP driver through WKN51 with the Automatic Skip Driver mark and its clearing by Adopt; emulator readings, single unless stated.
 - [native-wifi-readings.md](native-wifi-readings.md): design record 0122, step 1, route A: the Windows 7 MT7612U driver through the NDIS 6 layer's Native 802.11 face with the supplicant, emulator readings on QEMU (NT 4.0 open and WPA2-PSK and NT 3.51 open joined, NT 3.51 WPA2-PSK joined with its 1,400-byte ping open, Windows 95 OSR2 open and WPA2-PSK joined on an earlier build); single readings. The Windows 2000 SP4 route B fix12b readings passed open and WPA2-PSK joins, DHCP, both pings and the 1 MiB transfer on emulated OHCI with the final-head images (design record 0122, section 6.6).
+- [info-every-system-readings.md](info-every-system-readings.md): design record 0170, RDC WinWDM Info on every kit system, emulator readings on QEMU against an independent HOSTCTL report; single readings, adopted legs on 98 SE, 2000 and XP x64 still owed.
 - [win95-ndis-layer-readings.md](win95-ndis-layer-readings.md): LANWIN6.SYS on Windows 95 retail and OSR2 through the NDIS 6.20 layer (20 of 20 each), the RDCN95.SYS stub on retail (19 of 19), and the covn6m-r2 finder runs on XP, Server 2003 and XP x64; emulator readings with hashes.
 - [wkn51-vpowerd-readings.md](wkn51-vpowerd-readings.md): issue 0010, `WKN51.VXD` and VPOWERD: QEMU single readings on Windows 98 SE and Me of the fixed image and of the rdc-winwdm 1.2 image as the control, with VPOWERD absent (the reporter's case, reproduced on 1.2), loaded by the APM node, and loaded statically with ACPI, the configurations read from the boot logs.
 - [wpa-native-client.md](wpa-native-client.md): design record 0126, the Wi-Fi client windows below XP (the new-shell `WKWPA.EXE`, the Program Manager client `RDCWPA3.EXE`, today's window kept on the XP family): host tests, import lists read against NT 3.1 and Windows 95, and emulator readings.

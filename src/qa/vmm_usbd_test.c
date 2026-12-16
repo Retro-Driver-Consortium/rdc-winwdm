@@ -65,18 +65,6 @@ static VOID RtlInitUnicodeString(PUNICODE_STRING string, const wchar_t *text)
     CHECK(0);                         /* the test library has no DllInitialize */
 }
 
-static int ndis6Present;
-static unsigned ndis6Lookups;
-static PVOID ndisLookup(const char *name)
-{
-    return strcmp(name, "NdisGetVersion") ? NULL : (PVOID)(ULONG_PTR)0x13570000;
-}
-static PVOID ndis6Lookup(const char *name)
-{
-    ++ndis6Lookups;
-    if (!ndis6Present) return NULL;
-    return (PVOID)(ULONG_PTR)(strcmp(name, "NdisGetVersion") ? 0x24680004 : 0x24680000);
-}
 
 #include "../kernel/vxd_loader.c"
 
@@ -188,8 +176,6 @@ BOOLEAN WkPlat31IsWindows95(VOID)
 {
     return vmmVersion >= 0x0400 && vmmVersion < 0x040A;
 }
-VOID WkPlat95BootNdisLevels(PULONG cap, PULONG ignore) { *cap = *ignore = 0; }
-BOOLEAN WkPlat95BootNdis6Disabled(VOID) { return FALSE; }
 BOOLEAN WkSchedInThread(VOID) { return TRUE; }
 PCSTR WkPlatWindowsDirectory(VOID) { return "C:\\WINDOWS"; }
 VOID WkPlatDebug(PCSTR message) { (void)message; }
@@ -326,7 +312,6 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         { NULL, NULL }
     };
     static const WK_EXPORT *const tables[] = { exports, NULL };
-    if (!strcmp(module, "ndis.sys") || !strcmp(module, "NDIS.SYS")) return ndisLookup(name);
     if (strcmp(module, "ntoskrnl.exe")) return NULL;
     if (missingExport && !strcmp(name, missingExport)) return NULL;
     return WkLoaderLookupTables(tables, FALSE, name);
@@ -803,43 +788,6 @@ static void testRegistryParameter(void)
     CHECK(bad == 0);
 }
 
-static void noteNdisImport(PVOID context, const char *module, const char *name)
-{
-    (void)context;
-    CHECK(!strcmp(module, "NDIS.SYS") && !strcmp(name, "NdisMRegisterMiniportDriver"));
-}
-
-static void testNdisLink(int isNdis6, int present)
-{
-    UCHAR file[IMAGE_BYTES];
-    PUCHAR image;
-    PVOID entry;
-    ULONG pages, bytes, imports, missing;
-    unsigned before = ndis6Lookups;
-    makeImporter(file);
-    strcpy((char *)file + MODULE_NAME, "NDIS.SYS");
-    strcpy((char *)file + IMPORT_NAME + 2, "NdisGetVersion");
-    if (isNdis6) {
-        ((PULONG)(file + THUNKS))[1] = IMPORT_NAME + 64;
-        strcpy((char *)file + IMPORT_NAME + 66, "NdisMRegisterMiniportDriver");
-    }
-    ndis6Present = present;
-    if (isNdis6 && !present) {
-        CHECK(mapImage("C:\\WINDOWS\\SYSTEM\\driver.sys", file, sizeof(file), 0, &image, &pages, &bytes, &entry, &imports,
-            &missing, noteNdisImport, NULL) == STATUS_PROCEDURE_NOT_FOUND);
-        CHECK(!pages && !imports && missing == 1 && !blocks);
-        CHECK(ndis6Lookups - before == 1);
-        return;
-    }
-    CHECK(mapImage("C:\\WINDOWS\\SYSTEM\\driver.sys", file, sizeof(file), 0, &image, &pages, &bytes, &entry, &imports,
-        &missing, noteNdisImport, NULL) == STATUS_SUCCESS);
-    CHECK(imports == (isNdis6 ? 2 : 1) && !missing);
-    CHECK(*(PULONG)(image + IAT) == (isNdis6 ? 0x24680000UL : 0x13570000UL));
-    CHECK(ndis6Lookups - before == (isNdis6 ? 3u : 0u));
-    if (isNdis6) CHECK(((PULONG)(image + IAT))[1] == 0x24680004UL);
-    returnImage(pages);
-}
-
 static void noteCng(PVOID context, const char *module, const char *name)
 {
     (void)context; (void)module; (void)name;
@@ -1082,7 +1030,7 @@ static void testMalformedImports(void)
         case 4: *(PULONG)(file + THUNKS) = IMAGE_BYTES - 2; break;
         }
         CHECK(mapImage("C:\\WINDOWS\\SYSTEM\\driver.sys", file, sizeof(file), 0, &image, &pages, &bytes, &entry, &imports,
-            &missing, noteNdisImport, NULL) == STATUS_INVALID_IMAGE_FORMAT);
+            &missing, noteImport, NULL) == STATUS_INVALID_IMAGE_FORMAT);
         CHECK(probes == before && !libraries && !blocks);
     }
 }
@@ -1229,9 +1177,6 @@ int main(void)
     testImports();
     testImageLevel(0x100);
     testImageLevel(0);
-    testNdisLink(0, 1);
-    testNdisLink(1, 1);
-    testNdisLink(1, 0);
     testMalformedImports();
     testCngImports();
     testNames();

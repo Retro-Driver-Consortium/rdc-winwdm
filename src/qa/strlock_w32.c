@@ -19,6 +19,9 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#define WhInterlockedAdd WK_ADD_FETCH
+#define WhInterlockedCompareExchange WK_CMPXCHG
+#define WhInterlockedFetchAdd WK_FETCH_ADD
 #include "../host/hstrtrace.h"
 
 #define LOCKED 0x0002                  /* MDL_PAGES_LOCKED, as ntddk.h has it */

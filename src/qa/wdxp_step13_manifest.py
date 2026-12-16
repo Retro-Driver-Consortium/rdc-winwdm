@@ -67,7 +67,7 @@ PORTABLE_0090 = {
 }
 PROTECTED = {
     "rdcuehci.sys", "rdcuxhci.sys", "portcls.sys", "ks.sys", "stream.sys",
-    "usbd.sys", "wkndis.sys", "win95-ks.sys", "win95-portcls.sys",
+    "usbd.sys", "win95-ks.sys", "win95-portcls.sys",
 }
 VERSION = "ntoskrnl.exe", "IoIsWdmVersionAvailable"
 CONTROLLERS = {
@@ -738,6 +738,22 @@ def mdl_2000_bindings(row):
     return row
 
 
+def verify_comparison(path, entries, write):
+    expected = output(IMAGE_COLUMNS, entries)
+    if write:
+        verify(path, expected, write)
+        return
+    # Keep the historical rows, but compare only the class images in scope.
+    current = []
+    for line in path.read_text(encoding="ascii").splitlines(keepends=True):
+        image = line.split(",", 2)[1]
+        if image.startswith("WINWDM/") and image.removeprefix("WINWDM/") not in PROTECTED:
+            continue
+        current.append(line)
+    current = "".join(current)
+    assert current == expected, path.name
+
+
 def inventory(surface=SURFACE, *, write=False, imports=None, controllers=None, nt_exports=None):
     errors, count = check(surface)
     assert not errors and count == 148, (errors, count)
@@ -782,8 +798,8 @@ def inventory(surface=SURFACE, *, write=False, imports=None, controllers=None, n
     checkpoint = provider_states(current)
     audit, original, _ = providers()
     image_imports = {**audited_imports(audit), **class_imports(landed)}
-    verify(DATA / "xp-step13-comparison.csv", output(
-        IMAGE_COLUMNS, comparison(image_imports, demanded, original, landed, checkpoint)), write)
+    verify_comparison(DATA / "xp-step13-comparison.csv",
+                      comparison(image_imports, demanded, original, landed, checkpoint), write)
     receipt = recorded_imports()
     audit_images = {image: pairs for image, pairs in receipt.items()
                     if pairs and image.startswith(("DRIVER/", "SP3/", "loose/"))}
@@ -793,8 +809,8 @@ def inventory(surface=SURFACE, *, write=False, imports=None, controllers=None, n
         assert audit_images == full_imports(imports, audit, landed)
     if controllers:
         assert controller_images == controller_imports(controllers, landed)
-    verify(DATA / "xp-step13-full.csv", output(
-        IMAGE_COLUMNS, comparison(image_imports | audit_images, demanded, original, landed, checkpoint)), write)
+    verify_comparison(DATA / "xp-step13-full.csv",
+                      comparison(image_imports | audit_images, demanded, original, landed, checkpoint), write)
     verify(DATA / "xp-step13-controllers.csv", output(
         IMAGE_COLUMNS, comparison(controller_images, demanded, original, landed, checkpoint)), write)
     return current

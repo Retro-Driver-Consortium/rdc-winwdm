@@ -4,6 +4,7 @@
  */
 #include "host.h"
 #include "h600pure.h"
+#include "h600gmutex.h"
 #include "hcov2a.h"
 #include "hcov2b.h"
 #include "hcov2c.h"
@@ -15,8 +16,42 @@
 #include "../kernel/wdm600.h"
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdm600memory.h"
+#include <stddef.h>
 
 static PVOID kernel(const char *name) { return WhResolveImport("ntoskrnl.exe", name); }
+
+/* Windows 2000 DDK ntddk.h and WDK 7.1 wdm.h: the x86 layouts
+ * overlap, with OldIrql in the guarded mutex's APC-disable slot. */
+WK_STATIC_ASSERT(sizeof(FAST_MUTEX) == 32);
+WK_STATIC_ASSERT(offsetof(FAST_MUTEX, Event) == 12);
+WK_STATIC_ASSERT(offsetof(FAST_MUTEX, OldIrql) == 28);
+
+static VOID initializeGuardedEvent(PKEVENT event, EVENT_TYPE type, BOOLEAN state)
+{
+    KeInitializeEvent(event, type, state);
+}
+
+static WH600_GUARDED_OPS guardedOps = { NULL, NULL, NULL, initializeGuardedEvent };
+
+static VOID FASTCALL keInitializeGuardedMutex(PFAST_MUTEX mutex)
+{
+    Wh600GuardedInit(&guardedOps, mutex);
+}
+
+static VOID FASTCALL keAcquireGuardedMutex(PFAST_MUTEX mutex)
+{
+    Wh600GuardedAcquire(&guardedOps, mutex);
+}
+
+static VOID FASTCALL keReleaseGuardedMutex(PFAST_MUTEX mutex)
+{
+    Wh600GuardedRelease(&guardedOps, mutex);
+}
+
+static BOOLEAN FASTCALL keTryToAcquireGuardedMutex(PFAST_MUTEX mutex)
+{
+    return Wh600GuardedTry(&guardedOps, mutex);
+}
 
 /* The reported WDM level implies a base NTDDI and no service packs. */
 static BOOLEAN NTAPI rtlIsNtDdiVersionAvailable(ULONG version)
@@ -158,6 +193,9 @@ void WhWdm600Init(void)
     WhCopy(activitySeed.Data4, &now.LowPart, sizeof(now.LowPart));
     activitySeed.Data4[0] = (UCHAR)((activitySeed.Data4[0] & 0x3f) | 0x80);
     interruptTime = (INTERRUPTTIME)kernel("KeQueryInterruptTime");
+    guardedOps.Acquire = (WH600_FAST_MUTEX_ACTION)kernel("ExAcquireFastMutex");
+    guardedOps.Release = (WH600_FAST_MUTEX_ACTION)kernel("ExReleaseFastMutex");
+    guardedOps.Try = (WH600_FAST_MUTEX_TRY)kernel("ExTryToAcquireFastMutex");
     activeMask = knownMask ? knownMask : 1;
     WhCov2Init(knownMask, WhProcessorCount(NULL));
     currentProcessor = (CURRENT_PROCESSOR)kernel("KeGetCurrentProcessorNumber");
@@ -173,8 +211,10 @@ void WhWdm600Init(void)
     }
 }
 
-BOOLEAN WhWdm600MaySupplyExport(int requirement)
+BOOLEAN WhWdm600MaySupplyExport(int requirement, const char *name)
 {
+    if (requirement == WH600_NATIVE_FIRST && Wh600IsGuardedName(name))
+        return Wh600GuardedReady(&guardedOps, WhInterlockedSupported());
     if (requirement == WH600_LEGACY_NT) return WhNtVersion >= 0x0310 && WhNtVersion < 0x0500;
     if (requirement == WH600_RESOURCE_REGION) return WhCov2cRegionReady();
     if (requirement == WH600_RESOURCE_OWNER) return WhCov2cOwnerReady();
@@ -312,7 +352,7 @@ static VOID NTAPI keFlushQueuedDpcs(void)
 PVOID WhFlushQueuedDpcsRoutine(void)
 {
     if (WhSystemRoutine("KeFlushQueuedDpcs")) return NULL;
-    return WhWdm600MaySupplyExport(WH600_DPC_FLUSH) ? (PVOID)keFlushQueuedDpcs : NULL;
+    return WhWdm600MaySupplyExport(WH600_DPC_FLUSH, "KeFlushQueuedDpcs") ? (PVOID)keFlushQueuedDpcs : NULL;
 }
 
 static void enterRegistryRegion(int mode)
@@ -759,7 +799,7 @@ static void createActivity(GUID *id)
 {
     ULONG tick = (ULONG)interruptTime();
     *id = activitySeed;
-    id->Data1 = (ULONG)WK_ADD_FETCH(&activitySequence, 1);
+    id->Data1 = (ULONG)WhInterlockedAdd(&activitySequence, 1);
     WhCopy(id->Data4 + 4, &tick, sizeof(tick));
 }
 
@@ -1287,6 +1327,10 @@ PVOID WhXpVersionFallback(void);
 #define E(name, fn) { name, (PVOID)(fn) }
 #define KMDF_EXPORT(name, fn) E(#name, fn),
 const WH_EXPORT WhWdm600Exports[] = {
+    E("KeInitializeGuardedMutex", keInitializeGuardedMutex),
+    E("KeAcquireGuardedMutex", keAcquireGuardedMutex),
+    E("KeReleaseGuardedMutex", keReleaseGuardedMutex),
+    E("KeTryToAcquireGuardedMutex", keTryToAcquireGuardedMutex),
     WH600_KMDF_EXPORTS(KMDF_EXPORT)
     E("KeFlushQueuedDpcs", keFlushQueuedDpcs),
     E("KeRegisterBugCheckReasonCallback", keRegisterBugCheckReasonCallback),
@@ -1394,7 +1438,7 @@ static VOID NTAPI testWork(PVOID object, PVOID context, PVOID item)
     if (object == WhHostDriver && item == test->Item) ++test->Calls;
     ioUninitializeWorkItem(item);
     KeSetEvent(&test->Done, 0, FALSE);
-    if (!WK_ADD_FETCH(&test->References, -1)) WhFree(test);
+    if (!WhInterlockedAdd(&test->References, -1)) WhFree(test);
 }
 
 ULONG WhWdm600SelfTest(void)
@@ -1431,7 +1475,7 @@ ULONG WhWdm600SelfTest(void)
         WCHAR wide[64];
         PVOID address = kernel(entry->Name), expected = entry->Address;
         int requirement = Wh600ExportRequirement(entry->Name);
-        if (!WhWdm600MaySupplyExport(requirement)) expected = NULL;
+        if (!WhWdm600MaySupplyExport(requirement, entry->Name)) expected = NULL;
         if ((Wh600PrefersNative(requirement) ||
             !WhStrICmp(entry->Name, "RtlGetVersion") || !WhStrICmp(entry->Name, "PoGetSystemWake")) &&
             WhSystemRoutine(entry->Name))
@@ -1457,7 +1501,7 @@ ULONG WhWdm600SelfTest(void)
                 expected = WhFlushQueuedDpcsRoutine();
         }
         if (requirement == WH600_DPC_FLUSH && !WhSystemRoutine(entry->Name) &&
-            WhWdm600MaySupplyExport(requirement))
+            WhWdm600MaySupplyExport(requirement, entry->Name))
             CHECK(WhFlushQueuedDpcsRoutine() != NULL, "KeFlushQueuedDpcs fallback");
         if (find && (find(&name) != expected ||
             ((level600 || requirement == WH600_NATIVE_FIRST) && address != expected))) CHECK(FALSE, entry->Name);
@@ -1554,7 +1598,7 @@ ULONG WhWdm600SelfTest(void)
         timeout.QuadPart = -50000000;
         CHECK(WhWaitForSingleObject(&test->Done, Executive, KernelMode, FALSE, &timeout) == STATUS_SUCCESS &&
             test->Calls == 1, "caller-allocated work item ran once");
-        if (!WK_ADD_FETCH(&test->References, -1)) WhFree(test);
+        if (!WhInterlockedAdd(&test->References, -1)) WhFree(test);
     }
 #undef CHECK
     return failures;

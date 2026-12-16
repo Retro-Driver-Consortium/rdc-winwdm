@@ -43,7 +43,6 @@ static char debugText[65536];
 static int autoTick;                    /* each reading advances 1 ms: runSync's timeout can pass */
 ULONG WkPlatMilliseconds(VOID) { if (autoTick) ++clockMs; return clockMs; }
 ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
-VOID WkNdisEntryResult(PDRIVER_OBJECT object, NTSTATUS status) { (void)object; (void)status; }
 VOID WkPlatRequestPass(VOID) { }
 static ULONG timerDelay;
 VOID WkPlatArmTimer(ULONG ms) { timerDelay = ms; }
@@ -60,8 +59,6 @@ static unsigned idleStepCount, idleDpcPass;
 static KDPC idleProbeDpc;
 static int idleDpcQueued, idleDpcRan;
 
-static unsigned connectedIrqs;
-unsigned WkIrqConnected(unsigned mask) { return mask & connectedIrqs; }
 
 ULONG WkPlatDisable(VOID)
 {
@@ -112,9 +109,6 @@ typedef struct {
     WK_DEVNODE Parent;
     int Removed;
     char HardwareId[200];
-    char NdisAddress[40];               /* WkNdisAddress as written, and its branch */
-    unsigned long NdisFlags;
-    int NdisWrites;
     unsigned long Status, Problem;
     const char *DevLoader[2];
     unsigned long DevLoaderType[2], DeviceVxDsType[2];
@@ -869,8 +863,6 @@ NTSTATUS WkLoaderMap(const char *path, const UCHAR *file, ULONG size, PUCHAR *ba
 /* ----------------------------------------------------- CONFIGMG's stand-in */
 
 #define DEVNODES 80
-static int ndisChild;                    /* the model child answers WKNDIS\ADAPTER's ids */
-static int childInstalled;               /* its node has a Driver value in its hardware key */
 static int driverReads;
 static DEVNODE_ devnodes[DEVNODES];
 static int devnodeCount;
@@ -1234,10 +1226,7 @@ WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const
             return WK_CR_SUCCESS;
         }
         CHECK(flags == WK_CM_REGISTRY_HARDWARE && !subkey);
-        if (!childInstalled || !dn(devnode)) return WK_CR_NO_SUCH_VALUE;
-        strncpy(buffer, "Net\\0000", *length);
-        *length = 9;
-        return WK_CR_SUCCESS;
+        return WK_CR_NO_SUCH_VALUE;
     }
     if (!strcmp(name, "AllowExceptions")) ++allowReads;
     if (!strcmp(name, "AllowExceptions") && type == 1 /* REG_SZ */ && allowExceptions) {
@@ -1259,15 +1248,6 @@ WK_CONFIGRET WkCmWriteRegistryValue(WK_DEVNODE devnode, const char *subkey, cons
     if (!strcmp(name, "HardwareID") && dn(devnode))
         strncpy(dn(devnode)->HardwareId, buffer, sizeof(dn(devnode)->HardwareId) - 1);
     if (!strcmp(name, "HardwareID") && publishChildProbe) publishChildProbe(devnode);
-    if (!strcmp(name, "WkNdisAddress")) {
-        DEVNODE_ *d = dn(devnode);
-        CHECK(d && type == 1 /* REG_SZ */ && length == strlen(buffer) + 1 && length <= sizeof(d->NdisAddress));
-        if (d && length <= sizeof(d->NdisAddress)) {
-            memcpy(d->NdisAddress, buffer, length);
-            d->NdisFlags = flags;
-            ++d->NdisWrites;
-        }
-    }
     return WK_CR_SUCCESS;
 }
 WK_CONFIGRET WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *buffer,
@@ -1504,11 +1484,10 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
         case IRP_MN_QUERY_ID: {
             char text[32];
             switch (stack->Parameters.QueryId.IdType) {
-            case BusQueryDeviceID: return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy(ndisChild ? "WKNDIS\\ADAPTER" : "MODEL\\CHILD", 0));
-            case BusQueryHardwareIDs: return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy(ndisChild ? "WKNDIS\\ADAPTER" : "MODEL\\CHILD", 1));
+            case BusQueryDeviceID: return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy("MODEL\\CHILD", 0));
+            case BusQueryHardwareIDs: return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy("MODEL\\CHILD", 1));
             case BusQueryInstanceID:
-                if (ndisChild) snprintf(text, sizeof(text), "525400%06x", 0xabcd00 + e->Instance);
-                else snprintf(text, sizeof(text), "%d", e->Instance);
+                snprintf(text, sizeof(text), "%d", e->Instance);
                 return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy(text, 0));
             default: return complete(irp, irp->IoStatus.Status, irp->IoStatus.Information);
             }
@@ -6424,16 +6403,6 @@ int main(void)
     childFdoA = fdos[1];
     CHECK(ext(childFdoA)->Kind == CHILD_FDO && ext(childFdoA)->Counts[IRP_MN_START_DEVICE] == 1);
     CHECK(ext(ra->Child)->Counts[IRP_MN_START_DEVICE] == 1);
-    {
-        unsigned connected;
-        /* A USB child has no IRQ in its own configuration. */
-        connectedIrqs = (1U << 9) | (1U << 10);
-        WkPnpQueryControllerIrqs(ra->Child, &connected);
-        CHECK(connected == (1U << 10));
-        connectedIrqs = 0;
-        WkPnpQueryControllerIrqs(ra->Child, &connected);
-        CHECK(!connected);
-    }
 
     inChild(publicationDuringRegistration, "with CONFIGMG waiting for the child before registration returns");
     inChild(publicationNestedRegistration, "with START during nested native registration");
@@ -6963,37 +6932,6 @@ int main(void)
     CHECK(config_(a, WK_CONFIG_REMOVE, 1) == WK_CR_SUCCESS);
     CHECK(ra->Counts[IRP_MN_REMOVE_DEVICE] == 0);
 
-    /* A WKNDIS\ADAPTER child (design record 0030, section 3.8; question
-     * 520): its address written as WkNdisAddress into its software key
-     * when its node is made, only once the node is installed; no other
-     * child is given the value. */
-    {
-        WK_DEVNODE c;
-        PDEVICE_OBJECT f[3];
-        DEVNODE_ *d;
-        ndisChild = 1;
-        childInstalled = 0;
-        driverReads = 0;
-        debugText[0] = 0;
-        startController(&c, f, 0);
-        d = dn(childOf(c));
-        CHECK(d && !strncmp(d->Id, "WKNDIS\\ADAPTER\\", 15));
-        CHECK(d && d->NdisWrites == 0 && driverReads >= 1);   /* asked, and not installed */
-        childInstalled = 1;
-        startController(&c, f, 0);
-        d = dn(childOf(c));
-        CHECK(d && d->NdisWrites == 1 && d->NdisFlags == WK_CM_REGISTRY_SOFTWARE);
-        CHECK(d && strlen(d->NdisAddress) == 12 && !strncmp(d->NdisAddress, "525400ABCD", 10));
-        CHECK(d && strstr(d->Id, d->NdisAddress) != NULL);
-        CHECK(strstr(debugText, ": WkNdisAddress 13 bytes") != NULL);
-        ndisChild = 0;
-        driverReads = 0;
-        startController(&c, f, 0);
-        d = dn(childOf(c));
-        CHECK(d && d->NdisWrites == 0 && driverReads == 0);
-        childInstalled = 0;
-    }
-
     runMediaCases();
     runMediaCase(mediaUnmarkedRecovery, "MEDIA unmarked journal recovery");
     runMediaCase(mediaEnumMarkerRecovery, "MEDIA Enum marker read failure recovery");
@@ -7083,7 +7021,7 @@ int main(void)
         return 1;
     }
     printf("PASS: %d Plug and Play lifecycle checks: resident devloader ownership, start deferred to Init_Complete and one DriverEntry, "
-           "a child's devnode through the enumerator, a WKNDIS\\ADAPTER node's WkNdisAddress written once it is installed, a vetoed and an agreed stop, a restart without AddDevice, "
+           "a child's devnode through the enumerator, a vetoed and an agreed stop, a restart without AddDevice, "
            "children kept on a failed relations answer, a refusal inside a pass, a vetoed removal cancelled "
            "children first, a stale relations request dropped, removal children first with the PDO's name gone, "
            "shutdown power once and no request after it, APM standby and suspend translated (queries children first, a veto and its cancel, the working state parents first, a late answer reconciled, a query past runSync\'s 10 s, Windows 98 left alone), the shutdown bounded per stack and contained where a root\'s own stack did not complete it, a request in service and one inline left out, a notification callback, an APM query at the shutdown, a pended answer, timeout withdrawal and late service, CONFIG_TEST_FAILED, "

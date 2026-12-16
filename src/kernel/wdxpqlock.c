@@ -52,8 +52,12 @@ void WkXpReleaseQueuedLock(PKLOCK_QUEUE_HANDLE handle, WK_XP_COMPARE_TAIL compar
 
     if (!next) {
         KSPIN_LOCK expected = (KSPIN_LOCK)(ULONG_PTR)node;
+#ifdef WK_HOST
+        KSPIN_LOCK previous = compareTail(lock, 0, expected);
+#else
         KSPIN_LOCK previous = compareTail ? compareTail(lock, 0, expected) :
                                                (KSPIN_LOCK)WK_CMPXCHG(lock, 0, expected);
+#endif
         if (previous == expected) {
             WK_STORE(&node->Lock, lock);
             return;

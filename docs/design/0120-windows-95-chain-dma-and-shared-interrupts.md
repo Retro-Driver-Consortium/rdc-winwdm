@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed, an independent review agreeing (`AGENTS.md`, "How work is done": the blanket decision). Its questions (940 to 946) are decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick. It amends record 0112, section 5 ("Windows 95 (route A)") and section 7's fifth limit, and record 0004, sections 3.6 and 3.7, for the VMM backend; 0112 stays the design of the layer's PCI names.
+**Status:** agreed, an independent review agreeing (`AGENTS.md`, "How work is done": the blanket decision). Its questions (940 to 946) are decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick. It amends record 0112, section 5 ("Windows 95 (route A)") and section 7's fifth limit, and record 0004, sections 3.6 and 3.7, for the VMM backend; 0112 stays the design of the layer's PCI names. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 **Roadmap:** tasks 6.28 and 6.28-R in `docs/roadmap.md` (question block 940 to 949, of which 940 to 946 are used).
 

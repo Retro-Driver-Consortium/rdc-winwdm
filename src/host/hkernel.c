@@ -98,11 +98,6 @@ void WhWcsAppendDec(PWCHAR to, ULONG value, SIZE_T capacity)
     WhWcsAppend(to, text + i, capacity);
 }
 
-LONG WhInterlockedAdd(volatile LONG *value, LONG add)
-{
-    return WK_ADD_FETCH(value, add);
-}
-
 /* --------------------------------------------------------------- registry */
 
 NTSTATUS WhOpenKeyAccess(PHANDLE key, HANDLE root, PCWSTR path, BOOLEAN create, ACCESS_MASK access)
@@ -189,8 +184,18 @@ BOOLEAN WhInterlockedSupported(void)
     return FALSE;
 }
 
-/* For the host's own read-modify-writes that a 386 can reach, the
- * interrupt thunk and its lookups among them (hiopure.h). */
+BOOLEAN WhInterlockedInit(void)
+{
+    WhX86Init();
+    interlockMode = WkX86InterlockMode(WhX86PageCache(), WhProcessorCount(NULL));
+    return WhInterlockedSupported();
+}
+
+/* Host startup must admit the CPU before any of these operations run. */
+LONG WhInterlockedAdd(volatile LONG *value, LONG add)
+{
+    return WkX86Add(interlockMode, value, add);
+}
 LONG WhInterlockedFetchAdd(volatile LONG *v, LONG x)
 {
     return WkX86FetchAdd(interlockMode, v, x);
@@ -265,7 +270,7 @@ static VOID __fastcall exAcquireFastMutex(PFAST_MUTEX mutex)
 {
     KIRQL old;
     KeRaiseIrql(APC_LEVEL, &old);
-    if (WK_ADD_FETCH(&mutex->Count, -1) != 0) {
+    if (WhInterlockedFetchAdd(&mutex->Count, -1) != 1) {
         ++mutex->Contention;
         WhWaitForSingleObject(&mutex->Event, Executive, KernelMode, FALSE, NULL);
     }
@@ -277,7 +282,7 @@ static VOID __fastcall exReleaseFastMutex(PFAST_MUTEX mutex)
 {
     KIRQL old = (KIRQL)mutex->OldIrql;
     mutex->Owner = NULL;
-    if (WK_ADD_FETCH(&mutex->Count, 1) != 1)
+    if (WhInterlockedFetchAdd(&mutex->Count, 1) != 0)
         KeSetEvent(&mutex->Event, 0, FALSE);
     KeLowerIrql(old);
 }
@@ -287,7 +292,7 @@ VOID WhExReleaseFastMutex(PFAST_MUTEX mutex) { exReleaseFastMutex(mutex); }
 
 static VOID __fastcall exAcquireFastMutexUnsafe(PFAST_MUTEX mutex)
 {
-    if (WK_ADD_FETCH(&mutex->Count, -1) != 0)
+    if (WhInterlockedFetchAdd(&mutex->Count, -1) != 1)
         WhWaitForSingleObject(&mutex->Event, Executive, KernelMode, FALSE, NULL);
     mutex->Owner = (PKTHREAD)1;
 }
@@ -295,7 +300,7 @@ static VOID __fastcall exAcquireFastMutexUnsafe(PFAST_MUTEX mutex)
 static VOID __fastcall exReleaseFastMutexUnsafe(PFAST_MUTEX mutex)
 {
     mutex->Owner = NULL;
-    if (WK_ADD_FETCH(&mutex->Count, 1) != 1)
+    if (WhInterlockedFetchAdd(&mutex->Count, 1) != 0)
         KeSetEvent(&mutex->Event, 0, FALSE);
 }
 
@@ -767,8 +772,9 @@ static BOOLEAN queueWorkItem(WH_WORKITEM *w, WH_WORKITEM_ROUTINE routine,
     WH_WORKITEM_EX_ROUTINE routineEx, WORK_QUEUE_TYPE type, PVOID context)
 {
     PVOID object;
+    if (!WhInterlockedSupported()) return FALSE;
     if ((routineEx || (WhApproximate600 && WhSystemLevel == WH_LEVEL_600)) &&
-        WK_CMPXCHG(&w->Queued, 1, 0) != 0) return FALSE;
+        WhInterlockedCompareExchange(&w->Queued, 1, 0) != 0) return FALSE;
     object = Wh600WorkOwnerObject(routineEx != NULL, w->Object);
     w->ObjectOwner = NULL;
     if (object && !WhHoldIoObjectWork(object, &w->ObjectOwner)) {
@@ -1792,8 +1798,6 @@ void WhNtExecutiveInit(void)
 
 NTSTATUS WhKernelInit(void)
 {
-    WhX86Init();
-    interlockMode = WkX86InterlockMode(WhX86PageCache(), WhProcessorCount(NULL));
     KeInitializeSpinLock(&timerLock);
     KeInitializeSpinLock(&powerLock);
     KeInitializeSpinLock(&powerRequestLock);

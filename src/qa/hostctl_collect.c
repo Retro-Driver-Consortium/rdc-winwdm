@@ -1,8 +1,6 @@
 /* Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "hostctl_collect.h"
-#include "../rt/rtsha256.h"
-#include "../wpa/prog/wkwpastatewords.h"
 #ifdef _WIN32
 #include "wkrt.h"
 #else
@@ -143,81 +141,6 @@ void HcDigestHex(const unsigned char *digest, unsigned bytes, char *out)
         *out++ = hex[ch & 15];
     }
     *out = 0;
-}
-
-int HcReplyValid(const WK_DIAG_REPLY *reply, ULONG bytes)
-{
-    ULONG i;
-    static const WK_DIAG_ROW zero = {0};
-    if (bytes != sizeof(*reply) || reply->cbSize != sizeof(*reply) ||
-        reply->Version != WK_DIAG_VERSION || reply->Count > WK_DIAG_ROWS) return 0;
-    for (i = 0; i < reply->Count; ++i) {
-        const WK_DIAG_ROW *r = &reply->Rows[i];
-        if (r->Ordinal != i || r->Route < WK_DIAG_ROUTE_A || r->Route > WK_DIAG_ROUTE_C ||
-            r->Provider < WK_DIAG_WKN6 || r->Provider > WK_DIAG_HOSTED ||
-            r->Lifecycle < WK_DIAG_STARTING || r->Lifecycle > WK_DIAG_FAILED ||
-            (r->Valid & ~WK_DIAG_VALID)) return 0;
-        if ((r->Valid & WK_DIAG_ASSOCIATION) ?
-             r->Association < WK_DIAG_DISCONNECTED || r->Association > WK_DIAG_CONNECTED :
-             r->Association != 0) return 0;
-        if ((!(r->Valid & WK_DIAG_OIDS) && (r->OidSubmitted || r->OidFailed)) ||
-            (!(r->Valid & WK_DIAG_BSS_COUNT) && r->BssCount) ||
-            (!(r->Valid & WK_DIAG_BSS_AGE) && r->BssAgeMs) ||
-            (!(r->Valid & WK_DIAG_SCAN_CACHE) && r->ScanCacheFresh) ||
-            (!(r->Valid & WK_DIAG_SCAN_LINK) && r->ScanLinkActive)) return 0;
-    }
-    for (; i < WK_DIAG_ROWS; ++i) {
-        if (memcmp(&reply->Rows[i], &zero, sizeof(zero))) return 0;
-    }
-    return 1;
-}
-
-static int counter(HC_REPORT *report, const char *source, const char *name,
-                   ULONG value, int valid, HC_RESULT missing)
-{
-    return valid ? HcNumber(report, source, name, value) :
-                   HcField(report, source, name, HcOmission(missing));
-}
-
-void HcAdapters(HC_REPORT *report, const char *source, const WK_DIAG_REPLY *reply,
-                ULONG bytes, ULONG *ordinal)
-{
-    static const char *const life[] = {"", "starting", "running", "stopping", "stopped", "failed"};
-    static const char *const assoc[] = {"", "disconnected", "connecting", "connected"};
-    ULONG i;
-    if (!HcReplyValid(reply, bytes) || strlen(source) > 40) {
-        HcStatus(report, source, HC_INVALID);
-        return;
-    }
-    if (!HcNumber(report, source, "Count", reply->Count) ||
-        !HcNumber(report, source, "Omitted", reply->Omitted)) {
-        HcStatus(report, source, HC_LIMIT);
-        return;
-    }
-    for (i = 0; i < reply->Count; ++i) {
-        const WK_DIAG_ROW *r = &reply->Rows[i];
-        HC_RESULT bss = r->Valid & WK_DIAG_ASSOCIATION ? HC_NOT_OBSERVED : HC_NOT_APPLICABLE;
-        size_t start = report->Used;
-        char label[64];
-        sprintf(label, "%s.Adapter.%lu", source, (unsigned long)*ordinal);
-        if (!HcNumber(report, label, "Route", r->Route) ||
-            !HcNumber(report, label, "Provider", r->Provider) ||
-            !HcField(report, label, "Lifecycle", life[r->Lifecycle]) ||
-            !counter(report, label, "OidSubmitted", r->OidSubmitted, r->Valid & WK_DIAG_OIDS, HC_NOT_APPLICABLE) ||
-            !counter(report, label, "OidFailed", r->OidFailed, r->Valid & WK_DIAG_OIDS, HC_NOT_APPLICABLE) ||
-            !HcField(report, label, "Association", r->Valid & WK_DIAG_ASSOCIATION ?
-                     assoc[r->Association] : HcOmission(HC_NOT_APPLICABLE)) ||
-            !counter(report, label, "BssCount", r->BssCount, r->Valid & WK_DIAG_BSS_COUNT, bss) ||
-            !counter(report, label, "BssAgeMs", r->BssAgeMs, r->Valid & WK_DIAG_BSS_AGE, bss) ||
-            !counter(report, label, "ScanCacheFresh", r->ScanCacheFresh, r->Valid & WK_DIAG_SCAN_CACHE, HC_NOT_APPLICABLE) ||
-            !counter(report, label, "ScanLinkActive", r->ScanLinkActive, r->Valid & WK_DIAG_SCAN_LINK, HC_NOT_APPLICABLE)) {
-            report->Used = start;
-            HcStatus(report, source, HC_LIMIT);
-            return;
-        }
-        ++*ordinal;
-    }
-    if (reply->Omitted) HcStatus(report, source, HC_LIMIT);
 }
 
 static const char *eventText(const WK_EVLOG_RECORD *record, char *value, unsigned capacity)
@@ -367,15 +290,10 @@ static const char *logValue(const char *line, unsigned size, int setup, char *va
         "Setup aborted: A RDC WinWDM Info desktop shortcut already exists.",
         "Setup aborted: A driver registration for the kit's service name is already present.",
         "Setup aborted: Setup could not finish repairing the kit. The files were retained for another run.",
-        "Setup aborted: The supplicant could not be removed. NDIS files were retained.",
         "Setup aborted: Could not remove the Add/Remove Programs entry. Run Uninstall to retry.",
         "Setup aborted: Setup could not remove the WINWDM.386 boot registration. Driver files were retained.",
         "Setup aborted during component installation. See preceding entries for the failed operation.",
-        "Setup: could not complete the component change.",
-        "NDIS 6.20 Uninstall could not start.",
-        "The WKN6.SYS carrier was kept with its ownership record for removal after restart.",
-        "Restart Windows to finish removing NDIS 6.20, then run Uninstall again.",
-        "Could not verify or finish deferred removal of WKN6.OLD."
+        "Setup: could not complete the component change."
     };
     const char *const *literals = setup ? installer : ring;
     unsigned i, count = setup ? sizeof(installer) / sizeof(*installer) : sizeof(ring) / sizeof(*ring);
@@ -428,105 +346,6 @@ void HcTextLog(HC_REPORT *report, const char *source, char *text, unsigned bytes
     HcNumber(report, source, "Count", count);
     HcNumber(report, source, "Omitted", omitted);
     if (limit) HcStatus(report, source, HC_LIMIT);
-}
-
-static int ssidDigest(const char *p, unsigned bytes, char *hex)
-{
-    unsigned char ssid[32], digest[32];
-    unsigned count = 0;
-    const char *end = p + bytes;
-    while (p != end) {
-        unsigned char ch = (unsigned char)*p++;
-        if (count == sizeof(ssid) || ch < 32 || ch > 126 || ch == '"') return 0;
-        if (ch == '\\') {
-            if (p == end) return 0;
-            switch (*p++) {
-            case '\\': case '"': ch = (unsigned char)p[-1]; break;
-            case 'n': ch = '\n'; break;
-            case 'r': ch = '\r'; break;
-            case 't': ch = '\t'; break;
-            case 'e': ch = 27; break;
-            case 'x': {
-                ULONG byte;
-                if (end - p < 2 || !readHex(p, 2, &byte) || (byte >= 32 && byte <= 126) ||
-                    byte == 9 || byte == 10 || byte == 13 || byte == 27) return 0;
-                ch = (unsigned char)byte;
-                p += 2;
-                break;
-            }
-            default: return 0;
-            }
-        }
-        ssid[count++] = ch;
-    }
-    if (!count) return 0;
-    WkSha256(ssid, count, digest);
-    HcDigestHex(digest, 4, hex);
-    return 1;
-}
-
-static int hasNul(const char *text, unsigned bytes)
-{
-    while (bytes--) {
-        if (!*text++) return 1;
-    }
-    return 0;
-}
-
-void HcPipeStatus(HC_REPORT *report, const char *text, unsigned bytes)
-{
-    static const char *const states[] = {
-        "DISCONNECTED", "INACTIVE", "INTERFACE_DISABLED", "SCANNING", "AUTHENTICATING",
-        "ASSOCIATING", "ASSOCIATED", "4WAY_HANDSHAKE", "GROUP_HANDSHAKE", "COMPLETED"
-    };
-    unsigned at = 0, statesSeen = 0, ssidsSeen = 0;
-    const char *state = NULL;
-    char digest[9] = "";
-
-    if (bytes && text[bytes - 1] == 0) --bytes;
-    if (bytes == 8 && !memcmp(text, "STARTING", 8)) {
-        HcStatus(report, "WKWPA", HC_NOT_OBSERVED);
-        return;
-    }
-    if (!bytes || text[bytes - 1] != '\n' || hasNul(text, bytes)) {
-        HcStatus(report, "WKWPA", HC_INVALID);
-        return;
-    }
-    while (at < bytes) {
-        unsigned start = at, length, i;
-        while (text[at] != '\n') ++at;
-        length = at++ - start;
-        if (length >= 10 && !memcmp(text + start, "wpa_state=", 10)) {
-            ++statesSeen;
-            for (i = 0; i < sizeof(states) / sizeof(*states); ++i) {
-                if (length - 10 == strlen(states[i]) &&
-                    !memcmp(text + start + 10, states[i], length - 10)) state = states[i];
-            }
-        } else if (length >= 5 && !memcmp(text + start, "ssid=", 5)) {
-            ++ssidsSeen;
-            if (!ssidDigest(text + start + 5, length - 5, digest)) digest[0] = 0;
-        }
-    }
-    HcField(report, "WKWPA", "State", statesSeen == 1 && state ? state : HcOmission(HC_INVALID));
-    HcField(report, "WKWPA", "SsidDigest",
-            ssidsSeen == 1 && digest[0] && statesSeen == 1 && state ? digest :
-            HcOmission(ssidsSeen ? HC_INVALID : HC_NOT_OBSERVED));
-}
-
-void HcWindowState(HC_REPORT *report, const char *value)
-{
-    const char *state;
-    if (!*value || !strcmp(value, WKUI_START)) state = HcOmission(HC_NOT_OBSERVED);
-    else if (!strcmp(value, WKUI_DENIED)) state = HcOmission(HC_DENIED);
-    else if (!strcmp(value, WKUI_SERVICE)) state = HcOmission(HC_NOT_RUNNING);
-    else if (!strcmp(value, WKUI_TRANSPORT)) state = HcOmission(HC_READ_FAILED);
-    else if (!strcmp(value, WKUI_DISCONNECTED)) state = "disconnected";
-    else if (!strcmp(value, WKUI_SCANNING)) state = "scanning";
-    else if (!strcmp(value, WKUI_CONNECTING_UNNAMED)) state = "connecting";
-    else if (!strncmp(value, WKUI_CONNECTING, sizeof(WKUI_CONNECTING) - 1)) state = "connecting";
-    else if (!strncmp(value, WKUI_CONNECTED, sizeof(WKUI_CONNECTED) - 1)) state = "connected";
-    else state = HcOmission(HC_INVALID);
-    HcField(report, "WKWPA", "WindowState", state);
 }
 
 /* Bounded fixed-version traversal, following WkwdfxVersionOf and the PE

@@ -642,7 +642,7 @@ static void testOwnRoute(void)
     WkWdfPrepare(&client, image, SZ);
     CHECK(client.IsKmdf && !client.IsLoader);
     CHECK(!WkWdfResolve(&client, "wdfldr.sys", NULL, 1));
-    CHECK(!WkWdfResolve(&client, "ndis.sys", "WdfVersionBind", 0));
+    CHECK(!WkWdfResolve(&client, "other.sys", "WdfVersionBind", 0));
     CHECK(!chooseCalls);
     CHECK(WkWdfResolve(&client, "WDFLDR.SYS", "WdfVersionBind", 0) == &ownerExport);
     CHECK(!WkWdfResolve(&client, "wdfldr.sys", "MissingExport", 0));

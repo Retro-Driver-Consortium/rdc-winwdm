@@ -39,7 +39,7 @@ enum { S_TITLE, S_FOLDER, S_BROWSE, S_INF, S_ALL_INFS, S_TARGET, S_THIS, S_UNSUP
        S_NO_MEMORY, S_NO_CLIPBOARD, S_DEVICES, S_LIST, S_ALL, S_NONE, S_PRESENT, S_NO_DEVICE,
        S_FIND, S_LISTED, S_PRESENT_FOUND, S_PRESENT_NONE, S_NOT_LISTED, S_PREVIOUS,
        S_PREVIOUS_ONLY, S_COLUMN_DESCRIPTION, S_COLUMN_ID, S_COLUMN_INF, S_CHOSEN,
-       S_PICK_OUT, S_PICK_OUT_FILE, S_WKN6 };
+       S_PICK_OUT, S_PICK_OUT_FILE };
 static const char *const text[] = {
     "RDC INF Converter",
     "Driver folder:",
@@ -85,13 +85,12 @@ static const char *const text[] = {
     "INF",
     "Devices selected: %lu of %lu.",
     "Choose where the converted package goes. A new folder is made at Convert.",
-    "Type the name of the output folder (a new folder is made at Convert)",
-    "Bind through the WKN6 loader"
+    "Type the name of the output folder (a new folder is made at Convert)"
 };
 
 enum { ID_FOLDER = 100, ID_BROWSE, ID_INF, ID_TARGET, ID_ARCH, ID_UNICODE, ID_OUT,
        ID_CONVERT, ID_RESULT, ID_MISSING, ID_COPY, ID_LIST, ID_FIND, ID_ALL, ID_NONE,
-       ID_PRESENT, ID_DEVICES, ID_DEVICE_NOTE, ID_CHOSEN, ID_BROWSE_OUT, ID_WKN6 };
+       ID_PRESENT, ID_DEVICES, ID_DEVICE_NOTE, ID_CHOSEN, ID_BROWSE_OUT };
 
 /* The layout is written in pixels of the reference font, 8-point MS Sans
  * Serif at 96 dots per inch, whose average character is 6 by 13 pixels (the
@@ -172,7 +171,7 @@ typedef struct {
 } Text;
 
 static HINSTANCE instance;
-static HWND main_window, folder, browse, browse_out, inf, target, arch, unicode, wkn6, out, convert, result,
+static HWND main_window, folder, browse, browse_out, inf, target, arch, unicode, out, convert, result,
     missing, copy, labels[9], list_button, find, all_button, none_button, present_button,
     devices, device_note, chosen_line;
 
@@ -191,7 +190,7 @@ static char last_default[MAX_PATH + 1];
  * even when it equals the default; cleared when the field is emptied). */
 static int out_picked;
 static const char *running;
-static int running_x64, wkn6_available;
+static int running_x64;
 /* The window's font and its average character (pixels); list_view: the
  * device list is comctl32.dll's list view (kept loaded while the window
  * lives), not a list box; filling: the list is being filled, its
@@ -424,7 +423,7 @@ static void layout(int width, int height)
     /* Find and its field go on a row of their own when the row of device
      * buttons leaves them less than SX(60) of field. */
     find_row = MARGIN + LABEL + SX(300) + SX(36) + SX(60) > width - MARGIN;
-    fixed = FIXED + (find_row ? ROW : 0) + (wkn6_available ? ROW : 0);
+    fixed = FIXED + (find_row ? ROW : 0);
     need = fixed + least;
     if (height < need) {
         if (scroll_y > need - height)
@@ -458,10 +457,6 @@ static void layout(int width, int height)
     place(arch, MARGIN + LABEL, y, SX(80), SY(100));
     place(unicode, MARGIN + LABEL + SX(96), y, field - SX(96), CONTROL);
     y += ROW;
-    if (wkn6_available) {
-        place(wkn6, MARGIN + LABEL, y, field, CONTROL);
-        y += ROW;
-    }
     place(labels[4], MARGIN, y + SY(3), LABEL, TEXT_ROW);
     place(out, MARGIN + LABEL, y, field - SX(92), CONTROL);
     place(browse_out, width - MARGIN - SX(84), y, SX(84), CONTROL);
@@ -536,18 +531,6 @@ static const char *target_id(void)
 {
     int i = selection(target);
     return i == 0 ? running : InfConvTargets[i - 1].id;
-}
-
-static void update_wkn6(void)
-{
-    const char *os = target_id();
-    int x64 = selection(arch);
-    int available = os && running && !strcmp(os, running) && x64 == running_x64 &&
-                    (!strcmp(os, "xp") || !strcmp(os, "ws03") || (!x64 && !strcmp(os, "w2k")));
-    if (!available)
-        SendMessageA(wkn6, BM_SETCHECK, BST_UNCHECKED, 0);
-    wkn6_available = available;
-    ShowWindow(wkn6, available ? SW_SHOWNA : SW_HIDE);
 }
 
 static int ends_inf(const char *name)
@@ -773,8 +756,6 @@ static int choices(const char **argv, char *path, char *name)
      * when both are given the same /unicode. */
     if (SendMessageA(unicode, BM_GETCHECK, 0, 0) == BST_CHECKED)
         argv[argc++] = "/unicode";
-    if (SendMessageA(wkn6, BM_GETCHECK, 0, 0) == BST_CHECKED)
-        argv[argc++] = "/WKN6";
     return argc;
 }
 
@@ -1359,7 +1340,6 @@ static void create_controls(void)
     target = control("COMBOBOX", "", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, ID_TARGET);
     arch = control("COMBOBOX", "", WS_TABSTOP | CBS_DROPDOWNLIST, ID_ARCH);
     unicode = control("BUTTON", text[S_UNICODE], WS_TABSTOP | BS_AUTOCHECKBOX, ID_UNICODE);
-    wkn6 = control("BUTTON", text[S_WKN6], WS_TABSTOP | BS_AUTOCHECKBOX, ID_WKN6);
     out = control("EDIT", "", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, ID_OUT);
     browse_out = control("BUTTON", text[S_BROWSE], WS_TABSTOP | BS_PUSHBUTTON, ID_BROWSE_OUT);
     list_button = control("BUTTON", text[S_LIST], WS_TABSTOP | BS_PUSHBUTTON, ID_LIST);
@@ -1393,7 +1373,6 @@ static void create_controls(void)
     SendMessageA(arch, CB_ADDSTRING, 0, (LPARAM)"x86");
     SendMessageA(arch, CB_ADDSTRING, 0, (LPARAM)"x64");
     SendMessageA(arch, CB_SETCURSEL, (WPARAM)running_x64, 0);
-    update_wkn6();
     fill_infs();
 }
 
@@ -1500,7 +1479,7 @@ static LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CTLCOLORBTN:
         /* The check box asks with WM_CTLCOLORBTN on some systems and
          * WM_CTLCOLORSTATIC on others; the push buttons are left alone. */
-        if ((HWND)lp != unicode && (HWND)lp != wkn6)
+        if ((HWND)lp != unicode)
             break;
         /* fall through */
     case WM_CTLCOLORSTATIC:
@@ -1534,7 +1513,6 @@ static LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         case ID_TARGET:
         case ID_ARCH:
             if (HIWORD(wp) == CBN_SELCHANGE) {
-                update_wkn6();
                 layout(client_w, client_h);
                 forget_devices();
                 update_out();

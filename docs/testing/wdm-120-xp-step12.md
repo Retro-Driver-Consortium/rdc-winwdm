@@ -32,11 +32,18 @@ The 98-family supplement detects KeBugCheck independently and
 supplies the one-argument entry through the existing native
 KeBugCheckEx import. The four extra parameters are zero. The VMM
 keeps its own terminal path. Hosted NT and adopted 2000 use the
-native entry. Reason callbacks remain held in both modes on all
+native entry. Step 12 held reason callback imports in both modes on all
 profiles. The VMM has a legacy crash callback list, but no dump
 producer to deliver the documented reason payload. A private list on
 the other profiles would miss native stops. [KeBugCheckEx contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kebugcheckex).
 [Reason callback contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/writing-a-bug-check-callback-routine).
+
+At WDM 6.00, the Windows 95 VMM loader binds the pair as kernel
+imports. Both routines return FALSE and leave the record untouched.
+The NT host also binds the pair at 6.00, returning TRUE for a valid
+registration or deregistration and updating the record. Neither
+provider dispatches reason callbacks. The matrix records the step 12
+checkpoint. [Design record 0165, section 7](../design/0165-intel-ac-8260-on-98-se.md#7-nt-40-and-windows-95-import-binding-on-route-a).
 
 ## Default comparison
 

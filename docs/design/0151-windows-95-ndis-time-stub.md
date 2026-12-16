@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision; the independent Opus merge review of the n95time branch agrees it. The route was decided by the recommended option under the maintainers' standing instruction (delegated, not the maintainers' pick); the maintainers decided that the name is supplied in rdc-winwdm (maintainers: "Add it in rdc-winwdm").
+**Status:** agreed under the maintainers' blanket decision; the independent Opus merge review of the n95time branch agrees it. The route was decided by the recommended option under the maintainers' standing instruction (delegated, not the maintainers' pick); the maintainers decided that the name is supplied in rdc-winwdm (maintainers: "Add it in rdc-winwdm"). Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 ## 1. What needs it
 

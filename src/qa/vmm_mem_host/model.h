@@ -128,7 +128,8 @@ VOID WkPlatFree(PVOID address)
 }
 
 #define MODEL_HANDLES 128
-static struct { void *base; ULONG count; int single; } handles[MODEL_HANDLES];
+enum MODEL_PAGE_KIND { MODEL_CONTIGUOUS, MODEL_SINGLE, MODEL_REGION };
+static struct { void *base; ULONG count; enum MODEL_PAGE_KIND kind; } handles[MODEL_HANDLES];
 
 PVOID WkPlatAllocatePages(ULONG count, ULONG lowestPage, ULONG highestPage, ULONG alignPages, PULONG handle)
 {
@@ -160,16 +161,41 @@ PVOID WkPlatAllocatePages(ULONG count, ULONG lowestPage, ULONG highestPage, ULON
     return base;
 }
 
+PVOID WkPlatAllocateRegion(ULONG count, PULONG handle)
+{
+    ULONG i;
+    void *base;
+
+    checkMemoryServiceMask(__func__);
+    *handle = 0;
+    if (!count) return NULL;
+    if (failPages) { --failPages; return NULL; }
+    for (i = 1; i < MODEL_HANDLES && handles[i].base; ++i)
+        ;
+    if (i == MODEL_HANDLES) return NULL;
+    base = aligned_alloc(4096, count * 4096);
+    if (!base) return NULL;
+    memset(base, 0, count * 4096);
+    /* Virtual memory tests only need the linear range, not frame numbers. */
+    handles[i].base = base;
+    handles[i].count = count;
+    handles[i].kind = MODEL_REGION;
+    *handle = i;
+    livePages += count;
+    return base;
+}
+
 VOID WkPlatFreePages(ULONG handle)
 {
     checkMemoryServiceMask(__func__);
     if (!handles[handle].base) { printf("FAIL a page handle freed twice or never given\n"); ++failures; return; }
-    dropPages(handles[handle].base, handles[handle].count);
+    if (handles[handle].kind != MODEL_REGION)
+        dropPages(handles[handle].base, handles[handle].count);
     free(handles[handle].base);
     handles[handle].base = NULL;
-    if (handles[handle].single) --livePages;
-    else --liveContiguous;
-    handles[handle].single = 0;
+    if (handles[handle].kind == MODEL_CONTIGUOUS) --liveContiguous;
+    else livePages -= handles[handle].count;
+    handles[handle].kind = MODEL_CONTIGUOUS;
 }
 
 /* Single pages (MmAllocatePagesForMdl): the frames the model has, each
@@ -200,7 +226,7 @@ PVOID WkPlatAllocatePage(ULONG lowestPage, ULONG highestPage, PULONG handle, PUL
     memset(base, 0, 4096);
     handles[h].base = base;
     handles[h].count = 1;
-    handles[h].single = 1;
+    handles[h].kind = MODEL_SINGLE;
     addPage(base, freeFrames[i]);
     *frame = freeFrames[i];
     freeFrames[i] = 0;

@@ -222,9 +222,8 @@ typedef struct {
 #define WK_WDF_MODULE_TAG 0x6d446b57UL /* WkDm */
 
 /* Called from DriverEntry at PASSIVE_LEVEL. The snapshot does not pin the
- * provider, so only NDIS.SYS is answered: the system loads it at start and
- * never unloads it (record 0099, item 3a). Any other module stays
- * unresolved and the load is refused. */
+ * provider, so the passthrough is limited to the native NDIS.SYS that the
+ * system holds for the boot (record 0099, item 3a). */
 PVOID WkWdfSystemModule(const char *module, PULONG imageSize)
 {
     const ULONG header = FIELD_OFFSET(WK_WDF_MODULE_LIST, Modules);

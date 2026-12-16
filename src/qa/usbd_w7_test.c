@@ -3,10 +3,8 @@
  * qa/usbd_w7_vectors.h: Windows 7's x86 usbd.sys's own answers, the file
  * carried byte for byte from rdc-usb-windows (tests/host/usbd_w7_vectors.h,
  * its design record 0024, section 3.4), whose rdcu_usbd.c the same cases
- * hold. Built twice: with WK_HOST, the NT host's (host/hksusb.c), and
- * without, the kernel's own (WKN6.SYS all four, WKW120.SYS the same code's
- * Validate and GetRegistryKeyValue alone), with ndis/wkn6usbd.c's name table; the VMM backend's build is held to the same cases by
- * qa/vmm_usbd_test.c.
+ * hold. This test builds the NT host variant. qa/vmm_usbd_test.c
+ * applies the same vectors to the VMM backend.
  *
  * The pool fills its blocks with 0xA5 and fails its nth allocation, as the
  * harness that read Windows 7's file did; each configuration's last byte
@@ -26,7 +24,6 @@
 #endif
 
 #ifndef WK_HOST
-PVOID WkN6UsbdOwn(const char *name);
 #endif
 
 static int checks, failures;
@@ -262,20 +259,6 @@ static void validateTag(void)
 }
 
 #ifndef WK_HOST
-/* WKN6.SYS's table: the four by their undecorated names, nothing else. */
-static void wkn6Names(void)
-{
-    CHECK("WKN6 Validate", WkN6UsbdOwn("USBD_ValidateConfigurationDescriptor") ==
-          (PVOID)WkUsbdValidateConfigurationDescriptor);
-    CHECK("WKN6 GetRegistryKeyValue", WkN6UsbdOwn("USBD_GetRegistryKeyValue") == (PVOID)WkUsbdGetRegistryKeyValue);
-    CHECK("WKN6 GetPdoRegistryParameter", WkN6UsbdOwn("USBD_GetPdoRegistryParameter") ==
-          (PVOID)WkUsbdGetPdoRegistryParameter);
-    CHECK("WKN6 QueryBusTime", WkN6UsbdOwn("USBD_QueryBusTime") == (PVOID)WkUsbdQueryBusTime);
-    CHECK("WKN6 no other name", WkN6UsbdOwn("USBD_GetUSBDIVersion") == NULL);
-    CHECK("WKN6 no prefix", WkN6UsbdOwn("USBD_QueryBusTim") == NULL && WkN6UsbdOwn("USBD_QueryBusTimeX") == NULL);
-    CHECK("WKN6 no decorated name", WkN6UsbdOwn("_USBD_QueryBusTime@8") == NULL);
-    CHECK("WKN6 no NULL name", WkN6UsbdOwn(NULL) == NULL);
-}
 #endif
 
 int main(void)
@@ -285,7 +268,6 @@ int main(void)
     busTime();
     validateTag();
 #ifndef WK_HOST
-    wkn6Names();
 #endif
     if (failures) {
         printf("FAIL: %d of %d checks\n", failures, checks);

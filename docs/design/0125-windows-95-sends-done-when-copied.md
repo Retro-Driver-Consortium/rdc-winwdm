@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed, an independent review agreeing (`AGENTS.md`, "How work is done": the blanket decision). Its question (995) is decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick. It amends record 0030, section 3.7 ("`WKNDIS95.SYS`, the Windows 95 build": the sends, the halt and the count of imports), and leaves record 0061's receive batches as they are.
+**Status:** agreed, an independent review agreeing (`AGENTS.md`, "How work is done": the blanket decision). Its question (995) is decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick. It amends record 0030, section 3.7 ("`WKNDIS95.SYS`, the Windows 95 build": the sends, the halt and the count of imports), and leaves record 0061's receive batches as they are. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 **Roadmap:** tasks 6.33 and 6.33-R in `docs/roadmap.md` (question block 995 to 999, of which 995 is used).
 

@@ -10,8 +10,7 @@ XP surface rows describe XP native names and NT 3.x/4.0 availability.
 The 466 base bindings come from the XP WDK's WDM import library, the
 part subtracted before recording the XP surface (record 0063).
 A positive provider entry can fill a gap in that surface, never replace
-a positive native or default binding. The NDIS 5 provider takes priority
-over NDIS 6 where both provide the same name. Definition-file entries
+a positive native or default binding. Definition-file entries
 without an explicit alias describe undecorated MSVC stdcall exports.
 """
 import argparse
@@ -38,25 +37,54 @@ HKERNEL2 = Path("src/host/hkernel2.c")
 WDM600 = Path("src/installer/wkw120list-600.txt")
 WKW120_LIST = Path("src/installer/wkw120list.py")
 WDM600_TABLE = Path("src/kernel/wdm600.c")
-WDM600_SUPPLEMENT = Path("src/w120/wk600nt.c")
-WKN6_USBD = Path("src/ndis/wkn6usbd.c")
 DEFS = tuple(Path("src") / f"{name}.def" for name in (
-    "ndis/wkndis", "ndis/wkndis6", "kernel/usbd", "kernel/ks",
+    "kernel/usbd", "kernel/ks",
     "kernel/portcls", "kernel/portcls95", "kernel/stream"))
 CNG_DEF = Path("src/kernel/rdccng.def")
 BINDINGS = SURFACE / "xp-step13-bindings.csv"
 XP = SURFACE / "xp-surface.csv"
-ADOPT = SURFACE / "ndis51-new.csv"
-WKN51 = Path("src/ndis/wkn51.c")
+W95_LOADER = Path("src/kernel/vxd_loader.c")
+W95_ACCESS = Path("src/kernel/vxd_xpaccess.h")
+W95_SECTION = Path("src/kernel/vxd_section.c")
+W95_KMDF = Path("src/kernel/wdmkmdf.c")
+XP_DATA = Path("src/kernel/wdxpdata.h")
+# WkLoaderLookup in vxd_loader.c answers these before win95RefusedImport.
+# RtlWalkFrameChain needs the WDM opt-in and WkSehNarrowed.
+W95_EARLY = {"MmMapVideoDisplay", "MmUnmapVideoDisplay", "RtlWalkFrameChain"}
+# WkLoaderLookup in vxd_loader.c refuses these because it lacks VMCPD ownership.
+W95_REFUSED_FLOAT = {"KeSaveFloatingPointState", "KeRestoreFloatingPointState"}
 W95_EXPORTS = (
     (Path("src/kernel/vxd_hio.c"), "WkIoExports"),
+    (W95_LOADER, "kernelExports"),
     (Path("src/kernel/vxd_obj.c"), "WkObjectExports"),
     (Path("src/kernel/vxd_sched.c"), "WkSchedExports"),
+    (Path("src/kernel/vxd_sync.c"), "WkSyncExports"),
 )
 
 
 def read(path):
     return (ROOT / path).read_text(encoding="ascii")
+
+
+def w95_hal_refusals(loader):
+    loader = re.sub(r"/\*.*?\*/|//[^\n]*", "", loader, flags=re.S)
+    lookup = re.search(r"^PVOID WkLoaderLookup\([^\n]*\)\s*\{(.*?)^\}",
+                       loader, re.M | re.S)
+    names = set()
+    if lookup:
+        # Match literal-name guards for a direct NULL, a ternary that
+        # requires !halModule, or a block with an early HAL refusal.
+        guards = re.findall(
+            r"\bif\s*\(([^;{}]*?)\)\s*"
+            r"(?:return\s+(?:NULL|[^;{}?]*!\s*halModule\b[^;{}?]*"
+            r"\?[^;{}]*:\s*NULL)\s*;"
+            r"|\{\s*if\s*\(\s*halModule\b[^;{}]*?\)\s*return\s+NULL\s*;)",
+            lookup[1])
+        for guard in guards:
+            names.update(re.findall(r'\bsame\s*\(\s*name\s*,\s*"([^"]+)"\s*\)', guard))
+    if not names:
+        raise ValueError("No HAL refusals found in WkLoaderLookup")
+    return names
 
 
 def rows(path):
@@ -73,148 +101,41 @@ def defines(path):
                 yield re.sub(r"@\d+$", "", name)
 
 
-# The two switches passed for the routed image by build_msvc.py.
-WKN51_ROUTE_DEFINES = {"WK51_ROUTE_9X", "WK51_MDL_TRANSLATION"}
-PP_IDENTIFIER = r"[A-Za-z_][A-Za-z_0-9]*"
-PP_INTEGER = re.compile(r"[+-]?\s*(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)(?:u(?:ll?)?|ll?u?)?", re.I)
-
-
-def wkn51_condition(condition, macros):
-    tokens = iter(re.findall(rf"{PP_IDENTIFIER}|&&|\|\||\S", condition))
-    token = next(tokens, None)
-
-    def accept(expected):
-        nonlocal token
-        if token != expected:
-            return False
-        token = next(tokens, None)
-        return True
-
-    def identifier():
-        name = token
-        if name is None or not re.fullmatch(PP_IDENTIFIER, name):
-            raise ValueError(f"Unsupported WKN51 condition: {condition}")
-        accept(name)
-        return name
-
-    def macro_value(name, expanding):
-        replacement = macros.get(name)
-        if replacement is None:
-            return False
-        if name in expanding:
-            raise ValueError(f"Cyclic WKN51 macro alias: {name}")
-        number = PP_INTEGER.fullmatch(replacement)
-        if number:
-            return bool(re.search(r"[1-9a-fA-F]", number[1]))
-        if re.fullmatch(PP_IDENTIFIER, replacement):
-            return macro_value(replacement, expanding | {name})
-        raise ValueError(f"Unsupported WKN51 condition: {condition} (value of {name})")
-
-    def unary():
-        if accept("!"):
-            return not unary()
-        if accept("("):
-            value = disjunction()
-            if accept(")"):
-                return value
-            raise ValueError(f"Unsupported WKN51 condition: {condition}")
-        if accept("defined"):
-            parenthesized = accept("(")
-            name = identifier()
-            if parenthesized and not accept(")"):
-                raise ValueError(f"Unsupported WKN51 condition: {condition}")
-            return name in macros
-        if accept("0"):
-            return False
-        if accept("1"):
-            return True
-        return macro_value(identifier(), set())
-
-    def conjunction():
-        value = unary()
-        while accept("&&"):
-            right = unary()
-            value = value and right
-        return value
-
-    def disjunction():
-        value = conjunction()
-        while accept("||"):
-            right = conjunction()
-            value = value or right
-        return value
-
-    value = disjunction()
-    if token is not None:
-        raise ValueError(f"Unsupported WKN51 condition: {condition}")
-    return value
-
-
-def wkn51_routed_lines(source):
-    macros = dict.fromkeys(WKN51_ROUTE_DEFINES, "1")
-    active = True
-    stack = []
-    for line in source.splitlines():
-        directive = re.match(r"^\s*#\s*([a-z]+)\b(.*)$", line)
-        if directive is None:
-            if active:
-                yield line
-            continue
-
-        command, argument = directive.groups()
-        argument = argument.strip()
-        if command in ("if", "ifdef", "ifndef"):
-            if command == "if":
-                selected = wkn51_condition(argument, macros)
-            else:
-                if not re.fullmatch(PP_IDENTIFIER, argument):
-                    raise ValueError(f"Invalid WKN51 directive: {line.strip()}")
-                selected = (argument in macros) == (command == "ifdef")
-            stack.append((active, selected, False))
-            active = active and selected
-        elif command in ("elif", "else", "endif"):
-            if not stack or (command != "elif" and argument):
-                raise ValueError(f"Invalid WKN51 directive: {line.strip()}")
-            parent, taken, saw_else = stack.pop()
-            if command == "endif":
-                active = parent
-            else:
-                if saw_else:
-                    raise ValueError(f"Unexpected WKN51 directive after #else: {line.strip()}")
-                selected = command == "else" or wkn51_condition(argument, macros)
-                active = parent and not taken and selected
-                stack.append((parent, taken or selected, command == "else"))
-        elif active and command == "define":
-            definition = re.fullmatch(rf"({PP_IDENTIFIER})(.*)", argument)
-            if definition is None:
-                raise ValueError(f"Invalid WKN51 directive: {line.strip()}")
-            name, replacement = definition.groups()
-            # A function-like definition still counts for defined(NAME).
-            macros[name] = None if replacement.startswith("(") else replacement.strip()
-        elif active and command == "undef":
-            if not re.fullmatch(PP_IDENTIFIER, argument):
-                raise ValueError(f"Invalid WKN51 directive: {line.strip()}")
-            macros.pop(argument, None)
-    if stack:
-        raise ValueError("Unclosed WKN51 conditional")
-
-
-def wkn51_table_names(source, table):
-    source = re.sub(r"\\\r?\n", "", source)
+def table_names(path, table, sentinel, data=False):
+    source = read(path).replace("\\\n", "")
     source = re.sub(r"""/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""",
-                    lambda match: " " if match[0].startswith("/") else match[0],
-                    source, flags=re.S)
-    source = "\n".join(wkn51_routed_lines(source))
-    body = re.search(rf"\b{table}\s*\[\s*\]\s*=\s*\{{(.*?)\}}\s*;", source, re.S)
+                    lambda match: " " + "\n" * match[0].count("\n")
+                    if match[0].startswith("/") else match[0], source, flags=re.S)
+    body = re.search(rf"\b{table}\[\] = \{{(.*?)\}};", source, re.S)
     if body is None:
-        raise ValueError(f"Missing {table}")
-    return set(re.findall(r'\bE\s*\(\s*"([^"]+)"\s*,', body[1]))
+        raise ValueError(f"Missing {table} in {path}")
+    if re.search(r"^\s*#", body[1], re.M):
+        raise ValueError(f"Preprocessor directive in {table} in {path}")
+    entries = body[1]
+    if sentinel:
+        entries, end, tail = entries.partition(sentinel)
+        if not end or tail.strip():
+            raise ValueError(f"Invalid terminator for {table} in {path}")
+    cast = r"(?:\(PVOID\)\s*|\(void \*\)\s*(?:&\s*)?)"
+    if data:
+        cast = r"(?:\(PVOID\)\s*)?(?:&\s*)?"
+    entry = re.compile(rf'\{{\s*"([A-Za-z_]\w*)"\s*,\s*{cast}[A-Za-z_]\w*\s*\}}\s*,')
+    names = entry.findall(entries)
+    if len(names) != len(re.findall(r'\{\s*"', entries)) or entry.sub("", entries).strip():
+        raise ValueError(f"Unrecognized entry in {table} in {path}")
+    if not names:
+        raise ValueError(f"Empty {table} in {path}")
+    if len(set(names)) != len(names):
+        raise ValueError(f"Duplicate entry in {table} in {path}")
+    return set(names)
 
 
 def build():
     names = {}
-    covered = {}
-    inputs = {BINDINGS, XP, ADOPT, WDM600, WKW120_LIST, WDM600_TABLE, WDM600_SUPPLEMENT, WKN6_USBD, HOST, CNG_DEF, *DEFS}
+    # Older hosts have no native ndis.sys provider for these images.
+    covered = {"ndis.sys": (1 << len(PROFILES)) - 1}
+    inputs = {BINDINGS, XP, WDM600, WKW120_LIST, WDM600_TABLE,
+              W95_ACCESS, W95_SECTION, W95_KMDF, XP_DATA, HOST, CNG_DEF, *DEFS}
 
     def put(profiles, mod, name, code, priority):
         columns = names.setdefault((mod, name), {})
@@ -225,10 +146,7 @@ def build():
 
     old = PROFILES[:4]
     pre98 = PROFILES[:6]
-    fe_supplements = {"ndis50": "ndis.sys", "ntoskrnl-ndis50": "ntoskrnl.exe",
-                      "hal-ndis50": "hal.dll"}
     for path in sorted((ROOT / SYSTEMS).glob("*/*.exp")):
-        inputs.add(path.relative_to(ROOT))
         profile = {"w98fe": "w98", "w98se": "w98se", "me": "me",
                    "w2k-sp4": "w2k", "xp-x86": "xp"}.get(path.parent.name)
         if profile is None:
@@ -238,12 +156,11 @@ def build():
         if profile == "xp" and path.stem not in ("ndis", "usbd"):
             continue
         stem = path.stem
-        supplement = profile == "w98" and stem in fe_supplements
-        mod = fe_supplements[stem] if supplement else {
-            "ntoskrnl": "ntoskrnl.exe", "hal": "hal.dll", "ntkern": "ntkern.vxd"
-        }.get(stem, stem + ".sys")
+        inputs.add(path.relative_to(ROOT))
+        mod = {"ntoskrnl": "ntoskrnl.exe", "hal": "hal.dll",
+               "ntkern": "ntkern.vxd"}.get(stem, stem + ".sys")
         for name in path.read_text(encoding="ascii").split():
-            put((profile,), mod, name, "S" if supplement else "N", 35 if supplement else 40)
+            put((profile,), mod, name, "N", 40)
 
     for row in rows(XP):
         mod = {"hal.lib": "hal.dll", "ntoskrnl.lib": "ntoskrnl.exe"}[row["library"]]
@@ -252,8 +169,7 @@ def build():
             put((profile,), mod, row["name"], code, 30 if code != "M" else 0)
         put(("xp",), mod, row["name"], "N", 30)
 
-    # _chkstk: XP has none, but route A serves it on NT 3.1 to 4.0 (record 0122,
-    # section 5.1), so the surface rows above do not name it.
+    # XP has no _chkstk export to put in the surface above. WDMHOST supplies it.
     inputs.add(HKERNEL)
     put(old, "ntoskrnl.exe", "_chkstk", "W", 30)
 
@@ -261,38 +177,17 @@ def build():
                     if name and not name.startswith("#"))
     for name in wdm600:
         put(PROFILES[6:9], "ntoskrnl.exe", name, "V", 20)
-    # WINWDM.386 binds Wk600Exports on 95 with the option, its 9x-only block
-    # included. Record 0083 sections 10 and 11 give their names a 95 cell
-    # (earlier 6.00 names keep theirs); a name must be in the table to get one.
-    # Phase 1 also adds two names to 95's own stage-2 tables.
+    # The record 0083 additions must be in Wk600Exports. Keep their
+    # WDM 6.00 option cells ahead of the 95 stage-table fill below.
     table600 = read(WDM600_TABLE).split("Wk600Exports[] = {", 1)[1].split("{ 0, 0 }", 1)[0]
     vmm_table = set(re.findall(r'\{ "([^"]+)", (?:\(PVOID\)|&\w+)', table600))
     for name in wkw120list.SECTION10_600 + wkw120list.SECTION11_600:
         if name not in vmm_table:
             raise ValueError("record 0083 name missing from Wk600Exports: " + name)
         put(PROFILES[4:6], "ntoskrnl.exe", name, "V", 20)
+    # Phase 1 adds two names to 95's own stage-2 tables.
     for name in ("IoUnregisterPlugPlayNotificationEx", "ObDereferenceObjectDeferDelete"):
         put(PROFILES[4:6], "ntoskrnl.exe", name, "V", 20)
-    # The table WKN6.SYS binds itself (rule I9): Wk600Exports and the NT
-    # backend's supplement, not the WKW120.SYS tier list above. The block
-    # gated to the 9x builds is not in WKN6.SYS.
-    table600 = re.sub(r"^#if defined\(WK_VMM\).*?^#endif\n", "", table600,
-                      flags=re.MULTILINE | re.DOTALL)
-    supplement = read(WDM600_SUPPLEMENT).split("Wk600NtLookupSupplement(const char *name)", 1)[1]
-    supplement = supplement.split("{ NULL, NULL }", 1)[0]
-    wkn6_table = set(re.findall(r'\{ "([^"]+)", \(PVOID\)', table600))
-    wkn6_table |= set(re.findall(r'\{ "([^"]+)", &\w+', table600))
-    wkn6_table |= set(re.findall(r'\{ "([^"]+)", \(PVOID\)', supplement))
-    if not wkn6_table:
-        raise ValueError("WDM 6.00 table not found")
-    if wkn6_table & set(wkw120list.NINEX_ONLY_600):
-        raise ValueError("a 9x-only WDM 6.00 name is outside the table's 9x block")
-    # The Windows 7 usbd.sys names WKN6.SYS answers itself (WkN6UsbdOwn).
-    usbd_own = read(WKN6_USBD).split("PVOID WkN6UsbdOwn(const char *name)\n{", 1)[1]
-    usbd_own = usbd_own.split("own[] = {", 1)[1].split("};", 1)[0]
-    wkn6_usbd = re.findall(r'\{ "([^"]+)", \(PVOID\)', usbd_own)
-    if not wkn6_usbd:
-        raise ValueError("WkN6UsbdOwn table not found")
     host = read(HOST)
     table = host.split("WhWdm600Exports[] = {", 1)[1].split("{ NULL, NULL }", 1)[0]
     host_names = re.findall(r'\bE\("([^"]+)"', table)
@@ -312,8 +207,15 @@ def build():
     inputs.add(HKERNEL2)
     fallback3 = read(HKERNEL2).split("WhKernelFallback3[] = {", 1)[1].split("{ NULL, NULL }", 1)[0]
     default_names = set(re.findall(r'\bE\("([^"]+)"', fallback3))
+    # The NT 4.0 6.00 forms report a failed operation. They do not fill
+    # the held default and XP tiers in the step 13 inventory.
+    reason_callbacks = table_names(WDM600_TABLE, "Wk95ReasonExports", "{ NULL, NULL }")
+    if not reason_callbacks.issubset(host_names):
+        raise ValueError("Windows 95 reason callback names do not match the NT host table")
     for name in host_names:
-        if name == "ExSetResourceOwnerPointerEx":
+        if name in reason_callbacks:
+            put(("nt4",), "ntoskrnl.exe", name, "V", 51)
+        elif name == "ExSetResourceOwnerPointerEx":
             # NT 3.50 and 3.51 own their resources but have no native setter.
             put(("nt31", "nt4"), "ntoskrnl.exe", name, "V", 20)
         elif name in default_names:
@@ -321,21 +223,15 @@ def build():
         else:
             put(old, "ntoskrnl.exe", name, "V", 20)
 
-    for path, mod, profiles, code, priority in zip(
-            DEFS, ("ndis.sys", "ndis.sys", "usbd.sys", "ks.sys",
-                   "portcls.sys", "portcls.sys", "stream.sys"),
-            (pre98, pre98, pre98, pre98, old, pre98[4:], pre98),
-            ("D", "X", "K", "K", "K", "K", "K"), (22, 21, 20, 20, 20, 20, 20)):
+    for path, mod, profiles in zip(
+            DEFS, ("usbd.sys", "ks.sys", "portcls.sys", "portcls.sys", "stream.sys"),
+            (pre98, pre98, old, pre98[4:], pre98)):
         for name in defines(path):
-            put(profiles, mod, name, code, priority)
-    # Route A Setup installs these exports as RDCCNG.SYS. The INF and
-    # miniport still refer to the import module cng.sys.
+            put(profiles, mod, name, "K", 20)
+    # RDCCNG.SYS is installed on these profiles only with the WDM 6.00 level.
     for name in defines(CNG_DEF):
         if name.startswith("BCrypt"):
-            put(pre98, "cng.sys", name, "G", 20)
-    for row in rows(ADOPT):
-        if row["WKNDIS.SYS"] == "supplied":
-            put(("w98se", "me", "w2k"), row["Module"].lower(), row["Name"], "A", 20)
+            put(("nt4", "w95", "w95osr2"), "cng.sys", name, "V", 20)
 
     for row in rows(BINDINGS):
         if row["surface"] == "466":
@@ -358,15 +254,76 @@ def build():
     for name in wkw120list.XP_9X_RTL_VERSION:
         put(PROFILES[6:9], "ntoskrnl.exe", name, "O", 55)
 
-    # Fill gaps in cataloged kernel imports from the 95 stage-2 tables.
-    # The measured bindings retain priority over a source-table entry.
+    # Fill gaps in cataloged kernel and HAL imports from the shared 95
+    # loader tables. Measured bindings retain priority.
     kernel = "ntoskrnl.exe"
+    loader = read(W95_LOADER)
+    hal_refused = w95_hal_refusals(loader)
     for path, table in W95_EXPORTS:
         inputs.add(path)
-        body = read(path).split(f"const WK_EXPORT {table}[] = {{", 1)[1].split("};", 1)[0]
-        for name in re.findall(r'\{ "([^"]+)",', body):
+        body = re.search(rf"\bconst (?:WK_)?EXPORT {table}\[\] = \{{(.*?)\}};",
+                         read(path), re.S)
+        if body is None:
+            raise ValueError(f"Missing {table} in {path}")
+        for name in re.findall(r'\{ "([^"]+)",', body[1]):
             if (kernel, name) in names:
                 put(PROFILES[4:6], kernel, name, "W", 10)
+            if name not in hal_refused and ("hal.dll", name) in names:
+                put(PROFILES[4:6], "hal.dll", name, "W", 10)
+
+    # Fill the remaining 95 gaps from Wk600Exports, including its 9x
+    # block (vxd_lookup.c, WkLoaderLookupWdm). Existing stage-table cells
+    # and the record 0083 option cells above take priority.
+    for name in vmm_table:
+        put(PROFILES[4:6], kernel, name, "V", 5)
+    file_names = table_names(W95_LOADER, "Wk95FileExports", "{ NULL, NULL }")
+    for name in reason_callbacks | file_names:
+        put(PROFILES[4:6], kernel, name, "V", 51)
+
+    # The section table precedes the refusal and supplies even names
+    # that have no catalog cell yet (ZwCreateSection).
+    section_names = table_names(W95_SECTION, "WkSectionExports", "{ NULL, NULL }")
+    for name in section_names:
+        put(PROFILES[4:6], kernel, name, "W", 0)
+    allowed_early = W95_EARLY | section_names
+    early = loader.split("static PVOID win95AddressLimit(", 1)[1]
+    early = early.split("if (win95RefusedImport(name))", 1)[0]
+    early = re.sub(r'/\*.*?\*/', '', early, flags=re.S)
+    earlier_names = set(re.findall(r'\bsame\(name, "([A-Za-z_]\w*)"', early + read(XP_DATA)))
+    earlier_names |= table_names(W95_KMDF, "WkKmdfExports", "{ NULL, NULL }", data=True)
+    earlier_names |= table_names(WDM600_TABLE, "Wk600VersionExports", "{ NULL, NULL }")
+
+    # The refusal precedes the remaining WDM and stage tables.
+    refused = loader.split("static BOOLEAN win95RefusedImport(", 1)[1]
+    refused = refused.split("refused[] = {", 1)[1].split("};", 1)[0]
+    refused_names = set(re.findall(r'"([A-Za-z_]\w*)"', refused))
+    if not refused_names:
+        raise ValueError("Empty win95RefusedImport refused table")
+    refused_names |= W95_REFUSED_FLOAT
+    unexpected = (refused_names & earlier_names) - allowed_early
+    if unexpected:
+        raise ValueError("Windows 95 refusal overlaps an earlier lookup: " + ", ".join(sorted(unexpected)))
+    for name in refused_names - allowed_early:
+        put(PROFILES[4:6], kernel, name, "M", 60)
+
+    # Runtime prerequisites in WkLoaderLookup and its callees.
+    conditions95 = {
+        "ExfInterlockedCompareExchange64": "conditional on a CPU with CMPXCHG8B",
+        "MmBadPointer": "WDM 6.00 level and a successful address reservation",
+        "RtlWalkFrameChain": "WDM 6.00 option and the narrowed SEH setup",
+        "PsGetVersion": "conditional on a validated Windows 95 kernel version resource or a WDM version profile",
+        "RtlGetVersion": "conditional on Windows 95 version facts or a WDM version profile",
+        "RtlVerifyVersionInfo": "conditional on Windows 95 version facts or a WDM version profile",
+        "ExRaiseStatus": "conditional on initialized SEH",
+        "ExRaiseAccessViolation": "WDM opt-in and initialized SEH",
+        "ExRaiseDatatypeMisalignment": "WDM opt-in and initialized SEH",
+        "HalAllocateCrashDumpRegisters": "WDM opt-in and a ready crash-dump DMA map",
+    }
+    for name in table_names(W95_ACCESS, "ownedAccessExports", "{ NULL, NULL }"):
+        conditions95[name] = "WDM opt-in and the narrowed SEH setup"
+    for name in conditions95:
+        put(PROFILES[4:6], "hal.dll" if name == "HalAllocateCrashDumpRegisters" else kernel,
+            name, "C", 70)
 
     # The 98 supplement publishes these extra forms when their native
     # prerequisites are available. Scoped and grouped forms have other rules.
@@ -382,34 +339,6 @@ def build():
                     names.get(pair, {}).get(profile, (0, "-"))[1] == "N" for pair in required):
                 put((profile,), mod, name, "W", 10)
 
-    # The NDIS 5.1 stubs' own names (record 0044, section 3.2.1), for an
-    # image the stubs load: the kernel table where the system lacks a name
-    # (it is bound after the system's own), and the routed supplement's
-    # names marked for Me, which only 98 SE lacks. They fill only a missing
-    # or held cell: a name the system or the WDM supplement gives keeps it.
-    # The names marked se are the ones 98 SE has and Me lacks.
-    inputs.add(WKN51)
-    stub = read(WKN51)
-    supplement = "".join(stub.split(table + "[] = {", 1)[1].split("};", 1)[0]
-                         for table in ("Wk51Supplement", "Wk51SeSupplement"))
-    for profiles, mod, found in (
-            (("w98se", "me", "w2k"), "ntoskrnl.exe", re.findall(r'\bK\("([^"]+)"', stub)),
-            (("w98se", "me"), "ntoskrnl.exe", re.findall(r'\bR\("([^"]+)"', stub)),
-            (("w98se", "me"), "hal.dll", re.findall(r'\bH\("([^"]+)"', stub)),
-            (("w98se",), "ndis.sys", re.findall(r'/\*\s*me\s*\*/\s*E\("([^"]+)"', supplement)),
-            # The FDDI filter library, which only Me lacks (record 0044, 3.3.4).
-            (("me",), "ndis.sys", re.findall(r'/\*\s*se\s*\*/\s*E\("([^"]+)"', supplement))):
-        for name in found:
-            cells = names.get((mod, name), {})
-            put(tuple(p for p in profiles if cells.get(p, (0, "-"))[1] in "-M"), mod, name, "A", 55)
-
-    # The 98 SE stub resolves ndis.sys imports through Wk51Overrides even
-    # if system NDIS lacks the export. WKN50F.SYS uses its own export list.
-    for name in wkn51_table_names(stub, "Wk51Overrides"):
-        cells = names.get(("ndis.sys", name), {})
-        put(tuple(p for p in ("w98se",) if cells.get(p, (0, "-"))[1] in ("-", "M")),
-            "ndis.sys", name, "A", 55)
-
     modules = sorted(covered)
     yield "/*"
     yield " * Copyright (c) 2026 Retro Driver Consortium."
@@ -423,9 +352,7 @@ def build():
     yield '#include "infconv_core.h"'
     yield "/* Columns: " + " ".join(PROFILES) + "."
     yield " * N native, W WinWDM, M missing, - no name entry."
-    yield " * Options: O approximate WDM 1.20, V WDM 6.00, C conditional,"
-    yield " * D NDIS, X NDIS 6, A NDIS 5.1 adopt, S 98 FE stub, K class module,"
-    yield " * G RDCCNG.SYS (Route A NDIS 6.20)."
+    yield " * Options: O approximate WDM 1.20, V WDM 6.00, C conditional, K class module."
     yield " */"
     yield "static const InfConvModule InfNameModules[] = {"
     for mod in modules:
@@ -436,19 +363,9 @@ def build():
         codes = "".join(columns.get(profile, (0, "-"))[1] for profile in PROFILES)
         yield f'    {{ {modules.index(mod)}, "{name}", "{codes}" }},'
     yield "};"
-    yield "/* The ntoskrnl.exe names of WKN6.SYS's WDM 6.00 table (kernel/wdm600.c"
-    yield " * Wk600Exports and w120/wk600nt.c's supplement), which it binds on 2000,"
-    yield " * XP and Server 2003 (/WKN6, rule I9). */"
-    yield "static const char *const InfWdm600Names[] = {"
-    for name in sorted(wkn6_table, key=lambda n: n.encode("ascii")):
-        yield f'    "{name}",'
-    yield "};"
-    yield "/* The usbd.sys names WKN6.SYS answers itself beside the system's"
-    yield " * USBD.SYS (ndis/wkn6usbd.c WkN6UsbdOwn, rule I9). */"
-    yield "static const char *const InfWkn6UsbdNames[] = {"
-    for name in wkn6_usbd:
-        yield f'    "{name}",'
-    yield "    NULL"
+    yield "static const struct { const char *name, *condition; } InfWin95Conditions[] = {"
+    for name, condition in sorted(conditions95.items()):
+        yield f'    {{ "{name}", "{condition}" }},'
     yield "};"
     yield "#endif"
 

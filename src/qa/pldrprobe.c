@@ -28,8 +28,8 @@
  *    docs/gap-analysis/wdm9x.csv), and the address each was bound to;
  *  - _PELDR_AddExportTable of a table of one new name under each of
  *    ntoskrnl.exe (WkProbeName), hal.dll (KeFlushWriteBuffer, which the
- *    three systems register under ntoskrnl.exe only) and ndis.sys
- *    (WkProbeNdisName), and of a table of a name the system has (IofCallDriver
+ *    three systems register under ntoskrnl.exe only) and sample.sys
+ *    (WkProbeSampleName), and of a table of a name the system has (IofCallDriver
  *    under ntoskrnl.exe, KeQueryPerformanceCounter under hal.dll, each a
  *    forwarder to the system's routine) with a second new name;
  *  - _PELDR_LoadModule of WKPRBIMP.SYS, which imports the three new names
@@ -40,12 +40,8 @@
  *    WKPRBIMP.SYS refused or not, WKPRBSYS.SYS bound to the same addresses
  *    as before or not;
  *  - _PELDR_GetModuleHandle of the WDM drivers the three bases carry in
- *    SYSTEM32\DRIVERS (the USB stack's, PCI.SYS where one exists, the HID,
- *    streaming, audio and WMI ones) and of ndis.sys, with one ndis.sys name
- *    (NdisAllocateMemory) looked up: whether drivers NTKERN.VXD loads are
- *    loaded yet at each point.
- * The rig puts both test images in the Windows SYSTEM folder, C:\WINDOWS
- * on the three bases.
+ *    SYSTEM32\DRIVERS, including the USB, HID, audio and WMI drivers.
+ * The rig puts both test images in the Windows SYSTEM folder.
  *
  * The services are cdecl with their arguments on the stack (Windows 98
  * DDK, inc/win98/VXDLDR.H: service numbers 7, 8, 0Ah, 0Bh, 0Ch, 0Dh and 0Eh
@@ -138,10 +134,10 @@ static __declspec(naked) void halForward(void) { __asm { jmp dword ptr [halRouti
 /* The test names WKPRBIMP.SYS calls, each its own magic value. */
 #define MAGIC_NT 0x57500001UL
 #define MAGIC_HAL 0x57500002UL
-#define MAGIC_NDIS 0x57500003UL
+#define MAGIC_SAMPLE 0x57500003UL
 static ULONG WK_CDECL probeNt(void) { return MAGIC_NT; }
 static ULONG WK_CDECL probeHal(void) { return MAGIC_HAL; }
-static ULONG WK_CDECL probeNdis(void) { return MAGIC_NDIS; }
+static ULONG WK_CDECL probeSample(void) { return MAGIC_SAMPLE; }
 /* The second new name of each duplicate table: never called, only listed. */
 static ULONG newMarks[2];
 
@@ -288,14 +284,14 @@ static void testNames(const char *when)
 {
     ULONG got[8];
     static const char *const what[5] = {
-        "ntoskrnl.exe WkProbeName", "hal.dll KeFlushWriteBuffer", "ndis.sys WkProbeNdisName",
+        "ntoskrnl.exe WkProbeName", "hal.dll KeFlushWriteBuffer", "sample.sys WkProbeSampleName",
         "ntoskrnl.exe IofCallDriver", "hal.dll KeQueryPerformanceCounter"
     };
     ULONG test[5], system[5], i;
     long rc = loadRun(impImage, when, got, 8);
     test[0] = (ULONG)probeNt;
     test[1] = (ULONG)probeHal;
-    test[2] = (ULONG)probeNdis;
+    test[2] = (ULONG)probeSample;
     test[3] = (ULONG)ntForward;
     test[4] = (ULONG)halForward;
     system[0] = system[1] = system[2] = 0;
@@ -326,9 +322,9 @@ static void testNames(const char *when)
         text(" KeFlushWriteBuffer ");
         hex(got[6]);
         text(got[6] == MAGIC_HAL ? " magic" : " not-magic");
-        text(" WkProbeNdisName ");
+        text(" WkProbeSampleName ");
         hex(got[7]);
-        text(got[7] == MAGIC_NDIS ? " magic" : " not-magic");
+        text(got[7] == MAGIC_SAMPLE ? " magic" : " not-magic");
         eol();
     }
 }
@@ -341,9 +337,9 @@ static const USHORT ord1[1] = { 0 }, ord2[2] = { 0, 1 };
 static void registration(void)
 {
     ULONG before[9], after[9];
-    ULONG tNt = 0, tHal = 0, tNdis = 0, dNt = 0, dHal = 0;
-    const char *nNt[1], *nHal[1], *nNdis[1], *dupNt[2], *dupHal[2];
-    void *aNt[1], *aHal[1], *aNdis[1], *aDupNt[2], *aDupHal[2];
+    ULONG tNt = 0, tHal = 0, tSample = 0, dNt = 0, dHal = 0;
+    const char *nNt[1], *nHal[1], *nSample[1], *dupNt[2], *dupHal[2];
+    void *aNt[1], *aHal[1], *aSample[1], *aDupNt[2], *aDupHal[2];
     systemNames("before", before, 0);
     ntRoutine = before[0];
     halRoutine = before[8];
@@ -351,11 +347,11 @@ static void registration(void)
     aNt[0] = (void *)probeNt;
     nHal[0] = "KeFlushWriteBuffer";
     aHal[0] = (void *)probeHal;
-    nNdis[0] = "WkProbeNdisName";
-    aNdis[0] = (void *)probeNdis;
+    nSample[0] = "WkProbeSampleName";
+    aSample[0] = (void *)probeSample;
     add(&tNt, "ntoskrnl.exe", "WkProbeName", 1, nNt, ord1, aNt);
     add(&tHal, "hal.dll", "KeFlushWriteBuffer", 1, nHal, ord1, aHal);
-    add(&tNdis, "ndis.sys", "WkProbeNdisName", 1, nNdis, ord1, aNdis);
+    add(&tSample, "sample.sys", "WkProbeSampleName", 1, nSample, ord1, aSample);
     if (ntRoutine) {
         dupNt[0] = "IofCallDriver";
         dupNt[1] = "WkProbeName2";
@@ -378,7 +374,7 @@ static void registration(void)
     testNames("after-add");
     removeTable(tNt, "ntoskrnl.exe", "WkProbeName");
     removeTable(tHal, "hal.dll", "KeFlushWriteBuffer");
-    removeTable(tNdis, "ndis.sys", "WkProbeNdisName");
+    removeTable(tSample, "sample.sys", "WkProbeSampleName");
     if (dNt) removeTable(dNt, "ntoskrnl.exe", "duplicate");
     if (dHal) removeTable(dHal, "hal.dll", "duplicate");
     testNames("after-remove");
@@ -397,10 +393,8 @@ static const char *const drivers[] = {
 
 static void loaded(void)
 {
-    ULONG i, ndis;
+    ULONG i;
     for (i = 0; i < sizeof(drivers) / sizeof(drivers[0]); ++i) module(drivers[i]);
-    ndis = module("ndis.sys");
-    lookup(ndis, "ndis.sys", "NdisAllocateMemory", "ndis");
 }
 
 void WK_CDECL WkPeldrProbe(ULONG phase)

@@ -1,9 +1,7 @@
 """Collects what the guest readings take from this repository's whole build into
 one folder with a manifest, as rdc-usb-windows's scripts/build-rc.ps1 does for
 its own packages. Run it after build_msvc.py has made every group (the w32
-group makes the programs and the INFs) and after build_gui.py --ndis has
-staged NT3's NDIS files (w32 runs build_gui.py without --ndis, which removes
-them):
+group makes the programs and the INFs):
 
     python collect_rc.py [--src DIR] [--build DIR] [--out DIR] [--medium NAME=FILE ...]
 
@@ -14,21 +12,19 @@ wrote to (default: <src>/build); --out is made again each run (default:
 collected.
 
 What it takes: each upper-case-named .SYS, .386, .EXE, .DLL, .DRV, .INF and .TXT file
-of the build folder, and of its NT3, WIN95, DESKTOP, kitload and fsdiag folders
+of the build folder, and of its NT3, NT3/host, WIN95, kitload and fsdiag folders
 (the compiler's intermediate files, the link maps and the host tests, which
 have lower-case names, are left out), written flat for the top folder and by
 folder name for the others, so that a name is looked up by file name in
-either; and <src>/ndis/wkndis95.inf as WKNDIS95.INF, the Windows 95 NDIS INF,
-which no build group copies. DESKTOP is optional: make package makes it
-with ANSI NSIS on Linux; when absent, one line says it was not collected.
-When DESKTOP/SETUP.EXE or any route 0150 image is collected, all three route
-images must match the build receipts and are collected at their build-relative
-paths. Desktop Setup must also embed the same images.
+either. The optional level Setups under setup/ come from make package;
+when absent, one line says so. When a level Setup or any route 0150 image
+is collected, both route images must match the build receipts and are
+collected at their build-relative paths. Each level Setup must also
+embed the route images used by that level.
 
 It stops with exit 1, before it writes anything, when a file of this list is not
 there: WDMHOST.SYS, WINWDM.SYS and WINWDM.386; kitload/WINWDM.386 and
-fsdiag/WINWDM.386; HOSTCTL.EXE, LOADTEST.EXE and GATETEST.EXE; WKNDIS.SYS,
-WKNDIS3.SYS, WKNDIS31.SYS, WKNDIS95.SYS and RDCN95.SYS with NT3/OEMSETUP.INF; WKBUS.INF,
+fsdiag/WINWDM.386; HOSTCTL.EXE, LOADTEST.EXE and GATETEST.EXE; WKBUS.INF,
 WKFILT.INF and WKSTRM.INF, and RUN-LEVEL.TXT, RUN-NOTIFY.TXT and
 RUN-NOTIFY31.TXT. A file is never a stand-in for another. Every other file
 taken is whatever the build made.
@@ -56,10 +52,11 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from route0150 import IMAGES as ROUTE_IMAGES, check_desktop, release_images
+from route0150 import IMAGES as ROUTE_IMAGES, SETUP_LEVELS, check_setups, release_images
 
 TAKEN = ('.sys', '.386', '.exe', '.dll', '.drv', '.inf', '.txt')
-FOLDERS = ('NT3', 'WIN95', 'DESKTOP', 'kitload', 'fsdiag')
+FOLDERS = ('NT3', 'NT3/host', 'WIN95', 'kitload', 'fsdiag')
+LEVEL_SETUPS = tuple(f"setup/{level}/SETUP.EXE" for level in SETUP_LEVELS)
 MANIFEST = 'MANIFEST.TXT'
 MEDIUM_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}')
 # Names Windows reads as devices, with or without an extension.
@@ -70,12 +67,9 @@ DEVICES = set(['con', 'prn', 'aux', 'nul', 'conin$', 'conout$'] + ['com%d' % i f
 REQUIRED = [
     'WDMHOST.SYS', 'WINWDM.SYS', 'WINWDM.386', 'kitload/WINWDM.386', 'fsdiag/WINWDM.386',
     'HOSTCTL.EXE', 'LOADTEST.EXE', 'GATETEST.EXE',
-    'WKNDIS.SYS', 'WKNDIS3.SYS', 'WKNDIS31.SYS', 'WKNDIS95.SYS', 'RDCN95.SYS', 'NT3/OEMSETUP.INF',
     'WKBUS.INF', 'WKFILT.INF', 'WKSTRM.INF',
     'RUN-LEVEL.TXT', 'RUN-NOTIFY.TXT', 'RUN-NOTIFY31.TXT',
 ]
-# A tracked source copied under another name: (name in the folder, path under src).
-FROM_SRC = [('WKNDIS95.INF', 'ndis/wkndis95.inf')]
 
 
 def taken(name):
@@ -125,36 +119,34 @@ def plan(build):
             p = os.path.join(d, name)
             if os.path.isfile(p) and taken(name):
                 out.append((folder + '/' + name, p))
+    for name in LEVEL_SETUPS:
+        p = os.path.join(build, name)
+        if os.path.isfile(p):
+            out.append((name, p))
     return out
 
 
-def missing(build, src):
-    lack = [r for r in REQUIRED if not os.path.isfile(os.path.join(build, *r.split('/')))]
-    lack += [n for n, r in FROM_SRC if not os.path.isfile(os.path.join(src, *r.split('/')))]
-    return lack
+def missing(build):
+    return [r for r in REQUIRED if not os.path.isfile(os.path.join(build, *r.split('/')))]
 
 
-def collect(src, build, out, media):
-    src = os.path.abspath(src)
+def collect(build, out, media):
     build = os.path.abspath(build)
     out = os.path.abspath(out)
-    lack = missing(build, src)
+    lack = missing(build)
     if lack:
         raise SystemExit('collect_rc: not built: ' + ', '.join(lack))
-    # The tracked source is the one copy of a name it supplies.
-    own = set(n.lower() for n, _ in FROM_SRC)
-    pairs = [(n, p) for n, p in plan(build) if n.lower() not in own and n not in ROUTE_IMAGES]
-    desktop = any(n == "DESKTOP/SETUP.EXE" for n, _ in pairs)
-    if desktop or any(os.path.exists(os.path.join(build, name)) for name in ROUTE_IMAGES):
+    pairs = [(n, p) for n, p in plan(build) if n not in ROUTE_IMAGES]
+    setups = sorted(n for n, _ in pairs if n in LEVEL_SETUPS)
+    if setups or any(os.path.exists(os.path.join(build, name)) for name in ROUTE_IMAGES):
         try:
-            if desktop:
-                check_desktop(build)
+            if setups:
+                check_setups(build, setups)
             else:
                 release_images(build)
         except (OSError, ValueError) as error:
             raise SystemExit("collect_rc: " + str(error)) from error
         pairs += [(n, os.path.join(build, n)) for n in ROUTE_IMAGES]
-    pairs += [(n, os.path.join(src, *r.split('/'))) for n, r in FROM_SRC]
     # A medium may not take the name of a file, of a folder of files, or of the manifest.
     taken_names = set(n.lower() for n, _ in pairs) | set([MANIFEST.lower()])
     taken_names |= set(n.split('/')[0].lower() for n, _ in pairs)
@@ -216,9 +208,9 @@ def main(argv=None):
         if not sep:
             raise SystemExit('collect_rc: --medium wants NAME=FILE: %s' % m)
         media.append((name, path))
-    n = collect(a.src, build, out, media)
-    if not os.path.isdir(os.path.join(build, 'DESKTOP')):
-        print('collect_rc: DESKTOP was not collected; make package makes it (ANSI NSIS, on Linux)')
+    n = collect(build, out, media)
+    if not any(os.path.isfile(os.path.join(build, name)) for name in LEVEL_SETUPS):
+        print('collect_rc: level Setups were not collected; make package builds them (ANSI NSIS, on Linux)')
     print('collect_rc: %s holds %d files; manifest %s' % (out, n, os.path.join(out, MANIFEST)))
     return 0
 

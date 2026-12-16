@@ -1,2 +1,2 @@
 <!-- note to task 6.25 -->
-  Read in v1.3 (maintainers' request; record 0117, section 9.5): the Server 2003 SP2 x86 Setup readings of the WPA child's NDIS 6.20 component on the XP x86 row, with the own x86 KMDF pair placed by hand. The emulated RTL8157 reading (the Realtek Windows 7 x86 package converted for the Server 2003 x86 `/WKN6` target behind the usb-rtl8157 QEMU model: Setup, binding, DHCP and pings, the refused removal while bound, device removal and cleanup) passed. The real TP-Link Archer T2UB Nano was read on Server 2003 SP2 x86 with a hand-made INF; a real-T2UB reading through the converter is not claimed.
+  The networking follow-up was superseded when networking was removed (record 0172).

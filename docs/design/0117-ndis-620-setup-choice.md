@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Question 900 is answered by the maintainers. Questions 901 to 908 are decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick. The blanket decision covers the record once an independent review agrees (`AGENTS.md`, "How work is done"). User-visible strings are drafts. It carries out record [0085](0085-ndis-620-miniports.md)'s Setup box (questions 730 and 735) for route A (records 0085 and [0112](0112-pci-ndis6-miniports-route-a.md)), and records the XP SP3 x86 Setup implementation of route C (record 0089, section 3a). The implementation choices in section 9 were taken on the recommended option while the maintainers were away. The clean-guest readings and release decision remain open (section 12). Server 2003 x86 and the rows taken by Windows version and bitness alone, any service pack, are the maintainers' request (section 9.5).
+**Status:** proposed. Question 900 is answered by the maintainers. Questions 901 to 908 are decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick. The blanket decision covers the record once an independent review agrees (`AGENTS.md`, "How work is done"). User-visible strings are drafts. It carries out record [0085](0085-ndis-620-miniports.md)'s Setup box (questions 730 and 735) for route A (records 0085 and [0112](0112-pci-ndis6-miniports-route-a.md)), and records the XP SP3 x86 Setup implementation of route C (record 0089, section 3a). The implementation choices in section 9 were taken on the recommended option while the maintainers were away. The clean-guest readings and release decision remain open (section 12). Server 2003 x86 and the rows taken by Windows version and bitness alone, any service pack, are the maintainers' request (section 9.5). Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 **Roadmap:** tasks 6.25 and 6.25-R, numbered for this record; their lines are written into the release 2 roadmap once task 6.24, numbered for another branch, is there, since the list check fails a number missing from a phase.
 
@@ -403,9 +403,8 @@ matching architecture-specific `WDFLDR.SYS` and `WDF01000.SYS` in
 KMDF 1.x the own loader (record [0101](0101-own-kmdf-framework.md)) reads
 `Service` under `HKLM\SYSTEM\CurrentControlSet\Control\WkWdf\Kmdf\KmdfLibrary\Versions\1`.
 If the value is absent, it uses `WkWdf01000`. The native `ZwLoadDriver`
-call needs the service registered even when both files are present. The
-[NDIS guide](../using/ndis.md#ndis-620-drivers-on-windows-2000-xp-and-server-2003) gives the
-demand-start kernel driver service command. The WPA child leaves the pair
+call needs the service registered even when both files are present. The v1.3 page
+`docs/using/ndis.md` gave the demand-start kernel driver service command. The WPA child leaves the pair
 and registration under the provider's ownership. DESKTOP's KMDF component
 is for NT 4.0, and retained vendor coinstaller sections serve the vendor
 package's framework requirements. WPA has its own prerequisites. The x64

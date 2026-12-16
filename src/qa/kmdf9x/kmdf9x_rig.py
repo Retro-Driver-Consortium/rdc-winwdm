@@ -1,22 +1,10 @@
-r"""One reading of the vendor KMDF AX88179 client on Windows 98 FE, 98 SE or Me (QEMU), design record 0084.
+r"""Read a root-enumerated KMDF client over WINWDM.386 or WKW120 (QEMU).
 
-The reading, after the shape of lane wdm6-9x's w9x rig (offline registry seed by the DOS REGEDIT from a boot
-floppy, then two Windows starts, host-side floppy for the guest's files, QEMU's E9 debug console):
-  stage   the base is converted to a raw private disk; pyfatfs puts WKW120.VXD, WKW120.SYS and the detectors in
-          C:\WINDOWS\SYSTEM\WKW120, the NDIS layer (WKN51.VXD, WKN51L/M/R.SYS, WKN50F.SYS, detectors) in
-          C:\WINDOWS\SYSTEM\WKN51, the vendor driver as AX88179.SYS in SYSTEM32\DRIVERS and SYSTEM, the user's own
-          WdfCoInstaller01009.dll and WKWDFX.EXE in C:\WDFTEST, the check tool WWCMST.EXE and the batch WWRUN.BAT.
-  seed    DOS REGEDIT imports SETUP.REG offline: the static VxD keys of the two supplements (as Setup writes them),
-          Uninstall\WdmKit InstallLocation = C:\WDMKIT (the kit folder the KMDF files sit beside), one
-          root-enumerated devnode ROOT\*WWAX179\0000 (class MEDIA, DevLoader *NTKERN, NTMPDriver AX88179.SYS) and a
-          Run entry for WWRUN.BAT.
-  start 1 Windows boots with no KMDF files: the batch runs WKWDFX install on the coinstaller (the lay step,
-          the user's path), WKWDFX verify, exports the registry keys it wrote; the host stops the guest.
-  start 2 the VxD finds KmdfFiles, loads wdfldr.sys under its own driver object, registers its names, the client
-          devnode is started by NTKERN (the client's DriverEntry binds wdfldr.sys); the batch walks the devnode
-          tree (WWCMST.EXE) twice; the host judges the debug console, the walk and the lay step's files.
-No guest side beyond cmd batch and WWCMST; the vendor driver and the coinstaller are the user's own files.
-Windows 95 OSR2 (WINWDM.386) is a later leg of the same rig.
+Stage a private disk and seed a MEDIA devnode. The first boot lays the
+framework with WKWDFX and the second reads the client bind and devnode.
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
 """
 import argparse
 import collections
@@ -41,74 +29,42 @@ W95_ARGS = ["-machine", "pc,usb=off", "-cpu", "pentium", "-m", "64", "-vga", "no
             "-icount", "shift=2", "-display", "none"]
 BS = chr(92)
 KIT = "C:" + BS + "WDMKIT"
-NODE_NAME = "WWAX179"
-CLIENT = "AX88179.SYS"
+NODE_NAME = J.NODE.split(BS)[1][1:]
+CLIENT = "KMDFCLNT.SYS"
 W120 = "System" + BS + "CurrentControlSet" + BS + "Services" + BS + "VxD" + BS + "WKW120"
-N51 = "System" + BS + "CurrentControlSet" + BS + "Services" + BS + "VxD" + BS + "WKN51"
 
 
 def client_inf(loader="*NTKERN"):
-    if loader == "*WDMKIT":
-        return R.crlf(["[Version]", 'Signature="$CHICAGO$"', "Class=MEDIA",
-                       "ClassGuid={4d36e96c-e325-11ce-bfc1-08002be10318}", 'Provider="Retro Driver Consortium QA"', "",
-                       "[Manufacturer]", '"Retro Driver Consortium QA"=Models', "",
-                       "[Models]", '"%s client"=Client,*%s' % (NODE_NAME, NODE_NAME), "",
-                       "[Client]", "AddReg=Loader", "", "[Loader]", "HKR,,DevLoader,," + loader,
-                       "HKR,,NTMPDriver,,%s" % CLIENT])
-    # Windows 98 family: the same Net class form as the registry below (and as AX179K.INF of the net reading), so a
-    # reinstall of the root devnode by the device installer finds this INF and writes the same values
-    return R.crlf(["[Version]", 'Signature="$CHICAGO$"', "Class=Net",
-                   "ClassGuid={4d36e972-e325-11ce-bfc1-08002be10318}", 'Provider="Retro Driver Consortium QA"', "",
+    return R.crlf(["[Version]", 'Signature="$CHICAGO$"', "Class=MEDIA",
+                   "ClassGuid={4d36e96c-e325-11ce-bfc1-08002be10318}", 'Provider="Retro Driver Consortium QA"', "",
                    "[Manufacturer]", '"Retro Driver Consortium QA"=Models', "",
                    "[Models]", '"%s client"=Client,*%s' % (NODE_NAME, NODE_NAME), "",
-                   "[Client]", "AddReg=Loader", "", "[Loader]", "HKR,,DevLoader,,*ndis",
-                   "HKR,,DeviceVxDs,,%s" % CLIENT, "HKR,,NTMPDriver,,%s" % CLIENT,
-                   "HKR,NDIS,LogDriverName,,AX88179", "HKR,NDIS,MajorNdisVersion,1,03", "HKR,NDIS,MinorNdisVersion,1,0A",
-                   'HKR,Ndi,DeviceID,,"*%s"' % NODE_NAME, 'HKR,Ndi' + BS + 'Interfaces,DefUpper,,"ndis3"',
-                   'HKR,Ndi' + BS + 'Interfaces,DefLower,,"ethernet"', 'HKR,Ndi' + BS + 'Interfaces,UpperRange,,"ndis3"',
-                   'HKR,Ndi' + BS + 'Interfaces,LowerRange,,"ethernet"'])
+                   "[Client]", "AddReg=Loader", "", "[Loader]", "HKR,,DevLoader,," + loader,
+                   "HKR,,NTMPDriver,,%s" % CLIENT])
 
 
 def registry(trace, system="98se"):
     loader = "*WDMKIT" if system == "95osr2" else "*NTKERN"
     sections = {
         W120: {"StaticVxD": "C:" + BS + "WINDOWS" + BS + "SYSTEM" + BS + "WKW120" + BS + "WKW120.VXD"},
-        N51: {"StaticVxD": "C:" + BS + "WINDOWS" + BS + "SYSTEM" + BS + "WKN51" + BS + "WKN51.VXD",
-              "FullLookupProbe": 1 if trace else 0, "LoaderTrace": 1 if trace else 0},
         "Software" + BS + R.KIT_OPTION: {"InstallLocation": KIT},
     }
     if system == "95osr2":
-        sections = {VXD95: {"StaticVxD": KIT + BS + "WINWDM.386"}}
+        del sections[W120]
+        sections[VXD95] = {"StaticVxD": KIT + BS + "WINWDM.386"}
     if trace:
         # wdfldr.sys reads DbgPrintOn here at DriverEntry and then prints each of its steps by DbgPrint
         sections["System" + BS + "CurrentControlSet" + BS + "Control" + BS + "Wdf" + BS + "Kmdf" + BS + "Diagnostics"] = {
             "DbgPrintOn": 1}
     index = 90
-    if system == "95osr2":
-        ckey = R.class_key(index)
-        sections[ckey] = {"DevLoader": loader, "NTMPDriver": CLIENT, "DriverDesc": NODE_NAME + " client",
-                          "InfPath": R.inf_name(index), "InfSection": "Client",
-                          "MatchingDeviceId": "*" + NODE_NAME.lower(), "ProviderName": "Retro Driver Consortium QA"}
-        cls, drv = "MEDIA", "MEDIA" + BS + "%04d" % index
-    else:
-        # the Net class form of a Windows 98 NDIS miniport (the shape of WKWLTEST.INF's 9x section): NDIS.VXD loads the
-        # NT-form image named by NTMPDriver; the root devnode stands for the USB adapter until a device is plugged
-        ckey = "System" + BS + "CurrentControlSet" + BS + "Services" + BS + "Class" + BS + "Net" + BS + "%04d" % index
-        sections[ckey] = {"DevLoader": "*ndis", "DeviceVxDs": CLIENT, "NTMPDriver": CLIENT, "DriverDesc": NODE_NAME + " client",
-                          "InfPath": R.inf_name(index), "InfSection": "Client",
-                          "MatchingDeviceId": "*" + NODE_NAME.lower(), "ProviderName": "Retro Driver Consortium QA"}
-        sections[ckey + BS + "NDIS"] = {"LogDriverName": "AX88179", "MajorNdisVersion": bytes([3]), "MinorNdisVersion": bytes([10])}
-        sections[ckey + BS + "Ndi"] = {"DeviceID": "*" + NODE_NAME}
-        sections[ckey + BS + "Ndi" + BS + "Interfaces"] = {"DefUpper": "ndis3", "DefLower": "ethernet",
-                                                           "UpperRange": "ndis3", "LowerRange": "ethernet"}
-        cls, drv = "Net", "Net" + BS + "%04d" % index
+    ckey = R.class_key(index)
+    sections[ckey] = {"DevLoader": loader, "NTMPDriver": CLIENT, "DriverDesc": NODE_NAME + " client",
+                      "InfPath": R.inf_name(index), "InfSection": "Client",
+                      "MatchingDeviceId": "*" + NODE_NAME.lower(), "ProviderName": "Retro Driver Consortium QA"}
     sections["Enum" + BS + "Root" + BS + "*" + NODE_NAME + BS + "0000"] = {
-        "HardwareID": "*" + NODE_NAME, "Class": cls, "Driver": drv,
+        "HardwareID": "*" + NODE_NAME, "Class": "MEDIA", "Driver": "MEDIA" + BS + "%04d" % index,
+        "ClassGUID": "{4d36e96c-e325-11ce-bfc1-08002be10318}",
         "DeviceDesc": NODE_NAME + " client", "Mfg": "Retro Driver Consortium QA", "ConfigFlags": 0}
-    if system != "95osr2":
-        # the Net class GUID beside the class name, as the device installer writes it; without it Windows 98 SE
-        # reinstalled the node at boot (Class "Unknown", ConfigFlags 0x40, problem 28; reading kmdf-9x-98se-10)
-        sections["Enum" + BS + "Root" + BS + "*" + NODE_NAME + BS + "0000"]["ClassGUID"] = "{4d36e972-e325-11ce-bfc1-08002be10318}"
     sections["Software" + BS + R.RUN_KEY] = {"WwRead": "C:" + BS + "WINDOWS" + BS + "COMMAND.COM /C C:" + BS + "WWRUN.BAT"}
     lines = ["REGEDIT4", ""]
     for key, values in sections.items():
@@ -151,27 +107,14 @@ def stage(a, pay):
     sysd = "/WINDOWS/SYSTEM/"
     if a.system == "95osr2":
         files["/WDMKIT/WINWDM.386"] = pay["WINWDM.386"]
-        # the NDIS 5 host and the USB library the vendor NDIS miniport imports (the loader looks in WINWDM's folder)
-        for n in ("WKNDIS.SYS", "WKNDIS95.SYS", "USBD.SYS"):
-            files["/WDMKIT/" + n] = pay[n]
     else:
         for n in ("WKW120.VXD", "WKW120.SYS", "WKW1209.SYS"):
             files[sysd + "WKW120/" + n] = pay[n]
         for n, d in pay.items():
             if n.startswith("W120D_"):
                 files[sysd + "WKW120/" + n[6:]] = d
-            elif n.startswith("N51D_"):
-                files[sysd + "WKN51/" + n[5:]] = d
-            elif n.startswith("N51_"):
-                files[sysd + "WKN51/" + n[4:]] = d
-    if a.system in ("98fe", "98se"):
-        # the vendor miniport imports USBD.SYS; the 98 FE and 98 SE bases have no USB controller, so their own USB
-        # support (USBD.SYS in SYSTEM32\DRIVERS) was never installed and PELDR refused the client for the missing
-        # module (reading kmdf-9x-98fe-6, problem 2). The system's own USBD.SYS, taken from the base's own C:\WIN98
-        # cabinets, goes where its USB setup puts it; Me's base has it.
-        files["/WINDOWS/SYSTEM32/DRIVERS/USBD.SYS"] = pay["USBD98_" + a.system.upper()]
-    files["/WINDOWS/SYSTEM32/DRIVERS/" + CLIENT] = pay["AX88179_178A.SYS"]
-    files[sysd + CLIENT] = pay["AX88179_178A.SYS"]
+    files["/WINDOWS/SYSTEM32/DRIVERS/" + CLIENT] = pay[CLIENT]
+    files[sysd + CLIENT] = pay[CLIENT]
     for n in ("WKWDFX.EXE", "WdfCoInstaller01009.dll", "HOSTCTL.EXE"):
         files["/WDFTEST/" + n] = pay[n]
     files["/WDMKIT/KEEP.TXT"] = b"kit folder\r\n"
@@ -310,56 +253,8 @@ def guest_proc(a, overlay, disk, boot, phase):
     return subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT), out
 
 
-def dump_images(a, q, name):
-    """On a halted start: the guest's memory around each KMDF image WKW120.VXD reported ("KMDF image <path> base
-    0x... size 0x..."), page by page through QMP memsave (the CPU's own page tables; a page that is not present is
-    skipped and listed), so the image's layout as PELDR mapped it can be compared with the file afterwards. Also the
-    processor registers."""
-    text = (a.run / (name + "-debug.log")).read_text(errors="replace")
-    (a.run / (name + "-registers.txt")).write_text(q.hmp(a.port, "info registers"), encoding="ascii", errors="replace")
-    for m in re.finditer(r"KMDF image \S*?([A-Za-z0-9_]+)\.sys base 0x([0-9A-Fa-f]+) size 0x([0-9A-Fa-f]+)", text):
-        stem, base, size = m[1].lower(), int(m[2], 16), int(m[3], 16)
-        first = (base & ~0xFFF) - 0x10000
-        last = (base + size + 0x10FFF) & ~0xFFF
-        out = a.run / ("%s-%s-%08x.bin" % (name, stem, first))
-        part = a.run / (name + "-page.tmp")
-        absent = []
-        with open(out, "wb") as f:
-            for page in range(first, last, 0x1000):
-                try:
-                    q.qmp(a.port, "memsave", {"val": page, "size": 0x1000, "filename": str(part)})
-                    data = part.read_bytes()
-                    part.unlink()
-                    if len(data) != 0x1000:
-                        raise ValueError("short page")
-                    f.write(data)
-                except Exception:
-                    absent.append("%08x" % page)
-                    f.write(bytes(0x1000))
-        part.unlink(missing_ok=True)
-        (a.run / ("%s-%s-%08x.txt" % (name, stem, first))).write_text(
-            "first %08x last %08x reported base %08x size %x; pages not present (zero in the file): %s\n" %
-            (first, last, base, size, " ".join(absent) or "none"), encoding="ascii")
-        print("dumped %s %08x..%08x (%d pages absent)" % (stem, first, last, len(absent)), flush=True)
-
-
-def message_mode(path):
-    """The debug console's size when its last line is VMM's Begin_Message_Mode (probe trace), else None."""
-    try:
-        with open(path, "rb") as f:
-            f.seek(0, 2)
-            size = f.tell()
-            f.seek(max(0, size - 200))
-            last = f.read().decode("latin-1").strip().splitlines()
-    except OSError:
-        return None
-    return size if last and last[-1].strip() == "WKN51-PROBE control msg=00000010" else None
-
-
 def watcher(a, q, screens):
-    """R.watcher with the device installer's copy-files folders of the 98 family bases: 98 SE (w98se-nonusb) keeps
-    its cabinets in C:\\WIN98 and has no OPTIONS\\CABS, so the Net class components the root node pulls in were
-    skipped and the next start stopped on "Cannot find a device file ... vnetsup.vxd" (reading kmdf-9x-98se-12)."""
+    """Watch the 98-family desktop and answer device installation prompts."""
     w = screens.Watcher(a.port, "qwerty", "9x", str(a.run), print)
     w.copy_dirs = [BS.join(("C:", "WIN98")), BS.join(("C:", "WINDOWS", "OPTIONS", "CABS")),
                    BS.join(("C:", "WINDOWS", "OPTIONS", "INSTALL")), BS.join(("C:", "WINDOWS", "SYSTEM"))]
@@ -381,9 +276,7 @@ def watcher(a, q, screens):
         except Exception:
             return False
         try:
-            # The system's text-mode "Cannot find a device file ... Press a key to continue" (vnetsup.vxd after the
-            # Net-class root node pulled in network components that the start before could not finish installing,
-            # readings kmdf-9x-98se-14 and 98fe-5): answered with Enter at the second identical look.
+            # Acknowledge a stable text-mode startup message.
             if screen.w == 720 and screen.h == 400 and not screens.blue_message(screen):
                 if text["last"] is not None and screens.same_but_cursor(text["last"], screen):
                     text["last"] = None
@@ -425,7 +318,7 @@ def new_hardware_box(screen, title):
 
 
 def load_pay(root):
-    """Name -> bytes. Folders: pay/ (loose files), pay/wkw120d (WKD*), pay/wkn51 (kit), pay/wkn51d (WKD*)."""
+    """Name -> bytes. Folders: pay/ (loose files) and pay/wkw120d (detectors)."""
     pay = {}
     for f in root.iterdir():
         if f.is_file():
@@ -433,16 +326,10 @@ def load_pay(root):
     if (root / "pair").is_dir():
         for f in (root / "pair").iterdir():
             pay["PAIR_" + f.name.upper()] = f.read_bytes()
-    for folder, prefix in (("wkw120d", "W120D_"), ("wkn51", "N51_"), ("wkn51d", "N51D_")):
-        if (root / folder).is_dir():
-            for f in (root / folder).iterdir():
-                if f.is_file():
-                    pay[prefix + f.name.upper()] = f.read_bytes()
-    # pay/usbd98/<system>/USBD.SYS: the system's own USBD.SYS from the base's C:\WIN98 cabinets (98 FE, 98 SE)
-    for system in ("98fe", "98se"):
-        f = root / "usbd98" / system / "USBD.SYS"
-        if f.is_file():
-            pay["USBD98_" + system.upper()] = f.read_bytes()
+    detectors = root / "wkw120d"
+    if detectors.is_dir():
+        for f in detectors.glob("WKD*.SYS"):
+            pay["W120D_" + f.name.upper()] = f.read_bytes()
     return pay
 
 
@@ -454,16 +341,17 @@ def main():
     p.add_argument("--qemu", required=True, type=Path)
     p.add_argument("--port", required=True, type=int)
     p.add_argument("--pay", type=Path, default=HERE / "pay")
-    p.add_argument("--trace", action="store_true", help="WKN51 FullLookupProbe and LoaderTrace on")
+    p.add_argument("--trace", action="store_true", help="enable KMDF DbgPrint diagnostics")
     p.add_argument("--prepare", action="store_true")
     p.add_argument("--intlog", action="store_true", help="98 family: QEMU -d int on the reading start, ring-0 exceptions kept")
     a = p.parse_args()
     a.node = "root"
     pay = load_pay(a.pay)
-    needs = ["WKWDFX.EXE", "WdfCoInstaller01009.dll", "AX88179_178A.SYS", "WWCMST.EXE"]
-    needs += ["WINWDM.386", "WKNDIS.SYS", "WKNDIS95.SYS", "USBD.SYS"] if a.system == "95osr2" else ["WKW120.VXD", "WKW120.SYS", "N51_WKN51.VXD"]
-    if a.system in ("98fe", "98se"):
-        needs.append("USBD98_" + a.system.upper())
+    needs = ["WKWDFX.EXE", "WdfCoInstaller01009.dll", CLIENT, "WWCMST.EXE", "HOSTCTL.EXE"]
+    if a.system == "95osr2":
+        needs += ["WINWDM.386", "PAIR_WDFLDR.SYS", "PAIR_WDF01000.SYS"]
+    else:
+        needs += ["WKW120.VXD", "WKW120.SYS", "WKW1209.SYS"]
     for need in needs:
         if need not in pay:
             p.error("pay lacks " + need)
@@ -519,18 +407,14 @@ def main():
         deadline = time.monotonic() + limit
         outcome = "timeout"
         try:
-            halted = None
             settle = None
             while time.monotonic() < deadline:
                 if settle is None and R.marker_status(R.fget(disk, marker), "DONE") == "DONE":
                     if tag != "run1" or a.system == "95osr2":
                         outcome = "done"
                         break
-                    # 98 family: the device installer may still be installing the root node (New Hardware Found,
-                    # the Net class components it copies from the cabinets) when the batch is done; stopping the
-                    # guest then left the network components half installed (readings kmdf-9x-98se-14 and 98se-15
-                    # on the slower box: "Cannot find a device file" at the next start, the node problem 28). Wait
-                    # for the system's own restart (the guest exits) or 60 s of a quiet desktop, at most 10 minutes.
+                    # The device installer may still be working when the batch is done.
+                    # Wait for a guest restart or a quiet desktop.
                     settle = time.monotonic()
                     watch.busy = settle  # the quiet minute counts from the marker, not from before it
                     deadline = max(deadline, settle + 630)  # the wait has its own 10 minutes
@@ -551,22 +435,6 @@ def main():
                         outcome = "done"
                     else:
                         outcome = "exit"
-                    break
-                # a protection error halts the guest on its message screen: with -Trace the probe's last debug line is
-                # VMM's Begin_Message_Mode (control message 10h); stop after a minute of no further output
-                tail = message_mode(a.run / (name + "-debug.log"))
-                if tail and halted is None:
-                    halted = (tail, time.monotonic())
-                elif not tail:
-                    halted = None
-                elif tail != halted[0]:
-                    halted = (tail, time.monotonic())
-                elif time.monotonic() - halted[1] > 60:
-                    outcome = "halted"
-                    try:
-                        dump_images(a, _q, name)
-                    except Exception as err:
-                        print("image dump failed: %s" % err)
                     break
                 watch()
                 time.sleep(2)
@@ -610,7 +478,8 @@ def main():
     (a.run / "debug-all.log").write_text("".join("== " + f.name + chr(10) + f.read_text(errors="replace") + chr(10)
                                                   for f in sorted(a.run.glob("run*-debug.log"))), encoding="ascii", errors="replace")
 
-    res = J.judge(a.system, dbg("run2"), txt("CMST2.TXT") or txt("CMST1.TXT"), txt("X9.TXT"), txt("DIR1.TXT"))
+    res = J.judge(a.system, dbg("run2"), txt("CMST2.TXT") or txt("CMST1.TXT"), txt("X9.TXT"), txt("DIR1.TXT"),
+                  require_pnp_summary=J.has_e9_pnp_summary(pay[CLIENT]))
     lines = ["%s %s %s" % ("PASS" if ok else ("INFO" if ok is None else "FAIL"), n, t) for n, ok, t in res]
     overall = done and all(r[1] for r in res if r[1] is not None)
     lines.append("%s overall (finished %s)" % ("PASS" if overall else "FAIL", done))

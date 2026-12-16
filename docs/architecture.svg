@@ -1,173 +1,94 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="860" viewBox="0 0 1000 860" role="img" aria-label="RDC WinWDM v1.3 architecture" aria-describedby="architecture-description">
-<desc id="architecture-description">Setup, HOSTCTL, the INF Converter and the WPA supplicant sit above the system interfaces. NDIS routes A through C host or adopt newer miniports; route D, the Vista adoption layer, is planned for the next release. Route B includes the Windows 98 Second Edition and Me NDIS 6 part, WKN6R.SYS, beside the NDIS 5 supplements and the Windows 2000 NDIS 6 stub. The lower rows show the WDM hosts, supplements and per-driver loaders by system, the class and library modules, and the RDC WinWDM own KMDF pair with the systems it serves and where Microsoft's framework stays the default.</desc>
-<style>
-.box { fill: #ffffff; stroke: #17212c; stroke-width: 1.4; }
-.shared { fill: #e6edf5; stroke: #17212c; stroke-width: 1.4; }
-.shim { fill: #fbe9d7; stroke: #a84f0c; stroke-width: 1.6; }
-.host { fill: #e3f1e4; stroke: #2e6b35; stroke-width: 1.6; }
-.alt { fill: #f3f4f6; stroke: #586675; stroke-width: 1.4; }
-.hw { fill: none; stroke: #b7c2cd; stroke-width: 1.4; }
-.t { fill: #17212c; font-family: "Segoe UI", Arial, sans-serif; font-size: 12.5px; }
-.tb { fill: #17212c; font-family: "Segoe UI", Arial, sans-serif; font-weight: 600; font-size: 13.5px; }
-.tm { fill: #586675; font-family: "Segoe UI", Arial, sans-serif; font-size: 12px; }
-.tc { fill: #17212c; font-family: Consolas, "Courier New", monospace; font-size: 12px; font-weight: 600; }
-.ta { fill: #a84f0c; font-family: "Segoe UI", Arial, sans-serif; font-weight: 600; font-size: 13.5px; }
-.tg { fill: #2e6b35; font-family: Consolas, "Courier New", monospace; font-weight: 600; font-size: 13px; }
-.dash { fill: #ffffff; stroke: #586675; stroke-width: 1.4; stroke-dasharray: 5 3; }
-.arrow { stroke: #17212c; stroke-width: 1.4; fill: none; }
-.ah { fill: #17212c; }
-</style>
-<rect x="0" y="0" width="1000" height="860" fill="#ffffff"/>
+<?xml version="1.0" encoding="US-ASCII"?>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="1000" height="563" viewBox="0 0 1000 563">
+<title>RDC WinWDM v1.4 architecture</title>
+<desc>Setup, HOSTCTL and the INF Converter manage WDM and KMDF support. The middle row shows how each Windows family loads drivers or supplies added services. The bottom rows show the class modules, KMDF pair and native system services.</desc>
 <defs>
-<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-<path class="ah" d="M0 0 L10 5 L0 10 z"/>
-</marker>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M0 0 L10 5 L0 10 Z" fill="#475569"/>
+  </marker>
 </defs>
-<!-- row 0: the programs -->
-<rect class="box" x="30" y="12" width="300" height="78" rx="3"/>
-<text class="tb" x="180" y="31" text-anchor="middle">Setup, Info and Uninstall</text>
-<text class="tc" x="180" y="48" text-anchor="middle">SETUP.EXE, INFO.EXE, UNINST.EXE</text>
-<text class="tm" x="180" y="65" text-anchor="middle">src/gui, src/installer: the NT3 or the DESKTOP</text>
-<text class="tm" x="180" y="80" text-anchor="middle">wizard for the running system; parts by choice</text>
-<rect class="box" x="350" y="12" width="300" height="78" rx="3"/>
-<text class="tb" x="500" y="31" text-anchor="middle">HOSTCTL and the INF Converter</text>
-<text class="tc" x="500" y="48" text-anchor="middle">HOSTCTL.EXE, INFCONV.EXE</text>
-<text class="tm" x="500" y="65" text-anchor="middle">levels, adopting a driver, the KMDF route;</text>
-<text class="tm" x="500" y="80" text-anchor="middle">converts driver packages for older systems</text>
-<rect class="shim" x="670" y="12" width="300" height="78" rx="3"/>
-<text class="ta" x="820" y="31" text-anchor="middle">WPA and WPA2 supplicant</text>
-<text class="tc" x="820" y="48" text-anchor="middle">WKWPA.EXE, WKWPASVC.EXE</text>
-<text class="tm" x="820" y="65" text-anchor="middle">src/wpa: joins Wi-Fi networks up to WPA2 (no WPA3);</text>
-<text class="tm" x="820" y="80" text-anchor="middle">a service on NT, one program on 9x</text>
-<!-- row 1: the system's own layers -->
-<rect class="box" x="30" y="108" width="940" height="36" rx="3"/>
-<text class="t" x="500" y="131" text-anchor="middle">System interfaces: native NDIS and its protocols, wireless settings, sound and Device Manager</text>
-<line class="arrow" x1="500" y1="164" x2="500" y2="146" marker-end="url(#ah)"/>
-<text class="tm" x="508" y="160">registers adapters with native NDIS</text>
-<!-- row 2: the NDIS layer and its routes -->
-<rect class="shim" x="30" y="164" width="940" height="268" rx="3"/>
-<text class="ta" x="220" y="185" text-anchor="middle">NDIS 5 and NDIS 6 miniport support (src/ndis)</text>
-<rect class="box" x="42" y="196" width="356" height="150" rx="3"/>
-<text class="tb" x="220" y="215" text-anchor="middle">Route A: Windows 95 and NT 3.1 to 4.0</text>
-<text class="tc" x="220" y="233" text-anchor="middle">WKNDIS.SYS, WKNDIS6.SYS</text>
-<text class="tm" x="220" y="250" text-anchor="middle">NDIS 5.1 miniport host with an NDIS 6 layer</text>
-<text class="tm" x="220" y="265" text-anchor="middle">translators to the system's NDIS 3.0 to 4.1</text>
-<text class="tc" x="220" y="283" text-anchor="middle">WKNDIS95.SYS, WKNDIS3.SYS, WKNDIS31.SYS</text>
-<text class="tm" x="220" y="301" text-anchor="middle">NT 3.1 sees a full MAC driver</text>
-<text class="tc" x="220" y="321" text-anchor="middle">95 retail: RDCN95.SYS</text>
-<text class="tm" x="220" y="336" text-anchor="middle">loader stub for native miniports</text>
-<rect class="box" x="410" y="196" width="368" height="150" rx="3"/>
-<text class="tb" x="594" y="215" text-anchor="middle">Route B: Windows 98 FE, 98 SE, Me and 2000</text>
-<text class="tm" x="594" y="233" text-anchor="middle">NDIS 5.1 supplements beside native NDIS</text>
-<text class="tc" x="594" y="249" text-anchor="middle">98 FE: WKN50F.SYS (NDIS 5.0 only)</text>
-<text class="tc" x="594" y="265" text-anchor="middle">98 SE, Me: WKN51.VXD + WKN51R.SYS</text>
-<text class="tc" x="594" y="281" text-anchor="middle">2000: WKN51.SYS and its variants</text>
-<text class="tm" x="594" y="297" text-anchor="middle">2000 NDIS 6: WKN6.SYS over native NDIS 5.0</text>
-<rect class="box" x="420" y="305" width="348" height="32" rx="3"/>
-<text class="tb" x="594" y="326" text-anchor="middle">98 SE and Me: NDIS 6 via WKN6R.SYS</text>
-<rect class="box" x="790" y="196" width="168" height="52" rx="3"/>
-<text class="tb" x="874" y="213" text-anchor="middle">Route C: XP, 2003</text>
-<text class="tc" x="874" y="229" text-anchor="middle">WKN6.SYS, x86 and x64</text>
-<text class="tm" x="874" y="242" text-anchor="middle">over native NDIS 5.1</text>
-<rect class="dash" x="790" y="254" width="168" height="52" rx="3"/>
-<text class="tb" x="874" y="271" text-anchor="middle">Route D: Vista</text>
-<text class="tm" x="874" y="287" text-anchor="middle">next release: adoption</text>
-<text class="tm" x="874" y="300" text-anchor="middle">layer over native NDIS 6</text>
-<rect class="box" x="42" y="356" width="518" height="64" rx="3"/>
-<text class="tb" x="301" y="375" text-anchor="middle">Native Wi-Fi face (wkn6wifi.c, wkn6wglue.c)</text>
-<text class="tm" x="301" y="393" text-anchor="middle">build option of the NDIS 6 layer (routes A, B and C)</text>
-<text class="tm" x="301" y="408" text-anchor="middle">presents a Native 802.11 miniport as an NDIS 5.1 Wi-Fi adapter</text>
-<rect class="box" x="572" y="356" width="386" height="64" rx="3"/>
-<text class="tb" x="765" y="372" text-anchor="middle">The supplicant's protocol doors</text>
-<text class="tc" x="765" y="386" text-anchor="middle">WKNWPA.VXD (98, Me)</text>
-<text class="tc" x="765" y="400" text-anchor="middle">WKNWPAP.SYS (2000, XP/2003, x86 and x64)</text>
-<text class="tm" x="765" y="414" text-anchor="middle">WKNDIS.SYS (95, NT 3.1 to 4.0)</text>
-<!-- row 3: the driver binaries -->
-<line class="arrow" x1="300" y1="458" x2="300" y2="434" marker-end="url(#ah)"/>
-<text class="tm" x="308" y="451">miniports register</text>
-<rect class="alt" x="30" y="458" width="940" height="48" rx="3"/>
-<text class="tb" x="500" y="477" text-anchor="middle">Unchanged driver binaries supplied separately</text>
-<text class="tm" x="500" y="495" text-anchor="middle">WDM function and bus drivers, NDIS 5 and NDIS 6 miniports, KMDF 1.9 and 1.11 clients; rdc-usb-windows's drivers on 95 and NT 3.1 to 4.0</text>
-<!-- row 4: what loads them, by system -->
-<line class="arrow" x1="120" y1="532" x2="120" y2="508" marker-end="url(#ah)"/>
-<text class="tm" x="128" y="525">loads</text>
-<line class="arrow" x1="310" y1="532" x2="310" y2="508" marker-end="url(#ah)"/>
-<text class="tm" x="318" y="525">loads</text>
-<line class="arrow" x1="500" y1="532" x2="500" y2="508" marker-end="url(#ah)"/>
-<text class="tm" x="508" y="525">adds names</text>
-<line class="arrow" x1="690" y1="532" x2="690" y2="508" marker-end="url(#ah)"/>
-<text class="tm" x="698" y="525">loads adopted</text>
-<line class="arrow" x1="880" y1="532" x2="880" y2="508" marker-end="url(#ah)"/>
-<text class="tm" x="888" y="525">loads adopted</text>
-<rect class="host" x="30" y="532" width="180" height="120" rx="3"/>
-<text class="tb" x="120" y="551" text-anchor="middle">Windows 95</text>
-<text class="tg" x="120" y="569" text-anchor="middle">WINWDM.386</text>
-<text class="tm" x="120" y="586" text-anchor="middle">a VxD with its own PE</text>
-<text class="tm" x="120" y="601" text-anchor="middle">loader: the kernel names</text>
-<text class="tm" x="120" y="616" text-anchor="middle">on VMM services</text>
-<text class="t" x="120" y="630" text-anchor="middle">Default WDM 1.00</text>
-<text class="t" x="120" y="645" text-anchor="middle">Options 1.20 and 6.00</text>
-<rect class="host" x="220" y="532" width="180" height="120" rx="3"/>
-<text class="tb" x="310" y="551" text-anchor="middle">NT 3.1 to 4.0</text>
-<text class="tg" x="310" y="569" text-anchor="middle">WDMHOST.SYS</text>
-<text class="tm" x="310" y="586" text-anchor="middle">maps and links each image;</text>
-<text class="tm" x="310" y="601" text-anchor="middle">its own Plug and Play</text>
-<text class="tm" x="310" y="616" text-anchor="middle">manager and power</text>
-<text class="t" x="310" y="630" text-anchor="middle">Default WDM 1.10</text>
-<text class="t" x="310" y="645" text-anchor="middle">Options 1.20 and 6.00</text>
-<rect class="shim" x="410" y="532" width="180" height="120" rx="3"/>
-<text class="tb" x="500" y="551" text-anchor="middle">Windows 98 and Me</text>
-<text class="tc" x="500" y="569" text-anchor="middle">WKW120.VXD</text>
-<text class="tm" x="500" y="586" text-anchor="middle">NTKERN loads drivers</text>
-<text class="tm" x="500" y="601" text-anchor="middle">WKW120.SYS adds</text>
-<text class="tm" x="500" y="616" text-anchor="middle">kernel services system-wide</text>
-<text class="t" x="500" y="630" text-anchor="middle">Native WDM 1.00 or 1.05</text>
-<text class="t" x="500" y="645" text-anchor="middle">Options 1.20 and 6.00</text>
-<rect class="shim" x="600" y="532" width="180" height="120" rx="3"/>
-<text class="tb" x="690" y="551" text-anchor="middle">Windows 2000</text>
-<text class="tc" x="690" y="569" text-anchor="middle">WKW120.SYS</text>
-<text class="tc" x="690" y="586" text-anchor="middle">WKW120L.SYS</text>
-<text class="tc" x="690" y="601" text-anchor="middle">WKW120U.SYS</text>
-<text class="tc" x="690" y="616" text-anchor="middle">WKW120A.SYS</text>
-<text class="t" x="690" y="630" text-anchor="middle">Native WDM 1.10</text>
-<text class="t" x="690" y="645" text-anchor="middle">Options 1.20 and 6.00</text>
-<rect class="shim" x="790" y="532" width="180" height="120" rx="3"/>
-<text class="tb" x="880" y="551" text-anchor="middle">XP, 2003 and Vista</text>
-<text class="tc" x="880" y="569" text-anchor="middle">WKS600L.SYS</text>
-<text class="tc" x="880" y="586" text-anchor="middle">WKS600U.SYS</text>
-<text class="tm" x="880" y="601" text-anchor="middle">For adopted drivers:</text>
-<text class="tm" x="880" y="616" text-anchor="middle">XP/2003, x64 too: 6.00</text>
-<text class="tm" x="880" y="631" text-anchor="middle">32-bit Vista: Windows 7</text>
-<text class="tm" x="880" y="645" text-anchor="middle">additions to native 6.00</text>
-<!-- row 5: the modules the imports are bound to -->
-<path class="arrow" d="M201 652 V656 H229 V652"/>
-<line class="arrow" x1="215" y1="656" x2="215" y2="676" marker-end="url(#ah)"/>
-<text class="tm" x="223" y="668">binds imports to</text>
-<path class="arrow" d="M771 652 V656 H799 V652"/>
-<line class="arrow" x1="785" y1="656" x2="785" y2="676" marker-end="url(#ah)"/>
-<text class="tm" x="793" y="668">binds imports to</text>
-<rect class="shared" x="30" y="678" width="460" height="78" rx="3"/>
-<text class="tb" x="260" y="697" text-anchor="middle">Class and library modules</text>
-<text class="tc" x="260" y="715" text-anchor="middle">PORTCLS.SYS, KS.SYS, STREAM.SYS, USBD.SYS, RDCCNG.SYS</text>
-<text class="tm" x="260" y="732" text-anchor="middle">supply class and library imports on supported loaders</text>
-<rect class="shim" x="510" y="678" width="460" height="78" rx="3"/>
-<text class="ta" x="740" y="697" text-anchor="middle">Own KMDF (src/kmdf)</text>
-<text class="tc" x="740" y="715" text-anchor="middle">WDFLDR.SYS, WDF01000.SYS; WKDPROV.SYS on 98</text>
-<text class="tm" x="740" y="731" text-anchor="middle">KMDF 1.9, 1.11: 95, NT 4.0, 98 SE/Me (owed), 2000, XP, 2003 (x86, x64)</text>
-<text class="tm" x="740" y="745" text-anchor="middle">NT 3.1-3.51 by hand (emulator); Vista: adopted drivers; 98 FE later</text>
-<!-- row 6: the kernel -->
-<line class="arrow" x1="500" y1="652" x2="500" y2="780" marker-end="url(#ah)"/>
-<text class="tm" x="508" y="774">kernel services</text>
-<rect class="hw" x="30" y="782" width="940" height="38" rx="3"/>
-<text class="t" x="500" y="806" text-anchor="middle">The system's kernel: the Virtual Machine Manager on Windows 95, 98 and Me, the NT kernel and HAL on the others</text>
-<!-- legend -->
-<rect class="host" x="30" y="834" width="16" height="12" rx="2"/>
-<text class="tm" x="52" y="845">loads drivers on systems without WDM</text>
-<rect class="shim" x="350" y="834" width="16" height="12" rx="2"/>
-<text class="tm" x="372" y="845">supplements and adoption layers</text>
-<rect class="shared" x="590" y="834" width="16" height="12" rx="2"/>
-<text class="tm" x="612" y="845">shared modules</text>
-<rect class="alt" x="720" y="834" width="16" height="12" rx="2"/>
-<text class="tm" x="742" y="845">drivers by others, loaded unchanged</text>
+<style type="text/css">
+  rect { stroke: #536579; stroke-width: 1.2; }
+  .open { fill: #ffffff; }
+  .shared { fill: #eaf1fa; }
+  .host { fill: #e8f3eb; stroke: #37714c; }
+  .supplement { fill: #fff2e1; stroke: #9b622a; }
+  text { font-family: "Segoe UI", Arial, sans-serif; fill: #17212c; font-size: 12px; }
+  .heading { font-size: 14px; font-weight: bold; }
+  .title { font-size: 20px; font-weight: bold; }
+  .file { font-family: Consolas, "Courier New", monospace; font-weight: bold; }
+  .connection { fill: none; stroke: #475569; stroke-width: 1.3; }
+</style>
+<rect x="0" y="0" width="1000" height="563" fill="#ffffff" style="stroke: none"/>
+<text class="title" x="500" y="32" text-anchor="middle">RDC WinWDM v1.4</text>
+<rect class="open" x="30" y="50" width="300" height="70" rx="5"/>
+<text class="heading" x="180" y="80" text-anchor="middle">Setup, Info and Uninstall</text>
+<text class="body" x="180" y="97" text-anchor="middle">Install and inspect the WDM and KMDF options</text>
+<rect class="open" x="350" y="50" width="300" height="70" rx="5"/>
+<text class="heading" x="500" y="80" text-anchor="middle">HOSTCTL</text>
+<text class="body" x="500" y="97" text-anchor="middle">Configure, adopt and diagnose drivers</text>
+<rect class="open" x="670" y="50" width="300" height="70" rx="5"/>
+<text class="heading" x="820" y="80" text-anchor="middle">INF Converter</text>
+<text class="body" x="820" y="97" text-anchor="middle">Prepare driver packages for older Windows</text>
+<path class="connection" d="M180 120 V151" marker-end="url(#arrow)"/>
+<path class="connection" d="M500 120 V151" marker-end="url(#arrow)"/>
+<path class="connection" d="M820 120 V151" marker-end="url(#arrow)"/>
+<rect class="shared" x="30" y="153" width="940" height="54" rx="5"/>
+<text class="heading" x="500" y="175" text-anchor="middle">WDM and KMDF drivers</text>
+<text class="body" x="500" y="192" text-anchor="middle">Driver packages supplied separately</text>
+<path class="connection" d="M120 240 V209" marker-end="url(#arrow)"/>
+<rect class="host" x="30" y="240" width="180" height="107" rx="5"/>
+<text class="heading" x="120" y="263" text-anchor="middle">Windows 95</text>
+<text class="file" x="120" y="280" text-anchor="middle">WINWDM.386</text>
+<text class="body" x="120" y="297" text-anchor="middle">VMM PE loader</text>
+<text class="body" x="120" y="314" text-anchor="middle">Default WDM 1.00</text>
+<text class="body" x="120" y="331" text-anchor="middle">Optional 1.05 to 6.00</text>
+<path class="connection" d="M310 240 V209" marker-end="url(#arrow)"/>
+<rect class="host" x="220" y="240" width="180" height="107" rx="5"/>
+<text class="heading" x="310" y="263" text-anchor="middle">NT 3.1 to 4.0</text>
+<text class="file" x="310" y="280" text-anchor="middle">WDMHOST.SYS</text>
+<text class="body" x="310" y="297" text-anchor="middle">Hosted Plug and Play</text>
+<text class="body" x="310" y="314" text-anchor="middle">Default WDM 1.10</text>
+<text class="body" x="310" y="331" text-anchor="middle">Optional 1.20 and 6.00</text>
+<path class="connection" d="M500 240 V209" marker-end="url(#arrow)"/>
+<rect class="supplement" x="410" y="240" width="180" height="107" rx="5"/>
+<text class="heading" x="500" y="263" text-anchor="middle">Windows 98 and Me</text>
+<text class="file" x="500" y="280" text-anchor="middle">WKW120.VXD + .SYS</text>
+<text class="body" x="500" y="297" text-anchor="middle">NTKERN loads drivers</text>
+<text class="body" x="500" y="314" text-anchor="middle">Native WDM 1.00 or 1.05</text>
+<text class="body" x="500" y="331" text-anchor="middle">Adds 1.20 or 6.00 services</text>
+<path class="connection" d="M690 240 V209" marker-end="url(#arrow)"/>
+<rect class="supplement" x="600" y="240" width="180" height="107" rx="5"/>
+<text class="heading" x="690" y="263" text-anchor="middle">Windows 2000</text>
+<text class="file" x="690" y="280" text-anchor="middle">WKW120.SYS</text>
+<text class="file" x="690" y="297" text-anchor="middle">WKW120L/U/A.SYS</text>
+<text class="body" x="690" y="314" text-anchor="middle">Native WDM 1.10</text>
+<text class="body" x="690" y="331" text-anchor="middle">Adoption at 1.20 or 6.00</text>
+<path class="connection" d="M880 240 V209" marker-end="url(#arrow)"/>
+<rect class="supplement" x="790" y="240" width="180" height="107" rx="5"/>
+<text class="heading" x="880" y="263" text-anchor="middle">XP and Server 2003</text>
+<text class="file" x="880" y="280" text-anchor="middle">WKS600L/U.SYS</text>
+<text class="body" x="880" y="297" text-anchor="middle">x86 and x64</text>
+<text class="body" x="880" y="314" text-anchor="middle">Native WDM</text>
+<text class="body" x="880" y="331" text-anchor="middle">Adoption at 6.00</text>
+<path class="connection" d="M120 347 V365"/>
+<path class="connection" d="M310 347 V365"/>
+<path class="connection" d="M500 347 V365"/>
+<path class="connection" d="M690 347 V365"/>
+<path class="connection" d="M880 347 V365"/>
+<path class="connection" d="M120 365 H880"/>
+<path class="connection" d="M260 365 V389" marker-end="url(#arrow)"/>
+<path class="connection" d="M740 365 V389" marker-end="url(#arrow)"/>
+<rect class="shared" x="30" y="391" width="460" height="77" rx="5"/>
+<text class="heading" x="260" y="416" text-anchor="middle">Class and library modules</text>
+<text class="file" x="260" y="433" text-anchor="middle">PORTCLS.SYS, KS.SYS, STREAM.SYS, USBD.SYS, RDCCNG.SYS</text>
+<text class="body" x="260" y="450" text-anchor="middle">Supply imports on supported loaders</text>
+<rect class="shared" x="510" y="391" width="460" height="77" rx="5"/>
+<text class="heading" x="740" y="416" text-anchor="middle">KMDF framework</text>
+<text class="file" x="740" y="433" text-anchor="middle">WDFLDR.SYS and WDF01000.SYS</text>
+<text class="body" x="740" y="450" text-anchor="middle">The kit supplies KMDF 1.9 and 1.11</text>
+<path class="connection" d="M260 468 V505" marker-end="url(#arrow)"/>
+<path class="connection" d="M740 468 V505" marker-end="url(#arrow)"/>
+<rect class="open" x="30" y="507" width="940" height="38" rx="5"/>
+<text class="body" x="500" y="530" text-anchor="middle">Native system services: VMM and NTKERN on Windows 9x; the NT kernel and HAL on Windows NT</text>
 </svg>

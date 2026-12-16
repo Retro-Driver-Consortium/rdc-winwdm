@@ -266,7 +266,7 @@ void WkHostStatus(HWND owner)
     char *tail;
     if (h == INVALID_HANDLE_VALUE) {
         MessageBox(owner, "The WDM driver host (WDMHOST.SYS) is not running.\r\n\r\n"
-                   "Install it with HOSTCTL.EXE from the HOST directory of the kit, for example:\r\n"
+                   "Install it with HOSTCTL.EXE from the kit's nt3-4\\host folder, for example:\r\n"
                    "HOSTCTL install NAME C:\\DRIVERS\\NAME.SYS /inf C:\\DRIVERS\\NAME.INF\r\nHOSTCTL start",
                    "RDC WinWDM driver host", MB_OK | MB_ICONINFORMATION);
         return;

@@ -1,14 +1,12 @@
-# Approximate WDM and NDIS names, by Windows release
+# Approximate WDM names
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-This page lists, for each Windows release rdc-winwdm runs on or beside, which names RDC WinWDM provides only in part, only under the approximate option, or not at all, at each level it targets: WDM 1.20 (the level of Windows XP) and WDM 6.00 (the level of Windows 7), NDIS 5.1 and NDIS 6.20, and KMDF 1.9 and 1.11. The [summary table by area](#summary-by-area) carries the counts; this page carries every name of the WDM tables and of the NDIS 6.20 names, the records each row rests on, and the NDIS 5.1, KMDF and AVStream cases the records state.
-
-Vista is not supported in v1.3; support comes in a later release ([Known limitations](known-limitations.md)). Its Vista columns describe implementation deferred to that release, not v1.3 support.
+This page lists the WDM 1.20 and 6.00 names RDC WinWDM provides only in part, provides under an option, or cannot supply. It also describes related KMDF and AVStream limits. See the [summary by area](#summary-by-area) for the counts.
 
 ## How to read it
 
-The page has four parts: the WDM 1.20 tables (the sections from Volatile registry keys to IoReleaseRemoveLockAndWaitEx), [WDM 6.00](#wdm-600-the-windows-7-level), [NDIS 5.1](#ndis-51) with [NDIS 6.20](#ndis-620-layer-design-record-0085), and [KMDF](#kmdf-19-and-111). Windows XP is the reference of the WDM 1.20 part only; the WDM 6.00 part is read against Windows 7 and adds columns for Windows 2000, XP, Server 2003 and 32-bit Vista, where adopted drivers get the level.
+The page has three parts: the WDM 1.20 tables (the sections from Volatile registry keys to IoReleaseRemoveLockAndWaitEx), [WDM 6.00](#wdm-600-the-windows-7-level), and [KMDF](#kmdf-19-and-111). Windows XP is the reference of the WDM 1.20 part only; the WDM 6.00 part is read against Windows 7 and adds columns for Windows 2000, XP and Server 2003, where adopted drivers get the level.
 
 The WDM 1.20 part is the binding inventory of [WDM 1.20 XP step 13](../testing/wdm-120-xp-step13.md) (`docs/testing/wdm-120-surface/xp-step13-bindings.csv`): 614 kernel and HAL names, the 466 of `wdm.lib` and the 148 XP-extra pairs of [design record 0063](../design/0063-wdm-120-xp-standard.md). A name RDC WinWDM provides exactly, or whose binding the records class as the system's own, has no row here. A binding is one of these, and a cell holds one of them:
 
@@ -20,9 +18,9 @@ The WDM 1.20 part is the binding inventory of [WDM 1.20 XP step 13](../testing/w
 | `O` | approximate and bound only when the approximate WDM 1.20 option is on; without it an import is refused, and on the 98 family a call by a driver importing it from `WKW120.SYS` directly is refused (record [0109](../design/0109-wdm-120-98-family-exact-bindings.md) section 8) | option-only |
 | `N` | not provided in either mode: a driver that imports the name is not loaded | held |
 
-The columns are the systems of the inventory. `95` is Windows 95 RTM and OSR2: the two profiles carry the same entry for every name. `98 SE, Me` is Windows 98 Second Edition and Me, whose entries agree for every approximate or held name (they differ only in names that are native on one and exact on the other). `2000` is Windows 2000 RTM, SP1, SP3 and SP4, whose entries agree for every name here, and describes only a driver adopted through a loader stub (`HOSTCTL wdm120 adopt` for WDM, `HOSTCTL ndis51 adopt` for NDIS); every other driver on Windows 2000 sees the system's own WDM. Windows 98 First Edition and Windows XP are not columns: First Edition does not need RDC WinWDM and XP is the reference.
+The columns are the systems of the inventory. `95` is Windows 95 RTM and OSR2: the two profiles carry the same entry for every name. `98 SE, Me` is Windows 98 Second Edition and Me, whose entries agree for every approximate or held name (they differ only in names that are native on one and exact on the other). `2000` is Windows 2000 RTM, SP1, SP3 and SP4, whose entries agree for every name here, and describes only a driver adopted through a loader stub (`HOSTCTL wdm120 adopt`); every other driver on Windows 2000 sees the system's own WDM. Windows 98 First Edition and Windows XP are not columns: First Edition does not need RDC WinWDM and XP is the reference.
 
-The option is the approximate WDM 1.20 option of [Installing RDC WinWDM](install.md) and [The maximum reported level](maximum-level.md). On Windows 98 First Edition, Second Edition and Me, Setup offers the services as an optional, system-wide supplement. The `O` and `N` cells for SE and Me describe that supplement. Both approximate options keep the system's WDM level, 1.00 on either edition of Windows 98 and 1.05 on Me (design record 0042, section 4.2).
+The option is the approximate WDM 1.20 option of [Installing RDC WinWDM](install.md) and [Highest WDM level](maximum-level.md). On Windows 98 First Edition, Second Edition and Me, Setup offers the services as an optional, system-wide supplement. The `O` and `N` cells for SE and Me describe that supplement. Both approximate options keep the system's WDM level, 1.00 on either edition of Windows 98 and 1.05 on Me (design record 0042, section 4.2).
 
 Seven cells are corrected against the code where the inventory's one host entry per NT release cannot say it: `KeDeregisterBugCheckCallback` is a partial host form on NT 3.1 (`src/host/hexport.c`, `src/host/hkernel2.c`), `KeQueryRuntimeThread` is not provided on NT 3.1, 3.50 and 3.51 (`src/host/hruntime.h` answers only for three identified kernel images, all NT 4.0), and `KeSetTimerEx` is approximate on NT 3.1, 3.50 and 3.51 for a periodic timer only, synchronization or notification (see Timers and UUIDs).
 
@@ -91,7 +89,7 @@ Records: 0042 section 4.4; step 1; step 6.
 
 ## Threads, processors, events, stack bounds
 
-`KeAreApcsDisabled`: the WDM 1.20 supplement `WKW120.SYS` answers by IRQL alone on 98 SE, Me and 2000; on NT it works only on identified kernels with a nested-region check, and is not provided on NT 3.1 (no system enter export). The WDM 6.00 stub's `KeAreApcsDisabled` (record [0088](../design/0088-wdm-600-adopted-stub-implementation.md) section 4.2), whether a driver imports it or looks it up at run time, is the system's own routine on XP, Server 2003, Vista and every x64 system. On Windows 2000, which has none, it reads the current thread's kernel APC disable count, so it sees critical regions and kernel mutexes and is exact, when the probe made once at load finds the system's `KeEnterCriticalRegion` inside the kernel image's code with the recorded body (read on 2000 RTM, SP3 and SP4); on a 2000 kernel the probe leaves out (a hooked or rewritten entry) it answers by IRQL alone, as above, together with the guarded regions the supplement itself entered. `KeQueryRuntimeThread`: 0 and 0 on 98 SE, Me and 2000; on 95 elapsed slices, not the thread's processor time; on NT 4.0 the counters of three identified kernel images (`src/host/hruntime.h`), and not provided on NT 3.1 to 3.51 or any unidentified kernel. `KeQueryPriorityThread` answers 8 on 98 SE and Me. `KeSetBasePriorityThread` on 95 sets a thread's base priority from the base of 8 that RDC WinWDM's threads share, keeps it from 1 to 15, moves the thread's priority with it and returns the previous increment, 16 or -16 where the previous one saturated, as Windows XP does; a priority raised when a wait is satisfied falls back after the thread's next run, not on Windows XP's clock (record 0090). `KePulseEvent` on NT 3.1 and 3.5 is RDC WinWDM's: it sets the event through the system's `KeSetEvent` with the system's dispatcher lock kept and clears it before the lock is given up, as Windows XP's pulse does; on 95 a pulse also satisfies a caller waiting outside an RDC WinWDM thread (record 0090). `KeReadStateEvent` on 98 SE and Me polls the event with a zero-time wait and sets it again after success; in the brief interval a waiter can miss an auto-reset signal. `ExIsProcessorFeaturePresent` binds by default on 95. Its shared feature logic uses CPUID and CR4, reads CR0.EM for the emulated x87 and for MMX, 3DNow, SSE and SSE2 availability, and reports the cached result of the FDIV erratum test. NT 3.1 to 3.51 and the 98-family supplement use the same feature logic. `IoGetStackLimits`, `IoGetInitialStack`: on 98 SE and Me the 4 KB page that holds the stack pointer, so a remaining-stack estimate is lower than the truth; on 95 exact in an RDC WinWDM thread, partial elsewhere pending the stack tests. `KeDelayExecutionThread` on 98 FE, 98 SE and Me: the supplement's wrapper of the native delay, which answers `STATUS_SUCCESS` for an elapsed delay as Windows XP does and passes an alert or user APC status through, reaches only an adopted image (a devnode directed to `WKW1209.SYS`) and a driver that imports `WKW120.SYS` directly. Every other driver, a Windows XP driver loaded the usual way included, gets the system's delay, which answers `STATUS_TIMEOUT` (0x102) for an elapsed delay (read on each of the three): class C on that path, since NTKERN's loader binds one address per name for every image and the system's own drivers that import the name may rely on that status, so it is not replaced system-wide ([0109](../design/0109-wdm-120-98-family-exact-bindings.md) section 3.1). The wrapper and the system's delay are both read in a guest on each of the three. `KeEnterCriticalRegion` and `KeLeaveCriticalRegion` (class B on 98 FE, 98 SE and Me): the system's pair nests by saving, raising and restoring the virtual IRQL, and the 98 family has no separate deferral of normal and special kernel APCs, so a critical region there also holds off special kernel APCs and changes the visible IRQL, which Windows XP's does not. 98 SE and Me export the pair; on 98 FE the supplement publishes the same private NTKERN routine only when its code matches the recorded fingerprint, with the raise and lower calls either as on disk or as the system's first-use rewrite to the addresses its HAL exports for `KfRaiseIrql` and `KfLowerIrql`, and otherwise refuses both names to a driver importing them from `ntoskrnl.exe`; a driver importing them from `WKW120.SYS` directly then gets calls that enter no region, logged ([0109](../design/0109-wdm-120-98-family-exact-bindings.md) section 8). `KeWaitForMutexObject` on the 98 family is the alias of the native `KeWaitForSingleObject`, as on Windows XP, so its status results are the native wait's (read on each of the three: success for a first and a recursive acquire, `STATUS_TIMEOUT` for another thread while it is held, success after the release). `KeReadStateMutex` is not provided on 98 FE, 98 SE and Me in either mode: NTKERN backs a `KMUTEX` with a VWIN32 mutex and keeps no dispatcher signal state or owner in the object, and native code that holds the system's own wait and release addresses takes and releases the mutex without passing through any RDC WinWDM form, so no form can report Windows XP's state. `IoCreateNotificationEvent` on NT 3.1, 3.50 and 3.51 (the host's form; NT 4.0 has its own): Windows XP returns a kernel handle, valid in every process, but these systems have no kernel handle table, so the handle the caller gets is valid only in the process that called.
+`KeAreApcsDisabled`: the WDM 1.20 supplement `WKW120.SYS` answers by IRQL alone on 98 SE, Me and 2000; on NT it works only on identified kernels with a nested-region check, and is not provided on NT 3.1 (no system enter export). The WDM 6.00 stub's `KeAreApcsDisabled` (record [0088](../design/0088-wdm-600-adopted-stub-implementation.md) section 4.2), whether a driver imports it or looks it up at run time, is the system's own routine on XP, Server 2003 and every x64 system. On Windows 2000, which has none, it reads the current thread's kernel APC disable count, so it sees critical regions and kernel mutexes and is exact, when the probe made once at load finds the system's `KeEnterCriticalRegion` inside the kernel image's code with the recorded body (read on 2000 RTM, SP3 and SP4); on a 2000 kernel the probe leaves out (a hooked or rewritten entry) it answers by IRQL alone, as above, together with the guarded regions the supplement itself entered. `KeQueryRuntimeThread`: 0 and 0 on 98 SE, Me and 2000; on 95 elapsed slices, not the thread's processor time; on NT 4.0 the counters of three identified kernel images (`src/host/hruntime.h`), and not provided on NT 3.1 to 3.51 or any unidentified kernel. `KeQueryPriorityThread` answers 8 on 98 SE and Me. `KeSetBasePriorityThread` on 95 sets a thread's base priority from the base of 8 that RDC WinWDM's threads share, keeps it from 1 to 15, moves the thread's priority with it and returns the previous increment, 16 or -16 where the previous one saturated, as Windows XP does; a priority raised when a wait is satisfied falls back after the thread's next run, not on Windows XP's clock (record 0090). `KePulseEvent` on NT 3.1 and 3.5 is RDC WinWDM's: it sets the event through the system's `KeSetEvent` with the system's dispatcher lock kept and clears it before the lock is given up, as Windows XP's pulse does; on 95 a pulse also satisfies a caller waiting outside an RDC WinWDM thread (record 0090). `KeReadStateEvent` on 98 SE and Me polls the event with a zero-time wait and sets it again after success; in the brief interval a waiter can miss an auto-reset signal. `ExIsProcessorFeaturePresent` binds by default on 95. Its shared feature logic uses CPUID and CR4, reads CR0.EM for the emulated x87 and for MMX, 3DNow, SSE and SSE2 availability, and reports the cached result of the FDIV erratum test. NT 3.1 to 3.51 and the 98-family supplement use the same feature logic. `IoGetStackLimits`, `IoGetInitialStack`: on 98 SE and Me the 4 KB page that holds the stack pointer, so a remaining-stack estimate is lower than the truth; on 95 exact in an RDC WinWDM thread, partial elsewhere pending the stack tests. `KeDelayExecutionThread` on 98 FE, 98 SE and Me: the supplement's wrapper of the native delay, which answers `STATUS_SUCCESS` for an elapsed delay as Windows XP does and passes an alert or user APC status through, reaches only an adopted image (a devnode directed to `WKW1209.SYS`) and a driver that imports `WKW120.SYS` directly. Every other driver, a Windows XP driver loaded the usual way included, gets the system's delay, which answers `STATUS_TIMEOUT` (0x102) for an elapsed delay (read on each of the three): class C on that path, since NTKERN's loader binds one address per name for every image and the system's own drivers that import the name may rely on that status, so it is not replaced system-wide ([0109](../design/0109-wdm-120-98-family-exact-bindings.md) section 3.1). The wrapper and the system's delay are both read in a guest on each of the three. `KeEnterCriticalRegion` and `KeLeaveCriticalRegion` (class B on 98 FE, 98 SE and Me): the system's pair nests by saving, raising and restoring the virtual IRQL, and the 98 family has no separate deferral of normal and special kernel APCs, so a critical region there also holds off special kernel APCs and changes the visible IRQL, which Windows XP's does not. 98 SE and Me export the pair; on 98 FE the supplement publishes the same private NTKERN routine only when its code matches the recorded fingerprint, with the raise and lower calls either as on disk or as the system's first-use rewrite to the addresses its HAL exports for `KfRaiseIrql` and `KfLowerIrql`, and otherwise refuses both names to a driver importing them from `ntoskrnl.exe`; a driver importing them from `WKW120.SYS` directly then gets calls that enter no region, logged ([0109](../design/0109-wdm-120-98-family-exact-bindings.md) section 8). `KeWaitForMutexObject` on the 98 family is the alias of the native `KeWaitForSingleObject`, as on Windows XP, so its status results are the native wait's (read on each of the three: success for a first and a recursive acquire, `STATUS_TIMEOUT` for another thread while it is held, success after the release). `KeReadStateMutex` is not provided on 98 FE, 98 SE and Me in either mode: NTKERN backs a `KMUTEX` with a VWIN32 mutex and keeps no dispatcher signal state or owner in the object, and native code that holds the system's own wait and release addresses takes and releases the mutex without passing through any RDC WinWDM form, so no form can report Windows XP's state. `IoCreateNotificationEvent` on NT 3.1, 3.50 and 3.51 (the host's form; NT 4.0 has its own): Windows XP returns a kernel handle, valid in every process, but these systems have no kernel handle table, so the handle the caller gets is valid only in the process that called.
 
 Records: 0040 sections 3.3 and 3.7; 0042 section 4.4; 0098; wdm-120-s4 and s6; step 6; [wdm-120-98-family](../testing/wdm-120-98-family.md) (the 98-family readings).
 
@@ -230,19 +228,19 @@ Records: step 10; 0090.
 
 On 98 FE, 98 SE and Me the eleven `IoWMI` consumer names are not provided in either mode: NTKERN and WMIDRV give a kernel consumer no route to the system's registered data blocks, their access checks and event subscriptions, and no block object the system's `ObDereferenceObject` can close, so a private answer would be false wherever a provider is registered; `IoWMIRegistrationControl`, `IoWMIAllocateInstanceIds`, `IoWMISuggestInstanceName` and `IoWMIWriteEvent` stay the system's own there (their comparison with Windows XP SP3 is not yet read). For adopted 2000 drivers the eleven names answer as if no data block were registered; the three trace names are exact on 98 SE and Me (no trace logger exists), and on 2000 `WmiTraceMessage` and `WmiTraceMessageVa` answer success with nothing logged and `WmiQueryTraceInformation` answers `STATUS_NOT_FOUND`. On 95 and NT 3.1 to 4.0 the same names are failing or naming stubs that the state list classes exact.
 
-Records: 0042 section 4.4; wdm-120-trivial-names.
+The four Windows 2000 cells marked `O` are approximate and available only under the WDM 1.20 option for adopted drivers. XP and Server 2003 use the native kernel for these names.
 
 | Name | 95 | NT 3.1 | NT 3.5 | NT 3.51 | NT 4.0 | 98 SE, Me | 2000 | Records |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `IoWMIDeviceObjectToInstanceName` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
-| `IoWMIExecuteMethod` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
+| `IoWMIExecuteMethod` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md), [0165 section 6](../design/0165-intel-ac-8260-on-98-se.md#61-imports-and-wmi) |
 | `IoWMIHandleToInstanceName` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
-| `IoWMIOpenBlock` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
-| `IoWMIQueryAllData` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
+| `IoWMIOpenBlock` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md), [0165 section 6](../design/0165-intel-ac-8260-on-98-se.md#61-imports-and-wmi) |
+| `IoWMIQueryAllData` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md), [0165 section 6](../design/0165-intel-ac-8260-on-98-se.md#61-imports-and-wmi) |
 | `IoWMIQueryAllDataMultiple` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
 | `IoWMIQuerySingleInstance` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
 | `IoWMIQuerySingleInstanceMultiple` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
-| `IoWMISetNotificationCallback` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
+| `IoWMISetNotificationCallback` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md), [0165 section 6](../design/0165-intel-ac-8260-on-98-se.md#61-imports-and-wmi) |
 | `IoWMISetSingleInstance` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
 | `IoWMISetSingleItem` | ok | ok | ok | ok | ok | N | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
 | `WmiQueryTraceInformation` | ok | ok | ok | ok | ok | ok | O | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
@@ -523,8 +521,8 @@ These names are bound only when WDM 6.00 is selected (`WdmApproximate` = 2: Setu
 The cells use the letters of the tables above, with `ok` meaning that the form does what Windows 7's does, and `O` meaning approximate and bound with the option. `A` is a name bound at every level whose form is approximate. `?` is a cell no record or code line read for this page settles; the reasons are under [Not determined](#not-determined).
 
 - `95` is `WINWDM.386`'s 6.00 table (`Wk600Exports`, `src/kernel/wdm600.c`); `98 FE` and `98 SE, Me` the same table in the supplement `WKW120.SYS`, registered only for a name the system lacks. The classification is [the 9x approximation table](../testing/wdm-600-surface/approximations.md) and design record [0083](../design/0083-wdm-600-on-windows-9x.md), section 3.3.
-- `NT 3.1` to `NT 4.0` is `WDMHOST.SYS`'s 6.00 table (`WhWdm600Exports`, `src/host/hwdm600.c`) and its always-on fallbacks, classified by design record [0086](../design/0086-nt-wdm600-and-kmdf.md), section 3.5. The guarded mutexes and regions, `KeAreAllApcsDisabled`, `ObDereferenceObjectDeferDelete` and the two I/O priority hint names are bound only from a kernel that exports them (`WH600_NATIVE_ONLY`, `src/host/h600pure.h`), which none of the four does, so they are `N`. Sections 10, 12 and 13 of record 0083 list the additional host forms.
-- `2000`, `XP`, `2003` (x86), `XP x64, 2003 x64` and `Vista` (32-bit) describe a driver adopted with `HOSTCTL wdm120 adopt` at 6.00 (design records [0087](../design/0087-wdm-600-adopted-drivers-2000-to-vista.md) and [0088](../design/0088-wdm-600-adopted-stub-implementation.md)). The stub binds the system's own export first: `ok` where the system's catalog under `scripts/imports/systems` holds the name (`w2k-sp4`, `xp-x86`, `w2k3-x86`, `w2k3-x64`, which `xp-x64` agrees with for every name here, and `vista-x86`). WKN6 on 2000, XP and Server 2003 also reads the system before the portable table. For the rest the stub supplies its NT backend's form (`src/w120/wk600nt.c`) or the portable 6.00 table; record 0088 section 5.1 describes the original WKW69T probe, but no record classifies each of them as exact or approximate on these systems, so they are `?`, except the forms that use no system facility (`IoCsqInitializeEx`, `IoCsqInsertIrpEx`, `RtlDowncaseUnicodeChar`, `RtlCompareUnicodeStrings`, and the run-time routines `memcpy_s`, `strcat_s`, `strcpy_s`, `strncpy_s` and `strnlen`: `ok`; `sscanf_s`, `sprintf_s` and the four `Pcw` names: `O`; the names of record 0083 section 11 as that section and the table below describe them). The version names are answered by the stub for the adopted driver alone, by the 6.00 level and not by the system (`O`). A name the stub's tables lack and the system does not export is `N`. Every other driver on these systems sees the system's own names.
+- `NT 3.1` to `NT 4.0` is `WDMHOST.SYS`'s 6.00 table (`WhWdm600Exports`, `src/host/hwdm600.c`) and its always-on fallbacks, classified by design record [0086](../design/0086-nt-wdm600-and-kmdf.md), section 3.5. WDMHOST supplies `KeInitializeGuardedMutex`, `KeAcquireGuardedMutex`, `KeReleaseGuardedMutex` and `KeTryToAcquireGuardedMutex` over fast mutexes. Initialization is exact (`ok`). Acquire, release and try-acquire are approximate (`O`): the mutex is held at `APC_LEVEL`, which `KeGetCurrentIrql` reports. The unsafe pair (`KeAcquireGuardedMutexUnsafe` and `KeReleaseGuardedMutexUnsafe`), `KeEnterGuardedRegion`, `KeLeaveGuardedRegion`, `KeAreAllApcsDisabled`, `ObDereferenceObjectDeferDelete` and the two I/O priority hint names remain `N` (`WH600_NATIVE_ONLY`, `src/host/h600pure.h`). Sections 10, 12 and 13 of record 0083 list the additional host forms.
+- `2000`, `XP`, `2003` (x86), and `XP x64, 2003 x64` describe a driver adopted with `HOSTCTL wdm120 adopt` at 6.00 (design records [0087](../design/0087-wdm-600-adopted-drivers-2000-to-vista.md) and [0088](../design/0088-wdm-600-adopted-stub-implementation.md)). The stub binds the system's own export first: `ok` where the system's catalog under `scripts/imports/systems` holds the name (`w2k-sp4`, `xp-x86`, `w2k3-x86`, and `w2k3-x64`, which `xp-x64` agrees with for every name here). For the rest the stub supplies its NT backend's form (`src/w120/wk600nt.c`) or the portable 6.00 table; record 0088 section 5.1 describes the original WKW69T probe, but no record classifies each of them as exact or approximate on these systems, so they are `?`, except the forms that use no system facility (`IoCsqInitializeEx`, `IoCsqInsertIrpEx`, `RtlDowncaseUnicodeChar`, `RtlCompareUnicodeStrings`, and the run-time routines `memcpy_s`, `strcat_s`, `strcpy_s`, `strncpy_s` and `strnlen`: `ok`; `sscanf_s`, `sprintf_s` and the four `Pcw` names: `O`; the names of record 0083 section 11 as that section and the table below describe them). The version names are answered by the stub for the adopted driver alone, by the 6.00 level and not by the system (`O`). A name the stub's tables lack and the system does not export is `N`. Every other driver on these systems sees the system's own names.
 
 Reading status of the survey names: the WDM 6.00 names of design record 0083, sections 10 to 13 (the survey names added on NT 3.1 to 4.0, Windows 95 and the 98 family, and the 26 names of section 11, among them `FirstEntrySList`, `KeIpiGenericCall` and the container names) are host-tested and not read in a guest. The exception is `ExReleaseResourceAndLeaveCriticalRegion` on Windows 98 First Edition, Second Edition and Me, which has guest readings (see the [9x readings](../testing/wdm-600-9x-readings.md)).
 
@@ -537,12 +535,15 @@ Notes on single cells:
 - On NT, the UTF conversions use byte counts and the Windows 7 replacement rules, independent of the system code page. A short UTF-16 output can end with a high surrogate. The hosted `RtlUnicodeToUTF8N` requires a byte-count output pointer for conversion and sizing. The resource helpers use the Windows 7 descriptor encodings, including large memory lengths and alignments. Below 6.00, the four CM and I/O encoders and decoders bind the [legacy forms](#resources-detection-and-reinitialization). `FirstEntrySList` reads the x86 head pointer without removing or retaining the entry.
 - `RtlGetEnabledExtendedFeatures` returns an empty XSAVE feature mask. `MmIsDriverVerifyingByAddress` returns FALSE because there is no Driver Verifier. `PsWrapApcWow64Thread` succeeds without rewriting either pointer, as on Windows 7 x86.
 - `KeFlushQueuedDpcs` on NT 3.1 and 3.50: `ok` on a uniprocessor; not provided on a multiprocessor kernel without `KeSetTargetProcessorDpc` or when the topology is unknown (`WH600_DPC_FLUSH`). On 95 it drains the hosted queue exactly; on the 98 family the supplement has no native queue-wide drain (`O`).
+- On NT 3.1 to 4.0, acquiring a guarded mutex or successfully trying to acquire it runs the caller at `APC_LEVEL` until release, while a native guarded mutex leaves the IRQL unchanged. Release guarded mutexes, fast mutexes and other locks that raise IRQL in reverse acquisition order (LIFO). Release restores the IRQL saved at acquisition, so releasing a guarded mutex while a later-acquired fast mutex is still held lowers IRQL too early.
 - The four property data names on NT are not provided where neither the critical-region pair nor the verified NT 3.1 thread APC-disable count is available (`WH600_PROPERTY_LOCK`).
 - `KeSetSystemAffinityThreadEx` and its three partners on NT: exact only for a System thread on NT 4.0, through `KeSetAffinityThread`; any other set is refused and returns the unchanged mask (record 0086, section 3.5), so `O`.
 - `IoUnregisterPlugPlayNotificationEx` on NT: a hosted driver that registers in `DriverEntry` and unregisters only in its `DriverUnload` is never unloaded under the host, where Windows 7 unloads it (`O`).
 - `ExEnterCriticalRegionAndAcquireResourceExclusive`, `...Shared` and `ExReleaseResourceAndLeaveCriticalRegion` on 98 FE are withheld when NTKERN does not match the critical-region fingerprint; `ExEnterCriticalRegionAndAcquireSharedWaitForExclusive` is refused on the 98 family with its base name (record 0109, sections 4 and 6.3).
 - `IoRequestDeviceEjectEx` on 98 SE and Me queues the eject through CONFIGMG's service 007Ch and calls the completion at `PASSIVE_LEVEL`; it differs from Windows in its PDO checking and lifetime (record 0109, section 6.2), and its completion has no guest reading. Windows 95 and 98 FE lack the service.
 - `KeAreApcsDisabled` on Windows 2000: exact where the load-time probe finds the system's `KeEnterCriticalRegion` with the recorded body (2000 RTM, SP3 and SP4); otherwise it answers by IRQL alone (see Threads, processors, events, stack bounds).
+- `KeRegisterBugCheckReasonCallback` and `KeDeregisterBugCheckReasonCallback` at 6.00 on NT 3.1, 3.5, 3.51 and 4.0 keep registrations and return TRUE on successful registration and deregistration. No callback runs at a bug check. On Windows 95 the VMM provider keeps no registrations, so both calls return FALSE and leave the record untouched (`O`). [0165, section 7](../design/0165-intel-ac-8260-on-98-se.md#7-nt-40-and-windows-95-import-binding-on-route-a)
+- `ZwDeviceIoControlFile` at 6.00 on Windows 95 returns `STATUS_NOT_SUPPORTED` without dispatching a request. A supplied status block gets `STATUS_NOT_SUPPORTED` and zero bytes transferred. Windows NT leaves the status block untouched on a synchronous failure; filling it is harmless for a kernel caller and differs from NT only there. [0165, section 7.2](../design/0165-intel-ac-8260-on-98-se.md#72-windows-95-disposition)
 - `sprintf_s` everywhere: the secure contract (parameter checks, -1 and the first byte cleared on overflow or `%n`) is Windows 7's; the conversions are the layer's kernel formatter in its XP form, without a code page, so wide text above 0x7f prints `?`. Unlike the kernel's own XP-form formatter, `%lld`, `%llu` and `%llx` read 64-bit arguments as Windows 7's run time does (record 0086, amendment 8) (`O`).
 - `PcwRegister`, `PcwUnregister`, `PcwCreateInstance`, `PcwCloseInstance` everywhere: a real registration table with no consumer, as Windows 7 behaves when nothing reads the counter set, the callback never invoked and no data block read. Where Windows would fault on a null pointer argument the form refuses with `STATUS_INVALID_PARAMETER_n`; an unknown handle given to `PcwCloseInstance` or `PcwUnregister` is ignored; `STATUS_INTEGER_OVERFLOW` is never returned; a `Count` larger than the registration's block count is accepted; `PcwAddInstance` is not served (record 0086, amendment 8) (`O`).
 - Windows 95 and the 98 family have no `KUSER_SHARED_DATA`; the 6.00 level does not make one, and a driver that reads it faults (record 0083, section 4.1).
@@ -557,147 +558,148 @@ Notes on single cells:
 
 Records: [0083](../design/0083-wdm-600-on-windows-9x.md), [0086](../design/0086-nt-wdm600-and-kmdf.md), [0087](../design/0087-wdm-600-adopted-drivers-2000-to-vista.md), [0088](../design/0088-wdm-600-adopted-stub-implementation.md), [0109](../design/0109-wdm-120-98-family-exact-bindings.md); readings [wdm-600-9x-readings](../testing/wdm-600-9x-readings.md), [wdm-600-nt-readings](../testing/wdm-600-nt-readings.md).
 
-| Name | 95 | NT 3.1 | NT 3.5 | NT 3.51 | NT 4.0 | 98 FE | 98 SE, Me | 2000 | XP | 2003 | XP x64, 2003 x64 | Vista (later release) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `DbgSetDebugPrintCallback` | N | O | O | O | O | N | N | N | N | N | N | ok |
-| `EtwActivityIdControl` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ok |
-| `EtwEventEnabled` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? | ok |
-| `EtwProviderEnabled` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? | ok |
-| `EtwRegister` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? | ok |
-| `EtwUnregister` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ok |
-| `EtwWrite` | O | O | O | O | O | O | O | ? | ? | ? | ? | ok |
-| `EtwWriteTransfer` | O | O | O | O | O | O | O | ? | ? | ? | ? | ok |
-| `ExAllocateCacheAwareRundownProtection` | O | O | O | O | O | O | O | O | O | ok | ok | ok |
-| `ExDeleteLookasideListEx` | ? | O | O | O | O | ? | ? | ? | ? | ? | ? | ok |
-| `ExEnterCriticalRegionAndAcquireResourceExclusive` | O | O | O | O | O | O | O | ? | ? | ok | ok | ok |
-| `ExEnterCriticalRegionAndAcquireResourceShared` | O | O | O | O | O | O | O | ? | ? | ok | ok | ok |
-| `ExEnterCriticalRegionAndAcquireSharedWaitForExclusive` | O | N | N | N | N | N | N | ? | ? | ok | ok | ok |
-| `ExFlushLookasideListEx` | ? | O | O | O | O | ? | ? | ? | ? | ? | ? | ok |
-| `ExFreeCacheAwareRundownProtection` | O | O | O | O | O | O | O | O | O | ok | ok | ok |
-| `ExInitializeLookasideListEx` | O | O | O | O | O | O | O | ? | ? | ? | ? | ok |
-| `ExInitializeRundownProtectionCacheAware` | O | O | O | O | O | O | O | O | O | ok | ok | ok |
-| `ExReleaseResourceAndLeaveCriticalRegion` | O | ok | ok | ok | ok | O | O | N | N | ok | ok | ok |
-| `ExSetResourceOwnerPointerEx` | ok | O | N | N | O | O | O | ? | ? | ? | ? | ? |
-| `ExSizeOfRundownProtectionCacheAware` | O | O | O | O | O | O | O | O | O | ok | ok | ok |
-| `FirstEntrySList` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | O | ok |
-| `IoCheckShareAccessEx` | O | O | O | O | O | O | O | O | O | O | O | ok |
-| `IoConnectInterruptEx` | O | O | O | O | O | O | O | ? | ? | ? | ? | ok |
-| `IoCsqInitializeEx` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
-| `IoCsqInsertIrpEx` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
-| `IoDisconnectInterruptEx` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? | ok |
-| `IoGetAffinityInterrupt` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? | ? |
-| `IoGetContainerInformation` | O | N | N | N | N | O | O | N | N | N | N | N |
-| `IoGetDeviceInterfacePropertyData` | O | O | O | O | O | O | O | ? | ? | ? | ? | ? |
-| `IoGetDeviceNumaNode` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `IoGetDevicePropertyData` | O | O | O | O | O | O | O | ? | ? | ? | ? | ok |
-| `IoGetIoPriorityHint` | ok | N | N | N | N | ok | ok | ? | ? | ? | ? | ok |
-| `IoInitializeWorkItem` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ok |
-| `IoQueueWorkItemEx` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ok |
-| `IoRegisterContainerNotification` | O | N | N | N | N | O | O | N | N | N | N | N |
-| `IoReportInterruptActive` | O | O | O | O | O | O | O | O | O | O | O | O |
-| `IoReportInterruptInactive` | O | O | O | O | O | O | O | O | O | O | O | O |
-| `IoRequestDeviceEjectEx` | N | N | N | N | N | N | O | ? | N | N | N | ok |
-| `IoSetDeviceInterfacePropertyData` | O | O | O | O | O | O | O | ? | ? | ? | ? | ? |
-| `IoSetDevicePropertyData` | O | O | O | O | O | O | O | ? | ? | ? | ? | ok |
-| `IoSetIoPriorityHint` | O | N | N | N | N | O | O | ? | ? | ? | ? | ok |
-| `IoSetShareAccessEx` | O | O | O | O | O | O | O | O | O | O | O | ok |
-| `IoSizeofWorkItem` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ok |
-| `IoTryQueueWorkItem` | O | O | O | O | O | O | O | ? | ? | ? | ? | ? |
-| `IoUninitializeWorkItem` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ok |
-| `IoUnregisterContainerNotification` | O | N | N | N | N | O | O | N | N | N | N | N |
-| `IoUnregisterPlugPlayNotificationEx` | O | O | O | O | O | N | N | N | N | N | N | N |
-| `IoWithinStackLimits` | ok | ? | ? | ? | ? | O | O | ? | ? | ? | ? | ok |
-| `KdChangeOption` | O | N | N | N | N | O | O | O | O | ok | ok | ok |
-| `KdRefreshDebuggerNotPresent` | O | ? | ? | ? | ? | O | O | ? | ? | ok | ok | ok |
-| `KeAcquireGuardedMutex` | O | N | N | N | N | O | O | ? | ? | ok | ok | ok |
-| `KeAcquireGuardedMutexUnsafe` | ok | N | N | N | N | ok | ok | ? | ? | ok | ok | ok |
-| `KeAreAllApcsDisabled` | O | N | N | N | N | O | O | ? | ? | ok | ok | ok |
-| `KeAreApcsDisabled` | O | ? | A | A | A | O | O | ok | ok | ok | ok | ok |
-| `KeDeregisterBugCheckReasonCallback` | N | O | O | O | O | N | N | N | ok | ok | ok | ok |
-| `KeDeregisterProcessorChangeCallback` | O | ok | ok | ok | ok | O | O | O | O | O | O | ok |
-| `KeEnterGuardedRegion` | O | N | N | N | N | O | O | ? | ? | ok | ok | ok |
-| `KeExpandKernelStackAndCallout` | O | O | O | O | O | O | O | ? | ? | ? | ok | ok |
-| `KeFlushQueuedDpcs` | ok | ok | ok | ok | ok | O | O | ? | ok | ok | ok | ok |
-| `KeGetCurrentNodeNumber` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `KeGetCurrentProcessorNumberEx` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `KeGetProcessorIndexFromNumber` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `KeGetProcessorNumberFromIndex` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `KeInitializeGuardedMutex` | ok | N | N | N | N | ok | ok | ? | ? | ok | ok | ok |
-| `KeInitializeThreadedDpc` | O | O | O | O | O | O | O | ? | ? | ok | ok | ok |
-| `KeIpiGenericCall` | O | N | N | N | N | O | O | N | N | ok | ok | ok |
-| `KeLeaveGuardedRegion` | O | N | N | N | N | O | O | ? | ? | ok | ok | ok |
-| `KeQueryActiveGroupCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `KeQueryActiveProcessorCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ok |
-| `KeQueryActiveProcessorCountEx` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `KeQueryDpcWatchdogInformation` | O | ok | ok | ok | ok | O | O | O | O | O | O | ok |
-| `KeQueryGroupAffinity` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `KeQueryHighestNodeNumber` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `KeQueryLogicalProcessorRelationship` | ok | N | N | N | N | ok | ok | ? | ? | ? | ? | ? |
-| `KeQueryMaximumGroupCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `KeQueryMaximumProcessorCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ok |
-| `KeQueryMaximumProcessorCountEx` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `KeQueryNodeActiveAffinity` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? | ? |
-| `KeQueryNodeMaximumProcessorCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `KeQueryUnbiasedInterruptTime` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? | ? |
-| `KeRegisterBugCheckReasonCallback` | N | O | O | O | O | N | N | N | ok | ok | ok | ok |
-| `KeRegisterProcessorChangeCallback` | O | O | O | O | O | O | O | O | O | O | O | ok |
-| `KeReleaseGuardedMutex` | O | N | N | N | N | O | O | ? | ? | ok | ok | ok |
-| `KeReleaseGuardedMutexUnsafe` | ok | N | N | N | N | ok | ok | ? | ? | ok | ok | ok |
-| `KeRevertToUserAffinityThreadEx` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? | ok |
-| `KeRevertToUserGroupAffinityThread` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? | ? |
-| `KeSetCoalescableTimer` | O | O | O | O | O | O | O | ? | ? | ? | ? | ? |
-| `KeSetSystemAffinityThreadEx` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? | ok |
-| `KeSetSystemGroupAffinityThread` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? | ? |
-| `KeSetTargetProcessorDpcEx` | ok | O | O | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `KeTryToAcquireGuardedMutex` | O | N | N | N | N | O | O | ? | ? | ok | ok | ok |
-| `MmAllocateContiguousMemorySpecifyCacheNode` | O | O | O | O | O | O | O | ? | ? | ? | ? | ok |
-| `MmAllocatePagesForMdlEx` | O | O | O | O | O | O | O | O | O | ok | ok | ok |
-| `MmBadPointer` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
-| `MmIsDriverVerifyingByAddress` | ok | ok | ok | ok | ok | ok | ok | N | N | N | N | ok |
-| `MmIsIoSpaceActive` | O | O | O | O | O | O | O | ? | ? | ok | ok | ok |
-| `ObDereferenceObjectDeferDelete` | ok | N | N | N | N | N | N | N | N | N | N | ok |
-| `PcwCloseInstance` | O | O | O | O | O | O | O | O | O | O | O | O |
-| `PcwCreateInstance` | O | O | O | O | O | O | O | O | O | O | O | O |
-| `PcwRegister` | O | O | O | O | O | O | O | O | O | O | O | O |
-| `PcwUnregister` | O | O | O | O | O | O | O | O | O | O | O | O |
-| `PoClearPowerRequest` | O | O | O | O | O | O | O | ? | ? | ? | ? | ? |
-| `PoCreatePowerRequest` | O | O | O | O | O | O | O | ? | ? | ? | ? | ? |
-| `PoDeletePowerRequest` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ? |
-| `PoEndDeviceBusy` | O | O | O | O | O | O | O | ? | ? | ? | ? | ? |
-| `PoGetSystemWake` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? | ok |
-| `PoQueryWatchdogTime` | O | ok | ok | ok | ok | O | O | O | O | O | O | O |
-| `PoRegisterPowerSettingCallback` | O | O | O | O | O | O | O | ? | ? | ? | ? | ok |
-| `PoSetDeviceBusyEx` | O | O | O | O | O | O | O | ? | ? | ? | ? | ok |
-| `PoSetPowerRequest` | O | O | O | O | O | O | O | ? | ? | ? | ? | ? |
-| `PoSetSystemWake` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? | ok |
-| `PoStartDeviceBusy` | O | O | O | O | O | O | O | ? | ? | ? | ? | ? |
-| `PoUnregisterPowerSettingCallback` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? | ok |
-| `PsGetVersion` | O | ok | ok | ok | ok | O | O | O | O | O | O | O |
-| `PsWrapApcWow64Thread` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
-| `RtlCmDecodeMemIoResource` | O | ok | ok | ok | ok | O | O | O | O | O | O | ok |
-| `RtlCmEncodeMemIoResource` | O | ok | ok | ok | ok | O | O | O | O | O | O | ok |
-| `RtlCompareUnicodeStrings` | ok | O | O | O | O | ok | ok | ok | ok | ok | ok | ok |
-| `RtlDowncaseUnicodeChar` | ok | ? | ? | ? | ? | ok | ok | ok | ok | ok | ok | ok |
-| `RtlFindClosestEncodableLength` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
-| `RtlGetEnabledExtendedFeatures` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
-| `RtlGetVersion` | O | ok | ok | ok | ok | O | O | O | O | O | O | O |
-| `RtlIoDecodeMemIoResource` | O | ok | ok | ok | ok | O | O | O | O | O | O | ok |
-| `RtlIoEncodeMemIoResource` | O | ok | ok | ok | ok | O | O | O | O | O | O | ok |
-| `RtlIsNtDdiVersionAvailable` | O | O | O | O | O | O | O | O | O | O | O | O |
-| `RtlIsServicePackVersionInstalled` | O | O | O | O | O | O | O | O | O | O | O | O |
-| `RtlNumberOfSetBitsUlongPtr` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
-| `RtlQueryRegistryValuesEx` | O | O | O | O | O | O | O | O | O | O | O | O |
-| `RtlRandomEx` | O | O | O | O | O | O | O | O | ok | ok | ok | ok |
-| `RtlUnicodeToUTF8N` | ? | ok | ok | ok | ok | ? | ? | ? | ? | ? | ? | ? |
-| `RtlUTF8ToUnicodeN` | ? | ok | ok | ok | ok | ? | ? | ? | ? | ? | ? | ? |
-| `RtlVerifyVersionInfo` | O | ok | ok | ok | ok | O | O | O | O | O | O | O |
-| `memcpy_s` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
-| `sprintf_s` | O | O | O | O | O | O | O | O | O | O | O | O |
-| `sscanf_s` | O | O | O | O | O | O | O | O | O | O | O | O |
-| `strcat_s` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
-| `strcpy_s` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
-| `strncpy_s` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
-| `strnlen` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| Name | 95 | NT 3.1 | NT 3.5 | NT 3.51 | NT 4.0 | 98 FE | 98 SE, Me | 2000 | XP | 2003 | XP x64, 2003 x64 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `DbgSetDebugPrintCallback` | N | O | O | O | O | N | N | N | N | N | N |
+| `EtwActivityIdControl` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `EtwEventEnabled` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
+| `EtwProviderEnabled` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
+| `EtwRegister` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
+| `EtwUnregister` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `EtwWrite` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `EtwWriteTransfer` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `ExAllocateCacheAwareRundownProtection` | O | O | O | O | O | O | O | O | O | ok | ok |
+| `ExDeleteLookasideListEx` | ? | O | O | O | O | ? | ? | ? | ? | ? | ? |
+| `ExEnterCriticalRegionAndAcquireResourceExclusive` | O | O | O | O | O | O | O | ? | ? | ok | ok |
+| `ExEnterCriticalRegionAndAcquireResourceShared` | O | O | O | O | O | O | O | ? | ? | ok | ok |
+| `ExEnterCriticalRegionAndAcquireSharedWaitForExclusive` | O | N | N | N | N | N | N | ? | ? | ok | ok |
+| `ExFlushLookasideListEx` | ? | O | O | O | O | ? | ? | ? | ? | ? | ? |
+| `ExFreeCacheAwareRundownProtection` | O | O | O | O | O | O | O | O | O | ok | ok |
+| `ExInitializeLookasideListEx` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `ExInitializeRundownProtectionCacheAware` | O | O | O | O | O | O | O | O | O | ok | ok |
+| `ExReleaseResourceAndLeaveCriticalRegion` | O | ok | ok | ok | ok | O | O | N | N | ok | ok |
+| `ExSetResourceOwnerPointerEx` | ok | O | N | N | O | O | O | ? | ? | ? | ? |
+| `ExSizeOfRundownProtectionCacheAware` | O | O | O | O | O | O | O | O | O | ok | ok |
+| `FirstEntrySList` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | O |
+| `IoCheckShareAccessEx` | O | O | O | O | O | O | O | O | O | O | O |
+| `IoConnectInterruptEx` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `IoCsqInitializeEx` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `IoCsqInsertIrpEx` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `IoDisconnectInterruptEx` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
+| `IoGetAffinityInterrupt` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
+| `IoGetContainerInformation` | O | N | N | N | N | O | O | N | N | N | N |
+| `IoGetDeviceInterfacePropertyData` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `IoGetDeviceNumaNode` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `IoGetDevicePropertyData` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `IoGetIoPriorityHint` | ok | N | N | N | N | ok | ok | ? | ? | ? | ? |
+| `IoInitializeWorkItem` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `IoQueueWorkItemEx` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `IoRegisterContainerNotification` | O | N | N | N | N | O | O | N | N | N | N |
+| `IoReportInterruptActive` | O | O | O | O | O | O | O | O | O | O | O |
+| `IoReportInterruptInactive` | O | O | O | O | O | O | O | O | O | O | O |
+| `IoRequestDeviceEjectEx` | N | N | N | N | N | N | O | ? | N | N | N |
+| `IoSetDeviceInterfacePropertyData` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `IoSetDevicePropertyData` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `IoSetIoPriorityHint` | O | N | N | N | N | O | O | ? | ? | ? | ? |
+| `IoSetShareAccessEx` | O | O | O | O | O | O | O | O | O | O | O |
+| `IoSizeofWorkItem` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `IoTryQueueWorkItem` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `IoUninitializeWorkItem` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `IoUnregisterContainerNotification` | O | N | N | N | N | O | O | N | N | N | N |
+| `IoUnregisterPlugPlayNotificationEx` | O | O | O | O | O | N | N | N | N | N | N |
+| `IoWithinStackLimits` | ok | ? | ? | ? | ? | O | O | ? | ? | ? | ? |
+| `KdChangeOption` | O | N | N | N | N | O | O | O | O | ok | ok |
+| `KdRefreshDebuggerNotPresent` | O | ? | ? | ? | ? | O | O | ? | ? | ok | ok |
+| `KeAcquireGuardedMutex` | O | O | O | O | O | O | O | ? | ? | ok | ok |
+| `KeAcquireGuardedMutexUnsafe` | ok | N | N | N | N | ok | ok | ? | ? | ok | ok |
+| `KeAreAllApcsDisabled` | O | N | N | N | N | O | O | ? | ? | ok | ok |
+| `KeAreApcsDisabled` | O | ? | A | A | A | O | O | ok | ok | ok | ok |
+| `KeDeregisterBugCheckReasonCallback` | O (FALSE, nothing kept) | O (removes kept registration) | O (removes kept registration) | O (removes kept registration) | O (removes kept registration) | N | N | N | ok | ok | ok |
+| `KeDeregisterProcessorChangeCallback` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `KeEnterGuardedRegion` | O | N | N | N | N | O | O | ? | ? | ok | ok |
+| `KeExpandKernelStackAndCallout` | O | O | O | O | O | O | O | ? | ? | ? | ok |
+| `KeFlushQueuedDpcs` | ok | ok | ok | ok | ok | O | O | ? | ok | ok | ok |
+| `KeGetCurrentNodeNumber` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeGetCurrentProcessorNumberEx` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeGetProcessorIndexFromNumber` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeGetProcessorNumberFromIndex` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeInitializeGuardedMutex` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ok | ok |
+| `KeInitializeThreadedDpc` | O | O | O | O | O | O | O | ? | ? | ok | ok |
+| `KeIpiGenericCall` | O | N | N | N | N | O | O | N | N | ok | ok |
+| `KeLeaveGuardedRegion` | O | N | N | N | N | O | O | ? | ? | ok | ok |
+| `KeQueryActiveGroupCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeQueryActiveProcessorCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeQueryActiveProcessorCountEx` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeQueryDpcWatchdogInformation` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `KeQueryGroupAffinity` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeQueryHighestNodeNumber` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeQueryLogicalProcessorRelationship` | ok | N | N | N | N | ok | ok | ? | ? | ? | ? |
+| `KeQueryMaximumGroupCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeQueryMaximumProcessorCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeQueryMaximumProcessorCountEx` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeQueryNodeActiveAffinity` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
+| `KeQueryNodeMaximumProcessorCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeQueryUnbiasedInterruptTime` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
+| `KeRegisterBugCheckReasonCallback` | O (FALSE, nothing kept) | O (registration kept, never called) | O (registration kept, never called) | O (registration kept, never called) | O (registration kept, never called) | N | N | N | ok | ok | ok |
+| `KeRegisterProcessorChangeCallback` | O | O | O | O | O | O | O | O | O | O | O |
+| `KeReleaseGuardedMutex` | O | O | O | O | O | O | O | ? | ? | ok | ok |
+| `KeReleaseGuardedMutexUnsafe` | ok | N | N | N | N | ok | ok | ? | ? | ok | ok |
+| `KeRevertToUserAffinityThreadEx` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
+| `KeRevertToUserGroupAffinityThread` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
+| `KeSetCoalescableTimer` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `KeSetSystemAffinityThreadEx` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
+| `KeSetSystemGroupAffinityThread` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
+| `KeSetTargetProcessorDpcEx` | ok | O | O | ok | ok | ok | ok | ? | ? | ? | ? |
+| `KeTryToAcquireGuardedMutex` | O | O | O | O | O | O | O | ? | ? | ok | ok |
+| `MmAllocateContiguousMemorySpecifyCacheNode` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `MmAllocatePagesForMdlEx` | O | O | O | O | O | O | O | O | O | ok | ok |
+| `MmBadPointer` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `MmIsDriverVerifyingByAddress` | ok | ok | ok | ok | ok | ok | ok | N | N | N | N |
+| `MmIsIoSpaceActive` | O | O | O | O | O | O | O | ? | ? | ok | ok |
+| `ObDereferenceObjectDeferDelete` | ok | N | N | N | N | N | N | N | N | N | N |
+| `PcwCloseInstance` | O | O | O | O | O | O | O | O | O | O | O |
+| `PcwCreateInstance` | O | O | O | O | O | O | O | O | O | O | O |
+| `PcwRegister` | O | O | O | O | O | O | O | O | O | O | O |
+| `PcwUnregister` | O | O | O | O | O | O | O | O | O | O | O |
+| `PoClearPowerRequest` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `PoCreatePowerRequest` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `PoDeletePowerRequest` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `PoEndDeviceBusy` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `PoGetSystemWake` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
+| `PoQueryWatchdogTime` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `PoRegisterPowerSettingCallback` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `PoSetDeviceBusyEx` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `PoSetPowerRequest` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `PoSetSystemWake` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
+| `PoStartDeviceBusy` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `PoUnregisterPowerSettingCallback` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `PsGetVersion` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `PsWrapApcWow64Thread` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `RtlCmDecodeMemIoResource` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `RtlCmEncodeMemIoResource` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `RtlCompareUnicodeStrings` | ok | O | O | O | O | ok | ok | ok | ok | ok | ok |
+| `RtlDowncaseUnicodeChar` | ok | ? | ? | ? | ? | ok | ok | ok | ok | ok | ok |
+| `RtlFindClosestEncodableLength` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `RtlGetEnabledExtendedFeatures` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `RtlGetVersion` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `RtlIoDecodeMemIoResource` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `RtlIoEncodeMemIoResource` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `RtlIsNtDdiVersionAvailable` | O | O | O | O | O | O | O | O | O | O | O |
+| `RtlIsServicePackVersionInstalled` | O | O | O | O | O | O | O | O | O | O | O |
+| `RtlNumberOfSetBitsUlongPtr` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `RtlQueryRegistryValuesEx` | O | O | O | O | O | O | O | O | O | O | O |
+| `RtlRandomEx` | O | O | O | O | O | O | O | O | ok | ok | ok |
+| `RtlUnicodeToUTF8N` | ? | ok | ok | ok | ok | ? | ? | ? | ? | ? | ? |
+| `RtlUTF8ToUnicodeN` | ? | ok | ok | ok | ok | ? | ? | ? | ? | ? | ? |
+| `RtlVerifyVersionInfo` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `memcpy_s` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `sprintf_s` | O | O | O | O | O | O | O | O | O | O | O |
+| `sscanf_s` | O | O | O | O | O | O | O | O | O | O | O |
+| `strcat_s` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `strcpy_s` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `strncpy_s` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `strnlen` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `ZwDeviceIoControlFile` | O (refuses) | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
 
 ### Additional WDM 6.00 fallback behavior
 
@@ -756,474 +758,24 @@ The share-access Ex functions honor the write-permission input and use
 the caller's synchronization for the share record. Legacy file objects
 lack the Vista extension that permits an open to bypass share checking.
 
-## NDIS 5.1
-
-RDC WinWDM hosts NDIS 5 miniports beside the system's own NDIS on Windows 95 and NT 3.1 to 4.0 (`WKNDIS.SYS`, design record 0043) and gives an NDIS 5.1 miniport the 5.1 names that Windows 98 Second Edition, Me and 2000 lack through the `WKN51` layer (design record 0044). The 22 names NDIS 5.1 adds to 5.0 are listed in [the NDIS 5.1 gap note](../testing/wdm-120-ndis51-gap.md), section 5.
-
-| Name or feature | 95 and NT 3.1 to 4.0 (`WKNDIS.SYS`) | 98 SE, Me (`WKN51`) | 2000 (`WKN51` stub) | Records |
-| --- | --- | --- | --- | --- |
-| `NdisIMGetCurrentPacketStack` | A: answers NULL with `StacksRemaining` FALSE | A: as the host | A: as the host | [0043](../design/0043-ndis-51-level.md) section 3.1; [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2 |
-| `NdisIMNotifyPnPEvent` | A: answers success, nothing forwarded | A: as the host | A: as the host | the same |
-| `NdisQueryPendingIOCount` | A: returns failure and zero. The host has no NDIS protocol bindings. | A: returns failure and zero. Native NDIS owns the protocol bindings and does not export a pending-I/O count. | A: returns failure and zero. Native NDIS owns the protocol bindings and does not export a pending-I/O count. | the same |
-| `NdisSetPacketCancelId`, `NdisGetPacketCancelId`, `NdisCancelSendPackets` | provided (a field of the packet's reserved area; cancel acts on a live translator claim's binding and id) | A on the shared path: set does nothing, get answers NULL, cancel is a no-op; routed adapters get working forms. Adopted shadow operation needs a guest reading | routed adapters get working forms. Adopted shadow operation needs a guest reading | [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2 table and 3.2.1 |
-| `NdisSetTimerEx` | provided | N on the shared path: no owned timer registration, so a shared native timer whose initialization bypasses the route has no owned context or rundown. On adopted images `WKN51` routes miniport initialization, one-shot and periodic arms, cancel and halt as a set, with shim-owned timer storage and arm-time deadlines; per-arm context and callback rundown are host-tested, and serialized timers and allocation failures use native timer storage. On the 98 SE and Me route, a nonzero periodic arm on a native timer cancels any pending arm before setting the period. 98 SE needs a guest reading. Me needs a guest reading | The adopted stub routes miniport initialization, arm, cancel and halt as a set, with the same shim-owned storage and arm-time deadlines. Per-arm context and callback rundown are host-tested. Needs a guest reading on 2000 | [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2 table (question 461) |
-| `NdisMRegisterUnloadHandler` | A: kept and never called; the host never sets the driver's unload routine, so a hosted miniport is never unloaded | 98 FE and SE: A on the shared path (`NDIS.VXD` lacks the name; the supplement keeps the routine and never calls it); 98 SE: provided on the routed path, called at the driver's unload after the system's (once, when the miniport also put it in the driver's unload entry). Me: the system's own; the routed path uses the stub's, as on 98 SE | the system's own | [0030](../design/0030-ndis-host-and-translators.md) (question 345); [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2.1 |
-| `NdisGetPoolFromPacket` | provided | Native export or packet-layout fallback. Packet ownership and ABI need a guest reading on 98 SE and on Me | provided | [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2 table (question 463); `src/ndis/wkn51.c` |
-| `NdisDeregisterTdiCallBack` | provided: clears the callbacks `NdisRegisterTdiCallBack` keeps and never calls | N: the transport callback is outside the miniport interface | N: native NDIS owns the registration | [0043](../design/0043-ndis-51-level.md) section 3.1; [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2 table |
-| `NdisGetVersion` | 5.1, or 5.0 when capped by `NdisMaxLevel` | 5.0 on the shared path; a per-image opt-in on the routed path, whose runtime lookups use the same override, native, supplement priority as static imports. Needs a guest reading for the complete routed 5.1 contract | a per-image opt-in, with the same lookup priority. Needs a guest reading for the complete routed 5.1 contract | [0043](../design/0043-ndis-51-level.md) section 3.4; [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2.1 |
-| NDIS 5.1 OIDs (27 of 802.11 in the XP DDK, nine more in WDK 7.1, seven others) | 95: passed. NT 3.1: local answers and addressing sets only. NT 3.50, 3.51 and 4.0: the translator also advertises and forwards supported miniport OIDs outside its local set, with deferred query and set completion, and completes a pending request from its serialized timer. Startup and reconnect use a 1000 ms fallback for supported-list discovery and can use a later successful result. Offload, network power/wake and WMI GUID advertisement are excluded. Host-tested; NT guest readings are owed | not determined | not determined | [0043](../design/0043-ndis-51-level.md) section 3.4; [0030](../design/0030-ndis-host-and-translators.md) section 3.7a |
-| Task offload, Plug and Play and power OIDs, WMI | not passed between the hosted miniport and the system; adapters stay at D0 | not determined | not determined | [Release notes](release-notes.md), "Limits of the code" |
-| `ArcFilterDprIndicateReceive` | A: returns without effect because the host has no ARCnet filters | the native provider where it exports the name | the system's own | [0043](../design/0043-ndis-51-level.md) section 8 |
-| `ArcFilterDprIndicateReceiveComplete` | A: returns without effect because the host has no ARCnet filters | the native provider where it exports the name | the system's own | [0043](../design/0043-ndis-51-level.md) section 8 |
-| `FddiFilterDprIndicateReceive` | A: returns without effect because the host has no FDDI filters | 98 SE: the system's own. Me: A, the layer's FDDI filter library (Me's `NDIS.VXD` has none); delivers to the bindings the filter's own `Fddi*` calls made | the system's own | [0043](../design/0043-ndis-51-level.md) section 8; [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.3.4 |
-| `FddiFilterDprIndicateReceiveComplete` | A: returns without effect because the host has no FDDI filters | 98 SE: the system's own. Me: A, as `FddiFilterDprIndicateReceive` | the system's own | [0043](../design/0043-ndis-51-level.md) section 8; [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.3.4 |
-| The other 16 `Fddi*` names (create and delete a filter, note and delete an open, adjust, change and query long and short addresses, loopback, the plain receive indications) | held | 98 SE: the system's own. Me: A, the layer's FDDI filter library; a pending address change takes effect at once, and the Dpr and plain forms share one body | the system's own | [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.3.4 |
-| `TrFilterDprIndicateReceive` | A: returns without effect because the host has no Token Ring filters | the native provider where it exports the name | the system's own | [0043](../design/0043-ndis-51-level.md) section 8 |
-| `TrFilterDprIndicateReceiveComplete` | A: returns without effect because the host has no Token Ring filters | the native provider where it exports the name | the system's own | [0043](../design/0043-ndis-51-level.md) section 8 |
-
-On Windows 95 and NT, `WKNDIS.SYS` also answers four names with fixed values (design record 0043, section 3.1; `src/ndis/wkndis.c`): `NdisGetCurrentProcessorCpuUsage` gives 0, `NdisGetCurrentProcessorCounts` gives the tick count for idle and kernel time, and `NdisMPromoteMiniport` and `NdisMSetMiniportSecondary` answer `NDIS_STATUS_NOT_SUPPORTED`. They are outside the 22 names of the gap note, so the README counts leave them out.
-
-The `WKN51` stubs also answer kernel names an XP miniport imports that the system lacks, after the system's own (design record 0044, section 3.2.1; `src/ndis/wkn51kern.c`). `ExFreePoolWithTag`, `InterlockedPopEntrySList`, `InterlockedPushEntrySList` and `IoReuseIrp` are exact. `ZwQuerySystemInformation` on 98 SE and Me is approximate: every class answers `STATUS_INVALID_INFO_CLASS` with nothing written, which for the firmware table class 76 is what XP itself answers; 2000 keeps its own. For an image the stubs load they also answer, as `WKN6R.SYS` does (design record 0119, question 923): `IoWMIOpenBlock` and `IoWMIQueryAllData` as for a block no provider registered (2000 keeps its own), and `KeRegisterBugCheckReasonCallback` refused with FALSE on 98 SE, Me and 2000, the callback never called, its deregistration answering FALSE; `_aulldvrm` and `_chkstk` are exact.
-
-On 98 SE the routed `WKN51` stub also answers two NDIS names approximately (Me and 2000 keep their own): `NdisGetCurrentProcessorCounts` gives the system's up time for both idle and kernel time and processor 0, as `WKNDIS.SYS` does; `NdisMQueryAdapterInstanceName` gives the adapter's `DriverDesc`, with " #2" and on for later adapters of the same driver, or "WKN51 adapter" where the description is missing or longer than 127 characters (design record 0044, section 3.2.1).
-
-On Windows 98 First Edition, `WKN50F.SYS` supplies the one-processor reader-writer lock trio and `NdisMSetMiniportSecondary`, which answers `NDIS_STATUS_NOT_SUPPORTED` for adapter bundles. The implementations of `NdisMInitializeScatterGatherDma` and `NdisMRemoveMiniport` are written and host-tested, and both imports stay refused on First Edition under question 1051, option (b). Publishing either name would let NT-form images that import it load and fault because the First Edition table has no MDL translation. See design record 0044, section 3.3.2.
-
-The surveyed NDIS 5 imports in [record 0044, section 3.3.3](../design/0044-ndis-51-beside-ndis-50.md#333-surveyed-ndis-5-imports-and-their-kernel-companions) have these limits.
-
-| Name | Provider route | Behavior |
-| --- | --- | --- |
-| `NdisGetCurrentProcessorCounts` | 98 FE | Gives uptime in milliseconds for both counts and processor 0. Idle and busy time are unavailable. |
-| `NdisMQueryAdapterInstanceName` | 98 FE | Gives the live adapter's installed Unicode `DriverDesc` without an instance suffix. The caller frees the string with `NdisFreeMemory`. An unusable description returns failure and an empty string structure. |
-| `NdisIMCopySendPerPacketInfo` | 98 FE | Copies checksum, IPsec, large-send and classification slots for packets that match the native pool or overflow layout. The 802.1Q slot is beyond the allocation. Other layouts are left untouched. |
-| `ZwQuerySystemInformation` | 98 FE | Gives `STATUS_INVALID_INFO_CLASS` and zero return length if requested. The output buffer is untouched. |
-| `WmiQueryTraceInformation` | 98 FE, SE, Me | Gives `STATUS_NOT_SUPPORTED` and leaves the output buffer and required byte count untouched. |
-| `WmiTraceMessage` | 98 FE, SE, Me | Gives `STATUS_INVALID_HANDLE` without emitting an event. |
-| `WmiQueryTraceInformation` | 2000 NDIS 5 adoption | Gives `STATUS_NOT_FOUND` and zero required bytes if requested. |
-| `WmiTraceMessage` | 2000 NDIS 5 adoption | Gives success without emitting an event. |
-
-The Windows 98 supplements also cover the following five approximate
-names where their detectors find the native import absent. Second Edition
-uses the shared table or the adopted `WKN51R` route. Me keeps its own
-exports.
-
-| Name | Supplement route | Result and caller behavior |
-| --- | --- | --- |
-| `NdisMCmRequest` | First Edition, Second Edition shared and adopted | `NDIS_STATUS_FAILURE` (C0000001h) synchronously. The request stays with the caller and no completion runs. |
-| `NdisIMCancelInitializeDeviceInstance` | First Edition, Second Edition shared and adopted | Returns `NDIS_STATUS_SUCCESS` (0), as native Me does, with both arguments untouched and no allocation. If a late `MiniportInitialize` arrives for that instance, the driver may see an initialization it believed cancelled. The 9x configuration path normally does not deliver it. |
-| `NdisQueryBindInstanceName` | First Edition, Second Edition shared and adopted | `NDIS_STATUS_FAILURE` (C0000001h) with the output descriptor unchanged and no allocated name. |
-| `NdisGetReceivedPacket` | First Edition | NULL. A legacy protocol can use lookahead and `NdisTransferData` for the rest. Second Edition and Me use native NDIS on ordinary and adopted native-form paths. Adopted NT-form MDL images cannot bind the import or look up the entry. |
-| `NdisCoAssignInstanceName` | First Edition | `NDIS_STATUS_RESOURCES` (C000009Ah) with the VC and output descriptor unchanged and no allocated name. Second Edition and Me use native NDIS. |
-
-First and Second Edition also supply the counted hexadecimal
-`NdisClGetProtocolVcContextFromTapiCallId` conversion. The supplement
-rejects `Length > MaximumLength` with C0000001h and returns a zero context
-for zero length. First Edition's
-`NdisSetProtocolFilter` writes `NDIS_STATUS_NOT_SUPPORTED`.
-`NdisIMAssociateMiniport` and `NdisReEnumerateProtocolBindings` follow the
-Second Edition no-ops.
-
-First and Second Edition refuse named imports of `NdisCoGetTapiCallId`,
-`NdisMCmDeleteVc`, `NdisGetDriverHandle` and `NdisMatchPdoWithPacket`.
-The full-MAC PE imports `NdisRegisterMac`, `NdisDeregisterMac`,
-`NdisRegisterAdapter` and `NdisDeregisterAdapter` remain unavailable
-on the 98 family. See [0044](../design/0044-ndis-51-beside-ndis-50.md)
-sections 3.2.1 and 3.3.2.
-
-### NDIS 6.20 layer (design record 0085)
-
-The NDIS 6.20 layer (`WKNDIS6.SYS`, `WKN6.SYS`) is exact for the names it serves. The cases below are less than exact, each for a missing system facility or a stated limit; none is a stub that pretends.
-
-| Name or feature | Systems | What is provided | Missing facility | Records |
-| --- | --- | --- | --- | --- |
-| Offloads and wake patterns | every system below Windows 7 | attributes that advertise them are cleared | the NDIS 5 side has no offload or wake contract to carry them | 0085 section 6 |
-| Selective suspend | Route A | accept the revision 1 idle-handler table from minor 30 and keep the adapter at D0 | the NDIS 5 side has no idle contract to carry it | 0085 section 3.11 |
-| NDK | Route A | accept disabled NDK attributes and return `NDIS_STATUS_NOT_SUPPORTED` for enabled NDK attributes | the lower provider has no NDK facility | 0085 section 3.11 |
-| `NdisMAllocatePort` beyond the default port | every system below Windows 7 | refused | no port or filter model beneath | 0085 section 3.8 |
-| Scatter-gather lists and bus data | route B (98 SE, Me) | lists built in bounce pages of the native shared memory, one copy of each send, `NDIS_STATUS_RESOURCES` while the pool is short; bus data through the native slot names where the PDO gives no bus interface, configuration space only | the 98 family has no DMA provider whose lists cover an MDL chain, and `NDIS.VXD` reads only configuration space | 0119 sections 4.10 and 7 |
-| `NdisMAllocateSharedMemoryAsync` and `NdisMAllocateSharedMemoryAsyncEx` with a request still queued when the halt begins | routes A, B and C | completed by the halt, before `MiniportHaltEx`, with a NULL address and a zero physical address; a request already running completes as allocated and the halt waits for it | Windows' own order here has not been read; the queued item may sit behind the halt on a worker, so the halt cannot wait for it | 0149 sections 3 and 4 |
-| `IoVolumeDeviceToDosName` imported by a routed image | route B (98 SE, Me) | `STATUS_OBJECT_NAME_NOT_FOUND`, no drive letter, the caller's string untouched, as Windows answers with no mount manager | the 98 family has no mount manager and no service that ties a device object to a drive letter | 0119 section 4.3 |
-| `ObDereferenceObjectDeferDelete` imported by a routed image | route B (98 SE, Me) | at every IRQL through one of sixteen work items of the stub on the delayed queue, the drop made at `PASSIVE_LEVEL` in the worker; with all sixteen queued, in place in the caller's context and traced | `NTKERN.VXD` has no deferred form | 0119 section 4.3 |
-| `NdisMQueryAdapterInstanceName` | route B (98 SE, Me) | returns an allocated copy of `DriverDesc` from the adopted Net class key, within the loader's 126 UTF-16 code unit limit. Free it with `NdisFreeMemory` | the class description supplies the name. Every adapter of one driver gets the same name | 0119 section 4.3 |
-| `NdisGetRoutineAddress` | routes A, B and C | the layer's own names, NULL for any other, a native-forward name included | the native lookup would hand out native names that take the native adapter's handles | 0119 section 4.3 |
-| `NdisGetSharedDataAlignment` | route B (98 SE, Me) and Windows 2000 | 64 | the system's NDIS exports no such name (on 2000 the kernel has no `KeGetRecommendedSharedDataAlignment`); XP and Server 2003 answer the processor's cache line themselves | 0119 section 4.3; 0043, 0044 |
-| `NdisMGetBusData` and `NdisMSetBusData` with `PCI_WHICHSPACE_ROM` | route A | 0 bytes | neither provider reads the expansion ROM, and enabling its decoder on a running function can disable a memory BAR that shares it | 0112 section 3.4 |
-| `NdisMQueueDpcEx` and an ISR's targets naming another processor | NT 3.50 on a multiprocessor HAL | the current processor's bit only; another processor is declined | the kernel has no `KeSetTargetProcessorDpc` | 0112 section 3.5 |
-| `NdisGetProcessorInformationEx` topology | route A where the thread cannot be moved to each processor | the calling processor's socket, core and thread figures for every processor | no affinity service to run `CPUID` on each processor | 0112 section 3.8 |
-| Scatter-gather DMA and shared memory | Windows 95 (route A) with a DMA provider lacking the version 2 operations | `NdisMRegisterScatterGatherDma` answers `NDIS_STATUS_NOT_SUPPORTED` | the provider has no build or calculate operation; the VMM backend's own provider has them (record 0120) | 0112 section 5, 0120 |
-| Statistics with no source in `NDIS_STATISTICS_INFO` (alignment errors, collisions) | every system below Windows 7 | answer 0 | the NDIS 6 structure has no such counter | 0085 section 3.6 |
-| Direct OID requests | every system below Windows 7 | the handler is kept and never called | the NDIS 5 side sends none | 0085 section 6 |
-| Frame copy for non-MDL buffers | Windows 95, 98 first edition, 98 SE, Me | one copy into a host MDL on send and receive | those systems' buffers are not kernel MDLs | 0085 section 3.5 |
-| `NdisMNetPnPEvent` events Windows delivers to the bindings above the miniport (`NetEventQueryPower`, `NetEventQueryRemoveDevice`, `NetEventCancelRemoveDevice`, `NetEventPnPCapabilities`, codes 13, 14 and 17, and a successful `NetEventPortActivation` or `NetEventPortDeactivation`) | routes A, B and C | answered with success (the port events with the status Windows answers) and not delivered | the layer has no NDIS 6 binding above the miniport to deliver them to, and the NDIS 5 side has no equivalent | 0085 section 3.7 |
-| `NdisMNetPnPEvent` codes 18 to 21 (`NetEventAllowBindsAbove`, `NetEventInhibitBindsAbove`, `NetEventAllowStart`, `NetEventRequirePause`) sent by any image (Windows gives them effect only for a miniport registered at NDIS 6.50 or later) | routes A, B and C | The layer returns success without applying the event. Windows also returns success without applying it for miniports registered below NDIS 6.50. | the layer has no upper filters, protocol bindings or stack start and pause control of its own; these events are above the NDIS 6.20 contract | 0085 section 3.7 |
-| Default port (port 0) state of a miniport that controls it | routes A, B and C | activation and deactivation answered as Windows answers them, except that an activation payload shorter than the port record through its port number is refused (Windows reads it unchecked); the state gates nothing else (sends, receives, OID requests and authentication settings carry on the same) | port-aware admission of sends, receives and requests, and per-port authentication state (the layer hosts no port model); not reached by the measured images, since the miniports among them that control the default port are 802.11 ones and are refused at initialize; an 802.3 image may set the flag, is admitted and reaches it with nothing gated | 0085 section 3.7 |
-| Send buffers across reset or withdrawal | routes A, B and C when the lower provider can reclaim the send storage independently | copy the frame before sending so the lower packet can complete while the image still owns its NBL | the lower provider cannot extend the lifetime of borrowed MDLs and their backing bytes | 0085 sections 3.5 and 3.8a |
-| `NdisSetTimerObject` | routes A, B and C | convert the due time to a relative delay in whole milliseconds and re-arm a one-shot for a period | the NDIS 5 timer takes a relative millisecond delay | 0085 section 3.8 |
-| `NdisRegisterDeviceEx` with a security descriptor or class GUID | routes A, B and C with only the NDIS 5 device-registration provider | refuse the request | `NdisMRegisterDevice` cannot apply the requested security descriptor or class GUID | 0085 section 3.8 |
-| `NdisWriteErrorLogEntry` | NT 3.1 to 4.0 and Windows 95 when hosted by `WKNDIS.SYS` | forward the error code and its values; the lower host emits a debug message with the code | the lower host provides no persistent NDIS error log record | 0085 section 3.2 |
-| Speed-only `NDIS_STATUS_LINK_STATE` | Route A system translators | keep the current speed available through `OID_GEN_LINK_SPEED` and deliver the legacy indication to hosted clients that accept it | the existing system translators filter the legacy speed indication | 0085 section 3.7 |
-| `NdisGetCurrentProcessorCounts` | route A and any NT routed stub on the clock fallback, and the 98 family | idle and kernel-plus-user both equal interrupt time in clock ticks. The index is the current processor where available and 0 on the 98 family | idle and busy accounting is unavailable on this path. The 98 companion omits names served by the layer, including this name on Me, and the stub cannot look up the native name at run time | 0119 processor-counts amendment |
-| `NdisGroupMaxProcessorCount` | routes A, B and C | the active processor count | the layer counts the processors present at its start and has no hot-added processor to count | 0119, easy-names amendment |
-| The processor and group names (`NdisActiveGroupCount` and the rest of record 0119, easy-names amendment) on more than 32 processors | XP x64 and Server 2003 x64 (route C) above 32 processors | the first 32 processors (the layer keeps 32 per group, as its DPC targets do) | none: a limit of the layer, which serves one group | 0118, 0119, easy-names amendment |
-| `NdisGetProcessorInformation` and `NdisGetRssProcessorInformation` | routes A, B and C | the topology of `NdisGetProcessorInformationEx`; every active processor offered for receive-side scaling, in order, from node 0 with preference 0 | the layer has no NUMA node or receive-side-scaling processor set of its own; the NDIS 5 side never asks for receive-side scaling | 0119, easy-names amendment |
-| `NdisGetHypervisorInfo` | routes A, B and C | no hypervisor present, partition type unknown | the layer does not look for a hypervisor | 0119, easy-names amendment |
-| `NdisGetNetBufferListProtocolId` | routes A, B and C | the low nibble of the frame-type slot when set, otherwise `NDIS_PROTOCOL_ID_DEFAULT` (0) | hosted pools have only the zero default, including on translated sends | 0119, list, buffer and object helpers amendment |
-| `NdisSetCoalescableTimerObject` | routes A, B and C | `NdisSetTimerObject` with the tolerance not used: the timer runs at its due time, which the tolerance allows | as `NdisSetTimerObject` above | 0119, easy-names amendment |
-| `NdisSetPeriodicTimer` | route A where the kernel's `KeSetTimerEx` is not found by `MmGetSystemRoutineAddress` | one firing, through the lower `NdisSetTimer` | no kernel service that arms a periodic timer | 0119, easy-names amendment |
-| `NdisFreeMemoryWithTag`, `NdisFreeMemoryWithTagPriority` | 98 SE and Me (route B) | a block of the system's `NdisAllocateMemoryWithTag` given back to `NDIS.VXD`'s `NdisFreeMemory` with length 0, or to the route's reserve | the names carry no length, which `NDIS.VXD`'s free takes | 0119, easy-names amendment, question 1047 |
-| `NdisAllocateMemoryWithTagPriority` | routes B and C | the layer keeps a separate record for each block, so each of the three frees finds the block's allocator | a block of the system's tagged allocator is freed differently; an image that writes past its block no longer hides the block from the layer's free | 0119, easy-names amendment, question 1047 |
-| `NdisGetCurrentProcessorCpuUsage` | route A, and route C if the native export is unavailable | write 0 to the caller's usage output | route A lacks CPU-usage accounting, and route C uses the fallback when its native resolver cannot bind the name | 0119 spin-lock and CPU-usage amendment |
-| `NdisAllocateMemory` | route A | ordinary requests use nonpaged pool; contiguous and noncached requests fail | the legacy provider ignores the physical ceiling and does not supply those allocation types | 0119, coverage phase 2 |
-| `NdisCompareAnsiString` | 98 SE and Me (route B) | compares counted bytes and folds ASCII letters for an insensitive comparison | case conversion for other byte values is unavailable | 0119, coverage phase 2 |
-| `NdisCompareUnicodeString` | 98 SE and Me (route B) | compares counted Unicode with the host's `RtlCompareUnicodeString` | insensitive comparisons use the host's case repertoire | 0119, coverage phase 2 |
-| `NdisUpcaseUnicodeString` | 98 SE and Me (route B) | writes into caller storage using the layer's XP simple uppercase table | the mapping is fixed to that table | 0119, coverage phase 2 |
-| `NdisAllocateNetBufferMdlAndData` | routes A, B and C | the standalone entry contains the NET_BUFFER and backing bytes, and a separate private MDL is allocated on each checkout | allocating the MDL can fail even when a cached entry is available | 0119, list, buffer and object helpers amendment |
-| `NdisCopySendNetBufferListInfo` | routes A, B and C | copies the WDK 7.1 send slots and writes the effective protocol ID into the low nibble of the destination frame-type slot, preserving its other bits | hosted pool defaults are zero and the layer has no Windows NDIS tracing state | 0119, list, buffer and object helpers amendment |
-| `NdisCopyReceiveNetBufferListInfo` | routes A, B and C | copies the WDK 7.1 receive slots as borrowed values | the layer has no Windows NDIS tracing state | 0119, list, buffer and object helpers amendment |
-| `NdisAllocateCloneOidRequest` | routes A, B and C | accepts a live hosted miniport handle and returns a revision 1 clone from a valid revision 1 or 2 source, sharing the original information buffer | the revision 1 clone drops the revision 2 switch and virtual-port selectors. The layer has no filter or protocol dispatch for the clone | 0119, list, buffer and object helpers amendment |
-| `NdisFreeCloneOidRequest` | routes A, B and C | frees a live hosted clone with its original source handle value, including after the adapter has been removed. The original owner keeps the information buffer valid through the clone's last use | the layer owns only clones allocated for hosted miniport handles | 0119, list, buffer and object helpers amendment |
-| `NdisAllocateGenericObject` | routes A, B and C | sets Header.Size to the total allocation size, associates the driver object and leaves Caller and CallersCaller zero | the size follows the Windows 7 x86 implementation, while the structure documentation gives the fixed size. The layer does not collect the call sites. `NdisAllocateTimerObject` and `NdisAllocateIoWorkItem` refuse a generic object as their `NdisHandle`. Support is deferred to release 2 | 0119, list, buffer and object helpers amendment |
-| `NdisGetPacketFromNetBufferList` | routes A, B and C | always returns NULL, as observed on Windows 7 x86 | Server 2003 can return a native NDIS 5 packet wrapper. The native x64 call contract is unverified | 0119, list, buffer and object helpers amendment |
-| `NdisAcquireReadWriteLock` | route B, 98 SE and Me | the route's own form: raises to DISPATCH_LEVEL when called below it, keeps the entry level in the caller's `LOCK_STATE` and writes the write flag there, as 98 SE's own acquire does; the caller's lock storage stays the system's | readers and writers are not counted: one processor at DISPATCH_LEVEL is the exclusion, so a write asked while the same processor holds the lock, which NT would wait on without end, returns at once. The system's acquire does not raise the IRQL | 0119, route B reader-writer and spin locks amendment |
-| `NdisReleaseReadWriteLock` | route B, 98 SE and Me | the route's own form: restores the entry level kept by the matching acquire when it is below DISPATCH_LEVEL | as the acquire; the system's release does nothing | 0119, route B reader-writer and spin locks amendment |
-| `NdisDprAcquireReadWriteLock` | routes A, B and C, except 98 First Edition | acquires the provider's initialized NDIS 5 lock using the ordinary acquire; on 98 SE and Me the route's own ordinary form, which at DISPATCH_LEVEL changes no IRQL | the ordinary entry saves the entry IRQL. Calls below DISPATCH_LEVEL are outside the Dpr contract and still use the matched ordinary pair. The 98 First Edition supplement's lock does not qualify for the DPC entries | 0119, locks, interrupts, names and shared memory amendment |
-| `NdisDprReleaseReadWriteLock` | routes A, B and C, except 98 First Edition | releases the same provider's NDIS 5 lock using the ordinary release with the matching state; on 98 SE and Me the route's own ordinary form | the ordinary entry restores the saved entry IRQL. The 98 First Edition supplement's lock does not qualify for the DPC entries | 0119, locks, interrupts, names and shared memory amendment |
-| `NdisMQueueDpc` | routes A, B and C | translates the 32-bit group-0 mask to the shared queue, with message 0 through DIRQL. Returns successful insertion bits | line interrupts only, at most 32 processors. Route B serves CPU 0 and systems without a target service serve the current processor only | 0119, locks, interrupts, names and shared memory amendment |
-| `NdisMRequestDpc` | routes A, B and C | returns zero without queueing, as observed on Windows 7 x86 | Server 2003 x86 queues work. The x64 native call contract is unverified | 0119, locks, interrupts, names and shared memory amendment |
-| `NdisMDirectOidRequestComplete` | routes A, B and C | traces and ignores the completion without touching ordinary OID requests | the layer issues no direct OIDs | 0119, locks, interrupts, names and shared memory amendment |
-| `NdisAllocateBufferPool` | route A | WKNDIS returns a common sentinel and allocates no descriptor reserve. The requested count does not limit allocation. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisFreeBufferPool` | route A | WKNDIS uses a common sentinel and has no per-pool reserve to release. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisAllocateBuffer` | route A | WKNDIS allocates an MDL directly from kernel pool. It does not draw from the caller's descriptor pool. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisFreeBuffer` | route A | WKNDIS frees the MDL to kernel pool. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisAllocatePacketPool` | route A | WKNDIS records the limit and allocates each packet on demand. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisAllocatePacketPoolEx` | route A | WKNDIS records one combined descriptor limit. Packet storage is allocated on demand for ordinary and overflow slots. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisAllocatePacket` | route A | Allocation can fail under pool pressure even below the configured descriptor limit. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisDprAllocatePacket` | route A | WKNDIS shares the on-demand allocation path with NdisAllocatePacket. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisDprAllocatePacketNonInterlocked` | route A | WKNDIS uses the same locked on-demand allocator as NdisAllocatePacket. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisDprFreePacket` | route A | WKNDIS returns the packet storage to kernel pool. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisDprFreePacketNonInterlocked` | route A | WKNDIS takes the pool lock and returns the packet storage to kernel pool. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisFreePacket` | route A | WKNDIS releases the packet to kernel pool. Pool usage is decremented. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisFreePacketPool` | route A | WKNDIS frees only pool metadata after the caller has freed its packets. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisPacketSize` | route A | Reports the bytes in WKNDIS's packet layout. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisCopyBuffer` | route A | WKNDIS builds a new MDL over the resident alias and observes the direct-pool allocation rules of NdisAllocateBuffer. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisIMGetCurrentPacketStack` | route A | WKNDIS reports no current stack and clears the remaining flag because there is no intermediate binding stack. | WKNDIS provides the NDIS 5 host implementation | 0085 section 13 |
-| `NdisIfRegisterProvider` | routes A, B and C | Stores a layer-local provider and its context. No system consumer discovers it or calls its query/set callbacks. | layer-local interface registry | 0085 section 13 |
-| `NdisIfDeregisterProvider` | routes A, B and C | Removes the layer-local provider after its interfaces have been deregistered. | layer-local interface registry | 0085 section 13 |
-| `NdisIfRegisterInterface` | routes A, B and C | Registers a reserved LUID in the layer, assigns the lowest free nonzero index and keeps the provider context. It does not publish interface metadata to the system. | layer-local interface registry | 0085 section 13 |
-| `NdisIfDeregisterInterface` | routes A, B and C | Removes the layer entry and its stack edges. The caller still owns the LUID reservation. | layer-local interface registry | 0085 section 13 |
-| `NdisIfAllocateNetLuidIndex` | routes A, B and C | Reserves the lowest free 24-bit index for the type in this layer instance. Reservations have no persistence. | layer-local interface registry | 0085 section 13 |
-| `NdisIfFreeNetLuidIndex` | routes A, B and C | Releases an unused layer-local reservation for reuse. A missing or registered reservation returns STATUS_INVALID_PARAMETER. | layer-local interface registry | 0085 section 13 |
-| `NdisIfGetInterfaceIndexFromNetLuid` | routes A, B and C | Converts registered layer-local interfaces. An unknown LUID returns STATUS_OBJECT_NAME_NOT_FOUND. | layer-local interface registry | 0085 section 13 |
-| `NdisIfGetNetLuidFromInterfaceIndex` | routes A, B and C | Converts registered layer-local interfaces. An unknown index returns STATUS_OBJECT_NAME_NOT_FOUND. | layer-local interface registry | 0085 section 13 |
-| `NdisIfAddIfStackEntry` | routes A, B and C | Adds an edge between registered layer interfaces. It reports duplicates and checks the two endpoints. No system consumer sees these relationships. | layer-local interface registry | 0085 section 13 |
-| `NdisIfDeleteIfStackEntry` | routes A, B and C | Removes the matching layer-local edge if present. | layer-local interface registry | 0085 section 13 |
-| `NdisAllocateCloneNetBufferList` | routes A, B and C | Keep SourceHandle and copy the original interface index when the WFP slot is clear and the value fits in 32 bits. Other information slots start clear. Omitted pools report NULL. With private partial MDLs, offsets are relative to the new chain. When the caller's list pool has a nonzero context size, the clone, fragment or reassembled list starts with that pool's initial NET_BUFFER_LIST_CONTEXT; Windows documents the clone without one. | The layer has no WFP state or metadata ownership contract. The private chain describes only the visible bytes. | 0119, hard-names amendment |
-| `NdisFreeCloneNetBufferList` | routes A, B and C | Release recorded output allocations even after the data start moves. The allocation record identifies borrowed MDLs. | The layer uses the recorded ownership even when the caller supplies different free flags. | 0119, hard-names amendment |
-| `NdisAllocateFragmentNetBufferList` | routes A, B and C | SourceHandle starts clear. Copy the original interface index when the WFP slot is clear and the value fits in 32 bits. Other information slots start clear. Omitted pools report NULL. | The layer has no WFP state or metadata ownership contract. | 0119, hard-names amendment |
-| `NdisFreeFragmentNetBufferList` | routes A, B and C | Release the recorded output allocations even after the data start moves. | The layer uses the recorded ownership even when the caller supplies a different delta or flags. | 0119, hard-names amendment |
-| `NdisAllocateReassembledNetBufferList` | routes A, B and C | SourceHandle starts clear. Copy the original interface index when the WFP slot is clear and the value fits in 32 bits. Other information slots start clear. Omitted pools report NULL. | The layer has no WFP state or metadata ownership contract. | 0119, hard-names amendment |
-| `NdisFreeReassembledNetBufferList` | routes A, B and C | Release the recorded output allocations even after the data start moves. | The layer uses the recorded ownership even when the caller supplies a different delta or flags. | 0119, hard-names amendment |
-| `NdisBuildScatterGatherList` | routes A, B and C | Supports a hosted miniport adapter's current DMA registration, the default receive queue and ordinary caller storage at pointer alignment (4 bytes on x86, 8 on x64; storage less aligned is refused with `NDIS_STATUS_INVALID_PARAMETER`). Route B maps through its finite pool of 32-bit bounce pages. Route C returns `NDIS_STATUS_NOT_SUPPORTED` when the HAL has only version-1 list operations, as on Windows 2000. | No dedicated shared-memory queue provider. Routes A and C refuse page frames beyond the registered address width before submission. Version-1 HALs own the list they build. | 0119, hard-names amendment |
-| `NdisFreeScatterGatherList` | routes A, B and C | Match the original adapter and list address, including across DMA deregistration while the adapter is live. Return the mapping with the original build direction. Ignore a free with no matching live mapping. | Caller storage and MDLs stay live through the matching free. Mappings apply only within the adapter lifetime. | 0119, hard-names amendment |
-| `NdisMConfigMSIXTableEntry` | routes A, B and C | Valid Set, Mask and Unmask requests return `NDIS_STATUS_NOT_SUPPORTED`. Malformed headers, operations or NULL handles return `NDIS_STATUS_INVALID_PARAMETER`. | Every route serves line interrupts only and grants no MSI-X table. Above DISPATCH_LEVEL the refusal skips live handle lookup. | 0119, hard-names amendment |
-
-On route A the hosted library is pinned and the interface registry is freed
-only at system shutdown. Each image must deregister its own interfaces and
-providers before it unloads. On routes B and C the registry is freed when
-the layer unloads.
-
-On route C (Windows 2000, XP and Server 2003, x86 and x64) the retail
-`NDIS.SYS` exports `NdisCompareAnsiString`, `NdisCompareUnicodeString`,
-`NdisEqualString`, `NdisInitAnsiString`, `NdisInitUnicodeString` and
-`NdisInterlockedAddLargeInterger` only as forwarders to the kernel, and has no
-`NdisFreeString` or `NdisStallExecution`. The route answers the six with the
-kernel routines the forwarders name and the two with the bodies of the
-`ndis.h` macros (`NdisFreeMemory` of the string's buffer,
-`KeStallExecutionProcessor`). This is the system's own behaviour, not an
-approximation. It is listed here because converted images that import these
-names were refused on route C before (record 0119, coverage phase 2).
-
-On route B (the 98 family) the stall routines `KeStallExecutionProcessor` and `NdisStallExecution` may now wait: at PASSIVE_LEVEL, after each 10 ms of stalls the routine blocks for 1 ms so that other threads can run (record 0119, amendment "Stall polls at PASSIVE_LEVEL").
-
-Reading status of the helper names: the seven NDIS 5.1 helper names that `WKNDIS.SYS` serves on Windows 95 and NT 3.1 to 4.0 (`NdisIMCopySendCompletePerPacketInfo` and the ARCnet, FDDI and Token Ring receive indications) and the NDIS 6.20 library helper names of record 0085, section 13 (the packet, buffer and pool names on route A and the `NdisIf*` interface names on routes A, B and C) are host-tested and not read in a guest.
-
-#### NDIS 6.20 names, by route
-
-The names an NDIS 6.20 miniport built for Windows 7 can import from `NDIS.SYS` and the layer answers, by route. The served set is the code's: route A binds through `WKNDIS6.SYS`'s lookup (`Wk6Lookup`, `src/ndis/wkndis6.c`) and, for the names that take no handle, the lower provider (`Wk6LookupForImage`, `src/ndis/wkn6lookup.h`); routes B and C bind through `WKN6.SYS`'s one resolver (`WkN6Exports` and `sysNativeNames`, `src/ndis/wkn6sys.c`; `WKN6R.SYS` on the 98 family). A name in none of them is not listed here and is refused: the image does not load (record [0085](../design/0085-ndis-620-miniports.md), section 3.2). The level is gated by the system and its bitness only.
-
-| Cell | Meaning |
-| --- | --- |
-| `S` | served, as Windows does it where the system gives the facility (record 0085, section 3.8, "Exactness") |
-| `L` | served less than exactly: its row is in the [NDIS 6.20 layer table](#ndis-620-layer-design-record-0085) |
-| `R` | refused: the route's resolver has no such name, and an image that imports it does not load |
-| `N` | the layer does not load on this system in v1.3 |
-
-Route A is Windows 95 and NT 3.1 to 4.0 (`WKNDIS6.SYS` over `WKNDIS.SYS`); route B is the 98 family (`WKN6R.SYS`; on 98 First Edition the route is designed in record [0128](../design/0128-ndis6-route-b-98-first-edition.md) and not built, so the layer does not load there); route C is Windows 2000, XP and Server 2003 x86 and XP x64 and Server 2003 x64 (`WKN6.SYS`). Windows Vista (route D) binds the native NDIS 6.0 exports through the adoption layer and is not tabulated.
-
-| Name | A: 95 | A: NT 3.1 to 4.0 | B: 98 FE | B: 98 SE, Me | C: 2000, XP, 2003 | C: XP x64, 2003 x64 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `NdisAcquireReadWriteLock` | S | S | N | L | S | S |
-| `NdisAcquireRWLockRead` | S | S | N | S | S | S |
-| `NdisAcquireRWLockWrite` | S | S | N | S | S | S |
-| `NdisAcquireSpinLock` | S | S | N | S | S | S |
-| `NdisActiveGroupCount` | S | S | N | S | S | S |
-| `NdisAdjustNetBufferCurrentMdl` | S | S | N | S | S | S |
-| `NdisAdvanceNetBufferDataStart` | S | S | N | S | S | S |
-| `NdisAdvanceNetBufferListDataStart` | S | S | N | S | S | S |
-| `NdisAllocateIoWorkItem` | S | S | N | S | S | S |
-| `NdisAllocateMdl` | S | S | N | S | S | S |
-| `NdisAllocateMemory` | L | L | N | S | S | S |
-| `NdisAllocateMemoryWithTag` | S | S | N | S | S | S |
-| `NdisAllocateMemoryWithTagPriority` | S | S | N | S | S | S |
-| `NdisAllocateNetBuffer` | S | S | N | S | S | S |
-| `NdisAllocateNetBufferAndNetBufferList` | S | S | N | S | S | S |
-| `NdisAllocateNetBufferList` | S | S | N | S | S | S |
-| `NdisAllocateNetBufferListPool` | S | S | N | S | S | S |
-| `NdisAllocateNetBufferPool` | S | S | N | S | S | S |
-| `NdisAllocateRWLock` | S | S | N | S | S | S |
-| `NdisAllocateSpinLock` | S | S | N | S | S | S |
-| `NdisAllocateTimerObject` | S | S | N | S | S | S |
-| `NdisAnsiStringToUnicodeString` | S | S | N | S | S | S |
-| `NdisCancelTimer` | S | S | N | S | S | S |
-| `NdisCancelTimerObject` | S | S | N | S | S | S |
-| `NdisCloseConfiguration` | S | S | N | S | S | S |
-| `NdisCloseFile` | S | S | N | S | S | S |
-| `NdisCompareAnsiString` | S | S | N | L | S | S |
-| `NdisCompareUnicodeString` | S | S | N | L | S | S |
-| `NdisConvertNdisStatusToNtStatus` | S | S | N | R | R | R |
-| `NdisConvertNtStatusToNdisStatus` | S | S | N | R | R | R |
-| `NdisCopyFromNetBufferToNetBuffer` | S | S | N | S | S | S |
-| `NdisCurrentGroupAndProcessor` | S | S | N | S | S | S |
-| `NdisCurrentProcessorIndex` | S | S | N | S | S | S |
-| `NdisDeregisterDeviceEx` | S | S | N | S | S | S |
-| `NdisDprAcquireSpinLock` | S | S | N | S | S | S |
-| `NdisDprReleaseSpinLock` | S | S | N | S | S | S |
-| `NdisEqualString` | S | S | N | S | S | S |
-| `NdisFreeIoWorkItem` | S | S | N | S | S | S |
-| `NdisFreeMdl` | S | S | N | S | S | S |
-| `NdisFreeMemory` | S | S | N | S | S | S |
-| `NdisFreeMemoryWithTag` | S | S | N | L | S | S |
-| `NdisFreeMemoryWithTagPriority` | S | S | N | L | S | S |
-| `NdisFreeNetBuffer` | S | S | N | S | S | S |
-| `NdisFreeNetBufferList` | S | S | N | S | S | S |
-| `NdisFreeNetBufferListPool` | S | S | N | S | S | S |
-| `NdisFreeNetBufferPool` | S | S | N | S | S | S |
-| `NdisFreeRWLock` | S | S | N | S | S | S |
-| `NdisFreeSpinLock` | S | S | N | S | S | S |
-| `NdisFreeString` | R | R | N | S | S | S |
-| `NdisFreeTimerObject` | S | S | N | S | S | S |
-| `NdisGetCurrentProcessorCounts` | L | L | N | L | S | S |
-| `NdisGetCurrentProcessorCpuUsage` | L | L | N | S | S | S |
-| `NdisGetCurrentSystemTime` | S | S | N | S | S | S |
-| `NdisGetDeviceReservedExtension` | S | S | N | S | S | S |
-| `NdisGetHypervisorInfo` | L | L | N | L | L | L |
-| `NdisGetNetBufferListProtocolId` | L | L | N | L | L | L |
-| `NdisGetPoolFromNetBuffer` | S | S | N | S | S | S |
-| `NdisGetPoolFromNetBufferList` | S | S | N | S | S | S |
-| `NdisGetProcessorInformation` | L | L | N | L | L | L |
-| `NdisGetProcessorInformationEx` | L | L | N | S | S | S |
-| `NdisGetRssProcessorInformation` | L | L | N | L | L | L |
-| `NdisGetSystemUpTime` | S | S | N | S | S | S |
-| `NdisGetSystemUpTimeEx` | S | S | N | S | S | S |
-| `NdisGetVersion` | S | S | N | S | S | S |
-| `NdisGroupActiveProcessorCount` | S | S | N | S | S | S |
-| `NdisGroupActiveProcessorMask` | S | S | N | S | S | S |
-| `NdisGroupMaxProcessorCount` | L | L | N | L | L | L |
-| `NdisInitAnsiString` | S | S | N | S | S | S |
-| `NdisInitializeEvent` | S | S | N | S | S | S |
-| `NdisInitializeReadWriteLock` | S | S | N | S | S | S |
-| `NdisInitializeString` | S | S | N | S | S | S |
-| `NdisInitializeTimer` | S | S | N | S | S | S |
-| `NdisInitUnicodeString` | S | S | N | S | S | S |
-| `NdisMAllocateNetBufferSGList` | S | S | N | L | S | S |
-| `NdisMAllocatePort` | L | L | N | L | L | L |
-| `NdisMAllocateSharedMemory` | S | S | N | S | S | S |
-| `NdisMAllocateSharedMemoryAsync` | L | L | N | L | L | L |
-| `NdisMAllocateSharedMemoryAsyncEx` | L | L | N | L | L | L |
-| `NdisMapFile` | S | S | N | S | S | S |
-| `NdisMaxGroupCount` | S | S | N | S | S | S |
-| `NdisMCancelTimer` | S | S | N | S | S | S |
-| `NdisMDeregisterInterruptEx` | S | S | N | S | S | S |
-| `NdisMDeregisterIoPortRange` | S | S | N | S | S | S |
-| `NdisMDeregisterMiniportDriver` | S | S | N | S | S | S |
-| `NdisMDeregisterScatterGatherDma` | S | S | N | S | S | S |
-| `NdisMFreeNetBufferSGList` | S | S | N | S | S | S |
-| `NdisMFreePort` | S | S | N | S | S | S |
-| `NdisMFreeSharedMemory` | S | S | N | S | S | S |
-| `NdisMGetBusData` | L | L | N | L | S | S |
-| `NdisMGetDeviceProperty` | S | S | N | S | S | S |
-| `NdisMIdleNotificationComplete` | L | L | N | S | S | S |
-| `NdisMIdleNotificationCompleteEx` | L | L | N | R | R | R |
-| `NdisMIdleNotificationConfirm` | L | L | N | S | S | S |
-| `NdisMIndicateReceiveNetBufferLists` | S | S | N | S | S | S |
-| `NdisMIndicateStatusEx` | S | S | N | S | S | S |
-| `NdisMInitializeTimer` | S | S | N | S | S | S |
-| `NdisMMapIoSpace` | S | S | N | S | S | S |
-| `NdisMNetPnPEvent` | L | L | N | L | L | L |
-| `NdisMOidRequestComplete` | S | S | N | S | S | S |
-| `NdisMPauseComplete` | S | S | N | S | S | S |
-| `NdisMQueueDpcEx` | S | L | N | S | S | S |
-| `NdisMRegisterInterruptEx` | S | S | N | S | S | S |
-| `NdisMRegisterIoPortRange` | S | S | N | S | S | S |
-| `NdisMRegisterMiniportDriver` | S | S | N | S | S | S |
-| `NdisMRegisterScatterGatherDma` | S | S | N | L | S | S |
-| `NdisMRemoveMiniport` | S | S | N | S | S | S |
-| `NdisMResetComplete` | S | S | N | S | S | S |
-| `NdisMResetMiniport` | S | S | N | R | R | R |
-| `NdisMRestartComplete` | S | S | N | S | S | S |
-| `NdisMSendNetBufferListsComplete` | S | S | N | S | S | S |
-| `NdisMSetBusData` | L | L | N | L | S | S |
-| `NdisMSetMiniportAttributes` | S | S | N | S | S | S |
-| `NdisMSetPeriodicTimer` | S | S | N | S | S | S |
-| `NdisMSetTimer` | S | S | N | S | S | S |
-| `NdisMSleep` | S | S | N | S | S | S |
-| `NdisMSynchronizeWithInterruptEx` | S | S | N | S | S | S |
-| `NdisMUnmapIoSpace` | S | S | N | S | S | S |
-| `NdisOpenConfigurationEx` | S | S | N | S | S | S |
-| `NdisOpenConfigurationKeyByIndex` | S | S | N | S | S | S |
-| `NdisOpenConfigurationKeyByName` | S | S | N | S | S | S |
-| `NdisOpenFile` | S | S | N | S | S | S |
-| `NdisProcessorIndexToNumber` | S | S | N | S | S | S |
-| `NdisProcessorNumberToIndex` | S | S | N | S | S | S |
-| `NdisQueryNetBufferPhysicalCount` | S | S | N | S | S | S |
-| `NdisQueueIoWorkItem` | S | S | N | S | S | S |
-| `NdisReadConfiguration` | S | S | N | S | S | S |
-| `NdisReadNetworkAddress` | S | S | N | S | S | S |
-| `NdisRegisterDeviceEx` | L | L | N | L | L | L |
-| `NdisReleaseReadWriteLock` | S | S | N | L | S | S |
-| `NdisReleaseRWLock` | S | S | N | S | S | S |
-| `NdisReleaseSpinLock` | S | S | N | S | S | S |
-| `NdisResetEvent` | S | S | N | S | S | S |
-| `NdisRetreatNetBufferDataStart` | S | S | N | S | S | S |
-| `NdisRetreatNetBufferListDataStart` | S | S | N | S | S | S |
-| `NdisSetCoalescableTimerObject` | L | L | N | L | L | L |
-| `NdisSetEvent` | S | S | N | S | S | S |
-| `NdisSetOptionalHandlers` | S | S | N | S | S | S |
-| `NdisSetPeriodicTimer` | L | L | N | S | S | S |
-| `NdisSetTimer` | S | S | N | S | S | S |
-| `NdisSetTimerObject` | L | L | N | L | L | L |
-| `NdisStallExecution` | R | R | N | S | S | S |
-| `NdisSystemActiveProcessorCount` | S | S | N | S | S | S |
-| `NdisSystemProcessorCount` | S | S | N | R | R | R |
-| `NdisUnicodeStringToAnsiString` | S | S | N | S | S | S |
-| `NdisUnmapFile` | S | S | N | S | S | S |
-| `NdisUpcaseUnicodeString` | S | S | N | L | S | S |
-| `NdisWaitEvent` | S | S | N | S | S | S |
-| `NdisWriteConfiguration` | S | S | N | S | S | S |
-| `NdisWriteErrorLogEntry` | L | L | N | S | S | S |
-| `NdisAllocateNetBufferListContext` | S | S | N | S | S | S |
-| `NdisFreeNetBufferListContext` | S | S | N | S | S | S |
-| `NdisAllocateNetBufferMdlAndData` | L | L | N | L | L | L |
-| `NdisCopySendNetBufferListInfo` | L | L | N | L | L | L |
-| `NdisCopyReceiveNetBufferListInfo` | L | L | N | L | L | L |
-| `NdisAllocateCloneOidRequest` | L | L | N | L | L | L |
-| `NdisFreeCloneOidRequest` | L | L | N | L | L | L |
-| `NdisAllocateGenericObject` | L | L | N | L | L | L |
-| `NdisFreeGenericObject` | S | S | N | S | S | S |
-| `NdisGetPacketFromNetBufferList` | L | L | N | L | L | L |
-| `NdisDprAcquireReadWriteLock` | L | L | N | L | L | L |
-| `NdisDprReleaseReadWriteLock` | L | L | N | L | L | L |
-| `NdisMQueueDpc` | L | L | N | L | L | L |
-| `NdisMRequestDpc` | L | L | N | L | L | L |
-| `NdisMQueryAdapterInstanceName` | L | L | N | L | L | L |
-| `NdisMDirectOidRequestComplete` | L | L | N | L | L | L |
-| `NDIS_BUFFER_TO_SPAN_PAGES` | S | S | N | R | S | S |
-| `NdisAdjustBufferLength` | S | S | N | R | S | S |
-| `NdisBufferLength` | S | S | N | R | S | S |
-| `NdisBufferVirtualAddress` | S | S | N | R | S | S |
-| `NdisGetBufferPhysicalArraySize` | S | S | N | R | S | S |
-| `NdisGetFirstBufferFromPacket` | S | S | N | R | S | S |
-| `NdisGetFirstBufferFromPacketSafe` | S | S | N | R | R/S/S | S |
-| `NdisGetPacketCancelId` | S | S | N | R | R/S/S | S |
-| `NdisPacketSize` | L | L | N | R | R/S/S | S |
-| `NdisQueryBuffer` | S | S | N | R | S | S |
-| `NdisQueryBufferOffset` | S | S | N | R | S | S |
-| `NdisQueryBufferSafe` | S | S | N | R | S | S |
-| `NdisSetPacketCancelId` | S | S | N | R | R/S/S | S |
-| `NdisSetPacketStatus` | R | R | N | R | R | R |
-| `NdisUnchainBufferAtBack` | S | S | N | R | S | S |
-| `NdisUnchainBufferAtFront` | S | S | N | R | S | S |
-| `NdisAllocateBuffer` | L | L | N | R | S | S |
-| `NdisAllocateBufferPool` | L | L | N | R | S | S |
-| `NdisAllocatePacket` | L | L | N | R | S | S |
-| `NdisAllocatePacketPool` | L | L | N | R | S | S |
-| `NdisAllocatePacketPoolEx` | L | L | N | R | S | S |
-| `NdisDprAllocatePacket` | L | L | N | R | S | S |
-| `NdisDprAllocatePacketNonInterlocked` | L | L | N | R | S | S |
-| `NdisDprFreePacket` | L | L | N | R | S | S |
-| `NdisDprFreePacketNonInterlocked` | L | L | N | R | S | S |
-| `NdisFreeBuffer` | L | L | N | R | S | S |
-| `NdisFreeBufferPool` | L | L | N | R | S | S |
-| `NdisFreePacket` | L | L | N | R | S | S |
-| `NdisFreePacketPool` | L | L | N | R | S | S |
-| `NdisGetPoolFromPacket` | S | S | N | R | R/S/S | S |
-| `NdisPacketPoolUsage` | S | S | N | R | S | S |
-| `NdisSetPacketPoolProtocolId` | S | S | N | R | S | S |
-| `NdisInterlockedAddLargeInterger` | S | S | N | R | S | S |
-| `NdisInterlockedAddUlong` | S | S | N | S | S | S |
-| `NdisInterlockedDecrement` | S | S | N | S | S | S |
-| `NdisInterlockedIncrement` | S | S | N | S | S | S |
-| `NdisInterlockedInsertHeadList` | S | S | N | S | S | S |
-| `NdisInterlockedInsertTailList` | S | S | N | S | S | S |
-| `NdisInterlockedPopEntryList` | S | S | N | S | S | S |
-| `NdisInterlockedPushEntryList` | S | S | N | S | S | S |
-| `NdisInterlockedRemoveHeadList` | S | S | N | S | S | S |
-| `NdisCopyBuffer` | L | L | N | R | S | S |
-| `NdisCopyFromPacketToPacket` | S | S | N | R | S | S |
-| `NdisCopyFromPacketToPacketSafe` | S | S | N | R | R/S/S | S |
-| `NdisIMCopySendPerPacketInfo` | S | S | N | R | S | S |
-| `NdisIMCopySendCompletePerPacketInfo` | S | S | N | R | S | S |
-| `NdisIMGetCurrentPacketStack` | L | L | N | R | R/S/S | S |
-| `NdisScheduleWorkItem` | S | S | N | S | S | S |
-| `NdisSetTimerEx` | S | S | N | R | R | R |
-| `NdisGeneratePartialCancelId` | S | S | N | R | R/S/S | S |
-| `NdisWriteEventLogEntry` | R | R | N | R | R | R |
-| `NdisIfRegisterProvider` | L | L | N | L | L | L |
-| `NdisIfDeregisterProvider` | L | L | N | L | L | L |
-| `NdisIfRegisterInterface` | L | L | N | L | L | L |
-| `NdisIfDeregisterInterface` | L | L | N | L | L | L |
-| `NdisIfAllocateNetLuidIndex` | L | L | N | L | L | L |
-| `NdisIfFreeNetLuidIndex` | L | L | N | L | L | L |
-| `NdisIfGetInterfaceIndexFromNetLuid` | L | L | N | L | L | L |
-| `NdisIfGetNetLuidFromInterfaceIndex` | L | L | N | L | L | L |
-| `NdisIfAddIfStackEntry` | L | L | N | L | L | L |
-| `NdisIfDeleteIfStackEntry` | L | L | N | L | L | L |
-| `NdisGetSessionCompartmentId` | R | R | N | R | R | R |
-| `NdisSetSessionCompartmentId` | R | R | N | R | R | R |
-| `NdisGetThreadObjectCompartmentId` | R | R | N | R | R | R |
-| `NdisSetThreadObjectCompartmentId` | R | R | N | R | R | R |
-| `NdisGetSessionToCompartmentMappingEpochAndZero` | R | R | N | R | R | R |
-| `NdisIfQueryBindingIfIndex` | R | R | N | R | R | R |
-
-For the added library rows, a three-part x86 Route C cell gives Windows 2000, XP and Server 2003 in that order. The x64 catalog checked is Server 2003. The hold reasons are in record [0085](../design/0085-ndis-620-miniports.md), section 13.
-| `NdisAllocateCloneNetBufferList` | L | L | N | L | L | L |
-| `NdisFreeCloneNetBufferList` | L | L | N | L | L | L |
-| `NdisAllocateFragmentNetBufferList` | L | L | N | L | L | L |
-| `NdisFreeFragmentNetBufferList` | L | L | N | L | L | L |
-| `NdisAllocateReassembledNetBufferList` | L | L | N | L | L | L |
-| `NdisFreeReassembledNetBufferList` | L | L | N | L | L | L |
-| `NdisBuildScatterGatherList` | L | L | N | L | L | L |
-| `NdisFreeScatterGatherList` | L | L | N | L | L | L |
-| `NdisMConfigMSIXTableEntry` | L | L | N | L | L | L |
-
 ## KMDF 1.9 and 1.11
 
 rdc-winwdm's own framework is Microsoft's Windows Driver Frameworks source (commit `d9c6040`), built here as `WDF01000.SYS` with its own loader `WDFLDR.SYS`, reporting 1.11 and serving KMDF 1.9 and 1.11 clients (design record [0101](../design/0101-own-kmdf-framework.md)). It serves the full KMDF 1.9 and 1.11 function tables, 396 and 432 entries; drivers built for KMDF 1.13 or later are refused. Its WDF functions are Microsoft's own code, so the records state its differences by area, not by WDF function; the table follows them. A fallback route runs Microsoft's own 1.9 or 1.11 files laid from the user's coinstaller (records [0071](../design/0071-kmdf-on-windows-2000.md), [0084](../design/0084-kmdf-on-windows-9x.md), [0086](../design/0086-nt-wdm600-and-kmdf.md) section 5, [0099](../design/0099-kmdf-111-adopted-framework.md)); the kernel names either framework calls are those of the WDM 6.00 table above.
 
-| Area | 95 | NT 3.1 to 3.51 | NT 4.0 | 98 FE, SE, Me | 2000 | XP, 2003 | XP x64, 2003 x64 | Vista (later release) | Records |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Version: `WdfDriverIsVersionAvailable` answers 1.11 available where Microsoft's 1.9 says not; `WdfDriverRetrieveVersionString` gives 96 bytes where Microsoft's 1.11 gives 90 | A | A | A | A | A | A | A | A | 0101 section 12, item 5; [kmdf-conformance-reference](../testing/kmdf-conformance-reference.md) section 7 |
-| Clients above 1.11: refused by the loader with `STATUS_OBJECT_TYPE_MISMATCH` before the library sees them | N | N | N | N | N | N | N | N | 0101 section 7, item 1 |
-| Class extension libraries: the kit ships none, so a class bind answers `STATUS_INSUFFICIENT_RESOURCES`, the status Microsoft's loader gave in the reference reading | N | N | N | N | N | N | N | N | 0101 section 9; kmdf-conformance-reference section 4 |
-| WPP tracing: nothing is emitted where the system exports neither `WmiTraceMessage` nor `WmiTraceMessageVa`; the in-flight recorder still records. Manifest events (`EtwRegister`) are absent below Vista | ? | ? | ? | ? | ? | ? | ? | ok | 0101 section 8, "Tracing by target" |
-| `WdfDpcCancel` with `Wait`: the port flushes after a TRUE from `KeRemoveQueueDpc`, which Microsoft's file does not | ok | ok | ok | ok | ok | ok | ok | ok | 0101 section 8, "A waiting DPC cancel" |
-| USB: the default maximum transfer size of a pipe the framework opens is 16 KiB in the 98-family build (2000 DDK value `PAGE_SIZE`, WDK 7.1 value `0xffffffff`) | - | - | - | A | - | - | - | - | 0101 section 8, "USB transfer limits" |
-| Kernel names beneath (the WDM 6.00 table above): `KeSetTargetProcessorDpc` only while one processor is active, `IoRegisterLastChanceShutdownNotification` delivered with the other shutdown notifications, `ZwQuerySystemInformation` class 11 listing hosted images only (NT 3.1 to 3.51) | - | A | A | ? | ? | ? | ? | ? | 0086 section 5.1; [kmdf-nt-audit](../testing/kmdf-nt-audit.md) |
-| `RtlCaptureStackBackTrace` for any verified KMDF library (the own library, or Microsoft's hash-verified one): returns zero frames and clears the optional hash when no native provider exists | A | A on NT 3.1 and 3.50; ok on NT 3.51 (native) | ok (native) | A | ok (native) | ok (native) | ok (native) | ok (native) | 0101 section 9, 0123 section 3.4 |
-| Hosted `KeInitializeMutex` / `KeReleaseMutex` for the verified own loader on NT 3.1: an initially signalled synchronization event serializes callers. It has no recursive acquisition and leaves normal kernel APCs enabled while held. | - | A on NT 3.1 only | - | - | - | - | - | - | 0101 section 9 |
-| The own route itself: where DESKTOP Setup offers the own pair | ? | - (manual WKWDFX install) | ok | ? | ok | ok | ? | ok | 0101 status and section 9 |
+| Area | 95 | NT 3.1 to 3.51 | NT 4.0 | 98 FE, SE, Me | 2000 | XP, 2003 | XP x64, 2003 x64 | Records |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Version: `WdfDriverIsVersionAvailable` answers 1.11 available where Microsoft's 1.9 says not; `WdfDriverRetrieveVersionString` gives 96 bytes where Microsoft's 1.11 gives 90 | A | A | A | A | A | A | A | 0101 section 12, item 5; [kmdf-conformance-reference](../testing/kmdf-conformance-reference.md) section 7 |
+| Clients above 1.11: refused by the loader with `STATUS_OBJECT_TYPE_MISMATCH` before the library sees them | N | N | N | N | N | N | N | 0101 section 7, item 1 |
+| Class extension libraries: the kit ships none, so a class bind answers `STATUS_INSUFFICIENT_RESOURCES`, the status Microsoft's loader gave in the reference reading | N | N | N | N | N | N | N | 0101 section 9; kmdf-conformance-reference section 4 |
+| WPP tracing: nothing is emitted where the system exports neither `WmiTraceMessage` nor `WmiTraceMessageVa`; the in-flight recorder still records. Manifest events (`EtwRegister`) are absent below Vista | ? | ? | ? | ? | ? | ? | ? | 0101 section 8, "Tracing by target" |
+| `WdfDpcCancel` with `Wait`: the port flushes after a TRUE from `KeRemoveQueueDpc`, which Microsoft's file does not | ok | ok | ok | ok | ok | ok | ok | 0101 section 8, "A waiting DPC cancel" |
+| USB: the default maximum transfer size of a pipe the framework opens is 16 KiB in the 98-family build (2000 DDK value `PAGE_SIZE`, WDK 7.1 value `0xffffffff`) | - | - | - | A | - | - | - | 0101 section 8, "USB transfer limits" |
+| Kernel names beneath (the WDM 6.00 table above): `KeSetTargetProcessorDpc` only while one processor is active, `IoRegisterLastChanceShutdownNotification` delivered with the other shutdown notifications, `ZwQuerySystemInformation` class 11 listing hosted images only (NT 3.1 to 3.51) | - | A | A | ? | ? | ? | ? | 0086 section 5.1; [kmdf-nt-audit](../testing/kmdf-nt-audit.md) |
+| `RtlCaptureStackBackTrace` for any verified KMDF library (the own library, or Microsoft's hash-verified one): returns zero frames and clears the optional hash when no native provider exists | A | A on NT 3.1 and 3.50; ok on NT 3.51 (native) | ok (native) | A | ok (native) | ok (native) | ok (native) | 0101 section 9, 0123 section 3.4 |
+| Hosted `KeInitializeMutex` / `KeReleaseMutex` for the verified own loader on NT 3.1: an initially signalled synchronization event serializes callers. It has no recursive acquisition and leaves normal kernel APCs enabled while held. | - | A on NT 3.1 only | - | - | - | - | - | 0101 section 9 |
+| The own route itself: where DESKTOP Setup offers the own pair | ? | - (manual WKWDFX install) | ok | ? | ok | ok | ? | 0101 status and section 9 |
 
-`A` here is a difference a client can see from Microsoft's framework of the same version; `N` a client or bind that is refused; `ok` the same as Microsoft's; `-` not applicable. On NT 3.1 to 3.51 the own-framework rows apply when WDMHOST captures the configured own route (record 0101, section 9). With no route control key or a successful capture of another route, WDMHOST uses the existing Microsoft path (record 0086, section 5). Records [0123](../design/0123-windows-95-own-kmdf-route.md) (Windows 95) and [0146](../design/0146-setup-own-kmdf-98-cold-payload.md) (98 family) carry the own route on 9x; whether it is offered there in v1.3 is not settled here. Which individual WDF functions differ on a system was read only by the conformance client on XP SP3 and Vista SP2 (447 of 449 lines equal to Microsoft's, the two differences in the first row); no per-function table exists for the other systems.
+`A` here is a difference a client can see from Microsoft's framework of the same version; `N` a client or bind that is refused; `ok` the same as Microsoft's; `-` not applicable. On NT 3.1 to 3.51 the own-framework rows apply when WDMHOST captures the configured own route (record 0101, section 9). With no route control key or a successful capture of another route, WDMHOST uses the existing Microsoft path (record 0086, section 5). Records [0123](../design/0123-windows-95-own-kmdf-route.md) (Windows 95) and [0146](../design/0146-setup-own-kmdf-98-cold-payload.md) (98 family) carry the own route on 9x. Which individual WDF functions differ on a system was read only by the conformance client on XP SP3 and Vista SP2 (447 of 449 lines equal to Microsoft's, the two differences in the first row); no per-function table exists for the other systems.
 
 ## AVStream and Kernel Streaming
 
@@ -1248,23 +800,22 @@ Kernel Streaming limits, host-tested; Windows XP SP3 runtime and guest results a
 ## Not determined
 
 - Windows 95 RTM and OSR2 are one column: the records and the inventory carry the same entry for both, and no record separates them for these names.
-- The NDIS entries for 98 SE, Me and 2000 on the OIDs and on task offload, Plug and Play, power and WMI are not stated in the records read.
 - What `HalDispatchTable` provides beyond being a retained partial data export is not determined here.
 - Which of the `P` names are in fact exact is open until each is checked against Windows XP (step 13 checkpoint).
-- WDM 6.00 on Windows 2000, XP, Server 2003 and Vista: the forms the adoption stub supplies (its NT backend `src/w120/wk600nt.c` and the portable 6.00 table) are read by the probe `WKW69T.SYS` with no failure (record 0088, section 5.1), but no record classifies each as exact or approximate on those systems; those cells are `?`. A name a system's kit catalog holds is taken as the system's own (`ok`), the catalogs being the kit's view of the exports and not the systems' own export tables (record 0088, section 2).
+- WDM 6.00 on Windows 2000, XP and Server 2003: the forms the adoption stub supplies (its NT backend `src/w120/wk600nt.c` and the portable 6.00 table) are read by the probe `WKW69T.SYS` with no failure (record 0088, section 5.1), but no record classifies each as exact or approximate on those systems; those cells are `?`. A name a system's kit catalog holds is taken as the system's own (`ok`), the catalogs being the kit's view of the exports and not the systems' own export tables (record 0088, section 2).
 - WDM 6.00 on 95 and the 98 family: `ExDeleteLookasideListEx`, `ExFlushLookasideListEx`, `RtlUTF8ToUnicodeN` and `RtlUnicodeToUTF8N` are supplied but are not in the approximation table of the 9x forms.
 - WDM 6.00 on NT 3.1 to 4.0: `IoWithinStackLimits`, `KdRefreshDebuggerNotPresent` and `RtlDowncaseUnicodeChar` come from the host's always-on fallback table (`WhKernelFallback3`, `src/host/hkernel2.c`), which no record classifies. `KeAreApcsDisabled` on NT 3.1: the 1.20 table gives it as not provided, while record 0086, section 3.6, adds an identity row for the retail uniprocessor NT 3.1 kernel on which it binds.
 - WDM 6.00 on Windows 2000: whether the 2000 stub (`WKW120L.SYS` with `WKW120.SYS`) gives `IoRequestDeviceEjectEx`, which the shared name list does not hold.
-- WDM 6.00 on XP x64 and Server 2003 x64: the column is the stub's x64 build read in record 0088, section 5.1; the README and the reported-level table of [The maximum reported level](maximum-level.md) are the user's guide to which of these systems Setup offers the level on.
+- WDM 6.00 on XP x64 and Server 2003 x64: the column is the stub's x64 build read in record 0088, section 5.1; the README and the reported-level table of [Highest WDM level](maximum-level.md) are the user's guide to which of these systems Setup offers the level on.
 - KMDF: whether Setup offers the own route on Windows 95, the 98 family, XP x64 and Server 2003 x64 in v1.3; whether WPP tracing emits on Windows 2000 to Server 2003; how the kernel names beneath the framework differ on the 98 family and the adopted systems. No per-function comparison of the own framework with Microsoft's exists but on XP SP3 and Vista SP2.
 
 ## Summary by area
 
-Where RDC WinWDM provides a WDM or NDIS name only in part, the table counts the names of each area by how each system gets them. The WDM 1.20 and NDIS 5.1 rows are in the first table; the WDM 6.00, NDIS 6.20 and KMDF rows, with the columns of Windows XP, Server 2003 and Vista, in the second.
+The first table summarises WDM 1.20 and AVStream. The second covers WDM 6.00 and KMDF.
 
 - Names RDC WinWDM provides exactly are not counted. Nor are names whose binding the records class as the system's own.
 - For the WDM areas the full list, one name a line with the record behind it, is on this page.
-- The NDIS and AVStream rows summarise the cases this page tabulates.
+- The AVStream rows summarise the cases this page tabulates.
 
 Legend:
 
@@ -1274,7 +825,7 @@ Legend:
 - `N`: not provided; a driver that imports the name is not loaded.
 - `-`: none of the above. A letter with no number describes the whole feature; `L` is limited and `?` is not determined.
 - `95` is Windows 95 RTM and OSR2. `98 SE, Me` is Windows 98 Second Edition and Me.
-- `2000` is Windows 2000 RTM, SP1, SP3 and SP4. WDM rows: a driver adopted with `HOSTCTL wdm120 adopt`. NDIS rows: a driver adopted with `HOSTCTL ndis51 adopt`.
+- `2000` is Windows 2000 RTM, SP1, SP3 and SP4. A driver adopted with `HOSTCTL wdm120 adopt`.
 - The records give each pair or group the same entry.
 - Setup offers the approximate option on 98 SE and Me, so their `O` cells describe what the option binds.
 
@@ -1302,19 +853,11 @@ Legend:
 | Debug output and raised exceptions (9) | A1 P2 O3 N3 | A3 P2 | A3 P2 | A3 P2 | A3 P2 | A1 P2 O1 N3 | N2 | `DbgPrintEx` and `vDbgPrintEx` filter component and level on 95, NT 3.1 to 4.0 and 98 SE and Me. The 95 varargs entry binds by default. |
 | Timers and UUIDs (5) | P1 O3 | A1 P1 O3 | A1 P1 O3 | A3 P1 O1 | P1 O3 | O3 P1 | - | `ExUuidCreate` allocates local-only version 1 UUIDs with a registry clock sequence on 95, NT 3.1 to 4.0, 98 SE and Me. The private timer family is option-only, with a native notification and one-shot subset available by default on NT 3.51. Periodic `KeSetTimerEx` has a narrower contract on NT 3.1 to 3.51. |
 | Names the 98 supplement withholds until a guest reading (0) | - | - | - | - | - | - | - | none: the names once held for questions 502 and 503 are provided on the 98 family |
-| NDIS 5.1: intermediate-driver names (`NdisIMGetCurrentPacketStack`, `NdisIMNotifyPnPEvent`, `NdisQueryPendingIOCount`) | A3 | A3 | A3 | A3 | A3 | A3 | A3 | a null packet stack, success without forwarding the event, failure with a count of 0 |
-| NDIS 5.1: packet cancel ids (`NdisSetPacketCancelId`, `NdisGetPacketCancelId`, `NdisCancelSendPackets`) | - | - | - | - | - | A3 | - | on the shared supplement path set does nothing, get answers NULL and cancel is a no-op; an adopted (routed) adapter gets working forms |
-| NDIS 5.1: names refused (`NdisSetTimerEx`, `NdisGetPoolFromPacket`, `NdisDeregisterTdiCallBack`) | - | - | - | - | - | N3 | N1 | a miniport importing one fails to load by that name; on a routed 98 SE, Me adapter `NdisSetTimerEx` is provided (N2); 2000 refuses only `NdisDeregisterTdiCallBack` |
-| NDIS 5.1 OIDs (the 802.11 set and seven others) | - | N | N | N | N | ? | ? | NT: queries answered from what the instance holds, sets refused; 95 passes them |
-| NDIS task offload, Plug and Play and power OIDs, WMI | N | N | N | N | N | ? | ? | not passed between the hosted miniport and the system; adapters stay at D0 |
-| NDIS media filter indications | A6 | A6 | A6 | A6 | A6 | - | - | ARCnet, FDDI and Token Ring receive and receive-complete calls return without effect on the Ethernet host |
 | AVStream and Kernel Streaming capture | N | L | L | L | L | L | L | limited to selected XP minidrivers; the 95 release images refuse the video operations; 98 SE, Me are a qualification path |
 
-The NDIS 5.1 supplement and the levels above Windows XP. The WDM totals cover the platform matrix above. Additional fallbacks have their own entries in the WDM 6.00 section. Columns as in the WDM 6.00 table: `2000`, `XP`, `2003` (x86), `XP x64, 2003 x64` and `Vista` (32-bit) describe a driver adopted at WDM 6.00 for the WDM row; for the NDIS 6.20 row `2000`, `XP`, `2003` and the x64 pair are route C, `98 SE, Me` route B (`98 FE` has no NDIS 6.20 route in v1.3; record 0128 is a deferred design), `95` and NT route A. Besides the letters above, `?` counts the cells under [Not determined](#not-determined), `L` a less-than-exact NDIS 6.20 name, `R` an NDIS 6.20 name the route refuses and, in the NDIS row, `N` a system where the layer does not load and `-` a route not tabulated (Vista, route D).
+The WDM 6.00 table includes adopted drivers on Windows 2000, XP and Server 2003. See [Not determined](#not-determined) for the cells marked `?` and the WDM 6.00 section for additional fallbacks.
 
-| API area | 95 | NT 3.1 | NT 3.5 | NT 3.51 | NT 4.0 | 98 FE | 98 SE, Me | 2000 | XP | 2003 | XP x64, 2003 x64 | Vista (later release) | What the approximation does |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| NDIS 5.1 supplementary binding and receive lookup | - | - | - | - | - | A5 | A3 | - | - | - | - | - | The Second Edition count covers the request, cancellation and bind-name fallbacks in the shared and adopted paths. Me keeps its native exports for those three names. On both Second Edition and Me only the adopted NT-form MDL route refuses `NdisGetReceivedPacket`. |
-| WDM 6.00, the Windows 7 level (139) | O74 N4 ?4 | O61 N20 ?4 | A1 O60 N21 ?3 | A1 O59 N21 ?3 | A1 O60 N20 ?3 | O75 N7 ?4 | O76 N6 ?4 | O31 N11 ?81 | O30 N10 ?79 | O24 N8 ?64 | O25 N8 ?63 | O15 N4 ?32 | bound only with WDM 6.00 selected. 95 and the 98 family: guarded regions and mutexes without APC delivery, ETW and power-setting registrations never called, property data from the devnode's registry values, interrupts without MSI. NT: no guarded mutexes or regions (refused by name), no I/O priority hints, approximate interrupts, property data over the registry. Adopted drivers: the version names answer the 6.00 level; the stub's other forms are not yet classified per system |
-| NDIS 6.20 names (241) | L71 R10 | L72 R10 | L72 R10 | L72 R10 | L72 R10 | N241 | L56 R53 | L44 R22 | L44 R14 | L44 R14 | L44 R14 | - | the layer serves its names as Windows does where the system gives the facility; ports beyond the default, timer objects over a one-shot timer, device registration without a security descriptor or class GUID and the PnP events above the miniport are less than exact; route A refuses ten names (`NdisFreeString`, `NdisStallExecution`, `NdisSetPacketStatus`, `NdisWriteEventLogEntry` and the compartment and binding names); routes B and C refuse the status conversions, `NdisSystemProcessorCount`, `NdisMResetMiniport`, `NdisMIdleNotificationCompleteEx`, `NdisSetPacketStatus`, `NdisSetTimerEx`, `NdisWriteEventLogEntry` and the compartment and binding names, route B also refuses 39 NDIS 5 packet, buffer and pool names that route C serves, and route C refuses 8 of those names on Windows 2000 alone; route B builds scatter-gather lists through bounce pages; 98 FE waits for record 0128 |
-| KMDF 1.9 and 1.11, own framework (8 areas) | A1 N2 ?2 | A1 N1 | A1 N1 | A1 N1 | A2 N2 ?1 | A2 N2 ?3 | A2 N2 ?3 | A1 N2 ?2 | A1 N2 ?2 | A1 N2 ?2 | A1 N2 ?3 | A1 N2 ?1 | Microsoft's source built here, reporting 1.11; clients above 1.11 and class extension libraries refused; a 16 KiB default USB transfer size on the 98 family; the kernel names beneath as the WDM 6.00 row |
+| API area | 95 | NT 3.1 | NT 3.5 | NT 3.51 | NT 4.0 | 98 FE | 98 SE, Me | 2000 | XP | 2003 | XP x64, 2003 x64 | What the approximation does |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WDM 6.00, the Windows 7 level (139) | O74 N4 ?4 | O64 N16 ?4 | A1 O63 N17 ?3 | A1 O62 N17 ?3 | A1 O63 N16 ?3 | O75 N7 ?4 | O76 N6 ?4 | O31 N11 ?81 | O30 N10 ?79 | O24 N8 ?64 | O25 N8 ?63 | bound only with WDM 6.00 selected. 95 and the 98 family: guarded regions and mutexes without APC delivery, ETW and power-setting registrations never called, property data from the devnode's registry values, interrupts without MSI. NT: guarded mutexes over fast mutexes (held at `APC_LEVEL`), guarded regions and unsafe forms refused by name, no I/O priority hints, approximate interrupts, property data over the registry. Adopted drivers: the version names answer the 6.00 level; the stub's other forms are not yet classified per system |
+| KMDF 1.9 and 1.11, own framework (8 areas) | A1 N2 ?2 | A1 N1 | A1 N1 | A1 N1 | A2 N2 ?1 | A2 N2 ?3 | A2 N2 ?3 | A1 N2 ?2 | A1 N2 ?2 | A1 N2 ?2 | A1 N2 ?3 | Microsoft's source built here, reporting 1.11; clients above 1.11 and class extension libraries refused; a 16 KiB default USB transfer size on the 98 family; the kernel names beneath as the WDM 6.00 row |

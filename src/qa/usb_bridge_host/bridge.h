@@ -20,7 +20,8 @@
 #define STATUS_TIMEOUT ((NTSTATUS)0x00000102L)
 #define STATUS_IO_DEVICE_ERROR ((NTSTATUS)0xC0000185L)
 #define STATUS_DATA_ERROR ((NTSTATUS)0xC000003EL)
-#define WK_ADD_FETCH(p, v) __atomic_add_fetch((p), (v), __ATOMIC_SEQ_CST)
+#define WhInterlockedFetchAdd(p, v) __atomic_fetch_add((p), (v), __ATOMIC_SEQ_CST)
+#define WhInterlockedAdd(p, v) __atomic_add_fetch((p), (v), __ATOMIC_SEQ_CST)
 #define WK_XCHG(p, v) __atomic_exchange_n((p), (v), __ATOMIC_ACQ_REL)
 #define WH_MAX_PDOS 64
 #define WH_TAG_PDO 0x4f44504bUL

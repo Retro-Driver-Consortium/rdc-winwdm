@@ -55,8 +55,7 @@ const WK_RTL_EXPORT WkExtExports[] = {
     { 0, 0 }
 };
 
-/* SeSinglePrivilegeCheck, for the supplicant's door in WKNDIS.SYS (design
- * record 0036, section 3.3; question 388). Windows 95 and 3.x have no rights
+/* Windows 95 and 3.x have no privilege checks
  * between programs, so every privilege is held there: TRUE. On NT 3.1 to 4.0
  * the kernel exports its own (NTOSKRNL.EXE of each, its export table read),
  * which WDMHOST.SYS binds ahead of this table, so this one is not used there.

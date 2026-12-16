@@ -18,8 +18,9 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_wdfldr_wdk import SRC, TARGETS, run
+from pe_normalise import normalise_file
 
-OWNER = ("kmdf/wkwdfh.c", "kernel/pebind.c", "ndis/wkn6carrier.c", "w120/wkwdfmod.c",
+OWNER = ("kmdf/wkwdfh.c", "kernel/pebind.c", "kernel/wkcarrier.c", "w120/wkwdfmod.c",
          "kernel/wdm600.c", "w120/wk600nt.c", "kernel/wdmcpu.c",
          "kernel/wdxpversion.c", "kernel/csq.c", "rt/rtsha256.c", "kernel/memory.c")
 
@@ -80,6 +81,7 @@ def build(wdk, out, logs, lo, hi):
              "/Brepro", "/debug:none", "/PDBPATH:NONE", "/out:" + str(image),
              *objects, libdir / "ntoskrnl.lib", libdir / "hal.lib"],
             env, logs / (name + "-link.log"), logs)
+        normalise_file(image)
         audit = subprocess.run([sys.executable, "-IB", str(Path(SRC) / "qa/wkwdf_owner_image_test.py"),
                                 str(image), str(lo), str(hi)], stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)

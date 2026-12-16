@@ -306,7 +306,7 @@ int main(void)
 
     def test_kmdf_resolver_bindings(self):
         bindings = (HOST / "hexport.c").read_text(encoding="ascii")
-        resolver = bindings[bindings.index("static PVOID resolveImport("):]
+        resolver = bindings[bindings.index("static BOOLEAN fastMutexFallbackAllowed("):]
         # Compile the resolver and its public entry points with fake providers.
         # Only the kernel's service exports can be present in this fixture.
 
@@ -355,7 +355,7 @@ int main(void)
 
     def test_kmdf_client_import_bindings(self):
         bindings = (HOST / "hexport.c").read_text(encoding="ascii")
-        resolver = bindings[bindings.index("static PVOID resolveImport("):]
+        resolver = bindings[bindings.index("static BOOLEAN fastMutexFallbackAllowed("):]
         setup = source("hload.c", "    BOOLEAN versionScope =", "    PUCHAR base = module->Base;")
         rebind = source("hload.c", "                    address = WhLevelRoutine(module->Level);\n",
                         "                if (versionScope &&")
@@ -428,7 +428,7 @@ int main(void)
 
     def test_scheduling_resolver_bindings(self):
         bindings = (HOST / "hexport.c").read_text(encoding="ascii")
-        resolver = bindings[bindings.index("static PVOID resolveImport("):]
+        resolver = bindings[bindings.index("static BOOLEAN fastMutexFallbackAllowed("):]
         # Reuse the resolver fixture, with the real scheduling selectors and
         # synthetic native exports and topology. A base tree lacks the two
         # selectors, so its resolver is still executable and fails by result.
@@ -447,7 +447,7 @@ static void WhLoadKmdfDriver""")
         context += """
 #define kePulseEventEarly (&pulseFallback)
 #define keFlushQueuedDpcs (&flushFallback)
-#define WhWdm600MaySupplyExport(requirement) Wh600MaySupplyExport( \
+#define WhWdm600MaySupplyExport(requirement, name) Wh600MaySupplyExport( \
     requirement, Wh600FlushMask(processors, targetable), WH600_APC_UNAVAILABLE)
 """
         for file, name, return_type in (
@@ -514,6 +514,14 @@ int main(void)
             subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
                             "-I", str(HOST), str(code), "-o", str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
+
+    def test_unsupported_cpu_startup(self):
+        entry = source("hmain.c", "NTSTATUS NTAPI DriverEntry(", "    KeInitializeEvent(&hostNewLock")
+        self.assertLess(entry.index("hostEventInit(registryPath);"), entry.index("if (!WhInterlockedInit())"))
+        refusal = entry.split("if (!WhInterlockedInit()) {", 1)[1].split("}", 1)[0]
+        self.assertRegex(refusal, r"status = STATUS_NOT_SUPPORTED;\s*"
+                                  r"WkEvLogEvent\(WK_EVLOG_HOST, WK_EVLOG_FAIL, WK_EVLOG_ERROR, 1, "
+                                  r"\(ULONG\)status, 0, 0, 0\);\s*return status;")
 
     def test_level_gates(self):
         body = source("hload.c", "implementedLevel = WhLevelImplemented", "WhSystemLevel =")

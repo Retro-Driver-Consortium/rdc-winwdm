@@ -23,7 +23,7 @@ class PeldrImagesTest(unittest.TestCase):
             path.write_bytes(data)
             (path.parent / 'WKW1209.SYS').write_bytes(pe_layout.lay(data))
 
-            check_peldr_images(out, {'ndis'})
+            check_peldr_images(out, set())
             with self.assertRaisesRegex(SystemExit, r'build_msvc: .*WKW120\.SYS .*\.data file-backed'):
                 check_peldr_images(out, {'w120'})
 

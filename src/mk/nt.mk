@@ -6,7 +6,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_SELFTESTS += qa/kmdf_nt_audit.py qa/hwdm_test.py qa/avstream_camera_read.py qa/hpnp_netcfg_test.py qa/ntke_integration_test.py
+CHECK_SELFTESTS += qa/kmdf_nt_audit.py qa/hwdm_test.py qa/avstream_camera_read.py qa/ntke_integration_test.py
 CHECK_SELFTESTS += qa/hbus_remove_test.py qa/host_kmdf_hold_test.py qa/nt_host_services_test.py qa/hsection_test.py qa/nt35_release_test.py
 CHECK_SELFTESTS += qa/hxptimernt_alter.py
 CHECK_SELFTESTS += qa/hpnp_interface_test.py qa/hntio_b4_test.py
@@ -69,7 +69,7 @@ wkhcf-check: build/WKHCF.SYS build/usb_bridge_test
 	./build/usb_bridge_test
 
 # The maximum reported level (record 0006, section 13): the header the driver host,
-# the VMM backend and WKNDIS.SYS share.
+# the VMM backend shares.
 build/vercap_test: qa/vercap_test.c include/wkvercap.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
@@ -83,8 +83,74 @@ build/hpcitun_test: qa/hpcitun_test.c host/htree.c host/hpcitun.h host/htree.h i
 build/hsdpure_test: qa/hsdpure_test.c host/hsdpure.h | build
 	$(CC) -std=c89 -Wall -Wextra -Werror -O2 $< -o $@
 
-build/hwdm600_test: qa/hwdm600_test.c host/h600pure.h host/hunload.h kernel/wdxpversion.h include/wkwdfroute.h | build
-	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $< -o $@
+build/h600bugreason_under_test.h: host/hwdm600.c mk/nt.mk | build
+	sed -n '/^\/\* WDK 7[.]1 wdm[.]h: KBUGCHECK_REASON_CALLBACK_RECORD/,/^typedef NTSTATUS (NTAPI \*POWER_CALLBACK)/{ /^typedef NTSTATUS (NTAPI \*POWER_CALLBACK)/!p; }' $< > $@
+
+build/hwdm600_test: qa/hwdm600_test.c host/h600pure.h host/hunload.h kernel/wdxpversion.h include/wkwdfroute.h qa/stream_kern_host/ntddk.h build/h600bugreason_under_test.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Ibuild $< -o $@
+
+CHECK_TESTS += build/h600gmutex_test
+H600GMUTEX_FLAGS = -std=c99 -Wall -Wextra -Werror -O2 -Iqa/wkw120_host
+build/h600fast_under_test.h: host/hkernel.c host/hkernel2.c host/hmain.c host/hqlock.h host/hkelegacy.h host/hexport.c mk/nt.mk | build
+	sed -n '/^static WK_X86_INTERLOCK interlockMode;/p; /^BOOLEAN WhInterlockedSupported(/,/^}/p; /^BOOLEAN WhInterlockedInit(/,/^}/p; /^LONG WhInterlockedAdd(/,/^}/p; /^LONG WhInterlockedFetchAdd(/,/^}/p; /^LONG WhInterlockedCompareExchange(/,/^}/p; /^static VOID __fastcall ex.*FastMutex.*(/,/^}/p' host/hkernel.c > $@
+	sed -n '/^static BOOLEAN __fastcall exTryToAcquireFastMutex(/,/^}/p' host/hkelegacy.h >> $@
+	sed -n '/^static BOOLEAN fastMutexFallbackAllowed(/,/^}/p' host/hexport.c >> $@
+	sed -n '/^typedef VOID (NTAPI \*WH_WORKITEM_ROUTINE)/,/^static NTSTATUS NTAPI ioReportResourceUsageShim/{ /^static NTSTATUS NTAPI ioReportResourceUsageShim/!p; }' host/hkernel.c >> $@
+	sed -n '/^static LONG FASTCALL exfi386InterlockedDecrementLong(/,/^}/p' host/hkernel2.c >> $@
+	sed -n '/^#define EX_EXCLUSIVE/p; /^static void spinExclusive(/,/^}/p; /^static void spinShared(/,/^}/p; /^static VOID NTAPI exReleaseSpinLockSharedFromDpcLevel/p; /^static ULONG NTAPI exTryConvertSharedSpinLockExclusive(/,/^}/p' host/hkernel2.c >> $@
+	sed -n '/^static void hostEventLost(/,/^}/p' host/hmain.c >> $@
+	sed -n '/^static KSPIN_LOCK compareTailHost(/,/^}/p' host/hqlock.h >> $@
+
+build/h386rtl_under_test.h: kernel/wdmrtl.c mk/nt.mk | build
+	sed -n '/^static uptr lockEnter(/,/^}/p; /^static void lockLeave(/,/^}/p' kernel/wdmrtl.c > $@
+
+build/h600gmutex_test: qa/h600gmutex_test.c host/h600gmutex.h host/hx86stat.h kernel/wkx86interlock.h qa/wkw120_host/ntddk.h build/h600fast_under_test.h build/h386rtl_under_test.h | build
+	$(CC) $(H600GMUTEX_FLAGS) -Ibuild -Ihost -Ikernel $< -o $@
+
+.PHONY: h600gmutex-mutations
+check: h600gmutex-mutations
+h600gmutex-mutations: build/h600fast_under_test.h build/h386rtl_under_test.h | build
+	@set -eu; \
+	    mutant_dir=$$(mktemp -d build/h600gmutex.XXXXXX); \
+	    trap 'rm -f "$$mutant_dir/h600gmutex.h" "$$mutant_dir/wkx86interlock.h" "$$mutant_dir/h600fast_under_test.h" "$$mutant_dir/hx86stat.h" "$$mutant_dir/h386rtl_under_test.h" "$$mutant_dir/test"; rmdir "$$mutant_dir"' EXIT; \
+	    mutate() { \
+	        header=$${4:-host/h600gmutex.h}; \
+	        sed "$$2" "$$header" > "$$mutant_dir/$${header##*/}"; \
+	        $(CC) $(H600GMUTEX_FLAGS) -I"$$mutant_dir" -Ibuild -Ihost -Ikernel qa/h600gmutex_test.c -o "$$mutant_dir/test"; \
+	        rm -f "$$mutant_dir/$${header##*/}"; \
+	        status=0; output=$$("$$mutant_dir/test") || status=$$?; \
+	        if [ "$$status" -ne 1 ] || ! printf '%s\n' "$$output" | grep -Fq "$$3"; then \
+	            printf '%s\n' "$$output"; echo "MUTATE_$$1: expected test failure, got exit $$status" >&2; exit 1; \
+	        fi; \
+	        printf 'MUTATE_%s: %s\n' "$$1" "$$output"; \
+	    }; \
+	    mutate READY 's/ \&\& ops->Try//' 'FAIL !Wh600GuardedReady'; \
+	    mutate INIT 's/mutex->Count = 1/mutex->Count = 0/' 'FAIL mutex.Count == 1'; \
+	    mutate EVENT 's/SynchronizationEvent, FALSE/NotificationEvent, TRUE/' 'FAIL mutex.Event.Header.Type'; \
+	    mutate ACQUIRE 's/ops->Acquire(mutex);/(void)ops; (void)mutex;/' 'FAIL mutex.Count == 0'; \
+	    mutate RELEASE 's/ops->Release(mutex);/(void)ops; (void)mutex;/' 'FAIL mutex.Count == 1'; \
+	    mutate TRY_BUSY 's/return ops->Try(mutex);/return !ops->Try(mutex);/' 'FAIL !Wh600GuardedTry'; \
+	    mutate TRY_FREE 's/return ops->Try(mutex);/(void)ops->Try(mutex); return FALSE;/' 'FAIL Wh600GuardedTry'; \
+	    mutate RELEASE_APC 's/ops->Release(mutex);/mutex->OldIrql = PASSIVE_LEVEL; ops->Release(mutex);/' 'FAIL mutex.Count == 1 && !mutex.Owner && irql == APC_LEVEL'; \
+	    mutate TRY_SAVED_IRQL 's/return ops->Try(mutex);/return ops->Try(mutex) || (mutex->OldIrql = PASSIVE_LEVEL);/' 'FAIL mutex.OldIrql == APC_LEVEL'; \
+	    mutate CONTENTION 's/ops->Acquire(mutex);/if (!mutex->Owner) ops->Acquire(mutex);/' 'FAIL waits == 1'; \
+	    mutate CPU_READY 's/cpuCapable \&\&/(void)cpuCapable,/' 'FAIL !Wh600GuardedReady(&ops'; \
+	    mutate 386_FLAGS 's/WkCcRestore(flags);/WkCcRestore(flags ^ 0x200UL);/' 'FAIL interruptFlags == 0x246' kernel/wkx86interlock.h; \
+	    mutate HOST_CPU 's/WhProcessorCount(NULL))/(WhProcessorCount(NULL), 1))/' 'FAIL !WhInterlockedInit()' build/h600fast_under_test.h; \
+	    mutate HOST_ADD 's/return WkX86Add(interlockMode, value, add);/return WkX86FetchAdd(interlockMode, value, add);/' 'FAIL WhInterlockedAdd' build/h600fast_under_test.h; \
+	    mutate QUEUE_REFUSE 's/if (!WhInterlockedSupported()) return FALSE;/if (!WhInterlockedSupported() \&\& w->Queued) return FALSE;/' 'FAIL !WhQueueWorkItemEx' build/h600fast_under_test.h; \
+	    mutate QUEUE_CLAIM 's/\&w->Queued, 1, 0/\&w->Queued, 0, 0/' '*watchedCount == expectedCount' build/h600fast_under_test.h; \
+	    mutate QUEUE_ROLLBACK '/if (object \&\& !WhHoldIoObjectWork/,/return FALSE;/s/WK_XCHG(\&w->Queued, 0)/WK_XCHG(\&w->Queued, 1)/' 'FAIL item.Queued == 0' build/h600fast_under_test.h; \
+	    mutate STAT_CARRY 's/old + increment < old/old + increment > old/' 'FAIL statistic.HighPart' host/hx86stat.h; \
+	    mutate DEC_FLAGS 's/result == 0 ? 0x4000/result == 0 ? 0/' 'FAIL exfi386InterlockedDecrementLong' build/h600fast_under_test.h; \
+	    mutate SPIN_EXCLUSIVE 's/lock, EX_EXCLUSIVE, 0/lock, 1, 0/' 'FAIL spin == (LONG)EX_EXCLUSIVE' build/h600fast_under_test.h; \
+	    mutate SPIN_SHARED 's/lock, v + 1, v/lock, v + 2, v/' 'FAIL spin == 1' build/h600fast_under_test.h; \
+	    mutate SPIN_RELEASE 's/WhInterlockedFetchAdd(lock, -1)/WhInterlockedFetchAdd(lock, 1)/' 'FAIL spin == 0' build/h600fast_under_test.h; \
+	    mutate SPIN_CONVERT '/^static ULONG NTAPI exTryConvertSharedSpinLockExclusive/,/^}/s/lock, EX_EXCLUSIVE, 1/lock, EX_EXCLUSIVE, 0/' 'FAIL exTryConvertSharedSpinLockExclusive' build/h600fast_under_test.h; \
+	    mutate LOST_EVENT 's/(volatile LONG \*)value, 1/(volatile LONG *)value, 2/' 'FAIL lost == 0' build/h600fast_under_test.h; \
+	    mutate QUEUE_TAIL 's/(LONG)exchange, (LONG)compare/(LONG)compare, (LONG)exchange/' 'FAIL compareTailHost' build/h600fast_under_test.h; \
+	    mutate RTL_ACQUIRE 's/(was | 1)/(was | 3)/' 'FAIL bits == 5' build/h386rtl_under_test.h; \
+	    mutate RTL_RELEASE 's/(was \& ~1u)/(was \& ~3u)/' 'FAIL bits == 6' build/h386rtl_under_test.h
 
 build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
@@ -168,19 +234,16 @@ build/usbd_legacy_test: qa/usbd_legacy_test.c kernel/usbd_legacy.c kernel/usbd_w
 
 # Windows 7's four usbd.sys routines (kernel/usbd_w7.c) against the cases of
 # Windows 7's own file shared with rdc-usb-windows (design record 0089,
-# section 3b): the kernel's build with WKN6.SYS's name table, and the NT
-# host's.
-CHECK_TESTS += build/usbd_w7_test build/usbd_w7_host_test
+# section 3b), using the NT host variant.
+CHECK_TESTS += build/usbd_w7_host_test
 USBD_W7_TEST_DEPS = qa/usbd_w7_test.c qa/usbd_w7_vectors.h kernel/usbd_w7.c kernel/usbd_w7.h kernel/wkddk.h qa/usbd_host/ntddk.h
-build/usbd_w7_test: $(USBD_W7_TEST_DEPS) ndis/wkn6usbd.c | build
-	$(CC) -D_DEFAULT_SOURCE -Iqa/usbd_host -Ikernel -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 build/usbd_w7_host_test: $(USBD_W7_TEST_DEPS) | build
 	$(CC) -DWK_HOST -D_DEFAULT_SOURCE -Iqa/usbd_host -Ikernel -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 # The vectors of hmath.asm's test against the host's own arithmetic, and
 # hmathc.c against the vectors (design record 0028, section 8); the MSVC
 # build runs the same test against hmath.asm on the Windows build host.
-build/hmath_test: qa/hmath_test.c host/hmathc.c kernel/wkcc.h | build
+build/hmath_test: qa/hmath_test.c qa/hmath_chkstk.h host/hmathc.c kernel/wkcc.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 # The names of kernel/wdmext.c over the bitmap and cancel-safe queue routines they export.
@@ -188,6 +251,7 @@ build/wdmext_test: qa/wdmext_test.c kernel/wdmext.c kernel/bitmap.c kernel/csq.c
 	$(CC) -Iqa/csq_host -Iinclude -Ikernel -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 # The shared services over hooks that make paged memory unreadable under the lock.
+CHECK_SELFTESTS += qa/wdmsvc_wmi_alter.py
 build/wdmsvc_test: qa/wdmsvc_test.c kernel/wdmsvc.c kernel/wdmpower.c kernel/wdmnotify.c kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h host/h600pure.h host/htree.h qa/vmm_wdm_host/ntddk.h | build
 	$(VMM2_HOST_CC) -DWK_HOST -DWK_CPU_SERVICE_TEST -Iqa/vmm_wdm_host -pthread $(filter %.c,$^) -o $@
 

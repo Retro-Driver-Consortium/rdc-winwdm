@@ -308,13 +308,6 @@ static ULONGLONG NTAPI keQueryInterruptTime(VOID) { return WkSchedInterruptTime(
 /* The tick is 10 ms: KeTickCount counts it and drivers multiply by this. */
 static ULONG NTAPI keQueryTimeIncrement(VOID) { return 100000; }
 
-ULONG WkSchedNdisMilliseconds(VOID)
-{
-    /* WKNDIS6's InterruptTime uses this same tick count and 10 ms
-     * increment through the hosted NTDDK clock declarations. */
-    return (ULONG)updateTickCount() * 10;
-}
-
 static VOID NTAPI keQueryTickCount(PLARGE_INTEGER count)
 {
     count->QuadPart = (LONGLONG)updateTickCount();

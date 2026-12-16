@@ -96,59 +96,9 @@ typedef struct {
 extern const WKW120_ENTRY WkW120Entries[];
 extern const unsigned short WkW120EntryCount;
 
-/* The private export the VxD calls once its tables are in (0042, section
- * 4.9), in no list and never registered. */
-/* Private WKN51 resolver operations; argument and result are opaque to
- * the shared library. The VxD owns the PE-loader handle. */
-enum {
-    WK51_NATIVE_DIRECTORY, WK51_NATIVE_OPEN, WK51_NATIVE_FIND, WK51_NATIVE_CLOSE,
-    WK51_POWER_ADD, WK51_POWER_REMOVE, WK51_IMAGE_START, WK51_IMAGE_END,
-    /* Argument: candidate address. Result: bytes from it to the end of
-     * its loaded section on this lease, encoded as a pointer-sized count. */
-    WK51_IMAGE_SECTION_BYTES,
-    WK51_NATIVE_SAFE_QUERY,
-    /* Result: the NdisMaxLevel text of SYSTEM.INI's [WINWDM] section, or NULL
-     * (record 0119, section 4.8). */
-    WK51_NDIS_LEVEL,
-    /* Argument: a physical device object. Result: its devnode (NTKERN), or
-     * NULL. */
-    WK51_PDO_DEVNODE,
-    /* Argument: the image's removal listener, a WKW120_STDCALL function of
-     * (devnode, CONFIG_ function, subfunction), or NULL. Result: nonzero
-     * when the qualified devnode encoded in the third argument has a
-     * captured handler (record 0119, section 4.7). */
-    WK51_REMOVAL_LISTEN,
-    /* Qualify a routed PDO for CONFIGMG registration, returning its devnode.
-     * REMOVE takes that devnode and withdraws the qualification. */
-    WK51_ROUTE_DEVNODE_ADD, WK51_ROUTE_DEVNODE_REMOVE,
-    /* SE registration lifetime: 1 before INIT_COMPLETE, 2 after, 0 elsewhere.
-     * SE_ROUTE_DEVNODE_ADD takes a WKW120_STDCALL listener of the same
-     * arguments that returns nonzero to request the dynamic REMOVE result. */
-    WK51_SE_REGISTRATION, WK51_SE_ROUTE_DEVNODE_ADD,
-    /* Optional WKW120 service for the synchronous WKN6R vendor entry. */
-    WK51_KMDF_ADOPTED_ENTRY_OBSOLETE,
-    WK51_KMDF_ADOPTED_ENTRY_V1,
-    /* The argument is a WK_DIAG_PUBLICATION, borrowed for this call. */
-    WK51_DIAG_REGISTER, WK51_DIAG_UPDATE, WK51_DIAG_WITHDRAW,
-    /* Argument: const WKW120_ROUTE_THREAD_TABLE_V1 **. Result: a
-     * WKW120_ROUTE_THREAD_RESULT encoded as a pointer. */
-    WK51_ROUTE_THREAD_TABLE_V1 = 22,
-    /* No argument. Resolves the stdcall Stopping(owner, event **) entry.
-     * Bind requires both operations. Keep the entry through vendor rundown. */
-    WK51_ROUTE_THREAD_STOPPING_V1 = 23,
-    /* A named NDIS import confirmed absent on the Second Edition route. */
-    WK51_SE_NDIS_ABSENT = 24
-};
-#define WK51_BIND_DIAG "WkN51BindDiag"
-/* Private listener notification after dynamic CONFIG_REMOVE: the third
- * argument is the delegate's CONFIGRET. */
-#define WK51_CONFIG_REMOVE_RESULT 0x100UL
-void WK_CDECL WkN51RegistrationControl(unsigned message);
-typedef struct WK51_POWER_LISTENER {
-    struct WK51_POWER_LISTENER *Next;
-    void (WKW120_STDCALL *Notify)(unsigned);
-} WK51_POWER_LISTENER;
+unsigned long WkW120LogTime(void);
 
+/* Private exports so the VxD can publish its registered tables (0042, 4.9). */
 #define WKW120_SET_REGISTERED "WkW120SetRegistered"
 #define WKW120_SET_REGISTERED_LEVEL "WkW120SetRegisteredLevel"
 /* The option the VxD gives the supplement before its initializer (0042,
@@ -224,18 +174,6 @@ unsigned long WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_EN
  * Older SYS images leave the offer intact and cannot start the own pair. */
 #define WKW120_KMDF_OWN_OFFER 0x80000000UL
 #define WKW120_KMDF_OWN_ACCEPTED 0x40000000UL
-/* Use distinct offer and export identifiers for this entry ABI. Old peers
- * keep the original bridge prefix and cannot accept the cold extensions. */
-#define WKW120_KMDF_ENTRY_OFFER 0x10000000UL
-#define WKW120_KMDF_ENTRY_ACCEPTED 0x08000000UL
-#define WKW120_KMDF_ADOPTED_ENTRY "WkW120KmdfAdoptedEntryV1"
-typedef long (WKW120_STDCALL *WKW120_KMDF_VENDOR_ENTRY)(void *entry, void *driver, void *path);
-typedef struct {
-    WKW120_KMDF_VENDOR_ENTRY Invoke;
-    void *Entry;
-} WKW120_KMDF_VENDOR;
-typedef long (WKW120_STDCALL *WKW120_KMDF_ADOPTED_CALL)(
-    void *stub, const WKW120_KMDF_VENDOR *vendor, void *driver, void *path);
 #define WKW120_KMDF_START_FRAMEWORK 1
 #define WKW120_KMDF_START_OWN 2
 #define WKW120_KMDF_REJECT_SERVICE 2
@@ -263,16 +201,6 @@ typedef long (WK_CDECL *WKW120_KMDF_SERVICE_FN)(int unload);
  * supply a valid entry snapshot. */
 typedef void (WK_CDECL *WKW120_KMDF_ENTRY_TRACE)(int framework, int entering, long status,
                                                unsigned long count, unsigned long flags);
-#ifdef _MSC_VER
-typedef long WK_KMDF_HOST_STATUS;
-#else
-typedef int WK_KMDF_HOST_STATUS;
-#endif
-struct _UNICODE_STRING;
-typedef WK_KMDF_HOST_STATUS (WKW120_STDCALL *WKW120_KMDF_HOST_LOAD)(
-    struct _UNICODE_STRING *service, void **token);
-struct WK_COLD_IO;
-struct WK_COLD_BUILD;
 typedef struct {
     void *(WKW120_STDCALL *Lookup)(const char *name);
     int (WKW120_STDCALL *AtPassive)(void);
@@ -281,10 +209,6 @@ typedef struct {
     long (WKW120_STDCALL *Stop)(void *driver);
     void *(WKW120_STDCALL *CurrentThread)(void);
     void (WKW120_STDCALL *Yield)(void);
-    long (WKW120_STDCALL *InstallHost)(void *query, WKW120_KMDF_HOST_LOAD load);
-    long (WKW120_STDCALL *CheckHost)(void *query, void *token, WKW120_KMDF_HOST_LOAD load);
-    void *(WK_CDECL *ColdAllocate)(void *context, unsigned long bytes);
-    void (WK_CDECL *ColdFree)(void *context, void *allocation);
 } WKW120_KMDF_API;
 /* Private request passed through WkW120SetRegisteredLevel with the reserved
  * count above. The VxD owns it, including the published lookup arrays. */
@@ -298,7 +222,6 @@ typedef struct {
     void *NativeRemoveLockRelease;
     long (WK_CDECL *QueryModules)(void *buffer, unsigned long size, unsigned long *returned);
     void (WK_CDECL *QueryValueTrace)(long native, unsigned long length, long answered);
-    WKW120_KMDF_ADOPTED_CALL AdoptedEntry;
 } WKW120_KMDF_BRIDGE;
 
 typedef struct {
@@ -309,11 +232,8 @@ typedef struct {
         WKW120_KMDF_IMAGE *image);
     void *(WK_CDECL *NativeRemoveLockRelease)(void);
     long (WK_CDECL *LoadOwn)(int framework, const char *path, unsigned long *module);
-    /* ColdContext answers zero only for a proven synchronous native read,
-     * USE_PELDR for the existing route, or the native failure status. */
-    long (WK_CDECL *ColdContext)(void *driver, void **proof);
-    WKW120_KMDF_ADOPTED_CALL AdoptedEntry;
-    const struct WK_COLD_IO *ColdIo;
+    /* Select PELDR when the platform is ready to open the pair. */
+    long (WK_CDECL *ColdContext)(void);
 } WKW120_KMDF_LOADER;
 
 extern const WKW120_NAME WkW120KmdfNames[];
@@ -325,9 +245,7 @@ int WK_CDECL WkW120KmdfPrepare(const WKW120_KMDF_LOADER *loader, const char *fol
 int WK_CDECL WkW120KmdfPrepareWithLogPath(const WKW120_KMDF_LOADER *loader, const char *folder,
     const char *kit, WKW120_LOG_PATH logPath);
 int WK_CDECL WkW120KmdfPrepareOwn(const WKW120_KMDF_LOADER *loader, const char *folder,
-    WKW120_LOG_PATH logPath);
-void WK_CDECL WkW120KmdfSetColdBuild(const struct WK_COLD_BUILD *build, const char *folder,
-    long selectionStatus);
+    WKW120_LOG_PATH logPath, int coldSelected);
 void WK_CDECL WkW120KmdfPublish(unsigned long supplement, unsigned long level,
     const WKW120_NAME *names, unsigned short count);
 void WK_CDECL WkW120KmdfExit(void);
@@ -338,15 +256,5 @@ void WK_CDECL WkW120KmdfExit(void);
  * included; a failed removal keeps the handle for the next call. */
 void WK_CDECL WkW120VxdWithdrawReservations(const WKW120_LOADER *loader, unsigned long module,
     WKW120_CAN_SUPPLY98_FN canSupply);
-
-#ifdef WK_N51_VXD
-void WK_CDECL WkN51ProbeTrace(unsigned message, unsigned *count);
-void WK_CDECL WkN51ProbeControl(unsigned message);
-void WK_CDECL WkN51ProbeObserve(unsigned frame);
-void WK_CDECL WkN51ProbeComplete(unsigned frame, long status);
-unsigned WK_CDECL WkN51FullLookupBase(void);
-int WK_CDECL WkN51FullLookupHas(const char *name);
-void WK_CDECL WkN51FullLookupReport(unsigned count);
-#endif
 
 #endif

@@ -73,8 +73,8 @@ static NTSTATUS NTAPI privacyPnp(PDEVICE_OBJECT device, PIRP irp)
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     if (ext(device)->Kind == CHILD_PDO && stack->MinorFunction == IRP_MN_QUERY_ID) {
         if (stack->Parameters.QueryId.IdType == BusQueryInstanceID)
-            return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy(ndisChild ? mac : serial, 0));
-        if (!ndisChild && stack->Parameters.QueryId.IdType == BusQueryHardwareIDs)
+            return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy(serial, 0));
+        if (stack->Parameters.QueryId.IdType == BusQueryHardwareIDs)
             return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy("MODEL\\CHILD\\SERIAL12345", 1));
     }
     return modelPnp(device, irp);
@@ -146,7 +146,6 @@ static void checkPrivate(const char *text)
     CHECK(strstr(text, serial) == NULL);
     CHECK(strstr(text, "PCI\\VEN_1234&DEV_0001") == NULL);
     CHECK(strstr(text, "MODEL\\CHILD") == NULL);
-    CHECK(strstr(text, "WKNDIS\\ADAPTER") == NULL);
     CHECK(strstr(text, MEDIA_TEST_ID) == NULL);
     CHECK(strstr(text, "MEDIA\\") == NULL);
     CHECK(strstr(text, "Create_DevNode 0, devnode ") == NULL);
@@ -269,7 +268,6 @@ static void checkNativeLogRoutes(void)
     checkNativeLogRoute("kernel/vxd_sehx.c", "no handler took: eax", portOnly);
     checkNativeLogRoute("kernel/vxd_sehx.c", "fault stack +%lx", portOnly);
     checkNativeLogRoute("kernel/vxd_plat31.c", "Entry line was not taken\\r\\n", "WkPlatDebugPort(value)");
-    checkNativeLogRoute("kernel/vxd_plat31.c", "supported NDIS level, ignored\\r\\n", "WkPlatDebugPort(text)");
     checkNativeLogRoute("kernel/vxd_plat31.c", "WkPlatDebugPort(\" \");", "WkPlatDebugPort(subkey ? subkey : \"\")");
 }
 
@@ -357,7 +355,6 @@ int main(void)
     static const WK_LOG_ENV env = { milliseconds, disableLogIrq, restoreLogIrq };
     WK_DEVNODE serialRoot;
     PDEVICE_OBJECT serialFdo[3];
-    DEVNODE_ *adapter;
     const char *line;
     unsigned long send, timed, timer;
     char match[80];
@@ -398,24 +395,8 @@ int main(void)
     clearPort();
 #endif
 
-    WkLogClear();
-    WkLogSetTrace(0);
-    ndisChild = childInstalled = 1;
-    startController(&sA, fA, 0);
-    adapter = dn(childOf(sA));
-    CHECK(adapter && adapter->NdisWrites == 1 && !strcmp(adapter->NdisAddress, mac));
-    checkOutput();
-    CHECK(strstr(ring, "stack 4: WkNdisAddress 13 bytes") != NULL);
-    CHECK(!strstr(ring, "config callback"));
-#ifdef WK_QA_LOG_PORT
-    CHECK(strstr(port, "WINWDM PnP: WKNDIS\\ADAPTER\\022D180E&001122334455: WkNdisAddress 001122334455, 0\r\n"));
-#ifdef WK_CM_TRACE
-    CHECK(strstr(port, "WINWDM PnP: config callback enter devnode 3 "));
-#else
-    CHECK(!strstr(port, "config callback enter"));
-#endif
-#endif
 
+    startController(&sA, fA, 0);
     WkLogClear();
     WkLogSetTrace(7);
     shutdownMajorLateCase();

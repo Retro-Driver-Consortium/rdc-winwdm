@@ -1,6 +1,4 @@
-# Exercise hbus.c's removal paths, and the NDIS host's deletion reports
-# (hbus.c's deleteHostedObject, hload.c's WhNdisLookup), with the native C
-# compiler.
+# Exercise the NT host removal and deferred deletion with the native C compiler.
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 import os
@@ -53,18 +51,6 @@ ALTERATIONS = (
     ("repeat REMOVE", GUARD, "", "!pdo->Deleted"),
     ("accept an incomplete REMOVE", MARK, MARK.replace("completed", "1"),
      "requests == 2 && n.Forgotten"),
-    ("report before the kernel's deletion", "    IoDeleteDevice(device);\n    if (token) deleted(token);\n",
-     "    if (token) deleted(token);\n    IoDeleteDevice(device);\n", "askedFor->Deleted"),
-    ("ask after the kernel's deletion",
-     "    PVOID token = deleted && deleting ? deleting(device) : NULL;\n"
-     "    if (d) WhReleaseDetectionClaims(device->DriverObject, device);\n"
-     "    IoDeleteDevice(device);\n",
-     "    PVOID token;\n"
-     "    if (d) WhReleaseDetectionClaims(device->DriverObject, device);\n"
-     "    IoDeleteDevice(device);\n"
-     "    token = deleted && deleting ? deleting(device) : NULL;\n",
-     "!device->Deleted"),
-    ("no handshake", "                    deleted(NULL);\n", "", 'deletionLog, "LIH"'),
 )
 
 
@@ -88,15 +74,10 @@ def extract_delete_pending(source, pnp):
     return "\n\n".join(parts)
 
 
-def extract_lookup(source):
-    return re.search(r"^PVOID WhNdisLookup\(const char \*name\)\n\{.*?^\}", source, re.M | re.S)[0]
-
-
 def main():
     code = extract_delete_pending((SRC / "host/hio120.c").read_text(encoding="ascii"),
                                   (SRC / "host/hpnp.c").read_text(encoding="ascii"))
     code += "\n\n" + extract((SRC / "host/hbus.c").read_text(encoding="ascii"))
-    code += "\n\n" + extract_lookup((SRC / "host/hload.c").read_text(encoding="ascii"))
     cc = shlex.split(os.environ.get("CC", "cc"))
     with tempfile.TemporaryDirectory(dir=os.environ.get("TEMP", SRC / "build")) as path:
         path = Path(path)

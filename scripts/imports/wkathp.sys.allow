@@ -1,0 +1,25 @@
+# Atheros guest import probe for WINWDM and the other test loaders.
+ntoskrnl.exe!DbgPrintEx
+ntoskrnl.exe!DbgQueryDebugFilterState
+ntoskrnl.exe!DbgSetDebugFilterState
+ntoskrnl.exe!InterlockedPopEntrySList
+ntoskrnl.exe!InterlockedPushEntrySList
+ntoskrnl.exe!KeAcquireGuardedMutex
+ntoskrnl.exe!KeGetCurrentIrql
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeGuardedMutex
+ntoskrnl.exe!KeReleaseGuardedMutex
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeTryToAcquireGuardedMutex
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsTerminateSystemThread
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwWaitForSingleObject
+ntoskrnl.exe!_allmul
+ntoskrnl.exe!_allshl
+ntoskrnl.exe!_allshr
+ntoskrnl.exe!_aulldiv
+ntoskrnl.exe!_aullrem
+ntoskrnl.exe!_aullshr
+ntoskrnl.exe!_chkstk

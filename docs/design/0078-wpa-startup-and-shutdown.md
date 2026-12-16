@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent read-only review of the product code and gates agreeing after three rounds of fixes (the findings are applied; one low finding, a `MSG_INIT` test through the shell callback, is not taken because `MSG_INIT` already tests `Closing` before each step and arming the timer, `src/wpa/prog/wkwpa.c`, `WindowProc`). Implementation for task 6.9.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent read-only review of the product code and gates agreeing after three rounds of fixes (the findings are applied; one low finding, a `MSG_INIT` test through the shell callback, is not taken because `MSG_INIT` already tests `Closing` before each step and arming the timer, `src/wpa/prog/wkwpa.c`, `WindowProc`). Implementation for task 6.9. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 This extends record [0036](0036-wpa-supplicant.md). A Windows 98 SE emulator once showed an illegal-operation dialog from `WKWPA.EXE` during the first boot after install ([issue 0007](../issues/0007-win98-wkwpa-illegal-operation-at-start.md)). No fault address was captured and the dialog did not recur in later readings. The following defects, each able to fault in the window in which the dialog appeared, are addressed whatever the cause of that dialog was.
 

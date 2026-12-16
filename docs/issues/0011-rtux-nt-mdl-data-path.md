@@ -6,7 +6,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 the Windows XP RTUX USB miniport under WKN51R native adoption. The
 readings used the native buffer path. The current WKN51R can translate
 NT-form buffers under [0129](../design/0129-wkn51r-mdl-buffers.md).
-The translated RTUX USB data path on these systems remains unread.
+The translated RTUX USB data path on these systems remains unread; removed with networking in v1.4 (record 0172).
 
 - On 98 SE, fix 1 restored 500 ms PHYSTATUS polling. The capture contains
   two all-zero transmitted frames and no bulk IN was observed. The final

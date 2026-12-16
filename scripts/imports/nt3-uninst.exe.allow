@@ -44,6 +44,7 @@ kernel32.dll!GetModuleFileNameA
 kernel32.dll!GetModuleHandleA
 kernel32.dll!GetProcAddress
 kernel32.dll!GetStdHandle
+kernel32.dll!GetSystemDirectoryA
 kernel32.dll!GetTempFileNameA
 kernel32.dll!GetTempPathA
 kernel32.dll!GetTickCount

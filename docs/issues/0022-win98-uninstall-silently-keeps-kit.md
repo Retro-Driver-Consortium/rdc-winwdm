@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Fixed in v1.3, host-tested; the guest readings on Windows Me and 98 SE are owed.
+**State** - Fixed in v1.3, host-tested; the guest readings on Windows Me and 98 SE are owed; removed with networking in v1.4 (record 0172).
 
 **Observed.** Windows Me (and by the same code 98 SE), a kit installed with the optional NDIS layer (route B, NDIS 6.20) and the WPA supplicant: Uninstall removed nothing, and nothing told the user why.
 

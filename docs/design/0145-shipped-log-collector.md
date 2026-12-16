@@ -3,7 +3,11 @@
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 **Status:** agreed. The v1.3 cut waits for a shipped log collector
-for field reports, including section 2's live fields (maintainers); the collector ships as `HOSTCTL log collect` (`docs/using/log-collect.md`, host checks in `docs/testing/log-collect.md`). The Windows 2000 guest reading `logcollect-g5-2000-r4` exits 0, with the rig's shutdown fix (`logcollect-g5-2000-r3` exited 1).
+for field reports, including section 2's live fields (maintainers); the collector ships as `HOSTCTL log collect` (`docs/using/log-collect.md`, host checks in `docs/testing/log-collect.md`). The Windows 2000 guest reading `logcollect-g5-2000-r4` exits 0, with the rig's shutdown fix (`logcollect-g5-2000-r3` exited 1). Record 0172 replaces the network diagnostics section and network entries in the install snapshot.
+Record [0170](0170-info-on-every-system.md) amends this design with
+the read-only driver and KMDF report fields in section 3, decided
+by the maintainers' coordinator. The guest reading above covers
+the shipped collector before that amendment.
 
 ## 1. What changes
 
@@ -224,7 +228,8 @@ unavailable architecture detection from x86.
 
 ## 3. Install and configuration
 
-Read only known kit-written keys and value types. Use the installed
+Read only known kit-written keys and value types and the specific
+service fields admitted by record 0170 below. Use the installed
 component and ownership metadata to find candidate driver paths.
 Report control settings as configured values and label running values
 only when a running provider supplied them.
@@ -260,7 +265,9 @@ only when a running provider supplied them.
   marker with a matching current binding, identify and read the exact
   adopted vendor image named by its validated file leaf. A marker
   without a matching current binding supplies only a stale or pending
-  observation. Do not run recovery.
+  observation (for WDM supplement adoptions, also the validated marker
+  leaf; see "Driver and KMDF fields added by record 0170"). Do not run
+  recovery.
 - Read native KMDF configured and boot-captured decisions under
   System\CurrentControlSet\Control\WkWdf, including Route,
   PendingRoute, Boot\Route and Boot\Decision where valid. Reuse the
@@ -305,6 +312,55 @@ only when a running provider supplied them.
   src/kernel/vxd_plat.c, src/kernel/wkw120vxd_plat.c and
   src/installer/desktop.nsi.
 
+### Driver and KMDF fields added by record 0170
+
+Add these fields to `[Install/config snapshot]` as compatible additions
+to Format 1. The header's `CollectorVersion` supplies Info's kit version.
+
+The field inventory for this amendment is:
+
+| Format 1 keys | Values and scope |
+| --- | --- |
+| `WDM.Adoption.N.File` | Existing current-adoption fields, extended to stale or pending adoptions with validated marker leaves |
+| `WDM.Adoption.N.Kmdf` | `1` for a current adoption whose vendor image imports `WDFLDR.SYS`, or `not available: read failed` if the import scan could not read the image |
+| `WDM.Adoption.N.Framework` | `own`, `microsoft` or a fixed omission for an adoption with `Kmdf=1` |
+
+- For a WDM supplement adoption with `Binding=stale or pending`, emit
+  `File` from the validated `WkW120Image` marker. Apply the existing
+  marker type and driver-leaf validation before output. Keep file
+  opening, hashing, version reads
+  and import scans restricted to validated current adoptions. Readers
+  determine whether an adoption is current from `Binding`, never from
+  `File`, which can also identify a stale or pending adoption.
+- For each current adoption in the inventory, emit `Kmdf=1` only
+  after the adopted vendor image's import scan finds `WDFLDR.SYS`.
+  Reuse the bounded, machine-checked PE import scan behind
+  `HcWdmKmdfInUse` and `wksDriverImports` (`src/qa/hostctl.c`,
+  `wdmKmdfInUse`). Adapt the scan to the collector's existing hash
+  handle and image bounds, with no additional file open. Use the
+  same image-change check as for the hash and version.
+- For an adoption with `Kmdf=1`, project the framework using
+  record 0101, section 9. On Windows 2000, XP and Server 2003, use
+  the boot-captured route, including its selected pair where
+  recorded, or the configured route when there is no boot capture.
+  WDM supplement adoptions are enumerated on Windows 2000, XP and
+  Server 2003 only. The 9x adoption families carry no `Kmdf` or
+  `Framework` field. Emit `Framework=own` or
+  `Framework=microsoft` for an established route. Use
+  `not available: source missing` when the route is missing,
+  `not available: snapshot changed` when it is changing, and
+  `not available: not yet observed` when a pending route differs from
+  the selected route. This field describes framework routing for the
+  adoption.
+- Later design records may cover registered Microsoft-framework
+  clients through `KmdfLibraryVersion` (always
+  `Framework=microsoft`) and a live loaded state through a
+  specified WKW120 control.
+
+Use the snapshot section's existing quotas and stable omission reasons.
+Reuse the existing registry view, WOW64 native driver path handling and
+read-only source rules. Never inspect other vendor Parameters values.
+
 ### Where each source is read
 
 Source availability depends on the installed components and live
@@ -316,7 +372,7 @@ user-mode reader on every row. SYSTEM.INI applies on the 9x rows only.
 | --- | --- | --- | --- |
 | NT 3.1, 3.50, 3.51 and 4.0 x86 | WDMHOST structured control | Route A registry and WDMHOST scalar control | NT service and pipe where installed |
 | 95 retail and OSR2 | WINWDM.386 live text and saved snapshots | Route A hosted bindings and WDMKIT scalar control | WKWPA window state |
-| 98 First Edition | WKW120 live text, saved snapshots and structured ring | WKN50F where installed, through WKN51 scalar control | WKWPA window state |
+| 98 First Edition | WKW120 live text and structured ring with the WDM 1.20 option, plus saved snapshots where present | WKN50F where installed, through WKN51 scalar control | WKWPA window state |
 | 98 Second Edition and Me | WKW120 live text, saved snapshots and structured ring | Route B Net class and WKN51 bindings through WKN51 scalar control | WKWPA window state |
 | 2000 x86 | No WDMHOST or 0093 provider in the normal installation | WKN51 adoption or WKN6 NDIS 5.0 stub, through their scalar controls | NT service and pipe where installed |
 | XP and Server 2003 x86 and x64 | No WDMHOST or 0093 provider in the normal installation | Route C adoption and scalar control, x64 native registry and drivers | NT service and pipe where installed |
@@ -690,6 +746,20 @@ versions. Check size limits, destination conflicts including the
 publish race, and injected write, close and rename failures. Check
 no publish before complete close.
 
+Extend `src/qa/hostctl_collect_formats_test.py` to check each key in
+the section 3 amendment's field inventory. In the collector fixtures,
+test current and stale WDM adoptions and invalid or unreadable
+markers. Test images with and without the loader import, including
+malformed or changing images. Verify that the scan uses the hash handle and that only current
+adoptions with a confirmed import get `Kmdf=1`. Check own and
+Microsoft routes on Windows 2000, XP and Server 2003, that 9x adoption
+rows carry no `Kmdf` or `Framework` field, and the fixed
+omissions for missing, changing and differing pending routes. Assert
+that an invalid marker supplies no leaf, a stale marker causes no
+image open, and no service name, raw value or full path reaches the
+report. Check x64 native path and view selection and compare the KMDF
+block to `HOSTCTL kmdf status` in the guest.
+
 Put synthetic in-memory passphrase, PSK hex, PMK and SSID byte
 sentinels in the fakes. Exercise log fields, filenames, malformed
 and encoded variants, unknown templates, Setup lines, window state
@@ -796,6 +866,11 @@ system error becomes report wording.
   link-layer addresses are accepted (maintainers). Common SSIDs can be
   reversed from the digest; it serves matching a name supplied
   separately.
+
+- The maintainers' coordinator approved the Format 1 additions in
+  section 3. The WDM fields include validated stale adoption leaves,
+  and `Kmdf` and `Framework` on current adoptions using the adopted
+  image's loader import and record 0101's route rules.
 
 ## Open items
 

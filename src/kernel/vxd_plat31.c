@@ -89,14 +89,9 @@ ULONG WkPlat31ReadSettings(WK_PROFILE_FIRST first, WK_PROFILE_NEXT next, PULONG 
 /* ------------------------------------------------ the maximum level */
 
 static ULONG wdmLevel = WK_WDM_IMPLEMENTED;
-static ULONG ndisCap;
-static BOOLEAN capsPublished;
-static ULONG bootIgnoreLevels;
 static ULONG wdmOption;
-static BOOLEAN bootNdis6Disabled;
 
 ULONG WkPlat31WdmLevel(VOID) { return wdmLevel; }
-ULONG WkPlat31NdisCap(VOID) { return ndisCap; }
 
 ULONG WkPlat31WdmImplemented(ULONG option)
 {
@@ -120,7 +115,6 @@ VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first)
     unsigned long value;
     PCSTR text;
     wdmLevel = WK_WDM_IMPLEMENTED;
-    ndisCap = 0;
     /* The opt-in first, so that WdmMaxLevel is judged against what the
      * option implements (record 0042, sections 3.1 and 3.2). */
     text = first(WK_PLAT31_SECTION, WK_PLAT31_WDM_OPTIN_KEY);
@@ -160,93 +154,6 @@ VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first)
     } else if (notes & WKVC_NOTE_LOWERED) {
         WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel lowers the reported WDM level\r\n");
     }
-    text = first(WK_PLAT31_SECTION, WK_PLAT31_NDIS_CAP_KEY);
-    if (text) {
-        if (WkVerCapParseText(WKVC_NDIS, text, &value)) {
-            ndisCap = (ULONG)value;
-        } else {
-            WkPlatDebugPair("WINWDM: [WINWDM] NdisMaxLevel is not a supported NDIS level, ignored: ",
-                "WINWDM: [WINWDM] NdisMaxLevel is not a supported NDIS level, ignored\r\n");
-            WkPlatDebugPort(text);
-            WkPlatDebugPort("\r\n");
-        }
-    }
-}
-
-/* Verify the mirror and capture the override while the native control stack
- * has the key open. The hosted library may run before the worker starts. */
-static BOOLEAN captureBootLevels(WK_HKEY key)
-{
-    ULONG cap = 0, ignore = 0, type = 0, bytes = sizeof(cap);
-    LONG error = WkPlatRegQueryValue(key, WK_PLAT31_NDIS_CAP_KEY, &type, &cap, &bytes);
-    if (ndisCap ? (error != WK_ERROR_SUCCESS || type != WK_INI31_TYPE_DWORD ||
-                   bytes != sizeof(cap) || cap != ndisCap) : error != WK_ERROR_FILE_NOT_FOUND) {
-        WkPlatDebug("WINWDM: NdisMaxLevel read-back did not match publication; keeping SYSTEM.INI setting\r\n");
-        return FALSE;
-    }
-    bytes = sizeof(ignore);
-    error = WkPlatRegQueryValue(key, "IgnoreLevels", &type, &ignore, &bytes);
-    if (error == WK_ERROR_MORE_DATA ||
-        (error == WK_ERROR_SUCCESS && (type != WK_INI31_TYPE_DWORD || bytes != sizeof(ignore)))) {
-        WkPlatDebug("WINWDM: IgnoreLevels is not a four-byte DWORD, ignored\r\n");
-        ignore = 0;
-    } else if (error == WK_ERROR_FILE_NOT_FOUND) {
-        ignore = 0;
-    } else if (error != WK_ERROR_SUCCESS) {
-        WkPlatDebug("WINWDM: IgnoreLevels read failed; keeping SYSTEM.INI setting\r\n");
-        return FALSE;
-    }
-    bootIgnoreLevels = ignore == 1;
-    return TRUE;
-}
-
-VOID WkPlat95BootNdisLevels(PULONG cap, PULONG ignore)
-{
-    *cap = ndisCap;
-    *ignore = bootIgnoreLevels;
-}
-
-BOOLEAN WkPlat95BootNdis6Disabled(VOID) { return bootNdis6Disabled; }
-
-VOID WkPlat31PublishCaps(VOID)
-{
-    WK_HKEY key;
-    ULONG value = ndisCap;
-    LONG error;
-    BOOLEAN captured = TRUE;
-    if (capsPublished || platformKind == WK_PLATFORM_NONE) return;
-    bootIgnoreLevels = 0;
-    bootNdis6Disabled = FALSE;
-    error = ndisCap ? WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key)
-                    : WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key);
-    if (error == WK_ERROR_SUCCESS) {
-        if (ndisCap) {
-            error = WkPlatRegSetValue(key, WK_PLAT31_NDIS_CAP_KEY, WK_INI31_TYPE_DWORD, &value, sizeof(value));
-        } else {
-            error = WkPlatRegDeleteValue(key, WK_PLAT31_NDIS_CAP_KEY);
-        }
-        if (!win3x() && (error == WK_ERROR_SUCCESS || (!ndisCap && error == WK_ERROR_FILE_NOT_FOUND))) {
-            captured = captureBootLevels(key);
-            if (!ndisCap && error == WK_ERROR_SUCCESS && captured)
-                WkPlatDebug("WINWDM: stale NdisMaxLevel removed\r\n");
-        }
-        if (!win3x()) {
-            ULONG disabled = 0, type = 0, bytes = sizeof(disabled);
-            bootNdis6Disabled = WkPlatRegQueryValue(key, "WkNdis6Disabled", &type,
-                &disabled, &bytes) == WK_ERROR_SUCCESS && type == WK_INI31_TYPE_DWORD &&
-                bytes == sizeof(disabled) && disabled == 1;
-        }
-        if (!ndisCap && error == WK_ERROR_FILE_NOT_FOUND) error = WK_ERROR_SUCCESS;
-        WkPlatRegCloseKey(key);
-    } else if (!ndisCap && error == WK_ERROR_FILE_NOT_FOUND) {
-        error = WK_ERROR_SUCCESS;
-    }
-    if (error == WK_ERROR_SUCCESS) {
-        capsPublished = captured;
-        if (ndisCap && captured) WkPlatDebug("WINWDM: NdisMaxLevel published to the host key\r\n");
-    } else {
-        WkPlatDebug("WINWDM: NdisMaxLevel publication failed; an older value may be left\r\n");
-    }
 }
 
 ULONG WkPlat31Start(VOID)
@@ -284,9 +191,7 @@ VOID WkPlat31Exit(VOID)
 VOID WkPlat31TestReset(VOID)
 {
     platformKind = WK_PLATFORM_NONE; platformAsked = FALSE; dosArea = 0;
-    wdmLevel = WK_WDM_IMPLEMENTED; ndisCap = 0; capsPublished = FALSE; wdmOption = 0;
-    bootIgnoreLevels = 0;
-    bootNdis6Disabled = FALSE;
+    wdmLevel = WK_WDM_IMPLEMENTED; wdmOption = 0;
 }
 #endif
 

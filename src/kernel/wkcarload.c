@@ -1,8 +1,8 @@
 /* The carrier's life cycle (design records 0121, section 3, and 0127, section 4.1): its file, its
  * volatile service key, its load by the system and its unload, for a vendor image the caller maps
- * into it. Built into WKN6.SYS (route C on x64) and the x64 adopted-driver stubs WKS600L.SYS and
+ * into it. Built into the x64 adopted-driver stubs WKS600L.SYS and
  * WKS600U.SYS, each including this file once, after wkcarload.h and with these defined:
- *   WKCAR_PREFIX                 the console prefix of every line, "WKN6: " or "WKS600: "
+ *   WKCAR_PREFIX                 the console prefix of every line, "WKS600: "
  *   WKCAR_TEXT(text)             writes text to the caller's console
  *   WKCAR_HEX(text, value)       writes text, then value in eight hexadecimal digits
  *   WKCAR_TAG                    the pool tag

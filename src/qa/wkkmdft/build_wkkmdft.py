@@ -103,6 +103,8 @@ def main():
     ap.add_argument("--sal", default=str(KITS / "wdk10/nupkg-sdkcpp/c/Include/10.0.28000.0/shared"),
                     help="folder holding SAL 2 sal.h and specstrings.h")
     ap.add_argument("--wdk81", default=str(KITS / "wdk81/kit/Windows Kits/8.1"))
+    ap.add_argument("--e9-summary", action="store_true",
+                    help="also write the PnP summary to debug port 0xE9")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -115,10 +117,11 @@ def main():
     k11 = ([w8 / "Include/wdf/kmdf/1.11", w8 / "Include/km",
             w8 / "Include/km/crt", w8 / "Include/shared", Path(a.sal)],
            [w8 / "Lib/wdf/kmdf/x86/1.11", w8 / "Lib/win7/km/x86"])
+    pnp_defs = ("WKK_PNP", "WKK_E9_SUMMARY") if a.e9_summary else ("WKK_PNP",)
     for name, minor, kit, defs in (("WKKMDF9", 9, k9, ()),
                                    ("WKKMDF11", 11, k11, ()),
-                                   ("WKKMDP9", 9, k9, ("WKK_PNP",)),
-                                   ("WKKMDP11", 11, k11, ("WKK_PNP",))):
+                                   ("WKKMDP9", 9, k9, pnp_defs),
+                                   ("WKKMDP11", 11, k11, pnp_defs)):
         build(name, minor, kit[0], kit[1], w7, out, src, defs)
     k11x64 = (k11[0], [w8 / "Lib/wdf/kmdf/x64/1.11", w8 / "Lib/win7/km/x64"])
     build64("WKKMDF11", k11x64[0], k11x64[1], w7, out, src)

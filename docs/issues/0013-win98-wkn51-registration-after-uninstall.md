@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Fixed in v1.3 and host-tested. Read on QEMU with test kit 15 (guest jobs `wkn51uninst-98se-pci-k15-rq` and `wkn51uninst-me-pci-k15-rq`, single readings): route B setup and removal on Windows 98 Second Edition and Me with a PCI adapter, the boot after Uninstall and the read-back of the `WKN51` key and file checked (PASS overall on both). The 98 SE USB reading and First Edition are not read. Found in QEMU on Windows 98 SE with a v1.3 test kit; Me and First Edition run the same code (Me: single reading, an older Setup, its key not read back; First Edition not read).
+**State** - Fixed in v1.3 and host-tested. Read on QEMU with test kit 15 (guest jobs `wkn51uninst-98se-pci-k15-rq` and `wkn51uninst-me-pci-k15-rq`, single readings): route B setup and removal on Windows 98 Second Edition and Me with a PCI adapter, the boot after Uninstall and the read-back of the `WKN51` key and file checked (PASS overall on both). The 98 SE USB reading and First Edition are not read. Found in QEMU on Windows 98 SE with a v1.3 test kit; Me and First Edition run the same code (Me: single reading, an older Setup, its key not read back; First Edition not read); removed with networking in v1.4 (record 0172).
 
 ## On what
 

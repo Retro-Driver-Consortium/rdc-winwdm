@@ -30,7 +30,7 @@ Exit code 1 is the usual result because nearly every package carries a user-mode
 
 The main warnings: names that need an RDC WinWDM option (mostly the NDIS layer's names on NT 3.x, 4.0 and 95, and the WDM 6.00 names on the 98 family); `Include`/`Needs` pairs not known on the target (`netvwifibus.inf` in the Realtek Wi-Fi INFs, `pci.inf`, `bth.inf`, `winusb.inf`); Wi-Fi network media kept on the 9x systems (W9 handles Ethernet only); files an INF names that the maker did not ship (183, among them catalogs and a driver file shipped only in another system's folder).
 
-The functions most often missing: on NT 3.x and 4.0 newer kernel names (`KeFlushQueuedDpcs`, `ObDereferenceObjectDeferDelete`) and NDIS 6.20 names outside the NDIS 6 layer's list (the reader-writer locks, `NdisMRegisterScatterGatherDma`); on Windows 95 the compiler helpers `_allmul` and `_aulldiv` and KMDF; on 98, 98 SE, Me and 2000 every NDIS 6 name; on XP the processor-group names (`KeGetCurrentProcessorNumberEx`) and `PoRegisterPowerSettingCallback`.
+The functions most often missing: on NT 3.x and 4.0 newer kernel names (`KeFlushQueuedDpcs`, `ObDereferenceObjectDeferDelete`) and NDIS 6.20 names outside the NDIS 6 layer's list (the reader-writer locks, `NdisMRegisterScatterGatherDma`); on Windows 95 the compiler helpers `_allmul` and `_aulldiv` (as the catalog stood at the sweep; `WINWDM.386` serves them and the catalog now says so, `docs/testing/athr-import-analysis.md`) and KMDF; on 98, 98 SE, Me and 2000 every NDIS 6 name; on XP the processor-group names (`KeGetCurrentProcessorNumberEx`) and `PoRegisterPowerSettingCallback`.
 
 ## Against the makers' own older packages
 

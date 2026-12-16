@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Status: agreed by direct maintainer instruction for this fix following independent merge review.
+Status: agreed by direct maintainer instruction for this fix following independent merge review. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 The real-adapter readings of the roam override (a Realtek T2UB on Windows Server 2003 x86, Server 2003 x64 and XP x64) are recorded in [Real TP-Link T2UB Nano roam override readings](../testing/native-wifi-readings.md#real-tp-link-t2ub-nano-roam-override-readings). Readings on Windows 2000, XP x86 and the 98 family are owed. PENDING: reading record in docs/testing, including whether Windows 7 calls CheckForHangEx while the adapter is paused (the layer's checkForHang does not check Paused).
 

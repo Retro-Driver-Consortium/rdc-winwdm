@@ -202,30 +202,7 @@ static void refused(void)
     CHECK(WkPbImageSize(f, 0x30) == 0);
 }
 
-/* The NDIS 6.20 loader's import list (design record 0089). */
-static void importNames(void)
-{
-    unsigned char f[FILE_SIZE];
-    const char *names[2];
-    unsigned count;
-
-    makeImage(f);
-    CHECK(WkPbImportNames(f, FILE_SIZE, "a.sys", NULL, 0, &count) == WKPB_OK && count == 2);
-    CHECK(WkPbImportNames(f, FILE_SIZE, "a.sys", names, 1, &count) == WKPB_SMALL && count == 2);
-    CHECK(!strcmp(names[0], "NameOne"));
-    CHECK(WkPbImportNames(f, FILE_SIZE, "a.sys", names, 2, &count) == WKPB_OK && count == 2);
-    CHECK(!strcmp(names[1], "NameTwo"));
-    CHECK(WkPbImportNames(f, FILE_SIZE, "missing", names, 2, &count) == WKPB_OK && count == 0);
-    CHECK(WkPbImportNames(f, FILE_SIZE, "b.dll", names, 2, &count) == WKPB_OK && count == 1 && !names[0]);
-    w32(f + 0x600, 0);    /* Address table used as lookup table. */
-    CHECK(WkPbImportNames(f, FILE_SIZE, "A.SYS", names, 2, &count) == WKPB_OK && count == 2);
-    w32(f + 0x660, 0x21fd);
-    f[0x7ff] = 'X';       /* The terminator must lie in the mapped section. */
-    CHECK(WkPbImportNames(f, FILE_SIZE, "a.sys", names, 2, &count) == WKPB_BAD_IMPORT);
-    CHECK(WkPbImportNames(f, 0x650, "a.sys", names, 2, &count) == WKPB_BAD_SECTION);
-}
-
-/* The NDIS 6.20 loader's export lookup in a mapped module (design record 0089). */
+/* Named exports in a mapped module. */
 static void mappedExports(void)
 {
     unsigned char img[IMAGE_SIZE];
@@ -262,7 +239,6 @@ int main(void)
     unresolved();
     refused();
     CHECK(ordinalCalls > 0);
-    importNames();
     mappedExports();
     printf("pebind_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;

@@ -6,45 +6,28 @@
     "1.20": "Windows XP",
     "6.00": "Windows 7"
   },
-  "ndis": {
-    "3.0": "Windows NT 3.1",
-    "3.1": "Windows for Workgroups 3.11/95",
-    "4.0": "Windows NT 4.0/95 OSR2",
-    "4.1": "Windows NT 4.0 SP3/98",
-    "5.0": "Windows 98 SE/Me/2000",
-    "5.1": "Windows XP",
-    "6.20": "Windows 7"
-  },
   "native_labels": {
-    "wdm": {"1.30": "Windows Server 2003", "6.00": "Windows Vista"},
-    "ndis": {"5.2": "Windows Server 2003", "6.0/6.1": "Windows Vista"}
+    "wdm": {"1.30": "Windows Server 2003", "6.00": "Windows Vista"}
   },
   "gates": {
     "WDM600": ["offered", "WDM 6.00 applies to adopted drivers."],
-    "WDM98": ["offered", "question 502 names read on FE, SE and Me; the 503 remove-lock and system-state names stay split by design"],
-    "NDIS98FE": ["offered", "excludes drivers using 13 missing imports"],
-    "NDIS51": ["offered", "Offered (maintainers: enable now, check alongside). Routed WKN51 guest readings follow in the testing records for adoption, both report levels and native 5.0 drivers."],
-    "NDIS620": ["offered", "NDIS 6.20 needs the NDIS 6 layer of route A (design record 0117)"]
+    "WDM98": ["offered", "question 502 names read on FE, SE and Me; the 503 remove-lock and system-state names stay split by design"]
   },
-  "ndis51_9x_setup_reason": "Find Net\\NNNN from the adapter's Enum Driver value (see the NDIS guide). After Setup, run HOSTCTL ndis51 adopt NNNN.",
   "gate_requirements": {
-    "WDM98": "Offered: the question 502 names pass their guest readings on FE, SE and Me. To grey it again, set this gate back to greyed and rerun gen_levels.py.",
-    "NDIS98FE": "Offered on Windows 98 First Edition after the guest readings of ndis-host.md section 28 (NDIS 5.1 names and native 5.0 registration through WKN50F.SYS, traffic, replug and the WPA supplicant). Only miniports that import none of the 9 refused names are supported.",
-    "NDIS51": "Offered (maintainers: \"enable now, check alongside\"). Record guest readings in ndis-final-round-readings.md for adoption and both routed WKN51 reporting levels on 98 SE, Me and 2000, with native 5.0 drivers unaffected. Setup writes HKLM\\System\\CurrentControlSet\\Control\\WdmKit\\Ndis51ReportVersion (1 for 5.1, 0 for 5.0) on 98 SE, Me and 2000. During maintenance, Setup reads the recorded adapter's override only if the machine value is absent, and clears that override after saving the machine value. On 2000 Setup can also adopt a named service. On 98 SE and Me, Setup stages WKN51 and directs users to HOSTCTL for adoption. To grey the radios again, set this gate to greyed, update its reason and rerun gen_levels.py.",
-    "NDIS620": "Offered on Windows 95 and NT 3.1 to 4.0, where the NDIS 6 layer runs on route A (design records 0085, 0112 and 0117). Choosing it places WKNDIS6.SYS with the NDIS layer and saves NdisMaxLevel 6.20 (0x614). The other systems keep the choice greyed until their route's image is in the kit. To grey it on route A as well, set this gate to greyed, update its reason and rerun gen_levels.py."
+    "WDM98": "Offered: the question 502 names pass their guest readings on FE, SE and Me. To grey it again, set this gate back to greyed and rerun gen_levels.py."
   },
   "systems": {
-    "WIN95":   ["",     "3.1",  "1.00", "5.1", "OAAAA",  "OOX"],
-    "WIN95R2": ["",     "4.0",  "1.00", "5.1", "OAAAA",  "OOX"],
-    "WIN98":   ["1.00", "4.1",  "1.00", "",    "OGGWA",  "FGG"],
-    "WIN98SE": ["1.00", "5.0",  "1.00", "5.0", "OGGWA",  "OHG"],
-    "WINME":   ["1.05", "5.0",  "1.05", "5.0", "GOGWA",  "OHG"],
-    "NT3":     ["",     "3.0",  "1.10", "5.1", "OOOAA",  "OOX"],
-    "NT4":     ["",     "4.0",  "1.10", "5.1", "OOOAA",  "OOX"],
-    "NT4SP3":  ["",     "4.1",  "1.10", "5.1", "OOOAA",  "OOX"],
-    "WIN2000": ["1.10", "5.0",  "1.10", "5.0", "GGOAY",  "ONG"],
-    "WINXP":   ["1.20", "5.1",  "1.20", "5.1", "GGGOY",  "GOG"],
-    "WIN2003": ["1.30", "5.2",  "1.20", "",    "GGGOY",  "GGG"],
-    "WINVISTA":["6.00", "6.0/6.1", "1.20", "", "GGGOY",  "GGG"]
+    "WIN95":   ["", "1.00", "OAAAA"],
+    "WIN95R2": ["", "1.00", "OAAAA"],
+    "WIN98":   ["1.00", "1.00", "OGGWA"],
+    "WIN98SE": ["1.00", "1.00", "OGGWA"],
+    "WINME":   ["1.05", "1.05", "GOGWA"],
+    "NT3":     ["", "1.10", "OOOAA"],
+    "NT4":     ["", "1.10", "OOOAA"],
+    "NT4SP3":  ["", "1.10", "OOOAA"],
+    "WIN2000": ["1.10", "1.10", "GGOAY"],
+    "WINXP":   ["1.20", "1.20", "GGGOY"],
+    "WIN2003": ["1.30", "1.20", "GGGOY"],
+    "WINVISTA":["6.00", "1.20", "GGGOY"]
   }
 }

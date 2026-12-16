@@ -163,7 +163,7 @@ def surface(path):
     return result
 
 
-TABLE = re.compile(r"(?:static\s+)?(?:const\s+)?(WK_EXPORT|WH_EXPORT|WK_RTL_EXPORT|EXPORT)\s+(\w+)\s*\[\s*\]\s*=\s*\{(.*?)\n\};",
+TABLE = re.compile(r"(?:static\s+)?(?:const\s+)?(WK_EXPORT|WH_EXPORT|WK_RTL_EXPORT|EXPORT)\s+(\w+)\s*\[\s*\]\s*=\s*\{(.*?)\n[ \t]*\};",
                    re.S)
 # An entry is { "Name", ... } or, in the host's tables, E("Name", ...).
 ENTRY = re.compile(r"(?:\{|\bE\()\s*\"([A-Za-z_][\w@]*)\"\s*,")
@@ -212,7 +212,7 @@ VMM_APPROXIMATE = ("WkApproximateExports", "WkMemoryApproximateExports")
 # The stage-2 USBD.SYS fallback exports belong to that module (record 0073).
 VMM_OTHER = ("WkUsbdExports",)
 # The 6.00 tier is outside both binding sets of the 1.20 surface.
-VMM_600 = ("Wk600Exports",)
+VMM_600 = ("Wk600Exports", "Wk95ReasonExports", "Wk95FileExports")
 # The common level and historical audit span all VMM platforms. These
 # resolver overrides are checked by the Windows 95 loader fixture.
 VMM_95_ONLY = ("WkVxd95RangeExports", "WkVxd95AnsiExports")

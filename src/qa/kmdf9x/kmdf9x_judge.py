@@ -7,7 +7,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 import re
 
 DN_STARTED = 0x00000008
-NODE = r"ROOT\*WWAX179\0000"
+PNP_SUMMARY = "KMDFT PNP SUMMARY pass="
+NODE = r"ROOT\*WWKMDF\0000"
 
 
 def devnode(cmst, node=NODE):
@@ -20,7 +21,12 @@ def devnode(cmst, node=NODE):
     return found
 
 
-def judge(system, debug, cmst, layfiles, kmdf_dir):
+def has_e9_pnp_summary(client):
+    """The E9 build carries a separate string from the DbgPrint format."""
+    return PNP_SUMMARY.encode("ascii") + b"\0" in client
+
+
+def judge(system, debug, cmst, layfiles, kmdf_dir, *, require_pnp_summary=False):
     """Checks as (name, ok, text). ok None is informational. layfiles: the text WKWDFX wrote when it laid the
     files plus its exit marker lines; kmdf_dir: the directory listing of the WKWDF folder after the lay."""
     lines = [l.strip() for l in debug.splitlines()]
@@ -41,8 +47,7 @@ def judge(system, debug, cmst, layfiles, kmdf_dir):
     out.append(("no_kmdf_failure_line", not fail, "no WKW120 KMDF failure line on the debug console" + ("" if not fail else ": " + "; ".join(fail[:4]))))
     if system != "95osr2":
         out.append(("device_init", has("WKW120: Device_Init"), "WKW120.VXD ran its Device_Init"))
-    # The root node has no AX88179 behind it, so the miniport's InitializeHandler fails at the start (95 OSR2 reading
-    # kmdf-9x-95osr2-9: c0000001); this reading proves the KMDF bind, the start is the net reading's (emulated device).
+    # The bind is checked independently of the test device start.
     bind = has("WdfVersionBind - Returning with Status 0x0")
     registered = any(re.search(r"LibraryRegisterClient: exit: status 0\b", l) for l in lines)
     bind_text, registered_text = ("the client's WdfVersionBind returned 0 (wdfldr's own trace)",
@@ -61,12 +66,18 @@ def judge(system, debug, cmst, layfiles, kmdf_dir):
                                                  "(WKW120.VXD's lines)")
     out.append(("kmdf_bind", bind, bind_text))
     out.append(("library_registered", registered, registered_text))
+    if require_pnp_summary:
+        summaries = [line for line in lines if line.startswith(PNP_SUMMARY)]
+        success = bool(summaries) and all(
+            re.fullmatch(r"KMDFT PNP SUMMARY pass=[1-9][0-9]* fail=0", line) for line in summaries
+        )
+        out.append(("pnp_summary", success, "; ".join(summaries) or "no KMDFT PNP SUMMARY on the debug console"))
     dn = devnode(cmst)
     if dn is None:
         out.append(("info_client_devnode", None, "the client devnode %s was not in the walk (no CFGMGR32 on 95)" % NODE))
     else:
         status, problem = dn
-        out.append(("info_client_devnode", None, "client devnode status %08x problem %d, started %s (needs the device)" %
+        out.append(("info_client_devnode", None, "client devnode status %08x problem %d, started %s" %
                     (status, problem, "yes" if problem == 0 and status & DN_STARTED else "no")))
     unresolved = [l for l in lines if re.search(r"(unresolved|missing|refused|cannot resolve|not found)", l, re.I) and "WKW120: KMDF" not in l]
     out.append(("info_loader_lines", None, "loader lines naming a missing import or file: %s" % ("; ".join(unresolved[:6]) or "none")))

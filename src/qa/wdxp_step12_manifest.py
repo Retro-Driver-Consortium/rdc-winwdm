@@ -39,6 +39,14 @@ def landed_ranges():
         assert wdm.vmm_names(opted=opted) & names == DMA | CONTROLLERS | {"HalMakeBeep", "KeBugCheck"} | RANGES
         assert wdm.host_names(opted=opted) & names == RANGES
 
+    # The 6.00 bindings are approximate. Windows 95 refuses both calls, while
+    # hosted NT keeps registration state without dispatching the callback.
+    for path, table in (("kernel/wdm600.c", "Wk95ReasonExports"),
+                        ("host/hwdm600.c", "WhWdm600Exports")):
+        tier = {name for _, export_table, body in wdm.TABLE.findall(source(path))
+                if export_table == table for name in wdm.ENTRY.findall(body)}
+        assert tier & names == REASONS, (table, tier & names)
+
     detectors = [row for row in wkw120list.names() if row["name"] in names]
     assert {r["name"] for r in detectors} == RANGES | REASONS | CONTROLLERS | {"HalMakeBeep", "KeBugCheck"}
     assert all(r["module"] == KERNEL and

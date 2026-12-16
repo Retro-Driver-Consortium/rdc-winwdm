@@ -1,7 +1,0 @@
-# Copyright (c) 2026 Retro Driver Consortium.
-# SPDX-License-Identifier: GPL-2.0-or-later
-system nt_dll initinstance terminstance
-option quiet,nodefaultlibs,dosseg
-option start='_WkStartDll@12'
-runtime windows=4.0
-export WkN6Adopt32V1='_WkN6Adopt32V1@4'

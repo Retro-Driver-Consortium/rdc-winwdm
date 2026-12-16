@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Status: agreed by direct maintainer instruction for this fix.
+Status: agreed by direct maintainer instruction for this fix. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 In the hardware reading, a real Realtek adapter on Windows Server 2003 x86
 returned an empty list to WZC although the face held 14 entries; this

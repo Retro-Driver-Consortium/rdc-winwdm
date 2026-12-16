@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. It is agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11) once an independent review agrees. The artwork, the program icon and the three tray icons as previewed, is approved by the maintainers. Implementation for task 6.9.
+**Status:** proposed. It is agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11) once an independent review agrees. The artwork, the program icon and the three tray icons as previewed, is approved by the maintainers. Implementation for task 6.9. Replaced by record 0172: rdc-winwdm keeps only WDM and KMDF from v1.4.
 
 This extends record [0036](0036-wpa-supplicant.md), section 3.7 ("Where it shows"), and keeps the start-up and shutdown rules of record [0078](0078-wpa-startup-and-shutdown.md).
 

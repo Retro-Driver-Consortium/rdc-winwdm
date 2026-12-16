@@ -7,8 +7,6 @@
  */
 
 #include <stddef.h>
-#include "../include/wkwdfldr.h"
-#include "wkw120cold.h"
 #include "wkmoduleinfo.h"
 
 static WKW120_KMDF_BRIDGE *volatile wkW120KmdfBridge;
@@ -328,43 +326,6 @@ static int NTAPI wkKmdfAtPassive(void)
     return KeGetCurrentIrql() == PASSIVE_LEVEL;
 }
 
-typedef NTSTATUS (NTAPI *WK_KMDF_HOST_QUERY)(void *);
-
-static long NTAPI wkKmdfInstallHost(void *query, WKW120_KMDF_HOST_LOAD load)
-{
-    static const GUID id = WK_WDFLDR_HOST_GUID_INIT;
-    WK_WDFLDR_HOST_INTERFACE host;
-    host.InterfaceType = &id;
-    host.InterfaceSize = sizeof(host);
-    host.Host.LoadImage = load;
-    host.Host.UnloadImage = NULL;
-    return ((WK_KMDF_HOST_QUERY)query)(&host);
-}
-
-static long NTAPI wkKmdfCheckHost(void *query, void *token, WKW120_KMDF_HOST_LOAD load)
-{
-    static const GUID id = WK_WDFLDR_HOST_CHECK_GUID_INIT;
-    WK_WDFLDR_HOST_CHECK check;
-    check.InterfaceType = &id;
-    check.InterfaceSize = sizeof(check);
-    check.Token = token;
-    check.LoadImage = load;
-    return ((WK_KMDF_HOST_QUERY)query)(&check);
-}
-
-static void *WK_CDECL wkKmdfColdAllocate(void *context, unsigned long bytes)
-{
-    (void)context;
-    if (!bytes || bytes > WK_COLD_LIMIT || !wkKmdfAtPassive()) return NULL;
-    return ExAllocatePoolWithTag(NonPagedPool, bytes, WK_W120_TAG);
-}
-
-static void WK_CDECL wkKmdfColdFree(void *context, void *allocation)
-{
-    (void)context;
-    if (allocation) ExFreePool(allocation);
-}
-
 static void *NTAPI wkKmdfCurrentThread(void)
 {
     return KeGetCurrentThread();
@@ -381,8 +342,7 @@ static void WkW120KmdfConnect(WKW120_KMDF_BRIDGE *bridge)
 {
     static const WKW120_KMDF_API api = {
         wkKmdfAddress, wkKmdfAtPassive, wkKmdfStart, wkKmdfStop,
-        wkKmdfCurrentThread, wkKmdfYield, wkKmdfInstallHost, wkKmdfCheckHost,
-        wkKmdfColdAllocate, wkKmdfColdFree
+        wkKmdfCurrentThread, wkKmdfYield
     };
     const BOOLEAN *debugger;
     if (!bridge->Service || WkW120SystemLookup || WkW120ReadState() != WK_W120_DONE) return;
@@ -390,30 +350,24 @@ static void WkW120KmdfConnect(WKW120_KMDF_BRIDGE *bridge)
     if (debugger) WkKmdfDebuggerEnabled = !*debugger;
     if (bridge->Level & WKW120_KMDF_OWN_OFFER)
         bridge->Level = (bridge->Level & ~WKW120_KMDF_OWN_OFFER) | WKW120_KMDF_OWN_ACCEPTED;
-    if (bridge->Level & WKW120_KMDF_ENTRY_OFFER) {
-        if (!bridge->AdoptedEntry) return;
-        bridge->Level = (bridge->Level & ~WKW120_KMDF_ENTRY_OFFER) | WKW120_KMDF_ENTRY_ACCEPTED;
-    }
     bridge->Api = &api;
     (void)WK_XCHG_PTR(&wkW120KmdfBridge, bridge);
 }
 
-long NTAPI WkW120KmdfAdoptedEntryV1(void *stub, const WKW120_KMDF_VENDOR *vendor,
-                                    void *driver, void *path)
+static BOOLEAN NTAPI wkKmdfHasNoObjectSecurity(VOID)
 {
-    WKW120_KMDF_BRIDGE *bridge = WkW120ReadPtr((void *volatile *)&wkW120KmdfBridge);
-    if (!vendor || !vendor->Invoke || !vendor->Entry) return STATUS_INVALID_PARAMETER;
-    if (bridge && (bridge->Level & WKW120_KMDF_ENTRY_ACCEPTED)) {
-        if (!wkKmdfAtPassive() || !bridge->AdoptedEntry) return STATUS_INVALID_DEVICE_STATE;
-        return bridge->AdoptedEntry(stub, vendor, driver, path);
-    }
-    return vendor->Invoke(vendor->Entry, driver, path);
+    return TRUE;
 }
 
 static PVOID WkW120KmdfRegistered(PCUNICODE_STRING name)
 {
     WKW120_KMDF_BRIDGE *bridge = WkW120ReadPtr((void *volatile *)&wkW120KmdfBridge);
     long i, count = bridge ? WK_LOAD(&bridge->Count) : 0;
+
+    /* Only the own framework's secure-create fallback uses this capability. */
+    if (WkW120NameIs(name, "WkKmdfHasNoObjectSecurity"))
+        return bridge && (bridge->Level & WKW120_KMDF_OWN_ACCEPTED) ?
+            (PVOID)wkKmdfHasNoObjectSecurity : NULL;
     /* Keep the FE static fallback out of runtime lookups (0084). */
     if (WkW120NameIs(name, "IoRequestDeviceEject")) return NULL;
     for (i = 0; i < count; ++i)
@@ -424,7 +378,7 @@ static PVOID WkW120KmdfRegistered(PCUNICODE_STRING name)
 ULONG WkKmdfSelectedLevel(VOID)
 {
     WKW120_KMDF_BRIDGE *bridge = WkW120ReadPtr((void *volatile *)&wkW120KmdfBridge);
-    return bridge ? (ULONG)(bridge->Level & ~(WKW120_KMDF_OWN_ACCEPTED | WKW120_KMDF_ENTRY_OFFER | WKW120_KMDF_ENTRY_ACCEPTED)) : 0;
+    return bridge ? (ULONG)(bridge->Level & ~WKW120_KMDF_OWN_ACCEPTED) : 0;
 }
 
 NTSTATUS NTAPI WkKmdfRegisterLastChanceShutdown(PDEVICE_OBJECT device)

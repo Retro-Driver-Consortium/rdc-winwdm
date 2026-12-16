@@ -138,110 +138,6 @@ static void testExports(void)
     free(b);
 }
 
-/* Use the real lookup over a fake PE, with a callable stand-in for its code. */
-static ULONG platform, expectedCap, expectedIgnore, seenCap, seenIgnore;
-static int initStep, expectedHandoff, lookups, captures;
-static UNICODE_STRING initPath;
-static BOOLEAN ndis6Disabled;
-
-BOOLEAN WkPlat95BootNdis6Disabled(VOID) { return ndis6Disabled; }
-
-ULONG WkPlatKind(VOID) { return platform; }
-
-VOID WkPlat95BootNdisLevels(PULONG cap, PULONG ignore)
-{
-    ++captures;
-    *cap = expectedCap;
-    *ignore = expectedIgnore;
-}
-
-static VOID NTAPI setLevels(ULONG cap, ULONG ignore)
-{
-    CHECK(++initStep == 1);
-    seenCap = cap;
-    seenIgnore = ignore;
-}
-
-static void *lookupBootExport(const unsigned char *base, unsigned long size, const char *name,
-    unsigned ordinal, int byOrdinal, int *forwarded)
-{
-    ++lookups;
-    CHECK(!strcmp(name, "WkNdisSetBootLevels") && !byOrdinal);
-    return WkLibExport(base, size, name, ordinal, byOrdinal, forwarded) ? (void *)setLevels : NULL;
-}
-
-static NTSTATUS NTAPI initializeLibrary(PUNICODE_STRING path)
-{
-    CHECK(path == &initPath);
-    CHECK(initStep == expectedHandoff);
-    if (expectedHandoff) CHECK(seenCap == expectedCap && seenIgnore == expectedIgnore);
-    ++initStep;
-    return (NTSTATUS)0xC0000001UL;
-}
-
-static void bootLevelsCase(WK_LIBRARY *library, ULONG kind, const char *name,
-    int expectLookup, int expectHandoff)
-{
-    platform = kind;
-    strcpy(library->Name, name);
-    expectedHandoff = expectHandoff;
-    initStep = lookups = captures = 0;
-    seenCap = seenIgnore = 0xFFFFFFFFUL;
-    CHECK(WkLibInitialize(library, initializeLibrary, &initPath, lookupBootExport) ==
-          (NTSTATUS)0xC0000001UL);
-    CHECK(lookups == expectLookup && captures == expectHandoff && initStep == expectHandoff + 1);
-}
-
-/* Simulate DllInitialize accepting an early boot where ZwOpenKey failed. */
-static NTSTATUS NTAPI initializeNdis6(PUNICODE_STRING path)
-{
-    CHECK(path == &initPath && !initStep);
-    return STATUS_SUCCESS;
-}
-
-static void testBootNdis6(WK_LIBRARY *library)
-{
-    strcpy(library->Name, "wkndis6.sys");
-    initStep = lookups = captures = 0;
-    platform = WK_PLATFORM_95;
-    ndis6Disabled = TRUE;
-    CHECK(WkLibInitialize(library, initializeNdis6, &initPath, lookupBootExport) ==
-        STATUS_INVALID_DEVICE_REQUEST);
-    CHECK(!initStep && !lookups && !captures);
-
-    platform = WK_PLATFORM_3X;
-    CHECK(WkLibInitialize(library, initializeNdis6, &initPath, lookupBootExport) == STATUS_SUCCESS);
-    CHECK(!initStep && !lookups && !captures);
-
-    platform = WK_PLATFORM_95;
-    ndis6Disabled = FALSE;
-    expectedCap = 0x614;
-    CHECK(WkLibInitialize(library, initializeNdis6, &initPath, lookupBootExport) == STATUS_SUCCESS);
-    CHECK(initStep == 1 && captures == 1 && lookups == 1 && seenCap == expectedCap);
-}
-
-static void testBootLevels(void)
-{
-    WK_LIBRARY library = {0};
-    library.Base = makeImage(1);
-    library.Size = IMAGE_BYTES;
-    expectedCap = 0x500;
-    bootLevelsCase(&library, WK_PLATFORM_95, "wkndis.sys", 1, 0);
-    strcpy((char *)library.Base + STRINGS, "WkNdisSetBootLevels");
-    bootLevelsCase(&library, WK_PLATFORM_95, "WKNDIS.SYS", 1, 1);
-    expectedIgnore = 1;
-    bootLevelsCase(&library, WK_PLATFORM_95, "wkndis.sys", 1, 1);
-    expectedCap = expectedIgnore = 0;
-    bootLevelsCase(&library, WK_PLATFORM_95, "wkndis.sys", 1, 1);
-    bootLevelsCase(&library, WK_PLATFORM_95, "other.sys", 0, 0);
-    bootLevelsCase(&library, WK_PLATFORM_3X, "wkndis.sys", 0, 0);
-    bootLevelsCase(&library, WK_PLATFORM_NONE, "wkndis.sys", 0, 0);
-    testBootNdis6(&library);
-    put32(library.Base + FUNCTIONS, EXPORTS + 60);   /* a forwarder, not callable */
-    bootLevelsCase(&library, WK_PLATFORM_95, "wkndis.sys", 1, 0);
-    free(library.Base);
-}
-
 /* ------------------------------------------------------- names, folder */
 
 static void testNames(void)
@@ -1252,7 +1148,6 @@ static void testKmdfOwnService(void)
 int main(void)
 {
     testExports();
-    testBootLevels();
     testNames();
     testFolder();
     testLoad();
