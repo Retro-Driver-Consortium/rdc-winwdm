@@ -1,5 +1,5 @@
 ==============================================================================
-                                RDC WinWDM 1.4
+                                RDC WinWDM 1.5
                          WDM and KMDF driver support
 ==============================================================================
 
@@ -89,14 +89,14 @@ folder. It passes its command line on, so SETUP.EXE /S works from the top.
 Each level folder is self-contained when copied whole with its subfolders.
 On NT 4.0, keep all of nt3-4 and run the Setup in nt3-4\nt4 for Explorer.
 
-Setup 1.4 refuses to install over v1.2 or v1.3 and exits with code 2.
+Setup 1.5 refuses to install over v1.2, v1.3 or v1.4 and exits with code 2.
 Remove the earlier kit with its own uninstaller and restart Windows.
 On Windows XP or Server 2003 x86, if the v1.3 uninstaller said it kept
 the native KMDF framework, remove the devices that use it and finish
 removing the framework (the WkWdf01000 service and its files) before
-installing v1.4.
-Install v1.4. If rdc-usb-windows was installed, run its installer again
-after installing v1.4. On NT 3.1 to 4.0, also run HOSTCTL wave install
+installing v1.5.
+Install v1.5. If rdc-usb-windows was installed, run its installer again
+after installing v1.5. On NT 3.1 to 4.0, also run HOSTCTL wave install
 and HOSTCTL midi install again from nt3-4\host for any of those
 registrations you used.
 
@@ -320,6 +320,14 @@ wdmhost-keys.md in the repository lists every key.
 ==============================================================================
  8. RELEASE HISTORY
 ==============================================================================
+
+1.5
+
+  - On Windows 95, WDM drivers of PCI devices behind a PCI-to-PCI bridge
+    get the device's configuration space.
+  - INF Converter: the 98, 98 SE and Me targets check usbd.sys, ks.sys,
+    portcls.sys, stream.sys and the HID class modules against what each
+    edition exports.
 
 1.4
 

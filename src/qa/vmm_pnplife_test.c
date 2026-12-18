@@ -47,6 +47,7 @@ VOID WkPlatRequestPass(VOID) { }
 static ULONG timerDelay;
 VOID WkPlatArmTimer(ULONG ms) { timerDelay = ms; }
 static ULONG physicalIf;
+static void (*interruptRestoreHook)(void);
 static unsigned interruptLocks;
 static unsigned haltAttempts, halts, refuseAttempt;
 static int haltWithWork, haltWithIfClear;
@@ -67,7 +68,13 @@ ULONG WkPlatDisable(VOID)
     ++interruptLocks;
     return token;
 }
-VOID WkPlatRestore(ULONG token) { physicalIf = token & WK_PLAT_INTERRUPT_FLAG; }
+VOID WkPlatRestore(ULONG token)
+{
+    void (*hook)(void) = interruptRestoreHook;
+    interruptRestoreHook = NULL;
+    physicalIf = token & WK_PLAT_INTERRUPT_FLAG;
+    if (hook) hook();
+}
 #ifdef WK_CM_TRACE
 ULONG WkPlatTickCount(BOOLEAN *armed)
 {
@@ -92,6 +99,8 @@ BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
 VOID WkPlatDebug(PCSTR text)
 {
     size_t used = strlen(debugText);
+    /* End the probe window at the resolver's log if no guard restored interrupts. */
+    interruptRestoreHook = NULL;
     if (used + strlen(text) + 1 < sizeof(debugText)) strcat(debugText, text);
 }
 VOID WkRegCloseKey(ULONG_PTR value) { (void)value; }
@@ -645,25 +654,56 @@ PDMA_ADAPTER NTAPI WvIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION des
 /* PCI configuration of the two model controllers: vendor 1234, device 0001. */
 static UCHAR config[256];
 static UCHAR contained[256];            /* by device number: bus mastering off and interrupts disabled written */
+static BOOLEAN pciBridgeModel;
+static UCHAR bridgeConfig[3][256], leafConfig[256];
+static ULONG leafBus, expectedAddDeviceBus;
+static BUS_INTERFACE_STANDARD *pciPathProbeInterface;
+static ULONG pciPathProbeBus, pciPathProbeOffset;
+static ULONG pciPathProbeRuns, pciPathProbeSet, pciPathProbeGet, pciZeroAccesses;
+static UCHAR pciPathProbeValue;
+
+static void probePciPathPublication(void)
+{
+    BUS_INTERFACE_STANDARD *bus = pciPathProbeInterface;
+    UCHAR value = 0x5a;
+    ++pciPathProbeRuns;
+    pciPathProbeSet = bus->SetBusData(bus->Context, PCI_WHICHSPACE_CONFIG, &value, 0x40, sizeof(value));
+    pciPathProbeGet = bus->GetBusData(bus->Context, PCI_WHICHSPACE_CONFIG, &pciPathProbeValue, 0x40,
+        sizeof(pciPathProbeValue));
+}
+
+static UCHAR *pciConfig(ULONG bus, ULONG device, ULONG function)
+{
+    if (!pciBridgeModel) return config;
+    if (function || device != (bus == 0 ? 8 : 0)) return NULL;
+    if (bus < 3) return bridgeConfig[bus];
+    return bus == leafBus ? leafConfig : NULL;
+}
+
 ULONG WkPciRead(ULONG bus, ULONG device, ULONG function, ULONG offset, PVOID buffer, ULONG length)
 {
-    (void)bus; (void)device; (void)function;
-    if (offset >= 256) return 0;
+    UCHAR *space = pciConfig(bus, device, function);
+    if (!bus && !device && !function) ++pciZeroAccesses;
+    if (!space || offset >= 256) return 0;
+    /* Arm after the resolver's last model read, immediately before publication. */
+    if (pciPathProbeInterface && bus == pciPathProbeBus && !device && !function && offset == pciPathProbeOffset)
+        interruptRestoreHook = probePciPathPublication;
     if (length > 256 - offset) length = 256 - offset;
-    memcpy(buffer, config + offset, length);
+    memcpy(buffer, space + offset, length);
     return length;
 }
 ULONG WkPciWrite(ULONG bus, ULONG device, ULONG function, ULONG offset, const VOID *buffer, ULONG length)
 {
-    (void)bus; (void)function;
-    if (offset >= 256) return 0;
-    if (offset == 4 && length == 2) {
+    UCHAR *space = pciConfig(bus, device, function);
+    if (!bus && !device && !function) ++pciZeroAccesses;
+    if (!space || offset >= 256) return 0;
+    if (!pciBridgeModel && offset == 4 && length == 2) {
         USHORT command;
         memcpy(&command, buffer, 2);
         if ((command & 0x400) && !(command & 4)) contained[device & 255] = 1;
     }
     if (length > 256 - offset) length = 256 - offset;
-    memcpy(config + offset, buffer, length);
+    memcpy(space + offset, buffer, length);
     return length;
 }
 
@@ -1358,7 +1398,7 @@ typedef struct {
     PDEVICE_OBJECT Twin;               /* a child FDO's second child PDO (Grow 2) */
     int Instance;
     PCM_RESOURCE_LIST Raw;             /* what START carried: its memory window */
-    ULONG RawMemory;
+    ULONG RawMemory, RawBus, TranslatedBus;
     BOOLEAN StartIrqVerified;
     int PendStop, PendVeto, HoldRemove, Grow;
     int HoldStop;                      /* STOP_DEVICE held 12 s by a timer: past CONFIGMG's 10 s */
@@ -1550,6 +1590,8 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
             return complete(irp, STATUS_UNSUCCESSFUL, 0);
         }
         e->RawMemory = rawCount ? raw->List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Start.LowPart : 0;
+        e->RawBus = rawCount ? raw->List[0].BusNumber : 0xffffffffUL;
+        e->TranslatedBus = translatedCount ? translated->List[0].BusNumber : 0xffffffffUL;
         e->StartIrqVerified = FALSE;
         if (rawCount == 2 && translatedCount == 2) {
             PCM_PARTIAL_RESOURCE_DESCRIPTOR r = &raw->List[0].PartialResourceList.PartialDescriptors[1];
@@ -1905,6 +1947,14 @@ static NTSTATUS NTAPI modelAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
         if (filterPdo) CHECK(pdo == filterPdo);
     }
     if (!NT_SUCCESS(status)) return status;
+    if (expectedAddDeviceBus) {
+        NTSTATUS (NTAPI *property)(PDEVICE_OBJECT, DEVICE_REGISTRY_PROPERTY, ULONG, PVOID, PULONG) =
+            (NTSTATUS (NTAPI *)(PDEVICE_OBJECT, DEVICE_REGISTRY_PROPERTY, ULONG, PVOID, PULONG))
+            WkLoaderLookupTest("IoGetDeviceProperty");
+        ULONG bus, needed;
+        CHECK(property(pdo, DevicePropertyBusNumber, sizeof(bus), &bus, &needed) == STATUS_SUCCESS &&
+            bus == expectedAddDeviceBus);
+    }
     ++addDevices;
     ext(fdo)->Kind = pdo->DriverObject == driver && ext(pdo)->Kind == CHILD_PDO ? CHILD_FDO : ROOT_FDO;
     ext(fdo)->Lower = WvIoAttachDeviceToDeviceStack(fdo, pdo);
@@ -3155,6 +3205,231 @@ static void inChild(void (*scenario)(void), const char *name)
         ++failures;
         printf("FAIL: the isolated case %s\n", name);
     }
+}
+
+static NTSTATUS pciConfigIrp(PDEVICE_OBJECT pdo, UCHAR minor, ULONG offset, PVOID buffer,
+    ULONG length, ULONG_PTR *information)
+{
+    PIRP irp = WvIoAllocateIrp(WvIoGetAttachedDevice(pdo)->StackSize, FALSE);
+    PIO_STACK_LOCATION stack;
+    NTSTATUS status;
+    *information = 0;
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    irp->IoStatus.Information = 0;
+    stack = IoGetNextIrpStackLocation(irp);
+    stack->MajorFunction = IRP_MJ_PNP;
+    stack->MinorFunction = minor;
+    stack->Parameters.ReadWriteConfig.WhichSpace = PCI_WHICHSPACE_CONFIG;
+    stack->Parameters.ReadWriteConfig.Offset = offset;
+    stack->Parameters.ReadWriteConfig.Buffer = buffer;
+    stack->Parameters.ReadWriteConfig.Length = length;
+    status = WkIoSendAndWait(pdo, irp);
+    *information = irp->IoStatus.Information;
+    WvIoFreeIrp(irp);
+    return status;
+}
+
+static NTSTATUS queryPciBusInterface(PDEVICE_OBJECT pdo, BUS_INTERFACE_STANDARD *bus)
+{
+    static const GUID standard = { 0x496b8280, 0x6f25, 0x11d0, { 0xbe, 0xaf, 0x08, 0x00, 0x2b, 0xe2, 0x09, 0x2f } };
+    PIRP irp = WvIoAllocateIrp(WvIoGetAttachedDevice(pdo)->StackSize, FALSE);
+    PIO_STACK_LOCATION stack;
+    NTSTATUS status;
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    irp->IoStatus.Information = 0;
+    stack = IoGetNextIrpStackLocation(irp);
+    stack->MajorFunction = IRP_MJ_PNP;
+    stack->MinorFunction = IRP_MN_QUERY_INTERFACE;
+    stack->Parameters.QueryInterface.InterfaceType = &standard;
+    stack->Parameters.QueryInterface.Size = sizeof(*bus);
+    stack->Parameters.QueryInterface.Version = 1;
+    stack->Parameters.QueryInterface.Interface = (PINTERFACE)bus;
+    status = WkIoSendAndWait(pdo, irp);
+    WvIoFreeIrp(irp);
+    return status;
+}
+
+static EXT *startPciPathNode(WK_DEVNODE node)
+{
+    int before = fdoCount;
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    if (!dn(node)->Handler) { CHECK(dn(node)->Handler != NULL); return NULL; }
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(fdoCount == before + 1);
+    return fdoCount == before + 1 ? ext(fdos[before]) : NULL;
+}
+
+static void pciPathLifecycle(void)
+{
+    static const char id[] = "PCI\\VEN_8086&DEV_15BF\\0000004000";
+    static const UCHAR leafId[] = { 0x86, 0x80, 0xbf, 0x15 };
+    static const UCHAR payload[] = { 0x12, 0x34, 0x56, 0x78 };
+    NTSTATUS (NTAPI *property)(PDEVICE_OBJECT, DEVICE_REGISTRY_PROPERTY, ULONG, PVOID, PULONG) =
+        (NTSTATUS (NTAPI *)(PDEVICE_OBJECT, DEVICE_REGISTRY_PROPERTY, ULONG, PVOID, PULONG))
+        WkLoaderLookupTest("IoGetDeviceProperty");
+    UCHAR data[64] = { 0 }, old[sizeof(payload)];
+    BUS_INTERFACE_STANDARD busInterface = { 0 };
+    ULONG_PTR information;
+    ULONG i, value, needed;
+    WK_DEVNODE node;
+    EXT *e;
+    const struct {
+        UCHAR *Bytes;
+        UCHAR Changed[2];
+        size_t Count;
+        const char *Failure;
+    } bad[] = {
+        { &leafConfig[0], { 0x85 }, 1, "leaf id mismatch" },
+        { &bridgeConfig[1][0], { 0xff, 0xff }, 2, "bridge not present" },
+        { &bridgeConfig[1][0x0e], { 0 }, 1, "not a PCI-to-PCI bridge" },
+        { &bridgeConfig[2][0x19], { 2 }, 1, "invalid secondary bus" },
+        { &bridgeConfig[1][0x18], { 0 }, 1, "invalid primary bus" },
+        { &bridgeConfig[2][0x1a], { 2 }, 1, "invalid subordinate bus" },
+        /* The middle bridge still claims bus 3, outside the root bridge's range. */
+        { &bridgeConfig[0][0x1a], { 2 }, 1, "secondary bus outside ancestor bridge range" }
+    };
+
+    pciBridgeModel = TRUE;
+    leafBus = 3;
+    vmmVersion = 0x0400;
+    for (i = 0; i < 3; ++i) {
+        bridgeConfig[i][0] = 0x36;
+        bridgeConfig[i][1] = 0x1b;
+        bridgeConfig[i][0x0e] = 1;
+        bridgeConfig[i][0x18] = i;
+        bridgeConfig[i][0x19] = i + 1;
+        bridgeConfig[i][0x1a] = 4;
+    }
+    bridgeConfig[0][0x0e] |= 0x80;
+    memcpy(leafConfig, leafId, sizeof(leafId));
+    memcpy(old, config + 0x40, sizeof(old));
+    WkPnpInitComplete();
+    drain();
+
+    node = newDevnode(id, 0);
+    e = startPciPathNode(node);
+    if (!e) return;   /* The child process owns the model. */
+    CHECK(strstr(debugText, "model.sys, PCI, Register_Device_Driver") != NULL);
+    CHECK(property(e->Lower, DevicePropertyBusNumber, sizeof(value), &value, &needed) == STATUS_SUCCESS &&
+        value == 3);
+    CHECK(property(e->Lower, DevicePropertyAddress, sizeof(value), &value, &needed) == STATUS_SUCCESS &&
+        value == 0);
+    CHECK(pciConfigIrp(e->Lower, IRP_MN_READ_CONFIG, 0, data, sizeof(data), &information) == STATUS_SUCCESS &&
+        information == sizeof(data) && !memcmp(data, leafId, sizeof(leafId)));
+    memcpy(data, payload, sizeof(payload));
+    CHECK(pciConfigIrp(e->Lower, IRP_MN_WRITE_CONFIG, 0x40, data, sizeof(payload), &information) == STATUS_SUCCESS &&
+        information == sizeof(payload));
+    CHECK(!memcmp(leafConfig + 0x40, payload, sizeof(payload)) && !memcmp(config + 0x40, old, sizeof(old)));
+    CHECK(pciConfigIrp(e->Lower, IRP_MN_READ_CONFIG, 0xf0, data, 32, &information) == STATUS_INVALID_PARAMETER &&
+        information == 16);
+    CHECK(e->RawBus == 3 && e->TranslatedBus == 3 && e->StartIrqVerified);
+    CHECK((leafConfig[4] & 6) == 6);
+
+    CHECK(queryPciBusInterface(e->Lower, &busInterface) == STATUS_SUCCESS);
+    if (!busInterface.SetBusData || !busInterface.GetBusData || !busInterface.InterfaceDereference) {
+        CHECK(busInterface.SetBusData && busInterface.GetBusData && busInterface.InterfaceDereference);
+        return;
+    }
+    CHECK(config_(node, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+    leafBus = bridgeConfig[2][0x19] = 4;
+    leafConfig[4] = 0;
+    pciPathProbeBus = 4;
+    pciPathProbeOffset = 0;
+    pciPathProbeInterface = &busInterface;
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    pciPathProbeInterface = NULL;
+    CHECK(pciPathProbeRuns > 0);
+    CHECK(pciPathProbeSet == 1 && pciPathProbeGet == 1);
+    CHECK(pciPathProbeValue == 0x5a && leafConfig[0x40] == 0x5a);
+    CHECK(e->RawBus == 4 && e->TranslatedBus == 4 && e->StartIrqVerified);
+    CHECK((leafConfig[4] & 6) == 6);
+
+    CHECK(config_(node, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+    bridgeConfig[2][0x19] = 2;
+    pciPathProbeBus = 2;
+    pciPathProbeOffset = 0x18;
+    pciPathProbeRuns = 0;
+    pciZeroAccesses = 0;
+    pciPathProbeInterface = &busInterface;
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    pciPathProbeInterface = NULL;
+    CHECK(pciPathProbeRuns > 0);
+    CHECK(pciPathProbeSet == 0 && pciPathProbeGet == 0);
+    CHECK(pciZeroAccesses == 0);
+    busInterface.InterfaceDereference(busInterface.Context);
+    CHECK(e->Counts[IRP_MN_START_DEVICE] == 3 && e->RawBus == 0 && e->TranslatedBus == 0);
+    CHECK(property(e->Lower, DevicePropertyBusNumber, sizeof(value), &value, &needed) == STATUS_INVALID_DEVICE_REQUEST);
+    CHECK(pciConfigIrp(e->Lower, IRP_MN_READ_CONFIG, 0, data, sizeof(data), &information) == STATUS_INVALID_PARAMETER &&
+        information == 0);
+
+    leafBus = bridgeConfig[2][0x19] = 3;
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        UCHAR saved[sizeof(bad[i].Changed)];
+        size_t logStart = strlen(debugText);
+        memcpy(saved, bad[i].Bytes, bad[i].Count);
+        memcpy(bad[i].Bytes, bad[i].Changed, bad[i].Count);
+        e = startPciPathNode(newDevnode(id, 0));
+        if (e) CHECK(pciConfigIrp(e->Lower, IRP_MN_READ_CONFIG, 0, data, sizeof(data), &information) ==
+            STATUS_INVALID_PARAMETER && information == 0 && strstr(debugText + logStart, bad[i].Failure));
+        memcpy(bad[i].Bytes, saved, bad[i].Count);
+    }
+
+    {
+        int before = fdoCount;
+        size_t logStart = strlen(debugText);
+        UCHAR saved = bridgeConfig[2][0x19];
+        node = newDevnode(id, 0);
+        bridgeConfig[2][0x19] = 2;
+        CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+        bridgeConfig[2][0x19] = saved;
+        CHECK(strstr(debugText + logStart, "invalid secondary bus") != NULL);
+        CHECK(dn(node)->Handler != NULL);
+        if (dn(node)->Handler) {
+            expectedAddDeviceBus = 3;
+            CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+            drain();
+            expectedAddDeviceBus = 0;
+            CHECK(fdoCount == before + 1);
+            if (fdoCount == before + 1) {
+                e = ext(fdos[before]);
+                CHECK(pciConfigIrp(e->Lower, IRP_MN_READ_CONFIG, 0, data, sizeof(data), &information) ==
+                    STATUS_SUCCESS && information == sizeof(data) && !memcmp(data, leafId, sizeof(leafId)));
+                CHECK(e->RawBus == 3);
+            }
+        }
+    }
+
+    {
+        int before = fdoCount;
+        size_t logStart = strlen(debugText);
+        node = newDevnode(id, 0);
+        CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+        CHECK(strstr(debugText + logStart, "PCI path resolved to 03:00.0") != NULL);
+        CHECK(dn(node)->Handler != NULL);
+        if (dn(node)->Handler) {
+            leafBus = bridgeConfig[2][0x19] = 4;
+            expectedAddDeviceBus = 4;
+            CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+            drain();
+            expectedAddDeviceBus = 0;
+            CHECK(fdoCount == before + 1);
+            if (fdoCount == before + 1) {
+                e = ext(fdos[before]);
+                CHECK(e->RawBus == 4 && e->TranslatedBus == 4);
+            }
+            leafBus = bridgeConfig[2][0x19] = 3;
+        }
+    }
+
+    vmmVersion = 0x040a;
+    e = startPciPathNode(newDevnode(id, 0));
+    if (e) CHECK(pciConfigIrp(e->Lower, IRP_MN_READ_CONFIG, 0, data, sizeof(data), &information) ==
+        STATUS_INVALID_PARAMETER && information == 0);
 }
 
 static void interfaceBoot(BOOLEAN reopen)
@@ -6356,6 +6631,7 @@ int main(void)
     inChild(devloaderPremark, "resident devloader premark and ownership");
     inChild(devloaderWin95, "Windows 95 devloader dispatch");
     inChild(startQueueFailures, "with start request allocation failures");
+    inChild(pciPathLifecycle, "with PCI functions behind bridges");
 
     /* PNP_NEW_DEVNODE, CONFIG_START before Init_Complete: the start waits
      * for the file system; at Init_Complete the image is loaded once. */

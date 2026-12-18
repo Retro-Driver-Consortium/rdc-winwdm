@@ -168,3 +168,5 @@ A record carries no date, copies no code of another project, names no review too
 | [0163](0163-ndis6-repeat-registration.md) | Repeat NDIS 6 registration attributes during initialize | replaced by 0172 | - |
 | [0172](0172-wdm-and-kmdf-only.md) | rdc-winwdm keeps only WDM and KMDF: networking and the supplicant removed | agreed | - |
 | [0173](0173-native-kmdf-removal-pass.md) | Retire native KMDF services in one removal pass | agreed | - |
+| [0174](0174-w95-pci-functions-behind-bridges.md) | Windows 95: hosted drivers of PCI functions behind a bridge | agreed under the maintainers' blanket decision, an independent review agreeing; host-tested and read on QEMU (issue 0032) | - |
+| [0175](0175-kmdf-starts-refused-before-ifsmgr-98.md) | Windows 98 Second Edition and Me: a KMDF driver refused before IFSMgr is ready is started at Init_Complete | agreed as revised (independent reviews of the design and its implementation, their findings written in); implemented on `wt/kmdffix` | - |

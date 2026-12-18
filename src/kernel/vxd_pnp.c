@@ -91,7 +91,7 @@ typedef struct _WK_NODE {
     char DeviceId[200];
     WK_CMCONFIG Config;
     ULONG Bus, Device, Function;
-    BOOLEAN PciKnown;
+    BOOLEAN PciKnown, PciPath;
     PWSTR IdDevice, IdInstance, IdHardware, IdCompatible, Description;
     DEVICE_CAPABILITIES Capabilities;
     BOOLEAN HaveCaps;                  /* the stack answered the last IRP_MN_QUERY_CAPABILITIES */
@@ -478,12 +478,24 @@ VOID WkPnpSetDmaRetire(VOID (*retire)(PDEVICE_OBJECT, BOOLEAN))
     dmaRetire = retire;
 }
 
+static BOOLEAN pciLocation(const WK_NODE *node, ULONG *bus, ULONG *device, ULONG *function)
+{
+    ULONG token = WkPlatDisable();
+    BOOLEAN known = node->PciKnown;
+    *bus = node->Bus;
+    *device = node->Device;
+    *function = node->Function;
+    WkPlatRestore(token);
+    return known;
+}
+
 ULONG WkPnpDmaBusType(PDEVICE_OBJECT pdo)
 {
     const WK_NODE *node = nodeOfPdo(pdo);
     const char *id;
+    ULONG bus, device, function;
     if (!node || !node->Devnode) return Internal;
-    if (node->PciKnown) return PCIBus;
+    if (pciLocation(node, &bus, &device, &function)) return PCIBus;
     id = node->DeviceId;
     if (lower(id[0]) == 'i' && lower(id[1]) == 's' && lower(id[2]) == 'a' &&
         (id[3] == '\\' || (lower(id[3]) == 'p' && lower(id[4]) == 'n' &&
@@ -1250,18 +1262,84 @@ static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName, BOOLEAN function
 /* The PDO stage 2 gives a devnode CONFIGMG owns                        */
 /* ------------------------------------------------------------------ */
 
+static VOID resolvePciPath(WK_NODE *node)
+{
+    ULONG path[WK_PNP_PCI_PATH_MAX], count, i, bus, device, function, vendor, product;
+    ULONG token;
+    UCHAR id[4], header, buses[3], lastBus = 0xff;
+    PCSTR failure;
+
+    if (!WkPnpParsePciPath(node->DeviceId, path, WK_PNP_PCI_PATH_MAX, &count)) return;
+    node->PciPath = TRUE;
+
+    bus = path[count - 1];
+    for (i = count - 2; i > 0; --i) {
+        device = path[i] >> 3;
+        function = path[i] & 7;
+        failure = "bridge not present";
+        if (WkPciRead(bus, device, function, 0, id, 2) != 2 ||
+            (id[0] == 0xff && id[1] == 0xff) || (id[0] == 0 && id[1] == 0)) goto done;
+
+        /* Type 1 header, PCI-to-PCI Bridge Architecture Specification (record 0174). */
+        failure = "not a PCI-to-PCI bridge";
+        if (WkPciRead(bus, device, function, 0x0e, &header, 1) != 1 ||
+            (header & 0x7f) != 1) goto done;
+        failure = "bridge bus numbers unreadable";
+        if (WkPciRead(bus, device, function, 0x18, buses, sizeof(buses)) != sizeof(buses)) goto done;
+        failure = "invalid primary bus";
+        if ((ULONG)buses[0] != bus) goto done;
+        failure = "invalid secondary bus";
+        if ((ULONG)buses[1] <= bus) goto done;
+        failure = "invalid subordinate bus";
+        if (buses[2] < buses[1]) goto done;
+        /* Each hop increases the bus number, so only the ancestor upper
+         * bounds can rule out a secondary bus here. */
+        failure = "secondary bus outside ancestor bridge range";
+        if (buses[1] > lastBus) goto done;
+        if (buses[2] < lastBus) lastBus = buses[2];
+        bus = buses[1];
+    }
+
+    device = path[0] >> 3;
+    function = path[0] & 7;
+    failure = "invalid leaf device id";
+    if (!WkPnpParsePciHardwareId(node->DeviceId, &vendor, &product)) goto done;
+    failure = "leaf configuration unreadable";
+    if (WkPciRead(bus, device, function, 0, id, sizeof(id)) != sizeof(id)) goto done;
+    failure = "leaf id mismatch";
+    if (((ULONG)id[0] | ((ULONG)id[1] << 8)) != vendor ||
+        ((ULONG)id[2] | ((ULONG)id[3] << 8)) != product) goto done;
+
+    failure = NULL;
+
+done:
+    token = WkPlatDisable();
+    if (failure) node->PciKnown = FALSE;
+    node->Bus = failure ? 0 : bus;
+    node->Device = failure ? 0 : device;
+    node->Function = failure ? 0 : function;
+    if (!failure) node->PciKnown = TRUE;
+    WkPlatRestore(token);
+    if (failure)
+        pnpLogNode(PNP_LOG_BOTH, node, ": PCI path at %02lx:%02lx.%lx: %s", bus, device, function, failure);
+    else
+        pnpLogNode(PNP_LOG_BOTH, node, ": PCI path resolved to %02lx:%02lx.%lx", bus, device, function);
+}
+
 static ULONG NTAPI busGetData(PVOID context, ULONG type, PVOID buffer, ULONG offset, ULONG bytes)
 {
     WK_NODE *node = context;
-    if (type != PCI_WHICHSPACE_CONFIG || !node->PciKnown) return 0;
-    return WkPciRead(node->Bus, node->Device, node->Function, offset, buffer, bytes);
+    ULONG bus, device, function;
+    if (type != PCI_WHICHSPACE_CONFIG || !pciLocation(node, &bus, &device, &function)) return 0;
+    return WkPciRead(bus, device, function, offset, buffer, bytes);
 }
 
 static ULONG NTAPI busSetData(PVOID context, ULONG type, PVOID buffer, ULONG offset, ULONG bytes)
 {
     WK_NODE *node = context;
-    if (type != PCI_WHICHSPACE_CONFIG || !node->PciKnown) return 0;
-    return WkPciWrite(node->Bus, node->Device, node->Function, offset, buffer, bytes);
+    ULONG bus, device, function;
+    if (type != PCI_WHICHSPACE_CONFIG || !pciLocation(node, &bus, &device, &function)) return 0;
+    return WkPciWrite(bus, device, function, offset, buffer, bytes);
 }
 
 static BOOLEAN NTAPI busTranslate(PVOID context, PHYSICAL_ADDRESS address, ULONG bytes, PULONG space, PPHYSICAL_ADDRESS translated)
@@ -1282,9 +1360,10 @@ static VOID NTAPI busReference(PVOID context) { (void)context; }
 static PWSTR pciIds(WK_NODE *node, BOOLEAN hardware)
 {
     UCHAR config[64];
-    ULONG chars;
+    ULONG chars, bus, device, function;
     PWSTR ids;
-    if (!node->PciKnown || WkPciRead(node->Bus, node->Device, node->Function, 0, config, sizeof(config)) != sizeof(config))
+    if (!pciLocation(node, &bus, &device, &function) ||
+        WkPciRead(bus, device, function, 0, config, sizeof(config)) != sizeof(config))
         return NULL;
     chars = WkPnpPciIds(config, hardware, NULL, 0);
     ids = WkPoolAllocate(chars * sizeof(WCHAR));
@@ -1313,15 +1392,16 @@ static NTSTATUS NTAPI pdoPnp(PDEVICE_OBJECT pdo, PIRP irp)
     WK_NODE *node = WkIoExtra(pdo)->PnpNode;
     NTSTATUS status = irp->IoStatus.Status;
     ULONG_PTR information = irp->IoStatus.Information;
+    ULONG pciBus, device, function;
     switch (stack->MinorFunction) {
     case IRP_MN_START_DEVICE:
         /* Memory, I/O and bus mastering on, as NT's PCI driver leaves a
          * started function. */
-        if (node->PciKnown) {
+        if (pciLocation(node, &pciBus, &device, &function)) {
             USHORT command = 0;
-            WkPciRead(node->Bus, node->Device, node->Function, 4, &command, 2);
+            WkPciRead(pciBus, device, function, 4, &command, 2);
             command |= 7;
-            WkPciWrite(node->Bus, node->Device, node->Function, 4, &command, 2);
+            WkPciWrite(pciBus, device, function, 4, &command, 2);
         }
         status = STATUS_SUCCESS;
         break;
@@ -1338,7 +1418,7 @@ static NTSTATUS NTAPI pdoPnp(PDEVICE_OBJECT pdo, PIRP irp)
         c->UniqueID = FALSE;
         c->SilentInstall = TRUE;
         c->SurpriseRemovalOK = FALSE;
-        c->Address = node->PciKnown ? (node->Device << 16) | node->Function : 0xffffffffUL;
+        c->Address = pciLocation(node, &pciBus, &device, &function) ? (device << 16) | function : 0xffffffffUL;
         c->UINumber = 0xffffffffUL;
         for (i = 0; i < PowerSystemMaximum; ++i) c->DeviceState[i] = PowerDeviceD3;
         c->DeviceState[PowerSystemWorking] = PowerDeviceD0;
@@ -1359,12 +1439,12 @@ static NTSTATUS NTAPI pdoPnp(PDEVICE_OBJECT pdo, PIRP irp)
             char text[8];
             text[0] = '0';
             text[1] = 0;
-            if (node->PciKnown) {
-                text[0] = "0123456789ABCDEF"[(node->Bus >> 4) & 15];
-                text[1] = "0123456789ABCDEF"[node->Bus & 15];
-                text[2] = "0123456789ABCDEF"[(node->Device >> 4) & 15];
-                text[3] = "0123456789ABCDEF"[node->Device & 15];
-                text[4] = "0123456789ABCDEF"[node->Function & 15];
+            if (pciLocation(node, &pciBus, &device, &function)) {
+                text[0] = "0123456789ABCDEF"[(pciBus >> 4) & 15];
+                text[1] = "0123456789ABCDEF"[pciBus & 15];
+                text[2] = "0123456789ABCDEF"[(device >> 4) & 15];
+                text[3] = "0123456789ABCDEF"[device & 15];
+                text[4] = "0123456789ABCDEF"[function & 15];
                 text[5] = 0;
             }
             id = widen(text);
@@ -1418,11 +1498,12 @@ static NTSTATUS NTAPI pdoPnp(PDEVICE_OBJECT pdo, PIRP irp)
         break;
     }
     case IRP_MN_READ_CONFIG: case IRP_MN_WRITE_CONFIG:
-        if (stack->Parameters.ReadWriteConfig.WhichSpace == PCI_WHICHSPACE_CONFIG && node->PciKnown) {
+        if (stack->Parameters.ReadWriteConfig.WhichSpace == PCI_WHICHSPACE_CONFIG &&
+            pciLocation(node, &pciBus, &device, &function)) {
             information = stack->MinorFunction == IRP_MN_READ_CONFIG
-                ? WkPciRead(node->Bus, node->Device, node->Function, stack->Parameters.ReadWriteConfig.Offset,
+                ? WkPciRead(pciBus, device, function, stack->Parameters.ReadWriteConfig.Offset,
                     stack->Parameters.ReadWriteConfig.Buffer, stack->Parameters.ReadWriteConfig.Length)
-                : WkPciWrite(node->Bus, node->Device, node->Function, stack->Parameters.ReadWriteConfig.Offset,
+                : WkPciWrite(pciBus, device, function, stack->Parameters.ReadWriteConfig.Offset,
                     stack->Parameters.ReadWriteConfig.Buffer, stack->Parameters.ReadWriteConfig.Length);
             status = information == stack->Parameters.ReadWriteConfig.Length ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
         } else status = STATUS_INVALID_PARAMETER;
@@ -1930,7 +2011,7 @@ static VOID startNode(WK_NODE *node, ULONG generation, BOOLEAN replay, BOOLEAN d
                       PDRIVER_OBJECT *drivers, unsigned *driverCount)
 {
     NTSTATUS status;
-    ULONG raw, translated;
+    ULONG raw, translated, bus, device, function;
     PCM_RESOURCE_LIST rawList = NULL, translatedList = NULL;
     if (!startIsCurrent(node, generation, replay)) return;
     if (!filesReady) {
@@ -2016,6 +2097,9 @@ static VOID startNode(WK_NODE *node, ULONG generation, BOOLEAN replay, BOOLEAN d
             }
             pnpLogNode(PNP_LOG_BOTH, node, ": resuming deferred start");
         }
+        /* A bridge may have come up or been renumbered since registration.
+         * AddDevice can query the PDO's PCI properties before START_DEVICE. */
+        if (node->PciPath) resolvePciPath(node);
         assembled = assembleStack(node, keyResult == WK_ERROR_SUCCESS ? path : NULL, drivers, driverCount);
         if (!assembled) {
             undoAssembly(node);
@@ -2025,6 +2109,7 @@ static VOID startNode(WK_NODE *node, ULONG generation, BOOLEAN replay, BOOLEAN d
         node->Added = TRUE;
     } else
         pnpLogNode(PNP_LOG_BOTH, node, ": restart on the existing stack");
+    if (node->PciPath) resolvePciPath(node);
     raw = WkPnpBuildResources(&node->Config, node->Bus, FALSE, NULL, 0);
     translated = WkPnpBuildResources(&node->Config, node->Bus, TRUE, NULL, 0);
     if (raw) {
@@ -2113,9 +2198,9 @@ static VOID startNode(WK_NODE *node, ULONG generation, BOOLEAN replay, BOOLEAN d
     WkPnpAudioChanged();
     finishStart(node, TRUE, deferred);
     if (node->NativeEnumAttempts) nativeWorkDue = TRUE;
-    if (!node->Parent && node->PciKnown && node->OwnPdo) {
-        WkPciRead(node->Bus, node->Device, node->Function, 4, &node->StartCommand, 2);
-        WkPciRead(node->Bus, node->Device, node->Function, 0x10, &node->StartBar0, 4);
+    if (!node->Parent && node->OwnPdo && pciLocation(node, &bus, &device, &function)) {
+        WkPciRead(bus, device, function, 4, &node->StartCommand, 2);
+        WkPciRead(bus, device, function, 0x10, &node->StartBar0, 4);
     }
     if (WkNoticeStarted(node)) noticesPending();
     pnpLogNode(PNP_LOG_BOTH, node, ": QUERY_CAPABILITIES %08lx", queryCapabilities(node));
@@ -3976,10 +4061,11 @@ static VOID resumeCheck(VOID)
     WK_NODE *node;
     for (node = nodes; node; node = node->Next) {
         USHORT command = 0;
-        ULONG bar = 0;
-        if (node->Parent || !node->PciKnown || !node->OwnPdo || node->State != NODE_STARTED) continue;
-        WkPciRead(node->Bus, node->Device, node->Function, 4, &command, 2);
-        WkPciRead(node->Bus, node->Device, node->Function, 0x10, &bar, 4);
+        ULONG bar = 0, bus, device, function;
+        if (node->Parent || !node->OwnPdo || node->State != NODE_STARTED ||
+            !pciLocation(node, &bus, &device, &function)) continue;
+        WkPciRead(bus, device, function, 4, &command, 2);
+        WkPciRead(bus, device, function, 0x10, &bar, 4);
         if (command != node->StartCommand || bar != node->StartBar0)
             plogPair(("%s: after the resume command %04x BAR0 %08lx, at the start %04x %08lx",
                 node->DeviceId, command, bar, node->StartCommand, node->StartBar0),
@@ -4230,22 +4316,23 @@ VOID WkPnpContain(VOID)
     containedDone = TRUE;
     for (node = nodes; node; node = node->Next) {
         USHORT command = 0, check = 0;
+        ULONG bus, device, function;
         if (node->Parent || !node->ShutdownOpen || node->State == NODE_REMOVED) continue;
         if (node->DeviceOff) {
             pnpLogNode(PNP_LOG_BOTH, node, ": shutdown not completed, but its device sent to a low power state: not contained");
             continue;
         }
-        if (!node->PciKnown || !node->OwnPdo) {
+        if (!node->OwnPdo || !pciLocation(node, &bus, &device, &function)) {
             pnpLogNode(PNP_LOG_BOTH, node, ": shutdown not completed, not a PCI function of the host's: not contained");
             continue;
         }
-        if (WkPciRead(node->Bus, node->Device, node->Function, 4, &command, 2) != 2) {
+        if (WkPciRead(bus, device, function, 4, &command, 2) != 2) {
             pnpLogNode(PNP_LOG_BOTH, node, ": not contained: the command register not read");
             continue;
         }
         command = (USHORT)((command & ~WK_PCI_ENABLE_BUS_MASTER) | WK_PCI_DISABLE_LEVEL_INTERRUPT);
-        if (WkPciWrite(node->Bus, node->Device, node->Function, 4, &command, 2) != 2 ||
-            WkPciRead(node->Bus, node->Device, node->Function, 4, &check, 2) != 2 ||
+        if (WkPciWrite(bus, device, function, 4, &command, 2) != 2 ||
+            WkPciRead(bus, device, function, 4, &check, 2) != 2 ||
             (check & WK_PCI_ENABLE_BUS_MASTER))
             pnpLogNode(PNP_LOG_BOTH, node, ": not contained: command %04x", check);
         else
@@ -4929,6 +5016,7 @@ registerDriver:
         nodes = node;
         copy(node->DeviceId, id, length(id) + 1);
         node->PciKnown = WkPnpParsePciInstance(id, &node->Bus, &node->Device, &node->Function);
+        if (!node->PciKnown && isWindows95()) resolvePciPath(node);
     }
     if (node->Devnode != devnode) {
         node->Enumerator = FALSE;
@@ -5102,6 +5190,7 @@ static NTSTATUS NTAPI ioGetDeviceProperty(PDEVICE_OBJECT pdo, DEVICE_REGISTRY_PR
     ULONG bytes, PVOID buffer, PULONG result)
 {
     WK_NODE *node = nodeOfPdo(pdo);
+    ULONG bus, device, function;
     *result = 0;
     if (!node) return STATUS_INVALID_DEVICE_REQUEST;
     switch (property) {
@@ -5147,11 +5236,13 @@ static NTSTATUS NTAPI ioGetDeviceProperty(PDEVICE_OBJECT pdo, DEVICE_REGISTRY_PR
         *result = sizeof(GUID);
         if (bytes < sizeof(GUID)) return STATUS_BUFFER_TOO_SMALL;
         copy(buffer, &busTypePci, sizeof(GUID));
-        return node->PciKnown ? STATUS_SUCCESS : STATUS_INVALID_DEVICE_REQUEST;
+        return pciLocation(node, &bus, &device, &function) ? STATUS_SUCCESS : STATUS_INVALID_DEVICE_REQUEST;
     case DevicePropertyLegacyBusType:
-        return node->PciKnown ? putUlong(PCIBus, buffer, bytes, result) : STATUS_INVALID_DEVICE_REQUEST;
+        return pciLocation(node, &bus, &device, &function) ?
+            putUlong(PCIBus, buffer, bytes, result) : STATUS_INVALID_DEVICE_REQUEST;
     case DevicePropertyBusNumber:
-        return node->PciKnown ? putUlong(node->Bus, buffer, bytes, result) : STATUS_INVALID_DEVICE_REQUEST;
+        return pciLocation(node, &bus, &device, &function) ?
+            putUlong(bus, buffer, bytes, result) : STATUS_INVALID_DEVICE_REQUEST;
     case DevicePropertyEnumeratorName: {
         char name[16];
         ULONG i;
@@ -5160,7 +5251,8 @@ static NTSTATUS NTAPI ioGetDeviceProperty(PDEVICE_OBJECT pdo, DEVICE_REGISTRY_PR
         return putAnsi(name, buffer, bytes, result);
     }
     case DevicePropertyAddress:
-        if (node->PciKnown) return putUlong((node->Device << 16) | node->Function, buffer, bytes, result);
+        if (pciLocation(node, &bus, &device, &function))
+            return putUlong((device << 16) | function, buffer, bytes, result);
         if (node->Capabilities.Size && node->Capabilities.Address != 0xffffffffUL)
             return putUlong(node->Capabilities.Address, buffer, bytes, result);
         return STATUS_INVALID_DEVICE_REQUEST;

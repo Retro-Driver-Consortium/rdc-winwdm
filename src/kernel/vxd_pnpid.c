@@ -170,14 +170,23 @@ static LONG field(const char *instance, const char *key)
     return -1;
 }
 
+static const char *pciInstance(const char *id)
+{
+    const char *instance = NULL, *p;
+    if (!id || lower(id[0]) != 'p' || lower(id[1]) != 'c' || lower(id[2]) != 'i' || id[3] != '\\') return NULL;
+    for (p = id + 4; *p; ++p) {
+        if (*p != '\\') continue;
+        if (instance) return NULL;
+        instance = p + 1;
+    }
+    return instance;
+}
+
 BOOLEAN WkPnpParsePciInstance(const char *id, PULONG bus, PULONG device, PULONG function)
 {
-    const char *instance = id, *p;
+    const char *instance = pciInstance(id);
     LONG b, d, f;
-    int slashes = 0;
-    if (!id || lower(id[0]) != 'p' || lower(id[1]) != 'c' || lower(id[2]) != 'i' || id[3] != '\\') return FALSE;
-    for (p = id; *p; ++p) if (*p == '\\' && ++slashes == 2) instance = p + 1;
-    if (slashes != 2) return FALSE;
+    if (!instance) return FALSE;
     b = field(instance, "BUS_");
     d = field(instance, "DEV_");
     f = field(instance, "FUNC_");
@@ -185,6 +194,54 @@ BOOLEAN WkPnpParsePciInstance(const char *id, PULONG bus, PULONG device, PULONG 
     *bus = (ULONG)b;
     *device = (ULONG)d;
     *function = (ULONG)f;
+    return TRUE;
+}
+
+BOOLEAN WkPnpParsePciPath(const char *id, PULONG path, ULONG capacity, PULONG count)
+{
+    const char *p = pciInstance(id);
+    ULONG n = 0;
+    *count = 0;
+    if (!p) return FALSE;
+    while (*p) {
+        int high, low;
+        if (n >= capacity || n >= WK_PNP_PCI_PATH_MAX) return FALSE;
+        high = hexValue(*p++);
+        low = hexValue(*p);
+        if (high < 0 || low < 0) return FALSE;
+        path[n++] = (ULONG)(high * 16 + low);
+        ++p;
+    }
+    if (n < 2) return FALSE;
+    *count = n;
+    return TRUE;
+}
+
+static LONG pciIdWord(const char **id, const char *key)
+{
+    const char *p = *id;
+    LONG word = 0;
+    int i;
+    while (*key) {
+        if (lower(*p++) != lower(*key++)) return -1;
+    }
+    for (i = 0; i < 4; ++i) {
+        int digit = hexValue(*p++);
+        if (digit < 0) return -1;
+        word = word * 16 + digit;
+    }
+    *id = p;
+    return word;
+}
+
+BOOLEAN WkPnpParsePciHardwareId(const char *id, PULONG vendor, PULONG device)
+{
+    LONG v = pciIdWord(&id, "PCI\\VEN_"), d;
+    if (v < 0) return FALSE;
+    d = pciIdWord(&id, "&DEV_");
+    if (d < 0 || (*id != '&' && *id != '\\')) return FALSE;
+    *vendor = (ULONG)v;
+    *device = (ULONG)d;
     return TRUE;
 }
 

@@ -1,6 +1,6 @@
 /* Run in a disposable x86 Explorer guest after Setup. The report is written
- * beside this executable. The test opens the installed driver and uses its
- * public IOCTL; no service or registry settings are changed. */
+ * beside this executable by default. The basic check opens the installed
+ * driver and uses its public IOCTL without changing system settings. */
 #ifndef WK_GUEST_CHECK_LOG_TEST
 #include <windows.h>
 #include "wkrt.h"
@@ -148,32 +148,59 @@ static BOOL logText(HANDLE dev,const char *exe,FILE *report)
     return TRUE;
 }
 
-static BOOL logTraceRegistry(const char *arp,BOOL write,DWORD *mask,FILE *report)
+static LONG openDiagnostics(const char *arp,HKEY *key)
 {
-    char key[160];
-    HKEY h, kit;
-    DWORD type=0,value=*mask,size=sizeof(value),disposition;
-    LONG r;
-    if (write) {
-        r=RegOpenKeyExA(HKEY_LOCAL_MACHINE,arp,0,KEY_CREATE_SUB_KEY,&kit);
-        if (r==ERROR_FILE_NOT_FOUND || r==ERROR_PATH_NOT_FOUND) {
-            fprintf(report,"kit not installed, value not written\n");
-            return FALSE;
-        }
-        if (r) {
-            fprintf(report,"Trace kit registry open failed (registry %ld)\n",r);
-            return FALSE;
-        }
-        r=RegCreateKeyExA(kit,"Diagnostics",0,NULL,0,KEY_SET_VALUE,NULL,&h,&disposition);
-        RegCloseKey(kit);
-        if (!r) { r=RegSetValueExA(h,"Trace",0,REG_DWORD,(const BYTE *)&value,sizeof(value)); RegCloseKey(h); }
-        fprintf(report,"Trace value written %lu, registry %ld\n",value,r);
-        return r==0;
+    char path[160];
+    if (strlen(arp)+sizeof("\\Diagnostics")>sizeof(path)) return ERROR_INVALID_PARAMETER;
+    strcpy(path,arp);
+    strcat(path,"\\Diagnostics");
+    return RegOpenKeyExA(HKEY_LOCAL_MACHINE,path,0,KEY_QUERY_VALUE,key);
+}
+
+#define DIAGNOSTIC_LINE_BYTES 128
+
+static BOOL writeDiagnostic(const char *arp,const char *name,DWORD value,BOOL flush,char *line)
+{
+    HKEY h,kit;
+    DWORD disposition;
+    LONG r=RegOpenKeyExA(HKEY_LOCAL_MACHINE,arp,0,KEY_CREATE_SUB_KEY,&kit);
+    if (r==ERROR_FILE_NOT_FOUND || r==ERROR_PATH_NOT_FOUND) {
+        strcpy(line,"kit not installed, value not written");
+        return FALSE;
     }
-    if (strlen(arp)+sizeof("\\Diagnostics")>sizeof(key)) return FALSE;
-    strcpy(key,arp);
-    strcat(key,"\\Diagnostics");
-    r=RegOpenKeyExA(HKEY_LOCAL_MACHINE,key,0,KEY_QUERY_VALUE,&h);
+    if (r) {
+        snprintf(line,DIAGNOSTIC_LINE_BYTES,"%s kit registry open failed (registry %ld)",name,r);
+        return FALSE;
+    }
+    r=RegCreateKeyExA(kit,"Diagnostics",0,NULL,0,KEY_SET_VALUE | (flush ? KEY_QUERY_VALUE : 0),
+                      NULL,&h,&disposition);
+    RegCloseKey(kit);
+    if (!r) {
+        r=RegSetValueExA(h,name,0,REG_DWORD,(const BYTE *)&value,sizeof(value));
+        if (!r && flush) {
+            r=RegFlushKey(h);
+            if (r) {
+                snprintf(line,DIAGNOSTIC_LINE_BYTES,"%s registry flush failed (registry %ld)",name,r);
+                RegCloseKey(h);
+                return FALSE;
+            }
+        }
+        RegCloseKey(h);
+    }
+    if (flush) {
+        if (r) snprintf(line,DIAGNOSTIC_LINE_BYTES,"%s setting could not be saved (registry %ld)",name,r);
+        else snprintf(line,DIAGNOSTIC_LINE_BYTES,"%s %s at the next start",name,value ? "on" : "off");
+    } else {
+        snprintf(line,DIAGNOSTIC_LINE_BYTES,"%s value written %lu, registry %ld",name,value,r);
+    }
+    return r==0;
+}
+
+static BOOL logTraceRegistry(const char *arp,DWORD *mask,FILE *report)
+{
+    HKEY h;
+    DWORD type=0,value=0,size=sizeof(value);
+    LONG r=openDiagnostics(arp,&h);
     if (r) { *mask=0; fprintf(report,"Trace value not set (registry %ld)\n",r); return TRUE; }
     r=RegQueryValueExA(h,"Trace",0,&type,(LPBYTE)&value,&size);
     RegCloseKey(h);
@@ -199,6 +226,103 @@ static BOOL logTraceRegistry(const char *arp,BOOL write,DWORD *mask,FILE *report
     return TRUE;
 }
 
+static BOOL isStartRefusedCommand(const char *args)
+{
+    static const char option[]="/STARTREFUSED";
+    char name[sizeof(option)];
+    const char *equals=strchr(args,'=');
+    if (!equals) return lstrcmpiA(args,option)==0;
+    if (equals-args!=sizeof(option)-1) return FALSE;
+    memcpy(name,args,sizeof(name)-1);
+    name[sizeof(name)-1]=0;
+    return lstrcmpiA(name,option)==0;
+}
+
+/* The recovery start and Safe mode may have no log device. */
+static int startRefusedCommand(const char *args,const char *arp,char *line)
+{
+    HKEY h;
+    DWORD type=0,value=0,size=sizeof(value);
+    LONG r;
+    if (lstrcmpiA(args,"/STARTREFUSED")) {
+        if (!lstrcmpiA(args,"/STARTREFUSED=0"))
+            return writeDiagnostic(arp,"StartRefused",0,TRUE,line) ? 0 : 1;
+        if (!lstrcmpiA(args,"/STARTREFUSED=1"))
+            return writeDiagnostic(arp,"StartRefused",1,TRUE,line) ? 0 : 1;
+        strcpy(line,"Use /STARTREFUSED=0 or /STARTREFUSED=1");
+        return 1;
+    }
+    r=openDiagnostics(arp,&h);
+    if (!r) {
+        r=RegQueryValueExA(h,"StartRefused",0,&type,(LPBYTE)&value,&size);
+        RegCloseKey(h);
+    }
+    if (r==ERROR_FILE_NOT_FOUND || r==ERROR_PATH_NOT_FOUND) {
+        strcpy(line,"StartRefused absent (on at the next start)");
+    } else if (r && r!=ERROR_MORE_DATA) {
+        snprintf(line,DIAGNOSTIC_LINE_BYTES,"StartRefused registry read failed (registry %ld), defaults to on",r);
+        return 1;
+    } else {
+        snprintf(line,DIAGNOSTIC_LINE_BYTES,"StartRefused %s at the next start",
+                !r && type==REG_DWORD && size==sizeof(value) && value==0 ? "off" : "on");
+    }
+    return 0;
+}
+
+static BOOL reportPath(HINSTANCE exe,char *file)
+{
+    char *leaf,*scan;
+    DWORD n=GetModuleFileNameA(exe,file,MAX_PATH);
+    if (!n || n>=MAX_PATH) return FALSE;
+    /* The last separator, stepping over double-byte characters whose trail byte is 0x5C. */
+    for (leaf=NULL,scan=file;*scan;++scan) {
+        if (IsDBCSLeadByte((BYTE)*scan)) {
+            if (!scan[1]) break;
+            ++scan;
+        } else if (*scan=='\\') {
+            leaf=scan;
+        }
+    }
+    if (!leaf || (size_t)(MAX_PATH-(leaf+1-file))<sizeof("KITCHK.TXT")) return FALSE;
+    strcpy(leaf+1,"KITCHK.TXT");
+    return TRUE;
+}
+
+static BOOL writeStartRefusedReport(const char *file,DWORD version,const char *line)
+{
+    FILE *report=fopen(file,"w");
+    BOOL ok;
+    if (!report) return FALSE;
+    ok=fprintf(report,"Report file %s\n",file)>=0 &&
+        fprintf(report,"GetVersion 0x%08lX\n",version)>=0 &&
+        fprintf(report,"%s\n",line)>=0;
+    if (fclose(report)!=0) ok=FALSE;
+    return ok;
+}
+
+static int startRefusedWithReport(HINSTANCE exe,const char *args,const char *arp,DWORD version)
+{
+    char file[MAX_PATH], line[DIAGNOSTIC_LINE_BYTES];
+    char message[DIAGNOSTIC_LINE_BYTES+MAX_PATH+sizeof("\nReport file ")];
+    const char *location="no report file";
+    const char *label="";
+    DWORD n;
+    int status=startRefusedCommand(args,arp,line);
+
+    if (reportPath(exe,file) && writeStartRefusedReport(file,version,line)) return status;
+    n=GetTempPathA(sizeof(file),file);
+    if (n && n<=sizeof(file)-sizeof("KITCHK.TXT")) {
+        strcpy(file+n,"KITCHK.TXT");
+        if (writeStartRefusedReport(file,version,line)) {
+            label="Report file ";
+            location=file;
+        }
+    }
+    snprintf(message,sizeof(message),"%s\n%s%s",line,label,location);
+    MessageBoxA(NULL,message,"KITCHK",MB_OK);
+    return status;
+}
+
 static int logCommand(const char *args,const char *exe,const char *arp,FILE *report)
 {
     HANDLE dev=openLogDevice();
@@ -217,7 +341,7 @@ static int logCommand(const char *args,const char *exe,const char *arp,FILE *rep
         ok=dev!=INVALID_HANDLE_VALUE && DeviceIoControl(dev,WK_LOG_CLEAR,NULL,0,NULL,0,&bytes,NULL);
         fprintf(report,"Log clear %s\n",ok ? "done" : "failed");
     } else if (!lstrcmpiA(args,"/TRACE")) {
-        registry=logTraceRegistry(arp,FALSE,&mask,report);
+        registry=logTraceRegistry(arp,&mask,report);
         ok=dev!=INVALID_HANDLE_VALUE && logInfo(dev,&info,report) && registry;
     } else if (!strncmp(args,"/TRACE=",7)) {
         unsigned long value=0;
@@ -230,8 +354,10 @@ static int logCommand(const char *args,const char *exe,const char *arp,FILE *rep
         if (!valid || value>WK_TRACE_ALL) {
             fprintf(report,"Trace must be 0 to %lu\n",WK_TRACE_ALL);
         } else {
+            char line[DIAGNOSTIC_LINE_BYTES];
             mask=value;
-            registry=logTraceRegistry(arp,TRUE,&mask,report);
+            registry=writeDiagnostic(arp,"Trace",mask,FALSE,line);
+            fprintf(report,"%s\n",line);
             if (dev!=INVALID_HANDLE_VALUE)
                 ok=DeviceIoControl(dev,WK_LOG_TRACE,&mask,sizeof(mask),&info,sizeof(info),&bytes,NULL);
             fprintf(report,"Trace set now %s\n",ok ? "done" : "failed");
@@ -271,7 +397,7 @@ static void checkVxdRegistration(const char *name,FILE *report)
 int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR args,int show)
 {
     const char *arp="Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit";
-    char file[MAX_PATH],setting[MAX_PATH],*leaf;
+    char file[MAX_PATH],setting[MAX_PATH];
     HKEY key;
     DWORD size, type, version=GetVersion(), bytes=0, reply=0, error;
     BOOL nt=!(version&0x80000000UL), ioctl=FALSE;
@@ -283,10 +409,8 @@ int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR args,int show)
     HANDLE dev;
     FILE *report;
     (void)prev;(void)show;
-    if (!GetModuleFileName(h,file,sizeof(file))) return 1;
-    leaf=strrchr(file,'\\');
-    if (!leaf || leaf-file>MAX_PATH-14) return 1;
-    strcpy(leaf+1,"KITCHK.TXT");
+    if (isStartRefusedCommand(args)) return startRefusedWithReport(h,args,arp,version);
+    if (!reportPath(h,file)) return 1;
     report=fopen(file,"w");
     if (!report) return 1;
     fprintf(report,"GetVersion 0x%08lX\n",version);

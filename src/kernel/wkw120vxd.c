@@ -920,6 +920,17 @@ static struct {
     WK_MODULE_INFORMATION Modules[2];
 } wkKmdf;
 
+#define WK_REFUSED_KEY 38
+/* MAX_DEVICE_ID_LEN from Windows 98 DDK CONFIGMG.H, plus the NUL
+ * (CONFIGMG_Get_Device_ID and Get_Device_ID_Size in the DDK help). */
+#define WK_REFUSED_ID (200 + 1)
+static struct {
+    char Keys[16][WK_REFUSED_KEY];
+    char Ids[16][WK_REFUSED_ID];
+    unsigned Count;
+    int Closed;
+} wkKmdfRefused;
+
 /* NTKERN's PELDR images have no resident headers and PELDR offers no
  * enumeration (Windows 98 DDK VXDLDR.H). Only our two images are known. */
 static long WK_CDECL wkKmdfQueryModules(void *buffer, unsigned long size, unsigned long *returned)
@@ -1041,15 +1052,342 @@ int WK_CDECL WkW120KmdfPrepare(const WKW120_KMDF_LOADER *platform, const char *f
     return WkW120KmdfPrepareWithLogPath(platform, folder, kit, 0);
 }
 
-static void wkKmdfLogPath(const char *prefix, const char *path, long value)
+static void wkKmdfLogPath(const char *prefix, const char *path, const char *ringPath, long value)
 {
     if (wkKmdf.LogPath) {
         char suffix[sizeof(value) * 3 + 3], *p = suffix;
         if (value != WKW120_NO_NUM) { *p++ = ' '; wkNum(&p, value); }
         *p = 0;
-        wkKmdf.LogPath(prefix, path, suffix);
+        wkKmdf.LogPath(prefix, path, ringPath, suffix);
     } else {
         wkLogWrite(wkKmdf.Platform->Loader, prefix, path, value);
+    }
+}
+
+static void wkKmdfLogSlot(const char *prefix, const char *key, int slot, long value)
+{
+    char ring[sizeof("slot 15")], *p = ring;
+    if (slot >= 0) {
+        wkText(&p, "slot ");
+        wkUnsigned(&p, slot);
+    }
+    *p = 0;
+    wkKmdfLogPath(prefix, key, ring, value);
+}
+
+static void wkKmdfStatus(char **p, unsigned long status);
+
+typedef struct {
+    unsigned short Length, MaximumLength;
+    const unsigned short *Buffer;
+} WK_KMDF_UNICODE_STRING;
+
+static const char *wkKmdfRefusedKey(const WK_KMDF_UNICODE_STRING *path, char *text)
+{
+    static const char machine[] = "\\Registry\\Machine\\";
+    static const char classes[] = "System\\CurrentControlSet\\Services\\Class\\";
+    const char *key, *p;
+    unsigned i, chars;
+
+    if (!path || !path->Buffer || (path->Length & 1) || path->Length > path->MaximumLength)
+        return 0;
+    chars = path->Length / 2;
+    if (chars >= sizeof(machine) + sizeof(classes) + WK_REFUSED_KEY - 2) return 0;
+    for (i = 0; i < chars; ++i) {
+        unsigned c = path->Buffer[i];
+        if (c < 0x20 || c > 0x7e) return 0;
+        text[i] = (char)wkKmdfFold(c);
+    }
+    text[chars] = 0;
+    p = text;
+    if (*p == '\\') {
+        for (i = 0; machine[i]; ++i)
+            if ((unsigned char)*p++ != wkKmdfFold(machine[i])) return 0;
+    }
+    for (i = 0; classes[i]; ++i)
+        if ((unsigned char)*p++ != wkKmdfFold(classes[i])) return 0;
+    key = p;
+    while (*p && *p != '\\') ++p;
+    if (p == key || p - key > 32 || *p != '\\') return 0;
+    for (++p, i = 0; i < 4; ++p, ++i)
+        if (*p < '0' || *p > '9') return 0;
+    return *p ? 0 : key;
+}
+
+static void wkKmdfRecordRefused(const WK_KMDF_UNICODE_STRING *path)
+{
+    char text[sizeof("\\Registry\\Machine\\System\\CurrentControlSet\\Services\\Class\\") +
+              WK_REFUSED_KEY - 1];
+    const char *key = wkKmdfRefusedKey(path, text);
+    const char *message;
+    unsigned i;
+    int slot = -1;
+#ifdef _MSC_VER
+    unsigned long flags = WkCcSaveDisable();
+#endif
+    if (wkKmdfRefused.Closed) {
+        message = "WKW120: KMDF refusal table closed";
+    } else if (!key) {
+        message = "WKW120: KMDF refusal has no valid driver key";
+    } else {
+        for (i = 0; i < wkKmdfRefused.Count; ++i)
+            if (wkKmdfPathEqual(key, wkKmdfRefused.Keys[i])) break;
+        if (i < wkKmdfRefused.Count) {
+            slot = i;
+            message = "WKW120: KMDF refusal already recorded";
+        } else if (i == sizeof(wkKmdfRefused.Keys) / sizeof(wkKmdfRefused.Keys[0])) {
+            message = "WKW120: KMDF refusal table full";
+        } else {
+            char *p = wkKmdfRefused.Keys[wkKmdfRefused.Count++];
+            wkText(&p, key);
+            *p = 0;
+            slot = i;
+            message = "WKW120: KMDF refusal recorded";
+        }
+    }
+#ifdef _MSC_VER
+    WkCcRestore(flags);
+#endif
+    if (key) {
+        char prefix[48], *p = prefix;
+        wkText(&p, message);
+        *p++ = ' ';
+        *p = 0;
+        wkKmdfLogSlot(prefix, key, slot, WKW120_NO_NUM);
+    } else {
+        wkLogWrite(wkKmdf.Platform->Loader, message, 0, WKW120_NO_NUM);
+    }
+}
+
+/* Windows 98 DDK inc/win98/CONFIGMG.H. Read_Registry_Value takes the
+ * expected type by value. REG_SZ is 1 (Windows 98 DDK inc/win98/VMM.H). */
+#define WK_CM_NO_NODE 0x0dUL
+#define WK_CM_BUFFER_SMALL 0x1aUL
+#define WK_CM_NO_VALUE 0x25UL
+#define WK_CM_WRONG_TYPE 0x26UL
+#define WK_CM_HARDWARE 0UL
+#define WK_CM_READY 0UL
+#define WK_CM_DEVLOADER_FAILED 2UL
+#define WK_DN_STARTED 0x00000008UL
+#define WK_DN_HAS_PROBLEM 0x00000400UL
+#define WK_DN_WILL_BE_REMOVED 0x00040000UL
+
+enum { WK_CM_UNKNOWN = -1, WK_CM_NO_MATCH, WK_CM_MATCH };
+
+static int wkKmdfNodeMatches(const WKW120_CM *cm, unsigned long node, const char *key)
+{
+    char value[WK_REFUSED_KEY];
+    unsigned long bytes = sizeof(value), length = 0, i;
+    unsigned long rc = cm->ReadValue(node, 0, "Driver", 1, value, &bytes, WK_CM_HARDWARE);
+
+    if (rc == WK_CM_NO_VALUE || rc == WK_CM_BUFFER_SMALL || rc == WK_CM_WRONG_TYPE)
+        return WK_CM_NO_MATCH;
+    if (rc) return WK_CM_UNKNOWN;
+    while (key[length]) ++length;
+    if (bytes != length + 1) return WK_CM_NO_MATCH;
+    for (i = 0; i < bytes; ++i)
+        if (wkKmdfFold((unsigned char)value[i]) != (unsigned char)key[i]) return WK_CM_NO_MATCH;
+    return WK_CM_MATCH;
+}
+
+static void wkKmdfRetryNode(const WKW120_CM *cm, unsigned long node, const char *key, unsigned slot)
+{
+    char line[112], *p = line;
+    unsigned long status = 0, problem = 0, setup, rc;
+    int ready;
+
+    rc = cm->Status(&status, &problem, node, 0);
+    if (rc) {
+        wkKmdfLogSlot("WKW120: KMDF retry status failed for ", key, slot, (long)rc);
+        return;
+    }
+    ready = (status & WK_DN_HAS_PROBLEM) && problem == WK_CM_DEVLOADER_FAILED &&
+        !(status & (WK_DN_STARTED | WK_DN_WILL_BE_REMOVED));
+    wkText(&p, ready ? "WKW120: KMDF retrying status " : "WKW120: KMDF retry skipped, status ");
+    wkKmdfStatus(&p, status);
+    wkText(&p, " problem ");
+    wkUnsigned(&p, problem);
+    wkText(&p, " for ");
+    *p = 0;
+    wkKmdfLogSlot(line, key, slot, WKW120_NO_NUM);
+    if (!ready) return;
+
+    if (wkKmdfNodeMatches(cm, node, key) != WK_CM_MATCH) {
+        wkKmdfLogSlot("WKW120: KMDF retry Driver changed or unreadable for ", key, slot, WKW120_NO_NUM);
+        return;
+    }
+    setup = cm->Setup(node, WK_CM_READY);
+    p = line;
+    wkText(&p, "WKW120: KMDF retry returned ");
+    wkKmdfStatus(&p, setup);
+    /* Setup can remove the node or let Configuration Manager reuse its handle. */
+    rc = cm->Locate(&node, wkKmdfRefused.Ids[slot], 0);
+    if (rc == WK_CM_NO_NODE) {
+        wkText(&p, ", node gone");
+        goto logSlot;
+    }
+    if (rc) {
+        wkText(&p, ", node lookup failed ");
+        wkKmdfStatus(&p, rc);
+        goto logSlot;
+    }
+    if (wkKmdfNodeMatches(cm, node, key) != WK_CM_MATCH) {
+        wkText(&p, ", Driver changed or unreadable");
+        goto logSlot;
+    }
+    rc = cm->Status(&status, &problem, node, 0);
+    if (rc) {
+        wkText(&p, ", status read failed ");
+        wkKmdfStatus(&p, rc);
+    } else {
+        wkText(&p, ", status ");
+        wkKmdfStatus(&p, status);
+        wkText(&p, " problem ");
+        wkUnsigned(&p, problem);
+    }
+    wkText(&p, " for ");
+    *p = 0;
+    wkKmdfLogSlot(line, key, slot, WKW120_NO_NUM);
+    return;
+
+logSlot:
+    wkText(&p, " for slot ");
+    wkUnsigned(&p, slot);
+    *p = 0;
+    wkLogWrite(wkKmdf.Platform->Loader, line, 0, WKW120_NO_NUM);
+}
+
+static unsigned long wkKmdfFindNode(const WKW120_CM *cm, unsigned slot)
+{
+    const char *key = wkKmdfRefused.Keys[slot];
+    unsigned long root = 0, node, next, parent = 0, reported, match = 0, rc;
+    unsigned depth = 0, visited = 0;
+
+    rc = cm->Locate(&root, 0, 0);
+    if (rc == WK_CM_NO_NODE) goto unmatched;
+    if (rc || !root) goto invalid;
+    node = root;
+    for (;;) {
+        int result;
+        if (++visited > 4096) {
+            wkKmdfLogSlot("WKW120: KMDF retry tree limit for ", key, slot, (long)visited);
+            return 0;
+        }
+        result = wkKmdfNodeMatches(cm, node, key);
+        if (result == WK_CM_UNKNOWN) {
+            unsigned long status = 0, problem = 0;
+            rc = cm->Status(&status, &problem, node, 0);
+            if (rc) {
+                wkKmdfLogSlot("WKW120: KMDF retry Driver and status unreadable for ",
+                              key, slot, (long)rc);
+                return 0;
+            }
+            if ((status & WK_DN_HAS_PROBLEM) && problem == WK_CM_DEVLOADER_FAILED) {
+                wkKmdfLogSlot("WKW120: KMDF retry Driver unreadable at problem 2 for ",
+                              key, slot, WKW120_NO_NUM);
+                return 0;
+            }
+        } else if (result == WK_CM_MATCH) {
+            if (match) {
+                wkKmdfLogSlot("WKW120: KMDF retry found two nodes for ", key, slot, WKW120_NO_NUM);
+                return 0;
+            }
+            match = node;
+        }
+        next = 0;
+        rc = cm->Child(&next, node, 0);
+        if (rc == WK_CM_NO_NODE) {
+            /* Climb until a sibling remains. The descent bounds this climb
+             * even if the parent links change while the tree is read. */
+            while (depth) {
+                next = 0;
+                rc = cm->Sibling(&next, node, 0);
+                if (rc != WK_CM_NO_NODE) break;
+                node = parent;
+                if (--depth) {
+                    parent = 0;
+                    rc = cm->Parent(&parent, node, 0);
+                    if (rc || !parent || (parent == root) != (depth == 1)) goto invalid;
+                }
+            }
+            if (!depth) break;
+        } else {
+            parent = node;
+            ++depth;
+        }
+        if (rc || !next || next == root || next == node || next == parent) goto invalid;
+        reported = 0;
+        rc = cm->Parent(&reported, next, 0);
+        if (rc || reported != parent) goto invalid;
+        node = next;
+    }
+    if (match) return match;
+unmatched:
+    wkKmdfLogSlot("WKW120: KMDF retry found no node for ", key, slot, WKW120_NO_NUM);
+    return 0;
+invalid:
+    wkKmdfLogSlot("WKW120: KMDF retry tree invalid for ", key, slot, (long)rc);
+    return 0;
+}
+
+static int wkKmdfReadId(const WKW120_CM *cm, unsigned long node, char *id)
+{
+    unsigned i;
+
+    if (cm->Id(node, id, WK_REFUSED_ID, 0) || !id[0]) return 0;
+    for (i = 1; i < WK_REFUSED_ID; ++i)
+        if (!id[i]) return 1;
+    return 0;
+}
+
+static int wkKmdfSameNode(const WKW120_CM *cm, unsigned long node, unsigned slot)
+{
+    char id[WK_REFUSED_ID];
+    return wkKmdfReadId(cm, node, id) && wkKmdfPathEqual(id, wkKmdfRefused.Ids[slot]);
+}
+
+void WK_CDECL WkW120KmdfStartRefused(const WKW120_CM *cm, int enabled)
+{
+    unsigned i, count;
+#ifdef _MSC_VER
+    unsigned long flags = WkCcSaveDisable();
+#endif
+    count = wkKmdfRefused.Closed ? 0 : wkKmdfRefused.Count;
+    wkKmdfRefused.Closed = 1;
+#ifdef _MSC_VER
+    WkCcRestore(flags);
+#endif
+    if (!count) return;
+    if (!enabled) {
+        wkLogWrite(wkKmdf.Platform->Loader, "WKW120: KMDF retry switched off", 0, WKW120_NO_NUM);
+        return;
+    }
+    if (!wkKmdf.Platform->ColdContext || wkKmdf.Platform->ColdContext() != WK_COLD_USE_PELDR) {
+        wkLogWrite(wkKmdf.Platform->Loader, "WKW120: KMDF retry IFSMgr not ready", 0, WKW120_NO_NUM);
+        return;
+    }
+    /* Capture every identity before Setup can change the tree. */
+    for (i = 0; i < count; ++i) {
+        unsigned long node = wkKmdfFindNode(cm, i);
+        char *id = wkKmdfRefused.Ids[i];
+        id[0] = 0;
+        if (node && !wkKmdfReadId(cm, node, id)) {
+            id[0] = 0;
+            wkKmdfLogSlot("WKW120: KMDF retry device ID unreadable for ",
+                          wkKmdfRefused.Keys[i], i, WKW120_NO_NUM);
+        }
+    }
+    for (i = 0; i < count; ++i) {
+        unsigned long node;
+        if (!wkKmdfRefused.Ids[i][0]) continue;
+        node = wkKmdfFindNode(cm, i);
+        if (!node) continue;
+        if (!wkKmdfSameNode(cm, node, i)) {
+            wkKmdfLogSlot("WKW120: KMDF retry device ID changed or unreadable for ",
+                          wkKmdfRefused.Keys[i], i, WKW120_NO_NUM);
+            continue;
+        }
+        wkKmdfRetryNode(cm, node, wkKmdfRefused.Keys[i], i);
     }
 }
 
@@ -1089,30 +1427,28 @@ static long wkKmdfMap(int framework, const char *path, WKW120_KMDF_IMAGE *image,
     /* A table left from an earlier load still gives the framework the
      * form; a second is not registered, so that one handle is kept. */
     if (framework && !wkKmdfCallLeft) wkKmdfOpenCallWindow(&callTable);
-    wkKmdfLogPath("WKW120: KMDF PELDR load start ", path, WKW120_NO_NUM);
+    wkKmdfLogPath("WKW120: KMDF PELDR load start ", path, 0, WKW120_NO_NUM);
     rc = wkKmdf.Own ? wkKmdf.Platform->LoadOwn(framework, path, module) :
                       loader->Load(loader->Ctx, path, module);
-    wkKmdfLogPath("WKW120: KMDF PELDR load returned ", path, rc);
+    wkKmdfLogPath("WKW120: KMDF PELDR load returned ", path, 0, rc);
     /* A table that cannot be removed stays until a later try: it is logged,
      * and meanwhile its form passes every other request on unchanged. */
     if (!wkKmdfRemove(&callTable)) wkKmdfCallLeft = callTable;
     if (rc && wkKmdf.Own) return rc;
     if (rc || !*module)
         return rc == -3L ? WKW120_KMDF_NOT_FOUND : WKW120_KMDF_BAD_IMAGE;
-    wkKmdfLogPath("WKW120: KMDF entry lookup start ", path, WKW120_NO_NUM);
+    wkKmdfLogPath("WKW120: KMDF entry lookup start ", path, 0, WKW120_NO_NUM);
     *entry = wkKmdf.Platform->Entry(*module);
-    wkKmdfLogPath("WKW120: KMDF entry lookup returned ", path,
+    wkKmdfLogPath("WKW120: KMDF entry lookup returned ", path, 0,
                *entry ? 0 : WKW120_KMDF_BAD_IMAGE);
     if (!*entry) return WKW120_KMDF_BAD_IMAGE;
     /* PELDR discards the headers. Validate the range using the registry
      * values WKWDFX recorded from this file's optional header. */
-    wkKmdfLogPath("WKW120: KMDF image check start ", path, WKW120_NO_NUM);
+    wkKmdfLogPath("WKW120: KMDF image check start ", path, 0, WKW120_NO_NUM);
     rc = wkKmdf.Platform->ValidateImage(framework, path, *entry, image);
-    wkKmdfLogPath("WKW120: KMDF image check returned ", path, rc);
+    wkKmdfLogPath("WKW120: KMDF image check returned ", path, 0, rc);
     return rc;
 }
-
-static void wkKmdfStatus(char **p, unsigned long status);
 
 static void WK_CDECL wkKmdfEntryTrace(int framework, int entering, long status,
     unsigned long count, unsigned long flags)
@@ -1173,12 +1509,13 @@ static long wkKmdfLoadLoader(const char **missing)
     return 0;
 }
 
-static long wkKmdfEnsureLoader(unsigned index)
+static long wkKmdfEnsureLoader(unsigned index, int *refused)
 {
     const WKW120_LOADER *loader;
     const WKW120_KMDF_API *api;
     long rc = WKW120_KMDF_UNSUPPORTED;
 
+    if (refused) *refused = 0;
     for (;;) {
         /* Only a started loader has callable exports. Wdf01000 can call
          * WdfRegisterLibrary with the service holding Busy. */
@@ -1203,6 +1540,7 @@ static long wkKmdfEnsureLoader(unsigned index)
                     wkKmdf.Platform->ColdContext() != WK_COLD_USE_PELDR)) {
             /* Leave the start available for requests made after IFSMgr is ready. */
             rc = WK_COLD_UNABLE;
+            if (refused) *refused = 1;
         } else if (wkKmdf.LoaderAttempted) {
             rc = wkKmdf.LoaderStatus;
         } else {
@@ -1262,19 +1600,19 @@ typedef long (WKW120_STDCALL *WK_WDF_CALL4)(void *, void *, void *, void **);
 
 static long WKW120_STDCALL wkWdfDiagnostics(void *name, void *value)
 {
-    long rc = wkKmdfEnsureLoader(0);
+    long rc = wkKmdfEnsureLoader(0, 0);
     return rc ? rc : ((WK_WDF_CALL2)wkKmdf.WdfAddresses[0])(name, value);
 }
 
 static long WKW120_STDCALL wkWdfQueryInterface(void *request)
 {
-    long rc = wkKmdfEnsureLoader(1);
+    long rc = wkKmdfEnsureLoader(1, 0);
     return rc ? rc : ((WK_WDF_CALL1)wkKmdf.WdfAddresses[1])(request);
 }
 
 static long WKW120_STDCALL wkWdfRegisterClass(void *info, void *path, void *bind)
 {
-    long rc = wkKmdfEnsureLoader(2);
+    long rc = wkKmdfEnsureLoader(2, 0);
     if (rc) return rc;
     rc = ((WK_WDF_CALL3)wkKmdf.WdfAddresses[2])(info, path, bind);
     if (wkKmdf.Platform)
@@ -1284,7 +1622,7 @@ static long WKW120_STDCALL wkWdfRegisterClass(void *info, void *path, void *bind
 
 static long WKW120_STDCALL wkWdfRegister(void *info, void *path, void *bind)
 {
-    long rc = wkKmdfEnsureLoader(3);
+    long rc = wkKmdfEnsureLoader(3, 0);
     if (rc) return rc;
     rc = ((WK_WDF_CALL3)wkKmdf.WdfAddresses[3])(info, path, bind);
     if (wkKmdf.Platform)
@@ -1294,18 +1632,20 @@ static long WKW120_STDCALL wkWdfRegister(void *info, void *path, void *bind)
 
 static long WKW120_STDCALL wkWdfBind(void *driver, void *path, void *bind, void **globals)
 {
-    long rc = wkKmdfEnsureLoader(4);
-    if (rc == WK_COLD_UNABLE && globals) *globals = 0;
-    if (rc && rc != WK_COLD_UNABLE) return rc;
+    int refused;
+    long rc = wkKmdfEnsureLoader(4, &refused);
+    if (refused && globals) *globals = 0;
+    if (rc && !refused) return rc;
     if (!rc) rc = ((WK_WDF_CALL4)wkKmdf.WdfAddresses[4])(driver, path, bind, globals);
     if (wkKmdf.Platform)
         wkLogWrite(wkKmdf.Platform->Loader, "WKW120: KMDF WdfVersionBind returned", 0, rc);
+    if (refused) wkKmdfRecordRefused(path);
     return rc;
 }
 
 static long WKW120_STDCALL wkWdfBindClass(void *bind, void *classBind, void *globals)
 {
-    long rc = wkKmdfEnsureLoader(5);
+    long rc = wkKmdfEnsureLoader(5, 0);
     if (rc) return rc;
     rc = ((WK_WDF_CALL3)wkKmdf.WdfAddresses[5])(bind, classBind, globals);
     if (wkKmdf.Platform)
@@ -1315,13 +1655,13 @@ static long WKW120_STDCALL wkWdfBindClass(void *bind, void *classBind, void *glo
 
 static long WKW120_STDCALL wkWdfUnbind(void *path, void *bind, void *globals)
 {
-    long rc = wkKmdfEnsureLoader(6);
+    long rc = wkKmdfEnsureLoader(6, 0);
     return rc ? rc : ((WK_WDF_CALL3)wkKmdf.WdfAddresses[6])(path, bind, globals);
 }
 
 static long WKW120_STDCALL wkWdfUnbindClass(void *bind, void *classBind, void *globals)
 {
-    long rc = wkKmdfEnsureLoader(7);
+    long rc = wkKmdfEnsureLoader(7, 0);
     return rc ? rc : ((WK_WDF_CALL3)wkKmdf.WdfAddresses[7])(bind, classBind, globals);
 }
 
@@ -1579,5 +1919,6 @@ void wkKmdfTestReset(void)
     wkKmdfRollbackPublication();
     wkKmdfCallLeft = 0;
     wkKmdf.ExitLogged = 0;
+    wkKmdfRefused.Count = wkKmdfRefused.Closed = 0;
 }
 #endif

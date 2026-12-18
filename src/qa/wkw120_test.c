@@ -7049,8 +7049,10 @@ static struct {
     int nativeEject;
     int takeDriverReference;
     ULONG *driverCount;
-    int own, notReady, pathQueries, wrongPath, loads, entryLookups, validations, starts, freed, removed, stopped, kernel, wdf;
-    char lastLog[320];
+    int own, noColdContext, notReady, pathQueries, wrongPath, loads, entryLookups, validations, starts, freed, removed, stopped, kernel, wdf;
+    char lastLog[320], previousLog[320];
+    void *bindPath;
+    long bindStatus, entryStatus;
     char entryReturnLog[320], driverObjectLog[80];
     char entryStartLog[320], entryObjectLog[80];
     char order[16];
@@ -7135,7 +7137,7 @@ static NTSTATUS NTAPI kmdfEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     }
     ++kmdf.starts;
     driver->DriverUnload = kmdfUnload;
-    return kmdf.entryFails ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+    return kmdf.entryFails ? STATUS_UNSUCCESSFUL : kmdf.entryStatus;
 }
 
 static long kmdfValidateImage(int framework, const char *path, const void *entry,
@@ -7231,10 +7233,11 @@ static long WKW120_STDCALL kmdfRegister(void *info, void *path, void *driver)
 
 static long WKW120_STDCALL kmdfBind(void *driver, void *path, void *bind, void **globals)
 {
-    CHECK(driver == &kmdf && path == &kmdf.order && bind == &kmdf.exports && kmdf.starts == 1);
+    CHECK(driver == &kmdf && path == (kmdf.bindPath ? kmdf.bindPath : (void *)&kmdf.order) &&
+          bind == &kmdf.exports && kmdf.starts == 1);
     ++kmdf.exportCalls;
     *globals = bind;
-    return 44;
+    return kmdf.bindStatus ? kmdf.bindStatus : 44;
 }
 
 static long WKW120_STDCALL kmdfBindClass(void *bind, void *classBind, void *globals)
@@ -7460,6 +7463,7 @@ static void kmdfLog(void *ctx, const char *message)
             snprintf(kmdf.driverObjectLog, sizeof(kmdf.driverObjectLog), "%s", message);
         }
     }
+    strcpy(kmdf.previousLog, kmdf.lastLog);
     snprintf(kmdf.lastLog, sizeof(kmdf.lastLog), "%s", message);
 }
 
@@ -7473,7 +7477,8 @@ static void kmdfCheckDriverObjectLog(const char *returned, const char *object)
 }
 
 static long kmdfColdStatus;
-static long WK_CDECL kmdfColdContext(void) { return kmdfColdStatus; }
+static unsigned kmdfColdCalls;
+static long WK_CDECL kmdfColdContext(void) { ++kmdfColdCalls; return kmdfColdStatus; }
 
 static void kmdfPublish(void)
 {
@@ -7481,8 +7486,8 @@ static void kmdfPublish(void)
         .Load = kmdfLoad, .Resolve = kmdfResolve, .Detect = kmdfDetect, .AddTable = kmdfAdd,
         .RemoveTable = kmdfRemove, .FreeLibrary = kmdfFree, .Log = kmdfLog
     };
-    static const WKW120_KMDF_LOADER platform = {
-        &loader, kmdfGetEntry, kmdfServicePath, kmdfValidateImage, kmdfFindNativeRelease, kmdfOwnLoad, kmdfColdContext
+    static WKW120_KMDF_LOADER platform = {
+        &loader, kmdfGetEntry, kmdfServicePath, kmdfValidateImage, kmdfFindNativeRelease, kmdfOwnLoad, NULL
     };
     static const WKW120_NAME names[] = {
         { "IoReleaseRemoveLockAndWaitEx", 3, 0, -1 },
@@ -7494,6 +7499,7 @@ static void kmdfPublish(void)
         { "ZwLoadDriver", 0, 0, -1 }, { "ZwQuerySystemInformation", 0, 0, -1 },
         { "ZwQueryValueKey", 0, 0, -1 }, { "ZwUnloadDriver", 0, 0, -1 }
     };
+    platform.ColdContext = kmdf.noColdContext ? NULL : kmdfColdContext;
     if (kmdf.own) {
         CHECK(WkW120KmdfPrepareOwn(&platform, "C:\\Kit\\KMDF\\Build1\\", NULL, kmdfColdStatus != 0));
     } else {
@@ -7919,26 +7925,458 @@ static void kmdfOwnMissingExport(void)
     puts("PASS: a partial own KMDF export set is discarded before unmapping");
 }
 
-static void kmdfColdContract(void)
+#define REFUSED_PATH "System\\CurrentControlSet\\Services\\Class\\"
+#define REFUSED_CLASS32 "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
+#define REFUSED_HAS_PROBLEM 0x400
+#define REFUSED_WILL_BE_REMOVED 0x00040000UL
+#define REFUSED_NO_NODE 0x0d
+
+typedef struct {
+    const char *Driver;
+    unsigned long Child, Sibling, Parent, Status, Problem;
+    unsigned long ReadRc, StatusRc;
+    int ByteDelta;
+} REFUSED_NODE;
+
+static REFUSED_NODE refusedTree[8];
+enum refused_after_setup {
+    NODE_STAYS, HANDLE_REUSED, NODE_GONE, NODE_MOVED, LOOKUP_FAILED,
+    DRIVER_CHANGED, DRIVER_UNREADABLE, NODE_WILL_BE_REMOVED
+};
+static struct {
+    unsigned Locates, IdLocates, Reads, ReadsAtSetup, Statuses, Setups, IdReads[8], Nodes;
+    unsigned long Started[4], SetupRc, AfterRc, RootRc, ChildRc, ParentRc, SiblingRc;
+    unsigned long LastStatusNode;
+    enum refused_after_setup AfterSetup;
+    int ZeroChild, MoveAndBind, ChangeDriver, IdFails, ReplaceId, LongId, UnterminatedId;
+} refused;
+
+static void checkColdBind(const UNICODE_STRING *path, const char *message)
 {
     void *globals = &kmdf;
-
-    asDefault();
-    memset(&kmdf, 0, sizeof(kmdf));
-    kmdf.own = 1;
-    kmdfColdStatus = WK_COLD_UNABLE;
-    kmdfPublish();
-    CHECK(kmdf.exports[4] != NULL);
-    if (!kmdf.exports[4]) {
-        kmdfColdStatus = 0;
-        return;
-    }
-    CHECK(((KMDF_BIND)kmdf.exports[4])(&kmdf, &kmdf.order, &kmdf.exports, &globals) ==
+    CHECK(((KMDF_BIND)kmdf.exports[4])(&kmdf, (void *)path, &kmdf.exports, &globals) ==
           WK_COLD_UNABLE);
     CHECK(!globals && !kmdf.loads && !kmdf.starts);
+    CHECK(strstr(kmdf.previousLog, "WKW120: KMDF WdfVersionBind returned") == kmdf.previousLog);
+    CHECK(!strcmp(kmdf.lastLog, message));
+}
 
+static void refuseDriver(const char *text, const char *message)
+{
+    WCHAR buffer[128];
+    UNICODE_STRING path;
+    kmdfUnicode(&path, buffer, text);
+    checkColdBind(&path, message);
+}
+
+static unsigned long WK_CDECL refusedLocate(unsigned long *node, const char *id, unsigned long flags)
+{
+    CHECK(!flags);
+    if (id) {
+        ++refused.IdLocates;
+        CHECK(refused.Setups > 0);
+        if (refused.LongId) {
+            CHECK(strlen(id) == 200 && strspn(id, "X") == 200);
+        } else {
+            char expected[32];
+            snprintf(expected, sizeof(expected), "TEST-DEVICE-%lu", refused.Started[refused.Setups - 1]);
+            CHECK(!strcmp(id, expected));
+        }
+        if (refused.AfterSetup == LOOKUP_FAILED) return 0x1e;
+        if (refused.AfterSetup == NODE_GONE || refused.AfterSetup == HANDLE_REUSED)
+            return REFUSED_NO_NODE;
+        *node = refused.AfterSetup == NODE_MOVED ? 5 : refused.Started[refused.Setups - 1];
+        return 0;
+    }
+    ++refused.Locates;
+    *node = 1;
+    return refused.RootRc;
+}
+
+static unsigned long refusedLink(unsigned long *out, unsigned long link, unsigned long flags)
+{
+    CHECK(!flags);
+    *out = link;
+    return link ? 0 : REFUSED_NO_NODE;
+}
+
+static unsigned long WK_CDECL refusedParent(unsigned long *out, unsigned long node, unsigned long flags)
+{
+    if (refused.ParentRc) return refused.ParentRc;
+    return refusedLink(out, refused.Nodes ? node - 1 : refusedTree[node].Parent, flags);
+}
+
+static unsigned long WK_CDECL refusedChild(unsigned long *out, unsigned long node, unsigned long flags)
+{
+    if (refused.ChildRc) return refused.ChildRc;
+    if (refused.ZeroChild) { *out = 0; return 0; }
+    return refusedLink(out, refused.Nodes ? (node < refused.Nodes ? node + 1 : 0) : refusedTree[node].Child, flags);
+}
+
+static unsigned long WK_CDECL refusedSibling(unsigned long *out, unsigned long node, unsigned long flags)
+{
+    return refused.SiblingRc ? refused.SiblingRc :
+        refusedLink(out, refused.Nodes ? 0 : refusedTree[node].Sibling, flags);
+}
+
+static unsigned long WK_CDECL refusedValue(unsigned long node, const char *subkey, const char *name,
+    unsigned long type, void *data, unsigned long *bytes, unsigned long flags)
+{
+    const REFUSED_NODE *entry;
+    size_t length;
+    CHECK(node && !subkey && !strcmp(name, "Driver") && type == 1 && !flags && *bytes == 38);
+    ++refused.Reads;
+    if (refused.Nodes && node >= sizeof(refusedTree) / sizeof(refusedTree[0])) return 0x25;
+    entry = &refusedTree[node];
+    if (entry->ReadRc) return entry->ReadRc;
+    if (!entry->Driver) return 0x25;
+    length = strlen(entry->Driver) + 1;
+    if (length + (entry->ByteDelta > 0) > *bytes) return 0x1a;
+    memcpy(data, entry->Driver, length);
+    if (entry->ByteDelta > 0) ((char *)data)[length] = 'x';
+    *bytes = length + entry->ByteDelta;
+    return 0;
+}
+
+static unsigned long WK_CDECL refusedStatus(unsigned long *status, unsigned long *problem,
+    unsigned long node, unsigned long flags)
+{
+    REFUSED_NODE *entry = &refusedTree[node];
+    CHECK(!flags);
+    ++refused.Statuses;
+    refused.LastStatusNode = node;
+    if (node == 3 && refused.ChangeDriver) entry->Driver = "Other\\0002";
+    *status = entry->Status;
+    *problem = entry->Problem;
+    return entry->StatusRc;
+}
+
+static unsigned long WK_CDECL refusedId(unsigned long node, char *id, unsigned long bytes,
+    unsigned long flags)
+{
+    unsigned reads;
+    CHECK(node < sizeof(refused.IdReads) / sizeof(refused.IdReads[0]) && bytes == 201 && !flags);
+    reads = refused.IdReads[node]++;
+    if (refused.LongId) {
+        if (bytes < 201) return 0x1a;
+        memset(id, reads ? 'x' : 'X', bytes);
+        if (!refused.UnterminatedId) id[200] = 0;
+    } else {
+        unsigned long identity = node + (reads ? refused.ReplaceId : 0);
+        if (refused.Setups && refused.AfterSetup == HANDLE_REUSED) identity = 99;
+        if (refused.Setups && refused.AfterSetup == NODE_MOVED && node == 5) identity = 3;
+        snprintf(id, bytes, reads ? "test-device-%lu" : "TEST-DEVICE-%lu", identity);
+    }
+    return refused.IdFails ? REFUSED_NO_NODE : 0;
+}
+
+static unsigned long WK_CDECL refusedSetup(unsigned long node, unsigned long flags)
+{
+    CHECK(!flags && refused.Setups < sizeof(refused.Started) / sizeof(refused.Started[0]));
+    if (refused.Setups < sizeof(refused.Started) / sizeof(refused.Started[0]))
+        refused.Started[refused.Setups] = node;
+    ++refused.Setups;
+    refused.ReadsAtSetup = refused.Reads;
+    refusedTree[node].Status = 8;
+    refusedTree[node].Problem = 0;
+    refusedTree[node].StatusRc = refused.AfterRc;
+    if (refused.AfterSetup == HANDLE_REUSED) {
+        /* The new device has even acquired the same Driver value. */
+        refusedTree[node].Status = REFUSED_HAS_PROBLEM;
+        refusedTree[node].Problem = 7;
+    } else if (refused.AfterSetup == NODE_GONE || refused.AfterSetup == NODE_MOVED) {
+        if (refused.AfterSetup == NODE_MOVED) {
+            refusedTree[5].Driver = refusedTree[node].Driver;
+            refusedTree[5].Status = 8;
+            refusedTree[5].Problem = 0;
+        }
+        refusedTree[2].Child = 0;
+    }
+    if (refused.AfterSetup == NODE_WILL_BE_REMOVED)
+        refusedTree[node].Status |= REFUSED_WILL_BE_REMOVED;
+    if (refused.AfterSetup == DRIVER_CHANGED) refusedTree[node].Driver = "Other\\0002";
+    if (refused.AfterSetup == DRIVER_UNREADABLE) refusedTree[node].ReadRc = 2;
+    if (refused.MoveAndBind && refused.Setups == 1) {
+        refusedTree[4].Driver = NULL;
+        refusedTree[5].Driver = "Other\\0001";
+        /* A bind during Setup still fails if its context cannot use IFSMgr. */
+        kmdfColdStatus = WK_COLD_UNABLE;
+        refuseDriver(REFUSED_PATH "Third\\0001", "WKW120: KMDF refusal table closed third\\0001");
+        kmdfColdStatus = WK_COLD_USE_PELDR;
+    }
+    return refused.SetupRc;
+}
+
+static const WKW120_CM refusedCm = {
+    refusedLocate, refusedParent, refusedChild, refusedSibling,
+    refusedValue, refusedStatus, refusedSetup, refusedId
+};
+
+static void kmdfRefusedBoot(int noColdContext)
+{
+    static const REFUSED_NODE tree[] = {
+        {0},
+        { .Child = 2 },
+        { "Usb\\00012", 3, 4, 1, REFUSED_HAS_PROBLEM, 2, 0, 0, 0 },
+        { "USB\\0001", 0, 0, 2, REFUSED_HAS_PROBLEM, 2, 0, 0, 0 },
+        { "Other\\0001", 0, 5, 1, REFUSED_HAS_PROBLEM, 2, 0, 0, 0 },
+        { "Us\\0001", 0, 6, 1, REFUSED_HAS_PROBLEM, 2, 0, 0, 0 },
+        { "Third\\0001", 0, 0, 1, REFUSED_HAS_PROBLEM, 2, 0, 0, 0 },
+    };
+    wkKmdfTestReset();
+    memset(&kmdf, 0, sizeof(kmdf));
+    memset(&refused, 0, sizeof(refused));
+    memset(refusedTree, 0, sizeof(refusedTree));
+    memcpy(refusedTree, tree, sizeof(tree));
+    kmdf.own = 1;
+    kmdf.noColdContext = noColdContext;
+    kmdfColdStatus = WK_COLD_UNABLE;
+    kmdfPublish();
+    kmdfColdCalls = 0;
+}
+
+static void kmdfRefusedPaths(void)
+{
+    static const char *const invalid[] = {
+        "", "X" REFUSED_PATH "Usb\\0001", "\\Registry\\User\\" REFUSED_PATH "Usb\\0001",
+        "System\\ControlSet001\\Services\\Class\\Usb\\0001",
+        REFUSED_PATH "\\0001", REFUSED_PATH REFUSED_CLASS32 "x\\0001",
+        REFUSED_PATH "Usb\\000", REFUSED_PATH "Usb\\00001", REFUSED_PATH "Usb\\000A",
+        REFUSED_PATH "Usb\\0001\\", REFUSED_PATH "Usb\\Other\\0001",
+        REFUSED_PATH "U\tb\\0001", REFUSED_PATH "U\177b\\0001", REFUSED_PATH "U\200b\\0001",
+        REFUSED_PATH "Usb"
+    };
+    static const char invalidLog[] = "WKW120: KMDF refusal has no valid driver key";
+    WCHAR buffer[128];
+    UNICODE_STRING path;
+    unsigned i, logs;
+
+    kmdfRefusedBoot(0);
+    for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) refuseDriver(invalid[i], invalidLog);
+    checkColdBind(NULL, invalidLog);
+    kmdfUnicode(&path, buffer, REFUSED_PATH "Usb\\0001");
+    ++path.Length;
+    checkColdBind(&path, invalidLog);
+    --path.Length;
+    path.MaximumLength = path.Length - 2;
+    checkColdBind(&path, invalidLog);
+    path.MaximumLength = path.Length;
+    buffer[sizeof(REFUSED_PATH)] = 0;
+    checkColdBind(&path, invalidLog);
+    path.Buffer = NULL;
+    checkColdBind(&path, invalidLog);
+
+    /* A delegated bind, a loader start and its cached result can all
+     * return the gate's status without recording a refusal. */
+    kmdfUnicode(&path, buffer, REFUSED_PATH "USB\\0001");
+    for (i = 0; i < 2; ++i) {
+        void *globals = NULL;
+        kmdfRefusedBoot(0);
+        kmdf.bindPath = &path;
+        kmdf.bindStatus = WK_COLD_UNABLE;
+        if (i) kmdf.entryStatus = WK_COLD_UNABLE;
+        kmdfColdStatus = WK_COLD_USE_PELDR;
+        CHECK(((KMDF_BIND)kmdf.exports[4])(&kmdf, &path, &kmdf.exports, &globals) == WK_COLD_UNABLE);
+        CHECK(globals == (i ? NULL : (void *)&kmdf.exports));
+        if (i)
+            CHECK(((KMDF_BIND)kmdf.exports[4])(&kmdf, &path, &kmdf.exports, &globals) == WK_COLD_UNABLE);
+        CHECK(kmdf.loads == 1 && kmdf.starts == 1 && kmdf.exportCalls == !i);
+        kmdfColdCalls = 0;
+        logs = kmdf.logCalls;
+        WkW120KmdfStartRefused(&refusedCm, 1);
+        CHECK(!refused.Locates && !kmdfColdCalls && (unsigned)kmdf.logCalls == logs);
+    }
+
+    kmdfRefusedBoot(0);
+    WkW120KmdfStartRefused(&refusedCm, 1);
+    refuseDriver(REFUSED_PATH "Usb\\0001", "WKW120: KMDF refusal table closed usb\\0001");
     kmdfColdStatus = WK_COLD_USE_PELDR;
-    CHECK(kmdfCallBind() == 44 && kmdf.loads == 1 && kmdf.starts == 1);
+    WkW120KmdfStartRefused(&refusedCm, 1);
+    CHECK(!refused.Locates && !refused.Setups);
+
+    kmdfRefusedBoot(0);
+    refuseDriver("\\rEgIsTrY\\mAcHiNe\\sYsTeM\\cUrReNtCoNtRoLsEt\\sErViCeS\\cLaSs\\"
+                 REFUSED_CLASS32 "\\0000",
+                 "WKW120: KMDF refusal recorded abcdefghijklmnopqrstuvwxyz012345\\0000");
+    refuseDriver(REFUSED_PATH REFUSED_CLASS32 "\\0000",
+                 "WKW120: KMDF refusal already recorded abcdefghijklmnopqrstuvwxyz012345\\0000");
+    for (i = 1; i <= 16; ++i) {
+        char input[96], message[80];
+        snprintf(input, sizeof(input), REFUSED_PATH "X\\%04u", i);
+        snprintf(message, sizeof(message), "WKW120: KMDF refusal %s x\\%04u",
+                 i < 16 ? "recorded" : "table full", i);
+        refuseDriver(input, message);
+    }
+    kmdfColdStatus = WK_COLD_USE_PELDR;
+    WkW120KmdfStartRefused(&refusedCm, 1);
+    CHECK(refused.Locates == 16 && !refused.Setups);
+}
+
+static void kmdfRefusedPass(void)
+{
+    unsigned i;
+    static const struct {
+        unsigned long Status, Problem, StatusRc;
+        const char *Log;
+    } skipped[] = {
+        { 0, 2, 0, "status 0x00000000 problem 2" },
+        { REFUSED_HAS_PROBLEM, 3, 0, "status 0x00000400 problem 3" },
+        { REFUSED_HAS_PROBLEM | 8, 2, 0, "status 0x00000408 problem 2" },
+        { REFUSED_HAS_PROBLEM | 0x40000, 2, 0, "status 0x00040400 problem 2" },
+        { REFUSED_HAS_PROBLEM, 2, REFUSED_NO_NODE, "status failed for usb\\0001 13" },
+    };
+    enum {
+        SUCCESS, SWITCH_OFF, UNREADY, NO_CONTEXT, NO_MATCH, TWO_MATCHES, WRONG_TYPE, SHORT_VALUE, BUFFER_SMALL,
+        LONG_VALUE, UNKNOWN_PROBLEM, UNKNOWN_ROOT, UNKNOWN_STATUS, CHANGED_DRIVER,
+        ROOT_GONE, CHILD_ERROR, SIBLING_ERROR, PARENT_GONE, WRONG_CHILD_PARENT, WRONG_SIBLING_PARENT,
+        ZERO_LINK, LIMIT_OK, OVER_LIMIT, ID_UNREADABLE, ID_REPLACED, ID_MAX_LENGTH, ID_NO_NUL,
+        SETUP_FAILED, STATUS_LOST, SEVERAL_KEYS, BOTH_KEYS
+    };
+    static const char *const outcomes[] = {
+        "retry returned 0x00000000, status 0x00000008 problem 0 for usb\\0001",
+        "retry switched off", "retry IFSMgr not ready", "retry IFSMgr not ready",
+        "retry found no node for usb\\0001",
+        "retry found two nodes for usb\\0001", "retry found no node for usb\\0001",
+        "retry found no node for usb\\0001", "retry found no node for usb\\0001",
+        "retry found no node for usb\\0001",
+        "retry Driver unreadable at problem 2 for usb\\0001",
+        "retry returned 0x00000000, status 0x00000008 problem 0 for usb\\0001",
+        "retry Driver and status unreadable for usb\\0001 2",
+        "retry Driver changed or unreadable for usb\\0001",
+        "retry found no node for usb\\0001", "retry tree invalid for usb\\0001 14", "retry tree invalid for usb\\0001 14",
+        "retry tree invalid for usb\\0001 13", "retry tree invalid for usb\\0001 0",
+        "retry tree invalid for usb\\0001 0", "retry tree invalid for usb\\0001 0",
+        "retry returned 0x00000000, status 0x00000008 problem 0 for usb\\0001",
+        "retry tree limit for usb\\0001 4097",
+        "retry device ID unreadable for usb\\0001",
+        "retry device ID changed or unreadable for usb\\0001",
+        "retry returned 0x00000000, status 0x00000008 problem 0 for usb\\0001",
+        "retry device ID unreadable for usb\\0001",
+        "retry returned 0x0000000D, status 0x00000008 problem 0 for usb\\0001",
+        "retry returned 0x00000000, status read failed 0x0000000D for usb\\0001",
+        "retry device ID changed or unreadable for other\\0001",
+        "retry returned 0x00000000, status 0x00000008 problem 0 for other\\0001",
+    };
+
+    for (i = SUCCESS; i <= BOTH_KEYS; ++i) {
+        unsigned expected = i == BOTH_KEYS ? 2 :
+            (i == SUCCESS || i == SETUP_FAILED || i == STATUS_LOST ||
+             i == UNKNOWN_ROOT || i == LIMIT_OK || i == ID_MAX_LENGTH || i == SEVERAL_KEYS);
+        unsigned statuses = 2 * expected + (i == UNKNOWN_PROBLEM || i == UNKNOWN_STATUS ||
+            i == CHANGED_DRIVER) + 2 * (i == UNKNOWN_ROOT);
+        unsigned walks = i != SUCCESS && i <= NO_CONTEXT ? 0 : 1;
+        if (i == SEVERAL_KEYS || i == BOTH_KEYS) walks = 4;
+        else if (expected || i == CHANGED_DRIVER || i == ID_REPLACED) walks = 2;
+        kmdfRefusedBoot(i == NO_CONTEXT);
+        refuseDriver(REFUSED_PATH "Usb\\0001", "WKW120: KMDF refusal recorded usb\\0001");
+        switch (i) {
+        case NO_MATCH: refusedTree[3].Driver = NULL; break;
+        case TWO_MATCHES: refusedTree[5].Driver = "USB\\0001"; break;
+        case WRONG_TYPE: refusedTree[3].ReadRc = 0x26; break;
+        case BUFFER_SMALL: refusedTree[3].ReadRc = 0x1a; break;
+        case SHORT_VALUE: refusedTree[3].ByteDelta = -1; break;
+        case LONG_VALUE: refusedTree[3].ByteDelta = 1; break;
+        case UNKNOWN_PROBLEM: refusedTree[5].ReadRc = 2; break;
+        case UNKNOWN_ROOT: refusedTree[1].ReadRc = 2; break;
+        case UNKNOWN_STATUS:
+            refusedTree[5].ReadRc = 2;
+            refusedTree[5].Problem = 3;
+            refusedTree[5].StatusRc = 2;
+            break;
+        case CHANGED_DRIVER: refused.ChangeDriver = 1; break;
+        case ROOT_GONE: refused.RootRc = REFUSED_NO_NODE; break;
+        case CHILD_ERROR: refused.ChildRc = 14; break;
+        case SIBLING_ERROR: refused.SiblingRc = 14; break;
+        case PARENT_GONE: refused.ParentRc = REFUSED_NO_NODE; break;
+        case WRONG_CHILD_PARENT: refusedTree[3].Parent = 1; break;
+        case WRONG_SIBLING_PARENT: refusedTree[4].Parent = 2; break;
+        case ZERO_LINK: refused.ZeroChild = 1; break;
+        case LIMIT_OK: refused.Nodes = 4096; break;
+        case OVER_LIMIT: refused.Nodes = 4097; break;
+        case ID_UNREADABLE: refused.IdFails = 1; break;
+        case ID_REPLACED: refused.ReplaceId = 1; break;
+        case ID_MAX_LENGTH: refused.LongId = 1; break;
+        case ID_NO_NUL: refused.LongId = refused.UnterminatedId = 1; break;
+        case SETUP_FAILED: refused.SetupRc = REFUSED_NO_NODE; break;
+        case STATUS_LOST: refused.AfterRc = REFUSED_NO_NODE; break;
+        case SEVERAL_KEYS:
+        case BOTH_KEYS:
+            refuseDriver(REFUSED_PATH "USB\\0001", "WKW120: KMDF refusal already recorded usb\\0001");
+            refuseDriver(REFUSED_PATH "Other\\0001", "WKW120: KMDF refusal recorded other\\0001");
+            refused.MoveAndBind = i == SEVERAL_KEYS;
+            break;
+        }
+        kmdfColdStatus = i == UNREADY ? WK_COLD_UNABLE : WK_COLD_USE_PELDR;
+        kmdfColdCalls = 0;
+        WkW120KmdfStartRefused(&refusedCm, i != SWITCH_OFF);
+        CHECK(strstr(kmdf.lastLog, "WKW120: KMDF ") == kmdf.lastLog &&
+              !strcmp(kmdf.lastLog + sizeof("WKW120: KMDF ") - 1, outcomes[i]));
+        CHECK(refused.Statuses == statuses && refused.Setups == expected);
+        if (expected) CHECK(refused.Started[0] == 3);
+        if (expected == 2) CHECK(refused.Started[1] == 4);
+        if (i == SUCCESS)
+            CHECK(!strcmp(kmdf.previousLog, "WKW120: KMDF retrying status 0x00000400 problem 2 for usb\\0001"));
+        CHECK(refused.Locates == walks && refused.IdLocates == expected);
+        CHECK(kmdfColdCalls == (i == SWITCH_OFF || i == NO_CONTEXT ? 0u : i == SEVERAL_KEYS ? 2u : 1u));
+        if (i == LIMIT_OK) {
+            CHECK(refused.ReadsAtSetup == 2 * 4096 + 1);
+            CHECK(refused.Reads == refused.ReadsAtSetup + 1);
+        }
+        if (i == OVER_LIMIT) CHECK(refused.Reads == 4096);
+        if (i == ID_UNREADABLE || i == ID_NO_NUL) CHECK(refused.IdReads[3] == 1);
+        if (i == ID_MAX_LENGTH) CHECK(refused.IdReads[3] == 2);
+        if (i == SEVERAL_KEYS) CHECK(refused.IdReads[4] == 1 && refused.IdReads[5] == 1);
+        WkW120KmdfStartRefused(&refusedCm, 1);
+        CHECK(refused.Setups == expected && refused.Statuses == statuses);
+    }
+    for (i = 0; i < sizeof(skipped) / sizeof(skipped[0]); ++i) {
+        kmdfRefusedBoot(0);
+        refuseDriver(REFUSED_PATH "Usb\\0001", "WKW120: KMDF refusal recorded usb\\0001");
+        refusedTree[3].Status = skipped[i].Status;
+        refusedTree[3].Problem = skipped[i].Problem;
+        refusedTree[3].StatusRc = skipped[i].StatusRc;
+        kmdfColdStatus = WK_COLD_USE_PELDR;
+        WkW120KmdfStartRefused(&refusedCm, 1);
+        CHECK(refused.Statuses == 1 && !refused.Setups && strstr(kmdf.lastLog, skipped[i].Log));
+    }
+    wkKmdfTestReset();
+    kmdfColdStatus = 0;
+}
+
+static void kmdfRefusedAfterSetup(void)
+{
+    static const struct {
+        enum refused_after_setup After;
+        unsigned long StatusNode;
+        unsigned DriverReads;
+        const char *Result;
+    } cases[] = {
+        { NODE_WILL_BE_REMOVED, 3, 1, "status 0x00040008 problem 0 for usb\\0001" },
+        { NODE_STAYS, 3, 1, "status 0x00000008 problem 0 for usb\\0001" },
+        { HANDLE_REUSED, 0, 0, "node gone for slot 0" },
+        { NODE_GONE, 0, 0, "node gone for slot 0" },
+        { NODE_MOVED, 5, 1, "status 0x00000008 problem 0 for usb\\0001" },
+        { LOOKUP_FAILED, 0, 0, "node lookup failed 0x0000001E for slot 0" },
+        { DRIVER_CHANGED, 0, 1, "Driver changed or unreadable for slot 0" },
+        { DRIVER_UNREADABLE, 0, 1, "Driver changed or unreadable for slot 0" },
+    };
+    unsigned i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char line[112];
+        kmdfRefusedBoot(0);
+        refused.AfterSetup = cases[i].After;
+        refuseDriver(REFUSED_PATH "Usb\\0001", "WKW120: KMDF refusal recorded usb\\0001");
+        kmdfColdStatus = WK_COLD_USE_PELDR;
+        WkW120KmdfStartRefused(&refusedCm, 1);
+        CHECK(refused.Setups == 1 && refused.Started[0] == 3);
+        CHECK(refused.Locates == 2 && refused.IdLocates == 1);
+        CHECK(refused.Reads == refused.ReadsAtSetup + cases[i].DriverReads);
+        CHECK(refused.Statuses == (cases[i].StatusNode ? 2u : 1u));
+        CHECK(refused.LastStatusNode == (cases[i].StatusNode ? cases[i].StatusNode : 3));
+        snprintf(line, sizeof(line), "WKW120: KMDF retry returned 0x00000000, %s", cases[i].Result);
+        CHECK(!strcmp(kmdf.lastLog, line));
+    }
+    wkKmdfTestReset();
     kmdfColdStatus = 0;
 }
 
@@ -9004,7 +9442,10 @@ int main(int argc, char **argv)
     as2000();
     ownedQueueFamily();
     testMdl2k();
-    kmdfColdContract();
+    asDefault();
+    kmdfRefusedPaths();
+    kmdfRefusedPass();
+    kmdfRefusedAfterSetup();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.SYS checks\n", checks);
     return 0;

@@ -6,13 +6,13 @@ Moved from README.md, where it was the section "Install". Wording approval is re
 
 ## Install
 
-This guide covers the RDC WinWDM v1.4 kit. See the [release notes](release-notes.md#release-14).
+This guide covers the RDC WinWDM v1.5 kit. See the [release notes](release-notes.md#release-15).
 
 Unzip the whole `rdc-winwdm-<version>.zip` package and run `SETUP.EXE` at the top. The starter detects the running Windows, starts the matching installer listed below and passes through its switches. Windows 3.x cannot run Setup. On systems beyond those listed, the starter says so and exits.
 
 To take only the installer for your Windows, copy its whole level folder, including subfolders, and run that folder's Setup directly. On NT 4.0, copy all of `nt3-4\` and run `nt3-4\nt4\SETUP.EXE` for Explorer.
 
-Setup performs maintenance only on a kit of the same version. To replace v1.2 or v1.3, see [Moving from v1.3](#moving-from-v13).
+Setup performs maintenance only on a kit of the same version. To replace v1.2, v1.3 or v1.4, see [Moving from an earlier kit](#moving-from-an-earlier-kit).
 
 Setup uses the **RDC WinWDM** group in the user's Start menu on Windows 95, 98 and Me and in the All Users Start menu on NT 4.0 and later systems with Explorer. The Program Manager installer uses a Program Manager group. Setup creates no desktop shortcuts and leaves any earlier kit shortcut as it is. See [The package](package.md) for folder contents and [releases](../../releases/) for what each release held.
 
@@ -130,9 +130,9 @@ Run the same version of your level Setup again. The **Reported levels** page mar
 
 On NT 3.x, use HOSTCTL to change the levels of an existing WDMHOST service. On Windows 2000, XP and Server 2003, [release each adopted WDM driver](#the-approximate-wdm-option-on-windows-2000) before removing its loader stubs. Choose the native WDM level in Setup to remove the optional WDM services.
 
-## Moving from v1.3
+## Moving from an earlier kit
 
-v1.4 Setup refuses to install over v1.2 or v1.3 before it makes changes, including in silent mode, and exits with code 2. In an interactive run it says:
+v1.5 Setup refuses to install over v1.2, v1.3 or v1.4 before it makes changes, including in silent mode, and exits with code 2. In an interactive run it says:
 
 > Setup could not identify this as a supported installation of RDC WinWDM. Use its original uninstaller before running Setup again.
 
@@ -141,9 +141,9 @@ On XP and Server 2003, a leftover v1.3 NDIS 6.20 child uninstall record (`WdmKit
 1. Remove the earlier kit with its own uninstaller. Use **Add or Remove Programs**, or its **Uninstall** item in Program Manager on NT 3.x. The v1.3 uninstaller removes its NDIS layers, the supplicant and the WPA and NDIS 6.20 child with the kit.
 2. Restart Windows.
 3. On Windows XP or Server 2003 x86, if the v1.3 uninstaller said it kept the native KMDF framework, remove the devices that use it and finish removing the framework (the `WkWdf01000` service and its files).
-4. Install v1.4.
+4. Install v1.5.
 
-If rdc-usb-windows was installed, run its installer again after installing v1.4. On Windows 95, the v1.3 uninstaller leaves the device records but removes their loader. The devices have no loader until v1.4 Setup puts it back. On NT 3.1 to 4.0, the v1.3 uninstaller removes the WDMHOST service if the kit registered it, which can also remove the hosted driver keys. It also removes the wave and MIDI registrations. Running the rdc-usb-windows installer again writes its driver keys back. From `nt3-4\host\`, run `HOSTCTL wave install` and `HOSTCTL midi install` again for any of those registrations you used.
+If rdc-usb-windows was installed, run its installer again after installing v1.5. On Windows 95, the v1.3 uninstaller leaves the device records but removes their loader. The devices have no loader until v1.5 Setup puts it back. On NT 3.1 to 4.0, the v1.3 uninstaller removes the WDMHOST service if the kit registered it, which can also remove the hosted driver keys. It also removes the wave and MIDI registrations. Running the rdc-usb-windows installer again writes its driver keys back. From `nt3-4\host\`, run `HOSTCTL wave install` and `HOSTCTL midi install` again for any of those registrations you used.
 
 If you need network adapters, keep v1.3 or use drivers for your system's own NDIS. On systems with native WDM, Setup can still adopt the pre-v1.2 kit installed in the default WINWDM folder if its uninstall record has no version.
 

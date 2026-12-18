@@ -4,6 +4,24 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording approval for the earlier text is recorded in roadmap question 566.
 
+## Release 1.5
+
+### WDM on Windows 95
+
+- **On Windows 95, WDM drivers of PCI devices behind a PCI-to-PCI bridge get the device's configuration space.** Windows 95 names such a device by its path through the bridges, not by its bus, device and function, and v1.4 treated it as not PCI: the driver's configuration reads and writes failed, and the device's memory decoding and bus mastering were not turned on when it started. This stopped rdc-usb-windows' USB4 connection manager and its USB 3 controller driver on a Thunderbolt 3 controller. rdc-winwdm now follows the bridges to the device and serves it as it serves a device on the first PCI bus. See [issue 0032](../issues/0032-w95-pci-behind-bridge-not-pci.md).
+
+### INF Converter
+
+- **The 98, 98 SE and Me targets check `usbd.sys`, `ks.sys`, `portcls.sys`, `stream.sys` and the HID class modules against what each edition exports.** Before, every import of those modules was listed under Missing functions and the run exited 1, even for drivers that load natively, such as Microsoft's USB mass storage driver for 98 SE and FTDI's 98 serial drivers. The editions differ (`USBD_ParseConfigurationDescriptorEx` is exported by Me only, and 98 SE exports `USBD_RegisterHcFilter` only in its decorated form), and each now has its own list. User-mode DLL imports are still reported as not checked. See [issue 0031](../issues/0031-converter-98-family-pe-exports.md).
+
+### KMDF on Windows 98 Second Edition and Me
+
+- **A KMDF driver whose device is present when Windows starts now runs.** Windows starts such a driver before its file system is ready, so the framework refuses it and the device stopped with code 2. rdc-winwdm now asks Windows to start the device once more when Windows has finished starting (design record 0175). A USB device left plugged in at power-on may still need unplugging and plugging in again after the desktop appears. `KITCHK /STARTREFUSED=0` turns the retry off; see `docs/using/kmdf-98-own-route.md`.
+
+### Moving from v1.4
+
+- Setup refuses an installed v1.4: remove it with its own uninstaller, restart, then install v1.5.
+
 ## Release 1.4
 
 ### Package and setup
@@ -21,7 +39,7 @@ These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording ap
 
 ### Moving from v1.3
 
-- Setup refuses v1.2 and v1.3 installations, including a v1.3 XP or Server 2003 NDIS 6.20 child record left behind, with exit code 2. Remove the earlier kit with its own uninstaller, restart, and install v1.4. See [Moving from v1.3](install.md#moving-from-v13) for the child entry, native KMDF removal and restoring an installed rdc-usb-windows configuration.
+- Setup refuses v1.2 and v1.3 installations, including a v1.3 XP or Server 2003 NDIS 6.20 child record left behind, with exit code 2. Remove the earlier kit with its own uninstaller, restart, and install v1.4. See [Moving from an earlier kit](install.md#moving-from-an-earlier-kit) for the child entry, native KMDF removal and restoring an installed rdc-usb-windows configuration.
 - On XP x64 or Server 2003 x64, run the v1.3 uninstaller and restart Windows. Repeat if needed until the uninstaller reports that it removed the KMDF framework. Then install v1.4.
 
 ## Release 1.3 scope

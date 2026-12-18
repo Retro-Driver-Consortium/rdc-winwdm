@@ -121,5 +121,80 @@ class KernelCatalogTests(unittest.TestCase):
                         self.assertNotEqual(self.rows[HAL, name][self.profiles.index(profile)], "W")
 
 
+class Exports9xTests(unittest.TestCase):
+    """The PE modules of the 98 family are catalogued from each edition's export list."""
+
+    EDITIONS = (("w98fe", "w98"), ("w98se", "w98se"), ("me", "me"))
+    # Their lists are not export directories of PE modules: VxD name strings and the
+    # module-qualified kernel and HAL catalogs, which other cells override.
+    NOT_PE = {"ndis", "ntkern", "ntoskrnl", "hal"}
+
+    def setUp(self):
+        header = read("qa/infconv/drvnames.h")
+        self.profiles = re.search(r"/\* Columns: ([^\n.]+)\.", header)[1].split()
+        self.masks = {name: int(mask, 16) for name, mask in
+                      re.findall(r'\{ "([^"]+)", 0x([0-9a-f]+) \}', table(header, "InfNameModules"))}
+        modules = list(self.masks)
+        self.rows = {}
+        for module, name, codes in re.findall(r'\{ (\d+), "([^"]+)", "([A-Z-]+)" \}',
+                                              table(header, "InfNameRows")):
+            self.rows[modules[int(module)], name] = codes
+
+    def lists(self):
+        found = 0
+        for folder, profile in self.EDITIONS:
+            for path in sorted((SRC.parent / "scripts/imports/systems" / folder).glob("*.exp")):
+                if path.stem not in self.NOT_PE:
+                    found += 1
+                    yield folder, profile, path.stem + ".sys", path.read_text(encoding="ascii").split()
+        self.assertGreaterEqual(found, 30)
+
+    def test_every_9x_entry_is_in_its_editions_list(self):
+        for folder, profile, module, names in self.lists():
+            column = self.profiles.index(profile)
+            with self.subTest(system=folder, module=module):
+                self.assertEqual(names, sorted(set(names)))
+                self.assertTrue(self.masks[module] & 1 << column)
+                native = {name for (mod, name), codes in self.rows.items()
+                          if mod == module and codes[column] == "N"}
+                self.assertEqual(native, set(names))
+
+    def test_a_module_an_edition_does_not_ship_is_checked_as_missing(self):
+        # An empty list marks the module as covered with nothing exported, so every
+        # name reads M (classify in infconv_core.c) and not '-' (not checked).
+        absent = {("w98fe", "drmk.sys"), ("w98fe", "usbcamd2.sys"), ("w98fe", "wmilib.sys"),
+                  ("w98fe", "dbclass.sys"), ("w98se", "drmk.sys"), ("w98se", "usbcamd2.sys")}
+        seen = set()
+        for folder, profile, module, names in self.lists():
+            column = self.profiles.index(profile)
+            shipped = [(m, n) for (m, n), codes in self.rows.items() if m == module and codes[column] == "N"]
+            if names:
+                continue
+            seen.add((folder, module))
+            with self.subTest(system=folder, module=module):
+                self.assertTrue(self.masks[module] & 1 << column)
+                self.assertEqual(shipped, [])
+        self.assertEqual(seen, absent)
+        # Every module has a list, or an empty one, for each of the three editions.
+        for module in {m for _, _, m, _ in self.lists()}:
+            for _, profile in self.EDITIONS:
+                self.assertTrue(self.masks[module] & 1 << self.profiles.index(profile), (module, profile))
+
+    def test_editions_differ_where_the_modules_differ(self):
+        sets = {folder: set(names) for folder, _, module, names in self.lists() if module == "usbd.sys"}
+        self.assertEqual({folder: len(names) for folder, names in sets.items()},
+                         {"w98fe": 29, "w98se": 30, "me": 33})
+        plain = "USBD_ParseConfigurationDescriptorEx"
+        self.assertEqual([folder for folder, names in sets.items() if plain in names], ["me"])
+        for name in ("_USBD_CreateConfigurationRequestEx@8", "_USBD_ParseConfigurationDescriptorEx@28",
+                     "_USBD_ParseDescriptors@16"):
+            for names in sets.values():
+                self.assertIn(name, names)
+        hc = [folder for folder, names in sets.items() if "USBD_RegisterHcFilter" in names]
+        self.assertEqual(hc, ["w98fe", "me"])
+        self.assertEqual([folder for folder, names in sets.items() if "_USBD_RegisterHcFilter@8" in names],
+                         ["w98se"])
+
+
 if __name__ == "__main__":
     unittest.main(argv=sys.argv[:1])

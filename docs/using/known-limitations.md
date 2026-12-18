@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The [release notes](release-notes.md#release-14) describe what changed in v1.4.
+The [release notes](release-notes.md#release-15) describe what changed in v1.5.
 
 - **Compatibility:** full WDM 6.0 compatibility remains open. Which DDIs and external drivers work depends on the implemented services (see [Approximate APIs](approximate-apis.md)).
 - **Optional class modules** (`PORTCLS.SYS` and `KS.SYS` in `nt3-4\audio\` on native NT). These remain open:

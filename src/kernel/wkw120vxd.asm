@@ -96,6 +96,7 @@ control:
     jne .kernel32_message
     pushfd
     pushad
+    cld
     call _WkW120VxdInitComplete
     popad
     popfd
@@ -405,6 +406,10 @@ WKW120_VXDCALL _WkW120CmParent, 00330003h, 3
 WKW120_VXDCALL _WkW120CmChild, 00330004h, 3
 WKW120_VXDCALL _WkW120CmSibling, 00330005h, 3
 WKW120_VXDCALL _WkW120CmId, 00330007h, 4
+; The Init_Complete retry (Windows 98 DDK CONFIGMG.H).
+WKW120_VXDCALL _WkW120CmSetup, 00330034h, 2
+WKW120_VXDCALL _WkW120CmStatus, 00330036h, 4
+WKW120_VXDCALL _WkW120CmReadValue, 0033003Eh, 7
 
 
 ; ------------------------------------------------------------ VMM
