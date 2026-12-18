@@ -32,7 +32,7 @@ Roadmap question 566 records wording approval for those sentences.
 
 ## What is WINWDM's own
 
-Everything under `src` but what the next sections name, the artwork under `src/resources` (drawn by `src/resources/art.py`), and the built files of a release (its kit, tracked in `releases/rdc-winwdm-<version>/` and recorded in `releases/`) as far as they are built from it. `README.md` calls this "Original WINWDM source and artwork". The checks under `scripts` (`check-text.py`, `check-lists.py`, `check-imports.py`) and the import lists of `scripts/imports` are written new for this repository; `check-imports.py` follows the approach of rdc-usb-windows' `scripts/check-imports.ps1`, read, with no code copied (its opening comment). The lists hold names an image imports, and, for the VMM images, VxD device ids and service numbers, facts of the kits `docs/references/README.md` names, taken as `src/kernel/*.asm` calls them.
+Everything under `src` but what the next sections name, the artwork under `src/resources` (drawn by `src/resources/art.py`), and the built files of a release (its kit, tracked in `releases/rdc-winwdm-<version>/` and recorded in `releases/`) as far as they are built from it. `README.md` calls this "Original WINWDM source and artwork". The checks under `scripts` (`check-text.py`, `check-lists.py`, `check-imports.py`) and the import lists of `scripts/imports` are written new for this repository; `check-imports.py` follows the approach of rdc-usb-windows' `scripts/check-imports.ps1`, read, with no code copied (its opening comment). The lists of `scripts/imports/*.allow` hold names an image imports (the export lists under `scripts/imports/systems` are read from Microsoft binaries and described under "Export lists read from Microsoft binaries" below), and, for the VMM images, VxD device ids and service numbers, facts of the kits `docs/references/README.md` names, taken as `src/kernel/*.asm` calls them.
 
 ## Third-party notices (`licenses/`)
 
@@ -189,6 +189,10 @@ The USB hardware ID 046D:094C is from the same commit's
 free/video/uvc98/w2k/UVCM2.INF and the simulator's defaults. The Windows 2000
 DDK's inc/ksmedia.h supplies the KS_FRAME_INFO layout used by STRMTEST.
 The test artifacts do not enter the installer or release archive.
+
+## Export lists read from Microsoft binaries
+
+The `.exp` files of the 98 family's PE modules under `scripts/imports/systems` (`usbd.sys`, `ks.sys`, `portcls.sys`, `stream.sys` and the HID class modules of `w98fe`, `w98se` and `me`) are, where nonempty, read from the editions' retail or OEM installation CDs as test and catalogue inputs; the empty list of a module an edition lacks records only that absence. What is kept is the module names and the exported symbol names, as facts. `scripts/imports/systems/README.md` gives the media, the extraction steps, and the size and SHA-256 of the extracted PE binaries its table lists; see it for the source notes it provides for the other lists. Nothing from the binaries is tracked: no image, no code, no data beyond the names. `src/installer/mkdrvnames.py` turns selected lists, among them those of the 98 family's PE modules, into the INF converter's name table.
 
 ## AVStream
 

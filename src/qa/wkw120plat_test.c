@@ -314,8 +314,11 @@ static int loads, loadExs, frees;
 static long loadAnswer, loadExAnswer, addAnswer;
 static int checkThreadDeviceInit;
 static int adds, bridgeEnabled, keepTable, haveEntry, supplementOpens, avsLookups, deviceInitTest;
-enum KMDF_LOG_CASE { KMDF_INACTIVE, KMDF_LOAD_FAIL, KMDF_ENTRY_FAIL, KMDF_IMAGE_FAIL, KMDF_IMAGE_OK };
+enum KMDF_LOG_CASE { KMDF_INACTIVE, KMDF_LOAD_FAIL, KMDF_ENTRY_FAIL, KMDF_IMAGE_FAIL, KMDF_IMAGE_OK,
+                     KMDF_REFUSED };
 static enum KMDF_LOG_CASE kmdfLogCase;
+typedef long (WKW120_STDCALL *KMDF_TEST_BIND)(void *, void *, void *, void **);
+static KMDF_TEST_BIND kmdfRefusedBind;
 
 static const char *workingDetector, *nativeVersion;
 static void *nativeQueueSlot;
@@ -354,6 +357,7 @@ enum { TEST_SUPPLEMENT = 1, TEST_NTKERN = 20, TEST_HAL = 21 };
 static int nativeNamespaces, nativeKernel, nativeHal;
 static unsigned lookupSet;
 static int cmPresent;
+static unsigned cmRetryIdReads;
 static WK_XP_CM_SOURCE cmSource;
 
 static void WKW120_STDCALL setCmBus(WK_XP_CM_SOURCE source) { cmSource = source; }
@@ -368,9 +372,10 @@ unsigned long WK_CDECL WkW120CmLocate(unsigned long *node, const char *name, uns
 
 unsigned long WK_CDECL WkW120CmId(unsigned long node, char *id, unsigned long bytes, unsigned long flags)
 {
-    static const char text[] = "ROOT\\*PNP0A03\\0000";
-    CHECK(node == 1 && bytes >= sizeof(text) && !flags);
-    memcpy(id, text, sizeof(text));
+    const char *text = "ROOT\\*PNP0A03\\0000";
+    if (cmRetryIdReads) text = cmRetryIdReads++ == 1 ? "PRIVATE-OLD-ID" : "PRIVATE-NEW-ID";
+    CHECK(node == 1 && bytes > strlen(text) && !flags);
+    strcpy(id, text);
     return 0;
 }
 
@@ -391,6 +396,32 @@ unsigned long WK_CDECL WkW120CmSibling(unsigned long *out, unsigned long node, u
 unsigned long WK_CDECL WkW120CmParent(unsigned long *out, unsigned long node, unsigned long flags)
 {
     (void)out; (void)node; (void)flags;
+    CHECK(0);
+    return 0x0d;
+}
+
+unsigned long WK_CDECL WkW120CmReadValue(unsigned long node, const char *subkey, const char *name,
+    unsigned long type, void *data, unsigned long *bytes, unsigned long flags)
+{
+    static const char driver[] = "USB\\1234";
+    CHECK(cmRetryIdReads && node == 1 && !subkey && !strcmp(name, "Driver") &&
+          type == 1 && *bytes >= sizeof(driver) && !flags);
+    memcpy(data, driver, sizeof(driver));
+    *bytes = sizeof(driver);
+    return 0;
+}
+
+unsigned long WK_CDECL WkW120CmStatus(unsigned long *status, unsigned long *problem,
+    unsigned long node, unsigned long flags)
+{
+    (void)status; (void)problem; (void)node; (void)flags;
+    CHECK(0);
+    return 0x0d;
+}
+
+unsigned long WK_CDECL WkW120CmSetup(unsigned long node, unsigned long flags)
+{
+    (void)node; (void)flags;
     CHECK(0);
     return 0x0d;
 }
@@ -817,7 +848,9 @@ static void WKW120_STDCALL setBootRegistered(const WKW120_REGISTERED *names,
 {
     /* The bridge itself is exercised in wkw120_test. */
     if (count == WKW120_KMDF_REGISTERED) {
-        if (kmdfLogCase) ((WKW120_KMDF_BRIDGE *)names)->Api = &kmdfLogApi;
+        WKW120_KMDF_BRIDGE *bridge = (WKW120_KMDF_BRIDGE *)names;
+        if (kmdfLogCase) bridge->Api = &kmdfLogApi;
+        if (kmdfLogCase == KMDF_REFUSED) bridge->Level |= WKW120_KMDF_OWN_ACCEPTED;
         return;
     }
     CHECK(names && count == 1 && level == 0);
@@ -1050,6 +1083,12 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
         *table = 10;
         return 0;
     }
+    if (kmdfLogCase == KMDF_REFUSED && !strcmp(module, "wdfldr.sys")) {
+        CHECK(names == 8 && !strcmp(nameList[4], "WdfVersionBind"));
+        kmdfRefusedBind = (KMDF_TEST_BIND)addresses[4];
+        *table = 45;
+        return 0;
+    }
     if (kmdfLogCase) {
         CHECK(!strcmp(module, "ntoskrnl.exe") && !functions && !names && ordinalBase == 1 && !list);
         *table = 44;
@@ -1129,6 +1168,10 @@ static int haveApproximate, haveLevels;
 static const char *kmdfFolder, *kitFolder;
 static const char *kmdfRoute, *kmdfBuild, *kmdfSetupRecord;
 static int kmdfKeyMissing, kmdfMissingFlag;
+static long startRefusedRc = 2;
+static unsigned long startRefusedType, startRefusedBytes, startRefusedData;
+static unsigned startRefusedReads;
+static int kmdfRouteKeyOpen;
 static unsigned char kmdfDigest[2][32];
 static int kmdfBadBuildMetadata;
 static const WkwdfxLedger *kmdfLedger;
@@ -1148,6 +1191,7 @@ static unsigned long traceData;
 static unsigned long eventLevel, eventMirror;
 static int eventSettings, eventQueries;
 static int diagnosticsKey, checkLogKitKey;
+static long diagnosticsOpenRc;
 
 void WK_CDECL WkW120DebugPort(const char *text)
 {
@@ -1172,6 +1216,7 @@ long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *subkey, unsigned l
         CHECK(!strcmp(subkey, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"));
     }
     if (!strcmp(subkey, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\Diagnostics")) {
+        if (diagnosticsOpenRc) return diagnosticsOpenRc;
         if (!diagnosticsKey) return 2;
         *result = 2;
         return 0;
@@ -1179,6 +1224,7 @@ long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *subkey, unsigned l
     if (!strcmp(subkey, "System\\CurrentControlSet\\Control\\WkWdf")) {
         if (kmdfKeyMissing) return 2;
         if (kmdfRoute) {
+            kmdfRouteKeyOpen = 1;
             *result = 3;
             return 0;
         }
@@ -1192,7 +1238,12 @@ long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *subkey, unsigned l
     *result = 1;
     return 0;
 }
-long WK_CDECL WkW120RegCloseKey(unsigned long key) { (void)key; ++regCloses; return 0; }
+long WK_CDECL WkW120RegCloseKey(unsigned long key)
+{
+    if (key == 3) kmdfRouteKeyOpen = 0;
+    ++regCloses;
+    return 0;
+}
 long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigned long *reserved,
     unsigned long *type, void *data, unsigned long *bytes)
 {
@@ -1218,6 +1269,15 @@ long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigne
         ++eventQueries;
         *type = 4;
         *(unsigned long *)data = !strcmp(name, "LogLevel") ? eventLevel : eventMirror;
+        return 0;
+    }
+    if (!strcmp(name, "StartRefused")) {
+        CHECK(key == 2 && *bytes == 4 && !kmdfRouteKeyOpen);
+        ++startRefusedReads;
+        if (startRefusedRc) return startRefusedRc;
+        memcpy(data, &startRefusedData, 4);
+        *type = startRefusedType;
+        *bytes = startRefusedBytes;
         return 0;
     }
     ++regQueries;
@@ -1555,10 +1615,27 @@ static unsigned long runDeviceInit(const WKW120_LOADER *loader,
     return WkW120VxdRun(loader, entries, count);
 }
 
+static unsigned retryCalls, powerBeforeRetry;
+static int retryEnabled;
+
+static void WK_CDECL startRefused(const WKW120_CM *cm, int enabled)
+{
+    CHECK(cm->Locate == WkW120CmLocate && cm->Parent == WkW120CmParent &&
+          cm->Child == WkW120CmChild && cm->Sibling == WkW120CmSibling &&
+          cm->ReadValue == WkW120CmReadValue && cm->Status == WkW120CmStatus &&
+          cm->Setup == WkW120CmSetup && cm->Id == WkW120CmId);
+    ++retryCalls;
+    powerBeforeRetry = powerRegistrations;
+    retryEnabled = enabled;
+    WkW120KmdfStartRefused(cm, enabled);
+}
+
+#define WkW120KmdfStartRefused startRefused
 #define WkW120VxdRun runDeviceInit
 #define WK_KMDF_COLD_BUILDS { "OTHER", { { 0, { 0 }, { 0, 0 } }, { 0, { 0 }, { 0, 0 } } } },
 #include "../kernel/wkw120vxd_plat.c"
 #undef WkW120VxdRun
+#undef WkW120KmdfStartRefused
 #undef WK_KMDF_COLD_BUILDS
 #undef WkCcSaveDisable
 #undef WkCcRestore
@@ -4586,6 +4663,59 @@ static void kmdfPendingBoot(void)
     WkW120VxdKernel32();
 }
 
+static void kmdfStartRefusedCases(void)
+{
+    static const struct {
+        long OpenRc, QueryRc;
+        unsigned long Type, Bytes, Data;
+        int Enabled;
+    } cases[] = {
+        { 2, 0, 4, 4, 0, 1 }, { 5, 0, 4, 4, 0, 1 },
+        { 0, 2, 0, 0, 0, 1 }, { 0, 5, 0, 0, 0, 1 },
+        { 0, 0, 1, 4, 0, 1 }, { 0, 0, 4, 2, 0, 1 },
+        { 0, 0, 4, 4, 1, 1 }, { 0, 0, 4, 4, 7, 1 },
+        { 0, 0, 4, 4, 0, 0 },
+    };
+    int savedDiagnosticsKey = diagnosticsKey;
+    unsigned i;
+
+    diagnosticsKey = 1;
+    kmdfRoute = "own";
+    kmdfBuild = "Build1";
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        regReset();
+        resetPlatformPower();
+        wkDiagnosticsRead = 0;
+        wkKmdfStartRefused = 1;
+        diagnosticsOpenRc = cases[i].OpenRc;
+        startRefusedRc = cases[i].QueryRc;
+        startRefusedType = cases[i].Type;
+        startRefusedBytes = cases[i].Bytes;
+        startRefusedData = cases[i].Data;
+        startRefusedReads = retryCalls = 0;
+        CHECK(wkKmdfReadRoute(1) == WK_KMDF_ROUTE_OWN && !startRefusedReads && !kmdfRouteKeyOpen);
+        wkReadLogTrace();
+        CHECK(startRefusedReads == !cases[i].OpenRc);
+        startRefusedData = !startRefusedData;
+        wkReadLogTrace();
+        wkKmdfOption = 0;
+        WkW120VxdInitComplete();
+        CHECK(!retryCalls);
+        wk600SetPlatform();
+        powerAvailable = wkKmdfOption = 1;
+        WkW120VxdInitComplete();
+        CHECK(retryCalls == 1 && retryEnabled == cases[i].Enabled &&
+              powerBeforeRetry == 1 && startRefusedReads == !cases[i].OpenRc);
+    }
+    kmdfRoute = kmdfBuild = NULL;
+    wkKmdfOption = 0;
+    wkKmdfStartRefused = 1;
+    diagnosticsKey = savedDiagnosticsKey;
+    diagnosticsOpenRc = 0;
+    startRefusedRc = 2;
+    resetPlatformPower();
+}
+
 static void kmdfColdContextCases(void)
 {
     static const char path[] = "C:\\Kit\\KMDF\\Build1\\wdfldr.sys";
@@ -5085,7 +5215,9 @@ static void loggingTests(void)
     traceData = 8;
     wkLogReady = wkEventReady = 0;
     WkW120LogInit();
+    startRefusedReads = 0;
     WkW120VxdDeviceInitUnderTest();
+    CHECK(startRefusedReads == 1 && wkKmdfStartRefused);
     CHECK(WkLogGetTrace() == 0 && strstr(logBuf, "Diagnostics\\Trace is not a DWORD"));
     /* AutoSave absent: the automatic save is off and nothing is said. */
     CHECK(!WkLogGetAutoSave() && !strstr(logBuf, "AutoSave"));
@@ -5261,6 +5393,76 @@ static void kmdfLogTests(void)
     }
     kmdfLogCase = KMDF_INACTIVE;
     absentPage = 0;
+    fresh(NULL);
+}
+
+void wkKmdfTestReset(void);
+
+static void kmdfRefusalLogTests(void)
+{
+    static const WKW120_KMDF_LOADER platform = {
+        &wkKmdfLoader, WkW120PeldrGetEntryPoint, wkKmdfImagePath, wkValidateKmdfImage,
+        wkKmdfNativeRemoveLockRelease, wkLoadOwnKmdf, wkKmdfColdContext
+    };
+    static const char *const paths[] = {
+        "System\\CurrentControlSet\\Services\\Class\\Usb\\1234",
+        "System\\CurrentControlSet\\Services\\Class\\Usb\\5678",
+        "System\\CurrentControlSet\\Services\\Class\\Usb\\9012"
+    };
+    struct {
+        unsigned short Length, MaximumLength;
+        const unsigned short *Buffer;
+    } path;
+    unsigned short buffer[80];
+    char output[4096];
+    unsigned long bytes, total;
+    unsigned i, j;
+
+    fresh("C:\\WIN98");
+    WkW120LogInit();
+    wkKmdfTestReset();
+    kmdfLogCase = KMDF_REFUSED;
+    kmdfRefusedBind = NULL;
+    ifsDdbAddress = 0;
+    CHECK(WkW120KmdfPrepareOwn(&platform, "C:\\Kit\\KMDF\\Build1\\", WkW120DebugPath, 1));
+    WkW120KmdfPublish(TEST_SUPPLEMENT, 0, NULL, 0);
+    CHECK(kmdfRefusedBind != NULL);
+    for (i = 0; kmdfRefusedBind && i < sizeof(paths) / sizeof(paths[0]); ++i) {
+        void *globals = NULL;
+        if (i == 2) {
+            cmPresent = 1;
+            cmRetryIdReads = 1;
+            r0Reset("C:\\Kit\\KMDF\\Build1\\wdfldr.sys", 256);
+            WkW120KmdfStartRefused(&wkKmdfCm, 1);
+            CHECK(cmRetryIdReads == 3);
+            cmRetryIdReads = 0;
+            cmPresent = 0;
+            ifsDdbAddress = 0;
+        }
+        for (j = 0; paths[i][j]; ++j) buffer[j] = paths[i][j];
+        path.Length = path.MaximumLength = j * sizeof(buffer[0]);
+        path.Buffer = buffer;
+        CHECK(kmdfRefusedBind(NULL, &path, NULL, &globals) == WK_COLD_UNABLE);
+    }
+    bytes = WkLogRead(0, output, sizeof(output) - 1, &total);
+    output[bytes] = 0;
+    CHECK(bytes == total);
+    CHECK(strstr(logBuf, "refusal recorded usb\\1234\r\n"));
+    CHECK(strstr(logBuf, "refusal recorded usb\\5678\r\n"));
+    CHECK(strstr(logBuf, "retry device ID changed or unreadable for usb\\1234\r\n"));
+    CHECK(strstr(logBuf, "retry found no node for usb\\5678\r\n"));
+    CHECK(strstr(logBuf, "refusal table closed usb\\9012\r\n"));
+    CHECK(strstr(output, "refusal recorded slot 0\r\n"));
+    CHECK(strstr(output, "refusal recorded slot 1\r\n"));
+    CHECK(strstr(output, "retry device ID changed or unreadable for slot 0\r\n"));
+    CHECK(strstr(output, "retry found no node for slot 1\r\n"));
+    CHECK(strstr(output, "refusal table closed\r\n"));
+    CHECK(!strstr(logBuf, "PRIVATE-") && !strstr(output, "PRIVATE-"));
+    CHECK(!strstr(output, "usb\\") && !strstr(output, " 1234\r\n") &&
+          !strstr(output, " 5678\r\n") && !strstr(output, " 9012\r\n"));
+
+    wkKmdfTestReset();
+    kmdfLogCase = KMDF_INACTIVE;
     fresh(NULL);
 }
 
@@ -6407,6 +6609,7 @@ int main(int argc, char **argv)
     kmdfImageTests();
     kmdfImageFileLayoutTests();
     kmdfLogTests();
+    kmdfRefusalLogTests();
     kmdfOwnFiles();
     kmdfOnlyBindings();
     kmdfBridgeFrees();
@@ -6414,6 +6617,7 @@ int main(int argc, char **argv)
     formatterAfterAliases();
 
     kmdfColdContextCases();
+    kmdfStartRefusedCases();
     dosImageCases();
 #ifdef WK_AVS_TRACE_TEST
     {

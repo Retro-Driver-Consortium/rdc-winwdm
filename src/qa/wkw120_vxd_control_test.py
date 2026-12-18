@@ -15,7 +15,7 @@ global _start, _WkW120ThreadControl, _WkW600DestroyThread
 extern _WkW120Descriptor, thread_drain_event, _WkW120ScheduleThreadDrain
 global _test_schedule, _test_event_sti
 global _WkW120ThreadDrainEvent
-global _WkW120KmdfExit, _WkW120VxdSystemExit
+global _WkW120KmdfExit, _WkW120VxdSystemExit, _WkW120VxdInitComplete
 %ifdef WK_W120_THREAD_TRACE
 global _WkW120ThreadTrace
 %endif
@@ -78,6 +78,9 @@ global _WkW120ThreadTrace
 %endmacro
 
 _start:
+    control 2                     ; Init_Complete clears DF for C
+    cmp byte [init_calls], 1
+    jne fail
     control 5                     ; System_Exit: KMDF, then log save
     cmp byte [shutdown_calls], 3
     jne fail
@@ -184,6 +187,14 @@ shutdown_return:
     xor edx, edx
     ret
 
+_WkW120VxdInitComplete:
+    pushfd
+    pop eax
+    test eax, 0x400
+    jnz fail
+    inc byte [init_calls]
+    ret
+
 _test_schedule:
     cmp esi, thread_drain_event
     jne fail
@@ -241,6 +252,7 @@ schedule_count: resb 1
 event_if: resb 1
 trace_count: resb 1
 shutdown_calls: resb 1
+init_calls: resb 1
 """
 
 
@@ -248,12 +260,31 @@ def undefined(path):
     return {row.split()[-1] for row in check_output(["nm", "-u", path], text=True).splitlines()}
 
 
+def check_cm_thunks(primary, section):
+    symbols = {}
+    for line in check_output(["nm", "--defined-only", primary], text=True).splitlines():
+        address, _, name = line.split()
+        symbols[name] = int(address, 16)
+    check_call(["objcopy", "--dump-section", f".text={section}", primary])
+    code = section.read_bytes()
+    for name, ordinal, count in (("Locate", 0x00330002, 3), ("Setup", 0x00330034, 2),
+                                 ("Status", 0x00330036, 4), ("ReadValue", 0x0033003E, 7)):
+        symbol = "_WkW120Cm" + name
+        start = symbols[symbol]
+        frame = bytes.fromhex("55 89 e5")  # push ebp; mov ebp, esp
+        args = b"".join(bytes((0xFF, 0x75, 4 + 4 * index)) for index in range(count, 0, -1))
+        service = bytes.fromhex("cd 20") + ordinal.to_bytes(4, "little")
+        restore = bytes((0x8D, 0x64, 0x24, 4 * count, 0x5D, 0xC3))  # lea esp; pop ebp; ret
+        expected = frame + args + service + restore
+        assert code[start:start + len(expected)] == expected, symbol
+
+
 def selftest():
     source = Path(__file__).resolve().parents[1] / "kernel" / "wkw120vxd.asm"
     callbacks = {"_WkW120ThreadControl", "_WkW600DestroyThread",
                  "_WkW120ThreadDrainEvent", "_WkW120ThreadTrace"}
     shutdown = {"_WkW120KmdfExit", "_WkW120VxdSystemExit"}
-    handled = callbacks | shutdown | {"_test_schedule", "_test_event_sti"}
+    handled = callbacks | shutdown | {"_test_schedule", "_test_event_sti", "_WkW120VxdInitComplete"}
     trace = ["-DWK_W120_THREAD_TRACE"]
     with TemporaryDirectory() as directory:
         root = Path(directory)
@@ -269,6 +300,7 @@ def selftest():
         model.write_text("extern _test_schedule, _test_event_sti\n" + code, encoding="ascii")
         for defines in ([], trace):
             check_call(["nasm", "-f", "elf32", *defines, model, "-o", primary])
+            check_cm_thunks(primary, root / "text.bin")
             assert ("_WkW120ThreadTrace" in undefined(primary)) == bool(defines)
             check_call(["objcopy", "--globalize-symbol=thread_drain_event", primary])
             stubs = ["section .text"]
@@ -280,7 +312,7 @@ def selftest():
             check_call(["nasm", "-f", "elf32", *defines, harness, "-o", harness_obj])
             check_call(["ld", "-m", "elf_i386", "-o", test, harness_obj, primary])
             check_call([test])
-    print("wkw120_vxd_control_test: x86 shutdown, legacy, qualified, drain and trace callbacks passed")
+    print("wkw120_vxd_control_test: x86 init, shutdown, legacy, qualified, drain and trace callbacks and CONFIGMG thunks passed")
 
 
 if __name__ == "__main__":

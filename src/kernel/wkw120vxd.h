@@ -236,10 +236,25 @@ typedef struct {
     long (WK_CDECL *ColdContext)(void);
 } WKW120_KMDF_LOADER;
 
+typedef struct {
+    unsigned long (WK_CDECL *Locate)(unsigned long *, const char *, unsigned long);
+    unsigned long (WK_CDECL *Parent)(unsigned long *, unsigned long, unsigned long);
+    unsigned long (WK_CDECL *Child)(unsigned long *, unsigned long, unsigned long);
+    unsigned long (WK_CDECL *Sibling)(unsigned long *, unsigned long, unsigned long);
+    unsigned long (WK_CDECL *ReadValue)(unsigned long, const char *, const char *,
+        unsigned long, void *, unsigned long *, unsigned long);
+    unsigned long (WK_CDECL *Status)(unsigned long *, unsigned long *, unsigned long, unsigned long);
+    unsigned long (WK_CDECL *Setup)(unsigned long, unsigned long);
+    unsigned long (WK_CDECL *Id)(unsigned long, char *, unsigned long, unsigned long);
+} WKW120_CM;
+
+void WK_CDECL WkW120KmdfStartRefused(const WKW120_CM *cm, int enabled);
+
 extern const WKW120_NAME WkW120KmdfNames[];
 extern const unsigned short WkW120KmdfNameCount;
 /* Suffix holds the decimal result with its leading space, or is empty. */
-typedef void (WK_CDECL *WKW120_LOG_PATH)(const char *prefix, const char *path, const char *suffix);
+typedef void (WK_CDECL *WKW120_LOG_PATH)(const char *prefix,
+    const char *path, const char *ringPath, const char *suffix);
 int WK_CDECL WkW120KmdfPrepare(const WKW120_KMDF_LOADER *loader, const char *folder,
     const char *kit);
 int WK_CDECL WkW120KmdfPrepareWithLogPath(const WKW120_KMDF_LOADER *loader, const char *folder,

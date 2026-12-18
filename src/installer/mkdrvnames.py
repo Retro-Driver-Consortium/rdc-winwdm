@@ -159,6 +159,8 @@ def build():
         inputs.add(path.relative_to(ROOT))
         mod = {"ntoskrnl": "ntoskrnl.exe", "hal": "hal.dll",
                "ntkern": "ntkern.vxd"}.get(stem, stem + ".sys")
+        # Empty catalogs mark names as missing for this profile.
+        covered[mod] = covered.get(mod, 0) | 1 << PROFILES.index(profile)
         for name in path.read_text(encoding="ascii").split():
             put((profile,), mod, name, "N", 40)
 

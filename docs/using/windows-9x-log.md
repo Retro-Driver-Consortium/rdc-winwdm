@@ -15,7 +15,7 @@ The log is saved to `WINWDM.LOG` in the Windows folder when you ask: run `KITCHK
 
 ## The commands
 
-Run `tools\KITCHK.EXE` from the unpacked kit (or `KITCHK.EXE` from the Windows folder's kit copy) with one of these; its answer is written to `KITCHK.TXT` beside the program, as its other checks are.
+Run `tools\KITCHK.EXE` from the unpacked kit (or `KITCHK.EXE` from the Windows folder's kit copy) with one of these commands. KITCHK writes its answer to `KITCHK.TXT` beside the program. For the `/STARTREFUSED` commands, if that fails, KITCHK tries the Windows temporary folder. Whenever the report beside the program fails, KITCHK shows the answer in a message box with the temporary report path or "no report file" if the temporary report also fails.
 
 | Command | What it does |
 |---|---|
@@ -24,6 +24,8 @@ Run `tools\KITCHK.EXE` from the unpacked kit (or `KITCHK.EXE` from the Windows f
 | `KITCHK /LOGCLEAR` | empties the log |
 | `KITCHK /TRACE` | reports the trace setting (the registry's and the running one) |
 | `KITCHK /TRACE=n` | sets the trace now, and in the registry for the next start; n is 0 to 7 |
+| `KITCHK /STARTREFUSED` | reports whether the KMDF retry is set to run at the next start (absent means on) |
+| `KITCHK /STARTREFUSED=n` | sets the KMDF retry for the next start (0 off, 1 on) |
 
 If `KITCHK /LOG` fails, use `KITCHK /LOGTEXT` to check the log. If it says `log save was overtaken by new log data or a clear`, run `KITCHK /LOG` again. On a busy system, this can recur while detailed tracing is on.
 
@@ -47,4 +49,4 @@ Setup does not create the log or the `Diagnostics` key, and an upgrade keeps the
 
 `KITCHK /LOGTEXT` includes the WKW120 supplement's common start and stop events when its common event level admits informational events. These lines have the usual ring stamp, then an event tick in hexadecimal milliseconds since boot, the W120 tag, a numeric level and a hexadecimal event ID.
 
-When Diagnostics already contains settings, Setup supplies missing LogLevel and LogMirror DWORDs under HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit\Diagnostics. WKW120 reads them at startup. LogLevel accepts 1 (error), 2 (warn), 3 (info) or 4 (debug). Errors and warnings are always included. Zero or an invalid or missing value selects the build default, 2 in release builds and 4 in trace builds. LogMirror enables the unstamped common event lines on port E9h only when its value is 1.
+After a fresh placement of the WDM supplement on Windows 98, 98 SE or Me, Setup supplies missing `LogLevel` and `LogMirror` DWORDs under `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit\Diagnostics` only if enumeration of the first value in `Diagnostics` succeeds and returns a nonempty value name. WKW120 reads them at startup. LogLevel accepts 1 (error), 2 (warn), 3 (info) or 4 (debug). Errors and warnings are always included. Zero or an invalid or missing value selects the build default, 2 in release builds and 4 in trace builds. LogMirror enables the unstamped common event lines on port E9h only when its value is 1.

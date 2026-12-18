@@ -49,7 +49,7 @@ Setup makes no desktop shortcuts. Its tools are in the Start menu, Programs, **R
 
 - Step-by-step with screenshots: [Installing RDC WinWDM](docs/using/guides/setup.md).
 - Every page, option and default, the unattended switches and manual steps: [Installing rdc-winwdm](docs/using/install.md), [Setup options](docs/using/install.md#setup-options).
-- To uninstall, use Add/Remove Programs or **Uninstall** in the Program Manager group. For v1.2 or v1.3, see [Moving from v1.3](docs/using/install.md#moving-from-v13).
+- To uninstall, use Add/Remove Programs or **Uninstall** in the Program Manager group. For v1.2, v1.3 or v1.4, see [Moving from an earlier kit](docs/using/install.md#moving-from-an-earlier-kit).
 
 ### Installing a driver on top
 
@@ -58,6 +58,11 @@ Setup makes no desktop shortcuts. Its tools are in the Start menu, Programs, **R
 3. Give the driver folder and an output folder.
 4. Select the device and choose the target system.
 5. Click **Convert**. The report `INFCONV.TXT` in the output folder lists the steps to install. See [RDC INF Converter](docs/using/inf-converter.md).
+
+   ![RDC INF Converter on Windows 98 Second Edition after Convert: the driver folder of an Xbox 360 controller package for Windows 98, the target Windows 98 Second Edition, 25 devices selected, the box of what was done and the list of missing or not-checked functions.](docs/images/usage/infconv-98se-xbox360-warnings.png)
+
+   RDC INF Converter after Convert on Windows 98 Second Edition, with a Windows 98-era driver package (Xbox 360 controllers) converted for Windows 98 SE. The entries left under Missing functions are imports of the package's helper DLLs (`kernel32.dll`, `user32.dll` and the like), which the converter reports as "not checked"; they are expected. A kernel function listed there, such as one from `usbd.sys`, means that this edition of Windows lacks it or that the converter could not check it.
+
 6. Install the converted driver as below for your system.
 
 #### Windows NT 3.1 to 4.0
@@ -151,7 +156,7 @@ n/a means Windows supplies the feature itself. Owed means the cell has no passin
 
 ## Architecture
 
-![Architecture of RDC WinWDM v1.4 showing Setup, HOSTCTL and the INF Converter above the WDM hosts and supplements, class modules, KMDF pair and native system services](docs/architecture.svg)
+![Architecture of RDC WinWDM v1.5 showing Setup, HOSTCTL and the INF Converter above the WDM hosts and supplements, class modules, KMDF pair and native system services](docs/architecture.svg)
 
 Setup, HOSTCTL and the INF Converter manage WDM and KMDF support. The WDM host or supplement depends on the Windows system. [Architecture](docs/architecture.md) explains the drawing.
 

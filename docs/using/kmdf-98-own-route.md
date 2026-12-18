@@ -53,9 +53,30 @@ the WDM supplement's existing recovery boot. On the own route, the first
 passive-level export call maps the loader when IFSMgr is ready, and the
 first framework service load maps the library. Before each PELDR map,
 WKW120 verifies the installed file's size and SHA-256 against the active
-build's metadata. A cold request before IFSMgr is ready returns
-`WK_COLD_UNABLE`. A later request can retry through the ordinary PELDR
-loader (`WK_COLD_USE_PELDR`).
+build's metadata. A bind before IFSMgr is ready still returns
+`WK_COLD_UNABLE`. At `Init_Complete`, WKW120 asks Windows to start the
+device once if the refused driver key still uniquely identifies the same
+device it identified at the start of the pass, Windows still reports
+problem 2 for it, and IFSMgr is ready. WKW120 skips devices that have
+already started or are being removed.
+
+This covers devices such as PCI cards. A USB device left plugged in at
+power-on may need unplugging and plugging in again after the desktop
+appears.
+
+To turn off the retry, run `KITCHK /STARTREFUSED=0` and restart Windows.
+To turn it back on, run `KITCHK /STARTREFUSED=1` and restart. Run
+`KITCHK /STARTREFUSED` to see the setting for the next start. KITCHK stores
+the `StartRefused` DWORD under
+`HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit\Diagnostics`.
+The default is on. Setup does not write the setting. Uninstalling the kit
+removes it with the Diagnostics key.
+
+If Windows stops at its start-up screen because of such a driver, turn the
+computer off and start it again normally. WKW120 then leaves KMDF off for
+that one start, so the driver does not load. Run `KITCHK /STARTREFUSED=0`
+during that recovery start or in Safe mode, or remove the device in Device
+Manager before the next restart.
 
 The manual staging contract above is for kit and test builders. On
 Windows 98 SE and Me, Setup's KMDF component, which a first interactive run of `98-me\SETUP.EXE`

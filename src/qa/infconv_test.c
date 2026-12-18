@@ -5241,6 +5241,113 @@ static void long_section_before_commented_model(void)
     clear(&fs);
 }
 
+static void usbd_9x_exports(void)
+{
+    /* The import lists are those of the shipped drivers: FTDI's FTDIBUS.SYS
+     * and FTSERIAL.SYS, and Microsoft's USBSTOR.SYS and USBAUTH.SYS of the
+     * Windows 98 SE USB mass storage update. */
+    const char *const ftdi[] = {
+        "USBD_CreateConfigurationRequest", "USBD_GetUSBDIVersion",
+        "_USBD_ParseConfigurationDescriptorEx@28"
+    };
+    const char *const usbstor[] = {"_USBD_CreateConfigurationRequestEx@8"};
+    const char *const usbauth[] = {
+        "_USBD_ParseConfigurationDescriptorEx@28", "_USBD_CreateConfigurationRequestEx@8"
+    };
+    const char *const plain[] = {"USBD_ParseConfigurationDescriptorEx"};
+    const char *const hc_filter[] = {"USBD_RegisterHcFilter"};
+    const char *const hc_filter_decorated[] = {"_USBD_RegisterHcFilter@8"};
+    const char *const hid[] = {"HidRegisterMinidriver"};
+    const char *const drmk[] = {"DllInitialize"};
+    const char *const unknown[] = {"USBD_NoSuchCall"};
+    const char *const systems[] = {"w98", "w98se", "me"};
+    unsigned char b[1536];
+    size_t i;
+    Fs fs;
+
+    for (i = 0; i < COUNT(systems); ++i) {
+        const char *const *lists[] = {ftdi, usbstor, usbauth};
+        const size_t counts[] = {COUNT(ftdi), COUNT(usbstor), COUNT(usbauth)};
+        size_t j;
+        /* The decorated forms are exported by all three editions. */
+        for (j = 0; j < COUNT(counts); ++j) {
+            setup(&fs);
+            string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
+            image(b, 0, "usbd.sys", lists[j], counts[j], 0);
+            item(&fs, "/in/driver.sys", b, sizeof(b));
+            CHECK("shipped USBD imports resolve on every 98 family edition",
+                  target(&fs, systems[i], "x86") == 0 &&
+                  !strstr(report(&fs), "I8 missing:") && !strstr(report(&fs), "I8 not checked:") &&
+                  strstr(report(&fs), "I2 native: usbd.sys!"));
+            clear(&fs);
+        }
+        /* Plain USBD_ParseConfigurationDescriptorEx is exported by Me only. */
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
+        image(b, 0, "usbd.sys", plain, COUNT(plain), 0);
+        item(&fs, "/in/driver.sys", b, sizeof(b));
+        if (i == 2)
+            CHECK("Me exports the plain USBD_ParseConfigurationDescriptorEx",
+                  target(&fs, systems[i], "x86") == 0 &&
+                  strstr(report(&fs), "I2 native: usbd.sys!USBD_ParseConfigurationDescriptorEx" N) &&
+                  !strstr(report(&fs), "I8 missing:"));
+        else
+            CHECK("98 and 98 SE do not export the plain USBD_ParseConfigurationDescriptorEx",
+                  target(&fs, systems[i], "x86") == 1 &&
+                  strstr(report(&fs), "I8 missing: usbd.sys!USBD_ParseConfigurationDescriptorEx" N));
+        clear(&fs);
+        /* USBD_RegisterHcFilter: plain on 98 and Me, decorated only on 98 SE. */
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
+        image(b, 0, "usbd.sys", hc_filter, COUNT(hc_filter), 0);
+        item(&fs, "/in/driver.sys", b, sizeof(b));
+        CHECK("plain USBD_RegisterHcFilter: 98 and Me export it, 98 SE does not",
+              target(&fs, systems[i], "x86") == (i == 1 ? 1 : 0));
+        clear(&fs);
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
+        image(b, 0, "usbd.sys", hc_filter_decorated, COUNT(hc_filter_decorated), 0);
+        item(&fs, "/in/driver.sys", b, sizeof(b));
+        CHECK("decorated _USBD_RegisterHcFilter@8: 98 SE only",
+              target(&fs, systems[i], "x86") == (i == 1 ? 0 : 1));
+        clear(&fs);
+        /* A name no edition exports is missing, not "not checked". */
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
+        image(b, 0, "usbd.sys", unknown, COUNT(unknown), 0);
+        item(&fs, "/in/driver.sys", b, sizeof(b));
+        CHECK("an unknown USBD name is missing on the 98 family",
+              target(&fs, systems[i], "x86") == 1 &&
+              strstr(report(&fs), "I8 missing: usbd.sys!USBD_NoSuchCall" N) &&
+              !strstr(report(&fs), "I8 not checked:"));
+        clear(&fs);
+        /* DRMK.SYS is Me's; the other editions have no such module, so its names are missing. */
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
+        image(b, 0, "drmk.sys", drmk, COUNT(drmk), 0);
+        item(&fs, "/in/driver.sys", b, sizeof(b));
+        if (i == 2)
+            CHECK("DRMK.SYS is native on Me",
+                  target(&fs, systems[i], "x86") == 0 &&
+                  strstr(report(&fs), "I2 native: drmk.sys!DllInitialize" N));
+        else
+            CHECK("DRMK.SYS is missing on 98 and 98 SE, not 'not checked'",
+                  target(&fs, systems[i], "x86") == 1 &&
+                  strstr(report(&fs), "I8 missing: drmk.sys!DllInitialize" N) &&
+                  !strstr(report(&fs), "I8 not checked:"));
+        clear(&fs);
+        /* HIDCLASS.SYS is a PE module of every edition. */
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
+        image(b, 0, "hidclass.sys", hid, COUNT(hid), 0);
+        item(&fs, "/in/driver.sys", b, sizeof(b));
+        CHECK("HidRegisterMinidriver is native on the 98 family",
+              target(&fs, systems[i], "x86") == 0 &&
+              strstr(report(&fs), "I2 native: hidclass.sys!HidRegisterMinidriver" N));
+        clear(&fs);
+    }
+}
+
 int main(void)
 {
     reading();
@@ -5254,6 +5361,7 @@ int main(void)
     network_imports();
     athr_import_names();
     win95_kernel_import_names();
+    usbd_9x_exports();
     wdm600_import_names();
     debug_log();
     cli();

@@ -25,6 +25,49 @@ static void wide(const char *s, WCHAR *out)
     while ((*out++ = (WCHAR)(unsigned char)*s++)) ;
 }
 
+static void pciPaths(void)
+{
+    static const struct {
+        const char *Id;
+        ULONG Count;
+        ULONG Path[5];
+    } valid[] = {
+        { "PCI\\VEN_8086&DEV_15BF\\0000004000", 5, { 0, 0, 0, 0x40, 0 } },
+        { "PCI\\VEN_8086&DEV_15C1\\0010004000", 5, { 0, 0x10, 0, 0x40, 0 } },
+        { "pci\\ven_8086&dev_15c0\\004000", 3, { 0, 0x40, 0 } },
+        { "PCI\\VEN_8086&DEV_15C0\\00004000", 4, { 0, 0, 0x40, 0 } },
+        { "PCI\\VEN_8086&DEV_15C0\\08004000", 4, { 8, 0, 0x40, 0 } },
+        { "PCI\\VEN_8086&DEV_15C0\\10004000", 4, { 0x10, 0, 0x40, 0 } },
+        { "pci\\ven_8086&dev_15c0\\aBcd", 2, { 0xab, 0xcd } }
+    };
+    static const char *invalid[] = {
+        "PCI\\VEN_8086&DEV_15C0\\00400",
+        "PCI\\VEN_8086&DEV_15C0\\00",
+        "PCI\\VEN_8086&DEV_15C0\\00G0",
+        "PCI\\VEN_8086&DEV_15C0\\BUS_00&DEV_08&FUNC_00",
+        "PCI\\VEN_1&DEV_2",
+        "PCI\\a\\b\\c",
+        "ROOT\\X\\0000",
+        "PCI\\VEN_8086&DEV_15C0\\0000000000000000000000000000000000"
+    };
+    ULONG path[WK_PNP_PCI_PATH_MAX + 1], count, i, vendor, device;
+
+    for (i = 0; i < sizeof(valid) / sizeof(valid[0]); ++i)
+        CHECK(WkPnpParsePciPath(valid[i].Id, path, valid[i].Count, &count) &&
+            count == valid[i].Count && !memcmp(path, valid[i].Path, count * sizeof(path[0])));
+    for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
+        CHECK(!WkPnpParsePciPath(invalid[i], path, WK_PNP_PCI_PATH_MAX + 1, &count) && !count);
+    CHECK(!WkPnpParsePciPath(valid[0].Id, path, 4, &count) && !count);
+    CHECK(WkPnpParsePciPath("PCI\\VEN_8086&DEV_15C0\\000000000000000000000000000040ff",
+        path, WK_PNP_PCI_PATH_MAX, &count) && count == WK_PNP_PCI_PATH_MAX &&
+        path[count - 2] == 0x40 && path[count - 1] == 0xff);
+
+    CHECK(WkPnpParsePciHardwareId("pci\\ven_8086&dev_15bf&rev_00\\004000", &vendor, &device) &&
+        vendor == 0x8086 && device == 0x15bf);
+    CHECK(!WkPnpParsePciHardwareId("PCI\\VEN_808&DEV_15BF\\004000", &vendor, &device));
+    CHECK(!WkPnpParsePciHardwareId("PCI\\VEN_8086&DEV_15BFF\\004000", &vendor, &device));
+}
+
 int main(void)
 {
     WK_CMCONFIG config;
@@ -33,6 +76,8 @@ int main(void)
     PIO_RESOURCE_REQUIREMENTS_LIST req = (PIO_RESOURCE_REQUIREMENTS_LIST)buffer;
     ULONG need, bus, dev, fn;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR d;
+
+    pciPaths();
 
     /* An xHCI controller: one 64 KB memory window, a shared level IRQ 11. */
     memset(&config, 0, sizeof(config));

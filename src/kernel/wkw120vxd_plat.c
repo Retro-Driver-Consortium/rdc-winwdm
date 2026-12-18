@@ -47,7 +47,8 @@ void WK_CDECL WkW120Debug(const char *text);
 void WK_CDECL WkW120OutDebugString(const char *text);
 void WK_CDECL WkW120DebugPort(const char *text);
 void WK_CDECL WkW120DebugPair(const char *portText, const char *ringText);
-void WK_CDECL WkW120DebugPath(const char *prefix, const char *path, const char *suffix);
+void WK_CDECL WkW120DebugPath(const char *prefix, const char *path,
+    const char *ringPath, const char *suffix);
 long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *subkey, unsigned long *result);
 long WK_CDECL WkW120RegCloseKey(unsigned long key);
 long WK_CDECL WkW120RegDeleteValue(unsigned long key, const char *name);
@@ -138,6 +139,15 @@ unsigned long WK_CDECL WkW120CmId(unsigned long, char *, unsigned long, unsigned
 unsigned long WK_CDECL WkW120CmChild(unsigned long *, unsigned long, unsigned long);
 unsigned long WK_CDECL WkW120CmSibling(unsigned long *, unsigned long, unsigned long);
 unsigned long WK_CDECL WkW120CmParent(unsigned long *, unsigned long, unsigned long);
+unsigned long WK_CDECL WkW120CmReadValue(unsigned long, const char *, const char *,
+    unsigned long, void *, unsigned long *, unsigned long);
+unsigned long WK_CDECL WkW120CmStatus(unsigned long *, unsigned long *, unsigned long, unsigned long);
+unsigned long WK_CDECL WkW120CmSetup(unsigned long, unsigned long);
+static const WKW120_CM wkKmdfCm = {
+    WkW120CmLocate, WkW120CmParent, WkW120CmChild, WkW120CmSibling,
+    WkW120CmReadValue, WkW120CmStatus, WkW120CmSetup, WkW120CmId
+};
+
 static const WK_XP_CM_TREE wkCmTree = {
     WkW120CmLocate, WkW120CmId, WkW120CmChild, WkW120CmSibling, WkW120CmParent
 };
@@ -195,7 +205,8 @@ unsigned long WK_CDECL WkW120CopyPageTable(unsigned long page, unsigned long cou
 /* The mark to delete at Kernel32_Initialized, remembered when ReadOption
  * found it or wrote it (0042, section 4.5). */
 static int wkMarkDelete;
-static int wkKmdfOption;
+static int wkKmdfOption, wkKmdfStartRefused = 1;
+static int wkDiagnosticsRead;
 static unsigned long wkUsbdTable;
 static unsigned long wkPortClsTable;
 
@@ -384,7 +395,7 @@ static void wkPortClsFailure(const char *operation, const char *target, long rc)
     *end++ = ' ';
     *end = 0;
     wkFormatHex(suffix + sizeof(" failed, rc=") - 1, (unsigned long)rc);
-    WkW120DebugPath(prefix, target, suffix);
+    WkW120DebugPath(prefix, target, 0, suffix);
 }
 
 static void wkReleaseClass(unsigned long module, const char *file, int report)
@@ -1560,6 +1571,7 @@ static void wk600TryPowerRegistration(int retry)
 void WK_CDECL WkW120VxdInitComplete(void)
 {
     if (wk600PowerState == WK600_POWER_RETRY) wk600TryPowerRegistration(1);
+    if (wkKmdfOption) WkW120KmdfStartRefused(&wkKmdfCm, wkKmdfStartRefused);
 }
 
 static void wk600SetPlatform(void)
@@ -2614,21 +2626,23 @@ void WK_CDECL WkW120DebugPair(const char *portText, const char *ringText)
 }
 
 /* The caller supplies the text around the path without the CRLF.
- * Preserve the port fragments and give the ring one bounded line. */
+ * Preserve the port fragments and give the ring one bounded line.
+ * A null ring path uses the basename, an empty one omits the path. */
 static void wkDebugPathPair(const char *prefix, const char *path,
-    const char *portSuffix, const char *ringSuffix)
+    const char *ringPath, const char *portSuffix, const char *ringSuffix)
 {
     const char *parts[3];
     char line[WK_LOG_MAX_LINE];
     unsigned at = 0, i;
 
     parts[0] = prefix;
-    parts[1] = wkLogBasename(path);
+    parts[1] = ringPath ? ringPath : wkLogBasename(path);
     parts[2] = ringSuffix;
     for (i = 0; i < 3; ++i) {
         const char *p = parts[i];
         while (*p && at < sizeof(line) - 3) line[at++] = *p++;
     }
+    if (ringPath && !*ringPath && at && line[at - 1] == ' ') --at;
     line[at++] = '\r';
     line[at++] = '\n';
     line[at] = 0;
@@ -2638,9 +2652,10 @@ static void wkDebugPathPair(const char *prefix, const char *path,
     WkW120DebugPort("\r\n");
 }
 
-void WK_CDECL WkW120DebugPath(const char *prefix, const char *path, const char *suffix)
+void WK_CDECL WkW120DebugPath(const char *prefix, const char *path,
+    const char *ringPath, const char *suffix)
 {
-    wkDebugPathPair(prefix, path, suffix, suffix);
+    wkDebugPathPair(prefix, path, ringPath, suffix, suffix);
 }
 
 /* The core supplies a bounded, NUL-terminated body without a line ending.
@@ -2853,17 +2868,19 @@ void WK_CDECL WkW120LogInit(void)
     wkLogReady = 1;
 }
 
+static int wkKmdfDword(unsigned long key, const char *name, unsigned long *value);
+
 static void wkReadLogTrace(void)
 {
-    static int read;
     unsigned long key = 0, value = 0, type = 0, bytes = 4, mask = 0;
     long rc;
 
-    if (read) return;
-    read = 1;
+    if (wkDiagnosticsRead) return;
+    wkDiagnosticsRead = 1;
     rc = WkW120RegOpenKey(WKW120_HKEY_LOCAL_MACHINE, WKW120_KEY "\\Diagnostics", &key);
     if (rc == 0 && key) {
         unsigned long autoValue = 0, autoType = 0, autoBytes = 4;
+        unsigned long startRefused;
         long autoRc;
         int autoSave = 0;
 
@@ -2874,6 +2891,7 @@ static void wkReadLogTrace(void)
             (autoRc == 0 && !WkLogParseAutoSave(autoValue, autoType, autoBytes, &autoSave)))
             WkW120Debug("WKW120: Diagnostics\\AutoSave is not a DWORD of 0 or 1, ignored\r\n");
         WkLogSetAutoSave(autoSave);
+        wkKmdfStartRefused = !wkKmdfDword(key, "StartRefused", &startRefused) || startRefused != 0;
         WkW120RegCloseKey(key);
         if (rc == WKW120_ERROR_FILE_NOT_FOUND)
             WkW120Debug("WKW120: Diagnostics\\Trace is missing\r\n");
@@ -3296,12 +3314,12 @@ static long WK_CDECL wkValidateKmdfImage(int framework, const char *path,
         portSuffix[at + 10] = ' ';
         wkFormatHex(portSuffix + sizeof(" base 0x00000000 size ") - 1, record->Size);
         wkFormatHex(ringSuffix + sizeof(" size ") - 1, record->Size);
-        wkDebugPathPair("WKW120: KMDF image ", path, portSuffix, ringSuffix);
+        wkDebugPathPair("WKW120: KMDF image ", path, 0, portSuffix, ringSuffix);
     }
     return 0;
 
 bad:
-    WkW120DebugPath("WKW120: KMDF invalid mapped image ", path, "");
+    WkW120DebugPath("WKW120: KMDF invalid mapped image ", path, 0, "");
     return WKW120_KMDF_BAD_IMAGE;
 }
 
@@ -4018,7 +4036,7 @@ static long WK_CDECL wkKmdfColdContext(void)
     if (wkIfsMgrReady()) return WK_COLD_USE_PELDR;
 
     wkFormatHex(stateText, wkAvsInitState());
-    WkW120DebugPath("WKW120: KMDF cold IFSMgr unready, VMM init state ", stateText, "");
+    WkW120DebugPath("WKW120: KMDF cold IFSMgr unready, VMM init state ", stateText, 0, "");
     return WK_COLD_UNABLE;
 }
 
@@ -4036,12 +4054,12 @@ static long WK_CDECL wkLoadOwnKmdf(int framework, const char *path, unsigned lon
      * option. Keep the open file protected from replacement while PELDR
      * opens the same absolute path and finishes the map (0101, step 7). */
     if (!wkIfsMgrReady()) {
-        WkW120DebugPath("WKW120: KMDF IFSMgr not ready for active build image ", path, "");
+        WkW120DebugPath("WKW120: KMDF IFSMgr not ready for active build image ", path, 0, "");
         return WKW120_KMDF_NOT_READY;
     }
     if (WkW120Ring0FileIo(WKW120_R0_OPENCREATFILE, WKW120_R0_OPEN_MODE, 0,
                          WKW120_R0_ACTION_OPENEXISTING, (void *)path, &handle)) {
-        WkW120DebugPath(reason, path, "");
+        WkW120DebugPath(reason, path, 0, "");
         return WKW120_KMDF_NOT_FOUND;
     }
     reason = "WKW120: KMDF cannot read active build image ";
@@ -4076,12 +4094,12 @@ static long WK_CDECL wkLoadOwnKmdf(int framework, const char *path, unsigned lon
             rc = rc == -3L ? WKW120_KMDF_NOT_FOUND : WKW120_KMDF_BAD_IMAGE;
         }
     }
-    if (rc) WkW120DebugPath(reason, path, "");
+    if (rc) WkW120DebugPath(reason, path, 0, "");
     else wkKmdfLayouts[framework].Valid = 1;
     /* Once PELDR maps the image, the caller owns it. A close error
      * cannot undo that map. */
     if (WkW120Ring0FileIo(WKW120_R0_CLOSEFILE, handle, 0, 0, 0, &ignored))
-        WkW120DebugPath("WKW120: KMDF cannot close active build image ", path, "");
+        WkW120DebugPath("WKW120: KMDF cannot close active build image ", path, 0, "");
     return rc > 0 ? WKW120_KMDF_BAD_IMAGE : rc;
 }
 

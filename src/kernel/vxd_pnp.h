@@ -40,6 +40,11 @@ ULONG WkPnpBuildRequirements(const WK_CMCONFIG *config, ULONG bus, ULONG slot,
  * PCI\VEN_8086&DEV_7020\BUS_00&DEV_01&FUNC_02 (hexadecimal fields). */
 BOOLEAN WkPnpParsePciInstance(const char *id, PULONG bus, PULONG device, PULONG function);
 
+/* One byte per element, from the leaf devfn to the root bus. */
+#define WK_PNP_PCI_PATH_MAX 16
+BOOLEAN WkPnpParsePciPath(const char *id, PULONG path, ULONG capacity, PULONG count);
+BOOLEAN WkPnpParsePciHardwareId(const char *id, PULONG vendor, PULONG device);
+
 /* The hardware (hardware TRUE) or compatible ids of a PCI function from its
  * first 64 bytes of configuration space, as NT's PCI driver forms them, as
  * a REG_MULTI_SZ; the characters it needs, the final NUL included. */

@@ -5,6 +5,7 @@
 
 advapi32.dll!RegCloseKey
 advapi32.dll!RegCreateKeyExA
+advapi32.dll!RegFlushKey
 advapi32.dll!RegOpenKeyExA
 advapi32.dll!RegQueryValueExA
 advapi32.dll!RegSetValueExA
@@ -21,8 +22,11 @@ kernel32.dll!GetModuleHandleA
 kernel32.dll!GetOverlappedResult
 kernel32.dll!GetStdHandle
 kernel32.dll!GetSystemDirectoryA
+kernel32.dll!GetTempPathA
 kernel32.dll!GetVersion
+kernel32.dll!IsDBCSLeadByte
 kernel32.dll!ReadFile
 kernel32.dll!SetFilePointer
 kernel32.dll!WriteFile
 kernel32.dll!lstrcmpiA
+user32.dll!MessageBoxA

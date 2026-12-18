@@ -61,5 +61,8 @@ vxd-0033!0003   _CONFIGMG_Get_Parent
 vxd-0033!0004   _CONFIGMG_Get_Child
 vxd-0033!0005   _CONFIGMG_Get_Sibling
 vxd-0033!0007   _CONFIGMG_Get_Device_ID
+vxd-0033!0034   _CONFIGMG_Setup_DevNode: retry a refused KMDF device at Init_Complete
+vxd-0033!0036   _CONFIGMG_Get_DevNode_Status: check the problem before and after the retry
+vxd-0033!003e   _CONFIGMG_Read_Registry_Value: match the devnode's Driver value to a refused key
 vxd-0040!0000   IFSMgr_Get_Version: the image read waits for IFSMgr (record 0109, section 6)
 vxd-0040!0032   IFSMgr_Ring0_FileIO: the 98 first edition's driver image for the 9x loader stub (record 0109, section 6); save the log at task time
