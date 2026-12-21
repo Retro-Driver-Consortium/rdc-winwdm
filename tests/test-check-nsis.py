@@ -468,7 +468,7 @@ class StartMenuAndConverter(unittest.TestCase):
 
     def test_each_part_is_required(self):
         mutations = (
-            ('  File "../build/INFCONVC.EXE"\n  IfErrors failed\n', ""),
+            ('    File "../build/INFCONVC.EXE"\n    IfErrors failed\n', ""),
             ('\n  CreateShortcut "$SMPROGRAMS\\RDC WinWDM\\RDC INF Converter.lnk"', '\n  ; '),
             ('\n  ' + cn.INFO_LINK + '\n', '\n'),
             ('\n    ' + cn.INFO_LINK + '\n', '\n'),
@@ -509,25 +509,24 @@ class StartMenuAndConverter(unittest.TestCase):
 
 
     def test_converter_placed_only_on_one_branch_is_refused(self):
-        place = '  File "../build/INFCONV.EXE"\n  IfErrors failed\n'
+        place = '    File "../build/INFCONV.EXE"\n    IfErrors failed\n'
         moved = self.desktop.replace(place, "", 1).replace(
             '  ${ElseIf} ${IsNT}\n', '  ${ElseIf} ${IsNT}\n' + "  " + place, 1)
         self.assertNotEqual(moved, self.desktop.replace(place, "", 1))
         self.assertNotEqual(cn.converter_source(moved), [])
 
     def test_info_must_be_available_on_every_row(self):
-        fresh = '  File "../build/NT3/INFO.EXE"\n  IfErrors failed\n'
-        maintenance = '    File "../build/NT3/INFO.EXE"\n    IfErrors maintenance_info_failed\n'
+        fresh = '    File "../build/NT3/INFO.EXE"\n    IfErrors failed\n'
+        maintenance = '  !insertmacro UpgradePayload "../build/NT3/INFO.EXE" "$INSTDIR" INFO EXE tools_failed\n'
         flush = r'    !insertmacro FlushSetupPath "$INSTDIR\INFO.EXE" flush_failed' '\n'
         win95 = '    ${If} $NativeWdm == ""\n'
         retire = '  StrCmp $R2 $R3 done\n'
         for old, new in (
                 (fresh, '  !ifdef L95\n' + fresh + '  !endif\n'),
                 (maintenance, '    !ifdef LNT4\n' + maintenance + '    !endif\n'),
-                ('  File "../build/HOSTCTL.EXE"\n  IfErrors failed\n', ''),
+                ('    File "../build/HOSTCTL.EXE"\n    IfErrors failed\n', ''),
                 (flush + win95, win95 + '  ' + flush),
-                (r'      !insertmacro FlushSetupPath "$INSTDIR\INFO.EXE" maintenance_info_failed' '\n', ''),
-                ('  maintenance_info_failed:\n    Call MaintenanceFailed\n', '  maintenance_info_failed:\n'),
+                ('  maintenance_failed:\n    Call MaintenanceFailed\n', '  maintenance_failed:\n'),
                 ('\n  ' + cn.INFO_LINK + '\n',
                  '\n  ${If} $NativeWdm == ""\n    ' + cn.INFO_LINK + '\n  ${EndIf}\n'),
                 (retire, ''),
@@ -591,17 +590,17 @@ class StartMenuAndConverter(unittest.TestCase):
                 self.assertIn("if installed INFO.EXE cannot be opened for append", "\n".join(faults))
 
     def test_maintenance_converter_must_follow_hostctl(self):
-        hostctl = '    File "../build/HOSTCTL.EXE"\n    IfErrors 0 +2\n      Call MaintenanceFailed\n'
+        hostctl = '  !insertmacro UpgradePayload "../build/HOSTCTL.EXE" "$INSTDIR" HOSTCTL EXE tools_failed\n'
         start = self.desktop.index(hostctl)
         after = start + len(hostctl)
-        end = self.desktop.index("    Call RemoveDeselectedComponents\n", after)
+        end = self.desktop.index("  ${If} ${IsWinNT4}\n", after)
         moved = self.desktop[:start] + self.desktop[after:end] + hostctl + self.desktop[end:]
         self.assertIn("DESKTOP maintenance must place", " ".join(cn.converter_source(moved)))
 
-    def test_maintenance_adoption_requires_a_refreshed_uninstaller(self):
-        line = '        WriteUninstaller "$INSTDIR\\UNINST.EXE"\n'
+    def test_maintenance_requires_a_refreshed_uninstaller(self):
+        line = '    Call UpgradeUninstaller\n'
         self.assertIn(line, self.desktop)
-        self.assertIn("refresh the adopted legacy uninstaller",
+        self.assertIn("refresh the uninstaller before maintenance or repair",
                       " ".join(cn.converter_source(self.desktop.replace(line, "", 1))))
 
     def test_98_family_early_return_is_refused(self):
@@ -611,6 +610,35 @@ class StartMenuAndConverter(unittest.TestCase):
                 "    ${AndIf} $RepairInstall == \"\"\n    ${AndIf} $Wdm9x == 1\n      Return\n    ${EndIf}\n"
                 "    Call CheckInstallDestination\n")
         self.assertIn("98 family", " ".join(cn.converter_source(self.desktop.replace(old, back, 1))))
+
+
+class ExplorerUpgrade(unittest.TestCase):
+    def test_upgrade_policy(self):
+        scripts = cn.installer_scripts()
+        self.assertEqual(cn.upgrade_source(scripts), [])
+        mutations = (
+            ("desktop.nsi", 'StrCmpS $0 "1.5" 0 versionless', 'StrCmpS $0 "1.4" 0 versionless'),
+            ("desktop.nsi", r'StrCmpS $R0 "1.5$\r$\n" 0 invalid', ''),
+            ("desktop.nsi", r'IfFileExists "$WINDIR\WINWDM\KIT.ID" wizard', ''),
+            ("desktop.nsi", '    Call PreflightUpgrade\n', ''),
+            ("desktop.nsi", '    Call PublishDesktopReceipt\n', ''),
+            ("desktop.nsi", '  ${If} $SetupComponentFailed == 1\n', '  ${If} $SetupComponentFailed == 0\n'),
+            ("desktop.nsi", r'Delete /REBOOTOK "$INSTDIR\WINWDMB.386"', ''),
+            ("setup_upgrade.nsh", 'FlushSetupPath "$UpgradeStage" failed', ''),
+            ("setup_upgrade.nsh", 'StrCmp $1 120 0 failed', ''),
+            ("setup_upgrade.nsh", 'Rename "$UpgradeHeld" "$UpgradeLive"', ''),
+            ("setup_upgrade.nsh", 'PendingFileRenameOperations', 'Other'),
+            ("setup_upgrade.nsh", 'GetPrivateProfileSectionA', 'Other'),
+            ("setup_upgrade95.nsh", 'Call UpgradeStageFile', ''),
+            ("setup_upgrade95.nsh", 'FlushSetupKey "${UPGRADE95_KEY}" failed', ''),
+            ("setup_kmdf.nsh", "Call UpgradeUninstaller", 'WriteUninstaller "$INSTDIR\\UNINST.EXE"'),
+        )
+        for name, old, new in mutations:
+            with self.subTest(name=name, old=old):
+                self.assertIn(old, scripts[name])
+                changed = dict(scripts)
+                changed[name] = scripts[name].replace(old, new)
+                self.assertTrue(cn.upgrade_source(changed))
 
 
 class InstallerFiles(unittest.TestCase):
@@ -1051,15 +1079,10 @@ class Approximate(unittest.TestCase):
                         text[:start] + text[end:moved] + text[start:end] + text[moved:]):
             self.assertIn(fault, cn.supplement2000_source(changed))
 
-        rollback = '    StrCmp $0 1 discard\n  restore_failed:'
-        self.assertIn(rollback, text)
-        changed = text.replace(rollback, '    Goto discard\n  restore_failed:', 1)
-        # Removing the restore operation would lose HOSTCTL after a partial refresh.
-        restore = r"""    System::Call 'kernel32::MoveFileExA(t "$Wdm600Stage\HOSTCTL.OLD", t "$INSTDIR\HOST\HOSTCTL.EXE", i 9) i .r0'"""
-        self.assertIn(restore, changed)
-        self.assertIn("native NT tool refresh must stage both files and restore HOSTCTL if the uninstaller move fails",
-                      cn.supplement2000_source(changed.replace(restore, '', 1)))
-
+        writer = "  Call UpgradeUninstaller\n  IfErrors refresh_failed\n"
+        self.assertIn(writer, text)
+        self.assertIn("native NT tool refresh must publish the uninstaller and stage HOSTCTL",
+                      cn.supplement2000_source(text.replace(writer, '', 1)))
 
     def test_windows_2000_wdm_maintenance_must_reach_usbd_placement(self):
         text = Path(ROOT, "src", "installer", "desktop.nsi").read_text(encoding="ascii")

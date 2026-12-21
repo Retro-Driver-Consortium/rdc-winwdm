@@ -38,7 +38,7 @@
 ; The NT route's locked-file message (setup_kmdf.nsh).
 !define KMDF98_LOCKED "${KMDF_LOCKED}"
 ;   The test also defines KMDF98_TEST_STOP to stop the process at the
-; numbered points of an installation, as an interruption would.
+; numbered points of an installation or refresh, as an interruption would.
 !ifdef KMDF98_TEST_STOP
   !macro Kmdf98Point n
     ${If} $Kmdf98Stop == ${n}
@@ -66,8 +66,16 @@
 !define KMDF98_PUNCT "!#$$%&'()-@^_`{}~"
 
 ; $Kmdf98Record, $Kmdf98Error and $Kmdf98Made are declared in setup_kmdf.nsh.
-
 !ifdef KMDF_OWN_98
+!define KMDF98_FOLDER "$INSTDIR\KMDF\${KMDF98_BUILD}"
+!define KMDF98_METADATA "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}"
+
+Var Kmdf98LdrMove
+Var Kmdf98LibMove
+Var Kmdf98Refresh
+Var Kmdf98New
+Var Kmdf98Step
+
 ; Push a path; $0 is 1 when WKW120's cold reader accepts it as the kit's
 ; folder: X:\ and 8.3 components, no trailing backslash, 200 characters at
 ; most (record 0146, section 3, precondition 3).
@@ -467,24 +475,155 @@ FunctionEnd
   IfErrors failed
 !macroend
 
-!macro Kmdf98Place source leaf size sha
-  ClearErrors
-  File "/oname=${leaf}" "${source}"
-  IfErrors failed
-  Push "$INSTDIR\KMDF\${KMDF98_BUILD}\${leaf}"
+!macro Kmdf98File stem extension size sha
+  Push "${KMDF98_FOLDER}\${stem}.${extension}"
   Push ${size}
   Push ${sha}
   Call Kmdf98FileOk
-  StrCmp $0 1 0 failed
 !macroend
+
+!macro Kmdf98FailAt n
+  !ifdef KMDF98_TEST_STOP
+    StrCmp $Kmdf98Stop ${n} failed
+  !endif
+!macroend
+
+!macro Kmdf98Stage source stem size sha state point copyfail flushfail
+  !insertmacro Kmdf98File "${stem}" SYS ${size} ${sha}
+  ${If} $0 != 1
+    !insertmacro Kmdf98File "${stem}" N16 ${size} ${sha}
+    ${If} $0 != 1
+      ; A previous rename may have left only the held copy usable.
+      ${IfNot} ${FileExists} "${KMDF98_FOLDER}\${stem}.SYS"
+      ${AndIf} ${FileExists} "${KMDF98_FOLDER}\${stem}.O15"
+        ClearErrors
+        Rename "${KMDF98_FOLDER}\${stem}.O15" "${KMDF98_FOLDER}\${stem}.SYS"
+        IfErrors failed
+        !insertmacro Kmdf98File "${stem}" SYS ${size} ${sha}
+        ${If} $0 == 1
+          StrCpy ${state} "restored"
+          Goto stage_done_${stem}
+        ${EndIf}
+      ${EndIf}
+      Delete "${KMDF98_FOLDER}\${stem}.N16"
+      IfFileExists "${KMDF98_FOLDER}\${stem}.N16" failed
+      StrCpy $Kmdf98Step "copy ${stem}.N16"
+      ClearErrors
+      File "/oname=${stem}.N16" "${source}"
+      IfErrors failed
+      !insertmacro Kmdf98Point ${point}
+      !insertmacro Kmdf98FailAt ${copyfail}
+      StrCpy $Kmdf98Step "verify ${stem}.N16"
+      !insertmacro Kmdf98File "${stem}" N16 ${size} ${sha}
+      StrCmp $0 1 0 failed
+    ${EndIf}
+    StrCpy $Kmdf98Step "flush ${stem}.N16"
+    !insertmacro Kmdf98FailAt ${flushfail}
+    !insertmacro FlushSetupPath "${KMDF98_FOLDER}\${stem}.N16" failed
+  ${EndIf}
+  stage_done_${stem}:
+!macroend
+
+!macro Kmdf98Place stem size sha state held placed renamefail
+  !insertmacro Kmdf98File "${stem}" SYS ${size} ${sha}
+  ${If} $0 != 1
+    StrCpy $Kmdf98Step "rename ${stem}.SYS"
+    ${If} ${FileExists} "${KMDF98_FOLDER}\${stem}.SYS"
+      Delete "${KMDF98_FOLDER}\${stem}.O15"
+      IfFileExists "${KMDF98_FOLDER}\${stem}.O15" failed
+      ClearErrors
+      Rename "${KMDF98_FOLDER}\${stem}.SYS" "${KMDF98_FOLDER}\${stem}.O15"
+      IfErrors failed
+    ${EndIf}
+    ${If} ${FileExists} "${KMDF98_FOLDER}\${stem}.O15"
+      StrCpy ${state} "held"
+    ${EndIf}
+    !insertmacro Kmdf98Point ${held}
+    !insertmacro Kmdf98FailAt ${renamefail}
+    ClearErrors
+    Rename "${KMDF98_FOLDER}\${stem}.N16" "${KMDF98_FOLDER}\${stem}.SYS"
+    IfErrors failed
+    ${If} ${state} == "held"
+      StrCpy ${state} "replaced"
+    ${Else}
+      StrCpy ${state} "new"
+    ${EndIf}
+    !insertmacro Kmdf98Point ${placed}
+  ${EndIf}
+!macroend
+
+!macro Kmdf98PutBack stem
+  ${IfNot} ${FileExists} "${KMDF98_FOLDER}\${stem}.SYS"
+  ${AndIf} ${FileExists} "${KMDF98_FOLDER}\${stem}.O15"
+    Rename "${KMDF98_FOLDER}\${stem}.O15" "${KMDF98_FOLDER}\${stem}.SYS"
+  ${EndIf}
+!macroend
+
+!macro Kmdf98Values action
+  !insertmacro ${action} Str "${KMDF98_KIT}" "Kmdf98Setup" "installed"
+  !insertmacro ${action} Str "${KMDF98_KIT}" "Kmdf98Build" "${KMDF98_BUILD}"
+  !insertmacro ${action} Str "${KMDF98_VERSIONS}\1" "Service" "WkWdf01000"
+  !insertmacro ${action} Dword "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "WdfLdrSize" ${KMDF98_LDR_SIZE}
+  !insertmacro ${action} Dword "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "WdfLdrEntryRva" ${KMDF98_LDR_ENTRY}
+  !insertmacro ${action} Dword "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "WdfLdrImageSize" ${KMDF98_LDR_IMAGE}
+  !insertmacro ${action} Dword "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "Wdf01000Size" ${KMDF98_LIB_SIZE}
+  !insertmacro ${action} Dword "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "Wdf01000EntryRva" ${KMDF98_LIB_ENTRY}
+  !insertmacro ${action} Dword "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "Wdf01000ImageSize" ${KMDF98_LIB_IMAGE}
+  !insertmacro ${action} Sha "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "WdfLdrSha256" "${KMDF98_LDR_SHA}"
+  !insertmacro ${action} Sha "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "Wdf01000Sha256" "${KMDF98_LIB_SHA}"
+  !insertmacro ${action} Str "${KMDF98_CONTROL}" "ActiveBuild" "${KMDF98_BUILD}"
+  !insertmacro ${action} Str "${KMDF98_CONTROL}" "Route" "own"
+!macroend
+
+Function Kmdf98ReadCreated
+  ClearErrors
+  ReadRegDWORD $0 ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Created"
+  ${IfNot} ${Errors}
+    ${If} $0 < 0
+    ${OrIf} $0 > 3
+      StrCpy $0 -1
+    ${EndIf}
+    Return
+  ${EndIf}
+  System::Call 'advapi32::RegOpenKeyExA(i ${KMDF98_HROOT_HANDLE}, t "${KMDF98_KIT}", i 0, i 1, *i .r1) i .r0'
+  ${If} $0 == 0
+    System::Call 'advapi32::RegQueryValueExA(i r1, t "Kmdf98Created", i 0, p 0, p 0, p 0) i .r0'
+    System::Call 'advapi32::RegCloseKey(i r1)'
+  ${EndIf}
+  ${If} $0 == 2
+    StrCpy $0 0
+  ${Else}
+    StrCpy $0 -1
+  ${EndIf}
+FunctionEnd
+
+Function Kmdf98ValuesOk
+  Push "${KMDF98_SERVICE}"
+  Call Kmdf98KeyExists
+  StrCmp $0 1 +3
+    StrCpy $Kmdf98Why "the service key ${KMDF98_SERVICE} is missing"
+    Goto failed
+  !insertmacro Kmdf98Values Kmdf98Back
+  Call Kmdf98ReadCreated
+  StrCmp $0 $Kmdf98Made +3
+    StrCpy $Kmdf98Why "Kmdf98Created did not read back from ${KMDF98_KIT}"
+    Goto failed
+  StrCpy $0 1
+  Return
+  failed:
+  StrCpy $0 0
+FunctionEnd
 
 ; KmdfInstall on the 98-family route. $KmdfResult is "" or the failure.
 Function Kmdf98Install
   StrCpy $KmdfResult ""
   StrCpy $Kmdf98Why ""
+  StrCpy $Kmdf98Step "prepare the KMDF files"
+  ReadRegStr $Kmdf98Record ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Setup"
   Call Kmdf98Check
   ${If} $Kmdf98Error != ""
     ${If} $KmdfExplicit == 1
+    ${OrIf} $Kmdf98Record == "installed"
       StrCpy $KmdfResult "The own KMDF for Windows 98 was not installed: $Kmdf98Error"
     ${Else}
       Push "KMDF: the own KMDF for Windows 98 was left out: $Kmdf98Error"
@@ -505,24 +644,62 @@ Function Kmdf98Install
     StrCmp $KmdfResult "" 0 done
     !insertmacro Kmdf98Point 1
   ${EndIf}
+  StrCpy $Kmdf98LdrMove ""
+  StrCpy $Kmdf98LibMove ""
+  StrCpy $Kmdf98Refresh 0
+  StrCpy $Kmdf98New 0
+  Call Kmdf98ReadCreated
+  StrCpy $Kmdf98Made $0
+  ${If} $Kmdf98Made < 0
+    StrCpy $Kmdf98Made 0
+  ${EndIf}
+  ReadRegStr $0 ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Setup"
+  ${If} $0 == ""
+    StrCpy $Kmdf98New 1
+  ${EndIf}
+  ${If} $0 == "installed"
+    StrCpy $Kmdf98Refresh 1
+    !insertmacro Kmdf98File WDFLDR SYS ${KMDF98_LDR_SIZE} ${KMDF98_LDR_SHA}
+    ${If} $0 == 1
+      !insertmacro Kmdf98File WDF01000 SYS ${KMDF98_LIB_SIZE} ${KMDF98_LIB_SHA}
+      ${If} $0 == 1
+        Call Kmdf98ValuesOk
+        ${If} $0 == 1
+          ; These names can survive a cut after the final move.
+          IfFileExists "${KMDF98_FOLDER}\WDFLDR.N16" cleanup
+          IfFileExists "${KMDF98_FOLDER}\WDF01000.N16" cleanup
+          IfFileExists "${KMDF98_FOLDER}\WDFLDR.O15" cleanup
+          IfFileExists "${KMDF98_FOLDER}\WDF01000.O15" cleanup
+          Return
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    StrCpy $Kmdf98Why ""
+    Goto files
+  ${EndIf}
   ClearErrors
   WriteRegStr ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Setup" "pending"
   IfErrors failed
   WriteRegStr ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Build" "${KMDF98_BUILD}"
   IfErrors failed
   !insertmacro Kmdf98Point 2
+  files:
   ClearErrors
-  ReadRegDWORD $Kmdf98Made ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Created"
-  IfErrors 0 +2
-    StrCpy $Kmdf98Made 0
-  ClearErrors
-  CreateDirectory "$INSTDIR\KMDF\${KMDF98_BUILD}"
-  SetOutPath "$INSTDIR\KMDF\${KMDF98_BUILD}"
+  SetOutPath "${KMDF98_FOLDER}"
   IfErrors failed
-  !insertmacro Kmdf98Place "${KMDF98_LOADER}" "WDFLDR.SYS" ${KMDF98_LDR_SIZE} ${KMDF98_LDR_SHA}
-  !insertmacro Kmdf98Point 3
-  !insertmacro Kmdf98Place "${KMDF98_LIBRARY}" "WDF01000.SYS" ${KMDF98_LIB_SIZE} ${KMDF98_LIB_SHA}
+  !insertmacro Kmdf98Stage "${KMDF98_LOADER}" WDFLDR ${KMDF98_LDR_SIZE} ${KMDF98_LDR_SHA} $Kmdf98LdrMove 10 30 31
+  !insertmacro Kmdf98Point 11
+  !insertmacro Kmdf98Stage "${KMDF98_LIBRARY}" WDF01000 ${KMDF98_LIB_SIZE} ${KMDF98_LIB_SHA} $Kmdf98LibMove 12 32 33
+  !insertmacro Kmdf98Point 13
+  !insertmacro Kmdf98Place WDFLDR ${KMDF98_LDR_SIZE} ${KMDF98_LDR_SHA} $Kmdf98LdrMove 14 3 34
+  !insertmacro Kmdf98Place WDF01000 ${KMDF98_LIB_SIZE} ${KMDF98_LIB_SHA} $Kmdf98LibMove 15 16 35
   SetOutPath "$INSTDIR"
+  StrCpy $Kmdf98Step "register the KMDF build"
+  ${If} $Kmdf98Refresh == 1
+    Call Kmdf98ValuesOk
+    StrCmp $0 1 success
+    StrCpy $Kmdf98Why ""
+  ${EndIf}
   StrCpy $1 "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}"
   ClearErrors
   WriteRegDWORD ${KMDF98_HROOT} $1 "WdfLdrSize" ${KMDF98_LDR_SIZE}
@@ -552,16 +729,24 @@ Function Kmdf98Install
     WriteRegStr ${KMDF98_HROOT} "${KMDF98_VERSIONS}\1" "Service" "WkWdf01000"
     IfErrors failed
   ${EndIf}
+  ClearErrors
+  WriteRegDWORD ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Created" $Kmdf98Made
+  IfErrors failed
+  !insertmacro Kmdf98Point 17
   ; The commit: ActiveBuild, then Route last (WKW120 reads both at Device_Init).
   ClearErrors
   WriteRegStr ${KMDF98_HROOT} "${KMDF98_CONTROL}" "ActiveBuild" "${KMDF98_BUILD}"
   IfErrors failed
   !insertmacro Kmdf98Point 6
+  !insertmacro Kmdf98FailAt 36
   WriteRegStr ${KMDF98_HROOT} "${KMDF98_CONTROL}" "Route" "own"
   IfErrors failed
   !insertmacro Kmdf98Point 7
-  WriteRegStr ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Setup" "installed"
-  IfErrors failed
+  ${If} $Kmdf98Refresh == 0
+    WriteRegStr ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Setup" "installed"
+    IfErrors failed
+  ${EndIf}
+  !insertmacro Kmdf98Point 18
   ; Route commits the selection and the kit record marks it installed.
   ; Flush both before reporting success.
   !insertmacro Kmdf98Flush "${KMDF98_KIT}"
@@ -570,28 +755,21 @@ Function Kmdf98Install
   !insertmacro Kmdf98Flush "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}"
   !insertmacro Kmdf98Flush "${KMDF98_CONTROL}"
   !insertmacro Kmdf98Tamper
-  Push "${KMDF98_SERVICE}"
-  Call Kmdf98KeyExists
-  StrCmp $0 1 +3
-    StrCpy $Kmdf98Why "the service key ${KMDF98_SERVICE} is missing"
-    Goto failed
-  !insertmacro Kmdf98Back Str "${KMDF98_KIT}" "Kmdf98Setup" "installed"
-  !insertmacro Kmdf98Back Str "${KMDF98_KIT}" "Kmdf98Build" "${KMDF98_BUILD}"
-  !insertmacro Kmdf98Back Str "${KMDF98_VERSIONS}\1" "Service" "WkWdf01000"
-  !insertmacro Kmdf98Back Dword "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "WdfLdrSize" ${KMDF98_LDR_SIZE}
-  !insertmacro Kmdf98Back Dword "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "WdfLdrEntryRva" ${KMDF98_LDR_ENTRY}
-  !insertmacro Kmdf98Back Dword "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "WdfLdrImageSize" ${KMDF98_LDR_IMAGE}
-  !insertmacro Kmdf98Back Dword "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "Wdf01000Size" ${KMDF98_LIB_SIZE}
-  !insertmacro Kmdf98Back Dword "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "Wdf01000EntryRva" ${KMDF98_LIB_ENTRY}
-  !insertmacro Kmdf98Back Dword "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "Wdf01000ImageSize" ${KMDF98_LIB_IMAGE}
-  !insertmacro Kmdf98Back Sha "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "WdfLdrSha256" "${KMDF98_LDR_SHA}"
-  !insertmacro Kmdf98Back Sha "${KMDF98_CONTROL}\Builds\${KMDF98_BUILD}" "Wdf01000Sha256" "${KMDF98_LIB_SHA}"
-  ${If} $Kmdf98Made != 0
-    !insertmacro Kmdf98Back Dword "${KMDF98_KIT}" "Kmdf98Created" "$Kmdf98Made"
+  Call Kmdf98ValuesOk
+  StrCmp $0 1 0 failed
+  !insertmacro Kmdf98Point 19
+  success:
+  ${If} $Kmdf98Refresh == 0
+  ${OrIf} $Kmdf98LdrMove != ""
+  ${OrIf} $Kmdf98LibMove != ""
+    SetRebootFlag true
   ${EndIf}
-  !insertmacro Kmdf98Back Str "${KMDF98_CONTROL}" "ActiveBuild" "${KMDF98_BUILD}"
-  !insertmacro Kmdf98Back Str "${KMDF98_CONTROL}" "Route" "own"
-  SetRebootFlag true
+  cleanup:
+  Delete "${KMDF98_FOLDER}\WDFLDR.N16"
+  Delete "${KMDF98_FOLDER}\WDF01000.N16"
+  Delete "${KMDF98_FOLDER}\WDFLDR.O15"
+  Delete "${KMDF98_FOLDER}\WDF01000.O15"
+  !insertmacro Kmdf98Point 20
   Push "KMDF: own KMDF for Windows 98 installed, build ${KMDF98_BUILD}."
   Call AppendSetupLog
   Goto done
@@ -600,6 +778,18 @@ Function Kmdf98Install
     ${If} $Kmdf98Why != ""
       Push "KMDF: own KMDF for Windows 98 registration failed: $Kmdf98Why."
       Call AppendSetupLog
+    ${EndIf}
+    ${If} $Kmdf98New == 0
+      ; What is in place was checked against this build and stays; the next
+      ; run finishes. Only a file missing between its two renames goes back.
+      !insertmacro Kmdf98PutBack WDF01000
+      !insertmacro Kmdf98PutBack WDFLDR
+      Delete "${KMDF98_FOLDER}\WDFLDR.N16"
+      Delete "${KMDF98_FOLDER}\WDF01000.N16"
+      StrCpy $KmdfResult "Setup could not refresh RDC's own KMDF for Windows 98. Run Setup again to finish the repair."
+      Push "KMDF: the refresh failed at step: $Kmdf98Step."
+      Call AppendSetupLog
+      Goto done
     ${EndIf}
     Call Kmdf98Remove
     StrCmp $KmdfResult "" 0 notclean
@@ -673,8 +863,16 @@ Function ${prefix}Kmdf98Remove
   StrCpy $1 "$INSTDIR\KMDF\$3"
   Delete "$1\WDFLDR.SYS"
   Delete "$1\WDF01000.SYS"
+  Delete "$1\WDFLDR.N16"
+  Delete "$1\WDFLDR.O15"
+  Delete "$1\WDF01000.N16"
+  Delete "$1\WDF01000.O15"
   IfFileExists "$1\WDFLDR.SYS" locked
   IfFileExists "$1\WDF01000.SYS" locked
+  IfFileExists "$1\WDFLDR.N16" locked
+  IfFileExists "$1\WDFLDR.O15" locked
+  IfFileExists "$1\WDF01000.N16" locked
+  IfFileExists "$1\WDF01000.O15" locked
   RMDir "$1"
   RMDir "$INSTDIR\KMDF"
   record:

@@ -586,12 +586,14 @@ static int wdm120Placed(void)
 /* The kit's mark for its WDM 1.20 stubs, made only if it is not there
  * (HcWdm120Mark): taken by the uninstaller for its scan and deletes and by
  * HOSTCTL wdm120 adopt for its checks and write, so that the two never run
- * at once. ERROR gets the create's result. */
+ * at once. The key is volatile: a restart after a cut takes the mark away,
+ * which would otherwise refuse every later Setup and removal. ERROR gets the
+ * create's result. */
 static int wdm120Take(LONG *error)
 {
     HKEY h;
     DWORD disposition = 0;
-    LONG r = RegCreateKeyEx(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY, 0, NULL, REG_OPTION_NON_VOLATILE,
+    LONG r = RegCreateKeyEx(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY, 0, NULL, REG_OPTION_VOLATILE,
                             KEY_READ, NULL, &h, &disposition);
     if (r == ERROR_SUCCESS) RegCloseKey(h);
     *error = r;

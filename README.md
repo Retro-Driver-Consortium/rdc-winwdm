@@ -4,7 +4,7 @@ rdc-winwdm brings the Windows Driver Model (WDM) to Windows 95 and Windows NT 3.
 
 It is designed to be used with [rdc-usb-windows](https://github.com/Retro-Driver-Consortium/rdc-usb-windows), which supplies the USB host controller and device drivers. WDM and KMDF drivers for other buses can use rdc-winwdm on its own. For rdc-usb-windows on Windows 95 and NT 3.1 to 4.0, install rdc-winwdm first, restart, then run rdc-usb-windows Setup. From Windows 98 on, rdc-usb-windows uses the system's own WDM.
 
-**Use rdc-winwdm only as a last resort, or where rdc-usb-windows requires it.** A driver built for your Windows comes first; rdc-winwdm adds a translation layer that can cost performance and add faults. For example, [RLTKLANT](https://github.com/ages2001/RLTKLANT) is a Realtek network driver for Windows NT 3.1 to 4.0, 2000 and XP. LANWIN, an upcoming Retro Driver Consortium network driver project, is planned for these systems as well.
+**Use rdc-winwdm only as a last resort, or where rdc-usb-windows requires it.** A driver built for your Windows comes first; rdc-winwdm adds a translation layer that can cost performance and add faults.
 
 **This project is new.** It is a community project with AI assistance, so bugs or blue screens are not unexpected. **Back up your system before you use it.** It has been tested mostly in QEMU emulators. Bug reports are welcome: [Reporting a bug](#reporting-a-bug).
 
@@ -156,7 +156,7 @@ n/a means Windows supplies the feature itself. Owed means the cell has no passin
 
 ## Architecture
 
-![Architecture of RDC WinWDM v1.5 showing Setup, HOSTCTL and the INF Converter above the WDM hosts and supplements, class modules, KMDF pair and native system services](docs/architecture.svg)
+![Architecture of RDC WinWDM v1.6 showing Setup, HOSTCTL and the INF Converter above the WDM hosts and supplements, class modules, KMDF pair and native system services](docs/architecture.svg)
 
 Setup, HOSTCTL and the INF Converter manage WDM and KMDF support. The WDM host or supplement depends on the Windows system. [Architecture](docs/architecture.md) explains the drawing.
 

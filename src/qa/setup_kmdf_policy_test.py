@@ -359,7 +359,8 @@ def run_switchline(makensis):
 
 
 def run_cases(makensis, functions, define, cases, compile_only=False):
-    with tempfile.TemporaryDirectory(prefix="kmdf-policy-", dir=SRC / "build") as scratch:
+    with tempfile.TemporaryDirectory(prefix="kmdf-policy-",
+                                     dir=os.environ.get("WINWDM_POLICY_SCRATCH", SRC / "build")) as scratch:
         scratch = Path(scratch)
         environment = dict(os.environ, TEMP=str(scratch), TMP=str(scratch))
         (scratch / "kmdf.nsi").write_text(PROGRAM.replace("@FUNCTIONS@", functions), encoding="ascii")
@@ -457,7 +458,8 @@ SectionEnd
         f'  StrCpy $0 {code}\n  StrCpy $R5 "{version}"\n'
         f'  Call RemovalResult\n  FileWrite $1 "$KmdfResult$\\r$\\n"'
         for code, version in cases)
-    with tempfile.TemporaryDirectory(prefix="kmdf-remove-", dir=SRC / "build") as scratch:
+    with tempfile.TemporaryDirectory(prefix="kmdf-remove-",
+                                     dir=os.environ.get("WINWDM_POLICY_SCRATCH", SRC / "build")) as scratch:
         scratch = Path(scratch)
         environment = dict(os.environ, TEMP=str(scratch), TMP=str(scratch))
         (scratch / "remove.nsi").write_text(
@@ -507,6 +509,11 @@ def main():
     if os.name != "nt" or not makensis:
         print("setup_kmdf_policy_test: needs Windows and makensis, skipped")
         return 0
+    writer_calls = ("KmdfInstallOwn", "KmdfInstall")
+    for name in writer_calls:
+        body = source.partition("Function " + name + "\n")[2].partition("FunctionEnd")[0]
+        if "Call UpgradeUninstaller" not in body or "WriteUninstaller" in body:
+            raise RuntimeError(name + " must use the staged uninstaller writer")
     compile_only = sys.argv[1:] == ["--compile-only"]
     total = 0
     for define, cases in (("KMDF_OWN_PAIR", CASES_OWN_PAIR + REPAIR_CASES), ("KMDF_NO_PAIR", CASES_NO_PAIR),

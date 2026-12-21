@@ -961,7 +961,8 @@ static void installedImages(HC_REPORT *report, const HC_MACHINE *machine, const 
         {"HOST", "WDMHOST.SYS"}, {"HOST", "STREAM.SYS"},
         {"", "RDCCNG.SYS"}, {"AUDIO", "PORTCLS.SYS"},
         {"AUDIO", "KS.SYS"}, {"USB", "USBD.SYS"},
-        {"", "PORTCLS.SYS"}, {"", "KS.SYS"}, {"", "STREAM.SYS"}
+        {"", "PORTCLS.SYS"}, {"", "KS.SYS"}, {"", "STREAM.SYS"},
+        {"", "WINWDMB.386"}
     };
     const char *const *files = machine->NineX ? vxdFiles : nativeFiles;
     const char *dir = machine->NineX ? machine->System : machine->Drivers;

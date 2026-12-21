@@ -728,9 +728,11 @@ SectionEnd
         self.assertIn('Call un.Wdm600NativeMachine', init)
         base = self.desktop.split('Section "-WINWDM base"')[1].split('SectionEnd')[0]
         self.assertIn('${If} $WdmNtAddon == 1\n      Call RefreshWdmSetupTools', base)
+        # An upgrade refreshes the tools through RefreshWdmSetupTools (record 0177).
         self.assertIn('${If} $NativeWdm != ""\n    ${If} $WdmNtAddon == 1\n'
                       '      SetOutPath "$INSTDIR\\HOST"\n      IfErrors failed\n'
-                      '      File "../build/HOSTCTL.EXE"', base)
+                      '      ${If} $UpgradeFrom != ""\n        Call RefreshWdmSetupTools\n'
+                      '      ${Else}\n        File "../build/HOSTCTL.EXE"', base)
         maintenance = self.desktop.split('Function ReadMaintenance\n')[1].split('FunctionEnd')[0]
         self.assertIn('${If} $WdmNtAddon == 1\n      !insertmacro KitReadValue DWORD $InstalledWdm600',
                       maintenance)
@@ -794,8 +796,10 @@ SectionEnd
         choices = gui.split("static BOOL installChoices(", 1)[1].split("\n}", 1)[0]
         self.assertIn("WkSetupWdmRepair(maintenance,explicitWdm,wdm,currentApproximate,currentCeiling)",
                       choices)
-        self.assertIn("optIn==currentApproximate && !repair ? -1", choices)
-        self.assertIn("wdm==currentWdm && !repair ? 0 : wdm", choices)
+        self.assertIn("keepApproximate=keepSilentLevels || (maintenance && optIn==currentApproximate && !repair)", choices)
+        self.assertIn("keepWdm=keepSilentLevels || (maintenance && wdm==currentWdm && !repair)", choices)
+        self.assertIn("keepApproximate ? -1 : (int)optIn", choices)
+        self.assertIn("keepWdm ? 0 : wdm", choices)
         main = gui.split("int PASCAL WinMain(", 1)[1]
         self.assertEqual(gui.count("currentCeiling=currentWdm;"), 1)
         self.assertLess(main.index("currentCeiling=currentWdm;"),
@@ -883,18 +887,21 @@ SectionEnd
             "    IfErrors 0 info_opened\n    IntOp $0 $0 - 1\n    StrCmp $0 0 info_locked\n"
             "    Sleep 250\n    Goto info_try_open\n    info_opened:\n",
             base[info_guard_start:info_guard_end])
-        def abort_before_recovery(text):
-            # Conditional blocks (!ifdef ... !endif) are other systems' code;
-            # no unconditional Abort may stand between the Info guard and recovery.
-            start = text.index("info_replaceable:")
-            span = re.sub(r"(?ms)^!ifdef .*?^!endif\n", "", text[start:])
-            return "Abort" in span.split("Call Recover98Supplement")[0]
-        self.assertFalse(abort_before_recovery(base))
-        # Mutation: an unconditional Abort ahead of recovery is caught.
-        guard_tail = "info_replaceable:\n  ${EndIf}\n"
-        self.assertIn(guard_tail, base)
-        self.assertTrue(abort_before_recovery(base.replace(guard_tail, guard_tail + "  Abort\n", 1)))
-        self.assertLess(first, base.index("Call CheckWdm95Choice"))
+        # The upgrade's checks write nothing (record 0177, section 5), so
+        # recovery follows them and comes before the first step that writes
+        # and can abort.
+        writes = ("Call UpgradeUninstaller", "Call Upgrade95Vxd", "Call Winmm95Commit",
+                  "Call RefreshDesktopTools", "Call RemoveDeselectedComponents")
+        def recovered_first(text):
+            at = text.index("Call Recover98Supplement")
+            return (text.index("Call PreflightUpgrade") < at
+                    and all(at < text.index(step) for step in writes))
+        self.assertTrue(recovered_first(base))
+        self.assertEqual(base.count("Call Recover98Supplement"), 1)
+        # Mutation: recovery after the uninstaller's refresh is caught.
+        moved = base.replace("    Call Recover98Supplement\n", "", 1).replace(
+            "    Call UpgradeUninstaller\n", "    Call UpgradeUninstaller\n    Call Recover98Supplement\n", 1)
+        self.assertFalse(recovered_first(moved))
         recover = self.desktop.split("Function Recover98Supplement")[1].split("FunctionEnd")[0]
         live = recover.index(r'IfFileExists "$SYSDIR\WKW120\*.*" recover_live')
         kept = recover.index(r'IfFileExists "$SYSDIR\WKW120.OLD\WKW120.VXD" 0 recover_done')
@@ -947,11 +954,20 @@ SectionEnd
             '    StrCpy $BaseCheckingVxdRemoval ""\n', 1)
         commands = [line.strip() for line in unreg.splitlines()
                     if line.strip() and not line.lstrip().startswith(";")]
+        # Only the kit's own registration, under either of its two names
+        # (record 0177, section 6), is removed.
         self.assertEqual(commands, [
+            "ClearErrors",
+            'ReadRegStr $0 HKLM "${VXD}" "StaticVxD"',
+            'StrCmp $0 "" win95_verify_unregistered',
+            'StrCmp $0 "$INSTDIR\\WINWDM.386" win95_delete_vxd',
+            'StrCmp $0 "$INSTDIR\\WINWDMB.386" 0 win95_unreg_uncertain',
+            "win95_delete_vxd:",
             "ClearErrors",
             'DeleteRegValue HKLM "${VXD}" "StaticVxD"',
             "IfErrors 0 +2",
             "ClearErrors",
+            "win95_verify_unregistered:",
             'System::Call \'advapi32::RegOpenKeyExA(i 0x80000002, t "${VXD}", i 0, i 0x20019, *i .r3) i .r2\'',
             "StrCmp $2 2 win95_unregistered",
             "StrCmp $2 0 0 win95_unreg_uncertain",
@@ -963,6 +979,7 @@ SectionEnd
             'Abort "Setup could not remove the WINWDM.386 boot registration. Driver files were retained."',
             "win95_unregistered:",
             'DeleteRegKey /ifempty HKLM "${VXD}"',
+            '!insertmacro FlushSetupKey "System" win95_unreg_uncertain',
             "${EndIf}",
         ])
         self.assertEqual(companion.split(), """

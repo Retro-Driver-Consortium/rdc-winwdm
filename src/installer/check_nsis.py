@@ -165,7 +165,7 @@ def prepare(scratch, build):
     for header in ("winmm95.nsh", "setup_levels.nsh", "setup_system.nsh",
                    "setup_level_data.nsh", "kit_version.nsh",
                    "setup_cmdline.nsh", "setup_sha256.nsh", "setup_wks600.nsh",
-                   "setup_kmdf98.nsh"):
+                   "setup_kmdf98.nsh", "setup_upgrade.nsh", "setup_upgrade95.nsh"):
         shutil.copyfile(os.path.join(HERE, header), os.path.join(installer, header))
     link(build, os.path.join(scratch, "build"))
     link(os.path.join(SRC, "resources"), os.path.join(scratch, "resources"))
@@ -677,8 +677,8 @@ def wdm9x_source(text, levels):
         Call ApplyWdmRequest
         ''', "resolve the new 9x request after reading the installed settings")
     require(text, 'Section "-WINWDM base"', '''
+        Call KmdfCheckDestination
         Call CheckWdm95Choice
-        ${If} $Maintenance == 1
         ''', "check the ceiling before fresh install or maintenance writes")
     require(text, "Function CheckWdm95Choice", '''
         ${If} $Maintenance != 1
@@ -929,27 +929,16 @@ def system_usbd_source(text):
         faults.append("setup does not append silent USBD.SYS warnings to its log")
 
     base = re.search(r'^Section "-WINWDM base"\n(.*?)^SectionEnd$', source, re.M | re.S)
-    refresh = re.search(r'^  Call CheckWdm95Choice\n  \$\{If\} \$Maintenance == 1\n'
-                        r'(.*?)(?=^  \$\{(?:Else\w*|EndIf)\})', base[1], re.M | re.S) if base else None
-    if not refresh or not block(
-            refresh[1].strip('\n'), '    ${If} $WdmNtAddon == 1',
-            '      Call RefreshWdmSetupTools', '      IfErrors 0 +2', '        Call MaintenanceFailed',
-            '    ${EndIf}', '    ClearErrors', '    SetOutPath "$INSTDIR"',
-            '    IfErrors 0 +2', '      Call MaintenanceFailed',
-            '    File "../build/HOSTCTL.EXE"', '    IfErrors 0 +2',
-            '      Call MaintenanceFailed'):
+    maintenance = base[1].partition("    Call RemoveDeselectedComponents")[0] if base else ""
+    if not block(maintenance.strip('\n'), '    ${If} $WdmNtAddon == 1',
+                 '      Call RefreshWdmSetupTools', '      IfErrors 0 +2', '        Call MaintenanceFailed',
+                 '    ${EndIf}',
+                 '    Call RefreshDesktopTools', '    IfErrors maintenance_failed'):
         faults.append("setup does not refresh HOSTCTL and the uninstaller during native NT maintenance")
-    tools = function('RefreshWdmSetupTools')
-    steps = ('Call Wdm600StageDirectory', 'File "../build/HOSTCTL.EXE"',
-             r'WriteUninstaller "$Wdm600Stage\UNINST.EXE"', 'CopyFileA(', 'replace_tools:',
-             'MoveFileExA(', 'MoveFileExA(', 'StrCmp $0 1 0 restore_hostctl',
-             'restore_hostctl:', 'restore_previous:', 'MoveFileExA(', 'restore_failed:')
-    tail = tools
-    for step in steps:
-        _, found, tail = tail.partition(step)
-        if not found:
-            faults.append("native NT tool refresh must stage both files and restore HOSTCTL if the uninstaller move fails")
-            break
+    if not block(function('RefreshWdmSetupTools').strip('\n'),
+                 'Call UpgradeUninstaller', 'IfErrors refresh_failed',
+                 r'!insertmacro UpgradePayload "../build/HOSTCTL.EXE" "$INSTDIR\HOST" HOSTCTL EXE refresh_failed'):
+        faults.append("native NT tool refresh must publish the uninstaller and stage HOSTCTL")
 
     call = '    Call PlaceSystemUsbd'
     maintenance = {
@@ -1361,23 +1350,21 @@ def decimal_string_comparisons(scripts):
     return faults
 
 
-# Every line of desktop.nsi that names DisplayName, in file order. The write
-# and the two reads in ReadMaintenance are the only uses; nothing else may be
-# added, whatever its form.
+# Keep the display name confined to the uninstall record and its readers.
+DISPLAY_NAME_READ = ("!insertmacro", "KitReadValue", "Str", "$0", "${ARP}", "DisplayName", "refuse")
 DISPLAY_NAME_LINES = [
     ("deleteregvalue", "HKLM", "${ARP}", "DisplayName"),
     ("writeregstr", "HKLM", "${ARP}", "DisplayName", "${KIT_DISPLAY_NAME}"),
     ("readregstr", "$0", "HKLM", "${ARP}", "DisplayName"),
-    ("readregstr", "$0", "HKLM", "${ARP}", "DisplayName"),
-    ("readregstr", "$0", "HKLM", "${ARP}", "DisplayName"),
+    DISPLAY_NAME_READ,
+    DISPLAY_NAME_READ,
 ]
-# In ReadMaintenance each read is followed by exactly these lines.
 MAINTENANCE_BLOCKS = [
-    [("readregstr", "$0", "HKLM", "${ARP}", "DisplayName"), ("strcmp", "$0", "", "done", "refuse"), ("${endif}",)],
-    [("readregstr", "$0", "HKLM", "${ARP}", "DisplayName"), ("strcmp", "$0", "${KIT_DISPLAY_NAME}", "0", "refuse"),
-     ("readregstr", "$0", "HKLM", "${ARP}", "DisplayVersion")],
+    [DISPLAY_NAME_READ, ("strcmp", "$2", "2", "0", "refuse"),
+     ("!insertmacro", "KitReadValue", "Str", "$0", "${ARP}", "DisplayVersion", "refuse")],
+    [DISPLAY_NAME_READ, ("strcmps", "$0", "${KIT_DISPLAY_NAME}", "0", "refuse"),
+     ("!insertmacro", "KitReadValue", "Str", "$0", "${ARP}", "DisplayVersion", "refuse")],
 ]
-
 
 def display_name_source(source):
     faults = []
@@ -1492,11 +1479,12 @@ def converter_source(source):
         faults.append("DESKTOP Uninstall must close Info before removing it")
     extraction = (
         '  StrCpy $BaseOperation "create the kit directory"\n  SetOutPath "$INSTDIR"\n  IfErrors failed\n',
-        '  StrCpy $BaseOperation "extract base kit files"',
-        '  File "../build/HOSTCTL.EXE"', '  IfErrors failed',
-        '  File "../build/INFCONV.EXE"', '  IfErrors failed',
-        '  File "../build/INFCONVC.EXE"', '  IfErrors failed',
-        '  File "../build/NT3/INFO.EXE"', '  IfErrors failed',
+        '  ${If} $UpgradeFrom != ""', '    Call RefreshDesktopTools', '    IfErrors failed', '  ${Else}',
+        '    StrCpy $BaseOperation "extract base kit files"',
+        '    File "../build/HOSTCTL.EXE"', '    IfErrors failed',
+        '    File "../build/INFCONV.EXE"', '    IfErrors failed',
+        '    File "../build/INFCONVC.EXE"', '    IfErrors failed',
+        '    File "../build/NT3/INFO.EXE"', '    IfErrors failed', '  ${EndIf}',
         '  ${If} $NativeWdm != ""',
     )
     commands = "\n".join(line for line in base.splitlines() if not line.lstrip().startswith(";"))
@@ -1521,33 +1509,30 @@ def converter_source(source):
     shortcut = base[joined:base.find("  StrCpy $Wdm95RegistrationStarted 1", joined)] if joined >= 0 else ""
     menu = ('ClearErrors', 'CreateDirectory "' + STARTMENU + '"',
             INFO_LINK, CONVERTER_LINK, 'SetShellVarContext current')
+    tools = text.partition("Function RefreshDesktopTools\n")[2].partition("FunctionEnd")[0]
+    tool_steps = (
+        '  !insertmacro UpgradePayload "../build/HOSTCTL.EXE" "$INSTDIR" HOSTCTL EXE tools_failed',
+        '  !insertmacro UpgradePayload "../build/INFCONV.EXE" "$INSTDIR" INFCONV EXE tools_failed',
+        '  !insertmacro UpgradePayload "../build/INFCONVC.EXE" "$INSTDIR" INFCONVC EXE tools_failed',
+        '  !insertmacro UpgradePayload "../build/NT3/INFO.EXE" "$INSTDIR" INFO EXE tools_failed',
+        '  ${If} ${IsWinNT4}',
+        r'    !insertmacro UpgradePayload "../build/HOSTCTL.EXE" "$INSTDIR\HOST" HOSTCTL EXE tools_failed',
+        '  ${EndIf}', '  Return', '  tools_failed:', '    SetErrors',
+    )
     maintenance = "\n".join((
-        '    ClearErrors', '    SetOutPath "$INSTDIR"', '    IfErrors 0 +2', '      Call MaintenanceFailed',
-        '    File "../build/HOSTCTL.EXE"', '    IfErrors 0 +2', '      Call MaintenanceFailed',
-        '    File "../build/INFCONV.EXE"', '    IfErrors 0 +2', '      Call MaintenanceFailed',
-        '    File "../build/INFCONVC.EXE"', '    IfErrors 0 +2', '      Call MaintenanceFailed',
-        '    File "../build/NT3/INFO.EXE"', '    IfErrors maintenance_info_failed',
-        '    ${IfNot} ${IsNT}',
-        r'      !insertmacro FlushSetupPath "$INSTDIR\INFO.EXE" maintenance_info_failed',
-        '    ${EndIf}',
+        '    Call RefreshDesktopTools', '    IfErrors maintenance_failed',
         '    StrCpy $BaseOperation "create the Start menu items"',
         *("    " + line for line in START_MENU_CONTEXT + menu),
         '    IfErrors 0 +2', '      Call MaintenanceFailed',
         '    ${IfNot} ${IsNT}', '      Call RetireLegacyStartMenu', '    ${EndIf}',
-        '    ${If} $AdoptLegacyKit == 1', '      ${If} $WdmNtAddon != 1', '        ClearErrors',
-        '        StrCpy $BaseOperation "write UNINST.EXE"', r'        WriteUninstaller "$INSTDIR\UNINST.EXE"',
-        '        IfErrors 0 +2', '          Call MaintenanceFailed', '      ${EndIf}',
-        '      ClearErrors', '      StrCpy $BaseOperation "record the version"',
-        '      WriteRegStr HKLM "${ARP}" "DisplayVersion" "${KIT_VERSION}"',
-        '      IfErrors 0 +2', '        Call MaintenanceFailed', '    ${EndIf}',
         '    Call RemoveDeselectedComponents', '    Goto finished'))
-    branch = re.search(r'^  Call CheckWdm95Choice\n  \$\{If\} \$Maintenance == 1\n'
-                       r'(.*?)^  \$\{EndIf\}$', base, re.M | re.S)
-    if not branch or not branch[1].endswith(maintenance + "\n"):
-        faults.append("DESKTOP maintenance must place the converter and Info after HOSTCTL, flush Info on 9x, "
-                      "make both shortcuts, then refresh the adopted legacy uninstaller before recording the version")
-    if "\n  maintenance_info_failed:\n    Call MaintenanceFailed\n" not in base:
-        faults.append("DESKTOP maintenance must abort when Info extraction or flushing fails")
+    if maintenance not in base or "\n".join(tool_steps) not in tools:
+        faults.append("DESKTOP maintenance must place the converter and Info after HOSTCTL, then make both shortcuts")
+    if "\n  maintenance_failed:\n    Call MaintenanceFailed\n" not in base:
+        faults.append("DESKTOP maintenance must abort if staging or publishing a program fails")
+    if not re.search(r'\$\{If\} \$Maintenance == 1\n  \$\{OrIf\} \$RepairInstall != ""\n'
+                     r'    Call UpgradeUninstaller\n    IfErrors maintenance_failed', base):
+        faults.append("DESKTOP must refresh the uninstaller before maintenance or repair")
     steps = START_MENU_CONTEXT + menu + ("IfErrors rollback",)
     if "\n".join("  " + line for line in steps) not in shortcut:
         faults.append("DESKTOP must make both Start menu items on every system, in All Users on NT "
@@ -1645,7 +1630,7 @@ def desktop_init_refusals(source, levels, kmdf):
         (source, "!macro LockKit prefix", "!macroend", 1, "${prefix}AppendSetupLog"),
         (levels, "Function DetectLevelSystem", "FunctionEnd", 1, "AppendSetupLog"),
         (levels, "Function InvalidLevels", "FunctionEnd", 1, "AppendSetupLog"),
-        (source, "Function ReadMaintenance", "FunctionEnd", 1, "AppendSetupLog"),
+        (source, "Function ReadMaintenance", "FunctionEnd", 2, "AppendSetupLog"),
         (source, "Function CheckNativeWdmChoice", "FunctionEnd", 1, "AppendSetupLog"),
         (kmdf, "Function InvalidKmdf", "FunctionEnd", 1, "AppendSetupLog"),
         (kmdf, "Function KmdfConfigure", "FunctionEnd", 3, "AppendSetupLog"),
@@ -1801,7 +1786,7 @@ def wdm600_cng_source(source, helpers):
         (source.partition("Function OnlyLegacyCngStage\n")[2].partition("FunctionEnd")[0],
          ('FindFirstFileA(t "$INSTDIR\\*", p r3) p .r1', 'StrCmp $1 -1 free',
           'StrCmp $2 "." advance', 'StrCmp $2 ".." advance',
-          'StrCmp $2 "RDCCNG.NEW" 0 blocked', 'IntOp $2 $2 & 0x410',
+          'StrCmp $2 "RDCCNG.NEW" leftover', 'StrCmp $2 "WINWDMB.386" 0 blocked', 'IntOp $2 $2 & 0x410',
           'StrCmp $2 0 0 blocked', 'StrCpy $0 1',
           "FindNextFileA(p r1, p r3) i .r2 ?e'\n    Pop $4\n    StrCmp $2 0 0 next\n"
           '    StrCmp $4 18 close ; ERROR_NO_MORE_FILES\n  blocked:\n    StrCpy $0 0',
@@ -2325,12 +2310,16 @@ def kmdf98_source(desktop, kmdf, kmdf98):
             'DeleteRegKey /ifempty HKLM "${ARP}"')
     install = body(kmdf98, "Kmdf98Install")
     ordered(install, "Kmdf98Install", "Call Kmdf98Check", '"Kmdf98Setup" "pending"',
-            '"WDFLDR.SYS"', '"WDF01000.SYS"', '"WdfLdrSize"',
+            'Kmdf98Stage "${KMDF98_LOADER}" WDFLDR',
+            'Kmdf98Stage "${KMDF98_LIBRARY}" WDF01000',
+            "Kmdf98Place WDFLDR", "Kmdf98Place WDF01000", '"WdfLdrSize"',
             '"ActiveBuild" "${KMDF98_BUILD}"', '"Route" "own"', '"Kmdf98Setup" "installed"')
     # Flush after recording the install, then read back the selection.
     ordered(install, "Kmdf98Install durability", '"Route" "own"', '"Kmdf98Setup" "installed"',
             '!insertmacro Kmdf98Flush "${KMDF98_CONTROL}"',
-            "Kmdf98Back Str", 'Kmdf98Back Sha', '"Route" "own"', "SetRebootFlag true")
+            "Call Kmdf98ValuesOk", "SetRebootFlag true")
+    values = kmdf98.partition("!macro Kmdf98Values action\n")[2].partition("\n!macroend")[0]
+    ordered(values, "Kmdf98Values", '${action} Str', '${action} Sha', '"Route" "own"')
     if install.count("!insertmacro Kmdf98Flush") < 5:
         faults.append("Kmdf98Install must flush the kit, service, mapping, build and control keys")
     tail = install[install.find("!insertmacro Kmdf98Flush"):install.find("SetRebootFlag true")]
@@ -2397,6 +2386,116 @@ def kmdf98_source(desktop, kmdf, kmdf98):
     return faults
 
 
+def upgrade_source(scripts):
+    """Check the Explorer upgrade's ownership and publication order."""
+    desktop = scripts["desktop.nsi"]
+    upgrade = scripts["setup_upgrade.nsh"]
+    win95 = scripts["setup_upgrade95.nsh"]
+    kmdf = scripts["setup_kmdf.nsh"]
+
+    def function(text, name):
+        return text.partition("Function " + name + "\n")[2].partition("FunctionEnd")[0]
+
+    base = desktop.partition('Section "-WINWDM base"')[2].partition("SectionEnd")[0]
+    version = desktop.partition('Section "-Publish kit version"')[2].partition("SectionEnd")[0]
+    maintenance = function(desktop, "ReadMaintenance")
+    nt4_message = r"RDC WinWDM was installed with nt3-4\SETUP.EXE. Run that program to upgrade it. Nothing was changed."
+    checks = (
+        ("recognize 1.5 by the uninstall record", maintenance, (
+            'Ndis620', '!insertmacro KitReadValue Str $0 "${ARP}" "UninstallString" refuse',
+            '!insertmacro KitReadValue Str $1 "${ARP}" "InstallLocation" refuse',
+            "StrCmpS $0 '$\\\"$1\\UNINST.EXE$\\\"' 0 refuse",
+            'StrCmpS $0 "${KIT_DISPLAY_NAME}" 0 refuse',
+            'StrCmpS $0 "${KIT_VERSION}" current_version', 'StrCmpS $0 "1.5" 0 versionless',
+            r'StrCmp $1 "$WINDIR\WINWDM" 0 refuse', 'StrCpy $UpgradeFrom "1.5"\n  Goto current_version',
+            'current_version:', 'Call ReadDesktopReceipt', r'StrCmpS $R1 "pending$\r$\n" repair',
+            'StrCmp $UpgradeFrom "" 0 owned', r'IfFileExists "$1\UNINST.EXE" owned',
+            'repair:', 'StrCpy $RepairInstall 1')),
+        ("redirect the NT 4.0 wizard installation", maintenance, (
+            r'IfFileExists "$WINDIR\WINWDM\KIT.ID" wizard', 'wizard:', 'Push "' + nt4_message + '"',
+            'Call AppendSetupLog', 'MessageBox MB_OK|MB_ICONSTOP "' + nt4_message + '" /SD IDOK',
+            'SetErrorLevel 2', 'Abort')),
+        ("normalize a 1.5 receipt and retain its last W line", function(desktop, "ReadDesktopReceipt"), (
+            r'StrCmpS $R0 "${KIT_VERSION}$\r$\n" receipt_version',
+            r'StrCmpS $R0 "1.5$\r$\n" 0 invalid',
+            'StrCpy $ReceiptVersion $R0 -2', r'StrCpy $R0 "${KIT_VERSION}$\r$\n"',
+            'StrCpy $ReceiptWdmMax $R4')),
+        ("run preflight, put a 98 supplement back, then publish the uninstaller before changing the payload", base, (
+            'Call PreflightUpgrade', 'Call Recover98Supplement', 'Call UpgradeUninstaller',
+            'IfErrors maintenance_failed', 'Call Upgrade95Vxd', 'Call RefreshDesktopTools')),
+        ("check running programs, free space and both queues before writing", upgrade, (
+            'Function PreflightUpgrade', r'UpgradeCheckWritable "$INSTDIR\INFCONV.EXE"',
+            r'UpgradeCheckWritable "$INSTDIR\INFCONVC.EXE"',
+            r'UpgradeCheckWritable "$INSTDIR\HOSTCTL.EXE"',
+            r'UpgradeCheckWritable "$INSTDIR\HOST\HOSTCTL.EXE"',
+            'Call UpgradeCheckSpace', 'Call UpgradeCheckRenameQueue',
+            'GetPrivateProfileSectionA', 'WININIT.INI', 'PendingFileRenameOperations')),
+        ("verify the staged bytes after flushing", function(upgrade, "UpgradeStageFile"), (
+            'Call SameFiles', 'Delete "$UpgradeStage"', 'CopyFileA(',
+            'FlushSetupPath "$UpgradeStage" failed', 'Call SameFiles', 'IfErrors failed')),
+        ("retry the NT move and restore a held 9x file on failure", function(upgrade, "UpgradePublishFile"), (
+            'Call SameFiles', 'MoveFileExA(', 'i 9)', 'StrCmp $1 87 retry_move',
+            'StrCmp $1 50 retry_move', 'StrCmp $1 120 0 failed', 'MoveFileExA(', 'i 1)',
+            'FlushSetupPath "$UpgradeLive"', 'FlushSetupVolume "$UpgradeLive"',
+            'Rename "$UpgradeLive" "$UpgradeHeld"', 'Rename "$UpgradeStage" "$UpgradeLive"',
+            'IfErrors restore', 'Delete "$UpgradeHeld"', 'Rename "$UpgradeHeld" "$UpgradeLive"')),
+        ("write the final receipt before the version and only after success", version, (
+            '${If} $UpgradeFrom == ""', '${AndIf} $AdoptLegacyKit != 1', 'Goto version_done',
+            '$SetupComponentFailed == 1', 'SetErrorLevel 2', 'Call AppendSetupLog', '${Else}',
+            'Call CheckRegistry9x', 'StrCmp $RegistryFlushBad "" 0 version_failed',
+            'Call PublishDesktopReceipt', 'IfErrors version_failed',
+            'WriteRegStr HKLM "${ARP}" "DisplayVersion" "${KIT_VERSION}"',
+            'FlushSetupKey "${ARP}" version_not_stored', 'version_not_stored:',
+            'WriteRegStr HKLM "${ARP}" "DisplayVersion" "$UpgradeFrom"', 'Call MaintenanceFailed')),
+        ("verify registry durability after version publication", desktop, (
+            'Section "-Native add-on result"', 'Section "-Publish kit version"',
+            'Section "-Registry durability"', 'Call CheckRegistry9x')),
+        ("switch only after verifying the inactive Windows 95 slot", win95, (
+            'Call CheckUpgrade95Registration', 'Upgrade95Compare W100', 'Upgrade95Compare W120',
+            'UPGRADE95_SIZE_15', 'StrCpy $5 W100', 'StrCpy $5 W120', 'recorded_level:',
+            'StrCpy $UpgradeStage $UpgradeLive', 'Delete "$UpgradeLive"', 'Call UpgradeStageFile',
+            'WriteRegStr ${UPGRADE95_HROOT} "${UPGRADE95_KEY}" "StaticVxD" "$UpgradeLive"',
+            'FlushSetupKey "${UPGRADE95_KEY}" failed', 'SetRebootFlag true',
+            'switched:', '${If} $UpgradeFrom != ""', 'SetRebootFlag true')),
+        ("remove both Windows 95 slots and the stages", desktop.partition('Section "Uninstall"')[2], (
+            r'StrCmp $0 "$INSTDIR\WINWDM.386" un_vxd_delete',
+            r'StrCmp $0 "$INSTDIR\WINWDMB.386" 0 keep_vxd',
+            'DeleteKitValue "${VXD}" "StaticVxD"',
+            r'Delete /REBOOTOK "$INSTDIR\WINWDM.386"', r'Delete /REBOOTOK "$INSTDIR\WINWDMB.386"',
+            'RemoveUpgradeStages "/REBOOTOK"')),
+    )
+    faults = []
+    for requirement, body, steps in checks:
+        for step in steps:
+            _, found, body = body.partition(step)
+            if not found:
+                faults.append("Explorer upgrade must " + requirement)
+                break
+
+    writers = [name for name, text in scripts.items()
+               for line in nsis_lines(text) if line[0] == "writeuninstaller"]
+    writer = function(upgrade, "UpgradeUninstaller")
+    callers = (base, function(desktop, "RefreshWdmSetupTools"),
+               function(kmdf, "KmdfInstallOwn"), function(kmdf, "KmdfInstall"))
+    if (writers != ["setup_upgrade.nsh"] or
+            'WriteUninstaller "$UpgradeWitness"\n  IfErrors done\n  Call UpgradeKitFile' not in writer or
+            not all("Call UpgradeUninstaller" in caller for caller in callers)):
+        faults.append("Explorer upgrade must use one staged uninstaller writer")
+    # A first installation writes its version in the base section, which an
+    # upgrade must pass over.
+    first = ('  ${If} $UpgradeFrom == ""\n    StrCpy $BaseOperation "write ARP DisplayVersion"\n'
+             '    WriteRegStr HKLM "${ARP}" "DisplayVersion" "${KIT_VERSION}"\n    IfErrors rollback\n  ${EndIf}\n')
+    back = '      WriteRegStr HKLM "${ARP}" "DisplayVersion" "$UpgradeFrom"\n'
+    durable = desktop.partition('Section "-Registry durability"')[2].partition("SectionEnd")[0]
+    if back not in durable:
+        faults.append("Explorer upgrade must put the old version back when the registry is not stored")
+    if first not in base or re.search(r'(?mi)^\s*WriteRegStr[^\n]*"DisplayVersion"',
+                                      desktop.replace(version, "", 1).replace(first, "", 1)
+                                      .replace(durable, "", 1)):
+        faults.append("Explorer upgrade must have one final DisplayVersion write")
+    return faults
+
+
 def check_variants(makensis, build, scratch):
     prepare(scratch, build)
     index = inputs([build, os.path.join(SRC, "resources")])
@@ -2413,7 +2512,7 @@ def check_variants(makensis, build, scratch):
                   + wks600_staging_source(source, kmdf)
                   + wks600_stage_directory_source(source) + wks600_uninstall_source(source)
                   + kmdf98_source(source, kmdf, scripts["setup_kmdf98.nsh"])
-                  + converter_source(source) + no_desktop_shortcuts(scripts)
+                  + converter_source(source) + no_desktop_shortcuts(scripts) + upgrade_source(scripts)
                   + installer_review_source(scripts) + full_defaults_source(source)
                   + approved_release_notes_source()
                   + wdm600_cng_source(source, scripts["setup_wks600.nsh"])):
@@ -2458,7 +2557,11 @@ def check_variants(makensis, build, scratch):
         files = [(src, oname, int(compressed), int(usize or compressed), scope, path)
                  for src, oname, compressed, usize, scope, path in logged
                  if not oname.startswith("$PLUGINSDIR\\")
-                 or oname == "$PLUGINSDIR\\WDM600-CNG.BIN"]
+                 or oname in {r"$PLUGINSDIR\WDM600-CNG.BIN",
+                              r"$PLUGINSDIR\HOSTCTL.EXE", r"$PLUGINSDIR\INFCONV.EXE",
+                              r"$PLUGINSDIR\INFCONVC.EXE", r"$PLUGINSDIR\INFO.EXE",
+                              r"$PLUGINSDIR\W100.386", r"$PLUGINSDIR\W105.386",
+                              r"$PLUGINSDIR\W110.386", r"$PLUGINSDIR\W120.386"}]
         data = blocks(saved)
         if not data:
             print("  FAIL no installer header block")

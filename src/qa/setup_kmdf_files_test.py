@@ -222,6 +222,10 @@ def harness_text(arp, helper, notice, licence, coinstaller, stage_root, log, dig
         functions += "\nFunction KmdfCheckDestination\nFunctionEnd\n"
     # The 98-family branches (setup_kmdf98.nsh, record 0146) have their own
     # harness, qa/setup_kmdf98_test.py; empty stand-ins keep these cases on NT.
+    # Setup's in-place uninstaller refresh (record 0177) is not under test
+    # here; the stand-in writes the uninstaller as the scripts before 1.6 did.
+    if "Call UpgradeUninstaller" in functions and "Function UpgradeUninstaller\n" not in functions:
+        functions += '\nFunction UpgradeUninstaller\n  WriteUninstaller "$INSTDIR\\UNINST.EXE"\nFunctionEnd\n'
     for name in ("Kmdf98Remove", "un.Kmdf98Remove"):
         if ("Call ${prefix}Kmdf98Remove" in functions or "Call " + name in functions) \
                 and "Function " + name + "\n" not in functions:
@@ -253,6 +257,8 @@ def harness_text(arp, helper, notice, licence, coinstaller, stage_root, log, dig
             appenders += match.group().replace("$TEMP\\WINWDM-SETUP.LOG", "@LOG@") + "\n"
         else:
             appenders += "Function %s\n  Pop $0\nFunctionEnd\n" % name
+    if "$UpgradeFrom" in functions + wdm600_payload + appenders and "Var UpgradeFrom" not in variables:
+        variables += "\nVar UpgradeFrom"
     text = HARNESS.replace("@APPENDLOG@", appenders)
     for key, value in (("@ARP@", arp), ("@HELPER@", nsis_path(helper)), ("@NOTICE@", nsis_path(notice)),
                        ("@LICENCE@", nsis_path(licence)), ("@COINSTALLER@", nsis_path(coinstaller)),

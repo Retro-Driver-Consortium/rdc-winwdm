@@ -170,3 +170,5 @@ A record carries no date, copies no code of another project, names no review too
 | [0173](0173-native-kmdf-removal-pass.md) | Retire native KMDF services in one removal pass | agreed | - |
 | [0174](0174-w95-pci-functions-behind-bridges.md) | Windows 95: hosted drivers of PCI functions behind a bridge | agreed under the maintainers' blanket decision, an independent review agreeing; host-tested and read on QEMU (issue 0032) | - |
 | [0175](0175-kmdf-starts-refused-before-ifsmgr-98.md) | Windows 98 Second Edition and Me: a KMDF driver refused before IFSMgr is ready is started at Init_Complete | agreed as revised (independent reviews of the design and its implementation, their findings written in); implemented on `wt/kmdffix` | - |
+| [0176](0176-child-properties-after-publication.md) | Refresh child properties after CONFIGMG publication, with one Setup_DevNode retry | agreed | - |
+| [0177](0177-upgrade-in-place.md) | Setup installs over the previous public kit in place, 1.6 over 1.5 | agreed | - |

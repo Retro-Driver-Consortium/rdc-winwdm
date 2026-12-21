@@ -18,7 +18,7 @@ SRC = Path(__file__).resolve().parents[1]
 INSTALLER = SRC / "installer"
 sys.path.insert(0, str(INSTALLER))
 from check_nsis import (approved_release_notes_source, converter_source, desktop_page_source,
-                        installer_review_source, installer_scripts, wdm600_cng_source)
+                        installer_review_source, installer_scripts, upgrade_source, wdm600_cng_source)
 
 PAGE_PROBE = r'''
 !macro ReadRadio control
@@ -103,7 +103,7 @@ Function ProbeKmdfLevels
 FunctionEnd
 @PAGES@
 """.replace("@INSTALLER@", str(INSTALLER)).replace("@RADIO@", radio_probe).replace("@PAGES@", pages)
-    build = SRC / "build"
+    build = Path(os.environ.get("WINWDM_POLICY_SCRATCH", SRC / "build"))
     build.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="kmdf-level-page-", dir=build) as directory:
         scratch = Path(directory)
@@ -464,10 +464,10 @@ def desktop_setup_flushes_files_before_keys():
     ordered(first_install[:first_payload.start()], "StrCpy $R0 pending", "Call WriteDesktopReceipt",
             "IfErrors failed", "  ${If} ${IsNT}\n"
             '    !insertmacro FlushSetupVolume "$INSTDIR" failed\n'
-            "  ${Else}\n"
+            '  ${ElseIf} $UpgradeFrom == ""\n'
             r'    !insertmacro FlushSetupPath "$INSTDIR\${DESKTOP_RECEIPT}" failed' "\n"
             "  ${EndIf}\n")
-    ordered(base, '!insertmacro TargetDriver NT3 SYS', r'WriteUninstaller "$INSTDIR\UNINST.EXE"',
+    ordered(base, '!insertmacro TargetDriver NT3 SYS', "Call UpgradeUninstaller",
             'FlushSetupVolume "$INSTDIR" failed',
             r'FlushSetupPath "$INSTDIR\UNINST.EXE" failed', "host register", '"HostService" "1"',
             'FlushSetupKey "${ARP}" rollback', "NTSVC.EXE\" install", 'FlushSetupKey "${KITKEY}" rollback')
@@ -832,7 +832,16 @@ SectionEnd
                 run(2)
                 assert extra.read_bytes() == b"foreign" and leftover.read_bytes() == legacy, name
                 extra.unlink()
+                # The second name of the 95 VxD, which v1.5's uninstaller leaves.
+                vxd = candidate / "WINWDMB.386"
+                vxd.write_bytes(b"driver")
+                run(0)
                 leftover.unlink()
+                run(0)
+                extra.write_bytes(b"foreign")
+                run(2)
+                extra.unlink()
+                vxd.unlink()
                 leftover.mkdir()
                 run(2)
                 assert leftover.is_dir(), name
@@ -874,21 +883,21 @@ def display_name_guard():
     if check_nsis.display_name_source(source):
         raise RuntimeError("display name guard failed on the production source")
     write = 'WriteRegStr HKLM "${ARP}" "DisplayName" "${KIT_DISPLAY_NAME}"'
-    compare = 'StrCmp $0 "${KIT_DISPLAY_NAME}" 0 refuse'
-    read = 'ReadRegStr $0 HKLM "${ARP}" "DisplayName"'
+    compare = 'StrCmpS $0 "${KIT_DISPLAY_NAME}" 0 refuse'
+    read = '!insertmacro KitReadValue Str $0 "${ARP}" "DisplayName" refuse'
     altered = {
         "second write, odd spacing": source.replace(write, write + '\r\n  WriteRegStr  HKLM "${ARP}" "DisplayName" "Other"'),
         "second write, lower case": source.replace(write, write + '\r\n  writeregstr hklm "${ARP}" "displayname" "${KIT_DISPLAY_NAME}"'),
         "second write, unquoted": source.replace(write, write + '\r\n  WriteRegStr HKLM ${ARP} DisplayName Other'),
         "second compare": source.replace(compare, compare + '\r\n  ReadRegStr $0 HKLM "${ARP}" "DisplayName"\r\n  StrCmp $0 "Other" 0 refuse'),
-        "read from HKCU": source.replace(read + '\r\n  StrCmp $0 "${KIT_DISPLAY_NAME}"', 'ReadRegStr $0 HKCU "${ARP}" "DisplayName"\r\n  StrCmp $0 "${KIT_DISPLAY_NAME}"'),
+        "read from HKCU": source.replace(read + '\r\n  StrCmpS $0 "${KIT_DISPLAY_NAME}"', 'ReadRegStr $0 HKCU "${ARP}" "DisplayName"\r\n  StrCmp $0 "${KIT_DISPLAY_NAME}"'),
         "extra compare": source.replace(compare, compare + '\r\n  StrCmp $0 "Other" 0 refuse'),
         "write to HKCU": source.replace(write, write + '\r\n  WriteRegStr HKCU "${ARP}" "DisplayName" "x"'),
         "name in lower case": source.replace('!define KIT_DISPLAY_NAME "RDC WinWDM"', '!define KIT_DISPLAY_NAME "rdc winwdm"'),
-        "empty operand as two quotes": source.replace('StrCmp $0 "" done refuse', "StrCmp $0 '\"\"' done refuse"),
+        "empty key check changed": source.replace("StrCmp $2 2 0 refuse", "StrCmp $2 2 0 done"),
         "literal compare after the version read": source.replace(
-            'ReadRegStr $0 HKLM "${ARP}" "DisplayVersion"\r\n  StrCmp $0 "${KIT_VERSION}" current_version',
-            'ReadRegStr $0 HKLM "${ARP}" "DisplayVersion"\r\n  StrCmp $0 "WINWDM" 0 refuse\r\n  StrCmp $0 "${KIT_VERSION}" current_version'),
+            '!insertmacro KitReadValue Str $0 "${ARP}" "DisplayVersion" refuse\r\n  StrCmpS $0 "${KIT_VERSION}" current_version',
+            '!insertmacro KitReadValue Str $0 "${ARP}" "DisplayVersion" refuse\r\n  StrCmp $0 "WINWDM" 0 refuse\r\n  StrCmpS $0 "${KIT_VERSION}" current_version'),
         "literal compare, operands swapped": source.replace(compare, 'StrCmp "WINWDM" $0 0 refuse'),
         "literal write": source.replace(write, 'WriteRegStr HKLM "${ARP}" "DisplayName" "WINWDM"'),
         "literal compare": source.replace(compare, 'StrCmp $0 "WINWDM" 0 refuse'),
@@ -909,7 +918,7 @@ def display_name_guard():
     if lookups != [(info[2], "NULL")] * 3:
         raise RuntimeError("the guest removal helper must look Info up by its class")
     main_body = gui.partition("int PASCAL WinMain")[2]
-    order = [main_body.find(name) for name in ("WkUnsupportedKit()", "WkSetupParse(", "WkReadLevels(")]
+    order = [main_body.find(name) for name in ("WkRefuseUnsupportedKit(", "WkSetupParse(", "WkReadLevels(")]
     if order != sorted(order) or -1 in order:
         raise RuntimeError("NT 3 Setup must refuse an unsupported kit before it parses switches or reads the saved WDM level")
     for old_group in ("CreateGroup(RDC WinWDM)", "DeleteGroup(RDC WinWDM)"):
@@ -1042,11 +1051,137 @@ def info_host_menu_guard():
     print("Info Drivers menu: host item on NT 3.1 to 4.0 only, 2 altered copies caught")
 
 
+def maintenance_cases(scratch, environment, makensis, source, compile_only=False):
+    key = r"Software\RdcWinWdmPolicy-" + scratch.name
+    includes = "\n".join(
+        re.search(r"^!macro " + name + r"\b.*?^!macroend", source, re.M | re.S).group()
+        for name in ("KitQueryDWORD", "KitQueryStr", "KitReadValue", "ReadInstalledLevel"))
+    bodies = "".join(function(source, name) for name in (
+        "ReadMaintenance", "ReadInstallRecordState", "ReadDesktopReceipt", "AppendSetupLog"))
+    bodies = (bodies.replace("HKLM", "HKCU").replace("0x80000002", "0x80000001")
+              .replace("$WINDIR", "$EXEDIR").replace("${IsWinNT4}", "$TestNt4 == 1"))
+    includes = includes.replace("0x80000002", "0x80000001")
+    variables = set(re.findall(r"\$([A-Za-z]\w+)", bodies + includes))
+    variables -= {"EXEDIR", "INSTDIR", "TEMP", *("R" + str(i) for i in range(10))}
+    program = r"""
+Unicode false
+Name "Explorer maintenance policy"
+OutFile "maintenance.exe"
+RequestExecutionLevel user
+SilentInstall silent
+!include "LogicLib.nsh"
+!include "setup_level_data.nsh"
+!include "kit_version.nsh"
+@NAME@
+!define ARP "@KEY@"
+!define HOSTKEY "@KEY@\Host"
+!define WDMREPORTKEY "@KEY@\Wdm"
+!define DESKTOP_RECEIPT "DESKTOP.VER"
+@VARS@
+@MACROS@
+@FUNCTIONS@
+Section
+  StrCpy $INSTDIR "$EXEDIR\WINWDM"
+  StrCpy $LevelSystem "WIN95"
+  StrCpy $DefaultWdm "1.00"
+  IfFileExists "$INSTDIR\KIT.ID" 0 +2
+    StrCpy $TestNt4 1
+  Call ReadMaintenance
+  FileOpen $0 "$EXEDIR\maintenance.out" w
+  FileWrite $0 "$Maintenance|$RepairInstall|$UpgradeFrom|$ReceiptVersion"
+  FileClose $0
+SectionEnd
+"""
+    name, = re.findall(r'^!define KIT_DISPLAY_NAME ".*"$', source, re.M)
+    program = (program.replace("@NAME@", name).replace("@KEY@", key).replace("@VARS@", "\n".join(
+        "Var " + name for name in sorted(variables))).replace("@MACROS@", includes)
+        .replace("@FUNCTIONS@", bodies))
+    (scratch / "maintenance.nsi").write_text(program, encoding="ascii")
+    subprocess.run([makensis, "/V2", f'/X!addincludedir "{INSTALLER}"', "maintenance.nsi"],
+                   cwd=scratch, env=environment, check=True)
+    if compile_only:
+        print("DESKTOP maintenance recognition: registry policy cases compiled")
+        return
+
+    import winreg
+    kit = scratch / "WINWDM"
+    kit.mkdir()
+    receipt = kit / "DESKTOP.VER"
+    marker = kit / "KIT.ID"
+    log = scratch / "WINWDM-SETUP.LOG"
+    output = scratch / "maintenance.out"
+    old = {"DisplayName": "RDC WinWDM", "UninstallString": f'"{kit}\\UNINST.EXE"',
+           "InstallLocation": str(kit), "DisplayVersion": "1.5"}
+    cases = [
+        ("fresh", None, None, False, False, "|||"),
+        ("no file proof", {}, None, False, False, "1||1.5|"),
+        ("placed 1.5", {}, b"1.5\r\nplaced\r\n", False, False, "1||1.5|1.5"),
+        ("pending 1.5", {}, b"1.5\r\npending\r\n", False, False, "|1|1.5|1.5"),
+        ("receipt ahead of version", {}, b"1.6\r\nplaced\r\n", False, False, "1||1.5|1.6"),
+        ("damaged receipt", {}, b"1.5\r\nplace", False, False, "1||1.5|"),
+        ("receipt without uninstall record", None, b"1.5\r\npending\r\n", False, False, "|2|1.5|1.5"),
+        ("same version", {"DisplayVersion": "1.6"}, None, False, False, "1|||"),
+        ("same version, no uninstaller", {"DisplayVersion": "1.6"}, None, False, False, "|1||"),
+        ("unknown version", {"DisplayVersion": "9.0"}, None, False, False, None),
+        ("legacy child", {}, None, True, False, None),
+        ("legacy child without record", None, None, True, False, None),
+        ("NT4 wizard", None, None, False, True, None),
+    ]
+    for version in ("1.2", "1.3", "1.4"):
+        cases.append((version, {"DisplayVersion": version}, None, False, False, None))
+    for name, correct in old.items():
+        for wrong in (None, "foreign", (winreg.REG_EXPAND_SZ, correct), (winreg.REG_DWORD, 1)):
+            cases.append((f"{name}={wrong!r}", {name: wrong}, None, False, False, None))
+    elsewhere = scratch / "CUSTOM"
+    custom = {"InstallLocation": str(elsewhere), "UninstallString": f'"{elsewhere}\\UNINST.EXE"'}
+    cases.extend((
+        ("1.5 custom folder", custom, None, False, False, None),
+        ("1.6 custom folder", dict(custom, DisplayVersion="1.6"), None, False, False, "1|||"),
+    ))
+    for label, changes, data, child, wizard, expected in cases:
+        for path in (receipt, marker, log, output):
+            path.unlink(missing_ok=True)
+        if data is not None:
+            receipt.write_bytes(data)
+        # Only a kit of this version is judged by its uninstaller.
+        for folder in (kit, elsewhere):
+            folder.mkdir(exist_ok=True)
+            (folder / "UNINST.EXE").unlink(missing_ok=True)
+            if label in ("same version", "1.6 custom folder"):
+                (folder / "UNINST.EXE").write_bytes(b"MZ")
+        if wizard:
+            marker.write_bytes(b"kit")
+        if changes is not None:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as record:
+                for name, value in dict(old, **changes).items():
+                    if value is not None:
+                        kind, data = value if isinstance(value, tuple) else (winreg.REG_SZ, value)
+                        winreg.SetValueEx(record, name, 0, kind, data)
+        if child:
+            winreg.CreateKey(winreg.HKEY_CURRENT_USER, key + "Ndis620").Close()
+        try:
+            run = subprocess.run([str(scratch / "maintenance.exe"), "/S"],
+                                 cwd=scratch, env=environment, timeout=15)
+            result = output.read_text(encoding="ascii") if output.exists() else None
+            if run.returncode != (2 if expected is None else 0) or result != expected:
+                raise RuntimeError(f"Explorer maintenance {label}: exit {run.returncode}, result {result!r}")
+            if wizard and r"Run that program to upgrade it." not in log.read_text(encoding="ascii"):
+                raise RuntimeError("Explorer's NT 4.0 refusal must name the wizard")
+        finally:
+            if child:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key + "Ndis620")
+            if changes is not None:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+    print(f"DESKTOP maintenance recognition: {len(cases)} registry cases passed")
+
+
 def run_wdm_runtime(makensis, compile_only=False):
-    with tempfile.TemporaryDirectory(prefix="desktop-policy-", dir=SRC / "build") as directory:
+    with tempfile.TemporaryDirectory(prefix="desktop-policy-",
+                                     dir=os.environ.get("WINWDM_POLICY_SCRATCH", SRC / "build")) as directory:
         scratch = Path(directory)
         environment = dict(os.environ, TEMP=directory, TMP=directory)
         source = (INSTALLER / "desktop.nsi").read_text(encoding="ascii")
+        maintenance_cases(scratch, environment, makensis, source, compile_only=compile_only)
         wdm120_write_failure_cases(scratch, environment, makensis, source, compile_only=compile_only)
         cng_placement_cases(scratch, environment, makensis, compile_only=compile_only)
         uninstall_retire_cases(scratch, environment, makensis, compile_only=compile_only)
@@ -1059,7 +1194,7 @@ def main():
     scripts = installer_scripts()
     faults = (converter_source(desktop) + desktop_page_source(desktop, levels)
               + installer_review_source(scripts) + approved_release_notes_source()
-              + wdm600_cng_source(desktop, scripts["setup_wks600.nsh"]))
+              + wdm600_cng_source(desktop, scripts["setup_wks600.nsh"]) + upgrade_source(scripts))
     if faults:
         raise RuntimeError("\n".join(faults))
     common_log_defaults()

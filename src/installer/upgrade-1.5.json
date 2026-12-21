@@ -1,0 +1,3547 @@
+{
+  "copyright": "Copyright (c) 2026 Retro Driver Consortium.",
+  "license": "SPDX-License-Identifier: GPL-2.0-or-later",
+  "files": [
+    {
+      "folder": "95",
+      "name": "HOSTCTL.EXE",
+      "size": 197120,
+      "sha256": "06eb308662bc0488c8aee64c556da7c492c72b85a53793b2a56ecd60760645e4"
+    },
+    {
+      "folder": "95",
+      "name": "INFCONV.EXE",
+      "size": 220672,
+      "sha256": "420016525cae2c944229ea3443dd4a3f048c786a19c7cc8091b8822e61812d79"
+    },
+    {
+      "folder": "95",
+      "name": "INFCONVC.EXE",
+      "size": 195584,
+      "sha256": "9edf6a70229ea4031c0af0b79b5e002757750ec3ce2524d575213d03696a88df"
+    },
+    {
+      "folder": "95",
+      "name": "INFO.EXE",
+      "size": 38912,
+      "sha256": "c353e6d2a05a00cede0fd8f7a35fd1df96eda30ad977fbbbd5b7adb5548f7cb7"
+    },
+    {
+      "folder": "95",
+      "name": "KS.SYS",
+      "size": 77824,
+      "sha256": "0b993003af6ae522bc3ab1a4afd6d2410b35b0cb7536403a410ca05ca7d1971a"
+    },
+    {
+      "folder": "95",
+      "name": "PORTCLS.SYS",
+      "size": 65536,
+      "sha256": "3a50425c92ce823c80a5183914f5030d02099e80ed7ea7a16200c2a7f9f8b032"
+    },
+    {
+      "folder": "95",
+      "name": "RDCCNG.SYS",
+      "size": 32768,
+      "sha256": "3cb86eef49e7276505425ba889332f8a8e7e8dedf10e65be1ab039c28553dd5b"
+    },
+    {
+      "folder": "95",
+      "name": "STREAM.SYS",
+      "size": 53248,
+      "sha256": "9c0c264994e25638a1a91299ff883fb4e4ffa0434e4bb975b435c878108b74cb"
+    },
+    {
+      "folder": "95",
+      "name": "UNINST.EXE",
+      "size": 74568,
+      "sha256": "6d8607a7a84383c79e36124c38601f4a7a72b5c59150c4f0fae55d06635234da"
+    },
+    {
+      "folder": "95",
+      "name": "W100.386",
+      "size": 482977,
+      "sha256": "9ed39a8a5107c66c938b3deb5cb34be15e61cdaddc96a6dbd75cf8762d9af652"
+    },
+    {
+      "folder": "95",
+      "name": "W105.386",
+      "size": 482977,
+      "sha256": "e2bf044080682e9b8d49f9985db2c62983d20dafbf24cfd0761fc98b670e903c"
+    },
+    {
+      "folder": "95",
+      "name": "W110.386",
+      "size": 482977,
+      "sha256": "7625a84220ad2a31729709c10874957aeb14885be90459b862318758acabb454"
+    },
+    {
+      "folder": "95",
+      "name": "W120.386",
+      "size": 482977,
+      "sha256": "b1479022f675d3350d4f39692f6f8d16284cfe4db41153e9c4e12f21e79ba936"
+    },
+    {
+      "folder": "95",
+      "name": "WDMWAV16.DRV",
+      "size": 14464,
+      "sha256": "c891bf461c2afb55a24564b4ddcad5e87add8e2c21685262c86a1bfcc4254a7b"
+    },
+    {
+      "folder": "98-me",
+      "name": "HOSTCTL.EXE",
+      "size": 197120,
+      "sha256": "06eb308662bc0488c8aee64c556da7c492c72b85a53793b2a56ecd60760645e4"
+    },
+    {
+      "folder": "98-me",
+      "name": "INFCONV.EXE",
+      "size": 220672,
+      "sha256": "420016525cae2c944229ea3443dd4a3f048c786a19c7cc8091b8822e61812d79"
+    },
+    {
+      "folder": "98-me",
+      "name": "INFCONVC.EXE",
+      "size": 195584,
+      "sha256": "9edf6a70229ea4031c0af0b79b5e002757750ec3ce2524d575213d03696a88df"
+    },
+    {
+      "folder": "98-me",
+      "name": "INFO.EXE",
+      "size": 38912,
+      "sha256": "c353e6d2a05a00cede0fd8f7a35fd1df96eda30ad977fbbbd5b7adb5548f7cb7"
+    },
+    {
+      "folder": "98-me",
+      "name": "UNINST.EXE",
+      "size": 67009,
+      "sha256": "4a3ea13a11d4f41f073f41be9d103977615db35d7f11ef955fac37b23ddbad7e"
+    },
+    {
+      "folder": "98-me",
+      "name": "WDF01000.SYS",
+      "size": 417792,
+      "sha256": "7193f086515f9b47c4d57f0e6e340c498813ba5bbe8c5035a7f3656dc91ddf0c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WDFLDR.SYS",
+      "size": 36864,
+      "sha256": "adc90bf3f9c8be61817eb331e16a4d99e083ebca09bf0f493bfe441e9b309e00"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00001.SYS",
+      "size": 1024,
+      "sha256": "d860b5cb9b55916521ac0541afee012345b9dfd2b467866c970aaf263e92f4ce"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00002.SYS",
+      "size": 1024,
+      "sha256": "e42fa61ecbc5b82d872c8ef3636acb67458c567c74186983935f55afea142fa6"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00003.SYS",
+      "size": 1024,
+      "sha256": "86566384ba90a3a6e3ca6d9243908ee0d5c7784a3f27460897c252e56b9c1c18"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00004.SYS",
+      "size": 1024,
+      "sha256": "e69a31ec5e2e013aebd07dbf7d336caddb1e177a896d8b13393facd2eb260c85"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00005.SYS",
+      "size": 1024,
+      "sha256": "4223bae552404d35ad4f787d41449c8387f7b73d2653ea4cfd7000bf46204c65"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00006.SYS",
+      "size": 1024,
+      "sha256": "b7618444fd6def2ed2113853db1d76638457ebb81a80adf56e1379a162aae8c6"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00007.SYS",
+      "size": 1024,
+      "sha256": "3afeb56f2b28634afe9278f1bfe59380d12d79029c20830be6e37b097863adf7"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00008.SYS",
+      "size": 1024,
+      "sha256": "392fa7ac1a591f45337eb8fa54e82963b02ba6d6205d7ef79f62ccbecfc32830"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00009.SYS",
+      "size": 1024,
+      "sha256": "ac4455fcd461a0267ba3d3dd3f8e72a5f70e343ab2afe640c5fb760a6d7fe6df"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00010.SYS",
+      "size": 1024,
+      "sha256": "0247c15f23a9e66245389831f6a26e085cb0734de09cee201f9ee4a6b947f666"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00011.SYS",
+      "size": 1024,
+      "sha256": "07d71bdef65d2332b44af8ca75b889224ec47686f02a75e1d410e635e2fa3b1c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00012.SYS",
+      "size": 1024,
+      "sha256": "bd3be4544b7b015dee76dc403cc1777da764ee77ff443e9b1ba36273621b2444"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00013.SYS",
+      "size": 1024,
+      "sha256": "96c75afc3fbad1863fbff6c76b0216954064836c460dda4920de1236dc0d9b7a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00014.SYS",
+      "size": 1024,
+      "sha256": "b52f2c6fa6f113cf459e68074df66d468b70123ccddd9955264b749cfd707831"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00015.SYS",
+      "size": 1024,
+      "sha256": "4e7be3a38ab6c31052a93bdfcfb892716145011004b2149c356ac07aed87bae9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00016.SYS",
+      "size": 1024,
+      "sha256": "0f4b0f24077efde925de54787183a1415b35e783544e56a32ea680c556063482"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00017.SYS",
+      "size": 1024,
+      "sha256": "bd13f2cb6715e62a75c1e2d26c48a0ab9b56fde0de5ce6cdd7f9cc93f27361c8"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00018.SYS",
+      "size": 1024,
+      "sha256": "dc6228e64d0807d8fb0e10f7af75dda0c68b3f32630e712890bdcc20a745c0ba"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00019.SYS",
+      "size": 1024,
+      "sha256": "96976af5e965d96f20535f620d0838a9ad18fca3eb216414c9b63039ffb5a552"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00020.SYS",
+      "size": 1024,
+      "sha256": "c2f4fef33cbd4a101050c7a3bd1908b3e5d358d837ba37403bb48967aaf9dfd9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00021.SYS",
+      "size": 1024,
+      "sha256": "6daf212da60d6d69adbcd585610add158f73a26f7c040c263bdb54a33cb628e3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00022.SYS",
+      "size": 1024,
+      "sha256": "845860e2f7bf305ac5db5b3a09f93f2ef9e331fa93ec0eced0bc0a81741917fb"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00023.SYS",
+      "size": 1024,
+      "sha256": "704cfbfe0299ec1a47ec3cb70db3d78c9bfeb0c9d3b1911c25ac5570fb67a334"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00024.SYS",
+      "size": 1024,
+      "sha256": "8f37c30c5950ebbd33301067c5700ca605b37b8305148be80a8743d3dff0cf31"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00025.SYS",
+      "size": 1024,
+      "sha256": "6b6887236c7463108aa809cffaa01df9f091a7abd611b3140d40cb137d4e1aa3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00026.SYS",
+      "size": 1024,
+      "sha256": "a13b1635a17747691fd70193f12c1a783c5788c51509e9c31cc071f4af1d0672"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00027.SYS",
+      "size": 1024,
+      "sha256": "23c46f37bf04c46f0ce11df6795ad843b589de72f7c82d0213a25e3b0358993c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00028.SYS",
+      "size": 1024,
+      "sha256": "81a3ac36e43891d38eeffb17b89227144c8114b65eaa0ca13edc3e2ade4844ad"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00029.SYS",
+      "size": 1024,
+      "sha256": "24509f727c447b9f2a209f916d3c2176c4bed63ca69f87d689854459a05412f3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00030.SYS",
+      "size": 1024,
+      "sha256": "57fb7630dd0db9d12add81dec4700ca448dfeb4ff56b09b43445c54af2d024f6"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00031.SYS",
+      "size": 1024,
+      "sha256": "2253c67cae0a7e4cc06a6a97ef56a2cbd000b4c0ccf77f628e0729a202c3ae61"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00032.SYS",
+      "size": 1024,
+      "sha256": "53739965cdb58dd6dbeb9a8da2d2ee314c43c18dd8c819b7fe666443e7d30a16"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00033.SYS",
+      "size": 1024,
+      "sha256": "c4135b6089b718e7714904bc57564915f11b50eb0e55046d363a08d36e765fb3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00034.SYS",
+      "size": 1024,
+      "sha256": "51fc41051ab53a6e21eac7194b92344ea2dafa0784780f1e1555dd0ef2a38a76"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00035.SYS",
+      "size": 1024,
+      "sha256": "a99c7feab07a6aaea2afb5eaf034dbb456e103c63075d7be80b538dbac9798a8"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00036.SYS",
+      "size": 1024,
+      "sha256": "f573d6ee904990b4d9fa35627c317b6908968ced6bd68eaa045648a78ca4a8db"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00037.SYS",
+      "size": 1024,
+      "sha256": "db6cd4db93afa5d285a70cd78ae9e0c7920876ad9855f21fd94b8f243d55b298"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00038.SYS",
+      "size": 1024,
+      "sha256": "7579127573eece58a9f787af1764f743507d30314f02979fb5301f3f75275423"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00039.SYS",
+      "size": 1024,
+      "sha256": "5bc0b9bf7b085d12aa1ceefd89d7e18a88a0b4aac2050a3e3eac2d751252a32d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00040.SYS",
+      "size": 1024,
+      "sha256": "78f95f9e2a8c8b9173855f1740e7345d655305aa0ec79ee4a45e9a0cd4c60bcc"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00041.SYS",
+      "size": 1024,
+      "sha256": "a8414ddf1cce6f7f08bbed29970f082fb963ab4561eda02701c61fadc4f67404"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00042.SYS",
+      "size": 1024,
+      "sha256": "8abb9b2d5c3b256f5a26ab0ba8afa6dde7a44229211ce151926912dff8703293"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00043.SYS",
+      "size": 1024,
+      "sha256": "443729559192260ebee5afa71db409c1c446e7452f6ea89d37b9653a2c256b7d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00044.SYS",
+      "size": 1024,
+      "sha256": "0f4647877e9a5506e98f9b405b9df70bcff062afd4b7d98c04b265de32af8d92"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00045.SYS",
+      "size": 1024,
+      "sha256": "6105f14b7114599d2a44f23f6eb961228f55cf89bfeeff79d23c5211fd849503"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00046.SYS",
+      "size": 1024,
+      "sha256": "f3d56baef9833ff6cce9cb86743b88690dcda370b4ab924a4d28e3b4ad5b78a2"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00047.SYS",
+      "size": 1024,
+      "sha256": "56ee427ccefc345424686426c7b507eab910d94b3774ae4b99fe2a7d08cde041"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00048.SYS",
+      "size": 1024,
+      "sha256": "7481faefc008930be707e059b8a1fcc8246bd51a7236eac077c6216c1a3a9179"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00049.SYS",
+      "size": 1024,
+      "sha256": "bae15eeb2caf82ac4c70f7ed79f368d3cb3e9fa1582969e86a6f4abac97b32cb"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00050.SYS",
+      "size": 1024,
+      "sha256": "bf23a2309ae2ba9281dac8a90304b4ad8b6736010a34b558fa9f0cb58bb9d23f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00051.SYS",
+      "size": 1024,
+      "sha256": "214a9f8ce6d1089f3d1e4134f8be77067121c6ac0e0c85e8ccd9f5a9ec555ebb"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00052.SYS",
+      "size": 1024,
+      "sha256": "dfd9524eac9f0570e793ac01d5e3e673ea571b6e9ebc03499d5914bf1a940211"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00053.SYS",
+      "size": 1024,
+      "sha256": "72b1198e643bdd910447d604fbe6d7648a6f0c6cb5f82081e929a815eed4180a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00054.SYS",
+      "size": 1024,
+      "sha256": "1ce9c8e02b95dc566a58753b4fe4fae5513e75d78bb5d3dcd98bc4809776b0fa"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00055.SYS",
+      "size": 1024,
+      "sha256": "5abd212b209d9b3568c15abb8bc30cf178de2b08a9a9767e3eb47572430bd8f3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00056.SYS",
+      "size": 1024,
+      "sha256": "f2429a9cf9fd4ee7fddd95fd5e4594787a938cce665786780204c50bfa429e5f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00057.SYS",
+      "size": 1024,
+      "sha256": "145d04654a130a87ee5d065f2c88f7ce24b9caa70c06a675a4ae6922f8aaa5fd"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00058.SYS",
+      "size": 1024,
+      "sha256": "9c38bb67366f4763ae83441a716daab567b8aba8afef1fd709882c193598c038"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00059.SYS",
+      "size": 1024,
+      "sha256": "9c1bdeb2e47f09b7f74504281edc80df768ce8321ee9409e4ab5faaf69319e3c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00060.SYS",
+      "size": 1024,
+      "sha256": "ee406c8a756e0daebc3968718d695a243d667e1507db1a1c16e64c7a1c46d172"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00061.SYS",
+      "size": 1024,
+      "sha256": "bb6d6cfb23886f3a810296ee343f2d53278139148782243d2bfb8aa2d103714c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00062.SYS",
+      "size": 1024,
+      "sha256": "784334178cb1da45a06642af960f185403b57c43ddf849bc959806403c8dc135"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00063.SYS",
+      "size": 1024,
+      "sha256": "57f845f10c47e59d2acf16ca97e6d7f74c334780c795eff13c54272ba93f837f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00064.SYS",
+      "size": 1024,
+      "sha256": "99334cf693e5aabefb2b01f90ec579488bbe4a7f7509fb6edf6e8a84728da4c0"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00065.SYS",
+      "size": 1024,
+      "sha256": "adeee30208fe8315a03a4f125982ecca91d9bfce1bc782c7e687a839e220b740"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00066.SYS",
+      "size": 1024,
+      "sha256": "90be8152999a7c359b5d75a663b843cd9f4a82b42bd148cd5d19af423a7db543"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00067.SYS",
+      "size": 1024,
+      "sha256": "b0db457805f8304e59e45f2526f4f6a4646769baeb82633f9b4be230174ba3cd"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00068.SYS",
+      "size": 1024,
+      "sha256": "d0a662b5f22e365d6ffafb2f079659c181cedeceb281f17f3971bd6e60e1293b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00069.SYS",
+      "size": 1024,
+      "sha256": "fe53aa1a852778449c3c9d1292312b6ba297decfd74ea92dc74f23b975ae110a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00070.SYS",
+      "size": 1024,
+      "sha256": "71fa45313d75642e8d828e43f8b07f5f201863d922f182dafcf171658d92cbbb"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00071.SYS",
+      "size": 1024,
+      "sha256": "b8915f99df04efc9287dc41b7bea037ec597923fefdd8cba4170339dd1f61183"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00072.SYS",
+      "size": 1024,
+      "sha256": "5379abe5c470c45de7a24d83bef32fb796612351c83ef7baaf0974897e600f19"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00073.SYS",
+      "size": 1024,
+      "sha256": "315ffd4d77a0072c229f9fc70fb4857be6a9b1e4101977d1e32d424caaaf737c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00074.SYS",
+      "size": 1024,
+      "sha256": "818ffd139fac3bb10531ea0ce1c348a17b152e822a2b08838e5cba4b7716ff44"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00075.SYS",
+      "size": 1024,
+      "sha256": "6e19f71f600724c73bde3055b0c902fea7f5dbecb0152a74961d47b2b2ea009c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00076.SYS",
+      "size": 1024,
+      "sha256": "f60bc0b2d49cb5dba45fcb6206f64e2bc8329f68351d629323b4419e67a97843"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00077.SYS",
+      "size": 1024,
+      "sha256": "9126109ca854f2a5c166c0623cc78503cdd6ccb177940a50b0e15cae9e5dce4e"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00078.SYS",
+      "size": 1024,
+      "sha256": "586017eda7be091ad3b4315925e41bb21698ccf5151177787fde55211c58bc9a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00079.SYS",
+      "size": 1024,
+      "sha256": "05835d45927e77928de85ad1ff22f23201f491204017d04e361faf1eeccedaf9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00080.SYS",
+      "size": 1024,
+      "sha256": "007b813959f053ced58c6c43b1c6551d0fbe66bc974980eef028f4b66e90eada"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00081.SYS",
+      "size": 1024,
+      "sha256": "90ab9238019baa6c365039a998971eccbac81e69595ce6dbdb844f8f47eed2d4"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00082.SYS",
+      "size": 1024,
+      "sha256": "bf07f8a06bbe2f8a214ca11608dc648de5d0e8824228b3bf2d6a6004893ef48c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00083.SYS",
+      "size": 1024,
+      "sha256": "e667db3b7fb64de4b7ab3892cf1b27255c677dba1f2c0ecac61b3a9227f4d0b3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00084.SYS",
+      "size": 1024,
+      "sha256": "d6666ed685ad5e4338f529b84cccf1a861fe0d78f17e38f157f9dcb3a9b6bc26"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00085.SYS",
+      "size": 1024,
+      "sha256": "fab3c2ae1d92de22f59066056b7c18b65705752682f487dbd408bcf541c316e1"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00086.SYS",
+      "size": 1024,
+      "sha256": "32284f39a10a0b50995f9bb1380219ec365785023b86106058f5ec7394260067"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00087.SYS",
+      "size": 1024,
+      "sha256": "344c83753a607d84e74df3fdcf0746db2faa0c18774299a95ff73fdfeef77946"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00088.SYS",
+      "size": 1024,
+      "sha256": "c5d2e2400222027703963549b501cea07126ed8a14c3368e14b7628e45dd3c73"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00089.SYS",
+      "size": 1024,
+      "sha256": "71b8519f1799a26ce08c550adbfcc4a65d04e3d68d81544091fe8bd7bad0ca4b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00090.SYS",
+      "size": 1024,
+      "sha256": "3a600a8d502a256f383585bb051660579e6c53f1660861581fa15280aa5f4eab"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00091.SYS",
+      "size": 1024,
+      "sha256": "45b0d997dfa53ad6ddc0b8237159c1c26ca4a1709ae5727f9a7b2eb309bcfe37"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00092.SYS",
+      "size": 1024,
+      "sha256": "3779559f5c47af2ad4e4f2f30fa6676d526717ccfe344738f8f29983622aa310"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00093.SYS",
+      "size": 1024,
+      "sha256": "f7e5dc021ef1f99caf85365821469e3544d6f796dcc59297ab4606fe11bfb3b4"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00094.SYS",
+      "size": 1024,
+      "sha256": "341448bc2307e3b03575bb0784f71923477538d5c48dac0de67c56759dd8a054"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00095.SYS",
+      "size": 1024,
+      "sha256": "b0d82e068a1a49ca870b03c4c119d291dd50cfe47f7e36974c9ba8accbf7df9e"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00096.SYS",
+      "size": 1024,
+      "sha256": "a09894a44ab6d7c160fb0585dbff724695b4da5800b115035db7767d807b6039"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00097.SYS",
+      "size": 1024,
+      "sha256": "71939ae37ab16376c1dc886c814e1e00eddcf5e3c182196460fb0925381e4125"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00098.SYS",
+      "size": 1024,
+      "sha256": "5bb3f626428ccb98a4d9bdbc2bfcd4e4808fdb48cb3b32ef3699e33b13e61dfe"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00099.SYS",
+      "size": 1024,
+      "sha256": "7995e2a2d6ef16a0d6a4e2ed1c34ac15d646228ea743af854798f7ae2b8fec98"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00100.SYS",
+      "size": 1024,
+      "sha256": "fc3f85e100026c0ecd7e2f9a51a6256df31c3bb6150b7495d7178bebf03f8b6c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00101.SYS",
+      "size": 1024,
+      "sha256": "b0f922340441df551dd8ed631ae75ede31aab13c944722e57a78c9e0b5a94c6c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00102.SYS",
+      "size": 1024,
+      "sha256": "958d311b4dc15f68cf66fe289fc4e3be449efa7b418cea8cb600ce5184c90bf5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00103.SYS",
+      "size": 1024,
+      "sha256": "c4befc1d03983022807cc7c9a3596b6230d082ec9e9cd561aac79b4d2324e801"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00104.SYS",
+      "size": 1024,
+      "sha256": "7f1d18b0ee198a4341d9d5d7a61c3431bc582884cc93af4a3e1836ee5c4e0385"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00105.SYS",
+      "size": 1024,
+      "sha256": "ca1b089d417be2e45dd9373e4d9d213122f0418cd9cee6ae0f350e8d2b54da44"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00106.SYS",
+      "size": 1024,
+      "sha256": "369562bb3be1e2dc23b923ff249a30d7869ff5c61b5a129728197ffd8e2dad54"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00107.SYS",
+      "size": 1024,
+      "sha256": "ea8b37e4d939670f9a4ab37f622ba496cddf68458e01a42dfcef32378561f791"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00108.SYS",
+      "size": 1024,
+      "sha256": "e0cd188a3567f443fd52e8df359668ce35a520277ef4feae1e746a7bd13f666a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00109.SYS",
+      "size": 1024,
+      "sha256": "b41e1e89f6abc63e02cf7d4da26a268703e10963e5066ffe10b03b7baa294fce"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00110.SYS",
+      "size": 1024,
+      "sha256": "97897f0c669d4d505b7653c80d664f18d1562d3c70725a923d0dbcadf5e8228d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00111.SYS",
+      "size": 1024,
+      "sha256": "d186a35d746d186f9dfcefd35bea7b3c639683ba824f6bd9017db3d7ac0ed31c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00112.SYS",
+      "size": 1024,
+      "sha256": "b987b69260595d2df1efb4a3bee2ccad91176b94fc1052b584734ecd15e6cbda"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00113.SYS",
+      "size": 1024,
+      "sha256": "c9327344bc97e1df0f4c93f41969e86711315a65c01293c8c2874650a4948611"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00114.SYS",
+      "size": 1024,
+      "sha256": "295f7cf39e48a91acebbfe1a40b2e1f81aa6fe6fdfe4e73fa8606fb0e37197d0"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00115.SYS",
+      "size": 1024,
+      "sha256": "e2b3f46c8b4ee51f52c09db8b4b3bf485b9a9249209716b6d8a6dc6be2147c51"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00116.SYS",
+      "size": 1024,
+      "sha256": "49f9d5155171fe91b0b71403056e73e51aa6ba15462b87118bb9922195d5f0a3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00117.SYS",
+      "size": 1024,
+      "sha256": "ff7340be65f51e43099986f95e598a60499526e96171a45cdc666a1859ca95f9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00118.SYS",
+      "size": 1024,
+      "sha256": "3b234dc3c14e197af11f7e9011ad04f06a189b588004357fbadeab43c5d768b7"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00119.SYS",
+      "size": 1024,
+      "sha256": "7aaaf89c9e680308d300be624be98141538e8e22b9f9edf2978a0c710e5693bc"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00120.SYS",
+      "size": 1024,
+      "sha256": "58235e53c45a819c3ac72d85d4644b3d8f0854a597d3795fcec402cbff8e1214"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00121.SYS",
+      "size": 1024,
+      "sha256": "3ef26109148bface0d784a58baf5d4167c430df82a423081ef78d4df96b96cc3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00122.SYS",
+      "size": 1024,
+      "sha256": "83e210f4e167feec33fa7d5a4d4b3cd149ccde8d3e6a500236f06cd4f588ead8"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00123.SYS",
+      "size": 1024,
+      "sha256": "67a25d624dd43d7aeac1043145076f6a931c9d0d969ce57ec073ae39c420058b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00124.SYS",
+      "size": 1024,
+      "sha256": "4b55c1a0772f33cd745f836644f136c46a28ae8c70ec76ab95126c6afb4b5e13"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00125.SYS",
+      "size": 1024,
+      "sha256": "8ffbf59ef2d0e132e68c089bc384051107599f2106048718e1d2e5daf6563e6d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00126.SYS",
+      "size": 1024,
+      "sha256": "362dc63c1ca5b73955da71961da3a4125f5ba1bf6b35725a6f3b72a9f5a6de85"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00127.SYS",
+      "size": 1024,
+      "sha256": "28651d77b0fc1baae236e72f0009951016e08e831b0f1bfaa8a9c9818389660d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00128.SYS",
+      "size": 1024,
+      "sha256": "f43c0b15492d78395bc8707b99aafd47dfe7b6bfca52dfdd4840fa66fe41db81"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00129.SYS",
+      "size": 1024,
+      "sha256": "6a457ac605e88f6298426012e479515e47c0fff876b04ce65585eed6ffeb15c0"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00130.SYS",
+      "size": 1024,
+      "sha256": "c11fc6ecee97408b08d117b2a036ac7ae9e1c9ed9c33016783e660d9f24fd909"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00131.SYS",
+      "size": 1024,
+      "sha256": "9cd2cb129832475341d5fb4de983d54e32a5e46cdcdf7e322c19621b3c6d76fc"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00132.SYS",
+      "size": 1024,
+      "sha256": "ab3f38d308a7a362e11ffde016458d0bf2acf246750ae8f1a737e91687f652a7"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00133.SYS",
+      "size": 1024,
+      "sha256": "3e0e8b6df8c7ce1e1279068db345659fabc90ca24a690001f6dc65ad672a4dc5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00134.SYS",
+      "size": 1024,
+      "sha256": "53175589804295f4b8cf2b391cd1c19317c9cf5628c9182600babe4b2b72596b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00135.SYS",
+      "size": 1024,
+      "sha256": "b7c78a14c415d249958cca800b15757adaef3c89c5da590573a4c852523255ae"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00136.SYS",
+      "size": 1024,
+      "sha256": "5d07c35afba2ad4ab95412d1ecae4f81e4547a7bc2e19bb40ac1b943195a7b93"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00137.SYS",
+      "size": 1024,
+      "sha256": "afbccda6e6cbd603b4e41322c6c34b167a79a8e6edc300a437b382e58fd44283"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00138.SYS",
+      "size": 1024,
+      "sha256": "526c34b611a43e1a5d92449afb1aa89bfe548c2322f11836039761c1a23705a2"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00139.SYS",
+      "size": 1024,
+      "sha256": "c7498290883c61ed912462de28ad2c3273d7882df58b7fe8e0405e8a7dfda5f4"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00140.SYS",
+      "size": 1024,
+      "sha256": "e58b6da61c2e9131afa000265fb817c0245584198d9730b46ed25328697efba9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00141.SYS",
+      "size": 1024,
+      "sha256": "3522f8fbd2c0a9f735ca72b843adee078e9452007e1610fe2b511c3e41628b69"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00142.SYS",
+      "size": 1024,
+      "sha256": "a20b267ed217187d15f0b4908ed416d9bbd5ebd92087b27e1d9f43c69b347869"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00143.SYS",
+      "size": 1024,
+      "sha256": "bb81cb93497ef3b8fc38371f1e6fccc5224cdd78b50cd1f5b9c53af2cbd0ca0b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00144.SYS",
+      "size": 1024,
+      "sha256": "819aa273119512a37f2f6b59f2285045159f30777744a8163ffc4e407ae32b19"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00145.SYS",
+      "size": 1024,
+      "sha256": "2dbecdd5db11b6224d667072669298e712299149fcc3af9385e00d4a13af793b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00146.SYS",
+      "size": 1024,
+      "sha256": "10799cde1d3e286e330a7b3fc01cbd2e36232f7828f7c57c1f1849ff44d2a919"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00147.SYS",
+      "size": 1024,
+      "sha256": "c51741fb9bc715299eb15e2d72fec608b2c701a20b2ea2f3de0bfa8e34865427"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00148.SYS",
+      "size": 1024,
+      "sha256": "d87eab45ae5690f698de0ba0cd2a2fc05238a6424743f17f9661ff998b96ba8a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00149.SYS",
+      "size": 1024,
+      "sha256": "80d42d7f7b0214c4de3cf806eaf8d46084511fe0164c21fdf108224b379d1f6e"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00150.SYS",
+      "size": 1024,
+      "sha256": "7d14f8e5ef0b52a4c66754f50b701821ddd16dfc76e6ae28042c9c08cc0e7b31"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00151.SYS",
+      "size": 1024,
+      "sha256": "1098e02605b6c64c8a5cbf042a55cff3b4cad4750798f73e684d5489db68521e"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00152.SYS",
+      "size": 1024,
+      "sha256": "dcde867805b705e0e64c904fd92ee215258459e65e9c78ccdf8df667cde84fed"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00153.SYS",
+      "size": 1024,
+      "sha256": "dcece21cfaebc1b250a475eb890ae02453a691a8eb767841c97fee7a0511fa02"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00154.SYS",
+      "size": 1024,
+      "sha256": "f8217c3a399687337c52d54a42d0302700218c98a3162c83ffbd9f1fa9fcd9b9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00155.SYS",
+      "size": 1024,
+      "sha256": "c28a122f312ddf0c1ea65617ada0f3182a84017d7533084fd61e3e4315de37b9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00156.SYS",
+      "size": 1024,
+      "sha256": "a92b187f197b1e6195d769c3921563b9e29972f1bd22a75612b17c8bbc2ddc5a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00157.SYS",
+      "size": 1024,
+      "sha256": "0091b762d24715af35f92947ec76b7ad63bab83e454d27196e87c5d7e4ebfbef"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00158.SYS",
+      "size": 1024,
+      "sha256": "e8d57c4c68f8d933de1c77a72875364cff17010c6c4192f49186cb9875c4749b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00159.SYS",
+      "size": 1024,
+      "sha256": "a1d54a77eaf66c168c67976b3aac4debfc7565ba49c561b45146c2358d619bc5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00160.SYS",
+      "size": 1024,
+      "sha256": "58d9e87ed7baa921ca457e89512314865686d2ab944d8571b3e40a4409f07d19"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00161.SYS",
+      "size": 1024,
+      "sha256": "39acbc531c9acf5814f00c522436a0c72d2282a692a3d0678763d2918153e9c9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00162.SYS",
+      "size": 1024,
+      "sha256": "bd11a285cb666223469bf4f73e1b696bd02a101640b927f32e703072a3c0d401"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00163.SYS",
+      "size": 1024,
+      "sha256": "e9f0a4f2b0439e5285ebcf6ae97982bdfce73e9f16e84309dd3e48030507f0ab"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00164.SYS",
+      "size": 1024,
+      "sha256": "7846c5d4dfaecd1b07194e91cb65a6187a0875014e4287768262413f466fef9d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00165.SYS",
+      "size": 1024,
+      "sha256": "35a458e8a2992fe72bc43461fb9768a53d32e2a32cea534cfa6ae95f538d67b5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00166.SYS",
+      "size": 1024,
+      "sha256": "19b08199f31a9f328f72793d69ff4c9364ba844590e6050234df6485e281360d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00167.SYS",
+      "size": 1024,
+      "sha256": "8dc1401dc899b19eef3ec89d3ad7cadbc39e04dbbf0eab668c28338d43024537"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00168.SYS",
+      "size": 1024,
+      "sha256": "bd7f59a8127044a06acdc9757446ce6d126c4542b5bbd2ab8c4db328c65efbc8"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00169.SYS",
+      "size": 1024,
+      "sha256": "4aadbc4733c0c41a8cf2ec21f688b5765481f4a0c21322f6c69d97a8f6fa8861"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00170.SYS",
+      "size": 1024,
+      "sha256": "10b991ebbcc21b26ac9cd3e1f78f01bed81e773f5f7b84130dd6f216e7d4fac3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00171.SYS",
+      "size": 1024,
+      "sha256": "2cf6f54b98c7df11515e93d8023af82ee5cbc69dd47abc6b8415acfb1cd0bb3e"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00172.SYS",
+      "size": 1024,
+      "sha256": "a3c038789afdee2f51bb73929acf6840d9fe2dc29bd888afd9dd99b58a620d14"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00173.SYS",
+      "size": 1024,
+      "sha256": "ee646f3095ca5983d9ea9ee639248b1df1e08178700d95a29cf351c67a50686c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00174.SYS",
+      "size": 1024,
+      "sha256": "0783e1b58603df86072df5e0cb94cbb86c3bb6d90af698dbc4616b8a03c2850c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00175.SYS",
+      "size": 1024,
+      "sha256": "f723a1e671e87d6d7aab0a3f1aa969ae0c6050da142abd383d61eec4c3a75fa1"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00176.SYS",
+      "size": 1024,
+      "sha256": "2bbe684f46cc4b8c9cd15199f16f424da7c4e9f152b9a2badab6a5e4751a8c9f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00177.SYS",
+      "size": 1024,
+      "sha256": "a915bc974b4bd5fb70eac09372139be564f956b6921b2526071db58700c3e612"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00178.SYS",
+      "size": 1024,
+      "sha256": "daa86a08dea76eb052bd56f5f843d36a133bc9c6c02eeceb860cb7c0e049ba8f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00179.SYS",
+      "size": 1024,
+      "sha256": "88ddd5b5f3172a7bb7930dbbc3a84e361834b2047e23b705d2ed9b8d55df1ed8"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00180.SYS",
+      "size": 1024,
+      "sha256": "4d5d29799d28e11bf36926394f572fef2b71e7cc3444566c66bb645eaf271f60"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00181.SYS",
+      "size": 1024,
+      "sha256": "2df03f71c689bf0224bdfce585095811d6cc5e64382ed7fcc327e113f5d1fbcd"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00182.SYS",
+      "size": 1024,
+      "sha256": "377ce5574542f344dfa20e27187b279cbd80e1bbaa91a1cd6484af8e0a6b5506"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00183.SYS",
+      "size": 1024,
+      "sha256": "c2cd2c4776877660b8b7007664b66bb7c0969dd23f5e490ab87183205825c235"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00184.SYS",
+      "size": 1024,
+      "sha256": "3d6f6a0efb387372deb0e4b77ff6b4c6500dfbda8d4678e7e9c3d30c0e352dca"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00185.SYS",
+      "size": 1024,
+      "sha256": "8b1411a148820d846e2ab7c76421f8028bf008cbeb730bccd026a539e99673fe"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00186.SYS",
+      "size": 1024,
+      "sha256": "6c3be1f2309a0d4b31e3f4ade2bd0d8c8cf3e5283d7646a203996cf1915543ec"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00187.SYS",
+      "size": 1024,
+      "sha256": "04f8f7d914afe0dbeb450ff3ef7e14b0beec93c4fcdbf76875aac288a86923a4"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00188.SYS",
+      "size": 1024,
+      "sha256": "ff01191ac9815288bc2468ad3199b2229b575ed8883a13d4b0a65e21eb2c74c5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00189.SYS",
+      "size": 1024,
+      "sha256": "35031348966ecfa6a71b59e832ed1452d5c5d56f82055e2b5de865f76e16f6b0"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00190.SYS",
+      "size": 1024,
+      "sha256": "4acca189b8409d312bc064eeaf7a37d946b8c465bd569ba9697fe63c9cb43567"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00191.SYS",
+      "size": 1024,
+      "sha256": "9a38f51b20322d87529e38d3545b402fddd5ce09d27668caa3569511d54d5774"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00192.SYS",
+      "size": 1024,
+      "sha256": "4bce6bb0bf900f84f92a6fe860bfe06a762379ee8a77738b093f0be3016b42c0"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00193.SYS",
+      "size": 1024,
+      "sha256": "74b7bf0f3b5dd04dd0eea7c0b81e4173dbb8fdf042e1ce5a2dda1ee35801f9a2"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00194.SYS",
+      "size": 1024,
+      "sha256": "3b6dc610df3c7d9a08cbbca027ad33c8d1ba5f12477e98b7254d06a48e6d1b5f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00195.SYS",
+      "size": 1024,
+      "sha256": "fe63d8d2f03f63712875c25d39a82e1a7fdcc50af205c49c515636886268fa19"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00196.SYS",
+      "size": 1024,
+      "sha256": "3950a9134f792db64894d1ce7e1d182b85af9ad2cbddf42cca6251bb4cea3dad"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00197.SYS",
+      "size": 1024,
+      "sha256": "57f23e2a723fe9fa01c9f5b9221608c2edbb2ece9289fd10a390f84455b5d1c6"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00198.SYS",
+      "size": 1024,
+      "sha256": "48be014d62caaeb2ee5615ea98bd11c21a2a291b37e4f2d4ee8bd7cb4f36828c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00199.SYS",
+      "size": 1024,
+      "sha256": "a0e6c283ceab8776d5508abad081252297e80f4dca76d08f26915c54b16d6d3b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00200.SYS",
+      "size": 1024,
+      "sha256": "aa6503cf862ac2c8abb61d30988d56880a05c03b97dae3b9b491ade3bb96f32f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00201.SYS",
+      "size": 1024,
+      "sha256": "beb437ab0e6cc11079443e45c3d55dceaaf39455d1e6178fc285cb8cb613be21"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00202.SYS",
+      "size": 1024,
+      "sha256": "5209280cb61c827590e4eee4b05dfff82171f09e10a26475d4d56e70fbca9954"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00203.SYS",
+      "size": 1024,
+      "sha256": "648f66a4be53c84456e9c13f1c41bbc144e9d31e88a44cb65bcba390c40c99be"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00204.SYS",
+      "size": 1024,
+      "sha256": "d9bca6dec3c55f75c7d55b421de5f8c71208f9af3e73bd8a22e2e9d0dcc8c854"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00205.SYS",
+      "size": 1024,
+      "sha256": "529cd59ea1b77a34c0028f5a413c344a4b0092ad820fe8744b09971a97ec96e6"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00206.SYS",
+      "size": 1024,
+      "sha256": "fdd8b891ea27699a5f2ea5f152b73f430450093ae1318ce961a6caa0ae092676"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00207.SYS",
+      "size": 1024,
+      "sha256": "1f1eb810e6adf92ef0dfc7bf3a5d48af27179d7a6c83b0475badd6cbe2899c41"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00208.SYS",
+      "size": 1024,
+      "sha256": "e38513781205d5f844b921f75aae444dfcd0488f455d9e7dc8148e61b99ffa60"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00209.SYS",
+      "size": 1024,
+      "sha256": "485340ef9157e9409a54b5c935c61ba7d5af4ef5d27c09210c12211fd2600562"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00210.SYS",
+      "size": 1024,
+      "sha256": "cc289ec516956d94028e7c92e32d01c93862caad72a27f6a843b2dba179d246c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00211.SYS",
+      "size": 1024,
+      "sha256": "5299bf93f4377854483d111c04545790e8ea1c27193589553ee1aa07731478d0"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00212.SYS",
+      "size": 1024,
+      "sha256": "033994c63fd6940101444bad01fba8ed5ea1cf6ea722f69b3f2499df5a82a1d7"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00213.SYS",
+      "size": 1024,
+      "sha256": "8faba34fea509bc690bce1b36191843a1f6ac0e3ce10c19cf380df5f307a4daa"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00214.SYS",
+      "size": 1024,
+      "sha256": "2274676b277bf23b16461e3218b3aa9f08f6e6126036609688877d0eff672d28"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00215.SYS",
+      "size": 1024,
+      "sha256": "42dac58bcbda2559a42d5c0064ef1d0b2f63b00051a0b2baa58e82c1a2697abe"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00216.SYS",
+      "size": 1024,
+      "sha256": "04792cb2ac677f42f93e84ff378a91b634ae679f8db32b3ba35410fad50ceb44"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00217.SYS",
+      "size": 1024,
+      "sha256": "8327a589f662e3950ebdb7c6c4c8252abb369bc1e17239e2ff01f77e152ae081"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00218.SYS",
+      "size": 1024,
+      "sha256": "45e9d35db0d96e3ac3ee6889aacaabc72613efffc1c0c6b829d637d2b34f235b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00219.SYS",
+      "size": 1024,
+      "sha256": "09048a57a5c34e2f00e2d08553c1ee340e3b687aef21ec4efb527a64580146d6"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00220.SYS",
+      "size": 1024,
+      "sha256": "0cc6718a18007d402bfa01f269c47b42b3ef4ae61011fcf6944562476563647d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00221.SYS",
+      "size": 1024,
+      "sha256": "08f194e21394d4bfac11c50488a35020c6bcac06fe926b64ee9118df20855a33"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00222.SYS",
+      "size": 1024,
+      "sha256": "bb015493ba239ebcc0ffc067cdfe2c7f45f61ef08668ce05cfa4bc4e459e23d9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00223.SYS",
+      "size": 1024,
+      "sha256": "0f47f381a4fae2bf984b1e98d9b21c58e11e2e2fb4fb41cc607ecc21093e2a01"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00224.SYS",
+      "size": 1024,
+      "sha256": "31452da5bed882be554fbdb4d4cb8a620c0c1091121ef0a0fbadfc2e76a693ff"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00225.SYS",
+      "size": 1024,
+      "sha256": "424ea93eba5fef6c0f9d7d3c504e1653cc72b17770e1118959b9c399b7d3dc93"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00226.SYS",
+      "size": 1024,
+      "sha256": "c9b1ab4a61003d33e5d59e17d3633fe9e51e86e3ead197cdda10453b42c7fc8a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00227.SYS",
+      "size": 1024,
+      "sha256": "cc55700ca040a1710e2301cbfba029b988ef092d6e2fa0f23a6c26cb953eda46"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00228.SYS",
+      "size": 1024,
+      "sha256": "1042473005d9e284c29e935d6458153c0501ea62077dfd14196ce4dd5ea1deed"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00229.SYS",
+      "size": 1024,
+      "sha256": "ce9e2fd5fc234397d0741a0497759ef3d6607042cbd2af126158309dee478fac"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00230.SYS",
+      "size": 1024,
+      "sha256": "cd9733fcb8100e6c14362149c54cb8de25ae3fc0f6ff79f6590b2b8de8fb3074"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00231.SYS",
+      "size": 1024,
+      "sha256": "a586968863d7b09fe5a4a338019713306b23fc0d087d61c34e871965970b592b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00232.SYS",
+      "size": 1024,
+      "sha256": "bd1c286cf98a89df090fc3585389847a64d5c35952b1b12df7bec3161515fc4c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00233.SYS",
+      "size": 1024,
+      "sha256": "60acbc68bc7af4b2c96d1de360bba9ca7acd42b3780d346076738de92ab59892"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00234.SYS",
+      "size": 1024,
+      "sha256": "7b80a36a38ba5736c18ff76fc1035094f2475182238a54358abaa076f95f5cd5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00235.SYS",
+      "size": 1024,
+      "sha256": "312160fdbcbd510b2f3075866952b352fd0f9db10a695b6e33997cb2c4924ab8"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00236.SYS",
+      "size": 1024,
+      "sha256": "9eeefc905280f015d6e04279c3b158b158638ccd8c03325eea8f9b0ff38d01df"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00237.SYS",
+      "size": 1024,
+      "sha256": "16227a8e5df901ddb07f6c8d426ff4a87b32d699d0bb1d2f92cdabfaa6e04bcc"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00238.SYS",
+      "size": 1024,
+      "sha256": "f64296d8f8e5c580e71f6ad36774d28e28eaf864a278f0729ffbbdbe7b33896c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00239.SYS",
+      "size": 1024,
+      "sha256": "72d53955f83748dc4307649b278299877483f577ea3e286c7327abb6834e743c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00240.SYS",
+      "size": 1024,
+      "sha256": "e3b4c1cfd4b7283fcc8812ba1bfa966a68d8af099435d7632bf642a14395288b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00241.SYS",
+      "size": 1024,
+      "sha256": "2bb5e0cf961f96c1f20b150d21381760cf1cc2248b2ecf2f86d3f90388ecfe85"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00242.SYS",
+      "size": 1024,
+      "sha256": "a3370188a1dd8c986fb10f6d0279d8ee630d84a76e1d1d6a010aaf48687066ec"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00243.SYS",
+      "size": 1024,
+      "sha256": "60aa43315ac2425927066c0f9bc1d33be3a3f9e163edac7cb071d744c7dce05d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00244.SYS",
+      "size": 1024,
+      "sha256": "bfc1fe576f7e4574df066c8c4b5b0e8bc4f85c13248c33b9b41f1112627fc961"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00245.SYS",
+      "size": 1024,
+      "sha256": "e3b704c5c8db0e2e38655c059faa7260c67a9313fa2727cc99d0389033ca2111"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00246.SYS",
+      "size": 1024,
+      "sha256": "5665e5d052a7a82bb2d2d2c7ae8225a5eab12198b2f7b2832dc87739396d318f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00247.SYS",
+      "size": 1024,
+      "sha256": "811a37691afc6d69ab75db2ab143f6d8ecc1b790201c89cb6aded2706ffe02fe"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00248.SYS",
+      "size": 1024,
+      "sha256": "a928a07ec5c803472e3b4712cfab0e98e4b5d7fe7e675e01ede0271f634ffa7f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00249.SYS",
+      "size": 1024,
+      "sha256": "93ce994bb188c96e49fa48fdf16c2c601e1d3046507e6c61a4bec1573f3bef97"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00250.SYS",
+      "size": 1024,
+      "sha256": "5ca3cc5c2492993858bc51fc3f91c295732070e9af357c54355e67f24b329f16"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00251.SYS",
+      "size": 1024,
+      "sha256": "b7e12897bcec837b0c61ebd42a027b16bb3c624b9195b3135bc5f6b32b8490f7"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00252.SYS",
+      "size": 1024,
+      "sha256": "543b4e0d91e697b54e1ea554c658f1f5c39ee38a0b439d1898aee99cddbd13af"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00253.SYS",
+      "size": 1024,
+      "sha256": "12f90b3b9ac7617966a3974033fa6f29efe93edb1ff0b4456089b1bdddc48557"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00254.SYS",
+      "size": 1024,
+      "sha256": "10892f59ac565f3225d0a468ff63aee478742f96123a17e0e5e84e13a2d98c2d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00255.SYS",
+      "size": 1024,
+      "sha256": "270bae21d1ba14ce5e20fa3757a6412c01be28c5027c128bdf8e1f1c66620605"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00256.SYS",
+      "size": 1024,
+      "sha256": "68009fdaa7baef1e1a97c35d5867f235b42c1baa0314021f9b4df5886b5f6d6a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00257.SYS",
+      "size": 1024,
+      "sha256": "b6328980cc89be109f10ce96554d5d84ed6d8e72985043eeefda40a94e0b6425"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00258.SYS",
+      "size": 1024,
+      "sha256": "1171e972488668f645a25efd609c47cddf929850ee30e1906b99d3f699e6a68a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00259.SYS",
+      "size": 1024,
+      "sha256": "6b0ae3932adba9c63b64212f1f82cda7659d46cd40491f11ae18ea2b42755281"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00260.SYS",
+      "size": 1024,
+      "sha256": "feb1560f59d388cb5d0043a4fee06d8598d5edaa62e56fcfc746bb07ddadf103"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00261.SYS",
+      "size": 1024,
+      "sha256": "ee87908570bd31d2f3a77ad562f73684f1af848984b0ae9b357075a01e924f1f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00262.SYS",
+      "size": 1024,
+      "sha256": "1a87bdbf6f5e00237f0be677b876950ec0a9fea64277597ec3f7bbdaa964b7da"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00263.SYS",
+      "size": 1024,
+      "sha256": "9c589a040e8c4c9f45e72777d020d5a82f93d8c08ed0b40f2dfae6adb61fab24"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00264.SYS",
+      "size": 1024,
+      "sha256": "a408e83910beea970105e94a8065dfdfd17052efbed26c34e8b0e02ff8272cfe"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00265.SYS",
+      "size": 1024,
+      "sha256": "66c39b80564a3724ea4b9737b7af22d84b9dae07e6621890389cff947aee7def"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00266.SYS",
+      "size": 1024,
+      "sha256": "0fcd16812ed627f15dfa700c82392ee2be8aada319e2ba1f699093a1d0b33ac1"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00267.SYS",
+      "size": 1024,
+      "sha256": "7227b6f73e3a4912d3352894712a81302124981c31239e421136ca3907aeceae"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00268.SYS",
+      "size": 1024,
+      "sha256": "8dd79ace8f22b0bd9a50e15a3161c6785f5b734c81b99cf876721de46d7eb988"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00269.SYS",
+      "size": 1024,
+      "sha256": "acb67bc8a8029494be5018f1f2d2745c6ac9ff7f6551a2e37f53fc30387c5aed"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00270.SYS",
+      "size": 1024,
+      "sha256": "9379c2988314e9774f30fccaf09dccacbb67eecab5a7080af3982e3f8f60f009"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00271.SYS",
+      "size": 1024,
+      "sha256": "83d3d41ad8444ab0d8e18189d43f2988755deaaa0ce0d496b3b4f9c258efda0b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00272.SYS",
+      "size": 1024,
+      "sha256": "682da08e8af566c5996ed44e195cf69553e1c649ea9236545d9bc2d8e8b4b914"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00273.SYS",
+      "size": 1024,
+      "sha256": "81f83980096352892727d7eeb046abd04abd91855b521487390ee80f5d11ec04"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00274.SYS",
+      "size": 1024,
+      "sha256": "e6d0f76f345c78670f0bc9b48d12b750c7eb78085022c47fb6f78d82b74d1b8f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00275.SYS",
+      "size": 1024,
+      "sha256": "4de526be8a2e58716393603dfbb6e5a3486b208b0b360e8ab8f5efe91ad83a2f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00276.SYS",
+      "size": 1024,
+      "sha256": "8cfbaf3498c1eac6117b5d7f14de98ce7ccbc1da1216749325b673fcf1db6ab6"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00277.SYS",
+      "size": 1024,
+      "sha256": "4173c06df8e35d31f0e72ae85dc281b2025ec7369c8a80e0250e18323c696246"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00278.SYS",
+      "size": 1024,
+      "sha256": "b83cbce3d6ed52bf7b4c4188dcabaf8de41192abb07260d4a5dcbf6004bfbacc"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00279.SYS",
+      "size": 1024,
+      "sha256": "0ca4e8283f392c21560957f9cb01fcea8b97ec18ef74db6b96d240b4ec3f3408"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00280.SYS",
+      "size": 1024,
+      "sha256": "44b2c40c3e539f40320664867b675e5a7f2c7e3f9f63eb6dbc2fecdbf08ab335"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00281.SYS",
+      "size": 1024,
+      "sha256": "a117cd58c0f9dfcb4a68d66db5e63423eab34c951c7aacab8946f1acd33ef766"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00282.SYS",
+      "size": 1024,
+      "sha256": "7cf857b9366776e164747101a87fd5ee5d7bb62f7953eb307a21336069b6bf65"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00283.SYS",
+      "size": 1024,
+      "sha256": "736fb8f30c9abfeb01be4da9b6488dd96668fa45e02783f3a4cdd1cc974c611d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00284.SYS",
+      "size": 1024,
+      "sha256": "7a6fa31b98afb874d79451dca948151a5a9c932e70476f83088f31bca777de8c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00285.SYS",
+      "size": 1024,
+      "sha256": "3b858698fd271b137ea9ae03d76be92e77cd4cc346eee487b7dc1d36b3b69bfe"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00286.SYS",
+      "size": 1024,
+      "sha256": "676bc3b0fe9cb78cab9cc1f3ee5f7786a8be3448af5f1ff8a528fb0dc16ceeb8"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00287.SYS",
+      "size": 1024,
+      "sha256": "9137ae5c686c8bbc68ac0df5bdce43127aa81d90a95b23d858dab9aa5db47b47"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00288.SYS",
+      "size": 1024,
+      "sha256": "9380d65a6cb10bc790092e6995f4f123156cb2667b1b88a5f9ea502705b98c15"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00289.SYS",
+      "size": 1024,
+      "sha256": "c6f8139ebdfb3f39672ba3f1c7bd392dac93e08e07fc40aebda98c5511749a0a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00290.SYS",
+      "size": 1024,
+      "sha256": "7d7eb651cbb4ec2d4f2702211321a9aabed0be7f30dfd0507607c0d0171d63ec"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00291.SYS",
+      "size": 1024,
+      "sha256": "c8a4290ae690e84152ca4c870cb2bc5ac5e6ab6de3f3e27379de567d47d08dec"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00292.SYS",
+      "size": 1024,
+      "sha256": "da943ae05a4e15530f8357ef538c9b742e2cced7bbb4cf9587d3d640f9b28edc"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00293.SYS",
+      "size": 1024,
+      "sha256": "4d4a0f082e85e3be3335a26f47b8f6d2af12f22673e9f4ef85cf14a14937853b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00294.SYS",
+      "size": 1024,
+      "sha256": "d6e0c74c3b68225069ce60d6ced3023e046a8607a7e6b3e187336b06868ecffc"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00295.SYS",
+      "size": 1024,
+      "sha256": "cd7da13b89055adc862fa411ba16be6f52ee0e56838b5f66cf005c17415437d1"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00296.SYS",
+      "size": 1024,
+      "sha256": "232b8842de276898bde503eeb193b0e913b4761576c230b31e51c30b1b25b68f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00297.SYS",
+      "size": 1024,
+      "sha256": "16843acfdb62b063cabde820097c57a8a335cf3d69879f9ae780a05ce7dbe619"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00298.SYS",
+      "size": 1024,
+      "sha256": "a5065c4f25e6b022550293c60bc87c3f53fca8aa7f187de4bc5d8191372a41e5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00299.SYS",
+      "size": 1024,
+      "sha256": "4ffb2710bf8a40b1116197feb55a3e4a6bd56a79dd6b20c0c3afc18ce5121102"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00300.SYS",
+      "size": 1024,
+      "sha256": "64cb36c0750750231ead518fa1e4daba8f1c45bc282196c45dedc0706baceb72"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00301.SYS",
+      "size": 1024,
+      "sha256": "7aa87cfc535943cbbc33c65aa2aac3832da14f81c7318149fba07066d8bbe1a5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00302.SYS",
+      "size": 1024,
+      "sha256": "73a74ceaaade095a2a27860f26f6f2329b5669d1fbf778d729c828a24787da4e"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00303.SYS",
+      "size": 1024,
+      "sha256": "004289c20565f37568cfaba6d29fd024e70ed2a4f7e03459812a3ca95a1b6e6e"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00304.SYS",
+      "size": 1024,
+      "sha256": "37ade197b27498cedf73e4a24d4807eea9d79da2534e02adfb6ec0ec174fd083"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00305.SYS",
+      "size": 1024,
+      "sha256": "3dcdda1ed3da206b75e8c833e73795d2758ab4f369b427897ffc169556a8a0cd"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00306.SYS",
+      "size": 1024,
+      "sha256": "25b496b41d5949787177ed3c03a472345fe28b061d5de7c2ca6aaba4235417b9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00307.SYS",
+      "size": 1024,
+      "sha256": "c2f4fef33cbd4a101050c7a3bd1908b3e5d358d837ba37403bb48967aaf9dfd9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00308.SYS",
+      "size": 1024,
+      "sha256": "c5d2e2400222027703963549b501cea07126ed8a14c3368e14b7628e45dd3c73"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00309.SYS",
+      "size": 1024,
+      "sha256": "012de9fcc5f94cc7203cbf8c7d1d34ff090a3568f4080d1c5876a4e439f6c83b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00310.SYS",
+      "size": 1024,
+      "sha256": "e8350952b881a2a3cbc25353924d582931ac3e9c1ade44fc17c43fd7f3d416c3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00311.SYS",
+      "size": 1024,
+      "sha256": "6988dfe342e7bb05d3641760de647635686a7bed45c14affef99ae8a4a142258"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00312.SYS",
+      "size": 1024,
+      "sha256": "0d4dbcf28fca3e1c98a1c88484a4389afee7c0a4dc8b1c37909f3baf4a27fa92"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00313.SYS",
+      "size": 1024,
+      "sha256": "7d51e06fd2167b7c5d96c2e5080738e94a59aed56226d7d48214e526dedd8a00"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00314.SYS",
+      "size": 1024,
+      "sha256": "f385ec6294e7b37c26b2ddb6368259b37a57bcbb2e272d1b4a89d4d5419874c5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00315.SYS",
+      "size": 1024,
+      "sha256": "7cd767ab8fb5fd8cc6cb703b2bc5ce3a3c33a2b7705d0478aac4878b4bd33012"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00316.SYS",
+      "size": 1024,
+      "sha256": "eabc6a662b6fe7d34c155104ac9b611d31c1b22b4c17982a12f098bb2fa57616"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00317.SYS",
+      "size": 1024,
+      "sha256": "fcada8fd80ad65d51476b910f795b8805e34311fb564a682dde2379268be4727"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00318.SYS",
+      "size": 1024,
+      "sha256": "c4148c345b158da9eea61eeb041e465ec28d6af5dcd5cca2b455683c97cdd731"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00319.SYS",
+      "size": 1024,
+      "sha256": "b19ea1d3dcd6281205ccedb05adc47ec0023ca72d5bee9a3a78d121303d1d24d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00320.SYS",
+      "size": 1024,
+      "sha256": "676bc3b0fe9cb78cab9cc1f3ee5f7786a8be3448af5f1ff8a528fb0dc16ceeb8"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00321.SYS",
+      "size": 1024,
+      "sha256": "7ccb6532b616b350caf0db0e84e2c323c8b2f58baec8f639eabee8548589d4c6"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00322.SYS",
+      "size": 1024,
+      "sha256": "c001d95024410757c5a2f93fd8e00311eb6963156a1eb16afd0226078660ad46"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00323.SYS",
+      "size": 1024,
+      "sha256": "300bef4409e26b8c2cb1f25ea88b249afff2c2cc01902d303cef44852e8a2a3a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00324.SYS",
+      "size": 1024,
+      "sha256": "9ecfad638e872d1ad1e9b8d013dece207115555d4f52f13f8e389fd10f280ef1"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00325.SYS",
+      "size": 1024,
+      "sha256": "4b8850d521c0302e5df1a88f04ee4db955ded222b28225ca1cfe37a54a15f343"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00326.SYS",
+      "size": 1024,
+      "sha256": "717a17b75f362580cbf3e5c57cd8722edf8865d6b03958435c8dd7f3abddaccd"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00327.SYS",
+      "size": 1024,
+      "sha256": "596f8e6e735ca84f69c091a4f0de45c6f5cf07e71532dc8574d6db2d51287169"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00328.SYS",
+      "size": 1024,
+      "sha256": "0acf7c23dcde195256dfb7faa4eb1c6492f80a605aee5372896c21c651cd90df"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00329.SYS",
+      "size": 1024,
+      "sha256": "be1db71ea70588f4fccdf899c6278a71b9135c726ab7172f0355abb330eff1b7"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00330.SYS",
+      "size": 1024,
+      "sha256": "80104f6de9e233d254a935e5f75d9a271746e7ad8dc4b2d8a5ef4006a03c006d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00331.SYS",
+      "size": 1024,
+      "sha256": "22afa278dbee0770527977153bef74926f2c0376a280bf6fb9b29d3a1d362f28"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00332.SYS",
+      "size": 1024,
+      "sha256": "ce55e8b7f575cc313f26d894c4ef4077996ea3336423b7808d5b815dc49cea51"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00333.SYS",
+      "size": 1024,
+      "sha256": "1e4667e837b936bf3f9c7fa37e32fddc1f0b24dc1660709ce6dc5971500eaba6"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00334.SYS",
+      "size": 1024,
+      "sha256": "21878d81f7a96af1a74bf6152df5e1fca3ee56285b1d14e66fe5cdddcbea85bb"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00335.SYS",
+      "size": 1024,
+      "sha256": "88afdca814171c3b52c6bd22d9eea4cdd18f9a1605902e66dfcbeaad5279c57c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00336.SYS",
+      "size": 1024,
+      "sha256": "1b235dbd7f66f9b78bdd82ef8f18935c4e82aff4d0400ead0364064b93ecb448"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00337.SYS",
+      "size": 1024,
+      "sha256": "8b0d296a08346c1f37a3f878692be99fa53ee82feb8420ce3dca98738632c985"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00338.SYS",
+      "size": 1024,
+      "sha256": "5f68aba1c3b7f48ef2581b47a32d937d3f77dcd3752c960c717d699d1df0d7b6"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00339.SYS",
+      "size": 1024,
+      "sha256": "f9f6f7612c326c4b3fd48f63062ce498ba140577b01e0fa892523b2bd6e2858d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00340.SYS",
+      "size": 1024,
+      "sha256": "817f1ef141f3056946cd864a54502f4002394ed8e0948f53a486d2fc9ed0af28"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00341.SYS",
+      "size": 1024,
+      "sha256": "c51f24c522d296032b72c2666181ea41f2de204005418ad372e7e673566f4a3f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00342.SYS",
+      "size": 1024,
+      "sha256": "2205a09c1d156108a5873f1f8ae1c4d2b965f925753e42cbfaf403ba206a0510"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00343.SYS",
+      "size": 1024,
+      "sha256": "9513589269bf1da0328848411fcd98d828864bfb3b5b287e5ab2c004e4521fab"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00344.SYS",
+      "size": 1024,
+      "sha256": "47b2fe2565515c9998467a01aefde7f4393d1fbd84eaffe6fbbff0513d6653fe"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00345.SYS",
+      "size": 1024,
+      "sha256": "e3de42606c144d6bae8af63e589a2a8f7f32c8fc8a92dde945ded1037ce4dfe2"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00346.SYS",
+      "size": 1024,
+      "sha256": "56460cb0870d44c7b7db162172dfb540f8b552b4cda919fb87ea9b7abb5da463"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00347.SYS",
+      "size": 1024,
+      "sha256": "96cd69853c9973f6c3ab9beed357421beb467a8cb9b55e1dfce0716702ae9d71"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00348.SYS",
+      "size": 1024,
+      "sha256": "83f373efe3c8646acb6d07ee51c4568a38fe9e8b1d5442822a596a6acc4394e5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00349.SYS",
+      "size": 1024,
+      "sha256": "a55a07371ea54c35863748e8c0c2b7de1be8c96d41e26265106a3ac90bbf6c87"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00350.SYS",
+      "size": 1024,
+      "sha256": "3b398246c36cbe21681f106052f58fe6ed794ce87057a556a5af9e1b42e4764c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00351.SYS",
+      "size": 1024,
+      "sha256": "7b60f61aa3cba5f5b2ca0b0e0200b56c621ab431b8131ffd1671199a248357db"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00352.SYS",
+      "size": 1024,
+      "sha256": "b7b26b20b51f8f9e14a746aa3c982e454c98d0926581e1dde27f85931407e55f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00353.SYS",
+      "size": 1024,
+      "sha256": "36f3aa36c12470c9aea35b5aca489fa0a1bea357c3a363306e7dbcebade023c9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00354.SYS",
+      "size": 1024,
+      "sha256": "f51dd22f00f6bb6ce7276c2316824ceb3c02f32ca6af60898efa48f71f5669f1"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00355.SYS",
+      "size": 1024,
+      "sha256": "beb910b75efbd2fb54ee6c85cdb64642d49035a8183f2196a11f4f732f839609"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00356.SYS",
+      "size": 1024,
+      "sha256": "d954f8a37954d15e6261d6a8d0b362a6cc29210fd3a348f7cca779119036fc48"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00357.SYS",
+      "size": 1024,
+      "sha256": "5239949735f54a42b5dfd63c31f5009149e50459f870febcc9815a2f03ba0282"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00358.SYS",
+      "size": 1024,
+      "sha256": "92e467d345d0fa8a6461c6659595d5634961dad9fbe9c031074cb4253a64bd7f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00359.SYS",
+      "size": 1024,
+      "sha256": "5b87e403dc1148d9059b849975c61840101fe505f90c07d1ec2520ed2f8f30dc"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00360.SYS",
+      "size": 1024,
+      "sha256": "66e40aeab8f6229f2367f76e70876fb573d69595b223e7bd275f67c9cee10e46"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00361.SYS",
+      "size": 1024,
+      "sha256": "910f3f22cace2310be9a7c0581152799003dcfb9af692584f8314af5568ebe02"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00362.SYS",
+      "size": 1024,
+      "sha256": "ab7f9f335c69bae965ad51251c5cc1fb8452117f4439a6a11207bd96571ebea6"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00363.SYS",
+      "size": 1024,
+      "sha256": "34b404f29d1e92df05d0470df3fc1b629b0f350d97f70ed5691e86180417f6f2"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00364.SYS",
+      "size": 1024,
+      "sha256": "b18fa592fc7e665dd0d45d1eb0014124dda1eda5777c7f1542abad2f73c20f95"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00365.SYS",
+      "size": 1024,
+      "sha256": "a70eb8e2d6229316ae66ca39fd9ec3a28eb693c6ccb503faac16eaec6a3983cf"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00366.SYS",
+      "size": 1024,
+      "sha256": "5115cb686fdc5205ab2c28847f71d611695b4b40458e87c9dc6d7494e3f65bce"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00367.SYS",
+      "size": 1024,
+      "sha256": "b95e9d92ad85c76faf83f53ccc7919e246d1071820a3fbb1d2916bf05fc523b7"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00368.SYS",
+      "size": 1024,
+      "sha256": "b70da465961a2d2252add322ab81e13e62869efd29ad505f3a1c6ba1e9ee3440"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00369.SYS",
+      "size": 1024,
+      "sha256": "51b584bf80242f655c22a2314cbf0921ed81fe5b59dd41170769be7fbddab4ea"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00370.SYS",
+      "size": 1024,
+      "sha256": "cb559f3cdb66a40a4493274c5940d240b2eead2bf4fcc6514b616f9543596732"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00371.SYS",
+      "size": 1024,
+      "sha256": "21300e9047ef70e14d31fc1e1e586d62aaae48e3b929aa72cd0a0a7d22dbcd36"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00372.SYS",
+      "size": 1024,
+      "sha256": "1264161e6375028c4abb765239c3a8f87fd711ffe7d3f4345fc394db87feaa32"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00373.SYS",
+      "size": 1024,
+      "sha256": "2801bb66e956eacc96ba8987148c597e3796ed8285d313cf35f8cf1982ac159d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD00374.SYS",
+      "size": 1024,
+      "sha256": "079cfaebf3a3b81adb8c26ea63712b4dd261ce5aa31c412258d15ff26f65a294"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10001.SYS",
+      "size": 1024,
+      "sha256": "44c23369c5042c9f1a130de04979e2322c5334f81ef8ba0cd4f7c89095de52bb"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10002.SYS",
+      "size": 1024,
+      "sha256": "a7455916cd8cdd19d8fad5285539dd1e039002065efc2f6beb0528370d4fba81"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10003.SYS",
+      "size": 1024,
+      "sha256": "290089812a2cf1c64c7a1bcbdfab8366c73fbe28ff0cddfedcf090cb44982694"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10004.SYS",
+      "size": 1024,
+      "sha256": "1d2b792bd0a64ff2f80feebe0ec4fdd7f6d470bd3e5c2bf1c957596af2c03971"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10005.SYS",
+      "size": 1024,
+      "sha256": "825d7167adb3b7ccbdd732f8ae89e32c8fbe36ced4fb84c75d115c272b6acfd2"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10006.SYS",
+      "size": 1024,
+      "sha256": "ba21a76121d8579b8d78286fe9a21fcd71073a5451f85436bdcf638643eafd0a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10007.SYS",
+      "size": 1024,
+      "sha256": "5130486f6122ddc81fb235904dfaf2a9a9674b975c666a0b115000485af216f1"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10008.SYS",
+      "size": 1024,
+      "sha256": "9dbfa5b64da096d28d27066cf19f3458fd249a6f4f333707281115023226debf"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10009.SYS",
+      "size": 1024,
+      "sha256": "cc9d8b27b9a4a60f0d59ccb6edb85c8165e6f50e39a1687449af201ff93ed513"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10010.SYS",
+      "size": 1024,
+      "sha256": "62b796942429dc0e622f6b31161c4467d3036b34da7768273fabe6ff1b60aeee"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10011.SYS",
+      "size": 1024,
+      "sha256": "fcac2c656d063bda96f8cf19b918c6ea5ce38795fc93ef8373b0cff882f496db"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10012.SYS",
+      "size": 1024,
+      "sha256": "ef7a2dd722134c17c4439f8c3af1ece4a21e5195f2b63ac8207d11f4d2163439"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10013.SYS",
+      "size": 1024,
+      "sha256": "c2764df30753f9fe4151b8d7fe9ca874693e1f665f695ac23215efe2efb53390"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10014.SYS",
+      "size": 1024,
+      "sha256": "c0737e6653b038e71d7815df70344e4a432232902785c983b8528da16a71553c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10015.SYS",
+      "size": 1024,
+      "sha256": "f72ca6029026967efa71d26b59cb204dc46c1fb19b303d3205b67d73d4d2f854"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10016.SYS",
+      "size": 1024,
+      "sha256": "7319ee93391921766f8f622762c098cd646ec87c76a694a705dc2bb2d6d4bde3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10017.SYS",
+      "size": 1024,
+      "sha256": "4238602d63557031792920b33847c2c10669e5c2c87f93c3489d24e59466525b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10018.SYS",
+      "size": 1024,
+      "sha256": "ccfad41c5ca4fd983466b56968ebe048b786620b8876ea4033bda4bb40bfe870"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10019.SYS",
+      "size": 1024,
+      "sha256": "aa4461c64c3e65549b90881c95e10ce37357b5ba77f279ed02097a0e630e91bb"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10020.SYS",
+      "size": 1024,
+      "sha256": "81581cc87b8f2629943a8328910a56f2697ce5ce0a0a454a223fde67028921ae"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10021.SYS",
+      "size": 1024,
+      "sha256": "426cedf0f7cc14756c91f15e3aa857aa6625aebe3d8ab423205f1c427690f19a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10022.SYS",
+      "size": 1024,
+      "sha256": "8f9e9c9a44ce8d45852ec3bd3bea72071cdf29230ba1db78689ed12d734e9d8c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10023.SYS",
+      "size": 1024,
+      "sha256": "61794454e0a7f265a661aa0a7f1eb20a458a583b689d67f10d67f536de3e6504"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10024.SYS",
+      "size": 1024,
+      "sha256": "93d6bd4b971d02d6136c2088deefbb32e2e39356d10ce41e2e823bb05ca28270"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10025.SYS",
+      "size": 1024,
+      "sha256": "150ef0bdd394d17275ffeecfda71b8af3ce06efa5a6da6bd6adaafb55b7d1431"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10026.SYS",
+      "size": 1024,
+      "sha256": "ffd4593c39d3e08b5c37d2620d7869cabf3acc1540e3b37d56941da87978e5fe"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10027.SYS",
+      "size": 1024,
+      "sha256": "e8a2374d597c19c7b42adbe9372013b90e117fe6226e90f73e2437847b54208f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10028.SYS",
+      "size": 1024,
+      "sha256": "6c345ec914d69fdbd13c5c011986ea1312743a8c7156ea0ffc6360b70a89db60"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10029.SYS",
+      "size": 1024,
+      "sha256": "5ce3e5f08423f23e9c58a76eb0703da7540d3e431172b9534647c385f16ebd3f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10030.SYS",
+      "size": 1024,
+      "sha256": "6257461f927f89feb2d5b50eb725fb100f158874f39deea988f2e4485869d96b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10031.SYS",
+      "size": 1024,
+      "sha256": "c963437f49f7e6c82397f0dd36fac2844a8fbcef639258bd02884795a5a58fc0"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10032.SYS",
+      "size": 1024,
+      "sha256": "6663d2ea94dd66ea9eb7904017dbc506bc5bf55cfee9375c00fb6c8d37336241"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10033.SYS",
+      "size": 1024,
+      "sha256": "91fa896ef05825ed1cf307ed5d72610cae6f6b5157e8b46c18fb97e26d0a8b99"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10034.SYS",
+      "size": 1024,
+      "sha256": "6d78eab79f15d4338ab69957cf8188d01c20a7ecafa964f897691dba5ac1f46a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10035.SYS",
+      "size": 1024,
+      "sha256": "09e4f455b4d9a7a18a2f5db2a7cef3633a683d1e0b45ce058453e8d97d4013eb"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10036.SYS",
+      "size": 1024,
+      "sha256": "99e696b5c8d45a8478fdea511edefa046ac7685144d1df6e0c563495cce73c4a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10037.SYS",
+      "size": 1024,
+      "sha256": "1009d4a2a3b07e1bb5e4e8eedb1c0d8ffdc3cc9c1af9147d9b369efc914e401b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10038.SYS",
+      "size": 1024,
+      "sha256": "bf467142ce178531b2cdd622f013b6bc3f6077b9302a943261f230302f7a5077"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10039.SYS",
+      "size": 1024,
+      "sha256": "8ca4433c4c300de54146730c4029003bb8c993609ea3dbac0fdc337741f4c627"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10040.SYS",
+      "size": 1024,
+      "sha256": "008db5f134c16f600cfd87125965a474320946837577cf21fe029b63a9605de0"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10041.SYS",
+      "size": 1024,
+      "sha256": "aeb8334a4bae567c5a17f1130bc0d76a500d60f358b542c5335959b08843ede4"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10042.SYS",
+      "size": 1024,
+      "sha256": "f31cf0c4e9997edeb881c13db51945d5387f0736e083e1298f6a4f0c853ac824"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10043.SYS",
+      "size": 1024,
+      "sha256": "38e5d0ac9a78bbee300eb8398df924977f3077b83be310f8596087f4a471d101"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10044.SYS",
+      "size": 1024,
+      "sha256": "3038a82bf99d684b64030b3b2d36ce80e50c67b63024fb3d94e4bc80b9d2026b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10045.SYS",
+      "size": 1024,
+      "sha256": "e5c3da4b2c22342a3930fbb98d86ce6c3a9f8eae77325a80a7aa8176e64b84d2"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10046.SYS",
+      "size": 1024,
+      "sha256": "aa8f32dafe4703dd14a58c56b1315682774e111d7eac04d164d2a81789955812"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10047.SYS",
+      "size": 1024,
+      "sha256": "f33b754dee94199f2cf1d325e3d0f7b41a1efe62b23e150e8983cbebec236a1c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10048.SYS",
+      "size": 1024,
+      "sha256": "29132ee0b59c3bbaadd2adfad3fa767833d453521d34a495c4576110acb8d026"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10049.SYS",
+      "size": 1024,
+      "sha256": "0f532f2b8af12cb5dda542a59587f92385d2841eff75de6a499dde10c312f7f1"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10050.SYS",
+      "size": 1024,
+      "sha256": "83b6305e256b6183402a49cbfcff576228de0f7b2e7b983a0959903fd9c72d35"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10051.SYS",
+      "size": 1024,
+      "sha256": "76d4cc0996d5ea13d82b0f9d0c249c3eff59e00e23948a9fdb60add8ff8368cd"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10052.SYS",
+      "size": 1024,
+      "sha256": "02f73cd651d6876eb61ce2b2d3287cfbc0098116e6ac17ae5ee8cfbab7751bae"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10053.SYS",
+      "size": 1024,
+      "sha256": "2c0165e8ca683f76c838a7efa7bdc08eeccf132e470b66e67b0dc1870ef7028a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10054.SYS",
+      "size": 1024,
+      "sha256": "48d72a40442aab2047d218327aa88447fc040df6f7fd2104d6bcfd18cb8f2802"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10055.SYS",
+      "size": 1024,
+      "sha256": "30f440595f299c41cbc6fac03d551581d05b0a56bcc925f2354dd6e9394e66c3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10056.SYS",
+      "size": 1024,
+      "sha256": "3369a670678d0d55ffebee6650c92f072cbc388567adb1f2171a032986966377"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10057.SYS",
+      "size": 1024,
+      "sha256": "4c6e0d5168744ea706862118de1d4ea994eda3a7a37c6456174f66f68d4f1ec6"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10058.SYS",
+      "size": 1024,
+      "sha256": "c378b115409995537dec739f59d48453f9ea5c2f4397533e6b649fa302974460"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10059.SYS",
+      "size": 1024,
+      "sha256": "c35547711005eefbca8850089387b3fdebb88676563fb827b67520ef83fe5ae4"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10060.SYS",
+      "size": 1024,
+      "sha256": "aa678e41b87881d2024a3305868dbb7372eb3800d40a9375c2973a6e14b2fa7a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10061.SYS",
+      "size": 1024,
+      "sha256": "0dc5cd4403c45eafa9b8b05605f27b3c59180e541d0891a406474ee346f7689a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10062.SYS",
+      "size": 1024,
+      "sha256": "3051466e739f9b5c3ba154096c7881a9d50495023d45c76656c6d127f82925b7"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10063.SYS",
+      "size": 1024,
+      "sha256": "8d6d8d95eedfee5b5f8b2c4143ab7ff381cd89085c3319ddddf2ff4835402820"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10064.SYS",
+      "size": 1024,
+      "sha256": "448e66638244253c412b0d8a78c2709a16679b17c1189ef96f36541bd1b7a8e3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10065.SYS",
+      "size": 1024,
+      "sha256": "85194c1ace9185de4b8f8c56bde207ef2962f72d6242df93455689a7ee7198d2"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10066.SYS",
+      "size": 1024,
+      "sha256": "6bbc99234a2efcdaabe96da978dba88f2f5a34172e81275b118336f32d2e6b2f"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10067.SYS",
+      "size": 1024,
+      "sha256": "caec4f368472fed6b1cc1ed7f7ffffd35178cecb183afb66f5197ba4483daf8d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10068.SYS",
+      "size": 1024,
+      "sha256": "560190f0c2b4e54ab44ba7cef7f6b2aae0f510118ae902b60e3b34c79863cd37"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10069.SYS",
+      "size": 1024,
+      "sha256": "e80e8605e652d2790bdb3b1a34aa76340e0293c158629683709c4fe3d7269f20"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10070.SYS",
+      "size": 1024,
+      "sha256": "2d16724fed2e357ce230d78d994daf3f91424b73c9224822e8749c60ee208515"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10071.SYS",
+      "size": 1024,
+      "sha256": "13cb79e7a19abd1c62e91a4d5e230b22693ea742404457f9e511d58c4d083371"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10072.SYS",
+      "size": 1024,
+      "sha256": "3e543efd40134de743569ddbea00cd14c773ba3e8c9d95ab6ae9876f529ac2c0"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10073.SYS",
+      "size": 1024,
+      "sha256": "59a5a99ea250e3e44073e28cf32550dad5fedeb2dd07c0f19b186d0bf6f19991"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10074.SYS",
+      "size": 1024,
+      "sha256": "0e2d3fd108a28972beefa45dec0b329aa216273bda3bb96d2d16038b96288a2b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10075.SYS",
+      "size": 1024,
+      "sha256": "51e4920a8cc881c1a2eaedd3016cacd243fc78179920e553d673667ff0746345"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10076.SYS",
+      "size": 1024,
+      "sha256": "df3a533d54d5b66375930ce4ecc11257b22c56cc9161e6fce4a50974b87fb570"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10077.SYS",
+      "size": 1024,
+      "sha256": "9e28e585a7466112131b59f75bac223e886b06af58ec28c30123f43334d0112e"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10078.SYS",
+      "size": 1024,
+      "sha256": "ec351555009fed15170ff304b79dcc27f3629dcf8631c71b150a3921dfd63c8d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10079.SYS",
+      "size": 1024,
+      "sha256": "e6a8bad638606b5045a1ca62dbb89507cc7c6886198bfda1c6346634e6703ca5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10080.SYS",
+      "size": 1024,
+      "sha256": "03b91b45b135346c24052bc5f29781fd8d4776fe51bbddc8417fd02c123357bd"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10081.SYS",
+      "size": 1024,
+      "sha256": "0a4b28d480a647e9b8cfea627e4c779ea3b9f4e39422a3415f432de03f501a55"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10082.SYS",
+      "size": 1024,
+      "sha256": "72d9f70f872a599d8a1855a6c96951d5826c015e0e9d1cae70305a6e171c966d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10083.SYS",
+      "size": 1024,
+      "sha256": "167645d0ce9c4331999ab6309fac20d5b43737514132b3f0ea742cf394df9de9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10084.SYS",
+      "size": 1024,
+      "sha256": "b84ddc0b08ead4d6491e210c491476eae3362e6a094a32998fc259fccb01aab0"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10085.SYS",
+      "size": 1024,
+      "sha256": "3828c51e6373820cde809df0888c761f93e7f49a1c9b534bda1783a5170d18a9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10086.SYS",
+      "size": 1024,
+      "sha256": "5c1a1b7324ddfdc3ceca9f8f2b396c4347a4d36ecd7f3d9899427ed4b863f6e3"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10087.SYS",
+      "size": 1024,
+      "sha256": "24c53502527c962958c16bd19dd355a584ad77ba595d20f3307d5e24a55f49de"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10088.SYS",
+      "size": 1024,
+      "sha256": "0d0dd9dc3dea1459824d7b585d0af5beba63a6b37381c4c23e6c93e8e34bcdfd"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10089.SYS",
+      "size": 1024,
+      "sha256": "fa1d4d3ccac7f9e159bcf17f176d00ffe6329f0e0d3dd75b5e17e0d34e1dabc5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10090.SYS",
+      "size": 1024,
+      "sha256": "0925c96c18e275368634bde4e8a3c1e4983224576bcd98d486d7e6170e998263"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10091.SYS",
+      "size": 1024,
+      "sha256": "34d953c8152e70f3cbdb9101545d71ceb13797ab9af7cb04bb745dfa859bcd76"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10092.SYS",
+      "size": 1024,
+      "sha256": "18de12ae17d08e337a3f20a1c1948c949d9899ce4973a15665451a82b1fcf172"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10093.SYS",
+      "size": 1024,
+      "sha256": "3e0ba24db02cb071dfbb387f34883f902e702546e130d3e46e76f62ad296d38b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10094.SYS",
+      "size": 1024,
+      "sha256": "0c3ee05b06dd1aa16ecc305658f82aa3c1763ddba0e712b80bf9f60f3a72747c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10095.SYS",
+      "size": 1024,
+      "sha256": "b5ca00593087c4c0dde1d1bacc3ef2a0c40e66dbe0bc7a7f0de2a20978418f03"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10096.SYS",
+      "size": 1024,
+      "sha256": "12ca473deac945e907f3bbb11d037974482ab786ec9c3d4feb26fef5f2b00f62"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10097.SYS",
+      "size": 1024,
+      "sha256": "7635829ed8898e2242b50dc79670ad813a755253b54f733cbc07ef84c7aab49e"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10098.SYS",
+      "size": 1024,
+      "sha256": "e553d12465834ca45ebe72c0d291053c392c9dd9becb6aa8ce152ce8316bd30b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10099.SYS",
+      "size": 1024,
+      "sha256": "6e4c0105a92648bd9473b376373fe407d0bbcfd38d52c90ba9e5fb1b3642498b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10100.SYS",
+      "size": 1024,
+      "sha256": "f5f6822f5230d62bc6d2c81882198dcada47a5f78f43c2a6774954c48f062c7c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10101.SYS",
+      "size": 1024,
+      "sha256": "18e527e980870d75060d8be81741f84411727ee19b4d4a2053119ed2650613ce"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10102.SYS",
+      "size": 1024,
+      "sha256": "b4a6e22fc6399ba5197e57552b31b110ce2646408dd7ba51c95004ecd8ad4543"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10103.SYS",
+      "size": 1024,
+      "sha256": "6b679735f1306e4cf44c55dd80157437eeb465388b7c3f3e7cb783e240d9ace9"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10104.SYS",
+      "size": 1024,
+      "sha256": "b653ff7df67560cbfc9b5c1da67134e0baeba041919fe040ee6fdbf383a557fa"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10105.SYS",
+      "size": 1024,
+      "sha256": "a50ef0aa8de5b5b9337cd741247e66e6fa0642423116532113972b28872fd91d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10106.SYS",
+      "size": 1024,
+      "sha256": "5af09adccb8e9ae411dbfafe2640888d207bf14fddb1ce5334e3bad55031b702"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10107.SYS",
+      "size": 1024,
+      "sha256": "4aded8274c92d85d3df5f898ce9d659c1982cbec73937946512fcdc52a8c7341"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10108.SYS",
+      "size": 1024,
+      "sha256": "f1be10304f7060feba5d1bee0c655ee306f7c8faacc16714e3c812b8c0181a97"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10109.SYS",
+      "size": 1024,
+      "sha256": "ec73aab668a3f94179ac3a66bc7b75d9a7e7ca47491ce774808e729d1303b637"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10110.SYS",
+      "size": 1024,
+      "sha256": "a6f60707358dc874d046de96b804d3b6cc281c337c53a0c82e918f740dc7b265"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10111.SYS",
+      "size": 1024,
+      "sha256": "14d56573a4e2480e6c9c286c3622d7b534e9888fbf947d9a6901623024a55642"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10112.SYS",
+      "size": 1024,
+      "sha256": "6230a802502b1c4038aea94b7f7b67eef99dbe0764b0535b0942795f1a386da2"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10113.SYS",
+      "size": 1024,
+      "sha256": "bbe2e6a1367297fad979bb05332d6a82741700855f6b92e0154da7febb2e7c1b"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10114.SYS",
+      "size": 1024,
+      "sha256": "1e677e8e53ad467f125575cb7c2c2eb06e0eb2680afee5b721af2ef6d2b6bf29"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10115.SYS",
+      "size": 1024,
+      "sha256": "d4737e5c227dae8e107f1a0c45c0027e7d782da9aa56a33781540708bb36feff"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10116.SYS",
+      "size": 1024,
+      "sha256": "4f432f6128af9baa21a4a05dc074c91bfca2264b85f6643fd48e945ee6dbce8a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10117.SYS",
+      "size": 1024,
+      "sha256": "cf225cfd2da9ea81e4e407026e06f9fbd15e439e9c1d383104b3ebfa78529b0a"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10118.SYS",
+      "size": 1024,
+      "sha256": "678e27036b89a44c6072df5f008b3b3a76214759800fb24d7fb46529d9b15a59"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10119.SYS",
+      "size": 1024,
+      "sha256": "86ce1e65865ce8377d67af039a923bd3981704b3b5a21976e549443dd28c8e17"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10120.SYS",
+      "size": 1024,
+      "sha256": "f28235c9853bfde4f91d3568ed37e76b111e6ea01ca7d8eee36890161536a785"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10121.SYS",
+      "size": 1024,
+      "sha256": "b987fae1085a522f3a6d128f092188a0b2e40a4225455bbd418a5df57bf0c205"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10122.SYS",
+      "size": 1024,
+      "sha256": "ed02c0d5ff9f745d04d44a0e5534e75bb54df07fd5c3b2af606417bb1ef58158"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10123.SYS",
+      "size": 1024,
+      "sha256": "e67d0efc6cec78f9324119bf985a3630d66c23b15d49bc8196139ad0d19781df"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10124.SYS",
+      "size": 1024,
+      "sha256": "ea67782d5a818c03020ab1db2af4068f25936c3059b91ed000106c67416451f0"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKD10125.SYS",
+      "size": 1024,
+      "sha256": "431696470761726495b468be4c7dc3b3885f8f7e99f4c7c79603b7db8088fe2d"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKDREML.SYS",
+      "size": 1024,
+      "sha256": "527feb62e43a80baf1d83490e6c7c5c75ab47fc19ecb60def9d9cadd4649f2d1"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKDSEH3.SYS",
+      "size": 1024,
+      "sha256": "f2f6060376401b83cd7f1c44e1a5899ec0e0a86294a2570c70c44342aa1d74f4"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKDUSBD.SYS",
+      "size": 1024,
+      "sha256": "0b50713cb33abc2df93db7f2a2194b201cc42db30593900ec8201755401af51c"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKDUSBP.SYS",
+      "size": 1024,
+      "sha256": "fc0161a62e180e32c44234df513b0a435038024967aa75ad4045954bbe1b7014"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKW120.SYS",
+      "size": 266240,
+      "sha256": "801f74aa2b24e874d64da2f4654bde977a60547684b7ee33c3015f50c519d004"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKW120.VXD",
+      "size": 151357,
+      "sha256": "651bdfc3c5abed507eb3f20ecd74b1ea3818f99de608c3c941d4463e9d89f4e5"
+    },
+    {
+      "folder": "98-me",
+      "name": "WKW1209.SYS",
+      "size": 28672,
+      "sha256": "d53c6c711c5ea45c704488bd9395c3448a47b194997f57f558f1112bc6afad4f"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "HOSTCTL.EXE",
+      "size": 197120,
+      "sha256": "06eb308662bc0488c8aee64c556da7c492c72b85a53793b2a56ecd60760645e4"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "INFCONV.EXE",
+      "size": 220672,
+      "sha256": "420016525cae2c944229ea3443dd4a3f048c786a19c7cc8091b8822e61812d79"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "INFCONVC.EXE",
+      "size": 195584,
+      "sha256": "9edf6a70229ea4031c0af0b79b5e002757750ec3ce2524d575213d03696a88df"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "INFO.EXE",
+      "size": 38912,
+      "sha256": "c353e6d2a05a00cede0fd8f7a35fd1df96eda30ad977fbbbd5b7adb5548f7cb7"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "OWN.MET",
+      "size": 240,
+      "sha256": "835ada5543299cde8a1c4a12d3fb19316e559e5e18594bbbbb6028eff2c0d70d"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "UNINST.EXE",
+      "size": 125802,
+      "sha256": "e4b7c5e474981d71a3f514cbf2f8aaf221a20e45f298193cdef714e64f4bb5a2"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "WDF01000.SYS",
+      "size": 603648,
+      "sha256": "bb4c85c4cb88e3420279e9707815106f52c9351863880ecd30676867ec8ef8cd"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "WDFLDR.SYS",
+      "size": 26624,
+      "sha256": "19f17df704aaef23a5061714bd1a4947cc780acf7b623384156cb29abd8a4f34"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "WKS600L.SYS",
+      "size": 105472,
+      "sha256": "b6e687c3847cdac08c18f0e57922eaec709b2e0df9754c7f81a50a67eb4c52f5"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "WKS600U.SYS",
+      "size": 107520,
+      "sha256": "d693a63128a13fa97b8f8c09dd7917bb92496f7b3c0d8965472a2d8385cb32e2"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "WKWDFB.SYS",
+      "size": 9728,
+      "sha256": "5472e50b298031d3c95040466dc95dcbcb24280a01b3b0be138de7ad6ec922de"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "WKWDFH.SYS",
+      "size": 92672,
+      "sha256": "b54580ac18cf426c4d34594e9efa4f2abe192e8873ce444ec23bc7caee933999"
+    },
+    {
+      "folder": "nt-x64",
+      "name": "WKWDFX.EXE",
+      "size": 105984,
+      "sha256": "bbba54e3cfa0e4b1158bd5abc5f3c88baf8268f972d23bc66a6ea58bf4b91a28"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "HOSTCTL.EXE",
+      "size": 197120,
+      "sha256": "06eb308662bc0488c8aee64c556da7c492c72b85a53793b2a56ecd60760645e4"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "INFCONV.EXE",
+      "size": 220672,
+      "sha256": "420016525cae2c944229ea3443dd4a3f048c786a19c7cc8091b8822e61812d79"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "INFCONVC.EXE",
+      "size": 195584,
+      "sha256": "9edf6a70229ea4031c0af0b79b5e002757750ec3ce2524d575213d03696a88df"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "INFO.EXE",
+      "size": 38912,
+      "sha256": "c353e6d2a05a00cede0fd8f7a35fd1df96eda30ad977fbbbd5b7adb5548f7cb7"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "OWN.MET",
+      "size": 168,
+      "sha256": "4d4ec84a85763fd57800042369c9c84e12a30c48e347c182a1fec7fba0e513a7"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "UNINST.EXE",
+      "size": 125802,
+      "sha256": "e4b7c5e474981d71a3f514cbf2f8aaf221a20e45f298193cdef714e64f4bb5a2"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "WDF01000.SYS",
+      "size": 399360,
+      "sha256": "3c9d66aa5402b7ecc49960a8a4375d825d0da9629868a2b258978bb75934efaa"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "WDFLDR.SYS",
+      "size": 36864,
+      "sha256": "adc90bf3f9c8be61817eb331e16a4d99e083ebca09bf0f493bfe441e9b309e00"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "WKS600L.SYS",
+      "size": 73728,
+      "sha256": "4a39d3248b7f189e3fa95fbac74baf90ae5d92a88667c6fc883464a9949e1d8a"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "WKS600U.SYS",
+      "size": 73728,
+      "sha256": "5ae0b8be1f25707f25ef1039aeba3bd9e0be1baf2a34b41155b128a31f0d9937"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "WKW120.SYS",
+      "size": 266240,
+      "sha256": "801f74aa2b24e874d64da2f4654bde977a60547684b7ee33c3015f50c519d004"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "WKW120A.SYS",
+      "size": 36864,
+      "sha256": "a1f2cccac4457116a06601458e132d28e1673d38cdb1df9dfb2959aa3a480cf5"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "WKW120L.SYS",
+      "size": 73728,
+      "sha256": "4b621217689788f19b1a713064ee5faee5864981712fcb18aef5ed1ad7fe0688"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "WKW120U.SYS",
+      "size": 77824,
+      "sha256": "64fa2c30fa1f2aab2663f05a6dc98c1fe27a5768595b086349fe81a7c8f53bd5"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "WKWDFB.SYS",
+      "size": 24576,
+      "sha256": "7812afa814ac4299f420f6e3a19ab60d8fe7bcb2ebb5e3388beb0b0d9f38448e"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "WKWDFH.SYS",
+      "size": 81920,
+      "sha256": "f9e0a58e01c73f3fbe309d790b831903c943d365ca74ce06879f6c1f7b239564"
+    },
+    {
+      "folder": "nt-x86",
+      "name": "WKWDFX.EXE",
+      "size": 105984,
+      "sha256": "bbba54e3cfa0e4b1158bd5abc5f3c88baf8268f972d23bc66a6ea58bf4b91a28"
+    },
+    {
+      "folder": "nt3-4",
+      "name": "HOSTCTL.EXE",
+      "size": 197120,
+      "sha256": "06eb308662bc0488c8aee64c556da7c492c72b85a53793b2a56ecd60760645e4"
+    },
+    {
+      "folder": "nt3-4",
+      "name": "INFCONV.EXE",
+      "size": 220672,
+      "sha256": "420016525cae2c944229ea3443dd4a3f048c786a19c7cc8091b8822e61812d79"
+    },
+    {
+      "folder": "nt3-4",
+      "name": "INFCONVC.EXE",
+      "size": 195584,
+      "sha256": "9edf6a70229ea4031c0af0b79b5e002757750ec3ce2524d575213d03696a88df"
+    },
+    {
+      "folder": "nt3-4",
+      "name": "INFO.EXE",
+      "size": 38912,
+      "sha256": "c353e6d2a05a00cede0fd8f7a35fd1df96eda30ad977fbbbd5b7adb5548f7cb7"
+    },
+    {
+      "folder": "nt3-4",
+      "name": "RDCCNG.SYS",
+      "size": 32768,
+      "sha256": "3cb86eef49e7276505425ba889332f8a8e7e8dedf10e65be1ab039c28553dd5b"
+    },
+    {
+      "folder": "nt3-4",
+      "name": "SETUP.EXE",
+      "size": 36864,
+      "sha256": "84698d313a807c8cc6d446d270e9c853a72f4453823c9680056c3d83da9449c0"
+    },
+    {
+      "folder": "nt3-4",
+      "name": "UNINST.EXE",
+      "size": 26624,
+      "sha256": "649709d2ba86a805e52b83ce24eeb0ed929bd6393abd92fe9acc7c0eb10777b6"
+    },
+    {
+      "folder": "nt3-4",
+      "name": "W100.SYS",
+      "size": 28672,
+      "sha256": "0531034902fe86966c6d9523d2f17ecbf75985bf9fe385849ed745f27bd89de2"
+    },
+    {
+      "folder": "nt3-4",
+      "name": "W105.SYS",
+      "size": 28672,
+      "sha256": "4bdf74f3ea7a196fc900ca37a209bf20e3e7d354eea1fdd7a29be4b4a1cdf686"
+    },
+    {
+      "folder": "nt3-4",
+      "name": "W110.SYS",
+      "size": 28672,
+      "sha256": "c39498da2f50e22e3bf98592817ca436aab20dceff014f924ac714b1b1b77a4a"
+    },
+    {
+      "folder": "nt3-4",
+      "name": "W120.SYS",
+      "size": 28672,
+      "sha256": "9f89860c5a37b605b3bdb2bc02de601b1a0c06884ed466c5e4073f67872cff95"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "HOSTCTL.EXE",
+      "size": 197120,
+      "sha256": "06eb308662bc0488c8aee64c556da7c492c72b85a53793b2a56ecd60760645e4"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "INFCONV.EXE",
+      "size": 220672,
+      "sha256": "420016525cae2c944229ea3443dd4a3f048c786a19c7cc8091b8822e61812d79"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "INFCONVC.EXE",
+      "size": 195584,
+      "sha256": "9edf6a70229ea4031c0af0b79b5e002757750ec3ce2524d575213d03696a88df"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "INFO.EXE",
+      "size": 38912,
+      "sha256": "c353e6d2a05a00cede0fd8f7a35fd1df96eda30ad977fbbbd5b7adb5548f7cb7"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "KMDF-NOTICE.TXT",
+      "size": 723,
+      "sha256": "39edb37f9238c7b01e4f643ea806d7ab0676e89fc8214a1c61533f66706132b5"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "NTSVC.EXE",
+      "size": 5632,
+      "sha256": "8852466982c89517affa93eeb34e8df20b0676ff80cf8d5d49676098bc55f90c"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "OWN.MET",
+      "size": 168,
+      "sha256": "4d4ec84a85763fd57800042369c9c84e12a30c48e347c182a1fec7fba0e513a7"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "RDCCNG.SYS",
+      "size": 32768,
+      "sha256": "3cb86eef49e7276505425ba889332f8a8e7e8dedf10e65be1ab039c28553dd5b"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "STREAM.SYS",
+      "size": 53248,
+      "sha256": "9c0c264994e25638a1a91299ff883fb4e4ffa0434e4bb975b435c878108b74cb"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "UNINST.EXE",
+      "size": 133332,
+      "sha256": "6480035d9b56a513ab4b041b0a4aceaea4ecdea8f2cc694360dd2d3357a22795"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "W100.SYS",
+      "size": 28672,
+      "sha256": "0531034902fe86966c6d9523d2f17ecbf75985bf9fe385849ed745f27bd89de2"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "W105.SYS",
+      "size": 28672,
+      "sha256": "4bdf74f3ea7a196fc900ca37a209bf20e3e7d354eea1fdd7a29be4b4a1cdf686"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "W110.SYS",
+      "size": 28672,
+      "sha256": "c39498da2f50e22e3bf98592817ca436aab20dceff014f924ac714b1b1b77a4a"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "W120.SYS",
+      "size": 28672,
+      "sha256": "9f89860c5a37b605b3bdb2bc02de601b1a0c06884ed466c5e4073f67872cff95"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "WAVETEST.EXE",
+      "size": 21504,
+      "sha256": "157a77a269449974a89a8ab2cae1784c252dd965e435994a5ea1e5fce1478d58"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "WDF-LICENSE.RTF",
+      "size": 13236,
+      "sha256": "68421cbf5aff522e2660d812220458b475dfee6d2e66363cf66c7144e956529e"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "WDF01000.SYS",
+      "size": 399360,
+      "sha256": "3c9d66aa5402b7ecc49960a8a4375d825d0da9629868a2b258978bb75934efaa"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "WDFCOINSTALLER01009.DLL",
+      "size": 1461992,
+      "sha256": "7a6bf1f950684381205c717a51af2d9c81b203cb1f3db0006a4602e2df675c77"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "WDFLDR.SYS",
+      "size": 36864,
+      "sha256": "adc90bf3f9c8be61817eb331e16a4d99e083ebca09bf0f493bfe441e9b309e00"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "WDMHOST.SYS",
+      "size": 573440,
+      "sha256": "e3e0b49a9b5369b1f339ed768cf8268ca8cfd040b88466de2303e045f329dfbb"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "WDMWAVE.DLL",
+      "size": 24576,
+      "sha256": "24a0dbd93d95b5316883baabec177324867ab537010162b958b2208b3cab75fa"
+    },
+    {
+      "folder": "nt3-4/nt4",
+      "name": "WKWDFX.EXE",
+      "size": 105984,
+      "sha256": "bbba54e3cfa0e4b1158bd5abc5f3c88baf8268f972d23bc66a6ea58bf4b91a28"
+    }
+  ],
+  "deletions": []
+}

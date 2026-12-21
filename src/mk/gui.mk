@@ -68,7 +68,12 @@ check-info-native-imports:
 rt: $(RT32) $(RT16) $(RT_GUI32) $(RT_CON32) $(RT_DLL32) $(RT_GUI16)
 package: rt build/WKLVREG.EXE
 CHECK_SELFTESTS += installer/check_release.py
-CHECK_SELFTESTS += installer/check_rt.py ../tests/test-ar-normalise.py
+CHECK_SELFTESTS += installer/check_rt.py ../tests/test-ar-normalise.py ../tests/test-release-history.py
+CHECK_TESTS += build/hosted_test
+build/hosted_test: qa/hosted_test.c gui/hosted.c gui/hosted.h host/htree.c host/htree.h include/wkvercap.h | build
+	$(CC) -std=gnu11 -Wall -Wextra -Werror -O2 qa/hosted_test.c gui/hosted.c host/htree.c -o $@
+	$(CC) -std=gnu89 -Wall -Wextra -Werror -fsyntax-only gui/hosted.c
+
 CHECK_TESTS += build/rt_test
 
 # Every program of the package and of this fragment read by check_rt.py.
@@ -395,7 +400,7 @@ build/winmm95_ks_test: qa/winmm95_ks_test.c qa/winmm95_ks.h qa/vmm_pnplife_host/
     kernel/vxd_audio.c kernel/vxd_host.h kernel/vxd_audio_pm.h include/wk_audio.h include/protocol.h | build
 	$(CC) -Iinclude -Iqa/vmm_pnplife_host -fshort-wchar -std=c99 -Wall -Wextra -Werror -O2 $< -o $@
 
-CHECK_TESTS += build/setup_launcher_test build/setup_levels_test build/setup_desktop_policy_test build/setup_kmdf_policy_test build/setup_kmdf_files_test build/setup_kmdf98_test build/setup_storage_test
+CHECK_TESTS += build/setup_launcher_test build/setup_levels_test build/setup_desktop_policy_test build/setup_kmdf_policy_test build/setup_kmdf_files_test build/setup_kmdf98_test build/setup_upgrade_test build/setup_storage_test
 build/setup_launcher_test: qa/setup_launcher_test.c gui/setup_launcher.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
@@ -412,6 +417,10 @@ build/setup_kmdf_files_test: qa/setup_kmdf_files_test.py | build
 build/setup_kmdf98_test: qa/setup_kmdf98_test.py | build
 	tr -d '\r' < $< > $@
 	chmod +x $@
+build/setup_upgrade_test: qa/setup_upgrade_test.py | build
+	tr -d '\r' < $< > $@
+	chmod +x $@
+
 .PHONY: setup-kmdf-files-compile-check
 setup-kmdf-files-compile-check: build/setup_kmdf_files_test build/setup_kmdf98_test
 	./build/setup_kmdf_files_test --compile-only

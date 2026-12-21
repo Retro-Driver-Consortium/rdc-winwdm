@@ -31,6 +31,9 @@ Altered copies drop each pair image independently from staging, the package
 prerequisites and the import audit prerequisites. The production release
 also holds the staged and archived owner and their checksums to the build.
 
+Run the upgrade check on a release build without the selftest argument.
+
+    python3 -I -B installer/check_release.py [--no-amd64]
     python3 -I -B installer/check_release.py selftest
 
 Copyright (c) 2026 Retro Driver Consortium.
@@ -53,6 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kmdf98 import setup_pins as kmdf98_setup_pins
 from mkdetect import SECTION_ALIGNMENT, image as detector_image
 from route0150 import SETUP_LEVELS
+from check_upgrade import load_baseline, main as check_upgrade
 from package_own_kmdf import checked_manifest, package
 
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -502,6 +506,8 @@ def wiring_problems(texts, cloud):
     if not any('folder=$${level%:*}; define=$${level#*:}' in line
                and '-DKIT_FOLDER_LEVEL=$$define' in line for line in package_recipe):
         problems.append("package does not pass each folder and level to makensis")
+    if not any("installer/check_upgrade.py $(PACKAGE_NO_AMD64)" in line for line in package_recipe):
+        problems.append("package does not run the upgrade payload check")
     for name in QA_ONLY:
         if "build/" + name in package or "build/" + name in audited:
             problems.append("the package or its import audit takes in " + name)
@@ -663,6 +669,9 @@ def check_gui_versions():
 
 
 def selftest():
+    _, _, upgrade_problems = load_baseline()
+    for problem in upgrade_problems:
+        check(False, "public upgrade table: " + problem)
     check_gui_versions()
     version = open(os.path.join(SRC, "installer", "kit_version.nsh")).read().split('KIT_VERSION "')[1].split('"')[0]
     kit = "rdc-winwdm-" + version
@@ -1214,6 +1223,8 @@ def selftest():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] != ["selftest"]:
-        raise SystemExit(__doc__)
-    sys.exit(selftest())
+    if sys.argv[1:] == ["selftest"]:
+        sys.exit(selftest())
+    if sys.argv[1:] in ([], ["--no-amd64"]):
+        sys.exit(check_upgrade(sys.argv[1:]))
+    raise SystemExit(__doc__)

@@ -21,6 +21,8 @@ ULONG WkPnpTestDeviceState(PDEVICE_OBJECT pdo);
 LONG WkPnpTestBusy(PDEVICE_OBJECT pdo);
 ULONG WkPnpTestHeldIrps(VOID);
 VOID WkPnpTestBeginShutdown(VOID);
+BOOLEAN WkPnpTestServeNativeScan(VOID);
+VOID WkPnpTestSetPublishingChildren(WK_DEVNODE parent, ULONG count);
 VOID WkPnpTestOweRemoval(PDEVICE_OBJECT pdo, BOOLEAN serve);
 #endif
 
