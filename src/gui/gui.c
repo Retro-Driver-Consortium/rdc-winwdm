@@ -3,6 +3,9 @@
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
 #include "setup_levels.h"
 #endif
+#if defined(_WIN32) && defined(WK_INFO)
+#include "hostedwin.h"
+#endif
 
 #define BTN_BACK 110
 #define BTN_MAIN 111
@@ -16,13 +19,14 @@
 #define MENU_DRIVER_LOAD 120
 #define MENU_DRIVER_UNLOAD 121
 #define MENU_HOST_STATUS 122
+#define LIST_DRIVERS 123
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
 #define GROUP_WDM 128
 #define BOX_WDM 130
 static HWND wdmGroup, approximateBox;
 static HWND wdmRadio[WK_WDM_CHOICES];
 static WK_SETUP_CHOICES levels;
-static BOOL maintenance, explicitWdm;
+static BOOL maintenance, explicitWdm, keepSilentLevels;
 static unsigned currentWdm, currentApproximate, currentCeiling;
 static const WK_SETUP_POLICY *levelPolicy;
 
@@ -114,11 +118,13 @@ static BOOL installChoices(HWND w)
     unsigned wdm=levels.wdm ? levels.wdm : levelPolicy->wdmDefault;
     unsigned optIn=approximateChoice() ? (wdm==0x600 ? 2 : 1) : 0;
     BOOL repair=WkSetupWdmRepair(maintenance,explicitWdm,wdm,currentApproximate,currentCeiling);
+    BOOL keepApproximate=keepSilentLevels || (maintenance && optIn==currentApproximate && !repair);
+    BOOL keepWdm=keepSilentLevels || (maintenance && wdm==currentWdm && !repair);
     for (i=0;i<WK_TARGET_COUNT;++i)
         if (WkTargets[i].version==(wdm==0x600 ? levelPolicy->wdmDefault : wdm))
             return WkInstall(w,i,
-                             maintenance && optIn==currentApproximate && !repair ? -1 : (int)optIn,
-                             maintenance && wdm==currentWdm && !repair ? 0 : wdm, levels.silent);
+                             keepApproximate ? -1 : (int)optIn,
+                             keepWdm ? 0 : wdm, levels.silent);
     return FALSE;
 }
 #endif
@@ -246,7 +252,12 @@ static void layout(HWND window,HDC dc,BOOL draw)
         if (choose) top+=bodyHeight+8;
     }
 #endif
-    paragraph(dc,left,top+vpad,right,detail,RGB(0,0,0),draw);
+    top=paragraph(dc,left,top+vpad,right,detail,RGB(0,0,0),draw);
+#if defined(WK_INFO) && defined(_WIN32)
+    /* The drivers that use the kit, below the kernel driver's state. */
+    top=paragraph(dc,left,top+gap,right,"Drivers that use RDC WinWDM:",RGB(0,0,0),draw)+gap/2;
+    if (!draw) WkHostedPlace(left,top,right-left,footer-gap-top);
+#endif
     SelectObject(dc,old);
     if (!draw) {
         buttonWidth=characterWidth*10+14;
@@ -315,6 +326,7 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
                 return -1;
             }
         }
+        if (!WkHostedCreate(w,app,LIST_DRIVERS)) return -1;
 #endif
 #endif
 #ifndef WK_INFO
@@ -366,6 +378,11 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
     case WM_SIZE: if (nextButton && cancelButton) refresh(w); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: paint(w); return 0;
+#if defined(WK_INFO) && defined(_WIN32)
+    case WM_TIMER:
+        if (WkHostedTimer(w,wp)) return 0;
+        break;
+#endif
     case WM_COMMAND:
         switch (LOWORD(wp)) {
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
@@ -381,6 +398,9 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
 #endif
 #ifdef WK_INFO
 #ifdef _WIN32
+        case LIST_DRIVERS:
+            WkHostedCommand(wp);
+            return 0;
         case MENU_HOST_STATUS:
             WkHostStatus(w);
             break;
@@ -396,6 +416,9 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             live=WkKernelReady();
             activeTarget=live ? WkActiveTarget() : -1;
             refresh(w);
+#ifdef _WIN32
+            WkHostedRefresh(w);
+#endif
 #else
             if (completed) { DestroyWindow(w); return 0; }
 #ifdef WK_REMOVE
@@ -419,7 +442,12 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             return 0;
         }
         break;
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_DESTROY:
+#if defined(WK_INFO) && defined(_WIN32)
+        WkHostedDestroy(w);
+#endif
+        PostQuitMessage(0);
+        return 0;
 #ifndef WK_INFO
     case 0x3e1: case 0x3e4: return WkDdeMessage(w,msg,wp,lp);
 #endif
@@ -470,6 +498,14 @@ static int run(HINSTANCE instance, HINSTANCE previous, int show)
 #endif
     if (width>screenX-24) width=screenX-24;
     height=bodyHeight*14+20; if (height<216) height=216;
+#if defined(WK_INFO) && defined(_WIN32)
+    if (infoSystem == WK_INFO_OLD) {
+        /* Room for the driver list and the paths in it. */
+        width=characterWidth*80;
+        if (width>screenX-24) width=screenX-24;
+        height=bodyHeight*25;
+    }
+#endif
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
     /* The group boxes paint their frames over the wizard's background. */
     style&=~WS_CLIPCHILDREN;
@@ -563,8 +599,7 @@ int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR cmd,int show)
     }
 #endif
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
-    if (WkUnsupportedKit()) {
-        if (!quiet) MessageBox(NULL,"Setup could not identify this as a supported installation of RDC WinWDM. Use its original uninstaller before running Setup again.",KIT_TITLE,MB_OK|MB_ICONEXCLAMATION);
+    if (WkRefuseUnsupportedKit(NULL,quiet)) {
         CloseHandle(kitLock);
         return 2;
     }
@@ -577,6 +612,7 @@ int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR cmd,int show)
     }
     explicitWdm=levels.wdm!=0;
     maintenance=WkInstalledComponents();
+    keepSilentLevels=maintenance && levels.silent && !levels.wdm && !levels.approximate;
     if (maintenance && !WkReadLevels(&currentWdm,&currentApproximate)) {
         if (!levels.silent) MessageBox(NULL,"Invalid or unavailable reported level or Setup switch.",KIT_TITLE,MB_OK|MB_ICONEXCLAMATION);
         CloseHandle(kitLock);

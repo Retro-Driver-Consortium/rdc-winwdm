@@ -53,6 +53,9 @@ package: route-0150-inputs imports-wks600 stage-kmdf build/WKWDFX.EXE build/WKWD
 	            "-XOutFile ../build/setup/$$folder/SETUP.EXE"; \
 	    done
 	python3 -I -B installer/route0150.py --setups $(patsubst build/%,%,$(PACKAGE_SETUPS))
+	python3 -I -B installer/check_upgrade.py $(PACKAGE_NO_AMD64)
+
+CHECK_SELFTESTS += installer/check_upgrade.py
 
 # The loose kit requires both prebuilt x86 KMDF images (design record 0101,
 # question 786). The loader uses the separate MSVC group and the library

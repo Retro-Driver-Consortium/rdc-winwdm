@@ -4,6 +4,20 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording approval for the earlier text is recorded in roadmap question 566.
 
+## Release 1.6
+
+### Upgrading from v1.5
+
+- **Setup 1.6 upgrades an installed v1.5 in place and keeps its settings.** Run it over v1.5, then restart Windows. It still refuses v1.2 to v1.4. See [Upgrading from v1.5](install.md#upgrading-from-v15).
+
+### Ports on Windows 95
+
+- **On Windows 95, ports of USB serial adapters work.** Windows now names and starts the port that a hosted driver adds. rdc-usb-windows 0.2.0.0 or later installs the serial driver.
+
+### RDC WinWDM Info
+
+- **On Windows 95 and NT 3.1 to 4.0, Info lists the drivers that use rdc-winwdm**, with each driver's file, device or service, state and WDM level. Windows 98 and later have had the list since v1.5.
+
 ## Release 1.5
 
 ### WDM on Windows 95

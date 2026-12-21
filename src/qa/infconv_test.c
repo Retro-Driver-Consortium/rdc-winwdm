@@ -3958,6 +3958,63 @@ static void source_disks_and_copy_flags_9x(void)
     }
 }
 
+/* Task 7.17: the catalog leaves a 9x INF in every form a vendor writes it,
+ * with its own source disk entry left harmless; DelReg is no part of it. */
+static void catalog_9x(void)
+{
+    static const char *const systems[] = {"w95", "w98", "w98se", "me", "nt4", "w2k", "xp", "ws03"};
+    static const char *const forms[] = {
+        "CatalogFile=longcatalog.cat" N,
+        "catalogfile = \"longcatalog.cat\" ; signed" N,
+        "CatalogFile=%Cat%" N,
+        "CatalogFile.NT=longcatalog.cat" N,
+        "CatalogFile.NTx86=longcatalog.cat" N "CatalogFile=other.cat" N
+    };
+    char text[2048];
+    const char *converted;
+    size_t i, k;
+    Fs fs;
+
+    for (i = 0; i < COUNT(systems); ++i)
+        for (k = 0; k < COUNT(forms); ++k) {
+            int nine = i < 4;
+            setup(&fs);
+            sprintf(text, "[Version]" N "Signature=\"$Windows NT$\"" N "Class=System" N "%s"
+                    "[Manufacturer]" N "V=M" N "[M]" N "Desc=I,PCI\\VEN_0001" N
+                    "[I]" N "CopyFiles=Files" N "DelReg=Old" N "AddReg=New" N
+                    "[I.NT]" N "CopyFiles=Files" N "DelReg=Old" N "AddReg=New" N
+                    "[I.NT.Services]" N "AddService=Svc,2,Service" N
+                    "[Service]" N "ServiceBinary=%%12%%\\good.sys" N
+                    "[Files]" N "good.sys" N "[Old]" N "HKR,,Gone" N "[New]" N "HKR,,Here,,1" N
+                    "[DestinationDirs]" N "DefaultDestDir=12" N
+                    "[SourceDisksNames]" N "1=\"Disk\",,," N
+                    "[SourceDisksFiles]" N "good.sys=1" N "longcatalog.cat=1" N
+                    "[Strings]" N "Cat=\"longcatalog.cat\"" N, forms[k]);
+            string_file(&fs, "/in/dev.inf", text);
+            string_file(&fs, "/in/longcatalog.cat", "catalog");
+            string_file(&fs, "/in/other.cat", "other");
+            string_file(&fs, "/in/good.sys", "driver");
+            CHECK(systems[i], target(&fs, systems[i], "x86") != 2);
+            converted = inf(&fs);
+            if (nine) {
+                CHECK("7.17 no catalog line in any form on 9x",
+                      !strstr(converted, "CatalogFile") && !strstr(converted, "catalogfile"));
+                CHECK("7.17 no catalog file and no 8.3 name for it on 9x",
+                      !find(&fs, "/out/longcatalog.cat") && !find(&fs, "/out/other.cat") &&
+                      !find(&fs, "/out/LONGCATA.CAT") && !strstr(report(&fs), "longcatalog.cat ->"));
+            } else {
+                CHECK("7.17 the applicable catalog line kept on NT",
+                      strstr(converted, "atalogFile") || strstr(converted, "catalogfile"));
+                CHECK("7.17 the applicable catalog copied on NT",
+                      find(&fs, "/out/longcatalog.cat") && !find(&fs, "/out/other.cat"));
+            }
+            CHECK("7.17 the copy list and DelReg are kept",
+                  strstr(section_of(converted, "Files"), "good.sys" N) &&
+                  strstr(converted, "DelReg") && strstr(section_of(converted, "Old"), "HKR,,Gone" N));
+            clear(&fs);
+        }
+}
+
 /* W23: the 9x setup engine opens sources by 8.3 names only. The shape of
  * the Windows 7 RTL8157 package that Setup could not finish on 98 SE and Me
  * (rtump62x86.cat, rtump62x86.sys, RtNicProp32.dll). */
@@ -5398,6 +5455,7 @@ int main(void)
     pci_aspm_opt_in();
     pci_aspm_local();
     source_disks_and_copy_flags_9x();
+    catalog_9x();
     names_83_9x();
     names_83_review();
     w23_registry();

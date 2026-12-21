@@ -58,6 +58,7 @@ typedef FakeHandle *HKEY;
 #define KEY_WRITE KEY_SET_VALUE
 #define KEY_WOW64_64KEY 0x0100
 #define REG_OPTION_NON_VOLATILE 0
+#define REG_OPTION_VOLATILE 1
 #define REG_CREATED_NEW_KEY 1
 #define REG_OPENED_EXISTING_KEY 2
 #define MAX_PATH 260
@@ -261,7 +262,9 @@ static LONG RegCreateKeyEx(HKEY parent, const char *path, DWORD reserved, char *
 
     path = fakeSoftwarePath(path, access);
     key = fakePath(parent->key, path, 0);
-    assert(parent->open && (parent->access & KEY_WRITE) && !reserved && !className && !options && !security);
+    assert(parent->open && (parent->access & KEY_WRITE) && !reserved && !className && !security);
+    /* Only the mark that a restart must take away is volatile. */
+    assert(options == (strcmp(path, "Software\\WdmKit\\Wdm120Busy") ? REG_OPTION_NON_VOLATILE : REG_OPTION_VOLATILE));
     if (!fakeWrite()) return fakeCall(ERROR_ACCESS_DENIED);
     if (!key && fakeRegistry.keys[parent->key].volatileKey)
         return fakeCall(ERROR_CHILD_MUST_BE_VOLATILE);

@@ -6,9 +6,11 @@ Me (src/installer/setup_kmdf98.nsh, design record 0146) with the registry
 moved under HKCU and the kit's folder in a scratch tree: installation,
 repeats, every interruption point, upgrade, the preconditions and removal.
 
-Windows with makensis only. It runs silent installer programs, so lanes run it
-once at the cut (--compile-only compiles without running)."""
+Build on Windows with a compiler. Use --build DIR to prepare a portable
+test bundle, --run DIR on a Windows test machine, or --compile-only to
+check compilation without executing the installers."""
 
+import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -28,6 +30,8 @@ VERSIONS = CONTROL + "\\Kmdf\\KmdfLibrary\\Versions\\1"
 FILES = {"WDFLDR.SYS": b"loader " * 300, "WDF01000.SYS": b"framework " * 900}
 VXD = b"cold vxd " * 100
 POINTS = range(2, 8)
+REFRESH_POINTS = (3, 4, 5, 6, 7, *range(10, 21))
+OLD_FILES = {leaf: bytes(len(data)) for leaf, data in FILES.items()}
 
 PROGRAM = r'''Unicode false
 SetCompressor zlib
@@ -56,6 +60,8 @@ Var Kmdf98Made
 Var Kmdf98Why
 Var Kmdf98Stop
 Var TestOp
+Var SetupFlushStatus
+@FLUSH@
 !include "setup_sha256.nsh"
 !insertmacro KmdfSha256Function ""
 !include "setup_kmdf98.nsh"
@@ -88,10 +94,8 @@ Section
   ${EndIf}
   FileOpen $0 "$EXEDIR\result.txt" w
   FileWrite $0 "$KmdfResult|$Kmdf98Error"
-  ${If} $Kmdf98Why != ""
-    IfRebootFlag 0 +2
-      FileWrite $0 "|restart"
-  ${EndIf}
+  IfRebootFlag 0 +2
+    FileWrite $0 "|restart"
   FileClose $0
 SectionEnd
 Section "-un"
@@ -116,22 +120,30 @@ def nsh(ident, entry=4096, image=8192):
     return "\r\n".join(lines) + "\r\n"
 
 
+def compile_program(makensis, scratch):
+    for leaf, data in FILES.items():
+        (scratch / leaf).write_bytes(data)
+    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh"):
+        shutil.copyfile(INSTALLER / name, scratch / name)
+    (scratch / "WKW120.VXD").write_bytes(VXD)
+    (scratch / "KMDF98.NSH").write_text(nsh("K98TEST1").replace("\r\n", "\n"),
+                                       encoding="ascii", newline="\r\n")
+    kmdf = (INSTALLER / "setup_kmdf.nsh").read_text(encoding="ascii")
+    locked = [line for line in kmdf.splitlines() if line.startswith("!define KMDF_LOCKED ")]
+    assert len(locked) == 1
+    desktop = (INSTALLER / "desktop.nsi").read_text(encoding="ascii")
+    flush = desktop[desktop.index("!macro FlushSetupPath "):].split("!macroend", 1)[0]
+    program = PROGRAM.replace("@LOCKED@", locked[0]).replace("@FLUSH@", flush + "!macroend")
+    (scratch / "k98.nsi").write_text(program, encoding="ascii", newline="\r\n")
+    subprocess.run([makensis, "/V2", "k98.nsi"], cwd=scratch, check=True,
+                   creationflags=subprocess.CREATE_NO_WINDOW)
+
+
 class Rig:
-    def __init__(self, makensis, scratch, kit):
+    def __init__(self, scratch, kit):
         import winreg
         self.reg = winreg
         self.scratch, self.kit = scratch, kit
-        for leaf, data in FILES.items():
-            (scratch / leaf).write_bytes(data)
-        for name in ("setup_sha256.nsh", "setup_kmdf98.nsh"):
-            shutil.copyfile(INSTALLER / name, scratch / name)
-        (scratch / "KMDF98.NSH").write_text(nsh("K98TEST1"), encoding="ascii")
-        kmdf = (INSTALLER / "setup_kmdf.nsh").read_text(encoding="ascii")
-        locked = [line for line in kmdf.splitlines() if line.startswith("!define KMDF_LOCKED ")]
-        assert len(locked) == 1
-        (scratch / "k98.nsi").write_text(PROGRAM.replace("@LOCKED@", locked[0]), encoding="ascii")
-        subprocess.run([makensis, "/V2", "k98.nsi"], cwd=scratch, check=True,
-                       creationflags=subprocess.CREATE_NO_WINDOW)
         self.ident = "K98TEST1"
 
     def key(self, path, create=False):
@@ -183,7 +195,7 @@ class Rig:
         self.set(KIT, "InstallLocation", location or str(self.kit))
         (self.scratch / "WKW120.VXD").write_bytes(VXD)
 
-    def run(self, op="install", stop=None, explicit=1):
+    def run(self, op="install", stop=None, explicit=1, restart=None):
         result = self.scratch / "result.txt"
         result.unlink(missing_ok=True)
         args = [str(self.scratch / "k98.exe"), "/S", "/OP=" + op, "/EXPLICIT=%d" % explicit]
@@ -191,10 +203,51 @@ class Rig:
             args.append("/STOP=%d" % stop)
         code = subprocess.run(args, cwd=self.scratch, timeout=60,
                               creationflags=subprocess.CREATE_NO_WINDOW).returncode
-        if stop == 1 or stop in POINTS:
+        if stop == 1 or stop in POINTS or stop in REFRESH_POINTS:
             assert code == 9 and not result.exists(), ("stop", stop, code)
             return None
-        return result.read_text(encoding="ascii")
+        assert code == 0, (stop, code)
+        out = result.read_text(encoding="ascii")
+        reboot = out.endswith("|restart")
+        if restart is not None:
+            assert reboot == restart, (stop, out)
+        return out.removesuffix("|restart")
+
+    def registry(self, path=BASE, times=False):
+        with self.key(path) as key:
+            children, values, changed = self.reg.QueryInfoKey(key)
+            data = {}
+            for i in range(values):
+                name, value, kind = self.reg.EnumValue(key, i)
+                data[name] = (value, kind)
+            tree = {path: (data, changed if times else None)}
+            for i in range(children):
+                child = self.reg.EnumKey(key, i)
+                tree.update(self.registry(path + "\\" + child, times))
+        return tree
+
+    def files(self):
+        return {p.name: (p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_ctime_ns)
+                for p in self.folder().iterdir()}
+
+    def failed_refresh(self, stop):
+        """The installed build stays, each file whole, and the next run finishes."""
+        assert self.run(stop=stop, restart=False).startswith("Setup could not refresh")
+        assert self.value(KIT, "Kmdf98Setup") == "installed"
+        for leaf, data in FILES.items():
+            assert (self.folder() / leaf).read_bytes() in (OLD_FILES[leaf], data), (stop, leaf)
+        assert self.run() == "|"
+        self.installed()
+        assert set(self.files()) == set(FILES)
+
+    def refresh_fixture(self, registry_damage=False):
+        self.reset()
+        assert self.run(restart=True) == "|"
+        for leaf, data in OLD_FILES.items():
+            (self.folder() / leaf).write_bytes(data)
+        if registry_damage:
+            self.reg.DeleteKey(self.reg.HKEY_CURRENT_USER, SERVICE)
+            self.set(CONTROL + "\\Builds\\" + self.ident, "WdfLdrImageSize", 1)
 
     def folder(self, ident=None):
         return self.kit / "KMDF" / (ident or self.ident)
@@ -235,10 +288,11 @@ def cases(rig):
     count = 0
     # A fresh install, a repeat, removal.
     rig.reset()
-    assert rig.run() == "|"
+    assert rig.run(restart=True) == "|"
     rig.installed()
-    assert rig.run() == "|"
-    rig.installed()
+    files, registry = rig.files(), rig.registry(times=True)
+    assert rig.run(restart=False) == "|"
+    assert rig.files() == files and rig.registry(times=True) == registry
     rig.set(KIT, "KmdfRegistrationMissing", 1)
     assert rig.run("remove") == "|"
     rig.clean()
@@ -255,6 +309,43 @@ def cases(rig):
                 assert rig.run("remove") == "|"
             rig.clean()
             count += 1
+    # A partial stage must never be promoted. The old live name may be
+    # absent only while an intact held copy is available in the rename gap.
+    for point in REFRESH_POINTS:
+        for then in ("install", "remove"):
+            rig.refresh_fixture(registry_damage=point in (4, 5, 6, 7, 17, 18, 19))
+            rig.run(stop=point)
+            assert rig.value(KIT, "Kmdf98Setup") == "installed"
+            for leaf, data in FILES.items():
+                live = rig.folder() / leaf
+                if live.exists():
+                    assert live.read_bytes() in (OLD_FILES[leaf], data), (point, leaf)
+                else:
+                    assert live.with_suffix(".O15").read_bytes() == OLD_FILES[leaf]
+            if point in (10, 12, 14, 15):
+                leaf = "WDFLDR" if point in (10, 14) else "WDF01000"
+                (rig.folder() / (leaf + ".N16")).write_bytes(b"partial")
+            assert rig.run(then) == "|"
+            if then == "install":
+                rig.installed()
+                assert set(rig.files()) == set(FILES)
+                assert rig.run(restart=False) == "|"
+                assert rig.run("remove") == "|"
+            rig.clean()
+            count += 1
+    # Exercise both files, including a failed second rename after the first
+    # file moved. Also verify that fresh failures remove their own files.
+    for stop in range(30, 36):
+        rig.refresh_fixture()
+        rig.failed_refresh(stop)
+        rig.reset()
+        assert rig.run(stop=stop, restart=False).startswith("Setup could not install")
+        rig.clean()
+        count += 2
+    for stop in (36, 99):
+        rig.refresh_fixture(registry_damage=True)
+        rig.failed_refresh(stop)
+        count += 1
     # An absent Route or an absent or changed digest must fail and roll back.
     for stop, value in ((99, "Route"), (98, "WdfLdrSha256"), (97, "WdfLdrSha256")):
         rig.reset()
@@ -356,30 +447,52 @@ def cases(rig):
     return count
 
 
-def main():
-    makensis = shutil.which("makensis")
-    if os.name != "nt" or not makensis:
-        print("setup_kmdf98_test: needs Windows and makensis, skipped")
-        return 0
+def run_bundle(scratch):
+    if not (scratch / "k98.exe").is_file():
+        raise FileNotFoundError(scratch / "k98.exe")
     anchor = Path(tempfile.gettempdir()).anchor
-    scratch = Path(tempfile.mkdtemp(prefix="kmdf98-setup-"))
     kit = Path(anchor) / ("K98" + secrets.token_hex(3)[:5].upper())
-    rig = None
-    compile_only = sys.argv[1:] == ["--compile-only"]
+    kit.mkdir()
+    rig = Rig(scratch, kit)
     try:
-        rig = Rig(makensis, scratch, kit)
-        if compile_only:
-            print("setup_kmdf98_test: compiled")
-            return 0
         count = cases(rig)
         print("setup_kmdf98_test: %d runtime cases passed" % count)
-        return 0
     finally:
-        if not compile_only:
-            if rig is not None:
-                rig.drop()
-            shutil.rmtree(kit, ignore_errors=True)
-        shutil.rmtree(scratch, ignore_errors=True)
+        rig.drop()
+        shutil.rmtree(kit)
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compile-only", action="store_true")
+    mode.add_argument("--build", type=Path)
+    mode.add_argument("--run", type=Path)
+    args = parser.parse_args()
+    if os.name != "nt":
+        print("setup_kmdf98_test: needs Windows, skipped")
+        return 0
+    if args.run is not None:
+        return run_bundle(args.run.resolve())
+    makensis = shutil.which("makensis")
+    if not makensis:
+        print("setup_kmdf98_test: needs the compiler to build, skipped")
+        return 1 if args.compile_only or args.build is not None else 0
+    if args.build is not None:
+        scratch = args.build.resolve()
+        scratch.mkdir(parents=True, exist_ok=True)
+        compile_program(makensis, scratch)
+        shutil.copyfile(__file__, scratch / Path(__file__).name)
+        print("setup_kmdf98_test: compiled")
+        return 0
+    with tempfile.TemporaryDirectory(prefix="kmdf98-setup-") as path:
+        scratch = Path(path)
+        compile_program(makensis, scratch)
+        if args.compile_only:
+            print("setup_kmdf98_test: compiled")
+            return 0
+        return run_bundle(scratch)
 
 
 if __name__ == "__main__":

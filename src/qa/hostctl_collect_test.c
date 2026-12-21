@@ -133,7 +133,8 @@ static int fileId(LPCSTR path)
     if (!strcmp(path, "C:\\WIN\\WINWDM.OLD")) return OLD;
     if (!strcmp(path, "C:\\TEMP\\WINWDM-SETUP.LOG")) return SETUP;
     if (!strcasecmp(path, "C:\\WIN\\SYSTEM32\\Drivers\\WKW120L.SYS") ||
-        !strcasecmp(path, "C:\\WIN\\SYSTEM32\\Drivers\\ADOPT.SYS")) return DRIVER;
+        !strcasecmp(path, "C:\\WIN\\SYSTEM32\\Drivers\\ADOPT.SYS") ||
+        (nineX && !strcasecmp(path, "C:\\WIN\\WINWDM\\WINWDMB.386"))) return DRIVER;
     return 0;
 }
 
@@ -144,6 +145,7 @@ static DWORD GetFileAttributesA(LPCSTR path)
         !strcasecmp(path, "C:\\WIN\\SYSTEM32") || !strcasecmp(path, "C:\\WIN\\SYSTEM32\\Drivers") ||
         !strcasecmp(path, "C:\\TEMP") || !strcasecmp(path, "C:\\OUT"))
         return FILE_ATTRIBUTE_DIRECTORY;
+    if (sourceMode && !strcasecmp(path, "C:\\WIN\\WINWDM")) return FILE_ATTRIBUTE_DIRECTORY;
     if (sourceMode && fileId(path)) return FILE_ATTRIBUTE_NORMAL;
     if (sourceMode && !strcmp(path, "C:\\WIN\\SYSTEM.INI")) return FILE_ATTRIBUTE_NORMAL;
     lastError = ERROR_FILE_NOT_FOUND;
@@ -670,6 +672,24 @@ static void ntLoaderCopies(void)
     }
 }
 
+static void alternateVxd(void)
+{
+    unsigned char hash[32];
+    char digest[65], entry[200];
+
+    reset();
+    nineX = extended = sourceMode = 1;
+    buildDriver(1);
+    WkSha256(driver, sizeof(driver), hash);
+    HcDigestHex(hash, sizeof(hash), digest);
+    assert(saveReport(destination) == 0);
+    assert(strstr(output, "KitImage.1.ExpectedFile=WINWDM.386\r\n"));
+    sprintf(entry, "KitImage.11.ExpectedFile=WINWDMB.386\r\n"
+                   "KitImage.11.Scope=kit\r\nKitImage.11.File=WINWDMB.386\r\n"
+                   "KitImage.11.Sha256=%s\r\n", digest);
+    assert(strstr(output, entry));
+}
+
 static void nineXSources(void)
 {
     reset();
@@ -1023,6 +1043,7 @@ int main(int argc, char **argv)
     nativeSources();
     ntLoaderCopies();
     nineXSources();
+    alternateVxd();
     projections();
     kmdfRoutes();
     adoptionImages(0);

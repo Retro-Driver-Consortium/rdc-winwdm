@@ -577,3 +577,50 @@ that no run is busy. A drop-down item longer than a service name is
 ignored. The command line is built only from a name that passed the
 strict input check. The same limit applies to every administrator tool
 on those systems.
+
+## 13. Amendment - the driver list on NT 3.1 to 4.0 and Windows 95
+
+Roadmap task 7.13, for 1.6 (maintainers). Windows 98 and later have the
+list on the Drivers tab. The older systems keep Info's one-page window; a
+read-only, scrolling text box below the kernel driver's state lists the
+drivers that use the kit. Info only reads: it does not adopt or release
+there, and Load SYS, Unload SYS, `/load` and `/unload` stay as they are.
+
+**What is listed.** On NT, one entry for each key under
+`Services\WDMHOST\Drivers`, the host's own record: service, image, whether
+the file is there, the last status, the number of devices and the WDM
+level. A key with a level alone belongs to a library and is not a driver.
+When the host does not run, the first line says so and each status is
+marked as the last one. The level is then the one the host would choose
+(`WhLevelChooseCapped`), and a host test compares the two rules over every
+combination of settings. When the host runs, the level is what the host
+tells HOSTCTL already; there is no new request.
+
+On Windows 95 the walk is over `HKLM\Enum`. `WINWDM.386` serves a device
+when its loader is `*WDMKIT` and its software key names an `NTMPDriver`. A
+`DevLoader` in the hardware key hides the one in the software key
+(`readDevloaderKey`, `src/kernel/vxd_pnp.c`). Those two values prove the
+binding, and nothing else is listed: a device of Microsoft's WDM layer names
+`*NTKERN`. Whether the device is started, has a problem or is not connected
+comes from `HKEY_DYN_DATA\Config Manager\Enum`.
+
+**The window opens at once.** The list is read in slices of 40 ms from a
+timer, at most one key for each step. It shows 200 drivers and counts the
+rest. The text is limited to 60 KB, since the control holds less than 64 KB
+on Windows 95 and NT 3.1; a list that is cut says so after a whole entry.
+
+**No new imports.** The calls that Info's fixed import list does not hold
+are resolved at run time (section 6). Without them the box says that the
+list is not available.
+
+**An earlier driver that still runs.** After an upgrade the previous kit's
+host may run until the restart. A level it does not report is shown as
+"restart Windows to see this" (record 0177, section 6.7).
+
+**Tests.** `src/qa/hosted_test.c` runs the reader and the text over a made
+registry: no host, no driver, records of every form, foreign loaders, denied
+and unreadable keys, 260 devices, a text cut at every length, and an end at
+any point of the walk. The text of the list and its field names are approved by the maintainers.
+Owed: a reading and a new picture on NT 3.51, NT 4.0
+and Windows 95 OSR2, for `info-nt351.png`, `info-nt40.png` and
+`info-95osr2.png` in `docs/images/usage`.

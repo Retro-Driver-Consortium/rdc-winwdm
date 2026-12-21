@@ -1485,7 +1485,7 @@ Function KmdfInstallOwn
   ${If} $Maintenance == 1
     ClearErrors
     StrCpy $KmdfOwnOperation "write UNINST.EXE"
-    WriteUninstaller "$INSTDIR\UNINST.EXE"
+    Call UpgradeUninstaller
     IfErrors own_failed
   ${EndIf}
   ${If} $KmdfOwnRecord == ""
@@ -1836,7 +1836,7 @@ Function KmdfInstall
     ; Publish an uninstaller that can retry a pending transaction before
     ; anything of the framework exists.
     ClearErrors
-    WriteUninstaller "$INSTDIR\UNINST.EXE"
+    Call UpgradeUninstaller
     IfErrors 0 +3
       StrCpy $KmdfResult "The uninstaller could not be written."
       Goto cleanup

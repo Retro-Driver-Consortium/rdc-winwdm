@@ -1,5 +1,5 @@
 ==============================================================================
-                                RDC WinWDM 1.5
+                                RDC WinWDM 1.6
                          WDM and KMDF driver support
 ==============================================================================
 
@@ -89,14 +89,20 @@ folder. It passes its command line on, so SETUP.EXE /S works from the top.
 Each level folder is self-contained when copied whole with its subfolders.
 On NT 4.0, keep all of nt3-4 and run the Setup in nt3-4\nt4 for Explorer.
 
-Setup 1.5 refuses to install over v1.2, v1.3 or v1.4 and exits with code 2.
+To upgrade v1.5, run Setup 1.6 over it and restart Windows when asked.
+Do not remove v1.5 first. Setup keeps your WDM level, KMDF, adopted and
+hosted drivers and settings. On Windows NT 4.0, use the Setup that installed
+v1.5: nt3-4\nt4\SETUP.EXE for Explorer, nt3-4\SETUP.EXE for Program Manager.
+If the upgrade stops before the end, run Setup 1.6 again.
+
+Setup 1.6 refuses to install over v1.2 to v1.4 and exits with code 2.
 Remove the earlier kit with its own uninstaller and restart Windows.
 On Windows XP or Server 2003 x86, if the v1.3 uninstaller said it kept
 the native KMDF framework, remove the devices that use it and finish
 removing the framework (the WkWdf01000 service and its files) before
-installing v1.5.
-Install v1.5. If rdc-usb-windows was installed, run its installer again
-after installing v1.5. On NT 3.1 to 4.0, also run HOSTCTL wave install
+installing v1.6.
+Install v1.6. If rdc-usb-windows was installed, run its installer again
+after installing v1.6. On NT 3.1 to 4.0, also run HOSTCTL wave install
 and HOSTCTL midi install again from nt3-4\host for any of those
 registrations you used.
 
@@ -321,6 +327,17 @@ wdmhost-keys.md in the repository lists every key.
  8. RELEASE HISTORY
 ==============================================================================
 
+1.6
+
+  - Setup 1.6 upgrades an installed v1.5 in place and keeps its settings.
+    Run it over v1.5, then restart Windows. It still refuses v1.2 to v1.4.
+  - On Windows 95, ports of USB serial adapters work. Windows now names and
+    starts the port that a hosted driver adds. rdc-usb-windows 0.2.0.0 or
+    later installs the serial driver.
+  - On Windows 95 and NT 3.1 to 4.0, Info lists the drivers that use
+    rdc-winwdm, with each driver's file, device or service, state and WDM
+    level.
+
 1.5
 
   - On Windows 95, WDM drivers of PCI devices behind a PCI-to-PCI bridge
@@ -328,6 +345,15 @@ wdmhost-keys.md in the repository lists every key.
   - INF Converter: the 98, 98 SE and Me targets check usbd.sys, ks.sys,
     portcls.sys, stream.sys and the HID class modules against what each
     edition exports.
+  - On Windows 98 SE and Me, a KMDF driver whose device is present when
+    Windows starts now runs. Windows starts such a driver before its file
+    system is ready, so the framework refuses it and the device stopped
+    with code 2. rdc-winwdm now asks Windows to start the device once more
+    when Windows has finished starting. A USB device left plugged in at
+    power-on may still need unplugging and plugging in again after the
+    desktop appears. KITCHK /STARTREFUSED=0 turns the retry off.
+  - Moving from v1.4: Setup refuses an installed v1.4. Remove it with its
+    own uninstaller, restart, then install v1.5.
 
 1.4
 

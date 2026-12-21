@@ -45,7 +45,28 @@ BOOL WkClearPendingLevels(void)
 #endif
 #ifdef WK_INSTALL_MAINT_TEST
 #define WK_SETUP
-#define WK_KIT_VERSION 1.1
+#define WK_KIT_VERSION 1.6
+#define FILE_SHARE_WRITE 2UL
+#define SEEK_END 2
+static DWORD spaceClusters;
+#define REG_EXPAND_SZ 2UL
+#define REG_MULTI_SZ 7UL
+#define TEST_WDMKIT_SERVICE ((HKEY)7)
+#define TEST_SESSION_MANAGER ((HKEY)8)
+static const char *serviceImage, *busyProgram;
+static const char *pendingRename;
+int strnicmp(const char *a,const char *b,size_t n);
+int fseek(FILE *stream,long offset,int origin);
+long ftell(FILE *stream);
+typedef const char *LPCSTR;
+static size_t pendingRenameSize;
+#define MOVEFILE_WRITE_THROUGH 8UL
+#define ERROR_NOT_SUPPORTED 50UL
+#define ERROR_INVALID_PARAMETER 87UL
+#define ERROR_CALL_NOT_IMPLEMENTED 120UL
+static const char *failFlush, *failMove, *retryMove;
+static DWORD retryError;
+static int upgradeMoves, retryMoves;
 #define KEY_QUERY_VALUE 1UL
 #define KEY_SET_VALUE 2UL
 #define REG_DWORD 4UL
@@ -190,6 +211,7 @@ BOOL WkApproximateChoice(BOOL install, unsigned choice)
     return TRUE;
 }
 static char failWriteName[PATH_CAP];
+static char wrongWriteName[PATH_CAP];   /* takes every byte and stores another first one */
 static char shortWriteName[PATH_CAP];   /* opened, then its write falls short */
 static char failMkdirName[PATH_CAP];
 static char failRemoveName[PATH_CAP];
@@ -288,6 +310,13 @@ static void reset(void)
 #endif
 #ifdef WK_INSTALL_MAINT_TEST
     levelChanges=hostAccesses=0;
+    failFlush=failMove=retryMove=NULL;
+    serviceImage="\\SystemRoot\\WINWDM\\WINWDM.SYS";
+    busyProgram=pendingRename=NULL;
+    spaceClusters=500;
+    pendingRenameSize=0;
+    retryError=0;
+    upgradeMoves=retryMoves=0;
     hostExists=microsoftKmdf=FALSE;
     hostServiceMark=NULL;
     failLevelWrite=failLevelDelete=NULL;
@@ -310,13 +339,16 @@ static void reset(void)
     diagTrace=0;
     logsRemovedBeforeArp=FALSE;
 #endif
-    failWriteName[0]=0; failMkdirName[0]=0; shortWriteName[0]=0;
+    failWriteName[0]=0; failMkdirName[0]=0; shortWriteName[0]=0; wrongWriteName[0]=0;
     failRemoveName[0]=0; tempCounter=0; lastError=ERROR_ACCESS_DENIED; failAttrName[0]=0;
     driverCalls=0; groupCalls=0; groupItemCount=0;
     for (i=0;i<FS_STREAMS;++i) streams[i].used=0;
     for (i=0;i<FAKE_HANDLES;++i) fakeHandles[i].used=0;
     seedFile("C:\\KIT\\SETUP.EXE");
     seedFile("C:\\KIT\\WINWDM.SYS");
+#ifdef WK_INSTALL_MAINT_TEST
+    seedFile("C:\\KIT\\W110.SYS");
+#endif
     seedFile("C:\\KIT\\WINWDM.386");
     seedFile("C:\\KIT\\INFO.EXE");
     seedFile("C:\\KIT\\UNINST.EXE");
@@ -361,6 +393,21 @@ int fclose(FILE *s)
     return 0;
 }
 
+#ifdef WK_INSTALL_MAINT_TEST
+int fseek(FILE *stream,long offset,int origin)
+{
+    FsFile *file=findFile(stream->path);
+    if (!file || offset || origin!=SEEK_END) return -1;
+    stream->pos=file->size;
+    return 0;
+}
+
+long ftell(FILE *stream)
+{
+    return (long)stream->pos;
+}
+#endif
+
 size_t fread(void *data,size_t size,size_t count,FILE *s)
 {
     FsFile *file;
@@ -387,6 +434,7 @@ size_t fwrite(const void *data,size_t size,size_t count,FILE *s)
     want=size*count;
     if (file->size+want>sizeof(file->data)) { s->bad=1; return 0; }
     memcpy(file->data+file->size,data,want);
+    if (want && wrongWriteName[0] && samePath(s->path,wrongWriteName)) file->data[file->size]^=1;
     file->size+=want;
     return count;
 }
@@ -670,6 +718,10 @@ HANDLE CreateFileA(const char *path,DWORD access,DWORD share,void *security,DWOR
     int i;
     (void)access; (void)share; (void)security; (void)flags; (void)templ;
     lastError=ERROR_ACCESS_DENIED;
+#ifdef WK_INSTALL_MAINT_TEST
+    if ((access & GENERIC_WRITE) && busyProgram && samePath(path,busyProgram))
+        return INVALID_HANDLE_VALUE;
+#endif
     if (disposition==CREATE_NEW) {
         /* Made new, never a file that is there, in a folder that is (the
          * DRIVERS folder always is). */
@@ -721,13 +773,40 @@ static LONG setFileDisposition(HANDLE h,void *status,void *data,DWORD size,DWORD
     return removeFile(fakeHandles[i].path) ? -1 : 0;
 }
 
+#ifdef WK_INSTALL_MAINT_TEST
+static BOOL diskSpace(const char *root,DWORD *sectors,DWORD *bytes,DWORD *available,DWORD *total)
+{
+    check(samePath(root,"C:\\"),"check space on the kit volume");
+    *sectors=1;
+    *bytes=512;
+    *available=spaceClusters;
+    *total=1000;
+    return TRUE;
+}
+
+static BOOL flushFile(HANDLE h)
+{
+    int i=fakeHandle(h);
+    return i>=0 && (!failFlush || !samePath(fakeHandles[i].path,failFlush));
+}
+#endif
+
 HANDLE GetModuleHandleA(const char *name)
 {
+#ifdef WK_INSTALL_MAINT_TEST
+    if (!strcmp(name,"KERNEL32.DLL")) return (HANDLE)2;
+#endif
     return !strcmp(name,"NTDLL.DLL") ? (HANDLE)1 : NULL;
 }
 
 FARPROC GetProcAddress(HANDLE module,const char *name)
 {
+#ifdef WK_INSTALL_MAINT_TEST
+    if (module==(HANDLE)2 && !strcmp(name,"FlushFileBuffers"))
+        return (FARPROC)(void (*)(void))flushFile;
+    if (module==(HANDLE)2 && !strcmp(name,"GetDiskFreeSpaceA"))
+        return (FARPROC)(void (*)(void))diskSpace;
+#endif
     return module && !strcmp(name,"NtSetInformationFile") ? setFileDisposition : NULL;
 }
 
@@ -774,6 +853,21 @@ BOOL MoveFileExA(char *from,char *to,DWORD flags)
 {
     FsFile *file;
     if (!from || !to) return FALSE;
+#ifdef WK_INSTALL_MAINT_TEST
+    if (flags & MOVEFILE_REPLACE_EXISTING) ++upgradeMoves;
+    if (retryMove && samePath(from,retryMove)) {
+        if (flags==(MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
+            lastError=retryError;
+            return FALSE;
+        }
+        check(flags==MOVEFILE_REPLACE_EXISTING,"fallback only drops write-through");
+        ++retryMoves;
+    }
+    if (failMove && samePath(from,failMove)) {
+        lastError=ERROR_ACCESS_DENIED;
+        return FALSE;
+    }
+#endif
     file=findFile(from);
     if (!file) return FALSE;
     if (findFile(to)) {
@@ -828,6 +922,17 @@ LONG RegQueryValueExA(HKEY h,const char *name,DWORD *reserved,DWORD *type,BYTE *
 {
     DWORD value, *record;
     (void)reserved;
+    if (h==TEST_WDMKIT_SERVICE || h==TEST_SESSION_MANAGER) {
+        const char *text=h==TEST_WDMKIT_SERVICE ? serviceImage : pendingRename;
+        size_t n;
+        if (!text) return ERROR_FILE_NOT_FOUND;
+        n=h==TEST_WDMKIT_SERVICE ? strlen(text)+1 : pendingRenameSize;
+        if (*size<n) return ERROR_MORE_DATA;
+        memcpy(data,text,n);
+        *size=n;
+        *type=h==TEST_WDMKIT_SERVICE ? REG_EXPAND_SZ : REG_MULTI_SZ;
+        return ERROR_SUCCESS;
+    }
     if (h==TEST_KMDF_ROUTE) {
         if (strcmp(name,"Route")) return ERROR_FILE_NOT_FOUND;
         check(*size>=10,"Microsoft route fits the registry buffer");
@@ -1031,6 +1136,14 @@ LONG RegOpenKeyExA(HKEY root,const char *key,DWORD reserved,DWORD access,HKEY *o
         return ERROR_SUCCESS;
     }
 #ifdef WK_INSTALL_MAINT_TEST
+    if (samePath(key,"System\\CurrentControlSet\\Services\\WdmKit")) {
+        *out=TEST_WDMKIT_SERVICE;
+        return ERROR_SUCCESS;
+    }
+    if (samePath(key,"System\\CurrentControlSet\\Control\\Session Manager")) {
+        *out=TEST_SESSION_MANAGER;
+        return ERROR_SUCCESS;
+    }
     if (samePath(key,WK_WDF_ROOT_A) && kmdfRouteOpenError) return kmdfRouteOpenError;
     if (microsoftKmdf && samePath(key,WK_WDF_ROOT_A)) {
         *out=TEST_KMDF_ROUTE;
@@ -1111,6 +1224,14 @@ int lstrcmpi(const char *a,const char *b)
     return compareFold(a,b);
 }
 
+#ifdef WK_INSTALL_MAINT_TEST
+int strnicmp(const char *a,const char *b,size_t n)
+{
+    while (n && *a && foldChar(*a)==foldChar(*b)) { --n; ++a; ++b; }
+    return n ? foldChar(*a)-foldChar(*b) : 0;
+}
+#endif
+
 int stricmp(const char *a,const char *b)
 {
     return compareFold(a,b);
@@ -1150,7 +1271,11 @@ BOOL WkGroup(HWND w,const char *dir,BOOL install)
     return (install && failGroup) ? FALSE : TRUE;
 }
 
+#ifdef WK_INSTALL_MAINT_TEST
+const WK_TARGET_OPTION WkTargets[WK_TARGET_COUNT]={ { 0x110, "1.10", "W110" } };
+#else
 const WK_TARGET_OPTION WkTargets[WK_TARGET_COUNT]={ { 0, "WINWDM", "WINWDM" } };
+#endif
 
 static BOOL runInstall(void)
 {
@@ -1771,13 +1896,252 @@ static void maintenanceVersion(void)
     stamp=findFile(KITDIR "\\KIT.VER");
     if (!stamp) { check(0,"write the kit version stamp"); return; }
     check(WkInstalledComponents() && !WkUnsupportedKit(),"recognize the current kit");
-    memcpy(stamp->data,"1.3\r\nRDC WinWDM",15);
+    memcpy(stamp->data,"1.4\r\nRDC WinWDM",15);
     stamp->size=15;
+    seedFile(KITDIR "\\KIT.N16");
     check(WkUnsupportedKit() && !WkInstalledComponents(),"recognize the older kit");
     check(!WkInstall(0,0,0,0x110,TRUE) && WkInstallExitCode()==2,
           "refuse maintenance of an older kit");
     check(kitFilesExist() && savedWdm==0x105 && !levelChanges,
           "refusal preserves the installation and WDM ceiling");
+}
+
+static const char *const stageNames[]={
+    KITDIR "\\UNINST.N16", KITDIR "\\WINWDM.N16", KITDIR "\\INFO.N16",
+    KITDIR "\\HOSTCTL.N16", KITDIR "\\INFCONV.N16", KITDIR "\\INFCONVC.N16",
+    KITDIR "\\KIT.N16"
+};
+
+static void seedBytes(const char *path,const char *data,size_t bytes)
+{
+    FsFile *f=createFile(path);
+    check(f!=NULL,"seed file");
+    if (f) {
+        memcpy(f->data,data,bytes);
+        f->size=bytes;
+    }
+}
+
+static BOOL hasBytes(const char *path,const char *data,size_t bytes)
+{
+    FsFile *f=findFile(path);
+    return f && f->size==bytes && !memcmp(f->data,data,bytes);
+}
+
+static BOOL runUpgrade(void)
+{
+    return WkInstall(0,0,-1,0,TRUE);
+}
+
+static void seedUpgrade(void)
+{
+    int i;
+    char target[PATH_CAP];
+    reset();
+    check(WkInstall(0,0,0,0x110,TRUE),"install the base kit");
+    seedBytes(KITDIR "\\KIT.VER",previousStamp,sizeof(previousStamp)-1);
+    for (i=0;i<KIT_FILE_COUNT;++i) {
+        wsprintf(target,"%s\\%s",KITDIR,files[i]);
+        seedBytes(target,"old file",8);
+    }
+}
+
+static void checkUpgradeFiles(BOOL finished)
+{
+    char target[PATH_CAP];
+    int i;
+    for (i=0;i<KIT_FILE_COUNT;++i) {
+        wsprintf(target,"%s\\%s",KITDIR,files[i]);
+        check(hasBytes(target,"source file",11) || (!finished && hasBytes(target,"old file",8)),
+              "installed file has a whole old or new payload");
+    }
+    check(hasBytes(KITDIR "\\KIT.VER",finished ? kitStamp : previousStamp,sizeof(kitStamp)-1),
+          "version is published only after success");
+    check(savedWdm==0x110 && !levelChanges && driverCalls==1 && groupCalls==1,
+          "leave the service, group and recorded level in place");
+}
+
+static void checkUpgradeRemoval(void)
+{
+    unsigned i;
+    check(WkUninstall(0),"remove an interrupted upgrade");
+    check(!findDir(KITDIR),"remove the kit folder");
+    for (i=0;i<sizeof(stageNames)/sizeof(*stageNames);++i)
+        check(!findFile(stageNames[i]),"remove the staged file");
+}
+
+static void upgradeFailures(void)
+{
+    unsigned i, fault, removeAfter;
+    for (i=0;i<sizeof(stageNames)/sizeof(*stageNames);++i) {
+        for (fault=0;fault<5;++fault) {
+            for (removeAfter=0;removeAfter<2;++removeAfter) {
+                seedUpgrade();
+                if (fault==0) logPath(failWriteName,stageNames[i]);
+                if (fault==1) logPath(shortWriteName,stageNames[i]);
+                if (fault==2) failFlush=stageNames[i];
+                if (fault==3) failMove=stageNames[i];
+                if (fault==4) logPath(wrongWriteName,stageNames[i]);
+                check(!runUpgrade() && WkInstallExitCode()==2,"report the staged operation failure");
+                checkUpgradeFiles(FALSE);
+                check(upgradeMoves==(int)i+(fault==3),"replace the uninstaller first and publish the version last");
+                check(!findFile(stageNames[i]),"remove only the failed stage");
+                failWriteName[0]=shortWriteName[0]=wrongWriteName[0]=0;
+                failFlush=failMove=NULL;
+                if (removeAfter) checkUpgradeRemoval();
+                else {
+                    check(runUpgrade(),"retry the interrupted upgrade");
+                    checkUpgradeFiles(TRUE);
+                    upgradeMoves=0;
+                    check(runUpgrade() && !upgradeMoves,"same-version run issues no moves");
+                    checkUpgradeFiles(TRUE);
+                }
+            }
+        }
+    }
+    seedUpgrade();
+    failLevelWrite="WdmMaxLevel";
+    check(!WkInstall(0,0,-1,0x105,TRUE) && WkInstallExitCode()==2,
+          "a failed level write keeps the old version");
+    checkUpgradeFiles(FALSE);
+    failLevelWrite=NULL;
+    check(WkInstall(0,0,-1,0x105,TRUE) && savedWdm==0x105,
+          "retry the level change before publishing the version");
+}
+
+static void upgradeMoveRetry(void)
+{
+    static const DWORD errors[]={ERROR_INVALID_PARAMETER,ERROR_NOT_SUPPORTED,ERROR_CALL_NOT_IMPLEMENTED};
+    unsigned i;
+    for (i=0;i<sizeof(errors)/sizeof(*errors);++i) {
+        seedUpgrade();
+        retryMove=stageNames[0];
+        retryError=errors[i];
+        check(runUpgrade() && retryMoves==1,"retry a move without write-through");
+        checkUpgradeFiles(TRUE);
+    }
+    /* The version too, and a flush after the move does not undo it. */
+    for (i=0;i<sizeof(stageNames)/sizeof(*stageNames);++i) {
+        seedUpgrade();
+        seedFile("\\\\.\\C:");
+        retryMove=stageNames[i];
+        retryError=ERROR_INVALID_PARAMETER;
+        failFlush=i&1 ? "\\\\.\\C:" : i==6 ? KITDIR "\\KIT.VER" : KITDIR "\\UNINST.EXE";
+        check(runUpgrade() && retryMoves==1,"finish without write-through");
+        checkUpgradeFiles(TRUE);
+    }
+}
+
+static void upgradePreservesImages(void)
+{
+    const char *host="C:\\WINDOWS\\SYSTEM32\\DRIVERS\\WDMHOST.SYS";
+    seedUpgrade();
+    savedWdm=0x105;
+    seedBytes(KITDIR "\\WINWDM.SYS","source file",11);
+    seedBytes(host,"different host",14);
+    seedFile(stageNames[1]);
+    check(runUpgrade(),"upgrade with a recognized driver and a different host");
+    check(upgradeMoves==6 && !findFile(stageNames[1]),"keep the recognized driver and remove its stale stage");
+    check(savedWdm==0x105 && !levelChanges,"preserve the recorded ceiling");
+    check(hasBytes(host,"different host",14),"preserve the existing host");
+    checkTraceContains("upgrade left differing host");
+}
+
+static void upgradeVersionCuts(void)
+{
+    const char *path=KITDIR "\\KIT.VER";
+    const char *stage=KITDIR "\\KIT.N16";
+    int cut, staged, removeAfter;
+    for (cut=-1;cut<=(int)sizeof(kitStamp)-1;++cut) {
+        for (staged=0;staged<2;++staged) {
+            for (removeAfter=0;removeAfter<2;++removeAfter) {
+                seedUpgrade();
+                if (cut<0) remove(path);
+                else seedBytes(path,kitStamp,cut);
+                if (staged) seedBytes(stage,kitStamp,sizeof(kitStamp)-1);
+                if (cut==(int)sizeof(kitStamp)-1)
+                    check(installedKit()==WK_KIT_CURRENT,"a complete stamp always means maintenance");
+                else {
+                    check(installedKit()==(staged ? WK_KIT_UPGRADE : WK_KIT_UNSUPPORTED),
+                          "a missing or cut stamp needs KIT.N16");
+                    if (staged && !removeAfter)
+                        check(runUpgrade() && installedKit()==WK_KIT_CURRENT,
+                              "finish the upgrade after a version cut");
+                }
+                if (removeAfter) checkUpgradeRemoval();
+            }
+        }
+    }
+}
+
+/* A second cut while the version is staged again: whatever part of KIT.N16
+ * is there, the next run finishes. */
+static void upgradeStageCuts(void)
+{
+    int cut, live;
+    for (live=-1;live<(int)sizeof(kitStamp)-1;++live)
+        for (cut=0;cut<=(int)sizeof(kitStamp)-1;++cut) {
+            seedUpgrade();
+            if (live<0) remove(KITDIR "\\KIT.VER");
+            else seedBytes(KITDIR "\\KIT.VER",kitStamp,live);
+            seedBytes(KITDIR "\\KIT.N16",kitStamp,cut);
+            check(runUpgrade() && installedKit()==WK_KIT_CURRENT,"finish from a cut stage");
+            checkUpgradeFiles(TRUE);
+        }
+}
+
+static void upgradeVersionMoveFailure(void)
+{
+    const char *path=KITDIR "\\KIT.VER";
+    const char *stage=KITDIR "\\KIT.N16";
+    seedUpgrade();
+    seedBytes(path,kitStamp,3);
+    seedBytes(stage,kitStamp,sizeof(kitStamp)-1);
+    failMove=stage;
+    check(!runUpgrade() && WkInstallExitCode()==2,"report the interrupted version move");
+    check(installedKit()==WK_KIT_UPGRADE,"keep the sole recovery marker after a failed move");
+    failMove=NULL;
+    check(runUpgrade(),"retry the previously interrupted version move");
+    checkUpgradeFiles(TRUE);
+}
+
+static void upgradePreflight(void)
+{
+    static const char pending[]="\\??\\C:\\other.exe\0\0!\\??\\" KITDIR "\\INFO.EXE\0\0";
+    seedUpgrade();
+    serviceImage=NULL;
+    check(!runUpgrade() && WkInstallExitCode()==2 && !upgradeMoves,"refuse a missing service path");
+    serviceImage="C:\\other.sys";
+    check(!runUpgrade() && WkInstallExitCode()==2 && !upgradeMoves,"refuse a different service path");
+    serviceImage="\\SystemRoot\\WINWDM\\WINWDM.SYS";
+    pendingRename=pending;
+    pendingRenameSize=sizeof(pending);
+    check(!runUpgrade() && WkInstallExitCode()==2 && !upgradeMoves,"check past queued deletions");
+    pendingRename=NULL;
+    busyProgram=KITDIR "\\INFO.EXE";
+    check(!runUpgrade() && WkInstallExitCode()==2 && !upgradeMoves,"refuse a running program");
+    busyProgram=NULL;
+    spaceClusters=0;
+    check(!runUpgrade() && WkInstallExitCode()==2 && !upgradeMoves,"refuse before staging on a full volume");
+    spaceClusters=500;
+    check(runUpgrade(),"upgrade once preflight passes");
+    checkUpgradeFiles(TRUE);
+}
+
+static void upgradeDesktopRefusal(void)
+{
+    reset();
+    osVersion=4;
+    check(!mkdir(KITDIR),"create the Explorer kit folder");
+    seedFile(KITDIR "\\DESKTOP.VER");
+    check(installedKit()==WK_KIT_DESKTOP,"identify Explorer Setup on NT 4.0");
+    check(!WkInstall(0,0,-1,0,FALSE) && WkInstallExitCode()==2,
+          "refuse upgrading the Explorer kit");
+    check(messageCount==1 && strstr(messages[0].path,"nt3-4\\nt4\\SETUP.EXE"),
+          "name the Explorer installer");
+    check(!driverCalls && !groupCalls,"leave the Explorer kit alone");
+    osVersion=0x3303UL;
+    check(installedKit()==WK_KIT_ABSENT,"the Explorer check is specific to NT 4.0");
 }
 
 static void maintenanceOwnership(void)
@@ -1856,6 +2220,14 @@ int main(void)
     runCase("NT 3.x maintenance with a HOSTCTL service",maintenanceNt3Host);
     runCase("NT 3.x Microsoft KMDF WDM floor",maintenanceNt3Kmdf);
     runCase("maintenance refuses an older kit",maintenanceVersion);
+    runCase("upgrade preserves whole files on failure",upgradeFailures);
+    runCase("upgrade retries the replacing move",upgradeMoveRetry);
+    runCase("upgrade accepts interrupted version writes",upgradeVersionCuts);
+    runCase("upgrade finishes from a cut version stage",upgradeStageCuts);
+    runCase("upgrade retains the sole recovery marker",upgradeVersionMoveFailure);
+    runCase("upgrade preserves driver and host images",upgradePreservesImages);
+    runCase("upgrade checks service, queue and programs",upgradePreflight);
+    runCase("NT 4.0 Explorer kit refusal",upgradeDesktopRefusal);
     runCase("maintenance level ownership",maintenanceOwnership);
     runCase("WDM 6.00 cap transition",wdm600Maintenance);
     runCase("NT 4.0 WDM 6.00 CNG companion",wdm600Cng);

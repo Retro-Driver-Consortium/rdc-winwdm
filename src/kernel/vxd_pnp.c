@@ -37,7 +37,7 @@ VOID WkLoaderUnmap(ULONG pageHandle);
 
 enum { NODE_NEW, NODE_OWNED, NODE_STARTED, NODE_STOPPED, NODE_REMOVED, NODE_FAILED };
 enum { REQUEST_START = 1, REQUEST_RELATIONS, REQUEST_STOP, REQUEST_REMOVE, REQUEST_APM,
-    REQUEST_QUERY, REQUEST_CANCEL, REQUEST_REPLAY_START, REQUEST_START_PULL, REQUEST_STATE };
+    REQUEST_QUERY, REQUEST_CANCEL, REQUEST_REPLAY_START, REQUEST_START_PULL, REQUEST_STATE, REQUEST_CHILD_PROPERTIES };
 enum { START_UNDEFERRED, START_WAITING_FOR_WORKER, START_REPLAY_QUEUED };
 /* REQUEST_QUERY's and REQUEST_CANCEL's argument. */
 enum { QUERY_STOP = 0, QUERY_REMOVE = 1 };
@@ -61,7 +61,7 @@ typedef struct _WK_SYNC WK_SYNC;
 typedef struct {
     LIST_ENTRY Entry;
     UCHAR Kind;
-    BOOLEAN NativeChildStart;
+    BOOLEAN BlocksNativePump;
     struct _WK_NODE *Node;
     ULONG Argument;
     WK_SYNC *Sync;                     /* NULL for work nobody waits for */
@@ -94,7 +94,18 @@ typedef struct _WK_NODE {
     BOOLEAN PciKnown, PciPath;
     PWSTR IdDevice, IdInstance, IdHardware, IdCompatible, Description;
     DEVICE_CAPABILITIES Capabilities;
-    BOOLEAN HaveCaps;                  /* the stack answered the last IRP_MN_QUERY_CAPABILITIES */
+    BOOLEAN HaveCaps;                  /* Capabilities holds a successful answer */
+    volatile ULONG PublicationGeneration;
+    WK_DEVNODE ChildWorkDevnode;
+    ULONG ChildWorkGeneration;
+    BOOLEAN ChildRefreshPending;
+    UCHAR ChildRefreshRetries;
+    ULONG ChildWorkAt;
+    WK_DEVNODE ChildStatusDevnode;
+    ULONG ChildStatusAt;
+    BOOLEAN ChildDevloaderLogged;
+    BOOLEAN ChildSetupTried;
+    UCHAR ChildSetupRearms;
     BOOLEAN AudioRemoving;
     struct _WK_MEDIA_PINS *MediaPins;
     ULONG AudioStartGeneration;
@@ -157,7 +168,7 @@ static WK_NODE *nodes;
 static WK_IMAGE *images;
 static WK_INTERFACE *interfaces;
 static LIST_ENTRY requests;
-static ULONG nativeChildStarts;       /* queued or in service, under the request lock */
+static ULONG nativePumpBlockers;       /* queued or in service, under the request lock */
 static KEVENT requestEvent, interfaceLock;
 static KDPC fileWorkerChanged;
 static PDRIVER_OBJECT pnpDriver;
@@ -168,10 +179,12 @@ static ULONG nodeCount, interfaceCount;
 /* One appy slot shared by native work and the gateway (record 0004,
  * 3.9.1). An accepted callback can stay queued until System_Exit. */
 enum { NATIVE_IDLE, NATIVE_SUBMIT, NATIVE_QUEUED, NATIVE_RUNNING, NATIVE_DONE };
+enum { NATIVE_REMOVE, NATIVE_REENUMERATE, NATIVE_MEDIA, NATIVE_CHILD_SETUP };
 static struct {
     WK_NODE *Node;
     WK_DEVNODE Devnode;
-    BOOLEAN Reenumerate, Media;
+    ULONG PublicationGeneration;
+    UCHAR Operation;
     volatile UCHAR State;
     WK_CONFIGRET Result;
 } nativePnp;
@@ -181,13 +194,21 @@ static volatile BOOLEAN servingAny;     /* the PnP thread is serving a request *
 static volatile BOOLEAN nativeWorkDue;  /* native removal or enumeration is owed */
 #define NATIVE_ATTEMPTS 3
 static volatile BOOLEAN nativeDiscoveryDue;
+static BOOLEAN childWorkDue;
 /* Registration-depth heuristic for the nesting observed in record 0059. */
 static volatile ULONG driverRegistrationDepth;
 #define NATIVE_ENUM_RETRY_MS 1000
 #define NATIVE_DISCOVERY_MS 250
+#define CHILD_SETUP_DELAY_MS 250
+#define CHILD_STATUS_FOLLOWUP_MS 3000
+#define CHILD_SETUP_REARMS 3
+#define CHILD_REFRESH_ATTEMPTS 3
 #define DEFERRED_START_REGISTRATION_DEPTH 2
 #define CONFIG_START_WAIT_MS 30000
 
+static BOOLEAN pdoDeleted(const WK_NODE *node);
+static WK_CONFIGRET readDevloaderKey(WK_DEVNODE devnode, unsigned long which, char *loader,
+    ULONG capacity, BOOLEAN allowOther);
 static BOOLEAN within(const WK_NODE *node, const WK_NODE *top);
 static WK_NODE *rootOf(WK_NODE *node);
 static WK_CONFIGRET reenumerateNode(WK_NODE *node);
@@ -571,17 +592,18 @@ static NTSTATUS queueRequest(UCHAR kind, WK_NODE *node, ULONG argument, WK_SYNC 
     request->Node = node;
     request->Argument = argument;
     request->Sync = sync;
-    request->NativeChildStart = !sync && (isStartRequest(kind) || kind == REQUEST_REPLAY_START) &&
-        node && node->Parent && WkTree->CallAtAppyTime && isWindows95();
+    request->BlocksNativePump = !sync && WkTree->CallAtAppyTime && isWindows95() &&
+        (kind == REQUEST_CHILD_PROPERTIES ||
+         ((isStartRequest(kind) || kind == REQUEST_REPLAY_START) && node && node->Parent));
     token = WkPlatDisable();
-    /* A native pump cannot run the file worker a child START may need.
-     * Check and append together, so no such START can get ahead of it. */
-    if (sync && nativeChildStarts) {
+    /* A native pump cannot service everything a pending child IRP may need.
+     * Check and append together so such work cannot get ahead of it. */
+    if (sync && nativePumpBlockers) {
         WkPlatRestore(token);
         WkPoolFree(request);
         return STATUS_DEVICE_BUSY;
     }
-    if (request->NativeChildStart) ++nativeChildStarts;
+    if (request->BlocksNativePump) ++nativePumpBlockers;
     linkRequest(request);
     WkPlatRestore(token);
     if (pnpTraceSinks()) {
@@ -599,9 +621,9 @@ static NTSTATUS queueRequest(UCHAR kind, WK_NODE *node, ULONG argument, WK_SYNC 
 static VOID releaseRequest(WK_REQUEST *request)
 {
     if (request->Kind == REQUEST_STATE) return;  /* embedded in the node */
-    if (request->NativeChildStart) {
+    if (request->BlocksNativePump) {
         ULONG token = WkPlatDisable();
-        --nativeChildStarts;
+        --nativePumpBlockers;
         WkPlatRestore(token);
     }
     WkPoolFree(request);
@@ -826,21 +848,246 @@ static PWSTR queryText(WK_NODE *node)
     return (PWSTR)information;
 }
 
-static NTSTATUS queryCapabilities(WK_NODE *node)
+static VOID invalidatePublication(WK_NODE *node)
+{
+    ++node->PublicationGeneration;
+    node->ChildWorkDevnode = 0;
+    node->ChildStatusDevnode = 0;
+    node->ChildDevloaderLogged = FALSE;
+    node->ChildRefreshRetries = 0;
+    node->ChildSetupTried = FALSE;
+    node->ChildSetupRearms = 0;
+}
+
+static BOOLEAN publishedChild(const WK_NODE *node, WK_DEVNODE devnode, ULONG generation)
+{
+    return WkTree->CallAtAppyTime && isWindows95() && !shutdownBegun && devnode &&
+        node->PublicationGeneration == generation && node->Devnode == devnode && node->Pdo &&
+        !pdoDeleted(node) && node->State == NODE_NEW && !node->RemoveOwed &&
+        !node->StateRemoveOwed && !node->Starting && !node->StartPending &&
+        node->DeferredStart == START_UNDEFERRED && !node->Driver[0] &&
+        node->Parent && node->Parent->State == NODE_STARTED &&
+        !node->Parent->RemoveOwed && !node->Parent->StateRemoveOwed && node->DeviceId[0];
+}
+
+typedef enum { CHILD_BINDING_ELIGIBLE, CHILD_BINDING_INSTALLED, CHILD_BINDING_UNREADABLE } WK_CHILD_BINDING;
+
+static WK_CHILD_BINDING readChildBinding(WK_NODE *node, WK_DEVNODE devnode, char *loader, ULONG capacity)
+{
+    char driver[WK_NAME_CHARS];
+    unsigned long bytes = sizeof(driver);
+    WK_CONFIGRET result, driverResult;
+    driverResult = WkTree->ReadRegistryValue(devnode, NULL, "NTMPDriver", WK_REG_SZ, driver, &bytes,
+        WK_CM_REGISTRY_SOFTWARE);
+    if (driverResult == WK_CR_SUCCESS || driverResult == WK_CR_BUFFER_SMALL)
+        return CHILD_BINDING_INSTALLED;
+    if (driverResult != WK_CR_NO_SUCH_VALUE && driverResult != WK_CR_NO_REGISTRY_HANDLE)
+        return CHILD_BINDING_UNREADABLE;
+    result = readDevloaderKey(devnode, WK_CM_REGISTRY_SOFTWARE, loader, capacity, TRUE);
+    if (!node->ChildDevloaderLogged) {
+        WK_CONFIGRET observed;
+        node->ChildDevloaderLogged = TRUE;
+        bytes = sizeof(driver);
+        observed = WkTree->ReadRegistryValue(devnode, NULL, "DevLoader", WK_REG_SZ, driver, &bytes,
+            WK_CM_REGISTRY_SOFTWARE);
+        pnpLogNode(PNP_LOG_BOTH, node, ": child software DevLoader ReadRegistryValue %lx", observed);
+    }
+    if (result == WK_CR_SUCCESS || (result == WK_CR_DEFAULT && same(loader, "*IOS")))
+        return CHILD_BINDING_INSTALLED;
+    if (result == WK_CR_NO_REGISTRY_HANDLE || result == WK_CR_NO_SUCH_VALUE) {
+        loader[0] = 0;
+        if (result == WK_CR_NO_REGISTRY_HANDLE || driverResult == WK_CR_NO_SUCH_VALUE)
+            return CHILD_BINDING_ELIGIBLE;
+    }
+    if (result == WK_CR_DEFAULT && driverResult == WK_CR_NO_SUCH_VALUE)
+        return CHILD_BINDING_ELIGIBLE;
+    return CHILD_BINDING_UNREADABLE;
+}
+
+static NTSTATUS readCapabilities(WK_NODE *node, DEVICE_CAPABILITIES *caps)
 {
     PIRP irp = pnpIrp(node, IRP_MJ_PNP, IRP_MN_QUERY_CAPABILITIES);
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    zero(caps, sizeof(*caps));
+    caps->Size = sizeof(*caps);
+    caps->Version = 1;
+    caps->Address = 0xffffffffUL;
+    caps->UINumber = 0xffffffffUL;
+    IoGetNextIrpStackLocation(irp)->Parameters.DeviceCapabilities.Capabilities = caps;
+    return send(node, irp, NULL);
+}
+
+static NTSTATUS queryCapabilities(WK_NODE *node)
+{
     NTSTATUS status;
     node->HaveCaps = FALSE;
-    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
-    zero(&node->Capabilities, sizeof(node->Capabilities));
-    node->Capabilities.Size = sizeof(DEVICE_CAPABILITIES);
-    node->Capabilities.Version = 1;
-    node->Capabilities.Address = 0xffffffffUL;
-    node->Capabilities.UINumber = 0xffffffffUL;
-    IoGetNextIrpStackLocation(irp)->Parameters.DeviceCapabilities.Capabilities = &node->Capabilities;
-    status = send(node, irp, NULL);
-    node->HaveCaps = NT_SUCCESS(status);
+    status = readCapabilities(node, &node->Capabilities);
+    if (NT_SUCCESS(status)) node->HaveCaps = TRUE;
     return status;
+}
+
+static WK_CONFIGRET writeChildDescription(WK_DEVNODE devnode, PWSTR text)
+{
+    UNICODE_STRING description;
+    char ansi[400];
+    description.Buffer = text;
+    description.Length = (USHORT)(wideLength(text) * sizeof(WCHAR));
+    description.MaximumLength = (USHORT)(description.Length + sizeof(WCHAR));
+    if (!WkUnicodeToAnsi(&description, ansi, sizeof(ansi))) return WK_CR_BUFFER_SMALL;
+    return WkTree->WriteRegistryValue(devnode, NULL, "DeviceDesc", WK_REG_SZ, ansi,
+        length(ansi) + 1, WK_CM_REGISTRY_HARDWARE);
+}
+
+static BOOLEAN locatesPublishedChild(const WK_NODE *node, WK_DEVNODE devnode)
+{
+    WK_DEVNODE found;
+    return WkTree->LocateDevNode(&found, node->DeviceId, 0) == WK_CR_SUCCESS && found == devnode;
+}
+
+static BOOLEAN matchesChildId(const WK_NODE *node, WK_DEVNODE devnode)
+{
+    char id[sizeof(node->DeviceId)] = { 0 };
+    return WkTree->GetDeviceID(devnode, id, sizeof(id), 0) == WK_CR_SUCCESS &&
+        !id[sizeof(id) - 1] && same(id, node->DeviceId);
+}
+
+static PCSTR childRefreshSkip(WK_NODE *node, WK_DEVNODE devnode, ULONG generation,
+    char *loader, ULONG capacity)
+{
+    if (node->State != NODE_NEW) return "not NODE_NEW";
+    if (!publishedChild(node, devnode, generation)) return "publication inactive";
+    if (!locatesPublishedChild(node, devnode)) return "devnode no longer locates";
+    if (readChildBinding(node, devnode, loader, capacity) != CHILD_BINDING_ELIGIBLE) return "binding";
+    if (!matchesChildId(node, devnode)) return "devnode ID changed";
+    return publishedChild(node, devnode, generation) ? NULL : "publication inactive";
+}
+
+static BOOLEAN canRefreshChild(WK_NODE *node, WK_DEVNODE devnode, ULONG generation,
+    char *loader, ULONG capacity)
+{
+    return childRefreshSkip(node, devnode, generation, loader, capacity) == NULL;
+}
+
+/* A native devloader belongs here only if its load needs the named PDO. */
+static const char *const namedPdoDevloaders[] = {
+    "*vcomm"
+};
+
+static BOOLEAN needsNamedPdo(const char *loader)
+{
+    unsigned i;
+    for (i = 0; i < sizeof(namedPdoDevloaders) / sizeof(namedPdoDevloaders[0]); ++i)
+        if (same(loader, namedPdoDevloaders[i])) return TRUE;
+    return FALSE;
+}
+
+static PCSTR childSetupSkip(WK_NODE *node, WK_DEVNODE devnode, ULONG generation)
+{
+    char loader[256];
+    PCSTR skip;
+    if (node->ChildSetupTried) return "already tried";
+    skip = childRefreshSkip(node, devnode, generation, loader, sizeof(loader));
+    if (skip) return skip;
+    return needsNamedPdo(loader) ? NULL : "devloader not allowlisted";
+}
+
+static BOOLEAN canSetUpChild(WK_NODE *node, WK_DEVNODE devnode, ULONG generation)
+{
+    return childSetupSkip(node, devnode, generation) == NULL;
+}
+
+static VOID logChildStatus(WK_NODE *node, PCSTR check, WK_CONFIGRET result,
+    unsigned long status, unsigned long problem, PCSTR decision)
+{
+    pnpLogNode(PNP_LOG_BOTH, node, ": child %s GetDevNodeStatus %lx status %lx problem %lx%s%s",
+        check, result, status, problem, decision ? ", " : "", decision ? decision : "");
+}
+
+static VOID observeChildStatus(WK_NODE *node, WK_DEVNODE devnode, ULONG generation,
+    PCSTR check, PCSTR decision)
+{
+    unsigned long status = 0, problem = 0;
+    WK_CONFIGRET result = WK_CR_INVALID_DEVNODE;
+    if (node->PublicationGeneration == generation && node->Devnode == devnode &&
+        locatesPublishedChild(node, devnode) && matchesChildId(node, devnode) &&
+        node->PublicationGeneration == generation && node->Devnode == devnode)
+        result = WkTree->GetDevNodeStatus(&status, &problem, devnode, 0);
+    logChildStatus(node, check, result, status, problem, decision);
+}
+
+static VOID armChildWork(WK_NODE *node, WK_DEVNODE devnode, ULONG generation, BOOLEAN refresh)
+{
+    node->ChildWorkDevnode = devnode;
+    node->ChildWorkGeneration = generation;
+    node->ChildRefreshPending = refresh;
+    node->ChildWorkAt = WkPlatMilliseconds() + CHILD_SETUP_DELAY_MS;
+    childWorkDue = TRUE;
+}
+
+static BOOLEAN retryChildRefresh(WK_NODE *node, WK_DEVNODE devnode, ULONG generation)
+{
+    if (node->ChildRefreshRetries >= CHILD_REFRESH_ATTEMPTS - 1) return FALSE;
+    ++node->ChildRefreshRetries;
+    armChildWork(node, devnode, generation, TRUE);
+    return TRUE;
+}
+
+static NTSTATUS refreshChildProperties(WK_NODE *node, ULONG generation)
+{
+    WK_DEVNODE devnode = node->Devnode;
+    char loader[256];
+    PWSTR text;
+    DEVICE_CAPABILITIES caps;
+    NTSTATUS status;
+    if (!canRefreshChild(node, devnode, generation, loader, sizeof(loader))) return STATUS_NO_SUCH_DEVICE;
+    text = queryText(node);
+    if (!canRefreshChild(node, devnode, generation, loader, sizeof(loader))) {
+        WkPoolFree(text);
+        return STATUS_NO_SUCH_DEVICE;
+    }
+    if (!text && node->ChildRefreshRetries && retryChildRefresh(node, devnode, generation))
+        return STATUS_UNSUCCESSFUL;
+    status = readCapabilities(node, &caps);
+    pnpLogNode(PNP_LOG_BOTH, node, ": published child QUERY_CAPABILITIES %08lx", status);
+    if (!canRefreshChild(node, devnode, generation, loader, sizeof(loader))) {
+        WkPoolFree(text);
+        return STATUS_NO_SUCH_DEVICE;
+    }
+    if (text) {
+        PCWSTR old = node->Description, current = text;
+        while (old && *old && *old == *current) {
+            ++old;
+            ++current;
+        }
+        if (!old || *old != *current) {
+            WK_CONFIGRET result = writeChildDescription(devnode, text);
+            pnpLogNode(PNP_LOG_BOTH, node, ": published child DeviceDesc write %lx", result);
+            if (!publishedChild(node, devnode, generation)) {
+                WkPoolFree(text);
+                return STATUS_NO_SUCH_DEVICE;
+            }
+            if (result == WK_CR_SUCCESS) {
+                WkPoolFree(node->Description);
+                node->Description = text;
+                text = NULL;
+            } else if (retryChildRefresh(node, devnode, generation)) {
+                WkPoolFree(text);
+                return STATUS_UNSUCCESSFUL;
+            }
+            /* The text IRP already gave the PDO a chance to name itself. */
+        }
+    }
+    WkPoolFree(text);
+    if (NT_SUCCESS(status)) {
+        node->Capabilities = caps;
+        node->HaveCaps = TRUE;
+    }
+    if (!node->ChildSetupTried && needsNamedPdo(loader))
+        armChildWork(node, devnode, generation, FALSE);
+    else
+        observeChildStatus(node, devnode, generation, "property refresh",
+            node->ChildSetupTried ? "skipped: already tried" : "skipped: devloader not allowlisted");
+    return STATUS_SUCCESS;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1787,7 +2034,7 @@ static BOOLEAN assembleStack(WK_NODE *node, char *path, PDRIVER_OBJECT *drivers,
     return TRUE;
 }
 
-static BOOLEAN pdoDeleted(WK_NODE *node)
+static BOOLEAN pdoDeleted(const WK_NODE *node)
 {
     WK_DEVICE_EXTRA *extra = WkIoExtra(node->Pdo);
     return extra && extra->Deleted;
@@ -3229,9 +3476,8 @@ static BOOLEAN queueMedia(VOID)
                 stack = n->Number;
             }
     if (reason) {
-        nativePnp.Media = TRUE;
+        nativePnp.Operation = NATIVE_MEDIA;
         nativePnp.Node = NULL;
-        nativePnp.Reenumerate = FALSE;
         nativePnp.State = NATIVE_SUBMIT;
     }
     WkPlatRestore(token);
@@ -3264,14 +3510,14 @@ VOID WkPnpSubmitNative(VOID)
         WkPlatRestore(token);
         return;
     }
-    if (nativePnp.Reenumerate && (nativePnp.Node->State != NODE_STARTED ||
+    if (nativePnp.Operation == NATIVE_REENUMERATE && (nativePnp.Node->State != NODE_STARTED ||
         !nativePnp.Node->Enumerator || nativePnp.Node->Devnode != nativePnp.Devnode)) {
         nativePnp.State = NATIVE_IDLE;
         WkPlatRestore(token);
         return;
     }
     nativePnp.State = NATIVE_QUEUED;
-    media = nativePnp.Media;
+    media = nativePnp.Operation == NATIVE_MEDIA;
     WkPlatRestore(token);
     if (pnpTraceSinks()) {
         if (!media) pnpLogNode(pnpTraceSinks(), nativePnp.Node, ": native appy submission enter");
@@ -3318,25 +3564,117 @@ static BOOLEAN childPublicationPending(const WK_NODE *parent)
     return FALSE;
 }
 
+/* Poll after enumeration has had time to finish setting native status. */
+static PCSTR childStatusSkip(WK_CONFIGRET result, unsigned long status, unsigned long problem)
+{
+    if (result != WK_CR_SUCCESS) return "skipped: status query failed";
+    if (!(status & WK_DN_HAS_PROBLEM)) return "skipped: no problem";
+    if (problem == WK_CM_PROB_NOT_CONFIGURED) return "skipped: not-configured";
+    if (problem == WK_CM_PROB_FAILED_START || problem == WK_CM_PROB_DEVLOADER_NOT_READY ||
+        problem == WK_CM_PROB_VXDLDR || problem == WK_CM_PROB_TOO_EARLY) return NULL;
+    return "skipped: problem not in allowlist";
+}
+
+static BOOLEAN childNeedsSetup(WK_DEVNODE devnode, unsigned long *status, unsigned long *problem)
+{
+    WK_CONFIGRET result = WkTree->GetDevNodeStatus(status, problem, devnode, 0);
+    return childStatusSkip(result, *status, *problem) == NULL;
+}
+
+static VOID queueChildWork(VOID)
+{
+    WK_NODE *node;
+    ULONG now = WkPlatMilliseconds();
+    childWorkDue = FALSE;
+    for (node = nodes; node; node = node->Next) {
+        WK_DEVNODE devnode = node->ChildWorkDevnode;
+        ULONG generation = node->ChildWorkGeneration;
+        ULONG token;
+        unsigned long status = 0, problem = 0;
+        WK_CONFIGRET result;
+        PCSTR skip;
+        if (node->ChildStatusDevnode) {
+            if ((!node->Parent || !node->Parent->PublishingChildren) &&
+                (LONG)(now - node->ChildStatusAt) >= 0) {
+                WK_DEVNODE followup = node->ChildStatusDevnode;
+                node->ChildStatusDevnode = 0;
+                observeChildStatus(node, followup, node->PublicationGeneration, "publication follow-up", NULL);
+            } else childWorkDue = TRUE;
+        }
+        if (!devnode) continue;
+        if (!publishedChild(node, devnode, generation)) {
+            node->ChildWorkDevnode = 0;
+            if (!node->ChildRefreshPending)
+                observeChildStatus(node, devnode, generation, "delayed setup",
+                    node->State != NODE_NEW ? "skipped: not NODE_NEW" : "skipped: publication inactive");
+            continue;
+        }
+        if (node->Parent->PublishingChildren || (LONG)(now - node->ChildWorkAt) < 0) {
+            childWorkDue = TRUE;
+            continue;
+        }
+        node->ChildWorkDevnode = 0;
+        if (node->ChildRefreshPending) {
+            char loader[256];
+            skip = childRefreshSkip(node, devnode, generation, loader, sizeof(loader));
+            if (skip) {
+                observeChildStatus(node, devnode, generation, "delayed refresh skipped", skip);
+                continue;
+            }
+            if (!NT_SUCCESS(queueRequest(REQUEST_CHILD_PROPERTIES, node, generation, NULL)) &&
+                publishedChild(node, devnode, generation))
+                armChildWork(node, devnode, generation, TRUE);
+            continue;
+        }
+        skip = childSetupSkip(node, devnode, generation);
+        if (skip) {
+            observeChildStatus(node, devnode, generation, "delayed setup skipped", skip);
+            continue;
+        }
+        result = WkTree->GetDevNodeStatus(&status, &problem, devnode, 0);
+        skip = childStatusSkip(result, status, problem);
+        logChildStatus(node, "delayed setup", result, status, problem, skip ? skip : "READY eligible");
+        if (skip) continue;
+        token = WkPlatDisable();
+        nativePnp.Node = node;
+        nativePnp.Devnode = devnode;
+        nativePnp.PublicationGeneration = generation;
+        nativePnp.Operation = NATIVE_CHILD_SETUP;
+        nativePnp.State = NATIVE_SUBMIT;
+        WkPlatRestore(token);
+        WkPlatRequestPass();
+        childWorkDue = TRUE;
+        return;
+    }
+}
+
 /* Ordinary PnP work. Only undelivered submissions and timed retries need
  * a timed wake. CONFIGMG or the gateway wakes the worker on completion. */
 static BOOLEAN serveNativePnp(VOID)
 {
     WK_NODE *node;
     ULONG now;
+    BOOLEAN scanNativeWork;
     if (nativePnp.State == NATIVE_DONE) {
         WK_CONFIGRET result = nativePnp.Result;
         BOOLEAN retired = result == WK_CR_SUCCESS || result == WK_CR_INVALID_DEVNODE ||
             result == WK_CR_NO_SUCH_DEVNODE;
         node = nativePnp.Node;
-        if (nativePnp.Media) {
+        if (nativePnp.Operation == NATIVE_MEDIA) {
             if (result != WK_CR_SUCCESS) {
                 ULONG token = WkPlatDisable();
                 mediaRetryAt = WkPlatMilliseconds() + MEDIA_RETRY_MS;
                 if (!mediaRetryAt) mediaRetryAt = 1;
                 WkPlatRestore(token);
             }
-        } else if (nativePnp.Reenumerate) {
+        } else if (nativePnp.Operation == NATIVE_CHILD_SETUP) {
+            /* ChildSetupTried is set at the call, even when CONFIGMG refuses READY. */
+            if (node->ChildSetupRearms < CHILD_SETUP_REARMS &&
+                canSetUpChild(node, nativePnp.Devnode, nativePnp.PublicationGeneration)) {
+                ++node->ChildSetupRearms;
+                armChildWork(node, nativePnp.Devnode, nativePnp.PublicationGeneration, FALSE);
+            }
+        } else if (nativePnp.Operation == NATIVE_REENUMERATE) {
             /* This completion is served before a queued restart. A stop
              * that prevented delivery must preserve the attempts. */
             if (node->State == NODE_STARTED && node->Enumerator &&
@@ -3349,11 +3687,12 @@ static BOOLEAN serveNativePnp(VOID)
                     node->NativeRetryAt = WkPlatMilliseconds() + NATIVE_ENUM_RETRY_MS;
                 else pnpLogNode(PNP_LOG_BOTH, node, ": reenumeration abandoned, CONFIGRET %lx", result);
             }
-        } else if (retired || !node->Devnode) {
+        } else if (nativePnp.Operation == NATIVE_REMOVE && (retired || !node->Devnode)) {
+            invalidatePublication(node);
             node->Devnode = 0;
             node->NativeRemoveOwed = FALSE;
             oweNativeEnum(node->Parent);
-        } else {
+        } else if (nativePnp.Operation == NATIVE_REMOVE) {
             if (!node->NativeRetryAt)
                 pnpLogNode(PNP_LOG_BOTH, node, ": native removal still owed, CONFIGRET %lx", result);
             node->NativeRetryAt = WkPlatMilliseconds() + 1000;
@@ -3365,10 +3704,15 @@ static BOOLEAN serveNativePnp(VOID)
         WkPlatRequestPass();
         return TRUE;
     }
-    if (!nativeWorkDue) return WkTree->CallAtAppyTime && isWindows95() && queueMedia();
-    nativeWorkDue = FALSE;
-    now = WkPlatMilliseconds();
-    for (node = nodes; node; node = node->Next) {
+    node = NULL;
+    now = 0;
+    scanNativeWork = nativeWorkDue;
+    if (scanNativeWork) {
+        nativeWorkDue = FALSE;
+        now = WkPlatMilliseconds();
+        node = nodes;
+    }
+    for (; node; node = node->Next) {
         if (!node->NativeRemoveOwed &&
             (!node->NativeEnumAttempts || node->State != NODE_STARTED || !node->Devnode ||
               (WkTree->CallAtAppyTime && !node->Enumerator))) continue;
@@ -3395,17 +3739,34 @@ static BOOLEAN serveNativePnp(VOID)
             servingAny = FALSE;
             break;
         }
-        nativePnp.Media = FALSE;
         nativePnp.Node = node;
         nativePnp.Devnode = node->Devnode;
-        nativePnp.Reenumerate = !node->NativeRemoveOwed;
+        nativePnp.Operation = node->NativeRemoveOwed ? NATIVE_REMOVE : NATIVE_REENUMERATE;
         nativePnp.State = NATIVE_SUBMIT;
         WkPlatRequestPass();
         break;
     }
-    if (nativePnp.State == NATIVE_IDLE && WkTree->CallAtAppyTime && isWindows95()) queueMedia();
-    return nativeWorkDue;
+    if (nativePnp.State == NATIVE_IDLE && WkTree->CallAtAppyTime) {
+        /* A scan that ends in media still returns the scan's wake state. */
+        if (isWindows95() && queueMedia() && !scanNativeWork) return TRUE;
+        if (nativePnp.State == NATIVE_IDLE && childWorkDue) queueChildWork();
+    }
+    return nativeWorkDue || childWorkDue;
 }
+
+#ifdef WK_HOST_TEST
+VOID WkPnpTestSetPublishingChildren(WK_DEVNODE parent, ULONG count)
+{
+    WK_NODE *node = nodeOfDevnode(parent);
+    if (node) node->PublishingChildren = count;
+}
+
+BOOLEAN WkPnpTestServeNativeScan(VOID)
+{
+    nativeWorkDue = TRUE;
+    return serveNativePnp();
+}
+#endif
 
 /* told: the stacks are sent SURPRISE_REMOVAL (asked for, or owed by a
  * removal that waited); native: the devnode is retired as after a surprise
@@ -3457,6 +3818,7 @@ static int removeStack(WK_NODE *node, BOOLEAN told, BOOLEAN native)
     }
     nodeInterfacesGone(node);
     WkNoticeDrop(node);
+    invalidatePublication(node);
     node->State = NODE_REMOVED;
     node->StateRemoveOwed = FALSE;
     node->OwedSurprise = FALSE;
@@ -4355,6 +4717,7 @@ static NTSTATUS serveKind(UCHAR kind, WK_NODE *node, ULONG argument, BOOLEAN def
         return STATUS_SUCCESS;
     case REQUEST_RELATIONS: return relations(node, (BOOLEAN)(argument != 0));
     case REQUEST_STATE: return queryPnpState(node, TRUE);
+    case REQUEST_CHILD_PROPERTIES: return refreshChildProperties(node, argument);
     case REQUEST_STOP: return stopNode(node);
     case REQUEST_REMOVE: return removeRequested(node, deferred);
     case REQUEST_QUERY: return queryNode(node, argument);
@@ -4578,7 +4941,7 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
     status = queueRequest(kind, node, argument, sync);
     if (!NT_SUCCESS(status)) {
         if (status == STATUS_DEVICE_BUSY) {
-            pnpLogNode(PNP_LOG_BOTH, node, ": request %u refused behind async child START", kind);
+            pnpLogNode(PNP_LOG_BOTH, node, ": request %u refused behind async child START or property refresh", kind);
             /* CONFIG_TEST_FAILED has no use for a synchronous answer,
              * but the stack still needs its cancellation. */
             if (kind == REQUEST_CANCEL) queue(kind, node);
@@ -4660,11 +5023,13 @@ static WK_CONFIGRET configBody(unsigned long function, unsigned long subFunction
         case WK_CONFIG_REMOVE:
             /* Another native removal may retire the handle while our appy
              * request is queued. Our own callback still owns its handle. */
-            if (!subFunction && node->Devnode == devnode &&
-                !(nativePnp.State == NATIVE_RUNNING && nativePnp.Node == node)) {
-                node->Devnode = 0;
-                node->NativeRemoveOwed = FALSE;
-                node->NativeRetryAt = 0;
+            if (!subFunction && node->Devnode == devnode) {
+                invalidatePublication(node);
+                if (!(nativePnp.State == NATIVE_RUNNING && nativePnp.Node == node)) {
+                    node->Devnode = 0;
+                    node->NativeRemoveOwed = FALSE;
+                    node->NativeRetryAt = 0;
+                }
             }
             return WK_CR_SUCCESS;
         case WK_CONFIG_START:
@@ -4701,8 +5066,8 @@ static WK_CONFIGRET configBody(unsigned long function, unsigned long subFunction
                     armNativeDiscovery(node);
                 return WK_CR_SUCCESS;
             }
-            /* Refused behind an asynchronous child START (record 0132):
-             * queue it behind that START, as the asynchronous path does. */
+            /* The native pump cannot wait behind asynchronous child work.
+             * Queue this START as on the asynchronous path (record 0132). */
         }
         if (pnpTraceSinks()) {
             pnpLogNode(pnpTraceSinks(), node, ": start request queue enter");
@@ -4742,8 +5107,11 @@ static WK_CONFIGRET configBody(unsigned long function, unsigned long subFunction
         /* At shutdown or reboot the power IRPs of CONFIG_SHUTDOWN and
          * System_Exit stop the stacks; nothing is removed then. */
         if (subFunction != 0) return WK_CR_SUCCESS;
+        if (node->Devnode != devnode) return WK_CR_INVALID_DEVNODE;
         status = runSync(REQUEST_REMOVE, node, 0);
-        return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_REMOVE_VETOED;
+        if (!NT_SUCCESS(status)) return WK_CR_REMOVE_VETOED;
+        if (node->Devnode == devnode) invalidatePublication(node);
+        return WK_CR_SUCCESS;
     case WK_CONFIG_SHUTDOWN:
         beginShutdown();
         if (nativePnp.State != NATIVE_RUNNING) {
@@ -4854,39 +5222,50 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
         WK_DEVNODE devnode = 0;
         WK_CONFIGRET r;
         char ids[400];
+        WK_NODE *old;
+        ULONG generation;
+        BOOLEAN removalOwed = FALSE;
         if (!canPublishChild(node, owner)) continue;
         plogTracePair(("%s: Create_DevNode enter parent %lx", node->DeviceId, parent),
             ("stack %lu: Create_DevNode enter parent stack %lu", node->Number, owner->Number));
         r = WkTree->CreateDevNode(&devnode, node->DeviceId, parent, WK_CM_CREATE_DEVNODE_NORMAL);
         plogTracePair(("%s: Create_DevNode returned %lx, devnode %lx", node->DeviceId, r, devnode),
             ("stack %lu: Create_DevNode returned %lx", node->Number, r));
-        if (r == WK_CR_ALREADY_SUCH_DEVNODE) {
-            WK_NODE *old;
-            if (!devnode) WkTree->LocateDevNode(&devnode, node->DeviceId, 0);
-            /* Adopting this handle would keep the old CONFIG_START handler
-             * and make it look live to the native removal callback. */
-            for (old = nodes; old; old = old->Next)
-                if (old->NativeRemoveOwed && old->Devnode == devnode && same(old->DeviceId, node->DeviceId)) break;
-            if (old) continue;
-        }
+        if (r == WK_CR_ALREADY_SUCH_DEVNODE && !devnode)
+            WkTree->LocateDevNode(&devnode, node->DeviceId, 0);
         plogPair(("%s: Create_DevNode %lx, devnode %lx", node->DeviceId, r, devnode),
             ("stack %lu: Create_DevNode %lx", node->Number, r));
         if (!devnode || (r != WK_CR_SUCCESS && r != WK_CR_ALREADY_SUCH_DEVNODE)) {
             createFailed = TRUE;
             continue;
         }
+        for (old = nodes; old; old = old->Next) {
+            if (old->Devnode != devnode) continue;
+            invalidatePublication(old);
+            /* Adopting this handle would keep the old CONFIG_START handler
+             * and make it look live to the native removal callback. */
+            if (r == WK_CR_ALREADY_SUCH_DEVNODE && old->NativeRemoveOwed && same(old->DeviceId, node->DeviceId))
+                removalOwed = TRUE;
+        }
+        if (removalOwed) continue;
+        invalidatePublication(node);
+        generation = node->PublicationGeneration;
         node->Devnode = devnode;
         if (node->IdHardware && WkPnpMultiToComma(node->IdHardware, ids, sizeof(ids)))
             WkTree->WriteRegistryValue(devnode, NULL, "HardwareID", WK_REG_SZ, ids, length(ids) + 1, WK_CM_REGISTRY_HARDWARE);
         if (node->IdCompatible && WkPnpMultiToComma(node->IdCompatible, ids, sizeof(ids)))
             WkTree->WriteRegistryValue(devnode, NULL, "CompatibleIDs", WK_REG_SZ, ids, length(ids) + 1, WK_CM_REGISTRY_HARDWARE);
-        if (node->Description) {
-            UNICODE_STRING d;
-            d.Buffer = node->Description;
-            d.Length = (USHORT)(wideLength(node->Description) * sizeof(WCHAR));
-            d.MaximumLength = (USHORT)(d.Length + sizeof(WCHAR));
-            if (WkUnicodeToAnsi(&d, ids, sizeof(ids)))
-                WkTree->WriteRegistryValue(devnode, NULL, "DeviceDesc", WK_REG_SZ, ids, length(ids) + 1, WK_CM_REGISTRY_HARDWARE);
+        if (node->Description) writeChildDescription(devnode, node->Description);
+        if (WkTree->CallAtAppyTime && isWindows95()) {
+            char loader[256];
+            if (readChildBinding(node, devnode, loader, sizeof(loader)) != CHILD_BINDING_INSTALLED) {
+                if (node->PublicationGeneration == generation && node->Devnode == devnode) {
+                    node->ChildStatusDevnode = devnode;
+                    node->ChildStatusAt = WkPlatMilliseconds() + CHILD_STATUS_FOLLOWUP_MS;
+                    childWorkDue = TRUE;
+                }
+                queueRequest(REQUEST_CHILD_PROPERTIES, node, generation, NULL);
+            }
         }
     }
     --owner->PublishingChildren;
@@ -4902,20 +5281,27 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
 }
 
 /* Query by name independently of type: a malformed DeviceVxDs is still a
- * binding, and a malformed hardware DevLoader must mask the software one. */
-static WK_CONFIGRET readDevloaderKey(WK_DEVNODE devnode, unsigned long which, char *loader, ULONG capacity)
+ * binding, and a malformed hardware DevLoader must mask the software one.
+ * For a child binding check, report an absent key separately when CONFIGMG
+ * returns NO_REGISTRY_HANDLE. SUCCESS excludes the child and DEFAULT
+ * identifies a well-formed DevLoader other than *WDMKIT. */
+static WK_CONFIGRET readDevloaderKey(WK_DEVNODE devnode, unsigned long which, char *loader,
+    ULONG capacity, BOOLEAN allowOther)
 {
     char path[256], probe;
     WK_HKEY key;
     ULONG type, bytes = sizeof(probe);
     LONG error;
-    WK_CONFIGRET r = WK_CR_FAILURE;
+    WK_CONFIGRET r;
 
     path[0] = path[sizeof(path) - 1] = 0;
-    if (WkTree->GetDevNodeKey(devnode, NULL, path, sizeof(path), which) != WK_CR_SUCCESS ||
-            path[sizeof(path) - 1] || !path[0] ||
-            WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, &key) != WK_ERROR_SUCCESS)
-        return WK_CR_FAILURE;
+    r = WkTree->GetDevNodeKey(devnode, NULL, path, sizeof(path), which);
+    if (allowOther && (r == WK_CR_NO_REGISTRY_HANDLE || r == WK_CR_NO_SUCH_VALUE)) return r;
+    if (r != WK_CR_SUCCESS || path[sizeof(path) - 1] || !path[0]) return WK_CR_FAILURE;
+    error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, &key);
+    if (allowOther && error == WK_ERROR_FILE_NOT_FOUND) return WK_CR_NO_SUCH_VALUE;
+    if (error != WK_ERROR_SUCCESS) return WK_CR_FAILURE;
+    r = WK_CR_FAILURE;
     error = WkPlatRegQueryValue(key, "DeviceVxDs", &type, &probe, &bytes);
     if (error == WK_ERROR_FILE_NOT_FOUND) {
         if (!loader) r = WK_CR_SUCCESS;
@@ -4923,11 +5309,15 @@ static WK_CONFIGRET readDevloaderKey(WK_DEVNODE devnode, unsigned long which, ch
             bytes = capacity;
             error = WkPlatRegQueryValue(key, "DevLoader", &type, loader, &bytes);
             if (error == WK_ERROR_FILE_NOT_FOUND) r = WK_CR_NO_SUCH_VALUE;
-            else if (error == WK_ERROR_SUCCESS && type == WK_REG_SZ && bytes == capacity &&
-                    !loader[capacity - 1] && same(loader, "*WDMKIT"))
+            else if (error == WK_ERROR_SUCCESS && type == WK_REG_SZ && bytes > 1 &&
+                    bytes <= capacity && !loader[bytes - 1] && length(loader) == bytes - 1) {
+                if (same(loader, "*WDMKIT")) r = WK_CR_SUCCESS;
+                else if (allowOther) r = WK_CR_DEFAULT;
+            } else if (allowOther && (error == WK_ERROR_SUCCESS || error == WK_ERROR_MORE_DATA))
                 r = WK_CR_SUCCESS;
         }
-    }
+    } else if (allowOther && (error == WK_ERROR_SUCCESS || error == WK_ERROR_MORE_DATA))
+        r = WK_CR_SUCCESS;
     return WkPlatRegCloseKey(key) == WK_ERROR_SUCCESS ? r : WK_CR_FAILURE;
 }
 
@@ -4941,11 +5331,11 @@ static BOOLEAN selfDevloaderPremark(WK_DEVNODE devnode, unsigned long status)
     for (node = nodes; node; node = node->Next)
         if (node->Devnode == devnode && node->NativeRemoveOwed) return FALSE;
 
-    r = readDevloaderKey(devnode, WK_CM_REGISTRY_HARDWARE, loader, sizeof(loader));
+    r = readDevloaderKey(devnode, WK_CM_REGISTRY_HARDWARE, loader, sizeof(loader), FALSE);
     if (r == WK_CR_NO_SUCH_VALUE)
-        return readDevloaderKey(devnode, WK_CM_REGISTRY_SOFTWARE, loader, sizeof(loader)) == WK_CR_SUCCESS;
+        return readDevloaderKey(devnode, WK_CM_REGISTRY_SOFTWARE, loader, sizeof(loader), FALSE) == WK_CR_SUCCESS;
     return r == WK_CR_SUCCESS &&
-        readDevloaderKey(devnode, WK_CM_REGISTRY_SOFTWARE, NULL, 0) == WK_CR_SUCCESS;
+        readDevloaderKey(devnode, WK_CM_REGISTRY_SOFTWARE, NULL, 0, FALSE) == WK_CR_SUCCESS;
 }
 
 WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType)
@@ -5019,6 +5409,7 @@ registerDriver:
         if (!node->PciKnown && isWindows95()) resolvePciPath(node);
     }
     if (node->Devnode != devnode) {
+        invalidatePublication(node);
         node->Enumerator = FALSE;
         node->NativeDiscoveryAt = 0;
     }
@@ -6036,21 +6427,41 @@ static ULONG removeSubtree(WK_NODE *node, WK_DEVNODE devnode)
     return result;
 }
 
+static WK_CONFIGRET setupPublishedChild(WK_NODE *node, WK_DEVNODE devnode, ULONG generation)
+{
+    unsigned long status = 0, problem = 0;
+    WK_CONFIGRET result, observed;
+    if (!canSetUpChild(node, devnode, generation) || !childNeedsSetup(devnode, &status, &problem) ||
+        !locatesPublishedChild(node, devnode) || !publishedChild(node, devnode, generation))
+        return WK_CR_SUCCESS;
+    pnpLogNode(PNP_LOG_BOTH, node, ": child Setup_DevNode READY with status %lx problem %lx", status, problem);
+    node->ChildSetupTried = TRUE;
+    result = WkCmSetupDevNode(devnode, WK_CM_SETUP_DEVNODE_READY);
+    status = problem = 0;
+    observed = node->PublicationGeneration == generation ?
+        WkTree->GetDevNodeStatus(&status, &problem, devnode, 0) : WK_CR_INVALID_DEVNODE;
+    pnpLogNode(PNP_LOG_BOTH, node, ": child Setup_DevNode returned %lx, status query %lx status %lx problem %lx",
+        result, observed, status, problem);
+    return result;
+}
+
 static WK_CONFIGRET runNativePnp(VOID)
 {
     WK_NODE *node = nativePnp.Node;
     WK_DEVNODE devnode = nativePnp.Devnode;
     char id[sizeof(node->DeviceId)];
     WK_CONFIGRET result;
-    if (!devnode || node->Devnode != devnode ||
-        node->State != (nativePnp.Reenumerate ? NODE_STARTED : NODE_REMOVED))
-        return WK_CR_INVALID_DEVNODE;
-    if (!nativePnp.Reenumerate && nodeOfDevnode(devnode)) return WK_CR_INVALID_DEVNODE;
+    if (!devnode || node->Devnode != devnode) return WK_CR_INVALID_DEVNODE;
+    if (nativePnp.Operation == NATIVE_CHILD_SETUP)
+        return setupPublishedChild(node, devnode, nativePnp.PublicationGeneration);
+    if (nativePnp.Operation == NATIVE_REENUMERATE) {
+        if (node->State != NODE_STARTED) return WK_CR_INVALID_DEVNODE;
+    } else if (node->State != NODE_REMOVED || nodeOfDevnode(devnode)) return WK_CR_INVALID_DEVNODE;
     result = WkTree->GetDeviceID(devnode, id, sizeof(id), 0);
     if (result != WK_CR_SUCCESS) return result;
     id[sizeof(id) - 1] = 0;
     if (!same(id, node->DeviceId)) return WK_CR_INVALID_DEVNODE;
-    if (nativePnp.Reenumerate) {
+    if (nativePnp.Operation == NATIVE_REENUMERATE) {
         if (!node->Enumerator || nativeDescendantOwed(node)) return WK_CR_FAILURE;
         if (node->NativeEnumPublicationOnly && !childPublicationPending(node)) return WK_CR_SUCCESS;
         return reenumerateNode(node);
@@ -6070,10 +6481,10 @@ VOID __cdecl WkPnpAppyRemove(unsigned long refData)
     } else if (refData == NATIVE_APPY_REF && nativePnp.State == NATIVE_QUEUED) {
         WK_CONFIGRET result = WK_CR_FAILURE;
         BOOLEAN ready = !shutdownBegun && !WkSchedInPass() && !servingAny && !telling && !mediaScanning;
-        if (nativePnp.Media) plog("MEDIA: appy callback entered, %s", ready ? "ready" : "deferred");
+        if (nativePnp.Operation == NATIVE_MEDIA) plog("MEDIA: appy callback entered, %s", ready ? "ready" : "deferred");
         if (ready) {
             nativePnp.State = NATIVE_RUNNING;
-            result = nativePnp.Media ? mediaAppy() : runNativePnp();
+            result = nativePnp.Operation == NATIVE_MEDIA ? mediaAppy() : runNativePnp();
         }
         finishNativePnp(result);
     }
@@ -6138,6 +6549,7 @@ NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
          * the devnodes CONFIGMG let go forgotten first. */
         for (other = nodes; other; other = other->Next)
             if ((other->State != NODE_REMOVED || other->NativeRemoveOwed) && within(other, node)) {
+                invalidatePublication(other);
                 other->Devnode = 0;
                 other->NativeRemoveOwed = FALSE;
             }

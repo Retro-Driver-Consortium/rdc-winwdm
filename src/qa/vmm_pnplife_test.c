@@ -117,12 +117,13 @@ typedef struct {
     WK_CMENUMHANDLER Enumerator;
     WK_DEVNODE Parent;
     int Removed;
-    char HardwareId[200];
+    char HardwareId[200], Description[64];
     unsigned long Status, Problem;
     const char *DevLoader[2];
     unsigned long DevLoaderType[2], DeviceVxDsType[2];
     int PremarkRegistry, LoaderReadFails, DeviceVxDsReadFails, StatusReadFails;
     int DriverRefReadFails, DriverRefUnwritten, RegisterFails, NoNtDriver;
+    WK_CONFIGRET NtDriverError;
     int EnumeratorRefused, WithholdStartEnum;
     unsigned Registrations, DriverRefReads;
     unsigned long OtherDriverRef;
@@ -132,6 +133,25 @@ typedef struct {
 
 static DEVNODE_ *dn(WK_DEVNODE handle);
 static int inAppy;
+enum { CHILD_PROPS_READY = 1, CHILD_PROPS_HEALTHY, CHILD_PROPS_UNCONFIGURED,
+    CHILD_PROPS_REMOVED, CHILD_PROPS_HOSTED, CHILD_PROPS_LOCAL,
+    CHILD_PROPS_SHUTDOWN_QUEUE, CHILD_PROPS_SHUTDOWN_APPY, CHILD_PROPS_PRESERVE, CHILD_PROPS_OWNED,
+    CHILD_PROPS_READ_FAILURE, CHILD_PROPS_WDMKIT, CHILD_PROPS_IOS, CHILD_PROPS_VXDS,
+    CHILD_PROPS_REFUSED, CHILD_PROPS_DEFERRED, CHILD_PROPS_EXHAUSTED, CHILD_PROPS_SETUP_FAILED,
+    CHILD_PROPS_DELETED, CHILD_PROPS_GONE, CHILD_PROPS_REUSED, CHILD_PROPS_PENDING_GONE,
+    CHILD_PROPS_PENDING_REUSED, CHILD_PROPS_PENDING_BOUND,
+    CHILD_PROPS_APPY_BOUND, CHILD_PROPS_APPY_READ_FAILURE, CHILD_PROPS_APPY_WDMKIT,
+    CHILD_PROPS_SYNC_BUSY, CHILD_PROPS_WRITE_RETRY, CHILD_PROPS_SAME_ID, CHILD_PROPS_MEDIA_FIRST,
+    CHILD_PROPS_OTHER_LOADER, CHILD_PROPS_NO_LOADER, CHILD_PROPS_DISABLED, CHILD_PROPS_98ME,
+    CHILD_PROPS_PUBLISHING, CHILD_PROPS_WRITE_EXHAUSTED, CHILD_PROPS_UNLOCATABLE,
+    CHILD_PROPS_PUBLICATION_READ_FAILURE, CHILD_PROPS_RETRY_BOUND, CHILD_PROPS_RETRY_NO_TEXT,
+    CHILD_PROPS_NO_SOFTWARE_KEY };
+static int childPropertyCase, childReadyCalls, childLiveText, childLiveCaps;
+static DEVNODE_ *queriedChild;
+static PIRP heldChildCaps;
+static int refuseChildDescription;
+static WK_DEVNODE unlocatableChild;
+static WK_DEVNODE publishingParent;
 static unsigned long cmVersion = 0x0400;
 static ULONG cmServiceCount = 0x5B;
 static unsigned problemCalls;
@@ -733,6 +753,10 @@ NTSTATUS WkRegOpenAnsi(WK_HKEY root, PCSTR subkey, BOOLEAN create, ACCESS_MASK a
         }
         return STATUS_OBJECT_NAME_NOT_FOUND;
     }
+    if (childPropertyCase && !strcmp(subkey, "ModelChildHardware")) {
+        *handle = (HANDLE)(ULONG_PTR)1;
+        return STATUS_SUCCESS;
+    }
     if (!strncmp(subkey, legacy, sizeof(legacy) - 1)) return STATUS_OBJECT_NAME_NOT_FOUND;
     return STATUS_NOT_IMPLEMENTED;
 }
@@ -921,7 +945,10 @@ WK_CONFIGRET WkCmLocateDevNode(WK_DEVNODE *devnode, const char *id, unsigned lon
     int i;
     (void)flags;
     for (i = 0; i < devnodeCount; ++i)
-        if (!devnodes[i].Removed && !strcmp(devnodes[i].Id, id)) { *devnode = (WK_DEVNODE)(i + 1); return WK_CR_SUCCESS; }
+        if ((WK_DEVNODE)(i + 1) != unlocatableChild && !devnodes[i].Removed && !strcmp(devnodes[i].Id, id)) {
+            *devnode = (WK_DEVNODE)(i + 1);
+            return WK_CR_SUCCESS;
+        }
     return 0x0D;
 }
 WK_CONFIGRET WkCmGetParent(WK_DEVNODE *parent, WK_DEVNODE child, unsigned long flags)
@@ -1022,6 +1049,16 @@ WK_CONFIGRET WkCmCreateDevNode(WK_DEVNODE *devnode, const char *id, WK_DEVNODE p
         recycleDevnode = 0;
     } else *devnode = newDevnode(id, parent);
     if (mediaTest && isMediaId(id)) mediaReadAtCreate(dn(*devnode), flags);
+    if (childPropertyCase && parent == publishingParent) {
+        DEVNODE_ *d = dn(*devnode);
+        d->NoNtDriver = childPropertyCase != CHILD_PROPS_HOSTED;
+        if (childPropertyCase == CHILD_PROPS_PUBLICATION_READ_FAILURE) d->NtDriverError = WK_CR_FAILURE;
+        d->Status = WK_DN_HAS_PROBLEM;
+        d->Problem = WK_CM_PROB_FAILED_START;
+        if (childPropertyCase == CHILD_PROPS_WDMKIT) d->DevLoader[WK_CM_REGISTRY_SOFTWARE] = "*WDMKIT";
+        if (childPropertyCase == CHILD_PROPS_IOS) d->DevLoader[WK_CM_REGISTRY_SOFTWARE] = "*IOS";
+        if (childPropertyCase == CHILD_PROPS_VXDS) d->DeviceVxDsType[WK_CM_REGISTRY_SOFTWARE] = 1;
+    }
     return WK_CR_SUCCESS;
 }
 static int subtreesRemoved, terminations;
@@ -1235,7 +1272,11 @@ WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const
     CHECK(!mediaDriverCallback);
     (void)subkey; (void)type;
     if (!strcmp(name, "NTMPDriver")) {
-        if (d && d->NoNtDriver) return WK_CR_NO_SUCH_VALUE;
+        if (d && d->NtDriverError) return d->NtDriverError;
+        if (childPropertyCase == CHILD_PROPS_NO_SOFTWARE_KEY && d && d->Parent == publishingParent)
+            return WK_CR_NO_REGISTRY_HANDLE;
+        if (d && (d->NoNtDriver || (childPropertyCase == CHILD_PROPS_LOCAL && d->Parent)))
+            return WK_CR_NO_SUCH_VALUE;
         strncpy(buffer, driverFile, *length);
         *length = (unsigned long)strlen(driverFile) + 1;
         return WK_CR_SUCCESS;
@@ -1287,6 +1328,12 @@ WK_CONFIGRET WkCmWriteRegistryValue(WK_DEVNODE devnode, const char *subkey, cons
     }
     if (!strcmp(name, "HardwareID") && dn(devnode))
         strncpy(dn(devnode)->HardwareId, buffer, sizeof(dn(devnode)->HardwareId) - 1);
+    if (!strcmp(name, "DeviceDesc") && refuseChildDescription) {
+        --refuseChildDescription;
+        return WK_CR_FAILURE;
+    }
+    if (!strcmp(name, "DeviceDesc") && dn(devnode))
+        strncpy(dn(devnode)->Description, buffer, sizeof(dn(devnode)->Description) - 1);
     if (!strcmp(name, "HardwareID") && publishChildProbe) publishChildProbe(devnode);
     return WK_CR_SUCCESS;
 }
@@ -1295,9 +1342,15 @@ WK_CONFIGRET WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *buf
 {
     DEVNODE_ *d = dn(devnode);
     (void)subkey;
-    if (devnode == deferredNode) return WK_CR_NO_REGISTRY_HANDLE;
+    if (childPropertyCase && d && d->Parent && flags == WK_CM_REGISTRY_HARDWARE) {
+        strncpy(buffer, "ModelChildHardware", length);
+        return WK_CR_SUCCESS;
+    }
+    if (devnode == deferredNode || (childPropertyCase == CHILD_PROPS_NO_SOFTWARE_KEY &&
+        d && d->Parent == publishingParent && flags == WK_CM_REGISTRY_SOFTWARE))
+        return WK_CR_NO_REGISTRY_HANDLE;
     if (nodeKeyError) return nodeKeyError;
-    if (d && d->PremarkRegistry) {
+    if (d && (d->PremarkRegistry || (childPropertyCase && d->Parent))) {
         snprintf(buffer, length, "Premark\\%lu\\%lu", (unsigned long)devnode, flags);
         return WK_CR_SUCCESS;
     }
@@ -1358,6 +1411,14 @@ WK_CONFIGRET WK_CDECL WkMediaRegisterDriver(WK_DEVNODE child, unsigned long ref)
 WK_CONFIGRET WK_CDECL WkCmSetupDevNode(WK_DEVNODE child, unsigned long flags)
 {
     DEVNODE_ *d = dn(child);
+    if (childPropertyCase && d && !isMediaId(d->Id)) {
+        CHECK(inAppy && flags == WK_CM_SETUP_DEVNODE_READY && !d->Removed && !d->Handler);
+        ++childReadyCalls;
+        if (childPropertyCase == CHILD_PROPS_SETUP_FAILED) return WK_CR_FAILURE;
+        d->Status = (d->Status & ~WK_DN_HAS_PROBLEM) | WK_DN_STARTED;
+        d->Problem = WK_CM_PROB_NONE;
+        return WK_CR_SUCCESS;
+    }
     CHECK(inAppy && flags == 0 && d && d->MediaClass && d->MediaLink[0]);
     if (mediaSetupFail) return WK_CR_FAILURE;
     /* CONFIGMG loads the staged DevLoader before its directed call. */
@@ -1511,7 +1572,24 @@ static PDEVICE_OBJECT makeChild(PDEVICE_OBJECT fdo)
     return pdo;
 }
 
+static VOID NTAPI finishChildCaps(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)a1; (void)a2;
+    if (childPropertyCase == CHILD_PROPS_PENDING_GONE) queriedChild->Removed = 1;
+    if (childPropertyCase == CHILD_PROPS_PENDING_REUSED) strcpy(queriedChild->Id, "MODEL\\OTHER");
+    if (childPropertyCase == CHILD_PROPS_PENDING_BOUND) queriedChild->NoNtDriver = 0;
+    complete(context, STATUS_SUCCESS, 0);
+}
+
 static VOID NTAPI startLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2);
+
+static BOOLEAN childHardwareKeyLive(PDEVICE_OBJECT pdo)
+{
+    NTSTATUS (NTAPI *open)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE) =
+        (NTSTATUS (NTAPI *)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE))WkLoaderLookupTest("IoOpenDeviceRegistryKey");
+    HANDLE key;
+    return open && NT_SUCCESS(open(pdo, PLUGPLAY_REGKEY_DEVICE, 0, &key));
+}
 
 static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
 {
@@ -1533,6 +1611,20 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
             }
         }
         case IRP_MN_QUERY_DEVICE_TEXT:
+            if (childPropertyCase) {
+                BOOLEAN live = childHardwareKeyLive(device);
+                if (live) ++childLiveText;
+                if (live && childPropertyCase == CHILD_PROPS_RETRY_NO_TEXT && childLiveText > 1)
+                    return complete(irp, STATUS_NOT_SUPPORTED, 0);
+                if (live && childPropertyCase != CHILD_PROPS_PRESERVE)
+                    return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy("Model serial port", 0));
+                if ((childPropertyCase != CHILD_PROPS_PRESERVE && childPropertyCase != CHILD_PROPS_HEALTHY &&
+                    childPropertyCase != CHILD_PROPS_WRITE_RETRY && childPropertyCase != CHILD_PROPS_PUBLISHING &&
+                    childPropertyCase != CHILD_PROPS_WRITE_EXHAUSTED &&
+                    childPropertyCase != CHILD_PROPS_RETRY_BOUND &&
+                    childPropertyCase != CHILD_PROPS_RETRY_NO_TEXT) || live)
+                    return complete(irp, STATUS_NOT_SUPPORTED, 0);
+            }
             return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy("Model child", 0));
         case IRP_MN_REMOVE_DEVICE:
             complete(irp, STATUS_SUCCESS, 0);
@@ -1542,6 +1634,26 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
             /* A USB-like child: removable and safe to pull (design record
              * 0034); or a stack that refuses the query. */
             PDEVICE_CAPABILITIES c = stack->Parameters.DeviceCapabilities.Capabilities;
+            if (childPropertyCase) {
+                BOOLEAN live = childHardwareKeyLive(device);
+                if (live) ++childLiveCaps;
+                if (live == (childPropertyCase == CHILD_PROPS_PRESERVE))
+                    return complete(irp, STATUS_NOT_SUPPORTED, 0);
+                c->Address = 7;
+                if (live && childPropertyCase == CHILD_PROPS_SYNC_BUSY) {
+                    IoMarkIrpPending(irp);
+                    heldChildCaps = irp;
+                    return STATUS_PENDING;
+                }
+                if (live && childPropertyCase >= CHILD_PROPS_PENDING_GONE &&
+                    childPropertyCase <= CHILD_PROPS_PENDING_BOUND) {
+                    static KDPC finishCaps;
+                    IoMarkIrpPending(irp);
+                    WvKeInitializeDpc(&finishCaps, finishChildCaps, irp);
+                    WvKeInsertQueueDpc(&finishCaps, NULL, NULL);
+                    return STATUS_PENDING;
+                }
+            }
             if (childCapsFail) return complete(irp, STATUS_NOT_SUPPORTED, 0);
             c->Removable = 1;
             c->SurpriseRemovalOK = 1;
@@ -3518,7 +3630,6 @@ static WK_CONFIGRET startHostedChildDuringRegistration(WK_DEVNODE child)
     return WK_CR_SUCCESS;
 }
 
-static WK_DEVNODE publishingParent;
 static PDEVICE_OBJECT publishingFdo;
 static WK_CONFIGRET startDuringRegistration(WK_DEVNODE parent)
 {
@@ -3632,6 +3743,322 @@ static void deliverQueuedEnum(void)
     CHECK(dn(parent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, parent, 0) == WK_CR_SUCCESS);
 }
 
+static VOID NTAPI deferChildSetup(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)context; (void)a1; (void)a2;
+    CHECK(WkSchedInPass());
+    deliverAppy();
+}
+
+static void childPropertiesAfterPublication(void)
+{
+    NTSTATUS (NTAPI *property)(PDEVICE_OBJECT, DEVICE_REGISTRY_PROPERTY, ULONG, PVOID, PULONG) =
+        (NTSTATUS (NTAPI *)(PDEVICE_OBJECT, DEVICE_REGISTRY_PROPERTY, ULONG, PVOID, PULONG))
+            WkLoaderLookupTest("IoGetDeviceProperty");
+    WK_TREE local = WkTreeCm95;
+    WK_DEVNODE child;
+    DEVNODE_ *d;
+    WCHAR description[32];
+    ULONG address, bytes;
+    NTSTATUS initialDescription = STATUS_SUCCESS;
+    PDEVICE_OBJECT pdo;
+    int writeExhausted = childPropertyCase == CHILD_PROPS_WRITE_EXHAUSTED;
+    int publishing = childPropertyCase == CHILD_PROPS_PUBLISHING;
+    int retryBound = childPropertyCase == CHILD_PROPS_RETRY_BOUND;
+    int retryNoText = childPropertyCase == CHILD_PROPS_RETRY_NO_TEXT;
+    int writeRetry = childPropertyCase == CHILD_PROPS_WRITE_RETRY || publishing || retryBound || retryNoText;
+    int initialText = childPropertyCase == CHILD_PROPS_PRESERVE || childPropertyCase == CHILD_PROPS_HEALTHY ||
+        writeRetry || writeExhausted;
+    const char *expected = childPropertyCase == CHILD_PROPS_PRESERVE || writeExhausted || retryNoText ?
+        "Model child" : "Model serial port";
+    unsigned i;
+    int attempts = appyAttempts;
+    int pending = childPropertyCase >= CHILD_PROPS_PENDING_GONE && childPropertyCase <= CHILD_PROPS_PENDING_BOUND;
+    int skipped = childPropertyCase == CHILD_PROPS_HOSTED || childPropertyCase == CHILD_PROPS_OWNED ||
+        childPropertyCase == CHILD_PROPS_READ_FAILURE || childPropertyCase == CHILD_PROPS_WDMKIT ||
+        childPropertyCase == CHILD_PROPS_VXDS || childPropertyCase == CHILD_PROPS_IOS ||
+        childPropertyCase == CHILD_PROPS_98ME ||
+        (childPropertyCase >= CHILD_PROPS_DELETED && childPropertyCase <= CHILD_PROPS_PENDING_BOUND);
+
+    if (childPropertyCase == CHILD_PROPS_LOCAL) {
+        int first = fdoCount;
+        local.CallAtAppyTime = NULL;
+        WkTree = &local;
+        publishingParent = newDevnode("ROOT\\CHILDPROPS", 0);
+        CHECK(WkPnpNewDevnode(publishingParent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+        CHECK(config_(publishingParent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+        drain();
+        publishingFdo = fdos[first];
+    } else {
+        if (childPropertyCase == CHILD_PROPS_98ME) vmmVersion = cmVersion = 0x040A;
+        queuePublication();
+        deliverAppy();
+        attempts = appyAttempts;
+    }
+    child = childOf(publishingParent);
+    CHECK(child && property && publishingFdo && ext(publishingFdo)->Child);
+    if (!child || !property || !publishingFdo || !ext(publishingFdo)->Child) return;
+    pdo = ext(publishingFdo)->Child;
+    d = dn(child);
+    if (childPropertyCase == CHILD_PROPS_LOCAL) {
+        CHECK(ext(pdo)->Counts[IRP_MN_QUERY_DEVICE_TEXT] == 1);
+        CHECK(ext(pdo)->Counts[IRP_MN_QUERY_CAPABILITIES] == 1);
+        CHECK(childLiveText == 0 && childLiveCaps == 0);
+        clockMs += 1500;
+        drain();
+        CHECK(childReadyCalls == 0 && appyAttempts == attempts);
+        WkTree = &WkTreeCm95;
+        return;
+    }
+    CHECK(ext(pdo)->Counts[IRP_MN_QUERY_DEVICE_TEXT] == 1 && childLiveText == 0 && childLiveCaps == 0);
+    CHECK(!strcmp(d->Description, initialText ? "Model child" : ""));
+    if (childPropertyCase == CHILD_PROPS_HOSTED || childPropertyCase == CHILD_PROPS_WDMKIT ||
+        childPropertyCase == CHILD_PROPS_IOS || childPropertyCase == CHILD_PROPS_VXDS ||
+        childPropertyCase == CHILD_PROPS_98ME)
+        CHECK(config_(publishingParent, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+    if (childPropertyCase == CHILD_PROPS_READ_FAILURE) d->NtDriverError = WK_CR_FAILURE;
+    if (childPropertyCase == CHILD_PROPS_PUBLICATION_READ_FAILURE) d->NtDriverError = WK_CR_SUCCESS;
+    if (!d->DevLoader[WK_CM_REGISTRY_SOFTWARE] && childPropertyCase != CHILD_PROPS_NO_LOADER &&
+        childPropertyCase != CHILD_PROPS_NO_SOFTWARE_KEY)
+        d->DevLoader[WK_CM_REGISTRY_SOFTWARE] = "*VcOmM";
+    if (childPropertyCase == CHILD_PROPS_OTHER_LOADER) d->DevLoader[WK_CM_REGISTRY_SOFTWARE] = "*OTHER";
+    if (childPropertyCase == CHILD_PROPS_OWNED) {
+        d->NoNtDriver = FALSE;
+        CHECK(WkPnpNewDevnode(child, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS && d->Handler);
+        d->NoNtDriver = TRUE;
+    }
+    if (skipped && childPropertyCase != CHILD_PROPS_DELETED) {
+        initialDescription = property(pdo, DevicePropertyDeviceDescription, sizeof(description), description, &bytes);
+        CHECK(!NT_SUCCESS(initialDescription));
+    }
+    if (childPropertyCase == CHILD_PROPS_DELETED) WkIoExtra(pdo)->Deleted = TRUE;
+    if (childPropertyCase == CHILD_PROPS_GONE) d->Removed = 1;
+    if (childPropertyCase == CHILD_PROPS_REUSED) strcpy(d->Id, "MODEL\\OTHER");
+    queriedChild = d;
+    if (childPropertyCase == CHILD_PROPS_HEALTHY) d->Status &= ~WK_DN_HAS_PROBLEM;
+    if (childPropertyCase == CHILD_PROPS_UNCONFIGURED) d->Problem = WK_CM_PROB_NOT_CONFIGURED;
+    if (childPropertyCase == CHILD_PROPS_DISABLED) d->Problem = WK_CM_PROB_DISABLED;
+    if (childPropertyCase == CHILD_PROPS_SHUTDOWN_QUEUE) {
+        WkPnpTestBeginShutdown();
+        drain();
+        CHECK(childLiveText == 0 && childLiveCaps == 0 && childReadyCalls == 0);
+        CHECK(strstr(debugText, "cancelled by the shutdown") != NULL);
+        return;
+    }
+
+    if (childPropertyCase == CHILD_PROPS_SYNC_BUSY) {
+        CHECK(config_(publishingParent, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_REMOVE_VETOED);
+        CHECK(childLiveText == 0 && childLiveCaps == 0 && !heldChildCaps);
+        WkSchedPass();
+        CHECK(heldChildCaps && childLiveText == 1 && childLiveCaps == 1);
+        CHECK(config_(publishingParent, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_REMOVE_VETOED);
+        if (heldChildCaps) {
+            complete(heldChildCaps, STATUS_SUCCESS, 0);
+            heldChildCaps = NULL;
+        }
+    }
+    if (writeRetry || writeExhausted) refuseChildDescription = writeExhausted ? 3 : 1;
+    if (publishing) WkPnpTestSetPublishingChildren(publishingParent, 1);
+    drain();
+    CHECK(childLiveText == (!skipped || pending) && childLiveCaps == (!skipped || pending));
+    if (writeRetry || writeExhausted) {
+        const char *old = "Model child";
+        CHECK(refuseChildDescription == (writeExhausted ? 2 : 0) && !strcmp(d->Description, old));
+        CHECK(property(pdo, DevicePropertyDeviceDescription, sizeof(description), description, &bytes) ==
+            STATUS_SUCCESS);
+        CHECK(bytes == (strlen(old) + 1) * sizeof(WCHAR));
+        for (i = 0; i <= strlen(old); ++i) CHECK(description[i] == (WCHAR)old[i]);
+        CHECK(property(pdo, DevicePropertyAddress, sizeof(address), &address, &bytes) ==
+            STATUS_INVALID_DEVICE_REQUEST);
+        clockMs += 300;
+        if (publishing) {
+            drain();
+            CHECK(childLiveText == 1 && childLiveCaps == 1 && childReadyCalls == 0 && appyAttempts == attempts);
+            WkPnpTestSetPublishingChildren(publishingParent, 0);
+            clockMs += 300;
+        }
+        if (retryBound) {
+            d->NoNtDriver = FALSE;
+            /* Run the due scan before the worker can consume a queued request. */
+            WkPnpTestServeNativeScan();
+            CHECK(config_(publishingParent, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_SUCCESS);
+            clockMs += 1500;
+            drain();
+            CHECK(childLiveText == 1 && childLiveCaps == 1 && childReadyCalls == 0 && appyAttempts == attempts);
+            return;
+        }
+        drain();
+        CHECK(childLiveText == 2 && childLiveCaps == (retryNoText ? 1 : 2));
+        if (retryNoText) {
+            clockMs += 300;
+            drain();
+            CHECK(childLiveText == 3 && childLiveCaps == 2);
+        }
+        if (writeExhausted) {
+            clockMs += 300;
+            drain();
+            CHECK(childLiveText == 3 && childLiveCaps == 3 && !refuseChildDescription);
+        }
+    }
+    CHECK(ext(pdo)->Counts[IRP_MN_QUERY_DEVICE_TEXT] == 1 + childLiveText);
+    CHECK(ext(pdo)->Counts[IRP_MN_QUERY_CAPABILITIES] == 1 + childLiveCaps);
+    CHECK(childReadyCalls == 0 && appyAttempts == attempts);
+    if (skipped) {
+        CHECK(!d->Description[0]);
+        if (childPropertyCase != CHILD_PROPS_DELETED) {
+            CHECK(property(pdo, DevicePropertyDeviceDescription, sizeof(description), description, &bytes) ==
+                initialDescription);
+            CHECK(property(pdo, DevicePropertyAddress, sizeof(address), &address, &bytes) ==
+                STATUS_INVALID_DEVICE_REQUEST);
+        }
+        clockMs += 1500;
+        drain();
+        CHECK(childReadyCalls == 0 && appyAttempts == attempts);
+        return;
+    }
+    CHECK(!strcmp(d->Description, expected));
+    CHECK(property(pdo, DevicePropertyDeviceDescription, sizeof(description), description, &bytes) == STATUS_SUCCESS);
+    CHECK(bytes == (strlen(expected) + 1) * sizeof(WCHAR));
+    for (i = 0; i <= strlen(expected); ++i) CHECK(description[i] == (WCHAR)expected[i]);
+    CHECK(property(pdo, DevicePropertyAddress, sizeof(address), &address, &bytes) == STATUS_SUCCESS && address == 7);
+
+    if (childPropertyCase == CHILD_PROPS_MEDIA_FIRST) {
+        WK_HKEY settings;
+        ULONG enabled = 1;
+        mediaTest = TRUE;
+        CHECK(WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, MEDIA_TEST_ROOT, &settings) == WK_ERROR_SUCCESS);
+        CHECK(WkPlatRegSetValue(settings, "Enabled", 4, &enabled, sizeof(enabled)) == WK_ERROR_SUCCESS);
+        clockMs += 1010;
+        WkSchedPass();
+        WkPnpSubmitNative();
+        CHECK(appyCount == 1 && strstr(debugText, "queued for journal recovery"));
+        deliverAppy();
+        CHECK(childReadyCalls == 0);
+        drain();
+        CHECK(childReadyCalls == 1);
+        return;
+    }
+    if (publishing) {
+        WkPnpTestSetPublishingChildren(publishingParent, 1);
+        clockMs += 300;
+        drain();
+        CHECK(childLiveText == 2 && childLiveCaps == 2 && childReadyCalls == 0 && appyAttempts == attempts);
+        WkPnpTestSetPublishingChildren(publishingParent, 0);
+    }
+    appyRefuse = childPropertyCase == CHILD_PROPS_REFUSED || childPropertyCase == CHILD_PROPS_EXHAUSTED;
+    clockMs += 300;
+    WkSchedPass();
+    WkPnpSubmitNative();
+    if (childPropertyCase == CHILD_PROPS_SAME_ID) {
+        WK_DEVNODE reused = 0;
+        char id[sizeof(d->Id)];
+        int previousAdoptions = alreadyDevnodes;
+        EXT *bus = ext(publishingFdo);
+        CHECK(appyCount == 1);
+        strcpy(id, d->Id);
+        d->Removed = 1;
+        recycleDevnode = child;
+        CHECK(WkCmCreateDevNode(&reused, id, publishingParent, 0) == WK_CR_SUCCESS && reused == child);
+        d->NoNtDriver = TRUE;
+        d->DevLoader[WK_CM_REGISTRY_SOFTWARE] = "*vcomm";
+        d->Status = WK_DN_HAS_PROBLEM;
+        d->Problem = WK_CM_PROB_FAILED_START;
+        bus->Twin = makeChild(publishingFdo);
+        ext(bus->Twin)->Instance = ext(pdo)->Instance;
+        bus->Child = pdo;
+        CHECK(dn(publishingParent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, publishingParent, 0) == WK_CR_SUCCESS);
+        CHECK(alreadyDevnodes == previousAdoptions + 1 && childOf(publishingParent) == child &&
+            !strcmp(d->Id, id));
+        deliverAppy();
+        CHECK(childReadyCalls == 0);
+        drain();
+        clockMs += 300;
+        drain();
+        CHECK(childReadyCalls == 1 && ext(pdo)->Counts[IRP_MN_QUERY_DEVICE_TEXT] == 2 &&
+            ext(bus->Twin)->Counts[IRP_MN_QUERY_DEVICE_TEXT] == 2);
+        return;
+    }
+    if (childPropertyCase >= CHILD_PROPS_APPY_BOUND && childPropertyCase <= CHILD_PROPS_APPY_WDMKIT) {
+        CHECK(appyCount == 1);
+        if (childPropertyCase == CHILD_PROPS_APPY_BOUND) d->NoNtDriver = 0;
+        if (childPropertyCase == CHILD_PROPS_APPY_READ_FAILURE) d->NtDriverError = WK_CR_FAILURE;
+        if (childPropertyCase == CHILD_PROPS_APPY_WDMKIT) d->DevLoader[WK_CM_REGISTRY_SOFTWARE] = "*WDMKIT";
+        drain();
+        clockMs += 1500;
+        drain();
+        CHECK(childReadyCalls == 0 && appyAttempts == attempts + 1);
+        return;
+    }
+    if (childPropertyCase == CHILD_PROPS_UNLOCATABLE) {
+        CHECK(appyCount == 1);
+        unlocatableChild = child;
+        drain();
+        CHECK(childReadyCalls == 0 && appyAttempts == attempts + 1);
+        return;
+    }
+    if (childPropertyCase == CHILD_PROPS_DEFERRED) {
+        KDPC dpc;
+        CHECK(appyCount == 1);
+        WvKeInitializeDpc(&dpc, deferChildSetup, NULL);
+        WvKeInsertQueueDpc(&dpc, NULL, NULL);
+        WkSchedPass();
+    }
+    if (childPropertyCase >= CHILD_PROPS_REFUSED && childPropertyCase <= CHILD_PROPS_EXHAUSTED) {
+        int exhausted = childPropertyCase == CHILD_PROPS_EXHAUSTED;
+        CHECK(!appyCount && !childReadyCalls && appyAttempts == attempts + 1);
+        appyRefuse = exhausted;
+        drain();
+        CHECK(appyAttempts == attempts + 1);
+        for (i = 0; i < 5; ++i) {
+            clockMs += 300;
+            drain();
+        }
+        appyRefuse = 0;
+        CHECK(childReadyCalls == !exhausted && appyAttempts == attempts + (exhausted ? 4 : 2));
+        return;
+    }
+    if (childPropertyCase == CHILD_PROPS_REMOVED || childPropertyCase == CHILD_PROPS_SHUTDOWN_APPY) {
+        CHECK(appyCount == 1);
+        if (childPropertyCase == CHILD_PROPS_REMOVED) {
+            ext(publishingFdo)->ChildPresent = 0;
+            WkPnpInvalidateRelations(ext(publishingFdo)->Lower, BusRelations);
+            WkSchedPass();
+            CHECK(ext(pdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1);
+        } else WkPnpTestBeginShutdown();
+        drain();
+        CHECK(childReadyCalls == 0);
+        if (childPropertyCase == CHILD_PROPS_REMOVED) CHECK(d->Removed);
+    } else {
+        int ready = childPropertyCase == CHILD_PROPS_READY || childPropertyCase == CHILD_PROPS_PRESERVE ||
+            childPropertyCase == CHILD_PROPS_SETUP_FAILED || childPropertyCase == CHILD_PROPS_SYNC_BUSY ||
+            writeRetry || writeExhausted || childPropertyCase == CHILD_PROPS_PUBLICATION_READ_FAILURE;
+        drain();
+        CHECK(childReadyCalls == ready);
+        if (childPropertyCase == CHILD_PROPS_HEALTHY) {
+            const char *followup;
+            CHECK(strstr(debugText, "child software DevLoader ReadRegistryValue") != NULL);
+            CHECK(strstr(debugText, "skipped: no problem") != NULL);
+            CHECK(strstr(debugText, "child publication follow-up") == NULL);
+            clockMs += 3000;
+            drain();
+            clockMs += 3000;
+            drain();
+            followup = strstr(debugText, "child publication follow-up");
+            CHECK(followup && !strstr(followup + 1, "child publication follow-up"));
+            CHECK(childReadyCalls == 0 && appyAttempts == attempts);
+        }
+        if (ready && !writeRetry && !writeExhausted) {
+            d->Status = WK_DN_HAS_PROBLEM;
+            d->Problem = WK_CM_PROB_FAILED_START;
+            CHECK(dn(publishingParent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, publishingParent, 0) == WK_CR_SUCCESS);
+            clockMs += 300;
+            drain();
+            CHECK(childOf(publishingParent) == child && childReadyCalls == 1 && childLiveText == 1 && childLiveCaps == 1);
+        }
+    }
+    WkTree = &WkTreeCm95;
+}
+
 static void publicationLateRelations(void)
 {
     int enums;
@@ -3735,6 +4162,10 @@ static void publicationEnumeratorRefused(void)
     CHECK(fdoCount == fdosBefore + 1);
     clockMs += 400;
     drain();
+    if (fdoCount != fdosBefore + 1 || !fdos[fdosBefore] || fdoGone[fdosBefore]) {
+        CHECK(!"leaf FDO unavailable after drain");
+        return;
+    }
     CHECK(ext(fdos[fdosBefore])->Counts[IRP_MN_START_DEVICE] == 1);
     CHECK(!childOf(leaf) && reenumerations == enums && !appyCount);
 }
@@ -6104,6 +6535,13 @@ static WK_DEVNODE mediaChildOf(WK_DEVNODE parent)
     return 0;
 }
 
+static VOID NTAPI scanNativeThenMedia(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)context; (void)a1; (void)a2;
+    /* The native scan found no work, but still queued the media callback. */
+    CHECK(!WkPnpTestServeNativeScan());
+}
+
 static void mediaCases(void)
 {
     WK_DEVNODE root, parent, wave, other, stale;
@@ -6162,7 +6600,17 @@ static void mediaCases(void)
     mediaDirections = 1 << WK_AUDIO_WAVE_OUT;
     mediaSetupFail = mediaKeyVeto = TRUE;
     WkPnpAudioChanged();
-    mediaPass();
+    clockMs += 1010;
+    {
+        KDPC scan;
+        WvKeInitializeDpc(&scan, scanNativeThenMedia, NULL);
+        WvKeInsertQueueDpc(&scan, NULL, NULL);
+        WkSchedPass();
+    }
+    WkPnpSubmitNative();
+    CHECK(appyCount == 1);
+    deliverAppy();
+    drain();
     CHECK(!mediaChildOf(parent) && mediaQueries == 2 && mediaKeyDeletes == 3);
     mediaValue(WK_HKEY_LOCAL_MACHINE, MEDIA_TEST_ENUM "00000001", "Driver", "MEDIA\\0001");
     CHECK(mediaRegOpen(WK_HKEY_LOCAL_MACHINE, MEDIA_TEST_CLASS "0001", &key, FALSE) == WK_ERROR_SUCCESS);
@@ -6680,6 +7128,35 @@ int main(void)
     CHECK(ext(childFdoA)->Kind == CHILD_FDO && ext(childFdoA)->Counts[IRP_MN_START_DEVICE] == 1);
     CHECK(ext(ra->Child)->Counts[IRP_MN_START_DEVICE] == 1);
 
+    {
+        static const char *const cases[] = {
+            "delayed native READY and re-enumeration", "a healthy native child", "an unconfigured child",
+            "native removal before the appy callback", "a software NTMPDriver binding", "a local tree",
+            "shutdown before the property request", "shutdown before the appy callback",
+            "unanswered refresh queries preserving initial properties", "a child already claimed by WINWDM",
+            "an NTMPDriver read failure", "a *WDMKIT devloader", "an *IOS devloader", "a DeviceVxDs binding",
+            "a refused setup submission", "a deferred setup callback", "setup retries exhausted",
+            "a failed READY call", "a deleted PDO", "a missing handle", "a reused handle",
+            "a handle removed during a pending query", "a handle reused during a pending query",
+            "a binding added during a pending query", "an NTMPDriver added before appy",
+            "an NTMPDriver read failure at appy", "a *WDMKIT devloader added before appy",
+            "a pending property IRP blocks a synchronous CONFIGMG pump",
+            "a refused DeviceDesc write followed by success", "adoption of the same handle and full ID",
+            "media and child setup due in the same pass", "another foreign devloader", "an absent devloader",
+            "a disabled child", "a VMM 4.10 child", "a parent still publishing children",
+            "three refused DeviceDesc writes", "a child no longer found by LocateDevNode",
+            "a binding read that fails at publication and succeeds in the worker",
+            "an NTMPDriver installed before the delayed refresh retry",
+            "a refused DeviceDesc write followed by two unanswered text queries",
+            "an unclaimed child without a software key"
+        };
+        unsigned i;
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            childPropertyCase = (int)i + CHILD_PROPS_READY;
+            inChild(childPropertiesAfterPublication, cases[i]);
+        }
+        childPropertyCase = 0;
+    }
     inChild(publicationDuringRegistration, "with CONFIGMG waiting for the child before registration returns");
     inChild(publicationNestedRegistration, "with START during nested native registration");
     inChild(publicationLateRelations, "with BusRelations after driver registration returns");
@@ -7297,7 +7774,7 @@ int main(void)
         return 1;
     }
     printf("PASS: %d Plug and Play lifecycle checks: resident devloader ownership, start deferred to Init_Complete and one DriverEntry, "
-           "a child's devnode through the enumerator, a vetoed and an agreed stop, a restart without AddDevice, "
+           "child publication, property refresh and delayed native setup, a vetoed and an agreed stop, a restart without AddDevice, "
            "children kept on a failed relations answer, a refusal inside a pass, a vetoed removal cancelled "
            "children first, a stale relations request dropped, removal children first with the PDO's name gone, "
            "shutdown power once and no request after it, APM standby and suspend translated (queries children first, a veto and its cancel, the working state parents first, a late answer reconciled, a query past runSync\'s 10 s, Windows 98 left alone), the shutdown bounded per stack and contained where a root\'s own stack did not complete it, a request in service and one inline left out, a notification callback, an APM query at the shutdown, a pended answer, timeout withdrawal and late service, CONFIG_TEST_FAILED, "

@@ -82,6 +82,10 @@ Var NativeAddonInstalled
 Var FullDefaults
 ; Set when a component has published an error and Setup continues.
 Var SetupComponentFailed
+Var UpgradeFrom
+Var ReceiptVersion
+Var UpgradeReceiptWdm
+Var VersionPublished
 Var Wdm95MaxBefore
 Var Wdm95ApproxBefore
 Var Wdm95MaxRecord
@@ -251,7 +255,7 @@ Page custom KmdfRoutePage KmdfRouteLeave
 ; KEY_QUERY_VALUE and KEY_SET_VALUE. A failed flush fails the record write.
 !macro FlushSetupKey key failure
   StrCpy $2 5
-  System::Call 'advapi32::RegOpenKeyExA(i 0x80000002, t "${key}", i 0, i 3, *i .r3) i .r2'
+  System::Call 'advapi32::RegOpenKeyExA(i ${UPGRADE_HROOT_HANDLE}, t "${key}", i 0, i 3, *i .r3) i .r2'
   StrCpy $SetupFlushStatus $2
   StrCmp $2 0 0 ${failure}
   StrCpy $2 5
@@ -260,6 +264,9 @@ Page custom KmdfRoutePage KmdfRouteLeave
   System::Call 'advapi32::RegCloseKey(i r3)'
   StrCmp $2 0 0 ${failure}
 !macroend
+!include "setup_upgrade.nsh"
+!include "setup_upgrade95.nsh"
+
 ; Flush after cleanup on a failed install or uninstall.
 !macro FlushRegistryQuietly prefix
   Push $RegistryFlushBad
@@ -455,6 +462,13 @@ Function CheckWdm95Choice
   ${AndIf} $LevelSystem != "WIN95R2"
     Return
   ${EndIf}
+!ifdef L95
+  ${If} $Maintenance == 1
+    Call CheckUpgrade95Registration
+    IfErrors 0 +2
+      Call MaintenanceFailed
+  ${EndIf}
+!endif
   ReadINIStr $Wdm95MaxBefore "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
   ReadINIStr $Wdm95ApproxBefore "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
   ReadRegStr $Wdm95MaxRecord HKLM "${ARP}" "WdmMaxLevelValue"
@@ -843,20 +857,30 @@ FunctionEnd
 ; First-install state is kept beside the files so a missing registry hive
 ; does not make a known kit folder look like a foreign directory.
 Function ReadDesktopReceipt
+  StrCpy $ReceiptVersion ""
   StrCpy $R0 ""
   StrCpy $R1 ""
   StrCpy $R3 ""
   StrCpy $ReceiptWdmMax ""
   ClearErrors
   FileOpen $R2 "$INSTDIR\${DESKTOP_RECEIPT}" r
+  IfErrors 0 receipt_open
+  IfFileExists "$INSTDIR\${DESKTOP_RECEIPT}" done
+  ClearErrors
+  FileOpen $R2 "$INSTDIR\DESKTOP.O15" r
   IfErrors done
+  receipt_open:
   FileRead $R2 $R0
   FileRead $R2 $R1
   FileRead $R2 $R3
-  StrCmpS $R0 "${KIT_VERSION}$\r$\n" 0 invalid
+  StrCmpS $R0 "${KIT_VERSION}$\r$\n" receipt_version
+  StrCmpS $R0 "1.5$\r$\n" 0 invalid
+  receipt_version:
   StrCmpS $R1 "pending$\r$\n" valid
   StrCmpS $R1 "placed$\r$\n" 0 invalid
   valid:
+    StrCpy $ReceiptVersion $R0 -2
+    StrCpy $R0 "${KIT_VERSION}$\r$\n"
     ${If} $R3 S== "1$\r$\n"
       StrCpy $R3 1
     ${Else}
@@ -889,6 +913,44 @@ Function ReadDesktopReceipt
     ClearErrors
 FunctionEnd
 
+; The receipt is the last file to move. Keep its ownership marks across
+; repairs and avoid replacing it during repeated maintenance.
+Function PublishDesktopReceipt
+  Call ReadDesktopReceipt
+  ${If} $Maintenance == 1
+    ${If} $R3 == "1"
+      StrCpy $RecoveredHost 1
+    ${Else}
+      ReadRegStr $RecoveredHost HKLM "${ARP}" "HostService"
+    ${EndIf}
+  ${EndIf}
+  ${If} $UpgradeReceiptWdm != ""
+    StrCpy $ReceiptWdmMax $UpgradeReceiptWdm
+  ${EndIf}
+  StrCpy $UpgradeLive "$INSTDIR\${DESKTOP_RECEIPT}"
+  StrCpy $UpgradeStage "$INSTDIR\DESKTOP.N16"
+  StrCpy $UpgradeHeld "$INSTDIR\DESKTOP.O15"
+  ClearErrors
+  Delete "$UpgradeStage"
+  IfErrors failed
+  FileOpen $R2 "$UpgradeStage" w
+  IfErrors failed
+  FileWrite $R2 "${KIT_VERSION}$\r$\nplaced$\r$\n$RecoveredHost$\r$\n"
+  IfErrors close_failed
+  ${If} $ReceiptWdmMax != ""
+    FileWrite $R2 "W=$ReceiptWdmMax$\r$\n"
+    IfErrors close_failed
+  ${EndIf}
+  FileClose $R2
+  !insertmacro FlushSetupPath "$UpgradeStage" failed
+  Call UpgradePublishFile
+  Return
+  close_failed:
+    FileClose $R2
+  failed:
+    SetErrors
+FunctionEnd
+
 ; $R0 is the phase. A third line of 1 records ownership of WDMHOST.
 Function WriteDesktopReceipt
   ${If} $LevelSystem == "WIN95"
@@ -898,6 +960,7 @@ Function WriteDesktopReceipt
     StrCpy $R2 $R0
     Pop $R0
     ${If} $R2 != ""
+    ${AndIf} $ReceiptVersion == "${KIT_VERSION}"
       StrCpy $R0 "P=$R0"
       Call AppendDesktopReceipt
       Return
@@ -906,7 +969,11 @@ Function WriteDesktopReceipt
   ClearErrors
   FileOpen $R2 "$INSTDIR\${DESKTOP_RECEIPT}" w
   IfErrors failed
-  FileWrite $R2 "${KIT_VERSION}$\r$\n$R0$\r$\n$RecoveredHost$\r$\n"
+  StrCpy $R4 "${KIT_VERSION}"
+  ${If} $UpgradeFrom != ""
+    StrCpy $R4 $UpgradeFrom
+  ${EndIf}
+  FileWrite $R2 "$R4$\r$\n$R0$\r$\n$RecoveredHost$\r$\n"
   IfErrors close_failed
   FileClose $R2
   Return
@@ -1133,8 +1200,9 @@ Function NotifyRepair
 FunctionEnd
 
 !ifdef L95
-; A previous uninstall can leave an unverified legacy extraction behind.
-; Allow a fresh install only when this is the sole entry in the folder.
+; A previous uninstall can leave an unverified legacy extraction behind, and
+; v1.5's uninstaller does not know the second name an upgrade gave the
+; VxD. Allow a fresh install only when nothing else is in the folder.
 Function OnlyLegacyCngStage
   Push $1
   Push $2
@@ -1152,8 +1220,10 @@ Function OnlyLegacyCngStage
     System::Call 'kernel32::lstrcpynA(t .r2, p r4, i 260)'
     StrCmp $2 "." advance
     StrCmp $2 ".." advance
-    StrCmp $2 "RDCCNG.NEW" 0 blocked
-    System::Call 'kernel32::GetFileAttributesA(t "$INSTDIR\RDCCNG.NEW") i .r2'
+    StrCmp $2 "RDCCNG.NEW" leftover
+    StrCmp $2 "WINWDMB.386" 0 blocked
+  leftover:
+    System::Call 'kernel32::GetFileAttributesA(t "$INSTDIR\$2") i .r2'
     StrCmp $2 -1 blocked
     IntOp $2 $2 & 0x410
     StrCmp $2 0 0 blocked
@@ -1199,6 +1269,9 @@ Function CheckInstallDestination
       MessageBox MB_OK|MB_ICONSTOP "The WINWDM folder is already in use. Remove the installed kit before installing again." /SD IDOK
       Abort
       found_receipt:
+        ${If} $ReceiptVersion == "1.5"
+          StrCpy $UpgradeFrom "1.5"
+        ${EndIf}
         StrCpy $RecoveredHost $R3
       recover:
         StrCpy $RepairInstall 2
@@ -1229,10 +1302,13 @@ Function CheckInstallDestination
     StrCmp $0 "\SystemRoot\System32\drivers\WDMHOST.SYS" done
       StrCpy $RecoveredHost ""
   ${Else}
-    ReadRegStr $0 HKLM "${VXD}" "StaticVxD"
-    StrCmp $0 "" done
+    !insertmacro KitReadValue Str $0 "${VXD}" "StaticVxD" collision
+    StrCmp $2 2 done
+    StrCmp $2 0 0 collision
     StrCmp $RepairInstall "" collision
-    StrCmp $0 "$INSTDIR\WINWDM.386" 0 collision
+    StrCmp $0 "$INSTDIR\WINWDM.386" registered_vxd
+    StrCmp $0 "$INSTDIR\WINWDMB.386" 0 collision
+    registered_vxd:
     StrCpy $KeptBaseRegistration 1
   ${EndIf}
   done:
@@ -1320,19 +1396,9 @@ Section "-WINWDM base"
 !endif
   ; Before the first write: a KMDF install refuses a drive-root kit folder.
   Call KmdfCheckDestination
-  ; 98/Me maintenance puts the supplement back (Recover98Supplement)
-  ; after the installed Info lock check and Windows 7 preflight, before
-  ; any later step that can abort.
-  ${If} $Maintenance == 1
-  ${AndIf} $Wdm9x == 1
-  ${AndIf} $InstalledWdm120 == 1
-    Call Recover98Supplement
-  ${EndIf}
   Call CheckWdm95Choice
-  ${If} $Maintenance == 1
-    ; A WINWDM.386 placed by an earlier kit drops WDM 6.00 (value 2) and the
-    ; next boot would fall back to the default level; maintenance does not
-    ; replace the running VxD, so the choice is refused before any change.
+  ${If} $AdoptLegacyKit == 1
+    ; An adopted pre-maintenance kit keeps its earlier level restriction.
     ${If} $LevelSystem == "WIN95"
     ${OrIf} $LevelSystem == "WIN95R2"
       ; Checked whatever the current value: an earlier image under value 2
@@ -1346,6 +1412,42 @@ Section "-WINWDM base"
         ${EndIf}
       ${EndIf}
     ${EndIf}
+  ${EndIf}
+  ${If} $UpgradeFrom != ""
+    ${If} ${IsWinNT4}
+    ${AndIf} $RepairInstall == ""
+      StrCpy $BaseOperation "verify the installed WdmKit service"
+      ; The service manager stores this path as REG_EXPAND_SZ.
+      ReadRegStr $0 HKLM "${KITKEY}" "ImagePath"
+      StrCmp $0 "\SystemRoot\WINWDM\WINWDM.SYS" 0 maintenance_failed
+    ${EndIf}
+    Call PreflightUpgrade
+    Push "Setup: upgrading RDC WinWDM $UpgradeFrom to ${KIT_VERSION}."
+    Call AppendSetupLog
+  ${EndIf}
+  ; 98/Me maintenance puts the supplement back (Recover98Supplement) after
+  ; the checks that write nothing and before any step that can abort.
+  ${If} $Maintenance == 1
+  ${AndIf} $Wdm9x == 1
+  ${AndIf} $InstalledWdm120 == 1
+    Call Recover98Supplement
+  ${EndIf}
+  ${If} $Maintenance == 1
+  ${OrIf} $RepairInstall != ""
+    Call UpgradeUninstaller
+    IfErrors maintenance_failed
+  ${EndIf}
+!ifdef L95
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
+    ${If} $Maintenance == 1
+    ${OrIf} $KeptBaseRegistration == 1
+      Call Upgrade95Vxd
+      IfErrors maintenance_failed
+    ${EndIf}
+  ${EndIf}
+!endif
+  ${If} $Maintenance == 1
     ${If} $LevelSystem == "WIN95"
     ${OrIf} $LevelSystem == "WIN95R2"
       ReadRegDWORD $0 HKLM "${WINMM95}" "Staged"
@@ -1354,7 +1456,7 @@ Section "-WINWDM base"
         Call Winmm95Commit
         IfErrors 0 +2
           Call MaintenanceFailed
-      ${Else}
+      ${ElseIf} $AdoptLegacyKit == 1
         Call Winmm95RemoveMedia
         IfErrors 0 +2
           Call MaintenanceFailed
@@ -1369,24 +1471,8 @@ Section "-WINWDM base"
       IfErrors 0 +2
         Call MaintenanceFailed
     ${EndIf}
-    ClearErrors
-    SetOutPath "$INSTDIR"
-    IfErrors 0 +2
-      Call MaintenanceFailed
-    File "../build/HOSTCTL.EXE"
-    IfErrors 0 +2
-      Call MaintenanceFailed
-    File "../build/INFCONV.EXE"
-    IfErrors 0 +2
-      Call MaintenanceFailed
-    File "../build/INFCONVC.EXE"
-    IfErrors 0 +2
-      Call MaintenanceFailed
-    File "../build/NT3/INFO.EXE"
-    IfErrors maintenance_info_failed
-    ${IfNot} ${IsNT}
-      !insertmacro FlushSetupPath "$INSTDIR\INFO.EXE" maintenance_info_failed
-    ${EndIf}
+    Call RefreshDesktopTools
+    IfErrors maintenance_failed
     StrCpy $BaseOperation "create the Start menu items"
     ${If} ${IsNT}
       SetShellVarContext all
@@ -1403,20 +1489,6 @@ Section "-WINWDM base"
     ${IfNot} ${IsNT}
       Call RetireLegacyStartMenu
     ${EndIf}
-    ${If} $AdoptLegacyKit == 1
-      ${If} $WdmNtAddon != 1
-        ClearErrors
-        StrCpy $BaseOperation "write UNINST.EXE"
-        WriteUninstaller "$INSTDIR\UNINST.EXE"
-        IfErrors 0 +2
-          Call MaintenanceFailed
-      ${EndIf}
-      ClearErrors
-      StrCpy $BaseOperation "record the version"
-      WriteRegStr HKLM "${ARP}" "DisplayVersion" "${KIT_VERSION}"
-      IfErrors 0 +2
-        Call MaintenanceFailed
-    ${EndIf}
     Call RemoveDeselectedComponents
     Goto finished
   ${EndIf}
@@ -1431,33 +1503,44 @@ Section "-WINWDM base"
   SetOutPath "$INSTDIR"
   IfErrors failed
   ; Leave a durable receipt even if the payload copy is interrupted.
-  StrCpy $BaseOperation "write DESKTOP.VER (pending)"
-  StrCpy $R0 pending
-  Call WriteDesktopReceipt
-  IfErrors failed
+  ${If} $UpgradeFrom == ""
+    StrCpy $BaseOperation "write DESKTOP.VER (pending)"
+    StrCpy $R0 pending
+    Call WriteDesktopReceipt
+    IfErrors failed
+  ${EndIf}
   ${If} ${IsNT}
     StrCpy $BaseOperation "flush volume $INSTDIR"
     !insertmacro FlushSetupVolume "$INSTDIR" flush_failed
-  ${Else}
+  ${ElseIf} $UpgradeFrom == ""
     StrCpy $BaseOperation "flush path $INSTDIR\${DESKTOP_RECEIPT}"
     !insertmacro FlushSetupPath "$INSTDIR\${DESKTOP_RECEIPT}" flush_failed
   ${EndIf}
-  StrCpy $BaseOperation "extract base kit files"
-  File "../build/HOSTCTL.EXE"
-  IfErrors failed
-  ; RDC INF Converter on every system, one x86 image each, run under WOW64
-  ; on x64 (design record 0111, sections 2 and 14).
-  File "../build/INFCONV.EXE"
-  IfErrors failed
-  File "../build/INFCONVC.EXE"
-  IfErrors failed
-  File "../build/NT3/INFO.EXE"
-  IfErrors failed
+  ${If} $UpgradeFrom != ""
+    Call RefreshDesktopTools
+    IfErrors failed
+  ${Else}
+    StrCpy $BaseOperation "extract base kit files"
+    File "../build/HOSTCTL.EXE"
+    IfErrors failed
+    ; RDC INF Converter on every system, one x86 image each, run under WOW64
+    ; on x64 (design record 0111, sections 2 and 14).
+    File "../build/INFCONV.EXE"
+    IfErrors failed
+    File "../build/INFCONVC.EXE"
+    IfErrors failed
+    File "../build/NT3/INFO.EXE"
+    IfErrors failed
+  ${EndIf}
   ${If} $NativeWdm != ""
     ${If} $WdmNtAddon == 1
       SetOutPath "$INSTDIR\HOST"
       IfErrors failed
-      File "../build/HOSTCTL.EXE"
+      ${If} $UpgradeFrom != ""
+        Call RefreshWdmSetupTools
+      ${Else}
+        File "../build/HOSTCTL.EXE"
+      ${EndIf}
       IfErrors failed
       SetOutPath "$INSTDIR"
       IfErrors failed
@@ -1481,7 +1564,10 @@ Section "-WINWDM base"
 !ifdef LNT4
     File "../build/WDMHOST.SYS"
 !endif
-    File "../build/HOSTCTL.EXE"
+    ${If} $UpgradeFrom == ""
+      File "../build/HOSTCTL.EXE"
+      IfErrors failed
+    ${EndIf}
 !ifdef LNT4
     File "../build/WDMWAVE.DLL"
 !endif
@@ -1498,7 +1584,6 @@ Section "-WINWDM base"
     IfErrors failed
   ${Else}
     ${If} $KeptBaseRegistration != 1
-    ${OrIfNot} ${FileExists} "$INSTDIR\WINWDM.386"
 !ifdef L95
       !insertmacro TargetDriver . 386
 !endif
@@ -1531,9 +1616,10 @@ Section "-WINWDM base"
     ${EndIf}
   ${EndIf}
   ClearErrors
-  StrCpy $BaseOperation "write UNINST.EXE"
-  WriteUninstaller "$INSTDIR\UNINST.EXE"
-  IfErrors failed
+  ${If} $RepairInstall == ""
+    Call UpgradeUninstaller
+    IfErrors failed
+  ${EndIf}
   ${If} ${IsNT}
     StrCpy $BaseOperation "flush volume $INSTDIR"
     !insertmacro FlushSetupVolume "$INSTDIR" flush_failed
@@ -1720,9 +1806,13 @@ Section "-WINWDM base"
         ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
         StrCmpS $0 $Wdm95MaxBefore 0 rollback
         ClearErrors
-        StrCpy $R0 "W=$Target"
-        Call AppendDesktopReceipt
-        IfErrors rollback
+        ${If} $UpgradeFrom != ""
+          StrCpy $UpgradeReceiptWdm $Target
+        ${Else}
+          StrCpy $R0 "W=$Target"
+          Call AppendDesktopReceipt
+          IfErrors rollback
+        ${EndIf}
         StrCpy $Wdm95MaxChanged 1
         WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel" "$Target"
         IfErrors rollback
@@ -1781,9 +1871,11 @@ Section "-WINWDM base"
   StrCpy $BaseOperation "write ARP Publisher"
   WriteRegStr HKLM "${ARP}" "Publisher" "Retro Driver Consortium"
   IfErrors rollback
-  StrCpy $BaseOperation "write ARP DisplayVersion"
-  WriteRegStr HKLM "${ARP}" "DisplayVersion" "${KIT_VERSION}"
-  IfErrors rollback
+  ${If} $UpgradeFrom == ""
+    StrCpy $BaseOperation "write ARP DisplayVersion"
+    WriteRegStr HKLM "${ARP}" "DisplayVersion" "${KIT_VERSION}"
+    IfErrors rollback
+  ${EndIf}
   StrCpy $BaseOperation "write ARP UninstallString"
   WriteRegStr HKLM "${ARP}" "UninstallString" '"$INSTDIR\UNINST.EXE"'
   IfErrors rollback
@@ -1792,16 +1884,18 @@ Section "-WINWDM base"
   IfErrors rollback
   StrCpy $BaseOperation "flush key ${ARP}"
   !insertmacro FlushSetupKey "${ARP}" flush_rollback
-  StrCpy $BaseOperation "write DESKTOP.VER (placed)"
-  StrCpy $R0 placed
-  Call WriteDesktopReceipt
-  IfErrors rollback
-  ${If} ${IsNT}
-    StrCpy $BaseOperation "flush volume $INSTDIR"
-    !insertmacro FlushSetupVolume "$INSTDIR" flush_rollback
-  ${Else}
-    StrCpy $BaseOperation "flush path $INSTDIR\${DESKTOP_RECEIPT}"
-    !insertmacro FlushSetupPath "$INSTDIR\${DESKTOP_RECEIPT}" flush_rollback
+  ${If} $UpgradeFrom == ""
+    StrCpy $BaseOperation "write DESKTOP.VER (placed)"
+    StrCpy $R0 placed
+    Call WriteDesktopReceipt
+    IfErrors rollback
+    ${If} ${IsNT}
+      StrCpy $BaseOperation "flush volume $INSTDIR"
+      !insertmacro FlushSetupVolume "$INSTDIR" flush_rollback
+    ${Else}
+      StrCpy $BaseOperation "flush path $INSTDIR\${DESKTOP_RECEIPT}"
+      !insertmacro FlushSetupPath "$INSTDIR\${DESKTOP_RECEIPT}" flush_rollback
+    ${EndIf}
   ${EndIf}
   StrCpy $BaseOperation "commit WinMM registration"
   Call Winmm95Commit
@@ -1870,11 +1964,18 @@ Section "-WINWDM base"
     ${ElseIf} $LevelSystem == "WIN95"
     ${OrIf} $LevelSystem == "WIN95R2"
       ClearErrors
+      ReadRegStr $0 HKLM "${VXD}" "StaticVxD"
+      StrCmp $0 "" win95_verify_unregistered
+      StrCmp $0 "$INSTDIR\WINWDM.386" win95_delete_vxd
+      StrCmp $0 "$INSTDIR\WINWDMB.386" 0 win95_unreg_uncertain
+      win95_delete_vxd:
+      ClearErrors
       DeleteRegValue HKLM "${VXD}" "StaticVxD"
       ; The delete can report an error if the registration was already absent.
       ; Confirm absence after either result before deleting WINWDM.386.
       IfErrors 0 +2
       ClearErrors
+      win95_verify_unregistered:
       System::Call 'advapi32::RegOpenKeyExA(i 0x80000002, t "${VXD}", i 0, i 0x20019, *i .r3) i .r2'
       StrCmp $2 2 win95_unregistered
       StrCmp $2 0 0 win95_unreg_uncertain
@@ -1886,6 +1987,7 @@ Section "-WINWDM base"
         Abort "Setup could not remove the WINWDM.386 boot registration. Driver files were retained."
       win95_unregistered:
       DeleteRegKey /ifempty HKLM "${VXD}"
+      !insertmacro FlushSetupKey "System" win95_unreg_uncertain
     ${EndIf}
     StrCpy $BaseCheckingVxdRemoval ""
 !ifdef L95 | LNT4
@@ -1903,10 +2005,12 @@ Section "-WINWDM base"
     StrCmp $RepairInstall "" 0 recovery_failed
     Delete "$INSTDIR\${DESKTOP_RECEIPT}"
     Delete "$INSTDIR\UNINST.EXE"
+    !insertmacro RemoveUpgradeStages ""
     Delete "$INSTDIR\INFO.EXE"
     Delete "$INSTDIR\INFCONV.EXE"
     Delete "$INSTDIR\INFCONVC.EXE"
     Delete "$INSTDIR\WINWDM.386"
+    Delete "$INSTDIR\WINWDMB.386"
     Delete "$INSTDIR\WINWDM.SYS"
     Delete "$INSTDIR\PORTCLS.SYS"
     Delete "$INSTDIR\KS.SYS"
@@ -1943,7 +2047,7 @@ Section "-WINWDM base"
   flush_failed:
     StrCpy $BaseOperation "$BaseOperation (system status $SetupFlushStatus)"
     Goto failed
-  maintenance_info_failed:
+  maintenance_failed:
     Call MaintenanceFailed
   finished:
     StrCpy $BaseOperation ""
@@ -2032,6 +2136,64 @@ FunctionEnd
 ; Byte comparison of $R8 with $R9; the error flag when they differ or either
 ; cannot be read.
 Function SameFiles
+  Push $5
+  Push $6
+  Push $7
+  Push $8
+  Push $9
+  StrCpy $4 0
+  StrCpy $7 ""
+  System::Call 'kernel32::CreateFileA(t R8, i 0x80000000, i 3, p 0, i 3, i 0, p 0) p .r0'
+  StrCmp $0 -1 different
+  System::Call 'kernel32::CreateFileA(t R9, i 0x80000000, i 3, p 0, i 3, i 0, p 0) p .r1'
+  StrCmp $1 -1 close_first
+  System::Call 'kernel32::GetFileSize(p r0, p 0) i .r2'
+  System::Call 'kernel32::GetFileSize(p r1, p 0) i .r3'
+  StrCmp $2 0 close_both
+  StrCmp $2 -1 close_both
+  StrCmp $2 $3 0 close_both
+  System::Alloc 65536
+  Pop $4
+  StrCmp $4 0 close_both
+  IntOp $5 $4 + 32768
+  next_block:
+    System::Call 'kernel32::ReadFile(p r0, p r4, i 32768, *i .r6, p 0) i .r7'
+    StrCmp $7 0 free_blocks
+    System::Call 'kernel32::ReadFile(p r1, p r5, i 32768, *i .r8, p 0) i .r7'
+    StrCmp $7 0 free_blocks
+    StrCpy $7 1
+    StrCmp $6 0 free_blocks
+    StrCmp $6 $8 0 free_blocks
+    System::Call 'crtdll::memcmp(p r4, p r5, i r6) i .r7 ?c'
+    StrCmp $7 0 0 free_blocks
+    IntOp $2 $2 - $6
+    StrCmp $2 0 free_blocks next_block
+  free_blocks:
+    System::Free $4
+  close_both:
+    System::Call 'kernel32::CloseHandle(p r1)'
+  close_first:
+    System::Call 'kernel32::CloseHandle(p r0)'
+  different:
+  StrCpy $4 $7
+  Pop $9
+  Pop $8
+  Pop $7
+  Pop $6
+  Pop $5
+  ClearErrors
+  ; Without CRTDLL.DLL the plug-in answers with a text, not a number.
+  StrCmp $4 "error" 0 +3
+    Call SameFilesByByte
+    Return
+  StrCmp $4 "0" 0 +3
+    StrCmp $2 0 0 +2
+      Return
+  SetErrors
+FunctionEnd
+
+; A byte a turn takes minutes for a driver on a machine of these systems' time.
+Function SameFilesByByte
   ClearErrors
   FileOpen $0 "$R8" r
   IfErrors failed
@@ -2422,6 +2584,9 @@ SectionEnd
 !endif
 !endif
 !include "setup_sha256.nsh"
+!ifdef L95
+  !insertmacro Upgrade95Function "../build/W100.386" "../build/W105.386" "../build/W110.386" "../build/W120.386"
+!endif
 !ifdef L95 | LNT4
 ; Pin the CNG stand-in to the identity produced by the build.
 !define /file WDM600_CNG_ID "../build/RDCCNG.ID"
@@ -2459,49 +2624,25 @@ Function Wdm600PayloadAmd64
 !endif
 FunctionEnd
 
-Function RefreshWdmSetupTools
-  ; Write both tools whole before replacing either installed executable.
-  Call Wdm600StageDirectory
-  IfErrors failed
-  File "../build/HOSTCTL.EXE"
-  IfErrors discard
-  WriteUninstaller "$Wdm600Stage\UNINST.EXE"
-  IfErrors discard
-  IfFileExists "$INSTDIR\HOST\HOSTCTL.EXE" 0 replace_tools
-  System::Call 'kernel32::CopyFileA(t "$INSTDIR\HOST\HOSTCTL.EXE", t "$Wdm600Stage\HOSTCTL.OLD", i 1) i .r0'
-  StrCmp $0 1 0 discard
-  replace_tools:
-  System::Call 'kernel32::MoveFileExA(t "$Wdm600Stage\HOSTCTL.EXE", t "$INSTDIR\HOST\HOSTCTL.EXE", i 9) i .r0'
-  StrCmp $0 1 0 discard
-  System::Call 'kernel32::MoveFileExA(t "$Wdm600Stage\UNINST.EXE", t "$INSTDIR\UNINST.EXE", i 9) i .r0'
-  StrCmp $0 1 0 restore_hostctl
-  SetOutPath "$INSTDIR"
-  Delete "$Wdm600Stage\HOSTCTL.OLD"
-  RMDir "$Wdm600Stage"
-  ClearErrors
+Function RefreshDesktopTools
+  !insertmacro UpgradePayload "../build/HOSTCTL.EXE" "$INSTDIR" HOSTCTL EXE tools_failed
+  !insertmacro UpgradePayload "../build/INFCONV.EXE" "$INSTDIR" INFCONV EXE tools_failed
+  !insertmacro UpgradePayload "../build/INFCONVC.EXE" "$INSTDIR" INFCONVC EXE tools_failed
+  !insertmacro UpgradePayload "../build/NT3/INFO.EXE" "$INSTDIR" INFO EXE tools_failed
+  ${If} ${IsWinNT4}
+    !insertmacro UpgradePayload "../build/HOSTCTL.EXE" "$INSTDIR\HOST" HOSTCTL EXE tools_failed
+  ${EndIf}
   Return
-  restore_hostctl:
-    IfFileExists "$Wdm600Stage\HOSTCTL.OLD" restore_previous
-    ClearErrors
-    Delete "$INSTDIR\HOST\HOSTCTL.EXE"
-    IfErrors restore_failed discard
-  restore_previous:
-    System::Call 'kernel32::MoveFileExA(t "$Wdm600Stage\HOSTCTL.OLD", t "$INSTDIR\HOST\HOSTCTL.EXE", i 9) i .r0'
-    StrCmp $0 1 discard
-  restore_failed:
-    StrCpy $0 "Setup could not restore HOSTCTL after replacing the uninstaller failed. Check $Wdm600Stage."
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$0" /SD IDOK
-    IfSilent 0 failed
-    Push $0
-    Call AppendSetupLog
-    Goto failed
-  discard:
-    SetOutPath "$INSTDIR"
-    Delete "$Wdm600Stage\HOSTCTL.EXE"
-    Delete "$Wdm600Stage\UNINST.EXE"
-    Delete "$Wdm600Stage\HOSTCTL.OLD"
-    RMDir "$Wdm600Stage"
-  failed:
+  tools_failed:
+    SetErrors
+FunctionEnd
+
+Function RefreshWdmSetupTools
+  Call UpgradeUninstaller
+  IfErrors refresh_failed
+  !insertmacro UpgradePayload "../build/HOSTCTL.EXE" "$INSTDIR\HOST" HOSTCTL EXE refresh_failed
+  Return
+  refresh_failed:
     SetErrors
 FunctionEnd
 
@@ -2634,6 +2775,49 @@ Section "-Native add-on result"
   ${EndIf}
 SectionEnd
 
+; An upgrade ends here: the receipt, then the version, and neither when a
+; component failed. Until then the next run is an upgrade again.
+Section "-Publish kit version"
+  ${If} $UpgradeFrom == ""
+  ${AndIf} $AdoptLegacyKit != 1
+    Goto version_done
+  ${EndIf}
+  ${If} $SetupComponentFailed == 1
+    SetErrorLevel 2
+    ${If} $UpgradeFrom != ""
+      Push "Setup: a component failed; the installed kit version was kept."
+      Call AppendSetupLog
+      MessageBox MB_OK|MB_ICONEXCLAMATION "The upgrade is not finished, because a component could not be installed. Run Setup again to retry." /SD IDOK
+    ${EndIf}
+  ${Else}
+    ; Windows 95, 98 and Me: what the version vouches for must be stored.
+    StrCpy $BaseOperation "verify the registry entries"
+    Call CheckRegistry9x
+    StrCmp $RegistryFlushBad "" 0 version_failed
+    StrCpy $BaseOperation "publish DESKTOP.VER"
+    Call PublishDesktopReceipt
+    IfErrors version_failed
+    ReadRegStr $0 HKLM "${ARP}" "DisplayVersion"
+    ${If} $0 != "${KIT_VERSION}"
+      ClearErrors
+      StrCpy $BaseOperation "publish DisplayVersion"
+      WriteRegStr HKLM "${ARP}" "DisplayVersion" "${KIT_VERSION}"
+      IfErrors version_failed
+      !insertmacro FlushSetupKey "${ARP}" version_not_stored
+    ${EndIf}
+    StrCpy $VersionPublished 1
+  ${EndIf}
+  Goto version_done
+  version_not_stored:
+    ; Other packages read this value: a failed upgrade must not show 1.6.
+    ${If} $UpgradeFrom != ""
+      WriteRegStr HKLM "${ARP}" "DisplayVersion" "$UpgradeFrom"
+    ${EndIf}
+  version_failed:
+    Call MaintenanceFailed
+  version_done:
+SectionEnd
+
 ; Windows 95, 98 and Me can lose registry writes that have not reached disk
 ; when the system stops soon after Setup (a forced power off at the restart):
 ; flush both HKLM trees that Setup writes before offering a restart.
@@ -2694,10 +2878,25 @@ Function CheckRegistry9x
   ${EndIf}
   Push $0
   Push $1
-  ${If} $Wdm95RegistrationStarted == 1
-    ${If} $NativeWdm == ""
-      !insertmacro CheckSetupValue9x Str "${VXD}" "StaticVxD" "$INSTDIR\WINWDM.386"
+  ${If} $VersionPublished == 1
+    !insertmacro CheckSetupValue9x Str "${ARP}" "DisplayVersion" "${KIT_VERSION}"
+  ${ElseIf} $UpgradeFrom == "1.5"
+    ReadRegStr $0 HKLM "${ARP}" "DisplayVersion"
+    ${If} $0 != ""
+    ${AndIf} $0 != "1.5"
+      StrCpy $RegistryFlushBad "HKLM\${ARP}, DisplayVersion did not read back"
+      Goto verified
     ${EndIf}
+  ${EndIf}
+!ifdef L95
+  ${If} $Upgrade95Active != ""
+    !insertmacro CheckSetupValue9x Str "${VXD}" "StaticVxD" "$Upgrade95Active"
+  ${ElseIf} $Wdm95RegistrationStarted == 1
+  ${AndIf} $NativeWdm == ""
+    !insertmacro CheckSetupValue9x Str "${VXD}" "StaticVxD" "$INSTDIR\WINWDM.386"
+  ${EndIf}
+!endif
+  ${If} $Wdm95RegistrationStarted == 1
     !insertmacro CheckSetupValue9x Str "${ARP}" "InstallLocation" "$INSTDIR"
     !insertmacro CheckSetupValue9x Str "${ARP}" "UninstallString" '$\"$INSTDIR\UNINST.EXE$\"'
   ${EndIf}
@@ -2722,6 +2921,10 @@ FunctionEnd
 Section "-Registry durability"
   Call CheckRegistry9x
   ${If} $RegistryFlushBad != ""
+    ${If} $UpgradeFrom != ""
+      ; As in the section before: a failed upgrade must not show its version.
+      WriteRegStr HKLM "${ARP}" "DisplayVersion" "$UpgradeFrom"
+    ${EndIf}
     SetRebootFlag false
     SetErrorLevel 2
     Push "Setup failed: Windows did not store its registry entries: $RegistryFlushBad."
@@ -3052,6 +3255,7 @@ Function .onInstFailed
   Call AppendSetupLog
   ; At the last section, keep the files and receipts together for repair.
   ; Removing WKW120 here would strand committed KMDF.
+  StrCmp $UpgradeFrom "" 0 failed_unstage
   StrCmp $RegistryFlushBad "" 0 failed_unstage
   Call Wdm120Cleanup
   failed_unstage:
@@ -3061,6 +3265,13 @@ Function .onInstFailed
 FunctionEnd
 
 Function MaintenanceFailed
+  ${If} $UpgradeFrom != ""
+    Push "Setup: the upgrade is not finished."
+    Call AppendSetupLog
+    MessageBox MB_OK|MB_ICONSTOP "Setup could not finish the upgrade. Run Setup again to retry." /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
   Push "Setup: could not complete the component change."
   Call AppendSetupLog
   MessageBox MB_OK|MB_ICONSTOP "Setup could not complete the component change. Close any programs using the component before trying again." /SD IDOK
@@ -3074,12 +3285,10 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-; An empty ReadRegStr can also mean a different registry type or a failed
-; read. Only ERROR_FILE_NOT_FOUND from the value query admits a legacy kit.
+; Check whether the uninstall key can be read before looking for recovery state.
 Function ReadInstallRecordState
   System::Call 'advapi32::RegOpenKeyExA(i 0x80000002, t "${ARP}", i 0, i 0x20019, *i .r3) i .r2'
   ${If} $2 == 0
-    System::Call 'advapi32::RegQueryValueExA(i r3, t "DisplayVersion", i 0, i 0, i 0, *i .r5) i .r4'
     System::Call 'advapi32::RegCloseKey(i r3)'
   ${EndIf}
 FunctionEnd
@@ -3104,23 +3313,42 @@ Function ReadMaintenance
     Goto child_view
   ${EndIf}
   Call ReadInstallRecordState
-  StrCmp $2 2 done
+  StrCmp $2 2 record_absent
   StrCmp $2 0 0 refuse
-  ReadRegStr $0 HKLM "${ARP}" "UninstallString"
-  ReadRegStr $1 HKLM "${ARP}" "InstallLocation"
+  !insertmacro KitReadValue Str $0 "${ARP}" "UninstallString" refuse
+  !insertmacro KitReadValue Str $1 "${ARP}" "InstallLocation" refuse
+  ${If} ${IsWinNT4}
+  ${AndIf} $1 == ""
+    IfFileExists "$WINDIR\WINWDM\KIT.ID" wizard
+  ${EndIf}
   ${If} $0 == ""
   ${AndIf} $1 == ""
-  ${AndIf} $4 == 2
-    ReadRegStr $0 HKLM "${ARP}" "DisplayName"
-    StrCmp $0 "" done refuse
+    !insertmacro KitReadValue Str $0 "${ARP}" "DisplayName" refuse
+    StrCmp $2 2 0 refuse
+    !insertmacro KitReadValue Str $0 "${ARP}" "DisplayVersion" refuse
+    StrCmp $2 2 done refuse
   ${EndIf}
   StrCmp $1 "" refuse
-  StrCmp $0 '$\"$1\UNINST.EXE$\"' 0 refuse
-  ReadRegStr $0 HKLM "${ARP}" "DisplayName"
-  StrCmp $0 "${KIT_DISPLAY_NAME}" 0 refuse
-  ReadRegStr $0 HKLM "${ARP}" "DisplayVersion"
-  StrCmp $0 "${KIT_VERSION}" current_version
-  StrCmp $4 2 0 refuse
+  StrCmpS $0 '$\"$1\UNINST.EXE$\"' 0 refuse
+  !insertmacro KitReadValue Str $0 "${ARP}" "DisplayName" refuse
+  StrCmpS $0 "${KIT_DISPLAY_NAME}" 0 refuse
+  !insertmacro KitReadValue Str $0 "${ARP}" "DisplayVersion" refuse
+  StrCmpS $0 "${KIT_VERSION}" current_version
+  StrCmpS $0 "1.5" 0 versionless
+  StrCmp $1 "$WINDIR\WINWDM" 0 refuse
+  StrCpy $UpgradeFrom "1.5"
+  Goto current_version
+  versionless:
+  StrCmp $2 2 0 refuse
+  StrCpy $INSTDIR $1
+  Call ReadDesktopReceipt
+  StrCmp $ReceiptVersion "" versionless_legacy
+  StrCmp $1 "$WINDIR\WINWDM" 0 refuse
+  ${If} $ReceiptVersion == "1.5"
+    StrCpy $UpgradeFrom "1.5"
+  ${EndIf}
+  Goto repair
+  versionless_legacy:
   StrCmp $NativeWdm "" refuse
   ; The pre-maintenance DESKTOP kit always used this folder and icon.
   StrCmp $1 "$WINDIR\WINWDM" 0 refuse
@@ -3130,12 +3358,13 @@ Function ReadMaintenance
   StrCpy $AdoptLegacyKit 1
   Goto owned
   current_version:
-  StrCmp $1 "$WINDIR\WINWDM" 0 other_location
   StrCpy $INSTDIR $1
+  StrCmp $1 "$WINDIR\WINWDM" 0 other_location
   Call ReadDesktopReceipt
-  StrCmpS $R0 "${KIT_VERSION}$\r$\n" 0 check_uninstaller
   StrCmpS $R1 "pending$\r$\n" repair
-  check_uninstaller:
+  ; An upgrade writes UNINST.EXE first and can be cut between its two renames.
+  ; Its choices must be read as in any maintenance run.
+  StrCmp $UpgradeFrom "" 0 owned
   IfFileExists "$1\UNINST.EXE" owned
   repair:
   StrCpy $RepairInstall 1
@@ -3226,6 +3455,22 @@ Function ReadMaintenance
   StrCpy $Target $CurrentWdm
   done:
   Return
+  record_absent:
+    ${If} ${IsWinNT4}
+      IfFileExists "$WINDIR\WINWDM\KIT.ID" wizard
+    ${EndIf}
+    Call ReadDesktopReceipt
+    ${If} $ReceiptVersion == "1.5"
+      StrCpy $UpgradeFrom "1.5"
+      StrCpy $RepairInstall 2
+    ${EndIf}
+    Return
+  wizard:
+    Push "RDC WinWDM was installed with nt3-4\SETUP.EXE. Run that program to upgrade it. Nothing was changed."
+    Call AppendSetupLog
+    MessageBox MB_OK|MB_ICONSTOP "RDC WinWDM was installed with nt3-4\SETUP.EXE. Run that program to upgrade it. Nothing was changed." /SD IDOK
+    SetErrorLevel 2
+    Abort
   refuse:
     Push "Unrecognized or unreadable installation record (system=$LevelSystem, machine=$Wdm600Machine)"
     Call AppendSetupLog
@@ -3394,9 +3639,13 @@ Function SaveMaintenanceLevels
         ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
         StrCmpS $0 $Wdm95MaxBefore 0 failed
         ClearErrors
-        StrCpy $R0 "W=$Target"
-        Call AppendDesktopReceipt
-        IfErrors failed
+        ${If} $UpgradeFrom != ""
+          StrCpy $UpgradeReceiptWdm $Target
+        ${Else}
+          StrCpy $R0 "W=$Target"
+          Call AppendDesktopReceipt
+          IfErrors failed
+        ${EndIf}
         StrCpy $Wdm95MaxChanged 1
         WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel" "$Target"
         IfErrors failed
@@ -3870,8 +4119,16 @@ Section "Uninstall"
       Goto keep
   ${ElseIf} $LevelSystem == "WIN95"
   ${OrIf} $LevelSystem == "WIN95R2"
+    !insertmacro KitReadValue Str $0 "${VXD}" "StaticVxD" keep_vxd
+    StrCmp $2 2 un_vxd_gone
+    StrCmp $2 0 0 keep_vxd
+    StrCmp $0 "$INSTDIR\WINWDM.386" un_vxd_delete
+    StrCmp $0 "$INSTDIR\WINWDMB.386" 0 keep_vxd
+    un_vxd_delete:
     !insertmacro DeleteKitValue "${VXD}" "StaticVxD" keep_vxd
+    un_vxd_gone:
     DeleteRegKey /ifempty HKLM "${VXD}"
+    !insertmacro FlushSetupKey "System" keep_vxd
   ${EndIf}
   Delete "$DESKTOP\RDC WinWDM Info.lnk"
   !insertmacro RemoveDesktopStartMenu
@@ -3970,6 +4227,7 @@ Section "Uninstall"
     Delete /REBOOTOK "$INSTDIR\INFCONVC.EXE"
   infconvc_removed:
   Delete /REBOOTOK "$INSTDIR\WINWDM.386"
+  Delete /REBOOTOK "$INSTDIR\WINWDMB.386"
   Delete /REBOOTOK "$INSTDIR\WINWDM.SYS"
   Delete /REBOOTOK "$INSTDIR\PORTCLS.SYS"
   Delete /REBOOTOK "$INSTDIR\KS.SYS"
@@ -3984,6 +4242,7 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\HOST\WDMWAVE.DLL"
   Delete /REBOOTOK "$INSTDIR\HOST\WAVETEST.EXE"
   Delete /REBOOTOK "$INSTDIR\HOST\STREAM.SYS"
+  !insertmacro RemoveUpgradePair "/REBOOTOK" "$INSTDIR\HOST\HOSTCTL"
   RMDir /REBOOTOK "$INSTDIR\HOST"
   Call un.FlushRegistry9x
   ${If} $RegistryFlushBad != ""
@@ -3993,6 +4252,7 @@ Section "Uninstall"
     Call un.AppendSetupLog
     Abort "Uninstall could not confirm that Windows stored its registry changes. Run UNINST.EXE in the kit's folder again."
   ${EndIf}
+  !insertmacro RemoveUpgradeStages "/REBOOTOK"
   Delete /REBOOTOK "$INSTDIR\${DESKTOP_RECEIPT}"
   Delete /REBOOTOK "$INSTDIR\UNINST.EXE"
   RMDir /REBOOTOK "$INSTDIR"

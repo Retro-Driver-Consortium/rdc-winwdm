@@ -8,6 +8,7 @@ Records of test runs: what was run, on what, and what was read. A record carries
 
 The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, read as they stand; every guest reading in them is on QEMU. They are brought into this folder as the phases of `docs/roadmap.md` take each system up.
 
+- [upgrade-in-place-readings.md](upgrade-in-place-readings.md): design record 0177, section 10.1: `MoveFileEx` and the file of a loaded driver on NT 3.1 to 4.0, and `StaticVxD` moved between two names on Windows 95 with the power cut after the flush.
 - [readme-results.md](readme-results.md): the guest and host results the imported `README.md` stated, moved here word for word (roadmap question 14); every reading on QEMU.
 - [import-and-host-tests.md](import-and-host-tests.md): the import checked against its `SHA256SUMS`; the tree's host tests (`make check`) before and after the text normalisation; the text check on the tree and on planted faults.
 - [build-reproduction.md](build-reproduction.md): the NT kernel images, the class modules, the driver host and `HOSTCTL.EXE` built from source on a recorded toolchain and compared with `bin/` (roadmap task 0.7, in part).
