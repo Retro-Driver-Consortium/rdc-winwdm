@@ -277,6 +277,7 @@ static void testNetr28u(void)
 static void testOpenClose(void)
 {
     BCRYPT_ALG_HANDLE alg = NULL;
+    PVOID object = NULL;
     ULONG fake[16];
     memset(fake, 0x11, sizeof(fake));
     CHECKS(BCryptOpenAlgorithmProvider(NULL, L"AES", NULL, 0), STATUS_INVALID_PARAMETER);
@@ -292,6 +293,14 @@ static void testOpenClose(void)
     CHECK(allocations == 0);
     CHECKS(BCryptOpenAlgorithmProvider(&alg, L"AES", L"Microsoft Primitive Provider", WKCNG_PROV_DISPATCH), STATUS_SUCCESS);
     CHECKS(BCryptCloseAlgorithmProvider(alg, 1), STATUS_SUCCESS);      /* reserved flags not refused */
+    CHECK(allocations == 0);
+    /* The HMAC flag with AES is taken and means nothing: no hash, a key as ever. */
+    CHECKS(BCryptOpenAlgorithmProvider(&alg, L"AES", NULL, WKCNG_HMAC_FLAG | WKCNG_PROV_DISPATCH), STATUS_SUCCESS);
+    CHECKS(BCryptCreateHash(alg, &object, NULL, 0, NULL, 0, 0), STATUS_NOT_SUPPORTED);
+    CHECKS(BCryptCreateHash(alg, &object, NULL, 0, (PUCHAR)"key", 3, 0), STATUS_NOT_SUPPORTED);
+    CHECKS(BCryptGenerateSymmetricKey(alg, &object, NULL, 0, (PUCHAR)fake, 16, 0), STATUS_SUCCESS);
+    CHECKS(BCryptDestroyKey(object), STATUS_SUCCESS);
+    CHECKS(BCryptCloseAlgorithmProvider(alg, 0), STATUS_SUCCESS);
     CHECK(allocations == 0);
     CHECKS(BCryptCloseAlgorithmProvider(NULL, 0), STATUS_INVALID_HANDLE);
     CHECKS(BCryptCloseAlgorithmProvider((BCRYPT_ALG_HANDLE)(ULONG_PTR)0x1b1, 0), STATUS_INVALID_HANDLE);   /* a later pseudo handle */

@@ -38,7 +38,7 @@ typedef struct {
 typedef struct {
     const char *path;
     int exists, handles;
-    Value values[3];
+    Value values[6];
 } Key;
 
 typedef Key *HKEY;
@@ -47,7 +47,7 @@ typedef void *HANDLE;
 #define HKEY_LOCAL_MACHINE ((HKEY)0)
 static Key pending = { "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", 0, 0, {{0}} };
 static Key host = { "System\\CurrentControlSet\\Services\\WDMHOST", 0, 0, {{0}} };
-enum { APPROXIMATE, WDM, SETUP_APPROXIMATE };
+enum { APPROXIMATE, WDM, SETUP_APPROXIMATE, VOLUME, MIXER, QUALITY };
 static Key driver = { "System\\CurrentControlSet\\Services\\WDMHOST\\Drivers\\TEST", 1, 0, {{0}} };
 static HKEY deniedKey;
 static unsigned deniedIndex;
@@ -66,7 +66,8 @@ static int arpIndex(const char *name)
 
 static unsigned valueIndex(const char *name)
 {
-    static const char *const names[] = {"WdmApproximate", "WdmMaxLevel", "SetupWdmApproximate"};
+    static const char *const names[] = {"WdmApproximate", "WdmMaxLevel", "SetupWdmApproximate",
+                                        "VolumeControl", "SoftwareMixer", "RateConversionQuality"};
     unsigned i;
     for (i = 0; i < sizeof(names)/sizeof(names[0]); ++i)
         if (!strcmp(name, names[i])) return i;
@@ -132,7 +133,7 @@ static LONG RegSetValueExA(HKEY key, const char *name, DWORD reserved,
     }
     i=valueIndex(name);
     value=&key->values[i];
-    assert(key->handles && !reserved && type == REG_DWORD && bytes == 4);
+    assert(key->handles && !reserved && (type == REG_DWORD || i == MIXER) && bytes == 4);
     if (key == deniedKey && i == deniedIndex) return ERROR_ACCESS_DENIED;
     value->type = type;
     value->bytes = bytes;
@@ -164,6 +165,17 @@ static void RegCloseKey(HKEY key)
     assert(key->handles > 0);
     --key->handles;
 }
+
+typedef DWORD REGSAM;
+enum { KEY_QUERY_VALUE = 1, KEY_SET_VALUE = 2 };
+static LONG RegOpenKeyExA(HKEY root, const char *path, DWORD reserved, REGSAM access, HKEY *key)
+{
+    assert(!reserved && access);
+    return RegOpenKeyA(root, path, key);
+}
+#define RegOpenKeyEx RegOpenKeyExA
+#define WK_AUDREG_FAKE
+#include "../include/wkaudreg.h"
 
 #define RegOpenKey RegOpenKeyA
 #define RegQueryValueEx RegQueryValueExA
@@ -228,9 +240,71 @@ static void expectDword(const Key *key, unsigned index, DWORD data)
     assert(value->type == REG_DWORD && value->bytes == 4 && value->data == data);
 }
 
+static void audio(void)
+{
+    DWORD values[3] = {9, 9, 9};
+    static const DWORD first[3] = {1, 1, 0}, second[3] = {0, 2, 1};
+    BOOL restart;
+    memset(pending.values, 0, sizeof(pending.values));
+    memset(host.values, 0, sizeof(host.values));
+    pending.exists = host.exists = 0;
+    assert(WkReadAudio(values) && values[0] == 1 && values[1] == 1 && values[2] == 0 && !pending.exists);
+    /* No host yet: beside the pending level, and HOSTCTL carries them over
+     * to the service it makes. */
+    assert(WkSaveAudio(second, &restart) && !restart && pending.exists);
+    expectDword(&pending, VOLUME, 0);
+    expectDword(&pending, MIXER, 2);
+    expectDword(&pending, QUALITY, 1);
+    assert(WkReadAudio(values) && !memcmp(values, second, sizeof(values)));
+    pending.values[QUALITY].data = 7;
+    host.exists = 1;
+    applySetupAudio();
+    expectDword(&host, VOLUME, 0);
+    expectDword(&host, MIXER, 2);
+    assert(!host.values[QUALITY].type && !pending.handles && !host.handles);
+    /* A call cut after the service was made: the next one finishes, and
+     * leaves what the key has. */
+    memset(&host.values[MIXER], 0, sizeof(Value));
+    host.values[VOLUME].data = 1;
+    applySetupAudio();
+    expectDword(&host, VOLUME, 1);
+    expectDword(&host, MIXER, 2);
+    host.values[VOLUME].data = 0;
+    /* With a host, its key alone, a restart only for a value it did not
+     * read, and all or none. */
+    assert(WkReadAudio(values) && values[0] == 0 && values[1] == 2 && values[2] == 0);
+    assert(WkSaveAudio(values, &restart) && !restart);
+    expectDword(&host, QUALITY, 0);
+    expectDword(&pending, QUALITY, 7);
+    deniedKey = &host;
+    deniedIndex = QUALITY;
+    assert(!WkSaveAudio(first, &restart));
+    expectDword(&host, VOLUME, 0);
+    expectDword(&host, MIXER, 2);
+    deniedKey = NULL;
+    host.values[MIXER].type = REG_SZ;
+    assert(WkSaveAudio(first, &restart) && restart);
+    expectDword(&host, VOLUME, 1);
+    assert(WkRestoreAudio());
+    expectDword(&host, VOLUME, 0);
+    assert(host.values[MIXER].type == REG_SZ);
+    assert(WkRestoreAudio() && WkClearPendingAudio() && WkClearPendingAudio());
+    assert(!pending.values[VOLUME].type && !pending.values[MIXER].type && !pending.values[QUALITY].type);
+    expectDword(&host, VOLUME, 0);
+    /* A key that is gone is not made again. */
+    host.exists = 0;
+    assert(WkSaveAudio(second, &restart));
+    pending.exists = 0;
+    assert(WkRestoreAudio() && !pending.exists && WkClearPendingAudio());
+    assert(!pending.handles && !host.handles);
+}
+
 int main(void)
 {
     BOOL kept;
+    audio();
+    memset(host.values, 0, sizeof(host.values));
+    pending.exists = host.exists = 0;
     assert(WkClearPendingLevels());
     assert(applySetupLevels("drivers"));
     assert(!pending.exists && !host.exists);

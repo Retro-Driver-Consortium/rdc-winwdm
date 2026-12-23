@@ -239,17 +239,17 @@ void WkSha1Init(WK_SHA1 *sha)
     sha->Used = 0;
 }
 
-void WkSha1Update(WK_SHA1 *sha, const unsigned char *data, unsigned long bytes)
+/* The length grows by a carry alone, a call being under 4 GB: MSVC 6.0's
+ * optimizer takes a 32-bit count divided by 0x10000 twice for the count
+ * itself, so the high half is not derived from bytes. */
+void WkSha1Update(WK_SHA1 *sha, const unsigned char *data, unsigned bytes)
 {
-    /* unsigned long is 64 bits on an LP64 host build; the count is 64 bits either way. */
-    unsigned long addHigh = bytes / 0x10000UL / 0x10000UL;
-    unsigned long low = (sha->LengthLow + (bytes & 0xffffffffUL)) & 0xffffffffUL;
-    unsigned long carry = low < sha->LengthLow;
-    sha->LengthHigh = (sha->LengthHigh + addHigh + carry) & 0xffffffffUL;
+    unsigned long low = (sha->LengthLow + bytes) & 0xffffffffUL;
+    if (low < sha->LengthLow) sha->LengthHigh = (sha->LengthHigh + 1) & 0xffffffffUL;
     sha->LengthLow = low;
     while (bytes) {
         unsigned take = WK_SHA1_BLOCK - sha->Used;
-        if (take > bytes) take = (unsigned)bytes;
+        if (take > bytes) take = bytes;
         {
             unsigned i;
             for (i = 0; i < take; ++i) sha->Block[sha->Used + i] = data[i];

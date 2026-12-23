@@ -10,13 +10,17 @@
 !endif
 !define UPGRADE95_KEY "${UPGRADE_PREFIX}${VXD}"
 
-; The four VxDs of releases/rdc-winwdm-1.5/95/SETUP.EXE have this size and
-; differ in three bytes alone, which hold the WDM level. setup_upgrade_test.py
-; checks this against the released files.
+; The four VxDs of 95/SETUP.EXE in releases/rdc-winwdm-1.5 and -1.6 have these
+; sizes and differ in three bytes alone, which hold the WDM level.
+; setup_upgrade_test.py checks this against the released files.
 !define UPGRADE95_SIZE_15 482977
 !define UPGRADE95_LEVEL1_15 36600
 !define UPGRADE95_LEVEL2_15 360713
 !define UPGRADE95_LEVEL3_15 360724
+!define UPGRADE95_SIZE_16 487585
+!define UPGRADE95_LEVEL1_16 37706
+!define UPGRADE95_LEVEL2_16 364381
+!define UPGRADE95_LEVEL3_16 364392
 
 Var Upgrade95Active
 
@@ -45,6 +49,28 @@ FunctionEnd
     Goto selected
 !macroend
 
+; $6 is the installed image and $0 its size: $5 names its level when it is
+; an image of that release. Uses $1-$3.
+!macro Upgrade95Level release b100 b105 b110 b120
+  ${If} $0 == ${UPGRADE95_SIZE_${release}}
+    FileSeek $6 ${UPGRADE95_LEVEL1_${release}} SET
+    FileReadByte $6 $1
+    FileSeek $6 ${UPGRADE95_LEVEL2_${release}} SET
+    FileReadByte $6 $2
+    FileSeek $6 ${UPGRADE95_LEVEL3_${release}} SET
+    FileReadByte $6 $3
+    ${If} "$1 $2 $3" == "${b100}"
+      StrCpy $5 W100
+    ${ElseIf} "$1 $2 $3" == "${b105}"
+      StrCpy $5 W105
+    ${ElseIf} "$1 $2 $3" == "${b110}"
+      StrCpy $5 W110
+    ${ElseIf} "$1 $2 $3" == "${b120}"
+      StrCpy $5 W120
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 ; The registry names the boot image. Leave it whole while writing the other
 ; slot and keep it for the last known good registry after changing the value.
 ; Uses $0-$6 and $R8-$R9. Failure leaves the error flag set.
@@ -69,29 +95,14 @@ Function Upgrade95Vxd
   !insertmacro Upgrade95Compare W105
   !insertmacro Upgrade95Compare W110
   !insertmacro Upgrade95Compare W120
-  ; The level bytes of a 1.5 image: 104, 108, 112 or 116 twice, then 0 to 12.
+  ; The level bytes of a released image.
   StrCpy $5 ""
   ClearErrors
   FileOpen $6 "$Upgrade95Active" r
   IfErrors recorded_level
   FileSeek $6 0 END $0
-  ${If} $0 == ${UPGRADE95_SIZE_15}
-    FileSeek $6 ${UPGRADE95_LEVEL1_15} SET
-    FileReadByte $6 $1
-    FileSeek $6 ${UPGRADE95_LEVEL2_15} SET
-    FileReadByte $6 $2
-    FileSeek $6 ${UPGRADE95_LEVEL3_15} SET
-    FileReadByte $6 $3
-    ${If} "$1 $2 $3" == "104 104 0"
-      StrCpy $5 W100
-    ${ElseIf} "$1 $2 $3" == "108 108 4"
-      StrCpy $5 W105
-    ${ElseIf} "$1 $2 $3" == "112 112 8"
-      StrCpy $5 W110
-    ${ElseIf} "$1 $2 $3" == "116 116 12"
-      StrCpy $5 W120
-    ${EndIf}
-  ${EndIf}
+  !insertmacro Upgrade95Level 15 "104 104 0" "108 108 4" "112 112 8" "116 116 12"
+  !insertmacro Upgrade95Level 16 "128 128 0" "132 132 4" "136 136 8" "140 140 12"
   FileClose $6
   StrCmp $5 "" 0 selected
   recorded_level:

@@ -33,6 +33,8 @@ What was read for design record 0005 (roadmap task 1.4, in part). Every guest re
 
 `WDMHOST.SYS` itself imports 73 names from `ntoskrnl.exe` and 20 from `hal.dll` (read at `abca17d`), each exported by all four releases.
 
+Measured again with the source of the 1.7 branch, from `src`: `python3 -I -B qa/wdm_level_surface.py levelcheck` passed, and the 354 names that `docs/testing/wdm-120-surface/wdm120-surface.csv` marks as the 1.10 library's are every one in `WINWDM.386`'s second-stage tables (354 of 354) and in `WDMHOST.SYS`'s or the system's on each release. `python3 -I -B qa/wdm_level_surface.py resolve EXPORTS CSV` over a copy of that list, with the systems' files above, gave for the 354: none missing on any release; from the host 207 on NT 3.1, 154 on NT 3.5, 146 on NT 3.51 and 94 on NT 4.0, the rest the system's. Two of the host's, `RtlWriteRegistryValue` and `RtlDeleteRegistryValue`, are marked partial on every release by the list's state file. The 10 names record 0005, section 3.6, first left out on the VMM backend are supplied: the five file names by record 0008, the five structured-exception names by record 0007's later steps (`docs/testing/vmm-seh-load-check.md`, sections 9 to 11). This is a reading of source and of the systems' files on the build host; no guest was run for it.
+
 ## 3. Host tests
 
 `make check` in `src` with the host's gcc 15.2.0 under WSL 2, from a clean folder: every program passed, the new ones among them:

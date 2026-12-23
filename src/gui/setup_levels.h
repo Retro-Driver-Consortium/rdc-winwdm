@@ -56,9 +56,11 @@ static __inline const WK_SETUP_POLICY *WkSetupNtPolicy(unsigned long version,
 
 #define WK_WDM_CHOICES (sizeof(setupWdm)/sizeof(setupWdm[0]))
 
+/* kmdf: 0 no KMDF switch, 1 /KMDF=own, 2 /KMDF=none, 3 /REMOVE-KMDF
+ * (WK_KMDF_SWITCH_* of kmdfnt3.h; the component on NT 3.1 to 3.51). */
 typedef struct {
     unsigned wdm;
-    int silent, approximate;
+    int silent, approximate, kmdf;
 } WK_SETUP_CHOICES;
 
 static __inline int WkSetupAllowed(char state, int optIn)
@@ -100,7 +102,7 @@ static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices,
     unsigned n, i;
     int valid = 1;
     choices->wdm = 0;
-    choices->silent = choices->approximate = 0;
+    choices->silent = choices->approximate = choices->kmdf = 0;
     wdm[0] = 0;
     /* Even on error, find a trailing /S before the caller reports it. */
     while (*cmd) {
@@ -115,6 +117,10 @@ static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices,
         arg[n] = 0;
         if (WkSetupToken(arg, "/S") && n == 2) choices->silent = 1;
         else if (WkSetupToken(arg, "/WDM120") && n == 7) choices->approximate = 1;
+        /* One KMDF switch at most, whole words only (as setup_kmdf.nsh). */
+        else if (WkSetupToken(arg, "/KMDF=OWN") && n == 9 && !choices->kmdf) choices->kmdf = 1;
+        else if (WkSetupToken(arg, "/KMDF=NONE") && n == 10 && !choices->kmdf) choices->kmdf = 2;
+        else if (WkSetupToken(arg, "/REMOVE-KMDF") && n == 12 && !choices->kmdf) choices->kmdf = 3;
         else if (WkSetupToken(arg, "/WDM=") && n > 5 && !wdm[0]) {
             for (i = 5; i <= n; ++i) wdm[i - 5] = arg[i];
         } else valid = 0;
@@ -126,6 +132,28 @@ static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices,
         if (!choices->wdm) return 0;
     }
     return 1;
+}
+
+/* Whether the command line names the Windows 95 sound switch, or its test
+ * form of earlier kits, with any value and quotes aside: Uninstall then
+ * removes nothing (record 0049). */
+static __inline int WkRemoveRefused(const char *cmd)
+{
+    static const char *const names[2] = { "/SOUND95", "/WINMM95TEST" };
+    int i;
+    for (; *cmd; ++cmd)
+        for (i = 0; i < 2; ++i) {
+            const char *at = cmd, *name = names[i];
+            for (; *name; ++at) {
+                char c = *at;
+                if (c == '"') continue;
+                if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+                if (c != *name) break;
+                ++name;
+            }
+            if (!*name) return 1;
+        }
+    return 0;
 }
 
 /* WDM 6.00 is the opt-in value 2 with no WdmMaxLevel. An explicit 6.00 in

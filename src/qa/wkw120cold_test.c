@@ -24,7 +24,15 @@ int main(void)
 
     CHECK(WkColdEdition(0x040a, 10, 2222));
     CHECK(WkColdEdition(0x045a, 90, 3000));
-    CHECK(!WkColdEdition(0x040a, 10, 1998));
+    CHECK(WkColdEdition(0x040a, 10, 1998));
+    CHECK(WkColdEdition(0xff04040aUL, 10, 1998));
+    CHECK(!WkColdEdition(0x040a, 10, 1999));
+    CHECK(!WkColdEdition(0x040a, 10, 2183));
+    CHECK(!WkColdEdition(0x040a, 10, 2223));
+    CHECK(!WkColdEdition(0x0400, 10, 1998));
+    CHECK(!WkColdEdition(0x045a, 10, 1998));
+    CHECK(!WkColdEdition(0x040a, 90, 1998));
+    CHECK(!WkColdEdition(0x045a, 90, 2222));
     CHECK(!WkColdEdition(0x040a, 0, 0));
     CHECK(WkColdSelect(builds, "h98peld1") == &builds[0]);
     CHECK(WkColdSelect(builds, "me.1") == &builds[1]);

@@ -211,6 +211,10 @@ typedef enum { PowerSystemUnspecified, PowerSystemWorking, PowerSystemSleeping1,
     PowerSystemSleeping3, PowerSystemHibernate, PowerSystemShutdown, PowerSystemMaximum } SYSTEM_POWER_STATE;
 typedef enum { PowerDeviceUnspecified, PowerDeviceD0, PowerDeviceD1, PowerDeviceD2, PowerDeviceD3,
     PowerDeviceMaximum } DEVICE_POWER_STATE;
+#ifndef FILE_DEVICE_DISK
+#define FILE_DEVICE_DISK 7
+#define FILE_DEVICE_MASS_STORAGE 0x2d
+#endif
 typedef union { SYSTEM_POWER_STATE SystemState; DEVICE_POWER_STATE DeviceState; } POWER_STATE;
 typedef enum { SystemPowerState, DevicePowerState } POWER_STATE_TYPE;
 typedef ULONG POWER_ACTION;

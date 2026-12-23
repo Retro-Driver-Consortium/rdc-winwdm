@@ -133,6 +133,13 @@ build/wkavs9x_names.h: installer/mkavstream.py ../docs/testing/avstream-surface/
 WKW120_PLAT_FLAGS = -DWKW120_TEST_HOOKS -m32 -std=c99 -Wall -Wextra -Werror -O2 -DWK_AVS_9X -DWK_AVS_QUALIFICATION -DWK_AVS_QEMU_TRACE -DWK_AVS_TRACE_TEST -DWK_W120_THREAD_TRACE -Ikernel -Iinclude -Ibuild -DWK_EVLOG_VXD
 WKW120_PLAT_SOURCES = qa/wkw120plat_test.c kernel/wkw120vxd.c kernel/wklog.c kernel/wklogfile.c kernel/wkevlog.c kernel/wkw120cold.c rt/rtsha256.c
 
+# Record 0180, section 5: each VxD's Microsoft route served again fails its test.
+check: check-kmdf-route-alterations
+.PHONY: check-kmdf-route-alterations
+check-kmdf-route-alterations: qa/kmdf_route_alter.py build/wkw120plat_test build/vmm_modlib_test
+	PLAT_CC='$(CC) $(WKW120_PLAT_FLAGS)' PLAT_SOURCES='$(filter-out qa/wkw120plat_test.c,$(WKW120_PLAT_SOURCES)) qa/wkw120plat_test.c' \
+	    MODLIB_CC='$(VMM2_HOST_CC) -Iqa/vmm_reg_host' python3 -B qa/kmdf_route_alter.py selftest
+
 check: check-wkw120provider-mutations
 .PHONY: check-wkw120provider-mutations
 check-wkw120provider-mutations: build/wkw120plat_test build/wkw120_test
@@ -266,15 +273,17 @@ build/wkw120stub_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub
 # The adopted KMDF module binding: export reader, loader record, wdfldr.sys resolver, lookup wrapper (record 0099).
 CHECK_TESTS += build/wkwdfmod_test build/wkwdfmod_test_native build/wkwdfboot_test
 CHECK_TESTS += build/wkwdfmod_test64 build/wkwdfboot_test64 build/wkwdfunwind_test64
-build/wkwdfboot_test64: qa/wkwdfboot_test.c qa/wkwdfboot_host/ntddk.h kmdf/wkwdfbootsys.c kmdf/wkwdfboot.c kmdf/wkwdfboot.h kmdf/wkwdfclient.c kmdf/wkwdfclient.h include/wkwdfldr.h include/wkwdfroute.h | build
+# WKWDFB.SYS's publisher in the 64-bit test, WDMHOST's (WK_WDF_HOST_ROUTE) in
+# the 32-bit one.
+build/wkwdfboot_test64: qa/wkwdfboot_test.c qa/wkwdfboot_host/ntddk.h kmdf/wkwdfbootsys.c kmdf/wkwdfboot.c kmdf/wkwdfboot.h include/wkwdflegacy.h kmdf/wkwdfclient.c kmdf/wkwdfclient.h include/wkwdfldr.h include/wkwdfroute.h | build
 	$(CC) -m64 -D_WIN64 -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -Iqa/wkwdfboot_host -DWK_WDF_PUBLISH_BOOT $(filter %.c,$^) -o $@
 # The module test includes wkwdfmod.c for its private module-list fixture.
 build/wkwdfmod_test64: qa/wkwdfmod_test.c qa/wks600stub_host.h w120/wkwdfmod.c w120/wkwdfmod.h kmdf/wkwdfclient.h kmdf/wkwdfboot.h include/wkwdfldr.h include/wkwdfroute.h kernel/wkw120ask.h | build
 	$(CC) -m64 -D_WIN64 -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -DWKWDF_TEST -DWK_WDF_NATIVE_ROUTE $< -o $@
 build/wkwdfunwind_test64: qa/wkwdfunwind_test.c qa/wkwdfboot_host/ntddk.h qa/wkwdfboot_host/ntimage.h kmdf/wkwdfunwind.h include/wkwdfroute.h kernel/pebind.c kernel/pebind.h kernel/wkcarrier.c kernel/wkcarrier.h | build
 	$(CC) -m64 -D_WIN64 -DWK_PE64 -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -Iqa/wkwdfboot_host $(filter %.c,$^) -o $@
-build/wkwdfboot_test: qa/wkwdfboot_test.c qa/wkwdfboot_host/ntddk.h kmdf/wkwdfbootsys.c kmdf/wkwdfboot.c kmdf/wkwdfboot.h kmdf/wkwdfclient.c kmdf/wkwdfclient.h include/wkwdfldr.h include/wkwdfroute.h | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -Iqa/wkwdfboot_host -DWK_WDF_PUBLISH_BOOT $(filter %.c,$^) -o $@
+build/wkwdfboot_test: qa/wkwdfboot_test.c qa/wkwdfboot_host/ntddk.h kmdf/wkwdfbootsys.c kmdf/wkwdfboot.c kmdf/wkwdfboot.h include/wkwdflegacy.h kmdf/wkwdfclient.c kmdf/wkwdfclient.h include/wkwdfldr.h include/wkwdfroute.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -Iqa/wkwdfboot_host -DWK_WDF_PUBLISH_BOOT -DWK_WDF_HOST_ROUTE $(filter %.c,$^) -o $@
 build/wkwdfmod_test: qa/wkwdfmod_test.c qa/wks600stub_host.h w120/wkwdfmod.c w120/wkwdfmod.h kernel/wkw120ask.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -DWKWDF_TEST qa/wkwdfmod_test.c -o $@
 

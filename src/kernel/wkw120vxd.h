@@ -168,7 +168,6 @@ unsigned long WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_EN
 
 #define WKW120_KMDF_OPTION 4
 #define WKW120_KMDF_REGISTERED 0xffffffffUL
-#define WKW120_KMDF_SERVICE "System\\CurrentControlSet\\Services\\Wdf01000"
 #define WKW120_KMDF_OWN_SERVICE "System\\CurrentControlSet\\Services\\WkWdf01000"
 /* The bridge's Level carries an offer and acknowledgment during connection.
  * Older SYS images leave the offer intact and cannot start the own pair. */
@@ -227,7 +226,6 @@ typedef struct {
 typedef struct {
     const WKW120_LOADER *Loader;
     void *(WK_CDECL *Entry)(unsigned long module);
-    int (WK_CDECL *ImagePath)(char *path);
     long (WK_CDECL *ValidateImage)(int framework, const char *path, const void *entry,
         WKW120_KMDF_IMAGE *image);
     void *(WK_CDECL *NativeRemoveLockRelease)(void);
@@ -255,10 +253,6 @@ extern const unsigned short WkW120KmdfNameCount;
 /* Suffix holds the decimal result with its leading space, or is empty. */
 typedef void (WK_CDECL *WKW120_LOG_PATH)(const char *prefix,
     const char *path, const char *ringPath, const char *suffix);
-int WK_CDECL WkW120KmdfPrepare(const WKW120_KMDF_LOADER *loader, const char *folder,
-    const char *kit);
-int WK_CDECL WkW120KmdfPrepareWithLogPath(const WKW120_KMDF_LOADER *loader, const char *folder,
-    const char *kit, WKW120_LOG_PATH logPath);
 int WK_CDECL WkW120KmdfPrepareOwn(const WKW120_KMDF_LOADER *loader, const char *folder,
     WKW120_LOG_PATH logPath, int coldSelected);
 void WK_CDECL WkW120KmdfPublish(unsigned long supplement, unsigned long level,

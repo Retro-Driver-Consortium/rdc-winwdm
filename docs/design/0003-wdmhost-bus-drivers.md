@@ -149,9 +149,9 @@ For rdc-usb-windows' installer, which writes the drivers' own settings (maintain
 | Key or value | Written by | Read by |
 |---|---|---|
 | `Drivers\<NAME>`: `ImagePath` (REG_SZ), `HardwareIds` (REG_MULTI_SZ), `Start` (REG_DWORD; 4 is not loaded), `PortQuirks` | `HOSTCTL install` | the host |
-| `Drivers\<NAME>\AddReg\<ID>`: `Function` (REG_DWORD), `Class` and `ClassGuid` (REG_SZ, the INF's `[Version]`), subkeys `Driver`, `Hardware`, `Interfaces\<reference>` with the INF's HKR values; `<ID>` with `\` as `#` | `HOSTCTL install /inf` | the host, which copies them to each device it starts |
+| `Drivers\<NAME>\AddReg\<ID>`: `Function` (REG_DWORD), `Class` and `ClassGuid` (REG_SZ, the INF's `[Version]`), subkeys `Driver`, `Hardware`, `Interfaces\<reference>` with the INF's HKR values, and `Driver.NoClobber` and `Hardware.NoClobber`, which mirror the first two and hold a value (REG_DWORD, 1) of the name of each value the INF marks `FLG_ADDREG_NOCLOBBER` (record 0188); `<ID>` with `\` as `#` | `HOSTCTL install /inf` | the host, which copies them to each device it starts, a marked value only where the device's key has none |
 | `Drivers\<NAME>` | the host passes this path to the driver's `DriverEntry` as its registry path | the driver |
-| `Devices\<n>` (a PCI function, `<n>` its number in the walk), `Devices\<device ID>#<hash>&<instance ID>` (a hosted driver's child: `\` as `#`; the hash, of the parent's key, only when the child's capabilities say `UniqueID` FALSE, as Windows 2000 qualifies such instance IDs with the parent) | the host | `IoOpenDeviceRegistryKey(PLUGPLAY_REGKEY_DRIVER)` |
+| `Devices\Pci.<bus>.<device>.<function>` (a PCI function, in decimal; also what `DevicePropertyDriverKeyName` answers, record 0189), `Devices\<device ID>#<hash>&<instance ID>` (a hosted driver's child: `\` as `#`; the hash, of the parent's key, only when the child's capabilities say `UniqueID` FALSE, as Windows 2000 qualifies such instance IDs with the parent) | the host | `IoOpenDeviceRegistryKey(PLUGPLAY_REGKEY_DRIVER)` |
 | `Devices\<key>\Device Parameters` | the host | `IoOpenDeviceRegistryKey(PLUGPLAY_REGKEY_DEVICE)`; `UpperFilters` and `LowerFilters` |
 | `Interfaces\<n>` | the host | `HOSTCTL list`, `IoGetDeviceInterfaces` |
 | `SavedLog` (REG_BINARY) | the host at shutdown | `HOSTCTL log /saved` |

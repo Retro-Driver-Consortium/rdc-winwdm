@@ -753,6 +753,19 @@ static int HcPlaceFile(const HcFiles *files, const char *drivers, const char *fr
     return HC_PLACED;
 }
 
+/* The driver host's image, for a registration that replaces no file. The
+ * copy is staged and moved as HcPlaceFile does it, so a run cut anywhere
+ * leaves no part of an image under the real name and the next run places it
+ * whole. The very same image already there, of a run cut before its service
+ * was made, is taken; another one might belong to another installer and
+ * fails. SAME compares two files. 1 when the image is in place. */
+static int HcPlaceHostImage(const HcFiles *files, int (*same)(void *context, const char *from, const char *to),
+                            const char *drivers, const char *from, const char *dest, char *stray)
+{
+    int placed = HcPlaceFile(files, drivers, from, dest, stray);
+    return placed == HC_PLACED || (placed == HC_PRESENT && same(files->context, from, dest));
+}
+
 static int HcPlaceLibrary(const HcFiles *files, const char *drivers, const char *sourceDir,
                           const char *name, char *stray)
 {
@@ -760,6 +773,45 @@ static int HcPlaceLibrary(const HcFiles *files, const char *drivers, const char 
     stray[0] = 0;
     if (!hcJoin(dest, drivers, name) || !hcJoin(from, sourceDir, name)) return HC_FAILED;
     return HcPlaceFile(files, drivers, from, dest, stray);
+}
+
+/* Puts FROM in the place of a system file that programs may have mapped.
+ * The new bytes are whole at STAGE, on TO's volume, before TO is touched:
+ * a move over it, or, with TO mapped, TO moved aside to OLD and the stage
+ * to its name. A run that is cut leaves TO as it was or, between the two
+ * moves, absent, and the next run finishes. */
+typedef struct {
+    void *context;
+    int (*same)(void *context, const char *a, const char *b);
+    int (*copy)(void *context, const char *from, const char *to);       /* flushed */
+    int (*replace)(void *context, const char *from, const char *to);
+    int (*move)(void *context, const char *from, const char *to);       /* to is not there */
+    int (*exists)(void *context, const char *path);
+    int (*remove)(void *context, const char *path);
+    int (*later)(void *context, const char *path);      /* removed at the next start */
+} HcSwap;
+enum { HC_SWAP_LOST = -1, HC_SWAP_FAILED, HC_SWAP_DONE, HC_SWAP_ASIDE };
+
+static int HcSwapFile(const HcSwap *f, const char *from, const char *to, const char *stage, const char *old)
+{
+    if (f->same(f->context, from, to)) return HC_SWAP_DONE;
+    if (!f->copy(f->context, from, stage) || !f->same(f->context, from, stage)) goto failed;
+    if (f->replace(f->context, stage, to)) {
+        if (f->exists(f->context, old)) (void)f->remove(f->context, old);
+        return HC_SWAP_DONE;
+    }
+    if (f->exists(f->context, to)) {
+        if (f->exists(f->context, old) && !f->remove(f->context, old)) goto failed;
+        if (!f->move(f->context, to, old)) goto failed;
+    }
+    if (f->move(f->context, stage, to)) {
+        (void)f->later(f->context, old);
+        return HC_SWAP_ASIDE;
+    }
+    if (!f->exists(f->context, old) || !f->move(f->context, old, to)) return HC_SWAP_LOST;
+failed:
+    (void)f->remove(f->context, stage);
+    return HC_SWAP_FAILED;
 }
 
 /* NAME in the folder of the file PATH (OUT HC_PATH_CAP bytes); 0 when it does not fit. */
@@ -1964,7 +2016,9 @@ static int HcWdmKmdfInUse(const HcInuse *ops, const char *drivers,
  * the name is already there, -1 on another failure; stop asks the service
  * to stop and its answer is not the call's; delete removes the service and
  * returns 1 when it is gone or was not there, 0 when it cannot be removed;
- * close closes a handle made by open. */
+ * close closes a handle made by open; held is asked before a removal; sound
+ * takes back the WinMM entries that install made by itself, whose record is
+ * in the service's key, 0 when they could not be. */
 typedef struct {
     void *context;
     int (*remove)(void *context, const char *path);
@@ -1975,6 +2029,8 @@ typedef struct {
     void (*close)(void *context, void *handle);
     int (*present)(void *context, void *scm); /* 1 present, 0 absent, -1 error */
     int (*prepare)(void *context, const char *from, const char *to, int replace);
+    int (*held)(void *context);     /* 1 while the PC starts from USB through the host, 0 not, -1 error */
+    int (*sound)(void *context);
 } HcHost;
 
 #define HC_HOST_SERVICE "WDMHOST"
@@ -2049,19 +2105,27 @@ static int HcHostRegister(const HcHost *ops, const char *drivers, const char *so
 
 #define HC_HOST_REMOVED 0    /* the service was deleted and the image removed */
 #define HC_HOST_REFUSED 1    /* the service or the image could not be removed */
+#define HC_HOST_HELD    2    /* the PC starts from USB through the host; nothing was touched */
 
 /* Unregisters the WDMHOST driver host: the service is asked to stop and
  * then deleted, and the image in DRIVERS is removed. A service or an image
  * that cannot be removed refuses the whole call (HC_HOST_REFUSED); the
  * manager not being opened fails it the same way. Otherwise the image is
- * removed and HC_HOST_REMOVED is returned. */
+ * removed and HC_HOST_REMOVED is returned. While the PC starts from USB
+ * through the host nothing is touched and HC_HOST_HELD is returned. */
 static int HcHostUnregister(const HcHost *ops, const char *drivers)
 {
     char dest[HC_PATH_CAP];
     void *scm = NULL;
-    int removed;
+    int removed, held;
     if (!hcJoin(dest, drivers, HC_HOST_NAME)) return HC_HOST_REFUSED;
+    held = ops->held ? ops->held(ops->context) : -1;
+    if (held) return held == 1 ? HC_HOST_HELD : HC_HOST_REFUSED;
     if (!ops->open(ops->context, &scm)) return HC_HOST_REFUSED;
+    if (!ops->sound(ops->context)) {            /* its record goes with the service */
+        ops->close(ops->context, scm);
+        return HC_HOST_REFUSED;
+    }
     ops->stop(ops->context, scm);               /* best effort */
     removed = ops->deleteService(ops->context, scm);
     ops->close(ops->context, scm);
@@ -2078,6 +2142,8 @@ static int HcHostUnregister(const HcHost *ops, const char *drivers)
 #define HC_MIDI_DLL "wdmwave.dll"
 #define HC_MIDI_VALUE 260
 enum { HC_MIDI_OK, HC_MIDI_FULL, HC_MIDI_FAILED };
+#define HC_MIXER_SLOT "wdmmixer.slot"
+#define HC_MIXER_PREV "wdmmixer.prev"  /* read as every slot's; no mixer entry is taken over */
 
 typedef struct {
     void *context;
@@ -2086,49 +2152,152 @@ typedef struct {
     int (*place)(void *);
 } HcMidiProfile;
 
-static int HcMidiRegister(const HcMidiProfile *p, int remove, int primaryOnly, int takeover)
+/* Registers the driver under the first free of a kind's ten [Drivers32]
+ * entries, "midi" and "midi1" to "midi9", or removes the entry it owns.
+ * taken: the value, as it was when the caller asked about its driver, that
+ * the one entry of primaryOnly may be taken from; NULL, only a free one.
+ * Other programs' installers take no mutex, so an entry is read again right
+ * before it is written, and one that has changed is left as it is. */
+static int hcRegisterSlot(const HcMidiProfile *p, const char *kind, const char *ownKey, const char *prevKey,
+                          int remove, int primaryOnly, const char *taken)
 {
-    static const char *slots[] = {
-        "midi", "midi1", "midi2", "midi3", "midi4", "midi5", "midi6", "midi7", "midi8", "midi9"
-    };
+    char slots[10][8];
     char slot[HC_MIDI_VALUE], old[HC_MIDI_VALUE], backup[HC_MIDI_VALUE];
     void *c = p->context;
-    int i, selected = -1, freeSlot = -1;
+    int i, n, result;
 
-    if (!p->read(c, HC_MIDI_SLOT, slot, sizeof(slot))) return HC_MIDI_FAILED;
+    for (i = 0; i < 10; ++i) {
+        for (n = 0; kind[n]; ++n) slots[i][n] = kind[n];
+        if (i) slots[i][n++] = (char)('0' + i);
+        slots[i][n] = 0;
+    }
+    if (!p->read(c, ownKey, slot, sizeof(slot))) return HC_MIDI_FAILED;
     if (slot[0]) {
         for (i = 0; i < 10 && !hcSame(slots[i], slot); ++i) {}
         if (i == 10 && remove) return HC_MIDI_OK;
+        if (!p->read(c, prevKey, backup, sizeof(backup))) return HC_MIDI_FAILED;
         old[0] = 0;
         if (i < 10 && !p->read(c, slots[i], old, sizeof(old))) return HC_MIDI_FAILED;
         if (!remove && hcSame(old, HC_MIDI_DLL))
             return p->place(c) ? HC_MIDI_OK : HC_MIDI_FAILED;
-        if (!p->read(c, HC_MIDI_PREV, backup, sizeof(backup))) return HC_MIDI_FAILED;
         if (remove && hcSame(old, HC_MIDI_DLL) &&
             !p->write(c, slots[i], !i && backup[0] ? backup : NULL)) return HC_MIDI_FAILED;
-        if ((backup[0] && !p->write(c, HC_MIDI_PREV, NULL)) ||
-            !p->write(c, HC_MIDI_SLOT, NULL)) return HC_MIDI_FAILED;
+        if ((backup[0] && !p->write(c, prevKey, NULL)) ||
+            !p->write(c, ownKey, NULL)) return HC_MIDI_FAILED;
     }
     if (remove) return HC_MIDI_OK;
 
     for (i = 0; i < (primaryOnly ? 1 : 10); ++i) {
         if (!p->read(c, slots[i], old, sizeof(old))) return HC_MIDI_FAILED;
-        if (!old[0]) { freeSlot = i; break; }
-    }
-    selected = freeSlot;
-    if (selected < 0 && primaryOnly && takeover && !hcSame(old, HC_MIDI_DLL)) selected = 0;
-    if (selected < 0) return HC_MIDI_FULL;
-    if (!p->place(c) || !p->write(c, HC_MIDI_SLOT, slots[selected])) return HC_MIDI_FAILED;
-    if (freeSlot < 0 && !p->write(c, HC_MIDI_PREV, old)) {
-        p->write(c, HC_MIDI_SLOT, NULL);
-        return HC_MIDI_FAILED;
-    }
-    if (!p->write(c, slots[selected], HC_MIDI_DLL)) {
+        if (old[0] && !(primaryOnly && taken && hcSame(old, taken) && !hcSame(old, HC_MIDI_DLL))) continue;
+        if (!p->place(c) || !p->write(c, ownKey, slots[i])) return HC_MIDI_FAILED;
+        if (old[0] && !p->write(c, prevKey, old)) {
+            p->write(c, ownKey, NULL);
+            return HC_MIDI_FAILED;
+        }
+        result = HC_MIDI_FAILED;
+        if (p->read(c, slots[i], backup, sizeof(backup))) {
+            if (!hcSame(backup, old)) result = HC_MIDI_FULL;
+            else if (p->write(c, slots[i], HC_MIDI_DLL)) return HC_MIDI_OK;
+        }
         /* Leave the marker for retry if the backup could not be cleared. */
-        if (freeSlot >= 0 || p->write(c, HC_MIDI_PREV, NULL)) p->write(c, HC_MIDI_SLOT, NULL);
-        return HC_MIDI_FAILED;
+        if ((old[0] && !p->write(c, prevKey, NULL)) || !p->write(c, ownKey, NULL) || result == HC_MIDI_FAILED)
+            return HC_MIDI_FAILED;
     }
-    return HC_MIDI_OK;
+    return HC_MIDI_FULL;
+}
+
+static int HcMidiRegister(const HcMidiProfile *p, int remove, int primaryOnly, const char *taken)
+{
+    return hcRegisterSlot(p, "midi", HC_MIDI_SLOT, HC_MIDI_PREV, remove, primaryOnly, taken);
+}
+
+/* The same for the mixer entries (record 0181, section 6.5): where WinMM
+ * has mixer functions at all, and never over another driver's entry. */
+static int HcMixerRegister(const HcMidiProfile *p, int remove, int hasMixer, int primaryOnly)
+{
+    if (!remove && !hasMixer) return HC_MIDI_OK;
+    return hcRegisterSlot(p, "mixer", HC_MIXER_SLOT, HC_MIXER_PREV, remove, primaryOnly, NULL);
+}
+
+/* The automatic WinMM registration of a hosted sound driver (record 0181,
+ * section 15), through the wave and MIDI commands. made: the parts that it,
+ * and no command of a user, registered; only those are ever taken back. */
+enum { HC_WINMM_WAVE = 1, HC_WINMM_MIDI = 2, HC_WINMM_MIXER = 4 };
+enum { HC_WINMM_OK, HC_WINMM_LEFT, HC_WINMM_FAILED };
+#define HC_INSTALL_NO_SOUND 3          /* install's exit code: installed, not connected to WinMM */
+
+/* Whether the automatic step may take NT 3.1's one entry of a kind: an empty
+ * one, or the system's own driver with no device now, out or in; a count
+ * below 0 is one that could not be read. Any other driver may only have its
+ * device off, and is a user's to replace. */
+static int HcWinmmTake(const char *value, int outs, int ins)
+{
+    return !value[0] || (hcSame(value, "mmdrv.dll") && !outs && !ins);
+}
+
+typedef struct {
+    void *context;
+    int (*there)(void *, unsigned part);           /* 1 registered, 0 not */
+    int (*room)(void *);                           /* wave has an entry to take over nobody's */
+    int (*change)(void *, unsigned part, int remove);      /* HC_MIDI_*; the wave part's takes the mixer along */
+    int (*made)(void *, unsigned long *parts);
+    int (*keep)(void *, unsigned long parts);
+} HcWinmm;
+
+/* What is made is recorded before it is, so that a run that is cut leaves
+ * no registration nobody takes back, and again for what came of it. */
+static int hcWinmmPart(const HcWinmm *p, unsigned part, unsigned missing, unsigned long *made)
+{
+    int result;
+    unsigned long before = *made;
+    if ((*made | missing) != before && !p->keep(p->context, *made |= missing)) return HC_MIDI_FAILED;
+    result = p->change(p->context, part, 0);
+    if ((missing & HC_WINMM_WAVE) && !p->there(p->context, HC_WINMM_WAVE)) *made &= ~(unsigned long)HC_WINMM_WAVE;
+    if ((missing & HC_WINMM_MIXER) && !p->there(p->context, HC_WINMM_MIXER)) *made &= ~(unsigned long)HC_WINMM_MIXER;
+    if ((missing & HC_WINMM_MIDI) && !p->there(p->context, HC_WINMM_MIDI)) *made &= ~(unsigned long)HC_WINMM_MIDI;
+    if (missing && *made != (before | missing) && !p->keep(p->context, *made)) return HC_MIDI_FAILED;
+    return result;
+}
+
+static int HcWinmmRegister(const HcWinmm *p)
+{
+    void *c = p->context;
+    unsigned long made;
+    int wave, result = HC_WINMM_OK;
+    if (!p->made(c, &made)) return HC_WINMM_FAILED;
+    wave = p->there(c, HC_WINMM_WAVE);
+    if (!wave && !p->room(c)) result = HC_WINMM_LEFT;
+    else {
+        wave = hcWinmmPart(p, HC_WINMM_WAVE, (wave ? 0 : HC_WINMM_WAVE) | (p->there(c, HC_WINMM_MIXER) ? 0 : HC_WINMM_MIXER), &made);
+        /* Full: another program's installer changed the entry meanwhile. */
+        if (wave != HC_MIDI_OK) result = wave == HC_MIDI_FULL ? HC_WINMM_LEFT : HC_WINMM_FAILED;
+    }
+    /* With no entry free for MIDI, programs still have the sound. */
+    if (hcWinmmPart(p, HC_WINMM_MIDI, p->there(c, HC_WINMM_MIDI) ? 0 : HC_WINMM_MIDI, &made) == HC_MIDI_FAILED)
+        result = HC_WINMM_FAILED;
+    return result;
+}
+
+/* When the last marked driver has gone. */
+static int HcWinmmRelease(const HcWinmm *p)
+{
+    void *c = p->context;
+    unsigned long made, wave;
+    int ok = 1;
+    if (!p->made(c, &made)) return 0;
+    wave = made & (HC_WINMM_WAVE | HC_WINMM_MIXER);
+    if (made & HC_WINMM_MIDI) {
+        if (p->change(c, HC_WINMM_MIDI, 1) == HC_MIDI_OK) made &= ~(unsigned long)HC_WINMM_MIDI;
+        else ok = 0;
+        if (ok && !p->keep(c, made)) return 0;
+    }
+    if (wave) {
+        /* The wave part's removal takes the mixer's entry along. */
+        if (p->change(c, wave & HC_WINMM_WAVE ? HC_WINMM_WAVE : HC_WINMM_MIXER, 1) != HC_MIDI_OK) return 0;
+        if (!p->keep(c, made & ~wave)) return 0;
+    }
+    return ok;
 }
 
 #endif

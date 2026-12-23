@@ -8,6 +8,8 @@
 #include "../kmdf/wkwdfboot.h"
 extern int WhKmdfBootRoute;
 VOID WhKmdfRouteStart(VOID);
+VOID WhKmdfRoutePublish(VOID);
+VOID WhKmdfRouteRefused(NTSTATUS status);
 NTSTATUS WhKmdfOwnPath(BOOLEAN library, PWSTR path, ULONG capacity);
 NTSTATUS WhKmdfOwnVerify(BOOLEAN library, const VOID *file, ULONG size);
 #endif

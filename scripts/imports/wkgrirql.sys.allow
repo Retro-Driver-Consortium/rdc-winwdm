@@ -1,0 +1,12 @@
+# WKGRIRQL.SYS: a guest driver of design record 0185, section 3.4, outside the release.
+# Hosted only: WDMHOST.SYS or WINWDM.386 resolves each name.
+hal.dll!KfLowerIrql
+hal.dll!KfRaiseIrql
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsTerminateSystemThread
+ntoskrnl.exe!RtlRaiseException
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!_abnormal_termination
+ntoskrnl.exe!_except_handler3
+ntoskrnl.exe!memset

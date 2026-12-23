@@ -4,6 +4,8 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 **Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"), an independent review of the record with its code agreeing. An independent review asked for it (standalone install could leave a truncated image, a mixed framework pair, or backups with no ownership record after an interruption); the design follows that review's fix, decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done").
 
+**Amended** by record [0180](0180-microsoft-kmdf-pair-ends-on-9x.md): on Windows 95, 98 and Me the install and its flat layout (section 6) are gone; removal, verification and recovery stay there, and Setup and the uninstaller retire an earlier pair with `WKWDFX /SETUP retire9x`.
+
 This extends the KMDF file placement work in design record 0086, section 11.
 Before it, standalone `WKWDFX install` wrote each framework file in place
 and wrote the ownership marker after the files and the routing values. An
@@ -286,4 +288,5 @@ copies it lays on the user's machine from the user's own coinstaller, and
 those copies are never distributed. The exception holds until the
 project's own KMDF, built from Microsoft's MIT-licensed WDF source (design
 record 0101), serves Windows 95, 98 and Me; then the rewriting is removed
-from WKWDFX.
+from WKWDFX. It has ended (maintainers: "End it, own KMDF only"; record
+0180): WKWDFX lays no pair on these systems.

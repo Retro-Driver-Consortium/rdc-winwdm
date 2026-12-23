@@ -39,6 +39,7 @@
 #include "wkmoduleinfo.h"
 #include "wkimpwalk.h"
 #include "vxd_imagesection.h"
+#include "vxd_fpu.h"
 
 #ifndef IMAGE_REL_BASED_ABSOLUTE
 #define IMAGE_REL_BASED_ABSOLUTE 0
@@ -427,13 +428,15 @@ static const WK_RTL_EXPORT Wk95FileExports[] = {
 /* Refuse incomplete implementations before the shared tables can bind
  * them. The ordinary import path records the unresolved name (0094). The
  * section lock routines are not here: hosted images are always resident,
- * so the shared table's handle-returning no-ops keep their contract. */
+ * so the shared table's handle-returning no-ops keep their contract.
+ * RtlAssert is bound to the object table's form on every edition: it
+ * reports the assertion and returns, the ignore answer of the checked
+ * kernels, as WDMHOST.SYS does on NT (record 0178, amending 0094). */
 static BOOLEAN win95RefusedImport(const char *name)
 {
     static const char *const refused[] = {
-        "RtlAssert", "RtlWalkFrameChain", "RtlVolumeDeviceToDosName",
+        "RtlWalkFrameChain", "RtlVolumeDeviceToDosName",
         "MmAllocateNonCachedMemory", "MmFreeNonCachedMemory",
-        "MmPageEntireDriver", "MmResetDriverPaging",
         "MmMapVideoDisplay", "MmUnmapVideoDisplay", "MmMapUserAddressesToPage",
         "MmMapViewInSessionSpace", "MmUnmapViewInSessionSpace",
         "MmMapViewInSystemSpace", "MmUnmapViewInSystemSpace",
@@ -444,6 +447,14 @@ static BOOLEAN win95RefusedImport(const char *name)
         if (same(name, refused[i])) return TRUE;
     return FALSE;
 }
+
+/* A hosted image is resident from mapping to unload and never paged
+ * (record 0094), so paging an image changes nothing: MmPageEntireDriver
+ * answers the base of the hosted image that holds the address, or NULL, as
+ * Windows XP does, and MmResetDriverPaging returns (record 0187). */
+PVOID WkLoaderImageBase(PVOID address);
+static PVOID NTAPI win95PageEntireDriver(PVOID address) { return WkLoaderImageBase(address); }
+static VOID NTAPI win95ResetDriverPaging(PVOID address) { (void)address; }
 
 PVOID WkLoaderLookup(const char *module, const char *name)
 {
@@ -521,6 +532,12 @@ PVOID WkLoaderLookup(const char *module, const char *name)
             return NULL;
         if (WkPlat31IsWindows95()) {
             if (win95RefusedImport(name)) return NULL;
+            /* Answered here for both modules, so that a HAL.DLL import cannot
+             * reach the shared base table, which has no module filter. */
+            if (same(name, "MmPageEntireDriver"))
+                return !halModule ? (PVOID)win95PageEntireDriver : NULL;
+            if (same(name, "MmResetDriverPaging"))
+                return !halModule ? (PVOID)win95ResetDriverPaging : NULL;
             if (same(name, "KeGetRecommendedSharedDataAlignment"))
                 return !halModule ? (PVOID)WkVxd95SharedAlignment : NULL;
             if (same(name, "ExUuidCreate")) return !halModule ? (PVOID)WkVxd95UuidCreate : NULL;
@@ -556,9 +573,25 @@ PVOID WkLoaderLookup(const char *module, const char *name)
             if (a) return !halModule ? a : NULL;
             if (same(name, "RtlExtendedLargeIntegerDivide") || same(name, "RtlLargeIntegerDivide"))
                 return !halModule ? WkVxd95DivideLookup(name, same) : NULL;
-            if (same(name, "KeSaveFloatingPointState") || same(name, "KeRestoreFloatingPointState"))
-                return NULL;            /* VMCPD ownership is not integrated (record 0094). */
+            /* Record 0184, section 4.7: served at DISPATCH_LEVEL, refused at run
+             * time otherwise; never for HAL.DLL. */
+            if (same(name, "KeSaveFloatingPointState"))
+                return !halModule ? (PVOID)WkVxdKeSaveFloatingPointState : NULL;
+            if (same(name, "KeRestoreFloatingPointState"))
+                return !halModule ? (PVOID)WkVxdKeRestoreFloatingPointState : NULL;
         }
+        /* Windows 3.x keeps the shared bodies in release images until record
+         * 0184's readings there have passed; the QA images bind the forms. */
+#ifdef WK_FPU_3X
+        if (WkPlat31VmmVersion() < 0x0400 &&
+            (same(name, "KeSaveFloatingPointState") || same(name, "KeRestoreFloatingPointState")))
+            return halModule ? NULL : same(name, "KeSaveFloatingPointState") ?
+                (PVOID)WkVxdKeSaveFloatingPointState : (PVOID)WkVxdKeRestoreFloatingPointState;
+#endif
+#ifdef WK_VTD_3X
+        if (WkPlat31VmmVersion() < 0x0400 && same(name, "ExSetTimerResolution"))
+            return !halModule ? (PVOID)WkVxdSetTimerResolution : NULL;
+#endif
         if (WkPlat31IsWindows95() && !halModule) {
             if (same(name, "MmIsThisAnNtAsSystem")) return (PVOID)vmmIsNtAsSystem;
             if (same(name, "VerSetConditionMask")) return (PVOID)vmmSetConditionMask;
@@ -718,6 +751,24 @@ static WK_MAPPED_IMAGE *forgetImage(ULONG handle)
     return module;
 }
 
+/* The base of the mapped image whose range holds the address, or NULL.
+ * The range is the recorded ImageSize, SizeOfImage rounded up to the page
+ * the loader allocates; the unsigned difference cannot overflow. The answer
+ * holds no reference: an image is unlinked before its pages go back. */
+PVOID WkLoaderImageBase(PVOID address)
+{
+    const WK_MAPPED_IMAGE *module;
+    PVOID base = NULL;
+    KIRQL old = WkMaskInterrupts();
+    for (module = mappedImages; module; module = module->Next)
+        if ((ULONG_PTR)address - module->Information.ImageBase < module->Information.ImageSize) {
+            base = (PVOID)(ULONG_PTR)module->Information.ImageBase;
+            break;
+        }
+    WkRestoreInterrupts(old);
+    return base;
+}
+
 NTSTATUS WkLoaderQueryModules(PVOID buffer, ULONG size, PULONG returned)
 {
     WK_MODULES *modules = buffer;
@@ -844,18 +895,17 @@ static long libStartDriver(const WK_LIBRARY *library, void *entry, int *started)
     PDRIVER_OBJECT driver;
     /* The own pair's objects and services are the kit's own (record 0101,
      * section 9), and the library's path is the full form, which the own
-     * loader takes as the identity of the service it loaded (wkwdfldr.h). */
-    BOOLEAN own = (BOOLEAN)(kmdfRoute == WK_KMDF_ROUTE_OWN);
+     * loader takes as the identity of the service it loaded (wkwdfldr.h).
+     * The own route is the only one (record 0180, section 3.2). */
+    if (kmdfRoute != WK_KMDF_ROUTE_OWN) return STATUS_NOT_SUPPORTED;
     if (same(library->Name, WK_KMDF_LOADER)) {
-        RtlInitUnicodeString(&loaderKey, own ? L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WkWdfLdr"
-                                             : L"System\\CurrentControlSet\\Services\\WdfLdr");
+        RtlInitUnicodeString(&loaderKey, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WkWdfLdr");
         key = &loaderKey;
-        driver = WkIoCreateDriver(own ? L"\\Driver\\WkWdfLdr" : L"\\Driver\\WdfLdr");
+        driver = WkIoCreateDriver(L"\\Driver\\WkWdfLdr");
     } else {
-        RtlInitUnicodeString(&frameworkKey, own ? L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WkWdf01000"
-                                                : L"System\\CurrentControlSet\\Services\\Wdf01000");
+        RtlInitUnicodeString(&frameworkKey, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WkWdf01000");
         key = &frameworkKey;
-        driver = WkIoCreateDriver(own ? L"\\Driver\\WkWdf01000" : L"\\Driver\\Wdf01000");
+        driver = WkIoCreateDriver(L"\\Driver\\WkWdf01000");
     }
     if (!driver) return STATUS_INSUFFICIENT_RESOURCES;
     driver->DriverStart = library->Base;
@@ -870,13 +920,14 @@ static long libStartDriver(const WK_LIBRARY *library, void *entry, int *started)
     }
 }
 
-/* Record 0123: on the own route each image of the pair is mapped only when
- * the bytes read are the active build's, by size and SHA-256; the bytes
- * checked are the bytes mapped, this loader mapping from its own copy. */
+/* Record 0123: each image of the pair is mapped only when the bytes read
+ * are the active build's, by size and SHA-256; the bytes checked are the
+ * bytes mapped, this loader mapping from its own copy. With no own route
+ * (record 0180, section 3.2) no image of the pair is mapped. */
 static long libVerify(void *context, const char *name, const unsigned char *bytes, unsigned long size)
 {
     (void)context;
-    if (kmdfRoute != WK_KMDF_ROUTE_OWN) return 0;
+    if (kmdfRoute != WK_KMDF_ROUTE_OWN) return (long)WK_KMDF_BAD_HASH;
     return WkLibKmdfVerify(&kmdfOwn, name, bytes, size);
 }
 #endif
@@ -917,8 +968,8 @@ static const char *folder(void)
 #ifndef WK_LOADER_HOST_TEST
 static char kmdfFolder[WK_LIB_PATH_CHARS];
 
-/* Setup's KMDF Versions\1 registration is the option marker. Merely finding
- * a framework file does not enable the option. */
+/* Setup's own-route registration under Control\WkWdf is the option marker.
+ * Merely finding a framework file does not enable the option. */
 VOID WkVxdKmdfStart(VOID)
 {
     static ULONG deviceType = WK_OBJECT_DEVICE;
@@ -927,45 +978,16 @@ VOID WkVxdKmdfStart(VOID)
     if (!WkPlat31IsWindows95()) return;
     /* Record 0123: the route and, on the own route, the active build are
      * read here once and kept for the boot (record 0101, section 9). */
-    switch (WkLibKmdfRoute(&kmdfOwn)) {
-    case WK_KMDF_ROUTE_OWN:
-        if (!WkLibKmdfOwnFolder(kmdfFolder, folder(), kmdfOwn.Build)) {
-            WkLibKmdfLog("off: the active build's folder does not fit: ", kmdfOwn.Build);
-            return;
-        }
-        kmdfRoute = WK_KMDF_ROUTE_OWN;
-        WkLibKmdfLog("route own, build ", kmdfOwn.Build);
-        break;
-    case WK_KMDF_ROUTE_MICROSOFT:
-        if (!WkLibKmdfFolder(kmdfFolder, folder())) return;
-        kmdfRoute = WK_KMDF_ROUTE_MICROSOFT;
-        WkLibKmdfLog("route microsoft", 0);
-        break;
-    default:
+    if (WkLibKmdfRoute(&kmdfOwn) != WK_KMDF_ROUTE_OWN) return;
+    if (!WkLibKmdfOwnFolder(kmdfFolder, folder(), kmdfOwn.Build)) {
+        WkLibKmdfLog("off: the active build's folder does not fit: ", kmdfOwn.Build);
         return;
     }
+    kmdfRoute = WK_KMDF_ROUTE_OWN;
+    WkLibKmdfLog("route own, build ", kmdfOwn.Build);
     WkKmdfDebuggerEnabled = WkVmmTestDebugInstalled() != 0;
     WkKmdfDeviceObjectType = &deviceType;
     kmdfEnabled = TRUE;
-}
-
-static long kmdfImagePath(void *context, char *path, unsigned long capacity)
-{
-    ULONG bytes = capacity, type = 0, i;
-    WK_HKEY key;
-    LONG error;
-    (void)context;
-    error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_KMDF_SERVICE, &key);
-    if (error != WK_ERROR_SUCCESS)
-        return error == WK_ERROR_FILE_NOT_FOUND ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_UNSUCCESSFUL;
-    error = WkPlatRegQueryValue(key, "ImagePath", &type, path, &bytes);
-    WkPlatRegCloseKey(key);
-    if (error == WK_ERROR_FILE_NOT_FOUND) return STATUS_OBJECT_NAME_NOT_FOUND;
-    if (error != WK_ERROR_SUCCESS || (type != 1 && type != 2) || !bytes || bytes > capacity)
-        return STATUS_NOT_SUPPORTED;
-    for (i = 0; i < bytes && path[i]; ++i) ;
-    if (i != bytes - 1) return STATUS_NOT_SUPPORTED;
-    return STATUS_SUCCESS;
 }
 
 static void noteKmdfImport(PVOID context, const char *module, const char *name)
@@ -1000,8 +1022,8 @@ static NTSTATUS kmdfDriverService(PUNICODE_STRING service, int unload)
     for (i = 0; name[i]; ++i) ;
     if (i != service->Length / sizeof(WCHAR)) return STATUS_NOT_SUPPORTED;
     kmdfTrace(unload ? "unload called, enabled " : "load called, enabled ", kmdfEnabled);
-    status = (NTSTATUS)WkLibKmdfService(&libraries, kmdfEnabled, kmdfRoute == WK_KMDF_ROUTE_OWN, name, kmdfFolder,
-        WkIrql == PASSIVE_LEVEL && WkSchedInThread(), unload, kmdfImagePath, &libraryCalls, &context);
+    status = (NTSTATUS)WkLibKmdfService(&libraries, kmdfEnabled, name, kmdfFolder,
+        WkIrql == PASSIVE_LEVEL && WkSchedInThread(), unload, &libraryCalls, &context);
     kmdfTrace("returned ", (ULONG)status);
     return status;
 }

@@ -771,6 +771,89 @@ static void fakeKmdfRouteStatus(void)
     puts("KMDF route status: Windows built-in and Setup-installed Microsoft 1.9");
 }
 
+static void fakeSetText(unsigned key, const char *name, const char *text)
+{
+    HKEY handle = fakeHandle(key, KEY_WRITE);
+
+    CHECK(RegSetValueEx(handle, name, 0, REG_SZ, (const BYTE *)text, (DWORD)strlen(text) + 1) ==
+          ERROR_SUCCESS);
+    RegCloseKey(handle);
+}
+
+/* Record 0101, amendment for NT 3.1 to 3.51: on NT 3.1 to 4.0 status adds
+ * WDMHOST's State, read whether or not Boot\Ready exists; every earlier
+ * line stays. */
+static void fakeKmdfHostState(void)
+{
+    static const DWORD systems[] = { 0x0A03, 0x3203, 0x3303, 0x0004, 0x0005, 0x0006 };
+    static const char *const states[] = { NULL, "own", "microsoft", "off", "refused processors",
+                                          "refused region", "refused 0xc0000034",
+                                          "failed 0xc0000428" };
+    static const char *const lines[] = {
+        "Configured route: own\n", "Active build: x86-1\n", "Pending route: none\n",
+        "Running route: ", "Running build: ", "Adopted-driver pair: "
+    };
+    unsigned i, j, ready, k;
+
+    for (i = 0; i < sizeof(systems) / sizeof(systems[0]); ++i)
+        for (j = 0; j < sizeof(states) / sizeof(states[0]); ++j)
+            for (ready = 0; ready < 2; ++ready) {
+                unsigned root, writes;
+                char expected[160];
+                int legacy = (systems[i] & 0xff) < 5;
+
+                fakeSeed();
+                fakeVersion = systems[i];
+                root = fakePath(1, WK_WDF_ROOT_A, 1);
+                fakeSetText(root, "Route", "own");
+                fakeSetText(root, "ActiveBuild", "x86-1");
+                if (ready) {
+                    unsigned boot = fakePath(root, "Boot", 1);
+                    fakeSetText(boot, "Route", "own");
+                    fakeSetText(boot, "ActiveBuild", "x86-1");
+                    fakePath(boot, "Ready", 1);
+                }
+                if (states[j])
+                    fakeSetText(fakePath(1, WK_WDF_HOST_KEY_A, 1), WK_WDF_HOST_STATE_A, states[j]);
+                fakeOutputBytes = 0;
+                fakeOutput[0] = '\0';
+                writes = fakeWrites;
+                fakeReadOnly = 1;
+                (void)kmdfRouteStatus();
+                fakeReadOnly = 0;
+                CHECK(fakeWrites == writes);
+                CHECK(strstr(fakeOutput, lines[0]) == fakeOutput);
+                for (k = 1; k < sizeof(lines) / sizeof(lines[0]); ++k)
+                    CHECK(strstr(fakeOutput, lines[k]) != NULL);
+                CHECK(strstr(fakeOutput, ready ? "Running route: own\n" : "Running route: unavailable\n"));
+                if (!legacy) {
+                    CHECK(!strstr(fakeOutput, "Host state:"));
+                    continue;
+                }
+                if (states[j])
+                    sprintf(expected, "Adopted-driver pair: %s\nHost state: %s\n",
+                            ready ? "n/a" : "unavailable", states[j]);
+                else
+                    sprintf(expected, "Adopted-driver pair: %s\nHost state: unknown (the host did not publish its state this boot)\n",
+                            ready ? "n/a" : "unavailable");
+                CHECK(strstr(fakeOutput, expected) != NULL);
+            }
+    /* A State the host did not write whole is not printed as a decision. */
+    fakeSeed();
+    fakeVersion = 0x3303;
+    {
+        HKEY handle = fakeHandle(fakePath(1, WK_WDF_HOST_KEY_A, 1), KEY_WRITE);
+        DWORD number = 1;
+        CHECK(RegSetValueEx(handle, WK_WDF_HOST_STATE_A, 0, REG_DWORD, (const BYTE *)&number,
+                            sizeof(number)) == ERROR_SUCCESS);
+        RegCloseKey(handle);
+    }
+    fakeOutputBytes = 0;
+    CHECK(kmdfRouteStatus() == 1);
+    CHECK(strstr(fakeOutput, "Host state: unavailable\n") != NULL);
+    puts("KMDF route status: the host's State on NT 3.1 to 4.0, with and without Boot\\Ready");
+}
+
 static void fakeStatus(void)
 {
     unsigned writes = fakeWrites;
@@ -2521,6 +2604,7 @@ static void fakeTraceProof(void)
     fakeHostAdmission();
     fakeWdm120Selector();
     fakeKmdfRouteStatus();
+    fakeKmdfHostState();
     fakeWdm120KmdfFloor();
 }
 

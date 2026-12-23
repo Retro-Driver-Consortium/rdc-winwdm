@@ -17,6 +17,9 @@ int PASCAL WinMain(HINSTANCE app, HINSTANCE previous, LPSTR args, int show)
     if (lstrcmpiA(args, "stop") == 0) code = CMSS_STOP;
     else if (lstrcmpiA(args, "start") == 0) code = CMSS_START;
     else if (lstrcmpiA(args, "status") == 0) code = CMSS_STATUS;
+    else if (lstrcmpiA(args, "hdastop") == 0) code = CMSS_HDA_STOP;
+    else if (lstrcmpiA(args, "hdastart") == 0) code = CMSS_HDA_START;
+    else if (lstrcmpiA(args, "hdastatus") == 0) code = CMSS_HDA_STATUS;
     else return 2;
 
     device = CreateFileA("\\\\.\\WKCMSS", 0, 0, NULL, OPEN_EXISTING, 0, NULL);

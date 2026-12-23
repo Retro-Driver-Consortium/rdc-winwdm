@@ -13,7 +13,7 @@ SRC = Path(__file__).resolve().parents[1]
 # queue work. A new control message or native callback needs a new reading
 # of its route before the stack names may remain exact.
 CONTROL = {"23h": ".ioctl", "21h": ".destroy_thread", "5": ".shutdown", "17h": ".reboot",
-           "22h": ".devnode", "2": ".complete", "31h": ".kernel32",
+           "22h": ".devnode", "2": ".complete", "31h": ".kernel32", "32h": ".kernel32_shutdown",
            "1": ".ok"}
 NATIVE = {"WkPlatOnEvent", "WkPlatOnTimeOut", "WkPlatOnTick",
           "WkPlatFileWorkerLoop", "WkIrqDispatch", "WkSehFaultCore",
@@ -47,7 +47,7 @@ CALLS = {
 # already known. "inherited" includes calls made by drivers themselves.
 ROUTES = {
     "vxd_plat.c": set(),
-    "vxd_file.c": {"removeFile", "serve"},
+    "vxd_file.c": {"removeFile", "serve", "serveNative"},
     "vxd_fault.c": {"next"},
     "vxd_reg.c": {"handUnexpanded", "queryAll", "regNotify"},
     "vxd_resassign.c": {"callBus"},
@@ -55,7 +55,7 @@ ROUTES = {
     "vxd_loader.c": {"WkLoaderLookup"},
     "vxd_tree31.c": {"reenumerateDevNode", "give"},
     "vxd_hio.c": {"WvIofCallDriver", "WvIofCompleteRequest", "ioCancelIrp", "powerDone", "timedLate"},
-    "vxd_irq.c": {"WkIrqDispatch", "keSynchronizeExecution"},
+    "vxd_irq.c": {"dispatchLine", "keSynchronizeExecution"},
     "vxd_obj.c": {"finishObjectDelete", "exNotifyCallback", "bugCheckCallbacks"},
     "vxd_pnp.c": {"addImage", "asyncChange"},
     "vxd_sched.c": {"runDpcs", "threadEntry", "workThread", "ioWorkItemRun", "legacyWorkItemRun", "gatewayEntry", "WkSchedEntryProcess", "expandedEntry", "Wk600ExpandStack"},
@@ -105,6 +105,13 @@ def check(src=SRC):
     assert "WkSchedReapProcesses(WkPlatProcessEnding);\n    WkSchedDestroyThread(thread);" in plat
     sched = (kernel / "vxd_sched.c").read_text()
     pnp = (kernel / "vxd_pnp.c").read_text()
+    # SHELL's hook (record 0185, section 4.3) only queues: no driver's routine
+    # runs on the stack it is called on.
+    shell_asm = (kernel / "vxd_shell.asm").read_text()
+    assert set(re.findall(r"\bcall _(Wk\w+)", shell_asm)) == {"WkPnpBroadcast"}, "unlisted native entry"
+    broadcast = body(pnp, "WkPnpBroadcast")
+    assert "linkRequest(&profileRequest);" in broadcast and "WvKeSetEvent(&requestEvent" in broadcast
+    assert "WkNotify" not in broadcast and "WkSchedPass" not in broadcast and "WvKeWait" not in broadcast
     files = (kernel / "vxd_file.c").read_text()
     assert "WkPlatFileWorkerStart(serve)" in body(files, "WkFileKernel32")
     assert "fileServe();" in body(plat, "WkPlatFileWorkerLoop")
@@ -125,16 +132,21 @@ def check(src=SRC):
     assert "WkSchedEntryProcess(gatewayControl, p, process)" in body(plat, "WkStage2Control")
     assert "WkGateControl" in body(plat, "gatewayControl")
     on_event = body(plat, "WkPlatOnEvent")
-    assert on_event.index("WkSchedPass();") < on_event.index("WkPnpSubmitNative();")
+    assert on_event.index("WkSchedPassFromEvent();") < on_event.index("WkPnpSubmitNative();")
     assert "!WkSchedInPass()" in on_event
     assert "WkTree->CallAtAppyTime(WkBiasAppyThunk, 0, 0)" in on_event
     assert plat.count("->CallAtAppyTime(") == 1
     assert "CMTHUNK _WkBiasAppyThunk, _WkBiasAppyRefresh, 1" in plat_asm
     assert "refreshBiasIfDue();" in body(plat, "WkBiasAppyRefresh")
     assert "WkSchedPass()" in body(sched, "waitOutsideThread")
-    assert "WkPlatSwitch(passCaller, passContext)" in body(sched, "WkSchedPass")
+    # Every hosted switch goes through the one that looks for an open
+    # floating-point pair (record 0184).
+    switches = {path.name: len(re.findall(r"\bWkPlatSwitch\s*\(", path.read_text())) for path in sorted(kernel.glob("*.[chi]*"))}
+    assert {name: n for name, n in switches.items() if n} == {"vxd_host.h": 1, "vxd_plat.c": 1, "vxd_sched.c": 1}, switches
+    assert "WkPlatSwitch(from, to)" in body(sched, "schedSwitch")
+    assert "schedSwitch(passCaller, passContext)" in body(sched, "WkSchedPass")
     expanded = body(sched, "expandedEntry")
-    assert expanded.index("entry->Callout(entry->Argument)") < expanded.index("WkPlatSwitch(entry->Context, entry->Caller)")
+    assert expanded.index("entry->Callout(entry->Argument)") < expanded.index("schedSwitch(entry->Context, entry->Caller)")
     assert "WkPlatNewContext(WK_THREAD_STACK, passEntry)" in body(sched, "WkSchedInitialize")
     assert "#define WK_THREAD_STACK (16 * 1024)" in sched
     # Ordinary deletion inherits the caller's stack. Deferred deletion
@@ -162,7 +174,7 @@ def check(src=SRC):
     assert "WkPlatNewContext(WK_THREAD_STACK, threadEntry)" in body(sched, "newThread")
     run = body(sched, "passBody")
     assert run.index("current = thread;") < run.index("WkIrql = PASSIVE_LEVEL;") < run.index(
-        "WkPlatSwitch(passContext, thread->Context)")
+        "schedSwitch(passContext, thread->Context)")
     assert "WkSchedCreateThread" in body(pnp, "WkPnpInitialize")
     assert "beginShutdown();" in body(pnp, "WkPnpShutdown")
     assert "WkSchedShutdown(pnpThreadObject);" in body(pnp, "shutdownAll")

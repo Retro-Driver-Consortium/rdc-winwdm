@@ -8,7 +8,7 @@ extern _WkVxdStart, _WkVxdStop, _WkVxdOpen, _WkVxdClose, _WkVxdQuery
 extern _WkTargetVersion, _WkMatchTarget
 extern _WkRunEvent
 extern _WkAudioPm
-extern _WkVxdStack, _WkVxdDeferred, _WkVxdPci
+extern _WkVxdStack, _WkVxdDeferred, _WkVxdPci, _WkAudioPolicyControl
 %ifdef WK_KIT_LOAD
 extern _WkVxdLoad                  ; test builds only (design record 0029, section 8)
 %endif
@@ -16,7 +16,7 @@ extern _WkVxdLoad                  ; test builds only (design record 0029, secti
 extern _WkPeldrProbe               ; the probe of design record 0039, step 0 (qa/pldrprobe.c)
 %endif
 extern _WkFileQueueLogSave
-extern _WkPlatLogInit, _WkStage2DeviceInit, _WkStage2InitComplete, _WkStage2Kernel32Initialized, _WkStage2NewDevnode, _WkStage2Exit
+extern _WkPlatLogInit, _WkStage2DeviceInit, _WkStage2InitComplete, _WkStage2Kernel32Initialized, _WkStage2Kernel32Shutdown, _WkStage2NewDevnode, _WkStage2Exit
 extern _WkVxdDestroyThread
 extern _WkStage2Control
 global _WkCreateSemaphore, _WkWaitSemaphore, _WkSignalSemaphore, _WkDestroySemaphore
@@ -46,6 +46,7 @@ _WkDescriptor:
 control:
     SEH_ENTER
     call control_body
+    FPLEAVE
     SEH_LEAVE
     ret
 
@@ -64,6 +65,8 @@ control_body:
     je .complete
     cmp eax, 31h                   ; Kernel32_Initialized (VMM.H; record 0021)
     je .kernel32
+    cmp eax, 32h                   ; Kernel32_Shutdown (VMM.H; record 0021, section 3.5)
+    je .kernel32_shutdown
     cmp eax, 1                     ; Device_Init
     jne .ok
     pushad
@@ -114,6 +117,13 @@ control_body:
     pushad
     cld
     call _WkStage2Kernel32Initialized
+    popad
+    clc
+    ret
+.kernel32_shutdown:
+    pushad
+    cld
+    call _WkStage2Kernel32Shutdown
     popad
     clc
     ret
@@ -195,6 +205,8 @@ control_body:
     je .stack
     cmp eax, 83372010h              ; WK_IOCTL_PCI
     je .pci
+    cmp eax, 83372020h              ; WK_IOCTL_AUDIO_POLICY
+    je .audiopolicy
 %ifdef WK_KIT_LOAD
     cmp eax, 8337201ch              ; WK_IOCTL_LOAD, test builds only
     je .load
@@ -219,6 +231,13 @@ control_body:
     pushad
     cld
     call pci_query
+    jmp .result
+.audiopolicy:
+    pushad
+    cld
+    push esi                        ; DIOCParams
+    call _WkAudioPolicyControl
+    add esp, 4
     jmp .result
 %ifdef WK_KIT_LOAD
 .load:
@@ -254,12 +273,13 @@ control_body:
 
 ; VMM supplies EBP = Client_Reg_Struc. Return the result through client AX.
 ; Legacy queries and AUDIO_VERSION take no addresses or lengths. Audio
-; 5751h..575Bh take a bounded, versioned request at client DS:SI in the
+; 5751h..575Dh take a bounded, versioned request at client DS:SI in the
 ; System VM. WkAudioPm checks and copies it; no selector or address escapes
 ; the synchronous call (design record 0049, section 3).
 pm_api_entry:
     SEH_ENTER
     call pm_api
+    FPLEAVE
     SEH_LEAVE
     ret
 
@@ -279,7 +299,7 @@ pm_api:
     movzx eax, word [ebp+28]
     cmp eax, 5750h
     jb .control
-    cmp eax, 575Bh
+    cmp eax, 575Dh
     ja .control
     test dword [ebp+2ch], 20000h     ; EFLAGS.VM, before reading client DS
     jnz .audio_denied
@@ -378,7 +398,7 @@ _WkScheduleEvent:
     push esi
     mov esi, run_event
     xor edx, edx
-    VMMINT 0001000eh                    ; VMM Schedule_Global_Event (Windows 3.0+)
+    VMMINT 0001000Eh                    ; VMM Schedule_Global_Event (Windows 3.0+)
     mov eax, esi
     pop esi
     ret
@@ -393,6 +413,7 @@ _WkCancelEvent:
 run_event:
     SEH_ENTER
     call run_event_body
+    FPLEAVE
     SEH_LEAVE
     ret
 
@@ -421,8 +442,18 @@ _WkWaitSemaphore:
     mov ecx, 5                      ; Block_Svc_Ints | Block_Enable_Ints
     VMMINT 00010027h
     ret
+; Record 0184, section 4.2, item 4: inside a floating-point pair on VMM 4.x
+; the semaphore is signalled without a switch; on VMM 3.x, which has no
+; Signal_Semaphore_No_Switch, the gate stops as for any other service.
 _WkSignalSemaphore:
     mov eax, [esp+4]
+    cmp dword [_WkFpuDepth], 0
+    je .switching
+    cmp dword [_WkFpuNoSwitch], 0
+    je .switching
+    VMMINT 00010131h                    ; Signal_Semaphore_No_Switch
+    ret
+.switching:
     VMMINT 00010028h
     ret
 _WkDestroySemaphore:
@@ -444,6 +475,7 @@ _WkGetSystemPages:
     push dword 0                    ; VM handle, zero for PG_SYS
     push dword 1                    ; PG_SYS
     push ecx
+    FPGATE 00010053h
     int 20h
     dd 00010053h                    ; VMM _PageAllocate
     add esp, 32
@@ -461,6 +493,7 @@ _WkReturnSystemPages:
     SEH_OUT
     push dword 0
     push eax
+    FPGATE 00010055h
     int 20h
     dd 00010055h                    ; VMM _PageFree
     add esp, 8

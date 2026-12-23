@@ -1,0 +1,13 @@
+# wkfpuse.exe.allow: release 1 guest QA only (scripts/check-imports.py; design record 0184).
+
+kernel32.dll!CloseHandle
+kernel32.dll!CreateFileA
+kernel32.dll!ExitProcess
+kernel32.dll!GetCommandLineA
+kernel32.dll!GetStdHandle
+kernel32.dll!GetTickCount
+kernel32.dll!ReadFile
+kernel32.dll!SetFilePointer
+kernel32.dll!VirtualAlloc
+kernel32.dll!VirtualFree
+kernel32.dll!WriteFile

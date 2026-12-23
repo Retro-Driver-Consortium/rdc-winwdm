@@ -42,6 +42,8 @@ INSTALLER = SRC / "installer"
 sys.path.insert(0, str(INSTALLER))
 
 NOTICE = "KMDF-NOTICE.TXT"
+# The new file a publication fills beside the notice (record 0101, 8.3 names).
+STAGED = "KMDF-NOTICE.KNW"
 LICENCE = "WDF-LICENSE.RTF"
 TEST_ROOT = "Software\\RDC-Test"
 
@@ -230,6 +232,10 @@ def harness_text(arp, helper, notice, licence, coinstaller, stage_root, log, dig
         if ("Call ${prefix}Kmdf98Remove" in functions or "Call " + name in functions) \
                 and "Function " + name + "\n" not in functions:
             functions += "\nFunction %s\nFunctionEnd\n" % name
+    # The record's mark is a 9x one: on NT the reader answers that there is none.
+    for name in ("Kmdf98ReadRecord", "un.Kmdf98ReadRecord"):
+        if "Call ${prefix}Kmdf98ReadRecord" in functions or "Call " + name in functions:
+            functions += '\nFunction %s\n  StrCpy $KmdfResult ""\n  StrCpy $Kmdf98Record ""\nFunctionEnd\n' % name
     # DESKTOP's own AppendSetupLog and un.AppendSetupLog, writing to the
     # case's log instead of the temporary folder's.
     desktop = Path(os.environ.get("DESKTOP_NSI") or INSTALLER / "desktop.nsi")
@@ -240,6 +246,8 @@ def harness_text(arp, helper, notice, licence, coinstaller, stage_root, log, dig
                               re.M | re.S)
             if not match:
                 raise RuntimeError(f"DESKTOP does not define {name}")
+            if name == "MaintenanceFailed" and "\n  Call SettleSystemHive\n" not in match.group():
+                raise RuntimeError("MaintenanceFailed does not settle the SYSTEM hive (record 0177)")
             functions += "\n" + match.group()
     # Compile the same amd64 extraction code as DESKTOP with test payloads.
     payload_match = re.search(r"^Function Wdm600PayloadAmd64\n.*?^FunctionEnd\n",
@@ -257,8 +265,18 @@ def harness_text(arp, helper, notice, licence, coinstaller, stage_root, log, dig
             appenders += match.group().replace("$TEMP\\WINWDM-SETUP.LOG", "@LOG@") + "\n"
         else:
             appenders += "Function %s\n  Pop $0\nFunctionEnd\n" % name
+    # Stands for setup_upgrade.nsh's SettleSystemHive, which flushes on NT 4.0
+    # only (record 0177). No case here runs MaintenanceFailed, which only has to
+    # compile; that it makes the call is checked where it is extracted above.
+    if "Call SettleSystemHive" in functions:
+        functions += "\nFunction SettleSystemHive\nFunctionEnd\n"
     if "$UpgradeFrom" in functions + wdm600_payload + appenders and "Var UpgradeFrom" not in variables:
         variables += "\nVar UpgradeFrom"
+    # The receipt's flush, defined above the first of those functions; it
+    # expands to nothing here, where LNT4 is not defined.
+    flush = re.search(r"^!macro KmdfRecordFlush\n.*?^!macroend\n", source, re.M | re.S)
+    if flush and "!macro KmdfRecordFlush\n" not in functions:
+        functions = flush.group() + functions
     text = HARNESS.replace("@APPENDLOG@", appenders)
     for key, value in (("@ARP@", arp), ("@HELPER@", nsis_path(helper)), ("@NOTICE@", nsis_path(notice)),
                        ("@LICENCE@", nsis_path(licence)), ("@COINSTALLER@", nsis_path(coinstaller)),
@@ -386,10 +404,18 @@ class Case:
         self.kit = root / "kit"
         self.stage_root = root / "windir"
         self.log = root / "setup.log"
-        self.env = dict(os.environ, WKWDFX_TEST_KEY=self.claims)
-        self.env.pop("WKWDFX_STOP", None)
-        self.env.pop("WKWDFX_PAUSE", None)
-        self.env.pop("WKWDFX_TEST_NOACL", None)
+
+    @property
+    def env(self):
+        """The environment of one start, with a TEMP of its own: Setups that
+        share one can take each other's plug-in folder."""
+        temps = self.root / "temps"
+        temps.mkdir(exist_ok=True)
+        own = tempfile.mkdtemp(dir=temps)
+        env = dict(os.environ, WKWDFX_TEST_KEY=self.claims, TEMP=own, TMP=own)
+        for name in ("WKWDFX_STOP", "WKWDFX_PAUSE", "WKWDFX_TEST_NOACL"):
+            env.pop(name, None)
+        return env
 
     def fail(self, message):
         raise AssertionError("%s: %s" % (self.name, message))
@@ -434,7 +460,7 @@ class Case:
             if folder.exists():
                 found += [str(p) for p in folder.iterdir()
                           if p.name.upper().startswith("KMDFSTG") or
-                          p.name.upper().endswith(".KMDFNEW")]
+                          p.name.upper().endswith((".KNW", ".KMDFNEW"))]
         return found
 
     def kit_staging(self):
@@ -634,7 +660,7 @@ def run_cases(rig):
         proc = subprocess.Popen(args, env=dict(c.env, WKWDFX_PAUSE="101",
                                                WKWDFX_PAUSE_DIR=str(pause)))
         c.check(wait_for(pause / "PAUSED"), "the publication paused after its claim")
-        staged = [c.kit / (NOTICE + ".KMDFNEW")]
+        staged = [c.kit / STAGED]
         c.check(staged[0].is_file(), "the new file beside the notice: %r" % c.staging())
         replaced = True
         try:
@@ -697,7 +723,7 @@ def run_cases(rig):
         proc = subprocess.Popen(args, env=dict(c.env, WKWDFX_STOP="101", WKWDFX_PAUSE="110",
                                                WKWDFX_PAUSE_DIR=str(pause)))
         c.check(wait_for(pause / "PAUSED"), "the rollback's removal paused")
-        staged = [c.kit / (NOTICE + ".KMDFNEW")]
+        staged = [c.kit / STAGED]
         c.check(staged[0].is_file(), "the new file is there: %r" % c.staging())
         replace_file(staged[0], b"somebody else's file")
         (pause / "GO").write_bytes(b"")
@@ -859,7 +885,7 @@ def run_cases(rig):
     @case
     def stale_new_file_not_taken_over(c):
         c.kit.mkdir()
-        stale = c.kit / (NOTICE + ".KMDFNEW")
+        stale = c.kit / STAGED
         stale.write_bytes(b"somebody's file")
         rc, result = c.setup()
         c.check(rc == 2 and result, "an install over a stale new file fails: %r" % result)
@@ -879,7 +905,7 @@ def run_cases(rig):
         # The claim cannot be written and the new file cannot be deleted:
         # Setup names the file left, with the status.
         rc, result = c.setup(env={"WKWDFX_FAIL_CLAIM": "1", "WKWDFX_FAIL_DISCARD": "1"})
-        left = c.kit / (NOTICE + ".KMDFNEW")
+        left = c.kit / STAGED
         c.check(rc == 2 and result, "the install fails: %r" % result)
         c.check(str(left).lower() in result.lower() and "status 0x" in result,
                 "Setup names the file left and its status: %r" % result)
@@ -966,7 +992,7 @@ def run_cases(rig):
                 "the absolute command passes the limit, the relative one fits: %d %d"
                 % (len(absolute(str(c.kit))), len(relative(str(c.kit)))))
         c.kit.mkdir()
-        stale = c.kit / (NOTICE + ".KMDFNEW")
+        stale = c.kit / STAGED
         stale.write_bytes(b"somebody's file")
         rc, result = c.setup()
         c.check(rc == 2 and result and str(stale).lower() in result.lower(),

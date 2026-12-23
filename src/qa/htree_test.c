@@ -500,7 +500,7 @@ static void testLevel600(void)
           cn == WKVC_NOTE_LOWERED && notes == WH_NOTE_NOT_RAISED);
     CHECK(WhLevelChooseCapped(none, none, level, value, 0, &why, &notes, &cn) == level &&
           cn == WKVC_NOTE_NOT_UNDERSTOOD);
-    CHECK(WhLevelAvailable(level, 6, 0) && WhLevelAvailable(level, 6, 1) && !WhLevelAvailable(level, 6, 2));
+    CHECK(WhLevelAvailable(level, 6, 0) && !WhLevelAvailable(level, 6, 1) && !WhLevelAvailable(level, 7, 0));
     CHECK(WhLevelAvailable(level, 1, 0x20) && !WhLevelAvailable(WH_LEVEL_120, 6, 0) &&
           !WhWdmVersionAvailable(6, 0));
     CHECK(WhLevelNtDdi(level) == 0x06010000UL && WhLevelNtDdi(WH_LEVEL_120) == 0x05010000UL &&

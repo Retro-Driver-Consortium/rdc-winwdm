@@ -8,12 +8,26 @@
 
 CHECK_SELFTESTS += qa/kmdf_nt_audit.py qa/hwdm_test.py qa/avstream_camera_read.py qa/ntke_integration_test.py
 CHECK_SELFTESTS += qa/hbus_remove_test.py qa/host_kmdf_hold_test.py qa/nt_host_services_test.py qa/hsection_test.py qa/nt35_release_test.py
+CHECK_SELFTESTS += qa/kmdf_nt3_host_test.py qa/wkwdfboot_alter.py
 CHECK_SELFTESTS += qa/hxptimernt_alter.py
-CHECK_SELFTESTS += qa/hpnp_interface_test.py qa/hntio_b4_test.py
+CHECK_SELFTESTS += qa/hpnp_interface_test.py qa/hpnp_driverkey_test.py qa/hntio_b4_test.py
+CHECK_SELFTESTS += qa/h600use_alter.py
+CHECK_SELFTESTS += qa/hapcfind_alter.py
 CHECK_TESTS += build/hiso_test build/avstream_format_test
 CHECK_TESTS += build/hdma_test build/hdma_x86_test build/hwdm_test
 CHECK_TESTS += build/hresource_test
 CHECK_TESTS += build/hresassign_test build/hxptimernt_test
+
+# Record 0183: floating point state and timer resolution under the host.
+CHECK_TESTS += build/hnpx_test build/htimerres_test
+CHECK_SELFTESTS += qa/hnpxtimer_text.py qa/hnpx_alter.py qa/htimerres_alter.py qa/hnpxtimer_test.py qa/wknpx_logic_test.py
+MSVC_IMAGES += build/WKNPX.SYS
+
+build/hnpx_test: qa/hnpx_test.c host/hnpx.h | build
+	$(CC) -Ihost -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+build/htimerres_test: qa/htimerres_test.c qa/htimerres_image.h host/htimerres.h | build
+	$(CC) -Ihost -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 build/hxptimernt_test: qa/hxptimernt_test.c host/hxptimernt.c qa/wkw120_host/ntddk.h | build
 	$(CC) -Ihost -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
@@ -49,6 +63,12 @@ CHECK_TESTS += build/hostinv_test
 build/hostinv_test: qa/hostinv_test.c qa/hostctl_inventory.h host/hinventory.h include/wkhostinv.h host/hcontrol.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostinv_test.c -o $@
 
+# Record 0188: no-clobber INF values across the host's replay, and the node key request.
+CHECK_TESTS += build/hostkey_test
+CHECK_SELFTESTS += qa/hostctl_template_test.py qa/hostctl_winmm_test.py qa/hpnp_addreg_test.py qa/hbus_nodekey_test.py qa/hostkey_alter.py qa/nodekey_judge.py
+build/hostkey_test: qa/hostkey_test.c qa/hostctl_nodekey.h host/hnodekey.h include/wkhostkey.h include/wkhostinv.h host/hcontrol.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostkey_test.c -o $@
+
 CHECK_TESTS += build/htree_test build/hwdm600_test build/hsdpure_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test build/vercap_test build/haffinity_test build/hmsihlpr_test build/hunload_test
 
 # The SDK's NT library (winwdm.lib, record 0028, question 177), the driver
@@ -60,7 +80,7 @@ CHECK_TESTS += build/htree_test build/hwdm600_test build/hsdpure_test build/hrun
 # HOSTCTL install wkbus / wkfilt), and the override of the WDM level (design
 # record 0006, sections 10 and 12: a library and two drivers that import it).
 MSVC_IMAGES += build/winwdm.lib build/WDMHOST.SYS     build/WKS064.SYS build/WKS076.SYS build/WKSADPT.SYS build/WKSPCI.SYS build/WKSCTRL.SYS     build/WKEDUDMA.SYS build/WKEDUIRQ.SYS build/WKUSBT.SYS build/WKSCSIT.SYS build/WKBUS.SYS     build/WKLVLIB.SYS build/WKLVLA.SYS build/WKLVLB.SYS build/WKQRV.SYS build/WKQRS.SYS build/WKQCP.SYS
-MSVC_IMAGES += build/WKW600T.SYS
+MSVC_IMAGES += build/WKW600T.SYS build/WK6USE.SYS
 MSVC_IMAGES += build/WKHCF.SYS
 
 .PHONY: wkhcf-check
@@ -218,6 +238,11 @@ CHECK_TESTS += build/hdefer_test
 build/hdefer_test: qa/hdefer_test.c host/hdefer.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $< -o $@
 
+CHECK_TESTS += build/hhold_test
+CHECK_SELFTESTS += qa/hhold_filters_test.py
+build/hhold_test: qa/hhold_test.c host/htree.c host/hhold.h host/htree.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $< host/htree.c -o $@
+
 CHECK_TESTS += build/hshutdown_test
 build/hshutdown_test: qa/hshutdown_test.c host/hshutdown.h host/htree.c host/htree.h include/wkvercap.h include/wkpcipub.h kernel/wkcc.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
@@ -252,6 +277,11 @@ build/wdmext_test: qa/wdmext_test.c kernel/wdmext.c kernel/bitmap.c kernel/csq.c
 
 # The shared services over hooks that make paged memory unreadable under the lock.
 CHECK_SELFTESTS += qa/wdmsvc_wmi_alter.py
+# Idle detection of both backends (design record 0185, section 1).
+CHECK_TESTS += build/wdmidle_test
+CHECK_SELFTESTS += qa/wdmidle_alter.py qa/hidle_test.py qa/hpower_teardown_test.py qa/hobjtype_test.py qa/host_raise_test.py qa/wkgaps_judge_test.py
+build/wdmidle_test: qa/wdmidle_test.c kernel/wdmpower.c kernel/wdmsvc.h kernel/wdmrtl.h qa/vmm_wdm_host/ntddk.h | build
+	$(VMM2_HOST_CC) -DWK_HOST -DWK_PO_IDLE -Iqa/vmm_wdm_host -pthread $< -o $@
 build/wdmsvc_test: qa/wdmsvc_test.c kernel/wdmsvc.c kernel/wdmpower.c kernel/wdmnotify.c kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h host/h600pure.h host/htree.h qa/vmm_wdm_host/ntddk.h | build
 	$(VMM2_HOST_CC) -DWK_HOST -DWK_CPU_SERVICE_TEST -Iqa/vmm_wdm_host -pthread $(filter %.c,$^) -o $@
 
@@ -342,6 +372,17 @@ CHECK_TESTS += build/hcov2c_test
 build/hcov2c_test: qa/hcov2c_test.c host/hcov2c.c host/hcov2c.h qa/hcov2c_host.h qa/wkw120_host/ntddk.h qa/wdm600_host/resource.h \
     host/h600pure.h | build
 	$(CC) -m32 -DWKW120_ELF_TEST -DWH_COV2C_TEST -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+# The critical region count found by watching a thread (record 0194).
+CHECK_TESTS += build/hapcfind_test
+build/hapcfind_test: qa/hapcfind_test.c host/hapcfind.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+# The WDM 6.00 names of record 0192.
+CHECK_TESTS += build/h600use_test
+build/h600use_test: qa/h600use_test.c host/h600use.c host/h600use.h host/hreslist.h host/h600pure.h qa/h600use_host.h qa/wkw120_host/ntddk.h \
+    kernel/wdxpversion.h include/wkwdfroute.h | build
+	$(CC) -m32 -DWKW120_ELF_TEST -DWH_600USE_TEST -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 # WDM 6.00 legacy NT debug-print callback admission and rundown.
 CHECK_TESTS += build/hcov2d_test

@@ -7,6 +7,8 @@
 bits 32
 section .text align=4
 
+%include "kernel/vxd_fpgate.inc"
+
 extern _WkIrqDispatchByHandle
 global _WkVmm31ProfileFirst, _WkVmm31ProfileNext, _WkVpicdHardwareThunk31
 global _WkDos31Int21, _WkVmm31GlobalV86
@@ -20,6 +22,7 @@ _WkVmm31ProfileFirst:
     mov esi, [esp+12]
     mov edi, [esp+16]
     xor edx, edx
+    FPGATE 000100B3h
     int 20h
     dd 000100B3h                    ; Get_Profile_String
     mov eax, edx
@@ -37,6 +40,7 @@ _WkVmm31ProfileNext:
     push edi
     mov edx, [esp+8]
     mov edi, [esp+12]
+    FPGATE 000100B4h
     int 20h
     dd 000100B4h                    ; Get_Next_Profile_String
     mov eax, edx
@@ -73,6 +77,7 @@ _WkVpicdHardwareThunk31:
 _WkVmm31GlobalV86:
     push dword [esp+8]              ; flags
     push dword [esp+8]              ; bytes
+    FPGATE 000100A8h
     int 20h
     dd 000100A8h                    ; _Allocate_Global_V86_Data_Area
     add esp, 8
@@ -99,17 +104,21 @@ _WkDos31Int21:
     push ebx
     push esi
     push edi
+    FPGATE 00010001h
     int 20h
     dd 00010001h                    ; Get_Cur_VM_Handle: EBX
     mov ebp, [ebx+CB_CLIENT]
     sub esp, CLIENT_SIZE            ; Push_Client_State
     mov edi, esp
+    FPGATE 0001008Dh
     int 20h
     dd 0001008Dh                    ; Save_Client_State: EDI the buffer
+    FPGATE 00010082h
     int 20h
     dd 00010082h                    ; Begin_Nest_V86_Exec
     mov dword [ebp+CLIENT_EAX], 5100h
     mov eax, 21h
+    FPGATE 00010084h
     int 20h
     dd 00010084h                    ; Exec_Int
     movzx eax, word [ebp+CLIENT_EBX]
@@ -128,6 +137,7 @@ _WkDos31Int21:
     mov eax, [esi+16]
     mov [ebp+CLIENT_DS], ax
     mov eax, 21h
+    FPGATE 00010084h
     int 20h
     dd 00010084h                    ; Exec_Int
     mov esi, [esp+CLIENT_SIZE+28]
@@ -144,9 +154,11 @@ _WkDos31Int21:
     pop edx                         ; the saved user stack
     pop eax
     mov [eax+PDB_USER_STACK], edx
+    FPGATE 00010086h
     int 20h
     dd 00010086h                    ; End_Nest_Exec
     mov esi, esp
+    FPGATE 0001008Eh
     int 20h
     dd 0001008Eh                    ; Restore_Client_State: ESI the buffer
     add esp, CLIENT_SIZE            ; Pop_Client_State

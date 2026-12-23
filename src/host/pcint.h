@@ -29,6 +29,7 @@ typedef WCHAR TCHAR;
 #define PC_OBJ_PIN 0x204e4950UL        /* 'PIN ' */
 #define PC_OBJ_CLOCK 0x4b434c43UL      /* 'CLCK' */
 #define PC_OBJ_ALLOCATOR 0x434f4c41UL  /* 'ALOC' */
+#define PC_OBJ_MIXCLIENT 0x4358494dUL  /* 'MIXC', pcmix.c */
 #define PC_MAX_SUBDEVICES 8
 #define PC_MAX_CONNECTIONS 32
 #define PC_MAX_PINS 16
@@ -68,6 +69,12 @@ typedef struct PC_DEVICE {
     PRESOURCELIST Resources;
     BOOLEAN Started;
     volatile BOOLEAN Removed;
+    /* The adapter's remove lock over the device below: calls into it, and
+     * whether the removal has closed the way (pcadapter.c). */
+    KSPIN_LOCK LowerLock;
+    KEVENT LowerIdle;
+    ULONG LowerCalls;
+    BOOLEAN LowerClosed;
 #ifndef WK_PCLIB
     KEVENT FilesLock;
     LIST_ENTRY Pins;
@@ -103,6 +110,9 @@ typedef struct PC_PORT {
     KSTOPOLOGY Topology;
     GUID *NodeTypes;
     LIST_ENTRY PinList;                /* MIDI: the open pins, serviced with the port's group */
+#ifndef WK_PCLIB
+    struct PC_MIXER *Mixer[PC_MAX_PINS]; /* pcmix.c, under FilesLock */
+#endif
 } PC_PORT;
 
 typedef struct PC_FILTER {
@@ -122,7 +132,9 @@ typedef struct PC_PACKET {
     ULONG Offset;                      /* bytes handed to the miniport or copied */
     ULONG Done;                        /* bytes released or played */
     LONG Mappings;                     /* outstanding WavePci mappings */
+    ULONGLONG StartPosition;           /* stream position of the first byte, once Offset is not 0 */
     ULONGLONG EndPosition;             /* stream position of the last byte (WaveCyclic) */
+    BOOLEAN Kept;                      /* of a PC_KEPT; Mdl is neither mapped nor locked here */
     BOOLEAN Placed;
 } PC_PACKET;
 
@@ -141,7 +153,19 @@ typedef struct PC_IRP {
     BOOLEAN CancelRegistered;
     BOOLEAN CancelFinished;
     BOOLEAN CompletionDeferred;
+    BOOLEAN Kept;                      /* with its header, the mixer's own: not freed here */
 } PC_IRP;
+
+/* What one of the mixer's writes needs in the port, kept by the mixer from
+ * one write to the next, so that a write allocates nothing. Played: retired
+ * in success, though its IRP may not have completed yet; the mixer clears
+ * it before the write. */
+typedef struct PC_KEPT {
+    PC_IRP Info;
+    PC_PACKET Packet;
+    KSSTREAM_HEADER Header;
+    BOOLEAN Played;
+} PC_KEPT;
 
 typedef struct {
     PVOID Tag;
@@ -172,6 +196,7 @@ typedef struct PC_PIN {
     ULONG MapCount;
     BOOLEAN Revoking, Stopping;
     ULONGLONG Queued, Released;
+    ULONGLONG Mapped;                  /* WavePci: bytes handed to the miniport since the last STOP */
     /* cyclic buffer (WaveCyclic and the WaveRT copy path) */
     PUCHAR Buffer;
     ULONG BufferSize, FrameSize, WriteOffset, LastPosition, Ahead;
@@ -211,6 +236,30 @@ extern const GUID WhIidUnknown;
 #ifndef WK_PCLIB
 void PcDrainRemovedPins(PC_DEVICE *dev, LIST_ENTRY *done);
 void PcFinishStreamIrps(LIST_ENTRY *done);
+
+/* pcport.c for pcmix.c: the pin of a transport, which has no file object.
+ * FilesLock is held for all but the write, the cursor and the position. */
+NTSTATUS PcPinCreateInternal(PC_PORT *port, ULONG pinId, ULONG rate, USHORT channels, USHORT bits, PC_PIN **out);
+void PcPinWriteInternal(PC_PIN *pin, PIRP irp, PC_KEPT *kept, PMDL mdl, PVOID data, ULONG bytes);
+NTSTATUS PcPinStateInternal(PC_PIN *pin, KSSTATE state);
+void PcPinStopInternal(PC_PIN *pin);
+void PcPinCloseInternal(PC_PIN *pin);
+void PcPinRateRange(PC_PORT *port, ULONG pinId, ULONG *lowest, ULONG *highest);
+ULONGLONG PcPinCursor(PC_PIN *pin);
+ULONG PcPinPacketPlayed(PC_PIN *pin, const PC_KEPT *kept, ULONGLONG cursor);
+BOOLEAN PcIsPcmFormat(const KSDATAFORMAT *format);
+BOOLEAN PcUserRange(PIRP irp, const VOID *p, ULONG bytes);
+NTSTATUS PcMapStreamBuffer(PVOID buffer, ULONG bytes, KPROCESSOR_MODE mode, LOCK_OPERATION operation,
+                           PMDL *mdl, PVOID *mapping, PVOID *address);
+
+/* pcmix.c: the software mixer (design record 0181, section 6). */
+BOOLEAN PcPinMixed(PC_PORT *port, ULONG pin);
+BOOLEAN PcMixCreate(PC_PORT *port, KPROCESSOR_MODE mode, const KSPIN_CONNECT *connect, PFILE_OBJECT file, NTSTATUS *status);
+VOID PcMixCleanup(PVOID client);
+VOID PcMixClose(PVOID client);
+VOID PcMixRemoved(PC_PORT *port);
+NTSTATUS PcMixWrite(PVOID client, PIRP irp, PIO_STACK_LOCATION s);
+NTSTATUS PcMixProperty(PVOID client, const KSPROPERTY *p, PVOID out, ULONG capacity, ULONG_PTR *information);
 #endif
 
 /* pcadapter.c */

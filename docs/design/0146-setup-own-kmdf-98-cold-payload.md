@@ -103,7 +103,8 @@ Microsoft route, so the route page is skipped and `/KMDF=1.9` and
 silent Setup without `/KMDF=own` installs no KMDF payload and does not
 raise the WDM level. Ticking the component (the route page then takes the
 own route, the only one there) or `/KMDF=own` selects it, and `/KMDF=none`
-leaves it out. On XP and later the own route stays the default. `KmdfConfigure` reads the kit's record `Kmdf98Setup` (below) as an
+leaves it out. (Since record 0101, section 16, every system does so.)
+`KmdfConfigure` reads the kit's record `Kmdf98Setup` (below) as an
 installed own route, so a maintenance run keeps it selected and
 `/REMOVE-KMDF` accepts it.
 
@@ -120,7 +121,9 @@ precondition below then leaves the payload out.
 the uninstaller's) and the maintenance of the own route each branch first
 on the 98-family route and call `Kmdf98Install` or `Kmdf98Remove`, which
 `src/installer/setup_kmdf98.nsh` holds. These never call `KmdfStage`, so
-WKWDFX is never staged on the 98 family. The uninstaller calls the 98-family
+WKWDFX is never staged for the own pair on the 98 family; Setup and Uninstall
+stage it there only to remove an earlier kit's Microsoft pair (`retire9x`,
+record 0180, section 3.3). The uninstaller calls the 98-family
 removal when `Kmdf98Setup` is present, before any other KMDF or WDM
 removal. `check_nsis.py` holds the source to this.
 
@@ -253,28 +256,37 @@ supplement change. No earlier public rdc-winwdm
 release exists, so v1.3 has no upgrade-from gate. This paragraph is the
 contract for the next kit.
 
+**Amendment (record 0123, section 9.2).** The installation shared with Windows 95 no longer removes the old ID first: it lays and publishes the new ID beside it, takes the old one out of use only once the new one is flushed and read back: its key goes at once and its images are queued in `WININIT.INI` for the next start of Windows, never deleted by Setup itself (also in a rollback, a removal or the uninstaller), and a later run takes its folder once they are gone (a full uninstall keeps that list in a key of its own for the next Setup in the folder), so that the running boot keeps them (question 1083); a failure or a cut leaves the selection naming a whole build, decided at the next run by the selection. The paragraph above describes the earlier order. The 98 family's preconditions that need no write of Setup's own (precondition 3, the kit folder; the ownership checks) also run before any write (record 0123, section 9.2), and a key Setup cannot read counts as there.
+
 ## 5. Removal
 
 `Setup /REMOVE-KMDF`, the uninstaller, the maintenance cases of section 4
-and the rollback of a failed run share one removal path.
+and the rollback of a failed run share one removal path. Steps 2 and 3 as
+written here were the first order; record 0123, section 9.2, which this
+record's amendment adopts, replaces them as noted in each step.
 
 1. If `Route` is `own` and `ActiveBuild` equals `Kmdf98Build`, delete
    `Route` and then `ActiveBuild`. `Route` = `own` with no `ActiveBuild`
    selects nothing and is removed with the record. A selection the user
    changed is left in place.
 2. Delete `Builds\<ID>`. Precondition 4 guarantees that Setup created it.
+   (Amended: every build the record names joins the record's list first,
+   `Kmdf98Retired`, so that it stays the record's until its files are gone.)
    Delete the `Versions\1` `Service` value only if bit 2 is set. Delete
    `Services\WkWdf01000` recursively, with the framework's `Parameters`,
    only if bit 1 is set. Then delete `Builds`, `Versions\1`, `Versions`,
    `KmdfLibrary`, `Kmdf` and `Control\WkWdf` only when each is empty.
-3. Delete the three files and the `<ID>` folder, and remove `KMDF` when it
-   is empty. The cold route reads through DOS and maps private copies, and
-   the IFSMgr route closes its handle after the map, so no file is open
-   after boot. If a file cannot be deleted, nothing is queued for a
-   restart. The removal fails and keeps the record, with the same message
-   as the NT route's locked-file case. Queuing a deletion could remove the
-   files of a reinstall made before the restart.
-4. Delete `Kmdf98Setup`, `Kmdf98Build` and `Kmdf98Created`.
+3. (Amended; the first order deleted the files at once and queued
+   nothing.) Setup deletes no image itself: each build's two images are
+   queued in `WININIT.INI` for the next start of Windows, the queue read
+   again to confirm it, and the folder goes at a later run once the files
+   are gone. A build whose images are queued is refused until that start,
+   so a reinstall made before the restart cannot lose its files to the
+   queue. Setup's staging names (`.N16`, `.O15`) are deleted at once.
+4. Delete `Kmdf98Setup`, `Kmdf98Build` and `Kmdf98Created`. (Amended:
+   while the list names builds whose files wait for that start, the record
+   keeps only the list, `Kmdf98Setup` = `retired`; a full uninstall keeps it
+   in a key of its own for the next Setup in the folder.)
 
 The record is deleted last. A removal that fails keeps the record for a
 retry.
@@ -288,6 +300,8 @@ WDM 6.00) or the adapter's adoption is removed. Nothing else is affected,
 and reinstalling recovers it.
 
 ## 6. Windows 98 First Edition
+
+Amended by record [0179](0179-own-kmdf-98-first-edition.md): FE version 4.10.1998 gets the payload and Setup's route as SE and Me do. The text below is the state this record left.
 
 98 FE gets the same `WKW120.VXD`, with the table inert
 (`WkColdEdition`). Setup does not offer the own route on FE, and

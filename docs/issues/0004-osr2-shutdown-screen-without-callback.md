@@ -103,6 +103,15 @@ xHCI98: it targets Windows 98 and Me, has no Windows 95 case and no
 shutdown-callback stage, and its documents mention no such stall; there is
 nothing to compare.
 
+## Seen again by symptom in the release testing of 1.7
+
+Three more stalls on Windows 95 OSR2 in QEMU showed this picture: the shutdown of a restart was not reached, and
+WINWDM had not been told of it (its worker asleep, its queue empty). One was with rdc-winwdm 1.5 installed, at
+the restart after rdc-usb-windows Setup (`rig95-loop18-3`). Two were with the `WINWDM.386` of 1.7, each at a
+restart in a series of restarts (`rig95-loop18-1`, `rig95-loop18-8b`). They are taken as this issue by symptom;
+nothing is known from them about its frequency, and its cause stays open. The
+[testing record](../testing/windows-95-registry-in-event-pass.md) has what was read in their memory.
+
 ## What is not known
 
 The cause of the stall is open. Four HLT-off runs cannot rule out a

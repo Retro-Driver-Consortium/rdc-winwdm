@@ -15,6 +15,12 @@ static void WkWaveAdd(WK_WAVE_POSITION *pos, WK_PCM_U32 bytes)
     if (pos->Low < before) ++pos->High;
 }
 
+static void WkWaveSubtract(WK_WAVE_POSITION *pos, const WK_WAVE_POSITION *less)
+{
+    pos->High -= less->High + (pos->Low < less->Low);
+    pos->Low -= less->Low;
+}
+
 /* Long division one bit at a time. Return the low quotient limb and the
  * remainder. The divisor is at most the maximum PCM byte rate. */
 static WK_PCM_U32 WkWaveDivide(const WK_WAVE_POSITION *pos, WK_PCM_U32 divisor, WK_PCM_U32 *rest)

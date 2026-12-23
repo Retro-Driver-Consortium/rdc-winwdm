@@ -829,6 +829,51 @@ static int place(Disk *d)
     return HcPlaceLibrary(&f, DRIVERS, HERE, HC_STREAM_NAME, stray);
 }
 
+static int sameFake(void *c, const char *from, const char *to)
+{
+    FakeFile *a = find((Disk *)c, from), *b = find((Disk *)c, to);
+    return a && b && !strcmp(a->data, b->data);
+}
+
+/* The driver host's image of a registration (hostPrepare). */
+static void hostImagePlacement(void)
+{
+    HcFiles f = ops;
+    Disk d;
+    char from[HC_PATH_CAP], to[HC_PATH_CAP], part[HC_PATH_CAP];
+    f.context = &d;
+    CHECK(hcJoin(from, HERE, "WDMHOST.SYS") && hcJoin(to, DRIVERS, "WDMHOST.SYS"));
+    /* A run cut in its copy: only a staging file has a part. The next run
+     * places the image whole. */
+    memset(&d, 0, sizeof(d));
+    add(&d, from, "host");
+    CHECK(f.makeTemp(&d, DRIVERS, part));
+    add(&d, part, "ho");
+    CHECK(!find(&d, to));
+    CHECK(HcPlaceHostImage(&f, sameFake, DRIVERS, from, to, stray) && !stray[0]);
+    CHECK(find(&d, to) && !strcmp(find(&d, to)->data, "host"));
+    /* Cut before its service was made: the image is there and is taken. */
+    d.writes = 0;
+    CHECK(HcPlaceHostImage(&f, sameFake, DRIVERS, from, to, stray) && d.writes == 0);
+    /* Another image is not taken and stays. */
+    memset(&d, 0, sizeof(d));
+    add(&d, from, "host");
+    add(&d, to, "other");
+    CHECK(!HcPlaceHostImage(&f, sameFake, DRIVERS, from, to, stray));
+    CHECK(!strcmp(find(&d, to)->data, "other") && d.writes == 0);
+    /* A copy or a move that fails leaves nothing under the name. */
+    memset(&d, 0, sizeof(d));
+    add(&d, from, "host");
+    d.failCopy = 1;
+    CHECK(!HcPlaceHostImage(&f, sameFake, DRIVERS, from, to, stray) && !find(&d, to) && tmpFiles(&d) == 0);
+    d.failCopy = 0;
+    d.failMove = 1;
+    CHECK(!HcPlaceHostImage(&f, sameFake, DRIVERS, from, to, stray) && !find(&d, to) && tmpFiles(&d) == 0);
+    /* No image beside HOSTCTL. */
+    memset(&d, 0, sizeof(d));
+    CHECK(!HcPlaceHostImage(&f, sameFake, DRIVERS, from, to, stray) && d.writes == 0);
+}
+
 static void dataPlacement(void)
 {
     HcFiles f = ops;
@@ -1008,6 +1053,41 @@ static void placement(void)
     }
 }
 
+/* Record 0180: HOSTCTL kmdf extract on Windows 95, 98 and Me is refused by
+ * WkwdfxWinExtract with WKWDFX's line before the source is read, the lock
+ * taken or a journal recovered; HOSTCTL hands its exit code back. */
+static void kmdfExtractRefused9x(const char *hostctl)
+{
+    static char text[800000], win[200000];
+    char path[4096];
+    const char *leaf = strrchr(hostctl, '/'), *extract, *refusal, *lock;
+    size_t dir = leaf ? (size_t)(leaf + 1 - hostctl) : 0, n;
+    FILE *f = fopen(hostctl, "rb");
+
+    CHECK(f != NULL);
+    if (!f) return;
+    n = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[n] = 0;
+    CHECK(dir + sizeof("wkwdfx/wkwdfx_win.c") <= sizeof(path));
+    memcpy(path, hostctl, dir);
+    strcpy(path + dir, "wkwdfx/wkwdfx_win.c");
+    f = fopen(path, "rb");
+    CHECK(f != NULL);
+    if (!f) return;
+    n = fread(win, 1, sizeof(win) - 1, f);
+    fclose(f);
+    win[n] = 0;
+    CHECK(strstr(text, "return WkwdfxWinExtract(argv[3], dest, force);") != NULL);
+    extract = strstr(win, "int WkwdfxWinExtract(const char *source, const char *target, int force)");
+    refusal = extract ? strstr(extract, "if (!WkwdfxLaysPair(GetVersion())) {") : NULL;
+    lock = extract ? strstr(extract, "mutex = WkwdfxWinLock();") : NULL;
+    CHECK(extract && refusal && lock && refusal < lock);
+    CHECK(refusal && strstr(refusal, "printf(\"%s\\n\", WKWDFX_9X_REFUSAL);") < lock);
+    CHECK(refusal && strstr(refusal, "return WKWDFX_USAGE;") < lock);
+    CHECK(lock && strstr(lock, "recover(\"\", NULL, NULL)") > lock);
+}
+
 /* The staged copy is never the final name, and the move is the call that is not told to replace. */
 static void source(const char *path)
 {
@@ -1041,6 +1121,50 @@ static void source(const char *path)
         }
     }
     CHECK(strstr(text, "#include \"hostctl_lib.h\""));
+    {
+        /* play sets no volume, and a mute only when it is told to. */
+        const char *mutes = strstr(text, "static void playMutes(const char *wave, int unmute)"), *end = mutes ? strstr(mutes, "\n}") : NULL;
+        const char *asked = mutes ? strstr(mutes, "if (!unmute) {") : NULL, *set = mutes ? strstr(mutes, "2 | 0x10000000") : NULL;
+        CHECK(end && asked && set && asked < set && set < end && strstr(asked, "continue; }") < set);
+        CHECK(end && !strstr(end, "2 | 0x10000000") && !strstr(text, "KSNODETYPE_VOLUME") && !strstr(text, "KSPROPSETID_Audio, 4,"));
+        CHECK(strstr(text, "int unmute = !stricmp(argv[argc - 1], \"/unmute\");"));
+    }
+    {
+        /* [Drivers32] and its DLL: one mutex, from the first look at the
+         * entries to the last write, for wave and MIDI alike. */
+        const char *mutex = strstr(text, "CreateMutex(NULL, FALSE, \"WdmKitDrivers32Midi\")");
+        const char *entries = strstr(text, "static int waveEntries(");
+        const char *wave = strstr(text, "static int waveDriver(");
+        const char *midi = strstr(text, "static int midiDriver(");
+        CHECK(mutex && !strstr(mutex + 30, "WdmKitDrivers32Midi") && !strstr(text, "WdmKitWaveDll"));
+        CHECK(entries && wave && midi && entries < wave && wave < midi);
+        if (entries && wave && midi) {
+            const char *look = strstr(entries, "GetPrivateProfileString(\"Drivers32\", keys[i]");
+            const char *place = strstr(entries, "placeWaveDll(from, to)");
+            const char *write = strstr(entries, "WritePrivateProfileString(\"Drivers32\", keys[i], \"wdmwave.dll\"");
+            const char *mixer = strstr(entries, "return mixerDriver(0);"), *change = strstr(midi, "static int winmmChange(");
+            const char *own = strstr(text, "static int midiEntries("), *start = strstr(midi, "static int winmmRegister("), *taken;
+            const char *lock = strstr(wave, "lockDrivers32()"), *call = strstr(wave, "= waveEntries("), *unlock = strstr(wave, "unlockDrivers32(mutex)");
+            CHECK(look && place && write && mixer && look < place && place < write && write < mixer && mixer < wave);
+            CHECK(lock && call && unlock && lock < call && call < unlock && unlock < midi);
+            CHECK(strstr(entries + 20, "waveEntries(") == call + 2);
+            CHECK(change && strstr(call + 3, "waveEntries(") > change && !strstr(strstr(call + 3, "waveEntries(") + 1, "waveEntries("));
+            lock = strstr(midi, "lockDrivers32()");
+            call = strstr(midi, "= midiEntries(");
+            unlock = strstr(midi, "unlockDrivers32(mutex)");
+            CHECK(lock && call && unlock && lock < call && call < unlock);
+            CHECK(own && strstr(own, "HcMidiRegister(") < midi && !strstr(midi, "HcMidiRegister("));
+            /* The automatic one makes all its changes under the lock too. */
+            lock = start ? strstr(start, "lockDrivers32()") : NULL;
+            call = start ? strstr(start, "HcWinmmRegister(&winmmOps)") : NULL;
+            unlock = start ? strstr(start, "unlockDrivers32(mutex)") : NULL;
+            CHECK(lock && call && unlock && lock < call && call < unlock);
+            /* A user's command makes the entry a user's; Setup's does not. */
+            taken = strstr(wave, "stricmp(detail, \"/setup\")");
+            CHECK(taken && taken < strstr(wave, "winmmClaim(") && strstr(wave, "winmmClaim(") < midi);
+            CHECK(strstr(midi, "if (result == HC_MIDI_OK) winmmClaim(HC_WINMM_MIDI);"));
+        }
+    }
     {
         const char *command = strstr(text, "static int eventCommand(");
         const char *end = command ? strstr(command, "\n}") : NULL;
@@ -1107,10 +1231,38 @@ static void source(const char *path)
         const char *start = strstr(text, "static int install(int argc, char **argv)");
         const char *hold = start ? strstr(start, "infHoldArgs(argc, argv, HOST_KEY \"\\\\Drivers\\\\\", &held, &ids, &quirks)") : NULL;
         const char *host = hold ? strstr(hold, "HcHostInstall(&hostOps, drivers, sourceDir)") : NULL;
-        const char *copy = host ? strstr(host, "CopyFile(full, target, FALSE)") : NULL;
+        const char *installs = strstr(text, "static int installHeld(char **argv");
+        const char *fits = installs ? strstr(installs, "return fail(\"the driver's path\");") : NULL;
+        const char *copy = host ? strstr(host, "replaceDriver(drivers, full, target)") : NULL;
         const char *key = copy ? strstr(copy, "RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)") : NULL;
-        const char *import = key ? strstr(key, "infImportHeld(held, &infRegistry, stdout);") : NULL;
+        const char *import = key ? strstr(key, "if (infImportHeld(held, &infRegistry, stdout)) return 1;") : NULL;
         CHECK(start && hold && host && copy && key && import);
+        /* The path of the driver is checked before the host or its service changes. */
+        CHECK(fits && fits < strstr(installs, "HcHostInstall(&hostOps, drivers, sourceDir)"));
+        {
+            /* The driver's file is whole on the disk before it takes its name. */
+            const char *whole = strstr(text, "static int copyWhole(");
+            const char *copied = whole ? strstr(whole, "diskCopy(context, from, stage)") : NULL;
+            const char *flush = copied ? strstr(copied, "flushed = FlushFileBuffers(file);") : NULL;
+            const char *answer = flush ? strstr(flush, "return flushed != 0;") : NULL;
+            const char *done = whole ? strstr(whole, "\n}") : NULL;
+            const char *place = strstr(text, "static int replaceDriver(");
+            const char *stage = place ? strstr(place, "if (copyWhole(NULL, from, stage)) {") : NULL;
+            const char *move = stage ? strstr(stage, "MoveFileExA(stage, to, MOVEFILE_REPLACE_EXISTING") : NULL;
+            const char *stop = place ? strstr(place, "\n}") : NULL;
+            CHECK(whole && copied && flush && answer && done && answer < done);
+            CHECK(place && stage && move && stop && move < stop && !strstr(text, "CopyFile(full"));
+        }
+        {
+            /* So is the host's image, before a service names it. */
+            const char *prepare = strstr(text, "* leaves nothing that stops the next one. */");
+            const char *files = prepare ? strstr(prepare, "dataCopyWhole, dataMoveNew") : NULL;
+            const char *renew = files ? strstr(files, "placed = replaceDriver(drivers, from, to);") : NULL;
+            const char *first = renew ? strstr(renew, "placed = HcPlaceHostImage(&disk, sameImage, drivers, from, to, stray);") : NULL;
+            const char *disk = first ? strstr(first, "flushed = FlushFileBuffers(volumeHandle);") : NULL;
+            const char *stop = prepare ? strstr(prepare, "\n}") : NULL;
+            CHECK(prepare && files && renew && first && disk && stop && disk < stop && !strstr(text, "CopyFile(from, to, !replace)"));
+        }
         {
             /* From Windows 2000 on install is refused before an INF is held or anything changed. */
             const char *parse = start ? strstr(start, "return infParse(argc, argv, HOST_KEY") : NULL;
@@ -1136,6 +1288,26 @@ static void source(const char *path)
                 const char *refuse = start ? strstr(start, "if (!HcHostDriversApply(GetVersion())) {") : NULL;
                 const char *scm = start ? strstr(start, "OpenSCManager(") : NULL;
                 CHECK(refuse && scm && refuse < scm);
+            }
+            {
+                /* boot asks whether the PC starts from USB, and whether early start is on, before it writes. */
+                const char *start = strstr(text, heads[0]);
+                const char *held = start ? strstr(start, "if (held) { printf(EARLY_HELD_TEXT); return 3; }") : NULL;
+                const char *applied = held ? strstr(held, "applied = unfinished < 0 ? -1 : WkEarlyApplied(&earlyOps);") : NULL;
+                const char *half = held ? strstr(held, "if (unfinished > 0) { printf(EARLY_UNFINISHED_TEXT); return 2; }") : NULL;
+                const char *write = start ? strstr(start, "ChangeServiceConfig(") : NULL;
+                CHECK(held && half && applied && write && half < applied && applied < write);
+            }
+            {
+                /* host register and install set early start once their own work stands. */
+                const char *start = strstr(text, "static int hostRegister(int argc, char **argv)");
+                const char *set = start ? strstr(start, "if (result == HC_HOST_CREATED && !setup) earlyAutomatic();") : NULL;
+                const char *next = start ? strstr(start, "static int hostUnregister(") : NULL;
+                CHECK(set && next && set < next);
+                start = strstr(text, "static int install(int argc, char **argv)");
+                set = start ? strstr(start, "earlyAutomatic();") : NULL;
+                next = start ? strstr(start, "static int hostRegister(") : NULL;
+                CHECK(set && next && set < next);
             }
         }
         {
@@ -2607,6 +2779,8 @@ typedef struct {
     int created, createResult;   /* 1 made, 0 present, -1 failed */
     int stopped;
     int deleted, deleteResult;   /* 1 gone, 0 refused */
+    int held;
+    int sounds, soundFail;                    /* 1 the PC starts from USB, -1 not known */
     char from[HC_PATH_CAP], dest[HC_PATH_CAP];
 } Host;
 
@@ -2681,9 +2855,19 @@ static int hostPrepare(void *c, const char *from, const char *to, int replace)
     return hostCopy(c, from, to);
 }
 
+static int hostHeld(void *c) { return ((Host *)c)->held; }
+
+static int hostSound(void *c)
+{
+    Host *h = (Host *)c;
+    CHECK(!h->stopped && !h->deleted);
+    ++h->sounds;
+    return !h->soundFail;
+}
+
 static HcHost hostOps = {
     NULL, hostRemove, hostOpen, hostCreate, hostStop, hostDelete,
-    hostClose, hostPresent, hostPrepare
+    hostClose, hostPresent, hostPrepare, hostHeld, hostSound
 };
 
 static void hostRegistration(void)
@@ -2758,7 +2942,26 @@ static void hostRegistration(void)
     memset(&h, 0, sizeof(h));
     h.deleteResult = 1;
     CHECK(HcHostUnregister(&ops, DRIVERS) == HC_HOST_REMOVED);
-    CHECK(h.stopped == 1 && h.deleted == 1 && h.removed == 1);
+    CHECK(h.sounds == 1 && h.stopped == 1 && h.deleted == 1 && h.removed == 1);
+
+    /* The sound entries cannot be put back: the service, which has their
+     * record, and the image stay. */
+    memset(&h, 0, sizeof(h));
+    h.deleteResult = 1;
+    h.soundFail = 1;
+    CHECK(HcHostUnregister(&ops, DRIVERS) == HC_HOST_REFUSED);
+    CHECK(h.sounds == 1 && !h.stopped && !h.deleted && !h.removed);
+
+    /* Not touched, not even stopped: the PC starts from USB through the
+     * host, or that cannot be told. */
+    memset(&h, 0, sizeof(h));
+    h.deleteResult = 1;
+    h.held = 1;
+    CHECK(HcHostUnregister(&ops, DRIVERS) == HC_HOST_HELD);
+    CHECK(!h.opened && !h.stopped && !h.deleted && !h.removed);
+    h.held = -1;
+    CHECK(HcHostUnregister(&ops, DRIVERS) == HC_HOST_REFUSED);
+    CHECK(!h.opened && !h.stopped && !h.deleted && !h.removed);
 
     /* Refused: the service cannot be deleted, the image is left. */
     memset(&h, 0, sizeof(h));
@@ -2792,8 +2995,9 @@ static void hostRegistration(void)
 }
 
 typedef struct {
-    char values[13][HC_MIDI_VALUE];
+    char values[25][HC_MIDI_VALUE];
     const char *failRead, *failWrite;
+    const char *changeAt;       /* the write after which another program changes the first entry */
     int failPlace, places;
 } MidiProfile;
 
@@ -2802,6 +3006,9 @@ static unsigned midiValueIndex(const char *key)
     if (!strcmp(key, HC_MIDI_SLOT)) return 10;
     if (!strcmp(key, HC_MIDI_PREV)) return 11;
     if (!strcmp(key, "wave")) return 12;
+    if (!strcmp(key, HC_MIXER_SLOT)) return 13;
+    if (!strcmp(key, HC_MIXER_PREV)) return 14;
+    if (!strncmp(key, "mixer", 5)) return 15 + (key[5] ? (unsigned)(key[5] - '0') : 0);
     return key[4] ? (unsigned)(key[4] - '0') : 0;
 }
 
@@ -2819,6 +3026,10 @@ static int midiWrite(void *context, const char *key, const char *value)
     MidiProfile *p = context;
     if (p->failWrite && !strcmp(p->failWrite, key)) return 0;
     strcpy(p->values[midiValueIndex(key)], value ? value : "");
+    if (p->changeAt && !strcmp(p->changeAt, key)) {
+        p->changeAt = NULL;
+        strcpy(p->values[0], "changed.dll");
+    }
     return 1;
 }
 
@@ -2837,54 +3048,260 @@ static void midiRegistration(void)
 
     strcpy(v[0], "native.dll");
     strcpy(v[12], HC_MIDI_DLL);
-    CHECK(HcMidiRegister(&profile, 0, 1, 0) == HC_MIDI_FULL);
+    CHECK(HcMidiRegister(&profile, 0, 1, NULL) == HC_MIDI_FULL);
     CHECK(!strcmp(v[0], "native.dll") && !v[10][0] && !v[11][0] && !fake.places);
-    CHECK(HcMidiRegister(&profile, 0, 0, 0) == HC_MIDI_OK);
+    CHECK(HcMidiRegister(&profile, 0, 0, NULL) == HC_MIDI_OK);
     CHECK(!strcmp(v[0], "native.dll") && !strcmp(v[1], HC_MIDI_DLL) && !strcmp(v[10], "midi1"));
     v[0][0] = 0;
-    CHECK(HcMidiRegister(&profile, 0, 0, 0) == HC_MIDI_OK && !v[0][0] && !strcmp(v[10], "midi1"));
+    CHECK(HcMidiRegister(&profile, 0, 0, NULL) == HC_MIDI_OK && !v[0][0] && !strcmp(v[10], "midi1"));
     fake.failWrite = "midi1";
-    CHECK(HcMidiRegister(&profile, 1, 0, 0) == HC_MIDI_FAILED && v[1][0] && v[10][0]);
+    CHECK(HcMidiRegister(&profile, 1, 0, NULL) == HC_MIDI_FAILED && v[1][0] && v[10][0]);
     fake.failWrite = NULL;
-    CHECK(HcMidiRegister(&profile, 1, 0, 0) == HC_MIDI_OK && !v[1][0] && !v[10][0]);
-    CHECK(HcMidiRegister(&profile, 1, 0, 0) == HC_MIDI_OK && !strcmp(v[12], HC_MIDI_DLL));
+    CHECK(HcMidiRegister(&profile, 1, 0, NULL) == HC_MIDI_OK && !v[1][0] && !v[10][0]);
+    CHECK(HcMidiRegister(&profile, 1, 0, NULL) == HC_MIDI_OK && !strcmp(v[12], HC_MIDI_DLL));
 
-    CHECK(HcMidiRegister(&profile, 0, 1, 0) == HC_MIDI_OK && !strcmp(v[0], HC_MIDI_DLL));
-    CHECK(HcMidiRegister(&profile, 1, 1, 0) == HC_MIDI_OK && !v[0][0]);
+    CHECK(HcMidiRegister(&profile, 0, 1, NULL) == HC_MIDI_OK && !strcmp(v[0], HC_MIDI_DLL));
+    CHECK(HcMidiRegister(&profile, 1, 1, NULL) == HC_MIDI_OK && !v[0][0]);
     strcpy(v[0], HC_MIDI_DLL);             /* An unowned value naming the same DLL. */
-    CHECK(HcMidiRegister(&profile, 1, 0, 0) == HC_MIDI_OK && !strcmp(v[0], HC_MIDI_DLL));
+    CHECK(HcMidiRegister(&profile, 1, 0, NULL) == HC_MIDI_OK && !strcmp(v[0], HC_MIDI_DLL));
     strcpy(v[0], "native.dll");
     fake.failPlace = 1;
-    CHECK(HcMidiRegister(&profile, 0, 0, 0) == HC_MIDI_FAILED && !v[1][0] && !v[10][0]);
+    CHECK(HcMidiRegister(&profile, 0, 0, NULL) == HC_MIDI_FAILED && !v[1][0] && !v[10][0]);
     fake.failPlace = 0;
     fake.failRead = "midi1";
-    CHECK(HcMidiRegister(&profile, 0, 0, 0) == HC_MIDI_FAILED && !v[1][0] && !v[10][0]);
+    CHECK(HcMidiRegister(&profile, 0, 0, NULL) == HC_MIDI_FAILED && !v[1][0] && !v[10][0]);
     fake.failRead = NULL;
 
     /* Inject the gated policy here to test backup and recovery. */
     fake.failWrite = HC_MIDI_PREV;
-    CHECK(HcMidiRegister(&profile, 0, 1, 1) == HC_MIDI_FAILED);
+    CHECK(HcMidiRegister(&profile, 0, 1, "NATIVE.dll") == HC_MIDI_FAILED);
     CHECK(!strcmp(v[0], "native.dll") && !v[10][0] && !v[11][0]);
     fake.failWrite = "midi";
-    CHECK(HcMidiRegister(&profile, 0, 1, 1) == HC_MIDI_FAILED);
+    CHECK(HcMidiRegister(&profile, 0, 1, "NATIVE.dll") == HC_MIDI_FAILED);
     CHECK(!strcmp(v[0], "native.dll") && !v[10][0] && !v[11][0]);
     fake.failWrite = NULL;
-    CHECK(HcMidiRegister(&profile, 0, 1, 1) == HC_MIDI_OK);
-    CHECK(HcMidiRegister(&profile, 0, 1, 1) == HC_MIDI_OK && !strcmp(v[11], "native.dll"));
+    CHECK(HcMidiRegister(&profile, 0, 1, "NATIVE.dll") == HC_MIDI_OK);
+    CHECK(HcMidiRegister(&profile, 0, 1, "NATIVE.dll") == HC_MIDI_OK && !strcmp(v[11], "native.dll"));
     fake.failWrite = "midi";
-    CHECK(HcMidiRegister(&profile, 1, 1, 0) == HC_MIDI_FAILED);
+    CHECK(HcMidiRegister(&profile, 1, 1, NULL) == HC_MIDI_FAILED);
     CHECK(!strcmp(v[0], HC_MIDI_DLL) && v[10][0] && !strcmp(v[11], "native.dll"));
     fake.failWrite = HC_MIDI_PREV;
-    CHECK(HcMidiRegister(&profile, 1, 1, 0) == HC_MIDI_FAILED);
+    CHECK(HcMidiRegister(&profile, 1, 1, NULL) == HC_MIDI_FAILED);
     CHECK(!strcmp(v[0], "native.dll") && v[10][0] && v[11][0]);
     fake.failWrite = NULL;
-    CHECK(HcMidiRegister(&profile, 1, 1, 0) == HC_MIDI_OK && !v[10][0] && !v[11][0]);
-    CHECK(HcMidiRegister(&profile, 0, 1, 1) == HC_MIDI_OK);
+    CHECK(HcMidiRegister(&profile, 1, 1, NULL) == HC_MIDI_OK && !v[10][0] && !v[11][0]);
+    CHECK(HcMidiRegister(&profile, 0, 1, "NATIVE.dll") == HC_MIDI_OK);
+    CHECK(HcMidiRegister(&profile, 1, 1, NULL) == HC_MIDI_OK && !strcmp(v[0], "native.dll"));
+    /* Another installer changes the entry after it was asked about, or
+     * between the old value's copy and the write: it is left. */
+    CHECK(HcMidiRegister(&profile, 0, 1, "mmdrv.dll") == HC_MIDI_FULL && !strcmp(v[0], "native.dll") && !v[10][0]);
+    fake.changeAt = HC_MIDI_PREV;
+    CHECK(HcMidiRegister(&profile, 0, 1, "native.dll") == HC_MIDI_FULL);
+    CHECK(!strcmp(v[0], "changed.dll") && !v[10][0] && !v[11][0]);
+    strcpy(v[0], "");
+    fake.changeAt = HC_MIDI_SLOT;
+    CHECK(HcMidiRegister(&profile, 0, 0, NULL) == HC_MIDI_OK);
+    CHECK(!strcmp(v[0], "changed.dll") && !strcmp(v[1], HC_MIDI_DLL) && !strcmp(v[10], "midi1"));
+    CHECK(HcMidiRegister(&profile, 1, 0, NULL) == HC_MIDI_OK);
+    strcpy(v[0], "native.dll");
+    CHECK(HcMidiRegister(&profile, 0, 1, "native.dll") == HC_MIDI_OK);
     strcpy(v[0], "replacement.dll");
-    CHECK(HcMidiRegister(&profile, 1, 1, 0) == HC_MIDI_OK && !strcmp(v[0], "replacement.dll"));
+    CHECK(HcMidiRegister(&profile, 1, 1, NULL) == HC_MIDI_OK && !strcmp(v[0], "replacement.dll"));
     CHECK(!v[10][0] && !v[11][0] && !strcmp(v[12], HC_MIDI_DLL));
 }
 
+
+#include "hostctl_audio.h"
+
+/* HOSTCTL audio (record 0181, section 10.1) over a registry of three values. */
+typedef struct { HcAudioValue Value[3]; const char *Fail; int Writes, NoRestore; } AudioStore;
+static unsigned audioIndex(const char *name)
+{
+    unsigned s;
+    for (s = 0; strcmp(name, WkAudioSettingName(s)); ++s) ;
+    return s;
+}
+static int audioReadTest(void *context, const char *name, HcAudioValue *v)
+{
+    *v = ((AudioStore *)context)->Value[audioIndex(name)];
+    return v->Type != 99;
+}
+static int audioWriteTest(void *context, const char *name, unsigned long data)
+{
+    AudioStore *s = context;
+    HcAudioValue *v = &s->Value[audioIndex(name)];
+    if (s->Fail && !strcmp(s->Fail, name)) return 0;
+    memset(v, 0, sizeof(*v));
+    v->There = 1; v->Type = 4; v->Bytes = 4; v->Data = data;
+    ++s->Writes;
+    return 1;
+}
+static int audioRestoreTest(void *context, const char *name, const HcAudioValue *v)
+{
+    if (((AudioStore *)context)->NoRestore) return 0;
+    ((AudioStore *)context)->Value[audioIndex(name)] = *v;
+    return 1;
+}
+static int parseWords(int asked[3], unsigned long values[3], int count, const char *a, const char *b, const char *c)
+{
+    char *words[3];
+    words[0] = (char *)a; words[1] = (char *)b; words[2] = (char *)c;
+    return HcAudioParse(count, words, asked, values);
+}
+static void audioCommand(void)
+{
+    static const char *const wrong[] = {
+        "volumecontrol=2", "softwaremixer=3", "quality=3", "quality", "quality=", "quality=11", "quality=-1", "quality=a",
+        "qualityy=1", "Mixer=1", "=1", ""
+    };
+    AudioStore s;
+    HcAudioStore store = {&s, audioReadTest, audioWriteTest, audioRestoreTest};
+    int asked[3], invalid;
+    unsigned long values[3];
+    unsigned i;
+    for (i = 0; i < sizeof(wrong) / sizeof(wrong[0]); ++i)
+        CHECK(parseWords(asked, values, 1, wrong[i], NULL, NULL) == HC_AUDIO_INVALID);
+    CHECK(parseWords(asked, values, 0, NULL, NULL, NULL) == HC_AUDIO_INVALID);
+    CHECK(parseWords(asked, values, 2, "quality=1", "quality=2", NULL) == HC_AUDIO_INVALID);
+    CHECK(parseWords(asked, values, 3, "Quality=2", "volumecontrol=0", "SoftwareMixer=2") == HC_AUDIO_OK);
+    CHECK(asked[0] && asked[1] && asked[2] && values[0] == 0 && values[1] == 2 && values[2] == 2);
+    memset(&s, 0, sizeof(s));
+    CHECK(HcAudioSet(&store, asked, values) == HC_AUDIO_OK && s.Writes == 3 && s.Value[1].Data == 2);
+    /* Only what is named. */
+    memset(&s, 0, sizeof(s));
+    CHECK(parseWords(asked, values, 1, "softwaremixer=0", NULL, NULL) == HC_AUDIO_OK);
+    CHECK(HcAudioSet(&store, asked, values) == HC_AUDIO_OK && s.Writes == 1 && !s.Value[0].There && s.Value[1].There && !s.Value[2].There);
+    /* The last write fails: the earlier ones are put back, an absent one
+     * and one of another type. */
+    memset(&s, 0, sizeof(s));
+    s.Value[1].There = 1; s.Value[1].Type = 1; s.Value[1].Bytes = 3;
+    s.Fail = WK_AUDIO_QUALITY_NAME;
+    CHECK(parseWords(asked, values, 3, "quality=2", "volumecontrol=0", "softwaremixer=2") == HC_AUDIO_OK);
+    CHECK(HcAudioSet(&store, asked, values) == HC_AUDIO_FAILED && !s.Value[0].There && s.Value[1].Type == 1 && s.Value[1].Bytes == 3);
+    s.NoRestore = 1;
+    CHECK(HcAudioSet(&store, asked, values) == HC_AUDIO_PART);
+    s.Fail = NULL;
+    s.Value[2].Type = 99;
+    s.Writes = 0;
+    CHECK(HcAudioSet(&store, asked, values) == HC_AUDIO_FAILED && !s.Writes);
+    memset(&s, 0, sizeof(s));
+    CHECK(HcAudioTaken(0, &s.Value[0], &invalid) == 1 && !invalid && HcAudioTaken(2, &s.Value[2], &invalid) == 0 && !invalid);
+    s.Value[1].There = 1; s.Value[1].Type = 4; s.Value[1].Bytes = 4; s.Value[1].Data = 7;
+    CHECK(HcAudioTaken(1, &s.Value[1], &invalid) == 1 && invalid);
+}
+
+/* HcSwapFile over three names on a disk: 0 absent, 1 the old bytes, 2 the
+ * new, 3 part of the new. to may be mapped, and a run may be cut. */
+typedef struct { int File[3], Mapped, CutAt, Step, Later; const char *Fail; } SwapDisk;
+static const char *const swapNames[] = { "to", "stage", "old" };
+static int swapIndex(const char *name) { int i; for (i = 0; i < 3 && strcmp(name, swapNames[i]); ++i) ; return i; }
+/* 1 when this step is to be done; a cut run does nothing more. */
+static int swapStep(SwapDisk *d, const char *what)
+{
+    if (d->CutAt && d->Step >= d->CutAt) return 0;
+    ++d->Step;
+    return !d->Fail || strcmp(d->Fail, what);
+}
+static int swapSameT(void *c, const char *a, const char *b) { SwapDisk *d = c; (void)a; return d->File[swapIndex(b)] == 2; }
+static int swapCopyT(void *c, const char *from, const char *to)
+{
+    SwapDisk *d = c;
+    int cut = d->CutAt && d->Step + 1 >= d->CutAt, done;
+    (void)from;
+    CHECK(swapIndex(to) == 1);                      /* never over the registered name */
+    done = swapStep(d, "copy");
+    d->File[1] = done && !cut ? 2 : 3;
+    return done && !cut;
+}
+static int swapReplaceT(void *c, const char *from, const char *to)
+{
+    SwapDisk *d = c;
+    if (!swapStep(d, "replace") || d->Mapped) return 0;
+    d->File[swapIndex(to)] = d->File[swapIndex(from)];
+    d->File[swapIndex(from)] = 0;
+    return 1;
+}
+static int swapMoveT(void *c, const char *from, const char *to)
+{
+    SwapDisk *d = c;
+    if (!swapStep(d, swapIndex(from) == 1 ? "in" : swapIndex(from) == 2 ? "back" : "aside") || d->File[swapIndex(to)]) return 0;
+    d->File[swapIndex(to)] = d->File[swapIndex(from)];
+    d->File[swapIndex(from)] = 0;
+    if (!swapIndex(from)) d->Mapped = 0;            /* what is mapped has the other name now */
+    return 1;
+}
+static int swapExistsT(void *c, const char *p) { return ((SwapDisk *)c)->File[swapIndex(p)] != 0; }
+static int swapRemoveT(void *c, const char *p)
+{
+    SwapDisk *d = c;
+    if (!swapStep(d, "remove")) return 0;
+    d->File[swapIndex(p)] = 0;
+    return 1;
+}
+static int swapLaterT(void *c, const char *p) { SwapDisk *d = c; CHECK(swapIndex(p) == 2); if (swapStep(d, "later")) ++d->Later; return 1; }
+static void swapFile(void)
+{
+    static const char *const fails[] = { "copy", "aside", "in" };
+    int mapped, old, cut;
+    unsigned i;
+    for (mapped = 0; mapped < 2; ++mapped)
+        for (old = 0; old < 2; ++old)
+            for (cut = 0; cut < 12; ++cut) {
+                SwapDisk d;
+                HcSwap f = {&d, swapSameT, swapCopyT, swapReplaceT, swapMoveT, swapExistsT, swapRemoveT, swapLaterT};
+                int result;
+                memset(&d, 0, sizeof(d));
+                d.File[0] = 1;
+                d.File[2] = old;
+                d.Mapped = mapped;
+                d.CutAt = cut;
+                result = HcSwapFile(&f, "from", "to", "stage", "old");
+                CHECK(d.File[0] != 3);
+                CHECK(d.File[0] || (cut && d.File[2] == 1 && d.File[1] == 2));
+                if (!cut) CHECK(d.File[0] == 2 && result == (mapped ? HC_SWAP_ASIDE : HC_SWAP_DONE) && d.Later == mapped);
+                d.CutAt = 0;
+                CHECK(HcSwapFile(&f, "from", "to", "stage", "old") > 0 && d.File[0] == 2);
+            }
+    for (i = 0; i < 3; ++i) {
+        SwapDisk d;
+        HcSwap f = {&d, swapSameT, swapCopyT, swapReplaceT, swapMoveT, swapExistsT, swapRemoveT, swapLaterT};
+        memset(&d, 0, sizeof(d));
+        d.File[0] = d.Mapped = 1;
+        d.Fail = fails[i];
+        CHECK(HcSwapFile(&f, "from", "to", "stage", "old") == HC_SWAP_FAILED && d.File[0] == 1 && !d.File[1]);
+    }
+}
+
+/* The mixer entry (record 0181, section 6.5): only where WinMM has mixers,
+ * the first free one, on NT 3.1 "mixer" alone, never another driver's. */
+static void mixerRegistration(void)
+{
+    MidiProfile fake = {0};
+    HcMidiProfile profile = {&fake, midiRead, midiWrite, midiPlaceTest};
+    char (*v)[HC_MIDI_VALUE] = fake.values + 15;
+    char (*slot)[HC_MIDI_VALUE] = fake.values + 13;
+    int i;
+    CHECK(HcMixerRegister(&profile, 0, 0, 0) == HC_MIDI_OK && !v[0][0] && !slot[0][0]);
+    CHECK(HcMixerRegister(&profile, 0, 1, 1) == HC_MIDI_OK && !strcmp(v[0], HC_MIDI_DLL) && !strcmp(slot[0], "mixer"));
+    CHECK(HcMixerRegister(&profile, 1, 1, 1) == HC_MIDI_OK && !v[0][0] && !slot[0][0]);
+    strcpy(v[0], "native.dll");
+    CHECK(HcMixerRegister(&profile, 0, 1, 1) == HC_MIDI_FULL && !strcmp(v[0], "native.dll") && !slot[0][0]);
+    strcpy(v[1], "other.dll");
+    CHECK(HcMixerRegister(&profile, 0, 1, 0) == HC_MIDI_OK && !strcmp(v[2], HC_MIDI_DLL) && !strcmp(slot[0], "mixer2"));
+    /* Again: the owned entry stays, whatever became free since. */
+    v[0][0] = 0;
+    CHECK(HcMixerRegister(&profile, 0, 1, 0) == HC_MIDI_OK && !v[0][0] && !strcmp(slot[0], "mixer2"));
+    /* No longer ours: only the record of it goes. Also without mixers. */
+    strcpy(v[2], "newer.dll");
+    CHECK(HcMixerRegister(&profile, 1, 0, 0) == HC_MIDI_OK && !strcmp(v[2], "newer.dll") && !slot[0][0]);
+    for (i = 0; i < 10; ++i) strcpy(v[i], "x.dll");
+    CHECK(HcMixerRegister(&profile, 0, 1, 0) == HC_MIDI_FULL && !slot[0][0]);
+    v[9][0] = 0;
+    fake.failWrite = "mixer9";
+    CHECK(HcMixerRegister(&profile, 0, 1, 0) == HC_MIDI_FAILED && !slot[0][0] && !v[9][0]);
+    /* The MIDI entries are not touched. */
+    for (i = 0; i < 13; ++i) CHECK(!fake.values[i][0]);
+}
 
 /* Substitute the profile APIs underneath the same adapter HOSTCTL uses. */
 enum { ERROR_SUCCESS, ERROR_FILE_NOT_FOUND = 2, ERROR_ACCESS_DENIED = 5 };
@@ -2936,27 +3353,27 @@ static void midiMapping(void)
     char (*v)[HC_MIDI_VALUE] = mappedProfile.values;
     strcpy(v[0], "native.dll");
     strcpy(v[12], HC_MIDI_DLL);
-    CHECK(HcMidiRegister(&profile, 0, 0, 0) == HC_MIDI_OK);
+    CHECK(HcMidiRegister(&profile, 0, 0, NULL) == HC_MIDI_OK);
     CHECK(!strcmp(v[0], "native.dll") && !strcmp(v[1], HC_MIDI_DLL) && !strcmp(v[10], "midi1"));
-    CHECK(HcMidiRegister(&profile, 1, 0, 0) == HC_MIDI_OK);
+    CHECK(HcMidiRegister(&profile, 1, 0, NULL) == HC_MIDI_OK);
     CHECK(!v[1][0] && !v[10][0] && !strcmp(v[12], HC_MIDI_DLL));
 
     strcpy(v[10], "wave");
     strcpy(v[11], "old.dll");
-    CHECK(HcMidiRegister(&profile, 1, 0, 0) == HC_MIDI_OK);
+    CHECK(HcMidiRegister(&profile, 1, 0, NULL) == HC_MIDI_OK);
     CHECK(!strcmp(v[0], "native.dll") && !strcmp(v[10], "wave") &&
           !strcmp(v[11], "old.dll") && !strcmp(v[12], HC_MIDI_DLL));
     oversize = HC_MIDI_SLOT;
-    CHECK(HcMidiRegister(&profile, 1, 0, 0) == HC_MIDI_OK && !strcmp(v[0], "native.dll"));
+    CHECK(HcMidiRegister(&profile, 1, 0, NULL) == HC_MIDI_OK && !strcmp(v[0], "native.dll"));
     oversize = NULL;
 
-    CHECK(HcMidiRegister(&profile, 0, 0, 0) == HC_MIDI_OK && !strcmp(v[10], "midi1") && !v[11][0]);
-    CHECK(HcMidiRegister(&profile, 1, 0, 0) == HC_MIDI_OK);
+    CHECK(HcMidiRegister(&profile, 0, 0, NULL) == HC_MIDI_OK && !strcmp(v[10], "midi1") && !v[11][0]);
+    CHECK(HcMidiRegister(&profile, 1, 0, NULL) == HC_MIDI_OK);
     mappedProfile.failRead = "midi";
-    CHECK(HcMidiRegister(&profile, 0, 0, 0) == HC_MIDI_FAILED && !v[10][0]);
+    CHECK(HcMidiRegister(&profile, 0, 0, NULL) == HC_MIDI_FAILED && !v[10][0]);
     mappedProfile.failRead = NULL;
     oversize = "midi";
-    CHECK(HcMidiRegister(&profile, 0, 0, 0) == HC_MIDI_FAILED && !v[10][0]);
+    CHECK(HcMidiRegister(&profile, 0, 0, NULL) == HC_MIDI_FAILED && !v[10][0]);
     oversize = NULL;
 }
 
@@ -3018,6 +3435,8 @@ static InfKey infKeys[] = {
 };
 static int infHandles;
 static HKEY infDenied;
+static HKEY infLookalike;   /* its stored name has no ANSI form that opens it */
+static int infEnumerated;
 
 static HKEY findInfKey(HKEY parent, const char *name)
 {
@@ -3042,7 +3461,9 @@ static LONG RegEnumKey(HKEY key, unsigned index, char *name, unsigned capacity)
     CHECK(index == 0);
     if (!child) return ERROR_NO_MORE_ITEMS;
     CHECK(strlen(child->name) < capacity);
-    strcpy(name, child->name);
+    strcpy(name, child == infLookalike ? "Mark?r" : child->name);
+    CHECK(++infEnumerated < 100);
+    if (infEnumerated >= 100) return ERROR_NO_MORE_ITEMS;
     return ERROR_SUCCESS;
 }
 
@@ -3076,6 +3497,15 @@ static void removeInfSettings(void)
     CHECK(removeInfKey(&infRoot, "AddReg") == ERROR_SUCCESS);
     CHECK(infHandles == 0 && !findInfKey(&infRoot, "AddReg"));
     CHECK(findInfKey(&infRoot, "Other") == &infKeys[4]);
+    for (i = 0; i < sizeof(infKeys) / sizeof(infKeys[0]); ++i)
+        infKeys[i].present = 1;
+    infLookalike = &infKeys[2];
+    infEnumerated = 0;
+    CHECK(removeInfKey(&infRoot, "AddReg") == ERROR_FILE_NOT_FOUND);
+    CHECK(infEnumerated == 2 && infHandles == 0 && infKeys[0].present && infKeys[2].present);
+    infLookalike = NULL;
+    infEnumerated = 0;
+    CHECK(removeInfKey(&infRoot, "AddReg") == ERROR_SUCCESS && !findInfKey(&infRoot, "AddReg"));
 }
 
 #define INF_TEST_DRIVERS "System\\CurrentControlSet\\Services\\WDMHOST\\Drivers\\"
@@ -3128,13 +3558,18 @@ static const char smallInf[] =
     "HKR,,Names,0x10000,\"first, name\",\"second; name\"\r\n"
     "HKR,,Bytes,1,01,ff\r\n"
     "HKR,Parameters,Obsolete,5,ff\r\n"
+    "HKR,,Mode,0x00000002,\"kept\"\r\n"
+    "HKR,,Speed,0x00010003,7\r\n"
+    "HKR,Parameters,Deep,0x00000002,below\r\n"
     "HKLM,,Ignored,,ignored\r\n"
     "[HardwareValues]\r\n"
     "HKR,,Hint,,hardware\r\n"
+    "HKR,,Tuning,0x00000002,hardware\r\n"
     "[InterfaceSettings]\r\n"
     "AddReg = InterfaceValues\r\n"
     "[InterfaceValues]\r\n"
     "HKR,,FriendlyName,,\"Wave, Primary\"\r\n"
+    "HKR,,Volume,0x00000002,interface\r\n"
     "[FallbackValues]\r\n"
     "HKR,,Choice,,NT\r\n"
     "[PlainValues]\r\n"
@@ -3146,6 +3581,10 @@ static const char smallInf[] =
     "Maker = \"Test\"\r\n";
 
 static const char infListing[] =
+    "  HKLM\\" INF_TEST_X86 "\\Driver.NoClobber | \"Mode\" | REG_DWORD | 1\n"
+    "  HKLM\\" INF_TEST_X86 "\\Driver.NoClobber | \"Speed\" | REG_DWORD | 1\n"
+    "  HKLM\\" INF_TEST_X86 "\\Driver.NoClobber\\Parameters | \"Deep\" | REG_DWORD | 1\n"
+    "  HKLM\\" INF_TEST_X86 "\\Hardware.NoClobber | \"Tuning\" | REG_DWORD | 1\n"
     "PCI\\VEN_0100&DEV_0001: install section Main.NTX86\n"
     "  HKLM\\" INF_TEST_X86 "\\Driver | \"Count\" | REG_DWORD | 42\n"
     "  HKLM\\" INF_TEST_X86 "\\Driver | \"ByteCount\" | REG_DWORD | 298\n"
@@ -3154,8 +3593,13 @@ static const char infListing[] =
     "  HKLM\\" INF_TEST_X86 "\\Driver | \"Names\" | REG_MULTI_SZ | [\"first, name\", \"second; name\"]\n"
     "  HKLM\\" INF_TEST_X86 "\\Driver | \"Bytes\" | REG_BINARY | 01 FF\n"
     "  HKLM\\" INF_TEST_X86 "\\Driver\\Parameters | \"Obsolete\" | delete\n"
+    "  HKLM\\" INF_TEST_X86 "\\Driver | \"Mode\" | REG_SZ | \"kept\"\n"
+    "  HKLM\\" INF_TEST_X86 "\\Driver | \"Speed\" | REG_DWORD | 7\n"
+    "  HKLM\\" INF_TEST_X86 "\\Driver\\Parameters | \"Deep\" | REG_SZ | \"below\"\n"
     "  HKLM\\" INF_TEST_X86 "\\Hardware | \"Hint\" | REG_SZ | \"hardware\"\n"
+    "  HKLM\\" INF_TEST_X86 "\\Hardware | \"Tuning\" | REG_SZ | \"hardware\"\n"
     "  HKLM\\" INF_TEST_X86 "\\Interfaces\\Wave,Main | \"FriendlyName\" | REG_SZ | \"Wave, Primary\"\n"
+    "  HKLM\\" INF_TEST_X86 "\\Interfaces\\Wave,Main | \"Volume\" | REG_SZ | \"interface\"\n"
     "  HKLM\\" INF_TEST_X86 " | \"Function\" | REG_DWORD | 1\n"
     "  HKLM\\" INF_TEST_X86 " | \"Class\" | REG_SZ | \"Media\"\n"
     "  HKLM\\" INF_TEST_X86 " | \"ClassGuid\" | REG_SZ | \"{12345678-0000-0000-0000-000000000001}\"\n"
@@ -3177,6 +3621,7 @@ static const char infListing[] =
 
 #define BYTE_VALUE(key, name, type, bytes) { key, name, type, bytes, sizeof(bytes) - 1 }
 #define TEXT_VALUE(key, name, text) { key, name, INF_SZ, text, sizeof(text) }
+#define MARK_VALUE(key, name) BYTE_VALUE(key, name, INF_DWORD, "\x01\0\0\0")
 #define INF_TEST_CLASS(key) TEXT_VALUE(key, "Class", "Media"), \
     TEXT_VALUE(key, "ClassGuid", "{12345678-0000-0000-0000-000000000001}")
 
@@ -3186,6 +3631,12 @@ static const struct {
     const char *data;
     size_t size;
 } infWrites[] = {
+    /* Every marker of the no-clobber lines before the first value; the
+     * interface's line has none. */
+    MARK_VALUE(INF_TEST_X86 "\\Driver.NoClobber", "Mode"),
+    MARK_VALUE(INF_TEST_X86 "\\Driver.NoClobber", "Speed"),
+    MARK_VALUE(INF_TEST_X86 "\\Driver.NoClobber\\Parameters", "Deep"),
+    MARK_VALUE(INF_TEST_X86 "\\Hardware.NoClobber", "Tuning"),
     BYTE_VALUE(INF_TEST_X86 "\\Driver", "Count", INF_DWORD, "\x2a\0\0\0"),
     BYTE_VALUE(INF_TEST_X86 "\\Driver", "ByteCount", INF_DWORD, "\x2a\x01\0\0"),
     TEXT_VALUE(INF_TEST_X86 "\\Driver\\Parameters", "Label", "hello; world, again"),
@@ -3193,8 +3644,13 @@ static const struct {
     BYTE_VALUE(INF_TEST_X86 "\\Driver", "Names", INF_MULTI_SZ, "first, name\0second; name\0\0"),
     BYTE_VALUE(INF_TEST_X86 "\\Driver", "Bytes", INF_BINARY, "\x01\xff"),
     {INF_TEST_X86 "\\Driver\\Parameters", "Obsolete", INF_SZ, NULL, 0},
+    TEXT_VALUE(INF_TEST_X86 "\\Driver", "Mode", "kept"),
+    BYTE_VALUE(INF_TEST_X86 "\\Driver", "Speed", INF_DWORD, "\x07\0\0\0"),
+    TEXT_VALUE(INF_TEST_X86 "\\Driver\\Parameters", "Deep", "below"),
     TEXT_VALUE(INF_TEST_X86 "\\Hardware", "Hint", "hardware"),
+    TEXT_VALUE(INF_TEST_X86 "\\Hardware", "Tuning", "hardware"),
     TEXT_VALUE(INF_TEST_X86 "\\Interfaces\\Wave,Main", "FriendlyName", "Wave, Primary"),
+    TEXT_VALUE(INF_TEST_X86 "\\Interfaces\\Wave,Main", "Volume", "interface"),
     BYTE_VALUE(INF_TEST_X86, "Function", INF_DWORD, "\x01\0\0\0"),
     INF_TEST_CLASS(INF_TEST_X86),
     TEXT_VALUE(INF_TEST_NT "\\Driver", "Choice", "NT"),
@@ -3270,7 +3726,7 @@ static void infParseCases(void)
     char multi[512] = {0}, text[sizeof(infListing) + 1];
     IDLIST ids = {multi, 0, sizeof(multi)};
     INFRECORD record = {0};
-    INFOPS ops = {&record, infRecordCreate, infRecordSet, infRecordRemove, infRecordClose, NULL};
+    INFOPS ops = {&record, infRecordCreate, infRecordSet, infRecordRemove, infRecordClose, NULL, NULL, NULL, NULL};
     FILE *f = infTestTemp(path);
     FILE *out;
     size_t n;
@@ -3352,7 +3808,7 @@ static void infHeldCases(void)
         "PCI\\VEN_0100&DEV_9999\0PCI\\VEN_0100&DEV_0001\0ROOT\\FILTER\0ROOT\\PLAIN\0manual\0";
     IDLIST ids = {multi, 0, sizeof(multi)};
     INFRECORD record = {0};
-    INFOPS ops = {&record, infRecordCreate, infRecordSet, infRecordRemove, infRecordClose, NULL};
+    INFOPS ops = {&record, infRecordCreate, infRecordSet, infRecordRemove, infRecordClose, NULL, NULL, NULL, NULL};
     INFHELD held;
     unsigned long quirks = 0;
     long fail, allocations;
@@ -3427,7 +3883,7 @@ static void infHeldCases(void)
     CHECK(remove(second) == 0);
     {
         INFCOUNT count = {0, 0, 0, {0}};
-        INFOPS counting = {&count, infCountCreate, infCountSet, infCountRemove, infCountClose, NULL};
+        INFOPS counting = {&count, infCountCreate, infCountSet, infCountRemove, infCountClose, NULL, NULL, NULL, NULL};
         infImportHeld(&held, &counting, NULL);
         /* the first INF's list, then the second's Changed, Function
          * removal, Class and ClassGuid removal */
@@ -4054,6 +4510,83 @@ static void debugFilterCases(void)
 }
 
 #include "hostctl_registry_test.c"
+/* The automatic registration: what it makes and what it takes back. */
+typedef struct { int there, room, fail, noMixer, midiFull, writes, changes, refuse; unsigned long made; } WINMM;
+static int wmThere(void *c, unsigned part) { return (((WINMM *)c)->there & (int)part) != 0; }
+static int wmRoom(void *c) { return ((WINMM *)c)->room; }
+static int wmChange(void *c, unsigned part, int remove)
+{
+    WINMM *w = c;
+    int parts = part == HC_WINMM_WAVE ? HC_WINMM_WAVE | HC_WINMM_MIXER : (int)part;
+    ++w->changes;
+    if (w->fail & (int)part) return HC_MIDI_FAILED;
+    if (remove) { w->there &= ~parts; return HC_MIDI_OK; }
+    /* Never made before it is recorded as this one's, unless it was there. */
+    if ((part & (HC_WINMM_WAVE | HC_WINMM_MIDI)) && !(w->there & (int)part)) CHECK(w->made & part);
+    if (part == HC_WINMM_MIDI && w->midiFull && !(w->there & HC_WINMM_MIDI)) return HC_MIDI_FULL;
+    if (w->noMixer) parts &= ~HC_WINMM_MIXER;
+    w->there |= parts;
+    return HC_MIDI_OK;
+}
+static int wmMade(void *c, unsigned long *parts) { *parts = ((WINMM *)c)->made; return 1; }
+static int wmKeep(void *c, unsigned long parts)
+{
+    WINMM *w = c;
+    if (w->refuse) return 0;
+    w->made = parts;
+    ++w->writes;
+    return 1;
+}
+static void winmm(void)
+{
+    char *line[] = {"HOSTCTL", "install", "X", "X.SYS", "/NoWinMM", "PCI\\VEN_1", NULL};
+    char ids[100];
+    IDLIST list = {ids, 0, sizeof(ids)};
+    INFHELD held;
+    unsigned long quirks = 0;
+    enum { ALL = HC_WINMM_WAVE | HC_WINMM_MIDI | HC_WINMM_MIXER };
+    WINMM w;
+    HcWinmm p = {&w, wmThere, wmRoom, wmChange, wmMade, wmKeep};
+    int writes;
+    CHECK(HcWinmmTake("", -1, 3) && HcWinmmTake("MMDRV.DLL", 0, 0) && !HcWinmmTake("mmdrv.dll", 1, 0) && !HcWinmmTake("mmdrv.dll", 0, 1));
+    CHECK(!HcWinmmTake("mmdrv.dll", -1, 0) && !HcWinmmTake("mmdrv.dll", 0, -1) && !HcWinmmTake("other.dll", 0, 0));
+    /* The switch is no hardware ID. */
+    CHECK(!infHoldArgs(6, line, "D\\", &held, &list, &quirks) && held.noWinmm && !strcmp(ids, line[5]) && list.used == (int)strlen(line[5]) + 1);
+    memset(&w, 0, sizeof(w));
+    w.room = 1;
+    CHECK(HcWinmmRegister(&p) == HC_WINMM_OK && w.there == ALL && w.made == ALL);
+    writes = w.writes;
+    CHECK(HcWinmmRegister(&p) == HC_WINMM_OK && w.there == ALL && w.made == ALL && w.writes == writes);
+    CHECK(HcWinmmRelease(&p) && !w.there && !w.made);
+    writes = w.changes;
+    CHECK(HcWinmmRelease(&p) && w.changes == writes);
+    /* What a user registered is used, and stays. */
+    w.there = HC_WINMM_WAVE;
+    CHECK(HcWinmmRegister(&p) == HC_WINMM_OK && w.made == (HC_WINMM_MIDI | HC_WINMM_MIXER));
+    CHECK(HcWinmmRelease(&p) && w.there == HC_WINMM_WAVE && !w.made);
+    w.there = ALL;
+    CHECK(HcWinmmRegister(&p) == HC_WINMM_OK && !w.made && HcWinmmRelease(&p) && w.there == ALL);
+    /* NT 3.1 with another driver's wave entry: left, MIDI still made. */
+    memset(&w, 0, sizeof(w));
+    CHECK(HcWinmmRegister(&p) == HC_WINMM_LEFT && w.there == HC_WINMM_MIDI && w.made == HC_WINMM_MIDI);
+    /* No mixer functions, and no entry left for MIDI: the sound is there. */
+    memset(&w, 0, sizeof(w));
+    w.room = w.noMixer = w.midiFull = 1;
+    CHECK(HcWinmmRegister(&p) == HC_WINMM_OK && w.there == HC_WINMM_WAVE && w.made == HC_WINMM_WAVE);
+    /* A failure is told, and nothing is recorded that was not made. */
+    memset(&w, 0, sizeof(w));
+    w.room = 1;
+    w.fail = HC_WINMM_WAVE;
+    CHECK(HcWinmmRegister(&p) == HC_WINMM_FAILED && w.there == HC_WINMM_MIDI && w.made == HC_WINMM_MIDI);
+    w.fail = HC_WINMM_MIDI;
+    CHECK(HcWinmmRegister(&p) == HC_WINMM_OK || w.there & HC_WINMM_WAVE);
+    CHECK(!HcWinmmRelease(&p) && w.made == HC_WINMM_MIDI && !(w.there & HC_WINMM_WAVE));
+    w.fail = 0;
+    CHECK(HcWinmmRelease(&p) && !w.made && !w.there);
+    w.refuse = 1;
+    CHECK(HcWinmmRegister(&p) == HC_WINMM_FAILED && !w.there);
+}
+
 int main(int argc, char **argv)
 {
     eventSaveCases();
@@ -4068,6 +4601,7 @@ int main(int argc, char **argv)
     wdm120Interleave();
     foreignImports();
     placement();
+    hostImagePlacement();
     dataPlacement();
     adoptionNeedsUsbd();
     wdm120ContentOnlyRelease();
@@ -4089,6 +4623,9 @@ int main(int argc, char **argv)
     kmdfRegistration();
     kmdfRecovery();
     midiRegistration();
+    mixerRegistration();
+    audioCommand();
+    swapFile();
     midiMapping();
     midiInstaller();
     removeInfSettings();
@@ -4097,6 +4634,8 @@ int main(int argc, char **argv)
     infHeldCases();
     infLongFile();
     source(argc > 1 ? argv[1] : "qa/hostctl.c");
+    winmm();
+    kmdfExtractRefused9x(argc > 1 ? argv[1] : "qa/hostctl.c");
     printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures != 0;
 }

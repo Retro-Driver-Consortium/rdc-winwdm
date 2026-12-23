@@ -38,6 +38,7 @@ kernel32.dll!FindClose
 kernel32.dll!FindFirstFileA
 kernel32.dll!FindNextFileA
 kernel32.dll!GetCommandLineA
+kernel32.dll!GetExitCodeProcess
 kernel32.dll!GetFileAttributesA
 kernel32.dll!GetLastError
 kernel32.dll!GetModuleFileNameA
@@ -58,6 +59,7 @@ kernel32.dll!SetCurrentDirectoryA
 kernel32.dll!SetFilePointer
 kernel32.dll!SetLastError
 kernel32.dll!Sleep
+kernel32.dll!WaitForSingleObject
 kernel32.dll!WriteFile
 kernel32.dll!lstrcmpiA
 user32.dll!AdjustWindowRect
@@ -112,3 +114,4 @@ advapi32.dll!RegQueryValueExA
 advapi32.dll!RegQueryValueExW
 advapi32.dll!RegSetValueExA
 advapi32.dll!RegSetValueExW
+advapi32.dll!RegFlushKey

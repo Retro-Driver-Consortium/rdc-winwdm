@@ -16,7 +16,7 @@ static int midiProfileRead(void *context, const char *name, char *value, unsigne
         return error == ERROR_SUCCESS || error == ERROR_FILE_NOT_FOUND;
     }
     if (count < capacity - 1) return 1;
-    if (strcmp(name, HC_MIDI_SLOT)) return 0;
+    if (strcmp(name, HC_MIDI_SLOT) && strcmp(name, HC_MIXER_SLOT)) return 0;
     /* A truncated marker is longer than any owned slot name. */
     value[0] = '?';
     value[1] = 0;

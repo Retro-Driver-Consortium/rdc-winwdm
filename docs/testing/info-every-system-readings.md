@@ -66,3 +66,16 @@ across kit versions has no reading. See [record 0153](../design/0153-release-kit
 - In a guest, verify that the tabs and Refresh are locked and Cancel
   is unavailable during an Adopt or Release write. The host tests
   cover this.
+
+## Audio page: two findings left open in 1.7
+
+The maintainers accept these for 1.7; both go to 1.8.
+
+- Medium. With a large system font (20 pixels) on a 640x480 display, and
+  several rare states at once, Info leaves out one line of the Audio page, so
+  that nothing lies on the footer: the standing "Changes take effect" line,
+  or the reason the page is read-only when there is also a result. With the
+  normal 16-pixel font nothing is left out, except the group's explanation if
+  write access is lost during an Apply.
+- Low, test only. The host test does not run Setup's own window moves; NT 3.1
+  Setup's real page was checked by picture.

@@ -188,34 +188,194 @@ On the systems that carry or can install Microsoft's framework (Vista, and Windo
 **Amendment: the own route on NT 3.1 to 3.51.**
 Status: proposed until an independent design review agrees it.
 
-WDMHOST skips boot
-publication when the route control key is absent and keeps Microsoft's
-path when a successful capture selects anything other than the own route.
-A failed publication, read or own-build capture refuses the bind and logs
-the status, as on NT 4.0. On NT 3.1 and 3.50 the verified framework library
-can import `RtlCaptureStackBackTrace` from the host when the kernel and host
-tables lack it. The tag tracker receives zero frames and a zero hash when
-it asks for one, as on Windows 95 (record 0123). At capture, WDMHOST
-uses the NT 3.x `\DosDevices\` namespace for the `\??\` drive path
-WKWDFX records. WKWDFX uses the same NT 3.x namespace for its native
-staging calls. WKWDFX gives every `RegQueryInfoKeyA` output a place for NT 3.1
-and 3.50. DESKTOP Setup does not run on NT 3.x. The kit ships the x86
-console helper as `KMDF\WKWDFX.EXE` (maintainers), beside `OWN.MET` and the
-two images. Install the pair using
-`WKWDFX /SETUP install <source> <dest> /SOURCE=own` with that folder as the
-source. The release and media checks verify the helper's bytes and checksum
-and refuse a build without it. WKWDFX preserves an existing Microsoft selection,
-and the `HOSTCTL kmdf route` command still rejects NT 3.x.
-On NT 3.1 only, WDMHOST binds the verified own loader's `ntoskrnl.exe`
-imports of `KeInitializeMutex` and `KeReleaseMutex` to an initially signalled
-synchronization event in the loader's `KMUTEX` storage. The first wait on
-its level-zero mutex otherwise stops the kernel with `0x0d`. The Windows
-2000 DDK `wdm.h` declares the `KEVENT` and `KMUTEX` storage, the `LONG`
-returns of `KeSetEvent` and `KeReleaseMutex`, and the `Wait` argument both
-accept. The loader keeps the kernel's `KeWaitForSingleObject` and ignores
-the release return value. The event provides neither recursive acquisition
-nor mutex ownership and cannot return `STATUS_ABANDONED_WAIT_0`. The loader
-uses that status only to release and reject an abandoned acquisition.
+*What each release lacks.* NT 3.1 and 3.50 export no
+`RtlCaptureStackBackTrace`; NT 3.51 exports it and the framework binds the
+system's routine there. On NT 3.1 and 3.50 the verified framework library
+imports it from the host when the kernel and host tables lack it: the
+host's routine captures no frame, returns zero and writes zero through a
+hash pointer when the caller gives one (the tag tracker gives none,
+`fxtagtracker.cpp`), as on Windows 95 (record 0123). `KeInitializeMutex`
+and `KeReleaseMutex` are exported by all three releases; only NT 3.1 has
+the level check that the own loader's level-zero mutex fails (below).
+
+*Processors.* The own route is served on NT 3.1, 3.50 and 3.51 with any
+number of processors (question 1690). The own framework imports
+`KeFlushQueuedDpcs` and looks `KeSetTargetProcessorDpc` up at run time
+(`globals.cpp`, `MmGetSystemRoutineAddress`); it stores that lookup and
+uses it only inside an `ASSERT`, which the own framework's `DBG=0` build
+compiles to nothing, so what it needs on more than one processor is a
+correct `KeFlushQueuedDpcs`.
+
+Facts as read (the export tables of the retail kernels, the media, the
+NT 3.1 DDK's `ntddk.h`): NT 3.1's `NTKRNLMP.EXE` and NT 3.50's export
+neither `KeSetTargetProcessorDpc` nor `KeSetAffinityThread` nor
+`KeFlushQueuedDpcs`; NT 3.50 exports `ZwSetInformationThread` and NT 3.1
+only `NtSetInformationThread`; both export `PsCreateSystemThread`,
+`KeDelayExecutionThread`, `KeInsertQueueDpc` and `KeNumberProcessors`.
+The NT 3.1 DDK's `KDPC` has no `Number` or `Importance` field (`Type`,
+`Size`, `DpcListEntry`, `DeferredRoutine`, `DeferredContext`,
+`SystemArgument1` and `2`, `Inserted`), and that DDK declares no x86
+`KPCR`. Both multiprocessor kernels read the processor's control region
+through `fs:[1Ch]` (its self pointer, `SelfPcr` of the NT 4.0 DDK's
+`KPCR`) and `fs:[20h]` (`Prcb`) throughout. Inferences from those facts,
+checked at run time as below: `fs:[1Ch]` is the self pointer on NT 3.1 and
+3.50 as on NT 4.0; `ThreadAffinityMask` (information class 4) binds a
+thread on both releases as on later ones. An inference the start does not
+check, on which the flush rests: an untargeted DPC inserted at
+`DISPATCH_LEVEL` goes to the inserting processor's queue, behind every DPC
+already queued there, and runs in order (a `KDPC` with no processor number
+leaves no other queue to name). No documented service
+of NT 3.1 or 3.50 names the current processor or targets a DPC, so the
+host reads the self pointer, an undocumented layout on those releases,
+and trusts it only after the check below.
+
+On NT 3.1 and 3.50 with a read active mask of more than one processor,
+WDMHOST at its start creates one system thread per active processor
+(`PsCreateSystemThread`, the kernel's routine). Each thread binds itself
+to its processor's bit: on NT 3.50 `ZwSetInformationThread(NtCurrentThread(),
+ThreadAffinityMask, &mask, sizeof(KAFFINITY))`, on NT 3.1
+`NtSetInformationThread` with the same arguments, called only from that
+system thread, whose previous mode is kernel mode; both are resolved
+through `WhSystemRoutine`, so `WDMHOST.SYS` gains no import. Each bound
+thread then raises to `DISPATCH_LEVEL`, reads `p = fs:[1Ch]`, requires
+`*(ULONG *)(p + 1Ch) == p` (the region's self pointer pointing at itself)
+and records `p`. The host waits a bounded time for every thread and
+requires every bind status to be a success, every self check to hold and
+`N` distinct values of `p` for `N` active processors. Each thread also takes
+priority 31, the highest, and requires that setting it a second time answers
+31: a driver's own realtime thread that does not block would otherwise keep
+the flush off its processor for ever. Any failure makes
+the per-processor flush unavailable: the host refuses the own route with
+`State` = `refused processors` and logs the failed check (the bind
+status, the self pointer, the priority, a duplicate processor or the timeout). The
+threads stay bound for the boot and never change their affinity.
+
+The host's `KeFlushQueuedDpcs` (`hwdm600.c`) on those systems runs under
+the existing flush lock and asks each bound thread in turn: the thread
+raises to `DISPATCH_LEVEL`, reads `fs:[1Ch]` again and requires it to
+equal its recorded `p`, inserts its untargeted marker DPC, which goes to
+that processor's queue behind every DPC already queued there, and lowers;
+the caller waits for every marker's event. A thread that finds another
+`p` lowers, waits the shortest delay and looks again; after 16 such looks
+it logs the processor once and from then on also binds itself to its
+processor's bit again before each look. The routine returns nothing, so it
+has no way to report a queue it did not drain, and a caller let go without
+that processor's marker would free memory a queued DPC still uses: only
+the marker ends the wait. After 4096 such binds, about a minute, the
+system stops with a bug check (0x1E, parameters `STATUS_NOT_SUPPORTED`,
+the processor, its recorded `p` and the last bind's status) rather than
+hang with the flush lock held; a thread the kernel keeps on its processor,
+as the check at the start found it, never comes to that. This is the
+contract of the targeted markers on NT 3.51, where the host places them
+through the kernel's target routine (record 0090, section 3.3); on one
+processor the flush is the plain single-processor barrier; where the mask
+could not be read it is withheld. The host's `KeGetCurrentProcessorNumber`
+(`hkernel2.c`) on NT 3.1 and 3.50 with more than one processor answers
+the index `k` whose recorded `p` equals `fs:[1Ch]` (the verified map), so
+that the answer is right on a multiprocessor NT 3.1 too; before the map is
+verified, and with one processor, it answers as before. The verified
+library's lookup (`kmdfLibrarySystemRoutine`, `hload.c`) answers
+`KeSetTargetProcessorDpc` with the kernel's export on NT 3.51, with the
+host's routine of `hwdmwdf.c` on NT 3.1 and 3.50 with one processor, and
+with NULL on NT 3.1 and 3.50 with more than one processor, never with a
+routine that would not target.
+
+Where processors are concerned, the host refuses the own route only for an
+active mask it could not read and for a failed check above, with a logged
+reason (NT 3.1's critical region is a refusal of its own, below). HOSTCTL, the NT3
+wizard and WKWDFX count no processors of their own: they make no pre-check
+of the processor count and refuse only on a published `refused
+processors` for the running boot. WKWDFX reads it under the publication
+guard before an install and ends it with a code of its own
+(`WKWDFX_PROCESSORS`), nothing written; `/SETUP status` and the removal
+stay available.
+
+No guest reading covers NT 3.1 or 3.50 with more than one processor, and
+none is owed: NT 3.1's x86 media carry only vendors' multiprocessor HALs
+(`HALAST`, `HALCBUS`, `HALNCR`, `HALOLI`, `HALSP`, `HALWYSE7`), none of
+them an Intel MPS HAL, and QEMU emulates none of their machines; NT 3.50's
+`HALMPS.DLL`, retail and Service Pack 3, halts on QEMU with "HAL: APIC not
+verified" and "This HAL.DLL requires an MPS versions 1.1 system" (with
+`-smp 2` and the CPU models `pentium,-pse`, `pentium,+apic`, `pentium2`,
+`pentium3` and `qemu32`): its I/O APIC check accepts only 16 redirection
+entries, and QEMU's I/O APIC has 24. The multiprocessor service on those
+two releases rests on the host tests and on the run-time check above
+(maintainers).
+
+*Capture and the host's decision.* WDMHOST skips boot publication when the
+route control key is absent and keeps Microsoft's path when a successful
+capture selects anything other than the own route (on NT 3.x a captured
+`off` is Microsoft's path, `h600pure.h`). A failed publication, read or
+own-build capture refuses the bind and logs the status, as on NT 4.0, and
+nothing falls back to Microsoft's pair after a refused own capture.
+`Boot\Route` is the selection the publisher captured, written before the
+host's checks. The host's decision is one REG_SZ value, `State`, of a
+volatile key `Host` under the route root that the host makes for itself
+(so that it exists when the publisher failed and `Boot` was never made),
+written whole in one call on NT 3.1 to 4.0: `own` (the own route captured
+and the host eligible for it), `microsoft`, `off` (NT 4.0 only, as its
+capture can say), `refused processors` or `refused region` for a missing
+capability (the processor condition of "Processors", the critical region
+of "NT 3.1's mutex"), `refused 0x<status>` for a refused capture, and
+`failed 0x<status>` when the verified own loader or the
+framework library later fails to load, link or initialise. The host
+writes it after the last step of its start that can fail its load, after
+its DPC and APC capabilities are known and after the publisher has
+finished (made `Boot\Ready` or failed), before any hosted driver links;
+its presence therefore marks a boot whose publication is over. `State` is
+the last decision the host wrote successfully: when a rewrite fails the
+host logs it and deletes the value; when the deletion fails too, the
+earlier value can stay, and both failures are in the host's log. No
+reader therefore takes `own` for more than a report. The key is volatile, so a decision ends with the
+boot. `HOSTCTL kmdf status` keeps its `Running route` line (the captured
+selection) and adds, on NT 3.1 to 4.0, `Host state: <State>`, read whether
+or not `Boot\Ready` exists, or "Host state: unknown (the host did not
+publish its state this boot)". No decision is taken from `State = own`:
+HOSTCTL and Setup count no processors and refuse only on `refused
+processors`. The host alone reads the active mask and checks its
+per-processor threads; a system on which an install succeeded can still be
+refused at the next start, and `State` then says so.
+
+When WDMHOST skips publication because the route control key
+`SYSTEM\CurrentControlSet\Control\WkWdf` is absent, it creates no key
+under it (no `Host` either, which would create the route key) and writes,
+whole in one call, the REG_SZ value `State` = `unconfigured` in a volatile
+key of its own beside it, `SYSTEM\CurrentControlSet\Control\WkWdfHost`,
+which it creates and which is gone at the next start; a failed write is
+logged. That marker says that this boot's host start is over and
+published nothing; the publication guard's bootstrap (below) reads it.
+
+*NT 3.1's mutex.* On NT 3.1 only, WDMHOST binds the verified own loader's
+`ntoskrnl.exe` imports of `KeInitializeMutex`, `KeReleaseMutex` and
+`KeWaitForSingleObject`. `KeInitializeMutex` makes an initially signalled
+synchronization event in the loader's `KMUTEX` storage and records its
+address (up to four; a fifth fails the loader's initialisation, logged).
+The first wait on the level-zero mutex otherwise stops the kernel with
+`0x0d`. The Windows 2000 DDK `wdm.h` declares the `KEVENT` and `KMUTEX`
+storage, the `LONG` returns of `KeSetEvent` and `KeReleaseMutex`, and the
+`Wait` argument both accept. A kernel mutex disables normal kernel APCs
+while it is held, and the loader's held sections call out (image loads,
+registry queries, callbacks) where an APC on the same thread could reach a
+loader entry point that waits on the same lock before any owner check. The
+bound `KeWaitForSingleObject` therefore enters a critical region before it
+waits on a recorded event and leaves it when the wait does not succeed;
+the bound `KeReleaseMutex` sets the event without the `Wait` form and then
+leaves the region; any other object goes to the kernel's routine. NT 3.1
+exports no `KeEnterCriticalRegion`. The only entry the host has there is
+the identified one of `hio120.c`, which decrements the current thread's
+kernel APC disable count at an offset identified per kernel build and
+verified at the host's start (`docs/testing/wdm-120-s4.md`): an
+undocumented layout, used because no documented service of NT 3.1 gives
+normal kernel APC exclusion at `PASSIVE_LEVEL` (raising to `APC_LEVEL`
+would also forbid the registry and image calls the held sections make).
+The leave is the kernel's own `KeLeaveCriticalRegion`. The host takes the
+pair only when that check passed for the running kernel, never the
+approximate stand-in of the WDM 6.00 option; otherwise it refuses the own
+loader before binding anything or calling `DllInitialize`, with a logged
+reason, and the own route is refused. The event provides neither
+recursive acquisition nor mutex ownership and cannot return
+`STATUS_ABANDONED_WAIT_0`. The loader uses that status only to release and
+reject an abandoned acquisition.
 
 The loader drops `gLock` around image loads and unloads, provider object
 calls, framework and class callbacks, registry queries during binds, and
@@ -223,20 +383,759 @@ waits on image records. A same-thread bind to a service already loading or
 retiring is refused by the image record's owner or registrar check.
 `DllInitialize` initializes the lock before the host installs its table.
 The HOST and CHECK interfaces each take it once for internal state access.
-The event leaves normal kernel APCs enabled while held. The audited held
-sections have no APC exclusion dependency. `WhNt3RegionOverride` cannot
-cover acquisition or the held interval through just these two imports.
 The loader image and the framework library's mutex imports are unchanged.
 
-Host tests check route selection, the stack-capture result and the NT 3.1
-loader selection. The surface check covers the two replacements and their
-link scope. Guest readings so far: NT 3.1 with KMDF 1.9 and 1.11
-clients, and NT 3.50, 3.51 and 4.0 with a 1.9 client, each with a test
-client over a PCI test device and a WKWDFX built locally from this
-source. On NT 3.1, 3.50 and 3.51, the first removal run with WKWDFX
-built from the fixed source cleared the selection, asked for a restart
-and left the files in place. Not read: the kit-shipped KMDF\WKWDFX.EXE,
-the removal run after a restart, upgrade or reinstall, and a UNC kit root.
+*Names on the kit's volume.* WKWDFX uses the NT 3.x namespace for its
+native staging calls and gives every `RegQueryInfoKeyA` output a place,
+which NT 3.1 and 3.50 need. Every file and folder that the kit, WKWDFX
+and Setup create or read on NT 3.x has an 8.3 name, so that the own KMDF
+installs on NT 3.1's FAT, which has no long names (question 1693); long
+names stay only where the system itself needs them. The earlier long
+forms were the staged files `<name>.KMDFNEW` (`STAGED_SUFFIX` of
+`wkclaim_win.c`, and `wkclaim.c`), the staged build folder
+`<folder>.WKNEW` and the wizard's and Setup's log `%TEMP%\WINWDM-SETUP.LOG`
+(`kmdfnt3w.c`, `install.c`; `nativeparse.c` lists it). The new forms: a
+staged file is `<stem>.KNW` of its final name (the stems of the own set
+are unique: `WDFLDR`, `WDF01000`, `WKWDFH`, `WKWDFB`, `OWN`, `WKS600L`,
+`WKS600U`); a folder is made at its own name, which is 8.3, and never
+renamed ("Flushes" below); the build folders
+`x86-<sequence>` are 8.3 for a sequence of 1 to 9999 (1 by default), and
+that is the x86 limit: `package_own_kmdf.py` refuses a larger sequence and
+WKWDFX refuses an x86 manifest above it. `wkclaim.c`'s staging of
+Microsoft's pair writes `<stem>.KNW` in place of `TARGET.KMDFNEW` too.
+New writes use only the 8.3 forms, on every system. Every reader,
+classifier, leftover sweep and recovery checks both the 8.3 form and the
+earlier long form for a build an earlier release staged, so that nothing
+of it is lost. This release's builds were never at a long name, so theirs
+are not looked at for them, and something else that has such a name beside
+the kit's folder never stands in a removal's way: a flag in the build's
+record, set in its first writing, says that this release staged it.
+On a volume of 8.3 names a long form cannot exist, and its lookup is
+answered with an invalid name rather than with a missing file: that is
+taken for its absence only when the path holds a name that is not 8.3 and
+the volume itself says that it takes no name longer than 12 characters
+(`GetVolumeInformation`); on any other volume, for an 8.3 name, and for
+every other error (access, input and output) the lookup is a failure as
+before.
+WKWDFX makes no long-name check of the kit's volume and the wizard none:
+WKWDFX's exit code 14, which that check returned in
+no release, now belongs to `retire9x` (record 0180). On NT 3.x (`GetVersion` major below 4) the wizard's and Setup's log
+is `%TEMP%\WWSETUP.LOG`; NT 4.0 and later keep `WINWDM-SETUP.LOG`; every
+reader of the log name knows both: `nativeparse.c`, and HOSTCTL's report,
+which on NT 3.x takes the long one an earlier release left while there is
+no `WWSETUP.LOG`. The wizard's private
+folder (`KMS<five hexadecimal digits>.STG`) and everything in it, the
+helper's reports (`R<n>.LOG`) included, have 8.3 names already.
+
+*The route WKWDFX writes.* On NT 3.1 to 4.0, the systems whose capture is
+the boot publisher of `wkwdfboot.c`, WKWDFX's own install (`/SETUP install
+/SOURCE=own`) reads the route under the writer mutex and the publication
+guard (below) and asks the legacy
+question with that publisher's own predicate (`WkWdfLegacyRoute`,
+`wkwdflegacy.h`, one source for WKWDFX and WDMHOST's publisher; the publisher
+of Windows 2000 and later, `WKWDFB.SYS`, keeps its own code for the same
+question and drops no `RouteSetBy`, which is never written there, so that its
+image stays the released one), so that WKWDFX and the capture
+cannot disagree: a registration that predicate takes for Microsoft's
+(`KmdfLibrary\Versions\1` naming `Wdf01000`, and the `Wdf01000` service key
+present) is Microsoft's, and anything it takes for none, malformed or
+partial forms included, is none. Route absent and no legacy: `Route` =
+`own`, journalled as written by WKWDFX (below). Route absent and legacy: `Route` =
+`microsoft`, journalled as written with that value, the own build
+published beside it, and the helper says that Microsoft's framework stays
+selected. The journal's `set_route` field, which held 1 for an `own` it
+wrote, holds the value written (1 `own`, 2 `microsoft`); a record of an
+earlier build reads as before, and an earlier WKWDFX refuses a record
+holding 2 as invalid data rather than misreading it. Ownership of the
+value is a second value of the control key, `RouteSetBy` = `wkwdfx`,
+written with `Route`; the boot publisher deletes it, and flushes, before
+it promotes any `PendingRoute`, so a selection the user made with `HOSTCTL
+kmdf route`, the same value included and after any switch away and back,
+is the user's; a promotion interrupted between the two leaves the route
+unowned, which keeps it. WKWDFX's fresh install makes the route
+visible last: the build's folder and images complete at their final names,
+the build's volume flushed after the last rename (`FlushFileBuffers` on
+the volume, since record 0095 allows a rename to be lost after its file
+was flushed), then the build's registration, flushed, so that a surviving
+registration always names files that are on disk (a reset between its
+values is the phase "install, registering" below); then the journal's
+flag that the build may now be selected, flushed; then `ActiveBuild`,
+flushed (an
+upgrade flushes the volume the same way before its `ActiveBuild`), then the journal record with
+`set_route`, flushed, then `RouteSetBy`, flushed, then `Route`, flushed;
+so every `Route` = `own` a capture can read names a complete build, and a
+service start or a reset before the `Route` write finds no own selection
+(the capture keeps its previous route) and the journal says what to undo
+or finish. Every route-wide read, decision and write of WKWDFX (these
+cases, the fresh install, a retry, `maintain`, detach, rollback) runs
+under the publication guard below, its bootstrap included, so that no
+promotion can run between its reads and its write: the guard is taken
+first (the service database lock, then `WDMHOST`'s state, then the
+snapshot), and only then are `Route`, `PendingRoute` and `RouteSetBy`
+read, the route decided and written; no route-wide read that a decision
+uses comes before the guard. One question is asked before it, under the
+writer mutex: whether the removal of a first install cut before its
+selection needs the guard at all. `PendingRoute` is read first there. When
+it is absent none can be promoted while the mutex is held (every writer of
+one takes that), so the reads of `Route` and `RouteSetBy` after it hold;
+when anything the removal would change is there, the guard is taken and
+the values are read again. With the host running and this boot's
+snapshot complete the publisher has finished for the boot, and otherwise
+the service database lock keeps it from starting. A retry or a
+rollback that finds the journal resolves each cut by what it finds: `RouteSetBy` with
+`Route` absent and no `PendingRoute` is finished by writing `Route` (or
+undone by deleting `RouteSetBy`, in a rollback); `RouteSetBy` with
+`Route` absent and a `PendingRoute` present that parses valid by the boot
+publisher's own rules (the same function the publisher uses) gives way to
+the user's selection, and `RouteSetBy` is deleted, which leaves the route
+yielded (below); a malformed `PendingRoute` there is not yielded but its
+own status (below), and WKWDFX writes nothing; `RouteSetBy` with `Route` the
+value written is complete; a journal that says WKWDFX is writing a route,
+with no `RouteSetBy`, no `Route` and no `PendingRoute`, is WKWDFX's own
+write cut before its marker (a promotion revokes a marker only while a
+`PendingRoute` exists, and leaves `Route` written or `PendingRoute`
+intact), and the retry finishes it, marker first, or a rollback drops it;
+a retry that finds another route reports the route that stays selected;
+otherwise no `RouteSetBy` (a promotion revoked it, or it was never
+written) means WKWDFX owns nothing, and it writes no route and
+no marker, even with `Route` absent and `PendingRoute` intact after a cut
+promotion, which the next boot's publisher finishes. Detach deletes an
+owned `microsoft` route with its marker when the value is still the one
+written, and keeps an unowned one; a marker left without its route and
+without a journal is stale and is deleted by detach and by any later
+helper run. A ledger of an earlier build has no
+`RouteSetBy` and no `set_route` of 2: its `set_route` of 1 is read as
+before, and nothing claims a selection the user made. Rollback, which undoes an
+install attempt, deletes only what that attempt's journal says it wrote
+and never a promoted route. Detach, the removal of the own build, is a
+separate rule (it runs under the publication guard below), since an own selection is not the user's to keep once its
+build goes: it deletes `PendingRoute` = `own` and `Route` = `own`, whoever
+wrote them, each flushed, before it drops `ActiveBuild`, as the detach
+path does today, and keeps an unowned `Route` = `microsoft` and any other
+route. With `Route` absent, the next capture falls back to a surviving
+legacy registration and selects Microsoft's pair (`wkwdfboot.c`); without
+one, the boot runs without a framework until the user selects one. An explicit
+`microsoft` is kept and not journalled. A route the predicate cannot read,
+an explicit `off` or another value, and an existing `PendingRoute` refuse
+a fresh install with nothing written (the last: "A KMDF route change is
+pending. Restart Windows, then retry."). A retry of an install cut while it
+registered completes the registration first, says so, and then refuses
+without selecting the build. A `RouteSetBy` left without its route is
+deleted before any of this, at the start of every run, and reported. Rollback deletes a
+`Route` only when the journal says WKWDFX wrote it,
+`RouteSetBy` is still there and the value is still the one written, and
+delete `RouteSetBy` with it; a selection that was there before, or that a
+promotion made, is never touched. On the other
+systems the own install's route write is as before.
+
+*HOSTCTL.* `HOSTCTL kmdf route own|microsoft` runs on NT 3.1, 3.50 and
+3.51 as on NT 4.0: its version gate admits the three, its check of
+Microsoft's pair takes NT 4.0's branch for them (the hosted pair that
+`HOSTCTL kmdf register 1` left in `%SystemRoot%\System32\Drivers`, never
+the `WdfLdr` service lookup of Windows 2000 and later), and it takes the
+writer mutex and writes `PendingRoute`, which the next boot's capture
+promotes. The switch to Microsoft's route is refused unless the host's
+configured level is WDM 6.00 (record 0086, section 5); the switch to the
+own route is refused only when `State` says `refused processors` for the
+running boot; HOSTCTL counts no processors of its own. With this boot's snapshot
+(`Boot\Ready`) it works as now. Without one, the publisher refused the
+boot; an invalid `PendingRoute`, or a valid `PendingRoute` or `Route` of
+`own` whose build registration is missing, recurs at every start. Every `PendingRoute`
+HOSTCTL writes, the repair's included, is flushed before it says that the
+route is set. Without a snapshot,
+a healthy selection can still be switched while the host is stopped: under
+the writer mutex HOSTCTL takes the Service Control Manager's database lock,
+checks that `WDMHOST` reports exactly `SERVICE_STOPPED` (or is not
+registered), writes and flushes `PendingRoute` with every normal check,
+Microsoft's pair and the WDM 6.00 level included, and then releases the
+lock. HOSTCTL repairs a broken selection by one rule, under the writer
+mutex: the selection must be broken
+(a malformed `PendingRoute`, or an effective selection of `own` whose
+build registration is missing, the effective selection being a valid
+`PendingRoute` where there is one, as the publisher reads it, and `Route`
+otherwise; an absent `Boot\Ready` alone, as before a
+host's first start, is not), and no capture may run beside the write:
+either `State` is present and not `own` (the host's publication for this
+boot is over), or HOSTCTL holds the Service Control Manager's database
+lock (`LockServiceDatabase`, which makes every start of a service fail
+while held) and `WDMHOST` reports exactly `SERVICE_STOPPED` under it, the
+lock released only after the write is flushed; WDMHOST is started only by
+the Service Control Manager or at boot, and the publisher runs only in its
+start. Otherwise HOSTCTL changes nothing and prints "Restart Windows with
+WDMHOST registered, then retry." The repair writes only `PendingRoute`
+(and deletes an invalid one), never the build folders, the ledger or the
+registrations, and the boot publisher promotes a valid `PendingRoute` =
+`microsoft` before it reads the build of the route it replaces, so a
+missing own registration does not stop it. As a repair of a broken
+selection, `microsoft` is accepted without Microsoft's pair or the WDM
+6.00 level: it only clears the own selection, and KMDF clients then bind
+no framework until one is installed, which HOSTCTL says. A healthy
+selection keeps every normal check, the pair and the level included, with
+the host stopped or running. `KitRoot` keeps its `\??\` form in the registry, and only the
+host translates it at the native open, so HOSTCTL's parser is unchanged.
+
+*Setup.* Explorer Setup does not run on NT 3.x. The Program Manager wizard
+(`nt3-4\SETUP.EXE`) offers "KMDF framework (optional)" on its Reported
+levels page on NT 3.1, 3.50 and 3.51, unticked on a first run (section
+16), with the kit's own pair only; Microsoft's route stays
+the manual one of `HOSTCTL kmdf register` and `HOSTCTL kmdf route`
+(question 1691). Run directly on NT 4.0 the wizard does not offer it:
+NT 4.0's component is Explorer Setup's (`nt3-4\nt4\SETUP.EXE`) (question
+1692). The box is shown unavailable, with its reason, only when the host
+published `refused processors` for the running boot, when the kit's
+folder cannot be found, or when the media's `nt3-4\kmdf\` lacks the
+framework's files; neither the kit volume's names nor the processor count
+is checked. Another KMDF installation is found by the helper's run, not on
+the page (below).
+
+*The wizard's helper runs.* Setup takes the helper and `OWN.MET` from its
+media's `nt3-4\kmdf\` and checks them against the SHA-256 values
+compiled into it by the build (the kit's copies, to which
+`check_release.py` and `check_media.py` hold them). Uninstall carries the
+same two files inside its own image, as Explorer Setup's uninstaller
+carries its helper (record 0100, section 3): the build links them into
+`UNINST.EXE` as resources with their SHA-256, and Uninstall writes them
+out into its private folder and checks them there. The kit therefore keeps
+no copy of the helper, and Uninstall's helper is always of Uninstall's
+own build; an upgrade replaces `UNINST.EXE` with the rest of the kit's
+files (record 0177), each flushed through its handle before its move,
+before it installs a new build. After the last file's move Setup
+writes `KIT.VER`, flushes it, and then flushes the kit's whole volume
+(`FlushFileBuffers` on the volume, `\\.\X:`, which writes out the
+directory entries a FAT volume keeps in memory as well as the files), and
+reads `UNINST.EXE` back and checks it; only then does it run any helper
+step that writes KMDF state. A failure of the volume flush or the check
+stops Setup before KMDF is touched. An Uninstall older than this release
+(which knows nothing of KMDF) therefore never meets an own installation
+this Setup made; one this release's helper refuses as newer stops,
+keeping the kit, with "Run the newer Setup again, then retry." Its helper runs keep Explorer Setup's protections
+(record 0100, section 3) with services NT 3.1 has. It takes the Windows
+folder's full form and opens every folder from the drive's root down to it
+as itself (`FILE_FLAG_BACKUP_SEMANTICS`), with listing access, sharing
+reading and writing but not deletion, checks each through its handle to be
+a plain folder, and holds them all until the run ends, as Explorer Setup's
+`KmdfPinStageParents` does on Windows 2000 and later; no folder on that
+path can then be renamed, removed or replaced. In the held Windows folder
+the private folder `KMS<five hexadecimal digits>.STG` (8.3) is made and
+opened in one `NtCreateFile` call (create only, a security descriptor
+giving full control to SYSTEM and the Administrators group only, held for
+listing and deletion without sharing deletion), a name taken tried with
+the next number up to sixteen times and any other status stopping Setup;
+its owner is checked through that handle on a volume that keeps access
+rights, and a folder that fails a check is removed through its handle
+while empty. An interrupted run leaves its folder behind; no run takes an
+existing name, and the wizard's log names a folder it could not remove so
+that an administrator removes it (`rd /s`) when no Setup runs.
+
+Each file is made in the private folder create only, sharing nothing,
+written through that handle and closed; it is then opened again for
+reading only, sharing reading only, and held so while the helper runs, so
+that the helper's own opens for reading, sharing reading, succeed and
+nobody can write or delete the file. Each file inherits the private
+folder's rights (SYSTEM and the Administrators group only). At the end the
+pins are closed and each file is opened for deletion sharing nothing, its
+identity (volume serial number and file index,
+`GetFileInformationByHandle`) and SHA-256 compared through that handle
+with what was recorded when it was made, and deleted through it. Between the close and the open only SYSTEM and the administrators
+can change the folder (on a volume with access rights), the boundary
+Explorer Setup has (record 0100, section 3); on a volume without access
+rights any user can already replace Windows' own files and the folder
+protects nothing more, as there. The helper's and `OWN.MET`'s SHA-256 are
+read through the held handles and must match the compiled values; WKWDFX checks the
+pair against `OWN.MET`. Every helper run is started by its absolute path
+in the private folder, with the held Windows folder as the current folder
+and no console (`DETACHED_PROCESS`), and names its sources and its report
+by full path. Each report is a new file the helper makes (`R<n>.LOG`,
+`/LOG=`); after the run the wizard opens it for reading and deletion
+sharing nothing, checks through that handle that it is a plain file of at
+most 16 KB, reads it once into its log and its failure message, and
+deletes it through that handle. The first run is `WKWDFX trust` on the kit
+folder, `KMDF`, `UNINST.EXE` and the folders above them; its exit code
+carries the result, so it needs no console. Its result contract gains a
+code of its own for an inspection that failed (`WKWDFX_TRUST_UNCHECKED`:
+the volume, an owner, an identity or the rights could not be read), so
+that `WKWDFX_TRUST_NOACL` means a volume confirmed to keep no access
+rights and `WKWDFX_TRUST_OPEN` rights confirmed to let others change the
+kit; the wizard records `fat`, `acl` or `unchecked` in `KmdfTrustWarning`
+under the kit's settings key (`HKLM\SOFTWARE\WINWDM`), warns and goes on
+(maintainers: "Stricter, warn on FAT"). Explorer Setup maps the new code
+to `unchecked` as well. The private folder's files are deleted through
+their deletion handles (`NtSetInformationFile`, the disposition class) and
+the folder through its own, never by path; then the held folders are let
+go.
+
+*Records, upgrade and recovery.* WKWDFX gains a read-only command,
+`WKWDFX /SETUP status /SOURCE=own /DEST=<kit folder>`, which under the
+writer mutex reads the own ledger and journal, checks that the ledger's
+destination is that kit folder and that each build it names has its
+folder and images with the sizes and SHA-256 of its registration, and
+prints the selected route, the active build, the pending operation and
+its side of the commit point, and who owns the installation; its exit
+code says installed, absent, another owner, damaged, a malformed pending
+route (below), or which operation is pending (install, upgrade, removal),
+a retirement still pending counting as its operation. The own installation in the kit folder
+belongs to the kit, whoever laid it, and the wizard never runs a removal
+to undo an attempt of its own. The wizard's receipt is the REG_SZ value
+`KmdfOwnSetup` under the kit's settings key, each change written and the
+key flushed (`RegFlushKey`) before the next step: `install`, `adopt`,
+`installed`, `removing`, `restart`, `upgrade`, `wanted`. A run that finds a receipt it did not
+expect decides from `/SETUP status`, never from the receipt alone. Every
+keep run (Setup with the box ticked), an `installed` receipt included,
+runs `/SETUP status` and dispatches by the phase it reports, never by the
+receipt and the kit's version alone: an upgrade starts with the receipt
+`upgrade` and the kit's new version already committed, so a reset before
+its `ActiveBuild` leaves both behind it, and one while `maintain` runs
+leaves `installed`. An install pending is installed
+again; an upgrade before or after its commit point goes by the table
+below; an earlier build that a deferral or a restart answer left is
+reported as an upgrade after its commit point; an installation installed
+and current needs nothing more, so no step that needs the guard runs for
+it.
+
+*Recovery by operation.* A pending upgrade has a commit point, the flushed
+write of `ActiveBuild` naming the new build; the helper reads the value
+itself to decide the side, so a write that did not reach the registry is
+on the earlier side. What a resumed run does depends on the pending
+operation, its side, and whether the caller keeps the framework (Setup
+with the box ticked) or removes it (Setup with the box cleared,
+Uninstall):
+
+| Pending | Keep | Remove |
+|---|---|---|
+| install | `/SETUP install` again, which finishes it (record 0095) | `/SETUP remove`, which undoes it and then removes what is installed |
+| upgrade, before the commit point | `/SETUP install` again, which undoes the attempt, also one for another build than the media's, and installs the media's; an attempt for the media's own build that is whole and registered, with no undo of it recorded, is not repeated but selected | `/SETUP remove`, which undoes it and then removes the old build |
+| upgrade, after it | `/SETUP install` again, which finishes it; then `/SETUP maintain` | `/SETUP remove`, which finishes it and then removes both builds |
+| removal | `/SETUP remove` again, then a fresh install | `/SETUP remove` again |
+
+Uninstall never publishes a build: every pending kind ends in `/SETUP
+remove`. A run with the box cleared runs the removal before any install,
+an upgrade included.
+
+*Publication guard.* The writer mutex does not reach the boot publisher,
+so every helper step that deletes or retires a build a capture could
+select (one that `ActiveBuild`, `Route`, `PendingRoute` or a snapshot
+names, or ever named, as the journal records), and every step that reads
+the route for a decision or writes it (the fresh install, a retry,
+`maintain`, detach, a rollback's route-wide undo), first secures the boot's
+view, in this order: it
+takes the Service Control Manager's database lock (`LockServiceDatabase`,
+under which no service can start, one created meanwhile included) and
+holds it for the whole step; it asks for `WDMHOST`'s state under the lock;
+then it reads the snapshot. With `WDMHOST` running, the snapshot must be
+complete (`Boot\Ready`) and readable, and every build it names is kept
+until a restart (exit code 6 for that build). A running host without a
+snapshot proceeds in one case only, the bootstrap of a first install on
+NT 3.x: the route control key `SYSTEM\CurrentControlSet\Control\WkWdf` is
+absent and `WkWdfHost\State` reads `unconfigured` (the host's marker,
+"Capture and the host's decision"). Then the running host's start is over
+and published nothing, and no start can run while the lock is held, so no
+capture overlaps the step and no build is captured this boot; the step
+goes on without a snapshot, creates the route key and writes as a first
+install does. Any other running host without a readable snapshot (the
+marker absent, or the route key present) ends the step with its own exit
+code, `WKWDFX_GUARD`, and changes nothing, with one exception in the
+answer only: when what the helper reads under the lock, writing nothing,
+is an install that gave way to a malformed `PendingRoute` (below), the
+publisher fails at every start for that very value and a restart cures
+nothing, so the step ends with that state's exit code and names HOSTCTL's
+repair. A complete snapshot that names no own build (Microsoft's route
+captured) holds none and none can be captured while the lock is held, so
+an earlier build is retired then as with the host stopped.
+With `WDMHOST` reporting exactly `SERVICE_STOPPED`, or not registered at
+all (a wizard installation whose host the user has not registered yet),
+no capture can begin while the lock is held; a snapshot that a start
+published before failing is still read, and every build it names is kept
+as above, and an unreadable one refuses the step. Any other service state
+ends the step with `WKWDFX_GUARD` too. `WKWDFX_GUARD` means nothing was
+changed; the wizard claims nothing new by its receipt (below) and says "WDMHOST is
+running without a KMDF snapshot. Restart Windows, then retry." Exit code 6
+keeps its one meaning: the removal's detach is complete and flushed and a
+build the running boot captured stays until a restart. `maintain` that
+must keep the earlier build for the running boot ends with its own code,
+`WKWDFX_DEFERRED`: the new build is selected, the earlier one stays; the
+wizard keeps `installed` and says "Restart Windows, then run Setup again
+to retire the earlier KMDF build." On `WKWDFX_GUARD` the wizard writes
+back the receipt it found before a refused removal (`installed` for one it
+had marked `removing`), keeps `upgrade` for a refused upgrade and writes
+`wanted` for a refused first install (`install` when the status had found
+one begun). A build no capture could ever select (staged or
+registered but never named by `ActiveBuild` or a route, as the journal
+shows: the flag that the build may be selected, which WKWDFX flushes
+before it writes `ActiveBuild`, is absent; a journal of an earlier build,
+or one whose flag cannot be read, counts as selectable) is outside the guard for its own artifacts only: the rollback
+that deletes that build's journal-claimed folder and files and its
+registration needs only the writer mutex, and makes no route-wide change
+(no `Route`, `PendingRoute`, `RouteSetBy` or `ActiveBuild` is touched, so a
+`microsoft` selection that was there stays); any route-wide change stays
+under the guard. So
+an interrupted first install is undone even while a host started before
+the route key existed keeps running without a snapshot.
+
+*Retirement.* Retiring a build (`maintain`; the rollback of an upgrade
+after its commit point; a removal) first writes a retirement record in
+the journal naming the build, flushed, before it deletes anything of that
+build. The record stays until the build's files and folder are deleted,
+the volume flush after those deletions has succeeded, and its registration
+is deleted and flushed; only then is it cleared, and the clearing flushed.
+`/SETUP status` and the guard's acquisition go by that record, never by
+the absence of the build's registration key, so a build whose
+registration is gone while a reset brought back its files is still being
+retired. Slot zero, the original build, whose ledger also owns the shared
+registration, does the same and never returns before its final volume
+flush; its retirement does not delete the shared registration, and its
+record, which stays, is marked retired before the retirement record is
+cleared. An earlier release wrote neither the retirement record nor that
+mark. Its slot-zero record is judged by what is left of the build: with no
+registration key, no claim of an image in the build's folder and no folder
+under its final or staged names it is retired, and the next run that
+retires builds marks it so, after the volume flush; with anything left (a
+deletion that a reset took back among it) it is still being retired and
+the retirement runs again. The receipts of service images that Windows
+2000 and later keep outside the build's folder do not count as left.
+
+*Flushes.* A step counts as done only after its key's flush succeeded. A
+recovery that finds the new `ActiveBuild` keeps both builds and the
+journal until a flush of the key succeeds on a retry; a detach deletes no
+build until its own flush succeeded; record 0095's order otherwise
+governs. `/SETUP status` and every retry judge an
+installation by one function of the journal's phase, which lists what
+each phase requires and what it may lack:
+
+| Phase | Required | May be missing or partial |
+|---|---|---|
+| install, staging | the journal | the folders (made at their own names; an earlier release's build folder at `<build>.WKNEW`) and staged files (`<stem>.KNW`, or an earlier release's `.KMDFNEW`), whole or partial, at the names the journal reserved |
+| install, named | the journal, the build's folder and images, each at its staged or final name | any move that the volume flush did not yet make durable; no registration (it is written only after that flush) |
+| install, registering | the journal, the build's folder and complete images, durable after the volume flush | any subset of the build's registration values that match the plan value for value (a value that does not match is damage); `ActiveBuild` is never changed in this phase |
+| install, registered | the journal, the build's folder and complete images, its registration | `ActiveBuild`, `RouteSetBy`, `Route` |
+| install or upgrade, route written | everything of the build, `ActiveBuild`, `Route` | `RouteSetBy` (a promotion may have revoked it, and none is written over a `microsoft` route that was there before) |
+| install, route yielded | everything of the build, `ActiveBuild`, a `PendingRoute` that parses valid by the boot publisher's own rules, `Route` and `RouteSetBy` absent | the journal's route decision: written, for a route or for none (a retry that found the user's `PendingRoute`), or still unset (a retry cut before its decision was journalled) |
+| upgrade, before `ActiveBuild` | the old build complete, the journal | the new build as under install, staging, named, registering or registered |
+| upgrade, after `ActiveBuild` | the new build complete, the journal | nothing of the old build until its retirement starts |
+| retiring a build (`maintain`, an upgrade's rollback after its commit point, a removal) | the journal's retirement record naming the build, flushed | the build's files, folder and registration, each deleted or not yet (slot zero's shared registration stays) |
+| removal, detaching | the journal with the removal's phase | the own `Route`, `PendingRoute` and `ActiveBuild`, each deleted or not yet |
+| removal, detached | the journal, the flushed detach | the build's images being deleted, its folder, its registration and record once removed |
+
+On FAT a file's or folder's index is the place of its directory entry, so
+a rename changes it, and a reset that takes the rename back restores the
+earlier one. A folder is therefore made at its own name and never renamed:
+the build's record first says, flushed, which folder is about to be made
+(its name was free then), and after the making holds the folder's identity
+in place of that. A folder found under a flushed intent is the install's
+when it is empty (an empty one that somebody else made there in between
+cannot be told apart and goes with the undo, unless it has named
+streams); one
+with something in it, or anything that is not a
+folder, was made by somebody else meanwhile and stays, whatever is in it,
+and the undo goes on without it. A making that finds
+the name taken withdraws the intent. Only an empty folder is ever removed.
+An image's publication cut between its rename and the last writing of its
+claim leaves it at its final name under a claim still staged, with another
+index on FAT. Before a build is undone or retired such a claim takes the
+identity the file has now, if the file is the image's own bytes (size and
+SHA-256), at the name the claim reserved, in the folder the record's
+identity names, with the folders above it held, and nothing is left at the
+staged name, on FAT only; the retry then goes on as for any published
+image. While the staged file is there the rename was not made: the claim
+stays on it. While the images are being placed anything else at a final
+name is somebody else's, whatever its bytes: it is no damage, and the undo
+leaves it. An undo that finds the claimed staged file there marks the claim
+withdrawn, flushed, before it deletes that file: from then on the claim is
+that file's alone, so that a retry after a cut takes neither a copy of the
+image nor a link to it at the final name for the image. A staged file that
+is held open defers its claim before the final name is looked at. Once the
+images' volume was flushed a published claim is its final name's alone.
+While a build is undone or retired, what is at a name whose claim no longer
+holds is left there, a folder that is not the one recorded included, with
+all that is in it. (An earlier release renamed its folders. On FAT one of
+those under another index can be the install's, cut before the new index
+was recorded: the undo then names it and waits for it to be deleted by
+hand.) The
+build's record says that its retirement ended before its record of
+retirement goes, so that a cut between the two changes nothing in that.
+Where a
+rename keeps the index (all but FAT) a file of the image's bytes under
+another index is never the image.
+
+A file at a staged name counts as the install's only while the record says
+that the images are being placed: a flag set in its first writing and
+cleared, flushed, once the volume flush after the last image succeeded. A
+later file of such a name beside a completed build is somebody else's and
+stays. An undo first deletes what is the build's at the staged names
+without a claim, or under a published claim whose rename was lost, flushes
+the volume and says so in the build's record, flushed; only then do the
+claims' files go, so that nothing put at a staged name afterwards is ever
+taken for a part of an image. The same step settles an earlier release's
+build, whose record does not tell whether its images were all placed: its
+whole registration does, and then nothing is looked for at the staged
+names. An unclaimed file is opened once, with its folders held, and judged
+and deleted through that handle: at a staged name the image's own bytes or
+a file shorter than the image, which has no digest to check and is taken
+by its place, a name the journal reserved in a folder the install made and
+holds by its identity. Setup warns where others can write to the kit's
+folder, or where its volume keeps no access rights, and goes on.
+
+The bound of all this: a reset at any point, with nobody else writing in
+the `KMDF` folder, is always finished or undone in full. Another's file or
+folder there is left wherever the volume can tell it from the build's.
+Where it cannot, the undo takes it for the build's: a folder with neither
+children nor named streams, made at the reserved name between the flushed
+intent and the retry (on a volume that does not say whether there are
+streams, FAT and HPFS apart, such a folder is left and waited for); at a
+staged name while the images were being placed, a file without named
+streams that is shorter than the image or an exact copy of it; and on FAT,
+where an index is only a directory entry's place, a folder that took the
+deleted one's entry, an exact copy of an image that took the entry of the
+published one, and an exact copy at the final name after a cut publication
+whose staged file somebody removed. All of these names are the framework's
+own, in its own folder.
+
+Before the volume flush that precedes `ActiveBuild`, each folder and image
+the journal claims is checked at its staged name or at its final name,
+whichever holds it, and may be absent where a move may have been lost: a
+final folder with one image at its final name and the other staged or
+absent is the same phase, and the retry finishes or undoes it from the
+journal. Deletion keeps its evidence too: a rollback or a retirement keeps
+the journal's claims and the build's record until the deletions' volume
+has been flushed successfully (`FlushFileBuffers` on the volume, as
+above), so that a file a reset brings back is still claimed by the next
+retry. What a phase requires is checked whole (sizes and SHA-256 for images);
+what it may lack is checked for what is there; a pending operation is
+reported resumable only when the survivors fit its phase, and anything
+else is damaged. The route-yielded row is a finished install: status
+reports it installed, with the user's pending route, and the wizard
+writes `installed`. A retry in "install, registering" rewrites the full
+registration, and flushes it, before anything else; a rollback there
+deletes the subset. A `PendingRoute` in the route-yielded position that
+does not parse valid by the publisher's rules is a status of its own,
+"damaged: the pending KMDF route is malformed", with its own exit code,
+whose repair is HOSTCTL's (`HOSTCTL kmdf route ...`); WKWDFX writes
+nothing for it.
+
+*The wizard's steps.* The framework's step comes last but one: after it only
+the driver host's start is set (record 0190, section 3), whatever the step
+answered. The user's choice is on record before anything of the step can
+fail: a run that keeps the framework and finds no receipt writes `wanted`,
+a first installation before `KIT.ID`, by which the next run would know the
+kit and be a maintenance run, any other run before the volume flush and the staging.
+- *Fresh install.* `install` is written, then `WKWDFX /SETUP install
+  <private folder> <kit folder> /SOURCE=own` runs. Exit 0: `installed`.
+  Exit codes that change nothing: with another owner's installation the
+  receipt goes; the route refusals and usage leave `wanted` (below), so that
+  the next run still installs what the user chose; when the install was to
+  repeat or finish an upgrade the receipt stays `upgrade`, since the earlier
+  build is still installed and the kit's is owed. The guard's refusal, a malformed pending route
+  and the host's refusal of the processors leave the same and are shown with
+  their reason. Over an install the status had found begun, all of these
+  leave `install`, since something of the kit's is there. `install` is written before the helper runs, so it claims
+  nothing either: when the status answers another owner it goes, and with
+  the box cleared and with Uninstall the status is asked before a removal. Any other exit keeps `install` and reports the
+  failure; the next run resumes by the table. A failed KMDF step ends the
+  wizard with exit code 1, the rest of the kit installed; another
+  installation ends it with exit code 2.
+- *Adoption.* With no receipt, an installation `/SETUP status` reports
+  installed and checked for exactly this kit folder (a pair laid by hand
+  with the documented command of earlier releases) is taken over:
+  `adopt`, and then the kit's build is installed as an upgrade is
+  (`upgrade`, `installed`), since the pair laid by hand can be an earlier
+  one; the install changes nothing when the two are the same. A run that
+  finds `adopt` does the same after `/SETUP status`. An installation of another owner or
+  folder is found at the helper's run (`/SETUP status` or `/SETUP install`
+  answering exit code 5), not when the page is shown: the wizard leaves
+  the framework out and that installation as it is, says "Another KMDF
+  installation is present.", keeps the rest of the kit and ends with exit
+  code 2.
+- *Upgrade.* Before the kit's refresh commits the kit's new version
+  (`KIT.VER`), a run that keeps the framework writes the receipt
+  `upgrade` over `installed` or `adopt`, also when the framework's step is
+  left out (the host refused the processors at this start, a file is missing
+  from the media). With no receipt it writes `wanted`, the user's choice,
+  which claims no installation: the next run's box is ticked by it and the
+  status decides. It goes when the status answers another owner, and with
+  the box cleared and with Uninstall, which remove what the status says was
+  begun. So a
+  run cut between the two, which finds the kit current, still installs the
+  new build. After the refresh the new pair is staged and `/SETUP
+  install` publishes the new build beside the old; on exit 0 the receipt is
+  `installed` and `/SETUP maintain` retires the old build (a restart answer
+  leaves it to the next run, as on NT 4.0). A refused or failed install
+  leaves the old build and its registration as they were, no removal runs,
+  and `upgrade` stays, so that the next run tries again. A failure can
+  come before any change, after an earlier build's retirement or after the
+  new build's selection, so the wizard says that the upgrade could not be
+  finished, and the helper's report where. The helper's
+  refusals of a newer build (Microsoft's route selected, a route change
+  pending) are shown with their text.
+- *Removal* (a maintenance run that clears the box, or Uninstall).
+  `removing` is written and `WKWDFX /SETUP remove /SOURCE=own /DEST=<kit
+  folder>` runs. Exit 0: the receipt goes. Exit code 6 comes after the
+  helper has flushed its removal intent and detached the next boot's
+  selection (the own `Route`, `ActiveBuild` and `PendingRoute`, flushed),
+  so that the next boot captures no own build: `restart`, the captured
+  build, its registration and the kit kept (an image of it that is missing or
+changed does not stop the detach, or every start would capture it again;
+the run after the restart judges each file by its claim), and "Restart Windows, then run Setup or Uninstall again
+  to finish removing the KMDF framework." Any other failure keeps the
+  receipt. A removal begun stays one: with the receipt `removing` or
+  `restart` a run that is told nothing (the box as the page shows it, clear,
+  or a plain `/S`) finishes the removal and installs nothing; ticking the box
+  or `/KMDF=OWN` finishes it and installs the framework again. An upgrade
+  that takes the framework off writes `removing` over `install`,
+  `installed`, `adopt` or `upgrade` before it commits `KIT.VER`, so a cut
+  between the two does not keep it. `wanted` stays until the step, which asks
+  the status: an install left begun is removed, an installation in the kit
+  folder that Setup never adopted (or an upgrade of one) is left alone, and the receipt goes. On a
+  kit already current the step writes `removing` when it comes to the
+  helper's removal; after a cut before that, as with `wanted`, the next run
+  shows the box ticked again. The helper refuses a
+  removal as another owner's for another kit's framework and for a ledger
+  newer than itself; the run then asks `/SETUP status`, which names another
+  owner only when the ledger is another kit folder's, or when there is none
+  and a registration stands that no ledger records; it reads a newer ledger,
+  or one that names no folder, as damaged. Another owner's: nothing there is
+  on record as this kit's (Setup cut off before the helper ran leaves such a
+  receipt), and the receipt goes; else it stays, with "Run the newer Setup again, then retry." Explorer Setup
+  treats its record `KmdfOwnSetup` the same way. Uninstall runs the KMDF removal first, before it unregisters the
+  driver, clears any setting or deletes any kit file; on exit 6 or a
+  failure it stops there, so the kit, its group and Uninstall itself stay
+  for the retry.
+
+*Tests.* Host tests check: route selection; the stack-capture result; the
+library's lookup of `KeSetTargetProcessorDpc` (native on NT 3.51, the
+host's on NT 3.1 and 3.50 with a read one-processor mask, NULL there with
+more than one); eligibility on NT 3.1 and 3.50 with one processor, with
+two whose per-processor threads verified, with each failed check (a bind
+status, a self pointer, a duplicate processor, the timeout) and with an
+unknown mask, and on NT 3.51 with two and with an unknown mask; the
+verification verdict, its retry bounds and the processor-number map; the
+flush through the bound threads, every processor's marker waited for, a
+thread long off its processor included; `KeGetCurrentProcessorNumber` from the map;
+the `WkWdfHost` marker written only when the route key is absent and never
+creating it; `State` for each decision and each later loader and
+library failure, a failed write, and HOSTCTL's report of each and of its
+absence, with and without `Boot\Ready`; the NT 3.1 loader's three
+bindings, the region entered before a wait on a recorded event and left
+on a failed wait and on release, other objects passed through, the
+overflow, and the refusal without a verified region; WKWDFX's 8.3 names
+(the staged forms created, both forms read, an earlier release's long-name
+staged leftovers found and removed, the x86 sequence limit in
+`package_own_kmdf.py` and in WKWDFX), the log name on each version, the
+shared legacy predicate (Microsoft's, none, malformed),
+`off` and a pending route refused, a journalled `microsoft` removed on
+rollback and a pre-existing one kept, and `/SETUP status` in each state;
+`HOSTCTL kmdf route` on each NT 3.x version, the repair without a
+snapshot, a level below 6.00 for Microsoft's route, and a published
+`refused processors` honoured with no processor count of HOSTCTL's own;
+the wizard's held folders, private folder, hash refusals, trust codes,
+its availability (offered whatever the kit volume and the processor
+count, unavailable on a published `refused processors`), its exit codes 1
+and 2, and each receipt transition above with every helper exit code,
+interrupted at each step and run again, a keep run with an `installed`
+receipt dispatching by `/SETUP status` among them; the guard's bootstrap:
+a first install with `WDMHOST` running and no route key proceeds with the
+marker, and ends with `WKWDFX_GUARD` without it and with the marker but
+the route key present; the phase "install, registering" with each subset
+of the registration, retried and rolled back; the route-yielded row with a
+valid and with a malformed `PendingRoute`, `Route` absent, the route
+decision written and unset; a reset after each step of a retirement, for
+slot zero and for an upgrade slot. Altered copies show each guard
+firing: a helper or `OWN.MET` of other bytes, a wait wrapper that skips
+the region, a decision left unwritten, an eligibility check that admits
+NT 3.50 with two processors without a verified flush, a self check
+skipped, duplicate processors accepted, a flush that skips a processor, a
+lookup that answers the host's target routine on two processors, the
+`unconfigured` marker written while the route key exists, a guard that
+proceeds without a snapshot and without the marker, a route read before
+the guard, a staged name written in its long form, a reader that ignores
+an earlier long form, a retirement record cleared before the volume flush,
+a status taken from an absent registration, a registration value that
+differs from the plan accepted, a malformed `PendingRoute` classified as
+yielded, a keep run that dispatches by the receipt alone, a failed upgrade that runs the removal, a rollback that
+deletes a pre-existing `microsoft`, an Uninstall whose carried helper is not checked, a repair taken
+without `State` while the host runs, a promotion that
+keeps `RouteSetBy`, a removal that keeps `Route` = `own` without its
+build, an offline repair without the database lock, a build retired
+without the publication guard, an Uninstall that unregisters the driver
+before the KMDF removal succeeded, a detach that drops `ActiveBuild` before
+the own routes, a repair accepted for a healthy selection. Reset cases
+in the host tests: after the journal's flush, after `RouteSetBy`'s, after
+`Route`'s, and after a promotion has deleted `RouteSetBy` and before it
+writes `Route`; recovery never writes back a revoked `RouteSetBy`, and a
+ledger of an earlier build leaves a `microsoft` selection as it is; and
+both sides of an upgrade's `ActiveBuild` write with each caller of the
+table, and an `ActiveBuild` write that did not reach the registry; a
+service start attempted between the guard's check and a build's
+retirement; a healthy stopped host keeping the pair and level checks, also with a
+stale `Route` = `own` under a valid `PendingRoute` = `microsoft`; a start
+that publishes a snapshot and then fails inside the guard's window; the guard with `WDMHOST` not registered; a promotion between a retry's
+route reads, to another value and to the same one; a reset on either
+side of the selectable flag's write and of `ActiveBuild`'s; an
+interruption before a promotion writes `Route`, giving the route-yielded
+row; an `ActiveBuild` set whose flush
+failed, retried at once and after a reset; a reset after the journal's
+flush and before the marker; a service start and a reset at each step of
+the fresh install's order up to the `Route` write, and a reset that keeps
+the registry writes and loses an unflushed rename; direct Uninstall after
+a reset in a first install's staging with `WDMHOST` set to start at boot;
+`maintain` answered by `WKWDFX_DEFERRED`; the receipt written back after
+`WKWDFX_GUARD`; interruption at each transition of the phase table, with
+and without a `microsoft` route that was there before; a reset after each
+move of a build's folder and images and one that loses one of them; a
+reset between a rollback's or retirement's deletions and their volume
+flush; direct Uninstall of a staged build keeping a `microsoft` selection
+that was there before; a healthy selection switched with the host stopped
+and no snapshot, keeping the pair and level checks; a guard refusal with
+`WDMHOST` running without a snapshot, kept apart from exit code 6, both
+with `WDMHOST` set to start at boot; status and retry for each row of the
+phase table, partial staged files included; Setup stopping when the
+volume flush fails; `/SETUP status` and a retry after each
+staged creation and each retirement deletion; the fallback move of
+`UNINST.EXE` with a failed flush. The surface check covers the
+replacements and their link scope.
+
+*At an early start.* A `WDMHOST` that starts with Windows (record 0190)
+reads the route at that start, and loads keyboard, pointer and USB
+controller drivers there; every other driver waits for the `SOFTWARE` hive.
+The framework's images are opened by the kit's drive path (`\DosDevices\C:`
+on NT 3.1 to 3.51, `\??\C:` on NT 4.0, otherwise the same code on all
+four). A KMDF driver of those three kinds therefore needs the kit's drive
+letter at that moment, and fails to load when it is not there yet. That has
+not been read on any of them, and it is not claimed to work. WDMHOST tries
+to load a KMDF driver that waits when the `SOFTWARE` hive is there, or after
+five minutes without it.
+
+*Readings.* Before this change: NT 3.1 with KMDF 1.9 and 1.11 clients, and
+NT 3.50, 3.51 and 4.0 with a 1.9 client, each with a test client over a PCI
+test device and a WKWDFX built locally from this source; on NT 3.1, 3.50
+and 3.51 the first removal run cleared the selection, asked for a restart
+and left the files in place. Required before this amendment's task is
+ticked, recorded in `docs/testing/kmdf-nt3-own-route.md` with the guest
+configuration, job identifiers, the hashes of the wizard, the kit's
+helper and the pair, the selected route and the host's `State`, and what
+survived each step: on NT 3.1 (the kit on NTFS with the system on FAT,
+and the system and the kit both on FAT, installed, uninstalled and
+installed again), 3.50 and 3.51, install through the
+wizard, a KMDF 1.9 and a KMDF 1.11 client bound, `HOSTCTL kmdf route` to
+Microsoft's pair and back where that pair is present, removal through
+Uninstall, the restart and the second run that removes the files; an
+install, an upgrade over an installed kit and a removal each interrupted
+(the guest reset) at the helper's run and completed by the next run; an
+interrupted upgrade resumed by Uninstall directly and by Setup again;
+Uninstall answered by exit code 6 and run again after the restart, with
+the kit still in place between and `WDMHOST` set to start at boot, the
+second run succeeding; direct Uninstall of a wizard installation with
+`WDMHOST` not registered; an upgrade from the previous release over a
+reset after the refresh, then direct Uninstall; removal after the route was promoted to
+the same value and after a switch away and back; an upgrade over a pair laid by hand; a refused capture (a removed build
+registration) followed by the HOSTCTL repair; on NT 3.51 with two
+processors, a client bound and a probe that queues DPCs on both
+processors and sees the flush drain them; and NT 4.0's
+Explorer Setup path as a regression reading. The failure paths no guest
+brings about on demand (an unverified NT 3.1 APC layout, a failed
+decision write, a staging replacement, a failed per-processor check) are
+host tests and altered copies, said so in that record. NT 3.1 and 3.50
+with more than one processor are not read on a guest, for the reason
+"Processors" gives, and that record says so. The user guide states what the kit does, not
+what was read.
 
 **Cold Plug and Play on the 98 family.** In single Windows 98 Second Edition and Me readings on the MT7612U QEMU model, the first native Net DriverEntry returned 0xc00000a3 before IFSMgr could open the own loader. After IFSMgr became ready, one CM_Setup_DevNode(CM_SETUP_DEVNODE_READY) on the exact adopted node following record 0113 section 3.2 step 4 returned success on each system. The node stayed at problem 2 and no fresh DriverEntry ran. The retry was removed.
 
@@ -574,7 +1473,7 @@ and final rundown after partial registration or native reference.
 
 Because the own route needs no Microsoft file, the 1.11 problem of records 0086, section 5.2, and 0099 (the coinstaller holds only MSDelta patches against Vista and Windows 7 bases) does not arise on it.
 
-**Choosing the route at install time** (question 787, decided (a): one route per system). Setup's KMDF component (record 0100) offers "RDC framework (KMDF 1.9 and 1.11)" first, selected by default, and "Microsoft's framework files" as the fallback (the bundled 1.9 coinstaller with its licence page, or the user's 1.11 pair), which the user may still select (wording drafts for the maintainers). The choice is written as one value under the kit's key, read by each route's loader at its start; `HOSTCTL kmdf route own|microsoft` changes it afterwards, and `HOSTCTL kmdf status` prints it. The own route is Setup's default on every system from the merge (question 788, decided (b) by the maintainers, against the recommendation to keep the fallback the default until a system's readings pass). The default does not make a DDI exact: the exactness rule still counts a row only after its reading on that system (section 12), and until those readings pass the fallback is one selection or one `HOSTCTL kmdf route microsoft` away. A silent install with no route given takes the own route; record 0100's switches for the fallback (`/KMDF=1.9 /ACCEPTMSLICENSE`, `/KMDF=1.11 /KMDFDIR=`) select the Microsoft route.
+**Choosing the route at install time** (question 787, decided (a): one route per system). Setup's KMDF component (record 0100) offers "RDC framework (KMDF 1.9 and 1.11)" first, selected by default, and "Microsoft's framework files" as the fallback (the bundled 1.9 coinstaller with its licence page, or the user's 1.11 pair), which the user may still select (wording drafts for the maintainers). The choice is written as one value under the kit's key, read by each route's loader at its start; `HOSTCTL kmdf route own|microsoft` changes it afterwards, and `HOSTCTL kmdf status` prints it. The own route is Setup's default on every system from the merge (question 788, decided (b) by the maintainers, against the recommendation to keep the fallback the default until a system's readings pass). The default does not make a DDI exact: the exactness rule still counts a row only after its reading on that system (section 12), and until those readings pass the fallback is one selection or one `HOSTCTL kmdf route microsoft` away. A silent install with no route given took the own route until section 16, which leaves the component unticked on a new installation; record 0100's switches for the fallback (`/KMDF=1.9 /ACCEPTMSLICENSE`, `/KMDF=1.11 /KMDFDIR=`) select the Microsoft route.
 
 **Switching and recovery.** The loaders take the route from the boot's capture (section 9, the owner of the pair) and keep the library loaded until Windows ends (section 7, item 1; the owner driver's `UnloadImage` is NULL, section 9), so a switch takes effect at the next start of Windows on every system. `HOSTCTL kmdf route` writes the value only after checking that the destination pair is installed: the own pair's two images with the SHA-256 Setup recorded for them, or for Microsoft's route the files record 0100 installs (the 1.9 coinstaller's or the user's 1.11 pair). A default install has no Microsoft pair, so a switch to it is refused with a message naming Setup's KMDF component, which installs it. A refused or failed switch leaves the value and the working route as they were. `HOSTCTL kmdf status` prints the configured route and active build and the route captured for the running boot with, on the own route, its captured build, on every system. An upgrade installs the new pair into a new folder of the kit's (named by the pair's build) and the pair's metadata (file sizes, SHA-256, and for the 9x VxD the entry point offsets and image sizes) into a registry subkey named by the same build, then writes one registry value naming the active build, the last write of the upgrade; the hosts, `WKWDFH.SYS` and the 9x VxD find the images and the metadata only through that value as captured for the boot (on NT the copy in the volatile subkey published at startup; on 9x the VxD's copy taken at its start), never through a separately written `ImagePath`. `WKWDFH.SYS` is part of each build: the first install copies it directly; an upgrade, the file being resident, replaces it by the system's pending rename at the next start, armed before the last write, and each build's owner driver must work with its own build and with the build after it (the active build is captured for the boot with the route, by the boot publisher on NT and by the VxD at its start on 9x: a running boot retains the captured build across the last write. The next boot captures the published build, and the owner compatibility checks cover every owner image that can load after an interrupted upgrade), and the new driver with the build before it, so that an interruption on either side of the last write, or between arming the rename and the last write, leaves a working pair; step 9's interrupted-upgrade readings cover it. An upgrade interrupted before that write leaves the old pair, its metadata and the route value working; Setup removes the old folder and metadata during maintenance under the CONTRACT-ADDENDUM retirement rule. The upgrade keeps the route value; every loader input (the image folder, the image an NT host or `ZwLoadDriver` path loads, the 9x VxD's offsets, sizes and hashes) is read through that one value, no `ImagePath` or other key naming a build; step 9's readings include an upgrade interrupted during staging (after the first image of the new pair is written, and after the new metadata is written) and one interrupted around the selection change (just before and just after the last write), each followed by a start of Windows with a client bound; step 9 of section 11 carries the Setup, packaging and upgrade work.
 
@@ -746,7 +1645,7 @@ Steps 1, 2 and 4 run in parallel; 5 needs 1, 2 and 4; 6, 7 and 8 can run in para
 
 787. **How the route is chosen** (section 9). (a) One route per system, chosen in Setup's KMDF component and changed by `HOSTCTL kmdf route`; (b) a route per system with a per-driver override, `HOSTCTL kmdf route SERVICE`. **Recommended: (a)**: an override means two framework libraries of major version 1 loaded on one system at once (each with its own control device, globals and loader state), on the 9x systems and NT 3.1 to 4.0, where the route's loader would then host both, and no reading covers that; on 2000 to Vista the two coexist already, but there the system's own loader holds Microsoft's and the adopted-driver choice already selects per driver between them (section 9). (b) can follow if a reading needs it. **Decided** (maintainers): (a), one route per system.
 
-788. **Setup's default before a system's readings pass** (section 9). (a) The fallback stays the default on a system until the own route's readings there pass, the own route offered as a test choice; (b) the own route the default from the merge. **Recommended: (a)**: the exactness rule counts a row only after a reading on that system. **Decided** (maintainers): (b), against the recommendation: the own route is Setup's default on every system from the merge, Microsoft's framework files staying selectable as the fallback (section 9); a DDI is still called exact on a system only after its reading there (section 12).
+788. **Setup's default before a system's readings pass** (section 9). (a) The fallback stays the default on a system until the own route's readings there pass, the own route offered as a test choice; (b) the own route the default from the merge. **Recommended: (a)**: the exactness rule counts a row only after a reading on that system. **Decided** (maintainers): (b), against the recommendation: the own route is Setup's default on every system from the merge, Microsoft's framework files staying selectable as the fallback (section 9); a DDI is still called exact on a system only after its reading there (section 12). **Reversed in part** (section 16): the own route stays the one a ticked component takes, but the component is unticked on a new installation.
 
 789. **Tracing and the in-flight recorder** (section 8). (a) WPP through WDK 7.1's `tracewpp.exe` with a configuration written here, the in-flight recorder as Microsoft's (so `!wdflogdump` reads it), the framework's ETW events through `mc.exe` where the system has ETW (XP and later) and compiled to nothing below, built in step 1 after the first image runs; (b) tracing compiled out, as ReactOS does. **Recommended: (a)**, staged: the first image of step 1 with tracing out, (a) before any DDI is called exact, since the recorder is part of what the framework does for a client's debugging. **Decided** (maintainers): (a), staged: the first image with tracing out, tracing before any DDI is called exact.
 
@@ -755,6 +1654,14 @@ Steps 1, 2 and 4 run in parallel; 5 needs 1, 2 and 4; 6, 7 and 8 can run in para
 791. **The order of the families** (section 11). (a) Windows XP first (Microsoft's 1.9 runs there natively as the reference), then 2000 and Server 2003, Vista, NT 4.0 to 3.1, the 9x systems, x64; (b) NT 4.0 first, the system the fallback route reads first. **Recommended: (a)**: a reference on the same system turns every reading into a comparison, and the adopted-driver stub needs the fewest supplied names. **Decided** (maintainers): (a), Windows XP first; the order after XP has since been refined by their later direction (a real driver on XP to Vista first, then 2000, NT and the 9x systems; section 5 and section 11, steps 5 to 7).
 
 792. **The form feeds of the import** (section 8). The files of the release of commit `d9c6040` hold form feed bytes (page breaks between functions), which the text rule forbids. (a) A named exception in `scripts/check-text.py`'s `EXCEPTIONS` table for the imported files that hold form feeds (ten at `d9c6040`, each named in the table), the form feed allowed and nothing else relaxed, so that every imported file keeps Microsoft's bytes and SHA-256; (b) the form feeds replaced by blank lines in the import commit, each file's SHA-256 recorded before and after. **Recommended: (a)**: a byte-for-byte import keeps the provenance check a hash comparison, and the exception table exists for such cases. **Decided** (maintainers): (a), a named check-text exception for the ten form-feed files.
+
+1690. **The own route on NT 3.1 and 3.50 with more than one processor** (section 9, amendment for NT 3.1 to 3.51, "Processors"). **Decided** (maintainers): supported, with the design of "Processors": on NT 3.1 and 3.50 with more than one active processor WDMHOST runs one thread per processor, each bound by itself to its processor, checks at its start that each thread reads a distinct processor control region whose self pointer points at itself, and flushes the DPC queues through those threads; any failed check refuses the own route with `refused processors` and a logged reason naming the check, and an active mask the host cannot read is refused as before. HOSTCTL, the wizard and WKWDFX make no processor pre-check of their own and honour only the host's published refusal. The proof is the host tests and that run-time check, not a guest reading: NT 3.1's media carry only vendors' multiprocessor HALs that QEMU does not emulate, and NT 3.50's `HALMPS.DLL` halts on QEMU with "APIC not verified" (its I/O APIC check accepts 16 redirection entries, QEMU's has 24). Historical, superseded by that decision: the options first put were (a) Refused there with a logged reason; HOSTCTL and Setup refuse it on their pre-check of the release and the processor count, and on the host's published refusal, the host alone reading the active mask: the framework needs `KeSetTargetProcessorDpc` and `KeFlushQueuedDpcs`, and no documented service of NT 3.1 or 3.50 gives a DPC target that holds for every later insertion; NT 3.51 exports the target routine and is served on any number of processors when the host can read the active mask; any NT 3.x whose mask the host cannot read is refused by the host. (b) Emulate targeting with per-processor host threads that take over every insertion of a targeted DPC, which changes the DPC's contract and needs the undocumented thread fields on NT 3.1 (record 0045, (b)). Recommended was (a).
+
+1691. **Microsoft's route in the Program Manager wizard** (same amendment, "Setup"). (a) The wizard installs the own pair only; Microsoft's pair on NT 3.x stays the manual route of `HOSTCTL kmdf register` and `HOSTCTL kmdf route`, as the maintainers' decision names the own pair. (b) Port Explorer Setup's licence page and coinstaller extraction to the wizard. Recommended: (a).
+
+1692. **The wizard on NT 4.0** (same amendment, "Setup"). (a) Not offered when the wizard runs directly on NT 4.0, where Explorer Setup owns the component; one installer records the framework on each system. (b) Offer it in the wizard too, with a check that refuses a framework Explorer Setup recorded. Recommended: (a).
+
+1693. **The own KMDF on a kit volume without long names** (same amendment, "Names on the kit's volume"). **Decided** (maintainers): the KMDF kit is 8.3-safe, so that NT 3.1 on FAT works: every file and folder the kit, WKWDFX and Setup create or read on NT 3.x has an 8.3 name (staged files `<stem>.KNW`, folders made at their own names, the x86 build sequence limited to 1 to 9999, the log `WWSETUP.LOG` on NT 3.x), every reader and recovery checks the earlier long forms as well, and the refusal is withdrawn: WKWDFX and the wizard make no long-name check, and the exit code of that check is gone (14 is `retire9x`'s, record 0180). Historical, superseded by that decision: the options first put were (a) Refused there before anything is written, by WKWDFX and by the wizard, with the reason; on NT 3.1 that is FAT, and NTFS serves (NT 3.50 and later have long names on FAT): WKWDFX's staged names and its build folders are long names that the host, HOSTCTL and the recovery records already read, and the wizard's private folder takes an 8.3 name so that the Windows folder's volume needs no check. (b) Give every one of those names an 8.3 form and teach every reader and every recovery record both forms. Recommended was (a).
 
 ## 14. Amendment: amd64 WKN6 as a client of the own pair
 
@@ -801,3 +1708,51 @@ Deferring the call until IFSMgr is ready was rejected because NTKERN's
 load and bind context is available only during the load. The host tests
 cover the adopted call and direct fallback, including the entry
 addresses, arguments, returned status and cleanup after a failed entry.
+
+## 16. Amendment: Unticked on a new installation
+
+**Status:** the maintainers' decision, through their coordinator: the
+component starts unticked on every new installation, on every system. It
+reverses question 788 only as to that. The maintainers approved the texts
+for users.
+
+- **New installation.** "KMDF framework (optional)" is offered unticked by
+  Explorer Setup on Windows 95, 98 First Edition, 98 Second Edition, Me,
+  NT 4.0, 2000, XP and Server 2003, x86 and x64, and by the Program Manager
+  wizard on NT 3.1 to 3.51. An unattended installation without a KMDF switch
+  installs no framework. `KmdfConfigure` leaves the component unselected when
+  no route is named and none is installed, `ApplyFullDefaults` no longer
+  selects it, and the wizard's box is `WkKmdfReceiptKeeps(WkKmdfReceipt())`.
+- **Unchanged.** `/KMDF=own`, `/KMDF=1.9` with `/ACCEPTMSLICENSE`,
+  `/KMDF=1.11` with `/KMDFDIR`, `/KMDF=none` and `/REMOVE-KMDF`. A ticked box
+  still takes the own route; on NT 4.0 the route page proposes it.
+- **Upgrade and maintenance.** An installed framework is kept, a missing one
+  is not added, with and without `/S`. An installation or change that a cut
+  run recorded (`KmdfOwnSetup`, `Kmdf98Setup`, the wizard's `install`,
+  `adopt`, `upgrade` and `wanted`) is finished without a switch; Explorer Setup now also
+  reads `KmdfOwnSetup` where the kit's own record is incomplete
+  (`$RepairInstall` 2). On Windows 95, 98 and Me an earlier kit's Microsoft
+  pair that was in use still selects the own route (record 0180).
+- **Limits.** Explorer Setup records the choice only when its KMDF step
+  begins. A first installation cut before that keeps no trace of the ticked
+  box: tick it again, or give the switch again. A framework laid by hand on
+  NT 3.x has no receipt and is adopted only with the box ticked or
+  `/KMDF=OWN`. Explorer Setup's repair of a cut run removes no framework: the
+  page shows a recorded one ticked and unavailable, and `/REMOVE-KMDF` is
+  refused before any change. The next maintenance run removes it.
+- **WDM level.** The own route raises the level to 6.00 on XP, Server 2003,
+  98 and Me, as before, when it is chosen. An unattended installation without
+  switches on XP and Server 2003 therefore keeps the system's level now,
+  where it took 6.00. So does the first page on the x64 editions. On 98, Me,
+  2000 and the x86 editions the first page starts at the highest level by the
+  rule of record 0031, which does not depend on KMDF.
+- **The box and the level.** With the box ticked and the level left as the
+  page showed it, leaving the page takes the own route and its level. Unticked
+  after going Back, a level that only the box had raised goes back too. A lower
+  level chosen by hand or by `/WDM=` beside the ticked box is refused on XP and
+  Server 2003 with "The selected KMDF route requires WDM 6.00."
+- **Tests.** `src/qa/setup_kmdf_policy_test.py` runs the switch and record
+  cases of every system and the leaving of the levels page, with altered
+  copies that must fail; `check_nsis.py` and `tests/test-check-nsis.py` hold
+  `ApplyFullDefaults` to its text; `src/qa/setup_desktop_policy_test.py` and
+  `src/qa/kmdfnt3_wizard_test.py` hold the wizard's.

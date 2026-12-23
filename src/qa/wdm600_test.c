@@ -119,6 +119,7 @@ VOID WK_CDECL WkPlatCpuInfo(WK_CPU_INFO *info) { memset(info, 0, sizeof(*info));
 ULONG WkPlatDisable(VOID) { abort(); }
 VOID WkPlatRestore(ULONG flags) { (void)flags; abort(); }
 ULONG WkPlatTimerIncrement95(VOID) { abort(); }
+ULONG NTAPI WkVxdSetTimerResolution(ULONG desired, BOOLEAN set) { (void)desired; (void)set; abort(); }
 VOID NTAPI WvKeQuerySystemTime(PLARGE_INTEGER time) { (void)time; abort(); }
 ULONG WK_CDECL WkPlatTestFdiv(VOID) { abort(); }
 ULONG WK_CDECL WkPlatReadTscLow(VOID) { abort(); }

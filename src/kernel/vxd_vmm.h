@@ -196,6 +196,20 @@ int WkVxdLoaded(const char *name);
 BOOLEAN WkVxdHasService(PCSTR paddedName, ULONG index);
 
 /* ------------------------------------------------------------------ */
+/* SHELL (vxd_shell.asm; design record 0185, section 4)                 */
+/* ------------------------------------------------------------------ */
+
+/* The hook: an answer of 1 lets a broadcast go on. */
+typedef ULONG (WK_CDECL *WK_BROADCAST_HOOK)(ULONG message, ULONG wParam, ULONG lParam, ULONG reference);
+ULONG WK_CDECL WkShellGetVersion(VOID);
+/* Windows 95's only: a handle, or 0 when the hook is refused. */
+ULONG_PTR WK_CDECL WkShellHookBroadcast(WK_BROADCAST_HOOK hook, ULONG reference, ULONG order);
+VOID WK_CDECL WkShellUnhookBroadcast(ULONG_PTR handle);
+/* What SHELL is given, and the routine it goes to (vxd_pnp.c). */
+ULONG WK_CDECL WkSehBroadcastThunk(ULONG message, ULONG wParam, ULONG lParam, ULONG reference);
+ULONG WK_CDECL WkPnpBroadcast(ULONG message, ULONG wParam, ULONG lParam, ULONG reference);
+
+/* ------------------------------------------------------------------ */
 /* VPICD                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -238,6 +252,7 @@ int WK_CDECL WkStage2Init(void);                                /* idempotent */
 WK_CONFIGRET WK_CDECL WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType);
 void WK_CDECL WkStage2InitComplete(void);
 void WK_CDECL WkStage2Kernel32Initialized(void);
+void WK_CDECL WkStage2Kernel32Shutdown(void);
 void WK_CDECL WkStage2Exit(void);
 
 /* The Plug and Play manager's (vxd_pnp.c), called by those. */

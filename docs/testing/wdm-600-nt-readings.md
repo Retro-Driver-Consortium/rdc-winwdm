@@ -103,7 +103,7 @@ On NT 3.1 only, the 6.00 start stopped the guest with `STOP: 0x0000000D MUTEX_LE
 ## 5. What was not read
 
 - The 6.00 option's mark rule (a `LevelsPending` mark left by a start that did not finish making the next start ignore the option), a driver's own `WdmLevel` lowering the answer, and a second hosted driver without a level of its own seeing the system-wide level at once.
-- A Windows 7 kernel's answer to `IoIsWdmVersionAvailable` (6,1) (design record 0086, section 3.2).
+- A Windows 7 kernel's answer to `IoIsWdmVersionAvailable` (6,1) (design record 0086, section 3.2); read since, FALSE ([the names in use](wdm-600-names-in-use-readings.md)).
 - Setup's choice of 6.00 (the installer change is the sibling lane's) and `HOSTCTL wdm120 600` with the host started at system start.
 - KMDF 1.9 and 1.11 under the host (task 6.17-R): `HOSTCTL kmdf register`, the host's answer to `ZwLoadDriver` for the library service and a framework client are host-tested only and have no guest reading.
 - The multiprocessor affinity paths sections 3b and 3c did not read: a DPC on the thread during a set, a System-thread set at `APC_LEVEL` or `DISPATCH_LEVEL`, the 33-thread slot exhaustion, a refused final revert and the stale record after it, and a System thread attached to another process (host-tested only).

@@ -531,6 +531,87 @@ static void rundownCalls(void)
     CHECK(nonpagedOut == before && !driverRefs);
 }
 
+/* Hardware profile changes (record 0185, section 4). */
+typedef struct { char Name; NTSTATUS Answer; int Action; PVOID Entry; } PROFILE;
+static char profileLog[128];
+static unsigned profileRefusals;
+static PVOID profileLate;
+static PROFILE profileFourth = { 'd', 0, 0, NULL };
+static NTSTATUS NTAPI profileCall(PVOID structure, PVOID context)
+{
+    struct { USHORT Version, Size; GUID Event; } *change = structure;
+    PROFILE *p = context;
+    size_t used = strlen(profileLog);
+    char event = "?QXC"[change->Event.Data1 & 3];
+    CHECK(!holding && change->Version == 1 && change->Size == 20);
+    profileLog[used] = p->Name;
+    profileLog[used + 1] = event;
+    profileLog[used + 2] = 0;
+    if (p->Action == 1 && event == 'Q') CHECK(WkNotifyRemove(p->Entry) == STATUS_SUCCESS);
+    if (p->Action == 2 && event == 'Q') {
+        p->Action = 0;
+        CHECK(WkNotifyAdd(WK_NOTIFY_PROFILE, NULL, NULL, NULL, NULL, profileCall, &profileFourth, FALSE,
+            &profileLate) == STATUS_SUCCESS);
+    }
+    return p->Answer;
+}
+static VOID profileRefused(PDRIVER_OBJECT driver, NTSTATUS status)
+{
+    CHECK(!holding && driver == (PDRIVER_OBJECT)&callDriver && status == STATUS_UNSUCCESSFUL && driverRefs > 0);
+    ++profileRefusals;
+}
+static int profileIs(const char *text)
+{
+    int same = !strcmp(profileLog, text);
+    if (!same) printf("told %s, expected %s\n", profileLog, text);
+    profileLog[0] = 0;
+    return same;
+}
+static void profiles(void)
+{
+    PROFILE a = { 'a', 0, 0, NULL }, b = { 'b', STATUS_UNSUCCESSFUL, 0, NULL }, c = { 'c', 0, 0, NULL };
+    PDRIVER_OBJECT driver = (PDRIVER_OBJECT)&callDriver;
+    long before = nonpagedOut, refs = driverRefs;
+    CHECK(WkNotifyAdd(WK_NOTIFY_PROFILE, NULL, NULL, NULL, driver, profileCall, &a, FALSE, &a.Entry) == STATUS_SUCCESS);
+    CHECK(WkNotifyAdd(WK_NOTIFY_PROFILE, NULL, NULL, NULL, driver, profileCall, &b, FALSE, &b.Entry) == STATUS_SUCCESS);
+    CHECK(WkNotifyAdd(WK_NOTIFY_PROFILE, NULL, NULL, NULL, driver, profileCall, &c, FALSE, &c.Entry) == STATUS_SUCCESS);
+    WkNotifyProfile(WK_PROFILE_CANCELLED, profileRefused);
+    WkNotifyProfile(WK_PROFILE_LOST, profileRefused);
+    CHECK(profileIs(""));
+    /* In the order registered; a refusal is told on and stops nothing. */
+    WkNotifyProfile(WK_PROFILE_QUERY, profileRefused);
+    CHECK(profileIs("aQbQcQ") && profileRefusals == 1);
+    WkNotifyProfile(WK_PROFILE_CHANGED, profileRefused);
+    CHECK(profileIs("aCbCcC") && profileRefusals == 1);
+    WkNotifyProfile(WK_PROFILE_CANCELLED, profileRefused);
+    CHECK(profileIs(""));
+    /* One that registers in the walk is not in the query, so is not told
+     * of its cancellation; it is told of the change that follows. */
+    a.Action = 2;
+    WkNotifyProfile(WK_PROFILE_QUERY, profileRefused);
+    CHECK(profileIs("aQbQcQ"));
+    WkNotifyProfile(WK_PROFILE_LOST, profileRefused);
+    CHECK(profileIs("aXbXcX"));
+    WkNotifyProfile(WK_PROFILE_QUERY, profileRefused);
+    CHECK(profileIs("aQbQcQdQ"));
+    WkNotifyProfile(WK_PROFILE_QUERY, profileRefused);
+    CHECK(profileIs("aXbXcXdXaQbQcQdQ"));
+    WkNotifyProfile(WK_PROFILE_CANCELLED, profileRefused);
+    WkNotifyProfile(WK_PROFILE_CANCELLED, profileRefused);
+    CHECK(profileIs("aXbXcXdX"));
+    /* One that unregisters itself, and refuses, is named to refused with
+     * its driver still held, and is gone after. */
+    b.Action = 1;
+    profileRefusals = 0;
+    WkNotifyProfile(WK_PROFILE_QUERY, profileRefused);
+    CHECK(profileIs("aQbQcQdQ") && profileRefusals == 1);
+    WkNotifyProfile(WK_PROFILE_CHANGED, profileRefused);
+    CHECK(profileIs("aCcCdC"));
+    CHECK(WkNotifyRemove(a.Entry) == STATUS_SUCCESS && WkNotifyRemove(c.Entry) == STATUS_SUCCESS &&
+          WkNotifyRemove(profileLate) == STATUS_SUCCESS);
+    CHECK(nonpagedOut == before && driverRefs == refs);
+}
+
 static void refusedRegistration(void)
 {
     int option;
@@ -559,6 +640,7 @@ int main(void)
     noMemory();
     rundownCalls();
     refusedRegistration();
+    profiles();
     wdm120();
     cpuServices();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }

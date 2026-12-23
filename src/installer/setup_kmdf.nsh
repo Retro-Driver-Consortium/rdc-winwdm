@@ -15,11 +15,15 @@
 ; private folder in the Windows folder (KmdfStage); the files Setup publishes are claimed by SHA-256
 ; and file identity in a journal only administrators may change, and removed
 ; only while they are still those files.
-; KMDF_OWN_PAIR adds the x86 own package to Setup. A fresh supported x86
-; install defaults to that pair. On Windows 2000 through Vista WKWDFX also
-; installs the owner and boot publisher (record 0101, question 788).
+; KMDF_OWN_PAIR adds the x86 own package to Setup. The component is unticked
+; on a new installation; ticking it, or /KMDF=own, takes that pair. On Windows
+; 2000 through Vista WKWDFX also installs the owner and boot publisher (record
+; 0101, question 788 and its amendment "Unticked on a new installation").
 ; /KMDF=1.9 and /KMDF=1.11 select Microsoft's framework on NT 4.0.
-; The wording of every message here is a draft until the maintainers approve.
+; On Windows 95 (record 0123, section 5) Setup lays the own pair itself
+; (setup_kmdf98.nsh) and lays no Microsoft file; there, as on 98 FE, SE and Me,
+; the own route is the only one, and a stored Route = microsoft moves to it
+; or goes (record 0180; record 0123, section 9.3).
 
 !insertmacro GetFileVersion
 
@@ -44,6 +48,25 @@ Var Kmdf98Record
 Var Kmdf98Error
 Var Kmdf98Made
 Var Kmdf98Why
+; VersionNumber as KmdfAvailable reads it on Windows 98 FE, SE and Me in a
+; kit with their own route; "" everywhere else. Every Setup asks for it.
+Var Kmdf98Version
+!ifdef KMDF_OWN_98 | KMDF_OWN_95
+; 1 when the preflight refused a build whose images wait for the deletion
+; Windows carries out at its next start (setup_kmdf98.nsh).
+Var Kmdf98Pending
+!endif
+; 1 when Microsoft's pair from an earlier kit was in use on Windows 95, 98 FE,
+; SE or Me and no own route replaced it, and Kmdf98PriorRoute as last read:
+; "", microsoft, none or unreadable (record 0180; setup_kmdf_legacy.nsh).
+Var KmdfLegacyActive
+Var KmdfLegacyPrior
+; 1 when a legacy pair is present: a record, Route = microsoft, or a
+; migration whose retirement has not run (Kmdf98PriorRoute).
+Var KmdfLegacyFound
+; 1 when KmdfLegacyDone is 2 and the own route's record is still there: a
+; removal that did not finish.
+Var KmdfLegacyUnwanted
 ; The private folder of the staged helper, "" when there is none, and the
 ; handles that hold the Windows folder, the private folder and the helper
 ; while it is there.
@@ -74,7 +97,7 @@ Var KmdfRemoveForeign
 Var KmdfMsRollback
 !define KMDF_OWNER "WdmKit"
 ; The helper's exit codes: WKWDFX_OWNERSHIP, WKWDFX_LOCKED,
-; WKWDFX_TRUST_NOACL and WKWDFX_TRUST_OPEN.
+; WKWDFX_TRUST_NOACL, WKWDFX_TRUST_OPEN and WKWDFX_TRUST_UNCHECKED.
 !define KMDF_OWNERSHIP_REFUSED 5
 !define KMDF_LOCKED_CODE 6
 !define KMDF_RESTART "Restart Windows and retry KMDF removal."
@@ -82,7 +105,18 @@ Var KmdfMsRollback
 !define KMDF_UNINSTALL_RESTART "Setup detached the KMDF framework. Restart Windows and run Uninstall again. The kit will be kept until then."
 !define KMDF_RUNNING_BOOT "The running boot still references "
 !define KMDF_RESTART_PENDING "Restart Windows to finish "
+!define KMDF_LEGACY_UNMARKED "Setup could not record that KMDF is not wanted."
 !define KMDF_RECOVER_CODE 11
+; WKWDFX_GUARD (record 0101, amendment for NT 3.1 to 3.51, "Publication
+; guard"): on NT 3.1 to 4.0 WDMHOST runs without a complete KMDF snapshot;
+; the helper changed nothing, so Setup keeps every record as it was.
+!define KMDF_GUARD_CODE 23
+!define KMDF_GUARD "WDMHOST is running without a KMDF snapshot. Restart Windows, then retry."
+; WKWDFX_DEFERRED: maintain selected the new build and kept the earlier one
+; until a restart, which Setup reports as its maintenance restart.
+!define KMDF_DEFERRED_CODE 24
+; WKWDFX_STATUS_ABSENT: status found no own installation.
+!define KMDF_ABSENT_CODE 16
 ; WKWDFX_REPORT: the helper could not make its report file new; it did nothing.
 !define KMDF_REPORT_CODE 12
 ; WKWDFX_REPAIR: the NT service has no protected ownership record.
@@ -92,10 +126,13 @@ Var KmdfMsRollback
 !define KMDF_RECOVER "A KMDF file that Setup placed was found under another file identity, as a publication interrupted on a FAT drive leaves it, so it was kept with its record. Check the file named below and delete it by hand, then run Setup /REMOVE-KMDF or Uninstall again."
 !define KMDF_TRUST_NOACL 7
 !define KMDF_TRUST_OPEN 8
+; trust could not read the volume, an owner, an identity or the rights.
+!define KMDF_TRUST_UNCHECKED 19
 !define KMDF_LOCKED "A KMDF file that Setup placed is in use or could not be deleted, so it was kept with its record. Close the program that uses it, then run Setup /REMOVE-KMDF or Uninstall again. Nothing is left to a restart."
 
 Section "KMDF framework (optional)" SecKmdf
   Call KmdfInstall
+  Call SettleSystemHive
   StrCmp $KmdfResult "" kmdf_done
     Push "KMDF section failed (Setup exit 2): $KmdfResult"
     Call AppendSetupLog
@@ -109,6 +146,76 @@ Section "KMDF framework (optional)" SecKmdf
     StrCpy $SetupComponentFailed 1
   kmdf_done:
 SectionEnd
+
+; Every run on Windows 95, 98 FE, SE and Me: what an earlier uninstall kept for
+; this folder when KMDF is left out, and an earlier kit's Microsoft pair, retired
+; once the run's own route stands or the run goes on without one (record 0180).
+Section "-KMDF left out"
+  Call KmdfLeftOut
+!ifdef KMDF_OWN_9X
+  Call Kmdf98Is9x
+  StrCmp $0 1 0 legacy_done
+  Call KmdfLegacyEnd
+  ${If} $KmdfResult != ""
+  ${AndIfNot} ${SectionIsSelected} ${SecKmdf}
+    ; (The KMDF section has reported its own.)
+    Push "KMDF: Setup exit 2: $KmdfResult"
+    Call AppendSetupLog
+    DetailPrint "$KmdfResult"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$KmdfResult" /SD IDOK
+    SetErrorLevel 2
+    StrCpy $SetupComponentFailed 1
+  ${EndIf}
+  legacy_done:
+!endif
+SectionEnd
+
+; Record 0123, sections 9.2 and 9.3. A maintenance run has taken a removal's
+; record further already (RemoveDeselectedComponents); a first installation
+; does it here. A leftover that cannot be finished is logged and kept for the
+; next run.
+; On NT 4.0 the receipt is on the disk before the helper runs, and after. A
+; flush that fails fails nothing.
+!macro KmdfRecordFlush
+!ifdef LNT4
+  !define RecordLabel kmdf_record_flushed_${__COUNTER__}
+  Push $2
+  Push $3
+  !insertmacro FlushSetupKey "${ARP}" ${RecordLabel}
+  ${RecordLabel}:
+  Pop $3
+  Pop $2
+  !undef RecordLabel
+!endif
+!macroend
+
+Function KmdfLeftOut
+  ${If} ${SectionIsSelected} ${SecKmdf}
+    Return
+  ${EndIf}
+  ; A 98 or Me build that is not offered KMDF finishes an earlier uninstall's
+  ; record too ($Kmdf98Version, KmdfAvailable).
+  ${If} $KmdfOwnArch != "x86-95"
+  ${AndIf} $KmdfOwnArch != "x86-98"
+  ${AndIf} $Kmdf98Version == ""
+    Return
+  ${EndIf}
+  ${If} $Maintenance != 1
+    Call Kmdf98Adopt
+    ${If} $KmdfResult == ""
+      ReadRegStr $0 HKLM "${ARP}" "Kmdf98Setup"
+      ${If} $0 == "retired"
+      ${OrIf} $0 == "removing"
+        Call KmdfRemove
+      ${EndIf}
+    ${EndIf}
+    ${If} $KmdfResult != ""
+      Push "KMDF: $KmdfResult"
+      Call AppendSetupLog
+      StrCpy $KmdfResult ""
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
 
 Function KmdfAvailable
   StrCpy $KmdfAvail 0
@@ -147,11 +254,37 @@ Function KmdfAvailable
   ${EndIf}
 !endif
 !ifdef KMDF_OWN_98
-  ; The own pair's cold payload on 98 SE and Me (record 0146); no Microsoft
-  ; route there. 98 FE is left for the next release.
-  ${If} $LevelSystem == "WIN98SE"
+  ; The own pair's cold payload on 98 FE, SE and Me (records 0146 and
+  ; 0179); no Microsoft route there. Only the three builds WKW120's boot
+  ; gate accepts (WkColdEdition): 4.10.1998, 4.10.2222 and 4.90.3000.
+  ${If} $LevelSystem == "WIN98"
+  ${OrIf} $LevelSystem == "WIN98SE"
   ${OrIf} $LevelSystem == "WINME"
-    StrCpy $KmdfOwnArch "x86-98"
+    ReadRegStr $Kmdf98Version HKLM "Software\Microsoft\Windows\CurrentVersion" "VersionNumber"
+    ${If} $Kmdf98Version == ""
+      StrCpy $Kmdf98Version "unknown"
+    ${EndIf}
+    ${If} $LevelSystem == "WIN98"
+    ${AndIf} $Kmdf98Version == "4.10.1998"
+      StrCpy $KmdfOwnArch "x86-98"
+    ${ElseIf} $LevelSystem == "WIN98SE"
+    ${AndIf} $Kmdf98Version == "4.10.2222"
+      StrCpy $KmdfOwnArch "x86-98"
+    ${ElseIf} $LevelSystem == "WINME"
+    ${AndIf} $Kmdf98Version == "4.90.3000"
+      StrCpy $KmdfOwnArch "x86-98"
+    ${EndIf}
+    ${If} $KmdfOwnArch == "x86-98"
+      StrCpy $KmdfAvail 1
+    ${EndIf}
+  ${EndIf}
+!endif
+!ifdef KMDF_OWN_95
+  ; Windows 95 retail and OSR2 (record 0123, section 5): the own pair, laid
+  ; by Setup; there is no Microsoft route there (record 0180).
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
+    StrCpy $KmdfOwnArch "x86-95"
     StrCpy $KmdfAvail 1
   ${EndIf}
 !endif
@@ -348,13 +481,27 @@ Function KmdfReadInstalled
       StrCpy $KmdfInstalled "own"
     ${EndIf}
     ; The 98-family record (record 0146) is an installed own route too.
-    ReadRegStr $Kmdf98Record HKLM "${ARP}" "Kmdf98Setup"
+    Call Kmdf98ReadRecord
+    ${If} $KmdfResult != ""
+      Push "KMDF: $KmdfResult (Setup exit 2)"
+      Call AppendSetupLog
+      MessageBox MB_OK|MB_ICONSTOP "$KmdfResult" /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+    ; A removal's record of builds whose files wait for the next start: not installed.
+    ; Nor is one whose removal was cut part way.
+    ${If} $Kmdf98Record == "retired"
+    ${OrIf} $Kmdf98Record == "removing"
+      StrCpy $Kmdf98Record ""
+    ${EndIf}
     ${If} $KmdfInstalled == ""
     ${AndIf} $Kmdf98Record != ""
       StrCpy $KmdfInstalled "own"
       StrCpy $KmdfAvail 1
     ${EndIf}
-  ${ElseIf} $RepairInstall == 1
+  ${ElseIf} $RepairInstall != ""
+    ; A kit that a cut run left keeps the framework it recorded.
     ReadRegStr $KmdfOwnRecord HKLM "${ARP}" "KmdfOwnSetup"
     ${If} $KmdfOwnRecord != ""
       StrCpy $KmdfInstalled "own"
@@ -380,6 +527,45 @@ FunctionEnd
 Function KmdfConfigure
   Call KmdfAvailable
   Call ReadKmdfSwitches
+  ; The repair of a cut run removes no framework: refused before any change.
+  ${If} $KmdfRemoveRequested == 1
+  ${AndIf} $RepairInstall != ""
+  ${AndIf} $KmdfOwnRecord != ""
+    Call InvalidKmdf
+  ${EndIf}
+!ifdef KMDF_OWN_9X
+  ; Over an earlier kit's Microsoft pair that was in use, a run that names no
+  ; route selects the own one, also in a silent and in a maintenance run
+  ; (record 0180, section 3.3), before the levels are worked out.
+  Call Kmdf98Is9x
+  ${If} $0 == 1
+    Call KmdfLegacyConfigure
+    ; /REMOVE-KMDF beside such a pair is the choice to go without KMDF, also
+    ; on a 98 or Me build that is not offered the own route.
+    ${If} $KmdfRemoveRequested == 1
+      ${If} $KmdfLegacyFound == 1
+      ${OrIf} $KmdfLegacyActive == 1
+        StrCpy $KmdfAvail 1
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+!endif
+!ifdef KMDF_OWN_98
+  ; An own route an earlier kit recorded on a 98-family build that is not
+  ; offered it now (record 0179, section 3.2): maintenance leaves its files
+  ; as they are, and unticking it or /REMOVE-KMDF takes it back under its
+  ; record. /REMOVE-KMDF also finishes a removal's record (retired, or
+  ; removing when it was cut off).
+  ReadRegStr $0 HKLM "${ARP}" "Kmdf98Setup"
+  ${If} $Kmdf98Record != ""
+    StrCpy $KmdfAvail 1
+  ${ElseIf} $KmdfRemoveRequested == 1
+    ${If} $0 == "retired"
+    ${OrIf} $0 == "removing"
+      StrCpy $KmdfAvail 1
+    ${EndIf}
+  ${EndIf}
+!endif
   ${If} $KmdfOwnRecord != ""
     StrCpy $KmdfAvail 1
     ; The helper validates and resumes this journal under the writer mutex.
@@ -413,18 +599,25 @@ Function KmdfConfigure
     ${EndIf}
     Return
   ${EndIf}
-  ${If} $KmdfAvail != 1
 !ifdef KMDF_OWN_98
-    ${If} $LevelSystem == "WIN98"
-    ${AndIf} $KmdfRequested == "own"
-      Push "KMDF: the own KMDF route is not offered on Windows 98 First Edition (Setup exit 2)."
-      Call AppendSetupLog
-      ; Record 0146, section 6.
-      MessageBox MB_OK|MB_ICONSTOP "The own KMDF is not offered on Windows 98 First Edition. Nothing was installed." /SD IDOK
-      SetErrorLevel 2
-      Abort
+  ${If} $Kmdf98Version != ""
+  ${AndIf} $KmdfOwnArch == ""
+  ${AndIf} $KmdfRequested == "own"
+!ifdef KMDF_OWN_9X
+    ${If} $KmdfLegacyActive == 1
+      StrCpy $Kmdf98Error "it is offered on Windows 98 version 4.10.1998, Windows 98 Second Edition version 4.10.2222 and Windows Me version 4.90.3000, and this system is version $Kmdf98Version."
+      Call KmdfLegacyRefuse
     ${EndIf}
 !endif
+    Push "KMDF: the own KMDF route is not offered on this Windows 98 or Me build, version $Kmdf98Version (Setup exit 2)."
+    Call AppendSetupLog
+    ; Record 0179, section 3.2: a build other than 4.10.1998, 4.10.2222 or 4.90.3000.
+    MessageBox MB_OK|MB_ICONSTOP "The own KMDF is offered on Windows 98 version 4.10.1998, Windows 98 Second Edition version 4.10.2222 and Windows Me version 4.90.3000. This system is version $Kmdf98Version. Nothing was installed." /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+!endif
+  ${If} $KmdfAvail != 1
     ${If} $KmdfRequested != ""
     ${OrIf} $KmdfDir != ""
     ${OrIf} $KmdfRemoveRequested == 1
@@ -458,7 +651,7 @@ Function KmdfConfigure
       Call InvalidKmdf
     ${EndIf}
   ${EndIf}
-  ; A folder or the licence acceptance belong to Microsoft's route only.
+  ; A folder or the licence acceptance belong to the bundled Microsoft route only.
   ${If} $KmdfRequested == "own"
   ${OrIf} $KmdfRequested == "none"
     ${If} $KmdfDir != ""
@@ -467,8 +660,27 @@ Function KmdfConfigure
     ${EndIf}
   ${EndIf}
   ${If} $KmdfRemoveRequested == 1
+    ; A removal's record (Kmdf98Setup = retired) is not an installed
+    ; framework, but /REMOVE-KMDF is accepted beside it: the run finishes it
+    ; (RemoveDeselectedComponents). Beside an earlier kit's Microsoft pair
+    ; it is the choice to go without KMDF (KmdfLegacyEnd).
+    StrCpy $0 ""
+    ; $Kmdf98Version is set on 98 and Me alone: a build there that is no
+    ; longer offered the route finishes its record as well.
+    ${If} $KmdfOwnArch == "x86-95"
+    ${OrIf} $KmdfOwnArch == "x86-98"
+    ${OrIf} $Kmdf98Version != ""
+      ReadRegStr $0 HKLM "${ARP}" "Kmdf98Setup"
+    ${EndIf}
     ${If} $KmdfRequested != ""
-    ${OrIf} $KmdfInstalled == ""
+      Call InvalidKmdf
+    ${ElseIf} $KmdfInstalled == ""
+    ${AndIf} $0 != "retired"
+    ${AndIf} $0 != "removing"
+!ifdef KMDF_OWN_9X
+    ${AndIf} $KmdfLegacyFound != 1
+    ${AndIf} $KmdfLegacyActive != 1
+!endif
       Call InvalidKmdf
     ${EndIf}
     !insertmacro UnselectSection ${SecKmdf}
@@ -491,6 +703,15 @@ Function KmdfConfigure
     ${AndIf} $KmdfRequested != $KmdfInstalled
       Call InvalidKmdf
     ${EndIf}
+!ifdef KMDF_OWN_9X
+    ${If} $KmdfLegacyUnwanted == 1
+    ${AndIf} $KmdfRequested == ""
+      ; A removal that did not finish: this run finishes it unless KMDF is
+      ; ticked again.
+      !insertmacro UnselectSection ${SecKmdf}
+      Goto configured
+    ${EndIf}
+!endif
     ${If} $KmdfRequested == ""
     ${AndIf} $KmdfOwnRecord != ""
     ${AndIf} $KmdfOwnArch != ""
@@ -498,27 +719,27 @@ Function KmdfConfigure
     ${EndIf}
     ${If} $KmdfRequested == ""
     ${AndIf} $Kmdf98Record != ""
-    ${AndIf} $KmdfOwnArch == "x86-98"
-      StrCpy $KmdfRequested "own"
+      ${If} $KmdfOwnArch == "x86-98"
+      ${OrIf} $KmdfOwnArch == "x86-95"
+        StrCpy $KmdfRequested "own"
+      ${EndIf}
     ${EndIf}
-    ; Selected, so that unticking it on the levels page removes it.
+    ; Selected, so that unticking it on the levels page removes it, except
+    ; while a repair, which removes nothing, shows it as it is.
     !insertmacro SelectSection ${SecKmdf}
+    ${If} $Maintenance != 1
+      !insertmacro SetSectionFlag ${SecKmdf} ${SF_RO}
+    ${EndIf}
     Goto configured
   ${EndIf}
-  ; No route given: the own route, which a silent Setup takes as it is and
-  ; the ordinary Setup offers on the route page. A maintenance run that finds
-  ; no framework adds none unless it was asked to.
-  ; On 98 SE and Me the own route is offered but opt-in: the component is
-  ; left unticked, and /KMDF=own or ticking it (the route page then takes
-  ; the own route) selects it (maintainers; record 0146, section 3).
+  ; No route given and no framework installed: the component is offered
+  ; unticked on every system, a first installation as a maintenance run, and
+  ; a silent Setup adds none (maintainers; record 0101, amendment "Unticked
+  ; on a new installation"). /KMDF=own selects the own route, and so does
+  ; ticking the box (TargetLeave, or the route page on NT 4.0).
   ${If} $KmdfRequested == ""
-    ${If} $Maintenance == 1
-    ${OrIf} $KmdfOwnArch == ""
-    ${OrIf} $KmdfOwnArch == "x86-98"
-      !insertmacro UnselectSection ${SecKmdf}
-      Return
-    ${EndIf}
-    StrCpy $KmdfRequested "own"
+    !insertmacro UnselectSection ${SecKmdf}
+    Return
   ${EndIf}
   ${If} $KmdfRequested == "own"
     !insertmacro SelectSection ${SecKmdf}
@@ -535,7 +756,64 @@ FunctionEnd
 ; The route page: the kit's own framework (the default) or Microsoft's
 ; bundled 1.9. Not for a switch that chose, a silent Setup, a framework that
 ; is installed or a component that is not ticked.
+; Before any write (record 0123, sections 9.2 and 9.3): the checks of the
+; route Setup lays itself on Windows 95 and on 98 FE, SE and Me that read only
+; what Setup's sections have not yet written (Kmdf95Preflight,
+; Kmdf98Preflight). Called from .onInit for a silent Setup and from the
+; route page, which every ordinary Setup passes before it installs. An
+; explicit request or an installed record stops Setup with exit 2;
+; otherwise the component is left out, as the section left it out before.
+Function KmdfPreflight
+  ${IfNot} ${SectionIsSelected} ${SecKmdf}
+    Return
+  ${EndIf}
+  StrCpy $Kmdf98Error ""
+  StrCpy $0 0
+!ifdef KMDF_OWN_98
+  ${If} $KmdfOwnArch == "x86-98"
+    Call Kmdf98Preflight
+    StrCpy $0 1
+  ${EndIf}
+!endif
+!ifdef KMDF_OWN_95
+  ${If} $KmdfOwnArch == "x86-95"
+    Call Kmdf95Preflight
+    StrCpy $0 1
+  ${EndIf}
+!endif
+  StrCmp $0 1 0 preflight_done
+  StrCmp $Kmdf98Error "" preflight_done
+  ; A record of retired builds only (a removal's) is not an installed one.
+  ; Over an earlier kit's Microsoft pair that was in use Setup stops too: this
+  ; kit would end the KMDF that computer has without its own taking over.
+  ${If} $KmdfExplicit == 1
+  ${OrIf} $Kmdf98Record == "installed"
+  ${OrIf} $Kmdf98Record == "pending"
+!ifdef KMDF_OWN_98 | KMDF_OWN_95
+  ${OrIf} $Kmdf98Pending == 1
+!endif
+  ${OrIf} $KmdfLegacyActive == 1
+!ifdef KMDF_OWN_9X
+    StrCmp $KmdfLegacyActive 1 0 +2
+      Call KmdfLegacyRefuse
+!endif
+    Push "KMDF: the own KMDF was not installed (Setup exit 2): $Kmdf98Error"
+    Call AppendSetupLog
+    MessageBox MB_OK|MB_ICONSTOP "The own KMDF was not installed: $Kmdf98Error Nothing was changed." /SD IDOK
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  Push "KMDF: the own KMDF was left out: $Kmdf98Error"
+  Call AppendSetupLog
+  !insertmacro UnselectSection ${SecKmdf}
+  ${IfNot} ${Silent}
+    MessageBox MB_OK|MB_ICONINFORMATION "The own KMDF was left out: $Kmdf98Error Setup goes on with the other chosen components."
+  ${EndIf}
+  preflight_done:
+FunctionEnd
+
 Function KmdfRoutePage
+  Call KmdfPreflight
   ${IfNot} ${SectionIsSelected} ${SecKmdf}
   ${OrIf} $KmdfInstalled != ""
   ${OrIf} $KmdfExplicit == 1
@@ -1389,6 +1667,14 @@ Function KmdfMaintainOwn
   IfErrors failed
   Call KmdfReadLog
   StrCmp $0 0 done
+  ${If} $0 == ${KMDF_DEFERRED_CODE}
+    StrCpy $KmdfResult "${KMDF_MAINTAIN_RESTART}"
+    Goto done
+  ${EndIf}
+  ${If} $0 == ${KMDF_GUARD_CODE}
+    StrCpy $KmdfResult "${KMDF_GUARD}"
+    Goto done
+  ${EndIf}
   ${If} $0 == ${KMDF_LOCKED_CODE}
     !insertmacro KmdfRestartReport restart failed
     restart:
@@ -1493,6 +1779,7 @@ Function KmdfInstallOwn
     StrCpy $KmdfOwnOperation "write KmdfOwnSetup=pending"
     WriteRegStr HKLM "${ARP}" "KmdfOwnSetup" "pending"
     IfErrors own_failed
+    !insertmacro KmdfRecordFlush
     StrCpy $KmdfOwnRecord "pending"
     StrCmp $KmdfInstalled "" 0 +2
       StrCpy $KmdfInstalled "own"
@@ -1503,11 +1790,34 @@ Function KmdfInstallOwn
   IfErrors own_failed
   Call KmdfReadLog
   StrCpy $KmdfOwnOperation "WKWDFX /SETUP install /SOURCE=own (exit $0)"
+  ${If} $0 == ${KMDF_GUARD_CODE}
+    StrCpy $KmdfResult "${KMDF_GUARD}"
+    ; This run installed nothing. A pending record, this run's or one an
+    ; earlier run left, goes again when the helper's status (which reads
+    ; only) finds nothing installed: the next run would take it for an
+    ; installed framework.
+    ${If} $KmdfOwnRecord == "pending"
+      Call KmdfNextReport
+      !insertmacro KmdfHelper '/SETUP status /SOURCE=own /DEST="$INSTDIR" "/LOG=$KmdfReport"'
+      IfErrors own_log
+      Call KmdfReadLog
+      ${If} $0 == ${KMDF_ABSENT_CODE}
+        ClearErrors
+        DeleteRegValue HKLM "${ARP}" "KmdfOwnSetup"
+        IfErrors own_log
+        StrCpy $KmdfOwnRecord ""
+        StrCmp $KmdfInstalled "own" 0 +2
+          StrCpy $KmdfInstalled ""
+      ${EndIf}
+    ${EndIf}
+    Goto own_log
+  ${EndIf}
   StrCmp $0 0 0 own_failed
   ClearErrors
   StrCpy $KmdfOwnOperation "write KmdfOwnSetup=installed"
   WriteRegStr HKLM "${ARP}" "KmdfOwnSetup" "installed"
   IfErrors own_failed
+  !insertmacro KmdfRecordFlush
   StrCpy $KmdfOwnRecord "installed"
   Push "KMDF: own receipt installed."
   Call AppendSetupLog
@@ -1552,6 +1862,7 @@ Function ${prefix}KmdfTrust
     StrCpy $1 "fat"
     StrCpy $2 "The kit's drive keeps no file permissions (FAT, for example), so any user of this computer can change the kit's programs, which maintenance and uninstall run with administrator rights. Setup carries on. To close this, install the kit on an NTFS drive and let only administrators change its folder."
     Goto warn
+  StrCmp $0 ${KMDF_TRUST_UNCHECKED} unchecked
   StrCmp $0 ${KMDF_TRUST_OPEN} 0 unchecked
     StrCpy $1 "acl"
     StrCpy $2 "Users who are not administrators can change the kit's folder, its programs or a folder above them, and maintenance and uninstall run those programs with administrator rights. Setup carries on. To close this, let only administrators change the kit's folder and the folders above it."
@@ -1579,9 +1890,11 @@ Function KmdfCheckDestination
   ; The 98 family has no folder handles with backup semantics (CreateFile
   ; gives error 87); Kmdf98Check holds the kit folder to its own rules
   ; (record 0146, section 3, precondition 3; first SE guest reading).
+  ; Windows 95 is the same and stages no helper: Kmdf95Check has its rules.
   ${IfNot} ${SectionIsSelected} ${SecKmdf}
   ${OrIf} $KmdfInstalled != ""
   ${OrIf} $KmdfOwnArch == "x86-98"
+  ${OrIf} $KmdfOwnArch == "x86-95"
     Return
   ${EndIf}
   ; The full form of the path, so that "C:\.", "C:\x\.." and the like count
@@ -1770,6 +2083,16 @@ Function KmdfInstall
 !endif
     Return
   ${EndIf}
+  ; Windows 95 (record 0123, section 5): the same branch's code, its own values.
+  ${If} $KmdfOwnArch == "x86-95"
+!ifdef KMDF_OWN_95
+    ${If} $KmdfRequested == "own"
+    ${OrIf} $KmdfRequested == ""
+      Call Kmdf95Install
+    ${EndIf}
+!endif
+    Return
+  ${EndIf}
   ${If} $KmdfRequested == "own"
     ${If} $KmdfInstalled != ""
     ${AndIf} $KmdfInstalled != "own"
@@ -1946,6 +2269,25 @@ FunctionEnd
     DeleteRegValue HKLM "${ARP}" "${flag}"
 !macroend
 
+; A removal by Setup records the decision first (record 0180): 2 over a route that is
+; installed, so that no later run takes the own route for an earlier kit's
+; pair again. The uninstaller's settles the pair itself (un.KmdfLegacyFirst).
+!macro KmdfRemoveMarkun.
+!macroend
+!macro KmdfRemoveMark
+!ifdef KMDF_OWN_9X
+  ${If} $Kmdf98Record == "installed"
+  ${OrIf} $Kmdf98Record == "pending"
+    Push 2
+    Call KmdfLegacyMark
+    ${If} $0 != ""
+      StrCpy $KmdfResult $0
+      Return
+    ${EndIf}
+  ${EndIf}
+!endif
+!macroend
+
 ; One removal for Setup's rollback, the maintenance run and the uninstaller;
 ; $KmdfResult is "" when nothing is left of what Setup placed, "1" for a
 ; failure, or a specific refusal message, with every record kept for a retry.
@@ -1953,8 +2295,11 @@ FunctionEnd
 Function ${prefix}KmdfRemove
   StrCpy $KmdfResult ""
   ; The 98-family record has its own removal and never stages WKWDFX.
-  ReadRegStr $1 HKLM "${ARP}" "Kmdf98Setup"
-  ${If} $1 != ""
+  Call ${prefix}Kmdf98ReadRecord
+  StrCmp $KmdfResult "" +2
+    Return
+  ${If} $Kmdf98Record != ""
+    !insertmacro KmdfRemoveMark${prefix}
     Call ${prefix}Kmdf98Remove
     Return
   ${EndIf}
@@ -1975,6 +2320,11 @@ Function ${prefix}KmdfRemove
     IfErrors fail
     Call ${prefix}KmdfReadLog
     StrCpy $R9 $KmdfPlaceOutput
+    ${If} $0 == ${KMDF_GUARD_CODE}
+      ; Nothing changed: KmdfOwnSetup stays as it was.
+      StrCpy $KmdfResult "${KMDF_GUARD}"
+      Goto done
+    ${EndIf}
     ${If} $0 == ${KMDF_LOCKED_CODE}
       !insertmacro KmdfRestartReport restart fail
       restart:
@@ -1982,6 +2332,20 @@ Function ${prefix}KmdfRemove
       Goto done
     ${EndIf}
     StrCmp $0 ${KMDF_RECOVER_CODE} recover
+    ${If} $0 == ${KMDF_OWNERSHIP_REFUSED}
+      ; The record is written before the helper installs, so another kit's
+      ; framework can stand behind it. The removal refuses a ledger newer than
+      ; the helper the same way; the helper's status (which reads only) names
+      ; another owner only for another kit folder's ledger or a registration no
+      ; ledger records. Then only the record goes: nothing here is on record as
+      ; this kit's.
+      Call ${prefix}KmdfNextReport
+      !insertmacro KmdfHelper '/SETUP status /SOURCE=own /DEST="$INSTDIR" "/LOG=$KmdfReport"'
+      IfErrors fail
+      Call ${prefix}KmdfReadLog
+      StrCmp $0 ${KMDF_OWNERSHIP_REFUSED} 0 fail
+      StrCpy $0 0
+    ${EndIf}
     StrCmp $0 0 0 fail
     ClearErrors
     DeleteRegValue HKLM "${ARP}" "KmdfOwnSetup"

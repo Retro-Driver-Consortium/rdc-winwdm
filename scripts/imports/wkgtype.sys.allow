@@ -1,0 +1,12 @@
+# WKGTYPE.SYS: a guest driver of design record 0185, section 2.4, outside the release.
+# Hosted only: WDMHOST.SYS or WINWDM.386 resolves each name.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExEventObjectType DATA the pointer cell is read for its type
+ntoskrnl.exe!ExSemaphoreObjectType DATA the pointer cell is read for its type
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoCreateSymbolicLink
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IofCompleteRequest
+ntoskrnl.exe!ObReferenceObjectByHandle
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!RtlInitUnicodeString

@@ -59,6 +59,36 @@ holds no CONFIGMG waiter. Cancellation retires the attempt even if the
 worker subsequently enters its service loop. Record 0004, section 3.9
 sets out the retail timing and registry readings owed.
 
+### 3.5 Registry calls in the pass of an event
+
+The VMM runs a global event inside the block of whatever thread waits with its events served. That thread can be inside VFAT, IFSMgr or the registry and hold a lock there. WINWDM's pass runs hosted threads in such an event, on that thread. A hosted thread that then waits in the VMM on the registry's mutex keeps the thread below it from giving its lock back. Read in the memory of a stopped Windows 95 OSR2 guest (emulator readings, four guests; the [testing record](../testing/windows-95-registry-in-event-pass.md)):
+
+- Thread A took a page fault, held VFAT's shared volume lock and waited for the page. An event ran WINWDM's pass on it. The hosted PnP thread opened `Software\WdmKit\Winmm95` and waited for the registry's mutex. The page had come meanwhile.
+- Thread B owned the registry's mutex, was opening `C:\WINDOWS\SYSTEM.DA0` and waited for VFAT's volume lock exclusively.
+
+Neither can go on. The desktop waits behind them. No USB driver was on any thread's stack.
+
+So in an event's pass (`WkSchedPassFromEvent`, `WkSchedInEventPass`) a hosted thread at PASSIVE_LEVEL has the file worker make the call, by `WkFileCallFromEvent`, and waits in WINWDM's scheduler. The pass returns and the thread below goes on. This covers:
+
+- every VMM registry service of `registryCall` (`vxd_plat31.c`), for WINWDM itself and for hosted drivers' `Zw` calls, with the service's own status given back;
+- CONFIGMG's Read_Registry_Value, Write_Registry_Value and Get_DevNode_Key (`vxd_cm95.c`). That these wait on the same mutex is inferred from their work.
+
+The call is made directly, as before:
+
+- in a pass that a caller pumps. The caller is then in its own call of WINWDM. It may be inside CONFIGMG, and the worker does not run while it spins;
+- on any other VMM thread that runs while the hosted thread is blocked in a VMM service (`WkSchedCallerHosted`). It cannot wait for the worker, since no pass can run then;
+- with a floating-point pair open or under a DPC drain's barrier, where no thread may be switched away from;
+- before the worker has run and where there is none. A start of Windows before that point keeps the exposure, except for the sound setting: while a worker is owed, the PnP thread does not read `Winmm95`, and the worker's first run, or its refusal, wakes it to do so;
+- once shutdown has begun, when the worker may not run again. The shutdown keeps the exposure too.
+
+A caller that pumps passes spins in ring 0, and the VMM switches no thread there, so the worker does not run. Before each of its passes, at PASSIVE_LEVEL and with no floating-point pair open, the caller makes the registry calls that still wait in the worker's queue itself, each once and in their order; file requests stay for the worker. If the worker has already begun a call and is blocked in it (`WkFileNativeBusy`), CONFIGMG's callers do not wait for the PnP thread: `runSync` answers STATUS_DEVICE_BUSY, at its start or from its pump, and a START is queued without a wait, as inside a pass; a cancellation is queued too, so that no stack stays stop- or remove-pending. A PREREMOVE that is already committed is still waited for while the caller spins, also when a driver's stop is behind a registry call the worker is blocked in: not cured (roadmap task 1.26 of release 2). The shutdown does not wait for the PnP thread then either, and leaves out the stacks it holds busy. Spinning callers other than these wait to their own deadlines. A call the caller makes itself can block it past its deadline on the registry's mutex, as the same call in its pass did.
+
+The worker serves files and the registry one at a time, so a registry call that waits holds up a file request. Before, it held up every hosted thread.
+
+At `Kernel32_Shutdown` (0032h) the worker, a Win32 thread, may not run again: from then on no registry call is given to it, and those that wait are made at once. If the worker has begun a call and never runs again, its hosted thread stays blocked and the shutdown goes on at its deadline. An audio call can be one of those (saving the levels): the audio shutdown waits 5 seconds for the call that is out, then frees nothing it uses, and its levels are not saved. 0032h is in the Windows 98 DDK's `VMM.H`; that Windows 95 sends it is not read.
+
+Each such call is a point where other hosted threads can run, as a file call already is. The `Zw` registry services, with the volatile keys, keep one operation at a time by their own busy flag (`enterRegistry`), so none sees another half done. Not covered, and not known to wait on these locks: CONFIGMG's other services, and the VMM's page allocation and page locks made in a pass.
+
 ## 4. What changes, what stays
 
 Changed: `src/kernel/vxd.asm` (control message 0031h), `src/kernel/vxd_plat.c` (`WkPlatFileWorkerOffered`, `WkPlatFileWorkerStart` with a synchronous create, the worker's loop serving first, `WkStage2Kernel32Initialized`; `WkPlatFileFailed` taken out), `src/kernel/vxd_plat.asm` (the failure thunk taken out), `src/kernel/vxd_file.c` (`WkFileStart` asks, `WkFileKernel32` makes, the made state, image reads through the worker only once it runs), `src/kernel/vxd_host.h`, `src/kernel/vxd_vmm.h`, and the host test `src/qa/vmm_file_test.c`. What stays: every name, request and answer of record 0008 once the worker runs; Windows 3.x.

@@ -121,6 +121,9 @@ static char native, fallback, nativeProduct, nativeIo, hostedPid, hostedTid;
 static int haveIdentity;
 static void WhUnlockResidentImageSection(void) {}
 static void WhMapVideoDisplay(void) {}
+/* Records 0183's and 0185's names are not looked up here. */
+static PVOID WhNpxTimerLookup(const char *name) { (void)name; return NULL; }
+static PVOID WhRaiseRoutine(void) { return NULL; }
 static PVOID WhSystemRoutine(const char *name)
 {
     if (!strcmp(name, "MmLockPagableDataSection")) return nativeLock ? &native : NULL;
@@ -147,6 +150,7 @@ typedef int BOOLEAN;
 #define WhXpSListLookup(name, beforeNative, address) ((void)(name), (void)(beforeNative), (void)(address), FALSE)
 #define WhXpPulseEvent() NULL
 #define WhFlushQueuedDpcsRoutine() NULL
+#define WhSingleTargetDpc() NULL
 static PVOID WhNt31ZwWait(void) { return NULL; }
 static int WhPriorityAvailable(void) { return 1; }
 static int WhRuntimeAvailable(void) { return 1; }

@@ -1,0 +1,30 @@
+# WKNPX.SYS: the hosted guest driver of design record 0183. Hosted only: WDMHOST.SYS resolves
+# each name, the floating point pair and ExSetTimerResolution by the host's own routines
+# where the kernel lacks them, KfRaiseIrql, KfLowerIrql, PsGetVersion and MmGetSystemRoutineAddress by its fallbacks on NT 3.x.
+hal.dll!KfLowerIrql
+hal.dll!KfRaiseIrql
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExSetTimerResolution
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoCreateSymbolicLink
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoDeleteSymbolicLink
+ntoskrnl.exe!IofCompleteRequest
+ntoskrnl.exe!KeCancelTimer
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeInitializeDpc
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeTimer
+ntoskrnl.exe!KeQuerySystemTime
+ntoskrnl.exe!KeQueryTimeIncrement
+ntoskrnl.exe!KeRestoreFloatingPointState
+ntoskrnl.exe!KeSaveFloatingPointState
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeSetTimer
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!MmGetSystemRoutineAddress
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsGetVersion
+ntoskrnl.exe!PsTerminateSystemThread
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose

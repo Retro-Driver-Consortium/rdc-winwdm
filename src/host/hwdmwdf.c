@@ -59,6 +59,12 @@ static VOID NTAPI keSetTargetProcessorDpc(PRKDPC dpc, CCHAR number)
     (void)number;
 }
 
+PVOID WhSingleTargetDpc(void)
+{
+    KAFFINITY active = WhActiveProcessorMask(NULL);
+    return Wh600KmdfImportAllowed(TRUE, TRUE, active, active ? 0 : (int)WhProcessorCount(NULL)) ? (PVOID)keSetTargetProcessorDpc : NULL;
+}
+
 /* The tag tracker can record allocations without a stack (record 0123). */
 static USHORT NTAPI rtlCaptureStackBackTrace(ULONG skip, ULONG count, PVOID *frames, PULONG hash)
 {

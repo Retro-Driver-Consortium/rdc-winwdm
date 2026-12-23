@@ -1,6 +1,7 @@
 # wklvreg.exe.allow: release 1 guest QA only (scripts/check-imports.py).
 
 advapi32.dll!RegCloseKey
+advapi32.dll!RegEnumKeyA
 advapi32.dll!RegFlushKey
 advapi32.dll!RegOpenKeyA
 advapi32.dll!RegQueryValueExA

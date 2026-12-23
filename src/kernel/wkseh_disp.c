@@ -3,7 +3,9 @@
  * ExRaiseStatus and the probes over the chain at FS:[0], WINWDM's segment
  * there (step 2). Plain C over registrations; what needs a register is in
  * wkseh.asm (the context of a raise, the continuing, the head). Built into
- * WINWDM.386, into the build host's Win32 test (src/qa/sehw32.c, where the
+ * WINWDM.386, into WDMHOST.SYS (WK_HOST: the raise alone, for NT 3.1 and
+ * 3.5, over the kernel's chain and with the kernel's RtlUnwind; design record
+ * 0185, section 3), into the build host's Win32 test (src/qa/sehw32.c, where the
  * chain is the thread's own) and into the host test (src/qa/wkseh_disp_test.c,
  * WK_HOST_TEST, the registers' part stubbed).
  *
@@ -43,6 +45,7 @@ static int __cdecl dispatchWrap(void *record, void *frame, void *context, void *
     return WK_SEH_NESTED;
 }
 
+#ifndef WK_HOST
 static int __cdecl unwindWrap(void *record, void *frame, void *context, void *dispatcher)
 {
     (void)context;
@@ -50,6 +53,7 @@ static int __cdecl unwindWrap(void *record, void *frame, void *context, void *di
     *(void **)dispatcher = ((WK_SEH_WRAP *)frame)->Establisher;
     return WK_SEH_COLLIDED;
 }
+#endif
 
 /* Each handler is called through wkseh.asm's WkSehCallHandler, which puts
  * ESP and the registers a C caller keeps back after it, as NT's own
@@ -156,11 +160,16 @@ int WkSehDispatchContinue(WK_SEH_RECORD *record, void *context)
     for (i = GS; i <= SS; ++i) saved[i - GS] = c[i];
     if (!WkSehDispatch(record, context)) return 0;
     if ((c[0] & 0x10001) == 0x10001) {
-        c[FLAGS] &= 0x003e0fd7;
+        c[FLAGS] &= WK_SEH_FLAGS_MASK;
         /* At CPL 0, IRETD with VM set consumes a virtual-8086 frame
          * (Intel SDM Vol. 2, IRET). Keep the three-word ring-0 return. */
         c[FLAGS] &= ~0x00020000U;
         if (c[ESP] < saved[ESP - GS]) WkSehInvalidContext(c[ESP], saved[ESP - GS], context);
+#ifdef WK_HOST
+        /* The 20-byte return frame goes just below the new ESP, and is to
+         * lie in this stack too. */
+        if (c[ESP] > WkSehBase() - 0x20) WkSehInvalidContext(c[ESP], saved[ESP - GS], context);
+#endif
     } else {
         c[EBP] = saved[EBP - GS];
         c[EIP] = saved[EIP - GS];
@@ -176,10 +185,18 @@ int WkSehDispatchContinue(WK_SEH_RECORD *record, void *context)
 }
 
 /* A raise that cannot be continued: dispatched, and with no handler that
- * takes it, the documented end (KeBugCheckEx 1Eh on the VMM backend). */
+ * takes it, the documented end (KeBugCheckEx 1Eh on the VMM backend). The
+ * driver host's goes by its own entry, which looks at the stack's room again:
+ * the dispatch that makes this raise has used some, and a handler that gives
+ * the same answer each time makes one raise inside another. */
+#ifdef WK_HOST
+#define WK_SEH_RAISE_AGAIN WkHostRaiseException
+#else
+#define WK_SEH_RAISE_AGAIN WkRtlRaiseException
+#endif
 void WkSehRaiseRecord(WK_SEH_RECORD *record)
 {
-    WkRtlRaiseException(record);
+    WK_SEH_RAISE_AGAIN(record);
     WkSehUnhandled(record);            /* a non-continuable raise does not come back */
 }
 
@@ -195,6 +212,7 @@ void __cdecl WkSehRaiseCore(WK_SEH_RECORD *record, void *context)
     WkSehUnhandled(record);
 }
 
+#ifndef WK_HOST                       /* the kernel's own on NT: the unwinding, the other raises, the probes */
 /* RtlUnwind's core (record 0007, section 4, step 5), after wkseh.asm has
  * captured its caller's context; returning returns to that caller. */
 void __cdecl WkSehUnwindCore(WK_SEH_REG *target, WK_SEH_RECORD *given, void *context)
@@ -325,3 +343,4 @@ void __stdcall WkProbeForWrite(void *address, unsigned long length, unsigned lon
     }
     *last = *last;
 }
+#endif

@@ -48,6 +48,13 @@ typedef struct {
 
 static const GUID arrivalGuid = { 0xcb3a4004, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } };
 static const GUID removalGuid = { 0xcb3a4005, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } };
+#if !defined(WK_HOST) || defined(WK_HOST_TEST)
+static const GUID profileGuids[3] = {
+    { 0xcb3a4001, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } },   /* query change */
+    { 0xcb3a4003, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } },   /* change complete */
+    { 0xcb3a4002, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } },   /* change cancelled */
+};
+#endif
 static const GUID targetGuids[3] = {
     { 0xcb3a4006, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } },   /* query remove */
     { 0xcb3a4007, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } },   /* remove cancelled */
@@ -82,6 +89,7 @@ typedef struct _WK_REGISTRATION {
     WK_NOTICE *Kept;                   /* notices that came meanwhile */
     BOOLEAN Removed;
     BOOLEAN Asked;                     /* told of a query whose outcome it has not been told */
+    ULONG AskedIn;                     /* the last profile query it was told of */
     BOOLEAN Rundown;
     WH600_NOTIFY_CALL *Active;
     PKEVENT Drained;
@@ -143,6 +151,7 @@ typedef struct {
     PVOID Target;
     PVOID Only;
     BOOLEAN Asked;                     /* only those asked */
+    ULONG AskedIn;                     /* only those asked in this profile query, unless 0 */
     ULONG After, Before;
 } WK_WALK;
 
@@ -156,7 +165,7 @@ static WK_REGISTRATION *nextOf(WK_WALK *walk)
             entry->Category == walk->Category && (!walk->Only || entry == walk->Only) &&
             (!walk->Class || sameGuid(&entry->Class, walk->Class)) &&
             (walk->Category != WK_NOTIFY_TARGET || entry->Target == walk->Target) &&
-            (!walk->Asked || entry->Asked)) break;
+            (!walk->Asked || entry->Asked) && (!walk->AskedIn || entry->AskedIn == walk->AskedIn)) break;
     if (entry) {
         walk->After = entry->Sequence;
         ++entry->Holds;
@@ -274,6 +283,7 @@ NTSTATUS WkNotifyAdd(ULONG category, const GUID *interfaceClass, PVOID target, P
     entry->Priming = prime;
     entry->Kept = NULL;
     entry->Removed = entry->Asked = FALSE;
+    entry->AskedIn = 0;
 #ifdef WK_HOST
     entry->Rundown = WhApproximate600 && WhSystemLevel == WH_LEVEL_600;
 #else
@@ -369,6 +379,7 @@ static VOID startWalk(WK_WALK *walk, ULONG category, ULONG before)
     walk->Class = NULL;
     walk->Target = walk->Only = NULL;
     walk->Asked = FALSE;
+    walk->AskedIn = 0;
     walk->After = 0;
     walk->Before = before;
 }
@@ -655,6 +666,45 @@ NTSTATUS WkNotifyTarget(PVOID target, ULONG event)
     }
     return STATUS_SUCCESS;
 }
+
+#if !defined(WK_HOST) || defined(WK_HOST_TEST)
+/* The query told whose outcome has not been, by its walk's sequence number;
+ * 0 when there is none. The caller's one thread alone uses it. */
+static ULONG profileQuery;
+
+static VOID tellProfile(ULONG event, ULONG askedIn, WK_PROFILE_REFUSED refused)
+{
+    WK_NOTIFICATION structure;         /* HWPROFILE_CHANGE_NOTIFICATION has no more */
+    WK_REGISTRATION *entry;
+    WK_WALK walk;
+    startWalk(&walk, WK_NOTIFY_PROFILE, WkNotifySequence());
+    walk.AskedIn = askedIn;
+    if (event == WK_PROFILE_QUERY) profileQuery = walk.Before;
+    while ((entry = nextOf(&walk)) != NULL) {
+        NTSTATUS status;
+        KIRQL old = WkSvcLock();
+        ++entry->Holds;                /* its driver is named after the call */
+        if (event == WK_PROFILE_QUERY) entry->AskedIn = walk.Before;
+        WkSvcUnlock(old);
+        fill(&structure, (USHORT)sizeof(structure), &profileGuids[event - WK_PROFILE_QUERY]);
+        status = callHeld(entry, &structure);
+        if (event == WK_PROFILE_QUERY && !NT_SUCCESS(status) && refused) refused(entry->Driver, status);
+        old = WkSvcLock();
+        --entry->Holds;
+        settle(entry, old);
+    }
+}
+
+VOID WkNotifyProfile(ULONG event, WK_PROFILE_REFUSED refused)
+{
+    /* No event says which query it ends, so it ends the last one told. A
+     * second query, or a loss, closes it before anything else is told. */
+    if (event != WK_PROFILE_CHANGED && profileQuery)
+        tellProfile(WK_PROFILE_CANCELLED, profileQuery, refused);
+    profileQuery = 0;
+    if (event == WK_PROFILE_QUERY || event == WK_PROFILE_CHANGED) tellProfile(event, 0, refused);
+}
+#endif
 
 NTSTATUS WkNotifyCustomCheck(PVOID structure)
 {

@@ -17,7 +17,7 @@
 
 #define WK_KMDF_KIT_KEY "System\\CurrentControlSet\\Control\\WkWdf"
 #define WK_KMDF_BUILD_CHARS 33           /* a build's name, its terminator included */
-enum { WK_KMDF_ROUTE_OFF, WK_KMDF_ROUTE_MICROSOFT, WK_KMDF_ROUTE_OWN };
+enum { WK_KMDF_ROUTE_OFF, WK_KMDF_ROUTE_OWN };
 enum { WK_KMDF_OWN_LOADER, WK_KMDF_OWN_LIBRARY, WK_KMDF_OWN_IMAGES };
 
 typedef struct {

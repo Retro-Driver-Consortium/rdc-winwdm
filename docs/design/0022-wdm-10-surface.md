@@ -85,14 +85,16 @@ The NT kernel image `WINWDM.SYS` is not measured. It serves the SDK's source int
 
 | Backend, system | Supplied | Of them from the backend itself | Not supplied |
 |---|---|---|---|
-| VMM backend, Windows 95 | 315 | all | 5: `ExRaiseStatus`, `ProbeForRead`, `ProbeForWrite`, `RtlRaiseException`, `RtlUnwind` |
-| VMM backend, Windows 3.0, 3.1, Windows for Workgroups 3.11 | 315, the same image (record 0009, section 3.1) | all | the same 5 |
-| Driver host, NT 3.1 | 320 | 148 from the host, the rest the system's | none |
-| Driver host, NT 3.5 | 320 | 93 | none |
-| Driver host, NT 3.51 | 320 | 86 | none |
-| Driver host, NT 4.0 | 320 | 42 | none |
+| VMM backend, Windows 95 | 320 | all | none |
+| VMM backend, Windows 3.0, 3.1, Windows for Workgroups 3.11 | 320, the same image (record 0009, section 3.1) | all | none |
+| Driver host, NT 3.1 | 320 | 182 from the host, the rest the system's | none |
+| Driver host, NT 3.5 | 320 | 131 | none |
+| Driver host, NT 3.51 | 320 | 127 | none |
+| Driver host, NT 4.0 | 320 | 76 | none |
 
-The five are structured exceptions. Record 0007 stops at its load check, which refuses a driver that stores at FS:[0], and its later steps are not taken (question 58, the maintainers' answer). The loader refuses an image that imports one of the five (record 0005, section 3.6).
+Measured again with the source of the 1.7 branch, as section 4.1 says (`docs/testing/wdm-10-surface.md`, section 5, gives the command): `floor 320: WINWDM.386 stage 2 320; WDMHOST.SYS nt31 320 (host 182), nt35 320 (host 131), nt351 320 (host 127), nt40 320 (host 76)`. The host gives more names than at first because it now links its own copy of names the kernel exports where the kernel's does not serve a hosted image (the section locks, the FSD request builders, the error log among them). When this section was first written the VMM backend supplied 315: the five structured-exception names (`ExRaiseStatus`, `ProbeForRead`, `ProbeForWrite`, `RtlRaiseException`, `RtlUnwind`) were not supplied, and record 0007 stopped at its load check. Its later steps were since taken: the five names are `WkSehExports` (`src/kernel/vxd_sehx.c`), dispatched by `src/kernel/wkseh_disp.c` over the hosted thread's own chain, and were read on Windows 95 OSR2.1 in QEMU, with the VMM's own faults and the narrowed check (`docs/testing/vmm-seh-load-check.md`, sections 9 to 11). The WDM 1.10 library's 354 names are supplied on both backends as well (record 0005, section 3.6).
+
+These counts are of the names in the backends' export tables. When the 1.7 branch began, the Windows 95 loader refused five of them before it searched those tables (`win95RefusedImport` and the floating-point pair in `WkLoaderLookup`, `src/kernel/vxd_loader.c`), so that an image importing one did not start there: `MmPageEntireDriver` and `MmResetDriverPaging`, which design record 0187 now serves, `KeSaveFloatingPointState` and `KeRestoreFloatingPointState`, which record 0184 serves at `DISPATCH_LEVEL`, and `RtlAssert`, which it still refuses: an image importing it does not start there. The level the VMM backend reports by default stays Windows 98's 1.0 (`WK_WDM_IMPLEMENTED`, `src/kernel/vxd_host.h`); the user's opt-in levels of records 0042 and 0083 are reported only where they are set.
 
 ### 4.3 In part, and not implemented, by system
 
@@ -103,49 +105,51 @@ The five are structured exceptions. Record 0007 stops at its load check, which r
 | `IoWMIWriteEvent` | fails (`STATUS_UNSUCCESSFUL`): nothing collects WMI data on these systems; the event stays the caller's |
 | `IoWMIRegistrationControl` | answers success and registers nothing (`vxd_hio.c`, `hkernel.c`), for the same reason |
 | `ZwPowerInformation` | answers `STATUS_NOT_IMPLEMENTED` |
-| `ExSetTimerResolution` | answers the clock's period and changes nothing |
-| `PoRegisterDeviceForIdleDetection` | gives a null pointer: no device goes to a lower power state by idleness. On NT 3.51 the name is the system's own, so the system's behaviour applies there |
-| `IoRegisterPlugPlayNotification` | a registration for hardware profile changes is taken and never called (record 0005, sections 3.6 and 3.8). On the driver host a query for removal is not refused for handles still open once the routines have answered; on the VMM backend the completion of a removal is told after the node's IRP_MN_REMOVE_DEVICE, not before it (record 0005, section 3.8, "Left") |
+| `ExSetTimerResolution` | on Windows 95 (with the 1.20 opt-in or the own KMDF route on) one minimum period held with the VTD for all hosted drivers, whole milliseconds, the VTD's period answered (record 0184); on Windows 3.x it answers the clock's period and changes nothing |
+| `PoRegisterDeviceForIdleDetection` | implemented (record 0185, section 1). In part: the performance time-out always applies, since nothing on these systems tells a driver of a power policy; a time-out of -1, on a disk or mass storage device, never expires. On NT 3.51 the host's is used in place of the kernel's export of the name, which takes two arguments and is not this routine |
+| `IoRegisterPlugPlayNotification` | a registration for hardware profile changes is told of them on Windows 95, in the order CONFIGMG's broadcasts came and never from inside WINWDM's hook of them, though perhaps while a broadcast is still going to others, and its refusal of a query does not stop the change; on Windows 3.x and the driver host it is taken and never called (record 0185, sections 4.3 and 4.4). On the driver host a query for removal is not refused for handles still open once the routines have answered; on the VMM backend the completion of a removal is told after the node's IRP_MN_REMOVE_DEVICE, not before it (record 0005, section 3.8, "Left") |
 
 **The VMM backend, Windows 95:**
 
-- `KeSaveFloatingPointState` and `KeRestoreFloatingPointState` refuse (`STATUS_ILLEGAL_FLOAT_CONTEXT`). A driver must look at the answer (question 43).
-- Structured exceptions: the five names of section 4.2, not implemented.
-- The five file names (`IoCreateFile`, `ZwCreateFile`, `ZwReadFile`, `ZwWriteFile`, `ZwQueryInformationFile`): in part, by record 0008, host-tested, with guest readings still to take. Refused (record 0008, sections 3.6 and 3.7): `EaBuffer`; on a file of the system's `FILE_SUPERSEDE`, `FILE_DIRECTORY_FILE`, `FILE_DELETE_ON_CLOSE`, `FILE_OPEN_BY_FILE_ID` and `FILE_NO_INTERMEDIATE_BUFFERING`; `IoCreateFile`'s `CreateFileType` other than `CreateFileTypeNone` and `ExtraCreateParameters`; a write at the end on a synchronous handle of a hosted device; any call above `PASSIVE_LEVEL` or outside a WINWDM thread. Issue 0001 is open: the image that carries them stopped before `Init_Complete` on Windows 95 OSR2 in QEMU, cause not found, so with that image no driver was started there. Until it is closed, the Windows 95 column rests on the readings taken before the file services came in.
+- `KeSaveFloatingPointState` and `KeRestoreFloatingPointState`: on Windows 95 a pair at exactly `DISPATCH_LEVEL` with a usable coprocessor is served, every other call refused (`STATUS_ILLEGAL_FLOAT_CONTEXT`; record 0184, read in guests on retail and OSR2); on Windows 3.x they refuse. A driver must look at the answer (question 43).
+- `RtlAssert`: the loader refuses an image that imports it (section 4.2).
+- Structured exceptions: the five names of section 4.2 are implemented (section 4.2).
+- The five file names (`IoCreateFile`, `ZwCreateFile`, `ZwReadFile`, `ZwWriteFile`, `ZwQueryInformationFile`): in part, by record 0008, host-tested, and read on Windows 95 retail and OSR2 in QEMU (`docs/testing/release-1-guest-readings.md`, "1.3-R - VMM file services"). `FILE_SUPERSEDE`, `FILE_DELETE_ON_CLOSE` and `FILE_NO_INTERMEDIATE_BUFFERING` on a file of the system's: record 0186, host-tested. Refused (record 0008, sections 3.6 and 3.7; record 0186, section 8): `EaBuffer`; on a file of the system's `FILE_DIRECTORY_FILE` and `FILE_OPEN_BY_FILE_ID`; `IoCreateFile`'s `CreateFileType` other than `CreateFileTypeNone` and `ExtraCreateParameters`; a write at the end on a synchronous handle of a hosted device; any call above `PASSIVE_LEVEL` or outside a WINWDM thread. Issue 0001, the stop before `Init_Complete` of the image that first carried them, is closed by design record 0021 (the file worker made at `Kernel32_Initialized`), read on Windows 95 OSR2 and retail (`docs/issues/0001-osr2-stops-before-init-complete.md`; `docs/testing/vmm-file-services.md`, sections 5 and 6 on OSR2 and section 7 on retail).
 
-- Sections (`ZwOpenSection`, `ZwMapViewOfSection`, `ZwUnmapViewOfSection`): in part. Only `\Device\PhysicalMemory` opens; a view is at a system address, for ring 0; a view let go keeps its mapping for the next view of the same range, since the VMM does not unmap physical memory (record 0005, section 3.7; `src/kernel/vxd_wdm.c`).
-- `IoGetDmaAdapter`: in part. A bus master gets an adapter; a slave device's description (`Master` FALSE) is refused with NULL, since system DMA would mean programming the 8237 for it (`src/kernel/vxd_dma.c`; record 0004, section 3.7). The same on Windows 3.x.
+- Sections (`ZwOpenSection`, `ZwMapViewOfSection`, `ZwUnmapViewOfSection`): in part. Only `\Device\PhysicalMemory` opens; a view is at a system address, for ring 0; the mapping of a view let go is kept for a later view whose range it contains, since the VMM does not unmap physical memory (record 0185, sections 5.2 and 5.3; `src/kernel/vxd_wdm.c`).
+- `IoGetDmaAdapter`: implemented. A bus master gets an adapter, and a slave device's description (`Master` FALSE) gets one over a channel claimed through VDMAD (`WkSlaveDmaOpen`, `src/kernel/vxd_vdmad.c`, called from `WvIoGetDmaAdapter` in `src/kernel/vxd_dma.c`). NULL is the answer for a description that is missing or of a later version, once the system has entered its bug-check state (`WkDmaCrashed`), whatever the cause, when memory for the adapter is short, and for a slave device whose channel or mode VDMAD cannot give. When this section was first written every slave device was refused (record 0004, section 3.7).
 - `ZwQueryKey` and `ZwEnumerateKey`: in part. A key's class, title and write time are not given, since Windows 95 does not keep them (record 0005, section 3.7; `describeKey` in `src/kernel/vxd_reg.c`).
 
 Everything else is implemented by name; record 0005, section 3.6, lists what was read against the 98 SE DDK's documentation.
 
 **The VMM backend, Windows 3.0, 3.1 and Windows for Workgroups 3.11:** as on Windows 95, and further:
 
+- `IoGetDmaAdapter`: in part. A bus master gets an adapter as on Windows 95, but a slave device's description is refused with NULL: the slave channel is claimed only on VMM 4.00 with VDMAD 4.00 or later (`WkPlatDmaClaim` in `src/kernel/vxd_plat.c`).
+
 - The five file names are in part, by less than on Windows 95. The file worker does not start below VMM 4.00 (`docs/testing/vmm-file-services.md`, section 4), so a file of the system's is refused with `STATUS_NOT_SUPPORTED`. A device stage 2 hosts opens, reads and writes without the worker (record 0008, sections 3.6 and 3.7, "The second half is not affected"), with Windows 95's refusals.
 - The registry is a tree in memory, read from `SYSTEM.INI`: a write by a hosted driver is lost at the restart (record 0009, section 3.4). Writes count as in part: `ZwSetValueKey`, `ZwCreateKey`, `ZwDeleteKey`, `RtlWriteRegistryValue`, `RtlDeleteRegistryValue`.
 - `MmMapLockedPages`: in part. An MDL already mapped, or one of non-paged pool, gives its address, but a new mapping of an MDL's frames is refused (NULL): `WkPlatMapFrames` refuses on VMM 3.x, which has no `_PageReserve` (`src/kernel/vxd_plat31.c`, `src/kernel/vxd_mem.c`; question 71). The contiguous MDL that question 71's answer maps by `_MapPhysToLinear` is not built in the code.
 - Not supplied there (record 0009, section 3.3): root enumeration of anything but PCI functions, docking and hardware profiles, and power messages from the system.
-- No WDM driver has yet been started on these systems. The driver-start readings are open (record 0009, section 5.4; question 107), so the whole column is by name and by design, not read.
+- When this section was first written no WDM driver had been started on these systems. Since then, on QEMU, a WDM Plug and Play test driver (`WKGATE.SYS`) has completed `DriverEntry`, `AddDevice` and `IRP_MN_START_DEVICE` there, a separate probe (`WKEDUIRQ.SYS`) has taken interrupts and done DMA in its `DriverEntry`, and, on Windows 3.1 and Windows for Workgroups 3.11, a Plug and Play driver (`WKEDUPNP.SYS`) has taken its interrupt and its registers from its own translated start resources and its DMA adapter from `IoGetDmaAdapter` on its PDO, the system's exit following (`docs/testing/vmm-win3x.md`, sections 9 and 10; roadmap task 2.2). The rest of the column is by name and by design.
 
 **The driver host, NT 3.1 to 4.0:**
 
-- `KeSaveFloatingPointState` and `KeRestoreFloatingPointState` refuse on NT 3.1, 3.5 and 3.51, where they are the host's. NT 4.0 exports its own.
-- `RtlRaiseException` (the host's on NT 3.1, 3.5 and 3.51; NT 4.0 exports its own): on 3.51 `ExRaiseException`; on 3.1 and 3.5 `ExRaiseStatus` with the record's code alone, its flags and parameters lost (record 0005, section 3.5).
-- `MmProbeAndLockProcessPages` (the host's on all four): another process's pages are refused, raising `STATUS_NOT_SUPPORTED` (record 0005, section 3.5).
-- `ExEventObjectType` (the host's on NT 3.1 and 3.5) and `ExSemaphoreObjectType` (the host's on all four): a type of NULL, which the system's `ObReferenceObjectByHandle` does not check, so a handle of another type is not refused (record 0005, section 3.5).
-- `IoOpenDeviceInterfaceRegistryKey`: the key is in the host's `Interfaces` key, which the host empties at each start, so a value does not outlast it (record 0005, section 3.6).
+- `KeSaveFloatingPointState` and `KeRestoreFloatingPointState` on NT 3.1, 3.5 and 3.51 are the host's: served on the kernels record 0183 verifies at the start, refused on any other. NT 4.0 exports its own.
+- `RtlRaiseException` (the host's on NT 3.1, 3.5 and 3.51; NT 4.0 exports its own): on 3.51 `ExRaiseException`; on 3.1 and 3.5, below DISPATCH_LEVEL, the whole record is dispatched, and `ExRaiseStatus` with its code follows only when no handler takes it. In part: at DISPATCH_LEVEL and above `ExRaiseStatus` with the code alone, the flags and parameters lost (record 0185, section 3.3).
+- `MmProbeAndLockProcessPages` (the host's on all four): the current process's pages go to the kernel's `MmProbeAndLockPages` at any IRQL it allows; another process's pages are probed attached to that process at `APC_LEVEL` or below (record 0005, section 3.5). In part: another process's pages raise `STATUS_NOT_SUPPORTED` above `APC_LEVEL`, and when the call would queue the probe to the host's probing thread and wait for it from that same thread; the host withholds the name, so that an image importing it does not load, when its probing thread could not be started (`WhProcessProbeAvailable`, `src/host/hexport.c`); a raise inside the probe reaches the caller with its top-level record (its nested-record pointer cleared) where the kernel exports `ExRaiseException` (NT 3.51 and 4.0), and with its status alone before that.
+- `ExEventObjectType` (the host's on NT 3.1 and 3.5) and `ExSemaphoreObjectType` (the host's on all four): the kernel's own type, verified at the host's start, so a handle of another type is refused. In part: on a kernel image record 0185 does not list, a type of NULL, which the system's `ObReferenceObjectByHandle` does not check (record 0185, section 2.3).
+- `IoOpenDeviceInterfaceRegistryKey`: implemented. A registration for a device whose key outlasts it keeps its entry, and so its key, across starts; only a transient registration's is deleted (record 0005, sections 3.5 and 3.6).
 - On NT 3.1, a child added while the host runs failed in `IoCreateDevice` with c0000005, not explained (roadmap task 1.4, `docs/testing/wdm-110-notify.md`). This is recorded, not classed by name.
 
 Everything else is implemented by name, on the system's own export or the host's (record 0005, section 3.5).
 
 ### 4.4 Not possible
 
-The records name no floor name as not possible on any system. Two are close to it:
+The records name no floor name as not possible on any system. One is close to it:
 
-- The structured exceptions on the VMM backend: the maintainers stopped that work at the load check (question 58).
 - Files of the system's on Windows 3.x: the platform service record 0008 rests on is VWIN32's, a Windows 95 VxD. Record 0009 reads images through MS-DOS by nested execution at `Init_Complete` only.
 
-Neither record says that either is impossible. So the structured exceptions stay "not implemented", and the files on Windows 3.x "in part" (section 4.3).
+The record does not say that it is impossible, so the files on Windows 3.x stay "in part" (section 4.3). The structured exceptions on the VMM backend, which this section first named as close to not possible, are implemented (section 4.2).
 
 ## 5. What changes, what stays, and how it is tested
 

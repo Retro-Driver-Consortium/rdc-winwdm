@@ -35,6 +35,7 @@ Written into <out> (default <src>/build), beside the kernel images:
                                             when they are not there
     WKBUS.INF WKFILT.INF WKSTRM.INF         copied from src/qa/wkbus.inf, wkfilt.inf and wkstrm.inf
     WKSCSIT.INF WKCLASS.INF     copied from src/qa/wkscsit.inf, wkclass.inf
+    WKKEY.INF                              copied from src/qa/wkkey.inf
     WKNOTIFY.REG                           copied from src/qa/wknotify.reg
     QAINFO.EXE                             built separately by build_msvc.py info-probe
     RUN-LEVEL.TXT                           copied from docs/testing/reported-levels/run-level.txt
@@ -66,10 +67,13 @@ RT32_C = ['rtstr', 'rtconv', 'rtfmt', 'rtfile', 'rtargs', 'rtw32', 'rtpath32', '
 RT_WARN = ['-wx', '-we', '-os']
 
 # (program, source, object stem, extra compile flags, extra libraries, console)
-PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32'], True),
+PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', ['-i=include'], ['advapi32'], True),
             ('WKWDFX', 'qa/wkwdfx/wkwdfx.c', 'wkwdfx', RT_WARN, ['advapi32'], True),
             ('LOADTEST', 'qa/load_client.c', 'load_client', [], [], True),
             ('GATETEST', 'qa/gate_client.c', 'gate_client', ['-i=include'], [], True),
+            ('WKFPUSE', 'qa/wkfpuse.c', 'wkfpuse', ['-wx', '-we'], [], True),
+            ('WKGHAND', 'qa/wkgaps_client.c', 'wkghand', ['-wx', '-we', '-dWK_GAPS_TYPE'], [], True),
+            ('WKGBCAST', 'qa/wkgaps_client.c', 'wkgbcast', ['-wx', '-we'], [], True),
             ('STRMTEST', 'qa/stream_client.c', 'stream_client', ['-wx', '-we'], ['advapi32'], True),
             ('AVSTEST', 'qa/avstream_client.c', 'avstream_client', ['-wx', '-we'], ['advapi32'], True),
             ('CMSHUT', 'qa/cm_shutdown.c', 'cm_shutdown', ['-wx', '-we'], [], False),
@@ -111,6 +115,7 @@ W16CHECK_C = ['qa/win16_target_check.c', 'gui/probe.c', 'gui/target.c']
 # (published name, path from the repository root)
 COPIES = [('WKBUS.INF', 'src/qa/wkbus.inf'),
           ('WKFILT.INF', 'src/qa/wkfilt.inf'),
+          ('WKKEY.INF', 'src/qa/wkkey.inf'),
           ('WKSTRM.INF', 'src/qa/wkstrm.inf'),
           ('WKSCSIT.INF', 'src/qa/wkscsit.inf'),
           ('WKCLASS.INF', 'src/qa/wkclass.inf'),
@@ -118,6 +123,20 @@ COPIES = [('WKBUS.INF', 'src/qa/wkbus.inf'),
           ('RUN-LEVEL.TXT', 'docs/testing/reported-levels/run-level.txt'),
           ('RUN-NOTIFY.TXT', 'docs/testing/wdm-110-notify/run-notify.txt'),
           ('RUN-NOTIFY31.TXT', 'docs/testing/wdm-110-notify/run-notify31.txt')]
+
+
+def check_win16_exports(stem):
+    """The link script exports what the module definition lists."""
+    def read(path):
+        with open(path, encoding='ascii') as f:
+            return f.read()
+    listed = {(name.upper(), number) for name, number in
+              re.findall(r'^\s+(\w+)\s+@(\d+)\s*$', read(stem + '.def'), re.M)}
+    linked = {(name.upper(), number) for name, number in
+              re.findall(r'^export\s+(\w+)\.(\d+)\s*$', read(stem + '.lnk'), re.M)}
+    if not listed or listed != linked:
+        sys.exit('build_w32: %s.lnk does not export what %s.def lists: %s'
+                 % (stem, stem, sorted(listed ^ linked)))
 
 
 class W32:
@@ -301,12 +320,14 @@ class W32:
         # WDMWAVE.DLL, by gui.mk's rule.
         obj = os.path.join(self.out, 'wdmwave.obj')
         dll = os.path.join(self.out, 'WDMWAVE.DLL')
-        self.cc('WDMWAVE', os.path.join('mmdrv', 'wdmwave.c'), obj, ['-bd', '-ox', '-wx', '-we'])
+        self.cc('WDMWAVE', os.path.join('mmdrv', 'wdmwave.c'), obj, ['-bd', '-ox', '-wx', '-we', '-i=include'])
         pcm = os.path.join(self.out, 'wavepcm32.obj')
         self.cc('wavepcm32', os.path.join('mmdrv', 'wavepcm.c'), pcm, ['-bd', '-ox', '-wx', '-we'])
+        mix = os.path.join(self.out, 'wkmix32.obj')
+        self.cc('wkmix32', os.path.join('mmdrv', 'wkmix.c'), mix, ['-bd', '-ox', '-wx', '-we'])
         self.link_pe('WDMWAVE', dll, ['@mmdrv/wdmwave.lnk', 'option',
                                   'nodefaultlibs,dosseg,map=' + os.path.join(self.out, 'WDMWAVE.map'),
-                                  'name', dll, 'file', os.path.join(self.out, 'rt', 'dll32.obj') + ',' + obj + ',' + pcm,
+                                  'name', dll, 'file', os.path.join(self.out, 'rt', 'dll32.obj') + ',' + obj + ',' + pcm + ',' + mix,
                                   'library', lib])
         built.append(dll)
         return built
@@ -349,11 +370,14 @@ class W32:
         self.run('rt16-dll16', [self.nasm, '-f', 'obj', os.path.join('rt', 'rtstart16dll.asm'),
                                 '-o', startup])
         objects = [startup]
-        for stem in ('wdmwav16', 'wavepcm'):
+        for stem in ('wdmwav16', 'wavepcm', 'wkmix'):
             obj = os.path.join(self.out, stem + '-16.obj')
             self.cc16(stem + '-16', os.path.join('mmdrv', stem + '.c'), obj,
                       ['-bd', '-zu', '-3', '-i=include', '-wx', '-we'])
             objects.append(obj)
+        # wlink reads the .lnk, not the .def: a message entry missing from it
+        # is a whole service Windows never asks for.
+        check_win16_exports(os.path.join(self.src, 'mmdrv', 'wdmwav16'))
         output = os.path.join(self.out, 'WIN95')
         os.makedirs(output, exist_ok=True)
         driver = os.path.join(output, 'WDMWAV16.DRV')
@@ -381,7 +405,13 @@ class W32:
 
     def all(self):
         """Every program, in the order of the whole build."""
-        return self.programs() + self.win16() + self.gui()
+        return self.programs() + self.win16() + self.gui() + [self.dos()]
+
+    def dos(self):
+        """WKFPDOS.COM, the DOS program of design record 0184's reading."""
+        com = os.path.join(self.out, 'WKFPDOS.COM')
+        self.run('WKFPDOS', [self.nasm, '-f', 'bin', os.path.join('qa', 'wkfpdos.asm'), '-o', com])
+        return com
 
     def ke2call(self):
         runtime = self.runtime()

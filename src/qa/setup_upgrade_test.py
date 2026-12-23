@@ -26,12 +26,35 @@ INSTALLER = SRC / "installer"
 PROGRAMS = {leaf: (f"new {leaf}\n" * 11).encode("ascii")
             for leaf in ("HOSTCTL.EXE", "INFCONV.EXE", "INFCONVC.EXE", "INFO.EXE")}
 UNINSTALLER = "UNINST.EXE"
+# The driver files (and the programs beside them) an upgrade replaces, by the
+# file's place in the kit, and the two of them HOSTCTL puts in the system's
+# folder as well. NT 4.0's WINWDM.SYS comes in four levels.
+DRIVERS = {
+    "WINNT4": ("HOST/WDMHOST.SYS", "HOST/STREAM.SYS", "HOST/WAVETEST.EXE", "HOST/WDMWAVE.DLL", "NTSVC.EXE"),
+    "WIN95": ("KS.SYS", "STREAM.SYS", "PORTCLS.SYS", "AUDIO/WDMWAV16.DRV"),
+    "WIN98": (),
+}
+CLASS_DRIVERS = DRIVERS["WIN95"][:3]     # Those Windows 95 swaps at its next start.
+WINMM_COPY = DRIVERS["WIN95"][3]
+WINMM95 = r"Software\WdmKit\Winmm95"
+SYSTEM_DRIVERS = ("WDMHOST.SYS", "STREAM.SYS")
+BASE_DRIVER = "WINWDM.SYS"
 RECEIPT = "DESKTOP.VER"
-OLD_RECEIPT = b"1.5\r\nplaced\r\n1\r\nW=1.00\r\nP=pending\r\nP=placed\r\nW=1.10\r\n"
-NEW_RECEIPT = b"1.6\r\nplaced\r\n1\r\nW=1.10\r\n"
+# The public kits this Setup upgrades (record 0177, section 3), and its own version.
+NEW_VERSION = re.search(r'(?m)^!define KIT_VERSION "([0-9.]+)"', (INSTALLER / "kit_version.nsh").read_text(encoding="ascii"))[1]
+RELEASES = tuple(version for version in ("1.5", "1.6") if version != NEW_VERSION)
+RECEIPT_ROWS = b"\r\nplaced\r\n1\r\nW=1.00\r\nP=pending\r\nP=placed\r\nW=1.10\r\n"
+NEW_RECEIPT = NEW_VERSION.encode("ascii") + b"\r\nplaced\r\n1\r\nW=1.10\r\n"
 VXD_NAMES = ("WINWDM.386", "WINWDMB.386")
 LEVELS = ("100", "105", "110", "120")
 NEW_VXDS = {level: (f"new Windows 95 image {level}\n" * 21).encode("ascii") for level in LEVELS}
+NEW_BASE = {level: (f"new NT base driver {level}\n" * 17).encode("ascii") for level in LEVELS}
+
+
+def new_driver(leaf):
+    return (f"new driver {Path(leaf).name}\n" * 13).encode("ascii")
+
+
 ARP = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit"
 VXD = r"System\CurrentControlSet\Services\VxD\WDMKIT"
 KITKEY = r"System\CurrentControlSet\Services\WdmKit"
@@ -46,6 +69,7 @@ VXD_REMOVED = 10
 VXD_POINTS = (VXD_REMOVED, STAGED, STAGE_FLUSHED, STAGE_COMPARED, *range(13, 17))
 VXD_COMMIT = 14
 PREFLIGHT, COMPONENTS = 17, 18
+QUEUED = 19
 RECEIPT_WRITTEN, RECEIPT_FLUSHED, VERSION_READY, VERSION_WRITTEN, VERSION_FLUSHED = range(20, 25)
 
 PROGRAM = r'''Unicode false
@@ -62,9 +86,11 @@ SilentInstall silent
 !include "setup_level_data.nsh"
 !include "kit_version.nsh"
 !define L95
+!define LNT4
 !define UPGRADE_TEST_STOP
 !define UPGRADE_HROOT_HANDLE 0x80000001
 !define UPGRADE95_HROOT HKCU
+!define UPGRADE_HROOT HKCU
 !define UPGRADE_PREFIX "@PREFIX@$TestId\"
 !define UPGRADE_WINDOWS "$EXEDIR"
 !define UPGRADE_SYSTEM "$EXEDIR\System"
@@ -73,7 +99,12 @@ SilentInstall silent
 !define KITKEY "@PREFIX@$TestId\@KITKEY@"
 !define WDMREPORTKEY "@PREFIX@$TestId\System\Wdm"
 !define W120VXD "@PREFIX@$TestId\System\Wkw120"
+!define W120SIDE "$EXEDIR\WINWDM\WKW120S.VXD"
 !define VXD "@VXD@"
+!define WINMM95 "@PREFIX@$TestId\@WINMM95@"
+!define WINMM95_DRIVER "WDMWAV16.DRV"
+!define WINMM95_OLD "WKWAVOLD.DRV"
+!define WINMM95_PRESENTATIONS "${WINMM95}\Presentations"
 !define KIT_DISPLAY_NAME "RDC WinWDM"
 !define DESKTOP_RECEIPT "DESKTOP.VER"
 @VARS@
@@ -127,6 +158,12 @@ Section "-Upgrade files"
 @BASE@
   Call RefreshDesktopTools
   IfErrors maintenance_failed
+  Call RefreshKitDrivers
+  IfErrors maintenance_failed
+  ${If} ${RebootFlag}
+    FileOpen $0 "$EXEDIR\restart.txt" w
+    FileClose $0
+  ${EndIf}
   Return
   maintenance_failed:
     Call MaintenanceFailed
@@ -181,7 +218,8 @@ def isolated(source):
             .replace("${VXD}", "${UPGRADE95_KEY}")
             .replace("${IsWinNT4}", '$LevelSystem == "WINNT4"')
             .replace("${IsNT}", "$UpgradeTest9x != 1")
-            .replace("../build/", "payload\\").replace("payload\\NT3/", "payload\\NT3\\"))
+            .replace("../build/", "payload\\").replace("payload\\NT3/", "payload\\NT3\\")
+            .replace("payload\\WIN95/", "payload\\WIN95\\"))
 
 
 def removal_source(desktop, upgrade):
@@ -193,6 +231,10 @@ def removal_source(desktop, upgrade):
         assert f'"$INSTDIR\\{Path(leaf).stem}"' in macro(upgrade, "RemoveUpgradeStages"), leaf
     assert '!insertmacro RemoveUpgradeStages "/REBOOTOK"' in uninstall
     assert r'!insertmacro RemoveUpgradePair "/REBOOTOK" "$INSTDIR\HOST\HOSTCTL"' in uninstall
+    for leaf in DRIVERS["WINNT4"][:4]:
+        stem = Path(leaf).stem
+        assert f'"$INSTDIR\\HOST\\{stem}"' in macro(upgrade, "RemoveHostStages"), leaf
+    assert r'!insertmacro RemoveUpgradePair "" "$INSTDIR\AUDIO\WDMWAV16"' in uninstall
     for suffix in ("N16", "O15"):
         assert f'Delete ${{switches}} "${{stem}}.{suffix}"' in macro(upgrade, "RemoveUpgradePair")
     print("setup_upgrade_test: removal source checks passed")
@@ -201,12 +243,25 @@ def removal_source(desktop, upgrade):
 def prepare_sources(desktop):
     macros = "".join(macro(desktop, name) for name in (
         "KitQueryDWORD", "KitQueryStr", "KitReadValue", "ReadInstalledLevel",
-        "FlushSetupPath", "FlushSetupVolume", "FlushSetupKey", "CheckSetupValue9x",
+        "FlushSetupPath", "FlushSetupHandle", "FlushSetupVolume", "FlushHiveVolume", "FlushSetupKey",
+        "CheckSetupValue9x",
         "MatchWdm95Ceiling"))
+    # A volume opens for an administrator only: the flush is taken as made, and
+    # failed by the fault of that name.
+    volume = macro(desktop, "FlushSetupVolume")
+    macros = replace_one(macros, volume, "!macro FlushSetupVolume path failure\n"
+                         "  !insertmacro UpgradeFault volume ${failure}\n!macroend\n")
     functions = "".join(function(desktop, name) for name in (
         "ReadMaintenance", "ReadInstallRecordState", "ReadDesktopReceipt", "SameFiles", "SameFilesByByte",
-        "AppendSetupLog", "MaintenanceFailed", "RefreshDesktopTools",
-        "CheckWdm95Choice", "ReadWdm95Ceiling", "CheckRegistry9x", "Recover98Supplement"))
+        "AppendSetupLog", "un.AppendSetupLog", "MaintenanceFailed", "RefreshDesktopTools", "RefreshKitDrivers",
+        "CheckWdm95Choice", "ReadWdm95Ceiling", "CheckRegistry9x", "Recover98Supplement",
+        "Supplement98Current", "Supplement98First", "Supplement98Step"))
+    winmm95 = (INSTALLER / "winmm95.nsh").read_text(encoding="ascii")
+    functions += macro(winmm95, "Winmm95Same") + '!insertmacro Winmm95Same ""\n'
+    functions += macro(winmm95, "Winmm95Stamp") + '!insertmacro Winmm95Stamp ""\n'
+    functions += macro(winmm95, "Winmm95Retire") + '!insertmacro Winmm95Retire ""\n'
+    functions += function(winmm95, "Winmm95Withdraw")
+    functions += function(winmm95, "Winmm95Refresh") + function(winmm95, "Winmm95Rollback")
     flush = macro(desktop, "RegistryFlushFunction").replace(
         '!insertmacro FlushSetupKey "', '!insertmacro FlushSetupKey "${UPGRADE_PREFIX}')
     functions += flush + '!insertmacro RegistryFlushFunction ""\n'
@@ -242,6 +297,8 @@ def prepare_sources(desktop):
     base = replace_one(base, '    Call PreflightUpgrade\n',
                        '    Call PreflightUpgrade\n' + point(PREFLIGHT))
     vxd_line, = re.findall(r'^  !insertmacro Upgrade95Function .+$', desktop, re.M)
+    base_line, = re.findall(r'^!insertmacro RefreshBaseDriverFunction .+$', desktop, re.M)
+    vxd_line += "\n" + base_line
     return macros, functions, version, base, vxd_line
 
 
@@ -253,14 +310,15 @@ def compile_program(makensis, scratch, exe, upgrade, upgrade95, extracted):
     macros, functions, version, base, vxd_line = map(isolated, extracted)
     program = PROGRAM
     for name, data in (
-            ("EXE", exe), ("PREFIX", KEY_PREFIX), ("ARP", ARP), ("KITKEY", KITKEY), ("VXD", VXD),
+            ("EXE", exe), ("PREFIX", KEY_PREFIX), ("ARP", ARP), ("KITKEY", KITKEY), ("VXD", VXD), ("WINMM95", WINMM95),
             ("MACROS", macros), ("FUNCTIONS", functions), ("VERSION", version),
             ("BASE", base), ("VXD_FUNCTION", vxd_line)):
         program = program.replace("@" + name + "@", data)
+    assert (upgrade + upgrade95).count("$SYSDIR") == 1, "the upgrade scripts name the system folder as UPGRADE_SYSTEM"
     code = re.sub(r"(?m);[^\n]*", "", program)
     variables = set(re.findall(r"\$([A-Za-z]\w+)\b(?!\$\{)", code))
     declared = set(re.findall(r"(?m)^\s*Var (\w+)$", upgrade + upgrade95))
-    variables -= declared | {"EXEDIR", "INSTDIR", "TEMP", *("R" + str(i) for i in range(10))}
+    variables -= declared | {"EXEDIR", "INSTDIR", "TEMP", "PLUGINSDIR", *("R" + str(i) for i in range(10))}
     program = program.replace("@VARS@", "\n".join("Var " + name for name in sorted(variables)))
     write_text(scratch / "setup_upgrade.nsh", upgrade)
     write_text(scratch / "setup_upgrade95.nsh", upgrade95)
@@ -270,30 +328,75 @@ def compile_program(makensis, scratch, exe, upgrade, upgrade95, extracted):
                    creationflags=subprocess.CREATE_NO_WINDOW)
 
 
+OLD_SETUPS = {version: SRC.parent / "releases" / ("rdc-winwdm-" + version) / "95" / "SETUP.EXE" for version in RELEASES}
+OLD_NT4_SETUPS = {version: SRC.parent / "releases" / ("rdc-winwdm-" + version) / "nt3-4" / "nt4" / "SETUP.EXE"
+                  for version in RELEASES}
+
+
+def extractor_path():
+    return shutil.which("7z") or shutil.which("7zz")
+
+
+def need(missing, what):
+    """Name every missing input at once, before any work."""
+    if missing:
+        raise SystemExit("setup_upgrade_test: missing for %s: %s" % (what, ", ".join(missing)))
+
+
+def check_build_inputs():
+    files = [*OLD_SETUPS.values(), *OLD_NT4_SETUPS.values(), *(INSTALLER / leaf for leaf in (
+        "desktop.nsi", "setup_upgrade.nsh", "setup_upgrade95.nsh", "setup_level_data.nsh", "kit_version.nsh",
+        "setup_sha256.nsh", "winmm95.nsh"))]
+    need([str(path) for path in files if not path.is_file()] +
+         ([] if extractor_path() else ["7z or 7zz on PATH (extracts the public Windows 95 VxDs)"]), "--build")
+
+
+def check_run_inputs(bundle):
+    files = [*(bundle / "old" / version / f"W{level}.{kind}" for version in RELEASES for level in LEVELS for kind in ("386", "SYS")),
+             *(bundle / name for name in (SUITE, *MUTANTS))]
+    need([str(path) for path in files if not path.is_file()], "--run (made by --build)")
+
+
 def old_vxds(scratch, upgrade95):
-    extractor = shutil.which("7z") or shutil.which("7zz")
-    if extractor is None:
-        raise ValueError("7z is required to extract the four public 1.5 VxDs")
-    setup = SRC.parent / "releases" / "rdc-winwdm-1.5" / "95" / "SETUP.EXE"
-    output = scratch / "old"
-    subprocess.run([extractor, "e", "-y", "-o" + str(output), str(setup),
-                    *(f"-ir!W{level}.386" for level in LEVELS)],
-                   cwd=scratch, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                   creationflags=subprocess.CREATE_NO_WINDOW)
-    # Setup knows a 1.5 image by its size and its three level bytes.
-    size, *places = (int(re.search(r"(?m)^!define UPGRADE95_" + name + r"_15 (\d+)$", upgrade95)[1])
-                     for name in ("SIZE", "LEVEL1", "LEVEL2", "LEVEL3"))
-    images = [(output / f"W{level}.386").read_bytes() for level in LEVELS]
-    for level, data in zip(LEVELS, images):
-        values = " ".join(str(data[place]) for place in places)
-        if len(data) != size or f'== "{values}"\n      StrCpy $5 W{level}\n' not in upgrade95:
-            raise ValueError(f"public W{level}.386 disagrees with Setup's level bytes")
-        other = bytearray(images[0])
-        for place in places:
-            other[place] = data[place]
-        if other != data:
-            raise ValueError(f"public W{level}.386 differs in more than the level bytes")
-    return output
+    extractor = extractor_path()
+    for version, setup in OLD_SETUPS.items():
+        output = scratch / "old" / version
+        subprocess.run([extractor, "e", "-y", "-o" + str(output), str(setup),
+                        *(f"-ir!W{level}.386" for level in LEVELS)],
+                       cwd=scratch, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+        # Setup knows a released image by its size and its three level bytes.
+        release = version.replace(".", "")
+        size, *places = (int(re.search(rf"(?m)^!define UPGRADE95_{name}_{release} (\d+)$", upgrade95)[1])
+                         for name in ("SIZE", "LEVEL1", "LEVEL2", "LEVEL3"))
+        images = [(output / f"W{level}.386").read_bytes() for level in LEVELS]
+        values = " ".join('"' + " ".join(str(data[place]) for place in places) + '"' for data in images)
+        if f"  !insertmacro Upgrade95Level {release} {values}\n" not in upgrade95:
+            raise ValueError(f"the public {version} VxDs disagree with Setup's level bytes")
+        for level, data in zip(LEVELS, images):
+            other = bytearray(images[0])
+            for place in places:
+                other[place] = data[place]
+            if len(data) != size or other != data:
+                raise ValueError(f"public {version} W{level}.386 differs in more than the level bytes")
+    return scratch / "old"
+
+
+def old_base_drivers(scratch, upgrade):
+    """NT 4.0's WINWDM.SYS of each release: one size, the level in two bytes."""
+    size, *places = (int(re.search(rf"(?m)^!define UPGRADENT_{name} (\d+)$", upgrade)[1])
+                     for name in ("SIZE", "LEVEL1", "LEVEL2"))
+    for version, setup in OLD_NT4_SETUPS.items():
+        output = scratch / "old" / version
+        subprocess.run([extractor_path(), "e", "-y", "-o" + str(output), str(setup),
+                        *(f"-ir!W{level}.SYS" for level in LEVELS)],
+                       cwd=scratch, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+        for level in LEVELS:
+            data = (output / f"W{level}.SYS").read_bytes()
+            values = " ".join(str(data[place]) for place in places)
+            if len(data) != size or f'"$1 $2" == "{values}"\n      StrCpy $5 W{level}\n' not in upgrade:
+                raise ValueError(f"the public {version} W{level}.SYS disagrees with Setup's level bytes")
 
 
 def prepare_payload(scratch):
@@ -303,6 +406,13 @@ def prepare_payload(scratch):
         (payload / ("NT3" if leaf == "INFO.EXE" else ".") / leaf).write_bytes(data)
     for level, data in NEW_VXDS.items():
         (payload / f"W{level}.386").write_bytes(data)
+    for level, data in NEW_BASE.items():
+        (payload / "NT3" / f"W{level}.SYS").write_bytes(data)
+    (payload / "WIN95").mkdir()
+    for leaf in {leaf for leaves in DRIVERS.values() for leaf in leaves}:
+        name = Path(leaf).name
+        folder = "WIN95" if name in ("PORTCLS.SYS", "KS.SYS", "WDMWAV16.DRV") else "NT3" if name == "NTSVC.EXE" else "."
+        (payload / folder / name).write_bytes(new_driver(leaf))
 
 
 def compile_bundle(makensis, scratch, bundle):
@@ -312,23 +422,25 @@ def compile_bundle(makensis, scratch, bundle):
     removal_source(desktop, upgrade)
     extracted = prepare_sources(desktop)
     old = old_vxds(scratch, upgrade95)
+    old_base_drivers(scratch, upgrade)
     prepare_payload(scratch)
     compile_program(makensis, scratch, SUITE, upgrade, upgrade95, extracted)
     for exe, parts in mutations(upgrade, upgrade95, extracted):
         compile_program(makensis, scratch, exe, *parts)
     if bundle is not None:
-        (bundle / "old").mkdir(parents=True, exist_ok=True)
-        for level in LEVELS:
-            shutil.copyfile(old / f"W{level}.386", bundle / "old" / f"W{level}.386")
+        for version in RELEASES:
+            (bundle / "old" / version).mkdir(parents=True, exist_ok=True)
+            for name in (f"W{level}.{kind}" for level in LEVELS for kind in ("386", "SYS")):
+                shutil.copyfile(old / version / name, bundle / "old" / version / name)
         for name in (SUITE, *MUTANTS):
             shutil.copyfile(scratch / name, bundle / name)
         shutil.copyfile(__file__, bundle / Path(__file__).name)
-    print(f"setup_upgrade_test: compiled {1 + len(MUTANTS)} programs; verified 4 public VxDs")
+    print(f"setup_upgrade_test: compiled {1 + len(MUTANTS)} programs; verified {8 * len(RELEASES)} public drivers")
 
 
 
 class Rig:
-    def __init__(self, scratch, bundle):
+    def __init__(self, scratch, bundle, version):
         import winreg
 
         self.reg = winreg
@@ -336,7 +448,10 @@ class Rig:
         self.kit = scratch / "WINWDM"
         self.ident = secrets.token_hex(8)
         self.base = KEY_PREFIX + self.ident
-        self.old_vxds = {level: (bundle / "old" / f"W{level}.386").read_bytes() for level in LEVELS}
+        self.old_version = version
+        self.old_receipt = version.encode("ascii") + RECEIPT_ROWS
+        self.old_vxds = {level: (bundle / "old" / version / f"W{level}.386").read_bytes() for level in LEVELS}
+        self.old_base = {level: (bundle / "old" / version / f"W{level}.SYS").read_bytes() for level in LEVELS}
         self.env = dict(os.environ, TEMP=str(scratch), TMP=str(scratch))
         for name in (SUITE, *MUTANTS):
             shutil.copyfile(bundle / name, scratch / name)
@@ -386,11 +501,13 @@ class Rig:
             shutil.rmtree(self.kit)
         self.kit.mkdir()
         (self.scratch / "SYSTEM.INI").unlink(missing_ok=True)
+        (self.scratch / "WININIT.INI").unlink(missing_ok=True)
         self.system = system
         self.active = active if system == "WIN95" else None
         self.inactive = next(name for name in VXD_NAMES if name != active)
         self.level = level
-        fields = {"DisplayName": "RDC WinWDM", "DisplayVersion": "1.5",
+        self.expected_system = {leaf: new_driver(leaf) for leaf in SYSTEM_DRIVERS}
+        fields = {"DisplayName": "RDC WinWDM", "DisplayVersion": self.old_version,
                   "InstallLocation": str(self.kit),
                   "UninstallString": f'"{self.kit / UNINSTALLER}"'}
         for name, data in fields.items():
@@ -403,9 +520,19 @@ class Rig:
         }
         if system == "WINNT4":
             self.old_programs["HOST/HOSTCTL.EXE"] = self.old_programs["HOSTCTL.EXE"]
+            self.old_programs[BASE_DRIVER] = self.old_base[level]
+        for leaf in DRIVERS[system]:
+            self.old_programs[leaf] = f"old driver {Path(leaf).name}".encode("ascii")
+        folder = self.scratch / "System"
+        if folder.exists():
+            shutil.rmtree(folder)
+        if system == "WINNT4":
+            (folder / "drivers").mkdir(parents=True)
+            for leaf in SYSTEM_DRIVERS:
+                (folder / "drivers" / leaf).write_bytes(new_driver(leaf) if new else self.old_programs["HOST/" + leaf])
         for leaf, data in (self.new_programs() if new else self.old_programs).items():
             self.put(leaf, data)
-        self.put(RECEIPT, OLD_RECEIPT)
+        self.put(RECEIPT, self.old_receipt)
         if self.active is not None:
             self.old_vxd = self.old_vxds[level]
             self.put(self.active, self.old_vxd)
@@ -414,11 +541,29 @@ class Rig:
             # A conflicting recorded level makes it possible to detect a missed hash.
             self.recorded_level("100" if level == "120" else "120")
 
+    def system_drivers(self):
+        """The two files in the system's DRIVERS folder, by name."""
+        folder = self.scratch / "System" / "drivers"
+        return {path.name: path.read_bytes() for path in sorted(folder.iterdir())} if folder.is_dir() else {}
+
+    def queue(self):
+        """WININIT.INI's [rename] lines, in their order: (to, from)."""
+        ini = self.scratch / "WININIT.INI"
+        lines = ini.read_text(encoding="mbcs").splitlines() if ini.exists() else []
+        return [tuple(line.split("=", 1)) for line in lines if "=" in line]
+
+    def start_windows(self):
+        """Windows 95 starts: it carries the lines out before the VxD loads."""
+        for to, source in self.queue():
+            assert Path(source).exists(), (to, source)
+            Path(source).replace(to)
+        (self.scratch / "WININIT.INI").unlink(missing_ok=True)
+
     def recorded_level(self, level):
         (self.scratch / "SYSTEM.INI").write_bytes(f"[WINWDM]\r\nWdmMaxLevel={level[0]}.{level[1:]}\r\n".encode("ascii"))
 
-    def invoke(self, *, exe=SUITE, point=None, leaf="", fault="", code=0, mode="1.5"):
-        for name in ("mode.txt", LOG):
+    def invoke(self, *, exe=SUITE, point=None, leaf="", fault="", code=0, mode=None):
+        for name in ("mode.txt", "restart.txt", LOG):
             (self.scratch / name).unlink(missing_ok=True)
         args = [str(self.scratch / exe), "/S", "/ID=" + self.ident, "/OS=" + self.system]
         if point is not None:
@@ -433,7 +578,7 @@ class Rig:
         context = (exe, self.system, point, leaf, fault)
         assert result.returncode == code, (context, result.returncode, code, self.log())
         out = (self.scratch / "mode.txt").read_text(encoding="ascii").split("|")
-        assert len(out) == 3 and out[0] == mode, (context, out, mode)
+        assert len(out) == 3 and out[0] == (self.old_version if mode is None else mode), (context, out, mode)
         return out[1:]
 
     def log(self):
@@ -468,6 +613,8 @@ class Rig:
         files = {**PROGRAMS, UNINSTALLER: self.uninstaller}
         if self.system == "WINNT4":
             files["HOST/HOSTCTL.EXE"] = PROGRAMS["HOSTCTL.EXE"]
+            files[BASE_DRIVER] = NEW_BASE[self.level]
+        files.update((leaf, new_driver(leaf)) for leaf in DRIVERS[self.system])
         return files
 
     def display_version(self):
@@ -493,22 +640,41 @@ class Rig:
         if leaf != UNINSTALLER:
             assert self.bytes(UNINSTALLER) == self.uninstaller, "uninstaller must be published first"
 
-    def completed(self, receipt=NEW_RECEIPT, version="1.6"):
+    def completed(self, receipt=NEW_RECEIPT, version=NEW_VERSION):
+        """The finished kit, once Windows has started."""
+        self.start_windows()
         assert self.display_version() == version, (self.system, self.display_version(), version)
         expected = {**self.new_programs(), RECEIPT: receipt}
         if self.system == "WINNT4":
             expected["HOST"] = None
+            if self.system_drivers() or self.expected_system:
+                assert self.system_drivers() == self.expected_system, "the system's drivers differ from the expected ones"
         if self.active is not None:
+            expected["AUDIO"] = None
             expected[self.active] = self.old_vxd
             expected[self.inactive] = NEW_VXDS[self.level]
             assert self.registered_image() == (self.inactive, NEW_VXDS[self.level])
-        assert self.snapshot() == expected, "finished kit differs from the expected tree"
+        found = self.snapshot()
+        assert found == expected, ("finished kit differs", self.system, sorted(
+            name for name in found.keys() | expected.keys() if found.get(name, 0) != expected.get(name, 0)))
 
     def complete_and_repeat(self, receipt=NEW_RECEIPT):
+        # After a cut Windows has started again.
+        self.start_windows()
         self.invoke()
+        if self.system == "WIN95":
+            # Until the next start the running VxD keeps its class drivers.
+            for leaf in CLASS_DRIVERS:
+                live, staged = self.bytes(leaf), self.bytes(staged_name(leaf, "N16"))
+                assert (live, staged) in ((self.old_programs[leaf], new_driver(leaf)), (new_driver(leaf), None)), leaf
+            self.invoke(mode="")
+            self.start_windows()
         self.completed(receipt)
         files, registry = self.snapshot(times=True), self.registry()
+        restart = self.scratch / "restart.txt"
+        assert self.system == "WIN95" or restart.exists() == (self.system != "WIN98"), (self.system, "restart")
         self.invoke(mode="")
+        assert not restart.exists(), "maintenance that changed nothing asks for a restart"
         assert self.snapshot(times=True) == files, "maintenance changed the files or their times"
         assert self.registry() == registry, "maintenance changed the registry"
 
@@ -543,16 +709,15 @@ def locked(path):
 def program_cuts(rig):
     for system in ("WINNT4", "WIN98"):
         move = NT_MOVE if system == "WINNT4" else RENAME_GAP
-        files = (*PROGRAMS, UNINSTALLER)
-        if system == "WINNT4":
-            files += ("HOST/HOSTCTL.EXE",)
+        rig.reset(system)
+        files = tuple(rig.new_programs())
         for leaf in files:
             for stop in (STAGED, STAGE_FLUSHED, STAGE_COMPARED, move, PUBLISHED, HELD_REMOVED):
                 rig.reset(system)
                 rig.invoke(point=stop, leaf=leaf)
                 rig.whole_programs(stop, leaf)
-                assert rig.bytes(RECEIPT) == OLD_RECEIPT
-                assert rig.display_version() == "1.5"
+                assert rig.bytes(RECEIPT) == rig.old_receipt
+                assert rig.display_version() == rig.old_version
                 rig.complete_and_repeat()
         if system == "WINNT4":
             for stop in (NT_RETRY_MOVED, NT_RETRY_FLUSHED):
@@ -560,14 +725,50 @@ def program_cuts(rig):
                 rig.invoke(point=stop, leaf="HOSTCTL.EXE", fault="nt-fallback")
                 rig.whole_programs(stop, "HOSTCTL.EXE")
                 assert rig.bytes("HOSTCTL.EXE") == PROGRAMS["HOSTCTL.EXE"]
-                assert rig.display_version() == "1.5"
+                assert rig.display_version() == rig.old_version
                 rig.complete_and_repeat()
     print("setup_upgrade_test: NT move, retry and 9x program cuts passed")
 
 
+def winmm_copies(rig):
+    """The kit's copies of the WinMM drivers are the new kit's after an
+    upgrade. One that was on is withdrawn before the VxD is switched; this
+    program has none of Setup's steps that turn the new one on (record 0181,
+    section 14), so it stays off, with the earlier file and its owner."""
+    system = rig.scratch / "System" / "WDMWAV16.DRV"
+    dword = 4
+    for values, placed, after, left in (
+            ({}, False, {}, False),                                     # Never turned on.
+            ({"Owned": 1, "Enabled": 1}, True, {"Owned": 1}, True),
+            ({"Owned": 1, "Refresh": 1}, True, {"Owned": 1}, True),     # A run cut after that, with an earlier run's mark.
+            ({"Staged": 1}, True, {}, False),                           # A cut /Winmm95Test run.
+            ({"Enabled": 0}, False, {"Enabled": 0}, False)):            # Turned off by the user.
+        for stop in (None, STAGED, RENAME_GAP, PUBLISHED):
+            rig.reset("WIN95")
+            system.parent.mkdir(exist_ok=True)
+            old = rig.old_programs[WINMM_COPY]
+            if placed:
+                system.write_bytes(old)
+            for name, value in values.items():
+                rig.set(WINMM95, name, value, dword)
+            if stop is not None:
+                rig.invoke(point=stop, leaf=WINMM_COPY)
+                assert rig.display_version() == rig.old_version
+            rig.complete_and_repeat()
+            found = {name: rig.value(WINMM95, name) for name in ("Owned", "Enabled", "Refresh", "Staged", "Backup")}
+            assert {name: value for name, value in found.items() if value is not None} == after, (values, stop, found)
+            assert system.exists() == left and (not left or system.read_bytes() == old), (values, stop)
+    for stop in (STAGED, PUBLISHED):
+        rig.reset("WINNT4")
+        rig.invoke(point=stop, leaf="HOST/WDMWAVE.DLL")
+        rig.whole_programs(stop, "HOST/WDMWAVE.DLL")
+        rig.complete_and_repeat()
+    print("setup_upgrade_test: the kit's copies of the WinMM drivers passed")
+
+
 def receipt_cuts(rig):
     for stage in (False, True):
-        leaf, full = ("DESKTOP.N16", NEW_RECEIPT) if stage else (RECEIPT, OLD_RECEIPT)
+        leaf, full = ("DESKTOP.N16", NEW_RECEIPT) if stage else (RECEIPT, rig.old_receipt)
         for length in range(len(full) + 1):
             rig.reset(new=True)
             prefix = full[:length]
@@ -588,7 +789,7 @@ def receipt_cuts(rig):
         rig.complete_and_repeat()
     rig.reset(new=True)
     (rig.kit / RECEIPT).unlink()
-    rig.complete_and_repeat(b"1.6\r\nplaced\r\n\r\n")
+    rig.complete_and_repeat(NEW_VERSION.encode("ascii") + b"\r\nplaced\r\n\r\n")
     print("setup_upgrade_test: every byte of the live and staged receipt and the rename gap passed")
 
 
@@ -605,7 +806,7 @@ def vxd_cuts(rig):
             inactive = rig.bytes(rig.inactive)
             assert inactive == (None if stop == VXD_REMOVED else NEW_VXDS[rig.level]), (active, stop)
             assert rig.bytes(UNINSTALLER) == rig.uninstaller
-            assert rig.display_version() == "1.5"
+            assert rig.display_version() == rig.old_version
             rig.complete_and_repeat()
         for level in LEVELS:
             rig.reset("WIN95", active, level)
@@ -624,24 +825,25 @@ def display_version_last(rig):
     for system in ("WIN95", "WIN98"):
         rig.reset(system)
         rig.invoke(point=PREFLIGHT)
-        assert rig.display_version() == "1.5"
+        assert rig.display_version() == rig.old_version
         rig.complete_and_repeat()
         for stop in (COMPONENTS, RECEIPT_WRITTEN, RECEIPT_FLUSHED, RENAME_GAP, PUBLISHED,
                      HELD_REMOVED, VERSION_READY, VERSION_WRITTEN, VERSION_FLUSHED):
             rig.reset(system)
             rig.invoke(point=stop, leaf="" if stop == COMPONENTS else RECEIPT)
+            rig.start_windows()
             for name, data in rig.new_programs().items():
                 assert rig.bytes(name) == data, (system, stop, name)
             if system == "WIN95":
                 assert rig.registered_image() == (rig.inactive, NEW_VXDS[rig.level])
             if stop == RENAME_GAP:
                 assert rig.bytes(RECEIPT) is None
-                assert rig.bytes("DESKTOP.O15") == OLD_RECEIPT
+                assert rig.bytes("DESKTOP.O15") == rig.old_receipt
                 assert rig.bytes("DESKTOP.N16") == NEW_RECEIPT
             if stop >= VERSION_READY:
-                rig.completed(version="1.5" if stop == VERSION_READY else "1.6")
+                rig.completed(version=rig.old_version if stop == VERSION_READY else NEW_VERSION)
             if stop < VERSION_WRITTEN:
-                assert rig.display_version() == "1.5", (system, stop)
+                assert rig.display_version() == rig.old_version, (system, stop)
                 rig.complete_and_repeat()
             else:
                 files, registry = rig.snapshot(times=True), rig.registry()
@@ -651,10 +853,187 @@ def display_version_last(rig):
                       "durability"):
             rig.reset(system)
             rig.invoke(leaf=RECEIPT, fault=fault, code=2)
-            assert rig.display_version() == "1.5", (system, fault)
-            assert rig.bytes(RECEIPT) == (NEW_RECEIPT if fault.startswith(("version", "durability")) else OLD_RECEIPT)
+            assert rig.display_version() == rig.old_version, (system, fault)
+            assert rig.bytes(RECEIPT) == (NEW_RECEIPT if fault.startswith(("version", "durability")) else rig.old_receipt)
             rig.complete_and_repeat()
     print("setup_upgrade_test: DisplayVersion is last on Windows 95 and 98")
+
+
+def unfinished_earlier_upgrade(rig):
+    """An upgrade between two earlier kits that never finished: the version is
+    the older one's, the receipt and the files the newer one's."""
+    if len(RELEASES) < 2:
+        return
+    newer = RELEASES[1]
+    for system, active in (("WIN95", VXD_NAMES[0]), ("WIN95", VXD_NAMES[1]), ("WIN98", VXD_NAMES[0]), ("WINNT4", VXD_NAMES[0])):
+        rig.reset(system, active=active)
+        rig.set(ARP, "DisplayVersion", RELEASES[0])
+        rig.put(RECEIPT, newer.encode("ascii") + RECEIPT_ROWS)
+        # Half of its programs are the newer kit's already.
+        for leaf in list(PROGRAMS)[:2]:
+            rig.put(leaf, b"the newer kit's " + leaf.encode("ascii"))
+        rig.invoke(mode=RELEASES[0])
+        rig.completed()
+    print("setup_upgrade_test: an unfinished upgrade between two earlier kits passed")
+
+
+def driver_cuts(rig):
+    """The driver files: NT 4.0's levels, the two in the system's folder with
+    and without Setup's mark, and the cuts and failures of each."""
+    for level in LEVELS:
+        rig.reset("WINNT4", level=level)
+        rig.complete_and_repeat()
+    for stop in (STAGED, STAGE_FLUSHED, STAGE_COMPARED, NT_MOVE, PUBLISHED, HELD_REMOVED):
+        for leaf in SYSTEM_DRIVERS:
+            rig.reset("WINNT4")
+            rig.invoke(point=stop, leaf="System/drivers/" + leaf)
+            data = rig.system_drivers()[leaf]
+            old = rig.old_programs["HOST/" + leaf]
+            assert data == (old if stop < PUBLISHED and stop != HELD_REMOVED else new_driver(leaf)), (stop, leaf)
+            assert rig.bytes("HOST/" + leaf) == old, "the kit's old copy must outlive the system's"
+            assert rig.display_version() == rig.old_version
+            rig.complete_and_repeat()
+    for leaf in CLASS_DRIVERS:
+        for stop in (STAGED, STAGE_FLUSHED, STAGE_COMPARED, QUEUED):
+            rig.reset("WIN95")
+            rig.invoke(point=stop, leaf=leaf)
+            assert rig.bytes(leaf) == rig.old_programs[leaf], "a class driver is there and whole at every cut"
+            assert bool(rig.queue()) == (stop == QUEUED or leaf != CLASS_DRIVERS[0]), (leaf, stop)
+            assert rig.registered_image()[0] == rig.inactive, "the VxD goes before its class drivers"
+            assert rig.display_version() == rig.old_version
+            if stop == QUEUED:
+                # Setup again with no start of Windows between (on 9x the
+                # preflight asks for that start first; this host is NT).
+                queued = rig.queue()
+                rig.invoke()
+                assert rig.queue()[:len(queued)] == queued and len(rig.queue()) == len(CLASS_DRIVERS)
+                rig.completed()
+                continue
+            rig.complete_and_repeat()
+        rig.reset("WIN95")
+        rig.invoke(leaf=leaf, fault="queue", code=2)
+        assert rig.bytes(leaf) == rig.old_programs[leaf] and rig.display_version() == rig.old_version
+        rig.complete_and_repeat()
+        rig.reset("WIN95")
+        (rig.kit / leaf).unlink()
+        rig.complete_and_repeat()
+    for leaf in SYSTEM_DRIVERS:
+        path = rig.scratch / "System" / "drivers" / leaf
+        rig.reset("WINNT4")
+        path.write_bytes(b"another's " + leaf.encode("ascii"))
+        rig.expected_system[leaf] = path.read_bytes()
+        rig.complete_and_repeat()
+        rig.reset("WINNT4")
+        path.unlink()
+        del rig.expected_system[leaf]
+        rig.complete_and_repeat()
+        rig.reset("WINNT4")
+        rig.invoke(leaf="System/drivers/" + leaf, fault="move", code=2)
+        assert path.read_bytes() == rig.old_programs["HOST/" + leaf] and rig.display_version() == rig.old_version
+        rig.complete_and_repeat()
+    # Setup's mark on the host service: an altered image is put right.
+    # The mark says nothing once the service names another file.
+    host = rig.scratch / "System" / "drivers" / "WDMHOST.SYS"
+    for image, ours in ((r"\SystemRoot\System32\drivers\WDMHOST.SYS", True), (r"\??\C:\OTHER\WDMHOST.SYS", False)):
+        rig.reset("WINNT4")
+        rig.set(ARP, "HostService", "1")
+        rig.set(r"System\Host", "ImagePath", image, rig.reg.REG_EXPAND_SZ)
+        host.write_bytes(b"altered")
+        if not ours:
+            rig.expected_system["WDMHOST.SYS"] = b"altered"
+        rig.complete_and_repeat(NEW_RECEIPT)
+    # A cut move lost the file: Setup's mark, or the staged copy, says whose it was.
+    for image, ours, mark in ((r"\SystemRoot\System32\drivers\WDMHOST.SYS", True, True),
+                              (r"\SystemRoot\System32\drivers\WDMHOST.SYS", True, False),
+                              (r"\??\C:\OTHER\WDMHOST.SYS", False, True)):
+        rig.reset("WINNT4")
+        if mark:
+            rig.set(ARP, "HostService", "1")
+        rig.set(r"System\Host", "ImagePath", image, rig.reg.REG_EXPAND_SZ)
+        host.unlink()
+        if not ours:
+            del rig.expected_system["WDMHOST.SYS"]
+        rig.complete_and_repeat(*((NEW_RECEIPT,) if mark else ()))
+    for leaf, stage in (("WDMHOST.SYS", "RDCWDMH.N16"), ("STREAM.SYS", "RDCSTRM.N16")):
+        for data in (new_driver(leaf), b"part"):
+            rig.reset("WINNT4")
+            host.with_name(leaf).unlink()
+            host.with_name(stage).write_bytes(data)
+            rig.complete_and_repeat()
+    # A host with Start 0: at every cut the service names a whole file, also
+    # when FAT lost the name in the move; the next run gives it its own back.
+    # The names are those NT finds a boot driver by.
+    image, side = (r"System32\drivers" + "\\" + name for name in ("WDMHOST.SYS", "RDCWDMH.SYS"))
+    copy = host.with_name("RDCWDMH.SYS")
+    for stop in (*range(1, 5), 6, 7, 31, 32, 33, 34):
+        for lost in (False, True):
+            rig.reset("WINNT4")
+            rig.set(r"System\Host", "ImagePath", image, rig.reg.REG_EXPAND_SZ)
+            rig.set(r"System\Host", "Start", 0, rig.reg.REG_DWORD)
+            rig.invoke(point=stop, leaf="System/drivers/WDMHOST.SYS")
+            named = rig.value(r"System\Host", "ImagePath")
+            assert named in (image, side) and (named == side) == (stop in (1, 2, 3, 4, 6, 7, 32, 33)), (stop, named)
+            data = (copy if named == side else host).read_bytes()
+            assert data == new_driver("WDMHOST.SYS") or (stop == 31 and data == rig.old_programs["HOST/WDMHOST.SYS"]), stop
+            if lost:
+                if named != side:
+                    continue
+                host.unlink()
+            if named == side:
+                # Last Known Good may name the copy Windows started from: the next run deletes it.
+                rig.start_windows()
+                rig.invoke()
+                assert rig.value(r"System\Host", "ImagePath") == image and copy.exists(), stop
+                assert host.read_bytes() == new_driver("WDMHOST.SYS"), stop
+                rig.invoke(mode="")
+                rig.completed()
+            else:
+                rig.complete_and_repeat()
+            assert rig.value(r"System\Host", "ImagePath") == image and not copy.exists(), stop
+    # The volume cannot be flushed: the service keeps its own file.
+    rig.reset("WINNT4")
+    rig.set(r"System\Host", "ImagePath", image, rig.reg.REG_EXPAND_SZ)
+    rig.set(r"System\Host", "Start", 0, rig.reg.REG_DWORD)
+    rig.invoke(leaf="System/drivers/WDMHOST.SYS", fault="volume", code=2)
+    assert rig.value(r"System\Host", "ImagePath") == image and rig.display_version() == rig.old_version
+    assert host.read_bytes() == rig.old_programs["HOST/WDMHOST.SYS"]
+    rig.complete_and_repeat()
+    assert not copy.exists()
+    # By HOSTCTL's name Windows did not start through it: the file alone is replaced.
+    plain = r"\SystemRoot\System32\drivers\WDMHOST.SYS"
+    rig.reset("WINNT4")
+    rig.set(r"System\Host", "ImagePath", plain, rig.reg.REG_EXPAND_SZ)
+    rig.set(r"System\Host", "Start", 0, rig.reg.REG_DWORD)
+    rig.invoke(point=STAGED, leaf="System/drivers/WDMHOST.SYS")
+    assert rig.value(r"System\Host", "ImagePath") == plain and not copy.exists()
+    rig.complete_and_repeat()
+    assert rig.value(r"System\Host", "ImagePath") == plain
+    # Setup's mark holds with the boot driver's name too.
+    rig.reset("WINNT4")
+    rig.set(ARP, "HostService", "1")
+    rig.set(r"System\Host", "ImagePath", image, rig.reg.REG_EXPAND_SZ)
+    host.write_bytes(b"altered")
+    rig.complete_and_repeat(NEW_RECEIPT)
+    # A driver that cannot be read is no other's: the kit's copy stays too.
+    for leaf in SYSTEM_DRIVERS:
+        rig.reset("WINNT4")
+        with locked(rig.scratch / "System" / "drivers" / leaf):
+            rig.invoke(code=2)
+        assert rig.bytes("HOST/" + leaf) == rig.old_programs["HOST/" + leaf] and rig.display_version() == rig.old_version
+        rig.complete_and_repeat()
+    # Another program's staged file of the plain name.
+    rig.reset("WINNT4")
+    foreign = host.with_name("STREAM.N16")
+    foreign.write_bytes(b"another's")
+    rig.expected_system["STREAM.N16"] = b"another's"
+    rig.complete_and_repeat()
+    # An unknown WINWDM.SYS: the recorded level decides.
+    rig.reset("WINNT4", level="100")
+    rig.put(BASE_DRIVER, b"unknown driver bytes")
+    rig.invoke()
+    assert "WINWDM.SYS has unrecognized bytes" in rig.log()
+    assert rig.bytes(BASE_DRIVER) == NEW_BASE["100"]
+    print("setup_upgrade_test: NT 4.0 and Windows 95 driver files, system copies and levels passed")
 
 
 def refused_and_damaged(rig):
@@ -677,13 +1056,13 @@ def refused_and_damaged(rig):
             rig.invoke(code=2)
             assert "Restart Windows and run Setup again" in rig.log()
         assert rig.registered_image() == (active, rig.old_vxd)
-        assert rig.display_version() == "1.5"
+        assert rig.display_version() == rig.old_version
         rig.complete_and_repeat()
     for fault in ("flush", "vxd-write"):
         rig.reset("WIN95")
         rig.invoke(leaf=rig.inactive, fault=fault, code=2)
         assert rig.registered_image() == (rig.active, rig.old_vxd)
-        assert rig.display_version() == "1.5"
+        assert rig.display_version() == rig.old_version
         rig.complete_and_repeat()
 
     leaf = "HOSTCTL.EXE"
@@ -692,7 +1071,7 @@ def refused_and_damaged(rig):
     stage.mkdir()
     rig.invoke(leaf=leaf, code=2)
     assert stage.is_dir() and rig.bytes(leaf) == rig.old_programs[leaf]
-    assert rig.display_version() == "1.5"
+    assert rig.display_version() == rig.old_version
     stage.rmdir()
     rig.complete_and_repeat()
 
@@ -709,7 +1088,7 @@ def refused_and_damaged(rig):
         rig.invoke(leaf=leaf, fault=fault, code=2)
         assert rig.bytes(leaf) == rig.old_programs[leaf], (system, fault)
         assert not (rig.kit / staged_name(leaf, "O15")).exists()
-        assert rig.display_version() == "1.5"
+        assert rig.display_version() == rig.old_version
         rig.complete_and_repeat()
 
     rig.reset()
@@ -744,7 +1123,7 @@ def interrupted_swap(rig, system="WIN98", exe=SUITE, supplement=True):
     for leaf in ("WKW120.VXD", "WKW120.SYS"):
         (kept / leaf).write_bytes(b"installed " + leaf.encode("ascii"))
     rig.invoke(exe=exe, leaf=UNINSTALLER, fault="flush", code=2)
-    assert rig.display_version() == "1.5", system
+    assert rig.display_version() == rig.old_version, system
     return (system_dir / "WKW120" / "WKW120.VXD").is_file() and not kept.exists()
 
 
@@ -811,8 +1190,8 @@ def mutation_cases(rig):
     exe = MUTANTS[0]
     rig.reset()
     rig.invoke(exe=exe, point=RECEIPT_FLUSHED, leaf=RECEIPT)
-    assert rig.bytes(RECEIPT) == OLD_RECEIPT
-    assert rig.display_version() != "1.5", f"DisplayVersion cut missed {exe}"
+    assert rig.bytes(RECEIPT) == rig.old_receipt
+    assert rig.display_version() != rig.old_version, f"DisplayVersion cut missed {exe}"
 
     exe = MUTANTS[1]
     rig.reset("WIN95")
@@ -848,24 +1227,30 @@ def mutation_cases(rig):
 
 
 def run_bundle(bundle, scratch, mutate_only):
-    with tempfile.TemporaryDirectory(prefix="setup-upgrade-run-", dir=scratch) as directory:
-        rig = Rig(Path(directory).resolve(), bundle)
-        try:
-            rig.reset()
-            rig.invoke()
-            rig.uninstaller = rig.bytes(UNINSTALLER)
-            assert rig.uninstaller is not None and rig.uninstaller.startswith(b"MZ")
-            rig.completed()
-            if not mutate_only:
-                program_cuts(rig)
-                receipt_cuts(rig)
-                vxd_cuts(rig)
-                display_version_last(rig)
-                refused_and_damaged(rig)
-                supplement_recovery(rig)
-            mutation_cases(rig)
-        finally:
-            rig.drop()
+    check_run_inputs(bundle)
+    for version in RELEASES:
+        print(f"setup_upgrade_test: upgrading {version} to {NEW_VERSION}")
+        with tempfile.TemporaryDirectory(prefix="setup-upgrade-run-", dir=scratch) as directory:
+            rig = Rig(Path(directory).resolve(), bundle, version)
+            try:
+                rig.reset()
+                rig.invoke()
+                rig.uninstaller = rig.bytes(UNINSTALLER)
+                assert rig.uninstaller is not None and rig.uninstaller.startswith(b"MZ")
+                rig.completed()
+                if not mutate_only:
+                    program_cuts(rig)
+                    driver_cuts(rig)
+                    winmm_copies(rig)
+                    receipt_cuts(rig)
+                    vxd_cuts(rig)
+                    display_version_last(rig)
+                    refused_and_damaged(rig)
+                    unfinished_earlier_upgrade(rig)
+                    supplement_recovery(rig)
+                mutation_cases(rig)
+            finally:
+                rig.drop()
 
 
 def main():
@@ -888,6 +1273,7 @@ def main():
     makensis = shutil.which(os.environ.get("MAKENSIS", COMPILER))
     if not makensis:
         parser.error("makensis is required to build the test")
+    check_build_inputs()
     with tempfile.TemporaryDirectory(prefix="setup-upgrade-build-", dir=scratch) as directory:
         compile_bundle(makensis, Path(directory), args.build)
     return 0

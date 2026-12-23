@@ -42,7 +42,7 @@ This keeps the work of 1.6 small. The methods to replace a driver on 98, Me and 
 
 ## 3. Recognising 1.5 and proving it is ours
 
-`src/installer/upgrade-1.5.json` holds the name, size and SHA-256 of every file the five 1.5 Setups and the 1.5 wizard place. `check_upgrade.py` derives it from `releases/rdc-winwdm-1.5` and fails when the file disagrees; the build generates the NSIS and C tables from it. They name facts about our own release and no file of it is shipped again.
+`src/installer/upgrade-1.5.json` holds the name, size and SHA-256 of every file the five 1.5 Setups and the 1.5 wizard place. `check_upgrade.py` derives it from `releases/rdc-winwdm-1.5` and fails when the file disagrees; the build generates the comparison of section 8 from it. They name facts about our own release and no file of it is shipped again.
 
 **Explorer Setup.** `ReadMaintenance` accepts a record when all of these hold, else it refuses as today:
 
@@ -67,15 +67,33 @@ A `KIT.ID` without either file is not enough, since a kit from before `KIT.VER` 
 
 Exit code 2 and a log line, and one line each in `DISK.TXT` and `install.md`.
 
+### 3.1 What 1.7 accepts
+
+1.7 Setup accepts 1.5 and 1.6 by the same rules. Its own version is `KIT_VERSION` in `src/installer/kit_version.nsh` and nowhere else; the earlier kits are `KitEarlier` in the same file and `previousStamps` in `src/gui/install.c`. `check_upgrade.py` fails when either list differs from its own (`RELEASES`), each of which has a table of released files: `upgrade-1.5.json` and `upgrade-1.6.json`, derived from the kits in `releases/`. A later release joins the three lists and gains its table.
+
+- **The version decides, the files do not.** `$UpgradeFrom` is the version the record shows. As in section 3 no file is asked for as proof, so a kit whose upgrade was cut stays acceptable. The tables hold the build to the released files and the tests to the released images.
+- **An upgrade from 1.5 to 1.6 that never finished** has the version 1.5, a receipt of either version and files of both. It is an upgrade from 1.5.
+- **The same version is maintenance**, not an upgrade: every file is compared, and none is written that is equal. (Explorer Setup makes its Start menu items again.)
+- **Any other version is refused** before Setup changes the kit or the registry (it writes its log): 1.2 to 1.4, a later kit, and a version nobody released.
+- **Windows 95.** The four VxDs of 1.6 have a size and three level bytes of their own, held beside those of 1.5 (section 6.1). A 1.6 that came from 1.5 runs from `WINWDMB.386`; the other name is then the free one.
+- **Driver files.** 1.7 changes some, so Setup has the parts of section 6 for them (`RefreshKitDrivers`, and `refreshKit` in the wizard). Each file is compared first, and one that is equal is not touched. On NT 4.0 they are `WINWDM.SYS` at the installed image's level, `NTSVC.EXE`, and in `HOST` `WDMHOST.SYS`, `STREAM.SYS`, `WAVETEST.EXE` and `WDMWAVE.DLL` (the copy in `System32` is HOSTCTL's: `HOSTCTL wave install` puts the new one there, and until then the earlier one goes on working); the wizard has `WINWDM.SYS`. Each is moved into place whole by the one move of section 5. The supplement of 98 and Me has its own refresh (record 0179).
+- **Windows 95's class drivers** (`PORTCLS.SYS`, `STREAM.SYS`, `KS.SYS`) are not renamed: a cut between the two renames would leave the registered VxD without one. Setup stages the new file and has Windows swap it at its next start (`WININIT.INI`, `[rename]`), which it does before the VxD loads. Until then the running VxD keeps the class drivers it came with, and the old file is there and whole. Setup reads the line back, since NSIS does not report one it could not write; a lost one holds the version back. A class driver that is missing is placed at once, so a load later in that run of Windows can give the VxD of 1.5 or 1.6 that is still running this kit's file. `PORTCLS.SYS` then needs `_except_handler3`, which both of those VxDs give where they could make their exception segment (record 0185); where they could not, they refuse the file, and the driver that needs it does not load until the restart. They go after the VxD. At every cut the earlier class drivers then run under the new VxD, so a `WINWDM.386` keeps every export the class drivers of 1.5 and 1.6 import; the three import only `ntoskrnl.exe` and `HAL.dll`, not one another. The uninstaller takes the lines out before it deletes the files.
+- **The copies in the system's `DRIVERS` folder** (`WDMHOST.SYS`, and the `STREAM.SYS` that HOSTCTL puts there). Explorer Setup on NT 4.0 replaces one that is the file the kit has in `HOST`, since HOSTCTL took it from there, or this kit's own, and `WDMHOST.SYS` also when `HostService` marks the service as Setup's and the service still names that file. It does so before it replaces the copy in `HOST`, which is the proof. The wizard keeps no such copy, so it knows the file by the size and SHA-256 of 1.5 and 1.6, which are the same. Any other file stays and is named in the log; one that cannot be read stops the upgrade. The staged names there are `RDCWDMH.N16` and `RDCSTRM.N16`, since the folder is not the kit's.
+- **The same version again** repairs in both Setups: a missing or altered program or driver file of the kit is put back.
+- **Limits taken.** A file that is the same in `HOST` and in the system's folder is the kit's, whoever wrote it there: `HOST` is the kit's own folder. `HostService` is read by the uninstaller as before. Only an upgrade reads what is queued for the next start; the same version again does not, so a deletion somebody else queued still happens. Setup answers a run cut at any point and one fault at a time, not two faults together or files planted under its own names: `RDCWDMH.N16` and `RDCSTRM.N16` in `DRIVERS` are taken as the kit's; a disk that cannot read the installed `STREAM.SYS` leaves that file with a line in the log (wizard); a lost `ARP` key on Windows 95 with WDM 6.00, or on NT 4.0 a lost record together with a lost `WDMHOST` service and file, needs the kit removed and installed again; a `WININIT.INI` that cannot be written keeps the uninstaller from taking back a class driver queued for the next start.
+- **A part that changes another file** gives Setup its replacement first, then names it in `check_upgrade.py`. The hooks are `RefreshKitDrivers` (Explorer Setup, every upgrade and maintenance run: `RefreshDriver` for a file in the kit's folder, `RefreshSystemDriver` for one in `DRIVERS`, `QueueDriver` for one the Windows 95 VxD loads) and `refreshKit` (the wizard: `files` and `systemFiles`). `RDCCNG.SYS` has a receipt of its own: a file the receipt names from another kit is taken back and this kit's is placed (`Wdm600CngApply`, `placeCng`); a cut between the two leaves none until the next run, which places it, and no supported driver uses it (record 0116). The wizard flushes the staged file and the receipt before the move; over an installed kit a file with a released kit's bytes, or this kit's, whose receipt is lost or torn is the kit's. A `WDMHOST.SYS` or `STREAM.SYS` that is gone from `DRIVERS` is put back when its staged copy is still there, `WDMHOST.SYS` also when the service still names it. A `STREAM.SYS` lost together with its staged copy is not put back: nothing tells it from one that was never there. `HOSTCTL install` lays it again with a driver that needs it. `WDMWAVE.DLL` and `WDMWAV16.DRV` go with the WinMM registration: the kit folder's copies are replaced as programs are, `HOSTCTL wave install` takes the new `WDMWAVE.DLL`, and `/Winmm95Test` puts the new `WDMWAV16.DRV` in the place of an earlier kit's that is on (record 0049).
+- **The restart.** Every run of an upgrade asks for it, on Windows 98 and Me when the supplement is installed, since a run that goes on after a cut can find every file in place and the earlier drivers still running. A Setup stopped after it wrote the version and before its last page does not ask again, and neither does a repair of the same version on 98 or Me that was cut after it replaced a damaged supplement.
+- **A kit that changes a program only** replaces the programs and the uninstaller; every driver file is equal to the released one and stays as it is. A kit that changes a driver file needs section 6's part for that file, and `check_upgrade.py` stops the build until its name is allowed there.
+
 ## 4. What the upgrade keeps
 
-An upgrade is a maintenance run (the same pages, the current level and components preselected) that also refreshes files. The user may change a level or add or remove a component in the same run. With `/S` and no other switch nothing but the kit's files, the uninstaller and the version changes:
+An upgrade is a maintenance run (the same pages, the current level and components preselected) that also refreshes files. The user may change a level or add or remove a component in the same run. With `/S` and no other switch nothing but the kit's files, the uninstaller, the version and, on NT, the start values of `WDMHOST` below changes, except over an earlier kit's Microsoft KMDF pair on Windows 95, 98 and Me (the KMDF entry):
 
 - the WDM level and the approximate choice, in SYSTEM.INI, `Services\WDMHOST`, `Control\WdmKit` and `ARP`, with a ceiling the user set by hand;
 - no component that was not installed is added, and the first-install defaults (record 0031) do not apply;
-- the KMDF route. Microsoft's KMDF 1.9 or 1.11 and the files the user supplied for it are not opened for writing, and no licence page returns;
+- the KMDF route. Microsoft's KMDF 1.9 or 1.11 and the files the user supplied for it are not opened for writing, and no licence page returns. On Windows 95, 98 and Me an earlier kit's Microsoft pair is not kept (record 0180): over an active one, a run that names no route selects the kit's own framework, which on 98 and Me raises a lower level to 6.00. What is retired and what `/KMDF=none` does is in record 0180, section 3.3;
 - adopted drivers and their stub copies, hosted driver keys and files, hosted driver settings, wave and MIDI entries, `Diagnostics` values, saved logs;
-- the services `WdmKit` and `WDMHOST`: they are not stopped, deleted or made again. Only their image files change;
+- the services `WdmKit` and `WDMHOST`: they are not stopped, deleted or made again. Their image files change, and `WDMHOST` also takes the `Start`, `Group` and `Tag` that `HOSTCTL early auto` gives it (record 0190);
 - on Windows 95 every device node and its loader values, so rdc-usb-windows and rdc-usb-function-drivers need not be run again.
 
 ## 5. The order of the work
@@ -83,7 +101,7 @@ An upgrade is a maintenance run (the same pages, the current level and component
 No separate journal is kept. Every step compares before it writes and may be repeated, `DisplayVersion` (`KIT.VER` for the wizard) is written last, and until then the next run of 1.6 Setup is an upgrade again and finishes what is missing. The steps:
 
 1. **Preflight, no write.** The record (section 3); the switches; the kit mutex, which 1.5's Setup and Uninstall also take; free space for the staged files; Info closed; `INFCONV.EXE`, `INFCONVC.EXE` and both `HOSTCTL.EXE` can be opened for writing (a running program is named and Setup stops); no queued rename or deletion (`PendingFileRenameOperations`, `WININIT.INI`) names a kit file, or Setup asks for a restart first.
-2. **The uninstaller.** 1.6's `UNINST.EXE` replaces 1.5's before anything else changes. It removes every state from here on: it knows the names of 1.5, of 1.6 and of the staged and held files.
+2. **The uninstaller.** 1.6's `UNINST.EXE` replaces 1.5's before anything else changes (on 98 and Me only `Recover98Supplement` comes before it: it settles a supplement swap that an earlier run left unfinished, on the installed or the refreshed set; record 0179). It removes every state from here on: it knows the names of 1.5, of 1.6 and of the staged and held files.
 3. **Windows 95: the VxD** (6.1).
 4. **The other kit files** whose bytes differ, each staged and verified first, then moved into place.
 5. **The components** (6.4, 6.5), through their existing sections and receipts.
@@ -101,9 +119,15 @@ No separate journal is kept. Every step compares before it writes and may be rep
 
 **Moving into place on 9x.** There is no replacing move: the old file is renamed to extension `O15`, the new one to its name, and the `O15` file deleted. Only programs and receipts are moved this way.
 
+**Flushing on 9x.** `FlushFileBuffers` puts on the disk what its own handle has written, neither the folder entry nor the data another handle left in the cache (read on 98 Second Edition with power cuts). On 95, 98 and Me `FlushSetupPath` therefore writes the whole file again, the same bytes in place, through its handle before the flush. A volume's handle is flushed only.
+
 FAT on NT gives no promise about a rename across a power cut. The step before leaves a complete staged file, so the next run finishes; NTFS keeps either file.
 
+**A first installation by the wizard** writes `KIT.NEW` before `KIT.ID` and deletes it after the service, the group and the uninstall entry. The same version again, with that file there or without the service, makes what is missing. A first installation cut while its files were still copied has no `KIT.ID`: as before, the wizard then asks for an empty `WINWDM` folder.
+
 **The NT wizard has its own upgrade path.** On a failure, `WkInstall` deletes the files it has copied. That is right for a first installation. In an upgrade it would delete the installed driver with its service still registered. The upgrade does not enter that function's copy loop or its cleanup: it stages, moves, and on a failure deletes only the staged file at hand.
+
+**The SYSTEM hive on NT 3.1 to 4.0.** Every install, upgrade and removal there flushes the hive (`RegFlushKey`) and then the volume Windows is on after each step that adds to HKLM\SYSTEM: the driver's service, the driver host's, the KMDF framework's values (by WKWDFX itself, after each), the early start, the levels, and files kept for the next start. The OS loader reads the NTFS volume without its log, and a hive that grew has its new length on the disk only with the file record, which NTFS writes some five seconds later when left to itself; SYSTEM and SYSTEM.ALT grow together, so a power cut in between leaves Windows without a start. Any program that adds to the hive opens that gap. `RegFlushKey` alone opens it earlier and so makes it longer; the volume's flush closes it ([kmdf-nt3-own-route.md](../testing/kmdf-nt3-own-route.md), "The SYSTEM hive after a power cut"). What is left is the moment between the two flushes. A volume that cannot be flushed is logged and fails nothing. HOSTCTL and WDMHOST run by themselves do not flush the volume.
 
 ## 6. Each part
 
@@ -127,7 +151,7 @@ Which image: `W110` stays `W110`. The four images of a kit have one size and dif
 
 `PORTCLS.SYS`, `KS.SYS` and `STREAM.SYS` are loaded by name when a driver needs them, so between a replacement and the restart the resident 1.5 VxD can load a new one. They are unchanged in 1.6. A kit that changes one records its use under the previous VxD first.
 
-`WDMWAV16.DRV` and the WinMM registration are unchanged; an installed registration is left as it is.
+The kit's copy of `WDMWAV16.DRV` is replaced; Setup also puts it in the system's folder in place of the earlier kit's and turns it on, unless the user turned it off or another product's file is there (record 0049).
 
 Safe mode is expected not to load a VxD that only the registry names, so the machine starts and Setup finds no driver running. Setup does not ask the driver for anything in an upgrade. This is checked once in the 95 leg.
 
@@ -152,15 +176,15 @@ Unchanged in 1.6, so no driver is replaced. A missing or altered kit driver that
 **The rule for the first kit that changes one**, with its tests in that kit:
 
 - The system loads its system-start drivers before the Session Manager carries out `PendingFileRenameOperations`, and `WdmKit` always, `WDMHOST` after `HOSTCTL boot`, are such drivers. A queued replacement would therefore run from the second restart on, while Setup already finds equal files and reports the upgrade finished.
-- The file is replaced at once with the one move of section 5, not through the queue. NT 3.1, 3.50, 3.51 and 4.0 allow it for the file of a loaded driver, and the new driver runs from the next start ([readings](../testing/upgrade-in-place-readings.md)). One restart is enough, and no cut leaves the driver missing.
-- When the move is refused, the old file is renamed aside to `O15` and the new one to its name, which the same systems allow too. The queue is used only to delete a file.
-- `HostService` = 1: replaced. No mark: replaced only when its bytes are exactly those of an earlier public kit. That needs the hashes of every kit from 1.5 on.
+- The file is replaced at once with the one move of section 5, not through the queue. NT 3.1, 3.50, 3.51 and 4.0 allow it for the file of a loaded driver, and the new driver runs from the next start ([readings](../testing/upgrade-in-place-readings.md)). One restart is enough. NTFS keeps the driver at every cut; on FAT a cut move can lose the name, and the next run puts the file back (section 3.1). That needs a Windows that starts: where `WDMHOST` has `Start` 0 and Windows starts from a USB disk through it (record 0190, section 5), a cut in this move on FAT can leave a system that does not start. No released rdc-usb-windows sets that up. NT finds the file of a boot driver by a path from the Windows folder alone: such a service has the `ImagePath` `System32\drivers\WDMHOST.SYS`, and with HOSTCTL's `\SystemRoot\System32\drivers\WDMHOST.SYS` the start ends in STOP 0x7B (record 0190, section 9). So with `Start` 0 and that path both Setups first write the new host whole as `DRIVERS\RDCWDMH.SYS`, flush it, and name it in the service's `ImagePath` as `System32\drivers\RDCWDMH.SYS`, flushed; then they replace `WDMHOST.SYS`, give the service its own name back, flushed, and delete the copy. At every cut `ImagePath` names a whole file that is on the disk. A run after a cut takes that name for the kit's own and finishes; it writes the name again and flushes it before the copy goes, since an earlier flush may have failed. A run that finds the service on the copy leaves the file: Windows may have started from it, and until the next start is taken over Last Known Good names it. The next Setup or Uninstall deletes it. A limit: one that runs before that next start, against the restart Setup asked for, deletes it too early for a Last Known Good chosen then; the normal start works. `HOSTCTL early` takes the copy for the kit's own host too and reads its marker there; `HOSTCTL host unregister` leaves it to Setup and Uninstall. A limit: `HOSTCTL install` replaces `WDMHOST.SYS` by one move, without the copy, so on FAT a power cut in it can leave a Windows that starts through `WDMHOST` unable to start; there the kit's Setup is the way to replace the host. The file and the folder it is in are on the disk before the name changes; when the volume cannot be flushed, Setup stops there. A service that names the file by another path than HOSTCTL's, or by none, is replaced without the copy: no kit makes one. So is one with `Start` 0 and HOSTCTL's path, since Windows did not start through it. No path of a service with `Start` 0 is ever changed to HOSTCTL's. Everywhere else both Setups take the two paths for the same file. With another `Start` nothing changes: Windows starts without the host, and the next run puts the file back. From the look at `Start` to the end of the replacement both Setups hold the mutex of record 0190, section 5, so that no program that holds it too turns USB boot on in between. When the mutex, `Start` or `ImagePath` cannot be had, Setup stops before the file is touched. One limit is taken: only the current control set is written. Between a cut that lost the name and the next run of Setup, the Last Known Good control set can still name the lost file with `Start` 0; Windows started normally uses the copy.
+- When the move is refused, Setup stops with the earlier version kept, and the next run tries again. The queue is not used. Of a `WDMHOST` with `Start` 0 the service then still names the second copy, so the next start runs the new host beside the earlier kit, a state every cut of an upgrade can leave (section 7); the next run finishes it.
+- Which file in the system's folder is the kit's: section 3.1.
 
 `HOSTCTL install` from an old unpacked kit puts that kit's host back. `install.md` says so.
 
 ### 6.4 The NT stubs and adopted drivers
 
-The sections for 2000 (`Wdm2000Repair`) and XP and 2003 (`Wdm600Commit`) already compare, journal both hashes, replace in one move and recover. They refuse to change a file while a driver is adopted. In 1.6 the stubs are 1.5's bytes, so no change is due and adopted drivers go on.
+The sections for 2000 (`Wdm2000Repair`) and XP and 2003 (`Wdm600Commit`) already compare, journal both hashes, replace in one move and recover. They refuse to change a file while a driver is adopted. In 1.6 the stubs are 1.5's bytes, so no change is due and adopted drivers go on. On 2000 `WKW120.SYS` alone may change with a driver adopted: adoption copies the stubs `WKW120L.SYS`, `WKW120U.SYS` and `WKW120A.SYS`, not that file, and the copies find it by name at the next start. Such a kit keeps the names and forms the earlier stubs use.
 
 A kit with other stub bytes would be refused on a machine with an adopted driver. That is not an upgrade in place, so the build check stops such a kit until the stub copies of adopted services can be refreshed, by the two-pass method the x64 own KMDF route has (`own_refresh_stubs`, which does nothing on x86 today). Nothing has to be recorded for it in 1.6: each adoption already stores the original path, the copy's name and its identity. That work belongs to the first release that changes a stub.
 
@@ -210,9 +234,9 @@ A failure Setup sees itself is treated as a cut: it stops, leaves what is done, 
 
 `src/installer/check_upgrade.py`, in `make package` and in the release check:
 
-1. The table is the one derived from `releases/rdc-winwdm-1.5`.
+1. Each table is the one derived from its release in `releases/`, and Setup and the wizard accept exactly the kits that have one (section 3.1). The points below hold for every one of them.
 2. Each file 1.5 placed is still placed under the same name, or is in the deletion table.
-3. **Every payload file equals 1.5's byte for byte**, except this fixed list: `W100.386`, `W105.386`, `W110.386`, `W120.386`, `INFO.EXE`, `HOSTCTL.EXE`, `INFCONV.EXE`, `INFCONVC.EXE`, `UNINST.EXE`, the wizard, and the texts. This covers `WINWDM.SYS`, `WDMHOST.SYS`, `WDMWAVE.DLL`, `RDCCNG.SYS`, `NTSVC.EXE`, `WDMWAV16.DRV`, the class modules, the supplement, the stubs and both KMDF packages. Another difference stops the cut until the part of section 6 for that file is written and tested.
+3. **Every payload file equals the released one byte for byte**, except the driver files section 3.1 names and this fixed list: `W100.386`, `W105.386`, `W110.386`, `W120.386`, `INFO.EXE`, `HOSTCTL.EXE`, `INFCONV.EXE`, `INFCONVC.EXE`, `UNINST.EXE`, the wizard, and the texts. This covers `WINWDM.SYS`, `WDMHOST.SYS`, `WDMWAVE.DLL`, `RDCCNG.SYS`, `NTSVC.EXE`, `WDMWAV16.DRV`, the class modules, the supplement, the stubs and both KMDF packages. Another difference stops the cut until the part of section 6 for that file is written and tested.
 4. It prints the list of changed files for the release record.
 
 ## 9. What cannot be upgraded in place
@@ -242,7 +266,9 @@ Small test programs, not a kit:
 - the next run accepts the state as an upgrade, also on a default 98 installation with no receipt and no file of 1.5;
 - an installed KMDF build is still there and whole after a failed refresh, with a full disk and with a cut between its two files;
 - the second run ends in the same tree and registry as an uninterrupted one; a third run changes nothing;
-- removal after each cut leaves neither tree nor registry entry.
+- removal after each cut leaves neither tree nor registry entry (run for the wizard; for Explorer Setup the names its uninstaller removes are checked in the source, and a guest leg removes).
+
+The Explorer harness runs the functions of the upgrade on this host's NT: it writes the `[rename]` line of Windows 9x itself, and the repair of a receipt without a record and the preflight of the 9x queue are checked in the source and read in guests.
 
 Altered copies: one changed byte in each payload file in turn (the refresh runs, or the check of section 8 refuses); an unknown `WINWDM.386`; a foreign file at a staged name; a missing `UNINST.EXE`; a missing receipt; receipts `pending`, 1.4, 1.6; a lost uninstall record; a component that fails, which must leave the version at 1.5; `StaticVxD` foreign or missing; a failing copy, flush, rename and registry write.
 
@@ -269,7 +295,9 @@ Cut legs, power off in the emulator at a point marked by a test build of Setup: 
 
 ## 11. Text
 
-Approved by the maintainers: "Setup 1.6 upgrades an installed v1.5 in place and keeps its settings. Run it over v1.5, then restart Windows.", "Setup could not finish the upgrade. Run Setup again to retry.", the refusals (a program in use, a restart first, free space, the two of NT 4.0, the restart on Windows 95) and the style of the log lines. The text of Info's list is in record 0170, section 13.
+Approved by the maintainers: "Setup 1.6 upgrades an installed v1.5 in place and keeps its settings. Run it over v1.5, then restart Windows.", "Setup could not finish the upgrade. Run Setup again to retry.", on Windows 95, where a stream of the earlier sound driver is still open, "Setup could not finish the upgrade. Close all programs that play sound, then run Setup again.", the refusals (a program in use, a restart first, free space, the two of NT 4.0, the restart on Windows 95) and the style of the log lines. The text of Info's list is in record 0170, section 13.
+
+The sound text is shown where a presentation of the earlier sound driver stays after its helper ran, which is what an open stream causes. Setup cannot tell two rare other causes from it: a registry error while the presentation is removed, and a removal that takes more than the two seconds Setup waits.
 Also approved:
 
 - "The upgrade is not finished, because a component could not be installed. Run Setup again to retry."

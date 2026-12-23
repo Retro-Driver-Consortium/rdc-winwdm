@@ -37,6 +37,72 @@ static __inline int WhKmdfOwnLoaderNeedsEvent(unsigned version, int ownLoader)
     return version == 0x0310 && ownLoader;
 }
 
+/* The decision WDMHOST writes as Host\State under the route root (record
+ * 0101, amendment for NT 3.1 to 3.51, "Capture and the host's decision"):
+ * the route it binds, off (NT 4.0's capture alone gives it), refused with
+ * the capability missing (processors, region) or the capture's status, or
+ * failed (the verified own loader or framework library failed later). */
+enum { WH_KMDF_HOST_OWN, WH_KMDF_HOST_MICROSOFT, WH_KMDF_HOST_OFF, WH_KMDF_HOST_REFUSED,
+       WH_KMDF_HOST_FAILED, WH_KMDF_HOST_NO_PROCESSORS, WH_KMDF_HOST_NO_REGION };
+
+static __inline int WhKmdfHostDecision(int route)
+{
+    return route == WK_WDF_OWN ? WH_KMDF_HOST_OWN :
+        route == WK_WDF_MICROSOFT ? WH_KMDF_HOST_MICROSOFT :
+        route == WK_WDF_OFF ? WH_KMDF_HOST_OFF : WH_KMDF_HOST_REFUSED;
+}
+
+/* The host's own volatile key beside the route key, where an NT 3.x start
+ * without the route key writes State "unconfigured" (hkmdfroute.c). */
+#define WH_KMDF_MARKER_ROOT L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\WkWdfHost"
+
+/* "refused processors", or "refused 0x" and eight lower-case hexadecimal
+ * digits, terminated. */
+#define WH_KMDF_STATE_CHARS 19u
+
+/* The State text of a decision (WH_KMDF_HOST_*) into
+ * text[WH_KMDF_STATE_CHARS]; returns its characters with the terminator. */
+static __inline unsigned WhKmdfStateText(int decision, unsigned long status, unsigned short *text)
+{
+    static const char *const names[] = { "own", "microsoft", "off", "refused 0x", "failed 0x",
+                                         "refused processors", "refused region" };
+    static const char digits[] = "0123456789abcdef";
+    const char *name = names[decision];
+    unsigned n = 0, i;
+    while (name[n]) {
+        text[n] = (unsigned short)(unsigned char)name[n];
+        ++n;
+    }
+    if (decision == WH_KMDF_HOST_REFUSED || decision == WH_KMDF_HOST_FAILED)
+        for (i = 0; i < 8; ++i)
+            text[n++] = (unsigned short)digits[(status >> (28 - 4 * i)) & 0xf];
+    text[n++] = 0;
+    return n;
+}
+
+/* What the own route needs of the host once its start is done: the
+ * eligibility of its DPC names (Wh600KmdfOwnEligible) and, on NT 3.1, the
+ * verified critical region for the loader's mutex. */
+enum { WH_KMDF_CAPABLE, WH_KMDF_NO_DPC, WH_KMDF_NO_REGION };
+
+static __inline int WhKmdfOwnCapability(int dpcEligible, int needsRegion, int regionReady)
+{
+    if (!dpcEligible) return WH_KMDF_NO_DPC;
+    return needsRegion && !regionReady ? WH_KMDF_NO_REGION : WH_KMDF_CAPABLE;
+}
+
+/* NT 3.1's own loader: its event mutex binds only with a verified region
+ * pair, since the event alone gives no APC exclusion (same amendment,
+ * "NT 3.1's mutex"). */
+enum { WH_KMDF_MUTEX_NATIVE, WH_KMDF_MUTEX_EVENT, WH_KMDF_MUTEX_REFUSED };
+
+static __inline int WhKmdfLoaderMutexMode(unsigned version, int ownLoader, int enterVerified,
+    int leave)
+{
+    if (!WhKmdfOwnLoaderNeedsEvent(version, ownLoader)) return WH_KMDF_MUTEX_NATIVE;
+    return enterVerified && leave ? WH_KMDF_MUTEX_EVENT : WH_KMDF_MUTEX_REFUSED;
+}
+
 static __inline unsigned short WhKmdfEmptyStackCapture(unsigned long *hash)
 {
     if (hash) *hash = 0;
@@ -167,6 +233,166 @@ static __inline unsigned long Wh600FlushMask(unsigned long active, int canTarget
     return canTarget || !(active & (active - 1)) ? active : 0;
 }
 
+/* The per-processor flush of NT 3.1 and 3.50 (record 0101, NT 3.x
+ * amendment, "Processors"). Neither multiprocessor kernel exports
+ * KeSetTargetProcessorDpc, and their KDPC has no processor number, so a
+ * marker DPC can only go to the queue of the processor that inserts it. With
+ * more than one active processor of a read mask, the host starts one system
+ * thread per active processor, each bound by itself to its processor's bit;
+ * a thread inserts its processor's marker. */
+static __inline int Wh600SmpWanted(unsigned version, int nativeTarget, unsigned long active)
+{
+    return version < 0x0351 && !nativeTarget && active && (active & (active - 1)) != 0;
+}
+
+/* The thread-binding service: ZwSetInformationThread where the kernel
+ * exports it (NT 3.50), else NtSetInformationThread, NT 3.1's only form,
+ * called from the host's system thread, whose previous mode is kernel mode. */
+static __inline const char *Wh600SmpBindName(int haveZw)
+{
+    return haveZw ? "ZwSetInformationThread" : "NtSetInformationThread";
+}
+
+/* The x86 PCR's self pointer (NT 4.0 DDK, KPCR.SelfPcr, offset 1Ch), as
+ * read through fs at DISPATCH_LEVEL: p, and the dword at p + 1Ch. */
+#define WH600_PCR_SELF 0x1cu
+
+static __inline int Wh600SmpSelfValid(unsigned long p, int readable, unsigned long atSelf)
+{
+    return p != 0 && readable && atSelf == p;
+}
+
+/* What one bound thread reported at the host's start. */
+typedef struct {
+    int Reported;
+    long BindStatus;
+    int SelfValid;
+    unsigned long Pcr;
+    int PriorityHeld;
+} WH600_SMP_REPORT;
+
+/* The per-processor flush's state: not wanted, verified, or the check
+ * that failed (each logged by name). */
+enum {
+    WH600_SMP_UNWANTED, WH600_SMP_VERIFIED, WH600_SMP_NO_ROUTINE, WH600_SMP_CREATE,
+    WH600_SMP_BIND, WH600_SMP_SELF, WH600_SMP_DUPLICATE, WH600_SMP_TIMEOUT,
+    WH600_SMP_PRIORITY
+};
+
+/* The flush threads' priority, the highest there is (HIGH_PRIORITY): a
+ * driver's own realtime thread that waits for the flush without blocking,
+ * or merely runs, must not keep a flush thread off its processor. */
+#define WH600_SMP_THREAD_PRIORITY 31
+
+/* The verdict over every active processor's report, in processor order:
+ * a report missing (timeout), a failed bind, a failed self check, a
+ * priority not taken, then a
+ * PCR another processor also reported (duplicate). *failed is the first
+ * processor that failed. Verified only with every report present, every
+ * bind, self check and priority true and N distinct PCRs for N active processors. */
+static __inline int Wh600SmpVerdict(const WH600_SMP_REPORT *reports, unsigned long active,
+    unsigned *failed)
+{
+    unsigned i, j;
+    *failed = 0;
+    if (!active) return WH600_SMP_UNWANTED;
+    for (i = 0; i < 32; ++i) {
+        if (!(active & (1UL << i))) continue;
+        *failed = i;
+        if (!reports[i].Reported) return WH600_SMP_TIMEOUT;
+        if (reports[i].BindStatus < 0) return WH600_SMP_BIND;
+        if (!reports[i].SelfValid) return WH600_SMP_SELF;
+        if (!reports[i].PriorityHeld) return WH600_SMP_PRIORITY;
+    }
+    for (i = 0; i < 32; ++i) {
+        if (!(active & (1UL << i))) continue;
+        for (j = 0; j < i; ++j)
+            if ((active & (1UL << j)) && reports[j].Pcr == reports[i].Pcr) {
+                *failed = i;
+                return WH600_SMP_DUPLICATE;
+            }
+    }
+    return WH600_SMP_VERIFIED;
+}
+
+/* A flush thread's re-check before it inserts its marker: one look, then
+ * WH600_SMP_RETRIES quiet retries, each after the shortest delay; after
+ * them it logs and binds itself again before each of WH600_SMP_REBINDS
+ * further looks. Then the system stops: the caller cannot be let go without
+ * the marker (KeFlushQueuedDpcs has no failure to return, and the caller
+ * would free what a queued DPC still uses), and waiting on would hang it
+ * with the flush lock held, for no reason anybody could see. */
+#define WH600_SMP_RETRIES 16u
+#define WH600_SMP_REBINDS 4096u
+
+static __inline int Wh600SmpRetry(unsigned tries)
+{
+    return tries < WH600_SMP_RETRIES;
+}
+
+static __inline int Wh600SmpStop(unsigned tries)
+{
+    return tries >= WH600_SMP_RETRIES + WH600_SMP_REBINDS;
+}
+
+/* The bounded wait of the host's start for every thread's report. */
+#define WH600_SMP_START_MS 5000u
+
+/* The current processor's number from the verified map: the index whose
+ * recorded PCR is the one fs addresses now, or -1. */
+static __inline int Wh600SmpIndex(const unsigned long *pcrs, unsigned long verified,
+    unsigned long current)
+{
+    unsigned i;
+    for (i = 0; i < 32; ++i)
+        if ((verified & (1UL << i)) && pcrs[i] == current) return (int)i;
+    return -1;
+}
+
+/* The own route's DPC refusal, by its cause: an unreadable mask, or the
+ * failed check of the per-processor flush. */
+static __inline const char *Wh600KmdfDpcCause(unsigned long active, int smp)
+{
+    if (!active) return "the active processor mask is not readable";
+    switch (smp) {
+    case WH600_SMP_NO_ROUTINE: return "per-processor flush: no thread-binding or thread routine";
+    case WH600_SMP_CREATE: return "per-processor flush: thread not created";
+    case WH600_SMP_BIND: return "per-processor flush: bind status failed";
+    case WH600_SMP_SELF: return "per-processor flush: PCR self pointer not verified";
+    case WH600_SMP_DUPLICATE: return "per-processor flush: duplicate processor";
+    case WH600_SMP_TIMEOUT: return "per-processor flush: timeout";
+    case WH600_SMP_PRIORITY: return "per-processor flush: thread priority not set";
+    default: return "per-processor flush not verified";
+    }
+}
+
+/* The verified library's run-time lookup of KeSetTargetProcessorDpc
+ * (record 0101, NT 3.x amendment, "Processors"): the kernel's export
+ * first, else the host's no-op only with a read mask of one processor;
+ * none on a multiprocessor NT 3.1 or 3.50, its per-processor flush
+ * verified or not, as no routine there would target. */
+enum { WH600_TARGET_NONE, WH600_TARGET_NATIVE, WH600_TARGET_HOST };
+
+static __inline int Wh600KmdfTargetAnswer(int native, unsigned long active)
+{
+    if (native) return WH600_TARGET_NATIVE;
+    return active && !(active & (active - 1)) ? WH600_TARGET_HOST : WH600_TARGET_NONE;
+}
+
+/* The own route's eligibility on NT 3.x: a mask the host read, and the
+ * kernel's targeting (NT 3.51), one processor, or on a multiprocessor NT
+ * 3.1 or 3.50 the verified per-processor flush. The flush follows:
+ * targeted markers, the single-processor barrier, or the bound threads'
+ * markers. */
+static __inline int Wh600KmdfOwnEligible(unsigned version, int nativeTarget, unsigned long active,
+    int smpVerified)
+{
+    if (version >= 0x0400) return 1;
+    if (!active) return 0;
+    if (nativeTarget || !(active & (active - 1))) return 1;
+    return smpVerified;
+}
+
 static __inline int Wh600CanTryQueue(int workerReserved)
 {
     return workerReserved != 0;
@@ -210,7 +436,8 @@ static __inline int Wh600NotifyCanReclaim(int removed, unsigned long holds,
 enum {
     WH600_UNRESTRICTED, WH600_NATIVE_ONLY, WH600_DPC_FLUSH, WH600_PROPERTY_LOCK,
     WH600_PNP_UNREGISTER, WH600_NODE_AFFINITY, WH600_NATIVE_FIRST,
-    WH600_RESOURCE_REGION, WH600_RESOURCE_OWNER, WH600_IO_SPACE, WH600_LEGACY_NT
+    WH600_RESOURCE_REGION, WH600_RESOURCE_OWNER, WH600_IO_SPACE, WH600_LEGACY_NT,
+    WH600_DEFER_DELETE
 };
 
 static __inline int Wh600ExportRequirement(const char *name)
@@ -225,7 +452,7 @@ static __inline int Wh600ExportRequirement(const char *name)
         { "KeTryToAcquireGuardedMutex", WH600_NATIVE_FIRST },
         { "KeAcquireGuardedMutexUnsafe", WH600_NATIVE_ONLY },
         { "KeReleaseGuardedMutexUnsafe", WH600_NATIVE_ONLY },
-        { "ObDereferenceObjectDeferDelete", WH600_NATIVE_ONLY },
+        { "ObDereferenceObjectDeferDelete", WH600_DEFER_DELETE },
         /* Native completion can recycle an IRP without passing through
          * the host, so a side table cannot track its lifetime. */
         { "IoGetIoPriorityHint", WH600_NATIVE_ONLY },
@@ -271,7 +498,8 @@ static __inline int Wh600PrefersNative(int requirement)
     return requirement == WH600_NATIVE_FIRST || requirement == WH600_NATIVE_ONLY ||
         requirement == WH600_DPC_FLUSH || requirement == WH600_PNP_UNREGISTER ||
         requirement == WH600_RESOURCE_REGION || requirement == WH600_RESOURCE_OWNER ||
-        requirement == WH600_IO_SPACE || requirement == WH600_LEGACY_NT;
+        requirement == WH600_IO_SPACE || requirement == WH600_LEGACY_NT ||
+        requirement == WH600_DEFER_DELETE;
 }
 
 static __inline int Wh600MaySupplyExport(int capability, unsigned long flushMask, int propertyMode)
@@ -446,6 +674,43 @@ static __inline unsigned Wh600ConnectMode(unsigned version, int haveFallback)
     case WH600_CONNECT_MESSAGE: return haveFallback ? WH600_CONNECT_MESSAGE : 0;
     default: return 0;
     }
+}
+
+/* The IoConnectInterruptEx page: a device without message interrupts has
+ * nothing to find when the driver gave no fallback. For a Version it does
+ * not know Windows 7 returns STATUS_NOT_SUPPORTED and leaves the message
+ * version, the newest of the three that take a device, in its place (record
+ * 0192, section 3.5). Values from the WDK's ntstatus.h. */
+static __inline unsigned long Wh600ConnectRefusal(unsigned long *version)
+{
+    if (*version == WH600_CONNECT_MESSAGE) return 0xc0000225UL;
+    *version = WH600_CONNECT_MESSAGE;
+    return 0xc00000bbUL;
+}
+
+/* A version with a service pack or a sub-version is not one a driver can ask
+ * for here: Windows 7 answers FALSE even when it is older. */
+static __inline int Wh600NtDdiAvailable(unsigned long version, unsigned long installed)
+{
+    return !(version & 0xffffUL) && version <= installed;
+}
+
+/* An NTDDI value is the version's high word, the service pack and a
+ * sub-version (sdkddkver.h). Another version is never installed; an earlier
+ * service pack of this one is. */
+static __inline int Wh600ServicePackInstalled(unsigned long version, unsigned long installed)
+{
+    return (version & 0xffff0000UL) == (installed & 0xffff0000UL) &&
+        (version & 0xff00UL) <= (installed & 0xff00UL);
+}
+
+/* The fallback generator of a kernel without RtlRandom: a full-cycle
+ * sequence over 31 bits, stepped past MAXLONG, which is out of range. */
+static __inline unsigned long Wh600NextRandom(unsigned long *seed)
+{
+    do *seed = (*seed * 214013UL + 2531011UL) & 0x7fffffffUL;
+    while (*seed == 0x7fffffffUL);
+    return *seed;
 }
 
 /* WDK 7.1 wdm.h, winnt.h and devpropdef.h. */

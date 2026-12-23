@@ -125,7 +125,8 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
     }
     return c;
 }
-ULONG_PTR WkPlatCurrentThread(VOID) { return 1; }
+static ULONG_PTR vmmThread = 1;
+ULONG_PTR WkPlatCurrentThread(VOID) { return vmmThread; }
 VOID WkPlatContextLimits(PVOID p, ULONG_PTR *low, ULONG_PTR *high)
 {
     CONTEXT_ *c = p;
@@ -180,6 +181,8 @@ static int workerOffer = 1, workerCreate = 1, workerStarts, wakes, workerHeld, s
 static VOID (*serveFn)(VOID);
 static int workerChanges;
 VOID WkPnpFileWorkerChanged(VOID) { ++workerChanges; }
+static BOOLEAN shutdownModel;
+BOOLEAN WkPnpShutdownBegun(VOID) { return shutdownModel; }
 BOOLEAN WkPlatFileWorkerOffered(VOID) { return workerOffer ? TRUE : FALSE; }
 BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
 {
@@ -189,7 +192,12 @@ BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
     if (serveInCreate) serve();            /* the thread's first run before the create returns */
     return TRUE;
 }
-VOID WkPlatFileWorkerWake(VOID) { ++wakes; }
+VOID WkPlatFileWorkerWake(VOID) {
+    if (vmmThread != 1) {
+        CHECK(!"a foreign thread waits for the worker");
+        exit(1);
+    }
+    ++wakes; }
 static void runWorker(void)
 {
     if (serveFn && !workerHeld) {
@@ -222,6 +230,36 @@ static void jobNative(void)
     LONG result = 0;
     CHECK(WkFileCallNative(nativeProbe, &count, &result));
     CHECK(count == 1 && result == 167);
+}
+
+/* A service that can wait on the registry's mutex (record 0021, section 3.5). */
+static int eventProbes, eventRefused;
+static void jobFromEvent(void)
+{
+    LONG result = 0;
+    if (WkFileCallFromEvent(nativeProbe, &eventProbes, &result)) CHECK(result == 167);
+    else ++eventRefused;
+}
+
+/* Another VMM thread, while the hosted one is blocked in a VMM service: it
+ * finds the pass and the thread set and calls the service directly. */
+static int foreignRuns;
+static void jobForeign(void)
+{
+    LONG result = 0;
+    int count = 0, before = wakes;
+    ++foreignRuns;
+    CHECK(WkSchedInEventPass() == (foreignRuns == 2));
+    vmmThread = 2;
+    CHECK(WkSchedInPass() && WkSchedInThread() && !WkSchedCallerHosted());
+    CHECK(!WkSchedInEventPass());
+    CHECK(!WkFileCallFromEvent(nativeProbe, &count, &result));
+    CHECK(!WkFileCallNative(nativeProbe, &count, &result));
+    vmmThread = 1;
+    WkFpuDepth = 1;                                    /* a thread with a pair open may not wait */
+    CHECK(!WkFileCallFromEvent(nativeProbe, &count, &result) && !WkFileCallNative(nativeProbe, &count, &result));
+    WkFpuDepth = 0;
+    CHECK(count == 0 && wakes == before);
 }
 
 /* IFSMgr: files in memory, INT 21h's errors. */
@@ -269,7 +307,56 @@ static ULONG attributeCount, deletedFiles, attributeError;
 static ULONG sizeError, readLength, moveLimit;
 static BOOLEAN writeNone;
 static ULONG overReport;                   /* added to the EAX of a read or write */
+/* Record 0186: the drive's sector size (INT 21h function 36h), a failure of
+ * it, the zero-count writes IFSMgr was given (it sets the size to the
+ * position, as INT 21h 40h does), and the drive IOCTLs. */
+static ULONG sectorBytes = 512, spaceError, spaceCalls, zeroCountWrites;
+static ULONG dosCalls, dosRemovable = 1, dosAttributes, dosError, lastDosDrive;
+static char dosFunctions[16];
+static ULONG dosRemoteError;               /* a failure of 4409h alone */
+/* The order of the drive and IFSMgr calls, one letter each: m the medium
+ * IOCTL, r the remote one, s the free space, o an open, z a size query,
+ * a an attribute or time set. */
+static char trace[64];
+static void traced(char what)
+{
+    size_t n = strlen(trace);
+    if (n + 1 < sizeof(trace)) { trace[n] = what; trace[n + 1] = 0; }
+}
+/* INT 21h's sharing modes: whether an open's deny bits refuse an access. */
+static int denies(ULONG mode, ULONG other)
+{
+    int reads = (other & 3) != 1, writes = (other & 3) != 0;
+    switch (mode & 0x70) {
+    case 0x10: return 1;
+    case 0x20: return writes;
+    case 0x30: return reads;
+    default: return 0;
+    }
+}
 static ULONG fail(WK_FILE_CALL *c, ULONG error) { c->Eax = error; return 1; }
+ULONG WkPlatDosCall(WK_DOS_CALL *c)
+{
+    CHECK(!WkSchedInThread() && WkIrql == PASSIVE_LEVEL);   /* the worker's only */
+    if (c->Eax == 0x3600) {
+        ++spaceCalls;
+        traced('s');
+        CHECK(c->Edx == 3);
+        c->Eax = spaceError ? 0xFFFF : 1;    /* no carry with either answer */
+        c->Ecx = sectorBytes;
+        return 0;
+    }
+    if (dosCalls < sizeof(dosFunctions)) dosFunctions[dosCalls] = (char)(c->Eax & 0xFF);
+    ++dosCalls;
+    lastDosDrive = c->Ebx & 0xFF;
+    CHECK(c->Eax == 0x4408 || c->Eax == 0x4409);
+    traced(c->Eax == 0x4408 ? 'm' : 'r');
+    if (dosError) { c->Eax = dosError; return 1; }
+    if (c->Eax == 0x4409 && dosRemoteError) { c->Eax = dosRemoteError; return 1; }
+    if (c->Eax == 0x4408) c->Eax = dosRemovable;
+    else c->Edx = dosAttributes;
+    return 0;
+}
 
 ULONG WkPlatFileCall(WK_FILE_CALL *c)
 {
@@ -288,17 +375,19 @@ ULONG WkPlatFileCall(WK_FILE_CALL *c)
     case 0xD500: {
         const char *path = (const char *)(ULONG_PTR)c->Esi;
         int f = findFile(path), h, i;
-        ULONG action = c->Edx & 0xFF;
+        ULONG action = c->Edx & 0xFF, given = c->Ecx;
         strcpy(lastPath, path);
         lastMode = c->Ebx;
         lastAction = c->Edx;
+        traced('o');
         if (f < 0 && !(action & 0x10)) return fail(c, 2);
         if (f >= 0 && action == 0x10) return fail(c, 0x50);
+        if (f >= 0 && (action & 0x02) && (files[f].Attributes & 1)) return fail(c, 5);   /* read-only: no truncation */
         for (i = 0; f >= 0 && i < MAXOPEN; ++i)
-            if (opens[i].Used && opens[i].File == f && ((opens[i].Mode & 0x70) == 0x10 || (c->Ebx & 0x70) == 0x10))
+            if (opens[i].Used && opens[i].File == f && (denies(opens[i].Mode, c->Ebx) || denies(c->Ebx, opens[i].Mode)))
                 return fail(c, 0x20);
         c->Ecx = 1;
-        if (f < 0) { f = addFile(path, ""); files[f].Attributes = c->Ecx & 0x27; c->Ecx = 2; }
+        if (f < 0) { f = addFile(path, ""); files[f].Attributes = given & 0x27; c->Ecx = 2; }
         else if (action == 0x02 || action == 0x12) { files[f].Size = 0; c->Ecx = 3; }
         for (h = 0; h < MAXOPEN && opens[h].Used; ++h) ;
         opens[h].Used = 1;
@@ -322,6 +411,12 @@ ULONG WkPlatFileCall(WK_FILE_CALL *c)
             if (n) memcpy((void *)(ULONG_PTR)c->Esi, f->Data + c->Edx, n);
         } else {
             if ((opens[h].Mode & 3) == 0) return fail(c, 5);
+            if (!n) {                                    /* INT 21h 40h: the size becomes the position */
+                ++zeroCountWrites;
+                f->Size = c->Edx;
+                c->Eax = 0;
+                return 0;
+            }
             if (moveLimit && n > moveLimit) n = moveLimit;   /* a short write, as on a full disk */
             if (writeNone) n = 0;
             if (c->Edx + n > sizeof(f->Data)) return fail(c, 0x27);
@@ -351,9 +446,13 @@ ULONG WkPlatFileCall(WK_FILE_CALL *c)
 #endif
         return 0;
     }
+    case 0x3600:
+        /* Windows 95's answer for drive C (record 0186, section 4.4). */
+        return fail(c, 0xFFFF);
     case 0xD800: {
         int h = openOf(c->Ebx);
         if (h < 0) return fail(c, 6);
+        traced('z');
         if (sizeError) return fail(c, sizeError);
         c->Eax = files[opens[h].File].Size;
         return 0;
@@ -378,6 +477,7 @@ ULONG WkPlatFileCall(WK_FILE_CALL *c)
     }
 #endif
     case 0x4301: case 0x4303: case 0x4305: case 0x4307:
+        traced('a');
         if (attributeCount < 16) attributeCalls[attributeCount++] = *c;
         if (attributeError) return fail(c, attributeError);
         if ((c->Eax & 0xff) == 1) {
@@ -497,6 +597,97 @@ static void inThread(JOB job)
     WkSchedPass();
 }
 
+/* A caller that pumps makes the native calls that wait, each once, and no
+ * other request; not above PASSIVE_LEVEL and not in a floating-point pair. */
+static int fileCalls;
+static void jobFileCall(void)
+{
+    CHECK(!WkImageFileOpen("C:\\NONE.SYS"));
+    ++fileCalls;
+}
+static void queueFromEvent(JOB job)
+{
+    int i;
+    jobDone = 0;
+    currentJob = job;
+    CHECK(NT_SUCCESS(WkSchedCreateThread(jobThread, NULL, NULL)));
+    for (i = 0; i < 5; ++i) WkSchedPassFromEvent();
+    CHECK(!jobDone);
+}
+static void callerServeTests(void)
+{
+    int i, probes = eventProbes;
+    KIRQL old;
+    queueFromEvent(jobFileCall);
+    queueFromEvent(jobFromEvent);
+    queueFromEvent(jobFromEvent);
+    old = WkIrql;
+    WkIrql = DISPATCH_LEVEL;
+    WkSchedPass();
+    WkIrql = old;
+    CHECK(eventProbes == probes);
+    WkFpuDepth = 1;
+    WkSchedPass();
+    WkFpuDepth = 0;
+    CHECK(eventProbes == probes);
+    WkSchedPass();
+    CHECK(eventProbes == probes + 2);                  /* both, once */
+    CHECK(fileCalls == 0);                             /* the file request still waits */
+    runWorker();
+    for (i = 0; i < 20; ++i) WkSchedPassFromEvent();
+    CHECK(eventProbes == probes + 2 && fileCalls == 1);
+}
+
+/* Kernel32_Shutdown: what waits is made, nothing more is given to the worker. */
+static void closeTests(void)
+{
+    int i, probes = eventProbes, refused = eventRefused;
+    queueFromEvent(jobFromEvent);
+    WkFileKernel32Shutdown();
+    CHECK(eventProbes == probes + 1);                  /* made without the worker */
+    for (i = 0; i < 20 && !jobDone; ++i) WkSchedPassFromEvent();
+    CHECK(jobDone && eventRefused == refused);
+    jobDone = 0;
+    CHECK(NT_SUCCESS(WkSchedCreateThread(jobThread, NULL, NULL)));
+    for (i = 0; i < 20 && !jobDone; ++i) WkSchedPassFromEvent();
+    CHECK(jobDone && eventProbes == probes + 1 && eventRefused == refused + 1);
+}
+
+/* The thread an event interrupted gets its processor back while the service
+ * waits: the event's pass returns with the call not made, and the worker
+ * makes it. A pass a caller pumps, and any after shutdown begins, call it
+ * directly (record 0021, section 3.5). */
+static void eventPassTests(void)
+{
+    int i;
+    CHECK(!WkSchedInEventPass());
+    inThread(jobFromEvent);
+    CHECK(eventProbes == 0 && eventRefused == 1);      /* a caller's pass */
+    jobDone = 0;
+    currentJob = jobFromEvent;
+    CHECK(NT_SUCCESS(WkSchedCreateThread(jobThread, NULL, NULL)));
+    for (i = 0; i < 20; ++i) WkSchedPassFromEvent();   /* returns: nothing blocks in it */
+    CHECK(!jobDone && eventProbes == 0 && eventRefused == 1);
+    runWorker();
+    CHECK(eventProbes == 1);
+    for (i = 0; i < 20 && !jobDone; ++i) WkSchedPassFromEvent();
+    CHECK(jobDone && eventRefused == 1 && !WkSchedInEventPass());
+    inThread(jobForeign);                              /* a caller's pass */
+    jobDone = 0;
+    currentJob = jobForeign;
+    CHECK(NT_SUCCESS(WkSchedCreateThread(jobThread, NULL, NULL)));
+    for (i = 0; i < 20 && !jobDone; ++i) WkSchedPassFromEvent();
+    CHECK(jobDone && foreignRuns == 2);
+    currentJob = jobFromEvent;
+    shutdownModel = TRUE;
+    jobDone = 0;
+    CHECK(NT_SUCCESS(WkSchedCreateThread(jobThread, NULL, NULL)));
+    for (i = 0; i < 20 && !jobDone; ++i) WkSchedPassFromEvent();
+    CHECK(jobDone && eventProbes == 1 && eventRefused == 2);
+    shutdownModel = FALSE;
+    callerServeTests();
+}
+
 /* --------------------------------------------------- files of the system's */
 
 static void jobNoWorker(void)
@@ -567,9 +758,13 @@ static void jobDispositions(void)
     zwClose(h);
     CHECK(open_(&h, "\\??\\C:\\OTHER.TXT", rw, 0, FILE_OVERWRITE_IF, 0, &iosb) == STATUS_SUCCESS && iosb.Information == FILE_CREATED);
     zwClose(h);
-    CHECK(open_(&h, "\\??\\C:\\OTHER.TXT", rw, 0, FILE_SUPERSEDE, 0, &iosb) == STATUS_NOT_SUPPORTED);
-    CHECK(open_(&h, "\\??\\C:\\OTHER.TXT", rw, 0, FILE_OPEN, FILE_NO_INTERMEDIATE_BUFFERING, &iosb) == STATUS_NOT_SUPPORTED);
-    CHECK(open_(&h, "\\??\\C:\\OTHER.TXT", rw, 0, FILE_OPEN, FILE_DELETE_ON_CLOSE, &iosb) == STATUS_NOT_SUPPORTED);
+    /* Record 0186: FILE_DIRECTORY_FILE and FILE_OPEN_BY_FILE_ID stay refused,
+     * with no IFSMgr call; FILE_DELETE_ON_CLOSE needs DELETE as given. */
+    calls = 0;
+    CHECK(open_(&h, "\\??\\C:\\OTHER.TXT", rw, 0, FILE_OPEN, FILE_DIRECTORY_FILE, &iosb) == STATUS_NOT_SUPPORTED);
+    CHECK(open_(&h, "\\??\\C:\\OTHER.TXT", rw, 0, FILE_OPEN, FILE_OPEN_BY_FILE_ID, &iosb) == STATUS_NOT_SUPPORTED);
+    CHECK(open_(&h, "\\??\\C:\\OTHER.TXT", rw, 0, FILE_OPEN, FILE_DELETE_ON_CLOSE, &iosb) == STATUS_INVALID_PARAMETER);
+    CHECK(calls == 0);
     /* A sharing violation: the first open shares nothing. */
     {
         HANDLE first;
@@ -593,7 +788,7 @@ static void jobDispositions(void)
         zwClose(h);
         size.QuadPart = 0;
         CHECK(zwCreate(&h, rw, named("\\??\\C:\\OTHER.TXT", NULL), &iosb, &size, 0, 0, FILE_OVERWRITE_IF, 0, NULL, 0) ==
-              STATUS_SUCCESS);
+              STATUS_SUCCESS && iosb.Information == FILE_OVERWRITTEN);
         zwClose(h);
     }
     /* EaBuffer, IoCreateFile's own parameters. */
@@ -1067,6 +1262,7 @@ static LONGLONG seenAllocation, seenOffset;
 static WCHAR seenName[32];
 static PFILE_OBJECT seenRelated;
 static unsigned char deviceData[64];
+static ULONG seenIrpFlags;
 
 static NTSTATUS NTAPI deviceDispatch(PDEVICE_OBJECT device, PIRP irp)
 {
@@ -1090,6 +1286,7 @@ static NTSTATUS NTAPI deviceDispatch(PDEVICE_OBJECT device, PIRP irp)
     case IRP_MJ_CLOSE: ++closesIrp; break;
     case IRP_MJ_READ:
         ++reads;
+        seenIrpFlags = irp->Flags;
         seenOffset = s->Parameters.Read.ByteOffset.QuadPart;
         n = s->Parameters.Read.Length > 4 ? 4 : s->Parameters.Read.Length;
         memcpy(irp->AssociatedIrp.SystemBuffer, "dev!", n);
@@ -1255,11 +1452,18 @@ static void jobSetSystem(void)
     CHECK(zwSet(handle, &iosb, &size, sizeof(size), FileAllocationInformation) == STATUS_INVALID_PARAMETER && calls == before);
     CHECK(zwSet(handle, &iosb, &size, sizeof(size), FileRenameInformation) == STATUS_INVALID_INFO_CLASS);
     memset(&basic, 0, sizeof(basic));
+    /* Nothing asked: nothing called. */
+    before = calls;
+    dosCalls = 0;
+    CHECK(zwSet(handle, &iosb, &basic, sizeof(basic), FileBasicInformation) == STATUS_SUCCESS && calls == before && dosCalls == 0);
     basic.FileAttributes = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE;
     basic.LastWriteTime.QuadPart = 125963423980000000LL + (LONGLONG)localBiasMinutes * 600000000;
     basic.LastAccessTime = basic.CreationTime = basic.LastWriteTime;
     attributeCount = 0;
+    trace[0] = 0;
+    /* A local fixed drive: its class asked once, then the four sets. */
     CHECK(zwSet(handle, &iosb, &basic, sizeof(basic), FileBasicInformation) == STATUS_SUCCESS && attributeCount == 4);
+    CHECK(!strcmp(trace, "mraaaa") && lastDosDrive == 3);
     for (i = 0; i < attributeCount; ++i) {
         CHECK(attributeCalls[i].Eax == (i ? 0x4301 + i * 2 : 0x4301));
         if (i) CHECK(attributeCalls[i].Ecx == 0xbf7d && attributeCalls[i].Edx == 0x285d);
@@ -1274,6 +1478,35 @@ static void jobSetSystem(void)
     attributeError = 5;
     CHECK(zwSet(handle, &iosb, &basic, sizeof(basic), FileBasicInformation) == STATUS_ACCESS_DENIED);
     attributeError = 0;
+    /* Any other drive (record 0186, section 4.9): refused with nothing set,
+     * the attributes or a time alone, logged the first time only. */
+    {
+        static const struct { ULONG Removable, Attributes, Error, RemoteError; } drives[5] = {
+            { 0, 0, 0, 0 }, { 1, 0x1000, 0, 0 }, { 1, 0x8000, 0, 0 }, { 1, 0, 0x0F, 0 }, { 1, 0, 0, 1 } };
+        FILE_BASIC_INFORMATION one;
+        int f = findFile("C:\\SET.TXT");
+        ULONG attributes = files[f].Attributes;
+        for (i = 0; i < 5; ++i) {
+            dosRemovable = drives[i].Removable;
+            dosAttributes = drives[i].Attributes;
+            dosError = drives[i].Error;
+            dosRemoteError = drives[i].RemoteError;
+            strcpy(lastLog, "none");
+            attributeCount = 0;
+            before = calls;
+            memset(&one, 0, sizeof(one));
+            one.FileAttributes = FILE_ATTRIBUTE_SYSTEM;
+            CHECK(zwSet(handle, &iosb, &one, sizeof(one), FileBasicInformation) == STATUS_NOT_SUPPORTED &&
+                  iosb.Status == STATUS_NOT_SUPPORTED && attributeCount == 0);
+            CHECK((strstr(lastLog, "set only on a local hard disk") != NULL) == (i == 0));
+            one.FileAttributes = 0;
+            one.LastWriteTime.QuadPart = 125963423980000000LL + (LONGLONG)localBiasMinutes * 600000000;
+            CHECK(zwSet(handle, &iosb, &one, sizeof(one), FileBasicInformation) == STATUS_NOT_SUPPORTED && attributeCount == 0);
+            CHECK(calls == before && files[f].Attributes == attributes);
+        }
+        dosRemovable = 1;
+        dosAttributes = dosError = dosRemoteError = 0;
+    }
     CHECK(open_(&async, "\\??\\C:\\ASYNC.TXT", GENERIC_READ | GENERIC_WRITE, 0, FILE_OPEN_IF, 0, &iosb) == STATUS_SUCCESS);
     position.CurrentByteOffset.QuadPart = 0;
     CHECK(zwSet(async, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_INVALID_PARAMETER);
@@ -1295,6 +1528,352 @@ static void jobSetSystem(void)
     zwClose(handle);
     zwClose(async);
     zwClose(readonly);
+}
+
+
+/* ------------------------------------------------ record 0186's options */
+
+/* The file object a handle names: vxd_file.c's object begins with it. */
+static PFILE_OBJECT fileObjectOf(HANDLE h)
+{
+    ULONG_PTR value = 0;
+    CHECK(WkHandleLookup(h, WK_HANDLE_OBJECT, &value));
+    return (PFILE_OBJECT)value;
+}
+
+/* The I/O manager's checks (section 4.7): nothing called, no CREATE sent. */
+static void jobCreateChecks(void)
+{
+    HANDLE h;
+    IO_STATUS_BLOCK iosb;
+    ACCESS_MASK rw = GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE;
+    int creates0 = creates;
+    calls = 0;
+    CHECK(open_(&h, "\\??\\C:\\CHK.TXT", rw, 0, FILE_OPEN_IF,
+                FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT, &iosb) == STATUS_INVALID_PARAMETER &&
+          iosb.Status == STATUS_INVALID_PARAMETER && iosb.Information == 0);
+    CHECK(open_(&h, "\\??\\C:\\CHK.TXT", rw, 0, FILE_OPEN, FILE_DIRECTORY_FILE | FILE_NON_DIRECTORY_FILE, &iosb) ==
+          STATUS_INVALID_PARAMETER);
+    CHECK(open_(&h, "\\??\\C:\\CHK.TXT", rw, 0, FILE_OVERWRITE_IF, FILE_DIRECTORY_FILE, &iosb) == STATUS_INVALID_PARAMETER);
+    CHECK(open_(&h, "\\??\\C:\\CHK.TXT", rw, 0, FILE_OPEN, FILE_DIRECTORY_FILE | FILE_NO_INTERMEDIATE_BUFFERING, &iosb) ==
+          STATUS_INVALID_PARAMETER);
+    CHECK(open_(&h, "\\??\\C:\\CHK.TXT", rw, 0, FILE_OPEN_IF, FILE_DELETE_ON_CLOSE, &iosb) == STATUS_INVALID_PARAMETER);
+    /* GENERIC_ALL maps to DELETE only later: refused, as NT refuses it. */
+    CHECK(open_(&h, "\\??\\C:\\CHK.TXT", GENERIC_ALL, 0, FILE_OPEN_IF, FILE_DELETE_ON_CLOSE, &iosb) == STATUS_INVALID_PARAMETER);
+    /* FILE_APPEND_DATA as given refuses no buffering; GENERIC_WRITE does not. */
+    CHECK(open_(&h, "\\??\\C:\\CHK.TXT", FILE_APPEND_DATA, 0, FILE_OPEN_IF, FILE_NO_INTERMEDIATE_BUFFERING, &iosb) ==
+          STATUS_INVALID_PARAMETER);
+    CHECK(calls == 0 && dosCalls == 0);
+    /* The same checks for a hosted device: no CREATE reaches its driver. */
+    CHECK(open_(&h, "\\Device\\WkFileDev", rw, 0, FILE_OVERWRITE, FILE_DIRECTORY_FILE, &iosb) == STATUS_INVALID_PARAMETER);
+    CHECK(open_(&h, "\\Device\\WkFileDev", GENERIC_READ, 0, FILE_OPEN, FILE_DELETE_ON_CLOSE, &iosb) == STATUS_INVALID_PARAMETER);
+    CHECK(creates == creates0);
+    /* Hosted: FILE_DELETE_ON_CLOSE with DELETE reaches the driver as an option. */
+    CHECK(open_(&h, "\\Device\\WkFileDev", GENERIC_READ | DELETE, 0, FILE_OPEN, FILE_DELETE_ON_CLOSE, &iosb) == STATUS_SUCCESS &&
+          creates == creates0 + 1);
+    zwClose(h);
+}
+
+/* Supersede (section 4.2): one ACTION_CREATEALWAYS call. */
+static void jobSupersede(void)
+{
+    HANDLE h, first;
+    IO_STATUS_BLOCK iosb;
+    ACCESS_MASK rw = GENERIC_READ | GENERIC_WRITE;
+    ULONG before;
+    int f;
+    CHECK(findFile("C:\\SUP.TXT") < 0);
+    before = calls;
+    CHECK(zwCreate(&h, rw, named("\\??\\C:\\SUP.TXT", NULL), &iosb, NULL, FILE_ATTRIBUTE_HIDDEN, 0, FILE_SUPERSEDE, 0, NULL, 0) ==
+          STATUS_SUCCESS && iosb.Information == FILE_CREATED && (lastAction & 0xFF) == 0x12 && calls == before + 1);
+    f = findFile("C:\\SUP.TXT");
+    CHECK(f >= 0 && files[f].Attributes == FILE_ATTRIBUTE_HIDDEN && (lastMode & 3) == 2);
+    zwClose(h);
+    /* An existing file: truncated, its attributes kept (a stated difference).
+     * The close just queued is served first and counted apart. */
+    f = addFile("C:\\SUPX.TXT", "old data");
+    files[f].Attributes = FILE_ATTRIBUTE_ARCHIVE;
+    before = calls - closes;
+    CHECK(zwCreate(&h, FILE_WRITE_DATA, named("\\??\\C:\\SUPX.TXT", NULL), &iosb, NULL, FILE_ATTRIBUTE_SYSTEM, 0, FILE_SUPERSEDE, 0,
+                   NULL, 0) == STATUS_SUCCESS && iosb.Information == FILE_SUPERSEDED && calls - closes == before + 1);
+    CHECK(files[f].Size == 0 && files[f].Attributes == FILE_ATTRIBUTE_ARCHIVE && (lastMode & 3) == 1);
+    zwClose(h);
+    /* Without write access: refused with no call, the file whole. */
+    memcpy(files[f].Data, "keep", 4);
+    files[f].Size = 4;
+    before = calls;
+    CHECK(open_(&h, "\\??\\C:\\SUPX.TXT", GENERIC_READ, 0, FILE_SUPERSEDE, 0, &iosb) == STATUS_ACCESS_DENIED &&
+          calls == before && files[f].Size == 4);
+    /* A read-only file: refused by IFSMgr, the file whole. */
+    files[f].Attributes = FILE_ATTRIBUTE_READONLY;
+    CHECK(open_(&h, "\\??\\C:\\SUPX.TXT", rw, 0, FILE_SUPERSEDE, 0, &iosb) == STATUS_ACCESS_DENIED && files[f].Size == 4);
+    files[f].Attributes = 0;
+    /* A sharer that denies writing only: a reader is let in beside it, the
+     * supersede is not. Then one that denies nothing. */
+    CHECK(open_(&first, "\\??\\C:\\SUPX.TXT", GENERIC_READ, FILE_SHARE_READ, FILE_OPEN, 0, &iosb) == STATUS_SUCCESS &&
+          (lastMode & 0x70) == 0x20);
+    CHECK(open_(&h, "\\??\\C:\\SUPX.TXT", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, &iosb) == STATUS_SUCCESS);
+    zwClose(h);
+    CHECK(open_(&h, "\\??\\C:\\SUPX.TXT", rw, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SUPERSEDE, 0, &iosb) ==
+          STATUS_SHARING_VIOLATION && files[f].Size == 4);
+    zwClose(first);
+    CHECK(open_(&first, "\\??\\C:\\SUPX.TXT", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, &iosb) == STATUS_SUCCESS);
+    CHECK(open_(&h, "\\??\\C:\\SUPX.TXT", rw, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SUPERSEDE, 0, &iosb) == STATUS_SUCCESS &&
+          files[f].Size == 0);
+    zwClose(h);
+    zwClose(first);
+    CHECK(open_(&h, "\\??\\C:\\SUPX.TXT", rw, 0, FILE_SUPERSEDE, 0, &iosb) == STATUS_SUCCESS && files[f].Size == 0);
+    CHECK(open_(&first, "\\??\\C:\\SUPX.TXT", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, &iosb) ==
+          STATUS_SHARING_VIOLATION);
+    zwClose(h);
+}
+
+/* Delete on close (section 4.3): the delete by path at the last close. */
+static HANDLE dcHandle;
+static void jobDeleteOnCloseOpen(void)
+{
+    IO_STATUS_BLOCK iosb;
+    FILE_DISPOSITION_INFORMATION disposition;
+    addFile("C:\\DOC.TXT", "temp");
+    CHECK(open_(&dcHandle, "\\??\\C:\\DOC.TXT", GENERIC_READ | GENERIC_WRITE | DELETE, 0, FILE_OPEN, FILE_DELETE_ON_CLOSE,
+                &iosb) == STATUS_SUCCESS);
+    /* A disposition of FALSE does not cancel it. */
+    disposition.DeleteFile = FALSE;
+    CHECK(zwSet(dcHandle, &iosb, &disposition, sizeof(disposition), FileDispositionInformation) == STATUS_SUCCESS);
+    CHECK(zwClose(dcHandle) == STATUS_SUCCESS);
+}
+
+/* No intermediate buffering (section 4.4). */
+static void jobUncached(void)
+{
+    HANDLE h, plain;
+    IO_STATUS_BLOCK iosb;
+    FILE_POSITION_INFORMATION position;
+    LARGE_INTEGER at;
+    static char data[2048];
+    ACCESS_MASK rw = GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE;
+    const ULONG sync = FILE_SYNCHRONOUS_IO_NONALERT;
+    ULONG before;
+    int f;
+    /* A local fixed drive: the class, then the sector size, then the open. */
+    dosCalls = spaceCalls = 0;
+    dosRemovable = 1;
+    dosAttributes = 0;
+    before = calls;
+    trace[0] = 0;
+    CHECK(open_(&h, "\\??\\C:\\NC.TXT", rw, 0, FILE_OPEN_IF, FILE_NO_INTERMEDIATE_BUFFERING | sync, &iosb) == STATUS_SUCCESS);
+    CHECK(dosCalls == 2 && dosFunctions[0] == 0x08 && dosFunctions[1] == 0x09 && lastDosDrive == 3);
+    CHECK(spaceCalls == 1 && calls == before + 1 && (lastAction & 0xFF00) == 0x0100 && (lastAction & 0xFF) == 0x11);
+    CHECK(!strcmp(trace, "mrso"));         /* the class, the sector size, the open */
+    f = findFile("C:\\NC.TXT");
+    if (f < 0) return;                     /* counted above: no handle to go on with */
+    /* Length, explicit offset and position held to 512, with no call. */
+    before = calls;
+    at.QuadPart = 0;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 100, &at, NULL) == STATUS_INVALID_PARAMETER && calls == before);
+    at.QuadPart = 100;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 512, &at, NULL) == STATUS_INVALID_PARAMETER && calls == before);
+    position.CurrentByteOffset.QuadPart = 100;
+    CHECK(zwSet(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_INVALID_PARAMETER);
+    CHECK(zwQuery(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_SUCCESS &&
+          position.CurrentByteOffset.QuadPart == 0);
+    at.QuadPart = 0;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 1024, &at, NULL) == STATUS_SUCCESS && iosb.Information == 1024);
+    /* A file whose end is not a whole sector: a read up to it leaves an
+     * unaligned position, and the next transfer there is refused. */
+    files[f].Size = 700;
+    at.QuadPart = 0;
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, data, 1024, &at, NULL) == STATUS_SUCCESS && iosb.Information == 700 &&
+          readLength == 700);
+    before = calls;
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, data, 512, NULL, NULL) == STATUS_INVALID_PARAMETER && calls == before);
+    /* A short write leaves one too. */
+    position.CurrentByteOffset.QuadPart = 0;
+    CHECK(zwSet(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_SUCCESS);
+    moveLimit = 300;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 512, NULL, NULL) == STATUS_SUCCESS && iosb.Information == 300);
+    moveLimit = 0;
+    before = calls;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 512, NULL, NULL) == STATUS_INVALID_PARAMETER && calls == before);
+    /* A write at an end that is not a whole sector: refused by the worker,
+     * nothing written. */
+    files[f].Size = 700;
+    at.HighPart = -1;
+    at.LowPart = FILE_WRITE_TO_END_OF_FILE;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 512, &at, NULL) == STATUS_INVALID_PARAMETER && files[f].Size == 700);
+    /* A write of no bytes is held to the same offsets: an unaligned end, an
+     * unaligned explicit offset, an unaligned position, each refused with the
+     * position kept; at an aligned end it succeeds and moves there. */
+    position.CurrentByteOffset.QuadPart = 512;
+    CHECK(zwSet(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_SUCCESS);
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 0, &at, NULL) == STATUS_INVALID_PARAMETER && files[f].Size == 700);
+    CHECK(fileObjectOf(h)->CurrentByteOffset.QuadPart == 512);
+    files[f].Size = 1024;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 0, &at, NULL) == STATUS_SUCCESS && iosb.Information == 0 &&
+          files[f].Size == 1024 && fileObjectOf(h)->CurrentByteOffset.QuadPart == 1024);
+    at.QuadPart = 700;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 0, &at, NULL) == STATUS_INVALID_PARAMETER);
+    fileObjectOf(h)->CurrentByteOffset.QuadPart = 700;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 0, NULL, NULL) == STATUS_INVALID_PARAMETER);
+    CHECK(fileObjectOf(h)->CurrentByteOffset.QuadPart == 700);
+    at.HighPart = -1;
+    at.LowPart = FILE_WRITE_TO_END_OF_FILE;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 512, &at, NULL) == STATUS_SUCCESS && files[f].Size == 1536);
+    zwClose(h);
+    /* A removable drive, a remote and a substituted one, or IOCTLs that fail:
+     * uncached with no rule, no free-space call. */
+    {
+        static const ULONG removable[4] = { 0, 1, 1, 1 }, attributes[4] = { 0, 0x1000, 0x8000, 0 }, errors[4] = { 0, 0, 0, 1 };
+        int k;
+        for (k = 0; k < 4; ++k) {
+            dosRemovable = removable[k];
+            dosAttributes = attributes[k];
+            dosError = errors[k];
+            spaceCalls = 0;
+            CHECK(open_(&h, "\\??\\C:\\NC.TXT", rw, 0, FILE_OPEN, FILE_NO_INTERMEDIATE_BUFFERING | sync, &iosb) == STATUS_SUCCESS &&
+                  spaceCalls == 0 && (lastAction & 0x0100));
+            at.QuadPart = 3;
+            CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 100, &at, NULL) == STATUS_SUCCESS && iosb.Information == 100);
+            files[f].Size = 700;
+            at.HighPart = -1;
+            at.LowPart = FILE_WRITE_TO_END_OF_FILE;
+            CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, data, 0, &at, NULL) == STATUS_SUCCESS && files[f].Size == 700);
+            zwClose(h);
+        }
+        dosRemovable = 1;
+        dosAttributes = 0;
+        dosError = 0;
+    }
+    /* A free-space failure, or a sector of no bytes, refuses the open before
+     * IFSMgr's open. */
+    spaceError = 1;
+    before = calls - closes;              /* the loop's last close is served first */
+    CHECK(open_(&h, "\\??\\C:\\NC.TXT", rw, 0, FILE_OPEN, FILE_NO_INTERMEDIATE_BUFFERING | sync, &iosb) == STATUS_UNSUCCESSFUL &&
+          calls - closes == before);
+    spaceError = 0;
+    sectorBytes = 0;
+    CHECK(open_(&h, "\\??\\C:\\NC.TXT", rw, 0, FILE_OPEN, FILE_NO_INTERMEDIATE_BUFFERING | sync, &iosb) == STATUS_UNSUCCESSFUL &&
+          calls - closes == before);
+    sectorBytes = 512;
+    /* GENERIC_WRITE (FILE_APPEND_DATA only once mapped) is accepted. */
+    CHECK(open_(&h, "\\??\\C:\\NC.TXT", GENERIC_WRITE, 0, FILE_OPEN, FILE_NO_INTERMEDIATE_BUFFERING, &iosb) == STATUS_SUCCESS);
+    zwClose(h);
+    /* A cached open makes no drive call. */
+    dosCalls = 0;
+    CHECK(open_(&plain, "\\??\\C:\\NC.TXT", rw, 0, FILE_OPEN, sync, &iosb) == STATUS_SUCCESS && dosCalls == 0 &&
+          !(lastAction & 0xFF00));
+    at.QuadPart = 3;
+    CHECK(zwWrite(plain, NULL, NULL, NULL, &iosb, data, 100, &at, NULL) == STATUS_SUCCESS);
+    zwClose(plain);
+}
+
+/* A zero-length write (section 4.6): no R0_WRITEFILE, NT's position. */
+static void jobZeroWrite(void)
+{
+    HANDLE h, async, append;
+    IO_STATUS_BLOCK iosb;
+    FILE_POSITION_INFORMATION position;
+    LARGE_INTEGER at;
+    static const LONGLONG offsets[3] = { 0, 2, 100 };
+    char byte = 'x';
+    int f = addFile("C:\\ZERO.TXT", "hello"), k;
+    ULONG zeros = zeroCountWrites;
+    CHECK(open_(&h, "\\??\\C:\\ZERO.TXT", GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN,
+                FILE_SYNCHRONOUS_IO_NONALERT, &iosb) == STATUS_SUCCESS);
+    for (k = 0; k < 3; ++k) {
+        at.QuadPart = offsets[k];
+        iosb.Information = 77;
+        CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, &byte, 0, &at, NULL) == STATUS_SUCCESS && iosb.Information == 0);
+        CHECK(zwQuery(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_SUCCESS &&
+              position.CurrentByteOffset.QuadPart == offsets[k]);
+    }
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, &byte, 0, NULL, NULL) == STATUS_SUCCESS);
+    CHECK(zwQuery(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_SUCCESS &&
+          position.CurrentByteOffset.QuadPart == 100);
+    at.HighPart = -1;
+    at.LowPart = FILE_WRITE_TO_END_OF_FILE;
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, &byte, 0, &at, NULL) == STATUS_SUCCESS);
+    CHECK(zwQuery(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_SUCCESS &&
+          position.CurrentByteOffset.QuadPart == 5);
+    zwClose(h);
+    CHECK(open_(&async, "\\??\\C:\\ZERO.TXT", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, &iosb) ==
+          STATUS_SUCCESS);
+    at.QuadPart = 1;
+    CHECK(zwWrite(async, NULL, NULL, NULL, &iosb, &byte, 0, &at, NULL) == STATUS_SUCCESS && iosb.Information == 0);
+    zwClose(async);
+    CHECK(open_(&append, "\\??\\C:\\ZERO.TXT", FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN,
+                FILE_SYNCHRONOUS_IO_NONALERT, &iosb) == STATUS_SUCCESS);
+    at.QuadPart = 0;
+    CHECK(zwWrite(append, NULL, NULL, NULL, &iosb, &byte, 0, &at, NULL) == STATUS_SUCCESS);
+    CHECK(fileObjectOf(append)->CurrentByteOffset.QuadPart == 5);
+    zwClose(append);
+    CHECK(zeroCountWrites == zeros && files[f].Size == 5 && !memcmp(files[f].Data, "hello", 5));
+}
+
+/* A hosted device's uncached file (section 4.8). */
+static PDEVICE_OBJECT fileDevice;
+static void jobHostedUncached(void)
+{
+    HANDLE h;
+    IO_STATUS_BLOCK iosb;
+    FILE_POSITION_INFORMATION position;
+    LARGE_INTEGER at;
+    static union { char bytes[1024]; LONGLONG align; } buffer;
+    fileDevice->SectorSize = 512;
+    fileDevice->AlignmentRequirement = 3;
+    CHECK(open_(&h, "\\Device\\WkFileDev", GENERIC_READ | SYNCHRONIZE, 0, FILE_OPEN,
+                FILE_NO_INTERMEDIATE_BUFFERING | FILE_SYNCHRONOUS_IO_NONALERT, &iosb) == STATUS_SUCCESS);
+    reads = 0;
+    at.QuadPart = 0;
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer.bytes, 100, &at, NULL) == STATUS_INVALID_PARAMETER && reads == 0);
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer.bytes + 1, 512, &at, NULL) == STATUS_INVALID_PARAMETER && reads == 0);
+    at.QuadPart = 100;
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer.bytes, 512, &at, NULL) == STATUS_INVALID_PARAMETER && reads == 0);
+    at.QuadPart = 512;
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer.bytes, 512, &at, NULL) == STATUS_SUCCESS && reads == 1 &&
+          (seenIrpFlags & IRP_NOCACHE));
+    /* The driver moved 4 bytes: the position 516 is refused next. */
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer.bytes, 512, NULL, NULL) == STATUS_INVALID_PARAMETER && reads == 1);
+    position.CurrentByteOffset.QuadPart = 1000;
+    CHECK(zwSet(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_INVALID_PARAMETER);
+    CHECK(fileObjectOf(h)->CurrentByteOffset.QuadPart == 516);
+    position.CurrentByteOffset.QuadPart = 1024;
+    CHECK(zwSet(h, &iosb, &position, sizeof(position), FilePositionInformation) == STATUS_SUCCESS);
+    zwClose(h);
+    /* A cached file of the same device: no rule, no IRP_NOCACHE. */
+    CHECK(open_(&h, "\\Device\\WkFileDev", GENERIC_READ | SYNCHRONIZE, 0, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, &iosb) ==
+          STATUS_SUCCESS);
+    at.QuadPart = 3;
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer.bytes + 1, 100, &at, NULL) == STATUS_SUCCESS && !(seenIrpFlags & IRP_NOCACHE));
+    zwClose(h);
+    fileDevice->SectorSize = 0;
+    fileDevice->AlignmentRequirement = 0;
+}
+
+/* The reserved handle slot (section 4.1): invisible to every lookup and to
+ * ZwClose until published. */
+static void reservedHandleTests(void)
+{
+    ULONG_PTR value = 0;
+    PVOID object = NULL, body = WkObjectCreate(16, WK_OBJECT_EVENT, NULL);
+    HANDLE again, r = WkHandleReserve();
+    CHECK(r != NULL && body != NULL);
+    CHECK(!WkHandleLookup(r, 0, &value) && !WkHandleLookup(r, WK_HANDLE_OBJECT, &value) &&
+          !WkHandleLookup(r, WK_HANDLE_RESERVED, &value));
+    CHECK(!NT_SUCCESS(WkHandleReferenceObject(r, 0, 0, &object, NULL)));
+    CHECK(zwClose(r) == STATUS_INVALID_HANDLE);
+    again = WkHandleReserve();
+    CHECK(again != r);                     /* the slot still taken */
+    WkHandleCancel(again);
+    WkHandleCancel(r);
+    again = WkHandleReserve();
+    CHECK(again == r);                     /* given back */
+    WkHandlePublish(again, WK_HANDLE_OBJECT, (ULONG_PTR)body, 0);
+    CHECK(WkHandleLookup(again, WK_HANDLE_OBJECT, &value) && value == (ULONG_PTR)body);
+    WkHandleCancel(again);                 /* a published slot, still open, is not cancelled */
+    value = 0;
+    CHECK(WkHandleLookup(again, WK_HANDLE_OBJECT, &value) && value == (ULONG_PTR)body);
+    CHECK(zwClose(again) == STATUS_SUCCESS);   /* drops the creation's reference: freed */
 }
 
 /* ------------------------------------------------------------------ main */
@@ -1353,9 +1932,15 @@ VOID WkPnpSetDmaRetire(VOID (*retire)(PDEVICE_OBJECT, BOOLEAN))
     CHECK(dmaExitStep++ == 2 && !irqFlags && !retire);
 }
 VOID WkDmaReserveStop(VOID) { CHECK(dmaExitStep++ == 3 && !irqFlags); }
+/* Record 0184: the pairs are shut masked, the timer hold is let go after. */
+VOID WkFpuExit(VOID) { CHECK(dmaExitStep++ == 4 && !irqFlags); }
+VOID WkVxdTimerExit(ULONG token)
+{
+    CHECK(dmaExitStep++ == 6 && irqFlags == WK_PLAT_INTERRUPT_FLAG && token == WK_PLAT_INTERRUPT_FLAG);
+}
 VOID WkDmaReleaseDetached(PVOID detached)
 {
-    CHECK(dmaExitStep++ == 5 && irqFlags == WK_PLAT_INTERRUPT_FLAG && detached == &detachedDma);
+    CHECK(dmaExitStep++ == 7 && irqFlags == WK_PLAT_INTERRUPT_FLAG && detached == &detachedDma);
 }
 static void WkVmmCancelTimeOut(ULONG id) { (void)id; }
 static void WkVmmCancelEvent(ULONG id) { (void)id; }
@@ -1369,7 +1954,7 @@ static void format(char *line, unsigned size, const char *fmt, ...)
 /* Count the shutdown restore separately from the log's own IRQ restores. */
 static void exitRestore(ULONG token)
 {
-    CHECK(dmaExitStep++ == 4 && !irqFlags && token == WK_PLAT_INTERRUPT_FLAG);
+    CHECK(dmaExitStep++ == 5 && !irqFlags && token == WK_PLAT_INTERRUPT_FLAG);
     WkPlatRestore(token);
 }
 
@@ -1437,7 +2022,7 @@ static void exitSaveCase(enum log_scenario scenario)
     dmaExitStep = 0;
     if (restart) WkFileQueueLogSave();            /* Device_Reboot_Notify */
     else WkStage2Exit();
-    CHECK(dmaExitStep == (!restart && scenario != NO_WORKER ? 6 : 0));
+    CHECK(dmaExitStep == (!restart && scenario != NO_WORKER ? 8 : 0));
     /* WkStage2Exit clears started: the case says whether it ran the teardown. */
     if (!restart && scenario != NO_WORKER)
         CHECK(wakesAtSehStop == beforeWakes && wakesAtPlatExit == beforeWakes);
@@ -1545,6 +2130,7 @@ int main(void)
     counted(&linkName, "\\DosDevices\\WkFile", b2);
     CHECK(WvIoCreateDevice(driver, 0, &devName, FILE_DEVICE_UNKNOWN, 0, FALSE, &device) == STATUS_SUCCESS);
     device->Flags = DO_BUFFERED_IO;
+    fileDevice = device;
     CHECK(((CREATE_LINK)find("IoCreateSymbolicLink"))(&linkName, &devName) == STATUS_SUCCESS);
 
     /* Outside a WINWDM thread: refused. */
@@ -1619,6 +2205,7 @@ int main(void)
     workerHeld = 0;
     runWorker();                              /* its first run, as it starts */
     inThread(jobNative);
+    eventPassTests();
     direct = 0;
     calls = 0;
     inThread(jobImage);
@@ -1636,6 +2223,22 @@ int main(void)
     inThread(jobTransfers);
     inThread(jobReadEndOfFile);
     inThread(jobShortWrite);
+    /* Record 0186's options. */
+    {
+        long blocks0 = blocksOut;
+        ULONG deleted0 = deletedFiles;
+        reservedHandleTests();
+        CHECK(blocksOut == blocks0);
+        inThread(jobCreateChecks);
+        inThread(jobSupersede);
+        inThread(jobDeleteOnCloseOpen);
+        for (i = 0; i < 5; ++i) { WkSchedPass(); runWorker(); }
+        CHECK(deletedFiles == deleted0 + 1 && findFile("C:\\DOC.TXT") < 0);
+        CHECK(strstr(lastLog, "deleted by its name at its last close") != NULL);
+        inThread(jobUncached);
+        inThread(jobZeroWrite);
+        inThread(jobHostedUncached);
+    }
     CHECK(blocksOut == blocksBefore);
 
     /* Two threads on one synchronous handle: the second's position is taken
@@ -1775,14 +2378,17 @@ int main(void)
     CHECK((imageHandle & 0xFFFF0000UL) == HANDLE_HIGH);   /* the whole of EAX, not its low word */
     WkFileClose(imageHandle);
 
+    closesBefore = deletedFiles;
     inThread(jobSetSystem);
-    CHECK(deletedFiles == 1 && findFile("C:\\SET.TXT") < 0);
+    CHECK(deletedFiles == closesBefore + 1 && findFile("C:\\SET.TXT") < 0);
     inThread(jobRaised);
     inThread(jobHosted);
     CHECK(tree31Calls == 0);
 #ifdef WK_VMM_LOG_HOST_TEST
     exitSaveTests();
 #endif
+
+    closeTests();
 
     /* Losing the worker can leave an IFSMgr file open. Its handle belongs
      * to the legacy port diagnostic because it carries an address. */
@@ -1815,6 +2421,8 @@ int main(void)
            "run and through it after)\n"
            "and a hosted device's (names with a suffix, links, relative opens, the driver's create result, its allocation\n"
            "size, buffered transfers, queries, cleanup and close, from the work queue after a DPC, no memory for them);\n"
+           "record 0186: supersede, delete on close, uncached opens with the fixed drive's sector rule, zero-length\n"
+           "writes, the create checks of both halves, the reserved handle, a hosted device's uncached rules;\n"
            "no pool block left by them.\n", checks);
     return 0;
 }

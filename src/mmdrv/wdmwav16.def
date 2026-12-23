@@ -14,3 +14,4 @@ EXPORTS
     modMessage   @5
     midMessage   @6
     REMOVEMEDIA  @7
+    mxdMessage   @8

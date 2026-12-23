@@ -1,0 +1,7 @@
+# WKGPCTL.SYS: a guest driver of design record 0185, section 4.5, outside the release.
+# Hosted only: WDMHOST.SYS or WINWDM.386 resolves each name.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsTerminateSystemThread
+ntoskrnl.exe!ZwClose

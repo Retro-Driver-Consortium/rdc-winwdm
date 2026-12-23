@@ -2,6 +2,8 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
+Record 0180 has since ended the route these readings read: Microsoft's KMDF pair is no longer laid or served on Windows 95, 98 and Me, and the kit's own framework serves KMDF drivers there. The readings stay as the record of what was read.
+
 What was run for design record 0084 (`docs/design/0084-kmdf-on-windows-9x.md`), on what, and what was seen. Every reading is a single QEMU emulator reading. The root-node readings have no device behind the client's node; the net readings use an emulated AX88179. No real adapter was used: the real-device confirmation on these systems is still owed and needs the maintainers' consent. Nothing is described as passed that was not.
 
 Section 2 records pre-rebase readings. Section 3 includes earlier runs from both histories. Section 2a lists the two readings of the first rebased tree (`f5c0cf84`, on an earlier state of the WDM 6.00 on 9x work), where the KMDF bridge reaches WKW120.SYS through `WkW120SetRegisteredLevel` and WKWDFX is the one copy of record 0095. Section 2b lists the root-node readings on the tree at `68e15210`, one on each of Windows 95 OSR2, 98 First Edition, 98 Second Edition and Me, on the WDM 6.00 on 9x work as merged, with the shutdown, remove-lock routing, interrupted-upgrade and 98 First Edition device-eject changes of record 0084. Section 2c lists the readings on the tree whose driver objects carry NTKERN's header (`5e6443f4`), section 2d those on the tree that writes the object's count and flags after `DriverEntry` through the VxD's log (`5d6ed33c`), section 2e those on the tree that also writes them on entering `DriverEntry` (`14839bbb`), and section 2f those on the tree with the bridge's frees and the probe's own open (`71c6a349`).
@@ -110,6 +112,22 @@ Built by MSVC 6.0 (and Watcom for WKWDFX; WKWDFX not rebuilt), staged on both bo
 
 The readings show the same lines as section 2e. The tree's changes since then are the bridge's frees of `wdfldr.sys` and `wdf01000.sys` (they drop a base a lazy bind gave the image, once the free has succeeded) and the AVStream probe's open (it opens and releases the supplement with only its own loader reference). A failed `DriverEntry` and a probe that binds something are covered by the host cases only: no guest reading calls either path. The limits of section 4 hold: no client start, no traffic, no real hardware.
 
+## 2g. Windows 95: the own pair as Setup installs it
+
+Setup's KMDF component on Windows 95 (design record 0123, section 9), each reading one run on a fresh overlay of its base: Windows 95 RTM (SHA-256 `bde84ebf320c6aa289fda5997825e0f5d661740f63b20419cdae5f04639f6712`) and the OSR2 base of section 1. The clients are the kit's KMDF PnP test drivers built for KMDF 1.9 (`fdacb718bd68ebbd5019dea1b6731994539717768bc760a55c2df3ce94142310`) and 1.11 (`5f8ae0587e89c44ecb4f7e31102a904d23f277cfc09e7e36e7ab8d4783bc18e8`) on QEMU's `pci-testdev`; no real device and no real computer. Test packages, unsigned: A `b5203f8cb3a1e79bcf8bc6163c1974b4051ea16ad91457375658925d2f78768c`, B `f64f2b1493ee9a28fc9ae546cba738c4ca41b8a7ce5704959b94aa94cff396d7`.
+
+| Reading | Package | RTM | OSR2 |
+|---|---|---|---|
+| WDM 1.00, `/KMDF=own`, 1.9 client, `/REMOVE-KMDF` | A | PASS 10/10 | PASS 10/10 |
+| WDM 1.00, `/KMDF=own`, 1.11 client, Uninstall, a first Setup over what Uninstall queued | A | PASS 12/12 | PASS 12/12 |
+| WDM 6.00, `/KMDF=own`, 1.11 client, `/REMOVE-KMDF` | A | PASS 10/10 | PASS 10/10 |
+| WDM 6.00, an earlier kit's `Route` = `microsoft` moved to the own route by a silent maintenance run, 1.9 client, `/KMDF=none` | A | PASS 14/14 | PASS 14/14 |
+| WDM 6.00, `rdcuxhci.sys` of rdc-usb-windows 0.2.0.0 with no `WdmLevel` value, a USB stick read and written | B | PASS 4/4 | PASS 4/4 |
+
+In each client reading `WINWDM.386` logged the own route and its build, the client's checks, its control device among them, ended with no failure, `/KMDF=1.9` was refused with exit code 2, removal queued the images in `WININIT.INI`, and after the restart they were gone and no client was bound. `HOSTCTL kmdf route own` and `microsoft` answered `KMDF route unchanged. Cannot set the pending route (error 50).`
+
+On package B all eight client readings failed in the client's control device alone (`c00000bb`): `WINWDM.386` did not answer the framework's question whether the system has object security. That is fixed in package A.
+
 ## 3. The way there (every earlier reading and what it found)
 
 | Jobs | What was seen | What followed |
@@ -143,3 +161,24 @@ The readings show the same lines as section 2e. The tree's changes since then ar
 - Interrupted installs and removes of WKWDFX (record 0095) were read on NT only; on 9x the same program and recovery run, read by the host tests alone.
 - Guest readings are still owed for last-client unbind and rebind, `System_Exit`, the boot paths' `KmdfPending` gate, the question 720 adapter's wait, the 98 First Edition eject fallback, and ANSI conversion on a DBCS system. Host tests cover the bridge's unload and reload statuses, the exit path, the pending gate, the remove-lock wait, the eject fallback, and the DBCS probe with a converter stub.
 - A KMDF client that binds again after its last unbind (an adapter unplugged and plugged again) may not be served until Windows restarts (record 0084, section 3.2, known limit); not read.
+
+## 5. After record 0180: an earlier kit with Microsoft's pair upgraded
+
+The readings of [record 0180](../design/0180-microsoft-kmdf-pair-ends-on-9x.md), section 5, on QEMU guests with unsigned test kits of the 1.7 branch. The earlier kit is the released 1.6 or 1.5 with WDM 6.00. In the rows over Microsoft's pair its own `WKWDFX` had laid and recorded the 1.9 pair; the row "with its own route" began on 1.6's own framework, and the last row had no earlier kit. The test client is the 1.9 plug and play client on an emulated PCI function, present at power-on. Setup and Uninstall ran silently. The first three rows' upgrades, the power cut's and Windows 95's named no `/KMDF`; the two `/KMDF=none` rows and the own route's upgrade (`/KMDF=own`) named it.
+
+| System | Read | Result |
+|---|---|---|
+| 98 Second Edition, 1.6 and 1.5 upgraded | Setup selects the own route by itself, exit 0; the pair retired, `retire9x` exit 0, its files and records gone; the restart asked for. The next three starts: the client refused before IFSMgr, retried, `KMDFT PNP SUMMARY pass=12 fail=0`. Uninstall, then a start with nothing of KMDF left but the empty `KMDF` folder | passed, each kit |
+| 98 First Edition, 1.6 upgraded | the same; the client installed at the first start after the upgrade; `WKWDFX install` refused with its line, no folder made | passed |
+| Me, 1.6 upgraded | as 98 Second Edition | passed; three of the leg's other attempts did not get past the earlier kit's preparation, see below |
+| 98 Second Edition, `/KMDF=none` over the pair | the pair retired, exit 0, KMDF off, the opt-out line in the log; Uninstall leaves no `WKWDF` and no `KMDF` folder | passed |
+| 98 Second Edition, `wdf01000.sys` held open by a test program | Setup with `/KMDF=none`: `retire9x` exit 6, the records kept. Uninstall stops with its line in the log, the kit and the pair in place. After a restart Uninstall completes and leaves nothing | passed |
+| 98 Second Edition, `/KMDF` not named, the power cut once a program in the guest saw the folder `WINWDM\KMDF` | at the next start `WKW120.VXD` was this kit's, the configured route was still `microsoft`, Microsoft's folder and its record were there and `WINWDM\KMDF` was not. Windows started, the client did not run, its device had problem 2. Setup run again: exit 0, the own route selected, the pair retired; the next three starts `pass=12 fail=0`, Uninstall | passed (one cut; the host ended QEMU with `stop` and `quit`) |
+| Windows 95 OSR2, 1.6 upgraded, the pair laid and recorded by 1.6's `WKWDFX` | under 1.6 the client ran on Microsoft's route (`pass=11 fail=1`). Setup exit 0, the own route selected, the pair and its records gone; two starts on the own route `pass=12 fail=0`; `WKWDFX install` printed its refusal and a search of its target folder found nothing; Uninstall | passed |
+| Windows 95 OSR2, 1.6 upgraded, the pair registered with no ledger (the kit's records of it deleted) | the client ran on Microsoft's route under 1.6. Setup exit 0, the own route selected, the pair's files and its registration left in place, also after Uninstall; two starts on the own route `pass=12 fail=0` | passed |
+| 98 First and Second Edition, 1.6 with its own route upgraded | the supplement replaced, `StaticVxD` at its own name again and no `WKW120S.VXD` left; the client `pass=12 fail=0` at each start | passed |
+| 98 First and Second Edition and Me, the own route with the device present | two or more starts and Uninstall, the client `pass=12 fail=0` at each start | passed; on Me see below |
+
+On 98 Second Edition, Microsoft's pair did not start the already installed client at the start before the upgrade in the first row's runs, the device present at power-on (`WdfVersionBind` C000007B). In the power cut's preparation, the device also present from power-on, the client ran once the rig had answered the device wizard (`pass=11 fail=1`). On First Edition the 1.6 kit gave C000007B at each of the four starts read ([the own route's readings](kmdf-98-own-route.md)).
+
+Limits. Single readings on an emulator. Intermittent shutdown stalls, the known limit of [the own route's readings](kmdf-98-own-route.md), were seen on all three systems. On Me and 98 Second Edition most came while the earlier kit was being prepared, on Me in sessions in which no part of the kit was loaded. Two came with this kit: on Me at the second start with the own route running, before `WKW120.VXD` was told of the exit, and on 98 First Edition in the session that had just upgraded 1.6 (Setup exit 0). The cause was not read. The power cut between the supplement's refresh and the own route's commit was read at one point on 98 Second Edition only. Two of that leg's other attempts gave no reading: one stalled at shutdown in the preparation with only the earlier kit installed, and in one the rig did not make the cut. After an uninstall the empty folder `KMDF\<build>` stays: Windows deletes the two files at its next start, not folders.

@@ -33,6 +33,8 @@ static ULONG entropy;
 ULONG WkPlatDisable(VOID) { ULONG old = masked; ++masks; masked = 1; return old; }
 VOID WkPlatRestore(ULONG old) { masked = old; }
 ULONG WkPlatTimerIncrement95(VOID) { return actualIncrement; }
+/* vxd_timeres.c's body (record 0184), tested by vmm_timeres_test. */
+ULONG NTAPI WkVxdSetTimerResolution(ULONG desired, BOOLEAN set) { (void)desired; (void)set; return actualIncrement; }
 static pthread_mutex_t uuidGate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t uuidChanged = PTHREAD_COND_INITIALIZER;
 static int pauseClock, firstInCore, letFirstFinish, secondWaiting, secondReturned;
@@ -458,14 +460,8 @@ int main(int argc, char **argv)
             CHECK(feature(WK_PF_RDTSC_INSTRUCTION_AVAILABLE));
             CHECK(!feature(WK_PF_COMPARE_EXCHANGE_DOUBLE) && !feature(64));
         }
-        CHECK(WkVxd95ExecutiveOverride("ExSetTimerResolution", &address) && address);
-        if (address) {
-            ULONG (*timer)(ULONG, BOOLEAN) = (ULONG (*)(ULONG, BOOLEAN))address;
-            CHECK(timer(10000, TRUE) == 549000 && timer(1, TRUE) == 549000);
-            CHECK(timer(99, FALSE) == 549000);
-            actualIncrement = 10000;
-            CHECK(timer(0, FALSE) == 10000 && timer(0, FALSE) == 10000);
-        }
+        CHECK(WkVxd95ExecutiveOverride("ExSetTimerResolution", &address) &&
+              address == (PVOID)WkVxdSetTimerResolution);
         WkVxd95RefreshTimeBias();
         CHECK(WkVxd95ExecutiveOverride("ExSystemTimeToLocalTime", &address) && !address);
         CHECK(WkVxd95ExecutiveOverride("ExLocalTimeToSystemTime", &address) && !address);

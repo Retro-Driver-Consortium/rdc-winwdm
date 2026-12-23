@@ -201,7 +201,10 @@ static NTSTATUS forward(PC_DEVICE *dev, PIRP irp)
     }
     return STATUS_SUCCESS;
 }
-static void IoDetachDevice(PDEVICE_OBJECT next) { assert(next); }
+#define passDown forward
+static int lowerClosed;
+static void closeLower(PC_DEVICE *dev) { (void)dev; assert(!removeForwards); ++lowerClosed; }
+static void IoDetachDevice(PDEVICE_OBJECT next) { assert(next && lowerClosed == 1); }
 #define dispatchCreate(dev, irp, stack) STATUS_SUCCESS
 #define PcObjectClose(irp, file) STATUS_SUCCESS
 #define PcObjectCleanup(file) ((void)0)

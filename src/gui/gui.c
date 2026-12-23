@@ -1,10 +1,15 @@
 #include "kit.h"
 #include "rdckver.h"
-#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+#if (defined(_WIN32) && !defined(WK_INFO)) || defined(WK_REMOVE)
 #include "setup_levels.h"
+#endif
+#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+#include "kmdfnt3w.h"
+#include "audiorows.h"
 #endif
 #if defined(_WIN32) && defined(WK_INFO)
 #include "hostedwin.h"
+#include "audiowin.h"
 #endif
 
 #define BTN_BACK 110
@@ -13,8 +18,11 @@
 #ifdef _WIN32
 #define BOX_APPROXIMATE 116
 #define PAGE_TARGET 1
+#define PAGE_AUDIO 2
+#define PAGE_LAST PAGE_AUDIO
 #else
 #define PAGE_TARGET 0
+#define PAGE_LAST PAGE_TARGET
 #endif
 #define MENU_DRIVER_LOAD 120
 #define MENU_DRIVER_UNLOAD 121
@@ -22,11 +30,28 @@
 #define LIST_DRIVERS 123
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
 #define GROUP_WDM 128
+#define BOX_KMDF 129
 #define BOX_WDM 130
-static HWND wdmGroup, approximateBox;
+static HWND wdmGroup, approximateBox, kmdfBox;
+/* The KMDF component (record 0101, NT 3.x amendment, "Setup"): shown on
+ * NT 3.1 to 3.51 only, unavailable with its reason where a limit applies. */
+static int kmdfReason=WK_KMDF_NOT_NT3;
+static BOOL kmdfTicked;
+/* The hosted audio page (design record 0181, section 10). */
+#define BOX_VOLUME 140
+#define BOX_MIXER 141
+#define GROUP_QUALITY 142
+#define BOX_QUALITY 143
+#define QUALITY_CHOICES WK_AUDIO_QUALITIES
+static HWND volumeBox, mixerBox, qualityGroup, qualityNote, qualityRadio[QUALITY_CHOICES];
+DWORD WkAudioChoice[3];
+static DWORD mixerFound;
+static const char *qualityHint="";
 static HWND wdmRadio[WK_WDM_CHOICES];
 static WK_SETUP_CHOICES levels;
 static BOOL maintenance, explicitWdm, keepSilentLevels;
+/* The first page's text over an installed kit (roadmap task 7.22). */
+static char noticeLine[WK_NOTICE_CAP], noticeDetail[WK_NOTICE_CAP];
 static unsigned currentWdm, currentApproximate, currentCeiling;
 static const WK_SETUP_POLICY *levelPolicy;
 
@@ -112,6 +137,88 @@ static void placeLevelFrame(HWND frame,int left,int top,int width,int height,BOO
     ShowWindow(frame,visible ? SW_SHOW : SW_HIDE);
 }
 
+/* -1 as it is, 0 remove, 1 keep or install (install.c, WkSetKmdfChoice). */
+static int kmdfChoice(void)
+{
+    if (kmdfReason==WK_KMDF_NOT_NT3) return -1;
+    if (!levels.silent) {
+        if (kmdfReason!=WK_KMDF_OFFERED) return -1;
+        return kmdfBox && SendMessage(kmdfBox,BM_GETCHECK,0,0)==BST_CHECKED;
+    }
+    switch (levels.kmdf) {
+    case WK_KMDF_SWITCH_OWN: return 1;
+    case WK_KMDF_SWITCH_REMOVE: return 0;
+    case WK_KMDF_SWITCH_SKIP: return maintenance ? -1 : 0;
+    default:
+        /* As it is: none on a first run, as the page's box says. */
+        return -1;
+    }
+}
+
+/* The group's first line, a control of its own. */
+#define QUALITY_NOTE "Used when a program plays at a different sample rate than the sound device."
+
+static int paragraph(HDC dc,int left,int top,int right,const char *value,COLORREF color,BOOL draw);
+
+/* Returns the y below the group box. */
+static int placeAudio(HDC dc,int left,int top,int width,int gap,int note,BOOL visible,BOOL draw)
+{
+    WkAudioHeights heights;
+    WkAudioRows rows;
+    int i;
+    int hintLeft=left+gap+WK_AUDIO_HINT_INDENT(bodyHeight), right=left+width-gap;
+    WkAudioSetupHeights(bodyHeight,note,paragraph(dc,hintLeft,0,right,qualityHint,RGB(0,0,0),FALSE),&heights);
+    WkAudioPlaceRows(top,gap,&heights,&rows);
+    if (visible) paragraph(dc,hintLeft,rows.hint,right,qualityHint,RGB(0,0,0),draw);
+    if (!draw) {
+        placeLevelFrame(volumeBox,left,rows.volume,width,heights.box,visible);
+        placeLevelFrame(mixerBox,left,rows.mixer,width,heights.box,visible);
+        placeLevelFrame(qualityGroup,left,rows.group,width,rows.bottom-rows.group,visible);
+        placeLevelFrame(qualityNote,left+gap,rows.note,width-2*gap,note,visible);
+        for (i=0;i<QUALITY_CHOICES;++i)
+            placeLevelFrame(qualityRadio[i],left+gap,rows.radio[i],width-2*gap,heights.radio,visible);
+    }
+    return rows.bottom;
+}
+
+static BOOL createAudio(HWND w)
+{
+    static const char *const qualities[QUALITY_CHOICES]={"&Good: lowest processor load",
+        "B&etter: cleaner sound, more load",
+        "Be&st: cleanest sound, highest load (Pentium or later recommended)"};
+    int i;
+    char best[64];
+    mixerFound=WkAudioChoice[1];
+    volumeBox=CreateWindow("BUTTON","Let Windows' &Volume Control set the volume of WDM audio",
+        WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,0,0,0,0,w,(HMENU)BOX_VOLUME,app,NULL);
+    mixerBox=CreateWindow("BUTTON","Software &mixer (several programs can play at once)",
+        WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,0,0,0,0,w,(HMENU)BOX_MIXER,app,NULL);
+    qualityGroup=CreateWindow("BUTTON","Sample rate conversion quality",WS_CHILD|BS_GROUPBOX,
+        0,0,0,0,w,(HMENU)GROUP_QUALITY,app,NULL);
+    qualityNote=CreateWindow("STATIC",QUALITY_NOTE,WS_CHILD,0,0,0,0,w,NULL,app,NULL);
+    if (!volumeBox || !mixerBox || !qualityGroup || !qualityNote) return FALSE;
+    qualityHint=WkAudioHint(qualities[2],best,sizeof(best));
+    for (i=0;i<QUALITY_CHOICES;++i) {
+        qualityRadio[i]=CreateWindow("BUTTON",i==2 ? best : qualities[i],WS_CHILD|WS_TABSTOP|BS_AUTORADIOBUTTON|(i==0 ? WS_GROUP : 0),
+                                     0,0,0,0,w,(HMENU)(BOX_QUALITY+i),app,NULL);
+        if (!qualityRadio[i]) return FALSE;
+        SendMessage(qualityRadio[i],BM_SETCHECK,WkAudioChoice[2]==(DWORD)i,0);
+    }
+    SendMessage(volumeBox,BM_SETCHECK,WkAudioChoice[0]!=0,0);
+    SendMessage(mixerBox,BM_SETCHECK,WkAudioChoice[1]!=0,0);
+    return TRUE;
+}
+
+/* A mixer value of 2, set by hand, stays while its box is ticked. */
+static void chooseAudio(void)
+{
+    int i;
+    WkAudioChoice[0]=SendMessage(volumeBox,BM_GETCHECK,0,0)==BST_CHECKED;
+    WkAudioChoice[1]=SendMessage(mixerBox,BM_GETCHECK,0,0)!=BST_CHECKED ? 0 : mixerFound==2 ? 2 : 1;
+    for (i=0;i<QUALITY_CHOICES;++i)
+        if (SendMessage(qualityRadio[i],BM_GETCHECK,0,0)==BST_CHECKED) WkAudioChoice[2]=i;
+}
+
 static BOOL installChoices(HWND w)
 {
     unsigned i;
@@ -120,6 +227,7 @@ static BOOL installChoices(HWND w)
     BOOL repair=WkSetupWdmRepair(maintenance,explicitWdm,wdm,currentApproximate,currentCeiling);
     BOOL keepApproximate=keepSilentLevels || (maintenance && optIn==currentApproximate && !repair);
     BOOL keepWdm=keepSilentLevels || (maintenance && wdm==currentWdm && !repair);
+    WkSetKmdfChoice(kmdfChoice());
     for (i=0;i<WK_TARGET_COUNT;++i)
         if (WkTargets[i].version==(wdm==0x600 ? levelPolicy->wdmDefault : wdm))
             return WkInstall(w,i,
@@ -168,10 +276,15 @@ static void layout(HWND window,HDC dc,BOOL draw)
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
     /* Leave room for the level choices and warning on small screens. */
     if (compact && page==PAGE_TARGET && !completed) vpad=gap*3/4;
+    if (page==PAGE_AUDIO && !completed) vpad=WkAudioSetupPad(bodyHeight,compact);
 #endif
 #ifdef WK_INFO
     char information[72];
-    title="Driver information";
+    title=
+#ifdef _WIN32
+        WkAudioPageShown() ? "WDM audio settings" :
+#endif
+        "Driver information";
     if (live && activeTarget>=0)
         wsprintf(information,"Active WDM target %s",WkTargets[activeTarget].label);
     line=live ? (activeTarget>=0 ? information : "Driver is running.") : "Kernel driver unavailable.";
@@ -195,10 +308,21 @@ static void layout(HWND window,HDC dc,BOOL draw)
             approximateChoice() ?
             "Warning: WDM 1.20 can fail to map reserved memory. WDM 1.00 can trigger Windows 98 driver paths." :
             "WDM 1.20 needs the approximate opt-in above. WDM 1.00 can trigger Windows 98 driver paths.";
+        if (kmdfReason!=WK_KMDF_NOT_NT3) {
+            static char withReason[400];
+            wsprintf(withReason,"%s\n%s",detail,kmdfReason==WK_KMDF_OFFERED ?
+                "Drivers built on KMDF need the KMDF box ticked." :
+                WkKmdfUnavailableText(kmdfReason));
+            detail=withReason;
+        }
+    } else if (page==PAGE_AUDIO) {
+        title="WDM audio";
+        line="Choose how programs play sound through WDM audio drivers.";
+        detail="The audio settings are used from the next start of Windows.";
     } else {
         title="RDC WinWDM Setup";
-        line="Install the kernel driver and RDC WinWDM Info.";
-        detail="Choose support for WDM drivers on this computer.";
+        line=noticeLine[0] ? noticeLine : "Install the kernel driver and RDC WinWDM Info.";
+        detail=noticeLine[0] ? noticeDetail : "Choose support for WDM drivers on this computer.";
     }
 #else
     title=completed ? "Setup complete" : "RDC WinWDM Setup";
@@ -224,6 +348,12 @@ static void layout(HWND window,HDC dc,BOOL draw)
     old=(HFONT)SelectObject(dc,heading ? heading : GetStockObject(SYSTEM_FONT));
     top=paragraph(dc,left,vpad,right,title,RGB(0,0,128),draw)+vpad;
     SelectObject(dc,GetStockObject(SYSTEM_FONT));
+#if defined(WK_INFO) && defined(_WIN32)
+    top=WkAudioTabs(left,top-vpad+gap,buttonHeight,characterWidth*12,draw)+gap;
+    WkAudioLayout(dc,left,top,right,footer,bodyHeight,draw,paragraph);
+    if (!draw) WkHostedShow(!WkAudioPageShown());
+    if (!WkAudioPageShown()) {
+#endif
     top=paragraph(dc,left,top,right,line,RGB(0,0,0),draw);
 #ifdef WK_INFO_QA
     if (draw) {
@@ -250,6 +380,16 @@ static void layout(HWND window,HDC dc,BOOL draw)
         if (!draw)
             placeLevelFrame(approximateBox,left,top,right-left,bodyHeight+8,choose);
         if (choose) top+=bodyHeight+8;
+        if (kmdfBox) {
+            if (!draw) placeLevelFrame(kmdfBox,left,top,right-left,bodyHeight+8,choose);
+            if (choose) top+=bodyHeight+8;
+        }
+        choose=page==PAGE_AUDIO && !completed;
+        {
+            int note=choose ? paragraph(dc,left+gap,0,right-gap,QUALITY_NOTE,RGB(0,0,0),FALSE) : 0;
+            int below=placeAudio(dc,left,top+vpad,right-left,gap,note,choose,draw);
+            if (choose) top=below;
+        }
     }
 #endif
     top=paragraph(dc,left,top+vpad,right,detail,RGB(0,0,0),draw);
@@ -257,6 +397,7 @@ static void layout(HWND window,HDC dc,BOOL draw)
     /* The drivers that use the kit, below the kernel driver's state. */
     top=paragraph(dc,left,top+gap,right,"Drivers that use RDC WinWDM:",RGB(0,0,0),draw)+gap/2;
     if (!draw) WkHostedPlace(left,top,right-left,footer-gap-top);
+    }
 #endif
     SelectObject(dc,old);
     if (!draw) {
@@ -265,6 +406,9 @@ static void layout(HWND window,HDC dc,BOOL draw)
         MoveWindow(cancelButton,buttonX,footer+2+gap,buttonWidth,buttonHeight,TRUE);
         buttonX-=buttonWidth+gap;
         MoveWindow(nextButton,buttonX,footer+2+gap,buttonWidth,buttonHeight,TRUE);
+#if defined(WK_INFO) && defined(_WIN32)
+        WkAudioApplyButton(buttonX-buttonWidth-gap,footer+2+gap,buttonWidth,buttonHeight);
+#endif
         if (backButton)
             MoveWindow(backButton,buttonX-buttonWidth-gap,
                        footer+2+gap,buttonWidth,buttonHeight,TRUE);
@@ -289,7 +433,7 @@ static void paint(HWND w)
 
 static void update(HWND w)
 {
-    SetWindowText(nextButton,completed ? "&Finish" : page==PAGE_TARGET ? "&Install" : "&Next >");
+    SetWindowText(nextButton,completed ? "&Finish" : page==PAGE_LAST ? "&Install" : "&Next >");
     EnableWindow(backButton,page>0 && !completed);
     EnableWindow(cancelButton,!completed);
     refresh(w);
@@ -326,7 +470,7 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
                 return -1;
             }
         }
-        if (!WkHostedCreate(w,app,LIST_DRIVERS)) return -1;
+        if (!WkAudioCreate(w,app) || !WkHostedCreate(w,app,LIST_DRIVERS)) return -1;
 #endif
 #endif
 #ifndef WK_INFO
@@ -347,9 +491,17 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
                 98,89,210,17,w,(HMENU)BOX_APPROXIMATE,app,NULL);
             if (!approximateBox) return -1;
             SendMessage(approximateBox,BM_SETCHECK,levels.approximate,0);
+            if (kmdfReason!=WK_KMDF_NOT_NT3) {
+                kmdfBox=CreateWindow("BUTTON","KMDF framework (optional)",
+                    WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,0,0,0,0,w,(HMENU)BOX_KMDF,app,NULL);
+                if (!kmdfBox) return -1;
+                SendMessage(kmdfBox,BM_SETCHECK,kmdfReason==WK_KMDF_OFFERED && kmdfTicked,0);
+                EnableWindow(kmdfBox,kmdfReason==WK_KMDF_OFFERED);
+            }
+            if (!createAudio(w)) return -1;
 #endif
         }
-        backButton=CreateWindow("BUTTON","< &Back",WS_CHILD|WS_VISIBLE|WS_TABSTOP,
+        backButton=CreateWindow("BUTTON","< &Back",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_GROUP,
                                116,r.bottom-32,75,23,w,(HMENU)BTN_BACK,app,NULL);
         EnableWindow(backButton,FALSE);
 #endif
@@ -377,13 +529,37 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
         return 0;
     case WM_SIZE: if (nextButton && cancelButton) refresh(w); return 0;
     case WM_ERASEBKGND: return 1;
+#ifdef _WIN32
+    case WM_CTLCOLORBTN: case WM_CTLCOLORSTATIC:
+        /* The page's grey, as layout() paints it, behind check boxes, radio
+         * buttons, group titles and texts: NT 3.1 to 4.0 give these programs
+         * white. The driver list keeps the system's colours. */
+#ifdef WK_INFO
+        if (GetDlgCtrlID((HWND)lp)==LIST_DRIVERS) break;
+#endif
+        SetBkMode((HDC)wp,TRANSPARENT);
+        return (LRESULT)GetStockObject(LTGRAY_BRUSH);
+#endif
     case WM_PAINT: paint(w); return 0;
 #if defined(WK_INFO) && defined(_WIN32)
     case WM_TIMER:
         if (WkHostedTimer(w,wp)) return 0;
+        if (WkAudioTimer(w,wp)) {
+            EnableWindow(nextButton,!WkAudioRunning());
+            return 0;
+        }
         break;
 #endif
     case WM_COMMAND:
+#if defined(WK_INFO) && defined(_WIN32)
+        if (WkAudioCommandMessage(w,LOWORD(wp))) {
+            if (HIWORD(wp)==BN_CLICKED) {
+                EnableWindow(nextButton,!WkAudioRunning());
+                refresh(w);
+            }
+            return 0;
+        }
+#endif
         switch (LOWORD(wp)) {
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
         case BOX_WDM: case BOX_WDM+1: case BOX_WDM+2: case BOX_WDM+3: case BOX_WDM+4:
@@ -394,6 +570,10 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
         case BOX_APPROXIMATE:
             if (!approximateChoice() && (levels.wdm==0x120 || levels.wdm==0x600)) levels.wdm=0;
             refresh(w);
+            return 0;
+        case BOX_VOLUME: case BOX_MIXER:
+        case BOX_QUALITY: case BOX_QUALITY+1: case BOX_QUALITY+2:
+            chooseAudio();
             return 0;
 #endif
 #ifdef WK_INFO
@@ -413,8 +593,14 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
         case BTN_BACK: --page; update(w); return 0;
         case BTN_MAIN:
 #ifdef WK_INFO
+#ifdef _WIN32
+            if (WkAudioRunning()) return 0;
+#endif
             live=WkKernelReady();
             activeTarget=live ? WkActiveTarget() : -1;
+#ifdef _WIN32
+            WkAudioRefresh();
+#endif
             refresh(w);
 #ifdef _WIN32
             WkHostedRefresh(w);
@@ -430,7 +616,7 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             }
 #else
 #ifdef _WIN32
-            if (page<PAGE_TARGET) ++page;
+            if (page<PAGE_LAST) ++page;
             else if (installChoices(w))
 #else
             if (WkInstall(w,WK_INDEX_100,FALSE,0,FALSE))
@@ -445,6 +631,7 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
     case WM_DESTROY:
 #if defined(WK_INFO) && defined(_WIN32)
         WkHostedDestroy(w);
+        WkAudioDestroy(w);
 #endif
         PostQuitMessage(0);
         return 0;
@@ -504,6 +691,9 @@ static int run(HINSTANCE instance, HINSTANCE previous, int show)
         width=characterWidth*80;
         if (width>screenX-24) width=screenX-24;
         height=bodyHeight*25;
+        /* A group box paints its frame and title only, so the window paints
+         * under its controls: what a page leaves goes with the next paint. */
+        style&=~WS_CLIPCHILDREN;
     }
 #endif
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
@@ -541,6 +731,10 @@ static int run(HINSTANCE instance, HINSTANCE previous, int show)
         }
         if (msg.message==WM_KEYDOWN && msg.wParam==VK_RETURN) {
             HWND focus=GetFocus();
+#if defined(WK_INFO) && defined(_WIN32)
+            /* The window itself has the focus after a switch between programs. */
+            if (focus==w) focus=nextButton;
+#endif
             PostMessage(w,WM_COMMAND,focus ? GetDlgCtrlID(focus) : BTN_MAIN,0); continue;
         }
         if (!IsDialogMessage(w,&msg)) { TranslateMessage(&msg); DispatchMessage(&msg); }
@@ -552,7 +746,7 @@ static int run(HINSTANCE instance, HINSTANCE previous, int show)
 extern int WkRemoveLauncher(HINSTANCE,LPSTR);
 extern void WkCleanLauncher(HINSTANCE);
 #endif
-#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+#if (defined(_WIN32) && !defined(WK_INFO)) || defined(WK_REMOVE)
 /* True when the command line carries /S, read without judging the rest. */
 static BOOL quietSwitch(const char *cmd)
 {
@@ -574,6 +768,10 @@ int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR cmd,int show)
     HANDLE kitLock;
 #endif
 #ifdef WK_REMOVE
+    if (cmd && WkRemoveRefused(cmd)) {
+        if (!quietSwitch(cmd)) MessageBox(NULL,"Invalid or unavailable reported level or Setup switch.",KIT_TITLE,MB_OK|MB_ICONEXCLAMATION);
+        return 2;
+    }
     result=WkRemoveLauncher(h,cmd);
     if (result>=0) return result;
 #elif defined(WK_INFO) && defined(_WIN32)
@@ -612,12 +810,32 @@ int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR cmd,int show)
     }
     explicitWdm=levels.wdm!=0;
     maintenance=WkInstalledComponents();
+    if (!WkInstalledNotice(noticeLine,noticeDetail)) noticeLine[0]=0;
+    /* The KMDF component: NT 3.1 to 3.51 only; a switch for it elsewhere,
+     * where a limit applies, or a removal with nothing installed, is refused. */
+    kmdfReason=WkKmdfAvailable();
+    /* Ticked only where a run recorded the framework, a cut first run too. */
+    kmdfTicked=WkKmdfReceiptKeeps(WkKmdfReceipt());
+    if (levels.kmdf==WK_KMDF_SWITCH_OWN) kmdfTicked=TRUE;
+    if (levels.kmdf==WK_KMDF_SWITCH_REMOVE || (levels.kmdf==WK_KMDF_SWITCH_SKIP && !maintenance))
+        kmdfTicked=FALSE;
+    if ((levels.kmdf && kmdfReason==WK_KMDF_NOT_NT3) ||
+        (levels.kmdf==WK_KMDF_SWITCH_OWN && kmdfReason!=WK_KMDF_OFFERED) ||
+        (levels.kmdf==WK_KMDF_SWITCH_REMOVE && !maintenance)) {
+        if (!levels.silent) MessageBox(NULL,kmdfReason!=WK_KMDF_NOT_NT3 && kmdfReason!=WK_KMDF_OFFERED &&
+                                       levels.kmdf==WK_KMDF_SWITCH_OWN ? WkKmdfUnavailableText(kmdfReason) :
+                                       "Invalid or unavailable reported level or Setup switch.",
+                                       KIT_TITLE,MB_OK|MB_ICONEXCLAMATION);
+        CloseHandle(kitLock);
+        return 2;
+    }
     keepSilentLevels=maintenance && levels.silent && !levels.wdm && !levels.approximate;
     if (maintenance && !WkReadLevels(&currentWdm,&currentApproximate)) {
         if (!levels.silent) MessageBox(NULL,"Invalid or unavailable reported level or Setup switch.",KIT_TITLE,MB_OK|MB_ICONEXCLAMATION);
         CloseHandle(kitLock);
         return 2;
     }
+    WkReadAudio(WkAudioChoice);     /* what is there, or the defaults */
     if (maintenance) {
         currentCeiling=currentWdm;
         if (currentApproximate==2) currentWdm=0x600;

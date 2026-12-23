@@ -75,7 +75,7 @@ typedef struct { void (*Worker)(PVOID); PVOID Context; } WORK_QUEUE_ITEM;
 typedef struct { PVOID FsContext, FsContext2; } FILE_OBJECT, *PFILE_OBJECT;
 typedef void *PDEVICE_OBJECT;
 typedef struct { int Removed; LIST_ENTRY Pins; } DEVICE;
-enum { PC_OBJ_PIN = 1, PC_OBJ_FILTER, PC_OBJ_CLOCK, PC_OBJ_ALLOCATOR };
+enum { PC_OBJ_PIN = 1, PC_OBJ_FILTER, PC_OBJ_CLOCK, PC_OBJ_ALLOCATOR, PC_OBJ_MIXCLIENT };
 enum { PC_PORT_WAVEPCI, PC_PORT_MIDI, PC_PORT_WAVERT, PC_PORT_WAVECYCLIC, PC_PORT_TOPOLOGY };
 
 typedef struct IFACE IFACE;
@@ -160,7 +160,7 @@ typedef struct {
     PUCHAR Buffer;
     LIST_ENTRY Packets;
     struct { PVOID Tag; struct PC_PACKET *Packet; ULONG Length; } Map[4];
-    ULONGLONG Released;
+    ULONGLONG Released, Mapped;
 #endif
 } PC_PIN;
 
@@ -278,6 +278,10 @@ static LARGE_INTEGER KeQueryPerformanceCounter(LARGE_INTEGER *frequency)
     return counter;
 }
 #define PcAllocatorClose(allocator) ((void)(allocator))
+/* The mixer's part (pcmix_test.c): no create here is one of its clients. */
+#define PcMixClose(client) ((void)(client))
+#define PcMixCleanup(client) ((void)(client))
+#define PcMixCreate(port, mode, connect, file, status) 0
 #define setState(pin, state) ((void)(pin), (void)(state))
 #define cancelPackets(pin, status) ((void)(pin), (void)(status))
 #define cyclicUpdate(pin) ((void)(pin))
@@ -640,6 +644,8 @@ typedef struct PC_PACKET {
     PUCHAR System;
     ULONG Length, Offset, Done;
     LONG Mappings;
+    ULONGLONG StartPosition;
+    BOOLEAN Kept;
 } PC_PACKET;
 typedef struct {
     LONG Packets;
@@ -649,8 +655,9 @@ typedef struct {
     PMDL HeaderMdl;
     PC_PIN *Pin;
     NTSTATUS Status;
-    BOOLEAN Capture, EndOfStream, CancelRegistered, CancelFinished, CompletionDeferred;
+    BOOLEAN Capture, EndOfStream, CancelRegistered, CancelFinished, CompletionDeferred, Kept;
 } PC_IRP;
+typedef struct { PC_IRP Info; PC_PACKET Packet; BOOLEAN Played; } PC_KEPT;
 
 static void InitializeListHead(LIST_ENTRY *head) { head->Flink = head->Blink = head; }
 static int IsListEmpty(LIST_ENTRY *head) { return head->Flink == head; }

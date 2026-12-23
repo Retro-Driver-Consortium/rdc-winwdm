@@ -12,7 +12,11 @@ information and exceptions off (/GR- /EHs-c-), the buffer-security check off
 src/installer/check_i386.py.
 
     python build_kmdf.py [--kit DIR] [--arch {x86,amd64}] [--out DIR] [--only FILE...]
-                         [--keep-going] [--no-link] [--peldr-loader WDFLDR.SYS]
+                         [--jobs N] [--keep-going] [--no-link] [--peldr-loader WDFLDR.SYS]
+
+--jobs compiles that many sources at once (default 8, 1 for one after the
+other). The objects, their order at the link and the order of the printed
+diagnostics do not depend on it.
 
 The amd64 build uses the Server 2003 kit libraries, native x64 interlocked
 intrinsics, and version 1 unwind records checked after link.
@@ -26,7 +30,12 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
 import argparse
+import collections
+import concurrent.futures
+import contextlib
+import functools
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -200,6 +209,18 @@ def tracing_includes(out):
 
 
 def compile_source(cl, flags, language_flags, env, source, obj):
+    """Compile one source. Returns the compiler's exit code and the text to
+    print for this source; a file or process that fails is this source's
+    failure, reported after what was said before it."""
+    said = []
+    try:
+        return compile_passes(cl, flags, language_flags, env, source, obj, said), ''.join(said)
+    except OSError as error:
+        said.append('build_kmdf: %s: %s\n' % (source, error))
+        return 1, ''.join(said)
+
+
+def compile_passes(cl, flags, language_flags, env, source, obj, said):
     """Keep source locations in diagnostics without embedding the checkout path."""
     # CL 15 has no /pathmap and expands __FILE__ in some included headers to
     # a full path even when the source and include directories are relative.
@@ -207,7 +228,7 @@ def compile_source(cl, flags, language_flags, env, source, obj):
                                   cwd=SRC, env=env, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
     if preprocessed.returncode or b'warning ' in preprocessed.stderr:
-        sys.stdout.write(preprocessed.stderr.decode('ascii', 'replace').replace('\r\n', '\n'))
+        said.append(preprocessed.stderr.decode('ascii', 'replace').replace('\r\n', '\n'))
     if preprocessed.returncode:
         return preprocessed.returncode
     # /E writes the filenames in #line directives and __FILE__ strings
@@ -228,6 +249,8 @@ def compile_source(cl, flags, language_flags, env, source, obj):
                   preprocessed.stdout, flags=re.IGNORECASE | re.MULTILINE)
     intermediate = Path(obj).with_suffix('.i')
     try:
+        # An object of an earlier build is never taken for this one's.
+        Path(obj).unlink(missing_ok=True)
         intermediate.write_bytes(text)
         code_flags = [flag for flag in flags if not flag.startswith(('/D', '/FI'))]
         language = '/TC' if source.endswith('.c') else '/TP'
@@ -235,10 +258,44 @@ def compile_source(cl, flags, language_flags, env, source, obj):
                                 cwd=SRC, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 creationflags=subprocess.CREATE_NO_WINDOW)
     finally:
-        intermediate.unlink(missing_ok=True)
+        # A file that stays does not take the compiler's text with it.
+        with contextlib.suppress(OSError):
+            intermediate.unlink(missing_ok=True)
     if result.returncode or b'warning ' in result.stdout:
-        sys.stdout.write(result.stdout.decode('ascii', 'replace').replace('\r\n', '\n'))
+        said.append(result.stdout.decode('ascii', 'replace').replace('\r\n', '\n'))
+    if not result.returncode and not Path(obj).is_file():
+        said.append('build_kmdf: CL wrote no %s\n' % obj)
+        return 1
     return result.returncode
+
+
+def compile_all(units, jobs):
+    """Run each unit, a (name, function) pair, and yield (name, its result) in
+    the list's order. A caller that stops early leaves the units not yet given
+    to the pool unrun; the few already given, at most one for each worker, may
+    still run and are waited for. The workers are processes: the path rewriting
+    of a source's preprocessed text is Python's own work, which threads do one
+    at a time. Each function has to be one that pickles."""
+    if jobs == 1:
+        for name, run in units:
+            yield name, run()
+        return
+    jobs = min(jobs, 61)   # what Windows can wait for
+    pool = concurrent.futures.ProcessPoolExecutor(max_workers=jobs)
+    try:
+        # No more than one unit for each worker ahead of the one read, so
+        # that a failure stops the build about where a serial one stops.
+        waiting = collections.deque()
+        rest = iter(units)
+        while True:
+            for name, run in itertools.islice(rest, jobs - len(waiting)):
+                waiting.append((name, pool.submit(run)))
+            if not waiting:
+                return
+            name, future = waiting.popleft()
+            yield name, future.result()
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def main():
@@ -248,10 +305,14 @@ def main():
     p.add_argument('--out', default=os.path.join(SRC, 'build', 'kmdf'))
     p.add_argument('--only', nargs='*', help='compile only these sources (base names)')
     p.add_argument('--keep-going', action='store_true')
+    p.add_argument('--jobs', type=int, default=8, metavar='N',
+                   help='sources compiled at once (default 8)')
     p.add_argument('--no-link', action='store_true')
     p.add_argument('--peldr-loader', type=Path, metavar='WDFLDR.SYS',
                    help="build the 98-family pair using the kit's own x86 loader")
     a = p.parse_args()
+    if a.jobs < 1:
+        p.error('--jobs needs a number from 1')
     if a.peldr_loader and (a.no_link or not a.peldr_loader.is_file()):
         p.error('--peldr-loader needs an existing loader and a linked framework')
     if a.peldr_loader and a.arch != 'x86':
@@ -265,7 +326,8 @@ def main():
     out = os.path.join(a.out, 'peldr-x86' if a.peldr_loader else a.arch)
     obj = os.path.join(out, 'obj')
     os.makedirs(obj, exist_ok=True)
-    env = dict(os.environ)
+    # CL and _CL_ add options to every compile: a shared .pdb or another /Fo.
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ('CL', '_CL_')}
     env['TEMP'] = env['TMP'] = os.path.abspath(obj)
     env['PATH'] = os.pathsep.join([os.path.join(a.kit, 'bin', 'x86', a.arch),
                                    os.path.join(a.kit, 'bin', 'x86'), env.get('PATH', '')])
@@ -283,8 +345,7 @@ def main():
         flags = CFLAGS
     flags = flags + ['/D' + d for d in defines]
     cl = os.path.normpath(os.path.join(a.kit, tool))
-    compiled = 0
-    failed = []
+    units = []
     for s in sources():
         base = os.path.splitext(os.path.basename(s))[0]
         o = os.path.join(obj, base + '.obj')
@@ -299,12 +360,17 @@ def main():
             language_flags.append('/DRDC_KMDF_DPC_CANCEL')
         if base == 'fxusbdevice' and a.peldr_loader:
             language_flags.append('/FIrdckmdfusb.h')
-        result = compile_source(cl, flags, language_flags, env, os.path.relpath(s, SRC), o)
+        units.append((os.path.basename(s), functools.partial(compile_source, cl, flags, language_flags, env,
+                                                             os.path.relpath(s, SRC), o)))
+    compiled = 0
+    failed = []
+    for name, (result, text) in compile_all(units, a.jobs):
+        sys.stdout.write(text)
         if result:
             sys.stdout.flush()
-            failed.append(base)
+            failed.append(os.path.splitext(name)[0])
             if not a.keep_going:
-                raise SystemExit('build_kmdf: %s failed' % os.path.basename(s))
+                raise SystemExit('build_kmdf: %s failed' % name)
         else:
             compiled += 1
     if failed:

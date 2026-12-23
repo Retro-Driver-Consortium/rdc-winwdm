@@ -227,7 +227,8 @@ static void firstEdition(void)
     WkInfoComponents(r, WK_INFO_98FE, out, sizeof(out));
     expect("Windows 98 First Edition runs WDM drivers itself. No optional component is installed.");
     WkInfoRender(r, WK_INFO_98FE, WK_INFO_KMDF, out, sizeof(out));
-    expect("KMDF framework (optional) is not offered on Windows 98 First Edition.");
+    expect("KMDF framework (optional) was not installed by Setup.");
+    assert(!strstr(out, "not offered"));
     WkInfoRender(r, WK_INFO_98FE, WK_INFO_DRIVERS, out, sizeof(out));
     assert(!strcmp(out, "None.\r\n"));
     WkInfoRender(r, WK_INFO_98FE, WK_INFO_LOGS, out, sizeof(out));
@@ -240,6 +241,74 @@ static void firstEdition(void)
     expect("WDM 1.20 supplement is installed");
     WkInfoRender(r, WK_INFO_98FE, WK_INFO_LOGS, out, sizeof(out));
     expect("WKW120.Event.0: ring event");
+    WkInfoRelease(r, free);
+    /* The own route installed by Setup on First Edition (record 0179). */
+    r = parse(HEADER EVENTS SNAP "WdmKit.Wdm120Supplement=1\r\nWdmKit.Wdm600Files=1\r\n"
+              "KMDF.Route=own\r\nKMDF.Boot.Decision=own\r\n", WK_INFO_VALID);
+    WkInfoComponents(r, WK_INFO_98FE, out, sizeof(out));
+    expect("Windows 98 First Edition runs WDM drivers itself.");
+    expect("The own KMDF framework is installed.");
+    WkInfoRender(r, WK_INFO_98FE, WK_INFO_KMDF, out, sizeof(out));
+    assert(!strstr(out, "not offered") && !strstr(out, "was not installed by Setup"));
+    expect("KMDF.Route: own");
+    WkInfoRelease(r, free);
+}
+
+/* Record 0180, section 3.5: on Windows 98 and Me the route is own or off,
+ * Microsoft's pair has a line of its own and is never the framework in use
+ * nor Setup's installation. */
+static void legacyKmdfLines(void)
+{
+    static const struct {
+        const char *legacy, *line;
+    } cases[] = {
+        {"removable", "Microsoft's KMDF files from an earlier kit are present and not used. "
+                      "Setup can remove them and reports the result.\r\n"},
+        {"extraction", "An interrupted extraction of Microsoft's KMDF files is pending. "
+                       "Setup recovers it and reports the result.\r\n"},
+        {"kept", "Microsoft's KMDF files are present and not used. Setup does not remove them.\r\n"},
+        {"not available: read failed", "KMDF.Legacy: not available: read failed\r\n"}
+    };
+    static const WkInfoSystem systems9x[] = {WK_INFO_98FE, WK_INFO_98SE, WK_INFO_ME};
+    char text[512];
+    WkInfoReport *r;
+    unsigned i, j;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        for (j = 0; j < sizeof(systems9x) / sizeof(systems9x[0]); ++j) {
+            snprintf(text, sizeof(text), HEADER EVENTS SNAP "KMDF.Ownership=recorded\r\n"
+                     "KMDF.Route=off\r\nKMDF.Legacy=%s\r\n", cases[i].legacy);
+            r = parse(text, WK_INFO_VALID);
+            WkInfoRender(r, systems9x[j], WK_INFO_KMDF, out, sizeof(out));
+            expect(cases[i].line);
+            expect("KMDF.Route: off");
+            assert(!strstr(out, "Microsoft's framework is used") && !strstr(out, "installed by Setup"));
+            WkInfoRelease(r, free);
+        }
+    }
+    /* Each line only for its own value: a removable pair says nothing of an
+     * extraction, and a kept one nothing of Setup removing it. */
+    r = parse(HEADER EVENTS SNAP "KMDF.Route=off\r\nKMDF.Legacy=removable\r\n", WK_INFO_VALID);
+    WkInfoRender(r, WK_INFO_98SE, WK_INFO_KMDF, out, sizeof(out));
+    assert(!strstr(out, "extraction") && !strstr(out, "does not remove"));
+    WkInfoRelease(r, free);
+    r = parse(HEADER EVENTS SNAP "KMDF.Route=off\r\nKMDF.Legacy=kept\r\n", WK_INFO_VALID);
+    WkInfoRender(r, WK_INFO_ME, WK_INFO_KMDF, out, sizeof(out));
+    assert(!strstr(out, "Setup can remove") && !strstr(out, "Setup recovers"));
+    WkInfoRelease(r, free);
+    /* A report with a Microsoft route and recorded ownership (an earlier
+     * collector) still says neither on 98 and Me. */
+    r = parse(HEADER EVENTS SNAP "KMDF.Ownership=recorded\r\nKMDF.Route=microsoft\r\n", WK_INFO_VALID);
+    WkInfoRender(r, WK_INFO_98SE, WK_INFO_KMDF, out, sizeof(out));
+    assert(!strstr(out, "Microsoft's framework is used") && !strstr(out, "installed by Setup"));
+    WkInfoRender(r, WK_INFO_NT5, WK_INFO_KMDF, out, sizeof(out));
+    expect("Microsoft's framework is used");
+    expect("KMDF ownership: installed by Setup");
+    WkInfoRelease(r, free);
+    /* No legacy line when there is nothing of the pair. */
+    r = parse(HEADER EVENTS SNAP "KMDF.Route=off\r\n", WK_INFO_VALID);
+    WkInfoRender(r, WK_INFO_98FE, WK_INFO_KMDF, out, sizeof(out));
+    assert(!strstr(out, "Microsoft's KMDF files"));
     WkInfoRelease(r, free);
 }
 
@@ -289,6 +358,7 @@ int main(void)
     kmdfOmissions();
     systems();
     firstEdition();
+    legacyKmdfLines();
     cap();
     puts("native Info report tests passed");
     return 0;

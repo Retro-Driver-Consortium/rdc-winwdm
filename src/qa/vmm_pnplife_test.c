@@ -26,6 +26,8 @@
 #include "wdmnotify.h"
 #include "wk_gate.h"
 #include "wk_audio.h"
+#include "wkaudpol.h"
+#include "wdmcpu.h"
 #include "../include/wkdevcap.h"
 
 static ULONG wdmLevel = WK_WDM_IMPLEMENTED;
@@ -179,6 +181,16 @@ static unsigned allocatedIrqCount = 1;
 static WK_FILE_WORKER_STATUS fileWorkerStatus = WK_FILE_WORKER_READY;
 
 WK_FILE_WORKER_STATUS WkFileWorkerStatus(VOID) { return fileWorkerStatus; }
+static BOOLEAN nativeBusy, busyAtHold;
+BOOLEAN WkFileNativeBusy(VOID) { return nativeBusy; }
+/* The worker's call of vxd_cm95.c's three registry services: made here, its
+ * arguments and answers carried as the worker's are. */
+BOOLEAN WkFileCallFromEvent(LONG (*routine)(PVOID), PVOID context, PLONG result)
+{
+    if (fileWorkerStatus != WK_FILE_WORKER_READY || !WkSchedInThread()) return FALSE;
+    *result = routine(context);
+    return TRUE;
+}
 
 static void setFileWorkerStatus(WK_FILE_WORKER_STATUS status)
 {
@@ -401,6 +413,15 @@ LONG WkPlatRegDeleteKey(WK_HKEY parent, PCSTR path)
 
 VOID WkPnpAudioChanged(VOID);
 ULONG WkPnpMediaCall(ULONG op, WK_AUDIO_REQUEST *r);
+PDEVICE_OBJECT WkPnpMediaPin(const WK_AUDIO_REQUEST *r);
+PDEVICE_OBJECT WkPnpMediaLevelPin(const WK_AUDIO_REQUEST *r);
+const WK_AUDIO_POLICY *WkPnpAudioPolicy(VOID);
+int WK_CDECL WkAudioPolicyControl(WK_DIOC *p);
+VOID WkPnpAudioForgetPolicy(VOID);
+/* A 486 with CPUID: family 4, and Best is used as it is set. */
+VOID WK_CDECL WkPlatCpuInfo(WK_CPU_INFO *info) { memset(info, 0, sizeof(*info)); info->Signature = 0x480; }
+BOOLEAN WkPlatCallerLock(ULONG_PTR address, ULONG bytes, BOOLEAN write) { (void)bytes; return address && write; }
+VOID WkPlatCallerUnlock(ULONG_PTR address, ULONG bytes) { (void)address; (void)bytes; }
 WK_CONFIGRET __cdecl WkMediaConfig(unsigned long function, unsigned long sub,
                                   WK_DEVNODE child, unsigned long ref, unsigned long flags);
 
@@ -868,7 +889,27 @@ VOID WkImageFileClose(ULONG handle)
     if (handle == 11) ++rawImageCloses;
     WkFileClose(handle);
 }
-int WkVxdLoaded(const char *name) { (void)name; return 0; }
+/* SHELL's system broadcasts (record 0185, section 4): vxd_shell.asm's
+ * routines, its entry thunk calling the C routine as the image's does. */
+static int shellPresent, shellRefuses, shellHooks, shellUnhooks, shellCalls;
+static ULONG shellVersion = 0x0400;
+static WK_BROADCAST_HOOK shellHook;
+int WkVxdLoaded(const char *name) { return shellPresent && !strcmp(name, "SHELL"); }
+ULONG WkShellGetVersion(VOID) { ++shellCalls; return shellVersion; }
+ULONG_PTR WkShellHookBroadcast(WK_BROADCAST_HOOK hook, ULONG reference, ULONG order)
+{
+    (void)reference; (void)order;
+    ++shellCalls;
+    if (shellRefuses) return 0;
+    ++shellHooks;
+    shellHook = hook;
+    return 0x5110;
+}
+VOID WkShellUnhookBroadcast(ULONG_PTR handle) { ++shellCalls; if (handle == 0x5110) ++shellUnhooks; }
+ULONG WkSehBroadcastThunk(ULONG message, ULONG change, ULONG data, ULONG reference)
+{
+    return WkPnpBroadcast(message, change, data, reference);
+}
 /* vxd_sehx.c's (record 0007, step 8): whether the check is narrowed and an
  * image's range installed. */
 static int sehNarrowed, sehCovered;
@@ -989,7 +1030,7 @@ static void mediaReadAtCreate(DEVNODE_ *d, unsigned long flags)
           type == 3 && bytes == sizeof(config) && config == 0);
     bytes = sizeof(value);
     CHECK(mediaRegQuery(key, "DeviceDesc", &type, value, &bytes) == WK_ERROR_SUCCESS &&
-          type == 1 && !strcmp(value, "WINWDM hosted audio"));
+          type == 1 && !strcmp(value, "RDC WinWDM audio"));
     bytes = sizeof(value);
     CHECK(mediaRegQuery(key, "HardwareID", &type, value, &bytes) == WK_ERROR_SUCCESS &&
           type == 1 && !strcmp(value, "WDMKIT\\WINMM"));
@@ -1741,6 +1782,7 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
     case IRP_MN_QUERY_REMOVE_DEVICE:
         if (e->VetoRemove) return complete(irp, STATUS_UNSUCCESSFUL, 0);
         if (e->HoldRemove) {
+            if (busyAtHold) nativeBusy = TRUE;
             /* Held until the test lets it go: longer than CONFIGMG waits. */
             IoMarkIrpPending(irp);
             e->Pended = irp;
@@ -3298,6 +3340,294 @@ static void apmCases(void)
 }
 
 /* Each shutdown in a child process of its own: a shutdown is once. */
+/* -------------------------- hardware profile changes (record 0185, section 4) */
+
+int WkPnpTestProfileLinks(BOOLEAN *owned, ULONG *events);
+VOID WkPnpTestBeginShutdown(VOID);
+#define DBT_QUERY 0x17
+#define DBT_CHANGED 0x18
+#define DBT_CANCELLED 0x19
+typedef struct { USHORT Version, Size; GUID Event; } PROFILE_CHANGE;
+typedef struct {
+    char Name;
+    NTSTATUS Answer;
+    void (*Do)(char event);
+} PROFILE_SEEN;
+static char profileTold[512];
+static int inProfileHook;
+static WK_DEVNODE profileNode;
+static PDEVICE_OBJECT profileFdo;
+static PROFILE_SEEN profileA = { 'a', 0, NULL }, profileB = { 'b', 0, NULL };
+
+static NTSTATUS NTAPI profileCall(PVOID structure, PVOID context)
+{
+    PROFILE_CHANGE *change = structure;
+    PROFILE_SEEN *seen = context;
+    size_t used = strlen(profileTold);
+    char event = "?QXC"[change->Event.Data1 & 3];
+    CHECK(change->Version == 1 && change->Size == 20 && WkIrql == PASSIVE_LEVEL && !inProfileHook);
+    CHECK((change->Event.Data1 & ~3U) == 0xcb3a4000 && change->Event.Data2 == 0x46f0 && change->Event.Data3 == 0x11d0);
+    if (used + 3 < sizeof(profileTold)) {
+        profileTold[used] = seen->Name;
+        profileTold[used + 1] = event;
+        profileTold[used + 2] = 0;
+    }
+    if (seen->Do) seen->Do(event);
+    return event == 'Q' ? seen->Answer : 0;
+}
+
+/* The hook answers at once, tells nothing itself and takes no memory. */
+static void profileHookCall(ULONG change)
+{
+    size_t told = strlen(profileTold);
+    int fails = poolFails, kept = poolFailAt;
+    poolFailAt = -1;
+    ++inProfileHook;
+    CHECK(shellHook(0x12340219, 0x56780000 | change, 0, 0) == 1);
+    --inProfileHook;
+    poolFailAt = kept;
+    CHECK(strlen(profileTold) == told && poolFails == fails);
+}
+
+static void profileExpect(const char *text, int line)
+{
+    BOOLEAN owned = TRUE;
+    ULONG events = 1;
+    drain();
+    ++checks;
+    if (strcmp(profileTold, text)) {
+        ++failures;
+        printf("FAIL profile line %d: told %s, expected %s\n", line, profileTold, text);
+    }
+    CHECK(WkPnpTestProfileLinks(&owned, &events) == 0 && !owned && !events);
+    profileTold[0] = 0;
+}
+#define EXPECT_PROFILE(text) profileExpect(text, __LINE__)
+
+static PVOID profileRegister(PROFILE_SEEN *seen)
+{
+    PVOID entry = NULL;
+    CHECK(((REGISTER_NOTIFY)WkLoaderLookupTest("IoRegisterPlugPlayNotification"))(1, 0, NULL, NULL,
+        (PVOID)profileCall, seen, &entry) == STATUS_SUCCESS && entry);
+    return entry;
+}
+
+static void profileHooked(void)
+{
+    alarm(10);                          /* the child has none of its own */
+    alarm(10);                          /* the child has none of its own */
+    alarm(10);                          /* the child has none of its own */
+    shellPresent = 1;
+    WkPnpInitComplete();
+    CHECK(shellHooks == 1 && shellHook == WkSehBroadcastThunk);
+    if (!shellHook) shellHook = WkSehBroadcastThunk;
+}
+
+static void profileSequences(void)
+{
+    profileHooked();
+    WkPnpInitComplete();
+    CHECK(shellHooks == 1);
+    profileRegister(&profileA);
+    profileRegister(&profileB);
+    /* What is not a profile change is let go by. */
+    CHECK(shellHook(0x0218, DBT_CHANGED, 0, 0) == 1 && shellHook(0x0219, 0x16, 0, 0) == 1 &&
+          shellHook(0x0219, 0x8000, 0, 0) == 1);
+    EXPECT_PROFILE("");
+    profileHookCall(DBT_QUERY); profileHookCall(DBT_CHANGED);
+    EXPECT_PROFILE("aQbQaCbC");
+    profileHookCall(DBT_QUERY); profileHookCall(DBT_CANCELLED);
+    EXPECT_PROFILE("aQbQaXbX");
+    profileHookCall(DBT_CANCELLED);
+    EXPECT_PROFILE("");
+    profileHookCall(DBT_CHANGED);
+    EXPECT_PROFILE("aCbC");
+    profileHookCall(DBT_QUERY); profileHookCall(DBT_QUERY); profileHookCall(DBT_CHANGED);
+    EXPECT_PROFILE("aQbQaXbXaQbQaCbC");
+    profileHookCall(DBT_CHANGED); profileHookCall(DBT_CANCELLED); profileHookCall(DBT_CHANGED);
+    EXPECT_PROFILE("aCbCaCbC");
+    profileHookCall(DBT_QUERY); profileHookCall(DBT_CANCELLED); profileHookCall(DBT_CANCELLED);
+    EXPECT_PROFILE("aQbQaXbX");
+    /* A refusal is logged and stops nothing. */
+    profileA.Answer = STATUS_UNSUCCESSFUL;
+    debugText[0] = 0;
+    profileHookCall(DBT_QUERY); profileHookCall(DBT_CHANGED);
+    EXPECT_PROFILE("aQbQaCbC");
+    CHECK(strstr(debugText, "profile query refused by driver") != NULL);
+}
+
+static int profileCalls, profileCallsWanted, profileRelationsAt, profileRelationsBefore;
+static void profileAgain(char event)
+{
+    BOOLEAN owned = FALSE;
+    ULONG events = 9;
+    (void)event;
+    ++profileCalls;
+    /* The one event is taken and its request running, not linked. */
+    if (profileCallsWanted == 2 && profileCalls == 1) {
+        CHECK(WkPnpTestProfileLinks(&owned, &events) == 0 && owned && !events);
+        profileHookCall(DBT_CHANGED);
+        CHECK(WkPnpTestProfileLinks(&owned, &events) == 0 && owned && events == 1);
+    } else if (profileCalls < profileCallsWanted) profileHookCall(DBT_CHANGED);
+    if (!profileRelationsAt && ext(profileFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] != profileRelationsBefore)
+        profileRelationsAt = profileCalls;
+}
+static void profileOnce(char event)
+{
+    if (event == 'C' && !profileCalls++) profileHookCall(DBT_QUERY);
+}
+static void profileReentry(void)
+{
+    profileHooked();
+    profileRegister(&profileA);
+    /* Behind what is queued already. */
+    profileA.Do = profileOnce;
+    profileHookCall(DBT_CHANGED); profileHookCall(DBT_CHANGED);
+    EXPECT_PROFILE("aCaCaQ");
+    profileHookCall(DBT_CANCELLED);
+    EXPECT_PROFILE("aX");
+    /* From the routine of the only event. */
+    profileCalls = 0;
+    profileCallsWanted = 2;
+    profileA.Do = profileAgain;
+    profileHookCall(DBT_CHANGED);
+    EXPECT_PROFILE("aCaC");
+    /* A new event at each: another request has its turn after the first. */
+    profileCalls = 0;
+    profileCallsWanted = 50;
+    profileRelationsAt = 0;
+    profileRelationsBefore = ext(profileFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS];
+    profileHookCall(DBT_CHANGED);
+    WkPnpInvalidateRelations(ext(profileFdo)->Lower, BusRelations);
+    drain();
+    CHECK(profileCalls == 50 && profileRelationsAt == 2);
+}
+
+static void profileOverflow(void)
+{
+    char want[64];
+    int i;
+    profileHooked();
+    profileRegister(&profileA);
+    debugText[0] = 0;
+    for (i = 0; i < 20; ++i) profileHookCall(DBT_CHANGED);
+    for (i = 0; i < 15; ++i) memcpy(want + 2 * i, "aC", 3);
+    EXPECT_PROFILE(want);
+    CHECK(strstr(debugText, "5 event(s) lost") != NULL);
+    /* A query told, the next one lost: closed at the loss, before what
+     * comes after it. */
+    for (i = 0; i < 14; ++i) profileHookCall(DBT_CHANGED);
+    profileHookCall(DBT_QUERY);
+    profileHookCall(DBT_QUERY);
+    memcpy(want + 28, "aQaX", 5);
+    EXPECT_PROFILE(want);
+    profileHookCall(DBT_CHANGED);
+    EXPECT_PROFILE("aC");
+    profileHookCall(DBT_CANCELLED);
+    EXPECT_PROFILE("");
+}
+
+/* An event at each point of the drain's end where interrupts come on. */
+static int profileRestores;
+static void profileAtRestore(void)
+{
+    if (!physicalIf || --profileRestores > 0) interruptRestoreHook = profileAtRestore;
+    else profileHookCall(DBT_CHANGED);
+}
+static void profileArm(char event)
+{
+    (void)event;
+    if (!profileCalls++) interruptRestoreHook = profileAtRestore;
+}
+static void profileDrainEnd(void)
+{
+    int i;
+    profileHooked();
+    profileRegister(&profileA);
+    profileA.Do = profileArm;
+    physicalIf = WK_PLAT_INTERRUPT_FLAG;
+    for (i = 1; i <= 24; ++i) {
+        profileCalls = 0;
+        profileRestores = i;
+        profileHookCall(DBT_CHANGED);
+        EXPECT_PROFILE("aCaC");
+        CHECK(!interruptRestoreHook);
+    }
+}
+
+/* An outer broadcast's later recipient calls CONFIGMG, whose synchronous
+ * request drives passes: the event is told while that broadcast is still
+ * running, in order, and never from inside the hook. */
+static void profileNested(void)
+{
+    profileHooked();
+    profileRegister(&profileA);
+    profileHookCall(DBT_QUERY);
+    CHECK(config_(profileNode, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+    CHECK(!strcmp(profileTold, "aQ"));
+    CHECK(config_(profileNode, WK_CONFIG_TEST_FAILED, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+    profileHookCall(DBT_CHANGED);
+    profileHookCall(DBT_QUERY);
+    CHECK(config_(profileNode, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+    CHECK(!strcmp(profileTold, "aQaCaQ"));
+    CHECK(config_(profileNode, WK_CONFIG_TEST_FAILED, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+    profileHookCall(DBT_CANCELLED);
+    EXPECT_PROFILE("aQaCaQaX");
+}
+
+static void profileShutdown(char event) { (void)event; WkPnpTestBeginShutdown(); }
+static void profileShutdownServing(void)
+{
+    profileHooked();
+    profileRegister(&profileA);
+    profileA.Do = profileShutdown;
+    profileHookCall(DBT_CHANGED); profileHookCall(DBT_CHANGED); profileHookCall(DBT_CHANGED);
+    drain();
+    CHECK(!strcmp(profileTold, "aC") && shellUnhooks == 1);
+    CHECK(strstr(debugText, "2 event(s) dropped by the shutdown") != NULL);
+    profileHookCall(DBT_CHANGED);
+    drain();
+    CHECK(!strcmp(profileTold, "aC"));
+}
+static void profileShutdownLinked(void)
+{
+    BOOLEAN owned = FALSE;
+    ULONG events = 0;
+    profileHooked();
+    profileRegister(&profileA);
+    profileHookCall(DBT_CHANGED);
+    CHECK(WkPnpTestProfileLinks(&owned, &events) == 1 && owned && events == 1);
+    WkPnpTestBeginShutdown();
+    CHECK(shellUnhooks == 1);
+    drain();
+    CHECK(!profileTold[0] && WkPnpTestProfileLinks(&owned, &events) == 0 && owned);
+}
+
+/* Whether SHELL is asked for the hook: by the platform, not by the tree,
+ * which is still Windows 95's when Windows 3.x is the platform. */
+static void profileGates(void)
+{
+    shellPresent = 1;
+    vmmVersion = 0x030A;
+    WkPnpInitComplete();
+    CHECK(shellCalls == 0 && WkTree == &WkTreeCm95);
+    vmmVersion = 0x0400;
+    shellPresent = 0;
+    WkPnpInitComplete();
+    CHECK(shellCalls == 0);
+    shellPresent = 1;
+    shellVersion = 0x030A;
+    WkPnpInitComplete();
+    CHECK(shellCalls == 1 && !shellHooks);
+    shellVersion = 0x0400;
+    shellRefuses = 1;
+    debugText[0] = 0;
+    WkPnpInitComplete();
+    CHECK(!shellHooks && strstr(debugText, "SHELL refused the hook") != NULL);
+    WkPnpTestBeginShutdown();
+    CHECK(!shellUnhooks);
+}
+
 static void inChild(void (*scenario)(void), const char *name)
 {
     pid_t pid;
@@ -4590,6 +4920,33 @@ static void shutdownBusy(void)
     WkTree = &WkTreeCm95;
 }
 
+/* The same behind a registry call the worker is blocked in: the request is
+ * not waited for (record 0021, section 3.5). */
+static void shutdownNative(void)
+{
+    ULONG begun;
+    WK_TREE local = WkTreeCm95;
+    local.CallAtAppyTime = NULL;
+    WkTree = &local;
+    ext(fS[0])->HoldRemove = 1;
+    crossRoot = sS;
+    begun = newDevnode("PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_1E&FUNC_00", 0);
+    CHECK(WkPnpNewDevnode(begun, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(begun, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(ext(fS[0])->Pended != NULL);
+    nativeBusy = TRUE;
+    begun = clockMs;
+    autoTick = 1;
+    CHECK(config_(sA, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+    autoTick = 0;
+    CHECK(ext(fA[0])->Shutdowns == 1 && ext(fS[0])->Shutdowns == 0);
+    CHECK(ext(fA[0])->ShutdownPowerAt - begun < 10000);            /* told before the PnP thread's 10 s */
+    nativeBusy = FALSE;
+    WkPnpContain();
+    WkTree = &WkTreeCm95;
+}
+
 /* A notification callback that waits: every root left out and contained. */
 static KEVENT callbackGate;
 static NTSTATUS NTAPI waitingCall(PVOID structure, PVOID context)
@@ -5304,6 +5661,7 @@ static void shutdownCases(void)
     memset(contained, 0, sizeof(contained));
     inChild(shutdownStacks, "of stacks that do not answer, fail, answer late and answer");
     inChild(shutdownBusy, "of a request in service with one inline on a second root");
+    inChild(shutdownNative, "of a request behind a registry call");
     inChild(shutdownTelling, "of a notification callback that waits");
     inChild(shutdownDuringApm, "begun while an APM query waits");
     inChild(shutdownAtCheckpoint, "begun while an APM query is answered, at its checkpoint");
@@ -6555,10 +6913,32 @@ static void mediaCases(void)
     struct { WK_AUDIO_REQUEST R; WK_AUDIO_PIN Pins[4]; } io = {0};
 
     mediaTest = TRUE;
+    /* The sound setting is not read while a worker is owed; the worker's
+     * first run and its refusal each wake the reading (record 0021, 3.5). */
+    for (i = 0; i < 2; ++i) {
+        WkPnpAudioForgetPolicy();
+        setFileWorkerStatus(WK_FILE_WORKER_PENDING);
+        mediaPass();
+        CHECK(!WkPnpAudioPolicy());
+        setFileWorkerStatus(i ? WK_FILE_WORKER_ABSENT : WK_FILE_WORKER_READY);
+        drain();
+        CHECK(WkPnpAudioPolicy() != NULL);
+    }
+    setFileWorkerStatus(WK_FILE_WORKER_READY);
     CHECK(WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, MEDIA_TEST_ROOT, &settings) == WK_ERROR_SUCCESS);
     CHECK(WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, MEDIA_TEST_CLASS "0000", &foreign) == WK_ERROR_SUCCESS);
     CHECK(WkPlatRegSetValue(foreign, "Driver", 1, "foreign.drv", 12) == WK_ERROR_SUCCESS);
     CHECK(WkPlatRegSetValue(settings, "Enabled", 4, &enabled, sizeof(enabled)) == WK_ERROR_SUCCESS);
+    /* The audio settings (record 0181, section 4.1): one out of range, one
+     * set, and Best on a processor that does not get it. */
+    WkPnpAudioForgetPolicy();
+    CHECK(!WkPnpAudioPolicy());
+    enabled = 7;
+    CHECK(WkPlatRegSetValue(settings, "VolumeControl", 4, &enabled, sizeof(enabled)) == WK_ERROR_SUCCESS);
+    enabled = 2;
+    CHECK(WkPlatRegSetValue(settings, "SoftwareMixer", 4, &enabled, sizeof(enabled)) == WK_ERROR_SUCCESS);
+    CHECK(WkPlatRegSetValue(settings, "RateConversionQuality", 4, &enabled, sizeof(enabled)) == WK_ERROR_SUCCESS);
+    enabled = 1;
     stale = newDevnode(MEDIA_TEST_ID "00100000", 0);
     CHECK(WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, MEDIA_TEST_ENUM "00100000", &key) == WK_ERROR_SUCCESS);
     CHECK(WkPlatRegSetValue(key, "DeviceDesc", 1, "Existing", 9) == WK_ERROR_SUCCESS);
@@ -6587,6 +6967,22 @@ static void mediaCases(void)
     mediaPass();
     CHECK(!mediaChildOf(parent));  /* no eligible pins at start */
     {
+        const WK_AUDIO_POLICY *policy = WkPnpAudioPolicy();
+        WK_AUDIO_POLICY reply;
+        ULONG returned = 0;
+        WK_DIOC control = {0};
+        CHECK(policy && policy->Version == 1 && policy->VolumeControl == 1 && policy->SoftwareMixer == 2 &&
+              policy->QualitySetting == 2 && policy->Quality == 2 && policy->BestAllowed);
+        /* Read once: a change waits for the next start of Windows. */
+        CHECK(WkPlatRegSetValue(settings, "SoftwareMixer", 4, &returned, sizeof(returned)) == WK_ERROR_SUCCESS);
+        control.Out = (ULONG_PTR)&reply;
+        control.OutBytes = sizeof(reply) - 1;
+        control.Returned = (ULONG_PTR)&returned;
+        CHECK(!WkAudioPolicyControl(&control) && !returned);
+        ++control.OutBytes;
+        CHECK(WkAudioPolicyControl(&control) && returned == sizeof(reply) && reply.SoftwareMixer == 2);
+    }
+    {
         ULONG bytes = 0, type;
         CHECK(mediaRegQuery(journal, "unexpected-name", &type, NULL, &bytes) == WK_ERROR_FILE_NOT_FOUND);
         CHECK(mediaRegQuery(journal, "0002", &type, NULL, &bytes) == WK_ERROR_FILE_NOT_FOUND);
@@ -6611,6 +7007,8 @@ static void mediaCases(void)
     CHECK(appyCount == 1);
     deliverAppy();
     drain();
+    /* A second look at the presentations: the settings stay as first read. */
+    CHECK(WkPnpAudioPolicy()->SoftwareMixer == 2);
     CHECK(!mediaChildOf(parent) && mediaQueries == 2 && mediaKeyDeletes == 3);
     mediaValue(WK_HKEY_LOCAL_MACHINE, MEDIA_TEST_ENUM "00000001", "Driver", "MEDIA\\0001");
     CHECK(mediaRegOpen(WK_HKEY_LOCAL_MACHINE, MEDIA_TEST_CLASS "0001", &key, FALSE) == WK_ERROR_SUCCESS);
@@ -6646,9 +7044,10 @@ static void mediaCases(void)
     mediaValue(WK_HKEY_LOCAL_MACHINE, path, "Driver", "*WDMKIT");
     CHECK(mediaRegOpen(WK_HKEY_LOCAL_MACHINE, path, &key, FALSE) == WK_ERROR_SUCCESS);
     mediaValue(WK_HKEY_LOCAL_MACHINE, path, "WkWinmm95Owner", dn(wave)->Id);
-    mediaValue(key, "Drivers", "SubClasses", "wave,midi");
+    mediaValue(key, "Drivers", "SubClasses", "wave,midi,mixer");
     mediaValue(key, "Drivers\\wave\\WDMWAV16.DRV", "Driver", "WDMWAV16.DRV");
-    mediaValue(key, "Drivers\\midi\\WDMWAV16.DRV", "Description", "WINWDM hosted audio");
+    mediaValue(key, "Drivers\\midi\\WDMWAV16.DRV", "Description", "RDC WinWDM audio");
+    mediaValue(key, "Drivers\\mixer\\WDMWAV16.DRV", "Driver", "WDMWAV16.DRV");
     locks = interruptLocks;
     CHECK(dn(wave)->Handler(WK_CONFIG_FILTER, 0, wave, oldRef, 0) == WK_CR_SUCCESS);
     CHECK(interruptLocks > locks);
@@ -6664,6 +7063,34 @@ static void mediaCases(void)
     ++io.R.Length;
     CHECK(WkPnpMediaCall(WK_VXD_AUDIO_CAPS, &io.R) == WK_AUDIO_OK &&
           io.R.Length == sizeof(WK_AUDIO_PIN) && io.Pins[0].Pin == WK_AUDIO_WAVE_OUT);
+
+    /* The mixer class (section 5.1): its devices are the wave outputs, it
+     * takes no other call, and it admits their levels without the wave class. */
+    {
+        ULONG op;
+        io.R.Direction = WK_AUDIO_MIXER_CLASS;
+        CHECK(WkPnpMediaCall(WK_VXD_AUDIO_CAPS, &io.R) == WK_AUDIO_STALE);
+        CHECK(WkPnpMediaCall(WK_VXD_AUDIO_INIT, &io.R) == WK_AUDIO_OK);
+        io.R.Length = sizeof(io.Pins);
+        CHECK(WkPnpMediaCall(WK_VXD_AUDIO_CAPS, &io.R) == WK_AUDIO_OK && io.R.Length == sizeof(WK_AUDIO_PIN) &&
+              io.Pins[0].Pin == WK_AUDIO_WAVE_OUT);
+        io.R.Pin = io.Pins[0];
+        CHECK(!WkPnpMediaPin(&io.R) && !WkPnpMediaLevelPin(&io.R));
+        io.R.Direction = WK_AUDIO_WAVE_OUT;
+        CHECK(WkPnpMediaPin(&io.R) && WkPnpMediaLevelPin(&io.R));
+        CHECK(WkPnpMediaCall(WK_VXD_AUDIO_EXIT, &io.R) == WK_AUDIO_OK);
+        CHECK(!WkPnpMediaPin(&io.R) && WkPnpMediaLevelPin(&io.R));
+        io.R.Direction = WK_AUDIO_MIXER_CLASS;
+        CHECK(WkPnpMediaCall(WK_VXD_AUDIO_EXIT, &io.R) == WK_AUDIO_OK);
+        io.R.Direction = WK_AUDIO_WAVE_OUT;
+        CHECK(!WkPnpMediaLevelPin(&io.R));
+        CHECK(WkPnpMediaCall(WK_VXD_AUDIO_INIT, &io.R) == WK_AUDIO_OK);
+        io.R.Direction = WK_AUDIO_MIXER_CLASS + 1;
+        for (op = WK_VXD_AUDIO_INIT; op <= WK_VXD_AUDIO_EXIT; ++op)
+            CHECK(WkPnpMediaCall(op, &io.R) == WK_AUDIO_INVALID);
+        io.R.Direction = WK_AUDIO_WAVE_OUT;
+        io.R.Length = sizeof(io.Pins);
+    }
 
     mediaDirections |= 1 << WK_AUDIO_MIDI_OUT;
     mediaOpenStream = wave;
@@ -7100,6 +7527,16 @@ int main(void)
     CHECK(ra->Counts[IRP_MN_FILTER_RESOURCE_REQUIREMENTS] == 1 && ra->Counts[IRP_MN_QUERY_CAPABILITIES] == 1);
     CHECK(pdoName("\\Device\\WinWdmPdo001", &resolved) && resolved == ra->Lower);
 
+    profileNode = a;
+    profileFdo = rootA;
+    inChild(profileGates, "hardware profiles: when SHELL is hooked");
+    inChild(profileSequences, "hardware profiles: each sequence of broadcasts");
+    inChild(profileReentry, "hardware profiles: broadcasts from a routine");
+    inChild(profileOverflow, "hardware profiles: more events than the ring has room for");
+    inChild(profileDrainEnd, "hardware profiles: an event as a drain ends");
+    inChild(profileNested, "hardware profiles: an outer broadcast still running");
+    inChild(profileShutdownServing, "hardware profiles: shutdown while a routine runs");
+    inChild(profileShutdownLinked, "hardware profiles: shutdown with the request linked");
     inChild(rawImageBoundaries, "with the PnP raw image size limits");
     inChild(deviceFilters, "with device and class filters");
     inChild(singleImageReinit, "with reinitialization before single-image AddDevice");
@@ -7230,6 +7667,39 @@ int main(void)
         CHECK(ra->Counts[IRP_MN_QUERY_STOP_DEVICE] == queriesBefore);
         CHECK(strstr(debugText, "refused inside a pass") != NULL);
     }
+    /* Nor one while the worker is blocked in a registry call: refused at
+     * once, and one it catches in the pump withdrawn (record 0021, 3.5). */
+    queriesBefore = ra->Counts[IRP_MN_QUERY_STOP_DEVICE];
+    autoTick = 1;
+    nativeBusy = TRUE;
+    CHECK(!WkPnpTestStartWaitContextAvailable());
+    CHECK(config_(a, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_REMOVE_VETOED);
+    CHECK(ra->Counts[IRP_MN_QUERY_STOP_DEVICE] == queriesBefore);
+    CHECK(strstr(debugText, "refused behind a registry call") != NULL);
+    nativeBusy = FALSE;
+    ra->HoldRemove = busyAtHold = 1;
+    CHECK(config_(a, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_REMOVE_VETOED);
+    CHECK(nativeBusy && strstr(debugText, "withdrawn behind a registry call") != NULL);
+    nativeBusy = FALSE;
+    ra->HoldRemove = busyAtHold = 0;
+    autoTick = 0;
+    {
+        PIRP held = ra->Pended;
+        CHECK(held != NULL);
+        ra->Pended = NULL;
+        down(ra->PendedDevice, held);
+    }
+    drain();
+    CHECK(strstr(debugText, "served late") != NULL && ra->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1);
+    /* A cancellation refused there still reaches the stack, later. */
+    CHECK(config_(a, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+    queriesBefore = ra->Counts[IRP_MN_CANCEL_STOP_DEVICE];
+    nativeBusy = TRUE;
+    CHECK(config_(a, WK_CONFIG_TEST_FAILED, 0) == WK_CR_SUCCESS);
+    CHECK(ra->Counts[IRP_MN_CANCEL_STOP_DEVICE] == queriesBefore);
+    nativeBusy = FALSE;
+    drain();
+    CHECK(ra->Counts[IRP_MN_CANCEL_STOP_DEVICE] == queriesBefore + 1);
 
     /* A second controller, for removal. */
     blocksBefore = blocksOut;

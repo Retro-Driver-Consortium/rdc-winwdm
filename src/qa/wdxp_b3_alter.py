@@ -82,6 +82,8 @@ def selftest():
              "wake(issuer, STATUS_KERNEL_APC);", "wake(issuer, 0xc0);"),
             ("timers-exit", timers, "kernel/vxd_timerapc.h",
              "            cancelTimer(&timer->Timer);", "            timer->Timer.Dpc = NULL;"),
+            ("timers-pair", timers, "kernel/vxd_timerapc.h",
+             "while (!WkFpuDepth && (entry", "while ((entry"),
             ("access-zero", access, "kernel/wdxpaccess.h", "return previous != 0;", "return 1;"),
             ("access-kernel", access, "kernel/wdxpaccess.h",
              "if ((desired & WK_ACCESS_MAXIMUM) && !genericAll) return 0;", "if (!genericAll) return 0;"),
@@ -95,7 +97,7 @@ def selftest():
             altered(root, path, old, new)
             run(root, name, arguments, expect_failure=True)
             shutil.copyfile(SRC / path, root / path)
-    print("wdxp_b3_alter: ten altered implementations caught")
+    print("wdxp_b3_alter: eleven altered implementations caught")
 
 
 if __name__ == "__main__":

@@ -13,16 +13,21 @@ The host is an ordinary kernel driver service. `HOSTCTL install` makes it with t
 | Value | Type | Value written | What it does |
 |---|---|---|---|
 | `Type` | REG_DWORD | 1 | a kernel driver |
-| `Start` | REG_DWORD | 3 by `HOSTCTL install`; 1 by `HOSTCTL boot`, 2 by `HOSTCTL boot auto`; 0 for a boot start, as text-mode Setup is expected to make the service from a driver disk (below, "The system's start") | 3: started on demand (`HOSTCTL start`, or `WDMWAVE.DLL` the first time a program asks for wave or MIDI devices); 1: started with the system, so that its drivers' devices are there before anyone logs on; 2: started by the Service Control Manager |
+| `Start` | REG_DWORD | 1 by Setup, `HOSTCTL install` and `HOSTCTL early on` (early start); 3 after `HOSTCTL early off`; 1 by `HOSTCTL boot`, 2 by `HOSTCTL boot auto`; 0 for a boot start, as text-mode Setup is expected to make the service from a driver disk (below, "The system's start") | 3: started on demand (`HOSTCTL start`, or `WDMWAVE.DLL` the first time a program asks for wave or MIDI devices); 1: started with the system; drivers for keyboards, mice and touch screens load at once, all others after Windows has given the drive letters; 2: started by the Service Control Manager |
+| `Group` | REG_SZ | `Keyboard Port` by early start; absent otherwise | starts the host before Windows' keyboard and pointer class drivers |
 | `ErrorControl` | REG_DWORD | 1 | the system goes on if the host does not start |
 | `ImagePath` | REG_EXPAND_SZ | `\SystemRoot\System32\drivers\WDMHOST.SYS` | the host's file, where `HOSTCTL install` copies it |
 | `DisplayName` | REG_SZ | `WINWDM driver host` | its display name, as the Service Control Manager keeps it |
 
-The host reads none of these itself; NT's own loader does.
+The host reads `Start` at its start: with 1, on NT 3.1 to 4.0, drivers that do not lead to a keyboard or pointer wait for the drive letters. It reads none of the other values itself; NT's own loader does.
+
+## Early start
+
+`HOSTCTL early` shows whether it is on, `HOSTCTL early on` and `HOSTCTL early off` change it from the next restart. Setup turns it on and leaves it off after `early off`. It also leaves a start setting that you chose. The key `EarlyStart` below the service holds what was there before (`PreviousStart`, `PreviousGroup`, `PreviousTag`, `State`, `UserOff`); do not change it.
 
 ## Whether the host is installed
 
-An installer that needs the host, as rdc-usb-windows' does on NT 3.1 to 4.0 (its question 497), finds it by the key `Services\WDMHOST` with a `Start` other than 4 and the file its `ImagePath` names. The WDM level the host reports does not have to be read: it is 1.10 on every NT release, by the maintainers' decision (maintainers: "Report 1.10 (Recommended)"; design record 0003, section 3.7), or 1.20 at a start with `WdmApproximate` in force (below), lowered only for a driver whose own `WdmLevel` says so (below); the host writes no value that says it.
+An installer that needs the host, as rdc-usb-windows' does on NT 3.1 to 4.0 (its question 497), finds it by the key `Services\WDMHOST` with a `Start` other than 4 and the file its `ImagePath` names. The WDM level the host reports does not have to be read: it is 1.10 on every NT release, by the maintainers' decision (maintainers: "Report 1.10 (Recommended)"; design record 0003, section 3.7), or 1.20 or 6.00 at a start with `WdmApproximate` 1 or 2 in force (below), lowered by `WdmMaxLevel`, by the system-wide `WdmLevel`, or for one driver by its own `WdmLevel` (below); the host writes no value that says it.
 
 ## A hosted driver: `Drivers\<NAME>`
 
@@ -34,12 +39,15 @@ One key for each driver the host loads. `<NAME>` is the driver's name, which the
 | `HardwareIds` | REG_MULTI_SZ | the same | the hardware IDs the driver is the function driver for, as its INF lists them |
 | `Start` | REG_DWORD | the same | 4: the host does not load the driver; any other value or none: it does |
 | `PortQuirks` | REG_DWORD | by hand, for troubleshooting | bit 0: the driver's port writes are written to the host's log; bit 2: its port reads as well; bit 1: each byte or word write goes as a read and write of the whole DWORD, for an emulated device that only decodes DWORDs. 0 or none in ordinary use |
+| `WinMM` | REG_DWORD | `HOSTCTL install` | 1: a sound driver that `HOSTCTL` connects to Windows programs. The host does not read it |
 | `WdmLevel` | REG_DWORD | by hand or `HOSTCTL level`, for troubleshooting | the WDM level the driver is told: 0x100 for 1.0, 0x105 for 1.05, 0x110 for 1.10, 0x120 for 1.20, 0x600 for 6.00 (the last only with `WdmApproximate` = 2). None in ordinary use: the driver is told what the host reports, 1.10, 1.20 with `WdmApproximate` = 1 in force, or 6.00 with `WdmApproximate` = 2. It can only lower; a value above what the host reports, or another number, is not honoured and the host's log says so. It takes effect when the driver is next loaded, in practice at the next start of the system. See "What 1.0 does" below |
 | `HostStatus`, `HostDevices` | REG_DWORD | the host, at each start | what the driver's start ended with, and in how many device stacks it is |
 
 The key's path is what the host gives the driver's `DriverEntry` as its registry path, so a driver's own settings that it reads from its registry path go here too.
 
 `Drivers\<NAME>\AddReg\<ID>` holds the settings an INF's install section gives a device the driver is installed for, `<ID>` the hardware ID with `\` written as `#`: a value `Function` (REG_DWORD), the values `Class` and `ClassGuid` (REG_SZ) with the class and class GUID of the INF's `[Version]` section, which the host gives a driver that asks for its device's class, and subkeys `Driver`, `Hardware` and `Interfaces\<reference>` with the INF's `HKR` values. `HOSTCTL install /inf` writes them; the host copies them into the keys of each device it starts.
+
+The subkeys `Driver.NoClobber` and `Hardware.NoClobber` hold, under the same subkeys, a REG_DWORD of 1 with the name of each value that the INF marks as not to be replaced (`FLG_ADDREG_NOCLOBBER`, 0x00000002 in the line's flags). The host writes such a value into a device's key only when the key has none of that name, so a setting changed there stays at the next start; a value without a mark is written again at each start. Marks are honoured by the host of 1.7 and later: until the restart after an upgrade the earlier host still runs and writes such a value again. Settings installed by 1.6 or earlier have no marks until `HOSTCTL install /inf` is run again for the driver. To have the INF's value back, delete the value in the device's key. `HOSTCTL install /inf` writes and removes the marks; an installer that writes these keys itself writes the marks first and then the values.
 
 `HOSTCTL remove NAME` deletes the `AddReg` subtree first, then deletes `Drivers\<NAME>`.
 The removal takes effect at the next host start. Driver-created subkeys
@@ -54,7 +62,7 @@ A driver that reads settings from `Services\<NAME>` itself (with `RTL_REGISTRY_S
 
 | Key or value | Type | What it is |
 |---|---|---|
-| `Devices\<key>` and its `Device Parameters` | keys | each device's keys, which a hosted driver opens with `IoOpenDeviceRegistryKey`; `<key>` is a PCI function's number in the host's walk, `Pci.<bus>.<device>.<function>` (in decimal) for a PCI function a bridge's filter handed the host after the walk, the same key each time a function is handed it at that place, or a hosted driver's child's device and instance IDs. `UpperFilters` and `LowerFilters` in either of them name the device's filters |
+| `Devices\<key>` and its `Device Parameters` | keys | each device's keys, which a hosted driver opens with `IoOpenDeviceRegistryKey`; `<key>` is `Pci.<bus>.<device>.<function>` (in decimal) for a PCI function, the same key each time a function is found at that place, or a hosted driver's child's device and instance IDs. A driver gets `<key>` from `IoGetDeviceProperty` as `DevicePropertyDriverKeyName`. `UpperFilters` and `LowerFilters` in either of them name the device's filters |
 | `Interfaces\<n>` | keys | the device interfaces of the drivers, made again at each start of the host: `Category` (the interface class GUID as text) and `CategoryGuid` (the same, REG_BINARY), `Path` (`\.\WDMIF<n>`, the name a program opens), `Target` (the device object it leads to), `Driver` (the function driver's name), `Enabled` (REG_DWORD, 0 or 1), `Reference` (the reference string, where there is one), with the INF's `HKR` values of that interface |
 | `SavedLog` | REG_BINARY | the host's log, saved at the system's shutdown; `HOSTCTL log /saved` shows it |
 
@@ -85,10 +93,24 @@ For troubleshooting only (design record 0006); none is there in ordinary use.
 | `WdmMaxLevel` | REG_DWORD | the maximum WDM level reported: 0x100, 0x105, 0x110 or 0x120. It lowers what the host reports, 1.10 or with `WdmApproximate` 1.20, for every driver, and is a ceiling over every `WdmLevel`; a value above what the host reports, or another number, is ignored and logged. Unlike a system-wide `WdmLevel`, 0x100 is honoured. `HOSTCTL maxlevel wdm` writes it; `docs/using/maximum-level.md` describes it |
 | `WdmLevel` | REG_DWORD | the level told to every driver that has no `WdmLevel` of its own: 0x105 for 1.05, 0x110 for 1.10. A system-wide 0x100, 1.0, is not honoured on NT: it would put every hosted driver on paths written for Windows 98 |
 | `IgnoreLevels` | REG_DWORD | 1: every `WdmLevel`, `WdmMaxLevel` and `WdmApproximate` is ignored and every driver is told what the host reports |
-| `WdmApproximate` | REG_DWORD | 2: the approximate WDM 6.00 option, the level of Windows 7 (design record 0086): everything 1 gives, and the host supplies the services of WDM 1.30, 6.00 and the Windows 7 kernel additions that NT 3.1 to 4.0 lack, reports 6.00 and answers 6.1, so that a driver built for Windows 7 finds them; some of those are approximations (`docs/using/approximate-apis.md`). Every driver the host serves sees the level at once; `WdmMaxLevel` still only lowers it. Written by `HOSTCTL wdm120 600`; the same rules as 1 for the mark and for ignoring. 1: the approximate WDM 1.20 option (a draft, design record 0040, section 5.2): the host supplies approximations of `MmAllocateMappingAddress`, `MmFreeMappingAddress`, `MmMapLockedPagesWithReservedMapping` and `MmUnmapReservedMapping` and reports WDM 1.20, its partial names counted toward it. 0 or none: the default, 1.10, without the four. Another number, size or type is ignored and logged. Written by `HOSTCTL install` from setup's choice when it creates the service, and by `HOSTCTL wdm120 on`, `600` and `off`; read once at the host's start, and ignored with the other level settings by `IgnoreLevels` and a `LevelsPending` mark. `docs/using/maximum-level.md` describes it |
+| `WdmApproximate` | REG_DWORD | 2: the approximate WDM 6.00 option, the level of Windows 7 (design record 0086): everything 1 gives, and the host supplies the services of WDM 1.30, 6.00 and the Windows 7 kernel additions that NT 3.1 to 4.0 lack, reports 6.00, so that a driver built for Windows 7 finds them; some of those are approximations (`docs/using/approximate-apis.md`). Every driver the host serves sees the level at once; `WdmMaxLevel` still only lowers it. Written by `HOSTCTL wdm120 600`; the same rules as 1 for the mark and for ignoring. 1: the approximate WDM 1.20 option (a draft, design record 0040, section 5.2): the host supplies approximations of `MmAllocateMappingAddress`, `MmFreeMappingAddress`, `MmMapLockedPagesWithReservedMapping` and `MmUnmapReservedMapping` and reports WDM 1.20, its partial names counted toward it. 0 or none: the default, 1.10, without the four. Another number, size or type is ignored and logged. Written by `HOSTCTL install` from setup's choice when it creates the service, and by `HOSTCTL wdm120 on`, `600` and `off`; read once at the host's start, and ignored with the other level settings by `IgnoreLevels` and a `LevelsPending` mark. `docs/using/maximum-level.md` describes it |
 | `LevelsPending` | REG_DWORD | written by the host while it starts drivers that are told a level of their own (or a level lowered by `WdmMaxLevel`), and at every start with `WdmApproximate` in force, and taken away once they have started. Found at a start, it means the last start did not get that far: the WDM level settings (`WdmLevel`, `WdmMaxLevel`) and `WdmApproximate` are ignored for that start, and the log and `HOSTCTL level` say "Level settings were ignored: the last start did not finish." |
 
 `HOSTCTL level` lists every driver the host has loaded with the level it is told and why, and for a library the drivers that use it. If the host cannot write and flush `LevelsPending` before the first driver told a level of its own, no driver is told a level of its own in that start, and the log says so.
+
+## The audio settings for the whole system
+
+Also directly under `HKLM\System\CurrentControlSet\Services\WDMHOST` (design record 0181). A change applies after the next restart.
+
+| Value | Type | What it does |
+|---|---|---|
+| `VolumeControl` | REG_DWORD | 1, the default, gives Windows' own Volume Control and the taskbar speaker a volume and mute for each WDM sound device. 0 turns this off. |
+| `SoftwareMixer` | REG_DWORD | 1, the default, mixes several programs for a sound device that plays one stream at a time. 2 mixes for every WDM sound device. 0 turns mixing off. |
+| `RateConversionQuality` | REG_DWORD | 0 Good, 1 Better, 2 Best. Best: a Pentium or later processor is recommended. |
+
+`WinMMAuto`, a REG_DWORD of `HOSTCTL`'s own, says which parts of the connection to Windows programs `HOSTCTL install` made (1 wave, 2 MIDI, 4 mixer) and `HOSTCTL remove` takes back.
+
+The host keeps each device's levels under the `Levels` key beside them. USB devices of the same model that have no serial number share one volume and mute.
 
 ## What 1.0 does
 

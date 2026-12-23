@@ -4,6 +4,8 @@
 CHECK_TESTS += build/infconv_test
 # The Windows 95 kernel and HAL import cells against the loader tables.
 CHECK_SELFTESTS += qa/drvnames_kernel_test.py
+# Record 0178: its host tests against altered copies of what they guard.
+CHECK_SELFTESTS += qa/wdmhda_alter.py
 # The icon of INFCONV.EXE against the drawing that makes it.
 CHECK_SELFTESTS += resources/infconvicons.py resources/setupicons.py
 
@@ -16,6 +18,7 @@ INFCONV_GENERATOR = installer/mkdrvnames.py
 INFCONV_INPUTS = $(wildcard ../scripts/imports/systems/*/*.exp) \
     $(addprefix ../docs/testing/wdm-120-surface/,xp-step13-bindings.csv xp-surface.csv) \
     host/hwdm600.c host/h600pure.h host/hkernel.c host/hkernel2.c installer/wkw120list-600.txt installer/wkw120list.py \
+    host/pcadapter.c host/hksusb.c kernel/ks_avstream_exports.inc \
     kernel/vxd_hio.c kernel/vxd_loader.c kernel/vxd_obj.c kernel/vxd_sched.c kernel/vxd_sync.c \
     kernel/vxd_section.c kernel/vxd_xpaccess.h kernel/wdmkmdf.c kernel/wdxpdata.h kernel/wkcngtab.c kmdf/ldr/wdfldr.def \
     kernel/wdm600.c \

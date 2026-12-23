@@ -34,6 +34,7 @@ def selftest():
     # The compile log as makensis -V4 writes it (no selection shown there),
     # and the compiled header the default is read from.
     system_write = 'WriteRegDWORD: HKLM\\System\\CurrentControlSet\\Control\\WdmKit\\WdmApproximate=$Approximate\n'
+    vxd_write = 'WriteRegStr: HKLM\\System\\CurrentControlSet\\Services\\VxD\\WKW120\\StaticVxD=$SYSDIR\\%s\n'
     log = ('Section: "-WINWDM base"\n'
            'WriteRegDWORD: HKLM\\System\\CurrentControlSet\\Services\\WDMHOST\\WdmApproximate=2\n'
            'WriteRegDWORD: HKLM\\System\\CurrentControlSet\\Services\\WDMHOST\\WdmApproximate=1\n'
@@ -48,6 +49,15 @@ def selftest():
            + system_write.replace("$Approximate", "$Wdm120ApproxBefore") +
            'WriteRegStr: HKLM\\System\\CurrentControlSet\\Services\\VxD\\WKW120\\StaticVxD=$SYSDIR\\WKW120\\WKW120.VXD\n'
            'SectionEnd\n'
+           # The supplement refresh and its recovery (record 0179, section 3.4).
+           'Function: "Refresh98Supplement"\n'
+           + 2 * (vxd_write.replace('$SYSDIR', '$WINDIR\\WINWDM') % 'WKW120S.VXD') +
+           'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\Wdm600Files=1\n'
+           + 2 * (vxd_write % 'WKW120\\WKW120.VXD') +
+           'FunctionEnd\n'
+           'Function: "Recover98Supplement"\n'
+           + vxd_write % 'WKW120\\WKW120.VXD' +
+           'FunctionEnd\n'
            'Function: "SaveMaintenanceLevels"\n'
            'WriteINIStr: [WINWDM] WdmApproximate=$Approximate in $WINDIR\\SYSTEM.INI\n'
            'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=$Approximate\n'
@@ -83,6 +93,7 @@ def selftest():
     assert module.approximate_option(log.replace('SYSTEM.INI', 'WIN.INI'), off)
     assert module.approximate_option('', off)
     assert module.approximate_option(log.replace('WriteRegStr:', 'SectionEnd\nWriteRegStr:'), off)
+    assert module.approximate_option(log.replace('$WINDIR\\WINWDM\\WKW120S.VXD', '$SYSDIR\\WKW120\\WKW120.VXD'), off)
     text = (src / "installer/desktop.nsi").read_text()
     levels = (src / "installer/setup_levels.nsh").read_text()
     assert module.approximate_source(text) == []
@@ -95,6 +106,11 @@ def selftest():
         ('Call RestoreWdm95Choice', ''),
     ):
         assert old in text and module.wdm9x_source(text.replace(old, new), levels)
+    # Windows 95's sound-only removal comes before the scan in this form alone.
+    assert module.supplement2000_source(text) == []
+    for old, new in (("    Call un.Winmm95Switch\n", "    Delete \"$INSTDIR\\WINWDM.SYS\"\n    Call un.Winmm95Switch\n"),
+                     ("    Return\n    winmm_remove_kit:\n", "    winmm_remove_kit:\n")):
+        assert text.count(old) == 1 and module.supplement2000_source(text.replace(old, new)), old
     assert re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$', text, re.M)
     write = 'WriteRegDWORD HKLM "${ARP}" "WdmApproximate" $Approximate'
     ini = 'WriteINIStr "$WINDIR\\SYSTEM.INI" "WINWDM" "WdmApproximate" "$Approximate"'

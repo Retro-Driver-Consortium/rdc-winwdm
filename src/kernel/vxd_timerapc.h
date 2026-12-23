@@ -39,12 +39,15 @@ static BOOLEAN expireTimerApc(PKTIMER timer)
     return TRUE;
 }
 
+/* None inside a floating-point pair, which another driver may have open on
+ * this thread: they stay queued for the thread's next wait or yield after
+ * the restore (record 0184, section 4.2). */
 static BOOLEAN deliverTimerApc(WK_THREAD *thread)
 {
     PLIST_ENTRY entry;
     BOOLEAN delivered = FALSE;
 
-    while ((entry = listRemoveHead(&thread->TimerApcs)) != NULL) {
+    while (!WkFpuDepth && (entry = listRemoveHead(&thread->TimerApcs)) != NULL) {
         WK_PRIVATE_TIMER *timer = CONTAINER(entry, WK_PRIVATE_TIMER, ApcEntry);
         WK_TIMER_APC routine = timer->Apc;
         PVOID context = timer->ApcContext;

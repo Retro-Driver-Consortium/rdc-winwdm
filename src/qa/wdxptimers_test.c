@@ -167,7 +167,16 @@ static VOID orderedIssuer(PVOID context)
     CHECK(set(order->First, &times[0], recordFirstApc, order, FALSE, 0, NULL) == STATUS_SUCCESS);
     CALL(void (*)(void), "KeEnterCriticalRegion")();
     CHECK(wait(order->Idle, FALSE, &times[2]) == STATUS_TIMEOUT && !order->Order);
+    /* Inside a floating-point pair neither the end of the region nor a wait
+     * that is over at once runs them; the pair closed, the next end does. */
+    times[2].QuadPart = 0;
+    WkFpuDepth = 1;
     CALL(void (*)(void), "KeLeaveCriticalRegion")();
+    CHECK(wait(order->Idle, FALSE, &times[2]) == STATUS_TIMEOUT && !order->Order);
+    WkFpuDepth = 0;
+    CALL(void (*)(void), "KeEnterCriticalRegion")();
+    CALL(void (*)(void), "KeLeaveCriticalRegion")();
+    CHECK(order->Order == 12);
     CHECK(delay(KernelMode, FALSE, &times[0]) == STATUS_SUCCESS && order->Order == 12);
 }
 

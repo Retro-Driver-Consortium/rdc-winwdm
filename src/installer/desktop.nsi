@@ -49,8 +49,8 @@ SetDateSave off
 !include "WinVer.nsh"
 !include "nsDialogs.nsh"
 !include "FileFunc.nsh"
-!include "winmm95.nsh"
 !include "setup_levels.nsh"
+!include "winmm95.nsh"
 !include "setup_cmdline.nsh"
 
 ; Info has no editable data. Close its windows so Setup can replace or remove INFO.EXE.
@@ -83,6 +83,7 @@ Var FullDefaults
 ; Set when a component has published an error and Setup continues.
 Var SetupComponentFailed
 Var UpgradeFrom
+Var WelcomeText
 Var ReceiptVersion
 Var UpgradeReceiptWdm
 Var VersionPublished
@@ -137,6 +138,13 @@ Var Wdm600Level
 Var Wdm600SoftwareBefore
 
 Var Wdm120Damaged
+; 1 when this maintenance run brings this kit's supplement files.
+Var Wdm120Refresh
+; 1 when Refresh98Supplement finishes a run left on the second VxD name.
+Var Wdm120Resume
+; The handle and the WIN32_FIND_DATAA buffer of Supplement98First's walk.
+Var W120Find
+Var W120Data
 Var HostMade
 Var BaseInstallError
 Var BaseOperation
@@ -162,6 +170,8 @@ Var KmdfResult
 !include "Sections.nsh"
 ; "" or why the registry of this run is not known to be on disk.
 Var RegistryFlushBad
+Var HostStartMutex
+Var HostStartTries
 !define KIT_DISPLAY_NAME "RDC WinWDM"
 Name "${KIT_DISPLAY_NAME}"
 Caption "${KIT_DISPLAY_NAME} Setup ${KIT_VERSION}"
@@ -173,7 +183,7 @@ RequestExecutionLevel admin
 !define MUI_WELCOMEFINISHPAGE_BITMAP "../resources/wizard.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "../resources/wizard.bmp"
 !define MUI_WELCOMEPAGE_TITLE "${KIT_DISPLAY_NAME}"
-!define MUI_WELCOMEPAGE_TEXT "Choose support for WDM drivers on this computer."
+!define MUI_WELCOMEPAGE_TEXT "$WelcomeText"
 !insertmacro MUI_PAGE_WELCOME
 Page custom TargetPage TargetLeave
 ; The KMDF route page, then Microsoft's KMDF 1.9 licence terms, only when
@@ -185,8 +195,12 @@ Page custom KmdfRoutePage KmdfRouteLeave
 !define MUI_LICENSEPAGE_CHECKBOX
 !insertmacro MUI_PAGE_LICENSE "../build/kmdf/WDF-LICENSE.RTF"
 !endif
+!ifdef L95 | LNT4
+Page custom AudioPage AudioLeave
+!endif
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "If Setup installed components, restart Windows when prompted."
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW Kmdf98RestartAsked
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -201,6 +215,12 @@ Page custom KmdfRoutePage KmdfRouteLeave
 ; 0039, section 5, step 6).
 !define WDMREPORTKEY "System\CurrentControlSet\Control\WdmKit"
 !define W120VXD "System\CurrentControlSet\Services\VxD\WKW120"
+; The second fixed name of the supplement's VxD, which StaticVxD names while
+; Refresh98Supplement swaps the folders (record 0179, section 3.4). It is in
+; the kit's fixed folder, as WINWDMB.386 is on Windows 95 (record 0177), so
+; that a file of that name is the kit's: not $INSTDIR, which an uninstall
+; record or a copied uninstaller can name elsewhere.
+!define W120SIDE "$WINDIR\WINWDM\WKW120S.VXD"
 !define HOSTKEY "System\CurrentControlSet\Services\WDMHOST"
 
 ; Zero selects the driver's build default for LogLevel and disables LogMirror.
@@ -240,6 +260,50 @@ Page custom KmdfRoutePage KmdfRouteLeave
   System::Call 'kernel32::CreateFileA(t "${path}", i 0xc0000000, i 3, p 0, i 3, i 0, p 0) p .r3 ?e'
   Pop $SetupFlushStatus
   StrCmp $3 -1 ${failure}
+  ; Windows 95, 98 and Me put on the disk only what the flushed handle has
+  ; written itself, neither the folder entry nor the data another handle left
+  ; in the cache: the whole file is written again through this one.
+  ${IfNot} ${IsNT}
+    Push $1
+    Push $4
+    System::Alloc 32768
+    Pop $1
+    ${Do}
+      StrCpy $2 0
+      System::Call 'kernel32::ReadFile(p r3, p r1, i 32768, *i .r2, p 0) i .r4'
+      ${If} $4 == 0
+        StrCpy $2 -1
+        ${ExitDo}
+      ${EndIf}
+      ${If} $2 == 0
+        ${ExitDo}
+      ${EndIf}
+      IntOp $4 0 - $2
+      ; Back to where these bytes were read, or nothing is written.
+      System::Call 'kernel32::SetFilePointer(p r3, i r4, p 0, i 1) i .r4'
+      ${If} $4 == -1
+        StrCpy $2 -1
+        ${ExitDo}
+      ${EndIf}
+      System::Call 'kernel32::WriteFile(p r3, p r1, i r2, *i .r4, p 0)'
+      ${If} $4 != $2
+        StrCpy $2 -1
+        ${ExitDo}
+      ${EndIf}
+    ${Loop}
+    System::Free $1
+    Pop $4
+    Pop $1
+    ${If} $2 == -1
+      System::Call 'kernel32::CloseHandle(p r3)'
+      Goto ${failure}
+    ${EndIf}
+  ${EndIf}
+  !insertmacro FlushSetupHandle ${failure}
+!macroend
+
+; $3 is the open handle, closed here.
+!macro FlushSetupHandle failure
   StrCpy $2 0
   System::Call 'kernel32::FlushFileBuffers(p r3) i .r2 ?e'
   Pop $SetupFlushStatus
@@ -249,7 +313,29 @@ Page custom KmdfRoutePage KmdfRouteLeave
 
 !macro FlushSetupVolume path failure
   StrCpy $1 "${path}" 2
-  !insertmacro FlushSetupPath "\\.\$1" ${failure}
+  ; Flushed only: nothing is written through a volume's handle.
+  StrCpy $3 -1
+  System::Call 'kernel32::CreateFileA(t "\\.\$1", i 0xc0000000, i 3, p 0, i 3, i 0, p 0) p .r3 ?e'
+  Pop $SetupFlushStatus
+  StrCmp $3 -1 ${failure}
+  !insertmacro FlushSetupHandle ${failure}
+!macroend
+
+; On NT 4.0, Windows' volume right after a key: a hive that grew is on the disk
+; in full only then (include/wkhiveflush.h). A volume that cannot be flushed
+; fails nothing. $1, $3 and the flush status are as after the key alone.
+!macro FlushHiveVolume
+  !define HiveLabel hive_flushed_${__COUNTER__}
+  ${If} ${IsWinNT4}
+    Push $1
+    Push $3
+    !insertmacro FlushSetupVolume "$WINDIR" ${HiveLabel}
+    ${HiveLabel}:
+    StrCpy $SetupFlushStatus 0
+    Pop $3
+    Pop $1
+  ${EndIf}
+  !undef HiveLabel
 !macroend
 
 ; KEY_QUERY_VALUE and KEY_SET_VALUE. A failed flush fails the record write.
@@ -263,6 +349,9 @@ Page custom KmdfRoutePage KmdfRouteLeave
   StrCpy $SetupFlushStatus $2
   System::Call 'advapi32::RegCloseKey(i r3)'
   StrCmp $2 0 0 ${failure}
+!ifdef LNT4
+  !insertmacro FlushHiveVolume
+!endif
 !macroend
 !include "setup_upgrade.nsh"
 !include "setup_upgrade95.nsh"
@@ -366,6 +455,7 @@ Page custom KmdfRoutePage KmdfRouteLeave
 Function un.onInit
   !insertmacro LockKit "un."
   Call un.ReadLevelSystem
+  Call un.Winmm95Refuse
   ${If} $LevelSystem == "WIN2000"
   ${OrIf} $LevelSystem == "WINXP"
   ${OrIf} $LevelSystem == "WIN2003"
@@ -640,6 +730,7 @@ Function .onInit
   StrCpy $INSTDIR "$WINDIR\WINWDM"
   Call ReadMaintenance
   Call ApplyWdmRequest
+  Call SetWelcomeText
   StrCpy $KmdfNeedsLevel600 0
   Call KmdfReadInstalled
   ${If} $WdmRequested == "6.00"
@@ -660,6 +751,11 @@ Function .onInit
   Call ConfigureLevelComponents
   Call KmdfConfigure
   Call ApplyFullDefaults
+  ; A silent Setup has no route page: the KMDF checks that need no write of
+  ; Setup's own run here, before anything is written.
+  ${If} ${Silent}
+    Call KmdfPreflight
+  ${EndIf}
   Call ResolveLevels
   ${If} $WdmRequested != ""
   ${OrIf} ${Silent}
@@ -810,6 +906,78 @@ Function RemoveUsbdScratch
   usbd_cleanup_done:
 FunctionEnd
 
+; Hosted sound on Windows 95 (record 0049, "Windows 95 installation and
+; removal"): on unless the user turned it off. A failure leaves the kit
+; installed and is reported, except under /SOUND95=on, which asks for it.
+; /SOUND95=off turns it off, and later Setups keep it so.
+Function Winmm95Enable
+  Call Winmm95Switch
+  StrCpy $Winmm95Asked 0
+  StrCmp $4 0 winmm95_on
+  StrCmp $4 2 winmm95_off
+  StrCpy $Winmm95Asked 1
+  StrCmp $4 3 winmm95_asked_failed
+  winmm95_on:
+!ifdef L95
+  Call Winmm95Refresh
+  IfErrors winmm95_copy_held
+  ; A repair may find the kit's own copy gone or cut too.
+  SetOutPath "$INSTDIR\AUDIO"
+  SetOverwrite try
+  ClearErrors
+  File "../build/WIN95/WDMWAV16.DRV"
+  SetOverwrite on
+  IfErrors winmm95_copy_held
+  SetOutPath "$INSTDIR"
+!endif
+  Call Winmm95TurnOn
+  IfErrors winmm95_enable_failed
+  ${If} $Winmm95Kept == 1
+    Call Winmm95Declined
+  ${EndIf}
+  ClearErrors
+  Return
+!ifdef L95
+  winmm95_copy_held:
+    ; Not refreshed, so not trusted: what is on stays, and nothing is put in
+    ; place or published.
+    SetOutPath "$INSTDIR"
+    Push "Setup: AUDIO\WDMWAV16.DRV could not be replaced. Restart Windows and run Setup again."
+    Call AppendSetupLog
+    StrCpy $Winmm95Kept 1
+    ClearErrors
+    StrCmp $Winmm95Asked 1 winmm95_asked_failed
+    Return
+!endif
+  winmm95_enable_failed:
+    ; Only what /SOUND95 asked for ends Setup.
+    StrCmp $Winmm95Asked 1 winmm95_asked_failed
+    StrCpy $Winmm95Kept 1
+    Call Winmm95Declined
+    ClearErrors
+    Return
+  winmm95_asked_failed:
+    SetErrors
+    Return
+  winmm95_off:
+    Call Winmm95TurnOff
+    IfErrors 0 winmm95_off_done
+      ; Without the record of the choice Setup fails.
+      ReadRegDWORD $0 HKLM "${WINMM95}" "Enabled"
+      StrCmp $0 0 0 winmm95_asked_failed
+      SetRebootFlag true
+      Push "Setup: the WDM sound driver (WDMWAV16.DRV) could not be turned off completely. Restart Windows and run Setup with /SOUND95=off again."
+      Call AppendSetupLog
+    winmm95_off_done:
+    ClearErrors
+FunctionEnd
+
+Function Winmm95Declined
+  DetailPrint "RDC WinWDM's sound driver was not turned on. Restart Windows and run Setup again."
+  Push "Setup: the WDM sound driver (WDMWAV16.DRV) was not turned on. Restart Windows and run Setup again."
+  Call AppendSetupLog
+FunctionEnd
+
 ; Silent warnings remain available after Setup exits.
 Function AppendSetupLog
   Exch $0
@@ -874,7 +1042,8 @@ Function ReadDesktopReceipt
   FileRead $R2 $R1
   FileRead $R2 $R3
   StrCmpS $R0 "${KIT_VERSION}$\r$\n" receipt_version
-  StrCmpS $R0 "1.5$\r$\n" 0 invalid
+  !insertmacro KitEarlier $R0 "$\r$\n" receipt_version
+  Goto invalid
   receipt_version:
   StrCmpS $R1 "pending$\r$\n" valid
   StrCmpS $R1 "placed$\r$\n" 0 invalid
@@ -1248,6 +1417,13 @@ Function OnlyLegacyCngStage
 FunctionEnd
 !endif
 
+; A kit that carries the own KMDF of Windows 95, 98 FE, SE or Me (KMDF_OWN_95
+; and KMDF_OWN_98, defined with the payloads below).
+!ifdef KMDF_OWN_PAIR
+  !ifdef L95 | L98ME
+    !define KMDF_OWN_9X
+  !endif
+!endif
 Function CheckInstallDestination
   ${If} $RepairInstall != 1
     StrCpy $INSTDIR "$WINDIR\WINWDM"
@@ -1266,18 +1442,27 @@ Function CheckInstallDestination
       Call OnlyLegacyCngStage
       StrCmp $0 1 destination_ready
 !endif
+!ifdef KMDF_OWN_9X
+      ; What an uninstall of the own KMDF left and recorded.
+      Call Kmdf98LeftOnly
+      StrCmp $0 1 destination_ready
+      ; And a folder with Microsoft's pair of an earlier kit (record 0180).
+      Call KmdfLegacyFolderOnly
+      StrCmp $0 1 destination_ready
+!endif
       MessageBox MB_OK|MB_ICONSTOP "The WINWDM folder is already in use. Remove the installed kit before installing again." /SD IDOK
       Abort
       found_receipt:
-        ${If} $ReceiptVersion == "1.5"
-          StrCpy $UpgradeFrom "1.5"
+        ${If} $ReceiptVersion != ""
+        ${AndIf} $ReceiptVersion != "${KIT_VERSION}"
+          StrCpy $UpgradeFrom $ReceiptVersion
         ${EndIf}
         StrCpy $RecoveredHost $R3
       recover:
         StrCpy $RepairInstall 2
     ${EndIf}
   ${EndIf}
-!ifdef L95
+!ifdef L95 | KMDF_OWN_9X
   destination_ready:
 !endif
   IfFileExists "$DESKTOP\WINWDM Info.lnk" 0 +4
@@ -1298,8 +1483,8 @@ Function CheckInstallDestination
     StrCmp $0 "\SystemRoot\WINWDM\WINWDM.SYS" 0 collision
     StrCpy $KeptBaseRegistration 1
     check_host:
-    ReadRegStr $0 HKLM "${HOSTKEY}" "ImagePath"
-    StrCmp $0 "\SystemRoot\System32\drivers\WDMHOST.SYS" done
+    Call HostServiceImage
+    StrCmp $0 "${HOST_IMAGE}" done
       StrCpy $RecoveredHost ""
   ${Else}
     !insertmacro KitReadValue Str $0 "${VXD}" "StaticVxD" collision
@@ -1425,6 +1610,14 @@ Section "-WINWDM base"
     Push "Setup: upgrading RDC WinWDM $UpgradeFrom to ${KIT_VERSION}."
     Call AppendSetupLog
   ${EndIf}
+!ifdef KMDF_OWN_9X
+  ; An earlier kit's Microsoft KMDF pair: the last stop before the first
+  ; write (record 0180, section 3.3).
+  Call Kmdf98Is9x
+  ${If} $0 == 1
+    Call KmdfLegacyGate
+  ${EndIf}
+!endif
   ; 98/Me maintenance puts the supplement back (Recover98Supplement) after
   ; the checks that write nothing and before any step that can abort.
   ${If} $Maintenance == 1
@@ -1437,26 +1630,63 @@ Section "-WINWDM base"
     Call UpgradeUninstaller
     IfErrors maintenance_failed
   ${EndIf}
+!ifdef KMDF_OWN_9X
+  ; The choice to go without KMDF over that pair is recorded once this kit's
+  ; uninstaller, which knows it, is in place (records 0177 and 0180).
+  Call Kmdf98Is9x
+  ${If} $0 == 1
+    Call KmdfLegacyOptOut
+  ${EndIf}
+!endif
 !ifdef L95
   ${If} $LevelSystem == "WIN95"
   ${OrIf} $LevelSystem == "WIN95R2"
+    ; A presentation that cannot be retired now, a stream of it still open,
+    ; would leave the earlier driver beside the new VxD: nothing is switched
+    ; then, and the next run of Setup does both.
+    StrCpy $Winmm95WasOn 0
+    ${If} $UpgradeFrom != ""
+      StrCpy $BaseOperation "retire the WinMM presentation"
+      Call Winmm95Withdraw
+      IfErrors maintenance_failed
+    ${EndIf}
     ${If} $Maintenance == 1
     ${OrIf} $KeptBaseRegistration == 1
       Call Upgrade95Vxd
-      IfErrors maintenance_failed
+      ${If} ${Errors}
+        ; Not switched: the earlier driver goes on with the earlier VxD.
+        ReadRegStr $0 HKLM "${VXD}" "StaticVxD"
+        ${If} $Winmm95WasOn == 1
+        ${AndIf} $0 == $Upgrade95Active
+          WriteRegDWORD HKLM "${WINMM95}" "Enabled" 1
+        ${EndIf}
+        Goto maintenance_failed
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 !endif
   ${If} $Maintenance == 1
     ${If} $LevelSystem == "WIN95"
     ${OrIf} $LevelSystem == "WIN95R2"
+      StrCpy $BaseOperation "install WinMM registration"
+      Call Winmm95Enable
+      IfErrors maintenance_failed
+!ifdef L95
+      ${If} $UpgradeFrom != ""
+        StrCpy $BaseOperation "replace the WinMM driver"
+        Call Winmm95Paired
+        IfErrors maintenance_failed
+      ${EndIf}
+!endif
       ReadRegDWORD $0 HKLM "${WINMM95}" "Staged"
       ${If} $0 == 1
+      ${AndIf} $Winmm95Kept == 0
         StrCpy $BaseOperation "commit WinMM registration"
         Call Winmm95Commit
         IfErrors 0 +2
           Call MaintenanceFailed
       ${ElseIf} $AdoptLegacyKit == 1
+      ${AndIf} $Winmm95Kept != 1
         Call Winmm95RemoveMedia
         IfErrors 0 +2
           Call MaintenanceFailed
@@ -1472,6 +1702,8 @@ Section "-WINWDM base"
         Call MaintenanceFailed
     ${EndIf}
     Call RefreshDesktopTools
+    IfErrors maintenance_failed
+    Call RefreshKitDrivers
     IfErrors maintenance_failed
     StrCpy $BaseOperation "create the Start menu items"
     ${If} ${IsNT}
@@ -1489,6 +1721,20 @@ Section "-WINWDM base"
     ${IfNot} ${IsNT}
       Call RetireLegacyStartMenu
     ${EndIf}
+!ifdef LNT4
+    ${If} ${IsWinNT4}
+    ${AndIf} $UpgradeFrom != ""
+      Call AudioRefreshWave
+      IfErrors maintenance_failed
+    ${EndIf}
+    ${If} ${IsWinNT4}
+      Call AudioConnectSound
+    ${EndIf}
+!endif
+!ifdef L95 | LNT4
+    Call AudioSave
+    IfErrors maintenance_failed
+!endif
     Call RemoveDeselectedComponents
     Goto finished
   ${EndIf}
@@ -1519,6 +1765,10 @@ Section "-WINWDM base"
   ${If} $UpgradeFrom != ""
     Call RefreshDesktopTools
     IfErrors failed
+    ; Before the files below are laid again: the kit's old copy tells whose
+    ; the one in the system's folder is.
+    Call RefreshKitDrivers
+    IfErrors failed
   ${Else}
     StrCpy $BaseOperation "extract base kit files"
     File "../build/HOSTCTL.EXE"
@@ -1546,40 +1796,45 @@ Section "-WINWDM base"
       IfErrors failed
     ${EndIf}
   ${ElseIf} ${IsNT}
-    ${If} $KeptBaseRegistration != 1
-    ${OrIfNot} ${FileExists} "$INSTDIR\WINWDM.SYS"
+    ; The WDM driver host and its tools; HOSTCTL installs hosted drivers. An
+    ; upgrade that repairs has them from RefreshKitDrivers, each moved into
+    ; place whole: none is extracted over again.
+    ${If} $UpgradeFrom != ""
+      SetOutPath "$INSTDIR\HOST"
+      IfErrors failed
+    ${Else}
+      ${If} $KeptBaseRegistration != 1
+      ${OrIfNot} ${FileExists} "$INSTDIR\WINWDM.SYS"
 !ifdef LNT4
-      !insertmacro TargetDriver NT3 SYS
+        !insertmacro TargetDriver NT3 SYS
+!endif
+        IfErrors failed
+        StrCpy $BaseDriverWritten 1
+      ${EndIf}
+!ifdef LNT4
+      File "../build/NT3/NTSVC.EXE"
 !endif
       IfErrors failed
-      StrCpy $BaseDriverWritten 1
-    ${EndIf}
+      SetOutPath "$INSTDIR\HOST"
+      IfErrors failed
 !ifdef LNT4
-    File "../build/NT3/NTSVC.EXE"
+      File "../build/WDMHOST.SYS"
 !endif
-    IfErrors failed
-    ; The WDM driver host and its tools; HOSTCTL installs hosted drivers.
-    SetOutPath "$INSTDIR\HOST"
-    IfErrors failed
-!ifdef LNT4
-    File "../build/WDMHOST.SYS"
-!endif
-    ${If} $UpgradeFrom == ""
       File "../build/HOSTCTL.EXE"
       IfErrors failed
+!ifdef LNT4
+      File "../build/WDMWAVE.DLL"
+!endif
+!ifdef LNT4
+      File "../build/WAVETEST.EXE"
+!endif
+      ; The stream class library: HOSTCTL install puts it in System32\Drivers
+      ; for a hosted driver that imports it, where none is there.
+!ifdef LNT4
+      File "../build/STREAM.SYS"
+!endif
+      IfErrors failed
     ${EndIf}
-!ifdef LNT4
-    File "../build/WDMWAVE.DLL"
-!endif
-!ifdef LNT4
-    File "../build/WAVETEST.EXE"
-!endif
-    ; The stream class library: HOSTCTL install puts it in System32\Drivers
-    ; for a hosted driver that imports it, where none is there.
-!ifdef LNT4
-    File "../build/STREAM.SYS"
-!endif
-    IfErrors failed
     SetOutPath "$INSTDIR"
     IfErrors failed
   ${Else}
@@ -1589,30 +1844,45 @@ Section "-WINWDM base"
 !endif
       StrCpy $BaseDriverWritten 1
     ${EndIf}
-    ; The Windows 95 PortCls library, found by WINWDM.386 in its own folder.
+    ; (An upgrade that repairs has the class drivers from RefreshKitDrivers.)
+    ${If} $UpgradeFrom == ""
+      ; The Windows 95 PortCls library, found by WINWDM.386 in its own folder.
 !ifdef L95
-    File "../build/WIN95/PORTCLS.SYS"
+      File "../build/WIN95/PORTCLS.SYS"
 !endif
-    IfErrors failed
-    ; The stream class library, found by WINWDM.386 in its own folder.
+      IfErrors failed
+      ; The stream class library, found by WINWDM.386 in its own folder.
 !ifdef L95
-    File "../build/STREAM.SYS"
+      File "../build/STREAM.SYS"
 !endif
-    IfErrors failed
+      IfErrors failed
+    ${EndIf}
     ${If} $LevelSystem == "WIN95"
     ${OrIf} $LevelSystem == "WIN95R2"
+      ${If} $UpgradeFrom == ""
 !ifdef L95
-      File "../build/WIN95/KS.SYS"
+        File "../build/WIN95/KS.SYS"
 !endif
+      ${EndIf}
       IfErrors failed
-      SetOutPath "$INSTDIR\AUDIO"
-      IfErrors failed
+      ${If} $UpgradeFrom == ""
+        ; What is on is noted as the kit's while the copy it came from is there.
+        Call Winmm95Refresh
+        IfErrors 0 winmm95_lay
+          ; An earlier copy stays, for Winmm95Enable to report.
+          IfFileExists "$INSTDIR\AUDIO\WDMWAV16.DRV" winmm95_laid
+        winmm95_lay:
+        SetOutPath "$INSTDIR\AUDIO"
+        IfErrors failed
 !ifdef L95
-      File "../build/WIN95/WDMWAV16.DRV"
+        File "../build/WIN95/WDMWAV16.DRV"
 !endif
-      IfErrors failed
-      SetOutPath "$INSTDIR"
-      IfErrors failed
+        IfErrors failed
+        SetOutPath "$INSTDIR"
+        IfErrors failed
+        winmm95_laid:
+        ClearErrors
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   ClearErrors
@@ -1674,8 +1944,13 @@ Section "-WINWDM base"
     ${If} $RecoveredHost == "1"
       ${IfNot} ${FileExists} "$SYSDIR\drivers\WDMHOST.SYS"
         StrCpy $RecoveredHostCopy 1
+        ; Staged and moved: part of a file here would stop the next repair.
+        StrCpy $UpgradeWitness "$INSTDIR\HOST\WDMHOST.SYS"
+        StrCpy $UpgradeLive "$SYSDIR\drivers\WDMHOST.SYS"
+        StrCpy $UpgradeStage "$SYSDIR\drivers\RDCWDMH.N16"
+        StrCpy $UpgradeHeld "$SYSDIR\drivers\RDCWDMH.O15"
         ClearErrors
-        CopyFiles /SILENT "$INSTDIR\HOST\WDMHOST.SYS" "$SYSDIR\drivers"
+        Call UpgradeKitFile
         IfErrors rollback
         StrCpy $BaseOperation "flush volume $SYSDIR"
         !insertmacro FlushSetupVolume "$SYSDIR" flush_rollback
@@ -1685,8 +1960,9 @@ Section "-WINWDM base"
     DeleteRegValue HKLM "${ARP}" "HostService"
     ClearErrors
     StrCpy $BaseOperation "start HOSTCTL host register"
-    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host register' $0
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host register /setup' $0
     IfErrors rollback
+    Call SettleSystemHive
     StrCpy $BaseOperation "verify HOSTCTL host register (exit $0)"
     StrCmp $0 0 host_service_made
     StrCmp $0 1 host_service_kept
@@ -1757,16 +2033,22 @@ Section "-WINWDM base"
       settings_kept:
       DetailPrint "Kept the WDM reporting settings of the existing WDMHOST service."
     ${EndIf}
+!ifdef L95 | LNT4
+    Call AudioSave
+    IfErrors rollback
+!endif
     ${If} $HostMade == "1"
     ${OrIf} $RecoveredHost == "1"
       StrCpy $BaseOperation "flush key ${HOSTKEY}"
       !insertmacro FlushSetupKey "${HOSTKEY}" flush_rollback
+      Call SettleSystemHive
     ${EndIf}
     StrCmp $KeptBaseRegistration 1 kit_service_ready
     ClearErrors
     StrCpy $BaseOperation "start NTSVC install"
     ExecWait '"$INSTDIR\NTSVC.EXE" install' $0
     IfErrors rollback
+    Call SettleSystemHive
     ; NTSVC tries to delete the service if its start fails. An error
     ; exit cannot tell us whether that delete succeeded.
     StrCpy $KitServiceAttempted "1"
@@ -1835,15 +2117,20 @@ Section "-WINWDM base"
     ${EndIf}
     ${If} $LevelSystem == "WIN95"
     ${OrIf} $LevelSystem == "WIN95R2"
-      ; The client-exit reading gates native multimedia enablement in ordinary Setup.
-      Call SwitchLine
       StrCpy $BaseOperation "install WinMM registration"
-      ClearErrors
-      ${GetOptions} $0 "/Winmm95Test" $1
-      IfErrors winmm95_staged
-      Call Winmm95Install
+      Call Winmm95Enable
       IfErrors rollback
-      winmm95_staged:
+!ifdef L95
+      ${If} $UpgradeFrom != ""
+        StrCpy $BaseOperation "replace the WinMM driver"
+        Call Winmm95Paired
+        IfErrors rollback
+      ${EndIf}
+!endif
+!ifdef L95 | LNT4
+      Call AudioSave
+      IfErrors rollback
+!endif
     ${EndIf}
   ${EndIf}
   write_uninstall_entry:
@@ -1907,12 +2194,17 @@ Section "-WINWDM base"
   ; Only a newly registered host gets defaults, after the last rollback point.
   ${If} $HostMade == "1"
     !insertmacro InitCommonLogValues "${HOSTKEY}"
+    Call SettleSystemHive
   ${EndIf}
   Goto finished
   flush_rollback:
     StrCpy $BaseOperation "$BaseOperation (system status $SetupFlushStatus)"
   rollback:
     Call RestoreWdm95Choice
+    Call SettleSystemHive
+!ifdef L95 | LNT4
+    Call AudioRestore
+!endif
     StrCmp $RepairInstall "" 0 recovery_failed
     !insertmacro RemoveDesktopStartMenu
     ${If} ${IsNT}
@@ -2017,6 +2309,7 @@ Section "-WINWDM base"
     Delete "$INSTDIR\STREAM.SYS"
     Delete "$INSTDIR\AUDIO\WDMWAV16.INF"
     Delete "$INSTDIR\AUDIO\WDMWAV16.DRV"
+    !insertmacro RemoveUpgradePair "" "$INSTDIR\AUDIO\WDMWAV16"
     RMDir "$INSTDIR\AUDIO"
     Delete "$INSTDIR\NTSVC.EXE"
     Delete "$INSTDIR\HOST\WDMHOST.SYS"
@@ -2109,15 +2402,35 @@ Function PreflightWindows7
           StrCpy $R8 "$SYSDIR\drivers\WDMHOST.SYS"
           StrCpy $R9 "$PLUGINSDIR\HOSTCMP.TMP"
           Call SameFiles
+          IfErrors 0 repair_checked
+          ; An upgrade replaces the earlier kit's image (RefreshKitDrivers).
+          StrCmp $UpgradeFrom "" repair_image
+          Call CheckInstalledHostImage
           IfErrors repair_image
+          repair_checked:
         ${EndIf}
       ${ElseIf} $Maintenance == 1
         ReadRegDWORD $0 HKLM "${ARP}" "Wdm600Files"
         StrCmp $0 1 0 earlier
-        ReadRegStr $0 HKLM "${HOSTKEY}" "ImagePath"
-        StrCmp $0 "\SystemRoot\System32\drivers\WDMHOST.SYS" 0 earlier
+        Call HostServiceImage
+        StrCmp $0 "${HOST_IMAGE}" 0 earlier
+        ; A file a cut move lost is put back (RefreshKitDrivers).
+        IfFileExists "$SYSDIR\drivers\WDMHOST.SYS" 0 image_checked
         Call CheckInstalledHostImage
+        IfErrors 0 image_checked
+        ; An upgrade cut between the system's copy and the kit's.
+        StrCmp $UpgradeFrom "" earlier
+        InitPluginsDir
+        ClearErrors
+!ifdef LNT4
+        File "/oname=$PLUGINSDIR\HOSTCMP.TMP" "../build/WDMHOST.SYS"
+!endif
         IfErrors earlier
+        StrCpy $R8 "$SYSDIR\drivers\WDMHOST.SYS"
+        StrCpy $R9 "$PLUGINSDIR\HOSTCMP.TMP"
+        Call SameFiles
+        IfErrors earlier
+        image_checked:
       ${EndIf}
     ${EndIf}
   ${EndIf}
@@ -2261,24 +2574,69 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
       Call Recover98Supplement
       ; A supplement placed by an earlier kit does not read value 2: the
       ; 6.00 choice brings this kit's files first, or sets nothing. Checked
-      ; whatever the current value, which may have been set by hand.
+      ; whatever the current value, which may have been set by hand. A set
+      ; that is not this kit's, as after a kit that changed a file of the
+      ; supplement, is replaced at any level (records 0177, section 6.2,
+      ; and 0179, section 3.4), so that the own KMDF finds this kit's VxD.
+      ClearErrors
+      ReadRegDWORD $0 HKLM "${ARP}" "Wdm600Files"
+      StrCpy $Wdm120Refresh 0
       ${If} $Approximate == 2
-        ClearErrors
-        ReadRegDWORD $0 HKLM "${ARP}" "Wdm600Files"
-        ${If} $0 != 1
-          Call Refresh98Supplement
+      ${AndIf} $0 != 1
+        StrCpy $Wdm120Refresh 1
+      ${Else}
+        Call Supplement98Current
+        ${If} ${Errors}
+          StrCpy $Wdm120Refresh 1
+        ${ElseIf} $0 != 1
+          ; This kit's set without its marker, as a run stopped after the
+          ; swap leaves it: the earlier VxD can still be running.
+          SetRebootFlag true
+          ClearErrors
+          WriteRegDWORD HKLM "${ARP}" "Wdm600Files" 1
           ${If} ${Errors}
-            ${If} $Wdm120Damaged == 1
-              SetErrorLevel 3
-              MessageBox MB_OK|MB_ICONSTOP "Setup could not finish replacing the WDM supplement and could not put the installed one back. Its files are kept in $SYSDIR\WKW120.OLD. Run Setup again, which puts them back when $SYSDIR\WKW120 is missing, or remove the kit before restarting." /SD IDOK
-            ${Else}
-              SetErrorLevel 2
-              StrCpy $SetupComponentFailed 1
-              MessageBox MB_OK|MB_ICONSTOP "Setup could not replace the installed WDM supplement with this kit's files, so the WDM 6.00 services could not be enabled. Run Setup again, or remove the kit and install this one to use these services." /SD IDOK
-            ${EndIf}
-            Abort
+            StrCpy $Wdm120Refresh 1
           ${EndIf}
         ${EndIf}
+      ${EndIf}
+      ${If} $Wdm120Refresh == 1
+        Call Refresh98Supplement
+        ${If} ${Errors}
+          ${If} $Wdm120Damaged == 1
+            SetErrorLevel 3
+            Push "Setup could not finish replacing the WDM supplement and could not put the installed one back. Its files are kept in $SYSDIR\WKW120.OLD. Run Setup again, which puts them back when $SYSDIR\WKW120 is missing, or remove the kit before restarting."
+            Call AppendSetupLog
+            MessageBox MB_OK|MB_ICONSTOP "Setup could not finish replacing the WDM supplement and could not put the installed one back. Its files are kept in $SYSDIR\WKW120.OLD. Run Setup again, which puts them back when $SYSDIR\WKW120 is missing, or remove the kit before restarting." /SD IDOK
+          ${ElseIf} $Wdm120Damaged == 2
+          ${OrIf} $Wdm120Damaged == 3
+            ; 2: this kit's set is in place, 3: the installed set is; either
+            ; way StaticVxD names the second file, a whole VxD (0179).
+            SetErrorLevel 2
+            StrCpy $SetupComponentFailed 1
+            Push "Setup could not finish registering the WDM supplement in $SYSDIR\WKW120. Run Setup again before restarting Windows."
+            Call AppendSetupLog
+            MessageBox MB_OK|MB_ICONSTOP "Setup could not finish registering the WDM supplement in $SYSDIR\WKW120. Run Setup again before restarting Windows." /SD IDOK
+          ${ElseIf} $Approximate == 2
+            SetErrorLevel 2
+            StrCpy $SetupComponentFailed 1
+            Push "Setup could not replace the installed WDM supplement with this kit's files, so the WDM 6.00 services could not be enabled. Run Setup again, or remove the kit and install this one to use these services."
+            Call AppendSetupLog
+            MessageBox MB_OK|MB_ICONSTOP "Setup could not replace the installed WDM supplement with this kit's files, so the WDM 6.00 services could not be enabled. Run Setup again, or remove the kit and install this one to use these services." /SD IDOK
+          ${Else}
+            SetErrorLevel 2
+            StrCpy $SetupComponentFailed 1
+            Push "Setup could not replace the installed WDM supplement with this kit's files. The installed supplement was kept. Run Setup again, or remove the kit and install this one."
+            Call AppendSetupLog
+            MessageBox MB_OK|MB_ICONSTOP "Setup could not replace the installed WDM supplement with this kit's files. The installed supplement was kept. Run Setup again, or remove the kit and install this one." /SD IDOK
+          ${EndIf}
+          Abort
+        ${EndIf}
+        SetRebootFlag true
+      ${EndIf}
+      ; An upgrade that goes on after a cut may find the set replaced and the
+      ; earlier VxD still running.
+      ${If} $UpgradeFrom != ""
+        SetRebootFlag true
       ${EndIf}
       ${If} $Approximate != $CurrentApproximate
         ClearErrors
@@ -2381,6 +2739,8 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
       StrCpy $SetupComponentFailed 1
       SetOutPath "$INSTDIR"
       Call Wdm120Cleanup
+      Push "Setup could not install the WDM supplement."
+      Call AppendSetupLog
       MessageBox MB_OK|MB_ICONSTOP "Setup could not install the WDM supplement." /SD IDOK
       Return
     w120_placed:
@@ -2545,7 +2905,9 @@ SectionEnd
 !define KMDF_LICENSE "../build/kmdf/WDF-LICENSE.RTF"
 !define KMDF_NOTICE "../resources/KMDF-NOTICE.TXT"
 !endif
-!ifdef LNT4 | LNT5X86 | LNT5X64
+; The helper also removes an earlier kit's Microsoft pair on Windows 95, 98 and
+; Me (setup_kmdf_legacy.nsh).
+!ifdef LNT4 | LNT5X86 | LNT5X64 | KMDF_OWN_9X
 !define KMDF_HELPER "../build/WKWDFXG.EXE"
 ; The helper's SHA-256 (64 upper-case hex digits), written beside it by the
 ; build: Setup holds the helper it unpacked to these bytes.
@@ -2553,9 +2915,15 @@ SectionEnd
 !endif
 !include "x64.nsh"
 !ifdef KMDF_OWN_PAIR
+!ifdef LNT4 | LNT5X86 | L95
+  ; The kit's x86 own pair: NT 4.0, 2000, XP and Server 2003 hand it to WKWDFX,
+  ; Windows 95 lays it itself (record 0123, section 5).
+  !define KMDF_X86_PAIR_LOADER "../build/WDFLDR.SYS"
+  !define KMDF_X86_PAIR_LIBRARY "../build/kmdf/x86/WDF01000.SYS"
+!endif
 !ifdef LNT4 | LNT5X86
-  !define KMDF_OWN_X86_LOADER "../build/WDFLDR.SYS"
-  !define KMDF_OWN_X86_LIBRARY "../build/kmdf/x86/WDF01000.SYS"
+  !define KMDF_OWN_X86_LOADER "${KMDF_X86_PAIR_LOADER}"
+  !define KMDF_OWN_X86_LIBRARY "${KMDF_X86_PAIR_LIBRARY}"
   !define KMDF_OWN_X86_METADATA "../build/kmdf/x86/OWN.MET"
 !ifdef LNT5X86
   !define KMDF_OWN_X86_OWNER "../build/WKWDFH.SYS"
@@ -2575,12 +2943,20 @@ SectionEnd
   !endif
 !endif
 !ifdef L98ME
-  ; The 98 SE and Me cold payload (record 0146): every kit with the own pair
+  ; The 98 FE, SE and Me cold payload (records 0146 and 0179): every kit with the own pair
   ; carries it, written by installer/kmdf98.py.
   !define KMDF_OWN_98
   !include "../build/KMDF98/KMDF98.NSH"
   !define KMDF98_LOADER "../build/KMDF98/WDFLDR.SYS"
   !define KMDF98_LIBRARY "../build/KMDF98/WDF01000.SYS"
+!endif
+!ifdef L95
+  ; The Windows 95 payload (record 0123, section 5): the x86 pair above and
+  ; its build ID, sizes and SHA-256, written by installer/kmdf98.py --family 95.
+  !define KMDF_OWN_95
+  !include "../build/KMDF95/KMDF95.NSH"
+  !define KMDF95_LOADER "${KMDF_X86_PAIR_LOADER}"
+  !define KMDF95_LIBRARY "${KMDF_X86_PAIR_LIBRARY}"
 !endif
 !endif
 !include "setup_sha256.nsh"
@@ -2635,6 +3011,85 @@ Function RefreshDesktopTools
   Return
   tools_failed:
     SetErrors
+FunctionEnd
+
+!ifdef LNT4
+!define WDMWAVE_PAYLOAD "../build/WDMWAVE.DLL"
+!endif
+!include "setup_audio.nsh"
+; The driver files of the kit whose bytes are not this kit's, in an upgrade
+; and in any maintenance run. On 98 and Me the supplement has its own
+; refresh; on 2000 and later the components have theirs.
+!ifdef LNT4
+!insertmacro RefreshBaseDriverFunction "../build/NT3/W100.SYS" "../build/NT3/W105.SYS" "../build/NT3/W110.SYS" "../build/NT3/W120.SYS"
+!endif
+Function RefreshKitDrivers
+!ifdef LNT4
+  ${If} ${IsWinNT4}
+    ; Setup's mark holds only while the service still names that file. A file
+    ; that is gone while the service names it is the kit's to put back, also
+    ; when HOSTCTL made the service.
+    ReadRegStr $5 HKLM "${ARP}" "HostService"
+    Call HostServiceImage
+    ${If} $0 != "${HOST_IMAGE}"
+      StrCpy $5 ""
+    ${ElseIfNot} ${FileExists} "${UPGRADE_SYSTEM}\drivers\WDMHOST.SYS"
+      StrCpy $5 1
+    ${EndIf}
+    !insertmacro RefreshSystemDriver "../build/WDMHOST.SYS" WDMHOST RDCWDMH $5 drivers_failed
+    !insertmacro RefreshSystemDriver "../build/STREAM.SYS" STREAM RDCSTRM "" drivers_failed
+    !insertmacro RefreshDriver "../build/WDMHOST.SYS" "$INSTDIR\HOST" WDMHOST SYS drivers_failed
+    !insertmacro RefreshDriver "../build/STREAM.SYS" "$INSTDIR\HOST" STREAM SYS drivers_failed
+    !insertmacro UpgradePayload "../build/WAVETEST.EXE" "$INSTDIR\HOST" WAVETEST EXE drivers_failed
+    ; What HOSTCTL wave install copies; the system's copy is HOSTCTL's.
+    !insertmacro UpgradePayload "../build/WDMWAVE.DLL" "$INSTDIR\HOST" WDMWAVE DLL drivers_failed
+    !insertmacro UpgradePayload "../build/NT3/NTSVC.EXE" "$INSTDIR" NTSVC EXE drivers_failed
+    Call RefreshBaseDriver
+    IfErrors drivers_failed
+    ; An upgrade that goes on after a cut may find the files placed and the
+    ; old drivers still running.
+    ${If} $UpgradeFrom != ""
+      SetRebootFlag true
+    ${EndIf}
+  ${EndIf}
+!endif
+!ifdef L95
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
+    ; After the VxD, which serves the earlier class drivers too. None of the
+    ; three imports another, so a cut between them leaves each one usable.
+    !insertmacro QueueDriver "../build/WIN95/KS.SYS" "$INSTDIR" KS drivers_failed
+    !insertmacro QueueDriver "../build/STREAM.SYS" "$INSTDIR" STREAM drivers_failed
+    !insertmacro QueueDriver "../build/WIN95/PORTCLS.SYS" "$INSTDIR" PORTCLS drivers_failed
+    ; The kit's copy of the WinMM driver, on or off: this turns nothing on.
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\WDMWAV16.DRV" "../build/WIN95/WDMWAV16.DRV"
+    IfErrors drivers_failed
+    StrCpy $R8 "$INSTDIR\AUDIO\WDMWAV16.DRV"
+    StrCpy $R9 "$PLUGINSDIR\WDMWAV16.DRV"
+    Call SameFiles
+    IfErrors winmm95_refresh
+    ; What a cut run staged is taken back all the same.
+    ReadRegDWORD $0 HKLM "${WINMM95}" "Enabled"
+    StrCmp $0 1 winmm95_current
+    winmm95_refresh:
+    Call Winmm95Refresh
+    IfErrors winmm95_copy_kept
+    winmm95_current:
+    !insertmacro UpgradePayload "../build/WIN95/WDMWAV16.DRV" "$INSTDIR\AUDIO" WDMWAV16 DRV drivers_failed
+    Goto winmm95_copy_done
+    winmm95_copy_kept:
+      Push "Setup: AUDIO\WDMWAV16.DRV could not be replaced. Restart Windows and run Setup again."
+      Call AppendSetupLog
+    winmm95_copy_done:
+  ${EndIf}
+!endif
+  ClearErrors
+  Return
+!ifdef LNT4 | L95
+  drivers_failed:
+    SetErrors
+!endif
 FunctionEnd
 
 Function RefreshWdmSetupTools
@@ -2756,6 +3211,9 @@ SectionEnd
 
 !include "setup_kmdf.nsh"
 !include "setup_kmdf98.nsh"
+!ifdef KMDF_OWN_9X
+  !include "setup_kmdf_legacy.nsh"
+!endif
 
 Section "-Native add-on result"
   ${If} $Maintenance == 1
@@ -2809,7 +3267,7 @@ Section "-Publish kit version"
   ${EndIf}
   Goto version_done
   version_not_stored:
-    ; Other packages read this value: a failed upgrade must not show 1.6.
+    ; Other packages read this value: a failed upgrade must not show this version.
     ${If} $UpgradeFrom != ""
       WriteRegStr HKLM "${ARP}" "DisplayVersion" "$UpgradeFrom"
     ${EndIf}
@@ -2880,10 +3338,10 @@ Function CheckRegistry9x
   Push $1
   ${If} $VersionPublished == 1
     !insertmacro CheckSetupValue9x Str "${ARP}" "DisplayVersion" "${KIT_VERSION}"
-  ${ElseIf} $UpgradeFrom == "1.5"
+  ${ElseIf} $UpgradeFrom != ""
     ReadRegStr $0 HKLM "${ARP}" "DisplayVersion"
     ${If} $0 != ""
-    ${AndIf} $0 != "1.5"
+    ${AndIf} $0 != $UpgradeFrom
       StrCpy $RegistryFlushBad "HKLM\${ARP}, DisplayVersion did not read back"
       Goto verified
     ${EndIf}
@@ -2915,6 +3373,28 @@ Function CheckRegistry9x
   Pop $1
   Pop $0
 FunctionEnd
+
+; After everything that can fail on NT 4.0 (the section after this one checks
+; nothing there): a Setup that does not finish leaves the start of the driver
+; host as it was.
+Section "-Driver host start"
+  ${If} ${IsWinNT4}
+    ; A driver host that is there starts with Windows from now on, unless
+    ; the user chose otherwise (design record 0190). The kit is installed
+    ; whatever this answers; 3 is a PC that starts from USB.
+    StrCpy $0 -1
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" early auto' $0
+    Call SettleSystemHive
+    ClearErrors
+    ${If} $0 != 0
+    ${AndIf} $0 != 3
+      Push "Setup: HOSTCTL early auto did not finish (exit $0). Run HOSTCTL early on."
+      Call AppendSetupLog
+      DetailPrint "Early start could not be set. Run HOSTCTL early on."
+    ${EndIf}
+  ${EndIf}
+SectionEnd
 
 ; The last install section on 9x: verify the registry before reporting
 ; success or requesting a restart.
@@ -2983,6 +3463,8 @@ Function ${prefix}Remove98Supplement
   System::Call 'advapi32::RegCloseKey(i r3)'
   StrCmp $2 2 start_removal failed
   compare:
+  ; The second name is left only by a refresh cut off mid-swap (0179).
+  StrCmp $0 "${W120SIDE}" start_removal
   StrCmp $0 "$SYSDIR\WKW120\WKW120.VXD" 0 failed
   start_removal:
   ; State 3 retains ownership during removal. Setup resumes it before
@@ -2990,6 +3472,8 @@ Function ${prefix}Remove98Supplement
   ClearErrors
   WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 3
   IfErrors failed
+  ; The retry state is on disk before the unregistration (0179).
+  !insertmacro FlushSetupKey "${ARP}" failed
   System::Call 'advapi32::RegOpenKeyExA(i 0x80000002, t "${ARP}", i 0, i 2, *i .r3) i .r2'
   StrCmp $2 0 0 failed
   System::Call 'advapi32::RegDeleteValueA(i r3, t "WdmApproximate") i .r2'
@@ -3001,6 +3485,9 @@ Function ${prefix}Remove98Supplement
   DeleteRegValue HKLM "${W120VXD}" "StaticVxD"
   IfErrors failed
   unregistered:
+  ; The unregistration is on disk before any file it named goes, also when
+  ; an earlier attempt already removed the value in memory (0179).
+  !insertmacro FlushSetupKey "System" failed
   DeleteRegKey /ifempty HKLM "${W120VXD}"
   Delete "$SYSDIR\WKW120\WKW120.VXD"
   Delete "$SYSDIR\WKW120\WKW120.SYS"
@@ -3011,9 +3498,16 @@ Function ${prefix}Remove98Supplement
   IfFileExists "$SYSDIR\WKW120\WKW1209.SYS" failed
   IfFileExists "$SYSDIR\WKW120\WKD*.SYS" failed
   RMDir "$SYSDIR\WKW120"
-  ; Side folders a failed maintenance replacement may have left.
+  ; Side folders and the second VxD name a failed maintenance replacement
+  ; may have left.
   RMDir /r "$SYSDIR\WKW120.NEW"
   RMDir /r "$SYSDIR\WKW120.OLD"
+  Delete "${W120SIDE}"
+  IfFileExists "$SYSDIR\WKW120.NEW\*.*" failed
+  IfFileExists "$SYSDIR\WKW120.OLD\*.*" failed
+  IfFileExists "${W120SIDE}" failed
+  ; Only an empty folder, which a kit recorded elsewhere leaves, goes here.
+  RMDir "$WINDIR\WINWDM"
   DeleteRegValue HKLM "${ARP}" "Wdm600Files"
   ClearErrors
   DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"
@@ -3038,29 +3532,113 @@ FunctionEnd
 ; remedy named.
 Function Recover98Supplement
   IfFileExists "$SYSDIR\WKW120\*.*" recover_live
+  ; Under the second name (0179) the set aside folder goes back whatever it
+  ; holds: the refresh of this run then brings this kit's set under it.
+  ClearErrors
+  ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
+  IfErrors recover_old_whole
+  StrCmp $0 "${W120SIDE}" 0 recover_old_whole
+  IfFileExists "$SYSDIR\WKW120.OLD\*.*" recover_old_back recover_done
+  recover_old_whole:
   IfFileExists "$SYSDIR\WKW120.OLD\WKW120.VXD" 0 recover_done
+  recover_old_back:
   ClearErrors
   Rename "$SYSDIR\WKW120.OLD" "$SYSDIR\WKW120"
   IfErrors 0 recover_put_back
     SetErrorLevel 3
+    Push "Setup could not put back the WDM supplement kept in $SYSDIR\WKW120.OLD. Remove the kit before restarting."
+    Call AppendSetupLog
     MessageBox MB_OK|MB_ICONSTOP "Setup could not put back the WDM supplement kept in $SYSDIR\WKW120.OLD. Remove the kit before restarting." /SD IDOK
     Abort
   recover_put_back:
     DetailPrint "Put back the WDM supplement kept in $SYSDIR\WKW120.OLD."
+    ; As far as the system lets Setup ask (record 0179, section 3.4).
+    !insertmacro FlushSetupVolume "$SYSDIR" recover_put_back_volume
+    recover_put_back_volume:
     Goto recover_done
   recover_live:
   IfFileExists "$SYSDIR\WKW120.OLD\*.*" 0 recover_done
+  ; Under the second name, or while the second file is there (the folder's
+  ; name may be written and not yet on disk), the set aside folder goes only
+  ; beside this kit's whole set. Beside any other, or one that cannot be compared, both stay
+  ; and Setup stops, the second VxD still named: which folder is the better
+  ; one is not known, and neither is deleted on a guess. Under the folder's
+  ; name it goes only beside this kit's whole set, or, for a swap
+  ; of an earlier kit, beside its VxD and library. An unreadable value keeps
+  ; it.
+  ClearErrors
+  ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
+  IfErrors recover_refused
+  StrCmp $0 "${W120SIDE}" recover_live_side
+  StrCmp $0 "$SYSDIR\WKW120\WKW120.VXD" 0 recover_refused
+  IfFileExists "${W120SIDE}" 0 recover_live_primary
+  recover_live_side:
+  IfFileExists "${W120SIDE}" 0 recover_refused
+  Call Supplement98Current
+  IfErrors recover_refused recover_live_whole
+  recover_live_primary:
+  Call Supplement98Current
+  IfErrors 0 recover_live_whole
   IfFileExists "$SYSDIR\WKW120\WKW120.VXD" 0 recover_refused
   IfFileExists "$SYSDIR\WKW120\WKW120.SYS" 0 recover_refused
+  recover_live_whole:
   RMDir /r "$SYSDIR\WKW120.OLD"
   IfFileExists "$SYSDIR\WKW120.OLD\*.*" recover_refused
   DetailPrint "Removed the replaced WDM supplement left in $SYSDIR\WKW120.OLD."
   Goto recover_done
   recover_refused:
     SetErrorLevel 3
+    Push "Setup could not finish recovering the WDM supplement. Files may remain in $SYSDIR\WKW120 and $SYSDIR\WKW120.OLD. Remove the kit and install this one."
+    Call AppendSetupLog
     MessageBox MB_OK|MB_ICONSTOP "Setup could not finish recovering the WDM supplement. Files may remain in $SYSDIR\WKW120 and $SYSDIR\WKW120.OLD. Remove the kit and install this one." /SD IDOK
     Abort
+  recover_unnamed:
+    ; The set is whole; the folder's name may not be on disk.
+    SetErrorLevel 2
+    Push "Setup could not finish registering the WDM supplement in $SYSDIR\WKW120. Run Setup again before restarting Windows."
+    Call AppendSetupLog
+    MessageBox MB_OK|MB_ICONSTOP "Setup could not finish registering the WDM supplement in $SYSDIR\WKW120. Run Setup again before restarting Windows." /SD IDOK
+    Abort
   recover_done:
+  ; A refresh cut off while StaticVxD held the second name (0179): the
+  ; folder is whole again here, so its VxD is named again, on disk, and only
+  ; then the second file goes. A second file left after the folder was
+  ; named again goes once that name is flushed. An unreadable value, or one
+  ; that names another place, leaves the file and the staging folder alone.
+  ClearErrors
+  ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
+  IfErrors recover_end
+  StrCmp $0 "${W120SIDE}" 0 recover_side_stray
+  ; Only this kit's whole set in the folder is named again; any other keeps
+  ; the second name, a whole VxD, and the refresh of this run brings this
+  ; kit's set and names it.
+  Call Supplement98Current
+  IfErrors recover_side_done
+  ; The folder's renames as far as the system lets Setup ask, before its
+  ; VxD is named.
+  !insertmacro FlushSetupVolume "$SYSDIR" recover_side_volume
+  recover_side_volume:
+  ClearErrors
+  WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
+  IfErrors recover_unnamed
+  !insertmacro FlushSetupKey "System" recover_unnamed
+  DetailPrint "Named the WDM supplement in $SYSDIR\WKW120 again."
+  Goto recover_side_delete
+  recover_side_stray:
+  ; Only beside this kit's whole set, whose VxD the value names.
+  StrCmp $0 "$SYSDIR\WKW120\WKW120.VXD" 0 recover_end
+  IfFileExists "${W120SIDE}" 0 recover_side_done
+  Call Supplement98Current
+  IfErrors recover_side_done
+  !insertmacro FlushSetupKey "System" recover_unnamed
+  recover_side_delete:
+  Delete "${W120SIDE}"
+  recover_side_done:
+  ; The staging folder of a cut-off refresh: nothing names it, and a refresh
+  ; stages its own again. One that cannot go stays for the next run.
+  RMDir /r "$SYSDIR\WKW120.NEW"
+  recover_end:
+  ClearErrors
 FunctionEnd
 
 ; Maintenance on Windows 98 or Me: the supplement an earlier kit placed is
@@ -3077,12 +3655,45 @@ FunctionEnd
 ; $Wdm120Damaged to 1 when the installed set could not be put back.
 Function Refresh98Supplement
   StrCpy $Wdm120Damaged ""
+  StrCpy $Wdm120Resume 0
+  ClearErrors
   ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
-  StrCmp $0 "$SYSDIR\WKW120\WKW120.VXD" 0 refresh_refused
+  IfErrors refresh_refused
   IfFileExists "$SYSDIR\WKW120.OLD\*.*" refresh_refused
-  IfFileExists "$SYSDIR\WKW120\WKW120.VXD" 0 refresh_refused
+  ; A run left on the second name over a folder that is not whole: that
+  ; whole VxD stays named while this kit's set moves in.
+  StrCmp $0 "${W120SIDE}" 0 refresh_primary
+  IfFileExists "${W120SIDE}" 0 refresh_refused
+  StrCpy $Wdm120Resume 1
+  ; The second name must be the one on disk before a folder moves. If it
+  ; cannot be flushed, Setup must run again before Windows restarts.
+  !insertmacro FlushSetupKey "System" refresh_resume_failed
+  Goto refresh_stage
+  refresh_primary:
+  StrCmp $0 "$SYSDIR\WKW120\WKW120.VXD" 0 refresh_refused
+  ; A second file left from before goes only once the folder's name is on
+  ; disk.
+  IfFileExists "${W120SIDE}" 0 refresh_stage
+  IfFileExists "$SYSDIR\WKW120\WKW120.VXD" refresh_side_old
+    ; The folder's VxD is gone and the second file is the only one left: it
+    ; is named again, on disk, and this kit's set moves in under it.
+    ClearErrors
+    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "${W120SIDE}"
+    IfErrors refresh_resume_failed
+    StrCpy $Wdm120Resume 1
+    !insertmacro FlushSetupKey "System" refresh_resume_failed
+    Goto refresh_stage
+  refresh_side_old:
+  !insertmacro FlushSetupKey "System" refresh_resume_failed
+  Delete "${W120SIDE}"
+  IfFileExists "${W120SIDE}" refresh_refused
+  refresh_stage:
+  ; After the registration is settled above, so that no failure from here on
+  ; hides a name that may not be on disk.
   RMDir /r "$SYSDIR\WKW120.NEW"
-  IfFileExists "$SYSDIR\WKW120.NEW\*.*" refresh_refused
+  IfFileExists "$SYSDIR\WKW120.NEW\*.*" 0 refresh_stage_clear
+    StrCmp $Wdm120Resume 1 refresh_resume_failed refresh_refused
+  refresh_stage_clear:
   ClearErrors
   SetOutPath "$SYSDIR\WKW120.NEW"
 !ifdef L98ME
@@ -3103,10 +3714,53 @@ Function Refresh98Supplement
   IfFileExists "$SYSDIR\WKW120.NEW\WKW120.SYS" 0 refresh_clean
   IfFileExists "$SYSDIR\WKW120.NEW\WKW1209.SYS" 0 refresh_clean
   IfFileExists "$SYSDIR\WKW120.NEW\WKD*.SYS" 0 refresh_clean
+  ; Each staged file is flushed before anything names the set.
+  StrCpy $R7 "$SYSDIR\WKW120.NEW"
+  ClearErrors
+  Call Supplement98First
+  refresh_flush_next:
+    IfErrors refresh_clean
+    StrCmp $6 "" refresh_flush_end
+    !insertmacro FlushSetupPath "$SYSDIR\WKW120.NEW\$6" refresh_flush_failed
+    Call Supplement98Step
+    Goto refresh_flush_next
+  refresh_flush_failed:
+    System::Call 'kernel32::FindClose(p $W120Find)'
+    System::Free $W120Data
+    Goto refresh_clean
+  refresh_flush_end:
+  ; The second name (0179, as record 0177 gives Windows 95 two names): this
+  ; kit's VxD is written outside the folder, checked and flushed, and
+  ; StaticVxD names it, flushed, before either folder rename. A start cut
+  ; off in the swap so loads a whole VxD instead of stopping at a missing
+  ; device file.
+  StrCmp $Wdm120Resume 1 refresh_named
+  ClearErrors
+  CreateDirectory "$WINDIR\WINWDM"
+  IfErrors refresh_clean
+!ifdef L98ME
+  File "/oname=${W120SIDE}" "../build/WKW120.VXD"
+!endif
+  IfErrors refresh_clean
+  StrCpy $R8 "$SYSDIR\WKW120.NEW\WKW120.VXD"
+  StrCpy $R9 "${W120SIDE}"
+  Call SameFiles
+  IfErrors refresh_clean
+  !insertmacro FlushSetupPath "${W120SIDE}" refresh_clean
+  ClearErrors
+  WriteRegStr HKLM "${W120VXD}" "StaticVxD" "${W120SIDE}"
+  IfErrors refresh_unnamed
+  !insertmacro FlushSetupKey "System" refresh_unnamed
+  refresh_named:
+  ; An installed folder that lost files still holds the rest: it is set
+  ; aside whole. No folder at all leaves only the new set to move in.
+  IfFileExists "$SYSDIR\WKW120\*.*" 0 refresh_into
   ClearErrors
   Rename "$SYSDIR\WKW120" "$SYSDIR\WKW120.OLD"
-  IfErrors refresh_clean
+  IfErrors refresh_unnamed
   IfFileExists "$SYSDIR\WKW120\*.*" refresh_restore
+  refresh_into:
+  ClearErrors
   Rename "$SYSDIR\WKW120.NEW" "$SYSDIR\WKW120"
   IfErrors refresh_restore
   IfFileExists "$SYSDIR\WKW120\WKW120.VXD" 0 refresh_swap_back
@@ -3114,7 +3768,19 @@ Function Refresh98Supplement
   ClearErrors
   WriteRegDWORD HKLM "${ARP}" "Wdm600Files" 1
   IfErrors refresh_swap_back
+  ; The renames reach the disk as far as the system lets Setup ask: the
+  ; volume is flushed where it can be opened (FAT on 9x gives no promise for
+  ; a rename, record 0177, section 5; the next run finds what is left).
+  !insertmacro FlushSetupVolume "$SYSDIR" refresh_volume
+  refresh_volume:
+  ; This kit's set is live and recorded; the folder's VxD is named again.
+  ; Until that name is on disk the second file stays.
+  ClearErrors
+  WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
+  IfErrors refresh_new_live
+  !insertmacro FlushSetupKey "System" refresh_new_live
   RMDir /r "$SYSDIR\WKW120.OLD"
+  Delete "${W120SIDE}"
   ClearErrors
   Return
   refresh_swap_back:
@@ -3122,19 +3788,222 @@ Function Refresh98Supplement
     ; WKW120.NEW and the installed set returns.
     ClearErrors
     Rename "$SYSDIR\WKW120" "$SYSDIR\WKW120.NEW"
-    IfErrors refresh_damaged
+    IfErrors refresh_new_live
   refresh_restore:
+    IfFileExists "$SYSDIR\WKW120.OLD\*.*" 0 refresh_unnamed
     ClearErrors
     Rename "$SYSDIR\WKW120.OLD" "$SYSDIR\WKW120"
     IfErrors refresh_damaged
+    !insertmacro FlushSetupVolume "$SYSDIR" refresh_unnamed
+  refresh_unnamed:
+    ; The installed set is back in the folder: its VxD is named again, on
+    ; disk, before the second file goes. A folder without its VxD, and a
+    ; resumed run, whose folder was not whole, keep the second name, a
+    ; whole VxD.
+    StrCmp $Wdm120Resume 1 refresh_side_kept
+    IfFileExists "$SYSDIR\WKW120\WKW120.VXD" 0 refresh_side_kept
+    ClearErrors
+    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
+    IfErrors refresh_side_kept
+    !insertmacro FlushSetupKey "System" refresh_side_kept
   refresh_clean:
     SetOutPath "$INSTDIR"
     RMDir /r "$SYSDIR\WKW120.NEW"
+    StrCmp $Wdm120Resume 1 refresh_resume_failed
+    Delete "${W120SIDE}"
   refresh_refused:
+    SetErrors
+    Return
+  refresh_new_live:
+    ; This kit's set is live in the folder and StaticVxD still names the
+    ; second file, the same VxD: the next run names the folder's again.
+    StrCpy $Wdm120Damaged 2
+    SetErrors
+    Return
+  refresh_side_kept:
+    ; The installed set is in the folder and StaticVxD still names the
+    ; second file; Recover98Supplement names the folder's VxD next time.
+    StrCpy $Wdm120Damaged 3
+    SetErrors
+    Return
+  refresh_resume_failed:
+    StrCpy $Wdm120Damaged 3
     SetErrors
     Return
   refresh_damaged:
     StrCpy $Wdm120Damaged 1
+    SetErrors
+FunctionEnd
+
+; Walks the files of folder $R7 one at a time: Supplement98First gives the
+; first name in $6, Supplement98Step the next, and "" once the folder is
+; listed to its end. Only ERROR_NO_MORE_FILES (18) ends a listing; any other
+; failure sets the error flag and ends the walk. Folders are passed over in
+; a loop. Changes $6 alone; one walk at a time.
+Function Supplement98First
+  Push $0
+  Push $1
+  StrCpy $6 ""
+  System::Alloc 320
+  Pop $W120Data
+  StrCmp $W120Data 0 first_failed
+  System::Call 'kernel32::FindFirstFileA(t "$R7\*.*", p $W120Data) p .r0 ?e'
+  Pop $1
+  StrCmp $0 -1 first_free
+  StrCpy $W120Find $0
+  ; WIN32_FIND_DATAA: dwFileAttributes first, cFileName at offset 44.
+  System::Call '*$W120Data(i .r0, &i40, &m260 .r6)'
+  IntOp $0 $0 & 0x10
+  StrCmp $0 0 first_file
+  Pop $1
+  Pop $0
+  Call Supplement98Step
+  Return
+  first_file:
+  Pop $1
+  Pop $0
+  ClearErrors
+  Return
+  first_free:
+    System::Free $W120Data
+  first_failed:
+  Pop $1
+  Pop $0
+  SetErrors
+FunctionEnd
+
+Function Supplement98Step
+  Push $0
+  Push $1
+  step_next:
+  System::Call 'kernel32::FindNextFileA(p $W120Find, p $W120Data) i .r0 ?e'
+  Pop $1
+  StrCmp $0 0 step_end
+  System::Call '*$W120Data(i .r0, &i40, &m260 .r6)'
+  IntOp $0 $0 & 0x10
+  StrCmp $0 0 0 step_next
+  Pop $1
+  Pop $0
+  ClearErrors
+  Return
+  step_end:
+  System::Call 'kernel32::FindClose(p $W120Find)'
+  System::Free $W120Data
+  StrCpy $6 ""
+  StrCmp $1 18 0 step_failed
+  Pop $1
+  Pop $0
+  ClearErrors
+  Return
+  step_failed:
+  Pop $1
+  Pop $0
+  SetErrors
+FunctionEnd
+
+; Clears the error flag when the installed supplement (System\WKW120) is this
+; kit's set, file for file and byte for byte, and sets it otherwise or when
+; that cannot be read: an enumeration that fails or stops early shows as a
+; difference in the counts. Preserves the registers.
+; Clears the error flag when the installed supplement (System\WKW120) is this
+; kit's set, file for file and byte for byte, and sets it otherwise or when
+; either folder cannot be listed to its end. Preserves the registers.
+Function Supplement98Current
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  Push $8
+  Push $R5
+  Push $R6
+  Push $R7
+  Push $R8
+  Push $R9
+  StrCpy $Wdm120Refresh 1
+  InitPluginsDir
+  RMDir /r "$PLUGINSDIR\W120KIT"
+  ClearErrors
+  SetOutPath "$PLUGINSDIR\W120KIT"
+!ifdef L98ME
+  File "../build/WKW120.VXD"
+!endif
+!ifdef L98ME
+  File "../build/W120/WKW120.SYS"
+!endif
+!ifdef L98ME
+  File "../build/W120/WKW1209.SYS"
+!endif
+!ifdef L98ME
+  File "../build/detect/WKD*.SYS"
+!endif
+  SetOutPath "$INSTDIR"
+  IfErrors current_done
+  ; Each of this kit's files is installed with the same bytes.
+  StrCpy $7 0
+  StrCpy $8 0
+  StrCpy $R7 "$PLUGINSDIR\W120KIT"
+  ClearErrors
+  Call Supplement98First
+  current_kit:
+    IfErrors current_done
+    StrCmp $6 "" current_kit_done
+    IntOp $7 $7 + 1
+    StrCpy $R8 "$PLUGINSDIR\W120KIT\$6"
+    StrCpy $R9 "$SYSDIR\WKW120\$6"
+    Call SameFiles
+    IfErrors current_abandon
+    Call Supplement98Step
+    Goto current_kit
+  current_kit_done:
+  ; And the folder holds no supplement file this kit does not bring. Every
+  ; supplement file's name starts with WKW or WKD; another file there is not
+  ; a kit's and is no reason to replace the set.
+  StrCpy $R7 "$SYSDIR\WKW120"
+  ClearErrors
+  Call Supplement98First
+  current_live:
+    IfErrors current_done
+    StrCmp $6 "" current_live_done
+    StrCpy $R8 $6 3
+    StrCmp $R8 "WKW" current_live_ours
+    StrCmp $R8 "WKD" 0 current_live_next
+  current_live_ours:
+    IntOp $8 $8 + 1
+    IfFileExists "$PLUGINSDIR\W120KIT\$6" 0 current_abandon
+  current_live_next:
+    Call Supplement98Step
+    Goto current_live
+  current_abandon:
+    System::Call 'kernel32::FindClose(p $W120Find)'
+    System::Free $W120Data
+    Goto current_done
+  current_live_done:
+  ; Both folders listed to their ends: the same names, as many of each.
+  IntCmp $7 0 current_done
+  IntCmp $7 $8 0 current_done current_done
+  StrCpy $Wdm120Refresh 0
+  current_done:
+  RMDir /r "$PLUGINSDIR\W120KIT"
+  Pop $R9
+  Pop $R8
+  Pop $R7
+  Pop $R6
+  Pop $R5
+  Pop $8
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+  ClearErrors
+  StrCmp $Wdm120Refresh 0 +2
     SetErrors
 FunctionEnd
 
@@ -3228,6 +4097,11 @@ Function un.onUninstFailed
   ; A stopped uninstall lets go of the KMDF helper's private folder.
   Call un.KmdfUnstage
   !insertmacro FlushRegistryQuietly "un."
+  Call un.SettleSystemHive
+FunctionEnd
+; Files kept for the next start are named in the SYSTEM hive.
+Function un.onUninstSuccess
+  Call un.SettleSystemHive
 FunctionEnd
 Function .onInstSuccess
   IfRebootFlag setup_finished_reboot
@@ -3237,6 +4111,7 @@ Function .onInstSuccess
     Push "Setup: section script completed (restart flagged)."
   setup_finished_log:
     Call SetupCheckpoint
+  Call Kmdf98RestartAsked
 FunctionEnd
 
 ; A failed install takes back the WDM supplement placed by this run.
@@ -3262,12 +4137,24 @@ Function .onInstFailed
   ; And the KMDF helper's private folder, whatever stopped the run.
   Call KmdfUnstage
   !insertmacro FlushRegistryQuietly ""
+  Call SettleSystemHive
 FunctionEnd
 
 Function MaintenanceFailed
+  Call SettleSystemHive
   ${If} $UpgradeFrom != ""
     Push "Setup: the upgrade is not finished."
     Call AppendSetupLog
+!ifdef L95
+    ; A stream of the earlier sound driver is still open: running Setup again
+    ; fails the same way until the program that plays it is closed.
+    ${If} $BaseOperation == "retire the WinMM presentation"
+    ${AndIf} $Winmm95Busy == 1
+      MessageBox MB_OK|MB_ICONSTOP "Setup could not finish the upgrade. Close all programs that play sound, then run Setup again." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+!endif
     MessageBox MB_OK|MB_ICONSTOP "Setup could not finish the upgrade. Run Setup again to retry." /SD IDOK
     SetErrorLevel 2
     Abort
@@ -3329,14 +4216,31 @@ Function ReadMaintenance
     StrCmp $2 2 done refuse
   ${EndIf}
   StrCmp $1 "" refuse
+  ; UninstallString is written last: without it a run was cut while it wrote
+  ; the record, and the receipt tells, as it does with no record at all.
+  ${If} $0 == ""
+  ${AndIf} $1 == "$WINDIR\WINWDM"
+    !insertmacro KitReadValue Str $0 "${ARP}" "UninstallString" refuse
+    StrCmp $2 2 0 refuse
+    !insertmacro KitReadValue Str $0 "${ARP}" "DisplayVersion" refuse
+    StrCmp $2 2 cut_record
+    StrCmpS $0 "${KIT_VERSION}" cut_record
+    !insertmacro KitEarlier $0 "" cut_record
+    Goto refuse
+    cut_record:
+    Call ReadDesktopReceipt
+    StrCmp $ReceiptVersion "" refuse record_absent
+  ${EndIf}
   StrCmpS $0 '$\"$1\UNINST.EXE$\"' 0 refuse
   !insertmacro KitReadValue Str $0 "${ARP}" "DisplayName" refuse
   StrCmpS $0 "${KIT_DISPLAY_NAME}" 0 refuse
   !insertmacro KitReadValue Str $0 "${ARP}" "DisplayVersion" refuse
   StrCmpS $0 "${KIT_VERSION}" current_version
-  StrCmpS $0 "1.5" 0 versionless
+  !insertmacro KitEarlier $0 "" earlier_version
+  Goto versionless
+  earlier_version:
   StrCmp $1 "$WINDIR\WINWDM" 0 refuse
-  StrCpy $UpgradeFrom "1.5"
+  StrCpy $UpgradeFrom $0
   Goto current_version
   versionless:
   StrCmp $2 2 0 refuse
@@ -3344,8 +4248,9 @@ Function ReadMaintenance
   Call ReadDesktopReceipt
   StrCmp $ReceiptVersion "" versionless_legacy
   StrCmp $1 "$WINDIR\WINWDM" 0 refuse
-  ${If} $ReceiptVersion == "1.5"
-    StrCpy $UpgradeFrom "1.5"
+  ${If} $ReceiptVersion != ""
+  ${AndIf} $ReceiptVersion != "${KIT_VERSION}"
+    StrCpy $UpgradeFrom $ReceiptVersion
   ${EndIf}
   Goto repair
   versionless_legacy:
@@ -3460,8 +4365,9 @@ Function ReadMaintenance
       IfFileExists "$WINDIR\WINWDM\KIT.ID" wizard
     ${EndIf}
     Call ReadDesktopReceipt
-    ${If} $ReceiptVersion == "1.5"
-      StrCpy $UpgradeFrom "1.5"
+    ${If} $ReceiptVersion != ""
+    ${AndIf} $ReceiptVersion != "${KIT_VERSION}"
+      StrCpy $UpgradeFrom $ReceiptVersion
       StrCpy $RepairInstall 2
     ${EndIf}
     Return
@@ -3479,13 +4385,72 @@ Function ReadMaintenance
     Abort
 FunctionEnd
 
+; What the first page says, by what ReadMaintenance found (roadmap task 7.22).
+Function SetWelcomeText
+  StrCpy $WelcomeText "Choose support for WDM drivers on this computer."
+  ${If} $UpgradeFrom != ""
+  ${AndIf} $RepairInstall != ""
+    StrCpy $WelcomeText "RDC WinWDM $UpgradeFrom is not completely installed. Setup finishes it as ${KIT_VERSION} and keeps its settings.$\r$\n$\r$\n$WelcomeText"
+  ${ElseIf} $UpgradeFrom != ""
+    StrCpy $WelcomeText "RDC WinWDM $UpgradeFrom is installed. Setup upgrades it to ${KIT_VERSION} and keeps its settings.$\r$\n$\r$\n$WelcomeText"
+  ${ElseIf} $AdoptLegacyKit == 1
+    StrCpy $WelcomeText "An earlier version of RDC WinWDM is installed. Setup updates it to ${KIT_VERSION} and keeps its settings.$\r$\n$\r$\n$WelcomeText"
+  ${ElseIf} $Maintenance == 1
+    StrCpy $WelcomeText "RDC WinWDM ${KIT_VERSION} is already installed. Setup can change its settings or repair it.$\r$\n$\r$\n$WelcomeText"
+  ${ElseIf} $RepairInstall != ""
+  ${OrIf} $ReceiptVersion != ""
+    StrCpy $WelcomeText "RDC WinWDM ${KIT_VERSION} is not completely installed. Setup finishes the installation.$\r$\n$\r$\n$WelcomeText"
+  ${EndIf}
+FunctionEnd
+
 Function RemoveDeselectedComponents
   SetOutPath "$INSTDIR"
   ; The 98-family own KMDF needs the supplement at WDM 6.00: when either
   ; leaves, remove KMDF before changing the supplement or reporting level
-  ; (record 0146, section 4).
-  ReadRegStr $Kmdf98Record HKLM "${ARP}" "Kmdf98Setup"
+  ; (record 0146, section 4). A 98 or Me build not offered KMDF takes an
+  ; earlier uninstall's record further too ($Kmdf98Version, KmdfAvailable).
+  ${If} $KmdfOwnArch == "x86-95"
+  ${OrIf} $KmdfOwnArch == "x86-98"
+  ${OrIf} $Kmdf98Version != ""
+    Call Kmdf98Adopt
+    ${If} $KmdfRemoveRequested == 1
+      Call KmdfMaintenanceResult
+    ${EndIf}
+  ${EndIf}
+  ; (A record that cannot be read stops here, before anything it needs goes.)
+  Call Kmdf98ReadRecord
+  Call KmdfMaintenanceResult
+  ; A removal's record (record 0123, section 9.2): every run takes the
+  ; builds whose files Windows has deleted since, and gives the rest again;
+  ; a run that installs KMDF leaves that to its own section, which must not
+  ; find the build it installs given to the deletion here.
+  ; A removal cut part way (removing) is finished the same way.
+  ${If} $Kmdf98Record != "retired"
+  ${AndIf} $Kmdf98Record != "removing"
+    Goto removal_done
+  ${EndIf}
+  ${IfNot} ${SectionIsSelected} ${SecKmdf}
+    ; (The mark as read here: KmdfRemove reads it again, and may not be able to.)
+    Push $Kmdf98Record
+    Call KmdfRemove
+    Pop $Kmdf98Record
+    ${If} $KmdfResult != ""
+      Push "KMDF: $KmdfResult"
+      Call AppendSetupLog
+      ; /REMOVE-KMDF asked for it, or a removal was cut before the framework
+      ; was out of use: its failure stops maintenance with an error.
+      ${If} $KmdfRemoveRequested == 1
+      ${OrIf} $Kmdf98Record == "removing"
+        Call KmdfMaintenanceResult
+      ${EndIf}
+    ${EndIf}
+    Call Kmdf98ReadRecord
+    Call KmdfMaintenanceResult
+  ${EndIf}
+  removal_done:
+  ; Windows 95's own pair (record 0123) needs no level or supplement.
   ${If} $Kmdf98Record != ""
+  ${AndIf} $KmdfOwnArch != "x86-95"
     ${IfNot} ${SectionIsSelected} ${SecWdm120}
     ${OrIf} $Approximate != 2
       Call KmdfRemove
@@ -3497,6 +4462,23 @@ Function RemoveDeselectedComponents
         !insertmacro UnselectSection ${SecKmdf}
       ${EndIf}
     ${EndIf}
+  ${EndIf}
+  ; A framework this run keeps without installing it (/KMDF=none) may still
+  ; owe the restart of a cut run. It also takes the retired builds whose files
+  ; Windows has deleted since; a run that installs KMDF does so in its own
+  ; section, and one that unticks it goes on to KmdfRemove below.
+  Call Kmdf98Is9x
+  ${If} $0 == 1
+    ${If} $Kmdf98Record == "installed"
+    ${AndIfNot} ${SectionIsSelected} ${SecKmdf}
+      ; The build a cut run was installing is not a retired one's leftover.
+      Call Kmdf98SweepKept
+      ${If} $0 != ""
+        Push "KMDF: $0"
+        Call AppendSetupLog
+      ${EndIf}
+    ${EndIf}
+    Call Kmdf98AskRestart
   ${EndIf}
   ${If} $InstalledWdm600 != ""
   ${AndIfNot} ${SectionIsSelected} ${SecWdm120}
@@ -3592,6 +4574,10 @@ Function KmdfMaintenanceResult
   StrCmp $KmdfResult "" done
   StrCmp $KmdfResult "${KMDF_RESTART}" restart
   StrCmp $KmdfResult "${KMDF_MAINTAIN_RESTART}" restart
+  ; (a removal that could not record its decision says so itself)
+  StrLen $0 "${KMDF_LEGACY_UNMARKED}"
+  StrCpy $0 $KmdfResult $0
+  StrCmp $0 "${KMDF_LEGACY_UNMARKED}" restart
   Call MaintenanceFailed
   restart:
   ; Setup asks the user to restart Windows, then retry removal or run Setup again.
@@ -3706,6 +4692,7 @@ Function SaveMaintenanceLevels
       ${EndIf}
     ${EndIf}
   ${EndIf}
+  Call SettleSystemHive
   Return
   failed:
     Call RestoreWdm95Choice
@@ -3735,8 +4722,12 @@ FunctionEnd
 
 ; The interactive Setup's first window (design record 0031): on a first
 ; installation it opens with every optional component this system offers
-; ticked and each reported level at its highest offered choice, the
-; combination the all-options readings install with their switches. A silent
+; ticked and, on a system with a WDM of its own, each reported level at its
+; highest offered choice, the combination the all-options readings install
+; with their switches. Windows 95 and NT 4.0, which have none, keep the
+; fully supported level (1.00 and 1.10) with the approximate choices
+; offered but not chosen (maintainers; record 0031, amendment "The first
+; window's WDM level on Windows 95 and NT 4.0"). A silent
 ; Setup, maintenance, a repair and a command line with any level, component
 ; or KMDF switch keep the earlier defaults, so unattended Setup installs as
 ; before. A component Setup hides or refuses here stays off, and the user can
@@ -3774,32 +4765,20 @@ Function ApplyFullDefaults
   ; repairs it after the pages) or a refusal: the earlier defaults.
   ${DirState} "$WINDIR\WINWDM" $0
   StrCmp $0 1 full_done
+!ifdef KMDF_OWN_9X
+  ; So is a run cut short once it had recorded the choice to go without KMDF.
+  StrCmp $KmdfLegacyDone 2 full_done
+!endif
   StrCpy $FullDefaults 2
-  ; NT 4.0 with a WDMHOST registration this kit did not make: Windows 7
-  ; levels are refused for it (PreflightWindows7), so the defaults stop
-  ; below them.
-  StrCpy $6 0
-  ${If} ${IsWinNT4}
-    StrCpy $0 5
-    System::Call 'advapi32::RegOpenKeyExA(p 0x80000002, t "${HOSTKEY}", i 0, i 1, *p .r1) i .r0'
-    ${If} $0 == 0
-      System::Call 'advapi32::RegCloseKey(p r1)'
-    ${EndIf}
-    ${If} $0 != 2
-      StrCpy $6 1
-    ${EndIf}
-  ${EndIf}
-  ; WDM. 64-bit systems keep their default: 64-bit Vista refuses WDM 6.00,
-  ; and the all-options readings of XP and Server 2003 x64 keep it.
-  ${If} $Wdm600Machine != "amd64"
+  ; WDM. Only a system with a WDM of its own is raised: Windows 95 and
+  ; NT 4.0 keep their default level. 64-bit systems keep their default:
+  ; 64-bit Vista refuses WDM 6.00, and the all-options readings of XP and
+  ; Server 2003 x64 keep it.
+  ${If} $NativeWdm != ""
+  ${AndIf} $Wdm600Machine != "amd64"
     StrCpy $1 ""
     StrCpy $2 ""
     !insertmacro WdmLevels FullWdmLevel
-    ${If} $6 == 1
-    ${AndIf} $1 == "6.00"
-      StrCpy $1 "1.20"
-      StrCpy $2 $WdmStates 1 3
-    ${EndIf}
     ${If} $1 != ""
       StrCpy $4 $Target
       StrCpy $5 $Approximate
@@ -3810,9 +4789,6 @@ Function ApplyFullDefaults
         ${ElseIf} $2 == "A"
           StrCpy $Approximate 1
         ${EndIf}
-      ${ElseIf} $NativeWdm == ""
-      ${AndIf} $2 == "A"
-        StrCpy $Approximate 1
       ${EndIf}
       Call ValidateNativeWdmChoice
       ${If} $0 != ""
@@ -3821,17 +4797,8 @@ Function ApplyFullDefaults
       ${EndIf}
     ${EndIf}
   ${EndIf}
-  ; KMDF. On 98 SE and Me the own route is offered but left unticked by
-  ; default (record 0146, section 3); here it is ticked, as /KMDF=own does.
-  ; Elsewhere KmdfConfigure has already ticked the route it offers, and a
-  ; system that refuses the own route shows no KMDF component.
-  ${If} $KmdfAvail == 1
-  ${AndIf} $KmdfOwnArch == "x86-98"
-  ${AndIf} $KmdfInstalled == ""
-    !insertmacro SelectSection ${SecKmdf}
-    StrCpy $KmdfRequested "own"
-    Call KmdfUpdateLevel600
-  ${EndIf}
+  ; KMDF stays as KmdfConfigure left it: unticked (record 0101, amendment
+  ; "Unticked on a new installation").
   full_done:
 FunctionEnd
 
@@ -3844,7 +4811,88 @@ Function PlanNativeAddon
 FunctionEnd
 
 Section "Uninstall"
+  ; /SOUND95=off removes the hosted sound driver alone, before anything of the
+  ; kit is touched. un.onInit has refused every other system and value.
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
+    Call un.Winmm95Switch
+    StrCmp $4 0 winmm_remove_kit
+    StrCmp $4 2 0 keep
+    Call un.Winmm95TurnedOff
+    IfErrors keep
+    Call un.Winmm95Retire
+    IfErrors keep
+    Call un.Winmm95RemoveMedia
+    IfErrors keep
+    Call un.Winmm95Remove
+    IfErrors keep
+    Return
+    winmm_remove_kit:
+  ${EndIf}
+  ${If} ${IsWinNT4}
+    ; While WDMHOST has Start 0 Windows itself starts from a USB disk through
+    ; it (design record 0190): nothing is removed, whoever made the service.
+    ; Nobody changes how it starts between this look and the end of this
+    ; uninstaller, except while HOSTCTL, which takes the mutex and looks for
+    ; itself, has it.
+    System::Call 'kernel32::CreateMutexA(i 0, i 0, t "RDC-WDMHOST-Start") i .s'
+    Pop $HostStartMutex
+    StrCpy $HostStartTries 0
+    usb_boot_look:
+    StrCpy $1 -1
+    ${If} $HostStartMutex != 0
+      System::Call 'kernel32::WaitForSingleObject(i $HostStartMutex, i 60000) i .r1'
+    ${EndIf}
+    ${If} $1 != 0
+    ${AndIf} $1 != 128
+      Goto usb_boot_unread
+    ${EndIf}
+    !insertmacro KitReadValue DWORD $0 "${HOSTKEY}" "Start" usb_boot_unread
+    StrCmp $2 2 usb_boot_off
+    StrCmp $2 0 0 usb_boot_unread
+    ${If} $0 == "0"
+      MessageBox MB_OK|MB_ICONSTOP "Windows starts from a USB disk through RDC WinWDM, so it cannot be removed now. Turn USB boot off in RDC USB Setup, restart Windows, then run Uninstall again. Nothing was removed." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+    Goto usb_boot_off
+    usb_boot_unread:
+      MessageBox MB_OK|MB_ICONSTOP "Uninstall could not read or put back how the WDMHOST service starts. Run Uninstall again. Nothing was removed." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    usb_boot_off:
+    ; A service another install made stays, with the start it had before this
+    ; kit set it: while the record has a State (section 4) there is something
+    ; to put back. Then look again: the mutex was free in between.
+    !insertmacro KitReadValue Str $9 "${ARP}" "HostService" usb_boot_unread
+    !insertmacro KitReadValue DWORD $0 "${HOSTKEY}\EarlyStart" "State" usb_boot_unread
+    ${If} $9 != "1"
+    ${AndIf} $2 != 2
+      IntOp $HostStartTries $HostStartTries + 1
+      StrCmp $HostStartTries 4 usb_boot_unread
+      System::Call 'kernel32::ReleaseMutex(i $HostStartMutex)'
+      StrCpy $0 -1
+      ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" early restore' $0
+      Call un.SettleSystemHive
+      StrCmp $0 0 usb_boot_look
+      StrCmp $0 3 usb_boot_look usb_boot_unread
+    ${EndIf}
+    ClearErrors
+  ${EndIf}
   ${IfNot} ${IsNT}
+!ifdef KMDF_OWN_9X
+    ; An earlier kit's Microsoft KMDF pair goes before anything of this kit's
+    ; (record 0180, section 3.3).
+    Call un.KmdfLegacyFirst
+    ${If} $0 != ""
+      ; A silent uninstall says it nowhere else.
+      Push "KMDF: $0"
+      Call un.AppendSetupLog
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$0" /SD IDOK
+      SetErrorLevel 2
+      Abort "$0"
+    ${EndIf}
+!endif
     ; The resident VxD stops saving its log first (WK_LOG_RETIRE); it
     ; answers ERROR_BUSY (170) while a save runs, retried for 10 s. Neither
     ; device there (2 or 3): no driver to save. Anything else keeps the key
@@ -4018,33 +5066,24 @@ Section "Uninstall"
     Call un.WdmNtPublish
     IfErrors wdm120_delete_kept
   ${EndIf}
-  ${If} $LevelSystem == "WIN95"
-  ${OrIf} $LevelSystem == "WIN95R2"
-    ${GetParameters} $0
-    ClearErrors
-    ${GetOptions} $0 "/Winmm95Test" $1
-    IfErrors winmm_remove_kit
-    Call un.Winmm95Retire
-    IfErrors keep
-    Call un.Winmm95RemoveMedia
-    IfErrors keep
-    Call un.Winmm95Remove
-    IfErrors keep
-    Return
-    winmm_remove_kit:
-  ${EndIf}
   !insertmacro CloseInfo
+  ReadRegStr $KmdfOwnRecord HKLM "${ARP}" "KmdfOwnSetup"
+  ; An earlier uninstall's leftover for this folder (record 0123, 9.2).
   ${If} $LevelSystem == "WIN95"
   ${OrIf} $LevelSystem == "WIN95R2"
-    Call un.Winmm95Retire
-    IfErrors keep
-    Call un.Winmm95RemoveMedia
-    IfErrors keep
-    Call un.Winmm95Remove
-    IfErrors keep
+  ${OrIf} $LevelSystem == "WIN98"
+  ${OrIf} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
+    Call un.Kmdf98Adopt
+    ${If} $KmdfResult != ""
+      Abort "$KmdfResult"
+    ${EndIf}
   ${EndIf}
-  ReadRegStr $KmdfOwnRecord HKLM "${ARP}" "KmdfOwnSetup"
-  ReadRegStr $Kmdf98Record HKLM "${ARP}" "Kmdf98Setup"
+  ; A record that cannot be read is not no record: the kit's key stays.
+  Call un.Kmdf98ReadRecord
+  ${If} $KmdfResult != ""
+    Abort "$KmdfResult"
+  ${EndIf}
   ${If} ${IsWinNT4}
   ${OrIf} $KmdfOwnRecord != ""
   ${OrIf} $Kmdf98Record != ""
@@ -4059,6 +5098,26 @@ Section "Uninstall"
       SetErrorLevel 2
       Abort "${KMDF_UNINSTALL_RESTART}"
     ${EndIf}
+    ; Builds whose files wait for the next start keep a record of their own
+    ; past the kit's key; if it cannot be kept, neither is the kit removed.
+    ${If} $Kmdf98Record != ""
+      Call un.Kmdf98KeepLeftover
+      ${If} $KmdfResult != ""
+        Abort "$KmdfResult"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  ; WinMM on 95 after the KMDF part, whose stop must find it whole.
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
+    Call un.Winmm95Retire
+    IfErrors keep
+    Call un.Winmm95RemoveMedia
+    IfErrors keep
+    Call un.Winmm95Remove
+    IfErrors keep
+    Call un.Winmm95Forget
+    IfErrors keep
   ${EndIf}
   ${If} $LevelSystem == "WINXP"
   ${OrIf} $LevelSystem == "WIN2003"
@@ -4105,6 +5164,8 @@ Section "Uninstall"
     ReadRegStr $9 HKLM "${ARP}" "HostService"
     IfErrors host_removed
     StrCmp $9 "1" 0 host_removed
+    ; HOSTCTL takes the mutex for itself.
+    System::Call 'kernel32::ReleaseMutex(i $HostStartMutex)'
     ClearErrors
     ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host unregister' $0
     IfErrors host_keep
@@ -4190,8 +5251,14 @@ Section "Uninstall"
     ; The kit key must be gone before the logs: the resident VxD checks it
     ; before and after an automatic save and removes what that save wrote
     ; once the key is gone.
+!ifdef KMDF_OWN_9X
+    ; But for what the helper kept of Microsoft's pair for its owner.
+    Call un.KmdfLegacyDropKey
+    StrCmp $0 1 arp_gone
+!else
     DeleteRegKey HKLM "${ARP}\Diagnostics"
     DeleteRegKey HKLM "${ARP}"
+!endif
     ; Gone means the open answers not found (2) or path not found (3); an
     ; open that succeeds or fails otherwise keeps the files.
     System::Call 'advapi32::RegOpenKeyExA(i 0x80000002, t "${ARP}", i 0, i 0x20019, *i .r3) i .r2'
@@ -4229,11 +5296,13 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\WINWDM.386"
   Delete /REBOOTOK "$INSTDIR\WINWDMB.386"
   Delete /REBOOTOK "$INSTDIR\WINWDM.SYS"
+  !insertmacro RemoveQueuedDrivers
   Delete /REBOOTOK "$INSTDIR\PORTCLS.SYS"
   Delete /REBOOTOK "$INSTDIR\KS.SYS"
   Delete /REBOOTOK "$INSTDIR\STREAM.SYS"
   Delete "$INSTDIR\AUDIO\WDMWAV16.INF"
   Delete "$INSTDIR\AUDIO\WDMWAV16.DRV"
+  !insertmacro RemoveUpgradePair "" "$INSTDIR\AUDIO\WDMWAV16"
   RMDir "$INSTDIR\AUDIO"
   Delete /REBOOTOK "$INSTDIR\NTSVC.EXE"
   Delete /REBOOTOK "$INSTDIR\HOST\WDMHOST.SYS"
@@ -4243,7 +5312,10 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\HOST\WAVETEST.EXE"
   Delete /REBOOTOK "$INSTDIR\HOST\STREAM.SYS"
   !insertmacro RemoveUpgradePair "/REBOOTOK" "$INSTDIR\HOST\HOSTCTL"
+  !insertmacro RemoveHostStages "/REBOOTOK"
+  !insertmacro RemoveUpgradePair "/REBOOTOK" "$INSTDIR\HOST\WDMWAVE"
   RMDir /REBOOTOK "$INSTDIR\HOST"
+  Call un.SettleSystemHive
   Call un.FlushRegistry9x
   ${If} $RegistryFlushBad != ""
     SetRebootFlag false
@@ -4256,6 +5328,7 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\${DESKTOP_RECEIPT}"
   Delete /REBOOTOK "$INSTDIR\UNINST.EXE"
   RMDir /REBOOTOK "$INSTDIR"
+  Call un.SettleSystemHive
   Goto done
   keep_vxd:
     SetErrorLevel 2

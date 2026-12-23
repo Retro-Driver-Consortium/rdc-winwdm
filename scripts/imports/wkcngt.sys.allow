@@ -1,0 +1,18 @@
+# wkcngt.sys.allow: the imports of src/build/WKCNGT.SYS, the guest reading of the BCrypt contract (design record 0116, section 6; scripts/check-imports.py; the format in README.md here).
+# A test image, in no kit: the twelve names RDCCNG.SYS exports, and what the reading itself calls.
+
+cng.sys!BCryptCloseAlgorithmProvider
+cng.sys!BCryptCreateHash
+cng.sys!BCryptDecrypt
+cng.sys!BCryptDestroyHash
+cng.sys!BCryptDestroyKey
+cng.sys!BCryptEncrypt
+cng.sys!BCryptFinishHash
+cng.sys!BCryptGenerateSymmetricKey
+cng.sys!BCryptGetProperty
+cng.sys!BCryptHashData
+cng.sys!BCryptOpenAlgorithmProvider
+cng.sys!BCryptSetProperty
+hal.dll!KfLowerIrql
+hal.dll!KfRaiseIrql
+ntoskrnl.exe!DbgPrint

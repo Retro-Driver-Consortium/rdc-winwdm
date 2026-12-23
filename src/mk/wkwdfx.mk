@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 CHECK_TESTS += build/wkwdfx_test build/wkcab_test build/wkclaim_test
-CHECK_SELFTESTS += qa/check_wkwdfx_win_compile.py
+CHECK_SELFTESTS += qa/check_wkwdfx_win_compile.py qa/wkwdfx_retire_alter.py
+# Planted faults in the own KMDF on NT 3.1 to 4.0 and in HOSTCTL's repair rule
+# (record 0101, amendment for NT 3.1 to 3.51).
+CHECK_SELFTESTS += qa/wkclaim_win_alter.py qa/hostctl_kmdf_route_alter.py
 NE_LE_IMAGES += build/WKWDFX.EXE build/WKWDFXG.EXE
 RT_PROGRAMS += build/WKWDFX.EXE build/WKWDFXG.EXE
 
@@ -22,7 +25,7 @@ build/wkclaim_test: qa/wkclaim_test.c qa/wkwdfx/wkclaim.c qa/wkwdfx/wkclaim.h | 
 build/wkclaim.obj: qa/wkwdfx/wkclaim.c qa/wkwdfx/wkclaim.h | build
 	$(W32CC) $(RT_WARN) -fo=$@ $<
 
-build/wkclaim_win.obj: qa/wkwdfx/wkclaim_win.c qa/wkwdfx/wkclaim.h qa/wkwdfx/wkwdfx_win.h $(WKWDFX_HEADER) rt/wkrt.h rt/rtsha256.h kernel/wkcarrier.h | build
+build/wkclaim_win.obj: qa/wkwdfx/wkclaim_win.c qa/wkwdfx/wkclaim.h qa/wkwdfx/wkwdfx_win.h $(WKWDFX_HEADER) rt/wkrt.h rt/rtsha256.h kernel/wkcarrier.h include/wkwdflegacy_win.h include/wkwdflegacy.h include/wkwdfroute.h | build
 	$(W32CC) $(RT_WARN) -fo=$@ $<
 
 build/wkclaim_carrier.obj: kernel/wkcarrier.c kernel/wkcarrier.h | build

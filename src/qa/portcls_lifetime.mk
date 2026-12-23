@@ -23,7 +23,8 @@ if revision:
 else:
     source = Path("host/pcport.c").read_text(encoding="ascii")
 
-names = ["rtPinCreate", "PcPinCreate", "PcObjectCleanup"]
+names = ["rtPinCreate"] + (["pinCreate"] if "static NTSTATUS pinCreate(" in source else [])
+names += ["PcPinCreate", "PcObjectCleanup"]
 if "static void finishStreamIrp(" in source:
     names.append("finishStreamIrp")
 names += ["PcFinishStreamIrps"]
@@ -32,6 +33,8 @@ if "static void revokePackets(" in source:
 names += ["cancelPackets", "cancelIrpPackets", "cancelStream", "pciGetMapping", "pciReleaseMapping", "userRange"]
 if "static NTSTATUS mapStreamBuffer(" in source:
     names.append("mapStreamBuffer")
+if "static void submitStream(" in source:
+    names.append("submitStream")
 names.append("streamIo")
 header = "".join(test.function(source, name) for name in names)
 header += test.function(source, "portInit")
@@ -82,6 +85,10 @@ endef
 portcls-review-check: export PORTCLS_REVIEW_SCRIPT := $(PORTCLS_REVIEW_SCRIPT)
 portcls-review-check:
 	python3 -B -c "$$PORTCLS_REVIEW_SCRIPT" "$(PORTCLS_REVIEW_REVISION)"
+
+# The software mixer over the port's stream path and its audio requests
+# (design record 0181), with planted faults.
+CHECK_SELFTESTS += qa/pcmix_test.py
 
 check: portcls-lifetime-check
 

@@ -13,6 +13,7 @@
 #include "vxd_host.h"
 #include "vxd_plat31.h"
 #include "wdm600.h"
+#include "wdmsvc.h"
 #include "wdxpversion.h"
 
 /* AllocationFlags bits this module keeps on IRPs it allocates. */
@@ -157,6 +158,9 @@ VOID NTAPI WvIoDeleteDevice(PDEVICE_OBJECT device)
     private->Extra.Deleted = TRUE;
     ioUnregisterShutdownNotification(device);
     if (WkIoDeleteTimerHook) WkIoDeleteTimerHook(device);
+#ifdef WK_PO_IDLE
+    WkPoIdleForget(device);
+#endif
     for (link = &device->DriverObject->DeviceObject; *link; link = &(*link)->NextDevice)
         if (*link == device) {
             *link = device->NextDevice;
@@ -1204,10 +1208,35 @@ static NTSTATUS NTAPI powerDone(PDEVICE_OBJECT unused, PIRP irp, PVOID context)
         request->Completion(request->Device, request->Minor, request->State, request->Context, &status);
     WvIoFreeIrp(irp);
     WkObjectDereference(request->Top);
+    WkObjectDereference(request->Device);
     WkPoolFree(request);
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
+/* The top of the device's stack, with a reference to it and one to the
+ * device, or NULL when the deletion of any device on the way has begun: one
+ * step with interrupts masked, so that no detach or deletion comes between
+ * the walk and the references (design record 0185, section 1.4). */
+static PDEVICE_OBJECT powerTarget(PDEVICE_OBJECT device)
+{
+    ULONG token = WkPlatDisable();
+    PDEVICE_OBJECT top = device, at;
+    for (at = device; at; at = at->AttachedDevice) {
+        WK_DEVICE_EXTRA *extra = WkIoExtra(at);
+        if (extra && extra->Deleted) {
+            WkPlatRestore(token);
+            return NULL;
+        }
+        top = at;
+    }
+    WkObjectReference(device);
+    WkObjectReference(top);
+    WkPlatRestore(token);
+    return top;
+}
+
+/* The stack is not walked again: the request goes to the top it was admitted
+ * for. A removal begun since is for the driver's remove lock, as on NT. */
 static VOID NTAPI powerSend(PVOID parameter)
 {
     WK_POWER_REQUEST *request = parameter;
@@ -1225,15 +1254,16 @@ static NTSTATUS NTAPI poRequestPowerIrp(PDEVICE_OBJECT device, UCHAR minor, POWE
     PIRP irp;
     if (minor != IRP_MN_SET_POWER && minor != IRP_MN_QUERY_POWER && minor != IRP_MN_WAIT_WAKE)
         return STATUS_INVALID_PARAMETER_2;
-    top = WvIoGetAttachedDevice(device);
+    top = powerTarget(device);
+    if (!top) return STATUS_DELETE_PENDING;
     request = WkPoolAllocate(sizeof(*request));
-    if (!request) return STATUS_INSUFFICIENT_RESOURCES;
-    irp = WvIoAllocateIrp(top->StackSize, FALSE);
+    irp = request ? WvIoAllocateIrp(top->StackSize, FALSE) : NULL;
     if (!irp) {
-        WkPoolFree(request);
+        if (request) WkPoolFree(request);
+        WkObjectDereference(top);
+        WkObjectDereference(device);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
-    WkObjectReference(top);
     request->Device = device;
     request->Top = top;
     request->Irp = irp;
@@ -1261,14 +1291,29 @@ static NTSTATUS NTAPI poRequestPowerIrp(PDEVICE_OBJECT device, UCHAR minor, POWE
     return STATUS_PENDING;
 }
 
-static PULONG NTAPI poRegisterDeviceForIdleDetection(PDEVICE_OBJECT device, ULONG conservation,
-    ULONG performance, DEVICE_POWER_STATE state)
+#ifdef WK_PO_IDLE
+/* Idle detection's hooks (wdmpower.c), under WkSvcLock. */
+BOOLEAN WkSvcDeviceRefused(PDEVICE_OBJECT device)
 {
-    (void)device; (void)conservation; (void)performance; (void)state;
-    return NULL;
+    WK_DEVICE_EXTRA *extra = WkIoExtra(device);
+    return (BOOLEAN)(!extra || extra->Deleted);
 }
 
-static VOID NTAPI poSetDeviceBusy(PULONG idle) { (void)idle; }
+DEVICE_POWER_STATE WkSvcDevicePowerState(PDEVICE_OBJECT device)
+{
+    return (DEVICE_POWER_STATE)WkIoExtra(device)->DevicePowerState;
+}
+
+NTSTATUS WkSvcRequestPower(PDEVICE_OBJECT device, DEVICE_POWER_STATE state)
+{
+    POWER_STATE power;
+    power.DeviceState = state;
+    return poRequestPowerIrp(device, IRP_MN_SET_POWER, power, NULL, NULL, NULL);
+}
+#endif
+
+/* The macro of wdm.h: a store through the idle counter. */
+static VOID NTAPI poSetDeviceBusy(PULONG idle) { *(volatile ULONG *)idle = 0; }
 
 /* ------------------------------------------------------------------ */
 /* The rest                                                            */
@@ -1403,7 +1448,9 @@ const WK_EXPORT WkIoExports[] = {
     { "PoStartNextPowerIrp", (PVOID)poStartNextPowerIrp },
     { "PoSetPowerState", (PVOID)poSetPowerState },
     { "PoRequestPowerIrp", (PVOID)poRequestPowerIrp },
-    { "PoRegisterDeviceForIdleDetection", (PVOID)poRegisterDeviceForIdleDetection },
+#ifdef WK_PO_IDLE
+    { "PoRegisterDeviceForIdleDetection", (PVOID)WkPoRegisterDeviceForIdleDetection },
+#endif
     { "PoSetDeviceBusy", (PVOID)poSetDeviceBusy },
     { NULL, NULL }
 };

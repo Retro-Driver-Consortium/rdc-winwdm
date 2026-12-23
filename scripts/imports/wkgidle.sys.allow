@@ -1,0 +1,17 @@
+# WKGIDLE.SYS: a guest driver of design record 0185, section 1.7, outside the release.
+# Hosted only: WDMHOST.SYS or WINWDM.386 resolves each name.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!InterlockedIncrement
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IofCompleteRequest
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!PoRegisterDeviceForIdleDetection
+ntoskrnl.exe!PoRequestPowerIrp
+ntoskrnl.exe!PoSetPowerState
+ntoskrnl.exe!PoStartNextPowerIrp
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsTerminateSystemThread
+ntoskrnl.exe!ZwClose

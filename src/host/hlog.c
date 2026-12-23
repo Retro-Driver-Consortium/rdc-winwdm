@@ -6,13 +6,14 @@
 
 #define WH_RING 16384
 static char ring[WH_RING];
-static ULONG ringHead;
+static volatile LONG ringHead;
 static BOOLEAN debugPort = TRUE;
 
-static void emit(char c)
+/* AT is the character's own place in the ring. */
+static void emit(ULONG at, char c)
 {
     if (debugPort) WkCcOutByte(0xe9, (unsigned char)c);
-    ring[ringHead++ % WH_RING] = c;
+    ring[at % WH_RING] = c;
 }
 
 static volatile ULONG componentMasks[WK_DP_END];
@@ -83,10 +84,13 @@ static void logV(int mode, const char *prefix, const char *format, va_list args,
 {
     char buffer[WK_DEBUG_BYTES];
     size_t i, count = WkDebugFormat(buffer, sizeof(buffer), mode, prefix, format, args, WkFormatAnsiChar);
-    ULONG flags;
+    ULONG flags, at;
     if (mode & WK_FMT_DEBUG) WhCov2DebugPrint(buffer, (USHORT)count, component, level);
+    /* The whole text's place is taken in one step, so that another processor
+     * writing at the same time, at any IRQL, gets the place after it. */
+    at = (ULONG)WhInterlockedFetchAdd(&ringHead, (LONG)count);
     flags = WkCcSaveDisable();
-    for (i = 0; i < count; ++i) emit(buffer[i]);
+    for (i = 0; i < count; ++i) emit(at + (ULONG)i, buffer[i]);
     WkCcRestore(flags);
 }
 
@@ -128,7 +132,7 @@ void WhLogWide(const char *prefix, PCWSTR text, ULONG chars)
 /* Copies the most recent log text (oldest first) for the control device. */
 ULONG WhLogCopy(PCHAR buffer, ULONG capacity)
 {
-    ULONG head = ringHead, count = head < WH_RING ? head : WH_RING, start = head - count, i;
+    ULONG head = (ULONG)ringHead, count = head < WH_RING ? head : WH_RING, start = head - count, i;
     if (count > capacity) { start += count - capacity; count = capacity; }
     for (i = 0; i < count; ++i) buffer[i] = ring[(start + i) % WH_RING];
     return count;

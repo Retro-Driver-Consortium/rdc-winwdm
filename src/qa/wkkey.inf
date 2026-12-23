@@ -1,0 +1,84 @@
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+; WKKEY.INF - WKBUS.SYS as the service wkfilt, an upper filter of a USB host
+; controller, a storage stick and a serial adapter as QEMU makes them, for the
+; readings of design record 0188 (src/qa/bus_test.c):
+;
+;   - the driver key a node's KeyPath names: at its AddDevice the filter writes
+;     WkBusSeen through the handles IoOpenDeviceRegistryKey gives it for the
+;     driver key (an odd number) and the hardware key (an even one);
+;   - the values a template marks: WkBusKept has FLG_ADDREG_NOCLOBBER
+;     (0x00000002), WkBusPlain has not, one of each in the driver key and one
+;     of each in the hardware key. No code reads them.
+;
+; Install the devices' own drivers first, then
+;   HOSTCTL install wkfilt WKBUS.SYS /inf WKKEY.INF
+; The AddService line has no 0x2 flag, so wkfilt is a filter of these devices
+; and not their function driver. A copy of this file with the two flags
+; 0x00010003 written as 0x00010001 is the plain form of the same settings.
+;
+; ASCII only, CRLF line endings.
+
+[Version]
+Signature="$Windows NT$"
+Class=System
+ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%Prov%
+
+[Manufacturer]
+%Mfg%=WkKeyModels
+
+; QEMU's usb-ehci and ich9-usb-ehci1, usb-storage, usb-uas and usb-serial.
+[WkKeyModels]
+%Desc%=WkKey.Dev,PCI\VEN_8086&DEV_24CD
+%Desc%=WkKey.Dev,PCI\VEN_8086&DEV_293A
+%Desc%=WkKey.Dev,USB\VID_46F4&PID_0001
+%Desc%=WkKey.Dev,USB\VID_46F4&PID_0003
+%Desc%=WkKey.Dev,USB\VID_0403&PID_6001
+
+[SourceDisksNames]
+1=%DiskName%,WKBUS.SYS,,
+
+[SourceDisksFiles]
+WKBUS.SYS=1
+
+[DestinationDirs]
+DefaultDestDir=12
+WkKey.CopyFiles=12
+
+[WkKey.Dev.NTx86]
+CopyFiles=WkKey.CopyFiles
+AddReg=WkKey.Driver.AddReg
+
+[WkKey.Dev.NTx86.HW]
+AddReg=WkKey.HW.AddReg
+
+[WkKey.Dev.NTx86.Services]
+AddService=wkfilt,,WkKey.AddService
+
+[WkKey.Driver.AddReg]
+HKR,,WkBusKept,0x00010003,1
+HKR,,WkBusPlain,0x00010001,1
+
+[WkKey.HW.AddReg]
+HKR,,UpperFilters,0x00010000,"wkfilt"
+HKR,,WkBusKept,0x00010003,1
+HKR,,WkBusPlain,0x00010001,1
+
+[WkKey.AddService]
+DisplayName=%SvcDesc%
+ServiceType=1                       ; SERVICE_KERNEL_DRIVER
+StartType=3                         ; SERVICE_DEMAND_START
+ErrorControl=1                      ; SERVICE_ERROR_NORMAL
+ServiceBinary=%12%\WKBUS.SYS
+LoadOrderGroup=PnP Filter
+
+[WkKey.CopyFiles]
+WKBUS.SYS
+
+[Strings]
+Prov="WINWDM QA"
+Mfg="WINWDM QA"
+DiskName="WINWDM QA disk"
+Desc="USB device with the WINWDM test filter"
+SvcDesc="WINWDM Plug and Play test filter"

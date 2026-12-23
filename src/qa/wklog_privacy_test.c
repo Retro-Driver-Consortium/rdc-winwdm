@@ -220,6 +220,40 @@ static void checkObjectDiagnostics(void)
         "WINWDM: hard error C0000001 00:11:22:33:44:55\r\n"
         "hosted driver diagnostic SERIAL12345\r\n"));
 #endif
+    /* Record 0178: above DISPATCH_LEVEL the assertion skips the stamped ring. */
+    WkLogClear();
+#ifdef WK_QA_LOG_PORT
+    clearPort();
+#endif
+    {
+        KIRQL saved = WkIrql;
+        WkIrql = DISPATCH_LEVEL + 1;
+        assertFn((PVOID)serial, "C:\\WINDOWS\\driver.c", 43, NULL);
+        WkIrql = saved;
+        dbgPrint("after the interrupt-time assertion\r\n");
+    }
+    {
+        unsigned long total;
+        unsigned long got = WkLogRead(0, ring, sizeof(ring) - 1, &total);
+        ring[got] = 0;
+        CHECK(!strstr(ring, "assertion failed at line 43"));
+    }
+    /* At DISPATCH_LEVEL, a hosted DPC, the assertion keeps the ring. */
+    WkLogClear();
+    {
+        KIRQL saved = WkIrql;
+        unsigned long total, got;
+        WkIrql = DISPATCH_LEVEL;
+        assertFn((PVOID)serial, "C:\\WINDOWS\\driver.c", 44, NULL);
+        WkIrql = saved;
+        got = WkLogRead(0, ring, sizeof(ring) - 1, &total);
+        ring[got] = 0;
+        CHECK(strstr(ring, "assertion failed at line 44") != NULL);
+    }
+#ifdef WK_QA_LOG_PORT
+    CHECK(strstr(port, "WINWDM: assertion failed at line 43\r\n") != NULL &&
+          strstr(port, "driver.c:43") != NULL);
+#endif
     WkPoolFree(message.Buffer);
 }
 

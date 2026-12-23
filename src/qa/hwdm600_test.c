@@ -149,8 +149,7 @@ static int restrictedExports(void)
 {
     static const char *const nativeOnly[] = {
         "KeEnterGuardedRegion", "KeLeaveGuardedRegion", "KeAreAllApcsDisabled",
-        "KeAcquireGuardedMutexUnsafe", "KeReleaseGuardedMutexUnsafe",
-        "ObDereferenceObjectDeferDelete"
+        "KeAcquireGuardedMutexUnsafe", "KeReleaseGuardedMutexUnsafe"
     };
     static const char *const guarded[] = {
         "KeInitializeGuardedMutex", "KeAcquireGuardedMutex", "KeReleaseGuardedMutex",
@@ -498,7 +497,134 @@ static int kmdfCapturedRoutes(void)
                 (version < 0x0400 ? WK_WDF_MICROSOFT : WK_WDF_OFF) ||
             WhKmdfCapturedRoute(version, 0, WK_WDF_OWN) != WK_WDF_INVALID)
             return 0;
+        /* The published decision of each outcome (record 0101, NT 3.x amendment). */
+        if (WhKmdfHostDecision(WhKmdfCapturedRoute(version, 1, WK_WDF_OWN)) != WH_KMDF_HOST_OWN ||
+            WhKmdfHostDecision(WhKmdfCapturedRoute(version, 1, WK_WDF_MICROSOFT)) !=
+                WH_KMDF_HOST_MICROSOFT ||
+            WhKmdfHostDecision(WhKmdfCapturedRoute(version, 1, WK_WDF_OFF)) !=
+                (version < 0x0400 ? WH_KMDF_HOST_MICROSOFT : WH_KMDF_HOST_OFF) ||
+            WhKmdfHostDecision(WhKmdfCapturedRoute(version, 0, WK_WDF_OWN)) != WH_KMDF_HOST_REFUSED)
+            return 0;
+        /* The own loader's event mutex binds only on NT 3.1 with both region routines. */
+        if (WhKmdfLoaderMutexMode(version, 0, 0, 0) != WH_KMDF_MUTEX_NATIVE ||
+            WhKmdfLoaderMutexMode(version, 1, 1, 1) !=
+                (version == 0x0310 ? WH_KMDF_MUTEX_EVENT : WH_KMDF_MUTEX_NATIVE) ||
+            WhKmdfLoaderMutexMode(version, 1, 0, 1) !=
+                (version == 0x0310 ? WH_KMDF_MUTEX_REFUSED : WH_KMDF_MUTEX_NATIVE) ||
+            WhKmdfLoaderMutexMode(version, 1, 1, 0) !=
+                (version == 0x0310 ? WH_KMDF_MUTEX_REFUSED : WH_KMDF_MUTEX_NATIVE))
+            return 0;
     }
+    return WhKmdfHostDecision(WK_WDF_INVALID) == WH_KMDF_HOST_REFUSED &&
+        WhKmdfHostDecision(WK_WDF_OFF) == WH_KMDF_HOST_OFF &&
+        WhKmdfOwnCapability(1, 0, 0) == WH_KMDF_CAPABLE && WhKmdfOwnCapability(1, 1, 1) == WH_KMDF_CAPABLE &&
+        WhKmdfOwnCapability(1, 1, 0) == WH_KMDF_NO_REGION && WhKmdfOwnCapability(0, 1, 1) == WH_KMDF_NO_DPC;
+}
+
+/* The per-processor flush's pure decisions (record 0101, NT 3.x
+ * amendment, "Processors"): when it is wanted, the bind routine's name,
+ * the self check, the verdict over the reports, the retry bound, the map
+ * lookup and the refusal's cause. */
+static int smpDecisions(void)
+{
+    WH600_SMP_REPORT r[32];
+    unsigned failed = 99, i;
+    unsigned long pcrs[32];
+    memset(r, 0, sizeof(r));
+    if (Wh600SmpWanted(0x0310, 0, 1) || !Wh600SmpWanted(0x0310, 0, 3) ||
+        !Wh600SmpWanted(0x0350, 0, 0x80000001UL) || Wh600SmpWanted(0x0350, 1, 3) ||
+        Wh600SmpWanted(0x0351, 0, 3) || Wh600SmpWanted(0x0400, 0, 3) || Wh600SmpWanted(0x0350, 0, 0))
+        return 0;
+    if (strcmp(Wh600SmpBindName(1), "ZwSetInformationThread") ||
+        strcmp(Wh600SmpBindName(0), "NtSetInformationThread"))
+        return 0;
+    if (!Wh600SmpSelfValid(0xffdff000UL, 1, 0xffdff000UL) || Wh600SmpSelfValid(0xffdff000UL, 0, 0xffdff000UL) ||
+        Wh600SmpSelfValid(0xffdff000UL, 1, 0xffdfe000UL) || Wh600SmpSelfValid(0, 1, 0))
+        return 0;
+    for (i = 0; i < 32; ++i) {
+        r[i].Reported = 1;
+        r[i].SelfValid = r[i].PriorityHeld = 1;
+        r[i].Pcr = 0xff000000UL + i * 0x1000UL;
+    }
+    if (Wh600SmpVerdict(r, 0x8000000fUL, &failed) != WH600_SMP_VERIFIED ||
+        Wh600SmpVerdict(r, 0, &failed) != WH600_SMP_UNWANTED)
+        return 0;
+    r[2].Reported = 0;
+    if (Wh600SmpVerdict(r, 0xf, &failed) != WH600_SMP_TIMEOUT || failed != 2 ||
+        Wh600SmpVerdict(r, 0xb, &failed) != WH600_SMP_VERIFIED)
+        return 0;
+    r[2].Reported = 1;
+    r[1].BindStatus = -0x3fffffdeL;   /* STATUS_ACCESS_DENIED as a 32-bit NTSTATUS */
+    if (Wh600SmpVerdict(r, 0xf, &failed) != WH600_SMP_BIND || failed != 1) return 0;
+    r[1].BindStatus = 0;
+    r[3].SelfValid = 0;
+    if (Wh600SmpVerdict(r, 0xf, &failed) != WH600_SMP_SELF || failed != 3) return 0;
+    r[3].SelfValid = 1;
+    r[2].PriorityHeld = 0;
+    if (Wh600SmpVerdict(r, 0xf, &failed) != WH600_SMP_PRIORITY || failed != 2) return 0;
+    r[2].PriorityHeld = 1;
+    r[31].Pcr = r[1].Pcr;
+    if (Wh600SmpVerdict(r, 0x80000003UL, &failed) != WH600_SMP_DUPLICATE || failed != 31 ||
+        Wh600SmpVerdict(r, 0x80000001UL, &failed) != WH600_SMP_VERIFIED)
+        return 0;
+    if (!Wh600SmpRetry(0) || !Wh600SmpRetry(WH600_SMP_RETRIES - 1) || Wh600SmpRetry(WH600_SMP_RETRIES))
+        return 0;
+    for (i = 0; i < 32; ++i) pcrs[i] = 0xff000000UL + i * 0x1000UL;
+    if (Wh600SmpIndex(pcrs, 0x5, pcrs[2]) != 2 || Wh600SmpIndex(pcrs, 0x5, pcrs[1]) != -1 ||
+        Wh600SmpIndex(pcrs, 0x80000000UL, pcrs[31]) != 31 || Wh600SmpIndex(pcrs, 0, pcrs[0]) != -1)
+        return 0;
+    if (!strstr(Wh600KmdfDpcCause(0, WH600_SMP_VERIFIED), "mask") ||
+        !strstr(Wh600KmdfDpcCause(3, WH600_SMP_BIND), "bind status") ||
+        !strstr(Wh600KmdfDpcCause(3, WH600_SMP_SELF), "self pointer") ||
+        !strstr(Wh600KmdfDpcCause(3, WH600_SMP_DUPLICATE), "duplicate processor") ||
+        !strstr(Wh600KmdfDpcCause(3, WH600_SMP_TIMEOUT), "timeout") ||
+        !strstr(Wh600KmdfDpcCause(3, WH600_SMP_CREATE), "not created") ||
+        !strstr(Wh600KmdfDpcCause(3, WH600_SMP_PRIORITY), "priority") ||
+        !strstr(Wh600KmdfDpcCause(3, WH600_SMP_NO_ROUTINE), "routine"))
+        return 0;
+    return 1;
+}
+
+/* The own route's processor limit (record 0101, NT 3.x amendment,
+ * "Processors"): a read mask, and the kernel's targeting (NT 3.51), one
+ * processor, or on NT 3.1 and 3.50 the verified per-processor flush; the
+ * library's lookup of the target routine. */
+static int ownDpcLimit(void)
+{
+    static const unsigned versions[] = { 0x0310, 0x0350, 0x0351 };
+    unsigned i;
+    unsigned short text[WH_KMDF_STATE_CHARS];
+    static const unsigned short refused[] = { 'r','e','f','u','s','e','d',' ','0','x',
+        'c','0','0','0','0','0','b','b',0 };
+    if (!smpDecisions()) return 0;
+    for (i = 0; i < sizeof(versions) / sizeof(versions[0]); ++i) {
+        int native = versions[i] == 0x0351;
+        if (!Wh600KmdfOwnEligible(versions[i], native, 1, 0) ||
+            Wh600KmdfOwnEligible(versions[i], native, 3, 0) != native ||
+            !Wh600KmdfOwnEligible(versions[i], native, 3, 1) ||
+            Wh600KmdfOwnEligible(versions[i], native, 0, 0) ||
+            Wh600KmdfOwnEligible(versions[i], native, 0, 1))
+            return 0;
+    }
+    if (!Wh600KmdfOwnEligible(0x0400, 0, 0, 0) || !Wh600KmdfOwnEligible(0x0400, 1, 3, 0))
+        return 0;
+    if (Wh600KmdfTargetAnswer(1, 3) != WH600_TARGET_NATIVE ||
+        Wh600KmdfTargetAnswer(1, 0) != WH600_TARGET_NATIVE ||
+        Wh600KmdfTargetAnswer(0, 1) != WH600_TARGET_HOST ||
+        Wh600KmdfTargetAnswer(0, 0x80000000UL) != WH600_TARGET_HOST ||
+        Wh600KmdfTargetAnswer(0, 3) != WH600_TARGET_NONE ||
+        Wh600KmdfTargetAnswer(0, 0) != WH600_TARGET_NONE)
+        return 0;
+    if (WhKmdfStateText(WhKmdfHostDecision(WK_WDF_INVALID), 0xc00000bbUL, text) != WH_KMDF_STATE_CHARS ||
+        memcmp(text, refused, sizeof(refused)) ||
+        WhKmdfStateText(WH_KMDF_HOST_FAILED, 0xc0000428UL, text) != WH_KMDF_STATE_CHARS - 1 ||
+        text[0] != 'f' || text[9] != 'c' || text[15] != '2' || text[16] != '8' || text[17] ||
+        WhKmdfStateText(WH_KMDF_HOST_NO_PROCESSORS, 0xc00000bbUL, text) != WH_KMDF_STATE_CHARS ||
+        text[8] != 'p' || text[17] != 's' || text[18] ||
+        WhKmdfStateText(WH_KMDF_HOST_NO_REGION, 0, text) != 15 || text[8] != 'r' || text[14] ||
+        WhKmdfStateText(WhKmdfHostDecision(WK_WDF_OWN), 0, text) != 4 || text[0] != 'o' || text[3] ||
+        WhKmdfStateText(WhKmdfHostDecision(WK_WDF_OFF), 0, text) != 4 || text[1] != 'f')
+        return 0;
     return 1;
 }
 
@@ -601,6 +727,10 @@ int main(void)
     }
     if (!kmdfCapturedRoutes()) {
         puts("hwdm600: KMDF boot route capture failed");
+        return 1;
+    }
+    if (!ownDpcLimit()) {
+        puts("hwdm600: own KMDF route processor limit failed");
         return 1;
     }
     puts("hwdm600: KMDF boot routes and private DPC, shutdown and stack fallbacks passed");

@@ -32,6 +32,12 @@ static unsigned vendorOpens, staleOpens, scans;
 static int routeChanges, bootUnready, decisionUnready, imageChanges, vendorOpen;
 static int osMinor, osBuild, markerError, importReadFails;
 static DWORD markerType;
+/* Record 0180, section 3.5: Microsoft's pair on 9x. */
+static const WkwdfxRegValue *legacyLedger;
+static const unsigned char *legacyJournal;
+static size_t legacyJournalBytes;
+static const char *legacyFile;
+static int kitGone; /* no uninstall key */
 enum { FAIL_READ = 1, FAIL_CONTROL, FAIL_INFO, FAIL_VALUE, FAIL_PARAMS, FAIL_ENUM, FAIL_MARKER };
 static char output[HC_REPORT_BYTES + 1], fixture[HC_TAIL_BYTES + 2048];
 static unsigned char driver[512];
@@ -127,11 +133,14 @@ static DWORD GetFullPathNameA(LPCSTR path, DWORD capacity, LPSTR out, char **lea
     return size;
 }
 
+static int noShortLog;
+
 static int fileId(LPCSTR path)
 {
+    if (noShortLog && !strcmp(path, "C:\\TEMP\\WWSETUP.LOG")) return 0;
     if (!strcmp(path, "C:\\WIN\\WINWDM.LOG")) return LOG;
     if (!strcmp(path, "C:\\WIN\\WINWDM.OLD")) return OLD;
-    if (!strcmp(path, "C:\\TEMP\\WINWDM-SETUP.LOG")) return SETUP;
+    if (!strcmp(path, "C:\\TEMP\\WINWDM-SETUP.LOG") || !strcmp(path, "C:\\TEMP\\WWSETUP.LOG")) return SETUP;
     if (!strcasecmp(path, "C:\\WIN\\SYSTEM32\\Drivers\\WKW120L.SYS") ||
         !strcasecmp(path, "C:\\WIN\\SYSTEM32\\Drivers\\ADOPT.SYS") ||
         (nineX && !strcasecmp(path, "C:\\WIN\\WINWDM\\WINWDMB.386"))) return DRIVER;
@@ -148,6 +157,7 @@ static DWORD GetFileAttributesA(LPCSTR path)
     if (sourceMode && !strcasecmp(path, "C:\\WIN\\WINWDM")) return FILE_ATTRIBUTE_DIRECTORY;
     if (sourceMode && fileId(path)) return FILE_ATTRIBUTE_NORMAL;
     if (sourceMode && !strcmp(path, "C:\\WIN\\SYSTEM.INI")) return FILE_ATTRIBUTE_NORMAL;
+    if (sourceMode && legacyFile && !strcmp(path, legacyFile)) return FILE_ATTRIBUTE_NORMAL;
     lastError = ERROR_FILE_NOT_FOUND;
     return 0xffffffffUL;
 }
@@ -388,6 +398,7 @@ static LONG RegOpenKeyExA(HKEY base, LPCSTR name, DWORD options, REGSAM access, 
     else assert(access == (KEY_READ | (native ? HC_NATIVE_VIEW : 0)));
     assertNoProfile(name);
     if (!sourceMode) return ERROR_FILE_NOT_FOUND;
+    if (kitGone && base == HKEY_LOCAL_MACHINE && !strcmp(name, HC_DESKTOP_ARP)) return ERROR_FILE_NOT_FOUND;
     if (base == HKEY_LOCAL_MACHINE && !strcmp(name, HC_DESKTOP_ARP)) *key = ID(ARP);
     else if (kmdfRegistration && base == HKEY_LOCAL_MACHINE && !strcmp(name, HC_KMDF_MS_MAPPING))
         *key = ID(WDF_MAPPING);
@@ -442,6 +453,22 @@ static LONG RegQueryValueExA(HKEY key, LPCSTR name, DWORD *reserved, DWORD *type
     }
     /* On NT the ownership ledger is read from the WkWdf key only. */
     if (key == ID(ARP) && !strcmp(name, WKWDFX_FILES_NAME)) assert(nineX);
+    if (key == ID(ARP) && !strcmp(name, WKWDFX_FILES_NAME) && legacyLedger) {
+        assert(data && type);
+        if (*bytes < legacyLedger->size) return ERROR_MORE_DATA;
+        *type = legacyLedger->type;
+        *bytes = legacyLedger->size;
+        memcpy(data, legacyLedger->data, legacyLedger->size);
+        return ERROR_SUCCESS;
+    }
+    if (key == ID(ARP) && !strcmp(name, WKWDFX_PENDING_NAME) && legacyJournal) {
+        assert(nineX && data && type);
+        if (*bytes < legacyJournalBytes) return ERROR_MORE_DATA;
+        *type = REG_BINARY;
+        *bytes = (DWORD)legacyJournalBytes;
+        memcpy(data, legacyJournal, legacyJournalBytes);
+        return ERROR_SUCCESS;
+    }
     if (key == ID(NT_LEDGER)) {
         WkwdfxLedger ledger;
         assert(!strcmp(name, WKWDFX_FILES_NAME) && data && type && *bytes >= sizeof(ledger));
@@ -535,6 +562,11 @@ static void reset(void)
     markerType = REG_SZ;
     routeChanges = bootUnready = decisionUnready = imageChanges = vendorOpen = 0;
     configuredRoute = bootRoute = pendingRoute = bootPair = activeBuild = NULL;
+    legacyLedger = NULL;
+    legacyJournal = NULL;
+    legacyJournalBytes = 0;
+    legacyFile = NULL;
+    kitGone = 0;
     memset(driver, 0, sizeof(driver));
     sourceMode = failure = exists = closed = published = discarded = writes = ringReads = 0;
     currentFile = redirected = restored = nineX = extended = native = 0;
@@ -617,7 +649,9 @@ static void allMissing(void)
     assert(strstr(output, "WDMHOST.Status=not available: source missing"));
     assert(strstr(output, "WdmKit.Status=not available: not installed"));
     assert(!strstr(output, ".Adoption."));
-    assert(strstr(output, "WINWDM-SETUP.LOG.Status=not available: source missing"));
+    /* NT 3.10: Setup's log has its 8.3 name there. */
+    assert(strstr(output, "WWSETUP.LOG.Status=not available: source missing"));
+    assert(!strstr(output, "WINWDM-SETUP.LOG"));
     checkText();
 }
 
@@ -645,6 +679,20 @@ static void nativeSources(void)
     assert(strstr(output, "KMDF.Ownership=recorded\r\n"));
     assert(strstr(output, "WDM.Adoption.1.File=STALE.SYS\r\n") && !staleOpens);
     checkText();
+}
+
+/* On NT 3.x Setup's log is WWSETUP.LOG; an earlier release's long name is
+ * read only while that is absent. */
+static void setupLogNames(void)
+{
+    for (noShortLog = 0; noShortLog < 2; ++noShortLog) {
+        reset();
+        sourceMode = 1;
+        assert(saveReport(destination) == 0);
+        assert((strstr(output, "WWSETUP.LOG.") != NULL) == !noShortLog);
+        assert((strstr(output, "WINWDM-SETUP.LOG.") != NULL) == noShortLog);
+    }
+    noShortLog = 0;
 }
 
 static void ntLoaderCopies(void)
@@ -848,6 +896,8 @@ static void boundsAndPublish(void)
     assert(saveReport("C:\\OUT\\NUL.TXT") == 1);
     assert(saveReport("\\\\.\\WDMHOST") == 1);
     assert(saveReport("C:\\OUT\\A.TXT:stream") == 1);
+    /* An input log, the NT 3.x Setup log included, is never the report. */
+    assert(saveReport("C:\\TEMP\\WWSETUP.LOG") == 1 && saveReport("C:\\TEMP\\WINWDM-SETUP.LOG") == 1);
     reset();
     nineX = sourceMode = 1;
     for (i = 0; i < sizeof(fixture) - 1; ++i) fixture[i] = (i & 1) ? '\n' : 'X';
@@ -904,6 +954,109 @@ static void kmdfRoutes(void)
         assert(strstr(output, cases[i].line));
         if (kmdfLedgerView && !kmdfLedgerRecord)
             assert(kmdfLedgerQueries == 2);
+    }
+}
+
+/* Record 0180, section 3.5: on Windows 95, 98 and Me the route is the own one
+ * or off, with no legacy probe, and Microsoft's pair has a line of its own. */
+#define LEGACY_DIR "C:\\WIN\\WINWDM\\WKWDF"
+static void legacyLedgerValue(WkwdfxRegValue *marker, const char *owner, const char *dir)
+{
+    WkwdfxLedger record;
+
+    memset(&record, 0, sizeof(record));
+    record.version = WKWDFX_LEDGER_VERSION;
+    record.owner[0] = record.owner[1] = 1;
+    strcpy(record.dir, dir);
+    assert(WkwdfxWriteLedger(marker, &record, owner));
+}
+
+static size_t legacyJournalValue(unsigned char *out, unsigned long kind, unsigned long state,
+                                 const char *dir, const WkwdfxRegValue *marker)
+{
+    WkwdfxPending p;
+
+    memset(&p, 0, sizeof(p));
+    p.version = WKWDFX_PENDING_VERSION;
+    p.kind = kind;
+    p.state = state;
+    strcpy(p.dir, dir);
+    if (marker) p.before[WKWDFX_MARKER] = p.after[WKWDFX_MARKER] = *marker;
+    assert(WkwdfxPendingValid(&p) && WkwdfxPendingEncode(&p, out));
+    return WkwdfxPendingSize(&p);
+}
+
+/* One 9x report over the given ledger, journal (kind 0: none) and file. */
+static int legacyLine(const WkwdfxRegValue *ledger, unsigned long kind, unsigned long state,
+                      const char *dir, const WkwdfxRegValue *marker, const char *file, const char *line)
+{
+    static unsigned char journal[sizeof(WkwdfxPending)];
+
+    reset();
+    nineX = extended = sourceMode = 1;
+    legacyLedger = ledger;
+    legacyFile = file;
+    if (kind) {
+        legacyJournal = journal;
+        legacyJournalBytes = legacyJournalValue(journal, kind - 1, state, dir, marker);
+    }
+    assert(saveReport(destination) == 0);
+    checkText();
+    assert(!strstr(output, "KMDF.Ownership=recorded") && strstr(output, "KMDF.Route=off\r\n"));
+    return line ? strstr(output, line) != NULL : !strstr(output, "KMDF.Legacy=");
+}
+
+static void kmdfNineX(void)
+{
+    static const char *const routes[] = {"microsoft", NULL, "own"};
+    WkwdfxRegValue ledger, foreign;
+    const unsigned long extract = WKWDFX_PENDING_EXTRACT + 1;
+    unsigned i;
+
+    legacyLedgerValue(&ledger, "", LEGACY_DIR);
+    legacyLedgerValue(&foreign, "WdmKit", LEGACY_DIR);
+    /* The route: microsoft, a missing Route value and a missing key are off,
+     * a Wdf01000 registration notwithstanding; own stays own. */
+    for (i = 0; i < 4; ++i) {
+        reset();
+        nineX = extended = sourceMode = 1;
+        kmdfRegistration = 1;
+        if (i < 3) configuredRoute = routes[i];
+        if (i == 1) activeBuild = "x86-1";
+        assert(saveReport(destination) == 0);
+        assert(strstr(output, i == 2 ? "KMDF.Route=own\r\n" : "KMDF.Route=off\r\n"));
+        assert(!strstr(output, "KMDF.Route=microsoft") && !strstr(output, "KMDF.Status="));
+        /* The registration alone is not Setup's to remove. */
+        assert(strstr(output, "KMDF.Legacy=kept\r\n"));
+    }
+    /* An eligible ledger: removable, and never "recorded" ownership. */
+    assert(legacyLine(&ledger, 0, 0, NULL, NULL, NULL, "KMDF.Legacy=removable\r\n"));
+    /* Beside a matching extraction journal, prepared and committed: removable. */
+    for (i = WKWDFX_PENDING_PREPARED; i <= WKWDFX_PENDING_COMMITTED; ++i)
+        assert(legacyLine(&ledger, extract, i, LEGACY_DIR, &ledger, NULL, "KMDF.Legacy=removable\r\n"));
+    /* Beside a foreign pending journal: not removed. */
+    assert(legacyLine(&ledger, extract, WKWDFX_PENDING_PREPARED, "C:\\WIN\\SYSTEM\\DRIVERS", &ledger,
+                      NULL, "KMDF.Legacy=kept\r\n"));
+    assert(legacyLine(&ledger, WKWDFX_PENDING_INSTALL + 1, WKWDFX_PENDING_PREPARED, LEGACY_DIR, &foreign,
+                      NULL, "KMDF.Legacy=kept\r\n"));
+    /* An eligible prepared extraction alone, and a foreign one alone. */
+    assert(legacyLine(NULL, WKWDFX_PENDING_CAB_61 + 1, WKWDFX_PENDING_PREPARED, LEGACY_DIR, NULL, NULL,
+                      "KMDF.Legacy=extraction\r\n"));
+    assert(legacyLine(NULL, extract, WKWDFX_PENDING_PREPARED, "C:\\WIN\\SYSTEM\\DRIVERS", NULL, NULL,
+                      "KMDF.Legacy=kept\r\n"));
+    /* A ledger of another owner; extracted files with no records. */
+    assert(legacyLine(&foreign, 0, 0, NULL, NULL, NULL, "KMDF.Legacy=kept\r\n"));
+    assert(legacyLine(NULL, 0, 0, NULL, NULL, LEGACY_DIR "\\wdf01000.sys", "KMDF.Legacy=kept\r\n"));
+    /* Nothing of the pair: no line. */
+    assert(legacyLine(NULL, 0, 0, NULL, NULL, NULL, NULL));
+    /* With no kit installed, a registration left behind still has its line. */
+    for (i = 0; i < 2; ++i) {
+        reset();
+        nineX = extended = sourceMode = kitGone = 1;
+        kmdfRegistration = !i;
+        assert(saveReport(destination) == 0);
+        assert((strstr(output, "KMDF.Legacy=kept\r\n") != NULL) == !i);
+        assert(strstr(output, "KMDF.Legacy=") || i);
     }
 }
 
@@ -1041,11 +1194,13 @@ int main(int argc, char **argv)
     assert(argc == 1);
     allMissing();
     nativeSources();
+    setupLogNames();
     ntLoaderCopies();
     nineXSources();
     alternateVxd();
     projections();
     kmdfRoutes();
+    kmdfNineX();
     adoptionImages(0);
     adoptionRoutes();
     savedLogPrivacy();

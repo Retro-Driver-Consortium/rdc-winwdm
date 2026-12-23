@@ -49,6 +49,14 @@ enum { WK_TARGET_QUERY_REMOVE, WK_TARGET_CANCELLED, WK_TARGET_COMPLETE };
 NTSTATUS WkNotifyTarget(PVOID target, ULONG event);
 /* A driver's own event; refused when it is one of the three above. */
 NTSTATUS WkNotifyCustom(PVOID target, PVOID structure);
+/* A change of the hardware profile, told to every registration for them, on
+ * one thread and in the order the events came (design record 0185, section
+ * 4.3). A query's refusal goes to refused, its driver held for the call, and
+ * stops nothing: Windows 95 is not told of it. WK_PROFILE_LOST stands for
+ * events that were lost: what was asked before it is closed as cancelled. */
+enum { WK_PROFILE_QUERY = 1, WK_PROFILE_CHANGED, WK_PROFILE_CANCELLED, WK_PROFILE_LOST };
+typedef VOID (*WK_PROFILE_REFUSED)(PDRIVER_OBJECT driver, NTSTATUS status);
+VOID WkNotifyProfile(ULONG event, WK_PROFILE_REFUSED refused);
 /* WkNotifyCustom's checks of the structure alone, which take no lock: up to
  * DISPATCH_LEVEL on memory that is never paged. */
 NTSTATUS WkNotifyCustomCheck(PVOID structure);

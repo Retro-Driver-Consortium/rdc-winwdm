@@ -8,6 +8,7 @@ advapi32.dll!RegCloseKey
 advapi32.dll!RegCreateKeyExA
 advapi32.dll!RegDeleteKeyA               Setup claims: drops the empty claims key (Windows NT 3.1 on, Windows 95 on)
 advapi32.dll!RegDeleteValueA
+advapi32.dll!RegEnumKeyA                 retire9x: whether a key is left empty (Windows NT 3.1 on, Windows 95 on)
 advapi32.dll!RegEnumValueA               Setup claims: lists the claims (Windows NT 3.1 on, Windows 95 on)
 advapi32.dll!RegFlushKey
 advapi32.dll!RegOpenKeyExA
@@ -22,6 +23,7 @@ kernel32.dll!DeleteFileA
 kernel32.dll!ExitProcess
 kernel32.dll!FindClose
 kernel32.dll!FindFirstFileA
+kernel32.dll!FindNextFileA               retire9x: lists the kit's WKWDF folder (Windows NT 3.1 on, Windows 95 on)
 kernel32.dll!FlushFileBuffers
 kernel32.dll!FreeLibrary
 kernel32.dll!GetCommandLineA

@@ -2,15 +2,15 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-See [KMDF support](kmdf.md) for the other systems. On Windows 98 SE and Me,
-the WKW120 supplement selects a KMDF pair at boot from
+See [KMDF support](kmdf.md) for the other systems. On Windows 98 First Edition, Second Edition and Me,
+the WKW120 supplement selects the kit's KMDF pair at boot from
 `HKLM\System\CurrentControlSet\Control\WkWdf`. `Route` is a `REG_SZ`. The value
-`own` selects the kit's pair. The value `microsoft` or a missing value selects
-the WKWDFX registration when present. The selection applies to the whole
-boot. The kit's pair serves `WkWdf01000` and reports its own service path
-to the framework. The Microsoft pair serves `Wdf01000` through its existing
-`ImagePath`. The bridge refuses and logs an invalid selection or unavailable
-own build.
+`own` selects the kit's pair. With any other value or none, KMDF is off for
+the boot. Microsoft's KMDF files are not used on these systems, so the value
+`microsoft`, which selected them in earlier kits, also turns KMDF off. The
+selection applies to the whole boot. The kit's pair serves `WkWdf01000` and
+reports its own service path to the framework. The bridge refuses and logs
+an invalid selection or unavailable own build.
 
 For the own route, `ActiveBuild` is a `REG_SZ` that names one immutable
 build. Use 1 to 32 ASCII letters, digits, periods, underscores or
@@ -43,8 +43,7 @@ to write its version under `Parameters`. Under
 `HKLM\System\CurrentControlSet\Control\WkWdf\Kmdf\KmdfLibrary\Versions\1`,
 set `Service` to the `REG_SZ` `WkWdf01000`. The own loader also has that
 service as its default if the value is absent. WKW120 opens the image in
-the active build's folder directly. Leave Microsoft's `ImagePath` and
-registration in place when keeping a fallback.
+the active build's folder directly.
 
 Use matching WKW120 VxD and SYS images. The Windows 98-family clients
 that require the WDM 6.00 supply use `WdmApproximate` set to `REG_DWORD`
@@ -79,15 +78,16 @@ during that recovery start or in Safe mode, or remove the device in Device
 Manager before the next restart.
 
 The manual staging contract above is for kit and test builders. On
-Windows 98 SE and Me, Setup's KMDF component, which a first interactive run of `98-me\SETUP.EXE`
-offers ticked and other runs offer unticked (tick it, or give `/KMDF=own`; see [The first window's defaults](install.md#the-first-windows-defaults)), installs the kit's pair,
+Windows 98 First Edition (version 4.10.1998), 98 SE (version 4.10.2222) and Me (version 4.90.3000), Setup's KMDF component, which a first run of `98-me\SETUP.EXE`
+offers unticked and a run over an installed kit offers as installed (tick it, or give `/KMDF=own`; see [The first window's defaults](install.md#the-first-windows-defaults)), installs the kit's pair,
 metadata and selection with the WDM 6.00 supplement (design record
 [0146](../design/0146-setup-own-kmdf-98-cold-payload.md)). The kit's
 `WKW120.VXD` carries the qualified build's metadata in its cold table,
 including the expected size and SHA-256 for each image. The kit's folder
 must be a path of 8.3 names of at most 200 characters; the default
 `<Windows>\WINWDM` is. `Setup /REMOVE-KMDF` and the uninstaller take back
-what Setup placed. Setup does not offer the route on 98 First Edition.
+what Setup placed. Setup does not offer the route on another build of
+Windows 98 or Me, and names the build when `/KMDF=own` is refused there.
 
 Setup flushes and checks the KMDF registration before offering a restart.
 KITCHK warns "KMDF registration missing, re-run Setup" if Setup recorded

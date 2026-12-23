@@ -10,6 +10,7 @@ BOOL WkHostedCreate(HWND w, HINSTANCE instance, int id);
 void WkHostedRefresh(HWND w);
 BOOL WkHostedTimer(HWND w, WPARAM id);
 void WkHostedPlace(int left, int top, int width, int height);
+void WkHostedShow(BOOL visible);
 void WkHostedCommand(WPARAM wp);
 void WkHostedDestroy(HWND w);
 

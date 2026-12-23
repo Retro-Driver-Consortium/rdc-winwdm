@@ -912,8 +912,8 @@ def test_raise():
     dispatch = "    if (!WkSehDispatch(record, context)) return 0;\n"
     esp_check = "        if (c[ESP] < saved[ESP - GS]) WkSehInvalidContext(c[ESP], saved[ESP - GS], context);\n"
     mutations = (
-        ("c[FLAGS] &= 0x003e0fd7;", "(void)c[FLAGS];", "mask flags"),
-        ("0x003e0fd7", "0x001e0fd7", "mask flags"),
+        ("c[FLAGS] &= WK_SEH_FLAGS_MASK;", "(void)c[FLAGS];", "mask flags"),
+        ("c[FLAGS] &= WK_SEH_FLAGS_MASK;", "c[FLAGS] &= 0x001e0fd7;", "mask flags"),
         ("c[FLAGS] &= ~0x00020000U;", "(void)c[FLAGS];", "clear VM"),
         ("if ((c[0] & 0x10001) == 0x10001)", "if (1)", "no bug check"),
         ("if ((c[0] & 0x10002) != 0x10002)", "if (0)", "retain original integer"),

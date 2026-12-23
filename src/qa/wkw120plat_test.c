@@ -636,11 +636,6 @@ long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file, u
     loadList = list;
     loadFlags = flags;
     *module = 1;
-    if (kmdfLogCase) {
-        CHECK(!strcmp(file, "C:\\Kit\\WKWDF\\wdfldr.sys") && flags == 4 && !list);
-        *module = kmdfLogCase == KMDF_LOAD_FAIL ? 0 : 43;
-        return *module ? 0 : -3;
-    }
     if (portClsTest) {
         CHECK(flags == 4 && list == 0);
         static const char *const paths[] = {
@@ -850,7 +845,7 @@ static void WKW120_STDCALL setBootRegistered(const WKW120_REGISTERED *names,
     if (count == WKW120_KMDF_REGISTERED) {
         WKW120_KMDF_BRIDGE *bridge = (WKW120_KMDF_BRIDGE *)names;
         if (kmdfLogCase) bridge->Api = &kmdfLogApi;
-        if (kmdfLogCase == KMDF_REFUSED) bridge->Level |= WKW120_KMDF_OWN_ACCEPTED;
+        if (kmdfLogCase) bridge->Level |= WKW120_KMDF_OWN_ACCEPTED;
         return;
     }
     CHECK(names && count == 1 && level == 0);
@@ -1083,7 +1078,7 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
         *table = 10;
         return 0;
     }
-    if (kmdfLogCase == KMDF_REFUSED && !strcmp(module, "wdfldr.sys")) {
+    if (kmdfLogCase && !strcmp(module, "wdfldr.sys")) {
         CHECK(names == 8 && !strcmp(nameList[4], "WdfVersionBind"));
         kmdfRefusedBind = (KMDF_TEST_BIND)addresses[4];
         *table = 45;
@@ -1160,12 +1155,11 @@ const char *WK_CDECL WkW120ConfigDirectory(void) { return configDir; }
 
 /* A fake registry of two values (0042, sections 4.1 and 4.5), and the log. */
 static long regOpenRc, regQueryRc, regSetRc, regDeleteRc, regFlushRc, markQueryRc;
-static long kmdfPendingRc = 2;
 static long autoSaveRc = 2;
 static unsigned long autoSaveType = 4, autoSaveData, autoSaveBytes = 4;
 static int regOpens, regCloses, regQueries, regSets, regDeletes, regFlushes;
 static int haveApproximate, haveLevels;
-static const char *kmdfFolder, *kitFolder;
+static const char *kitFolder;
 static const char *kmdfRoute, *kmdfBuild, *kmdfSetupRecord;
 static int kmdfKeyMissing, kmdfMissingFlag;
 static long startRefusedRc = 2;
@@ -1174,15 +1168,10 @@ static unsigned startRefusedReads;
 static int kmdfRouteKeyOpen;
 static unsigned char kmdfDigest[2][32];
 static int kmdfBadBuildMetadata;
-static const WkwdfxLedger *kmdfLedger;
-static const char *const imageValues[] = {
-    "KmdfLdrEntryRva", "KmdfLdrImageSize", "KmdfLibEntryRva", "KmdfLibImageSize"
-};
 #define KMDF_TEST_ENTRY 0x4010
 #define KMDF_TEST_IMAGE_SIZE 0x9000
 #define KMDF_TEST_FILE_SIZE KMDF_TEST_IMAGE_SIZE
-static unsigned int imageValuesData[] = { 0xb03e, 0x12000, 0x1100, 0x4000 };
-static int imageValueMissing = -1, imageValueWrongType = -1, imageValueShort = -1;
+static unsigned int kmdfBuildImageSize[2] = { KMDF_TEST_IMAGE_SIZE, KMDF_TEST_IMAGE_SIZE };
 static unsigned long approximateType, approximateData, approximateSize;
 static unsigned long levelsType, levelsData, levelsSize;
 static char logBuf[32768];
@@ -1303,7 +1292,7 @@ long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigne
         for (i = 0; i < 2; ++i) {
             for (j = 0; j < 4; ++j) {
                 unsigned int value = j == 0 ? KMDF_TEST_FILE_SIZE :
-                    j == 2 ? KMDF_TEST_ENTRY + i : KMDF_TEST_IMAGE_SIZE;
+                    j == 2 ? KMDF_TEST_ENTRY + i : kmdfBuildImageSize[i];
                 if (strcmp(name, names[i][j])) continue;
                 if (j == 1 && i == 1 && kmdfBadBuildMetadata) return 2;
                 CHECK(*bytes == (j == 1 ? 32 : 4));
@@ -1333,16 +1322,8 @@ long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigne
         memcpy(data, kmdfSetupRecord, length);
         return 0;
     }
-    if (!strcmp(name, "KmdfPending")) return kmdfPendingRc;
-    if (!strcmp(name, "KmdfFiles") && kmdfLedger) {
-        *type = 3; /* REG_BINARY */
-        if (*bytes < sizeof(*kmdfLedger)) { *bytes = sizeof(*kmdfLedger); return 234; }
-        *bytes = sizeof(*kmdfLedger);
-        memcpy(data, kmdfLedger, *bytes);
-        return 0;
-    }
-    if (!strcmp(name, "KmdfFiles") || !strcmp(name, "InstallLocation")) {
-        const char *path = !strcmp(name, "KmdfFiles") ? kmdfFolder : kitFolder;
+    if (!strcmp(name, "InstallLocation")) {
+        const char *path = kitFolder;
         size_t size;
         if (!path) return 2;
         size = strlen(path) + 1;
@@ -1350,14 +1331,6 @@ long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigne
         if (*bytes < size) { *bytes = size; return 234; }
         *bytes = size;
         memcpy(data, path, size);
-        return 0;
-    }
-    for (i = 0; i < sizeof(imageValues) / sizeof(imageValues[0]); ++i) {
-        if (strcmp(name, imageValues[i])) continue;
-        if ((int)i == imageValueMissing) return 2;
-        *type = (int)i == imageValueWrongType ? 1 : 4;
-        *bytes = (int)i == imageValueShort ? 2 : 4;
-        memcpy(data, &imageValuesData[i], *bytes);
         return 0;
     }
     /* As the VMM's service: *bytes is the buffer's size on the way in; a
@@ -1633,7 +1606,12 @@ static void WK_CDECL startRefused(const WKW120_CM *cm, int enabled)
 #define WkW120KmdfStartRefused startRefused
 #define WkW120VxdRun runDeviceInit
 #define WK_KMDF_COLD_BUILDS { "OTHER", { { 0, { 0 }, { 0, 0 } }, { 0, { 0 }, { 0, 0 } } } },
+/* qa/kmdf_route_alter.py compiles altered copies in its place. */
+#ifdef WKW120_PLAT_SOURCE
+#include WKW120_PLAT_SOURCE
+#else
 #include "../kernel/wkw120vxd_plat.c"
+#endif
 #undef WkW120VxdRun
 #undef WkW120KmdfStartRefused
 #undef WK_KMDF_COLD_BUILDS
@@ -1714,8 +1692,7 @@ static void fresh(const char *dir)
 {
     configDir = dir;
     wkFolderReady = 0; wkFolderOk = 0;
-    kmdfFolder = kitFolder = NULL;
-    kmdfLedger = NULL;
+    kitFolder = NULL;
     loads = loadExs = frees = adds = 0;
     bridgeEnabled = keepTable = haveEntry = 0;
     workingDetector = NULL;
@@ -2007,10 +1984,14 @@ static void markWrittenTests(void)
     CHECK(regSets == 1 && regFlushes == 1 && haveLevels && wkMarkDelete == 1);
     WkW120VxdKernel32();
     CHECK(regDeletes == 1 && regFlushes == 2 && !haveLevels && wkMarkDelete == 0);
-    CHECK(!strcmp(logBuf, "WKW120: KMDF off: KmdfFiles not read\r\n"));
+    CHECK(!strcmp(logBuf, "WKW120: KMDF off: Microsoft's KMDF pair is not used on this system; "
+                          "run Setup to install the kit's own KMDF\r\n"));
 }
 
-/* The warning leaves route selection and the Microsoft fallback intact. */
+/* The warning is kept beside the route's own line: a missing route or key
+ * is off, as Route = microsoft is (record 0180, section 3.2). */
+static const char kmdfMicrosoftOff[] = "WKW120: KMDF off: Microsoft's KMDF pair is not used on this system; "
+    "run Setup to install the kit's own KMDF\r\n";
 static void kmdfRegistrationMissingTests(void)
 {
     const char *savedVersion = versionValue;
@@ -2020,23 +2001,34 @@ static void kmdfRegistrationMissingTests(void)
     kmdfRoute = 0; kmdfBuild = 0; kmdfMissingFlag = 0;
     kmdfSetupRecord = "installed";
     kitFolder = "C:\\Kit";
-    kmdfFolder = "C:\\Kit\\WKWDF";
     kmdfKeyMissing = 1;
-    CHECK(wkKmdfInstalled(1));
+    CHECK(!wkKmdfInstalled(1));
+    CHECK(strstr(logBuf, kmdfMicrosoftOff) != NULL);
     CHECK(strstr(logBuf, "KMDF registration missing") != NULL);
     CHECK(strstr(logBuf, "re-run Setup") != NULL);
     CHECK(kmdfMissingFlag == 1 && regSets == 1 && regFlushes == 1);
 
     regReset();
-    CHECK(wkKmdfInstalled(1));
+    CHECK(!wkKmdfInstalled(1));
     CHECK(strstr(logBuf, "KMDF registration missing") != NULL);
     CHECK(kmdfMissingFlag == 1 && regSets == 0 && regFlushes == 0);
 
     regReset();
     kmdfKeyMissing = 0;
     kmdfMissingFlag = 0;
-    CHECK(wkKmdfInstalled(1));
+    CHECK(!wkKmdfInstalled(1));
+    CHECK(strstr(logBuf, kmdfMicrosoftOff) != NULL);
     CHECK(strstr(logBuf, "KMDF registration missing") != NULL && kmdfMissingFlag == 1);
+
+    /* Route = microsoft is not a missing route: off with its line, and the
+     * diagnostic cleared. */
+    regReset();
+    kmdfRoute = "microsoft";
+    kmdfBuild = "Build1";
+    CHECK(!wkKmdfInstalled(1));
+    CHECK(strstr(logBuf, kmdfMicrosoftOff) != NULL);
+    CHECK(strstr(logBuf, "registration missing") == NULL && kmdfMissingFlag == 0);
+    kmdfRoute = 0; kmdfBuild = 0;
 
     /* An incomplete own registration is distinct from a missing route. */
     regReset();
@@ -2051,15 +2043,56 @@ static void kmdfRegistrationMissingTests(void)
 
     regReset();
     kmdfRoute = 0; kmdfSetupRecord = "pending";
-    CHECK(wkKmdfInstalled(1));
+    CHECK(!wkKmdfInstalled(1));
+    CHECK(strstr(logBuf, kmdfMicrosoftOff) != NULL);
     CHECK(strstr(logBuf, "registration missing") == NULL && kmdfMissingFlag == 0);
 
     regReset();
     kmdfSetupRecord = 0;
-    CHECK(wkKmdfInstalled(1));
+    CHECK(!wkKmdfInstalled(1));
+    CHECK(strstr(logBuf, kmdfMicrosoftOff) != NULL);
     CHECK(strstr(logBuf, "registration missing") == NULL && kmdfMissingFlag == 0);
-    kmdfFolder = kitFolder = 0;
+    kitFolder = 0;
     regReset();
+}
+
+/* The compiled row (OTHER here) serves 98 First Edition as it serves SE and
+ * Me: FE takes the boot gate, and a 4.10 build that is neither keeps the
+ * ordinary path, where OTHER has no registry metadata. */
+static void kmdfColdEditionTests(void)
+{
+    static const struct {
+        const char *Version;
+        unsigned long Vmm;
+        int Cold;
+    } cases[] = {
+        { "4.10.1998", 0x040a, 1 }, { "4.10.2222", 0x040a, 1 }, { "4.90.3000", 0x045a, 1 },
+        { "4.10.1999", 0x040a, 0 }, { "4.10.2183", 0x040a, 0 }, { "4.10.1998", 0x0400, 0 },
+        { NULL, 0x040a, 0 },
+    };
+    const char *savedVersion = versionValue, *savedNative = nativeVersion;
+    unsigned long savedVmm = vmmVersion;
+    unsigned i;
+
+    nativeVersion = NULL;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        regReset();
+        kitFolder = "C:\\Kit";
+        kmdfRoute = "own";
+        kmdfBuild = "OTHER";
+        versionValue = cases[i].Version;
+        vmmVersion = cases[i].Vmm;
+        CHECK(wkKmdfInstalled(1) == cases[i].Cold);
+        CHECK((strstr(logBuf, "KMDF cold Device_Init captured build") != NULL) == cases[i].Cold);
+        CHECK((strstr(logBuf, "invalid active build metadata") != NULL) == !cases[i].Cold);
+    }
+    versionValue = savedVersion;
+    nativeVersion = savedNative;
+    vmmVersion = savedVmm;
+    kmdfRoute = kmdfBuild = NULL;
+    kitFolder = 0;
+    regReset();
+    puts("PASS: the compiled own KMDF row serves 98 FE, SE and Me and no other 4.10 build");
 }
 
 /* A write or a flush that fails ignores the option for that start (0042,
@@ -4419,7 +4452,7 @@ static void platformCriticalExports(void)
 
 static void kmdfImageTests(void)
 {
-    static const char path[] = "C:\\Kit\\WKWDF\\wdfldr.sys";
+    static const char path[] = "C:\\Kit\\KMDF\\B\\wdfldr.sys";
     WKW120_KMDF_IMAGE image = { 0, 0 };
     size_t base = 0xc29c7ac0UL, entry = base + 0xb03e;
     firstPage = base >> 12;
@@ -4428,20 +4461,26 @@ static void kmdfImageTests(void)
     wkKmdfImages[0].Size = 0x12000;
     wkKmdfImages[1].EntryRva = 0x1100;
     wkKmdfImages[1].Size = 0x4000;
+    /* The own route's file layout: here one range over each whole image. */
+    wkKmdfLayouts[0].Layout.Count = wkKmdfLayouts[1].Layout.Count = 1;
+    wkKmdfLayouts[0].Layout.Ranges[0].Rva = wkKmdfLayouts[1].Layout.Ranges[0].Rva = 0;
+    wkKmdfLayouts[0].Layout.Ranges[0].Size = 0x12000;
+    wkKmdfLayouts[1].Layout.Ranges[0].Size = 0x4000;
+    wkKmdfLayouts[0].Valid = wkKmdfLayouts[1].Valid = 1;
     logBuf[0] = 0;
     WkLogClear();
 
     CHECK(wkValidateKmdfImage(0, path, (void *)entry, &image) == 0);
     CHECK(image.EntryRva == 0xb03e && image.Size == 0x12000);
     CHECK(pageQueries == 19 && lastQuery == lastPage && !interruptsMasked);
-    CHECK(!strcmp(logBuf, "WKW120: KMDF image C:\\Kit\\WKWDF\\wdfldr.sys base 0xC29C7AC0 size 0x00012000\r\n"));
+    CHECK(!strcmp(logBuf, "WKW120: KMDF image C:\\Kit\\KMDF\\B\\wdfldr.sys base 0xC29C7AC0 size 0x00012000\r\n"));
     checkRingLine("WKW120: KMDF image wdfldr.sys size 0x00012000\r\n");
 
     pageQueries = 0;
     logBuf[0] = 0;
     WkLogClear();
-    CHECK(wkValidateKmdfImage(1, "C:\\Kit\\WKWDF\\wdf01000.sys", (void *)(base + 0x1100), &image) == 0);
-    CHECK(!strcmp(logBuf, "WKW120: KMDF image C:\\Kit\\WKWDF\\wdf01000.sys base 0xC29C7AC0 size 0x00004000\r\n"));
+    CHECK(wkValidateKmdfImage(1, "C:\\Kit\\KMDF\\B\\wdf01000.sys", (void *)(base + 0x1100), &image) == 0);
+    CHECK(!strcmp(logBuf, "WKW120: KMDF image C:\\Kit\\KMDF\\B\\wdf01000.sys base 0xC29C7AC0 size 0x00004000\r\n"));
     checkRingLine("WKW120: KMDF image wdf01000.sys size 0x00004000\r\n");
     CHECK(image.EntryRva == 0x1100 && image.Size == 0x4000 && pageQueries == 5);
 
@@ -4449,8 +4488,18 @@ static void kmdfImageTests(void)
     absentPage = firstPage + 1;
     CHECK(wkValidateKmdfImage(0, path, (void *)entry, &image) == WKW120_KMDF_BAD_IMAGE);
     CHECK(pageQueries == 2 && !interruptsMasked);
-    CHECK(strstr(logBuf, "WKW120: KMDF invalid mapped image C:\\Kit\\WKWDF\\wdfldr.sys\r\n") != NULL);
+    CHECK(strstr(logBuf, "WKW120: KMDF invalid mapped image C:\\Kit\\KMDF\\B\\wdfldr.sys\r\n") != NULL);
     absentPage = 0;
+
+    /* An image with no layout is not one the own route loaded: refused
+     * before any page is looked at (record 0180, section 3.2). */
+    pageQueries = 0;
+    logBuf[0] = 0;
+    wkKmdfLayouts[0].Valid = 0;
+    CHECK(wkValidateKmdfImage(0, path, (void *)entry, &image) == WKW120_KMDF_BAD_IMAGE);
+    CHECK(pageQueries == 0 && !interruptsMasked);
+    CHECK(strstr(logBuf, "WKW120: KMDF invalid mapped image C:\\Kit\\KMDF\\B\\wdfldr.sys\r\n") != NULL);
+    wkKmdfLayouts[0].Valid = 1;
 
     pageQueries = 0;
     queryFails = 1;
@@ -4480,6 +4529,7 @@ static void kmdfImageTests(void)
     pageQueries = 0;
     CHECK(wkValidateKmdfImage(0, path, (void *)(entry + 1), &image) == WKW120_KMDF_BAD_IMAGE);
     CHECK(pageQueries == 0);
+    wkKmdfLayouts[0].Valid = wkKmdfLayouts[1].Valid = 0;
 }
 
 enum {
@@ -4624,45 +4674,6 @@ static void kmdfOwnMappedPages(unsigned framework, const char *path)
     pageQueries = 0;
 }
 
-static void kmdfLedgerTests(void)
-{
-    WkwdfxLedger ledger;
-    char path[WKW120_KMDF_PATH];
-
-    regReset();
-    memset(&ledger, 0, sizeof(ledger));
-    ledger.version = WKWDFX_LEDGER_VERSION;
-    strcpy(ledger.dir, "C:\\Kit\\WKWDF");
-    kmdfLedger = &ledger;
-    CHECK(wkReadKmdfFolder(1, path) && !strcmp(path, ledger.dir));
-    ledger.version = WKWDFX_LEDGER_VERSION + 1;
-    CHECK(!wkReadKmdfFolder(1, path));
-    ledger.version = WKWDFX_LEDGER_VERSION;
-    memset(ledger.dir, 'X', sizeof(ledger.dir));
-    CHECK(!wkReadKmdfFolder(1, path));
-    kmdfLedger = NULL;
-}
-
-static void kmdfPendingBoot(void)
-{
-    static const long presentOrUnreadable[] = { 0, 234, 5 };
-    unsigned i;
-    int option;
-    fresh("C:\\WINDOWS");
-    regReset();
-    kmdfFolder = "C:\\Kit\\WKWDF";
-    kitFolder = "C:\\Kit";
-    for (i = 0; i < sizeof(presentOrUnreadable) / sizeof(presentOrUnreadable[0]); ++i) {
-        kmdfPendingRc = presentOrUnreadable[i];
-        logBuf[0] = 0;
-        CHECK(wkReadOption(&option) == 0 && option == 0 && regSets == 0);
-        CHECK(!strcmp(logBuf, "WKW120: KMDF off: KmdfPending present or unreadable; run WKWDFX to recover\r\n"));
-    }
-    kmdfPendingRc = 2;
-    CHECK(wkReadOption(&option) == WKW120_KMDF_OPTION && option == 0 && regSets == 1);
-    WkW120VxdKernel32();
-}
-
 static void kmdfStartRefusedCases(void)
 {
     static const struct {
@@ -4767,7 +4778,6 @@ static void kmdfOwnFiles(void)
 
     regReset();
     kitFolder = "C:\\Kit";
-    kmdfFolder = "C:\\Kit\\WKWDF";
     kmdfRoute = "typo";
     kmdfBuild = "Build1";
     CHECK(!wkKmdfInstalled(1));
@@ -4787,7 +4797,7 @@ static void kmdfOwnFiles(void)
     CHECK(wkKmdfInstalled(1) && wkKmdfImages[0].EntryRva == KMDF_TEST_ENTRY &&
           wkKmdfImages[1].EntryRva == KMDF_TEST_ENTRY + 1 &&
           wkKmdfImages[1].Size == KMDF_TEST_IMAGE_SIZE);
-    kmdfRoute = "microsoft"; /* The installed boot route and digest are already copied. */
+    kmdfRoute = "typo"; /* The installed boot route and digest are already copied. */
     memset(kmdfDigest, 0, sizeof(kmdfDigest));
     kmdfVerifyPeldr = 1;
     for (i = 0; i < 2; ++i) {
@@ -4843,8 +4853,16 @@ static void kmdfOwnFiles(void)
         }
     }
     kmdfVerifyPeldr = 0;
+    /* Route = microsoft with the own build's records all present: off with
+     * its line, nothing read (record 0180, section 3.2). */
     r0Reset(NULL, 0);
-    CHECK(wkKmdfInstalled(1) && wkKmdfImages[0].EntryRva == imageValuesData[0] && !r0Calls);
+    kmdfRoute = "microsoft";
+    CHECK(wkKmdfReadRoute(1) == WK_KMDF_ROUTE_OFF);
+    logBuf[0] = 0;
+    CHECK(!wkKmdfInstalled(1) && !r0Calls && strstr(logBuf, kmdfMicrosoftOff) != NULL);
+    CHECK(strstr(logBuf, "own KMDF active build registered") == NULL);
+    kmdfRoute = "MicroSoft";
+    CHECK(!wkKmdfInstalled(1) && !r0Calls);
     kmdfBuild = kmdfRoute = NULL;
     puts("PASS: own KMDF rejects wrong route configuration, wrong size and changed bytes before PELDR");
     fresh("C:\\WINDOWS");
@@ -4857,7 +4875,8 @@ static void kmdfOnlyBindings(void)
     int holds = holdSets, guards = guardSets;
     fresh("C:\\WINDOWS");
     regReset();
-    kmdfFolder = "C:\\Kit\\WKWDF";
+    kmdfRoute = "own";
+    kmdfBuild = "Build1";
     kitFolder = "C:\\Kit";
     wkFreeHooked = 0;
     hookCalls = 0;
@@ -4891,6 +4910,7 @@ static void kmdfOnlyBindings(void)
     wkHoldModule = wkDeleteTable = 0;
     wkKmdfOption = wkGuardLive = wkFreeHooked = 0;
     boundGuard = NULL;
+    kmdfRoute = kmdfBuild = NULL;
 }
 
 /* The KMDF bridge's own frees of wdfldr.sys and wdf01000.sys (record
@@ -4980,8 +5000,10 @@ static void deviceInitConfigurations(void)
                 haveApproximate = 1; approximateType = 4; approximateSize = 4;
                 approximateData = configs[c].Wdm;
             }
+            kmdfRoute = kmdfBuild = NULL;
             if (configs[c].Kmdf) {
-                kmdfFolder = "C:\\Kit\\WKWDF";
+                kmdfRoute = "own";
+                kmdfBuild = "Build1";
                 kitFolder = "C:\\Kit";
             }
             /* The probe's open succeeds and the bridge name, already
@@ -5012,6 +5034,7 @@ static void deviceInitConfigurations(void)
             WkW120VxdKernel32();
         }
     deviceInitTest = 0;
+    kmdfRoute = kmdfBuild = NULL;
     testEntries = xpEntries;
     testEntryCount = sizeof(xpEntries) / sizeof(xpEntries[0]);
     holdExport = guardExport = 0;
@@ -5026,39 +5049,35 @@ static void kmdfOptionTests(void)
     int option = -1;
     fresh("C:\\WINDOWS");
     regReset();
-    kmdfFolder = "C:\\Elsewhere\\WKWDF";
     kitFolder = "C:\\Kit";
+    kmdfBuild = "Build1";
+    /* Route = microsoft with the own build's records present: off, nothing
+     * written (record 0180, section 3.2). */
+    kmdfRoute = "microsoft";
     CHECK(wkReadOption(&option) == 0 && option == 0 && regSets == 0);
-    kmdfFolder = "C:\\Kit\\WKWDF";
-    imageValueMissing = 3;
+    CHECK(strstr(logBuf, kmdfMicrosoftOff) != NULL);
+    kmdfRoute = "own";
+    kmdfBadBuildMetadata = 1;
+    logBuf[0] = 0;
     CHECK(wkReadOption(&option) == 0 && regSets == 0);
-    imageValueMissing = -1;
-    imageValueWrongType = 0;
-    CHECK(wkReadOption(&option) == 0 && regSets == 0);
-    imageValueWrongType = -1;
-    imageValueShort = 2;
-    CHECK(wkReadOption(&option) == 0 && regSets == 0);
-    imageValueShort = -1;
-    imageValuesData[2] = 0;
-    CHECK(wkReadOption(&option) == 0 && regSets == 0);
-    imageValuesData[2] = imageValuesData[3];
-    CHECK(wkReadOption(&option) == 0 && regSets == 0);
-    imageValuesData[2] = 0x1100;
-    imageValuesData[1] = 64UL * 1024 * 1024 + 1;
+    CHECK(strstr(logBuf, "invalid active build metadata") != NULL);
+    kmdfBadBuildMetadata = 0;
+    kmdfBuildImageSize[1] = 64UL * 1024 * 1024 + 1;
     logBuf[0] = 0;
     CHECK(!wkKmdfInstalled(1));
-    CHECK(strstr(logBuf, "image metadata missing or invalid") != NULL);
-    imageValuesData[1] = 0x12000;
-    imageValuesData[3] = 64UL * 1024 * 1024 + 1;
+    CHECK(strstr(logBuf, "invalid active build metadata") != NULL);
+    kmdfBuildImageSize[1] = KMDF_TEST_IMAGE_SIZE;
+    kitFolder = NULL;
     logBuf[0] = 0;
-    CHECK(!wkKmdfInstalled(1));
-    CHECK(strstr(logBuf, "image metadata missing or invalid") != NULL);
-    imageValuesData[3] = 64UL * 1024 * 1024;
+    CHECK(wkReadOption(&option) == 0 && regSets == 0);
+    CHECK(strstr(logBuf, "the active build's folder is unavailable") != NULL);
+    kitFolder = "C:\\Kit";
     CHECK(wkReadOption(&option) == WKW120_KMDF_OPTION && option == 0 && regSets == 1);
     CHECK(wkReadOption(&option) == 0 && option == 0);
     WkW120VxdKernel32();
     CHECK(regDeletes == 1 && !haveLevels);
-    imageValuesData[3] = 0x4000;
+    kmdfRoute = kmdfBuild = NULL;
+    kitFolder = NULL;
 }
 
 static const WKW120_NAME familyNames[] = {
@@ -5315,9 +5334,31 @@ static void coreLineWhole(void)
     checkRingLine(expected);
 }
 
+/* The own loader's map on the first passive call: PELDR answers through
+ * this LoadOwn, the image check is the platform's over a whole-image
+ * layout. */
+static unsigned kmdfLogLoads;
+static long WK_CDECL kmdfLogLoadOwn(int framework, const char *path, unsigned long *module)
+{
+    ++kmdfLogLoads;
+    CHECK(!framework && !strcmp(path, "C:\\Kit\\KMDF\\Build1\\wdfldr.sys"));
+    *module = kmdfLogCase == KMDF_LOAD_FAIL ? 0 : 43;
+    wkKmdfLayouts[0].Layout.Count = 1;
+    wkKmdfLayouts[0].Layout.Ranges[0].Rva = 0;
+    wkKmdfLayouts[0].Layout.Ranges[0].Size = 0x12000;
+    wkKmdfLayouts[0].Valid = *module != 0;
+    return *module ? 0 : WKW120_KMDF_NOT_FOUND;
+}
+
+void wkKmdfTestReset(void);
+
 static void kmdfLogTests(void)
 {
-    static const char path[] = "C:\\Kit\\WKWDF\\wdfldr.sys", basename[] = "wdfldr.sys";
+    static const WKW120_KMDF_LOADER platform = {
+        &wkKmdfLoader, WkW120PeldrGetEntryPoint, wkValidateKmdfImage,
+        wkKmdfNativeRemoveLockRelease, kmdfLogLoadOwn, wkKmdfColdContext
+    };
+    static const char path[] = "C:\\Kit\\KMDF\\Build1\\wdfldr.sys", basename[] = "wdfldr.sys";
     enum { LOAD = 1 << KMDF_LOAD_FAIL, ENTRY = 1 << KMDF_ENTRY_FAIL,
            BAD = 1 << KMDF_IMAGE_FAIL, GOOD = 1 << KMDF_IMAGE_OK };
     static const struct {
@@ -5325,7 +5366,7 @@ static void kmdfLogTests(void)
         unsigned Cases;
     } lines[] = {
         { "PELDR load start", "", "", LOAD | ENTRY | BAD | GOOD },
-        { "PELDR load returned", " -3", " -3", LOAD },
+        { "PELDR load returned", " -1073741772", " -1073741772", LOAD },
         { "PELDR load returned", " 0", " 0", ENTRY | BAD | GOOD },
         { "entry lookup start", "", "", ENTRY | BAD | GOOD },
         { "entry lookup returned", " -1073741701", " -1073741701", ENTRY },
@@ -5343,20 +5384,32 @@ static void kmdfLogTests(void)
     unsigned i;
 
     for (kmdfLogCase = KMDF_LOAD_FAIL; kmdfLogCase <= KMDF_IMAGE_OK; ++kmdfLogCase) {
+        struct {
+            unsigned short Length, MaximumLength;
+            const unsigned short *Buffer;
+        } service = { 0, 0, NULL };
+        void *globals = NULL;
         fresh("C:\\WIN98");
         regReset();
-        kmdfFolder = "C:\\Kit\\WKWDF";
-        kitFolder = "C:\\Kit";
+        wkKmdfTestReset();
         CHECK(wkSystemFolder());
-        CHECK(wkKmdfInstalled(1));
+        CHECK(WkW120KmdfPrepareOwn(&platform, "C:\\Kit\\KMDF\\Build1\\", WkW120DebugPath, 0));
+        wkKmdfImages[0].EntryRva = 0xb03e;
+        wkKmdfImages[0].Size = 0x12000;
+        wkKmdfLayouts[0].Valid = 0;
+        kmdfLogLoads = 0;
+        kmdfRefusedBind = NULL;
         firstPage = 0xc29c7;
         lastPage = 0xc29d9;
         pageQueries = 0;
         absentPage = kmdfLogCase == KMDF_IMAGE_FAIL ? firstPage + 1 : 0;
-        /* The success case maps and validates the image. The absent export
-         * then lets the production rollback release it like the other cases. */
+        /* Publication maps nothing; the first bind maps and checks the
+         * loader. The success case's absent export then lets the
+         * production release free it like the other cases. */
         WkW120KmdfPublish(TEST_SUPPLEMENT, 0, NULL, 0);
-        CHECK(!strcmp(loaded, path));
+        CHECK(kmdfRefusedBind != NULL && !kmdfLogLoads);
+        if (kmdfRefusedBind) CHECK(kmdfRefusedBind(NULL, &service, NULL, &globals) != 0);
+        CHECK(kmdfLogLoads == 1);
         CHECK(pageQueries == (kmdfLogCase == KMDF_IMAGE_OK ? 19u :
                              kmdfLogCase == KMDF_IMAGE_FAIL ? 2u : 0u));
 
@@ -5371,7 +5424,7 @@ static void kmdfLogTests(void)
         CHECK(WkW120VxdControl(&control) == 0 && bytes > 0 && bytes < sizeof(output));
         if (bytes >= sizeof(output)) bytes = 0;
         output[bytes] = 0;
-        CHECK(!strstr(output, "C:\\Kit\\WKWDF") && !strcasestr(output, "C29C7AC0"));
+        CHECK(!strstr(output, "C:\\Kit\\KMDF") && !strcasestr(output, "C29C7AC0"));
         for (i = 0; i < sizeof(lines) / sizeof(lines[0]); ++i) {
             char line[160];
             int present = !!(lines[i].Cases & (1u << kmdfLogCase));
@@ -5393,15 +5446,15 @@ static void kmdfLogTests(void)
     }
     kmdfLogCase = KMDF_INACTIVE;
     absentPage = 0;
+    wkKmdfTestReset();
+    wkKmdfLayouts[0].Valid = 0;
     fresh(NULL);
 }
-
-void wkKmdfTestReset(void);
 
 static void kmdfRefusalLogTests(void)
 {
     static const WKW120_KMDF_LOADER platform = {
-        &wkKmdfLoader, WkW120PeldrGetEntryPoint, wkKmdfImagePath, wkValidateKmdfImage,
+        &wkKmdfLoader, WkW120PeldrGetEntryPoint, wkValidateKmdfImage,
         wkKmdfNativeRemoveLockRelease, wkLoadOwnKmdf, wkKmdfColdContext
     };
     static const char *const paths[] = {
@@ -6589,6 +6642,7 @@ int main(int argc, char **argv)
     markWrittenTests();
     markFailureTests();
     kmdfRegistrationMissingTests();
+    kmdfColdEditionTests();
     testAvsWindowsDirectory();
     testAvsReadDriverImage();
     probeCases();
@@ -6603,9 +6657,7 @@ int main(int argc, char **argv)
     exitLoggingTests();
     coreLineWhole();
     retireTests();
-    kmdfLedgerTests();
     kmdfOptionTests();
-    kmdfPendingBoot();
     kmdfImageTests();
     kmdfImageFileLayoutTests();
     kmdfLogTests();

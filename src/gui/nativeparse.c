@@ -21,7 +21,7 @@ static const KeyRule rules[] = {
     {"WdmKit.Control", "WdmMaxLevel WdmApproximate Status", SNAPSHOT, SUMMARY},
     {"SYSTEM.INI", "WdmMaxLevel WdmApproximate Status", SNAPSHOT, SUMMARY},
     {"WdmKit", "Wdm120Supplement Wdm600Files Status", SNAPSHOT, COMPONENT},
-    {"KMDF", "KitVersion Ownership Route PendingRoute Boot.Decision Boot.Route Status", SNAPSHOT, KMDF},
+    {"KMDF", "KitVersion Ownership Route PendingRoute Boot.Decision Boot.Route Legacy Status", SNAPSHOT, KMDF},
     {"KMDF.Configured", "Framework Status", SNAPSHOT, KMDF},
     {"KMDF.Boot", "Framework Status", SNAPSHOT, KMDF},
     {"KMDF.Configured.Loader", IMAGE, SNAPSHOT, KMDF},
@@ -37,7 +37,8 @@ static const KeyRule rules[] = {
     {"WKW120.Text", RING, EVENTS, LOG},
     {"WINWDM.LOG", RING, EVENTS, LOG},
     {"WINWDM.OLD", RING, EVENTS, LOG},
-    {"WINWDM-SETUP.LOG", "Line.# Count Omitted Status", SNAPSHOT, LOG}
+    {"WINWDM-SETUP.LOG", "Line.# Count Omitted Status", SNAPSHOT, LOG},
+    {"WWSETUP.LOG", "Line.# Count Omitted Status", SNAPSHOT, LOG}
 };
 #undef ADOPT
 #undef RING
@@ -403,14 +404,12 @@ void WkInfoComponents(const WkInfoReport *r, WkInfoSystem system, char *out, siz
     else
         add(&text, "This system runs WDM drivers itself.");
     if (!r) return;
-    if (system != WK_INFO_98FE) {
-        if (equal(valueOf(r, "KMDF", "Route"), "own") || equal(valueOf(r, "KMDF.Configured", "Framework"), "own")) {
-            add(&text, " The own KMDF framework is installed.");
-            optional = 1;
-        } else if (kmdfInstalled(r)) {
-            add(&text, " The KMDF framework is installed.");
-            optional = 1;
-        }
+    if (equal(valueOf(r, "KMDF", "Route"), "own") || equal(valueOf(r, "KMDF.Configured", "Framework"), "own")) {
+        add(&text, " The own KMDF framework is installed.");
+        optional = 1;
+    } else if (kmdfInstalled(r)) {
+        add(&text, " The KMDF framework is installed.");
+        optional = 1;
     }
     if (installed(r, "WdmKit", "Wdm120Supplement")) {
         add(&text, " The WDM 1.20 supplement is installed.");
@@ -548,26 +547,44 @@ static int microsoft(const char *route)
     return equal(route, "microsoft") || equal(route, "Microsoft KMDF built into Windows");
 }
 
+/* Record 0180, section 3.5: Microsoft's pair on Windows 95, 98 and Me is not
+ * used; this line says what Setup does with it. */
+static void legacyKmdf(Output *out, const char *legacy)
+{
+    if (equal(legacy, "removable"))
+        line(out, NULL, "Microsoft's KMDF files from an earlier kit are present and not used. "
+                        "Setup can remove them and reports the result.");
+    else if (equal(legacy, "extraction"))
+        line(out, NULL, "An interrupted extraction of Microsoft's KMDF files is pending. "
+                        "Setup recovers it and reports the result.");
+    else if (equal(legacy, "kept"))
+        line(out, NULL, "Microsoft's KMDF files are present and not used. Setup does not remove them.");
+    else if (legacy)
+        line(out, "KMDF.Legacy", legacy);
+}
+
 static void kmdf(const WkInfoReport *r, WkInfoSystem system, Output *out)
 {
     size_t i;
     int hasMicrosoft = 0, found = 0;
+    /* On Windows 95, 98 and Me Microsoft's pair is never the framework in use
+     * nor Setup's installation. */
+    int nineX = WkInfoNineX(system) || valueOf(r, "KMDF", "Legacy");
     const char *route = valueOf(r, "KMDF", "Boot.Decision");
     if (!route || omitted(route)) route = valueOf(r, "KMDF", "Boot.Route");
     if (!route || omitted(route)) route = valueOf(r, "KMDF", "Route");
     hasMicrosoft = microsoft(route);
-    if (system == WK_INFO_98FE) {
-        line(out, NULL, "KMDF framework (optional) is not offered on Windows 98 First Edition.");
-        return;
-    }
     if (!kmdfInstalled(r) && !equal(route, "own") &&
         !equal(valueOf(r, "KMDF", "Ownership"), "not available: access denied"))
         line(out, NULL, "KMDF framework (optional) was not installed by Setup.");
     for (i = 0; i < r->rowCount; ++i) {
         const Row *row = &r->rows[i];
         if (row->rule->kind != KMDF) continue;
-        if (equal(row->field, "Ownership") && equal(row->value, "recorded"))
-            line(out, "KMDF ownership", "installed by Setup");
+        if (equal(row->source, "KMDF") && equal(row->field, "Legacy"))
+            legacyKmdf(out, row->value);
+        else if (equal(row->field, "Ownership") && equal(row->value, "recorded")) {
+            if (!nineX) line(out, "KMDF ownership", "installed by Setup");
+        }
         else if (equal(row->field, "PendingRoute") && equal(row->value, "own"))
             line(out, "Pending route for the next boot", "own");
         else if (!equal(row->field, "File") || imageLeaf(row->value) || omitted(row->value))
@@ -591,7 +608,7 @@ static void kmdf(const WkInfoReport *r, WkInfoSystem system, Output *out)
         }
     }
     if (!found) line(out, NULL, "None.");
-    if (hasMicrosoft) line(out, NULL, "\r\nMicrosoft's framework is used.");
+    if (hasMicrosoft && !nineX) line(out, NULL, "\r\nMicrosoft's framework is used.");
     for (i = 0; i < r->groupCount; ++i) {
         const Group *g = &r->groups[i];
         const char *file, *framework, *kmdfValue;

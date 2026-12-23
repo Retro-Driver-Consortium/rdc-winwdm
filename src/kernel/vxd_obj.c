@@ -320,6 +320,38 @@ static WK_HANDLE_ENTRY *entryOf(HANDLE handle)
     return &handles[value / 4 - 1];
 }
 
+/* A slot taken before its object is ready (design record 0186, section 4.1):
+ * no lookup, reference or ZwClose sees it until WkHandlePublish fills it,
+ * and WkHandleCancel gives it back. */
+HANDLE WkHandleReserve(VOID)
+{
+    return WkHandleCreateAccess(WK_HANDLE_RESERVED, 0, 0);
+}
+
+VOID WkHandlePublish(HANDLE handle, UCHAR kind, ULONG_PTR value, ACCESS_MASK access)
+{
+    WK_HANDLE_ENTRY *entry = entryOf(handle);
+    ULONG token = WkPlatDisable();
+    if (entry && entry->Kind == WK_HANDLE_RESERVED) {
+        entry->Value = value;
+        entry->GrantedAccess = access;
+        entry->Kind = kind;
+    }
+    WkPlatRestore(token);
+}
+
+VOID WkHandleCancel(HANDLE handle)
+{
+    WK_HANDLE_ENTRY *entry = entryOf(handle);
+    ULONG token = WkPlatDisable();
+    if (entry && entry->Kind == WK_HANDLE_RESERVED) {
+        entry->Kind = 0;
+        entry->Value = 0;
+        entry->GrantedAccess = 0;
+    }
+    WkPlatRestore(token);
+}
+
 /* The handle owns a reference until close removes the entry. Take our
  * reference before restoring interrupts so close cannot take the last one. */
 static NTSTATUS referenceHandle(HANDLE handle, UCHAR kind, ACCESS_MASK access,
@@ -357,7 +389,7 @@ BOOLEAN WkHandleLookup(HANDLE handle, UCHAR kind, ULONG_PTR *value)
 {
     WK_HANDLE_ENTRY *entry = entryOf(handle);
     ULONG token = WkPlatDisable();
-    BOOLEAN found = entry && entry->Kind && (!kind || entry->Kind == kind);
+    BOOLEAN found = entry && entry->Kind && entry->Kind != WK_HANDLE_RESERVED && (!kind || entry->Kind == kind);
     if (found) *value = entry->Value;
     WkPlatRestore(token);
     return found;
@@ -369,7 +401,7 @@ BOOLEAN WkHandleRemove(HANDLE handle, UCHAR *kind, ULONG_PTR *value)
     ULONG token;
     if (!entry) return FALSE;
     token = WkPlatDisable();
-    if (!entry->Kind) {
+    if (!entry->Kind || entry->Kind == WK_HANDLE_RESERVED) {
         WkPlatRestore(token);
         return FALSE;
     }
@@ -1290,7 +1322,12 @@ static VOID NTAPI rtlAssert(PVOID assertion, PVOID file, ULONG line, PCHAR messa
     putNumber(&out, line, 10, FALSE, FALSE, FALSE, ' ', 0);
     put(&out, '\r'); put(&out, '\n');
     text[out.Used] = 0;
-    WkPlatDebugPair(NULL, text);
+    /* The log ring stamps its records with VMM Get_System_Time, which is
+     * not for interrupt time: above DISPATCH_LEVEL (a hosted ISR or a
+     * synchronized routine) the line goes to the debug port only
+     * (record 0178, section 4.1). */
+    if (WkIrql > DISPATCH_LEVEL) WkPlatDebugPort(text);
+    else WkPlatDebugPair(NULL, text);
     out.Used = 0;
     putString(&out, "WINWDM: assertion failed: ", NULL, 0, FALSE, -1, FALSE, 0);
     putString(&out, assertion, NULL, 0, FALSE, -1, FALSE, 0);
@@ -1446,6 +1483,11 @@ static VOID NTAPI keBugCheckEx(ULONG code, ULONG_PTR p1, ULONG_PTR p2, ULONG_PTR
 }
 
 VOID NTAPI WkVxdBugCheck(ULONG code) { keBugCheckEx(code, 0, 0, 0, 0); }
+VOID NTAPI WkVxdBugCheckEx(ULONG code, ULONG_PTR p1, ULONG_PTR p2, ULONG_PTR p3, ULONG_PTR p4);
+VOID NTAPI WkVxdBugCheckEx(ULONG code, ULONG_PTR p1, ULONG_PTR p2, ULONG_PTR p3, ULONG_PTR p4)
+{
+    keBugCheckEx(code, p1, p2, p3, p4);
+}
 
 const CCHAR WkVxdNumberProcessors = 1;
 /* The one processor's bit. */

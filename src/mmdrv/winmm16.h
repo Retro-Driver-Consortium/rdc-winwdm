@@ -33,6 +33,14 @@ typedef struct {
     DWORD Devnode;
 } WK_MIDI_OPEN16;
 
+/* MIXEROPENDESC (Windows 95 DDK, INC16/MMDDK.H). */
+typedef struct {
+    HANDLE Handle;
+    LPVOID Reserved;
+    DWORD Callback, Instance;
+    DWORD Devnode;
+} WK_MIXER_OPEN16;
+
 #define MIDI_IO_COOKED 2
 #define WK_MIDIERR_UNPREPARED (MIDIERR_BASE + 0)
 #define WK_MIDIERR_STILLPLAYING (MIDIERR_BASE + 1)

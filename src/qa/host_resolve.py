@@ -151,6 +151,10 @@ def audit_fallbacks(system, own, own_kernel, kernel):
     flush = os.path.join(HOST, "hwdm600.c")
     if os.path.isfile(flush) and "WhFlushQueuedDpcsRoutine" in open(flush, encoding="ascii").read():
         audit["KeFlushQueuedDpcs"] = "host"
+    single = os.path.join(HOST, "hwdmwdf.c")
+    if os.path.isfile(single) and "WhSingleTargetDpc" in open(single, encoding="ascii").read():
+        # Conditional, as KeFlushQueuedDpcs is: startup gives it with one processor only.
+        audit["KeSetTargetProcessorDpc"] = "host" if system in ("nt31", "nt35") else None
     if system == "nt31":
         audit["ExInterlockedExtendZone"] = "host" if "ExExtendZone" in own else None
         # NT 3.1's own Lite family is the host's (record 0096).
@@ -251,6 +255,7 @@ def resolve(exports, names, approximate=0):
     exact = host_table("WhExactInterlocked")     # before the kernel's on NT 3.1 to 3.51
     exact |= host_table("WhNt3Formats")          # the same
     exact |= host_table("WhNt3IrpOverride")      # the same
+    exact |= host_table("WhNt3PowerOverride")    # record 0185, section 1.3
     # An image that imports _except_handler3 is given the host's whole set of
     # the compiler's handlers, in place of the kernel's (hload.c; design record
     # 0007, section 4a); any other image resolves those names as any other.

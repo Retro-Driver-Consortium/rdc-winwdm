@@ -176,14 +176,14 @@ static void midiRemember(unsigned direction, const MIDI_ENDPOINT *candidate)
 }
 
 /* enumLock covers the complete frozen snapshot, including stale marks. */
-static void midiEnumerate(void)
+static void midiEnumerate(HMODULE *held)
 {
     HKEY list, key;
     DWORD i;
     MIDI_ENDPOINT ep;
     if (midiEnumerated) return;
     midiEnumerated = TRUE;
-    startHost();
+    startHost(held);
     if (RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &list)) return;
     for (i = 0; ; ++i) {
         LONG result;
@@ -234,13 +234,34 @@ static BOOL midiSameEntry(const MIDI_ENDPOINT *ep)
     return same;
 }
 
+/* The frozen snapshot, made when there is none, with enumLock held. The
+ * reference for a thread to start the host is taken before the lock. */
+static HMODULE midiEnter(void)
+{
+    HMODULE held = midiEnumerated ? NULL : holdSelf();
+    EnterCriticalSection(&enumLock);
+    if (!midiEnumerated && !held) {    /* forgotten since it was looked at */
+        LeaveCriticalSection(&enumLock);
+        held = holdSelf();
+        EnterCriticalSection(&enumLock);
+    }
+    midiEnumerate(&held);
+    return held;
+}
+
+static void midiLeave(HMODULE held)
+{
+    LeaveCriticalSection(&enumLock);
+    releaseSelf(held);
+}
+
 static DWORD midiCaps(unsigned capture, UINT id, void *out, DWORD bytes)
 {
     MIDI_ENDPOINT *ep;
     union { MIDIOUTCAPSW Out; MIDIINCAPSW In; } caps;
     DWORD size = capture ? sizeof(caps.In) : sizeof(caps.Out);
-    EnterCriticalSection(&enumLock);
-    midiEnumerate();
+    HMODULE held;
+    held = midiEnter();
     ep = midiEndpoint(capture, id);
     if (ep && out) {
         memset(&caps, 0, sizeof(caps));
@@ -255,7 +276,7 @@ static DWORD midiCaps(unsigned capture, UINT id, void *out, DWORD bytes)
         }
         memcpy(out, &caps, bytes < size ? bytes : size);
     }
-    LeaveCriticalSection(&enumLock);
+    midiLeave(held);
     return !ep ? MMSYSERR_BADDEVICEID : !out ? MMSYSERR_INVALPARAM : MMSYSERR_NOERROR;
 }
 
@@ -691,10 +712,10 @@ static DWORD midiOpen(unsigned capture, UINT id, DWORD_PTR *user, const MIDI_OPE
     MIDI_STREAM *s;
     HANDLE filter = INVALID_HANDLE_VALUE, pin = NULL;
     DWORD status = MMSYSERR_NOTENABLED;
+    HMODULE held;
     if (!capture && (flags & MIDI_IO_COOKED)) return MMSYSERR_NOTSUPPORTED;
     if (!user || !client) return MMSYSERR_INVALPARAM;
-    EnterCriticalSection(&enumLock);
-    midiEnumerate();
+    held = midiEnter();
     ep = midiEndpoint(capture, id);
     if (!ep) status = MMSYSERR_BADDEVICEID;
     else if (!ep->Stale) {
@@ -711,7 +732,7 @@ static DWORD midiOpen(unsigned capture, UINT id, DWORD_PTR *user, const MIDI_OPE
             else status = midiCreatePin(filter, ep->Pin, &pin);
         }
     }
-    LeaveCriticalSection(&enumLock);
+    midiLeave(held);
     if (!pin) {
         if (filter != INVALID_HANDLE_VALUE) CloseHandle(filter);
         return status;
@@ -730,7 +751,9 @@ static DWORD midiOpen(unsigned capture, UINT id, DWORD_PTR *user, const MIDI_OPE
     s->Changed = CreateEvent(NULL, FALSE, FALSE, NULL);
     if (!s->Io.hEvent || !s->Wake || !s->Changed) status = MMSYSERR_NOMEM;
     else if (capture || midiRun(s)) {
-        s->Thread = CreateThread(NULL, 0, midiWorker, s, 0, &s->ThreadId);
+        held = holdSelf();
+        s->Thread = ownThread(&held, midiWorker, s, &s->ThreadId);
+        releaseSelf(held);
         if (s->Thread) {
             *user = (DWORD_PTR)s;
             midiCallback(s, capture ? MIM_OPEN : MOM_OPEN, 0, 0);
@@ -820,11 +843,9 @@ static DWORD midiCommand(MIDI_STREAM *s, unsigned command)
 
 static DWORD midiNumDevices(unsigned capture)
 {
-    DWORD n;
-    EnterCriticalSection(&enumLock);
-    midiEnumerate();
-    n = midiCount[capture];
-    LeaveCriticalSection(&enumLock);
+    HMODULE held = midiEnter();
+    DWORD n = midiCount[capture];
+    midiLeave(held);
     return n;
 }
 

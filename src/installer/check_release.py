@@ -56,7 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kmdf98 import setup_pins as kmdf98_setup_pins
 from mkdetect import SECTION_ALIGNMENT, image as detector_image
 from route0150 import SETUP_LEVELS
-from check_upgrade import load_baseline, main as check_upgrade
+from check_upgrade import RELEASES, load_baseline, main as check_upgrade
 from package_own_kmdf import checked_manifest, package
 
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -104,6 +104,18 @@ def stub(edition, name, subsystem=None):
         subsystem = 1 if name.upper().endswith(".SYS") else 2
     data[opt + 68:opt + 70] = struct.pack("<H", subsystem)
     return bytes(data)
+
+
+KMDF_WIZARD_MARK = b"WKKMDFSHA1"
+
+
+def kmdf_wizard_table(build, payload):
+    """What build_gui.py compiles into the NT 3.x SETUP.EXE and UNINST.EXE:
+    the mark and the SHA-256 of WKWDFX.EXE and OWN.MET, and in UNINST.EXE
+    (PAYLOAD) the two files as resources."""
+    files = [Path(build, name).read_bytes() for name in (KMDF_HELPER, "kmdf/x86/OWN.MET")]
+    table = KMDF_WIZARD_MARK + b"".join(hashlib.sha256(data).digest() for data in files)
+    return table + (b"".join(files) if payload else b"")
 
 
 def build_tree(root, leave_out=None, with_win3=False):
@@ -159,7 +171,10 @@ def build_tree(root, leave_out=None, with_win3=False):
         names = ["SETUP.EXE", "INFO.EXE", "UNINST.EXE", driver]
         names += [stem + os.path.splitext(driver)[1] for stem in ("W100", "W105", "W110", "W120", "W130")]
         for name in names:
-            put(edition + "/" + name, stub(edition, name) + name.encode("ascii"))
+            data = stub(edition, name) + name.encode("ascii")
+            if edition == "NT3" and name in ("SETUP.EXE", "UNINST.EXE"):
+                data += kmdf_wizard_table(build, name == "UNINST.EXE")
+            put(edition + "/" + name, data)
     cng = stub("NT3", "RDCCNG.SYS", 1)
     cng_id = ("%d:%s" % (len(cng), hashlib.sha256(cng).hexdigest().upper())).encode("ascii")
     put("RDCCNG.SYS", cng)
@@ -193,6 +208,8 @@ def build_tree(root, leave_out=None, with_win3=False):
     put("KMDF98/WDFLDR.SYS", loader)
     put("KMDF98/WDF01000.SYS", library)
     put("KMDF98/KMDF98.NSH", kmdf98["nsh_text"](ident, pair, vxd).encode("ascii"))
+    # The Windows 95 payload's values (design record 0123, section 5).
+    put("KMDF95/KMDF95.NSH", kmdf98["payload95"](Path(build))[1]["KMDF95.NSH"])
     # Supply a distinct synthetic input for each assignment that the fixture
     # does not already model. The amd64 pair and services are added by callers.
     for name, row in fixture_payload_table(build).items():
@@ -249,7 +266,7 @@ def fixture_setup(build, folder):
         path = path.with_name(path.name.replace("*", "-test"))
         if not path.is_file():
             continue
-        if name == "../build/KMDF98/KMDF98.NSH":
+        if name in ("../build/KMDF98/KMDF98.NSH", "../build/KMDF95/KMDF95.NSH"):
             header.extend(sorted(kmdf98_setup_pins(path.read_text(encoding="ascii"))))
         if path.suffix.upper() in (".ICO", ".BMP", ".NSH"):
             continue
@@ -336,6 +353,74 @@ RELEASE_ALTERATIONS = (
        NOT_RUN + f"release.py: {member} does not match the built KMDF payload; run make package")
       for member, relative in {**KMDF, **KMDF_SERVICES}.items()],
 )
+
+def check_require_kmdf():
+    """build_gui.py --require-kmdf refuses a build without the helper or
+    OWN.MET before it compiles anything; the planted build lacks each."""
+    for absent in (KMDF_HELPER, "kmdf/x86/OWN.MET"):
+        with tempfile.TemporaryDirectory() as root:
+            build = Path(root, "build")
+            for name in (KMDF_HELPER, "kmdf/x86/OWN.MET"):
+                if name != absent:
+                    Path(build, name).parent.mkdir(parents=True, exist_ok=True)
+                    Path(build, name).write_bytes(b"fake")
+            build.mkdir(exist_ok=True)
+            result = subprocess.run([sys.executable, "-I", "-B", os.path.join(SRC, "installer", "build_gui.py"),
+                                     "--out", str(build), "--nt3-only", "--require-kmdf"],
+                                    capture_output=True, text=True, env=dict(os.environ, WATCOM=root),
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            missing = str(Path(build, absent).resolve())
+            check(result.returncode != 0 and "--require-kmdf: not built: " + missing in result.stderr
+                  and not Path(build, "NT3").exists(),
+                  "build_gui.py --require-kmdf refuses a build without %s: %s" % (absent, result.stderr.strip()))
+
+
+def check_kmdf_wizard_table():
+    """check_media.py holds the NT 3.x SETUP.EXE and UNINST.EXE to the helper
+    and OWN.MET the kit ships (design record 0101): each altered build is
+    refused with its diagnostic."""
+    setup = "nt3-4/SETUP.EXE does not carry the SHA-256 of nt3-4/kmdf/WKWDFX.EXE and OWN.MET"
+    uninst = "nt3-4/UNINST.EXE does not carry the SHA-256 of nt3-4/kmdf/WKWDFX.EXE and OWN.MET"
+    carried = "nt3-4/UNINST.EXE does not carry nt3-4/kmdf/WKWDFX.EXE and OWN.MET"
+
+    def other_helper(build):
+        path = build / KMDF_HELPER
+        path.write_bytes(path.read_bytes() + b"other")
+
+    def other_metadata(build):
+        path = build / "kmdf/x86/OWN.MET"
+        path.write_bytes(path.read_bytes() + b"other")
+
+    def table_of(build, leaf, payload):
+        path = build / "NT3" / leaf
+        data = path.read_bytes()
+        table = kmdf_wizard_table(build, payload)
+        return path, data, table
+
+    def setup_without(build):
+        path, data, table = table_of(build, "SETUP.EXE", False)
+        path.write_bytes(data.replace(table, bytes(len(table))))
+
+    def uninst_other_table(build):
+        path, data, table = table_of(build, "UNINST.EXE", False)
+        path.write_bytes(data.replace(table, table[:-1] + bytes((table[-1] ^ 1,))))
+
+    def uninst_without_payload(build):
+        path, data, table = table_of(build, "UNINST.EXE", True)
+        path.write_bytes(data.replace(table, kmdf_wizard_table(build, False)))
+
+    for label, alter, expected in (("helper of other bytes", other_helper, setup),
+                                   ("OWN.MET of other bytes", other_metadata, setup),
+                                   ("SETUP.EXE without the table", setup_without, setup),
+                                   ("UNINST.EXE with another table", uninst_other_table, uninst),
+                                   ("UNINST.EXE without the files", uninst_without_payload, carried)):
+        with tempfile.TemporaryDirectory() as root:
+            src = build_tree(root)
+            alter(Path(src, "build"))
+            code, out = run(os.path.join(src, "qa", "check_media.py"), "--no-amd64")
+            check(code == 1 and out.strip() == expected,
+                  "check_media.py refuses a kit whose %s: %s" % (label, out.strip()))
+
 
 def refused_for(problems, expected):
     """Require the expected staging or release diagnostic for the mutation."""
@@ -506,6 +591,13 @@ def wiring_problems(texts, cloud):
     if not any('folder=$${level%:*}; define=$${level#*:}' in line
                and '-DKIT_FOLDER_LEVEL=$$define' in line for line in package_recipe):
         problems.append("package does not pass each folder and level to makensis")
+    # The NT3 wizard's KMDF table is built from the OWN.MET the package writes.
+    gui = [i for i, line in enumerate(package_recipe) if "installer/build_gui.py" in line]
+    own = [i for i, line in enumerate(package_recipe) if "installer/package_own_kmdf.py" in line]
+    if not gui or not own or min(gui) < min(own):
+        problems.append("package does not build the NT3 wizard after package_own_kmdf.py")
+    if any("--require-kmdf" not in package_recipe[i] for i in gui):
+        problems.append("package does not build the NT3 wizard with --require-kmdf")
     if not any("installer/check_upgrade.py $(PACKAGE_NO_AMD64)" in line for line in package_recipe):
         problems.append("package does not run the upgrade payload check")
     for name in QA_ONLY:
@@ -518,6 +610,14 @@ def wiring_problems(texts, cloud):
 # that break one link of the chain, each with the problem it must be
 # refused for.
 WIRING_ALTERATIONS = (
+    ("package building the wizard before OWN.MET", "make",
+     "\tpython3 installer/stage_kmdf.py --verify\n",
+     "\tpython3 installer/build_gui.py --nt3-only --require-kmdf $(PACKAGE_NO_AMD64)\n"
+     "\tpython3 installer/stage_kmdf.py --verify\n",
+     "package does not build the NT3 wizard after package_own_kmdf.py"),
+    ("package building the wizard without --require-kmdf", "make",
+     "build_gui.py --nt3-only --require-kmdf $(PACKAGE_NO_AMD64)", "build_gui.py --nt3-only $(PACKAGE_NO_AMD64)",
+     "package does not build the NT3 wizard with --require-kmdf"),
     ("package without INFCONV.EXE", "make", "package: build/INFCONV.EXE build/INFCONVC.EXE\n",
      "package: build/INFCONVC.EXE\n", "the package target does not depend on build/INFCONV.EXE"),
     ("imports-package without the converter's audit", "make", "imports-package: imports-infconv\n", "",
@@ -669,9 +769,9 @@ def check_gui_versions():
 
 
 def selftest():
-    _, _, upgrade_problems = load_baseline()
-    for problem in upgrade_problems:
-        check(False, "public upgrade table: " + problem)
+    for released in RELEASES:
+        for problem in load_baseline(released)[2]:
+            check(False, "public upgrade table: " + problem)
     check_gui_versions()
     version = open(os.path.join(SRC, "installer", "kit_version.nsh")).read().split('KIT_VERSION "')[1].split('"')[0]
     kit = "rdc-winwdm-" + version
@@ -688,6 +788,8 @@ def selftest():
         src = build_tree(root)
         for problem in release_problems(root, src, kit, "converter-kmdf"):
             check(False, problem)
+    check_kmdf_wizard_table()
+    check_require_kmdf()
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root)
         build = Path(src, "build")
@@ -702,6 +804,13 @@ def selftest():
                 check("range disagrees" in str(exc), "owner range is rejected for its declared bounds")
             else:
                 check(False, "out-of-range or mismatched owner range is accepted")
+        # The x86 build folder keeps an 8.3 name: x86-1 to x86-9999 only.
+        try:
+            package(build, "x86", 10000, 1, 10000)
+        except ValueError as exc:
+            check("8.3" in str(exc), "an x86 build sequence above 9999 is refused for its 8.3 folder name")
+        else:
+            check(False, "an x86 build sequence above 9999 is accepted")
         data = package(build, "x86", 2, 1, 2)["OWN.MET"]
         kit_manifest.write_bytes(data)
         check(checked_manifest(build, "x86", 2, 1, 2)["OWN.MET"] == data,
@@ -905,6 +1014,18 @@ def selftest():
         Path(src, "build", "KMDF98", "WDFLDR.SYS").write_bytes(b"other loader")
         code, log = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
         check(code == 1 and "own KMDF for 98 SE and Me" in log, "release refuses a stale 98 loader: " + log.strip())
+    # A missing or stale Windows 95 payload stops the release (record 0123).
+    with tempfile.TemporaryDirectory() as root:
+        src = build_tree(root, leave_out="KMDF95/KMDF95.NSH")
+        code, log = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
+        check(code == 1 and "KMDF95.NSH" in log, "release requires KMDF95.NSH: " + log.strip())
+    with tempfile.TemporaryDirectory() as root:
+        src = build_tree(root)
+        nsh = Path(src, "build", "KMDF95", "KMDF95.NSH")
+        nsh.write_text(nsh.read_text(encoding="ascii").replace("KMDF95_LIB_SIZE ", "KMDF95_LIB_SIZE 1"),
+                       encoding="ascii")
+        code, log = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
+        check(code == 1 and "own KMDF for Windows 95" in log, "release refuses a stale 95 payload: " + log.strip())
     route = runpy.run_path(os.path.join(SRC, "installer", "route0150.py"))
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root)

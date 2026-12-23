@@ -122,7 +122,7 @@ A record carries no date, copies no code of another project, names no review too
 | [0113](0113-nt-only-ndis-miniports-on-98.md) | NT-only NDIS 5 miniports on Windows 98 Second Edition and Me: hosted by WKNDIS.SYS behind an NDIS 5 translator | replaced by 0172 | - |
 | [0114](0114-wpa-window-icons.md) | The icons of the Wireless networks window and the tray icon by state | replaced by 0172 | 6.9, 6.9-R |
 | [0115](0115-native-wifi-through-the-ndis-6-layer.md) | Native 802.11 miniports through the NDIS 6 layer: the NDIS 5.1 802.11 face | replaced by 0172 | 6.23, 6.23-R |
-| [0116](0116-kernel-cng-stand-in.md) | Kernel-mode CNG for Windows 7 drivers: the BCrypt names, served by RDCCNG.SYS | proposed | 6.24, 6.24-R |
+| [0116](0116-kernel-cng-stand-in.md) | Kernel-mode CNG for Windows 7 drivers: the BCrypt names, served by RDCCNG.SYS | agreed under the maintainers' blanket decision, an independent review agreeing | 6.24, 6.24-R |
 | [0117](0117-ndis-620-setup-choice.md) | NDIS 6.20 as a choice of Setup: route A placed and recorded, route C staged | replaced by 0172 | 6.25, 6.25-R |
 | [0118](0118-pci-ndis6-miniports-route-c.md) | PCI NDIS 6 miniports on route C (XP and 2000) | replaced by 0172 | see the record |
 | [0119](0119-ndis6-route-b-98-family.md) | NDIS 6.20 miniports on Windows 98 Second Edition, Me and 98 first edition: route B in the 98 family's own driver world | replaced by 0172 | 6.27, 6.27-R |
@@ -171,4 +171,19 @@ A record carries no date, copies no code of another project, names no review too
 | [0174](0174-w95-pci-functions-behind-bridges.md) | Windows 95: hosted drivers of PCI functions behind a bridge | agreed under the maintainers' blanket decision, an independent review agreeing; host-tested and read on QEMU (issue 0032) | - |
 | [0175](0175-kmdf-starts-refused-before-ifsmgr-98.md) | Windows 98 Second Edition and Me: a KMDF driver refused before IFSMgr is ready is started at Init_Complete | agreed as revised (independent reviews of the design and its implementation, their findings written in); implemented on `wt/kmdffix` | - |
 | [0176](0176-child-properties-after-publication.md) | Refresh child properties after CONFIGMG publication, with one Setup_DevNode retry | agreed | - |
-| [0177](0177-upgrade-in-place.md) | Setup installs over the previous public kit in place, 1.6 over 1.5 | agreed | - |
+| [0177](0177-upgrade-in-place.md) | Setup installs over the previous public kit in place, 1.7 over 1.5 and 1.6 | agreed | - |
+| [0178](0178-wdmhda-below-98.md) | An unchanged HD Audio PortCls driver below Windows 98: WDMHDA on Windows 95 and NT 3.1 to 4.0 | agreed | 7.23 |
+| [0179](0179-own-kmdf-98-first-edition.md) | The own KMDF route on Windows 98 First Edition | agreed under the maintainers' blanket decision, an independent review agreeing | - |
+| [0180](0180-microsoft-kmdf-pair-ends-on-9x.md) | Microsoft's KMDF pair is no longer used on Windows 95, 98 and Me | agreed under the maintainers' blanket decision | see the record |
+| [0181](0181-software-mixer-and-volume-control.md) | A software mixer and a mixer driver for hosted WinMM on Windows 95 and NT 3.1 to 4.0 | proposed | - |
+| [0183](0183-floating-point-and-timer-resolution-nt3.md) | NT 3.1 to 3.51: the floating-point state saved under the kernel's lazy switching; the timer resolution set on NT 3.5 to 4.0 | agreed under the maintainers' blanket decision, an independent review agreeing | - |
+| [0184](0184-floating-point-and-timer-resolution-95.md) | Windows 95: the floating-point state at DISPATCH_LEVEL; the timer resolution through VTD | agreed under the maintainers' blanket decision, an independent review agreeing | 1.20 |
+| [0185](0185-wdm-robustness-gaps.md) | Five robustness gaps of the WDM 1.0 surface: idle detection, object types and raises on NT 3.x, hardware profile notifications and physical views on Windows 95 | agreed under the maintainers' blanket decision, an independent review agreeing | 1.22 |
+| [0186](0186-windows-95-file-open-options.md) | Windows 95: the file-open options of a file of the system's | agreed under the maintainers' blanket decision, an independent review agreeing | - |
+| [0187](0187-windows-95-paging-names-served.md) | Windows 95: the image paging names served | agreed under the maintainers' blanket decision, an independent review agreeing | - |
+| [0188](0188-host-addreg-noclobber-and-driver-key-query.md) | NT 3.1 to 4.0: the values an INF marks no-clobber kept across the host's replay, and a request for a node's driver key | agreed under the maintainers' blanket decision, an independent review agreeing | 4.11, 4.12 |
+| [0189](0189-nt-driver-key-name.md) | NT 3.1 to 4.0: `DevicePropertyDriverKeyName` of a PCI function is the key its values are kept under | agreed | 4.10 |
+| [0190](0190-host-before-keyboard-and-pointer-classes.md) | NT 3.1 to 4.0: the driver host started before the keyboard and pointer class drivers wherever the kit is set up | agreed under the maintainers' blanket decision, an independent review agreeing | 4.13 |
+| [0191](0191-exact-thread-waits-98-evidence.md) | What exact system-thread waits on Windows 98 First Edition, Second Edition and Me still need | proposed | 1.16 |
+| [0192](0192-wdm-600-names-in-use-nt.md) | WDM 6.00 names that drivers use, exact on NT 3.1 to 4.0 | agreed under the maintainers' blanket decision, an independent review agreeing | 1.10 |
+| [0194](0194-last-four-wdm-names-in-use-nt.md) | The last four WDM names in use, exact on NT 3.1 to 4.0 | agreed under the maintainers' blanket decision, an independent review agreeing | 1.10 |

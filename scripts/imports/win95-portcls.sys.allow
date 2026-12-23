@@ -84,3 +84,4 @@ ntoskrnl.exe!_allmul
 ntoskrnl.exe!_allshl
 ntoskrnl.exe!_aulldiv
 ntoskrnl.exe!_aullrem
+ntoskrnl.exe!_except_handler3   The adapter gives its admission back in a __finally (pcadapter.c).

@@ -46,7 +46,7 @@ def audit_level_payloads(nsis, table, build, setups):
                 continue
             path = build / name
             suffix = path.suffix.upper()
-            if name == "../build/KMDF98/KMDF98.NSH":
+            if name in ("../build/KMDF98/KMDF98.NSH", "../build/KMDF95/KMDF95.NSH"):
                 cold_pins = kmdf98["setup_pins"](path.read_text(encoding="ascii"))
                 if not cold_pins <= pins:
                     raise ValueError(f"{member} lacks the current {name} identities")
@@ -234,6 +234,11 @@ try:
     kmdf98["check_staged"](build)
 except (OSError, ValueError, KeyError, TypeError) as error:
     sys.exit("release.py: own KMDF for 98 SE and Me: %s; run make package" % error)
+
+try:
+    kmdf98["check_staged95"](build)
+except (OSError, ValueError, KeyError, TypeError) as error:
+    sys.exit("release.py: own KMDF for Windows 95: %s; run make package" % error)
 
 try:
     audit_level_payloads(nsis, table, build, parent_payloads)

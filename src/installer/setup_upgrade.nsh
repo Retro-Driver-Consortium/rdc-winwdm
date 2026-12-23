@@ -8,6 +8,8 @@ Var UpgradeLive
 Var UpgradeStage
 Var UpgradeHeld
 Var UpgradeWitness
+; 1 when UpgradePublishFile put a new file in place; the caller clears it.
+Var UpgradeReplaced
 
 ; Test stops exit without running Setup's cleanup.
 !ifdef UPGRADE_TEST_STOP
@@ -19,14 +21,15 @@ Var UpgradeWitness
     ${If} $UpgradeTestStop == "${n}"
       ${If} $UpgradeTestFile == ""
       ${OrIf} $UpgradeLive == "$INSTDIR\$UpgradeTestFile"
+      ${OrIf} $UpgradeLive == "$EXEDIR\$UpgradeTestFile"
         System::Call 'kernel32::ExitProcess(i 9)'
       ${EndIf}
     ${EndIf}
   !macroend
   !macro UpgradeFault name failure
     ${If} $UpgradeTestFault == "${name}"
-    ${AndIf} $UpgradeLive == "$INSTDIR\$UpgradeTestFile"
-      Goto ${failure}
+      StrCmp $UpgradeLive "$INSTDIR\$UpgradeTestFile" ${failure}
+      StrCmp $UpgradeLive "$EXEDIR\$UpgradeTestFile" ${failure}
     ${EndIf}
   !macroend
   !define UpgradeMoveIsNT '$UpgradeTest9x != 1'
@@ -173,6 +176,7 @@ Function UpgradePublishFile
   Rename "$UpgradeStage" "$UpgradeLive"
   IfErrors restore
   replaced:
+  StrCpy $UpgradeReplaced 1
   !insertmacro UpgradePoint 6
   Push "Setup: replaced $UpgradeLive."
   Call AppendSetupLog
@@ -256,6 +260,8 @@ Function PreflightUpgrade
   !insertmacro UpgradeCheckWritable "$INSTDIR\INFCONVC.EXE"
   !insertmacro UpgradeCheckWritable "$INSTDIR\HOSTCTL.EXE"
   !insertmacro UpgradeCheckWritable "$INSTDIR\HOST\HOSTCTL.EXE"
+  !insertmacro UpgradeCheckWritable "$INSTDIR\HOST\WAVETEST.EXE"
+  !insertmacro UpgradeCheckWritable "$INSTDIR\NTSVC.EXE"
   StrCpy $0 "$INSTDIR"
   Call UpgradeCheckSpace
   IfErrors no_space
@@ -314,12 +320,28 @@ Function UpgradeCheckRenameQueue
     IntOp $R7 $R7 + 1
     ${WordFind} "$0" "=" "+1" $1
     ${WordFind} "$0" "=" "+2" $5
+    ; A staged class driver on its way to a name of the kit is this upgrade's
+    ; own line, from a run that was cut (UpgradeQueueFile goes on from it).
+    StrCpy $2 $5 "" -4
+    StrCmp $2 ".N16" 0 ini_other
+      StrCpy $0 $5
+      Push $1
+      Call UpgradeQueuedPath
+      Pop $1
+      IfErrors 0 ini_other
+      StrCpy $0 $1
+      Push $1
+      Call UpgradeQueuedPath
+      Pop $1
+      IfErrors ini_counted
+    ini_other:
     StrCpy $0 $1
     Call UpgradeQueuedPath
     IfErrors free_failed
     StrCpy $0 $5
     Call UpgradeQueuedPath
     IfErrors free_failed
+    ini_counted:
     IntOp $7 $7 + $R7
     IntOp $R8 $R8 + $R7
     Goto next_ini
@@ -452,4 +474,550 @@ FunctionEnd
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\INFO"
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\WINWDM"
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\WINWDMB"
+  !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\NTSVC"
+  !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\PORTCLS"
+  !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\STREAM"
+  !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\KS"
 !macroend
+
+; Before the HOST folder itself, and on NT 4.0 the staged names of the two
+; files the kit has in the system's folder (RefreshSystemDriver).
+!macro RemoveHostStages switches
+  !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\HOST\WDMHOST"
+  !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\HOST\STREAM"
+  !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\HOST\WAVETEST"
+  !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\HOST\WDMWAVE"
+  ${If} ${IsWinNT4}
+    !insertmacro RemoveUpgradePair "${switches}" "${UPGRADE_SYSTEM}\drivers\RDCWDMH"
+    !insertmacro RemoveUpgradePair "${switches}" "${UPGRADE_SYSTEM}\drivers\RDCSTRM"
+    ; Never the file the service names, or may name when it cannot be read.
+    ReadRegStr $0 ${UPGRADE_HROOT} "${HOSTKEY}" "ImagePath"
+    ${If} $0 == ""
+      ClearErrors
+      ReadRegDWORD $0 ${UPGRADE_HROOT} "${HOSTKEY}" "Start"
+    ${EndIf}
+    StrCmp $0 "${HOST_BOOT_IMAGE}" +2
+    StrCmp $0 "${HOST_IMAGE}" 0 host_side_named
+    ${If} ${FileExists} "${HOST_SIDE_FILE}"
+      ; The disk may still name it when the flush of the name failed.
+      ClearErrors
+      WriteRegExpandStr ${UPGRADE_HROOT} "${HOSTKEY}" "ImagePath" $0
+      IfErrors host_side_kept
+      !insertmacro FlushSetupKey "${HOSTKEY}" host_side_kept
+      StrCpy $0 ""
+    ${EndIf}
+    host_side_named:
+    ${If} $0 == ""
+      Delete ${switches} "${HOST_SIDE_FILE}"
+    ${EndIf}
+    host_side_kept:
+    ClearErrors
+  ${EndIf}
+!macroend
+
+; WDMHOST with Start 0 is loaded before Windows can repair anything: on FAT a
+; power cut in the move of its file could leave a system that does not start
+; (record 0177, section 6.3). While the file is replaced the service names a
+; second whole copy, RDCWDMH.SYS, which goes when the name is back on the disk.
+!ifndef UPGRADE_HROOT
+  !define UPGRADE_HROOT HKLM
+!endif
+; HOSTCTL writes the first name. NT does not find a boot driver by it: a
+; service with Start 0 that Windows starts through has the second (record 0190,
+; section 9), and the copy is named in that form.
+!define HOST_IMAGE "\SystemRoot\System32\drivers\WDMHOST.SYS"
+!define HOST_BOOT_IMAGE "System32\drivers\WDMHOST.SYS"
+!define HOST_SIDE_IMAGE "System32\drivers\RDCWDMH.SYS"
+!define HOST_SIDE_FILE "${UPGRADE_SYSTEM}\drivers\RDCWDMH.SYS"
+
+; $0: the file the service names, HOST_IMAGE for each name of the kit's own.
+Function HostServiceImage
+  ReadRegStr $0 ${UPGRADE_HROOT} "${HOSTKEY}" "ImagePath"
+  StrCmp $0 "${HOST_SIDE_IMAGE}" +2
+  StrCmp $0 "${HOST_BOOT_IMAGE}" 0 +2
+    StrCpy $0 "${HOST_IMAGE}"
+  ClearErrors
+FunctionEnd
+
+!ifdef LNT4
+Var HostSideMutex
+Var HostSideSame
+Var HostSideName
+Var HostSideKeep
+
+; $0: the service's Start, $1: the file it names; each "" when it is not there
+; or of another type. The error flag: a read failed otherwise, which proves
+; nothing. Uses $2-$4.
+Function HostServiceRead
+  StrCpy $0 ""
+  StrCpy $1 ""
+  ClearErrors
+  Push $5
+  StrCpy $2 5
+  System::Call 'advapi32::RegOpenKeyExA(i ${UPGRADE_HROOT_HANDLE}, t "${HOSTKEY}", i 0, i 1, *i .r3) i .r2'
+  StrCmp $2 2 done
+  StrCmp $2 0 0 failed
+  StrCpy $2 5
+  System::Call 'advapi32::RegQueryValueExA(i r3, t "Start", i 0, *i .r4, *i .r0, *i 4r5) i .r2'
+  ${If} $2 != 0
+  ${OrIf} $4 != 4
+    StrCpy $0 ""
+  ${EndIf}
+  StrCmp $2 0 image
+  StrCmp $2 2 image
+  StrCmp $2 234 image close
+  image:
+  StrCpy $2 5
+  System::Call 'advapi32::RegQueryValueExA(i r3, t "ImagePath", i 0, *i .r4, t .r1, *i ${NSIS_MAX_STRLEN}r5) i .r2'
+  ${If} $2 != 0
+    StrCpy $1 ""
+  ${ElseIf} $4 != 1
+  ${AndIf} $4 != 2
+    StrCpy $1 ""
+  ${EndIf}
+  StrCmp $2 2 0 +2
+    StrCpy $2 0
+  StrCmp $2 234 0 +2
+    StrCpy $2 0
+  close:
+  System::Call 'advapi32::RegCloseKey(i r3)'
+  StrCmp $2 0 done
+  failed:
+  Pop $5
+  SetErrors
+  Return
+  done:
+  Pop $5
+  ClearErrors
+FunctionEnd
+
+; The mutex of whoever changes how the service starts (record 0190, section 5),
+; from the look at Start to the end of the move. A Setup that stops in between
+; gives it up with its thread.
+Function HostSideUnlock
+  System::Call 'kernel32::ReleaseMutex(i $HostSideMutex)'
+  System::Call 'kernel32::CloseHandle(i $HostSideMutex)'
+FunctionEnd
+
+; Before the move. Inputs are the Upgrade paths of WDMHOST.SYS; the result is
+; the error flag. Uses $0-$4 and $R8-$R9.
+; $HostSideSame is 1 when the file is this kit's already: this one comparison
+; decides, so that a later read that fails moves nothing without the copy.
+Function HostSideOn
+  StrCpy $HostSideSame 0
+  StrCpy $HostSideKeep 0
+  StrCpy $1 -1
+  System::Call 'kernel32::CreateMutexA(i 0, i 0, t "RDC-WDMHOST-Start") i .s'
+  Pop $HostSideMutex
+  ${If} $HostSideMutex != 0
+    System::Call 'kernel32::WaitForSingleObject(i $HostSideMutex, i 60000) i .r1'
+  ${EndIf}
+  ${If} $1 != 0
+  ${AndIf} $1 != 128
+    Goto failed
+  ${EndIf}
+  Call HostServiceRead
+  IfErrors failed
+  ; Windows may have started from the copy, and Last Known Good names it until
+  ; the next start is taken over: this run leaves the file, a later one deletes it.
+  StrCmp $1 "${HOST_SIDE_IMAGE}" 0 +2
+    StrCpy $HostSideKeep 1
+  StrCmp $0 "0" 0 unneeded
+  Push $1
+  StrCpy $R8 $UpgradeLive
+  StrCpy $R9 $UpgradeWitness
+  Call SameFiles
+  Pop $0
+  ${IfNot} ${Errors}
+    StrCpy $HostSideSame 1
+    Goto unneeded
+  ${EndIf}
+  ClearErrors
+  ; Named by a run that was cut: it may be the file Windows started from, and
+  ; is whole. The name is written again, since its flush may have failed.
+  StrCmp $0 "${HOST_SIDE_IMAGE}" copied
+  ; By HOSTCTL's name Windows did not start through it.
+  StrCmp $0 "${HOST_BOOT_IMAGE}" 0 unneeded
+  ; An older copy: the disk may still name it when the flush of the name
+  ; failed in an earlier run.
+  ${If} ${FileExists} "${HOST_SIDE_FILE}"
+    ClearErrors
+    WriteRegExpandStr ${UPGRADE_HROOT} "${HOSTKEY}" "ImagePath" "${HOST_BOOT_IMAGE}"
+    IfErrors failed
+    !insertmacro FlushSetupKey "${HOSTKEY}" failed
+  ${EndIf}
+  ClearErrors
+  Delete "${HOST_SIDE_FILE}"
+  IfErrors failed
+  System::Call 'kernel32::CopyFileA(t "$UpgradeWitness", t "${HOST_SIDE_FILE}", i 1) i .r0'
+  StrCmp $0 1 0 failed
+  !insertmacro FlushSetupPath "${HOST_SIDE_FILE}" failed
+  StrCpy $R8 "${HOST_SIDE_FILE}"
+  Call SameFiles
+  IfErrors failed
+  !insertmacro FlushSetupVolume "${UPGRADE_SYSTEM}" failed
+  copied:
+  !insertmacro UpgradePoint 31
+  ClearErrors
+  WriteRegExpandStr ${UPGRADE_HROOT} "${HOSTKEY}" "ImagePath" "${HOST_SIDE_IMAGE}"
+  IfErrors failed
+  !insertmacro FlushSetupKey "${HOSTKEY}" failed
+  Call SettleSystemHive
+  !insertmacro UpgradePoint 32
+  unneeded:
+  ClearErrors
+  Return
+  failed:
+  Call HostSideUnlock
+  Push "Setup: could not keep a second copy of $UpgradeLive."
+  Call AppendSetupLog
+  SetErrors
+FunctionEnd
+
+; After the move, and in a run that goes on after a cut.
+Function HostSideOff
+  Call HostServiceRead
+  IfErrors failed
+  StrCpy $HostSideName "${HOST_BOOT_IMAGE}"
+  StrCmp $1 "${HOST_SIDE_IMAGE}" back
+  ; No copy, nothing to do. With one the name is written again before the copy
+  ; goes, since its flush may have failed in an earlier run.
+  StrCpy $HostSideName $1
+  StrCmp $1 "${HOST_BOOT_IMAGE}" +2
+  StrCmp $1 "${HOST_IMAGE}" 0 done
+  IfFileExists "${HOST_SIDE_FILE}" 0 done
+  back:
+  ; Its bytes were flushed under the staged name before the move. The file
+  ; itself may be running, which some versions do not open for writing.
+  StrCpy $R8 $UpgradeLive
+  StrCpy $R9 $UpgradeWitness
+  Call SameFiles
+  IfErrors failed
+  !insertmacro FlushSetupVolume "${UPGRADE_SYSTEM}" failed
+  !insertmacro UpgradePoint 33
+  ClearErrors
+  WriteRegExpandStr ${UPGRADE_HROOT} "${HOSTKEY}" "ImagePath" $HostSideName
+  IfErrors failed
+  !insertmacro FlushSetupKey "${HOSTKEY}" failed
+  Call SettleSystemHive
+  !insertmacro UpgradePoint 34
+  StrCmp $HostSideKeep 1 done
+  Delete "${HOST_SIDE_FILE}"
+  done:
+  Call HostSideUnlock
+  ClearErrors
+  Return
+  failed:
+  Call HostSideUnlock
+  Push "Setup: could not give the WDMHOST service its file back."
+  Call AppendSetupLog
+  SetErrors
+FunctionEnd
+!endif
+
+; The kit's driver files (design record 0177, sections 6.1 and 6.3). Each is
+; compared first, so a kit that changed none writes none. A new one is staged
+; and moved over the old, also while the system has that loaded; it runs from
+; the next start, which Setup asks for.
+!macro RefreshDriver source folder stem extension failure
+  StrCpy $UpgradeReplaced ""
+  !insertmacro UpgradePayload "${source}" "${folder}" ${stem} ${extension} ${failure}
+  ${If} $UpgradeReplaced == 1
+    SetRebootFlag true
+  ${EndIf}
+!macroend
+
+; The copy in the system's folder is the kit's when it is the file the kit
+; has in HOST, where HOSTCTL took it from, so it goes before that one; one
+; already this kit's is a run that was cut between the two. With owned,
+; Setup's own mark tells it too. Anything else is another's and stays, but a
+; file that cannot be read is a failure: the kit's copy, which would tell,
+; must not go. The staged name is stage, not the driver's: the folder is not
+; the kit's. A file that is gone is put back when it is Setup's own or when
+; its staged copy is still there: a move that was cut can lose the name on
+; FAT. Uses $0-$4 and $R8-$R9.
+!macro RefreshSystemDriver source stem stage owned failure
+  ${If} ${FileExists} "${UPGRADE_SYSTEM}\drivers\${stem}.SYS"
+  ${OrIf} "${owned}" == "1"
+  ${OrIf} ${FileExists} "${UPGRADE_SYSTEM}\drivers\${stage}.N16"
+    StrCpy $BaseOperation "replace ${UPGRADE_SYSTEM}\drivers\${stem}.SYS"
+    ClearErrors
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\${stem}.SYS" "${source}"
+    IfErrors ${failure}
+    IfFileExists "${UPGRADE_SYSTEM}\drivers\${stem}.SYS" 0 refresh_${stem}
+    ; A copy read to its end is compared, so that a failed read is not taken
+    ; for a difference.
+    System::Call 'kernel32::CopyFileA(t "${UPGRADE_SYSTEM}\drivers\${stem}.SYS", t "$PLUGINSDIR\${stem}.CUR", i 0) i .r0'
+    StrCmp $0 1 0 ${failure}
+    StrCpy $R8 "$PLUGINSDIR\${stem}.CUR"
+    StrCpy $R9 "$INSTDIR\HOST\${stem}.SYS"
+    Call SameFiles
+    IfErrors 0 refresh_${stem}
+    StrCmp "${owned}" "1" refresh_${stem}
+    StrCpy $R9 "$PLUGINSDIR\${stem}.SYS"
+    Call SameFiles
+    IfErrors 0 refresh_${stem}
+    Push "Setup: left ${UPGRADE_SYSTEM}\drivers\${stem}.SYS, which is not the kit's."
+    Call AppendSetupLog
+    Goto left_${stem}
+    refresh_${stem}:
+    StrCpy $UpgradeReplaced ""
+    StrCpy $UpgradeWitness "$PLUGINSDIR\${stem}.SYS"
+    StrCpy $UpgradeLive "${UPGRADE_SYSTEM}\drivers\${stem}.SYS"
+    StrCpy $UpgradeStage "${UPGRADE_SYSTEM}\drivers\${stage}.N16"
+    StrCpy $UpgradeHeld "${UPGRADE_SYSTEM}\drivers\${stage}.O15"
+    ClearErrors
+    StrCpy $HostSideSame 0
+    ${If} ${stem} == WDMHOST
+      Call HostSideOn
+      IfErrors ${failure}
+    ${EndIf}
+    ${If} $HostSideSame == 1
+      Delete "$UpgradeStage"
+      Delete "$UpgradeHeld"
+    ${Else}
+      Call UpgradeKitFile
+    ${EndIf}
+    ${If} ${Errors}
+      ${If} ${stem} == WDMHOST
+        Call HostSideUnlock
+      ${EndIf}
+      Goto ${failure}
+    ${EndIf}
+    ${If} $UpgradeReplaced == 1
+      SetRebootFlag true
+    ${EndIf}
+    ${If} ${stem} == WDMHOST
+      Call HostSideOff
+      IfErrors ${failure}
+    ${EndIf}
+    left_${stem}:
+    ClearErrors
+  ${EndIf}
+!macroend
+
+; Windows 95: $0 is 1 when WININIT.INI has Windows put $UpgradeStage in the
+; place of $UpgradeLive at its next start. Uses $1-$3.
+Function UpgradeStageQueued
+  StrCpy $0 0
+  GetFullPathName /SHORT $1 "$UpgradeLive"
+  GetFullPathName /SHORT $2 "$UpgradeStage"
+  StrCmp $1 "" done
+  StrCmp $2 "" done
+  FlushINI "${UPGRADE_WINDOWS}\WININIT.INI"
+  ReadINIStr $3 "${UPGRADE_WINDOWS}\WININIT.INI" "rename" "$1"
+  StrCmp $3 $2 0 done
+    StrCpy $0 1
+  done:
+  ClearErrors
+FunctionEnd
+
+; Windows 95: a class driver that is there is swapped by Windows at its next
+; start, before the VxD that loads it. There is no move over a file on 9x, so
+; a cut between two renames would leave the driver missing; and until the
+; restart the VxD that is running keeps the drivers it came with. Inputs are
+; the four Upgrade paths; leaves the result in the error flag and preserves
+; the registers.
+Function UpgradeQueueFile
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $R8
+  Push $R9
+  IfFileExists "$UpgradeLive" 0 publish
+  Call UpgradeStageQueued
+  StrCmp $0 1 stage
+  StrCpy $R8 $UpgradeLive
+  StrCpy $R9 $UpgradeWitness
+  Call SameFiles
+  IfErrors 0 publish
+  stage:
+  Call UpgradeStageFile
+  IfErrors failed
+  Call UpgradeStageQueued
+  StrCmp $0 1 queued
+!ifdef UPGRADE_TEST_STOP
+  !insertmacro UpgradeFault queue confirm
+  GetFullPathName /SHORT $1 "$UpgradeLive"
+  GetFullPathName /SHORT $2 "$UpgradeStage"
+  WriteINIStr "${UPGRADE_WINDOWS}\WININIT.INI" "rename" "$1" "$2"
+!else
+  Rename /REBOOTOK "$UpgradeStage" "$UpgradeLive"
+!endif
+  !insertmacro UpgradePoint 19
+  Goto confirm
+  confirm:
+  ; NSIS does not report a line it could not write.
+  Call UpgradeStageQueued
+  StrCmp $0 1 0 failed
+  queued:
+  Push "Setup: $UpgradeLive is replaced when Windows next starts."
+  Call AppendSetupLog
+  SetRebootFlag true
+  ClearErrors
+  Goto done
+  publish:
+  ; Missing, or already this kit's: nothing for Windows to do.
+  Call UpgradeKitFile
+  IfErrors 0 done
+  failed:
+    SetErrors
+  done:
+  Pop $R9
+  Pop $R8
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; Windows 95's uninstaller: the lines that would put a class driver back.
+!macro RemoveQueuedDrivers
+  ${IfNot} ${IsNT}
+    GetFullPathName /SHORT $0 "$INSTDIR"
+    DeleteINIStr "${UPGRADE_WINDOWS}\WININIT.INI" "rename" "$0\KS.SYS"
+    DeleteINIStr "${UPGRADE_WINDOWS}\WININIT.INI" "rename" "$0\STREAM.SYS"
+    DeleteINIStr "${UPGRADE_WINDOWS}\WININIT.INI" "rename" "$0\PORTCLS.SYS"
+    ClearErrors
+  ${EndIf}
+!macroend
+
+!macro QueueDriver source folder stem failure
+  ClearErrors
+  StrCpy $UpgradeLive "${folder}\${stem}.SYS"
+  StrCpy $UpgradeStage "${folder}\${stem}.N16"
+  StrCpy $UpgradeHeld "${folder}\${stem}.O15"
+  StrCpy $BaseOperation "replace $UpgradeLive"
+  InitPluginsDir
+  StrCpy $UpgradeWitness "$PLUGINSDIR\${stem}.SYS"
+  File "/oname=$PLUGINSDIR\${stem}.SYS" "${source}"
+  IfErrors ${failure}
+  Call UpgradeQueueFile
+  IfErrors ${failure}
+!macroend
+
+!macro BaseDriverCompare stem
+  StrCpy $R8 "$INSTDIR\WINWDM.SYS"
+  StrCpy $R9 "$PLUGINSDIR\${stem}.SYS"
+  Call SameFiles
+  IfErrors +3
+    StrCpy $5 "${stem}"
+    Goto selected
+!macroend
+
+; The WINWDM.SYS of 1.5 and 1.6 have this size, and these two bytes hold the
+; WDM level. setup_upgrade_test.py checks this against the released files.
+!define UPGRADENT_SIZE 28672
+!define UPGRADENT_LEVEL1 4097
+!define UPGRADENT_LEVEL2 4108
+
+; NT 4.0's WINWDM.SYS, at the level of the installed one. Uses $0-$6 and
+; $R8-$R9. Failure leaves the error flag set.
+!macro RefreshBaseDriverFunction w100 w105 w110 w120
+Function RefreshBaseDriver
+  StrCpy $BaseOperation "replace $INSTDIR\WINWDM.SYS"
+  ClearErrors
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\W100.SYS" "${w100}"
+  IfErrors failed
+  File "/oname=$PLUGINSDIR\W105.SYS" "${w105}"
+  IfErrors failed
+  File "/oname=$PLUGINSDIR\W110.SYS" "${w110}"
+  IfErrors failed
+  File "/oname=$PLUGINSDIR\W120.SYS" "${w120}"
+  IfErrors failed
+  !insertmacro BaseDriverCompare W100
+  !insertmacro BaseDriverCompare W105
+  !insertmacro BaseDriverCompare W110
+  !insertmacro BaseDriverCompare W120
+  StrCpy $5 ""
+  ClearErrors
+  FileOpen $6 "$INSTDIR\WINWDM.SYS" r
+  IfErrors recorded_level
+  FileSeek $6 0 END $0
+  ${If} $0 == ${UPGRADENT_SIZE}
+    FileSeek $6 ${UPGRADENT_LEVEL1} SET
+    FileReadByte $6 $1
+    FileSeek $6 ${UPGRADENT_LEVEL2} SET
+    FileReadByte $6 $2
+    ${If} "$1 $2" == "144 0"
+      StrCpy $5 W100
+    ${ElseIf} "$1 $2" == "148 4"
+      StrCpy $5 W105
+    ${ElseIf} "$1 $2" == "152 8"
+      StrCpy $5 W110
+    ${ElseIf} "$1 $2" == "156 12"
+      StrCpy $5 W120
+    ${EndIf}
+  ${EndIf}
+  FileClose $6
+  StrCmp $5 "" 0 selected
+  recorded_level:
+  Push "Setup: WINWDM.SYS has unrecognized bytes; using the recorded WDM level."
+  Call AppendSetupLog
+  StrCpy $5 $CurrentWdm
+  StrCmp $5 "" 0 +2
+    StrCpy $5 $Target
+  ${If} $5 == "1.00"
+    StrCpy $5 W100
+  ${ElseIf} $5 == "1.05"
+    StrCpy $5 W105
+  ${ElseIf} $5 == "1.10"
+    StrCpy $5 W110
+  ${Else}
+    StrCpy $5 W120
+  ${EndIf}
+  selected:
+  StrCpy $UpgradeReplaced ""
+  StrCpy $UpgradeWitness "$PLUGINSDIR\$5.SYS"
+  StrCpy $UpgradeLive "$INSTDIR\WINWDM.SYS"
+  StrCpy $UpgradeStage "$INSTDIR\WINWDM.N16"
+  StrCpy $UpgradeHeld "$INSTDIR\WINWDM.O15"
+  ClearErrors
+  Call UpgradeKitFile
+  IfErrors failed
+  ${If} $UpgradeReplaced == 1
+    SetRebootFlag true
+  ${EndIf}
+  ClearErrors
+  Return
+  failed:
+    SetErrors
+FunctionEnd
+!macroend
+
+; On NT 4.0, after each step that adds to the SYSTEM hive. A hive that grew has
+; its new length on the disk only once the file system writes the file's
+; record, seconds later when left to itself, and the OS loader reads the
+; volume without its log: until then a power cut leaves SYSTEM and SYSTEM.ALT
+; cut short and Windows does not start. The hive first, so that nothing is left
+; for Windows to write later, then Windows' volume. A volume that cannot be
+; flushed is logged and fails nothing.
+!macro SettleHiveFunction prefix
+Function ${prefix}SettleSystemHive
+  ${If} ${IsWinNT4}
+    Push $0
+    Push $1
+    Push $2
+    Push $3
+    !insertmacro FlushSetupKey "System" unsettled
+    !insertmacro FlushSetupVolume "$WINDIR" unsettled
+    Goto settled
+    unsettled:
+    Push "Setup: HKEY_LOCAL_MACHINE\System did not flush (error $SetupFlushStatus)."
+    Call ${prefix}AppendSetupLog
+    settled:
+    ClearErrors
+    Pop $3
+    Pop $2
+    Pop $1
+    Pop $0
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro SettleHiveFunction ""
+!insertmacro SettleHiveFunction "un."

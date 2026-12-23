@@ -8,6 +8,7 @@ Records of test runs: what was run, on what, and what was read. A record carries
 
 The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, read as they stand; every guest reading in them is on QEMU. They are brought into this folder as the phases of `docs/roadmap.md` take each system up.
 
+- [wdm-600-names-in-use-readings.md](wdm-600-names-in-use-readings.md): design record 0192: the WDM 6.00 names that drivers use, on NT 3.1 to 4.0 under `WDMHOST.SYS` and on Windows 7 itself
 - [upgrade-in-place-readings.md](upgrade-in-place-readings.md): design record 0177, section 10.1: `MoveFileEx` and the file of a loaded driver on NT 3.1 to 4.0, and `StaticVxD` moved between two names on Windows 95 with the power cut after the flush.
 - [readme-results.md](readme-results.md): the guest and host results the imported `README.md` stated, moved here word for word (roadmap question 14); every reading on QEMU.
 - [import-and-host-tests.md](import-and-host-tests.md): the import checked against its `SHA256SUMS`; the tree's host tests (`make check`) before and after the text normalisation; the text check on the tree and on planted faults.
@@ -36,6 +37,7 @@ The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, 
 - [wdmhost-class-answers.md](wdmhost-class-answers.md): the driver host's class name and class GUID from the INF that installed a device's driver (design record 0003, section 3.4, as changed for roadmap task 4.6): host tests and altered copies; host only.
 - [device-list-fields.md](device-list-fields.md): design record 0034, the class name, class GUID and capability word in the driver host's tree and the capability word in the gateway's node flags: host tests, altered copies and the MSVC build; host only.
 - [published-pci-functions.md](published-pci-functions.md): design record 0037, the driver host's publish, withdraw and query requests on a bridge's host PDO, the HAL configuration calls on the buses a walked bridge forwards, and the walk finishing before any stack starts: host tests, altered copies and the MSVC build; host only.
+- [windows-95-registry-in-event-pass.md](windows-95-registry-in-event-pass.md): design record 0021, section 3.5: the hang of Windows 95 OSR2 read in the memory of four stopped guests, the blocked pass sampled before and after the fix, the controls without winwdm, and three stalls at the shutdown (issue 0004 by symptom); emulator readings.
 - [windows-95-sleep-and-shutdown.md](windows-95-sleep-and-shutdown.md): design record 0038, APM standby and suspend translated into system power requests on Windows 95, and the shutdown pass bounded and ended before the scheduler stops, with the containment and the interrupt gate at the exit: host tests, altered copies and the MSVC build; host only.
 - [winusb-beside-the-host.md](winusb-beside-the-host.md): design record 0026, the controllers the driver host leaves to WINUSB's NT driver by WINUSB's own settings: host tests and altered copies; host only.
 - [usbd-file-before-table.md](usbd-file-before-table.md): design record 0024, `usbd.sys` from a file before the host's own table on NT and from the system's folders on Windows 95, a dependency not found logged with its names, `ntpnp.sys` on the VMM backend: host tests and altered copies; host only, its guest readings listed, not taken.
@@ -88,7 +90,7 @@ The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, 
 - [hosted-zwloaddriver.md](hosted-zwloaddriver.md) records design record 0055's sampled NT kernel exports, VMM refusal tests and built-image import checks. The guest readings are owed.
 - [windows-95-resource-reports.md](windows-95-resource-reports.md) records design record 0064's host tests, the 44-call conflict reading on Windows 95 retail, OSR2 and OSR2.1, the loads of `eqn.sys`, `parport.sys` and `rocket.sys` and the controller start.
 - [final-round-rig-readings.md](final-round-rig-readings.md): single QEMU readings of 4.6-R (NT 4.0 boot-disk wait), 0.10-R (NT 4.0 tree and wave play), 1.6-R (NT 4.0 NDIS cap), 3.5-R (Windows 95 OSR2 exit traces, with the CONFIGMG sequence read) and 7.4-R (NT 4.0 desktop installer, exit codes), and what each task still lacks.
-- [cng-contract.md](cng-contract.md): design record 0116's reading of Windows' own BCrypt for the contract the documentation leaves unstated, the host tests of `RDCCNG.SYS` and the static measure of MT7612U's `netr28u.sys`; single readings, no guest.
+- [cng-contract.md](cng-contract.md): design record 0116's reading of Windows' own BCrypt for the contract the documentation leaves unstated, the host tests of `RDCCNG.SYS`, the static measure of MT7612U's `netr28u.sys`, and the emulator readings of the contract on Windows 95 OSR2, NT 4.0 and Windows 7 and of Setup's placement of the file; single readings.
 - [windows-95-io-probes.md](windows-95-io-probes.md): the Windows 95 I/O services of `WINWDM.386` read by a probe driver on retail and OSR2 (13 probes and a restart leg), with the gateway aliasing legs on the test image; emulator readings.
 
 ## Further records
@@ -116,6 +118,7 @@ The records below were added as their tasks landed. Each page's own text says wh
 - [kmdf-conformance-reference.md](kmdf-conformance-reference.md): The KMDF conformance client and its two reference logs on Microsoft's framework
 - [kmdf-nt-audit.md](kmdf-nt-audit.md): KMDF 1.9 and 1.11 imports against NT 3.1 to 4.0
 - [kmdf-nt-readings.md](kmdf-nt-readings.md): KMDF 1.9 and 1.11 on NT 3.1 to 4.0: guest readings
+- [kmdf-nt3-own-route.md](kmdf-nt3-own-route.md): The own KMDF route on NT 3.1 to 3.51: the wizard, the host and HOSTCTL
 - [kmdf-own-framework-x64.md](kmdf-own-framework-x64.md): The own KMDF framework on amd64
 - [kmdf-setup-readings.md](kmdf-setup-readings.md): KMDF in DESKTOP Setup: readings
 - [kmdf11-x64-readings.md](kmdf11-x64-readings.md): KMDF 1.11 on Windows XP x64 and Server 2003 x64: emulator readings
@@ -203,4 +206,5 @@ The records below were added as their tasks landed. Each page's own text says wh
 - [wkn51-vpowerd-readings.md](wkn51-vpowerd-readings.md): issue 0010, `WKN51.VXD` and VPOWERD: QEMU single readings on Windows 98 SE and Me of the fixed image and of the rdc-winwdm 1.2 image as the control, with VPOWERD absent (the reporter's case, reproduced on 1.2), loaded by the APM node, and loaded statically with ACPI, the configurations read from the boot logs.
 - [wpa-native-client.md](wpa-native-client.md): design record 0126, the Wi-Fi client windows below XP (the new-shell `WKWPA.EXE`, the Program Manager client `RDCWPA3.EXE`, today's window kept on the XP family): host tests, import lists read against NT 3.1 and Windows 95, and emulator readings.
 - [wwusb5-usb-readings.md](wwusb5-usb-readings.md) records Mode 3 and CMSHUT shutdown, normal APM suspend and resume, and USB class stack standby and resume on Windows 95 OSR2 and retail. It also records the hosted NT mode 4 refusal, the NT 4.0 standalone helper boot stops and the unread NT 3.50 and 3.51 jobs.
+- [wdmhda-below-98.md](wdmhda-below-98.md): design record 0178, the unchanged WDMHDA 0.27 HD Audio driver on NT 3.1 to 4.0 and Windows 95: host checks and altered copies, and the QEMU readings taken (98 SE control, NT 4.0, NT 3.51) and owed.
 - [kmdf-98-own-route.md](kmdf-98-own-route.md): host checks of the own KMDF route and PELDR build on the Windows 98 family (record 0101, section 11, step 7). Emulator readings are owed.

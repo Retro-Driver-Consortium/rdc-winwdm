@@ -48,6 +48,23 @@ ALTERATIONS = (
      "if (pdo) pdo->DeletePending = FALSE;", "hostPdo.DeletePending"),
     ("lose the PDO pending result", "pending = pdo->DeletePending;",
      "pending = FALSE;", "pdo.Deleted && !hostPdo.DeletePending"),
+    ("final delete possible before the idle entry is gone",
+     (("    KeReleaseSpinLock(&treeLock, old);\n    WkPoIdleForget(device);\n    KeAcquireSpinLock(&treeLock, &old);\n", ""),
+      ("    if (result) return;\n    forgetName(device);", "    WkPoIdleForget(device);\n    if (result) return;\n    forgetName(device);"),
+      ("        beginDetach(&direct, device, TRUE);\n    }\n    KeReleaseSpinLock(&treeLock, old);\n",
+       "        beginDetach(&direct, device, TRUE);\n    }\n    KeReleaseSpinLock(&treeLock, old);\n    run(&afterRecord);\n")),
+     None, "idleEntry != device"),
+    ("idle entry never forgotten", "    WkPoIdleForget(device);\n", "    if (0) WkPoIdleForget(device);\n", "idleEntry != device"),
+    ("deletion not on record at the forget", "        if (asked->Device == device) return TRUE;",
+     "        if (asked->Device == device) break;", "deletionAsked(device)"),
+    ("detach not a refusal", "power && (findDetach(device) || deletionBegun(device))) &&",
+     "power && deletionBegun(device)) &&", "!admitted"),
+    ("deletion not a refusal", "    if (power && (findDetach(device) || deletionBegun(device))) device = NULL;\n    else if",
+     "    if", "got == expect"),
+    ("link read twice", "           (above = *(PDEVICE_OBJECT volatile *)&device->AttachedDevice) != NULL)\n        device = above;",
+     "           READ_LINK(device) != NULL)\n        device = READ_LINK(device), (void)above;", "admit(&stack[0], &stack[2]) && admit(&stack[2], &stack[2])"),
+    ("power state by a node reference", "        if (d) { power = n->Power; break; }",
+     "        if (d) { power = n->Power; ++n->Refs; break; }", "n.Refs == refs"),
     ("repeat REMOVE", GUARD, "", "!pdo->Deleted"),
     ("accept an incomplete REMOVE", MARK, MARK.replace("completed", "1"),
      "requests == 2 && n.Forgotten"),
@@ -64,12 +81,15 @@ def extract(source):
                        r"\([^;{}]*?\)(?: \{[^\n]*\}|\n\{.*?^\})")
         chunks.append(re.search(pattern, source, re.M | re.S)[0])
     attach = source.split("typedef struct WH_DETACHING", 1)[1].split("/* IoGetAttachedDevice", 1)[0]
-    return "\n\n".join(chunks) + "\ntypedef struct WH_DETACHING" + attach
+    power = "\n\n".join(re.search(r"^[^\n]*\b" + name + r"\([^;{}]*?\)\n\{.*?^\}", source, re.M | re.S)[0]
+                        for name in ("referenceAttachedDevice", "WhReferencePowerTarget", "WhNodePower"))
+    return "\n\n".join(chunks) + "\ntypedef struct WH_DETACHING" + attach + "\n\n" + power
 
 
 def extract_delete_pending(source, pnp):
     parts = []
-    for name, text in (("WhPdoFromDevice", pnp), ("WhMarkDeletePending", source), ("WhTakeDeletePending", source)):
+    for name, text in (("WhPdoFromDevice", pnp), ("WhMarkDeletePending", source), ("WhTakeDeletePending", source),
+                       ("WhDeletePending", source)):
         parts.append(re.search(r"^[^\n]*\b" + name + r"\([^;{}]*?\)\n\{.*?^\}", text, re.M | re.S)[0])
     return "\n\n".join(parts)
 
@@ -97,9 +117,12 @@ def main():
             sys.exit(result.stdout or result.stderr)
         print(result.stdout, end="")
         for name, old, new, diagnostic in ALTERATIONS:
-            if code.count(old) != 1:
-                sys.exit("alteration must match once: " + name)
-            result = run(code.replace(old, new, 1))
+            text = code
+            for before, after in old if new is None else ((old, new),):
+                if text.count(before) != 1:
+                    sys.exit("alteration must match once: " + name)
+                text = text.replace(before, after, 1)
+            result = run(text)
             if (result.returncode != 1 or not result.stdout.startswith("line ") or
                     diagnostic not in result.stdout):
                 sys.exit(f"altered copy did not hit its check: {name} (exit {result.returncode})\n"

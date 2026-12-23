@@ -151,6 +151,7 @@ _WkVmmPageAllocate:
     push dword [ebp+16]             ; VM handle
     push dword [ebp+12]             ; type
     push dword [ebp+8]              ; pages
+    FPGATE 00010053h
     int 20h
     dd 00010053h                    ; _PageAllocate
     add esp, 32
@@ -176,6 +177,34 @@ _WkPlatPerformanceTicks:
 global _WkVtdInterruptPeriod
 _WkVtdInterruptPeriod:
     VMMINT 00050002h                    ; VTD_Get_Interrupt_Period
+    ret
+
+; Record 0184, section 5: the VTD's version and range, and a minimum
+; period begun and ended (in all three kits' VTD tables). Get_Version gives
+; AX the version, EBX the fastest and ECX the slowest period in ms;
+; Begin and End take EAX the period and clear the carry on success.
+global _WkVtdGetVersion, _WkVtdBeginMinPeriod, _WkVtdEndMinPeriod
+_WkVtdGetVersion:                       ; (PULONG fastest, PULONG slowest)
+    push ebx
+    VMMINT 00050000h                    ; VTD_Get_Version
+    movzx eax, ax
+    mov edx, [esp+8]
+    mov [edx], ebx
+    mov edx, [esp+12]
+    mov [edx], ecx
+    pop ebx
+    ret
+_WkVtdBeginMinPeriod:                   ; (ms): 1 when set
+    mov eax, [esp+4]
+    VMMINT 00050003h                    ; VTD_Begin_Min_Int_Period
+    mov eax, 0
+    setnc al
+    ret
+_WkVtdEndMinPeriod:                     ; (ms): 1 when removed
+    mov eax, [esp+4]
+    VMMINT 00050004h                    ; VTD_End_Min_Int_Period
+    mov eax, 0
+    setnc al
     ret
 
 ; WkVmmScheduleEvent(void): the stage-2 pass's global event; handle or 0.
@@ -265,6 +294,7 @@ event_thunk:
     cld
     call _WkPlatOnEvent
     popad
+    FPLEAVE
     SEH_LEAVE
     ret
 
@@ -299,6 +329,7 @@ _WkPlatBcsToUni:
     push dword [ebp+16]                ; source bytes
     push dword [ebp+12]                ; source
     push dword [ebp+8]                 ; target
+    FPGATE 00400042h
     int 20h
     dd 00400042h                       ; BCSToUni
     lea esp, [esp+16]
@@ -399,6 +430,46 @@ _WkPlatFileCall:
     pop edi
     pop esi
     pop ebx
+    ret
+
+; WkPlatDosCall(call): one MS-DOS call by Exec_VxD_Int (VMM 0001:008Fh,
+; interrupt 21h, the number pushed last and popped by the service), with
+; EAX, EBX, ECX and EDX of WK_DOS_CALL (offsets 0 to 12); DS and ES are never
+; loaded, as the service's page asks. EAX, ECX and EDX are written back and
+; the carry flag returned. The caller's flags (the direction flag clear, as at
+; any C call) and every register but EAX, ECX and EDX are restored; FS is
+; switched round the call by SEH_OUT and SEH_LEAVE, as for VMMINT, whose
+; SEH_LEAVE keeps the service's flags. Record 0186, section 4.4.
+global _WkPlatDosCall
+_WkPlatDosCall:
+    pushfd
+    push ebx
+    push esi
+    push edi
+    push ebp
+    mov edi, [esp+24]
+    mov eax, [edi]
+    mov ebx, [edi+4]
+    mov ecx, [edi+8]
+    mov edx, [edi+12]
+    SEH_OUT
+    FPGATE 0001008Fh                    ; record 0184: nested DOS execution runs VM code
+    push dword 21h
+    int 20h
+    dd 0001008Fh                        ; Exec_VxD_Int
+    SEH_LEAVE
+    pushfd
+    mov edi, [esp+28]
+    mov [edi], eax
+    mov [edi+8], ecx
+    mov [edi+12], edx
+    pop eax
+    and eax, 1
+    pop ebp
+    pop edi
+    pop esi
+    pop ebx
+    popfd
     ret
 
 ; WkVmmCreateSemaphore(tokens): the handle, or 0.
@@ -556,6 +627,7 @@ extern _WkPnpConfigHandler, _WkPnpEnumHandler, _WkPnpAppyRemove
     %endrep
     call %2
     add esp, 4*%3
+    FPLEAVE
     SEH_LEAVE
     ret
 %endmacro
@@ -811,7 +883,8 @@ global _WkPlatCpuInfo
 
 ; WkPlatCpuInfo(info): the CPUID leaves and CR4 ExIsProcessorFeaturePresent
 ; answers from (record 0042, section 3.4), as five doublewords at [info]:
-; leaf 1 EDX, leaf 1 ECX, leaf 80000001h EDX, CR4, Intel leaf 1 EAX.
+; leaf 1 EDX, leaf 1 ECX, leaf 80000001h EDX, CR4, Intel leaf 1 EAX; and
+; leaf 1 EAX of any maker at [info+28] (record 0181, section 4.7).
 ; CPUID is read only when
 ; the ID flag of EFLAGS can be toggled, CR4 only on a processor with CPUID.
 _WkPlatCpuInfo:
@@ -824,6 +897,7 @@ _WkPlatCpuInfo:
     mov [esi+8], eax
     mov [esi+12], eax
     mov [esi+16], eax
+    mov [esi+28], eax
     ; EFLAGS.ID toggled: the processor has CPUID if the bit takes.
     pushfd
     pop eax
@@ -857,6 +931,7 @@ _WkPlatCpuInfo:
     cpuid
     mov [esi], edx
     mov [esi+4], ecx
+    mov [esi+28], eax
     cmp dword [esi+16], 0
     je .extended
     mov [esi+16], eax
@@ -993,4 +1068,103 @@ _WkPlatTestFdiv:
 
 _WkPlatReadTscLow:
     rdtsc
+    ret
+
+; ------------------------------------- floating-point pairs (record 0184)
+; Called with interrupts masked (vxd_fpu.c). WkPlatFpuTake(image, checkCr4):
+; refused (80000000h) when CR0.EM is set, or CR4.OSFXSR when checkCr4;
+; otherwise TS and NE as found are answered, TS is cleared and NE set, the
+; live image is saved (FNSAVE, which raises nothing and initialises), and
+; the caller gets FNINIT state with control word 027Fh.
+global _WkPlatFpuTake, _WkPlatFpuGive, _WkPlatFpuTsSet, _WkPlatCurrentVm, _WkVmcpdVersion
+_WkPlatFpuTake:
+    mov ecx, cr0
+    test ecx, 4
+    jnz .refused
+    cmp dword [esp+8], 0
+    je .take
+    mov eax, cr4
+    test eax, 200h
+    jnz .refused
+.take:
+    mov eax, ecx
+    and eax, 28h                        ; TS and NE as found
+    mov edx, ecx
+    and edx, ~8
+    or edx, 20h
+    mov cr0, edx
+    mov edx, [esp+4]
+    fnsave [edx]
+    fninit
+    push dword 027Fh
+    fldcw [esp]
+    add esp, 4
+    ret
+.refused:
+    mov eax, 80000000h
+    ret
+
+; WkPlatFpuGive(image, kept): the caller's registers dropped (FNINIT, so
+; nothing is pending), the image loaded, TS and NE put back; no waiting
+; instruction follows the load.
+_WkPlatFpuGive:
+    fninit
+    mov edx, [esp+4]
+    frstor [edx]
+    mov ecx, cr0
+    and ecx, ~28h
+    mov eax, [esp+8]
+    and eax, 28h
+    or ecx, eax
+    mov cr0, ecx
+    ret
+
+_WkPlatFpuTsSet:
+    mov eax, cr0
+    and eax, 8
+    ret
+
+_WkPlatCurrentVm:
+    push ebx
+    VMMINT 00010001h                    ; Get_Cur_VM_Handle: EBX
+    mov eax, ebx
+    pop ebx
+    ret
+
+_WkVmcpdVersion:                        ; (PULONG coprocessor): EAX the version
+    VMMINT 00110000h                    ; VMCPD_Get_Version: AX, ECX
+    and eax, 0FFFFh
+    mov edx, [esp+4]
+    mov [edx], ecx
+    ret
+
+; Switch counters (record 0184, section 4.2, item 7): each callback may
+; change EAX to EDI and the flags (KERNEL.DOC, TaskSwitchCallback and
+; ThreadSwitchCallback); these change only memory and the flags.
+extern _WkFpuSwitches
+global _WkPlatInstallSwitchCounters
+vm_switched:
+    inc dword [_WkFpuSwitches]
+    cmp dword [_WkFpuDepth], 0
+    je .done
+    inc dword [_WkFpuSwitches+4]
+.done:
+    ret
+thread_switched:
+    inc dword [_WkFpuSwitches+8]
+    cmp dword [_WkFpuDepth], 0
+    je .done
+    inc dword [_WkFpuSwitches+12]
+.done:
+    ret
+_WkPlatInstallSwitchCounters:           ; (threads)
+    push esi
+    mov esi, vm_switched
+    VMMINT 0001002Ah                    ; Call_When_Task_Switched
+    cmp dword [esp+8], 0
+    je .done
+    mov esi, thread_switched
+    VMMINT 00010104h                    ; Call_When_Thread_Switched (VMM 4.x)
+.done:
+    pop esi
     ret

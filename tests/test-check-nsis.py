@@ -41,6 +41,13 @@ cn = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cn)
 
 
+# The supplement refresh and its recovery (record 0179, section 3.4).
+NAMED = 'WriteRegStr: HKLM\\System\\CurrentControlSet\\Services\\VxD\\WKW120\\StaticVxD='
+SIDE, STATIC = NAMED + '$WINDIR\\WINWDM\\WKW120S.VXD\n', NAMED + '$SYSDIR\\'
+MARK = 'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\Wdm600Files=1\n'
+REFRESH = ('Function: "Refresh98Supplement"\n' + 2 * SIDE + MARK +
+           2 * (STATIC + 'WKW120\\WKW120.VXD\n') + 'FunctionEnd\n')
+RECOVER = 'Function: "Recover98Supplement"\n' + STATIC + 'WKW120\\WKW120.VXD\n' + 'FunctionEnd\n'
 LOG = ("Using zlib compression.\n"
        'File: "../build/TEST.BIN" [compress] %d/%d bytes\n'
        'Section: "-WINWDM base"\n'
@@ -57,6 +64,7 @@ LOG = ("Using zlib compression.\n"
        'WriteRegDWORD: HKLM\\System\\CurrentControlSet\\Control\\WdmKit\\WdmApproximate=$Wdm120ApproxBefore\n'
        'WriteRegStr: HKLM\\System\\CurrentControlSet\\Services\\VxD\\WKW120\\StaticVxD=$SYSDIR\\WKW120\\WKW120.VXD\n'
        'SectionEnd\n'
+       + REFRESH + RECOVER +
        'Function: "SaveMaintenanceLevels"\n'
        'WriteINIStr: [WINWDM] WdmApproximate=$Approximate in $WINDIR\\SYSTEM.INI\n'
        'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=$Approximate\n'
@@ -289,9 +297,273 @@ class Kmdf98Source(unittest.TestCase):
         desktop, kmdf, kmdf98 = self.scripts()
         route = '  WriteRegStr ${KMDF98_HROOT} "${KMDF98_CONTROL}" "Route" "own"\n'
         self.assertEqual(kmdf98.count(route), 1)
-        active = '  WriteRegStr ${KMDF98_HROOT} "${KMDF98_CONTROL}" "ActiveBuild" "${KMDF98_BUILD}"\n'
+        active = '  WriteRegStr ${KMDF98_HROOT} "${KMDF98_CONTROL}" "ActiveBuild" "${KMDFV_BUILD}"\n'
         changed = kmdf98.replace(route, "", 1).replace(active, route + active, 1)
         self.assertTrue(cn.kmdf98_source(desktop, kmdf, changed))
+
+    def test_windows_95_shares_the_installation(self):
+        """Record 0123, section 5: the same installation, 95's own values."""
+        desktop, kmdf, kmdf98 = self.scripts()
+        for script, old, new in (
+            # Each system's insertion.
+            (2, '  !define KMDFV 95\n', '  !define KMDFV 96\n'),
+            # The 98 family's service, registration and PELDR fields stay its own.
+            (2, '!if "${KMDFV}" == "98"\n  WriteRegDWORD ${KMDF98_HROOT} $1 "WdfLdrEntryRva"',
+             '  WriteRegDWORD ${KMDF98_HROOT} $1 "WdfLdrEntryRva"'),
+            (2, '!if "${KMDFV}" == "98"\n  !insertmacro ${action} Str "${KMDF98_VERSIONS}',
+             '  !insertmacro ${action} Str "${KMDF98_VERSIONS}'),
+            # The VxD's own folder, as it reads it.
+            (2, '"${KMDF95_VXD_KEY}" "StaticVxD"', '"${KMDF95_VXD_KEY}" "Other"'),
+            # The change of route asks for the restart that applies it.
+            (2, '  ${OrIf} $Kmdf98RouteWas != "own"\n', ""),
+            # Dispatch, availability and no level raise.
+            (1, "      Call Kmdf95Install\n", ""),
+            (1, '    StrCpy $KmdfOwnArch "x86-95"\n', ""),
+            (1, '    ${OrIf} $KmdfOwnArch == "x86-98"\n      ${If} $KmdfNeedsLevel600 != 1',
+             '    ${OrIf} $KmdfOwnArch == "x86-98"\n    ${OrIf} $KmdfOwnArch == "x86-95"\n'
+             '      ${If} $KmdfNeedsLevel600 != 1'),
+            (1, '  ${OrIf} $KmdfOwnArch == "x86-98"\n  ${OrIf} $KmdfOwnArch == "x86-95"\n    Return',
+             '  ${OrIf} $KmdfOwnArch == "x86-98"\n    Return'),
+            # The 98 family's supplement rule does not remove 95's pair.
+            (0, '  ${AndIf} $KmdfOwnArch != "x86-95"\n    ${IfNot} ${SectionIsSelected} ${SecWdm120}',
+             '    ${IfNot} ${SectionIsSelected} ${SecWdm120}'),
+            (0, '!include "../build/KMDF95/KMDF95.NSH"', '!include "../build/KMDF95/OTHER.NSH"'),
+            # An upgrade publishes first and retires the old build only after.
+            (2, '    !insertmacro Kmdf98Put install_next "Kmdf98Next"', '    Call Kmdf98Remove\n    !insertmacro Kmdf98Put install_next "Kmdf98Next"'),
+            (2, '    ; selected again leaves the list.\n    Call Kmdf98Settle\n',
+             '    ; selected again leaves the list.\n'),
+            # A failed commit puts the selection back.
+            (2, '      Call Kmdf98RestoreSelection\n', ''),
+            (2, '  StrCmp $1 $Kmdf98ActiveWas 0 bad\n', ''),
+            (2, '      ${If} $0 != ""\n        StrCpy $KmdfResult "Setup could not put back', '      ${If} 0 == 1\n        StrCpy $KmdfResult "Setup could not put back'),
+            # The incoming build is checked beside a record too.
+            (2, '  Push "${KMDF95_BUILD}"\n  Call Kmdf98Owned\n', ''),
+            (2, '      StrCmp $0 0 0 foreign_key\n', '      StrCmp $0 1 foreign_key\n'),
+            # Removal: flushed before images; a key that stays keeps the record.
+            (2, '    Call ${prefix}Kmdf98FlushKey\n    StrCmp $0 0 0 selection_kept\n', '    Nop\n'),
+            (2, '  Call ${prefix}Kmdf98KeyExists\n  ${If} $0 != 0\n    StrCpy $0 "Setup could not delete or read',
+             '  Call ${prefix}Kmdf98KeyExists\n  ${If} $0 == 1\n    StrCpy $0 "Setup could not delete or read'),
+            # An unreadable key is never absent; the selection decides the
+            # settle; checks before writes.
+            (2, '  ${ElseIf} $0 == 2\n    StrCpy $0 0\n  ${Else}\n    StrCpy $0 -1\n', '  ${Else}\n    StrCpy $0 0\n'),
+            (2, '  ${AndIf} $5 != $1\n  ${AndIf} $5 == $7\n', '  ${AndIf} $5 == "never"\n'),
+            (2, '  StrCpy $KmdfResult ""\n  Push "${KMDF98_CONTROL}"\n  Call Kmdf98KeyExists\n  ${If} $0 == 1\n'
+                '    Push "${KMDF98_CONTROL}"\n    Call Kmdf98FlushKey\n',
+             '  StrCpy $KmdfResult ""\n  Push "${KMDF98_CONTROL}"\n  Call Kmdf98KeyExists\n  ${If} $0 == 1\n'),
+            (2, '  StrCpy $6 $0\n  !insertmacro Kmdf98Get "${prefix}" remove_get_route2 $0 "${KMDF98_CONTROL}" "Route" unread\n'
+                '  StrCmp $6 1 selection_ours selection_done',
+             '  StrCmp $0 1 selection_ours selection_done'),
+            # A value that cannot be read is not absent; symbols
+            # defined before the gate that asks for them; NT asks nothing of 9x.
+            (2, '  Call ${prefix}Kmdf98ValueGone\n  StrCmp $0 1 0 ${fail}\n', ''),
+            (2, '    StrCmp $0 1 0 unread\n    StrCpy $2 0\n', '    StrCpy $2 0\n'),
+            (2, '    !insertmacro Kmdf98Get "${prefix}" remove_get_retired2 $5 "${KMDF98_KIT}" "Kmdf98Retired" unread\n  next_listed:\n', '  next_listed:\n'),
+            (2, '  ${If} "$3$0" == "11"\n', '  ${If} 1 == 1\n'),
+            (2, '      Call Kmdf98WriteRetired\n      StrCmp $0 "" 0 unlisted\n', ''),
+            (2, '      !insertmacro Kmdf98Drop "" install_replaced "Kmdf98Replaced" unwritten\n', ''),
+            (2, '    StrCmp $0 -2 unread\n    StrCpy $Kmdf98Made $0\n', '    StrCpy $Kmdf98Made $0\n'),
+            (0, '  Call un.Kmdf98ReadRecord\n  ${If} $KmdfResult != ""\n', '  Call un.Kmdf98ReadRecord\n  ${If} 0 == 1\n'),
+            (0, '    ${If} $Kmdf98Record != ""\n      Call un.Kmdf98KeepLeftover\n', '    ${If} 1 == 1\n      Call un.Kmdf98KeepLeftover\n'),
+            (1, '  Call ${prefix}Kmdf98ReadRecord\n  StrCmp $KmdfResult "" +2\n    Return\n', '  Call ${prefix}Kmdf98ReadRecord\n'),
+            (0, '    !define KMDF_OWN_9X\n', ''),
+            (0, '  ${OrIf} $LevelSystem == "WINME"\n    Call un.Kmdf98Adopt', '  ${OrIf} 1 == 1\n    Call un.Kmdf98Adopt'),
+            (2, '  Push "${KMDF95_BUILD}"\n  Call Kmdf98Owned\n  StrCmp $0 1 0 foreign\n  Return\n  foreign:',
+             '  Return\n  foreign:'),
+            (2, '  ${OrIf} $6 > 258\n', ''),
+            (2, '    StrCmp $5 1 0 static_bad\n', ''),
+            (2, '  StrCmp $0 -1 selection_kept\n', ''),
+            (1, 'Function KmdfRoutePage\n  Call KmdfPreflight\n', 'Function KmdfRoutePage\n'),
+            (1, '  ${If} $KmdfExplicit == 1\n  ${OrIf} $Kmdf98Record == "installed"\n',
+             '  ${If} $Kmdf98Record == "installed"\n'),
+            # Failures stop before the replaced value goes; the list is
+            # read back.
+            (2, '      Push "${KMDF98_KIT}"\n      Call Kmdf98FlushKey\n      ${If} $0 != 0\n', '      ${If} 0 == 1\n'),
+            (2, '  Call Kmdf98FlushKey\n  StrCmp $0 0 done\n', '  Call Kmdf98FlushKey\n  Goto done\n'),
+            (2, '    StrCmp $2 $1 0 unwritten\n', ''),
+            # Setup never deletes an image itself; it queues them in
+            # WININIT.INI, reads the file again and logs a lost write; a build
+            # whose images are queued is refused before any write; every run
+            # sweeps the list; the list stays the record's; the rollback keeps
+            # the new build; a removal's record finishes on later runs.
+            (2, '  Delete "$2\\WDFLDR.N16"\n  Delete "$2\\WDFLDR.O15"\n', '  Delete "$2\\WDFLDR.SYS"\n  Delete "$2\\WDFLDR.O15"\n'),
+            (2, '  IfErrors unheld\n  Delete /REBOOTOK "$1"\n  FileClose $2\n', '  IfErrors unheld\n  Delete "$1"\n'),
+            (2, '  confirm:\n  Push $1\n  Call ${prefix}Kmdf98Queued\n  StrCmp $0 1 out\n', '  confirm:\n  Goto out\n'),
+            (2, '    StrCmp $6 "=$1" queued_hit\n', ''),
+            (2, '    Call ${prefix}Kmdf98Queued\n    StrCmp $0 2 sweep_next\n    StrCmp $0 -1 sweep_next\n    ; Deleted', '    ; Deleted'),
+            (2, '    StrCpy $0 0\n    Goto out\n  given:\n', '    Goto out\n  given:\n'),
+            # A move is no deletion, and the last line that names a file decides.
+            (2, '    StrCpy $0 2\n    StrCpy $6 $5 4\n', '    StrCpy $6 $5 4\n'),
+            (2, '    StrCpy $0 1\n    Goto queued_line\n', '    StrCpy $0 1\n    Goto queued_close\n'),
+            (2, '  Call Kmdf98Is9x\n  StrCmp $0 1 0 no\n', ''),
+            (0, '    ${EndIf}\n    Call Kmdf98AskRestart\n', '    ${EndIf}\n'),
+            (0, '      Call Kmdf98SweepKept\n', '      StrCpy $0 ""\n'),
+            (2, '  !insertmacro Kmdf98Get "" kept_get_next $Kmdf98Incoming "${KMDF98_KIT}" "Kmdf98Next" unread\n', '  StrCpy $Kmdf98Incoming ""\n'),
+            (2, '    StrCmp $6 "$1=" queued_hit\n', ''),
+            (0, '    Pop $Kmdf98Record\n', ''),
+            (2, '    !insertmacro Kmdf98Put repair_restart "Kmdf98Restart" "1" failed\n', ''),
+            (2, '    StrCmp $6 "$2=" queued_hit queued_line\n', '    Goto queued_line\n'),
+            (2, '      StrCmp $5 "[rename]" 0 queued_line\n', ''),
+            (2, '  Push "$2\\WDFLDR.SYS"\n  Call ${prefix}Kmdf98QueueFile\n', '  Push "$2"\n  Call ${prefix}Kmdf98QueueFile\n'),
+            (2, '  Call ${prefix}Kmdf98WriteRetired\n  StrCmp $0 "" 0 out\n  DeleteRegKey',
+             '  DeleteRegKey'),
+            (2, '    StrCmp $6 $Kmdf98Incoming sweep_next\n', ''),
+            (2, '    IfFileExists "$2\\WDFLDR.SYS" sweep_there\n', ''),
+            (2, '      StrCmp $Kmdf98Defer 1 sweep_next\n      Push "$2\\WDFLDR.SYS"\n      Call ${prefix}Kmdf98QueueFile\n',
+             '    sweep_there:\n'),
+            (2, '    ${ElseIf} $2 != $Kmdf98Incoming\n', '    ${Else}\n'),
+            (2, '  Call Kmdf98Sweep\n  StrCmp $0 "" 0 kept\n', ''),
+            (2, '  Push "${KMDF98_BUILD}"\n  Call Kmdf98BuildPending\n', ''),
+            (2, '  Push "${KMDF95_BUILD}"\n  Call Kmdf98BuildPending\n', ''),
+            (2, '    ${OrIf} $Kmdf98Pending == 1\n', ''),
+            (1, '!ifdef KMDF_OWN_98 | KMDF_OWN_95\n  ${OrIf} $Kmdf98Pending == 1\n!endif', ''),
+            (2, '  ${OrIf} $R2 == "retired"\n  ${OrIf} $R3 == ""\n    StrCmp $R7 "" 0 bad\n',
+             '  ${OrIf} $R2 == "retired"\n  ${OrIf} $R3 == ""\n    StrCmp $R7 "" 0 bad\n    StrCpy $R5 ""\n'),
+            (1, '    ${ElseIf} $KmdfInstalled == ""\n    ${AndIf} $0 != "retired"\n', '    ${ElseIf} $KmdfInstalled == ""\n'),
+            (0, '  ${If} $Kmdf98Record != "retired"\n', '  ${If} $Kmdf98Record != "never"\n'),
+            (2, '    ${If} $Kmdf98Record == "retired"\n      StrCpy $Kmdf98Record ""\n    ${EndIf}\n  ${EndIf}\n',
+             '  ${EndIf}\n'),
+            (2, '  ${OrIf} $0 == "retired"\n  ${OrIf} $KmdfLegacyPrior != ""\n    StrCpy $Kmdf98New 1',
+             '  ${OrIf} $KmdfLegacyPrior != ""\n    StrCpy $Kmdf98New 1'),
+            # The incoming build never queued by the settling and read
+            # again before the selection; an unreadable queue counts as named;
+            # no deletion without the protective handle; an uninstall keeps the
+            # list past the kit's key; an empty build folder is reused.
+            (2, '  ${If} $7 != ""\n  ${AndIf} $7 != $Kmdf98Incoming\n', '  ${If} $7 != ""\n'),
+            (2, '  ; Read again after the settling, which may have written WININIT.INI.\n  Push "${KMDFV_BUILD}"\n'
+                '  Call Kmdf98BuildPending\n', '  ; Read again after the settling, which may have written WININIT.INI.\n'),
+            (2, '  StrCpy $Kmdf98Step "check the deletion queue"\n  Push "${KMDFV_BUILD}"\n  Call Kmdf98BuildPending\n',
+             '  StrCpy $Kmdf98Step "check the deletion queue"\n'),
+            (2, '  IfFileExists "${KMDF98_WININIT}" 0 queued_out\n  StrCpy $0 -1\n',
+             '  IfFileExists "${KMDF98_WININIT}" 0 queued_out\n'),
+            (2, '  StrCmp $0 0 0 pending\n', '  StrCmp $0 1 pending\n'),
+            (2, '  FileOpen $2 "$1" r\n  IfErrors unheld\n', '  FileOpen $2 "$1" r\n'),
+            (2, '    WriteRegStr ${KMDF98_HROOT} $3 "Builds" $2\n', ''),
+            (2, '    Call ${prefix}Kmdf98LeftKey\n    StrCpy $3 $0\n', '    StrCpy $3 "${KMDF98_LEFT}"\n'),
+            (2, '  StrCpy $Kmdf98Incoming "${KMDFV_BUILD}"\n  Call Kmdf98Adopt\n', '  StrCpy $Kmdf98Incoming "${KMDFV_BUILD}"\n'),
+            (2, '  StrCpy $Kmdf98Incoming ""\n  Call ${prefix}Kmdf98Adopt\n', '  StrCpy $Kmdf98Incoming ""\n'),
+            (0, '    Call un.Kmdf98KeepLeftover\n', ''),
+            (0, '  Call un.Kmdf98Adopt\n', ''),
+            (0, '    Call Kmdf98Adopt\n    ${If} $KmdfRemoveRequested', '    ${If} $KmdfRemoveRequested'),
+            (2, '      IfFileExists "$INSTDIR\\KMDF\\$R0\\WDF01000.SYS" bad\n', ''),
+            (2, '  Call Kmdf98LeftKey\n  ReadRegStr $0 ${KMDF98_HROOT} $0 "Builds"\n', ''),
+            # A read failure is not the end of the file; a ticked KMDF
+            # leaves a removal's record to its section; a failed handoff keeps
+            # the kit; staging names keep a folder foreign; StaticVxD a REG_SZ.
+            (2, '      StrCmp $8 $7 queued_close queued_bad\n', '      Goto queued_close\n'),
+            (2, '  FileSeek $3 0 END $7\n', ''),
+            (0, '    Goto removal_done\n  ${EndIf}\n  ${IfNot} ${SectionIsSelected} ${SecKmdf}\n',
+             '    Goto removal_done\n  ${EndIf}\n  ${If} 1 == 1\n'),
+            (0, '  ${AndIf} $Kmdf98Record != "removing"\n', ''),
+            (0, '  Call Kmdf98ReadRecord\n  Call KmdfMaintenanceResult\n', '  Call Kmdf98ReadRecord\n'),
+            (1, '    ${OrIf} $Kmdf98Record == "removing"\n', ''),
+            (2, '    !insertmacro Kmdf98Put remove_mark "Kmdf98Setup" "removing" record_unwritten\n', ''),
+            (2, '  StrCmp $0 -1 failed\n', ''),
+            (0, '!define MUI_PAGE_CUSTOMFUNCTION_SHOW Kmdf98RestartAsked\n', ''),
+            (0, '    Call SetupCheckpoint\n  Call Kmdf98RestartAsked\n', '    Call SetupCheckpoint\n'),
+            (0, '      ${OrIf} $Kmdf98Record == "removing"\n', ''),
+            (1, '    Call Kmdf98ReadRecord\n    ${If} $KmdfResult != ""\n', '    Call Kmdf98ReadRecord\n    ${If} 0 == 1\n'),
+            (2, '  !insertmacro Kmdf98Put commit_restart "Kmdf98Restart" "1" failed\n', ''),
+            (0, '      Call un.Kmdf98KeepLeftover\n      ${If} $KmdfResult != ""\n        Abort "$KmdfResult"\n      ${EndIf}\n',
+             '      Call un.Kmdf98KeepLeftover\n'),
+            (2, '      StrCpy $KmdfResult "Setup could not keep the KMDF record', '      StrCpy $1 "Setup could not keep the KMDF record'),
+            (2, '    StrCmp $2 "\\" 0 +2\n      StrCpy $2 "/"\n', ''),
+            (2, '      IfFileExists "$INSTDIR\\KMDF\\$R0\\WDFLDR.O15" bad\n', ''),
+            (2, '  ${If} $4 != 0\n  ${OrIf} $5 != 1\n    Goto static_bad\n', ''),
+            # A failed next-build write in the rollback moves nothing
+            # more; one spelling for the cleanup subkey; FileSeek's -1; an
+            # explicit removal's failure; the 95 uninstall order.
+            (2, '  GetFullPathName /SHORT $1 $INSTDIR\n', ''),
+            (2, '  StrCmp $7 -1 queued_bad\n', ''),
+            (2, '      StrCmp $8 -1 queued_bad\n', ''),
+            (2, '  StrCmp $8 0 0 queued_bad\n', ''),
+            (2, '  StrCmp $0 $1 +3\n    Push $0\n    Call ${prefix}Kmdf98AdoptKey\n', ''),
+            (0, '      ${If} $KmdfRemoveRequested == 1\n      ${OrIf} $Kmdf98Record == "removing"\n        Call KmdfMaintenanceResult\n      ${EndIf}\n', ''),
+            # Every write and delete of the record on the ownership
+            # paths checked; the short form of a path whose file is gone.
+            (2, '  kmdf98_put_${tag}:\n  IfErrors ${fail}\n', '  kmdf98_put_${tag}:\n'),
+            (2, '  StrCmp $0 1 kmdf98_dropped_${tag}\n  SetErrors\n', '  Goto kmdf98_dropped_${tag}\n'),
+            (2, '!insertmacro Kmdf98Put settle_next "Kmdf98Next" $1 unwritten',
+             'WriteRegStr ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Next" $1'),
+            (2, '!insertmacro Kmdf98Put rollback_build "Kmdf98Build" $Kmdf98Old rollback_reported',
+             'WriteRegStr ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Build" $Kmdf98Old'),
+            (2, '!insertmacro Kmdf98Drop "" rollback_replaced "Kmdf98Replaced" rollback_reported',
+             'DeleteRegValue ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Replaced"'),
+            (2, '!insertmacro Kmdf98Drop "${prefix}" final_setup "Kmdf98Setup" record_unwritten',
+             'DeleteRegValue ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Setup"'),
+            (2, '!insertmacro Kmdf98Put remove_retired "Kmdf98Setup" "retired" record_unwritten',
+             'WriteRegStr ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Setup" "retired"'),
+            (2, '      StrCpy $2 "$2$5"\n', ''),
+            # A takeover that fails is reported and stops its caller;
+            # an unreadable selection, a value or key that stays, a full list
+            # and a staging file in use each keep the record.
+            (2, '    StrCmp $0 "" adopt_next adopt_kept\n', '    StrCmp $0 "" adopt_next adopt_done\n'),
+            (2, '    StrCmp $0 "" 0 adopt_kept\n', ''),
+            (2, '  Push $3\n  Call ${prefix}Kmdf98KeyExists\n  StrCmp $0 0 0 adopt_unwritten\n', ''),
+            (2, '  Call Kmdf98Adopt\n  StrCmp $KmdfResult "" +2\n    Return\n', '  Call Kmdf98Adopt\n'),
+            (2, '  Call ${prefix}Kmdf98Adopt\n  StrCmp $KmdfResult "" +2\n    Return\n', '  Call ${prefix}Kmdf98Adopt\n'),
+            (0, '    Call un.Kmdf98Adopt\n    ${If} $KmdfResult != ""\n', '    Call un.Kmdf98Adopt\n    ${If} 0 == 1\n'),
+            (0, '    ${If} $KmdfRemoveRequested == 1\n      Call KmdfMaintenanceResult\n    ${EndIf}\n  ${EndIf}\n  ; (A record',
+             '  ${EndIf}\n  ; (A record'),
+            (2, '  ${ElseIf} $0 != 0\n    StrCpy $0 "the registry key ${KMDF98_CONTROL} could not be read"\n    Goto kept\n', ''),
+            (2, '    StrCmp $0 1 0 unwritten\n', ''),
+            (2, '    ${If} $0 != 1\n      StrCpy $0 "Setup could not delete or read the KMDF library',
+             '    ${If} 0 == 1\n      StrCpy $0 "Setup could not delete or read the KMDF library'),
+            (2, '    Push "${KMDF98_SERVICE}"\n    Call ${prefix}Kmdf98KeyExists\n', '    StrCpy $0 0\n'),
+            (2, '    !insertmacro Kmdf98Drop "" commit_next "Kmdf98Next" failed\n',
+             '    DeleteRegValue ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Next"\n'),
+            (2, '  Push $1\n  Call ${prefix}Kmdf98ListHolds\n  StrCmp $0 "" listed\n', '  Goto listed\n'),
+            (2, '  Call ${prefix}Kmdf98Sweep\n  StrCmp $0 "" add out\n', '  Goto out\n'),
+            (2, '    IfFileExists "$2\\WDFLDR.O15" sweep_next\n', ''),
+            # Record 0180: no microsoft route; an earlier kit's moves or goes.
+            (1, '  ${AndIf} $KmdfRequested != "own"\n    Call', '  ${AndIf} $KmdfRequested != "own"\n  ${AndIf} $KmdfRequested != "microsoft"\n    Call'),
+            (1, '    Call KmdfLegacyConfigure\n', '    Nop\n'),
+            (1, '    ${If} $KmdfLegacyActive == 1\n      StrCpy $Kmdf98Error', '    ${If} $KmdfLegacyActive == 2\n      StrCpy $Kmdf98Error'),
+            (1, '    ${AndIf} $KmdfLegacyFound != 1\n', ''),
+            (1, '    ${If} $KmdfLegacyUnwanted == 1\n', '    ${If} $KmdfLegacyUnwanted == 2\n'),
+            (1, '\n  ${OrIf} $KmdfLegacyActive == 1\n', '\n'),
+            (1, '    StrCmp $KmdfLegacyActive 1 0 +2\n      Call KmdfLegacyRefuse\n', ''),
+            (1, '  Call KmdfLegacyEnd\n', '  Nop\n'),
+            (1, '    Call KmdfLegacyMark\n', '    StrCpy $0 ""\n'),
+            (1, '      ${OrIf} $0 == "removing"\n        Call KmdfRemove\n', '      ${OrIf} $0 == "removing"\n        Nop\n'),
+            (1, 'Section "-KMDF left out"\n  Call KmdfLeftOut\n', 'Section "-KMDF left out"\n'),
+            (2, '  Call KmdfLegacyBeforeCommit\n', '  StrCpy $0 ""\n'),
+            (2, '  Call KmdfLegacyWanted\n', '  StrCpy $0 ""\n'),
+            (2, '  Call KmdfLegacyCommitted\n', '  Nop\n'),
+            (2, '    ${OrIf} $KmdfLegacyPrior != ""\n      StrCpy $KmdfResult', '      StrCpy $KmdfResult'),
+            # A cut migration and /KMDF=none; a refusal over the
+            # earlier route is an error; the replaced build of a resumed
+            # upgrade waits; a fresh Setup over an uninstall's leftover.
+            (0, '    Call KmdfLegacyGate\n', '    Nop\n'),
+            (0, '    Call KmdfLegacyGate\n', '    Call KmdfLegacyGate\n    Call KmdfLegacyOptOut\n'),
+            (0, '    Call KmdfLegacyOptOut\n', '    Nop\n'),
+            (0, '  Call un.KmdfLegacyFirst\n', '  Nop\n'),
+            (0, '    Call un.KmdfLegacyDropKey\n    StrCmp $0 1 arp_gone\n', '    DeleteRegKey HKLM "${ARP}"\n'),
+            (0, '      Call Kmdf98LeftOnly\n', '      StrCpy $0 0\n'),
+            (1, '    SetErrorLevel 2\n    StrCpy $SetupComponentFailed 1\n  ${EndIf}\n  legacy_done:', '  ${EndIf}\n  legacy_done:'),
+            (2, '    ${OrIf} $KmdfLegacyActive == 1\n    ${OrIf} $KmdfLegacyPrior', '    ${OrIf} $KmdfLegacyPrior'),
+            (2, '  ${AndIf} $1 != "WkWdf01000"\n    StrCpy $0 0\n', '  ${AndIf} $1 != "WkWdf01000"\n'),
+            (2, '  ${AndIf} $Kmdf98Defer != 1\n', ''),
+            (2, '      StrCmp $Kmdf98Defer 1 sweep_next\n', ''),
+            (2, '  StrCpy $Kmdf98Removing 1\n', ''),
+            (2, '  Call Kmdf98RetireDeferred\n  !insertmacro', '  !insertmacro'),
+            (2, '    StrCmp $5 18 close ; ERROR_NO_MORE_FILES\n', '    Goto close\n'),
+            (2, '    Push $1\n    Push $4\n    Call Kmdf98ListHas\n    StrCmp $0 1 0 no\n', ''),
+            (2, '    StrCmp $0 1 adopt_done\n', '    Goto adopt_done\n'),
+            (2, '    ${OrIf} $Kmdf98RouteWas == "microsoft"\n      StrCpy $1 $Kmdf98Published', '      StrCpy $1 $Kmdf98Published'),
+            (0, '      Call KmdfLegacyFolderOnly\n', '      StrCpy $0 0\n'),
+            (0, '  ${If} ${Silent}\n    Call KmdfPreflight\n  ${EndIf}\n', ''),
+        ):
+            with self.subTest(old=old):
+                texts = [desktop, kmdf, kmdf98]
+                self.assertEqual(texts[script].count(old), 1, old)
+                texts[script] = texts[script].replace(old, new, 1)
+                self.assertTrue(cn.kmdf98_source(*texts))
+
+    def test_the_legacy_gate_writes_nothing(self):
+        legacy = (Path(ROOT) / "src/installer/setup_kmdf_legacy.nsh").read_text(encoding="ascii").replace("\r\n", "\n")
+        self.assertEqual(cn.legacy_gate_source(legacy), [])
+        self.assertTrue(cn.legacy_gate_source(legacy.replace("Function KmdfLegacyGate\n", "Function KmdfLegacyGate\n  Call KmdfLegacyMark\n", 1)))
+        self.assertTrue(cn.legacy_gate_source(legacy.replace("Function KmdfLegacyGate\n", "Function Other\n", 1)))
 
     def test_no_wkwdfx_on_the_98_family(self):
         desktop, kmdf, kmdf98 = self.scripts()
@@ -617,8 +889,22 @@ class ExplorerUpgrade(unittest.TestCase):
         scripts = cn.installer_scripts()
         self.assertEqual(cn.upgrade_source(scripts), [])
         mutations = (
-            ("desktop.nsi", 'StrCmpS $0 "1.5" 0 versionless', 'StrCmpS $0 "1.4" 0 versionless'),
-            ("desktop.nsi", r'StrCmpS $R0 "1.5$\r$\n" 0 invalid', ''),
+            ("desktop.nsi", '  !insertmacro KitEarlier $0 "" earlier_version\n', ''),
+            ("desktop.nsi", '  StrCpy $UpgradeFrom $0\n', ''),
+            ("desktop.nsi", '  !insertmacro KitEarlier $R0 "$\\r$\\n" receipt_version\n', ''),
+            ("setup_upgrade95.nsh", '  !insertmacro Upgrade95Level 16 ', '  ;'),
+            ("desktop.nsi", '    !insertmacro RefreshSystemDriver "../build/WDMHOST.SYS" WDMHOST RDCWDMH $5 drivers_failed\n', ''),
+            ("desktop.nsi", '    Call RefreshBaseDriver\n    IfErrors drivers_failed\n', '    Call RefreshBaseDriver\n'),
+            ("desktop.nsi", '          StrCmp $UpgradeFrom "" repair_image\n', ''),
+            ("desktop.nsi", '        StrCmp $UpgradeFrom "" earlier\n', ''),
+            ("desktop.nsi", '  !insertmacro RemoveHostStages "/REBOOTOK"\n', ''),
+            ("setup_upgrade.nsh", '    Goto left_${stem}\n', ''),
+            ("setup_upgrade.nsh", '    StrCmp $0 1 0 ${failure}\n', ''),
+            ("desktop.nsi", '  !insertmacro RemoveQueuedDrivers\n', ''),
+            ("desktop.nsi", '    !insertmacro KitEarlier $0 "" cut_record\n    Goto refuse\n', ''),
+            ("setup_upgrade.nsh", '  StrCmp $0 1 0 failed\n  queued:\n', '  queued:\n'),
+            ("desktop.nsi", '      StrCpy $5 ""\n', ''),
+            ("desktop.nsi", '    StrCmp $ReceiptVersion "" refuse record_absent\n', '    Goto refuse\n'),
             ("desktop.nsi", r'IfFileExists "$WINDIR\WINWDM\KIT.ID" wizard', ''),
             ("desktop.nsi", '    Call PreflightUpgrade\n', ''),
             ("desktop.nsi", '    Call PublishDesktopReceipt\n', ''),
@@ -765,6 +1051,35 @@ class Approximate(unittest.TestCase):
         self.assertTrue(cn.approximate_option(LOG.replace('WriteRegStr:', 'SectionEnd\nWriteRegStr:'), UNSELECTED))
         self.assertTrue(cn.approximate_option(LOG.replace('StaticVxD=', 'Other='), UNSELECTED))
         self.assertTrue(cn.approximate_option(LOG.replace('VxD\\WKW120', 'VxD\\OTHER'), UNSELECTED))
+        # The refresh and its recovery (record 0179, section 3.4): the names
+        # each gives StaticVxD, in order, and no write elsewhere.
+        side, primary = 2 * SIDE, STATIC + 'WKW120\\WKW120.VXD\n'
+        head = 'Function: "Refresh98Supplement"\n'
+        refresh, recover = (name + " must write the registry as its agreed list says (SWAP_WRITES)"
+                            for name in cn.SWAP_WRITES)
+        for changed in ("", REFRESH.replace(side, STATIC + 'WKW120S.VXD\n'), REFRESH.replace(side, primary),
+                        REFRESH.replace(side, ""), REFRESH.replace(primary, "", 1),
+                        head + primary + side + MARK + primary + 'FunctionEnd\n',
+                        head + side + side + MARK + primary + 'FunctionEnd\n',
+                        REFRESH.replace(MARK, ''), REFRESH.replace('Files=1', 'Files=0'),
+                        REFRESH.replace(side, side + side.replace("VxD\\WKW120\\StaticVxD", "OTHER\\Name")),
+                        REFRESH.replace(side, side + side.replace("WriteRegStr", "WriteRegDWORD")),
+                        REFRESH.replace("HKLM", "HKCU"), REFRESH.replace("StaticVxD=", "Other="),
+                        REFRESH.replace("VxD\\WKW120\\", "VxD\\WKW120\\Sub\\")):
+            with self.subTest(refresh=changed):
+                self.assertNotEqual(changed, REFRESH)
+                self.assertEqual(cn.approximate_option(LOG.replace(REFRESH, changed), UNSELECTED), [refresh])
+        for changed in ("", RECOVER.replace(primary, side), RECOVER.replace(primary, 2 * primary),
+                        RECOVER.replace(primary, primary + MARK),
+                        RECOVER.replace(primary, primary + "DeleteRegValue: HKLM\\System\\CurrentControlSet"
+                                                 "\\Services\\VxD\\WKW120\\StaticVxD\n"),
+                        RECOVER.replace(primary, primary + "DeleteRegKey: HKLM\\System\\CurrentControlSet"
+                                                 "\\Services\\VxD\\WKW120\n")):
+            with self.subTest(recover=changed):
+                self.assertEqual(cn.approximate_option(LOG.replace(RECOVER, changed), UNSELECTED), [recover])
+        self.assertIn("the supplement's VxD key written outside the option section",
+                      cn.approximate_option(LOG.replace('Function: "Recover98Supplement"',
+                                                        'Function: "Unrelated"'), UNSELECTED))
 
     def test_source(self):
         text = (Path(cn.HERE) / "desktop.nsi").read_text()
@@ -859,8 +1174,20 @@ class Approximate(unittest.TestCase):
         finish = desktop.index(end_marker) + len(end_marker)
         start_cleanup = desktop.index("Function Wdm120Remove")
         cleanup = desktop[start_cleanup:desktop.index("FunctionEnd", start_cleanup) + len("FunctionEnd\n")]
-        fixture = base + section + desktop[start:finish] + "\n" + cleanup + uninstaller
+        moves = ''
+        for name in ("Recover98Supplement", "Refresh98Supplement"):
+            at = desktop.index("Function " + name + "\n")
+            moves += desktop[at:desktop.index("FunctionEnd\n", at) + len("FunctionEnd\n")]
+        fixture = base + section + desktop[start:finish] + "\n" + cleanup + moves + uninstaller
         self.assertEqual(cn.approximate_source(fixture), [])
+        # A write of the folder's VxD name elsewhere, or one fewer in the
+        # refresh and its recovery, is refused (record 0179, section 3.4).
+        name_write = 'WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"'
+        self.assertEqual(moves.count(name_write), 3)
+        once = "the supplement's VxD key is not written in the option section, once"
+        for changed in (fixture + "Function Other\n  " + name_write + "\nFunctionEnd\n",
+                        fixture.replace(moves, moves.replace(name_write, "", 1))):
+            self.assertIn(once, cn.approximate_source(changed))
         self.assertIn("the staged AVStream probe must be inside the optional 98-family block",
                       cn.approximate_source(fixture.replace('    File "../build/W120/WKW1209.SYS"\n', '')))
         self.assertIn("the uninstaller does not take the supplement back under the kit's record",
@@ -1389,10 +1716,19 @@ class DesktopPages(unittest.TestCase):
         self.assertEqual(cn.desktop_page_source(desktop, levels), [])
         for original in ("Page custom TargetPage TargetLeave",
                          "Choose support for WDM drivers on this computer.",
+                         "  Call SetWelcomeText\n",
+                         " Setup upgrades it to ${KIT_VERSION} and keeps its settings.",
                          r'"${ARP}Ndis620"'):
             with self.subTest(original=original):
                 self.assertIn(original, desktop)
                 self.assertTrue(cn.desktop_page_source(desktop.replace(original, ""), levels))
+        page = "!ifdef L95 | LNT4\nPage custom AudioPage AudioLeave\n!endif\n"
+        self.assertEqual(desktop.count(page), 1)
+        for other in (page.replace(" | LNT4", " | LNT4 | L98"), page.replace("L95 | ", ""),
+                      "Page custom AudioPage AudioLeave\n"):
+            with self.subTest(audio_page=other):
+                self.assertIn("Only the Windows 95 and NT 4.0 Setups may have the WDM audio page",
+                              cn.desktop_page_source(desktop.replace(page, other), levels))
         self.assertTrue(cn.desktop_page_source(desktop, levels.replace(
             "KMDF framework (optional)", "Unrelated option")))
         self.assertTrue(cn.desktop_page_source(desktop, levels.replace(
@@ -1417,9 +1753,46 @@ class DesktopPages(unittest.TestCase):
         self.assertEqual(cn.full_defaults_source(desktop), [])
         for step in ("Call NoteFullDefaults", "Call ApplyFullDefaults",
                      "StrCmp $Maintenance 1 full_done", "StrCmp $KmdfExplicit 1 full_done",
-                     "Call ValidateNativeWdmChoice"):
+                     '${If} $NativeWdm != ""', "Call ValidateNativeWdmChoice"):
             with self.subTest(step=step):
                 self.assertTrue(cn.full_defaults_source(desktop.replace(step, "")))
+        # The level raise must stay inside the native-WDM guard: a guard
+        # closed before the raise lets Windows 95 and NT 4.0 be raised.
+        guard = '  ${If} $NativeWdm != ""\n  ${AndIf} $Wdm600Machine != "amd64"\n'
+        self.assertEqual(desktop.replace("\r\n", "\n").count(guard), 1)
+        early = desktop.replace("\r\n", "\n").replace(guard, guard + "  ${EndIf}\n  ${If} 1 == 1\n")
+        self.assertTrue(cn.full_defaults_source(early))
+        # Nor in the guard's other branch.
+        for branch in ("  ${Else}\n", '  ${ElseIf}\t$NativeWdm == ""\n', "\t${Else}\n",
+                       '  ${ElseIfNot} $NativeWdm != ""\n', '  ${ElseUnless} $NativeWdm != ""\n'):
+            with self.subTest(branch=branch):
+                other = desktop.replace("\r\n", "\n").replace(guard, guard + branch)
+                self.assertTrue(cn.full_defaults_source(other))
+        # Nothing outside the pinned half sets the level or jumps into it.
+        for extra in ('  StrCpy $Target "6.00"\n', "  StrCmp $0 1 0 +3\n", "  inner:\n"):
+            with self.subTest(extra=extra):
+                after = desktop.replace("\r\n", "\n").replace("  StrCpy $FullDefaults 2\n",
+                                                               extra + "  StrCpy $FullDefaults 2\n", 1)
+                self.assertTrue(cn.full_defaults_source(after))
+        # Nor hidden behind a label spelled like the function's end.
+        hidden = desktop.replace("\r\n", "\n").replace(
+            "  full_done:\nFunctionEnd", '  full_done:\nFunctionEnd:\n  StrCpy $Target "6.00"\nFunctionEnd', 1)
+        self.assertNotEqual(hidden, desktop.replace("\r\n", "\n"))
+        self.assertTrue(cn.full_defaults_source(hidden))
+        # KMDF is never ticked here (record 0101, "Unticked on a new installation").
+        for kmdf_step in ('  !insertmacro SelectSection ${SecKmdf}\n', '  StrCpy $KmdfRequested "own"\n'):
+            with self.subTest(kmdf_step=kmdf_step):
+                ticked = desktop.replace("\r\n", "\n").replace("  full_done:\nFunctionEnd",
+                                                              kmdf_step + "  full_done:\nFunctionEnd", 1)
+                self.assertNotEqual(ticked, desktop.replace("\r\n", "\n"))
+                self.assertTrue(cn.full_defaults_source(ticked))
+        # Nor widened to systems without a WDM of their own.
+        for widen in ('  ${OrIf} $NativeWdm == ""\n', '  ${AndIf} 1 == 1\n', '  ${OrIfNot} $NativeWdm != ""\n',
+                      '  ${OrIf}\t$NativeWdm == ""\n', '\n  ${OrIf} $NativeWdm == ""\n',
+                      '  ; note\n  ${OrUnless} $NativeWdm != ""\n'):
+            with self.subTest(widen=widen):
+                wide = desktop.replace("\r\n", "\n").replace(guard, guard + widen)
+                self.assertTrue(cn.full_defaults_source(wide))
 
     def test_cng_is_owned_by_wdm600_on_95_and_nt4(self):
         desktop = Path(cn.HERE, "desktop.nsi").read_text(encoding="ascii")
@@ -1439,7 +1812,7 @@ class DesktopPages(unittest.TestCase):
         for exit_branch in (
             '\n        IfErrors rollback',
             '!insertmacro FlushSetupVolume "$SYSDIR" flush_rollback',
-            'host register\' $0\n    IfErrors rollback',
+            'host register /setup\' $0\n    IfErrors rollback',
             r'IfFileExists "$SYSDIR\drivers\WDMHOST.SYS" 0 rollback',
             'Call CheckInstalledHostImage\n    IfErrors 0 rollback',
             r'WriteRegStr HKLM "${VXD}" "StaticVxD" "$INSTDIR\WINWDM.386"' + '\n    IfErrors rollback',
@@ -1461,7 +1834,9 @@ class DesktopPages(unittest.TestCase):
                 self.assertTrue(cn.wdm600_cng_source(desktop, helpers.replace(step, "")))
 
         # A retry after the installed receipt's flush failed must flush it again.
-        self.assertTrue(cn.wdm600_cng_source(desktop, helpers.replace("StrCmp $R5 I flush_installed", "StrCmp $R5 I done")))
+        self.assertTrue(cn.wdm600_cng_source(desktop, helpers.replace("StrCmp $R5 I 0 not_installed", "StrCmp $R5 I done")))
+        self.assertTrue(cn.wdm600_cng_source(desktop, helpers.replace(
+            'StrCmp $R6 "${WDM600_CNG_ID}" flush_installed prepare', "Goto flush_installed")))
 
 
 if __name__ == "__main__":

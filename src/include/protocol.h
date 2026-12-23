@@ -15,6 +15,8 @@
 /* FILE_WRITE_ACCESS. Uninstall detaches the kit's private filter before the
  * legacy I/O manager tests the device stack for outstanding attachments. */
 #define WK_IOCTL_QUIESCE ((WK_IOCTL + 20) | (2UL << 14))
+/* The hosted audio settings WINWDM.386 uses: a WK_AUDIO_POLICY (wkaudpol.h). */
+#define WK_IOCTL_AUDIO_POLICY (WK_IOCTL + 32)
 #define WK_IOCTL_TARGET_BASE (WK_IOCTL + 0x400UL)
 #define WK_VXD_TARGET 0x5744
 #define WK_VXD_PCI 0x5743
@@ -30,6 +32,8 @@
 #define WK_VXD_AUDIO_INIT 0x5759
 #define WK_VXD_AUDIO_EXIT 0x575A
 #define WK_VXD_AUDIO_RETIRE 0x575B
+#define WK_VXD_AUDIO_PIN_INFO 0x575C
+#define WK_VXD_AUDIO_SAVE_LEVELS 0x575D
 #define WK_STACK_BASE 1
 #define WK_STACK_FILTER 2
 #endif

@@ -1602,9 +1602,11 @@ static void athr_import_names(void)
         "MmMapVideoDisplay", "MmUnmapVideoDisplay", "ExfInterlockedCompareExchange64",
         "RtlWalkFrameChain", "MmBadPointer"
     };
-    const char *const refused[] = {
-        "RtlAssert", "KeSaveFloatingPointState", "KeRestoreFloatingPointState"
+    const char *const conditional[] = {
+        "KeSaveFloatingPointState", "KeRestoreFloatingPointState"
     };
+    /* Record 0178: reported and continued on Windows 95 too. */
+    const char *const served[] = { "RtlAssert" };
     const char *const guard_option = "I8 WinWDM option: ntoskrnl.exe!%s | WDM 6.00 level" N;
     const char *const input = BASIC "CopyFiles=@athr.sys" N;
     unsigned char b[1536];
@@ -1667,13 +1669,25 @@ static void athr_import_names(void)
         fs.system = "w95";
         fs.build = i == 0 ? 950 : 1212;
         string_file(&fs, "/in/dev.inf", input);
-        image(b, 0, "ntoskrnl.exe", refused, COUNT(refused), 0);
+        image(b, 0, "ntoskrnl.exe", conditional, COUNT(conditional), 0);
         item(&fs, "/in/athr.sys", b, sizeof(b));
-        CHECK("Windows 95 reports loader refusals missing in both profiles",
-              target(&fs, "w95", "x86") == 1 &&
-              strstr(report(&fs), "I8 missing: ntoskrnl.exe!RtlAssert" N) &&
-              strstr(report(&fs), "I8 missing: ntoskrnl.exe!KeSaveFloatingPointState" N) &&
-              strstr(report(&fs), "I8 missing: ntoskrnl.exe!KeRestoreFloatingPointState" N));
+        /* Record 0184: the pair is bound, served at DISPATCH_LEVEL only. */
+        CHECK("Windows 95 gives the floating-point pair its condition",
+              target(&fs, "w95", "x86") == 3 && !strstr(report(&fs), "I8 missing:") &&
+              strstr(report(&fs), "I8 WinWDM option: ntoskrnl.exe!KeSaveFloatingPointState | served at DISPATCH_LEVEL only, with an x87 and CPUID" N) &&
+              strstr(report(&fs), "I8 WinWDM option: ntoskrnl.exe!KeRestoreFloatingPointState | served at DISPATCH_LEVEL only, with an x87 and CPUID" N));
+        clear(&fs);
+
+        setup(&fs);
+        fs.system = "w95";
+        fs.build = i == 0 ? 950 : 1212;
+        string_file(&fs, "/in/dev.inf", input);
+        image(b, 0, "ntoskrnl.exe", served, COUNT(served), 0);
+        item(&fs, "/in/athr.sys", b, sizeof(b));
+        CHECK("Windows 95 serves RtlAssert in both profiles",
+              target(&fs, "w95", "x86") == 0 &&
+              strstr(report(&fs), "I2 WinWDM: ntoskrnl.exe!RtlAssert" N) &&
+              !strstr(report(&fs), "I8 missing:"));
         clear(&fs);
     }
 
@@ -1703,10 +1717,845 @@ static void athr_import_names(void)
     clear(&fs);
 }
 
+/* Record 0178: a 98 WDM audio INF (NTMPDriver in its AddReg, DevLoader and
+ * WinMM from wdmaudio.inf) converted for Windows 95, and the PortCls and KS
+ * names WDMHOST.SYS serves on NT 4.0. */
+static void wdm_audio_98_inf(void)
+{
+    static const char input[] =
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}" N
+        "[Manufacturer]" N "V=M" N "[M]" N "HD=HDA,PCI\\VEN_8086&DEV_2668" N
+        "[HDA]" N "AlsoInstall=KS.Registration(ks.inf),WDMAUDIO.Registration(wdmaudio.inf)" N
+        "CopyFiles=Files" N "AddReg=Reg" N
+        "[Reg]" N "HKR,,AssociatedFilters,,\"wdmaud,swmidi,redbook\"" N
+        "HKR,,Driver,,hda.sys" N "HKR,,NTMPDriver,,\"hda.sys,sbemul.sys\"" N
+        "HKR,Drivers,SubClasses,,\"wave,midi,mixer\"" N
+        "HKR,Drivers\\wave\\wdmaud.drv, Driver,,wdmaud.drv" N
+        "HKR,Drivers\\mixer\\wdmaud.drv,Description,,HD" N
+        "HKR,Settings,UseSPDIF,0x00010001,1" N
+        "[DestinationDirs]" N "Files=10,system32\\drivers" N "[Files]" N "hda.sys" N;
+    static const char *const portcls[] = { "PcNewPort", "PcRegisterSubdevice", "PcNewServiceGroup" };
+    static const char *const ks[] = { "KsAcquireControl" };
+    unsigned char b[1536];
+    Fs fs;
+    size_t i;
+
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", input);
+    image(b, 0, NULL, NULL, 0, 0);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b 98 audio INF gets the Windows 95 loader",
+          occurrences(inf(&fs), "HKR,,DevLoader,,*WDMKIT" N) == 1 &&
+          strstr(report(&fs), "W9a [") != NULL);
+    CHECK("W9b one image in NTMPDriver",
+          occurrences(inf(&fs), "HKR,,NTMPDriver,,hda.sys" N) == 2 &&
+          !strstr(inf(&fs), "sbemul") &&
+          strstr(report(&fs), "W9b [Reg] HKR,,NTMPDriver,,\"hda.sys,sbemul.sys\" -> HKR,,NTMPDriver,,hda.sys"));
+    CHECK("W9b 98 WinMM keys dropped",
+          !strstr(inf(&fs), "wdmaud") && !strstr(inf(&fs), "SubClasses") &&
+          !strstr(inf(&fs), "AssociatedFilters") &&
+          occurrences(report(&fs), "W9b [Reg] HKR,Drivers") == 3);
+    CHECK("W7 ks.inf and wdmaudio.inf AlsoInstall dropped on 95",
+          !strstr(inf(&fs), "AlsoInstall") && !strstr(inf(&fs), "ks.inf") &&
+          strstr(report(&fs), "W7 [HDA] AlsoInstall=") != NULL);
+    CHECK("W9b keeps the driver's own values, in W10's form",
+          strstr(inf(&fs), "HKR,,Driver,,hda.sys" N) &&
+          strstr(inf(&fs), "HKR,Settings,UseSPDIF,0x00000001,01,00,00,00" N));
+    clear(&fs);
+
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", input);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w98se", "x86");
+    CHECK("98 SE keeps the 98 audio route",
+          strstr(inf(&fs), "AlsoInstall=KS.Registration(ks.inf),WDMAUDIO.Registration(wdmaudio.inf)") &&
+          strstr(inf(&fs), "HKR,,NTMPDriver,,\"hda.sys,sbemul.sys\"") &&
+          strstr(inf(&fs), "wdmaud.drv") && !strstr(inf(&fs), "DevLoader") &&
+          !strstr(report(&fs), "W9b"));
+    clear(&fs);
+
+    /* On NT the image NTMPDriver names gets the W16 step where the INF has
+     * no service. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", input);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 an INF with NTMPDriver alone gets the HOSTCTL step",
+          occurrences(report(&fs), "W16 HOSTCTL install hda hda.sys /inf dev.inf" N) == 1);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[A]" N "CopyFiles=Renamed" N "AddReg=RA" N "[RA]" N "HKR,,NTMPDriver,,out.sys" N
+        "[Renamed]" N "out.sys,hda.sys" N "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "nt351", "x86");
+    CHECK("W16 a file under another name is copied to the driver's name first",
+          strstr(report(&fs), "W16 COPY hda.sys out.sys" N) &&
+          strstr(report(&fs), "W16 HOSTCTL install out out.sys /inf dev.inf" N) != NULL);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[SourceDisksNames]" N "1=Disk,,," N "[SourceDisksFiles]" N "hda.sys=1,audio" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[A]" N "CopyFiles=Files" N "AddReg=RA" N "[RA]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[Files]" N "hda.sys" N "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/audio/hda.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 the HOSTCTL step names the file's folder in the package",
+          strstr(report(&fs), "W16 HOSTCTL install hda audio\\hda.sys /inf dev.inf" N) != NULL);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N "B=B,PCI\\VEN_1234&DEV_0002" N
+        "[A]" N "CopyFiles=Files" N "AddReg=RA" N "[RA]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[B]" N "CopyFiles=Files" N "AddReg=RB" N "[RB]" N "HKR,,NTMPDriver,,two.sys" N
+        "[Files]" N "hda.sys" N "two.sys" N "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    item(&fs, "/in/two.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 an INF with two drivers says to convert each device alone",
+          strstr(report(&fs), "W16 this INF names more than one driver; convert each device alone (/device), "
+                 "since HOSTCTL gives a driver every hardware ID of its INF: two.sys" N) != NULL);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N "B=B,PCI\\VEN_1234&DEV_0002" N
+        "[A]" N "CopyFiles=Files" N "[A.Services]" N "AddService=One,2,One.Service" N
+        "[One.Service]" N "ServiceBinary=%12%\\one.sys" N
+        "[B]" N "CopyFiles=Files" N "AddReg=RB" N "[RB]" N "HKR,,NTMPDriver,,two&half.sys" N
+        "[Files]" N "one.sys" N "two&half.sys" N "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/one.sys", b, sizeof(b));
+    item(&fs, "/in/two&half.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 two drivers of two names are not reported as one name", !strstr(report(&fs), "drivers of one name"));
+    CHECK("W16 a service and an NTMPDriver image count as two drivers",
+          strstr(report(&fs), "since HOSTCTL gives a driver every hardware ID of its INF: two&half.sys" N) != NULL);
+    CHECK("W16 no percent sign is reported where there is none", !strstr(report(&fs), "percent sign"));
+    CHECK("W16 a sign of the command processor is quoted",
+          strstr(report(&fs), "W16 HOSTCTL install \"two&half\" \"two&half.sys\" /inf dev.inf" N) != NULL);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N "B=B,PCI\\VEN_1234&DEV_0002" N
+        "[A]" N "CopyFiles=FA" N "AddReg=RA" N "[FA]" N "hda.sys,one.sys" N
+        "[B]" N "CopyFiles=FB" N "AddReg=RA" N "[FB]" N "hda.sys,two.sys" N
+        "[RA]" N "HKR,,NTMPDriver,,hda.sys" N "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/one.sy_", b, sizeof(b));
+    item(&fs, "/in/two.sy_", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 two compressed sources of one name are two drivers",
+          strstr(report(&fs), "since HOSTCTL gives a driver every hardware ID of its INF: two.sy_" N) != NULL);
+    CHECK("W16 two drivers of one name are reported",
+          strstr(report(&fs), "W16 two files of this package are drivers of one name; "
+                 "Windows NT can host only one of them: two.sy_" N) != NULL);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N "B=B,PCI\\VEN_1234&DEV_0002" N
+        "[A]" N "CopyFiles=FA" N "AddReg=RA" N "[FA]" N "one.sys,hda.sys" N "[RA]" N "HKR,,NTMPDriver,,one.sys" N
+        "[B]" N "CopyFiles=FB" N "AddReg=RB" N "[FB]" N "two.sys,hda.sys" N "[RB]" N "HKR,,NTMPDriver,,two.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 one file under two driver names is two drivers",
+          strstr(report(&fs), "W16 this INF names more than one driver") != NULL);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[Decoy]" N "CopyFiles=FD" N "[FD]" N "hda.sys,other.sy_" N
+        "[A]" N "AlsoInstall=More(dev.inf)" N "AddReg=RA" N "[RA]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[More]" N "CopyFiles=FA" N "[FA]" N "hda.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/hda.sy_", b, sizeof(b));
+    item(&fs, "/in/other.sy_", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 a file only an AlsoInstall section copies is found",
+          strstr(report(&fs), "W16 EXPAND hda.sy_ hda.sys" N) != NULL);
+    CHECK("W16 a section AlsoInstall does not reach names no source",
+          !strstr(report(&fs), "W16 EXPAND other.sy_"));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[Decoy]" N "CopyFiles=FD" N "[FD]" N "hda.sys" N
+        "[A]" N "AddReg=RA" N "[RA]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 a driver the device's section does not copy gets no step",
+          !strstr(report(&fs), "W16 HOSTCTL install") &&
+          strstr(report(&fs), "no HOSTCTL step is given: hda.sys" N));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N "B=B,PCI\\VEN_1234&DEV_0002" N
+        "[A]" N "CopyFiles=FA" N "AddReg=RA" N "[FA]" N "hda.sys" N "[RA]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[B]" N "AddReg=RB" N "[RB]" N "HKR,,NTMPDriver,,other.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 a second driver nothing copies is still a second driver",
+          strstr(report(&fs), "W16 HOSTCTL install hda hda.sys /inf dev.inf") &&
+          strstr(report(&fs), "W16 this INF names more than one driver"));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$Windows NT$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[A]" N "CopyFiles=FA" N "[FA]" N "hda.sys,hda.sy_" N
+        "[A.Services]" N "AddService=Hd,2,Hd.Service" N "[Hd.Service]" N "ServiceBinary=%12%\\hda.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=12" N);
+    item(&fs, "/in/hda.sy_", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 a service's compressed file is expanded first",
+          strstr(report(&fs), "W16 EXPAND hda.sy_ hda.sys" N) &&
+          strstr(report(&fs), "W16 HOSTCTL install Hd hda.sys /inf dev.inf"));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$Windows NT$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[A]" N "AlsoInstall=More(dev.inf)" N "[More]" N "CopyFiles=FA" N "[FA]" N "hda.sys,hda.sy_" N
+        "[A.Services]" N "AddService=Hd,2,Hd.Service" N "[Hd.Service]" N "ServiceBinary=%12%\\hda.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=12" N);
+    item(&fs, "/in/hda.sy_", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 a service's file only an AlsoInstall section copies is found",
+          strstr(report(&fs), "W16 EXPAND hda.sy_ hda.sys" N) != NULL);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$Windows NT$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[A]" N "AlsoInstall=Side(dev.inf),More(dev.inf)" N "[Side]" N "CopyFiles=FS" N "[FS]" N "hda.sys,stub.sys" N
+        "[More]" N "CopyFiles=FA" N "[FA]" N "hda.sys,real.sys" N
+        "[A.Services]" N "AddService=Hd,2,Hd.Service" N "[Hd.Service]" N "ServiceBinary=%12%\\hda.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=10,system32\\.\\drivers" N "FS=10,side" N);
+    item(&fs, "/in/stub.sys", b, sizeof(b));
+    item(&fs, "/in/real.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 the copy into the drivers' folder is the driver",
+          strstr(report(&fs), "W16 COPY real.sys hda.sys" N) && !strstr(report(&fs), "COPY stub.sys"));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$Windows NT$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[A]" N "CopyFiles=FS,FA" N "[FS]" N "hda.sys,stub.sys" N "[FA]" N "hda.sys,real.sys" N
+        "[A.Services]" N "AddService=Hd,2,Hd.Service" N "[Hd.Service]" N "ServiceBinary=%12%\\hda.sys" N
+        "[DestinationDirs]" N "FA=12" N "FS=11" N);
+    item(&fs, "/in/stub.sys", b, sizeof(b));
+    item(&fs, "/in/real.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 a copy into another folder of the system is not the driver",
+          strstr(report(&fs), "W16 COPY real.sys hda.sys" N) && !strstr(report(&fs), "COPY stub.sys"));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$Windows NT$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[A]" N "CopyFiles=FA" N "[FA]" N "hda.sys,real.sys" N
+        "[A.Services]" N "AddService=Hd,2,Hd.Service" N "[Hd.Service]" N "ServiceBinary=%12%\\hda.sys" N
+        "[DestinationDirs]" N "FA=12" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    item(&fs, "/in/real.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 a renamed driver does not replace the package's own file of that name",
+          strstr(report(&fs), "W16 MD HOSTED" N) && strstr(report(&fs), "W16 COPY real.sys HOSTED\\hda.sys" N) &&
+          strstr(report(&fs), "W16 HOSTCTL install Hd HOSTED\\hda.sys /inf dev.inf"));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$Windows NT$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[A]" N "CopyFiles=FA" N "[FA]" N "hda.sys,real.sys" N
+        "[A.Services]" N "AddService=Hd,2,Hd.Service" N "[Hd.Service]" N "ServiceBinary=%12%\\hda.sys" N
+        "[DestinationDirs]" N "FA=12" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    item(&fs, "/in/HOSTED/hda.sys", b, sizeof(b));
+    item(&fs, "/in/HOSTED1", b, sizeof(b));
+    item(&fs, "/in/real.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 nor one in the folder HOSTED",
+          strstr(report(&fs), "W16 MD HOSTED2" N) && strstr(report(&fs), "W16 COPY real.sys HOSTED2\\hda.sys" N));
+    clear(&fs);
+    /* One file in the top folder and another of its name below it; then one
+     * file by both ways of naming it. */
+    for (i = 0; i < 2; ++i) {
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", !i ?
+            "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+            "[SourceDisksNames]" N "1=Disk,,," N "[SourceDisksFiles]" N "hda.sys=1" N "low.sys=1,audio" N
+            "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N "B=B,PCI\\VEN_1234&DEV_0002" N
+            "[A]" N "CopyFiles=FA" N "[A.Services]" N "AddService=One,2,One.Service" N
+            "[One.Service]" N "ServiceBinary=%12%\\hda.sys" N "[FA]" N "hda.sys" N
+            "[B]" N "CopyFiles=FB" N "AddReg=RB" N "[FB]" N "hda.sys,%from%" N
+            "[RB]" N "HKR,,NTMPDriver,,hda.sys" N "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N
+            "[Strings]" N "from=low.sys" N :
+            "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+            "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N "B=B,PCI\\VEN_1234&DEV_0002" N
+            "[A]" N "CopyFiles=FA" N "[A.Services]" N "AddService=%name%,2,One.Service" N
+            "[One.Service]" N "ServiceBinary=%12%\\hda.sys" N "[FA]" N "hda.sys" N
+            "[Strings]" N "name=hda" N
+            "[B]" N "CopyFiles=FA" N "AddReg=RB" N
+            "[RB]" N "HKR,,NTMPDriver,,hda.sys" N "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+        item(&fs, "/in/hda.sys", b, sizeof(b));
+        item(&fs, "/in/audio/low.sys", b, sizeof(b));
+        target(&fs, "nt4", "x86");
+        CHECK("W16 two files are two drivers, and one file named twice is one",
+              (strstr(report(&fs), "W16 this INF names more than one driver") == NULL) == (i == 1));
+        clear(&fs);
+    }
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$Windows NT$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N "B=B,PCI\\VEN_1234&DEV_0002" N
+        "[A]" N "CopyFiles=FA" N "[A.Services]" N "AddService=One,2,One.Service" N
+        "[One.Service]" N "ServiceBinary=%12%\\hda.sys" N "[FA]" N "hda.sys" N
+        "[B]" N "CopyFiles=FA" N "[B.Services]" N "AddService=Two,2,One.Service" N
+        "[DestinationDirs]" N "DefaultDestDir=12" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 one file under two service names is reported",
+          strstr(report(&fs), "W16 this INF names more than one driver") != NULL);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$Windows NT$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "B=B,PCI\\VEN_1234&DEV_0001" N "A=A,PCI\\VEN_1234&DEV_0002" N
+        "C=C,PCI\\VEN_1234&DEV_0003" N
+        "[A]" N "CopyFiles=FA" N "AddReg=RA" N "[FA]" N "a.sys" N "[RA]" N "HKR,,NTMPDriver,,a.sys" N
+        "[B]" N "CopyFiles=FB" N "AddReg=RS" N "[FB]" N "shared.sys,b.sys" N "[RS]" N "HKR,,NTMPDriver,,shared.sys" N
+        "[C]" N "CopyFiles=FC" N "AddReg=RS" N "[FC]" N "shared.sys,c.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=12" N);
+    item(&fs, "/in/a.sys", b, sizeof(b));
+    item(&fs, "/in/b.sys", b, sizeof(b));
+    item(&fs, "/in/c.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 a name an earlier driver has is reported",
+          strstr(report(&fs), "W16 two files of this package are drivers of one name; "
+                 "Windows NT can host only one of them: c.sys" N) != NULL);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[SourceDisksNames]" N "1=Disk,,," N "[SourceDisksFiles]" N "hda.sys=1,%%temp%%" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[A]" N "CopyFiles=Files" N "AddReg=RA" N "[RA]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[Files]" N "hda.sys" N "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/%temp%/hda.sy_", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 a folder with a percent sign is reported",
+          strstr(report(&fs), "W16 EXPAND \"%temp%\\hda.sy_\" hda.sys" N) &&
+          strstr(report(&fs), "W16 the command processor changes a name with a percent sign") != NULL);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/hd%os%.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[A]" N "CopyFiles=Files" N "AddReg=RA" N "[RA]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[Files]" N "hda.sys" N "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 a name with a percent sign is reported",
+          strstr(report(&fs), "W16 the command processor changes a name with a percent sign") != NULL);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/HD Audio.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[A]" N "CopyFiles=Files" N "AddReg=RA" N "[RA]" N "HKR,,NTMPDriver,,\"HD Audio.sys\"" N
+        "[Files]" N "\"HD Audio.sys\"" N "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/HD Audio.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    CHECK("W16 every name with a blank is quoted",
+          strstr(report(&fs), "W16 HOSTCTL install \"HD Audio\" \"HD Audio.sys\" /inf \"HD Audio.inf\"" N) != NULL);
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[SourceDisksNames]" N "1=Disk,drv.cab,," N "[SourceDisksFiles]" N "hda.sys=1" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+        "[A]" N "CopyFiles=Files" N "AddReg=RA" N "[RA]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[Files]" N "hda.sys" N "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+    item(&fs, "/in/drv.cab", "MSCF....", 8);
+    target(&fs, "nt4", "x86");
+    CHECK("W16 a cabinet's member is named for extraction",
+          strstr(report(&fs), "W16 the driver is in a cabinet; extract it into the converted folder first: hda.sys" N) &&
+          strstr(report(&fs), "W16 HOSTCTL install hda hda.sys /inf dev.inf" N));
+    clear(&fs);
+    for (i = 0; i < 2; ++i) {
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf",
+            "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+            "[SourceDisksNames]" N "1=Disk,,," N "[SourceDisksFiles]" N "hda.sys=1,\"audio files\"" N
+            "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N
+            "[A]" N "CopyFiles=Files" N "AddReg=RA" N "[RA]" N "HKR,,NTMPDriver,,hda.sys" N
+            "[Files]" N "hda.sys" N "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N);
+        item(&fs, i ? "/in/audio files/hda.sy_" : "/in/audio files/hda.sys", b, sizeof(b));
+        target(&fs, "nt4", "x86");
+        if (!i)
+            CHECK("W16 a path with a blank is quoted",
+                  strstr(report(&fs), "W16 HOSTCTL install hda \"audio files\\hda.sys\" /inf dev.inf" N) != NULL);
+        else
+            CHECK("W16 a compressed file is expanded first",
+                  strstr(report(&fs), "W16 EXPAND \"audio files\\hda.sy_\" hda.sys" N) != NULL &&
+                  strstr(report(&fs), "W16 HOSTCTL install hda hda.sys /inf dev.inf" N) != NULL);
+        clear(&fs);
+    }
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", input);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w2k", "x86");
+    CHECK("W16 no HOSTCTL step on Windows 2000", !strstr(report(&fs), "HOSTCTL install"));
+    clear(&fs);
+
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "HD=HDA,PCI\\VEN_8086&DEV_2668" N
+        "[HDA]" N "AlsoInstall=Own.Reg(own.inf),KS.Registration(ks.inf)" N
+        "CopyFiles=Files" N "AddReg=Reg" N
+        "[Reg]" N "HKR,,DevLoader,,*WDMKIT" N "HKR,,NTMPDriver,,hda.sys" N
+        "[DestinationDirs]" N "Files=10,system32\\drivers" N "[Files]" N "hda.sys" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b an INF that names its loader keeps it alone",
+          occurrences(inf(&fs), "DevLoader") == 1 && !strstr(report(&fs), "W9a [") &&
+          !strstr(report(&fs), "W9b"));
+    CHECK("W7 an INF that names *WDMKIT keeps its AlsoInstall",
+          strstr(inf(&fs), "AlsoInstall=Own.Reg(own.inf),KS.Registration(ks.inf)" N) &&
+          !strstr(report(&fs), "W7 [HDA] AlsoInstall"));
+    clear(&fs);
+
+    /* A .Services image beside a 9x NTMPDriver and a 98 DevLoader: the
+     * 9x registration's image wins, the 98 loader goes. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "HD=HDA,PCI\\VEN_8086&DEV_2668" N
+        "[HDA]" N "AlsoInstall=Own.Reg(own.inf),KS.Registration(ks.inf)" N "CopyFiles=Files" N "AddReg=RegA" N "AddReg=RegB" N
+        "[HDA.Services]" N "AddService=Other,2,Other.Service" N
+        "[Other.Service]" N "ServiceBinary=%12%\\other.sys" N
+        "[RegA]" N "HKR,,DevLoader,,*ntkern" N "HKR,,NTMPDriver,,%drv%" N
+        "HKR,Drivers,SubClasses,,\"wave,mixer\"" N
+        "[RegB]" N "HKR,Drivers\\wave\\wdmaud.drv,Driver,,wdmaud.drv" N
+        "[DestinationDirs]" N "Files=10,system32\\drivers" N "[Files]" N "hda.sys" N
+        "[Strings]" N "drv=\"hda.sys,sbemul.sys\"" N);
+    image(b, 0, NULL, NULL, 0, 0);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b NTMPDriver's image over the service's",
+          occurrences(inf(&fs), "DevLoader") == 1 && strstr(inf(&fs), "HKR,,DevLoader,,*WDMKIT" N) &&
+          !strstr(inf(&fs), "*ntkern") && !strstr(inf(&fs), "other.sys" N) &&
+          occurrences(inf(&fs), "HKR,,NTMPDriver,,hda.sys" N) == 2 &&
+          strstr(report(&fs), "W9b NTMPDriver's image used, not the service's: hda.sys"));
+    CHECK("W7 another AlsoInstall entry kept on the route",
+          strstr(inf(&fs), "AlsoInstall = Own.Reg(own.inf)" N) && !strstr(inf(&fs), "ks.inf"));
+    CHECK("W9b SubClasses and WDMAUD keys in separate AddReg sections",
+          !strstr(inf(&fs), "SubClasses") && !strstr(inf(&fs), "wdmaud"));
+    clear(&fs);
+
+    /* An AddReg section shared with an install section off the route is
+     * written as it stands; another WinMM driver keeps SubClasses. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "HD=HDA,PCI\\VEN_8086&DEV_2668" N
+        "Stub=Stub,*CTL0051" N
+        "[HDA]" N "CopyFiles=Files" N "AddReg=Common,Reg" N
+        "[Stub]" N "AddReg=Common" N
+        "[Common]" N "HKR,,AssociatedFilters,,\"wdmaud,redbook\"" N
+        "[Reg]" N "HKR,,NTMPDriver,,hdaudiodriver.sys" N
+        "HKR,Drivers,SubClasses,,\"wave,mixer\"" N
+        "HKR,Drivers\\wave\\vendor.drv,Driver,,vendor.drv" N
+        "HKR,Drivers\\mixer\\wdmaud.drv,Driver,,wdmaud.drv" N
+        "[DestinationDirs]" N "Files=10,system32\\drivers" N "[Files]" N "hdaudiodriver.sys" N);
+    item(&fs, "/in/hdaudiodriver.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b shared AddReg section written as it stands",
+          strstr(inf(&fs), "HKR,,AssociatedFilters,,\"wdmaud,redbook\"" N) &&
+          strstr(report(&fs), "W9b AddReg shared with an install section off the hosted audio route, "
+                 "written as it stands: Common"));
+    CHECK("W9b another WinMM driver keeps SubClasses",
+          strstr(inf(&fs), "HKR,Drivers,SubClasses,,\"wave,mixer\"" N) &&
+          strstr(inf(&fs), "vendor.drv") && !strstr(inf(&fs), "wdmaud.drv") &&
+          strstr(report(&fs), "W9b SubClasses kept for another WinMM driver"));
+    CHECK("W9b NTMPDriver and the copied file agree in 8.3",
+          strstr(inf(&fs), "HKR,,NTMPDriver,,HDAUDIOD.SYS" N) &&
+          occurrences(inf(&fs), "NTMPDriver,,HDAUDIOD.SYS" N) == 2 &&
+          strstr(inf(&fs), "[Files]" N "HDAUDIOD.SYS" N) != NULL);
+    CHECK("W9b off-route install section keeps its own lines",
+          strstr(inf(&fs), "[Stub]") != NULL && !strstr(report(&fs), "W7 [Stub]"));
+    clear(&fs);
+
+    /* An INF's own *WDMKIT registration beside a .Services image, and an
+     * AddReg section reached off the route through AlsoInstall. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "HD=HDA,PCI\\VEN_8086&DEV_2668" N
+        "Old=Legacy,*CTL7FFF" N
+        "[HDA]" N "CopyFiles=Files" N "AddReg=Own" N
+        "[HDA.Services]" N "AddService=Other,2,Other.Service" N
+        "[Other.Service]" N "ServiceBinary=%12%\\other.sys" N
+        "[Own]" N "HKR,,DevLoader,,*WDMKIT" N "HKR,,NTMPDriver,,hda.sys" N
+        "[DestinationDirs]" N "Files=10,system32\\drivers" N "[Files]" N "hda.sys" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b an INF's own *WDMKIT registration over a .Services image",
+          occurrences(inf(&fs), "DevLoader") == 1 && !strstr(inf(&fs), "other.sys" N) &&
+          !strstr(report(&fs), "W9a [") &&
+          strstr(report(&fs), "W9b the INF's own *WDMKIT registration kept: HDA"));
+    clear(&fs);
+
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "HD=HDA,PCI\\VEN_8086&DEV_2668" N
+        "Old=Legacy,*CTL7FFF" N
+        "[HDA]" N "CopyFiles=Files" N "AddReg=Common,Reg" N
+        "[Legacy]" N "AlsoInstall=Legacy.Extra" N
+        "[Legacy.Extra]" N "AlsoInstall=Legacy.More(dev.inf)" N
+        "[Legacy.More]" N "AddReg=Common" N "AlsoInstall=Legacy" N
+        "[Common]" N "HKR,,AssociatedFilters,,\"wdmaud,redbook\"" N
+        "[Reg]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[DestinationDirs]" N "Files=10,system32\\drivers" N "[Files]" N "hda.sys" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b an AddReg section reached through AlsoInstall written as it stands",
+          strstr(inf(&fs), "HKR,,AssociatedFilters,,\"wdmaud,redbook\"" N) &&
+          strstr(report(&fs), "W9b AddReg shared with an install section off the hosted audio route, "
+                 "written as it stands: Common"));
+    CHECK("an AlsoInstall entry qualified with the INF's own name keeps its section",
+          strstr(inf(&fs), "AlsoInstall=Legacy.More(dev.inf)" N) && strstr(inf(&fs), "[Legacy.More]" N));
+    clear(&fs);
+
+    /* On 98 SE too, whose setup engine reads the entry. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "Old=Legacy,*CTL7FFF" N
+        "[Legacy]" N "AlsoInstall=Legacy.More(dev.inf)" N
+        "[Legacy.More]" N "AddReg=Common" N "[Common]" N "HKR,,Mark,,1" N);
+    target(&fs, "w98se", "x86");
+    CHECK("98 SE brings the section a qualified AlsoInstall entry names",
+          strstr(inf(&fs), "AlsoInstall=Legacy.More(dev.inf)" N) && strstr(inf(&fs), "[Legacy.More]" N) &&
+          strstr(inf(&fs), "HKR,,Mark,,1" N));
+    clear(&fs);
+
+    /* W19 shortens its header and the qualified and bare entries alike. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "Old=Legacy,*CTL7FFF" N
+        "[Legacy]" N "AlsoInstall=Legacy.Section.With.A.Very.Long.Name(dev.inf),KS.Registration(ks.inf)" N
+        "[Legacy.Section.With.A.Very.Long.Name]" N "AddReg=Common" N
+        "AlsoInstall=Another.Section.With.A.Long.Name" N
+        "[Another.Section.With.A.Long.Name]" N "AddReg=Common" N "[Common]" N "HKR,,Mark,,1" N);
+    target(&fs, "w98se", "x86");
+    {
+        char qualified[96], bare[96];
+        sprintf(qualified, "%s(dev.inf),", dp_name("Legacy.Section.With.A.Very.Long.Name", ".INFCONV.Section"));
+        sprintf(bare, "%s" N, dp_name("Another.Section.With.A.Long.Name", ".INFCONV.Section"));
+        CHECK("W19 a shortened section keeps its AlsoInstall entries",
+              !strstr(inf(&fs), "Long.Name") && occurrences(inf(&fs), qualified) == 1 &&
+              occurrences(inf(&fs), "KS.Registration(ks.inf)" N) == 1 && occurrences(inf(&fs), bare) == 1);
+    }
+    clear(&fs);
+
+    /* A copy list whose source the package lacks; a binary NTMPDriver row
+     * before the string that stands; a flags field over 32 bits and one
+     * that is no number. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N "B=B,PCI\\VEN_1234&DEV_0002" N
+        "C=C,PCI\\VEN_1234&DEV_0003" N "D=D,PCI\\VEN_1234&DEV_0004" N "E=E,PCI\\VEN_1234&DEV_0005" N
+        "[A]" N "CopyFiles=Lost" N "AddReg=RA" N "[RA]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[Lost]" N "hda.sys,missing.sys" N
+        "[B]" N "CopyFiles=Files" N "AddReg=RB" N
+        "[RB]" N "HKR,,NTMPDriver,1,\"AA,BB\"" N "HKR,,NTMPDriver,,hda.sys" N
+        "[C]" N "CopyFiles=Files" N "AddReg=RC" N "[RC]" N "HKR,,NTMPDriver,0x100000000,hda.sys" N
+        "[D]" N "CopyFiles=Files" N "AddReg=RD" N "[RD]" N "HKR,,NTMPDriver,0x0z,hda.sys" N
+        "[E]" N "CopyFiles=Renamed" N "AddReg=RE" N "[RE]" N "HKR,,NTMPDriver,,out.sys" N
+        "[Renamed]" N "out.sys,hda.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=10,system32\\drivers" N "[Files]" N "hda.sys" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b an image whose source the package lacks gets no loader",
+          !strstr(report(&fs), "W9a [A]") && strstr(report(&fs), "the section is left as written: A" N) &&
+          occurrences(report(&fs), "missing.sys") == 1);
+    CHECK("W9b a binary NTMPDriver row keeps its data",
+          strstr(inf(&fs), "HKR,,NTMPDriver,1,\"AA,BB\"" N) && strstr(report(&fs), "W9a [B]"));
+    CHECK("W9b a flags field over 32 bits names no image", !strstr(report(&fs), "W9a [C]"));
+    CHECK("W9b a flags field that is no number names no image", !strstr(report(&fs), "W9a [D]"));
+    CHECK("W9b an image copied under another name from the package gets the loader",
+          strstr(report(&fs), "W9a [E]") != NULL);
+    clear(&fs);
+
+    /* The value the setup engine leaves: the last write, a no-clobber write
+     * only where none stands, a deletion clearing it. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "HD=HDA,PCI\\VEN_8086&DEV_2668" N "HE=Second,PCI\\VEN_8086&DEV_27D8" N
+        "[HDA]" N "CopyFiles=Files" N "AddReg=First" N "AddReg=Last" N
+        "[First]" N "HKR,,NTMPDriver,,wrong.sys" N
+        "[Last]" N "HKR,,NTMPDriver,,hda.sys" N "HKR,,NTMPDriver,0x00000002,later.sys" N
+        "[Second]" N "CopyFiles=Files" N "AddReg=Gone" N
+        "[Gone]" N "HKR,,NTMPDriver,,hda.sys" N "HKR,,NTMPDriver,0x00000004" N
+        "[DestinationDirs]" N "Files=10,system32\\drivers" N "[Files]" N "hda.sys" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b the loader names the image the last write leaves",
+          occurrences(inf(&fs), "HKR,,DevLoader,,*WDMKIT" N) == 1 &&
+          occurrences(inf(&fs), "HKR,,NTMPDriver,,hda.sys" N) == 3 &&
+          strstr(report(&fs), "W9a [HDA]") != NULL && !strstr(report(&fs), "W9a [Second]"));
+    clear(&fs);
+
+    /* Another vendor's loader stays; a key-only row writes no value; an
+     * image registered only through AlsoInstall still gets the loader. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=System" N
+        "[Manufacturer]" N "V=M" N "[M]" N "Dev=Dev,PCI\\VEN_1234&DEV_0001" N
+        "[Dev]" N "CopyFiles=Files" N "AddReg=Reg" N
+        "[Reg]" N "HKR,,DevLoader,,*VENDOR" N "HKR,,NTMPDriver,,hda.sys" N
+        "[DestinationDirs]" N "Files=10,system32\\drivers" N "[Files]" N "hda.sys" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b another vendor's loader kept",
+          strstr(inf(&fs), "HKR,,DevLoader,,*VENDOR" N) && !strstr(inf(&fs), "*WDMKIT") &&
+          strstr(report(&fs), "W9b another loader kept as written: *VENDOR"));
+    clear(&fs);
+
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "HD=HDA,PCI\\VEN_8086&DEV_2668" N "HE=Via,PCI\\VEN_8086&DEV_27D8" N
+        "[HDA]" N "CopyFiles=Files" N "AddReg=Reg" N
+        "[Reg]" N "HKR,,NTMPDriver,,\"hda.sys,sbemul.sys\"" N "HKR,,NTMPDriver,0x00000010" N
+        "[Via]" N "CopyFiles=Files" N "AlsoInstall=Via.Reg" N
+        "[Via.Reg]" N "AddReg=Inherited" N
+        "[Inherited]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[DestinationDirs]" N "Files=10,system32\\drivers" N "[Files]" N "hda.sys" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b a key-only row writes no value",
+          strstr(report(&fs), "W9a [HDA]") != NULL && !strstr(inf(&fs), "sbemul"));
+    CHECK("W9b an image registered only through AlsoInstall is left as written",
+          !strstr(report(&fs), "W9a [Via]") &&
+          strstr(report(&fs), "W9b NTMPDriver only through AlsoInstall, which Windows 95 does not read; "
+                 "the section is left as written: Via"));
+    clear(&fs);
+
+    /* A loader name that only contains MMDEVLDR is another vendor's; a
+     * vendor's loader beside a .Services image gets no second one; key-only
+     * and overwrite-only rows; an inherited *WDMKIT is not applied on 95. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N "B=B,PCI\\VEN_1234&DEV_0002" N
+        "C=C,PCI\\VEN_1234&DEV_0003" N "D=D,PCI\\VEN_1234&DEV_0004" N
+        "[A]" N "CopyFiles=Files" N "AddReg=RA" N
+        "[RA]" N "HKR,,DevLoader,,*VENDOR_MMDEVLDR" N "HKR,,NTMPDriver,,hda.sys" N
+        "[B]" N "CopyFiles=Files" N "AddReg=RB" N
+        "[B.Services]" N "AddService=Bs,2,Bs.Service" N "[Bs.Service]" N "ServiceBinary=%12%\\hda.sys" N
+        "[RB]" N "HKR,,DevLoader,,*VENDOR" N "HKR,,NTMPDriver,,hda.sys" N
+        "[C]" N "CopyFiles=Files" N "AddReg=RC" N
+        "[RC]" N "HKR,,NTMPDriver,,hda.sys" N "HKR,,NTMPDriver,0x00002000" N
+        "HKR,,DevLoader,0x00000020,*VENDOR" N
+        "[D]" N "CopyFiles=Files" N "AlsoInstall=D.Extra" N
+        "[D.Services]" N "AddService=Ds,2,Ds.Service" N "[Ds.Service]" N "ServiceBinary=%12%\\hda.sys" N
+        "[D.Extra]" N "AddReg=RD" N
+        "[RD]" N "HKR,,DevLoader,,*WDMKIT" N "HKR,,NTMPDriver,,hda.sys" N
+        "[DestinationDirs]" N "Files=10,system32\\drivers" N "[Files]" N "hda.sys" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b a loader name containing MMDEVLDR is another vendor's",
+          strstr(inf(&fs), "HKR,,DevLoader,,*VENDOR_MMDEVLDR" N) && !strstr(report(&fs), "W9a [A]"));
+    CHECK("W9b a vendor's loader beside a .Services image gets no second registration",
+          strstr(inf(&fs), "HKR,,DevLoader,,*VENDOR" N) && !strstr(report(&fs), "W9a [B]"));
+    CHECK("W9b key-only-common and overwrite-only rows",
+          strstr(report(&fs), "W9a [C]") != NULL);
+    CHECK("W9b a service image the section copies itself keeps its loader",
+          strstr(report(&fs), "W9a [D]") && strstr(report(&fs), "the section is left as written: D" N) &&
+          occurrences(inf(&fs), "HKR,,DevLoader,,*WDMKIT" N) == 3);
+    clear(&fs);
+
+    /* A bare MMDEVLDR is not 98's loader name; a vendor's loader with
+     * no NTMPDriver and a .Services image; an AddReg section that another
+     * device deletes through DelReg is shared; one shared only with an NT
+     * install section is still rewritten. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N "B=B,PCI\\VEN_1234&DEV_0002" N
+        "C=C,PCI\\VEN_1234&DEV_0003" N "E=E,PCI\\VEN_1234&DEV_0005" N "F=F,PCI\\VEN_1234&DEV_0006" N
+        "[A]" N "CopyFiles=Files" N "AddReg=RA" N
+        "[RA]" N "HKR,,DevLoader,,mmdevldr" N "HKR,,NTMPDriver,,hda.sys" N
+        "[B]" N "CopyFiles=Files" N "AddReg=RB" N
+        "[B.Services]" N "AddService=Bs,2,Bs.Service" N "[Bs.Service]" N "ServiceBinary=%12%\\hda.sys" N
+        "[RB]" N "HKR,,DevLoader,,*VENDOR" N
+        "[C]" N "CopyFiles=Files" N "AddReg=Shared,RC" N
+        "[RC]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[Shared]" N "HKR,Drivers\\wave\\wdmaud.drv,Driver,,wdmaud.drv" N
+        "[E]" N "CopyFiles=Files" N "DelReg=Shared" N
+        "[F]" N "CopyFiles=Files" N "AddReg=NtShared,RF" N
+        "[F.NT]" N "CopyFiles=Files" N "AddReg=NtShared" N
+        "[RF]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[NtShared]" N "HKR,Drivers\\midi\\wdmaud.drv,Driver,,wdmaud.drv" N
+        "[DestinationDirs]" N "Files=10,system32\\drivers" N "[Files]" N "hda.sys" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b a bare mmdevldr is another vendor's loader",
+          strstr(inf(&fs), "HKR,,DevLoader,,mmdevldr" N) && !strstr(report(&fs), "W9a [A]"));
+    CHECK("W9b a vendor's loader with no NTMPDriver keeps a .Services image unregistered",
+          strstr(inf(&fs), "HKR,,DevLoader,,*VENDOR" N) && !strstr(report(&fs), "W9a [B]"));
+    CHECK("W9b an AddReg section another device deletes is shared",
+          strstr(inf(&fs), "HKR,Drivers\\wave\\wdmaud.drv,Driver,,wdmaud.drv" N) &&
+          strstr(report(&fs), "written as it stands: Shared"));
+    CHECK("W9b an AddReg section shared only with an NT section is rewritten",
+          !strstr(inf(&fs), "HKR,Drivers\\midi\\wdmaud.drv") && strstr(report(&fs), "W9a [F]"));
+    clear(&fs);
+
+    /* An NT section the converter chooses for 95 is a consumer; non-string
+     * NTMPDriver data names no image. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+        "[Manufacturer]" N "V=M" N "[M]" N "A=A,PCI\\VEN_1234&DEV_0001" N "Nat=Native,PCI\\VEN_1234&DEV_0002" N
+        "B=B,PCI\\VEN_1234&DEV_0003" N "S=S,PCI\\VEN_1234&DEV_0004" N "X=X,PCI\\VEN_1234&DEV_0005" N
+        "P=P,PCI\\VEN_1234&DEV_0006" N "O=O,PCI\\VEN_1234&DEV_0007" N "Z=Z,PCI\\VEN_1234&DEV_0008" N
+        "Y=Y,PCI\\VEN_1234&DEV_0009" N
+        "U=U,PCI\\VEN_1234&DEV_000A" N
+        "V=V,PCI\\VEN_1234&DEV_000B" N "T=T,PCI\\VEN_1234&DEV_000C" N
+        "[V]" N "CopyFiles=@WdfCoInstaller01011.dll" N "CopyFiles=Files" N "AddReg=RV" N
+        "[RV]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[T]" N "CopyFiles=@WdfCoInstaller01011.dll" N "CopyFiles=Extras" N "CopyFiles=Files" N "AddReg=RT" N
+        "[RT]" N "HKR,,NTMPDriver,,hda.sys" N "[Extras]" N "two.sys" N
+        "[U]" N "CopyFiles=@two.sys" N "CopyFiles=Files" N "AddReg=RU" N "[RU]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[Y]" N "CopyFiles=Files" N "AddReg=RY" N "[RY]" N "HKR,,DevLoader,1,00" N "HKR,,NTMPDriver,,hda.sys" N
+        "[O]" N "CopyFiles=Other" N "AddReg=RO" N "[RO]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[Other]" N "hda.sys" N
+        "[Z]" N "CopyFiles=Lead" N "AddReg=RZ" N "[RZ]" N "HKR,,NTMPDriver,,hda.sys" N "[Lead]" N "hda.sys" N
+        "[P]" N "AlsoInstall=P.Helper" N "AddReg=RP" N "[P.Helper]" N "CopyFiles=Files" N
+        "[RP]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[S]" N "AlsoInstall=S.Helper" N
+        "[S.Services]" N "AddService=Ss,2,Ss.Service" N "[Ss.Service]" N "ServiceBinary=%12%\\hda.sys" N
+        "[S.Helper]" N "CopyFiles=Files" N "AddReg=RS" N "[RS]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[X]" N "CopyFiles=Files" N "AddReg=RX" N "[RX]" N "HKR,,NTMPDriver,0x00020000,\"hda.sys,sbemul.sys\"" N
+        "[A]" N "CopyFiles=Files" N "AddReg=Shared,RA" N
+        "[RA]" N "HKR,,NTMPDriver,,hda.sys" N
+        "[Native.NT]" N "CopyFiles=Files" N "AddReg=Shared" N
+        "[Shared]" N "HKR,Drivers\\wave\\wdmaud.drv,Driver,,wdmaud.drv" N
+        "[B]" N "CopyFiles=Files" N "AddReg=RB" N
+        "[RB]" N "HKR,,NTMPDriver,0x00010001,hda.sys" N
+        "[DestinationDirs]" N "Files=10,.\\system32\\.\\drivers" N "Other=10,other" N "Lead=012" N "[Files]" N "hda.sys" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b another spelling of directory 12 is not taken for the drivers folder",
+          !strstr(report(&fs), "W9a [Z]") && strstr(report(&fs), "the section is left as written: Z" N));
+    CHECK("W9b an image copied outside the loader's folders gets no loader",
+          !strstr(report(&fs), "W9a [O]") && strstr(report(&fs), "the section is left as written: O" N));
+    CHECK("W9b an NT section chosen for 95 shares an AddReg section",
+          strstr(inf(&fs), "HKR,Drivers\\wave\\wdmaud.drv,Driver,,wdmaud.drv" N) &&
+          strstr(report(&fs), "written as it stands: Shared"));
+    CHECK("W9b binary NTMPDriver data names no image", !strstr(report(&fs), "W9a [B]"));
+    CHECK("W9b a copy on a CopyFiles line Windows 95 does not read gets no loader",
+          !strstr(report(&fs), "W9a [U]") && strstr(report(&fs), "the section is left as written: U" N));
+    CHECK("W9b a copy after a CopyFiles line the converter drops gets the loader",
+          strstr(report(&fs), "W9a [V]") != NULL);
+    CHECK("W9b the first line the converter keeps is the one Windows 95 reads",
+          !strstr(report(&fs), "W9a [T]") && strstr(report(&fs), "the section is left as written: T" N));
+    CHECK("W9b binary DevLoader data names no loader",
+          strstr(report(&fs), "W9a [Y]") && !strstr(inf(&fs), "HKR,,DevLoader,1,00"));
+    CHECK("W9b a .Services image beside an image named only through AlsoInstall gets no registration",
+          !strstr(report(&fs), "W9a [S]") && strstr(report(&fs), "the section is left as written: S" N));
+    CHECK("W9b an image copied only through AlsoInstall gets no loader",
+          !strstr(report(&fs), "W9a [P]") &&
+          strstr(report(&fs), "not copied from the package by the install section itself, which Windows 95 needs; "
+                 "the section is left as written: P" N));
+    CHECK("W9b a shortened expandable NTMPDriver becomes a plain string",
+          strstr(inf(&fs), "HKR,,NTMPDriver,0x00000000,hda.sys" N) != NULL);
+    clear(&fs);
+
+    /* A chain longer than any fixed bound, ending in a cycle. */
+    {
+        static char chain[8192];
+        size_t at;
+        unsigned k;
+        at = (size_t)sprintf(chain, "%s",
+            "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N
+            "[Manufacturer]" N "V=M" N "[M]" N "HD=HDA,PCI\\VEN_8086&DEV_2668" N "Old=L0,*CTL7FFF" N
+            "Deep=Deep,PCI\\VEN_8086&DEV_293E" N
+            "[HDA]" N "CopyFiles=Files" N "AddReg=Common,Reg" N
+            "[Deep]" N "CopyFiles=Files" N "AlsoInstall=L0" N
+            "[DeepReg]" N "HKR,,NTMPDriver,,hda.sys" N
+            "[Common]" N "HKR,,AssociatedFilters,,\"wdmaud,redbook\"" N
+            "[Reg]" N "HKR,,NTMPDriver,,hda.sys" N
+            "[DestinationDirs]" N "Files=10,system32\\drivers" N "[Files]" N "hda.sys" N);
+        for (k = 0; k < 40; ++k)
+            at += (size_t)sprintf(chain + at, "[L%u]" N "AlsoInstall=L%u" N, k, k + 1);
+        sprintf(chain + at, "[L40]" N "AddReg=Common,DeepReg" N "AlsoInstall=L0" N);
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", chain);
+        item(&fs, "/in/hda.sys", b, sizeof(b));
+        target(&fs, "w95", "x86");
+        CHECK("W9b a 41-section AlsoInstall chain with a cycle",
+              strstr(inf(&fs), "HKR,,AssociatedFilters,,\"wdmaud,redbook\"" N) &&
+              strstr(report(&fs), "written as it stands: Common") &&
+              strstr(report(&fs), "the section is left as written: Deep"));
+        clear(&fs);
+    }
+
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@pc.sys" N "[Install.Services]" N
+        "AddService=Pc,2,Pc.Service" N "[Pc.Service]" N "ServiceBinary=%12%\\pc.sys" N);
+    image(b, 0, "portcls.sys", portcls, COUNT(portcls), 0);
+    item(&fs, "/in/pc.sys", b, sizeof(b));
+    target(&fs, "nt4", "x86");
+    for (i = 0; i < COUNT(portcls); ++i) {
+        char line[96];
+        sprintf(line, "I8 WinWDM option: portcls.sys!%s | WinWDM class module" N, portcls[i]);
+        CHECK(portcls[i], strstr(report(&fs), line));
+    }
+    CHECK("NT 4.0 PortCls names WDMHOST serves are not missing",
+          !strstr(report(&fs), "I8 missing: portcls.sys!"));
+    clear(&fs);
+
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@avs.sys" N "[Install.Services]" N
+        "AddService=Ks,2,Ks.Service" N "[Ks.Service]" N "ServiceBinary=%12%\\avs.sys" N);
+    image(b, 0, "ks.sys", ks, COUNT(ks), 0);
+    item(&fs, "/in/avs.sys", b, sizeof(b));
+    target(&fs, "nt351", "x86");
+    CHECK("NT 3.51 AVStream names WDMHOST serves are not missing",
+          strstr(report(&fs), "I8 WinWDM option: ks.sys!KsAcquireControl | WinWDM class module" N) &&
+          !strstr(report(&fs), "I8 missing: ks.sys!"));
+    clear(&fs);
+}
+
 static void win95_kernel_import_names(void)
 {
     const char *const hal[] = {"KeLowerIrql", "KeRaiseIrql"};
-    const char *const kernel[] = {"ZwAllocateVirtualMemory", "ZwFreeVirtualMemory", "ZwCreateEvent"};
+    /* The paging names are served on both Windows 95 profiles (record 0187). */
+    const char *const kernel[] = {"ZwAllocateVirtualMemory", "ZwFreeVirtualMemory", "ZwCreateEvent",
+                                  "MmPageEntireDriver", "MmResetDriverPaging"};
     const char *const systems[] = {"w95", "w95", "nt4", "w98se", "me"};
     unsigned char b[1536];
     char line[128];
@@ -1876,6 +2725,45 @@ static void debug_log(void)
     clear(&fs);
 }
 
+/* The default output folder: an 8.3 name for Windows 95, never an existing
+ * one; other systems keep <folder>-<os>-<arch>. */
+static void default_names(void)
+{
+    Fs fs;
+    const char *w95[] = {"infconvc", "/DriverFolder", "/os", "w95"};
+    const char *me[] = {"infconvc", "/DriverFolder", "/os", "me"};
+    const char *chosen[] = {"infconvc", "/DriverFolder", "/os", "w95", "/out", "/Chosen-folder"};
+    const char *brief[] = {"infconvc", "/DriverFolder", "/os", "w95", "/out", "/WDMHDA~1"};
+    char name[64];
+    setup(&fs);
+    item(&fs, "/DriverFolder", NULL, 0);
+    string_file(&fs, "/DriverFolder/dev.inf", BASIC);
+    CHECK("P8 Windows 95 default is 8.3", run(&fs, NULL, NULL, COUNT(w95), w95) == 0 &&
+          find(&fs, "/INF95/dev.inf") && !strstr(text(&fs, "/INF95/INFCONV.TXT"), "long name") &&
+          !strstr(fs.console, "long name"));
+    CHECK("P8 Windows 95 default never reuses a folder",
+          run(&fs, NULL, NULL, COUNT(w95), w95) == 0 && find(&fs, "/INF95-2/dev.inf"));
+    CHECK("P8 Me keeps the long default", run(&fs, NULL, NULL, COUNT(me), me) == 0 &&
+          find(&fs, "/DriverFolder-me-x86/dev.inf") &&
+          !strstr(text(&fs, "/DriverFolder-me-x86/INFCONV.TXT"), "long name"));
+    CHECK("W23 chosen long folder stays and is noted",
+          run(&fs, NULL, NULL, COUNT(chosen), chosen) == 0 &&
+          strstr(text(&fs, "/Chosen-folder/INFCONV.TXT"), "has a long name") &&
+          strstr(fs.console, "has a long name"));
+    fs.console[0] = 0;
+    CHECK("W23 short alias is not noted", run(&fs, NULL, NULL, COUNT(brief), brief) == 0 &&
+          !strstr(text(&fs, "/WDMHDA~1/INFCONV.TXT"), "long name"));
+    clear(&fs);
+    CHECK("P8 out name in the parent",
+          InfConvOutName(name, sizeof(name), "C:\\a\\Long folder", "w95", 0, 99) &&
+          !strcmp(name, "C:\\a\\INF95-99"));
+    CHECK("P8 out name ends at INF95-99",
+          !InfConvOutName(name, sizeof(name), "C:\\a", "w95", 0, 100));
+    CHECK("P8 out name of another system",
+          InfConvOutName(name, sizeof(name), "C:\\a", "xp", 1, 2) &&
+          !strcmp(name, "C:\\a-xp-x64-2"));
+}
+
 static void cli(void)
 {
     Fs fs;
@@ -1903,6 +2791,7 @@ static void cli(void)
           find(&fs, "/in-xp-x86-2/dev.inf"));
     CHECK("CLI unsupported architecture", target(&fs, "w2k", "x64") == 2);
     clear(&fs);
+    default_names();
 
     setup(&fs);
     string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@one.dat" N);
@@ -5418,6 +6307,7 @@ int main(void)
     network_imports();
     athr_import_names();
     win95_kernel_import_names();
+    wdm_audio_98_inf();
     usbd_9x_exports();
     wdm600_import_names();
     debug_log();

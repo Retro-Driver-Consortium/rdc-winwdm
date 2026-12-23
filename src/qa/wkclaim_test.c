@@ -57,7 +57,9 @@ static void test_record(void)
     data[0] = 'X';
     CHECK(!WkclaimDecode(&back, data, sizeof(data)), "a record without its magic is refused");
     WkclaimEncode(&r, data);
-    data[4] = 3;
+    data[4] = WKCLAIM_WITHDRAWN;
+    CHECK(WkclaimDecode(&back, data, sizeof(data)) && back.state == WKCLAIM_WITHDRAWN, "a withdrawn claim is read");
+    data[4] = 4;
     CHECK(!WkclaimDecode(&back, data, sizeof(data)), "an unknown state is refused");
     WkclaimEncode(&r, data);
     memset(data + 4 + 4 + 32 + 20, 'A', WKCLAIM_PATH);
@@ -118,6 +120,9 @@ static void test_judge(void)
           "a staged claim's bytes under another identity (a FAT rename) are kept with the claim");
     CHECK(WkclaimJudge(&r, WKCLAIM_OPENED, &other, 0x20, changed) == WKCLAIM_FOREIGN,
           "a staged claim's other bytes under another identity are left");
+    r.state = WKCLAIM_WITHDRAWN;
+    CHECK(WkclaimJudge(&r, WKCLAIM_OPENED, &other, 0x20, digest) == WKCLAIM_FOREIGN,
+          "a withdrawn claim is its staged file's alone");
     r.state = WKCLAIM_PUBLISHED;
     other = r.id;
     other.volume ^= 1;
@@ -184,21 +189,6 @@ static void test_trust(void)
           "the roles' rights include deletion");
 }
 
-static unsigned dropped;
-static int target_ok, staged_ok;
-
-static int drop_dir(const char *path, const WkclaimIdentity *id)
-{
-    ++dropped;
-    CHECK(id->index_low == 0x2345UL, "each removal uses the recorded identity");
-    if (dropped == 1) {
-        CHECK(!strcmp(path, "C:\\WWK\\KMDF"), "target is attempted first");
-        return target_ok;
-    }
-    CHECK(!strcmp(path, "C:\\WWK\\KMDF.WKNEW"), "staged directory is attempted second");
-    return staged_ok;
-}
-
 static void test_own_dirs(void)
 {
     WkclaimRecord r = sample();
@@ -212,14 +202,41 @@ static void test_own_dirs(void)
     other = r.id;
     ++other.volume;
     CHECK(!WkclaimSameDirectory(&r.id, &other, 0x10), "another volume is foreign");
+}
 
-    for (target_ok = 0; target_ok <= 1; ++target_ok)
-        for (staged_ok = 0; staged_ok <= 1; ++staged_ok) {
-            dropped = 0;
-            CHECK(WkclaimDropDirs("C:\\WWK\\KMDF", "C:\\WWK\\KMDF.WKNEW", &r.id, drop_dir) ==
-                  (target_ok && staged_ok), "both removals must succeed");
-            CHECK(dropped == 2, "both removals are attempted even if the target fails");
-        }
+/* Record 0101, amendment for NT 3.1 to 3.51: 8.3 staged names written, the
+ * earlier long forms read. */
+static void test_staged_names(void)
+{
+    char path[WKCLAIM_PATH], longest[WKCLAIM_PATH];
+
+    CHECK(WkclaimStagedPath(path, "C:\\WINWDM\\KMDF\\x86-1\\WDF01000.SYS", WKCLAIM_STAGED_FILE) &&
+          !strcmp(path, "C:\\WINWDM\\KMDF\\x86-1\\WDF01000.KNW"), "a file NAME.EXT is staged as NAME.KNW");
+    CHECK(WkclaimStagedPath(path, "C:\\WINWDM\\KMDF\\x86-1\\OWN.MET", WKCLAIM_STAGED_FILE) &&
+          !strcmp(path, "C:\\WINWDM\\KMDF\\x86-1\\OWN.KNW"), "the manifest's staged name");
+    CHECK(WkclaimStagedPath(path, "C:\\WIN.WDM\\NOTICE", WKCLAIM_STAGED_FILE) &&
+          !strcmp(path, "C:\\WIN.WDM\\NOTICE.KNW"), "a dot above the final name is not its extension");
+    CHECK(WkclaimStagedPath(path, "C:\\WINWDM\\KMDF-NOTICE.TXT", WKCLAIM_STAGED_FILE) &&
+          !strcmp(path, "C:\\WINWDM\\KMDF-NOTICE.KNW"), "the notice's staged name");
+    CHECK(WkclaimStagedPath(path, "C:\\WINDOWS\\System32\\Drivers\\WKWDFB.SYS.x86-2",
+                            WKCLAIM_STAGED_FILE) &&
+          !strcmp(path, "C:\\WINDOWS\\System32\\Drivers\\WKWDFB.SYS.x86-2.KNW"),
+          "a final name of two dots keeps itself whole");
+    CHECK(WkclaimStagedPath(path, "C:\\WINWDM\\KMDF\\x86-1\\WDF01000.SYS", WKCLAIM_EARLIER_FILE) &&
+          !strcmp(path, "C:\\WINWDM\\KMDF\\x86-1\\WDF01000.SYS.KMDFNEW"), "the earlier file form");
+    CHECK(WkclaimStagedPath(path, "C:\\WINWDM\\KMDF\\x86-1", WKCLAIM_EARLIER_FOLDER) &&
+          !strcmp(path, "C:\\WINWDM\\KMDF\\x86-1.WKNEW"), "the earlier folder form");
+    CHECK(!WkclaimStagedPath(path, "C:\\WINWDM\\A.KNW", WKCLAIM_STAGED_FILE),
+          "a final name with the staged extension has no staged name");
+    CHECK(!WkclaimStagedPath(path, "C:\\WINWDM\\", WKCLAIM_STAGED_FILE), "an empty final name");
+    memset(longest, 'x', sizeof(longest));
+    strcpy(longest, "C:\\");
+    longest[3] = 'x';
+    longest[WKCLAIM_PATH - 4] = '\0';
+    CHECK(!WkclaimStagedPath(path, longest, WKCLAIM_STAGED_FILE), "a staged name that does not fit");
+    longest[WKCLAIM_PATH - 5] = '\0';
+    CHECK(WkclaimStagedPath(path, longest, WKCLAIM_STAGED_FILE) && strlen(path) == WKCLAIM_PATH - 1,
+          "a staged name that just fits");
 }
 
 static void test_own_journal(void)
@@ -249,8 +266,13 @@ static void test_boot_claim(void)
     WkclaimIdentity replacement = r.id;
 
     strcpy(r.target, boot);
-    strcpy(r.staged, "c:\\windows\\system32\\drivers\\wkwdfb.sys.kmdfnew");
+    strcpy(r.staged, "c:\\windows\\system32\\drivers\\wkwdfb.knw");
     CHECK(WkclaimOwnPaths(&r, root, boot), "exact system publisher paths can be claimed");
+    strcpy(r.staged, "c:\\windows\\system32\\drivers\\wkwdfb.sys.kmdfnew");
+    CHECK(WkclaimOwnPaths(&r, root, boot), "and the staged path an earlier release recorded");
+    strcpy(r.staged, "c:\\windows\\system32\\drivers\\wkwdfb.sys.knw");
+    CHECK(!WkclaimOwnPaths(&r, root, boot), "but no other spelling of a staged path");
+    strcpy(r.staged, "c:\\windows\\system32\\drivers\\wkwdfb.sys.kmdfnew");
     CHECK(!WkclaimOwnPaths(&r, root, NULL), "ordinary kit claims cannot reach system drivers");
     ++replacement.index_low;
     CHECK(WkclaimJudge(&r, WKCLAIM_OPENED, &replacement, 0, r.digest) == WKCLAIM_FOREIGN,
@@ -268,6 +290,9 @@ static void test_boot_claim(void)
     strcpy(r.staged, "C:\\WINDOWS\\System32\\Drivers\\WKWDFB.SYS.x86-2.KMDFNEW");
     CHECK(!WkclaimOwnPaths(&r, root, boot), "first-install receipt cannot delete an upgrade file");
     CHECK(WkclaimOwnPaths(&r, root, r.target), "upgrade receipt authorizes its exact system paths");
+    strcpy(r.staged, "C:\\WINDOWS\\System32\\Drivers\\WKWDFB.SYS.x86-2.KNW");
+    CHECK(WkclaimOwnPaths(&r, root, r.target), "and the staged name this release writes for it");
+    strcpy(r.staged, "C:\\WINDOWS\\System32\\Drivers\\WKWDFB.SYS.x86-2.KMDFNEW");
     strcpy(r.target, "C:\\WINDOWS\\System32\\Drivers\\WKWDFB.SYS.amd64-2");
     strcpy(r.staged, "C:\\WINDOWS\\System32\\Drivers\\WKWDFB.SYS.amd64-2.KMDFNEW");
     CHECK(WkclaimOwnPaths(&r, root, r.target), "amd64 publisher upgrade uses the system-volume receipt");
@@ -346,6 +371,7 @@ int main(void)
     test_judge();
     test_trust();
     test_own_dirs();
+    test_staged_names();
     test_own_journal();
     test_boot_claim();
     test_boot_removal();
