@@ -141,12 +141,12 @@ The approximate mode is the opt-in that supplies services of a level the system 
 
 Many Windows 7 drivers are KMDF clients (1.9 and 1.11). RDC WinWDM serves them on every system below the system's own framework, by two routes (maintainers: KMDF 1.9 goes into v1.3 on all systems; record 0084).
 
-- **Microsoft's route.** The vendor package's own `wdfldr.sys` and `wdf01000.sys` are used, never distributed with RDC WinWDM. On NT 3.1 to 4.0 the host runs a driver that imports `wdfldr.sys` (record 0086); `nt3-4\nt4\SETUP.EXE` can lay KMDF 1.9 from Microsoft's coinstaller on Microsoft's licence terms (record 0100). `HOSTCTL kmdf extract` lays the files from a coinstaller; `HOSTCTL kmdf status` prints the configured route (`docs/using/wdm-driver-host.md`). On 9x, WKWDFX lays the pair and its install recovery is record 0095; the Microsoft framework's PE headers are rewritten on the local copies only, a limited exception that ends when the own framework serves these systems (`AGENTS.md`, "Third-party material and provenance"; record 0084).
-- **The kit's framework.** The kit carries its own `WDFLDR.SYS` and `WDF01000.SYS`, built from Microsoft's MIT-licensed WDF source (record 0101). The unpacked kit carries the x86 pair in `nt3-4/kmdf/` and the amd64 pair in `nt-x64/kmdf/`, with the owner, publisher and package manifest. Setup defaults to the kit's pair where it matches the system. Use `/KMDF=none` to skip it. In the installed kit the pair is under `KMDF/<build>/` for x86 or `KMDF/amd64-<build>/` for amd64. The demand-start owner `WKWDFH.SYS` and boot publisher `WKWDFB.SYS` serve the NT route where applicable. WDMHOST captures the boot selection on NT 4.0 and on NT 3.1 to 3.51 with a route control key. XP x64 and Server 2003 x64 use carriers with translated unwind tables (record 0127). See [KMDF support](using/kmdf.md).
-- **Windows 98 SE and Me.** The WKW120 supplement selects the framework at boot, maps its loader once IFSMgr is ready and checks the active build's size and SHA-256 before each map. See [KMDF on the Windows 98 family](using/kmdf-98-own-route.md).
+- **Microsoft's route.** The vendor package's own `wdfldr.sys` and `wdf01000.sys` are used, never distributed with RDC WinWDM. On NT 3.1 to 4.0 the host runs a driver that imports `wdfldr.sys` (record 0086); `nt3-4\nt4\SETUP.EXE` can lay KMDF 1.9 from Microsoft's coinstaller on Microsoft's licence terms (record 0100). `HOSTCTL kmdf extract` lays the files from a coinstaller on Windows NT, 2000, XP and Server 2003; `HOSTCTL kmdf status` prints the configured route (`docs/using/wdm-driver-host.md`). On Windows 95, 98 and Me this route has ended: WKWDFX lays no Microsoft pair there and only removes one an earlier kit's WKWDFX laid, and the VxDs serve the kit's framework only (record 0180).
+- **The kit's framework.** The kit carries its own `WDFLDR.SYS` and `WDF01000.SYS`, built from Microsoft's MIT-licensed WDF source (record 0101). The unpacked kit carries the x86 pair in `nt3-4/kmdf/` and the amd64 pair in `nt-x64/kmdf/`, with the owner, publisher and package manifest. When KMDF is selected, Setup takes the kit's pair where it matches the system. In the installed kit the pair is under `KMDF/<build>/` for x86 or `KMDF/amd64-<build>/` for amd64. The demand-start owner `WKWDFH.SYS` and boot publisher `WKWDFB.SYS` serve the NT route where applicable. WDMHOST captures the boot selection on NT 4.0 and on NT 3.1 to 3.51 with a route control key. XP x64 and Server 2003 x64 use carriers with translated unwind tables (record 0127). See [KMDF support](using/kmdf.md).
+- **Windows 98 and Me.** The WKW120 supplement selects the framework at boot, maps its loader once IFSMgr is ready and checks the active build's size and SHA-256 before each map. See [KMDF on the Windows 98 family](using/kmdf-98-own-route.md).
 - **Windows 95.** The kit's framework uses the `WINWDM.386` loader (record 0123).
 
-On NT 3.1 to 3.51, `nt3-4\kmdf\WKWDFX.EXE` installs the kit's framework by hand. Microsoft's framework remains the default there. See [KMDF support](using/kmdf.md) for framework selection and installation.
+On NT 3.1 to 3.51, the Program Manager wizard installs the kit's framework through `nt3-4\kmdf\WKWDFX.EXE` (record 0101, amendment for NT 3.1 to 3.51), on any number of processors and with 8.3 names only, so on NT 3.1's FAT too. On NT 3.1 and 3.50 with more than one processor, WDMHOST flushes the DPC queues through one thread bound to each processor and checks those threads at its start; it refuses the framework, with a logged reason, when a check fails. Microsoft's framework there is installed by hand. See [KMDF support](using/kmdf.md) for framework selection and installation.
 
 ## 6. Class and media pieces
 
@@ -155,7 +155,7 @@ On NT 3.1 to 3.51, `nt3-4\kmdf\WKWDFX.EXE` installs the kit's framework by hand.
 - **AVStream.** AVStream for selected XP capture minidrivers, the first target the Windows XP SP3 `usbvideo.sys` for UVC cameras (record 0050; `docs/using/avstream.md`). It runs on hosted NT; Windows 95 release images refuse the video operations; pin stop on close is record 0058. IEEE 1394 audio and video drivers are refused on NT 3.1 to 4.0 by name (`docs/using/release-notes.md`).
 - **Hosted WinMM.** `WDMWAVE.DLL` registers a hosted wave filter as a waveOut or waveIn device, and `HOSTCTL midi install` registers a hosted streaming MIDI pin (record 0049; `docs/using/hosted-winmm.md`). On Windows 95 the Win16 wave driver `WDMWAV16.DRV` is carried (`docs/using/package.md`).
 - **USBD.SYS.** A `usbd.sys` file in the system's folders is used before the host's own, on both backends (record 0024); the Windows 95 `USBD` names are record 0073.
-- **RDCCNG.SYS.** The Windows 95 and NT 4.0 hosts bind `cng.sys` imports to this stand-in with the WDM 6.00 option (records 0116 and 0172).
+- **RDCCNG.SYS.** The Windows 95 and NT 4.0 hosts bind `cng.sys` imports to this stand-in with the WDM 6.00 option (records 0116 and 0172). No driver the kit supports is known to need it.
 - **Device lists.** The driver host's tree and the gateway's nodes carry a class and capabilities (record 0034).
 
 ## 7. The installers and HOSTCTL
@@ -173,7 +173,7 @@ The kit is the zip `rdc-winwdm-<version>.zip`; there is no installation disk (re
 How Setup behaves:
 
 - Setup goes from the welcome page to the WDM choices and the optional KMDF choice. The KMDF route and licence pages appear when applicable ([installation options](using/install.md)).
-- Exit codes are 0 completed, 1 cancelled, 2 stopped or refused, 3 (98 and Me) WDM 1.20 supplement could not be replaced. A silent run writes `WINWDM-SETUP.LOG` where it can.
+- Exit codes are 0 completed, 1 cancelled (or, from the Program Manager wizard, the KMDF framework's step failed with the rest of the kit installed), 2 stopped or refused, 3 (98 and Me) WDM 1.20 supplement could not be replaced. A silent run writes `WINWDM-SETUP.LOG` where it can (`WWSETUP.LOG` on NT 3.x, an 8.3 name).
 - Rerun Setup for component maintenance. Release adopted drivers before removing their stubs. See [KMDF support](using/kmdf.md) for framework removal.
 - Record 0054 describes the NT 4.0 Add/Remove Programs entry. Record 0062 describes program group creation retries.
 - `HOSTCTL wdm120 adopt` records the WDM driver's original service binding. `HOSTCTL wdm120 release` restores it.
@@ -213,7 +213,7 @@ Planned WDM work:
 | Feature | Status | Source |
 |---|---|---|
 | Windows 95 pair rename: `PORTCLS.SYS` and `KS.SYS` to `RDCPCLS.SYS` and `RDCKS.SYS` | decided for a later lane (maintainers) | `AGENTS.md`, "Names" |
-| Exact system-thread waits on Windows 98 SE and Me | record 0137 is agreed; the release build selects no wait provider and keeps the native waits; task 1.16 of the release 2 roadmap carries it | `release-notes.md`; record 0137; task 1.16 |
+| Exact system-thread waits on Windows 98 SE and Me | record 0137 is agreed; the release build selects no wait provider and keeps the native waits; task 1.16 of the release 2 roadmap carries it, for the next version after 1.7; record 0191 (proposed) lists the evidence owed | `release-notes.md`; records 0137 and 0191; task 1.16 |
 
 Open tasks the roadmaps carry beyond that, with their status:
 

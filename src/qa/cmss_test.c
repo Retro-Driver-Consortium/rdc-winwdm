@@ -33,7 +33,12 @@ static void reset(void)
 
 unsigned long CmssLocate(DEVNODE *node, const char *id, unsigned long flags)
 {
-    assert(!flags && strcmp(id, "PCI\\VEN_1B36&DEV_000D\\BUS_00&DEV_05&FUNC_00") == 0);
+    assert(!flags);
+    if (strcmp(id, "PCI\\VEN_8086&DEV_2668\\BUS_00&DEV_05&FUNC_00") == 0) {
+        *node = 4;              /* record 0178: the PCI function is the target */
+        return locateResult;
+    }
+    assert(strcmp(id, "PCI\\VEN_1B36&DEV_000D\\BUS_00&DEV_05&FUNC_00") == 0);
     *node = 1;
     return locateResult;
 }
@@ -149,10 +154,11 @@ void CmssHex(unsigned long value)
 
 static void expectPhase(unsigned long code, int pass, const char *detail)
 {
-    const char *yes = code == CMSS_STOP ? "CMSS: stop PASS\n" :
-                      code == CMSS_START ? "CMSS: start PASS\n" : "CMSS: status PASS\n";
-    const char *no = code == CMSS_STOP ? "CMSS: stop FAIL\n" :
-                     code == CMSS_START ? "CMSS: start FAIL\n" : "CMSS: status FAIL\n";
+    unsigned long base = basePhase(code);
+    const char *yes = base == CMSS_STOP ? "CMSS: stop PASS\n" :
+                      base == CMSS_START ? "CMSS: start PASS\n" : "CMSS: status PASS\n";
+    const char *no = base == CMSS_STOP ? "CMSS: stop FAIL\n" :
+                     base == CMSS_START ? "CMSS: start FAIL\n" : "CMSS: status FAIL\n";
 
     logText[0] = 0;
     callback = NULL;
@@ -270,5 +276,18 @@ int main(void)
     expectPhase(CMSS_STOP, 1, NULL);
     expectPhase(CMSS_START, 1, "after 00000000 flags 00000008 problem 00000000");
     assert(disabled == 1 && enabled == 1 && state == DN_STARTED);
+
+    /* Record 0178: the HD Audio function, stopped and started itself. */
+    reset();
+    expectPhase(CMSS_HDA_STOP, 1, "locate HDA function 00000000");
+    assert(!strstr(logText, "select hub"));
+    expectPhase(CMSS_HDA_START, 1, "after 00000000 flags 00000008 problem 00000000");
+    assert(disabled == 1 && enabled == 1);
+    state = DN_STARTED;
+    expectPhase(CMSS_HDA_STATUS, 1, "status 00000000 flags 00000008 problem 00000000");
+    reset();
+    locateResult = 0x0d;
+    expectPhase(CMSS_HDA_STOP, 0, "locate HDA function 0000000d");
+    assert(!disabled);
     return 0;
 }

@@ -68,6 +68,9 @@ class KernelCatalogTests(unittest.TestCase):
             self.assertNotIn((HAL, name), self.rows)
             self.assert_cells(KERNEL, name, w95="W", w95osr2="W", nt4="N", w98se="N", me="N")
         self.assert_cells(KERNEL, "ZwCreateEvent", nt4="N", w98se="N", me="N")
+        # Record 0187: served on both Windows 95 profiles, native elsewhere.
+        for name in ("MmPageEntireDriver", "MmResetDriverPaging"):
+            self.assert_cells(KERNEL, name, w95="W", w95osr2="W", nt4="N", w98se="N", me="N")
         for name in SCHEDULER:
             self.assertIn(name, sched)
             self.assert_cells(HAL, name, w95="W", w95osr2="W")

@@ -94,6 +94,27 @@ int main(void)
     assert(!WkSetupParse("/S /WDM=6.00", &choice, WkSetupNtPolicy(0x0106, "")));
     unavailable.wdmStates = "OOOAG";
     assert(!WkSetupParse("/S /WDM120 /WDM=6.00", &choice, &unavailable));
+    /* The KMDF component's switches (record 0101, NT 3.x amendment). */
+    assert(WkSetupParse("/S", &choice, policy) && !choice.kmdf);
+    assert(WkSetupParse("/S /kmdf=own", &choice, policy) && choice.kmdf == 1);
+    assert(WkSetupParse("/KMDF=NONE /S", &choice, policy) && choice.kmdf == 2 && choice.silent);
+    assert(WkSetupParse("/remove-kmdf", &choice, policy) && choice.kmdf == 3);
+    assert(!WkSetupParse("/KMDF=own /KMDF=none", &choice, policy));
+    assert(!WkSetupParse("/KMDF=own /REMOVE-KMDF", &choice, policy));
+    assert(!WkSetupParse("/KMDF=1.9", &choice, policy));
+    assert(!WkSetupParse("/KMDF=ownx", &choice, policy));
+    assert(!WkSetupParse("/KMDF", &choice, policy));
+    assert(!WkSetupParse("/REMOVE-KMDFX", &choice, policy));
+    /* Uninstall removes nothing for the Windows 95 sound switch (record 0049). */
+    {
+        static const char *const refused[] = {
+            "/SOUND95=off", "/S /sound95=ON", "/SOUND95", "/S\t/SOUND95=x", "\"/SOUND95=off\" /S",
+            "/S /SOUND\"95=off", "/D=C:\\W /SOUND95=0", "/Winmm95Test", "/WINMM95TEST=0 /S", "/Winmm95Test=9"
+        };
+        static const char *const removes[] = { "", "/cleanup", "/S", "/SOUND9", "SOUND95=off", "/SOUND 95", "/Winmm95" };
+        for (i = 0; i < sizeof(refused)/sizeof(refused[0]); ++i) assert(WkRemoveRefused(refused[i]));
+        for (i = 0; i < sizeof(removes)/sizeof(removes[0]); ++i) assert(!WkRemoveRefused(removes[i]));
+    }
     puts("NT3 installer level and maintenance choices passed");
     return 0;
 }

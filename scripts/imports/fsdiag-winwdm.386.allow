@@ -15,6 +15,7 @@ vxd-0001!0025   Create_Semaphore: EAX = handle, carry on error
 vxd-0001!0026   Destroy_Semaphore
 vxd-0001!0027   Wait_Semaphore
 vxd-0001!0028   Signal_Semaphore (WkSignalSemaphore)
+vxd-0001!002a   Call_When_Task_Switched: ESI the callback (record 0184, section 4.2)
 vxd-0001!0038   VMM Release_Time_Slice
 vxd-0001!003c   Set_Global_Time_Out: ESI = handle
 vxd-0001!003e   Cancel_Time_Out
@@ -39,6 +40,7 @@ vxd-0001!0084   Exec_Int
 vxd-0001!0086   End_Nest_Exec
 vxd-0001!008d   Save_Client_State: EDI the buffer
 vxd-0001!008e   Restore_Client_State: ESI the buffer
+vxd-0001!008f   Exec_VxD_Int: INT 21h 4408h and 4409h, a drive's class for an uncached open (record 0186, section 4.4)
 vxd-0001!00a8   _Allocate_Global_V86_Data_Area
 vxd-0001!00b3   Get_Profile_String
 vxd-0001!00b4   Get_Next_Profile_String
@@ -56,6 +58,7 @@ vxd-0001!0131   Signal_Semaphore_No_Switch
 vxd-0001!0133   _PageModifyPermissions(page, pages, permand, permor)
 vxd-0001!0146   Get_DDB: ECX = DDB or 0
 vxd-0001!0108   Get_Cur_Thread_Handle: EDI (Windows 95 only)
+vxd-0001!0104   Call_When_Thread_Switched: ESI the callback (record 0184; Windows 95 only)
 vxd-0001!0148   _RegOpenKey
 vxd-0001!0149   _RegCloseKey
 vxd-0001!014a   _RegCreateKey
@@ -80,8 +83,15 @@ vxd-0004!0018   VDMAD_Phys_Mask_Channel
 vxd-0004!0019   VDMAD_Phys_Unmask_Channel
 vxd-0004!001a   VDMAD_Unvirtualize_Channel
 vxd-0004!001c   VDMAD_Get_Phys_Count
+vxd-0005!0000   VTD_Get_Version
 vxd-0005!0002   VTD_Get_Interrupt_Period
+vxd-0005!0003   VTD_Begin_Min_Int_Period (record 0184, section 5)
+vxd-0005!0004   VTD_End_Min_Int_Period
 vxd-0005!0007   VTD_Get_Real_Time
+vxd-0011!0000   VMCPD_Get_Version (record 0184; Windows 95 only)
+vxd-0017!0000   SHELL_Get_Version (record 0185, section 4)
+vxd-0017!0011   _SHELL_HookSystemBroadcast (record 0185; Windows 95 only)
+vxd-0017!0012   _SHELL_UnhookSystemBroadcast
 vxd-002a!0013   _VWIN32_CreateRing0Thread, VWIN32's twentieth
 vxd-0033!0000   _CONFIGMG_Get_Version
 vxd-0033!0002   _CONFIGMG_Locate_DevNode

@@ -1863,6 +1863,94 @@ static void checkSharedHardErrorMode(void)
     CHECK(!WvIoSetThreadHardErrorMode(TRUE));
 }
 
+/* Record 0184, section 4.2: no pass under an open floating-point pair, and
+ * the scheduler's stops for a switch (0x100), a DPC (0x102) and a thread
+ * (0x103) that leave one open. The stop is recorded here and returns. */
+static ULONG fpuStops[0x110];
+static VOID fpuHook(ULONG kind, ULONG_PTR p2, ULONG_PTR p3)
+{
+    (void)p2; (void)p3;
+    if (kind < sizeof(fpuStops) / sizeof(fpuStops[0])) ++fpuStops[kind];
+}
+static int fpuDpcRan;
+static VOID NTAPI fpuDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)a1; (void)a2;
+    ++fpuDpcRan;
+    if (context) ++WkFpuDepth;         /* returns with a pair open */
+}
+static VOID NTAPI fpuWaiter(PVOID context)
+{
+    LARGE_INTEGER t;
+    t.QuadPart = context ? 0 : -10000;  /* a yield, or a 1 ms delay */
+    ++WkFpuDepth;                       /* opens a pair, then waits */
+    CALL(DELAY, "KeDelayExecutionThread")(KernelMode, FALSE, &t);
+    CALL(NTSTATUS (*)(NTSTATUS), "PsTerminateSystemThread")(STATUS_SUCCESS);
+}
+static VOID NTAPI fpuEnder(PVOID context)
+{
+    (void)context;
+    ++WkFpuDepth;                       /* ends with a pair open */
+    CALL(NTSTATUS (*)(NTSTATUS), "PsTerminateSystemThread")(STATUS_SUCCESS);
+}
+static void testFpuGuards(void)
+{
+    KDPC d;
+    HANDLE h;
+    CLIENT_ID client;
+    VOID (*saved)(ULONG, ULONG_PTR, ULONG_PTR) = WkFpuStopHook;
+    WkFpuStopHook = fpuHook;
+    memset(fpuStops, 0, sizeof(fpuStops));
+    WvKeInitializeDpc(&d, fpuDpc, NULL);
+    CHECK(WvKeInsertQueueDpc(&d, NULL, NULL));
+    WkFpuDepth = 1;
+    CHECK(WkSchedPass() && !fpuDpcRan);           /* no pass while a pair is open */
+    CHECK(!fpuStops[0x100]);
+    Wk600FlushQueuedDpcs();                       /* nor the queue's drain, which stops */
+    CHECK(fpuStops[0x100] == 1 && !fpuDpcRan && WkIrql == PASSIVE_LEVEL);
+    WkFpuDepth = 0;
+    Wk600FlushQueuedDpcs();
+    CHECK(fpuDpcRan == 1 && !fpuStops[0x102]);
+    WkFpuDepth = 1;
+    Wk600FlushQueuedDpcs();                       /* nothing queued: nothing to run, no stop */
+    CHECK(fpuStops[0x100] == 1);
+    WkFpuDepth = 0;
+    fpuStops[0x100] = 0;
+    WkSchedPass();
+    CHECK(fpuDpcRan == 1);
+    WvKeInitializeDpc(&d, fpuDpc, (PVOID)1);
+    CHECK(WvKeInsertQueueDpc(&d, NULL, NULL));
+    WkSchedPass();
+    CHECK(fpuDpcRan == 2 && fpuStops[0x102] == 1);
+    WkFpuDepth = 0;
+    CHECK(NT_SUCCESS(CALL(CREATE_THREAD, "PsCreateSystemThread")(&h, 0, NULL, NULL, &client, fpuWaiter, (PVOID)1)));
+    WkSchedPass();
+    CHECK(fpuStops[0x100] >= 1);                  /* the yield inside the pair */
+    CHECK(WkSchedPass());                         /* and no pass while it stays open */
+    WkFpuDepth = 0;                               /* the stop, undone for the test */
+    WkSchedPass();
+    closeHandle(h);
+    fpuStops[0x100] = 0;
+    CHECK(NT_SUCCESS(CALL(CREATE_THREAD, "PsCreateSystemThread")(&h, 0, NULL, NULL, &client, fpuWaiter, NULL)));
+    WkSchedPass();
+    CHECK(fpuStops[0x100] >= 1);                  /* the delay inside the pair */
+    WkFpuDepth = 0;
+    clockMs += 5;
+    WkSchedPass();
+    WkSchedPass();
+    closeHandle(h);
+    /* A waiter resumed by the same pass ended with its pair open (the stop,
+     * undone for the test, did not end it). */
+    fpuStops[0x103] = 0;
+    WkFpuDepth = 0;
+    CHECK(NT_SUCCESS(CALL(CREATE_THREAD, "PsCreateSystemThread")(&h, 0, NULL, NULL, &client, fpuEnder, NULL)));
+    WkSchedPass();
+    closeHandle(h);
+    CHECK(fpuStops[0x103] == 1);
+    WkFpuDepth = 0;
+    WkFpuStopHook = saved;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "runtime")) {
@@ -1893,6 +1981,7 @@ int main(int argc, char **argv)
     CHECK(!afterUnmask && !masked && !WkSchedHardErrorsDisabled(NULL));
     nativeIdentity = CALL(PKTHREAD (*)(VOID), "KeGetCurrentThread")();
     WkSchedPass();                     /* the work thread parks */
+    testFpuGuards();
 
     testDispatcherVersion(0x030a, FALSE);
     testWaitArray(FALSE);

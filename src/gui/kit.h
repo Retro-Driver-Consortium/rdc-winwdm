@@ -27,6 +27,8 @@ int WkInstallExitCode(void);
 BOOL WkCheckSetupSystem(HWND owner, BOOL quiet);
 BOOL WkRefuseUnsupportedKit(HWND owner, BOOL quiet);
 BOOL WkInstalledComponents(void);
+#define WK_NOTICE_CAP 80
+BOOL WkInstalledNotice(char *line, char *detail);
 BOOL WkUnsupportedKit(void);
 BOOL WkReadLevels(unsigned *wdm, unsigned *approximate);
 BOOL WkHostKeepsLevels(BOOL *kept);
@@ -34,8 +36,18 @@ BOOL WkChangeLevels(unsigned wdm, int optIn, BOOL ownedApproximate, BOOL owned60
 BOOL WkClearSetupChoice(void);
 BOOL WkSaveLevels(unsigned wdm);
 BOOL WkClearPendingLevels(void);
+/* VolumeControl, SoftwareMixer and RateConversionQuality, in this order. */
+BOOL WkReadAudio(DWORD values[3]);
+BOOL WkSaveAudio(const DWORD values[3], BOOL *restart);
+BOOL WkRestoreAudio(void);
+BOOL WkClearPendingAudio(void);
+BOOL WkRefreshWave(const char *hostctl);
+BOOL WkConnectSound(const char *hostctl);
+extern DWORD WkAudioChoice[3];
 BOOL WkKeepSetupRecord(BOOL *kept);
 BOOL WkUninstall(HWND owner);
+/* The KMDF component on NT 3.1 to 3.51: -1 as it is, 0 remove, 1 keep. */
+void WkSetKmdfChoice(int choice);
 LRESULT WkDdeMessage(HWND w, UINT msg, WPARAM wp, LPARAM lp);
 BOOL WkEditVxd(const char *driverPath, BOOL install);
 BOOL WkNtHost(void);

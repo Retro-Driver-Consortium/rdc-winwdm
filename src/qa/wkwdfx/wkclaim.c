@@ -82,7 +82,7 @@ int WkclaimDecode(WkclaimRecord *record, const unsigned char *data, size_t size)
         return 0;
     p += 4;
     record->state = (unsigned)get32(p);
-    if (record->state != WKCLAIM_STAGED && record->state != WKCLAIM_PUBLISHED)
+    if (record->state < WKCLAIM_STAGED || record->state > WKCLAIM_WITHDRAWN)
         return 0;
     p += 4;
     memcpy(record->digest, p, 32);
@@ -161,22 +161,42 @@ static int same_path(const char *a, const char *b)
     return !*a && !*b;
 }
 
+int WkclaimStagedPath(char *out, const char *target, enum WkclaimStaged form)
+{
+    static const char *const suffix[] = { ".KNW", ".KMDFNEW", ".WKNEW" };
+    const char *name = strrchr(target, '\\'), *dot;
+    size_t keep, add = strlen(suffix[form]);
+
+    name = name ? name + 1 : target;
+    dot = strchr(name, '.');
+    /* NAME.EXT becomes NAME plus the new extension; any other final name
+     * (no dot, or more than one) keeps itself whole. */
+    keep = form == WKCLAIM_STAGED_FILE && dot && dot > name && !strchr(dot + 1, '.') && dot[1]
+           ? (size_t)(dot - target) : strlen(target);
+    if (!*name || keep + add >= WKCLAIM_PATH)
+        return 0;
+    memcpy(out, target, keep);
+    memcpy(out + keep, suffix[form], add + 1);
+    /* A final name that already carries the staged extension has no staged name. */
+    return !same_path(out, target);
+}
+
 int WkclaimOwnPaths(const WkclaimRecord *record, const char *root, const char *boot)
 {
-    static const char suffix[] = ".KMDFNEW";
-    size_t len;
     char staged[WKCLAIM_PATH];
+    int form;
 
     if (WkclaimUnder(record->target, root) && WkclaimUnder(record->staged, root))
         return 1;
-    if (!boot)
+    if (!boot || !same_path(record->target, boot))
         return 0;
-    len = strlen(boot);
-    if (len + sizeof(suffix) > sizeof(staged))
-        return 0;
-    memcpy(staged, boot, len);
-    memcpy(staged + len, suffix, sizeof(suffix));
-    return same_path(record->target, boot) && same_path(record->staged, staged);
+    /* The staged name this release writes, or the one an earlier release
+     * wrote and recorded. */
+    for (form = WKCLAIM_STAGED_FILE; form <= WKCLAIM_EARLIER_FILE; ++form)
+        if (WkclaimStagedPath(staged, boot, (enum WkclaimStaged)form) &&
+            same_path(record->staged, staged))
+            return 1;
+    return 0;
 }
 
 int WkclaimJournalPath(char *out, const char *base, const char *slot, const char *suffix)
@@ -198,15 +218,6 @@ int WkclaimSameDirectory(const WkclaimIdentity *expected, const WkclaimIdentity 
     return (attrs & (ATTR_DIRECTORY | ATTR_REPARSE_POINT)) == ATTR_DIRECTORY &&
            expected->volume == seen->volume && expected->index_high == seen->index_high &&
            expected->index_low == seen->index_low;
-}
-
-int WkclaimDropDirs(const char *target, const char *staged, const WkclaimIdentity *id,
-                    int (*drop)(const char *, const WkclaimIdentity *))
-{
-    int target_ok = drop(target, id);
-    int staged_ok = drop(staged, id);
-
-    return target_ok && staged_ok;
 }
 
 enum WkclaimVerdict WkclaimJudge(const WkclaimRecord *record, enum WkclaimSeen seen,

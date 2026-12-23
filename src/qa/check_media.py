@@ -112,6 +112,21 @@ for path, (relative, subsystem) in kmdf.items():
         require(struct.unpack_from("<HH", data, opt + 48) == (3, 10), path + " subsystem version")
     shipped[path] = data
 
+# The NT 3.x wizard's KMDF table (design record 0101): SETUP.EXE checks the
+# helper and OWN.MET of nt3-4/kmdf against the SHA-256 compiled in after the
+# mark, and UNINST.EXE carries both files and the same table.
+KMDF_MARK = b"WKKMDFSHA1"
+image = build / "kmdf/x86/OWN.MET"
+require(image.is_file(), str(image) + " is missing")
+shipped["nt3-4/kmdf/OWN.MET"] = image.read_bytes()
+helper, metadata = shipped["nt3-4/kmdf/WKWDFX.EXE"], shipped["nt3-4/kmdf/OWN.MET"]
+table = KMDF_MARK + hashlib.sha256(helper).digest() + hashlib.sha256(metadata).digest()
+for leaf in ("SETUP.EXE", "UNINST.EXE"):
+    require(table in shipped["nt3-4/" + leaf],
+            "nt3-4/%s does not carry the SHA-256 of nt3-4/kmdf/WKWDFX.EXE and OWN.MET" % leaf)
+require(helper in shipped["nt3-4/UNINST.EXE"] and metadata in shipped["nt3-4/UNINST.EXE"],
+        "nt3-4/UNINST.EXE does not carry nt3-4/kmdf/WKWDFX.EXE and OWN.MET")
+
 for name in ("kit.ico", "remove.ico", "setup.ico"):
     data = (root / "resources" / name).read_bytes()
     require(struct.unpack_from("<HHH", data) == (0, 1, 2), name + " icon count")

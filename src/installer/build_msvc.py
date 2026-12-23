@@ -104,9 +104,11 @@ from contextlib import contextmanager
 from pathlib import Path
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ar_normalise import normalise_file as normalise_archive  # noqa: E402
@@ -527,9 +529,37 @@ class Build:
         cng_tab = self.cc('cngtab', 'kernel/wkcngtab.c', self.ddk())
         cng_bind = self.cc('cngbind', 'qa/cngbind.c', self.ddk())
         self.check_compiled()
-        self.link_exports('RDCCNG.SYS', cng + [cng_sys, ks_memory], nt4('ntoskrnl.lib'),
-                          self.exports_def('kernel/rdccng.def', 'rdccng-msvc.def'))
+        # Linked in a folder of this run's own, the program that tests it
+        # beside it, which no package and no other build reads, and moved
+        # where a package does once its test has passed; the image of an
+        # earlier build goes first.
+        image = os.path.join(self.out, 'RDCCNG.SYS')
+        if os.path.exists(image):
+            os.remove(image)
+        stage = tempfile.mkdtemp(prefix='untested-', dir=self.obj)
+        staged = os.path.relpath(stage, self.out)
+        os.makedirs(os.path.join(self.logs, staged), exist_ok=True)
+        untested = self.link_exports(os.path.join(staged, 'RDCCNG.SYS'), cng + [cng_sys, ks_memory], nt4('ntoskrnl.lib'),
+                                     self.exports_def('kernel/rdccng.def', 'rdccng-msvc.def'))
         self.link('CNGBIND.SYS', cng + [cng_tab, cng_bind, ks_memory], nt4('ntoskrnl.lib'))
+        # The contract run on RDCCNG.SYS itself, here (record 0116, section 6).
+        obj = os.path.join(stage, 'cng_image_test.obj')
+        exe = os.path.join(stage, 'cng_image_test.exe')
+        name = os.path.join(staged, 'cng_image_test')
+        contract = self.cc('cng_image_contract', 'qa/cng_contract.c', self.ddk())
+        self.run(name, [self.tool['cl'], '-nologo', '-c', '-W3', '-WX', '-O1', '-Gz',
+                                    '-I' + os.path.join(self.msvc, 'VC98', 'INCLUDE'), '-Fo' + obj,
+                                    os.path.join('qa', 'cng_image_test.c')], cwd=self.src)
+        self.run(name + '-link', [self.tool['link'], '-nologo', '-subsystem:console', '-out:' + exe, obj, contract, cng[1],
+                                         '-libpath:' + os.path.join(self.msvc, 'VC98', 'LIB')])
+        finish_image(exe)
+        self.run(name + '-run', [exe, untested])
+        for kind in ('.map', '.lib'):
+            os.replace(os.path.splitext(untested)[0] + kind, os.path.splitext(image)[0] + kind)
+        os.replace(untested, image)
+        shutil.rmtree(stage, ignore_errors=True)
+        with open(os.path.join(self.logs, name + '-run.log'), 'rb') as f:
+            print(f.read().decode('ascii', 'replace').splitlines()[-1])
         self.group_win95_portcls(portcls + [ks_memory])
         flags = self.ddk(['-DWK_AVS_VMM'])
         avs95 = [self.cc('WIN95/' + n, 'kernel/%s.c' % n, flags)
@@ -590,10 +620,13 @@ class Build:
 
     # src/mk/nt.mk's HOST_SOURCES and HOST_REUSED.
     HOST_SOURCES = ['hmain', 'hmsihlpr', 'hlog', 'hload', 'hexport', 'hxptimernt', 'hdriver', 'hxpmemory', 'hkernel', 'hkernel2', 'hxpversion', 'hxpidentity', 'hkernel3', 'hsecurity', 'hbus',
-                    'htree', 'hrundown', 'hpnp', 'hpnp_pdo', 'hdma', 'hwdm', 'hwdm600', 'hwdmwdf', 'hirp', 'hio120', 'hreg', 'hfile', 'husb', 'husb_urb', 'husb_comp', 'hksusb', 'hport',
-                    'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc', 'hresassign', 'hcov2a', 'hcov2b', 'hcov2c', 'hcov2d']
+                    'htree', 'hrundown', 'hpnp', 'hpnp_pdo', 'hdma', 'hwdm', 'hobjtype', 'hnpxtimer', 'hwdm600', 'hwdmwdf', 'hirp', 'hio120', 'hreg', 'hfile', 'husb', 'husb_urb', 'husb_comp', 'hksusb', 'hport',
+                    'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'pcmix', 'haudio', 'hstrlockc', 'hresassign', 'hcov2a', 'hcov2b', 'hcov2c', 'hcov2d', 'h600use']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
                    'usbd_legacy', 'usbd_w7', 'remove_lock', 'wdremovedbg', 'wdmsvc', 'wdmpower', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmrange', 'wdmcpu', 'wdxpversion', 'wdxpqlock', 'csq', 'irp', 'wkevlog']
+
+    # The converter and the mixer core, shared with the front ends.
+    HOST_MIXER = ['wavepcm', 'wkmix']
 
     def group_host(self):
         """WDMHOST.SYS (src/mk/nt.mk)."""
@@ -618,11 +651,12 @@ class Build:
         objs = [self.cc(folder + '/' + n, 'host/%s.c' % n, host + traces.get(n, []))
                 for n in self.HOST_SOURCES]
         objs += [self.cc(folder + '/k_' + n, 'kernel/%s.c' % n, host) for n in self.HOST_REUSED]
+        objs += [self.cc(folder + '/m_' + n, 'mmdrv/%s.c' % n, host) for n in self.HOST_MIXER]
         avstream = host + avstream_trace
         objs += [self.cc(folder + '/k_' + n, 'kernel/%s.c' % n, avstream) for n in self.AVSTREAM_SOURCES]
         objs.append(self.cc(folder + '/hkmdfroute', 'host/hkmdfroute.c', host))
         objs.append(self.cc(folder + '/wkwdfboot', 'kmdf/wkwdfboot.c',
-                            host + ['-DWK_WDF_LEGACY_NT', '-DWK_WDF_PUBLISH_BOOT']))
+                            host + ['-DWK_WDF_LEGACY_NT', '-DWK_WDF_PUBLISH_BOOT', '-DWK_WDF_HOST_ROUTE']))
         objs.append(self.cc(folder + '/sha256', 'rt/rtsha256.c', self.driver()))
         objs.append(self.cc(folder + '/hmathc', 'host/hmathc.c', self.driver()))
         # The bitmap routines and the export table over them, with no DDK header (kernel/wdmext.c).
@@ -631,7 +665,9 @@ class Build:
         # The compiler's handlers for hosted drivers built with __try, over the
         # kernel's RtlUnwind (design record 0007, section 4a).
         objs.append(self.cc(folder + '/k_wkseh', 'kernel/wkseh.c', self.driver()))
-        objs.append(self.asm_def(folder + '/wkseh', 'kernel/wkseh.asm', 'WK_SEH_IMPORT'))
+        # The raise of NT 3.1 and 3.5 too (record 0185, section 3.3).
+        objs.append(self.asm(folder + '/wkseh', 'kernel/wkseh.asm', ['WK_SEH_IMPORT', 'WK_SEH_HOST_RAISE']))
+        objs.append(self.cc(folder + '/k_wkseh_disp', 'kernel/wkseh_disp.c', self.driver(['-DWK_HOST'])))
         # STREAM.SYS's MmProbeAndLockPages under an exception frame (design
         # record 0033, section 3.10).
         objs.append(self.asm(folder + '/hstrlock', 'host/hstrlock.asm'))
@@ -702,6 +738,17 @@ class Build:
         imports = self.import_lib('wkw600t-imports', 'ntoskrnl.exe', names)
         self.link('WKW600T.SYS', [probe, memory],
                   [imports, os.path.join(self.w2k, 'libfre', 'i386', 'ntoskrnl.lib')])
+
+    def group_wk6use(self):
+        """WK6USE.SYS, the guest probe of design record 0192."""
+        with open(os.path.join(self.src, 'qa', 'wk6use_imports.h'), encoding='ascii') as f:
+            names = [line[7:-2] for line in f if line.startswith('IMPORT(')]
+        probe = self.cc('wk6use', 'qa/wk6use.c', self.ddk())
+        memory = self.cc('wk6use-memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET']))
+        self.check_compiled()
+        imports = self.import_lib('wk6use-imports', 'ntoskrnl.exe', names)
+        self.link('WK6USE.SYS', [probe, memory], [imports] +
+                  [os.path.join(self.w2k, 'libfre', 'i386', n) for n in ('ntoskrnl.lib', 'hal.lib')])
 
     def group_athprobe(self):
         """WKATHP.SYS, the Atheros kernel import guest probe."""
@@ -888,6 +935,7 @@ class Build:
             if not os.path.isfile(need):
                 raise SystemExit('build_msvc: tests needs %s (groups nt and class first)' % need)
         self.group_wkw600test()
+        self.group_wk6use()
         self.group_wkres()
         self.group_wkke()
         for top in (self.obj, self.logs):
@@ -932,6 +980,7 @@ class Build:
         o['WWXPADR'] = [d('wwxpadr', 'qa/wwxpadr.c')]
         o['WWXPCPU'] = [d('wwxpcpu', 'qa/wwxpcpu.c')]
         o['WWXPFIL'] = [d('wwxpfil', 'qa/wwxpfil.c')]
+        o['WWXPOPT'] = [d('wwxpopt', 'qa/wwxpopt.c')]
         o['WWXPSEH'] = [d('wwxpseh', 'qa/wwxpseh.c')]
         o['WWXPDSK'] = [d('wwxpdsk', 'qa/wwxpdsk.c')]
         o['WWXPDSX'] = [d('wwxpdsx', 'qa/wwxpdsk.c', '-DWK_XP_DISK_EXTENDED')]
@@ -964,6 +1013,9 @@ class Build:
         o['WWXPSKU'] = [d('wwxpsku', 'qa/wwxpsku.c')]
         o['WWXPPID'] = [d('wwxppid', 'qa/wwxppid.c')]
         o['WWXPDPC'] = [d('wwxpdpc', 'qa/wwxpdpc.c')]
+        o['WKPAGE95'] = [d('wkpage95', 'qa/paging95_drv.c')]
+        # The BCrypt contract read in a guest (design record 0116, section 6).
+        o['WKCNGT'] = [d('wkcngt', 'qa/cng_drv.c'), d('wkcngt_contract', 'qa/cng_contract.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
             o['WKLVL' + x] = [d('wklvl' + x.lower(), 'qa/level_drv.c', '-DWK_LEVEL_NAME="%s"' % x)]
@@ -975,6 +1027,13 @@ class Build:
                      d('wkks_pin', 'qa/ks_pin_io.c')]
         o['WKW110'] = [d('wkw110', 'qa/wdm110_test.c')]
         o['WKW110V'] = [d('wkw110v', 'qa/wdm110_test.c', '-DWK_VMM_NAMES')]
+        # Record 0183's guest driver.
+        o['WKNPX'] = [d('wknpx', 'qa/wknpx_test.c')]
+        # Record 0184's guest drivers (sections 7.4 and 7.5).
+        o['WKFP95'] = [d('wkfp95', 'qa/wkfp95_test.c')]
+        o['WKTR95'] = [d('wktr95', 'qa/wkfp95_test.c', '-DWK_FP95_TIMER')]
+        o['WKFPLOW'] = [d('wkfplow', 'qa/wkfp95_test.c', '-DWK_FP95_STOP=1')]
+        o['WKFPTS'] = [d('wkfpts', 'qa/wkfp95_test.c', '-DWK_FP95_STOP=2')]
         o['WKLOADT'] = [d('wkloadt', 'qa/vmm_load_test.c')]
         for role, name in ((1, 'A'), (2, 'B'), (3, 'C'), (4, 'D')):
             o['WKRR' + name] = [d('wkrr' + name.lower(), 'qa/resreport_drv.c', '-DWK_RR_ROLE=%d' % role)]
@@ -990,6 +1049,14 @@ class Build:
         o['WKSEHV'] = [d('wksehv', 'qa/sehc_test.c', '-DWK_SEHC_VMM')]
         o['WKSEHU'] = [d('wksehu', 'qa/sehc_test.c', '-DWK_SEHC_UNHANDLED')]
         o['WKSEHS'] = [d('wksehs', 'qa/sehs_test.c')]
+        # Record 0185's guest drivers.
+        for name, case in (('WKGIDLE', 'IDLE'), ('WKGTYPE', 'TYPE'), ('WKGRAISE', 'RAISE'), ('WKGPROF', 'PROFILE'),
+                           ('WKGVIEW', 'VIEW')):
+            o[name] = [d(name.lower(), 'qa/wkgaps_test.c', '-DWK_GAPS_' + case)]
+        # WKGPROF's control; then each raise that may be the system's end.
+        o['WKGPCTL'] = [d('wkgpctl', 'qa/wkgaps_test.c', '-DWK_GAPS_PROFILE', '-DWK_GAPS_PROFILE_CONTROL')]
+        for name, level in (('WKGRIRQL', 1), ('WKGRDPC', 2)):
+            o[name] = [d(name.lower(), 'qa/wkgaps_test.c', '-DWK_GAPS_RAISE', '-DWK_GAPS_RAISE_LEVEL=%d' % level)]
         o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
         o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
         o['WKLIBV'] = [d('wklibv', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=2')]
@@ -1091,6 +1158,11 @@ class Build:
                                   ['PsGetCurrentProcessId', 'PsGetCurrentThreadId'])
         wwxpdsp = self.import_lib('wwxpdsp-hal', 'hal.dll',
                                   ['KeAcquireSpinLock@8', 'KeReleaseSpinLock@8'], undecorate=True)
+        wkcngt = self.import_lib('wkcngt-cng', 'cng.sys',
+                                 ['BCryptCloseAlgorithmProvider@8', 'BCryptCreateHash@28', 'BCryptDecrypt@40',
+                                  'BCryptDestroyHash@4', 'BCryptDestroyKey@4', 'BCryptEncrypt@40', 'BCryptFinishHash@16',
+                                  'BCryptGenerateSymmetricKey@28', 'BCryptGetProperty@24', 'BCryptHashData@16',
+                                  'BCryptOpenAlgorithmProvider@16', 'BCryptSetProperty@20'], undecorate=True)
         wklibt = self.import_lib('wklibt', 'WKLIBT.SYS', ['WkltValue', 'WkltPoke'])
         wklibx = self.lib_def('wklibx', os.path.join(self.src, 'qa', 'vmm_lib_absent.def'))
         w110 = [self.lib_def('wdm110-' + m, os.path.join(self.src, 'qa', 'wdm110_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
@@ -1141,6 +1213,7 @@ class Build:
             ('WWXPADR', [wwxpadr], lib('ntoskrnl.lib')),
             ('WWXPCPU', [wwxpcpu], lib('ntoskrnl.lib')),
             ('WWXPFIL', [wwxpfil], lib('ntoskrnl.lib')),
+            ('WWXPOPT', [], lib('ntoskrnl.lib')),
             ('WWXPSEH', [wwxpseh], lib('ntoskrnl.lib')),
             ('WWXPDSK', [wwxpdsk], lib('ntoskrnl.lib')),
             ('WWXPDSX', [wwxpdsx], lib('ntoskrnl.lib')),
@@ -1174,12 +1247,18 @@ class Build:
             ('WWXPPID', [wwxppid], lib('ntoskrnl.lib')),
             ('WWXPDSP', [wwxpdsp], lib('ntoskrnl.lib', 'hal.lib')),
             ('WWXPDPC', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKPAGE95', [], lib('ntoskrnl.lib')),
+            ('WKCNGT', [wkcngt], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKLVLB', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKHID', [ks_memory], lib('hidparse.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKPCINT', [winwdm], lib('portcls.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKKS', [ks_memory], lib('ks.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKW110', helpers + w110, []), ('WKW110V', helpers + w110v, []),
+            ('WKNPX', [], lib('ntoskrnl.lib', 'hal.lib')),
+            # Record 0184's: 64-bit divisions of the counter's ticks.
+            ('WKFP95', helpers, lib('ntoskrnl.lib', 'hal.lib')), ('WKTR95', helpers, lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKFPLOW', helpers, lib('ntoskrnl.lib', 'hal.lib')), ('WKFPTS', helpers, lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLOADT', [], lib('ntoskrnl.lib')),
             ('WKRRA', [], lib('ntoskrnl.lib')), ('WKRRB', [], lib('ntoskrnl.lib')), ('WKRRC', [], lib('ntoskrnl.lib')), ('WKRRD', [], lib('ntoskrnl.lib')),
             # The timer's 64-bit due time: MSVC calls _allmul.
@@ -1194,6 +1273,11 @@ class Build:
             ('WKSEHV', [wklibt], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHU', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHS', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKGIDLE', [], lib('ntoskrnl.lib', 'hal.lib')), ('WKGTYPE', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKGRAISE', [], lib('ntoskrnl.lib', 'hal.lib')), ('WKGPROF', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKGVIEW', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKGRIRQL', [], lib('ntoskrnl.lib', 'hal.lib')), ('WKGRDPC', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKGPCTL', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
             ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
             # The 2000 DDK's stream.lib names STREAM.SYS's exports undecorated,
@@ -1435,9 +1519,10 @@ class Build:
 
     def sehw32(self):
         """qa/sehw32.c under the compiler's own handlers (sehcrt.exe) and under
-        kernel/wkseh.c's and kernel/wkseh.asm's, linked before the compiler's
-        library (sehw32.exe); each run, each must pass (design record 0007,
-        section 5)."""
+        kernel/wkseh.c's and kernel/wkseh.asm's (sehw32.exe with the VMM
+        backend's dispatcher, sehhost.exe with the driver host's, WK_HOST);
+        each run, each must pass (design records 0007, section 5, and 0185,
+        section 3.4)."""
         cl = lambda name, source, extra: self.run(name, [self.tool['cl'], '-nologo', '-c', '-W3', '-WX', '-O1', '-Gz',
                                                          '-I' + os.path.join(self.msvc, 'VC98', 'INCLUDE')] + extra +
                                                   ['-Fo' + os.path.join(self.obj, name + '.obj'),
@@ -1447,13 +1532,15 @@ class Build:
         cl('sehw32', 'qa/sehw32.c', [])
         cl('sehw32-c', 'kernel/wkseh.c', [])
         cl('sehw32-disp', 'kernel/wkseh_disp.c', [])
-        ours = [self.asm_def('sehw32-asm', 'kernel/wkseh.asm', 'WK_SEH_POINTER'),
-                os.path.join(self.obj, 'sehw32-c.obj'), os.path.join(self.obj, 'sehw32-disp.obj')]
-        # sehw32.exe links no C library, so that no handler of the compiler's
-        # is in it (qa/sehw32.c).
+        cl('sehhost', 'qa/sehw32.c', ['-DWK_HOST'])
+        cl('sehhost-disp', 'kernel/wkseh_disp.c', ['-DWK_HOST'])
+        ours = lambda name: [self.asm(name + '-asm', 'kernel/wkseh.asm', ['WK_SEH_POINTER', 'WK_SEH_HOST_RAISE'])] + [
+            os.path.join(self.obj, n + '.obj') for n in ('sehw32-c', name + '-disp', name)]
+        # These two link no C library, so that no handler of the compiler's
+        # is in them (qa/sehw32.c).
         bare = ['-nodefaultlib', '-entry:sehEntry', 'kernel32.lib', 'user32.lib']
         for exe, objs, extra in (('sehcrt', [os.path.join(self.obj, 'sehcrt.obj')], ['user32.lib']),
-                                 ('sehw32', ours + [os.path.join(self.obj, 'sehw32.obj')], bare)):
+                                 ('sehw32', ours('sehw32'), bare), ('sehhost', ours('sehhost'), bare)):
             path = os.path.join(self.out, exe + '.exe')
             self.run(exe + '-link', [self.tool['link'], '-nologo', '-subsystem:console', '-out:' + path] + objs +
                      extra + [libpath])
@@ -1809,7 +1896,8 @@ class Build:
             ('vxd_wkseh', 'kernel/wkseh.c'), ('vxd_wkseh_disp', 'kernel/wkseh_disp.c')]
     # VMM2_MODULES of src/mk/v95.mk and src/mk/w3x.mk.
     VMM2 = ['sched', 'obj', 'hio', 'res', 'resassign', 'mem', 'pci', 'dma', 'vdmad', 'crashdma', 'reg', 'irq', 'pnp', 'pnpid', 'seh', 'plat', 'wdm', 'section', 'imagesection', 'file',
-            'cm95', 'sync', 'gate', 'ini31', 'plat31', 'tree31', 'sehx', 'approx', 'uuid', 'range', 'ansi', 'version', 'lookup']
+            'cm95', 'sync', 'gate', 'ini31', 'plat31', 'tree31', 'sehx', 'approx', 'uuid', 'range', 'ansi', 'version', 'lookup',
+            'fpu', 'timeres']
 
     def vmm_tools(self):
         if not self.jwlink or not os.path.isfile(self.jwlink):
@@ -1906,7 +1994,7 @@ class Build:
         (src/mk/v95.mk, src/mk/w3x.mk)."""
         self.vmm_tools()
         for top in (self.obj, self.logs):
-            for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe', 'cmtrace', 'cmtrace-nohalt'):
+            for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe', 'cmtrace', 'cmtrace-nohalt', 'fpu3x'):
                 os.makedirs(os.path.join(top, sub), exist_ok=True)
         # No COMDAT sections for JWlink (design record 0028, section 4.3).
         # _BLDR_: the 2000 DDK's ntddk.h declares every kernel and HAL routine
@@ -1947,6 +2035,13 @@ class Build:
         # The own KMDF pair's check on Windows 95 (record 0123).
         res.append(self.cc('vxd_rtsha256', 'rt/rtsha256.c', drv()))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
+        # Record 0184, section 7.4: the QA image fpu3x/WINWDM.386 binds the
+        # floating-point pair and the timer hold on Windows 3.x too, and
+        # writes the switch counts and the VTD calls; never shipped.
+        fpu3x = [self.cc(os.path.join('fpu3x', 'vxd_loader'), 'kernel/vxd_loader.c',
+                         vmm('-DWK_XP_PRIVATE_TIMERS', '-DWK_FPU_3X', '-DWK_VTD_3X')),
+                 self.cc(os.path.join('fpu3x', 'vxd2_fpu'), 'kernel/vxd_fpu.c', vmm('-DWK_FPU_COUNT')),
+                 self.cc(os.path.join('fpu3x', 'vxd2_timeres'), 'kernel/vxd_timeres.c', vmm('-DWK_FPU_COUNT'))]
         # CONFIGMG call, context and shutdown timing for record 0038's guest readings.
         cmtrace_parts = ('pnp', 'plat', 'sched', 'hio')
         cmtrace = [self.cc(os.path.join('cmtrace', 'vxd2_' + part),
@@ -1973,7 +2068,7 @@ class Build:
         targets = dict((tid, self.cc('target' + tid, 'kernel/target.c', drv('-DWK_TARGET_INDEX=WK_INDEX_' + tid)))
                        for tid, image in images)
         self.check_compiled()
-        for o in res + [fs_plat, probe, nohalt_plat] + kit + cmtrace:
+        for o in res + [fs_plat, probe, nohalt_plat] + fpu3x + kit + cmtrace:
             self.res(o)
         # The target object too, which GCC's rule links as it is: MSVC 6.0 keeps
         # target.c's table of versions in .rdata, which JWlink would make an
@@ -1982,6 +2077,7 @@ class Build:
         self.asm('vxd', 'kernel/vxd.asm')
         self.asm('vxd2_platasm', 'kernel/vxd_plat.asm')
         self.asm('vxd2_plat31asm', 'kernel/vxd_plat31.asm')
+        self.asm('vxd2_shellasm', 'kernel/vxd_shell.asm')
         self.asm('vxd_wksehasm', 'kernel/wkseh.asm')
         self.asm('vxd_end', 'kernel/vxd_end.asm')
         self.asm_fs(os.path.join('fsdiag', 'vxd2_platasm'), 'kernel/vxd_plat.asm')
@@ -2002,6 +2098,10 @@ class Build:
         fs = self.vmm_lnk('vxd-msvc-fsdiag.lnk', [('vxd2_plat.res.obj', 'fsdiag/vxd2_plat.res.obj'),
                                                   ('vxd2_platasm.obj', 'fsdiag/vxd2_platasm.obj')])
         self.jwlink_vxd('fsdiag/WINWDM.386', fs, targets['600'])
+        f3 = self.vmm_lnk('vxd-msvc-fpu3x.lnk', [('vxd_loader.res.obj', 'fpu3x/vxd_loader.res.obj'),
+                                                 ('vxd2_fpu.res.obj', 'fpu3x/vxd2_fpu.res.obj'),
+                                                 ('vxd2_timeres.res.obj', 'fpu3x/vxd2_timeres.res.obj')])
+        self.jwlink_vxd('fpu3x/WINWDM.386', f3, targets['600'])
         kl = self.vmm_lnk('vxd-msvc-kitload.lnk', [('vxd.obj', 'kitload/vxd.obj'),
                                                    ('vxd_loader.res.obj', 'kitload/vxd_loader.res.obj'),
                                                    ('vxd2_hio.res.obj', 'kitload/vxd2_hio.res.obj'),
@@ -2139,7 +2239,7 @@ class Build:
                               os.path.join(self.src, 'installer', 'mkdetect.py'), detect])
         return path
 
-# The vmm group assembles vxd.asm, vxd_plat.asm, vxd_plat31.asm and hmath.asm.
+# The vmm group assembles vxd.asm, vxd_plat.asm, vxd_plat31.asm, vxd_shell.asm and hmath.asm.
 ASSEMBLING.append('vmm')
 # The wkw120vxd group assembles wkw120vxd.asm.
 ASSEMBLING.append('wkw120vxd')
@@ -2277,7 +2377,7 @@ def main(argv):
     p.add_argument('--avstream-trace', action='store_true', help='trace capture requests, USB transfers and pin teardown in WDMHOST.SYS')
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
-    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'wkw600test', 'athprobe', 'wkhvprobe', 'wkthwait', 'selftest', 'vmm', 'wkw120vxd', 'w32',
+    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'wkw600test', 'wk6use', 'athprobe', 'wkhvprobe', 'wkthwait', 'selftest', 'vmm', 'wkw120vxd', 'w32',
                                                  'w120',
                                                  'rel1probes', 'ntioprobe', 'msiq', 'host-msiq-fail', 'info-probe', 'wkres', 'wkke', 'wkke2', 'wkkex', 'ke2call', 'w600t', 'w600s',
                                                  'stream-section11', 'ks-k1', 'ks-k3', 'ks-io', 'wdfldr', 'wkwdfh'])
@@ -2349,7 +2449,7 @@ def main(argv):
             (args.nt4ddk, 'lib/i386/free/ntoskrnl.lib', '--nt4ddk, WK_NT4DDK or tools/nt4ddk')]
     if args.groups in (['w32'], ['info-probe'], ['ke2call']):
         need = []
-    elif set(args.groups) <= {'rel1probes', 'ntioprobe', 'msiq', 'wkw600test', 'wkhvprobe', 'wkthwait',
+    elif set(args.groups) <= {'rel1probes', 'ntioprobe', 'msiq', 'wkw600test', 'wk6use', 'wkhvprobe', 'wkthwait',
                              'stream-section11', 'ks-k1', 'ks-k3', 'ks-io', 'wdfldr', 'wkwdfh', 'w120', 'w600s'}:
         need = need[:2]  # These test images link only 2000 DDK libraries.
     if {'w32', 'info-probe', 'ke2call'} & set(args.groups) and not (args.watcom and os.path.isfile(os.path.join(args.watcom, 'h', 'stdio.h'))):

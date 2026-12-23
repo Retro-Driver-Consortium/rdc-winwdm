@@ -38,8 +38,41 @@ enum WkwdfxResult {
     WKWDFX_JOURNAL = 10,     /* The claims journal is missing its protection or cannot be opened (9 is the test stop). */
     WKWDFX_RECOVER = 11,     /* A claimed file holds Setup's bytes under another identity: kept for a check by hand. */
     WKWDFX_REPORT = 12,      /* The report file (/LOG=) could not be made new: nothing was done. */
-    WKWDFX_REPAIR = 13       /* Removal cannot establish ownership of an NT service registration. */
+    WKWDFX_REPAIR = 13,      /* Removal cannot establish ownership of an NT service registration. */
+    WKWDFX_RETAINED = 14,    /* retire9x is done, but something is left in the folder or the registry. */
+    WKWDFX_UNLISTED = 15,    /* retire9x is done, but the folder could not be listed. */
+    WKWDFX_TRUST_UNCHECKED = 19, /* trust: the volume, an owner, an identity or the rights could not be read. */
+    /* /SETUP status of the own KMDF (0 is installed and checked, WKWDFX_OWNERSHIP another owner or folder). */
+    WKWDFX_STATUS_ABSENT = 16,   /* No own installation. */
+    WKWDFX_STATUS_PENDING_INSTALL = 17,  /* An install of this kit folder is unfinished. */
+    WKWDFX_STATUS_DAMAGED = 18,  /* This kit folder's installation fails its checks. */
+    WKWDFX_STATUS_PENDING_UPGRADE = 20,  /* An upgrade is unfinished, before its commit point (ActiveBuild). */
+    WKWDFX_STATUS_PENDING_REMOVAL = 21,  /* A removal of this kit folder is unfinished. */
+    WKWDFX_STATUS_PENDING_UPGRADE_AFTER = 22, /* An upgrade is past its commit point; the earlier build remains. */
+    /* Record 0101, amendment for NT 3.1 to 3.51, "Publication guard": WDMHOST
+     * runs without a complete, readable KMDF snapshot, is neither running
+     * nor stopped, or the service database could not be locked: nothing was
+     * changed. */
+    WKWDFX_GUARD = 23,
+    /* maintain: the new build is selected; the earlier one stays for the
+     * running boot (or the next one) until a restart. */
+    WKWDFX_DEFERRED = 24,
+    /* /SETUP status and every retry: the install is finished and gave way
+     * to a PendingRoute that the boot publisher would not promote; its
+     * repair is HOSTCTL kmdf route, and WKWDFX wrote nothing. */
+    WKWDFX_STATUS_ROUTE_MALFORMED = 25,
+    /* install: WDMHOST refused the own route on this computer's processors
+     * at this start (its published State): nothing was written. */
+    WKWDFX_PROCESSORS = 26,
+    WKWDFX_ROUTE = 27        /* The KMDF route is unreadable, not own or microsoft, or a change is pending: the proposed
+                              * build was not selected; what a retry did before is reported apart. */
 };
+
+/* Record 0180: Microsoft's pair is not laid on Windows 95, 98 and Me.
+ * version is GetVersion()'s value; nonzero when the pair may be laid. */
+int WkwdfxLaysPair(unsigned long version);
+#define WKWDFX_9X_REFUSAL "Microsoft's KMDF files are not used on Windows 95, 98 and Me. " \
+    "Run the kit's Setup: its own KMDF serves KMDF drivers there."
 
 typedef struct {
     const unsigned char *data;
@@ -113,6 +146,26 @@ int WkwdfxOwnBuildId(char *id, unsigned machine, unsigned long sequence);
 int WkwdfxOwnSelected(const char *id, const char *const *builds, unsigned count,
                       unsigned *selected);
 int WkwdfxOwnPendingRoute(const char *route, unsigned active);
+/* The volume root of path ("C:\\" or "\\\\server\\share\\"); 0 when path has none. */
+int WkwdfxVolumeRoot(char *root, size_t capacity, const char *path);
+/* Whether every name below path's volume root is an 8.3 one. */
+int WkwdfxShortPath(const char *path);
+/* Record 0101, amendment for NT 3.1 to 3.51: the x86 build folder
+ * x86-<sequence> keeps an 8.3 name, so the sequence is at most 9999. */
+#define WKWDFX_OWN_X86_SEQUENCE_MAX 9999UL
+/* Same amendment, "The route WKWDFX writes": what a fresh own install does
+ * with Route. route is Route's value or NULL when absent; unreadable is
+ * nonzero when Route, PendingRoute or the legacy registration could not be
+ * read; legacy is the shared predicate's answer (Microsoft's or none). */
+enum WkwdfxOwnRoute {
+    WKWDFX_ROUTE_WRITE_OWN = 1, WKWDFX_ROUTE_WRITE_MICROSOFT, WKWDFX_ROUTE_KEEP_MICROSOFT,
+    WKWDFX_ROUTE_REFUSE, WKWDFX_ROUTE_PENDING
+};
+enum WkwdfxOwnRoute WkwdfxOwnRouteChoice(const char *route, int unreadable, int pending,
+                                         int legacy);
+/* NT 3.1 to 4.0, whose capture is wkwdfboot.c's publisher: only there does
+ * a legacy registration make the install write Route = microsoft. */
+int WkwdfxOwnLegacyScope(unsigned long version);
 int WkwdfxOwnImage(WkwdfxBlob image, unsigned machine, WkwdfxImage *out);
 int WkwdfxOwnOwnerRange(WkwdfxBlob image, const WkwdfxOwnManifest *manifest);
 enum WkwdfxUpgrade {
@@ -128,11 +181,6 @@ int WkwdfxOwnCanRestage(unsigned long build, unsigned long active, unsigned long
                         unsigned long installed, int pending);
 int WkwdfxOwnPendingRename(const char *data, size_t size, const char *kmdf,
                           const char *short_kmdf, unsigned machine);
-
-/* The Windows 9x copy of a framework file: its file layout made its virtual
- * layout, code and data bytes unchanged (record 0084, section 3.2). out is
- * allocated with malloc; the caller frees it. */
-int WkwdfxFlatLayout(WkwdfxBlob image, WkwdfxBlob *out);
 
 typedef struct {
     WkwdfxBlob files[WKWDFX_FILE_COUNT];
@@ -250,6 +298,10 @@ typedef struct {
     /* Called after each successful transaction step, when supplied. */
     void (*step)(void *context);
     const WkwdfxReg *entries; /* Required registry table for the running platform. */
+    /* retire9x (record 0180, section 3.1): the Wdf01000 service rows and the
+     * Versions\1 Service row change only as one group, judged by their live
+     * values, ImagePath last. */
+    int service_group;
 } WkwdfxInstallIO;
 
 extern const char *const WkwdfxBackupNames[WKWDFX_FILE_COUNT];
@@ -288,4 +340,53 @@ enum WkwdfxInstallResult WkwdfxRemoveRun(const WkwdfxInstallIO *io, WkwdfxPendin
  * _STUCK or _CLEANUP with blocking set. */
 enum WkwdfxInstallResult WkwdfxRecover(const WkwdfxInstallIO *io, WkwdfxPending *pending,
                                        char *blocking);
+
+/* retire9x (record 0180, section 3.1): the legacy 9x pair laid by hand with
+ * the empty owner in <kit>\WKWDF, removed after its journal is recovered. */
+typedef struct {
+    const WkwdfxInstallIO *io;  /* entries for the folder, service_group set */
+    const unsigned char *proof; /* SHA-256 of WKWDFX_DIR_MARKER's bytes */
+    /* 1 a pending record decoded into out (its storage kept through
+     * recovery), 0 none, -1 unreadable or unusable. */
+    int (*load_pending)(void *context, WkwdfxPending *out);
+    /* reg_get for a snapshot: a large value stays readable until the run ends. */
+    int (*snapshot)(void *context, unsigned index, WkwdfxRegValue *out);
+    /* Visit the path of every entry of dir but . and ..: 1 listed (an absent
+     * dir lists empty), 0 failed. */
+    int (*list_dir)(void *context, const char *dir, WkwdfxMember visit, void *arg);
+    /* Nonzero when a file call failed by a sharing violation since the last
+     * query; the query clears it. */
+    int (*locked)(void *context);
+    /* 1 with the image metadata when path holds the bytes of digest. */
+    int (*image)(void *context, const char *path, const unsigned char *digest, WkwdfxImage *out);
+    /* A line of the report: what, then name when given. */
+    void (*note)(void *context, const char *what, const char *name);
+    /* The key under HKEY_LOCAL_MACHINE: 0 absent, 1 empty (no value, no
+     * subkey), 2 not empty, -1 unreadable. */
+    int (*key_state)(void *context, const char *key);
+    /* Delete an empty key: 1 deleted. */
+    int (*drop_key)(void *context, const char *key);
+} WkwdfxRetireIO;
+
+/* WKWDFX_OK when the live ledger and both ownership snapshots of a pending
+ * record (each may be absent) have the empty owner and the folder dir, and
+ * the record's own folder is dir; WKWDFX_OWNERSHIP when one does not;
+ * WKWDFX_WRITE when an ownership record cannot be read. */
+enum WkwdfxResult WkwdfxRetireEligible(const WkwdfxRegValue *ledger, const WkwdfxPending *pending,
+                                       const char *dir);
+/* The WKWDF folder of the kit whose InstallLocation value is location, as
+ * the value spells it, in folder: 1, 0 no kit is recorded, -1 unusable. */
+int WkwdfxRetireKit(const WkwdfxRegValue *location, char *folder);
+/* What RDC WinWDM Info says of the legacy pair (record 0180, section 3.5). */
+enum WkwdfxLegacy {
+    WKWDFX_LEGACY_NONE,       /* no ledger and no pending record */
+    WKWDFX_LEGACY_REMOVABLE,  /* retire9x removes it */
+    WKWDFX_LEGACY_EXTRACTION, /* retire9x only recovers an extraction */
+    WKWDFX_LEGACY_KEPT        /* another owner or folder, or unreadable */
+};
+enum WkwdfxLegacy WkwdfxRetireLegacy(const WkwdfxRegValue *ledger, const WkwdfxPending *pending,
+                                     const char *dir);
+/* WKWDFX_OK, WKWDFX_RETAINED, WKWDFX_UNLISTED, WKWDFX_OWNERSHIP,
+ * WKWDFX_LOCKED, WKWDFX_RECOVER or WKWDFX_WRITE. */
+enum WkwdfxResult WkwdfxRetire9x(const WkwdfxRetireIO *retire, const char *dir);
 #endif

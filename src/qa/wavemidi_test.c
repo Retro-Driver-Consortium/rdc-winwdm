@@ -10,6 +10,12 @@ static unsigned checks, failures;
     ++checks; \
     if (!(x)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #x); } \
 } while (0)
+/* A check qa/wavepcm_alter.py names: "FAIL <name> (line N)", flushed, as a
+ * later crash must not lose it. */
+#define NAMED(name, x) do { \
+    ++checks; \
+    if (!(x)) { ++failures; printf("FAIL %s (line %d)\n", name, __LINE__); fflush(stdout); } \
+} while (0)
 
 static void word(unsigned char *p, unsigned long v)
 {
@@ -98,6 +104,7 @@ typedef struct {
     unsigned sentBytes, callbackCount;
     LONG pinStatus, pinIoStatus;
     unsigned holdAtWrite;
+    BOOL stallDrain, refuseWrites, ran;
     BOOL holdWrites, removed, wrongIssuer, badFormat, stallStop, blockStop, blockingResult;
     HANDLE releaseStop, waitingRead;
     unsigned cancelAttempts;
@@ -185,10 +192,20 @@ static LONG WINAPI fakeQueryWide(HKEY key, LPCWSTR name, LPDWORD reserved, LPDWO
                  : ERROR_FILE_NOT_FOUND;
 }
 
+static unsigned filterOpens;
+static DWORD filterError;
+
 static HANDLE WINAPI fakeFile(LPCSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES attrs,
                               DWORD create, DWORD flags, HANDLE model)
 {
     unsigned i;
+    if (!strncmp(path, "\\\\.\\WDMIF", 9)) {
+        ++filterOpens;
+        if (filterError) {
+            SetLastError(filterError);
+            return INVALID_HANDLE_VALUE;
+        }
+    }
     (void)access; (void)share; (void)attrs; (void)create; (void)flags; (void)model;
     if (!strcmp(path, "\\\\.\\WDMHOST")) {
         ++host.starts;
@@ -265,6 +282,7 @@ static DWORD WINAPI fakeWaitOne(HANDLE event, DWORD timeout)
 {
     if (timeout == MIDI_DRAIN_MS && host.stallStop) timeout = 30;
     if (timeout == MIDI_COMMAND_MS && host.blockStop) timeout = 100;
+    if (timeout == 5000 && host.stallDrain) timeout = 30;
     return WaitForSingleObject(event, timeout);
 }
 
@@ -303,6 +321,7 @@ static BOOL WINAPI fakeIo(HANDLE h, DWORD code, LPVOID in, DWORD inSize, LPVOID 
                 return FALSE;
             }
             host.state = *(DWORD *)out;
+            if (host.state == KSSTATE_RUN) host.ran = TRUE;
             if (host.state == KSSTATE_STOP && host.pending && !host.stallStop) {
                 ++host.cancels;
                 if (host.issuer != GetCurrentThreadId()) host.wrongIssuer = TRUE;
@@ -336,6 +355,11 @@ static BOOL WINAPI fakeIo(HANDLE h, DWORD code, LPVOID in, DWORD inSize, LPVOID 
     if (host.removed) {
         LeaveCriticalSection(&host.lock);
         SetLastError(ERROR_DEVICE_NOT_CONNECTED);
+        return FALSE;
+    }
+    if (code == IOCTL_KS_WRITE_STREAM && host.refuseWrites) {
+        LeaveCriticalSection(&host.lock);
+        SetLastError(ERROR_NO_SYSTEM_RESOURCES);
         return FALSE;
     }
     if (code == IOCTL_KS_WRITE_STREAM) {
@@ -740,7 +764,7 @@ static void waveRemovalTest(BOOL immediate)
         host.removed = TRUE;
     } else {
         s.Packet[0].Ov.Internal = 0xc00002b6UL; /* STATUS_DEVICE_REMOVED */
-        s.Packet[0].Busy = TRUE;
+        s.Count = 1;
     }
     for (i = 0; i < 2; ++i) {
         headers[i].lpData = samples[i];
@@ -757,7 +781,7 @@ static void waveRemovalTest(BOOL immediate)
         SetEvent(s.Wake);
         CHECK(WaitForSingleObject(s.Thread, 3000) == WAIT_OBJECT_0);
         CloseHandle(s.Thread);
-        CHECK(s.Removed && !s.Head && !s.Packet[0].Busy);
+        CHECK(s.Removed && !s.Head && !s.Count);
         if (immediate)
             CHECK(s.Packet[0].Header.DataUsed == sizeof(packet) &&
                   WaitForSingleObject(s.Packet[0].Ov.hEvent, 0) == WAIT_OBJECT_0);
@@ -785,6 +809,575 @@ static void waveRemovalTests(void)
     interfaces[0].enabled = 1;
 }
 
+/* Record 0181, section 4.5: fillRender's copy, held frames and drain. */
+static void fillStream(STREAM *s, ULONG from, ULONG to, ULONG channels, ULONG frames)
+{
+    memset(s, 0, sizeof(*s));
+    InitializeCriticalSection(&s->Lock);
+    makeFormat(&s->Client, from, channels, 16);
+    makeFormat(&s->Device, to, channels, 16);
+    s->PacketBytes = frames * s->Device.nBlockAlign;
+    s->Volume = 0xffffffffUL;
+    WkPcmReset(&s->Rs, from, to);
+}
+
+/* Ordered retirement: a request completed before an older one waits for its
+ * turn, and the headers return in order once the older one completes. The
+ * worker runs over a stream with two requests in flight and nothing queued
+ * to fill. */
+static void orderTest(void)
+{
+    static short samples[2][32];
+    WAVEHDR headers[2] = {{0}, {0}};
+    unsigned callbacks = host.callbackCount, i;
+    STREAM s;
+    fillStream(&s, 48000, 48000, 1, 32);
+    s.Running = TRUE;
+    s.Wake = CreateEvent(NULL, FALSE, FALSE, NULL);
+    s.Done = CreateEvent(NULL, TRUE, FALSE, NULL);
+    for (i = 0; i < PACKETS; ++i) s.Packet[i].Ov.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+    for (i = 0; i < 2; ++i) {
+        headers[i].lpData = (LPSTR)samples[i];
+        headers[i].dwBufferLength = sizeof(samples[i]);
+        CHECK(enqueue(&s, &headers[i]) == MMSYSERR_NOERROR);
+        headers[i].reserved = (i + 1) * sizeof(samples[i]);
+        s.Packet[(PACKETS - 1 + i) % PACKETS].ClientBytes = sizeof(samples[i]);
+        s.Packet[(PACKETS - 1 + i) % PACKETS].Bytes = 100;
+    }
+    s.Fill = NULL;
+    s.Consumed = 2 * sizeof(samples[0]);
+    s.First = PACKETS - 1;                      /* the ring's end: slot 7, then slot 0 */
+    s.Count = 2;
+    s.Thread = CreateThread(NULL, 0, worker, &s, 0, NULL);
+    SetEvent(s.Packet[0].Ov.hEvent);
+    SetEvent(s.Wake);
+    Sleep(200);
+    NAMED("order", host.callbackCount == callbacks && s.Count == 2 && !s.ClientDone);
+    SetEvent(s.Packet[PACKETS - 1].Ov.hEvent);
+    CHECK(waitForCallbacks(callbacks + 2));
+    /* The driver hands a header to its callback as a DWORD. */
+    NAMED("order", host.call[callbacks].data == (DWORD)(DWORD_PTR)&headers[0] &&
+                   host.call[callbacks + 1].data == (DWORD)(DWORD_PTR)&headers[1] && s.ClientDone == 128);
+    NAMED("position", s.DeviceDone == 200);
+    s.Exit = TRUE;
+    SetEvent(s.Wake);
+    CHECK(WaitForSingleObject(s.Thread, 3000) == WAIT_OBJECT_0);
+    CloseHandle(s.Thread);
+    for (i = 0; i < PACKETS; ++i) CloseHandle(s.Packet[i].Ov.hEvent);
+    CloseHandle(s.Wake);
+    CloseHandle(s.Done);
+    DeleteCriticalSection(&s.Lock);
+}
+
+/* The callback model for the tests that run before transportTests. */
+static void callbackModel(BOOL on)
+{
+    if (on) {
+        memset(&host, 0, sizeof(host));
+        InitializeCriticalSection(&host.lock);
+        host.callbacks = CreateEvent(NULL, FALSE, FALSE, NULL);
+        driverCallback = fakeCallback;
+    } else {
+        driverCallback = NULL;
+        CloseHandle(host.callbacks);
+        DeleteCriticalSection(&host.lock);
+        memset(&host, 0, sizeof(host));
+    }
+}
+
+static void fillTests(void)
+{
+    static short samples[7681], pair[2][961], copied[100 * 2];
+    static BYTE data[8192];
+    WAVEHDR one = {0}, two[2] = {{0}, {0}};
+    STREAM s;
+    PACKET k = {0};
+    ULONG made, credit = 0;
+    unsigned i, packets = 0;
+    BOOL ok = TRUE;
+    k.Data = data;
+
+    /* Same format, full volume: copied unchanged, in whole frames. */
+    for (i = 0; i < 200; ++i) copied[i] = (short)(i * 300 - 30000);
+    fillStream(&s, 44100, 44100, 2, 64);
+    one.lpData = (LPSTR)copied;
+    one.dwBufferLength = sizeof(copied);
+    CHECK(enqueue(&s, &one) == MMSYSERR_NOERROR);
+    made = fillRender(&s, &k);
+    NAMED("copy", made == 256 && !memcmp(data, copied, 256) && s.Fill == &one && k.ClientBytes == 256);
+    made = fillRender(&s, &k);
+    NAMED("copy", made == 144 && !memcmp(data, (BYTE *)copied + 256, 144) && one.reserved == 400 && k.ClientBytes == 144);
+    NAMED("copy", !s.Fill && !s.Rs.Read);
+    /* Below full volume the direct converter scales it, holding nothing. */
+    s.Head = s.Tail = NULL;
+    s.Volume = 0x80008000UL;
+    CHECK(enqueue(&s, &one) == MMSYSERR_NOERROR);
+    made = fillRender(&s, &k);
+    NAMED("copy", made == 256 && ((short *)data)[0] == copied[0] / 2 && ((short *)data)[1] == copied[1] / 2 &&
+                  k.ClientBytes == 256 && s.Rs.Read == 64);
+    DeleteCriticalSection(&s.Lock);
+
+    /* 48,000 to 44,100 Hz: 7,681 frames fill eight packets of 882 and hold
+     * the last frame, which the drain plays in a ninth with the header. */
+    for (i = 0; i < 7681; ++i) samples[i] = (short)(i * 5 - 18000);
+    fillStream(&s, 48000, 44100, 1, 882);
+    one.lpData = (LPSTR)samples;
+    one.dwBufferLength = sizeof(samples);
+    one.dwFlags = 0;
+    CHECK(enqueue(&s, &one) == MMSYSERR_NOERROR);
+    for (packets = 0; packets < 8; ++packets) {
+        made = fillRender(&s, &k);
+        if (made != 1764) ok = FALSE;
+        credit += k.ClientBytes;
+    }
+    NAMED("held", ok && credit == 15360 && !s.Fill && one.reserved == 15362 && s.Rs.Drain);
+    NAMED("drain", renderPending(&s));
+    made = fillRender(&s, &k);
+    NAMED("drain", made == 2 && ((short *)data)[0] == samples[7680] && k.ClientBytes == 2);
+    NAMED("drain", !s.Rs.Drain && !s.Rs.Have && !s.Rs.Read && !renderPending(&s));
+    DeleteCriticalSection(&s.Lock);
+
+    /* Two headers: the first's last frame is played by the second's first
+     * packet, which returns it; the second's held frames are drained. */
+    for (i = 0; i < 961; ++i) {
+        pair[0][i] = (short)(i * 30 - 15000);
+        pair[1][i] = (short)(14000 - i * 30);
+    }
+    fillStream(&s, 48000, 44100, 1, 882);
+    for (i = 0; i < 2; ++i) {
+        two[i].lpData = (LPSTR)pair[i];
+        two[i].dwBufferLength = sizeof(pair[i]);
+        CHECK(enqueue(&s, &two[i]) == MMSYSERR_NOERROR);
+    }
+    made = fillRender(&s, &k);
+    NAMED("held", made == 1764 && k.ClientBytes == 1920 && two[0].reserved == 1922);
+    made = fillRender(&s, &k);
+    NAMED("held", made == 1764 && k.ClientBytes == 1920 && two[1].reserved == 3844);
+    NAMED("held", ((short *)data)[0] == pair[0][960]);
+    made = fillRender(&s, &k);
+    NAMED("drain", made == 4 && k.ClientBytes == 4 && ((short *)data)[1] == pair[1][960]);
+    NAMED("drain", !s.Fill && !s.Rs.Drain);
+    /* A header written while the drain is pending follows the drain. */
+    fillStream(&s, 48000, 44100, 1, 882);
+    one.lpData = (LPSTR)samples;
+    one.dwBufferLength = sizeof(samples);
+    CHECK(enqueue(&s, &one) == MMSYSERR_NOERROR);
+    for (packets = 0; packets < 8; ++packets) fillRender(&s, &k);
+    CHECK(enqueue(&s, &two[0]) == MMSYSERR_NOERROR);
+    made = fillRender(&s, &k);
+    NAMED("drain", made == 1764 && ((short *)data)[0] == samples[7680] && ((short *)data)[1] == pair[0][0] &&
+                   k.ClientBytes == 2 + 1916 && one.reserved == 15362 && s.Fill == &two[0]);
+    DeleteCriticalSection(&s.Lock);
+
+    /* A header before a loop returns once its bytes have played; the loop's
+     * headers stay queued until the last pass is consumed and played. */
+    fillStream(&s, 44100, 44100, 1, 100);
+    one.lpData = (LPSTR)samples;
+    one.dwBufferLength = 100;
+    two[0].dwBufferLength = two[1].dwBufferLength = 200;
+    two[0].dwFlags = WHDR_BEGINLOOP;
+    two[0].dwLoops = 2;
+    two[1].dwFlags = WHDR_ENDLOOP;
+    CHECK(enqueue(&s, &one) == MMSYSERR_NOERROR);
+    CHECK(enqueue(&s, &two[0]) == MMSYSERR_NOERROR);
+    CHECK(enqueue(&s, &two[1]) == MMSYSERR_NOERROR);
+    i = host.callbackCount;
+    for (packets = 0; packets < 4; ++packets) {
+        made = fillRender(&s, &k);
+        s.ClientDone += k.ClientBytes;
+        retireRender(&s, FALSE);
+        NAMED("loop", made == 200 && host.callbackCount == i + 1 && s.Head == &two[0]);
+    }
+    NAMED("loop", s.LoopStart == &two[0] && !s.LoopsLeft);
+    made = fillRender(&s, &k);
+    retireRender(&s, FALSE);
+    NAMED("loop", made == 100 && !s.LoopStart && !s.Fill && host.callbackCount == i + 2 && s.Head == &two[1]);
+    s.ClientDone += k.ClientBytes;
+    retireRender(&s, FALSE);
+    NAMED("loop", host.callbackCount == i + 3 && !s.Head && s.ClientDone == 900);
+    two[0].dwFlags = two[1].dwFlags = 0;
+    two[0].dwLoops = 0;
+    two[0].dwBufferLength = sizeof(pair[0]);
+    two[1].dwBufferLength = sizeof(pair[1]);
+    DeleteCriticalSection(&s.Lock);
+
+    /* 48,000 to 16,000 Hz: 959 frames fill a packet of 320 and hold none;
+     * a one-frame header after them gives no output, so its bytes go with
+     * that packet while it is in flight, and its header with them. */
+    fillStream(&s, 48000, 16000, 1, 320);
+    two[0].dwBufferLength = 959 * 2;
+    two[1].dwBufferLength = 2;
+    for (i = 0; i < 2; ++i) CHECK(enqueue(&s, &two[i]) == MMSYSERR_NOERROR);
+    made = fillRender(&s, &k);
+    NAMED("empty", made == 640 && k.ClientBytes == 959 * 2 && two[0].reserved == 959 * 2);
+    s.First = PACKETS - 1;
+    s.Count = 1;
+    s.Packet[PACKETS - 1].ClientBytes = k.ClientBytes;
+    made = fillRender(&s, &k);
+    NAMED("empty", !made && k.ClientBytes == 2 && two[1].reserved == 1920 && !renderPending(&s));
+    i = host.callbackCount;
+    settleEmpty(&s, &k);
+    retireRender(&s, FALSE);
+    NAMED("empty", s.Packet[PACKETS - 1].ClientBytes == 1920 && !s.ClientDone && host.callbackCount == i &&
+                   !k.ClientBytes);
+    /* With none in flight they are done at once. */
+    s.Count = 0;
+    s.ClientDone = 959 * 2;
+    k.ClientBytes = 2;
+    settleEmpty(&s, &k);
+    retireRender(&s, FALSE);
+    NAMED("empty", s.ClientDone == 1920 && !s.Head && host.callbackCount == i + 2 && (two[1].dwFlags & WHDR_DONE));
+    two[0].dwBufferLength = sizeof(pair[0]);
+    two[1].dwBufferLength = sizeof(pair[1]);
+    DeleteCriticalSection(&s.Lock);
+
+    /* The position: retired requests, then the requests in flight up to
+     * the pin's offset. The first in flight carries 100 client bytes and
+     * padding, which plays none; the second starts after it. */
+    fillStream(&s, 22050, 44100, 2, 882);
+    s.ClientDone = 1000;
+    s.DeviceDone = 5000;
+    s.First = PACKETS - 1;
+    s.Count = 2;
+    s.Packet[PACKETS - 1].Bytes = s.Packet[0].Bytes = 3528;
+    s.Packet[PACKETS - 1].ClientBytes = 100;
+    s.Packet[0].ClientBytes = 1764;
+    NAMED("position", renderPosition(&s, 0) == 1000 && renderPosition(&s, 5000) == 1000);
+    NAMED("position", renderPosition(&s, 5100) == 1050 && renderPosition(&s, 5000 + 3000) == 1100);
+    NAMED("position", renderPosition(&s, 5000 + 3528) == 1100 && renderPosition(&s, 5000 + 3528 + 200) == 1200);
+    NAMED("position", renderPosition(&s, 100000) == 2864);
+    DeleteCriticalSection(&s.Lock);
+
+    /* At each quality, 60 headers of one frame at 48,000 to 44,100 Hz, so
+     * that a filter holds many at once: each returns, in order, once its
+     * frame has played, and a drain keeps the quality. */
+    {
+        static WAVEHDR shorts[60];
+        WORD quality;
+        unsigned pass;
+        for (quality = 0; quality <= WK_PCM_BEST; ++quality) {
+            fillStream(&s, 48000, 44100, 1, 16);
+            s.Quality = quality;
+            resetRender(&s);
+            for (pass = 0; pass < 2; ++pass) {
+                ULONG frames = 0;
+                unsigned base = host.callbackCount;
+                s.ClientDone = s.Consumed = 0;
+                for (i = 0; i < 60; ++i) {
+                    memset(&shorts[i], 0, sizeof(shorts[i]));
+                    shorts[i].lpData = (LPSTR)&samples[i];
+                    shorts[i].dwBufferLength = 2;
+                    CHECK(enqueue(&s, &shorts[i]) == MMSYSERR_NOERROR);
+                }
+                for (i = 0; i < 1000 && renderPending(&s); ++i) {
+                    made = fillRender(&s, &k);
+                    frames += made / 2;
+                    s.ClientDone += k.ClientBytes;
+                    retireRender(&s, FALSE);
+                    /* Output frame n lies at source frame n * 160 / 147. */
+                    if (host.callbackCount - base > (frames * 160 + 146) / 147) ok = FALSE;
+                }
+                if (s.Head || s.ClientDone != 120 || host.callbackCount != base + 60 || frames != 56) ok = FALSE;
+                if (s.Rs.Quality != quality) ok = FALSE;
+            }
+            DeleteCriticalSection(&s.Lock);
+        }
+        NAMED("short", ok);
+    }
+    host.callbackCount = 0;
+}
+
+/* A request the driver does not give back after a stop: the ring and its
+ * packets are not used again, and the stream ends with its headers returned.
+ * A pin whose writes are all refused is not set to run. */
+static void ringTest(void)
+{
+    static short samples[64];
+    WAVEHDR header = {0};
+    STREAM s;
+    unsigned i, before;
+    fillStream(&s, 48000, 48000, 1, 32);
+    for (i = 0; i < PACKETS; ++i) {
+        s.Packet[i].Ov.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+        s.Packet[i].Data = GlobalAlloc(GPTR, s.PacketBytes);
+    }
+    s.Wake = CreateEvent(NULL, FALSE, FALSE, NULL);
+    s.Done = CreateEvent(NULL, TRUE, FALSE, NULL);
+    header.lpData = (LPSTR)samples;
+    header.dwBufferLength = sizeof(samples);
+    s.Count = 2;
+    host.stallDrain = TRUE;
+    SetEvent(s.Packet[0].Ov.hEvent);
+    NAMED("stuck", !drain(&s) && s.Count == 1 && s.First == 1 && s.Stuck);
+    host.stallDrain = FALSE;
+    SetEvent(s.Packet[1].Ov.hEvent);
+    s.Stuck = FALSE;
+    NAMED("stuck", drain(&s) && !s.Count);
+    /* A refused request between two accepted ones: the same position at the
+     * same offset before and after the first two retire. */
+    s.First = 0;
+    s.Count = 3;
+    for (i = 0; i < 3; ++i) { s.Packet[i].Bytes = s.Packet[i].ClientBytes = 64; s.Packet[i].Failed = i == 1; }
+    NAMED("refused", renderPosition(&s, 32) == 32 && renderPosition(&s, 96) == 160);
+    s.ClientDone = 128;
+    s.DeviceDone = 64;
+    s.First = 2;
+    s.Count = 1;
+    NAMED("refused", renderPosition(&s, 96) == 160);
+    s.ClientDone = s.DeviceDone = 0;
+    s.First = s.Count = 0;
+    s.Packet[1].Failed = FALSE;
+
+    host.pin = s.Pin = CreateEvent(NULL, FALSE, FALSE, NULL);
+    host.refuseWrites = TRUE;
+    host.ran = FALSE;
+    s.Running = TRUE;
+    CHECK(enqueue(&s, &header) == MMSYSERR_NOERROR);
+    before = host.callbackCount;
+    s.Thread = CreateThread(NULL, 0, worker, &s, 0, NULL);
+    CHECK(waitForCallbacks(before + 1));
+    s.Exit = TRUE;
+    SetEvent(s.Wake);
+    CHECK(WaitForSingleObject(s.Thread, 3000) == WAIT_OBJECT_0);
+    CloseHandle(s.Thread);
+    NAMED("refused", (header.dwFlags & WHDR_DONE) && !host.ran && !s.Head);
+    /* Nor at a restart. */
+    memset(&header, 0, sizeof(header));
+    header.lpData = (LPSTR)samples;
+    header.dwBufferLength = sizeof(samples);
+    s.Running = s.Exit = FALSE;
+    CHECK(enqueue(&s, &header) == MMSYSERR_NOERROR);
+    before = host.callbackCount;
+    s.Thread = CreateThread(NULL, 0, worker, &s, 0, NULL);
+    s.Running = TRUE;
+    command(&s, CMD_RESTART);
+    CHECK(waitForCallbacks(before + 1));
+    s.Exit = TRUE;
+    SetEvent(s.Wake);
+    CHECK(WaitForSingleObject(s.Thread, 3000) == WAIT_OBJECT_0);
+    CloseHandle(s.Thread);
+    NAMED("restart", (header.dwFlags & WHDR_DONE) && !host.ran && !s.Head);
+    host.refuseWrites = FALSE;
+    CloseHandle(s.Pin);
+    host.pin = NULL;
+    for (i = 0; i < PACKETS; ++i) { CloseHandle(s.Packet[i].Ov.hEvent); GlobalFree(s.Packet[i].Data); }
+    CloseHandle(s.Wake);
+    CloseHandle(s.Done);
+    DeleteCriticalSection(&s.Lock);
+}
+
+/* Record 0178, section 4.4: a pin that refuses chosen rates. */
+static ULONG refusedRates[4], triedRates[8];
+static unsigned triedCount;
+static BOOL refuseAll, monoOnly;
+static ULONG pinStatus;
+
+static LONG WINAPI fakeWavePin(PHANDLE pin, ACCESS_MASK access, OBJATTR *object, IOSB *io,
+                               PLARGE_INTEGER alloc, ULONG attrs, ULONG share, ULONG disp, ULONG opts,
+                               PVOID ea, ULONG bytes)
+{
+    struct { KSPIN_CONNECT c; KSDATAFORMAT_WAVE f; } connect;
+    const BYTE *p = (const BYTE *)object->ObjectName->Buffer;
+    unsigned i;
+    (void)access; (void)alloc; (void)attrs; (void)share; (void)disp; (void)opts; (void)ea; (void)bytes;
+    memcpy(&connect, p + sizeof(pinName) - sizeof(WCHAR), sizeof(connect));
+    if (triedCount < 8) triedRates[triedCount++] = connect.f.WaveFormatEx.nSamplesPerSec;
+    io->Status = 0;
+    if (pinStatus) return (LONG)pinStatus;
+    if (monoOnly && (connect.f.WaveFormatEx.nChannels != 1 || connect.f.WaveFormatEx.wBitsPerSample != 16))
+        return (LONG)0xc0000001UL;
+    for (i = 0; i < 4; ++i)
+        if (refuseAll || (refusedRates[i] && refusedRates[i] == connect.f.WaveFormatEx.nSamplesPerSec))
+            return (LONG)0xc0000001UL;               /* STATUS_UNSUCCESSFUL, as WDMHDA's NewStream */
+    *pin = host.pin = CreateEvent(NULL, FALSE, FALSE, NULL);
+    return 0;
+}
+
+static void rateFallbackTests(void)
+{
+    ENDPOINT ep;
+    WAVEFMT client, device;
+    HANDLE filter = NULL, pin;
+    DWORD result;
+    BOOL onMixer;
+    memset(&ep, 0, sizeof(ep));
+    lstrcpy(ep.Path, "\\\\.\\WDMIF0");
+    ep.MinRate = 8000;
+    ep.MaxRate = 48000;
+    ep.MaxChannels = 2;
+    ep.MinBits = ep.MaxBits = 16;
+    ep.Fallbacks = ratesIn(ep.MinRate, ep.MaxRate);
+    ntCreateFile = fakeWavePin;
+
+    makeFormat(&client, 11025, 1, 16);
+    refusedRates[0] = 11025;
+    triedCount = 0;
+    result = MMSYSERR_ALLOCATED;
+    pin = createDevicePin(&ep, &client, &device, &filter, &result, &onMixer);
+    CHECK(pin && filter && device.nSamplesPerSec == 48000 && device.nChannels == 2 &&
+          device.wBitsPerSample == 16 && device.nAvgBytesPerSec == 192000);
+    CHECK(triedCount == 2 && triedRates[0] == 11025 && triedRates[1] == 48000);
+    fakeClose(pin);
+    fakeClose(filter);
+
+    refusedRates[1] = 48000;
+    triedCount = 0;
+    filter = NULL;
+    pin = createDevicePin(&ep, &client, &device, &filter, &result, &onMixer);
+    CHECK(pin && device.nSamplesPerSec == 44100 && triedCount == 3 && triedRates[2] == 44100);
+    fakeClose(pin);
+    fakeClose(filter);
+
+    /* A rate the range leaves out is not tried. */
+    ep.MaxRate = 44100;
+    ep.Fallbacks = ratesIn(ep.MinRate, ep.MaxRate);
+    refusedRates[1] = 0;
+    refusedRates[2] = 44100;
+    triedCount = 0;
+    filter = NULL;
+    pin = createDevicePin(&ep, &client, &device, &filter, &result, &onMixer);
+    CHECK(pin && device.nSamplesPerSec == 22050 && triedCount == 3 && triedRates[1] == 44100);
+    fakeClose(pin);
+    fakeClose(filter);
+    ep.MaxRate = 48000;
+    ep.Fallbacks = ratesIn(ep.MinRate, ep.MaxRate);
+
+    /* One that only another range of the pin has is. */
+    {
+        struct { KSMULTIPLE_ITEM Items; struct { KSDATARANGE_AUDIO R; ULONG Pad; } Range[3]; } list;
+        memset(&list, 0, sizeof(list));
+        list.Items.Size = sizeof(list);
+        list.Items.Count = 3;
+        list.Range[0].R.DataRange.FormatSize = list.Range[1].R.DataRange.FormatSize =
+            list.Range[2].R.DataRange.FormatSize = sizeof(KSDATARANGE_AUDIO);
+        list.Range[0].R.DataRange.MajorFormat = list.Range[1].R.DataRange.MajorFormat = KSDATAFORMAT_TYPE_AUDIO;
+        list.Range[0].R.MinimumSampleFrequency = 8000;
+        list.Range[0].R.MaximumSampleFrequency = 11025;
+        list.Range[1].R.MinimumSampleFrequency = list.Range[1].R.MaximumSampleFrequency = 48000;
+        list.Range[2].R.MaximumSampleFrequency = 96000;      /* no audio range */
+        ep.Fallbacks = ratesInRanges((const BYTE *)&list, sizeof(list));
+        CHECK(ep.Fallbacks == 1);
+        ep.MaxRate = 11025;
+        refusedRates[2] = 0;
+        triedCount = 0;
+        filter = NULL;
+        pin = createDevicePin(&ep, &client, &device, &filter, &result, &onMixer);
+        CHECK(pin && device.nSamplesPerSec == 48000 && triedCount == 2);
+        fakeClose(pin);
+        fakeClose(filter);
+        /* A rate between two ranges is in neither. */
+        list.Range[0].R.MaximumSampleFrequency = 22050;
+        list.Range[1].R.MinimumSampleFrequency = list.Range[1].R.MaximumSampleFrequency = 96000;
+        CHECK(ratesInRanges((const BYTE *)&list, sizeof(list)) == 4);
+        /* A list cut short gives the ranges it holds whole. */
+        list.Range[1].R.MinimumSampleFrequency = 8000;
+        CHECK(ratesInRanges((const BYTE *)&list, sizeof(list)) == 7);
+        list.Items.Size -= 2 * sizeof(list.Range[0]) - 8;
+        CHECK(ratesInRanges((const BYTE *)&list, sizeof(list)) == 4);
+        ep.MaxRate = 48000;
+        ep.Fallbacks = ratesIn(ep.MinRate, ep.MaxRate);
+    }
+
+    /* Nor one below the range. */
+    ep.MinRate = 24000;
+    ep.Fallbacks = ratesIn(ep.MinRate, ep.MaxRate);
+    memset(refusedRates, 0, sizeof(refusedRates));
+    refusedRates[0] = 24000;
+    refusedRates[1] = 48000;
+    refusedRates[2] = 44100;
+    triedCount = 0;
+    filter = NULL;
+    result = MMSYSERR_ALLOCATED;
+    pin = createDevicePin(&ep, &client, &device, &filter, &result, &onMixer);
+    CHECK(!pin && triedCount == 3 && triedRates[0] == 24000 && device.nSamplesPerSec == 24000);
+    ep.MinRate = 8000;
+    ep.Fallbacks = ratesIn(ep.MinRate, ep.MaxRate);
+    memset(refusedRates, 0, sizeof(refusedRates));
+    refusedRates[0] = 11025;
+
+    refuseAll = TRUE;
+    triedCount = 0;
+    filter = NULL;
+    result = MMSYSERR_ALLOCATED;
+    pin = createDevicePin(&ep, &client, &device, &filter, &result, &onMixer);
+    CHECK(!pin && !filter && result == MMSYSERR_ALLOCATED && device.nSamplesPerSec == 11025 && triedCount == 4);
+    refuseAll = FALSE;
+
+    /* A mono-only pin at a rate the driver takes, after stereo. */
+    monoOnly = TRUE;
+    ep.MaxChannels = 1;
+    triedCount = 0;
+    filter = NULL;
+    result = MMSYSERR_ALLOCATED;
+    pin = createDevicePin(&ep, &client, &device, &filter, &result, &onMixer);
+    CHECK(pin && device.nSamplesPerSec == 48000 && device.nChannels == 1 && device.wBitsPerSample == 16 &&
+          triedCount == 4 && triedRates[1] == 11025 && triedRates[2] == 48000 && triedRates[3] == 48000);
+    fakeClose(pin);
+    fakeClose(filter);
+    /* Every creation refused: the first format stands. */
+    refuseAll = TRUE;
+    triedCount = 0;
+    filter = NULL;
+    pin = createDevicePin(&ep, &client, &device, &filter, &result, &onMixer);
+    CHECK(!pin && triedCount == 8 && device.nSamplesPerSec == 11025 && device.nChannels == 1);
+    refuseAll = monoOnly = FALSE;
+    ep.MaxChannels = 2;
+
+    /* A pin creation that finds the device gone is not repeated. */
+    {
+        static const ULONG gone[] = { 0xc000009dUL, 0xc00002b6UL, 0xc000000eUL, 0xc0000056UL };
+        unsigned k;
+        for (k = 0; k < sizeof(gone) / sizeof(gone[0]); ++k) {
+            pinStatus = gone[k];
+            triedCount = 0;
+            filter = NULL;
+            result = MMSYSERR_ALLOCATED;
+            pin = createDevicePin(&ep, &client, &device, &filter, &result, &onMixer);
+            CHECK(!pin && !filter && result == MMSYSERR_NOTENABLED && triedCount == 1);
+        }
+        pinStatus = 0;
+    }
+
+    /* A removed filter is not tried again at other rates. */
+    lstrcpy(ep.Path, "\\\\.\\WDMIF4");
+    filterOpens = triedCount = 0;
+    filter = NULL;
+    result = MMSYSERR_ALLOCATED;
+    pin = createDevicePin(&ep, &client, &device, &filter, &result, &onMixer);
+    CHECK(!pin && result == MMSYSERR_NOTENABLED && filterOpens == 1 && !triedCount);
+    lstrcpy(ep.Path, "\\\\.\\WDMIF0");
+    /* Nor one that does not open, as while its deletion is pending. */
+    filterError = ERROR_ACCESS_DENIED;
+    filterOpens = triedCount = 0;
+    result = MMSYSERR_ALLOCATED;
+    pin = createDevicePin(&ep, &client, &device, &filter, &result, &onMixer);
+    CHECK(!pin && !filter && result == MMSYSERR_ALLOCATED && filterOpens == 1 && !triedCount);
+    filterError = 0;
+
+    /* A rate the driver takes is opened as asked, and the converter steps
+     * from the client's rate to the one created. */
+    memset(refusedRates, 0, sizeof(refusedRates));
+    makeFormat(&client, 22050, 2, 16);
+    triedCount = 0;
+    filter = NULL;
+    pin = createDevicePin(&ep, &client, &device, &filter, &result, &onMixer);
+    CHECK(pin && device.nSamplesPerSec == 22050 && triedCount == 1);
+    fakeClose(pin);
+    fakeClose(filter);
+    {
+        RESAMPLER rs;
+        BYTE in[4 * 100], out[4 * 1000];
+        WK_PCM_U32 used = sizeof(in), made;
+        WAVEFMT from, to;
+        makeFormat(&from, 11025, 2, 16);
+        makeFormat(&to, 48000, 2, 16);
+        memset(in, 0x11, sizeof(in));
+        WkPcmReset(&rs, 11025, 48000);
+        made = WkPcmConvert(&rs, in, &used, &from, out, sizeof(out), &to, 0xffffffffUL);
+        CHECK(used == sizeof(in) && made >= 4 * 430 && made <= 4 * 437);
+    }
+}
+
 static void transportTests(void)
 {
     MIDI_OPEN open = {0};
@@ -798,7 +1391,7 @@ static void transportTests(void)
     host.callbacks = CreateEvent(NULL, FALSE, FALSE, NULL);
     host.releaseStop = CreateEvent(NULL, FALSE, FALSE, NULL);
     host.waitingRead = CreateEvent(NULL, TRUE, FALSE, NULL);
-    LibMain(NULL, DLL_PROCESS_ATTACH, NULL);
+    LibMain(GetModuleHandle(NULL), DLL_PROCESS_ATTACH, NULL);
     driverCallback = fakeCallback;
     ntCreateFile = fakePin;
     CHECK(DriverProc(0, NULL, DRV_LOAD_, 0, 0) == 1);
@@ -931,11 +1524,29 @@ static void byteTests(void)
     CHECK(notes.On[3][8] == 0);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    if (argc == 2 && !strcmp(argv[1], "fill")) {
+        callbackModel(TRUE);
+        fillTests();
+        orderTest();
+        ringTest();
+        printf("%s: %u checks, %u failed\n", failures ? "FAIL" : "PASS", checks, failures);
+        return failures != 0;
+    }
+#endif
+    (void)argc;
+    (void)argv;
     byteTests();
 #ifdef _WIN32
+    callbackModel(TRUE);
+    fillTests();
+    orderTest();
+    ringTest();
+    callbackModel(FALSE);
     transportTests();
+    rateFallbackTests();
 #endif
     printf("%s: %u checks, %u failed\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures != 0;

@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ucontext.h>
+#include <malloc.h>
 #include "vxd_host.h"
 
 ULONG WkPlat31WdmLevel(VOID) { return WK_WDM_IMPLEMENTED; }
@@ -75,13 +76,24 @@ VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; if (!c) return; free(c->stack
 VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
 
 static int poolFailAt;                  /* the allocation of this number from now fails */
-PVOID WkPoolAllocate(SIZE_T n) { if (poolFailAt && !--poolFailAt) return NULL; ++blocksOut; return calloc(1, n); }
+static void (*onPool)(void);            /* called once, in place of whatever may run there */
+static int poison;                      /* what is freed is overwritten, and its memory not used again */
+PVOID WkPoolAllocate(SIZE_T n)
+{
+    void (*hook)(void) = onPool;
+    onPool = NULL;
+    if (hook) hook();
+    if (poolFailAt && !--poolFailAt) return NULL;
+    ++blocksOut;
+    return calloc(1, n);
+}
 VOID WkPoolFree(PVOID p)
 {
     if (!p) return;
     if (p == watchedBuffer && ++bufferFrees > 1) return;
     --blocksOut;
     if (p == quarantineIrp) quarantineIrp->AllocationFlags = 0xff;
+    else if (poison) memset(p, 0xdd, malloc_usable_size(p));
     else free(p);
 }
 
@@ -821,6 +833,143 @@ static void testDeferredDelete(void)
     CHECK(deferredRemovals == 1 && blocksOut == before);
 }
 
+/* What a power request holds from its admission to its completion, and what
+ * is admitted (design record 0185, section 1.4). */
+typedef NTSTATUS (NTAPI *PW_REQUEST)(PDEVICE_OBJECT, UCHAR, POWER_STATE, PREQUEST_POWER_COMPLETE, PVOID, PIRP *);
+typedef VOID (NTAPI *PW_DETACH)(PDEVICE_OBJECT);
+static PDRIVER_OBJECT pwDriver;
+static PDEVICE_OBJECT pwLower, pwUpper, pwSeen, pwTold;
+static int pwDispatched, pwForwarded, pwCompleted;
+static BOOLEAN pwRemoved;               /* the upper driver's remove lock, taken by its removal */
+static NTSTATUS pwStatus;
+
+static BOOLEAN pwWhole(PDEVICE_OBJECT d) { return (BOOLEAN)(WkIoExtra(d) != NULL && d->Type == IO_TYPE_DEVICE && d->DriverObject == pwDriver); }
+static NTSTATUS NTAPI pwDispatch(PDEVICE_OBJECT device, PIRP irp)
+{
+    CHECK(pwWhole(device));
+    ++pwDispatched;
+    pwSeen = device;
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    if (device == pwUpper && pwRemoved) irp->IoStatus.Status = STATUS_DELETE_PENDING;
+    else if (device == pwUpper) {
+        /* The top forwards to the device below it. */
+        ++pwForwarded;
+        CHECK(pwWhole(pwLower));
+        IoSkipCurrentIrpStackLocation(irp);
+        return WvIofCallDriver(pwLower, irp);
+    }
+    WvIofCompleteRequest(irp, 0);
+    return STATUS_SUCCESS;
+}
+static VOID NTAPI pwDone(PDEVICE_OBJECT device, UCHAR minor, POWER_STATE state, PVOID context, PIO_STATUS_BLOCK status)
+{
+    CHECK(pwWhole(device) && minor == IRP_MN_SET_POWER && state.DeviceState == PowerDeviceD3 && !context);
+    pwTold = device;
+    pwStatus = status->Status;
+    ++pwCompleted;
+}
+static void pwStack(void)
+{
+    pwDispatched = pwForwarded = pwCompleted = 0;
+    pwRemoved = FALSE;
+    pwSeen = pwTold = NULL;
+    CHECK(WvIoCreateDevice(pwDriver, 0, NULL, 0x22, 0, FALSE, &pwLower) == STATUS_SUCCESS);
+    CHECK(WvIoCreateDevice(pwDriver, 0, NULL, 0x22, 0, FALSE, &pwUpper) == STATUS_SUCCESS);
+    CHECK(WvIoAttachDeviceToDeviceStack(pwUpper, pwLower) == pwLower);
+}
+static void pwUpperGoes(void)
+{
+    pwRemoved = TRUE;
+    ((PW_DETACH)find("IoDetachDevice"))(pwLower);
+    WvIoDeleteDevice(pwUpper);
+}
+static void testPowerRequests(void)
+{
+    PW_REQUEST request = (PW_REQUEST)find("PoRequestPowerIrp");
+    PW_DETACH detach = (PW_DETACH)find("IoDetachDevice");
+    POWER_STATE d3;
+    long before;
+    int i;
+    d3.DeviceState = PowerDeviceD3;
+    pwDriver = WkIoCreateDriver((PCWSTR)u"\\Driver\\Power");
+    for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) pwDriver->MajorFunction[i] = pwDispatch;
+    before = blocksOut;
+    poison = 1;
+
+    /* The whole path: the top, which forwards, and the requester told. */
+    pwStack();
+    CHECK(request(pwLower, IRP_MN_SET_POWER, d3, pwDone, NULL, NULL) == STATUS_PENDING && !pwDispatched);
+    WkSchedPass();
+    CHECK(pwDispatched == 2 && pwForwarded == 1 && pwCompleted == 1 && pwTold == pwLower && pwStatus == STATUS_SUCCESS);
+
+    /* The upper detaches and the device given is deleted after the request
+     * was admitted; the top stays. Its driver, its remove lock taken, does
+     * not forward, and the requester is given the device still whole. */
+    CHECK(request(pwLower, IRP_MN_SET_POWER, d3, pwDone, NULL, NULL) == STATUS_PENDING);
+    pwRemoved = TRUE;
+    detach(pwLower);
+    WvIoDeleteDevice(pwLower);
+    WkSchedPass();
+    CHECK(pwSeen == pwUpper && pwForwarded == 1 && pwCompleted == 2 && pwTold == pwLower && pwStatus == STATUS_DELETE_PENDING);
+    CHECK(!pwWhole(pwLower));
+    WvIoDeleteDevice(pwUpper);
+    CHECK(!pwWhole(pwUpper) && blocksOut == before);
+
+    /* The top deleted too: the call is on the live object, which goes after. */
+    pwStack();
+    CHECK(request(pwLower, IRP_MN_SET_POWER, d3, pwDone, NULL, NULL) == STATUS_PENDING);
+    pwUpperGoes();
+    CHECK(pwWhole(pwUpper));
+    WkSchedPass();
+    CHECK(pwSeen == pwUpper && !pwForwarded && pwCompleted == 1 && !pwWhole(pwUpper));
+    WvIoDeleteDevice(pwLower);
+    CHECK(blocksOut == before);
+
+    /* The top goes while the request's memory is being had. */
+    pwStack();
+    onPool = pwUpperGoes;
+    CHECK(request(pwLower, IRP_MN_SET_POWER, d3, pwDone, NULL, NULL) == STATUS_PENDING);
+    CHECK(pwWhole(pwUpper));
+    WkSchedPass();
+    CHECK(pwCompleted == 1 && pwStatus == STATUS_DELETE_PENDING && !pwWhole(pwUpper));
+    WvIoDeleteDevice(pwLower);
+    CHECK(blocksOut == before);
+
+    /* No memory: both references are given back. */
+    pwStack();
+    for (i = 1; i <= 2; ++i) {
+        long now = blocksOut;
+        poolFailAt = i;
+        CHECK(request(pwLower, IRP_MN_SET_POWER, d3, pwDone, NULL, NULL) == STATUS_INSUFFICIENT_RESOURCES);
+        CHECK(!poolFailAt && blocksOut == now);
+    }
+
+    /* Not admitted: the device given, one on the way, and the top. */
+    WkObjectReference(pwUpper);
+    WkObjectReference(pwLower);
+    WkIoExtra(pwUpper)->Deleted = TRUE;
+    CHECK(request(pwLower, IRP_MN_SET_POWER, d3, pwDone, NULL, NULL) == STATUS_DELETE_PENDING);
+    CHECK(request(pwUpper, IRP_MN_SET_POWER, d3, pwDone, NULL, NULL) == STATUS_DELETE_PENDING);
+    WkIoExtra(pwUpper)->Deleted = FALSE;
+    WkIoExtra(pwLower)->Deleted = TRUE;
+    CHECK(request(pwLower, IRP_MN_SET_POWER, d3, pwDone, NULL, NULL) == STATUS_DELETE_PENDING);
+    CHECK(request(pwUpper, IRP_MN_SET_POWER, d3, pwDone, NULL, NULL) == STATUS_PENDING);
+    WkIoExtra(pwLower)->Deleted = FALSE;
+    WkSchedPass();
+    CHECK(pwDispatched == 2 && pwCompleted == 1 && pwTold == pwUpper);
+    WkObjectDereference(pwUpper);
+    WkObjectDereference(pwLower);
+    pwUpperGoes();
+    WvIoDeleteDevice(pwLower);
+    CHECK(!pwWhole(pwUpper) && !pwWhole(pwLower) && blocksOut == before);
+    poison = 0;
+    {
+        ULONG busy = 1;
+        ((VOID (NTAPI *)(PULONG))find("PoSetDeviceBusy"))(&busy);
+        CHECK(!busy);
+    }
+}
+
 int main(void)
 {
     WCHAR b1[64], b2[64], b3[64], b4[64];
@@ -838,6 +987,7 @@ int main(void)
     CHECK(!WkSchedInitialize() && poolFailAt == 0 && blocksOut == 0);
     if (!WkSchedInitialize()) return 1;
     WkSchedPass();
+    testPowerRequests();
     baseline = blocksOut;
     testDeferredDelete();
     {

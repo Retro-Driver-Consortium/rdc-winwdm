@@ -441,21 +441,9 @@ static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, c
 
 #define WK_KMDF_LOADER "wdfldr.sys"
 #define WK_KMDF_LIBRARY "wdf01000.sys"
-#define WK_KMDF_SERVICE "System\\CurrentControlSet\\Services\\Wdf01000"
 /* The own pair's library service (record 0101, section 7, item 1; record
  * 0123): its image is the active build's WDF01000.SYS, never an ImagePath. */
 #define WK_KMDF_OWN_SERVICE "System\\CurrentControlSet\\Services\\WkWdf01000"
-
-static __inline int WkLibKmdfFolder(char *out, const char *kit)
-{
-    unsigned long used;
-    int drive;
-    if (!kit || !kit[0]) return 0;
-    drive = WkLibLower((unsigned char)kit[0]);
-    if (drive < 'a' || drive > 'z' || kit[1] != ':' || kit[2] != '\\') return 0;
-    used = WkLibSystemFolder(out, WK_LIB_PATH_CHARS, kit, "WKWDF\\");
-    return used && used + sizeof(WK_KMDF_LIBRARY) <= WK_LIB_PATH_CHARS;
-}
 
 static __inline int WkLibPrefix(const char **text, const char *prefix)
 {
@@ -475,22 +463,16 @@ static __inline WK_LIBRARY *WkLibKmdfImage(WK_LIBRARY **list, const char *name, 
     return WkLibLoadMode(list, name, folders, depth, mayLoad, calls, context, 1);
 }
 
-typedef long (*WK_KMDF_IMAGE_PATH)(void *context, char *path, unsigned long capacity);
-
 /* The service key can be absolute NT form or relative to HKLM. The actual
- * file read is always the kit's fixed DOS path, never a path from the key.
- * One route per boot (record 0101, question 787): on the own route only the
- * kit's WkWdf01000 is served and no ImagePath is read; on Microsoft's route
- * only Wdf01000 (record 0123). */
-static __inline long WkLibKmdfService(WK_LIBRARY **list, int enabled, int own, const char *service, const char *folder,
-    int mayLoad, int unload, WK_KMDF_IMAGE_PATH imagePath, const WK_LIB_CALLS *calls, void *context)
+ * file read is always the active build's fixed DOS path, never a path from
+ * the key: only the kit's WkWdf01000 is served and no ImagePath is read
+ * (record 0101, question 787; record 0180, section 3.2). */
+static __inline long WkLibKmdfService(WK_LIBRARY **list, int enabled, const char *service, const char *folder,
+    int mayLoad, int unload, const WK_LIB_CALLS *calls, void *context)
 {
-    char path[WK_LIB_PATH_CHARS];
-    const char *p;
     WK_LIBRARY *library;
-    long status;
     if (service) (void)WkLibPrefix(&service, "\\Registry\\Machine\\");
-    if (!enabled || !service || !WkLibSameName(service, own ? WK_KMDF_OWN_SERVICE : WK_KMDF_SERVICE))
+    if (!enabled || !service || !WkLibSameName(service, WK_KMDF_OWN_SERVICE))
         return (long)0xC00000BBUL; /* STATUS_NOT_SUPPORTED */
     library = WkLibFind(*list, WK_KMDF_LIBRARY);
     /* The loader has no rundown for resident driver objects and callbacks. */
@@ -501,18 +483,6 @@ static __inline long WkLibKmdfService(WK_LIBRARY **list, int enabled, int own, c
     if (unload) return (long)0xC0000034UL; /* STATUS_OBJECT_NAME_NOT_FOUND */
     if (!mayLoad || !folder || !folder[0]) return (long)0xC00000BBUL;
     if (library) return library->Status;
-    if (own) {
-        library = WkLibKmdfImage(list, WK_KMDF_LIBRARY, folder, 0, mayLoad, calls, context);
-        if (library) return 0;
-        library = WkLibFind(*list, WK_KMDF_LIBRARY);
-        return library ? library->Status : (long)0xC000009AUL; /* STATUS_INSUFFICIENT_RESOURCES */
-    }
-    status = imagePath(context, path, sizeof(path));
-    if (WK_LIB_FAILED(status)) return status;
-    p = path;
-    (void)WkLibPrefix(&p, "\\??\\");
-    if (!WkLibPrefix(&p, folder) || !WkLibSameName(p, WK_KMDF_LIBRARY))
-        return (long)0xC00000BBUL;
     library = WkLibKmdfImage(list, WK_KMDF_LIBRARY, folder, 0, mayLoad, calls, context);
     if (library) return 0;
     library = WkLibFind(*list, WK_KMDF_LIBRARY);

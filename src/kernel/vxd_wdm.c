@@ -371,6 +371,54 @@ static NTSTATUS NTAPI ioInitializeTimer(PDEVICE_OBJECT device, IO_TIMER_CALL rou
     return t ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 
+#ifdef WK_PO_IDLE
+/* ------------------------------------------------------------------ */
+/* Idle detection's thread and clock (wdmpower.c)                      */
+/* ------------------------------------------------------------------ */
+
+static KEVENT idleWake;
+
+/* One processor: an increment with interrupts masked is whole. */
+ULONG WkSvcIncrement(volatile ULONG *cell)
+{
+    ULONG token = WkPlatDisable();
+    ULONG value = *cell + 1;
+    *cell = value;
+    WkPlatRestore(token);
+    return value;
+}
+
+VOID WkSvcIdleWake(VOID) { WvKeSetEvent(&idleWake, 0, FALSE); }
+
+VOID WkSvcIdleWait(ULONG milliseconds)
+{
+    LARGE_INTEGER due;
+    due.QuadPart = -(LONGLONG)milliseconds * 10000;
+    WvKeWaitForSingleObject(&idleWake, Executive, KernelMode, FALSE,
+        milliseconds == WK_IDLE_FOREVER ? NULL : &due);
+}
+
+ULONG WkSvcIdleClock(VOID) { return WkPlatMilliseconds(); }
+
+static VOID NTAPI idleThread(PVOID context)
+{
+    (void)context;
+    WkPoIdleRun();
+}
+
+/* With stage 2's other threads; the shutdown's beginning ends it
+ * (WkPoIdleClose), and nothing waits for that. */
+VOID WkSvcIdleStart(VOID)
+{
+    WvKeInitializeEvent(&idleWake, SynchronizationEvent, FALSE);
+    WkPoIdleOpen();
+    if (!NT_SUCCESS(WkSchedCreateThread(idleThread, NULL, NULL))) {
+        WkPoIdleClose();
+        WkPlatDebug("WINWDM: no thread for idle detection\r\n");
+    }
+}
+#endif
+
 /* ------------------------------------------------------------------ */
 /* Share access                                                        */
 /* ------------------------------------------------------------------ */
@@ -867,6 +915,19 @@ static PMDL NTAPI mmCreateMdl(PMDL mdl, PVOID base, SIZE_T length)
     return mdl;
 }
 
+/* The own framework's secure device create asks for this by name: there is no
+ * object security here to set on the device it made (as in wkw120kmdf.c). */
+static BOOLEAN NTAPI kmdfHasNoObjectSecurity(VOID)
+{
+    return TRUE;
+}
+
+static BOOLEAN sameText(const char *a, const char *b)
+{
+    while (*a && *a == *b) ++a, ++b;
+    return *a == *b;
+}
+
 static PVOID NTAPI mmGetSystemRoutineAddress(PUNICODE_STRING name)
 {
     char text[64];
@@ -879,6 +940,7 @@ static PVOID NTAPI mmGetSystemRoutineAddress(PUNICODE_STRING name)
             if (!name->Buffer[i]) return NULL;
     }
     if (!WkUnicodeToAnsi(name, text, sizeof(text))) return NULL;
+    if (sameText(text, "WkKmdfHasNoObjectSecurity")) return (PVOID)kmdfHasNoObjectSecurity;
     address = service(text);
     return address ? address : WkLoaderLookup("hal.dll", text);
 }
@@ -907,17 +969,39 @@ static NTSTATUS NTAPI ioAttachDevice(PDEVICE_OBJECT source, PUNICODE_STRING targ
 /* ------------------------------------------------------------------ */
 
 /* A view is at a system address, for ring-0 code: no program of Windows 95
- * is given one. The VMM maps physical memory and cannot unmap it, so a view
- * let go keeps its address for the next view of the same range. */
+ * is given one. The VMM maps physical memory and cannot unmap it
+ * (_MapPhysToLinear), so each mapping made is kept, and serves a later view
+ * whose range it contains, one open view at a time. Two open views can still
+ * share addresses, since the VMM may give a range that it has mapped already
+ * its address again (design record 0185, section 5.3). The list changes with
+ * interrupts masked, and no service of the VMM is called then. */
 #define VIEW_UNIT 0x10000UL            /* NT's allocation granularity */
-typedef struct _WK_VIEW {
-    struct _WK_VIEW *Next;
+typedef struct _WK_MAPPING {
+    struct _WK_MAPPING *Next;
     ULONG Physical, Bytes;
     PUCHAR Base;
-    BOOLEAN Open;
-} WK_VIEW;
-static WK_VIEW *views;
+    ULONG ViewAt, ViewBytes;           /* the open view, from Base; ViewBytes 0: none */
+} WK_MAPPING;
+static WK_MAPPING *mappings;
 static PVOID physicalMemory;           /* the section object, while one is open */
+
+/* The smallest mapping with no open view that contains the range, taken for
+ * a view of it; NULL when there is none. */
+static WK_MAPPING *takeMapping(ULONG physical, ULONG bytes)
+{
+    ULONG token = WkPlatDisable();
+    WK_MAPPING *mapping, *best = NULL;
+    for (mapping = mappings; mapping; mapping = mapping->Next)
+        if (!mapping->ViewBytes && physical >= mapping->Physical && bytes <= mapping->Bytes &&
+            physical - mapping->Physical <= mapping->Bytes - bytes && (!best || mapping->Bytes < best->Bytes))
+            best = mapping;
+    if (best) {
+        best->ViewAt = physical - best->Physical;
+        best->ViewBytes = bytes;
+    }
+    WkPlatRestore(token);
+    return best;
+}
 
 static VOID removeSection(PVOID body) { if (physicalMemory == body) physicalMemory = NULL; }
 
@@ -949,8 +1033,8 @@ static NTSTATUS NTAPI zwMapViewOfSection(HANDLE section, HANDLE process, PVOID *
     PLARGE_INTEGER offset, PSIZE_T size, SECTION_INHERIT inherit, ULONG type, ULONG protect)
 {
     ULONG_PTR object;
-    ULONG physical = 0, below, bytes;
-    WK_VIEW *view;
+    ULONG physical = 0, below, bytes, token;
+    WK_MAPPING *mapping;
     (void)commit; (void)inherit; (void)type; (void)protect;
     if (!WkHandleLookup(section, WK_HANDLE_OBJECT, &object)) return STATUS_INVALID_HANDLE;
     if (!object || (PVOID)object != physicalMemory) return STATUS_OBJECT_TYPE_MISMATCH;
@@ -971,23 +1055,25 @@ static NTSTATUS NTAPI zwMapViewOfSection(HANDLE section, HANDLE process, PVOID *
     if (!*size || *size > 0x7fffffffUL) return STATUS_INVALID_VIEW_SIZE;
     bytes = (ULONG)((*size + below + 4095) & ~(SIZE_T)4095);
     if (bytes > (ULONGLONG)WK_U64C(0x100000000) - physical) return STATUS_INVALID_VIEW_SIZE;
-    for (view = views; view; view = view->Next)
-        if (!view->Open && view->Physical == physical && view->Bytes == bytes) break;
-    if (!view) {
-        view = WkPoolAllocate(sizeof(*view));
-        if (!view) return STATUS_INSUFFICIENT_RESOURCES;
-        view->Base = WkPlatMapPhysical(physical, bytes);
-        if (!view->Base) {
-            WkPoolFree(view);
+    mapping = takeMapping(physical, bytes);
+    if (!mapping) {
+        mapping = WkPoolAllocate(sizeof(*mapping));
+        if (!mapping) return STATUS_INSUFFICIENT_RESOURCES;
+        mapping->Base = WkPlatMapPhysical(physical, bytes);
+        if (!mapping->Base) {
+            WkPoolFree(mapping);
             return STATUS_NO_MEMORY;
         }
-        view->Physical = physical;
-        view->Bytes = bytes;
-        view->Next = views;
-        views = view;
+        mapping->Physical = physical;
+        mapping->Bytes = bytes;
+        mapping->ViewAt = 0;
+        mapping->ViewBytes = bytes;    /* in use as it is linked */
+        token = WkPlatDisable();
+        mapping->Next = mappings;
+        mappings = mapping;
+        WkPlatRestore(token);
     }
-    view->Open = TRUE;
-    *base = view->Base;
+    *base = mapping->Base + mapping->ViewAt;
     *size = bytes;
     if (offset) offset->QuadPart = physical;
     return STATUS_SUCCESS;
@@ -995,14 +1081,27 @@ static NTSTATUS NTAPI zwMapViewOfSection(HANDLE section, HANDLE process, PVOID *
 
 static NTSTATUS NTAPI zwUnmapViewOfSection(HANDLE process, PVOID address)
 {
-    WK_VIEW *view;
+    WK_MAPPING *mapping, *found = NULL;
+    ULONG_PTR into, at = 0;            /* the address in a view, and in the one found */
+    ULONG token;
     if (process != (HANDLE)(LONG_PTR)-1) return STATUS_INVALID_HANDLE;
-    for (view = views; view; view = view->Next)
-        if (view->Open && (PUCHAR)address >= view->Base && (ULONG_PTR)((PUCHAR)address - view->Base) < view->Bytes) {
-            view->Open = FALSE;
-            return STATUS_SUCCESS;
+    token = WkPlatDisable();
+    /* The view's own extent, not the rest of a larger mapping behind it. Of
+     * several open ones there, first one that begins at the address, so that
+     * views let go by their bases are each found in any order; then the
+     * smallest, so that the ones left hold the most addresses. */
+    for (mapping = mappings; mapping; mapping = mapping->Next) {
+        if (!mapping->ViewBytes || (PUCHAR)address < mapping->Base + mapping->ViewAt) continue;
+        into = (ULONG_PTR)((PUCHAR)address - (mapping->Base + mapping->ViewAt));
+        if (into >= mapping->ViewBytes) continue;
+        if (!found || (!into && at) || (!into == !at && mapping->ViewBytes < found->ViewBytes)) {
+            found = mapping;
+            at = into;
         }
-    return STATUS_NOT_MAPPED_VIEW;
+    }
+    if (found) found->ViewBytes = 0;
+    WkPlatRestore(token);
+    return found ? STATUS_SUCCESS : STATUS_NOT_MAPPED_VIEW;
 }
 
 static BOOLEAN debuggerNotPresent = TRUE, multiByte = FALSE;

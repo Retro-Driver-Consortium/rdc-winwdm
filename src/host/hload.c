@@ -72,18 +72,66 @@ static PVOID NTAPI hostedSystemRoutine(PUNICODE_STRING name)
 }
 
 /* NT 3.1 refuses a level-zero mutex wait. The own loader drops gLock
- * before calls that can re-enter it (record 0101, section 9). */
+ * before calls that can re-enter it (record 0101, section 9). A kernel
+ * mutex also disables normal kernel APCs while it is held; the event gets
+ * that from the critical region the host verified for this kernel
+ * (hio120.c), entered before a wait on a recorded event and left on its
+ * release or a failed wait (record 0101, amendment for NT 3.1 to 3.51,
+ * "NT 3.1's mutex"). The loader initialises one mutex (gLock); the table
+ * leaves room and a full one fails the loader's initialisation. */
 typedef char WH_LOADER_EVENT_FITS[(sizeof(KEVENT) <= sizeof(KMUTEX)) ? 1 : -1];
+typedef VOID (NTAPI *WH_LOADER_REGION)(VOID);
+#define WH_LOADER_MUTEXES 4
+static PVOID loaderMutexes[WH_LOADER_MUTEXES];
+static ULONG loaderMutexCount;
+static BOOLEAN loaderMutexOverflow;
+static WH_LOADER_REGION loaderEnter, loaderLeave;
 
+static BOOLEAN loaderMutexRecorded(PVOID object)
+{
+    ULONG i;
+    for (i = 0; i < loaderMutexCount; ++i)
+        if (loaderMutexes[i] == object) return TRUE;
+    return FALSE;
+}
+
+/* DllInitialize runs before the loader's exports are published, so no
+ * wait reads the table while it grows. */
 static VOID NTAPI kmdfLoaderInitializeMutex(PRKMUTEX mutex, ULONG level)
 {
     (void)level;
     KeInitializeEvent((PKEVENT)mutex, SynchronizationEvent, TRUE);
+    if (loaderMutexRecorded(mutex)) return;
+    if (loaderMutexCount < WH_LOADER_MUTEXES) {
+        loaderMutexes[loaderMutexCount++] = mutex;
+    } else if (!loaderMutexOverflow) {
+        loaderMutexOverflow = TRUE;
+        WhLog("host: WDFLDR.SYS: more than %u loader mutexes; its initialisation fails\n",
+              (ULONG)WH_LOADER_MUTEXES);
+    }
 }
 
+static NTSTATUS NTAPI kmdfLoaderWaitForSingleObject(PVOID object, KWAIT_REASON reason,
+    KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout)
+{
+    NTSTATUS status;
+    BOOLEAN recorded = loaderMutexRecorded(object);
+    if (recorded) loaderEnter();
+    status = KeWaitForSingleObject(object, reason, mode, alertable, timeout);
+    if (recorded && status != STATUS_SUCCESS) loaderLeave();
+    return status;
+}
+
+/* The event is set without the Wait form: that form returns at
+ * DISPATCH_LEVEL with the dispatcher held, where the region cannot be
+ * left. A caller's next wait is then an ordinary one. */
 static LONG NTAPI kmdfLoaderReleaseMutex(PRKMUTEX mutex, BOOLEAN wait)
 {
-    return KeSetEvent((PKEVENT)mutex, IO_NO_INCREMENT, wait);
+    LONG previous;
+    (void)wait;
+    previous = KeSetEvent((PKEVENT)mutex, IO_NO_INCREMENT, FALSE);
+    if (loaderMutexRecorded(mutex)) loaderLeave();
+    return previous;
 }
 
 /* The verified KMDF library's MmGetSystemRoutineAddress (record 0086,
@@ -91,12 +139,21 @@ static LONG NTAPI kmdfLoaderReleaseMutex(PRKMUTEX mutex, BOOLEAN wait)
  * and calls it with no NULL check (globals.cpp, FxLibraryGlobalsCommission),
  * as every Windows it was written for exports it. NT 3.1 to 4.0 do not, and
  * below 6.00 the lookup answers NULL, so the library alone gets the host's
- * version provider by lookup at every level. Every other name as for any
- * hosted image. */
+ * version provider by lookup at every level. KeSetTargetProcessorDpc, which
+ * the framework also looks up, is answered by kmdfTargetDpcRoutine on NT
+ * 3.1 to 4.0 (record 0101, amendment for NT 3.1 to 3.51, "Processors").
+ * Every other name as for any hosted image. */
+static PVOID kmdfTargetDpcRoutine(void);
 static PVOID NTAPI kmdfLibrarySystemRoutine(PUNICODE_STRING name)
 {
     static const WCHAR rtlGetVersion[] = L"RtlGetVersion";
-    PVOID address = hostedSystemRoutine(name);
+    static const WCHAR targetDpc[] = L"KeSetTargetProcessorDpc";
+    PVOID address;
+    if (WhNtVersion < 0x0500 && name && name->Buffer &&
+        name->Length == sizeof(targetDpc) - sizeof(WCHAR) &&
+        RtlCompareMemory(name->Buffer, targetDpc, name->Length) == name->Length)
+        return kmdfTargetDpcRoutine();
+    address = hostedSystemRoutine(name);
     if (!address && WhNtVersion < 0x0500 && name && name->Buffer &&
         name->Length == sizeof(rtlGetVersion) - sizeof(WCHAR) &&
         RtlCompareMemory(name->Buffer, rtlGetVersion, name->Length) == name->Length)
@@ -132,6 +189,42 @@ static int sameDataImport(const char *a, const char *b)
 
 static WH_MODULE *WhModules;
 #ifndef WH_LINK_HOST_TEST
+/* The verified NT 3.1 enter (nt31EnterCriticalRegion, the only routine
+ * WhNt3RegionOverride(TRUE) gives that is not the approximate no-op) and
+ * the kernel's own leave, or FALSE when the kernel has none verified. */
+static BOOLEAN kmdfLoaderRegion(void)
+{
+    PVOID enter = WhNt3RegionOverride(TRUE);
+    PVOID leave = WhSystemRoutine("KeLeaveCriticalRegion");
+    int mode = WhKmdfLoaderMutexMode(WhNtVersion, TRUE,
+        enter != NULL && !WhNt3RegionIsApproximate(), leave != NULL);
+    if (mode != WH_KMDF_MUTEX_EVENT) return FALSE;
+    loaderEnter = (WH_LOADER_REGION)enter;
+    loaderLeave = (WH_LOADER_REGION)leave;
+    return TRUE;
+}
+
+/* The kernel's export first (NT 3.51 and 4.0); else the host's no-op of
+ * hwdmwdf.c only on one processor of a read mask, where every DPC already
+ * runs on the processor it would name; else none: on a multiprocessor NT
+ * 3.1 or 3.50 no routine would target, the per-processor flush verified or
+ * not (the framework stores the answer for an ASSERT only). */
+static PVOID kmdfTargetDpcRoutine(void)
+{
+    PVOID native = WhSystemRoutine("KeSetTargetProcessorDpc");
+    switch (Wh600KmdfTargetAnswer(native != NULL, WhActiveProcessorMask(NULL))) {
+    case WH600_TARGET_NATIVE: return native;
+    case WH600_TARGET_HOST: return WhKmdfImportFallback("ntoskrnl.exe", "KeSetTargetProcessorDpc", TRUE);
+    default: return NULL;
+    }
+}
+
+/* For the host's state at its start (hkmdfroute.c, WhKmdfRoutePublish). */
+BOOLEAN WhKmdfOwnLoaderRegionReady(void)
+{
+    return kmdfLoaderRegion();
+}
+
 #include "../include/wkvercap.h"
 #include "../include/wk_boot.h"
 
@@ -866,6 +959,18 @@ static ULONG nt31WaitIndex(WH_MODULE *kernel, ULONG first, PVOID firstNt,
             return WH_BAD_SERVICE;
     }
     return nt31FindService(table, last + 1, waitNt);
+}
+
+/* The same two for the object types' check, on every release (hobjtype.c). */
+ULONG WhKernelServiceIndex(const char *stub, UCHAR arguments)
+{
+    WH_MODULE *kernel = WhFindModule("ntoskrnl.exe");
+    return kernel ? nt31ZwIndex(nt31NativeStub(kernel, stub), arguments) : WH_BAD_SERVICE;
+}
+
+VOID WhWriteServiceStub(UCHAR *stub, ULONG index, UCHAR arguments)
+{
+    nt31WriteZwStub(stub, index, arguments);
 }
 
 VOID WhNt31ZwInit(VOID)
@@ -1821,7 +1926,7 @@ static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from, BOOLEAN d
     UNICODE_STRING u;
     WH_MODULE *m;
     ULONG i, cut = 0, n;
-    BOOLEAN firstAbsent = FALSE;
+    BOOLEAN firstAbsent = FALSE, ownLoaderPath = FALSE;
     NTSTATUS status, besideStatus = STATUS_SUCCESS;
     ULONG length;
     n = from->Length / 2u;
@@ -1853,6 +1958,7 @@ static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from, BOOLEAN d
     /* Keep exports private until initialization has succeeded. */
     *absent = FALSE;
     if (!WhStrICmp(dll, "wdfldr.sys") && WhKmdfBootRoute != WK_WDF_MICROSOFT) {
+        ownLoaderPath = TRUE;
         status = WhKmdfOwnPath(FALSE, beside, sizeof(beside) / sizeof(beside[0]));
         if (NT_SUCCESS(status)) {
             RtlInitUnicodeString(&u, beside);
@@ -1904,6 +2010,8 @@ initialize:
         }
         status = WhDepInitStatus(status, init != NULL, initStatus);
 #ifndef WH_LINK_HOST_TEST
+        if (NT_SUCCESS(status) && service == &privatePath && loaderMutexOverflow)
+            status = STATUS_INSUFFICIENT_RESOURCES;
         if (NT_SUCCESS(status) && service == &privatePath) status = giveOwnHostTable(m);
 #endif
         /* A failed initializer can have published callbacks into the
@@ -1918,6 +2026,15 @@ initialize:
             KeReleaseSpinLock(&WhGlobalLock, old);
         }
     }
+#ifndef WH_LINK_HOST_TEST
+    /* The host's published state follows a failed own loader. A name
+     * another load holds is not this load's failure. */
+    if (ownLoaderPath && !NT_SUCCESS(status) && status != STATUS_DEVICE_BUSY &&
+        WhKmdfBootRoute == WK_WDF_OWN)
+        WhKmdfRouteRefused(status);
+#else
+    (void)ownLoaderPath;
+#endif
     linkLevel = level;
     linkWhy = why;
     linkNotes = notes;
@@ -2049,6 +2166,14 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
     (void)ownLoader;
 #endif
     if (!rva && !bytes) return STATUS_SUCCESS;
+#ifndef WH_LINK_HOST_TEST
+    /* The event alone would not give the mutex's APC exclusion. */
+    if (loaderEvent && !kmdfLoaderRegion()) {
+        WhLog("host: %s: own KMDF route refused: no verified critical-region routine on kernel %x for the loader's mutex\n",
+              module->Name, WhNtVersion);
+        return STATUS_NOT_SUPPORTED;
+    }
+#endif
     if (!validImports(base, size, rva, bytes)) return STATUS_INVALID_IMAGE_FORMAT;
     {
         ULONG offset;
@@ -2158,6 +2283,10 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
                         *iat = (ULONG)(ULONG_PTR)kmdfLoaderReleaseMutex;
                         continue;
                     }
+                    if (!WhStrICmp(name, "KeWaitForSingleObject")) {
+                        *iat = (ULONG)(ULONG_PTR)kmdfLoaderWaitForSingleObject;
+                        continue;
+                    }
                 }
 #endif
                 if (target)
@@ -2167,7 +2296,22 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
                 else
                     address = hostedImport(dll, name, usbdTable);
                 if (!address && !target) address = WhKmdfImportFallback(dll, name, kmdfLibrary);
-                if (!address) { WhLog("host: %s: unresolved %s!%s\n", module->Name, dll, name); ++missing; continue; }
+                if (!address) {
+                    WhLog("host: %s: unresolved %s!%s\n", module->Name, dll, name);
+#ifndef WH_LINK_HOST_TEST
+                    if (kmdfLibrary && !target && !WhStrICmp(dll, "ntoskrnl.exe") &&
+                        (!WhStrICmp(name, "KeFlushQueuedDpcs") ||
+                         !WhStrICmp(name, "KeSetTargetProcessorDpc")) && !WhKmdfDpcCapable()) {
+                        ULONG processor;
+                        int smp = WhSmpFlushState(&processor);
+                        WhLog("host: %s: KMDF library refused: KeFlushQueuedDpcs needs a read processor mask, and on a multiprocessor NT 3.1 or 3.50 the verified per-processor flush: %s (active processors %x, processor %u)\n",
+                              module->Name, Wh600KmdfDpcCause(WhActiveProcessorMask(NULL), smp),
+                              WhActiveProcessorMask(NULL), processor);
+                    }
+#endif
+                    ++missing;
+                    continue;
+                }
                 if (!target && !WkXpDataSize(name, sameDataImport) &&
                     !(sameDataImport(dll, "ntoskrnl.exe") && sameDataImport(name, "SeExports")))
                     address = WhPortWrap(name, address);

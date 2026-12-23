@@ -133,7 +133,7 @@ def inventory(build):
         programs[name].extend([('qa/gate_video_client.c', []), media['camera_sample']])
     programs['WAVETEST'].extend(media[stem] for stem in ('wave_soak', 'soak_analysis'))
     programs['KE2CALL'] = [build.KE2CALL_C]
-    programs['WDMWAVE'] = [('mmdrv/wdmwave.c', []), ('mmdrv/wavepcm.c', [])]
+    programs['WDMWAVE'] = [('mmdrv/wdmwave.c', ['-i=include']), ('mmdrv/wavepcm.c', []), ('mmdrv/wkmix.c', [])]
     return programs
 
 

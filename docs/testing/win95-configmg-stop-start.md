@@ -50,6 +50,8 @@ enable 41h). `INC_WIN98_CONFIGMG.H` gives the cdecl signatures,
    Run `python src/qa/cmss_log.py <debug-log>` to check the CONFIGMG
    verdicts and WINWDM events. The rig checks USB input separately.
 
+The same phases act on QEMU's HD Audio function itself with `CMSS.EXE hdastop`, `hdastart` and `hdastatus` (record 0178). The fixture then expects the function at `PCI\VEN_8086&DEV_2668\BUS_00&DEV_05&FUNC_00` (`-device intel-hda,addr=0x5`) and needs no USB device.
+
 CMSS.EXE is a windowed client with no output. Exit 0 means CONFIGMG
 accepted the callback. Exit 2 is an invalid argument, 3 is an open
 failure and 4 is a rejected IOCTL, including `ERROR_BUSY` (170).

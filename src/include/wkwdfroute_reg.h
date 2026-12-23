@@ -10,6 +10,15 @@
 
 #define HC_KMDF_MS_MAPPING "System\\CurrentControlSet\\Control\\Wdf\\Kmdf\\KmdfLibrary\\Versions\\1"
 
+/* WDMHOST's own decision on NT 3.1 to 4.0: the REG_SZ State of the volatile
+ * key Host under the route root: "own", "microsoft", "off", "refused
+ * processors", "refused region", "refused 0x<status>" or "failed 0x<status>"
+ * (record 0101, amendment for NT 3.1 to 3.51,
+ * "Capture and the host's decision"). */
+#define WK_WDF_HOST_KEY_A WK_WDF_ROOT_A "\\Host"
+#define WK_WDF_HOST_STATE_A "State"
+#define WK_WDF_HOST_STATE_CHARS 20
+
 #include "wkwdfroute_str.h"
 
 static LONG kmdfRouteRead(HKEY key, const char *name, int allowOff, int *route)

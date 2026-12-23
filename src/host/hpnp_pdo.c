@@ -53,10 +53,28 @@ NTSTATUS WhPnpCreatePdoObject(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG fu
     return STATUS_SUCCESS;
 }
 
+/* A node is listed before it has its key, and a driver's thread may read the
+ * key while the PnP thread writes it. The first character goes in last, so a
+ * reader that finds one finds the whole key (publishedKey, hpnp.c). Every
+ * store is volatile, so the compiler keeps them all and their order, and x86
+ * shows them to other processors in that order. A key is written once and
+ * stays until the node is freed (record 0189). */
+void WhNodePublishKey(WH_NODE *n, PCWSTR key)
+{
+    volatile WCHAR *to = n->KeyPath;
+    ULONG length = (ULONG)WhWcsLen(key), i;
+    if (length > sizeof(n->KeyPath) / sizeof(WCHAR) - 1) length = sizeof(n->KeyPath) / sizeof(WCHAR) - 1;
+    if (!length) return;
+    to[length] = 0;
+    for (i = 1; i < length; ++i) to[i] = key[i];
+    to[0] = key[0];
+}
+
 /* The registry uses the PCI location even when the PDO's object number changes. */
 void WhNodeFromPdo(WH_PDO *pdo, PCWSTR usbKey)
 {
     WH_NODE *n = pdo->Node;
+    WCHAR key[160];
     WhWcsCopy(n->DeviceId, pdo->HardwareIds, 128);
     WhCopy(n->HardwareIds, pdo->HardwareIds, multiBytes(pdo->HardwareIds));
     WhCopy(n->CompatibleIds, pdo->CompatibleIds, multiBytes(pdo->CompatibleIds));
@@ -65,10 +83,11 @@ void WhNodeFromPdo(WH_PDO *pdo, PCWSTR usbKey)
     WhWcsCopy(n->Description, WhPdoIsUsb(pdo) ? L"USB device" : L"PCI device", 64);
     n->AttachmentKey = usbKey && !usbKey[0];
     if (usbKey) {
-        WhWcsCopy(n->KeyPath, n->AttachmentKey ? pdo->InstanceId : usbKey, 160);
+        WhWcsCopy(key, n->AttachmentKey ? pdo->InstanceId : usbKey, 160);
     } else {
-        WhPubKeyName(pdo->Bus, pdo->Slot, pdo->Function, (WH_WCHAR *)n->KeyPath, 160);
+        WhPubKeyName(pdo->Bus, pdo->Slot, pdo->Function, (WH_WCHAR *)key, 160);
     }
+    WhNodePublishKey(n, key);
 }
 
 static NTSTATUS startStack(WH_PDO *pdo)

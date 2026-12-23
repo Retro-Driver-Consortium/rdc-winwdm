@@ -41,6 +41,11 @@ DEFS = tuple(Path("src") / f"{name}.def" for name in (
     "kernel/usbd", "kernel/ks",
     "kernel/portcls", "kernel/portcls95", "kernel/stream"))
 CNG_DEF = Path("src/kernel/rdccng.def")
+# WDMHOST.SYS's class-module tables (src/host/hexport.c looks them up by
+# module name) and the AVStream rows its KS table includes.
+HOST_CLASS_TABLES = ((Path("src/host/pcadapter.c"), "WhPortClsExports", "portcls.sys"),
+                     (Path("src/host/hksusb.c"), "WhKsExports", "ks.sys"))
+AVS_EXPORTS = Path("src/kernel/ks_avstream_exports.inc")
 BINDINGS = SURFACE / "xp-step13-bindings.csv"
 XP = SURFACE / "xp-surface.csv"
 W95_LOADER = Path("src/kernel/vxd_loader.c")
@@ -51,8 +56,6 @@ XP_DATA = Path("src/kernel/wdxpdata.h")
 # WkLoaderLookup in vxd_loader.c answers these before win95RefusedImport.
 # RtlWalkFrameChain needs the WDM opt-in and WkSehNarrowed.
 W95_EARLY = {"MmMapVideoDisplay", "MmUnmapVideoDisplay", "RtlWalkFrameChain"}
-# WkLoaderLookup in vxd_loader.c refuses these because it lacks VMCPD ownership.
-W95_REFUSED_FLOAT = {"KeSaveFloatingPointState", "KeRestoreFloatingPointState"}
 W95_EXPORTS = (
     (Path("src/kernel/vxd_hio.c"), "WkIoExports"),
     (W95_LOADER, "kernelExports"),
@@ -127,6 +130,30 @@ def table_names(path, table, sentinel, data=False):
         raise ValueError(f"Empty {table} in {path}")
     if len(set(names)) != len(names):
         raise ValueError(f"Duplicate entry in {table} in {path}")
+    return set(names)
+
+
+def host_class_names(path, table):
+    """The names of one of WDMHOST.SYS's class-module tables: its E(name)
+    and X(name) rows, its { "name", address } rows and, in the KS table,
+    the WK_AVS_EXPORT rows of the AVStream map it includes."""
+    source = re.sub(r"/\*.*?\*/", " ", read(path), flags=re.S)
+    body = re.search(rf"\b{table}\[\] = \{{(.*?)\{{ NULL, NULL \}}\s*\}};", source, re.S)
+    if body is None:
+        raise ValueError(f"Missing {table} in {path}")
+    entries = body[1]
+    names = re.findall(r"\b[EX]\((\w+)\)", entries)
+    names += re.findall(r'\{\s*"(\w+)"\s*,', entries)
+    for include in re.findall(r'^\s*#include "([^"]+)"', entries, re.M):
+        if Path(include).name != AVS_EXPORTS.name:
+            raise ValueError(f"Unexpected include {include} in {table} in {path}")
+        rows_text = re.sub(r"/\*.*?\*/", " ", read(AVS_EXPORTS), flags=re.S)
+        names += re.findall(r"\bWK_AVS_EXPORT\(\s*\w+\s*,\s*\w+\s*,\s*(\w+)\s*,", rows_text)
+    rest = re.sub(r"\b[EX]\(\w+\)|\{\s*\"\w+\"\s*,[^}]*\}|^\s*#.*$", "", entries, flags=re.M)
+    if rest.replace(",", "").strip():
+        raise ValueError(f"Unrecognized entry in {table} in {path}: {rest.strip()[:60]}")
+    if not names or len(set(names)) != len(names):
+        raise ValueError(f"Empty or duplicate {table} in {path}")
     return set(names)
 
 
@@ -230,6 +257,16 @@ def build():
             (pre98, pre98, old, pre98[4:], pre98)):
         for name in defines(path):
             put(profiles, mod, name, "K", 20)
+    # On NT 3.1 to 4.0 the converter's route is HOSTCTL install (W16):
+    # WDMHOST.SYS answers a hosted image's portcls.sys and ks.sys imports
+    # from its own tables (hexport.c), not from the loose stand-ins of the
+    # native loader, whose definition files list fewer names (record 0178).
+    for path, table, mod in HOST_CLASS_TABLES:
+        inputs.add(path)
+        if table == "WhKsExports":
+            inputs.add(AVS_EXPORTS)
+        for name in host_class_names(path, table):
+            put(old, mod, name, "K", 20)
     # RDCCNG.SYS is installed on these profiles only with the WDM 6.00 level.
     for name in defines(CNG_DEF):
         if name.startswith("BCrypt"):
@@ -243,6 +280,10 @@ def build():
             code = {"native-verified": "N", "exact": "W", "default-retained": "W",
                     "option-only": "O", "held": "M", "conditional": "C"}[row["classification"]]
             put((profile,), row["module"].lower(), row["name"], code, 50)
+
+    # One processor is every DPC's target; with several the host withholds the
+    # name (docs/design/0194, section 2).
+    put(("nt31", "nt35"), "ntoskrnl.exe", "KeSetTargetProcessorDpc", "C", 70)
 
     # The 98 family supplement's own entries (installer/wkw120list.py; it
     # runs on 98 FE, 98 SE and Me, SYSTEMS_98): its diagnostic format
@@ -301,7 +342,6 @@ def build():
     refused_names = set(re.findall(r'"([A-Za-z_]\w*)"', refused))
     if not refused_names:
         raise ValueError("Empty win95RefusedImport refused table")
-    refused_names |= W95_REFUSED_FLOAT
     unexpected = (refused_names & earlier_names) - allowed_early
     if unexpected:
         raise ValueError("Windows 95 refusal overlaps an earlier lookup: " + ", ".join(sorted(unexpected)))
@@ -320,6 +360,9 @@ def build():
         "ExRaiseAccessViolation": "WDM opt-in and initialized SEH",
         "ExRaiseDatatypeMisalignment": "WDM opt-in and initialized SEH",
         "HalAllocateCrashDumpRegisters": "WDM opt-in and a ready crash-dump DMA map",
+        # Record 0184: bound at load, served at DISPATCH_LEVEL only.
+        "KeSaveFloatingPointState": "served at DISPATCH_LEVEL only, with an x87 and CPUID",
+        "KeRestoreFloatingPointState": "served at DISPATCH_LEVEL only, with an x87 and CPUID",
     }
     for name in table_names(W95_ACCESS, "ownedAccessExports", "{ NULL, NULL }"):
         conditions95[name] = "WDM opt-in and the narrowed SEH setup"

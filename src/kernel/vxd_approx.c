@@ -16,7 +16,6 @@ ULONG WK_CDECL WkPlatReadTscLow(VOID);
 
 static LONGLONG timeBias95, bootBias95;
 static BOOLEAN haveTimeBias95;
-static ULONG timerRequests95;
 
 VOID WkVxd95RefreshTimeBias(VOID)
 {
@@ -65,17 +64,6 @@ static VOID NTAPI exSystemTimeToLocalTime95(PLARGE_INTEGER system, PLARGE_INTEGE
 static VOID NTAPI exLocalTimeToSystemTime95(PLARGE_INTEGER local, PLARGE_INTEGER system)
 {
     system->QuadPart = (LONGLONG)((ULONGLONG)local->QuadPart + readTimeBias95());
-}
-
-static ULONG NTAPI exSetTimerResolution95(ULONG desired, BOOLEAN set)
-{
-    ULONG flags = WkPlatDisable();
-    (void)desired;
-    if (set) {
-        if (timerRequests95 != 0xffffffffUL) ++timerRequests95;
-    } else if (timerRequests95) --timerRequests95;
-    WkPlatRestore(flags);
-    return WkPlatTimerIncrement95();
 }
 
 /* The identity. The VMM backend's system time is the CMOS clock's, which
@@ -340,7 +328,7 @@ BOOLEAN WkVxd95ExecutiveOverride(const char *name, PVOID *address)
     else if (approxSame(name, "ExLocalTimeToSystemTime"))
         *address = haveTimeBias95 ? (PVOID)exLocalTimeToSystemTime95 : NULL;
     else if (approxSame(name, "ExSetTimerResolution"))
-        *address = (PVOID)exSetTimerResolution95;
+        *address = (PVOID)WkVxdSetTimerResolution;   /* vxd_timeres.c, record 0184 */
     else return FALSE;
     return TRUE;
 }

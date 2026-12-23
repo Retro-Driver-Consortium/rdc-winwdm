@@ -243,6 +243,13 @@ BOOLEAN WkPlatFileWorkerOffered(VOID);
 BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID));
 VOID WkPlatFileWorkerWake(VOID);
 ULONG WK_CDECL WkPlatFileCall(WK_FILE_CALL *call);
+/* One MS-DOS call through Exec_VxD_Int (VMM 0001:008Fh, int 21h), made
+ * only by the file worker for the drive IOCTLs 4408h and 4409h and the free
+ * space, 36h (design record 0186, section 4.4): EAX, EBX, ECX and EDX loaded
+ * from call, DS and ES untouched; EAX, ECX and EDX written back; the carry
+ * flag returned; the caller's flags, FS and every other register restored. */
+typedef struct { ULONG Eax, Ebx, Ecx, Edx; } WK_DOS_CALL;
+ULONG WK_CDECL WkPlatDosCall(WK_DOS_CALL *call);
 /* The Windows folder, ending in a backslash. */
 PCSTR WkPlatWindowsDirectory(VOID);
 int WkLogSaveNow(void);
@@ -292,6 +299,21 @@ BOOLEAN WkSchedInitialize(VOID);
 /* One dispatch pass: timers, DPCs, ready threads. Called by the platform. */
 /* TRUE if a pass ran and found no work. */
 BOOLEAN WkSchedPass(VOID);
+/* Record 0184, section 4.2: the depth of open floating-point pairs (vxd_sched.c
+ * holds it, vxd_fpu.c changes it) and the stop vxd_fpu.c installs. While it
+ * is not 0 no pass runs, no hosted switch happens, and the blocking services
+ * are refused (WK_FPU_OPEN) or stop (vxd_seh.inc's FPGATE). */
+extern volatile ULONG WkFpuDepth;
+extern ULONG WkFpuPassRefusals;       /* passes asked for with a pair open */
+extern VOID (*WkFpuStopHook)(ULONG kind, ULONG_PTR p2, ULONG_PTR p3);
+#define WK_FPU_OPEN() (WkFpuDepth != 0)
+/* Raised and lowered by WINWDM's hardware-interrupt, time-out and tick entries
+ * (vxd_irq.c, vxd_plat.c): not 0 at interrupt time (record 0184, 5.3). */
+extern volatile ULONG WkVxdInterruptDepth;
+/* ExSetTimerResolution's VTD hold (vxd_approx.c, record 0184, section 5). */
+VOID WkVxdTimerStart(VOID);
+VOID WkVxdTimerExit(ULONG entryFlags);
+ULONG NTAPI WkVxdSetTimerResolution(ULONG desired, BOOLEAN set);
 /* The 10 ms tick: advances KeTickCount; asks for a pass when a timer is due. */
 VOID WkSchedTick(VOID);
 VOID WkWdmAdjustLookasides(ULONG now);
@@ -299,6 +321,18 @@ VOID WkWdmAdjustLookasides(ULONG now);
 BOOLEAN WkSchedInThread(VOID);
 /* TRUE while a dispatch pass runs (a thread, a DPC): passes cannot be driven. */
 BOOLEAN WkSchedInPass(VOID);
+/* Whether the caller is the running hosted thread itself, not another VMM
+ * thread that runs while a hosted thread is blocked in a VMM service, and
+ * may wait: no floating-point pair open and no DPC drain's barrier. */
+BOOLEAN WkSchedCallerHosted(VOID);
+/* The pass of a VMM global event, and whether the caller is a hosted thread
+ * in one. The
+ * VMM runs events inside another thread's block, so that thread can hold
+ * locks of VFAT, IFSMgr or the registry (record 0021, section 3.5). */
+/* Called at PASSIVE_LEVEL before each pass that a caller pumps; NULL: none. */
+extern VOID (*WkSchedCallerServe)(VOID);
+BOOLEAN WkSchedPassFromEvent(VOID);
+BOOLEAN WkSchedInEventPass(VOID);
 /* The running WINWDM thread (as WkSchedCreateThread returned it), or NULL. */
 PVOID WkSchedCurrentThread(VOID);
 /* What KeGetCurrentThread and PsGetCurrentThread give the caller: the running
@@ -383,6 +417,10 @@ PVOID NTAPI WkGetCurrentProcess(VOID);
 
 #define WK_HANDLE_OBJECT 1                    /* value: a referenced object */
 #define WK_HANDLE_KEY    2                    /* value: vxd_reg.c's record of an open key */
+#define WK_HANDLE_RESERVED 0xFF               /* taken, not yet published: seen by no lookup */
+HANDLE WkHandleReserve(VOID);
+VOID WkHandlePublish(HANDLE handle, UCHAR kind, ULONG_PTR value, ULONG access);
+VOID WkHandleCancel(HANDLE handle);
 HANDLE WkHandleCreate(UCHAR kind, ULONG_PTR value);
 HANDLE WkHandleCreateAccess(UCHAR kind, ULONG_PTR value, ULONG access);
 NTSTATUS WkHandleReferenceObject(HANDLE handle, UCHAR kind, ULONG access, PVOID *object, PULONG granted);
@@ -621,6 +659,9 @@ VOID WkLoaderSetImageLevel(ULONG level);
 VOID WkFileStart(VOID);
 /* At Kernel32_Initialized: the file worker made (record 0021). */
 VOID WkFileKernel32(VOID);
+/* At Kernel32_Shutdown: no native call is given to the worker from here on,
+ * and those it has not begun are made now (record 0021, section 3.5). */
+VOID WkFileKernel32Shutdown(VOID);
 /* When the worker's create is refused after it was asked for: what waits
  * for it is answered as refused. */
 VOID WkFileWorkerFailed(VOID);
@@ -630,6 +671,14 @@ VOID WkPnpFileWorkerChanged(VOID);
 /* Repeat a service on the running native worker from a hosted thread at
  * PASSIVE_LEVEL. The callback and its storage remain valid until it returns. */
 BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result);
+/* As WkFileCallNative, for a service that can wait on the registry's mutex:
+ * only in an event's pass and before shutdown. FALSE: not called, and the
+ * caller calls it directly (record 0021, section 3.5). */
+BOOLEAN WkFileCallFromEvent(LONG (*routine)(PVOID), PVOID context, PLONG result);
+/* The worker is inside such a call. Another VMM thread that spins cannot see
+ * it end, so it does not wait for the hosted thread behind it. */
+BOOLEAN WkFileNativeBusy(VOID);
+BOOLEAN WkPnpShutdownBegun(VOID);
 /* Stage 2's reads of driver images (record 0008, section 3.9; record 0021,
  * section 3.3): through the worker once it runs, directly before that and
  * where there is none. Open gives 0 when the file cannot be opened; Read

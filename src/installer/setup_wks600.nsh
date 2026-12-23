@@ -561,17 +561,22 @@ Function Wdm2000Commit
   StrCpy $Wdm600Drivers "$SYSDIR\drivers"
   StrCpy $Wdm2000Changed ""
   StrCpy $Wdm2000BackedUp ""
-  !insertmacro Wdm2000Claim WKW120.SYS
-  !insertmacro Wdm600CheckPayload WKW120.SYS $Wdm2000Changed
   !insertmacro Wdm2000Claim WKW120L.SYS
   !insertmacro Wdm600CheckPayload WKW120L.SYS $Wdm2000Changed
   !insertmacro Wdm2000Claim WKW120U.SYS
   !insertmacro Wdm600CheckPayload WKW120U.SYS $Wdm2000Changed
   !insertmacro Wdm2000Claim WKW120A.SYS
   !insertmacro Wdm600CheckPayload WKW120A.SYS $Wdm2000Changed
+  ; An adopted driver has copies of these three stubs, which a change would
+  ; leave behind. WKW120.SYS has no copy: they find it by name, and a new one
+  ; is loaded at the next start (record 0177, section 6.4).
   ${If} $Wdm2000Changed == 1
     Call Wdm600Unused
     IfErrors w600_failed
+  ${EndIf}
+  !insertmacro Wdm2000Claim WKW120.SYS
+  !insertmacro Wdm600CheckPayload WKW120.SYS $Wdm2000Changed
+  ${If} $Wdm2000Changed == 1
     !insertmacro Wdm2000BackUp WKW120.SYS
     !insertmacro Wdm2000BackUp WKW120L.SYS
     !insertmacro Wdm2000BackUp WKW120U.SYS
@@ -659,24 +664,22 @@ Function ${prefix}Wdm600CngPath
 FunctionEnd
 !macroend
 
-; Opens the file for writing and flushes it. Sets the error flag on
-; failure and keeps $2 and $3.
+; Puts the file on the disk, on Windows 95 by writing it again through the
+; flushed handle (FlushSetupPath). Sets the error flag on failure and keeps
+; $2 and $3.
 !macro Wdm600CngFlushFile path
+  !define CNG_FLUSH ${__COUNTER__}
   Push $2
   Push $3
+  !insertmacro FlushSetupPath "${path}" cng_flush_failed_${CNG_FLUSH}
   ClearErrors
-  StrCpy $3 -1
-  System::Call 'kernel32::CreateFile(t "${path}", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p .r3'
-  StrCpy $2 0
-  ${If} $3 != -1
-    System::Call 'kernel32::FlushFileBuffers(p r3) i .r2'
-    System::Call 'kernel32::CloseHandle(p r3)'
-  ${EndIf}
-  ${If} $2 == 0
-    SetErrors
-  ${EndIf}
+  Goto cng_flush_done_${CNG_FLUSH}
+  cng_flush_failed_${CNG_FLUSH}:
+  SetErrors
+  cng_flush_done_${CNG_FLUSH}:
   Pop $3
   Pop $2
+  !undef CNG_FLUSH
 !macroend
 
 ; Makes the kit's record durable before a file step that depends on it
@@ -1347,7 +1350,10 @@ Function Wdm600CngApply
   StrCmp $R1 "" check_stage
   StrCmp $R1 $R6 0 failed
   ; A retry after a failed final flush must make the installed receipt durable.
-  StrCmp $R5 I flush_installed
+  StrCmp $R5 I 0 not_installed
+    ; An earlier kit's file is taken back by its receipt and this one placed.
+    StrCmp $R6 "${WDM600_CNG_ID}" flush_installed prepare
+  not_installed:
   StrCmp $R5 P check_moved
   StrCmp $R5 Q check_moved
   StrCmp $R5 R prepare failed

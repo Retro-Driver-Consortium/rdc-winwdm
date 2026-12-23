@@ -10,6 +10,9 @@
 #if defined(_WIN32) && defined(WK_SETUP)
 #include "../include/wkwdfroute_reg.h"
 #endif
+#ifdef _WIN32
+#include "kmdfnt3w.h"
+#endif
 
 extern BOOL WkGroup(HWND,const char *,BOOL);
 #ifdef _WIN32
@@ -106,12 +109,14 @@ static void startInstallTrace(void)
 #ifdef WK_UPGRADE_TRACE
 static void startUpgradeTrace(void)
 {
+    /* WWSETUP.LOG on NT 3.x, whose FAT has no long names (kmdfnt3.h). */
+    const char *leaf=(GetVersion()&0x800000ffUL)<4 ? "WWSETUP.LOG" : "WINWDM-SETUP.LOG";
     DWORD n=GetTempPathA(sizeof(tracePath),tracePath);
-    if (!n || n>sizeof(tracePath)-sizeof("WINWDM-SETUP.LOG")) {
+    if (!n || n+strlen(leaf)+1>sizeof(tracePath)) {
         tracePath[0]=0;
         return;
     }
-    strcat(tracePath,"WINWDM-SETUP.LOG");
+    strcat(tracePath,leaf);
 }
 #endif
 
@@ -139,6 +144,51 @@ static void finishInstallTrace(const char *failure)
     if (traceLog) fclose(traceLog);
     traceLog=NULL;
     tracePath[0]=0;
+}
+#endif
+
+#ifdef _WIN32
+static BOOL flushHandle(HANDLE file,const char *path)
+{
+    typedef BOOL (WINAPI *FLUSH_FILE)(HANDLE);
+    FLUSH_FILE flush=(FLUSH_FILE)(void (*)(void))GetProcAddress(
+        GetModuleHandleA("KERNEL32.DLL"),"FlushFileBuffers");
+    if (flush && flush(file)) return TRUE;
+    WK_TRACE("upgrade flush",path,GetLastError());
+    (void)path;
+    return FALSE;
+}
+
+/* After each step that adds to the SYSTEM hive. A hive that grew has its new
+ * length on the disk only once the file system writes the file's record,
+ * seconds later when left to itself, and the OS loader of NT 3.1 to 4.0 reads
+ * the volume without its log: until then a power cut leaves SYSTEM and
+ * SYSTEM.ALT cut short and Windows does not start. The hive first, so that
+ * nothing is left for Windows to write later, then Windows' volume. A volume
+ * that cannot be flushed fails nothing; a run that keeps a log says so there. */
+static void settleSystemHive(void)
+{
+    char volume[PATH_CAP];
+    HKEY key;
+    HANDLE h;
+    UINT n;
+    LONG status=RegOpenKeyExA(HKEY_LOCAL_MACHINE,"System",0,KEY_QUERY_VALUE,&key);
+    if (status==ERROR_SUCCESS) {
+        status=RegFlushKey(key);
+        RegCloseKey(key);
+    }
+    if (status!=ERROR_SUCCESS) WK_TRACE("upgrade flush","System",status);
+    n=GetWindowsDirectory(volume+4,sizeof(volume)-4);
+    if (!n || n>=sizeof(volume)-4 || volume[5]!=':') return;
+    memcpy(volume,"\\\\.\\",4);
+    volume[6]=0;
+    h=CreateFileA(volume,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,OPEN_EXISTING,0,NULL);
+    if (h==INVALID_HANDLE_VALUE) {
+        WK_TRACE("upgrade open for flush",volume,GetLastError());
+        return;
+    }
+    flushHandle(h,volume);
+    CloseHandle(h);
 }
 #endif
 
@@ -174,6 +224,17 @@ BOOL WkCheckSetupSystem(HWND w, BOOL quiet)
         MessageBox(w,message,KIT_TITLE,MB_ICONEXCLAMATION|MB_OK);
     }
     return FALSE;
+}
+#endif
+
+#ifdef _WIN32
+/* The KMDF component on NT 3.x (kmdfnt3w.c): -1 as it is (keep a recorded
+ * framework, take none), 0 remove, 1 keep or install. */
+static int kmdfChoice=-1;
+
+void WkSetKmdfChoice(int choice)
+{
+    kmdfChoice=choice;
 }
 #endif
 
@@ -300,6 +361,100 @@ static BOOL removeStage(const char *path)
     return cngAbsent(path) || !remove(path);
 }
 
+/* The drivers HOSTCTL puts in the system's folder from the kit's HOST folder,
+ * each with the size and SHA-256 it has in releases 1.5 and 1.6
+ * (installer/upgrade-*.json, held by check_upgrade.py). An upgrade replaces
+ * such a file; any other is not known to be the kit's (record 0177, 6.3). */
+#ifndef WK_RELEASED_WDMHOST
+#define WK_RELEASED_WDMHOST "573440:E3E0B49A9B5369B1F339ED768CF8268CA8CFD040B88466DE2303E045F329DFBB"
+#define WK_RELEASED_STREAM "53248:9C0C264994E25638A1A91299FF883FB4E4FFA0434E4BB975B435C878108B74CB"
+#endif
+/* The staged name says whose it is: DRIVERS is not the kit's folder. */
+#ifndef WK_RELEASED_RDCCNG
+#define WK_RELEASED_RDCCNG "32768:3CB86EEF49E7276505425BA889332F8A8E7E8DEDF10E65BE1AB039C28553DD5B"
+#endif
+static const struct { const char *name, *stage, *released; } systemFiles[]={
+    {"WDMHOST.SYS","RDCWDMH.N16",WK_RELEASED_WDMHOST},
+    {"STREAM.SYS","RDCSTRM.N16",WK_RELEASED_STREAM}
+};
+
+/* The second whole copy of WDMHOST.SYS that the service names while the file
+ * of a host with Start 0 is replaced (record 0177, section 6.3). */
+#define HOST_SERVICE "System\\CurrentControlSet\\Services\\WDMHOST"
+static const char hostImage[]="\\SystemRoot\\System32\\drivers\\WDMHOST.SYS";
+/* HOSTCTL writes the first name. NT does not find a boot driver by it: a
+ * service with Start 0 that Windows starts through has this one (record 0190,
+ * section 9), and the copy is named in the same form. */
+static const char hostBoot[]="System32\\drivers\\WDMHOST.SYS";
+static const char hostSide[]="System32\\drivers\\RDCWDMH.SYS";
+
+/* Set when the service named the copy as this run began. Windows may have
+ * started from it, and Last Known Good names it until the next start is taken
+ * over: this run leaves the file, a later one deletes it. */
+static BOOL hostSideKept;
+
+/* The name of the kit's own that the text is, or NULL. */
+static const char *hostKnown(const char *path)
+{
+    return !stricmp(path,hostImage) ? hostImage : !stricmp(path,hostBoot) ? hostBoot :
+           !stricmp(path,hostSide) ? hostSide : NULL;
+}
+
+/* The same of the service; NULL too when it cannot be read. */
+static const char *hostNamed(void)
+{
+    char path[PATH_CAP];
+    HKEY key;
+    DWORD bytes=sizeof(path), type;
+    LONG status;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,HOST_SERVICE,0,KEY_QUERY_VALUE,&key)!=ERROR_SUCCESS) return NULL;
+    status=RegQueryValueExA(key,"ImagePath",NULL,&type,(BYTE *)path,&bytes);
+    RegCloseKey(key);
+    return status==ERROR_SUCCESS && (type==REG_SZ || type==REG_EXPAND_SZ) &&
+           bytes && bytes<=sizeof(path) && path[bytes-1]==0 ? hostKnown(path) : NULL;
+}
+
+static BOOL nameHost(const char *image)
+{
+    HKEY key;
+    BOOL ok;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,HOST_SERVICE,0,KEY_QUERY_VALUE|KEY_SET_VALUE,&key)!=ERROR_SUCCESS) return FALSE;
+    ok=RegSetValueExA(key,"ImagePath",0,REG_EXPAND_SZ,(const BYTE *)image,strlen(image)+1)==ERROR_SUCCESS &&
+       RegFlushKey(key)==ERROR_SUCCESS;
+    RegCloseKey(key);
+    settleSystemHive();
+    return ok;
+}
+
+/* Whether WinMM entries that HOSTCTL made by itself are recorded in the
+ * host's key (its WinMMAuto), or may be when it cannot be read. */
+static BOOL soundEntriesLeft(void)
+{
+    HKEY key;
+    DWORD type, parts=0, size=sizeof(parts);
+    LONG status=RegOpenKeyExA(HKEY_LOCAL_MACHINE,HOST_SERVICE,0,KEY_QUERY_VALUE,&key);
+    if (status!=ERROR_SUCCESS) return status!=ERROR_FILE_NOT_FOUND;
+    status=RegQueryValueExA(key,"WinMMAuto",NULL,&type,(BYTE *)&parts,&size);
+    RegCloseKey(key);
+    return status==ERROR_SUCCESS ? parts!=0 : status!=ERROR_FILE_NOT_FOUND;
+}
+
+/* Never the file the service names, or may name when it cannot be read. A
+ * Windows that started from it holds it until its next start. */
+static void removeHostSide(void)
+{
+    char side[PATH_CAP];
+    const char *named;
+    HKEY key;
+    LONG status=RegOpenKeyExA(HKEY_LOCAL_MACHINE,HOST_SERVICE,0,KEY_QUERY_VALUE,&key);
+    if (status==ERROR_SUCCESS) RegCloseKey(key);
+    if (!systemDriverPath(side,"RDCWDMH.SYS") || cngAbsent(side)) return;
+    /* The disk may still name it when the flush of the name failed. */
+    named=hostNamed();
+    if (status==ERROR_FILE_NOT_FOUND || (!hostSideKept && named && named!=hostSide && nameHost(named)))
+        remove(side);
+}
+
 static BOOL removeKitStages(const char *dir)
 {
     char target[PATH_CAP], stage[PATH_CAP];
@@ -309,6 +464,12 @@ static BOOL removeKitStages(const char *dir)
         stagedPath(stage,target);
         if (!removeStage(stage)) return FALSE;
     }
+    for (i=0;i<(int)(sizeof(systemFiles)/sizeof(*systemFiles));++i) {
+        if (!systemDriverPath(stage,systemFiles[i].stage) || !removeStage(stage)) return FALSE;
+    }
+    removeHostSide();
+    wsprintf(stage,"%s\\KIT.NEW",dir);
+    if (!removeStage(stage)) return FALSE;
     wsprintf(stage,"%s\\KIT.N16",dir);
     return removeStage(stage);
 }
@@ -375,9 +536,13 @@ static BOOL removeCng(const char *dir)
 {
     char receipt[PATH_CAP], target[PATH_CAP], wanted[CNG_ID_CAP], actual[CNG_ID_CAP];
     HANDLE file;
+    wsprintf(receipt,"%s\\RDCCNG.NEW",dir);
+    if (!removeStage(receipt)) return FALSE;
     wsprintf(receipt,"%s\\RDCCNG.ID",dir);
     if (cngAbsent(receipt)) return TRUE;
-    if (!readCngId(receipt,wanted) || !systemDriverPath(target,"RDCCNG.SYS")) return FALSE;
+    if (!systemDriverPath(target,"RDCCNG.SYS")) return FALSE;
+    /* The receipt is written before the file: a torn one has none. */
+    if (!readCngId(receipt,wanted)) return cngAbsent(target) && !remove(receipt);
     file=CreateFileA(target,GENERIC_READ|DELETE,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
     if (file!=INVALID_HANDLE_VALUE) {
         BOOL ok=cngIdentity(file,actual);
@@ -402,7 +567,21 @@ static BOOL cngMatches(const char *path,const char *wanted)
     return CloseHandle(file) && matches;
 }
 
-static BOOL placeCng(const char *dir,char *source,char *leaf,BOOL *placed)
+static BOOL flushPath(const char *path,BOOL optional);
+
+/* The receipt goes to the disk before the file it names. */
+static BOOL writeCngReceipt(const char *receipt,const char *id)
+{
+    DWORD size=(DWORD)strlen(id), written;
+    BOOL ok;
+    HANDLE file=CreateFileA(receipt,GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
+    if (file==INVALID_HANDLE_VALUE) return FALSE;
+    ok=WriteFile(file,id,size,&written,NULL) && written==size;
+    if (!CloseHandle(file)) ok=FALSE;
+    return ok && flushPath(receipt,FALSE);
+}
+
+static BOOL placeCng(const char *dir,char *source,char *leaf,BOOL kitOwned,BOOL *placed)
 {
     char target[PATH_CAP], stage[PATH_CAP], receipt[PATH_CAP];
     char wanted[CNG_ID_CAP], actual[CNG_ID_CAP];
@@ -422,8 +601,27 @@ static BOOL placeCng(const char *dir,char *source,char *leaf,BOOL *placed)
     strcpy(leaf+1,"RDCCNG.ID");
     if (!readCngId(source,wanted)) return FALSE;
     wsprintf(receipt,"%s\\RDCCNG.ID",dir);
+    /* A run that was cut can leave its staged copy or a torn receipt. */
+    wsprintf(stage,"%s\\RDCCNG.NEW",dir);
+    if (!removeStage(stage)) return FALSE;
+    if (kitOwned && !cngAbsent(target) && !readCngId(receipt,actual)) {
+        /* A power cut lost the receipt and not the file: over an installed
+         * kit a file with a released kit's bytes, or this one's, is the kit's. */
+        BOOL current=cngMatches(target,wanted);
+        if (!current && !cngMatches(target,WK_RELEASED_RDCCNG)) return FALSE;
+        if (!removeStage(receipt) || !writeCngReceipt(receipt,current ? wanted : WK_RELEASED_RDCCNG))
+            return FALSE;
+    }
+    if (!cngAbsent(receipt) && !readCngId(receipt,actual) && !removeCng(dir)) return FALSE;
     if (!cngAbsent(receipt)) {
-        if (!readCngId(receipt,actual) || strcmp(actual,wanted)) return FALSE;
+        /* An earlier kit's file is taken back by its receipt, and this one
+         * placed as the first; a changed one is not the kit's any more. */
+        if (strcmp(actual,wanted)) {
+            if ((!cngAbsent(target) && !cngMatches(target,actual)) || !removeCng(dir)) return FALSE;
+            newReceipt=TRUE;
+        }
+    }
+    if (!cngAbsent(receipt)) {
         if (!cngAbsent(target))
             return cngMatches(target,wanted);
     } else {
@@ -436,7 +634,6 @@ static BOOL placeCng(const char *dir,char *source,char *leaf,BOOL *placed)
     strcpy(leaf+1,"RDCCNG.SYS");
     in=fopen(source,"rb");
     if (!in) return FALSE;
-    wsprintf(stage,"%s\\RDCCNG.NEW",dir);
     file=CreateFileA(stage,GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
     if (file==INVALID_HANDLE_VALUE) {
         fclose(in);
@@ -452,20 +649,16 @@ static BOOL placeCng(const char *dir,char *source,char *leaf,BOOL *placed)
     ok=ok && !ferror(in);
     fclose(in);
     if (!CloseHandle(file)) ok=FALSE;
-    if (!ok || !cngMatches(stage,wanted)) {
+    if (!ok || !flushPath(stage,FALSE) || !cngMatches(stage,wanted)) {
         remove(stage);
         return FALSE;
     }
-    ok=TRUE;
     if (newReceipt) {
-        DWORD size=(DWORD)strlen(wanted);
-        file=CreateFileA(receipt,GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
-        if (file==INVALID_HANDLE_VALUE) {
+        if (!cngAbsent(receipt)) {
             remove(stage);
             return FALSE;
         }
-        ok=WriteFile(file,wanted,size,&written,NULL) && written==size;
-        if (!CloseHandle(file)) ok=FALSE;
+        ok=writeCngReceipt(receipt,wanted);
     }
     if (ok && MoveFileExA(stage,target,0)) {
         *placed=TRUE;
@@ -480,7 +673,9 @@ static BOOL placeCng(const char *dir,char *source,char *leaf,BOOL *placed)
 static BOOL driverChange(const char *driver,BOOL install)
 {
 #ifdef _WIN32
-    return WkService(driver,install);
+    BOOL ok=WkService(driver,install);
+    settleSystemHive();
+    return ok;
 #else
     return WkEditVxd(driver,install);
 #endif
@@ -633,7 +828,7 @@ static const char kitStamp[]=KIT_VERSION_TEXT(WK_KIT_VERSION) "\r\n" KIT_TITLE;
 #undef KIT_VERSION_TEXT
 #undef VERSION_TEXT
 
-static const char previousStamp[]="1.5\r\n" KIT_TITLE;
+static const char *const previousStamps[]={"1.5\r\n" KIT_TITLE,"1.6\r\n" KIT_TITLE};
 
 static BOOL stampMatches(const char *path,const char *stamp,size_t size)
 {
@@ -647,6 +842,16 @@ static BOOL stampMatches(const char *path,const char *stamp,size_t size)
     return !fclose(f) && ok;
 }
 
+/* The kits this Setup upgrades: the same ones as KitEarlier in
+ * installer/kit_version.nsh. */
+static BOOL previousKit(const char *path)
+{
+    unsigned i;
+    for (i=0;i<sizeof(previousStamps)/sizeof(*previousStamps);++i)
+        if (stampMatches(path,previousStamps[i],strlen(previousStamps[i]))) return TRUE;
+    return FALSE;
+}
+
 typedef enum {
     WK_KIT_ABSENT, WK_KIT_CURRENT, WK_KIT_UPGRADE,
     WK_KIT_UNSUPPORTED, WK_KIT_DESKTOP
@@ -657,7 +862,7 @@ static WK_KIT_STATE installedKit(void)
     char version[sizeof(kitStamp)];
     FILE *f;
     size_t bytes;
-    unsigned attributes;
+    unsigned attributes, i;
     BOOL prefix;
     if (!paths(dir,path,manifest)) return WK_KIT_ABSENT;
     if (!owned(manifest)) {
@@ -675,9 +880,15 @@ static WK_KIT_STATE installedKit(void)
         if (fclose(f) || !prefix) return WK_KIT_UNSUPPORTED;
         prefix=bytes<=sizeof(kitStamp)-1 && !memcmp(version,kitStamp,bytes);
         if (prefix && bytes==sizeof(kitStamp)-1) return WK_KIT_CURRENT;
-        if (bytes==sizeof(previousStamp)-1 && !memcmp(version,previousStamp,bytes))
-            return WK_KIT_UPGRADE;
+        if (previousKit(path)) return WK_KIT_UPGRADE;
+        /* An earlier Setup's own upgrade may have been cut the same way. */
+        for (i=0;!prefix && i<sizeof(previousStamps)/sizeof(*previousStamps);++i)
+            prefix=bytes<strlen(previousStamps[i]) && !memcmp(version,previousStamps[i],bytes);
     } else prefix=cngAbsent(path);
+    /* A first installation of this kit, cut before its version was whole. */
+    wsprintf(path,"%s\\KIT.NEW",dir);
+    if (prefix && !_dos_getfileattr(path,&attributes) && !(attributes & _A_SUBDIR))
+        return WK_KIT_CURRENT;
     wsprintf(path,"%s\\KIT.N16",dir);
     if (prefix && !_dos_getfileattr(path,&attributes) && !(attributes & _A_SUBDIR))
         return WK_KIT_UPGRADE;
@@ -688,6 +899,39 @@ BOOL WkUnsupportedKit(void)
 {
     WK_KIT_STATE state=installedKit();
     return state==WK_KIT_UNSUPPORTED || state==WK_KIT_DESKTOP;
+}
+
+/* What the first page says over an installed kit; FALSE for a first
+ * installation. Each text needs WK_NOTICE_CAP bytes. */
+BOOL WkInstalledNotice(char *line,char *detail)
+{
+    char dir[PATH_CAP], path[PATH_CAP], manifest[PATH_CAP], version[16], old[16];
+    const char *installed=NULL;
+    unsigned i, n;
+    WK_KIT_STATE state=installedKit();
+    if (state!=WK_KIT_CURRENT && state!=WK_KIT_UPGRADE) return FALSE;
+    if (!paths(dir,path,manifest)) return FALSE;
+    for (n=0;n<sizeof(version)-1 && kitStamp[n]!='\r';++n) version[n]=kitStamp[n];
+    version[n]=0;
+    if (state==WK_KIT_CURRENT) {
+        wsprintf(line,"RDC WinWDM %s is already installed.",version);
+        strcpy(detail,"Setup can change its settings or repair it.");
+        return TRUE;
+    }
+    wsprintf(path,"%s\\KIT.VER",dir);
+    for (i=0;i<sizeof(previousStamps)/sizeof(*previousStamps);++i)
+        if (stampMatches(path,previousStamps[i],strlen(previousStamps[i]))) installed=previousStamps[i];
+    /* An upgrade cut while it wrote the version no longer says from which. */
+    if (installed) {
+        for (n=0;n<sizeof(old)-1 && installed[n]!='\r';++n) old[n]=installed[n];
+        old[n]=0;
+        wsprintf(line,"RDC WinWDM %s is installed.",old);
+        wsprintf(detail,"Setup upgrades it to %s and keeps its settings.",version);
+    } else {
+        wsprintf(line,"The upgrade to RDC WinWDM %s is not finished.",version);
+        strcpy(detail,"Setup finishes it and keeps the settings.");
+    }
+    return TRUE;
 }
 
 BOOL WkInstalledComponents(void)
@@ -741,6 +985,67 @@ static BOOL sameImage(const char *installed,const char *bundled)
     return same;
 }
 
+/* WINWDM.SYS of 1.5 and 1.6: its size, and two bytes that hold the level. */
+#ifndef WK_RELEASED_SIZE
+#define WK_RELEASED_SIZE 28672UL
+#define WK_RELEASED_LEVEL1 4097UL
+#define WK_RELEASED_LEVEL2 4108UL
+#endif
+static unsigned releasedLevel(const char *path)
+{
+    static const struct { unsigned level; unsigned char first, second; } bytes[]={
+        {0x100,144,0},{0x105,148,4},{0x110,152,8},{0x120,156,12}
+    };
+    unsigned char part[512], first=0, second=0;
+    DWORD size=0;
+    size_t n;
+    unsigned i;
+    BOOL ok;
+    FILE *f=fopen(path,"rb");
+    if (!f) return 0;
+    do {
+        n=fread(part,1,sizeof(part),f);
+        if (WK_RELEASED_LEVEL1-size<n) first=part[WK_RELEASED_LEVEL1-size];
+        if (WK_RELEASED_LEVEL2-size<n) second=part[WK_RELEASED_LEVEL2-size];
+        size+=(DWORD)n;
+    } while (n==sizeof(part) && size<=WK_RELEASED_SIZE);
+    ok=!ferror(f) && size==WK_RELEASED_SIZE;
+    fclose(f);
+    for (i=0;ok && i<sizeof(bytes)/sizeof(*bytes);++i)
+        if (bytes[i].first==first && bytes[i].second==second) return bytes[i].level;
+    return 0;
+}
+
+static BOOL readable(const char *path)
+{
+    FILE *f=fopen(path,"rb");
+    return f && !fclose(f);
+}
+
+/* An installed system file that is the one releases 1.5 and 1.6 placed. */
+static BOOL releasedSystemFile(unsigned file)
+{
+    char path[PATH_CAP], id[CNG_ID_CAP];
+    HANDLE f;
+    BOOL ok;
+    if (!systemDriverPath(path,systemFiles[file].name)) return FALSE;
+    f=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,OPEN_EXISTING,0,NULL);
+    if (f==INVALID_HANDLE_VALUE) return FALSE;
+    ok=cngIdentity(f,id) && !strcmp(id,systemFiles[file].released);
+    return CloseHandle(f) && ok;
+}
+
+/* The file is gone and is the kit's to put back: its staged copy is still
+ * there from a cut move, or it is the host the service still names. */
+static BOOL lostSystemFile(unsigned file)
+{
+    char path[PATH_CAP];
+    if (!systemDriverPath(path,systemFiles[file].name) || !cngAbsent(path) ||
+        !systemDriverPath(path,systemFiles[file].stage)) return FALSE;
+    if (!cngAbsent(path)) return TRUE;
+    return !file && hostNamed();
+}
+
 /* An installed host must match the host shipped alongside this wizard. */
 static BOOL bundledHost(const char *source,const char *leaf)
 {
@@ -765,6 +1070,38 @@ static BOOL bundledHost(const char *source,const char *leaf)
 }
 
 
+static BOOL serviceMissing(void)
+{
+    HKEY key;
+    LONG status=RegOpenKeyExA(HKEY_LOCAL_MACHINE,"System\\CurrentControlSet\\Services\\WdmKit",
+                              0,KEY_QUERY_VALUE,&key);
+    if (status==ERROR_SUCCESS) RegCloseKey(key);
+    return status==ERROR_FILE_NOT_FOUND;
+}
+
+/* KIT.NEW is there from before KIT.ID until everything is registered. */
+static BOOL finishRegistration(HWND w,const char *dir,const char *driver)
+{
+    char pending[PATH_CAP], version[PATH_CAP];
+    BOOL missing=serviceMissing(), entryOpened=FALSE;
+    wsprintf(version,"%s\\KIT.VER",dir);
+    if (!stampMatches(version,kitStamp,sizeof(kitStamp)-1)) {
+        BOOL ok;
+        FILE *f=fopen(version,"wb");
+        if (!f) return FALSE;
+        ok=fwrite(kitStamp,1,sizeof(kitStamp)-1,f)==sizeof(kitStamp)-1;
+        if (fclose(f) || !ok) return FALSE;
+    }
+    wsprintf(pending,"%s\\KIT.NEW",dir);
+    if (!missing && cngAbsent(pending)) return TRUE;
+    if (missing && !driverChange(driver,TRUE)) return FALSE;
+    /* The group may be there in part. */
+    WkGroup(w,dir,FALSE);
+    if (!WkGroup(w,dir,TRUE)) return FALSE;
+    if (hasAddRemovePrograms() && !registerUninstaller(dir,&entryOpened)) return FALSE;
+    return removeStage(pending);
+}
+
 static BOOL upgradeServiceMatches(const char *driver)
 {
     HKEY key;
@@ -781,22 +1118,15 @@ static BOOL upgradeServiceMatches(const char *driver)
             !stricmp(path,driver));
 }
 
-static BOOL upgradeRenameClear(const char *dir)
+static BOOL renameQueueClear(HKEY key,const char *value,const char *prefix)
 {
-    HKEY key;
-    char pending[4096], prefix[PATH_CAP];
+    char pending[4096], path[PATH_CAP];
     const char *entry, *end;
     DWORD bytes=sizeof(pending), type;
-    LONG status=RegOpenKeyExA(HKEY_LOCAL_MACHINE,
-        "System\\CurrentControlSet\\Control\\Session Manager",0,KEY_QUERY_VALUE,&key);
-    if (status==ERROR_FILE_NOT_FOUND) return TRUE;
-    if (status!=ERROR_SUCCESS) return FALSE;
-    status=RegQueryValueExA(key,"PendingFileRenameOperations",NULL,&type,(BYTE *)pending,&bytes);
-    RegCloseKey(key);
+    unsigned i;
+    LONG status=RegQueryValueExA(key,value,NULL,&type,(BYTE *)pending,&bytes);
     if (status==ERROR_FILE_NOT_FOUND) return TRUE;
     if (status!=ERROR_SUCCESS || type!=REG_MULTI_SZ || bytes>sizeof(pending)) return FALSE;
-
-    wsprintf(prefix,"%s\\",dir);
     end=pending+bytes;
     /* Delete entries have an empty destination, so scan through the whole value. */
     for (entry=pending;entry<end;) {
@@ -807,8 +1137,27 @@ static BOOL upgradeRenameClear(const char *dir)
         if (*name=='!') ++name;
         if (!strncmp(name,"\\??\\",4)) name+=4;
         if (!strnicmp(name,prefix,strlen(prefix))) return FALSE;
+        if (!systemDriverPath(path,"RDCCNG.SYS") || !stricmp(name,path)) return FALSE;
+        for (i=0;i<sizeof(systemFiles)/sizeof(*systemFiles);++i)
+            if (!systemDriverPath(path,systemFiles[i].name) || !stricmp(name,path)) return FALSE;
     }
     return TRUE;
+}
+
+static BOOL upgradeRenameClear(const char *dir)
+{
+    HKEY key;
+    char prefix[PATH_CAP];
+    BOOL clear;
+    LONG status=RegOpenKeyExA(HKEY_LOCAL_MACHINE,
+        "System\\CurrentControlSet\\Control\\Session Manager",0,KEY_QUERY_VALUE,&key);
+    if (status==ERROR_FILE_NOT_FOUND) return TRUE;
+    if (status!=ERROR_SUCCESS) return FALSE;
+    wsprintf(prefix,"%s\\",dir);
+    clear=renameQueueClear(key,"PendingFileRenameOperations",prefix) &&
+          renameQueueClear(key,"PendingFileRenameOperations2",prefix);
+    RegCloseKey(key);
+    return clear;
 }
 
 static BOOL upgradeProgramsClosed(const char *dir,char *path)
@@ -828,17 +1177,6 @@ static BOOL upgradeProgramsClosed(const char *dir,char *path)
         if (!CloseHandle(file)) return FALSE;
     }
     return TRUE;
-}
-
-static BOOL flushHandle(HANDLE file,const char *path)
-{
-    typedef BOOL (WINAPI *FLUSH_FILE)(HANDLE);
-    FLUSH_FILE flush=(FLUSH_FILE)(void (*)(void))GetProcAddress(
-        GetModuleHandleA("KERNEL32.DLL"),"FlushFileBuffers");
-    if (flush && flush(file)) return TRUE;
-    WK_TRACE("upgrade flush",path,GetLastError());
-    (void)path;
-    return FALSE;
 }
 
 static BOOL flushPath(const char *path,BOOL optional)
@@ -877,10 +1215,8 @@ static BOOL moveStage(char *stage,char *target)
     return TRUE;
 }
 
-static BOOL refreshKitFile(const char *source,char *target,BOOL *changed)
+static BOOL refreshStagedFile(const char *source,char *target,char *stage,BOOL *changed)
 {
-    char stage[PATH_CAP];
-    stagedPath(stage,target);
     if (sameImage(target,source)) {
         if (removeStage(stage)) {
             WK_TRACE("upgrade left",target,0);
@@ -900,6 +1236,99 @@ static BOOL refreshKitFile(const char *source,char *target,BOOL *changed)
     return TRUE;
 }
 
+static BOOL refreshKitFile(const char *source,char *target,BOOL *changed)
+{
+    char stage[PATH_CAP];
+    stagedPath(stage,target);
+    return refreshStagedFile(source,target,stage,changed);
+}
+
+/* FALSE when a read failed, which proves nothing. named is the kit's name the
+ * service has, NULL for none or another's; first is its Start 0. */
+static BOOL hostState(BOOL *first,const char **named)
+{
+    char path[PATH_CAP];
+    HKEY key;
+    DWORD start=1, bytes=sizeof(start), type;
+    LONG status=RegOpenKeyExA(HKEY_LOCAL_MACHINE,HOST_SERVICE,0,KEY_QUERY_VALUE,&key);
+    *first=FALSE;
+    *named=NULL;
+    if (status==ERROR_FILE_NOT_FOUND) return TRUE;
+    if (status!=ERROR_SUCCESS) return FALSE;
+    status=RegQueryValueExA(key,"Start",NULL,&type,(BYTE *)&start,&bytes);
+    *first=status==ERROR_SUCCESS && type==REG_DWORD && start==0;
+    if (status==ERROR_SUCCESS || status==ERROR_FILE_NOT_FOUND || status==ERROR_MORE_DATA) {
+        bytes=sizeof(path);
+        status=RegQueryValueExA(key,"ImagePath",NULL,&type,(BYTE *)path,&bytes);
+        if (status==ERROR_SUCCESS && (type==REG_SZ || type==REG_EXPAND_SZ) &&
+            bytes && bytes<=sizeof(path) && path[bytes-1]==0)
+            *named=hostKnown(path);
+    }
+    RegCloseKey(key);
+    return status==ERROR_SUCCESS || status==ERROR_FILE_NOT_FOUND || status==ERROR_MORE_DATA;
+}
+
+/* Before a host with Start 0 is replaced, and after it: at every cut the
+ * service names a whole file that is on the disk. */
+static BOOL hostSideOn(const char *source,const char *target,BOOL *same)
+{
+    char side[PATH_CAP], volume[]="\\\\.\\C:";
+    const char *named;
+    BOOL first;
+    *same=hostSideKept=FALSE;
+    if (!hostState(&first,&named)) return FALSE;
+    hostSideKept=named==hostSide;
+    /* By HOSTCTL's name Windows did not start through it. */
+    if (!first || !named || named==hostImage) return TRUE;
+    /* This one comparison decides, so that a later read that fails moves
+     * nothing without the copy. */
+    if (sameImage(target,source)) return *same=TRUE;
+    /* Named by a run that was cut, it may be the file Windows started from,
+     * and is whole. The name is written again: its flush may have failed. */
+    if (named==hostSide) return nameHost(hostSide);
+    if (!systemDriverPath(side,"RDCWDMH.SYS") || (!cngAbsent(side) && !nameHost(hostBoot)) ||
+        !removeStage(side) || !copy(source,side) ||
+        !flushPath(side,FALSE) || !sameImage(side,source)) return FALSE;
+    volume[4]=side[0];
+    return flushPath(volume,FALSE) && nameHost(hostSide);
+}
+
+static BOOL hostSideOff(const char *source,const char *target)
+{
+    char side[PATH_CAP], volume[]="\\\\.\\C:";
+    const char *named;
+    BOOL first;
+    if (!systemDriverPath(side,"RDCWDMH.SYS") || !hostState(&first,&named)) return FALSE;
+    /* With a copy there the name is written again before the copy goes: its
+     * flush may have failed in an earlier run. */
+    if (named==hostSide || (named && !cngAbsent(side))) {
+        volume[4]=target[0];
+        /* Its bytes were flushed under the staged name before the move. The
+         * file itself may be running, which NT 3.1 does not open for writing. */
+        if (!sameImage(target,source) || !flushPath(volume,FALSE) ||
+            !nameHost(named==hostSide ? hostBoot : named)) return FALSE;
+        if (!hostSideKept) remove(side);
+    }
+    return TRUE;
+}
+
+/* With the mutex of whoever changes how the service starts (record 0190,
+ * section 5), from the look at Start to the end of the move. */
+static BOOL refreshHost(const char *source,char *target,char *stage,BOOL *changed)
+{
+    BOOL ok=FALSE, same;
+    HANDLE lock=CreateMutexA(NULL,FALSE,"RDC-WDMHOST-Start");
+    DWORD wait=lock ? WaitForSingleObject(lock,60000) : WAIT_FAILED;
+    if (wait==WAIT_OBJECT_0 || wait==WAIT_ABANDONED) {
+        ok=hostSideOn(source,target,&same) &&
+           (same ? removeStage(stage) : refreshStagedFile(source,target,stage,changed)) &&
+           hostSideOff(source,target);
+        ReleaseMutex(lock);
+    }
+    if (lock) CloseHandle(lock);
+    return ok;
+}
+
 static BOOL fileClusters(const char *path,DWORD cluster,DWORD *count)
 {
     FILE *f=fopen(path,"rb");
@@ -914,11 +1343,9 @@ static BOOL fileClusters(const char *path,DWORD cluster,DWORD *count)
     return TRUE;
 }
 
-static BOOL upgradeSpace(const char *target,const char *source,DWORD cluster,DWORD *free)
+static BOOL stageSpace(const char *target,const char *source,const char *stage,DWORD cluster,DWORD *free)
 {
-    char stage[PATH_CAP];
     DWORD old, staged, needed;
-    stagedPath(stage,target);
     if (!fileClusters(stage,cluster,&staged)) return FALSE;
     if (source && sameImage(target,source)) {
         *free+=staged;
@@ -939,25 +1366,51 @@ static BOOL upgradeSpace(const char *target,const char *source,DWORD cluster,DWO
     return TRUE;
 }
 
-static BOOL refreshKit(const char *dir,char *source,char *leaf,BOOL *driverChanged)
+static BOOL upgradeSpace(const char *target,const char *source,DWORD cluster,DWORD *free)
+{
+    char stage[PATH_CAP];
+    stagedPath(stage,target);
+    return stageSpace(target,source,stage,cluster,free);
+}
+
+/* The second copy of a host with Start 0 is there until the first is
+ * replaced; used gets its clusters. One the service names, left by a run that
+ * was cut, is used as it is; an older one goes first. */
+static BOOL hostSideSpace(const char *source,const char *target,DWORD cluster,DWORD *free,DWORD *used)
+{
+    char side[PATH_CAP];
+    const char *named;
+    DWORD old;
+    BOOL first;
+    *used=0;
+    if (!hostState(&first,&named)) return FALSE;
+    if (!first || named!=hostBoot || sameImage(target,source)) return TRUE;
+    if (!systemDriverPath(side,"RDCWDMH.SYS") || !fileClusters(side,cluster,&old) ||
+        !fileClusters(source,cluster,used) || *free+old<*used) return FALSE;
+    *free=*free+old-*used;
+    return TRUE;
+}
+
+static BOOL refreshKit(const char *dir,char *source,char *leaf,BOOL *driverChanged,BOOL *hostChanged)
 {
     typedef BOOL (WINAPI *DISK_SPACE)(LPCSTR,DWORD *,DWORD *,DWORD *,DWORD *);
     DISK_SPACE diskSpace=(DISK_SPACE)(void (*)(void))GetProcAddress(
         GetModuleHandleA("KERNEL32.DLL"),"GetDiskFreeSpaceA");
     static const int order[]={2,0,1,3,4,5};
     char target[PATH_CAP], system[PATH_CAP], root[]="C:\\";
-    unsigned i, j, recorded, approximate;
+    unsigned i, j, recorded, approximate, released;
     DWORD sectors, sectorSize, freeClusters, total, cluster;
     unsigned defaultLevel=WkSetupNtPolicy(GetVersion(),"")->wdmDefault;
     const char *stem=NULL, *fallback=NULL;
-    BOOL preflight;
+    BOOL preflight, place[sizeof(systemFiles)/sizeof(*systemFiles)];
 
     if (!WkReadLevels(&recorded,&approximate)) return FALSE;
     wsprintf(target,"%s\\WINWDM.SYS",dir);
+    released=releasedLevel(target);
     for (j=0;j<WK_TARGET_COUNT;++j) {
         unsigned level=WkTargets[j].version;
         if (level<0x100 || level>0x120) continue;
-        if (level==recorded || (!fallback && level==defaultLevel))
+        if (released ? level==released : level==recorded || (!fallback && level==defaultLevel))
             fallback=WkTargets[j].stem;
         wsprintf(leaf+1,"%s.SYS",WkTargets[j].stem);
         if (sameImage(target,source)) {
@@ -970,9 +1423,20 @@ static BOOL refreshKit(const char *dir,char *source,char *leaf,BOOL *driverChang
         if (!stem) return FALSE;
         WK_TRACE("upgrade selected recorded driver",stem,0);
     }
-    if (systemDriverPath(system,"WDMHOST.SYS") && !cngAbsent(system) &&
-        !bundledHost(source,leaf))
-        WK_TRACE("upgrade left differing host",system,0);
+    for (i=0;i<sizeof(systemFiles)/sizeof(*systemFiles);++i) {
+        place[i]=lostSystemFile(i);
+        if (!systemDriverPath(system,systemFiles[i].name)) return FALSE;
+        if (cngAbsent(system)) continue;
+        wsprintf(leaf+1,"host\\%s",systemFiles[i].name);
+        /* This kit's own is given again: a run cut after its move may have
+         * left the staged file. */
+        if (!readable(system)) {
+            WK_TRACE("upgrade could not read",system,GetLastError());
+            return FALSE;
+        }
+        place[i]=sameImage(system,source) || releasedSystemFile(i);
+        if (!place[i]) WK_TRACE("upgrade left differing host",system,0);
+    }
 
     root[0]=dir[0];
     if (dir[1]!=':' || !diskSpace || !diskSpace(root,&sectors,&sectorSize,&freeClusters,&total) ||
@@ -992,6 +1456,22 @@ static BOOL refreshKit(const char *dir,char *source,char *leaf,BOOL *driverChang
             } else if (!refreshKitFile(source,target,file==0 ? driverChanged : NULL))
                 return FALSE;
         }
+        for (i=0;i<sizeof(systemFiles)/sizeof(*systemFiles);++i) {
+            if (!place[i]) continue;
+            if (!systemDriverPath(system,systemFiles[i].name) ||
+                !systemDriverPath(target,systemFiles[i].stage)) return FALSE;
+            wsprintf(leaf+1,"host\\%s",systemFiles[i].name);
+            if (preflight) {
+                DWORD extra=0;
+                if ((!i && !hostSideSpace(source,system,cluster,&freeClusters,&extra)) ||
+                    !stageSpace(system,source,target,cluster,&freeClusters)) {
+                    WK_TRACE("upgrade space check failed",system,GetLastError());
+                    return FALSE;
+                }
+                freeClusters+=extra;
+            } else if (i ? !refreshStagedFile(source,system,target,hostChanged) :
+                           !refreshHost(source,system,target,hostChanged)) return FALSE;
+        }
         if (!preflight) return TRUE;
         wsprintf(target,"%s\\KIT.VER",dir);
         if (!upgradeSpace(target,NULL,cluster,&freeClusters)) {
@@ -1005,7 +1485,7 @@ static BOOL commitKitVersion(char *target)
 {
     char stage[PATH_CAP];
     FILE *f;
-    BOOL ok, oldVersion=stampMatches(target,previousStamp,sizeof(previousStamp)-1);
+    BOOL ok, oldVersion=previousKit(target);
     stagedPath(stage,target);
     if (!stampMatches(stage,kitStamp,sizeof(kitStamp)-1)) {
         /* During recovery KIT.N16 may be the only proof of an interrupted
@@ -1047,8 +1527,115 @@ static BOOL changeLevels(const char *optionPath,unsigned wdm,int optIn,
     return TRUE;
 }
 
+/* Before any KMDF helper step the kit's files are on the disk (record 0101,
+ * "Upgrade"): KIT.VER flushed, the kit's volume flushed through its handle,
+ * then UNINST.EXE read back and found to be this Setup's; a failure stops
+ * Setup before the framework is touched. */
+static BOOL kmdfReady(const char *dir,char *source,char *leaf,const char *versionPath)
+{
+    char volume[]="\\\\.\\C:", target[PATH_CAP];
+    HANDLE h;
+    BOOL ok;
+    if (!flushPath(versionPath,FALSE)) return FALSE;
+    if (dir[1]!=':') return FALSE;
+    volume[4]=dir[0];
+    h=CreateFileA(volume,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,OPEN_EXISTING,0,NULL);
+    if (h==INVALID_HANDLE_VALUE) {
+        WK_TRACE("KMDF open volume for flush",volume,GetLastError());
+        return FALSE;
+    }
+    ok=flushHandle(h,volume);
+    if (!CloseHandle(h) || !ok) return FALSE;
+    wsprintf(target,"%s\\UNINST.EXE",dir);
+    strcpy(leaf+1,"UNINST.EXE");
+    if (sameImage(target,source)) return TRUE;
+    WK_TRACE("KMDF UNINST.EXE read back","not this Setup's",0);
+    return FALSE;
+}
+
+/* Whether this run keeps the framework: the box, or the receipt's state,
+ * where a removal begun stays a removal. */
+static BOOL kmdfKept(void)
+{
+    return kmdfChoice<0 ? WkKmdfReceiptKeeps(WkKmdfReceipt()) : kmdfChoice!=0;
+}
+
+/* Before the kit's new version is committed: a run cut between the two finds
+ * the kit current, and only the receipt says that the framework's new build
+ * is still to be installed. Whether the framework can be changed now (the
+ * host's refusal of the processors at this start, a file missing from the
+ * media) makes no difference: it stays installed, its new build owed. A
+ * removal is recorded there too, or the next run would keep the framework. */
+static BOOL kmdfMark(void)
+{
+    if ((GetVersion() & 0xffUL)>=4) return TRUE;
+    if (!kmdfKept()) return WkKmdfMarkRemoving()==WK_KMDF_OK;
+    return WkKmdfMark()==WK_KMDF_OK;
+}
+
+/* The KMDF framework on NT 3.1 to 3.51 once the kit is in place. The kit
+ * stays whatever the framework's step answers; Setup reports it. */
+static BOOL kmdfStep(HWND w,const char *dir,char *source,char *leaf,const char *versionPath,BOOL upgrade)
+{
+    static const char recordError[]="The KMDF framework's record could not be read or written. Run Setup again to retry.";
+    int choice, result;
+    BOOL restart;
+    if ((GetVersion() & 0xffUL)>=4) return TRUE;   /* NT 4.0's is Explorer Setup's */
+    choice=kmdfKept();
+    if (!choice && WkKmdfReceipt()==WK_KMDF_RECEIPT_NONE) return TRUE;
+    if (choice && WkKmdfAvailable()!=WK_KMDF_OFFERED) {
+        WK_TRACE("KMDF framework not available","left as it is",0);
+        if (kmdfChoice!=1) return TRUE;
+        /* The page offered it and the user chose it: the choice is kept for
+         * the next run, and said. */
+        installExitCode=1;
+        return error(w,WkKmdfMark()==WK_KMDF_OK ? WkKmdfUnavailableText(WkKmdfAvailable()) : recordError);
+    }
+    /* The choice, before anything of the step can fail: the next run, a plain
+     * silent one too, goes on with it. A first installation has it already. */
+    if (choice && WkKmdfReceipt()==WK_KMDF_RECEIPT_NONE && WkKmdfMark()!=WK_KMDF_OK) {
+        installExitCode=1;
+        return error(w,recordError);
+    }
+    if (!kmdfReady(dir,source,leaf,versionPath)) {
+        installExitCode=1;
+        return error(w,"Setup could not confirm the kit's files on the disk, so the KMDF framework was not changed. Run Setup again to retry.");
+    }
+    result=WkKmdfApply(w,choice,upgrade,silentInstall,&restart);
+    if (result==WK_KMDF_DONE || result==WK_KMDF_RESTART) return TRUE;
+    installExitCode=result==WK_KMDF_UNAVAILABLE ? 2 : 1;
+    WK_TRACE("KMDF framework step failed",dir,(unsigned long)result);
+    return FALSE;
+}
+
 #endif
 
+
+#ifdef _WIN32
+/* A command of the installed kit's HOSTCTL: early auto and early restore
+ * (design record 0190) and winmm remove (record 0181). Its exit code, or -1
+ * when it did not run to its end. */
+static int hostTool(const char *dir,const char *what)
+{
+    char program[PATH_CAP], command[PATH_CAP+32];
+    STARTUPINFOA startup;
+    PROCESS_INFORMATION child;
+    DWORD code=1;
+    int result=-1;
+    wsprintf(program,"%s\\HOSTCTL.EXE",dir);
+    wsprintf(command,"\"%s\" %s",program,what);
+    memset(&startup,0,sizeof(startup));
+    startup.cb=sizeof(startup);
+    startup.dwFlags=STARTF_USESHOWWINDOW;
+    startup.wShowWindow=SW_HIDE;
+    if (!CreateProcessA(program,command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child)) return -1;
+    if (WaitForSingleObject(child.hProcess,120000)==WAIT_OBJECT_0 &&
+        GetExitCodeProcess(child.hProcess,&code)) result=(int)code;
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+    return result;
+}
+#endif
 
 BOOL WkInstall(HWND w, unsigned selection, int approximate, unsigned wdmLevel, BOOL silent)
 {
@@ -1065,7 +1652,8 @@ BOOL WkInstall(HWND w, unsigned selection, int approximate, unsigned wdmLevel, B
     BOOL wdm600=wdmLevel==0x600 || approximate==2;
     WK_KIT_STATE state;
     BOOL maintenance, upgrade, versionWritten=FALSE, levelsKept=FALSE;
-    BOOL driverChanged=FALSE;
+    BOOL driverChanged=FALSE, hostChanged=FALSE, kmdfDone, audioRestart=FALSE;
+    const char *audioError="Setup could not save the audio settings.";
     const char *upgradeError="Setup could not finish the upgrade. Run Setup again to retry.";
     BOOL nt4=(GetVersion() & 0xffUL)==4, cngPlaced=FALSE;
     const char *cngError="Setup could not verify or install RDCCNG.SYS for WDM 6.00.";
@@ -1165,7 +1753,8 @@ BOOL WkInstall(HWND w, unsigned selection, int approximate, unsigned wdmLevel, B
         if (status!=ERROR_FILE_NOT_FOUND && status!=ERROR_PATH_NOT_FOUND)
             return unavailable(w,"Setup needs an empty WINWDM folder under Windows.");
     }
-    if (approximate==2 && !bundledHost(source,leaf))
+    if (approximate==2 && !bundledHost(source,leaf) && !(upgrade && releasedSystemFile(0)) &&
+        !(maintenance && lostSystemFile(0)))
         return unavailable(w,"The installed WDMHOST.SYS cannot be verified for WDM 6.00. Remove the kit and install this one.");
 #ifdef WK_INSTALL_TRACE
     if (approximate==2) startInstallTrace();
@@ -1175,7 +1764,7 @@ BOOL WkInstall(HWND w, unsigned selection, int approximate, unsigned wdmLevel, B
 #ifdef WK_UPGRADE_TRACE
         startUpgradeTrace();
 #endif
-        WK_TRACE("upgrade from 1.5",kitStamp,0);
+        WK_TRACE("upgrade from an earlier kit",kitStamp,0);
         if (!upgradeServiceMatches(driver))
             return unavailable(w,"Setup could not verify the installed WdmKit service.");
         if (!upgradeRenameClear(dir))
@@ -1185,20 +1774,28 @@ BOOL WkInstall(HWND w, unsigned selection, int approximate, unsigned wdmLevel, B
             wsprintf(message,"Close %s before upgrading RDC WinWDM.",strrchr(to,'\\')+1);
             return unavailable(w,message);
         }
-        refreshed=refreshKit(dir,source,leaf,&driverChanged);
-        if (driverChanged) WK_TRACE("upgrade restart required",driver,0);
+        refreshed=refreshKit(dir,source,leaf,&driverChanged,&hostChanged);
+        if (driverChanged || hostChanged) WK_TRACE("upgrade restart required",driver,0);
         if (!refreshed) return unavailable(w,upgradeError);
-        if (!wdmLevel && approximate<0) goto commitUpgrade;
+        /* (RDCCNG.SYS is replaced below, with the level it belongs to.) */
+        if (!wdmLevel && approximate<0 && !(nt4 && wdm600)) goto commitUpgrade;
     }
+    /* The same version again repairs: an altered or missing file is put back. */
+    if (maintenance && !upgrade && !refreshKit(dir,source,leaf,&driverChanged,&hostChanged))
+        return unavailable(w,"Setup could not repair the installed files. Close the programs of RDC WinWDM and run Setup again.");
+    /* A first installation cut before the end of its registration goes on. */
+    if (maintenance && !upgrade && !finishRegistration(w,dir,driver)) return unavailable(w,why);
     if (maintenance) {
         if (levelsKept) {
             if (!silentInstall)
                 MessageBox(w,"Setup kept the existing WDMHOST levels. Use HOSTCTL to change them.",KIT_TITLE,MB_OK);
         } else {
-            if (nt4 && wdm600 && !placeCng(dir,source,leaf,&cngPlaced))
+            if (nt4 && wdm600 && !placeCng(dir,source,leaf,TRUE,&cngPlaced))
                 return upgrade ? unavailable(w,cngError) : error(w,cngError);
-            if (!changeLevels(approximate==2 ? option600Path : optionPath,wdmLevel,
-                              approximate,owned(optionPath),owned(option600Path))) {
+            i=changeLevels(approximate==2 ? option600Path : optionPath,wdmLevel,
+                           approximate,owned(optionPath),owned(option600Path));
+            settleSystemHive();
+            if (!i) {
                 why="Setup could not save the reported levels.";
                 if (upgrade) return unavailable(w,why);
                 goto failed;
@@ -1214,13 +1811,33 @@ BOOL WkInstall(HWND w, unsigned selection, int approximate, unsigned wdmLevel, B
             }
         }
 commitUpgrade:
+        i=WkSaveAudio(WkAudioChoice,&audioRestart);
+        settleSystemHive();
+        if (!i) return upgrade ? unavailable(w,audioError) : error(w,audioError);
+        /* The host folder is beside this program, not in the kit's. */
+        strcpy(leaf+1,"host\\HOSTCTL.EXE");
         if (upgrade) {
-            if (!commitKitVersion(versionPath)) return unavailable(w,upgradeError);
-            if (driverChanged && !silentInstall)
-                MessageBox(w,"Restart Windows to load the updated WINWDM.SYS.",KIT_TITLE,MB_OK);
+            i=WkRefreshWave(source);
+            settleSystemHive();
+            if (!i) return unavailable(w,upgradeError);
+        }
+        /* Entries of others that leave no room fail no Setup. */
+        WkConnectSound(source);
+        settleSystemHive();
+        if (upgrade) {
+            if (!kmdfMark() || !commitKitVersion(versionPath)) return unavailable(w,upgradeError);
+            /* A run that goes on after a cut may find every file in place and
+             * the earlier drivers still running. */
+            WK_TRACE("upgrade finished, restart Windows",driver,0);
+            if (!silentInstall)
+                MessageBox(w,driverChanged && !hostChanged ? "Restart Windows to load the updated WINWDM.SYS." :
+                             "Restart Windows to load the updated drivers.",KIT_TITLE,MB_OK);
         } else if (!removeKitStages(dir)) {
             return unavailable(w,"A kit file is still in use. Close it and retry.");
-        }
+        } else if ((driverChanged || hostChanged) && !silentInstall)
+            MessageBox(w,"Restart Windows to load the updated drivers.",KIT_TITLE,MB_OK);
+        if (!upgrade && audioRestart && !driverChanged && !hostChanged && !silentInstall)
+            MessageBox(w,"The audio settings are used from the next start of Windows.",KIT_TITLE,MB_OK);
         goto installed;
     }
 #endif
@@ -1233,6 +1850,14 @@ commitUpgrade:
         if (!copy(source,to)) goto failed;
         ++written;
     }
+#if defined(_WIN32) && defined(WK_SETUP)
+    wsprintf(to,"%s\\KIT.NEW",dir);
+    f=fopen(to,"wb");
+    if (!f || fclose(f)) goto failed;
+    /* From KIT.ID on, a run after a cut is a maintenance run, which knows the
+     * framework's choice by its receipt alone. */
+    if (!kmdfMark()) goto failed;
+#endif
     f=fopen(manifest,"wb");
     if (!f) {
         WK_TRACE("marker open","KIT.ID",GetLastError());
@@ -1250,7 +1875,7 @@ commitUpgrade:
     versionWritten=TRUE;
     i=(fwrite(kitStamp,1,sizeof(kitStamp)-1,f)==sizeof(kitStamp)-1);
     if (fclose(f) || !i) goto failed;
-    if (nt4 && wdm600 && !placeCng(dir,source,leaf,&cngPlaced)) {
+    if (nt4 && wdm600 && !placeCng(dir,source,leaf,FALSE,&cngPlaced)) {
         why=cngError;
         goto failed;
     }
@@ -1279,13 +1904,41 @@ commitUpgrade:
         }
         levelsSaved=TRUE;
     }
+#ifdef WK_SETUP
+    i=WkSaveAudio(WkAudioChoice,&audioRestart);
+    settleSystemHive();
+    if (!i) {
+        why=audioError;
+        goto failed;
+    }
+#endif
     if (hasAddRemovePrograms() && !registerUninstaller(dir,&arpOpened))
         goto failed;
+#ifdef WK_SETUP
+    wsprintf(to,"%s\\KIT.NEW",dir);
+    if (!removeStage(to)) goto failed;
+#endif
 #else
     (void)wdmLevel;
 #endif
 #if defined(_WIN32) && defined(WK_SETUP)
 installed:
+    kmdfDone=kmdfStep(w,dir,source,leaf,versionPath,upgrade);
+    settleSystemHive();
+    /* A WDMHOST made by HOSTCTL is there already on an upgrade. After all
+     * else that can fail, and also when the framework's step did: the rest
+     * of the kit is installed then (record 0190, section 3). */
+    i=hostTool(dir,"early auto");
+    settleSystemHive();
+    WK_TRACE("HOSTCTL early auto",dir,(unsigned long)i);
+    if (i!=0 && i!=3 && !silentInstall)
+        MessageBox(w,"Setup could not make the driver host start with Windows. Run HOSTCTL early on.",KIT_TITLE,MB_OK);
+    if (!kmdfDone) {
+#if defined(WK_INSTALL_TRACE) || defined(WK_UPGRADE_TRACE)
+        if (traceLog) finishInstallTrace("KMDF framework step failed");
+#endif
+        return FALSE;
+    }
 #endif
 #if defined(WK_INSTALL_TRACE) || defined(WK_UPGRADE_TRACE)
     finishInstallTrace(NULL);
@@ -1298,6 +1951,12 @@ failed:
     /* Wording approved (roadmap question 566). */
     if (arpOpened && !rollbackUninstaller())
         return error(w,"Could not remove the Add/Remove Programs entry. Run Uninstall to retry.");
+#ifdef WK_SETUP
+    i=WkRestoreAudio();
+    settleSystemHive();
+    if (!i)
+        return error(w,"Could not restore the audio settings. Run Uninstall to retry.");
+#endif
     if (levelsSaved && !WkClearPendingLevels())
         return error(w,"Could not remove the pending reported levels. Run Uninstall to retry.");
     if (optionWritten && !WkApproximateChoice(FALSE,approximate))
@@ -1311,6 +1970,10 @@ failed:
     if (cngPlaced && !removeCng(dir))
         return error(w,"Setup could not remove RDCCNG.SYS. Run Uninstall to retry.");
     if (versionWritten) remove(versionPath);
+    if (!maintenance) {
+        wsprintf(to,"%s\\KIT.NEW",dir);
+        removeStage(to);
+    }
     if (!maintenance)
 #endif
     remove(manifest);
@@ -1333,11 +1996,42 @@ BOOL WkUninstall(HWND w)
 #endif
     if (!paths(dir,driver,manifest) || !owned(manifest))
         return error(w,"Cannot verify the installed kit.");
+#ifdef _WIN32
+    /* Sound driver entries stop the removal of a kit whose HOSTCTL is gone,
+     * before anything is changed: programs would load a driver whose host is
+     * gone, and only HOSTCTL puts the old ones back. */
+    wsprintf(to,"%s\\HOSTCTL.EXE",dir);
+    if (cngAbsent(to) && soundEntriesLeft())
+        return error(w,"HOSTCTL.EXE is missing, so the sound driver entries cannot be put back. Run Setup again to restore it, then run Uninstall.");
+    /* The KMDF framework goes first, on NT 3.1 to 3.51: on a restart answer
+     * or a failure Uninstall stops here, so the kit, its group and Uninstall
+     * itself stay for the retry (record 0101, "Removal"). */
+    if ((GetVersion() & 0xffUL)<4) {
+        BOOL restart;
+        i=WkKmdfApply(w,0,0,FALSE,&restart);
+        settleSystemHive();
+        if (i!=WK_KMDF_DONE) return FALSE;
+    }
+    /* Before the kit is removed: a WDMHOST made by HOSTCTL stays with its
+     * drivers, and its start goes back to what it was before this kit set
+     * it. A kit whose HOSTCTL is gone can still be removed; the start then
+     * stays as it is. */
+    if (!cngAbsent(to)) {
+        i=hostTool(dir,"early restore");
+        settleSystemHive();
+        if (i!=0 && i!=3) return error(w,"Could not put back how the driver host starts. Run Uninstall again to retry.");
+        /* The sound driver entries that HOSTCTL made by itself. */
+        i=hostTool(dir,"winmm remove");
+        settleSystemHive();
+        if (i!=0) return error(w,"Could not put back the sound driver entries. Run Uninstall again to retry.");
+    }
+#endif
     if (!driverChange(driver,FALSE)) return error(w,"Could not unregister the driver. Close RDC WinWDM Info and retry.");
 #ifdef _WIN32
     if ((GetVersion() & 0xffUL)==4 && !removeCng(dir))
         return error(w,"Uninstall could not remove RDCCNG.SYS. Run Uninstall again to retry.");
     if (!WkClearPendingLevels()) return error(w,"Could not remove the pending reported levels.");
+    if (!WkClearPendingAudio()) return error(w,"Could not remove the pending audio settings.");
     wsprintf(to,"%s\\WDM600.ID",dir);
     if (owned(to)) {
         if (!WkClearSetupChoice() || remove(to))
@@ -1420,6 +2114,7 @@ void WkCleanLauncher(HINSTANCE app)
     if (remove(file)) {
 #ifdef _WIN32
         MoveFileExA(file,NULL,MOVEFILE_DELAY_UNTIL_REBOOT);
+        settleSystemHive();
 #else
         char command[PATH_CAP+26];
         wsprintf(command,"COMMAND.COM /C DEL %s",file);

@@ -35,6 +35,8 @@ typedef struct { const char *Name; PVOID Address; } EXPORT, WK_EXPORT;
 #define WkVxd95UuidCreate NULL
 #define WkVxd95Prefetch(...) NULL
 #define WkVxd95AnsiOverride(...) 0
+#define WkVxdKeSaveFloatingPointState NULL
+#define WkVxdKeRestoreFloatingPointState NULL
 #define WkVxd95VersionLookup(...) NULL
 #define WkPlat31WdmLevel(...) 0
 #define WkVxd95RangeLookup(...) NULL
@@ -58,6 +60,7 @@ static char vmmSetConditionMask[1], WkHalAllocateCrashDumpRegisters[1], WkQueryD
 static char WkAssignSlotResources[1], WkVxdXpWalkFrameChain[1], WkVxdXpCallersAddress[1];
 static char WkVxd95SharedAlignment[1], win95StallExecutionProcessor[1], WkVxd95GetCallersAddress[1];
 static char WkVxd95CaptureStackBackTrace[1], WkVxd95RandomEx[1];
+static char win95PageEntireDriver[1], win95ResetDriverPaging[1];
 static char WkVxdUnregisterPlugPlayNotificationEx[1], WkVxdDereferenceObjectDeferDelete[1];
 static PVOID WkVxd95BadPointerAddress(void) { return NULL; }
 static char firstRunClear95[1];

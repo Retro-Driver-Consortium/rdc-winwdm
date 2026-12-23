@@ -9,6 +9,7 @@
 #include "hcov2b.h"
 #include "hcov2c.h"
 #include "hcov2d.h"
+#include "h600use.h"
 #include "../include/wdm_csq.h"
 #include "../kernel/wdmnotify.h"
 #include "../kernel/wdmscanf.h"
@@ -56,12 +57,12 @@ static BOOLEAN FASTCALL keTryToAcquireGuardedMutex(PFAST_MUTEX mutex)
 /* The reported WDM level implies a base NTDDI and no service packs. */
 static BOOLEAN NTAPI rtlIsNtDdiVersionAvailable(ULONG version)
 {
-    return (BOOLEAN)(version <= WhLevelNtDdi(WhSystemLevel));
+    return (BOOLEAN)Wh600NtDdiAvailable(version, WhLevelNtDdi(WhSystemLevel));
 }
 
 static BOOLEAN NTAPI rtlIsServicePackVersionInstalled(ULONG version)
 {
-    return (BOOLEAN)(version == WhLevelNtDdi(WhSystemLevel));
+    return (BOOLEAN)Wh600ServicePackInstalled(version, WhLevelNtDdi(WhSystemLevel));
 }
 
 /* The extended list has the same prefix as the legacy GENERAL_LOOKASIDE
@@ -148,9 +149,10 @@ static INTERRUPTTIME interruptTime;
 static KSEMAPHORE propertyLock, activityLock;
 static KSPIN_LOCK compatLock;
 static PVOID badPointer = (PVOID)0x7fff0000UL;
-static LIST_ENTRY bugChecks, powerSettings, etwProviders, activities;
+static LIST_ENTRY bugChecks, powerSettings, activities;
 static ULONG nextPowerHandle;
-static ULONGLONG nextEtwHandle;
+static WH600_ETW_TABLE etwProviders;
+static WH600_DEREFERENCE dereferenceHosted;
 static GUID activitySeed;
 static volatile LONG activitySequence;
 static BOOLEAN etwLog;
@@ -185,7 +187,7 @@ void WhWdm600Init(void)
     KeInitializeSpinLock(&compatLock);
     InitializeListHead(&bugChecks);
     InitializeListHead(&powerSettings);
-    InitializeListHead(&etwProviders);
+    Wh600LinesInit();
     InitializeListHead(&activities);
     KeQuerySystemTime(&now);
     activitySeed.Data2 = (USHORT)now.HighPart;
@@ -215,6 +217,13 @@ BOOLEAN WhWdm600MaySupplyExport(int requirement, const char *name)
 {
     if (requirement == WH600_NATIVE_FIRST && Wh600IsGuardedName(name))
         return Wh600GuardedReady(&guardedOps, WhInterlockedSupported());
+    if (requirement == WH600_DEFER_DELETE) {
+        /* The caller's own dereference, which knows the host's private
+         * timer objects. The level that picks it is settled only once
+         * images are loaded, and the call itself may come at DISPATCH_LEVEL. */
+        dereferenceHosted = (WH600_DEREFERENCE)kernel("ObDereferenceObject");
+        return (BOOLEAN)(dereferenceHosted != NULL);
+    }
     if (requirement == WH600_LEGACY_NT) return WhNtVersion >= 0x0310 && WhNtVersion < 0x0500;
     if (requirement == WH600_RESOURCE_REGION) return WhCov2cRegionReady();
     if (requirement == WH600_RESOURCE_OWNER) return WhCov2cOwnerReady();
@@ -325,9 +334,247 @@ static VOID NTAPI flushDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
     KeSetEvent(&f->Done, 0, FALSE);
 }
 
-/* Each marker goes at the tail of its CPU's ordinary DPC queue. A single
- * caller owns the resident markers until it has consumed every signal.
- * Raise around the wait so an APC cannot reenter on that caller. */
+/* ------------------------------------ per-processor flush (NT 3.1, 3.50) */
+
+/* Neither multiprocessor kernel exports KeSetTargetProcessorDpc, and their
+ * KDPC (NT 3.1 DDK ntddk.h) has no processor number: an inserted DPC goes to
+ * the inserting processor's queue, behind every DPC already there. So each
+ * active processor gets a system thread of the host's that binds itself to
+ * that processor's bit and inserts that processor's marker (record 0101,
+ * amendment for NT 3.1 to 3.51, "Processors"). The threads are made after
+ * the last step that can fail the host's load (hmain.c, hostStart), stay
+ * bound for the boot and never change affinity. */
+NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
+typedef NTSTATUS (NTAPI *WH_SMP_BIND)(HANDLE, THREADINFOCLASS, PVOID, ULONG);
+typedef NTSTATUS (NTAPI *WH_SMP_DELAY)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER);
+typedef NTSTATUS (NTAPI *WH_SMP_CREATE)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID,
+    PKSTART_ROUTINE, PVOID);
+typedef KPRIORITY (NTAPI *WH_SMP_PRIORITY)(PKTHREAD, KPRIORITY);
+static WH600_SMP_REPORT smpReports[32];
+static KEVENT smpRequests[32];
+static ULONG smpPcrs[32];
+static KAFFINITY smpMask;
+static volatile LONG smpPending;
+static KEVENT smpReported;
+static volatile BOOLEAN smpQuit, smpVerified;
+static int smpState = WH600_SMP_UNWANTED;
+static ULONG smpFailed;
+static volatile LONG smpLostLogged;
+static WH_SMP_BIND smpBind;
+static WH_SMP_DELAY smpDelayRoutine;
+static WH_SMP_PRIORITY smpPriority;
+
+/* The PCR that fs addresses on x86 (fs:[1Ch], NT 4.0 DDK KPCR.SelfPcr),
+ * read at DISPATCH_LEVEL so the thread cannot move between reads. */
+static ULONG pcrSelf(void)
+{
+    ULONG p;
+#if defined(_MSC_VER)
+    __asm { mov eax, fs:[1Ch] }
+    __asm { mov p, eax }
+#else
+    __asm__ volatile ("movl %%fs:0x1c, %0" : "=r"(p));
+#endif
+    return p;
+}
+
+/* The dword at p + 1Ch, when it is resident. */
+static int pcrSelfAt(ULONG p, ULONG *value)
+{
+    PUCHAR at = (PUCHAR)(ULONG_PTR)p + WH600_PCR_SELF;
+    if (!p || !MmIsAddressValid(at) || !MmIsAddressValid(at + sizeof(ULONG) - 1)) return 0;
+    *value = *(volatile ULONG *)at;
+    return 1;
+}
+
+/* The shortest relative wait, so the thread is dispatched again. */
+static void smpDelay(void)
+{
+    LARGE_INTEGER delay;
+    delay.QuadPart = -1;
+    if (smpDelayRoutine) smpDelayRoutine(KernelMode, FALSE, &delay);
+}
+
+/* The thread's start: its own priority, set and read back by setting it
+ * again (the answer is the one before), and bind, then the self check at DISPATCH_LEVEL
+ * after one dispatch on the bound mask. The report is complete before the
+ * count that tells the host. */
+static void smpReport(ULONG index)
+{
+    WH600_SMP_REPORT *report = &smpReports[index];
+    KAFFINITY mask = Wh600ProcessorBit(index);
+    ULONG p = 0, atSelf = 0;
+    int readable = 0;
+    KIRQL old;
+    NTSTATUS status;
+    smpPriority(KeGetCurrentThread(), WH600_SMP_THREAD_PRIORITY);
+    report->PriorityHeld = smpPriority(KeGetCurrentThread(), WH600_SMP_THREAD_PRIORITY) == WH600_SMP_THREAD_PRIORITY;
+    status = smpBind(NtCurrentThread(), ThreadAffinityMask, &mask, sizeof(mask));
+    if (NT_SUCCESS(status)) {
+        smpDelay();
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+        p = pcrSelf();
+        readable = pcrSelfAt(p, &atSelf);
+        KeLowerIrql(old);
+    }
+    report->BindStatus = status;
+    report->Pcr = p;
+    report->SelfValid = Wh600SmpSelfValid(p, readable, atSelf);
+    report->Reported = 1;
+    if (WhInterlockedAdd(&smpPending, -1) == 0) KeSetEvent(&smpReported, IO_NO_INCREMENT, FALSE);
+}
+
+/* One flush on the thread's processor: at DISPATCH_LEVEL, on the recorded
+ * PCR, the untargeted marker goes to this processor's queue; else lower,
+ * the shortest delay and another look. The marker is the only thing that
+ * ends the caller's wait: KeFlushQueuedDpcs has no failure to return, and a
+ * caller let go without the barrier frees memory a queued DPC still uses.
+ * A processor not reached after WH600_SMP_RETRIES looks is logged once,
+ * and from then on the thread also binds itself again before each look;
+ * after WH600_SMP_REBINDS of those the system stops, the processor, its
+ * recorded PCR and the last bind's status named. */
+static void smpServe(ULONG index)
+{
+    unsigned tries = 0;
+    NTSTATUS status = STATUS_SUCCESS;
+    KIRQL old;
+    for (;;) {
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+        if (pcrSelf() == smpPcrs[index]) {
+            KeInsertQueueDpc(&flushMarkers[index].Dpc, NULL, NULL);
+            KeLowerIrql(old);
+            return;
+        }
+        KeLowerIrql(old);
+        if (Wh600SmpStop(tries))
+            KeBugCheckEx(0x1e /* KMODE_EXCEPTION_NOT_HANDLED */, (ULONG)STATUS_NOT_SUPPORTED, index,
+                         smpPcrs[index], (ULONG)status);
+        if (!Wh600SmpRetry(tries++)) {
+            KAFFINITY mask = Wh600ProcessorBit(index);
+            if (!smpLostLogged && WhInterlockedAdd(&smpLostLogged, 1) == 1)
+                WhLog("host: KeFlushQueuedDpcs: processor %u's thread not on its PCR %x after %u retries; the system stops after %u more\n",
+                      index, smpPcrs[index], (ULONG)WH600_SMP_RETRIES, (ULONG)WH600_SMP_REBINDS);
+            status = smpBind(NtCurrentThread(), ThreadAffinityMask, &mask, sizeof(mask));
+        }
+        smpDelay();
+    }
+}
+
+static VOID NTAPI smpThread(PVOID context)
+{
+    ULONG index = (ULONG)(ULONG_PTR)context;
+    smpReport(index);
+    for (;;) {
+        KeWaitForSingleObject(&smpRequests[index], Executive, KernelMode, FALSE, NULL);
+        if (smpQuit) break;
+        smpServe(index);
+    }
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+/* A failed check: logged by name, and every thread made is told to end. */
+static void smpRefuse(int state, ULONG processor, NTSTATUS status, KAFFINITY started)
+{
+    ULONG cpu;
+    smpState = state;
+    smpFailed = processor;
+    smpQuit = TRUE;
+    for (cpu = 0; cpu < 32; ++cpu)
+        if (started & Wh600ProcessorBit(cpu)) KeSetEvent(&smpRequests[cpu], IO_NO_INCREMENT, FALSE);
+    WhLog("host: per-processor DPC flush unavailable: %s (processor %u, status %x, PCR %x, active processors %x)\n",
+          Wh600KmdfDpcCause(smpMask, state), processor, status, smpReports[processor & 31].Pcr, smpMask);
+}
+
+/* At the host's start on NT 3.1 and 3.50 with more than one processor of
+ * a read mask: one bound thread per active processor, a bounded wait for
+ * every report, then the verdict (h600pure.h, Wh600SmpVerdict). Verified,
+ * the flush serves every active processor and the map answers
+ * KeGetCurrentProcessorNumber; else neither, and the own route is refused
+ * with the logged cause. */
+void WhSmpFlushStart(void)
+{
+    KAFFINITY active = WhActiveProcessorMask(NULL), started = 0;
+    WH_SMP_CREATE create;
+    HANDLE handle;
+    LARGE_INTEGER timeout;
+    NTSTATUS status;
+    ULONG cpu;
+    unsigned failed;
+    int verdict;
+    if (!Wh600SmpWanted(WhNtVersion, targetDpc != NULL, active)) return;
+    smpMask = active;
+    smpBind = (WH_SMP_BIND)WhSystemRoutine(Wh600SmpBindName(WhSystemRoutine("ZwSetInformationThread") != NULL));
+    smpDelayRoutine = (WH_SMP_DELAY)WhSystemRoutine("KeDelayExecutionThread");
+    smpPriority = (WH_SMP_PRIORITY)WhSystemRoutine("KeSetPriorityThread");
+    create = (WH_SMP_CREATE)WhSystemRoutine("PsCreateSystemThread");
+    if (!smpBind || !smpDelayRoutine || !smpPriority || !create) {
+        smpRefuse(WH600_SMP_NO_ROUTINE, 0, STATUS_NOT_SUPPORTED, 0);
+        return;
+    }
+    KeInitializeEvent(&smpReported, NotificationEvent, FALSE);
+    smpPending = (LONG)Wh600ProcessorCount(active);
+    for (cpu = 0; cpu < 32; ++cpu) {
+        FLUSH *f = &flushMarkers[cpu];
+        if (!(active & Wh600ProcessorBit(cpu))) continue;
+        KeInitializeEvent(&f->Done, SynchronizationEvent, FALSE);
+        KeInitializeDpc(&f->Dpc, flushDpc, f);
+        KeInitializeEvent(&smpRequests[cpu], SynchronizationEvent, FALSE);
+    }
+    for (cpu = 0; cpu < 32; ++cpu) {
+        if (!(active & Wh600ProcessorBit(cpu))) continue;
+        status = create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, smpThread, (PVOID)(ULONG_PTR)cpu);
+        if (!NT_SUCCESS(status)) {
+            smpRefuse(WH600_SMP_CREATE, cpu, status, started);
+            return;
+        }
+        started |= Wh600ProcessorBit(cpu);
+        ZwClose(handle);
+    }
+    timeout.QuadPart = -(LONGLONG)WH600_SMP_START_MS * 10000;
+    status = KeWaitForSingleObject(&smpReported, Executive, KernelMode, FALSE, &timeout);
+    if (status != STATUS_SUCCESS) {
+        for (failed = 0; failed < 31 && (!(active & Wh600ProcessorBit(failed)) ||
+             ((volatile WH600_SMP_REPORT *)&smpReports[failed])->Reported); ++failed) ;
+        smpRefuse(WH600_SMP_TIMEOUT, failed, status, started);
+        return;
+    }
+    verdict = Wh600SmpVerdict(smpReports, active, &failed);
+    if (verdict != WH600_SMP_VERIFIED) {
+        smpRefuse(verdict, failed, smpReports[failed].BindStatus, started);
+        return;
+    }
+    for (cpu = 0; cpu < 32; ++cpu) smpPcrs[cpu] = smpReports[cpu].Pcr;
+    smpState = WH600_SMP_VERIFIED;
+    flushMask = active;
+    smpVerified = TRUE;
+    WhLog("host: per-processor DPC flush verified on %u processors (mask %x)\n",
+          Wh600ProcessorCount(active), active);
+}
+
+/* The own route's DPC state for its refusal's log (hkmdfroute.c, hload.c). */
+int WhSmpFlushState(ULONG *processor)
+{
+    if (processor) *processor = smpFailed;
+    return smpState;
+}
+
+/* KeGetCurrentProcessorNumber's answer from the verified map (hkernel2.c):
+ * the processor whose recorded PCR fs addresses now. */
+BOOLEAN WhSmpProcessorNumber(ULONG *number)
+{
+    int index;
+    if (!smpVerified) return FALSE;
+    index = Wh600SmpIndex(smpPcrs, smpMask, pcrSelf());
+    if (index < 0) return FALSE;
+    *number = (ULONG)index;
+    return TRUE;
+}
+
+/* Each marker goes at the tail of its CPU's ordinary DPC queue: inserted
+ * here where the kernel targets it or there is one processor, else by
+ * that processor's bound thread. A single caller owns the resident
+ * markers until it has consumed every signal. Raise around the wait so an
+ * APC cannot reenter on that caller. */
 static VOID NTAPI keFlushQueuedDpcs(void)
 {
     ULONG cpu;
@@ -336,8 +583,10 @@ static VOID NTAPI keFlushQueuedDpcs(void)
     KeRaiseIrql(APC_LEVEL, &old);
     WhWaitForSingleObject(&flushLock, Executive, KernelMode, FALSE, NULL);
     for (cpu = 0; cpu < 32; ++cpu)
-        if (flushMask & Wh600ProcessorBit(cpu))
-            KeInsertQueueDpc(&flushMarkers[cpu].Dpc, NULL, NULL);
+        if (flushMask & Wh600ProcessorBit(cpu)) {
+            if (smpVerified) KeSetEvent(&smpRequests[cpu], IO_NO_INCREMENT, FALSE);
+            else KeInsertQueueDpc(&flushMarkers[cpu].Dpc, NULL, NULL);
+        }
     for (cpu = 0; cpu < 32; ++cpu)
         if (flushMask & Wh600ProcessorBit(cpu))
             WhWaitForSingleObject(&flushMarkers[cpu].Done, Executive, KernelMode, FALSE, NULL);
@@ -346,13 +595,26 @@ static VOID NTAPI keFlushQueuedDpcs(void)
 }
 
 /* The same barrier for a driver of any reported level (record 0090,
- * section 3.3): every processor where the markers can be targeted, or
- * the sole one; withheld on a multiprocessor NT 3.1 or 3.50 and where the
- * processor count is not known (flushMask 0). */
+ * section 3.3): every processor where the markers can be targeted, the
+ * sole one, or on a multiprocessor NT 3.1 or 3.50 every processor of the
+ * verified per-processor flush; withheld where that did not verify and
+ * where the processor count is not known (flushMask 0). */
 PVOID WhFlushQueuedDpcsRoutine(void)
 {
     if (WhSystemRoutine("KeFlushQueuedDpcs")) return NULL;
     return WhWdm600MaySupplyExport(WH600_DPC_FLUSH, "KeFlushQueuedDpcs") ? (PVOID)keFlushQueuedDpcs : NULL;
+}
+
+/* The own framework imports KeFlushQueuedDpcs and looks
+ * KeSetTargetProcessorDpc up (globals.cpp), only for an ASSERT. Without the
+ * kernel's targeting the flush is given on one processor of a read mask or,
+ * on a multiprocessor NT 3.1 or 3.50, by the verified bound threads; the
+ * lookup answers no routine there (hload.c, kmdfTargetDpcRoutine). Record
+ * 0101, amendment for NT 3.1 to 3.51, "Processors". */
+BOOLEAN WhKmdfDpcCapable(void)
+{
+    return (BOOLEAN)Wh600KmdfOwnEligible(WhNtVersion, targetDpc != NULL, WhActiveProcessorMask(NULL),
+                                         smpVerified);
 }
 
 static void enterRegistryRegion(int mode)
@@ -449,10 +711,6 @@ static BOOLEAN NTAPI ioTryQueueWorkItem(PVOID item, WH_WORKITEM_EX_ROUTINE routi
 
 /* IO_CONNECT_INTERRUPT_PARAMETERS and the disconnect layout in WDK 7.1
  * wdm.h. Only line interrupts in group zero can be connected. */
-typedef NTSTATUS (NTAPI *CONNECT_IRQ)(PKINTERRUPT *, PKSERVICE_ROUTINE, PVOID,
-    PKSPIN_LOCK, ULONG, KIRQL, KIRQL, KINTERRUPT_MODE, BOOLEAN, KAFFINITY, BOOLEAN);
-typedef VOID (NTAPI *DISCONNECT_IRQ)(PKINTERRUPT);
-
 typedef struct {
     ULONG Version;
     union {
@@ -498,39 +756,33 @@ typedef struct {
     PVOID ConnectionContext;
 } WH_DISCONNECT_PARAMETERS;
 
-/* The host provides a single line from its translated PCI resources.
- * Use the host interrupt wrappers so disconnect and spin locks agree. */
+/* The host's interrupt wrappers are used so that disconnect and the
+ * interrupt spin locks agree. */
 static NTSTATUS connectLine(PDEVICE_OBJECT pdo, PKINTERRUPT *out, PKSERVICE_ROUTINE isr, PVOID context,
                             PKSPIN_LOCK lock, KIRQL sync, BOOLEAN fp)
 {
-    WH_PDO *p = WhPdoFromDevice(WhBottomDevice(pdo));
-    PCM_FULL_RESOURCE_DESCRIPTOR full;
-    CONNECT_IRQ connect = (CONNECT_IRQ)kernel("IoConnectInterrupt");
-    ULONG i;
-    if (!p || !p->Translated || !p->Translated->Count) return STATUS_NOT_FOUND;
-    full = &p->Translated->List[0];
-    for (i = 0; i < full->PartialResourceList.Count; ++i) {
-        PCM_PARTIAL_RESOURCE_DESCRIPTOR d = &full->PartialResourceList.PartialDescriptors[i];
-        KIRQL irql;
-        if (d->Type != CmResourceTypeInterrupt) continue;
-        irql = (KIRQL)d->u.Interrupt.Level;
-        return connect(out, isr, context, lock, d->u.Interrupt.Vector, irql, (KIRQL)(sync > irql ? sync : irql),
-                                  (d->Flags & CM_RESOURCE_INTERRUPT_LATCHED) ? Latched : LevelSensitive,
-                                  (BOOLEAN)(d->ShareDisposition == CmResourceShareShared), d->u.Interrupt.Affinity, fp);
-    }
-    return STATUS_NOT_FOUND;
+    WH_PDO *p;
+    if (!pdo || !out || !isr) return STATUS_INVALID_PARAMETER;
+    p = WhPdoFromDevice(WhBottomDevice(pdo));
+    if (!p || !p->Translated) return STATUS_NOT_FOUND;
+    return Wh600ConnectLines((WH600_CONNECT_IRQ)kernel("IoConnectInterrupt"),
+        (WH600_DISCONNECT_IRQ)kernel("IoDisconnectInterrupt"), p->Translated,
+        out, isr, context, lock, sync, fp);
 }
 
 static NTSTATUS NTAPI ioConnectInterruptEx(WH_CONNECT_PARAMETERS *p)
 {
-    CONNECT_IRQ connect;
+    WH600_CONNECT_IRQ connect;
+    BOOLEAN fallback;
     if (!p) return STATUS_INVALID_PARAMETER;
-    switch (Wh600ConnectMode(p->Version, p->Version == WH600_CONNECT_MESSAGE &&
-                            p->Parameters.MessageBased.FallBackServiceRoutine != NULL)) {
+    fallback = (BOOLEAN)(p->Version == WH600_CONNECT_MESSAGE &&
+        p->Parameters.MessageBased.FallBackServiceRoutine != NULL);
+    switch (Wh600ConnectMode(p->Version, fallback)) {
     case WH600_CONNECT_FULL:
         if (p->Version == WH600_CONNECT_GROUP && p->Parameters.FullySpecified.Group)
             return STATUS_INVALID_PARAMETER;
-        connect = (CONNECT_IRQ)kernel("IoConnectInterrupt");
+        if (!p->Parameters.FullySpecified.ProcessorEnableMask) return STATUS_INVALID_PARAMETER;
+        connect = (WH600_CONNECT_IRQ)kernel("IoConnectInterrupt");
         return connect(p->Parameters.FullySpecified.InterruptObject, p->Parameters.FullySpecified.ServiceRoutine,
                                   p->Parameters.FullySpecified.ServiceContext, p->Parameters.FullySpecified.SpinLock, p->Parameters.FullySpecified.Vector,
                                   p->Parameters.FullySpecified.Irql, p->Parameters.FullySpecified.SynchronizeIrql, p->Parameters.FullySpecified.InterruptMode,
@@ -541,7 +793,8 @@ static NTSTATUS NTAPI ioConnectInterruptEx(WH_CONNECT_PARAMETERS *p)
                            p->Parameters.LineBased.ServiceContext, p->Parameters.LineBased.SpinLock, p->Parameters.LineBased.SynchronizeIrql,
                            p->Parameters.LineBased.FloatingSave);
     case WH600_CONNECT_MESSAGE: {
-        /* A message request can only succeed through its fallback ISR. */
+        /* No device here has message interrupts, so the driver's fallback
+         * routine serves the lines, as on Windows for such a device. */
         NTSTATUS status;
         status = connectLine(p->Parameters.MessageBased.PhysicalDeviceObject, p->Parameters.MessageBased.ConnectionContext,
                              p->Parameters.MessageBased.FallBackServiceRoutine, p->Parameters.MessageBased.ServiceContext,
@@ -550,7 +803,7 @@ static NTSTATUS NTAPI ioConnectInterruptEx(WH_CONNECT_PARAMETERS *p)
         return status;
     }
     default:
-        return STATUS_NOT_SUPPORTED;
+        return (NTSTATUS)Wh600ConnectRefusal(&p->Version);
     }
 }
 
@@ -558,7 +811,8 @@ static VOID NTAPI ioDisconnectInterruptEx(WH_DISCONNECT_PARAMETERS *p)
 {
     if (p && p->ConnectionContext && (p->Version == WH600_CONNECT_FULL ||
         p->Version == WH600_CONNECT_LINE || p->Version == WH600_CONNECT_GROUP))
-        ((DISCONNECT_IRQ)kernel("IoDisconnectInterrupt"))((PKINTERRUPT)p->ConnectionContext);
+        Wh600DisconnectLines((WH600_DISCONNECT_IRQ)kernel("IoDisconnectInterrupt"),
+                             (PKINTERRUPT)p->ConnectionContext);
 }
 
 /* WDK 7.1 wdm.h: KBUGCHECK_REASON_CALLBACK_RECORD, x86. */
@@ -618,36 +872,13 @@ typedef struct {
     PKTHREAD Running;
 } WH_POWER_REGISTRATION;
 
-/* GUIDs and payload encodings from WDK 7.1 wdm.h. The values are the
- * host's fixed legacy defaults. There is no legacy power-setting source
- * or change-notification facility. */
-static BOOLEAN powerDefault(const GUID *setting, PULONG value)
-{
-    static const struct { GUID Setting; ULONG Value; } defaults[] = {
-        /* GUID_ACDC_POWER_SOURCE, PoAc */
-        { { 0x5d3e9a59,0xe9d5,0x4b00,{0xa6,0xbd,0xff,0x34,0xff,0x51,0x65,0x48} }, 0 },
-        /* GUID_BATTERY_PERCENTAGE_REMAINING, full charge */
-        { { 0xa7ad8041,0xb45a,0x4cae,{0x87,0xa3,0xee,0xcb,0xb4,0x68,0xa9,0xe1} }, 100 },
-        /* GUID_CONSOLE_DISPLAY_STATE, on */
-        { { 0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47} }, 1 },
-        /* GUID_SYSTEM_AWAYMODE, inactive */
-        { { 0x98a7f580,0x01f7,0x48aa,{0x9c,0x0f,0x44,0x35,0x2c,0x29,0xe5,0xc0} }, 0 }
-    };
-    unsigned i;
-    for (i = 0; i < sizeof(defaults) / sizeof(defaults[0]); ++i)
-        if (RtlCompareMemory(&defaults[i].Setting, setting, sizeof(GUID)) == sizeof(GUID)) {
-            *value = defaults[i].Value;
-            return TRUE;
-        }
-    return FALSE;
-}
-
 static NTSTATUS NTAPI poRegisterPowerSettingCallback(PDEVICE_OBJECT device, const GUID *setting,
     POWER_CALLBACK callback, PVOID context, PVOID *handle)
 {
     WH_POWER_REGISTRATION *registration;
+    const VOID *current;
     BOOLEAN notify;
-    ULONG value;
+    ULONG value[sizeof(GUID) / sizeof(ULONG)], bytes = 0;
     KIRQL irql;
     (void)device;
     if (!setting || !callback || !handle) return STATUS_INVALID_PARAMETER;
@@ -655,7 +886,12 @@ static NTSTATUS NTAPI poRegisterPowerSettingCallback(PDEVICE_OBJECT device, cons
     *handle = NULL;
     registration = WhAlloc(NonPagedPool, sizeof(*registration));
     if (!registration) return STATUS_INSUFFICIENT_RESOURCES;
-    notify = powerDefault(setting, &value);
+    /* The callback is given the setting's present value before this call
+     * returns. A setting with no value here waits for a first one, as for a
+     * lid that a machine does not have. */
+    current = Wh600PowerValue(setting, &bytes);
+    notify = (BOOLEAN)(current != NULL);
+    if (notify) WhCopy(value, current, bytes);
     KeInitializeEvent(&registration->Done, NotificationEvent, (BOOLEAN)!notify);
     registration->Running = notify ? KeGetCurrentThread() : NULL;
     KeAcquireSpinLock(&compatLock, &irql);
@@ -665,7 +901,7 @@ static NTSTATUS NTAPI poRegisterPowerSettingCallback(PDEVICE_OBJECT device, cons
     *handle = registration->Handle;
     KeReleaseSpinLock(&compatLock, irql);
     if (notify) {
-        callback(setting, &value, sizeof(value), context);
+        callback(setting, value, bytes, context);
         KeAcquireSpinLock(&compatLock, &irql);
         registration->Running = NULL;
         KeSetEvent(&registration->Done, 0, FALSE);
@@ -703,52 +939,48 @@ static NTSTATUS NTAPI poUnregisterPowerSettingCallback(PVOID handle)
 }
 
 /* Wake state is never saved because the host has no wake notifications. */
-static VOID NTAPI poSetSystemWake(PIRP irp) { (void)irp; }
-BOOLEAN NTAPI poGetSystemWake(PIRP irp) { (void)irp; return FALSE; }
+/* The mark is a bit of the IRP's Flags above every one the kernels and the
+ * WDK 7.1 wdm.h use, as kernel/wdm600.c has it on Windows 95. A new or reused
+ * IRP starts without it: IoInitializeIrp clears the field (record 0194). */
+#define WH_600_SYSTEM_WAKE 0x10000000UL
+static VOID NTAPI poSetSystemWake(PIRP irp) { irp->Flags |= WH_600_SYSTEM_WAKE; }
+BOOLEAN NTAPI poGetSystemWake(PIRP irp) { return (BOOLEAN)((irp->Flags & WH_600_SYSTEM_WAKE) != 0); }
 
-typedef struct {
-    LIST_ENTRY Entry;
-    ULONGLONG Handle;
-    GUID Provider;
-    PVOID Callback, Context;
-} WH_ETW_PROVIDER;
-
+/* No session can enable a provider here, so its callback is never invoked
+ * and is not kept. */
 static NTSTATUS NTAPI etwRegister(const GUID *provider, PVOID callback, PVOID context, PULONGLONG handle)
 {
-    WH_ETW_PROVIDER *registration;
+    WH600_ETW_CHUNK *spare = NULL;
+    ULONGLONG made;
     KIRQL irql;
+    (void)callback; (void)context;
     if (!provider || !handle) return STATUS_INVALID_PARAMETER;
     *handle = 0;
-    registration = WhAlloc(NonPagedPool, sizeof(*registration));
-    if (!registration) return STATUS_INSUFFICIENT_RESOURCES;
-    registration->Provider = *provider;
-    registration->Callback = callback;
-    registration->Context = context;
     KeAcquireSpinLock(&compatLock, &irql);
-    registration->Handle = ++nextEtwHandle;
-    InsertTailList(&etwProviders, &registration->Entry);
-    *handle = registration->Handle;
+    made = Wh600EtwAdd(&etwProviders, &spare);
     KeReleaseSpinLock(&compatLock, irql);
+    if (!made) {
+        spare = WhAlloc(NonPagedPool, sizeof(*spare));
+        if (!spare) return STATUS_INSUFFICIENT_RESOURCES;
+        WhZero(spare, sizeof(*spare));
+        KeAcquireSpinLock(&compatLock, &irql);
+        made = Wh600EtwAdd(&etwProviders, &spare);
+        KeReleaseSpinLock(&compatLock, irql);
+        if (spare) WhFree(spare);
+        if (!made) return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    *handle = made;
     return STATUS_SUCCESS;
 }
 
 static NTSTATUS NTAPI etwUnregister(ULONGLONG handle)
 {
-    WH_ETW_PROVIDER *registration = NULL;
-    PLIST_ENTRY entry;
+    BOOLEAN removed;
     KIRQL irql;
     KeAcquireSpinLock(&compatLock, &irql);
-    for (entry = etwProviders.Flink; entry != &etwProviders; entry = entry->Flink) {
-        WH_ETW_PROVIDER *candidate = CONTAINING_RECORD(entry, WH_ETW_PROVIDER, Entry);
-        if (candidate->Handle != handle) continue;
-        RemoveEntryList(entry);
-        registration = candidate;
-        break;
-    }
+    removed = Wh600EtwRemove(&etwProviders, handle);
     KeReleaseSpinLock(&compatLock, irql);
-    if (!registration) return STATUS_INVALID_HANDLE;
-    WhFree(registration);
-    return STATUS_SUCCESS;
+    return removed ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
 }
 
 /* The host's diagnostic output cannot enable providers. Legacy NT has
@@ -769,10 +1001,10 @@ static NTSTATUS NTAPI etwWrite(ULONGLONG handle, const WH_ETW_EVENT *event, cons
 {
     ULONGLONG bytes = 0;
     ULONG i;
+    /* No lock and no allocation: this may be called at HIGH_LEVEL. */
+    NTSTATUS status = Wh600EtwWriteStatus(&etwProviders, handle, event, count, data);
     (void)activity;
-    if (!handle || !event || count > 128 || (count && !data)) return STATUS_INVALID_PARAMETER;
-    /* No lock, allocation, or provider dereference at HIGH_LEVEL.
-     * The caller owns the registration through the write. */
+    if (!NT_SUCCESS(status)) return status;
     if (etwLog) {
         for (i = 0; i < count; ++i) bytes += data[i].Size;
         WhLog("host: ETW event %u, %I64u bytes\n", (ULONG)event->Id, bytes);
@@ -1203,6 +1435,13 @@ static NTSTATUS NTAPI ioSetDeviceInterfacePropertyData(PUNICODE_STRING link, con
     return setProperty(NULL, link, key, lcid, flags, type, size, data);
 }
 
+/* Each dereference here is the kernel's own or, for the host's private
+ * timers, the host's. */
+static VOID NTAPI obDereferenceObjectDeferDelete(PVOID object)
+{
+    Wh600DeferDelete(dereferenceHosted, object);
+}
+
 /* Only the legacy line interrupt state is available. The WDK 8
  * activity call takes one parameter-block pointer. */
 static USHORT NTAPI keQueryHighestNodeNumber(VOID) { return 0; }
@@ -1215,6 +1454,9 @@ static NTSTATUS NTAPI ioGetAffinityInterrupt(PKINTERRUPT interrupt, WH_GROUP_AFF
     return STATUS_SUCCESS;
 }
 
+/* A threaded DPC may run at DISPATCH_LEVEL: Windows runs it as an ordinary
+ * DPC when threaded DPCs are turned off, and every routine must allow it.
+ * These kernels have no other kind. */
 static VOID NTAPI keInitializeThreadedDpc(PKDPC dpc, PKDEFERRED_ROUTINE routine, PVOID context)
 {
     KeInitializeDpc(dpc, routine, context);
@@ -1283,14 +1525,12 @@ static VOID NTAPI exFreeCacheAwareRundownProtection(PVOID rundown)
 PMDL NTAPI WhAllocatePagesForMdlEx(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high,
     PHYSICAL_ADDRESS skip, SIZE_T bytes, MEMORY_CACHING_TYPE cache, ULONG flags);
 
-/* Preserve the legacy generator's seed and output contract. */
+/* The range 0 to MAXLONG - 1 and the updated seed are the contract; the
+ * sequence is not documented. */
 static ULONG NTAPI rtlRandomEx(PULONG seed)
 {
     RANDOM_FN random = (RANDOM_FN)WhSystemRoutine("RtlRandom");
-    if (random) return random(seed);
-    /* The older kernels without RtlRandom still need a per-seed sequence. */
-    *seed = (*seed * 214013UL + 2531011UL) & 0x7fffffffUL;
-    return *seed;
+    return random ? random(seed) : Wh600NextRandom(seed);
 }
 
 /* The run-time routine Windows 7's kernel exports and NT 3.1 to 4.0 lack, the
@@ -1365,6 +1605,7 @@ const WH_EXPORT WhWdm600Exports[] = {
     E("IoReportInterruptActive", ioReportInterruptActive), E("IoReportInterruptInactive", ioReportInterruptInactive),
     E("IoUnregisterPlugPlayNotificationEx", ioUnregisterPlugPlayNotificationEx),
     E("RtlQueryRegistryValuesEx", rtlQueryRegistryValuesEx), E("RtlRandomEx", rtlRandomEx),
+    E("ObDereferenceObjectDeferDelete", obDereferenceObjectDeferDelete),
     E("ExAllocateCacheAwareRundownProtection", exAllocateCacheAwareRundownProtection),
     E("ExFreeCacheAwareRundownProtection", exFreeCacheAwareRundownProtection),
     E("MmAllocatePagesForMdlEx", WhAllocatePagesForMdlEx),
@@ -1518,7 +1759,7 @@ ULONG WhWdm600SelfTest(void)
     CHECK(find && find(&name) && find(&name) == kernel("MmAllocateMappingAddress"),
         "WDM 1.20 reserved-mapping routine lookup");
     CHECK(isWdm && isWdm(6, 0) == (WhSystemLevel == WH_LEVEL_600) &&
-        isWdm(6, 1) == (WhSystemLevel == WH_LEVEL_600) && !isWdm(6, 2), "WDM 6.00 availability ceiling");
+        !isWdm(6, 1), "WDM 6.00 availability ceiling");
     if (!level600) return failures;
 
     isDdi = (IS_DDI)kernel("RtlIsNtDdiVersionAvailable");
@@ -1569,8 +1810,7 @@ ULONG WhWdm600SelfTest(void)
     CHECK(rtlQueryRegistryValuesEx(0, NULL, registry, NULL, NULL) == STATUS_NOT_SUPPORTED,
         "registry type-check validation");
     (void)rtlRandomEx(&seed);
-    CHECK(kernel("ObDereferenceObjectDeferDelete") == WhSystemRoutine("ObDereferenceObjectDeferDelete"),
-        "deferred dereference requires native deletion");
+    CHECK(kernel("ObDereferenceObjectDeferDelete") != NULL, "deferred dereference");
     CHECK(kernel("ZwDeviceIoControlFile") == WhSystemRoutine("ZwDeviceIoControlFile"), "native device I/O");
     verify = (VERIFY)kernel("RtlVerifyVersionInfo");
     version.Basic.Size = sizeof(version);

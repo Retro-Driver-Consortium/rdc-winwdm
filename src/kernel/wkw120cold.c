@@ -25,10 +25,13 @@ static int equal(const char *a, const char *b, int fold)
     return *a == *b;
 }
 
+/* The systems the own pair's boot gate serves: 98 First Edition (4.10.1998),
+ * Second Edition (4.10.2222) and Me (4.90.3000), each under its own VMM.
+ * Any other build, a 4.10 beta among them, keeps the ordinary path. */
 int WkColdEdition(unsigned long vmm, unsigned minor, unsigned long build)
 {
     vmm &= 0xffffUL;
-    return (vmm == 0x040a && minor == 10 && build == 2222) ||
+    return (vmm == 0x040a && minor == 10 && (build == 1998 || build == 2222)) ||
            (vmm == 0x045a && minor == 90 && build == 3000);
 }
 

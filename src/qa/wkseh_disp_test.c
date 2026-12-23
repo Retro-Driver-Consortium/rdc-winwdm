@@ -12,6 +12,9 @@
 #include <string.h>
 #include "../kernel/wkseh.h"
 #include "../kernel/wkseh_disp.h"
+#ifdef WK_HOST
+#include "wkseh_disp.c"                 /* the driver host's build of it, its own registration read too */
+#endif
 
 /* Each case a frame of its own below main's, where the base is. */
 #define NOINLINE __attribute__((noinline))
@@ -37,6 +40,7 @@ int __cdecl WkSehCallHandler(void *h, void *record, void *frame, void *context, 
 
 static jmp_buf raised;
 static unsigned int raisedCode, raisedFlags;
+static int guarded;                    /* raises by the driver host's entry, with its checks */
 static int raising;                    /* a raise from inside a handler dispatches for real */
 void __stdcall WkRtlRaiseException(WK_SEH_RECORD *record)
 {
@@ -51,6 +55,13 @@ void __stdcall WkRtlRaiseException(WK_SEH_RECORD *record)
     raisedFlags = record->Flags;
     longjmp(raised, 1);
 }
+#ifdef WK_HOST
+void __stdcall WkHostRaiseException(WK_SEH_RECORD *record)
+{
+    ++guarded;
+    WkRtlRaiseException(record);
+}
+#else
 void __stdcall WkRtlUnwind(void *target, void *ip, WK_SEH_RECORD *record, void *value)
 {
     unsigned char context[WK_SEH_CONTEXT_BYTES];
@@ -58,6 +69,7 @@ void __stdcall WkRtlUnwind(void *target, void *ip, WK_SEH_RECORD *record, void *
     memset(context, 0, sizeof(context));
     WkSehUnwindCore((WK_SEH_REG *)target, record, context);
 }
+#endif
 
 static int sehActive = 1;
 int WkSehActive(void) { return sehActive; }
@@ -147,8 +159,12 @@ static NOINLINE void testNoncontinuable(void)
     link3(&s[0], &s[1], &s[2]);
     s[0].Answer = WK_SEH_CONTINUE_EXECUTION;
     raisedCode = 0;
+    guarded = 0;
     if (!setjmp(raised)) WkSehDispatch(&r, context);
     check(raisedCode == 0xC0000025u && (raisedFlags & WK_SEH_NONCONTINUABLE), "dispatch: continuing a non-continuable record raises STATUS_NONCONTINUABLE_EXCEPTION");
+#ifdef WK_HOST
+    check(guarded == 1, "dispatch: that raise goes by the host's entry");
+#endif
 }
 
 static NOINLINE void testBadAnswer(void)
@@ -159,8 +175,12 @@ static NOINLINE void testBadAnswer(void)
     link3(&s[0], &s[1], &s[2]);
     s[0].Answer = 7;
     raisedCode = 0;
+    guarded = 0;
     if (!setjmp(raised)) WkSehDispatch(&r, context);
     check(raisedCode == 0xC0000026u, "dispatch: an answer of none of the four raises STATUS_INVALID_DISPOSITION");
+#ifdef WK_HOST
+    check(guarded == 1, "dispatch: that one too goes by the host's entry");
+#endif
 }
 
 static NOINLINE void testBounds(void)
@@ -198,11 +218,13 @@ static NOINLINE void testProgress(void)
     r = recordOf(0xE0000001u, 0);
     s[1].Reg.Next = &s[0].Reg;         /* back, below itself */
     check(WkSehDispatch(&r, context) == 0 && !strcmp(trail, "ab") && (r.Flags & 0x08), "dispatch: a link back to a lower registration stops the walk");
+#ifndef WK_HOST
     link3(&s[0], &s[1], &s[2]);
     s[1].Reg.Next = &s[1].Reg;
     raisedCode = 0;
     if (!setjmp(raised)) WkRtlUnwind(WK_SEH_END, 0, 0, 0);
     check(raisedCode == 0xC0000028u && !strcmp(trail, "ab"), "unwind: a registration linked to itself raises STATUS_BAD_STACK");
+#endif
 }
 
 static int __cdecl invalidHandler(void *record, void *frame, void *context, void *dispatcher)
@@ -318,8 +340,12 @@ static void testRaiseContext(void)
     int segments = 1, integers = 1;
     check(!raiseWithEdit(0x10007, 0x8010) && continued[EBP] == 0x2000 + EBP &&
         continued[EIP] == 0x2000 + EIP && continued[ESP] == 0x8010, "raise: use requested control");
+#ifdef WK_HOST
+    check((continued[FLAGS] & ~0x00020000U) == 0x00040fd7, "raise: NT 3.1's mask of the flags");
+#else
     check((continued[FLAGS] & ~0x00020000U) == 0x003c0fd7,
         "raise: mask flags, keep TF IF DF and AC, clear NT IOPL and RF");
+#endif
     check(!(continued[FLAGS] & 0x00020000U), "raise: clear VM for a three-word IRETD");
     for (i = GS; i <= DS; ++i) segments &= continued[i] == 0x1000 + i;
     check(segments && continued[CS] == 0x1000 + CS && continued[SS] == 0x1000 + SS,
@@ -340,8 +366,64 @@ static void testRaiseContext(void)
         "raise: CONTEXT groups require the i386 flag");
     check(raiseWithEdit(0x10001, 0x7ffc) == 3 && invalidEsp == 0x7ffc &&
         previousEsp == 0x8000 && invalidContext == continued, "raise: reject a lower ESP with CONTEXT_CONTROL");
+#ifdef WK_HOST
+    /* The return frame is written below the new ESP, in this stack. */
+    invalidEsp = 0;
+    check(!raiseWithEdit(0x10001, (unsigned int)base - 0x20) && continued[ESP] == (unsigned int)base - 0x20 && !invalidEsp,
+        "raise: an ESP with room below the stack's base");
+    check(raiseWithEdit(0x10001, (unsigned int)base - 0x1f) == 3 && invalidEsp == (unsigned int)base - 0x1f &&
+        previousEsp == 0x8000, "raise: reject an ESP at the stack's base");
+#endif
 }
 
+#ifdef WK_HOST
+/* The record as the driver gave it, to a handler that reads its parameters
+ * (the driver host's raise on NT 3.1 and 3.5; design record 0185). */
+static WK_SEH_RECORD seenRecord;
+static int __cdecl readingHandler(void *record, void *frame, void *context, void *dispatcher)
+{
+    (void)frame; (void)context; (void)dispatcher;
+    seenRecord = *(WK_SEH_RECORD *)record;
+    return WK_SEH_CONTINUE_EXECUTION;
+}
+static NOINLINE void testHostRecord(void)
+{
+    REG s[3];
+    WK_SEH_RECORD r = recordOf(0xE0000001u, 0), chained = recordOf(0xE0000009u, 0);
+    link3(&s[0], &s[1], &s[2]);
+    s[1].Reg.Handler = (void *)readingHandler;
+    r.NumberParameters = 2;
+    r.Information[0] = 0x11;
+    r.Information[1] = 0x22;
+    r.Record = &chained;
+    raising = 1;
+    unhandled = 0;
+    if (!setjmp(raised)) WkRtlRaiseException(&r);
+    check(!unhandled && seenRecord.Code == 0xE0000001u && seenRecord.Flags == 0 && seenRecord.NumberParameters == 2 &&
+        seenRecord.Information[0] == 0x11 && seenRecord.Information[1] == 0x22 && seenRecord.Record == &chained,
+        "host raise: the whole record reaches the handler, and is continued");
+    /* None takes it: once round the chain, then the backend's end with the same record. */
+    link3(&s[0], &s[1], &s[2]);
+    raising = 1;
+    if (!setjmp(raised)) WkRtlRaiseException(&r);
+    check(unhandled == 1 && raisedCode == 0xE0000001u && !strcmp(trail, "abc"), "host raise: not taken, the status alone after it");
+    /* The kernel's own unwind meets the dispatcher's registration. */
+    {
+        WK_SEH_WRAP w;
+        void *out = (void *)5;
+        WK_SEH_RECORD unwinding = recordOf(0xC0000027u, WK_SEH_UNWINDING);
+        memset(&w, 0, sizeof(w));
+        check(dispatchWrap(&unwinding, &w, 0, &out) == WK_SEH_CONTINUE_SEARCH && out == (void *)5,
+            "host raise: an unwind passes the dispatcher's own registration");
+    }
+    sehActive = 0;
+    link3(&s[0], &s[1], &s[2]);
+    raising = 1;
+    if (!setjmp(raised)) WkRtlRaiseException(&r);
+    check(unhandled == 2 && !trail[0], "host raise: no chain to walk");
+    sehActive = 1;
+}
+#else
 /* ------------------------------------------------- the unwinding */
 
 static NOINLINE void testUnwindToTarget(void)
@@ -485,6 +567,7 @@ static NOINLINE void testProbes(void)
     check(!r && buffer[0] == 7 && buffer[5000] == 9, "probes: ProbeForWrite writes each page back as read");
     (void)code;
 }
+#endif
 
 int main(void)
 {
@@ -498,6 +581,10 @@ int main(void)
     testProgress();
     testHandlerFindsStackBad();
     testNested();
+#ifdef WK_HOST
+    testHostRecord();
+    testRaiseContext();
+#else
     testUnwindToTarget();
     testUnwindToEnd();
     testExitUnwind();
@@ -517,6 +604,7 @@ int main(void)
         check(raisedFlags == WK_SEH_NONCONTINUABLE, "XP datatype misalignment is noncontinuable");
     }
     testProbes();
+#endif
     printf("wkseh_disp_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

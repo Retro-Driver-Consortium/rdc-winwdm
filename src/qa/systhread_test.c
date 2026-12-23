@@ -704,6 +704,7 @@ typedef void *PDRIVER_OBJECT;
 typedef struct _DEVICE_OBJECT {
     struct _DEVICE_OBJECT *AttachedDevice;
     CCHAR StackSize;
+    PVOID DeviceExtension;
 } DEVICE_OBJECT, *PDEVICE_OBJECT;
 typedef uintptr_t ULONG_PTR;
 typedef struct _IRP {
@@ -1366,7 +1367,19 @@ ULONG WhNodeRetryNoDriver(void);
 NTSTATUS WhPnpStartAllBy(const WH_DEADLINE *deadline);
 NTSTATUS WhPnpStartAllFor(PLARGE_INTEGER timeout);
 NTSTATUS WhPnpStartAll(void);
+/* The report after the retry's starts: its keys, and each report counted. */
+static UNICODE_STRING WhHostRegistryPath;
+static atomic_int deferredKeys, deferredReports;
+static NTSTATUS deferredOpen(PHANDLE key) { *key = &deferredKeys; ++deferredKeys; return STATUS_SUCCESS; }
+static void reportAll(HANDLE drivers) { CHECK(drivers == &deferredKeys && deferredKeys == 2); ++deferredReports; }
+/* Early start (record 0190). */
+static volatile BOOLEAN WhShutdownBegun, holding, reserving;
+static PKTHREAD holdOwner;
+#define WhOpenKey(key, root, name, create) deferredOpen(key)
+#define ZwClose(key) (--deferredKeys)
 #include "systhread-deferred.h"
+#undef WhOpenKey
+#undef ZwClose
 #ifndef HAVE_DEFERRED_STARTS
 static void wakeReloads(void) {}
 #endif
@@ -1374,6 +1387,14 @@ static void wakeReloads(void) {}
 #define WK_WDFLDR_ROOT L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\WkWdf"
 #define WK_WDFLDR_SERVICES L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\"
 static int WhKmdfBootRoute = WK_WDF_MICROSOFT;
+/* The host's decision rewritten after a failed own library load. */
+static NTSTATUS lastRouteRefusal;
+static unsigned routeRefusals;
+static VOID WhKmdfRouteRefused(NTSTATUS status)
+{
+    lastRouteRefusal = status;
+    ++routeRefusals;
+}
 
 static NTSTATUS WkWdfReadValue(HANDLE key, PCWSTR name, ULONG type, PVOID out, ULONG cap,
                                PULONG bytes)
@@ -1844,9 +1865,15 @@ static void kmdfOwnTableEveryLevel(void)
     }
     libraryOpenStatus = opens;
     CHECK(nativeLoads == native && !WhDrivers);
-    /* No table load without the own route captured for the boot. */
+    CHECK(routeRefusals && lastRouteRefusal == STATUS_OBJECT_NAME_NOT_FOUND);
+    /* No table load without the own route captured for the boot, and no
+     * rewrite of a decision that was not own. */
     WhKmdfBootRoute = WK_WDF_MICROSOFT;
-    ownTableRefused(kmdfOwnPath, STATUS_DEVICE_NOT_READY);
+    {
+        unsigned refusals = routeRefusals;
+        ownTableRefused(kmdfOwnPath, STATUS_DEVICE_NOT_READY);
+        CHECK(routeRefusals == refusals);
+    }
     WhNtVersion = version;
     WhKmdfBootRoute = route;
     WhSystemLevel = level;
@@ -3059,7 +3086,6 @@ static void report(HANDLE key, NTSTATUS status, ULONG devices)
     (void)devices;
 }
 
-static UNICODE_STRING WhHostRegistryPath;
 #include "systhread-reload.h"
 
 typedef struct { WH_DRIVER *Driver; } WH_UNLOAD_CONTEXT;
@@ -3314,6 +3340,20 @@ static volatile LONG shutdownClaimed;
  * be started. */
 static int shutdownBarriers;
 static VOID WhShutdownEvents(VOID) { ++shutdownBarriers; }
+/* Record 0183's bounded release: once for a claimed shutdown, after the
+ * barrier and before the shutdown work, where a wait is allowed. */
+static int timerShutdowns;
+static VOID WhTimerResShutdown(VOID)
+{
+    CHECK(current->Irql <= APC_LEVEL);
+    CHECK(shutdownClaimed == 1 && !timerShutdowns);
+    CHECK(shutdownBarriers == 1);
+    CHECK(!shutdownRan && !shutdownNoJoinLogs && !shutdownSkippedLogs);
+#ifdef HAVE_RESERVED_SHUTDOWN
+    CHECK(!systemShutdownReady || !systemShutdownCall.Start.Signalled);
+#endif
+    ++timerShutdowns;
+}
 #include "../include/wk_evlog.h"
 static int shutdownEventCalls;
 void WkEvLogEvent(ULONG tag, ULONG id, ULONG level, ULONG count,
@@ -3324,6 +3364,11 @@ void WkEvLogEvent(ULONG tag, ULONG id, ULONG level, ULONG count,
     CHECK(!count && !arg0 && !arg1 && !arg2 && !arg3);
 }
 #include "systhread-shutdown.h"
+#ifdef HAVE_TIMER_SHUTDOWN
+#define CHECK_TIMER_SHUTDOWNS(n) CHECK(timerShutdowns == (n))
+#else
+#define CHECK_TIMER_SHUTDOWNS(n) ((void)0)
+#endif
 
 static void prepareShutdown(void);
 static void finishShutdown(void);
@@ -3347,6 +3392,7 @@ static void shutdownRequestDuringOutside(void)
 #ifndef BASELINE_LOCKS
     CHECK(shutdownDispatch() == STATUS_INVALID_DEVICE_STATE && !shutdownClaimed);
     CHECK(shutdownEventCalls == 0);
+    CHECK_TIMER_SHUTDOWNS(0);
 #endif
     marked = WhHostOutsideBegin();
     current = &requester;
@@ -3354,6 +3400,7 @@ static void shutdownRequestDuringOutside(void)
     CHECK(shutdownDispatch() == STATUS_SUCCESS && shutdownClaimed == 1);
     CHECK(shutdownBarriers == 1);
     CHECK(shutdownDispatch() == STATUS_SUCCESS && !requester.Waits && shutdownBarriers == 1);
+    CHECK_TIMER_SHUTDOWNS(1);
     CHECK(shutdownNoJoinLogs == 1);
     current = caller;
     finishShutdown();
@@ -3480,6 +3527,7 @@ static void prepareShutdown(void)
     shutdownThread = NULL;
     shutdownClaimed = 0;
     shutdownNoJoinLogs = shutdownEventCalls = 0;
+    shutdownBarriers = timerShutdowns = 0;
 }
 static void finishShutdown(void)
 {
@@ -3522,6 +3570,7 @@ static void reservedShutdown(void)
             KeSetEvent(&shutdownRelease, 0, 0);
             CHECK(shutdownDispatch() == STATUS_SUCCESS);
             CHECK(shutdownDispatch() == STATUS_SUCCESS);
+            CHECK_TIMER_SHUTDOWNS(1);
             CHECK(shutdownRan == 1 && shutdownThread == reserved && !shutdownInline);
             CHECK(creates == made && allocations == allocated);
             CHECK(!deadlineLogs && !absoluteWaits && relativeWaits >= 1);
@@ -3543,6 +3592,7 @@ static void shutdownAndWrite(void)
     CHECK(shutdownDispatch() == STATUS_SUCCESS);
     /* Joined: the shutdown work runs the barrier, not the dispatch. */
     CHECK(deadlineLogs == 1 && shutdownRan == 1 && shutdownInline == 0 && shutdownBarriers == 1);
+    CHECK_TIMER_SHUTDOWNS(1);
     CHECK(!absoluteWaits && relativeWaits == 1);
     CHECK(change(TRUE) == STATUS_SUCCESS && shutdownRan == 1 && !handleViolations(first, ThreadHandle));
     finishShutdown();
@@ -3587,6 +3637,7 @@ static void shutdownCreateFailure(void)
             CHECK(shutdownDispatch() == STATUS_SUCCESS);
             /* No shutdown work started: the barrier ran all the same. */
             CHECK(shutdownSkippedLogs == 1 && !shutdownRan && !inlineLogs && shutdownBarriers == 1);
+            CHECK_TIMER_SHUTDOWNS(1);
             CHECK(shutdownEventCalls == 1);
             CHECK(creates == before + 1 && !absoluteWaits && !deadlineLogs && !handleViolations(first, ThreadHandle));
         }
@@ -3603,6 +3654,7 @@ static void shutdownNoFactoryOrPool(void)
     shutdownBarriers = 0;
     CHECK(shutdownDispatch() == STATUS_SUCCESS);
     CHECK(shutdownSkippedLogs == 1 && !shutdownRan && !inlineLogs && !deadlineLogs && shutdownBarriers == 1);
+    CHECK_TIMER_SHUTDOWNS(1);
     CHECK(shutdownEventCalls == 1);
     systemReady = TRUE;
     prepareShutdown();
@@ -3611,7 +3663,19 @@ static void shutdownNoFactoryOrPool(void)
     CHECK(shutdownDispatch() == STATUS_SUCCESS);
     failAllocation = FALSE;
     CHECK(shutdownSkippedLogs == 1 && !shutdownRan && !inlineLogs && !deadlineLogs && shutdownBarriers == 1);
+    CHECK_TIMER_SHUTDOWNS(1);
     CHECK(shutdownEventCalls == 1);
+}
+
+/* Neither step may wait here, so neither runs. */
+static void shutdownAboveApc(void)
+{
+    prepareShutdown();
+    current->Irql = DISPATCH_LEVEL;
+    CHECK(shutdownDispatch() == STATUS_SUCCESS && shutdownClaimed == 1);
+    current->Irql = PASSIVE_LEVEL;
+    CHECK(!shutdownBarriers && !shutdownRan);
+    CHECK_TIMER_SHUTDOWNS(0);
 }
 
 static NTSTATUS actionCount(PVOID context)
@@ -4198,6 +4262,9 @@ static WH_PDO *walkMade[4];
 static ULONG walkMadeCount;
 static WH_NODE bootNoDriverNode, bootPciNode;
 static WH_PDO bootPciPdo;
+static DEVICE_OBJECT bootPciOwn = { .DeviceExtension = &bootPciPdo }, *pdos[1] = { &bootPciOwn };
+static ULONG pdoCount = 1;
+static KSPIN_LOCK publicationLock;
 static DEVICE_OBJECT bootNodeDevice = { .StackSize = 1 }, bootPciDevice = { .StackSize = 1 };
 static CM_RESOURCE_LIST bootRaw = { .Count = 1, .Bytes = sizeof(CM_RESOURCE_LIST) };
 static void probeConfig(void) {}
@@ -4225,7 +4292,7 @@ static void walkVisit(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)
 static void matchInventory(WH_SCAN *scan)
 {
     (void)scan;
-    if (bootPciNode.State == WH_NODE_STARTED) return;
+    if (bootPciNode.State == WH_NODE_STARTED || bootPciNode.State == WH_NODE_FAILED) return;     /* claimed */
     walkMade[0] = &bootPciPdo;
     walkMadeCount = 1;
 }
@@ -4235,7 +4302,8 @@ static void WhPnpSetStarted(WH_PDO *pdo, BOOLEAN started) { pdo->Started = start
 #define PowerSystemWorking 1
 #define SystemPowerState 0
 static volatile long bootStorageArrived;
-static BOOLEAN hasStack(WH_NODE *n) { (void)n; return TRUE; }
+static BOOLEAN bootNoStacks;
+static BOOLEAN hasStack(WH_NODE *n) { (void)n; return !bootNoStacks; }
 static NTSTATUS buildStack(WH_NODE *n) { (void)n; return STATUS_SUCCESS; }
 static void WhUsbCompositeOnline(WH_PDO *pdo, BOOLEAN online) { (void)pdo; (void)online; }
 static BOOLEAN WhBootStorageStarted(PCWSTR id, int scsi, int started)
@@ -4252,6 +4320,8 @@ static BOOLEAN WkNoticeStarted(WH_NODE *n) { (void)n; return FALSE; }
 static void WhNoticesPending(void) {}
 static void WhNodeChooseDrivers(WH_NODE *n) { n->Function = n->Want; }
 static BOOLEAN hostedComposite(WH_NODE *n) { (void)n; return FALSE; }
+/* A held driver serves the first node. */
+static BOOLEAN reservedNode(WH_NODE *n) { return reserving && n->Number == 1; }
 static BOOLEAN WhUsbCompositeStart(WH_NODE *n) { (void)n; return FALSE; }
 /* A started node asks for its device state; the cases send no state query. */
 static void WhIoInvalidateDeviceState(PDEVICE_OBJECT device) { (void)device; }
@@ -4297,6 +4367,7 @@ static void deferredReset(void)
 static void bootReset(void)
 {
     int i;
+    WhShutdownBegun = FALSE;            /* an earlier case shut the system down */
     deferredReset();
     for (i = 0; i < 2; ++i) {
         memset(&bootDrivers[i], 0, sizeof(bootDrivers[i]));
@@ -4720,7 +4791,7 @@ static void bootQueuedRetry(void)
     ULONG loaded = 0;
     THREAD *caller = current;
     pthread_t worker;
-    int queued;
+    int queued, reports;
     bootReset();
     refreshHook = passDeadline;
     CHECK(bootRequest(&loaded) == STATUS_INVALID_DEVICE_STATE && deferredBoth());
@@ -4752,10 +4823,78 @@ static void bootQueuedRetry(void)
     CHECK(deferredBoth());
     hostNewOwner = NULL;
     KeSetEvent(&hostNewLock, IO_NO_INCREMENT, FALSE);
+    reports = deferredReports;
     if (pthread_create(&worker, NULL, runReload, NULL)) abort();
     if (pthread_join(worker, NULL)) abort();
+    CHECK(deferredReports == reports + 1 && !deferredKeys);
     CHECK(bootNoDriverNode.Starts == 1 && bootNoDriverNode.State == WH_NODE_STARTED);
     CHECK(bootPciNode.Starts == 1 && bootPciNode.State == WH_NODE_STARTED);
+    CHECK(hostNewLock.Signalled && !hostNewOwner && !pnpOwner);
+    bootDone();
+}
+
+/* The hold ends only for its own thread, under admission; a request during
+ * it leaves it (record 0190, section 6). */
+static void holdEndsUnderAdmission(void)
+{
+    ULONG loaded = 0;
+    THREAD late = { .Process = PsInitialSystemProcess };
+    THREAD *caller = current;
+    bootReset();
+    holding = reserving = TRUE;
+    holdOwner = &late;
+    CHECK(bootRequest(&loaded) == STATUS_SUCCESS && loaded == 1 && holding && reserving);
+    CHECK(bootNoDriverNode.Starts == 1 && bootPciNode.Starts == 1);
+    current = &late;
+    CHECK(hostNewInSystem(&loaded) == STATUS_SUCCESS && !holding && !reserving);
+    current = caller;
+    CHECK(hostNewLock.Signalled && !hostNewOwner && !pnpOwner);
+    bootDone();
+    /* A device a held driver serves gets no filter alone, and is matched
+     * again at the end of the hold though nothing more was loaded. */
+    bootReset();
+    WhDrivers = NULL;
+    bootDriverCount = 0;
+    bootNoDriverNode.Want = NULL;
+    bootNoDriverNode.UpperCount = 1;
+    bootNoStacks = holding = reserving = TRUE;
+    bootRequest(&loaded);
+    CHECK(WhNodeStart(&bootNoDriverNode, NULL, NULL) == STATUS_NO_SUCH_DEVICE);
+    CHECK(!bootNoDriverNode.Starts && bootNoDriverNode.State == WH_NODE_NODRIVER);
+    current = &late;
+    CHECK(hostNewInSystem(&loaded) == STATUS_SUCCESS && !loaded && !holding && !reserving);
+    current = caller;
+    CHECK(bootNoDriverNode.Starts == 1 && bootNoDriverNode.State == WH_NODE_STARTED);
+    bootNoStacks = FALSE;
+    bootDone();
+    /* The PCI pass at the end leaves a function whose start failed as it is,
+     * and its driver's status too; a driver without one starts afresh. */
+    bootReset();
+    holding = reserving = TRUE;
+    bootPciNode.State = WH_NODE_FAILED;
+    bootDrivers[0].Ready = bootDrivers[1].Ready = TRUE;
+    bootDrivers[0].Status = bootDrivers[1].Status = STATUS_INSUFFICIENT_RESOURCES;
+    current = &late;
+    hostNewInSystem(&loaded);
+    current = caller;
+    CHECK(bootDrivers[0].Status == STATUS_INSUFFICIENT_RESOURCES && bootDrivers[1].Status == STATUS_SUCCESS);
+    CHECK(!bootPciNode.Starts && !holding && !reserving);
+    holdOwner = NULL;
+    bootDone();
+}
+
+/* Once the shutdown has begun no device gets a new stack; one that has its
+ * stack is started again as before. */
+static void noStackAfterShutdown(void)
+{
+    ULONG loaded = 0;
+    bootReset();
+    WhShutdownBegun = bootNoStacks = TRUE;
+    bootRequest(&loaded);
+    CHECK(deferredBoth());
+    bootNoStacks = FALSE;
+    CHECK(WhNodeStart(&bootNoDriverNode, NULL, NULL) == STATUS_SUCCESS && bootNoDriverNode.Starts == 1);
+    WhShutdownBegun = FALSE;
     CHECK(hostNewLock.Signalled && !hostNewOwner && !pnpOwner);
     bootDone();
 }
@@ -5423,6 +5562,8 @@ int main(void)
     test("Boot request: earlier failure and loaded count kept", bootEarlierFailureKept);
     test("Boot request: a repeated request with no loads runs the deferred starts", bootRetryWithoutLoads);
     test("Boot request: the queued retry runs under admission", bootQueuedRetry);
+    test("Early start: the hold ends under admission, for its thread alone", holdEndsUnderAdmission);
+    test("No new stack once the shutdown has begun", noStackAfterShutdown);
     test("Boot request: the retry waits on no WINUSB probe", bootRetryWithoutProbeAnswer);
     test("Boot request: a probe's wake during the retry is kept", bootProbeWakeDuringAdmission);
     test("Boot request: a later pass probes WINUSB again", bootRetryAfterWinUsbStarted);
@@ -5502,6 +5643,7 @@ int main(void)
     test("unlink before factory start", unlinkBeforeStart);
     test("shutdown with missing reserve and create failure", shutdownCreateFailure);
     test("shutdown with unavailable factory or pool", shutdownNoFactoryOrPool);
+    test("shutdown above APC_LEVEL", shutdownAboveApc);
     test("System APC_LEVEL RTL_REGISTRY_USER write", systemApcUserWrite);
     test("security direct path IRQL", securityDirectIrql);
     test("notification event self-test", notificationSelfTest);

@@ -16,11 +16,11 @@ Run `SETUP.EXE` at the top of the unpacked kit to start the matching installer a
 | `nt-x86\` | Windows 2000, XP and Server 2003 (32-bit) |
 | `nt-x64\` | Windows XP x64 and Server 2003 x64 |
 
-## v1.6 kit layout
+## v1.7 kit layout
 
 Each Windows level folder is self-contained when copied whole, including its subfolders.
 
-Setup [upgrades v1.5 in place](install.md#upgrading-from-v15). To replace v1.2, v1.3 or v1.4, [remove the installed kit with its own uninstaller](install.md#moving-from-an-earlier-kit) first.
+Setup [upgrades v1.5 and v1.6 in place](install.md#upgrading-from-v15-or-v16). To replace v1.2, v1.3 or v1.4, [remove the installed kit with its own uninstaller](install.md#moving-from-an-earlier-kit) first.
 
 | Path | Contents |
 |---|---|

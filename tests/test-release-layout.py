@@ -167,7 +167,7 @@ class ReleaseLayout(unittest.TestCase):
 
         commands = {"install and register": set(), "stream library copy": set(),
                     "wave install": set(), "midi install": set()}
-        for caller, callee in (("installHeld", "HcHostInstall"), ("hostRegister", "HcHostRegister")):
+        for caller, callee in (("installLocked", "HcHostInstall"), ("hostRegister", "HcHostRegister")):
             self.assertIn("GetModuleFileName(NULL, sourceDir", body(source, caller))
             self.assertIn(f"{callee}(&hostOps, drivers, sourceDir)", body(source, caller))
             self.assertIn('hcJoin(from, sourceDir, HC_HOST_NAME)', body(library, callee))
@@ -175,7 +175,7 @@ class ReleaseLayout(unittest.TestCase):
             match = re.search(r'^#define HC_HOST_SERVICE "([^"]+)"$', library, re.M)
             self.assertIsNotNone(match)
             commands["install and register"].add(match[1] + ".SYS")
-        self.assertIn("placeStreamLibrary(full)", body(source, "installHeld"))
+        self.assertIn("placeStreamLibrary(full)", body(source, "installLocked"))
         stream = body(source, "placeStreamLibrary")
         self.assertIn("GetModuleFileName(NULL, here", stream)
         self.assertIn("HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME", stream)
@@ -183,7 +183,7 @@ class ReleaseLayout(unittest.TestCase):
         self.assertIsNotNone(match)
         commands["stream library copy"].add(match[1])
         for command, function, buffer, ptr in (
-            ("wave install", "waveDriver", "from", r"strrchr\(from, '\\\\'\) \+ 1"),
+            ("wave install", "waveEntries", "from", r"strrchr\(from, '\\\\'\) \+ 1"),
             ("midi install", "midiPlace", "from", r"base \+ 1"),
         ):
             code = body(source, function)

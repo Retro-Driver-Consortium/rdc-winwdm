@@ -42,4 +42,5 @@ void WhForgetStartRecord(PDEVICE_OBJECT device);
 /* A held deletion kept with the device's own record (hbus.c). */
 BOOLEAN WhMarkDeletePending(PDEVICE_OBJECT device);
 BOOLEAN WhTakeDeletePending(PDEVICE_OBJECT device);
+BOOLEAN WhDeletePending(PDEVICE_OBJECT device);
 #endif

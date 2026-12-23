@@ -181,6 +181,7 @@ static NTSTATUS WhOpenKey(PHANDLE out, HANDLE parent, PCWSTR name, BOOLEAN creat
 {
     ENTRY *entry;
     CHECK(WhInterfaceLock);
+    if (parent == &root && name[0] == L'I' && WhWcsLen(name) > 10) { parent = &list; name += 11; }   /* Interfaces\<n> */
     if (!parent) *out = &root;
     else if (parent == &root) *out = &list;
     else if (parent != &list) {
@@ -286,6 +287,8 @@ static NTSTATUS WhQueryValue(HANDLE key, PCWSTR name, PULONG type, void *out, PU
         data = entry->Target; size = entry->TargetBytes; format = REG_SZ;
     } else if (equal(name, L"CategoryGuid")) {
         data = &entry->Category; size = sizeof(GUID); format = REG_BINARY;
+    } else if (equal(name, L"Driver")) {
+        data = L"drv"; size = 4 * sizeof(WCHAR); format = REG_SZ;
     } else {
         CHECK(equal(name, L"Enabled"));
         data = &entry->Enabled; size = entry->HasEnabled ? 4 : 0; format = REG_DWORD;
@@ -313,6 +316,10 @@ static void WkNoticeDiscard(struct _WK_NOTICE *notice) { CHECK(!notice || notice
 static int guidSame(const GUID *a, const GUID *b)
 { return !memcmp(a, b, sizeof(*a)); }
 static void WhNoticesPending(void) { ++notices; }
+static ULONG retired = 99, retirements;
+static int deletesAtRetire;
+static void WhAudioRetire(ULONG number) { CHECK(WhInterfaceLock); retired = number; ++retirements; deletesAtRetire = deletes; }
+#define WH_MAX_NAME 32
 static BOOLEAN WkNoticeHeld(UNICODE_STRING *name) { CHECK(name->Length); return FALSE; }
 static NTSTATUS interfaceAddReg(WH_NODE *n, PCWSTR reference, HANDLE key, BOOLEAN level600)
 { CHECK(n == &node && *reference && key && !level600); return STATUS_SUCCESS; }
@@ -346,7 +353,9 @@ int main(void)
         return 1;
     }
     CHECK(deletes == beforeDeletes && creates == 1 && notices == 1);
+    retirements = 0;
     CHECK(WhIoSetDeviceInterfaceState(&first, FALSE) == STATUS_SUCCESS);
+    CHECK(retirements == 1 && !retired);        /* disabled: its pins answer no more */
     CHECK(WhIoSetDeviceInterfaceState(&first, FALSE) == STATUS_OBJECT_NAME_NOT_FOUND);
     CHECK(deletes == beforeDeletes + 1 && creates == 1 && notices == 2);
 
@@ -356,6 +365,8 @@ int main(void)
     CHECK(WhIoRegisterDeviceInterface(node.Pdo, &category, NULL, &again) == STATUS_OBJECT_NAME_EXISTS);
     CHECK(equal(first.Buffer, again.Buffer) && equal(entries[0].Target, node.Name));
     CHECK(!entries[0].Enabled && deletes == beforeDeletes + 1 && notices == 4);
+    CHECK(retirements == 2 && !retired);        /* given to another device object */
+    CHECK(deletes == deletesAtRetire);          /* once the old one's link is gone */
     WhFree(again.Buffer);
 
     interfaceCount = 0;
@@ -408,8 +419,10 @@ int main(void)
     WhFree(first.Buffer);
     WhFree(again.Buffer);
     entries[2].HasChild = TRUE;
+    retired = 99;
     WhRetireTransientInterfaces(&node);
     CHECK(!entries[2].Present && interfaceCount == 3);
+    CHECK(retired == 2);
     CHECK(WhIoRegisterDeviceInterface(node.Pdo, &category, NULL, &first) == STATUS_SUCCESS);
     CHECK(equal(first.Buffer, L"\\DosDevices\\WDMIF3"));
     WhFree(first.Buffer);
@@ -440,6 +453,39 @@ int main(void)
         WhFree(first.Buffer);
         WhFree(target.Buffer);
         CHECK(!allocations);
+    }
+    {
+        /* What a wave filter's levels are saved under: a lasting device's
+         * key, or, for one with none, its device ID, which others share. */
+        UNICODE_STRING link = {0};
+        WCHAR name[200];
+        BOOLEAN transient;
+        ULONG kept = interfaceCount;
+        for (transient = 0; transient < 2; ++transient) {
+            node.AttachmentKey = transient;
+            RtlInitUnicodeString(&reference, L"wave");
+            memset(entries + 7, 0, sizeof(entries[7]));
+            interfaceCount = 7;
+            CHECK(WhIoRegisterDeviceInterface(node.Pdo, &category, &reference, &link) == STATUS_SUCCESS);
+            CHECK(equal(link.Buffer, L"\\DosDevices\\WDMIF7"));
+            WhInterfaceLock = 1;                /* as the caller has it */
+            CHECK(WhInterfaceLevelName(7, name, 200) == STATUS_OBJECT_NAME_NOT_FOUND);
+            WhInterfaceLock = 0;
+            CHECK(WhIoSetDeviceInterfaceState(&link, TRUE) == STATUS_SUCCESS);
+            WhInterfaceLock = 1;
+            CHECK(WhInterfaceLevelName(7, name, 200) == STATUS_SUCCESS);
+            CHECK(equal(name, transient ? L"drv#bus#device#wave" : L"drv#slot#wave"));
+            CHECK(WhInterfaceLevelName(7, name, 10) == STATUS_NAME_TOO_LONG);
+            /* No filter that plays: its reference is another. */
+            ((WH_INTERFACE_ID *)entries[7].Identity)->Reference[0] = L'c';
+            CHECK(WhInterfaceLevelName(7, name, 200) == STATUS_INVALID_PARAMETER);
+            WhInterfaceLock = 0;
+            WhFree(link.Buffer);
+            CHECK(!allocations);
+        }
+        memset(entries + 7, 0, sizeof(entries[7]));
+        node.AttachmentKey = FALSE;
+        interfaceCount = kept;
     }
     {
         /* The longest legacy target registration takes (159 characters and

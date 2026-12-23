@@ -7,12 +7,18 @@ kernel!#36
 kernel!#50
 kernel!#95
 kernel!#96
+kernel!#150
+kernel!#320
 mmsystem!#31
 mmsystem!#900
+# #905 mmTaskYield: exported under that name by MMSYSTEM.DLL of Windows 95
+# RTM and of OSR2.1 (the two hold the same file, SHA-256 a6b130660ebde19d...).
+# OSR1 and OSR2.5 media were not read.
 mmsystem!#905
 user!#6
 user!#10
 user!#12
+user!#13
 user!#41
 user!#53
 user!#57

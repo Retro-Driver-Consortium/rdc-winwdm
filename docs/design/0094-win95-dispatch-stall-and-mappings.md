@@ -92,10 +92,13 @@ keep their existing mapping and unmapping paths.
 
 The separate ZwMapViewOfSection path in vxd_wdm.c still retains Windows
 95 aliases after ZwUnmapViewOfSection closes them. It reuses a closed
-view of the same rounded physical range, so new ranges or additional
-concurrent views can leave more aliases resident until shutdown.
+mapping that holds the whole rounded physical range asked for (record
+0185, section 5.3), so new ranges or additional concurrent views can
+leave more aliases resident until shutdown.
 
 ## Floating-point state
+
+Replaced on Windows 95 by design record 0184, section 4; what follows is what this record first said.
 
 The shared bodies always return STATUS_ILLEGAL_FLOAT_CONTEXT. Windows 95
 retail VMCPD lacks ring-0 floating-point exception handling. VMCPD 4.02
@@ -756,6 +759,8 @@ table. xHCI98: no corresponding processor-feature query.
 
 ### Timer resolution
 
+Replaced on Windows 95 by design record 0184, section 5; what follows is what this record first said.
+
 The WDK requires the active system period in 100 ns units. The XP
 entry at RVA 0x170411 clamps requests to the HAL limit and calls
 the HAL when reducing the current period or releasing the last
@@ -1067,6 +1072,12 @@ path on Windows 95. ReactOS: sdk/lib/rtl/assert.c breaks under a
 debugger. xHCI98: src/hcd.h and src/uas/uas.h explicitly avoid a
 checked assertion macro that imports RtlAssert. The loader fixture
 checks the refusal on the 95 editions and the fallback elsewhere.
+
+Amended by [record 0178](0178-wdmhda-below-98.md), section 4.1: on
+the 95 editions too, RtlAssert reports the assertion and returns, the
+ignore answer, as WDMHOST.SYS does on NT. The break and terminate
+choices stay out of scope for the reason above. The loader fixture now
+checks the binding on both editions.
 
 ### Counted copy and GUID formatting
 
@@ -1532,10 +1543,15 @@ pageable again. All three calls require IRQL <= APC_LEVEL; the locked
 section may be used at a higher IRQL. wdf01000.sys imports all three,
 and record 0084 uses this resident-image form for KMDF on Windows 95.
 
-MmPageEntireDriver and MmResetDriverPaging stay refused. The shared
-MmPageEntireDriver returns the address it was given, not the containing
-image base or NULL. Answering exactly needs a loader lookup from an
-address to its hosted image, which the shared table does not have.
+Before record 0187, MmPageEntireDriver and MmResetDriverPaging stayed
+refused. The shared MmPageEntireDriver returns the address it was given,
+not the containing image base or NULL. Answering exactly needs a loader
+lookup from an address to its hosted image, which the shared table does
+not have.
+Amended by record 0187: the Windows 95 loader now answers both from its
+own list of mapped images, MmPageEntireDriver with the base of the image
+that holds the address or NULL, MmResetDriverPaging by returning, and
+neither name is refused there any more.
 ReactOS: ARM3/sysldr.c supplies image-level paging operations. xHCI98:
 no hosted image pager was identified.
 
@@ -1551,7 +1567,7 @@ NEW95DOC/STORAGE.DOC. Each row names the missing facility.
 | MmAllocateNonCachedMemory, MmFreeNonCachedMemory | searched: _PageAllocate and _PageFree own cached RAM. _PageCommitPhys and _MapPhysToLinear offer no cache selector. _ModifyPageBits is for V86 pages, _CopyPageTable only reads PTEs, and _PageModifyPermissions changes user and writable permissions. _MapFreePhysReg and _UnmapFreePhysReg are obsolete. No alias-coherent noncached RAM allocation and release facility. |
 | MmMapVideoDisplay, MmUnmapVideoDisplay | searched: _MapPhysToLinear keeps the alias until shutdown. _PageReserve, _PageCommitPhys, _PageDecommit and _PageFree can own the alias lifetime but do not select a video cache type. _ModifyPageBits is for V86 pages and _MapFreePhysReg and _UnmapFreePhysReg are obsolete. No video mapping facility can guarantee the requested cache type and coordinate existing aliases. |
 | MmProtectMdlSystemAddress | searched: _PageQuery checks mapping state. _PageModifyPermissions controls PC_USER and PC_WRITEABLE, with supervisor read-only dependent on CR0.WP. It cannot deny supervisor reads or control execute permission. _ModifyPageBits is for V86 pages. _PageDecommit destroys the live alias. No protection transaction preserves the MDL mapping with the requested access policy. |
-| MmPageEntireDriver, MmResetDriverPaging | searched: _PagerRegister registers a new pager, _PageChangePager affects caller-owned pages and pagers, and _PageCommit commits a reservation. _PageQuery describes a range without PE ownership or its section policy. No hosted PE pager preserves loaded image fixups, imports and section lifetimes. |
+| MmPageEntireDriver, MmResetDriverPaging | served since record 0187, as the amendment above says; the search made before it: _PagerRegister registers a new pager, _PageChangePager affects caller-owned pages and pagers, and _PageCommit commits a reservation. _PageQuery describes a range without PE ownership or its section policy. No hosted PE pager preserves loaded image fixups, imports and section lifetimes. |
 | MmMapUserAddressesToPage | searched: _GetCurrentContext identifies the current VMM context and is marked do not call. _ContextSwitch and _PageAttach are private VMM operations. _PageAttach needs a reserved, uncommitted target. _LinPageLock pins existing frames, and _PageReserve and _PageCommitPhys can only establish new owned mappings. No supported atomic replacement of existing user mappings in a referenced native address space. |
 | MmMapViewInSessionSpace, MmUnmapViewInSessionSpace | searched: Get_Sys_VM_Handle identifies a VM. _ContextCreate, _ContextSwitch and _ContextDestroy are private VMM operations. _PageReserve and _PageDecommit manage mappings without NT session scope or rundown. VWIN32_GetCurrentProcessHandle is local to VWIN32 and identifies a native process without a section or session identity. No NT session view arena. |
 | MmMapViewInSystemSpace, MmUnmapViewInSystemSpace | searched: _PageReserve, _PageCommitPhys and _PageDecommit manage virtual ranges over known frames. _PagerRegister installs callbacks for a caller-owned pager. IFSMgr_Ring0_FileIO provides file I/O with native file handles. None resolves the supplied NT section object, maintains its coherent backing, or owns its fault and teardown contract. |

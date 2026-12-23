@@ -166,7 +166,11 @@ static void WKW120_STDCALL tSetRegisteredLevel(const WKW120_REGISTERED *n, unsig
     unsigned long level)
 {
     if (count == WKW120_KMDF_REGISTERED && testKmdfApi) {
-        ((WKW120_KMDF_BRIDGE *)(void *)n)->Api = testKmdfApi;
+        WKW120_KMDF_BRIDGE *bridge = (WKW120_KMDF_BRIDGE *)(void *)n;
+        bridge->Api = testKmdfApi;
+        /* WKW120.SYS takes the own route's offer (wkw120kmdf.c). */
+        if (bridge->Level & WKW120_KMDF_OWN_OFFER)
+            bridge->Level = (bridge->Level & ~WKW120_KMDF_OWN_OFFER) | WKW120_KMDF_OWN_ACCEPTED;
         return;
     }
     tSetRegistered(n, count);
@@ -1135,11 +1139,20 @@ static long tKmdfWaitDetect(void *ctx, unsigned short detector)
         if (!strcmp(world.Registered[i].Name, "IoReleaseRemoveLockAndWaitEx")) return 1;
     return 0;
 }
+/* The own route maps its images only on the first passive call, never at
+ * publication; these tests stop before any call. */
+static long WK_CDECL tLoadOwn(int framework, const char *path, unsigned long *module)
+{
+    (void)framework; (void)path; (void)module;
+    CHECK(0);
+    return -1;
+}
+
 static long tAddKmdfWait(void *ctx, unsigned long *table, const char *module, unsigned long functions,
     unsigned long names, unsigned long base, const char **list, const unsigned short *ordinals, void **addresses)
 {
-    CHECK(names == 0 || (names == 1 && !strcmp(list[0], "IoReleaseRemoveLockAndWaitEx") &&
-        addresses[0] == &kmdfWait));
+    CHECK(!strcmp(module, "wdfldr.sys") || names == 0 ||
+        (names == 1 && !strcmp(list[0], "IoReleaseRemoveLockAndWaitEx") && addresses[0] == &kmdfWait));
     return tAdd(ctx, table, module, functions, names, base, list, ordinals, addresses);
 }
 
@@ -1164,7 +1177,7 @@ static void testKmdfRemoveLockRouting(void)
         tRemove, tFreeLib, tLog, tReadOption, tNativeAddress, 0, 0
     };
     static const WKW120_KMDF_LOADER platform = {
-        &kmdfLoader, NULL, NULL, NULL, tNativeLockRelease, NULL, NULL
+        &kmdfLoader, NULL, NULL, tNativeLockRelease, tLoadOwn, NULL
     };
     int native, option;
     testKmdfApi = &api;
@@ -1182,12 +1195,13 @@ static void testKmdfRemoveLockRouting(void)
             if (world.RegisteredCount)
                 CHECK(!strcmp(world.Registered[world.RegisteredCount - 1].Name, "Other"));
             nativeLockBinds = 0;
-            /* Stop after the KMDF table decision so each boot can start fresh. */
-            world.LoadFailFor = "C:\\Kit\\WKWDF\\wdfldr.sys";
-            CHECK(WkW120KmdfPrepare(&platform, "C:\\Kit\\WKWDF", "C:\\Kit"));
+            /* Stop at the loader table, after the KMDF table decision, so
+             * that each boot can start fresh. */
+            world.FailAddAt = 3;
+            CHECK(WkW120KmdfPrepareOwn(&platform, "C:\\Kit\\KMDF\\B\\", NULL, 0));
             WkW120KmdfPublish(supplement, 0, &names[2], 1);
             CHECK(nativeLockBinds == adapter);
-            CHECK(world.Adds == 2 && world.AddCount[1] == (unsigned long)adapter);
+            CHECK(world.Adds == 3 && world.AddCount[1] == (unsigned long)adapter);
         }
     }
     testKmdfApi = NULL;
@@ -1207,17 +1221,17 @@ static void testKmdfPublishRefusalsLogged(void)
         missingLookup, lockAtPassive, NULL, NULL, lockCurrentThread, lockYield
     };
     static const WKW120_KMDF_LOADER platform = {
-        &loader, NULL, NULL, NULL, tNativeLockRelease, NULL, NULL
+        &loader, NULL, NULL, tNativeLockRelease, tLoadOwn, NULL
     };
     reset(0, 0);
-    CHECK(WkW120KmdfPrepare(&platform, "C:\\Kit\\WKWDF", "C:\\Kit"));
+    CHECK(WkW120KmdfPrepareOwn(&platform, "C:\\Kit\\KMDF\\B\\", NULL, 0));
     WkW120KmdfPublish(0, 0, names, 1);
     CHECK(world.Log && strstr(world.Log, "KMDF publication skipped: no registered supplement") != NULL);
     CHECK(!world.Adds);
 
     reset(0, 0);
     testKmdfApi = &api;
-    CHECK(WkW120KmdfPrepare(&platform, "C:\\Kit\\WKWDF", "C:\\Kit"));
+    CHECK(WkW120KmdfPrepareOwn(&platform, "C:\\Kit\\KMDF\\B\\", NULL, 0));
     WkW120KmdfPublish(10, 0, names, 1);
     CHECK(world.Log && strstr(world.Log,
         "KMDF publication failed at the supplement's form of KeQueryActiveProcessors") != NULL);
@@ -1402,10 +1416,10 @@ static void testDeviceEject(void)
 
 static void testKmdfFormsBeforePublication(void)
 {
-    static const WKW120_KMDF_LOADER platform = { .Loader = &loader };
+    static const WKW120_KMDF_LOADER platform = { .Loader = &loader, .LoadOwn = tLoadOwn };
     reset(0, 0);
     world.Option = WKW120_KMDF_OPTION;
-    CHECK(WkW120KmdfPrepare(&platform, "C:\\Kit\\WKWDF", "C:\\Kit"));
+    CHECK(WkW120KmdfPrepareOwn(&platform, "C:\\Kit\\KMDF\\B\\", NULL, 0));
     CHECK(WkW120VxdRun(&loader, entriesOpt, 3) != 0);
     CHECK(world.Loads == 1 && world.Detects == 8);
     CHECK(world.SetRegistered == 1 && world.SetOptions == 1 && world.SetOptionValue == 1);

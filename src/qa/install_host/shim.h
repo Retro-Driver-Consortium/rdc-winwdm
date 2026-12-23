@@ -81,7 +81,8 @@ struct find_t {
     char name[260];
 };
 typedef struct {
-    DWORD cb;
+    DWORD cb, dwFlags;
+    unsigned short wShowWindow;
 } STARTUPINFOA;
 typedef struct {
     HANDLE hThread;
@@ -168,9 +169,15 @@ typedef struct { DWORD lo, hi; } FILETIME;
 #define ERROR_NO_MORE_ITEMS 259L
 #define ERROR_ACCESS_DENIED 5L
 #define REG_SZ 1UL
+#define REG_EXPAND_SZ 2UL
 #define KEY_QUERY_VALUE 1UL
 #define KEY_SET_VALUE 2UL
 #define INFINITE 0xFFFFFFFFUL
+#define STARTF_USESHOWWINDOW 1UL
+#define WAIT_OBJECT_0 0UL
+#define WAIT_ABANDONED 0x80UL
+#define WAIT_FAILED 0xFFFFFFFFUL
+#define ERROR_MORE_DATA 234L
 LONG RegOpenKeyExA(HKEY root, const char *key, DWORD reserved, DWORD access, HKEY *out);
 LONG RegEnumKeyExA(HKEY h, DWORD index, char *name, DWORD *n, DWORD *res, DWORD *cls,
                    DWORD *sub, FILETIME *t);
@@ -179,12 +186,15 @@ LONG RegCreateKeyA(HKEY root, const char *key, HKEY *out);
 LONG RegSetValueExA(HKEY h, const char *name, DWORD reserved, DWORD type,
                     const BYTE *data, DWORD size);
 LONG RegCloseKey(HKEY h);
+LONG RegFlushKey(HKEY h);
 LONG RegQueryValueExA(HKEY h, const char *name, DWORD *reserved, DWORD *type, BYTE *data, DWORD *size);
 typedef unsigned short WCHAR;
 LONG RegQueryValueExW(HKEY h, const WCHAR *name, DWORD *reserved, DWORD *type, BYTE *data, DWORD *size);
 LONG RegSetValueExW(HKEY h, const WCHAR *name, DWORD reserved, DWORD type, const BYTE *data, DWORD size);
 LONG RegDeleteValueA(HKEY h, const char *name);
 DWORD WaitForSingleObject(HANDLE h, DWORD ms);
+HANDLE CreateMutexA(void *security, BOOL owned, const char *name);
+BOOL ReleaseMutex(HANDLE h);
 BOOL GetExitCodeProcess(HANDLE h, DWORD *code);
 
 /* The driver and Program Manager registration install.c calls. */

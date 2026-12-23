@@ -33,6 +33,15 @@ def storage_source(maintenance=False):
         ("qa/hostctl_lib.h", r"^static int HcHostDriversApply\(.*?^\}"),
         ("qa/hostctl.c", r"^static int setLevel\(.*?^\}"),
         ("qa/hostctl.c", r"^static int applySetupLevels\(.*?^\}"),
+        ("gui/service.c", r"^static const char hostLevels\[\].*"),
+        ("gui/service.c", r"^static HcAudioValue audioBefore.*"),
+        ("gui/service.c", r"^static const char \*audioSaved.*"),
+        ("gui/service.c", r"^static LONG openAudio\(.*?^\}"),
+        ("gui/service.c", r"^BOOL WkReadAudio\(.*?^\}"),
+        ("gui/service.c", r"^BOOL WkSaveAudio\(.*?^\}"),
+        ("gui/service.c", r"^BOOL WkRestoreAudio\(.*?^\}"),
+        ("gui/service.c", r"^BOOL WkClearPendingAudio\(.*?^\}"),
+        ("qa/hostctl.c", r"^static void applySetupAudio\(.*?^\}"),
     )
     if maintenance:
         pieces = tuple(piece for piece in pieces if piece[0] == "gui/service.c")[:2] + tuple(
@@ -190,11 +199,18 @@ class SetupPolicy(TestCase):
         codes = (SRC / "qa" / "wkwdfx" / "wkwdfx_core.h").read_text(encoding="ascii")
         locked_code = re.search(r"\bWKWDFX_LOCKED = (\d+),", codes)[1]
         self.assertIn(f"!define KMDF_LOCKED_CODE {locked_code}\n", kmdf)
+        for name in ("GUARD", "DEFERRED"):
+            code = re.search(rf"\bWKWDFX_{name} = (\d+),", codes)[1]
+            self.assertIn(f"!define KMDF_{name}_CODE {code}\n", kmdf)
         removal = kmdf.split("Function ${prefix}KmdfRemove\n")[1].split("FunctionEnd")[0]
         commands = "\n".join(line for line in removal.splitlines() if not line.lstrip().startswith(";"))
         self.assertIn(
             '    Call ${prefix}KmdfReadLog\n'
             '    StrCpy $R9 $KmdfPlaceOutput\n'
+            '    ${If} $0 == ${KMDF_GUARD_CODE}\n'
+            '      StrCpy $KmdfResult "${KMDF_GUARD}"\n'
+            '      Goto done\n'
+            '    ${EndIf}\n'
             '    ${If} $0 == ${KMDF_LOCKED_CODE}\n'
             '      !insertmacro KmdfRestartReport restart fail\n'
             '      restart:\n'
@@ -209,11 +225,41 @@ class SetupPolicy(TestCase):
             '      Goto done\n'
             '    ${EndIf}\n'
             '    StrCmp $0 ${KMDF_RECOVER_CODE} recover\n'
+            '    ${If} $0 == ${KMDF_OWNERSHIP_REFUSED}\n',
+            removal)
+        self.assertIn(
+            '      StrCmp $0 ${KMDF_OWNERSHIP_REFUSED} 0 fail\n'
+            '      StrCpy $0 0\n'
+            '    ${EndIf}\n'
             '    StrCmp $0 0 0 fail\n'
             '    ClearErrors\n'
             '    DeleteRegValue HKLM "${ARP}" "KmdfOwnSetup"\n',
             removal)
         self.assertIn('  StrCmp $R8 1 0 +2\n    Call ${prefix}KmdfUnstage\n', removal)
+
+    def test_own_kmdf_install_guard_takes_its_record_back(self):
+        kmdf = (INSTALLER / "setup_kmdf.nsh").read_text(encoding="ascii")
+        install = kmdf.split("Function KmdfInstallOwn\n")[1].split("FunctionEnd")[0]
+        guard = install.split('  ${If} $0 == ${KMDF_GUARD_CODE}\n')[1].split('    Goto own_log\n')[0]
+        commands = "\n".join(line for line in guard.splitlines() if not line.lstrip().startswith(";"))
+        self.assertIn(
+            '    ${If} $KmdfOwnRecord == "pending"\n'
+            '      Call KmdfNextReport\n'
+            '      !insertmacro KmdfHelper \'/SETUP status /SOURCE=own /DEST="$INSTDIR" "/LOG=$KmdfReport"\'\n'
+            '      IfErrors own_log\n'
+            '      Call KmdfReadLog\n'
+            '      ${If} $0 == ${KMDF_ABSENT_CODE}\n'
+            '        ClearErrors\n'
+            '        DeleteRegValue HKLM "${ARP}" "KmdfOwnSetup"\n'
+            '        IfErrors own_log\n'
+            '        StrCpy $KmdfOwnRecord ""\n'
+            '        StrCmp $KmdfInstalled "own" 0 +2\n'
+            '          StrCpy $KmdfInstalled ""\n'
+            '      ${EndIf}\n'
+            '    ${EndIf}', commands)
+        codes = (SRC / "qa" / "wkwdfx" / "wkwdfx_core.h").read_text(encoding="ascii")
+        absent = re.search(r"\bWKWDFX_STATUS_ABSENT = (\d+),", codes)[1]
+        self.assertIn(f"!define KMDF_ABSENT_CODE {absent}\n", kmdf)
 
     def test_own_kmdf_maintain_locked_result(self):
         kmdf = (INSTALLER / "setup_kmdf.nsh").read_text(encoding="ascii")
@@ -226,6 +272,14 @@ class SetupPolicy(TestCase):
         self.assertIn(
             '  Call KmdfReadLog\n'
             '  StrCmp $0 0 done\n'
+            '  ${If} $0 == ${KMDF_DEFERRED_CODE}\n'
+            '    StrCpy $KmdfResult "${KMDF_MAINTAIN_RESTART}"\n'
+            '    Goto done\n'
+            '  ${EndIf}\n'
+            '  ${If} $0 == ${KMDF_GUARD_CODE}\n'
+            '    StrCpy $KmdfResult "${KMDF_GUARD}"\n'
+            '    Goto done\n'
+            '  ${EndIf}\n'
             '  ${If} $0 == ${KMDF_LOCKED_CODE}\n'
             '    !insertmacro KmdfRestartReport restart failed\n'
             '    restart:\n'
@@ -262,6 +316,9 @@ class SetupPolicy(TestCase):
             '  StrCmp $KmdfResult "" done\n'
             '  StrCmp $KmdfResult "${KMDF_RESTART}" restart\n'
             '  StrCmp $KmdfResult "${KMDF_MAINTAIN_RESTART}" restart\n'
+            '  StrLen $0 "${KMDF_LEGACY_UNMARKED}"\n'
+            '  StrCpy $0 $KmdfResult $0\n'
+            '  StrCmp $0 "${KMDF_LEGACY_UNMARKED}" restart\n'
             '  Call MaintenanceFailed\n'
             '  restart:\n'
             '  MessageBox MB_OK|MB_ICONEXCLAMATION "$KmdfResult" /SD IDOK\n'
@@ -307,11 +364,14 @@ class SetupPolicy(TestCase):
                             ("ReadLevelSwitches", "ApplyWdmRequest", "ResolveLevels", "InvalidLevels"))
         functions += function(kmdf, "KmdfUpdateLevel600")
         installed = function(kmdf, "KmdfReadInstalled")
-        for value in ("KmdfOwnSetup", "KmdfVersion", "KmdfSetupPending", "KmdfHelperWritten", "Kmdf98Setup"):
+        for value in ("KmdfOwnSetup", "KmdfVersion", "KmdfSetupPending", "KmdfHelperWritten"):
             installed, count = re.subn(
                 rf'ReadRegStr (\$\w+) HKLM "\$\{{ARP\}}" "{value}"',
                 rf'ReadINIStr \1 "$EXEDIR\\case.ini" "test" "{value}"', installed)
             self.assertEqual(count, 2 if value in ("KmdfOwnSetup", "KmdfVersion") else 1, value)
+        # The 98-family record's mark is read through its own function, which
+        # answers on Windows 95, 98 and Me only (setup_kmdf98.nsh).
+        self.assertEqual(installed.count("Call Kmdf98ReadRecord\n"), 1)
         functions += installed
 
         # Execute the host-settings branch of the base section. Redirect the
@@ -345,9 +405,14 @@ Var KmdfRequested
 Var KmdfOwnArch
 ; The 98 SE and Me own KMDF record (record 0146).
 Var Kmdf98Record
+Var KmdfResult
 Var KmdfAvail
 Section /o "KMDF" SecKmdf
 SectionEnd
+Function Kmdf98ReadRecord
+  StrCpy $KmdfResult ""
+  StrCpy $Kmdf98Record ""
+FunctionEnd
 @FUNCTIONS@
 Function AppendSetupLog
   Pop $0
@@ -423,6 +488,12 @@ SectionEnd
                 ("NT4", "6.00", "1.11", "", "", "/WDM=6.00", None),
                 ("NT4", "", "1.9", "", "", "/WDM=1.10", remove),
                 ("NT4", "", "1.9", "", "", "", None),
+                ("NT4", "", "", "1.9", "", "/SOUND95=on", None),
+                ("NT4", "", "", "1.9", "", "/sound95=OFF", None),
+                ("NT4", "", "", "1.9", "", "/SOUND95=1", None),
+                ("NT4", "", "", "1.9", "", "/SOUND95=0", None),
+                ("NT4", "", "", "1.9", "", "/SOUND95", "Unknown Setup switch"),
+                ("NT4", "", "", "1.9", "", "/SOUND95=yes", "Unknown Setup switch"),
             )
             for system, current, installed, requested, page, switch, reason in cases:
                 with self.subTest(system=system, current=current, installed=installed,
@@ -834,13 +905,16 @@ SectionEnd
         section = section.split("SectionEnd")[0]
         maintenance, fresh = section.split("StrCpy $Wdm120Placed \"\"", 1)
         # 98/Me: the file check is not behind the current value, and the
-        # installed supplement is replaced before value 2 is written.
+        # installed supplement is replaced before value 2 is written: for
+        # the 6.00 choice without the marker, and whenever the installed
+        # set is not this kit's (record 0179, section 3.4).
         head = maintenance.split("${If} $Approximate == 2")[0]
         self.assertNotIn("$CurrentApproximate", head)
         self.assertIn(marker, maintenance)
         refresh = maintenance.index("Call Refresh98Supplement")
-        self.assertLess(maintenance.index("${If} $Approximate == 2"), maintenance.index(marker))
-        self.assertLess(maintenance.index(marker), refresh)
+        self.assertLess(maintenance.index(marker), maintenance.index("${If} $Approximate == 2"))
+        self.assertLess(maintenance.index("${If} $Approximate == 2"), maintenance.index("Call Supplement98Current"))
+        self.assertLess(maintenance.index("Call Supplement98Current"), refresh)
         self.assertLess(refresh, maintenance.index(write2))
         branch = maintenance[refresh:maintenance.index(write2)]
         self.assertIn("${If} ${Errors}", branch)
@@ -908,15 +982,27 @@ SectionEnd
         back = recover.index(r'Rename "$SYSDIR\WKW120.OLD" "$SYSDIR\WKW120"')
         self.assertLess(live, back)
         self.assertLess(kept, back)
-        self.assertNotIn("Delete", recover)
+        # The only file recovery deletes is the second VxD name, after the
+        # folder's name is flushed (record 0179, section 3.4).
+        deletes = [line.strip() for line in recover.splitlines() if line.strip().startswith("Delete")]
+        self.assertEqual(deletes, ['Delete "${W120SIDE}"'])
+        side = recover.index('Delete "${W120SIDE}"')
+        flushes = [m.start() for m in re.finditer(r'!insertmacro FlushSetupKey "System"', recover)]
+        self.assertEqual(len(flushes), 2)
+        self.assertTrue(all(at < side for at in flushes))
         # A swap cut off after its second rename: WKW120.OLD is removed only
         # beside a whole live set; otherwise refused, naming the remedy.
         after = recover.split("  recover_live:")[1]
         removal = after.index(r'RMDir /r "$SYSDIR\WKW120.OLD"')
         self.assertLess(after.index(r'IfFileExists "$SYSDIR\WKW120\WKW120.VXD" 0 recover_refused'), removal)
         self.assertLess(after.index(r'IfFileExists "$SYSDIR\WKW120\WKW120.SYS" 0 recover_refused'), removal)
-        self.assertEqual(recover.count("RMDir"), 1)
-        refused = after.split("  recover_refused:")[1]
+        # The staging folder of a cut-off refresh goes last.
+        self.assertEqual(re.findall(r"^ +(RMDir .*)$", recover, re.M),
+                         [r'RMDir /r "$SYSDIR\WKW120.OLD"', r'RMDir /r "$SYSDIR\WKW120.NEW"'])
+        self.assertGreater(recover.index(r'RMDir /r "$SYSDIR\WKW120.NEW"'), side)
+        # Under the second name only beside this kit's whole set.
+        self.assertIn('  Call Supplement98Current\n  IfErrors recover_refused recover_live_whole\n', after)
+        refused = after.split("  recover_refused:")[1].split("  recover_unnamed:")[0]
         self.assertIn(
             r'"Setup could not finish recovering the WDM supplement. Files may remain in '
             r'$SYSDIR\WKW120 and $SYSDIR\WKW120.OLD. Remove the kit and install this one."',
@@ -1005,6 +1091,62 @@ SectionEnd
         removal = self.desktop.split("!macro DefineRemove98Supplement")[1].split("!macroend")[0]
         for side in ("NEW", "OLD"):
             self.assertIn(rf'RMDir /r "$SYSDIR\WKW120.{side}"', removal)
+
+
+def unsettled_steps(desktop, kmdf, upgrade):
+    """The steps on NT 4.0 that add to the SYSTEM hive without its flush and the volume's right after."""
+    faults = []
+    for step in ("host register /setup' $0\n    IfErrors rollback\n",
+                 "NTSVC.EXE\" install' $0\n    IfErrors rollback\n", "early auto' $0\n"):
+        if desktop.count(step) != 1 or not desktop.split(step)[1].startswith("    Call SettleSystemHive\n"):
+            faults.append(step.split("'")[0])
+    if ("      Call SettleSystemHive\n    ${EndIf}\n    StrCmp $KeptBaseRegistration 1 kit_service_ready\n") not in desktop:
+        faults.append("the base section's levels")
+    if "  Call KmdfInstall\n  Call SettleSystemHive\n" not in kmdf:
+        faults.append("KmdfInstall")
+    levels = desktop.split("Function SaveMaintenanceLevels\n")[1].split("FunctionEnd")[0]
+    if "  Call SettleSystemHive\n  Return\n  failed:\n    Call RestoreWdm95Choice\n    Call MaintenanceFailed\n" not in levels:
+        faults.append("SaveMaintenanceLevels")
+    if "Function MaintenanceFailed\n  Call SettleSystemHive\n" not in desktop:
+        faults.append("MaintenanceFailed")
+    for name, call in (("un.onUninstSuccess", "un."), ("un.onUninstFailed", "un."), (".onInstFailed", "")):
+        if f"  Call {call}SettleSystemHive\n" not in desktop.split(f"Function {name}\n")[1].split("FunctionEnd")[0]:
+            faults.append(name)
+    for step in ('InitCommonLogValues "${HOSTKEY}"\n    ', "  rollback:\n    Call RestoreWdm95Choice\n    "):
+        if step + "Call SettleSystemHive\n" not in desktop:
+            faults.append(step.strip())
+    for step in ("early restore' $0\n      ", 'RMDir /REBOOTOK "$INSTDIR\\HOST"\n  ', 'RMDir /REBOOTOK "$INSTDIR"\n  '):
+        if step + "Call un.SettleSystemHive\n" not in desktop:
+            faults.append(step.strip())
+    for name in ("HostSideOn", "HostSideOff"):
+        named = upgrade.split(f"Function {name}\n")[1].split("FunctionEnd")[0]
+        written = named.rindex('WriteRegExpandStr ${UPGRADE_HROOT} "${HOSTKEY}" "ImagePath"')
+        if "  Call SettleSystemHive\n" not in named[written:]:
+            faults.append(name)
+    body = upgrade.split("Function ${prefix}SettleSystemHive\n")[1].split("FunctionEnd")[0]
+    hive = body.find('!insertmacro FlushSetupKey "System" unsettled')
+    volume = body.find('!insertmacro FlushSetupVolume "$WINDIR" unsettled')
+    if not 0 <= hive < volume or "SetErrors" in body or "Abort" in body:
+        faults.append("SettleSystemHive")
+    return faults
+
+
+class SystemHive(TestCase):
+    def test_each_step_settles_the_hive(self):
+        sources = [(INSTALLER / name).read_text(encoding="ascii").replace("\r\n", "\n")
+                   for name in ("desktop.nsi", "setup_kmdf.nsh", "setup_upgrade.nsh")]
+        self.assertEqual(unsettled_steps(*sources), [])
+        # Each call left out in turn is found.
+        found = 0
+        for i, source in enumerate(sources):
+            for call in re.finditer(r"  Call (?:un\.)?SettleSystemHive\n", source):
+                altered = list(sources)
+                altered[i] = source[:call.start()] + source[call.end():]
+                found += bool(unsettled_steps(*altered))
+        self.assertEqual(found, 17)
+        altered = sources[2].replace('    !insertmacro FlushSetupVolume "$WINDIR" unsettled\n', "")
+        self.assertEqual(unsettled_steps(sources[0], sources[1], altered), ["SettleSystemHive"])
+
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--storage-source"]:

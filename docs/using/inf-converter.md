@@ -24,7 +24,7 @@ Both programs run from `tools\` in the unpacked RDC WinWDM kit before installati
    2. run `tools\INFCONV.EXE` from the unpacked kit.
 2. Under Driver folder, choose the folder that holds the driver's INF and files (Browse; on NT 3.x pick any file in that folder).
 3. Check the target system and bitness. They start as the system the tool runs on. For a package for another computer, change them as needed.
-4. Leave the output folder as proposed (a new folder beside the driver folder) or give another, empty one: type it, or use the Browse button beside it. A folder that does not exist yet is made when you convert. Once you have chosen an output folder, changing the target system or bitness keeps it.
+4. Leave the output folder as proposed (a new folder beside the driver folder; for Windows 95 it is named `INF95`, then `INF95-2` and so on) or give another, empty one: type it, or use the Browse button beside it. A folder that does not exist yet is made when you convert. Once you have chosen an output folder, changing the target system or bitness keeps it. Windows 95's New Hardware wizard may not copy from a folder whose path has a long name: give a short output path, or copy the converted folder to one (for example `C:\DRIVER`) before installing. The report says so (W23).
 5. To convert only some of the INF's devices, press List devices. The list shows every device the INF gives the target system, all selected. Select the ones you want (Ctrl+click adds one, Shift+click a range), or type part of a name or ID under Find and use All or None on the devices shown. This computer's selects the devices this computer has; when the target is this system, the ones found there now are selected for you. Devices the system only remembers from before are named "previously enumerated" and are selected only when you press This computer's and none is found there now; when neither kind is found, nothing is selected. Exactly the devices selected are converted; with every device selected the whole INF is converted.
 6. Press Convert.
 7. Read what was done and the warnings. If the list of missing functions is not empty, the driver uses functions that the target system and RDC WinWDM do not provide there; it may not load. Copy list puts the names on the clipboard, for a bug report.
@@ -42,6 +42,14 @@ Some vendor INFs carry a device's line commented out (a `;` in front of it) alth
 
 The converter processes a network INF for its WDM parts using the same rules as for other classes. On Windows 95, 98 and Me it writes `NTMPDriver` and uses the WDM loader (`*WDMKIT` on Windows 95 and `*ntkern` on 98 and Me). It keeps the INF's `Class` and `ClassGuid`. On NT 3.x and 4.0 it gives the generic `HOSTCTL install` step. NDIS imports that the target system does not export appear under **Missing functions**. Conversion still writes the output and returns exit code 1 for missing functions. A converted network driver is not expected to work.
 
+### Sound drivers written for Windows 98
+
+A WDM sound driver's INF for Windows 98 names the driver in `NTMPDriver` and leaves the rest to Windows 98's own sound support: `AlsoInstall` of `ks.inf` and `wdmaudio.inf`, and `WDMAUD.DRV` under the device's `Drivers` key. Windows 95 has none of these. For Windows 95 the converter writes the WinWDM loader (`DevLoader` `*WDMKIT`) and keeps only the first file of `NTMPDriver`, the driver itself. It leaves out the `ks.inf` and `wdmaudio.inf` entries of `AlsoInstall`, the `WDMAUD.DRV` keys, their `SubClasses` and `AssociatedFilters`. The report lists the loader under `W9a` and each other changed line under `W9b` or `W7`.
+
+The converter does this only when the device's own install section copies the driver file from the package into `SYSTEM32\DRIVERS` or `SYSTEM`. If not, it leaves the section as written and says so under `W9b`. It also leaves registry lines that another device of the INF shares, and `SubClasses` when the INF registers a WinMM driver of its own; the report says so.
+
+WinWDM gives programs the device through its own WinMM driver, `WDMWAV16.DRV`. On Windows 95, Setup turns this driver on unless you turned it off; see [Hosted WinMM](hosted-winmm.md). On Windows 98, 98 SE and Me the INF keeps its own route. On NT 3.x and 4.0 the converter gives the `HOSTCTL install` step, which also connects a sound driver to programs through `WDMWAVE.DLL`.
+
 ## The command line
 
 ```
@@ -54,7 +62,7 @@ INFCONVC /?
 |---|---|
 | `/os ID` | The target system: `nt31`, `nt35`, `nt351`, `nt4`, `w95`, `w98`, `w98se`, `me`, `w2k`, `xp`, `ws03`, `w7`, `w8`, `w81`, `w10`. The default is the running system. `/?` lists them |
 | `/arch x86\|x64` | The target's bitness. The default is the running system's. x64 is for XP x64 and Server 2003 x64 |
-| `/out DIR` | The output folder. It must not exist or must be empty, and must not be the driver folder or inside it. The default is a new folder beside the driver folder |
+| `/out DIR` | The output folder. It must not exist or must be empty, and must not be the driver folder or inside it. The default is a new folder beside the driver folder: `<folder>-<os>-<arch>`, with `-2`, `-3` added while the name exists; for Windows 95 `INF95`, then `INF95-2` to `INF95-99` |
 | `/inf NAME` | Convert only this INF of the folder; the default is every INF at the top of the folder |
 | `/report FILE` | Also write the report to this file |
 | `/unicode` | Keep Unicode text (Windows 2000, XP and Server 2003) |

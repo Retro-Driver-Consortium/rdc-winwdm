@@ -239,6 +239,71 @@ static void noticesTell(void *context)
 }
 static const WH_OWN_THREAD_OPS noticesOps = { NULL, ownReference, noticesTell, ownWaitObject, ownWaitHandle, ownClose };
 
+/* ------------------------------------------------------------------ */
+/* Idle detection's thread (kernel/wdmpower.c; design record 0185, 1.6) */
+/* ------------------------------------------------------------------ */
+
+static KEVENT idleEvent;
+static WH_OWN_THREAD idle;
+
+VOID WkSvcIdleWake(VOID) { KeSetEvent(&idleEvent, IO_NO_INCREMENT, FALSE); }
+
+VOID WkSvcIdleWait(ULONG milliseconds)
+{
+    LARGE_INTEGER due;
+    due.QuadPart = -(LONGLONG)milliseconds * 10000;
+    KeWaitForSingleObject(&idleEvent, Executive, KernelMode, FALSE,
+        milliseconds == WK_IDLE_FOREVER ? NULL : &due);
+}
+
+/* The one thread asks: the time gone since it asked last is added up in 100
+ * ns and given in milliseconds, so the tick count's wrap costs nothing. */
+ULONG WkSvcIdleClock(VOID)
+{
+    static ULONG last, milliseconds, rest;
+    LARGE_INTEGER tick;
+    ULONGLONG passed;
+    KeQueryTickCount(&tick);
+    passed = (ULONGLONG)(ULONG)(tick.LowPart - last) * KeQueryTimeIncrement() + rest;
+    last = tick.LowPart;
+    milliseconds += (ULONG)(passed / 10000);
+    rest = (ULONG)(passed % 10000);
+    return milliseconds;
+}
+
+static VOID NTAPI idleThread(PVOID context)
+{
+    (void)context;
+    WkPoIdleRun();
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static void idleTell(void *context)
+{
+    (void)context;
+    WkPoIdleClose();
+}
+static const WH_OWN_THREAD_OPS idleOps = { NULL, ownReference, idleTell, ownWaitObject, ownWaitHandle, ownClose };
+
+VOID WkSvcIdleStart(VOID)
+{
+    CREATE_THREAD create = (CREATE_THREAD)WhSystemRoutine("PsCreateSystemThread");
+    HANDLE handle;
+    NTSTATUS status = STATUS_PROCEDURE_NOT_FOUND;
+    KeInitializeEvent(&idleEvent, SynchronizationEvent, FALSE);
+    WkPoIdleOpen();
+    if (create) status = create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, idleThread, NULL);
+    if (NT_SUCCESS(status)) {
+        status = WhOwnThreadTake(&idleOps, &idle, handle);
+        if (!NT_SUCCESS(status)) WhOwnThreadEnd(&idleOps, &idle);
+    } else WkPoIdleClose();
+    if (!NT_SUCCESS(status)) WhLog("host: no thread for idle detection -> %x\n", status);
+}
+
+/* Before the shutdown's power pass, and when the host's start has failed.
+ * The thread calls no driver, so the wait is for its own short work. */
+VOID WhIdleEnd(VOID) { WhOwnThreadEnd(&idleOps, &idle); }
+
 static ULONG runtimeAt;
 BOOLEAN WhRuntimeAvailable(VOID) { return runtimeAt != 0; }
 static ULONG NTAPI keQueryRuntimeThread(PKTHREAD thread, PULONG user)
@@ -377,12 +442,14 @@ VOID WhShutdownEvents(VOID)
 }
 
 static NTSTATUS probeInitialize(CREATE_THREAD create);
+static VOID raiseInit(CREATE_THREAD create);
 static void probeExit(void);
 
 /* At the host's start, before any hosted driver is loaded. */
 void WhIo120Init(ULONG stamp, ULONG checksum);
 void WhNtExecutiveInit(void);
 VOID WhUuidInitialize(VOID);
+VOID WhObjectTypesInit(VOID);
 NTSTATUS WhWdmInit(VOID)
 {
     CREATE_THREAD create = (CREATE_THREAD)WhSystemRoutine("PsCreateSystemThread");
@@ -412,9 +479,12 @@ NTSTATUS WhWdmInit(VOID)
             verifyPriority(priorities[i].At)) priorityAt = priorities[i].At;
     WhLog("host: kernel image %08x %08x, a thread's priority is %s %x\n", nt->FileHeader.TimeDateStamp, nt->OptionalHeader.CheckSum,
           priorityAt ? "its byte" : "not known", priorityAt);
+    WhObjectTypesInit();
+    WhNpxInit(nt);
     KeInitializeEvent(&noticesEvent, SynchronizationEvent, FALSE);
     WhInterfaceLockInit();
     if (!create || !waitHandle) return STATUS_PROCEDURE_NOT_FOUND;
+    raiseInit(create);
     status = create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, noticesThread, NULL);
     if (!NT_SUCCESS(status)) return status;
     status = WhOwnThreadTake(&noticesOps, &notices, handle);
@@ -430,6 +500,7 @@ NTSTATUS WhWdmInit(VOID)
     }
     status = probeInitialize(create);
     if (!NT_SUCCESS(status)) WhLog("host: no thread for remote MDLs -> %x\n", status);
+    WkSvcIdleStart();
     return STATUS_SUCCESS;
 }
 
@@ -437,6 +508,7 @@ NTSTATUS WhWdmInit(VOID)
  * image goes. */
 VOID WhWdmExit(VOID)
 {
+    WhIdleEnd();
     probeExit();
     WhOwnThreadEnd(&shutdownThreadOps, &shutdownCoordinator);
     WhOwnThreadEnd(&noticesOps, &notices);
@@ -462,8 +534,95 @@ const WH_EXPORT WhNt3Formats[] = {
 /* Exceptions                                                          */
 /* ------------------------------------------------------------------ */
 
-/* NT 3.51 has ExRaiseException; before it only the status can be raised,
- * and the record's flags and parameters are lost. */
+/* NT 3.51 has ExRaiseException. NT 3.1 and 3.5 can raise a status alone,
+ * the record's flags and parameters lost; there an image's import is bound to
+ * wkseh.asm's WkHostRaiseException instead (hexport.c, WhRaiseRoutine), which
+ * dispatches the whole record over the thread's own chain with
+ * kernel/wkseh_disp.c, below DISPATCH_LEVEL (design record 0185, section 3).
+ * What follows is that dispatcher's backend. */
+#include "../kernel/wkseh.h"
+#include "../kernel/wkseh_disp.h"
+
+unsigned long WkSehHostReady;          /* the start's check: FS follows the thread (wkseh.asm) */
+int WkSehActive(void) { return WkSehHostReady != 0; }
+
+/* SET_OF_INVALID_CONTEXT: a continuation off the raiser's stack. */
+void WkSehInvalidContext(unsigned int esp, unsigned int previous, void *context)
+{
+    KeBugCheckEx(0x30, esp, previous, (ULONG_PTR)context, 0);
+}
+
+/* A raise that no handler took, or that this dispatcher does not serve: the
+ * system's own, of the status alone. */
+static VOID raiseStatus(ULONG code)
+{
+    VOID (NTAPI *raise)(NTSTATUS) = (VOID (NTAPI *)(NTSTATUS))WhSystemRoutine("ExRaiseStatus");
+    if (raise) raise((NTSTATUS)code);
+    KeBugCheckEx(0x1e, code, 0, 0, 0);
+}
+void WkSehUnhandled(WK_SEH_RECORD *record) { raiseStatus(record->Code); }
+
+/* Called as the driver called, from wkseh.asm. */
+void __stdcall WkHostRaiseFallback(WK_SEH_RECORD *record)
+{
+    static LONG logged;
+    if (KeGetCurrentIrql() == DISPATCH_LEVEL && WhInterlockedAdd(&logged, 1) <= 4)
+        WhLog("host: raise of %x at IRQL 2: fallback\n", record->Code);
+    raiseStatus(record->Code);
+}
+
+/* The chain and the stack's bounds that FS names are this thread's. */
+static BOOLEAN raiseFollows(VOID)
+{
+    ULONG here = (ULONG)&here, base, limit = 0;
+    WK_SEH_REG *head = WkSehHead();
+    __asm {
+        mov eax, fs:[8]
+        mov limit, eax
+    }
+    base = WkSehBase();
+    if (here < limit || here >= base || base - here > KERNEL_STACK_SIZE) return FALSE;
+    return (BOOLEAN)(head == WK_SEH_END || ((ULONG)head >= here && base - (ULONG)head >= sizeof(WK_SEH_REG) && (ULONG)head < base));
+}
+
+static BOOLEAN raiseThreadFollows;
+static VOID NTAPI raiseCheckThread(PVOID context)
+{
+    (void)context;
+    raiseThreadFollows = raiseFollows();
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+static void raiseTell(void *context) { (void)context; }     /* it ends by itself */
+static const WH_OWN_THREAD_OPS raiseThreadOps = {
+    NULL, ownReference, raiseTell, ownWaitObject, ownWaitHandle, ownClose
+};
+
+/* In the start's thread and in a second one, the host's own: that FS follows
+ * the thread. The second has ended before this returns, however late it is
+ * run, so that a start that fails later leaves nothing with an address in the
+ * image; a work item of the system's could not be waited for so, since its
+ * routine is still in the image when it tells. Each raise looks at its own
+ * stack again. */
+static VOID raiseInit(CREATE_THREAD create)
+{
+    WH_OWN_THREAD thread;
+    HANDLE handle;
+    if (WhNtVersion != 0x0310 && WhNtVersion != 0x0350) return;
+    if (raiseFollows() && NT_SUCCESS(create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, raiseCheckThread, NULL))) {
+        WhOwnThreadTake(&raiseThreadOps, &thread, handle);
+        WhOwnThreadEnd(&raiseThreadOps, &thread);
+        if (raiseThreadFollows) WkSehHostReady = 1;
+    }
+    WhLog("host: RtlRaiseException: %s\n", WkSehHostReady ? "the whole record, below DISPATCH_LEVEL" : "the status alone");
+}
+
+/* The assembly's own entry, not a routine of C before it: the exception's
+ * address and context are the driver's call's. */
+PVOID WhRaiseRoutine(VOID)
+{
+    return WhNtVersion == 0x0310 || WhNtVersion == 0x0350 ? (PVOID)WkHostRaiseException : NULL;
+}
+
 typedef VOID (NTAPI *RAISE)(PEXCEPTION_RECORD record);
 typedef VOID (NTAPI *RAISE_STATUS)(NTSTATUS status);
 static VOID NTAPI rtlRaiseException(PEXCEPTION_RECORD record)
@@ -1487,9 +1646,9 @@ const WH_EXPORT WhMdlOverride[] = {
 
 NTSTATUS NTAPI WhIoOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACCESS_MASK access, PHANDLE key);
 
-/* Where the kernel does not export its types: a type of NULL is not checked
- * by its ObReferenceObjectByHandle. */
-static POBJECT_TYPE anyType;
+/* Where the kernel does not export its types: its own, once verified
+ * (hobjtype.c). A type of NULL is not checked by ObReferenceObjectByHandle. */
+extern POBJECT_TYPE WhEventType, WhSemaphoreType;
 
 #define E(name, fn) { name, (PVOID)(fn) }
 const WH_EXPORT WhKernelFallback5[] = {
@@ -1510,8 +1669,8 @@ const WH_EXPORT WhKernelFallback5[] = {
     E("MmAllocatePagesForMdl", mmAllocatePagesForMdl),
     E("MmFreePagesFromMdl", mmFreePagesFromMdl),
     E("IoOpenDeviceInterfaceRegistryKey", WhIoOpenDeviceInterfaceRegistryKey),
-    E("ExEventObjectType", &anyType),
-    E("ExSemaphoreObjectType", &anyType),
+    E("ExEventObjectType", &WhEventType),
+    E("ExSemaphoreObjectType", &WhSemaphoreType),
     { NULL, NULL }
 };
 
@@ -1589,6 +1748,13 @@ ULONG WhWdmSelfTest(void)
         } else {
             CHECK(!priority && !WhPriorityAvailable(), "KeQueryPriorityThread refused on unverified layout");
         }
+    }
+    if (WhNpxAvailable()) {
+        typedef NTSTATUS (NTAPI *FLOAT_STATE)(PVOID);
+        ULONG save[8];
+        FLOAT_STATE keep = (FLOAT_STATE)WhResolveImport("ntoskrnl.exe", "KeSaveFloatingPointState");
+        FLOAT_STATE back = (FLOAT_STATE)WhResolveImport("ntoskrnl.exe", "KeRestoreFloatingPointState");
+        CHECK(keep && back && NT_SUCCESS(keep(save)) && NT_SUCCESS(back(save)), "floating point save and restore (record 0183)");
     }
     CHECK(IMPORT("IoWMIAllocateInstanceIds") && NT_SUCCESS(((INSTANCE_IDS)p)(&guid, 3, &first)) &&
           NT_SUCCESS(((INSTANCE_IDS)p)(&guid, 1, &second)) && second == first + 3, "IoWMIAllocateInstanceIds");

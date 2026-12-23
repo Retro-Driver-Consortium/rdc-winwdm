@@ -25,6 +25,7 @@ typedef BYTE *LPBYTE;
 #define HIWORD(p) ((UINT)((p) >> 16))
 #define GMEM_FIXED 0
 #define GMEM_ZEROINIT 0x40
+#define GMEM_SHARE 0x2000
 #define WS_POPUP 0x80000000UL
 #define WM_CLOSE 0x10
 #define WM_TIMER 0x113
@@ -52,6 +53,10 @@ enum {
     WAVE_FORMAT_2M08 = 0x010, WAVE_FORMAT_2S08 = 0x020, WAVE_FORMAT_2M16 = 0x040, WAVE_FORMAT_2S16 = 0x080,
     WAVE_FORMAT_4M08 = 0x100, WAVE_FORMAT_4S08 = 0x200, WAVE_FORMAT_4M16 = 0x400, WAVE_FORMAT_4S16 = 0x800
 };
+
+enum { WAVECAPS_VOLUME = 4, WAVECAPS_LRVOLUME = 8 };
+
+#define WK_MXD_HOST_TYPES              /* wkmxd.h: 32-bit fields where long has 64 */
 
 #define CAPS_FIELDS WORD wMid, wPid; UINT vDriverVersion; char szPname[MAXPNAMELEN];
 #define WAVE_FIELDS CAPS_FIELDS uint32_t dwFormats; WORD wChannels;
@@ -86,6 +91,12 @@ typedef struct {
     DWORD Devnode;
 } WK_MIDI_OPEN16;
 typedef struct {
+    HANDLE Handle;
+    LPVOID Reserved;
+    DWORD Callback, Instance;
+    DWORD Devnode;
+} WK_MIXER_OPEN16;
+typedef struct {
     LRESULT (*lpfnWndProc)(HWND, UINT, WPARAM, LPARAM);
     HINSTANCE hInstance;
     const char *lpszClassName;
@@ -108,8 +119,13 @@ static int GetMessage(MSG *, HWND, UINT, UINT);
 static void DispatchMessage(const MSG *);
 static void DestroyWindow(HWND);
 static UINT mmTaskCreate(WK_TASKPROC, HTASK *, DWORD);
+static void DirectedYield(HTASK task);
 static void mmTaskYield(void);
-static void PostMessage(HWND, UINT, WPARAM, LPARAM);
+static BOOL IsTask(HTASK task);
+static BOOL PostMessage(HWND, UINT, WPARAM, LPARAM);
 static HTASK GetCurrentTask(void);
+static DWORD GetTickCount(void);
+static HINSTANCE LoadLibrary(const char *);
+static void FreeLibrary(HINSTANCE);
 static BOOL RegisterClass(const WNDCLASS *);
 static void UnregisterClass(const char *, HINSTANCE);

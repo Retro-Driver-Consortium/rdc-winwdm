@@ -20,7 +20,27 @@
 #endif
 #endif
 
+/* The kit volume's flush handle (kmdfReady): opened when volumeOpens, its
+ * flushes and KIT.VER's counted for the KMDF step's order. */
+static int volumeOpens=1;
+
 #ifdef _WIN32
+static int volumeFlushes, kitVersionFlushes;
+#ifndef FILE_SHARE_WRITE
+#define FILE_SHARE_WRITE 2UL
+#endif
+#define TEST_SYSTEM_HIVE ((HKEY)123)
+/* What a step added to the SYSTEM hive: 1 not flushed, 2 the hive flushed and
+ * its volume not yet, 0 settled. A step that finds the one before it unsettled
+ * left Windows without a start after a power cut (settleSystemHive). */
+static int hiveOwed, hiveSteps, hiveSettled;
+static void check(BOOL ok,const char *what);
+static void hiveWritten(void)
+{
+    check(!hiveOwed,"the step before is on the disk, the hive and its volume");
+    hiveOwed=1;
+    ++hiveSteps;
+}
 static unsigned savedWdm;
 static BOOL failSaveLevels, failClearLevels;
 
@@ -43,17 +63,69 @@ BOOL WkClearPendingLevels(void)
     return TRUE;
 }
 #endif
+#ifdef _WIN32
+/* The audio settings (record 0181, section 10); gui/service.c's own. */
+static unsigned audioSaves, audioRestores, audioClears, waveRefreshes;
+static BOOL failAudio, failWave, audioNeedsRestart;
+static char waveTool[260];
+BOOL WkClearPendingAudio(void) { ++audioClears; return TRUE; }
+#endif
 #ifdef WK_INSTALL_MAINT_TEST
 #define WK_SETUP
-#define WK_KIT_VERSION 1.6
-#define FILE_SHARE_WRITE 2UL
+DWORD WkAudioChoice[3];
+BOOL WkSaveAudio(const DWORD values[3],BOOL *restart)
+{
+    (void)values;
+    *restart=audioNeedsRestart;
+    hiveWritten();                     /* a save that fails may have made the key */
+    if (failAudio) return FALSE;
+    ++audioSaves;
+    return TRUE;
+}
+BOOL WkRestoreAudio(void) { ++audioRestores; hiveWritten(); return TRUE; }
+static unsigned soundConnects;
+BOOL WkConnectSound(const char *hostctl)
+{
+    ++soundConnects;
+    hiveWritten();
+    check(!strcmp(hostctl,"C:\\KIT\\host\\HOSTCTL.EXE"),"the HOSTCTL beside Setup connects the sound");
+    return FALSE;                      /* which stops no Setup */
+}
+BOOL WkRefreshWave(const char *hostctl)
+{
+    ++waveRefreshes;
+    hiveWritten();                     /* a WDMWAVE.DLL in use is deleted at the next start */
+    strcpy(waveTool,hostctl);
+    return !failWave;
+}
+/* The two system files as an earlier kit placed them: "old host", "old stream". */
+#define WK_RELEASED_RDCCNG "3:68B076BE5BA974795F927BF1AA53B0DC2991B90D8D535A9DBAF33BAD74A2D3A3"
+#define WK_RELEASED_WDMHOST "8:E697A66E7B046610C14543C2A9DCDE5347D4AAB8F197CAD25F8C1D76838855D4"
+#define WK_RELEASED_STREAM "10:3CCE5A79D6C4F26075EBD9213884F806D67CD051FEB0F917D8AAFA85EE8A67C5"
+#define WK_NOTICE_CAP 80 /* gui/kit.h */
+#define WK_RELEASED_SIZE 6UL /* a small image with its two level bytes */
+#define WK_RELEASED_LEVEL1 2UL
+#define WK_RELEASED_LEVEL2 4UL
+#ifndef WK_KIT_VERSION
+#error WK_KIT_VERSION is required (installer/kit_version.nsh)
+#endif
 #define SEEK_END 2
 static DWORD spaceClusters;
-#define REG_EXPAND_SZ 2UL
 #define REG_MULTI_SZ 7UL
 #define TEST_WDMKIT_SERVICE ((HKEY)7)
 #define TEST_SESSION_MANAGER ((HKEY)8)
-static const char *serviceImage, *busyProgram;
+static const char *serviceImage, *busyProgram, *hostService;
+#define HOST_LIVE_FILE "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\WDMHOST.SYS"
+#define HOST_SIDE_FILE "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\RDCWDMH.SYS"
+#ifdef WK_INSTALL_MAINT_TEST
+static BOOL hasBytes(const char *path,const char *data,size_t size);
+#endif
+static DWORD hostStart;
+static int hostNamings, failNaming, hostFlushes, failHostFlush;
+static const char *failHostRead;
+#ifdef WK_INSTALL_MAINT_TEST
+static BOOL serviceGone;
+#endif
 static const char *pendingRename;
 int strnicmp(const char *a,const char *b,size_t n);
 int fseek(FILE *stream,long offset,int origin);
@@ -165,6 +237,17 @@ static FsPath messages[FS_LOG];
 static int messageCount;
 
 static BOOL failGroup, failService;
+/* HOSTCTL early of the installed kit: which was asked, when, and what it
+ * answers. No other program starts. */
+static char hostAsked[PATH_CAP];
+static int hostAsks, hostRemovedBefore, hostWaitFails;
+static int soundRemovals, soundAsked, failSound;      /* HOSTCTL winmm remove */
+#ifdef _WIN32
+#define TEST_SOUND_HOST ((HKEY)20)
+static int soundHost, soundReadFails;                  /* the host's key, there or not */
+static DWORD soundParts;                               /* its WinMMAuto */
+#endif
+static DWORD hostExit;
 static int optionSaved, optionFail, optionDeleteFail;
 #ifdef _WIN32
 #define TEST_ARP_KEY "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"
@@ -172,6 +255,8 @@ static int optionSaved, optionFail, optionDeleteFail;
 #define TEST_DIAG_KEY TEST_ARP_KEY "\\Diagnostics"
 #define TEST_DIAG_HANDLE ((HKEY)7)
 #define TEST_DIAG_CHILD_HANDLE ((HKEY)8)
+#define TEST_HOST_MUTEX ((HANDLE)0x4444)
+static int hostLocked;
 #define TEST_LOG_FILE "C:\\WINDOWS\\WINWDM.LOG"
 #define TEST_OLD_LOG_FILE "C:\\WINDOWS\\WINWDM.OLD"
 static BOOL diagExists, diagChildExists;
@@ -299,9 +384,15 @@ static void seedFile(const char *path)
     if (file) { strcpy(file->data,"source file"); file->size=11; }
 }
 
+#ifdef _WIN32
+static int kmdfReceipt;
+#endif
 static void reset(void)
 {
     int i;
+#ifdef _WIN32
+    kmdfReceipt=WK_KMDF_RECEIPT_NONE;
+#endif
     fsFileCount=0; fsDirCount=0;
     removedCount=0; removedFromCount=0; goneCount=0; messageCount=0;
     failGroup=FALSE; failService=FALSE;
@@ -318,6 +409,10 @@ static void reset(void)
     retryError=0;
     upgradeMoves=retryMoves=0;
     hostExists=microsoftKmdf=FALSE;
+    hostService=NULL;
+    hostStart=2;
+    hostNamings=failNaming=hostFlushes=failHostFlush=hostLocked=0;
+    failHostRead=NULL;
     hostServiceMark=NULL;
     failLevelWrite=failLevelDelete=NULL;
     pendingApproximate=hostWdm=hostApproximate=0;
@@ -337,11 +432,26 @@ static void reset(void)
     memset(arpRawSet,0,sizeof(arpRawSet));
     diagExists=diagChildExists=FALSE;
     diagTrace=0;
+    audioSaves=audioRestores=audioClears=waveRefreshes=0;
+#ifdef WK_INSTALL_MAINT_TEST
+    soundConnects=0;
+#endif
+    failAudio=failWave=audioNeedsRestart=FALSE;
+    waveTool[0]=0;
     logsRemovedBeforeArp=FALSE;
 #endif
     failWriteName[0]=0; failMkdirName[0]=0; shortWriteName[0]=0; wrongWriteName[0]=0;
     failRemoveName[0]=0; tempCounter=0; lastError=ERROR_ACCESS_DENIED; failAttrName[0]=0;
     driverCalls=0; groupCalls=0; groupItemCount=0;
+    hostAsked[0]=0; hostAsks=hostRemovedBefore=hostWaitFails=0; hostExit=0;
+    soundRemovals=soundAsked=failSound=0;
+#ifdef _WIN32
+    soundHost=soundReadFails=0;
+    soundParts=0;
+#endif
+#ifdef WK_INSTALL_MAINT_TEST
+    serviceGone=FALSE;
+#endif
     for (i=0;i<FS_STREAMS;++i) streams[i].used=0;
     for (i=0;i<FAKE_HANDLES;++i) fakeHandles[i].used=0;
     seedFile("C:\\KIT\\SETUP.EXE");
@@ -359,9 +469,12 @@ static void reset(void)
     seedFile("C:\\KIT\\INFCONVC.EXE");
 #endif
     seedFile("C:\\KIT\\host\\WDMHOST.SYS");
+    seedFile("C:\\KIT\\host\\STREAM.SYS");
 }
 
 /* The run time's streams, on the fake disk. */
+/* A file another program holds without sharing. */
+static const char *failReadName;
 static struct WkFile *newStream(void)
 {
     int i;
@@ -373,7 +486,7 @@ FILE *fopen(const char *path,const char *mode)
 {
     struct WkFile *s;
     if (mode[0]=='r') {
-        if (!findFile(path)) return 0;
+        if (!findFile(path) || (failReadName && samePath(path,failReadName))) return 0;
     } else {
         if (failWriteName[0] && samePath(path,failWriteName)) return 0;
         if (!createFile(path)) return 0;
@@ -580,6 +693,18 @@ LONG RegSetValueExA(HKEY h,const char *name,DWORD reserved,DWORD type,
                     const BYTE *data,DWORD size)
 {
 #ifdef WK_INSTALL_MAINT_TEST
+    if (h==TEST_HOST_LEVELS && !strcmp(name,"ImagePath")) {
+        const char *file=!strcmp((const char *)data,hostSide) ? HOST_SIDE_FILE : HOST_LIVE_FILE;
+        check(type==REG_EXPAND_SZ && size==strlen((const char *)data)+1,"name the host as the manager does");
+        check(hasBytes(file,"source file",11) || (strcmp((const char *)data,hostSide) && hasBytes(file,"old host",8)),
+              "the service is given a whole file");
+        check(hostLocked || hostStart,"a service with Start 0 is named under the mutex of its start");
+        if (++hostNamings==failNaming) return ERROR_ACCESS_DENIED;
+        /* NT stops with 0x7B when a boot driver has HOSTCTL's name. */
+        check(strcmp((const char *)data,hostImage) || hostStart,"a host with Start 0 keeps the name NT starts it by");
+        hostService=!strcmp((const char *)data,hostSide) ? hostSide : !strcmp((const char *)data,hostBoot) ? hostBoot : hostImage;
+        return ERROR_SUCCESS;
+    }
     if (type==REG_DWORD && (h==TEST_PENDING_LEVELS || h==TEST_HOST_LEVELS)) {
         unsigned int value;
         DWORD *record=setupRecord(h,name);
@@ -700,9 +825,57 @@ BOOL CreateProcessA(char *app,char *command,void *pa,void *ta,BOOL inherit,
 {
     (void)app; (void)pa; (void)ta; (void)inherit; (void)flags;
     (void)env; (void)cwd; (void)start;
-    (void)command; (void)child;
-    return FALSE;
+    if ((!strstr(command,"HOSTCTL.EXE\" early ") && !strstr(command,"HOSTCTL.EXE\" winmm remove")) || !findFile(app) ||
+        (failAttrName[0] && samePath(app,failAttrName))) return FALSE;
+    if (strstr(command,"winmm")) {
+        check(removedCount==hostRemovedBefore,"the sound entries after the start, before anything is removed");
+        ++soundRemovals;
+#ifdef _WIN32
+        hiveWritten();
+#endif
+        soundAsked=1;
+        child->hProcess=child->hThread=NULL;
+        return TRUE;
+    }
+    soundAsked=0;
+    logPath(hostAsked,command);
+    ++hostAsks;
+#ifdef _WIN32
+    hiveWritten();
+#endif
+    hostRemovedBefore=removedCount;
+    child->hProcess=child->hThread=NULL;
+    return TRUE;
 }
+
+#ifdef _WIN32
+DWORD WaitForSingleObject(HANDLE h,DWORD ms)
+{
+    (void)ms;
+    if (h==TEST_HOST_MUTEX && !hostWaitFails) hostLocked=1;
+    return hostWaitFails ? 258 : WAIT_OBJECT_0;
+}
+
+HANDLE CreateMutexA(void *security,BOOL owned,const char *name)
+{
+    check(!security && !owned && !strcmp(name,"RDC-WDMHOST-Start"),"the mutex HOSTCTL has");
+    return TEST_HOST_MUTEX;
+}
+
+BOOL ReleaseMutex(HANDLE h)
+{
+    check(h==TEST_HOST_MUTEX && hostLocked,"release the mutex this run has");
+    hostLocked=0;
+    return TRUE;
+}
+
+BOOL GetExitCodeProcess(HANDLE h,DWORD *code)
+{
+    (void)h;
+    *code=soundAsked ? (DWORD)failSound : hostExit;
+    return TRUE;
+}
+#endif
 
 /* File handles on the fake disk let Setup verify the installed host image. */
 
@@ -722,7 +895,14 @@ HANDLE CreateFileA(const char *path,DWORD access,DWORD share,void *security,DWOR
     if ((access & GENERIC_WRITE) && busyProgram && samePath(path,busyProgram))
         return INVALID_HANDLE_VALUE;
 #endif
-    if (disposition==CREATE_NEW) {
+    if (!strncmp(path,"\\\\.\\",4)) {
+        if (!volumeOpens || disposition!=OPEN_EXISTING) {
+#ifdef _WIN32
+            if (hiveOwed==2) hiveOwed=0;   /* tried: refused, and Setup goes on */
+#endif
+            return INVALID_HANDLE_VALUE;
+        }
+    } else if (disposition==CREATE_NEW) {
         /* Made new, never a file that is there, in a folder that is (the
          * DRIVERS folder always is). */
         char dir[PATH_CAP];
@@ -784,16 +964,35 @@ static BOOL diskSpace(const char *root,DWORD *sectors,DWORD *bytes,DWORD *availa
     return TRUE;
 }
 
+#endif
+#ifdef _WIN32
 static BOOL flushFile(HANDLE h)
 {
     int i=fakeHandle(h);
+    if (i>=0 && samePath(fakeHandles[i].path,"\\\\.\\C:")) {
+        if (hiveOwed==2) {
+            BOOL ok=TRUE;
+            hiveOwed=0;            /* tried; a refusal fails nothing */
+#ifdef WK_INSTALL_MAINT_TEST
+            ok=!failFlush || !samePath(fakeHandles[i].path,failFlush);
+#endif
+            if (ok) ++hiveSettled;
+        } else ++volumeFlushes;
+    }
+    if (i>=0 && samePath(fakeHandles[i].path,KITDIR "\\KIT.VER")) ++kitVersionFlushes;
+#ifdef WK_INSTALL_MAINT_TEST
     return i>=0 && (!failFlush || !samePath(fakeHandles[i].path,failFlush));
+#else
+    return i>=0;
+#endif
 }
 #endif
 
 HANDLE GetModuleHandleA(const char *name)
 {
 #ifdef WK_INSTALL_MAINT_TEST
+#endif
+#ifdef _WIN32
     if (!strcmp(name,"KERNEL32.DLL")) return (HANDLE)2;
 #endif
     return !strcmp(name,"NTDLL.DLL") ? (HANDLE)1 : NULL;
@@ -801,9 +1000,11 @@ HANDLE GetModuleHandleA(const char *name)
 
 FARPROC GetProcAddress(HANDLE module,const char *name)
 {
-#ifdef WK_INSTALL_MAINT_TEST
+#ifdef _WIN32
     if (module==(HANDLE)2 && !strcmp(name,"FlushFileBuffers"))
         return (FARPROC)(void (*)(void))flushFile;
+#endif
+#ifdef WK_INSTALL_MAINT_TEST
     if (module==(HANDLE)2 && !strcmp(name,"GetDiskFreeSpaceA"))
         return (FARPROC)(void (*)(void))diskSpace;
 #endif
@@ -863,6 +1064,8 @@ BOOL MoveFileExA(char *from,char *to,DWORD flags)
         check(flags==MOVEFILE_REPLACE_EXISTING,"fallback only drops write-through");
         ++retryMoves;
     }
+    if (!hostStart && samePath(to,HOST_LIVE_FILE))
+        check(hostService==hostSide || hostService==hostImage,"a host Windows starts through is replaced while the service names the copy");
     if (failMove && samePath(from,failMove)) {
         lastError=ERROR_ACCESS_DENIED;
         return FALSE;
@@ -931,6 +1134,21 @@ LONG RegQueryValueExA(HKEY h,const char *name,DWORD *reserved,DWORD *type,BYTE *
         memcpy(data,text,n);
         *size=n;
         *type=h==TEST_WDMKIT_SERVICE ? REG_EXPAND_SZ : REG_MULTI_SZ;
+        return ERROR_SUCCESS;
+    }
+    if (h==TEST_HOST_LEVELS && failHostRead && !strcmp(name,failHostRead)) return ERROR_ACCESS_DENIED;
+    if (h==TEST_HOST_LEVELS && !strcmp(name,"ImagePath")) {
+        size_t n=hostService ? strlen(hostService)+1 : 0;
+        if (!n) return ERROR_FILE_NOT_FOUND;
+        memcpy(data,hostService,n);
+        *size=n;
+        *type=REG_EXPAND_SZ;
+        return ERROR_SUCCESS;
+    }
+    if (h==TEST_HOST_LEVELS && !strcmp(name,"Start")) {
+        memcpy(data,&hostStart,sizeof(hostStart));
+        *size=sizeof(hostStart);
+        *type=REG_DWORD;
         return ERROR_SUCCESS;
     }
     if (h==TEST_KMDF_ROUTE) {
@@ -1008,6 +1226,14 @@ LONG RegQueryValueExA(HKEY h,const char *name,DWORD *reserved,DWORD *type,BYTE *
     const char *value;
     DWORD len;
     (void)reserved;
+    if (h==TEST_SOUND_HOST) {
+        if (soundReadFails) return ERROR_ACCESS_DENIED;
+        if (strcmp(name,"WinMMAuto") || !soundParts) return ERROR_FILE_NOT_FOUND;
+        *type=4;                                       /* REG_DWORD */
+        *size=sizeof(DWORD);
+        memcpy(data,&soundParts,sizeof(DWORD));
+        return ERROR_SUCCESS;
+    }
     check(h==TEST_ARP_HANDLE && arpHandleOpen,"query the open uninstall key");
     if (arpQueryFails) return ERROR_ACCESS_DENIED;
     if (!strcmp(name,"UninstallString") && arpCommandEmpty) {
@@ -1116,7 +1342,15 @@ LONG RegSetValueExW(HKEY h,const WCHAR *name,DWORD reserved,DWORD type,const BYT
 LONG RegOpenKeyExA(HKEY root,const char *key,DWORD reserved,DWORD access,HKEY *out)
 {
     (void)reserved; (void)access;
+    if (root==HKEY_LOCAL_MACHINE && samePath(key,"System")) {
+        *out=TEST_SYSTEM_HIVE;
+        return ERROR_SUCCESS;
+    }
 #ifndef WK_INSTALL_MAINT_TEST
+    if (root==HKEY_LOCAL_MACHINE && soundHost && samePath(key,"System\\CurrentControlSet\\Services\\WDMHOST")) {
+        *out=TEST_SOUND_HOST;
+        return ERROR_SUCCESS;
+    }
     if (root==HKEY_LOCAL_MACHINE && samePath(key,TEST_ARP_KEY)) {
         check(!arpHandleOpen,"open the uninstall key once");
         if (!arpExists) return ERROR_FILE_NOT_FOUND;
@@ -1137,6 +1371,7 @@ LONG RegOpenKeyExA(HKEY root,const char *key,DWORD reserved,DWORD access,HKEY *o
     }
 #ifdef WK_INSTALL_MAINT_TEST
     if (samePath(key,"System\\CurrentControlSet\\Services\\WdmKit")) {
+        if (serviceGone) return ERROR_FILE_NOT_FOUND;
         *out=TEST_WDMKIT_SERVICE;
         return ERROR_SUCCESS;
     }
@@ -1203,6 +1438,24 @@ LONG RegDeleteKeyA(HKEY root,const char *key)
     return ERROR_FILE_NOT_FOUND;
 }
 
+#ifdef _WIN32
+LONG RegFlushKey(HKEY h)
+{
+    if (h==TEST_SYSTEM_HIVE) {
+        if (hiveOwed==1) hiveOwed=2;
+        return ERROR_SUCCESS;
+    }
+#ifdef WK_INSTALL_MAINT_TEST
+    check(h==TEST_HOST_LEVELS,"flush the host's key");
+    return ++hostFlushes==failHostFlush ? ERROR_ACCESS_DENIED : ERROR_SUCCESS;
+#else
+    (void)h;
+    check(0,"no host is named here");
+    return ERROR_ACCESS_DENIED;
+#endif
+}
+#endif
+
 LONG RegCloseKey(HKEY h)
 {
     if (h==TEST_ARP_HANDLE) {
@@ -1237,11 +1490,77 @@ int stricmp(const char *a,const char *b)
     return compareFold(a,b);
 }
 
+#ifdef _WIN32
+/* The KMDF component on NT 3.x (kmdfnt3w.c, its own host test
+ * kmdfnt3_wizard_test.c): offered nowhere here unless a case says so, and
+ * Uninstall's call recorded against the driver's. */
+static int kmdfResult=WK_KMDF_DONE, kmdfCalls, kmdfDriverCallsBefore=-1, kmdfOffered;
+static int kmdfHostAsksBefore=-1, kmdfKeepAsked=-1;
+static int kmdfVolumeFlushesBefore=-1, kmdfKitVersionFlushesBefore=-1;
+int WkKmdfReceipt(void) { return kmdfReceipt; }
+const char *WkKmdfUnavailableText(int reason) { (void)reason; return "KMDF unavailable"; }
+/* Setup's mark, made before the kit's version is committed. */
+static int kmdfMarks, kmdfMarkFails, kmdfMarkAfterId;
+#ifdef WK_INSTALL_MAINT_TEST
+static int kmdfMarkCommitted;
+static BOOL commitKitVersionSeen(void);
+#endif
+int WkKmdfMark(void)
+{
+    ++kmdfMarks;
+    kmdfMarkAfterId=findFile(KITDIR "\\KIT.ID")!=NULL;
+#ifdef WK_INSTALL_MAINT_TEST
+    kmdfMarkCommitted+=commitKitVersionSeen();
+#endif
+    if (kmdfMarkFails) return WK_KMDF_FAIL;
+    if (kmdfReceipt==WK_KMDF_RECEIPT_NONE) kmdfReceipt=WK_KMDF_RECEIPT_WANTED;
+    return WK_KMDF_OK;
+}
+static int kmdfRemovalMarks;
+#ifdef WK_INSTALL_MAINT_TEST
+static int kmdfRemovalMarkCommitted;
+#endif
+int WkKmdfReceiptKeeps(int receipt)
+{
+    return receipt!=WK_KMDF_RECEIPT_NONE && receipt!=WK_KMDF_RECEIPT_REMOVING && receipt!=WK_KMDF_RECEIPT_RESTART;
+}
+int WkKmdfMarkRemoving(void)
+{
+    ++kmdfRemovalMarks;
+#ifdef WK_INSTALL_MAINT_TEST
+    kmdfRemovalMarkCommitted+=commitKitVersionSeen();
+#endif
+    if (kmdfReceipt==WK_KMDF_RECEIPT_INSTALLED) kmdfReceipt=WK_KMDF_RECEIPT_REMOVING;
+    return kmdfMarkFails ? WK_KMDF_FAIL : WK_KMDF_OK;
+}
+/* kmdfOffered 2: refused by the host for this start's processors. */
+int WkKmdfAvailable(void)
+{
+    return kmdfOffered==2 ? WK_KMDF_PROCESSORS : kmdfOffered ? WK_KMDF_OFFERED : WK_KMDF_NOT_NT3;
+}
+int WkKmdfApply(HWND owner,int keep,int upgrade,int silent,BOOL *restart)
+{
+    (void)owner; (void)upgrade; (void)silent;
+    kmdfKeepAsked=keep;
+    ++kmdfCalls;
+    kmdfDriverCallsBefore=driverCalls;
+    kmdfHostAsksBefore=hostAsks;
+    kmdfVolumeFlushesBefore=volumeFlushes;
+    kmdfKitVersionFlushesBefore=kitVersionFlushes;
+    hiveWritten();
+    *restart=kmdfResult==WK_KMDF_RESTART;
+    return kmdfResult;
+}
+#endif
+
 /* The driver, service and Program Manager registrations install.c calls. */
 BOOL WkService(const char *path,BOOL install)
 {
     (void)path; (void)install;
     ++driverCalls;
+#ifdef _WIN32
+    hiveWritten();
+#endif
     return failService ? FALSE : TRUE;
 }
 
@@ -1378,6 +1697,105 @@ static void caseUninstallOlderKit(void)
     check(!findDir(KITDIR),"the older kit folder is removed");
 }
 
+/* HOSTCTL early (design record 0190): asked at the end of an installation,
+ * whose result it does not change, and before anything is removed. */
+static void caseHostStart(void)
+{
+    static const DWORD answers[]={ 0,3,1,2 };
+    unsigned i;
+#ifdef WK_SETUP
+    for (i=0;i<4;++i) {
+        reset();
+        hostExit=answers[i];
+        check(WkInstall(0,0,-1,0,FALSE) && hostAsks==1 &&
+              !strcmp(hostAsked,"\"" KITDIR "\\HOSTCTL.EXE\" early auto"),"Setup asks for early start");
+        check(messageCount==(i>1) && (i<2 || strstr(messages[0].path,"HOSTCTL early on")),
+              "Setup says when it could not be set");
+    }
+    reset();
+    hostExit=1;
+    check(WkInstall(0,0,-1,0,TRUE) && hostAsks==1 && !messageCount,"a silent Setup says nothing");
+    reset();
+    failGroup=TRUE;
+    check(!WkInstall(0,0,-1,0,TRUE) && !hostAsks,"a failed Setup asks for nothing");
+#endif
+    for (i=0;i<5;++i) {
+        int kept=i>1, removedAt;
+        reset();
+        check(runInstall(),"install succeeds");
+        hostAsks=0;
+        hostExit=i<4 ? answers[i] : 0;
+        hostWaitFails=i==4;
+        removedAt=removedCount;
+        check(WkUninstall(0)==!kept,"Uninstall goes on only when the start is back");
+        check(hostAsks==1 && hostRemovedBefore==removedAt &&
+              !strcmp(hostAsked,"\"" KITDIR "\\HOSTCTL.EXE\" early restore"),"and asks before it removes anything");
+        if (kept) check(removedCount==removedAt && kitFilesExist() && messageCount==1,"or nothing is removed");
+        hostExit=0; hostWaitFails=0;
+        if (kept) check(WkUninstall(0),"a retry removes the kit");
+    }
+    reset();
+    check(runInstall(),"install succeeds");
+    strcpy(failAttrName,KITDIR "\\HOSTCTL.EXE");
+    i=(unsigned)removedCount;
+    check(!WkUninstall(0) && removedCount==(int)i,"a HOSTCTL that cannot be read is not taken for one that is gone");
+    reset();
+    check(runInstall(),"install succeeds");
+    hostAsks=0; failSound=1;
+    i=(unsigned)removedCount;
+    check(!WkUninstall(0) && soundRemovals==1 && removedCount==(int)i && kitFilesExist() &&
+          strstr(messages[messageCount-1].path,"sound driver entries"),"sound entries not put back keep the kit");
+    hostAsks=0; failSound=0;
+    check(WkUninstall(0) && soundRemovals==2,"and a retry removes it");
+    reset();
+    check(runInstall() && removeFile(KITDIR "\\HOSTCTL.EXE")==0,"a kit without HOSTCTL");
+    hostAsks=0;
+    check(WkUninstall(0) && !hostAsks,"can still be removed");
+    for (i=0;i<3;++i) {
+        int removedAt;
+        reset();
+        check(runInstall() && removeFile(KITDIR "\\HOSTCTL.EXE")==0,"a kit without HOSTCTL");
+        soundHost=1;
+        soundParts=i==1 ? 3 : 0;
+        soundReadFails=i==2;
+        removedAt=removedCount;
+        kmdfCalls=0;
+        check(WkUninstall(0)==!i,"is kept while sound entries that only HOSTCTL puts back are left");
+        if (i) check(!kmdfCalls && removedCount==removedAt && findFile(KITDIR "\\KIT.ID") &&
+                     strstr(messages[messageCount-1].path,"HOSTCTL.EXE is missing"),"with nothing removed and the reason told");
+        soundParts=0;
+        soundReadFails=0;
+        if (i) check(WkUninstall(0),"and goes once they are back");
+    }
+}
+
+/* Uninstall removes the KMDF framework first on NT 3.x and stops there,
+ * with the driver, the group and the kit kept, on a restart answer or a
+ * failure (record 0101, "Removal"). */
+static void caseKmdfUninstallFirst(void)
+{
+    static const int stops[]={WK_KMDF_FAILED,WK_KMDF_RESTART,WK_KMDF_UNAVAILABLE};
+    unsigned i;
+    for (i=0;i<sizeof(stops)/sizeof(stops[0]);++i) {
+        reset();
+        check(runInstall(),"install succeeds");
+        kmdfResult=stops[i];
+        kmdfCalls=driverCalls=hostAsks=0;
+        check(!WkUninstall(0),"a KMDF removal that did not finish stops Uninstall");
+        check(kmdfCalls==1 && !driverCalls && !hostAsks && findFile(KITDIR "\\KIT.ID") &&
+              findFile(KITDIR "\\UNINST.EXE"),"the driver, the host's start, the kit and Uninstall stay for the retry");
+    }
+    kmdfResult=WK_KMDF_DONE;
+    kmdfCalls=driverCalls=0;
+    check(WkUninstall(0) && kmdfCalls==1 && kmdfDriverCallsBefore==0 && driverCalls==1,
+          "the KMDF removal comes before the driver's");
+    reset();
+    osVersion=4;
+    check(runInstall(),"NT 4.0 install succeeds");
+    kmdfCalls=0;
+    check(WkUninstall(0) && !kmdfCalls,"NT 4.0's KMDF framework is Explorer Setup's");
+}
+
 /* RDC INF Converter (design record 0111, section 14): both programs are
  * copied from beside the wizard, the Program Manager group names the window
  * program, a failed copy takes back what was written, and Uninstall removes
@@ -1424,6 +1842,10 @@ static void runCase(const char *name,void (*fn)(void))
 {
     int before=failures;
     fn();
+#ifdef _WIN32
+    check(!hiveOwed,"the last step is on the disk, the hive and its volume");
+    hiveOwed=0;
+#endif
     printf("%-38s %s\n",name,failures==before ? "PASS" : "FAIL");
 }
 
@@ -1933,13 +2355,16 @@ static BOOL runUpgrade(void)
     return WkInstall(0,0,-1,0,TRUE);
 }
 
+/* The earlier kit the upgrade tests start from. */
+static const char *previousStamp;
+
 static void seedUpgrade(void)
 {
     int i;
     char target[PATH_CAP];
     reset();
     check(WkInstall(0,0,0,0x110,TRUE),"install the base kit");
-    seedBytes(KITDIR "\\KIT.VER",previousStamp,sizeof(previousStamp)-1);
+    seedBytes(KITDIR "\\KIT.VER",previousStamp,strlen(previousStamp));
     for (i=0;i<KIT_FILE_COUNT;++i) {
         wsprintf(target,"%s\\%s",KITDIR,files[i]);
         seedBytes(target,"old file",8);
@@ -1955,7 +2380,8 @@ static void checkUpgradeFiles(BOOL finished)
         check(hasBytes(target,"source file",11) || (!finished && hasBytes(target,"old file",8)),
               "installed file has a whole old or new payload");
     }
-    check(hasBytes(KITDIR "\\KIT.VER",finished ? kitStamp : previousStamp,sizeof(kitStamp)-1),
+    check(hasBytes(KITDIR "\\KIT.VER",finished ? kitStamp : previousStamp,
+                   finished ? sizeof(kitStamp)-1 : strlen(previousStamp)),
           "version is published only after success");
     check(savedWdm==0x110 && !levelChanges && driverCalls==1 && groupCalls==1,
           "leave the service, group and recorded level in place");
@@ -1964,10 +2390,106 @@ static void checkUpgradeFiles(BOOL finished)
 static void checkUpgradeRemoval(void)
 {
     unsigned i;
-    check(WkUninstall(0),"remove an interrupted upgrade");
+    audioClears=0;
+    check(WkUninstall(0) && audioClears==1,"remove an interrupted upgrade and the pending audio settings");
     check(!findDir(KITDIR),"remove the kit folder");
     for (i=0;i<sizeof(stageNames)/sizeof(*stageNames);++i)
         check(!findFile(stageNames[i]),"remove the staged file");
+}
+
+/* An earlier kit's companion, by its receipt ("xyz"), also after a cut
+ * between its two removals. */
+static void upgradeCng(void)
+{
+    static const char earlier[]="3:3608BCA1E44EA6C4D268EB6DB02260269892C0B42B86BBF1E77A6FA16C3C9282";
+    int cut;
+    for (cut=0;cut<3;++cut) {
+        reset();
+        seedCng();
+        check(WkInstall(0,0,2,0x600,TRUE),"install the kit an upgrade starts from");
+        seedBytes(CNG_RECEIPT,earlier,sizeof(earlier)-1);
+        seedBytes(CNG_TARGET,cut==2 ? "zyx" : "xyz",3);
+        if (cut==1) removeFile(CNG_TARGET);
+        seedBytes(KITDIR "\\KIT.VER",previousStamps[1],strlen(previousStamps[1]));
+        if (cut==2) {
+            check(!runUpgrade() && hasBytes(CNG_TARGET,"zyx",3) && installedKit()==WK_KIT_UPGRADE,
+                  "keep a companion changed since");
+            continue;
+        }
+        check(runUpgrade() && hasBytes(CNG_TARGET,"abc",3),"replace an earlier kit's companion");
+        check(installedKit()==WK_KIT_CURRENT && !hasBytes(CNG_RECEIPT,earlier,sizeof(earlier)-1),
+              "record the new companion before the version");
+    }
+    /* The receipt is lost or torn and the file is whole: this kit's, a released one's. */
+    for (cut=0;cut<6;++cut) {
+        static const char *const bytes[]={"abc","rel","zyx"};
+        reset();
+        seedCng();
+        check(WkInstall(0,0,2,0x600,TRUE),"install the kit an upgrade starts from");
+        seedBytes(CNG_TARGET,bytes[cut/2],3);
+        removeFile(CNG_RECEIPT);
+        if (cut%2) seedBytes(CNG_RECEIPT,"3:BA78",6);
+        seedBytes(KITDIR "\\KIT.VER",previousStamps[1],strlen(previousStamps[1]));
+        if (cut/2==2) check(!runUpgrade() && hasBytes(CNG_TARGET,"zyx",3),"keep a companion that is not the kit's");
+        else check(runUpgrade() && hasBytes(CNG_TARGET,"abc",3) && findFile(CNG_RECEIPT) && WkUninstall(0) &&
+                   !findFile(CNG_TARGET),"take a companion whose receipt a power cut lost");
+    }
+    /* Neither is published before it is on the disk. */
+    for (cut=0;cut<2;++cut) {
+        reset();
+        seedCng();
+        failFlush=cut ? CNG_RECEIPT : KITDIR "\\RDCCNG.NEW";
+        check(!WkInstall(0,0,2,0x600,TRUE) && !findFile(CNG_TARGET) && !findFile(CNG_RECEIPT),
+              "a flush that fails publishes nothing");
+        failFlush=NULL;
+    }
+    /* Cut while the new one is placed: its staged copy, then a torn receipt too. */
+    for (cut=0;cut<3;++cut) {
+        reset();
+        seedCng();
+        check(WkInstall(0,0,2,0x600,TRUE),"install the kit an upgrade starts from");
+        removeFile(CNG_TARGET);
+        removeFile(CNG_RECEIPT);
+        seedBytes(KITDIR "\\RDCCNG.NEW","ab",2);
+        if (cut) seedBytes(CNG_RECEIPT,"3:BA78",6);
+        seedBytes(KITDIR "\\KIT.VER",previousStamps[1],strlen(previousStamps[1]));
+        if (cut==2) {
+            check(WkUninstall(0) && !findDir(KITDIR),"remove the kit with a torn receipt and a staged copy");
+            continue;
+        }
+        check(runUpgrade() && hasBytes(CNG_TARGET,"abc",3) && !findFile(KITDIR "\\RDCCNG.NEW"),
+              "a retry places the companion after a cut");
+    }
+}
+
+/* A first installation cut after its version and before its registration. */
+static void firstCut(void)
+{
+    int cut;
+    reset();
+    seedCng();
+    check(WkInstall(0,0,2,0x600,TRUE),"install WDM 6.00");
+    removeFile(CNG_TARGET);
+    removeFile(CNG_RECEIPT);
+    seedBytes(KITDIR "\\RDCCNG.NEW","ab",2);
+    driverCalls=groupCalls=0;
+    serviceGone=TRUE;
+    check(WkInstall(0,0,2,0x600,TRUE) && driverCalls==1 && groupCalls==2 && hasBytes(CNG_TARGET,"abc",3),
+          "the next run registers the service and the group and places the companion");
+    serviceGone=FALSE;
+    check(WkInstall(0,0,2,0x600,TRUE) && driverCalls==1 && groupCalls==2,"a complete one is left registered");
+    /* The service was made, the rest was not. */
+    seedFile(KITDIR "\\KIT.NEW");
+    check(WkInstall(0,0,2,0x600,TRUE) && driverCalls==1 && groupCalls==4 && !findFile(KITDIR "\\KIT.NEW"),
+          "the next run finishes the group and the uninstall entry");
+    /* Its version was not written, or not whole. */
+    for (cut=0;cut<2;++cut) {
+        seedFile(KITDIR "\\KIT.NEW");
+        removeFile(KITDIR "\\KIT.VER");
+        if (cut) seedBytes(KITDIR "\\KIT.VER",kitStamp,2);
+        check(installedKit()==WK_KIT_CURRENT && WkInstall(0,0,2,0x600,TRUE) && !findFile(KITDIR "\\KIT.NEW") &&
+              hasBytes(KITDIR "\\KIT.VER",kitStamp,sizeof(kitStamp)-1),"the next run writes the version whole");
+    }
 }
 
 static void upgradeFailures(void)
@@ -2007,6 +2529,19 @@ static void upgradeFailures(void)
     failLevelWrite=NULL;
     check(WkInstall(0,0,-1,0x105,TRUE) && savedWdm==0x105,
           "retry the level change before publishing the version");
+    /* The audio settings and the system's WDMWAVE.DLL, both before the
+     * version. */
+    seedUpgrade();
+    failAudio=TRUE;
+    check(!runUpgrade() && WkInstallExitCode()==2 && !waveRefreshes,"a failed audio write keeps the old version");
+    checkUpgradeFiles(FALSE);
+    failAudio=FALSE; failWave=TRUE;
+    check(!runUpgrade() && WkInstallExitCode()==2,"so does a wave driver that is not refreshed");
+    check(waveRefreshes==1 && !strcmp(waveTool,"C:\\KIT\\host\\HOSTCTL.EXE"),"by the HOSTCTL beside the new WDMWAVE.DLL");
+    checkUpgradeFiles(FALSE);
+    failWave=FALSE;
+    check(runUpgrade() && waveRefreshes==2,"the next run finishes");
+    checkUpgradeFiles(TRUE);
 }
 
 static void upgradeMoveRetry(void)
@@ -2045,6 +2580,289 @@ static void upgradePreservesImages(void)
     check(savedWdm==0x105 && !levelChanges,"preserve the recorded ceiling");
     check(hasBytes(host,"different host",14),"preserve the existing host");
     checkTraceContains("upgrade left differing host");
+}
+
+/* The drivers HOSTCTL put in the system's folder: an earlier kit's are
+ * replaced, also after a cut on either side of their move; another's stay. */
+static void upgradeSystemDrivers(void)
+{
+    static const struct { const char *path, *stage, *old; unsigned size; } files[]={
+        {"C:\\WINDOWS\\SYSTEM32\\DRIVERS\\WDMHOST.SYS","C:\\WINDOWS\\SYSTEM32\\DRIVERS\\RDCWDMH.N16","old host",8},
+        {"C:\\WINDOWS\\SYSTEM32\\DRIVERS\\STREAM.SYS","C:\\WINDOWS\\SYSTEM32\\DRIVERS\\RDCSTRM.N16","old stream",10}
+    };
+    unsigned i;
+    for (i=0;i<2;++i) {
+        seedUpgrade();
+        seedBytes(files[i].path,files[i].old,files[i].size);
+        check(runUpgrade(),"upgrade with an earlier kit's system driver");
+        check(hasBytes(files[i].path,"source file",11) && !findFile(files[i].stage),"replace the system driver");
+        checkTraceContains("upgrade restart required");
+        checkUpgradeFiles(TRUE);
+
+        seedUpgrade();
+        seedBytes(files[i].path,files[i].old,files[i].size);
+        failMove=files[i].stage;
+        check(!runUpgrade() && WkInstallExitCode()==2,"report the driver's failed move");
+        check(hasBytes(files[i].path,files[i].old,files[i].size),"keep the earlier driver whole");
+        check(installedKit()==WK_KIT_UPGRADE,"a driver that was not replaced holds the version back");
+        failMove=NULL;
+        check(runUpgrade() && hasBytes(files[i].path,"source file",11),"finish the replacement in the next run");
+        checkUpgradeFiles(TRUE);
+
+        seedUpgrade();
+        seedBytes(files[i].path,"source file",11);
+        seedBytes(files[i].stage,"source file",11);
+        check(runUpgrade() && !findFile(files[i].stage),"clear the stage of a cut run");
+        checkUpgradeFiles(TRUE);
+
+        seedUpgrade();
+        seedBytes(files[i].path,"another's file",14);
+        check(runUpgrade() && hasBytes(files[i].path,"another's file",14),"keep another's driver");
+        checkTraceContains("upgrade left differing host");
+    }
+    /* A move that was cut lost the name: the staged copy, or for the host the
+     * service that names it, says whose it is. */
+    for (i=0;i<2;++i) {
+        seedUpgrade();
+        seedBytes(files[i].stage,i ? "source file" : "part",i ? 11 : 4);
+        check(runUpgrade() && hasBytes(files[i].path,"source file",11) && !findFile(files[i].stage),
+              "put back a lost system driver from its staged copy");
+        checkUpgradeFiles(TRUE);
+        seedUpgrade();
+        hostExists=TRUE;
+        hostService=hostImage;
+        check(runUpgrade() && hasBytes(files[0].path,"source file",11) && !findFile(files[1].path),
+              "put back a lost host the service names");
+        removeFile(files[0].path);
+        check(runUpgrade() && hasBytes(files[0].path,"source file",11),"and in a run of the same version");
+        seedUpgrade();
+        hostExists=TRUE;
+        hostService="\\??\\C:\\OTHER\\WDMHOST.SYS";
+        check(runUpgrade() && !findFile(files[0].path),"leave another host's service alone");
+    }
+    /* Another program's staged file of the plain name is not the kit's. */
+    seedUpgrade();
+    seedBytes(files[1].path,files[1].old,files[1].size);
+    seedBytes("C:\\WINDOWS\\SYSTEM32\\DRIVERS\\STREAM.N16","another's",9);
+    check(runUpgrade() && hasBytes("C:\\WINDOWS\\SYSTEM32\\DRIVERS\\STREAM.N16","another's",9),
+          "keep a foreign staged name");
+    /* A driver that cannot be read is not taken for another's. */
+    seedUpgrade();
+    seedBytes(files[1].path,files[1].old,files[1].size);
+    failReadName=files[1].path;
+    check(!runUpgrade() && WkInstallExitCode()==2 && installedKit()==WK_KIT_UPGRADE,"stop at an unreadable driver");
+    failReadName=NULL;
+    check(runUpgrade() && hasBytes(files[1].path,"source file",11),"replace it once it can be read");
+    seedUpgrade();
+    seedBytes(files[0].stage,"part",4);
+    checkUpgradeRemoval();
+    check(!findFile(files[0].stage),"a removal takes the staged system driver");
+}
+
+/* A host with Start 0: every cut leaves the service naming a whole file, and
+ * the next run ends with its own name and no copy. */
+static void upgradeBootHost(void)
+{
+    int cut;
+    for (cut=0;cut<8;++cut) {
+        seedUpgrade();
+        seedFile("\\\\.\\C:");
+        hostExists=TRUE;
+        hostService=hostBoot;
+        hostStart=0;
+        seedBytes(HOST_LIVE_FILE,"old host",8);
+        if (cut==1) failNaming=1;       /* the copy cannot be named */
+        if (cut==2) failMove="C:\\WINDOWS\\SYSTEM32\\DRIVERS\\RDCWDMH.N16";
+        if (cut==3) failNaming=2;       /* the name cannot be given back */
+        if (cut==4) {                   /* cut in the move, which lost the name on FAT */
+            hostService=hostSide;
+            seedBytes(HOST_SIDE_FILE,"source file",11);
+            removeFile(HOST_LIVE_FILE);
+        }
+        if (cut==5 || cut==6) failHostFlush=cut-4;  /* written, and not flushed */
+        if (cut==7) failFlush="\\\\.\\C:";
+        check(runUpgrade()==(cut==0 || cut==4),"replace a host with Start 0");
+        if (cut && cut!=4) {
+            check(WkInstallExitCode()==2 && installedKit()==WK_KIT_UPGRADE,"a failure holds the version back");
+            check(hostService==hostBoot ? hasBytes(HOST_LIVE_FILE,cut==6 ? "source file" : "old host",cut==6 ? 11 : 8) :
+                                           hasBytes(HOST_SIDE_FILE,"source file",11),"the service names a whole file");
+            check(findFile(HOST_SIDE_FILE)!=NULL,"the copy stays until the name is back on the disk");
+            failNaming=hostFlushes=failHostFlush=0;
+            failMove=failFlush=NULL;
+            check(runUpgrade(),"the next run finishes");
+            check(cut<5 || cut==7 || hostFlushes==(cut==5 ? 2 : 1),"a name whose flush failed is written again");
+        }
+        check(hostService==hostBoot && hasBytes(HOST_LIVE_FILE,"source file",11),"the service has its own file back");
+        /* Last Known Good may name a copy that Windows started from. */
+        check(hasBytes(HOST_SIDE_FILE,"source file",11)==(cut>=2 && cut<=5),"a copy the last run found named is kept");
+        check(runUpgrade() && hostService==hostBoot && !findFile(HOST_SIDE_FILE),"the run after it deletes the copy");
+        check(!hostLocked,"the mutex is free again");
+        checkUpgradeFiles(TRUE);
+    }
+    /* What Start or the name is cannot be read, or another program changes
+     * it, or there is no room for the second copy: nothing of it is moved. */
+    for (cut=0;cut<4;++cut) {
+        seedUpgrade();
+        seedFile("\\\\.\\C:");
+        hostExists=TRUE;
+        hostService=hostBoot;
+        hostStart=0;
+        seedBytes(HOST_LIVE_FILE,"old host",8);
+        if (cut<2) failHostRead=cut ? "ImagePath" : "Start";
+        if (cut==2) hostWaitFails=1;
+        if (cut==3) spaceClusters=1;
+        check(!runUpgrade() && installedKit()==WK_KIT_UPGRADE,"a host with Start 0 is left in doubt");
+        check(hostService==hostBoot && hasBytes(HOST_LIVE_FILE,"old host",8),"the old host stays whole");
+        failHostRead=NULL;
+        hostWaitFails=0;
+        spaceClusters=2;
+        check(runUpgrade() && hasBytes(HOST_LIVE_FILE,"source file",11),"room for two copies is enough");
+        spaceClusters=500;
+    }
+    /* An older copy the disk may still name: the name is on the disk before
+     * the copy is written over, and the old host is not touched without it. */
+    seedUpgrade();
+    seedFile("\\\\.\\C:");
+    hostExists=TRUE;
+    hostService=hostBoot;
+    hostStart=0;
+    seedBytes(HOST_LIVE_FILE,"old host",8);
+    seedBytes(HOST_SIDE_FILE,"older copy",10);
+    failHostFlush=1;
+    check(!runUpgrade() && hasBytes(HOST_SIDE_FILE,"older copy",10) && hasBytes(HOST_LIVE_FILE,"old host",8),
+          "an older copy stays until the name is on the disk");
+    failHostFlush=0;
+    check(runUpgrade() && !findFile(HOST_SIDE_FILE),"the next run replaces the older copy");
+    /* Cut between the name's flush and the copy's removal: Windows runs from
+     * the new file, which cannot be opened for writing. */
+    seedUpgrade();
+    seedFile("\\\\.\\C:");
+    hostExists=TRUE;
+    hostService=hostBoot;
+    hostStart=0;
+    seedBytes(HOST_LIVE_FILE,"source file",11);
+    seedBytes(HOST_SIDE_FILE,"source file",11);
+    failFlush=HOST_LIVE_FILE;
+    check(runUpgrade() && !findFile(HOST_SIDE_FILE),"go on while Windows runs from the new host");
+    failFlush=NULL;
+    /* Both copies are there after a cut: no room for a third is asked for. */
+    seedUpgrade();
+    seedFile("\\\\.\\C:");
+    hostExists=TRUE;
+    hostService=hostSide;
+    hostStart=0;
+    seedBytes(HOST_SIDE_FILE,"source file",11);
+    seedBytes("C:\\WINDOWS\\SYSTEM32\\DRIVERS\\RDCWDMH.N16","source file",11);
+    removeFile(HOST_LIVE_FILE);
+    spaceClusters=1;
+    check(runUpgrade() && hostService==hostBoot && hasBytes(HOST_LIVE_FILE,"source file",11),"go on without more room");
+    spaceClusters=500;
+    /* Uninstall right after the run that kept the copy; the service stays, or
+     * is gone. */
+    for (cut=0;cut<2;++cut) {
+        seedUpgrade();
+        seedFile("\\\\.\\C:");
+        hostExists=TRUE;
+        hostService=hostSide;
+        hostStart=0;
+        seedBytes(HOST_SIDE_FILE,"source file",11);
+        removeFile(HOST_LIVE_FILE);
+        check(runUpgrade() && findFile(HOST_SIDE_FILE),"the copy is kept");
+        hostStart=3;
+        hostSideKept=FALSE;             /* Uninstall is a program of its own */
+        if (cut) hostExists=FALSE;
+        check(WkUninstall(0) && !findFile(HOST_SIDE_FILE),"Uninstall leaves no copy");
+    }
+    /* Start 0 by HOSTCTL's name: Windows did not start through it, so the file
+     * is replaced alone and the name stays. A copy left from before goes. */
+    for (cut=0;cut<2;++cut) {
+        seedUpgrade();
+        seedFile("\\\\.\\C:");
+        hostExists=TRUE;
+        hostService=hostImage;
+        hostStart=cut;
+        seedBytes(HOST_LIVE_FILE,"old host",8);
+        if (cut) seedBytes(HOST_SIDE_FILE,"older copy",10);
+        check(runUpgrade() && hostService==hostImage && hostNamings==cut && hasBytes(HOST_LIVE_FILE,"source file",11) &&
+              !findFile(HOST_SIDE_FILE),"HOSTCTL's name is not taken for a boot driver's");
+    }
+}
+
+/* What a released image, another Setup's cut upgrade, a run after the last
+ * move and a second run of the same version need. */
+static void upgradeStates(void)
+{
+    static const char w110[]={1,1,(char)152,1,8,1};
+    char part[32];
+    size_t n;
+    int copies;
+    const char *earlier;
+    unsigned i;
+    /* The installed level decides, not a ceiling set by hand. */
+    seedUpgrade();
+    seedBytes(KITDIR "\\WINWDM.SYS",w110,sizeof(w110));
+    seedBytes("C:\\KIT\\W110.SYS","level 1.10",10);
+    savedWdm=0x100;
+    check(runUpgrade(),"upgrade a released image");
+    check(hasBytes(KITDIR "\\WINWDM.SYS","level 1.10",10),"keep the installed image's level");
+    /* An upgrade between two earlier kits, cut in its version. */
+    for (i=0;i<sizeof(previousStamps)/sizeof(*previousStamps);++i) {
+        earlier=previousStamps[i];
+        for (n=0;n<strlen(earlier);++n) {
+            seedUpgrade();
+            memcpy(part,earlier,n);
+            seedBytes(KITDIR "\\KIT.VER",part,n);
+            check(installedKit()==WK_KIT_UNSUPPORTED,"a cut stamp alone is no proof");
+            seedBytes(KITDIR "\\KIT.N16",earlier,strlen(earlier));
+            check(runUpgrade() && installedKit()==WK_KIT_CURRENT,"go on from another Setup's cut upgrade");
+            checkUpgradeFiles(TRUE);
+        }
+    }
+    /* Every file in place, the version not: the restart is still asked for. */
+    seedUpgrade();
+    failMove=KITDIR "\\KIT.N16";
+    check(!runUpgrade(),"stop before the version");
+    failMove=NULL;
+    messageCount=0;
+    check(WkInstall(0,0,-1,0,FALSE) && messageCount==1 && strstr(messages[0].path,"Restart Windows"),
+          "ask for the restart in the run that finishes");
+    /* The same version again puts back what is missing or altered. */
+    for (copies=0;copies<KIT_FILE_COUNT;++copies) {
+        char target[PATH_CAP];
+        wsprintf(target,"%s\\%s",KITDIR,files[copies]);
+        remove(target);
+        check(runUpgrade(),"repair a missing file");
+        checkUpgradeFiles(TRUE);
+        seedBytes(target,"altered",7);
+        check(runUpgrade(),"repair an altered file");
+        checkUpgradeFiles(TRUE);
+    }
+}
+
+/* The first page's text: none on a first installation, the installed version
+ * and the new one in an upgrade, and neither guessed after a cut. */
+static void firstPageNotice(void)
+{
+    char line[WK_NOTICE_CAP], detail[WK_NOTICE_CAP], version[16], text[WK_NOTICE_CAP];
+    size_t n=strcspn(kitStamp,"\r");
+    memcpy(version,kitStamp,n);
+    version[n]=0;
+    reset();
+    check(!WkInstalledNotice(line,detail),"no notice without a kit");
+    seedUpgrade();
+    sprintf(text,"RDC WinWDM %.3s is installed.",previousStamp);
+    check(WkInstalledNotice(line,detail) && !strcmp(line,text),"name the installed version");
+    sprintf(text,"Setup upgrades it to %s and keeps its settings.",version);
+    check(!strcmp(detail,text),"name the new version");
+    remove(KITDIR "\\KIT.VER");
+    seedBytes(KITDIR "\\KIT.N16",kitStamp,3);
+    sprintf(text,"The upgrade to RDC WinWDM %s is not finished.",version);
+    check(WkInstalledNotice(line,detail) && !strcmp(line,text),"an unknown earlier version is not named");
+    check(runUpgrade(),"finish the upgrade");
+    sprintf(text,"RDC WinWDM %s is already installed.",version);
+    check(WkInstalledNotice(line,detail) && !strcmp(line,text),"the same version is no upgrade");
+    seedBytes(KITDIR "\\KIT.VER","1.4\r\nRDC WinWDM",15);
+    check(!WkInstalledNotice(line,detail),"no notice for a refused kit");
 }
 
 static void upgradeVersionCuts(void)
@@ -2090,6 +2908,69 @@ static void upgradeStageCuts(void)
         }
 }
 
+static BOOL commitKitVersionSeen(void)
+{
+    return installedKit()!=WK_KIT_UPGRADE;
+}
+
+/* The receipt says that the framework's build is to come before the kit
+ * says that it is current (record 0101, "The wizard's steps"). */
+static void upgradeMarksKmdf(void)
+{
+    seedUpgrade();
+    kmdfOffered=1;
+    WkSetKmdfChoice(1);
+    kmdfMarks=kmdfMarkCommitted=kmdfCalls=0;
+    check(runUpgrade() && kmdfMarks==1 && !kmdfMarkCommitted && kmdfCalls==1,
+          "mark the framework's upgrade before the kit's version");
+    check(installedKit()==WK_KIT_CURRENT,"then commit the kit's version");
+    seedUpgrade();
+    kmdfMarkFails=1;
+    kmdfCalls=0;
+    check(!runUpgrade() && installedKit()==WK_KIT_UPGRADE && !kmdfCalls,"a mark not written stops before the version");
+    kmdfMarkFails=0;
+    kmdfMarks=0;
+    check(runUpgrade() && kmdfMarks==1 && kmdfCalls==1,"and the next run finishes");
+    seedUpgrade();
+    WkSetKmdfChoice(0);
+    kmdfMarks=0;
+    check(runUpgrade() && !kmdfMarks,"no mark for a framework left out");
+    seedUpgrade();
+    kmdfReceipt=WK_KMDF_RECEIPT_INSTALLED;
+    kmdfRemovalMarks=kmdfRemovalMarkCommitted=0;
+    kmdfKeepAsked=-1;
+    check(runUpgrade() && kmdfRemovalMarks==1 && !kmdfRemovalMarkCommitted && kmdfKeepAsked==0,
+          "a removal is recorded before the kit's version, then made");
+    seedUpgrade();
+    kmdfReceipt=WK_KMDF_RECEIPT_INSTALLED;
+    kmdfMarkFails=1;
+    kmdfCalls=0;
+    check(!runUpgrade() && installedKit()==WK_KIT_UPGRADE && !kmdfCalls,"or the version is not committed");
+    kmdfMarkFails=0;
+    /* The run after the restart, told nothing. */
+    WkSetKmdfChoice(-1);
+    seedUpgrade();
+    kmdfReceipt=WK_KMDF_RECEIPT_RESTART;
+    kmdfMarks=kmdfCalls=0;
+    kmdfKeepAsked=-1;
+    check(runUpgrade() && !kmdfMarks && kmdfCalls==1 && kmdfKeepAsked==0,"a removal begun is finished, not undone");
+    kmdfReceipt=WK_KMDF_RECEIPT_NONE;
+    seedUpgrade();
+    WkSetKmdfChoice(1);
+    kmdfOffered=2;
+    kmdfMarks=kmdfCalls=0;
+    check(!runUpgrade() && kmdfMarks==2 && !kmdfCalls && WkInstallExitCode()==1,
+          "a framework chosen and then not available is said, and marked");
+    WkSetKmdfChoice(-1);
+    seedUpgrade();
+    kmdfReceipt=WK_KMDF_RECEIPT_INSTALLED;
+    kmdfMarks=kmdfCalls=0;
+    check(runUpgrade() && kmdfMarks==1 && !kmdfCalls,
+          "the mark, without the step, where the host refused the processors at this start");
+    kmdfReceipt=WK_KMDF_RECEIPT_NONE;
+    kmdfOffered=0;
+}
+
 static void upgradeVersionMoveFailure(void)
 {
     const char *path=KITDIR "\\KIT.VER";
@@ -2108,6 +2989,8 @@ static void upgradeVersionMoveFailure(void)
 static void upgradePreflight(void)
 {
     static const char pending[]="\\??\\C:\\other.exe\0\0!\\??\\" KITDIR "\\INFO.EXE\0\0";
+    static const char system[]="\\??\\C:\\WINDOWS\\SYSTEM32\\DRIVERS\\STREAM.SYS\0\0";
+    static const char companion[]="\\??\\C:\\WINDOWS\\SYSTEM32\\DRIVERS\\RDCCNG.SYS\0\0";
     seedUpgrade();
     serviceImage=NULL;
     check(!runUpgrade() && WkInstallExitCode()==2 && !upgradeMoves,"refuse a missing service path");
@@ -2117,6 +3000,12 @@ static void upgradePreflight(void)
     pendingRename=pending;
     pendingRenameSize=sizeof(pending);
     check(!runUpgrade() && WkInstallExitCode()==2 && !upgradeMoves,"check past queued deletions");
+    pendingRename=system;
+    pendingRenameSize=sizeof(system);
+    check(!runUpgrade() && WkInstallExitCode()==2 && !upgradeMoves,"a queued change of a system driver waits for the restart");
+    pendingRename=companion;
+    pendingRenameSize=sizeof(companion);
+    check(!runUpgrade() && WkInstallExitCode()==2 && !upgradeMoves,"and one of the companion");
     pendingRename=NULL;
     busyProgram=KITDIR "\\INFO.EXE";
     check(!runUpgrade() && WkInstallExitCode()==2 && !upgradeMoves,"refuse a running program");
@@ -2171,6 +3060,27 @@ static void maintenanceOwnership(void)
 #endif
 
 #ifdef WK_INSTALL_MAINT_TEST
+static void audioSettings(void)
+{
+    reset();
+    failAudio=TRUE;
+    check(!WkInstall(0,0,FALSE,0x105,FALSE) && WkInstallExitCode()==1,"an audio write that fails stops a fresh Setup");
+    check(messageCount==1 && strstr(messages[0].path,"audio settings") && !findFile(KITDIR "\\KIT.ID"),
+          "and takes the kit back");
+    reset();
+    failGroup=TRUE;
+    check(!WkInstall(0,0,FALSE,0x105,TRUE) && !audioSaves,"no audio value before the program group");
+    reset();
+    check(WkInstall(0,0,FALSE,0x105,FALSE) && audioSaves==1 && !waveRefreshes && !soundConnects,"a fresh Setup saves the audio settings and connects nothing");
+    check(!messageCount,"without a word about a restart");
+    audioNeedsRestart=TRUE;
+    check(WkInstall(0,0,-1,0,FALSE) && audioSaves==2 && !waveRefreshes && soundConnects==1,"maintenance saves them and connects a marked sound driver");
+    check(messageCount==1 && strstr(messages[0].path,"next start"),"and says when they are used");
+    check(WkInstall(0,0,-1,0,TRUE) && messageCount==1,"silent maintenance says nothing");
+    failAudio=TRUE;
+    check(!WkInstall(0,0,-1,0,TRUE) && findFile(KITDIR "\\KIT.ID"),"a failure there keeps the kit");
+}
+
 static void maintenanceNt3Kmdf(void)
 {
     reset();
@@ -2196,6 +3106,62 @@ static void maintenanceNt3Kmdf(void)
     check(WkInstall(0,0,0,0x110,TRUE),"lower the level after removal");
 }
 
+/* Setup's KMDF step comes only after KIT.VER and the kit's volume are
+ * flushed and UNINST.EXE is read back (record 0101, "Upgrade"); a volume
+ * that cannot be flushed stops Setup before the framework is touched. */
+static void maintenanceNt3KmdfAfterFlush(void)
+{
+    reset();
+    kmdfOffered=1;
+    WkSetKmdfChoice(1);
+    kmdfResult=WK_KMDF_DONE;
+    kmdfCalls=volumeFlushes=kitVersionFlushes=0;
+    hiveSteps=hiveSettled=0;
+    check(WkInstall(0,0,2,0x600,TRUE),"install with the KMDF framework");
+    check(hiveSteps==4 && hiveSettled==4,"the service, the audio settings, the framework and the early start each reach the disk");
+    check(kmdfCalls==1 && kmdfVolumeFlushesBefore==1 && kmdfKitVersionFlushesBefore>=1,
+          "the KMDF step follows the KIT.VER and volume flushes");
+    check(kmdfHostAsksBefore==0 && hostAsks==1,"the driver host's start is set after it");
+    reset();
+    kmdfResult=WK_KMDF_FAILED;
+    check(!WkInstall(0,0,2,0x600,TRUE) && hostAsks==1 && WkInstallExitCode()==1,"also when it fails");
+    check(kmdfReceipt==WK_KMDF_RECEIPT_WANTED,"and the user's choice is kept");
+    kmdfResult=WK_KMDF_DONE;
+    reset();
+    kmdfMarkFails=1;
+    kmdfMarks=kmdfCalls=0;
+    check(!WkInstall(0,0,2,0x600,TRUE) && kmdfMarks==1 && !kmdfCalls && !findFile(KITDIR "\\KIT.VER"),
+          "a first installation that cannot record the choice is taken back");
+    kmdfMarkFails=0;
+    reset();
+    check(WkInstall(0,0,2,0x600,TRUE) && !kmdfMarkAfterId,"the choice is on record before the kit can be recognised");
+    kmdfReceipt=WK_KMDF_RECEIPT_NONE;
+    kmdfMarkFails=1;
+    kmdfCalls=messageCount=0;
+    check(!WkInstall(0,0,2,0x600,FALSE) && !kmdfCalls && WkInstallExitCode()==1 && messageCount==1 &&
+          strstr(messages[0].path,"record could not be"),"a maintenance run that cannot record it says so");
+    kmdfOffered=2;
+    messageCount=0;
+    check(!WkInstall(0,0,2,0x600,FALSE) && WkInstallExitCode()==1 && messageCount==1 &&
+          strstr(messages[0].path,"record could not be"),"also when the framework is not available then");
+    kmdfOffered=1;
+    kmdfMarkFails=0;
+    reset();
+    volumeOpens=0;
+    kmdfCalls=0;
+    messageCount=0;
+    check(!WkInstall(0,0,2,0x600,FALSE),"a volume that cannot be flushed stops Setup");
+    check(!kmdfCalls && WkInstallExitCode()==1 && messageCount==1 &&
+          !strcmp(messages[0].path,"Setup could not confirm the kit's files on the disk, so the KMDF framework was not changed. Run Setup again to retry."),
+          "the KMDF framework is not touched");
+    check(kmdfReceipt==WK_KMDF_RECEIPT_WANTED,"and the choice waits for the next run");
+    kmdfReceipt=WK_KMDF_RECEIPT_NONE;
+    check(!WkInstall(0,0,2,0x600,TRUE) && kmdfReceipt==WK_KMDF_RECEIPT_WANTED,"a maintenance run keeps it too");
+    volumeOpens=1;
+    kmdfOffered=0;
+    WkSetKmdfChoice(-1);
+}
+
 static void maintenanceNt3Host(void)
 {
     reset();
@@ -2219,15 +3185,32 @@ int main(void)
 #ifdef WK_INSTALL_MAINT_TEST
     runCase("NT 3.x maintenance with a HOSTCTL service",maintenanceNt3Host);
     runCase("NT 3.x Microsoft KMDF WDM floor",maintenanceNt3Kmdf);
+    runCase("NT 3.x KMDF step after the volume flush",maintenanceNt3KmdfAfterFlush);
+    runCase("hosted audio settings",audioSettings);
     runCase("maintenance refuses an older kit",maintenanceVersion);
-    runCase("upgrade preserves whole files on failure",upgradeFailures);
-    runCase("upgrade retries the replacing move",upgradeMoveRetry);
-    runCase("upgrade accepts interrupted version writes",upgradeVersionCuts);
-    runCase("upgrade finishes from a cut version stage",upgradeStageCuts);
-    runCase("upgrade retains the sole recovery marker",upgradeVersionMoveFailure);
-    runCase("upgrade preserves driver and host images",upgradePreservesImages);
-    runCase("upgrade checks service, queue and programs",upgradePreflight);
+    {
+        unsigned kit;
+        for (kit=0;kit<sizeof(previousStamps)/sizeof(*previousStamps);++kit) {
+            previousStamp=previousStamps[kit];
+            if (!strcmp(previousStamp,kitStamp)) continue;
+            printf("from kit %.3s\n",previousStamp);
+            runCase("upgrade preserves whole files on failure",upgradeFailures);
+            runCase("upgrade retries the replacing move",upgradeMoveRetry);
+            runCase("upgrade accepts interrupted version writes",upgradeVersionCuts);
+            runCase("upgrade finishes from a cut version stage",upgradeStageCuts);
+            runCase("upgrade marks the KMDF framework before the version",upgradeMarksKmdf);
+            runCase("upgrade retains the sole recovery marker",upgradeVersionMoveFailure);
+            runCase("upgrade preserves driver and host images",upgradePreservesImages);
+            runCase("upgrade replaces the kit's system drivers",upgradeSystemDrivers);
+            runCase("upgrade goes on from every earlier state",upgradeStates);
+            runCase("the first page names the installed kit",firstPageNotice);
+            runCase("upgrade checks service, queue and programs",upgradePreflight);
+            runCase("a first installation cut before its registration",firstCut);
+            runCase("a host with Start 0 keeps a whole file at every cut",upgradeBootHost);
+        }
+    }
     runCase("NT 4.0 Explorer kit refusal",upgradeDesktopRefusal);
+    runCase("upgrade replaces an earlier companion",upgradeCng);
     runCase("maintenance level ownership",maintenanceOwnership);
     runCase("WDM 6.00 cap transition",wdm600Maintenance);
     runCase("NT 4.0 WDM 6.00 CNG companion",wdm600Cng);
@@ -2241,7 +3224,9 @@ int main(void)
     runCase("Add/Remove Programs install rollback",caseArpRollback);
     runCase("uninstall with Diagnostics and logs",caseDiagnosticsUninstall);
     runCase("uninstall older kit without collector",caseUninstallOlderKit);
+    runCase("driver host early start",caseHostStart);
     runCase("RDC INF Converter placed, named and removed",caseConverter);
+    runCase("NT 3.x Uninstall removes the KMDF framework first",caseKmdfUninstallFirst);
     runCase("upgrade rollback preserves Diagnostics",caseDiagnosticsRollback);
     runCase("Add/Remove Programs removal retry",caseArpRemovalRetry);
 #ifdef WK_INSTALL_TRACE

@@ -101,9 +101,23 @@ static unsigned long showStatus(const char *label, DEVNODE node, unsigned long *
     return rc;
 }
 
+/* The HD Audio target's phases are the keyboard's, on the PCI function. */
+static int hdaTarget(unsigned long code)
+{
+    return code == CMSS_HDA_STOP || code == CMSS_HDA_START || code == CMSS_HDA_STATUS;
+}
+
+static unsigned long basePhase(unsigned long code)
+{
+    if (code == CMSS_HDA_STOP) return CMSS_STOP;
+    if (code == CMSS_HDA_START) return CMSS_START;
+    if (code == CMSS_HDA_STATUS) return CMSS_STATUS;
+    return code;
+}
+
 static const char *phaseName(unsigned long code)
 {
-    switch (code) {
+    switch (basePhase(code)) {
     case CMSS_STOP: return "stop";
     case CMSS_START: return "start";
     case CMSS_STATUS: return "status";
@@ -124,19 +138,27 @@ static void __cdecl runPhase(unsigned long code)
     unsigned long rc, status, problem;
     char id[sizeof(stoppedId)], afterId[sizeof(stoppedId)];
     unsigned int i;
-    int stop = code == CMSS_STOP;
-    int pass = 0;
+    int hda = hdaTarget(code);
+    int stop, pass = 0;
 
+    code = basePhase(code);
+    stop = code == CMSS_STOP;
     if (stop) stoppedId[0] = 0;
-    rc = CmssLocate(&controller, "PCI\\VEN_1B36&DEV_000D\\BUS_00&DEV_05&FUNC_00", 0);
-    result("CMSS: locate controller ", rc);
-    if (rc != CR_SUCCESS) goto done;
-    rc = selectChild(controller, "USB\\RDCUXHCI_ROOT_HUB\\", &hub);
-    result("CMSS: select hub ", rc);
-    if (rc != CR_SUCCESS) goto done;
-    rc = selectChild(hub, "USB\\VID_0627&PID_0001\\", &keyboard);
-    result("CMSS: select keyboard ", rc);
-    if (rc != CR_SUCCESS) goto done;
+    if (hda) {
+        rc = CmssLocate(&keyboard, "PCI\\VEN_8086&DEV_2668\\BUS_00&DEV_05&FUNC_00", 0);
+        result("CMSS: locate HDA function ", rc);
+        if (rc != CR_SUCCESS) goto done;
+    } else {
+        rc = CmssLocate(&controller, "PCI\\VEN_1B36&DEV_000D\\BUS_00&DEV_05&FUNC_00", 0);
+        result("CMSS: locate controller ", rc);
+        if (rc != CR_SUCCESS) goto done;
+        rc = selectChild(controller, "USB\\RDCUXHCI_ROOT_HUB\\", &hub);
+        result("CMSS: select hub ", rc);
+        if (rc != CR_SUCCESS) goto done;
+        rc = selectChild(hub, "USB\\VID_0627&PID_0001\\", &keyboard);
+        result("CMSS: select keyboard ", rc);
+        if (rc != CR_SUCCESS) goto done;
+    }
     rc = readId(keyboard, id, sizeof(id));
     result("CMSS: get keyboard ID ", rc);
     if (rc != CR_SUCCESS) goto done;
@@ -221,7 +243,7 @@ unsigned long __cdecl CmssControl(unsigned long code)
     rc = CmssAtAppy(runPhase, code, 0);
     if (rc == CR_SUCCESS) return 0;
     result("CMSS: schedule failed ", rc);
-    if (code != CMSS_STATUS) stoppedId[0] = 0;
+    if (basePhase(code) != CMSS_STATUS) stoppedId[0] = 0;
     verdict(phase, 0);
     CmssExchange(&pending, 0);
     return 31; /* ERROR_GEN_FAILURE */

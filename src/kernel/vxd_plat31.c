@@ -253,7 +253,9 @@ BOOLEAN WkPlatProtectFrames(PVOID base, ULONG count, BOOLEAN writable)
 /* Scattered frames mapped at a range of their own. */
 PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
 {
-    PVOID linear = WkPlatReserve(count);
+    PVOID linear;
+    if (WK_FPU_OPEN()) return NULL;    /* record 0184, section 4.2, item 4 */
+    linear = WkPlatReserve(count);
     if (!linear) return NULL;
     if (!WkPlatCommitFrames(linear, frames, count)) {
         WkPlatRelease(linear);
@@ -270,6 +272,9 @@ VOID WkPlatUnmapFrames(PVOID address, ULONG count)
 }
 
 /* ----------------------------------------------------------- registry */
+
+/* Each registry function answers WK_ERROR_GEN_FAILURE inside a floating-point
+ * pair without calling the VMM (record 0184, section 4.2, item 4). */
 
 /* VMM 3.x: the settings; otherwise the VMM's registry, as before the
  * platform is chosen. */
@@ -311,7 +316,10 @@ static LONG nativeRegistry(PVOID context)
 
 static LONG registryCall(WK_REG_CALL *request)
 {
-    LONG error = nativeRegistry(request);
+    LONG error;
+    /* The thread an event interrupted can hold what the registry's owner
+     * waits for: the wait is then the worker's (record 0021, section 3.5). */
+    if (!WkFileCallFromEvent(nativeRegistry, request, &error)) error = nativeRegistry(request);
     if (error == WK_ERROR_LOCK_FAILED && WkSchedInThread()) {
         /* The hosted scheduler may be refused the registry mutex. A retry
          * can run in an ordinary VMM thread once the worker has run. */
@@ -329,6 +337,7 @@ LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
 {
     WK_REG_CALL request = {0};
     LONG error;
+    if (WK_FPU_OPEN()) return WK_ERROR_GEN_FAILURE;
     if (win3x()) return WkIni31RegOpenKey(parent, subkey, result);
     request.Operation = REG_OPEN;
     request.Key = parent;
@@ -355,6 +364,7 @@ LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
 LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
 {
     WK_REG_CALL request = {0};
+    if (WK_FPU_OPEN()) return WK_ERROR_GEN_FAILURE;
     if (win3x()) return WkIni31RegCreateKey(parent, subkey, result);
     request.Operation = REG_CREATE;
     request.Key = parent;
@@ -372,12 +382,21 @@ static LONG registryKeyCall(WK_REG_OPERATION operation, WK_HKEY key, PCSTR name)
     return registryCall(&request);
 }
 
-LONG WkPlatRegFlushKey(WK_HKEY key) { return win3x() ? 1 : registryKeyCall(REG_FLUSH, key, NULL); }
-LONG WkPlatRegCloseKey(WK_HKEY key) { return win3x() ? WkIni31RegCloseKey(key) : registryKeyCall(REG_CLOSE, key, NULL); }
+LONG WkPlatRegFlushKey(WK_HKEY key)
+{
+    if (WK_FPU_OPEN()) return WK_ERROR_GEN_FAILURE;
+    return win3x() ? 1 : registryKeyCall(REG_FLUSH, key, NULL);
+}
+LONG WkPlatRegCloseKey(WK_HKEY key)
+{
+    if (WK_FPU_OPEN()) return WK_ERROR_GEN_FAILURE;
+    return win3x() ? WkIni31RegCloseKey(key) : registryKeyCall(REG_CLOSE, key, NULL);
+}
 
 LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes)
 {
     WK_REG_CALL request = {0};
+    if (WK_FPU_OPEN()) return WK_ERROR_GEN_FAILURE;
     if (win3x()) return WkIni31RegQueryValue(key, name, type, data, bytes);
     request.Operation = REG_QUERY;
     request.Key = key;
@@ -391,6 +410,7 @@ LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULON
 LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, ULONG bytes)
 {
     WK_REG_CALL request = {0};
+    if (WK_FPU_OPEN()) return WK_ERROR_GEN_FAILURE;
     if (win3x()) return WkIni31RegSetValue(key, name, type, data, bytes);
     request.Operation = REG_SET;
     request.Key = key;
@@ -403,17 +423,20 @@ LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, UL
 
 LONG WkPlatRegDeleteValue(WK_HKEY key, PCSTR name)
 {
+    if (WK_FPU_OPEN()) return WK_ERROR_GEN_FAILURE;
     return win3x() ? WkIni31RegDeleteValue(key, name) : registryKeyCall(REG_DELETE_VALUE, key, name);
 }
 
 LONG WkPlatRegDeleteKey(WK_HKEY parent, PCSTR subkey)
 {
+    if (WK_FPU_OPEN()) return WK_ERROR_GEN_FAILURE;
     return win3x() ? WkIni31RegDeleteKey(parent, subkey) : registryKeyCall(REG_DELETE_KEY, parent, subkey);
 }
 
 LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars)
 {
     WK_REG_CALL request = {0};
+    if (WK_FPU_OPEN()) return WK_ERROR_GEN_FAILURE;
     if (win3x()) return WkIni31RegEnumKey(key, index, name, chars);
     request.Operation = REG_ENUM_KEY;
     request.Key = key;
@@ -426,6 +449,7 @@ LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars)
 LONG WkPlatRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG type, PVOID data, PULONG bytes)
 {
     WK_REG_CALL request = {0};
+    if (WK_FPU_OPEN()) return WK_ERROR_GEN_FAILURE;
     if (win3x()) return WkIni31RegEnumValue(key, index, name, nameChars, type, data, bytes);
     request.Operation = REG_ENUM_VALUE;
     request.Key = key;

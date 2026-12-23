@@ -196,6 +196,10 @@ Function ReadLevelSwitches
       ${AndIf} $4 != "/KMDFDIR="
       ${AndIf} $1 != "/ACCEPTMSLICENSE"
       ${AndIf} $1 != "/REMOVE-KMDF"
+      ${AndIf} $1 != "/SOUND95=on"
+      ${AndIf} $1 != "/SOUND95=1"
+      ${AndIf} $1 != "/SOUND95=off"
+      ${AndIf} $1 != "/SOUND95=0"
       ${AndIf} $1 != "/Winmm95Test"
         ; These switches belong to the NSIS engine. /D= consumes the tail.
         StrCpy $3 $1 3
@@ -277,7 +281,7 @@ Function ResolveLevels
     StrCpy $Target "6.00"
     StrCpy $LevelWdmInput $Target
   ${EndIf}
-  ; The own KMDF route on 98 SE and Me raises the level too (record 0146).
+  ; The own KMDF route on 98 FE, SE and Me raises the level too (record 0146).
   ${If} $KmdfNeedsLevel600 == 1
   ${AndIf} $Wdm9x == 1
   ${AndIf} $WdmRequested == ""
@@ -525,6 +529,8 @@ Function TargetPage
     kmdf_read_only:
       EnableWindow $KmdfBox 0
     kmdf_ready:
+    ${NSD_CreateLabel} 16u 106u 278u 27u "Drivers built on KMDF need this box ticked. You can add KMDF later: run Setup again and tick it."
+    Pop $0
   ${EndIf}
   Call LevelAvailability
   nsDialogs::Show
@@ -532,10 +538,19 @@ FunctionEnd
 
 Function TargetLeave
   StrCpy $R9 $KmdfNeedsLevel600
+  StrCpy $R8 $LevelWdmInput    ; the level the page showed
   ${If} $KmdfBox != 0
     ${NSD_GetState} $KmdfBox $0
     ${If} $0 == ${BST_CHECKED}
       !insertmacro SelectSection ${SecKmdf}
+      ; Where only the own route is offered the box chooses it, so that its
+      ; level rule holds for this page's choice too.
+      ${If} $KmdfRequested == ""
+      ${AndIf} $KmdfInstalled == ""
+      ${AndIf} $KmdfOwnArch != ""
+      ${AndIf} $KmdfMsAvail != 1
+        StrCpy $KmdfRequested "own"
+      ${EndIf}
     ${Else}
       !insertmacro UnselectSection ${SecKmdf}
     ${EndIf}
@@ -563,9 +578,27 @@ Function TargetLeave
   ${Else}
     !insertmacro WdmLevels ReadLevel
   ${EndIf}
+  ; The box unticked and the level left as it was: a level that only the box
+  ; had raised goes back.
+  ${If} $R9 == 1
+  ${AndIf} $KmdfNeedsLevel600 == 0
+  ${AndIf} $WdmNtAddon == 1
+  ${AndIf} $WdmRequested == ""
+  ${AndIf} $WdmPageChanged != 1
+  ${AndIf} $LevelWdmInput == $R8
+    StrCpy $Target $KmdfPreviousWdmTarget
+    StrCpy $LevelWdmInput $Target
+  ${EndIf}
   StrCmp $Target $LevelWdmInput +2
     StrCpy $WdmPageChanged 1
   StrCpy $Target $LevelWdmInput
+  ; The box ticked and the level left as it was: the level goes with it.
+  ${If} $KmdfNeedsLevel600 == 1
+  ${AndIf} $WdmNtAddon == 1
+  ${AndIf} $WdmRequested == ""
+  ${AndIf} $WdmPageChanged != 1
+    StrCpy $Target "6.00"
+  ${EndIf}
   validate_choice:
   Call ValidateNativeWdmChoice
   ${If} $0 != ""

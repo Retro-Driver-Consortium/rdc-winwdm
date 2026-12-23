@@ -35,7 +35,7 @@ void WkAesEncryptBlock(const WK_AES *aes, const unsigned char *in, unsigned char
 void WkAesDecryptBlock(const WK_AES *aes, const unsigned char *in, unsigned char *out);
 
 void WkSha1Init(WK_SHA1 *sha);
-void WkSha1Update(WK_SHA1 *sha, const unsigned char *data, unsigned long bytes);
+void WkSha1Update(WK_SHA1 *sha, const unsigned char *data, unsigned bytes);
 void WkSha1Final(WK_SHA1 *sha, unsigned char digest[WK_SHA1_DIGEST]);
 
 /* Overwrites bytes so that the compiler keeps the stores. */

@@ -43,7 +43,8 @@ forms are read too (docs/roadmap.md, question 123):
   reaches and the linker's map beside the image (X.map for X.386, JWlink's)
   names as a symbol of that object, and where the instructions decoded from
   the nearest map symbol before it start one at the E8 or E9; with no map
-  no backward one is. The linker
+  no backward one is. A forward one under 64 KB (service word 0000) is taken
+  so only on the same terms as that backward one. The linker
   resolves such a branch with no fixup, and anything else is still read as a
   call; the limit is in near_branch(). The fixups are the internal
   references of the fixup record table; a record of another form fails.
@@ -640,7 +641,8 @@ def near_branch(code, at, targets=None, symbols=None):
     being an instruction boundary) is a branch only when SYMBOLS, the
     object's symbol offsets from the linker's map, holds its target, the
     instructions decoded from the nearest symbol at or before the E8 or E9
-    start one there (x86_starts_at), and as a forward one below. Any other candidate, forward or backward, is
+    start one there (x86_starts_at), and as a forward one below. A forward one
+    under 64 KB (service word 0000) is held to the same. Any other candidate, forward or backward, is
     treated as a branch only when its displacement is at least 64 KB and
     less than 8 MB either way,
     its target is inside the object, and a different E8 or E9 byte in the
@@ -652,7 +654,8 @@ def near_branch(code, at, targets=None, symbols=None):
     corroborating bytes for fixups. A genuine int 20h can still be mistaken
     for a branch if it meets these conditions: one of service 1 to 7Fh whose
     preceding E8 or E9 byte ends another instruction (an immediate, or a
-    displacement such as [ebp-18h]). No list is consulted, since a list must
+    displacement such as [ebp-18h]); one of service 0 only if the decoding from
+    its map symbol is also misled, by data or a jump into an instruction. No list is consulted, since a list must
     not decide what an instruction is."""
     if at < 1 or code[at - 1] not in (0xE8, 0xE9) or at + 6 > len(code):
         return False
@@ -662,9 +665,12 @@ def near_branch(code, at, targets=None, symbols=None):
         return False
     if code[at + 2:at + 4] == bytes((0xFF, 0xFF)):
         return True
-    if not (0x10000 <= disp < 0x800000 or -0x800000 <= disp < -0x10000):
+    # A forward branch under 64 KB reads as service 0000, which many devices
+    # have: it takes what a backward one takes.
+    near = 0 <= disp < 0x10000 and code[at + 2:at + 4] == bytes(2)
+    if not (near or 0x10000 <= disp < 0x800000 or -0x800000 <= disp < -0x10000):
         return False
-    if disp < 0:
+    if near or disp < 0:
         if symbols is None or target not in symbols:
             return False
         origins = [s for s in symbols if s <= at - 1]
@@ -1351,6 +1357,12 @@ def self_test():
          lambda: imports(forward(0xE8, 0x0080, True)), two | {("vxd-4489", "0080")}),
         ("the same under 64 KB (service word 0) is read as a call",
          lambda: imports(forward(0xE8, 0x0000, True)), two | {("vxd-4489", "0000")}),
+        ("the same under 64 KB, whose target the map names and whose E8 starts an instruction, is no call",
+         lambda: imports(forward(0xE8, 0x0000, True), symbols={1: {0, 20 + 0x20CD}}), two),
+        ("the same under 64 KB with a map not naming the target is read as a call",
+         lambda: imports(forward(0xE8, 0x0000, True), symbols={1: {0}}), two | {("vxd-4489", "0000")}),
+        ("the same under 64 KB no other call matches is read as a call, though the map names its target",
+         lambda: imports(forward(0xE8, 0x0000, False), symbols={1: {0, 20 + 0x20CD}}), two | {("vxd-4489", "0000")}),
         ("a forward branch no other call matches is read as a call",
          lambda: imports(forward(0xE8, 0x0001, False)), two | {("vxd-4489", "0001")}),
         ("a backward near call past 64 KB whose displacement reads CD 20, that another call matches and whose target the map names is no call",

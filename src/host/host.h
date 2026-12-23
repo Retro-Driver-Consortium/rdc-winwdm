@@ -14,6 +14,8 @@
 #include "../kernel/wkpe.h"
 #include "htree.h"
 #include "hdefer.h"
+#include "hhold.h"
+#include "wkaudpol.h"
 
 #if defined(_MSC_VER)
 /* Two kernel exports the 2000 DDK does not declare, as WDK 7.1 declares
@@ -178,7 +180,7 @@ typedef struct WH_NODE {
     WCHAR Description[64];
     WCHAR Location[64];
     WCHAR Name[48];                    /* the PDO's object name, empty when it has none */
-    WCHAR KeyPath[160];                /* its key under the host's Devices key */
+    WCHAR KeyPath[160];                /* its key under the host's Devices key; WhNodePublishKey alone writes it, once */
     BOOLEAN AttachmentKey;            /* the USB key lasts for this attachment */
     WCHAR AddRegId[96];                /* the ID whose INF settings were applied */
     BOOLEAN InterfacesReady;           /* started: their arrivals are told at once */
@@ -186,6 +188,9 @@ typedef struct WH_NODE {
 } WH_NODE;
 
 extern PDRIVER_OBJECT WhHostDriver;
+extern volatile BOOLEAN WhShutdownBegun;
+WH_DRIVER *WhHeldDrivers(void);         /* those loaded later, while they wait */
+BOOLEAN WhHeldFor(PCWSTR ids);         /* a driver loaded later is the function driver for one of these IDs */
 extern UNICODE_STRING WhHostRegistryPath;
 extern WH_DRIVER *WhDrivers;
 PIMAGE_NT_HEADERS WhImageHeaders(PVOID base);
@@ -227,6 +232,15 @@ BOOLEAN WhXpSListLookup(const char *name, BOOLEAN beforeNative, PVOID *address);
  * kernel lacks them, at every reported level (record 0090, 3.3, 3.4). */
 PVOID WhXpPulseEvent(void);
 PVOID WhFlushQueuedDpcsRoutine(void);
+BOOLEAN WhKmdfDpcCapable(void);
+/* The per-processor flush of a multiprocessor NT 3.1 or 3.50 (hwdm600.c):
+ * started once after the last step that can fail the host's load, its
+ * state (WH600_SMP_*) with the processor that failed, and the processor
+ * map KeGetCurrentProcessorNumber answers from once verified. */
+void WhSmpFlushStart(void);
+int WhSmpFlushState(ULONG *processor);
+BOOLEAN WhSmpProcessorNumber(ULONG *number);
+BOOLEAN WhKmdfOwnLoaderRegionReady(void);
 BOOLEAN WhReadable(const VOID *address, ULONG bytes);
 BOOLEAN WhHostedImageAddress(PVOID address);
 NTSTATUS WhPostInSystem(void (*routine)(PVOID), PVOID argument);
@@ -244,6 +258,13 @@ void WhCompleteIrp(PIRP irp, CCHAR boost);
 NTSTATUS WhRunInSystem(NTSTATUS (*action)(PVOID), PVOID context);
 NTSTATUS WhRunInSystemWithCaller(NTSTATUS (*action)(PVOID), PVOID context);
 NTSTATUS WhRunOnNewThread(NTSTATUS (*action)(PVOID), PVOID context);
+NTSTATUS WhRunOnNewThreadBounded(NTSTATUS (*action)(PVOID), PVOID context, ULONG seconds);
+/* hnpxtimer.c (design record 0183) */
+VOID WhNpxInit(PIMAGE_NT_HEADERS nt);
+BOOLEAN WhNpxAvailable(VOID);
+VOID WhTimerResInit(BOOLEAN systemReady);
+VOID WhTimerResShutdown(VOID);
+PVOID WhNpxTimerLookup(const char *name);
 PVOID WhNt3RegionOverride(BOOLEAN enter);
 BOOLEAN WhNt3RegionIsApproximate(void);
 VOID WhNtVersionInit(void);
@@ -284,6 +305,16 @@ extern unsigned WhSystemLevel;
 VOID WhExAcquireFastMutex(PFAST_MUTEX mutex);
 VOID WhExReleaseFastMutex(PFAST_MUTEX mutex);
 
+/* haudio.c: the hosted audio settings and shared levels (record 0181) */
+extern WK_AUDIO_POLICY WhAudioPolicy;
+VOID WhAudioInit(PUNICODE_STRING registryPath);
+BOOLEAN WhAudioControl(PIRP irp, PIO_STACK_LOCATION s, NTSTATUS *status);
+VOID WhAudioCleanup(PFILE_OBJECT file);
+VOID WhAudioRetire(ULONG number);
+ULONG WhProcessorSignature(VOID);      /* hkernel2.c */
+/* hpnp.c: the name that the levels of an enabled wave filter are saved under. */
+NTSTATUS WhInterfaceLevelName(ULONG number, PWCHAR name, SIZE_T capacity);
+
 /* hport.c */
 extern ULONG WhPortQuirks;
 PVOID WhPortWrap(const char *name, PVOID address);
@@ -296,6 +327,7 @@ PVOID WhLookupUsbdTable(const char *name);
 VOID WhNt31ZwInit(VOID);
 PVOID WhNt31ZwWait(VOID);
 PVOID WhResolveImport(const char *module, const char *name);
+PVOID WhSingleTargetDpc(void);
 PVOID WhKmdfImportFallback(const char *module, const char *name, BOOLEAN verified);
 VOID NTAPI WhSetHostedSystemAffinityThread(KAFFINITY mask);
 KAFFINITY WhAffinityChange(KAFFINITY mask);
@@ -407,6 +439,7 @@ NTSTATUS WhPnpStartDriver(WH_DRIVER *driver);
 ULONG multiBytes(PCWSTR multi);
 NTSTATUS WhPnpCreatePdoObject(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG function, PUCHAR config,
                               ULONG index, ULONG extra, PDEVICE_OBJECT *out);
+void WhNodePublishKey(WH_NODE *n, PCWSTR key);
 void WhNodeFromPdo(WH_PDO *pdo, PCWSTR usbKey);
 NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, USHORT rev, UCHAR cls, UCHAR sub,
                        UCHAR proto, UCHAR speed, ULONG generation);
@@ -448,6 +481,7 @@ NTSTATUS WhCallOwned(PDEVICE_OBJECT device, PIRP irp, ULONG extra, WH_SYNC_FILL 
 BOOLEAN WhPciInventoryAt(ULONG index, ULONG *location, const UCHAR **config);
 BOOLEAN WhPciInventoryOverflow(void);
 NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written, BOOLEAN disks);
+NTSTATUS WhNodeKeyQuery(PVOID buffer, ULONG inputLength, ULONG capacity, ULONG_PTR *written);
 ULONG WhPciRead(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
 ULONG WhPciWrite(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
 NTSTATUS NTAPI WhIoGetDeviceProperty(PDEVICE_OBJECT device, DEVICE_REGISTRY_PROPERTY property,
@@ -497,6 +531,8 @@ void WhPubNodeFreed(WH_PDO *pdo, struct WH_NODE *node);
 /* hbus.c: the device tree, bus relations, removal and restart */
 NTSTATUS WhBusInit(void);
 WH_NODE *WhNodeFromDevice(PDEVICE_OBJECT device);   /* any device of a stack; referenced */
+DEVICE_POWER_STATE WhNodePower(PDEVICE_OBJECT device);  /* a copy, no reference; up to DISPATCH_LEVEL */
+BOOLEAN WhDeletionBegun(PDEVICE_OBJECT device);     /* IoDeleteDevice has been called for it */
 void WhNodeRelease(WH_NODE *node);
 WH_NODE *WhNodeCreate(WH_NODE *parent, PDEVICE_OBJECT pdo, WH_PDO *hostPdo);
 /* How many nodes the tree has made so far, and whether PnP work is pending

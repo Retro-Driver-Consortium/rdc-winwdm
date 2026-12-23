@@ -4,6 +4,7 @@
  */
 #include "host.h"
 #include "hiopure.h"
+#include "hapcfind.h"
 #include "hdevqueue.h"
 
 #undef KeGetCurrentIrql
@@ -51,6 +52,12 @@ BOOLEAN WhMarkDeletePending(PDEVICE_OBJECT device)
     pdo = WhPdoFromDevice(device);
     if (pdo) pdo->DeletePending = TRUE;
     return (BOOLEAN)(pdo != NULL);
+}
+BOOLEAN WhDeletePending(PDEVICE_OBJECT device)
+{
+    DQ_START *record = dqExtra(device);
+    WH_PDO *pdo = record ? NULL : WhPdoFromDevice(device);
+    return (BOOLEAN)(record ? record->DeletePending : pdo && pdo->DeletePending);
 }
 BOOLEAN WhTakeDeletePending(PDEVICE_OBJECT device)
 {
@@ -228,6 +235,9 @@ ULONG WhNt31ApcOffset(ULONG stamp, ULONG checksum)
 }
 
 static const WH_APC_ID *apcId;
+static WH_APC_ID apcFound;
+static BOOLEAN apcAgain;                            /* the second thread's look */
+static unsigned char apcRoom[2 * WH_APC_BYTES];     /* the host's start, one thread */
 static BOOLEAN apcReady;
 typedef VOID (NTAPI *REGION)(VOID);
 static REGION apcEnter, apcLeave;
@@ -243,6 +253,22 @@ static void apcLeaveHook(void) { apcLeave(); }
 static VOID NTAPI apcThread(PVOID unused)
 {
     (void)unused;
+    /* A kernel with both of its own routines needs no list: the count is
+     * found by watching this thread, then a second one, which must give the
+     * same place (record 0194). A place that differs from a listed kernel's
+     * row withholds the name; where nothing is found the row stays, for the
+     * check below. The count is a byte in NT 3.5 and 3.51, a dword in 4.0. */
+    if (apcEnter != nt31EnterCriticalRegion) {
+        WH_APC_ID place;
+        BOOLEAN found = (BOOLEAN)WhApcFind((volatile unsigned char *)apcCurrent(), apcEnterHook, apcLeaveHook,
+            WhNtVersion >= 0x0400 ? 4 : 1, apcRoom, apcRoom + WH_APC_BYTES, &place);
+        WhLog("host: critical region count %s at %x, width %u, %s\n", found ? "found" : "not found",
+              found ? place.Offset : 0, found ? (ULONG)place.Width : 0,
+              apcAgain ? "a second thread" : apcId ? "a listed kernel" : "an unlisted kernel");
+        if (found && apcId && (place.Offset != apcId->Offset || place.Width != apcId->Width)) apcId = NULL;
+        else if (!found && apcId == &apcFound) apcId = NULL;
+        else if (found && !apcId) { apcFound = place; apcId = &apcFound; }
+    }
     apcReady = (BOOLEAN)WhApcVerify(apcId, (volatile unsigned char *)apcCurrent(), apcEnterHook, apcLeaveHook);
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
@@ -289,12 +315,18 @@ void WhIo120Init(ULONG stamp, ULONG checksum)
      * Only build its inline enter for an identified thread layout. */
     if (WhNtVersion == 0x0310 && !apcEnter && apcId && apcId->Width == 4)
         apcEnter = nt31EnterCriticalRegion;
-    if (apcId && apcCurrent && apcEnter && apcLeave && create && wait &&
-        NT_SUCCESS(create(&thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, apcThread, NULL))) {
-        __try {
-            WhWaitForHandle(wait, thread);
-        } __finally {
-            ZwClose(thread);
+    if ((apcId || (apcEnter && WhNtVersion >= 0x0350)) && apcCurrent && apcEnter && apcLeave && create && wait) {
+        for (;;) {
+            apcReady = FALSE;
+            if (!NT_SUCCESS(create(&thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, apcThread, NULL))) break;
+            __try {
+                WhWaitForHandle(wait, thread);
+            } __finally {
+                ZwClose(thread);
+            }
+            /* NT 3.1's place is the list's alone: one check, as before. */
+            if (!apcReady || apcAgain || apcEnter == nt31EnterCriticalRegion) break;
+            apcAgain = TRUE;
         }
     }
     if (WhNt3RegionIsApproximate())

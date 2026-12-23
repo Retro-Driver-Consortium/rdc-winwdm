@@ -23,6 +23,18 @@
 
 /* The includer provides streams through stdio.h or the kit's wkrt.h. */
 typedef enum { INF_SZ, INF_EXPAND_SZ, INF_MULTI_SZ, INF_DWORD, INF_BINARY } INFTYPE;
+
+/* What the sweep of the no-clobber markers needs beside INFOPS; a target
+ * without it (the /parse listing) is not swept. */
+enum { INF_ENTRY_NONE, INF_ENTRY_READ, INF_ENTRY_LONG, INF_ENTRY_FAILED };
+typedef struct {
+    void *(*open)(void *context, void *parent, const char *name);   /* NULL: absent, or a failure counted */
+    int (*value)(void *context, void *key, int index, char *name, int capacity);
+    int (*key)(void *context, void *key, int index, char *name, int capacity);
+    int (*holds)(void *context, void *key, const char *name, int isKey);    /* found by this name; -1 failed */
+    void (*removeKey)(void *context, void *parent, const char *name);
+} INFMARKOPS;
+
 typedef struct {
     void *context;
     void *(*create)(void *context, void *parent, const char *name);
@@ -31,6 +43,10 @@ typedef struct {
     void (*remove)(void *context, void *key, const char *name);
     void (*close)(void *context, void *key);
     void (*section)(void *context, const char *id, const char *section);
+    /* The last three may be NULL. */
+    int (*failures)(void *context);     /* creates, sets, removals and marker calls that failed so far */
+    void (*note)(void *context, const char *text);
+    const INFMARKOPS *markers;
 } INFOPS;
 
 enum { INF_OK, INF_OPEN, INF_READ, INF_MEMORY };
@@ -297,51 +313,6 @@ static void infDword(const INFOPS *ops, void *key, const char *name, unsigned lo
     ops->set(ops->context, key, name, INF_DWORD, data, sizeof(data));
 }
 
-/* Writes the HKR lines of the AddReg sections listed in "list" below key. */
-static int infAddReg(const INFFILE *doc, const INFOPS *ops, void *key, const char *list)
-{
-    static char names[16][256], f[6][256];
-    int n = infFields(doc, list, names, 16), i, written = 0;
-    for (i = 0; i < n; ++i) {
-        size_t k = infSection(doc, names[i]);
-        for (; k < doc->count && doc->line[k][0] != '['; ++k) {
-            int c = infFields(doc, doc->line[k], f, 6);
-            unsigned long flags = c > 3 && f[3][0] ? strtoul(f[3], NULL, 0) : 0;
-            void *sub;
-            if (c < 3 || infIcmp(f[0], "HKR")) continue;
-            if (!f[1][0]) sub = key;                    /* RegCreateKey rejects an empty name */
-            else if (!(sub = ops->create(ops->context, key, f[1]))) continue;
-            if (flags & 4) ops->remove(ops->context, sub, f[2]);
-            else if ((flags & 0x10001) == 0x10001) {
-                unsigned long v = 0;
-                int b;
-                if (c == 5 && !strchr(f[4], ' ')) v = strtoul(f[4], NULL, 0);
-                for (b = 4; b < c && b < 8; ++b) v |= (unsigned long)strtoul(f[b], NULL, 16) << (8 * (b - 4));
-                if (c == 5) v = strtoul(f[4], NULL, 0);
-                infDword(ops, sub, f[2], v);
-            } else if (flags & 1) {
-                unsigned char data[64];
-                int b, m = 0;
-                for (b = 4; b < c && m < 64; ++b) data[m++] = (unsigned char)strtoul(f[b], NULL, 16);
-                ops->set(ops->context, sub, f[2], INF_BINARY, data, m);
-            } else {
-                char *value = c > 4 ? f[4] : "";
-                INFTYPE type = flags & 0x20000 ? INF_EXPAND_SZ : INF_SZ;
-                if (flags & 0x10000) {
-                    static char multi[2 * sizeof(f[0]) + 1];
-                    int b, m = 0;
-                    for (b = 4; b < c; ++b) { strcpy(multi + m, f[b]); m += (int)strlen(f[b]) + 1; }
-                    multi[m++] = 0;
-                    ops->set(ops->context, sub, f[2], INF_MULTI_SZ, multi, m);
-                } else ops->set(ops->context, sub, f[2], type, value, strlen(value) + 1);
-            }
-            if (sub != key) ops->close(ops->context, sub);
-            ++written;
-        }
-    }
-    return written;
-}
-
 /* Finds the install section to use: NTX86, NT or undecorated. */
 static size_t infInstall(const INFFILE *doc, const char *base, const char *suffix, char *chosen)
 {
@@ -356,34 +327,31 @@ static size_t infInstall(const INFFILE *doc, const char *base, const char *suffi
     return INF_NO_SECTION;
 }
 
+/* Every /inf INF of a command, read and held before the command changes
+ * anything, with the key path the import builds its IDs' keys in. */
+typedef struct {
+    INFFILE doc;
+    const char *path;
+} INFHELDFILE;
+
+typedef struct {
+    INFHELDFILE *inf;           /* in argument order */
+    int count;
+    const char *name;           /* the hosted driver's NAME */
+    char *idPath;               /* <drivers><NAME>\AddReg\ and room for an ID */
+    int noWinmm;                /* /nowinmm */
+} INFHELD;
+
+#include "hostctl_noclobber.h"
+
 /* Calls visit with the install section and each hardware ID of every models
- * section [Manufacturer] names. Only the undecorated models section is read
- * (the first field after '='): the IDs of a decorated one stand for systems
- * newer than the host's. IDs are upper-cased, as the host compares them. */
+ * section [Manufacturer] names, as infModelNext finds them. */
 typedef void (*INFVISIT)(const char *install, const char *id, void *context);
 
 static void infModels(const INFFILE *doc, INFVISIT visit, void *context)
 {
-    static char f[16][256], models[1][256];
-    size_t m = infSection(doc, "Manufacturer");
-    for (; m < doc->count && doc->line[m][0] != '['; ++m) {
-        char *eq = strchr(doc->line[m], '=');
-        size_t k;
-        if (!eq) continue;
-        infFields(doc, eq + 1, models, 1);
-        for (k = infSection(doc, models[0]); k < doc->count && doc->line[k][0] != '['; ++k) {
-            char *e = strchr(doc->line[k], '=');
-            int c, id;
-            if (!e) continue;
-            c = infFields(doc, e + 1, f, 16);
-            for (id = 1; id < c; ++id) {
-                char *p;
-                if (!f[id][0]) continue;
-                for (p = f[id]; *p; ++p) *p = (char)toupper((unsigned char)*p);
-                visit(f[0], f[id], context);
-            }
-        }
-    }
+    static INFMODEL w;
+    for (infModelFirst(&w, doc); infModelNext(&w);) visit(w.f[0], w.f[w.field], context);
 }
 
 static void collectId(const char *install, const char *id, void *context)
@@ -629,40 +597,87 @@ static int infFunction(const INFFILE *doc, const char *install, const char *name
     return function;
 }
 
-typedef struct {
-    const INFFILE *doc;
-    const INFOPS *ops;
-    const char *name;
-    char *idPath;
-    char *idPart;
-    int values, ids, function[2];
-} INFIMPORT;
-
-static void importId(const char *installName, const char *id, void *context)
+static void infRelease(INFHELD *held)
 {
-    INFIMPORT *x = (INFIMPORT *)context;
+    int i;
+    for (i = 0; i < held->count; ++i) infFree(&held->inf[i].doc);
+    INF_FREE(held->inf);
+    INF_FREE(held->idPath);
+    memset(held, 0, sizeof(*held));
+}
+
+/* Writes the HKR lines of the AddReg sections listed in "list" below key:
+ * of the Driver and Hardware parts the effective ones, of an interface's
+ * (INF_PARTS) every one. */
+static int infAddReg(INFIMPORT *x, int part, void *key, const char *list)
+{
+    static INFLINES l;
+    const INFOPS *ops = x->ops;
+    int written = 0;
+    infLinesFirst(&l, x->doc, list, 6);
+    while (infLinesNext(&l)) {
+        char (*f)[INF_NAME] = l.f;
+        unsigned long flags = l.flags;
+        int c = l.fields;
+        void *sub;
+        if (part < INF_PARTS && !infEffective(x, part, &l)) continue;
+        if (!f[1][0]) sub = key;                    /* RegCreateKey rejects an empty name */
+        else if (!(sub = ops->create(ops->context, key, f[1]))) continue;
+        if (flags & INF_FLAG_DELVAL) ops->remove(ops->context, sub, f[2]);
+        else if ((flags & 0x10001) == 0x10001) {
+            unsigned long v = 0;
+            int b;
+            if (c == 5 && !strchr(f[4], ' ')) v = strtoul(f[4], NULL, 0);
+            for (b = 4; b < c && b < 8; ++b) v |= (unsigned long)strtoul(f[b], NULL, 16) << (8 * (b - 4));
+            if (c == 5) v = strtoul(f[4], NULL, 0);
+            infDword(ops, sub, f[2], v);
+        } else if (flags & 1) {
+            unsigned char data[64];
+            int b, m = 0;
+            for (b = 4; b < c && m < 64; ++b) data[m++] = (unsigned char)strtoul(f[b], NULL, 16);
+            ops->set(ops->context, sub, f[2], INF_BINARY, data, m);
+        } else {
+            char *value = c > 4 ? f[4] : "";
+            INFTYPE type = flags & 0x20000 ? INF_EXPAND_SZ : INF_SZ;
+            if (flags & 0x10000) {
+                static char multi[2 * sizeof(f[0]) + 1];
+                int b, m = 0;
+                for (b = 4; b < c; ++b) { strcpy(multi + m, f[b]); m += (int)strlen(f[b]) + 1; }
+                multi[m++] = 0;
+                ops->set(ops->context, sub, f[2], INF_MULTI_SZ, multi, m);
+            } else ops->set(ops->context, sub, f[2], type, value, strlen(value) + 1);
+        }
+        if (sub != key) ops->close(ops->context, sub);
+        ++written;
+        if (part < INF_PARTS && infMarks(flags) && infPlainAscii(f[1]) && infPlainAscii(f[2])) ++x->kept;
+    }
+    return written;
+}
+
+/* Phase B of the import: this model's settings. Only a name's effective
+ * line is written, so that a replay during the import finds its old value or
+ * its final one, never one in between. */
+static void importId(INFIMPORT *x)
+{
     const INFFILE *doc = x->doc;
     const INFOPS *ops = x->ops;
+    const char *installName = x->install, *id = x->id;
     static char value[1024], section[300];
     size_t install;
     int w = 0, function;
-    char *p;
-    void *h;
-    strcpy(x->idPart, id);
-    for (p = x->idPart; *p; ++p) if (*p == '\\') *p = '#';
-    h = ops->create(ops->context, NULL, x->idPath);
+    void *h = ops->create(ops->context, NULL, x->held->idPath);
     if (!h) return;
     install = infInstall(doc, installName, "", section);
     if (ops->section)
         ops->section(ops->context, id, install != INF_NO_SECTION ? section : NULL);
     if (infValue(doc, install, "AddReg", value)) {
         void *d = ops->create(ops->context, h, "Driver");
-        if (d) { w += infAddReg(doc, ops, d, value); ops->close(ops->context, d); }
+        if (d) { w += infAddReg(x, INF_DRIVER, d, value); ops->close(ops->context, d); }
     }
     install = infInstall(doc, installName, ".HW", section);
     if (infValue(doc, install, "AddReg", value)) {
         void *d = ops->create(ops->context, h, "Hardware");
-        if (d) { w += infAddReg(doc, ops, d, value); ops->close(ops->context, d); }
+        if (d) { w += infAddReg(x, INF_HARDWARE, d, value); ops->close(ops->context, d); }
     }
     install = infInstall(doc, installName, ".Interfaces", section);
     {
@@ -678,12 +693,12 @@ static void importId(const char *installName, const char *id, void *context)
             d = ops->create(ops->context, h, section);
             if (d) {
                 size_t sub = infSection(doc, a[2]);
-                if (infValue(doc, sub, "AddReg", value)) w += infAddReg(doc, ops, d, value);
+                if (infValue(doc, sub, "AddReg", value)) w += infAddReg(x, INF_PARTS, d, value);
                 ops->close(ops->context, d);
             }
         }
     }
-    function = infFunction(doc, installName, x->name);
+    function = infFunction(doc, installName, x->held->name);
     if (function >= 0) {
         infDword(ops, h, "Function", (unsigned long)function);
         ++x->function[function];
@@ -701,47 +716,64 @@ static void importId(const char *installName, const char *id, void *context)
     ++x->ids;
 }
 
-/* Every /inf INF of a command, read and held before the command changes
- * anything, with the key path the import builds its IDs' keys in. */
-typedef struct {
-    INFFILE doc;
-    const char *path;
-} INFHELDFILE;
-
-typedef struct {
-    INFHELDFILE *inf;           /* in argument order */
-    int count;
-    const char *name;           /* the hosted driver's NAME */
-    char *idPath;               /* <drivers><NAME>\AddReg\ and room for an ID */
-} INFHELD;
-
-static void infRelease(INFHELD *held)
+/* Stores the AddReg settings of every held INF through ops, in three phases
+ * (design record 0188, section 3.2): the markers of the no-clobber values,
+ * then the values, then the removal of the markers no line asks for. A
+ * replay by the host can read the settings at any moment of it, so nothing
+ * is written after a marker that failed, and no marker goes before every
+ * value is in place. It reads no file and allocates nothing. Returns 0, or
+ * 1 when a write failed, which is told through ops->note. */
+static int infImportHeld(const INFHELD *held, const INFOPS *ops, FILE *summary)
 {
-    int i;
-    for (i = 0; i < held->count; ++i) infFree(&held->inf[i].doc);
-    INF_FREE(held->inf);
-    INF_FREE(held->idPath);
-    memset(held, 0, sizeof(*held));
-}
+    static INFIMPORT x;
+    static INFMODEL w;
+    int i, before, failed = 0;
+    memset(&x, 0, sizeof(x));
+    x.held = held;
+    x.ops = ops;
+    if (held->count) x.idPart = held->idPath + strlen(held->idPath);
+    infPlan(&x);
 
-/* Stores the AddReg settings of every held INF through ops. It reads no
- * file and allocates nothing, so once the INFs are held it cannot fail. */
-static void infImportHeld(const INFHELD *held, const INFOPS *ops, FILE *summary)
-{
-    int i;
-    for (i = 0; i < held->count; ++i) {
-        INFIMPORT x;
-        memset(&x, 0, sizeof(x));
-        x.doc = &held->inf[i].doc;
-        x.ops = ops;
-        x.name = held->name;
-        x.idPath = held->idPath;
-        x.idPart = x.idPath + strlen(x.idPath);
-        infModels(x.doc, importId, &x);
-        if (summary)
-            fprintf(summary, "INF settings: %d value(s) for %d hardware ID(s) of %s; Function 1 for %d, Function 0 for %d\n",
-                    x.values, x.ids, held->inf[i].path, x.function[1], x.function[0]);
+    before = infFailures(ops);
+    for (i = 0; i < held->count; ++i)
+        for (infModelFirst(&w, &held->inf[i].doc); infModelNext(&w); ++x.visit) {
+            infVisit(&x, &w);
+            infMarkModel(&x);
+        }
+    failed = infFailures(ops) - before;
+    if (failed) {
+        sprintf(infMessage, "INF settings: %d marker write(s) failed; no INF setting was changed, the driver files "
+                "and service values are installed; run the install again", failed);
+        infTell(ops);
+        goto done;
     }
+
+    for (i = 0, x.visit = 0; i < held->count; ++i) {
+        x.values = x.kept = x.ids = x.function[0] = x.function[1] = 0;
+        for (infModelFirst(&w, &held->inf[i].doc); infModelNext(&w); ++x.visit) {
+            infVisit(&x, &w);
+            importId(&x);
+        }
+        if (summary)
+            fprintf(summary, "INF settings: %d value(s) for %d hardware ID(s) of %s; Function 1 for %d, Function 0 for %d; "
+                    "no-clobber %d\n",
+                    x.values, x.ids, held->inf[i].path, x.function[1], x.function[0], x.kept);
+    }
+    failed = infFailures(ops) - before;
+    if (failed) {
+        sprintf(infMessage, "INF settings: %d setting write(s) failed; no marker was removed; run the install again", failed);
+        infTell(ops);
+        goto done;
+    }
+
+    for (i = 0, x.visit = 0; ops->markers && i < held->count; ++i)
+        for (infModelFirst(&w, &held->inf[i].doc); infModelNext(&w); ++x.visit) {
+            infVisit(&x, &w);
+            if (!infLaterModel(&x) && infSweepModel(&x)) failed = 1;
+        }
+done:
+    if (x.idPart) *x.idPart = 0;
+    return failed != 0;
 }
 
 typedef struct { FILE *out; int failed; } INFPRINT;
@@ -817,6 +849,11 @@ static void infPrintSection(void *context, const char *id, const char *section)
     fprintf(((INFPRINT *)context)->out, "%s: install section %s\n", id, section ? section : "(none)");
 }
 
+static void infPrintNote(void *context, const char *text)
+{
+    fprintf(((INFPRINT *)context)->out, "%s\n", text);
+}
+
 static void infPrintIds(FILE *out, const IDLIST *ids)
 {
     int i;
@@ -824,7 +861,7 @@ static void infPrintIds(FILE *out, const IDLIST *ids)
         fprintf(out, "  hardware ID %s\n", ids->multi + i);
 }
 
-enum { INF_ARG_ID, INF_ARG_FILE, INF_ARG_QUIRKS, INF_ARG_PARSE };
+enum { INF_ARG_ID, INF_ARG_FILE, INF_ARG_QUIRKS, INF_ARG_PARSE, INF_ARG_NOWINMM };
 
 static int infNextArg(int argc, char **argv, int *i)
 {
@@ -832,6 +869,7 @@ static int infNextArg(int argc, char **argv, int *i)
     if (*i + 1 < argc && !infIcmp(arg, "/inf")) { ++*i; return INF_ARG_FILE; }
     if (*i + 1 < argc && !infIcmp(arg, "/quirks")) { ++*i; return INF_ARG_QUIRKS; }
     if (!infIcmp(arg, "/parse")) return INF_ARG_PARSE;
+    if (!infIcmp(arg, "/nowinmm")) return INF_ARG_NOWINMM;
     return INF_ARG_ID;
 }
 
@@ -882,7 +920,8 @@ static int infHoldArgs(int argc, char **argv, const char *drivers, INFHELD *held
                 return infReportError(argv[i], status);
             }
             held->inf[held->count++].path = argv[i];
-        } else if (option == INF_ARG_QUIRKS) *quirks = strtoul(argv[i], NULL, 0);
+        } else if (option == INF_ARG_NOWINMM) held->noWinmm = 1;
+        else if (option == INF_ARG_QUIRKS) *quirks = strtoul(argv[i], NULL, 0);
         else if (option == INF_ARG_ID) {
             int n = (int)strlen(argv[i]);
             if (ids->used + n + 2 < ids->capacity) {
@@ -898,7 +937,8 @@ static int infHoldArgs(int argc, char **argv, const char *drivers, INFHELD *held
 static int infParse(int argc, char **argv, const char *drivers, IDLIST *ids, FILE *out)
 {
     INFPRINT print;
-    INFOPS ops = { NULL, infPrintCreate, infPrintSet, infPrintRemove, infPrintClose, infPrintSection };
+    INFOPS ops = { NULL, infPrintCreate, infPrintSet, infPrintRemove, infPrintClose, infPrintSection,
+                   NULL, infPrintNote, NULL };
     INFHELD held;
     unsigned long quirks = 0;
     print.out = out;

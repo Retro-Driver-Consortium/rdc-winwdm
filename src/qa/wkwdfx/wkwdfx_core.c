@@ -763,6 +763,85 @@ int WkwdfxOwnPendingRoute(const char *route, unsigned active)
     return !route || WkwdfxEqual(route, "microsoft") || (active && WkwdfxEqual(route, "own"));
 }
 
+int WkwdfxVolumeRoot(char *root, size_t capacity, const char *path)
+{
+    size_t length;
+    const char *share;
+
+    if (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+        path[1] == ':' && path[2] == '\\') {
+        length = 3;
+    } else if (path[0] == '\\' && path[1] == '\\' && path[2] && path[2] != '\\') {
+        /* \\server\share\: GetVolumeInformation takes the share's root. */
+        share = strchr(path + 2, '\\');
+        if (!share || !share[1] || share[1] == '\\')
+            return 0;
+        share = strchr(share + 1, '\\');
+        length = share ? (size_t)(share - path) : strlen(path);
+        if (length + 2 > capacity)
+            return 0;
+        memcpy(root, path, length);
+        root[length] = '\\';
+        root[length + 1] = '\0';
+        return 1;
+    } else {
+        return 0;
+    }
+    if (length + 1 > capacity)
+        return 0;
+    memcpy(root, path, length);
+    root[length] = '\0';
+    return 1;
+}
+
+int WkwdfxShortPath(const char *path)
+{
+    unsigned skip, base = 0, extension = 0;
+    int dotted = 0;
+
+    if (path[0] && path[1] == ':') {
+        path += 2;
+    } else if (path[0] == '\\' && path[1] == '\\') {
+        for (skip = 0, path += 2; *path && skip < 2; ++path)
+            skip += *path == '\\';
+    }
+    for (;; ++path) {
+        if (!*path || *path == '\\') {
+            if (dotted && (!base || !extension))
+                return 0;
+            if (!*path)
+                return 1;
+            base = extension = 0;
+            dotted = 0;
+        } else if (*path == '.') {
+            if (dotted)
+                return 0;
+            dotted = 1;
+        } else if (dotted ? ++extension > 3 : ++base > 8) {
+            return 0;
+        }
+    }
+}
+
+int WkwdfxOwnLegacyScope(unsigned long version)
+{
+    return !(version & 0x80000000UL) && (version & 0xff) < 5;
+}
+
+enum WkwdfxOwnRoute WkwdfxOwnRouteChoice(const char *route, int unreadable, int pending,
+                                         int legacy)
+{
+    if (pending)
+        return WKWDFX_ROUTE_PENDING;
+    if (unreadable)
+        return WKWDFX_ROUTE_REFUSE;
+    if (!route)
+        return legacy ? WKWDFX_ROUTE_WRITE_MICROSOFT : WKWDFX_ROUTE_WRITE_OWN;
+    /* An explicit Microsoft selection is the user's and stays; own, off or
+     * another value is not one a fresh install can take over. */
+    return WkwdfxEqual(route, "microsoft") ? WKWDFX_ROUTE_KEEP_MICROSOFT : WKWDFX_ROUTE_REFUSE;
+}
+
 int WkwdfxOwnRetired(unsigned long build, unsigned long active, unsigned long boot,
                      int pending)
 {
@@ -865,150 +944,6 @@ int WkwdfxOwnOwnerRange(WkwdfxBlob image, const WkwdfxOwnManifest *manifest)
         found = 1;
     }
     return found;
-}
-
-/* Record 0084, section 3.2: VXDLDR's PE loader on Windows 98 and Me puts
- * each section at its file offset, so a framework file whose file layout
- * differs from its virtual layout (FileAlignment 0x200 against
- * SectionAlignment 0x1000) runs with every cross-section rel32 displaced.
- * This lays a copy whose file offsets are its RVAs: the headers and every
- * section's raw bytes unchanged, each section's raw data at its virtual
- * address and padded with zeros to its aligned virtual size, FileAlignment
- * and SizeOfHeaders set to SectionAlignment, the certificate table moved
- * after the last section with its directory entry following it, and the
- * checksum computed again when the file had one. */
-#define PE_SECTION_ALIGNMENT_OFFSET 32
-#define PE_FILE_ALIGNMENT_OFFSET 36
-#define PE_SIZE_OF_HEADERS_OFFSET 60
-#define PE_CHECKSUM_OFFSET 64
-#define PE_DIRECTORY_COUNT_OFFSET 92
-#define PE_CERTIFICATE_DIRECTORY 4
-
-static void put_dword(unsigned char *p, unsigned long n)
-{
-    p[0] = (unsigned char)n;
-    p[1] = (unsigned char)(n >> 8);
-    p[2] = (unsigned char)(n >> 16);
-    p[3] = (unsigned char)(n >> 24);
-}
-
-static unsigned long pe_checksum(const unsigned char *data, size_t size, size_t field)
-{
-    unsigned long sum = 0;
-    size_t i;
-
-    for (i = 0; i < size; i += 2) {
-        unsigned long lo = i - field < 4 ? 0 : data[i];
-        unsigned long hi = i + 1 >= size || i + 1 - field < 4 ? 0 : data[i + 1];
-        unsigned long w = lo | hi << 8;
-        sum += w;
-        sum = (sum & 0xffff) + (sum >> 16);
-    }
-    sum = (sum & 0xffff) + (sum >> 16);
-    return (sum & 0xffff) + (unsigned long)size;
-}
-
-int WkwdfxFlatLayout(WkwdfxBlob image, WkwdfxBlob *out)
-{
-    Pe pe;
-    const unsigned char *s;
-    unsigned char *data, *opt;
-    unsigned long align, headers, new_headers, image_size, end, previous;
-    unsigned long cert_offset = 0, cert_size = 0, size;
-    size_t opt_offset, cert_entry = 0;
-    unsigned i, flat = 1;
-
-    out->data = NULL;
-    out->size = 0;
-    if (!pe_open(image, &pe) || pe.machine != 0x14c)
-        return 0;
-    align = dword(pe.optional + PE_SECTION_ALIGNMENT_OFFSET);
-    headers = dword(pe.optional + PE_SIZE_OF_HEADERS_OFFSET);
-    image_size = dword(pe.optional + PE_SIZE_OF_IMAGE_OFFSET);
-    if (align < 0x200 || align > 0x10000 || (align & (align - 1)) ||
-        !image_size || image_size > WKWDFX_MAX_IMAGE_SIZE || image_size % align ||
-        headers > image_size || !pe.count)
-        return 0;
-    new_headers = (headers + align - 1) & ~(align - 1);
-    if (dword(pe.optional + PE_FILE_ALIGNMENT_OFFSET) != align || headers != new_headers)
-        flat = 0;
-    /* Sections ascending and non-overlapping in the virtual layout. */
-    previous = new_headers;
-    end = new_headers;
-    for (i = 0, s = pe.sections; i < pe.count; ++i, s += 40) {
-        unsigned long va = dword(s + 12), raw = dword(s + 16), ptr = dword(s + 20);
-        unsigned long virt = dword(s + 8) ? dword(s + 8) : raw, span_size;
-        if (va % align || va < previous || va > image_size)
-            return 0;
-        span_size = (virt + align - 1) & ~(align - 1);
-        if (virt > image_size || span_size > image_size - va || raw > span_size)
-            return 0;
-        /* Flat: every non-empty section's raw data at its RVA and as long
-         * as its aligned virtual size (uninitialized data included). */
-        if (span_size ? raw != span_size || ptr != va : raw != 0)
-            flat = 0;
-        previous = va + span_size;
-        end = previous;
-    }
-    if (dword(pe.optional + PE_DIRECTORY_COUNT_OFFSET) > PE_CERTIFICATE_DIRECTORY &&
-        pe.optional_size >= PE_OPTIONAL_FIXED_SIZE + 8 * (PE_CERTIFICATE_DIRECTORY + 1)) {
-        cert_entry = PE_OPTIONAL_FIXED_SIZE + 8 * PE_CERTIFICATE_DIRECTORY;
-        cert_offset = dword(pe.optional + cert_entry);
-        cert_size = dword(pe.optional + cert_entry + 4);
-        if (cert_size && (cert_offset < pe.end || cert_size > WKWDFX_MAX_IMAGE_SIZE ||
-                          !span(image, cert_offset, cert_size)))
-            return 0;
-    }
-    /* Only the certificate table may follow the sections, after at most
-     * seven zero bytes of padding to its 8-byte boundary. */
-    if (cert_size ? (cert_offset - pe.end >= 8 || image.size != (size_t)cert_offset + cert_size)
-                  : image.size != pe.end)
-        return 0;
-    for (i = (unsigned)pe.end; cert_size && i < cert_offset; ++i)
-        if (image.data[i])
-            return 0;
-    if (cert_size && cert_offset != ((end + 7) & ~7UL))
-        flat = 0;
-    if (flat) {
-        data = malloc(image.size ? image.size : 1);
-        if (!data)
-            return 0;
-        memcpy(data, image.data, image.size);
-        out->data = data;
-        out->size = image.size;
-        return 1;
-    }
-    size = cert_size ? ((end + 7) & ~7UL) + cert_size : end;
-    data = malloc(size);
-    if (!data)
-        return 0;
-    memset(data, 0, size);
-    memcpy(data, image.data, headers);
-    opt_offset = (size_t)(pe.optional - image.data);
-    opt = data + opt_offset;
-    put_dword(opt + PE_FILE_ALIGNMENT_OFFSET, align);
-    put_dword(opt + PE_SIZE_OF_HEADERS_OFFSET, new_headers);
-    for (i = 0, s = pe.sections; i < pe.count; ++i, s += 40) {
-        unsigned char *d = data + (s - image.data);
-        unsigned long va = dword(s + 12), raw = dword(s + 16), ptr = dword(s + 20);
-        unsigned long virt = dword(s + 8) ? dword(s + 8) : raw;
-        unsigned long span_size = (virt + align - 1) & ~(align - 1);
-        if (raw)
-            memcpy(data + va, image.data + ptr, raw);
-        put_dword(d + 16, span_size);
-        put_dword(d + 20, span_size ? va : 0);
-    }
-    if (cert_size) {
-        unsigned long at = (end + 7) & ~7UL;
-        memcpy(data + at, image.data + cert_offset, cert_size);
-        put_dword(opt + cert_entry, at);
-    }
-    if (dword(pe.optional + PE_CHECKSUM_OFFSET))
-        put_dword(opt + PE_CHECKSUM_OFFSET,
-                  pe_checksum(data, size, opt_offset + PE_CHECKSUM_OFFSET));
-    out->data = data;
-    out->size = size;
-    return 1;
 }
 
 int WkwdfxReadPair(const WkwdfxIO *io, const char *source, enum WkwdfxSourceKind kind,
@@ -1752,27 +1687,101 @@ static int undo_dir(const WkwdfxInstallIO *io, WkwdfxPending *p, char *blocking)
     return 1;
 }
 
+/* The service group of record 0180, section 3.1: the Versions\1 Service row
+ * and the four Wdf01000 rows, changed in this order, ImagePath last. */
+#define GROUP_ROWS WKWDFX_IMAGE_REG_FIRST
+static const unsigned char groupOrder[GROUP_ROWS] = {0, 2, 3, 4, WKWDFX_SERVICE_IMAGE};
+
+/* Whether live holds what the kit's 9x install writes for group row r. Text
+ * is compared without regard to case, as the earlier VxDs read it. */
+static int group_row_expected(const WkwdfxReg *entries, unsigned r, const WkwdfxRegValue *live)
+{
+    WkwdfxRegValue expected;
+    const unsigned char *bytes;
+
+    WkwdfxRegData(&entries[r], &expected);
+    if (!expected.present || expected.type != 1 /* REG_SZ */ ||
+        live->type != expected.type || live->size != expected.size || !live->present)
+        return WkwdfxRegSame(live, &expected);
+    bytes = WkwdfxRegBytes(live);
+    return bytes && !bytes[live->size - 1] &&
+           WkwdfxEqual((const char *)bytes, (const char *)expected.data);
+}
+
+/* Read the group's live rows into live: 1 every row belongs to the legacy
+ * pair, 0 one does not, -1 a row could not be read. A row belongs when it is
+ * absent or holds what the kit's 9x install writes for it; for the rollback
+ * of a prepared install (p given), when it is absent or holds its after or
+ * its before value. */
+static int group_belongs(const WkwdfxInstallIO *io, const WkwdfxPending *p,
+                         WkwdfxRegValue *live, char *blocking)
+{
+    unsigned r;
+    int belongs = 1;
+
+    for (r = 0; r < GROUP_ROWS; ++r) {
+        if (!io->reg_get(io->context, r, &live[r])) {
+            blocked(blocking, io->entries[r].name);
+            return -1;
+        }
+        if (!live[r].present)
+            continue;
+        if (p) {
+            if (WkwdfxRegSame(&live[r], &p->after[r]) || WkwdfxRegSame(&live[r], &p->before[r]))
+                continue;
+        } else if (group_row_expected(io->entries, r, &live[r])) {
+            continue;
+        }
+        belongs = 0;
+    }
+    return belongs;
+}
+
 /* Only a value that still holds what the attempt wrote is put back. */
+static int undo_row(const WkwdfxInstallIO *io, const WkwdfxPending *p, unsigned r,
+                    const WkwdfxRegValue *known, char *blocking)
+{
+    WkwdfxRegValue current;
+
+    if (WkwdfxRegSame(&p->before[r], &p->after[r]))
+        return 1;
+    if (known)
+        current = *known;
+    else if (!io->reg_get(io->context, r, &current)) {
+        blocked(blocking, io->entries[r].name);
+        return 0;
+    }
+    if (!WkwdfxRegSame(&current, &p->after[r]) || WkwdfxRegSame(&current, &p->before[r]))
+        return 1;
+    if (!step(io, io->reg_put(io->context, r, &p->before[r]))) {
+        blocked(blocking, io->entries[r].name);
+        return 0;
+    }
+    return 1;
+}
+
 static int undo_registry(const WkwdfxInstallIO *io, const WkwdfxPending *p, char *blocking)
 {
-    const WkwdfxReg *entries = io->entries;
-    WkwdfxRegValue current;
-    unsigned r;
+    WkwdfxRegValue live[GROUP_ROWS];
+    unsigned r, last = io->service_group ? GROUP_ROWS : 0;
+    int belongs;
 
-    for (r = WKWDFX_REG_COUNT; r-- > 0;) {
-        if (WkwdfxRegSame(&p->before[r], &p->after[r]))
-            continue;
-        if (!io->reg_get(io->context, r, &current)) {
-            blocked(blocking, entries[r].name);
+    for (r = WKWDFX_REG_COUNT; r-- > last;)
+        if (!undo_row(io, p, r, NULL, blocking))
             return 0;
-        }
-        if (!WkwdfxRegSame(&current, &p->after[r]) || WkwdfxRegSame(&current, &p->before[r]))
-            continue;
-        if (!step(io, io->reg_put(io->context, r, &p->before[r]))) {
-            blocked(blocking, entries[r].name);
+    if (!last)
+        return 1;
+    for (r = 0; r < GROUP_ROWS && WkwdfxRegSame(&p->before[r], &p->after[r]); ++r)
+        ;
+    if (r == GROUP_ROWS)
+        return 1;
+    /* A group with a foreign row is kept whole. */
+    belongs = group_belongs(io, p, live, blocking);
+    if (belongs <= 0)
+        return !belongs;
+    for (r = 0; r < GROUP_ROWS; ++r)
+        if (!undo_row(io, p, groupOrder[r], &live[groupOrder[r]], blocking))
             return 0;
-        }
-    }
     return 1;
 }
 
@@ -1911,10 +1920,26 @@ restore_installed:
 static int finish_remove_registry(const WkwdfxInstallIO *io, WkwdfxPending *p, char *blocking)
 {
     const WkwdfxReg *entries = io->entries;
-    WkwdfxRegValue current;
-    unsigned i;
+    WkwdfxRegValue current, live[GROUP_ROWS], none;
+    unsigned i = 0;
+    int belongs;
 
-    for (i = 0; i < WKWDFX_REG_COUNT; ++i) {
+    if (io->service_group) {
+        /* By the live values, not the record's snapshot (which may hold a
+         * changed row, or an earlier kit's order of deletion). */
+        belongs = group_belongs(io, NULL, live, blocking);
+        if (belongs < 0)
+            return 0;
+        memset(&none, 0, sizeof(none));
+        for (i = 0; belongs && i < GROUP_ROWS; ++i)
+            if (live[groupOrder[i]].present &&
+                !step(io, io->reg_put(io->context, groupOrder[i], &none))) {
+                blocked(blocking, entries[groupOrder[i]].name);
+                return 0;
+            }
+        i = GROUP_ROWS;
+    }
+    for (; i < WKWDFX_REG_COUNT; ++i) {
         if (WkwdfxRegSame(&p->before[i], &p->after[i]))
             continue;
         if (!io->reg_get(io->context, i, &current) ||
@@ -2154,4 +2179,347 @@ enum WkwdfxInstallResult WkwdfxInstallRun(const WkwdfxInstallIO *io, WkwdfxPendi
 undo:
     p->state = WKWDFX_PENDING_PREPARED;
     return WkwdfxRecover(io, p, blocking);
+}
+
+int WkwdfxLaysPair(unsigned long version)
+{
+    return !(version & 0x80000000UL);
+}
+
+/* retire9x (record 0180, section 3.1). 1: absent, or the empty owner with
+ * the folder dir; 0: another owner or folder; -1: unreadable. */
+static int retire_owner(const WkwdfxRegValue *marker, const char *dir)
+{
+    WkwdfxLedger record;
+    const char *owner;
+
+    if (!marker->present)
+        return 1;
+    if (!WkwdfxReadLedger(marker, &record, &owner))
+        return -1;
+    return !*owner && WkwdfxEqual(record.dir, dir);
+}
+
+enum WkwdfxResult WkwdfxRetireEligible(const WkwdfxRegValue *ledger, const WkwdfxPending *pending,
+                                       const char *dir)
+{
+    int own[3];
+    unsigned i, count = pending ? 3 : 1;
+
+    own[0] = retire_owner(ledger, dir);
+    if (pending) {
+        own[1] = retire_owner(&pending->before[WKWDFX_MARKER], dir);
+        own[2] = retire_owner(&pending->after[WKWDFX_MARKER], dir);
+    }
+    for (i = 0; i < count; ++i)
+        if (own[i] < 0)
+            return WKWDFX_WRITE;
+    for (i = 0; i < count; ++i)
+        if (!own[i])
+            return WKWDFX_OWNERSHIP;
+    return pending && !WkwdfxEqual(pending->dir, dir) ? WKWDFX_OWNERSHIP : WKWDFX_OK;
+}
+
+enum WkwdfxLegacy WkwdfxRetireLegacy(const WkwdfxRegValue *ledger, const WkwdfxPending *pending,
+                                     const char *dir)
+{
+    if (!ledger->present && !pending)
+        return WKWDFX_LEGACY_NONE;
+    if (WkwdfxRetireEligible(ledger, pending, dir) != WKWDFX_OK)
+        return WKWDFX_LEGACY_KEPT;
+    if (ledger->present || pending->kind <= WKWDFX_PENDING_REMOVE)
+        return WKWDFX_LEGACY_REMOVABLE;
+    return WKWDFX_LEGACY_EXTRACTION;
+}
+
+static void retire_note(const WkwdfxRetireIO *r, const char *what, const char *name)
+{
+    r->note(r->io->context, what, name);
+}
+
+typedef struct {
+    const WkwdfxRetireIO *retire;
+    unsigned left;
+} RetireListing;
+
+static void retire_left(void *arg, const char *path)
+{
+    RetireListing *listing = arg;
+
+    retire_note(listing->retire, "Left in the folder:", path);
+    ++listing->left;
+}
+
+/* A sharing violation is exit 6: the records stay, and a later run
+ * completes from them what this one began. Anything else is a failure. */
+static enum WkwdfxResult retire_stopped(const WkwdfxRetireIO *r, const char *blocking)
+{
+    if (blocking[0])
+        retire_note(r, "Stopped at:", blocking);
+    if (r->locked(r->io->context)) {
+        retire_note(r, "A file is in use. The records are kept for the next run.", NULL);
+        return WKWDFX_LOCKED;
+    }
+    return WKWDFX_WRITE;
+}
+
+int WkwdfxRetireKit(const WkwdfxRegValue *location, char *folder)
+{
+    char kit[WKWDFX_PATH];
+    size_t length;
+
+    if (!location->present)
+        return 0;
+    if (location->type != 1 /* REG_SZ */ || location->size < 2 || location->size > sizeof(kit) ||
+        location->data[location->size - 1])
+        return -1;
+    memcpy(kit, location->data, location->size);
+    length = strlen(kit);
+    if (length + 1 != location->size)
+        return -1;
+    if (kit[length - 1] == '\\')
+        kit[length - 1] = '\0';
+    return WkwdfxPath(folder, kit, "WKWDF") ? 1 : -1;
+}
+
+/* Delete key and each key above it while it is left empty, keeping the first
+ * three levels. Windows 95, 98 and Me's RegDeleteKey takes the subkeys with
+ * it, so a key goes only when it holds neither a value nor a subkey. */
+static void retire_prune(const WkwdfxRetireIO *r, const char *key)
+{
+    char path[WKWDFX_PATH], *cut, *p;
+    unsigned depth;
+    int state;
+
+    if (strlen(key) >= sizeof(path))
+        return;
+    strcpy(path, key);
+    for (;;) {
+        for (depth = 1, p = path; *p; ++p)
+            depth += *p == '\\';
+        cut = strrchr(path, '\\');
+        if (depth <= 3 || !cut)
+            return;
+        state = r->key_state(r->io->context, path);
+        if (state < 0 || state > 1 || (state && !r->drop_key(r->io->context, path)))
+            return;
+        *cut = '\0';
+    }
+}
+
+/* Today's 9x removal of the ledger's pair (WKWDFX remove), with the service
+ * group planned as one. */
+static enum WkwdfxResult retire_remove(const WkwdfxRetireIO *r, const char *dir,
+                                       const WkwdfxRegValue *marker)
+{
+    const WkwdfxInstallIO *io = r->io;
+    void *c = io->context;
+    WkwdfxReg entries[WKWDFX_REG_COUNT];
+    WkwdfxPending p;
+    WkwdfxPair pair;
+    WkwdfxLedger record;
+    const char *owner;
+    int known_image[WKWDFX_FILE_COUNT], belongs = 1, k;
+    char paths[WKWDFX_FILE_COUNT][WKWDFX_PATH], proof[WKWDFX_PATH], blocking[WKWDFX_PATH];
+    unsigned char digest[32];
+    unsigned i;
+    enum WkwdfxInstallResult result;
+
+    blocking[0] = '\0';
+    /* From here a sharing violation stops with nothing changed. */
+    (void)r->locked(c);
+    if (!WkwdfxReadLedger(marker, &record, &owner) || *owner || !WkwdfxEqual(record.dir, dir) ||
+        !WkwdfxPath(proof, dir, WKWDFX_DIR_MARKER))
+        return WKWDFX_WRITE;
+    memset(&p, 0, sizeof(p));
+    strcpy(p.dir, dir);
+    memcpy(p.proof, r->proof, sizeof(p.proof));
+    for (i = 0; i < WKWDFX_FILE_COUNT; ++i)
+        if (!WkwdfxPath(paths[i], dir, WkwdfxFiles[i]))
+            return WKWDFX_WRITE;
+    if (record.made_dir) {
+        k = io->digest(c, proof, digest);
+        if (k < 0) {
+            blocked(blocking, proof);
+            return retire_stopped(r, blocking);
+        }
+        p.made_dir = k && same_digest(digest, p.proof);
+    }
+    memcpy(p.action, record.owner, sizeof(p.action));
+    memcpy(p.installed, record.installed, sizeof(p.installed));
+    memcpy(p.prior, record.original, sizeof(p.prior));
+    memset(&pair, 0, sizeof(pair));
+    for (i = 0; i < WKWDFX_FILE_COUNT; ++i) {
+        known_image[i] = r->image(c, paths[i], record.installed[i], &pair.images[i]) == 1;
+        if (!known_image[i] && r->locked(c)) {
+            retire_note(r, "Stopped at:", paths[i]);
+            retire_note(r, "A file is in use. The records are kept for the next run.", NULL);
+            return WKWDFX_LOCKED;
+        }
+    }
+    WkwdfxRegistry(entries, dir, paths[1], &pair, 0, NULL, NULL);
+    for (i = 0; i < WKWDFX_MARKER; ++i)
+        if (!r->snapshot(c, i, &p.before[i])) {
+            retire_note(r, "Could not read the registry value", entries[i].name);
+            return WKWDFX_WRITE;
+        }
+    WkwdfxRemoveRegistry(entries, &p, known_image);
+    for (i = 0; i < GROUP_ROWS; ++i)
+        if (p.before[i].present && !group_row_expected(entries, i, &p.before[i]))
+            belongs = 0;
+    /* The removal changes the group by its live values. A group kept whole is
+     * not in the record (a foreign value may be longer than it holds). */
+    for (i = 0; i < GROUP_ROWS; ++i) {
+        memset(&p.after[i], 0, sizeof(p.after[i]));
+        if (!belongs)
+            memset(&p.before[i], 0, sizeof(p.before[i]));
+    }
+    p.before[WKWDFX_MARKER] = *marker;
+    result = WkwdfxRemoveRun(io, &p, blocking);
+    if (result == WKWDFX_REMOVE_REFUSED) {
+        retire_note(r, "A file that /FORCE replaced has changed since; the record and the backup "
+                       "are kept for a check by hand:", blocking);
+        return WKWDFX_RECOVER;
+    }
+    if (result == WKWDFX_REMOVE_BAD_BACKUP) {
+        retire_note(r, "The backup of a file that /FORCE replaced is missing or changed:", blocking);
+        return WKWDFX_WRITE;
+    }
+    if (result != WKWDFX_INSTALL_DONE)
+        return retire_stopped(r, blocking);
+    for (i = 0; i < WKWDFX_FILE_COUNT; ++i) {
+        if (record.owner[i] == WKWDFX_REPLACED)
+            retire_note(r, "Restored the original file:", paths[i]);
+        else if (record.owner[i] == WKWDFX_CREATED && p.action[i] == WKWDFX_ACTION_NONE)
+            retire_note(r, "Kept a file that changed after it was laid:", paths[i]);
+        else if (record.owner[i] == WKWDFX_KEEP && io->exists(c, paths[i]) == 1)
+            retire_note(r, "Kept a file that was in place before the pair was laid:", paths[i]);
+    }
+    retire_note(r, "Removed the recorded KMDF installation at", dir);
+    return WKWDFX_OK;
+}
+
+static void retire_row_name(char *name, const WkwdfxReg *entry)
+{
+    size_t key = strlen(entry->key);
+
+    if (key + strlen(entry->name) + 2 > WKWDFX_PATH) {
+        strcpy(name, entry->name);
+        return;
+    }
+    memcpy(name, entry->key, key);
+    name[key] = '\\';
+    strcpy(name + key + 1, entry->name);
+}
+
+enum WkwdfxResult WkwdfxRetire9x(const WkwdfxRetireIO *r, const char *dir)
+{
+    /* Every name of a pair or an extraction, for a folder that cannot be listed. */
+    static const char *const *const known[] = {
+        WkwdfxFiles, WkwdfxCabinetNames, WkwdfxBackupNames, stageNames, oldNames
+    };
+    const WkwdfxInstallIO *io = r->io;
+    void *c = io->context;
+    WkwdfxRegValue marker, value;
+    WkwdfxPending p;
+    RetireListing listing;
+    char blocking[WKWDFX_PATH], name[WKWDFX_PATH];
+    int pending, kept = 0, unread = 0, listed, group = 0;
+    unsigned i;
+    enum WkwdfxResult rc;
+    enum WkwdfxInstallResult result;
+
+    blocking[0] = '\0';
+    if (!io->entries || io->entries[WKWDFX_NT_HASH_REG].key || !io->service_group)
+        return WKWDFX_USAGE;
+    if (!io->reg_get(c, WKWDFX_MARKER, &marker)) {
+        retire_note(r, "Could not read the KmdfFiles record. Nothing was changed.", NULL);
+        return WKWDFX_WRITE;
+    }
+    pending = r->load_pending(c, &p);
+    if (pending < 0) {
+        retire_note(r, "The KmdfPending record is not usable. Nothing was changed.", NULL);
+        return WKWDFX_WRITE;
+    }
+    rc = WkwdfxRetireEligible(&marker, pending ? &p : NULL, dir);
+    if (rc == WKWDFX_OWNERSHIP) {
+        retire_note(r, "The recorded KMDF files belong to another owner or folder. Nothing was "
+                       "changed:", pending && !marker.present ? p.dir : dir);
+        return rc;
+    }
+    if (rc != WKWDFX_OK) {
+        retire_note(r, "An ownership record of the KMDF files cannot be read. Nothing was changed.",
+                    NULL);
+        return WKWDFX_WRITE;
+    }
+    if (pending) {
+        retire_note(r, p.kind == WKWDFX_PENDING_REMOVE || p.state == WKWDFX_PENDING_COMMITTED
+                       ? "Finishing an interrupted KMDF operation at" :
+                       "Undoing an interrupted KMDF operation at", dir);
+        (void)r->locked(c);
+        result = WkwdfxRecover(io, &p, blocking);
+        if (result != WKWDFX_INSTALL_FAILED && result != WKWDFX_INSTALL_DONE)
+            return retire_stopped(r, blocking);
+        for (i = 0; p.kind == WKWDFX_PENDING_REMOVE && i < WKWDFX_FILE_COUNT; ++i)
+            if (p.action[i] == WKWDFX_ACTION_REPLACE && WkwdfxPath(name, dir, WkwdfxFiles[i]))
+                retire_note(r, "Restored the original file:", name);
+        if (p.kind >= WKWDFX_PENDING_EXTRACT && p.state == WKWDFX_PENDING_COMMITTED)
+            retire_note(r, "The output of an earlier extraction is kept in", dir);
+        if (!io->reg_get(c, WKWDFX_MARKER, &marker)) {
+            retire_note(r, "Could not read the KmdfFiles record.", NULL);
+            return WKWDFX_WRITE;
+        }
+    }
+    if (marker.present) {
+        rc = retire_remove(r, dir, &marker);
+        if (rc != WKWDFX_OK)
+            return rc;
+    } else if (!pending) {
+        retire_note(r, "No KMDF installation is recorded at", dir);
+    }
+
+    /* The result is read from what is left, also what an earlier run kept. */
+    for (i = 0; i < WKWDFX_MARKER; ++i) {
+        if (!io->entries[i].key)
+            continue;
+        retire_row_name(name, &io->entries[i]);
+        if (!io->reg_get(c, i, &value)) {
+            retire_note(r, "Could not read the registry value", name);
+            unread = 1;
+        } else if (value.present) {
+            retire_note(r, "Kept the registry value", name);
+            kept = 1;
+            group |= i < GROUP_ROWS;
+        }
+    }
+    if (group)
+        retire_note(r, "The Wdf01000 service registration is kept whole.", NULL);
+    else if (!unread) {
+        /* Keys the pair's rows leave empty go; other values and subkeys stay. */
+        retire_prune(r, io->entries[WKWDFX_SERVICE_IMAGE].key);
+        retire_prune(r, io->entries[0].key);
+    }
+    listing.retire = r;
+    listing.left = 0;
+    listed = r->list_dir(c, dir, retire_left, &listing);
+    if (listing.left)
+        kept = 1;
+    if (!listed) {
+        for (i = 0; i <= 2 * sizeof(known) / sizeof(known[0]); ++i)
+            if (WkwdfxPath(name, dir, i / 2 < sizeof(known) / sizeof(known[0])
+                                      ? known[i / 2][i % 2] : WKWDFX_DIR_MARKER) &&
+                io->exists(c, name) == 1) {
+                retire_note(r, "Kept:", name);
+                kept = 1;
+            }
+        retire_note(r, "The folder could not be listed:", dir);
+    }
+    if (kept) {
+        retire_note(r, "Some files or settings were kept. They are not used.", NULL);
+        return WKWDFX_RETAINED;
+    }
+    if (!listed || unread)
+        return WKWDFX_UNLISTED;
+    retire_note(r, "Nothing is left of Microsoft's KMDF files in", dir);
+    return WKWDFX_OK;
 }

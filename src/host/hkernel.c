@@ -11,6 +11,7 @@
 #include "htree.h"
 #include "hirp.h"
 #include "hpowerpure.h"
+#include "../kernel/wdmsvc.h"
 #include "../kernel/wkx86interlock.h"
 #include "hkelegacy.h"
 #include "hsuite.h"
@@ -1060,14 +1061,8 @@ static POWER_STATE NTAPI poSetPowerState(PDEVICE_OBJECT device, POWER_STATE_TYPE
     return old;
 }
 
-static PVOID NTAPI poRegisterDeviceForIdleDetection(PDEVICE_OBJECT d, ULONG a, ULONG b, DEVICE_POWER_STATE s)
-{
-    (void)d; (void)a; (void)b; (void)s;
-    return NULL;
-}
-
 /* Windows XP DDK wdm.h defines this as a store through the idle counter. */
-static VOID NTAPI poSetDeviceBusy(PULONG idle) { *idle = 0; }
+static VOID NTAPI poSetDeviceBusy(PULONG idle) { *(volatile ULONG *)idle = 0; }
 
 typedef VOID (NTAPI *WH_POWER_COMPLETE)(PDEVICE_OBJECT, UCHAR, POWER_STATE, PVOID, PIO_STATUS_BLOCK);
 typedef struct WH_POWER_REQUEST {
@@ -1230,6 +1225,39 @@ static NTSTATUS NTAPI poRequestPowerIrp(PDEVICE_OBJECT device, UCHAR minor, POWE
     if (out) *out = irp;
     queuePowerRequest(r);
     return STATUS_PENDING;
+}
+
+/* Idle detection's hooks (kernel/wdmpower.c; design record 0185, section
+ * 1.4), called under WkSvcLock. Below it come the tree lock, then
+ * WhGlobalLock, and the power request's own locks; nothing takes WkSvcLock
+ * while it holds one of those, and no node reference is let go here. */
+/* The host's own exact increment: the kernel's InterlockedIncrement gives the
+ * sign alone before NT 4.0. */
+ULONG WkSvcIncrement(volatile ULONG *cell)
+{
+    return (ULONG)WhInterlockedAdd((volatile LONG *)cell, 1);
+}
+
+/* A device of a driver the host did not load is deleted without the host's
+ * knowing, so no entry is made for one. */
+BOOLEAN WkSvcDeviceRefused(PDEVICE_OBJECT device)
+{
+    BOOLEAN known;
+    KIRQL old;
+    if (WhDeletionBegun(device)) return TRUE;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    known = (BOOLEAN)(device->DriverObject == WhBusDriver || WhDriverFromObject(device->DriverObject) != NULL);
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    return (BOOLEAN)!known;
+}
+
+DEVICE_POWER_STATE WkSvcDevicePowerState(PDEVICE_OBJECT device) { return WhNodePower(device); }
+
+NTSTATUS WkSvcRequestPower(PDEVICE_OBJECT device, DEVICE_POWER_STATE state)
+{
+    POWER_STATE power;
+    power.DeviceState = state;
+    return poRequestPowerIrp(device, IRP_MN_SET_POWER, power, NULL, NULL, NULL);
 }
 
 /* ----------------------------------------------------------------- Mm, Rtl */
@@ -1589,7 +1617,7 @@ const WH_EXPORT WhKernelFallback[] = {
     E("PoStartNextPowerIrp", poStartNextPowerIrp),
     E("PoSetPowerState", poSetPowerState),
     E("PoRequestPowerIrp", poRequestPowerIrp),
-    E("PoRegisterDeviceForIdleDetection", poRegisterDeviceForIdleDetection),
+    E("PoRegisterDeviceForIdleDetection", WkPoRegisterDeviceForIdleDetection),
     E("PoSetDeviceBusy", poSetDeviceBusy),
     E("MmMapLockedPagesSpecifyCache", mmMapLockedPagesSpecifyCache),
     E("MmGetSystemRoutineAddress", mmGetSystemRoutineAddress),
@@ -1615,6 +1643,15 @@ const WH_EXPORT WhKernelFallback[] = {
 const WH_EXPORT WhExactInterlocked[] = {
     E("InterlockedIncrement", interlockedIncrement),
     E("InterlockedDecrement", interlockedDecrement),
+    { NULL, NULL }
+};
+
+/* Used before the kernel's own on NT 3.51 and earlier (hexport.c): NT 3.51
+ * exports the first name for a routine of two arguments, which would leave a
+ * driver's stack 8 bytes low (design record 0185, section 1.3). */
+const WH_EXPORT WhNt3PowerOverride[] = {
+    E("PoRegisterDeviceForIdleDetection", WkPoRegisterDeviceForIdleDetection),
+    E("PoSetDeviceBusy", poSetDeviceBusy),
     { NULL, NULL }
 };
 

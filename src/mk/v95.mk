@@ -26,6 +26,9 @@
 MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKPRBSYS.SYS build/WKPRBIMP.SYS     build/WKLOADT.SYS build/WKRRA.SYS build/WKRRB.SYS build/WKRRC.SYS build/WKRRD.SYS build/WKGATE.SYS build/WKSTRML.SYS build/WKAVST.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
 # The APM and shutdown reading of design record 0038.
 MSVC_IMAGES += build/cmtrace/WINWDM.386 build/WKCMPOW.SYS build/WKWWXIO.SYS build/WWXPLOCK.SYS build/WWXPPCI.SYS build/WWXPBUS.SYS build/WWXPRES.SYS build/WWXPDET.SYS build/WWXPCACH.SYS
+# Record 0184's QA image and guest drivers.
+MSVC_IMAGES += build/fpu3x/WINWDM.386 build/WKFP95.SYS build/WKTR95.SYS build/WKFPLOW.SYS build/WKFPTS.SYS
+fpu3x: build/fpu3x/WINWDM.386
 fsdiag: build/fsdiag/WINWDM.386
 kitload: build/kitload/WINWDM.386
 pldrprobe: build/pldrprobe/WINWDM.386
@@ -48,7 +51,7 @@ CHECK_TESTS += $(VMM2_TESTS) build/vmm_halt_test build/wdxppool_test build/wdxps
 build/wdxpsecurity_test: qa/wdxpsecurity_test.c qa/vmm_obj_test.c kernel/vxd_obj.c kernel/wdxpsecurity.h kernel/wdmsd.c kernel/wdmsd.h kernel/wdmrtl.c kernel/wkcharint.h kernel/wdmrtl.h host/hmathc.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h kernel/vxd_sched.c kernel/vxd_xptimers.h kernel/vxd_timerapc.h kernel/vxd_identity.h kernel/wkcc.h kernel/vxd_plat31.h | build
 	$(VMM2_HOST_CC) -DWK_XP_SECURITY_TEST -DWK_XP_PRIVATE_TIMERS -Iqa/vmm_sched_host $(filter-out qa/vmm_obj_test.c,$(filter %.c,$^)) -o $@
 # The script that lays out the resident sections of the MSVC build's VMM objects (design record 0028, section 4.6).
-CHECK_SELFTESTS += installer/coff_res.py qa/pldrprobe_check_test.py qa/vmm_res_alter.py qa/vmm_95ke_test.py
+CHECK_SELFTESTS += installer/coff_res.py qa/pldrprobe_check_test.py qa/vmm_res_alter.py qa/vmm_95ke_test.py qa/vmm_paging95_alter.py
 
 VMM2_HOST_CC = $(CC) -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2
 
@@ -147,7 +150,7 @@ build/vmm_sync_test: qa/vmm_sync_test.c kernel/vxd_sync.c kernel/vxd_sched.c ker
 	$(VMM2_HOST_CC) -Iqa/vmm_sync_host $(filter %.c,$^) -o $@
 build/vmm_wdm_test: kernel/devqueue.c kernel/controller.c kernel/halbeep.c qa/controller_test.h qa/halbeep_test.h
 build/vmm_wdm_test: qa/vmm_wdm_test.c kernel/vxd_wdm.c kernel/wdremovedbg.c kernel/wdremovedbg.h kernel/wdmsvc.c kernel/wdmpower.c kernel/vxd_hio.c kernel/wdxpreinit.h kernel/wdmfmt.h kernel/wdmdpfilter.h kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h kernel/wdmsvc.h kernel/wdmrtl.h qa/vmm_wdm_host/ntddk.h | build
-	$(VMM2_HOST_CC) -DWK_VMM_REMOVE_TEST -Iqa/vmm_wdm_host $(filter-out kernel/devqueue.c kernel/controller.c kernel/halbeep.c,$(filter %.c,$^)) -o $@
+	$(VMM2_HOST_CC) -DWK_VMM_REMOVE_TEST -DWK_PO_IDLE -Iqa/vmm_wdm_host $(filter-out kernel/devqueue.c kernel/controller.c kernel/halbeep.c,$(filter %.c,$^)) -o $@
 CHECK_TESTS += build/wdmrtl_vmm_test
 CHECK_SELFTESTS += qa/wdsdguard_alter.py
 build/wdmrtl_test build/wdmrtl_vmm_test: qa/wdmrtl_test.c kernel/wdmrtl.c kernel/wkcharint.h kernel/wdmfmt.h kernel/wdxpupcase.h kernel/wdxpupcase.inc kernel/wdxpnls.h kernel/wdmsd.c host/hmathc.c kernel/wdmrtl.h kernel/wdmsd.h kernel/xpuppercase.h | build
@@ -177,12 +180,23 @@ build/wdmkmdf_test: qa/wdmkmdf_test.c kernel/wdmkmdf.c kernel/wdmkmdf.h kernel/w
 build/wdm600_test: build/wdm600_kitcache.o kernel/wdm600compat.h kernel/wdm600memory.h
 build/wdm600_kitcache.o: kernel/wdm600.c kernel/wdmbugreason.h kernel/wdm600p2.h kernel/wdm600more.h qa/wdm600_host/resource.h kernel/wdm600compat.h kernel/wdm600memory.h kernel/wdmscanf.h kernel/wdm7rt.h kernel/wdmcrts.h kernel/wdmpcw.h kernel/wdmfmt.h kernel/wdm600.h qa/wdm600_host/ntddk.h qa/wdm600_host/kitcache.h | build
 	$(VMM2_HOST_CC) -D_NTDDK_ -include qa/wdm600_host/ntddk.h -include qa/wdm600_host/kitcache.h -Iqa/wdm600_host -c $< -o $@
-$(VMM2_TESTS): kernel/wdm600.h
+MSVC_IMAGES += build/WKGIDLE.SYS build/WKGTYPE.SYS build/WKGRAISE.SYS build/WKGRIRQL.SYS build/WKGRDPC.SYS build/WKGPROF.SYS build/WKGPCTL.SYS build/WKGVIEW.SYS
+CHECK_SELFTESTS += qa/vmm_power_alter.py qa/vmm_view_alter.py qa/vmm_profile_alter.py qa/vmm_native_alter.py
+$(VMM2_TESTS): kernel/wdm600.h kernel/wdmsvc.h
 build/vmm_irq_test: kernel/wdm600irq.h
-build/vmm_pnplife_test: kernel/wdm600.h host/h600pure.h
+build/vmm_pnplife_test: kernel/wdm600.h host/h600pure.h kernel/wdmnotify.h include/wkaudpol.h kernel/wdmcpu.h
 CHECK_TESTS += build/vmm_range_test
 build/vmm_range_test: qa/vmm_range_test.c kernel/vxd_range.c kernel/vxd_host.h qa/vmm_hio_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_hio_host $(filter %.c,$^) -o $@
+CHECK_TESTS += build/vmm_fpu_test build/vmm_timeres_test build/wkfpuse_test
+CHECK_SELFTESTS += qa/vxd_fpgate_test.py qa/vmm_fpu_alter.py
+# Floating-point pairs and the timer hold of record 0184.
+build/vmm_fpu_test: qa/vmm_fpu_test.c kernel/vxd_fpu.c kernel/vxd_fpu.h kernel/vxd_host.h kernel/wdmcpu.h kernel/vxd_plat31.h kernel/vxd_vmm.h qa/vmm_hio_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_hio_host qa/vmm_fpu_test.c -o $@
+build/wkfpuse_test: qa/wkfpuse_test.c qa/wkfpuse.h qa/wkfpdos.asm | build
+	$(CC) -std=gnu99 -Wall -Wextra -Werror -O2 -mfpmath=387 $< -o $@
+build/vmm_timeres_test: qa/vmm_timeres_test.c kernel/vxd_timeres.c kernel/vxd_host.h qa/vmm_hio_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_hio_host qa/vmm_timeres_test.c -o $@
 CHECK_TESTS += build/vmm_approx_test
 build/vmm_approx_test: qa/vmm_approx_test.c kernel/vxd_lookup.c kernel/vxd_approx.c kernel/vxd_uuid.c kernel/wdmcpu.c kernel/wdmrtl.c kernel/wkcharint.h kernel/wdmsd.c host/hmathc.c kernel/wdmrtl.h kernel/wdmcpu.h kernel/vxd_host.h kernel/wkcc.h qa/vmm_hio_host/ntddk.h kernel/vxd_plat31.h | build
 	$(VMM2_HOST_CC) -pthread -Iqa/vmm_hio_host $(filter %.c,$^) -o $@

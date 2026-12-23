@@ -13,6 +13,7 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
 extern _WkSehSelector, _WkSehBlock
+%include "kernel/vxd_fpgate.inc"
 
 ; An entry of the VMM's into WINWDM: a chain of its own, from the end, its
 ; base the ESP the entry came with; WINWDM's selector in FS.
@@ -91,6 +92,7 @@ extern _WkSehSelector, _WkSehBlock
 ; services whose arguments are in registers (none on the stack).
 %macro VMMINT 1
     SEH_OUT
+    FPGATE %1
     int 20h
     dd %1
     SEH_LEAVE
@@ -110,6 +112,7 @@ global %1
     push dword [ebp + 4 + 4*i]
     %assign i i-1
     %endrep
+    FPGATE %2
     int 20h
     dd %2
     lea esp, [esp + 4*%3]

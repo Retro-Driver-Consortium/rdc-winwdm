@@ -83,7 +83,21 @@ int WK_CDECL WkIrqDispatchByHandle(unsigned long handle)
 static volatile BOOLEAN stopped;
 VOID WkIrqStop(VOID) { stopped = TRUE; }
 
+/* Record 0184, section 5.3: not 0 while WINWDM runs at interrupt time. */
+volatile ULONG WkVxdInterruptDepth = 0;
+
+static int dispatchLine(unsigned long reference);
+
 int WK_CDECL WkIrqDispatch(unsigned long reference)
+{
+    int result;
+    ++WkVxdInterruptDepth;
+    result = dispatchLine(reference);
+    --WkVxdInterruptDepth;
+    return result;
+}
+
+static int dispatchLine(unsigned long reference)
 {
     WK_IRQ *line = (WK_IRQ *)reference;
     WK_INTERRUPT *i;

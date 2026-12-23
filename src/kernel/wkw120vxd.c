@@ -913,7 +913,7 @@ static struct {
     void *Addresses[WKW120_KMDF_MAX_NAMES], *WdfAddresses[WK_WDF_EXPORTS];
     volatile long Busy, Ready, LoaderStarted;
     void *volatile LoaderOwner;
-    int LoaderAttempted, FrameworkStarted, Own;
+    int LoaderAttempted, FrameworkStarted;
     long LoaderStatus;
     volatile long ModuleCount, ExitLogged;
     int ColdSelected;
@@ -975,7 +975,7 @@ void wkKmdfRecordModule(int framework, const char *path, const void *entry,
 typedef char WK_KMDF_BRIDGE_X86_LAYOUT[
     (sizeof(WKW120_KMDF_API) == 24 && offsetof(WKW120_KMDF_API, Yield) == 20 &&
      sizeof(WKW120_KMDF_BRIDGE) == 36 && offsetof(WKW120_KMDF_BRIDGE, QueryValueTrace) == 32 &&
-     sizeof(WKW120_KMDF_LOADER) == 28 && offsetof(WKW120_KMDF_LOADER, ColdContext) == 24) ? 1 : -1];
+     sizeof(WKW120_KMDF_LOADER) == 24 && offsetof(WKW120_KMDF_LOADER, ColdContext) == 20) ? 1 : -1];
 #endif
 
 static unsigned wkKmdfFold(unsigned c)
@@ -992,64 +992,29 @@ static int wkKmdfPathEqual(const char *a, const char *b)
     return *a == *b;
 }
 
-/* The own folder is already checked and includes a trailing separator. */
-static int wkKmdfPrepare(const WKW120_KMDF_LOADER *platform, const char *folder,
-    WKW120_LOG_PATH logPath, int own, int coldSelected)
+/* The own route is the only one (record 0180, section 3.2). The active
+ * build's folder is already checked and includes a trailing separator. */
+int WK_CDECL WkW120KmdfPrepareOwn(const WKW120_KMDF_LOADER *platform, const char *folder,
+    WKW120_LOG_PATH logPath, int coldSelected)
 {
     char *p;
+    if (!platform->LoadOwn) return 0;
     if (wkKmdf.Loader || wkKmdf.Framework || wkKmdf.KernelTable || wkKmdf.WdfTable) return 0;
     wkKmdf.LoaderAttempted = 0;
     WK_STORE(&wkKmdf.LoaderStarted, 0);
     wkKmdf.FrameworkStarted = 0;
-    wkKmdf.Own = own;
     wkKmdf.ColdSelected = coldSelected;
     p = wkKmdf.LoaderPath;
     wkText(&p, folder);
-    if (!own) *p++ = '\\';
     wkText(&p, "wdfldr.sys");
     *p = 0;
     p = wkKmdf.FrameworkPath;
     wkText(&p, folder);
-    if (!own) *p++ = '\\';
     wkText(&p, "wdf01000.sys");
     *p = 0;
     wkKmdf.LogPath = logPath;
     wkKmdf.Platform = platform;
     return 1;
-}
-
-int WK_CDECL WkW120KmdfPrepareOwn(const WKW120_KMDF_LOADER *platform, const char *folder,
-    WKW120_LOG_PATH logPath, int coldSelected)
-{
-    return platform->LoadOwn && wkKmdfPrepare(platform, folder, logPath, 1, coldSelected);
-}
-
-int WK_CDECL WkW120KmdfPrepareWithLogPath(const WKW120_KMDF_LOADER *platform, const char *folder,
-    const char *kit, WKW120_LOG_PATH logPath)
-{
-    unsigned length = 0;
-    char expected[WKW120_KMDF_PATH];
-    unsigned n;
-    char *p;
-    while (length < WKW120_KMDF_PATH - sizeof("\\wdf01000.sys") && folder[length]) ++length;
-    if (folder[length] || length < 8 ||
-        wkKmdfFold((unsigned char)folder[0]) < 'a' ||
-        wkKmdfFold((unsigned char)folder[0]) > 'z' || folder[1] != ':' || folder[2] != '\\' ||
-        !wkKmdfPathEqual(folder + length - 6, "\\WKWDF")) return 0;
-    for (n = 0; n < length && kit[n]; ++n) expected[n] = kit[n];
-    if (!n || kit[n] || n > length - 5) return 0;
-    p = expected + n;
-    if (p[-1] != '\\') *p++ = '\\';
-    wkText(&p, "WKWDF");
-    *p = 0;
-    if (!wkKmdfPathEqual(expected, folder)) return 0;
-    return wkKmdfPrepare(platform, folder, logPath, 0, 0);
-}
-
-int WK_CDECL WkW120KmdfPrepare(const WKW120_KMDF_LOADER *platform, const char *folder,
-    const char *kit)
-{
-    return WkW120KmdfPrepareWithLogPath(platform, folder, kit, 0);
 }
 
 static void wkKmdfLogPath(const char *prefix, const char *path, const char *ringPath, long value)
@@ -1421,29 +1386,26 @@ static void wkKmdfOpenCallWindow(unsigned long *table)
 static long wkKmdfMap(int framework, const char *path, WKW120_KMDF_IMAGE *image, unsigned long *module,
     void **entry)
 {
-    const WKW120_LOADER *loader = wkKmdf.Platform->Loader;
     unsigned long callTable = 0;
     long rc;
     /* A table left from an earlier load still gives the framework the
      * form; a second is not registered, so that one handle is kept. */
     if (framework && !wkKmdfCallLeft) wkKmdfOpenCallWindow(&callTable);
     wkKmdfLogPath("WKW120: KMDF PELDR load start ", path, 0, WKW120_NO_NUM);
-    rc = wkKmdf.Own ? wkKmdf.Platform->LoadOwn(framework, path, module) :
-                      loader->Load(loader->Ctx, path, module);
+    rc = wkKmdf.Platform->LoadOwn(framework, path, module);
     wkKmdfLogPath("WKW120: KMDF PELDR load returned ", path, 0, rc);
     /* A table that cannot be removed stays until a later try: it is logged,
      * and meanwhile its form passes every other request on unchanged. */
     if (!wkKmdfRemove(&callTable)) wkKmdfCallLeft = callTable;
-    if (rc && wkKmdf.Own) return rc;
-    if (rc || !*module)
-        return rc == -3L ? WKW120_KMDF_NOT_FOUND : WKW120_KMDF_BAD_IMAGE;
+    if (rc) return rc;
+    if (!*module) return WKW120_KMDF_BAD_IMAGE;
     wkKmdfLogPath("WKW120: KMDF entry lookup start ", path, 0, WKW120_NO_NUM);
     *entry = wkKmdf.Platform->Entry(*module);
     wkKmdfLogPath("WKW120: KMDF entry lookup returned ", path, 0,
                *entry ? 0 : WKW120_KMDF_BAD_IMAGE);
     if (!*entry) return WKW120_KMDF_BAD_IMAGE;
-    /* PELDR discards the headers. Validate the range using the registry
-     * values WKWDFX recorded from this file's optional header. */
+    /* PELDR discards the headers. Validate the range using the active
+     * build's recorded header values and the layout read from its file. */
     wkKmdfLogPath("WKW120: KMDF image check start ", path, 0, WKW120_NO_NUM);
     rc = wkKmdf.Platform->ValidateImage(framework, path, *entry, image);
     wkKmdfLogPath("WKW120: KMDF image check returned ", path, 0, rc);
@@ -1546,7 +1508,7 @@ static long wkKmdfEnsureLoader(unsigned index, int *refused)
         } else {
             (void)WK_XCHG_PTR(&wkKmdf.LoaderOwner, api->CurrentThread());
             rc = 0;
-            if (wkKmdf.Own) {
+            {
                 const char *missing = 0;
                 rc = wkKmdfLoadLoader(&missing);
                 if (rc) (void)wkKmdfRelease(&wkKmdf.Loader, &wkKmdf.LoaderDriver, 0);
@@ -1556,7 +1518,7 @@ static long wkKmdfEnsureLoader(unsigned index, int *refused)
                 wkLogWrite(loader, "WKW120: KMDF deferred loader start for ",
                            wkWdfNames[index], WKW120_NO_NUM);
                 rc = api->Start(wkKmdf.LoaderEntry, &wkKmdf.LoaderImage,
-                                wkKmdf.Own ? WKW120_KMDF_START_OWN : 0,
+                                WKW120_KMDF_START_OWN,
                                 &wkKmdf.LoaderDriver, wkKmdfEntryTrace);
                 wkLogWrite(loader, "WKW120: KMDF deferred loader returned", 0, rc);
                 if (rc) wkKmdfStopDriver(&wkKmdf.LoaderDriver);
@@ -1697,7 +1659,6 @@ static int wkKmdfRelease(unsigned long *module, void **driver, int index)
 
 static long WK_CDECL wkKmdfService(int unload)
 {
-    char path[WKW120_KMDF_PATH];
     WKW120_KMDF_IMAGE image;
     long rc = WKW120_KMDF_NOT_FOUND;
     if (unload == WKW120_KMDF_REJECT_SERVICE) {
@@ -1710,20 +1671,16 @@ static long WK_CDECL wkKmdfService(int unload)
     if (wkKmdfCallLeft) (void)wkKmdfRemove(&wkKmdfCallLeft);
     if (!WK_LOAD(&wkKmdf.Ready) || !WK_LOAD(&wkKmdf.LoaderStarted)) {
         rc = WKW120_KMDF_UNSUPPORTED;
-    } else if (!unload && !wkKmdf.Own && (!wkKmdf.Platform->ImagePath(path) ||
-                          !wkKmdfPathEqual(path, wkKmdf.FrameworkPath))) {
-        rc = WKW120_KMDF_NOT_FOUND;
     } else if (wkKmdf.FrameworkStarted) {
         /* The bridge cannot establish that all native references have drained. */
         rc = unload ? WKW120_KMDF_CANNOT_UNLOAD : WKW120_KMDF_ALREADY_LOADED;
     } else if (!unload && !wkKmdf.Framework) {
         const WKW120_LOADER *loader = wkKmdf.Platform->Loader;
         void *entry;
-        wkLogWrite(loader, wkKmdf.Own ? "WKW120: KMDF WkWdf01000 service start" :
-                       "WKW120: KMDF wdf01000 service start", 0, WKW120_NO_NUM);
+        wkLogWrite(loader, "WKW120: KMDF WkWdf01000 service start", 0, WKW120_NO_NUM);
         rc = wkKmdfMap(1, wkKmdf.FrameworkPath, &image, &wkKmdf.Framework, &entry);
         if (!rc) rc = wkKmdf.Api->Start(entry, &image,
-            WKW120_KMDF_START_FRAMEWORK | (wkKmdf.Own ? WKW120_KMDF_START_OWN : 0),
+            WKW120_KMDF_START_FRAMEWORK | WKW120_KMDF_START_OWN,
             &wkKmdf.FrameworkDriver, wkKmdfEntryTrace);
         wkLogWrite(loader, "WKW120: KMDF wdf01000 service start returned", 0, rc);
         if (rc) wkKmdfRelease(&wkKmdf.Framework, &wkKmdf.FrameworkDriver, 1);
@@ -1819,7 +1776,7 @@ void WK_CDECL WkW120KmdfPublish(unsigned long supplement, unsigned long level,
         WKW120_SET_REGISTERED_LEVEL);
     if (!setRegistered) goto failed;
     wkKmdf.Bridge.Service = wkKmdfService;
-    wkKmdf.Bridge.Level = level | (wkKmdf.Own ? WKW120_KMDF_OWN_OFFER : 0);
+    wkKmdf.Bridge.Level = level | WKW120_KMDF_OWN_OFFER;
     wkKmdf.Bridge.Names = wkKmdf.Names;
     wkKmdf.Bridge.Addresses = wkKmdf.Addresses;
     wkKmdf.Bridge.Api = 0;
@@ -1832,7 +1789,7 @@ void WK_CDECL WkW120KmdfPublish(unsigned long supplement, unsigned long level,
     if (!wkKmdf.Api || !wkKmdf.Api->AtPassive || !wkKmdf.Api->CurrentThread ||
         !wkKmdf.Api->Yield) goto failed;
     step = "the own KMDF bridge interface";
-    if (wkKmdf.Own && !(wkKmdf.Bridge.Level & WKW120_KMDF_OWN_ACCEPTED)) {
+    if (!(wkKmdf.Bridge.Level & WKW120_KMDF_OWN_ACCEPTED)) {
         wkKmdf.Bridge.Level = level;
         goto failed;
     }
@@ -1865,18 +1822,11 @@ void WK_CDECL WkW120KmdfPublish(unsigned long supplement, unsigned long level,
     wkLogWrite(loader, "WKW120: KMDF kernel table registration returned", 0, rc);
     if (wkKmdf.KernelTable) WK_STORE(&wkKmdf.Bridge.Count, kept);
     if (rc || !wkKmdf.KernelTable) goto failed;
-    if (!wkKmdf.Own) {
-        rc = wkKmdfLoadLoader(&name);
-        if (rc) {
-            step = name ? "the loader export " : "the loader image";
-            goto failed;
-        }
-    }
     for (i = 0; i < WK_WDF_EXPORTS; ++i)
         wkKmdf.WdfOrdinals[i] = (unsigned short)i;
-    /* The Microsoft image already has a PELDR table. Publish its thunks
-     * last (0039, section 3.6). The own loader is mapped on the first
-     * passive call, once IFSMgr can safely open the active build. */
+    /* Publish the loader's thunks last (0039, section 3.6). The own loader
+     * is mapped on the first passive call, once IFSMgr can safely open the
+     * active build. */
     name = 0;
     step = "the loader table";
     wkLogWrite(loader, "WKW120: KMDF loader table registration start", 0, WKW120_NO_NUM);
@@ -1884,11 +1834,8 @@ void WK_CDECL WkW120KmdfPublish(unsigned long supplement, unsigned long level,
         WK_WDF_EXPORTS, WK_WDF_EXPORTS, 1, wkWdfNames, wkKmdf.WdfOrdinals, wkWdfThunks);
     wkLogWrite(loader, "WKW120: KMDF loader table registration returned", 0, rc);
     if (rc || !wkKmdf.WdfTable) goto failed;
-    if (!wkKmdf.Own)
-        wkKmdfRecordModule(0, wkKmdf.LoaderPath, wkKmdf.LoaderEntry, &wkKmdf.LoaderImage);
     WK_STORE(&wkKmdf.Ready, 1);
-    wkLogWrite(loader, wkKmdf.Own ? "WKW120: own KMDF loader published; verified map deferred" :
-                   "WKW120: KMDF loader published; DriverEntry deferred", 0, WKW120_NO_NUM);
+    wkLogWrite(loader, "WKW120: own KMDF loader published; verified map deferred", 0, WKW120_NO_NUM);
     return;
 
 failed:

@@ -28,6 +28,15 @@ typedef struct WK_SEH_RECORD {
 #define WK_SEH_CONTEXT_ESP 0xc4
 #define WkSehContextEip(c) (*(unsigned int *)((unsigned char *)(c) + WK_SEH_CONTEXT_EIP))
 
+/* What of a continued context's EFLAGS is taken: the VMM backend as Windows
+ * 2000's kernel does; the driver host, which raises itself on NT 3.1 and 3.5
+ * alone, as NT 3.1's does (wkseh_disp.c, WkSehDispatchContinue). */
+#ifdef WK_HOST
+#define WK_SEH_FLAGS_MASK 0x00060fd7U
+#else
+#define WK_SEH_FLAGS_MASK 0x003e0fd7U
+#endif
+
 int WkSehDispatch(WK_SEH_RECORD *record, void *context);
 int WkSehDispatchContinue(WK_SEH_RECORD *record, void *context);
 void WkSehInvalidContext(unsigned int esp, unsigned int previous, void *context);
@@ -47,6 +56,11 @@ unsigned long __cdecl WkSehBase(void);
  * back after it whether or not it popped its arguments. */
 int __cdecl WkSehCallHandler(void *handler, void *record, void *frame, void *context, void *dispatcher);
 void __stdcall WkRtlRaiseException(WK_SEH_RECORD *record);
+#ifdef WK_HOST
+/* The same behind the driver host's checks of the level, the stack's room and
+ * the chain (WK_SEH_HOST_RAISE); without them, the status alone. */
+void __stdcall WkHostRaiseException(WK_SEH_RECORD *record);
+#endif
 void __stdcall WkRtlUnwind(void *target, void *targetIp, WK_SEH_RECORD *record, void *returnValue);
 
 /* The backend's: the end of an exception no handler took (KeBugCheckEx 1Eh

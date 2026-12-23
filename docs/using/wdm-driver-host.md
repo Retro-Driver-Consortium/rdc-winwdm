@@ -17,11 +17,13 @@ Run `HOSTCTL install`, `HOSTCTL host register`, `HOSTCTL wave install` and `HOST
 ```
 HOSTCTL install ICHAUD C:\DRIVERS\ICHAUD.SYS /inf C:\DRIVERS\WDMA_INT.INF
 HOSTCTL start
-HOSTCTL wave install
-HOSTCTL boot
 ```
 
-`install` copies the host and the driver to `System32\Drivers`, creates the demand-start `WDMHOST` service, records the driver with the PCI hardware IDs of its INF and imports the INF's `HKR` settings (the install section's `AddReg`, its `.HW` section and the `AddReg` of every `AddInterface` line, preferring `.NTX86` and `.NT` sections). The host copies them to the device's driver and hardware keys and to its interfaces when it starts the device, so `IoOpenDeviceRegistryKey`, `PcNewRegistryKey` and interface names such as `FriendlyName` see the INF values. `/quirks N` sets the per-driver `PortQuirks` value (1 logs port writes, 2 writes bytes and words as read-modify-write DWORDs for QEMU's ES1370, 4 logs reads). `boot` changes the service to system start (`boot auto`: started by the Service Control Manager). `list` shows the registered interfaces, `play` and `record` render a test tone through or capture from the first PCM pin of the `Wave` filter, `kstest` exercises the KS clock, events, allocator and cancellation, and `log` prints the host's diagnostic log.
+With an INF of the class `Media`, `install` also connects the driver to Windows programs: it does what `HOSTCTL wave install` and `HOSTCTL midi install` do, described below. `/nowinmm` leaves that out. On NT 3.1, which has one entry for wave and one for MIDI, it replaces only Windows' own `mmdrv.dll`, and only while that has no device, out or in. It leaves any other driver's entry as it is, and for wave prints the command that replaces it. `HOSTCTL remove` of the last such driver takes back what `install` registered and puts `mmdrv.dll` back, unless the entry has been changed since; what you registered yourself stays. Removing RDC WinWDM does the same. A sound driver installed with an earlier kit is not recognized by an upgrade: run `HOSTCTL install` for it again.
+
+`install` exits 0 when all is done, 3 when the driver is installed but not connected to Windows programs, and 1 or 2 when the installation failed.
+
+`install` copies the host and the driver to `System32\Drivers`, creates the `WDMHOST` service, which starts with Windows (`HOSTCTL early off` makes it start on demand), records the driver with the PCI hardware IDs of its INF and imports the INF's `HKR` settings (the install section's `AddReg`, its `.HW` section and the `AddReg` of every `AddInterface` line, preferring `.NTX86` and `.NT` sections). The host copies them to the device's driver and hardware keys and to its interfaces when it starts the device, so `IoOpenDeviceRegistryKey`, `PcNewRegistryKey` and interface names such as `FriendlyName` see the INF values. `/quirks N` sets the per-driver `PortQuirks` value (1 logs port writes, 2 writes bytes and words as read-modify-write DWORDs for QEMU's ES1370, 4 logs reads). On NT 3.1 to 4.0 `install` then turns early start on (`HOSTCTL early auto`), unless you turned it off with `HOSTCTL early off` or it cannot be set, which `install` says, so that a hosted keyboard, mouse or touch screen is there when Windows looks for one; `boot` is not needed then. `boot` changes the service to system start (`boot auto`: started by the Service Control Manager); while early start is on, run `HOSTCTL early off` first. `list` shows the registered interfaces, `play` and `record` render a test tone through or capture from the first PCM pin of the `Wave` filter (`play` leaves every volume as it is; with `/unmute` as its last word it takes off the mutes of the device, which stay off), `kstest` exercises the KS clock, events, allocator and cancellation, and `log` prints the host's diagnostic log.
 
 `install` also copies the data files the INF's install sections send to `System32\Drivers` (the sections named by `CopyFiles`, whose directory is 12 with no subdirectory) from the INF's folder, when their names end in `.txt`, `.bin`, `.dat`, `.ini`, `.cfg`, `.fw` or `.hex`. The copy lists named by `CopyFiles` count, and so does the `@file` form, which goes to the INF's `DefaultDestDir`. A file already there with the same content is left; a different one is left and named; a file missing beside the INF, one the INF sends to another directory and one whose name is not a plain file name (a device name such as `COM1`, a wildcard, a path) are named and the install goes on, for you to place by hand; a copy that fails stops the install before the driver's key is written (the host and the driver file stay placed, and a second run leaves identical files alone). The files are looked for in the INF's own folder, not in a subfolder its `SourceDisksFiles` names, and the copy lists of an `Include` or `Needs` line are not followed. On Windows NT 3.1 a FAT system volume takes only 8.3 names; a data file with a long name is named and not copied. Drivers, libraries and catalogs are never copied this way. `HOSTCTL remove` leaves the files in place, as it leaves the driver's own file: delete them by hand once no installed driver uses them.
 
@@ -43,7 +45,7 @@ sections. WINWDM Info shows **Drivers -> WDM driver host** on NT 3.1 to
 
 Use system start (`Start=1`, set by `HOSTCTL boot`) for drivers stored on disk. If the hosted image path is unavailable and the boot image provider is absent, WDMHOST logs `host: WDMHOST boot start needs a boot image provider when the hosted image path is unavailable. Use Start=1 or supply a provider. Later load requests are honoured.` once. The affected driver is left unloaded and its controllers remain available to native drivers. A kernel driver can retry the load as described in [the boot provider documentation](wdmhost-keys.md#the-systems-start).
 
-`host register` installs the host alone, without a hosted driver: it makes the demand-start `WDMHOST` service or finds one of the name already there, and copies `WDMHOST.SYS` into `System32\Drivers` only when it made it, exiting 0 when it made the service, 1 when a service of the name is already there and is left, image and all, as found, and 2 when the copy or the manager failed or, on Windows 2000 and later, when it is refused. `host unregister` stops the host if it can, deletes the service and deletes `System32\Drivers\WDMHOST.SYS` (at the next reboot when it is in use), and refuses with a nonzero exit when the service or the image cannot be removed. The Explorer installer runs the two, marking in its Add/Remove Programs entry a service it made, so that only that service is removed with the kit.
+`host register` installs the host alone, without a hosted driver: it makes the demand-start `WDMHOST` service or finds one of the name already there, and copies `WDMHOST.SYS` into `System32\Drivers` only when it made it, exiting 0 when it made the service, 1 when a service of the name is already there and is left, image and all, as found, and 2 when the copy or the manager failed or, on Windows 2000 and later, when it is refused. `host unregister` takes back the sound entries that `HOSTCTL install` made by itself, stops the host if it can, deletes the service and deletes `System32\Drivers\WDMHOST.SYS` (at the next reboot when it is in use), and refuses with a nonzero exit when those entries cannot be put back (nothing is deleted then) or the service or the image cannot be removed. The Explorer installer runs the two, marking in its Add/Remove Programs entry a service it made, so that only that service is removed with the kit.
 
 ### WinMM programs: WDMWAVE.DLL
 
@@ -66,58 +68,98 @@ The host runs a driver that imports `wdfldr.sys` (design record 0086) with Micro
 
 A Microsoft KMDF registration recorded by Setup on NT 4.0 or owned by HOSTCTL is shown by `HOSTCTL kmdf status` as `Configured route: microsoft`.
 
-On Windows NT 4.0, `nt3-4\nt4\SETUP.EXE` also offers the KMDF framework (design record 0100) as "KMDF framework (optional)" on the components page, unticked by default. Once the kit carries its own framework (design record 0101) that framework becomes the default route, the component is ticked by default and a silent Setup with no route given takes it; until then only Microsoft's route exists and `/KMDF=own` is refused. To use Microsoft's framework files, tick the component (and, where the route page is offered, choose "Microsoft's framework files (KMDF 1.9)"), read and accept Microsoft's licence terms on the page that follows, and Setup lays the two files from the KMDF 1.9 coinstaller it carries (unmodified, Microsoft's file and not under the GNU General Public License), registers them and removes them again when you untick the component or uninstall. A silent Setup needs `/KMDF=1.9 /ACCEPTMSLICENSE` for that route, which accepts the same terms; `/KMDF=none` installs no framework. `/KMDF=1.11 /KMDFDIR=folder` installs a finished KMDF 1.11 pair that you supply from a Windows 7 or later system (Setup does not carry 1.11), and `/REMOVE-KMDF` removes the framework on a maintenance run. When a file Setup placed is in use, the removal keeps it and says so: close the program that uses it and run the removal or Uninstall again (nothing is left to a restart). Setup warns, and installs, when the kit is on a drive without file permissions (FAT) or when users who are not administrators can change the kit folder or a folder above it, since maintenance and uninstall run the kit's programs with administrator rights; letting only administrators change those folders, on an NTFS drive, removes the warning.
+On Windows NT 4.0, `nt3-4\nt4\SETUP.EXE` also offers the KMDF framework (design record 0100) as **KMDF framework (optional)** on **Reported levels**, unticked on a new installation. Tick it for drivers built on KMDF. The kit's own framework (design record 0101) is the route Setup proposes then, and `/KMDF=own` installs it in a silent run. To use Microsoft's framework files, tick the component (and, where the route page is offered, choose "Microsoft's framework files (KMDF 1.9)"), read and accept Microsoft's licence terms on the page that follows, and Setup lays the two files from the KMDF 1.9 coinstaller it carries (unmodified, Microsoft's file and not under the GNU General Public License), registers them and removes them again when you untick the component or uninstall. A silent Setup needs `/KMDF=1.9 /ACCEPTMSLICENSE` for that route, which accepts the same terms; `/KMDF=none` installs no framework. `/KMDF=1.11 /KMDFDIR=folder` installs a finished KMDF 1.11 pair that you supply from a Windows 7 or later system (Setup does not carry 1.11), and `/REMOVE-KMDF` removes the framework on a maintenance run. When a file Setup placed is in use, the removal keeps it and says so: close the program that uses it and run the removal or Uninstall again (nothing is left to a restart). Setup warns, and installs, when the kit is on a drive without file permissions (FAT) or when users who are not administrators can change the kit folder or a folder above it, since maintenance and uninstall run the kit's programs with administrator rights; letting only administrators change those folders, on an NTFS drive, removes the warning.
+
+On Windows 95, `95\SETUP.EXE` offers the same component, unticked on a new installation, and lays the kit's own pair itself (design record 0123, section 5): its two images under `KMDF\<build>` in the kit folder, each checked against its size and SHA-256, the build's four values under `HKLM\System\CurrentControlSet\Control\WkWdf\Builds\<build>`, then `ActiveBuild`, then `Route` = `own`. It carries no Microsoft file there. `Route` is written last; an upgrade publishes the new build before it retires the old one, whose files Setup asks Windows to delete when it next starts (Setup refuses that build until then), and a change that fails puts the earlier selection back. An earlier kit's `Route` = `microsoft`, which `WINWDM.386` takes as no KMDF, becomes `own`, or goes when KMDF is left out. `HOSTCTL kmdf route` changes nothing on Windows 95, 98 and Me: the kit's one route there is Setup's. `WINWDM.386` reads `Route` once when Windows starts: the change applies from the next start, Setup's log names the configured route and build, and WINWDM's log names the route it took. Unticking the component, `/REMOVE-KMDF` or Uninstall removes what Setup placed, `Route` with it; Setup asks Windows to delete the framework's files when it next starts, and a later run of Setup finishes what stays.
 
 On Windows 2000, XP and Server 2003 a vendor package's own installer lays the files for KMDF 1.9. `HOSTCTL kmdf extract SOURCE [DESTDIR] [/FORCE]` lays the two files for you from the KMDF 1.9 coinstaller (`WdfCoInstaller01009.dll`, any copy you hold) or from a folder that already holds `wdfldr.sys` and `wdf01000.sys`; DESTDIR is `System32\Drivers` unless you name another, a file that is there and differs is kept unless you add `/FORCE`, and `HOSTCTL kmdf register 1` follows. If an earlier run of `HOSTCTL kmdf extract` or of WKWDFX was stopped and its record (`KmdfPending`) could not be finished, `kmdf extract` names the file that blocks it and refuses until that file holds the bytes named or is deleted by hand; `WKWDFX remove` checks the files first, keeps a framework file it laid that was changed afterwards (and says so), and refuses, naming the file and writing nothing, when an original it replaced was changed. Limit of KMDF 1.11: its coinstaller (`WdfCoInstaller01011.dll`) carries the two files only as MSDelta patches inside a Windows 7 servicing cabinet (`Windows6.1-KB2685811-x86.cab`), which HOSTCTL does not apply. Given that coinstaller, `HOSTCTL kmdf extract` writes the servicing cabinet out, lays no framework file and ends with return code 3. Expanding that cabinet gives only the patches, and HOSTCTL does not apply them. Give HOSTCTL a folder that holds the two finished files, taken from a Windows 7 or later system. Two limits, stated plainly (maintainers: "Document both"): the coinstaller form uses the system's `cabinet.dll`, which Windows NT 3.1, 3.50, 3.51 and 4.0 do not have, so on those systems HOSTCTL and WKWDFX read the cabinet with their own reader (design record 0100, section 4); and the finished KMDF 1.11 files `wdfldr.sys` and `wdf01000.sys` come from a Windows 7 or later machine, not from the coinstaller. To `wdfldr.sys` alone the host reports Windows 2000 (major 5, minor 0) as the system version, because the loader refuses to start below it; every other driver sees the real version (maintainers: "Report 5.0 to wdfldr only"). The host answers the framework's run-time name lookups only at approximate WDM 6.00 (`HOSTCTL wdm120 600`, effective at the next start of the host); at the default level every lookup answers nothing, which is the case KMDF 1.9 handles on Windows 2000.
 
 #### Installing the own KMDF pair on NT 3.x
 
-On Windows NT 3.1, 3.50 and 3.51, use the kit's console helper
-`nt3-4\kmdf\WKWDFX.EXE` to install the own pair.
+On Windows NT 3.1, 3.50 and 3.51, the Program Manager wizard
+(`nt3-4\SETUP.EXE`) installs the kit's own framework: tick **KMDF
+framework (optional)** on **Reported levels** (see [Selecting the
+KMDF framework](install.md#selecting-the-kmdf-framework) for the switches
+and for when the box is unavailable). The own route runs on any number of
+processors, and the kit may be on any local volume that Setup can open and flush, FAT on NT 3.1 included: every
+name it uses is an 8.3 name. On NT 3.1 and 3.50 with more than one
+processor, WDMHOST checks at each start that it can reach every processor
+and refuses the own route when it cannot.
 
-1. Log on as an administrator. Put the kit on a local drive or use it from
-   its media. Replace `<kit-root>` in the commands below with the full path to the unpacked kit.
-2. If the destination folder is missing, run `md %SystemRoot%\WINWDM`.
-3. Run this command from a command prompt.
-
-   ```
-   <kit-root>\nt3-4\kmdf\WKWDFX.EXE /SETUP install <kit-root>\nt3-4\kmdf %SystemRoot%\WINWDM /SOURCE=own
-   ```
-
-   Use the full path to the folder holding `WKWDFX.EXE`, `OWN.MET`,
-   `WDFLDR.SYS` and `WDF01000.SYS` for `SOURCE`. WKWDFX compares that
-   path to its own folder, ignoring letter case. Use the same spelling
-   apart from case and omit the trailing backslash. The source is `<kit-root>\nt3-4\kmdf`.
-   Quote paths that contain spaces.
-   On success the helper prints `Published own KMDF build ...`.
-4. If WDMHOST is absent, follow the `HOSTCTL host register` instructions
-   above to install it from the kit's `nt3-4\host\` folder. The Program Manager wizard stages
+1. Install the kit with the wizard, the KMDF box ticked.
+2. If WDMHOST is absent, follow the `HOSTCTL host register` instructions
+   above to install it from the kit's `nt3-4\host\` folder. The wizard stages
    its settings for HOSTCTL to apply when it registers the host.
-   Restart Windows so the host can capture the route on its next start.
-5. Run `HOSTCTL kmdf status`. The own selection shows
-   `Configured route: own`.
-6. Follow the `HOSTCTL install` and `HOSTCTL start` steps above for
+3. Restart Windows so the host captures the route at its next start.
+4. Run `HOSTCTL kmdf status`. The own selection shows
+   `Configured route: own`, and `Host state: own` says the host took it.
+5. Follow the `HOSTCTL install` and `HOSTCTL start` steps above for
    your KMDF driver's SYS and INF files.
 
-Steps 1 to 6 were read on NT 3.1, 3.50 and 3.51 with a WKWDFX built
-locally from the same source, not the kit's copy.
+`HOSTCTL kmdf status` prints, on NT 3.1 to 4.0, a `Host state` line with
+the host's decision for the running boot: `own`, `microsoft`, `off`
+(NT 4.0 only), `refused processors` (the host could not read the
+processor mask, or, on NT 3.1 or 3.50 with more than one processor, a
+check of its per-processor threads failed; its log names the check),
+`refused region`
+(NT 3.1 without a kernel capability the own loader's mutex needs), `refused
+0x<status>` (the route could not be captured) or `failed 0x<status>`
+(the own framework failed to load later). "Host state: unknown (the host
+did not publish its state this boot)" means the host has written no
+decision since Windows started.
 
-`HOSTCTL kmdf route` does not run on NT 3.x. If Microsoft's framework
-was already selected, WKWDFX keeps that selection.
+`HOSTCTL kmdf route own` and `HOSTCTL kmdf route microsoft` run on NT
+3.1, 3.50 and 3.51 as on NT 4.0 and apply from the next Windows start.
+The switch to Microsoft's route needs Microsoft's pair registered with
+`HOSTCTL kmdf register 1` and the host at WDM 6.00 (`HOSTCTL wdm120
+600`). The switch to the own route is refused when the host state is
+`refused processors`.
+When the host refused this boot's route, a working selection can still be
+switched while WDMHOST is stopped. A broken selection (an own route whose
+build is missing, say) is repaired with `HOSTCTL kmdf route microsoft`,
+which then needs neither Microsoft's pair nor WDM 6.00: it says "KMDF
+route set to microsoft for the next Windows start. The RDC framework is no
+longer selected: KMDF clients bind no framework until one is installed."
+If HOSTCTL says "Restart Windows with WDMHOST registered, then retry.", do
+that and run the command again.
 
-To remove the own pair, run this command as an administrator, then
-restart Windows.
+To remove the own pair, clear the box in a maintenance run of the wizard,
+or run Uninstall. If the running Windows still uses the own build, Setup
+clears its selection for the next start, leaves the files in place and
+asks for a restart; restart Windows and run Setup or Uninstall again to
+finish.
+
+Without the wizard, the kit's console helper `nt3-4\kmdf\WKWDFX.EXE`
+installs and removes the own pair by hand. Run it as an administrator,
+with `<kit-root>` the full path to the unpacked kit and the destination
+folder created first (`md %SystemRoot%\WINWDM`):
 
 ```
+<kit-root>\nt3-4\kmdf\WKWDFX.EXE /SETUP install <kit-root>\nt3-4\kmdf %SystemRoot%\WINWDM /SOURCE=own
 <kit-root>\nt3-4\kmdf\WKWDFX.EXE /SETUP remove /SOURCE=own /DEST=%SystemRoot%\WINWDM
+<kit-root>\nt3-4\kmdf\WKWDFX.EXE /SETUP status /SOURCE=own /DEST=%SystemRoot%\WINWDM
 ```
 
-If the running boot still references the own build, WKWDFX clears its
-selection for the next boot and leaves the files in place. Restart
-Windows and run the removal command again to finish. On NT 3.1, 3.50 and
-3.51, the first removal run cleared the selection, asked for a restart
-and left the files in place. The run after the restart, which removes
-the files, has not yet been read.
+Give `SOURCE` as the full path of the folder holding `WKWDFX.EXE`,
+`OWN.MET`, `WDFLDR.SYS` and `WDF01000.SYS`, spelled as the helper's own
+folder (letter case aside) and without a trailing backslash; quote paths
+that contain spaces. On success the install prints `Published own KMDF
+build ...`. If Microsoft's framework was already selected, WKWDFX keeps
+that selection. `status` reads and changes nothing. Its exit code is 0
+for an installation in place and checked, 16 for none, 17 for an
+unfinished install, 20 and 22 for an unfinished upgrade before and after
+its commit point, 21 for an unfinished removal, 5 for an installation of
+another owner or kit folder, 18 for one that fails its checks and 25 for an
+installation whose pending KMDF route is malformed (repair it with
+`HOSTCTL kmdf route own` or `HOSTCTL kmdf route microsoft`); run
+`install` or `remove` again to finish an unfinished one. `remove` ends
+with 6 when the running Windows still uses the own build (restart and run
+it again) and with 23 when WDMHOST runs without a KMDF snapshot (nothing
+was changed; restart and retry). `install` ends with 26 when WDMHOST
+refused the framework on this computer's processors at this start (nothing
+was changed; its log names the check). WKWDFX lists every command and exit
+code when its arguments match none of them. The wizard takes over a pair installed this way in
+its kit folder.
 
 ### Hosted PCI USB controllers
 
@@ -136,6 +178,29 @@ Version 2 adds the disk count to the H record and uses D records for
 disks. With version 1 WDMHOST, HOSTCTL prints the original controller
 and port records. See [design record 0056](../design/0056-host-controller-inventory.md)
 for the public device control, field layout and association limits.
+
+### The registry key of a device: HOSTCTL nodekey
+
+`HOSTCTL nodekey N` prints the registry key of node N of `HOSTCTL tree`: its
+state, what it is, its driver's service, its device and instance IDs and
+`Devices\<key>`, the key under `Services\WDMHOST` that a hosted driver opens
+with `IoOpenDeviceRegistryKey`. `HOSTCTL nodekey` with no number prints every
+node. A node that has been removed is shown as gone, without a key, and a
+device plugged in again has a new number. Exit code 0 is success, 1 is a
+number that is not in the tree or a failed request, and 2 is a host that does
+not give keys.
+
+`HOSTCTL nodekey /machine` emits one tab-separated ASCII record for each node:
+`K`, the node, the next node, the parent node, the result (0 live, 1 no key
+yet, 2 gone, 3 absent), the state (as in `HOSTCTL controllers /machine`), the
+kind (1 PCI function, 2 USB device, 3 USB function, 4 child of a hosted
+driver), the flags (1 the host keeps values marked no-clobber, 2 the key lasts
+for this attachment only), then the key, the device ID, the instance ID and
+the service. 4294967295 stands for no node. In the four texts, `%` and four
+hexadecimal digits stand for a space, a hyphen, a percent sign and every
+character that is not printable ASCII, and `-` alone for an empty text.
+A program gets the same from `\\.\WDMHOST` with the request of
+`src/include/wkhostkey.h`.
 
 ### USB drivers through WINUSB
 
@@ -185,6 +250,7 @@ Run these from a Command Prompt in the folder that holds `HOSTCTL.EXE` (`tools\`
 | Command | What it shows | Works on |
 | --- | --- | --- |
 | `HOSTCTL tree` | The host's device tree, one line per device, each with a node number. | NT 3.1 to 4.0 with WDMHOST running |
+| `HOSTCTL nodekey [N]` | The registry key of node N, or of every node. `HOSTCTL nodekey /machine` gives tab-separated records for a script. | NT 3.1 to 4.0 with WDMHOST running |
 | `HOSTCTL controllers` | The PCI USB controllers the host knows. `HOSTCTL controllers /machine` gives tab-separated records for a script. | NT 3.1 to 4.0 |
 | `HOSTCTL list` | The device interfaces of the hosted drivers: path, class, reference string and target, and `(disabled)` where one is off. | NT 3.1 to 4.0 |
 | `HOSTCTL level` | The WDM level each driver and library is told, and why. | NT 3.1 to 4.0 |

@@ -1053,6 +1053,21 @@ static __inline const unsigned short *WhKmdfLiteralPath(const unsigned short *pa
     return path;
 }
 
+/* Whether the replay of an INF value leaves the target's alone (design record
+ * 0188, section 3.3), from the statuses of asking for its marker and for the
+ * target's value. Only a name known to be missing (0xC0000034,
+ * STATUS_OBJECT_NAME_NOT_FOUND) counts as missing, so that a reading that
+ * failed never overwrites a setting. */
+static __inline int WhAddRegMissing(int status)
+{
+    return (unsigned)status == 0xC0000034U;
+}
+
+static __inline int WhAddRegKeep(int marker, int target)
+{
+    return !WhAddRegMissing(marker) && !WhAddRegMissing(target);
+}
+
 /* Whether an image file is read on a new thread: when less kernel stack is
  * left here than the margin the read needs (hload.c, readImageFile). */
 static __inline int WhReadOnNewThread(unsigned long left, unsigned long margin)

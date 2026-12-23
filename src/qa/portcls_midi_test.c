@@ -28,7 +28,9 @@ typedef struct {
     IRP *Irp;
     Header *Header;
     unsigned Offset, Done, Length, Mappings;
+    int Kept;                   /* never set here: a mixer's own packet */
 } PC_PACKET;
+typedef struct { PC_PACKET Packet; int Played; } PC_KEPT;
 typedef struct { unsigned Kind; } Port;
 typedef struct {
     Port *Port;

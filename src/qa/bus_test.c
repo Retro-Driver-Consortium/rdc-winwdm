@@ -8,6 +8,8 @@
  * One image is installed under up to two host service names; the role of each device
  * object comes from the service it was added for and the hardware ID of its PDO:
  *   wkfilt, any PDO          a pass-through filter that logs every PnP and power minor
+ *                             and, at AddDevice, writes WkBusSeen into the PDO's
+ *                             driver and hardware keys (WKKEY.INF)
  *   wkbus, PCI\...            the bus FDO: two children at START, more and fewer through
  *                             the control device \\.\WKBUSCTL (IOCTL 0x222004 add child n,
  *                             0x222008 remove child n, 0x22200C status text,
@@ -87,6 +89,7 @@ typedef struct {
     PDEVICE_OBJECT Self, Lower, Pdo;
     PIRP SystemIrp;                        /* the shutdown S-IRP while its D-IRP runs */
     WCHAR HwId[HWID_CHARS];                /* the PDO's first hardware ID, for the log */
+    ULONG Seen;                            /* this attachment's number for WkBusSeen, even */
 } FDO_COMMON;
 
 typedef struct {
@@ -731,18 +734,40 @@ static void logProperty(PDEVICE_OBJECT pdo, DEVICE_REGISTRY_PROPERTY property, c
     ExFreePool(buf);
 }
 
-static void writeSeen(PDEVICE_OBJECT pdo, ULONG which, const char *name, ULONG n)
+/* WkBusSeen: a pair of numbers of this attachment's alone, the even one in
+   the hardware key and the next in the driver key, so that a reader of the
+   registry sees which node's key it has, which of the two handles led there
+   and that this attachment wrote it (design record 0188, section 6.4). The
+   log names the PDO as HOSTCTL tree does; nodekey_judge.py reads both. */
+static ULONG gSeen;
+
+static ULONG nextSeen(void)
 {
+    ULONG seen;
+    lock();
+    seen = gSeen += 2;
+    unlock();
+    return seen;
+}
+
+static void writeSeen(FDO_COMMON *c, const char *role, ULONG which, const char *keyName)
+{
+    ULONG n = which == PLUGPLAY_REGKEY_DRIVER ? c->Seen + 1 : c->Seen, got = 0;
     HANDLE key;
     UNICODE_STRING value;
-    NTSTATUS status = IoOpenDeviceRegistryKey(pdo, which, KEY_ALL_ACCESS, &key);
-    NTSTATUS set = STATUS_UNSUCCESSFUL;
+    WCHAR object[64];
+    NTSTATUS status, set = STATUS_UNSUCCESSFUL;
+    RtlZeroMemory(object, sizeof(object));
+    if (!NT_SUCCESS(IoGetDeviceProperty(c->Pdo, DevicePropertyPhysicalDeviceObjectName,
+                                        sizeof(object) - sizeof(WCHAR), object, &got))) object[0] = 0;
+    status = IoOpenDeviceRegistryKey(c->Pdo, which, KEY_ALL_ACCESS, &key);
     if (NT_SUCCESS(status)) {
         RtlInitUnicodeString(&value, L"WkBusSeen");
         set = ZwSetValueKey(key, &value, 0, REG_DWORD, &n, sizeof(n));
         ZwClose(key);
     }
-    DbgPrint("wkbus: func %s key: open %08x, WkBusSeen=%u %08x\n", name, (ULONG)status, n, (ULONG)set);
+    DbgPrint("wkbus: %s seen %s pdo %p object \"%S\" id \"%S\" open %08x set %08x WkBusSeen=%u\n", role, keyName,
+             c->Pdo, object, c->HwId, (ULONG)status, (ULONG)set, n);
 }
 
 /* QUERY_INTERFACE straight to the PDO, which must answer it; PnP IRPs start as
@@ -793,8 +818,8 @@ static void funcStarted(FUNC_EXT *f)
     logProperty(pdo, DevicePropertyLocationInformation, "LocationInformation", FALSE);
     logProperty(pdo, DevicePropertyPhysicalDeviceObjectName, "PhysicalDeviceObjectName", FALSE);
     logProperty(pdo, DevicePropertyDriverKeyName, "DriverKeyName", FALSE);
-    writeSeen(pdo, PLUGPLAY_REGKEY_DEVICE, "device", f->Number);
-    writeSeen(pdo, PLUGPLAY_REGKEY_DRIVER, "driver", f->Number);
+    writeSeen(&f->C, "func", PLUGPLAY_REGKEY_DEVICE, "device");
+    writeSeen(&f->C, "func", PLUGPLAY_REGKEY_DRIVER, "driver");
     if (!f->HaveLink) {
         status = IoRegisterDeviceInterface(pdo, &WkBusClassGuid, NULL, &f->Link);
         f->HaveLink = NT_SUCCESS(status);
@@ -1199,6 +1224,7 @@ static NTSTATUS attach(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo, ULONG tag, ULO
     c->Tag = tag;
     c->Self = device;
     c->Pdo = pdo;
+    c->Seen = nextSeen();
     for (i = 0; i < HWID_CHARS - 1 && id[i]; ++i) c->HwId[i] = id[i];
     c->Lower = IoAttachDeviceToDeviceStack(device, pdo);
     if (!c->Lower) {
@@ -1220,6 +1246,10 @@ static NTSTATUS attach(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo, ULONG tag, ULO
     if (tag == TAG_FUNC) ((FUNC_EXT *)c)->Number = childNumber(id);
     device->Flags &= ~DO_DEVICE_INITIALIZING;
     DbgPrint("wkbus: %s %S added %p over %p\n", roleName(tag), id, device, c->Lower);
+    if (tag == TAG_FILT) {
+        writeSeen(c, "filt", PLUGPLAY_REGKEY_DEVICE, "device");
+        writeSeen(c, "filt", PLUGPLAY_REGKEY_DRIVER, "driver");
+    }
     return STATUS_SUCCESS;
 }
 
@@ -1260,7 +1290,12 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     (void)path;
     /* one image may serve two driver objects; the lock must be set up only once */
     if (!gInit) {
+        LARGE_INTEGER now;
         KeInitializeEvent(&gLock, SynchronizationEvent, TRUE);
+        KeQuerySystemTime(&now);
+        /* Two copies of the image can load in one tick of the clock: the
+         * address keeps their numbers apart. */
+        gSeen = (now.LowPart + (ULONG)(ULONG_PTR)&gSeen) & ~1UL;
         gInit = TRUE;
     }
     DbgPrint("wkbus: DriverEntry service %wZ\n", &driver->DriverExtension->ServiceKeyName);

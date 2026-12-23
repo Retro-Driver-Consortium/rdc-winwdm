@@ -25,14 +25,15 @@ static void retirePacket(PC_PIN *pin, PC_PACKET *packet, LIST_ENTRY *done, NTSTA
         pin->MidiTimed = FALSE;
     }
     RemoveEntryList(&packet->Link);
-    if (packet->Mdl) {
+    if (packet->Mdl && !packet->Kept) {
         if (packet->Mapping) MmUnmapLockedPages(packet->Mapping, packet->Mdl);
         MmUnlockPages(packet->Mdl);
         IoFreeMdl(packet->Mdl);
     }
     if (!NT_SUCCESS(status)) info->Status = status;
+    if (packet->Kept) CONTAINING_RECORD(packet, PC_KEPT, Packet)->Played = NT_SUCCESS(status);
     if (!--info->Packets) InsertTailList(done, &packet->Irp->Tail.Overlay.ListEntry);
-    WhFree(packet);
+    if (!packet->Kept) WhFree(packet);
 }
 
 /* Caller holds pin->Lock. */

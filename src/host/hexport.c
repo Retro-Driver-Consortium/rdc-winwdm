@@ -31,6 +31,7 @@ PVOID WhApcRoutine(VOID);
 extern const WH_EXPORT WhWdm600Exports[];
 BOOLEAN WhWdm600MaySupplyExport(int requirement, const char *name);
 PVOID WhNt31ZoneRoutine(void);
+PVOID WhRaiseRoutine(VOID);
 PVOID WhNativeReleaseResourceLite(VOID);
 PVOID WhNt4SuiteRoutine(void);
 BOOLEAN WhRuntimeAvailable(VOID);
@@ -58,6 +59,7 @@ NTSTATUS NTAPI WhAssignLegacySlot(PUNICODE_STRING, PUNICODE_STRING, PDRIVER_OBJE
  * written for later systems use the result (read: rdcuxhci.sys numbered two
  * controllers alike on NT 3.51 and its second device name collided). */
 extern const WH_EXPORT WhExactInterlocked[];
+extern const WH_EXPORT WhNt3PowerOverride[];
 #define exactInterlocked WhExactInterlocked
 
 /* The HAL's PCI configuration calls, always the host's: they are the HAL's
@@ -244,6 +246,7 @@ static PVOID resolveImport(const char *module, const char *name, BOOLEAN runtime
         if (WhNtVersion < 0x0400 && (p = lookup(exactInterlocked, name))) return p;
         if (WhNtVersion < 0x0500 && listed(WhNt3Formats, name)) return lookup((const WH_EXPORT *)WkRtlExports, name);
         if ((p = nt3IrpOverride(name))) return p;
+        if (WhNtVersion < 0x0400 && (p = lookup(WhNt3PowerOverride, name))) return p;
         /* PsCreateSystemThread is an exception to the kernel's routine
          * first: on NT 3.1 to 4.0 the host answers it to clear
          * OBJ_KERNEL_HANDLE, which those kernels lack, on a copy before the
@@ -314,8 +317,16 @@ static PVOID resolveImport(const char *module, const char *name, BOOLEAN runtime
         /* Record 0090, sections 3.3 and 3.4, where the kernel has none. */
         if (!WhStrICmp(name, "KePulseEvent")) return WhXpPulseEvent();
         if (!WhStrICmp(name, "KeFlushQueuedDpcs")) return WhFlushQueuedDpcsRoutine();
+        /* One processor is every DPC's target. With several, NT 3.1 and 3.5
+         * cannot choose one, so the name stays unresolved (record 0194). */
+        if (sameImport(name, "KeSetTargetProcessorDpc")) return WhSingleTargetDpc();
         if (!WhStrICmp(name, "ZwWaitForSingleObject"))
             return WhNtVersion == 0x0310 ? WhNt31ZwWait() : NULL;
+        /* Record 0183: the host's own, where the kernel lacks the name and
+         * the host's start verified the kernel's row. */
+        if ((p = WhNpxTimerLookup(name))) return p;
+        /* NT 3.1 and 3.5: the host's own raise (hwdm.c). */
+        if (sameImport(name, "RtlRaiseException") && (p = WhRaiseRoutine())) return p;
         if (sameImport(name, "KeQueryPriorityThread") && !WhPriorityAvailable()) return NULL;
         if (sameImport(name, "KeQueryRuntimeThread") && !WhRuntimeAvailable()) return NULL;
         if (sameImport(name, "KeQueryActiveProcessors") && !WhActiveMaskAvailable()) return NULL;

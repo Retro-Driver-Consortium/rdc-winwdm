@@ -26,9 +26,11 @@
 #include "hdevqueue.h"
 #include "htree.h"
 #include "hshutdown.h"
+#include "../kernel/wdmsvc.h"
 #include "hpure.h"
 #include "hrundown.h"
 #include "hinventory.h"
+#include "hnodekey.h"
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
 #include "../include/wkdevcap.h"
@@ -590,13 +592,61 @@ static void finishDetach(WH_DETACHING *op)
     *link = op->Next;
 }
 
+/* A deletion asked for and not yet given to anyone who may carry it out:
+ * WhIoDeleteDevice's stack record while it takes the device's idle entry
+ * away. */
+typedef struct WH_DELETING {
+    struct WH_DELETING *Next;
+    PDEVICE_OBJECT Device;
+} WH_DELETING;
+static WH_DELETING *deletions;
+
+/* Whether the device's deletion has been asked for: being asked, on its way
+ * with a detach, held for the devices above in the table, or held in the
+ * device's own record. The caller holds the tree lock. */
+static BOOLEAN deletionBegun(PDEVICE_OBJECT device)
+{
+    WH_DELETING *asked;
+    WH_DETACHING *op;
+    unsigned i;
+    for (asked = deletions; asked; asked = asked->Next)
+        if (asked->Device == device) return TRUE;
+    op = findDetach(device);
+    if (op && op->Delete) return TRUE;
+    for (i = 0; i < WH_DEFERRED_MAX; ++i)
+        if (deferred[i] == device) return TRUE;
+    return WhDeletePending(device);
+}
+
+BOOLEAN WhDeletionBegun(PDEVICE_OBJECT device)
+{
+    BOOLEAN begun;
+    KIRQL old;
+    KeAcquireSpinLock(&treeLock, &old);
+    begun = deletionBegun(device);
+    KeReleaseSpinLock(&treeLock, old);
+    return begun;
+}
+
 VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device)
 {
     KIRQL old;
+    WH_DELETING asked, **link;
     WH_DETACHING *op, direct;
     WH_NAME *name;
     int result;
+    /* Idle detection first (design record 0185, section 1.4): the deletion
+     * is on record, so that no entry comes after the forget, and nobody
+     * else can carry it out yet, a detach on its way included. */
     KeAcquireSpinLock(&treeLock, &old);
+    asked.Device = device;
+    asked.Next = deletions;
+    deletions = &asked;
+    KeReleaseSpinLock(&treeLock, old);
+    WkPoIdleForget(device);
+    KeAcquireSpinLock(&treeLock, &old);
+    for (link = &deletions; *link != &asked; link = &(*link)->Next) ;
+    *link = asked.Next;
     op = findDetach(device);
     if (op) {
         op->Delete = TRUE;
@@ -733,12 +783,20 @@ PDEVICE_OBJECT NTAPI WhIoGetAttachedDevice(PDEVICE_OBJECT device)
     return device;
 }
 
+/* A power request is admitted here, once: not to a stack a device of which is
+ * being deleted or detached from (design record 0185, section 1.4). The
+ * kernel's IoDetachDevice clears a link outside the tree lock, so each link
+ * is read once. */
 static PDEVICE_OBJECT referenceAttachedDevice(PDEVICE_OBJECT device, BOOLEAN power)
 {
+    PDEVICE_OBJECT above;
     KIRQL old;
     KeAcquireSpinLock(&treeLock, &old);
-    while (device->AttachedDevice) device = device->AttachedDevice;
-    if (power && device->DriverObject != WhBusDriver &&
+    while (!(power && (findDetach(device) || deletionBegun(device))) &&
+           (above = *(PDEVICE_OBJECT volatile *)&device->AttachedDevice) != NULL)
+        device = above;
+    if (power && (findDetach(device) || deletionBegun(device))) device = NULL;
+    else if (power && device->DriverObject != WhBusDriver &&
         !WhHoldDriverCallback(device->DriverObject)) device = NULL;
     if (device) ObReferenceObjectByPointer(device, 0, NULL, KernelMode);
     KeReleaseSpinLock(&treeLock, old);
@@ -782,6 +840,25 @@ WH_NODE *WhNodeFromDevice(PDEVICE_OBJECT device)
     if (found) ++found->Refs;
     KeReleaseSpinLock(&treeLock, old);
     return found;
+}
+
+/* The recorded power state of a device of the tree, unknown for another. A
+ * copy taken under the tree lock and no reference to the node: idle
+ * detection's tick asks under WkSvcLock, which a node's last release takes
+ * (WkNoticeDrop). */
+DEVICE_POWER_STATE WhNodePower(PDEVICE_OBJECT device)
+{
+    WH_NODE *n;
+    DEVICE_POWER_STATE power = PowerDeviceUnspecified;
+    KIRQL old;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (n = allNodes; n; n = n->NextAll) {
+        PDEVICE_OBJECT d;
+        for (d = n->Pdo; d && d != device; d = n->RemoveComplete ? NULL : d->AttachedDevice) ;
+        if (d) { power = n->Power; break; }
+    }
+    KeReleaseSpinLock(&treeLock, old);
+    return power;
 }
 
 /* A registration on a node keeps its number, which is never given twice, and
@@ -883,6 +960,11 @@ WH_NODE *WhNodeCreate(WH_NODE *parent, PDEVICE_OBJECT pdo, WH_PDO *hostPdo)
     if (hostPdo) WhWcsCopy(n->Name, hostPdo->Name, 48);
     else WhDeviceName(pdo, n->Name, 48);
     KeAcquireSpinLock(&treeLock, &old);
+    if (!WhNodeNumberLeft(nextNumber)) {
+        KeReleaseSpinLock(&treeLock, old);
+        WhFree(n);
+        return NULL;
+    }
     n->Number = nextNumber++;
     if (parent) {
         for (link = &parent->Child; *link; link = &(*link)->Sibling) ;
@@ -1049,16 +1131,17 @@ static void appendHex8(PWCHAR out, ULONG value, ULONG capacity) { WhWcsAppendHex
  * qualifies such instance IDs with its parent. */
 static void childKey(WH_NODE *n)
 {
-    WCHAR part[128];
-    ULONG capacity = sizeof(n->KeyPath) / sizeof(WCHAR);
-    WhIdKeyName((const WH_WCHAR *)n->DeviceId, (WH_WCHAR *)n->KeyPath, capacity);
-    WhWcsAppend(n->KeyPath, L"#", capacity);
+    WCHAR key[160], part[128];
+    ULONG capacity = sizeof(key) / sizeof(WCHAR);
+    WhIdKeyName((const WH_WCHAR *)n->DeviceId, (WH_WCHAR *)key, capacity);
+    WhWcsAppend(key, L"#", capacity);
     if (!(n->HaveCaps && n->Caps.UniqueID) && n->Parent) {
-        appendHex8(n->KeyPath, WhKeyHash((const WH_WCHAR *)n->Parent->KeyPath), capacity);
-        WhWcsAppend(n->KeyPath, L"&", capacity);
+        appendHex8(key, WhKeyHash((const WH_WCHAR *)n->Parent->KeyPath), capacity);
+        WhWcsAppend(key, L"&", capacity);
     }
     WhIdKeyName((const WH_WCHAR *)n->InstanceId, (WH_WCHAR *)part, 128);
-    WhWcsAppend(n->KeyPath, part, capacity);
+    WhWcsAppend(key, part, capacity);
+    WhNodePublishKey(n, key);
 }
 
 /* ------------------------------------------------------- asking a child */
@@ -1318,19 +1401,38 @@ static NTSTATUS buildStack(WH_NODE *n)
     return status;
 }
 
+/* Its function driver is loaded later (record 0190). */
+static BOOLEAN reservedNode(WH_NODE *n) { return (BOOLEAN)(WhHeldFor(n->HardwareIds) || WhHeldFor(n->CompatibleIds)); }
+
+/* The INF settings of the drivers of LIST that are installed for the device
+ * only as a filter, copied into its keys. HELD: the drivers that wait while
+ * the host starts with Windows (record 0190); such an INF can name another
+ * driver as the filter, which is loaded. */
+static void applyFilterInfs(WH_NODE *n, WH_DRIVER *list, BOOLEAN held)
+{
+    WH_DRIVER *d;
+    for (d = list; d; d = d->Next) {
+        WCHAR filterId[96];
+        if ((!held && !d->Ready) || d == n->Function || !firstId(d, n, filterId, 96) || WhDriverIsFunction(d, filterId)) continue;
+        WhApplyAddReg(d, n, filterId);
+    }
+}
+
 /* Chooses the drivers of a node and copies their INF settings into its keys:
  * the function driver's, and those of any driver installed for the device
  * only as a filter (whose .HW settings name it in UpperFilters). */
 void WhNodeChooseDrivers(WH_NODE *n)
 {
     WCHAR id[96];
-    WH_DRIVER *d;
     n->Function = functionFor(n, id, 96);
-    for (d = WhDrivers; d; d = d->Next) {
-        WCHAR filterId[96];
-        if (!d->Ready || d == n->Function || !firstId(d, n, filterId, 96) || WhDriverIsFunction(d, filterId)) continue;
-        WhApplyAddReg(d, n, filterId);
+    /* WhNodeStart's condition for a device that waits itself: it is matched
+     * again with all drivers, and nothing is written yet. */
+    if (!n->Function && !n->UsbComposite && !hasStack(n) && reservedNode(n)) {
+        n->LowerCount = n->UpperCount = 0;
+        return;
     }
+    applyFilterInfs(n, WhHeldDrivers(), TRUE);
+    applyFilterInfs(n, WhDrivers, FALSE);
     if (n->Function) WhApplyAddReg(n->Function, n, id);
     n->LowerCount = readFilters(n, L"LowerFilters", n->Lower, WH_MAX_FILTERS);
     n->UpperCount = readFilters(n, L"UpperFilters", n->Upper, WH_MAX_FILTERS);
@@ -1355,11 +1457,17 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
 {
     NTSTATUS status;
     DEVICE_CAPABILITIES caps;
+    if (!n->Function && !n->UsbComposite && !hasStack(n) && reservedNode(n)) {
+        n->State = WH_NODE_NODRIVER;
+        return STATUS_NO_SUCH_DEVICE;
+    }
     if (!n->Function && !n->UpperCount && !n->LowerCount && !(n->HaveCaps && n->Caps.RawDeviceOK) && !n->UsbComposite) {
         n->State = WH_NODE_NODRIVER;
         WhLog("host: node %u %S: no hosted driver\n", n->Number, n->DeviceId);
         return STATUS_NO_SUCH_DEVICE;
     }
+    /* The walk that tells the stacks of the shutdown may be over. */
+    if (WhShutdownBegun && !hasStack(n)) return STATUS_DEVICE_NOT_READY;
     n->ReloadWait = FALSE;
     if (n->HostPdo && n->HostPdo->UsbFunction) WhUsbCompositeOnline(n->HostPdo, TRUE);
     if (!hasStack(n)) {
@@ -1418,8 +1526,9 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
 static BOOLEAN hostedComposite(WH_NODE *n)
 {
     WH_DRIVER *bus;
-    if (n->HostPdo || n->Child || n->Function || n->LowerCount || n->UpperCount ||
+    if (WhShutdownBegun || n->HostPdo || n->Child || n->Function || n->LowerCount || n->UpperCount ||
         !multiHas(n->CompatibleIds, L"USB\\COMPOSITE")) return FALSE;
+    if (reservedNode(n)) return FALSE;
     bus = WhDriverFromObject(n->Pdo->DriverObject);
     if (!bus) return FALSE;
     return WhIdEqual((const WH_WCHAR *)bus->Service, (const WH_WCHAR *)L"rdcuehci") ||
@@ -2639,6 +2748,66 @@ NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written,
         if (scan) inventoryDiskRelease(scan);
     }
     return status;
+}
+
+/* The key of a node and the next node's number (design record 0188, section
+ * 5.2). The input and the output share the buffer. The PnP lock keeps the
+ * node and its fields as they are, treeLock the list. */
+NTSTATUS WhNodeKeyQuery(PVOID buffer, ULONG inputLength, ULONG capacity, ULONG_PTR *written)
+{
+    WH_NODE_KEY_SNAPSHOT *s;
+    unsigned int node;
+    unsigned long bytes;
+    NTSTATUS status;
+    KIRQL old;
+
+    *written = 0;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL || WhPnpHeldByMe()) return STATUS_INVALID_DEVICE_STATE;
+    if (!WhNodeKeyInput(buffer, inputLength, &node)) return STATUS_INVALID_PARAMETER;
+    if (capacity < WK_HOST_KEY_PREFIX_SIZE) return STATUS_BUFFER_TOO_SMALL;
+    s = WhAlloc(NonPagedPool, sizeof(*s));      /* pool: NT 3.1's kernel stacks are 12 KB */
+    if (!s) return STATUS_INSUFFICIENT_RESOURCES;
+    WhZero(s, sizeof(*s));
+    s->Node = node;
+    s->NextNode = s->ParentNode = WK_HOST_KEY_NONE;
+    status = inventoryWait();
+    if (status != STATUS_SUCCESS) {
+        WhFree(s);
+        return status;
+    }
+    __try {
+        WH_NODE *n;
+        KeAcquireSpinLock(&treeLock, &old);
+        for (n = allNodes; n; n = n->NextAll) {
+            if ((n->Number > node || node == WK_HOST_KEY_FIRST) && n->Number < s->NextNode) s->NextNode = n->Number;
+            if (n->Number != node) continue;
+            s->Found = TRUE;
+            s->State = n->State + 1;
+            s->Attachment = n->AttachmentKey;
+            if (n->Parent) s->ParentNode = n->Parent->Number;
+            if (n->HostPdo) {
+                s->HostPdo = TRUE;
+                s->UsbFunction = n->HostPdo->UsbFunction != NULL;
+                s->UsbId = n->HostPdo->UsbId != 0;
+            }
+            /* The first character is read first: it is empty until the key
+             * is whole. */
+            if (*(volatile WCHAR *)n->KeyPath) WhWcsCopy((PWSTR)s->KeyPath, n->KeyPath, 160);
+            WhWcsCopy((PWSTR)s->DeviceId, n->DeviceId, 128);
+            WhWcsCopy((PWSTR)s->InstanceId, n->InstanceId, 64);
+            if (n->Function) {
+                s->Function = TRUE;
+                WhWcsCopy((PWSTR)s->Service, n->Function->Service, 64);
+            }
+        }
+        KeReleaseSpinLock(&treeLock, old);
+    } __finally {
+        WhPnpUnlock();
+    }
+    WhNodeKeyFill(buffer, capacity, s, &bytes);
+    *written = bytes;
+    WhFree(s);
+    return STATUS_SUCCESS;
 }
 
 ULONG WhTreeText(PCHAR buffer, ULONG capacity)

@@ -63,9 +63,12 @@ typedef struct { PVOID (*Lookup)(const char *); } WK_MODULE_HOOK;
 #define WhXpConditionMask() NULL
 #define WhXpVerifyVersionFallback() NULL
 #define WhXpRaiseLookup(...) NULL
+#define WhRaiseRoutine() NULL
 #define WhXpSListLookup(name, beforeNative, address) ((void)(name), (void)(beforeNative), (void)(address), FALSE)
 #define WhXpPulseEvent() NULL
+#define WhNpxTimerLookup(name) ((void)(name), NULL)
 #define WhFlushQueuedDpcsRoutine() NULL
+#define WhSingleTargetDpc() NULL
 #define WhHookedModule(...) NULL
 #define WhFindModule(...) NULL
 #define WhFindDependency(...) NULL
@@ -234,8 +237,9 @@ typedef struct { unsigned short Length, MaximumLength; WCHAR *Buffer; } UNICODE_
 #define NTAPI
 #define RtlCompareMemory(a, b, n) (memcmp(a, b, n) ? 0 : (n))
 static ULONG WhNtVersion = 0x0400;
-static int hostedAnswer, provider, other;
+static int hostedAnswer, provider, other, target;
 static int WhRtlGetVersion600(void) { return 0; }
+static PVOID kmdfTargetDpcRoutine(void) { return &target; }
 static PVOID NTAPI hostedSystemRoutine(PUNICODE_STRING name)
 {
     (void)name;
@@ -266,8 +270,17 @@ int main(void)
     init(&s, L"PoGetSystemWake");
     assert(!kmdfLibrarySystemRoutine(&s));
     assert(!kmdfLibrarySystemRoutine(NULL));
+    /* KeSetTargetProcessorDpc: the library's own answer, before any other. */
+    hostedAnswer = 1;
+    init(&s, L"KeSetTargetProcessorDpc");
+    assert(kmdfLibrarySystemRoutine(&s) == (PVOID)&target);
+    init(&s, L"KeSetTargetProcessorDpcEx");
+    assert(kmdfLibrarySystemRoutine(&s) == (PVOID)&other);
+    hostedAnswer = 0;
     init(&s, L"RtlGetVersion");
     WhNtVersion = 0x0500;
+    assert(!kmdfLibrarySystemRoutine(&s));
+    init(&s, L"KeSetTargetProcessorDpc");
     assert(!kmdfLibrarySystemRoutine(&s));
     return 0;
 }
@@ -690,6 +703,15 @@ def test_system_dispatch(revision=None, unguarded=False):
     entry = kernel.split("NTSTATUS WhXpRunDriverEntry(", 1)[1].split("VOID WhXpDropReinit", 1)[0]
     reinit = kernel.split("VOID WhXpFlushReinit(", 1)[1].split("static VOID NTAPI ioRegisterDriverReinitialization", 1)[0]
     inventory = bus.split("static NTSTATUS inventoryWait(void)", 1)[1].split("NTSTATUS WhControllerInventory", 1)[0]
+    key_query = "NTSTATUS WhNodeKeyQuery(PVOID buffer, ULONG inputLength, ULONG capacity, ULONG_PTR *written)"
+    if key_query + "\n{" in bus:
+        # The node key request (record 0188) waits for the PnP lock as the
+        # inventory does, then takes treeLock once, and answers after both.
+        key_body = function(bus, key_query)
+        steps = ["WhNodeKeyInput(", "inventoryWait()", "KeAcquireSpinLock(&treeLock", "KeReleaseSpinLock(&treeLock",
+                 "__finally", "WhPnpUnlock()", "WhNodeKeyFill("]
+        assert [key_body.count(step) for step in steps] == [1] * len(steps), key_body
+        assert sorted(steps, key=key_body.index) == steps and "nodeByNumber" not in key_body
     hpnp = read("hpnp.c")
     if "/* A request the host waits for." in hpnp:
         irps = hpnp[hpnp.index("/* A request the host waits for."):hpnp.index("NTSTATUS WhSendRemove(")]
@@ -814,7 +836,12 @@ def test_system_dispatch(revision=None, unguarded=False):
     shutdown = shutdown.split("} else if (s->MajorFunction", 1)[0]
     shutdown = re.sub(r"^ +WhConvertedKeysClose\(\);\n", "", shutdown, flags=re.MULTILINE)
 
-    shutdown = ("static NTSTATUS shutdownDispatch(void) {\n    NTSTATUS status = STATUS_SUCCESS;\n"
+    if "WhTimerResShutdown();" in shutdown:
+        shutdown_mark = "#define HAVE_TIMER_SHUTDOWN 1\n"
+    else:
+        assert revision, "record 0183's shutdown step"      # an earlier revision has none
+        shutdown_mark = ""
+    shutdown = (shutdown_mark + "static NTSTATUS shutdownDispatch(void) {\n    NTSTATUS status = STATUS_SUCCESS;\n"
                 + shutdown + "    return status;\n}\n")
     change = access[access.index("typedef struct {\n    PWSTR Path;"):
                     access.index("typedef struct {\n    PVOID Object;")]

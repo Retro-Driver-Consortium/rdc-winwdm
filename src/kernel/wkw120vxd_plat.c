@@ -196,7 +196,6 @@ unsigned long WK_CDECL WkW120CopyPageTable(unsigned long page, unsigned long cou
 #define WKW120_OPTION_VALUE "WdmApproximate"
 #define WKW120_MARK_VALUE "LevelsPending"
 #define WKW120_REG_BINARY 3
-#define WKW120_KMDF_VALUE "KmdfFiles"  /* WKWDFX writes this after installing the pair */
 #define WKW120_REG_SZ 1UL
 #define WKW120_REG_DWORD 4UL    /* the registry's DWORD type (0042, section 4.1) */
 #define WKW120_ERROR_MORE_DATA 234L   /* WINERROR.H: the value is longer than the buffer */
@@ -3106,41 +3105,6 @@ static int wkReadPath(unsigned long key, const char *value, char *path)
     return wkReadRegString(key, value, path, WKW120_KMDF_PATH) == 0;
 }
 
-static int wkReadKmdfFolder(unsigned long key, char *path)
-{
-    WkwdfxLedger ledger;
-    unsigned long bytes = sizeof(ledger), type = 0, n;
-    const char *dir = (const char *)&ledger;
-
-    if (WkW120RegQueryValueEx(key, WKW120_KMDF_VALUE, 0, &type, &ledger, &bytes) != 0)
-        return 0;
-    if (type == WKW120_REG_BINARY && bytes == sizeof(ledger) &&
-        ledger.version == WKWDFX_LEDGER_VERSION) {
-        dir = ledger.dir;
-        bytes = sizeof(ledger.dir);
-    } else if (type != WKW120_REG_SZ || bytes < 2 || bytes > WKW120_KMDF_PATH) {
-        return 0;
-    }
-    for (n = 0; n < bytes && dir[n]; ++n) {}
-    if (!n || n == bytes || (type == WKW120_REG_SZ && n != bytes - 1))
-        return 0;
-    do {
-        path[n] = dir[n];
-    } while (n--);
-    return 1;
-}
-
-static int WK_CDECL wkKmdfImagePath(char *path)
-{
-    unsigned long key = 0;
-    int ok;
-    if (WkW120RegOpenKey(WKW120_HKEY_LOCAL_MACHINE, WKW120_KMDF_SERVICE, &key) != 0 || !key)
-        return 0;
-    ok = wkReadPath(key, "ImagePath", path);
-    WkW120RegCloseKey(key);
-    return ok;
-}
-
 static WKW120_KMDF_IMAGE wkKmdfImages[WK_KMDF_OWN_IMAGES];
 static struct {
     WK_WDF_IMAGE_LAYOUT Layout;
@@ -3194,7 +3158,9 @@ static int wkKmdfSelectionMissing;
 #define WKW120_KMDF_MISSING_VALUE "KmdfRegistrationMissing"
 
 /* Read the active build at Device_Init and keep its metadata for the boot.
- * A missing route preserves WKWDFX for earlier installations. */
+ * Only the kit's own route is served: Microsoft's pair is not used on the
+ * 98 family, so Route = microsoft, a missing Route and a missing key are
+ * each off (record 0180, section 3.2). */
 static int wkKmdfReadRoute(int qualified)
 {
     char route[sizeof("microsoft") + 1];
@@ -3206,7 +3172,9 @@ static int wkKmdfReadRoute(int qualified)
     wkKmdfSelectionMissing = 0;
     if (rc == WKW120_ERROR_FILE_NOT_FOUND || rc == 3 /* ERROR_PATH_NOT_FOUND */) {
         wkKmdfSelectionMissing = 1;
-        return WK_KMDF_ROUTE_MICROSOFT;
+        WkW120Debug("WKW120: KMDF off: Microsoft's KMDF pair is not used on this system; "
+                    "run Setup to install the kit's own KMDF\r\n");
+        return WK_KMDF_ROUTE_OFF;
     }
     if (rc || !key) {
         WkW120Debug("WKW120: KMDF off: the kit's route key cannot be read\r\n");
@@ -3216,7 +3184,9 @@ static int wkKmdfReadRoute(int qualified)
     if (rc == WKW120_ERROR_FILE_NOT_FOUND || (!rc && WkLibSameName(route, "microsoft"))) {
         WkW120RegCloseKey(key);
         wkKmdfSelectionMissing = rc == WKW120_ERROR_FILE_NOT_FOUND;
-        return WK_KMDF_ROUTE_MICROSOFT;
+        WkW120Debug("WKW120: KMDF off: Microsoft's KMDF pair is not used on this system; "
+                    "run Setup to install the kit's own KMDF\r\n");
+        return WK_KMDF_ROUTE_OFF;
     }
     if (rc || !WkLibSameName(route, "own")) {
         WkW120RegCloseKey(key);
@@ -3276,7 +3246,10 @@ static long WK_CDECL wkValidateKmdfImage(int framework, const char *path,
         address - record->EntryRva > 0xffffffffUL - (record->Size - 1))
         goto bad;
     base = (unsigned long)(address - record->EntryRva);
-    if (wkKmdfLayouts[framework].Valid) {
+    /* The own route always read the file's layout before PELDR mapped it;
+     * an image with no layout is not one this route loaded. */
+    if (!wkKmdfLayouts[framework].Valid) goto bad;
+    {
         const WK_WDF_IMAGE_LAYOUT *layout = &wkKmdfLayouts[framework].Layout;
         unsigned i;
 
@@ -3293,15 +3266,6 @@ static long WK_CDECL wkValidateKmdfImage(int framework, const char *path,
                 WkW120RestoreInterrupts(flags);
                 if (!present) goto bad;
             }
-        }
-    } else {
-        last = (base + (record->Size - 1)) >> 12;
-        for (page = base >> 12; page <= last; ++page) {
-            unsigned long pte = 0;
-            unsigned long flags = WkW120MaskInterrupts();
-            int present = WkW120CopyPageTable(page, 1, &pte, 0) && (pte & 1);
-            WkW120RestoreInterrupts(flags);
-            if (!present) goto bad;
         }
     }
     *image = *record;
@@ -3346,14 +3310,15 @@ static void *WK_CDECL wkKmdfNativeRemoveLockRelease(void)
     return release;
 }
 
-/* The bridge's frees release a base a lazy bind gave its images. */
+/* The bridge's frees release a base a lazy bind gave its images. It has no
+ * Load: wkKmdfMap loads through LoadOwn alone, which checks the bytes. */
 #ifdef WKW120_600_PLATFORM
 #define WK_KMDF_FREE wkFreeKmdf
 #else
 #define WK_KMDF_FREE wkFreeLibrary
 #endif
 static const WKW120_LOADER wkKmdfLoader = {
-    0, wkAllocate, wkFree, wkLoadKmdf, wkResolve, wkDetect,
+    0, wkAllocate, wkFree, 0, wkResolve, wkDetect,
     wkAddTable, wkRemoveTable, WK_KMDF_FREE, wkLog, 0, 0, 0, 0
 };
 
@@ -3379,12 +3344,12 @@ static void wkKmdfNoteMissing(unsigned long key)
 static int wkKmdfInstalled(unsigned long key)
 {
     static const WKW120_KMDF_LOADER platform = {
-        &wkKmdfLoader, WkW120PeldrGetEntryPoint, wkKmdfImagePath, wkValidateKmdfImage,
+        &wkKmdfLoader, WkW120PeldrGetEntryPoint, wkValidateKmdfImage,
         wkKmdfNativeRemoveLockRelease, wkLoadOwnKmdf, wkKmdfColdContext
     };
     char folder[WKW120_KMDF_PATH], kit[WKW120_KMDF_PATH];
-    unsigned long pending, size = sizeof(pending), type = 0;
     unsigned minor = 0;
+    int coldSelected;
     unsigned long build = 0, vmm = WkW120VmmVersion() & 0xffffUL;
     int route, coldEdition;
     if (vmm == 0x040a || vmm == 0x045a)
@@ -3393,47 +3358,16 @@ static int wkKmdfInstalled(unsigned long key)
     coldEdition = WkColdEdition(vmm, minor, build);
     route = wkKmdfReadRoute(coldEdition);
     wkKmdfNoteMissing(key);
-    if (route == WK_KMDF_ROUTE_OFF) return 0;
-    if (route == WK_KMDF_ROUTE_OWN) {
-        int coldSelected = coldEdition && wkKmdfColdBuilds[0].Build;
-        if (!wkReadPath(key, "InstallLocation", kit) ||
-            !WkLibKmdfOwnFolder(folder, kit, wkKmdfOwn.Build)) {
-            WkW120Debug("WKW120: KMDF off: the active build's folder is unavailable\r\n");
-            return 0;
-        }
-        if (!WkW120KmdfPrepareOwn(&platform, folder, WkW120DebugPath, coldSelected)) return 0;
-        if (coldSelected) WkW120Debug("WKW120: KMDF cold Device_Init captured build\r\n");
-        WkW120Debug("WKW120: own KMDF active build registered\r\n");
-        return 1;
-    }
-    /* Only a missing value clears the journal gate, irrespective of format. */
-    if (WkW120RegQueryValueEx(key, WKWDFX_PENDING_NAME, 0, &type, &pending, &size)
-        != WKW120_ERROR_FILE_NOT_FOUND) {
-        WkW120Debug("WKW120: KMDF off: KmdfPending present or unreadable; run WKWDFX to recover\r\n");
+    if (route != WK_KMDF_ROUTE_OWN) return 0;
+    coldSelected = coldEdition && wkKmdfColdBuilds[0].Build;
+    if (!wkReadPath(key, "InstallLocation", kit) ||
+        !WkLibKmdfOwnFolder(folder, kit, wkKmdfOwn.Build)) {
+        WkW120Debug("WKW120: KMDF off: the active build's folder is unavailable\r\n");
         return 0;
     }
-    if (!wkReadKmdfFolder(key, folder)) {
-        WkW120Debug("WKW120: KMDF off: KmdfFiles not read\r\n");
-        return 0;
-    }
-    if (!wkReadPath(key, "InstallLocation", kit)) {
-        WkW120Debug("WKW120: KMDF off: InstallLocation not read\r\n");
-        return 0;
-    }
-    if (!wkKmdfDword(key, "KmdfLdrEntryRva", &wkKmdfImages[0].EntryRva) ||
-        !wkKmdfDword(key, "KmdfLdrImageSize", &wkKmdfImages[0].Size) ||
-        !wkKmdfDword(key, "KmdfLibEntryRva", &wkKmdfImages[1].EntryRva) ||
-        !wkKmdfDword(key, "KmdfLibImageSize", &wkKmdfImages[1].Size) ||
-        !WkWdfImageMetadataValid(wkKmdfImages[0].EntryRva, wkKmdfImages[0].Size) ||
-        !WkWdfImageMetadataValid(wkKmdfImages[1].EntryRva, wkKmdfImages[1].Size)) {
-        WkW120Debug("WKW120: KMDF off: image metadata missing or invalid\r\n");
-        return 0;
-    }
-    if (!WkW120KmdfPrepareWithLogPath(&platform, folder, kit, WkW120DebugPath)) {
-        WkW120Debug("WKW120: KMDF off: KmdfFiles is not the kit's WKWDF folder\r\n");
-        return 0;
-    }
-    WkW120Debug("WKW120: KMDF files and kit registered\r\n");
+    if (!WkW120KmdfPrepareOwn(&platform, folder, WkW120DebugPath, coldSelected)) return 0;
+    if (coldSelected) WkW120Debug("WKW120: KMDF cold Device_Init captured build\r\n");
+    WkW120Debug("WKW120: own KMDF active build registered\r\n");
     return 1;
 }
 

@@ -91,8 +91,9 @@ static long NTAPI wkKmdfStart(void *entry, const WKW120_KMDF_IMAGE *image,
     WK_W120_KMDF_DRIVER *object;
     NTSTATUS status;
     int framework = kind & WKW120_KMDF_START_FRAMEWORK;
-    int own = kind & WKW120_KMDF_START_OWN;
     *out = NULL;
+    /* The kit's own pair is the only one started on the 98 family (record 0180). */
+    if (!(kind & WKW120_KMDF_START_OWN)) return STATUS_NOT_SUPPORTED;
     if ((ULONG_PTR)entry < image->EntryRva) return WKW120_KMDF_BAD_IMAGE;
     block = ExAllocatePoolWithTag(NonPagedPool, sizeof(*block), WK_W120_TAG);
     if (!block) return STATUS_INSUFFICIENT_RESOURCES;
@@ -114,13 +115,10 @@ static long NTAPI wkKmdfStart(void *entry, const WKW120_KMDF_IMAGE *image,
     object->Driver.DriverInit = (ENTRY)entry;
 #endif
     wkKmdfUnicode(&object->Driver.DriverName, object->Name, framework ?
-        (own ? "\\Driver\\WkWdf01000" : "\\Driver\\Wdf01000") :
-        (own ? "\\Driver\\WkWdfLdr" : "\\Driver\\WdfLdr"));
+        "\\Driver\\WkWdf01000" : "\\Driver\\WkWdfLdr");
     wkKmdfUnicode(&object->RegistryPath, object->RegistryBuffer, framework ?
-        (own ? WKW120_KMDF_REGISTRY WKW120_KMDF_OWN_SERVICE :
-               WKW120_KMDF_REGISTRY WKW120_KMDF_SERVICE) :
-        (own ? WKW120_KMDF_REGISTRY "System\\CurrentControlSet\\Services\\WkWdfLdr" :
-               WKW120_KMDF_REGISTRY "System\\CurrentControlSet\\Services\\WdfLdr"));
+        WKW120_KMDF_REGISTRY WKW120_KMDF_OWN_SERVICE :
+        WKW120_KMDF_REGISTRY "System\\CurrentControlSet\\Services\\WkWdfLdr");
     /* Use the VxD log because NTKERN's DbgPrint is absent from the 98-family guest log (0084). */
     wkKmdfTrace = trace;
     trace(framework, 1, 0, (unsigned long)block->PointerCount,
@@ -136,14 +134,13 @@ static long NTAPI wkKmdfStart(void *entry, const WKW120_KMDF_IMAGE *image,
 static NTSTATUS wkKmdfServiceCall(PUNICODE_STRING name, int unload)
 {
     WKW120_KMDF_BRIDGE *bridge = WkW120ReadPtr((void *volatile *)&wkW120KmdfBridge);
-    const char *service;
+    const char *service = WKW120_KMDF_REGISTRY WKW120_KMDF_OWN_SERVICE;
     unsigned i, chars;
-    int own;
-    if (!bridge || !name || !name->Buffer || name->Length > name->MaximumLength ||
-        name->Length % sizeof(WCHAR)) return STATUS_NOT_SUPPORTED;
-    own = (bridge->Level & WKW120_KMDF_OWN_ACCEPTED) != 0;
-    service = own ? WKW120_KMDF_REGISTRY WKW120_KMDF_OWN_SERVICE :
-                    WKW120_KMDF_REGISTRY WKW120_KMDF_SERVICE;
+    /* Only the own pair's service is served (record 0180): a bridge that
+     * did not take the own offer serves none. */
+    if (!bridge || !(bridge->Level & WKW120_KMDF_OWN_ACCEPTED) || !name || !name->Buffer ||
+        name->Length > name->MaximumLength || name->Length % sizeof(WCHAR))
+        return STATUS_NOT_SUPPORTED;
     chars = name->Length / sizeof(WCHAR);
     for (i = 0; i < chars && service[i]; ++i) {
         unsigned a = name->Buffer[i], b = (unsigned char)service[i];
@@ -152,7 +149,7 @@ static NTSTATUS wkKmdfServiceCall(PUNICODE_STRING name, int unload)
         if (a != b) break;
     }
     if (i != chars || service[i]) {
-        if (own && KeGetCurrentIrql() == PASSIVE_LEVEL)
+        if (KeGetCurrentIrql() == PASSIVE_LEVEL)
             return (NTSTATUS)bridge->Service(WKW120_KMDF_REJECT_SERVICE);
         return STATUS_NOT_SUPPORTED;
     }

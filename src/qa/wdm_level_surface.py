@@ -692,7 +692,7 @@ def _table(kind, name, entries):
         kind, name, "".join('    { "%s", (PVOID)0 },\n' % e for e in entries))
 
 
-HOST_RESOLVE_TABLES = ("WhMdlOverride", "WkSdExports", "WhIo120Override", "WhSecurityFallback", "WhKernelOverride", "halBusData", "WhExactInterlocked", "WhNt3Formats", "WhNt3IrpOverride",
+HOST_RESOLVE_TABLES = ("WhMdlOverride", "WkSdExports", "WhIo120Override", "WhSecurityFallback", "WhKernelOverride", "halBusData", "WhExactInterlocked", "WhNt3Formats", "WhNt3IrpOverride", "WhNt3PowerOverride",
                        "WhSehSet", "WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4",
                        "WhKernelFallback5", "WhHalFallback", "WhRegistryOverride", "WhFileFallback", "WhPsCreateOverride", "WhFsdOverride",
                        "WhEarlyContiguousOverride", "WhKernelFallbackWdf")
@@ -852,15 +852,17 @@ def check_wdm600_call_sites():
             "WhKmdfOwnVerify(kmdfLibrary, file, size)", "link(module, mapped, path, kmdfLibrary, ownLoader)")
     link = body("host/hload.c", "link")
     ordered(link, "WhKmdfOwnLoaderNeedsEvent(WhNtVersion, ownLoader)",
+            "if (loaderEvent && !kmdfLoaderRegion())", "return STATUS_NOT_SUPPORTED;",
             'if (loaderEvent && !target && !WhStrICmp(dll, "ntoskrnl.exe"))',
             'if (!WhStrICmp(name, "KeInitializeMutex"))', "kmdfLoaderInitializeMutex;",
             "continue;", 'if (!WhStrICmp(name, "KeReleaseMutex"))', "kmdfLoaderReleaseMutex;",
-            "continue;", "hostedImport(dll, name, usbdTable)")
-    assert "KeWaitForSingleObject" not in link
+            "continue;", 'if (!WhStrICmp(name, "KeWaitForSingleObject"))',
+            "kmdfLoaderWaitForSingleObject;", "continue;", "hostedImport(dll, name, usbdTable)")
     ordered(body("host/hload.c", "kmdfLoaderInitializeMutex"),
-            "KeInitializeEvent((PKEVENT)mutex, SynchronizationEvent, TRUE)")
+            "KeInitializeEvent((PKEVENT)mutex, SynchronizationEvent, TRUE)",
+            "loaderMutexes[loaderMutexCount++] = mutex;", "loaderMutexOverflow = TRUE;")
     ordered(body("host/hload.c", "kmdfLoaderReleaseMutex"),
-            "return KeSetEvent((PKEVENT)mutex, IO_NO_INCREMENT, wait)")
+            "KeSetEvent((PKEVENT)mutex, IO_NO_INCREMENT, FALSE)", "loaderLeave();")
     ordered(body("host/hload.c", "readDiskFile"), "ZwQueryInformationFile(", "info.EndOfFile.HighPart",
             "info.EndOfFile.LowPart > 64 * 1024 * 1024", "STATUS_FILE_TOO_LARGE",
             "WhAlloc(PagedPool, info.EndOfFile.LowPart)", "ZwReadFile(")
@@ -920,7 +922,56 @@ def check_wdm600_call_sites():
             "if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND)",
             "return;", "if (NT_SUCCESS(status)) ZwClose(root);", "WkWdfPublishBoot(NULL)",
             "WkWdfReadBoot(&boot)", "status = captureOwn(&boot);", "WhKmdfCapturedRoute(",
-            'WhLog("host: KMDF boot route refused')
+            'WhLog("host: KMDF boot route refused', "routeStatus = status;", "captureRan = TRUE;")
+    assert "publishDecision" not in body("host/hkmdfroute.c", "WhKmdfRouteStart")
+    # The host's decision: one value of a volatile key of its own, written whole.
+    ordered(body("host/hkmdfroute.c", "publishDecision"), "WhKmdfStateText(decision, (ULONG)code, text)",
+            'WkWdfCreateKey(NULL, WK_WDFLDR_ROOT L"\\\\Host", REG_OPTION_VOLATILE,',
+            'RtlInitUnicodeString(&name, L"State")', "REG_SZ, text, chars * sizeof(WCHAR)",
+            "not published", "if (rewrite)", "ZwDeleteValueKey(host, &name)", "not removed",
+            "ZwClose(host)")
+    ordered(body("host/hkmdfroute.c", "WhKmdfRouteRefused"),
+            "publishDecision(WH_KMDF_HOST_FAILED, status, TRUE)")
+    # State follows the publisher's end: WkWdfPublishBoot returns after it made
+    # Boot\Ready, waited for another's, or failed, and the capture's read waits
+    # for Ready too; the host writes State only from the later publication.
+    publisher = (SRC / "kmdf/wkwdfboot.c").read_text(encoding="ascii")
+    publish_body = publisher[publisher.index("static NTSTATUS publish(HANDLE root, HANDLE boot, PCWSTR *step)"):]
+    publish_body = publish_body[:publish_body.index("\n}\n")]
+    assert publish_body.rstrip().endswith("return status;") and \
+        publish_body.index('WkWdfCreateKey(boot, L"Ready", REG_OPTION_VOLATILE') > \
+        publish_body.index('WkWdfSetRoute(boot, L"Route", capture.Route)')
+    ordered(body("kmdf/wkwdfboot.c", "WkWdfPublishBoot"), "status = publish(root, boot, &step);",
+            "status = WkWdfWaitReady(boot);")
+    ordered(body("kmdf/wkwdfboot.c", "WkWdfReadBoot"), 'waitForKey(NULL, WK_WDF_BOOT_KEY L"\\\\Ready")')
+    ordered(body("host/hkmdfroute.c", "WhKmdfRouteStart"), "WkWdfPublishBoot(NULL)",
+            "WkWdfReadBoot(&boot)", "captureRan = TRUE;")
+    ordered(body("host/hkmdfroute.c", "WhKmdfRoutePublish"), "if (!captureRan) return;",
+            "if (WhKmdfBootRoute == WK_WDF_OWN)", "WhKmdfOwnCapability(WhKmdfDpcCapable(),",
+            "WhKmdfOwnLoaderRegionReady()", "WhKmdfBootRoute = WK_WDF_INVALID;",
+            "KeSetTargetProcessorDpc and KeFlushQueuedDpcs", "WhKmdfBootRoute = WK_WDF_INVALID;",
+            "publishDecision(", "statePublished = TRUE;")
+    ordered(body("host/hload.c", "loadDependency"), "ownLoaderPath = TRUE;",
+            "WhDepInitStatus(status, init != NULL, initStatus)",
+            "service == &privatePath && loaderMutexOverflow", "STATUS_INSUFFICIENT_RESOURCES",
+            "giveOwnHostTable(m)", "ownLoaderPath && !NT_SUCCESS(status)", "WhKmdfRouteRefused(status);")
+    ordered(body("host/hmain.c", "WhKmdfOwnLoadImage"), "kmdfDriverService(service, FALSE, TRUE)",
+            "WhKmdfBootRoute == WK_WDF_OWN", "WhKmdfRouteRefused(status);")
+    ordered(body("host/hload.c", "kmdfLibrarySystemRoutine"),
+            'targetDpc[] = L"KeSetTargetProcessorDpc"', "return kmdfTargetDpcRoutine();",
+            "address = hostedSystemRoutine(name);")
+    ordered(body("host/hload.c", "kmdfTargetDpcRoutine"), 'WhSystemRoutine("KeSetTargetProcessorDpc")',
+            "Wh600KmdfTargetAnswer(native != NULL, WhActiveProcessorMask(NULL))",
+            "case WH600_TARGET_NATIVE: return native;",
+            'WhKmdfImportFallback("ntoskrnl.exe", "KeSetTargetProcessorDpc", TRUE)', "return NULL;")
+    ordered(body("host/hload.c", "link"), "if (loaderEvent && !kmdfLoaderRegion())",
+            "return STATUS_NOT_SUPPORTED;", "validImports(base, size, rva, bytes)")
+    # After every start step that can fail and the DPC and APC capabilities,
+    # before any hosted driver links.
+    ordered(body("host/hmain.c", "hostStart"), "WhKmdfRouteStart();", "WhWdm600Init();", "WhWdmInit();",
+            "WhCreateBusDriver(hostDispatch);", "WhCreateBusDriver(hostDispatch);",
+            "if (!NT_SUCCESS(status)) { WhMsiDelete();", "Nothing below fails the host's load.",
+            "WhKmdfRoutePublish();", "hostDriver(drivers, service)")
     ordered(body("host/hkmdfroute.c", "captureOwn"),
             'legacyDos[] = L"\\\\DosDevices\\\\"', "WkWdfReadKitRoot(",
             "if (WhNtVersion < 0x0400 &&", "RtlCompareMemory(kitRoot, dos,",
@@ -1167,7 +1218,7 @@ def check_wdm600_call_sites():
             "status = level600 ? enumerateCopyKey(from, index, &buffer, &bytes)",
             "WH_COPY_BUFFER - 162", "WH_COPY_BUFFER - 160", "if (n > 63) n = 63",
             "status = WhOpenKey(&a", "status = WhOpenKey(&b",
-            "status = copyTree(a, b, depth + 1, level600)", "ZwClose(b)", "ZwClose(a)",
+            "status = copyTree(a, b, depth + 1, level600, marked, kept)", "ZwClose(b)", "ZwClose(a)",
             "if (level600 && !NT_SUCCESS(status)) goto done;", "WhFree(buffer)", "return status")
     ordered(body("host/hpnp.c", "setInterfaceState"),
             "ULONG bytes = interfaceReadBytes(WH_INTERFACE_TARGET_LEGACY * sizeof(WCHAR));",
@@ -1247,7 +1298,7 @@ def check_wdm600_call_sites():
             'WhQueryValue(entry, L"Target", &type, target, &bytes)')
     ordered(body("host/hpnp.c", "interfaceAddReg"),
             'L"Interfaces", &interfaces', "WhOpenKey(&source, interfaces, reference, FALSE)",
-            "status = copyTree(source, entry, 0, level600)", "ZwClose(source)", "return status;")
+            "status = copyTree(source, entry, 0, level600, NULL, NULL)", "ZwClose(source)", "return status;")
     # One KMDF ledger: the intent journal for interrupted commands, with the
     # safety rules (a changed key keeps its record and reports an error, only
     # repair drops a record, unregister goes on past one key's error).
@@ -1642,6 +1693,8 @@ def selftest():
                         offered = option != 0
                     if name == "KeRevertToUserAffinityThread":
                         offered = option == 2
+                    if name == "KeSetTargetProcessorDpc":
+                        offered = system in ("nt31", "nt35")     # with one processor (record 0194)
                     expected = ("system" if system == "nt40" and name != "RtlVerifyVersionInfo"
                                 else "host" if offered else None)
                     assert where[system][full] == expected, (system, full, option)

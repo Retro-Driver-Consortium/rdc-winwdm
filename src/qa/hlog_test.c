@@ -174,6 +174,7 @@ typedef void VOID;
 #include "../host/hcov2d.h"
 
 #define WhInterlockedCompareExchange WK_CMPXCHG
+#define WhInterlockedFetchAdd(value, add) __sync_fetch_and_add(value, add)
 #include "../host/hlog.c"
 
 static char callbackText[WK_DEBUG_BYTES];

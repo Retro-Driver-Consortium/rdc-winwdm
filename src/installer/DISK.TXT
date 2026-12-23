@@ -1,5 +1,5 @@
 ==============================================================================
-                                RDC WinWDM 1.6
+                                RDC WinWDM 1.7
                          WDM and KMDF driver support
 ==============================================================================
 
@@ -89,20 +89,23 @@ folder. It passes its command line on, so SETUP.EXE /S works from the top.
 Each level folder is self-contained when copied whole with its subfolders.
 On NT 4.0, keep all of nt3-4 and run the Setup in nt3-4\nt4 for Explorer.
 
-To upgrade v1.5, run Setup 1.6 over it and restart Windows when asked.
-Do not remove v1.5 first. Setup keeps your WDM level, KMDF, adopted and
-hosted drivers and settings. On Windows NT 4.0, use the Setup that installed
-v1.5: nt3-4\nt4\SETUP.EXE for Explorer, nt3-4\SETUP.EXE for Program Manager.
-If the upgrade stops before the end, run Setup 1.6 again.
+To upgrade v1.5 or v1.6, run Setup 1.7 over it and restart Windows when
+asked. Do not remove the earlier kit first. Setup keeps your WDM level,
+KMDF, adopted and hosted drivers and settings. One exception: if KMDF
+drivers use Microsoft's files on Windows 95, 98 or Me, Setup moves them to
+the kit's own framework, which on 98 and Me needs WDM 6.00. On NT 4.0, use
+the Setup that installed the earlier kit: nt3-4\nt4\SETUP.EXE for Explorer,
+nt3-4\SETUP.EXE for Program Manager.
+If the upgrade stops before the end, run Setup 1.7 again.
 
-Setup 1.6 refuses to install over v1.2 to v1.4 and exits with code 2.
+Setup 1.7 refuses to install over v1.2 to v1.4 and exits with code 2.
 Remove the earlier kit with its own uninstaller and restart Windows.
 On Windows XP or Server 2003 x86, if the v1.3 uninstaller said it kept
 the native KMDF framework, remove the devices that use it and finish
 removing the framework (the WkWdf01000 service and its files) before
-installing v1.6.
-Install v1.6. If rdc-usb-windows was installed, run its installer again
-after installing v1.6. On NT 3.1 to 4.0, also run HOSTCTL wave install
+installing v1.7.
+Install v1.7. If rdc-usb-windows was installed, run its installer again
+after installing v1.7. On NT 3.1 to 4.0, also run HOSTCTL wave install
 and HOSTCTL midi install again from nt3-4\host for any of those
 registrations you used.
 
@@ -118,13 +121,14 @@ nt3-4\kmdf\WKWDFX.EXE to install or remove the own pair. Keep the helper beside
 OWN.MET and the two images. See docs/using/wdm-driver-host.md in the
 repository for the commands.
 
-The Explorer Setup selects the matching own pair by default on a fresh
-install and places it under KMDF\<build> in the installed kit. On x86
-Windows 2000, XP and Server 2003 it offers the pair only when its
-manifest includes an owner for that architecture. Adopted drivers also
-need startup capture. Use /KMDF=none to skip the component. To change the
-installed KMDF configuration, remove it in a separate maintenance run
-first.
+KMDF framework (optional) on Reported levels starts unticked on a new
+installation. Drivers built on KMDF need it ticked. A silent installation
+installs the own pair only with /KMDF=own. The Explorer Setup places it
+under KMDF\<build> in the installed kit. On x86 Windows 2000, XP and
+Server 2003 it offers the pair only when its manifest includes an owner
+for that architecture. Adopted drivers also need startup capture. To
+change the installed KMDF configuration, remove it in a separate
+maintenance run first.
 
 On Windows XP x64 and Server 2003 x64, run nt-x64\SETUP.EXE for the own
 KMDF option. A kit with the amd64 payload carries the pair, the owner,
@@ -179,6 +183,9 @@ driver and its INF to the machine, then use HOSTCTL:
 
   nt3-4\host\HOSTCTL install NAME C:\DRIVERS\NAME.SYS /inf C:\DRIVERS\NAME.INF
   nt3-4\host\HOSTCTL start
+
+For a sound driver, install also does what these two do:
+
   nt3-4\host\HOSTCTL wave install    (WinMM waveOut/waveIn through the host)
   nt3-4\host\HOSTCTL midi install    (WinMM midiOut/midiIn through the host)
   nt3-4\host\HOSTCTL midi remove     (remove the kit's WinMM MIDI registration)
@@ -326,6 +333,127 @@ wdmhost-keys.md in the repository lists every key.
 ==============================================================================
  8. RELEASE HISTORY
 ==============================================================================
+
+1.7
+
+  - On Windows 95 and NT 4.0, a first Explorer Setup without switches starts
+    at the fully supported WDM level: 1.00 on Windows 95 and 1.10 on NT 4.0.
+    Before, it started at WDM 6.00 (approximate), or at 1.20 (approximate) on
+    NT 4.0 with a WDMHOST service that another installation registered. The
+    approximate WDM 1.20 and 6.00 choices are still offered, unticked. Setup
+    run over an installed kit keeps its level, except where it moves the kit
+    off Microsoft's KMDF files on Windows 98 and Me, as described below. The
+    Program Manager wizard on NT 3.1 to 4.0 already started at 1.10.
+  - KMDF framework (optional) starts unticked on a new installation, on every
+    system. Tick it if you have drivers built on KMDF. A silent installation
+    installs the framework only with /KMDF=own; 1.6 installed it without a
+    switch on NT 4.0, 2000, XP and Server 2003. A silent installation without
+    switches on XP and Server 2003 therefore keeps the system's WDM level,
+    where 1.6 also selected WDM 6.00. An upgrade keeps KMDF where it is
+    installed.
+  - On Windows 95, Setup can install the kit's own KMDF framework. KMDF
+    framework (optional) is now offered on Windows 95 and OSR2, and keeps the
+    WDM level you choose. Setup lays the
+    kit's own pair, checks each file, and selects it for the next start of
+    Windows. An earlier kit's choice of Microsoft's framework files there
+    changes to the kit's own.
+  - Microsoft's KMDF files are no longer used on Windows 95, 98 and Me; KMDF
+    drivers run there on the kit's own framework. When the installed kit's
+    KMDF drivers run on Microsoft's files, Setup selects the kit's own
+    framework, tries to remove the files that WKWDFX laid and recorded, and
+    asks for a restart. On 98 and Me it raises a lower WDM level to 6.00,
+    which the framework needs. /KMDF=none goes on without installing the
+    framework. Other files, and files that were changed, stay and are not
+    used.
+  - Setup 1.7 upgrades an installed v1.5 or v1.6 in place and keeps its
+    settings. This holds on Windows 95, 98 and Me and on NT 3.1 to 4.0 as on
+    the later systems. Run it over the earlier kit, then restart Windows. It
+    keeps the WDM level, KMDF, adopted and hosted drivers and their settings;
+    Microsoft's KMDF files on Windows 95, 98 and Me are the exception
+    described above. It still refuses v1.2 to v1.4.
+  - On Windows NT 4.0, removing a kit that has the KMDF framework can take a
+    restart and a second run of Uninstall. The driver host now starts with
+    Windows and uses the framework from then on. Uninstall says so when it is
+    needed.
+  - On Windows 98 First Edition, Setup offers the RDC KMDF framework (KMDF 1.9
+    and 1.11), as on 98 Second Edition and Me.
+  - On Windows 98 and Me, Setup replaces a WDM supplement that differs from
+    its own when it is run over an installed kit, and a restart in the middle
+    of the replacement loads a whole supplement driver.
+  - USB keyboards and mice work. They were found but gave no input. The driver
+    host now starts with Windows, before Windows looks for keyboards and mice.
+    This also repairs an installed RDC USB 0.2.0.0: upgrade RDC WinWDM and
+    restart; USB Setup need not be run again.
+  - The driver host and all its drivers now start with Windows. Keyboards,
+    mice and touch screens start first; disks, sound, serial ports and all
+    other devices follow once Windows has given the drive letters. Before, all
+    started on demand unless you ran HOSTCTL boot. An upgrade changes this
+    too. To go back, run HOSTCTL early off and restart; later upgrades leave
+    it off. A start setting you changed by hand is kept.
+  - Drive letters stay as they are. With HOSTCTL boot USB disks could take
+    letters of other drives; they now get theirs after Windows has given its
+    own.
+  - If Windows does not start after you install a hosted driver, press SPACE
+    at the start and choose Last Known Good.
+  - The USB Tree of rdc-usb-windows shows each USB controller's driver, ports
+    and log again on NT 3.1 to 4.0. Use rdc-usb-windows 0.2.0.0 or later: an
+    earlier USB Tree does not find the driver of a controller with this
+    release. Not tested with a controller behind a PCI bridge.
+  - HD Audio with WDMHDA on Windows 95 and NT 3.1 to 4.0. The unchanged
+    WDMHDA 0.27 driver, written by Andrew Hoffman, plays sound from Windows
+    programs on Windows 95 and on NT 3.1, 3.50, 3.51 and 4.0. RDC WinWDM
+    does not include it: download it from its author,
+    https://github.com/andrew-hoffman/WDMHDA, and convert it with RDC INF
+    Converter; on NT install it with HOSTCTL. Several programs can play at
+    once, and Volume Control sets the volume. It was tested only in the QEMU
+    emulator, not on a real computer. On Windows 95, Setup now turns the WDM
+    sound driver on, also in a silent run and in an upgrade; 95\SETUP.EXE
+    /SOUND95=off or UNINST.EXE /SOUND95=off turns it off and it stays off.
+    Windows 98 and Me use their own sound support.
+  - On Windows 95, Device Manager shows WinWDM's sound device as RDC WinWDM
+    audio.
+  - On NT 3.51 and 4.0, a program that used sound right after a sound driver
+    was installed, before the restart, could crash. This is fixed. Earlier
+    releases have the same fault.
+  - On Windows 95, Windows could hang while it started. This is fixed. Earlier
+    releases have the same fault.
+  - RDCCNG.SYS gives correct SHA-1 and HMAC-SHA-1 results. In 1.3 to 1.6 they
+    were wrong. AES was correct. Setup installs this file on Windows 95 and NT
+    4.0 with WDM 6.00; no driver the kit supports is known to use it.
+  - On Windows 95, drivers that import MmPageEntireDriver or
+    MmResetDriverPaging load.
+  - On NT 3.1 to 4.0 with WDM 6.00, IoIsWdmVersionAvailable(6,1) answers
+    FALSE, as on Windows 7.
+  - NT 3.1 to 3.51: drivers can save and use the floating-point registers
+    (KeSaveFloatingPointState), on the kernels WDMHOST.SYS knows. On NT 3.5 to
+    4.0 a driver's timer resolution request (ExSetTimerResolution) takes
+    effect.
+  - Windows 95: drivers that use floating-point code in a DPC now load and
+    run. On Windows 95 a save is possible at DISPATCH_LEVEL only; other saves
+    answer STATUS_ILLEGAL_FLOAT_CONTEXT. With the WDM 1.20 option, a driver's
+    timer resolution request takes effect, in whole milliseconds.
+  - NT 3.1 to 4.0: a setting an INF marks as not to be replaced keeps the
+    value you gave it when Windows starts again. HOSTCTL nodekey shows the
+    registry key of a device.
+  - HOSTCTL install with several /inf files now writes each file's settings
+    under its own devices; 1.6 wrote those of the second and later files under
+    wrong keys.
+  - The Program Manager wizard installs the RDC KMDF framework on NT 3.1, 3.50
+    and 3.51. Tick KMDF framework (optional) on Reported levels. In a silent
+    run /KMDF=OWN installs it, /KMDF=NONE leaves it out and /REMOVE-KMDF
+    removes it. It runs on any
+    number of processors: on NT 3.1 and 3.50 with more than one, WDMHOST
+    flushes the DPC queues through one thread bound to each processor, checks
+    them at each start and refuses the framework, naming the check in its log,
+    when a check fails. On NT 3.1, 3.50 and 3.51 with more than one processor
+    it was tested only by test programs, not on a running system. Every name
+    the framework's installation uses is an 8.3 name, so the kit may be on NT
+    3.1's FAT. On NT 3.x Setup's log is WWSETUP.LOG in the temporary folder.
+    Uninstall removes the framework first and, when Windows still uses it,
+    asks for a restart and keeps the kit until it is run again. Before, the
+    own pair was installed by hand with WKWDFX.EXE.
+  - HOSTCTL kmdf route runs on NT 3.1, 3.50 and 3.51, and HOSTCTL kmdf status
+    shows the host's decision for the running boot as Host state.
 
 1.6
 

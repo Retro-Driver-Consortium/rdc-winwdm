@@ -563,11 +563,11 @@ static void fill_infs(void)
     FindClose(h);
 }
 
-/* The default output folder of P8: beside the driver folder, named
- * <folder>-<os>-<arch>, with -2, -3 added while that name exists. */
+/* The default output folder of P8 (InfConvOutName): the first that does
+ * not exist yet. */
 static void default_out(char *dest, size_t cap)
 {
-    char given[MAX_PATH + 1], *full, *base, suffix[16];
+    char given[MAX_PATH + 1], *full;
     const char *id = target_id();
     InfConvWin w;
     InfConvIO io;
@@ -583,18 +583,15 @@ static void default_out(char *dest, size_t cap)
     n = strlen(full);
     while (n > 3 && (full[n - 1] == '\\' || full[n - 1] == '/'))
         full[--n] = 0;
-    base = strrchr(full, '\\');
-    if (base && base[1] && n + strlen(id) + 16 < cap) {
-        for (i = 1; i < 1000; ++i) {
-            if (i == 1)
-                suffix[0] = 0;
-            else
-                sprintf(suffix, "-%lu", i);
-            sprintf(dest, "%s-%s-%s%s", full, id, selection(arch) ? "x64" : "x86", suffix);
-            if (InfConvWinExists(dest) == 0)
-                break;
+    for (i = 1; i < 1000; ++i) {
+        if (!InfConvOutName(dest, cap, full, id, selection(arch) != 0, i) ||
+            InfConvWinExists(dest) < 0) {
             *dest = 0;
+            break;
         }
+        if (InfConvWinExists(dest) == 0)
+            break;
+        *dest = 0;
     }
     free(full);
 }

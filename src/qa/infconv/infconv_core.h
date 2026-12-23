@@ -115,6 +115,13 @@ int InfConvRun(int argc, const char *const *argv, const InfConvIO *io,
                char **missing);
 void InfConvFree(char *text);
 
+/* The Ith default output folder (I from 1) of the driver folder FOLDER, an
+ * absolute path with no trailing separator: beside it, <folder>-<os>-<arch>,
+ * with -2, -3 and so on from the second; for Windows 95 the 8.3 name INF95,
+ * INF95-2 to INF95-99. 0 when there is no such name. DEST holds CAP bytes. */
+int InfConvOutName(char *dest, size_t cap, const char *folder, const char *os,
+                   int x64, unsigned long i);
+
 /* The window's output folder field: 1 when it holds a folder the user
  * picked or typed (not empty and not the last default the window filled
  * in), which a change of target or bitness then keeps; 0 when the default

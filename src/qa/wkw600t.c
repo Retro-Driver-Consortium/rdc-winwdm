@@ -284,7 +284,7 @@ static VOID testVersion(void)
     CHECK(RtlIsServicePackVersionInstalled, CALL(RtlIsServicePackVersionInstalled, DDI)(0x06010000) &&
         !CALL(RtlIsServicePackVersionInstalled, DDI)(0x06010100));
     CHECK(IoIsWdmVersionAvailable, CALL(IoIsWdmVersionAvailable, WDM)(6, 0) &&
-        CALL(IoIsWdmVersionAvailable, WDM)(6, 1) && !CALL(IoIsWdmVersionAvailable, WDM)(6, 2));
+        !CALL(IoIsWdmVersionAvailable, WDM)(6, 1) && !CALL(IoIsWdmVersionAvailable, WDM)(6, 2));
 }
 
 static const GUID probeGuid = { 0x46e3392b, 0x5334, 0x4f38, { 0x80,0x21,0xf3,0x66,0x42,0x2a,0x8c,0x01 } };
@@ -462,10 +462,10 @@ static VOID testIrp(PDRIVER_OBJECT driver)
             setPriority(irp, 3) == STATUS_SUCCESS && getPriority(irp) == 3);
     }
     if (irp) {
-        /* No wake can be reported by legacy NT. */
-        CALL(PoSetSystemWake, VOID (NTAPI *)(PIRP))(irp);
+        /* The mark is the IRP's own (record 0194). */
         CHECK(PoGetSystemWake, !CALL(PoGetSystemWake, BOOLEAN (NTAPI *)(PIRP))(irp));
-        CHECK(PoSetSystemWake, !CALL(PoGetSystemWake, BOOLEAN (NTAPI *)(PIRP))(irp));
+        CALL(PoSetSystemWake, VOID (NTAPI *)(PIRP))(irp);
+        CHECK(PoSetSystemWake, CALL(PoGetSystemWake, BOOLEAN (NTAPI *)(PIRP))(irp));
         status = CALL(IoCreateDevice, NTSTATUS (NTAPI *)(PDRIVER_OBJECT, ULONG, PUNICODE_STRING,
             DEVICE_TYPE, ULONG, BOOLEAN, PDEVICE_OBJECT *))(driver, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &device);
         if (status == STATUS_SUCCESS)
@@ -524,8 +524,8 @@ static VOID testOther(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
         typedef VOID (NTAPI *DEFER)(PVOID);
         DEFER defer = (DEFER)FIND("ObDereferenceObjectDeferDelete");
         PDEVICE_OBJECT device;
-        /* Use a real Object Manager object when the kernel supplies this
-         * export. The host self-test checks the legacy absence case. */
+        /* When the deletion runs is WK6USE.SYS's question (record 0192). */
+        CHECK(DeferDeleteExport, defer != NULL);
         if (defer) {
             status = CALL(IoCreateDevice, NTSTATUS (NTAPI *)(PDRIVER_OBJECT, ULONG, PUNICODE_STRING,
                 DEVICE_TYPE, ULONG, BOOLEAN, PDEVICE_OBJECT *))(driver, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &device);

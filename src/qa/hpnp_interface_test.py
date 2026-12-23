@@ -10,7 +10,7 @@ import tempfile
 
 SRC = Path(__file__).resolve().parents[1]
 NAMES = (
-    "WhGuidText", "growCopyBuffer", "enumerateCopyKey", "deleteInterfaceChildren",
+    "publishedKey", "WhGuidText", "growCopyBuffer", "enumerateCopyKey", "deleteInterfaceChildren",
     "deleteInterfaceTreeChildren", "WhDeleteInterfaceChildren", "rollbackInterface",
     "interfaceReadBytes", "readInterfaceId", "clearInterfaceValue",
     "deleteInterfaceKey", "resetInterfaces",
@@ -18,7 +18,7 @@ NAMES = (
     "registerInterfaceOf", "WhIoRegisterDeviceInterface",
     "setInterfaceState", "WhIoSetDeviceInterfaceState", "openInterfaceList", "WhRetireTransientInterfaces",
     "interfaceEntry", "WhListInterfaces", "WhIoGetDeviceInterfaces",
-    "interfaceIdentityAt", "WhIoGetDeviceInterfaceAlias",
+    "WhStrICmpW", "WhInterfaceLevelName", "interfaceIdentityAt", "WhIoGetDeviceInterfaceAlias",
 )
 
 
@@ -87,13 +87,20 @@ def main():
                  "!listed[chars + 1]"),
                 ("            if (!mine) continue;\n", "            continue;\n", "!listed[chars + 1]"),
                 ("sameInterfaceText(id->Device, wantKey) &&", "1 &&", "node.Pdo, 1, &listed) == STATUS_SUCCESS && !listed[0]"),
+                ("                WhAudioRetire(i);\n", "                if (0) WhAudioRetire(i);\n", "retired == 2"),
+                ("            WhAudioRetire(index);\n            told = ", "            told = ", "retirements == 1"),
+                ("            WhAudioRetire(index);\n            if (previousEnabled", "            if (previousEnabled", "retirements == 2"),
+                ("            IoDeleteSymbolicLink(&t);\n            /* With the link gone: a pin asked for since is the new device's. */\n            WhAudioRetire(index);\n",
+                 "            WhAudioRetire(index);\n            IoDeleteSymbolicLink(&t);\n", "deletes == deletesAtRetire"),
+                ("id->Transient ? id->DeviceId : id->Device;", "id->Device;", "drv#bus"),
+                ("WhStrICmpW(id->Reference, L\"Wave\")", "0 && WhStrICmpW(id->Reference, L\"Wave\")", "STATUS_INVALID_PARAMETER"),
                 ("sameInterfaceText(id->DeviceId, wantId));",
                  "wantId != 0);", "node.Pdo, 1, &listed) == STATUS_SUCCESS && !listed[0]"),
         ):
             assert code.count(old) == 1, old
             result = run(code.replace(old, new, 1))
             assert result.returncode == 1 and expected in result.stdout, result.stdout or result.stderr
-        print("hpnp_interface_test: eleven altered copies caught")
+        print("hpnp_interface_test: seventeen altered copies caught")
 
 
 if __name__ == "__main__":

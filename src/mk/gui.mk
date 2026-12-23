@@ -68,11 +68,21 @@ check-info-native-imports:
 rt: $(RT32) $(RT16) $(RT_GUI32) $(RT_CON32) $(RT_DLL32) $(RT_GUI16)
 package: rt build/WKLVREG.EXE
 CHECK_SELFTESTS += installer/check_release.py
-CHECK_SELFTESTS += installer/check_rt.py ../tests/test-ar-normalise.py ../tests/test-release-history.py
+CHECK_SELFTESTS += installer/check_rt.py ../tests/test-ar-normalise.py ../tests/test-release-history.py ../tests/test-release-layout.py
 CHECK_TESTS += build/hosted_test
 build/hosted_test: qa/hosted_test.c gui/hosted.c gui/hosted.h host/htree.c host/htree.h include/wkvercap.h | build
 	$(CC) -std=gnu11 -Wall -Wextra -Werror -O2 qa/hosted_test.c gui/hosted.c host/htree.c -o $@
 	$(CC) -std=gnu89 -Wall -Wextra -Werror -fsyntax-only gui/hosted.c
+
+CHECK_TESTS += build/audiopage_test
+CHECK_SELFTESTS += qa/audiopage_alter.py
+build/audiopage_test: qa/audiopage_test.c gui/audiopage.c gui/audiopage.h include/wkaudpol.h | build
+	$(CC) -Iinclude -Igui -std=c99 -Wall -Wextra -Werror -O2 qa/audiopage_test.c gui/audiopage.c -o $@
+
+CHECK_TESTS += build/audiowin_test
+build/audiowin_test: qa/audiowin_test.c qa/audiowin_fake/windows.h qa/audiowin_fake/winioctl.h gui/audiowin.c gui/audiowin.h \
+    gui/audiorows.h gui/audiopage.c gui/audiopage.h gui/kit.h include/wkmixio.h include/wkaudpol.h | build
+	$(CC) -Iqa/audiowin_fake -Iinclude -Igui -std=c99 -Wall -Wextra -Werror -O2 qa/audiowin_test.c gui/audiopage.c -o $@
 
 CHECK_TESTS += build/rt_test
 
@@ -132,7 +142,7 @@ build/RTTEST.EXE: qa/rt_test.c rt/wkrt.h $(RT32) $(RT_CON32) | build
 	$(W32_CON) name $@ option map=build/RTTEST.map file build/rt_test.obj library $(RT32)
 	$(PE_NORMALISE) $@
 
-W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCHECK HOSTCTL LOADTEST WAVETEST QAAGENT GATETEST \
+W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCHECK HOSTCTL LOADTEST WAVETEST QAAGENT GATETEST WKFPUSE \
     STRMTEST AVSTEST WKLVREG SETUP
 $(addprefix build/,$(addsuffix .EXE,$(W32_PROGRAMS))): rt/wkrt.h $(RT32) $(RT_GUI32) $(RT_CON32)
 
@@ -211,7 +221,7 @@ build/W16CHECK.EXE: qa/win16_target_check.c gui/probe.c gui/target.c gui/kit.h i
 # Setup and Uninstall's failure paths, install.c read by a host test over a
 # fake disk (qa/install_host/shim.h): the WDM copies, the marker, the driver
 # and group registration.
-INSTALL_TEST_SOURCES = qa/install_rollback_test.c qa/install_host/shim.h gui/install.c gui/setup_levels.h gui/setup_level_data.h include/wkwdfroute_reg.h include/wkwdfroute_str.h include/wkwdfroute.h rt/rtsha256.c rt/rtsha256.h
+INSTALL_TEST_SOURCES = qa/install_rollback_test.c qa/install_host/shim.h gui/install.c gui/kmdfnt3w.h gui/kmdfnt3.h gui/setup_levels.h gui/setup_level_data.h include/wkwdfroute_reg.h include/wkwdfroute_str.h include/wkwdfroute.h rt/rtsha256.c rt/rtsha256.h installer/kit_version.nsh
 INSTALL_TEST_CC = $(CC) -fno-builtin -Irt -std=c11 -Wall -Wextra -Werror -O2
 CHECK_TESTS += build/install_rollback_test build/install_rollback16_test
 
@@ -222,25 +232,71 @@ build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) qa/install_rollback_test.c rt/rtsha256.c -o $@
 
 CHECK_TESTS += build/install_maintenance_test
+# The NT 3.x wizard's KMDF component and its altered copies (record 0101).
+CHECK_SELFTESTS += qa/kmdfnt3_wizard_test.py
 build/install_maintenance_levels.h: qa/setup_level_policy_test.py gui/service.c | build
 	python3 -B $< --maintenance-source > $@.tmp && mv $@.tmp $@
 
 build/install_maintenance_test: $(INSTALL_TEST_SOURCES) build/install_maintenance_levels.h | build
-	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_INSTALL_TRACE -Ibuild -DWK_INSTALL_MAINT_TEST qa/install_rollback_test.c rt/rtsha256.c -o $@
+	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_INSTALL_TRACE -Ibuild -DWK_INSTALL_MAINT_TEST -DWK_KIT_VERSION=$(KIT_VERSION) qa/install_rollback_test.c rt/rtsha256.c -o $@
 
 CHECK_TESTS += build/dde_group_test
 build/dde_group_test: qa/dde_group_test.c qa/dde_host/ddeml.h gui/dde.c | build
 	$(CC) -Iqa/dde_host -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
-CHECK_TESTS += build/hostctl_test build/wavemidi_test build/hostctl_kmdf_route_test
+CHECK_TESTS += build/wavemix_nt_test
+build/wavemix_nt_test: qa/wavemix_nt_test.c mmdrv/wdmwave.c mmdrv/wavemix_nt.h mmdrv/wavepcm.c mmdrv/wkmix.c mmdrv/wkmxd.h \
+    include/wkmixio.h include/wkaudpol.h | build
+	$(CC) -Iinclude -std=c11 -Wall -Wextra -Werror -O2 qa/wavemix_nt_test.c mmdrv/wavepcm.c mmdrv/wkmix.c -o $@
+CHECK_TESTS += build/hostearly_test build/hostearly_win_test build/hostctl_test build/wavemidi_test build/hostctl_kmdf_route_test
 build/hostctl_kmdf_route_test: qa/hostctl_kmdf_route_test.c qa/hostctl_kmdf_route.h include/wkwdfroute.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+build/wavemidi_test: mmdrv/wavemix_nt.h mmdrv/wkmix.h mmdrv/wkmxd.h include/wkmixio.h include/wkaudpol.h
 build/wavemidi_test: qa/wavemidi_test.c mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h \
-    mmdrv/wavepcm.c mmdrv/wavepcm.h | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< mmdrv/wavepcm.c -o $@
+    mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepcmt.h | build
+	$(CC) -Iinclude -std=c11 -Wall -Wextra -Werror -O2 qa/wavemidi_test.c mmdrv/wavepcm.c mmdrv/wkmix.c -o $@
 
-build/hostctl_test: qa/hostctl_test.c include/wkwdfx_ledger.h include/wkwdfroute_reg.h include/wkwdfroute_str.h qa/hostctl_win.h qa/hostctl_registry_test.c qa/hostctl_kmdf_win.h qa/hostctl_kmdf_registry.h qa/hostctl_registry_paths.h include/wkwdfroute.h qa/hostctl_lib.h qa/hostctl_inf.h qa/hostctl_midi_profile.h qa/hostctl_remove.h qa/hostctl.c qa/hostctl_events.h include/wk_evlog.h host/hcontrol.h installer/desktop.nsi include/wkvercap.h rt/rtsha256.c rt/rtsha256.h include/wkdebugfilter.h | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostctl_test.c rt/rtsha256.c -o $@
+# The mixer core of design record 0181 (M1): its host test as the host's
+# types give it, and 32-bit with the Win16 build's types and int defined as
+# short in wkmix.c, so a value held in an int is held in 16 bits, as in
+# WDMWAV16.DRV (promotion stays the host's; qa/wkmix_alter.py holds the
+# core to types of spelled-out width); and its altered copies.
+CHECK_TESTS += build/wkmix_test build/wkmix16_test
+CHECK_SELFTESTS += qa/wkmix_alter.py
+WKMIX_TEST_INPUTS = qa/wkmix_test.c mmdrv/wkmix.c mmdrv/wkmix.h mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepcmt.h
+build/wkmix_test: $(WKMIX_TEST_INPUTS) | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 qa/wkmix_test.c mmdrv/wkmix.c mmdrv/wavepcm.c -lm -o $@
+build/wkmix16_test: $(WKMIX_TEST_INPUTS) | build
+	$(CC) -m32 -std=c99 -Wall -Wextra -Werror -O2 -DWK_MIX_LONG_TYPES -Dint=short -c mmdrv/wkmix.c -o build/wkmix16.o
+	$(CC) -m32 -std=c99 -Wall -Wextra -Werror -O2 -DWK_MIX_LONG_TYPES -DWK_MIX_TEST_INT16 qa/wkmix_test.c mmdrv/wavepcm.c \
+	    build/wkmix16.o -lm -o $@
+
+# The rate converter of design record 0181 (C1): its host test as the
+# host's types give it, and 32-bit with the Win16 build's types and int
+# defined as short in wavepcm.c, as wkmix16_test builds the mixer core; and
+# its altered copies, with those of the callers in wdmwav16.c and wdmwave.c
+# (the last only with a Win32 compiler, WK_W32_CC).
+CHECK_TESTS += build/wavepcm_test build/wavepcm16_test
+CHECK_SELFTESTS += qa/wavepcm_tables.py qa/wavepcm_alter.py
+WAVEPCM_TEST_INPUTS = qa/wavepcm_test.c mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepcmt.h
+build/wavepcm_test: $(WAVEPCM_TEST_INPUTS) | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 qa/wavepcm_test.c mmdrv/wavepcm.c -lm -o $@
+build/wavepcm16_test: $(WAVEPCM_TEST_INPUTS) | build
+	$(CC) -m32 -std=c99 -Wall -Wextra -Werror -O2 -DWK_PCM_LONG_TYPES -Dint=short -c mmdrv/wavepcm.c -o build/wavepcm16.o
+	$(CC) -m32 -std=c99 -Wall -Wextra -Werror -O2 -DWK_PCM_LONG_TYPES -DWK_PCM_TEST_INT16 qa/wavepcm_test.c \
+	    build/wavepcm16.o -lm -o $@
+
+build/hostearly_test: qa/hostearly_test.c include/wkhostearly.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+CHECK_SELFTESTS += qa/hostearly_alter.py
+
+build/hostearly_win_test: qa/hostearly_win_test.c qa/hostctl_early.h include/wkhostearly.h include/wkhostwait.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -D_GNU_SOURCE -O2 $< -o $@
+
+build/hostctl_test: qa/hostctl_audio.h include/wkaudreg.h include/wkaudpol.h include/wkmixio.h
+build/hostctl_test: qa/hostctl_test.c include/wkwdfx_ledger.h include/wkwdfroute_reg.h include/wkwdfroute_str.h qa/hostctl_win.h qa/hostctl_registry_test.c qa/hostctl_kmdf_win.h qa/hostctl_kmdf_registry.h qa/hostctl_registry_paths.h include/wkwdfroute.h qa/hostctl_lib.h qa/hostctl_inf.h qa/hostctl_noclobber.h qa/hostctl_midi_profile.h qa/hostctl_remove.h qa/hostctl_early.h include/wkhostearly.h include/wkhostwait.h qa/hostctl.c qa/hostctl_events.h include/wk_evlog.h host/hcontrol.h installer/desktop.nsi include/wkvercap.h rt/rtsha256.c rt/rtsha256.h include/wkdebugfilter.h qa/wkwdfx/wkwdfx_win.c | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iinclude -O2 qa/hostctl_test.c rt/rtsha256.c -o $@
 
 HOSTCTL_COLLECT = qa/hostctl_collect.h qa/hostctl_kmdf_registry.h qa/hostctl_registry_paths.h include/wk_diag_snapshot.h include/wk_evlog.h \
     include/wk_log.h include/wkwdfroute.h include/wkwdfroute_str.h include/wkwdfx_ledger.h
@@ -251,10 +307,10 @@ CHECK_SELFTESTS += qa/hostctl_collect_formats_test.py
 # DDK types for the shared renderer on an LP64 test host.
 build/hostctl_collect_test: qa/hostctl_collect_test.c qa/hostctl_collect_fake.h qa/hostctl_collect.c \
     qa/hostctl_collect_win.c $(HOSTCTL_COLLECT) qa/hostctl_lib.h \
-    kernel/wkevlog.c qa/wdm_host/ntddk.h \
+    kernel/wkevlog.c qa/wdm_host/ntddk.h qa/wkwdfx/wkwdfx_core.c qa/wkwdfx/wkwdfx_core.h \
     rt/rtsha256.c rt/rtsha256.h installer/kit_version.nsh | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -DWK_KIT_VERSION=$(KIT_VERSION) -DWK_WDM_HOST_LLP64 -Iqa/wdm_host -Iinclude \
-	    qa/hostctl_collect_test.c qa/hostctl_collect.c kernel/wkevlog.c rt/rtsha256.c -o $@
+	    qa/hostctl_collect_test.c qa/hostctl_collect.c qa/wkwdfx/wkwdfx_core.c kernel/wkevlog.c rt/rtsha256.c -o $@
 
 .PHONY: check-hostctl-collect check-hostctl-collect-formats
 check-hostctl-collect: build/hostctl_collect_test
@@ -268,10 +324,10 @@ KIT_VERSION = $(shell sed -n 's/^!define KIT_VERSION "\([0-9.][0-9.]*\)".*/\1/p'
 
 build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_collect.c qa/hostctl_collect_win.c $(HOSTCTL_COLLECT) \
     installer/kit_version.nsh kernel/wkevlog.c kernel/wkw120vxd_types.h \
-    qa/hostctl_win.h qa/hostctl_lib.h qa/hostctl_inf.h qa/hostctl_midi_profile.h qa/hostctl_remove.h \
-    qa/hostctl_inventory.h qa/hostctl_events.h include/wk_evlog.h qa/hostctl_kmdf_win.h qa/hostctl_kmdf_route.h include/wkwdfroute_reg.h include/wkwdfroute_str.h include/wkwdfroute.h \
+    qa/hostctl_audio.h include/wkaudreg.h include/wkaudpol.h include/wkmixio.h include/protocol.h qa/hostctl_win.h qa/hostctl_lib.h qa/hostctl_inf.h qa/hostctl_noclobber.h qa/hostctl_midi_profile.h qa/hostctl_remove.h qa/hostctl_early.h include/wkhostearly.h include/wkhostwait.h \
+    qa/hostctl_inventory.h qa/hostctl_nodekey.h include/wkhostkey.h qa/hostctl_events.h include/wk_evlog.h qa/hostctl_kmdf_win.h qa/hostctl_kmdf_route.h include/wkwdfroute_reg.h include/wkwdfroute_str.h include/wkwdfroute.h \
     include/wkhostinv.h host/hcontrol.h host/htree.h include/wkvercap.h include/wkwdfx_ledger.h qa/wkwdfx/wkwdfx_win.h build/wkwdfx_win.obj build/wkcab.obj qa/wkwdfx/wkwdfx_core.c qa/wkwdfx/wkwdfx_core.h include/wkdebugfilter.h | build
-	$(W32CC) -fo=build/hostctl.obj $<
+	$(W32CC) -i=include -fo=build/hostctl.obj $<
 	$(W32CC) $(RT_WARN) -fo=build/hostctl_collect.obj qa/hostctl_collect.c
 	$(W32CC) $(RT_WARN) -dWK_KIT_VERSION=$(KIT_VERSION) -fo=build/hostctl_collect_win.obj qa/hostctl_collect_win.c
 	$(W32CC) $(RT_WARN) -dWK_EVLOG_VXD -i=include -fo=build/hostctl_collect_evlog.obj kernel/wkevlog.c
@@ -285,11 +341,24 @@ build/KE2CALL.EXE: qa/ke2call.c $(RT32) $(RT_CON32) | build
 	$(PE_NORMALISE) $@
 
 # WinMM wave and MIDI driver (user mode) through the NT host.
-build/WDMWAVE.DLL: mmdrv/wdmwave.c mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h mmdrv/wdmwave.lnk rt/wkrt.h $(RT32) $(RT_DLL32) | build
-	$(W32CC) -bd -ox -wx -we -fo=build/wdmwave.obj $<
+build/WDMWAVE.DLL: mmdrv/wavemix_nt.h mmdrv/wkmix.c mmdrv/wkmix.h mmdrv/wkmxd.h include/wkmixio.h include/wkaudpol.h
+build/WDMWAVE.DLL: mmdrv/wdmwave.c mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepcmt.h mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h mmdrv/wdmwave.lnk rt/wkrt.h $(RT32) $(RT_DLL32) | build
+	$(W32CC) -bd -ox -wx -we -i=include -fo=build/wdmwave.obj mmdrv/wdmwave.c
 	$(W32CC) -bd -ox -wx -we -fo=build/wavepcm32.obj mmdrv/wavepcm.c
+	$(W32CC) -bd -ox -wx -we -fo=build/wkmix32.obj mmdrv/wkmix.c
 	wlink @mmdrv/wdmwave.lnk option nodefaultlibs,dosseg,map=build/WDMWAVE.map \
-	    name $@ file $(RT_DLL32),build/wdmwave.obj,build/wavepcm32.obj library $(RT32)
+	    name $@ file $(RT_DLL32),build/wdmwave.obj,build/wavepcm32.obj,build/wkmix32.obj library $(RT32)
+	$(PE_NORMALISE) $@
+
+# The programs of design record 0185's guest readings.
+build/WKGHAND.EXE build/WKGBCAST.EXE: rt/wkrt.h $(RT32) $(RT_CON32)
+build/WKGHAND.EXE: qa/wkgaps_client.c qa/wkgtype.h | build
+	$(W32CC) -wx -we -dWK_GAPS_TYPE -fo=build/wkghand.obj $<
+	$(W32_CON) name $@ option map=build/WKGHAND.map file build/wkghand.obj library $(RT32)
+	$(PE_NORMALISE) $@
+build/WKGBCAST.EXE: qa/wkgaps_client.c qa/wkgtype.h | build
+	$(W32CC) -wx -we -fo=build/wkgbcast.obj $<
+	$(W32_CON) name $@ option map=build/WKGBCAST.map file build/wkgbcast.obj library $(RT32)
 	$(PE_NORMALISE) $@
 
 # The Win32 client of the VMM backend's PE loader test (WKLOADT.SYS, mk/v95.mk).
@@ -304,6 +373,14 @@ build/GATETEST.EXE: qa/gate_client.c include/wk_gate.h | build
 	$(W32CC) -i=include -fo=build/gate_client.obj $<
 	$(W32_CON) name $@ option map=build/GATETEST.map file build/gate_client.obj library $(RT32)
 	$(PE_NORMALISE) $@
+
+# The programs of design record 0184's guest reading (section 7.4).
+build/WKFPUSE.EXE: qa/wkfpuse.c qa/wkfpuse.h | build
+	$(W32CC) -wx -we -fo=build/wkfpuse.obj $<
+	$(W32_CON) name $@ option map=build/WKFPUSE.map file build/wkfpuse.obj library $(RT32)
+	$(PE_NORMALISE) $@
+build/WKFPDOS.COM: qa/wkfpdos.asm | build
+	$(NASM) -f bin $< -o $@
 
 # The Win32 client of STREAM.SYS's guest readings (WKSTRM.SYS, qa/stream_mini.c;
 # design record 0033, section 8, step 6), and the host test of the frame
@@ -381,26 +458,29 @@ build/rt/dll16.obj: rt/rtstart16dll.asm | build
 	nasm -f obj $< -o $@
 
 build/WIN95/WDMWAV16.DRV: mmdrv/wdmwav16.c mmdrv/wdmwav16.def mmdrv/wdmwav16.lnk \
-    mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepos.h mmdrv/midibytes.h mmdrv/winmm16.h \
+    mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepcmt.h mmdrv/wavepos.h mmdrv/midibytes.h mmdrv/winmm16.h \
+    mmdrv/wavmix16.h mmdrv/wavmxd16.h mmdrv/wkmxd.h mmdrv/wkmix.c mmdrv/wkmix.h \
     include/wk_audio.h include/protocol.h $(RT16) build/rt/dll16.obj | build
 	mkdir -p build/WIN95
 	$(W16CC) -3 -bd -zu -i=include -wx -we -fo=build/wdmwav16-16.obj $<
 	$(W16CC) -3 -bd -zu -i=include -wx -we -fo=build/wavepcm-16.obj mmdrv/wavepcm.c
+	$(W16CC) -3 -bd -zu -i=include -wx -we -fo=build/wkmix-16.obj mmdrv/wkmix.c
 	wlink @mmdrv/wdmwav16.lnk name $@ option map=build/WIN95/WDMWAV16.map \
-	    file build/rt/dll16.obj,build/wdmwav16-16.obj,build/wavepcm-16.obj library $(RT16)
+	    file build/rt/dll16.obj,build/wdmwav16-16.obj,build/wavepcm-16.obj,build/wkmix-16.obj library $(RT16)
 
 CHECK_SELFTESTS += qa/winmm95_setup_test.py
 CHECK_TESTS += build/winmm95_test build/winmm95_ks_test
-build/winmm95_test: qa/winmm95_test.c qa/winmm95_win16.c qa/winmm95_win16.h mmdrv/wdmwav16.c \
-    mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepos.h \
+build/winmm95_test: qa/winmm95_test.c qa/winmm95_win16.c qa/winmm95_win16.h qa/winmm95_mix.h mmdrv/wdmwav16.c \
+    mmdrv/wavmix16.h mmdrv/wavmxd16.h mmdrv/wkmxd.h mmdrv/wkmix.c mmdrv/wkmix.h \
+    mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepcmt.h mmdrv/wavepos.h \
     mmdrv/midibytes.h kernel/vxd_audio_pm.h include/wk_audio.h include/protocol.h | build
 	$(CC) -Iinclude -std=c99 -Wall -Wextra -Werror -O2 $(filter-out mmdrv/wdmwav16.c,$(filter %.c,$^)) -o $@
 
 build/winmm95_ks_test: qa/winmm95_ks_test.c qa/winmm95_ks.h qa/vmm_pnplife_host/ntddk.h \
-    kernel/vxd_audio.c kernel/vxd_host.h kernel/vxd_audio_pm.h include/wk_audio.h include/protocol.h | build
+    kernel/vxd_audio.c kernel/vxd_host.h kernel/vxd_audio_pm.h include/wk_audio.h include/wkaudpol.h include/protocol.h | build
 	$(CC) -Iinclude -Iqa/vmm_pnplife_host -fshort-wchar -std=c99 -Wall -Wextra -Werror -O2 $< -o $@
 
-CHECK_TESTS += build/setup_launcher_test build/setup_levels_test build/setup_desktop_policy_test build/setup_kmdf_policy_test build/setup_kmdf_files_test build/setup_kmdf98_test build/setup_upgrade_test build/setup_storage_test
+CHECK_TESTS += build/setup_launcher_test build/setup_levels_test build/setup_desktop_policy_test build/setup_kmdf_policy_test build/setup_kmdf_files_test build/setup_kmdf98_test build/setup_kmdf95_test build/setup_kmdf_legacy_test build/setup_upgrade_test build/setup_storage_test build/setup_supplement98_test
 build/setup_launcher_test: qa/setup_launcher_test.c gui/setup_launcher.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
@@ -417,14 +497,28 @@ build/setup_kmdf_files_test: qa/setup_kmdf_files_test.py | build
 build/setup_kmdf98_test: qa/setup_kmdf98_test.py | build
 	tr -d '\r' < $< > $@
 	chmod +x $@
+# The same installation on Windows 95 (record 0123, section 5).
+build/setup_kmdf95_test: qa/setup_kmdf95_test.py qa/setup_kmdf98_test.py | build
+	tr -d '\r' < $< > $@
+	chmod +x $@
+# Microsoft's pair of an earlier kit on Windows 95, 98 and Me (record 0180).
+build/setup_kmdf_legacy_test: qa/setup_kmdf_legacy_test.py qa/setup_kmdf98_test.py | build
+	tr -d '\r' < $< > $@
+	chmod +x $@
 build/setup_upgrade_test: qa/setup_upgrade_test.py | build
+	tr -d '\r' < $< > $@
+	chmod +x $@
+# The 98-family supplement refresh under the second VxD name (records 0177, 0179).
+build/setup_supplement98_test: qa/setup_supplement98_test.py | build
 	tr -d '\r' < $< > $@
 	chmod +x $@
 
 .PHONY: setup-kmdf-files-compile-check
-setup-kmdf-files-compile-check: build/setup_kmdf_files_test build/setup_kmdf98_test
+setup-kmdf-files-compile-check: build/setup_kmdf_files_test build/setup_kmdf98_test build/setup_kmdf95_test build/setup_kmdf_legacy_test
 	./build/setup_kmdf_files_test --compile-only
 	./build/setup_kmdf98_test --compile-only
+	./build/setup_kmdf95_test --compile-only
+	./build/setup_kmdf_legacy_test --compile-only
 
 CHECK_SELFTESTS += qa/setup_level_policy_test.py
 CHECK_SELFTESTS += installer/gen_setup_sha256.py
@@ -432,5 +526,5 @@ build/setup_levels_test: qa/setup_levels_test.c gui/setup_levels.h gui/setup_lev
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 build/setup_storage_writers.h: qa/setup_level_policy_test.py gui/service.c qa/hostctl.c qa/hostctl_lib.h | build
 	python3 -B $< --storage-source > $@.tmp && mv $@.tmp $@
-build/setup_storage_test: qa/setup_storage_test.c build/setup_storage_writers.h include/wkvercap.h | build
+build/setup_storage_test: qa/setup_storage_test.c build/setup_storage_writers.h include/wkvercap.h include/wkaudreg.h include/wkaudpol.h | build
 	$(CC) -Ibuild -std=c11 -Wall -Wextra -Werror -O2 $< -o $@

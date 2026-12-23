@@ -936,6 +936,10 @@ static NTSTATUS usbBridgeStart(void)
         registrationRelease();
         return STATUS_SUCCESS;
     }
+    if (functionsClosing) {     /* the shutdown was here first: a late start (hhold.h) */
+        registrationRelease();
+        return STATUS_DEVICE_NOT_READY;
+    }
     RtlInitUnicodeString(&name, L"\\Device\\WinUsbDev");
     status = IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &usbFile, &device);
     if (!NT_SUCCESS(status)) WhLog("host: WINUSB not present (%x)\n", status);

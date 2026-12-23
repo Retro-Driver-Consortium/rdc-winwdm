@@ -74,6 +74,7 @@ ntoskrnl.exe!KeNumberProcessors
 ntoskrnl.exe!KeQuerySystemTime
 ntoskrnl.exe!KeQueryTickCount
 ntoskrnl.exe!KeQueryTimeIncrement
+ntoskrnl.exe!KeReadStateSemaphore   exported by NT 3.1 to 4.0 (record 0185, section 2.3)
 ntoskrnl.exe!KeReadStateTimer
 ntoskrnl.exe!KeReadStateEvent
 ntoskrnl.exe!KeReleaseMutex

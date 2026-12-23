@@ -17,6 +17,24 @@
 #include "wkseh_disp.h"
 #include "wdmshutdown.h"
 
+/* Record 0184, section 4.2: the depth of open floating-point pairs, which
+ * vxd_fpu.c changes, and the stop it installs. No hosted switch, pass or
+ * routine return may leave a pair open. */
+volatile ULONG WkFpuDepth = 0;
+VOID (*WkFpuStopHook)(ULONG kind, ULONG_PTR p2, ULONG_PTR p3) = NULL;
+ULONG WkFpuPassRefusals = 0;
+
+static VOID fpuStop(ULONG kind, ULONG_PTR p2, ULONG_PTR p3)
+{
+    if (WkFpuStopHook) WkFpuStopHook(kind, p2, p3);
+}
+
+static VOID schedSwitch(PVOID from, PVOID to)
+{
+    if (WkFpuDepth) fpuStop(0x100, (ULONG_PTR)WkSchedCurrentThread(), 0);
+    WkPlatSwitch(from, to);
+}
+
 /* Header.Type values (the DDK's KOBJECTS). */
 #define WK_TYPE_EVENT_NOTIFICATION 0
 #define WK_TYPE_EVENT_SYNCHRONIZATION 1
@@ -149,7 +167,8 @@ typedef struct WK_EXPANDED_STACK {
     PVOID Argument;
 } WK_EXPANDED_STACK;
 static WK_EXPANDED_STACK *expandedStacks;
-static BOOLEAN inPass;
+static BOOLEAN inPass, eventPass;
+VOID (*WkSchedCallerServe)(VOID) = NULL;
 static ULONG_PTR passThread;             /* the VMM thread in the pass */
 static BOOLEAN initialized;
 static PKMUTANT nativeMutants;
@@ -468,7 +487,11 @@ static BOOLEAN runDpcs(KIRQL resumeIrql)
         a2 = dpc->SystemArgument2;
         WkIrql = DISPATCH_LEVEL;
         WkPlatRestore(token);
-        dpc->DeferredRoutine(dpc, dpc->DeferredContext, a1, a2);
+        {
+            ULONG depth = WkFpuDepth;
+            dpc->DeferredRoutine(dpc, dpc->DeferredContext, a1, a2);
+            if (WkFpuDepth > depth) fpuStop(0x102, (ULONG_PTR)dpc, (ULONG_PTR)dpc->DeferredRoutine);
+        }
         WkIrql = resumeIrql;
         ran = TRUE;
     }
@@ -478,7 +501,10 @@ static BOOLEAN runDpcs(KIRQL resumeIrql)
  * A PASSIVE_LEVEL caller on this UP scheduler cannot overlap a running
  * DPC. Keep later insertions on the far side of the marker, even at high
  * importance, so a DPC that requeues itself cannot delay the barrier.
- * VMM callbacks outside this queue are outside the drain. */
+ * VMM callbacks outside this queue are outside the drain.
+ * A caller that lowered IRQL inside a floating-point pair cannot be given
+ * the drain, which would run other drivers' DPCs in it, nor be told that it
+ * was made: it stops, as at a wait (record 0184, section 4.2). */
 VOID NTAPI Wk600FlushQueuedDpcs(VOID)
 {
     LIST_ENTRY barrier;
@@ -486,6 +512,11 @@ VOID NTAPI Wk600FlushQueuedDpcs(VOID)
 
     if (!initialized || WkIrql != PASSIVE_LEVEL) {
         WkPlatRestore(token);
+        return;
+    }
+    if (WkFpuDepth && dpcQueue.Flink != &dpcQueue) {
+        WkPlatRestore(token);
+        fpuStop(0x100, (ULONG_PTR)WkSchedCurrentThread(), 0);
         return;
     }
     listInsertTail(&dpcQueue, &barrier);
@@ -757,7 +788,7 @@ static NTSTATUS block(WK_THREAD *thread)
 {
     KIRQL irql = WkIrql;
     thread->State = THREAD_WAITING;
-    WkPlatSwitch(thread->Context, passContext);
+    schedSwitch(thread->Context, passContext);
     WkIrql = irql;
     return thread->WaitStatus;
 }
@@ -1621,12 +1652,13 @@ static VOID endThread(WK_THREAD *thread, NTSTATUS status)
     if (win95())
         while (!listEmpty(&thread->Mutants))
             abandonMutant(CONTAINER(thread->Mutants.Flink, KMUTANT, MutantListEntry));
+    if (WkFpuDepth) fpuStop(0x103, (ULONG_PTR)thread, 0);
     thread->State = THREAD_ENDED;
     thread->HardErrorsDisabled = FALSE;
     WkSchedSetDeviceToVerify(thread, NULL);
     thread->Header.SignalState = 1;
     signalObject(&thread->Header, 0);
-    WkPlatSwitch(thread->Context, passContext);
+    schedSwitch(thread->Context, passContext);
     /* never resumed */
 }
 
@@ -1705,6 +1737,12 @@ NTSTATUS WkSchedCreateThread(PKSTART_ROUTINE routine, PVOID context, PVOID *resu
 
 BOOLEAN WkSchedInThread(VOID) { return current != NULL; }
 BOOLEAN WkSchedInPass(VOID) { return inPass; }
+/* The caller is the running hosted thread, on the VMM thread that runs the
+ * pass: another VMM thread also finds current set while a service blocks. A
+ * thread with a floating-point pair open, or under a DPC drain's barrier,
+ * may not be switched away from. */
+BOOLEAN WkSchedCallerHosted(VOID) { return dispatcherThread() != NULL && !WkFpuDepth && !dpcBarrier; }
+BOOLEAN WkSchedInEventPass(VOID) { return inPass && eventPass && dispatcherThread() != NULL; }
 PVOID WkSchedCurrentThread(VOID) { return current; }
 
 static NTSTATUS NTAPI psCreateSystemThread(PHANDLE handle, ULONG access, POBJECT_ATTRIBUTES attributes,
@@ -1940,7 +1978,7 @@ static NTSTATUS NTAPI keDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alert
         KIRQL irql = WkIrql;
         thread->State = THREAD_READY;
         listInsertTail(&readyQueue, &thread->ReadyEntry);
-        WkPlatSwitch(thread->Context, passContext);
+        schedSwitch(thread->Context, passContext);
         WkIrql = irql;
         return STATUS_SUCCESS;
     }
@@ -2235,7 +2273,7 @@ static VOID passBody(VOID)
             WkIrql = PASSIVE_LEVEL;
             sliceStart = runtimeClock();
             WkPlatRestore(token);
-            WkPlatSwitch(passContext, thread->Context);
+            schedSwitch(passContext, thread->Context);
             token = WkPlatDisable();
             slice = runtimeClock() - sliceStart;
             thread->RunMilliseconds += slice;
@@ -2258,7 +2296,7 @@ static VOID passEntry(VOID)
 {
     for (;;) {
         passBody();
-        WkPlatSwitch(passContext, passCaller);
+        schedSwitch(passContext, passCaller);
     }
 }
 
@@ -2267,12 +2305,29 @@ BOOLEAN WkSchedPass(VOID)
     BOOLEAN empty;
     KIRQL old = WkIrql;
     if (!initialized || inPass || dpcBarrier || dispatcherWait) return FALSE;
+    /* Record 0184, section 4.2, item 2: no pass under an open pair. */
+    if (WkFpuDepth) {
+        ++WkFpuPassRefusals;
+        return TRUE;
+    }
+    if (!eventPass && WkSchedCallerServe && old == PASSIVE_LEVEL) WkSchedCallerServe();
+    if (inPass) return FALSE;          /* an event's pass, while the call blocked */
     inPass = TRUE;
     passThread = WkPlatCurrentThread();
-    WkPlatSwitch(passCaller, passContext);
+    schedSwitch(passCaller, passContext);
     if (win95()) WkIrql = old;
     empty = !passWorked;
     inPass = FALSE;
+    return empty;
+}
+
+BOOLEAN WkSchedPassFromEvent(VOID)
+{
+    BOOLEAN empty;
+    if (inPass) return FALSE;          /* the outer pass keeps its own kind */
+    eventPass = TRUE;
+    empty = WkSchedPass();
+    eventPass = FALSE;
     return empty;
 }
 
@@ -2292,7 +2347,7 @@ static VOID gatewayEntry(VOID)
     WkPlatRestore(token);
     for (;;) {
         entry->Result = entry->Action(entry->Argument);
-        WkPlatSwitch(entry->Context, entry->Caller);
+        schedSwitch(entry->Context, entry->Caller);
     }
 }
 
@@ -2363,7 +2418,7 @@ ULONG WkSchedEntryProcess(ULONG (*action)(PVOID), PVOID argument, ULONG_PTR proc
         entry->Action = action;
         entry->Argument = argument;
         WkPlatRestore(token);
-        WkPlatSwitch(entry->Caller, entry->Context);
+        schedSwitch(entry->Caller, entry->Context);
         result = entry->Result;
     }
     token = WkPlatDisable();
@@ -2485,7 +2540,7 @@ static VOID expandedEntry(VOID)
     WK_EXPANDED_STACK *entry = findExpanded(id, hostedThread(id));
     WkPlatRestore(token);
     entry->Callout(entry->Argument);
-    WkPlatSwitch(entry->Context, entry->Caller);
+    schedSwitch(entry->Context, entry->Caller);
 }
 
 static VOID NTAPI ioGetStackLimits(ULONG_PTR *low, ULONG_PTR *high);
@@ -2522,7 +2577,7 @@ NTSTATUS Wk600ExpandStack(WK_600_CALLOUT routine, PVOID argument, SIZE_T bytes)
     expandedStacks = &entry;
     if (slot) *slot = entry.Context;
     WkPlatRestore(token);
-    WkPlatSwitch(entry.Caller, entry.Context);
+    schedSwitch(entry.Caller, entry.Context);
     token = WkPlatDisable();
     if (slot) *slot = entry.Caller;
     for (link = &expandedStacks; *link != &entry; link = &(*link)->Next) ;

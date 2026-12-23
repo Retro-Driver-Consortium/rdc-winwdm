@@ -2616,6 +2616,7 @@ int main(void)
     arrivalRundown();
     K_Settle();
     WhUsbBridgeStop(FALSE);
+    assert(WhUsbBridgeStart() == STATUS_DEVICE_NOT_READY && !AvsReferences);     /* a late start loses */
     negotiation();
     functionPaths();
     compositePaths();

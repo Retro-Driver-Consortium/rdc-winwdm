@@ -7049,7 +7049,7 @@ static struct {
     int nativeEject;
     int takeDriverReference;
     ULONG *driverCount;
-    int own, noColdContext, notReady, pathQueries, wrongPath, loads, entryLookups, validations, starts, freed, removed, stopped, kernel, wdf;
+    int noColdContext, notReady, loads, entryLookups, validations, starts, freed, removed, stopped, kernel, wdf;
     char lastLog[320], previousLog[320];
     void *bindPath;
     long bindStatus, entryStatus;
@@ -7062,6 +7062,7 @@ static struct {
     int exportCalls, logCalls, yields, exitWhileWaiting;
     int callOpen, callOpens, callCloses, callAddFails, callRemoveFails;
     PVOID callForm;
+    WKW120_KMDF_BRIDGE *bridge;
 } kmdf;
 
 typedef long (WKW120_STDCALL *KMDF_DIAGNOSTICS)(void *, void *);
@@ -7116,14 +7117,9 @@ static NTSTATUS NTAPI kmdfEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     CHECK(driver->DriverExtension->DriverObject == driver && driver->DriverSize == 4096);
     CHECK(driver->DriverStart == (PVOID)((ULONG_PTR)kmdfEntry - 0x30) && driver->DriverUnload == NULL);
     CHECK(path->Length > 0 && path->Buffer[path->Length / sizeof(WCHAR)] == 0);
-    kmdfCheckName(path, kmdf.starts ?
-        (kmdf.own ? WKW120_KMDF_REGISTRY WKW120_KMDF_OWN_SERVICE :
-                    WKW120_KMDF_REGISTRY WKW120_KMDF_SERVICE) :
-        (kmdf.own ? WKW120_KMDF_REGISTRY "System\\CurrentControlSet\\Services\\WkWdfLdr" :
-                    WKW120_KMDF_REGISTRY "System\\CurrentControlSet\\Services\\WdfLdr"));
-    kmdfCheckName(&driver->DriverName, kmdf.starts ?
-        (kmdf.own ? "\\Driver\\WkWdf01000" : "\\Driver\\Wdf01000") :
-        (kmdf.own ? "\\Driver\\WkWdfLdr" : "\\Driver\\WdfLdr"));
+    kmdfCheckName(path, kmdf.starts ? WKW120_KMDF_REGISTRY WKW120_KMDF_OWN_SERVICE :
+        WKW120_KMDF_REGISTRY "System\\CurrentControlSet\\Services\\WkWdfLdr");
+    kmdfCheckName(&driver->DriverName, kmdf.starts ? "\\Driver\\WkWdf01000" : "\\Driver\\WkWdfLdr");
     CHECK(kmdf.kernel && kmdf.wdf && irql == PASSIVE_LEVEL);
     if (!kmdf.starts) {
         int yields = kmdf.yields;
@@ -7161,19 +7157,20 @@ static long kmdfLoad(void *ctx, const char *path, unsigned long *module)
     /* Only wdf01000.sys is bound while the IofCallDriver table is open. */
     CHECK(kmdf.callOpen == (strstr(path, "wdf01000.sys") && !kmdf.callAddFails));
     if (kmdf.missing) return -3;
-    if (!strcmp(path, kmdf.own ? "C:\\Kit\\KMDF\\Build1\\wdfldr.sys" :
-                                "C:\\Kit\\WKWDF\\wdfldr.sys")) *module = 11;
-    else if (!strcmp(path, kmdf.own ? "C:\\Kit\\KMDF\\Build1\\wdf01000.sys" :
-                                     "C:\\Kit\\WKWDF\\wdf01000.sys")) *module = 12;
+    if (!strcmp(path, "C:\\Kit\\KMDF\\Build1\\wdfldr.sys")) *module = 11;
+    else if (!strcmp(path, "C:\\Kit\\KMDF\\Build1\\wdf01000.sys")) *module = 12;
     else CHECK(0);
     return 0;
 }
 
+/* As wkLoadOwnKmdf answers: a file or image PELDR cannot open is not found. */
 static long kmdfOwnLoad(int framework, const char *path, unsigned long *module)
 {
-    CHECK(kmdf.own && (!!strstr(path, "wdf01000.sys") == framework));
+    long rc;
+    CHECK(!!strstr(path, "wdf01000.sys") == framework);
     if (kmdf.notReady) return WKW120_KMDF_NOT_READY;
-    return kmdfLoad(NULL, path, module);
+    rc = kmdfLoad(NULL, path, module);
+    return rc == -3 ? WKW120_KMDF_NOT_FOUND : rc;
 }
 
 static void *kmdfGetEntry(unsigned long module)
@@ -7184,13 +7181,6 @@ static void *kmdfGetEntry(unsigned long module)
     return kmdf.noEntry ? NULL : (PVOID)kmdfEntry;
 }
 
-static int kmdfServicePath(char *path)
-{
-    ++kmdf.pathQueries;
-    strcpy(path, kmdf.wrongPath ? "C:\\Elsewhere\\wdf01000.sys" : "c:\\kit\\wkwdf\\WDF01000.SYS");
-    return 1;
-}
-
 static void kmdfBridge(const WKW120_REGISTERED *names, unsigned long count, unsigned long level)
 {
     WKW120_KMDF_BRIDGE *bridge = (WKW120_KMDF_BRIDGE *)(void *)names;
@@ -7198,6 +7188,7 @@ static void kmdfBridge(const WKW120_REGISTERED *names, unsigned long count, unsi
     CHECK(level == 0);
     WkW120SetRegisteredLevel((const void *)names, (ULONG)count, (ULONG)level);
     CHECK(bridge->Api != NULL);
+    kmdf.bridge = bridge;
 }
 
 static long WKW120_STDCALL kmdfDiagnostics(void *name, void *value)
@@ -7225,8 +7216,7 @@ static long WKW120_STDCALL kmdfRegisterClass(void *info, void *path, void *bind)
 static long WKW120_STDCALL kmdfRegister(void *info, void *path, void *driver)
 {
     CHECK(info == &kmdf && path && driver && kmdf.starts == 1);
-    kmdfCheckName(path, kmdf.own ? WKW120_KMDF_REGISTRY WKW120_KMDF_OWN_SERVICE :
-                                  WKW120_KMDF_REGISTRY WKW120_KMDF_SERVICE);
+    kmdfCheckName(path, WKW120_KMDF_REGISTRY WKW120_KMDF_OWN_SERVICE);
     ++kmdf.exportCalls;
     return 33;
 }
@@ -7441,7 +7431,7 @@ static long kmdfFree(void *ctx, unsigned long module)
     ++kmdf.freed;
     CHECK(module == 11 || module == 12);
     if (module == 11) {
-        CHECK(!kmdf.wdf || (kmdf.own && !kmdf.starts));
+        CHECK(!kmdf.wdf || !kmdf.starts);
         CHECK(wkKmdfTestResolvedExports() == 0);
     }
     kmdfEvent(module == 12 ? 'f' : 'l');
@@ -7483,11 +7473,11 @@ static long WK_CDECL kmdfColdContext(void) { ++kmdfColdCalls; return kmdfColdSta
 static void kmdfPublish(void)
 {
     static const WKW120_LOADER loader = {
-        .Load = kmdfLoad, .Resolve = kmdfResolve, .Detect = kmdfDetect, .AddTable = kmdfAdd,
+        .Resolve = kmdfResolve, .Detect = kmdfDetect, .AddTable = kmdfAdd,
         .RemoveTable = kmdfRemove, .FreeLibrary = kmdfFree, .Log = kmdfLog
     };
     static WKW120_KMDF_LOADER platform = {
-        &loader, kmdfGetEntry, kmdfServicePath, kmdfValidateImage, kmdfFindNativeRelease, kmdfOwnLoad, NULL
+        &loader, kmdfGetEntry, kmdfValidateImage, kmdfFindNativeRelease, kmdfOwnLoad, NULL
     };
     static const WKW120_NAME names[] = {
         { "IoReleaseRemoveLockAndWaitEx", 3, 0, -1 },
@@ -7500,12 +7490,7 @@ static void kmdfPublish(void)
         { "ZwQueryValueKey", 0, 0, -1 }, { "ZwUnloadDriver", 0, 0, -1 }
     };
     platform.ColdContext = kmdf.noColdContext ? NULL : kmdfColdContext;
-    if (kmdf.own) {
-        CHECK(WkW120KmdfPrepareOwn(&platform, "C:\\Kit\\KMDF\\Build1\\", NULL, kmdfColdStatus != 0));
-    } else {
-        CHECK(!WkW120KmdfPrepare(&platform, "C:\\Other\\WKWDF", "C:\\Kit"));
-        CHECK(WkW120KmdfPrepare(&platform, "C:\\Kit\\WKWDF", "c:\\kit\\"));
-    }
+    CHECK(WkW120KmdfPrepareOwn(&platform, "C:\\Kit\\KMDF\\Build1\\", NULL, kmdfColdStatus != 0));
     WkW120KmdfPublish(10, 0, names, sizeof(names) / sizeof(names[0]));
 }
 
@@ -7591,7 +7576,7 @@ static void kmdfUnicode(UNICODE_STRING *name, WCHAR *buffer, const char *ascii)
 static void kmdfModules(unsigned count)
 {
     typedef NTSTATUS (NTAPI *QUERY)(ULONG, PVOID, ULONG, PULONG);
-    static const char *const paths[] = { "C:\\Kit\\WKWDF\\wdfldr.sys", "C:\\Kit\\WKWDF\\wdf01000.sys" };
+    static const char *const paths[] = { "C:\\Kit\\KMDF\\Build1\\wdfldr.sys", "C:\\Kit\\KMDF\\Build1\\wdf01000.sys" };
     static const char *const names[] = { "wdfldr.sys", "wdf01000.sys" };
     struct { unsigned int count; WK_MODULE_INFORMATION entries[2]; } result = { 0 };
     WK_MODULE_INFORMATION *item;
@@ -7719,18 +7704,30 @@ static void kmdfLoader(void)
     int i;
 
     asDefault();
-    for (i = 0; i < 5; ++i) {
+    /* Publication maps nothing; a loader table refused stops it. */
+    memset(&kmdf, 0, sizeof(kmdf));
+    kmdf.tableFails = 1;
+    kmdfPublish();
+    CHECK(!kmdf.kernel && !kmdf.wdf && !kmdf.loads && kmdf.removed == 1 && !kmdf.freed);
+    /* The first passive call maps the loader; each failure is kept. */
+    for (i = 0; i < 4; ++i) {
+        static const long expected[] = {
+            WKW120_KMDF_NOT_FOUND, WKW120_KMDF_BAD_IMAGE, WKW120_KMDF_BAD_IMAGE, WKW120_KMDF_BAD_IMAGE
+        };
         memset(&kmdf, 0, sizeof(kmdf));
         kmdf.missing = i == 0;
         kmdf.noEntry = i == 1;
         kmdf.badImage = i == 2;
-        kmdf.tableFails = i == 3;
-        kmdf.missingExport = i == 4;
+        kmdf.missingExport = i == 3;
         kmdfPublish();
-        CHECK(!kmdf.kernel && !kmdf.wdf && kmdf.loads == 1);
-        CHECK(kmdf.entryLookups == (i >= 1) && kmdf.validations == (i >= 2));
-        CHECK(kmdf.removed == 1 && kmdf.freed == (i >= 1));
+        CHECK(kmdf.kernel && kmdf.wdf && !kmdf.loads);
+        CHECK(((KMDF_DIAGNOSTICS)kmdf.exports[0])(NULL, NULL) == expected[i]);
+        CHECK(((KMDF_DIAGNOSTICS)kmdf.exports[0])(NULL, NULL) == expected[i]);
+        CHECK(kmdf.loads == 1 && kmdf.entryLookups == (i >= 1) && kmdf.validations == (i >= 2));
+        CHECK(!kmdf.removed && kmdf.freed == (i >= 1));
         CHECK(kmdf.starts == 0 && kmdf.stopped == 0);
+        wkKmdfTestReset();
+        CHECK(kmdf.removed == 2 && !kmdf.kernel && !kmdf.wdf);
     }
     memset(&kmdf, 0, sizeof(kmdf));
     kmdf.entryFails = 1;
@@ -7749,23 +7746,28 @@ static void kmdfLoader(void)
 
     memset(&kmdf, 0, sizeof(kmdf));
     kmdfPublish();
-    CHECK(kmdf.kernel && kmdf.wdf && kmdf.loads == 1 && kmdf.starts == 0);
+    CHECK(kmdf.kernel && kmdf.wdf && !kmdf.loads && kmdf.starts == 0);
     kmdfValueQuery();
-    kmdfModules(1);
+    kmdfModules(0);
     load = (ZW_DRIVER)kmdf.zwLoad;
     unload = (ZW_DRIVER)kmdf.zwUnload;
     kmdfUnicode(&path, buffer, "ZwLoadDriver");
     CHECK(((LOOKUP)form("MmGetSystemRoutineAddress"))(&path) == kmdf.zwLoad);
     kmdfUnicode(&path, buffer, WKW120_KMDF_REGISTRY "System\\CurrentControlSet\\Services\\Other");
     CHECK(load(&path) == STATUS_NOT_SUPPORTED && unload(&path) == STATUS_NOT_SUPPORTED);
+    /* Microsoft's service is not served (record 0180). */
     kmdfUnicode(&path, buffer, WKW120_KMDF_REGISTRY "System\\CurrentControlSet\\Services\\wDF01000");
-    CHECK(load(&path) == STATUS_NOT_SUPPORTED && kmdf.loads == 1);
+    CHECK(load(&path) == STATUS_NOT_SUPPORTED && !kmdf.loads);
+    CHECK(strstr(kmdf.lastLog, "service does not match the boot route") != NULL);
+    kmdfUnicode(&path, buffer, WKW120_KMDF_REGISTRY "System\\CurrentControlSet\\Services\\wKwDF01000");
     diagnostics = (KMDF_DIAGNOSTICS)kmdf.exports[0];
     irql = DISPATCH_LEVEL;
     CHECK(diagnostics(NULL, NULL) == WKW120_KMDF_UNSUPPORTED);
     CHECK(kmdf.starts == 0 && kmdf.exportCalls == 0);
     irql = PASSIVE_LEVEL;
     CHECK(diagnostics(&kmdf, &kmdf.exportCalls) == 11);
+    CHECK(kmdf.loads == 1);
+    kmdfModules(1);
     kmdfCheckDriverObjectLog("WKW120: KMDF wdfldr.sys DriverEntry returned 0",
                             "WKW120: KMDF driver object count 0x40000000 flags 0x00000001");
     logCalls = kmdf.logCalls;
@@ -7780,9 +7782,6 @@ static void kmdfLoader(void)
     CHECK(((KMDF_REGISTER)kmdf.exports[7])(&kmdf.exports, &kmdf.order, &kmdf) == 77);
     CHECK(kmdf.logCalls == logCalls + 3);
     CHECK(kmdf.starts == 1 && kmdf.exportCalls == 7);
-    kmdf.wrongPath = 1;
-    CHECK(load(&path) == STATUS_OBJECT_NAME_NOT_FOUND && kmdf.loads == 1);
-    kmdf.wrongPath = 0;
     kmdf.missing = 1;
     CHECK(load(&path) == STATUS_OBJECT_NAME_NOT_FOUND && kmdf.loads == 2 && kmdf.freed == 0);
     kmdf.missing = 0;
@@ -7793,14 +7792,11 @@ static void kmdfLoader(void)
                             "WKW120: KMDF driver object count 0x40000001 flags 0x00000001");
     kmdf.takeDriverReference = 0;
     CHECK(load(&path) == WKW120_KMDF_ALREADY_LOADED);
-    kmdf.wrongPath = 1;
-    CHECK(load(&path) == STATUS_OBJECT_NAME_NOT_FOUND);
     CHECK(unload(&path) == STATUS_INVALID_DEVICE_REQUEST && kmdf.freed == 0);
-    kmdf.wrongPath = 0;
     CHECK(load(&path) == WKW120_KMDF_ALREADY_LOADED);
     CHECK(kmdf.loads == 3 && kmdf.starts == 2 && kmdf.exportCalls == 8);
     kmdfModules(2);
-    wkKmdfRecordModule(0, "C:\\Kit\\WKWDF\\wdfldr.sys", (PVOID)kmdfEntry, &image);
+    wkKmdfRecordModule(0, "C:\\Kit\\KMDF\\Build1\\wdfldr.sys", (PVOID)kmdfEntry, &image);
     kmdfModules(2);
     wkKmdfRecordModule(-1, NULL, NULL, NULL);
     wkKmdfRecordModule(2, NULL, NULL, NULL);
@@ -7915,7 +7911,7 @@ static void kmdfOwnMissingExport(void)
 {
     asDefault();
     memset(&kmdf, 0, sizeof(kmdf));
-    kmdf.own = kmdf.missingExport = 1;
+    kmdf.missingExport = 1;
     kmdfPublish();
     CHECK(kmdf.wdf && !kmdf.loads);
     kmdfOwnThunksUnavailable(WKW120_KMDF_BAD_IMAGE);
@@ -8128,7 +8124,6 @@ static void kmdfRefusedBoot(int noColdContext)
     memset(&refused, 0, sizeof(refused));
     memset(refusedTree, 0, sizeof(refusedTree));
     memcpy(refusedTree, tree, sizeof(tree));
-    kmdf.own = 1;
     kmdf.noColdContext = noColdContext;
     kmdfColdStatus = WK_COLD_UNABLE;
     kmdfPublish();
@@ -8390,42 +8385,46 @@ static void kmdfOwnService(void)
     ZW_DRIVER load;
     LOOKUP lookup = form("MmGetSystemRoutineAddress");
     NO_OBJECT_SECURITY capability;
-    int own;
 
     asDefault();
+    memset(&kmdf, 0, sizeof(kmdf));
+    kmdfPublish();
+    CHECK(!kmdf.loads);
     kmdfUnicode(&path, buffer, "WkKmdfHasNoObjectSecurity");
-    CHECK(lookup(&path) == NULL);
-    for (own = 0; own <= 1; ++own) {
-        memset(&kmdf, 0, sizeof(kmdf));
-        kmdf.own = own;
-        kmdfPublish();
-        CHECK(kmdf.loads == !own);
-        kmdfUnicode(&path, buffer, "WkKmdfHasNoObjectSecurity");
-        capability = (NO_OBJECT_SECURITY)lookup(&path);
-        CHECK(own ? capability && capability() : capability == NULL);
-        if (own) {
-            irql = DISPATCH_LEVEL;
-            kmdfOwnThunksUnavailable(WKW120_KMDF_UNSUPPORTED);
-            irql = PASSIVE_LEVEL;
-            kmdf.notReady = 1;
-            kmdfOwnThunksUnavailable(WKW120_KMDF_NOT_READY);
-            CHECK(!kmdf.loads);
-            kmdf.notReady = 0;
-        }
-        CHECK(kmdfCallBind() == 44 && kmdf.loads == 1);
-        load = (ZW_DRIVER)kmdf.zwLoad;
-        kmdfUnicode(&path, buffer, own ? WKW120_KMDF_REGISTRY WKW120_KMDF_SERVICE :
-                                        WKW120_KMDF_REGISTRY WKW120_KMDF_OWN_SERVICE);
-        CHECK(load(&path) == STATUS_NOT_SUPPORTED && kmdf.loads == 1 && !kmdf.pathQueries);
-        if (own) CHECK(strstr(kmdf.lastLog, "service does not match the boot route") != NULL);
-        kmdfUnicode(&path, buffer, own ? WKW120_KMDF_REGISTRY "system\\currentcontrolset\\Services\\wkwdf01000" :
-                                        WKW120_KMDF_REGISTRY WKW120_KMDF_SERVICE);
-        CHECK(load(&path) == STATUS_SUCCESS && kmdf.loads == 2 && kmdf.starts == 2);
-        CHECK(kmdf.pathQueries == !own);
-        CHECK(load(&path) == WKW120_KMDF_ALREADY_LOADED);
-        wkKmdfTestReset();
+    capability = (NO_OBJECT_SECURITY)lookup(&path);
+    CHECK(capability && capability());
+    irql = DISPATCH_LEVEL;
+    kmdfOwnThunksUnavailable(WKW120_KMDF_UNSUPPORTED);
+    irql = PASSIVE_LEVEL;
+    kmdf.notReady = 1;
+    kmdfOwnThunksUnavailable(WKW120_KMDF_NOT_READY);
+    CHECK(!kmdf.loads);
+    kmdf.notReady = 0;
+    CHECK(kmdfCallBind() == 44 && kmdf.loads == 1);
+    load = (ZW_DRIVER)kmdf.zwLoad;
+    /* Microsoft's Wdf01000 is never served (record 0180). */
+    kmdfUnicode(&path, buffer, WKW120_KMDF_REGISTRY "System\\CurrentControlSet\\Services\\Wdf01000");
+    CHECK(load(&path) == STATUS_NOT_SUPPORTED && kmdf.loads == 1);
+    CHECK(strstr(kmdf.lastLog, "service does not match the boot route") != NULL);
+    kmdfUnicode(&path, buffer, WKW120_KMDF_REGISTRY "system\\currentcontrolset\\Services\\wkwdf01000");
+    /* WKW120.SYS serves no service for a bridge that did not take the own
+     * offer, and starts no image but the own pair's (record 0180). */
+    CHECK(kmdf.bridge && (kmdf.bridge->Level & WKW120_KMDF_OWN_ACCEPTED));
+    if (kmdf.bridge) {
+        const WKW120_KMDF_IMAGE image = { 0x30, 4096 };
+        void *driver = &kmdf;
+        unsigned long level = kmdf.bridge->Level;
+        kmdf.bridge->Level &= ~WKW120_KMDF_OWN_ACCEPTED;
+        CHECK(load(&path) == STATUS_NOT_SUPPORTED && kmdf.loads == 1);
+        kmdf.bridge->Level = level;
+        CHECK(kmdf.bridge->Api->Start((void *)kmdfEntry, &image, WKW120_KMDF_START_FRAMEWORK,
+                                      &driver, NULL) == STATUS_NOT_SUPPORTED);
+        CHECK(driver == NULL && kmdf.starts == 1);
     }
-    puts("PASS: WKW120.VXD KMDF route selects the requested service and registration path");
+    CHECK(load(&path) == STATUS_SUCCESS && kmdf.loads == 2 && kmdf.starts == 2);
+    CHECK(load(&path) == WKW120_KMDF_ALREADY_LOADED);
+    wkKmdfTestReset();
+    puts("PASS: WKW120.VXD KMDF own route serves only its own service and registration path");
 }
 
 static void kmdfRequestEject(void)

@@ -11,8 +11,14 @@
 #include "hshutdown.h"
 #include "hsysthread.h"
 #include "../include/wk_boot.h"
+#include "../include/wkhostwait.h"
 #include "../include/wkhostinv.h"
+#include "../include/wkhostkey.h"
 #include "../include/wkhoststor.h"
+
+/* Set as the system shuts down: no hosted driver is loaded any more, and
+ * no device a load left is started. */
+volatile BOOLEAN WhShutdownBegun;
 
 VOID WhXpVersionInit(VOID);
 VOID WhXpIdentityInit(VOID);
@@ -39,6 +45,8 @@ typedef char WhNodeCodesHold[(
 typedef char WhInventoryCodeHolds[(WK_IOCTL_HOST_CONTROLLERS ==
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90C, METHOD_BUFFERED, FILE_READ_ACCESS) &&
     WK_IOCTL_HOST_CONTROLLERS_V2 == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90D, METHOD_BUFFERED, FILE_READ_ACCESS)) ? 1 : -1];
+typedef char WhNodeKeyCodeHolds[(WK_IOCTL_HOST_NODE_KEY ==
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x912, METHOD_BUFFERED, FILE_READ_ACCESS)) ? 1 : -1];
 typedef char WhStorageUnitCodeHolds[(WK_IOCTL_HOST_STORAGE_UNIT_V1 ==
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90E, METHOD_BUFFERED, FILE_ANY_ACCESS)) ? 1 : -1];
 typedef char WhKmdfRegistryCodeHolds[(WH_IOCTL_KMDF_REGISTRY ==
@@ -55,6 +63,7 @@ ULONG WhWdm600SelfTest(void);
 NTSTATUS WhWdmInit(VOID);
 VOID WhWdmExit(VOID);
 VOID WhShutdownEvents(VOID);
+VOID WhIdleEnd(VOID);
 VOID WhShutdownNotificationStatus(NTSTATUS status);
 
 typedef NTSTATUS (NTAPI *WH_ENTRY)(PDRIVER_OBJECT, PUNICODE_STRING);
@@ -676,6 +685,13 @@ NTSTATUS WhRunOnNewThread(WH_SYSTEM_ACTION action, PVOID context)
     return runInSystemOn(action, context, 0, FALSE, TRUE);
 }
 
+/* The same, waited for at most the given time; the context must outlive
+ * the action (record 0183, section 4.2, "Shutdown"). */
+NTSTATUS WhRunOnNewThreadBounded(WH_SYSTEM_ACTION action, PVOID context, ULONG seconds)
+{
+    return runInSystemOn(action, context, seconds, FALSE, TRUE);
+}
+
 NTSTATUS WhRunInSystem(WH_SYSTEM_ACTION action, PVOID context)
 {
     return runInSystem(action, context, 0, FALSE);
@@ -723,6 +739,7 @@ static NTSTATUS shutdownEarly(PVOID unused)
 {
     (void)unused;
     WhShutdownEvents();
+    WhIdleEnd();                       /* no idle request once the power pass begins */
     WhShutdownNonStorage();
     WhUsbBridgeStop(TRUE);
     WhConvertedKeysRemove();
@@ -785,8 +802,11 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
     NTSTATUS status = STATUS_SUCCESS;
     (void)device;
     irp->IoStatus.Information = 0;
-    if (s->MajorFunction == IRP_MJ_DEVICE_CONTROL) {
+    if (s->MajorFunction == IRP_MJ_DEVICE_CONTROL && WhAudioControl(irp, s, &status)) {
+        if (status == STATUS_PENDING) return status;
+    } else if (s->MajorFunction == IRP_MJ_DEVICE_CONTROL) {
         ULONG out = s->Parameters.DeviceIoControl.OutputBufferLength;
+        status = STATUS_SUCCESS;
         switch (s->Parameters.DeviceIoControl.IoControlCode) {
         case WH_IOCTL_LOG:
             irp->IoStatus.Information = WhLogCopy(irp->AssociatedIrp.SystemBuffer, out);
@@ -849,6 +869,10 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
                 status = WhControllerInventory(irp->AssociatedIrp.SystemBuffer, out, &irp->IoStatus.Information,
                     (BOOLEAN)(s->Parameters.DeviceIoControl.IoControlCode == WK_IOCTL_HOST_CONTROLLERS_V2));
             break;
+        case WK_IOCTL_HOST_NODE_KEY:
+            status = WhNodeKeyQuery(irp->AssociatedIrp.SystemBuffer, s->Parameters.DeviceIoControl.InputBufferLength,
+                out, &irp->IoStatus.Information);
+            break;
         default:
             status = STATUS_INVALID_DEVICE_REQUEST;
         }
@@ -858,6 +882,7 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
         else if (WhClaimShutdownNotice(&shutdownClaimed)) {
             NTSTATUS early;
             BOOLEAN join = (BOOLEAN)!WhHostOutside();
+            WhShutdownBegun = TRUE;    /* before the walk that tells the stacks */
             WkEvLogEvent(WK_EVLOG_HOST, WK_EVLOG_STOP, WK_EVLOG_INFO, 0, 0, 0, 0, 0);
             WhConvertedKeysClose();
             /* The registered threads' barrier (record 0040, section 4.5)
@@ -866,6 +891,8 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
              * shutdown work's own call then finds it done. It waits, so
              * only where a wait is allowed, as the shutdown work's start. */
             if (KeGetCurrentIrql() <= APC_LEVEL) WhShutdownEvents();
+            /* Record 0183, section 4.2: admission closed, one bounded release. */
+            if (KeGetCurrentIrql() <= APC_LEVEL) WhTimerResShutdown();
             early = runShutdownInSystem(join);
             if (early == STATUS_TIMEOUT) WhLog("host: shutdown: not done in 120 s, going on\n");
             if (early == STATUS_INSUFFICIENT_RESOURCES)
@@ -890,6 +917,7 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
             irp->IoStatus.Information = sizeof(WK_HOST_STORAGE_UPDATE_V1);
         }
     } else if (s->MajorFunction == IRP_MJ_CLEANUP) {
+        WhAudioCleanup(s->FileObject);
         status = kmdfRegistryRelease(s->FileObject, TRUE);
     } else if (s->MajorFunction == IRP_MJ_CREATE) {
         kmdfRegistryCreate(irp, s);
@@ -969,7 +997,8 @@ static NTSTATUS loadGeneration(WH_DRIVER *driver, HANDLE key, PCWSTR value, BOOL
             NT_SUCCESS(WhQueryValue(key, L"PortQuirks", &type, &WhPortQuirks, &bytes)) && WhPortQuirks)
             WhLog("host: %S port quirks %x\n", driver->Service, WhPortQuirks);
         WhLevelForImage(driver->KmdfLibrary ? NULL : key, driver->Service);
-        status = fresh ? WhLoadFreshImage(&image, name, &driver->Image,
+        status = WhShutdownBegun ? STATUS_DEVICE_NOT_READY :
+            fresh ? WhLoadFreshImage(&image, name, &driver->Image,
             driver->KmdfLibrary) :
             WhLoadImage(&image, name, &driver->Image);
     } __finally {
@@ -1042,6 +1071,125 @@ static NTSTATUS loadGeneration(WH_DRIVER *driver, HANDLE key, PCWSTR value, BOOL
     return status;
 }
 
+static volatile BOOLEAN holding;
+static PKTHREAD holdOwner;              /* the thread that ends the hold */
+static BOOLEAN holdBridge;              /* it starts the WINUSB bridge too */
+
+/* The drivers held back, not loaded and in no other list. Added under
+ * admission, each whole before it is linked, once each. A PCI publication
+ * reads them without a lock, so they stay until the system stops: some
+ * kilobytes at most. */
+static WH_DRIVER *heldDrivers;
+/* Until the devices are matched again after the late load: one that a held
+ * driver serves gets no filter alone, and a composite one is not split. */
+static volatile BOOLEAN reserving;
+
+static WH_DRIVER *heldDriver(PCWSTR service)
+{
+    WH_DRIVER *d;
+    for (d = heldDrivers; d; d = d->Next)
+        if (WhIdEqual((const WH_WCHAR *)d->Service, (const WH_WCHAR *)service)) return d;
+    return NULL;
+}
+
+/* The drivers held back, until the devices are matched again after the late
+ * load; only their names, IDs and recorded settings are of use. */
+WH_DRIVER *WhHeldDrivers(void) { return reserving ? heldDrivers : NULL; }
+
+/* Whether a driver held back is the function driver for one of these IDs. */
+BOOLEAN WhHeldFor(PCWSTR ids)
+{
+    WH_DRIVER *d;
+    PCWSTR id, p;
+    if (!reserving) return FALSE;
+    for (d = heldDrivers; d; d = d->Next)
+        for (id = ids; d->HardwareIds && *id; id += WhWcsLen(id) + 1)
+            for (p = d->HardwareIds; *p; p += WhWcsLen(p) + 1)
+                if (WhIdEqual((const WH_WCHAR *)p, (const WH_WCHAR *)id) && WhDriverIsFunction(d, id)) return TRUE;
+    return FALSE;
+}
+
+/* The drivers that a device's settings name as filters, whatever the device:
+ * found before the first driver is loaded, under hostNewLock. */
+static PWCHAR holdFilters;
+
+/* The keys readFilters (hbus.c) and WhApplyAddReg (hpnp.c) take a device's
+ * filters from, by their names in Devices\<key> or AddReg\<ID>. */
+static BOOLEAN filterKey(PCWSTR name)
+{
+    static const PCWSTR names[] = { L"Device Parameters", L"Hardware", L"Driver" };
+    ULONG i;
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
+        if (WhIdEqual((const WH_WCHAR *)name, (const WH_WCHAR *)names[i])) return TRUE;
+    return FALSE;
+}
+
+/* The names in Devices\<key> and its keys (DEPTH 2 for Devices), or in the
+ * parts of Drivers\<name>\AddReg\<ID> and their keys (INF, DEPTH 5 for
+ * Drivers), each value read as readFilters reads it. */
+static void filterNames(HANDLE key, ULONG depth, BOOLEAN inf)
+{
+    static const PCWSTR value[2] = { L"UpperFilters", L"LowerFilters" };
+    enum { ROOM = 512, FILTERS = 252 };                 /* readFilters takes no longer list */
+    PUCHAR buffer = WhAlloc(PagedPool, ROOM + 4);       /* not the stack: NT 3.1 */
+    KEY_BASIC_INFORMATION *info = (KEY_BASIC_INFORMATION *)buffer;
+    HANDLE child;
+    PCWSTR p;
+    ULONG i;
+    if (!buffer) {
+        WhLog("host: no memory for the filters' names below a key: those there wait as other drivers do\n");
+        return;
+    }
+    for (i = 0; i < 2 && depth <= 1; ++i) {
+        ULONG type = 0, bytes = FILTERS;
+        WhZero(buffer, ROOM + 4);
+        if (!NT_SUCCESS(WhQueryValue(key, value[i], &type, buffer, &bytes)) || (type != REG_MULTI_SZ && type != REG_SZ)) continue;
+        for (p = (PCWSTR)buffer; *p; p += WhWcsLen(p) + 1)
+            if (!WhHoldAdd((WH_WCHAR *)holdFilters, WH_HOLD_NAMES, (const WH_WCHAR *)p))
+                WhLog("host: no room for the filter %S: it waits as other drivers do\n", p);
+    }
+    for (i = 0; depth; ++i) {
+        ULONG got;
+        NTSTATUS status;
+        WhZero(buffer, ROOM + 4);
+        status = ZwEnumerateKey(key, i, KeyBasicInformation, info, ROOM, &got);
+        if (status == STATUS_BUFFER_OVERFLOW) continue;         /* no name of the host's is that long */
+        if (!NT_SUCCESS(status)) break;
+        if ((depth == 1 || (inf && depth == 2)) && !filterKey(info->Name)) continue;
+        if (inf && depth == 4 && !WhIdEqual((const WH_WCHAR *)info->Name, (const WH_WCHAR *)L"AddReg")) continue;
+        if (!NT_SUCCESS(WhOpenKey(&child, key, info->Name, FALSE))) continue;
+        filterNames(child, depth - 1, inf);
+        ZwClose(child);
+    }
+    WhFree(buffer);
+}
+
+/* While the host holds drivers back (hhold.h): whether this one, not yet
+ * published, is loaded at once. Several INFs can name one driver, each with
+ * its class, so every ID is asked. */
+static BOOLEAN holdEarly(WH_DRIVER *driver)
+{
+    WCHAR text[2][WH_CLASS_CHARS];
+    static const PCWSTR value[2] = { L"Class", L"ClassGuid" };
+    PCWSTR id;
+    ULONG i;
+    if (holdFilters && holdFilters[WhHoldFind((const WH_WCHAR *)holdFilters, (const WH_WCHAR *)driver->Service)]) return TRUE;
+    for (id = driver->HardwareIds; id && *id; id += WhWcsLen(id) + 1) {
+        HANDLE key;
+        text[0][0] = text[1][0] = 0;
+        if (NT_SUCCESS(WhOpenAddReg(driver, id, NULL, &key))) {
+            for (i = 0; i < 2; ++i) {
+                ULONG type = 0, bytes = (WH_CLASS_CHARS - 1) * sizeof(WCHAR);
+                if (!NT_SUCCESS(WhQueryValue(key, value[i], &type, text[i], &bytes)) || type != REG_SZ) bytes = 0;
+                text[i][bytes / sizeof(WCHAR)] = 0;
+            }
+            ZwClose(key);
+        }
+        if (WhHoldEarly((const WH_WCHAR *)id, (const WH_WCHAR *)text[0], (const WH_WCHAR *)text[1])) return TRUE;
+    }
+    return FALSE;
+}
+
 static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
 {
     WCHAR value[260];
@@ -1049,6 +1197,7 @@ static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
     HANDLE key;
     WH_DRIVER *driver;
     NTSTATUS status;
+    if (holding && heldDriver(service)) return STATUS_SUCCESS;
     status = WhOpenKey(&key, drivers, service, FALSE);
     if (!NT_SUCCESS(status)) return status;
     if (NT_SUCCESS(WhQueryValue(key, L"Start", &type, &start, &startBytes)) && start == 4) { ZwClose(key); return STATUS_SUCCESS; }
@@ -1092,6 +1241,20 @@ static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
         driver->HardwareIds[bytes / 2 + 1] = 0;
         for (p = driver->HardwareIds; *p || p[1]; ++p) if (*p >= 'a' && *p <= 'z') *p -= 32;
     } else { WhFree(driver->HardwareIds); driver->HardwareIds = NULL; }
+    if (WhShutdownBegun || (holding && !holdEarly(driver))) {
+        ZwClose(key);
+        if (!WhShutdownBegun) {
+            WhLog("host: %S " WK_EARLY_WAITS "\n", service);
+            driver->Next = heldDrivers;
+            heldDrivers = driver;
+            return STATUS_SUCCESS;
+        }
+        WhFree(driver->HardwareIds);
+        WhFree(driver->RegistryPath.Buffer);
+        WhFree(driver->DriverName.Buffer);
+        WhFree(driver);
+        return STATUS_SUCCESS;
+    }
     __try {
         __try {
             status = loadGeneration(driver, key, value, TRUE);
@@ -1103,7 +1266,7 @@ static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
                 WhFree(driver);
             }
         }
-        report(key, status, 0);
+        if (!WhShutdownBegun) report(key, status, 0);
     } __finally {
         ZwClose(key);
     }
@@ -1880,6 +2043,10 @@ NTSTATUS NTAPI WhKmdfOwnLoadImage(PUNICODE_STRING service, PVOID *handle)
         status = kmdfDriverService(service, FALSE, TRUE);
     }
     WhLog("host: own framework library load at WDM level %x returned %08x\n", WhSystemLevel, status);
+    /* The library's load, link or initialisation refused the own route; a
+     * busy admission is not the library's failure. */
+    if (!NT_SUCCESS(status) && status != STATUS_DEVICE_BUSY && WhKmdfBootRoute == WK_WDF_OWN)
+        WhKmdfRouteRefused(status);
     return status;
 }
 
@@ -1961,6 +2128,17 @@ static void wakeReloads(void)
     if (wake) WhQueueReload();
 }
 
+/* The PnP lock is held, so that no match is half done. A PCI function left
+ * for its own driver is matched again whether or not that driver came. */
+static void endReservation(void)
+{
+    KIRQL old;
+    reserving = FALSE;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    WhDeferQueue(&deferred, WH_DEFER_PCI);
+    KeReleaseSpinLock(&WhGlobalLock, old);
+}
+
 /* The start phases after admission, in order; *phases keeps those not
  * done. With a deadline, each wait in them (the USB match refresh, the PnP
  * lock, the WINUSB presence probe) is bounded by it, recomputed just
@@ -1991,6 +2169,7 @@ static void hostNewPnp(ULONG *phases, const WH_DEADLINE *deadline)
         if (tryOnly && refresh == STATUS_SUCCESS) WhDeferredGot(WH_DEFER_NODES, WH_WAIT_REGISTRATION);
         if (refresh == STATUS_SUCCESS && WhPnpLockBy(deadline ? &phase : NULL) == STATUS_SUCCESS) {
             __try {
+                if (reserving && !holding) endReservation();
                 WhNodeRetryNoDriver();
             } __finally {
                 WhPnpUnlock();
@@ -1999,6 +2178,7 @@ static void hostNewPnp(ULONG *phases, const WH_DEADLINE *deadline)
         }
     }
     phase.Phase = WH_DEFER_PCI;
+    if (WhShutdownBegun) *phases &= ~WH_DEFER_PCI;      /* no function is taken any more */
     if ((*phases & WH_DEFER_PCI) && WhPnpStartAllBy(deadline ? &phase : NULL) != STATUS_TIMEOUT)
         *phases &= ~WH_DEFER_PCI;
 }
@@ -2009,6 +2189,7 @@ static void hostNewPnp(ULONG *phases, const WH_DEADLINE *deadline)
 static void retryDeferredStarts(void)
 {
     WH_DEADLINE retry;
+    HANDLE root, drivers;
     ULONG taken = takeDeferredStarts(0, FALSE), phases = taken;
     if (!taken) return;
     retry.Start = 0;
@@ -2019,6 +2200,14 @@ static void retryDeferredStarts(void)
         hostNewPnp(&phases, &retry);
     } __finally {
         leaveDeferredStarts(taken, phases, TRUE);
+    }
+    /* The request reported before these starts were done. */
+    if (!phases && NT_SUCCESS(WhOpenKey(&root, NULL, WhHostRegistryPath.Buffer, FALSE))) {
+        if (NT_SUCCESS(WhOpenKey(&drivers, root, L"Drivers", FALSE))) {
+            reportAll(drivers);
+            ZwClose(drivers);
+        }
+        ZwClose(root);
     }
 }
 
@@ -2239,7 +2428,9 @@ static NTSTATUS hostNew(ULONG *loaded, const WH_SYSTEM_BOUND *bound)
                 if (NT_SUCCESS(one) && WhDriverByService(service) && WhDriverByService(service)->Ready) ++*loaded;
             }
             WhXpBeforeStart();
-            taken = phases = takeDeferredStarts(*loaded ? WH_DEFER_ALL : 0, TRUE);
+            /* The end of a hold matches again whatever was loaded: a device can
+             * have waited for a driver that did not come. */
+            taken = phases = takeDeferredStarts(*loaded || (reserving && !holding) ? WH_DEFER_ALL : 0, TRUE);
             if (phases) {
                 deadline.Start = bound ? bound->Start : 0;
                 deadline.Interval = bound ? bound->Interval : 0;
@@ -2260,7 +2451,7 @@ static NTSTATUS hostNew(ULONG *loaded, const WH_SYSTEM_BOUND *bound)
              * new drivers' devices are started, before the report. */
             startupEnded = TRUE;
             WhXpEndStartup();
-            if (taken && *loaded) reportAll(drivers);
+            if (taken) reportAll(drivers);
         } __finally {
             if (!startupEnded) WhXpEndStartup();
             WhLevelEnd();
@@ -2300,6 +2491,8 @@ static NTSTATUS hostNewInSystem(PVOID context)
         __try {
             if (WhHostOutside()) continue;
             hostNewOwner = KeGetCurrentThread();
+            /* No request gets between the end of the hold and the late load. */
+            if (holdOwner == KeGetCurrentThread()) holding = FALSE;
             return hostNew(context, &bound);
         } __finally {
             hostNewOwner = NULL;
@@ -2309,6 +2502,80 @@ static NTSTATUS hostNewInSystem(PVOID context)
     }
     WhLog("host: boot provider's request: admission unavailable for 120 s, refused\n");
     return STATUS_INVALID_DEVICE_STATE;
+}
+
+/* --------------------------------------------- the drivers held back (record 0190) */
+
+static BOOLEAN softwareLoaded(void)
+{
+    HANDLE key;
+    if (!NT_SUCCESS(WhOpenKey(&key, NULL, L"\\Registry\\Machine\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", FALSE)))
+        return FALSE;
+    ZwClose(key);
+    return TRUE;
+}
+
+/* Ends the hold: the drivers left are loaded and their devices started as
+ * for a boot provider's request, under the same admission and locks. Starts
+ * its deadline leaves are the retry worker's; without admission it asks again. */
+static VOID NTAPI holdThread(PVOID context)
+{
+    KEVENT never;
+    LARGE_INTEGER wait, began, frequency;
+    ULONG waited = 0, loaded = 0;
+    int step;
+    NTSTATUS status;
+    (void)context;
+    KeInitializeEvent(&never, NotificationEvent, FALSE);
+    wait.QuadPart = -WK_S64C(10) * 1000 * (LONGLONG)WH_HOLD_STEP_MS;
+    began = KeQueryPerformanceCounter(&frequency);
+    while ((step = WhHoldStep(WhShutdownBegun, softwareLoaded(), waited)) == WH_HOLD_WAIT) {
+        KeWaitForSingleObject(&never, Executive, KernelMode, FALSE, &wait);
+        waited = elapsedMs(began, frequency);
+    }
+    if (step != WH_HOLD_STOP) {
+        WhLog(step == WH_HOLD_LETTERS ? "host: Windows has given the drive letters: the other drivers follow (%u ms)\n" :
+              "host: no SOFTWARE hive after %u ms: the other drivers follow\n", waited);
+        holdOwner = KeGetCurrentThread();
+        while ((status = hostNewInSystem(&loaded)) != STATUS_SUCCESS && holding && !WhShutdownBegun)
+            KeWaitForSingleObject(&never, Executive, KernelMode, FALSE, &wait);
+        WhLog("host: %u other driver(s) loaded (%x)\n", loaded, status);
+        if (reserving && !holding) {        /* the load did not get to the devices */
+            KIRQL old;
+            KeAcquireSpinLock(&WhGlobalLock, &old);
+            WhDeferQueue(&deferred, WH_DEFER_NODES);
+            KeReleaseSpinLock(&WhGlobalLock, old);
+            WhQueueReload();
+        }
+        /* WINUSB tells of a device once: only now can each find its driver. */
+        if (!WhShutdownBegun) WhUsbBridgeStart();
+    }
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+/* Before the first driver is loaded. Without its thread the others stay
+ * out: loaded now, a disk's would move the drive letters. */
+static void holdBegin(HANDLE root)
+{
+    HANDLE thread, key;
+    NTSTATUS status;
+    if (!WhHoldWanted(WhNtVersion, bootValue(root, L"Start"), softwareLoaded())) return;
+    holding = reserving = holdBridge = TRUE;
+    /* Devices\<key>\Device Parameters, from earlier starts; what an INF sets
+     * at the device's next start: Drivers\<name>\AddReg\<ID>\Hardware. */
+    holdFilters = WhAlloc(PagedPool, WH_HOLD_NAMES * sizeof(WCHAR));      /* kept: some kilobytes */
+    if (holdFilters) {
+        WhZero(holdFilters, WH_HOLD_NAMES * sizeof(WCHAR));
+        if (NT_SUCCESS(WhOpenKey(&key, root, L"Devices", FALSE))) { filterNames(key, 2, FALSE); ZwClose(key); }
+        if (NT_SUCCESS(WhOpenKey(&key, root, L"Drivers", FALSE))) { filterNames(key, 5, TRUE); ZwClose(key); }
+    } else WhLog("host: no memory for the filters' names: filters wait as other drivers do\n");
+    status = systemCreate ? systemCreate(&thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, holdThread, NULL) :
+                            STATUS_PROCEDURE_NOT_FOUND;
+    if (NT_SUCCESS(status)) ZwClose(thread);
+    else {
+        holdBridge = FALSE;
+        WhLog("host: no thread to wait for the drive letters (%x): only drivers for input are loaded\n", status);
+    }
 }
 
 static NTSTATUS hostNewRequest(PIRP irp)
@@ -2341,6 +2608,7 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     status = WhFindSystemModules(driver);
     if (!NT_SUCCESS(status)) { WhLog("host: the kernel and the HAL not found -> %x\n", status); return status; }
     WhLogInit();
+    WhAudioInit(registryPath);
     WhKmdfRouteStart();
     WhKernelInit();
     WhSecurityInit();
@@ -2381,8 +2649,15 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     status = WhCreateBusDriver(hostDispatch);
 #endif
     if (!NT_SUCCESS(status)) { WhMsiDelete(); IoDeleteDevice(control); control = NULL; WhWdmExit(); return status; }
-    /* Nothing below fails the host's load. */
+    /* Nothing below fails the host's load. The per-processor flush's
+     * threads of a multiprocessor NT 3.1 or 3.50 start here, as they run in
+     * this image for the boot. Then the DPC capability (WhWdm600Init and
+     * WhSmpFlushStart) and NT 3.1's region check (WhWdmInit) are known. */
+    WhSmpFlushStart();
+    WhKmdfRoutePublish();
     systemFactoryInit();
+    /* Record 0183, section 4.2: after the factory, before any hosted driver. */
+    WhTimerResInit(systemReady);
     /* Conversion keeps its serial worker and stack-only requests separate
      * from the factory that must remain available to create System callers. */
     if (WhNtVersion == 0x0350 || WhNtVersion == 0x0351) WhConvertedKeysInit();
@@ -2417,6 +2692,7 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     WhConvertedKeysRemove();
     WhLevelBegin(root);
     WhMsiReady();
+    holdBegin(root);
     if (NT_SUCCESS(WhOpenKey(&drivers, root, L"Drivers", FALSE))) {
         WhXpBeginStartup();
         for (index = 0;; ++index) {
@@ -2444,7 +2720,7 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     /* Before the class drivers of a boot start look for the ports. */
     if (WhDrivers) bootWait(root);
     ZwClose(root);
-    WhUsbBridgeStart();
+    if (!holdBridge) WhUsbBridgeStart();
     return STATUS_SUCCESS;
 }
 

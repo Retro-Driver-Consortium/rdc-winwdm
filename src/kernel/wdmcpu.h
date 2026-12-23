@@ -31,6 +31,7 @@ typedef struct {
     unsigned long IntelSignature; /* CPUID leaf 1 EAX on GenuineIntel */
     unsigned long Cr0;           /* CR0: EM set while the system emulates the x87 */
     unsigned long DivideErrata;  /* nonzero once the x87 division test failed */
+    unsigned long Signature;     /* CPUID leaf 1 EAX, whatever the maker (WINWDM.386 and WDMHOST.SYS) */
 } WK_CPU_INFO;
 
 #define WK_CR0_EM 0x4u           /* CR0 bit 2 */

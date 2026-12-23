@@ -97,6 +97,13 @@ static void position(void)
     p.Low = p.High = 0xffffffffu;
     WkWaveAdd(&p, 1);
     assert(!p.Low && !p.High);
+    p.High = 5;
+    p.Low = 2;
+    {
+        WK_WAVE_POSITION less = { 5, 1 };
+        WkWaveSubtract(&p, &less);
+        assert(p.High == 3 && p.Low == 0xfffffffdu);
+    }
 }
 
 static void midi(void)

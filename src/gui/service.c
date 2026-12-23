@@ -1,5 +1,6 @@
 #include "kit.h"
 #include <winsvc.h>
+#include "../include/wkhiveflush.h"
 
 static void detachFilter(void)
 {
@@ -33,6 +34,8 @@ BOOL WkService(const char *path, BOOL install)
             SERVICE_KERNEL_DRIVER,SERVICE_SYSTEM_START,SERVICE_ERROR_NORMAL,
             "\\SystemRoot\\" KIT_DIR "\\WINWDM.SYS",NULL,NULL,NULL,NULL,NULL);
         if (service) {
+            /* The service's key is on the disk before its driver starts. */
+            WkCommitSystemHive();
             ok=StartServiceA(service,0,NULL);
             if (!ok) {
                 WK_TRACE("StartServiceA","WdmKit",GetLastError());
@@ -351,3 +354,149 @@ BOOL WkClearPendingLevels(void)
     RegCloseKey(key);
     return result==ERROR_SUCCESS || result==ERROR_FILE_NOT_FOUND;
 }
+
+#if defined(WK_SETUP) && !defined(WK_SERVICE_TOOL)
+#include "../include/wkaudreg.h"
+
+/* Setup's audio choices (design record 0181, section 10): in the host's
+ * service key, or, where HOSTCTL has not made the host yet, beside the
+ * pending WDM level, from where HOSTCTL takes them. */
+static HcAudioValue audioBefore[WK_AUDIO_SETTINGS];
+static const char *audioSaved;
+
+static LONG openAudio(HKEY *key, REGSAM access, const char **path)
+{
+    LONG result=RegOpenKeyExA(HKEY_LOCAL_MACHINE,*path=hostLevels,0,access,key);
+    if (result!=ERROR_FILE_NOT_FOUND) return result;
+    result=RegOpenKeyExA(HKEY_LOCAL_MACHINE,*path=pendingLevels,0,access,key);
+    if (result==ERROR_FILE_NOT_FOUND && (access & KEY_SET_VALUE))
+        result=RegCreateKeyA(HKEY_LOCAL_MACHINE,pendingLevels,key);
+    return result;
+}
+
+BOOL WkReadAudio(DWORD values[WK_AUDIO_SETTINGS])
+{
+    HKEY key;
+    const char *path;
+    unsigned s;
+    BOOL ok=TRUE;
+    LONG result=openAudio(&key,KEY_QUERY_VALUE,&path);
+    for (s=0;s<WK_AUDIO_SETTINGS;++s) values[s]=WkAudioSettingDefault(s);
+    if (result==ERROR_FILE_NOT_FOUND) return TRUE;
+    if (result!=ERROR_SUCCESS) return FALSE;
+    for (s=0;s<WK_AUDIO_SETTINGS;++s) {
+        HcAudioValue v;
+        int invalid;
+        if (wkAudioRead(&key,WkAudioSettingName(s),&v)) values[s]=HcAudioTaken(s,&v,&invalid);
+        else ok=FALSE;
+    }
+    RegCloseKey(key);
+    return ok;
+}
+
+/* All three or none. *restart: the host that is there read other values. */
+BOOL WkSaveAudio(const DWORD values[WK_AUDIO_SETTINGS],BOOL *restart)
+{
+    static const int all[WK_AUDIO_SETTINGS]={1,1,1};
+    unsigned long wanted[WK_AUDIO_SETTINGS];
+    HcAudioStore store;
+    HKEY key;
+    const char *path;
+    unsigned s;
+    BOOL ok=TRUE;
+    *restart=FALSE;
+    if (openAudio(&key,KEY_QUERY_VALUE|KEY_SET_VALUE,&path)!=ERROR_SUCCESS) return FALSE;
+    wkAudioStore(&store,&key);
+    for (s=0;s<WK_AUDIO_SETTINGS;++s) {
+        int invalid;
+        wanted[s]=values[s];
+        if (!wkAudioRead(&key,WkAudioSettingName(s),&audioBefore[s])) ok=FALSE;
+        else if (path==hostLevels && HcAudioTaken(s,&audioBefore[s],&invalid)!=wanted[s]) *restart=TRUE;
+    }
+    ok=ok && HcAudioSet(&store,all,wanted)==HC_AUDIO_OK;
+    RegCloseKey(key);
+    if (ok) audioSaved=path;
+    return ok;
+}
+
+/* Puts back what WkSaveAudio found. A key that is gone holds nothing. */
+BOOL WkRestoreAudio(void)
+{
+    HKEY key;
+    unsigned s;
+    BOOL ok=TRUE;
+    LONG result;
+    if (!audioSaved) return TRUE;
+    result=RegOpenKeyExA(HKEY_LOCAL_MACHINE,audioSaved,0,KEY_SET_VALUE,&key);
+    if (result==ERROR_FILE_NOT_FOUND) return TRUE;
+    if (result!=ERROR_SUCCESS) return FALSE;
+    for (s=0;s<WK_AUDIO_SETTINGS;++s)
+        if (!wkAudioRestore(&key,WkAudioSettingName(s),&audioBefore[s])) ok=FALSE;
+    RegCloseKey(key);
+    if (ok) audioSaved=NULL;
+    return ok;
+}
+
+static BOOL runHostctl(const char *hostctl,const char *arguments)
+{
+    char command[PATH_CAP+32];
+    STARTUPINFOA startup;
+    PROCESS_INFORMATION child;
+    DWORD code=1;
+    wsprintf(command,"\"%s\" %s",hostctl,arguments);
+    memset(&startup,0,sizeof(startup));
+    startup.cb=sizeof(startup);
+    startup.dwFlags=STARTF_USESHOWWINDOW;
+    startup.wShowWindow=SW_HIDE;
+    if (!CreateProcessA(hostctl,command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child)) {
+        WK_TRACE("start HOSTCTL",arguments,GetLastError());
+        return FALSE;
+    }
+    WaitForSingleObject(child.hProcess,INFINITE);
+    GetExitCodeProcess(child.hProcess,&code);
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+    WK_TRACE("HOSTCTL",arguments,code);
+    return code==0;
+}
+
+/* On an upgrade, HOSTCTL puts this kit's WDMWAVE.DLL in the system and adds
+ * the mixer entry, where the wave driver is registered. */
+BOOL WkRefreshWave(const char *hostctl)
+{
+    char name[8], value[PATH_CAP];
+    int i;
+    for (i=0;i<10;++i) {
+        if (i) wsprintf(name,"wave%d",i);
+        else strcpy(name,"wave");
+        GetPrivateProfileStringA("Drivers32",name,"",value,sizeof(value),"system.ini");
+        if (!lstrcmpi(value,"wdmwave.dll")) break;
+    }
+    if (i==10) return TRUE;
+    return runHostctl(hostctl,"wave install /setup");
+}
+
+/* On an upgrade or repair, HOSTCTL connects the sound drivers that its
+ * install has marked, or does nothing. */
+BOOL WkConnectSound(const char *hostctl) { return runHostctl(hostctl,"winmm auto"); }
+#endif
+
+#if !defined(WK_SERVICE_TOOL)
+/* Setup's pending audio values, which HOSTCTL has copied or never will. */
+BOOL WkClearPendingAudio(void)
+{
+    static const char *const names[]={"VolumeControl","SoftwareMixer","RateConversionQuality"};
+    HKEY key;
+    unsigned i;
+    BOOL ok=TRUE;
+    LONG result=RegOpenKeyA(HKEY_LOCAL_MACHINE,pendingLevels,&key);
+    if (result==ERROR_FILE_NOT_FOUND) return TRUE;
+    if (result!=ERROR_SUCCESS) return FALSE;
+    for (i=0;i<3;++i) {
+        result=RegDeleteValueA(key,names[i]);
+        if (result!=ERROR_SUCCESS && result!=ERROR_FILE_NOT_FOUND) ok=FALSE;
+    }
+    RegCloseKey(key);
+    return ok;
+}
+#endif

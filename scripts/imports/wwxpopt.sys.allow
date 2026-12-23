@@ -1,0 +1,19 @@
+# WWXPOPT.SYS: the guest driver of design record 0186. Each name is in WINWDM.386's
+# hosted tables (src/kernel/vxd_*.c) and in the NT 4.0 DDK's ntoskrnl.lib (i386).
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeQuerySystemTime
+ntoskrnl.exe!ObReferenceObjectByHandle
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsTerminateSystemThread
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwQueryInformationFile
+ntoskrnl.exe!ZwReadFile
+ntoskrnl.exe!ZwSetInformationFile
+ntoskrnl.exe!ZwWriteFile
+ntoskrnl.exe!memset

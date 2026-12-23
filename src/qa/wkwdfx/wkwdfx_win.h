@@ -15,10 +15,14 @@ HANDLE WkwdfxWinLock(void);
 enum WkwdfxResult WkwdfxWinInstall(const char *target, const WkwdfxPair *pair, int force,
                                    const char *owner, WkwdfxWinStep on_step);
 enum WkwdfxResult WkwdfxWinRemove(const char *owner, const char *target, WkwdfxWinStep on_step);
+/* retire9x (record 0180, section 3.1), Windows 95, 98 and Me only: target is
+ * <kit>\WKWDF. Hold the mutex. */
+enum WkwdfxResult WkwdfxWinRetire9x(const char *target, WkwdfxWinStep on_step);
 int WkwdfxWinReadPair(const char *source, enum WkwdfxSourceKind kind, WkwdfxPair *pair);
 /* A reparse source returns WKWDFX_SOURCE.
  * 0 done, 1 source unreadable or native x86 PE32 pair verification failed, 2 write refused or failed,
- * 3 KMDF 1.11: its update cabinet was written out for expand.exe (no framework file yet) */
+ * 3 KMDF 1.11: its update cabinet was written out for expand.exe (no framework file yet);
+ * on Windows 95, 98 and Me refused with WKWDFX_USAGE (1) before anything is read (record 0180) */
 int WkwdfxWinExtract(const char *source, const char *dir, int force);
 /* DESKTOP Setup's file claims (wkclaim_win.c, design record 0100). The
  * journal is HKLM unless a test build points it elsewhere. */
@@ -35,10 +39,16 @@ int WkclaimWinCleanup(const char *root, WkwdfxWinStep on_step);
 int WkclaimWinInstallOwn(const char *source, const char *root, WkwdfxWinStep on_step);
 int WkclaimWinMaintainOwn(const char *root, WkwdfxWinStep on_step);
 int WkclaimWinRemoveOwn(const char *root, WkwdfxWinStep on_step);
+/* Read only: WKWDFX_OK (installed and checked), WKWDFX_STATUS_ABSENT,
+ * WKWDFX_STATUS_PENDING_INSTALL, _UPGRADE or _REMOVAL, WKWDFX_OWNERSHIP (another owner or kit folder) or
+ * WKWDFX_STATUS_DAMAGED for the own KMDF of the kit folder root. */
+int WkclaimWinStatusOwn(const char *root);
 /* Resolve every function the own commands take from a DLL at run time, so
  * that none is loaded while a 32-bit helper has WOW64 file system
  * redirection off (the system folder then holds the 64-bit DLLs). */
 void WkclaimWinPrepare(void);
-/* WKWDFX_OK, WKWDFX_TRUST_NOACL or WKWDFX_TRUST_OPEN for the paths and the folders above them. */
+/* WKWDFX_OK, WKWDFX_TRUST_NOACL (confirmed: no access rights), WKWDFX_TRUST_OPEN
+ * (confirmed: others may change them) or WKWDFX_TRUST_UNCHECKED (a read failed)
+ * for the paths and the folders above them. */
 int WkclaimWinTrust(int count, char **paths, WkwdfxWinStep on_step);
 #endif

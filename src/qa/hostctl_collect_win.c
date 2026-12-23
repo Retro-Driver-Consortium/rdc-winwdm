@@ -13,6 +13,7 @@
 #include "hostctl_kmdf_registry.h"
 #include "hostctl_registry_paths.h"
 #include "../include/wkwdfx_ledger.h"
+#include "wkwdfx/wkwdfx_core.h"
 #include "../rt/rtsha256.h"
 
 #define HC_STRINGIFY_INNER(value) #value
@@ -37,7 +38,7 @@ typedef struct {
     HC_DISABLE_FS DisableFs;
     HC_REVERT_FS RevertFs;
     REGSAM View;
-    int NineX, X64, Reparse, VistaOrLater, Nt5;
+    int NineX, X64, Reparse, VistaOrLater, Nt5, Nt3;
     unsigned ImageMachine;
     char Windows[MAX_PATH], Drivers[MAX_PATH], System[MAX_PATH], Temp[MAX_PATH];
 } HC_MACHINE;
@@ -182,6 +183,7 @@ static void machineInfo(HC_MACHINE *machine, HC_REPORT *report)
         knownBuild = !machine->NineX;
     }
     machine->Nt5 = !machine->NineX && major == 5;
+    machine->Nt3 = !machine->NineX && major < 4;
     machine->Reparse = !machine->NineX && major >= 5;
     machine->VistaOrLater = !machine->NineX && major >= 6;
     system = (INFO_FN)GetProcAddress(machine->Kernel, "GetNativeSystemInfo");
@@ -437,6 +439,27 @@ static void fileLog(HC_REPORT *report, const HC_MACHINE *machine, const char *di
     else HcTextLog(report, leaf, tailData, (unsigned)bytes, partial, setup);
 }
 
+/* Setup's log has an 8.3 name on NT 3.x (gui/kmdfnt3.h, WkSetupLogName);
+ * an earlier release wrote the long one there, read while the new is absent. */
+static const char *setupLog(const HC_MACHINE *machine)
+{
+    static const char *const leaves[] = { "WWSETUP.LOG", "WINWDM-SETUP.LOG" };
+    char path[MAX_PATH];
+    HANDLE file;
+    int i;
+    for (i = machine->Nt3 ? 0 : 1; i < 2; ++i) {
+        if (!joinPath(path, machine->Temp, leaves[i])) break;
+        file = openRegular(machine, path, 0);
+        if (file == INVALID_HANDLE_VALUE) {
+            if (errorReason(GetLastError()) == HC_MISSING) continue;
+            break;
+        }
+        CloseHandle(file);
+        break;
+    }
+    return leaves[i < 2 ? i : machine->Nt3 ? 0 : 1];
+}
+
 static size_t budgetEnd(size_t start, size_t end, size_t budget)
 {
     return start < end && budget < end - start ? start + budget : end;
@@ -559,14 +582,20 @@ static void kmdf(HC_REPORT *report, const HC_MACHINE *machine, HC_KMDF_ROUTES *r
     for (i = 0; i < ROUTE_COUNT; ++i) routes->Result[i] = HC_MISSING;
     if (result != HC_OK) {
         int route = 0;
-        if (result == HC_MISSING) {
+        /* Record 0180, section 3.5: on Windows 95, 98 and Me the route is the
+         * own one or off; Microsoft's pair is reported apart (legacyKmdf). */
+        if (result == HC_MISSING && machine->NineX) {
+            route = WK_WDF_OFF;
+            result = HC_OK;
+        } else if (result == HC_MISSING) {
             LONG error = kmdfMicrosoftLegacy(machine->View, machine->VistaOrLater, &route);
             if (error != ERROR_SUCCESS) result = errorReason(error);
         }
         routes->Route[CONFIGURED_ROUTE] = route;
         routes->Result[CONFIGURED_ROUTE] = result;
         if (report) {
-            if (route == WK_WDF_MICROSOFT || route == HC_KMDF_BUILT_IN)
+            if (route == WK_WDF_MICROSOFT || route == HC_KMDF_BUILT_IN ||
+                (machine->NineX && route == WK_WDF_OFF))
                 HcField(report, "KMDF", "Route", kmdfRouteToken(route));
             else HcStatus(report, "KMDF", result);
         }
@@ -582,7 +611,12 @@ static void kmdf(HC_REPORT *report, const HC_MACHINE *machine, HC_KMDF_ROUTES *r
             route = WkWdfRouteParse(value, (unsigned)strlen(value) + 1, 1, i != PENDING_ROUTE);
             if (!route) result = HC_INVALID;
         }
-        if (i == CONFIGURED_ROUTE && result == HC_MISSING) {
+        if (machine->NineX && i != PENDING_ROUTE && route && route != WK_WDF_OWN)
+            route = WK_WDF_OFF;
+        if (i == CONFIGURED_ROUTE && result == HC_MISSING && machine->NineX) {
+            route = WK_WDF_OFF;
+            result = HC_OK;
+        } else if (i == CONFIGURED_ROUTE && result == HC_MISSING) {
             int legacy = 0;
             LONG error = kmdfMicrosoftLegacy(machine->View, 0, &legacy);
             if (error != ERROR_SUCCESS) result = errorReason(error);
@@ -607,6 +641,8 @@ static void kmdf(HC_REPORT *report, const HC_MACHINE *machine, HC_KMDF_ROUTES *r
         if (result == HC_OK) {
             routes->Route[BOOT_PAIR] = WkWdfRouteParse(value, (unsigned)strlen(value) + 1, 1, 1);
             if (!routes->Route[BOOT_PAIR]) result = HC_INVALID;
+            else if (machine->NineX && routes->Route[BOOT_PAIR] != WK_WDF_OWN)
+                routes->Route[BOOT_PAIR] = WK_WDF_OFF;
         }
         routes->Result[BOOT_PAIR] = decisionResult == HC_OK && result == HC_MISSING ?
                                     HC_INVALID : result;
@@ -992,6 +1028,73 @@ static void installedImages(HC_REPORT *report, const HC_MACHINE *machine, const 
     }
 }
 
+/* Record 0180, section 3.5: Microsoft's pair on Windows 95, 98 and Me, by
+ * what WKWDFX retire9x does with it: the live ledger and a pending journal
+ * judged together for the empty owner and <kit>\WKWDF. key is NULL with no
+ * kit installed: a Wdf01000 registration can outlive the kit. */
+static void legacyKmdf(HC_REPORT *report, const HC_MACHINE *machine, HKEY key, const char *install)
+{
+    static const char *const files[] = {
+        "wdfldr.sys", "wdf01000.sys", "Windows6.1-KB2685811-x86.cab", "Windows6.0-KB2685811-x86.cab"
+    };
+    static BYTE journal[sizeof(WkwdfxPending)];
+    static WkwdfxPending pending;
+    WkwdfxRegValue ledger;
+    char dir[MAX_PATH], path[MAX_PATH];
+    DWORD type, bytes;
+    LONG err;
+    HKEY probe;
+    int legacy = WKWDFX_LEGACY_NONE, journaled = 0, folder = install && *install &&
+                 joinPath(dir, install, "WKWDF");
+    unsigned i;
+
+    memset(&ledger, 0, sizeof(ledger));
+    bytes = sizeof(ledger.data);
+    err = !key ? ERROR_FILE_NOT_FOUND : RegQueryValueExA(key, WKWDFX_FILES_NAME, NULL, &type, ledger.data, &bytes);
+    if (err == ERROR_SUCCESS) {
+        ledger.present = 1;
+        ledger.type = type;
+        ledger.size = bytes;
+    } else if (err == ERROR_MORE_DATA) {
+        legacy = WKWDFX_LEGACY_KEPT;
+    } else if (!absent((DWORD)err)) {
+        HcField(report, "KMDF", "Legacy", HcOmission(errorReason((DWORD)err)));
+        return;
+    }
+    bytes = sizeof(journal);
+    err = !key ? ERROR_FILE_NOT_FOUND :
+        RegQueryValueExA(key, WKWDFX_PENDING_NAME, NULL, &type, journal, &bytes);
+    if (err == ERROR_SUCCESS) {
+        journaled = type == REG_BINARY && WkwdfxPendingDecode(&pending, journal, bytes) &&
+                    pending.version == WKWDFX_PENDING_VERSION;
+        if (!journaled) legacy = WKWDFX_LEGACY_KEPT;
+    } else if (err == ERROR_MORE_DATA) {
+        legacy = WKWDFX_LEGACY_KEPT;
+    } else if (!absent((DWORD)err)) {
+        HcField(report, "KMDF", "Legacy", HcOmission(errorReason((DWORD)err)));
+        return;
+    }
+    if (legacy == WKWDFX_LEGACY_NONE) {
+        if (folder) legacy = WkwdfxRetireLegacy(&ledger, journaled ? &pending : NULL, dir);
+        else if (ledger.present || journaled) legacy = WKWDFX_LEGACY_KEPT;
+    }
+    /* A Wdf01000 registration or files with no ledger: not Setup's to remove. */
+    if (legacy == WKWDFX_LEGACY_NONE) {
+        if (kmdfMicrosoftRegistration(machine->View) == ERROR_SUCCESS) {
+            legacy = WKWDFX_LEGACY_KEPT;
+        } else if (keyOpen(machine, HKEY_LOCAL_MACHINE, HC_KMDF_SERVICES "Wdf01000", &probe) == HC_OK) {
+            RegCloseKey(probe);
+            legacy = WKWDFX_LEGACY_KEPT;
+        }
+    }
+    for (i = 0; folder && legacy == WKWDFX_LEGACY_NONE && i < sizeof(files) / sizeof(*files); ++i)
+        if (joinPath(path, dir, files[i]) && GetFileAttributesA(path) != 0xffffffffUL)
+            legacy = WKWDFX_LEGACY_KEPT;
+    if (legacy != WKWDFX_LEGACY_NONE)
+        HcField(report, "KMDF", "Legacy", legacy == WKWDFX_LEGACY_REMOVABLE ? "removable" :
+                legacy == WKWDFX_LEGACY_EXTRACTION ? "extraction" : "kept");
+}
+
 static void arp(HC_REPORT *report, const HC_MACHINE *machine, char *install)
 {
     static const HC_SETTING components[] = {
@@ -1018,6 +1121,7 @@ static void arp(HC_REPORT *report, const HC_MACHINE *machine, char *install)
     }
     if (result != HC_OK) {
         HcStatus(report, HC_DESKTOP_PRODUCT, result == HC_MISSING ? HC_NOT_INSTALLED : result);
+        if (machine->NineX && result == HC_MISSING) legacyKmdf(report, machine, NULL, NULL);
         return;
     }
     HcField(report, HC_DESKTOP_PRODUCT, "Registered", "1");
@@ -1033,12 +1137,14 @@ static void arp(HC_REPORT *report, const HC_MACHINE *machine, char *install)
     if (result == HC_OK && strcmp(value, "1.9") && strcmp(value, "1.11") && strcmp(value, "cleanup"))
         result = HC_INVALID;
     HcField(report, "KMDF", "KitVersion", result == HC_OK ? value : HcOmission(result));
-    /* On NT the ledger lives under the protected WkWdf key (record 0101);
-     * on 9x it stays in the kit's uninstall key. */
+    /* On NT the ledger lives under the protected WkWdf key (record 0101).
+     * On 9x the uninstall key's ledger is Microsoft's pair laid by hand,
+     * never Setup's (record 0180, section 3.5). */
     ledgerKey = key;
-    result = machine->NineX ? HC_OK :
+    result = machine->NineX ? HC_MISSING :
         keyOpen(machine, HKEY_LOCAL_MACHINE, WKWDFX_NT_KEY, &ledgerKey);
-    if (result == HC_OK) {
+    if (machine->NineX) legacyKmdf(report, machine, key, install);
+    else if (result == HC_OK) {
         err = RegQueryValueExA(ledgerKey, WKWDFX_FILES_NAME, NULL, &type, data, &bytes);
         if (ledgerKey != key) RegCloseKey(ledgerKey);
         if (err == ERROR_SUCCESS) {
@@ -1094,19 +1200,19 @@ static void snapshot(HC_REPORT *report, const HC_MACHINE *machine)
     if (!machine->NineX) bindings(report, machine, 0, &routes);
     report->Limit = end;
     report->Limit = reserveBudget(report, 64 * 1024);
-    fileLog(report, machine, machine->Temp, "WINWDM-SETUP.LOG", 1);
+    fileLog(report, machine, machine->Temp, setupLog(machine), 1);
     report->Limit = end;
 }
 
 static int inputDestination(const HC_MACHINE *machine, const char *destination)
 {
     static const char *const leaves[] = {
-        "WINWDM-SETUP.LOG", "WINWDM.LOG", "WINWDM.OLD", "SYSTEM.INI"
+        "WINWDM-SETUP.LOG", "WINWDM.LOG", "WINWDM.OLD", "SYSTEM.INI", "WWSETUP.LOG"
     };
     char path[MAX_PATH];
     unsigned i;
     for (i = 0; i < sizeof(leaves) / sizeof(*leaves); ++i)
-        if (joinPath(path, i == 0 ? machine->Temp : machine->Windows, leaves[i]) &&
+        if (joinPath(path, i == 0 || i == 4 ? machine->Temp : machine->Windows, leaves[i]) &&
             !stricmp(path, destination)) return 1;
     return 0;
 }

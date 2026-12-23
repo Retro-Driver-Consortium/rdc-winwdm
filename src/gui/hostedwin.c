@@ -197,6 +197,11 @@ void WkHostedPlace(int left, int top, int width, int height)
     if (edit) MoveWindow(edit, left, top, width, height > 0 ? height : 0, TRUE);
 }
 
+void WkHostedShow(BOOL visible)
+{
+    if (edit) ShowWindow(edit, visible ? SW_SHOW : SW_HIDE);
+}
+
 /* Tabbing into the list selects all of its text; put the caret at the top. */
 void WkHostedCommand(WPARAM wp)
 {

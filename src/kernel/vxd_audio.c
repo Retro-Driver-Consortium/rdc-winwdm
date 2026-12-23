@@ -16,10 +16,14 @@
 #include <ksmedia.h>
 #endif
 #include "vxd_audio_pm.h"
+#include "wkaudpol.h"
 
 #define AUDIO_STREAMS 32
 #define AUDIO_PACKETS 8
 #define AUDIO_RANGE_BYTES 8192
+#define AUDIO_LEVELS "Software\\WdmKit\\Winmm95\\Levels\\"
+#define WK_REG_SZ 1
+#define WK_REG_BINARY 3
 
 typedef struct {
     KSSTREAM_HEADER Header;
@@ -62,6 +66,9 @@ static KEVENT released;
 
 PDEVICE_OBJECT WkPnpAudioFilter(PDEVICE_OBJECT owner, ULONG after, WK_AUDIO_PIN *pin, UNICODE_STRING *reference);
 PDEVICE_OBJECT WkPnpMediaPin(const WK_AUDIO_REQUEST *request);
+PDEVICE_OBJECT WkPnpMediaLevelPin(const WK_AUDIO_REQUEST *request);
+BOOLEAN WkPnpAudioDeviceId(PDEVICE_OBJECT pdo, char *id, ULONG bytes);
+const WK_AUDIO_POLICY *WkPnpAudioPolicy(VOID);
 ULONG WkPnpMediaCall(ULONG op, WK_AUDIO_REQUEST *request);
 ULONGLONG WK_CDECL WkVmmGetDescriptor(ULONG selector, ULONG vm, ULONG flags);
 ULONG WK_CDECL WkVmmSelectorMapFlat(ULONG vm, ULONG selector, ULONG flags);
@@ -128,19 +135,6 @@ static NTSTATUS getPin(PFILE_OBJECT file, ULONG pin, ULONG id, PVOID data, ULONG
     return property(file, &p, sizeof(p), data, bytes, used);
 }
 
-static BOOLEAN pinId(PFILE_OBJECT file, ULONG pin, ULONG propertyId, const GUID *set)
-{
-    struct { KSMULTIPLE_ITEM List; KSIDENTIFIER Ids[16]; } ids;
-    ULONG i, used;
-    if (!NT_SUCCESS(getPin(file, pin, propertyId, &ids, sizeof(ids), &used)) ||
-        used < sizeof(ids.List) || used > sizeof(ids) ||
-        ids.List.Size > used || ids.List.Size < sizeof(ids.List) ||
-        ids.List.Count > (ids.List.Size - sizeof(ids.List)) / sizeof(ids.Ids[0])) return FALSE;
-    if (!ids.List.Count) return TRUE;  /* KsValidateConnectRequest uses standard defaults. */
-    for (i = 0; i < ids.List.Count; ++i)
-        if (ids.Ids[i].Id == 0 && eq(&ids.Ids[i].Set, set)) return TRUE;
-    return FALSE;
-}
 
 static BOOLEAN validPcm(const WK_AUDIO_PCM *f)
 {
@@ -164,11 +158,49 @@ static VOID makePcm(PCM_FORMAT *f, const WK_AUDIO_PCM *pcmInfo)
     f->Format.SampleSize = f->Wave.nBlockAlign;
 }
 
-static BOOLEAN intersect(PFILE_OBJECT file, ULONG pin, const WK_AUDIO_PCM *want, WK_AUDIO_PCM *agreed)
+/* How the candidates of one request went. A transport's candidates stay at
+ * WK_AUDIO_TRANSPORT_RATE or below; Other is set once a candidate failed for
+ * a reason that is not its format (record 0181, section 5.2). Request, when
+ * given, is the request whose MEDIA child must still list the pin; Level says
+ * that the mixer class alone may be the one that lists it. */
+typedef struct {
+    NTSTATUS Status;                   /* the last request's own */
+    BOOLEAN Transport, Other, Level;
+    const WK_AUDIO_REQUEST *Request;
+} ATTEMPT;
+
+static VOID tried(ATTEMPT *a, NTSTATUS status)
+{
+    a->Status = status;
+    if (!NT_SUCCESS(status) && status != (NTSTATUS)0xc0000272L /* STATUS_NO_MATCH */ &&
+        status != STATUS_NOT_SUPPORTED && status != STATUS_INVALID_PARAMETER) a->Other = TRUE;
+}
+
+static BOOLEAN rateTaken(const ATTEMPT *a, const WK_AUDIO_PCM *f)
+{
+    return !a->Transport || f->Rate <= WK_AUDIO_TRANSPORT_RATE;
+}
+
+/* A pin its MEDIA child has dropped. */
+static BOOLEAN dropped(const ATTEMPT *a)
+{
+    if (!a->Request) return FALSE;
+    return !(a->Level ? WkPnpMediaLevelPin(a->Request) : WkPnpMediaPin(a->Request));
+}
+
+/* A pin R's MEDIA child has dropped is not asked. */
+static BOOLEAN intersect(PFILE_OBJECT file, ULONG pin, const WK_AUDIO_PCM *want, WK_AUDIO_PCM *agreed,
+                         ATTEMPT *a)
 {
     struct { KSP_PIN Pin; KSMULTIPLE_ITEM Items; KSDATARANGE_AUDIO Range; ULONG Pad; } query;
     PCM_FORMAT format;
     ULONG used;
+    NTSTATUS rc;
+    if (dropped(a)) {
+        a->Status = (NTSTATUS)0xc0000056L;   /* STATUS_DELETE_PENDING */
+        return FALSE;
+    }
+    if (!rateTaken(a, want)) return FALSE;
     zero(&query, sizeof(query));
     query.Pin.Property.Set = pinSet;
     query.Pin.Property.Id = KSPROPERTY_PIN_DATAINTERSECTION;
@@ -183,80 +215,128 @@ static BOOLEAN intersect(PFILE_OBJECT file, ULONG pin, const WK_AUDIO_PCM *want,
     query.Range.MaximumChannels = want->Channels;
     query.Range.MinimumBitsPerSample = query.Range.MaximumBitsPerSample = want->Bits;
     query.Range.MinimumSampleFrequency = query.Range.MaximumSampleFrequency = want->Rate;
-    if (!NT_SUCCESS(property(file, &query, sizeof(query), &format, sizeof(format), &used)) ||
-        used < FIELD_OFFSET(PCM_FORMAT, Padding) || used > sizeof(format) ||
-        format.Format.FormatSize > used || format.Format.FormatSize < FIELD_OFFSET(PCM_FORMAT, Padding) ||
-        !eq(&format.Format.MajorFormat, &audio) || !eq(&format.Format.SubFormat, &pcm) ||
-        !eq(&format.Format.Specifier, &wave) || format.Wave.wFormatTag != 1 || format.Wave.cbSize) return FALSE;
+    rc = property(file, &query, sizeof(query), &format, sizeof(format), &used);
+    /* An intersection has no STATUS_INVALID_PARAMETER for a format. */
+    tried(a, rc == STATUS_INVALID_PARAMETER ? STATUS_UNSUCCESSFUL : rc);
+    a->Status = rc;
+    if (!NT_SUCCESS(rc)) return FALSE;
     agreed->Rate = format.Wave.nSamplesPerSec;
     agreed->Channels = format.Wave.nChannels;
     agreed->Bits = format.Wave.wBitsPerSample;
-    return validPcm(agreed) && format.Wave.nBlockAlign == agreed->Channels * agreed->Bits / 8 &&
-           format.Wave.nAvgBytesPerSec == agreed->Rate * format.Wave.nBlockAlign;
+    if (used < FIELD_OFFSET(PCM_FORMAT, Padding) || used > sizeof(format) ||
+        format.Format.FormatSize > used || format.Format.FormatSize < FIELD_OFFSET(PCM_FORMAT, Padding) ||
+        !eq(&format.Format.MajorFormat, &audio) || !eq(&format.Format.SubFormat, &pcm) ||
+        !eq(&format.Format.Specifier, &wave) || format.Wave.wFormatTag != 1 || format.Wave.cbSize ||
+        !validPcm(agreed) || format.Wave.nBlockAlign != agreed->Channels * agreed->Bits / 8 ||
+        format.Wave.nAvgBytesPerSec != agreed->Rate * format.Wave.nBlockAlign) {
+        a->Other = TRUE;                   /* an answer that is no refusal */
+        return FALSE;
+    }
+    return rateTaken(a, agreed);
+}
+
+/* getPin for a pin the request's MEDIA child must still list. */
+static NTSTATUS askPin(const ATTEMPT *a, PFILE_OBJECT file, ULONG pin, ULONG id, PVOID out, ULONG bytes,
+                       PULONG used)
+{
+    if (dropped(a)) return (NTSTATUS)0xc0000056L;   /* STATUS_DELETE_PENDING */
+    return getPin(file, pin, id, out, bytes, used);
+}
+
+static BOOLEAN pinId(const ATTEMPT *a, PFILE_OBJECT file, ULONG pin, ULONG propertyId, const GUID *set)
+{
+    struct { KSMULTIPLE_ITEM List; KSIDENTIFIER Ids[16]; } ids;
+    ULONG i, used;
+    if (!NT_SUCCESS(askPin(a, file, pin, propertyId, &ids, sizeof(ids), &used)) ||
+        used < sizeof(ids.List) || used > sizeof(ids) ||
+        ids.List.Size > used || ids.List.Size < sizeof(ids.List) ||
+        ids.List.Count > (ids.List.Size - sizeof(ids.List)) / sizeof(ids.Ids[0])) return FALSE;
+    if (!ids.List.Count) return TRUE;  /* KsValidateConnectRequest uses standard defaults. */
+    for (i = 0; i < ids.List.Count; ++i)
+        if (ids.Ids[i].Id == 0 && eq(&ids.Ids[i].Set, set)) return TRUE;
+    return FALSE;
+}
+
+/* A removed device is not asked again: STATUS_DEVICE_NOT_CONNECTED,
+ * STATUS_DEVICE_REMOVED, STATUS_NO_SUCH_DEVICE and STATUS_DELETE_PENDING
+ * (ntstatus.h). */
+static BOOLEAN removedStatus(NTSTATUS status)
+{
+    return status == (NTSTATUS)0xc000009dL || status == (NTSTATUS)0xc00002b6L ||
+           status == (NTSTATUS)0xc000000eL || status == (NTSTATUS)0xc0000056L;
 }
 
 /* KSMULTIPLE_ITEM plus 8-byte-aligned KSDATARANGEs (DDK ks.h). */
 static ULONG signature(PFILE_OBJECT file, ULONG pin, ULONG direction, const WK_AUDIO_PCM *want,
-                       WK_AUDIO_PCM *agreed)
+                       WK_AUDIO_PCM *agreed, ATTEMPT *a)
 {
     ULONG value, used, at, i, result = WK_AUDIO_STALE;
     KSMULTIPLE_ITEM *list;
     BOOLEAN isMidi = midiDirection(direction), exactTried = FALSE;
-    if (!NT_SUCCESS(getPin(file, pin, KSPROPERTY_PIN_DATAFLOW, &value, sizeof(value), &used)) ||
+    a->Status = STATUS_SUCCESS;
+    if (!NT_SUCCESS(askPin(a, file, pin, KSPROPERTY_PIN_DATAFLOW, &value, sizeof(value), &used)) ||
         used != sizeof(value) || value != (ULONG)(capture(direction) ? KSPIN_DATAFLOW_OUT : KSPIN_DATAFLOW_IN))
         return result;
-    if (!NT_SUCCESS(getPin(file, pin, KSPROPERTY_PIN_COMMUNICATION, &value, sizeof(value), &used)) ||
+    if (!NT_SUCCESS(askPin(a, file, pin, KSPROPERTY_PIN_COMMUNICATION, &value, sizeof(value), &used)) ||
         used != sizeof(value) || (value != KSPIN_COMMUNICATION_SINK && value != KSPIN_COMMUNICATION_BOTH) ||
-        !pinId(file, pin, KSPROPERTY_PIN_INTERFACES, &streamSet) ||
-        !pinId(file, pin, KSPROPERTY_PIN_MEDIUMS, &mediumSet)) return result;
+        !pinId(a, file, pin, KSPROPERTY_PIN_INTERFACES, &streamSet) ||
+        !pinId(a, file, pin, KSPROPERTY_PIN_MEDIUMS, &mediumSet)) return result;
     list = WkPoolAllocate(AUDIO_RANGE_BYTES);
     if (!list) return WK_AUDIO_NO_MEMORY;
-    if (!NT_SUCCESS(getPin(file, pin, KSPROPERTY_PIN_DATARANGES, list, AUDIO_RANGE_BYTES, &used)) ||
+    if (!NT_SUCCESS(askPin(a, file, pin, KSPROPERTY_PIN_DATARANGES, list, AUDIO_RANGE_BYTES, &used)) ||
         used < sizeof(*list) || used > AUDIO_RANGE_BYTES || list->Size > used || list->Size < sizeof(*list))
         goto done;
     at = sizeof(*list);
     for (i = 0; i < list->Count; ++i) {
-        const KSDATARANGE *r;
-        if (at > list->Size || list->Size - at < sizeof(*r)) goto done;
-        r = (const KSDATARANGE *)((const UCHAR *)list + at);
-        if (r->FormatSize < sizeof(*r) || r->FormatSize > list->Size - at) goto done;
-        at += (r->FormatSize + 7) & ~7UL;
+        const KSDATARANGE *range;
+        if (at > list->Size || list->Size - at < sizeof(*range)) goto done;
+        range = (const KSDATARANGE *)((const UCHAR *)list + at);
+        if (range->FormatSize < sizeof(*range) || range->FormatSize > list->Size - at) goto done;
+        at += (range->FormatSize + 7) & ~7UL;
     }
     if (at != list->Size) goto done;
     at = sizeof(*list);
     for (i = 0; i < list->Count; ++i) {
-        const KSDATARANGE *r = (const KSDATARANGE *)((const UCHAR *)list + at);
-        const KSDATARANGE_AUDIO *a = (const KSDATARANGE_AUDIO *)r;
+        const KSDATARANGE *range = (const KSDATARANGE *)((const UCHAR *)list + at);
+        const KSDATARANGE_AUDIO *audioRange = (const KSDATARANGE_AUDIO *)range;
         WK_AUDIO_PCM fallback;
         ULONG channels, bits;
-        at += (r->FormatSize + 7) & ~7UL;
-        if (r->Flags & KSDATARANGE_REQUIRED_ATTRIBUTES) continue;
+        at += (range->FormatSize + 7) & ~7UL;
+        if (range->Flags & KSDATARANGE_REQUIRED_ATTRIBUTES) continue;
         if (isMidi) {
-            if (eq(&r->MajorFormat, &music) && eq(&r->SubFormat, &midi) && eq(&r->Specifier, &none)) {
+            if (eq(&range->MajorFormat, &music) && eq(&range->SubFormat, &midi) && eq(&range->Specifier, &none)) {
                 result = WK_AUDIO_OK;
                 break;
             }
             continue;
         }
-        if (r->FormatSize < sizeof(*a) || !eq(&r->MajorFormat, &audio) ||
-            !eq(&r->SubFormat, &pcm) || !eq(&r->Specifier, &wave)) continue;
-        if (!exactTried && intersect(file, pin, want, agreed)) {
+        if (range->FormatSize < sizeof(*audioRange) || !eq(&range->MajorFormat, &audio) ||
+            !eq(&range->SubFormat, &pcm) || !eq(&range->Specifier, &wave)) continue;
+        if (!exactTried && intersect(file, pin, want, agreed, a)) {
             result = WK_AUDIO_OK;
+            break;
+        }
+        if (removedStatus(a->Status)) {
+            result = WK_AUDIO_STALE;
             break;
         }
         exactTried = TRUE;
         result = WK_AUDIO_BAD_FORMAT;
         fallback.Rate = want->Rate;
-        if (fallback.Rate < a->MinimumSampleFrequency) fallback.Rate = a->MinimumSampleFrequency;
-        if (fallback.Rate > a->MaximumSampleFrequency) fallback.Rate = a->MaximumSampleFrequency;
+        if (fallback.Rate < audioRange->MinimumSampleFrequency) fallback.Rate = audioRange->MinimumSampleFrequency;
+        if (fallback.Rate > audioRange->MaximumSampleFrequency) fallback.Rate = audioRange->MaximumSampleFrequency;
         for (channels = 2; channels; --channels) {
-            if (channels > a->MaximumChannels) continue;
+            if (channels > audioRange->MaximumChannels) continue;
             fallback.Channels = (USHORT)channels;
             for (bits = 16; bits >= 8; bits -= 8) {
-                if (bits < a->MinimumBitsPerSample || bits > a->MaximumBitsPerSample) continue;
+                if (bits < audioRange->MinimumBitsPerSample || bits > audioRange->MaximumBitsPerSample) continue;
                 fallback.Bits = (USHORT)bits;
-                if (validPcm(&fallback) && intersect(file, pin, &fallback, agreed)) {
+                if (validPcm(&fallback) && intersect(file, pin, &fallback, agreed, a)) {
                     result = WK_AUDIO_OK;
+                    goto done;
+                }
+                if (removedStatus(a->Status)) {
+                    result = WK_AUDIO_STALE;
                     goto done;
                 }
             }
@@ -292,7 +372,9 @@ ULONG WkAudioInventory(PDEVICE_OBJECT owner, ULONG direction, PVOID pins, ULONG 
     UNICODE_STRING reference;
     PDEVICE_OBJECT pdo;
     PFILE_OBJECT file;
+    ATTEMPT attempt;
     if (!owner) return WK_AUDIO_INVALID;
+    zero(&attempt, sizeof(attempt));
     while ((pdo = WkPnpAudioFilter(owner, after, &info, &reference)) != NULL) {
         after = info.Instance;
         file = openFilter(pdo, &reference);
@@ -301,7 +383,7 @@ ULONG WkAudioInventory(PDEVICE_OBJECT owner, ULONG direction, PVOID pins, ULONG 
         if (NT_SUCCESS(getPin(file, 0, KSPROPERTY_PIN_CTYPES, &count, sizeof(count), &used)) &&
             used == sizeof(count) && count <= 65536) {
             for (pin = 0; pin < count; ++pin) {
-                if (signature(file, pin, direction, &probe, &format) != WK_AUDIO_OK) continue;
+                if (signature(file, pin, direction, &probe, &format, &attempt) != WK_AUDIO_OK) continue;
                 if (n == capacity) {
                     releaseFile(file);
                     return WK_AUDIO_NO_MEMORY;
@@ -316,7 +398,7 @@ ULONG WkAudioInventory(PDEVICE_OBJECT owner, ULONG direction, PVOID pins, ULONG 
     return WK_AUDIO_OK;
 }
 
-static PFILE_OBJECT createPin(PFILE_OBJECT filter, const WK_AUDIO_REQUEST *r)
+static PFILE_OBJECT createPin(PFILE_OBJECT filter, const WK_AUDIO_REQUEST *r, ATTEMPT *a)
 {
     struct { KSPIN_CONNECT Connect; PCM_FORMAT Format; } request;
     WCHAR name[(sizeof(pinPrefix) + sizeof(request) + 1) / sizeof(WCHAR)];
@@ -340,7 +422,7 @@ static PFILE_OBJECT createPin(PFILE_OBJECT filter, const WK_AUDIO_REQUEST *r)
     path.Buffer = name;
     path.Length = path.MaximumLength = (USHORT)(sizeof(pinPrefix) - sizeof(WCHAR) +
         sizeof(request.Connect) + request.Format.Format.FormatSize);
-    WkFileOpenPin(filter, &path, &pin);
+    tried(a, WkFileOpenPin(filter, &path, &pin));
     return pin;
 }
 
@@ -398,6 +480,67 @@ static BOOLEAN drain(STREAM *s)
     return stopped;
 }
 
+/* A driver may refuse to create a pin in a format its range and its
+ * intersection accept (WDMHDA 0.27 refuses 11,025 Hz, and 8-bit or mono
+ * pins); Windows 98's kernel mixer then opens it in 16-bit stereo at a rate
+ * it takes. Try the agreed rate, then 48, 44.1 and 22.05 kHz, each in 16-bit
+ * stereo, then 16 bits in the agreed channels (a mono-only pin), then the
+ * agreed channels and sample size, each through the intersection, and give the created format back to the Win16 driver,
+ * whose converter converts to it (record 0178, section 4.4). */
+static const ULONG fallbackRates[] = { 48000, 44100, 22050 };
+
+/* A pin its MEDIA child no longer lists is not asked for: the same answer
+ * as a removed device's. */
+static PFILE_OBJECT createListedPin(PFILE_OBJECT filter, const WK_AUDIO_REQUEST *r, ATTEMPT *a)
+{
+    a->Status = (NTSTATUS)0xc0000056L;   /* STATUS_DELETE_PENDING */
+    return WkPnpMediaPin(r) ? createPin(filter, r, a) : NULL;
+}
+
+static PFILE_OBJECT createPinFallback(PFILE_OBJECT filter, WK_AUDIO_REQUEST *r, ATTEMPT *a)
+{
+    WK_AUDIO_PCM first = r->Device, want, agreed;
+    PFILE_OBJECT pin = NULL;
+    unsigned i = 0;
+    a->Status = STATUS_SUCCESS;
+    if (midiDirection(r->Direction)) return createListedPin(filter, r, a);
+    /* 16-bit stereo at the agreed rate comes first, the one pin format per
+     * rate a kernel mixer gives a driver and the one WDMWAVE chooses
+     * (record 0178, section 4.4): WDMHDA agrees to 8-bit mono at 22.05 kHz
+     * and then cannot run it. WDMWAV16 converts the client's samples. */
+    if (first.Channels != 2 || first.Bits != 16) {
+        want = first;
+        want.Channels = 2;
+        want.Bits = 16;
+        if (validPcm(&want) && intersect(filter, r->Pin.Pin, &want, &agreed, a)) {
+            r->Device = agreed;
+            pin = createListedPin(filter, r, a);
+            if (pin) return pin;
+            r->Device = first;
+        }
+        i = 1;
+    }
+    if (!removedStatus(a->Status)) pin = createListedPin(filter, r, a);
+    if (pin) return pin;
+    /* The answer for a pin its MEDIA child has dropped ends it as well. */
+    for (; !pin && !removedStatus(a->Status) && i < 3 * (1 + sizeof(fallbackRates) / sizeof(fallbackRates[0])); ++i) {
+        /* Per rate: 16-bit stereo, 16 bits in the agreed channels, then
+         * the agreed channels and sample size. */
+        want = first;
+        if (i >= 3) want.Rate = fallbackRates[i / 3 - 1];
+        if (i % 3 != 2) want.Bits = 16;
+        if (i % 3 == 0) want.Channels = 2;
+        if ((i % 3 == 1 && want.Channels == 2) || (i % 3 == 2 && first.Bits == 16) ||
+            (i >= 3 && want.Rate == first.Rate) ||
+            (want.Rate == first.Rate && want.Channels == first.Channels && want.Bits == first.Bits)) continue;
+        if (!validPcm(&want) || !intersect(filter, r->Pin.Pin, &want, &agreed, a)) continue;
+        r->Device = agreed;
+        pin = createListedPin(filter, r, a);
+    }
+    if (!pin) r->Device = first;
+    return pin;
+}
+
 static VOID closeStream(STREAM *s)
 {
     ULONG token;
@@ -411,33 +554,312 @@ static VOID closeStream(STREAM *s)
     WkPlatRestore(token);
 }
 
-static ULONG formatOrOpen(ULONG operation, WK_AUDIO_REQUEST *r)
+/* FALSE, with nothing asked, for a pin its MEDIA child has dropped. */
+static BOOLEAN instances(const ATTEMPT *a, PFILE_OBJECT filter, ULONG pin, WK_AUDIO_U32 *possible, WK_AUDIO_U32 *current)
+{
+    KSPIN_CINSTANCES c;
+    ULONG used;
+    *possible = *current = WK_AUDIO_COUNT_UNKNOWN;
+    if (dropped(a)) return FALSE;
+    if (!NT_SUCCESS(getPin(filter, pin, KSPROPERTY_PIN_CINSTANCES, &c, sizeof(c), &used)) || used != sizeof(c)) return TRUE;
+    *possible = c.PossibleCount;
+    *current = c.CurrentCount;
+    return TRUE;
+}
+
+/* Why a transport's pin was not created: its formats, while an instance was
+ * free; the pin in use; dropped; or anything else. */
+static ULONG transportRefusal(PFILE_OBJECT filter, ULONG pin, const ATTEMPT *a)
+{
+    WK_AUDIO_U32 possible, current;
+    if (!instances(a, filter, pin, &possible, &current)) return WK_AUDIO_STALE;
+    if (possible != WK_AUDIO_COUNT_UNKNOWN && current >= possible) return WK_AUDIO_BUSY;
+    return a->Other || possible == WK_AUDIO_COUNT_UNKNOWN ? WK_AUDIO_IO_ERROR : WK_AUDIO_BAD_FORMAT;
+}
+
+/* The filter of the request's pin and its device, both referenced. */
+static ULONG requestFilter(PDEVICE_OBJECT owner, WK_AUDIO_REQUEST *r, PDEVICE_OBJECT *pdo,
+                           UNICODE_STRING *reference, PFILE_OBJECT *filter)
 {
     WK_AUDIO_PIN info;
+    if (!owner) return WK_AUDIO_STALE;
+    zero(&info, sizeof(info));
+    *pdo = WkPnpAudioFilter(owner, r->Pin.Instance - 1, &info, reference);
+    if (!*pdo) return WK_AUDIO_STALE;
+    if (info.Instance == r->Pin.Instance && info.Generation == r->Pin.Generation) {
+        copy(r->Pin.Name, info.Name, sizeof(info.Name));
+        *filter = openFilter(*pdo, reference);
+        if (*filter) return WK_AUDIO_OK;
+    }
+    WkObjectDereference(*pdo);
+    return WK_AUDIO_STALE;
+}
+
+/* The text that names a wave output for its saved levels (section 4.3):
+ * the device ID, the filter's reference and the pin number, of any length.
+ * Pool memory of *bytes with the final 0; NULL without memory or an ID. */
+static char *levelIdentity(PDEVICE_OBJECT pdo, const UNICODE_STRING *reference, ULONG pin, ULONG *bytes,
+                           ULONG *result)
+{
+    ULONG n = 0, i, chars = reference->Length / sizeof(WCHAR), divisor = 1000000000UL;
+    char *text = WkPoolAllocate(200 + chars + 13);
+    if (!text) {
+        *result = WK_AUDIO_NO_MEMORY;
+        return NULL;
+    }
+    if (!WkPnpAudioDeviceId(pdo, text, 200)) {
+        WkPoolFree(text);
+        return NULL;
+    }
+    while (text[n]) ++n;
+    text[n++] = '|';
+    /* The reference as the interface has it, without the backslash. */
+    for (i = 0; i < chars && reference->Buffer[i]; ++i)
+        if (i || reference->Buffer[i] != '\\') text[n++] = (char)reference->Buffer[i];
+    text[n++] = '|';
+    while (divisor > 1 && pin < divisor) divisor /= 10;
+    for (; divisor; divisor /= 10) text[n++] = (char)('0' + pin / divisor % 10);
+    text[n++] = 0;
+    *bytes = n;
+    return text;
+}
+
+/* CRC-32 (ISO 3309, reflected 04C11DB7h) of the text without its 0. */
+static VOID levelKey(const char *text, ULONG bytes, char key[9])
+{
+    static const char digits[] = "0123456789ABCDEF";
+    ULONG crc = 0xffffffffUL, i, bit;
+    for (i = 0; i + 1 < bytes; ++i) {
+        crc ^= (UCHAR)text[i];
+        for (bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (crc & 1 ? 0xedb88320UL : 0);
+    }
+    crc = ~crc;
+    for (i = 0; i < 8; ++i) key[i] = digits[(crc >> (28 - 4 * i)) & 15];
+    key[8] = 0;
+}
+
+static VOID levelPath(char *path, const char *key)
+{
+    copy(path, AUDIO_LEVELS, sizeof(AUDIO_LEVELS) - 1);
+    copy(path + sizeof(AUDIO_LEVELS) - 1, key, 9);
+}
+
+static BOOLEAN levelsValid(const WK_AUDIO_LEVEL *level)
+{
+    return !(level->Mute & ~(WK_AUDIO_MUTE_MASTER | WK_AUDIO_MUTE_WAVE));
+}
+
+/* The levels in force of each wave output that was asked for, by its whole
+ * text, from its first look until Windows ends: a front end that is loaded
+ * again gets them whether or not their record could be written. */
+typedef struct levels {
+    struct levels *Next;
+    WK_AUDIO_LEVEL Level;
+    BOOLEAN Known, Dirty;              /* Level was loaded or set; and is not written yet */
+    ULONG Bytes;
+    char Text[1];
+} LEVELS;
+static LEVELS *levelList;
+
+/* The entry of an output, made when there is none; NULL without memory. */
+static LEVELS *levelEntry(const char *text, ULONG bytes)
+{
+    LEVELS *l;
+    ULONG i;
+    for (l = levelList; l; l = l->Next) {
+        if (l->Bytes != bytes) continue;
+        for (i = 0; i < bytes && l->Text[i] == text[i]; ++i) ;
+        if (i == bytes) return l;
+    }
+    l = WkPoolAllocate(sizeof(*l) + bytes);
+    if (!l) return NULL;
+    zero(l, sizeof(*l));
+    l->Bytes = bytes;
+    copy(l->Text, text, bytes);
+    l->Next = levelList;
+    levelList = l;
+    return l;
+}
+
+static VOID forgetLevels(VOID)
+{
+    while (levelList) {
+        LEVELS *l = levelList;
+        levelList = l->Next;
+        WkPoolFree(l);
+    }
+}
+
+/* Whether a record's Id is whole and another output's: the key is the CRC
+ * of the text. Any other Id is a damaged one. */
+static BOOLEAN othersText(const char *id, ULONG bytes, const char *key)
+{
+    char own[9];
+    ULONG i;
+    for (i = 0; i < bytes && id[i]; ++i) ;
+    if (i + 1 != bytes) return FALSE;
+    levelKey(id, bytes, own);
+    for (i = 0; i < 8 && own[i] == key[i]; ++i) ;
+    return i == 8;
+}
+
+/* The saved levels of this wave output: WK_AUDIO_OK, with valid saying
+ * whether there are any: a record whose Id is another output's text is none.
+ * One that cannot be read is an error, never taken for none, which would
+ * play at full. One that is damaged, or was cut before its Level or its Id,
+ * gives silence, for the user to raise. */
+static ULONG loadLevels(const char *key, const char *text, ULONG bytes, WK_AUDIO_LEVEL *level, WK_AUDIO_U32 *valid)
+{
+    char path[sizeof(AUDIO_LEVELS) + 8], *id;
+    WK_HKEY handle;
+    ULONG type = 0, n = bytes, size = bytes, i;
+    BOOLEAN damaged = FALSE;
+    LONG error;
+    *valid = FALSE;
+    levelPath(path, key);
+    error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, &handle);
+    if (error != WK_ERROR_SUCCESS) return error == WK_ERROR_FILE_NOT_FOUND ? WK_AUDIO_OK : WK_AUDIO_IO_ERROR;
+    for (;;) {
+        id = WkPoolAllocate(size);
+        if (!id) {
+            WkPlatRegCloseKey(handle);
+            return WK_AUDIO_NO_MEMORY;
+        }
+        n = size;
+        error = WkPlatRegQueryValue(handle, "Id", &type, id, &n);
+        /* A longer one is read whole. */
+        if (error != WK_ERROR_MORE_DATA || n <= size) break;
+        WkPoolFree(id);
+        size = n;
+    }
+    if (error == WK_ERROR_SUCCESS && type == WK_REG_SZ && n == bytes) {
+        for (i = 0; i < bytes && id[i] == text[i]; ++i) ;
+    } else i = 0;
+    if (error == WK_ERROR_SUCCESS && i == bytes) {
+        n = sizeof(*level);
+        error = WkPlatRegQueryValue(handle, "Level", &type, level, &n);
+        damaged = error == WK_ERROR_FILE_NOT_FOUND || error == WK_ERROR_MORE_DATA ||
+            (error == WK_ERROR_SUCCESS && !(type == WK_REG_BINARY && n == sizeof(*level) && levelsValid(level)));
+        *valid = error == WK_ERROR_SUCCESS && !damaged;
+    } else damaged = error == WK_ERROR_FILE_NOT_FOUND || error == WK_ERROR_MORE_DATA ||
+        (error == WK_ERROR_SUCCESS && !(type == WK_REG_SZ && othersText(id, n, key)));
+    if (damaged) {
+        level->Master = level->Mute = 0;
+        level->Wave = 0xffffffffUL;
+        *valid = TRUE;
+    }
+    WkPoolFree(id);
+    WkPlatRegCloseKey(handle);
+    return error == WK_ERROR_SUCCESS || error == WK_ERROR_FILE_NOT_FOUND || error == WK_ERROR_MORE_DATA ?
+        WK_AUDIO_OK : WK_AUDIO_IO_ERROR;
+}
+
+static BOOLEAN saveLevels(const char *key, const char *text, ULONG bytes, const WK_AUDIO_LEVEL *level)
+{
+    char path[sizeof(AUDIO_LEVELS) + 8];
+    WK_HKEY handle;
+    BOOLEAN ok;
+    levelPath(path, key);
+    if (WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, path, &handle) != WK_ERROR_SUCCESS) return FALSE;
+    ok = WkPlatRegSetValue(handle, "Id", WK_REG_SZ, text, bytes) == WK_ERROR_SUCCESS &&
+         WkPlatRegSetValue(handle, "Level", WK_REG_BINARY, level, sizeof(*level)) == WK_ERROR_SUCCESS;
+    WkPlatRegCloseKey(handle);
+    return ok;
+}
+
+/* WK_VXD_AUDIO_PIN_INFO and WK_VXD_AUDIO_SAVE_LEVELS (section 5.1). A save
+ * answers OK, or IO_ERROR when the levels are in force and kept here but not
+ * written; after any other answer the earlier ones hold. */
+static ULONG pinInfoOrSave(ULONG operation, WK_AUDIO_REQUEST *r)
+{
+    const WK_AUDIO_POLICY *policy = WkPnpAudioPolicy();
+    ULONG need = operation == WK_VXD_AUDIO_PIN_INFO ? sizeof(WK_AUDIO_PIN_INFO) : sizeof(WK_AUDIO_LEVEL);
+    ULONG result, bytes;
+    PVOID data = (PUCHAR)r + r->Offset;
+    UNICODE_STRING reference;
+    PDEVICE_OBJECT pdo;
+    PFILE_OBJECT filter;
+    ATTEMPT attempt;
+    LEVELS *entry = NULL;
+    char *text, key[9];
+    if (!r->Pin.Instance || !policy || r->Length != need || (r->Offset & 3)) return WK_AUDIO_INVALID;
+    if (operation == WK_VXD_AUDIO_SAVE_LEVELS && !levelsValid(data)) return WK_AUDIO_INVALID;
+    result = requestFilter(WkPnpMediaLevelPin(r), r, &pdo, &reference, &filter);
+    if (result != WK_AUDIO_OK) return result;
+    text = levelIdentity(pdo, &reference, r->Pin.Pin, &bytes, &result);
+    if (text) {
+        levelKey(text, bytes, key);
+        entry = levelEntry(text, bytes);
+        if (!entry) result = WK_AUDIO_NO_MEMORY;
+    } else if (result == WK_AUDIO_OK) result = WK_AUDIO_STALE;   /* every hosted node has an ID: this one has gone */
+    if (operation == WK_VXD_AUDIO_PIN_INFO) {
+        WK_AUDIO_PIN_INFO *info = data;
+        zero(info, sizeof(*info));
+        zero(&attempt, sizeof(attempt));
+        attempt.Request = r;
+        attempt.Level = TRUE;
+        if (result == WK_AUDIO_OK && !instances(&attempt, filter, r->Pin.Pin, &info->PossibleCount, &info->CurrentCount)) result = WK_AUDIO_STALE;
+        info->VolumeControl = policy->VolumeControl;
+        info->SoftwareMixer = policy->SoftwareMixer;
+        info->Quality = policy->Quality;
+        info->BestAllowed = policy->BestAllowed;
+        if (result == WK_AUDIO_OK) {
+            copy(info->Key, key, sizeof(key));
+            if (!entry->Known) {
+                result = loadLevels(key, text, bytes, &entry->Level, &info->LevelsValid);
+                entry->Known = result == WK_AUDIO_OK && info->LevelsValid;
+            }
+            if (entry->Known) {
+                info->Levels = entry->Level;
+                if (entry->Dirty) entry->Dirty = !saveLevels(key, text, bytes, &entry->Level);
+                info->LevelsValid = entry->Dirty ? WK_AUDIO_LEVELS_UNWRITTEN : TRUE;
+            }
+        }
+    } else if (result == WK_AUDIO_OK) {
+        entry->Level = *(const WK_AUDIO_LEVEL *)data;
+        entry->Known = TRUE;
+        entry->Dirty = !saveLevels(key, text, bytes, &entry->Level);
+        if (entry->Dirty) result = WK_AUDIO_IO_ERROR;
+    }
+    if (text) WkPoolFree(text);
+    releaseFile(filter);
+    WkObjectDereference(pdo);
+    return result;
+}
+
+static ULONG formatOrOpen(ULONG operation, WK_AUDIO_REQUEST *r)
+{
     UNICODE_STRING reference;
     ULONG result;
     PDEVICE_OBJECT pdo, owner;
     PFILE_OBJECT filter;
+    ATTEMPT attempt;
     unsigned i;
     if (!r->Pin.Instance || (!midiDirection(r->Direction) && !validPcm(&r->Client))) return WK_AUDIO_BAD_FORMAT;
-    owner = WkPnpMediaPin(r);
-    if (!owner) return WK_AUDIO_STALE;
-    pdo = WkPnpAudioFilter(owner, r->Pin.Instance - 1, &info, &reference);
-    if (!pdo) return WK_AUDIO_STALE;
-    result = WK_AUDIO_STALE;
-    if (info.Instance != r->Pin.Instance || info.Generation != r->Pin.Generation) goto releasePdo;
-    filter = openFilter(pdo, &reference);
-    if (!filter) goto releasePdo;
-    result = signature(filter, r->Pin.Pin, r->Direction, &r->Client, &r->Device);
-    copy(r->Pin.Name, info.Name, sizeof(info.Name));
+    if (r->State > WK_AUDIO_TRANSPORT || (r->State && r->Direction != WK_AUDIO_WAVE_OUT)) return WK_AUDIO_INVALID;
+    /* A mixer device's own class alone may ask what its output plays. */
+    owner = operation == WK_VXD_AUDIO_FORMAT && r->Direction == WK_AUDIO_WAVE_OUT ? WkPnpMediaLevelPin(r) : WkPnpMediaPin(r);
+    result = requestFilter(owner, r, &pdo, &reference, &filter);
+    if (result != WK_AUDIO_OK) return result;
+    zero(&attempt, sizeof(attempt));
+    attempt.Transport = r->State == WK_AUDIO_TRANSPORT;
+    attempt.Request = r;
+    attempt.Level = operation == WK_VXD_AUDIO_FORMAT && r->Direction == WK_AUDIO_WAVE_OUT;
+    result = signature(filter, r->Pin.Pin, r->Direction, &r->Client, &r->Device, &attempt);
+    if (result == WK_AUDIO_BAD_FORMAT && attempt.Transport) result = transportRefusal(filter, r->Pin.Pin, &attempt);
     if (result == WK_AUDIO_OK && operation == WK_VXD_AUDIO_OPEN) {
         result = WK_AUDIO_BUSY;
         for (i = 0; i < AUDIO_STREAMS; ++i) {
             STREAM *s = &streams[i];
             ULONG token;
             if (s->Pdo) continue;
-            s->Pin = createPin(filter, r);
-            if (!s->Pin) { result = WK_AUDIO_IO_ERROR; break; }
+            s->Pin = createPinFallback(filter, r, &attempt);
+            if (!s->Pin) {
+                result = !attempt.Transport ? WK_AUDIO_IO_ERROR :
+                    removedStatus(attempt.Status) || dropped(&attempt) ? WK_AUDIO_STALE :
+                    transportRefusal(filter, r->Pin.Pin, &attempt);
+                break;
+            }
             token = WkPlatDisable();
             if (WkPnpMediaPin(r) != owner) {
                 WkPlatRestore(token);
@@ -463,7 +885,6 @@ static ULONG formatOrOpen(ULONG operation, WK_AUDIO_REQUEST *r)
         }
     }
     releaseFile(filter);
-releasePdo:
     WkObjectDereference(pdo);
     return result;
 }
@@ -581,6 +1002,7 @@ static ULONG execute(ULONG op, WK_AUDIO_REQUEST *r)
     if (r->Direction >= WK_AUDIO_DIRECTIONS) return WK_AUDIO_INVALID;
 
     if (op == WK_VXD_AUDIO_OPEN || op == WK_VXD_AUDIO_FORMAT) return formatOrOpen(op, r);
+    if (op == WK_VXD_AUDIO_PIN_INFO || op == WK_VXD_AUDIO_SAVE_LEVELS) return pinInfoOrSave(op, r);
     i = (unsigned)(r->Stream & 0xff);
     if (!r->Stream || i >= AUDIO_STREAMS || streams[i].Id != r->Stream ||
         streams[i].Direction != r->Direction || streams[i].Devnode != r->Devnode) return WK_AUDIO_STALE;
@@ -618,6 +1040,31 @@ static BOOLEAN takeCall(BOOLEAN fromPm)
         }
         WkPlatRestore(token);
         WvKeWaitForSingleObject(&released, Executive, KernelMode, FALSE, NULL);
+    }
+}
+
+/* Shutdown's admission is bounded. The call that holds it can be waiting for
+ * a registry call the file worker has begun, and the worker may not run again
+ * once KERNEL32 has gone (record 0021, section 3.5). */
+#define SHUTDOWN_ADMISSION_MS 5000
+static BOOLEAN takeCallForShutdown(VOID)
+{
+    ULONGLONG deadline = WkSchedInterruptTime() + (ULONGLONG)SHUTDOWN_ADMISSION_MS * 10000;
+    for (;;) {
+        LARGE_INTEGER left;
+        ULONGLONG now;
+        ULONG token = WkPlatDisable();
+        if (!working) {
+            working = TRUE;
+            WvKeInitializeEvent(&released, NotificationEvent, FALSE);
+            WkPlatRestore(token);
+            return TRUE;
+        }
+        WkPlatRestore(token);
+        now = WkSchedInterruptTime();
+        if (now >= deadline) return FALSE;
+        left.QuadPart = -(LONGLONG)(deadline - now);
+        WvKeWaitForSingleObject(&released, Executive, KernelMode, FALSE, &left);
     }
 }
 
@@ -686,7 +1133,8 @@ ULONG WK_CDECL WkAudioPm(ULONG operation, ULONG selector, ULONG offset, ULONG vm
     CALL call;
     ULONG result;
     BOOLEAN reply = operation == WK_VXD_AUDIO_CAPS || operation == WK_VXD_AUDIO_FORMAT ||
-                    operation == WK_VXD_AUDIO_OPEN || operation == WK_VXD_AUDIO_POLL;
+                    operation == WK_VXD_AUDIO_OPEN || operation == WK_VXD_AUDIO_POLL ||
+                    operation == WK_VXD_AUDIO_PIN_INFO;
     if (operation == WK_VXD_AUDIO_VERSION) return WkAudioAvailable() && !closing ? WK_AUDIO_VERSION : 0;
     if (!WkAudioAvailable() || closing) return WK_AUDIO_UNAVAILABLE;
     if (!clientCopy(vm, selector, offset, &header, sizeof(header), FALSE, TRUE) || !WkAudioRequestSizeValid(&header))
@@ -702,7 +1150,8 @@ ULONG WK_CDECL WkAudioPm(ULONG operation, ULONG selector, ULONG offset, ULONG vm
         call.Result = WK_AUDIO_NO_MEMORY;
         call.Request = request;
         call.Done = FALSE;
-        if (operation == WK_VXD_AUDIO_CAPS || operation >= WK_VXD_AUDIO_INIT)
+        if (operation == WK_VXD_AUDIO_CAPS || operation == WK_VXD_AUDIO_INIT ||
+            operation == WK_VXD_AUDIO_EXIT || operation == WK_VXD_AUDIO_RETIRE)
             result = WkPnpMediaCall(operation, request);
         else
             result = WkSchedEntry(runCall, &call);
@@ -748,10 +1197,12 @@ static VOID NTAPI shutdownThread(PVOID argument)
 {
     CALL *call = argument;
     unsigned i;
-    takeCall(FALSE);
-    for (i = 0; i < AUDIO_STREAMS; ++i)
-        if (streams[i].Pdo) closeStream(&streams[i]);
-    endCall();
+    if (takeCallForShutdown()) {
+        for (i = 0; i < AUDIO_STREAMS; ++i)
+            if (streams[i].Pdo) closeStream(&streams[i]);
+        endCall();
+        call->Result = WK_AUDIO_OK;
+    }
     call->Done = TRUE;
     WkPlatSemaphoreSignal(call->Semaphore);
 }
@@ -773,5 +1224,9 @@ VOID WkAudioShutdown(VOID)
     if (!WkAudioAvailable()) return;
     closing = TRUE;
     call.Done = FALSE;
+    call.Result = WK_AUDIO_UNAVAILABLE;
     WkSchedEntry(shutdown, &call);
+    if (call.Result == WK_AUDIO_OK) forgetLevels();
+    /* The call still out has the streams and the levels: nothing is freed. */
+    else WkPlatDebug("WINWDM: hosted audio: a call still out at the shutdown, its levels not saved\r\n");
 }

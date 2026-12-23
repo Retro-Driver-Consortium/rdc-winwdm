@@ -22,6 +22,7 @@ advapi32.dll!RegOpenKeyA
 advapi32.dll!RegOpenKeyExA
 advapi32.dll!RegQueryInfoKeyA
 advapi32.dll!RegQueryValueExA
+advapi32.dll!RegQueryValueExW
 advapi32.dll!RegSetValueExA
 advapi32.dll!StartServiceA
 kernel32.dll!CloseHandle
@@ -37,6 +38,7 @@ kernel32.dll!DeviceIoControl
 kernel32.dll!ExitProcess
 kernel32.dll!FindClose
 kernel32.dll!FindFirstFileA
+kernel32.dll!FindNextFileA               retire9x: lists the kit's WKWDF folder (Windows NT 3.1 on, Windows 95 on)
 kernel32.dll!FlushFileBuffers
 kernel32.dll!FreeLibrary
 kernel32.dll!GetCommandLineA

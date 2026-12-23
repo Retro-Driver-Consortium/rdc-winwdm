@@ -13,6 +13,7 @@ typedef struct _FDIDECRYPT *PFDIDECRYPT;
 #include "rtsha256.h"
 #include "../../include/wkwdfx_ledger.h"
 #include "../../include/wkwdfroute.h"
+#include "../../include/wkhiveflush.h"
 #include "wkcab.h"
 
 #ifndef FILE_ATTRIBUTE_REPARSE_POINT
@@ -216,6 +217,18 @@ static int read_handle(HANDLE file, unsigned long limit, WkwdfxBlob *out)
     return 1;
 }
 
+/* Set when a file call fails by a sharing violation (retire9x, record 0180:
+ * a file in use stops the run with exit 6, its records kept). */
+static int sharing_seen;
+
+static void check_sharing(void)
+{
+    DWORD error = GetLastError();
+
+    if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION)
+        sharing_seen = 1;
+}
+
 static int read_file(const char *path, unsigned long limit, WkwdfxBlob *out)
 {
     HANDLE file;
@@ -223,9 +236,13 @@ static int read_file(const char *path, unsigned long limit, WkwdfxBlob *out)
 
     file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
                        FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file == INVALID_HANDLE_VALUE)
+    if (file == INVALID_HANDLE_VALUE) {
+        check_sharing();
         return 0;
+    }
     ok = read_handle(file, limit, out);
+    if (!ok)
+        check_sharing();
     CloseHandle(file);
     return ok;
 }
@@ -405,8 +422,10 @@ static int write_blob(const char *path, WkwdfxBlob blob)
                               FILE_ATTRIBUTE_NORMAL, NULL);
     int ok;
 
-    if (file == INVALID_HANDLE_VALUE)
+    if (file == INVALID_HANDLE_VALUE) {
+        check_sharing();
         return 0;
+    }
     ok = put_file(file, blob) && FlushFileBuffers(file);
     if (!CloseHandle(file))
         ok = 0;
@@ -435,7 +454,7 @@ static LONG set_value(const WkwdfxReg *entry, const RegValue *value)
         if (rc == ERROR_SUCCESS) {
             rc = RegSetValueExA(key, entry->name, 0, value->type, WkwdfxRegBytes(value), value->size);
             if (rc == ERROR_SUCCESS)
-                rc = RegFlushKey(key);
+                rc = WkRegFlushKey(key);
             RegCloseKey(key);
         }
     } else {
@@ -443,7 +462,7 @@ static LONG set_value(const WkwdfxReg *entry, const RegValue *value)
         if (rc == ERROR_SUCCESS) {
             rc = RegDeleteValueA(key, entry->name);
             if (rc == ERROR_SUCCESS || missing(rc))
-                rc = RegFlushKey(key);
+                rc = WkRegFlushKey(key);
             RegCloseKey(key);
         }
         if (missing(rc))
@@ -462,6 +481,10 @@ typedef struct {
     WkwdfxReg entries[WKWDFX_REG_COUNT];
     unsigned char *large;
     char image[WKWDFX_PATH];
+    /* retire9x: a cleared record whose flush failed counts as cleared; the
+     * snapshots and the pending record keep their large data to the end. */
+    int retire;
+    unsigned char *snap[WKWDFX_REG_COUNT], *pending_data;
 } InstallContext;
 
 static int io_digest(void *context, const char *path, unsigned char *digest)
@@ -489,10 +512,15 @@ static int io_move(void *context, const char *from, const char *to)
             return 1;
         error = GetLastError();
         if (error != ERROR_INVALID_PARAMETER && error != ERROR_INVALID_FUNCTION &&
-            error != ERROR_NOT_SUPPORTED && error != ERROR_CALL_NOT_IMPLEMENTED)
+            error != ERROR_NOT_SUPPORTED && error != ERROR_CALL_NOT_IMPLEMENTED) {
+            check_sharing();
             return 0;
+        }
     }
-    return MoveFileA(from, to) != 0;
+    if (MoveFileA(from, to))
+        return 1;
+    check_sharing();
+    return 0;
 }
 
 static int io_exists(void *context, const char *path)
@@ -507,8 +535,12 @@ static int io_erase(void *context, const char *path, const unsigned char *digest
 {
     unsigned char actual[32];
 
-    return io_digest(context, path, actual) == 1 &&
-           !memcmp(actual, digest, sizeof(actual)) && DeleteFileA(path);
+    if (io_digest(context, path, actual) != 1 || memcmp(actual, digest, sizeof(actual)))
+        return 0;
+    if (DeleteFileA(path))
+        return 1;
+    check_sharing();
+    return 0;
 }
 
 static int io_flush(void *context, const char *path)
@@ -521,8 +553,10 @@ static int io_flush(void *context, const char *path)
         return 0;
     file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING,
                        FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file == INVALID_HANDLE_VALUE)
+    if (file == INVALID_HANDLE_VALUE) {
+        check_sharing();
         return 0;
+    }
     ok = FlushFileBuffers(file);
     return CloseHandle(file) && ok;
 }
@@ -579,15 +613,33 @@ static int io_remove_dir(void *context, const char *dir)
     return error == ERROR_DIR_NOT_EMPTY ? 0 : -1;
 }
 
+/* A service row longer than the record holds is present and not the kit's
+ * (record 0180, section 3.1): its size says so, its bytes are not kept. */
+static int long_service_row(const WkwdfxReg *entry, unsigned index, LONG rc, WkwdfxRegValue *out)
+{
+    HKEY key;
+
+    if (rc != ERROR_MORE_DATA || index >= WKWDFX_IMAGE_REG_FIRST ||
+        RegOpenKeyExA(HKEY_LOCAL_MACHINE, entry->key, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return 0;
+    memset(out, 0, sizeof(*out));
+    rc = RegQueryValueExA(key, entry->name, NULL, &out->type, NULL, &out->size);
+    RegCloseKey(key);
+    out->present = rc == ERROR_SUCCESS && out->size > sizeof(out->data);
+    return out->present;
+}
+
 static int io_reg_get(void *context, unsigned index, WkwdfxRegValue *out)
 {
+    LONG rc;
     InstallContext *c = context;
     unsigned char **large = index >= WKWDFX_IMAGE_REG_FIRST && index < WKWDFX_MARKER
                             ? &c->large : NULL;
 
     free(c->large);
     c->large = NULL;
-    return query(&c->entries[index], out, large) == ERROR_SUCCESS;
+    rc = query(&c->entries[index], out, large);
+    return rc == ERROR_SUCCESS || (c->retire && long_service_row(&c->entries[index], index, rc, out));
 }
 
 static int io_reg_put(void *context, unsigned index, const WkwdfxRegValue *value)
@@ -608,6 +660,28 @@ static int io_save_pending(void *context, const WkwdfxPending *pending)
     if (!pending) {
         RegValue none;
 
+        if (((InstallContext *)context)->retire) {
+            /* Record 0180, section 3.1: a deletion that stands with a failed
+             * flush is the registry's state for this start of Windows. */
+            rc = RegOpenKeyExA(HKEY_LOCAL_MACHINE, entry.key, 0,
+                               KEY_SET_VALUE | KEY_QUERY_VALUE, &key);
+            if (missing(rc))
+                return 1;
+            if (rc != ERROR_SUCCESS)
+                return 0;
+            rc = RegDeleteValueA(key, entry.name);
+            if (rc == ERROR_SUCCESS || missing(rc)) {
+                int flushed = WkRegFlushKey(key) == ERROR_SUCCESS;
+
+                RegCloseKey(key);
+                if (!flushed)
+                    printf("The %s record was deleted, but the registry could not be written "
+                           "to disk; it is treated as cleared.\n", entry.name);
+                return flushed ? 1 : 2;
+            }
+            RegCloseKey(key);
+            return 0;
+        }
         memset(&none, 0, sizeof(none));
         return set_value(&entry, &none) == ERROR_SUCCESS;
     }
@@ -623,7 +697,7 @@ static int io_save_pending(void *context, const WkwdfxPending *pending)
     if (rc == ERROR_SUCCESS) {
         rc = RegSetValueExA(key, entry.name, 0, REG_BINARY, data, (DWORD)size);
         if (rc == ERROR_SUCCESS)
-            rc = RegFlushKey(key);
+            rc = WkRegFlushKey(key);
         RegCloseKey(key);
     }
     free(data);
@@ -640,6 +714,7 @@ static void transaction_step(void *context)
 static void install_io(WkwdfxInstallIO *io, InstallContext *context, const char *dir,
                        WkwdfxWinStep on_step)
 {
+    memset(io, 0, sizeof(*io));
     memset(context, 0, sizeof(*context));
     context->move_ex = (MoveFileExFn)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"),
                                                     "MoveFileExA");
@@ -991,6 +1066,11 @@ enum WkwdfxResult WkwdfxWinInstall(const char *target, const WkwdfxPair *pair, i
     enum WkwdfxResult rc;
     int recovered;
 
+    /* Record 0180: Microsoft's pair is not laid on Windows 95, 98 and Me. */
+    if (!WkwdfxLaysPair(GetVersion())) {
+        printf("%s\n", WKWDFX_9X_REFUSAL);
+        return WKWDFX_USAGE;
+    }
     if (strlen(owner) >= WKWDFX_OWNER_SPACE || !destination(target, dir, 0))
         return WKWDFX_WRITE;
     rc = check_live_ownership(owner, expected_dir);
@@ -1134,6 +1214,194 @@ done:
     return ok ? WKWDFX_OK : WKWDFX_WRITE;
 }
 
+/* retire9x (record 0180, section 3.1): the Win32 side of WkwdfxRetire9x. */
+static int retire_load_pending(void *context, WkwdfxPending *out)
+{
+    InstallContext *c = context;
+    WkwdfxReg entry = {WKWDFX_PENDING_KEY, WKWDFX_PENDING_NAME, NULL, 0, NULL};
+    RegValue value;
+
+    free(c->pending_data);
+    c->pending_data = NULL;
+    if (query(&entry, &value, &c->pending_data) != ERROR_SUCCESS)
+        return -1;
+    if (!value.present)
+        return 0;
+    /* Decoding borrows the record's large snapshots from pending_data. */
+    return value.type == REG_BINARY && value.large_data &&
+           WkwdfxPendingDecode(out, value.large_data, value.size) &&
+           out->version == WKWDFX_PENDING_VERSION ? 1 : -1;
+}
+
+static int retire_snapshot(void *context, unsigned index, WkwdfxRegValue *out)
+{
+    InstallContext *c = context;
+    LONG rc;
+
+    free(c->snap[index]);
+    c->snap[index] = NULL;
+    rc = query(&c->entries[index], out,
+               index >= WKWDFX_IMAGE_REG_FIRST && index < WKWDFX_MARKER ? &c->snap[index] : NULL);
+    return rc == ERROR_SUCCESS || long_service_row(&c->entries[index], index, rc, out);
+}
+
+static int retire_list(void *context, const char *dir, WkwdfxMember visit, void *arg)
+{
+    char pattern[WKWDFX_PATH], path[WKWDFX_PATH];
+    WIN32_FIND_DATAA data;
+    HANDLE find;
+    DWORD error;
+
+    (void)context;
+    if (!WkwdfxPath(pattern, dir, "*.*"))
+        return 0;
+    find = FindFirstFileA(pattern, &data);
+    if (find == INVALID_HANDLE_VALUE) {
+        error = GetLastError();
+        /* A folder the removal pruned lists as empty. */
+        return missing(error) && GetFileAttributesA(dir) == INVALID_FILE_ATTRIBUTES &&
+               missing(GetLastError());
+    }
+    do {
+        if (!strcmp(data.cFileName, ".") || !strcmp(data.cFileName, ".."))
+            continue;
+        if (!WkwdfxPath(path, dir, data.cFileName))
+            strcpy(path, data.cFileName);
+        visit(arg, path);
+    } while (FindNextFileA(find, &data));
+    error = GetLastError();
+    FindClose(find);
+    return error == ERROR_NO_MORE_FILES;
+}
+
+static int retire_locked(void *context)
+{
+    int seen = sharing_seen;
+
+    (void)context;
+    sharing_seen = 0;
+    return seen;
+}
+
+static int retire_image(void *context, const char *path, const unsigned char *digest,
+                        WkwdfxImage *out)
+{
+    (void)context;
+    return recorded_image(path, digest, out);
+}
+
+static int retire_key_state(void *context, const char *name)
+{
+    char sub[WKWDFX_PATH];
+    DWORD size = sizeof(sub);
+    HKEY key;
+    LONG rc;
+
+    (void)context;
+    rc = RegOpenKeyExA(HKEY_LOCAL_MACHINE, name, 0, KEY_READ, &key);
+    if (rc != ERROR_SUCCESS)
+        return missing(rc) ? 0 : -1;
+    rc = RegEnumKeyA(key, 0, sub, sizeof(sub));
+    if (rc == ERROR_NO_MORE_ITEMS)
+        rc = RegEnumValueA(key, 0, sub, &size, NULL, NULL, NULL, NULL);
+    RegCloseKey(key);
+    return rc == ERROR_NO_MORE_ITEMS ? 1 : rc == ERROR_SUCCESS || rc == ERROR_MORE_DATA ? 2 : -1;
+}
+
+static int retire_drop_key(void *context, const char *name)
+{
+    char parent[WKWDFX_PATH], *cut;
+    HKEY key;
+    LONG rc;
+
+    (void)context;
+    if (strlen(name) >= sizeof(parent))
+        return 0;
+    strcpy(parent, name);
+    cut = strrchr(parent, '\\');
+    if (!cut)
+        return 0;
+    *cut = '\0';
+    /* A flush needs KEY_QUERY_VALUE, which KEY_WRITE does not give. */
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, parent, 0, KEY_WRITE | KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return 0;
+    rc = RegDeleteKeyA(key, cut + 1);
+    if (rc == ERROR_SUCCESS)
+        WkRegFlushKey(key);
+    RegCloseKey(key);
+    return rc == ERROR_SUCCESS;
+}
+
+static void retire_note(void *context, const char *what, const char *name)
+{
+    (void)context;
+    if (name)
+        printf("%s %s\n", what, name);
+    else
+        printf("%s\n", what);
+}
+
+enum WkwdfxResult WkwdfxWinRetire9x(const char *target, WkwdfxWinStep on_step)
+{
+    static const unsigned char marker[] = WKWDFX_DIR_MARKER;
+    static const WkwdfxReg location = {WKWDFX_PENDING_KEY, "InstallLocation", NULL, 0, NULL};
+    char dir[WKWDFX_PATH], folder[WKWDFX_PATH], full[WKWDFX_PATH];
+    const char *leaf;
+    RegValue value;
+    int kit;
+    unsigned char proof[32];
+    WkwdfxInstallIO io;
+    InstallContext context;
+    WkwdfxRetireIO retire;
+    enum WkwdfxResult rc;
+    unsigned i;
+
+    if (nt_registry()) {
+        printf("WKWDFX retire9x is for Windows 95, 98 and Me only.\n");
+        return WKWDFX_USAGE;
+    }
+    leaf = destination(target, dir, 0) ? strrchr(dir, '\\') : NULL;
+    if (!leaf || !WkwdfxEqual(leaf + 1, "WKWDF")) {
+        printf("WKWDFX retire9x needs the kit's WKWDF folder: %s\n", target);
+        return WKWDFX_USAGE;
+    }
+    /* The kit Setup or the uninstaller runs for, and no other's folder. Both
+     * are compared in the full form of the names on the drive, as InstallLocation
+     * may hold a short one. */
+    kit = query(&location, &value, NULL) == ERROR_SUCCESS ? WkwdfxRetireKit(&value, folder) : -1;
+    if (kit < 0 || (kit && !destination(folder, full, 0))) {
+        printf("The kit's recorded folder cannot be read. Nothing was changed.\n");
+        return WKWDFX_WRITE;
+    }
+    if (kit && !WkwdfxEqual(full, dir)) {
+        printf("The folder is not the installed kit's WKWDF folder. Nothing was changed: %s\n", dir);
+        return WKWDFX_OWNERSHIP;
+    }
+    WkSha256(marker, sizeof(marker), proof);
+    install_io(&io, &context, dir, on_step);
+    io.service_group = 1;
+    context.retire = 1;
+    retire.io = &io;
+    retire.proof = proof;
+    retire.load_pending = retire_load_pending;
+    retire.snapshot = retire_snapshot;
+    retire.list_dir = retire_list;
+    retire.locked = retire_locked;
+    retire.image = retire_image;
+    retire.note = retire_note;
+    retire.key_state = retire_key_state;
+    retire.drop_key = retire_drop_key;
+    sharing_seen = 0;
+    printf("Retiring Microsoft's KMDF files in %s.\n", dir);
+    rc = WkwdfxRetire9x(&retire, dir);
+    free(context.large);
+    free(context.pending_data);
+    for (i = 0; i < WKWDFX_REG_COUNT; ++i)
+        free(context.snap[i]);
+    printf("WKWDFX retire9x exit code %d.\n", (int)rc);
+    return rc;
+}
+
 HANDLE WkwdfxWinLock(void)
 {
     HANDLE mutex;
@@ -1218,10 +1486,17 @@ static int extract_files(const char *source, const char *dir, int force)
 
 int WkwdfxWinExtract(const char *source, const char *target, int force)
 {
-    HANDLE mutex = WkwdfxWinLock();
+    HANDLE mutex;
     char dir[WKWDFX_PATH];
     int rc = 2;
 
+    /* Record 0180: refused on Windows 95, 98 and Me before anything is read
+     * or written, recovery included. */
+    if (!WkwdfxLaysPair(GetVersion())) {
+        printf("%s\n", WKWDFX_9X_REFUSAL);
+        return WKWDFX_USAGE;
+    }
+    mutex = WkwdfxWinLock();
     if (!mutex)
         return rc;
     if (recover("", NULL, NULL) == 1) {

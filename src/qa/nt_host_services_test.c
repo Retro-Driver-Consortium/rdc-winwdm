@@ -59,6 +59,7 @@ typedef const UNICODE_STRING *PCUNICODE_STRING;
 #define PowerDeviceD0 1
 #define PowerActionNone 0
 
+typedef ULONG DEVICE_POWER_STATE;
 typedef union { ULONG DeviceState, SystemState; } POWER_STATE;
 typedef struct { NTSTATUS Status; ULONG Information; } IO_STATUS_BLOCK, *PIO_STATUS_BLOCK;
 typedef struct _IRP IRP, *PIRP;
@@ -125,6 +126,7 @@ typedef struct WK_REGISTRATION {
     GUID Class;
     ULONG Category, Holds, Sequence;
     BOOLEAN Priming, Removed, Asked, Rundown;
+    ULONG AskedIn;
     WH600_NOTIFY_CALL *Active;
     PKEVENT Drained;
     const void *DrainThread;
@@ -207,6 +209,18 @@ static WH_DRIVER *WhDriverFromObject(PDRIVER_OBJECT d)
     assert(WhGlobalLock);
     return d == &hosted ? &owner : NULL;
 }
+/* host_raise_test.py binds RtlRaiseException. */
+static PVOID WhRaiseRoutine(void) { return NULL; }
+static PVOID WhSingleTargetDpc(void) { return NULL; }
+/* The bus's side of a power request's admission is hbus_remove_test's. */
+static PVOID findDetach(PDEVICE_OBJECT d) { assert(treeLock); (void)d; return NULL; }
+static PDEVICE_OBJECT deletingDevice;
+static BOOLEAN deletionBegun(PDEVICE_OBJECT d) { assert(treeLock); return d == deletingDevice; }
+static BOOLEAN WhDeletionBegun(PDEVICE_OBJECT d) { assert(!WhGlobalLock); return d == deletingDevice; }
+static DEVICE_POWER_STATE WhNodePower(PDEVICE_OBJECT d) { (void)d; return 1; }
+static LONG WhInterlockedAdd(volatile LONG *value, LONG add) { return *value = (LONG)((ULONG)*value + (ULONG)add); }
+/* As NT 3.1 to 3.51 have it: the sign of the result, not the result. */
+static LONG InterlockedIncrement(volatile LONG *value) { ++*value; return *value < 0 ? -1 : *value > 0; }
 static void WhRequestUnload(void) { assert(!WhGlobalLock); }
 static void WhLog(const char *format, ...) { (void)format; }
 static PVOID KeGetCurrentThread(void) { return &WhGlobalLock; }
@@ -327,6 +341,7 @@ static BOOLEAN WhPriorityAvailable(void) { return TRUE; }
 static BOOLEAN WhRuntimeAvailable(void) { return TRUE; }
 static BOOLEAN WhActiveMaskAvailable(void) { return TRUE; }
 static PVOID WhNt31ZoneRoutine(void) { return NULL; }
+static PVOID WhNpxTimerLookup(const char *name) { (void)name; return NULL; }   /* hnpxtimer.c's, tested by hnpxtimer_test */
 static PVOID WhNt4SuiteRoutine(void) { return NULL; }
 /* The hosted S-list family (hkernel2.c) answers none of these names. */
 static BOOLEAN WhXpSListLookup(const char *name, BOOLEAN beforeNative, PVOID *address)
@@ -680,6 +695,36 @@ static int testPowerInrush(void)
     return 0;
 }
 
+static int testIdleIncrement(void)
+{
+    volatile ULONG cell = 40;
+    CHECK(InterlockedIncrement((volatile LONG *)&cell) == 1);
+    CHECK(WkSvcIncrement(&cell) == 42 && cell == 42);
+    cell = 0x7fffffffu;
+    CHECK(WkSvcIncrement(&cell) == 0x80000000u && WkSvcIncrement(&cell) == 0x80000001u);
+    return 0;
+}
+
+static int testIdleRefused(void)
+{
+    DEVICE foreign;
+    memset(&foreign, 0, sizeof(foreign));
+    foreign.DriverObject = &nativeDriver;
+    CHECK(!WkSvcDeviceRefused(&origin) && WkSvcDeviceRefused(&foreign));
+    WhBusDriver = &nativeDriver;
+    CHECK(!WkSvcDeviceRefused(&foreign));
+    WhBusDriver = NULL;
+    deletingDevice = &origin;
+    CHECK(WkSvcDeviceRefused(&origin));
+    CHECK(WkSvcRequestPower(&origin, 4) == STATUS_DELETE_PENDING);
+    deletingDevice = &filter;
+    CHECK(WkSvcRequestPower(&origin, 4) == STATUS_DELETE_PENDING);
+    deletingDevice = NULL;
+    CHECK(WkSvcDevicePowerState(&origin) == 1);
+    CHECK(!outstanding && !origin.Refs && !filter.Refs && !owner.Rundown.Work);
+    return 0;
+}
+
 static int testIntegerTab(void)
 {
     static const WCHAR chars[] = {'\t', ' ', '-', '0', 'x', '8','0','0','0','0','0','0','0','9'};
@@ -851,7 +896,7 @@ int main(int argc, char **argv)
         {"stack", testStack}, {"forward", testForward}, {"completion", testCompletion},
         {"notify", testNotify}, {"extension-size", testExtensionSize}, {"extension-race", testExtensionRace},
         {"power-minor", testPowerMinor}, {"power-wake", testPowerWake}, {"power-detach", testPowerDetach},
-        {"power-inrush", testPowerInrush}, {"integer-tab", testIntegerTab}, {"integer-base", testIntegerBase},
+        {"power-inrush", testPowerInrush}, {"idle-increment", testIdleIncrement}, {"idle-refused", testIdleRefused}, {"integer-tab", testIntegerTab}, {"integer-base", testIntegerBase},
         {"pci-absent", testPciAbsent}, {"pci-bridge", testPciBridge}, {"wait", testWait},
         {"wait-refusal", testWaitRefusal}, {"hal-wait", testHalWait}
     };

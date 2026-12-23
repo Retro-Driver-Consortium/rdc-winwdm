@@ -628,10 +628,15 @@ static volatile LONG affinityUntrackedLogged, affinityRestoreLogged, affinitySet
 static volatile LONG irqlLogged;        /* the above-PASSIVE_LEVEL line, once per boot: the first to count it logs */
 
 /* The processor's number at any IRQL, answered where the kernel lacks the
- * name (design record 0045, section 3.7). On NT 3.1, whose kit's layout is
- * not read here, 0: its supported Standard PC HAL has processor 0. */
+ * name (design record 0045, section 3.7). On a multiprocessor NT 3.1 or
+ * 3.50 whose per-processor flush verified, the index whose recorded PCR fs
+ * addresses now (hwdm600.c, WhSmpProcessorNumber; record 0101, amendment
+ * for NT 3.1 to 3.51, "Processors"). Otherwise on NT 3.1, whose kit's
+ * layout is not read here, 0: its Standard PC HAL has processor 0. */
 static ULONG NTAPI keGetCurrentProcessorNumber(VOID)
 {
+    ULONG mapped;
+    if (WhNtVersion < 0x0351 && WhSmpProcessorNumber(&mapped)) return mapped;
     if (WhNtVersion < 0x0350) return 0;
 #if defined(_MSC_VER)
     {
@@ -1123,6 +1128,7 @@ static NTSTATUS openImageEvent(PVOID context)
     return open(request->Event, 0, NULL, EVENT_ALL_ACCESS, NULL, KernelMode, &request->Handle);
 }
 
+extern POBJECT_TYPE WhEventType;        /* the host's own, where the kernel exports none (hobjtype.c) */
 static NTSTATUS createNotificationEvent(PVOID context)
 {
     WH_NOTIFICATION_EVENT *request = context;
@@ -1138,7 +1144,7 @@ static NTSTATUS createNotificationEvent(PVOID context)
     InitializeObjectAttributes(&attributes, request->Name, OBJ_OPENIF | OBJ_CASE_INSENSITIVE, NULL, NULL);
     status = create(&handle, EVENT_ALL_ACCESS, &attributes, NotificationEvent, TRUE);
     if (!NT_SUCCESS(status)) return status;
-    status = ObReferenceObjectByHandle(handle, 0, type ? *type : NULL, KernelMode,
+    status = ObReferenceObjectByHandle(handle, 0, type ? *type : WhEventType, KernelMode,
         (PVOID *)&request->Event, NULL);
     if (NT_SUCCESS(status)) {
         if (request->Direct) {
@@ -1616,11 +1622,12 @@ static VOID NTAPI probeForRead(const volatile VOID *address, SIZE_T length, ULON
  * CPUID, and CR4 is read only then. */
 static void cpuInfo(WK_CPU_INFO *info)
 {
-    ULONG before = 0, after = 0, max = 0, features = 0, featuresEcx = 0, extended = 0, cr4val = 0;
+    ULONG before = 0, after = 0, max = 0, features = 0, featuresEcx = 0, extended = 0, cr4val = 0, signature = 0;
     info->Features = 0;
     info->FeaturesEcx = 0;
     info->Extended = 0;
     info->Cr4 = 0;
+    info->Signature = 0;
 #if defined(_MSC_VER)
     /* EFLAGS.ID toggled: the processor has CPUID if the bit takes. */
     __asm { pushfd }
@@ -1652,8 +1659,10 @@ static void cpuInfo(WK_CPU_INFO *info)
     __asm { xor edx, edx } __asm { _emit 0x0f } __asm { _emit 0xa2 }
     __asm { mov features, edx }
     __asm { mov featuresEcx, ecx }
+    __asm { mov signature, eax }
     __asm { pop ebx }
     info->Features = features;
+    info->Signature = signature;
     info->FeaturesEcx = featuresEcx;
     /* The extended leaf, where the processor has one. */
     __asm { push ebx }
@@ -1690,6 +1699,7 @@ static void cpuInfo(WK_CPU_INFO *info)
         if (max < 1) return;
         __asm__ volatile ("cpuid" : "=a"(max), "=d"(info->Features), "+c"(ecx) : "0"(1) : "ebx");
         info->FeaturesEcx = ecx;
+        info->Signature = max;
         __asm__ volatile ("cpuid" : "=a"(max) : "a"(0x80000000) : "ebx", "ecx", "edx");
         if (max >= 0x80000001U) {
             ecx = 0;
@@ -1699,6 +1709,14 @@ static void cpuInfo(WK_CPU_INFO *info)
         if (info->Features & 0x4EUL) __asm__ volatile ("movl %%cr4, %0" : "=r"(info->Cr4));
     }
 #endif
+}
+
+/* CPUID leaf 1 EAX, 0 on a processor without CPUID (record 0181, section 4.7). */
+ULONG WhProcessorSignature(VOID)
+{
+    WK_CPU_INFO info;
+    cpuInfo(&info);
+    return info.Signature;
 }
 
 static BOOLEAN NTAPI exIsProcessorFeaturePresent(ULONG feature)

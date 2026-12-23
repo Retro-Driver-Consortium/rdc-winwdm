@@ -1,0 +1,11 @@
+# WKGVIEW.SYS: a guest driver of design record 0185, section 5.4, outside the release.
+# Hosted only: WDMHOST.SYS or WINWDM.386 resolves each name.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsTerminateSystemThread
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwMapViewOfSection
+ntoskrnl.exe!ZwOpenSection
+ntoskrnl.exe!ZwUnmapViewOfSection
+ntoskrnl.exe!memset

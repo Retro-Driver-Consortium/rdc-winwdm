@@ -10,7 +10,9 @@ import re
 
 FAIL = re.compile(rb'^CMSS: (?:stop|start|status) FAIL$|^CMSS: request rejected while busy$', re.M)
 FAULT = re.compile(rb'KeBugCheckEx|fatal exception|passed over after timeout', re.I)
-TARGET = re.compile(rb'^CMSS: target (USB\\VID_0627&PID_0001\\\S+)$', re.M | re.I)
+# The keyboard below the hosted root hub, or QEMU's HD Audio function (record 0178).
+DEVICE = rb'(?:USB\\VID_0627&PID_0001\\\S+|PCI\\VEN_8086&DEV_2668\\BUS_00&DEV_05&FUNC_00)'
+TARGET = re.compile(rb'^CMSS: target (' + DEVICE + rb')$', re.M | re.I)
 STATUS_FIELDS = rb'00000000 flags ([0-9a-f]{8}) problem ([0-9a-f]{8})$'
 AFTER = re.compile(rb'^CMSS: after ' + STATUS_FIELDS, re.M | re.I)
 STATUS = re.compile(rb'^CMSS: status ' + STATUS_FIELDS, re.M | re.I)
@@ -97,18 +99,22 @@ def check(data):
     if len(sections) != 4 or tuple(section.split(b'\n', 1)[0] for section in sections[1:]) != requests:
         raise ValueError('expected one stop, start and status request in order')
     boot, stop, start, status = sections
-    boots = re.findall(rb'^WINWDM PnP: (USB\\VID_0627&PID_0001\\\S+): START_DEVICE 00000000$',
-                       boot, re.M | re.I)
+    boots = re.findall(rb'^WINWDM PnP: (' + DEVICE + rb'): START_DEVICE 00000000$', boot, re.M | re.I)
     if len(boots) != 1:
-        raise ValueError('expected one boot keyboard START_DEVICE')
+        raise ValueError('expected one boot START_DEVICE of the target')
     instance = boots[0]
     if pnp(instance, rb'(?:SURPRISE_REMOVAL|REMOVE_DEVICE) [0-9a-f]{8}').search(stop + start + status):
-        raise ValueError('keyboard stack was removed during the stop/start cycle')
+        raise ValueError('target stack was removed during the stop/start cycle')
     return phase(stop, False, instance) and phase(start, True, instance) and status_phase(status, instance)
 
 
 def selftest():
-    instance = rb'USB\VID_0627&PID_0001\68284-0000:00:05.0-1'
+    for instance in (rb'USB\VID_0627&PID_0001\68284-0000:00:05.0-1',
+                     rb'PCI\VEN_8086&DEV_2668\BUS_00&DEV_05&FUNC_00'):
+        cases(instance)
+
+
+def cases(instance):
     pnp_line = b'WINWDM PnP: ' + instance + b': '
     started = pnp_line + b'START_DEVICE 00000000\n'
     stopped = pnp_line + b'STOP_DEVICE 00000000\n'
@@ -133,12 +139,12 @@ def selftest():
         started + stop.replace(STOP_PASS, b'CMSS: stop FAIL') + start + suffix,
         prefix + start.replace(START_PASS + b'\n', b'') + suffix,
         prefix + start.replace(b'problem 00000000', b'problem 00000016') + suffix,
-        prefix + start.replace(b'68284-', b'28754-') + suffix,
+        prefix + start.replace(instance.lower(), instance.lower() + b'x') + suffix,
         prefix + start + status + started,
         prefix + start + started,
         prefix + start + started + status.replace(b'00006a4e', b'00006a66'),
         prefix + start + started + status.replace(b'problem 00000000', b'problem 00000016'),
-        prefix + start + started + status.replace(b'68284-', b'28754-'),
+        prefix + start + started + status.replace(instance.lower(), instance.lower() + b'x'),
         prefix + start + started + status.replace(b'status 00000000', b'status 00000001'),
         good.replace(STATUS_PASS, b'CMSS: status FAIL'),
         good + status,

@@ -67,6 +67,7 @@ Var TestWdmReason
 Var KmdfMsAvail
 Var KmdfRequested
 Var KmdfOwnArch
+Var KmdfInstalled
 Page custom TargetPage
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
@@ -373,7 +374,9 @@ def uninstall_key_cases(scratch, environment, makensis, compile_only=False):
     import winreg
     source = (INSTALLER / "desktop.nsi").read_text(encoding="ascii")
     uninstall = source.split('Section "Uninstall"\n', 1)[1].split("\nSectionEnd", 1)[0]
-    head = '    DeleteRegKey HKLM "${ARP}"\n'
+    # (The kits with an own 9x pair keep what is another's in the key,
+    # un.KmdfLegacyDropKey: setup_kmdf_legacy_test.py.)
+    head = '    DeleteRegKey HKLM "${ARP}"\n!endif\n'
     if uninstall.count(head) != 1 or uninstall.count("    arp_gone:\n") != 1:
         raise RuntimeError("Missing or ambiguous DESKTOP kit-key check")
     branch = uninstall.split(head, 1)[1].split("    arp_gone:\n", 1)[0]
@@ -491,7 +494,11 @@ def desktop_setup_flushes_files_before_keys():
             '${EndIf}', 'SetErrorLevel 2', 'Abort "Setup could not finish repairing the kit.')
     hostctl = (SRC / "qa" / "hostctl.c").read_text(encoding="ascii")
     library = (SRC / "qa" / "hostctl_lib.h").read_text(encoding="ascii")
-    ordered(hostctl, "static int hostPrepare", "CopyFile(", "FlushFileBuffers(")
+    # The copy whole and flushed under another name, moved, then the volume flushed.
+    ordered(hostctl, "static int copyWhole(", "diskCopy(context, from, stage)", "FlushFileBuffers(file)",
+            "static int replaceDriver(", "copyWhole(NULL, from, stage)", "MoveFileExA(stage, to, ",
+            "static int hostPrepare(", "dataCopyWhole, dataMoveNew", "placed = replaceDriver(drivers, from, to);",
+            "placed = HcPlaceHostImage(", "FlushFileBuffers(volumeHandle)")
     ordered(library, "static int HcHostRegister", "ops->prepare(", "ops->create(")
     print("desktop_setup_flushes_files_before_keys: passed")
 
@@ -511,12 +518,11 @@ def cng_fresh_failure_exits(source):
     ):
         raise RuntimeError("A failed companion placement must log its message and abort")
     cases = (
-        ("NT4 HOSTCTL launch", r'''ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host register' $0''',
+        ("NT4 HOSTCTL launch", r'''ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host register /setup' $0''',
          "IfErrors rollback"),
         ("Windows 95 StaticVxD write", r'WriteRegStr HKLM "${VXD}" "StaticVxD" "$INSTDIR\WINWDM.386"',
          "IfErrors rollback"),
-        ("NT4 recovered host copy", r'CopyFiles /SILENT "$INSTDIR\HOST\WDMHOST.SYS" "$SYSDIR\drivers"',
-         "IfErrors rollback"),
+        ("NT4 recovered host copy", "Call UpgradeKitFile", "IfErrors rollback"),
         ("NT4 recovered host flush", 'StrCpy $BaseOperation "flush volume $SYSDIR"',
          '!insertmacro FlushSetupVolume "$SYSDIR" flush_rollback'),
         ("NT4 host registration returned an error",
@@ -599,6 +605,11 @@ def cng_placement_cases(scratch, environment, makensis, compile_only=False):
   ${EndIf}''')
     payload = b"RDCCNG test\x00\xff payload"
     identity = f"{len(payload)}:{hashlib.sha256(payload).hexdigest().upper()}"
+    # The files are written again through the flushed handle where Windows 95 is played.
+    desktop = (INSTALLER / "desktop.nsi").read_text(encoding="ascii")
+    file_flush = desktop[desktop.index("!macro FlushSetupPath "):desktop.index("!macro FlushSetupVolume ")]
+    assert file_flush.count("${IfNot} ${IsNT}") == 1
+    file_flush = file_flush.replace("${IsNT}", '$Test9x == "0"')
     program = r'''Unicode false
 OutFile "cng-policy.exe"
 RequestExecutionLevel user
@@ -614,6 +625,8 @@ SilentUnInstall silent
 Var Wdm600CngFolder
 Var TestFailure
 Var Test9x
+Var SetupFlushStatus
+@FLUSH@
 !macro KitReadValue kind output key value invalid
   ReadINIStr ${output} @RECORD@
   ClearErrors
@@ -682,7 +695,7 @@ SectionEnd
     ${{Else}}
   {find_next}
     ${{EndIf}}''')
-    program = program.replace("@ID@", identity).replace("@RECORD@", record)
+    program = program.replace("@ID@", identity).replace("@RECORD@", record).replace("@FLUSH@", file_flush)
     (scratch / "cng-policy.nsi").write_text(program, encoding="ascii")
     (scratch / "cng-payload.bin").write_bytes(payload)
     subprocess.run([makensis, "/V2", f'/X!addincludedir "{INSTALLER}"', "cng-policy.nsi"],
@@ -866,7 +879,35 @@ SectionEnd
                 set_test(f"T:{identity}", "remove")
                 run(0)
                 assert foreign.read_bytes() == b"foreign", name
-    print(f"DESKTOP companion placement: {len(cases)} compiled cases passed")
+    # An earlier kit's companion, by its receipt: replaced at once, and by the
+    # next run after each cut or failure of the placement; a changed one stays.
+    earlier = b"an earlier kit's companion"
+    earlier_id = f"{len(earlier)}:{hashlib.sha256(earlier).hexdigest().upper()}"
+    upgrades = [(win95, failure) for win95 in (0, 1) for failure in ("", "file", "receipt", "extract", *cuts)]
+    for win95, failure in upgrades:
+        with tempfile.TemporaryDirectory(prefix="cng-upgrade-", dir=scratch) as directory:
+            path = Path(directory)
+            shutil.copyfile(scratch / "cng-policy.exe", path / "cng-policy.exe")
+            final, kit = path / "RDCCNG.SYS", path / "kit.ini"
+
+            def upgrade(receipt, mode, want):
+                kept = f"Wdm600Cng={receipt}\n" if receipt else ""
+                kit.write_text(f"[kit]\n{kept}[test]\nfailure={mode}\nwin95={win95}\nswap=0\n", encoding="ascii")
+                result = subprocess.run([str(path / "cng-policy.exe")], cwd=path, env=environment, timeout=15)
+                assert result.returncode == want, (win95, failure, mode, result.returncode)
+                lines = [line for line in kit.read_text(encoding="ascii").splitlines() if line.startswith("Wdm600Cng=")]
+                return lines[0].partition("=")[2] if lines else ""
+
+            final.write_bytes(earlier)
+            receipt = upgrade(f"I:{earlier_id}", failure, 2 if failure else 0)
+            if failure:
+                receipt = upgrade(receipt, "", 0)
+            assert final.read_bytes() == payload and receipt == f"I:{identity}", (win95, failure, receipt)
+            assert {item.name for item in path.iterdir()} <= {"cng-policy.exe", "kit.ini", "RDCCNG.SYS", "WINWDM-SETUP.LOG"}, (
+                win95, failure, sorted(item.name for item in path.iterdir()))
+            final.write_bytes(b"changed since")
+            assert upgrade(f"I:{earlier_id}", "", 2) == f"I:{earlier_id}" and final.read_bytes() == b"changed since"
+    print(f"DESKTOP companion placement: {len(cases)} compiled cases and {len(upgrades)} upgrades passed")
 
 
 def repair_message_guard():
@@ -933,6 +974,7 @@ def common_log_defaults():
     macro = re.search(r'^!macro InitCommonLogValues KEY\n(.*?)^!macroend$', source, re.M | re.S)
     host_guard = re.search(r'^  \$\{If\} \$HostMade == "1"\n'
                            r'    !insertmacro InitCommonLogValues "\$\{HOSTKEY\}"\n'
+                           r'    Call SettleSystemHive\n'
                            r'  \$\{EndIf\}$', source, re.M)
     diagnostics_guard = re.search(r'^    ClearErrors\n    StrCpy \$0 ""\n'
                                   r'    EnumRegValue \$0 HKLM "\$\{ARP\}\\Diagnostics" 0\n'
@@ -995,6 +1037,8 @@ def common_log_defaults():
                     errors = True
             elif op == "WriteRegDWORD" and args[:2] == ["HKLM", key]:
                 registry.setdefault(key, {})[args[2]] = ("REG_DWORD", args[3])
+            elif op == "Call" and args == ["SettleSystemHive"]:
+                continue  # Flushes what was written; no value changes.
             else:
                 raise RuntimeError("Unexpected common log instruction: " + line)
         if stack or active:
@@ -1051,13 +1095,79 @@ def info_host_menu_guard():
     print("Info Drivers menu: host item on NT 3.1 to 4.0 only, 2 altered copies caught")
 
 
+def page_painting_guard():
+    """Setup's and Info's windows paint under their controls, since a group
+    box leaves its inside alone; the controls take the page's grey; and the
+    driver list is on Info's Summary page alone."""
+    gui = (SRC / "gui" / "gui.c").read_text(encoding="ascii").replace("\r\n", "\n")
+    rules = (
+        "        style&=~WS_CLIPCHILDREN;\n",
+        "    style&=~WS_CLIPCHILDREN;\n    height=bodyHeight*26+26;\n",
+        "    case WM_CTLCOLORBTN: case WM_CTLCOLORSTATIC:\n",
+        "        if (GetDlgCtrlID((HWND)lp)==LIST_DRIVERS) break;\n",
+        "        SetBkMode((HDC)wp,TRANSPARENT);\n        return (LRESULT)GetStockObject(LTGRAY_BRUSH);\n",
+        "    if (!draw) WkHostedShow(!WkAudioPageShown());\n",
+        "    if (draw) {\n        panel(dc,0,0,area.right,area.bottom,RGB(192,192,192));\n",
+        "    HDC dc=BeginPaint(w,&ps);\n    layout(w,dc,TRUE);\n    EndPaint(w,&ps);\n",
+        "    case WM_PAINT: paint(w); return 0;\n",
+        "#if defined(WK_INFO) && defined(_WIN32)\n"
+        "            /* The window itself has the focus after a switch between programs. */\n"
+        "            if (focus==w) focus=nextButton;\n#endif\n",
+        "            if (WkAudioRunning()) return 0;\n",
+        # Setup's audio page: the explanation measured at the width it gets, and the text below the group.
+        "int note=choose ? paragraph(dc,left+gap,0,right-gap,QUALITY_NOTE,RGB(0,0,0),FALSE) : 0;\n",
+        "placeLevelFrame(qualityNote,left+gap,rows.note,width-2*gap,note,visible);\n",
+        "    qualityHint=WkAudioHint(qualities[2],best,sizeof(best));\n",
+        "WkAudioSetupHeights(bodyHeight,note,paragraph(dc,hintLeft,0,right,qualityHint,RGB(0,0,0),FALSE),&heights);\n",
+        "    if (visible) paragraph(dc,hintLeft,rows.hint,right,qualityHint,RGB(0,0,0),draw);\n",
+        "int below=placeAudio(dc,left,top+vpad,right-left,gap,note,choose,draw);\n            if (choose) top=below;\n",
+        "    top=paragraph(dc,left,top+vpad,right,detail,RGB(0,0,0),draw);\n",
+        "    layout(w,dc,FALSE);\n    ReleaseDC(w,dc);\n    InvalidateRect(w,NULL,FALSE);\n",
+    )
+    if gui.count("WS_CLIPCHILDREN") != 3:
+        raise RuntimeError("Setup's and Info's pages: the window style is set in another place too")
+    if [rule for rule in rules if gui.count(rule) != 1]:
+        raise RuntimeError("Setup's and Info's pages: missing " + repr([r for r in rules if gui.count(r) != 1]))
+    print("Setup's and Info's pages: painted under the controls, on the page's grey")
+
+
+def wizard_kmdf_default_guard():
+    """The Program Manager wizard's KMDF box starts unticked unless a run
+    recorded the framework, and a silent first run takes none."""
+    gui = (SRC / "gui" / "gui.c").read_text(encoding="ascii").replace("\r\n", "\n")
+
+    def faults(text):
+        choice = text.partition("static int kmdfChoice(void)\n")[2].partition("\n}\n")[0]
+        ticks = re.findall(r"kmdfTicked=[^;]*;", text)
+        found = []
+        if ticks != ["kmdfTicked=WkKmdfReceiptKeeps(WkKmdfReceipt());", "kmdfTicked=TRUE;", "kmdfTicked=FALSE;"] \
+                or "if (levels.kmdf==WK_KMDF_SWITCH_OWN) kmdfTicked=TRUE;" not in text:
+            found.append("the box is ticked by something other than the record or /KMDF=OWN")
+        default = re.sub(r"/\*.*?\*/", "", choice.partition("default:")[2], flags=re.S).split()
+        if default != ["return", "-1;", "}"]:
+            found.append("a silent run without a switch does not leave KMDF as it is")
+        return found
+    if faults(gui):
+        raise RuntimeError("Program Manager wizard: " + "; ".join(faults(gui)))
+    altered = (
+        gui.replace("kmdfTicked=WkKmdfReceiptKeeps(WkKmdfReceipt());",
+                    "kmdfTicked=!maintenance || WkKmdfReceiptKeeps(WkKmdfReceipt());"),
+        gui.replace("        return -1;\n    }\n}", "        return maintenance ? -1 : 1;\n    }\n}"),
+        gui.replace("if (levels.kmdf==WK_KMDF_SWITCH_OWN) kmdfTicked=TRUE;", "if (!maintenance) kmdfTicked=TRUE;"),
+    )
+    for text in altered:
+        if text == gui or not faults(text):
+            raise RuntimeError("Program Manager wizard KMDF guard missed an altered copy")
+    print("Program Manager wizard: KMDF unticked on a first run, 3 altered copies caught")
+
+
 def maintenance_cases(scratch, environment, makensis, source, compile_only=False):
     key = r"Software\RdcWinWdmPolicy-" + scratch.name
     includes = "\n".join(
         re.search(r"^!macro " + name + r"\b.*?^!macroend", source, re.M | re.S).group()
         for name in ("KitQueryDWORD", "KitQueryStr", "KitReadValue", "ReadInstalledLevel"))
     bodies = "".join(function(source, name) for name in (
-        "ReadMaintenance", "ReadInstallRecordState", "ReadDesktopReceipt", "AppendSetupLog"))
+        "ReadMaintenance", "ReadInstallRecordState", "ReadDesktopReceipt", "AppendSetupLog", "SetWelcomeText"))
     bodies = (bodies.replace("HKLM", "HKCU").replace("0x80000002", "0x80000001")
               .replace("$WINDIR", "$EXEDIR").replace("${IsWinNT4}", "$TestNt4 == 1"))
     includes = includes.replace("0x80000002", "0x80000001")
@@ -1090,6 +1200,10 @@ Section
   FileOpen $0 "$EXEDIR\maintenance.out" w
   FileWrite $0 "$Maintenance|$RepairInstall|$UpgradeFrom|$ReceiptVersion"
   FileClose $0
+  Call SetWelcomeText
+  FileOpen $0 "$EXEDIR\welcome.out" w
+  FileWrite $0 "$WelcomeText"
+  FileClose $0
 SectionEnd
 """
     name, = re.findall(r'^!define KIT_DISPLAY_NAME ".*"$', source, re.M)
@@ -1110,6 +1224,7 @@ SectionEnd
     marker = kit / "KIT.ID"
     log = scratch / "WINWDM-SETUP.LOG"
     output = scratch / "maintenance.out"
+    version = re.search(r'(?m)^!define KIT_VERSION "([0-9.]+)"', (INSTALLER / "kit_version.nsh").read_text(encoding="ascii"))[1]
     old = {"DisplayName": "RDC WinWDM", "UninstallString": f'"{kit}\\UNINST.EXE"',
            "InstallLocation": str(kit), "DisplayVersion": "1.5"}
     cases = [
@@ -1117,18 +1232,41 @@ SectionEnd
         ("no file proof", {}, None, False, False, "1||1.5|"),
         ("placed 1.5", {}, b"1.5\r\nplaced\r\n", False, False, "1||1.5|1.5"),
         ("pending 1.5", {}, b"1.5\r\npending\r\n", False, False, "|1|1.5|1.5"),
-        ("receipt ahead of version", {}, b"1.6\r\nplaced\r\n", False, False, "1||1.5|1.6"),
+        ("receipt ahead of version", {}, version.encode("ascii") + b"\r\nplaced\r\n", False, False, "1||1.5|" + version),
+        ("unfinished upgrade to 1.6", {}, b"1.6\r\nplaced\r\n", False, False, "1||1.5|1.6"),
         ("damaged receipt", {}, b"1.5\r\nplace", False, False, "1||1.5|"),
         ("receipt without uninstall record", None, b"1.5\r\npending\r\n", False, False, "|2|1.5|1.5"),
-        ("same version", {"DisplayVersion": "1.6"}, None, False, False, "1|||"),
-        ("same version, no uninstaller", {"DisplayVersion": "1.6"}, None, False, False, "|1||"),
+        ("same version", {"DisplayVersion": version}, None, False, False, "1|||"),
+        ("same version, no uninstaller", {"DisplayVersion": version}, None, False, False, "|1||"),
+        ("own receipt without uninstall record", None, version.encode("ascii") + b"\r\npending\r\n", False, False, "|||" + version),
+        ("receipt of an unknown version", None, b"1.4\r\nplaced\r\n", False, False, "|||"),
         ("unknown version", {"DisplayVersion": "9.0"}, None, False, False, None),
         ("legacy child", {}, None, True, False, None),
         ("legacy child without record", None, None, True, False, None),
         ("NT4 wizard", None, None, False, True, None),
     ]
-    for version in ("1.2", "1.3", "1.4"):
-        cases.append((version, {"DisplayVersion": version}, None, False, False, None))
+    if version != "1.6":
+        cases.extend((
+            ("no file proof 1.6", {"DisplayVersion": "1.6"}, None, False, False, "1||1.6|"),
+            ("placed 1.6", {"DisplayVersion": "1.6"}, b"1.6\r\nplaced\r\n", False, False, "1||1.6|1.6"),
+            ("pending 1.6", {"DisplayVersion": "1.6"}, b"1.6\r\npending\r\n", False, False, "|1|1.6|1.6"),
+            ("1.6 receipt without uninstall record", None, b"1.6\r\npending\r\n", False, False, "|2|1.6|1.6"),
+        ))
+    # A repair's record cut before its last value; one with something foreign in it.
+    for receipt_version in ("1.5", "1.6"):
+        if receipt_version != version:
+            stamp = receipt_version.encode("ascii") + b"\r\npending\r\n"
+            found = f"|2|{receipt_version}|{receipt_version}"
+            cases.extend((
+                ("record cut before UninstallString " + receipt_version, {"UninstallString": None, "DisplayVersion": None}, stamp, False, False, found),
+                ("record cut before DisplayName " + receipt_version,
+                 {"UninstallString": None, "DisplayVersion": None, "DisplayName": None}, stamp, False, False, found),
+                ("cut record of another version " + receipt_version, {"UninstallString": None, "DisplayVersion": "9.0"}, stamp, False, False, None),
+                ("cut record, version there " + receipt_version, {"UninstallString": None, "DisplayVersion": version}, stamp, False, False, found),
+                ("cut record, foreign type " + receipt_version, {"UninstallString": (winreg.REG_DWORD, 1)}, stamp, False, False, None),
+            ))
+    for refused in ("1.2", "1.3", "1.4", "1.6.0", version + "9"):
+        cases.append((refused, {"DisplayVersion": refused}, None, False, False, None))
     for name, correct in old.items():
         for wrong in (None, "foreign", (winreg.REG_EXPAND_SZ, correct), (winreg.REG_DWORD, 1)):
             cases.append((f"{name}={wrong!r}", {name: wrong}, None, False, False, None))
@@ -1136,7 +1274,7 @@ SectionEnd
     custom = {"InstallLocation": str(elsewhere), "UninstallString": f'"{elsewhere}\\UNINST.EXE"'}
     cases.extend((
         ("1.5 custom folder", custom, None, False, False, None),
-        ("1.6 custom folder", dict(custom, DisplayVersion="1.6"), None, False, False, "1|||"),
+        ("same version, custom folder", dict(custom, DisplayVersion=version), None, False, False, "1|||"),
     ))
     for label, changes, data, child, wizard, expected in cases:
         for path in (receipt, marker, log, output):
@@ -1147,7 +1285,7 @@ SectionEnd
         for folder in (kit, elsewhere):
             folder.mkdir(exist_ok=True)
             (folder / "UNINST.EXE").unlink(missing_ok=True)
-            if label in ("same version", "1.6 custom folder"):
+            if label in ("same version", "same version, custom folder"):
                 (folder / "UNINST.EXE").write_bytes(b"MZ")
         if wizard:
             marker.write_bytes(b"kit")
@@ -1165,6 +1303,21 @@ SectionEnd
             result = output.read_text(encoding="ascii") if output.exists() else None
             if run.returncode != (2 if expected is None else 0) or result != expected:
                 raise RuntimeError(f"Explorer maintenance {label}: exit {run.returncode}, result {result!r}")
+            if expected is not None:
+                maintained, repair, earlier, received = expected.split("|")
+                if earlier and repair:
+                    first = f"RDC WinWDM {earlier} is not completely installed. Setup finishes it as {version} and keeps its settings."
+                elif earlier:
+                    first = f"RDC WinWDM {earlier} is installed. Setup upgrades it to {version} and keeps its settings."
+                elif maintained:
+                    first = f"RDC WinWDM {version} is already installed. Setup can change its settings or repair it."
+                elif repair or received:
+                    first = f"RDC WinWDM {version} is not completely installed. Setup finishes the installation."
+                else:
+                    first = "Choose support for WDM drivers on this computer."
+                shown = (scratch / "welcome.out").read_text(encoding="ascii")
+                if shown.partition("\n")[0] != first:
+                    raise RuntimeError(f"Explorer's first page {label}: {shown!r}")
             if wizard and r"Run that program to upgrade it." not in log.read_text(encoding="ascii"):
                 raise RuntimeError("Explorer's NT 4.0 refusal must name the wizard")
         finally:
@@ -1201,6 +1354,8 @@ def main():
     info_host_menu_guard()
     display_name_guard()
     repair_message_guard()
+    page_painting_guard()
+    wizard_kmdf_default_guard()
     desktop_setup_flushes_files_before_keys()
     cng_fresh_failure_exits(desktop)
     if sys.argv[1:] == ["--source-only"]:

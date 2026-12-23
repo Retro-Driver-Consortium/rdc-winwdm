@@ -49,6 +49,9 @@ def optional_bytes(path):
         return None
 
 
+X86_SEQUENCE_MAX = 9999
+
+
 def package(build, arch, sequence, owner_min=None, owner_max=None):
     machine, loader, library, owner, boot = ARCHITECTURES[arch]
     stem, _, extension = Path(boot).name.partition(".")
@@ -57,6 +60,11 @@ def package(build, arch, sequence, owner_min=None, owner_max=None):
         raise ValueError(f"{boot}: a boot-start image needs a short (8.3) file name")
     if not 0 < sequence <= 0xFFFFFFFF:
         raise ValueError("build sequence must be a positive DWORD")
+    if arch == "x86" and sequence > X86_SEQUENCE_MAX:
+        # The build folder x86-<sequence> keeps an 8.3 name for NT 3.1 on FAT
+        # (record 0101); WKWDFX refuses such a manifest on x86 as well.
+        raise ValueError(f"x86 build sequence {sequence} is above {X86_SEQUENCE_MAX}: "
+                         "its build folder would have no 8.3 name")
     paths = [build / name for name in (loader, library, owner, boot)]
     images = [optional_bytes(path) for path in paths]
     if arch == "amd64" and all(data is None for data in images):

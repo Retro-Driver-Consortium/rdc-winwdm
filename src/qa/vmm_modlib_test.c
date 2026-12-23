@@ -200,9 +200,8 @@ typedef struct {
     const char *ExceptionsIn;               /* a folder whose files use structured exceptions */
     const char *ShortIn;                    /* a folder whose files open and are not read whole */
     const char *WrongMachine;
-    const char *ImagePath;
-    long InitStatus, DriverStatus, PathStatus;
-    int DriverStarts, PathQueries;
+    long InitStatus, DriverStatus;
+    int DriverStarts;
     int FailAllocate;
     int Reads, Frees, Maps, Unmaps, Inits, Allocations, Logs, Opened;
     unsigned LastDepth;
@@ -307,16 +306,6 @@ static long tStartDriver(const WK_LIBRARY *library, void *entry, int *started)
     CHECK(library->State == WK_LIB_LOADING && entry == library->Base + DRIVER_ENTRY);
     *started = 1;
     return named(library->Name, WK_KMDF_LIBRARY) ? world.DriverStatus : 0;
-}
-
-static long tImagePath(void *context, char *path, unsigned long capacity)
-{
-    (void)context;
-    ++world.PathQueries;
-    if (WK_LIB_FAILED(world.PathStatus)) return world.PathStatus;
-    CHECK(world.ImagePath && strlen(world.ImagePath) < capacity);
-    strcpy(path, world.ImagePath);
-    return 0;
 }
 
 static const WK_LIB_CALLS calls = { tAllocate, tRead, tFree, tExceptions, tMap, tUnmap, tInitialize, tLog, tStartDriver, NULL };
@@ -606,16 +595,13 @@ static void testSystemFolders(void)
     CHECK(world.Frees == world.Reads);
 }
 
-static LONG pendingOpen, pendingRead;
-static unsigned bootCloses, bootLogs, serviceReads;
-
-/* Record 0123's route: a registry of keys and values for WkLibKmdfRoute,
- * used while fakeOn is set; the strict model below otherwise. */
+/* Record 0123's route: a registry of keys and values for WkLibKmdfRoute.
+ * Every registry call of these tests goes to it. */
 typedef struct { const char *Key, *Name; ULONG Type; const void *Data; ULONG Bytes; } FAKE_VALUE;
 #define FAKE_KEYS 8
 #define FAKE_VALUES 16
 static struct {
-    int On, Opens, Closes, Logs, Microsoft, PathNotFound;
+    int On, Opens, Closes, Logs, PathNotFound;
     const char *Keys[FAKE_KEYS];
     FAKE_VALUE Values[FAKE_VALUES];
     char LastLog[256];
@@ -632,35 +618,19 @@ static void fakeValue(const char *key, const char *name, ULONG type, const void 
 }
 static void fakeString(const char *key, const char *name, const char *text) { fakeValue(key, name, 1, text, (ULONG)strlen(text) + 1); }
 
-static LONG fakeOpen(PCSTR name, WK_HKEY *key)
+LONG WkPlatRegOpenKey(WK_HKEY root, PCSTR name, WK_HKEY *key)
 {
     unsigned i;
-    if (!strcmp(name, "System\\CurrentControlSet\\Control\\Wdf\\Kmdf\\KmdfLibrary\\Versions\\1") ||
-            !strcmp(name, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit")) {
-        /* Microsoft's registration: present when fake.Microsoft, no pending marker. */
-        *key = name[0] == 'S' && name[1] == 'y' ? 100 : 101;
-        if (*key == 100 && !fake.Microsoft) return WK_ERROR_FILE_NOT_FOUND;
-        ++fake.Opens;
-        return WK_ERROR_SUCCESS;
-    }
+    CHECK(root == WK_HKEY_LOCAL_MACHINE && fake.On);
     for (i = 0; i < FAKE_KEYS && fake.Keys[i]; ++i)
         if (!strcmp(fake.Keys[i], name)) { *key = 200 + i; ++fake.Opens; return WK_ERROR_SUCCESS; }
     return fake.PathNotFound ? WK_ERROR_PATH_NOT_FOUND : WK_ERROR_FILE_NOT_FOUND;
 }
 
-static LONG fakeQuery(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes)
+LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes)
 {
     unsigned i;
-    if (key == 101) return WK_ERROR_FILE_NOT_FOUND;            /* no KmdfPending */
-    if (key == 100) {
-        if (!strcmp(name, "Service")) {
-            if (*bytes < sizeof("Wdf01000")) { *bytes = sizeof("Wdf01000"); return WK_ERROR_MORE_DATA; }
-            *type = 1; *bytes = sizeof("Wdf01000"); memcpy(data, "Wdf01000", sizeof("Wdf01000"));
-            return WK_ERROR_SUCCESS;
-        }
-        return WK_ERROR_FILE_NOT_FOUND;
-    }
-    CHECK(key >= 200 && key < 200 + FAKE_KEYS);
+    CHECK(fake.On && key >= 200 && key < 200 + FAKE_KEYS);
     for (i = 0; i < FAKE_VALUES && fake.Values[i].Key; ++i) {
         const FAKE_VALUE *v = &fake.Values[i];
         if (strcmp(v->Key, fake.Keys[key - 200]) || strcmp(v->Name, name)) continue;
@@ -673,73 +643,29 @@ static LONG fakeQuery(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG b
     return WK_ERROR_FILE_NOT_FOUND;
 }
 
-LONG WkPlatRegOpenKey(WK_HKEY root, PCSTR name, WK_HKEY *key)
-{
-    CHECK(root == WK_HKEY_LOCAL_MACHINE);
-    if (fake.On) return fakeOpen(name, key);
-    if (!strcmp(name, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit")) {
-        *key = 1;
-        return pendingOpen;
-    }
-    CHECK(!strcmp(name, "System\\CurrentControlSet\\Control\\Wdf\\Kmdf\\KmdfLibrary\\Versions\\1"));
-    *key = 2;
-    return WK_ERROR_SUCCESS;
-}
-
-LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes)
-{
-    if (fake.On) return fakeQuery(key, name, type, data, bytes);
-    if (key == 1) {
-        CHECK(!strcmp(name, "KmdfPending"));
-        return pendingRead;
-    }
-    CHECK(key == 2 && !strcmp(name, "Service") && *bytes == sizeof("Wdf01000"));
-    ++serviceReads;
-    *type = 1;
-    memcpy(data, "Wdf01000", sizeof("Wdf01000"));
-    return WK_ERROR_SUCCESS;
-}
-
 LONG WkPlatRegCloseKey(WK_HKEY key)
 {
-    if (fake.On) { ++fake.Closes; return WK_ERROR_SUCCESS; }
-    CHECK(key == 1 || key == 2);
-    ++bootCloses;
+    (void)key;
+    CHECK(fake.On);
+    ++fake.Closes;
     return WK_ERROR_SUCCESS;
 }
 
 VOID WkPlatDebug(PCSTR message)
 {
-    if (fake.On) {
-        if (!strncmp(message, "WINWDM loader: KMDF ", 20)) { ++fake.Logs; fake.LastLog[0] = 0; }
-        strncat(fake.LastLog, message, sizeof(fake.LastLog) - strlen(fake.LastLog) - 1);
-        return;
-    }
-    CHECK(!strcmp(message, "WINWDM loader: KMDF off: KmdfPending present or unreadable; run WKWDFX to recover\r\n"));
-    ++bootLogs;
+    CHECK(fake.On);
+    if (!strncmp(message, "WINWDM loader: KMDF ", 20)) { ++fake.Logs; fake.LastLog[0] = 0; }
+    strncat(fake.LastLog, message, sizeof(fake.LastLog) - strlen(fake.LastLog) - 1);
 }
 
-static void testKmdfPendingBoot(void)
-{
-    static const LONG presentOrUnreadable[] = { WK_ERROR_SUCCESS, WK_ERROR_MORE_DATA, 5 };
-    unsigned i;
-    for (i = 0; i < sizeof(presentOrUnreadable) / sizeof(presentOrUnreadable[0]); ++i) {
-        pendingRead = presentOrUnreadable[i];
-        CHECK(!WkLibKmdfBootRegistered());
-        CHECK(serviceReads == 0 && bootLogs == i + 1 && bootCloses == i + 1);
-    }
-    pendingRead = WK_ERROR_FILE_NOT_FOUND;
-    CHECK(WkLibKmdfBootRegistered() && serviceReads == 1 && bootCloses == 5 && bootLogs == 3);
-    pendingOpen = WK_ERROR_FILE_NOT_FOUND;
-    CHECK(WkLibKmdfBootRegistered() && serviceReads == 2 && bootCloses == 6 && bootLogs == 3);
-    pendingOpen = 5;
-    CHECK(!WkLibKmdfBootRegistered() && serviceReads == 2 && bootCloses == 6 && bootLogs == 4);
-}
-
+/* The pair's images through the own service: DriverEntry once, the WDF
+ * exports, missing files, the wrong machine and a failed DriverEntry, and
+ * residency after ZwUnloadDriver. */
 static void testKmdf(void)
 {
-    static const char imagePath[] = "C:\\KIT\\WKWDF\\" WK_KMDF_LIBRARY;
-    static const char absoluteKey[] = "\\Registry\\Machine\\" WK_KMDF_SERVICE;
+    static const char folder[] = "C:\\KIT\\KMDF\\OWN1\\";
+    static const char imagePath[] = "C:\\KIT\\KMDF\\OWN1\\" WK_KMDF_LIBRARY;
+    static const char absoluteKey[] = "\\Registry\\Machine\\" WK_KMDF_OWN_SERVICE;
     static const struct {
         const char *missing, *wrongMachine;
         long entryStatus, expected;
@@ -751,14 +677,9 @@ static void testKmdf(void)
         { NULL, NULL, 0, 0, 2, 2 }
     };
     WK_LIBRARY *list = NULL, *loader, *service;
-    char folder[WK_LIB_PATH_CHARS];
     unsigned i, k;
     int forwarded;
 
-    CHECK(!WkLibKmdfFolder(folder, "WINWDM\\"));
-    CHECK(!WkLibKmdfFolder(folder, "C:KIT\\"));
-    CHECK(WkLibKmdfFolder(folder, "C:\\KIT\\"));
-    CHECK(!strcmp(folder, "C:\\KIT\\WKWDF\\"));
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         memset(&world, 0, sizeof(world));
         world.List = &list;
@@ -770,39 +691,30 @@ static void testKmdf(void)
         loader = WkLibKmdfImage(&list, WK_KMDF_LOADER, folder, 0, 1, &calls, NULL);
         CHECK(loader && world.DriverStarts == 1 && world.Inits == 0);
         if (!loader) return;
-        CHECK(!strcmp(world.LastPath, "C:\\KIT\\WKWDF\\wdfldr.sys"));
+        CHECK(!strcmp(world.LastPath, "C:\\KIT\\KMDF\\OWN1\\wdfldr.sys"));
         for (k = 0; k < sizeof(wdfExports) / sizeof(wdfExports[0]) - 1; ++k)
             CHECK(WkLibExport(loader->Base, loader->Size, wdfExports[k], 0, 0, &forwarded) ==
                 loader->Base + CODE + k * 4);
         CHECK(WkLibKmdfImage(&list, "WDFLDR.SYS", folder, 0, 1, &calls, NULL) == loader && world.Reads == 1);
 
-        CHECK(WkLibKmdfService(&list, 0, 0, absoluteKey, folder, 1, 0, tImagePath, &calls, NULL) == 0xC00000BBUL);
-        CHECK(WkLibKmdfService(&list, 1, 0, "System\\CurrentControlSet\\Services\\Other", folder, 1, 0,
-            tImagePath, &calls, NULL) == 0xC00000BBUL);
-        CHECK(WkLibKmdfService(&list, 1, 0, WK_KMDF_SERVICE "\\Other", folder, 1, 1,
-            tImagePath, &calls, NULL) == 0xC00000BBUL);
-        CHECK(WkLibKmdfService(&list, 1, 0, absoluteKey, folder, 0, 0, tImagePath, &calls, NULL) == 0xC00000BBUL);
-        CHECK(world.PathQueries == 0 && world.Reads == 1);
-        world.ImagePath = "C:\\KIT\\WKWDF\\..\\wdf01000.sys";
-        CHECK(WkLibKmdfService(&list, 1, 0, absoluteKey, folder, 1, 0, tImagePath, &calls, NULL) == 0xC00000BBUL);
-        world.ImagePath = "C:\\KIT\\WKWDF\\different.sys";
-        CHECK(WkLibKmdfService(&list, 1, 0, WK_KMDF_SERVICE, folder, 1, 0, tImagePath, &calls, NULL) == 0xC00000BBUL);
-        world.PathStatus = 0xC0000034UL;
-        CHECK(WkLibKmdfService(&list, 1, 0, absoluteKey, folder, 1, 0, tImagePath, &calls, NULL) == world.PathStatus);
-        CHECK(world.PathQueries == 3 && world.Reads == 1);
-        world.PathStatus = 0;
-        world.ImagePath = i ? "\\??\\c:\\kit\\wkwdf\\WDF01000.SYS" : imagePath;
-        CHECK(WkLibKmdfService(&list, 1, 0, absoluteKey, folder, 1, 0, tImagePath, &calls, NULL) == cases[i].expected);
+        CHECK(WkLibKmdfService(&list, 0, absoluteKey, folder, 1, 0, &calls, NULL) == 0xC00000BBUL);
+        CHECK(WkLibKmdfService(&list, 1, "System\\CurrentControlSet\\Services\\Other", folder, 1, 0,
+            &calls, NULL) == 0xC00000BBUL);
+        CHECK(WkLibKmdfService(&list, 1, WK_KMDF_OWN_SERVICE "\\Other", folder, 1, 1,
+            &calls, NULL) == 0xC00000BBUL);
+        CHECK(WkLibKmdfService(&list, 1, absoluteKey, folder, 0, 0, &calls, NULL) == 0xC00000BBUL);
+        CHECK(world.Reads == 1);
+        CHECK(WkLibKmdfService(&list, 1, absoluteKey, folder, 1, 0, &calls, NULL) == cases[i].expected);
         CHECK(!strcmp(world.LastPath, imagePath));
         CHECK(world.Maps == cases[i].maps && world.DriverStarts == cases[i].starts && world.Inits == 0);
         CHECK(world.Unmaps == 0 && world.Reads == world.Frees);
         service = WkLibFind(list, WK_KMDF_LIBRARY);
         CHECK(service && service->Status == cases[i].expected && !!service->Base == (cases[i].starts == 2));
-        CHECK(WkLibKmdfService(&list, 1, 0, absoluteKey, folder, 1, 1, tImagePath, &calls, NULL) ==
+        CHECK(WkLibKmdfService(&list, 1, absoluteKey, folder, 1, 1, &calls, NULL) ==
             (long)(cases[i].expected ? 0xC0000034UL : 0xC0000010UL));
-        CHECK(WkLibKmdfService(&list, 1, 0, WK_KMDF_SERVICE, folder, 1, 0, tImagePath, &calls, NULL) ==
+        CHECK(WkLibKmdfService(&list, 1, WK_KMDF_OWN_SERVICE, folder, 1, 0, &calls, NULL) ==
             (cases[i].expected ? cases[i].expected : (long)0xC000010EUL));
-        CHECK(world.PathQueries == 4 && world.DriverStarts == cases[i].starts && world.Unmaps == 0);
+        CHECK(world.DriverStarts == cases[i].starts && world.Unmaps == 0);
         while (list) {
             WK_LIBRARY *next = list->Next;
             free(list->Base);
@@ -888,30 +800,32 @@ static void testKmdfRoute(void)
     char longBuild[40];
     WK_KMDF_OWN own;
 
-    /* No kit key: the route as before the value, Microsoft's when registered. */
+    /* Microsoft's pair is not used (record 0180): no kit key, a kit key
+     * with no Route, and Route = microsoft are each off with the line,
+     * whatever else the key holds, an own build's metadata included. */
+    static const char offLine[] = "WINWDM loader: KMDF off: Microsoft's KMDF pair is not used on this system; "
+        "run Setup to install the kit's own KMDF\r\n";
     fakeReset();
+    memset(&own, 0x5A, sizeof(own));
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF && !own.Build[0]);
+    CHECK(fake.Logs == 1 && !strcmp(fake.LastLog, offLine) && fake.Opens == 0);
     fakeReset();
-    fake.Microsoft = 1;
-    CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_MICROSOFT);
-    fakeReset();
-    fake.Microsoft = 1;
     fake.PathNotFound = 1;
-    CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_MICROSOFT && fake.Closes == fake.Opens);
-    /* A kit key with no Route value: the same. */
+    CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF && !own.Build[0] && fake.Closes == fake.Opens);
+    CHECK(fake.Logs == 1 && !strcmp(fake.LastLog, offLine));
     fakeOwn(NULL, "OWN1");
-    CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF);
-    fake.Microsoft = 1;
-    CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_MICROSOFT);
-    /* Route microsoft: Microsoft's registration still required. */
+    memset(&own, 0x5A, sizeof(own));
+    CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF && !own.Build[0] && fake.Closes == fake.Opens);
+    CHECK(fake.Logs == 1 && !strcmp(fake.LastLog, offLine));
     fakeOwn("microsoft", "OWN1");
-    CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF);
+    memset(&own, 0x5A, sizeof(own));
+    CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF && !own.Build[0] && fake.Closes == fake.Opens);
+    CHECK(fake.Logs == 1 && !strcmp(fake.LastLog, offLine) && fake.Opens == 1);
     fakeOwn("MicroSoft", "OWN1");
-    fake.Microsoft = 1;
-    CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_MICROSOFT && fake.Closes == fake.Opens);
+    CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF && !own.Build[0] && fake.Closes == fake.Opens);
+    CHECK(fake.Logs == 1 && !strcmp(fake.LastLog, offLine));
     /* Route own: the active build and its metadata, read exactly. */
     fakeOwn("own", "OWN1");
-    fake.Microsoft = 1;
     memset(&own, 0x5A, sizeof(own));
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OWN);
     CHECK(!strcmp(own.Build, "OWN1") && own.Size[0] == 0x9000 && own.Size[1] == 0x61C00);
@@ -919,18 +833,15 @@ static void testKmdfRoute(void)
     CHECK(fake.Closes == fake.Opens && fake.Logs == 0);
     fakeOwn("OWN", "OWN1");
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OWN);
-    /* A route that cannot be served turns KMDF off, never to Microsoft's pair. */
+    /* A route that cannot be served turns KMDF off. */
     fakeOwn("other", "OWN1");
-    fake.Microsoft = 1;
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF && strstr(fake.LastLog, "Route is not own or microsoft"));
     CHECK(fake.Closes == fake.Opens);
     fakeOwn("ownership", "OWN1");
-    fake.Microsoft = 1;
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF);
     fakeReset();
     fakeKey(KIT_KEY);
     fakeValue(KIT_KEY, "Route", 4, &dword, 4);
-    fake.Microsoft = 1;
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF && fake.Closes == fake.Opens);
     fakeReset();
     fakeKey(KIT_KEY);
@@ -942,25 +853,19 @@ static void testKmdfRoute(void)
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF);
     /* The active build: missing, invalid, too long. */
     fakeOwn("own", NULL);
-    fake.Microsoft = 1;
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF && !own.Build[0] && strstr(fake.LastLog, "no valid ActiveBuild"));
     CHECK(fake.Closes == fake.Opens);
     fakeOwn("own", "..");
-    fake.Microsoft = 1;
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF && !own.Build[0] && fake.Closes == fake.Opens);
     fakeOwn("own", "a\\b");
-    fake.Microsoft = 1;
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF);
     fakeOwn("own", "OWN1.");
-    fake.Microsoft = 1;
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF && !own.Build[0]);
     memset(longBuild, 'b', 33); longBuild[33] = 0;
     fakeOwn("own", longBuild);
-    fake.Microsoft = 1;
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF && fake.Closes == fake.Opens);
-    /* A build with no metadata key: off, never Microsoft's pair, no build left. */
+    /* A build with no metadata key: off, no build left. */
     fakeOwn("own", "OWN2");
-    fake.Microsoft = 1;
     memset(&own, 0x5A, sizeof(own));
     CHECK(WkLibKmdfRoute(&own) == WK_KMDF_ROUTE_OFF && strstr(fake.LastLog, "no metadata for the active build OWN2"));
     CHECK(!own.Build[0] && !own.Size[0] && !own.Size[1] && fake.Closes == fake.Opens);
@@ -975,8 +880,7 @@ static void testKmdfRoute(void)
                 FAKE_VALUE *v;
                 unsigned k;
                 fakeOwn("own", "OWN1");
-                fake.Microsoft = 1;
-                for (k = 0; fake.Values[k].Key; ++k) if (!strcmp(fake.Values[k].Name, names[i])) break;
+                            for (k = 0; fake.Values[k].Key; ++k) if (!strcmp(fake.Values[k].Name, names[i])) break;
                 v = &fake.Values[k];
                 if (form == 0) v->Name = "Absent";
                 else if (form == 1) v->Type = v->Type == 4 ? 3 : 4;
@@ -1056,9 +960,9 @@ static void testKmdfVerify(void)
     verifyCalls = 0;
     loader = WkLibKmdfImage(&list, WK_KMDF_LOADER, folder, 0, 1, &verifyCallsTable, NULL);
     CHECK(loader && verifyCalls == 1 && world.Maps == 1 && world.DriverStarts == 1);
-    CHECK(WkLibKmdfService(&list, 1, 1, "\\Registry\\Machine\\" WK_KMDF_OWN_SERVICE, folder, 1, 0,
-        tImagePath, &verifyCallsTable, NULL) == 0);
-    CHECK(verifyCalls == 2 && world.Maps == 2 && world.PathQueries == 0 && world.Reads == world.Frees);
+    CHECK(WkLibKmdfService(&list, 1, "\\Registry\\Machine\\" WK_KMDF_OWN_SERVICE, folder, 1, 0,
+        &verifyCallsTable, NULL) == 0);
+    CHECK(verifyCalls == 2 && world.Maps == 2 && world.Reads == world.Frees);
     CHECK(!strcmp(world.LastPath, "C:\\KIT\\KMDF\\OWN1\\wdf01000.sys"));
     freeList(&list);
 
@@ -1071,14 +975,14 @@ static void testKmdfVerify(void)
         if (form == 0) --verifyOwn.Size[WK_KMDF_OWN_LIBRARY];
         else verifyOwn.Sha256[WK_KMDF_OWN_LIBRARY][7] ^= 0x40;
         CHECK(WkLibKmdfImage(&list, WK_KMDF_LOADER, folder, 0, 1, &verifyCallsTable, NULL) != NULL);
-        CHECK(WkLibKmdfService(&list, 1, 1, WK_KMDF_OWN_SERVICE, folder, 1, 0, tImagePath, &verifyCallsTable, NULL) ==
+        CHECK(WkLibKmdfService(&list, 1, WK_KMDF_OWN_SERVICE, folder, 1, 0, &verifyCallsTable, NULL) ==
             (long)0xC0000428UL);
         CHECK(verifyCalls == 2 && world.Maps == 1 && world.DriverStarts == 1 && world.Reads == world.Frees);
         CHECK(strstr(world.LastLog, "its size or SHA-256 is not the active build's: refused") != NULL);
         service = WkLibFind(list, WK_KMDF_LIBRARY);
         CHECK(service && service->State == WK_LIB_REFUSED && !service->Base && service->Status == (long)0xC0000428UL);
         /* Kept for the boot: asked again, the same status and no second read. */
-        CHECK(WkLibKmdfService(&list, 1, 1, WK_KMDF_OWN_SERVICE, folder, 1, 0, tImagePath, &verifyCallsTable, NULL) ==
+        CHECK(WkLibKmdfService(&list, 1, WK_KMDF_OWN_SERVICE, folder, 1, 0, &verifyCallsTable, NULL) ==
             (long)0xC0000428UL && verifyCalls == 2 && world.Reads == 2);
         if (form == 0) ++verifyOwn.Size[WK_KMDF_OWN_LIBRARY];
         else verifyOwn.Sha256[WK_KMDF_OWN_LIBRARY][7] ^= 0x40;
@@ -1100,47 +1004,45 @@ static void testKmdfVerify(void)
     freeList(&list);
 }
 
-/* One route per boot: the own route serves only WkWdf01000, from the build's
- * folder, never through an ImagePath; Microsoft's route never serves it. */
+/* The own route serves only WkWdf01000, from the build's folder, never
+ * through an ImagePath; Microsoft's Wdf01000 is never served. */
 static void testKmdfOwnService(void)
 {
     const char *folder = "C:\\KIT\\KMDF\\OWN1\\";
     WK_LIBRARY *list = NULL;
     memset(&world, 0, sizeof(world));
     world.List = &list;
-    world.ImagePath = "C:\\KIT\\KMDF\\OWN1\\" WK_KMDF_LIBRARY;
     CHECK(WkLibKmdfImage(&list, WK_KMDF_LOADER, folder, 0, 1, &calls, NULL) != NULL);
-    CHECK(WkLibKmdfService(&list, 1, 1, WK_KMDF_SERVICE, folder, 1, 0, tImagePath, &calls, NULL) == (long)0xC00000BBUL);
-    CHECK(WkLibKmdfService(&list, 1, 1, "\\Registry\\Machine\\" WK_KMDF_SERVICE, folder, 1, 0, tImagePath, &calls, NULL) ==
+    CHECK(WkLibKmdfService(&list, 1, "System\\CurrentControlSet\\Services\\Wdf01000", folder, 1, 0, &calls, NULL) == (long)0xC00000BBUL);
+    CHECK(WkLibKmdfService(&list, 1, "\\Registry\\Machine\\" "System\\CurrentControlSet\\Services\\Wdf01000", folder, 1, 0, &calls, NULL) ==
         (long)0xC00000BBUL);
-    CHECK(WkLibKmdfService(&list, 1, 0, WK_KMDF_OWN_SERVICE, folder, 1, 0, tImagePath, &calls, NULL) == (long)0xC00000BBUL);
-    CHECK(WkLibKmdfService(&list, 1, 1, WK_KMDF_OWN_SERVICE "x", folder, 1, 0, tImagePath, &calls, NULL) ==
+    CHECK(WkLibKmdfService(&list, 1, WK_KMDF_OWN_SERVICE "x", folder, 1, 0, &calls, NULL) ==
         (long)0xC00000BBUL);
-    CHECK(WkLibKmdfService(&list, 1, 1, "\\Registry\\Machine\\" WK_KMDF_OWN_SERVICE "x", folder, 1, 0, tImagePath, &calls,
+    CHECK(WkLibKmdfService(&list, 1, "\\Registry\\Machine\\" WK_KMDF_OWN_SERVICE "x", folder, 1, 0, &calls,
         NULL) == (long)0xC00000BBUL);
-    CHECK(WkLibKmdfService(&list, 1, 1, "\\Registry\\Machine\\" WK_KMDF_OWN_SERVICE "\\", folder, 1, 0, tImagePath, &calls,
+    CHECK(WkLibKmdfService(&list, 1, "\\Registry\\Machine\\" WK_KMDF_OWN_SERVICE "\\", folder, 1, 0, &calls,
         NULL) == (long)0xC00000BBUL);
-    CHECK(WkLibKmdfService(&list, 1, 1, "WkWdf01000", folder, 1, 0, tImagePath, &calls, NULL) == (long)0xC00000BBUL);
-    CHECK(WkLibKmdfService(&list, 1, 1, "System\\ControlSet001\\Services\\WkWdf01000", folder, 1, 0, tImagePath, &calls,
+    CHECK(WkLibKmdfService(&list, 1, "WkWdf01000", folder, 1, 0, &calls, NULL) == (long)0xC00000BBUL);
+    CHECK(WkLibKmdfService(&list, 1, "System\\ControlSet001\\Services\\WkWdf01000", folder, 1, 0, &calls,
         NULL) == (long)0xC00000BBUL);
-    CHECK(WkLibKmdfService(&list, 0, 1, WK_KMDF_OWN_SERVICE, folder, 1, 0, tImagePath, &calls, NULL) == (long)0xC00000BBUL);
-    CHECK(WkLibKmdfService(&list, 1, 1, WK_KMDF_OWN_SERVICE, folder, 0, 0, tImagePath, &calls, NULL) == (long)0xC00000BBUL);
-    CHECK(WkLibKmdfService(&list, 1, 1, WK_KMDF_OWN_SERVICE, folder, 1, 1, tImagePath, &calls, NULL) == (long)0xC0000034UL);
-    CHECK(world.Maps == 1 && world.PathQueries == 0);
-    CHECK(WkLibKmdfService(&list, 1, 1, "\\REGISTRY\\MACHINE\\system\\currentcontrolset\\services\\wkwdf01000", folder, 1, 0,
-        tImagePath, &calls, NULL) == 0);
-    CHECK(world.Maps == 2 && world.DriverStarts == 2 && world.PathQueries == 0);
+    CHECK(WkLibKmdfService(&list, 0, WK_KMDF_OWN_SERVICE, folder, 1, 0, &calls, NULL) == (long)0xC00000BBUL);
+    CHECK(WkLibKmdfService(&list, 1, WK_KMDF_OWN_SERVICE, folder, 0, 0, &calls, NULL) == (long)0xC00000BBUL);
+    CHECK(WkLibKmdfService(&list, 1, WK_KMDF_OWN_SERVICE, folder, 1, 1, &calls, NULL) == (long)0xC0000034UL);
+    CHECK(world.Maps == 1);
+    CHECK(WkLibKmdfService(&list, 1, "\\REGISTRY\\MACHINE\\system\\currentcontrolset\\services\\wkwdf01000", folder, 1, 0,
+        &calls, NULL) == 0);
+    CHECK(world.Maps == 2 && world.DriverStarts == 2);
     CHECK(!strcmp(world.LastPath, "C:\\KIT\\KMDF\\OWN1\\wdf01000.sys"));
-    CHECK(WkLibKmdfService(&list, 1, 1, WK_KMDF_OWN_SERVICE, folder, 1, 0, tImagePath, &calls, NULL) == (long)0xC000010EUL);
-    CHECK(WkLibKmdfService(&list, 1, 1, WK_KMDF_OWN_SERVICE, folder, 1, 1, tImagePath, &calls, NULL) == (long)0xC0000010UL);
+    CHECK(WkLibKmdfService(&list, 1, WK_KMDF_OWN_SERVICE, folder, 1, 0, &calls, NULL) == (long)0xC000010EUL);
+    CHECK(WkLibKmdfService(&list, 1, WK_KMDF_OWN_SERVICE, folder, 1, 1, &calls, NULL) == (long)0xC0000010UL);
     freeList(&list);
     /* A failed DriverEntry of the own library is kept, not retried. */
     memset(&world, 0, sizeof(world));
     world.List = &list;
     world.DriverStatus = (long)0xC000000DL;
     CHECK(WkLibKmdfImage(&list, WK_KMDF_LOADER, folder, 0, 1, &calls, NULL) != NULL);
-    CHECK(WkLibKmdfService(&list, 1, 1, WK_KMDF_OWN_SERVICE, folder, 1, 0, tImagePath, &calls, NULL) == (long)0xC000000DL);
-    CHECK(WkLibKmdfService(&list, 1, 1, WK_KMDF_OWN_SERVICE, folder, 1, 0, tImagePath, &calls, NULL) == (long)0xC000000DL);
+    CHECK(WkLibKmdfService(&list, 1, WK_KMDF_OWN_SERVICE, folder, 1, 0, &calls, NULL) == (long)0xC000000DL);
+    CHECK(WkLibKmdfService(&list, 1, WK_KMDF_OWN_SERVICE, folder, 1, 0, &calls, NULL) == (long)0xC000000DL);
     CHECK(world.DriverStarts == 2 && world.Maps == 2);
     freeList(&list);
 }
@@ -1153,7 +1055,6 @@ int main(void)
     testLoad();
     testSystemFolders();
     testKmdf();
-    testKmdfPendingBoot();
     testKmdfBuildNames();
     testKmdfOwnFolder();
     testKmdfRoute();
@@ -1166,9 +1067,9 @@ int main(void)
         "or forwarded, path too long), cycles of one and of two libraries, the depth limit, no memory for a record,\n"
         "none loaded where loading is not allowed; usbd.sys from SYSTEM32\\DRIVERS, SYSTEM, then WINWDM's folder, one\n"
         "read but refused not passed over; every file read freed.\n"
-        "KMDF: DriverEntry once, WDF exports, service and ImagePath checks, missing files, wrong machine,\n"
+        "KMDF: DriverEntry once, WDF exports, service checks, missing files, wrong machine,\n"
         "failed DriverEntry, and session residency after ZwUnloadDriver.\n"
-        "Own route (record 0123): the route read once (absent, microsoft, own, refused forms), the active build and its\n"
+        "Own route (record 0123): the route read once (absent and microsoft off, own, refused forms), the active build and its\n"
         "metadata, the build's folder, the size and SHA-256 checked before mapping, only WkWdf01000 served.\n", checks);
     return 0;
 }

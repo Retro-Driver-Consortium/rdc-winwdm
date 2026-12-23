@@ -92,12 +92,25 @@ __global_unwind2:
     pop ebp
     ret
 
+%ifdef WK_SEH_HOST_RAISE
+%define WK_SEH_RAISE
+%endif
 %ifndef WK_SEH_IMPORT
+%define WK_SEH_RAISE
+%define WK_SEH_UNWIND
+%endif
+
+%ifdef WK_SEH_RAISE
 ; ------------------------------------------------ the dispatcher's part
-; (wkseh_disp.c; record 0007, section 4, step 5): not in WDMHOST.SYS, where
-; the kernel raises and unwinds.
-global _WkSehBase, _WkSehCallHandler, _WkRtlRaiseException@4, _WkRtlUnwind@16
-extern _WkSehRaiseCore, _WkSehUnwindCore
+; (wkseh_disp.c; record 0007, section 4, step 5). WDMHOST.SYS takes the raise
+; alone (WK_SEH_HOST_RAISE; record 0185, section 3.3), for NT 3.1 and 3.5:
+; the unwinding is the kernel's on every release.
+global _WkSehBase, _WkSehCallHandler, _WkRtlRaiseException@4
+extern _WkSehRaiseCore
+%ifdef WK_SEH_UNWIND
+global _WkRtlUnwind@16
+extern _WkSehUnwindCore
+%endif
 
 CONTEXT_BYTES equ 2cch             ; the DDK's i386 CONTEXT
 CX_FLAGS equ 0
@@ -198,6 +211,67 @@ _WkRtlRaiseException@4:
     mov ebx, esp
     jmp continue_context
 
+%ifdef WK_SEH_HOST_RAISE
+; WkHostRaiseException(record), what a hosted driver's RtlRaiseException is
+; bound to on NT 3.1 and 3.5 (record 0185, section 3.3): the driver's own
+; call lands here, and WkRtlRaiseException goes on from it with the caller's
+; registers, flags and ESP untouched, so that the context is the driver's.
+; Only below DISPATCH_LEVEL, on the stack the PCR names, with room for the
+; capture and the dispatch, and with a chain on that stack; anything else
+; gets what the host gave before, ExRaiseStatus (WkHostRaiseFallback, with
+; the same argument and return address). Until that is known it writes the
+; four doublewords below the return address alone.
+global _WkHostRaiseException@4
+extern _WkHostRaiseFallback@4, _WkSehHostReady
+%ifdef WK_SEH_POINTER
+extern _WkSehIrqlRoutine
+%define IRQL [_WkSehIrqlRoutine]
+%else
+extern __imp__KeGetCurrentIrql@0
+%define IRQL [__imp__KeGetCurrentIrql@0]
+%endif
+HOST_ROOM equ 1000h
+_WkHostRaiseException@4:
+    pushfd
+    push eax
+    push ecx
+    push edx
+    cmp dword [_WkSehHostReady], byte 0
+    je .fallback
+    mov eax, [fs:8]                 ; the stack's limit
+    add eax, HOST_ROOM
+    jc .fallback
+    cmp esp, eax
+    jb .fallback
+    mov eax, [fs:4]                 ; and its base
+    cmp esp, eax
+    jae .fallback
+    mov ecx, [fs:0]
+    cmp ecx, byte -1
+    je .level
+    cmp ecx, esp
+    jb .fallback
+    add ecx, byte 8
+    cmp ecx, eax
+    ja .fallback
+.level:
+    call IRQL                       ; keeps EBX, ESI, EDI and EBP
+    cmp al, 2
+    jae .fallback
+    pop edx
+    pop ecx
+    pop eax
+    popfd
+    jmp _WkRtlRaiseException@4
+.fallback:
+    pop edx
+    pop ecx
+    pop eax
+    popfd
+    jmp _WkHostRaiseFallback@4
+%endif
+
+%ifdef WK_SEH_UNWIND
 ; RtlUnwind(target, targetIp, record, returnValue): the x86 contract, the
 ; target address not used; returns to its caller with the return value.
 _WkRtlUnwind@16:
@@ -221,6 +295,8 @@ _WkRtlUnwind@16:
     mov eax, [ebp+20]
     pop ebp
     ret 16
+
+%endif
 
 ; WkSehContinue(context): the VMM has already returned to the range stub.
 ; Resume in the same CS and SS, with the same restore as RtlRaiseException.

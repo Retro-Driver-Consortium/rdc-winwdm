@@ -71,6 +71,23 @@ static IO_STATUS_BLOCK *ioResult;
 static ULONG_PTR ownerInformationExtra;
 static int ownerSizeAdjustment, ownerNullCallback;
 static VALUE kitRoot = { L"KitRoot", 0, 0, {0} };
+/* WKWDFX's ownership mark of the control key's Route, and the order of the
+ * promotion's writes: D RouteSetBy deleted, F flush, R Route, P
+ * PendingRoute deleted. */
+static VALUE routeSetBy = { L"RouteSetBy", 0, 0, {0} };
+static char promotion[16];
+#ifdef WK_WDF_HOST_ROUTE
+#define PROMOTED "DFRFP"
+#else
+#define PROMOTED "RFP"   /* WKWDFB.SYS: no mark there to drop */
+#endif
+static void promoted(char event)
+{
+    size_t n = strlen(promotion);
+    assert(n + 1 < sizeof(promotion));
+    promotion[n] = event;
+    promotion[n + 1] = 0;
+}
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);
 
@@ -186,6 +203,7 @@ static VALUE *value(HANDLE handle, PUNICODE_STRING name)
             if (equal(name->Buffer, serviceValues[i].Name)) return &serviceValues[i];
     }
     if (key == &keys[ROOT] && equal(name->Buffer, kitRoot.Name)) return &kitRoot;
+    if (key == &keys[ROOT] && equal(name->Buffer, routeSetBy.Name)) return &routeSetBy;
     if (key->Route.Name && equal(name->Buffer, key->Route.Name)) return &key->Route;
     if (key->Build.Name && equal(name->Buffer, key->Build.Name)) return &key->Build;
     assert(key->Pending.Name && equal(name->Buffer, key->Pending.Name));
@@ -236,6 +254,7 @@ NTSTATUS ZwSetValueKey(HANDLE key, PUNICODE_STRING name, ULONG title, ULONG type
         !NT_SUCCESS(writePairStatus)) return writePairStatus;
     v = value(key, name);
     if (v == &serviceValues[BOOT_ENTRY]) assert(!publisherStarts);
+    if (v == &keys[ROOT].Route) promoted('R');
     assert(bytes <= sizeof(v->Data));
     memcpy(v->Data, data, bytes);
     v->Type = type;
@@ -249,9 +268,13 @@ NTSTATUS ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
 
     if (key == &keys[ENTRY_SERVICE]) {
         assert(v == &serviceValues[BOOT_FAIL_STEP] || v == &serviceValues[BOOT_FAIL_STATUS]);
+    } else if (v == &routeSetBy) {
+        assert(key == &keys[ROOT]);
+        promoted('D');
     } else {
         assert(key == &keys[ROOT] && flushes && NT_SUCCESS(flushStatus));
         ++deleted;
+        promoted('P');
     }
     if (!v->Bytes) return STATUS_OBJECT_NAME_NOT_FOUND;
     v->Bytes = 0;
@@ -260,8 +283,10 @@ NTSTATUS ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
 
 NTSTATUS ZwFlushKey(HANDLE key)
 {
-    assert(key == &keys[ROOT] && keys[ROOT].Route.Bytes && !keys[READY].Exists);
+    assert(key == &keys[ROOT] && !keys[READY].Exists);
+    assert(keys[ROOT].Route.Bytes || (*promotion && promotion[strlen(promotion) - 1] == 'D'));
     ++flushes;
+    promoted('F');
     return flushStatus;
 }
 
@@ -359,6 +384,7 @@ static void reboot(void)
     bootMessages = ownerMessages = entered = publisherStarts = 0;
     bootStatus = decisionStatus = earlyStatus = 0;
     bootStep[0] = decisionStep[0] = earlyStep[0] = 0;
+    promotion[0] = 0;
 }
 
 static ULONG serviceDword(const VALUE *value)
@@ -458,9 +484,16 @@ int main(void)
     set(&keys[ROOT].Build, ACTIVE_BUILD);
     flushStatus = STATUS_ACCESS_DENIED;
     assert(WkWdfPublishBoot(&failureStep) == STATUS_ACCESS_DENIED);
+#ifdef WK_WDF_HOST_ROUTE
+    assert(equal(failureStep, L"FlushRouteSetBy"));
+    assert(bootStatus == (ULONG)STATUS_ACCESS_DENIED && equal(bootStep, L"FlushRouteSetBy"));
+    assert(flushes == 1 && !deleted && !keys[READY].Exists && bootMessages == 1);
+    /* Not promoted: the route keeps no stale owner and stays as it was. */
+    assert(!strcmp(promotion, "DF") && !keys[ROOT].Route.Bytes);
+#else
     assert(equal(failureStep, L"FlushPromotedRoute"));
     assert(bootStatus == (ULONG)STATUS_ACCESS_DENIED && equal(bootStep, L"FlushPromotedRoute"));
-    assert(flushes == 1 && !deleted && !keys[READY].Exists && bootMessages == 1);
+#endif
 
     reboot();
     keys[BOOT].Exists = 1;
@@ -471,8 +504,8 @@ int main(void)
     reboot();
     {
         DRIVER_OBJECT driver = {0};
-        assert(DriverEntry(&driver, NULL) == STATUS_SUCCESS && flushes == 1 && deleted == 1);
-        assert(!driver.DriverUnload);
+        assert(DriverEntry(&driver, NULL) == STATUS_SUCCESS && flushes == sizeof(PROMOTED) / 3 && deleted == 1);
+        assert(!driver.DriverUnload && !strcmp(promotion, PROMOTED));
     }
     set(&keys[ROOT].Pending, L"microsoft");
     set(&keys[ROOT].Build, NEXT_BUILD);
@@ -576,12 +609,71 @@ int main(void)
     assert(WkWdfReadBoot(&boot) == STATUS_SUCCESS && boot.Route == WK_WDF_OFF);
     assert(WkWdfChoosePair(&pair, &table) == STATUS_DEVICE_NOT_READY && !ownerQueries);
     assert(earlyStatus == (ULONG)STATUS_DEVICE_NOT_READY && equal(earlyStep, L"RouteOff"));
+    /* The shared legacy predicate (wkwdflegacy.h): a partial or malformed
+     * registration is none, so the capture stays off. */
+    {
+        static const PCWSTR malformed[] = { L"Wdf0100", L"Wdf01000x", L"Wdf01000" };
+        unsigned i;
+        for (i = 0; i < sizeof(malformed) / sizeof(malformed[0]); ++i) {
+            reboot();
+            keys[LEGACY].Exists = 1;
+            keys[MSSERVICE].Exists = i != 2;
+            set(&keys[LEGACY].Route, malformed[i]);
+            assert(WkWdfPublishBoot(NULL) == STATUS_SUCCESS);
+            assert(WkWdfReadBoot(&boot) == STATUS_SUCCESS && boot.Route == WK_WDF_OFF);
+        }
+        reboot();
+        set(&keys[LEGACY].Route, L"Wdf01000");
+        keys[LEGACY].Route.Type = REG_SZ + 1; /* REG_EXPAND_SZ */
+        keys[MSSERVICE].Exists = 1;
+        assert(WkWdfPublishBoot(NULL) == STATUS_SUCCESS);
+        assert(WkWdfReadBoot(&boot) == STATUS_SUCCESS && boot.Route == WK_WDF_OFF);
+    }
     reboot();
     keys[LEGACY].Exists = keys[MSSERVICE].Exists = 1;
     set(&keys[LEGACY].Route, L"Wdf01000");
     assert(WkWdfPublishBoot(NULL) == STATUS_SUCCESS);
     assert(WkWdfReadBoot(&boot) == STATUS_SUCCESS && boot.Route == WK_WDF_MICROSOFT);
     assert(!opened);
+    keys[LEGACY].Exists = keys[MSSERVICE].Exists = 0;
+    keys[LEGACY].Route.Bytes = 0;
+
+    /* A promotion drops WKWDFX's mark before the route changes, for the
+     * same value too: the promoted selection is the user's. */
+    reboot();
+    set(&keys[ROOT].Route, L"own");
+    set(&routeSetBy, L"wkwdfx");
+    set(&keys[ROOT].Pending, L"own");
+    set(&keys[ROOT].Build, ACTIVE_BUILD);
+    assert(WkWdfPublishBoot(NULL) == STATUS_SUCCESS);
+    assert((!routeSetBy.Bytes) == (sizeof(PROMOTED) > 4) && !keys[ROOT].Pending.Bytes && !strcmp(promotion, PROMOTED));
+    assert(WkWdfReadBoot(&boot) == STATUS_SUCCESS && boot.Route == WK_WDF_OWN);
+    /* A capture with nothing pending keeps the mark. */
+    reboot();
+    set(&routeSetBy, L"wkwdfx");
+    assert(WkWdfPublishBoot(NULL) == STATUS_SUCCESS && routeSetBy.Bytes && !*promotion);
+
+    /* A pending microsoft is promoted though the own route it replaces has
+     * lost its build registration and its ActiveBuild. */
+    reboot();
+    set(&keys[ROOT].Route, L"own");
+    set(&routeSetBy, L"wkwdfx");
+    set(&keys[ROOT].Pending, L"microsoft");
+    keys[ROOT].Build.Bytes = 0;
+    keys[BUILD].Exists = 0;
+    assert(WkWdfPublishBoot(&failureStep) == STATUS_SUCCESS && !failureStep);
+    assert(equal(keys[ROOT].Route.Data, L"microsoft") && !keys[ROOT].Pending.Bytes);
+    assert((!routeSetBy.Bytes) == (sizeof(PROMOTED) > 4) && !strcmp(promotion, PROMOTED));
+    assert(WkWdfReadBoot(&boot) == STATUS_SUCCESS && boot.Route == WK_WDF_MICROSOFT);
+    keys[BUILD].Exists = 1;
+    /* A pending own still needs its build before anything is promoted. */
+    reboot();
+    set(&keys[ROOT].Route, L"microsoft");
+    set(&keys[ROOT].Pending, L"own");
+    set(&keys[ROOT].Build, NEXT_BUILD);
+    assert(WkWdfPublishBoot(&failureStep) == STATUS_OBJECT_NAME_NOT_FOUND);
+    assert(equal(failureStep, L"OpenActiveBuild") && !*promotion && keys[ROOT].Pending.Bytes);
+    keys[ROOT].Pending.Bytes = 0;
     puts("KMDF boot capture and owner election tests passed");
     return 0;
 }

@@ -15,8 +15,11 @@ def check_requests(qa):
     codes = dict(re.findall(r'^#define (CMSS_\w+)\s+(0x[0-9a-fA-F]+)UL$', header, re.M))
     bindings = dict(re.findall(r'lstrcmpiA\(args, "(\w+)"\) == 0\) code = (CMSS_\w+);', client))
     assert codes == {'CMSS_STOP': '0x83372800', 'CMSS_START': '0x83372804',
-                     'CMSS_STATUS': '0x83372808'}
-    assert bindings == {'stop': 'CMSS_STOP', 'start': 'CMSS_START', 'status': 'CMSS_STATUS'}
+                     'CMSS_STATUS': '0x83372808', 'CMSS_HDA_STOP': '0x8337280c',
+                     'CMSS_HDA_START': '0x83372810', 'CMSS_HDA_STATUS': '0x83372814'}
+    assert bindings == {'stop': 'CMSS_STOP', 'start': 'CMSS_START', 'status': 'CMSS_STATUS',
+                        'hdastop': 'CMSS_HDA_STOP', 'hdastart': 'CMSS_HDA_START',
+                        'hdastatus': 'CMSS_HDA_STATUS'}
 
 
 def check(data):

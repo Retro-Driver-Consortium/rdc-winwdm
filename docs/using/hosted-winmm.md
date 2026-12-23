@@ -34,11 +34,22 @@ live hosted audio filters. Its four device lists have separate IDs. A pin
 removed after enumeration keeps its slot until the registration is loaded
 again or the devnode is re-enabled.
 
-`95\SETUP.EXE` stages `WDMWAV16.DRV` in the installed kit's `AUDIO` folder. For a guest
-reading, run the desktop Setup with `/Winmm95Test` and restart Windows.
-Setup copies the driver to the Windows system folder and writes the
-`Enabled` DWORD with value 1 under `HKLM\Software\WdmKit\Winmm95`.
-Ordinary Setup stages the driver for later enablement.
+`95\SETUP.EXE` turns this driver on, in an ordinary run, with `/S` and in an
+upgrade: it copies `WDMWAV16.DRV` to the Windows system folder and writes the
+`Enabled` DWORD with value 1 under `HKLM\Software\WdmKit\Winmm95`. Restart
+Windows afterwards.
+
+To turn it off and keep the rest of the kit, run `UNINST.EXE /SOUND95=off`, or
+`95\SETUP.EXE /SOUND95=off` (also with `/S`). Later runs of Setup and upgrades
+keep it off until you run `95\SETUP.EXE /SOUND95=on`. Removing the whole kit
+forgets the choice.
+
+If Setup cannot put the driver in place (another product's `WDMWAV16.DRV` is
+there, or a file is in use), it leaves things as they were, installs the rest
+of the kit and says so in its log. With `/SOUND95=on` this is an error. An
+upgrade that cannot replace the earlier kit's own driver also ends with an
+error: restart Windows and run Setup again to finish it. The hosted sound
+devices are off until then.
 
 When an eligible hosted function starts, WDMKIT creates a MEDIA child
 under it. Windows loads WDMWAV16.DRV through MMDEVLDR for that child. A
@@ -46,9 +57,22 @@ function that gains eligible pins later can acquire a presentation or
 refresh it when its streams close. Each presentation supplies its own
 wave and MIDI device counts.
 
+Three values under `HKLM\Software\WdmKit\Winmm95` set how it plays. A change
+applies after the next restart.
+
+- `VolumeControl` (DWORD): 1, the default, gives Windows' own Volume Control and the taskbar speaker a volume and mute for each WDM sound device. 0 turns this off.
+- `SoftwareMixer` (DWORD): 1, the default, mixes several programs for a sound device that plays one stream at a time. 2 mixes for every WDM sound device. 0 turns mixing off.
+- `RateConversionQuality` (DWORD): 0 Good, 1 Better, 2 Best. Best: a Pentium or later processor is recommended.
+
+WINWDM.386 keeps each device's levels under the `Levels` key below them. If a
+device's saved levels are damaged, it starts silent; raise its master volume in
+Volume Control.
+[The WDMHOST registry keys](wdmhost-keys.md) has the same three values for
+Windows NT.
+
 On upgrade, Setup retires the old kit-owned MEDIA root device and removes
-recorded SYSTEM.INI aliases that still point to the kit driver. Run the kit's
-`UNINST.EXE /Winmm95Test` to remove the test audio installation. Setup clears enablement and waits for
+recorded SYSTEM.INI aliases that still point to the kit driver.
+`UNINST.EXE /SOUND95=off` clears enablement and waits for
 WDMKIT to retire the MEDIA children before removing the system copy.
 If Windows still has the driver loaded, WININIT.INI schedules deletion
 at restart. The kit records the exact pending short path in `Pending`

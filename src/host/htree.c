@@ -194,8 +194,8 @@ void *WhPostOrderNext(const WH_TREE_OPS *ops, void *root, void *current)
 int WhLevelAvailable(unsigned level, unsigned major, unsigned minor)
 {
     if (level == WH_LEVEL_NONE) return 0;
-    /* The Windows 7 compatibility mode retains the 6.00 setting. */
-    if (level == WH_LEVEL_600) return major < 6 || (major == 6 && minor <= 1);
+    /* At 6.00 too: Windows 7 answers TRUE for (6,0) and FALSE for (6,1)
+     * (design record 0192, section 4). */
     return major < (level >> 8) || (major == (level >> 8) && minor <= (level & 0xffu));
 }
 

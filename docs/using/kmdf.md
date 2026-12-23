@@ -10,9 +10,9 @@ own pair, `WDFLDR.SYS` and `WDF01000.SYS`, for supported systems. See
 ## Installing the kit's framework
 
 Choose **KMDF framework (optional)** in Setup and select the kit's framework
-where it is offered. On a fresh install the level Setup defaults to the kit's
-own pair when the package matches the system's architecture. On Windows 2000,
-`nt-x86\SETUP.EXE` installs the kit's own KMDF by default. The unpacked kit
+where it is offered. The box starts unticked on a new installation. Drivers
+built on KMDF need it ticked. In a
+silent installation, use `/KMDF=own`. The unpacked kit
 carries the x86 pair, owner, boot publisher and manifest in `nt3-4/kmdf/`.
 On NT systems where the kit provides them, `WKWDFH.SYS` is the demand-start
 owner (`WkWdfH`) and `WKWDFB.SYS` is the boot publisher (`WkWdfBoot`).
@@ -24,11 +24,13 @@ WDMHOST captures the selection itself. Setup places the pair under
 adopted through the KMDF stubs. The stubs capture only adopted drivers.
 Native drivers continue to use Windows' framework.
 
-Use `/KMDF=none` to skip the component. On NT 4.0, running
+Without a KMDF switch, a silent installation installs no framework, as with
+`/KMDF=none`. On NT 4.0, running
 `nt3-4\nt4\SETUP.EXE /S /KMDF=1.9 /ACCEPTMSLICENSE` accepts Microsoft's
 licence for the bundled coinstaller. Use `/KMDF=1.11 /KMDFDIR=folder` to
 supply Microsoft's matching framework files. To change the installed route in Setup, first
-run maintenance with `/REMOVE-KMDF`. See [the WDM driver host](wdm-driver-host.md#drivers-built-on-the-kernel-mode-driver-framework-kmdf-19-and-111)
+run maintenance with `/REMOVE-KMDF`. Windows 95, 98 and Me run
+KMDF drivers on the kit's own framework only, so there is no route to change there. See [the WDM driver host](wdm-driver-host.md#drivers-built-on-the-kernel-mode-driver-framework-kmdf-19-and-111)
 for HOSTCTL registration and route selection.
 
 ## XP x64 and Server 2003 x64

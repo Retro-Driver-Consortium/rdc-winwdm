@@ -1,0 +1,35 @@
+# WKFP95.SYS: guest driver of design record 0184 (sections 7.4 and 7.5), hosted by WINWDM.386, whose tables
+# give every name. A test image, never shipped.
+hal.dll!HalGetInterruptVector
+hal.dll!HalTranslateBusAddress
+hal.dll!KeQueryPerformanceCounter
+hal.dll!KfLowerIrql
+hal.dll!KfRaiseIrql
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExAllocatePoolWithTag
+ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!IoAllocateMdl
+ntoskrnl.exe!IoConnectInterrupt
+ntoskrnl.exe!IoDisconnectInterrupt
+ntoskrnl.exe!IoFreeMdl
+ntoskrnl.exe!KeCancelTimer
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeInitializeDpc
+ntoskrnl.exe!KeInitializeTimer
+ntoskrnl.exe!KeRestoreFloatingPointState
+ntoskrnl.exe!KeSaveFloatingPointState
+ntoskrnl.exe!KeSetTimerEx
+ntoskrnl.exe!KeSynchronizeExecution
+ntoskrnl.exe!KeTickCount
+ntoskrnl.exe!MmMapIoSpace
+ntoskrnl.exe!MmMapLockedPages
+ntoskrnl.exe!MmProbeAndLockPages
+ntoskrnl.exe!MmUnlockPages
+ntoskrnl.exe!MmUnmapIoSpace
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsTerminateSystemThread
+ntoskrnl.exe!READ_REGISTER_ULONG
+ntoskrnl.exe!RtlQueryRegistryValues
+ntoskrnl.exe!WRITE_REGISTER_ULONG
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!memset

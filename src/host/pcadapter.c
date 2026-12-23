@@ -47,16 +47,74 @@ static NTSTATUS complete(PIRP irp, NTSTATUS status, ULONG_PTR information)
     return status;
 }
 
+/* The system does not hold a removal back for a power request, nor for the
+ * others that may come at any time, so the adapter does (design record 0185,
+ * section 1.4): a request is passed to the device below, or worked on with
+ * the adapter's power object, only between enterLower and leaveLower, and
+ * the removal lets no more in and waits for those inside before it detaches.
+ * Each leaveLower is in a __finally: an exception that unwinds out of the
+ * driver below or of the power object gives the admission back too, or the
+ * removal would wait for ever. */
+static BOOLEAN enterLower(PC_DEVICE *dev)
+{
+    BOOLEAN admitted;
+    KIRQL old;
+    KeAcquireSpinLock(&dev->LowerLock, &old);
+    admitted = (BOOLEAN)!dev->LowerClosed;
+    if (admitted) ++dev->LowerCalls;
+    KeReleaseSpinLock(&dev->LowerLock, old);
+    return admitted;
+}
+
+static void leaveLower(PC_DEVICE *dev)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&dev->LowerLock, &old);
+    if (!--dev->LowerCalls && dev->LowerClosed) KeSetEvent(&dev->LowerIdle, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&dev->LowerLock, old);
+}
+
+static void closeLower(PC_DEVICE *dev)
+{
+    BOOLEAN wait;
+    KIRQL old;
+    KeAcquireSpinLock(&dev->LowerLock, &old);
+    dev->LowerClosed = TRUE;
+    wait = (BOOLEAN)(dev->LowerCalls != 0);
+    KeReleaseSpinLock(&dev->LowerLock, old);
+    if (wait) WhWaitForSingleObject(&dev->LowerIdle, Executive, KernelMode, FALSE, NULL);
+}
+
+/* The caller completes the IRP, refused or not. */
 static NTSTATUS forwardSync(PC_DEVICE *dev, PIRP irp)
 {
-    IoCopyCurrentIrpStackLocationToNext(irp);
-    return WhCallSync(dev->Next, irp);
+    NTSTATUS status;
+    if (!enterLower(dev)) return irp->IoStatus.Status = STATUS_DELETE_PENDING;
+    __try {
+        IoCopyCurrentIrpStackLocationToNext(irp);
+        status = WhCallSync(dev->Next, irp);
+    } __finally {
+        leaveLower(dev);
+    }
+    return status;
+}
+
+static NTSTATUS passDown(PC_DEVICE *dev, PIRP irp)
+{
+    IoSkipCurrentIrpStackLocation(irp);
+    return WhCallDriver(dev->Next, irp);
 }
 
 static NTSTATUS forward(PC_DEVICE *dev, PIRP irp)
 {
-    IoSkipCurrentIrpStackLocation(irp);
-    return WhCallDriver(dev->Next, irp);
+    NTSTATUS status;
+    if (!enterLower(dev)) return complete(irp, STATUS_DELETE_PENDING, 0);
+    __try {
+        status = passDown(dev, irp);
+    } __finally {
+        leaveLower(dev);
+    }
+    return status;
 }
 
 static void setPower(PC_DEVICE *dev, DEVICE_POWER_STATE state)
@@ -108,14 +166,24 @@ static NTSTATUS dispatchPnp(PC_DEVICE *dev, PIRP irp, PIO_STACK_LOCATION s)
 
 static NTSTATUS dispatchPower(PC_DEVICE *dev, PIRP irp, PIO_STACK_LOCATION s)
 {
-    if (s->MinorFunction == IRP_MN_SET_POWER && s->Parameters.Power.Type == DevicePowerState)
-        setPower(dev, s->Parameters.Power.State.DeviceState);
-    if (s->MinorFunction == IRP_MN_QUERY_POWER && dev->Power && s->Parameters.Power.Type == DevicePowerState) {
-        NTSTATUS status = dev->Power->lpVtbl->QueryPowerChangeState(dev->Power, s->Parameters.Power.State);
-        if (!NT_SUCCESS(status)) return complete(irp, status, 0);
+    NTSTATUS status = STATUS_SUCCESS;
+    BOOLEAN refused = FALSE;
+    if (!enterLower(dev)) return complete(irp, STATUS_DELETE_PENDING, 0);
+    __try {
+        if (s->MinorFunction == IRP_MN_SET_POWER && s->Parameters.Power.Type == DevicePowerState)
+            setPower(dev, s->Parameters.Power.State.DeviceState);
+        if (s->MinorFunction == IRP_MN_QUERY_POWER && dev->Power && s->Parameters.Power.Type == DevicePowerState) {
+            status = dev->Power->lpVtbl->QueryPowerChangeState(dev->Power, s->Parameters.Power.State);
+            refused = (BOOLEAN)!NT_SUCCESS(status);
+        }
+        if (!refused) {
+            irp->IoStatus.Status = STATUS_SUCCESS;
+            status = passDown(dev, irp);
+        }
+    } __finally {
+        leaveLower(dev);
     }
-    irp->IoStatus.Status = STATUS_SUCCESS;
-    return forward(dev, irp);
+    return refused ? complete(irp, status, 0) : status;
 }
 
 static BOOLEAN sameName(PCWSTR a, PCWSTR b, ULONG chars)
@@ -144,6 +212,7 @@ static NTSTATUS dispatchCreate(PC_DEVICE *dev, PIRP irp, PIO_STACK_LOCATION s)
             if (PcIsAllocatorCreate(file)) return PcAllocatorCreate((PC_PIN *)filter, file);
             return STATUS_OBJECT_NAME_NOT_FOUND;
         }
+        if (filter->Type == PC_OBJ_MIXCLIENT) return STATUS_OBJECT_NAME_NOT_FOUND;
         if (filter->Type != PC_OBJ_FILTER) return STATUS_INVALID_DEVICE_REQUEST;
         return PcPinCreate(filter, irp, file);
     }
@@ -248,7 +317,8 @@ static NTSTATUS removeAdapter(PC_DEVICE *dev, PIRP irp)
 {
     NTSTATUS status;
     setTimeoutActive(dev, FALSE, TRUE);
-    status = forward(dev, irp);
+    closeLower(dev);
+    status = passDown(dev, irp);
     IoDetachDevice(dev->Next);
     /* The lower remove dispatch can register another timeout while the
      * adapter still exists. Retire those records before teardown ends. */
@@ -298,6 +368,8 @@ PC_EXPORT NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJ
     KeInitializeEvent(&dev->FilesLock, SynchronizationEvent, TRUE);
     InitializeListHead(&dev->Pins);
 #endif
+    KeInitializeSpinLock(&dev->LowerLock);
+    KeInitializeEvent(&dev->LowerIdle, NotificationEvent, FALSE);
     KeInitializeSpinLock(&dev->TimerLock);
     InitializeListHead(&dev->Timers);
     KeInitializeTimer(&dev->IoTimer);

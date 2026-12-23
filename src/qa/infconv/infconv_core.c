@@ -154,6 +154,18 @@ struct Section {
     int used, kind, fallback_probe, model_declared, has_models;
     /* W9 on 9x: the image named by the loader section. */
     const char *w9_image;
+    /* W9b on Windows 95 (record 0178): an install section on the hosted
+     * audio route; for an AddReg section, how many entries of install
+     * sections on that route name it, and whether a WinMM driver other
+     * than WDMAUD.DRV is registered beside it. */
+    int media95, media95_users, media95_native, shared95_noted;
+    /* A service of the section gave its image (W9, W16). */
+    int serviced;
+    /* How many AddReg, DelReg and BitReg entries of the whole INF name it. */
+    int reg95_refs;
+    /* The AlsoInstall walk's visit mark and work list. */
+    unsigned also95_mark;
+    Section *also95_next;
     /* S5: reached as a models section, as an install section. */
     int models_role, install_role;
     /* S9: /devices has listed this models section (two [Manufacturer]
@@ -165,11 +177,28 @@ struct Section {
     int rewritten, redo;
 };
 
+/* A driver W16's steps have named: its file in the package, the name it gets
+ * and its service's. */
+typedef struct Hosted {
+    const char *origin, *name, *service;
+    struct Hosted *next;
+} Hosted;
+
 typedef struct {
     Run *run;
     Arena mem;
     Map sections, ids, requested, model_outputs;
     Section *first, **last, *queue, **tail;
+    /* The pass number of the last AlsoInstall walk (W9b). */
+    unsigned also95_pass;
+    /* W9b: the registry sections' reg95_refs are counted. */
+    int reg95_counted;
+    /* source_file looks without reporting: the copy list reports. */
+    int source_test;
+    /* W16: the image the INF's first step hosts. */
+    Hosted *hosted;
+    /* The last source_path was a cabinet's member. */
+    int source_cabinet;
     /* ascii_form and change measure without reporting (ascii_name). */
     int quiet;
     /* W19: every name the INF has or names, as written and as SETUPX reads
@@ -1855,7 +1884,7 @@ static int source_file(Inf *in, const char *name, File **selected)
         diskpath = value(in, field(disk, 3));
     rel = media_path(in, diskpath, subdir, name);
     if (!rel) {
-        if (!in->probe)
+        if (!in->probe && !in->source_test)
             note(in->run, 1, "P3 refused source path: ", name);
         return 0;
     }
@@ -1874,12 +1903,14 @@ static int source_file(Inf *in, const char *name, File **selected)
         return result;
     }
     if (result < 0) {
-        note(in->run, 1, "P3 refused tag path: ", tagpath);
+        if (!in->source_test)
+            note(in->run, 1, "P3 refused tag path: ", tagpath);
     } else if (result > 0) {
-        note(in->run, 1, "P3 cabinet images not checked: ", tagpath);
+        if (!in->source_test)
+            note(in->run, 1, "P3 cabinet images not checked: ", tagpath);
         return 1;
     }
-    media = copy_file(in, rel, 1, 0);
+    media = copy_file(in, rel, 1, in->source_test);
     if (media)
         put(&in->mem, &in->requested, name, media);
     if (selected)
@@ -2509,10 +2540,110 @@ static int w9_loader(Inf *in, Section *s, const char *reg_name, Buffer *out)
     return ok;
 }
 
+/* PATH as a command line takes it: quoted when it holds anything but
+ * letters, digits and the signs that mean nothing to the command
+ * processor. */
+static const char *quoted_path(Inf *in, const char *path)
+{
+    const char *p;
+    for (p = path; p && *p; ++p)
+        if (!(*p >= '0' && *p <= '9') && !(lower((unsigned char)*p) >= 'a' && lower((unsigned char)*p) <= 'z') &&
+            !strchr("._-\\:~$", *p))
+            return join(&in->mem, "\"", path, "\"");
+    return path;
+}
+
+/* W16: the step that hosts IMAGE as SERVICE on NT 3.1 to 4.0; ORIGIN is the
+ * package's file it comes from. */
+static void one_driver(Inf *in, const char *service, const char *origin, const char *image)
+{
+    Run *r = in->run;
+    Hosted *h;
+    int more = in->hosted != NULL, taken = 0;
+    for (h = in->hosted; h; h = h->next) {
+        if (equal(h->name, basename_of(image)) && !equal(h->origin, origin))
+            taken = 1;
+        else if (equal(h->name, basename_of(image)) && equal(h->service, service))
+            more = 0;
+    }
+    /* HOSTCTL registers one image, under one name, for every hardware ID of
+     * its INF. */
+    if (more)
+        note(r, 1, "W16 this INF names more than one driver; convert each device alone (/device), "
+             "since HOSTCTL gives a driver every hardware ID of its INF: ", basename_of(origin));
+    /* Nor can one system hold two drivers of one name. */
+    if (taken)
+        note(r, 1, "W16 two files of this package are drivers of one name; Windows NT can host only one of them: ",
+             basename_of(origin));
+    h = allocate(&in->mem, sizeof(*h));
+    if (!h)
+        return;
+    h->origin = origin;
+    h->name = basename_of(image);
+    h->service = service;
+    h->next = in->hosted;
+    in->hosted = h;
+}
+
+static void hosted_step(Inf *in, const char *service, const char *origin, const char *image)
+{
+    Run *r = in->run;
+    const char *command = join(&in->mem, "HOSTCTL install", " ", quoted_path(in, service));
+    one_driver(in, service, origin, image);
+    image = quoted_path(in, image);
+    if (command)
+        command = join(&in->mem, command, " ", image);
+    if (command)
+        command = join(&in->mem, command, " /inf ", quoted_path(in, in->inf));
+    /* Every install section of one INF names the same service and image:
+     * the steps are given once per INF, not once per section. */
+    if (command && r->report.s && r->report.n && strstr(r->report.s, command))
+        return;
+    note(r, 0, "W16 ", command);
+    if (command && (strchr(command, '%') || strchr(origin, '%')))
+        note(r, 1, "W16 the command processor changes a name with a percent sign; "
+             "rename the file, and the INF's lines that name it, first: ", command + 16);
+}
+
+/* The step for the image (a leaf name) the package holds as SOURCE. HOSTCTL
+ * copies the file it is given under that file's own name: one the package
+ * holds compressed (NAME.SY_) or under another name is first put beside the
+ * INF as the copy list would name it, or in a folder of its own where the
+ * package has another file of that name. */
+static void hosted_file_step(Inf *in, const char *service, const char *source, const char *image)
+{
+    const char *given = source;
+    const unsigned char *data;
+    size_t size;
+    char folder[24] = "HOSTED";
+    unsigned n = 0;
+    if (in->source_cabinet)
+        note(in->run, 1, "W16 the driver is in a cabinet; extract it into the converted folder first: ", source);
+    if (!equal(basename_of(source), image)) {
+        given = image;
+        if (read_inside(in->run, &in->mem, image, &data, &size) == 1) {
+            in->run->io->release(in->run->io->context, data);
+            /* Neither a file nor a folder with that file in it. */
+            while (read_inside(in->run, &in->mem, folder, &data, &size) == 1 ||
+                   read_inside(in->run, &in->mem, join(&in->mem, folder, "/", image), &data, &size) == 1) {
+                in->run->io->release(in->run->io->context, data);
+                sprintf(folder, "HOSTED%u", ++n);
+            }
+            given = join(&in->mem, folder, "\\", image);
+            note(in->run, 0, "W16 MD ", slice(&in->mem, folder, strlen(folder)));
+        }
+        note(in->run, 0, "W16 ", join(&in->mem, ends(source, "_") ? "EXPAND " : "COPY ", quoted_path(in, source),
+                                         join(&in->mem, " ", "", quoted_path(in, given))));
+    }
+    hosted_step(in, service, source, given);
+}
+
+static const char *package_source(Inf *in, Section *s, const char *file);
+
 static void service_info(Inf *in, Section *s, Section *services)
 {
     Line *l, *b, *binary = NULL;
-    const char *service, *image, *command;
+    const char *service, *image, *source;
     int primary = 0, is_primary;
     Section *install;
     Run *r = in->run;
@@ -2539,20 +2670,16 @@ static void service_info(Inf *in, Section *s, Section *services)
     image = basename_of(value(in, field(binary, 0)));
     if (!*image)
         return;
-    if (!InfConvTargets[r->os].nt) {
+    s->serviced = 1;
+    if (!InfConvTargets[r->os].nt)
         /* W23: the image as the converted copy list names it. */
         s->w9_image = short83(r, image);
-    } else if (r->os <= NT4) {
-        command = join(&in->mem, "HOSTCTL install", " ", service);
-        if (command)
-            command = join(&in->mem, command, " ", image);
-        if (command)
-            command = join(&in->mem, command, " /inf ", in->inf);
-        /* Every install section of one INF names the same service and image:
-         * the steps are given once per INF, not once per section. */
-        if (command && r->report.s && r->report.n && strstr(r->report.s, command))
-            return;
-        note(r, 0, "W16 ", command);
+    else if (r->os <= NT4) {
+        source = package_source(in, s, value(in, field(binary, 0)));
+        if (source)
+            hosted_file_step(in, service, source, image);
+        else
+            hosted_step(in, service, image, image);
     }
 }
 
@@ -2565,6 +2692,518 @@ static int sibling_drop(Run *r, size_t index)
     if (r->os < VISTA && index == 4)
         return 14;
     return 0;
+}
+
+static const char *first_image(Inf *in, const char *data);
+static int wdmaud_key(const char *subkey);
+
+/* Whether a DevLoader value names only Windows 98's own loaders: *ntkern
+ * and MMDEVLDR, alone or in a list. */
+static int loader_98(Inf *in, const char *loader)
+{
+    char *list = slice(&in->mem, loader, strlen(loader)), *item, *comma;
+    if (!list) {
+        in->mem.failed = 1;
+        return 0;
+    }
+    for (item = list; item; item = comma) {
+        comma = strchr(item, ',');
+        if (comma)
+            *comma++ = 0;
+        item = trim(item);
+        if (!equal(item, "*ntkern") && !equal(item, "mmdevldr.vxd"))
+            return 0;
+    }
+    return 1;
+}
+
+/* An AlsoInstall entry's section when it is one of this INF's: a bare
+ * name, or one qualified with this INF's own file name; NULL otherwise. */
+static const char *also_install_local(Inf *in, const char *entry)
+{
+    char *name = slice(&in->mem, entry, strlen(entry)), *paren, *close;
+    if (!name) {
+        in->mem.failed = 1;
+        return NULL;
+    }
+    paren = strchr(name, '(');
+    if (paren) {
+        close = strchr(paren, ')');
+        if (close)
+            *close = 0;
+        if (!equal(trim(paren + 1), in->inf))
+            return NULL;
+        *paren = 0;
+    }
+    name = trim(name);
+    return *name ? name : NULL;
+}
+
+/* An AddReg row's flags, decimal or 0x hexadecimal: 0 when the field is not
+ * one number of at most 32 bits, whatever the host's integer width. */
+static int addreg_flags(Inf *in, Line *l, unsigned long *flags)
+{
+    const char *p = value(in, field(l, 3));
+    unsigned base = 10, digit;
+    unsigned long n = 0;
+    *flags = 0;
+    if (!*p)
+        return 1;
+    if (starts(p, "0x")) {
+        base = 16;
+        p += 2;
+        if (!*p)
+            return 0;
+    }
+    for (; *p; ++p) {
+        int c = lower((unsigned char)*p);
+        if (c >= '0' && c <= '9')
+            digit = (unsigned)(c - '0');
+        else if (base == 16 && c >= 'a' && c <= 'f')
+            digit = (unsigned)(c - 'a' + 10);
+        else
+            return 0;
+        if (n > (0xffffffffUL - digit) / base)
+            return 0;
+        n = n * base + digit;
+    }
+    *flags = n;
+    return 1;
+}
+
+/* REG_SZ, or REG_EXPAND_SZ with 0x00020000. */
+static int string_flags(unsigned long flags)
+{
+    return (flags & 0xffff0001UL) == 0 || (flags & 0xffff0001UL) == 0x00020000UL;
+}
+
+/* W9b: the HKR values one AddReg section leaves on the device's software
+ * key, in order: the last write standing, a no-clobber write only where none
+ * stands, an overwrite-only write only where one stands, a deletion clearing
+ * it, and a key-only row writing none (FLG_ADDREG_NOCLOBBER 2,
+ * FLG_ADDREG_DELVAL 4, FLG_ADDREG_KEYONLY 10h, FLG_ADDREG_OVERWRITEONLY 20h,
+ * FLG_ADDREG_KEYONLY_COMMON 2000h, as SETUPAPI.H spells them); and whether it
+ * registers a WinMM driver other than WDMAUD.DRV. */
+static int scan_addreg_95(Inf *in, Section *reg, const char **data, const char **loader, int *native)
+{
+    Line *l;
+    const char *subkey, *name, *written, **slot;
+    unsigned long flags;
+    int valid;
+    for (l = reg ? reg->first : NULL; l; l = l->next) {
+        if (!split(in, l))
+            return 0;
+        if (l->count < 3 || !equal(value(in, field(l, 0)), "HKR"))
+            continue;
+        subkey = value(in, field(l, 1));
+        name = value(in, field(l, 2));
+        if (starts(subkey, "Drivers\\") && strchr(subkey + 8, '\\') && !wdmaud_key(subkey))
+            *native = 1;
+        if (*subkey || (!equal(name, "DevLoader") && !equal(name, "NTMPDriver")))
+            continue;
+        /* A flags field that is no number names no image. */
+        valid = addreg_flags(in, l, &flags);
+        if (flags & (0x10 | 0x2000))
+            continue;
+        slot = equal(name, "DevLoader") ? loader : data;
+        /* Only string data names a loader or an image; other data writes
+         * an empty one. */
+        written = valid && l->count >= 5 && string_flags(flags) ? value(in, field(l, 4)) : "";
+        if (flags & 4)
+            *slot = NULL;
+        else if ((flags & 0x20) ? *slot != NULL : (!(flags & 2) || !*slot))
+            *slot = written;
+    }
+    return 1;
+}
+
+/* W9b: the install sections this INF reaches from S through AlsoInstall,
+ * each once however long the chain or whatever its cycles (a work list).
+ * Their AddReg sections count as written off the route, so none of them
+ * is rewritten; the values they leave, in the order reached, are returned
+ * for a section whose own AddReg set names no image. */
+static int also_install_walk_95(Inf *in, Section *s, const char **data, const char **loader)
+{
+    Section *work = s, *next, *also, *reg;
+    Line *a, *b;
+    const char *name;
+    size_t i, j;
+    int native = 0;
+    unsigned mark = ++in->also95_pass;
+    if (!s)
+        return 1;
+    s->also95_mark = mark;
+    s->also95_next = NULL;
+    while (work) {
+        next = work->also95_next;
+        for (a = work->first; a; a = a->next) {
+            if (!split(in, a))
+                return 0;
+            if (!equal(a->key, "AlsoInstall"))
+                continue;
+            for (i = 0; i < a->count; ++i) {
+                name = also_install_local(in, value(in, field(a, i)));
+                also = name ? section(in, name) : NULL;
+                if (!also || also->also95_mark == mark)
+                    continue;
+                also->also95_mark = mark;
+                for (b = also->first; b; b = b->next) {
+                    if (!split(in, b))
+                        return 0;
+                    if (!equal(b->key, "AddReg"))
+                        continue;
+                    for (j = 0; j < b->count; ++j) {
+                        reg = section(in, value(in, field(b, j)));
+                        if (!reg)
+                            continue;
+                        if (!scan_addreg_95(in, reg, data, loader, &native))
+                            return 0;
+                    }
+                }
+                also->also95_next = next;
+                next = also;
+            }
+        }
+        work = next;
+    }
+    return 1;
+}
+
+/* W9b on Windows 95: an install section written for 98's WDM audio route
+ * names its image with NTMPDriver and takes DevLoader (*ntkern and
+ * MMDEVLDR) from the shared registration of wdmaudio.inf, or names a 98
+ * loader itself. Windows 95 has no wdmaudio.inf and no NTKERN; the section
+ * gets W9a's loader section, DevLoader *WDMKIT and the image NTMPDriver
+ * names first, which takes precedence over a .Services image for 9x. A
+ * section that already names *WDMKIT, or another vendor's loader, is left
+ * as written (record 0178). */
+static Line *folder_line(Inf *e, const char *list);
+
+/* 1 when a [DestinationDirs] value names a folder WINWDM.386 looks in for
+ * an image (vxd_pnp.c loadImage: SYSTEM32\DRIVERS, then SYSTEM): 10 with
+ * system32\drivers or system, 11, or 12 and 13 with no subdirectory, which
+ * W5 and W6 make system32\drivers. */
+static const char *plain_folder(Inf *in, const char *folder);
+
+static int image_folder_95(Inf *in, Line *d)
+{
+    const char *sub;
+    unsigned long id;
+    char *end;
+    if (!d)
+        return 0;
+    id = strtoul(value(in, field(d, 0)), &end, 10);
+    if (*end)
+        return 0;
+    sub = d->count > 1 ? plain_folder(in, value(in, field(d, 1))) : "";
+    /* 12 and 13 only as directory_line rewrites them, by their exact text:
+     * another spelling of 12 is left as written, SYSTEM\\IOSUBSYS on 95. */
+    if (!*sub)
+        return id == 11 || equal(value(in, field(d, 0)), "12") || equal(value(in, field(d, 0)), "13");
+    return id == 10 && (equal(sub, "system32\\drivers") || equal(sub, "system"));
+}
+
+/* Where the package holds the file a copy list names as its source: its
+ * path in the converted folder, or NAME when a cabinet keeps it, which the
+ * converter does not open; NULL when it is missing. */
+static const char *source_path(Inf *in, const char *name)
+{
+    File *media = NULL;
+    char *path, *p;
+    int found;
+    in->source_test = 1;
+    found = source_file(in, name, &media);
+    in->source_test = 0;
+    in->source_cabinet = found && !media;
+    if (!found || !media)
+        return found ? name : NULL;
+    path = slice(&in->mem, media->path, strlen(media->path));
+    if (!path) {
+        in->mem.failed = 1;
+        return NULL;
+    }
+    for (p = path; *p; ++p)
+        if (*p == '/')
+            *p = '\\';
+    return path;
+}
+
+static int group_names_file(Inf *in, Line *first);
+static int wdf_coinstaller(const char *s);
+
+/* copyfiles_line leaves the whole line out: it names nothing but the
+ * framework's co-installer. */
+static int copy_line_dropped(Inf *in, Line *l)
+{
+    const char *item;
+    size_t i;
+    for (i = 0; i < l->count; ++i) {
+        item = copy_item(in, l->fields[i]);
+        if (*item != '@' || !wdf_coinstaller(item + 1))
+            return 0;
+    }
+    return l->count != 0;
+}
+
+/* A folder without "." steps and doubled or trailing backslashes. */
+static const char *plain_folder(Inf *in, const char *folder)
+{
+    char *out = slice(&in->mem, folder, strlen(folder)), *p = out;
+    if (!out) {
+        in->mem.failed = 1;
+        return folder;
+    }
+    while (*folder == '\\' || (*folder == '.' && (!folder[1] || folder[1] == '\\')))
+        ++folder;
+    for (; *folder; ++folder) {
+        if (*folder == '\\' && (!folder[1] || folder[1] == '\\'))
+            continue;
+        if (*folder == '\\' && folder[1] == '.' && (!folder[2] || folder[2] == '\\')) {
+            ++folder;
+            continue;
+        }
+        *p++ = *folder;
+    }
+    *p = 0;
+    return out;
+}
+
+/* A folder on NT as "%number%\\sub", its one spelling for the system's own
+ * folder and the drivers' below it. */
+static const char *nt_folder(Inf *in, const char *folder)
+{
+    const char *sub;
+    folder = plain_folder(in, folder);
+    sub = starts(folder, "%10%\\system32");
+    if (sub && (!*sub || *sub == '\\'))
+        folder = join(&in->mem, "%11%", "", sub);
+    sub = starts(folder, "%11%\\drivers");
+    if (sub && (!*sub || *sub == '\\'))
+        folder = join(&in->mem, "%12%", "", sub);
+    return folder;
+}
+
+/* Whether a DestinationDirs line names the folder WHERE: LOADER_95 for one
+ * WINWDM.386 looks in, NULL for any, else as nt_folder gives it. */
+static const char LOADER_95[] = "95";
+
+static int copied_to(Inf *in, Line *d, const char *where)
+{
+    const char *sub;
+    char number[16];
+    if (!where)
+        return 1;
+    if (where == LOADER_95)
+        return image_folder_95(in, d);
+    if (!d)
+        return 0;
+    sub = d->count > 1 ? value(in, field(d, 1)) : "";
+    sprintf(number, "%%%lu%%", strtoul(value(in, field(d, 0)), NULL, 10) & 0xffffffffUL);
+    return equal(nt_folder(in, *sub ? join(&in->mem, number, "\\", sub) : number), where);
+}
+
+/* The path of the source file the install section's own CopyFiles copy the
+ * image (a leaf name) from, by its name or its 8.3 form, in the package;
+ * NULL when there is none. Only a copy into WHERE counts (copied_to).
+ * LOADER_95: Windows 95 reads no AlsoInstall, so a copy only there is never
+ * made, nor one on a later CopyFiles line that merge_items leaves apart. */
+static const char *copied_from(Inf *in, Section *s, const char *image, const char *where)
+{
+    int apart = -1;
+    Line *l, *f;
+    Section *list;
+    const char *item, *name, *source, *path;
+    size_t i;
+    for (l = s->first; l; l = l->next) {
+        if (!split(in, l))
+            return NULL;
+        if (!equal(l->key, "CopyFiles"))
+            continue;
+        if (apart < 0)
+            apart = group_names_file(in, l);
+        for (i = 0; i < l->count; ++i) {
+            item = copy_item(in, l->fields[i]);
+            if (*item == '@') {
+                if ((equal(item + 1, image) || equal(short83(in->run, item + 1), image)) &&
+                    copied_to(in, folder_line(in, "DefaultDestDir"), where) &&
+                    (path = source_path(in, item + 1)) != NULL)
+                    return path;
+                continue;
+            }
+            list = section(in, item);
+            if (!copied_to(in, folder_line(in, item) ? folder_line(in, item) :
+                           folder_line(in, "DefaultDestDir"), where))
+                continue;
+            for (f = list ? list->first : NULL; f; f = f->next) {
+                if (!split(in, f))
+                    return NULL;
+                name = value(in, field(f, 0));
+                source = value(in, field(f, 1));
+                if (!*source)
+                    source = name;
+                if ((equal(name, image) || equal(short83(in->run, name), image)) &&
+                    (path = source_path(in, source)) != NULL)
+                    return path;
+            }
+        }
+        if (where == LOADER_95 && apart && !copy_line_dropped(in, l))
+            return NULL;
+    }
+    return NULL;
+}
+
+/* The same for an NT target, where a section AlsoInstall names may do the
+ * copying: only those this section reaches count, as another device's section
+ * may copy another file under the same name. FILE is the image with the
+ * folder it runs from, or alone for the drivers' folder: a copy into that
+ * folder comes before one of the same name elsewhere. */
+static const char *package_source(Inf *in, Section *s, const char *file)
+{
+    const char *data = NULL, *loader = NULL, *source = NULL, *image = basename_of(file), *where = "%12%";
+    Section *t;
+    int any;
+    if (image - file > 1)
+        where = nt_folder(in, slice(&in->mem, file, (size_t)(image - file - 1)));
+    in->source_cabinet = 0;
+    if (!also_install_walk_95(in, s, &data, &loader))
+        return NULL;
+    for (any = 0; !source && any < 2; ++any, where = NULL) {
+        source = copied_from(in, s, image, where);
+        for (t = in->first; t && !source; t = t->next)
+            if (t->also95_mark == in->also95_pass)
+                source = copied_from(in, t, image, where);
+    }
+    return source;
+}
+
+/* W16 on NT 3.1 to 4.0 for an INF that has no service: the image its AddReg
+ * set names in NTMPDriver, as a 98 INF does, hosted under the image's own
+ * name from the file its copy list takes it from. */
+static void hosted_image_nt(Inf *in, Section *s)
+{
+    Line *a;
+    size_t i;
+    const char *data = NULL, *loader = NULL, *image, *dot, *source, *name;
+    int native = 0;
+    if (!InfConvTargets[in->run->os].nt || in->run->os > NT4 || s->serviced)
+        return;
+    for (a = s->first; a; a = a->next) {
+        if (!split(in, a))
+            return;
+        if (!equal(a->key, "AddReg"))
+            continue;
+        for (i = 0; i < a->count; ++i)
+            if (!scan_addreg_95(in, section(in, value(in, field(a, i))), &data, &loader, &native))
+                return;
+    }
+    if (!data || !*data)
+        return;
+    image = first_image(in, data);
+    image = basename_of(image ? image : data);
+    source = package_source(in, s, image);
+    dot = strrchr(image, '.');
+    if (!dot || dot == image)
+        return;
+    name = slice(&in->mem, image, (size_t)(dot - image));
+    if (!source) {
+        note(in->run, 1, "W16 the install section copies no file of this package as its driver; "
+             "no HOSTCTL step is given: ", image);
+        one_driver(in, name, image, image);
+        return;
+    }
+    hosted_file_step(in, name, source, image);
+}
+
+/* A .Services image beside an NTMPDriver that cannot be used keeps its
+ * registration only when the section itself copies it: the copy may be in
+ * the sections AlsoInstall names, which Windows 95 does not read. */
+static void keep_service_95(Inf *in, Section *s)
+{
+    if (s->w9_image && !copied_from(in, s, s->w9_image, LOADER_95))
+        s->w9_image = NULL;
+}
+
+static void media_loader_95(Inf *in, Section *s)
+{
+    Line *a;
+    Section *reg;
+    size_t i;
+    const char *data = NULL, *loader = NULL, *also_data = NULL, *also_loader = NULL, *image;
+    int native = 0, route;
+    if (in->run->os != W95)
+        return;
+    for (a = s->first; a; a = a->next) {
+        if (!split(in, a))
+            return;
+        if (!equal(a->key, "AddReg"))
+            continue;
+        for (i = 0; i < a->count; ++i)
+            if (!scan_addreg_95(in, section(in, value(in, field(a, i))), &data, &loader, &native))
+                return;
+    }
+    /* What AlsoInstall reaches applies where the section's own set names
+     * nothing (the 9x setup engine reads AlsoInstall only on 98 and Me). */
+    if (!also_install_walk_95(in, s, &also_data, &also_loader))
+        return;
+    /* An image named only there is not registered for 95, whose setup
+     * engine does not read AlsoInstall: the files it needs are copied by
+     * those sections too. The section is left as written. */
+    if ((!data || !*data) && also_data && *also_data) {
+        note(in->run, 1, "W9b NTMPDriver only through AlsoInstall, which Windows 95 does not read; "
+             "the section is left as written: ", s->name);
+        keep_service_95(in, s);
+    }
+    /* Only the section's own loader counts: AlsoInstall is not read on 95.
+     * Data that is no string, or an empty one, names no loader. */
+    (void)also_loader;
+    if (loader && !*loader)
+        loader = NULL;
+    /* No loader, or 98's own (*ntkern, MMDEVLDR): another vendor's loader
+     * is the INF's choice and stays. */
+    route = data && *data && (!loader || loader_98(in, loader));
+    if (route) {
+        image = first_image(in, data);
+        image = short83(in->run, image ? image : data);
+        if (!image || !copied_from(in, s, image, LOADER_95)) {
+            note(in->run, 1, "W9b the image NTMPDriver names is not copied from the package by the install section "
+                 "itself, which Windows 95 needs; the section is left as written: ", s->name);
+            route = 0;
+            keep_service_95(in, s);
+        }
+    }
+    if (loader && !route && !loader_98(in, loader) && !equal(loader, "*WDMKIT")) {
+        /* Another vendor's loader stays, and a .Services image gets no
+         * second registration over it. */
+        note(in->run, 1, "W9b another loader kept as written: ", loader);
+        s->w9_image = NULL;
+    }
+    if (data && *data && equal(loader, "*WDMKIT") && s->w9_image) {
+        /* The INF's own *WDMKIT registration stands; a .Services image
+         * gets no second one. */
+        note(in->run, 0, "W9b the INF's own *WDMKIT registration kept: ", s->name);
+        s->w9_image = NULL;
+    }
+    for (a = s->first; a; a = a->next) {
+        if (!equal(a->key, "AddReg"))
+            continue;
+        for (i = 0; i < a->count; ++i) {
+            reg = section(in, value(in, field(a, i)));
+            if (!reg)
+                continue;
+            if (route) {
+                ++reg->media95_users;
+                reg->media95_native |= native;
+            }
+        }
+    }
+    if (!route)
+        return;
+    s->media95 = 1;
+    image = first_image(in, data);
+    image = short83(in->run, image ? image : data);
+    if (s->w9_image && !equal(s->w9_image, image))
+        note(in->run, 1, "W9b NTMPDriver's image used, not the service's: ", image);
+    s->w9_image = image;
 }
 
 static void install_closure(Inf *in, Section *s, const char *base)
@@ -2630,6 +3269,8 @@ static void install_closure(Inf *in, Section *s, const char *base)
         extra->install_suffix = siblings[i];
         enqueue(in, extra, OTHER);
     }
+    media_loader_95(in, s);
+    hosted_image_nt(in, s);
 }
 
 /* S9: 1 when no device is chosen or the model line carries a chosen ID
@@ -2950,6 +3591,157 @@ static const char *directory_line(Inf *in, Section *s, Line *l)
     return result;
 }
 
+/* W9b on Windows 95: 98's WDM audio registrations of the sound device's
+ * own key. Windows 95 has no WDMAUD.DRV; WINWDM.386 publishes the hosted
+ * audio as a MEDIA child of its own that names WDMWAV16.DRV, which
+ * Windows 95's MMDEVLDR loads (record 0049), so the device's key keeps no
+ * WDMAUD.DRV registration (record 0178). */
+static int wdmaud_key(const char *subkey)
+{
+    return starts(subkey, "Drivers\\") && ends(subkey, "\\wdmaud.drv");
+}
+
+/* The first image of an NTMPDriver list, which names the function driver
+ * first and filters after it; NULL when the list has one name. */
+static const char *first_image(Inf *in, const char *data)
+{
+    const char *comma = strchr(data, ',');
+    char *name;
+    if (!comma)
+        return NULL;
+    name = slice(&in->mem, data, (size_t)(comma - data));
+    if (!name) {
+        in->mem.failed = 1;
+        return NULL;
+    }
+    name = trim(name);
+    return *name ? name : NULL;
+}
+
+/* Only an AddReg section that install sections on the hosted audio route
+ * name, and no other install section, is rewritten; a section shared with
+ * one off the route is written as it stands and reported. */
+/* 1 when a section's name carries an NT decoration (.NT, .NTx86,
+ * .NTia64, .NTamd64, .NTarm, .NTarm64) after its first component: the
+ * setup engine of Windows 95 does not install such a section in place of
+ * the undecorated one. */
+static int nt_decorated(const char *name)
+{
+    static const char *const arch[] = { "", "x86", "ia64", "amd64", "arm", "arm64" };
+    const char *dot, *rest;
+    size_t i;
+    for (dot = strchr(name, '.'); dot; dot = strchr(dot + 1, '.')) {
+        rest = starts(dot + 1, "nt");
+        if (!rest)
+            continue;
+        for (i = 0; i < sizeof(arch) / sizeof(arch[0]); ++i) {
+            const char *end = *arch[i] ? starts(rest, arch[i]) : rest;
+            if (end && (!*end || *end == '.'))
+                return 1;
+        }
+    }
+    return 0;
+}
+
+/* Counts, once, every AddReg, DelReg and BitReg entry of the INF that
+ * names each section, so that a section named by anything other than the
+ * hosted audio route's install sections is seen as shared. Sections with
+ * an NT decoration are not read on Windows 95 and are not counted, unless
+ * one is itself on the route. */
+static void count_reg_refs_95(Inf *in)
+{
+    Section *t, *reg;
+    Line *l;
+    size_t i;
+    if (in->reg95_counted)
+        return;
+    in->reg95_counted = 1;
+    for (t = in->first; t; t = t->next) {
+        if (nt_decorated(t->name) && !t->used)
+            continue;
+        for (l = t->first; l; l = l->next) {
+            if (!split(in, l)) {
+                in->mem.failed = 1;
+                return;
+            }
+            if (!equal(l->key, "AddReg") && !equal(l->key, "DelReg") && !equal(l->key, "BitReg"))
+                continue;
+            for (i = 0; i < l->count; ++i) {
+                reg = section(in, value(in, field(l, i)));
+                if (reg)
+                    ++reg->reg95_refs;
+            }
+        }
+    }
+}
+
+static const char *media_registry_95(Inf *in, Section *s, Line *l, int *done)
+{
+    const char *subkey = value(in, field(l, 1));
+    const char *name = value(in, field(l, 2));
+    const char *image, *result, *data;
+    unsigned long type;
+    const char *winmm = "no WDMAUD.DRV on Windows 95; WINWDM.386's MEDIA child names WDMWAV16.DRV";
+    *done = 0;
+    if (!s->media95_users)
+        return l->raw;
+    count_reg_refs_95(in);
+    if (s->reg95_refs > s->media95_users) {
+        if (!s->shared95_noted) {
+            s->shared95_noted = 1;
+            note(in->run, 1, "W9b AddReg shared with an install section off the hosted audio route, "
+                 "written as it stands: ", s->name);
+        }
+        return l->raw;
+    }
+    *done = 1;
+    if (!*subkey && equal(name, "AssociatedFilters")) {
+        change(in, "W9b", s, l->raw, NULL, "98's WDM audio filters; not on Windows 95");
+        return NULL;
+    }
+    if (!*subkey && equal(name, "DevLoader")) {
+        change(in, "W9b", s, l->raw, NULL, "a 98 loader; the loader section names *WDMKIT");
+        return NULL;
+    }
+    if (wdmaud_key(subkey)) {
+        change(in, "W9b", s, l->raw, NULL, winmm);
+        return NULL;
+    }
+    if (equal(subkey, "Drivers") && equal(name, "SubClasses")) {
+        if (!s->media95_native) {
+            change(in, "W9b", s, l->raw, NULL, winmm);
+            return NULL;
+        }
+        note(in->run, 1, "W9b SubClasses kept for another WinMM driver: ", l->raw);
+        *done = 0;
+        return l->raw;
+    }
+    if (!*subkey && equal(name, "NTMPDriver") && l->count >= 5 && addreg_flags(in, l, &type) && string_flags(type)) {
+        data = value(in, field(l, 4));
+        image = first_image(in, data);
+        image = short83(in->run, image ? image : data);
+        if (image && !equal(image, data)) {
+            if (l->count == 5 && (type & 0xffff0001UL) == 0x00020000UL) {
+                /* W10's plain string, which this rewrite would otherwise skip. */
+                char flag_text[12];
+                const char *fields[5];
+                size_t k;
+                sprintf(flag_text, "0x%08lX", type & 0xffffUL);
+                for (k = 0; k < 3; ++k)
+                    fields[k] = l->fields[k];
+                fields[3] = flag_text;
+                fields[4] = inf_literal(in, image);
+                result = with_fields(in, l->key, fields, COUNT(fields));
+            } else
+                result = field_replace(in, l, 4, inf_literal(in, image));
+            change(in, "W9b", s, l->raw, result, "WINWDM.386 loads the one image named");
+            return result;
+        }
+    }
+    *done = 0;
+    return l->raw;
+}
+
 static const char *registry_line(Inf *in, Section *s, Line *l)
 {
     const char *flags = value(in, field(l, 3));
@@ -2978,6 +3770,12 @@ static const char *registry_line(Inf *in, Section *s, Line *l)
                  "W22 property page provider not registered: it is written for Windows "
                  "2000's device manager; its page is not shown: ", provider);
         return NULL;
+    }
+    if (in->run->os == W95 && l->count >= 3 && equal(value(in, field(l, 0)), "HKR")) {
+        int done;
+        result = media_registry_95(in, s, l, &done);
+        if (done)
+            return result;
     }
     if (InfConvTargets[in->run->os].nt || l->count < 4)
         return l->raw;
@@ -3256,6 +4054,31 @@ static const char *include_line(Inf *in, Section *s, Line *l, int needs)
     return result;
 }
 
+/* W7 on Windows 95: 98's AlsoInstall of the shared KS and WDM audio
+ * registrations. Windows 95 has neither INF; WINWDM's own KS.SYS and
+ * PORTCLS.SYS stand in, installed by its Setup (record 0178). */
+static const char *also_install_95(Inf *in, Section *s, Line *l)
+{
+    const char **fields = allocate(&in->mem, (l->count ? l->count : 1) * sizeof(*fields));
+    const char *entry, *open, *result;
+    size_t i, n = 0;
+    if (!fields)
+        return NULL;
+    for (i = 0; i < l->count; ++i) {
+        entry = value(in, field(l, i));
+        open = strchr(entry, '(');
+        if (open && (equal(open, "(ks.inf)") || equal(open, "(wdmaudio.inf)")))
+            continue;
+        fields[n++] = l->fields[i];
+    }
+    if (n == l->count)
+        return l->raw;
+    result = n ? with_fields(in, l->key, fields, n) : NULL;
+    change(in, "W7", s, l->raw, result,
+           "no ks.inf or wdmaudio.inf on Windows 95; WINWDM's KS.SYS and PORTCLS.SYS stand in");
+    return result;
+}
+
 static const char *drop_rule(Inf *in, Section *s, Line *l)
 {
     int os = in->run->os;
@@ -3368,7 +4191,11 @@ static void follow(Inf *in, Section *s, Line *l)
         return;
     for (i = 0; i < l->count; ++i) {
         name = value(in, l->fields[i]);
-        if (!*name || !matching_section(in, name))
+        /* An AlsoInstall entry may name this INF's own section qualified
+         * with the INF's file name; write that section too. */
+        if (equal(l->key, "AlsoInstall") && strchr(name, '('))
+            name = also_install_local(in, name);
+        if (!name || !*name || !matching_section(in, name))
             continue;
         target = section(in, name);
         if (!target || target->model_declared || target == s)
@@ -3716,7 +4543,9 @@ static void rewrite(Inf *in, Section *s)
             text = copy_list_line(in, s, l);
             break;
         default:
-            if (equal(l->key, "Include") || equal(l->key, "Needs"))
+            if (r->os == W95 && s->media95 && equal(l->key, "AlsoInstall"))
+                text = also_install_95(in, s, l);
+            else if (equal(l->key, "Include") || equal(l->key, "Needs"))
                 text = include_line(in, s, l, equal(l->key, "Needs"));
             else if (equal(l->key, "CopyFiles"))
                 text = copyfiles_line(in, s, l);
@@ -4484,7 +5313,7 @@ static int section_operand(const Section *s, const Line *l, size_t i)
         return i == 2;
     if (equal(l->key, "UmdfService"))
         return i == 1;
-    return equal(l->key, "Needs") || equal(l->key, "RegisterDlls") ||
+    return equal(l->key, "Needs") || equal(l->key, "AlsoInstall") || equal(l->key, "RegisterDlls") ||
            equal(l->key, "UnregisterDlls") ||
            listed(install_lists, COUNT(install_lists), l->key) ||
            listed(install_single, COUNT(install_single), l->key);
@@ -4553,6 +5382,8 @@ static Section *operand_section(Inf *e, const Section *s, const Line *l, const c
         return NULL;
     if (s->kind == MODELS)
         return install_section(e, name);
+    if (equal(l->key, "AlsoInstall") && (name = also_install_local(e, name)) == NULL)
+        return NULL;
     return section(e, name);
 }
 
@@ -4676,6 +5507,9 @@ static int rewrite_written_9x(Inf *in, Inf *e, Buffer *out, Map *renamed, int *r
                         if (t->kind == MODELS && !equal(value(e, name), target->name) &&
                             ends(target->name, ".Win"))
                             name = slice(&e->mem, target->output, strlen(target->output) - 4);
+                        else if (equal(l->key, "AlsoInstall") && strchr(value(e, name), '('))
+                            /* The qualified form keeps the INF it names. */
+                            name = join(&e->mem, target->output, "", strchr(value(e, name), '('));
                         else
                             name = target->output;
                         if (!name)
@@ -5812,28 +6646,66 @@ static char *absolute(Run *r, const char *path)
     return result;
 }
 
+int InfConvOutName(char *dest, size_t cap, const char *folder, const char *os,
+                   int x64, unsigned long i)
+{
+    const char *base = basename_of(folder);
+    char suffix[24];
+    size_t parent = (size_t)(base - folder);
+    int w95 = !strcmp(os, "w95");
+    if (!*base || (w95 && i > 99) ||
+        (w95 ? parent : strlen(folder) + strlen(os)) + 16 > cap)
+        return 0;
+    if (i < 2)
+        suffix[0] = 0;
+    else
+        sprintf(suffix, "-%lu", i);
+    /* Windows 95 copies only from a folder it can name in 8.3 form. */
+    if (w95)
+        sprintf(dest, "%.*sINF95%s", (int)parent, folder, suffix);
+    else
+        sprintf(dest, "%s-%s-%s%s", folder, os, x64 ? "x64" : "x86", suffix);
+    return 1;
+}
+
+/* Every folder of PATH is an 8.3 name; the other characters DOS allows in
+ * one ('~' of a short alias among them) count as its letters. */
+static int short_path(const char *path)
+{
+    char part[13];
+    size_t n = 0;
+    for (;; ++path) {
+        if (*path && *path != '\\' && *path != '/') {
+            if (n < sizeof(part) - 1)
+                part[n] = strchr("~$%'@!#()^&{}`", *path) ? '_' : *path;
+            ++n;
+            continue;
+        }
+        if (n && !(n == 2 && part[1] == ':')) {
+            if (n >= sizeof(part))
+                return 0;
+            part[n] = 0;
+            if (!dos_name(part))
+                return 0;
+        }
+        n = 0;
+        if (!*path)
+            return 1;
+    }
+}
+
 static const char *default_out(Run *r)
 {
-    const char *stem, *base, *path;
+    char *path;
+    size_t cap = strlen(r->input) + 64;
     int exists;
     unsigned long i;
-    char suffix[32];
-    if (!*basename_of(r->input))
-        return NULL;
-    stem = join(&r->mem, r->input, "-", InfConvTargets[r->os].id);
-    if (!stem)
-        return NULL;
-    base = join(&r->mem, stem, "-", r->x64 ? "x64" : "x86");
-    if (!base)
+    path = allocate(&r->mem, cap);
+    if (!path)
         return NULL;
     for (i = 1; i != 0; ++i) {
-        path = base;
-        if (i > 1) {
-            sprintf(suffix, "%lu", i);
-            path = join(&r->mem, base, "-", suffix);
-            if (!path)
-                return NULL;
-        }
+        if (!InfConvOutName(path, cap, r->input, InfConvTargets[r->os].id, r->x64, i))
+            return NULL;
         exists = r->io->exists(r->io->context, path);
         if (!exists)
             return absolute(r, path);
@@ -6144,6 +7016,13 @@ static int execute(Run *r, int argc, const char *const *argv)
         line(&r->report, "I2 Windows 2000 catalog profile: SP4.");
     if (r->os == W95)
         note(r, 0, "I2 Windows 95 catalog profile: ", r->profile == 5 ? "OSR2" : "retail");
+    if (r->os == W95 && !short_path(r->out)) {
+        static const char note83[] = "W23 Windows 95 may not copy from a folder whose path "
+            "has a long name. Before installing from this folder, copy it to a short "
+            "path, for example C:\\DRIVER.";
+        line(&r->report, note83);
+        line(&r->console, note83);
+    }
     line(&r->report, signing[r->os < W2K ? 0 : (r->x64 && r->os >= VISTA) ? 2 : 1]);
     line(&r->report, "I7 Names looked up at run time are not checked.");
     for (item = items; item; item = item->next) {

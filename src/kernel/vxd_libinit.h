@@ -8,48 +8,21 @@
 
 #include "vxd_plat31.h"
 #include "vxd_modlib.h"
-#include "wkwdfx_ledger.h"
 #include "vxd_kmdf.h"
-
-static __inline int WkLibKmdfBootRegistered(void)
-{
-    char service[sizeof("Wdf01000")];
-    ULONG pending, bytes = sizeof(pending), type = 0;
-    WK_HKEY key;
-    LONG error;
-
-    error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WKWDFX_PENDING_KEY, &key);
-    if (error == WK_ERROR_SUCCESS) {
-        error = WkPlatRegQueryValue(key, WKWDFX_PENDING_NAME, &type, &pending, &bytes);
-        WkPlatRegCloseKey(key);
-    }
-    if (error != WK_ERROR_FILE_NOT_FOUND) {
-        WkPlatDebug("WINWDM loader: KMDF off: KmdfPending present or unreadable; run WKWDFX to recover\r\n");
-        return 0;
-    }
-    error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE,
-        "System\\CurrentControlSet\\Control\\Wdf\\Kmdf\\KmdfLibrary\\Versions\\1", &key);
-    if (error != WK_ERROR_SUCCESS) return 0;
-    bytes = sizeof(service);
-    type = 0;
-    error = WkPlatRegQueryValue(key, "Service", &type, service, &bytes);
-    WkPlatRegCloseKey(key);
-    return error == WK_ERROR_SUCCESS && type == 1 && bytes == sizeof(service) &&
-        !service[bytes - 1] && WkLibSameName(service, "Wdf01000");
-}
 
 /* The route of the KMDF pair on Windows 95 (record 0123; record 0101,
  * section 9, question 787: one route per system, read once at the VxD's
  * start, kept for the boot). The kit's key holds Setup's route value and,
  * for the own route, the active build and that build's metadata:
- *   Control\WkWdf               Route (REG_SZ: own | microsoft)
+ *   Control\WkWdf               Route (REG_SZ: own; an earlier kit's microsoft is off)
  *                               ActiveBuild (REG_SZ: the build's name)
  *   Control\WkWdf\Builds\<b>    WdfLdrSize, Wdf01000Size (REG_DWORD)
  *                               WdfLdrSha256, Wdf01000Sha256 (REG_BINARY, 32)
  * The images are <WINWDM's folder>\KMDF\<b>\WDFLDR.SYS and WDF01000.SYS.
- * No Route value is the route as it was before the value existed: Microsoft's
- * pair when its registration is there. A route value that cannot be served
- * turns KMDF off for the boot; it never falls back to the other pair. */
+ * Only the own route is served: Microsoft's pair is not used on Windows 95,
+ * so Route = microsoft, a missing Route and a missing key are each off
+ * (record 0180, section 3.2). A route value that cannot be served turns
+ * KMDF off for the boot. */
 static __inline void WkLibKmdfLog(const char *what, const char *value)
 {
     WkPlatDebug("WINWDM loader: KMDF ");
@@ -117,8 +90,11 @@ static __inline int WkLibKmdfRoute(WK_KMDF_OWN *own)
     LONG error;
     own->Build[0] = 0;
     error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_KMDF_KIT_KEY, &key);
-    if (error == WK_ERROR_FILE_NOT_FOUND || error == WK_ERROR_PATH_NOT_FOUND)
-        return WkLibKmdfBootRegistered() ? WK_KMDF_ROUTE_MICROSOFT : WK_KMDF_ROUTE_OFF;
+    if (error == WK_ERROR_FILE_NOT_FOUND || error == WK_ERROR_PATH_NOT_FOUND) {
+        WkLibKmdfLog("off: Microsoft's KMDF pair is not used on this system; "
+                     "run Setup to install the kit's own KMDF", 0);
+        return WK_KMDF_ROUTE_OFF;
+    }
     if (error != WK_ERROR_SUCCESS) {
         WkLibKmdfLog("off: the kit's key cannot be read", 0);
         return WK_KMDF_ROUTE_OFF;
@@ -126,7 +102,9 @@ static __inline int WkLibKmdfRoute(WK_KMDF_OWN *own)
     error = WkLibRegString(key, "Route", route, sizeof(route));
     if (error == WK_ERROR_FILE_NOT_FOUND || (error == WK_ERROR_SUCCESS && WkLibSameName(route, "microsoft"))) {
         WkPlatRegCloseKey(key);
-        return WkLibKmdfBootRegistered() ? WK_KMDF_ROUTE_MICROSOFT : WK_KMDF_ROUTE_OFF;
+        WkLibKmdfLog("off: Microsoft's KMDF pair is not used on this system; "
+                     "run Setup to install the kit's own KMDF", 0);
+        return WK_KMDF_ROUTE_OFF;
     }
     if (error != WK_ERROR_SUCCESS || !WkLibSameName(route, "own")) {
         WkPlatRegCloseKey(key);

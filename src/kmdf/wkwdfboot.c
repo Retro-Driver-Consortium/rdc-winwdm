@@ -197,6 +197,70 @@ NTSTATUS WkWdfOpenBuild(HANDLE root, PCWSTR build, PHANDLE key)
 #ifdef WK_WDF_PUBLISH_BOOT
 NTSYSAPI NTSTATUS NTAPI ZwDeleteValueKey(HANDLE, PUNICODE_STRING);
 
+#ifdef WK_WDF_HOST_ROUTE
+#include "../include/wkwdflegacy.h"
+
+/* WDMHOST's publisher, NT 3.1 to 4.0. WKWDFB.SYS (Windows 2000 and later)
+ * keeps the code after #else, and with it the released image: no RouteSetBy
+ * is ever written there. */
+/* The legacy question is the shared predicate of wkwdflegacy.h, which
+ * WKWDFX's route write asks too (record 0101, amendment for NT 3.1 to 3.51,
+ * "The route WKWDFX writes"). */
+static int legacyService(void *context, void *text, unsigned *chars)
+{
+    NTSTATUS *result = context;
+    HANDLE key;
+    ULONG bytes;
+    NTSTATUS status = WkWdfOpenKey(NULL,
+        L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Wdf\\Kmdf\\KmdfLibrary\\Versions\\1",
+        KEY_READ, &key);
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND)
+        return WK_WDF_LEGACY_NONE;
+    if (!NT_SUCCESS(status)) {
+        *result = status;
+        return WK_WDF_LEGACY_FAILED;
+    }
+    status = WkWdfReadValue(key, L"Service", REG_SZ, text,
+                            WK_WDF_LEGACY_SERVICE_CHARS * sizeof(WCHAR), &bytes);
+    ZwClose(key);
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_INVALID_PARAMETER)
+        return WK_WDF_LEGACY_NONE;
+    if (!NT_SUCCESS(status)) {
+        *result = status;
+        return WK_WDF_LEGACY_FAILED;
+    }
+    if (bytes % sizeof(WCHAR)) return WK_WDF_LEGACY_NONE;
+    *chars = bytes / sizeof(WCHAR);
+    return WK_WDF_LEGACY_FOUND;
+}
+
+static int legacyServiceKey(void *context)
+{
+    NTSTATUS *result = context;
+    HANDLE key;
+    NTSTATUS status = WkWdfOpenKey(NULL, WK_WDFLDR_SERVICES L"Wdf01000", KEY_READ, &key);
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND)
+        return WK_WDF_LEGACY_NONE;
+    if (!NT_SUCCESS(status)) {
+        *result = status;
+        return WK_WDF_LEGACY_FAILED;
+    }
+    ZwClose(key);
+    return WK_WDF_LEGACY_FOUND;
+}
+
+static NTSTATUS legacyRoute(int *route)
+{
+    NTSTATUS status = STATUS_SUCCESS;
+    WK_WDF_LEGACY_READER reader;
+    reader.Context = &status;
+    reader.Width = sizeof(WCHAR);
+    reader.ReadService = legacyService;
+    reader.ServiceKey = legacyServiceKey;
+    return WkWdfLegacyRoute(&reader, route) ? STATUS_SUCCESS : status;
+}
+
+#else
 static NTSTATUS legacyRoute(int *route)
 {
     HANDLE key;
@@ -225,6 +289,7 @@ static NTSTATUS legacyRoute(int *route)
     *route = WK_WDF_MICROSOFT;
     return STATUS_SUCCESS;
 }
+#endif
 
 static NTSTATUS publish(HANDLE root, HANDLE boot, PCWSTR *step)
 {
@@ -249,6 +314,10 @@ static NTSTATUS publish(HANDLE root, HANDLE boot, PCWSTR *step)
         }
     }
     if (!NT_SUCCESS(status)) return status;
+    /* Only the build of the route captured is read: a PendingRoute of
+     * microsoft is promoted whatever the build of the own route it
+     * replaces, so a missing own registration does not stop it (record
+     * 0101, amendment for NT 3.1 to 3.51, "HOSTCTL"). */
     if (capture.Route == WK_WDF_OWN) {
         *step = L"ReadActiveBuild";
         status = readBuild(root, capture.Build);
@@ -260,6 +329,21 @@ static NTSTATUS publish(HANDLE root, HANDLE boot, PCWSTR *step)
         ZwClose(key);
     }
     if (promote) {
+#ifdef WK_WDF_HOST_ROUTE
+        /* A promoted selection is the user's: WKWDFX's ownership mark goes
+         * first and reaches the disk before the route changes, so an
+         * interruption leaves the route unowned, which keeps it ("The
+         * route WKWDFX writes"). */
+        RtlInitUnicodeString(&pendingName, L"RouteSetBy");
+        *step = L"DeleteRouteSetBy";
+        status = ZwDeleteValueKey(root, &pendingName);
+        if (status == STATUS_OBJECT_NAME_NOT_FOUND) status = STATUS_SUCCESS;
+        if (NT_SUCCESS(status)) {
+            *step = L"FlushRouteSetBy";
+            status = ZwFlushKey(root);
+        }
+        if (!NT_SUCCESS(status)) return status;
+#endif
         *step = L"PromoteRoute";
         status = WkWdfSetRoute(root, L"Route", capture.Route);
         if (NT_SUCCESS(status)) {

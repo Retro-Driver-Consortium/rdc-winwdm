@@ -5,7 +5,8 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 **Status:** agreed as revised (independent review of the four-tab revision, with its findings addressed). Implemented on `wt/infoall`. Guest readings are partly recorded in [Info readings on every system](../testing/info-every-system-readings.md).
 The Adopt and Release amendment in section 12 is implemented. Its
 display wording awaits the maintainers' approval and its guest readings
-are owed.
+are owed. The Audio page amendment in section 14 is proposed, from record
+0181.
 
 Roadmap: v1.4, ship-if-ready (not a gate). It extends record [0031](0031-desktop-installer-components.md) (the desktop installer's components, among them Info) and amends record [0145](0145-shipped-log-collector.md) with validated read-only fields for driver and KMDF details.
 
@@ -624,3 +625,42 @@ any point of the walk. The text of the list and its field names are approved by 
 Owed: a reading and a new picture on NT 3.51, NT 4.0
 and Windows 95 OSR2, for `info-nt351.png`, `info-nt40.png` and
 `info-95osr2.png` in `docs/images/usage`.
+
+## 14. Amendment - the Audio page on Windows 95 and NT 3.1 to 4.0
+
+Proposed, from record [0181](0181-software-mixer-and-volume-control.md), section 10.1, which quotes the maintainers' decision (maintainers, through their coordinator: "the audio settings get a home in RDC WinWDM Info"). Its settings, their meaning and when they apply are that record's (sections 4.1 and 4.7); this section is how Info shows and changes them.
+
+**Which systems.** The hosted audio of record 0181 exists only on Windows 95 and NT 3.1 to 4.0, the systems of the one-page window (sections 3.3 and 13). The native view of the 98 family, Me and NT 5.x gets no Audio tab: there KMixer serves WDM audio and the settings do not exist.
+
+**The window.** Below the heading of the one-page window, a row of two tab buttons in the form of section 3 (`BS_AUTORADIOBUTTON | BS_PUSHLIKE`, `WS_GROUP` on the first): "Summary", the page as it is today with its kernel line and its driver list (section 13), and "Audio". The Drivers menu, Refresh and Close stay on both. The Audio page, in the area of the driver list: a heading; two check boxes, "Volume Control support" and "Software mixer", with Setup's wording; a group of three radio buttons under "Sample rate conversion quality", Good, Better and Best; beside each setting, when the running driver uses another value, a line giving the value in use until Windows restarts; a line saying that changes take effect when Windows restarts; **Apply**; and a result line. No COMCTL32 control is used. Changing tab clears the result, as on the Drivers tab (section 12).
+
+**What it reads.** The three values from the registry (`HKLM\Software\WdmKit\Winmm95` on 95, `HKLM\System\CurrentControlSet\Services\WDMHOST` on NT) with the imports Info has; an absent or invalid value is shown as its default, as the drivers take it. The values in use from the running driver: on 95 `WK_IOCTL_AUDIO_POLICY` on `\\.\WDMKIT`, the device the page already opens; on NT `WH_IOCTL_AUDIO_POLICY` on `\\.\WDMHOST` (record 0181, sections 5.1 and 6.4). With no answer the page says that the driver is not running and shows the registry values alone. Hosted audio is installed when, on 95, the `Winmm95` key exists, and on NT, when the `WDMHOST` service key exists and a `[Drivers32]` wave value names `wdmwave.dll` (the lookup `HOSTCTL`'s `waveDriver` makes); otherwise the page says that hosted audio is not installed and its controls are disabled. Info reads at start, on Refresh and after Apply.
+
+**Best.** Available on every processor (record 0181, section 4.7), and disabled only in a build that does not offer it.
+
+**Rights.** Info opens the settings key with `KEY_SET_VALUE` alone. If that fails (on NT, a user without administrator rights) the controls and Apply are disabled and a note says that administrator rights are required. The test is the right the write needs, so it needs no token API and holds on NT 3.1. On 95 it succeeds for every user.
+
+**The write.** Apply builds `HOSTCTL audio set volumecontrol=N softwaremixer=N quality=N` (record 0181, section 10.1) from the controls only, a ticked "Software mixer" keeping a 2 read from the registry, and runs the root `HOSTCTL.EXE` as section 12 runs `HOSTCTL wdm120`: detached and hidden, under the caller's token, from the per-run folder, polled by the timer, with no Cancel and no timeout, the tabs, Refresh and Apply disabled until it ends, and the 60-second hint and the exit-code format of section 12.1. On Windows 95 and NT 3.1 to 4.0 the runner's calls are resolved at run time with section 6's resolver, all or nothing, so the Info allow list stays unchanged; without them Apply is disabled and a line names `HOSTCTL audio set`. After the run Info reads the values again.
+
+**Tests.** Record 0181, section 12, M4: the page's state as a pure function, the reader over a made registry and the command line, with their planted faults; the version split of section 9 with the Audio tab; `check-imports.py` with the unchanged allow list. Guest readings: record 0181, section 12, "Info's Audio page", with the screenshots `info-95osr2-audio.png` and `info-nt40-audio.png` taken under section 8's masking rules; the Summary tab's existing captures are retaken only if its page changed.
+
+**Display strings** (drafts, for the maintainers' approval):
+
+| Where shown | Display string |
+| --- | --- |
+| Tab buttons | "Summary", "Audio" |
+| Page heading | "Hosted audio settings" |
+| Check box | "Volume Control support (volume and mute for hosted audio)" (Setup's draft) |
+| Check box | "Software mixer (several programs can play at once)" (Setup's draft) |
+| After the mixer box when the value is 2 | " (every sound device)" |
+| Group | "Sample rate conversion quality" |
+| Choices | "Good: lowest processor load", "Better: cleaner sound, more load", "Best: cleanest sound, highest load (Pentium or later recommended)" |
+| Value in use differs | "In use until Windows restarts: %s" |
+| Values inserted at `%s` | "On", "On, every sound device", "Off", "Good", "Better", "Best" (the second for a `SoftwareMixer` of 2) |
+| Restart line | "Changes take effect when Windows restarts." |
+| No driver answering | "The audio driver is not running. The values in use are known after Windows restarts." |
+| Not installed | "Hosted audio is not installed on this computer." |
+| No write access | "Administrator rights are required to change the audio settings." |
+| Runner unavailable | "Info cannot run HOSTCTL.EXE here. Use HOSTCTL audio set to change the settings." |
+| Button | "Apply" |
+| After exit 0 | "Saved. Restart Windows to use the new settings." |

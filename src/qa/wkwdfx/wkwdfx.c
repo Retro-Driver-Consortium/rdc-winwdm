@@ -116,28 +116,6 @@ static void test_configure(void)
 }
 #endif
 
-/* Record 0084, section 3.2: Windows 95, 98 and Me get the copy whose file
- * layout is its virtual layout, which the 98 family's PE loader needs;
- * Windows NT gets the files as they are. */
-static int lay_for_9x(WkwdfxPair *pair)
-{
-    WkwdfxBlob flat;
-    unsigned i;
-
-    if (!(GetVersion() & 0x80000000UL))
-        return 1;
-    for (i = 0; i < WKWDFX_FILE_COUNT; ++i) {
-        if (!WkwdfxFlatLayout(pair->files[i], &flat)) {
-            printf("Could not lay out %s for the Windows 9x loader.\n", WkwdfxFiles[i]);
-            return 0;
-        }
-        release_file(NULL, pair->files[i]);
-        pair->files[i] = flat;
-    }
-    printf("Laid out the framework files for the Windows 9x loader.\n");
-    return 1;
-}
-
 static int usage(void)
 {
     printf("Usage: WKWDFX install SOURCE DESTDIR [/FORCE]\n"
@@ -146,6 +124,8 @@ static int usage(void)
            "       WKWDFX /SETUP install SOURCE KITDIR /SOURCE=own [/LOG=FILE]\n"
            "       WKWDFX /SETUP remove /SOURCE=own /DEST=KITDIR [/LOG=FILE]\n"
            "       WKWDFX /SETUP maintain /SOURCE=own /DEST=KITDIR [/LOG=FILE]\n"
+           "       WKWDFX /SETUP status /SOURCE=own /DEST=KITDIR [/LOG=FILE]\n"
+           "       WKWDFX /SETUP retire9x /DEST=KITDIR\\WKWDF /LOG=FILE\n"
            "       WKWDFX verify DESTDIR\n"
            "       WKWDFX remove [/OWNER=ID /DEST=DESTDIR]\n"
            "       WKWDFX [/SETUP] place NAME SOURCE TARGET /ROOT=KITDIR [/LOG=FILE]\n"
@@ -154,8 +134,37 @@ static int usage(void)
            "Exit code %d: the recorded installation has a different owner or destination.\n"
            "Exit code %d: a claimed Setup file is in use; its claim is kept.\n"
            "Exit codes %d and %d: the kit's drive keeps no access rights, or somebody other\n"
-           "than an administrator may change the kit.\n",
-           WKWDFX_OWNERSHIP, WKWDFX_LOCKED, WKWDFX_TRUST_NOACL, WKWDFX_TRUST_OPEN);
+           "than an administrator may change the kit; %d: trust could not read the volume,\n"
+           "an owner, an identity or the rights.\n"
+           "Exit code %d: a file replaced with /FORCE has changed since; it is kept for a check by hand.\n"
+           "Exit code %d: retire9x is done, but files or settings were kept; the report names them.\n"
+           "Exit code %d: retire9x is done, but the folder could not be listed.\n"
+           "Windows 95, 98 and Me: install is refused; retire9x, remove and verify remain.\n"
+           "Exit code %d: the KMDF route cannot be read, is neither own nor microsoft, is\n"
+           "own with no own build installed, or a route change is pending; the proposed build was not selected. What a retry did\n"
+           "before that (an interrupted install undone, or its registration completed) is\n"
+           "reported by itself.\n"
+           "status changes nothing (/LOG writes its report). Exit code 0: installed and checked; %d: absent;\n"
+           "%d: an install is unfinished; %d and %d: an upgrade, before and after its commit\n"
+           "point; %d: a removal; %d: another owner or kit folder; %d: damaged. remove\n"
+           "first undoes or finishes an unfinished install or upgrade; a retry of an\n"
+           "unfinished operation that does not fit its phase also ends with %d.\n"
+           "On Windows NT 3.1 to 4.0: exit code %d from remove means its detach is complete\n"
+           "and flushed and a build the running boot captured stays until a restart;\n"
+           "%d: WDMHOST runs without a complete, readable KMDF snapshot (or is neither\n"
+           "running nor stopped), nothing was changed; %d from maintain: the new build is\n"
+           "selected and the earlier one stays until Windows restarts.\n"
+           "Exit code %d from status and every retry: the install gave way to a pending\n"
+           "KMDF route that is malformed; HOSTCTL kmdf route repairs it, nothing was written.\n"
+           "Exit code %d from install: WDMHOST refused the framework on this computer's\n"
+           "processors at this start; nothing was written.\n",
+           WKWDFX_OWNERSHIP, WKWDFX_LOCKED, WKWDFX_TRUST_NOACL, WKWDFX_TRUST_OPEN,
+           WKWDFX_TRUST_UNCHECKED, WKWDFX_RECOVER, WKWDFX_RETAINED, WKWDFX_UNLISTED, WKWDFX_ROUTE, WKWDFX_STATUS_ABSENT, WKWDFX_STATUS_PENDING_INSTALL,
+           WKWDFX_STATUS_PENDING_UPGRADE, WKWDFX_STATUS_PENDING_UPGRADE_AFTER,
+           WKWDFX_STATUS_PENDING_REMOVAL,
+           WKWDFX_OWNERSHIP, WKWDFX_STATUS_DAMAGED, WKWDFX_STATUS_DAMAGED,
+           WKWDFX_LOCKED, WKWDFX_GUARD, WKWDFX_DEFERRED, WKWDFX_STATUS_ROUTE_MALFORMED,
+           WKWDFX_PROCESSORS);
     return WKWDFX_USAGE;
 }
 
@@ -206,18 +215,25 @@ int main(int argc, char **argv)
         ++argv;
         --argc;
     }
-    if (setup_names && argc >= 4) {
+    /* retire9x (record 0180, section 3.1): its report is required. */
+    if (setup_names && argc >= 2 && WkwdfxEqual(argv[1], "retire9x")) {
+        if (argc != 4 || strnicmp(argv[2], "/DEST=", 6) || !argv[2][6] ||
+            strnicmp(argv[3], "/LOG=", 5) || !argv[3][5])
+            return usage();
+        claims = 6;
+    } else if (setup_names && argc >= 4) {
         if (argc >= 5 && WkwdfxEqual(argv[1], "install") && WkwdfxEqual(argv[4], "/SOURCE=own"))
             claims = 3;
-        else if ((WkwdfxEqual(argv[1], "remove") || WkwdfxEqual(argv[1], "maintain")) &&
+        else if ((WkwdfxEqual(argv[1], "remove") || WkwdfxEqual(argv[1], "maintain") ||
+                  WkwdfxEqual(argv[1], "status")) &&
                  WkwdfxEqual(argv[2], "/SOURCE=own") &&
                  !strnicmp(argv[3], "/DEST=", 6) && argv[3][6])
-            claims = WkwdfxEqual(argv[1], "remove") ? 4 : 5;
+            claims = WkwdfxEqual(argv[1], "remove") ? 4 : WkwdfxEqual(argv[1], "maintain") ? 5 : 7;
     }
     has_log = argc > 2 && (claims || WkwdfxEqual(argv[1], "place") ||
                          WkwdfxEqual(argv[1], "cleanup")) &&
               !strnicmp(argv[argc - 1], "/LOG=", 5);
-    if ((claims == 3 && argc - has_log != 5) || (claims >= 4 && argc - has_log != 4))
+    if ((claims == 3 && argc - has_log != 5) || ((claims == 4 || claims == 5 || claims == 7) && argc - has_log != 4))
         return usage();
     /* /LOG=FILE as the last argument of a Setup command: the report goes to
      * that file, which Setup reads whole (no pipe and no launcher between).
@@ -264,15 +280,22 @@ int main(int argc, char **argv)
         stop = test_stop_number();
         on_step = test_stop;
 #endif
+        if (claims == 6 && WkwdfxLaysPair(GetVersion())) {
+            printf("WKWDFX retire9x is for Windows 95, 98 and Me only.\n");
+            fflush(stdout);
+            return WKWDFX_USAGE;
+        }
         mutex = WkwdfxWinLock();
         if (!mutex)
             return WKWDFX_WRITE;
         /* Every DLL the own commands use is loaded before WOW64 file system
          * redirection is turned off: with it off, the system folder holds the
          * native (64-bit) DLLs. Inside, only file and registry calls follow. */
-        if (claims >= 3)
+        if (claims >= 3 && claims != 6)
             WkclaimWinPrepare();
-        if (claims >= 3 && !own_native_files(&revert, &previous))
+        if (claims == 6)
+            rc = WkwdfxWinRetire9x(argv[2] + 6, on_step);
+        else if (claims >= 3 && !own_native_files(&revert, &previous))
             rc = WKWDFX_WRITE;
         else if (claims == 1 && !own_folder_name(source_path, sizeof(source_path), argv[3]))
             rc = WKWDFX_USAGE;
@@ -291,13 +314,15 @@ int main(int argc, char **argv)
                  ? WkclaimWinInstallOwn(source_path, argv[3], on_step) : WKWDFX_SOURCE;
         } else if (claims == 5)
             rc = WkclaimWinMaintainOwn(argv[3] + 6, on_step);
+        else if (claims == 7)
+            rc = WkclaimWinStatusOwn(argv[3] + 6);
         else
             rc = WkclaimWinRemoveOwn(argv[3] + 6, on_step);
         if (revert && !revert(previous))
             rc = WKWDFX_WRITE;
         if (claims == 3 && rc == WKWDFX_SOURCE)
             printf("The own KMDF payload could not be verified for this system.\n");
-        if (claims >= 3 && rc == WKWDFX_OWNERSHIP)
+        if (claims >= 3 && claims <= 5 && rc == WKWDFX_OWNERSHIP)
             printf("The own KMDF destination or registration conflicts with an existing record.\n");
         ReleaseMutex(mutex);
         CloseHandle(mutex);
@@ -320,6 +345,12 @@ int main(int argc, char **argv)
         if ((*owner != '\0') != (target != NULL))
             return usage();
     } else if (argc >= 4 && WkwdfxEqual(argv[1], "install")) {
+        /* Record 0180: Microsoft's pair is not laid on Windows 95, 98 and Me;
+         * refused in every form before the source is read or anything written. */
+        if (!WkwdfxLaysPair(GetVersion())) {
+            printf("%s\n", WKWDFX_9X_REFUSAL);
+            return WKWDFX_USAGE;
+        }
         install = 1;
         force = WkwdfxEqual(argv[2], "/FORCE");
         i = force ? 3 : 2;
@@ -389,8 +420,7 @@ int main(int argc, char **argv)
             printf("Verified KMDF %u.%u.%u.%u.\n", pair.version.major,
                    pair.version.minor, pair.version.build, pair.version.revision);
             if (install)
-                rc = lay_for_9x(&pair) ? WkwdfxWinInstall(target, &pair, force, owner, on_step)
-                                      : WKWDFX_WRITE;
+                rc = WkwdfxWinInstall(target, &pair, force, owner, on_step);
             WkwdfxFreePair(&io, &pair);
         }
     }

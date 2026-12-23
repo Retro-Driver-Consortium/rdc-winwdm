@@ -109,6 +109,18 @@ The original check, before the level policy and native-skip changes (`docs/testi
 
 No. Task 7.4 asks for WDM alone when NDIS is not chosen, an NDIS component offered on every system where it applies, and a supplicant offered only with NDIS and removed with it. The first two are implemented and enabled by the `package` rule (the component in the Explorer installer and the NT 3.x wizard, off by default, each file where its loader looks, the translators' INFs written; the plain choice installs WDM alone); the third is not started. Missing before it can be ticked: the supplicant component (task 6.9) and the guest readings of section 5. The roadmap line stays open and points here.
 
+## Amendment - The first window's WDM level on Windows 95 and NT 4.0
+
+**Status:** agreed: the maintainers' decision quoted below, an independent review of this amendment and its code agreeing.
+
+The maintainers decided that the first interactive window of Explorer Setup starts at WDM 1.00 on Windows 95 (retail and OSR2) and at 1.10 on NT 4.0, not at 6.00 (approximate), and that the Program Manager wizard on NT 3.1 to 4.0 starts at 1.10; the approximate 1.20 and 6.00 choices stay offered and unticked (maintainers: "the default should be 1.00 for win 95 and 1.10 for Win NT 3.1-4"). This amends the first window's defaults of the v1.3 release notes ("Setup opens with everything it offers chosen").
+
+What changes: `ApplyFullDefaults` (`src/installer/desktop.nsi`) raises the reported level only on a system with a WDM of its own (`$NativeWdm` set: 98 First Edition, Second Edition and Me, 2000, XP and Server 2003), so Windows 95 and NT 4.0 keep their default level (`$DefaultWdm`, `src/installer/levels.json`). The NT 4.0 stop at 1.20 for a WDMHOST registration another installation made goes with the raise it limited; `PreflightWindows7` still refuses an explicit 6.00 for such a host.
+
+What stays: the 98 family, 2000, XP and Server 2003 first windows; the KMDF component's defaults, until record 0101, section 16, left it unticked on every new installation (on NT 4.0 the RDC framework needs no level, `KmdfUpdateLevel600`; Microsoft's route there still selects 6.00); silent, switch-driven, maintenance and repair runs; the Program Manager wizard, which already started at the policy default with its approximate box unticked (`src/gui/gui.c`).
+
+How it is tested: `check_nsis.py` (`full_defaults_source`) holds the whole body of `ApplyFullDefaults` to its exact text (`FULL_DEFAULTS_BODY`), and `tests/test-check-nsis.py` shows the check failing for a removed guard, a guard closed early, a raise moved to another branch, a widened condition, a level set outside it, a relative jump and a label. The compile matrix (`check_nsis.py --dummy`) compiles every edition. No guest reading is needed: the level a first window starts at follows from `$DefaultWdm` and the guard, which the host checks read.
+
 ## Amendment - Maintaining an installed kit
 
 Amendment status: Proposed. Roadmap question 574 supersedes the original

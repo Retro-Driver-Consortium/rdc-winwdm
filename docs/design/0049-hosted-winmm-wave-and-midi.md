@@ -170,6 +170,8 @@ Fill Win16 `WAVEOUTCAPS`, `WAVEINCAPS`, `MIDIOUTCAPS` and `MIDIINCAPS` with the 
 
 On the first streaming open, the DLL starts a dedicated Win16 multimedia task with MMSYSTEM's `mmTaskCreate`. That task creates a hidden window and runs its own `GetMessage` and `DispatchMessage` loop. Request a 10 ms interval with USER `SetTimer` to deliver `WM_TIMER` there while streams are open, including when the only clients are Win32 processes. Delivery of a ready completion depends on the effective USER timer granularity and scheduling. Measure completion-to-callback delay in RTM and OSR2 guests. A failed task or timer start unwinds the open. On each tick the task polls the PM API, updates headers, and calls `DriverCallback` through MMSYSTEM outside the queue lock and protected-mode call. Interrupt and DPC handlers only record completions. Guard against reentrant polling. Stop the timer on last close and exit the task before final module unload.
 
+The last close does not wait for the task. It posts `WM_CLOSE`; a stream opened before the task takes it keeps the task. Windows 95 closes a Win16 program's stream while it ends the session, and a task that spins there keeps the pump and the restart from going on (read on OSR2, [wdmhda-below-98.md](../testing/wdmhda-below-98.md)). An open that finds the old task ending, or the new one starting, waits at most five seconds and looks again after each yield, since another open may have started the next task; it does not wait on the pump task itself. The timer ends a task that no stream uses, so a `WM_CLOSE` that could not be posted is asked for again. When the module is about to go, the driver waits at most five seconds; a pump that is still there then keeps the module loaded, with the window class: the driver takes one reference to its own module before it starts a pump, and gives it back in the free that finds the pump gone. After a free that did not, the module stays until the next such free or the end of Windows. While an open waits or a stream is still closing, the free is refused.
+
 Win16 tasks and Win32 processes share the System VM. Win32 processes have their own address spaces within it. The PM API accepts that VM and uses a generation-tagged stream ID for each open; VM identity cannot detect a task or process exit. For ordinary close and client exit, use the reset and close dispatch from MMSYSTEM to stop submissions, retire I/O and invalidate the stream ID. The driver uses MMSYSTEM's callback information and never calls a raw application callback address. Verify in guests that MMSYSTEM cleans up queued streams on Win16 task and Win32 process exit, including forced termination, while other clients continue streaming. If exit can bypass cleanup or leave callback storage live in the pump after the client dies, Windows 95 enablement is gated on a documented owner-lifetime mechanism and a repeat of that reading. On the existing VxD `System_Exit` control path, before the host scheduler stops, reject further audio PM calls, invalidate all stream IDs and cancel and retire pending work without callbacks. Device removal likewise cancels and retires pending work before freeing its storage. See the `Programmer's Guide to Microsoft Windows 95`, "Windows 95 Architecture", and the Windows 95 DDK VMM control messages.
 
 ### Wave and MIDI transfers
@@ -196,13 +198,106 @@ the staged INF's software install section. Setup creates no root MEDIA
 devnode and writes no SYSTEM.INI driver alias. With no eligible hosted
 function, there is no presentation to start at boot.
 
-Ordinary desktop Setup stages the driver. The client-exit reading in
-section 4 gates ordinary enablement, including the system copy and
-installer-owned `Enabled` DWORD under
+Up to 1.6, ordinary desktop Setup only staged the driver: the
+client-exit reading in section 4 gated ordinary enablement, including the
+system copy and installer-owned `Enabled` DWORD under
 `HKLM\Software\WdmKit\Winmm95`. Value 1 enables the binding. An absent
 value leaves it disabled. `/Winmm95Test` installs that same system copy
 and setting for the guest reading. WDMKIT owns the MEDIA
-children. On upgrade, remove a proven kit-owned old root presentation
+children.
+
+**Amendment for 1.7** (maintainers, through their coordinator: "Ordinary 95
+Setup turns the WinMM driver on in 1.7, only if all of these pass on 95 OSR2
+and 95 RTM"). The maintainers then decided it for 1.7
+("Turn it on in Setup"), with the blue screen in
+[wdmhda-below-98.md](../testing/wdmhda-below-98.md) known and, at the time,
+without a found cause; it was later found in the emulator. Ordinary, silent and upgrade runs of Setup install and enable the
+driver, once the VxD is this kit's (`Winmm95TurnOn` in `winmm95.nsh`). These
+rules go with it:
+
+- The switches are whole words of the command line (`Winmm95Switch`); one
+  inside another argument's value turns nothing on or off. `/SOUND95=off` turns
+  the driver off, on Setup and on `UNINST.EXE`, which then keeps the rest of
+  the kit; `/SOUND95=on` on Setup turns it on; off wins over on. Where the text
+  `/SOUND95` or `/Winmm95Test` is in the line, wherever it stands, and no whole word gives on or
+  off, or a quote is left open or follows a backslash, the line counts as
+  unreadable: Setup ends with an error, for an unknown word before it changes
+  anything (`ReadLevelSwitches`), and `UNINST.EXE` removes nothing, which is
+  safer than a guess. No line with either switch removes the kit, on any
+  system: `UNINST.EXE` reads it before anything else and, off Windows 95 or for
+  anything but off, changes nothing and ends with exit code 2
+  (`un.Winmm95Refuse`). The Program Manager wizard's `UNINST.EXE` does the same
+  before it copies itself (`WkRemoveRefused` in `setup_levels.h`). An off that was read stands beside such a word. The
+  line is the one NSIS's `GetParameters` gives, which needs a blank after an
+  unquoted program name. `/Winmm95Test`, the test switch of earlier kits, still
+  means on for Setup and off for `UNINST.EXE`.
+- `Enabled` 0 is the user's choice to have it off. `/SOUND95=off` writes it
+  before it removes the driver, and later Setups and upgrades leave the driver
+  off. `/SOUND95=on` turns it on again. The kit's own removal forgets the
+  choice. A kit up to 1.6 had the driver off unless its test switch was used,
+  and its `UNINST.EXE /Winmm95Test` left no value: that cannot be told from a
+  kit that never had it on, so an upgrade from 1.5 or 1.6 turns the driver on.
+- Another product's `WDMWAV16.DRV` in the system's folder stays, on
+  installation, upgrade and removal, and Setup reports it. The commit notes
+  the time and size of the file it publishes (`Placed`), and a file that is
+  neither that one nor the kit's own is another's, whatever `Owned` says; a
+  kit up to 1.6 noted nothing, and its `Owned` is trusted. A copy that fails
+  or is taken back leaves no `Owned` for the empty place.
+- Setup writes no wave or MIDI entry of SYSTEM.INI and no preferred device;
+  entries of the user's own stay.
+- When the driver cannot be put in place (a system copy that is not the
+  kit's, one in use, a deletion still waiting for a restart, a failed copy), Setup puts
+  back what was there, an adopted kit's older presentation included, reports
+  it and installs the rest of the kit. Under
+  `/SOUND95=on` the failure ends Setup. An earlier kit's driver
+  that was on is on again, except in an upgrade, which ends with an error and
+  leaves it off for the next run, since it does not work with the new
+  `WINWDM.386` (record 0181, section 14). A commit that fails (a registry value that
+  cannot be written) leaves the driver off and is reported in the same way,
+  and the next Setup begins again.
+- A place that a cut run or a deletion done by the restart left free may hold
+  another installer's file. Setup and removal compare it with the kit's own
+  driver, byte for byte (a cut copy counts as the kit's where a run had
+  begun one), and leave another file alone. A file that is empty
+  or only the start of the kit's driver cannot be told from a cut copy, and
+  counts as one while the mark stands: it is no working driver, so nothing
+  that works is lost. What cannot be
+  compared, because the kit's own copy is gone, is left; Setup takes the
+  kit's own driver, byte for byte, back whoever left it. Removal notes the
+  time and size of the file it is about to delete (`Removing`), so that a removal cut
+  after the deletion does not take a later file for it; two files of one
+  time and one size are taken for one file, and so are two of one time where
+  another process let nobody read the first. A deletion queued by a kit up to
+  1.6 has no such note, and a cut copy is then told by its bytes alone. Only the whole
+  driver is published. A repair puts a missing or cut driver back; another file
+  in the place of a driver that is on stays, and Setup reports it.
+- A legacy MEDIA binding is removed by the kit's own copy of the driver. The
+  system's runs only when it is the kit's whole driver or begins with a cut
+  kit copy; where the kit's own copy is empty or gone altogether it runs as it did in
+  every kit up to 1.6, on a class key that carries this kit's mark.
+- As in record 0177, Setup and removal answer a run cut at any point and one
+  fault at a time, not two together: a staged driver that a cut run left and
+  that another process then lets nobody read is taken for another's, and stays.
+  The faults are a cut run, a file in use or that cannot be opened, copied or
+  read to its end, and a registry value that cannot be written or deleted; a
+  disk read that fails once and works the next time is not one of them, since
+  NSIS does not report it.
+- A driver that is on and is the installed kit's own copy, byte for byte, is
+  replaced on an upgrade by the new kit's; one that cannot be ends the
+  upgrade, which the next run of Setup finishes.
+- A computer with no hosted sound function has no presentation, so no
+  device appears and nothing is loaded at start.
+
+On a computer with a sound card of its own Windows 95 gives the hosted device
+wave device number 0 and the card the next one. The card stays the preferred
+device, with its mixer and volume; a program that opens device 0 by its number
+plays through the hosted device. The DDK does not say how Windows 95 orders
+the devices, and the only way seen to change it, a stop and a new start of the
+user's card, is not used (maintainers: the hosted device is added all the same,
+and the using documents say so). The readings are in
+[wdmhda-below-98.md](../testing/wdmhda-below-98.md).
+
+On upgrade, remove a proven kit-owned old root presentation
 through native device removal and remove only recorded legacy aliases
 that still name the owned driver. If old registration cannot be retired
 safely, leave native enablement off and keep the existing installation
@@ -296,7 +391,7 @@ identity. Populate it with `DevLoader=mmdevldr.vxd`,
 and `Description` values under `Drivers\wave\WDMWAV16.DRV` and
 `Drivers\midi\WDMWAV16.DRV`. Under `HKLM\Enum\<id>`, mark the fresh instance key with the same
 owner identity and write `HardwareID=WDMKIT\WINMM`,
-`DeviceDesc=WINWDM hosted audio`, `Class=MEDIA`, and
+`DeviceDesc=RDC WinWDM audio`, `Class=MEDIA`, and
 `ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}`. Write the
 four-byte binary `ConfigFlags=0` for the installed device and set the
 `Driver=MEDIA\<nnnn>` link last. Before accepting the loader call, verify the live mapping and
@@ -443,3 +538,13 @@ cleanup separately.
 - The DDK defines MODM_GETPOS for midiOutGetPosition. The immediate-output path keeps no playback cursor and returns MMSYSERR_NOTSUPPORTED as described in section 2.
 - Independent review agreed to the hosted PortCls service notification dispatcher with the crash explanation clarified. The amendment records the one-CPU pin-lock behavior, bounds repeated follow-ups with a timer and states the delayed-service and member-release contracts.
 - Independent review agreed to the hosted NT surprise removal amendment. The host withdraws the aliases and drains the pins after marking the adapter removed, and final removal waits for open handles to close.
+
+## Amendment: the threads of WDMWAVE.DLL hold the DLL
+
+A program crashed with an access violation at the first instruction of `startThread`, in a `WDMWAVE.DLL` that was already unloaded (read under a debugger on NT 4.0 and 3.51, `HOSTCTL install` with the host not running). WinMM of NT 3.5 and later loads its drivers within the loader's lock. No new thread begins there, so the thread that starts the host could not run in the five seconds `startHost` waits; WinMM then found no device, freed the DLL, and the thread began in memory that was gone. The code is as old as the imported tree, so every earlier release has the fault. It needs a driver host that is not running, as after an installation and before the restart.
+
+- Every thread of the DLL (the host's start, a stream's worker, the mixer's notifier, a MIDI stream's worker) is made by `ownThread`, with a reference to the DLL that `holdSelf` took before it; without a thread the reference is given back, and an open fails. References are taken and given back outside the DLL's own locks: WinMM calls `DRV_LOAD` and `DRV_FREE`, which take those locks, within the loader's. The thread ends with `FreeLibraryAndExitThread`, looked up by name.
+- NT 3.1 has no `FreeLibraryAndExitThread`. There the reference is kept, and the DLL stays in the process until it ends.
+- The end of a process waits for no thread.
+- Left for a later version: `startHost` still waits its five seconds within the loader's lock, where they cannot help.
+- `WDMWAV16.DRV` on Windows 95 starts no thread; its pump is a task that holds the driver itself.

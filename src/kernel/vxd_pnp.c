@@ -17,9 +17,12 @@
 #include "wdxppic.h"
 #include "vxd_tree.h"
 #include "wdmnotify.h"
+#include "wdmsvc.h"
 #include "vxd_seh.h"
 #include "wk_gate.h"
 #include "wk_audio.h"
+#include "wkaudpol.h"
+#include "wdmcpu.h"
 #include "../include/wkdevcap.h"
 #include "vxd_plat31.h"
 #include "wkalias.h"
@@ -41,7 +44,7 @@ enum { REQUEST_START = 1, REQUEST_RELATIONS, REQUEST_STOP, REQUEST_REMOVE, REQUE
 enum { START_UNDEFERRED, START_WAITING_FOR_WORKER, START_REPLAY_QUEUED };
 /* REQUEST_QUERY's and REQUEST_CANCEL's argument. */
 enum { QUERY_STOP = 0, QUERY_REMOVE = 1 };
-enum { REQUEST_PREREMOVE = 20 };
+enum { REQUEST_PREREMOVE = 20, REQUEST_PROFILE };
 
 typedef struct _WK_IMAGE {
     struct _WK_IMAGE *Next;
@@ -174,6 +177,7 @@ static KDPC fileWorkerChanged;
 static PDRIVER_OBJECT pnpDriver;
 static BOOLEAN initialized, filesReady;
 static volatile LONG shutdownBegun;     /* record 0038, section 3.3 */
+BOOLEAN WkPnpShutdownBegun(VOID) { return (BOOLEAN)(shutdownBegun != 0); }
 static ULONG nodeCount, interfaceCount;
 
 /* One appy slot shared by native work and the gateway (record 0004,
@@ -621,12 +625,127 @@ static NTSTATUS queueRequest(UCHAR kind, WK_NODE *node, ULONG argument, WK_SYNC 
 static VOID releaseRequest(WK_REQUEST *request)
 {
     if (request->Kind == REQUEST_STATE) return;  /* embedded in the node */
+    if (request->Kind == REQUEST_PROFILE) return;     /* static, and by now perhaps linked again */
     if (request->BlocksNativePump) {
         ULONG token = WkPlatDisable();
         --nativePumpBlockers;
         WkPlatRestore(token);
     }
     WkPoolFree(request);
+}
+
+/* ------------------------------------------------------------------ */
+/* Hardware profile changes, on Windows 95 (record 0185, section 4.3).
+ * CONFIGMG announces them by system broadcasts, which SHELL gives the hook
+ * below. The hook only queues: its context is not documented as one that may
+ * wait, so nothing is told from inside it and no query can be vetoed. The PnP
+ * thread tells the events in the order they came, which may be while an outer
+ * broadcast is still going to other recipients. */
+#define WK_WM_DEVICECHANGE 0x0219
+#define WK_DBT_QUERYCHANGECONFIG 0x17
+#define WK_DBT_CONFIGCHANGED 0x18
+#define WK_DBT_CONFIGCHANGECANCELED 0x19
+#define PROFILE_EVENTS 16
+
+static UCHAR profileRing[PROFILE_EVENTS];
+static ULONG profileFirst, profileCount, profileDropped;
+/* profileRequest is linked, or being served: set by the hook as it links the
+ * request, cleared only by the end of a drain that finds the ring empty. */
+static BOOLEAN profileOwned;
+static WK_REQUEST profileRequest;
+static ULONG_PTR profileHook;
+static volatile BOOLEAN telling;       /* defined below */
+static PVOID pnpThreadObject;          /* defined below; the PnP thread */
+
+ULONG WK_CDECL WkPnpBroadcast(ULONG message, ULONG change, ULONG data, ULONG reference)
+{
+    ULONG token;
+    UCHAR event;
+    (void)data; (void)reference;
+    if ((message & 0xFFFF) != WK_WM_DEVICECHANGE || shutdownBegun) return 1;
+    switch (change & 0xFFFF) {
+    case WK_DBT_QUERYCHANGECONFIG: event = WK_PROFILE_QUERY; break;
+    case WK_DBT_CONFIGCHANGED: event = WK_PROFILE_CHANGED; break;
+    case WK_DBT_CONFIGCHANGECANCELED: event = WK_PROFILE_CANCELLED; break;
+    default: return 1;
+    }
+    token = WkPlatDisable();
+    if (profileCount >= PROFILE_EVENTS - 1) {
+        event = WK_PROFILE_LOST;       /* the last slot says that events are missing here */
+        ++profileDropped;
+    }
+    if (profileCount < PROFILE_EVENTS) {
+        profileRing[(profileFirst + profileCount) % PROFILE_EVENTS] = event;
+        ++profileCount;
+    }
+    if (!profileOwned) {
+        profileOwned = TRUE;
+        profileRequest.Kind = REQUEST_PROFILE;
+        linkRequest(&profileRequest);
+    }
+    WkPlatRestore(token);
+    WvKeSetEvent(&requestEvent, 0, FALSE);
+    return 1;
+}
+
+static VOID profileRefused(PDRIVER_OBJECT driver, NTSTATUS status)
+{
+    plog("hardware profile query refused by driver %08lx, %08lx: not passed on", (ULONG)(ULONG_PTR)driver, status);
+}
+
+/* On the PnP thread: the events there are now, no more, so that a routine
+ * that causes a broadcast each time leaves the other requests their turn. */
+static VOID serveProfiles(VOID)
+{
+    ULONG token = WkPlatDisable(), left = profileCount, dropped = profileDropped;
+    profileDropped = 0;
+    WkPlatRestore(token);
+    if (dropped) plog("hardware profile: %lu event(s) lost, more came than are kept", dropped);
+    telling = TRUE;                    /* the shutdown waits for a routine as for a notice's */
+    for (; left && !shutdownBegun; --left) {
+        UCHAR event;
+        token = WkPlatDisable();
+        event = profileRing[profileFirst];
+        profileFirst = (profileFirst + 1) % PROFILE_EVENTS;
+        --profileCount;
+        WkPlatRestore(token);
+        WkNotifyProfile(event, profileRefused);
+    }
+    telling = FALSE;
+    token = WkPlatDisable();
+    if (!shutdownBegun) {
+        if (profileCount) linkRequest(&profileRequest);
+        else profileOwned = FALSE;
+    }
+    left = profileCount;
+    WkPlatRestore(token);
+    if (shutdownBegun && left) plog("hardware profile: %lu event(s) dropped by the shutdown", left);
+}
+
+/* At Init_Complete, when the platform has been chosen: Windows 3.x's SHELL
+ * has neither service. */
+static VOID hookProfiles(VOID)
+{
+    ULONG version;
+    if (profileHook || shutdownBegun || !pnpThreadObject || !isWindows95()) return;
+    if (!WkVxdLoaded("SHELL")) {
+        plog("hardware profile changes not told: no SHELL VxD");
+        return;
+    }
+    version = WkShellGetVersion() & 0xFFFF;
+    if (version < 0x0400) {
+        plog("hardware profile changes not told: SHELL is version %lx", version);
+        return;
+    }
+    profileHook = WkShellHookBroadcast(WkSehBroadcastThunk, 0, 0);
+    if (!profileHook) plog("hardware profile changes not told: SHELL refused the hook");
+}
+
+static VOID unhookProfiles(VOID)
+{
+    ULONG_PTR hook = profileHook;
+    profileHook = 0;
+    if (hook) WkShellUnhookBroadcast(hook);
 }
 
 static VOID NTAPI wakePnpForFileWorker(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
@@ -2497,7 +2616,7 @@ static VOID nodeInterfacesGone(WK_NODE *node);
 #define MEDIA_HARDWARE_ID "WDMKIT\\WINMM"
 #define MEDIA_ID MEDIA_HARDWARE_ID "\\"
 #define MEDIA_ENUM "Enum\\"
-#define MEDIA_DESCRIPTION "WINWDM hosted audio"
+#define MEDIA_DESCRIPTION "RDC WinWDM audio"
 #define MEDIA_DRIVER "WDMWAV16.DRV"
 #define MEDIA_OWNER "WkWinmm95Owner"
 #define MEDIA_ENUM_RESERVED "WkWinmm95EnumReserved"
@@ -2561,6 +2680,63 @@ static BOOLEAN mediaSetting(BOOLEAN *enabled, BOOLEAN *installed)
     return TRUE;
 }
 
+/* The hosted audio settings (record 0181, section 4.1), read once, when the
+ * PnP worker first looks at the presentations after the start of Windows; a
+ * change applies at the next start. An absent or invalid value is its
+ * default (record 0181). */
+VOID WK_CDECL WkPlatCpuInfo(WK_CPU_INFO *info);   /* vxd_plat.asm */
+static WK_AUDIO_POLICY audioPolicy;
+static volatile BOOLEAN audioPolicyRead;
+
+const WK_AUDIO_POLICY *WkPnpAudioPolicy(VOID)
+{
+    return audioPolicyRead ? &audioPolicy : NULL;
+}
+
+#ifdef WK_HOST_TEST
+VOID WkPnpAudioForgetPolicy(VOID) { audioPolicyRead = FALSE; }   /* as at a new start of Windows */
+#endif
+
+static VOID readAudioPolicy(VOID)
+{
+    WK_POLICY_U32 settings[WK_AUDIO_SETTINGS];
+    WK_CPU_INFO cpu;
+    WK_HKEY key;
+    unsigned i;
+    LONG opened = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, MEDIA_SETTINGS, &key);
+    for (i = 0; i < WK_AUDIO_SETTINGS; ++i) {
+        ULONG value = 0, bytes = sizeof(value), type = 0;
+        LONG error = opened == WK_ERROR_SUCCESS ?
+            WkPlatRegQueryValue(key, WkAudioSettingName(i), &type, &value, &bytes) : WK_ERROR_FILE_NOT_FOUND;
+        int invalid;
+        settings[i] = WkAudioSettingValue(i, error == WK_ERROR_SUCCESS || error == WK_ERROR_MORE_DATA,
+                                          type, error == WK_ERROR_SUCCESS ? bytes : 0, value, &invalid);
+        if (invalid)
+            plogPair(("hosted audio: %s is not a DWORD of 0 to %lu, %lu used", WkAudioSettingName(i),
+                      WkAudioSettingLast(i), settings[i]),
+                     ("AUDIO: SETTING DEFAULT"));
+    }
+    if (opened == WK_ERROR_SUCCESS) WkPlatRegCloseKey(key);
+    WkPlatCpuInfo(&cpu);
+    WkAudioPolicyDecide(&audioPolicy, settings, cpu.Signature);
+    audioPolicyRead = TRUE;
+}
+
+/* WK_IOCTL_AUDIO_POLICY: the settings as read, for Info; changes nothing. */
+int WK_CDECL WkAudioPolicyControl(WK_DIOC *p)
+{
+    ULONG bytes = sizeof(audioPolicy);
+    if (!audioPolicyRead || !p->Out || p->OutBytes < bytes || !WkPlatCallerLock(p->Out, bytes, TRUE)) return 0;
+    copy((PVOID)p->Out, &audioPolicy, bytes);
+    WkPlatCallerUnlock(p->Out, bytes);
+    if (p->Returned) {
+        if (!WkPlatCallerLock(p->Returned, sizeof(bytes), TRUE)) return 0;
+        *(ULONG *)p->Returned = bytes;
+        WkPlatCallerUnlock(p->Returned, sizeof(bytes));
+    }
+    return 1;
+}
+
 static BOOLEAN mediaParent(const WK_MEDIA *m)
 {
     WK_NODE *n = m->Node;
@@ -2608,12 +2784,14 @@ static BOOLEAN mediaAdmits(const WK_MEDIA *m)
         !shutdownBegun && mediaParent(m);
 }
 
-PDEVICE_OBJECT WkPnpMediaPin(const WK_AUDIO_REQUEST *r)
+/* The pin's device while its presentation is admitted and one of classes
+ * (bits by class index) is initialised. */
+static PDEVICE_OBJECT mediaPin(const WK_AUDIO_REQUEST *r, ULONG classes)
 {
     ULONG i, d = r->Direction, token = WkPlatDisable();
     WK_MEDIA *m = mediaChild(r->Devnode);
     PDEVICE_OBJECT pdo = NULL;
-    if (mediaAdmits(m) && d < WK_AUDIO_DIRECTIONS && (m->Classes & (1UL << d))) {
+    if (mediaAdmits(m) && d < WK_AUDIO_DIRECTIONS && (m->Classes & classes)) {
         for (i = 0; i < m->Pins.Count[d]; ++i) {
             const WK_AUDIO_PIN *p = &m->Pins.Pins[d][i];
             if (p->Instance == r->Pin.Instance && p->Generation == r->Pin.Generation && p->Pin == r->Pin.Pin) {
@@ -2626,6 +2804,29 @@ PDEVICE_OBJECT WkPnpMediaPin(const WK_AUDIO_REQUEST *r)
     return pdo;
 }
 
+PDEVICE_OBJECT WkPnpMediaPin(const WK_AUDIO_REQUEST *r)
+{
+    return r->Direction < WK_AUDIO_DIRECTIONS ? mediaPin(r, 1UL << r->Direction) : NULL;
+}
+
+/* A wave output pin for its information and levels, which the mixer class
+ * alone may ask for too (record 0181, section 5.1). */
+PDEVICE_OBJECT WkPnpMediaLevelPin(const WK_AUDIO_REQUEST *r)
+{
+    return r->Direction == WK_AUDIO_WAVE_OUT ?
+        mediaPin(r, (1UL << WK_AUDIO_WAVE_OUT) | (1UL << WK_AUDIO_MIXER_CLASS)) : NULL;
+}
+
+/* The device ID of a hosted node, for the key of its saved levels. */
+BOOLEAN WkPnpAudioDeviceId(PDEVICE_OBJECT pdo, char *id, ULONG bytes)
+{
+    WK_NODE *node = nodeOfPdo(pdo);
+    ULONG n = node ? length(node->DeviceId) + 1 : 0;
+    if (n < 2 || n > bytes) return FALSE;
+    copy(id, node->DeviceId, n);
+    return TRUE;
+}
+
 ULONG WkPnpMediaCall(ULONG op, WK_AUDIO_REQUEST *r)
 {
     WK_MEDIA *m;
@@ -2635,8 +2836,10 @@ ULONG WkPnpMediaCall(ULONG op, WK_AUDIO_REQUEST *r)
         WkPnpAudioChanged();
         return WK_AUDIO_OK;
     }
-    if (d >= WK_AUDIO_DIRECTIONS) return WK_AUDIO_INVALID;
+    if (d > WK_AUDIO_MIXER_CLASS) return WK_AUDIO_INVALID;
     bit = 1UL << d;
+    /* The mixer driver's devices are the wave output pins. */
+    if (d == WK_AUDIO_MIXER_CLASS) d = WK_AUDIO_WAVE_OUT;
     token = WkPlatDisable();
     m = mediaChild(r->Devnode);
     if (op == WK_VXD_AUDIO_EXIT && m && (m->Classes & bit)) {
@@ -2890,9 +3093,10 @@ static BOOLEAN mediaAllocateKey(WK_MEDIA *m)
         if (ok) {
             ok = WkPlatRegCreateKey(key, "Drivers", &drivers) == WK_ERROR_SUCCESS;
             if (ok) {
-                ok = mediaString(drivers, "SubClasses", "wave,midi") &&
+                ok = mediaString(drivers, "SubClasses", "wave,midi,mixer") &&
                     mediaWriteSubkey(drivers, "wave\\" MEDIA_DRIVER) &&
-                    mediaWriteSubkey(drivers, "midi\\" MEDIA_DRIVER);
+                    mediaWriteSubkey(drivers, "midi\\" MEDIA_DRIVER) &&
+                    mediaWriteSubkey(drivers, "mixer\\" MEDIA_DRIVER);
                 WkPlatRegCloseKey(drivers);
             }
         }
@@ -3432,7 +3636,17 @@ static BOOLEAN queueMedia(VOID)
     WK_NODE *n;
     BOOLEAN installed, enabled, scanned;
     PCSTR reason = NULL, id = NULL;
-    ULONG stack = 0, now = WkPlatMilliseconds(), token = WkPlatDisable();
+    ULONG stack = 0, now, token;
+    /* Until the worker runs, this read would be made in the event's pass
+     * itself (record 0021, section 3.5). WkPnpFileWorkerChanged wakes this
+     * thread when the worker runs and when it is refused. */
+    if (WkFileWorkerStatus() == WK_FILE_WORKER_PENDING) {
+        mediaRetryAt = 0;                      /* no timed poll meanwhile */
+        return FALSE;
+    }
+    if (!audioPolicyRead) readAudioPolicy();
+    now = WkPlatMilliseconds();
+    token = WkPlatDisable();
     if (mediaRetryAt && (LONG)(now - mediaRetryAt) < 0) {
         WkPlatRestore(token);
         return FALSE;
@@ -3442,6 +3656,7 @@ static BOOLEAN queueMedia(VOID)
     WkPlatRestore(token);
     /* Poll enablement even if the Win16 retirement request cannot run. */
     if (!mediaSetting(&enabled, &installed)) return FALSE;
+    if (shutdownBegun) return FALSE;       /* begun while the worker read it */
     token = WkPlatDisable();
     if (!installed && !mediaList && !enabled && !mediaEnabled) {
         mediaRetryAt = 0;
@@ -4527,10 +4742,12 @@ static VOID shutdownAll(VOID)
     KEVENT never;
     /* What the PnP thread is doing, waited for up to 10 s; if it does not
      * end, every root it marked busy is left out with its subtree, and
-     * every root while a notification callback runs (section 3.3). */
+     * every root while a notification callback runs (section 3.3). Behind a
+     * registry call the worker is blocked in, it cannot end while the
+     * shutdown's caller spins: not waited for (record 0021, section 3.5). */
     WvKeInitializeEvent(&never, NotificationEvent, FALSE);
     for (waited = 0; (servingAny || telling || nativePnp.State == NATIVE_RUNNING) &&
-        waited < WK_SHUTDOWN_WAIT_MS; waited += 20) {
+        !WkFileNativeBusy() && waited < WK_SHUTDOWN_WAIT_MS; waited += 20) {
         LARGE_INTEGER step;
         step.QuadPart = -200000;               /* 20 ms */
         WvKeWaitForSingleObject(&never, Executive, KernelMode, FALSE, &step);
@@ -4618,6 +4835,10 @@ static VOID beginShutdown(VOID)
     bound = (started + WkIoShutdownCount() + 2) * WK_SHUTDOWN_WAIT_MS + 5000;
     shutdownDeadline = WkPlatMilliseconds() + bound;
     shutdownBegun = 1;
+    unhookProfiles();
+#ifdef WK_PO_IDLE
+    WkPoIdleClose();
+#endif
     for (node = nodes; node; node = node->Next) retireDeferredStart(node);
     if (pnpTraceSinks()) {
         pnpLogKey(pnpTraceSinks(), "", "", 0, "shutdown clock start %lu deadline %lu",
@@ -4724,6 +4945,7 @@ static NTSTATUS serveKind(UCHAR kind, WK_NODE *node, ULONG argument, BOOLEAN def
     case REQUEST_CANCEL: cancelNode(node); return STATUS_SUCCESS;
     case REQUEST_PREREMOVE: return preremove(node);
     case REQUEST_APM: return apmServe(argument);
+    case REQUEST_PROFILE: serveProfiles(); return STATUS_SUCCESS;
     default: return STATUS_INVALID_PARAMETER;
     }
 }
@@ -4921,17 +5143,33 @@ static VOID NTAPI pnpThread(PVOID context)
  * can wait, and the request is refused (STATUS_DEVICE_BUSY), so that
  * CONFIGMG tries again later. During a native appy call there can be no
  * synchronous wait for the worker. Startup gets a longer wait. */
+/* CONFIG_TEST_FAILED has no use for a synchronous answer, but the stack
+ * still needs its cancellation: one refused here is queued with no wait. */
+static VOID cancelLater(UCHAR kind, WK_NODE *node)
+{
+    if (kind == REQUEST_CANCEL) queue(kind, node);
+}
+
 static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
 {
     WK_SYNC *sync;
     NTSTATUS status;
     ULONGLONG deadline;
     ULONG token, waitMs = isStartRequest(kind) ? CONFIG_START_WAIT_MS : 10000;
+    BOOLEAN behindNative = FALSE;
     if (shutdownBegun) return STATUS_CANCELLED;   /* record 0038, section 3.3 */
     if (nativePnp.State == NATIVE_RUNNING) return STATUS_DEVICE_BUSY;
     if (pnpThreadObject && WkSchedCurrentThread() == pnpThreadObject) return serve(kind, node, argument, FALSE);
     if (WkSchedInPass()) {
         pnpLogNode(PNP_LOG_BOTH, node, ": request %u refused inside a pass", kind);
+        cancelLater(kind, node);
+        return STATUS_DEVICE_BUSY;
+    }
+    /* The worker is blocked in a hosted thread's registry call and does not
+     * run while this caller spins: as inside a pass (record 0021, 3.5). */
+    if (WkFileNativeBusy()) {
+        pnpLogNode(PNP_LOG_BOTH, node, ": request %u refused behind a registry call", kind);
+        cancelLater(kind, node);
         return STATUS_DEVICE_BUSY;
     }
     sync = WkPoolAllocate(sizeof(*sync));
@@ -4942,9 +5180,7 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
     if (!NT_SUCCESS(status)) {
         if (status == STATUS_DEVICE_BUSY) {
             pnpLogNode(PNP_LOG_BOTH, node, ": request %u refused behind async child START or property refresh", kind);
-            /* CONFIG_TEST_FAILED has no use for a synchronous answer,
-             * but the stack still needs its cancellation. */
-            if (kind == REQUEST_CANCEL) queue(kind, node);
+            cancelLater(kind, node);
         }
         WkPoolFree(sync);
         return status;
@@ -4953,7 +5189,14 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
     if (pnpTraceSinks()) {
         pnpLogNode(pnpTraceSinks(), node, ": sync request %u wait enter", kind);
     }
-    while (!sync->Done && WkSchedInterruptTime() < deadline) WkSchedPass();
+    while (!sync->Done && WkSchedInterruptTime() < deadline) {
+        WkSchedPass();
+        /* A call the worker took while this caller was blocked in its pass. */
+        if (!sync->Done && !sync->Committed && WkFileNativeBusy()) {
+            behindNative = TRUE;
+            break;
+        }
+    }
     if (pnpTraceSinks()) {
         pnpLogNode(pnpTraceSinks(), node, ": sync request %u wait leave done %ld", kind, sync->Done);
     }
@@ -4963,6 +5206,13 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
         committed = sync->Committed != 0;
         if (!committed) sync->Withdrawn = 1;
         WkPlatRestore(token);
+        if (!committed && behindNative) {
+            /* A START is queued again by its caller, with no wait. */
+            pnpLogNode(PNP_LOG_BOTH, node, ": request %u withdrawn behind a registry call", kind);
+            releaseSync(sync);
+            cancelLater(kind, node);
+            return STATUS_DEVICE_BUSY;
+        }
         if (!committed) {
             pnpLogNode(PNP_LOG_BOTH, node, ": request %u not served within %lu s, withdrawn", kind, waitMs / 1000);
             releaseSync(sync);
@@ -4991,7 +5241,7 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
 
 static BOOLEAN startWaitContextAvailable(VOID)
 {
-    return WkTree->CallAtAppyTime && filesReady && !WkSchedInPass() &&
+    return WkTree->CallAtAppyTime && filesReady && !WkSchedInPass() && !WkFileNativeBusy() &&
         nativePnp.State != NATIVE_RUNNING &&
         driverRegistrationDepth < DEFERRED_START_REGISTRATION_DEPTH;
 }
@@ -5469,6 +5719,9 @@ VOID WkPnpInitialize(VOID)
     WvKeInitializeEvent(&shutdownEvent, SynchronizationEvent, FALSE);
     if (!NT_SUCCESS(WkSchedCreateThread(shutdownThread, NULL, &shutdownThreadObject)))
         shutdownThreadObject = NULL;
+#ifdef WK_PO_IDLE
+    WkSvcIdleStart();
+#endif
 }
 
 /* The file system is up: images can be read. */
@@ -5481,6 +5734,7 @@ VOID WkPnpInitComplete(VOID)
         if (node->StartPending && node->State != NODE_REMOVED &&
             !NT_SUCCESS(queueRequest(REQUEST_START, node, node->StartGeneration, NULL)))
             finishStart(node, FALSE, TRUE);
+    hookProfiles();
 }
 
 #ifdef WK_HOST_TEST
@@ -5500,6 +5754,22 @@ VOID WkPnpTestOweRemoval(PDEVICE_OBJECT pdo, BOOLEAN serve)
 VOID WkPnpTestBeginShutdown(VOID)
 {
     beginShutdown();
+}
+
+/* How often the profile request is in the list, which must be whole both
+ * ways: -1 when it is not. */
+int WkPnpTestProfileLinks(BOOLEAN *owned, ULONG *events)
+{
+    PLIST_ENTRY entry;
+    int links = 0;
+    for (entry = requests.Flink; entry != &requests; entry = entry->Flink) {
+        if (entry->Flink->Blink != entry || entry->Blink->Flink != entry || links > 1) return -1;
+        if (entry == &profileRequest.Entry) ++links;
+    }
+    if (requests.Flink->Blink != &requests || requests.Blink->Flink != &requests) return -1;
+    *owned = profileOwned;
+    *events = profileCount;
+    return links;
 }
 #endif
 
@@ -6074,7 +6344,7 @@ static NTSTATUS NTAPI ioRegisterPlugPlayNotification(ULONG category, ULONG flags
     NTSTATUS status;
     switch (category) {
     case WK_NOTIFY_PROFILE:
-        /* Windows 95's profile changes do not reach stage 2. */
+        /* Told on Windows 95 (hookProfiles); Windows 3.x has no profiles. */
         return WkNotifyAdd(category, NULL, NULL, NULL, driver, call, context, FALSE, result);
     case WK_NOTIFY_TARGET: {
         PFILE_OBJECT file = data;

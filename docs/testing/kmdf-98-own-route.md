@@ -49,6 +49,32 @@ On 98 SE and Me the cold route verified the provider detector and both pair dige
 - 98 SE proof manifest SHA-256 `7f7350a6ba992fd8df7336427a3412ca2515b36ebf4870dcea288842111fed66`
 - Me proof manifest SHA-256 `f2151ddd9fe23c23574558d38cafd138e5ea6b3b58dc6a978608c67075afc1f1`
 
+## Guest readings (98 First Edition own route, record 0179)
+
+A test kit from this branch (zip SHA-256 `2aec80e7f3cf61b8622f5bd643a2cdbfe7ce947ab3ebae446859fb1b84976d10`, `WKW120.VXD` `ae1abf6f998810bca0ec410c23e83e4c443b90d27ce67dde87abdb932dfe5fc3`), on the 98 FE PCI emulator base, one emulator host. The 1.9 client `WKKMDP9.SYS` is `fdacb718bd68ebbd5019dea1b6731994539717768bc760a55c2df3ce94142310`; the 1.11 client `WKKMDP11.SYS` (staged under the 1.9 client's name) is `5f8ae0587e89c44ecb4f7e31102a904d23f277cfc09e7e36e7ab8d4783bc18e8`.
+
+| Job | System | Result |
+| --- | --- | --- |
+| `kmdf98fe-setupui-98fe-g1` | 98 FE | PASS. Interactive first run: the KMDF page shown (its screenshot shows the component ticked and WDM 6.00 selected), then Setup cancelled. |
+| `kmdf98fe-kpresent9-98fe-g2` | 98 FE | PASS. Setup `/S /WDM=6.00 /KMDF=own`; at the first device start the client installed by the wizard and started (`KMDFT PNP SUMMARY pass=12 fail=0`, built for 1.9); at the next three starts (the third ending in uninstall) the bind refused before IFSMgr (C000026C), recorded and retried, problem 0, `fail=0`; uninstall exit 0, the KMDF keys, folder and kit key gone; the next start reaches the desktop with the client at problem 2. |
+| `kmdf98fe-kpresent11-98fe-g2` | 98 FE | PASS. The same with the 1.11 client (built for 1.11). |
+| `kmdf98fe-mixed-98fe-g1`, `kmdf98fe-mixedown-98fe-g1` | 98 FE | PASS. An ordinary WDM driver at problem 0 and an unrelated device left at problem 2, without and with the own route. |
+| `kmdf98fe-from16-98fe-g1` | 98 FE | PASS. Over the 1.6 release kit with WDM 6.00: Setup exit 0, the supplement replaced (`vxd=new`), `StaticVxD` on the folder's VxD, no `WKW120S.VXD`, route own; at the next start the client installed by the wizard and started, and at the one after it was refused before IFSMgr and retried to problem 0. |
+| `kmdf98fe-from16-98se-g1` | 98 SE | PASS. The same on 98 SE, where the client was installed in preparation: the first start after the upgrade retried it to problem 0. |
+| `kmdf98fe-kpresent9-98se-g2` | 98 SE | PASS. The 98 SE regression of the 1.9 leg. |
+
+Shutdowns on the same base and host, five starts per leg, the client's device present at every start:
+
+| Group | Legs | Starts | Stalled shutdowns |
+| --- | --- | --- | --- |
+| No kit, the client installed without a framework | `kctl-98fe` (3 legs) | 15 | 0 |
+| The own route (1.9 and 1.11 clients) | `kpresent` (7 legs, one cut short by its stall) | 33 | 1 |
+| The kit with WDM 6.00 and no own route, Microsoft's 1.9 pair laid by WKWDFX (the fifth start of each leg after uninstall) | `kctlms-98fe` (3 legs) | 15 | 1 |
+
+Each stall left the system running after the shutdown request; in the control leg the next start continued normally. Both came with the kit installed: one at the third start of `kmdf98fe-kpresent9-98fe-g1`, with the own route and the client at problem 0 (`fail=0`), one at the second start of `kmdf98fe-kctlms-98fe-r2-g4`, without the own route and with the client at problem 2. For the Microsoft-pair legs the count is of observed shutdowns: their first starts are marked invalid in the leg's own verdict, which needed the client to run on that pair (below), and their fifth starts follow uninstall. The counts do not separate the kit from the base, and the cause is unknown. Known limit: an intermittent shutdown stall on 98 FE under this emulator.
+
+In the third group the Microsoft pair served the client only sometimes. In two legs the first device start bound it (`WdfVersionBind` 0, problem 0, `KMDFT PNP SUMMARY pass=11 fail=1`); every other start with the pair installed answered C000007B and left the client at problem 2. In the boot log of `kmdf98fe-kctlms-98fe-g3`, `wdfldr.sys` maps and its `DriverEntry` returns 0, then the image check of `wdf01000.sys` logs `KMDF invalid mapped image` and the bind returns C000007B. The 1.6 release kit gives C000007B at each of the four starts with the pair installed (`kmdf98fe-kctlms16-98fe-g4`). Owed: the cause, its fix and the failing self-test.
+
 ## Guest readings owed
 
 Run the own route on 98 FE, 98 SE and Me with the built pair and its

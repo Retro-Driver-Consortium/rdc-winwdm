@@ -1,0 +1,16 @@
+# WKTR95.SYS: guest driver of design record 0184 (sections 7.4 and 7.5), hosted by WINWDM.386, whose tables
+# give every name. A test image, never shipped.
+hal.dll!KeQueryPerformanceCounter
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExSetTimerResolution
+ntoskrnl.exe!KeClearEvent
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeInitializeDpc
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeTimer
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeSetTimer
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsTerminateSystemThread
+ntoskrnl.exe!ZwClose

@@ -15,11 +15,18 @@ CHECK_TESTS += build/wkcng_test
 build/wkcng_test: qa/wkcng_test.c kernel/wkcng.c kernel/wkcngalg.c kernel/wkcngtab.c kernel/wkcng.h kernel/wkcngalg.h kernel/wkddk.h kernel/pebind.h qa/cng_host/ntddk.h kernel/rdccng.def | build
 	$(CC) -DWK_HOST_TEST -Iqa/cng_host -Ikernel -std=c11 -fshort-wchar -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
+# The guest reading WKCNGT.SYS (qa/cng_drv.c) run on the build host first, and
+# altered copies of the functions, each shown to fail its named check.
+CHECK_TESTS += build/cng_contract_test
+CHECK_SELFTESTS += qa/wkcng_alter.py
+build/cng_contract_test: qa/cng_contract_test.c qa/cng_contract.c qa/cng_contract.h qa/cng_expect.h kernel/wkcng.c kernel/wkcngalg.c kernel/wkcng.h kernel/wkcngalg.h kernel/wkddk.h qa/cng_host/ntddk.h | build
+	$(CC) -DWK_HOST_TEST -Iqa/cng_host -Ikernel -Iqa -std=c11 -fshort-wchar -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
 # The names the stand-ins answer for the RDC USB drivers (design records 0024
 # and 0025, sections 3.6).
 CHECK_SELFTESTS += qa/standin_names.py
 
-MSVC_IMAGES += build/STREAM.SYS build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/WIN95/KS.SYS build/KS.SYS build/USBD.SYS build/RDCCNG.SYS build/WKHID.SYS build/WKPCINT.SYS build/WKKS.SYS
+MSVC_IMAGES += build/STREAM.SYS build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/WIN95/KS.SYS build/KS.SYS build/USBD.SYS build/RDCCNG.SYS build/WKHID.SYS build/WKPCINT.SYS build/WKKS.SYS build/WKCNGT.SYS
 
 build/USB/USBD.SYS: build/USBD.SYS
 	mkdir -p build/USB

@@ -18,7 +18,10 @@
 #define WKCLAIM_NAME 32
 #define WKCLAIM_SIZE (4 + 4 + 32 + 5 * 4 + 2 * WKCLAIM_PATH)
 
-enum WkclaimState { WKCLAIM_STAGED = 1, WKCLAIM_PUBLISHED = 2 };
+/* WITHDRAWN: an undo found the staged file there, never renamed, and is
+ * about to delete it: the claim is that file's alone from then on, and
+ * whatever is at the final name another's. */
+enum WkclaimState { WKCLAIM_STAGED = 1, WKCLAIM_PUBLISHED = 2, WKCLAIM_WITHDRAWN = 3 };
 
 /* The volume serial number, the file index and the size, as
  * GetFileInformationByHandle reports them. */
@@ -41,13 +44,21 @@ int WkclaimName(const char *name);
 /* An absolute path below root (a drive or network folder, no trailing
  * backslash) with no "." or ".." component, no '/' and no stream name. */
 int WkclaimUnder(const char *path, const char *root);
-/* Own Setup may also claim the exact system boot-publisher path. */
+/* The name a file is filled at before it takes its final name (record 0101,
+ * amendment for NT 3.1 to 3.51: 8.3 names on NT 3.1's FAT): NAME.EXT is
+ * staged as NAME.KNW; a final name with no dot or with more than one keeps
+ * itself whole before the extension. Earlier releases staged a file at the
+ * final name plus .KMDFNEW and a folder at it plus .WKNEW: those forms are
+ * read, never written. 0 when the path does not fit or the final name
+ * already has the staged extension. */
+enum WkclaimStaged { WKCLAIM_STAGED_FILE, WKCLAIM_EARLIER_FILE, WKCLAIM_EARLIER_FOLDER };
+int WkclaimStagedPath(char *out, const char *target, enum WkclaimStaged form);
+/* Own Setup may also claim the exact system boot-publisher path, staged
+ * at either of its staged names. */
 int WkclaimOwnPaths(const WkclaimRecord *record, const char *root, const char *boot);
 int WkclaimJournalPath(char *out, const char *base, const char *slot, const char *suffix);
 int WkclaimSameDirectory(const WkclaimIdentity *expected, const WkclaimIdentity *seen,
                          unsigned long attrs);
-int WkclaimDropDirs(const char *target, const char *staged, const WkclaimIdentity *id,
-                    int (*drop)(const char *, const WkclaimIdentity *));
 
 enum WkclaimBootPhase { WKCLAIM_BOOT_UNRECORDED, WKCLAIM_BOOT_RETIRING, WKCLAIM_BOOT_RETIRED,
                        WKCLAIM_BOOT_DETACHING };

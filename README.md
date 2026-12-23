@@ -23,7 +23,7 @@ More: [Known limitations](#known-limitations).
 
 It provides a practical subset of each interface, chosen from surveys of real drivers. A driver that imports a missing function is refused at load; some functions are approximate: [Approximate WDM names](docs/using/approximate-apis.md).
 
-**Contents:** [Installation](#installation) - [Settings](#settings) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Which Windows and what it provides](#which-windows-and-what-it-provides) - [Architecture](#architecture) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
+**Contents:** [Installation](#installation) - [HD Audio with WDMHDA](#hd-audio-with-wdmhda) - [Settings](#settings) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Which Windows and what it provides](#which-windows-and-what-it-provides) - [Architecture](#architecture) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
 
 ## Installation
 
@@ -38,7 +38,7 @@ Each release is one download, `rdc-winwdm-<version>.zip`. The source is this rep
 ### Install with SETUP.EXE
 
 1. Unzip the whole package, keeping its folders together, and run `SETUP.EXE` at the top. It starts the right installer for your Windows.
-2. On **Reported levels**, choose the lowest WDM level your drivers can work with. For rdc-usb-windows alone, choose WDM 1.0 on Windows 95 or WDM 1.10 on NT 3.1 to 4.0. Where Setup offers **KMDF framework (optional)** on this page, keep it ticked if your drivers need KMDF.
+2. On **Reported levels**, choose the lowest WDM level your drivers can work with. For rdc-usb-windows alone, choose WDM 1.0 on Windows 95 or WDM 1.10 on NT 3.1 to 4.0. Where Setup offers **KMDF framework (optional)** on this page, tick it if your drivers are built on KMDF.
 
    ![RDC WinWDM Setup on Windows 95, Reported levels: the WDM level the system reports.](docs/images/usage/setup-95-levels.png)
 
@@ -61,7 +61,7 @@ Setup makes no desktop shortcuts. Its tools are in the Start menu, Programs, **R
 
    ![RDC INF Converter on Windows 98 Second Edition after Convert: the driver folder of an Xbox 360 controller package for Windows 98, the target Windows 98 Second Edition, 25 devices selected, the box of what was done and the list of missing or not-checked functions.](docs/images/usage/infconv-98se-xbox360-warnings.png)
 
-   RDC INF Converter after Convert on Windows 98 Second Edition, with a Windows 98-era driver package (Xbox 360 controllers) converted for Windows 98 SE. The entries left under Missing functions are imports of the package's helper DLLs (`kernel32.dll`, `user32.dll` and the like), which the converter reports as "not checked"; they are expected. A kernel function listed there, such as one from `usbd.sys`, means that this edition of Windows lacks it or that the converter could not check it.
+   RDC INF Converter after Convert on Windows 98 Second Edition, with a Windows 98-era driver package (Xbox 360 controllers) converted for Windows 98 SE. The entry left under Missing functions, `msvcrt.dll!sprintf`, is an import of one of the package's helper DLLs, which the converter reports as "not checked"; it is expected. A kernel function listed there, such as one from `usbd.sys`, means that this edition of Windows lacks it or that the converter could not check it.
 
 6. Install the converted driver as below for your system.
 
@@ -90,6 +90,21 @@ More: [The WDM driver host](docs/using/wdm-driver-host.md).
 2. In Device Manager, choose **Update Driver**, then **Have Disk**, and give the converter's output folder.
 3. If the driver needs the optional WDM services on Windows 2000, XP or Server 2003, [adopt it by its service name](docs/using/install.md#the-approximate-wdm-option-on-windows-2000). Restart when Windows asks.
 
+## HD Audio with WDMHDA
+
+WDMHDA is a separate download from its author, Andrew Hoffman. With RDC WinWDM it plays sound on Windows 95 and Windows NT 3.1 to 4.0. This was tested only in the QEMU emulator, not on a real computer. See [HD Audio with WDMHDA](docs/using/hd-audio.md) for the steps.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/usage/wdmhda-95.png" alt="WDMHDA on Windows 95" width="100%"><br><b>Windows 95:</b> Device Manager, Volume Control and RDC INF Converter.</td>
+<td width="50%" valign="top"><img src="docs/images/usage/wdmhda-nt31.png" alt="WDMHDA on Windows NT 3.1" width="100%"><br><b>Windows NT 3.1:</b> the volume window, and RDC WinWDM Info with the driver loaded.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/usage/wdmhda-nt351.png" alt="WDMHDA on Windows NT 3.51" width="100%"><br><b>Windows NT 3.51:</b> the volume window, and RDC WinWDM Info with the driver loaded.</td>
+<td width="50%" valign="top"><img src="docs/images/usage/wdmhda-nt40.png" alt="WDMHDA on Windows NT 4.0" width="100%"><br><b>Windows NT 4.0:</b> Volume Control, Multimedia Properties and RDC INF Converter.</td>
+</tr>
+</table>
+
 ## Settings
 
 Most drivers need no setting. `HOSTCTL.EXE` changes the levels and shows the status; on NT run it as an administrator.
@@ -99,9 +114,11 @@ Most drivers need no setting. `HOSTCTL.EXE` changes the levels and shows the sta
 - Registry values and logging: [Driver host registry keys](docs/using/wdmhost-keys.md), [Windows 9x log and trace switch](docs/using/windows-9x-log.md).
 - **RDC WinWDM Info** shows the active kernel's selection, the drivers, and the driver host's devices and log. It can also [load an original x86 SYS on native NT](docs/using/install.md#loading-a-sys-on-native-nt).
 
-RDC WinWDM Info opens from the RDC WinWDM group in the Start menu, or in Program Manager on NT 3.x and 4.0. On Windows 98 and later it has the tabs Summary, Drivers, KMDF and Logs. On Windows 2000, XP and Server 2003 the Drivers tab also has Adopt and Release for a driver service; they need an administrator. Windows 95 and NT show the active WDM target of the diagnostic image.
+RDC WinWDM Info opens from the RDC WinWDM group in the Start menu, or in Program Manager on NT 3.x and 4.0. On Windows 98 and later it has the tabs Summary, Drivers, KMDF and Logs. On Windows 2000, XP and Server 2003 the Drivers tab also has Adopt and Release for a driver service; they need an administrator. Windows 95 and NT show the active WDM target of the diagnostic image and the drivers that use RDC WinWDM, and have an **Audio** page for the sound settings.
 
 ![RDC WinWDM Info on Windows XP, Summary tab: kit version, system and configured levels.](docs/images/usage/rdc-info-xp-summary.png)
+
+![RDC WinWDM Info on Windows 95 OSR2, Audio tab: Volume Control, the software mixer and the sample rate conversion quality.](docs/images/usage/info-95osr2-audio.png)
 ## The package
 
 | Path | Contents |
@@ -129,7 +146,7 @@ Attach the report of `HOSTCTL log collect FILE`, after reading it: [Collect a di
 The full list, with workarounds: [Known limitations](docs/using/known-limitations.md).
 
 - **Windows 98 First Edition:** see [its WDM and KMDF limitations](docs/using/known-limitations.md#windows-98-first-edition).
-- On Windows 98 SE and Me, drivers that need `cng.sys` require the 98-family CNG integration, which comes in the next release (maintainers).
+- On Windows 98 SE and Me, drivers that need `cng.sys` are not supported.
 - Full WDM 6.0 compatibility is not claimed. See [Approximate WDM names](docs/using/approximate-apis.md).
 - Windows 3.0 and plain 3.1 are not covered yet.
 
@@ -145,18 +162,18 @@ n/a means Windows supplies the feature itself. Owed means the cell has no passin
 | WDM 1.20 services [2] | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | n/a | n/a | n/a | n/a |
 | WDM 6.00 + Windows 7 additions [2] | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Exact WDM 1.20/6.00 services [3] | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| KMDF 1.9/1.11 (own route) [4] | Option (emulator) | Option (emulator) | Option (emulator) | Yes | Yes | Later release | Owed | Owed | Yes | Yes | Yes | Yes | Yes |
-| KMDF 1.9 (Microsoft route) [4] | Yes | Yes | Yes | Yes | Yes (OSR2) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| KMDF 1.9/1.11 (own route) [4] | Option (emulator) | Option (emulator) | Option (emulator) | Yes | Yes | Option (emulator) | Owed | Owed | Yes | Yes | Yes | Yes | Yes |
+| KMDF 1.9 (Microsoft route) [4] | Yes | Yes | Yes | Yes | No | No | No | No | Yes | Yes | Yes | Yes | Yes |
 | KMDF 1.11 (Microsoft route) [4] | Yes | Yes | Yes | Yes | No | No | No | No | Yes | Yes | Yes | Yes | Yes |
 
 1. Windows 95 reports WDM 1.0 by default and supplies the WDM 1.10 names separately. The NT host defaults to 1.10.
 2. Optional: for hosted drivers on 95 and NT, as added exports on 98 and Me (the native level stays), for adopted drivers on 2000, XP and Server 2003. See [Setting the reported levels](docs/using/maximum-level.md#setting-the-reported-levels-by-system).
 3. Exact where the host allows it. The [API guide](docs/using/approximate-apis.md) lists the remaining limits.
-4. Setup defaults to the own framework. The Microsoft 1.9 route uses the coinstaller payload or a pair you supply; the 1.11 route needs a pair you supply. On NT 3.1 to 3.51, Microsoft's [manually installed pair](docs/using/wdm-driver-host.md#drivers-built-on-the-kernel-mode-driver-framework-kmdf-19-and-111) stays the default, and the own route is an option installed with `nt3-4\kmdf\WKWDFX.EXE` ([steps](docs/using/wdm-driver-host.md#installing-the-own-kmdf-pair-on-nt-3x)), read on emulators only with a locally built copy. 98 FE has no own route, so no KMDF 1.11. Differences: [KMDF 1.9 and 1.11](docs/using/approximate-apis.md#kmdf-19-and-111).
+4. Setup offers the own framework unticked on a new installation: tick it, or use `/KMDF=own` in a silent run. On 98 FE it is offered on version 4.10.1998, on 98 SE on 4.10.2222 and on Me on 4.90.3000; other 98 and Me versions are not offered it. The Microsoft 1.9 route uses the coinstaller payload or a pair you supply; the 1.11 route needs a pair you supply. On NT 3.1 to 3.51, the Program Manager wizard installs the own framework ([steps](docs/using/wdm-driver-host.md#installing-the-own-kmdf-pair-on-nt-3x)) on any number of processors and with the kit on any local volume that Setup can open and flush, FAT on NT 3.1 included; Microsoft's route there is the [manually installed pair](docs/using/wdm-driver-host.md#drivers-built-on-the-kernel-mode-driver-framework-kmdf-19-and-111). On Windows 95, 98 FE, 98 SE and Me, KMDF drivers run on the own route only; Microsoft's files are not used there. Differences: [KMDF 1.9 and 1.11](docs/using/approximate-apis.md#kmdf-19-and-111).
 
 ## Architecture
 
-![Architecture of RDC WinWDM v1.6 showing Setup, HOSTCTL and the INF Converter above the WDM hosts and supplements, class modules, KMDF pair and native system services](docs/architecture.svg)
+![Architecture of RDC WinWDM v1.7 showing Setup, HOSTCTL and the INF Converter above the WDM hosts and supplements, class modules, KMDF pair and native system services](docs/architecture.svg)
 
 Setup, HOSTCTL and the INF Converter manage WDM and KMDF support. The WDM host or supplement depends on the Windows system. [Architecture](docs/architecture.md) explains the drawing.
 
@@ -191,7 +208,7 @@ Build the driver images on Windows first. On Linux, `sh src/installer/cloud-buil
 
 Start with the [documentation index](docs/README.md).
 
-- **Using rdc-winwdm.** [Installation](docs/using/install.md), [Guides](docs/using/guides/README.md), [Driver host](docs/using/wdm-driver-host.md), [RDC INF Converter](docs/using/inf-converter.md), [The maximum reported level](docs/using/maximum-level.md), [Approximate WDM names](docs/using/approximate-apis.md), [Driver host registry keys](docs/using/wdmhost-keys.md), [Collect a diagnostic report](docs/using/log-collect.md), [Scope](docs/using/scope.md), [The package](docs/using/package.md), [Known limitations](docs/using/known-limitations.md), [Release notes](docs/using/release-notes.md)
+- **Using rdc-winwdm.** [Installation](docs/using/install.md), [Guides](docs/using/guides/README.md), [Driver host](docs/using/wdm-driver-host.md), [HD Audio with WDMHDA](docs/using/hd-audio.md), [RDC INF Converter](docs/using/inf-converter.md), [The maximum reported level](docs/using/maximum-level.md), [Approximate WDM names](docs/using/approximate-apis.md), [Driver host registry keys](docs/using/wdmhost-keys.md), [Collect a diagnostic report](docs/using/log-collect.md), [Scope](docs/using/scope.md), [The package](docs/using/package.md), [Known limitations](docs/using/known-limitations.md), [Release notes](docs/using/release-notes.md)
 - **Writing drivers.** [Source interface](docs/using/source-interface.md), [VMM gateway](docs/using/vmm-gateway.md), [AVStream capture](docs/using/avstream.md)
 - **Contributing.** [Working rules](AGENTS.md), [Architecture](docs/architecture.md), [Building](docs/build.md), [Roadmap](docs/roadmap.md), [Design records](docs/design/README.md), [Issues](docs/issues/README.md)
 - **Test records.** [Test records](docs/testing/README.md)

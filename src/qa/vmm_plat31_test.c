@@ -16,6 +16,9 @@
 #include "vxd_plat31.h"
 #include "vxd_ini31.h"
 
+/* vxd_sched.c's depth of open floating-point pairs (record 0184). */
+volatile ULONG WkFpuDepth;
+
 /* vxd_plat31.c's host-test hook: the platform not yet chosen. */
 VOID WkPlat31TestReset(VOID);
 
@@ -115,6 +118,17 @@ BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result)
 {
     ++nativeAttempts;
     if (!nativeOffered) return FALSE;
+    inNative = TRUE;
+    *result = routine(context);
+    inNative = FALSE;
+    return TRUE;
+}
+static BOOLEAN inEvent;
+static unsigned eventCalls;
+BOOLEAN WkFileCallFromEvent(LONG (*routine)(PVOID), PVOID context, PLONG result)
+{
+    if (!inEvent) return FALSE;
+    ++eventCalls;
     inNative = TRUE;
     *result = routine(context);
     inNative = FALSE;
@@ -453,6 +467,16 @@ static void caps(void)
         CHECK(WkPlatRegEnumKey(k, 0, name, sizeof(name)) == 1004);
         CHECK(WkPlatRegEnumValue(k, 0, name, &chars, &type, &value, &bytes) == 1007);
         CHECK(WkPlatRegFlushKey(k) == WK_ERROR_SUCCESS && nativeAttempts == 19);
+    }
+    /* In an event's pass: the worker first, once, its answer kept. */
+    {
+        unsigned before = nativeAttempts;
+        inEvent = TRUE;
+        eventCalls = 0;
+        CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == WK_ERROR_SUCCESS);
+        CHECK(WkPlatRegCloseKey(k) == WK_ERROR_SUCCESS);
+        CHECK(eventCalls == 2 && nativeAttempts == before);
+        inEvent = FALSE;
     }
     lockedRegistry = inHosted = FALSE;
     regMode = 0;

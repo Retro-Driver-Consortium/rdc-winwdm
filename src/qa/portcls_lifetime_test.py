@@ -60,6 +60,8 @@ def build(root, temp, baseline, library):
     if "void PcClockDetach(" in event:
         clocks.append("PcClockDetach")
     header += "".join(function(event, name) for name in clocks)
+    if "static void closePin(" in port:
+        header += function(port, "closePin")
     header += "".join(function(port, name) for name in (
         "PcObjectClose", "pciStreamQuery", "pciStreamAddRef", "pciStreamRelease",
         "pinTimer", "pinSinkQuery", "pinSinkAddRef", "pinSinkRelease", "pinSinkService"))

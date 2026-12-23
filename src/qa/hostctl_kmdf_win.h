@@ -5,6 +5,8 @@
  */
 #ifndef WINWDM_HOSTCTL_KMDF_WIN_H
 #define WINWDM_HOSTCTL_KMDF_WIN_H
+
+#include "../include/wkhiveflush.h"
 #include "hostctl_kmdf_registry.h"
 
 static LONG kmdfRouteBuild(HKEY key, char *build)
@@ -29,13 +31,35 @@ static LONG kmdfRouteReady(HKEY parent, const char *path, HKEY *snapshot)
     return error;
 }
 
+/* WDMHOST's State, read whole; missing when the host published none. */
+static LONG kmdfHostState(char *state, DWORD capacity)
+{
+    HKEY key;
+    LONG error = RegOpenKeyEx(HKEY_LOCAL_MACHINE, WK_WDF_HOST_KEY_A, 0, KEY_READ, &key);
+    if (error != ERROR_SUCCESS) return error;
+    error = kmdfRouteString(key, WK_WDF_HOST_STATE_A, state, capacity, 0);
+    RegCloseKey(key);
+    return error;
+}
+
 #ifndef HOSTCTL_KMDF_TEST
 #include "hostctl_kmdf_route.h"
 #include "../rt/rtsha256.h"
 
+typedef BOOL (WINAPI *HC_KMDF_UNLOCK)(SC_LOCK);
+
 typedef struct {
     HANDLE Mutex;
     HKEY Root;
+    int NoSnapshot;     /* NT 3.1 to 4.0: the publisher made no Boot\Ready */
+    int Offline;        /* write under the SCM lock, WDMHOST stopped or not registered */
+    /* Without a snapshot the SCM lock is taken before the selection is
+     * classified and held until the write is flushed. */
+    SC_HANDLE Scm;
+    SC_LOCK Lock;
+    HC_KMDF_UNLOCK Unlock;
+    int Registered;
+    unsigned long HostState;
 } HC_KMDF_ROUTE_CONTEXT;
 
 static LONG kmdfRouteFixed(HKEY key, const char *name, DWORD type, void *data, DWORD size)
@@ -284,7 +308,9 @@ static LONG kmdfCheckMicrosoftRoute(void)
     LONG error = kmdfMicrosoftRegistration(0);
 
     if (error != ERROR_SUCCESS) return error;
-    error = kmdfNativeMicrosoftFile("Wdf01000", "wdf01000.sys", major == 4, major == 5,
+    /* NT 3.1 to 4.0: the hosted pair HOSTCTL kmdf register 1 left in the
+     * drivers folder, never the WdfLdr service of Windows 2000 and later. */
+    error = kmdfNativeMicrosoftFile("Wdf01000", "wdf01000.sys", major <= 4, major == 5,
                                     path, &libraryMapped);
     if (error != ERROR_SUCCESS) return error;
     error = kmdfRouteReadFile(path, &image);
@@ -292,7 +318,7 @@ static LONG kmdfCheckMicrosoftRoute(void)
     if (!kmdfRouteX86(image) || !WkwdfxVersionOf(image, &library)) error = ERROR_INVALID_DATA;
     free((void *)image.data);
     if (error != ERROR_SUCCESS) return error;
-    if (major == 4) {
+    if (major <= 4) {
         if (!HcKmdfReplaceLeaf(path, sizeof(path), hcPathLeaf(path) - path, "wdfldr.sys"))
             return ERROR_INVALID_DATA;
     }
@@ -319,8 +345,7 @@ static long kmdfRouteBegin(void *context)
     char id[WK_WDF_BUILD_CHARS];
     LONG error;
 
-    if ((version & 0x80000000UL) ||
-        ((version & 0xffff) != 4 && (version & 0xff) != 5 && (version & 0xffff) != 6))
+    if (!HcKmdfRouteSupported(version))
         return ERROR_NOT_SUPPORTED;
     route->Mutex = CreateMutex(NULL, FALSE, WK_WDF_WRITER_MUTEX);
     if (!route->Mutex) return GetLastError();
@@ -338,8 +363,126 @@ static long kmdfRouteBegin(void *context)
         error = kmdfRouteRead(boot, "Route", 1, &captured);
         if (error == ERROR_SUCCESS && captured == WK_WDF_OWN) error = kmdfRouteBuild(boot, id);
         RegCloseKey(boot);
+    } else if (kmdfRouteMissing(error) && HcKmdfRouteHosted(version)) {
+        /* WDMHOST's publisher refused this boot: repairs only (record 0101,
+         * amendment for NT 3.1 to 3.51, "HOSTCTL"). */
+        route->NoSnapshot = 1;
+        error = ERROR_SUCCESS;
     }
     return error;
+}
+
+static int kmdfRouteProcessorLimit(void *context)
+{
+    char state[WK_WDF_HOST_STATE_CHARS];
+    DWORD version = GetVersion();
+    (void)context;
+    if (!HcKmdfRouteNt3(version)) return 0;
+    return HcKmdfProcessorLimit(version, kmdfHostState(state, sizeof(state)) == ERROR_SUCCESS ? state : NULL);
+}
+
+/* Whether the build that ActiveBuild names fails today's checks as missing
+ * or invalid. */
+static int kmdfOwnMissing(void *context)
+{
+    LONG error = kmdfCheckOwnRoute(((HC_KMDF_ROUTE_CONTEXT *)context)->Root);
+    return kmdfRouteMissing(error) || error == ERROR_INVALID_DATA;
+}
+
+/* Without a snapshot: a broken selection is repaired (own after Verify's
+ * checks of ActiveBuild's build; Microsoft's clears it); a healthy one
+ * keeps every normal check. Either needs a time no capture runs. */
+/* The service database lock, then WDMHOST's state under it (record 0101,
+ * amendment for NT 3.1 to 3.51, "HOSTCTL"). LockServiceDatabase and
+ * QueryServiceStatus are taken at run time, as adoptionApply and
+ * serviceStopped do (both in NT 3.1's advapi32). */
+static void kmdfRouteLock(HC_KMDF_ROUTE_CONTEXT *state)
+{
+    typedef SC_LOCK (WINAPI *LockDatabase)(SC_HANDLE);
+    typedef BOOL (WINAPI *ServiceStatusQuery)(SC_HANDLE, LPSERVICE_STATUS);
+    HMODULE advapi = GetModuleHandle("ADVAPI32.DLL");
+    LockDatabase lockDatabase = advapi ? (LockDatabase)GetProcAddress(advapi, "LockServiceDatabase") : NULL;
+    ServiceStatusQuery query = advapi ? (ServiceStatusQuery)GetProcAddress(advapi, "QueryServiceStatus") : NULL;
+    SC_HANDLE svc;
+    SERVICE_STATUS status;
+
+    state->Unlock = advapi ? (HC_KMDF_UNLOCK)GetProcAddress(advapi, "UnlockServiceDatabase") : NULL;
+    state->Registered = 1;
+    state->HostState = 0;
+    if (!lockDatabase || !state->Unlock || !query) return;
+    state->Scm = OpenSCManager(NULL, NULL, SC_MANAGER_LOCK | SC_MANAGER_CONNECT);
+    if (state->Scm) state->Lock = lockDatabase(state->Scm);
+    if (!state->Lock) return;
+    svc = OpenService(state->Scm, HC_HOST_SERVICE, SERVICE_QUERY_STATUS);
+    if (svc) {
+        if (query(svc, &status)) state->HostState = status.dwCurrentState;
+        CloseServiceHandle(svc);
+    } else if (GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST) {
+        state->Registered = 0;
+    }
+}
+
+static void kmdfRouteUnlock(HC_KMDF_ROUTE_CONTEXT *state)
+{
+    if (state->Lock) state->Unlock(state->Lock);
+    if (state->Scm) CloseServiceHandle(state->Scm);
+    state->Lock = NULL;
+    state->Scm = NULL;
+}
+
+static int kmdfRouteRepairable(void *context, int route)
+{
+    HC_KMDF_ROUTE_CONTEXT *state = context;
+    char host[WK_WDF_HOST_STATE_CHARS];
+    int pending, configured = WK_WDF_INVALID, write, mode;
+    LONG error;
+    HKEY boot;
+
+    (void)route;
+    if (!state->NoSnapshot) return HC_KMDF_ROUTE_NORMAL;
+    /* The lock first, then the publication and the selection read again
+     * under it: no capture can start from here to the flushed write. A
+     * snapshot published meanwhile asks for the command again. */
+    kmdfRouteLock(state);
+    if (kmdfRouteReady(state->Root, "Boot", &boot) == ERROR_SUCCESS) {
+        RegCloseKey(boot);
+        return HC_KMDF_ROUTE_REFUSE;
+    }
+    write = HcKmdfNoSnapshotWrite(kmdfHostState(host, sizeof(host)) == ERROR_SUCCESS ? host : NULL);
+    error = kmdfRouteRead(state->Root, "PendingRoute", 0, &pending);
+    if (error == ERROR_SUCCESS)
+        pending = pending == WK_WDF_OWN ? HC_KMDF_PENDING_OWN : HC_KMDF_PENDING_MICROSOFT;
+    else if (kmdfRouteMissing(error)) pending = HC_KMDF_PENDING_NONE;
+    else if (error == ERROR_INVALID_DATA) pending = HC_KMDF_PENDING_MALFORMED;
+    else pending = -1;
+    if (kmdfRouteRead(state->Root, "Route", 0, &configured) != ERROR_SUCCESS)
+        configured = WK_WDF_INVALID;
+    /* The effective selection: a valid PendingRoute, else Route. A healthy
+     * one is switched only offline, with every normal check. */
+    mode = HcKmdfRepairMode(pending, configured == WK_WDF_OWN, kmdfOwnMissing, state);
+    write = HcKmdfNoSnapshotPlan(mode, write);
+    if (write == HC_KMDF_WRITE_REFUSED) return HC_KMDF_ROUTE_REFUSE;
+    state->Offline = write == HC_KMDF_WRITE_OFFLINE;
+    return mode;
+}
+
+static LONG kmdfRouteWrite(HKEY root, const char *route)
+{
+    LONG error = RegSetValueEx(root, "PendingRoute", 0, REG_SZ,
+                               (const BYTE *)route, (DWORD)strlen(route) + 1);
+    return error == ERROR_SUCCESS ? WkRegFlushKey(root) : error;
+}
+
+/* Offline (record 0101, amendment for NT 3.1 to 3.51, "HOSTCTL"): every
+ * service start fails while the lock is held, so WDMHOST, stopped under
+ * it, runs no capture until the write is flushed and the lock released.
+ * LockServiceDatabase and QueryServiceStatus are taken at run time, as
+ * adoptionApply and serviceStopped do (both in NT 3.1's advapi32). */
+static long kmdfRouteWriteOffline(HC_KMDF_ROUTE_CONTEXT *state, const char *route)
+{
+    if (!HcKmdfOfflineAllowed(state->Lock != NULL, state->Registered, state->HostState))
+        return HC_KMDF_ROUTE_NOT_OFFLINE;
+    return kmdfRouteWrite(state->Root, route);
 }
 
 static long kmdfRouteVerify(void *context, int route, int *invalid)
@@ -353,8 +496,9 @@ static long kmdfRouteVerify(void *context, int route, int *invalid)
 static long kmdfRouteSetPending(void *context, const char *route)
 {
     HC_KMDF_ROUTE_CONTEXT *state = context;
-    return RegSetValueEx(state->Root, "PendingRoute", 0, REG_SZ,
-                         (const BYTE *)route, (DWORD)strlen(route) + 1);
+    /* Flushed either way: "for the next Windows start" is said only of a
+     * value that is on the disk. */
+    return state->Offline ? kmdfRouteWriteOffline(state, route) : kmdfRouteWrite(state->Root, route);
 }
 
 /* Microsoft's route on NT 3.1 to 4.0 binds only at the host's WDM 6.00
@@ -369,16 +513,19 @@ static int kmdfRouteLevelMissing(void *context, int route)
 
 static int kmdfRouteCommand(int argc, char **argv)
 {
-    HC_KMDF_ROUTE_CONTEXT state = { NULL, NULL };
+    HC_KMDF_ROUTE_CONTEXT state = { NULL, NULL, 0, 0, NULL, NULL, NULL, 1, 0 };
     HC_KMDF_ROUTE_OPS ops;
-    char line[160];
+    char line[256];
     int result;
     ops.Context = &state;
     ops.Begin = kmdfRouteBegin;
     ops.Verify = kmdfRouteVerify;
     ops.SetPending = kmdfRouteSetPending;
     ops.LevelMissing = kmdfRouteLevelMissing;
+    ops.ProcessorLimit = kmdfRouteProcessorLimit;
+    ops.Repairable = kmdfRouteRepairable;
     result = HcKmdfRouteCommand(argc, argv, &ops, line);
+    kmdfRouteUnlock(&state);
     if (state.Root) RegCloseKey(state.Root);
     if (state.Mutex) {
         ReleaseMutex(state.Mutex);
@@ -393,6 +540,7 @@ static int kmdfRouteCommand(int argc, char **argv)
 static int kmdfRouteStatus(void)
 {
     HKEY root, boot, decision, check;
+    char hostState[WK_WDF_HOST_STATE_CHARS];
     int rc = 0, configured = 0, pending = 0, running = 0, selected = 0;
     DWORD os = GetVersion();
     LONG error;
@@ -459,6 +607,19 @@ static int kmdfRouteStatus(void)
            "Running route: %s\nRunning build: %s\nAdopted-driver pair: %s\n",
            kmdfRouteToken(configured), activeBuild, pendingRoute, kmdfRouteToken(running),
            runningBuild, pair);
+    /* NT 3.1 to 4.0: WDMHOST's own decision, whether or not Boot\Ready
+     * exists (record 0101, amendment for NT 3.1 to 3.51). */
+    if (!(os & 0x80000000UL) && (os & 0xff) <= 4) {
+        error = kmdfHostState(hostState, sizeof(hostState));
+        if (error == ERROR_SUCCESS) {
+            printf("Host state: %s\n", hostState);
+        } else if (kmdfRouteMissing(error)) {
+            printf("Host state: unknown (the host did not publish its state this boot)\n");
+        } else {
+            printf("Host state: unavailable\n");
+            rc = 1;
+        }
+    }
     return rc;
 }
 #endif

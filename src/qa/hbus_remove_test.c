@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <pthread.h>
+#include <sched.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -63,6 +64,7 @@ typedef size_t ULONG_PTR;
 typedef void *PVOID;
 typedef unsigned short USHORT, WCHAR;
 typedef uint64_t ULONGLONG;
+typedef enum { PowerDeviceUnspecified, PowerDeviceD0, PowerDeviceD1, PowerDeviceD2, PowerDeviceD3 } DEVICE_POWER_STATE;
 typedef struct WH_DRIVER {
     struct WH_DRIVER *Object;
     WH_UNLOAD Unload;
@@ -93,6 +95,7 @@ typedef struct WH_NODE {
     LONG Refs;
     UCHAR Wait, AfterState;
     BOOLEAN TargetLive, ReloadWait, RemoveComplete, Forgotten, StatePending;
+    DEVICE_POWER_STATE Power;
     ULONG PnpState;
     WCHAR DeviceId[1], Name[1];
 } WH_NODE;
@@ -140,6 +143,22 @@ static void KeReleaseSpinLock(int *lock, KIRQL old)
     *lock = FALSE;
 }
 static void WhLog(const char *fmt, ...) { (void)fmt; }
+
+/* Idle detection's entry for one device, and what another thread does the
+ * moment the tree lock is let go before it is forgotten. */
+static PDEVICE_OBJECT idleEntry;
+static void (*beforeForget)(PDEVICE_OBJECT device);
+static BOOLEAN WhDeletionBegun(PDEVICE_OBJECT device);
+#define deletionAsked(d) WhDeletionBegun(d)
+static void WkPoIdleForget(PDEVICE_OBJECT device)
+{
+    void (*hook)(PDEVICE_OBJECT) = beforeForget;
+    CHECK(!treeLock && !device->Deleted);
+    CHECK(deletionAsked(device));      /* no registration is taken any more */
+    beforeForget = NULL;
+    if (hook) hook(device);
+    if (idleEntry == device) idleEntry = NULL;
+}
 static NTSTATUS WkNotifyTarget(PVOID target, int event)
 {
     CHECK(target);
@@ -267,6 +286,7 @@ static void IoDeleteDevice(PDEVICE_OBJECT device)
 {
     CHECK(!nativeDetachActive);
     CHECK(!device->Deleted && device->Refs == 1 && !treeLock);
+    CHECK(idleEntry != device);
     if (attachDuringDelete) CHECK(!WhIoAttachDeviceToDeviceStack(&attachment, device));
     ++device->Deleted;
     logStep('D');
@@ -275,6 +295,7 @@ static void forgetName(PDEVICE_OBJECT device) { (void)device; }
 static DQ_START *dqExtra(PDEVICE_OBJECT device)
 {
     CHECK(treeLock);
+    CHECK(device != NULL);
     return device->NoRecord ? NULL : &device->Start;
 }
 static void retirePort(WH_NAME *name) { (void)name; }
@@ -289,6 +310,41 @@ static NTSTATUS nativeAttach(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
     target->AttachedDevice = source;
     return STATUS_SUCCESS;
 }
+/* A detach on another thread, held inside the kernel's own routine until the
+ * deletion has let the tree lock go. */
+static pthread_t detacher;
+static volatile int detachInside, detachGo;
+static PDEVICE_OBJECT slowDetach;
+VOID NTAPI WhIoDetachDevice(PDEVICE_OBJECT target);
+static void *detachThread(void *context) { WhIoDetachDevice(context); return NULL; }
+static void startDetach(PDEVICE_OBJECT target)
+{
+    detachInside = detachGo = FALSE;
+    slowDetach = target;
+    CHECK(!pthread_create(&detacher, NULL, detachThread, target));
+    while (!detachInside) sched_yield();
+}
+static void detachWins(PDEVICE_OBJECT target)
+{
+    (void)target;
+    detachGo = TRUE;
+    CHECK(!pthread_join(detacher, NULL));
+    CHECK(!target->Deleted && target->AttachedDevice == NULL);
+}
+static void detachNow(PDEVICE_OBJECT target)
+{
+    WhIoDetachDevice(target);
+    CHECK(!target->Deleted);
+}
+static void run(void (**hook)(void)) { void (*call)(void) = *hook; *hook = NULL; if (call) call(); }
+static void (*afterRecord)(void);
+static PDEVICE_OBJECT raced;
+static void finishRaced(void)
+{
+    if (slowDetach) { detachGo = TRUE; CHECK(!pthread_join(detacher, NULL)); }
+    else WhIoDetachDevice(raced);
+}
+
 static void *walkAttachment(void *context)
 {
     PDEVICE_OBJECT lower = context, walkedUpper;
@@ -316,6 +372,11 @@ static void IoDetachDevice(PDEVICE_OBJECT target)
         while (!walkCaptured) pthread_cond_wait(&walkChange, &walkGate);
         pthread_mutex_unlock(&walkGate);
     }
+    if (target == slowDetach) {
+        detachInside = TRUE;
+        while (!detachGo) sched_yield();
+        slowDetach = NULL;
+    }
     target->AttachedDevice = NULL;
     if (deleteDuringDetach) {
         nativeDetachActive = TRUE;
@@ -331,7 +392,108 @@ static SYSTEM_ROUTINE WhSystemRoutine(const char *name)
     return NULL;
 }
 
+static void init(WH_NODE *n, DEVICE *pdo, ULONG state);
+static int driverHolds, refuseHold;
+static BOOLEAN WhHoldDriverCallback(WH_DRIVER *driver) { (void)driver; if (refuseHold) return FALSE; ++driverHolds; return TRUE; }
+/* For a copy that reads a link twice: the second finds it gone. */
+static int linkGoes;
+static PDEVICE_OBJECT readLink(PDEVICE_OBJECT d) { return linkGoes && ++linkGoes == 3 ? NULL : d->AttachedDevice; }
+#define READ_LINK(d) readLink(d)
+
 #include "hbus_remove_under_test.h"
+
+static BOOLEAN admit(PDEVICE_OBJECT device, PDEVICE_OBJECT expect)
+{
+    PDEVICE_OBJECT got = WhReferencePowerTarget(device);
+    CHECK(got == NULL || got == expect);
+    if (got) { CHECK(driverHolds == 1 && got->Refs >= 1); --got->Refs; }
+    else CHECK(!driverHolds);
+    driverHolds = 0;
+    return (BOOLEAN)(got != NULL);
+}
+static PDEVICE_OBJECT admitBase, admitTop;
+static BOOLEAN admitted;
+/* In the kernel's detach, and in a deletion before it is forgotten. */
+static void admitMeanwhile(PDEVICE_OBJECT device) { (void)device; admitted = admit(admitBase, admitTop); }
+
+static void powerAdmission(void)
+{
+    DEVICE stack[3], none;
+    WH_DRIVER any = {0};
+    WH_NODE n, *found = &n;
+    int i, at, refs;
+    memset(&none, 0, sizeof(none));
+    for (at = 0; at < 3; ++at) {
+        memset(stack, 0, sizeof(stack));
+        for (i = 0; i < 3; ++i) { stack[i].DriverObject = &any; if (i < 2) stack[i].AttachedDevice = &stack[i + 1]; }
+        linkGoes = TRUE;
+        CHECK(admit(&stack[0], &stack[2]) && admit(&stack[2], &stack[2]));
+        linkGoes = FALSE;
+        refuseHold = TRUE;
+        CHECK(!admit(&stack[0], &stack[2]));
+        refuseHold = FALSE;
+        /* Held in the table, in the device's own record, or being asked. */
+        deferred[1] = &stack[at];
+        CHECK(!admit(&stack[0], &stack[2]) && admit(&stack[2], &stack[2]) == (at != 2));
+        deferred[1] = NULL;
+        stack[at].Start.DeletePending = TRUE;
+        CHECK(!admit(&stack[0], &stack[2]));
+        stack[at].Start.DeletePending = FALSE;
+        admitBase = &stack[0];
+        admitTop = &stack[2];
+        admitted = TRUE;
+        beforeForget = admitMeanwhile;
+        WhIoDeleteDevice(&stack[at]);
+        CHECK(!admitted);
+        deferred[0] = NULL;
+        /* A detach under way of a device above. */
+        memset(stack, 0, sizeof(stack));
+        for (i = 0; i < 3; ++i) { stack[i].DriverObject = &any; if (i < 2) stack[i].AttachedDevice = &stack[i + 1]; }
+        if (at < 2) {
+            startDetach(&stack[at]);
+            admitted = admit(&stack[0], &stack[2]);
+            CHECK(!admitted);
+            detachWins(&stack[at]);
+            CHECK(admit(&stack[0], &stack[at]));
+        }
+    }
+    /* The state is a copy, and the node's references are as they were. */
+    init(&n, &stack[0], WH_NODE_STARTED);
+    stack[0].AttachedDevice = &stack[1];
+    stack[1].AttachedDevice = NULL;
+    n.Power = PowerDeviceD2;
+    n.Refs = refs = 1;
+    allNodes = found;
+    CHECK(WhNodePower(&stack[0]) == PowerDeviceD2 && WhNodePower(&stack[1]) == PowerDeviceD2);
+    CHECK(WhNodePower(&none) == PowerDeviceUnspecified);
+    CHECK(n.Refs == refs && !treeLock);
+    allNodes = NULL;                   /* the node left the tree in between */
+    CHECK(WhNodePower(&stack[0]) == PowerDeviceUnspecified);
+}
+
+/* The idle entry goes before any thread can carry out the deletion. */
+static void idleDeletions(void)
+{
+    DEVICE lower, upper;
+    int way;
+    for (way = 0; way < 5; ++way) {
+        memset(&lower, 0, sizeof(lower));
+        memset(&upper, 0, sizeof(upper));
+        idleEntry = &lower;
+        raced = &lower;
+        slowDetach = NULL;
+        if (way) CHECK(WhIoAttachDeviceToDeviceStack(&upper, &lower) == &lower);
+        if (way == 1) beforeForget = detachNow;             /* the last detach comes in between */
+        if (way == 1 || way == 4) afterRecord = finishRaced;
+        if (way == 2) { startDetach(&lower); beforeForget = detachWins; afterRecord = finishRaced; }
+        if (way == 3) deleteDuringDetach = TRUE, WhIoDetachDevice(&lower), deleteDuringDetach = FALSE;
+        else WhIoDeleteDevice(&lower);
+        if (way == 4 && !lower.Deleted) { CHECK(!idleEntry); WhIoDetachDevice(&lower); }
+        CHECK(lower.Deleted == 1 && !idleEntry && !lower.Refs && !upper.Refs && !detaching && !deletions && !deferred[0]);
+        beforeForget = NULL;
+        afterRecord = NULL;
+    }
+}
 
 static void init(WH_NODE *n, DEVICE *pdo, ULONG state)
 {
@@ -559,6 +721,12 @@ int main(void)
         }
     }
 
+    (void)run;
+    (void)readLink;
+    CHECK(walkCaptured && walkResume);
+    attachDuringDelete = FALSE;
+    idleDeletions();
+    powerAdmission();
     puts("hbus_remove_test: removal, device-state, native detach and deferred deletion scenarios passed");
     return 0;
 }

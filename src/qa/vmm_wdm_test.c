@@ -516,6 +516,79 @@ static void timers(void)
     CHECK(WkSchedPass() && ticks[2] == 1 && blocksOut == before - 3);
 }
 
+/* -------------------------------------------------------- idle detection */
+
+/* The whole of it on this backend: the thread, the clock, the hooks and the
+ * request through the real PoRequestPowerIrp (design record 0185). */
+static int idleIrps;
+static PDEVICE_OBJECT idleDevice;
+static NTSTATUS idlePower(PDEVICE_OBJECT device, PIRP irp)
+{
+    PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
+    CHECK(device == idleDevice && s->MajorFunction == IRP_MJ_POWER && s->MinorFunction == IRP_MN_SET_POWER);
+    CHECK(s->Parameters.Power.Type == DevicePowerState && s->Parameters.Power.State.DeviceState == PowerDeviceD3);
+    ++idleIrps;
+    CALL(POWER_STATE (*)(PDEVICE_OBJECT, POWER_STATE_TYPE, POWER_STATE), "PoSetPowerState")
+        (device, DevicePowerState, s->Parameters.Power.State);
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    WvIofCompleteRequest(irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static void idleDetection(void)
+{
+    typedef PULONG (*REGISTER)(PDEVICE_OBJECT, ULONG, ULONG, DEVICE_POWER_STATE);
+    REGISTER enroll = CALL(REGISTER, "PoRegisterDeviceForIdleDetection");
+    PVOID dispatch = (PVOID)driver.MajorFunction[IRP_MJ_POWER];
+    POWER_STATE d0;
+    PULONG cell;
+    long before;
+    d0.DeviceState = PowerDeviceD0;
+    driver.MajorFunction[IRP_MJ_POWER] = idlePower;
+    idleDevice = makeDevice(NULL);
+    CHECK(!enroll(idleDevice, 1, 1, PowerDeviceD3));      /* not started */
+    WkSvcIdleStart();
+    advance(3000);
+    before = blocksOut;
+    cell = enroll(idleDevice, 1, 3, PowerDeviceD3);
+    CHECK(cell && blocksOut == before + 1);
+    advance(3500);
+    CHECK(!idleIrps && *cell == 2);
+    advance(1000);
+    CHECK(idleIrps == 1 && *cell == 3 && blocksOut == before + 1);
+    advance(10000);
+    CHECK(idleIrps == 1 && *cell == 3);
+    /* Used again, and busied each second through the exported routine. */
+    CALL(POWER_STATE (*)(PDEVICE_OBJECT, POWER_STATE_TYPE, POWER_STATE), "PoSetPowerState")(idleDevice, DevicePowerState, d0);
+    {
+        int i;
+        for (i = 0; i < 10; ++i) {
+            CALL(VOID (*)(PULONG), "PoSetDeviceBusy")(cell);
+            advance(1000);
+        }
+    }
+    CHECK(idleIrps == 1);
+    advance(5000);
+    CHECK(idleIrps == 2);
+    CALL(POWER_STATE (*)(PDEVICE_OBJECT, POWER_STATE_TYPE, POWER_STATE), "PoSetPowerState")(idleDevice, DevicePowerState, d0);
+    CALL(VOID (*)(PULONG), "PoSetDeviceBusy")(cell);
+    CHECK(!enroll(idleDevice, 0, 0, PowerDeviceD3));
+    advance(10000);
+    CHECK(idleIrps == 2);
+    /* Deleted with a reference still out: forgotten at once, and refused. */
+    CHECK(enroll(idleDevice, 1, 1, PowerDeviceD3) == cell);
+    WkObjectReference(idleDevice);
+    WvIoDeleteDevice(idleDevice);
+    CHECK(blocksOut == before && !enroll(idleDevice, 1, 1, PowerDeviceD3));
+    CHECK(!enroll((PDEVICE_OBJECT)&driver, 1, 1, PowerDeviceD3));
+    advance(5000);
+    CHECK(idleIrps == 2 && blocksOut == before);
+    WkObjectDereference(idleDevice);
+    WkPoIdleClose();
+    WkSchedPass();
+    driver.MajorFunction[IRP_MJ_POWER] = (PDRIVER_DISPATCH)dispatch;
+}
+
 /* ---------------------------------------------------------- share access */
 
 typedef NTSTATUS (*CHECK_SHARE)(ACCESS_MASK, ULONG, PFILE_OBJECT, PSHARE_ACCESS, BOOLEAN);
@@ -850,6 +923,12 @@ static void others(void)
           CALL(PVOID (*)(PUNICODE_STRING), "MmGetSystemRoutineAddress")(uni("HalOnly")) == (PVOID)&portValue &&
           !CALL(PVOID (*)(PUNICODE_STRING), "MmGetSystemRoutineAddress")(uni("NoSuchRoutine")) &&
           !CALL(PVOID (*)(PUNICODE_STRING), "MmGetSystemRoutineAddress")(NULL));
+    {
+        /* Told at run time only, to the own framework: no import resolves it. */
+        BOOLEAN (NTAPI *none)(VOID) = (BOOLEAN (NTAPI *)(VOID))
+            CALL(PVOID (*)(PUNICODE_STRING), "MmGetSystemRoutineAddress")(uni("WkKmdfHasNoObjectSecurity"));
+        CHECK(none && none() && !WkLoaderLookup("ntoskrnl.exe", "WkKmdfHasNoObjectSecurity"));
+    }
 
     CHECK(find("ZwLoadDriver") != NULL);
     CHECK(CALL(NTSTATUS (NTAPI *)(PUNICODE_STRING), "ZwLoadDriver")(uni("Disk")) == STATUS_NOT_IMPLEMENTED);
@@ -885,12 +964,140 @@ static void others(void)
 
 static ULONG mapBase, mapBytes, maps;
 static int mapFails;
+/* As Windows 95 seems to: a range within one mapped before gets its address. */
+static int mapShares;
+static struct { ULONG Physical, Bytes, Linear; } mapped[32];
+static unsigned mappedCount;
+static void (*whileMapping)(void);     /* called once: another caller, the list being free */
 PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes)
 {
+    void (*hook)(void) = whileMapping;
+    CHECK(!masked);
     if (mapFails) return NULL;
+    whileMapping = NULL;
+    if (hook) hook();
     mapBase = physical;
     mapBytes = bytes;
+    if (mapShares) {
+        unsigned i;
+        ++maps;
+        for (i = 0; i < mappedCount; ++i)
+            if (physical >= mapped[i].Physical && physical + bytes <= mapped[i].Physical + mapped[i].Bytes)
+                return (PVOID)(ULONG_PTR)(mapped[i].Linear + (physical - mapped[i].Physical));
+        CHECK(mappedCount < sizeof(mapped) / sizeof(mapped[0]));
+        mapped[mappedCount].Physical = physical;
+        mapped[mappedCount].Bytes = bytes;
+        mapped[mappedCount].Linear = 0x40000000u + 0x1000000u * mappedCount;
+        return (PVOID)(ULONG_PTR)mapped[mappedCount++].Linear;
+    }
     return (PVOID)(ULONG_PTR)(0xc1000000u + 0x1000000u * maps++);
+}
+
+/* Views over kept mappings (design record 0185, section 5.3). */
+typedef NTSTATUS (*VIEW_MAP)(HANDLE, HANDLE, PVOID *, ULONG_PTR, SIZE_T, PLARGE_INTEGER, PSIZE_T, SECTION_INHERIT, ULONG, ULONG);
+static HANDLE viewSection;
+static PUCHAR view(ULONG physical, ULONG bytes)
+{
+    PVOID base = NULL;
+    LARGE_INTEGER offset;
+    SIZE_T size = bytes;
+    offset.QuadPart = physical;
+    CHECK(CALL(VIEW_MAP, "ZwMapViewOfSection")(viewSection, (HANDLE)(LONG_PTR)-1, &base, 0, 0, &offset, &size, 1, 0, 4) ==
+          STATUS_SUCCESS && size == bytes && offset.QuadPart == physical && base);
+    return base;
+}
+static NTSTATUS unview(PUCHAR address)
+{
+    return CALL(NTSTATUS (*)(HANDLE, PVOID), "ZwUnmapViewOfSection")((HANDLE)(LONG_PTR)-1, address);
+}
+static PUCHAR innerView;
+static void mapMeanwhile(void) { innerView = view(0xd0200000u, 0x20000); }
+
+static void keptMappings(HANDLE section)
+{
+    PUCHAR whole, part, second, third;
+    ULONG made, i;
+    viewSection = section;
+    /* A mapping let go serves what it contains, at the right place. */
+    whole = view(0xd0000000u, 0x100000);
+    made = maps;
+    CHECK(unview(whole + 0xfffff) == STATUS_SUCCESS);
+    for (i = 0; i < 200; ++i) {
+        ULONG at = (i % 16) << 16, bytes = 0x100000 - at - ((i % 7) << 12);
+        part = view(0xd0000000u + at, bytes);
+        CHECK(part == whole + at && maps == made);
+        /* Past the view, in the rest of the mapping, there is no view. */
+        CHECK(unview(part + bytes) == STATUS_NOT_MAPPED_VIEW);
+        if (at) CHECK(unview(part - 1) == STATUS_NOT_MAPPED_VIEW);
+        CHECK(unview(part + bytes - 1) == STATUS_SUCCESS && unview(part) == STATUS_NOT_MAPPED_VIEW);
+    }
+    /* One open view a mapping: the same base, unequal lengths and an
+     * overlap get addresses of their own, let go by any address inside. */
+    for (i = 0; i < 2; ++i) {
+        whole = view(0xd0000000u, 0x100000);
+        part = view(0xd0000000u, 0x20000);
+        second = view(0xd0010000u, 0x30000);
+        CHECK(whole != part && part != second && (part < whole || part >= whole + 0x100000) &&
+              (second < whole || second >= whole + 0x100000) && (second < part || second >= part + 0x20000));
+        CHECK(maps == made + 2);       /* the second round finds all three again */
+        CHECK(unview((i ? second : whole) + 0x10001) == STATUS_SUCCESS);
+        CHECK(unview(part + 0x1ffff) == STATUS_SUCCESS);
+        CHECK(unview((i ? whole : second) + 0x20002) == STATUS_SUCCESS);
+        CHECK(unview(whole) == STATUS_NOT_MAPPED_VIEW && unview(part) == STATUS_NOT_MAPPED_VIEW &&
+              unview(second) == STATUS_NOT_MAPPED_VIEW);
+    }
+    /* The smallest that will do is taken, the large one left. */
+    part = view(0xd0000000u, 0x10000);
+    third = view(0xd0000000u, 0x100000);
+    CHECK(maps == made + 2 && unview(part) == STATUS_SUCCESS && unview(third) == STATUS_SUCCESS);
+    /* Neither the bytes below nor above a mapping are its own. */
+    part = view(0xcfff0000u, 0x20000);
+    second = view(0xd00f0000u, 0x20000);
+    CHECK(maps == made + 4 && unview(part) == STATUS_SUCCESS && unview(second) == STATUS_SUCCESS);
+    /* Another caller maps the same range while the first is in the VMM. */
+    whileMapping = mapMeanwhile;
+    part = view(0xd0200000u, 0x20000);
+    CHECK(maps == made + 6 && innerView != part);
+    second = view(0xd0200000u, 0x20000);
+    CHECK(maps == made + 7 && second != part && second != innerView);
+    CHECK(unview(part) == STATUS_SUCCESS && unview(innerView) == STATUS_SUCCESS && unview(second) == STATUS_SUCCESS);
+}
+
+/* Open views that share addresses (section 5.3). */
+static void sharedMappings(void)
+{
+    static const UCHAR orders[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+    PUCHAR v[3], small, large;
+    unsigned i, k;
+    mapShares = 1;
+    /* By their bases, in any order, each is let go; then none is left. */
+    for (i = 0; i < 6; ++i) {
+        v[0] = view(0xe0000000u, 0x100000);
+        v[1] = view(0xe0000000u, 0x20000);
+        v[2] = view(0xe0010000u, 0x30000);
+        CHECK(v[1] == v[0] && v[2] == v[0] + 0x10000);
+        for (k = 0; k < 3; ++k) CHECK(unview(v[orders[i][k]]) == STATUS_SUCCESS);
+        for (k = 0; k < 3; ++k) CHECK(unview(v[k]) == STATUS_NOT_MAPPED_VIEW && unview(v[k] + 0x15000) == STATUS_NOT_MAPPED_VIEW);
+    }
+    /* The one that begins at the address, though a smaller one holds it. */
+    (void)view(0xe1000000u, 0x200000);  /* the VMM knows the whole of it */
+    large = view(0xe1010000u, 0x80000);
+    small = view(0xe1000000u, 0x20000);
+    CHECK(large == small + 0x10000 && unview(large) == STATUS_SUCCESS);
+    CHECK(unview(small + 0x5000) == STATUS_SUCCESS);
+    CHECK(unview(small + 0x180000) == STATUS_SUCCESS && unview(small) == STATUS_NOT_MAPPED_VIEW);
+    /* From inside, the smallest: the two larger ones keep their base. */
+    large = view(0xe2000000u, 0x100000);
+    small = view(0xe2010000u, 0x20000);
+    CHECK(small == large + 0x10000 && view(0xe2000000u, 0x100000) == large);
+    CHECK(unview(large + 0x15000) == STATUS_SUCCESS);
+    CHECK(unview(large) == STATUS_SUCCESS && unview(large) == STATUS_SUCCESS && unview(small) == STATUS_NOT_MAPPED_VIEW);
+    /* Of two that begin there, the smaller: the larger one's tail is still open. */
+    large = view(0xe3000000u, 0x100000);
+    small = view(0xe3000000u, 0x20000);
+    CHECK(small == large && unview(large) == STATUS_SUCCESS);
+    CHECK(unview(large + 0x90000) == STATUS_SUCCESS && unview(small) == STATUS_NOT_MAPPED_VIEW);
+    mapShares = 0;
 }
 
 static void sections(void)
@@ -954,7 +1161,11 @@ static void sections(void)
     mapFails = 0;
     CHECK(CALL(NTSTATUS (*)(HANDLE), "ZwClose")(a) == STATUS_SUCCESS && map(a, self, &again, 0, 0, &offset, &size, 1, 0, 4) == STATUS_INVALID_HANDLE);
     CHECK(CALL(NTSTATUS (*)(HANDLE), "ZwClose")(b) == STATUS_SUCCESS);
-    CHECK(blocksOut == before + 3);    /* the three views' records stay */
+    CHECK(blocksOut == before + 3);    /* the three mappings' records stay */
+    CHECK(open(&a, 0, &oa) == STATUS_SUCCESS);
+    keptMappings(a);
+    sharedMappings();
+    CHECK(CALL(NTSTATUS (*)(HANDLE), "ZwClose")(a) == STATUS_SUCCESS);
 }
 
 /* The security descriptor cache's hooks (kernel/wdmsd.c): the locked pool,
@@ -1041,6 +1252,7 @@ int main(void)
     controllerObjects();
     testHalBeep(findIn(WkBeepExports, "HalMakeBeep"));
     timers();
+    idleDetection();
     sharing();
     lookasides();
     events();
