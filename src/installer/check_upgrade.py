@@ -20,7 +20,7 @@ from route0150 import SETUP_LEVELS
 SRC = HERE.parent
 BUILD = SRC / "build"
 # The kits every Setup upgrades in place (design record 0177, section 3).
-RELEASES = ("1.5", "1.6")
+RELEASES = ("1.5", "1.6", "1.7")
 WIZARD = ("SETUP.EXE", "UNINST.EXE", "INFO.EXE", "HOSTCTL.EXE",
           "INFCONV.EXE", "INFCONVC.EXE", "RDCCNG.SYS",
           "W100.SYS", "W105.SYS", "W110.SYS", "W120.SYS")
@@ -53,7 +53,7 @@ def replaced(folder, name):
 
 
 VXD_VARIANTS = {"W100.386", "W105.386", "W110.386", "W120.386"}
-INSTALLER_RESOURCES = {"modern-wizard.bmp", "nsDialogs.dll", "System.dll"}
+INSTALLER_RESOURCES = {"modern-wizard.bmp", "nsDialogs.dll", "System.dll", "rdcsha.dll"}
 
 
 def release_folder(version):
@@ -72,24 +72,61 @@ def recognised(kit_version, install):
             tuple(re.findall(r'"([0-9.]+)\\r\\n" KIT_TITLE', stamps[1] if stamps else "")))
 
 
+def released_definitions(text, where, prefix):
+    """The RELEASED_ identities a source defines, as (name, identity), and a problem for each
+    definition that is not one literal in quotes: no other form is read, so none is taken."""
+    rows, problems = [], []
+    start = r"^[ \t]*[#!][ \t]*define(?:[ \t]+(?:/\*[^\r\n]*?\*/|/[a-z]+))*[ \t]+" + prefix + r"RELEASED_(?=(?:WDMHOST|STREAM|RDCCNG)(?![A-Z]))"
+    for line in re.findall(start + r"[^\r\n]*", text, re.M):
+        row = re.match(start + r'([A-Z]+)(?:_[0-9]+)?[ \t]+"([0-9]+:[0-9A-F]{64})"[ \t]*$', line)
+        if row:
+            rows.append(row.groups())
+        else:
+            problems.append(f"{where}: unreadable released identity: {line.strip()}")
+    return rows, problems
+
+
 def system_file_problems(install):
     """The wizard knows the released WDMHOST.SYS, STREAM.SYS and RDCCNG.SYS by these identities."""
-    known = {name + ".SYS": identity for name, identity in
-             re.findall(r'#define WK_RELEASED_([A-Z]+) "([0-9]+:[0-9A-F]{64})"', install)}
-    problems = []
+    known = {}
+    rows, problems = released_definitions(install, "gui/install.c", "WK_")
+    for name, identity in rows:
+        known.setdefault(name + ".SYS", set()).add(identity)
     for version in RELEASES:
         files = index(json.loads(table_path(version).read_text(encoding="ascii"))["files"])
         for name in ("WDMHOST.SYS", "STREAM.SYS", "RDCCNG.SYS"):
             row = files["nt3-4/nt4", name]
-            if known.get(name) != f"{row['size']}:{row['sha256'].upper()}":
+            if f"{row['size']}:{row['sha256'].upper()}" not in known.get(name, ()):
                 problems.append(f"gui/install.c does not know the {name} of {version}")
+    return problems
+
+
+def system_copy_problems(install, upgrade):
+    """Both Setups know every released WDMHOST.SYS and STREAM.SYS by its identity, and no
+    other: under a staged name in the system's folder it is the kit's (record 0177, section 6.3)."""
+    known, problems = {}, []
+    for where, text, prefix in (("gui/install.c", install, "WK_"), ("installer/setup_upgrade.nsh", upgrade, "")):
+        rows, unreadable = released_definitions(text, where, prefix)
+        known[where] = {row for row in rows if row[0] in ("WDMHOST", "STREAM")}
+        problems += unreadable
+    released = set()
+    for version in sorted({*RELEASES, "1.7"}):
+        for name in ("WDMHOST", "STREAM"):
+            data = (release_folder(version) / "nt3-4" / "host" / (name + ".SYS")).read_bytes()
+            row = (name, f"{len(data)}:{hashlib.sha256(data).hexdigest().upper()}")
+            released.add(row)
+            problems += [f"{where} does not know the {name}.SYS of {version} in the system's folder"
+                         for where, rows in known.items() if row not in rows]
+    problems += [f"{where} knows a {name}.SYS that no release has: {identity}"
+                 for where, rows in known.items() for name, identity in sorted(rows - released)]
     return problems
 
 
 def recognition_problems():
     install = (SRC / "gui" / "install.c").read_text(encoding="ascii")
     nsis, wizard = recognised((HERE / "kit_version.nsh").read_text(encoding="ascii"), install)
-    return system_file_problems(install) + [f"{name} upgrades {', '.join(found) or 'nothing'}, not {', '.join(RELEASES)}"
+    upgrade = (HERE / "setup_upgrade.nsh").read_text(encoding="ascii")
+    return system_file_problems(install) + system_copy_problems(install, upgrade) + [f"{name} upgrades {', '.join(found) or 'nothing'}, not {', '.join(RELEASES)}"
             for name, found in (("installer/kit_version.nsh", nsis), ("gui/install.c", wizard))
             if found != RELEASES]
 
@@ -136,14 +173,41 @@ def uninstaller(setup):
 def payload_name(name):
     """The installed name of a file as the extractor names it: a second copy
     of one name, or a staged copy, is the same file."""
-    name = re.sub(r"^(W1[012][05])_\d+(\.386)$", r"\1\2", name.upper())
+    name = re.sub(r"^(W1[012][05])_\d+(\.386|\.SYS)$", r"\1\2", name.upper())
     if name == "HOSTCMP.TMP":
         return "WDMHOST.SYS"
     if name == "WDM600-CNG.BIN":
         return "RDCCNG.SYS"
+    # Second names Setup packs a file under: the KMDF helper for the removal of
+    # an earlier pair, and the 98 family's side copy of its supplement.
+    if name == "RETIRE9X.EXE":
+        return "WKWDFX.EXE"
+    if name == "WKW120S.VXD":
+        return "WKW120.VXD"
     if re.fullmatch(r"WKW120[ALU]?\.TMP|(WDFLDR|WDF01000)\.N16", name):
         return name.rsplit(".", 1)[0] + ".SYS"
     return name
+
+
+# The files each public kit extracts under two names.  payload_name() folds
+# each pair into one entry, so both names are asked for before that.  The _1
+# names are the extractor's: the Setup lists two entries under one name there.
+PAIRED_NAMES = {"1.7": {
+    "95": (("WKWDFX.EXE", "RETIRE9X.EXE"), ("W100.386", "W100_1.386"), ("W105.386", "W105_1.386"),
+           ("W110.386", "W110_1.386"), ("W120.386", "W120_1.386")),
+    "98-me": (("WKWDFX.EXE", "RETIRE9X.EXE"), ("WKW120.VXD", "WKW120S.VXD")),
+    "nt3-4/nt4": (("W100.SYS", "W100_1.SYS"), ("W105.SYS", "W105_1.SYS"),
+                  ("W110.SYS", "W110_1.SYS"), ("W120.SYS", "W120_1.SYS"),
+                  ("WDMHOST.SYS", "HOSTCMP.TMP")),
+    "nt-x86": (("WKW120.SYS", "WKW120.TMP"), ("WKW120A.SYS", "WKW120A.TMP"),
+               ("WKW120L.SYS", "WKW120L.TMP"), ("WKW120U.SYS", "WKW120U.TMP")),
+}}
+
+
+def paired_name_problems(version, level, names):
+    return [f"{level}/{name}: not in the {version} kit under that name"
+            for pair in PAIRED_NAMES.get(version, {}).get(level, ())
+            for name in pair if name not in names]
 
 
 def released_payload(extractor, version):
@@ -162,10 +226,11 @@ def released_payload(extractor, version):
                 raise ValueError(f"{setup}: extraction failed\n" +
                                  result.stdout.decode(errors="replace"))
             # Repair and install extract the same inputs to different paths.
-            variants = []
+            variants, packed = [], set()
             for path in sorted(output.rglob("*")):
                 if not path.is_file() or path.name in INSTALLER_RESOURCES:
                     continue
+                packed.add(path.name.upper())
                 name = payload_name(path.name)
                 data = path.read_bytes()
                 if re.fullmatch(r"WINWDM(?:_\d+)?\.(SYS|386)", name):
@@ -177,6 +242,9 @@ def released_payload(extractor, version):
                 if not any(files.get((level, f"W{number}.{extension}")) == row
                            for number in (100, 105, 110, 120)):
                     raise ValueError(f"{level}/{name}: no matching level input")
+            problems = paired_name_problems(version, level, packed)
+            if problems:
+                raise ValueError("; ".join(problems))
             add(files, level, "UNINST.EXE", uninstaller(setup))
     for name in WIZARD:
         add(files, "nt3-4", name, (release / "nt3-4" / name).read_bytes())
@@ -202,6 +270,8 @@ def built_payload(no_amd64):
                 problems.append(f"{level}/{relative.name}: missing build input {source}")
             for path in matches:
                 name = path.name.upper()
+                if name == "RDCSHA.DLL":       # Setup carries it, never places it
+                    continue
                 if name == "WKWDFXG.EXE":
                     name = "WKWDFX.EXE"
                 add(files, level, name, path.read_bytes())
@@ -288,12 +358,38 @@ def selftest():
         assert compare({own: old}, {}, allow_changes=True) == ([f"98-me/{name}: missing"], [])
     assert [payload_name(name) for name in ("W105_1.386", "WDFLDR.N16", "WKW120L.TMP", "HostCmp.tmp", "INFO.EXE")] == [
         "W105.386", "WDFLDR.SYS", "WKW120L.SYS", "WDMHOST.SYS", "INFO.EXE"]
+    assert [payload_name(name) for name in ("W100_1.SYS", "RETIRE9X.EXE", "WKW120S.VXD")] == [
+        "W100.SYS", "WKWDFX.EXE", "WKW120.VXD"]
+    assert paired_name_problems("1.7", "98-me", {"WKWDFX.EXE", "RETIRE9X.EXE", "WKW120.VXD"}) == [
+        "98-me/WKW120S.VXD: not in the 1.7 kit under that name"]
+    packed = {name for pair in PAIRED_NAMES["1.7"]["95"] for name in pair}
+    assert paired_name_problems("1.7", "95", packed) == []
+    assert paired_name_problems("1.7", "95", packed - {"WKWDFX.EXE"}) == [
+        "95/WKWDFX.EXE: not in the 1.7 kit under that name"]
     nsis = (HERE / "kit_version.nsh").read_text(encoding="ascii")
     wizard = (SRC / "gui" / "install.c").read_text(encoding="ascii")
     assert recognition_problems() == []
-    assert len(system_file_problems(wizard.replace('"573440:E3', '"573440:E4'))) == len(RELEASES)
-    assert recognised(nsis.replace('"1.6${suffix}"', '"1.4${suffix}"'), wizard)[0] == ("1.5", "1.4")
-    assert recognised(nsis, wizard.replace(',"1.6\\r\\n" KIT_TITLE', ''))[1] == ("1.5",)
+    assert len(system_file_problems(wizard.replace('"573440:E3', '"573440:E4'))) == 2  # 1.5 and 1.6
+    assert system_file_problems(wizard.replace('"630784:99', '"630784:98')) == [
+        "gui/install.c does not know the WDMHOST.SYS of 1.7"]
+    upgrade = (HERE / "setup_upgrade.nsh").read_text(encoding="ascii")
+    # A changed identity is both missing and unknown.
+    assert len(system_copy_problems(wizard.replace('"630784:99', '"630784:98'), upgrade)) == 2
+    assert len(system_copy_problems(wizard, upgrade.replace('"630784:99', '"630784:98'))) == 2
+    assert len(system_copy_problems(wizard, upgrade.replace('"53248:9C', '"53248:9D'))) == 4
+    invented = "7:" + "A" * 64
+    assert system_copy_problems(wizard, upgrade + '!define\tRELEASED_WDMHOST_99\t"%s"\n' % invented) == [
+        "installer/setup_upgrade.nsh knows a WDMHOST.SYS that no release has: " + invented]
+    for text, where in (('#define WK_RELEASED_WDMHOST_99 "7:" "%s"\n' % ("A" * 64), "gui/install.c"),
+                        ("!define RELEASED_WDMHOST_99 %s\n" % invented, "installer/setup_upgrade.nsh"),
+                        ('!define /redef RELEASED_WDMHOST_17 "${RELEASED_WDMHOST}"\n', "installer/setup_upgrade.nsh"),
+                        ("#define /* other */ WK_RELEASED_STREAM 0\n", "gui/install.c")):
+        sources = (wizard + text, upgrade) if where == "gui/install.c" else (wizard, upgrade + text)
+        assert system_copy_problems(*sources) == [f"{where}: unreadable released identity: {text.strip()}"]
+    spaced = wizard.replace("#define WK_RELEASED_", "# define\tWK_RELEASED_")
+    assert system_file_problems(spaced) == system_copy_problems(spaced, upgrade) == []
+    assert recognised(nsis.replace('"1.6${suffix}"', '"1.4${suffix}"'), wizard)[0] == ("1.5", "1.4", "1.7")
+    assert recognised(nsis, wizard.replace(',"1.6\\r\\n" KIT_TITLE', ''))[1] == ("1.5", "1.7")
     print("PASS: upgrade payload changes, additions, missing files and deletions")
 
 

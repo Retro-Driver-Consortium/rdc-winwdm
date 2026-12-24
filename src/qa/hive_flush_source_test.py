@@ -13,12 +13,12 @@ SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CALL = re.compile(r'\bRegFlushKey\s*\(|::RegFlushKey\b|"RegFlushKey"')
 # Folders that hold no program run on NT 3.1 to 4.0: build output, the
 # Windows 9x VxDs' kernel code and the framework drivers.
-SKIPPED = {'build', 'kernel', 'kmdf', '__pycache__', 'install_host'}
+SKIPPED = {'build', 'kernel', 'kmdf', '__pycache__', 'install_host', 'vendor_fake'}
 # The files that may name it, and how often.
 ALLOWED = {
-    'include/wkhiveflush.h': 1,             # the one commit
+    'include/wkhiveflush.h': 2,             # the one commit, and both hives'
     'qa/wkwdfx/wkclaim_win.c': 1,           # own_commit_system: the same, with the tests' hook
-    'gui/install.c': 2,                     # settleSystemHive, and a write it follows
+    'gui/install.c': 3,                     # settleSystemHive, and two writes it follows
     'gui/kmdfnt3w.c': 1,                    # looked up by name, WkFlushHiveVolume after it
     'installer/desktop.nsi': 1,             # the FlushSetupKey macro, which flushes the volume
     'installer/setup_kmdf98.nsh': 1,        # Windows 98 and Me

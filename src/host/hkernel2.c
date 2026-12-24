@@ -1749,12 +1749,12 @@ static int uuidSequence(unsigned long *sequence, int write)
     RtlInitUnicodeString(&keyName, path);
     RtlInitUnicodeString(&valueName, L"UuidSequenceNumber");
     InitializeObjectAttributes(&attributes, &keyName, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    status = write ? ZwCreateKey(&key, KEY_SET_VALUE, &attributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL)
+    status = write ? WhCreateKey(&key, KEY_SET_VALUE, &attributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL)
                    : ZwOpenKey(&key, KEY_QUERY_VALUE, &attributes);
     if (!NT_SUCCESS(status)) return 0;
     if (write) {
-        status = ZwSetValueKey(key, &valueName, 0, REG_DWORD, sequence, sizeof(*sequence));
-        if (NT_SUCCESS(status)) status = ZwFlushKey(key);
+        status = WhSetValueKey(key, &valueName, 0, REG_DWORD, sequence, sizeof(*sequence));
+        if (NT_SUCCESS(status)) status = WhFlushKey(key);
     } else {
         status = ZwQueryValueKey(key, &valueName, KeyValuePartialInformation, &result, sizeof(result), &bytes);
         if (NT_SUCCESS(status) && (result.Info.Type != REG_DWORD || result.Info.DataLength != sizeof(*sequence)))

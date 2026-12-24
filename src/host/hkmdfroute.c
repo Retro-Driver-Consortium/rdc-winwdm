@@ -181,7 +181,7 @@ VOID WhKmdfRoutePublish(VOID)
     if (!captureRan) return;
     decision = WhKmdfHostDecision(WhKmdfBootRoute);
     if (WhKmdfBootRoute == WK_WDF_OWN) {
-        missing = WhKmdfOwnCapability(WhKmdfDpcCapable(), WhKmdfOwnLoaderNeedsEvent(WhNtVersion, 1),
+        missing = WhKmdfOwnCapability(WhKmdfDpcCapable(), WhKmdfOwnLoaderNeedsRegion(WhNtVersion, 1),
                                       WhKmdfOwnLoaderRegionReady());
         if (missing == WH_KMDF_NO_DPC) {
             ULONG processor;

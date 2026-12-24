@@ -193,6 +193,18 @@ static void trust(RUN *r, int code)
     r->Outcome->Warning = warning;
 }
 
+/* 32 bytes as 64 characters and the end. */
+static void digestText(char *out, const unsigned char *digest)
+{
+    static const char hex[] = "0123456789abcdef";
+    unsigned i;
+    for (i = 0; i < 32; ++i) {
+        out[2 * i] = hex[digest[i] >> 4];
+        out[2 * i + 1] = hex[digest[i] & 15];
+    }
+    out[64] = 0;
+}
+
 /* The helper and OWN.MET, staged once a run needs them and checked through
  * their held handles against this program's compiled digests: Setup's from
  * its media, Uninstall's from its own image. Setup with the box ticked
@@ -203,6 +215,7 @@ static int stage(RUN *r)
 {
     const WK_KMDF_OPS *ops = r->Ops;
     unsigned char helper[32], metadata[32];
+    char digests[130];
     int code;
     if (r->Staged) return WK_KMDF_OK;
     if (ops->Stage(ops->Context, r->Request->Uninstall ? WK_KMDF_FROM_IMAGE : WK_KMDF_FROM_MEDIA,
@@ -210,7 +223,11 @@ static int stage(RUN *r)
         return stop(r, WK_KMDF_FAILED, M_STAGE);
     r->Staged = 1;
     if (memcmp(helper, r->Request->HelperSha, 32) || memcmp(metadata, r->Request->MetadataSha, 32)) {
-        ops->Log(ops->Context, "KMDF helper or OWN.MET digest", "not this program's", 0);
+        /* What was read, for the report of a refusal nobody can repeat. */
+        digestText(digests, helper);
+        digestText(digests + 65, metadata);
+        digests[64] = ' ';
+        ops->Log(ops->Context, "KMDF helper or OWN.MET digest, not this program's, read", digests, 0);
         return stop(r, WK_KMDF_FAILED, M_DIGEST);
     }
     if (ops->Run(ops->Context, WK_KMDF_RUN_TRUST, &code)) return stop(r, WK_KMDF_FAILED, M_STAGE);

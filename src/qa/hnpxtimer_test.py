@@ -186,7 +186,7 @@ def parts(texts):
         fixture = fixture.replace(old, new)
     lookups = fixture + resolver[resolver.index("static BOOLEAN fastMutexFallbackAllowed("):]
     load = texts["host/hload.c"]
-    loader = (LOADER_FIXTURE + cut(load, "static const WH_EXPORT hcKernelRoutines[]", "/* NT 3.1 refuses a level-zero mutex wait.") +
+    loader = (LOADER_FIXTURE + cut(load, "static const WH_EXPORT hcKernelRoutines[]", "/* The verified KMDF library's MmGetSystemRoutineAddress") +
               function(load, "static PVOID hostedImport(") + LOADER_CALLS)
     return {"timer-loader.c": loader, "timer-system.h": system, "timer-glue.h": timer, "timer-resolver.c": lookups,
             "wknpx-entry.h": function(texts["qa/wknpx_test.c"], "NTSTATUS NTAPI DriverEntry("),

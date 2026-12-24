@@ -7,14 +7,22 @@
 #include "kmdfnt3w.h"
 #include "audiorows.h"
 #endif
+#include "../include/wkdrvset.h"
 #if defined(_WIN32) && defined(WK_INFO)
 #include "hostedwin.h"
 #include "audiowin.h"
+#ifdef WK_DRIVER_SETUP
+#include "drvwin.h"
+#include "drvtext.h"
+#endif
 #endif
 
 #define BTN_BACK 110
 #define BTN_MAIN 111
 #define BTN_CANCEL 112
+#if defined(WK_DRV_MAIN) && WK_DRV_MAIN!=BTN_MAIN
+#error drvwin.h has another main button
+#endif
 #ifdef _WIN32
 #define BOX_APPROXIMATE 116
 #define PAGE_TARGET 1
@@ -83,6 +91,9 @@ static int page;
 /* Set when the window was cut down to a 640x480 screen. */
 static BOOL compact;
 static BOOL live, completed;
+#if defined(WK_DRIVER_SETUP) && defined(WK_INFO) && defined(_WIN32)
+static char package[MAX_PATH];
+#endif
 static HICON icon;
 static HFONT heading;
 
@@ -282,6 +293,9 @@ static void layout(HWND window,HDC dc,BOOL draw)
     char information[72];
     title=
 #ifdef _WIN32
+#ifdef WK_DRIVER_SETUP
+        WkDriversPage()==2 ? WKT_PAGE :
+#endif
         WkAudioPageShown() ? "WDM audio settings" :
 #endif
         "Driver information";
@@ -349,10 +363,25 @@ static void layout(HWND window,HDC dc,BOOL draw)
     top=paragraph(dc,left,vpad,right,title,RGB(0,0,128),draw)+vpad;
     SelectObject(dc,GetStockObject(SYSTEM_FONT));
 #if defined(WK_INFO) && defined(_WIN32)
+#ifdef WK_DRIVER_SETUP
+    /* Three tabs in what a 640 pixel screen leaves beside the rail. */
+    top=WkAudioTabs(left,top-vpad+gap,buttonHeight,characterWidth*36>right-left ? (right-left)/3 : characterWidth*12,draw)+gap;
+#else
     top=WkAudioTabs(left,top-vpad+gap,buttonHeight,characterWidth*12,draw)+gap;
+#endif
     WkAudioLayout(dc,left,top,right,footer,bodyHeight,draw,paragraph);
+#ifdef WK_DRIVER_SETUP
+    if (WkDriversThere()) {
+        if (!draw) WkHostedShow(FALSE);
+        WkDriversLayout(dc,left,WkDriversPage()==2 ? top-buttonHeight-2*gap : top,right,footer,bodyHeight,characterWidth*12+14,draw,paragraph);
+    } else
+#endif
     if (!draw) WkHostedShow(!WkAudioPageShown());
+#ifdef WK_DRIVER_SETUP
+    if (!WkAudioPageShown() && !WkDriversPage()) {
+#else
     if (!WkAudioPageShown()) {
+#endif
 #endif
     top=paragraph(dc,left,top,right,line,RGB(0,0,0),draw);
 #ifdef WK_INFO_QA
@@ -395,8 +424,13 @@ static void layout(HWND window,HDC dc,BOOL draw)
     top=paragraph(dc,left,top+vpad,right,detail,RGB(0,0,0),draw);
 #if defined(WK_INFO) && defined(_WIN32)
     /* The drivers that use the kit, below the kernel driver's state. */
+#ifdef WK_DRIVER_SETUP
+    if (!WkDriversThere())
+#endif
+    {
     top=paragraph(dc,left,top+gap,right,"Drivers that use RDC WinWDM:",RGB(0,0,0),draw)+gap/2;
     if (!draw) WkHostedPlace(left,top,right-left,footer-gap-top);
+    }
     }
 #endif
     SelectObject(dc,old);
@@ -418,6 +452,12 @@ static void layout(HWND window,HDC dc,BOOL draw)
 static void refresh(HWND w)
 {
     HDC dc=GetDC(w);
+#if defined(WK_DRIVER_SETUP) && defined(WK_INFO) && defined(_WIN32)
+    SetWindowText(nextButton,WkDriversMainLabel());
+    SetWindowText(cancelButton,WkDriversCancelLabel());
+    EnableWindow(nextButton,!WkDriversRunning() && !WkAudioRunning());
+    EnableWindow(cancelButton,WkDriversPage()!=2 || !WkDriversRunning());
+#endif
     layout(w,dc,FALSE);
     ReleaseDC(w,dc);
     InvalidateRect(w,NULL,FALSE);
@@ -471,6 +511,10 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             }
         }
         if (!WkAudioCreate(w,app) || !WkHostedCreate(w,app,LIST_DRIVERS)) return -1;
+#ifdef WK_DRIVER_SETUP
+        if (!WkDriversCreate(w,app,package)) return -1;
+        if (package[0]) PostMessage(w,WM_COMMAND,WK_DRV_GIVEN,0);
+#endif
 #endif
 #endif
 #ifndef WK_INFO
@@ -536,6 +580,9 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
          * white. The driver list keeps the system's colours. */
 #ifdef WK_INFO
         if (GetDlgCtrlID((HWND)lp)==LIST_DRIVERS) break;
+#ifdef WK_DRIVER_SETUP
+        if (GetDlgCtrlID((HWND)lp)==WK_DRV_DETAILS) break;
+#endif
 #endif
         SetBkMode((HDC)wp,TRANSPARENT);
         return (LRESULT)GetStockObject(LTGRAY_BRUSH);
@@ -544,6 +591,9 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
 #if defined(WK_INFO) && defined(_WIN32)
     case WM_TIMER:
         if (WkHostedTimer(w,wp)) return 0;
+#ifdef WK_DRIVER_SETUP
+        if (WkDriversTimer(w,wp)) return 0;
+#endif
         if (WkAudioTimer(w,wp)) {
             EnableWindow(nextButton,!WkAudioRunning());
             return 0;
@@ -552,6 +602,16 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
 #endif
     case WM_COMMAND:
 #if defined(WK_INFO) && defined(_WIN32)
+#ifdef WK_DRIVER_SETUP
+        if (WkDriversCommand(w,wp)) {
+            if (LOWORD(wp)!=WK_DRV_DETAILS) refresh(w);
+            return 0;
+        }
+        if ((LOWORD(wp)==BTN_MAIN || LOWORD(wp)==BTN_CANCEL) && WkDriversAnswer(w,LOWORD(wp)==BTN_MAIN)) {
+            refresh(w);
+            return 0;
+        }
+#endif
         if (WkAudioCommandMessage(w,LOWORD(wp))) {
             if (HIWORD(wp)==BN_CLICKED) {
                 EnableWindow(nextButton,!WkAudioRunning());
@@ -595,6 +655,9 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
 #ifdef WK_INFO
 #ifdef _WIN32
             if (WkAudioRunning()) return 0;
+#ifdef WK_DRIVER_SETUP
+            if (WkDriversRunning()) return 0;
+#endif
 #endif
             live=WkKernelReady();
             activeTarget=live ? WkActiveTarget() : -1;
@@ -630,6 +693,9 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
         break;
     case WM_DESTROY:
 #if defined(WK_INFO) && defined(_WIN32)
+#ifdef WK_DRIVER_SETUP
+        WkDriversDestroy(w);
+#endif
         WkHostedDestroy(w);
         WkAudioDestroy(w);
 #endif
@@ -727,6 +793,9 @@ static int run(HINSTANCE instance, HINSTANCE previous, int show)
     ShowWindow(w,show); UpdateWindow(w);
     while (GetMessage(&msg,NULL,0,0)>0) {
         if (msg.message==WM_KEYDOWN && msg.wParam==VK_ESCAPE) {
+#if defined(WK_DRIVER_SETUP) && defined(WK_INFO) && defined(_WIN32)
+            if (WkDriversPage()==2) { PostMessage(w,WM_COMMAND,BTN_CANCEL,0); continue; }
+#endif
             PostMessage(w,WM_CLOSE,0,0); continue;
         }
         if (msg.message==WM_KEYDOWN && msg.wParam==VK_RETURN) {
@@ -761,6 +830,24 @@ static BOOL quietSwitch(const char *cmd)
     return FALSE;
 }
 #endif
+#if defined(WK_DRIVER_SETUP) && defined(WK_INFO) && defined(_WIN32)
+static BOOL packageArgument(const char *cmd)
+{
+    static const char word[]="/install ";
+    const char *end;
+    int i;
+    while (*cmd==' ') ++cmd;
+    for (i=0;word[i];++i) if (!cmd[i] || (cmd[i]|32)!=(word[i]|32)) return FALSE;
+    cmd+=i;
+    while (*cmd==' ') ++cmd;
+    if (*cmd!='"') return FALSE;
+    for (end=++cmd;*end && *end!='"';++end) ;
+    if (*end!='"' || end==cmd || end-cmd>=(int)sizeof(package)) return FALSE;
+    for (i=0;cmd+i<end;++i) package[i]=cmd[i];
+    package[i]=0;
+    return TRUE;
+}
+#endif
 int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR cmd,int show)
 {
     int result;
@@ -776,6 +863,10 @@ int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR cmd,int show)
     if (result>=0) return result;
 #elif defined(WK_INFO) && defined(_WIN32)
     infoSystem=WkInfoSystemVersion();
+#ifdef WK_DRIVER_SETUP
+    /* /install "FOLDER": RDC INF Converter's Install. */
+    if (cmd && infoSystem==WK_INFO_OLD && WkNtHost() && packageArgument(cmd)) cmd=NULL;
+#endif
     if (cmd && *cmd)
         return infoSystem == WK_INFO_OLD ? (int)WkVendorCommand(cmd) : ERROR_NOT_SUPPORTED;
 #elif defined(_WIN32) && !defined(WK_INFO)

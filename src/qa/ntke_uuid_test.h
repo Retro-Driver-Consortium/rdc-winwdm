@@ -116,7 +116,7 @@ static NTSTATUS ZwOpenKey(HANDLE *key, ULONG access, OBJECT_ATTRIBUTES *path)
     return 0;
 }
 
-static NTSTATUS ZwCreateKey(HANDLE *key, ULONG access, OBJECT_ATTRIBUTES *path,
+static NTSTATUS WhCreateKey(HANDLE *key, ULONG access, OBJECT_ATTRIBUTES *path,
                           ULONG title, void *className, ULONG options, void *disposition)
 {
     assert(access == KEY_SET_VALUE && !title && !className && !options && !disposition);
@@ -136,7 +136,7 @@ static NTSTATUS ZwQueryValueKey(HANDLE key, UNICODE_STRING *name, int infoClass,
     return 0;
 }
 
-static NTSTATUS ZwSetValueKey(HANDLE key, UNICODE_STRING *name, ULONG title,
+static NTSTATUS WhSetValueKey(HANDLE key, UNICODE_STRING *name, ULONG title,
                              ULONG type, const void *value, ULONG bytes)
 {
     assert(key && !irql && !uuidGateEvent->Signaled && !title && type == REG_DWORD && apcDepth == 1);
@@ -153,7 +153,7 @@ static NTSTATUS ZwSetValueKey(HANDLE key, UNICODE_STRING *name, ULONG title,
     return 0;
 }
 
-static NTSTATUS ZwFlushKey(HANDLE key)
+static NTSTATUS WhFlushKey(HANDLE key)
 {
     assert(key && !irql && !uuidGateEvent->Signaled);
     ++flushes;

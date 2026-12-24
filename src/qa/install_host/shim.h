@@ -170,6 +170,7 @@ typedef struct { DWORD lo, hi; } FILETIME;
 #define ERROR_ACCESS_DENIED 5L
 #define REG_SZ 1UL
 #define REG_EXPAND_SZ 2UL
+#define REG_DWORD 4UL
 #define KEY_QUERY_VALUE 1UL
 #define KEY_SET_VALUE 2UL
 #define INFINITE 0xFFFFFFFFUL

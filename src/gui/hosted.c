@@ -523,6 +523,29 @@ static void deviceRow(Out *out, const WkHostedRow *row)
     put(out, "\r\n");
 }
 
+static void levelRow(Out *out, const WkHosted *list, const WkHostedRow *row)
+{
+    put(out, "  WDM level: ");
+    /* A host of an earlier kit that does not know the request runs until
+     * the next start (record 0177, section 6.7). */
+    put(out, row->level ? WkVerCapName(WKVC_WDM, row->level) :
+             list->ops->nt && list->ops->running && !*list->ops->levels ?
+             "restart Windows to see this" : "not told");
+    put(out, "\r\n");
+}
+
+void WkHostedRenderOne(const WkHosted *list, unsigned index, char *text, unsigned capacity)
+{
+    Out out;
+    if (!capacity) return;
+    out.text = text; out.size = capacity; out.used = 0; out.full = 0;
+    *text = 0;
+    if (index >= list->count) return;
+    if (list->ops->nt) hostRow(&out, list, &list->rows[index]);
+    else deviceRow(&out, &list->rows[index]);
+    levelRow(&out, list, &list->rows[index]);
+}
+
 void WkHostedRender(const WkHosted *list, char *text, unsigned capacity)
 {
     static const char cut[] = "The list is longer than this window can show.\r\n";
@@ -544,13 +567,8 @@ void WkHostedRender(const WkHosted *list, char *text, unsigned capacity)
         const WkHostedRow *row = &list->rows[i];
         if (list->ops->nt) hostRow(&out, list, row);
         else deviceRow(&out, row);
-        put(&out, "  WDM level: ");
-        /* A host of an earlier kit that does not know the request runs until
-         * the next start (record 0177, section 6.7). */
-        put(&out, row->level ? WkVerCapName(WKVC_WDM, row->level) :
-                  list->ops->nt && list->ops->running && !*list->ops->levels ?
-                  "restart Windows to see this" : "not told");
-        put(&out, "\r\n\r\n");
+        levelRow(&out, list, row);
+        put(&out, "\r\n");
         if (!out.full) whole = out.used;
     }
     if (!out.full && list->total > list->count) {

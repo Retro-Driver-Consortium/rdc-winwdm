@@ -6294,6 +6294,89 @@ static void usbd_9x_exports(void)
     }
 }
 
+/* /plan: INFCONV.PLN, what Info and HOSTCTL install the package from
+ * (record 0197). */
+static void plan_file(void)
+{
+    const char *args[] = {"infconvc", "/in", "/os", "nt351", "/arch", "x86", "/out", "/out", "/plan"};
+    const char *plain[] = {"infconvc", "/in", "/os", "nt351", "/arch", "x86", "/out", "/out"};
+    const char *again[] = {"infconvc", "/out", "/os", "nt351", "/arch", "x86", "/out", "/twice", "/plan"};
+    const char *me[] = {"infconvc", "/in", "/os", "me", "/arch", "x86", "/out", "/out", "/plan"};
+    static const char two[] = "[Version]" N "Signature=\"$Windows NT$\"" N "Class=MEDIA" N
+        "[SourceDisksNames]" N "1=Disk,,," N "[SourceDisksFiles]" N "one.sys=1,x86" N
+        "[Manufacturer]" N "V=M" N "[M]" N "%First%=A,PCI\\VEN_1&DEV_1" N "Second=B,PCI\\VEN_1&DEV_2" N "Third=A,PCI\\VEN_1&DEV_3" N
+        "[A]" N "CopyFiles=@one.sys" N "[A.Services]" N "AddService=One,2,OneS" N "[OneS]" N "ServiceBinary=%12%\\one.sys" N
+        "[B]" N "CopyFiles=F" N "[F]" N "two.sys,other.sys" N "[B.Services]" N "AddService=Two,2,TwoS" N "[TwoS]" N "ServiceBinary=%12%\\two.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=12" N "F=12" N "[Strings]" N "First=\"First\tdevice\"" N;
+    unsigned char b[4096];
+    const char *p;
+    Fs fs;
+    static const char *const names[] = { "Imaginary" };
+    image(b, 0, "ntoskrnl.exe", names, 1, 0);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", two);
+    item(&fs, "/in/x86/one.sys", b, sizeof(b));
+    item(&fs, "/in/other.sys", b, sizeof(b));
+    CHECK("/plan converts as without it", run(&fs, NULL, NULL, COUNT(args), args) == 1);
+    p = text(&fs, "/out/INFCONV.PLN");
+    CHECK("/plan tells the target and the result", strstr(p, "plan=1" N "target=nt351-x86" N "result=1" N) == p);
+    CHECK("/plan names each device's driver", strstr(p, "model=One\tx86") && strstr(p, "one.sys\tdev.inf\tdev.inf|M|") &&
+          strstr(p, "\tPCI\\VEN_1&DEV_1\tFirst device" N) && occurrences(p, "model=One\t") == 2);
+    CHECK("/plan has a renamed driver under its own name", strstr(p, "model=Two\tHOSTED/two.sys\t") &&
+          text(&fs, "/out/HOSTED/two.sys")[0] == 'M');
+    CHECK("/plan has the missing functions", strstr(p, "missing=") && strstr(p, "Imaginary" N));
+    CHECK("/plan again from the package", run(&fs, NULL, NULL, COUNT(again), again) == 1 &&
+          !strcmp(text(&fs, "/twice/dev.inf"), text(&fs, "/out/dev.inf")));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", two);
+    item(&fs, "/in/x86/one.sys", b, sizeof(b));
+    item(&fs, "/in/other.sys", b, sizeof(b));
+    CHECK("no plan without /plan", run(&fs, NULL, NULL, COUNT(plain), plain) == 1 && !find(&fs, "/out/INFCONV.PLN") &&
+          !find(&fs, "/out/HOSTED/two.sys"));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", two);
+    item(&fs, "/in/x86/one.sys", b, sizeof(b));
+    item(&fs, "/in/other.sys", b, sizeof(b));
+    run(&fs, NULL, NULL, COUNT(me), me);
+    CHECK("/plan for Windows Me names no file", strstr(text(&fs, "/out/INFCONV.PLN"), "target=me-x86" N) &&
+          strstr(text(&fs, "/out/INFCONV.PLN"), "model=One\t\tdev.inf\t"));
+    clear(&fs);
+    /* A file in a folder under another name, a packed one, and the name
+     * HOSTED/two.sys taken by the package itself. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", "[Version]" N "Signature=\"$Windows NT$\"" N "Class=MEDIA" N
+        "[SourceDisksNames]" N "1=Disk,,," N "[SourceDisksFiles]" N "other.sys=1,x86" N "pack.sy_=1" N "two.sys=1,HOSTED" N
+        "[Manufacturer]" N "V=M" N "[M]" N "First=A,PCI\\VEN_1&DEV_1" N "Second=B,PCI\\VEN_1&DEV_2" N
+        "[A]" N "CopyFiles=F" N "[F]" N "two.sys,other.sys" N "x.bin,two.sys" N "[A.Services]" N "AddService=Two,2,TwoS" N "[TwoS]" N "ServiceBinary=%12%\\two.sys" N
+        "[B]" N "CopyFiles=G" N "[G]" N "last.sys,pack.sy_" N "[B.Services]" N "AddService=Last,2,LastS" N "[LastS]" N "ServiceBinary=%12%\\last.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=12" N "F=12" N "G=12" N);
+    item(&fs, "/in/x86/other.sys", b, sizeof(b));
+    item(&fs, "/in/HOSTED/two.sys", "own", 3);
+    item(&fs, "/in/pack.sy_", "packed", 6);
+    run(&fs, NULL, NULL, COUNT(args), args);
+    p = text(&fs, "/out/INFCONV.PLN");
+    CHECK("/plan does not take a file of the package for the renamed one", strstr(p, "model=Two\tHOSTED1/two.sys\t") &&
+          text(&fs, "/out/HOSTED1/two.sys")[0] == 'M');
+    CHECK("/plan has a packed file under the name HOSTCTL looks for", strstr(p, "model=Last\tHOSTED/last.sys\t") &&
+          !strcmp(text(&fs, "/out/HOSTED/last.sy_"), "packed"));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", "[Version]" N "Signature=\"$Windows NT$\"" N "Class=MEDIA" N
+        "[SourceDisksNames]" N "1=Disk,,," N "[SourceDisksFiles]" N "one.sy_=1,x86" N "one.sys=1,x86" N
+        "[Manufacturer]" N "V=M" N "[M]" N "First=A,PCI\\VEN_1&DEV_1" N
+        "[A]" N "CopyFiles=F" N "[F]" N "one.sys,one.sy_" N "x.bin,one.sys" N "[A.Services]" N "AddService=One,2,OneS" N "[OneS]" N "ServiceBinary=%12%\\one.sys" N
+        "[DestinationDirs]" N "DefaultDestDir=12" N "F=12" N);
+    item(&fs, "/in/x86/one.sy_", "packed", 6);
+    item(&fs, "/in/x86/one.sys", "other", 5);
+    run(&fs, NULL, NULL, COUNT(args), args);
+    p = text(&fs, "/out/INFCONV.PLN");
+    CHECK("/plan has a packed file in a folder of its own", strstr(p, "model=One\tHOSTED/one.sys\t") &&
+          !strcmp(text(&fs, "/out/HOSTED/one.sy_"), "packed"));
+    clear(&fs);
+}
+
 int main(void)
 {
     reading();
@@ -6360,6 +6443,7 @@ int main(void)
     renamed_vendor_sections();
     renamed_win_install();
     empty_and_page_lists_9x();
+    plan_file();
     commented_models();
     long_section_before_commented_model();
     printf("INF converter: %u checks, %u failures\n", checks, errors);

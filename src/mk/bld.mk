@@ -38,7 +38,7 @@ package: build/SETUP.EXE build/KITCHK.EXE
 # and any expected owner bounds (package_own_kmdf.py --help).
 # Ignore the retired lane-only option in existing build invocations.
 package: route-0150-inputs imports-wks600 stage-kmdf build/WKWDFX.EXE build/WKWDFXG.EXE build/WKWDFXG.SHA kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/WIN95/PORTCLS.SYS build/WIN95/KS.SYS \
-    build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE build/STREAM.SYS \
+    build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/RDCSHA.DLL build/WAVETEST.EXE build/STREAM.SYS \
     build/WIN95/WDMWAV16.DRV build/RDCCNG.SYS build/RDCCNG.ID build/W120/WKW120A.SYS build/W120/WKW1209.SYS
 	python3 installer/stage_kmdf.py --verify
 	python3 -B installer/package_own_kmdf.py $(filter-out --allow-no-owner,$(KMDF_PACKAGE_OPTIONS))
@@ -168,7 +168,7 @@ NE_LE_IMAGES += build/detect/WKDUSBP.SYS
 NE_LE_IMAGES += build/WKW69T.SYS build/WKW69L.SYS build/WKW69B.SYS build/WKW69R.SYS build/WKW69V.SYS
 IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/fpu3x/WINWDM.386 build/cmtrace/WINWDM.386 build/WKCMPOW.SYS build/WKWWXIO.SYS build/CMSHUT.EXE build/W16CHECK.EXE \
     build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/WIN95/KS.SYS build/KS.SYS build/USBD.SYS build/RDCCNG.SYS build/STREAM.SYS build/WKSTRML.SYS build/WKSTRMD.SYS build/WKSTRDC.SYS build/WKAVST.SYS build/WDMHOST.SYS build/WKSCSIT.SYS build/W120/WKW120.SYS build/HOSTCTL.EXE \
-    build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/WAVETEST.EXE build/KITCHK.EXE build/STRMTEST.EXE build/AVSTEST.EXE
+    build/WDMWAVE.DLL build/RDCSHA.DLL build/WIN95/WDMWAV16.DRV build/WAVETEST.EXE build/KITCHK.EXE build/STRMTEST.EXE build/AVSTEST.EXE
 # Record 0185's guest drivers and programs.
 IMPORT_IMAGES += build/WKGIDLE.SYS build/WKGTYPE.SYS build/WKGRAISE.SYS build/WKGRIRQL.SYS build/WKGRDPC.SYS build/WKGPROF.SYS build/WKGPCTL.SYS build/WKGVIEW.SYS build/WKGHAND.EXE build/WKGBCAST.EXE
 NE_LE_IMAGES += build/WKGIDLE.SYS build/WKGTYPE.SYS build/WKGRAISE.SYS build/WKGRIRQL.SYS build/WKGRDPC.SYS build/WKGPROF.SYS build/WKGPCTL.SYS build/WKGVIEW.SYS build/WKGHAND.EXE build/WKGBCAST.EXE

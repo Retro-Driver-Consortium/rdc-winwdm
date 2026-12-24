@@ -46,8 +46,6 @@ def extract():
         functions(wdm, "WhKmdfDpcCapable"),
         functions(route, "publishDecision", "publishUnconfigured", "WhKmdfRouteStart", "WhKmdfRoutePublish",
                   "WhKmdfRouteRefused"),
-        span(loader, "typedef VOID (NTAPI *WH_LOADER_REGION)(VOID);",
-             "/* The verified KMDF library's MmGetSystemRoutineAddress"),
         functions(loader, "kmdfLoaderRegion", "kmdfTargetDpcRoutine"),
     ))
 
@@ -99,15 +97,8 @@ ALTERATIONS = (
      "native != NULL, WhActiveProcessorMask(NULL) & 1)) {"),
     ("target-lookup", "    case WH600_TARGET_NATIVE: return native;",
      "    case WH600_TARGET_NATIVE: return NULL;"),
-    ("wait-region", "    if (recorded) loaderEnter();\n", ""),
-    ("wait-failed", "    if (recorded && status != STATUS_SUCCESS) loaderLeave();\n", ""),
-    ("wait-other", "    BOOLEAN recorded = loaderMutexRecorded(object);",
-     "    BOOLEAN recorded = TRUE;"),
-    ("release-region", "    if (loaderMutexRecorded(mutex)) loaderLeave();\n    return previous;",
-     "    return previous;"),
-    ("region-refusal", "        enter != NULL && !WhNt3RegionIsApproximate(), leave != NULL);",
-     "        enter != NULL, leave != NULL);"),
-    ("mutex-overflow", "    } else if (!loaderMutexOverflow) {", "    } else if (0) {"),
+    ("region-refusal", "!= NULL && !WhNt3RegionIsApproximate(),", "!= NULL,"),
+    ("region-refusal", "WhMutexRoutine(\"KeInitializeMutex\") != NULL && ", ""),
     # The unconfigured marker: written on a start without the route key,
     # whole, logged on failure, and never with the route key present.
     ("decision-skip", "            publishUnconfigured();\n            return;", "            return;"),

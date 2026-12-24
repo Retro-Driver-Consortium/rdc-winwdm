@@ -336,36 +336,44 @@ static HANDLE ownThread(HMODULE *held, LPTHREAD_START_ROUTINE run, LPVOID contex
     return thread;
 }
 
-/* Starts the host service when it is not running yet (NT 3.1, where the
- * host is left on demand start: see HOSTCTL boot). Needs the right to start
- * services; otherwise the devices simply do not appear. */
-static DWORD WINAPI startThread(LPVOID unused)
+/* Starts the host service when it is not running yet (the host left on
+ * demand start: see HOSTCTL boot and HOSTCTL early). Needs the right to start
+ * services; otherwise the devices simply do not appear. WinMM calls this DLL
+ * within the loader's lock, where no new thread of the process begins and
+ * where NT 3.1's transport to the Service Control Manager could not be loaded
+ * by one: so NET.EXE, a program of its own, asks for the start, and the wait
+ * for it can end with the host running. A wait that ran out is not repeated:
+ * the other list of the same initialization would double it. */
+static void startHost(void)
 {
-    SC_HANDLE scm, svc;
-    (void)unused;
-    scm = OpenSCManager(NULL, NULL, SC_MANAGER_CONNECT);
-    if (!scm) return 0;
-    svc = OpenService(scm, "WDMHOST", SERVICE_START);
-    if (svc) { StartService(svc, 0, NULL); CloseServiceHandle(svc); }
-    CloseServiceHandle(scm);
-    return 0;
-}
-
-static void startHost(HMODULE *held)
-{
-    char exe[MAX_PATH];
+    static BOOL late;
+    char exe[MAX_PATH], folder[MAX_PATH], net[MAX_PATH + 8], command[] = "net start WDMHOST";
+    STARTUPINFO si;
+    PROCESS_INFORMATION pi;
     int n;
     HANDLE h = CreateFile("\\\\.\\WDMHOST", 0, 0, NULL, OPEN_EXISTING, 0, NULL);
-    DWORD tid;
     if (h != INVALID_HANDLE_VALUE) { CloseHandle(h); return; }
     /* Winlogon and CSRSS load WinMM before the Service Control Manager
      * runs; asking it from there stopped NT 3.1 at its start screen. */
     n = (int)GetModuleFileName(NULL, exe, sizeof(exe));
+    if (late || n <= 0 || n >= (int)sizeof(exe)) return;
     while (n > 0 && exe[n - 1] != '\\') --n;
     if (!lstrcmpi(exe + n, "winlogon.exe") || !lstrcmpi(exe + n, "csrss.exe") || !lstrcmpi(exe + n, "services.exe") ||
         !lstrcmpi(exe + n, "screg.exe")) return;
-    h = ownThread(held, startThread, NULL, &tid);
-    if (h) { WaitForSingleObject(h, 5000); CloseHandle(h); }
+    n = (int)GetSystemDirectory(folder, MAX_PATH);
+    if (n <= 0 || n >= MAX_PATH) return;
+    lstrcpy(net, folder);
+    lstrcpy(net + n, "\\net.exe");
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    /* A console of its own, hidden: NET.EXE's helper shares it. It runs in
+     * the system folder, so that nothing is looked up in the caller's. */
+    if (!CreateProcess(net, command, NULL, NULL, FALSE, CREATE_NEW_CONSOLE, NULL, folder, &si, &pi)) return;
+    CloseHandle(pi.hThread);
+    late = WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0;
+    CloseHandle(pi.hProcess);
 }
 
 /* The rates tried after a refusal (createDevicePin), best first. */
@@ -447,17 +455,10 @@ static void enumerate(void)
     ULONG whole;
     DWORD i, bytes, type, enabled;
     static BYTE ranges[2048];
-    HMODULE held;
-    held = nOut < 0 ? holdSelf() : NULL;
     EnterCriticalSection(&enumLock);
-    if (nOut < 0 && !held) {           /* forgotten since it was looked at */
-        LeaveCriticalSection(&enumLock);
-        held = holdSelf();
-        EnterCriticalSection(&enumLock);
-    }
-    if (nOut >= 0) { LeaveCriticalSection(&enumLock); releaseSelf(held); return; }
+    if (nOut >= 0) { LeaveCriticalSection(&enumLock); return; }
     nOut = nIn = 0;
-    startHost(&held);
+    startHost();
     readPolicy();
     if (!RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &list)) {
         for (i = 0; !RegEnumKey(list, i, name, sizeof(name)); ++i) {
@@ -519,7 +520,6 @@ static void enumerate(void)
     }
     nameOutputs();
     LeaveCriticalSection(&enumLock);
-    releaseSelf(held);
 }
 
 static BOOL pcmFormat(const WAVEFMT *f)

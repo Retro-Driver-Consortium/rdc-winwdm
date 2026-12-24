@@ -53,6 +53,10 @@ BOOL CloseHandle(HANDLE h) { (void)h; return TRUE; }
 DWORD GetTickCount(void) { return 0; }
 BOOL PostMessageA(HWND w, UINT m, WPARAM a, LPARAM b) { (void)w; (void)m; (void)a; (void)b; return TRUE; }
 BOOL WkNtHost(void) { return TRUE; }
+/* The Drivers tab of drvwin.c, as on a system without it. */
+BOOL WkDriversThere(void) { return FALSE; }
+int WkDriversPage(void) { return 0; }
+void WkDriversTab(int x, int y, int width, int height) { (void)x; (void)y; (void)width; (void)height; }
 /* As Windows does it: a control that is disabled gives up the focus. */
 BOOL EnableWindow(HWND w, BOOL on) { if (!on && focus == w) focus = NULL; return TRUE; }
 HWND SetFocus(HWND w) { HWND was = focus; focus = w; return was; }

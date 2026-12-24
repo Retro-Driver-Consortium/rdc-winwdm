@@ -11,6 +11,7 @@ global _WkW120VxdDeviceInit, _WkW120VxdKernel32
 global _WkW600DestroyThread, _WkW120ThreadControl, _WkW120ThreadDrainEvent, _WkW120VxdInitComplete
 global _WkW120ImageFreeHook, _WkW120LoadHook, _WkW120EntryAsked, _WkW120EntryCompleted
 global _WkW120KmdfExit
+global _WkW120HangMessage            ; record 0198, a stand-in
 global _WkW120VxdSystemExit, _WkW120LogSaveEvent, _WkW120VxdControl, _WkW120LogInit, _WkLogWrite@4
 global _WkW120SehInstall, _WkW120SehEnter, _WkW120SehLeave, _WkW120SehSelect
 global _WkW120SehInstallHandler
@@ -292,6 +293,10 @@ _WkW120VxdSystemExit:
 _WkW120LogSaveEvent:
 _WkW120VxdControl:
     jmp bad_service
+
+; The log of record 0198 is told of a message: nothing to do here.
+_WkW120HangMessage:
+    ret
 
 ; The log ring of record 0093: its start and its append take no part in
 ; the structured exception wrappers.

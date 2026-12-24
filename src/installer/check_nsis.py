@@ -1896,8 +1896,8 @@ def wdm600_cng_source(source, helpers):
           '      MessageBox MB_OK|MB_ICONSTOP "Setup could not $BaseOperation. '
           'Run Setup again to resume installation." /SD IDOK\n'
           '      SetErrorLevel 2\n      Abort\n    ${EndIf}', '!endif',
-          r'StrCpy $UpgradeWitness "$INSTDIR\HOST\WDMHOST.SYS"',
-          r'StrCpy $UpgradeStage "$SYSDIR\drivers\RDCWDMH.N16"', 'Call UpgradeKitFile\n        IfErrors rollback',
+          '!insertmacro SystemPaths WDMHOST RDCWDMH', r'StrCpy $UpgradeWitness "$INSTDIR\HOST\WDMHOST.SYS"',
+          'Call UpgradeSystemFile\n', 'StrCpy $RecoveredHostCopy $SystemMade\n        IfErrors rollback',
           '!insertmacro FlushSetupVolume "$SYSDIR" flush_rollback',
           'host register /setup\' $0\n    IfErrors rollback',
           r'IfFileExists "$SYSDIR\drivers\WDMHOST.SYS" 0 rollback' + '\n'
@@ -3026,7 +3026,7 @@ def upgrade_source(scripts):
             r'UpgradeCheckWritable "$INSTDIR\HOST\HOSTCTL.EXE"',
             'Call UpgradeCheckSpace', 'Call UpgradeCheckRenameQueue',
             'GetPrivateProfileSectionA', 'WININIT.INI', 'PendingFileRenameOperations')),
-        ("verify the staged bytes after flushing", function(upgrade, "UpgradeStageFile"), (
+        ("verify the staged bytes after flushing", function(upgrade, "UpgradeStageFile") + function(upgrade, "UpgradeCheckStage"), (
             'Call SameFiles', 'Delete "$UpgradeStage"', 'CopyFileA(',
             'FlushSetupPath "$UpgradeStage" failed', 'Call SameFiles', 'IfErrors failed')),
         ("retry the NT move and restore a held 9x file on failure", function(upgrade, "UpgradePublishFile"), (
@@ -3046,9 +3046,10 @@ def upgrade_source(scripts):
         ("verify registry durability after version publication", desktop, (
             'Section "-Native add-on result"', 'Section "-Publish kit version"',
             'Section "-Registry durability"', 'Call CheckRegistry9x')),
-        ("replace the system's drivers before the kit's copies that tell whose they are", function(desktop, "RefreshKitDrivers"), (
-            '"HostService"', 'Call HostServiceImage', '${If} $0 != "${HOST_IMAGE}"', 'StrCpy $5 ""',
-            'RefreshSystemDriver "../build/WDMHOST.SYS" WDMHOST RDCWDMH $5 drivers_failed',
+        ("replace the system's drivers before the kit's copies that tell whose they are", function(desktop, "SystemHostOwned") + function(desktop, "RefreshKitDrivers"), (
+            '"HostService"', 'Call HostServiceImage', '${If} $0 != "${HOST_IMAGE}"', 'StrCpy $SystemOwned ""',
+            'Call SystemHostOwned',
+            'RefreshSystemDriver "../build/WDMHOST.SYS" WDMHOST RDCWDMH $SystemOwned drivers_failed',
             'RefreshSystemDriver "../build/STREAM.SYS" STREAM RDCSTRM "" drivers_failed',
             r'RefreshDriver "../build/WDMHOST.SYS" "$INSTDIR\HOST" WDMHOST SYS drivers_failed',
             r'RefreshDriver "../build/STREAM.SYS" "$INSTDIR\HOST" STREAM SYS drivers_failed',
@@ -3075,12 +3076,45 @@ def upgrade_source(scripts):
             '"DisplayVersion" refuse', 'StrCmp $2 2 cut_record', '!insertmacro KitEarlier $0 "" cut_record\n    Goto refuse',
             'Call ReadDesktopReceipt', 'StrCmp $ReceiptVersion "" refuse record_absent')),
         ("replace a system driver only when it is the kit's", upgrade.partition("!macro RefreshSystemDriver ")[2].partition("!macroend")[0], (
-            r'CopyFileA(t "${UPGRADE_SYSTEM}\drivers\${stem}.SYS", t "$PLUGINSDIR\${stem}.CUR"', 'StrCmp $0 1 0 ${failure}',
-            r'StrCpy $R8 "$PLUGINSDIR\${stem}.CUR"',
-            r'StrCpy $R9 "$INSTDIR\HOST\${stem}.SYS"', 'Call SameFiles', 'IfErrors 0 refresh_${stem}',
-            'StrCmp "${owned}" "1" refresh_${stem}', r'StrCpy $R9 "$PLUGINSDIR\${stem}.SYS"', 'Call SameFiles',
-            'IfErrors 0 refresh_${stem}', 'Call AppendSetupLog', 'Goto left_${stem}', 'refresh_${stem}:',
-            r'StrCpy $UpgradeStage "${UPGRADE_SYSTEM}\drivers\${stage}.N16"', 'Call UpgradeKitFile', 'IfErrors ${failure}')),
+            '!insertmacro SystemPaths ${stem} ${stage}', 'Call SystemWanted\n    IfErrors ${failure}',
+            'StrCmp $SystemFound 1 refresh_${stem}', 'Call AppendSetupLog', 'Goto left_${stem}', 'refresh_${stem}:',
+            '${If} $HostSideSame == 1', 'Call SystemCopy', '${If} $SystemFound == 1', 'Delete "$UpgradeStage"',
+            'Call UpgradeSystemFile', 'IfErrors ${failure}')),
+        ("check the names it needs in the system's folder before the first write", base, (
+            'Call PreflightUpgrade', 'Call CheckSystemNames\n      IfErrors maintenance_failed', 'Call UpgradeUninstaller')),
+        ("bring a file into the system's folder whole and over no other", function(upgrade, "SystemPlace"), (
+            r't "$INSTDIR\HOST\WDMHOST.N16", i 1)', 'FlushSetupPath', 'Call SameFiles', 'IfErrors failed',
+            't "$SystemName", i 8)', 't "$SystemName", i 0)')),
+        ("replace a staged name in the system's folder only when it is the kit's", function(upgrade, "UpgradeSystemFile"), (
+            'Call SystemCopy', '${If} $SystemFound == 1\n      Delete "$UpgradeStage"', 'StrCmp $SystemFound 0 failed',
+            'Delete "$UpgradeStage"', 'Call SystemPlace', 'IfErrors failed',
+            'Call UpgradeCheckStage\n  IfErrors failed\n  Call UpgradePublishFile')),
+        ("say whether the driver is this run's or a stage put back", function(upgrade, "UpgradeSystemFile"), (
+            'StrCpy $SystemMade ""', 'MoveFileExA(t "$UpgradeStage", t "$UpgradeLive"', 'StrCmp $0 1 0 failed\n    StrCpy $SystemMade 0',
+            'Call SystemPlace\n  IfErrors failed\n  ${If} $SystemMade == ""\n    StrCpy $SystemMade 1')),
+        ("write over the second copy of the host only when it is the kit's", function(upgrade, "HostSideOn"), (
+            'Call SystemCopy\n  StrCmp $SystemFound 0 failed\n  Delete "${HOST_SIDE_FILE}"', 'Call SystemPlace')),
+        ("delete the second copy of the host only when it is the kit's", function(upgrade, "HostSideOff"), (
+            'StrCmp $HostSideKeep 1 done', 'Call SystemCopy\n  StrCmp $SystemFound 1 0 done\n  Delete "${HOST_SIDE_FILE}"')),
+        ("remove from the system's folder only what is the kit's", upgrade.partition("!macro RemoveHostStages ")[2].partition("!macroend")[0], (
+            r'drivers\RDCSTRM.N16"', 'Call un.SystemCopy\n    ${If} $SystemFound == 1\n      Delete "$R8"',
+            r'drivers\RDCWDMH.N16"', 'Call un.SystemCopy\n    ${If} $SystemFound == 1\n      Delete "$R8"',
+            '"${HOST_SIDE_FILE}"', 'Call un.SystemCopy\n    StrCmp $SystemFound 1 0 host_side_kept',
+            '      Delete "${HOST_SIDE_FILE}"\n')),
+        ("look at those names while the kit's copies in HOST are there", desktop.partition('Section "Uninstall"')[2], (
+            'RemoveHostStages "/REBOOTOK"', r'Delete /REBOOTOK "$INSTDIR\HOST\WDMHOST.SYS"', r'Delete /REBOOTOK "$INSTDIR\HOST\STREAM.SYS"')),
+        ("take a system driver for the kit's by its bytes or Setup's mark", function(upgrade, "SystemWanted"), (
+            '${IfNot} ${FileExists} "$UpgradeLive"', 'StrCmp $SystemOwned 1 done', 'Call SystemCopy',
+            r'CopyFileA(t "$UpgradeLive", t "$PLUGINSDIR\SYSTEM.CUR"', '${If} $0 != 1', 'SetErrors', 'StrCmp $SystemOwned 1 done',
+            r'StrCpy $R8 "$PLUGINSDIR\SYSTEM.CUR"', 'Call SystemCopy')),
+        ("ask for the names only where the refresh or a repair needs them",
+         function(desktop, "CheckSystemNames") + upgrade.partition("!macro CheckSystemNames ")[2].partition("!macroend")[0], (
+            '${If} $Maintenance != 1\n  ${AndIf} $UpgradeFrom == ""\n    StrCpy $SystemRefresh 0',
+            'Call SystemHostOwned', '${If} $RepairInstall != ""', '${AndIf} $RecoveredHost == "1"', 'StrCpy $SystemOwned 1',
+            '${ElseIf} $SystemRefresh == 0\n    Goto checked',
+            'WDMHOST RDCWDMH taken failed', 'StrCmp $SystemRefresh 1 0 checked', 'StrCpy $SystemOwned ""', 'STREAM RDCSTRM taken failed',
+            'Call SystemWanted', 'IfErrors ${failure}', 'StrCmp $SystemFound 1 0 names_${stem}', 'StrCmp $SystemFound 0 ${taken}',
+            '${AndIf} $SystemRefresh == 1\n    Call HostServiceRead')),
         ("accept an earlier kit's host image in an upgrade", function(desktop, "PreflightWindows7"), (
             'IfErrors 0 repair_checked', 'StrCmp $UpgradeFrom "" repair_image', 'Call CheckInstalledHostImage',
             'IfErrors repair_image', 'IfErrors 0 image_checked', 'StrCmp $UpgradeFrom "" earlier', 'Call SameFiles',
@@ -3201,7 +3235,8 @@ def check_variants(makensis, build, scratch):
                               r"$PLUGINSDIR\HOSTCTL.EXE", r"$PLUGINSDIR\INFCONV.EXE",
                               r"$PLUGINSDIR\INFCONVC.EXE", r"$PLUGINSDIR\INFO.EXE",
                               r"$PLUGINSDIR\W100.386", r"$PLUGINSDIR\W105.386",
-                              r"$PLUGINSDIR\W110.386", r"$PLUGINSDIR\W120.386"}
+                              r"$PLUGINSDIR\W110.386", r"$PLUGINSDIR\W120.386",
+                              r"$PLUGINSDIR\rdcsha.dll"}
                  # The driver files RefreshKitDrivers compares and places.
                  or oname[len("$PLUGINSDIR\\"):] in {
                      "W100.SYS", "W105.SYS", "W110.SYS", "W120.SYS", "WDMHOST.SYS", "STREAM.SYS", "WDMWAVE.DLL",

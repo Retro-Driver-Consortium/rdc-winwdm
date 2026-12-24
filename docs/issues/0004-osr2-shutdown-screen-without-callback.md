@@ -2,10 +2,47 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open. One stall in ten runs of the final image. The stall
-was not reproduced in nine same-image repeats or four HLT-off controls,
-nor in 30 further runs of v1.3's tracing image (`Reading of v1.3` below),
-nor in 20 runs of the same shutdown with no WINWDM.
+**State** - Cause of the later stalls found: a deadlock inside Windows 95,
+which also happens without winwdm. Not fixed (maintainers: "Document it
+only (Recommended)"). Emulator readings on OSR2 only. The first stall, the
+two-stack run described under "On what", left no memory image; its cause is
+not shown and stays open.
+
+## Cause
+
+Near the end of a shutdown Windows 95 suspends every thread of every other
+process. It does not check whether one of them owns a lock of `KERNEL32`.
+The thread that asked for the shutdown takes two such locks again and again
+at that time, each for a moment. If it is suspended while it owns one,
+Windows then waits for that lock without a limit, and the screen stays.
+WINWDM has not yet been told of the shutdown, so its log ends without a
+shutdown line.
+
+- All five memory images of stalls with winwdm 1.5 and 1.7 show this wait, on
+  `KERNEL32`'s global lock. No address of `WINWDM.386` or of a hosted driver
+  is on the ring 0 stack of the two threads concerned.
+- Windows 95 without winwdm stalled by itself in 1 of 228 restarts. It was
+  the same kind of deadlock on the second lock, a critical section, one step
+  later in the shutdown.
+- Without winwdm, holding that thread where it owns the lock stalled the
+  shutdown in 3 of 3 runs, on the global lock. Holding it just before the
+  lock, 5 of 5 ended.
+- All stalls that were not forced happened on one test machine. There, 1 of
+  103 restarts stalled without winwdm and 4 of 146 with 1.7. That does not
+  show whether winwdm changes the rate (p = 0.41).
+
+The [testing record](../testing/windows-95-shutdown-deadlock.md) has the
+addresses, the images and the counts.
+
+## A workaround that was not built
+
+`WINWDM.386` could look for this state during a shutdown: Windows' exit
+thread waiting for one of the two locks while the lock's owner is suspended.
+It could then let the owner run until it gives the lock back, and suspend it
+again. This has not been designed or tried. It would depend on addresses
+inside one build of `KERNEL32` and would interfere with Windows' own
+shutdown, for a fault that is not winwdm's. It was not
+chosen (maintainers: "Document it only (Recommended)").
 
 ## On what
 
@@ -109,21 +146,15 @@ Three more stalls on Windows 95 OSR2 in QEMU showed this picture: the shutdown o
 WINWDM had not been told of it (its worker asleep, its queue empty). One was with rdc-winwdm 1.5 installed, at
 the restart after rdc-usb-windows Setup (`rig95-loop18-3`). Two were with the `WINWDM.386` of 1.7, each at a
 restart in a series of restarts (`rig95-loop18-1`, `rig95-loop18-8b`). They are taken as this issue by symptom;
-nothing is known from them about its frequency, and its cause stays open. The
-[testing record](../testing/windows-95-registry-in-event-pass.md) has what was read in their memory.
+the first reading of their memory is in the [earlier testing record](../testing/windows-95-registry-in-event-pass.md).
+Two more (`20-3`, `20-5`) followed with the 1.7 candidate M4a, which lacks the registry fix of record 0021, section 3.5. `Cause` above has what all five
+showed.
 
 ## What is not known
 
-The cause of the stall is open. Four HLT-off runs cannot rule out a
-stall rate of one in ten. The behaviour may predate this change.
-[Earlier runs](../testing/wwusb4-usb-readings.md#finding-4-the-35-r-rows-rig-rebuilt)
-stalled on the same screen after WinWDM had logged shutdown entry
-and the first request timing out. The shared screen does not
-establish a common cause.
-
-## Next step if it recurs
-
-Before cancelling, capture the screen and use the QEMU monitor to
-save the QMP `info registers` output and a register-based guest
-stack trace without saving guest memory. Keep those captures with
-the debug console and queue log to locate where the guest stopped.
+- The rate on a real computer and on Windows 95 retail.
+- Whether winwdm changes the rate.
+- Whether the first stall, and the [earlier runs](../testing/wwusb4-usb-readings.md#finding-4-the-35-r-rows-rig-rebuilt)
+  that stopped on the same screen after WINWDM had logged the shutdown, had
+  this cause. The latter stopped later than this wait and are a different
+  case.

@@ -6,13 +6,13 @@ Moved from README.md, where it was the section "Install". Wording approval is re
 
 ## Install
 
-This guide covers the RDC WinWDM v1.7 kit. See the [release notes](release-notes.md).
+This guide covers the RDC WinWDM v1.8 kit. See the [release notes](release-notes.md).
 
 Unzip the whole `rdc-winwdm-<version>.zip` package and run `SETUP.EXE` at the top. The starter detects the running Windows, starts the matching installer listed below and passes through its switches. Windows 3.x cannot run Setup. On systems beyond those listed, the starter says so and exits.
 
 To take only the installer for your Windows, copy its whole level folder, including subfolders, and run that folder's Setup directly. On NT 4.0, copy all of `nt3-4\` and run `nt3-4\nt4\SETUP.EXE` for Explorer.
 
-To upgrade v1.5 or v1.6, see [Upgrading from v1.5 or v1.6](#upgrading-from-v15-or-v16). To replace v1.2 to v1.4, see [Moving from an earlier kit](#moving-from-an-earlier-kit).
+To upgrade v1.5, v1.6 or v1.7, see [Upgrading from v1.5, v1.6 or v1.7](#upgrading-from-v15-v16-or-v17). To replace v1.2 to v1.4, see [Moving from an earlier kit](#moving-from-an-earlier-kit).
 
 Setup uses the **RDC WinWDM** group in the user's Start menu on Windows 95, 98 and Me and in the All Users Start menu on NT 4.0 and later systems with Explorer. The Program Manager installer uses a Program Manager group. Setup creates no desktop shortcuts and leaves any earlier kit shortcut as it is. See [The package](package.md) for folder contents and [releases](../../releases/) for what each release held.
 
@@ -29,7 +29,7 @@ The steps in order:
    ![Setup complete page on Windows NT 3.51](../images/usage/setup-nt351-finish.png)
    ![Completing Setup page on Windows 95 OSR2](../images/usage/setup-95osr2-finish.png)
 
-4. Open **RDC WinWDM Info**. In Program Manager on Windows NT 3.x or NT 4.0, open the **RDC WinWDM** group and double-click Info. In Explorer, choose **Start**, **Programs**, **RDC WinWDM**, then **RDC WinWDM Info**. On Windows 95 and NT 3.x and 4.0, the **Summary** page shows the active WDM target and the drivers that use RDC WinWDM, or says the kernel driver is unavailable; the **Audio** page holds the sound settings. On Windows 98, Me and 2000, follow the [Info steps below](#checking-which-drivers-use-rdc-winwdm). <!-- TODO(infoall): retake Summary on Windows 98 First Edition. -->
+4. Open **RDC WinWDM Info**. In Program Manager on Windows NT 3.x or NT 4.0, open the **RDC WinWDM** group and double-click Info. In Explorer, choose **Start**, **Programs**, **RDC WinWDM**, then **RDC WinWDM Info**. On Windows 95 and NT 3.x and 4.0, the **Summary** page shows the active WDM target, or says the kernel driver is unavailable; the **Audio** page holds the sound settings. The drivers that use RDC WinWDM are on **Summary** on Windows 95 and on the **Drivers** tab on NT. On Windows 98, Me and 2000, follow the [Info steps below](#checking-which-drivers-use-rdc-winwdm). <!-- TODO(infoall): retake Summary on Windows 98 First Edition. -->
 
    ![RDC WinWDM Info on Windows NT 3.51](../images/usage/info-nt351.png)
    ![RDC WinWDM Info on Windows NT 4.0](../images/usage/info-nt40.png)
@@ -122,7 +122,7 @@ When another KMDF installation is present, Setup says "Another KMDF installation
 
 On Windows 2000, XP and Server 2003, select WDM 6.00 on **Reported levels** or pass `/S /WDM=6.00` to your level Setup. Use `/S /WDM=1.20` for the WDM 1.20 supplement on Windows 2000. Windows keeps its native defaults for other drivers. See [adopting and releasing a driver](#the-approximate-wdm-option-on-windows-2000) for the HOSTCTL steps.
 
-Explorer installs and registers WDMHOST on NT 4.0. The Program Manager wizard stages its choices for `HOSTCTL install` or `HOSTCTL host register` to apply when creating WDMHOST; run those commands from `nt3-4\host\`, where the host files are. A host registered earlier keeps its settings. See [maximum-level.md](maximum-level.md) for manual configuration.
+Setup installs and registers WDMHOST on NT 3.1 to 4.0, in Explorer and in Program Manager, with the choices made on its pages. A host registered earlier keeps its settings. Uninstall removes the host that Setup registered, unless drivers are registered in it. The Program Manager wizard also puts the host's files in `WINWDM\HOST`; on the installation media they are in `nt3-4\host\`. See [maximum-level.md](maximum-level.md) for manual configuration.
 
 On Windows 95 and NT 3.x and 4.0, RDC WinWDM Info shows the active diagnostic image target. On the remaining Win32 systems it shows the kit summary, WDM drivers, KMDF and logs. The maximum settings apply to levels reported by the hosting components.
 
@@ -134,6 +134,8 @@ Use an administrator account on NT. The wizard installs into the WINWDM director
 
 On Windows NT 3.x and 4.0, open **RDC WinWDM Info -> Drivers -> Load SYS** and select the original x86 file. On NT 3.1, use the names shown by its FAT file picker. The Info application asks the Service Control Manager to start the driver from its existing path. The same operation is available as `INFO.EXE /load "C:\DRIVERS\EXAMPLE.SYS"`. **Unload SYS** and `/unload` use the same path. Run these commands with driver-management privileges. Each command returns the Windows error code to its caller.
 
+To install a WDM driver, use the **Drivers** tab instead: see [Installing a driver from Info](wdm-driver-host.md#installing-a-driver-from-info).
+
 The registration is demand-start. A driver without an unload entry can require a restart before its registration can be removed. The selected image must be acceptable to that NT loader and its dependencies must be present.
 
 ## Changing installed components
@@ -142,25 +144,25 @@ Run the same version of your level Setup again. The **Reported levels** page mar
 
 On NT 3.1, 3.50 and 3.51, a maintenance run of the Program Manager wizard with the KMDF box ticked also finishes an earlier KMDF change that was interrupted, and retires an earlier framework build that an upgrade kept for the running Windows. If Setup says "Restart Windows, then run Setup again to retire the earlier KMDF build.", do that; the new build is already selected. If it says "WDMHOST is running without a KMDF snapshot. Restart Windows, then retry.", nothing was changed. On NT 3.x, use HOSTCTL to change the levels of an existing WDMHOST service. On Windows 2000, XP and Server 2003, [release each adopted WDM driver](#the-approximate-wdm-option-on-windows-2000) before removing its loader stubs. Choose the native WDM level in Setup to remove the optional WDM services.
 
-## Upgrading from v1.5 or v1.6
+## Upgrading from v1.5, v1.6 or v1.7
 
-1. Run `SETUP.EXE` from the v1.7 package. Do not remove the earlier kit first.
+1. Run `SETUP.EXE` from the v1.8 package. Do not remove the earlier kit first.
 2. On **Reported levels**, keep the current choices or change them, then finish Setup.
 3. Restart Windows when asked.
 
 Setup replaces the kit's own files and keeps the WDM level, the installed KMDF, adopted and hosted drivers and their settings. Microsoft's KMDF files on Windows 95, 98 and Me are the exception: [Setup moves to the kit's own framework](#microsofts-kmdf-files-on-windows-95-98-and-me), which on 98 and Me needs WDM 6.00. rdc-usb-windows need not be installed again. `SETUP.EXE /S` upgrades with the current choices, apart from that exception. On Windows 95 it also turns the WDM sound driver on, unless you turned it off; see [Hosted WinMM](hosted-winmm.md).
 
-If the upgrade stops before the end, run the v1.7 Setup again. It finishes what is missing.
+If the upgrade stops before the end, run the v1.8 Setup again. It finishes what is missing.
 
 On Windows NT 4.0, use the installer that installed the earlier kit: `nt3-4\nt4\SETUP.EXE` for Explorer, `nt3-4\SETUP.EXE` for Program Manager. The other one changes nothing and names the one to run.
 
 Do not run `HOSTCTL install` from an unpacked earlier kit afterwards. It puts that kit's driver host back.
 
-To go back to an earlier kit, remove v1.7 with its uninstaller, restart Windows and install the earlier kit. An earlier Setup refuses to install over v1.7.
+To go back to an earlier kit, remove v1.8 with its uninstaller, restart Windows and install the earlier kit. An earlier Setup refuses to install over v1.8.
 
 ## Moving from an earlier kit
 
-v1.7 Setup refuses to install over v1.2 to v1.4 before it makes changes, including in silent mode, and exits with code 2. In an interactive run it says:
+v1.8 Setup refuses to install over v1.2 to v1.4 before it makes changes, including in silent mode, and exits with code 2. In an interactive run it says:
 
 > Setup could not identify this as a supported installation of RDC WinWDM. Use its original uninstaller before running Setup again.
 
@@ -169,9 +171,9 @@ On XP and Server 2003, a leftover v1.3 NDIS 6.20 child uninstall record (`WdmKit
 1. Remove the earlier kit with its own uninstaller. Use **Add or Remove Programs**, or its **Uninstall** item in Program Manager on NT 3.x. The v1.3 uninstaller removes its NDIS layers, the supplicant and the WPA and NDIS 6.20 child with the kit.
 2. Restart Windows.
 3. On Windows XP or Server 2003 x86, if the v1.3 uninstaller said it kept the native KMDF framework, remove the devices that use it and finish removing the framework (the `WkWdf01000` service and its files).
-4. Install v1.7.
+4. Install v1.8.
 
-If rdc-usb-windows was installed, run its installer again after installing v1.7. On Windows 95, the v1.3 uninstaller leaves the device records but removes their loader. The devices have no loader until Setup puts it back. On NT 3.1 to 4.0, the v1.3 uninstaller removes the WDMHOST service if the kit registered it, which can also remove the hosted driver keys. It also removes the wave and MIDI registrations. Running the rdc-usb-windows installer again writes its driver keys back. From `nt3-4\host\`, run `HOSTCTL wave install` and `HOSTCTL midi install` again for any of those registrations you used.
+If rdc-usb-windows was installed, run its installer again after installing v1.8. On Windows 95, the v1.3 uninstaller leaves the device records but removes their loader. The devices have no loader until Setup puts it back. On NT 3.1 to 4.0, the v1.3 uninstaller removes the WDMHOST service if the kit registered it, which can also remove the hosted driver keys. It also removes the wave and MIDI registrations. Running the rdc-usb-windows installer again writes its driver keys back. From `nt3-4\host\`, run `HOSTCTL wave install` and `HOSTCTL midi install` again for any of those registrations you used.
 
 If you need network adapters, keep v1.3 or use drivers for your system's own NDIS. On systems with native WDM, Setup can still adopt the pre-v1.2 kit installed in the default WINWDM folder if its uninstall record has no version.
 
@@ -319,7 +321,7 @@ What each Setup choice does, who needs it and where it is shown. Where two names
 | **Reported levels**, **WDM level** | The WDM level drivers are told. Choose the lowest level your drivers can work with. 98 and Me keep the system's own level, and WDM 1.20 and 6.00 only add services. | Most drivers need no change. | The system's own level, or WDM 1.00 on 95 and 1.10 on NT 3.x/4.0, also on a first interactive Explorer Setup on 95 and NT 4.0. Setup run over an installed kit starts from the installed level. | All systems |
 | **Enable approximate WDM** | Switches on the WDM 1.20 and 6.00 choices that are approximations. | Drivers that need Windows XP or Windows 7 kernel functions. | Unticked | **Reported levels** page of Explorer Setup on NT 4.0 (NT 3.x has the box above). On 95, 98 and Me the choices are radio buttons: **Report WDM 1.20 (approximate)** and **Report WDM 6.00 (approximate)** (98 and Me: **Add WDM 1.20 services (approximate)**, **Add WDM 6.00 services (approximate)**). On 2000, XP and Server 2003, choose WDM 6.00 for adopted drivers. |
 | **RDC INF Converter** | Installs `INFCONV.EXE` and `INFCONVC.EXE` and a Start menu item (see [RDC INF Converter](inf-converter.md)). | Anyone installing a newer driver on older Windows. | Always installed | All systems |
-| **RDC WinWDM Info** | Shows the active diagnostic image on Windows 95 and NT 3.x and 4.0, and the kit summary, WDM drivers, KMDF and logs on Windows 98, Me, 2000, XP and Server 2003. | Checking which drivers use RDC WinWDM. | Always installed | All Win32 kit systems |
+| **RDC WinWDM Info** | Shows the active diagnostic image on Windows 95 and NT 3.x and 4.0, and the kit summary, WDM drivers, KMDF and logs on Windows 98, Me, 2000, XP and Server 2003. On NT 3.1 to 4.0 it also installs and uninstalls WDM drivers. | Checking which drivers use RDC WinWDM. | Always installed | All Win32 kit systems |
 
 On Windows 95, 98 and Me, the **RDC WinWDM** group goes in the user's Start menu (`C:\WINDOWS\Start Menu\Programs\RDC WinWDM`). On NT 4.0 and later systems with Explorer, including Windows 2000, it goes in the All Users Start menu. The Program Manager installer uses a Program Manager group.
 

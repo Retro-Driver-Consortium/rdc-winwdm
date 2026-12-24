@@ -173,6 +173,17 @@ static void WhInterfaceLockRelease(void)
     CHECK(WhInterfaceLock);
     WhInterfaceLock = 0;
 }
+/* The stack the action needs: here, or refused as where no thread is made. */
+#define WH_INTERFACE_STACK 0x2000
+static int stackRuns, refuseStack;
+#define __try if (1)
+#define __finally if (1)
+static NTSTATUS WhRunWithStack(NTSTATUS (*action)(PVOID), PVOID context, ULONG margin)
+{
+    CHECK(WhInterfaceLock && margin == WH_INTERFACE_STACK);
+    ++stackRuns;
+    return refuseStack ? STATUS_INSUFFICIENT_RESOURCES : action(context);
+}
 static WH_NODE *WhNodeFromDevice(PDEVICE_OBJECT device)
 { return device == node.Pdo ? &node : NULL; }
 static void WhNodeRelease(WH_NODE *n) { (void)n; }
@@ -276,6 +287,15 @@ static NTSTATUS WhSetValue(HANDLE key, PCWSTR name, ULONG type, const void *data
     }
     return STATUS_SUCCESS;
 }
+/* Only a disable writes past the stack check: its value is there. */
+static int directWrites;
+static NTSTATUS ZwSetValueKey(HANDLE key, UNICODE_STRING *name, ULONG title, ULONG type, void *data, ULONG bytes)
+{
+    ENTRY *entry = key;
+    CHECK(equal(name->Buffer, L"Enabled") && !title && entry->HasEnabled && entry->Enabled && !*(ULONG *)data);
+    ++directWrites;
+    return WhSetValue(key, name->Buffer, type, data, bytes);
+}
 static NTSTATUS WhQueryValue(HANDLE key, PCWSTR name, PULONG type, void *out, PULONG bytes)
 {
     ENTRY *entry = key;
@@ -337,7 +357,14 @@ int main(void)
     WhWcsCopy(node.Name, L"\\Device\\first", 48);
     WhWcsCopy(node.KeyPath, L"slot", 160);
     WhWcsCopy(node.DeviceId, L"bus\\device", 128);
-    CHECK(WhIoRegisterDeviceInterface(node.Pdo, &category, NULL, &first) == STATUS_SUCCESS);
+    refuseStack = 1;
+    CHECK(WhIoRegisterDeviceInterface(node.Pdo, &category, NULL, &first) == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(!first.Buffer && !interfaceCount && !entries[0].Present && !WhInterfaceLock && stackRuns == 1);
+    refuseStack = 0;
+    failPoolAllocation = 1;
+    CHECK(WhIoRegisterDeviceInterface(node.Pdo, &category, NULL, &first) == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(!first.Buffer && !interfaceCount && !WhInterfaceLock);
+    CHECK(WhIoRegisterDeviceInterface(node.Pdo, &category, NULL, &first) == STATUS_SUCCESS && stackRuns == 3);
     entries[0].Enabled = TRUE;
     CHECK(WhIoRegisterDeviceInterface(node.Pdo, &category, NULL, &again) == STATUS_OBJECT_NAME_EXISTS);
     CHECK(equal(first.Buffer, again.Buffer) && first.Buffer != again.Buffer);
@@ -346,7 +373,8 @@ int main(void)
     WhFree(again.Buffer);
 
     entries[0].Enabled = FALSE;
-    CHECK(WhIoSetDeviceInterfaceState(&first, TRUE) == STATUS_SUCCESS);
+    stackRuns = 0;
+    CHECK(WhIoSetDeviceInterfaceState(&first, TRUE) == STATUS_SUCCESS && stackRuns == 1);
     beforeDeletes = deletes;
     if (WhIoSetDeviceInterfaceState(&first, TRUE) != STATUS_OBJECT_NAME_EXISTS) {
         puts("expect redundant enable to return STATUS_OBJECT_NAME_EXISTS");
@@ -354,7 +382,11 @@ int main(void)
     }
     CHECK(deletes == beforeDeletes && creates == 1 && notices == 1);
     retirements = 0;
-    CHECK(WhIoSetDeviceInterfaceState(&first, FALSE) == STATUS_SUCCESS);
+    directWrites = 0;
+    refuseStack = failPoolAllocation = 1;          /* a disable asks for neither; its reads are WhQueryValue's */
+    CHECK(WhIoSetDeviceInterfaceState(&first, FALSE) == STATUS_SUCCESS && directWrites == 1);
+    CHECK(!entries[0].Enabled && failPoolAllocation == 1);
+    refuseStack = failPoolAllocation = 0;
     CHECK(retirements == 1 && !retired);        /* disabled: its pins answer no more */
     CHECK(WhIoSetDeviceInterfaceState(&first, FALSE) == STATUS_OBJECT_NAME_NOT_FOUND);
     CHECK(deletes == beforeDeletes + 1 && creates == 1 && notices == 2);

@@ -10,6 +10,7 @@ the tag, not part of the zip. The version is KIT_VERSION of kit_version.nsh.
 import argparse
 from collections import Counter
 import hashlib
+import json
 from pathlib import Path, PurePosixPath
 import re
 import runpy
@@ -28,7 +29,22 @@ def write_entry(archive, name, data):
     archive.writestr(entry, data)
 
 
-def audit_level_payloads(nsis, table, build, setups):
+def released_pins(installer):
+    """The identities of released kits' drivers that the NT 4.0 Setup carries (record 0177, section 6.3).
+    They come from the released kits' payload tables, which check_upgrade.py holds to the kits, and not
+    from the script's definitions, which are what is audited."""
+    pins = set()
+    for version in ("1.5", "1.6", "1.7"):
+        rows = json.loads((installer / ("upgrade-" + version + ".json")).read_text(encoding="ascii"))["files"]
+        found = [row for row in rows
+                 if row["folder"] == "nt3-4/nt4" and row["name"] in ("WDMHOST.SYS", "STREAM.SYS")]
+        if len(found) != 2:
+            raise ValueError("upgrade-" + version + ".json does not list the released drivers")
+        pins.update(("%d:%s" % (row["size"], row["sha256"].upper())).encode("ascii") for row in found)
+    return pins
+
+
+def audit_level_payloads(nsis, table, build, setups, released):
     blocks = {}
     for row, _, data in nsis["payload_blocks"](table, build):
         blocks.setdefault(row, set()).add(data)
@@ -38,7 +54,8 @@ def audit_level_payloads(nsis, table, build, setups):
         header, *payloads = embedded
         present = Counter(payloads)
         expected = set()
-        expected_pins = set()
+        # Exactly these and the pins of this build: one that is missing is refused too.
+        expected_pins = set(released) if level == "NT4" else set()
         # ANSI NSIS strings can prefix an identity (for example P: for RDCCNG).
         pins = set(re.findall(rb"(?<![0-9A-Fa-f])(?:[0-9]+:)?[0-9A-Fa-f]{64}(?=\x00)", header))
         for name, row in table.items():
@@ -241,7 +258,8 @@ except (OSError, ValueError, KeyError, TypeError) as error:
     sys.exit("release.py: own KMDF for Windows 95: %s; run make package" % error)
 
 try:
-    audit_level_payloads(nsis, table, build, parent_payloads)
+    audit_level_payloads(nsis, table, build, parent_payloads,
+                         released_pins(source / "installer"))
 except (OSError, ValueError, KeyError, TypeError) as error:
     sys.exit("release.py: %s; run make package" % error)
 

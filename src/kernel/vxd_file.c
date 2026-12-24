@@ -118,10 +118,28 @@ typedef struct {
 #define WORKER_STARTING 1              /* asked for, not yet run: requests wait for its first run */
 #define WORKER_MADE     2              /* made at Kernel32_Initialized, not yet run */
 #define WORKER_RUNNING  3              /* it has run: image reads go through it too */
+/* A registry call of the worker that lasts this long waits for a lock,
+ * perhaps one that the blocked caller of WINWDM holds. */
+#define NATIVE_HELD_MS 1000
+/* This long, it waits for that caller for certain, and a caller that is to
+ * wait however long it takes goes on as well. */
+#define NATIVE_LOCKED_MS 10000
+/* The same for one file request, which a drive that has to start can hold
+ * up for a while by itself. */
+#define FILE_LOCKED_MS 30000
 static volatile LONG workerState;
 static WK_FILE_REQUEST *queueHead, *queueTail;
 static volatile BOOLEAN nativeBusy;    /* the worker is inside a native call */
+static ULONG nativeSince;              /* the clock when it began */
 static BOOLEAN nativeClosed;           /* Kernel32_Shutdown has come */
+static volatile BOOLEAN workerBusy;    /* the worker is serving */
+static ULONG requestSince;             /* the clock when it began its request */
+static ULONG callerSemaphore;          /* what blocked callers of WINWDM wait on */
+static ULONG callersBlocked;
+static ULONG callersWaiting;           /* inside runSync's wait, blocked or not */
+static ULONG callersAble;              /* those of them whose own state lets them block */
+static ULONG closedAt;                 /* the clock at Kernel32_Shutdown */
+static volatile BOOLEAN callersLeave;  /* the ticks end */
 
 WK_FILE_WORKER_STATUS WkFileWorkerStatus(VOID)
 {
@@ -187,6 +205,7 @@ int WkLogSaveNow(void)
     token = WkPlatDisable();
     logSaving = FALSE;
     WkPlatRestore(token);
+    WkHangWrite();                     /* the application's thread (record 0198, 4.1) */
     return saved;
 }
 
@@ -196,7 +215,7 @@ int WkLogRetire(void)
 {
     ULONG token = WkPlatDisable();
 
-    if (logSaving) {
+    if (logSaving || !WkHangRetire()) {
         WkPlatRestore(token);
         return 0;
     }
@@ -290,6 +309,19 @@ static VOID serveUncachedOpen(WK_FILE_REQUEST *request)
     request->Carry = WkPlatFileCall(&request->Call);
 }
 
+static VOID nativeCall(BOOLEAN begin)
+{
+    if (begin) nativeSince = WkPlatMilliseconds();
+    nativeBusy = begin;
+}
+
+VOID WkFileOwnNative(VOID (*routine)(VOID))
+{
+    nativeCall(TRUE);
+    routine();
+    nativeCall(FALSE);
+}
+
 /* The first native call that waits, taken out of its place in the queue. */
 static WK_FILE_REQUEST *takeNative(VOID)
 {
@@ -305,6 +337,13 @@ static WK_FILE_REQUEST *takeNative(VOID)
     return request;
 }
 
+/* A caller that can block leaves every such call to the worker: its own
+ * thread may hold a lock that the owner of the registry's mutex needs. */
+static BOOLEAN callerYields(VOID)
+{
+    return callersWaiting && callersAble == callersWaiting && callerSemaphore && !nativeClosed && !callersLeave && workerState == WORKER_RUNNING;
+}
+
 /* A caller that pumps passes spins in ring 0, where the VMM switches no
  * thread: the worker would not run until the caller gives up. The caller is
  * in its own call of WINWDM, so it makes the calls that wait itself, as its
@@ -312,7 +351,7 @@ static WK_FILE_REQUEST *takeNative(VOID)
 static VOID serveNative(VOID)
 {
     WK_FILE_REQUEST *request;
-    while ((request = takeNative()) != NULL) {
+    while (!callerYields() && (request = takeNative()) != NULL) {
         request->NativeResult = request->NativeRoutine(request->NativeContext);
         WvKeInsertQueueDpc(&request->Dpc, NULL, NULL);
     }
@@ -322,6 +361,7 @@ VOID WkFileKernel32Shutdown(VOID)
 {
     /* The flag first: nothing is queued behind the drain. A call the worker
      * has begun is still answered by it. */
+    if (!nativeClosed) closedAt = WkPlatMilliseconds();
     nativeClosed = TRUE;
     if (WkIrql == PASSIVE_LEVEL && !WK_FPU_OPEN() && !WkSchedInPass()) serveNative();
 }
@@ -336,7 +376,10 @@ static VOID serve(VOID)
         WkSchedCallerServe = serveNative;
         WkPnpFileWorkerChanged();
     }
+    requestSince = WkPlatMilliseconds();
+    workerBusy = TRUE;
     while ((request = takeRequest()) != NULL) {
+        requestSince = WkPlatMilliseconds();
         if (request->Kind == REQUEST_END_WRITE) {
             WK_FILE_CALL size;
             zero(&size, sizeof(size));
@@ -353,9 +396,9 @@ static VOID serve(VOID)
                 request->Carry = WkPlatFileCall(&request->Call);
             }
         } else if (request->Kind == REQUEST_NATIVE) {
-            nativeBusy = TRUE;
+            nativeCall(TRUE);
             request->NativeResult = request->NativeRoutine(request->NativeContext);
-            nativeBusy = FALSE;
+            nativeCall(FALSE);
         } else if (request->Kind == REQUEST_UNCACHED_OPEN) {
             serveUncachedOpen(request);
         } else if (request->Kind == REQUEST_DRIVE_CLASS) {
@@ -379,6 +422,7 @@ static VOID serve(VOID)
         } else
             WvKeInsertQueueDpc(&request->Dpc, NULL, NULL);
     }
+    workerBusy = FALSE;
 }
 
 /* Init_Complete: only whether the platform can make the worker is asked;
@@ -399,7 +443,72 @@ VOID WkFileKernel32(VOID)
 {
     if (workerState != WORKER_STARTING) return;
     workerState = WORKER_MADE;         /* before the create, whose thread may run at once */
-    if (!WkPlatFileWorkerStart(serve)) WkFileWorkerFailed();
+    if (!WkPlatFileWorkerStart(serve)) {
+        WkFileWorkerFailed();
+        return;
+    }
+    if (!callerSemaphore) callerSemaphore = WkPlatSemaphoreCreate();   /* 0: callers do not block */
+}
+
+static BOOLEAN workerOwes(VOID) { return workerState == WORKER_RUNNING && (nativeBusy || workerBusy || queueHead); }
+
+/* The 10 ms tick lets every blocked caller look again. One token for each
+ * caller that blocks or is about to: one that takes another's token leaves
+ * its own count for the next tick. */
+VOID WkFileTick(VOID)
+{
+    ULONG token = WkPlatDisable(), count = callersBlocked;
+    callersBlocked = 0;
+    WkPlatRestore(token);
+    while (count--) WkPlatSemaphoreSignal(callerSemaphore);
+}
+
+BOOLEAN WkFileBlockCaller(volatile LONG *done)
+{
+    ULONG token = WkPlatDisable();
+    BOOLEAN block = (BOOLEAN)(callerSemaphore && !callersLeave && !*done && WkIrql == PASSIVE_LEVEL && !WK_FPU_OPEN() &&
+        (WkSchedInPass() || workerOwes()));
+    if (block) ++callersBlocked;
+    WkPlatRestore(token);
+    if (block) WkPlatSemaphoreWait(callerSemaphore);
+    return block;
+}
+
+BOOLEAN WkFileCallerBegins(VOID)
+{
+    BOOLEAN able = (BOOLEAN)(WkIrql == PASSIVE_LEVEL && !WK_FPU_OPEN());
+    ULONG token = WkPlatDisable();
+    ++callersWaiting;
+    if (able) ++callersAble;
+    WkPlatRestore(token);
+    return able;
+}
+
+VOID WkFileCallerEnds(BOOLEAN able)
+{
+    ULONG token = WkPlatDisable();
+    --callersWaiting;
+    if (able) --callersAble;
+    WkPlatRestore(token);
+}
+
+BOOLEAN WkFileCallerWaiting(VOID) { return callersWaiting != 0; }
+BOOLEAN WkFileCallerYields(VOID) { return callerYields(); }
+BOOLEAN WkFileCallerBlocks(VOID) { return !callersLeave && callersWaiting && callerSemaphore && workerOwes(); }
+
+WK_FILE_LEAVE WkFileLeaveCaller(VOID)
+{
+    ULONG now = WkPlatMilliseconds();
+    if (callersLeave || (nativeClosed && now - closedAt >= WK_SHUTDOWN_WAIT_MS)) return WK_FILE_LEAVE_CLOSED;
+    return (nativeBusy && now - nativeSince >= NATIVE_LOCKED_MS) || (workerBusy && now - requestSince >= FILE_LOCKED_MS) ?
+        WK_FILE_LEAVE_LOCKED : WK_FILE_STAY;
+}
+
+/* The last wake: nothing blocks after it. */
+VOID WkFileExit(VOID)
+{
+    callersLeave = TRUE;
+    WkFileTick();
 }
 
 /* What waits for the worker is answered as refused; a close is not made. */
@@ -444,6 +553,7 @@ static BOOLEAN waitRequest(WK_FILE_REQUEST *request)
 }
 
 BOOLEAN WkFileNativeBusy(VOID) { return nativeBusy; }
+BOOLEAN WkFileNativeHeld(VOID) { return nativeBusy && WkPlatMilliseconds() - nativeSince >= NATIVE_HELD_MS; }
 
 BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result)
 {
@@ -462,7 +572,7 @@ BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result)
 
 BOOLEAN WkFileCallFromEvent(LONG (*routine)(PVOID), PVOID context, PLONG result)
 {
-    return WkSchedInEventPass() && !WkPnpShutdownBegun() && WkFileCallNative(routine, context, result);
+    return (WkSchedInEventPass() || callerYields()) && !WkPnpShutdownBegun() && WkFileCallNative(routine, context, result);
 }
 
 /* One IFSMgr request for a WINWDM thread, waited for. *sector, when given,

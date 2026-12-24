@@ -198,6 +198,7 @@ static PVOID resolveImport(const char *module, const char *name, BOOLEAN runtime
         if (WhNtVersion < 0x0400) {
             if (sameImport(name, "KeEnterCriticalRegion") && (p = WhNt3RegionOverride(TRUE))) return p;
             if (sameImport(name, "KeLeaveCriticalRegion") && (p = WhNt3RegionOverride(FALSE))) return p;
+            if ((p = WhMutexRoutine(name))) return p;       /* NT 3.1 (record 0200) */
         }
         bytes = WkXpDataSize(name, sameImport);
         if (bytes) {

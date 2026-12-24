@@ -1,8 +1,8 @@
 /* The NT 3.1 to 3.51 own KMDF route in WDMHOST.SYS, with controllable
  * kernel primitives: the host's decision (Host\State), the unconfigured
  * marker of a start without the route key, the own route's processor
- * eligibility, the library's lookup of KeSetTargetProcessorDpc and NT
- * 3.1's loader mutex (record 0101, amendment "the own route on NT 3.1 to
+ * eligibility, the library's lookup of KeSetTargetProcessorDpc and what NT
+ * 3.1 needs for the loader's mutex (record 0101, amendment "the own route on NT 3.1 to
  * 3.51"). kmdf_nt3_host_test.py extracts the host's bodies into
  * kmdf_nt3_host_under_test.h and copies host/h600pure.h into
  * h600pure_under_test.h, so either can be altered.
@@ -24,10 +24,7 @@ typedef void VOID, *PVOID, *HANDLE, **PHANDLE;
 typedef const WCHAR *PCWSTR;
 typedef struct { USHORT Length, MaximumLength; const WCHAR *Buffer; } UNICODE_STRING, *PUNICODE_STRING;
 typedef struct { long long QuadPart; } LARGE_INTEGER, *PLARGE_INTEGER;
-typedef struct { int Signalled; } KEVENT, *PKEVENT;
-typedef struct { KEVENT Event; int Spare[7]; } KMUTEX, *PRKMUTEX;
 typedef struct _KDPC { int Queued; } KDPC, *PKDPC;
-typedef int KWAIT_REASON;
 typedef VOID (*SETTARGET)(PKDPC, CCHAR);
 
 #define NTAPI
@@ -43,10 +40,6 @@ typedef VOID (*SETTARGET)(PKDPC, CCHAR);
 #define STATUS_IO_TIMEOUT ((NTSTATUS)0xC00000B5L)
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BBL)
 #define STATUS_INVALID_IMAGE_HASH ((NTSTATUS)0xC0000428L)
-#define KernelMode 0
-#define Executive 0
-#define SynchronizationEvent 1
-#define IO_NO_INCREMENT 0
 #define KEY_READ 0x20019UL
 #define REG_SZ 1UL
 #define REG_OPTION_VOLATILE 1UL
@@ -228,48 +221,23 @@ static PVOID WhKmdfImportFallback(const char *module, const char *name, BOOLEAN 
 
 /* ---------------------------------------------------------- the loader */
 
-static char order[32];
-static NTSTATUS waitResult;
-static PVOID regionEnter, regionLeave;
+static PVOID mutexRoutine, regionLeave;
 static int regionApproximate;
-static VOID mockEnter(VOID) { strcat(order, "E"); }
-static VOID mockLeave(VOID) { strcat(order, "L"); }
-static VOID approximateRegion(VOID) { }
-
-static PVOID WhNt3RegionOverride(BOOLEAN enter)
-{
-    return enter ? regionEnter : NULL;
-}
+static VOID mockRoutine(VOID) { }
 
 static BOOLEAN WhNt3RegionIsApproximate(void) { return (BOOLEAN)regionApproximate; }
+
+static PVOID WhMutexRoutine(const char *name)
+{
+    CHECK(!strcmp(name, "KeInitializeMutex"));
+    return mutexRoutine;
+}
 
 static PVOID WhSystemRoutine(const char *name)
 {
     if (!strcmp(name, "KeLeaveCriticalRegion")) return regionLeave;
     if (!strcmp(name, "KeSetTargetProcessorDpc")) return targetDpc ? &nativeTargetMark : NULL;
     return NULL;
-}
-
-static NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MODE mode,
-                                      BOOLEAN alertable, PLARGE_INTEGER timeout)
-{
-    (void)object; (void)reason; (void)mode; (void)alertable; (void)timeout;
-    strcat(order, "W");
-    return waitResult;
-}
-
-static void KeInitializeEvent(PKEVENT event, int type, BOOLEAN state)
-{
-    (void)type;
-    event->Signalled = state;
-}
-
-static LONG KeSetEvent(PKEVENT event, LONG increment, BOOLEAN wait)
-{
-    (void)increment;
-    CHECK(!wait);
-    strcat(order, "S");
-    return event->Signalled;
 }
 
 #include "kmdf_nt3_host_under_test.h"
@@ -548,101 +516,22 @@ static void targetLookup(void)
     smpVerified = FALSE;
 }
 
-static void loaderReset(void)
-{
-    loaderMutexCount = 0;
-    loaderMutexOverflow = FALSE;
-    memset(loaderMutexes, 0, sizeof(loaderMutexes));
-    loaderEnter = (WH_LOADER_REGION)mockEnter;
-    loaderLeave = (WH_LOADER_REGION)mockLeave;
-    order[0] = 0;
-    waitResult = STATUS_SUCCESS;
-    logLines = 0;
-}
-
-static KMUTEX gLock, other;
-static KEVENT loaded;
-
-/* A wait on the recorded event enters the region first and keeps it. */
-static void waitRegion(void)
-{
-    loaderReset();
-    kmdfLoaderInitializeMutex(&gLock, 0);
-    CHECK(gLock.Event.Signalled == 1 && loaderMutexCount == 1);
-    CHECK(kmdfLoaderWaitForSingleObject(&gLock, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
-    CHECK(!strcmp(order, "EW"));
-}
-
-/* A failed wait leaves the region it entered. */
-static void waitFailed(void)
-{
-    loaderReset();
-    kmdfLoaderInitializeMutex(&gLock, 0);
-    waitResult = STATUS_TIMEOUT;
-    CHECK(kmdfLoaderWaitForSingleObject(&gLock, Executive, KernelMode, FALSE, NULL) == STATUS_TIMEOUT);
-    CHECK(!strcmp(order, "EWL"));
-    order[0] = 0;
-    waitResult = (NTSTATUS)0x101L;   /* STATUS_ALERTED */
-    (void)kmdfLoaderWaitForSingleObject(&gLock, Executive, KernelMode, TRUE, NULL);
-    CHECK(!strcmp(order, "EWL"));
-}
-
-/* Any other object goes to the kernel's routine unchanged. */
-static void waitOther(void)
-{
-    loaderReset();
-    kmdfLoaderInitializeMutex(&gLock, 0);
-    CHECK(kmdfLoaderWaitForSingleObject(&loaded, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
-    waitResult = STATUS_TIMEOUT;
-    CHECK(kmdfLoaderWaitForSingleObject(&other, Executive, KernelMode, FALSE, NULL) == STATUS_TIMEOUT);
-    CHECK(!strcmp(order, "WW"));
-}
-
-/* The release sets the event, then leaves the region. */
-static void releaseRegion(void)
-{
-    loaderReset();
-    kmdfLoaderInitializeMutex(&gLock, 0);
-    (void)kmdfLoaderWaitForSingleObject(&gLock, Executive, KernelMode, FALSE, NULL);
-    (void)kmdfLoaderReleaseMutex(&gLock, TRUE);
-    CHECK(!strcmp(order, "EWSL"));
-}
-
-/* No bindings without NT 3.1's verified enter and the kernel's leave. */
+/* No own loader on NT 3.1 without the host's mutex, a verified region and
+ * the kernel's leave. */
 static void regionRefusal(void)
 {
-    loaderReset();
     WhNtVersion = 0x0310;
-    regionEnter = (PVOID)mockEnter;
-    regionLeave = (PVOID)mockLeave;
+    mutexRoutine = regionLeave = (PVOID)mockRoutine;
     regionApproximate = 0;
-    loaderEnter = loaderLeave = NULL;
-    CHECK(kmdfLoaderRegion() && loaderEnter == (WH_LOADER_REGION)mockEnter &&
-          loaderLeave == (WH_LOADER_REGION)mockLeave);
-    loaderEnter = loaderLeave = NULL;
-    regionEnter = (PVOID)approximateRegion;
+    CHECK(kmdfLoaderRegion());
     regionApproximate = 1;
-    CHECK(!kmdfLoaderRegion() && !loaderEnter);
-    regionEnter = NULL;
+    CHECK(!kmdfLoaderRegion());
     regionApproximate = 0;
-    CHECK(!kmdfLoaderRegion() && !loaderEnter);
-    regionEnter = (PVOID)mockEnter;
+    mutexRoutine = NULL;
+    CHECK(!kmdfLoaderRegion());
+    mutexRoutine = (PVOID)mockRoutine;
     regionLeave = NULL;
-    CHECK(!kmdfLoaderRegion() && !loaderEnter);
-}
-
-/* A full table fails the loader's initialisation, logged once. */
-static void mutexOverflow(void)
-{
-    static KMUTEX many[WH_LOADER_MUTEXES + 2];
-    unsigned i;
-    loaderReset();
-    for (i = 0; i < WH_LOADER_MUTEXES; ++i) kmdfLoaderInitializeMutex(&many[i], 0);
-    kmdfLoaderInitializeMutex(&many[0], 0);
-    CHECK(!loaderMutexOverflow && loaderMutexCount == WH_LOADER_MUTEXES && logLines == 0);
-    kmdfLoaderInitializeMutex(&many[WH_LOADER_MUTEXES], 0);
-    kmdfLoaderInitializeMutex(&many[WH_LOADER_MUTEXES + 1], 0);
-    CHECK(loaderMutexOverflow && logLines == 1 && many[WH_LOADER_MUTEXES + 1].Event.Signalled == 1);
+    CHECK(!kmdfLoaderRegion());
 }
 
 static const struct { const char *Name; void (*Run)(void); } cases[] = {
@@ -658,12 +547,7 @@ static const struct { const char *Name; void (*Run)(void); } cases[] = {
     { "target-lookup", targetLookup },
     { "rewrite-delete", rewriteDelete },
     { "rewrite-delete-log", rewriteDeleteLog },
-    { "wait-region", waitRegion },
-    { "wait-failed", waitFailed },
-    { "wait-other", waitOther },
-    { "release-region", releaseRegion },
     { "region-refusal", regionRefusal },
-    { "mutex-overflow", mutexOverflow },
 };
 
 int main(int argc, char **argv)
@@ -671,6 +555,7 @@ int main(int argc, char **argv)
     unsigned i;
     /* An altered copy may drop the only use of a primitive. */
     (void)WhNt3RegionIsApproximate;
+    (void)WhMutexRoutine;
     (void)WhKmdfOwnLoaderRegionReady;
     (void)ZwDeleteValueKey;
     (void)publishUnconfigured;

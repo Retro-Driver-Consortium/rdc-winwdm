@@ -6,6 +6,7 @@
 vxd-0001!0000   Get_VMM_Version
 vxd-0001!0001   Get_Cur_VM_Handle: EBX
 vxd-0001!0003   Get_Sys_VM_Handle (Win16 audio PM)
+vxd-0001!0006   Get_VMM_Reenter_Count: ECX, no file call for the hang log while it is not 0 (record 0198, section 4)
 vxd-0001!000e   VMM Schedule_Global_Event (Windows 3.0+)
 vxd-0001!0012   VMM Cancel_Global_Event
 vxd-0001!0025   Create_Semaphore: EAX = handle, carry on error
@@ -115,4 +116,5 @@ vxd-0033!007a   _CONFIGMG_Set_DevNode_Problem
 vxd-0040!0032   IFSMgr_Ring0_FileIO
 vxd-0040!0040   UniToBCS
 vxd-0040!0042   BCSToUni
+vxd-0040!004c   _VolFlush: the volume of the log that survives a hang (record 0198, section 4)
 vxd-044a!0000   MMDEVLDR_Register_Device_Driver (design record 0049)

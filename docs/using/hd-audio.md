@@ -39,24 +39,21 @@ kit stays. This was seen on Windows 95 OSR2 in one run.
 
 ## Windows NT 3.1, 3.50, 3.51 and 4.0
 
-1. Install RDC WinWDM and restart.
-2. Run RDC INF Converter. Choose the folder with WDMHDA's files, choose your version of Windows NT as the target system, and press Convert.
-3. Log on as an administrator, open a command prompt, and go to the folder nt3-4\host in the unpacked RDC WinWDM kit.
-4. Type (put your converted folder in place of C:\HDA):
+1. Install RDC WinWDM and restart. Log on as an administrator.
+2. Run RDC INF Converter. Choose the folder with WDMHDA's files, leave the target system as it is, and press Convert.
 
-       HOSTCTL install HDA C:\HDA\HDA.SYS /inf C:\HDA\HDA.INF
-       HOSTCTL start
+   ![RDC INF Converter on Windows NT 3.51 after Convert](../images/usage/infconv-nt351.png)
+3. Press Install... beside Convert. RDC WinWDM Info opens and shows the driver. Choose Install.
+4. Restart Windows if Info asks. If it says that the driver is running, close programs that play sound and open them again.
 
-   The first command also connects the driver to Windows programs.
-5. Close programs that play sound and open them again.
+   ![The driver is installed on Windows NT 3.51](../images/usage/install-drv-nt351-03-done.png)
 
-On Windows NT 3.1, if another sound driver is already set up, it is left as it
-is and the command says so. Windows' own sound driver, MMDRV.DLL, is replaced
-if it has no sound device, and put back when you remove HD Audio. To use HD Audio instead, type HOSTCTL wave install.
-HOSTCTL wave remove puts the other driver back.
+   ![The Drivers tab of RDC WinWDM Info on Windows NT 3.51: the driver is running](../images/usage/info-drivers-nt351.png)
 
-If you installed the sound driver with an earlier RDC WinWDM and programs do
-not find it after the upgrade, run the HOSTCTL install command above again
-from the new kit.
+On Windows NT 3.1, if another sound driver is already set up, Info asks whether to use HD Audio instead. Windows' own sound driver, MMDRV.DLL, is replaced without a question if it has no sound device. Uninstall puts the earlier driver back.
 
-To remove the sound driver on Windows NT, type HOSTCTL remove HDA in the same folder and restart Windows. If you typed HOSTCTL wave install yourself, also type HOSTCTL wave remove once no other sound driver of RDC WinWDM is installed.
+![The Drivers tab of RDC WinWDM Info on Windows NT 3.1: the driver is running](../images/usage/info-drivers-nt31.png)
+
+A sound driver you installed with an earlier RDC WinWDM keeps working after the upgrade: restart Windows when Setup asks. Only if programs then find no sound device: log on as an administrator, open a command prompt in the folder nt3-4\host of the new kit, type HOSTCTL wave install and then HOSTCTL midi install, and restart Windows.
+
+To remove the sound driver on Windows NT, open RDC WinWDM Info, choose Drivers, select HDA, choose Uninstall..., and restart Windows. If you typed HOSTCTL wave install yourself, also type HOSTCTL wave remove once no other sound driver of RDC WinWDM is installed.

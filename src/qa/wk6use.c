@@ -19,8 +19,8 @@
 
 int __cdecl _vsnprintf(char *, size_t, const char *, va_list);
 
+static BOOLEAN stay;                    /* something may still run this image's code: it is not unloaded */
 static BOOLEAN native;                  /* the system's own names, Windows 7 */
-static BOOLEAN nt31;
 static ULONG checks, failed;
 static CHAR text[16384];
 static ULONG used;
@@ -234,8 +234,8 @@ static VOID testTarget(void)
 /* --------------------------------------------------------- critical regions */
 
 /* The caller must start outside a region: inside one every answer is yes,
- * which tells nothing, so that fails too. NT 3.1 does not count a mutex the
- * thread owns (record 0194). */
+ * which tells nothing, so that fails too. On NT 3.1 a mutex the thread owns
+ * counts since the host makes it (record 0200). */
 static VOID testRegions(void)
 {
     typedef BOOLEAN (NTAPI *DISABLED)(VOID);
@@ -244,9 +244,7 @@ static VOID testRegions(void)
     REGION enter = CALL(KeEnterCriticalRegion, REGION), leave = CALL(KeLeaveCriticalRegion, REGION);
     static KMUTEX mutex;
     ULONG seen;
-    /* NT 3.1 stops with 0x0D on a wait for a mutex of level 0; later systems
-     * do not look at the level. */
-    CALL(KeInitializeMutex, VOID (NTAPI *)(PKMUTEX, ULONG))(&mutex, 1);
+    CALL(KeInitializeMutex, VOID (NTAPI *)(PKMUTEX, ULONG))(&mutex, 0);
     seen = disabled() != 0;
     enter(); seen |= (ULONG)(disabled() != 0) << 1;
     enter(); seen |= (ULONG)(disabled() != 0) << 2;
@@ -257,7 +255,214 @@ static VOID testRegions(void)
     CALL(KeReleaseMutex, LONG (NTAPI *)(PKMUTEX, BOOLEAN))(&mutex, FALSE);
     seen |= (ULONG)(disabled() != 0) << 6;
     say("APCs disabled: before, in, in twice, in, after, with a mutex, after it: %lx\n", seen);
-    check("KeAreApcsDisabled", seen, (BOOLEAN)(seen == (nt31 ? 0x0eUL : 0x2eUL)));
+    check("KeAreApcsDisabled", seen, (BOOLEAN)(seen == 0x2eUL));
+}
+
+/* ------------------------------------------------------------- the mutex */
+
+/* A driver's mutexes of level 0, as drivers for later Windows make them. NT
+ * 3.1 itself stops with 0x0D at the first wait for one (record 0200). A
+ * second thread is the other owner and sends this one a kernel APC. */
+typedef VOID (NTAPI *INIT_MUTEX)(PKMUTEX, ULONG);
+typedef LONG (NTAPI *RELEASE_MUTEX)(PKMUTEX, BOOLEAN);
+typedef LONG (NTAPI *STATE_MUTEX)(PKMUTEX);
+typedef NTSTATUS (NTAPI *WAIT_MANY)(ULONG, PVOID *, WAIT_TYPE, KWAIT_REASON, KPROCESSOR_MODE, BOOLEAN,
+    PLARGE_INTEGER, PKWAIT_BLOCK);
+typedef VOID (NTAPI *SET_EVENT)(PKEVENT, KPRIORITY, BOOLEAN);
+typedef VOID (NTAPI *APC_NORMAL)(PVOID, PVOID, PVOID);
+typedef VOID (NTAPI *APC_KERNEL)(PVOID, APC_NORMAL *, PVOID *, PVOID *, PVOID *);
+
+static struct {
+    KMUTEX First, Second;
+    KEVENT Go, Done, Never;
+    ULONG Apc[3][32];                   /* three KAPCs, 30h bytes on every system here */
+    PVOID Target;
+    NTSTATUS Busy, Free;
+    ULONG Queued;
+    volatile ULONG Ran;
+    LONG State;                         /* the first mutex, as the last APC found it */
+} mutexes;
+
+static VOID NTAPI mutexApcKernel(PVOID apc, APC_NORMAL *normal, PVOID *context, PVOID *one, PVOID *two)
+{
+    (void)apc; (void)normal; (void)context; (void)one; (void)two;
+}
+
+static VOID NTAPI mutexApcNormal(PVOID context, PVOID one, PVOID two)
+{
+    (void)context; (void)one; (void)two;
+    mutexes.State = CALL(KeReadStateMutex, STATE_MUTEX)(&mutexes.First);
+    ++mutexes.Ran;
+}
+
+static VOID NTAPI mutexThread(PVOID unused)
+{
+    LARGE_INTEGER zero;
+    WAIT wait = CALL(KeWaitForSingleObject, WAIT);
+    SET_EVENT set = CALL(KeSetEvent, SET_EVENT);
+    ULONG i;
+    (void)unused;
+    zero.QuadPart = 0;
+    wait(&mutexes.Go, Executive, KernelMode, FALSE, NULL);          /* the first is owned twice */
+    mutexes.Busy = wait(&mutexes.First, Executive, KernelMode, FALSE, &zero);
+    set(&mutexes.Done, 0, FALSE);
+    mutexes.Free = wait(&mutexes.First, Executive, KernelMode, FALSE, NULL);
+    if (mutexes.Free == STATUS_SUCCESS) CALL(KeReleaseMutex, RELEASE_MUTEX)(&mutexes.First, FALSE);
+    set(&mutexes.Done, 0, FALSE);
+    for (i = 0; i < 3; ++i) {           /* with a mutex owned, without one, and owned up to a wait */
+        wait(&mutexes.Go, Executive, KernelMode, FALSE, NULL);
+        CALL(KeInitializeApc, VOID (NTAPI *)(PVOID, PVOID, ULONG, APC_KERNEL, PVOID, APC_NORMAL, KPROCESSOR_MODE, PVOID))
+            (mutexes.Apc[i], mutexes.Target, 0, mutexApcKernel, NULL, mutexApcNormal, KernelMode, NULL);
+        mutexes.Queued += CALL(KeInsertQueueApc, BOOLEAN (NTAPI *)(PVOID, PVOID, PVOID, KPRIORITY))
+            (mutexes.Apc[i], NULL, NULL, 0) != 0;
+        set(&mutexes.Done, 0, FALSE);
+    }
+    CALL(PsTerminateSystemThread, NTSTATUS (NTAPI *)(NTSTATUS))(STATUS_SUCCESS);
+}
+
+static VOID testMutex(void)
+{
+    typedef NTSTATUS (NTAPI *CREATE)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PVOID, PVOID, PVOID);
+    static const struct { PCWSTR Name; PVOID *Import; } names[] = {
+        { L"KeInitializeMutex", &_imp__KeInitializeMutex }, { L"KeReleaseMutex", &_imp__KeReleaseMutex },
+        { L"KeWaitForSingleObject", &_imp__KeWaitForSingleObject }, { L"KeWaitForMutexObject", &_imp__KeWaitForMutexObject },
+        { L"KeWaitForMultipleObjects", &_imp__KeWaitForMultipleObjects }
+    };
+    UNICODE_STRING name;
+    INIT_MUTEX init = CALL(KeInitializeMutex, INIT_MUTEX);
+    RELEASE_MUTEX release = CALL(KeReleaseMutex, RELEASE_MUTEX);
+    STATE_MUTEX state = CALL(KeReadStateMutex, STATE_MUTEX);
+    WAIT wait = CALL(KeWaitForSingleObject, WAIT);
+    WAIT_MANY many = CALL(KeWaitForMultipleObjects, WAIT_MANY);
+    SET_EVENT set = CALL(KeSetEvent, SET_EVENT);
+    BOOLEAN (NTAPI *disabled)(VOID) = CALL(KeAreApcsDisabled, BOOLEAN (NTAPI *)(VOID));
+    VOID (NTAPI *event)(PKEVENT, EVENT_TYPE, BOOLEAN) = CALL(KeInitializeEvent, VOID (NTAPI *)(PKEVENT, EVENT_TYPE, BOOLEAN));
+    LARGE_INTEGER time;
+    HANDLE thread;
+    PVOID list[3], object = NULL;
+    NTSTATUS status[4];
+    LONG was[4], left[3];
+    ULONG early, late, plain, same = 0;
+
+    say("mutexes of level 0\n");
+    for (early = 0; early < 5; ++early) {
+        RtlInitUnicodeString(&name, names[early].Name);
+        if (CALL(MmGetSystemRoutineAddress, PVOID (NTAPI *)(PUNICODE_STRING))(&name) == *names[early].Import) same |= 1ul << early;
+    }
+    check("MmGetSystemRoutineAddress.mutex", same, (BOOLEAN)(same == 31));
+    mutexes.Target = CALL(KeGetCurrentThread, THREAD)();
+    event(&mutexes.Go, SynchronizationEvent, FALSE);
+    event(&mutexes.Done, SynchronizationEvent, FALSE);
+    event(&mutexes.Never, NotificationEvent, FALSE);
+    init(&mutexes.First, 0);
+    init(&mutexes.Second, 0);
+    was[0] = state(&mutexes.First);
+    status[0] = wait(&mutexes.First, Executive, KernelMode, FALSE, NULL);
+    status[1] = wait(&mutexes.Second, Executive, KernelMode, FALSE, NULL);
+    status[2] = wait(&mutexes.First, Executive, KernelMode, FALSE, NULL);
+    was[1] = state(&mutexes.First);
+    was[2] = state(&mutexes.Second);
+    say("mutexes: free %ld, two owned %lx %lx, the first twice %lx, then %ld %ld\n", was[0], status[0], status[1],
+        status[2], was[1], was[2]);
+    check("KeInitializeMutex.two", (ULONG)was[1], (BOOLEAN)(was[0] == 1 && !status[0] && !status[1] && !status[2] &&
+        was[1] == -1 && was[2] == 0 && disabled()));
+
+    status[3] = CALL(PsCreateSystemThread, CREATE)(&thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, (PVOID)mutexThread, NULL);
+    if (!NT_SUCCESS(status[3])) {
+        check("KeInitializeMutex.thread", status[3], FALSE);
+        release(&mutexes.First, FALSE);
+        release(&mutexes.First, FALSE);
+        release(&mutexes.Second, FALSE);
+        return;
+    }
+    CALL(ObReferenceObjectByHandle, NTSTATUS (NTAPI *)(HANDLE, ACCESS_MASK, POBJECT_TYPE,
+        KPROCESSOR_MODE, PVOID *, PVOID))(thread, 0, NULL, KernelMode, &object, NULL);
+    CALL(ZwClose, NTSTATUS (NTAPI *)(HANDLE))(thread);
+    set(&mutexes.Go, 0, FALSE);
+    wait(&mutexes.Done, Executive, KernelMode, FALSE, NULL);        /* the other thread found it owned */
+    left[0] = release(&mutexes.First, FALSE);
+    left[1] = release(&mutexes.First, FALSE);
+    wait(&mutexes.Done, Executive, KernelMode, FALSE, NULL);        /* and then had it */
+    was[3] = disabled();                                            /* the second is still owned */
+    left[2] = release(&mutexes.Second, FALSE);
+    say("mutexes: the other thread %lx, then %lx; releases gave %ld %ld %ld\n", mutexes.Busy, mutexes.Free, left[0], left[1], left[2]);
+    check("KeInitializeMutex.other", mutexes.Busy, (BOOLEAN)(mutexes.Busy == STATUS_TIMEOUT && mutexes.Free == STATUS_SUCCESS));
+    check("KeReleaseMutex", (ULONG)left[0], (BOOLEAN)(left[0] == -1 && !left[1] && !left[2] && was[3] && !disabled() &&
+        state(&mutexes.First) == 1 && state(&mutexes.Second) == 1));
+
+    list[0] = &mutexes.Never;
+    list[1] = &mutexes.First;
+    list[2] = &mutexes.Second;
+    time.QuadPart = -100000;
+    status[0] = many(2, list, WaitAny, Executive, KernelMode, FALSE, NULL, NULL);
+    was[0] = disabled();
+    release(&mutexes.First, FALSE);
+    status[1] = many(3, list, WaitAll, Executive, KernelMode, FALSE, &time, NULL);
+    was[1] = disabled();
+    status[2] = many(2, list + 1, WaitAll, Executive, KernelMode, FALSE, NULL, NULL);
+    was[2] = state(&mutexes.First) | state(&mutexes.Second);
+    was[3] = disabled();
+    release(&mutexes.Second, FALSE);
+    release(&mutexes.First, FALSE);
+    say("mutexes: any %lx, all with one missing %lx, all %lx, APCs disabled %ld %ld %ld\n", status[0], status[1], status[2],
+        was[0], was[1], was[3]);
+    check("KeWaitForMultipleObjects.mutex", status[0], (BOOLEAN)(status[0] == 1 && was[0] && status[1] == STATUS_TIMEOUT && !was[1] &&
+        status[2] >= 0 && status[2] < 2 && !was[2] && was[3] && !disabled()));
+
+    /* Released with a wait to follow: at raised IRQL until that wait, which
+     * ends at the caller's own. */
+    wait(&mutexes.First, Executive, KernelMode, FALSE, NULL);
+    left[0] = release(&mutexes.First, TRUE);
+    early = KeGetCurrentIrql();
+    status[0] = wait(&mutexes.Never, Executive, KernelMode, FALSE, &time);
+    late = KeGetCurrentIrql();
+    wait(&mutexes.Second, Executive, KernelMode, FALSE, NULL);
+    left[1] = release(&mutexes.Second, TRUE);
+    status[1] = wait(&mutexes.First, Executive, KernelMode, FALSE, NULL);
+    was[0] = disabled();
+    was[1] = state(&mutexes.Second);
+    release(&mutexes.First, FALSE);
+    say("mutexes: released for a wait %ld %ld, IRQL %lu then %lu, the waits %lx %lx\n", left[0], left[1], early, late, status[0], status[1]);
+    check("KeReleaseMutex.wait", early, (BOOLEAN)(!left[0] && !left[1] && early >= DISPATCH_LEVEL && late == PASSIVE_LEVEL &&
+        status[0] == STATUS_TIMEOUT && !status[1] && was[0] && was[1] == 1 && !disabled()));
+
+    /* A normal kernel APC waits until the mutex is released, and comes at
+     * once to a thread that owns none. */
+    time.QuadPart = -2000000;
+    wait(&mutexes.First, Executive, KernelMode, FALSE, NULL);
+    set(&mutexes.Go, 0, FALSE);
+    wait(&mutexes.Done, Executive, KernelMode, FALSE, NULL);
+    CALL(KeDelayExecutionThread, NTSTATUS (NTAPI *)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER))(KernelMode, FALSE, &time);
+    early = mutexes.Ran;
+    release(&mutexes.First, FALSE);
+    CALL(KeDelayExecutionThread, NTSTATUS (NTAPI *)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER))(KernelMode, FALSE, &time);
+    late = mutexes.Ran;
+    set(&mutexes.Go, 0, FALSE);
+    wait(&mutexes.Done, Executive, KernelMode, FALSE, NULL);
+    CALL(KeDelayExecutionThread, NTSTATUS (NTAPI *)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER))(KernelMode, FALSE, &time);
+    plain = mutexes.Ran;
+    /* Released with a wait to follow: the APC comes in that wait, and finds
+     * the mutex free. */
+    wait(&mutexes.First, Executive, KernelMode, FALSE, NULL);
+    set(&mutexes.Go, 0, FALSE);
+    wait(&mutexes.Done, Executive, KernelMode, FALSE, NULL);
+    CALL(KeDelayExecutionThread, NTSTATUS (NTAPI *)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER))(KernelMode, FALSE, &time);
+    mutexes.State = 99;
+    release(&mutexes.First, TRUE);
+    left[0] = (LONG)mutexes.Ran;
+    wait(&mutexes.Never, Executive, KernelMode, FALSE, &time);
+    left[1] = (LONG)mutexes.Ran;
+    status[3] = STATUS_UNSUCCESSFUL;
+    if (object) {                       /* the thread runs this image's code until it ends */
+        status[3] = wait(object, Executive, KernelMode, FALSE, NULL);
+        CALL(ObfDereferenceObject, LONG_PTR (FASTCALL *)(PVOID))(object);
+    }
+    if (status[3] != STATUS_SUCCESS || mutexes.Ran != mutexes.Queued) stay = TRUE;
+    say("mutexes: a kernel APC ran %lu times with one owned, %lu after its release, %lu with none\n", early, late, plain);
+    check("KeInitializeMutex.join", status[3], (BOOLEAN)(status[3] == STATUS_SUCCESS));
+    check("KeInitializeMutex.apc", early, (BOOLEAN)(!early && late == 1 && plain == 2 && mutexes.Queued == 3));
+    say("mutexes: released for a wait, the APC ran %ld times before it, %ld with it, the mutex then %ld\n", left[0] - 2, left[1] - 2, mutexes.State);
+    check("KeReleaseMutex.wait.apc", (ULONG)left[0], (BOOLEAN)(left[0] == 2 && left[1] == 3 && mutexes.State == 1));
 }
 
 /* -------------------------------------------------------------- system wake */
@@ -757,7 +962,6 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     version->Size = sizeof(extended);
     CALL(RtlGetVersion, NTSTATUS (NTAPI *)(WK_XP_VERSION *))(version);
     native = (BOOLEAN)(version->Major >= 6);
-    nt31 = (BOOLEAN)(version->Major == 3 && version->Minor == 10);
     say("system %lu.%lu build %lu service pack %u, %s\n", version->Major, version->Minor, version->Build,
         extended.ServicePackMajor, native ? "its own names" : "hosted");
     driver->MajorFunction[IRP_MJ_CREATE] = dispatch;
@@ -771,6 +975,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     testDpc();
     testTarget();
     testRegions();
+    testMutex();
     testWake();
     testEvents();
     testPower();
@@ -778,5 +983,6 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     testRandom();
     testVersion();
     if (native) finish();
+    if (stay) driver->DriverUnload = NULL;
     return STATUS_SUCCESS;
 }

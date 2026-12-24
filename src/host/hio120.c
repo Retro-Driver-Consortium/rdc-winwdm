@@ -6,6 +6,7 @@
 #include "hiopure.h"
 #include "hapcfind.h"
 #include "hdevqueue.h"
+#include "hmutex31.h"
 
 #undef KeGetCurrentIrql
 NTHALAPI KIRQL NTAPI KeGetCurrentIrql(VOID);
@@ -300,6 +301,55 @@ BOOLEAN WhNt3RegionIsApproximate(void)
     return WhNtVersion < 0x0400 && WhNt3RegionOverride(FALSE) == (PVOID)approximateCriticalRegion;
 }
 
+/* NT 3.1 only (record 0200). The kernel's two routines are exported by its
+ * three known images; without them the names stay the kernel's own. */
+static BOOLEAN mutexReady;
+static void mutexInit(void)
+{
+    BOOLEAN approximate = WhNt3RegionIsApproximate();
+    if (WhNtVersion != 0x0310) return;
+    mutantInit = (WH_MUTANT_INIT)WhSystemRoutine("KeInitializeMutant");
+    mutantRelease = (WH_MUTANT_RELEASE)WhSystemRoutine("KeReleaseMutant");
+    mutexEnter = (WH_MUTEX_REGION)WhNt3RegionOverride(TRUE);
+    mutexLeave = approximate ? approximateCriticalRegion : (WH_MUTEX_REGION)apcLeave;
+    mutexReady = (BOOLEAN)(mutantInit && mutantRelease && mutexEnter && mutexLeave);
+    if (mutantRelease) mutexWaitIrql = mutexFindWaitIrql((const UCHAR *)mutantRelease, 0xc0);
+    WhLog("host: kernel mutexes for drivers: %s\n", !mutexReady ? "the kernel's own, by level" :
+          approximate ? "without levels, kernel APCs not held back" : "without levels");
+    WhLog("host: a mutex released for a wait: the wait's IRQL at %x of the thread\n", mutexWaitIrql);
+}
+
+PVOID WhMutexRoutine(const char *name)
+{
+    if (!mutexReady) return NULL;
+    if (!WhStrICmp(name, "KeInitializeMutex")) return (PVOID)mutexInitialize;
+    if (!WhStrICmp(name, "KeReleaseMutex")) return (PVOID)mutexRelease;
+    if (!WhStrICmp(name, "KeWaitForSingleObject") || !WhStrICmp(name, "KeWaitForMutexObject"))
+        return (PVOID)mutexWaitOne;
+    if (!WhStrICmp(name, "KeWaitForMultipleObjects")) return (PVOID)mutexWaitMany;
+    return NULL;
+}
+
+/* The same for a mutex of the host's own. The kernel's own mutex gets the
+ * highest level: NT 3.1 then takes it whatever the caller owns. */
+VOID WhMutexInitialize(PRKMUTEX mutex)
+{
+    if (mutexReady) mutexInitialize(mutex, 0);
+    else KeInitializeMutex(mutex, (ULONG)-1);
+}
+
+VOID WhMutexAcquire(PRKMUTEX mutex)
+{
+    if (mutexReady) mutexWaitOne(mutex, Executive, KernelMode, FALSE, NULL);
+    else KeWaitForSingleObject(mutex, Executive, KernelMode, FALSE, NULL);
+}
+
+VOID WhMutexRelease(PRKMUTEX mutex)
+{
+    if (mutexReady) mutexRelease(mutex, FALSE);
+    else KeReleaseMutex(mutex, FALSE);
+}
+
 void WhIo120Init(ULONG stamp, ULONG checksum)
 {
     typedef NTSTATUS (NTAPI *CREATE)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID, PKSTART_ROUTINE, PVOID);
@@ -331,6 +381,7 @@ void WhIo120Init(ULONG stamp, ULONG checksum)
     }
     if (WhNt3RegionIsApproximate())
         WhLog("host: critical regions on kernel %08x %08x omit APC-disable accounting\n", stamp, checksum);
+    mutexInit();
 }
 
 #define E(n, f) { n, (PVOID)f }

@@ -43,9 +43,19 @@ static long blocksOut;
 static char debugText[65536];
 
 static int autoTick;                    /* each reading advances 1 ms: runSync's timeout can pass */
-ULONG WkPlatMilliseconds(VOID) { if (autoTick) ++clockMs; return clockMs; }
+static ULONG spinLimit;                 /* past this clock a caller spins without end */
+ULONG WkPlatMilliseconds(VOID)
+{
+    if (autoTick) ++clockMs;
+    if (spinLimit && clockMs > spinLimit) {
+        printf("FAIL a caller spins without end\n");
+        exit(1);
+    }
+    return clockMs;
+}
 ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
-VOID WkPlatRequestPass(VOID) { }
+static int passesAsked;
+VOID WkPlatRequestPass(VOID) { ++passesAsked; }
 static ULONG timerDelay;
 VOID WkPlatArmTimer(ULONG ms) { timerDelay = ms; }
 static ULONG physicalIf;
@@ -183,6 +193,67 @@ static WK_FILE_WORKER_STATUS fileWorkerStatus = WK_FILE_WORKER_READY;
 WK_FILE_WORKER_STATUS WkFileWorkerStatus(VOID) { return fileWorkerStatus; }
 static BOOLEAN nativeBusy, busyAtHold;
 BOOLEAN WkFileNativeBusy(VOID) { return nativeBusy; }
+static ULONG busySince;
+static BOOLEAN fileBusy;               /* one file request of the worker's since then */
+BOOLEAN WkFileNativeHeld(VOID) { return nativeBusy && clockMs - busySince >= 1000; }
+/* A STOP_DEVICE behind the file worker, which runs only while the caller
+ * blocks: after workerTurns of its blocks the worker has answered. */
+static int workerTurns, callerBlocks;
+static BOOLEAN workerClosed;
+static ULONG closedClock;
+static int closeAt;                    /* Kernel32_Shutdown after this many blocks, 0: never */
+static void workerAnswers(void);
+static int callersWaiting, watchBusy, appyInWait;
+static void deliverAppy(void);
+static KDPC busyDpc;
+/* The writer of the log that survives a hang (record 0198): the waiting
+ * caller, from its first pass to whichever way out of the wait it takes. */
+static int logServes;
+static BOOLEAN logServe(VOID)
+{
+    CHECK(callersWaiting && WkSchedPumpHere() && !WkSchedInPass());
+    ++logServes;
+    return TRUE;
+}
+BOOLEAN WkFileCallerBegins(VOID) { CHECK(++callersWaiting < 3); return TRUE; }
+VOID WkFileCallerEnds(BOOLEAN able) { CHECK(able && --callersWaiting >= 0); passesAsked = 0; }
+BOOLEAN WkFileCallerWaiting(VOID) { return callersWaiting != 0; }
+static BOOLEAN cannotYield;
+BOOLEAN WkFileCallerYields(VOID) { return (BOOLEAN)(callersWaiting && !cannotYield); }
+BOOLEAN WkFileBlockCaller(volatile LONG *done)
+{
+    CHECK(!WkSchedInPass() && callersWaiting && (!WkSchedLogServe || WkSchedPumpHere()));
+    if (*done || !workerTurns) return FALSE;
+    WkPnpSubmitNative();               /* an event of the wait */
+    if (appyInWait) deliverAppy();
+    if (nativeBusy && watchBusy) WvKeInsertQueueDpc(&busyDpc, NULL, NULL);
+    if (++callerBlocks == closeAt) { workerClosed = TRUE; closedClock = clockMs; }
+    clockMs += 5;
+    if (!--workerTurns) workerAnswers();
+    return TRUE;
+}
+/* Told to leave, the caller runs no pass any more: this DPC would count it. */
+static KDPC leaveDpc;
+static int passesAfterLeave;
+static VOID NTAPI leaveRan(PKDPC dpc, PVOID context, PVOID a, PVOID b)
+{
+    (void)dpc; (void)context; (void)a; (void)b;
+    ++passesAfterLeave;
+}
+/* The same for a pass in the second that the worker's call is let run. */
+static int passesWhileBusy;
+static VOID NTAPI busyRan(PKDPC dpc, PVOID context, PVOID a, PVOID b)
+{
+    (void)dpc; (void)context; (void)a; (void)b;
+    if (nativeBusy) ++passesWhileBusy;
+}
+WK_FILE_LEAVE WkFileLeaveCaller(VOID)
+{
+    BOOLEAN closed = (BOOLEAN)(workerClosed && clockMs - closedClock >= 10000);
+    if (!closed && !(nativeBusy && clockMs - busySince >= 10000) && !(fileBusy && clockMs - busySince >= 30000)) return WK_FILE_STAY;
+    WvKeInsertQueueDpc(&leaveDpc, NULL, NULL);
+    return closed ? WK_FILE_LEAVE_CLOSED : WK_FILE_LEAVE_LOCKED;
+}
 /* The worker's call of vxd_cm95.c's three registry services: made here, its
  * arguments and answers carried as the worker's are. */
 BOOLEAN WkFileCallFromEvent(LONG (*routine)(PVOID), PVOID context, PLONG result)
@@ -967,7 +1038,7 @@ NTSTATUS WkLoaderMap(const char *path, const UCHAR *file, ULONG size, PUCHAR *ba
 
 /* ----------------------------------------------------- CONFIGMG's stand-in */
 
-#define DEVNODES 80
+#define DEVNODES 96
 static int driverReads;
 static DEVNODE_ devnodes[DEVNODES];
 static int devnodeCount;
@@ -1004,6 +1075,7 @@ WK_CONFIGRET WkCmGetParent(WK_DEVNODE *parent, WK_DEVNODE child, unsigned long f
 
 WK_CONFIGRET WkCmGetDeviceID(WK_DEVNODE devnode, char *buffer, unsigned long length, unsigned long flags)
 {
+    CHECK(!(inAppy && callersWaiting));    /* CONFIGMG's own call is still open */
     (void)flags;
     CHECK(!mediaDriverCallback);
     if (mediaTest) ++mediaIdReads;
@@ -1189,6 +1261,7 @@ static int semaphoresOut;
 WK_CONFIGRET WkCmCallAtAppyTime(WK_CMAPPYHANDLER handler, unsigned long refData, unsigned long flags)
 {
     CHECK(flags == 0 && !WkSchedInPass());
+    CHECK(!callersWaiting);            /* CONFIGMG's own call is still open */
     ++appyAttempts;
     CHECK(!appyCount && !inAppy);
     if (appyRefuse || appyCount) return WK_CR_FAILURE;
@@ -1592,6 +1665,22 @@ static VOID NTAPI stopDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
     if (irp) down(device, irp);
 }
 
+/* The same behind the file worker (HoldStop 2). */
+static PDEVICE_OBJECT stopBehind;
+static VOID NTAPI startLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2);
+static void workerAnswers(void)
+{
+    EXT *e = ext(stopBehind);
+    nativeBusy = fileBusy = FALSE;
+    if (e->HeldStart) {
+        WvKeInitializeDpc(&e->StartDpc, startLaterDpc, stopBehind);
+        WvKeInsertQueueDpc(&e->StartDpc, NULL, NULL);
+        return;
+    }
+    WvKeInitializeDpc(&e->StopDpc, stopDpc, stopBehind);
+    WvKeInsertQueueDpc(&e->StopDpc, NULL, NULL);
+}
+
 static PWSTR wideCopy(const char *text, int multi)
 {
     size_t n = strlen(text), i;
@@ -1762,6 +1851,10 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
             due.QuadPart = -(LONGLONG)e->StartLaterMs * 10000;
             IoMarkIrpPending(irp);
             e->HeldStart = irp;
+            if (e->StartLaterMs < 0) {                 /* behind a file request of the worker's */
+                stopBehind = device;
+                return STATUS_PENDING;
+            }
             ((VOID (NTAPI *)(PKTIMER))WkLoaderLookupTest("KeInitializeTimer"))(&e->StartTimer);
             WvKeInitializeDpc(&e->StartDpc, startLaterDpc, device);
             ((BOOLEAN (NTAPI *)(PKTIMER, LARGE_INTEGER, PKDPC))WkLoaderLookupTest("KeSetTimer"))(&e->StartTimer, due, &e->StartDpc);
@@ -1771,6 +1864,14 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
     }
     case IRP_MN_QUERY_STOP_DEVICE:
         if (e->VetoStop) return complete(irp, STATUS_UNSUCCESSFUL, 0);
+        if (e->HoldRemove == 4) {                      /* behind a registry call of the worker's */
+            IoMarkIrpPending(irp);
+            e->HeldStop = irp;
+            stopBehind = device;
+            busySince = clockMs;
+            nativeBusy = TRUE;
+            return STATUS_PENDING;
+        }
         if (e->PendStop) {
             IoMarkIrpPending(irp);
             e->Pended = irp;
@@ -1781,6 +1882,14 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
         return down(device, irp);
     case IRP_MN_QUERY_REMOVE_DEVICE:
         if (e->VetoRemove) return complete(irp, STATUS_UNSUCCESSFUL, 0);
+        if (e->HoldRemove == 2 || e->HoldRemove == 3) {     /* behind the worker: a file, or a registry call */
+            IoMarkIrpPending(irp);
+            e->HeldStop = irp;
+            stopBehind = device;
+            busySince = clockMs;
+            nativeBusy = e->HoldRemove == 3;
+            return STATUS_PENDING;
+        }
         if (e->HoldRemove) {
             if (busyAtHold) nativeBusy = TRUE;
             /* Held until the test lets it go: longer than CONFIGMG waits. */
@@ -1792,6 +1901,15 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
         return down(device, irp);
     case IRP_MN_STOP_DEVICE:
         strncat(stops, e->Kind == ROOT_FDO ? "r" : "c", sizeof(stops) - strlen(stops) - 1);
+        if (e->HoldStop >= 2) {                /* behind the worker: in a registry call, or 3 with a file */
+            IoMarkIrpPending(irp);
+            e->HeldStop = irp;
+            stopBehind = device;
+            busySince = clockMs;
+            nativeBusy = e->HoldStop == 2;
+            fileBusy = e->HoldStop == 3;
+            return STATUS_PENDING;
+        }
         if (e->HoldStop) {
             LARGE_INTEGER due;
             due.QuadPart = -12LL * 1000 * 10000;
@@ -3337,6 +3455,24 @@ static void apmCases(void)
     autoTick = 0;
     r->PowerLaterMs = k->PowerLaterMs = 0;
     CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY_FAILED) == WK_CR_SUCCESS);
+    /* Left 10 s after Kernel32_Shutdown: a query is never told as agreed. */
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_SUCCESS);
+    r->PowerLaterMs = k->PowerLaterMs = 9000;          /* the working state, then the query */
+    workerClosed = TRUE;
+    closedClock = clockMs;
+    WvKeInitializeDpc(&leaveDpc, leaveRan, NULL);
+    autoTick = 1;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_SUSPEND) == WK_CR_APM_VETOED);
+    workerClosed = FALSE;
+    CHECK(strstr(debugText, "not finished, left") != NULL);
+    r->PowerLaterMs = k->PowerLaterMs = 0;
+    clockMs += 20000;
+    drain();
+    clockMs += 20000;
+    drain();
+    autoTick = 0;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_SUSPEND_FAILED) == WK_CR_SUCCESS);
+    drain();
 }
 
 /* Each shutdown in a child process of its own: a shutdown is once. */
@@ -4511,6 +4647,69 @@ static void publicationSlowStart(void)
     autoTick = 0;
     CHECK(clockMs - before >= 12000 && clockMs - before < 30000);
     CHECK(childOf(parent));
+}
+
+/* The start needs the file worker: answered while the caller blocks. */
+static void publicationStartWorker(void)
+{
+    WK_DEVNODE parent = newDevnode("ROOT\\STARTWORKER", 0);
+    ULONG before = clockMs;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    nextStartLaterMs = -1;
+    callerBlocks = 0;
+    workerTurns = 3;
+    autoTick = 1;
+    CHECK(config_(parent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    autoTick = 0;
+    CHECK(callerBlocks == 3 && clockMs - before < 1000);
+    CHECK(childOf(parent) && !strstr(debugText, "withdrawn"));
+}
+
+/* An event of a caller's wait asks CONFIGMG for nothing: the submission
+ * comes after the wait. */
+static void publicationDuringWait(void)
+{
+    int fdosBefore = fdoCount, attempts, enums;
+    WK_DEVNODE parent = newDevnode("ROOT\\WAITEVENT", 0);
+    EXT *e;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(parent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    e = ext(fdos[fdosBefore]);
+    makeChild(fdos[fdosBefore]);
+    e->ChildPresent = 0;
+    CHECK(dn(parent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, parent, 0) == WK_CR_SUCCESS);
+    e->ChildPresent = 1;
+    WkPnpInvalidateRelations(e->Lower, BusRelations);
+    WkSchedPass();
+    attempts = appyAttempts;
+    e->HoldRemove = 2;
+    callerBlocks = 0;
+    workerTurns = 3;
+    autoTick = 1;
+    CHECK(config_(parent, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_SUCCESS);
+    autoTick = 0;
+    e->HoldRemove = 0;
+    CHECK(callerBlocks == 3 && appyAttempts == attempts);
+    CHECK(passesAsked == 1);           /* the event that makes it, after the wait */
+    if (callerBlocks != 3) return;     /* the query is still held */
+    CHECK(config_(parent, WK_CONFIG_TEST_FAILED, 0) == WK_CR_SUCCESS);
+    WkPnpSubmitNative();
+    CHECK(appyAttempts == attempts + 1 && appyCount == 1);
+    /* One that is delivered inside such a wait does nothing yet. */
+    /* One that CONFIGMG delivers inside a wait does nothing yet, and the
+     * event asked for as the wait ends submits it again, no attempt used up. */
+    enums = reenumerations;
+    e->HoldRemove = 2;
+    workerTurns = 3;
+    appyInWait = 1;
+    autoTick = 1;
+    CHECK(config_(parent, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_SUCCESS);
+    autoTick = appyInWait = 0;
+    e->HoldRemove = 0;
+    CHECK(reenumerations == enums && !queuedEnum && appyCount == 0 && appyAttempts == attempts + 1);
+    if (passesAsked) WkPnpSubmitNative();
+    CHECK(appyCount == 1 && appyAttempts == attempts + 2);
+    CHECK(config_(parent, WK_CONFIG_TEST_FAILED, 0) == WK_CR_SUCCESS);
 }
 
 static void publicationStartTimeout(void)
@@ -7602,6 +7801,8 @@ int main(void)
     inChild(publicationInlineAppy, "with enumeration delivered inline at appy time");
     inChild(publicationEnumeratorRefused, "with enumerator registration refused for a leaf");
     inChild(publicationSlowStart, "with a start taking longer than 10 seconds");
+    inChild(publicationStartWorker, "with a start behind the file worker");
+    inChild(publicationDuringWait, "with a submission due while a caller waits");
     inChild(publicationStartTimeout, "with a start completing after the callback times out");
     inChild(publicationAfterReregistration, "with publication pending across re-registration");
     inChild(publicationDirectCallback, "with direct enumeration before queued publication is submitted");
@@ -7878,13 +8079,19 @@ int main(void)
         WK_DEVNODE g;
         PDEVICE_OBJECT f[3];
         long blocksBefore;
+        ULONG g0;
         startController(&g, f, 0);
         blocksBefore = blocksOut;
         stops[0] = 0;
         ext(f[0])->HoldRemove = 1;
+        callerBlocks = 0;
+        workerTurns = 1000000;                         /* not committed: it blocks, and the deadline holds */
+        g0 = clockMs;
         autoTick = 1;
         CHECK(config_(g, WK_CONFIG_PREREMOVE, 0) == WK_CR_REMOVE_VETOED);
         autoTick = 0;
+        workerTurns = 0;
+        CHECK(callerBlocks > 100 && clockMs - g0 >= 10000 && clockMs - g0 < 10100);
         ext(f[0])->HoldRemove = 0;
         CHECK(ext(f[0])->Pended != NULL && ext(f[1])->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 1);
         {
@@ -7935,6 +8142,131 @@ int main(void)
         removals[0] = 0;
         CHECK(config_(h, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
         CHECK(!strcmp(removals, "cr"));
+    }
+    /* A CONFIG_STOP whose stop needs the file worker: the caller blocks and
+     * the worker answers, however late, since the request is committed before
+     * STOP_DEVICE. Before that, a query behind a registry call of the
+     * worker's that does not end within a second is given up: the caller may
+     * hold the lock it waits for (record 0021, section 3.5). */
+    {
+        WK_DEVNODE h;
+        PDEVICE_OBJECT f[3];
+        int round;
+        startController(&h, f, 0);
+        WvKeInitializeDpc(&busyDpc, busyRan, NULL);
+        WvKeInitializeDpc(&leaveDpc, leaveRan, NULL);
+        for (round = 0; round < 6; ++round) {      /* 5: a file request that waits for this caller */
+            ULONG startMs;
+            EXT *e = ext(f[0]);
+            int late = round >= 2, was = e->Counts[IRP_MN_STOP_DEVICE], cancels = e->Counts[IRP_MN_CANCEL_STOP_DEVICE];
+            debugText[0] = 0;
+            if (round < 2) CHECK(config_(h, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+            if (round == 4) {                          /* the worker cannot run: the deadline of before */
+                cannotYield = TRUE;
+                e->HoldStop = 3;
+            } else if (late) e->HoldRemove = round == 2 ? 3 : 4;
+            else e->HoldStop = round ? 3 : 2;
+            if (round == 5) {
+                e->HoldRemove = 0;
+                e->HoldStop = 3;
+            }
+            callerBlocks = passesWhileBusy = 0;
+            workerTurns = round == 0 ? 3 : round == 1 ? 3000 : round == 4 ? 0 : 100000;
+            watchBusy = 1;
+            startMs = clockMs;
+            spinLimit = clockMs + 40000;
+            autoTick = 1;
+            logServes = 0;
+            WkSchedLogServe = logServe;
+            if (round < 2) CHECK(config_(h, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+            else if (round == 2) CHECK(config_(h, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_REMOVE_VETOED);
+            else CHECK(config_(h, WK_CONFIG_STOP, 0) == WK_CR_FAILURE);
+            autoTick = 0;
+            CHECK(logServes > 0 && !WkSchedPumpHere());
+            WkSchedLogServe = NULL;
+            spinLimit = 0;
+            cannotYield = FALSE;
+            workerTurns = watchBusy = 0;
+            e->HoldStop = e->HoldRemove = 0;
+            CHECK(passesWhileBusy == 0);
+            if (round == 5) {
+                CHECK(clockMs - startMs >= 30000 && clockMs - startMs < 30100 && e->HeldStop != NULL);
+                CHECK(strstr(debugText, "not finished, left") && !strstr(debugText, "withdrawn"));
+            }
+            if (round == 0) CHECK(callerBlocks == 3 && clockMs - startMs < 1000 && !strstr(debugText, "withdrawn"));
+            if (round == 1) CHECK(callerBlocks == 3000 && clockMs - startMs > 10000 && strstr(debugText, "waiting past 10 s") && !strstr(debugText, "withdrawn"));
+            if (round == 4) CHECK(clockMs - startMs >= 10000 && clockMs - startMs < 10100 && strstr(debugText, "not served within 10 s"));
+            else if (late && round != 5) {
+                CHECK(clockMs - startMs >= 1000 && clockMs - startMs < 1100 && strstr(debugText, "withdrawn behind a registry call"));
+            }
+            if (e->HeldStop) workerAnswers();
+            drain();
+            CHECK(e->Counts[IRP_MN_STOP_DEVICE] == was + (!late || round >= 4) && e->HeldStop == NULL);
+            if (round == 3) CHECK(e->Counts[IRP_MN_CANCEL_STOP_DEVICE] == cancels + 1);
+            if (!late || round >= 4) CHECK(config_(h, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+            drain();
+        }
+        CHECK(config_(h, WK_CONFIG_PREREMOVE, 0) == WK_CR_SUCCESS && config_(h, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+        drain();
+    }
+    /* A PREREMOVE whose stop needs the file worker, which does not run while
+     * the caller spins: the caller blocks, within the first 10 s and past
+     * them. When Windows ends first and the worker with it, the caller goes
+     * on without a veto (record 0021, section 3.5). */
+    {
+        int round;
+        for (round = 0; round < 6; ++round) {
+            WK_DEVNODE h;
+            PDEVICE_OBJECT f[3];
+            long blocksBefore;
+            ULONG startMs;
+            startController(&h, f, 0);
+            blocksBefore = blocksOut;
+            stops[0] = 0;
+            debugText[0] = 0;
+            ext(f[1])->HoldStop = round == 5 ? 2 : 3;      /* 5: a registry call that waits for this caller */
+            callerBlocks = 0;
+            passesAfterLeave = 0;
+            WvKeInitializeDpc(&leaveDpc, leaveRan, NULL);
+            workerTurns = round == 0 ? 3 : round == 1 ? 3000 : 100000;
+            closeAt = round == 2 ? 1800 : round == 3 ? 200 : 0;    /* 12 s or 1 s: during the wait */
+            startMs = clockMs;
+            if (round == 4) {                          /* 5 s before the request */
+                workerClosed = TRUE;
+                closedClock = clockMs - 5000;
+            }
+            spinLimit = clockMs + 40000;
+            autoTick = 1;
+            logServes = 0;
+            WkSchedLogServe = logServe;
+            CHECK(config_(h, WK_CONFIG_PREREMOVE, 0) == (round == 5 ? WK_CR_REMOVE_VETOED : WK_CR_SUCCESS));
+            CHECK(logServes > 0 && !WkSchedPumpHere());        /* left or answered: no writer any more */
+            WkSchedLogServe = NULL;
+            autoTick = 0;
+            spinLimit = 0;
+            ext(f[1])->HoldStop = 0;
+            CHECK(strstr(debugText, "withdrawn") == NULL);
+            if (round == 0) CHECK(callerBlocks == 3 && clockMs - startMs < 1000);
+            if (round == 1) CHECK(callerBlocks == 3000 && clockMs - startMs >= 15000 && strstr(debugText, "waiting past 10 s") != NULL);
+            if (round >= 2) {
+                CHECK(passesAfterLeave == 0);
+                if (round == 5) CHECK(clockMs - startMs >= 10000 && clockMs - startMs < 10100 && ext(f[1])->HeldStop != NULL);
+                else CHECK(workerClosed && clockMs - closedClock >= 10000 && clockMs - closedClock < 10100 &&
+                      ((LONG)(closedClock - startMs) > 10000) == (round == 2) && ext(f[1])->HeldStop != NULL);
+                CHECK(strstr(debugText, "not finished, left") != NULL);
+                CHECK(!strcmp(stops, "c"));
+                workerClosed = FALSE;
+                closeAt = 0;
+                workerTurns = 0;
+                workerAnswers();                       /* the worker ran after all */
+            } else
+                CHECK(ext(f[1])->HeldStop == NULL);
+            drain();
+            CHECK(!strcmp(stops, "cr") && blocksOut == blocksBefore);
+            removals[0] = 0;
+            CHECK(config_(h, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+            CHECK(!strcmp(removals, "cr"));
+        }
     }
     /* A deep cancel: three levels agree to a removal below a root that then
      * refuses; every level that agreed hears CANCEL_REMOVE. Then the removal

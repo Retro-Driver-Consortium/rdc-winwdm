@@ -25,6 +25,40 @@ static const char serial[] = "SERIAL12345";
 static const char mac[] = "001122334455";
 static const ULONG_PTR imageBase = 0xC1234567UL;
 
+/* The points round the calls into hosted drivers (record 0198), as vxd_pnp.c
+ * and vxd_hio.c ask for them. */
+volatile int WkHangActive = 1;
+static char called[16384];
+static int callDepth, callWrong, pumpServes;
+VOID WkHangCallBeginOn(PCSTR request, ULONG stack, PCSTR name)
+{
+    char line[160];
+    snprintf(line, sizeof(line), "<%s %lu %s\n", request, (unsigned long)stack, name ? name : "-");
+    if (strlen(called) + strlen(line) < sizeof(called)) strcat(called, line);
+    ++callDepth;
+}
+VOID WkHangCallEndOn(PCSTR request, ULONG stack, PCSTR name, NTSTATUS status)
+{
+    char line[160];
+    (void)status;
+    snprintf(line, sizeof(line), "<%s %lu %s\n", request, (unsigned long)stack, name ? name : "-");
+    if (!strstr(called, line)) ++callWrong;
+    line[0] = '>';
+    if (strlen(called) + strlen(line) < sizeof(called)) strcat(called, line);
+    --callDepth;
+}
+static BOOLEAN pumpServe(VOID)
+{
+    ++pumpServes;
+    if (WkSchedInPass() || !WkSchedPumpHere()) ++callWrong;
+    return TRUE;
+}
+static int pairInOrder(const char *begin, const char *end)
+{
+    const char *at = strstr(called, begin);
+    return at && strstr(at, end) != NULL;
+}
+
 static int nestAfterAppend;
 
 #ifdef WK_QA_LOG_PORT
@@ -402,7 +436,16 @@ int main(void)
     WkPnpInitComplete();
     drain();
     inChild(checkMediaDiagnostics, "MEDIA port and ring privacy");
+    WkSchedLogServe = pumpServe;
     startController(&serialRoot, serialFdo, 0);
+    CHECK(pumpServes > 0 && !WkSchedPumpHere());   /* runSync's loop, left again */
+    CHECK(callDepth == 0 && callWrong == 0);
+    CHECK(pairInOrder("<DriverEntry 0 model.sys\n", ">DriverEntry 0 model.sys\n"));
+    CHECK(pairInOrder("<AddDevice 1 model.sys\n", ">AddDevice 1 model.sys\n"));
+    CHECK(pairInOrder("<START_DEVICE 1 -\n", ">START_DEVICE 1 -\n"));
+    CHECK(pairInOrder("<SET_POWER 1 -\n", ">SET_POWER 1 -\n"));
+    CHECK(!strstr(called, serial));
+    called[0] = 0;
     CHECK(childOf(serialRoot) && strstr(dn(childOf(serialRoot))->Id, serial) != NULL);
     checkOutput();
     CHECK(strstr(ring, "loading model.sys") != NULL);
@@ -430,10 +473,19 @@ int main(void)
 #endif
 
 
+    /* The hang log off: no point asked for, no loop of its own. */
+    WkHangActive = 0;
+    WkSchedLogServe = NULL;
+    called[0] = 0;
+    pumpServes = 0;
     startController(&sA, fA, 0);
+    CHECK(!called[0] && !pumpServes);
+    WkHangActive = 1;
+    WkSchedLogServe = pumpServe;
     WkLogClear();
     WkLogSetTrace(7);
     shutdownMajorLateCase();
+    CHECK(strstr(called, "<IRP_MJ_SHUTDOWN 0 ") && strstr(called, ">IRP_MJ_SHUTDOWN 0 ") && callWrong == 0);
     checkOutput();
     line = strstr(ring, "WkIoShutdown send start request ");
     if (line && sscanf(line, "WkIoShutdown send start request %lu", &send) == 1 && send) {

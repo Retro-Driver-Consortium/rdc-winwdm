@@ -13,6 +13,7 @@
 #include "../rt/rtsha256.h"
 #include "wklog.h"
 #include "wklogfile.h"
+#include "wkhang.h"
 #include "wkw120vxd_types.h"
 #include "wk_diag_snapshot.h"
 #include "wk_evlog.h"
@@ -2869,6 +2870,71 @@ void WK_CDECL WkW120LogInit(void)
 
 static int wkKmdfDword(unsigned long key, const char *name, unsigned long *value);
 
+unsigned long WK_CDECL WkW120VmmReenterCount(void);
+
+/* Record 0198, section 4. This VxD keeps no IRQL of its own: interrupts on
+ * and the VMM not reentered are the whole test. */
+static int wkHangMayWrite(void)
+{
+    unsigned long token = WkW120LogDisable();
+    WkW120LogRestore(token);
+    return (token & 0x200UL) && !WkW120VmmReenterCount();
+}
+
+static const char *wkHangDirectory(void) { return wkLogWindowsDirectory; }
+static int wkHangFileSystem(void) { return WkW120IfsPresent() != 0; }
+static void wkHangLine(const char *text) { WkW120Debug(text); }
+
+static void WK_CDECL wkHangKmdfPoint(const char *line) { WkHangPoint(line); }
+
+/* HangLog and, only when it is 1, HangLogId (record 0198, section 5). */
+static void wkReadHangLog(unsigned long key)
+{
+    static const WK_HANG_ENV env = { WkW120LogDisable, WkW120LogRestore, wkHangMayWrite,
+                                     wkHangDirectory, wkHangFileSystem, wkHangLine, WkW120FileCall,
+                                     0, 0, 0 };
+    unsigned long value = 0, type = 0, bytes = 4;
+    char id[20];
+
+    if (WkW120RegQueryValueEx(key, "HangLog", 0, &type, &value, &bytes) ||
+        !WkHangParse(value, type, bytes)) return;
+    bytes = sizeof(id) - 1;
+    if (WkW120RegQueryValueEx(key, "HangLogId", 0, &type, id, &bytes) ||
+        type != WKW120_REG_SZ || bytes >= sizeof(id)) bytes = 0;
+    id[bytes] = 0;
+    WkHangStart(&env, id);
+    if (WkHangActive) WkW120KmdfPoint = wkHangKmdfPoint;
+}
+
+/* The control messages that are points of the log that survives a hang
+ * (record 0198, section 4.1), each on the thread that sends it. No thread
+ * is made for the log here: this VxD runs no passes. */
+void WK_CDECL WkW120HangMessage(unsigned long message)
+{
+    switch (message) {
+    case 2:
+        WkHangReady();
+        WkHangPoint("WKW120: hang log point: Init_Complete\r\n");
+        break;
+    case 4:
+        WkHangPoint("WKW120: hang log point: Sys_VM_Terminate\r\n");
+        break;
+    case 5:
+        WkHangPoint("WKW120: hang log point: System_Exit\r\n");
+        WkHangStop();
+        break;
+    case 0x17:
+        WkHangPoint("WKW120: hang log point: Device_Reboot_Notify\r\n");
+        break;
+    case 0x31:
+        WkHangPoint("WKW120: hang log point: Kernel32_Initialized\r\n");
+        break;
+    case 0x32:
+        WkHangPoint("WKW120: hang log point: Kernel32_Shutdown\r\n");
+        break;
+    }
+}
+
 static void wkReadLogTrace(void)
 {
     unsigned long key = 0, value = 0, type = 0, bytes = 4, mask = 0;
@@ -2890,6 +2956,7 @@ static void wkReadLogTrace(void)
             (autoRc == 0 && !WkLogParseAutoSave(autoValue, autoType, autoBytes, &autoSave)))
             WkW120Debug("WKW120: Diagnostics\\AutoSave is not a DWORD of 0 or 1, ignored\r\n");
         WkLogSetAutoSave(autoSave);
+        wkReadHangLog(key);
         wkKmdfStartRefused = !wkKmdfDword(key, "StartRefused", &startRefused) || startRefused != 0;
         WkW120RegCloseKey(key);
         if (rc == WKW120_ERROR_FILE_NOT_FOUND)
@@ -2949,6 +3016,7 @@ static unsigned long wkSaveLog(int automatic)
     token = WkW120LogDisable();
     wkLogSaving = 0;
     WkW120LogRestore(token);
+    if (!automatic) WkHangWrite();     /* the application's thread (record 0198, 4.1) */
     return saved ? 0 : WKW120_ERROR_WRITE_FAULT;
 }
 
@@ -3046,7 +3114,7 @@ static unsigned long wkLogControl(const WKW120_DIOC *p, unsigned long *count)
     case WK_LOG_RETIRE: {
         /* Under the save's mask: a save finished before, or never starts. */
         unsigned long token = WkW120LogDisable();
-        int busy = wkLogSaving;
+        int busy = wkLogSaving || !WkHangRetire();
         if (!busy) wkLogRetired = 1;
         WkW120LogRestore(token);
         return busy ? WKW120_ERROR_BUSY : 0;

@@ -125,7 +125,8 @@ def build_tree(root, leave_out=None, with_win3=False):
     os.makedirs(os.path.join(src, "qa"))
     os.makedirs(os.path.join(src, "resources"))
     for script in ("release.py", "check_nsis.py", "desktop.nsi", "package_own_kmdf.py",
-                   "kmdf98.py", "pe_layout.py", "route0150.py", "setup_wks600.nsh", "levels-payload.json"):
+                   "kmdf98.py", "pe_layout.py", "route0150.py", "setup_wks600.nsh", "levels-payload.json",
+                   "upgrade-1.5.json", "upgrade-1.6.json", "upgrade-1.7.json"):
         shutil.copy(os.path.join(SRC, "installer", script), os.path.join(src, "installer"))
     shutil.copy(os.path.join(SRC, "installer", "DISK.TXT"), os.path.join(src, "installer"))
     shutil.copy(os.path.join(SRC, "installer", "kit_version.nsh"), os.path.join(src, "installer"))
@@ -247,6 +248,18 @@ def fixture_payload_table(build):
     return json.loads(path.read_text(encoding="ascii"))
 
 
+def released_identities(build):
+    found = []
+    for version in ("1.5", "1.6", "1.7"):
+        table = Path(build, "../installer/upgrade-%s.json" % version)
+        for row in json.loads(table.read_text(encoding="ascii"))["files"]:
+            if row["folder"] == "nt3-4/nt4" and row["name"] in ("WDMHOST.SYS", "STREAM.SYS"):
+                pin = ("%d:%s" % (row["size"], row["sha256"].upper())).encode("ascii")
+                if pin not in found:
+                    found.append(pin)
+    return found
+
+
 def fixture_setup(build, folder):
     build = Path(build)
     # Refresh the fixture's build-time pins when a test replaces its KMDF package.
@@ -257,6 +270,8 @@ def fixture_setup(build, folder):
             digest = hashlib.sha256(data).hexdigest().upper()
             path.with_suffix(".SHA").write_bytes(digest.encode("ascii"))
     header = [b"header"]
+    if SETUP_LEVELS[folder] == "NT4":
+        header.extend(released_identities(build))
     payloads = []
     for name, row in fixture_payload_table(build).items():
         levels = row["levels"]
@@ -1001,6 +1016,28 @@ def selftest():
         code, log = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
         check(code == 1 and "nt-x86/SETUP.EXE embeds an unexpected identity pin" in log,
               "release refuses a stale or extra installer pin: " + log.strip())
+
+    # The NT 4.0 Setup carries the identities of released drivers: all of them, and there only.
+    with tempfile.TemporaryDirectory() as root:
+        src = build_tree(root)
+        build = Path(src, "build")
+        first = released_identities(build)[0]
+        for folder, old, new, label in (("nt4", first, b"9" + first, "an NT 4.0 Setup without a released identity"),
+                                        ("nt4", None, b"7:" + b"A" * 64, "an identity that no released kit has"),
+                                        ("nt-x86", None, first, "a released identity in another level's Setup")):
+            target = build / "setup" / folder / "SETUP.EXE"
+            original = target.read_bytes()
+            offset = original.index(b"NullsoftInst") + len(b"NullsoftInst") + 8
+            size, = struct.unpack_from("<I", original, offset)
+            header = original[offset + 4:offset + 4 + size]
+            header = header.replace(old + b"\0", new + b"\0") if old else header + new + b"\0"
+            target.write_bytes(original[:offset] + struct.pack("<I", len(header)) + header
+                               + original[offset + 4 + size:])
+            code, log = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
+            member = ("nt3-4/nt4" if folder == "nt4" else folder) + "/SETUP.EXE"
+            check(code == 1 and member + " embeds an unexpected identity pin" in log,
+                  "release refuses " + label + ": " + log.strip())
+            target.write_bytes(original)
 
     # A stale or missing 98 cold payload stops the release (record 0146).
     for name in ("KMDF98/WDFLDR.SYS", "KMDF98/KMDF98.NSH"):

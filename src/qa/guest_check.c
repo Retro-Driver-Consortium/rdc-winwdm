@@ -35,6 +35,8 @@ static BOOL checkDeferred(FILE *report)
 
 #endif
 #include "wk_log.h"
+#include "wk_hang.h"
+#include "wkhiveflush.h"
 
 /* The 9x log commands (design record 0093, section 5): /LOG saves the ring
  * to WINWDM.LOG now, /LOGTEXT writes it to KITLOG.TXT beside this program,
@@ -226,16 +228,27 @@ static BOOL logTraceRegistry(const char *arp,DWORD *mask,FILE *report)
     return TRUE;
 }
 
+/* option, alone or followed by = and anything. */
+static BOOL isSettingCommand(const char *args,const char *option)
+{
+    char name[16];
+    const char *equals=strchr(args,'=');
+    size_t length=strlen(option);
+    if (!equals) return lstrcmpiA(args,option)==0;
+    if ((size_t)(equals-args)!=length || length>=sizeof(name)) return FALSE;
+    memcpy(name,args,length);
+    name[length]=0;
+    return lstrcmpiA(name,option)==0;
+}
+
 static BOOL isStartRefusedCommand(const char *args)
 {
-    static const char option[]="/STARTREFUSED";
-    char name[sizeof(option)];
-    const char *equals=strchr(args,'=');
-    if (!equals) return lstrcmpiA(args,option)==0;
-    if (equals-args!=sizeof(option)-1) return FALSE;
-    memcpy(name,args,sizeof(name)-1);
-    name[sizeof(name)-1]=0;
-    return lstrcmpiA(name,option)==0;
+    return isSettingCommand(args,"/STARTREFUSED");
+}
+
+static BOOL isHangLogCommand(const char *args)
+{
+    return isSettingCommand(args,"/HANGLOG");
 }
 
 /* The recovery start and Safe mode may have no log device. */
@@ -269,6 +282,197 @@ static int startRefusedCommand(const char *args,const char *arp,char *line)
     return 0;
 }
 
+/* The log that survives a hang (design record 0198): WINWDM.HNG in the
+ * Windows folder, made here and only here, and the values HangLog and
+ * HangLogId of the Diagnostics key. None of it needs the driver, so that
+ * Safe mode can turn it off. */
+#define HANG_FILE_READY   0
+#define HANG_FILE_MISSING 1
+#define HANG_FILE_OTHER   2     /* not one made here with the stored identity */
+#define HANG_FILE_ERROR   3
+
+static BOOL hangLogPath(char *path)
+{
+    UINT n=GetWindowsDirectoryA(path,MAX_PATH);
+    if (!n || n>MAX_PATH-sizeof("\\" WK_HANG_FILE_NAME)) return FALSE;
+    /* Only the root of a drive comes with its backslash. */
+    if (n>3) path[n++]='\\';
+    strcpy(path+n,WK_HANG_FILE_NAME);
+    return TRUE;
+}
+
+/* id is left empty where none is stored or it is not one. */
+static void readHangLogId(const char *arp,char *id)
+{
+    HKEY h;
+    char value[WK_HANG_ID_CHARS+4];
+    DWORD type=0,size=WK_HANG_ID_CHARS+1;
+    id[0]=0;
+    if (openDiagnostics(arp,&h)) return;
+    memset(value,0,sizeof(value));
+    if (!RegQueryValueExA(h,"HangLogId",0,&type,(LPBYTE)value,&size) &&
+        type==REG_SZ && size==WK_HANG_ID_CHARS+1 && wkHangIdValid(value))
+        strcpy(id,value);
+    RegCloseKey(h);
+}
+
+static BOOL writeHangLogId(const char *arp,const char *id)
+{
+    HKEY h,kit;
+    DWORD disposition;
+    LONG r=RegOpenKeyExA(HKEY_LOCAL_MACHINE,arp,0,KEY_CREATE_SUB_KEY,&kit);
+    if (r) return FALSE;
+    r=RegCreateKeyExA(kit,"Diagnostics",0,NULL,0,KEY_SET_VALUE | KEY_QUERY_VALUE,NULL,&h,&disposition);
+    RegCloseKey(kit);
+    if (r) return FALSE;
+    r=RegSetValueExA(h,"HangLogId",0,REG_SZ,(const BYTE *)id,WK_HANG_ID_CHARS+1);
+    if (!r) r=WkRegFlushKey(h);
+    RegCloseKey(h);
+    return r==0;
+}
+
+/* Whether the file is the one made with id: its size and first sector. */
+static int checkHangLogFile(const char *path,const char *id,DWORD *error)
+{
+    unsigned char sector[WK_HANG_SECTOR],expected[WK_HANG_SECTOR];
+    DWORD got=0;
+    int state=HANG_FILE_OTHER;
+    HANDLE file=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    *error=0;
+    if (file==INVALID_HANDLE_VALUE) {
+        *error=GetLastError();
+        return *error==ERROR_FILE_NOT_FOUND ? HANG_FILE_MISSING : HANG_FILE_ERROR;
+    }
+    if (id[0] && SetFilePointer(file,0,NULL,FILE_END)==WK_HANG_FILE_BYTES &&
+        SetFilePointer(file,0,NULL,FILE_BEGIN)==0 &&
+        ReadFile(file,sector,WK_HANG_SECTOR,&got,NULL) && got==WK_HANG_SECTOR) {
+        wkHangMakeFirst(expected,id);
+        if (wkHangSame(sector,expected)) state=HANG_FILE_READY;
+    }
+    CloseHandle(file);
+    return state;
+}
+
+/* A new file only: a name already taken is refused by the create itself. */
+static int makeHangLogFile(const char *path,const char *id,DWORD *error)
+{
+    static unsigned char sectors[8*WK_HANG_SECTOR];
+    DWORD at,count,done=0;
+    BOOL ok=TRUE;
+    HANDLE file=CreateFileA(path,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    *error=0;
+    if (file==INVALID_HANDLE_VALUE) {
+        *error=GetLastError();
+        return *error==ERROR_FILE_EXISTS || *error==ERROR_ALREADY_EXISTS ? HANG_FILE_OTHER : HANG_FILE_ERROR;
+    }
+    for (at=0;at<8;++at) wkHangMakeSector(sectors+at*WK_HANG_SECTOR,id,0,0,0);
+    for (at=0;ok && at<WK_HANG_SECTORS;at+=count) {
+        count=1;
+        if (!at) {
+            unsigned char first[WK_HANG_SECTOR];
+            wkHangMakeFirst(first,id);
+            ok=WriteFile(file,first,WK_HANG_SECTOR,&done,NULL);
+        } else {
+            count=WK_HANG_SECTORS-at<8 ? WK_HANG_SECTORS-at : 8;
+            ok=WriteFile(file,sectors,count*WK_HANG_SECTOR,&done,NULL);
+        }
+        if (!ok) *error=GetLastError();
+        else if (done!=count*WK_HANG_SECTOR) { ok=FALSE; *error=ERROR_DISK_FULL; }
+    }
+    if (ok && !FlushFileBuffers(file)) { *error=GetLastError(); ok=FALSE; }
+    if (!CloseHandle(file) && ok) { *error=GetLastError(); ok=FALSE; }
+    return ok ? HANG_FILE_READY : HANG_FILE_ERROR;
+}
+
+static void newHangLogId(char *id)
+{
+    SYSTEMTIME now;
+    unsigned long high;
+    GetSystemTime(&now);
+    /* Year to minute in 32 bits, then the seconds over the tick count. */
+    high=((unsigned long)(now.wYear & 0xFFF)<<20) | ((unsigned long)now.wMonth<<16) |
+         ((unsigned long)now.wDay<<11) | ((unsigned long)now.wHour<<6) | now.wMinute;
+    wkHangPutHex((unsigned char *)id,high,8);
+    wkHangPutHex((unsigned char *)id+8,
+        GetTickCount() ^ ((unsigned long)now.wSecond<<26) ^ ((unsigned long)now.wMilliseconds<<16),8);
+    id[WK_HANG_ID_CHARS]=0;
+}
+
+static BOOL isWindows9x(DWORD version)
+{
+    return (version & 0x80000000UL) && (version & 0xFF)>=4;
+}
+
+static int hangLogCommand(const char *args,const char *arp,DWORD version,char *line)
+{
+    static const char other[]="another " WK_HANG_FILE_NAME " is in the Windows folder, delete or rename it";
+    char path[MAX_PATH],id[WK_HANG_ID_CHARS+1];
+    HKEY h;
+    DWORD type=0,value=0,size=sizeof(value),error=0;
+    BOOL on;
+    int state;
+    LONG r;
+    if (!isWindows9x(version)) {
+        strcpy(line,"HangLog is only for Windows 95, 98 and Me");
+        return 1;
+    }
+    if (!lstrcmpiA(args,"/HANGLOG=0"))
+        return writeDiagnostic(arp,"HangLog",0,TRUE,line) ? 0 : 1;
+    if (lstrcmpiA(args,"/HANGLOG") && lstrcmpiA(args,"/HANGLOG=1")) {
+        strcpy(line,"Use /HANGLOG=0 or /HANGLOG=1");
+        return 1;
+    }
+    if (!hangLogPath(path)) {
+        strcpy(line,"Windows folder not known, HangLog not changed");
+        return 1;
+    }
+    if (!lstrcmpiA(args,"/HANGLOG")) {
+        r=openDiagnostics(arp,&h);
+        if (!r) {
+            r=RegQueryValueExA(h,"HangLog",0,&type,(LPBYTE)&value,&size);
+            RegCloseKey(h);
+        }
+        on=!r && type==REG_DWORD && size==sizeof(value) && value==1;
+        readHangLogId(arp,id);
+        state=checkHangLogFile(path,id,&error);
+        snprintf(line,DIAGNOSTIC_LINE_BYTES,"HangLog %s at the next start, " WK_HANG_FILE_NAME " %s",
+                on ? "on" : "off",
+                state==HANG_FILE_READY ? "ready" : state==HANG_FILE_MISSING ? "missing" :
+                state==HANG_FILE_OTHER ? "is not the log's file" : "could not be read");
+        return 0;
+    }
+    /* No file is made for a kit that is not there. */
+    r=RegOpenKeyExA(HKEY_LOCAL_MACHINE,arp,0,KEY_CREATE_SUB_KEY,&h);
+    if (r) {
+        snprintf(line,DIAGNOSTIC_LINE_BYTES,"kit not installed, HangLog not changed (registry %ld)",r);
+        return 1;
+    }
+    RegCloseKey(h);
+    readHangLogId(arp,id);
+    state=checkHangLogFile(path,id,&error);
+    if (state==HANG_FILE_MISSING) {
+        newHangLogId(id);
+        state=makeHangLogFile(path,id,&error);
+        if (state==HANG_FILE_ERROR) {
+            snprintf(line,DIAGNOSTIC_LINE_BYTES,WK_HANG_FILE_NAME " could not be made (error %lu), HangLog not changed",error);
+            return 1;
+        }
+        if (state==HANG_FILE_READY && !writeHangLogId(arp,id)) {
+            strcpy(line,"HangLogId could not be saved, delete " WK_HANG_FILE_NAME " and try again");
+            return 1;
+        }
+    }
+    if (state==HANG_FILE_OTHER) {
+        strcpy(line,other);
+        return 1;
+    }
+    if (state!=HANG_FILE_READY) {
+        snprintf(line,DIAGNOSTIC_LINE_BYTES,WK_HANG_FILE_NAME " could not be read (error %lu), HangLog not changed",error);
+        return 1;
+    }
+    return writeDiagnostic(arp,"HangLog",1,TRUE,line) ? 0 : 1;
+}
+
 static BOOL reportPath(HINSTANCE exe,char *file)
 {
     char *leaf,*scan;
@@ -288,7 +492,7 @@ static BOOL reportPath(HINSTANCE exe,char *file)
     return TRUE;
 }
 
-static BOOL writeStartRefusedReport(const char *file,DWORD version,const char *line)
+static BOOL writeSettingReport(const char *file,DWORD version,const char *line)
 {
     FILE *report=fopen(file,"w");
     BOOL ok;
@@ -300,20 +504,21 @@ static BOOL writeStartRefusedReport(const char *file,DWORD version,const char *l
     return ok;
 }
 
-static int startRefusedWithReport(HINSTANCE exe,const char *args,const char *arp,DWORD version)
+static int settingWithReport(HINSTANCE exe,const char *args,const char *arp,DWORD version)
 {
     char file[MAX_PATH], line[DIAGNOSTIC_LINE_BYTES];
     char message[DIAGNOSTIC_LINE_BYTES+MAX_PATH+sizeof("\nReport file ")];
     const char *location="no report file";
     const char *label="";
     DWORD n;
-    int status=startRefusedCommand(args,arp,line);
+    int status=isHangLogCommand(args) ? hangLogCommand(args,arp,version,line)
+                                      : startRefusedCommand(args,arp,line);
 
-    if (reportPath(exe,file) && writeStartRefusedReport(file,version,line)) return status;
+    if (reportPath(exe,file) && writeSettingReport(file,version,line)) return status;
     n=GetTempPathA(sizeof(file),file);
     if (n && n<=sizeof(file)-sizeof("KITCHK.TXT")) {
         strcpy(file+n,"KITCHK.TXT");
-        if (writeStartRefusedReport(file,version,line)) {
+        if (writeSettingReport(file,version,line)) {
             label="Report file ";
             location=file;
         }
@@ -409,7 +614,7 @@ int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR args,int show)
     HANDLE dev;
     FILE *report;
     (void)prev;(void)show;
-    if (isStartRefusedCommand(args)) return startRefusedWithReport(h,args,arp,version);
+    if (isStartRefusedCommand(args) || isHangLogCommand(args)) return settingWithReport(h,args,arp,version);
     if (!reportPath(h,file)) return 1;
     report=fopen(file,"w");
     if (!report) return 1;

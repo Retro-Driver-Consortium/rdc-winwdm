@@ -919,9 +919,29 @@ static NTSTATUS send(WK_NODE *node, PIRP irp, ULONG_PTR *information)
     return status;
 }
 
+/* The points round a stop or removal request's names (record 0198). */
+static PCSTR requestName(UCHAR minor)
+{
+    switch (minor) {
+    case IRP_MN_QUERY_REMOVE_DEVICE: return "QUERY_REMOVE_DEVICE";
+    case IRP_MN_REMOVE_DEVICE: return "REMOVE_DEVICE";
+    case IRP_MN_CANCEL_REMOVE_DEVICE: return "CANCEL_REMOVE_DEVICE";
+    case IRP_MN_STOP_DEVICE: return "STOP_DEVICE";
+    case IRP_MN_QUERY_STOP_DEVICE: return "QUERY_STOP_DEVICE";
+    case IRP_MN_CANCEL_STOP_DEVICE: return "CANCEL_STOP_DEVICE";
+    case IRP_MN_SURPRISE_REMOVAL: return "SURPRISE_REMOVAL";
+    }
+    return "a PnP request";
+}
+
+static PCSTR powerName(UCHAR minor) { return minor == IRP_MN_QUERY_POWER ? "QUERY_POWER" : "SET_POWER"; }
+
 static NTSTATUS simplePnp(WK_NODE *node, UCHAR minor)
 {
     PIRP irp = NULL;
+    NTSTATUS status;
+    /* Before the IRP is made for the stack as it is: the point can wait. */
+    WkHangCallBegin(requestName(minor), node->Number, NULL);
     if (minor == IRP_MN_REMOVE_DEVICE && node->HeldRemove) {
         irp = node->HeldRemove;          /* an owed removal's, taken when there was memory */
         node->HeldRemove = NULL;
@@ -929,21 +949,30 @@ static NTSTATUS simplePnp(WK_NODE *node, UCHAR minor)
         irp = node->HeldSurprise;
         node->HeldSurprise = NULL;
     } else irp = pnpIrp(node, IRP_MJ_PNP, minor);
-    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
-    return send(node, irp, NULL);
+    status = irp ? send(node, irp, NULL) : STATUS_INSUFFICIENT_RESOURCES;
+    WkHangCallEnd(requestName(minor), node->Number, NULL, status);
+    return status;
 }
 
 static NTSTATUS systemPower(WK_NODE *node, SYSTEM_POWER_STATE state, POWER_ACTION action)
 {
-    PIRP irp = pnpIrp(node, IRP_MJ_POWER, IRP_MN_SET_POWER);
+    PIRP irp;
     PIO_STACK_LOCATION stack;
-    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    NTSTATUS status;
+    WkHangCallBegin("SET_POWER", node->Number, NULL);
+    irp = pnpIrp(node, IRP_MJ_POWER, IRP_MN_SET_POWER);
+    if (!irp) {
+        WkHangCallEnd("SET_POWER", node->Number, NULL, STATUS_INSUFFICIENT_RESOURCES);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     irp->IoStatus.Status = STATUS_SUCCESS;
     stack = IoGetNextIrpStackLocation(irp);
     stack->Parameters.Power.Type = SystemPowerState;
     stack->Parameters.Power.State.SystemState = state;
     stack->Parameters.Power.ShutdownType = action;
-    return send(node, irp, NULL);
+    status = send(node, irp, NULL);
+    WkHangCallEnd("SET_POWER", node->Number, NULL, status);
+    return status;
 }
 
 static PWSTR queryId(WK_NODE *node, BUS_QUERY_ID_TYPE type)
@@ -1618,7 +1647,9 @@ static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName, BOOLEAN function
         plogPair(("%s: DriverEntry with %s", fileName, full),
             ("%s: DriverEntry with registry path of %u bytes", logName, (unsigned)image->RegistryPath.Length));
     }
+    WkHangCallBegin("DriverEntry", 0, logName);
     image->EntryStatus = WkXpRunDriverEntry((PDRIVER_INITIALIZE)entry, image->Driver, &image->RegistryPath);
+    WkHangCallEnd("DriverEntry", 0, logName, image->EntryStatus);
     if (!NT_SUCCESS(image->EntryStatus)) WkXpDropReinit(image->Driver);
     pnpLogKey(PNP_LOG_BOTH, fileName, logName, 0, ": DriverEntry returned %08lx", image->EntryStatus);
     return image;
@@ -1996,7 +2027,9 @@ static BOOLEAN addImage(WK_NODE *node, WK_IMAGE *image, const char *kind)
             ("stack %lu: %s %s has no AddDevice", node->Number, kind ? kind : "function driver", fileBasename(file)));
         return FALSE;
     }
+    WkHangCallBegin("AddDevice", node->Number, fileBasename(file));
     status = addDevice(image->Driver, node->Pdo);
+    WkHangCallEnd("AddDevice", node->Number, fileBasename(file), status);
     if (kind) plogPair(("%s: %s %s AddDevice %08lx", node->DeviceId, kind, file, status),
         ("stack %lu: %s %s AddDevice %08lx", node->Number, kind, fileBasename(file), status));
     else pnpLogNode(PNP_LOG_BOTH, node, ": AddDevice %08lx", status);
@@ -2532,7 +2565,9 @@ static VOID startNode(WK_NODE *node, ULONG generation, BOOLEAN replay, BOOLEAN d
         }
     }
     {
-        PIRP irp = pnpIrp(node, IRP_MJ_PNP, IRP_MN_START_DEVICE);
+        PIRP irp;
+        WkHangCallBegin("START_DEVICE", node->Number, NULL);
+        irp = pnpIrp(node, IRP_MJ_PNP, IRP_MN_START_DEVICE);
         if (!irp) status = STATUS_INSUFFICIENT_RESOURCES;
         else {
             IoGetNextIrpStackLocation(irp)->Parameters.StartDevice.AllocatedResources = rawList;
@@ -2540,6 +2575,7 @@ static VOID startNode(WK_NODE *node, ULONG generation, BOOLEAN replay, BOOLEAN d
             node->Starting = TRUE;
             status = send(node, irp, NULL);
             node->Starting = FALSE;
+            WkHangCallEnd("START_DEVICE", node->Number, NULL, status);
             if (!NT_SUCCESS(status)) {
                 if (node->Filtered)
                     pnpLogNode(PNP_LOG_BOTH, node, ": STOP_DEVICE after failed start %08lx",
@@ -3721,7 +3757,7 @@ VOID WkPnpSubmitNative(VOID)
     BOOLEAN media;
     ULONG token = WkPlatDisable();
     if (nativePnp.State != NATIVE_SUBMIT || shutdownBegun || gateRemoving ||
-        WkSchedInPass() || !WkTree->CallAtAppyTime) {
+        WkSchedInPass() || WkFileCallerWaiting() || !WkTree->CallAtAppyTime) {
         WkPlatRestore(token);
         return;
     }
@@ -4284,6 +4320,24 @@ static VOID cancelNode(WK_NODE *node)
     }
 }
 
+static WK_SYNC *serving;                /* the waiting record of the request being served */
+
+/* Before the first STOP_DEVICE of a request that CONFIGMG waits for: from
+ * here its caller waits for the stops however long they take, so CONFIGMG is
+ * never told of a failure for a stack that ends up stopped. FALSE: CONFIGMG
+ * stopped waiting while the query was out and was told so. */
+static BOOLEAN commitStop(BOOLEAN commit)
+{
+    ULONG token;
+    BOOLEAN withdrawn;
+    if (!serving) return TRUE;
+    token = WkPlatDisable();
+    withdrawn = serving->Withdrawn != 0;
+    if (!withdrawn && commit) serving->Committed = 1;
+    WkPlatRestore(token);
+    return !withdrawn;
+}
+
 static NTSTATUS stopNode(WK_NODE *node)
 {
     NTSTATUS status;
@@ -4292,6 +4346,12 @@ static NTSTATUS stopNode(WK_NODE *node)
     if (!node->QueryStop) {
         status = queryNode(node, QUERY_STOP);
         if (!NT_SUCCESS(status)) return status;   /* the stack keeps running */
+    }
+    /* A caller that cannot let the file worker run keeps its deadline: the
+     * stop could wait for the worker without end. */
+    if (!commitStop(WkFileCallerYields())) {
+        cancelNode(node);
+        return STATUS_CANCELLED;
     }
     retireNodeAudio(node);
     status = simplePnp(node, IRP_MN_STOP_DEVICE);
@@ -4325,8 +4385,6 @@ static VOID stopSubtree(WK_NODE *node)
     }
 }
 
-static WK_SYNC *serving;                /* the waiting record of the request being served */
-
 static NTSTATUS preremove(WK_NODE *node)
 {
     NTSTATUS status;
@@ -4334,22 +4392,9 @@ static NTSTATUS preremove(WK_NODE *node)
         status = queryNode(node, QUERY_REMOVE);
         if (!NT_SUCCESS(status)) return status;
     }
-    /* CONFIGMG stopped waiting while the query was out and was told of a
-     * veto: nothing is stopped, and the agreement is cancelled instead. */
-    /* CONFIGMG stopped waiting while the query was out and was told of a
-     * veto: nothing is stopped, and the agreement is cancelled instead.
-     * Otherwise the request is committed before the first STOP_DEVICE:
-     * from here its caller waits for the stops however long they take, so
-     * CONFIGMG is never told of a veto for a subtree that ends up stopped. */
-    if (serving) {
-        ULONG token = WkPlatDisable();
-        BOOLEAN withdrawn = serving->Withdrawn != 0;
-        if (!withdrawn) serving->Committed = 1;
-        WkPlatRestore(token);
-        if (withdrawn) {
-            cancelNode(node);
-            return STATUS_CANCELLED;
-        }
+    if (!commitStop(TRUE)) {           /* nothing is stopped, the agreement is cancelled */
+        cancelNode(node);
+        return STATUS_CANCELLED;
     }
     stopSubtree(node);
     return STATUS_SUCCESS;
@@ -4474,11 +4519,16 @@ static VOID shutdownMajorLate(PVOID context, NTSTATUS status)
 static NTSTATUS powerTimed(WK_NODE *node, UCHAR minor, SYSTEM_POWER_STATE state, POWER_ACTION action,
     UCHAR late, BOOLEAN *givenUp)
 {
-    PIRP irp = pnpIrp(node, IRP_MJ_POWER, minor);
+    PIRP irp;
     PIO_STACK_LOCATION stack;
     NTSTATUS status;
     *givenUp = FALSE;
-    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    WkHangCallBegin(powerName(minor), node->Number, NULL);
+    irp = pnpIrp(node, IRP_MJ_POWER, minor);
+    if (!irp) {
+        WkHangCallEnd(powerName(minor), node->Number, NULL, STATUS_INSUFFICIENT_RESOURCES);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     irp->IoStatus.Status = STATUS_SUCCESS;
     stack = IoGetNextIrpStackLocation(irp);
     stack->Parameters.Power.Type = SystemPowerState;
@@ -4491,6 +4541,7 @@ static NTSTATUS powerTimed(WK_NODE *node, UCHAR minor, SYSTEM_POWER_STATE state,
         if (late == LATE_SHUTDOWN) ++shutdownsOut;
     } else
         WvIoFreeIrp(irp);
+    WkHangCallEnd(powerName(minor), node->Number, NULL, *givenUp ? STATUS_IO_TIMEOUT : status);
     return status;
 }
 
@@ -4859,12 +4910,14 @@ static VOID waitShutdown(VOID)
     BOOLEAN settled;
     ULONG now;
     unsigned int physicalIf = 0;
+    WK_SCHED_PUMP pump;                 /* this caller writes the hang log (record 0198) */
     if (pnpTraceSinks()) {
         pnpLogKey(pnpTraceSinks(), "", "", 0, "waitShutdown enter clock %lu ms deadline %lu ms IF %u settled %ld pass %u thread %u",
             WkPlatMilliseconds(), shutdownDeadline, WkCmTracePhysicalIf(), shutdownSettled,
             WkSchedInPass(), WkSchedInThread());
     }
     if (shutdownSettled || WkSchedInPass() || WkSchedInThread()) return;
+    WkSchedPumpEnter(&pump);
     if (!shutdownThreadObject && !shutdownRan) {
         /* No thread of its own: the pass in this caller, every IRP of it
          * dispatched from a thread of its own, so the caller only waits. */
@@ -4877,6 +4930,7 @@ static VOID waitShutdown(VOID)
     now = WkPlatMilliseconds();
     left = (LONG)(shutdownDeadline - now);
     settled = left > 0 && WkSchedRunUntilIdle(&shutdownSettled, (ULONG)left);
+    WkSchedPumpLeave(&pump);
     if (pnpTraceSinks()) {
         pnpLogKey(pnpTraceSinks(), "", "", 0, "waitShutdown sample clock %lu ms deadline %lu ms left %ld ms IF %u",
             now, shutdownDeadline, left, physicalIf);
@@ -5150,16 +5204,23 @@ static VOID cancelLater(UCHAR kind, WK_NODE *node)
     if (kind == REQUEST_CANCEL) queue(kind, node);
 }
 
+static NTSTATUS waitSync(UCHAR kind, WK_NODE *node, WK_SYNC *sync, ULONG waitMs);
+
 static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
 {
     WK_SYNC *sync;
     NTSTATUS status;
-    ULONGLONG deadline;
-    ULONG token, waitMs = isStartRequest(kind) ? CONFIG_START_WAIT_MS : 10000;
-    BOOLEAN behindNative = FALSE;
+    BOOLEAN able;
+    WK_SCHED_PUMP pump;                 /* this caller writes the hang log (record 0198) */
     if (shutdownBegun) return STATUS_CANCELLED;   /* record 0038, section 3.3 */
     if (nativePnp.State == NATIVE_RUNNING) return STATUS_DEVICE_BUSY;
-    if (pnpThreadObject && WkSchedCurrentThread() == pnpThreadObject) return serve(kind, node, argument, FALSE);
+    if (pnpThreadObject && WkSchedCallerThread() == pnpThreadObject) {
+        WK_SYNC *outer = serving;      /* not this request's: a stop commits its own caller only */
+        serving = NULL;
+        status = serve(kind, node, argument, FALSE);
+        serving = outer;
+        return status;
+    }
     if (WkSchedInPass()) {
         pnpLogNode(PNP_LOG_BOTH, node, ": request %u refused inside a pass", kind);
         cancelLater(kind, node);
@@ -5185,14 +5246,39 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
         WkPoolFree(sync);
         return status;
     }
+    WkSchedPumpEnter(&pump);           /* round every way out of the wait */
+    able = WkFileCallerBegins();
+    status = waitSync(kind, node, sync, isStartRequest(kind) ? CONFIG_START_WAIT_MS : 10000);
+    WkFileCallerEnds(able);
+    WkSchedPumpLeave(&pump);
+    WkPlatRequestPass();               /* for a submission that an event put off */
+    return status;
+}
+
+static NTSTATUS waitSync(UCHAR kind, WK_NODE *node, WK_SYNC *sync, ULONG waitMs)
+{
+    NTSTATUS status;
+    ULONGLONG deadline;
+    ULONG token;
+    BOOLEAN behindNative = FALSE, blocked;
     deadline = WkSchedInterruptTime() + (ULONGLONG)waitMs * 10000;
     if (pnpTraceSinks()) {
         pnpLogNode(pnpTraceSinks(), node, ": sync request %u wait enter", kind);
     }
     while (!sync->Done && WkSchedInterruptTime() < deadline) {
-        WkSchedPass();
-        /* A call the worker took while this caller was blocked in its pass. */
-        if (!sync->Done && !sync->Committed && WkFileNativeBusy()) {
+        if (sync->Committed && WkFileLeaveCaller()) break;
+        /* No pass while the worker is in a registry call: a call that this
+         * thread makes in one could wait for it, and it for this thread. */
+        blocked = WkFileNativeBusy() && WkFileBlockCaller(&sync->Done);
+        if (!blocked) {
+            WkSchedPass();
+            blocked = WkFileBlockCaller(&sync->Done);
+        }
+        /* The driver's start, stop or query may need the file worker, which
+         * runs while this caller blocks (record 0021, section 3.5). A
+         * registry call that the worker began ends then too, unless this
+         * caller's thread holds the lock it waits for. */
+        if (!sync->Done && !sync->Committed && (blocked ? WkFileNativeHeld() : WkFileNativeBusy())) {
             behindNative = TRUE;
             break;
         }
@@ -5218,14 +5304,35 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
             releaseSync(sync);
             return STATUS_IO_TIMEOUT;
         }
-        /* Committed (a PREREMOVE that has begun stopping): its answer is
-         * waited for, late or not. */
+        /* Committed (a PREREMOVE or CONFIG_STOP that has begun stopping): its answer is
+         * waited for, late or not. The caller gives its processor away
+         * while the stops need the file worker, which does not run while it
+         * spins, or a pass that another VMM thread holds (record 0021,
+         * section 3.5). */
         pnpLogNode(PNP_LOG_BOTH, node, ": request %u committed, waiting past %lu s for it to finish",
             kind, waitMs / 1000);
         if (pnpTraceSinks()) {
             pnpLogNode(pnpTraceSinks(), node, ": committed request %u wait enter", kind);
         }
-        while (!WkSchedRunUntil(&sync->Done, 10000)) ;
+        while (!sync->Done) {
+            WK_FILE_LEAVE leave = WkFileLeaveCaller();
+            if (leave) {                       /* before a pass: none is run after it */
+                /* Windows ends and the worker may not run again: as the
+                 * shutdown itself, the caller goes on. The stacks of a stop
+                 * have begun to stop, so no veto; an APM query was not agreed.
+                 * Or the worker waits for this very caller: refused, so that
+                 * CONFIGMG gives nobody the resources of a driver that has
+                 * not stopped yet. */
+                pnpLogNode(PNP_LOG_BOTH, node, ": committed request %u not finished, left", kind);
+                releaseSync(sync);
+                return leave == WK_FILE_LEAVE_CLOSED && (kind == REQUEST_PREREMOVE || kind == REQUEST_STOP) ?
+                    STATUS_SUCCESS : STATUS_CANCELLED;
+            }
+            if (!WkFileNativeBusy() || !WkFileBlockCaller(&sync->Done)) {
+                WkSchedPass();
+                (void)WkFileBlockCaller(&sync->Done);
+            }
+        }
         if (pnpTraceSinks()) {
             pnpLogNode(pnpTraceSinks(), node, ": committed request %u wait leave", kind);
         }
@@ -6745,9 +6852,13 @@ VOID __cdecl WkPnpAppyRemove(unsigned long refData)
         ("appy callback enter"));
     if (refData == GATE_APPY_REF) {
         WK_GATE_REMOVAL *r = gateAppy;
-        r->Result = WkSchedInPass() ? WK_CR_REMOVE_VETOED : removeSubtree(r->Node, r->Devnode);
+        r->Result = WkSchedInPass() || WkFileCallerWaiting() ? WK_CR_REMOVE_VETOED : removeSubtree(r->Node, r->Devnode);
         r->Done = 1;
         WkPlatSemaphoreSignal(r->Semaphore);
+    } else if (refData == NATIVE_APPY_REF && nativePnp.State == NATIVE_QUEUED && WkFileCallerWaiting()) {
+        /* Inside CONFIGMG's own call: submitted again after the wait, no
+         * attempt used up. */
+        nativePnp.State = NATIVE_SUBMIT;
     } else if (refData == NATIVE_APPY_REF && nativePnp.State == NATIVE_QUEUED) {
         WK_CONFIGRET result = WK_CR_FAILURE;
         BOOLEAN ready = !shutdownBegun && !WkSchedInPass() && !servingAny && !telling && !mediaScanning;
@@ -6803,7 +6914,7 @@ NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
         if (gateHosted(node) && node->Devnode && same(node->DeviceId, deviceId)) break;
     if (!node) return STATUS_OBJECT_NAME_NOT_FOUND;
     token = WkPlatDisable();
-    if (gateRemoving || nativePnp.State == NATIVE_QUEUED || nativePnp.State == NATIVE_RUNNING) {
+    if (gateRemoving || WkFileCallerWaiting() || nativePnp.State == NATIVE_QUEUED || nativePnp.State == NATIVE_RUNNING) {
         WkPlatRestore(token);
         return STATUS_DEVICE_BUSY;
     }

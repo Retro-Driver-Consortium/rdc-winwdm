@@ -313,7 +313,8 @@ The [final build's QEMU readings](../testing/wwusb5-usb-readings.md#qemu-reading
 record 12 completed held-stack shutdowns and two runs with nothing
 held. One OSR2 two-stack run stalled before WINWDM's shutdown
 callback and never reached the halt code. Nine same-image repeats
-and four HLT-off controls completed. The cause remains open in
+and four HLT-off controls completed. Its cause remains open; later
+stalls with this symptom were a deadlock inside Windows 95:
 [issue 0004](../issues/0004-osr2-shutdown-screen-without-callback.md).
 
 ##### Shutdown trace build with halts disabled

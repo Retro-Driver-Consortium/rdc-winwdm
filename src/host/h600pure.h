@@ -32,7 +32,7 @@ static __inline int WhKmdfCapturedRoute(unsigned version, int succeeded, int rou
     return route;
 }
 
-static __inline int WhKmdfOwnLoaderNeedsEvent(unsigned version, int ownLoader)
+static __inline int WhKmdfOwnLoaderNeedsRegion(unsigned version, int ownLoader)
 {
     return version == 0x0310 && ownLoader;
 }
@@ -91,16 +91,16 @@ static __inline int WhKmdfOwnCapability(int dpcEligible, int needsRegion, int re
     return needsRegion && !regionReady ? WH_KMDF_NO_REGION : WH_KMDF_CAPABLE;
 }
 
-/* NT 3.1's own loader: its event mutex binds only with a verified region
- * pair, since the event alone gives no APC exclusion (same amendment,
- * "NT 3.1's mutex"). */
-enum { WH_KMDF_MUTEX_NATIVE, WH_KMDF_MUTEX_EVENT, WH_KMDF_MUTEX_REFUSED };
+/* NT 3.1's own loader: the host's mutex (record 0200) serves it only with a
+ * verified region pair, since the mutex alone gives no APC exclusion (same
+ * amendment, "NT 3.1's mutex"). */
+enum { WH_KMDF_MUTEX_NATIVE, WH_KMDF_MUTEX_HOSTED, WH_KMDF_MUTEX_REFUSED };
 
 static __inline int WhKmdfLoaderMutexMode(unsigned version, int ownLoader, int enterVerified,
     int leave)
 {
-    if (!WhKmdfOwnLoaderNeedsEvent(version, ownLoader)) return WH_KMDF_MUTEX_NATIVE;
-    return enterVerified && leave ? WH_KMDF_MUTEX_EVENT : WH_KMDF_MUTEX_REFUSED;
+    if (!WhKmdfOwnLoaderNeedsRegion(version, ownLoader)) return WH_KMDF_MUTEX_NATIVE;
+    return enterVerified && leave ? WH_KMDF_MUTEX_HOSTED : WH_KMDF_MUTEX_REFUSED;
 }
 
 static __inline unsigned short WhKmdfEmptyStackCapture(unsigned long *hash)

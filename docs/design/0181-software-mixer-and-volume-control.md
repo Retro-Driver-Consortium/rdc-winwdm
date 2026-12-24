@@ -365,7 +365,7 @@ Where this section differs from an earlier one, it holds.
 - **A write during a packet's queueing** goes after that packet: a fill commits the buffers it read, not the end of the queue.
 - **A pin its MEDIA child has dropped** is not asked for its instance counts, by the pin information or a transport's refusal: the answer is `WK_AUDIO_STALE`.
 
-**HOSTCTL (sections 6.5 and 10).** `wave install` and `midi install` leave an identical `WDMWAVE.DLL` in place. Another is replaced from a whole, flushed copy, `WDMWAVE.NEW`; one that a program or the volume icon has mapped is first moved aside, as `WDMWAVE.OLD`, deleted at the next start. The wave, MIDI and mixer commands hold one mutex, `WdmKitDrivers32Midi`, from their first look at `[Drivers32]` to their last write. The pending audio settings of a Setup that found no host are taken by every call that registers the host, each only where the host's key has no value.
+**HOSTCTL (sections 6.5 and 10).** `wave install` and `midi install` leave an identical `WDMWAVE.DLL` in place. Another is replaced from a whole, flushed copy, a new file with a name from Windows; one that a program or the volume icon has mapped is first moved aside, under a free name such as `WDMWAVE.OLD`, deleted at the next start. The wave, MIDI and mixer commands hold one mutex, `WdmKitDrivers32Midi`, from their first look at `[Drivers32]` to their last write. The pending audio settings of a Setup that found no host are taken by every call that registers the host, each only where the host's key has no value.
 
 **Setup (section 10).**
 

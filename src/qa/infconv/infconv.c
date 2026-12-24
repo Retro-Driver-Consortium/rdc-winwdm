@@ -30,6 +30,10 @@
 #include "wkrt.h"
 #include "infconv_win.h"
 #include "../../include/rdckver.h"
+#include "../../include/wkdrvset.h"
+#ifdef WK_DRIVER_SETUP
+#include "../../gui/drvtext.h"
+#endif
 
 /* User-visible strings: drafts until the maintainers approve them
  * (AGENTS.md, "User-visible strings"). */
@@ -90,7 +94,7 @@ static const char *const text[] = {
 
 enum { ID_FOLDER = 100, ID_BROWSE, ID_INF, ID_TARGET, ID_ARCH, ID_UNICODE, ID_OUT,
        ID_CONVERT, ID_RESULT, ID_MISSING, ID_COPY, ID_LIST, ID_FIND, ID_ALL, ID_NONE,
-       ID_PRESENT, ID_DEVICES, ID_DEVICE_NOTE, ID_CHOSEN, ID_BROWSE_OUT };
+       ID_PRESENT, ID_DEVICES, ID_DEVICE_NOTE, ID_CHOSEN, ID_BROWSE_OUT, ID_INSTALL };
 
 /* The layout is written in pixels of the reference font, 8-point MS Sans
  * Serif at 96 dots per inch, whose average character is 6 by 13 pixels (the
@@ -202,6 +206,31 @@ static HMODULE comctl;
 /* How many devices are chosen: counted by show_devices and chosen_note,
  * kept by list_changed. */
 static unsigned long chosen_total;
+
+#ifdef WK_DRIVER_SETUP
+/* Install... beside Convert (design record 0197), on the systems where Info
+ * installs drivers; converted is the package it hands over. */
+static HWND install;
+static char converted[400];
+
+static int can_install(void)
+{
+    return running && !running_x64 && (!strcmp(running, "nt31") || !strcmp(running, "nt35") || !strcmp(running, "nt351") ||
+           !strcmp(running, "nt4"));
+}
+
+/* A choice that changed: what was converted is not what the window shows. */
+static void converted_is(const char *path)
+{
+    typedef BOOL (WINAPI *EnableFn)(HWND, BOOL);
+    EnableFn enable = (EnableFn)GetProcAddress(GetModuleHandleA("user32.dll"), "EnableWindow");
+    strcpy(converted, path);
+    if (install && enable)
+        enable(install, *converted != 0);
+}
+#else
+#define converted_is(path) ((void)0)
+#endif
 
 typedef BOOL (WINAPI *AttachFn)(DWORD);
 
@@ -481,6 +510,12 @@ static void layout(int width, int height)
     place(devices, MARGIN + LABEL, y, field, list);
     y += list + gap;
     place(convert, MARGIN + LABEL, y, SX(90), CONTROL + gap);
+#ifdef WK_DRIVER_SETUP
+    if (install) {
+        place(install, MARGIN + LABEL + SX(96), y, SX(90), CONTROL + gap);
+        place(device_note, MARGIN + LABEL + SX(192), y + SY(4), field - SX(192), TEXT_ROW);
+    } else
+#endif
     place(device_note, MARGIN + LABEL + SX(96), y + SY(4), field - SX(96), TEXT_ROW);
     y += ROW;
     /* The count of selected devices on a row of its own, so that a long
@@ -842,6 +877,7 @@ static void show_devices(void)
 static void show_total(void)
 {
     char line[160];
+    converted_is("");
     sprintf(line, text[S_CHOSEN], chosen_total, device_count);
     SetWindowTextA(chosen_line, line);
     /* The note told of the last listing or This computer's; a change of
@@ -923,6 +959,7 @@ static void choose_shown(int on)
 
 static void forget_devices(void)
 {
+    converted_is("");
     free(listing);
     free(device);
     listing = NULL;
@@ -1238,6 +1275,11 @@ static void run_conversion(void)
         return;
     }
     argc = choices(argv, path, name);
+    converted_is("");
+#ifdef WK_DRIVER_SETUP
+    if (install)
+        argv[argc++] = "/plan";
+#endif
     if (GetWindowTextA(out, dest, sizeof(dest)) > 0) {
         argv[argc++] = "/out";
         argv[argc++] = dest;
@@ -1293,7 +1335,47 @@ static void run_conversion(void)
     InfConvFree(list);
     free(t.s);
     update_out();
+#ifdef WK_DRIVER_SETUP
+    if (install && rc != 2 && target_id() && !strcmp(target_id(), running) && !selection(arch))
+        converted_is(w.folder);
+#endif
 }
+
+#ifdef WK_DRIVER_SETUP
+/* Info of the RDC WinWDM that is installed takes the package from here: its
+ * page asks, installs and tells the result. */
+static void install_converted(void)
+{
+    typedef BOOL (WINAPI *LaunchFn)(LPCSTR, LPSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL, DWORD, LPVOID, LPCSTR,
+                                    LPSTARTUPINFOA, LPPROCESS_INFORMATION);
+    LaunchFn launch = (LaunchFn)GetProcAddress(GetModuleHandleA("kernel32.dll"), "CreateProcessA");
+    char program[MAX_PATH + 24], line[MAX_PATH + 460];
+    UINT n = GetWindowsDirectoryA(program, MAX_PATH);
+    STARTUPINFOA startup;
+    PROCESS_INFORMATION process;
+    if (!*converted || !n || n >= MAX_PATH)
+        return;
+    strcpy(program + n, program[n - 1] == '\\' ? "WINWDM\\INFO.EXE" : "\\WINWDM\\INFO.EXE");
+    /* Info holds a path of the system's length, and names below it. */
+    if (strlen(converted) + 32 > MAX_PATH) {
+        MessageBoxA(main_window, WKT_CONVERTER_PATH, text[S_TITLE], MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (InfConvWinExists(program) != 1) {
+        MessageBoxA(main_window, WKT_CONVERTER_NO_KIT, text[S_TITLE], MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    sprintf(line, "\"%s\" /install \"%s\"", program, converted);
+    memset(&startup, 0, sizeof(startup));
+    startup.cb = sizeof(startup);
+    if (!launch || !launch(program, line, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process)) {
+        MessageBoxA(main_window, WKT_CONVERTER_NO_START, text[S_TITLE], MB_OK | MB_ICONEXCLAMATION);
+        return;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+}
+#endif
 
 static void copy_list(void)
 {
@@ -1329,6 +1411,8 @@ static void create_controls(void)
     size_t i;
     const DWORD view = ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL |
                        WS_VSCROLL | WS_HSCROLL | WS_BORDER | WS_TABSTOP;
+    InfConvWinSetup(&w, &io, NULL, NULL);
+    running = InfConvWinSystem(&w, &running_x64, &build);
     for (i = 0; i < 9; ++i)
         labels[i] = control("STATIC", text[label_text[i]], SS_LEFT, -1);
     folder = control("EDIT", "", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, ID_FOLDER);
@@ -1350,11 +1434,15 @@ static void create_controls(void)
     device_note = control("STATIC", "", SS_LEFTNOWORDWRAP, ID_DEVICE_NOTE);
     chosen_line = control("STATIC", "", SS_LEFTNOWORDWRAP, ID_CHOSEN);
     convert = control("BUTTON", text[S_CONVERT], WS_TABSTOP | BS_DEFPUSHBUTTON, ID_CONVERT);
+#ifdef WK_DRIVER_SETUP
+    if (can_install()) {
+        install = control("BUTTON", WKT_CONVERTER_BUTTON, WS_TABSTOP | BS_PUSHBUTTON, ID_INSTALL);
+        converted_is("");
+    }
+#endif
     result = control("EDIT", "", view, ID_RESULT);
     copy = control("BUTTON", text[S_COPY], WS_TABSTOP | BS_PUSHBUTTON, ID_COPY);
     missing = control("EDIT", "", view, ID_MISSING);
-    InfConvWinSetup(&w, &io, NULL, NULL);
-    running = InfConvWinSystem(&w, &running_x64, &build);
     strcpy(item, running ? text[S_THIS] : text[S_UNSUPPORTED]);
     for (i = 0; running && i < InfConvTargetCount; ++i)
         if (!strcmp(InfConvTargets[i].id, running))
@@ -1557,6 +1645,11 @@ static LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         case IDOK:
             run_conversion();
             return 0;
+#ifdef WK_DRIVER_SETUP
+        case ID_INSTALL:
+            install_converted();
+            return 0;
+#endif
         case ID_COPY:
             copy_list();
             return 0;

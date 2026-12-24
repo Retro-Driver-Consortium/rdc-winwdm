@@ -1,0 +1,7 @@
+# rdcsha.dll.allow: the imports of src/build/RDCSHA.DLL, which DESKTOP Setup carries and does not install
+# (scripts/check-imports.py; the format in README.md here).
+# Drafted with check-imports.py --report from the image built from source.
+
+kernel32.dll!GetFileSize
+kernel32.dll!ReadFile
+kernel32.dll!SetFilePointer

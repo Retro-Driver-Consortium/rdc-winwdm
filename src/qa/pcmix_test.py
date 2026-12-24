@@ -29,7 +29,7 @@ POLICY = "include/wkaudpol.h"
 
 FUNCTIONS = ("pinBeginCall", "pinEndCall", "PcPinAddRef", "PcPinRelease", "finishStreamIrp", "PcFinishStreamIrps",
              "revokePackets", "cancelPackets", "cancelIrpPackets", "cancelStream", "pciGetMapping", "pciReleaseMapping",
-             "mappingAvailable", "cyclicUpdate", "pinPosition", "PcPinPosition", "streamSetState", "setState",
+             "mappingAvailable", "giveWayToData", "cyclicUpdate", "pinPosition", "PcPinPosition", "streamSetState", "setState",
              "submitStream", "PcIsPcmFormat", "pcmRange", "PcPinRateRange", "PcPinWriteInternal", "PcPinStateInternal",
              "PcPinStopInternal", "PcPinCursor", "PcPinPacketPlayed")
 MODEL = ("KeAcquireSpinLock", "KeReleaseSpinLock", "IoCompleteRequest", "WhWaitForSingleObject")
@@ -37,6 +37,10 @@ STRUCTS = ("PC_PACKET", "PC_IRP", "PC_KEPT", "PC_PIN")
 
 # (label, test function that must fail, file, old, new)
 ALTERATIONS = (
+    ("silence left before data that is in time", "inTime", PORT,
+     "if (pin->Padding) giveWayToData(pin, guard);", ""),
+    ("data written at the device's position after silence", "lateData", PORT,
+     "if (real < guard) keep = guard - real;", "keep = real & 0;"),
     ("a packet left part-written at the ring's end", "ringWrap", PORT,
      "        if (p->Offset == p->Length) p->EndPosition = pin->Written;\n    }",
      "        if (p->Offset == p->Length) p->EndPosition = pin->Written;\n        else break;\n    }"),

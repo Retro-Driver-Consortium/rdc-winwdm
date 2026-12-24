@@ -1041,6 +1041,7 @@ class Build:
         o['WKCMPOW'] = [d('wkcmpow', 'qa/cm_power.c')]
         o['WKWWXIO'] = [d('wkwwxio', 'qa/wwx_io95.c')]
         o['WKEDUPNP'] = [d('edupnp_core', 'qa/edu_pnp_core.c'), d('edupnp', 'qa/edu_pnp.c')]
+        o['WKSTOPF'] = [d('wkstopf', 'qa/stopfile95.c')]
         o['WKSEHT'] = [d('wkseht', 'qa/seh_test.c')]
         # Compiled with __try, importing _except_handler3 (design record 0007).
         o['WKSEHC'] = [d('wksehc', 'qa/sehc_test.c')]
@@ -1265,6 +1266,7 @@ class Build:
             ('WKGATE', helpers, lib('ntoskrnl.lib')),
             ('WKEDUPNP', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKCMPOW', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKSTOPF', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKWWXIO', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHC', [], lib('ntoskrnl.lib', 'hal.lib')),
@@ -1897,7 +1899,7 @@ class Build:
     # VMM2_MODULES of src/mk/v95.mk and src/mk/w3x.mk.
     VMM2 = ['sched', 'obj', 'hio', 'res', 'resassign', 'mem', 'pci', 'dma', 'vdmad', 'crashdma', 'reg', 'irq', 'pnp', 'pnpid', 'seh', 'plat', 'wdm', 'section', 'imagesection', 'file',
             'cm95', 'sync', 'gate', 'ini31', 'plat31', 'tree31', 'sehx', 'approx', 'uuid', 'range', 'ansi', 'version', 'lookup',
-            'fpu', 'timeres']
+            'fpu', 'timeres', 'hang']
 
     def vmm_tools(self):
         if not self.jwlink or not os.path.isfile(self.jwlink):
@@ -2016,6 +2018,7 @@ class Build:
         res.append(self.cc('vxd_fault', 'kernel/vxd_fault.c', vmm()))
         res.append(self.cc('vxd_wklog', 'kernel/wklog.c', vmm()))
         res.append(self.cc('vxd_wklogfile', 'kernel/wklogfile.c', vmm()))
+        res.append(self.cc('vxd_wkhang', 'kernel/wkhang.c', vmm()))
         res.append(self.cc('vxd_wdxpcache', 'kernel/wdxpcache.c', vmm()))
         res.append(self.cc('vxd_wdxppool', 'kernel/wdxppool.c', vmm()))
         res.append(self.cc('vxd_usbd_legacy', 'kernel/usbd_legacy.c', vmm()))
@@ -2217,10 +2220,11 @@ class Build:
         seh = self.cc('wkw120seh', 'kernel/wkw120vxd_seh.c', flags)
         log = self.cc('wkw120log', 'kernel/wklog.c', flags)
         log_file = self.cc('wkw120logfile', 'kernel/wklogfile.c', flags)
+        hang = self.cc('wkw120hang', 'kernel/wkhang.c', flags)
         sha = self.cc('wkw120sha', 'rt/rtsha256.c', flags)
         memory = self.cc('wkw120memory', 'kernel/memory.c', flags + ['-DWK_LOCAL_MEMSET'])
         self.check_compiled()
-        for o in (names, core, plat, seh, log, log_file, events, sha, memory, cold):
+        for o in (names, core, plat, seh, log, log_file, hang, events, sha, memory, cold):
             self.res(o)
         asm_flags = list(self.thread_wait_defines)
         if self.thread_wait_trace:

@@ -345,37 +345,20 @@ which it creates and which is gone at the next start; a failed write is
 logged. That marker says that this boot's host start is over and
 published nothing; the publication guard's bootstrap (below) reads it.
 
-*NT 3.1's mutex.* On NT 3.1 only, WDMHOST binds the verified own loader's
-`ntoskrnl.exe` imports of `KeInitializeMutex`, `KeReleaseMutex` and
-`KeWaitForSingleObject`. `KeInitializeMutex` makes an initially signalled
-synchronization event in the loader's `KMUTEX` storage and records its
-address (up to four; a fifth fails the loader's initialisation, logged).
-The first wait on the level-zero mutex otherwise stops the kernel with
-`0x0d`. The Windows 2000 DDK `wdm.h` declares the `KEVENT` and `KMUTEX`
-storage, the `LONG` returns of `KeSetEvent` and `KeReleaseMutex`, and the
-`Wait` argument both accept. A kernel mutex disables normal kernel APCs
-while it is held, and the loader's held sections call out (image loads,
-registry queries, callbacks) where an APC on the same thread could reach a
-loader entry point that waits on the same lock before any owner check. The
-bound `KeWaitForSingleObject` therefore enters a critical region before it
-waits on a recorded event and leaves it when the wait does not succeed;
-the bound `KeReleaseMutex` sets the event without the `Wait` form and then
-leaves the region; any other object goes to the kernel's routine. NT 3.1
-exports no `KeEnterCriticalRegion`. The only entry the host has there is
-the identified one of `hio120.c`, which decrements the current thread's
-kernel APC disable count at an offset identified per kernel build and
-verified at the host's start (`docs/testing/wdm-120-s4.md`): an
-undocumented layout, used because no documented service of NT 3.1 gives
-normal kernel APC exclusion at `PASSIVE_LEVEL` (raising to `APC_LEVEL`
-would also forbid the registry and image calls the held sections make).
-The leave is the kernel's own `KeLeaveCriticalRegion`. The host takes the
-pair only when that check passed for the running kernel, never the
-approximate stand-in of the WDM 6.00 option; otherwise it refuses the own
-loader before binding anything or calling `DllInitialize`, with a logged
-reason, and the own route is refused. The event provides neither
-recursive acquisition nor mutex ownership and cannot return
-`STATUS_ABANDONED_WAIT_0`. The loader uses that status only to release and
-reject an abandoned acquisition.
+*NT 3.1's mutex.* The loader makes its mutex at level 0, and NT 3.1 stops
+with `0x0d` at the first wait for such a mutex. The host gives every hosted
+driver on NT 3.1 a mutex without levels (record
+[0200](0200-driver-mutexes-on-nt-31.md)), and the loader takes the same one:
+an owner, recursion and `STATUS_ABANDONED_WAIT_0` as on later systems. A
+kernel mutex also disables normal kernel APCs while it is held, and the
+loader's held sections call out (image loads, registry queries, callbacks)
+where an APC on the same thread could reach a loader entry point that waits
+on the same lock. That exclusion comes from a critical region, which is
+exact only on a kernel whose thread layout the host verified at its start
+(`docs/testing/wdm-120-s4.md`). Without it, or without the kernel's own
+`KeLeaveCriticalRegion`, the host refuses the own loader before calling
+`DllInitialize`, with a logged reason, and the own route is refused. The
+approximate stand-in of the WDM 6.00 option does not count.
 
 The loader drops `gLock` around image loads and unloads, provider object
 calls, framework and class callbacks, registry queries during binds, and

@@ -107,7 +107,13 @@ def text():
            "; record 0100, section 3): Windows NT 4.0 has no SHA-256 of its own.",
            "; Push the handle, Call (un.)KmdfSha256; the 64 upper-case hex digits are",
            "; left on the stack, \"\" when the file cannot be read (8 MiB at most).",
-           ""]
+           "; With KMDF_SHA_DLL defined, as desktop.nsi has it, RDCSHA.DLL (rt/rdcsha.c)",
+           "; takes the digest; the script's own takes seconds for each 64 KiB. The test",
+           "; programs under qa compile without the define.",
+           "",
+           "!ifdef KMDF_SHA_DLL"]
+    out += native()
+    out += ["!else", ""]
     for name in (["A", "B", "C", "D", "E", "F", "G", "H", "S0", "S1", "T1", "T2", "X", "Y",
                   "Buf", "Len", "Off", "P"] + ["H%d" % i for i in range(8)] +
                  ["W%d" % i for i in range(64)]):
@@ -204,8 +210,45 @@ def text():
             "  IntOp $0 $KmdfShT1 | $KmdfShT2",
             "  Exch $0",
             "FunctionEnd",
-            "!macroend", ""]
+            "!macroend", "!endif", ""]
     return "\r\n".join(out)
+
+
+def native():
+    """The same function through RDCSHA.DLL: loaded, asked and freed again,
+    so that $PLUGINSDIR can be removed. Anything that fails leaves ""."""
+    return ["Var KmdfShLib",
+            "Var KmdfShProc",
+            "",
+            "!macro KmdfSha256Function prefix",
+            "Function ${prefix}KmdfSha256",
+            "  Exch $0",
+            "  Push $1",
+            "  Push $2",
+            "  InitPluginsDir",
+            "  ${IfNot} ${FileExists} \"$PLUGINSDIR\\rdcsha.dll\"",
+            "    File \"/oname=$PLUGINSDIR\\rdcsha.dll\" \"${KMDF_SHA_DLL}\"",
+            "  ${EndIf}",
+            "  StrCpy $2 \"\"",
+            "  System::Call 'kernel32::LoadLibrary(t \"$PLUGINSDIR\\rdcsha.dll\") p .s'",
+            "  Pop $KmdfShLib",
+            "  ${If} $KmdfShLib P<> 0",
+            "    System::Call 'kernel32::GetProcAddress(p $KmdfShLib, m \"RdcSha256Handle\") p .s'",
+            "    Pop $KmdfShProc",
+            "    ${If} $KmdfShProc P<> 0",
+            "      System::Call '::$KmdfShProc(p r0, t .r2) i .r1'",
+            "      ${If} $1 != 1",
+            "        StrCpy $2 \"\"",
+            "      ${EndIf}",
+            "    ${EndIf}",
+            "    System::Call 'kernel32::FreeLibrary(p $KmdfShLib)'",
+            "  ${EndIf}",
+            "  StrCpy $0 $2",
+            "  Pop $2",
+            "  Pop $1",
+            "  Exch $0",
+            "FunctionEnd",
+            "!macroend"]
 
 
 def main(argv):

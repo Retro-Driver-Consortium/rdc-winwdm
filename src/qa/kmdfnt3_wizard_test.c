@@ -183,9 +183,12 @@ static int trustWarning(void *context, const char *value)
     return WK_KMDF_OK;
 }
 
+static char digestLine[200];
+
 static void logLine(void *context, const char *step, const char *detail, long status)
 {
-    (void)context; (void)step; (void)detail; (void)status;
+    (void)context; (void)status;
+    if (strstr(step, "digest")) sprintf(digestLine, "%.150s", detail);
 }
 
 static const char *report(void *context)
@@ -331,7 +334,15 @@ static void digests(void)
             if (pass) world.Receipt = WK_KMDF_RECEIPT_INSTALLED, world.Installed = 1, world.Build = newBuild;
             ask(!pass, pass, 0);
             (which ? stagedMetadata : stagedHelper)[7] ^= 1;
+            digestLine[0] = 0;
             CHECK(go() == WK_KMDF_FAILED);
+            /* The log keeps both digests as read, the helper's first. */
+            {
+                char want[3];
+                sprintf(want, "%02x", (which ? stagedMetadata : stagedHelper)[7]);
+                CHECK(strlen(digestLine) == 129 && digestLine[64] == ' ' &&
+                      !strncmp(digestLine + which * 65 + 14, want, 2));
+            }
             CHECK(!runs[WK_KMDF_RUN_TRUST] && !runs[WK_KMDF_RUN_STATUS] && !runs[WK_KMDF_RUN_INSTALL] &&
                   !runs[WK_KMDF_RUN_REMOVE] && unstaged == 1);
             CHECK(world.Receipt == (pass ? WK_KMDF_RECEIPT_INSTALLED : WK_KMDF_RECEIPT_NONE));

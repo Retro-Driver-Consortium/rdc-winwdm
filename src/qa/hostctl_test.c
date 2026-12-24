@@ -1139,7 +1139,7 @@ static void source(const char *path)
         CHECK(mutex && !strstr(mutex + 30, "WdmKitDrivers32Midi") && !strstr(text, "WdmKitWaveDll"));
         CHECK(entries && wave && midi && entries < wave && wave < midi);
         if (entries && wave && midi) {
-            const char *look = strstr(entries, "GetPrivateProfileString(\"Drivers32\", keys[i]");
+            const char *look = strstr(entries, "midiProfileRead(NULL, keys[i], value");
             const char *place = strstr(entries, "placeWaveDll(from, to)");
             const char *write = strstr(entries, "WritePrivateProfileString(\"Drivers32\", keys[i], \"wdmwave.dll\"");
             const char *mixer = strstr(entries, "return mixerDriver(0);"), *change = strstr(midi, "static int winmmChange(");
@@ -1162,7 +1162,7 @@ static void source(const char *path)
             /* A user's command makes the entry a user's; Setup's does not. */
             taken = strstr(wave, "stricmp(detail, \"/setup\")");
             CHECK(taken && taken < strstr(wave, "winmmClaim(") && strstr(wave, "winmmClaim(") < midi);
-            CHECK(strstr(midi, "if (result == HC_MIDI_OK) winmmClaim(HC_WINMM_MIDI);"));
+            CHECK(strstr(midi, "if (result == HC_MIDI_OK && !winmmClaim(HC_WINMM_MIDI)) result = HC_MIDI_FAILED;"));
         }
     }
     {
@@ -3191,7 +3191,7 @@ static void audioCommand(void)
 }
 
 /* HcSwapFile over three names on a disk: 0 absent, 1 the old bytes, 2 the
- * new, 3 part of the new. to may be mapped, and a run may be cut. */
+ * new, 3 part of the new, 4 another program's. to may be mapped, and a run may be cut. */
 typedef struct { int File[3], Mapped, CutAt, Step, Later; const char *Fail; } SwapDisk;
 static const char *const swapNames[] = { "to", "stage", "old" };
 static int swapIndex(const char *name) { int i; for (i = 0; i < 3 && strcmp(name, swapNames[i]); ++i) ; return i; }
@@ -3239,36 +3239,44 @@ static int swapRemoveT(void *c, const char *p)
     return 1;
 }
 static int swapLaterT(void *c, const char *p) { SwapDisk *d = c; CHECK(swapIndex(p) == 2); if (swapStep(d, "later")) ++d->Later; return 1; }
+static int swapSpareT(void *c, const char *to, char *old) { SwapDisk *d = c; CHECK(!swapIndex(to) && d->File[0]); strcpy(old, "old"); return 1; }
 static void swapFile(void)
 {
     static const char *const fails[] = { "copy", "aside", "in" };
-    int mapped, old, cut;
+    int mapped, taken, cut;
+    char old[8];
     unsigned i;
     for (mapped = 0; mapped < 2; ++mapped)
-        for (old = 0; old < 2; ++old)
+        for (taken = 0; taken < 2; ++taken) /* 1: another program's file comes under the name */
             for (cut = 0; cut < 12; ++cut) {
                 SwapDisk d;
-                HcSwap f = {&d, swapSameT, swapCopyT, swapReplaceT, swapMoveT, swapExistsT, swapRemoveT, swapLaterT};
+                HcSwap f = {&d, swapSameT, swapCopyT, swapReplaceT, swapMoveT, swapExistsT, swapRemoveT, swapLaterT, swapSpareT};
                 int result;
                 memset(&d, 0, sizeof(d));
                 d.File[0] = 1;
-                d.File[2] = old;
+                d.File[2] = taken ? 4 : 0;
                 d.Mapped = mapped;
                 d.CutAt = cut;
-                result = HcSwapFile(&f, "from", "to", "stage", "old");
+                result = HcSwapFile(&f, "from", "to", "stage", old);
                 CHECK(d.File[0] != 3);
                 CHECK(d.File[0] || (cut && d.File[2] == 1 && d.File[1] == 2));
+                if (taken) CHECK(d.File[2] == 4);
+                if (taken && mapped) {
+                    if (!cut) CHECK(d.File[0] == 1 && result == HC_SWAP_FAILED && !d.Later && !d.File[1]);
+                    continue;
+                }
                 if (!cut) CHECK(d.File[0] == 2 && result == (mapped ? HC_SWAP_ASIDE : HC_SWAP_DONE) && d.Later == mapped);
                 d.CutAt = 0;
-                CHECK(HcSwapFile(&f, "from", "to", "stage", "old") > 0 && d.File[0] == 2);
+                if (d.File[2] == 1) d.File[2] = 0;      /* the next run takes a free name */
+                CHECK(HcSwapFile(&f, "from", "to", "stage", old) > 0 && d.File[0] == 2);
             }
     for (i = 0; i < 3; ++i) {
         SwapDisk d;
-        HcSwap f = {&d, swapSameT, swapCopyT, swapReplaceT, swapMoveT, swapExistsT, swapRemoveT, swapLaterT};
+        HcSwap f = {&d, swapSameT, swapCopyT, swapReplaceT, swapMoveT, swapExistsT, swapRemoveT, swapLaterT, swapSpareT};
         memset(&d, 0, sizeof(d));
         d.File[0] = d.Mapped = 1;
         d.Fail = fails[i];
-        CHECK(HcSwapFile(&f, "from", "to", "stage", "old") == HC_SWAP_FAILED && d.File[0] == 1 && !d.File[1]);
+        CHECK(HcSwapFile(&f, "from", "to", "stage", old) == HC_SWAP_FAILED && d.File[0] == 1 && !d.File[1]);
     }
 }
 

@@ -919,9 +919,12 @@ Function Winmm95Enable
   StrCmp $4 3 winmm95_asked_failed
   winmm95_on:
 !ifdef L95
+  ; A driver that stays on has its replacement queued; the kit's copy alone.
+  StrCmp $Winmm95Stays 1 winmm95_laying
   Call Winmm95Refresh
   IfErrors winmm95_copy_held
   ; A repair may find the kit's own copy gone or cut too.
+  winmm95_laying:
   SetOutPath "$INSTDIR\AUDIO"
   SetOverwrite try
   ClearErrors
@@ -929,6 +932,9 @@ Function Winmm95Enable
   SetOverwrite on
   IfErrors winmm95_copy_held
   SetOutPath "$INSTDIR"
+  StrCmp $Winmm95Stays 1 0 winmm95_turn_on
+  Return
+  winmm95_turn_on:
 !endif
   Call Winmm95TurnOn
   IfErrors winmm95_enable_failed
@@ -1610,6 +1616,16 @@ Section "-WINWDM base"
     Push "Setup: upgrading RDC WinWDM $UpgradeFrom to ${KIT_VERSION}."
     Call AppendSetupLog
   ${EndIf}
+!ifdef LNT4
+  ; Before the first write, also in a repair.
+  ${If} ${IsWinNT4}
+    ${If} $Maintenance == 1
+    ${OrIf} $RepairInstall != ""
+      Call CheckSystemNames
+      IfErrors maintenance_failed
+    ${EndIf}
+  ${EndIf}
+!endif
 !ifdef KMDF_OWN_9X
   ; An earlier kit's Microsoft KMDF pair: the last stop before the first
   ; write (record 0180, section 3.3).
@@ -1647,6 +1663,11 @@ Section "-WINWDM base"
     StrCpy $Winmm95WasOn 0
     ${If} $UpgradeFrom != ""
       StrCpy $BaseOperation "retire the WinMM presentation"
+      InitPluginsDir
+      ; The flag may still be set by an earlier step that went on.
+      ClearErrors
+      File "/oname=$PLUGINSDIR\WDMWAV16.DRV" "../build/WIN95/WDMWAV16.DRV"
+      IfErrors maintenance_failed
       Call Winmm95Withdraw
       IfErrors maintenance_failed
     ${EndIf}
@@ -1654,11 +1675,18 @@ Section "-WINWDM base"
     ${OrIf} $KeptBaseRegistration == 1
       Call Upgrade95Vxd
       ${If} ${Errors}
-        ; Not switched: the earlier driver goes on with the earlier VxD.
+        ; Not switched: the earlier driver goes on with the earlier VxD, so
+        ; nothing is to replace it at the next start.
         ReadRegStr $0 HKLM "${VXD}" "StaticVxD"
         ${If} $Winmm95WasOn == 1
         ${AndIf} $0 == $Upgrade95Active
           WriteRegDWORD HKLM "${WINMM95}" "Enabled" 1
+        ${EndIf}
+        ; Only where the registration still names the earlier VxD: a failed
+        ; flush can leave this kit's named, and then its driver comes too.
+        ${If} $Winmm95Stays == 1
+        ${AndIf} $0 == $Upgrade95Active
+          Call Winmm95Unqueue
         ${EndIf}
         Goto maintenance_failed
       ${EndIf}
@@ -1941,21 +1969,23 @@ Section "-WINWDM base"
     ; uninstall. HostMade is restricted to this run. A prior ownership mark is
     ; reusable only when CheckInstallDestination verified the service path.
     StrCpy $HostMade "0"
+!ifdef LNT4
     ${If} $RecoveredHost == "1"
       ${IfNot} ${FileExists} "$SYSDIR\drivers\WDMHOST.SYS"
-        StrCpy $RecoveredHostCopy 1
         ; Staged and moved: part of a file here would stop the next repair.
+        !insertmacro SystemPaths WDMHOST RDCWDMH
         StrCpy $UpgradeWitness "$INSTDIR\HOST\WDMHOST.SYS"
-        StrCpy $UpgradeLive "$SYSDIR\drivers\WDMHOST.SYS"
-        StrCpy $UpgradeStage "$SYSDIR\drivers\RDCWDMH.N16"
-        StrCpy $UpgradeHeld "$SYSDIR\drivers\RDCWDMH.O15"
         ClearErrors
-        Call UpgradeKitFile
+        Call UpgradeSystemFile
+        ; A failure takes back only a file that this run made, not one that
+        ; comes from a stage that was there. (The error flag stays.)
+        StrCpy $RecoveredHostCopy $SystemMade
         IfErrors rollback
         StrCpy $BaseOperation "flush volume $SYSDIR"
         !insertmacro FlushSetupVolume "$SYSDIR" flush_rollback
       ${EndIf}
     ${EndIf}
+!endif
     StrCmp $RecoveredHost "1" +2
     DeleteRegValue HKLM "${ARP}" "HostService"
     ClearErrors
@@ -2959,6 +2989,8 @@ SectionEnd
   !define KMDF95_LIBRARY "${KMDF_X86_PAIR_LIBRARY}"
 !endif
 !endif
+; Setup and its uninstaller take each SHA-256 through this DLL (rt/rdcsha.c).
+!define KMDF_SHA_DLL "../build/RDCSHA.DLL"
 !include "setup_sha256.nsh"
 !ifdef L95
   !insertmacro Upgrade95Function "../build/W100.386" "../build/W105.386" "../build/W110.386" "../build/W120.386"
@@ -3023,20 +3055,56 @@ FunctionEnd
 !ifdef LNT4
 !insertmacro RefreshBaseDriverFunction "../build/NT3/W100.SYS" "../build/NT3/W105.SYS" "../build/NT3/W110.SYS" "../build/NT3/W120.SYS"
 !endif
+!ifdef LNT4
+; $SystemOwned for WDMHOST.SYS. Setup's mark holds only while the service still
+; names that file. A file that is gone while the service names it is the kit's
+; to put back, also when HOSTCTL made the service. Uses $0.
+Function SystemHostOwned
+  ReadRegStr $SystemOwned HKLM "${ARP}" "HostService"
+  Call HostServiceImage
+  ${If} $0 != "${HOST_IMAGE}"
+    StrCpy $SystemOwned ""
+  ${ElseIfNot} ${FileExists} "${UPGRADE_SYSTEM}\drivers\WDMHOST.SYS"
+    StrCpy $SystemOwned 1
+  ${EndIf}
+FunctionEnd
+
+Function CheckSystemNames
+  ; An upgrade and maintenance refresh the drivers (RefreshKitDrivers). The
+  ; repair of a cut installation does not: it only puts back a WDMHOST.SYS that
+  ; is missing, by the staged name alone.
+  StrCpy $SystemRefresh 1
+  ${If} $Maintenance != 1
+  ${AndIf} $UpgradeFrom == ""
+    StrCpy $SystemRefresh 0
+  ${EndIf}
+  Call SystemHostOwned
+  ${If} $RepairInstall != ""
+  ${AndIf} $RecoveredHost == "1"
+  ${AndIfNot} ${FileExists} "${UPGRADE_SYSTEM}\drivers\WDMHOST.SYS"
+    StrCpy $SystemOwned 1
+  ${ElseIf} $SystemRefresh == 0
+    Goto checked
+  ${EndIf}
+  !insertmacro CheckSystemNames "../build/WDMHOST.SYS" WDMHOST RDCWDMH taken failed
+  StrCmp $SystemRefresh 1 0 checked
+  StrCpy $SystemOwned ""
+  !insertmacro CheckSystemNames "../build/STREAM.SYS" STREAM RDCSTRM taken failed
+  checked:
+  ClearErrors
+  Return
+  taken:
+    Push "Setup: $R8 is another program's file, or cannot be read."
+    Call AppendSetupLog
+  failed:
+    SetErrors
+FunctionEnd
+!endif
 Function RefreshKitDrivers
 !ifdef LNT4
   ${If} ${IsWinNT4}
-    ; Setup's mark holds only while the service still names that file. A file
-    ; that is gone while the service names it is the kit's to put back, also
-    ; when HOSTCTL made the service.
-    ReadRegStr $5 HKLM "${ARP}" "HostService"
-    Call HostServiceImage
-    ${If} $0 != "${HOST_IMAGE}"
-      StrCpy $5 ""
-    ${ElseIfNot} ${FileExists} "${UPGRADE_SYSTEM}\drivers\WDMHOST.SYS"
-      StrCpy $5 1
-    ${EndIf}
-    !insertmacro RefreshSystemDriver "../build/WDMHOST.SYS" WDMHOST RDCWDMH $5 drivers_failed
+    Call SystemHostOwned
+    !insertmacro RefreshSystemDriver "../build/WDMHOST.SYS" WDMHOST RDCWDMH $SystemOwned drivers_failed
     !insertmacro RefreshSystemDriver "../build/STREAM.SYS" STREAM RDCSTRM "" drivers_failed
     !insertmacro RefreshDriver "../build/WDMHOST.SYS" "$INSTDIR\HOST" WDMHOST SYS drivers_failed
     !insertmacro RefreshDriver "../build/STREAM.SYS" "$INSTDIR\HOST" STREAM SYS drivers_failed
@@ -5164,6 +5232,16 @@ Section "Uninstall"
     ReadRegStr $9 HKLM "${ARP}" "HostService"
     IfErrors host_removed
     StrCmp $9 "1" 0 host_removed
+    ; A host with drivers registered in it stays: deleting its service would
+    ; delete their keys. Another program or the user put them there.
+    ClearErrors
+    EnumRegKey $9 HKLM "SYSTEM\CurrentControlSet\Services\WDMHOST\Drivers" 0
+    StrCmp $9 "" host_unused
+      Push "The driver host was not removed, because drivers are registered in it."
+      Call un.AppendSetupLog
+      MessageBox MB_OK|MB_ICONEXCLAMATION "The driver host was not removed, because drivers are registered in it." /SD IDOK
+      Goto host_removed
+    host_unused:
     ; HOSTCTL takes the mutex for itself.
     System::Call 'kernel32::ReleaseMutex(i $HostStartMutex)'
     ClearErrors
@@ -5305,6 +5383,7 @@ Section "Uninstall"
   !insertmacro RemoveUpgradePair "" "$INSTDIR\AUDIO\WDMWAV16"
   RMDir "$INSTDIR\AUDIO"
   Delete /REBOOTOK "$INSTDIR\NTSVC.EXE"
+  !insertmacro RemoveHostStages "/REBOOTOK"
   Delete /REBOOTOK "$INSTDIR\HOST\WDMHOST.SYS"
   Delete /REBOOTOK "$INSTDIR\HOST\HOSTCTL.EXE"
   Delete /REBOOTOK "$INSTDIR\HOSTCTL.EXE"
@@ -5312,7 +5391,6 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\HOST\WAVETEST.EXE"
   Delete /REBOOTOK "$INSTDIR\HOST\STREAM.SYS"
   !insertmacro RemoveUpgradePair "/REBOOTOK" "$INSTDIR\HOST\HOSTCTL"
-  !insertmacro RemoveHostStages "/REBOOTOK"
   !insertmacro RemoveUpgradePair "/REBOOTOK" "$INSTDIR\HOST\WDMWAVE"
   RMDir /REBOOTOK "$INSTDIR\HOST"
   Call un.SettleSystemHive

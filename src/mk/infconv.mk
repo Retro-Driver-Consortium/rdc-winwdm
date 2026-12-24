@@ -52,10 +52,13 @@ INFCONV_OBJS = build/infconv_core.obj build/infconv_win.obj
 build/infconv_win.obj: qa/infconv/infconv_win.c qa/infconv/infconv_win.h $(INFCONV_HEADER) rt/wkrt.h | build
 	$(W32CC) $(RT_WARN) -fo=$@ $<
 
-build/infconv.obj: qa/infconv/infconv.c qa/infconv/infconv_win.h $(INFCONV_HEADER) rt/wkrt.h $(INFCONV_VERSION_INPUTS) | build
+build/infconv.obj: qa/infconv/infconv.c include/wkdrvset.h qa/infconv/infconv_win.h $(INFCONV_HEADER) gui/drvtext.h rt/wkrt.h $(INFCONV_VERSION_INPUTS) | build
 	$(W32CC) $(RT_WARN) $(INFCONV_VERSION_FLAG) -fo=$@ $<
 
-build/infconvc.obj: qa/infconv/infconvc.c qa/infconv/infconv_win.h $(INFCONV_HEADER) rt/wkrt.h | build
+build/infconvc.obj: qa/infconv/infconvc.c include/wkdrvset.h qa/infconv/infconv_win.h $(INFCONV_HEADER) gui/drvlogic.h gui/drvtext.h gui/hosted.h rt/wkrt.h | build
+	$(W32CC) $(RT_WARN) -fo=$@ $<
+
+build/drvlogic.obj: gui/drvlogic.c include/wkdrvset.h gui/drvlogic.h gui/drvtext.h gui/hosted.h rt/wkrt.h | build
 	$(W32CC) $(RT_WARN) -fo=$@ $<
 
 build/INFCONV.EXE: build/infconv.obj $(INFCONV_OBJS) $(RT32) $(RT_GUI32) qa/infconv/infconv.rc qa/infconv/infconv.manifest resources/infconv.ico
@@ -65,8 +68,8 @@ build/INFCONV.EXE: build/infconv.obj $(INFCONV_OBJS) $(RT32) $(RT_GUI32) qa/infc
 	$(PE_NORMALISE) build/INFCONV.tmp
 	mv build/INFCONV.tmp $@
 
-build/INFCONVC.EXE: build/infconvc.obj $(INFCONV_OBJS) $(RT32) $(RT_CON32)
-	$(W32_CON) name $@ option map=build/INFCONVC.map file build/infconvc.obj,build/infconv_core.obj,build/infconv_win.obj library $(RT32)
+build/INFCONVC.EXE: build/infconvc.obj $(INFCONV_OBJS) build/drvlogic.obj $(RT32) $(RT_CON32)
+	$(W32_CON) name $@ option map=build/INFCONVC.map file build/infconvc.obj,build/infconv_core.obj,build/infconv_win.obj,build/drvlogic.obj library $(RT32)
 	$(PE_NORMALISE) $@
 
 build/infread.obj: qa/infread.c rt/wkrt.h | build

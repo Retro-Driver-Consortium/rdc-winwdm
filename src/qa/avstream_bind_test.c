@@ -525,7 +525,11 @@ static unsigned newThreads;
 static BOOLEAN runReadAction;
 static NTSTATUS newThreadStatus;
 
-static ULONG stackLeft(void) { return stackBytesLeft; }
+#define WH_STACK_MARGIN 0x1800
+#define WhFlushKey ZwFlushKey
+#define WhCreateKey ZwCreateKey
+#define WhSetValueKey ZwSetValueKey
+static ULONG WhStackLeft(void) { return stackBytesLeft; }
 
 static NTSTATUS WhRunOnNewThread(NTSTATUS (*action)(PVOID), PVOID context)
 {
@@ -1913,7 +1917,7 @@ static void checkReadStack(void)
 
     RtlInitUnicodeString(&path, name);
     files = readFiles;
-    stackBytesLeft = WH_READ_STACK_MARGIN;
+    stackBytesLeft = WH_STACK_MARGIN;
     assert(WhReadFile(&path, &data, &size, &absent) == STATUS_SUCCESS);
     assert(reads == before + 1 && !newThreads && !absent && size == sizeof(image) && data);
     free(data);

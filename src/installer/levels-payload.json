@@ -12,6 +12,7 @@
   "../build/NT3/W105.SYS": {"levels": ["NT4"]},
   "../build/NT3/W110.SYS": {"levels": ["NT4"]},
   "../build/NT3/W120.SYS": {"levels": ["NT4"]},
+  "../build/RDCSHA.DLL": {"levels": ["95", "98ME", "NT4", "NT5X86", "NT5X64"]},
   "../build/RDCCNG.ID": {"levels": ["95", "NT4"], "comment": "The same identity also ships loose in nt3-4 for Program Manager Setup."},
   "../build/RDCCNG.SYS": {"levels": ["95", "NT4"], "comment": "The same image also ships loose in nt3-4 for Program Manager Setup."},
   "../build/STREAM.SYS": {"levels": ["95", "NT4"]},

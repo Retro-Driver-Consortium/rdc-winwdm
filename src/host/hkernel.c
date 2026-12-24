@@ -101,6 +101,125 @@ void WhWcsAppendDec(PWCHAR to, ULONG value, SIZE_T capacity)
 
 /* --------------------------------------------------------------- registry */
 
+typedef struct {
+    NTSTATUS (*Action)(PVOID);
+    PVOID Context;
+    NTSTATUS Code;
+    BOOLEAN Raised;
+} WH_RELAY;
+
+static NTSTATUS relayOnThread(PVOID context)
+{
+    WH_RELAY *relay = context;
+    NTSTATUS status;
+    __try {
+        status = relay->Action(relay->Context);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        relay->Code = GetExceptionCode();
+        relay->Raised = TRUE;
+        status = STATUS_UNSUCCESSFUL;
+    }
+    return status;
+}
+
+/* The action on a new thread; what it raises, on a caller's bad pointer, is
+ * raised again here with its status, for the caller's handler. */
+static NTSTATUS runRelayed(NTSTATUS (*action)(PVOID), PVOID context)
+{
+    WH_RELAY relay;
+    NTSTATUS status;
+    relay.Action = action;
+    relay.Context = context;
+    relay.Code = STATUS_SUCCESS;
+    relay.Raised = FALSE;
+    status = WhRunOnNewThread(relayOnThread, &relay);
+    if (relay.Raised) ExRaiseStatus(relay.Code);
+    return status;
+}
+
+/* The action here when the margin is left of this stack, else on a new
+ * thread; where none can be made it is not run, and that is the answer. */
+NTSTATUS WhRunWithStack(NTSTATUS (*action)(PVOID), PVOID context, ULONG margin)
+{
+    if (!WhReadOnNewThread(WhStackLeft(), margin)) return action(context);
+    return runRelayed(action, context);
+}
+
+/* A write that makes a hive grow goes on into the file system, which can
+ * need more than half of an NT 3.x kernel stack (8 KB). With less than the
+ * margin left it runs on a new thread (design record 0204). Only for a
+ * System process caller: the handles are its process's. */
+BOOLEAN WhKeyWriteNeedsThread(void)
+{
+    static volatile LONG logged;
+    ULONG left = WhStackLeft();
+    if (!WhReadOnNewThread(left, WH_STACK_MARGIN) || IoGetCurrentProcess() != PsInitialSystemProcess) return FALSE;
+    if (!logged && WhInterlockedAdd(&logged, 1) == 1)
+        WhLog("host: registry writes on a new thread (%u bytes of stack left here)\n", left);
+    return TRUE;
+}
+
+typedef struct {
+    HANDLE Key;                     /* NULL: a key is made */
+    PUNICODE_STRING Name;           /* the value's, or the new key's class */
+    ULONG Title, Type, Bytes;
+    PVOID Data;                     /* NULL with no Name: the key is flushed */
+    PHANDLE Result;
+    ACCESS_MASK Access;
+    POBJECT_ATTRIBUTES Attributes;
+    PULONG Disposition;
+} WH_KEY_WRITE;
+
+static NTSTATUS keyWriteOnThread(PVOID context)
+{
+    WH_KEY_WRITE *r = context;
+    if (!r->Key) return ZwCreateKey(r->Result, r->Access, r->Attributes, r->Title, r->Name, r->Type, r->Disposition);
+    if (r->Name) return ZwSetValueKey(r->Key, r->Name, r->Title, r->Type, r->Data, r->Bytes);
+    return ZwFlushKey(r->Key);
+}
+
+NTSTATUS NTAPI WhSetValueKey(HANDLE key, PUNICODE_STRING name, ULONG title, ULONG type, PVOID data, ULONG bytes)
+{
+    WH_KEY_WRITE r;
+    if (!key || !name || !WhKeyWriteNeedsThread()) return ZwSetValueKey(key, name, title, type, data, bytes);
+    WhZero(&r, sizeof(r));
+    r.Key = key;
+    r.Name = name;
+    r.Title = title;
+    r.Type = type;
+    r.Data = data;
+    r.Bytes = bytes;
+    return runRelayed(keyWriteOnThread, &r);
+}
+
+/* The new key's owner and default protection are then the System process's:
+ * for the host's own keys, or a caller that has seen that it does not
+ * impersonate (hreg.c). */
+NTSTATUS NTAPI WhCreateKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes, ULONG title,
+                           PUNICODE_STRING className, ULONG options, PULONG disposition)
+{
+    WH_KEY_WRITE r;
+    if (!WhKeyWriteNeedsThread()) return ZwCreateKey(result, access, attributes, title, className, options, disposition);
+    WhZero(&r, sizeof(r));
+    r.Result = result;
+    r.Access = access;
+    r.Attributes = attributes;
+    r.Title = title;
+    r.Name = className;
+    r.Type = options;
+    r.Disposition = disposition;
+    return runRelayed(keyWriteOnThread, &r);
+}
+
+NTSTATUS WhFlushKey(HANDLE key)
+{
+    WH_KEY_WRITE r;
+    if (!key || !WhKeyWriteNeedsThread()) return ZwFlushKey(key);
+    WhZero(&r, sizeof(r));
+    r.Key = key;
+    return runRelayed(keyWriteOnThread, &r);
+}
+
 NTSTATUS WhOpenKeyAccess(PHANDLE key, HANDLE root, PCWSTR path, BOOLEAN create, ACCESS_MASK access)
 {
     UNICODE_STRING name;
@@ -109,7 +228,7 @@ NTSTATUS WhOpenKeyAccess(PHANDLE key, HANDLE root, PCWSTR path, BOOLEAN create, 
     RtlInitUnicodeString(&name, path);
     InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, root, NULL);
     if (create)
-        return ZwCreateKey(key, access, &attributes, 0, NULL, REG_OPTION_NON_VOLATILE, &disposition);
+        return WhCreateKey(key, access, &attributes, 0, NULL, REG_OPTION_NON_VOLATILE, &disposition);
     return ZwOpenKey(key, access, &attributes);
 }
 
@@ -129,7 +248,7 @@ NTSTATUS WhSetValue(HANDLE key, PCWSTR name, ULONG type, const VOID *data, ULONG
 {
     UNICODE_STRING value;
     RtlInitUnicodeString(&value, name);
-    return ZwSetValueKey(key, &value, 0, type, (PVOID)data, bytes);
+    return WhSetValueKey(key, &value, 0, type, (PVOID)data, bytes);
 }
 
 NTSTATUS WhQueryValue(HANDLE key, PCWSTR name, PULONG type, PVOID data, PULONG bytes)

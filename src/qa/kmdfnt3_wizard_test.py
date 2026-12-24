@@ -114,13 +114,26 @@ UNINSTALL_EARLY = ("    /* Before the kit is removed: a WDMHOST made by HOSTCTL 
                    "     * drivers, and its start goes back to what it was before this kit set\n"
                    "     * it. A kit whose HOSTCTL is gone can still be removed; the start then\n"
                    "     * stays as it is. */\n"
-                   "    if (!cngAbsent(to)) {\n        i=hostTool(dir,\"early restore\");\n        settleSystemHive();\n"
+                   "    if (own || !cngAbsent(to)) {\n        i=hostTool(dir,\"early restore\");\n        settleSystemHive();\n"
                    "        if (i!=0 && i!=3) return error(w,\"Could not put back how the driver host starts. "
                    "Run Uninstall again to retry.\");\n"
                    "        /* The sound driver entries that HOSTCTL made by itself. */\n"
                    "        i=hostTool(dir,\"winmm remove\");\n        settleSystemHive();\n"
                    "        if (i!=0) return error(w,\"Could not put back the sound driver entries. "
-                   "Run Uninstall again to retry.\");\n    }\n")
+                   "Run Uninstall again to retry.\");\n"
+                   "        /* As Explorer Setup's uninstaller removes a host of its own. */\n"
+                   "        if (own) {\n"
+                   "            static const char *const steps[]={\"midi remove\",\"wave remove\",\"host unregister\"};\n"
+                   "            unsigned step;\n"
+                   "            for (step=0;step<sizeof(steps)/sizeof(*steps);++step) {\n"
+                   "                i=hostTool(dir,steps[step]);\n"
+                   "                settleSystemHive();\n"
+                   "                if (i!=0) return error(w,\"Uninstall could not remove the driver host. Run Uninstall again to retry.\");\n"
+                   "            }\n"
+                   "            if (!setHostOwned(FALSE))\n"
+                   "                return error(w,\"Uninstall could not remove the driver host. Run Uninstall again to retry.\");\n"
+                   "        }\n"
+                   "    }\n")
 UNINSTALL_DRIVER = ("    if (!driverChange(driver,FALSE)) return error(w,\"Could not unregister the driver. "
                     "Close RDC WinWDM Info and retry.\");\n")
 KMDF_APPLY = "    result=WkKmdfApply(w,choice,upgrade,silentInstall,&restart);\n"
@@ -168,6 +181,46 @@ INSTALL_ALTERATIONS = (
     ("NT 3.x KMDF step after the volume flush", "maint",
      "    if (!flushPath(versionPath,FALSE)) return FALSE;\n    if (dir[1]!=':')",
      "    (void)versionPath;\n    if (dir[1]!=':')"),
+)
+
+HOST_OTHERS = "other programs' files in the HOST folder"
+INSTALL_ALTERATIONS += (
+    (HOST_OTHERS, "maint", "        if (!cngAbsent(path) && readHostReceipt(target,next,id)!=1) return FALSE;", "        if (!cngAbsent(path) && readHostReceipt(target,next,id)<0) return FALSE;"),
+    (HOST_OTHERS, "maint", "    return cngAbsent(path) || (hostIdentity(path,id) && hostRecorded(target,id)==1);",
+     "    return cngAbsent(path) || readHostReceipt(target,TRUE,id)>0;"),
+    (HOST_OTHERS, "maint", "        case 1: if (remove(path)) return FALSE; break;\n        case 0: *left=TRUE; break;",
+     "        case 1: case 0: if (remove(path)) return FALSE; break;"),
+    (HOST_OTHERS, "maint", "            switch (hostRecorded(target,id)) {", "            switch (next ? hostRecorded(target,id) : 1) {"),
+    ("a file of the HOST folder fails or is cut", "maint", "placeHostSide(stage,NULL,wanted,next)", "writeHostReceipt(next,wanted)"),
+    ("a file of the HOST folder fails or is cut", "maint", "    wsprintf(stage,\"%s\\\\HOSTCTL.N16\",dir);", "    (void)dir;\n    wsprintf(stage,\"%s2\",staged);"),
+)
+
+SYSTEM_OTHERS = "other programs' files under Setup's names in DRIVERS"
+SYSTEM_FAULTS = "a file for the system's folder fails or is cut"
+INSTALL_ALTERATIONS += (
+    # Any file under one of the three names taken for the kit's.
+    (SYSTEM_OTHERS, "maint", "    if (cngIdentity(f,id) && systemFileKnown(file,id))\n", "    if (cngIdentity(f,id) && (systemFileKnown(file,id) || *id))\n"),
+    # The names not looked at before the first change.
+    (SYSTEM_OTHERS, "maint", "                } else if (!systemNameUsable(target,i)) return FALSE;", "                }"),
+    (SYSTEM_OTHERS, "maint", " || !systemNameUsable(side,0) ||", " ||"),
+    # Another's file in the way of a driver that is current.
+    (SYSTEM_OTHERS, "maint", "    if (sameImage(target,source)) return systemCopy(stage,file,TRUE)!=COPY_HELD;", "    if (sameImage(target,source)) return removeStage(stage);"),
+    (SYSTEM_OTHERS, "maint", "(same ? systemCopy(stage,0,TRUE)!=COPY_HELD :", "(same ? removeStage(stage) :"),
+    # A part of a file as proof that the driver was lost.
+    (SYSTEM_OTHERS, "maint", "    if (systemCopy(path,file,FALSE)==COPY_OURS) return TRUE;", "    if (!cngAbsent(path)) return TRUE;"),
+    # Uninstall by name, without the release of 1.7, and without this kit's receipts.
+    (SYSTEM_OTHERS, "maint", "systemCopy(stage,i,TRUE)==COPY_HELD) return FALSE;", "!removeStage(stage)) return FALSE;"),
+    (SYSTEM_OTHERS, "maint", "           !strcmp(id,systemFiles[file].released[1]);", "           0;"),
+    (SYSTEM_OTHERS, "maint", "        if (readHostReceipt(to,FALSE,systemBundled[i])!=1) systemBundled[i][0]=0;", "        systemBundled[i][0]=0;"),
+    (SYSTEM_OTHERS, "maint", "    removeHostSide();\n    return TRUE;", "    if (0) removeHostSide();\n    return TRUE;"),
+    # Made under its name in the system's folder.
+    (SYSTEM_FAULTS, "maint", "!placeHostSide(made,source,systemBundled[file],stage)", "!copy(source,stage)"),
+    (SYSTEM_FAULTS, "maint", "!placeHostSide(made,source,systemBundled[0],side)", "!copy(source,side)"),
+    # The kit folder's way, which writes under the stage's name and deletes it on a failure.
+    (SYSTEM_FAULTS, "maint", "    if (!flushPath(stage,FALSE) || !sameImage(stage,source) || !moveStage(stage,target)) {\n        WK_TRACE(\"upgrade replacement failed\",target,GetLastError());\n        return FALSE;",
+     "    if (!refreshStagedFile(source,target,stage,changed)) {\n        return FALSE;"),
+    # The stage of a lost driver deleted before the driver is back.
+    (SYSTEM_FAULTS, "maint", "    if (cngAbsent(target) && systemCopy(stage,file,FALSE)==COPY_OURS) {", "    if (0) {"),
 )
 
 INSTALL_ALTERATIONS += tuple(

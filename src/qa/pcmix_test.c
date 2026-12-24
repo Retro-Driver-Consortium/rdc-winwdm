@@ -335,6 +335,7 @@ typedef struct {
 #include "pcmix_types.h"
 
 #define RING 7056                      /* 40 ms of 44,100 Hz stereo: no whole number of 480-frame packets */
+#define LONGRING (4 * RING)            /* over eight frames of 10 ms */
 #define HEARD (4u << 20)
 typedef struct { PVOID Tag; PUCHAR Data; ULONG Bytes; BOOLEAN Kept; } GIVEN;
 struct MODEL {
@@ -342,7 +343,7 @@ struct MODEL {
     struct DMA Dma;
     PC_PIN *Pin;
     KSSTATE State;
-    UCHAR Ring[RING];
+    UCHAR Ring[LONGRING];
     ULONG Position, Carry;             /* WaveCyclic: in the ring; WavePci: bytes played since the STOP */
     ULONG Rate, Align;
     GIVEN Given[64];
@@ -616,7 +617,8 @@ static struct {
 } model;
 static MODEL *live[4];
 
-static ULONG dmaSize(struct DMA *d) { (void)d; return RING; }
+static ULONG ring = RING;            /* a model cyclic buffer's size, LONGRING at most */
+static ULONG dmaSize(struct DMA *d) { (void)d; return ring; }
 static const struct DMAVTBL dmaVtbl = { dmaSize };
 
 static NTSTATUS modelState(MODEL *s, KSSTATE to)
@@ -725,10 +727,11 @@ static NTSTATUS PcPinCreateInternal(PC_PORT *p, ULONG pinId, ULONG rate, USHORT 
     pin->Format = WhAlloc(NonPagedPool, sizeof(KSDATAFORMAT_WAVEFORMATEX));
     pin->Format->FormatSize = sizeof(KSDATAFORMAT_WAVEFORMATEX);
     ((PKSDATAFORMAT_WAVEFORMATEX)pin->Format)->WaveFormatEx.wBitsPerSample = bits;
+    ((PKSDATAFORMAT_WAVEFORMATEX)pin->Format)->WaveFormatEx.nBlockAlign = (WORD)s->Align;
     if (p->Kind != PC_PORT_WAVEPCI) {
         pin->Dma = &s->Dma;
         pin->Buffer = s->Ring;
-        pin->BufferSize = RING;
+        pin->BufferSize = ring;
         pin->FrameSize = rate / 100 * s->Align;   /* as SetNotificationFreq(10) answers */
     }
     for (i = 0; i < 4 && live[i]; ++i) ;
@@ -777,10 +780,10 @@ static MODEL *stream(void)
 static void playUnseen(ULONG bytes)
 {
     MODEL *s = stream();
-    ULONG n = bytes < RING - s->Position ? bytes : RING - s->Position;
+    ULONG n = bytes < ring - s->Position ? bytes : ring - s->Position;
     hear(s->Ring + s->Position, n);
     hear(s->Ring, bytes - n);
-    s->Position = (s->Position + bytes) % RING;
+    s->Position = (s->Position + bytes) % ring;
 }
 
 /* The device plays bytes of the pin's format, if it runs. */
@@ -792,11 +795,11 @@ static void playBytes(ULONG bytes)
     if (s->State != KSSTATE_RUN) return;
     irql = DISPATCH_LEVEL;
     if (port.Kind != PC_PORT_WAVEPCI) {
-        ULONG n = bytes < RING - s->Position ? bytes : RING - s->Position;
-        assert(bytes < RING - 2 * 1764);
+        ULONG n = bytes < ring - s->Position ? bytes : ring - s->Position;
+        assert(bytes < ring - 2 * 1764);
         hear(s->Ring + s->Position, n);
         hear(s->Ring, bytes - n);
-        s->Position = (s->Position + bytes) % RING;
+        s->Position = (s->Position + bytes) % ring;
         if (pinBeginCall(pin)) { cyclicUpdate(pin); pinEndCall(pin); }
     } else {
         GIVEN back[64];
@@ -952,6 +955,7 @@ static void begin(ULONG kind, ULONG possible)
     memset(&port, 0, sizeof(port));
     memset(&range, 0, sizeof(range));
     highestCompletion = 0;
+    ring = RING;
     model.Possible = possible;
     device.FilesLock.Set = 1;
     pins[0].MaxFilterInstanceCount = possible;
@@ -1237,6 +1241,8 @@ static void ringWrap(void)
         for (e = pin->Packets.Flink; e != &pin->Packets; e = e->Flink) {
             PC_PACKET *p = CONTAINING_RECORD(e, PC_PACKET, Link);
             if (p->Offset == p->Length) assert(p->EndPosition - p->StartPosition == p->Length);
+            /* Copied whole, over the ring's end too, unless the ring is full. */
+            assert(!p->Offset || p->Offset == p->Length || pin->Ahead + pin->FrameSize >= pin->BufferSize);
         }
         sound = firstSound();
         now = model.HeardBytes / 4 > sound ? model.HeardBytes - 4 * sound : 0;
@@ -1259,12 +1265,72 @@ static void ringWrap(void)
             for (e = pin->Packets.Flink; e != &pin->Packets; e = e->Flink) {
                 PC_PACKET *p = CONTAINING_RECORD(e, PC_PACKET, Link);
                 if (p->Offset == p->Length) assert(p->EndPosition - p->StartPosition == p->Length);
+                /* Copied whole, over the ring's end too, unless the ring is full. */
+                assert(!p->Offset || p->Offset == p->Length || pin->Ahead + pin->FrameSize >= pin->BufferSize);
             }
             playMs(1);
         }
         assert(i < 7 || w[(i + 1) % 8].Irp.Completed);
     }
     assert(model.Silences > base);
+    closeFile(&a);
+    end();
+}
+
+/* A client whose next request comes only as one returns: the port then has
+ * less than two frames ahead for most of the time, and nothing may be put
+ * between the requests. */
+static void inTime(void)
+{
+    FILE_OBJECT a;
+    WRITE w[2];
+    ULONG i, sent = 2, back = 0;
+    begin(PC_PORT_WAVECYCLIC, 1);
+    ring = LONGRING;
+    openClient(&a, 48000, 2, 16);
+    for (i = 0; i < 2; ++i) play(&a, &w[i], waveA + 2 * 480 * i, 1920);
+    start(&a);
+    for (i = 0; i < 2000 && back < 40; ++i) {
+        playMs(1);
+        if (!w[back % 2].Irp.Completed) continue;
+        if (sent < 40) {
+            play(&a, &w[back % 2], waveA + 2 * 480 * sent, 1920);
+            ++sent;
+        }
+        ++back;
+    }
+    assert(back == 40);
+    playMs(60);
+    assert(!memcmp(heard() + 2 * firstSound(), waveA, 40 * 1920));
+    closeFile(&a);
+    end();
+}
+
+/* Data that comes after the device has run into the silence is written a
+ * frame past its position, never at it, and is heard whole. */
+static void lateData(void)
+{
+    FILE_OBJECT a;
+    WRITE w[2];
+    ULONG i;
+    PC_PIN *pin;
+    begin(PC_PORT_WAVECYCLIC, 1);
+    ring = LONGRING;
+    openClient(&a, 48000, 2, 16);
+    play(&a, &w[0], waveA, 1920);
+    start(&a);
+    for (i = 0; i < 100 && !w[0].Irp.Completed; ++i) playMs(1);
+    assert(w[0].Irp.Completed);
+    playMs(7);
+    play(&a, &w[1], waveA + 2 * 480, 1920);
+    pin = stream()->Pin;
+    assert(!IsListEmpty(&pin->Packets));
+    assert(CONTAINING_RECORD(pin->Packets.Blink, PC_PACKET, Link)->StartPosition + 4 > pin->Played + pin->FrameSize);
+    assert(!(CONTAINING_RECORD(pin->Packets.Blink, PC_PACKET, Link)->StartPosition % 4));
+    playMs(60);
+    assert(w[1].Irp.Completed);
+    for (i = firstSound() + 480; i < model.HeardBytes / 4 && !heard()[2 * i]; ++i) ;
+    assert(i + 480 <= model.HeardBytes / 4 && !memcmp(heard() + 2 * i, waveA + 2 * 480, 1920));
     closeFile(&a);
     end();
 }
@@ -2226,7 +2292,7 @@ static void waiting(void)
 
 #define TEST(name) { #name, name }
 static const struct { const char *Name; void (*Run)(void); } tests[] = {
-    TEST(lone), TEST(summed), TEST(interception), TEST(formats), TEST(completion), TEST(ringWrap), TEST(pciPosition), TEST(outOfOrder), TEST(priming),
+    TEST(lone), TEST(summed), TEST(interception), TEST(formats), TEST(completion), TEST(ringWrap), TEST(inTime), TEST(lateData), TEST(pciPosition), TEST(outOfOrder), TEST(priming),
     TEST(pausing), TEST(handOff), TEST(stopping), TEST(rates), TEST(cancelling), TEST(limits), TEST(budget), TEST(cleanup), TEST(lateMapping), TEST(removal),
     TEST(settings), { "levels", levelsSaved }, TEST(shared), TEST(endpoints), TEST(waiting)
 };

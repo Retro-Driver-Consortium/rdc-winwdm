@@ -10,6 +10,7 @@
 #include <strings.h>
 #include <stdarg.h>
 #include "wk_log.h"
+#include "wk_hang.h"
 
 typedef int BOOL;
 typedef int HANDLE;
@@ -17,6 +18,7 @@ typedef int HINSTANCE;
 typedef int HKEY;
 typedef unsigned long DWORD;
 typedef long LONG;
+typedef unsigned int UINT;
 typedef unsigned char BYTE;
 typedef BYTE *LPBYTE;
 #define TRUE 1
@@ -35,6 +37,20 @@ typedef BYTE *LPBYTE;
 #define REG_DWORD 4
 #define MAX_PATH 260
 #define MB_OK 0
+#define REG_SZ 1
+#define GENERIC_READ 0x80000000UL
+#define GENERIC_WRITE 0x40000000UL
+#define FILE_SHARE_READ 1
+#define CREATE_NEW 1
+#define FILE_ATTRIBUTE_NORMAL 0x80
+#define FILE_BEGIN 0
+#define FILE_END 2
+#define ERROR_FILE_EXISTS 80
+#define ERROR_ALREADY_EXISTS 183
+#define ERROR_DISK_FULL 112
+typedef struct {
+    unsigned short wYear,wMonth,wDayOfWeek,wDay,wHour,wMinute,wSecond,wMilliseconds;
+} SYSTEMTIME;
 
 static int failures, checks;
 #define CHECK(c) do { \
@@ -96,16 +112,102 @@ static int MessageBoxA(void *owner,const char *message,const char *caption,unsig
     return 1;
 }
 
+/* The Windows folder's WINWDM.HNG and the values of /HANGLOG (record 0198). */
+static int hangTest,hangPresent,hangOpen,hangCreates,hangFlushes,hangCreateError,hangOpenError;
+static int hangFlushFails,hangCloseFails,hangIdFails,hangWritesLeft;
+static unsigned char hangFile[WK_HANG_FILE_BYTES+WK_HANG_SECTOR];
+static unsigned long hangBytes,hangAt;
+static char hangIdValue[32];
+static DWORD hangIdType,hangIdSize,hangTick;
+static LONG hangLogResult;
+static const char *windowsFolder;
+
+static UINT GetWindowsDirectoryA(char *path,UINT size)
+{
+    CHECK(size==MAX_PATH);
+    strcpy(path,windowsFolder);
+    return (UINT)strlen(windowsFolder);
+}
+static void GetSystemTime(SYSTEMTIME *now)
+{
+    static const SYSTEMTIME value={2047,12,0,31,23,59,58,999};
+    *now=value;
+}
+static DWORD GetTickCount(void) { return hangTick++; }
+
+static HANDLE hangCreateFile(const char *path,DWORD access,DWORD share,DWORD creation)
+{
+    CHECK(!strcmp(path,"C:\\WINDOWS\\WINWDM.HNG") && !hangOpen);
+    if (creation==OPEN_EXISTING) {
+        CHECK(access==GENERIC_READ && share==FILE_SHARE_READ);
+        if (hangOpenError || !hangPresent) {
+            error=hangOpenError ? (unsigned long)hangOpenError : ERROR_FILE_NOT_FOUND;
+            return INVALID_HANDLE_VALUE;
+        }
+    } else {
+        CHECK(creation==CREATE_NEW && access==GENERIC_WRITE && share==0);
+        ++hangCreates;
+        if (hangCreateError || hangPresent) {
+            error=hangCreateError ? (unsigned long)hangCreateError : ERROR_FILE_EXISTS;
+            return INVALID_HANDLE_VALUE;
+        }
+        hangPresent=1;
+        hangBytes=0;
+    }
+    hangOpen=1;
+    hangAt=0;
+    return 7;
+}
+static DWORD SetFilePointer(HANDLE file,LONG offset,LONG *high,DWORD from)
+{
+    CHECK(file==7 && hangOpen && offset==0 && !high);
+    hangAt=from==FILE_END ? hangBytes : 0;
+    return hangAt;
+}
+static BOOL ReadFile(HANDLE file,void *out,DWORD count,DWORD *got,void *overlapped)
+{
+    CHECK(file==7 && hangOpen && !overlapped);
+    if (count>hangBytes-hangAt) count=hangBytes-hangAt;
+    memcpy(out,hangFile+hangAt,count);
+    hangAt+=count;
+    *got=count;
+    return TRUE;
+}
+static BOOL WriteFile(HANDLE file,const void *in,DWORD count,DWORD *done,void *overlapped)
+{
+    CHECK(file==7 && hangOpen && !overlapped && hangAt+count<=sizeof(hangFile));
+    if (hangWritesLeft>=0 && hangWritesLeft--==0) count=0;      /* a full disk */
+    memcpy(hangFile+hangAt,in,count);
+    hangAt+=count;
+    if (hangAt>hangBytes) hangBytes=hangAt;
+    *done=count;
+    return TRUE;
+}
+static BOOL FlushFileBuffers(HANDLE file)
+{
+    CHECK(file==7 && hangOpen);
+    ++hangFlushes;
+    error=ERROR_ACCESS_DENIED;
+    return !hangFlushFails;
+}
+
 static HANDLE CreateFileA(const char *path,DWORD access,DWORD share,void *security,
                           DWORD creation,DWORD flags,void *templateFile)
 {
-    (void)path; (void)access; (void)share; (void)security;
-    (void)creation; (void)flags; (void)templateFile;
+    (void)security; (void)flags; (void)templateFile;
+    if (hangTest) return hangCreateFile(path,access,share,creation);
     ++deviceOpens;
     return 1;
 }
 
-static void CloseHandle(HANDLE dev) { (void)dev; }
+static BOOL CloseHandle(HANDLE dev)
+{
+    if (dev!=7) return TRUE;
+    CHECK(hangOpen);
+    hangOpen=0;
+    error=ERROR_ACCESS_DENIED;
+    return !hangCloseFails;
+}
 static DWORD GetLastError(void) { return error; }
 static int lstrcmpiA(const char *left,const char *right) { return strcasecmp(left,right); }
 
@@ -178,6 +280,16 @@ static LONG RegQueryValueExA(HKEY key,const char *name,void *reserved,
                              DWORD *type,LPBYTE data,DWORD *size)
 {
     (void)reserved;
+    if (hangTest && !strcmp(name,"HangLogId")) {
+        CHECK(key==2 && *size==WK_HANG_ID_CHARS+1);
+        if (!hangIdSize) return ERROR_FILE_NOT_FOUND;
+        if (hangIdSize>*size) return ERROR_MORE_DATA;
+        memcpy(data,hangIdValue,hangIdSize);
+        *type=hangIdType;
+        *size=hangIdSize;
+        return 0;
+    }
+    if (hangTest && hangLogResult) return hangLogResult;
     CHECK(key==2 && strcmp(name,diagnosticName)==0);
     if (traceSize<=*size) memcpy(data,&traceValue,traceSize);
     *type=traceType;
@@ -197,7 +309,7 @@ static LONG RegCreateKeyExA(HKEY root,const char *key,DWORD reserved,char *class
                             DWORD *disposition)
 {
     (void)reserved; (void)className; (void)options; (void)security;
-    CHECK(kitOpens==1 && kitOpenResult==0 && kitCloses==0);
+    CHECK(kitOpenResult==0 && kitCloses==kitOpens-1 && (hangTest || kitOpens==1));
     CHECK(root==3 && strcmp(key,"Diagnostics")==0);
     CHECK(access==(strcmp(diagnosticName,"Trace")==0 ? KEY_SET_VALUE : KEY_SET_VALUE | KEY_QUERY_VALUE));
     ++traceCreates;
@@ -211,6 +323,22 @@ static LONG RegSetValueExA(HKEY key,const char *name,DWORD reserved,DWORD type,
                            const BYTE *data,DWORD size)
 {
     (void)reserved;
+    if (hangTest && !strcmp(name,"HangLogId")) {
+        /* The file comes first, whole and closed; the switch comes last. */
+        CHECK(key==2 && type==REG_SZ && size==WK_HANG_ID_CHARS+1 && !traceWrites && !hangOpen);
+        CHECK(hangBytes==WK_HANG_FILE_BYTES);
+        if (hangIdFails) return ERROR_ACCESS_DENIED;
+        memcpy(hangIdValue,data,size);
+        hangIdType=type;
+        hangIdSize=size;
+        return 0;
+    }
+    if (hangTest) {
+        CHECK(key==2 && !strcmp(name,"HangLog") && type==REG_DWORD && size==sizeof(DWORD));
+        writtenValue=*(const DWORD *)data;
+        ++traceWrites;
+        return writeResult;
+    }
     CHECK(traceCreates==1 && key==2 && strcmp(name,diagnosticName)==0);
     CHECK(type==REG_DWORD && size==sizeof(DWORD));
     writtenValue=*(const DWORD *)data;
@@ -220,7 +348,7 @@ static LONG RegSetValueExA(HKEY key,const char *name,DWORD reserved,DWORD type,
 
 static LONG RegFlushKey(HKEY key)
 {
-    CHECK(key==2 && traceWrites==1 && !writeResult && !diagnosticsCloses);
+    CHECK(key==2 && (hangTest || (traceWrites==1 && !writeResult && !diagnosticsCloses)));
     ++flushes;
     return flushResult;
 }
@@ -291,6 +419,9 @@ static int logClose(FILE *file)
 #define fwrite logWrite
 #define fclose logClose
 #define WK_GUEST_CHECK_LOG_TEST
+#ifndef ERROR_SUCCESS
+#define ERROR_SUCCESS 0L          /* wkhiveflush.h */
+#endif
 #include "guest_check.c"
 #undef fclose
 #undef fwrite
@@ -362,7 +493,7 @@ static void checkStartRefusedReport(void)
 
     reset();
     diagnosticName="StartRefused";
-    CHECK(startRefusedWithReport(1,"/STARTREFUSED=1","Kit",0)==0);
+    CHECK(settingWithReport(1,"/STARTREFUSED=1","Kit",0)==0);
     CHECK(besideOpens==1 && tempQueries==0 && tempOpens==0 && boxes==0);
     CHECK(traceWrites==1 && writtenValue==1 && flushes==1);
     CHECK(!strncmp(besideBuffer,besideReport,sizeof(besideReport)-1));
@@ -370,7 +501,7 @@ static void checkStartRefusedReport(void)
     reset();
     diagnosticName="StartRefused";
     besideFails=1;
-    CHECK(startRefusedWithReport(1,"/STARTREFUSED=0","Kit",0)==0);
+    CHECK(settingWithReport(1,"/STARTREFUSED=0","Kit",0)==0);
     CHECK(besideOpens==1 && tempQueries==1 && tempOpens==1 && boxes==1);
     CHECK(!strcmp(boxText,offTemp));
     CHECK(traceWrites==1 && writtenValue==0 && flushes==1);
@@ -382,7 +513,7 @@ static void checkStartRefusedReport(void)
         reset();
         diagnosticName="StartRefused";
         besideWriteFails=write;
-        CHECK(startRefusedWithReport(1,"/STARTREFUSED=0","Kit",0x1234)==0);
+        CHECK(settingWithReport(1,"/STARTREFUSED=0","Kit",0x1234)==0);
         CHECK(besideOpens==1 && tempQueries==1 && tempOpens==1 && boxes==1);
         CHECK(!strcmp(boxText,offTemp));
         CHECK(strstr(besideBuffer,"StartRefused off")==NULL);
@@ -394,7 +525,7 @@ static void checkStartRefusedReport(void)
     reset();
     diagnosticName="StartRefused";
     besideCloseFails=1;
-    CHECK(startRefusedWithReport(1,"/STARTREFUSED=0","Kit",0)==0);
+    CHECK(settingWithReport(1,"/STARTREFUSED=0","Kit",0)==0);
     CHECK(besideOpens==1 && tempQueries==1 && tempOpens==1 && boxes==1);
     CHECK(reportCloses==2 && !strcmp(boxText,offTemp));
     CHECK(!strcmp(tempBuffer,"Report file C:\\Temp\\KITCHK.TXT\n"
@@ -404,7 +535,7 @@ static void checkStartRefusedReport(void)
     diagnosticName="StartRefused";
     besideCloseFails=tempCloseFails=1;
     writeResult=ERROR_ACCESS_DENIED;
-    CHECK(startRefusedWithReport(1,"/STARTREFUSED=1","Kit",0)==1);
+    CHECK(settingWithReport(1,"/STARTREFUSED=1","Kit",0)==1);
     CHECK(besideOpens==1 && tempQueries==1 && tempOpens==1 && boxes==1);
     CHECK(reportCloses==2 && traceWrites==1 && writtenValue==1 && flushes==0);
     CHECK(!strcmp(boxText,deniedNoFile));
@@ -412,7 +543,7 @@ static void checkStartRefusedReport(void)
     reset();
     diagnosticName="StartRefused";
     besideFails=tempFails=1;
-    CHECK(startRefusedWithReport(1,"/STARTREFUSED=0","Kit",0)==0);
+    CHECK(settingWithReport(1,"/STARTREFUSED=0","Kit",0)==0);
     CHECK(besideOpens==1 && tempQueries==1 && tempOpens==1 && boxes==1);
     CHECK(traceWrites==1 && writtenValue==0 && flushes==1);
     CHECK(!strcmp(boxText,offNoFile));
@@ -421,7 +552,7 @@ static void checkStartRefusedReport(void)
     diagnosticName="StartRefused";
     besideFails=tempFails=1;
     writeResult=ERROR_ACCESS_DENIED;
-    CHECK(startRefusedWithReport(1,"/STARTREFUSED=1","Kit",0)==1);
+    CHECK(settingWithReport(1,"/STARTREFUSED=1","Kit",0)==1);
     CHECK(besideOpens==1 && tempQueries==1 && tempOpens==1 && boxes==1);
     CHECK(traceWrites==1 && writtenValue==1 && flushes==0);
     CHECK(!strcmp(boxText,deniedNoFile));
@@ -430,10 +561,152 @@ static void checkStartRefusedReport(void)
     diagnosticName="StartRefused";
     besideFails=tempFails=1;
     traceValue=0;
-    CHECK(startRefusedWithReport(1,"/STARTREFUSED","Kit",0)==0);
+    CHECK(settingWithReport(1,"/STARTREFUSED","Kit",0)==0);
     CHECK(besideOpens==1 && tempQueries==1 && tempOpens==1 && boxes==1);
     CHECK(diagnosticsCloses==1 && traceWrites==0 && deviceOpens==0);
     CHECK(!strcmp(boxText,offNoFile));
+}
+
+#define WIN95 0xC0000004UL
+#define ID_AT(file) ((char *)(file)+20)
+
+static void hangReset(void)
+{
+    reset();
+    hangTest=1;
+    hangPresent=hangOpen=hangCreates=hangFlushes=hangCreateError=hangOpenError=0;
+    hangFlushFails=hangCloseFails=hangIdFails=0;
+    hangWritesLeft=-1;
+    hangBytes=0;
+    hangIdSize=0;
+    hangTick=0x12345678;
+    hangLogResult=0;
+    windowsFolder="C:\\WINDOWS";
+    diagnosticName="HangLog";
+}
+
+static void hangRun(const char *option,DWORD version,int status,const char *expected)
+{
+    char line[DIAGNOSTIC_LINE_BYTES];
+    CHECK(isHangLogCommand(option));
+    CHECK(hangLogCommand(option,"Kit",version,line)==status);
+    CHECK(strlen(line)<sizeof(line) && !strcmp(line,expected));
+    CHECK(!hangOpen && deviceOpens==0);
+}
+
+static void checkHangLog(void)
+{
+    static const char other[]="another WINWDM.HNG is in the Windows folder, delete or rename it";
+    unsigned char kept[WK_HANG_SECTOR], blank[WK_HANG_SECTOR];
+    char id[WK_HANG_ID_CHARS+1];
+    unsigned long i;
+
+    /* Made whole, its identity in both places, then turned on. */
+    hangReset();
+    hangRun("/HANGLOG=1",WIN95,0,"HangLog on at the next start");
+    CHECK(hangCreates==1 && hangFlushes==1 && writtenValue==1 && traceWrites==1);
+    CHECK(hangBytes==WK_HANG_FILE_BYTES && wkHangIdValid(hangIdValue));
+    CHECK(!memcmp(ID_AT(hangFile),hangIdValue,WK_HANG_ID_CHARS));
+    wkHangMakeSector(blank,hangIdValue,0,0,0);
+    for (i=1;i<WK_HANG_SECTORS;++i) if (!wkHangSame(hangFile+i*WK_HANG_SECTOR,blank)) break;
+    CHECK(i==WK_HANG_SECTORS);
+    strcpy(id,hangIdValue);
+    hangRun("/HANGLOG",WIN95,0,"HangLog off at the next start, WINWDM.HNG ready");
+    traceValue=1;
+    hangRun("/hanglog",WIN95,0,"HangLog on at the next start, WINWDM.HNG ready");
+
+    /* Asked again: the same file and identity are used. */
+    memcpy(kept,hangFile,sizeof(kept));
+    hangRun("/HANGLOG=1",WIN95,0,"HangLog on at the next start");
+    CHECK(hangCreates==1 && !memcmp(kept,hangFile,sizeof(kept)) && !strcmp(id,hangIdValue));
+
+    /* Off: the value only. */
+    hangRun("/HANGLOG=0",WIN95,0,"HangLog off at the next start");
+    CHECK(writtenValue==0 && hangPresent && hangCreates==1);
+
+    /* An altered or foreign file is left alone and no identity is taken from it. */
+    hangFile[100]^=1;
+    traceWrites=0;
+    hangRun("/HANGLOG=1",WIN95,1,other);
+    CHECK(hangCreates==1 && traceWrites==0 && !strcmp(id,hangIdValue));
+    hangRun("/HANGLOG",WIN95,0,"HangLog on at the next start, WINWDM.HNG is not the log's file");
+    hangFile[100]^=1;
+    hangBytes-=1;
+    hangRun("/HANGLOG=1",WIN95,1,other);
+    hangBytes+=1;
+    hangIdSize=0;                                    /* a later install */
+    hangRun("/HANGLOG=1",WIN95,1,other);
+    CHECK(traceWrites==0 && !hangIdSize);
+    memcpy(hangIdValue,"zz",3);
+    hangIdSize=WK_HANG_ID_CHARS+1;                   /* a value that is no identity */
+    hangRun("/HANGLOG=1",WIN95,1,other);
+
+    /* The name taken between the look and the create. */
+    hangReset();
+    hangCreateError=ERROR_ALREADY_EXISTS;
+    hangRun("/HANGLOG=1",WIN95,1,other);
+    CHECK(traceWrites==0);
+
+    /* The file removed by the user: a new one with a new identity. */
+    hangReset();
+    strcpy(hangIdValue,"0123456789ABCDEF");
+    hangIdType=REG_SZ;
+    hangIdSize=WK_HANG_ID_CHARS+1;
+    hangRun("/HANGLOG",WIN95,0,"HangLog off at the next start, WINWDM.HNG missing");
+    hangRun("/HANGLOG=1",WIN95,0,"HangLog on at the next start");
+    CHECK(strcmp(hangIdValue,"0123456789ABCDEF") && !memcmp(ID_AT(hangFile),hangIdValue,WK_HANG_ID_CHARS));
+
+    /* A file that could not be made whole: never turned on. */
+    hangReset();
+    hangWritesLeft=5;
+    hangRun("/HANGLOG=1",WIN95,1,"WINWDM.HNG could not be made (error 112), HangLog not changed");
+    CHECK(traceWrites==0 && !hangIdSize);
+    hangReset();
+    hangFlushFails=1;
+    hangRun("/HANGLOG=1",WIN95,1,"WINWDM.HNG could not be made (error 5), HangLog not changed");
+    CHECK(traceWrites==0 && !hangIdSize);
+    hangReset();
+    hangCloseFails=1;
+    hangRun("/HANGLOG=1",WIN95,1,"WINWDM.HNG could not be made (error 5), HangLog not changed");
+    CHECK(traceWrites==0 && !hangIdSize);
+    hangReset();
+    hangIdFails=1;
+    hangRun("/HANGLOG=1",WIN95,1,"HangLogId could not be saved, delete WINWDM.HNG and try again");
+    CHECK(traceWrites==0);
+    hangReset();
+    hangOpenError=32;
+    hangRun("/HANGLOG=1",WIN95,1,"WINWDM.HNG could not be read (error 32), HangLog not changed");
+    hangRun("/HANGLOG",WIN95,0,"HangLog off at the next start, WINWDM.HNG could not be read");
+    CHECK(hangCreates==0 && traceWrites==0);
+
+    /* No kit, NT, Windows 3.x with Win32s, a root folder, another value. */
+    hangReset();
+    kitOpenResult=ERROR_FILE_NOT_FOUND;
+    hangRun("/HANGLOG=1",WIN95,1,"kit not installed, HangLog not changed (registry 2)");
+    hangRun("/HANGLOG=0",WIN95,1,"kit not installed, value not written");
+    CHECK(hangCreates==0);
+    hangReset();
+    hangRun("/HANGLOG=1",0x05650004UL,1,"HangLog is only for Windows 95, 98 and Me");
+    hangRun("/HANGLOG=1",0x80000A03UL,1,"HangLog is only for Windows 95, 98 and Me");
+    hangRun("/HANGLOG=2",WIN95,1,"Use /HANGLOG=0 or /HANGLOG=1");
+    CHECK(hangCreates==0 && traceWrites==0 && kitOpens==0);
+    {
+        char path[MAX_PATH];
+        windowsFolder="C:\\";
+        CHECK(hangLogPath(path) && !strcmp(path,"C:\\WINWDM.HNG"));
+    }
+    hangReset();
+    traceValue=1;
+    hangLogResult=ERROR_FILE_NOT_FOUND;
+    hangRun("/HANGLOG",WIN95,0,"HangLog off at the next start, WINWDM.HNG missing");
+    CHECK(!isHangLogCommand("/HANGLOGX") && !isHangLogCommand("/LOG") && !isStartRefusedCommand("/HANGLOG=1"));
+
+    /* The report goes beside the program, as for /STARTREFUSED. */
+    hangReset();
+    besideFails=0;
+    CHECK(settingWithReport(1,"/HANGLOG=1","Kit",WIN95)==0);
+    CHECK(besideOpens==1 && boxes==0 && strstr(besideBuffer,"HangLog on at the next start\n"));
+    hangTest=0;
 }
 
 static void checkExport(size_t expected,unsigned char byte)
@@ -493,6 +766,7 @@ int main(void)
         "[00000123] WKW120: KMDF image check returned wdf01000.sys -1073741701\r\n";
 
     checkStartRefusedReport();
+    checkHangLog();
     checkReportPathBoundary();
 
     reset();

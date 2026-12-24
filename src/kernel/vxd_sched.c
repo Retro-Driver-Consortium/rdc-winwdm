@@ -168,7 +168,10 @@ typedef struct WK_EXPANDED_STACK {
 } WK_EXPANDED_STACK;
 static WK_EXPANDED_STACK *expandedStacks;
 static BOOLEAN inPass, eventPass;
+static ULONG callerPasses;               /* counted only with the hang log on */
 VOID (*WkSchedCallerServe)(VOID) = NULL;
+BOOLEAN (*WkSchedLogServe)(VOID) = NULL;
+static WK_SCHED_PUMP *pumps;
 static ULONG_PTR passThread;             /* the VMM thread in the pass */
 static BOOLEAN initialized;
 static PKMUTANT nativeMutants;
@@ -1082,6 +1085,14 @@ NTSTATUS NTAPI WvKeWaitForSingleObject(PVOID object, KWAIT_REASON reason,
     return waitWithTimerApcs(1, &header, FALSE, timeout, NULL);
 }
 
+VOID WkSchedPark(PRKEVENT event, ULONG ticks)
+{
+    DISPATCHER_HEADER *header = &event->Header;
+    LARGE_INTEGER timeout;
+    timeout.QuadPart = -(LONGLONG)ticks;
+    (void)waitObjects(1, &header, FALSE, &timeout, NULL);
+}
+
 static NTSTATUS NTAPI keWaitForMultipleObjects(ULONG count, PVOID objects[], WAIT_TYPE type,
     KWAIT_REASON reason, KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout,
     PKWAIT_BLOCK blocks)
@@ -1744,6 +1755,12 @@ BOOLEAN WkSchedInPass(VOID) { return inPass; }
 BOOLEAN WkSchedCallerHosted(VOID) { return dispatcherThread() != NULL && !WkFpuDepth && !dpcBarrier; }
 BOOLEAN WkSchedInEventPass(VOID) { return inPass && eventPass && dispatcherThread() != NULL; }
 PVOID WkSchedCurrentThread(VOID) { return current; }
+/* On every system: VMM 4.10 runs other threads in a block as Windows 95 does. */
+PVOID WkSchedCallerThread(VOID)
+{
+    WK_THREAD *thread = current;
+    return thread && passThread == WkPlatCurrentThread() ? thread : NULL;
+}
 
 static NTSTATUS NTAPI psCreateSystemThread(PHANDLE handle, ULONG access, POBJECT_ATTRIBUTES attributes,
     HANDLE process, PCLIENT_ID client, PKSTART_ROUTINE routine, PVOID context)
@@ -2300,6 +2317,44 @@ static VOID passEntry(VOID)
     }
 }
 
+VOID WkSchedPumpLink(WK_SCHED_PUMP *pump)
+{
+    ULONG token;
+    pump->Thread = WkPlatCurrentThread();
+    token = WkPlatDisable();
+    pump->Next = pumps;
+    pumps = pump;
+    WkPlatRestore(token);
+}
+
+VOID WkSchedPumpUnlink(WK_SCHED_PUMP *pump)
+{
+    WK_SCHED_PUMP **link;
+    ULONG token;
+    /* Not always the newest: a loop that blocks lets another thread's start. */
+    token = WkPlatDisable();
+    for (link = &pumps; *link; link = &(*link)->Next)
+        if (*link == pump) {
+            *link = pump->Next;
+            break;
+        }
+    WkPlatRestore(token);
+}
+
+static BOOLEAN pumpOf(ULONG_PTR thread)
+{
+    WK_SCHED_PUMP *pump;
+    ULONG token = WkPlatDisable();
+    for (pump = pumps; pump && pump->Thread != thread; pump = pump->Next) ;
+    WkPlatRestore(token);
+    return pump != NULL;
+}
+
+BOOLEAN WkSchedPumpHere(VOID) { return pumps && pumpOf(WkPlatCurrentThread()); }
+BOOLEAN WkSchedPassHere(VOID) { return inPass && passThread == WkPlatCurrentThread(); }
+ULONG WkSchedCallerPasses(VOID) { return callerPasses; }
+BOOLEAN WkSchedPassPumped(VOID) { return inPass && !eventPass && pumpOf(passThread); }
+
 BOOLEAN WkSchedPass(VOID)
 {
     BOOLEAN empty;
@@ -2311,7 +2366,9 @@ BOOLEAN WkSchedPass(VOID)
         return TRUE;
     }
     if (!eventPass && WkSchedCallerServe && old == PASSIVE_LEVEL) WkSchedCallerServe();
+    if (WkSchedLogServe && !inPass && !eventPass && old == PASSIVE_LEVEL && WkSchedPumpHere() && !WkSchedLogServe()) return FALSE;
     if (inPass) return FALSE;          /* an event's pass, while the call blocked */
+    if (WkSchedLogServe && !eventPass) ++callerPasses;
     inPass = TRUE;
     passThread = WkPlatCurrentThread();
     schedSwitch(passCaller, passContext);

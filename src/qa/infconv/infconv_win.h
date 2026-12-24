@@ -34,6 +34,8 @@ typedef struct {
     /* The output folders held for the run (pin), as HANDLEs. */
     void **pins;
     unsigned pin_count, pin_cap;
+    /* The output folder of a run that wrote its package, "" otherwise. */
+    char folder[400];
 } InfConvWin;
 
 /* Fills io with the Win32 callbacks; text output goes to print (may be NULL). */

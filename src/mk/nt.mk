@@ -10,9 +10,9 @@ CHECK_SELFTESTS += qa/kmdf_nt_audit.py qa/hwdm_test.py qa/avstream_camera_read.p
 CHECK_SELFTESTS += qa/hbus_remove_test.py qa/host_kmdf_hold_test.py qa/nt_host_services_test.py qa/hsection_test.py qa/nt35_release_test.py
 CHECK_SELFTESTS += qa/kmdf_nt3_host_test.py qa/wkwdfboot_alter.py
 CHECK_SELFTESTS += qa/hxptimernt_alter.py
-CHECK_SELFTESTS += qa/hpnp_interface_test.py qa/hpnp_driverkey_test.py qa/hntio_b4_test.py
+CHECK_SELFTESTS += qa/hstack_test.py qa/hpnp_interface_test.py qa/hpnp_driverkey_test.py qa/hntio_b4_test.py
 CHECK_SELFTESTS += qa/h600use_alter.py
-CHECK_SELFTESTS += qa/hapcfind_alter.py
+CHECK_SELFTESTS += qa/hapcfind_alter.py qa/hmutex31_alter.py
 CHECK_TESTS += build/hiso_test build/avstream_format_test
 CHECK_TESTS += build/hdma_test build/hdma_x86_test build/hwdm_test
 CHECK_TESTS += build/hresource_test
@@ -65,7 +65,7 @@ build/hostinv_test: qa/hostinv_test.c qa/hostctl_inventory.h host/hinventory.h i
 
 # Record 0188: no-clobber INF values across the host's replay, and the node key request.
 CHECK_TESTS += build/hostkey_test
-CHECK_SELFTESTS += qa/hostctl_template_test.py qa/hostctl_winmm_test.py qa/hpnp_addreg_test.py qa/hbus_nodekey_test.py qa/hostkey_alter.py qa/nodekey_judge.py
+CHECK_SELFTESTS += qa/hostctl_template_test.py qa/hostctl_record_test.py qa/hostctl_winmm_test.py qa/hostctl_wave_test.py qa/hostctl_image_test.py qa/hostctl_delete_test.py qa/hpnp_addreg_test.py qa/hbus_nodekey_test.py qa/hostkey_alter.py qa/nodekey_judge.py
 build/hostkey_test: qa/hostkey_test.c qa/hostctl_nodekey.h host/hnodekey.h include/wkhostkey.h include/wkhostinv.h host/hcontrol.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostkey_test.c -o $@
 

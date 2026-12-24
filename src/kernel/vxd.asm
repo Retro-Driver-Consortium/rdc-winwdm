@@ -15,7 +15,7 @@ extern _WkVxdLoad                  ; test builds only (design record 0029, secti
 %ifdef WK_PELDR_PROBE
 extern _WkPeldrProbe               ; the probe of design record 0039, step 0 (qa/pldrprobe.c)
 %endif
-extern _WkFileQueueLogSave
+extern _WkStage2Reboot, _WkStage2SysVmTerminate
 extern _WkPlatLogInit, _WkStage2DeviceInit, _WkStage2InitComplete, _WkStage2Kernel32Initialized, _WkStage2Kernel32Shutdown, _WkStage2NewDevnode, _WkStage2Exit
 extern _WkVxdDestroyThread
 extern _WkStage2Control
@@ -55,6 +55,8 @@ control_body:
     je .destroy_thread
     cmp eax, 23h                   ; W32_DEVICEIOCONTROL (Windows 9x)
     je .ioctl
+    cmp eax, 4                     ; Sys_VM_Terminate (VMM.INC; record 0198)
+    je .sys_vm_terminate
     cmp eax, 5                     ; System_Exit
     je .shutdown
     cmp eax, 17h                   ; Device_Reboot_Notify (Windows 98 DDK VMM.INC)
@@ -127,6 +129,15 @@ control_body:
     popad
     clc
     ret
+.sys_vm_terminate:
+    pushfd                          ; with the log off nothing changes, DF included
+    pushad
+    cld
+    call _WkStage2SysVmTerminate
+    popad
+    popfd
+    clc
+    ret
 .devnode:
     push ebx
     push ecx
@@ -165,7 +176,7 @@ control_body:
 .reboot:
     pushad
     cld
-    call _WkFileQueueLogSave
+    call _WkStage2Reboot
     popad
     clc
     ret

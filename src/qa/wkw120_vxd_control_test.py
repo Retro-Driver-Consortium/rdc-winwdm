@@ -15,6 +15,7 @@ global _start, _WkW120ThreadControl, _WkW600DestroyThread
 extern _WkW120Descriptor, thread_drain_event, _WkW120ScheduleThreadDrain
 global _test_schedule, _test_event_sti
 global _WkW120ThreadDrainEvent
+global _WkW120HangMessage
 global _WkW120KmdfExit, _WkW120VxdSystemExit, _WkW120VxdInitComplete
 %ifdef WK_W120_THREAD_TRACE
 global _WkW120ThreadTrace
@@ -80,6 +81,10 @@ global _WkW120ThreadTrace
 _start:
     control 2                     ; Init_Complete clears DF for C
     cmp byte [init_calls], 1
+    jne fail
+    control 4                     ; Sys_VM_Terminate: a hang log point only
+    control 32h                   ; Kernel32_Shutdown: a hang log point only
+    cmp byte [hang_messages], 3   ; with Init_Complete's
     jne fail
     control 5                     ; System_Exit: KMDF, then log save
     cmp byte [shutdown_calls], 3
@@ -187,6 +192,31 @@ shutdown_return:
     xor edx, edx
     ret
 
+_WkW120HangMessage:                 ; record 0198: the message, DF clear
+    pushfd
+    pop eax
+    test eax, 0x400
+    jnz fail
+    mov eax, [esp + 4]
+    cmp eax, 2
+    je .known
+    cmp eax, 4
+    je .known
+    cmp eax, 5
+    je .known
+    cmp eax, 17h
+    je .known
+    cmp eax, 31h
+    je .known
+    cmp eax, 32h
+    jne fail
+.known:
+    inc byte [hang_messages]
+    xor eax, eax
+    xor ecx, ecx
+    xor edx, edx
+    ret
+
 _WkW120VxdInitComplete:
     pushfd
     pop eax
@@ -252,6 +282,7 @@ schedule_count: resb 1
 event_if: resb 1
 trace_count: resb 1
 shutdown_calls: resb 1
+hang_messages: resb 1
 init_calls: resb 1
 """
 
@@ -284,7 +315,8 @@ def selftest():
     callbacks = {"_WkW120ThreadControl", "_WkW600DestroyThread",
                  "_WkW120ThreadDrainEvent", "_WkW120ThreadTrace"}
     shutdown = {"_WkW120KmdfExit", "_WkW120VxdSystemExit"}
-    handled = callbacks | shutdown | {"_test_schedule", "_test_event_sti", "_WkW120VxdInitComplete"}
+    handled = callbacks | shutdown | {"_test_schedule", "_test_event_sti", "_WkW120VxdInitComplete",
+                                         "_WkW120HangMessage"}
     trace = ["-DWK_W120_THREAD_TRACE"]
     with TemporaryDirectory() as directory:
         root = Path(directory)

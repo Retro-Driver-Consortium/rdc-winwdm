@@ -12,7 +12,44 @@ The host gives each driver its own driver object and runs a small Plug and Play 
 
 The host's PortCls implements adapter initialization and registration (`PcInitializeAdapterDriver`, `PcAddAdapterDevice`, `PcRegisterSubdevice`, physical connections, adapter power management, registry keys, service groups, DMA channels, I/O timeouts, `PcDispatchIrp`, `PcCompleteIrp`, `PcForwardIrpSynchronous`, `PcGetDeviceProperty` and accepting DRM stubs) and the WavePci, WaveCyclic and Topology ports. Each subdevice is a KS filter with pin, topology and miniport automation properties, data intersection, pin creation, ordered state changes, `IOCTL_KS_WRITE_STREAM`/`READ_STREAM` packet queuing, WavePci mappings and the WaveCyclic buffer copy.
 
-Run `HOSTCTL install`, `HOSTCTL host register`, `HOSTCTL wave install` and `HOSTCTL midi install` only from `nt3-4\host\` in the unpacked kit. It holds `WDMHOST.SYS`, `WDMWAVE.DLL` and `STREAM.SYS` beside `HOSTCTL.EXE`.
+### Installing a driver from Info
+
+On NT 3.1, 3.50, 3.51 and 4.0. Log on as an administrator.
+
+1. Open **RDC WinWDM Info** and choose **Drivers**.
+2. Choose **Install...** and pick the driver's INF file. Info converts it for your Windows; the driver's own folder is not changed.
+
+   ![Choosing the INF file of a driver on Windows NT 4.0](../images/usage/install-drv-nt40-01-pick.png)
+
+3. If the package has more than one driver, choose one.
+4. Read what Info shows: the driver, its files, whether its device was found, and any warning. Then choose **Install**.
+
+   ![The page Install a driver on Windows NT 4.0: the driver, its files and the warning](../images/usage/install-drv-nt40-02-confirm.png)
+
+5. Restart Windows if Info asks. The driver then starts with Windows.
+
+   ![The driver is installed on Windows NT 4.0](../images/usage/install-drv-nt40-03-done.png)
+
+   ![The Drivers tab of RDC WinWDM Info on Windows NT 4.0: the driver is running](../images/usage/info-drivers-nt40.png)
+
+To remove a driver, select it on **Drivers**, choose **Uninstall...**, and restart Windows.
+
+![Uninstall on Windows NT 4.0: the question before the driver is removed](../images/usage/uninstall-drv-nt40-01-ask.png)
+
+![The driver is uninstalled on Windows NT 4.0](../images/usage/uninstall-drv-nt40-02-done.png)
+
+**What Uninstall removes:** the driver, its settings, the sound connection it made, and the files Info placed. An earlier sound driver is put back.
+
+**What stays:** files that were there before, that something else uses, or that were changed since. Info names them. The driver host and RDC WinWDM stay too.
+
+- To install another version of a driver, uninstall it, restart Windows, and install the new one.
+- Drivers installed by typing `HOSTCTL install`, or by another program such as RDC USB, are in the list too. Info asks before it uninstalls one, and leaves its files. If another program installed the driver, use that program.
+- Network drivers are not supported.
+- Info cannot install drivers while Windows starts from a USB disk.
+- If Windows does not start after an install, press the space bar when Windows NT offers it during the start, and choose **Last Known Good**.
+- If the power goes during an install or uninstall, open Info again and repeat it.
+
+To type the commands instead, run `HOSTCTL install`, `HOSTCTL host register`, `HOSTCTL wave install` and `HOSTCTL midi install` only from `nt3-4\host\` in the unpacked kit or from `WINWDM\HOST` in the Windows folder. Both hold `WDMHOST.SYS`, `WDMWAVE.DLL` and `STREAM.SYS` beside `HOSTCTL.EXE`.
 
 ```
 HOSTCTL install ICHAUD C:\DRIVERS\ICHAUD.SYS /inf C:\DRIVERS\WDMA_INT.INF

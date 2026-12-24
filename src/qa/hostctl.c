@@ -312,8 +312,24 @@ static int diskExists(void *context, const char *path)
 
 static int diskCopy(void *context, const char *from, const char *to)
 {
+    HANDLE file;
+    int ok;
     (void)context;
-    return CopyFile(from, to, FALSE) != 0;
+    if (!CopyFile(from, to, FALSE)) return 0;
+    /* On the disk before anything loads it: NT 3.5x reads an image's pages
+     * from the disk, not from the cache.  CopyFile keeps a read-only source's
+     * attribute, which would refuse the write handle. */
+    SetFileAttributes(to, FILE_ATTRIBUTE_NORMAL);
+    file = CreateFile(to, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    ok = FlushFileBuffers(file) != 0;
+    {
+        /* The callers read why it failed. */
+        DWORD error = GetLastError();
+        CloseHandle(file);
+        SetLastError(error);
+    }
+    return ok;
 }
 
 static int diskWritable(void *context, const char *path)
@@ -322,10 +338,16 @@ static int diskWritable(void *context, const char *path)
     return SetFileAttributes(path, FILE_ATTRIBUTE_NORMAL) != 0;     /* CopyFile keeps a read-only source's attribute */
 }
 
+/* A move of this run that replaces nothing put the driver host's image there,
+ * or the run was asked to remove it (host unregister). Undoing a registration
+ * leaves any other. */
+static int hostImageOurs;
+
 /* The driver host's image can still be mapped when it is removed. */
 static int hostRemove(void *context, const char *path)
 {
     (void)context;
+    if (!hostImageOurs) return 1;
     if (DeleteFile(path)) return 1;
     return MoveFileExA(path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT) != 0;
 }
@@ -1656,6 +1678,7 @@ static int hostPrepare(void *context, const char *from, const char *to, int repl
         if (stray[0]) printf("the staging file %s could not be removed, delete it\n", stray);
     }
     if (placed) {
+        hostImageOurs = !replace && placed == HC_PLACED;
         flushed = FlushFileBuffers(volumeHandle);
         error = flushed ? ERROR_SUCCESS : GetLastError();
     }
@@ -1680,26 +1703,45 @@ static int driversFolder(char *folder)
  * 10), each where the host's key has none: also for a service made by an
  * earlier call that was cut before this. Setup leaves such values only
  * where there was no service, so none is written over a user's choice. */
-static void applySetupAudio(void)
+/* One that is too long is there, and no setting. */
+static int setupAudioRead(HKEY key, const char *name, HcAudioValue *v)
+{
+    DWORD bytes = 0;
+    if (RegQueryValueExA(key, name, NULL, NULL, NULL, &bytes) != ERROR_SUCCESS || bytes <= sizeof(v->Raw))
+        return wkAudioRead(&key, name, v);
+    memset(v, 0, sizeof(*v));
+    v->There = 1;
+    v->Bytes = bytes;
+    return 1;
+}
+
+static int applySetupAudio(void)
 {
     HKEY settings, service;
     HcAudioValue v;
     unsigned s;
-    if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", 0, KEY_QUERY_VALUE,
-                     &settings) != ERROR_SUCCESS) return;
+    int saved = 1;
+    LONG result;
+    if ((result = RegOpenKeyEx(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", 0, KEY_QUERY_VALUE,
+                     &settings)) != ERROR_SUCCESS) return result == ERROR_FILE_NOT_FOUND;
     if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, HOST_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &service) == ERROR_SUCCESS) {
         for (s = 0; s < WK_AUDIO_SETTINGS; ++s) {
             int invalid;
             unsigned long value;
-            if (!wkAudioRead(&service, WkAudioSettingName(s), &v) || v.There) continue;
-            if (!wkAudioRead(&settings, WkAudioSettingName(s), &v) || !v.There) continue;
+            if (!setupAudioRead(service, WkAudioSettingName(s), &v)) { saved = 0; continue; }
+            if (v.There) continue;
+            if (!setupAudioRead(settings, WkAudioSettingName(s), &v)) { saved = 0; continue; }
+            if (!v.There) continue;
             value = HcAudioTaken(s, &v, &invalid);
-            if (!invalid && !wkAudioWrite(&service, WkAudioSettingName(s), value))
+            if (!invalid && !wkAudioWrite(&service, WkAudioSettingName(s), value)) {
                 printf("Setup's %s could not be saved. Set it with HOSTCTL audio set.\n", WkAudioSettingName(s));
+                saved = 0;
+            }
         }
         RegCloseKey(service);
-    }
+    } else saved = 0;
     RegCloseKey(settings);
+    return saved;
 }
 
 /* The writers of the hosted drivers' INF settings take turns: two installs at
@@ -1797,6 +1839,7 @@ static int installLocked(char **argv, const INFHELD *held, const IDLIST *ids, un
     char full[MAX_PATH], *base = NULL, target[MAX_PATH];
     DWORD length;
     HKEY h;
+    LONG result;
     int made, sound;
     DWORD start = 3;
     /* The driver host's image and service, as install always made them: the
@@ -1837,6 +1880,12 @@ static int installLocked(char **argv, const INFHELD *held, const IDLIST *ids, un
     }
     sprintf(key, HOST_KEY "\\Drivers\\%s", argv[2]);
     if (RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)) return fail("RegCreateKey");
+    result = RegDeleteValue(h, "Record");       /* REC_MARK: this one is not the record's */
+    if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND) {
+        RegCloseKey(h);
+        SetLastError(result);
+        return fail("RegDeleteValue");
+    }
     RegSetValueEx(h, "ImagePath", 0, REG_SZ, (BYTE *)image, (DWORD)strlen(image) + 1);
     if (ids->used) RegSetValueEx(h, "HardwareIds", 0, REG_MULTI_SZ, (BYTE *)ids->multi, ids->used + 1);
     RegSetValueEx(h, "Start", 0, REG_DWORD, (BYTE *)&start, 4);
@@ -1905,6 +1954,7 @@ static int hostUnregister(int argc, char **argv)
     int result;
     if (argc != 3) { printf("usage: HOSTCTL host unregister\n"); return 2; }
     if (!driversFolder(drivers)) return fail("GetSystemDirectory");
+    hostImageOurs = 1;
     result = HcHostUnregister(&hostOps, drivers);
     if (result == HC_HOST_REMOVED) { printf("removed the WDMHOST service\n"); return 0; }
     if (result == HC_HOST_HELD) {
@@ -3744,6 +3794,9 @@ static int swapCopy(void *context, const char *from, const char *to)
     CloseHandle(file);
     return ok;
 }
+/* Only a WDMWAVE.DLL of RDC WinWDM is ever replaced. waveKeep, set by the
+ * commands of Info: and only when no entry names it. */
+static int waveKeep;
 static int swapReplace(void *context, const char *from, const char *to)
 {
     (void)context;
@@ -3778,16 +3831,117 @@ static void unlockDrivers32(HANDLE mutex)
     CloseHandle(mutex);
 }
 
+/* 1 when the file has the name of the driver host's device in it, as each
+ * WDMWAVE.DLL of RDC WinWDM and no other program's has. */
+static int ourWave(const char *path)
+{
+    static const char mark[] = "\\\\.\\WDMHOST";
+    static char data[4096 + sizeof(mark)];
+    HANDLE file = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD got = 0, i, had = 0;
+    int found = 0;
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    while (!found && ReadFile(file, data + had, 4096, &got, NULL) && got) {
+        got += had;
+        for (i = 0; !found && i + sizeof(mark) - 1 <= got; ++i) found = !memcmp(data + i, mark, sizeof(mark) - 1);
+        had = got < sizeof(mark) - 2 ? got : sizeof(mark) - 2;
+        memmove(data, data + got - had, had);
+    }
+    CloseHandle(file);
+    return found;
+}
+
+/* A free name beside WDMWAVE.DLL for the one in use: OLD, or O and a number.
+ * A file that is there stays, whatever is in it: neither its name nor a part
+ * of its content says whose it is. */
+static int waveOld(void *context, const char *to, char *old)
+{
+    int i;
+    (void)context;
+    strcpy(old, to);
+    for (i = -1; i < 100; ++i) {
+        if (i < 0) strcpy(strrchr(old, '.') + 1, "OLD");
+        else sprintf(strrchr(old, '.') + 1, "O%02d", i);
+        if (GetFileAttributes(old) == 0xFFFFFFFF && GetLastError() == ERROR_FILE_NOT_FOUND) return 1;
+    }
+    return 0;
+}
+
+/* 1 the same file, 0 another one or none, -1 not known. */
+static int sameFile(const char *a, const char *b)
+{
+    typedef BOOL (WINAPI *ASK)(HANDLE, BY_HANDLE_FILE_INFORMATION *);
+    ASK ask = (ASK)(void (*)(void))GetProcAddress(GetModuleHandle("KERNEL32.DLL"), "GetFileInformationByHandle");
+    BY_HANDLE_FILE_INFORMATION x, y;
+    HANDLE one = CreateFile(a, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL), two;
+    DWORD error = GetLastError();
+    int same = -1;
+    if (one == INVALID_HANDLE_VALUE) return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? 0 : -1;
+    two = CreateFile(b, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (two != INVALID_HANDLE_VALUE) {
+        if (ask && ask(one, &x) && ask(two, &y))
+            same = x.dwVolumeSerialNumber == y.dwVolumeSerialNumber && x.nFileIndexHigh == y.nFileIndexHigh &&
+                   x.nFileIndexLow == y.nFileIndexLow;
+        CloseHandle(two);
+    }
+    CloseHandle(one);
+    return same;
+}
+
+/* 1 when an entry's VALUE is TO, by its name alone or as a path, or may be.
+ * A path is read as Windows reads it, and names TO by any of its names; one
+ * that cannot be looked at may be TO only under TO's own file name. */
+static int waveIs(const char *value, const char *to)
+{
+    char full[MAX_PATH + 1], *leaf = NULL;
+    size_t length = strlen(value);
+    int found;
+    DWORD n;
+    if (!strchr(value, '\\') && !strchr(value, '/') && !strchr(value, ':')) {
+        while (length && (value[length - 1] == '.' || value[length - 1] == ' ')) --length;
+        return length == 11 && !strnicmp(value, "wdmwave.dll", 11);
+    }
+    n = GetFullPathName(value, sizeof(full), full, &leaf);
+    if (!n || n >= sizeof(full) || !stricmp(full, to)) return 1;
+    found = sameFile(full, to);
+    return found > 0 || (found < 0 && leaf && !stricmp(leaf, "wdmwave.dll"));
+}
+
+/* 1 when no entry has TO. */
+static int waveUnnamed(const char *to)
+{
+    static const char *const kinds[] = { "wave", "midi", "mixer" };
+    char name[8], value[MAX_PATH + 1];
+    int i, kind;
+    for (kind = 0; kind < 3; ++kind)
+        for (i = 0; i < 10; ++i) {
+            strcpy(name, kinds[kind]);
+            if (i) sprintf(name + strlen(name), "%d", i);
+            if (!midiProfileRead(NULL, name, value, sizeof(value))) return 0;
+            if (waveIs(value, to)) return 0;
+        }
+    return 1;
+}
+
 /* Under lockDrivers32. */
 static int placeWaveDll(const char *from, const char *to)
 {
-    static const HcSwap ops = {NULL, swapSame, swapCopy, swapReplace, swapMove, diskExists, swapRemove, swapLater};
-    char stage[MAX_PATH], old[MAX_PATH];
-    int result;
-    strcpy(stage, to);
-    strcpy(strrchr(stage, '.'), ".NEW");
-    strcpy(old, to);
-    strcpy(strrchr(old, '.'), ".OLD");
+    static const HcSwap ops = {NULL, swapSame, swapCopy, swapReplace, swapMove, diskExists, swapRemove, swapLater, waveOld};
+    char folder[MAX_PATH], stage[MAX_PATH], old[MAX_PATH];
+    int result, none = GetFileAttributes(to) == 0xFFFFFFFF;
+    if (none) {
+        if (GetLastError() != ERROR_FILE_NOT_FOUND) return 0;
+    } else if (sameDiskFile(from, to)) return 1;
+    else if (!ourWave(to) || (waveKeep && !waveUnnamed(to))) { SetLastError(ERROR_FILE_EXISTS); return 0; }
+    strcpy(folder, to);
+    *strrchr(folder, '\\') = 0;
+    if (!diskMakeTemp(NULL, folder, stage)) return 0;     /* a new file, this run's alone */
+    if (none) {
+        /* One that has come meanwhile is not replaced or moved. */
+        if (swapCopy(NULL, from, stage) && sameDiskFile(from, stage) && swapMove(NULL, stage, to)) return 1;
+        swapRemove(NULL, stage);
+        return 0;
+    }
     result = HcSwapFile(&ops, from, to, stage, old);
     if (result == HC_SWAP_ASIDE) printf("the WDMWAVE.DLL in use is replaced for programs started from now on\n");
     if (result == HC_SWAP_LOST) printf("WDMWAVE.DLL is not in its place; run this command again\n");
@@ -3803,7 +3957,7 @@ static int placeWaveDll(const char *from, const char *to)
 static int waveEntries(const char *action, const char *detail, const char *taken)
 {
     static const char *keys[] = { "wave", "wave1", "wave2", "wave3", "wave4", "wave5", "wave6", "wave7", "wave8", "wave9" };
-    char value[MAX_PATH], now[MAX_PATH], from[MAX_PATH], to[MAX_PATH];
+    char value[MAX_PATH + 1], now[MAX_PATH + 1], from[MAX_PATH], to[MAX_PATH];
     int i, free = -1, only = (GetVersion() & 0xffff) == 0x0a03;     /* 3.10 */
     if (!stricmp(action, "mixer")) {
         if (!detail || stricmp(detail, "remove")) { printf("wave mixer: only remove\n"); return 2; }
@@ -3811,15 +3965,16 @@ static int waveEntries(const char *action, const char *detail, const char *taken
     }
     if (stricmp(action, "install") && stricmp(action, "remove")) { printf("wave: install, remove or mixer remove\n"); return 2; }
     for (i = 0; i < 10; ++i) {
-        GetPrivateProfileString("Drivers32", keys[i], "", value, sizeof(value), "system.ini");
+        if (!midiProfileRead(NULL, keys[i], value, sizeof(value))) return fail("read [Drivers32]");
         if (!stricmp(value, "wdmwave.dll")) break;
         if (!value[0] && free < 0 && (i || !only)) free = i;
     }
     if (!stricmp(action, "remove")) {
-        if (mixerDriver(1)) return 1;
-        GetPrivateProfileString("Drivers32", "wdmwave.prev", "", value, sizeof(value), "system.ini");
-        if (i < 10) GetPrivateProfileString("Drivers32", keys[i], "", now, sizeof(now), "system.ini");
+        /* What cannot be read is not "nothing there": the entry stays. */
+        if (!midiProfileRead(NULL, "wdmwave.prev", value, sizeof(value))) return fail("read [Drivers32]");
+        if (i < 10 && !midiProfileRead(NULL, keys[i], now, sizeof(now))) return fail("read [Drivers32]");
         if (i < 10 && stricmp(now, "wdmwave.dll")) i = 10;
+        if (mixerDriver(1)) return 1;
         if (i < 10 && !WritePrivateProfileString("Drivers32", keys[i], value[0] && !i ? value : NULL, "system.ini"))
             return fail("WritePrivateProfileString");
         if (value[0] && !WritePrivateProfileString("Drivers32", "wdmwave.prev", NULL, "system.ini"))
@@ -3835,12 +3990,11 @@ static int waveEntries(const char *action, const char *detail, const char *taken
     if (i == 10) {
         if (only) {
             i = 0;
-            GetPrivateProfileString("Drivers32", keys[i], "", value, sizeof(value), "system.ini");
+            if (!midiProfileRead(NULL, keys[i], value, sizeof(value))) return fail("read [Drivers32]");
             if (taken && stricmp(value, taken)) return WAVE_LEFT;
             if (!WritePrivateProfileString("Drivers32", "wdmwave.prev", value[0] ? value : NULL, "system.ini") && value[0])
                 return fail("WritePrivateProfileString wdmwave.prev");
-            GetPrivateProfileString("Drivers32", keys[i], "", now, sizeof(now), "system.ini");
-            if (stricmp(now, value)) {
+            if (!midiProfileRead(NULL, keys[i], now, sizeof(now)) || stricmp(now, value)) {
                 WritePrivateProfileString("Drivers32", "wdmwave.prev", NULL, "system.ini");
                 if (taken) return WAVE_LEFT;
                 printf("another program has just changed the [Drivers32] wave entry; run this command again\n");
@@ -3848,7 +4002,7 @@ static int waveEntries(const char *action, const char *detail, const char *taken
             }
         } else {
             for (i = free < 0 ? 10 : free; i < 10; ++i) {
-                GetPrivateProfileString("Drivers32", keys[i], "", value, sizeof(value), "system.ini");
+                if (!midiProfileRead(NULL, keys[i], value, sizeof(value))) return fail("read [Drivers32]");
                 if (!value[0]) break;
             }
             if (i == 10) { printf("no free [Drivers32] wave entry\n"); return 1; }
@@ -3882,19 +4036,23 @@ static int winmmKeep(void *context, unsigned long parts)
 {
     HKEY key;
     DWORD value = parts;
-    LONG result = RegOpenKeyEx(HKEY_LOCAL_MACHINE, HOST_KEY, 0, KEY_SET_VALUE, &key);
+    LONG result;
     (void)context;
+    /* The entries are in the other hive. What was taken back is on the disk
+     * before its record goes, and the record is before anything is made. */
+    if (WkCommitSystemHive()) return 0;
+    result = RegOpenKeyEx(HKEY_LOCAL_MACHINE, HOST_KEY, 0, KEY_SET_VALUE, &key);
     if (result != ERROR_SUCCESS) return 0;
     if (value) result = RegSetValueEx(key, WINMM_MADE, 0, REG_DWORD, (BYTE *)&value, sizeof(value));
     else if ((result = RegDeleteValue(key, WINMM_MADE)) == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
     RegCloseKey(key);
-    return result == ERROR_SUCCESS;
+    return result == ERROR_SUCCESS && !WkCommitSystemHive();
 }
 
-static void winmmClaim(unsigned long parts)
+static int winmmClaim(unsigned long parts)
 {
     unsigned long made;
-    if (winmmMade(NULL, &made) && (made & parts)) winmmKeep(NULL, made & ~parts);
+    return winmmMade(NULL, &made) && (!(made & parts) || winmmKeep(NULL, made & ~parts));
 }
 
 static int waveDriver(const char *action, const char *detail)
@@ -3905,8 +4063,9 @@ static int waveDriver(const char *action, const char *detail)
     result = waveEntries(action, detail, NULL);
     /* A user's own registration or removal is no more the automatic one's.
      * Setup's refresh of what is there leaves that as it was. */
-    if (!result && (!detail || stricmp(detail, "/setup")))
-        winmmClaim(stricmp(action, "mixer") ? HC_WINMM_WAVE | HC_WINMM_MIXER : HC_WINMM_MIXER);
+    if (!result && (!detail || stricmp(detail, "/setup")) &&
+        !winmmClaim(stricmp(action, "mixer") ? HC_WINMM_WAVE | HC_WINMM_MIXER : HC_WINMM_MIXER))
+        result = fail("saving the owner of the sound entries");
     unlockDrivers32(mutex);
     return result;
 }
@@ -3945,7 +4104,7 @@ static int midiDriver(int remove)
     int result;
     if (!mutex) return fail("wait for Drivers32");
     result = midiEntries(remove, NULL);
-    if (result == HC_MIDI_OK) winmmClaim(HC_WINMM_MIDI);
+    if (result == HC_MIDI_OK && !winmmClaim(HC_WINMM_MIDI)) result = HC_MIDI_FAILED;
     unlockDrivers32(mutex);
     return result != HC_MIDI_OK;
 }
@@ -3971,22 +4130,28 @@ static int winmmDevices(const char *count)
 {
     HMODULE winmm = LoadLibrary("WINMM.DLL");
     UINT (WINAPI *ask)(void) = winmm ? (UINT (WINAPI *)(void))GetProcAddress(winmm, count) : NULL;
-    return ask ? (int)ask() : -1;
+    int devices = ask ? (int)ask() : -1;
+    if (winmm) FreeLibrary(winmm);
+    return devices;
 }
 
 /* NT 3.1's WinMM loads the first entry of each kind alone. Asked before any
  * entry is changed, so that WinMM answers for the drivers that were there.
  * The values asked about are kept: they alone may be taken. */
-static char winmmWave[MAX_PATH], winmmMidi[MAX_PATH];
-static int winmmTakeWave, winmmTakeMidi;
+static char winmmWave[MAX_PATH + 1], winmmMidi[MAX_PATH + 1];
+static int winmmTakeWave, winmmTakeMidi, winmmForce;       /* force: winmm take */
+static const char *winmmWanted = "";                             /* and the entry that the user was asked about */
 static void winmmLook(void)
 {
     winmmTakeWave = winmmTakeMidi = 0;
     if ((GetVersion() & 0xffff) != 0x0a03) return;
-    GetPrivateProfileString("Drivers32", "wave", "", winmmWave, sizeof(winmmWave), "system.ini");
-    GetPrivateProfileString("Drivers32", "midi", "", winmmMidi, sizeof(winmmMidi), "system.ini");
+    if (!midiProfileRead(NULL, "wave", winmmWave, sizeof(winmmWave)) || !midiProfileRead(NULL, "midi", winmmMidi, sizeof(winmmMidi))) {
+        winmmWave[0] = winmmMidi[0] = 0;
+        return;
+    }
     winmmTakeWave = HcWinmmTake(winmmWave, 0, 0) &&
         HcWinmmTake(winmmWave, winmmDevices("waveOutGetNumDevs"), winmmDevices("waveInGetNumDevs"));
+    if (winmmForce) winmmTakeWave = winmmWave[0] && !stricmp(winmmWave, winmmWanted);
     winmmTakeMidi = HcWinmmTake(winmmMidi, 0, 0) &&
         HcWinmmTake(winmmMidi, winmmDevices("midiOutGetNumDevs"), winmmDevices("midiInGetNumDevs"));
 }
@@ -4016,7 +4181,8 @@ static int winmmChange(void *context, unsigned part, int remove)
 
 static const HcWinmm winmmOps = {NULL, winmmThere, winmmRoom, winmmChange, winmmMade, winmmKeep};
 
-/* 0, or HC_INSTALL_NO_SOUND, which is told. */
+/* 0, or HC_INSTALL_NO_SOUND, which is told; winmmLeft says which kind. */
+static int winmmLeft;
 static int winmmRegister(void)
 {
     HANDLE mutex = lockDrivers32();
@@ -4024,8 +4190,12 @@ static int winmmRegister(void)
     if (mutex) {
         winmmLook();
         result = HcWinmmRegister(&winmmOps);
+        /* winmm take: Info says that it is done, so it is on the disk before
+         * a wave or midi command can change it. */
+        if (winmmForce && result == HC_WINMM_OK && WkCommitSystemHive() != ERROR_SUCCESS) result = HC_WINMM_FAILED;
     }
     if (mutex) unlockDrivers32(mutex);
+    winmmLeft = result == HC_WINMM_LEFT;
     if (result == HC_WINMM_FAILED)
         printf("The sound driver is installed, but sound could not be connected completely.\n"
                "Run HOSTCTL wave install and HOSTCTL midi install.\n");
@@ -4066,6 +4236,10 @@ static int winmmRemove(void)
 
 /* HcHost's sound. */
 static int hostSound(void *context) { (void)context; return !winmmRemove(); }
+
+#include "hostctl_record.h"
+#include "../rt/rtsha256.h"
+#include "hostctl_record_win.h"
 
 #endif
 
@@ -5783,6 +5957,7 @@ static int command(int argc, char **argv)
     if (!stricmp(argv[1], "debugfilter")) return debugFilter(argc, argv);
     if (!stricmp(argv[1], "kmdf")) return kmdf(argc, argv);
     if (!stricmp(argv[1], "probe")) return probe(argc, argv);
+    if (recAsked(argc, argv)) return recCommand(argc, argv);
     if (!stricmp(argv[1], "install") || !stricmp(argv[1], "early") || !stricmp(argv[1], "boot") ||
         (!stricmp(argv[1], "host") && argc > 2 &&
          (!stricmp(argv[2], "register") || !stricmp(argv[2], "unregister")))) return hostCommand(argc, argv);
@@ -5827,7 +6002,8 @@ static int command(int argc, char **argv)
                       argc > 5 ? argv[5] : NULL);
     if (!stricmp(argv[1], "audio")) return audioSettings(argc - 2, argv + 2);
     if (argc == 3 && !stricmp(argv[1], "winmm") && !stricmp(argv[2], "auto")) return winmmAuto();
-    if (argc == 3 && !stricmp(argv[1], "winmm") && !stricmp(argv[2], "remove")) return winmmRemove();
+    if (argc == 3 && !stricmp(argv[1], "winmm") && !stricmp(argv[2], "remove")) return winmmRemoveLocked();
+    if (argc == 4 && !stricmp(argv[1], "winmm") && !stricmp(argv[2], "take")) return winmmTake(argv[3]);
     if (!stricmp(argv[1], "wave") && argc > 2) return waveDriver(argv[2], argc > 3 ? argv[3] : NULL);
     if (!stricmp(argv[1], "selftest")) {
         HANDLE h = openHost(GENERIC_READ);

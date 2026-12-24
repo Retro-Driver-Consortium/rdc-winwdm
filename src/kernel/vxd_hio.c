@@ -1092,6 +1092,21 @@ static VOID NTAPI ioUnregisterShutdownNotification(PDEVICE_OBJECT device)
     if (extra) extra->ShutdownNotify = FALSE;
 }
 
+/* The device's driver by the last part of its object's name, for the hang
+ * log's points (record 0198). */
+static PCSTR hangDriver(PDEVICE_OBJECT device, char *out, ULONG bytes)
+{
+    PUNICODE_STRING name = device->DriverObject ? &device->DriverObject->DriverName : NULL;
+    ULONG chars = name && name->Buffer ? name->Length / sizeof(WCHAR) : 0, i, n = 0;
+    for (i = 0; i < chars; ++i) {
+        WCHAR c = name->Buffer[i];
+        if (c == '\\') n = 0;
+        else if (n < bytes - 1) out[n++] = c > 0x20 && c < 0x7f ? (char)c : '?';
+    }
+    out[n] = 0;
+    return n ? out : NULL;
+}
+
 /* IRP_MJ_SHUTDOWN with a bound (design record 0038, section 3.3): a
  * driver that does not answer in 10 s is passed over and its IRP left to
  * its completion, which frees it. */
@@ -1104,6 +1119,18 @@ static BOOLEAN sendMajorTimed(PDEVICE_OBJECT device, UCHAR major, WK_LATE_DONE l
     if (givenUp) WkPlatDebug("WINWDM: IRP_MJ_SHUTDOWN not answered in 10 s, passed over\r\n");
     else WvIoFreeIrp(irp);
     return givenUp;
+}
+
+/* With the hang log on; apart, so that the name's buffer is on no other path. */
+static BOOLEAN sendShutdownLogged(PDEVICE_OBJECT device, WK_LATE_DONE lateDone, PVOID context, ULONG request)
+{
+    char text[24];
+    PCSTR name = hangDriver(device, text, sizeof(text));
+    BOOLEAN late;
+    WkHangCallBegin("IRP_MJ_SHUTDOWN", 0, name);
+    late = sendMajorTimed(device, IRP_MJ_SHUTDOWN, lateDone, context, request);
+    WkHangCallEnd("IRP_MJ_SHUTDOWN", 0, name, late ? STATUS_IO_TIMEOUT : STATUS_SUCCESS);
+    return late;
 }
 
 /* NT sends IRP_MJ_SHUTDOWN to the registered device itself, not the top
@@ -1134,7 +1161,8 @@ static ULONG dispatchShutdown(WK_SHUTDOWN_ENTRY **list, BOOLEAN (*leave)(PDEVICE
                 request = nextTraceRequest();
                 WkCmTraceRing("WkIoShutdown send start request %lu clock %lu ms", request, WkPlatMilliseconds());
             }
-            if (sendMajorTimed(device, IRP_MJ_SHUTDOWN, lateDone, context, request)) ++givenUp;
+            if (WK_HANG_CALLS() ? sendShutdownLogged(device, lateDone, context, request) :
+                sendMajorTimed(device, IRP_MJ_SHUTDOWN, lateDone, context, request)) ++givenUp;
             if (WK_VMM_PORT_TRACE)
                 WkCmTracePort("WkIoShutdown send end target %p clock %lu ms given up %u",
                     (PVOID)device, WkPlatMilliseconds(), givenUp != before);
@@ -1235,12 +1263,26 @@ static PDEVICE_OBJECT powerTarget(PDEVICE_OBJECT device)
     return top;
 }
 
+/* As powerSend, with the hang log on. */
+static VOID powerSendLogged(WK_POWER_REQUEST *request)
+{
+    PCSTR what = request->Minor == IRP_MN_SET_POWER ? "SET_POWER" :
+        request->Minor == IRP_MN_QUERY_POWER ? "QUERY_POWER" : "WAIT_WAKE";
+    char text[24];
+    PCSTR name = hangDriver(request->Top, text, sizeof(text));
+    NTSTATUS status;
+    WkHangCallBegin(what, 0, name);
+    status = WvIofCallDriver(request->Top, request->Irp);
+    WkHangCallEnd(what, 0, name, status);      /* the request may be gone by now */
+}
+
 /* The stack is not walked again: the request goes to the top it was admitted
  * for. A removal begun since is for the driver's remove lock, as on NT. */
 static VOID NTAPI powerSend(PVOID parameter)
 {
     WK_POWER_REQUEST *request = parameter;
-    WvIofCallDriver(request->Top, request->Irp);
+    if (WK_HANG_CALLS()) powerSendLogged(request);
+    else WvIofCallDriver(request->Top, request->Irp);
 }
 
 /* Sent from the system work queue, never inline: the requester may hold

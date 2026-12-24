@@ -275,6 +275,9 @@ class W32:
             self.cc(stem, os.path.join('qa', 'wkwdfx', stem + '.c'), obj, RT_WARN)
             wkwdfx.append(obj)
         infconv = []
+        # INFCONVC /install (design record 0197).
+        drvlogic = os.path.join(self.out, 'drvlogic.obj')
+        self.cc('drvlogic', os.path.join('gui', 'drvlogic.c'), drvlogic, RT_WARN)
         for stem in INFCONV_C:
             obj = os.path.join(self.out, stem + '.obj')
             self.cc(stem, os.path.join('qa', 'infconv', stem + '.c'), obj,
@@ -298,6 +301,8 @@ class W32:
                     objects.append(carrier)
             if name in ('INFCONV', 'INFCONVC'):
                 objects.extend(infconv)
+                if name == 'INFCONVC':
+                    objects.append(drvlogic)
             if name in ('STRMTEST', 'AVSTEST'):
                 objects.extend([video, extras['camera_sample']])
             if name == 'WAVETEST':
@@ -329,6 +334,15 @@ class W32:
                                   'nodefaultlibs,dosseg,map=' + os.path.join(self.out, 'WDMWAVE.map'),
                                   'name', dll, 'file', os.path.join(self.out, 'rt', 'dll32.obj') + ',' + obj + ',' + pcm + ',' + mix,
                                   'library', lib])
+        built.append(dll)
+        # RDCSHA.DLL, which DESKTOP Setup carries (gui.mk's rule).
+        obj = os.path.join(self.out, 'rdcsha.obj')
+        dll = os.path.join(self.out, 'RDCSHA.DLL')
+        self.cc('RDCSHA', os.path.join('rt', 'rdcsha.c'), obj, ['-bd', '-ox', '-wx', '-we'])
+        self.link_pe('RDCSHA', dll, ['@rt/rdcsha.lnk', 'option',
+                                     'nodefaultlibs,dosseg,map=' + os.path.join(self.out, 'RDCSHA.map'),
+                                     'name', dll, 'file', os.path.join(self.out, 'rt', 'dll32.obj') + ',' + obj,
+                                     'library', lib])
         built.append(dll)
         return built
 

@@ -238,8 +238,10 @@ extern const IRegistryKeyVtbl PcKeyVtbl;
 #ifndef WK_PCLIB
 #define PC_KEY_CALL(k, op, native, index, name, information, buffer, length, result) \
     ((k)->SystemHandle ? WhRegistryKeyCall(op, (k)->Key, index, name, information, buffer, length, result) : (native))
+#define PC_SET_VALUE_KEY WhSetValueKey
 #else
 #define PC_KEY_CALL(k, op, native, index, name, information, buffer, length, result) (native)
+#define PC_SET_VALUE_KEY ZwSetValueKey
 #endif
 
 static void keyClose(HANDLE key, BOOLEAN systemHandle)
@@ -318,7 +320,7 @@ static NTSTATUS NTAPI keyEnumerateValue(PREGISTRYKEY iface, ULONG index, KEY_VAL
 static NTSTATUS NTAPI keySetValue(PREGISTRYKEY iface, PUNICODE_STRING name, ULONG type, PVOID data, ULONG size)
 {
     PC_KEY *k = (PC_KEY *)iface;
-    return PC_KEY_CALL(k, WhKeySetValue, ZwSetValueKey(k->Key, name, 0, type, data, size),
+    return PC_KEY_CALL(k, WhKeySetValue, PC_SET_VALUE_KEY(k->Key, name, 0, type, data, size),
         0, name, type, data, size, NULL);
 }
 

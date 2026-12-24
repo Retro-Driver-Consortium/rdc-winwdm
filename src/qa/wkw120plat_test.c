@@ -462,6 +462,8 @@ static long WKW120_STDCALL portClsSetFactory(void *factory)
 
 #include "../kernel/wklog.h"
 #include "../kernel/wklogfile.h"
+#include "../kernel/wkhang.h"
+#include "wk_hang.h"
 
 static unsigned long irqFlags = 0x200UL;
 static unsigned long fileCallCount;
@@ -538,6 +540,8 @@ unsigned long WkW120LogDisable(void)
     irqFlags = 0;
     return token;
 }
+static unsigned long vmmReentered;
+unsigned long WK_CDECL WkW120VmmReenterCount(void) { return vmmReentered; }
 static int nestAfterAppend;
 void WkW120LogRestore(unsigned long token)
 {
@@ -548,6 +552,34 @@ void WkW120LogRestore(unsigned long token)
     }
 }
 unsigned long WK_CDECL WkW120IfsPresent(void) { return ifsPresent; }
+/* The file of the hang log only (record 0198). */
+static int hangTest, hangQueries, hangIdQueries;
+static unsigned long hangSetting;
+static const char *hangIdentity;
+static unsigned char hangFile[WK_HANG_FILE_BYTES];
+static unsigned long WK_CDECL hangFileCall(WK_FILE_CALL *call)
+{
+    switch (call->Eax) {
+    case 0xD500:
+        CHECK(!strcmp((const char *)call->Esi, "C:\\WIN98\\WINWDM.HNG") && call->Edx == 0x101);
+        call->Eax = 9;
+        return 0;
+    case 0xD800:
+        call->Eax = sizeof(hangFile);
+        return 0;
+    case 0xD600:
+        memcpy((void *)call->Esi, hangFile + call->Edx, call->Ecx);
+        call->Eax = call->Ecx;
+        return 0;
+    case 0xD601:
+        memcpy(hangFile + call->Edx, (void *)call->Esi, call->Ecx);
+        call->Eax = call->Ecx;
+        return 0;
+    }
+    CHECK(call->Eax == 0xD700 && call->Ebx == 9);
+    return 0;
+}
+
 unsigned long WK_CDECL WkW120FileCall(WK_FILE_CALL *call)
 {
     const char *path = (const char *)call->Esi;
@@ -555,6 +587,7 @@ unsigned long WK_CDECL WkW120FileCall(WK_FILE_CALL *call)
 
     ++fileCallCount;
     CHECK(irqFlags == 0x200UL);
+    if (hangTest) return hangFileCall(call);
     /* An inline invocation would hang in the real service. */
     if (fileWouldBlock) {
         CHECK(!fileWouldBlock);
@@ -1242,6 +1275,23 @@ long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigne
         CHECK(*bytes == 4);
         *type = 4;
         memcpy(data, &traceData, 4);
+        return 0;
+    }
+    if (key == 2 && !strcmp(name, "HangLog")) {
+        CHECK(*bytes == 4);
+        ++hangQueries;
+        if (!hangSetting) return 2;
+        *type = 4;
+        memcpy(data, &hangSetting, 4);
+        return 0;
+    }
+    if (key == 2 && !strcmp(name, "HangLogId")) {
+        CHECK(hangSetting == 1 && *bytes >= WK_HANG_ID_CHARS + 1);
+        ++hangIdQueries;
+        if (!hangIdentity) return 2;
+        *type = 1;
+        *bytes = strlen(hangIdentity) + 1;
+        strcpy(data, hangIdentity);
         return 0;
     }
     if (key == 2 && !strcmp(name, "AutoSave")) {
@@ -5352,6 +5402,23 @@ static long WK_CDECL kmdfLogLoadOwn(int framework, const char *path, unsigned lo
 
 void wkKmdfTestReset(void);
 
+/* The points of the log that survives a hang (record 0198): one letter each. */
+static char kmdfPoints[16];
+static void WK_CDECL kmdfPoint(const char *line)
+{
+    static const char *const lines[] = {
+        "WKW120: hang log point: KMDF load of wdfldr.sys\r\n",
+        "WKW120: hang log point: KMDF load of wdfldr.sys done\r\n",
+        "WKW120: hang log point: KMDF unload\r\n",
+        "WKW120: hang log point: KMDF unload done\r\n"
+    };
+    unsigned i;
+    size_t at = strlen(kmdfPoints);
+    for (i = 0; i < 4 && strcmp(line, lines[i]); ++i) ;
+    CHECK(i < 4 && at + 1 < sizeof(kmdfPoints));
+    if (at + 1 < sizeof(kmdfPoints)) kmdfPoints[at] = "LlUu?"[i];
+}
+
 static void kmdfLogTests(void)
 {
     static const WKW120_KMDF_LOADER platform = {
@@ -5399,6 +5466,9 @@ static void kmdfLogTests(void)
         wkKmdfLayouts[0].Valid = 0;
         kmdfLogLoads = 0;
         kmdfRefusedBind = NULL;
+        CHECK(!WkW120KmdfPoint);           /* that log is off */
+        WkW120KmdfPoint = kmdfPoint;
+        memset(kmdfPoints, 0, sizeof(kmdfPoints));
         firstPage = 0xc29c7;
         lastPage = 0xc29d9;
         pageQueries = 0;
@@ -5409,7 +5479,10 @@ static void kmdfLogTests(void)
         WkW120KmdfPublish(TEST_SUPPLEMENT, 0, NULL, 0);
         CHECK(kmdfRefusedBind != NULL && !kmdfLogLoads);
         if (kmdfRefusedBind) CHECK(kmdfRefusedBind(NULL, &service, NULL, &globals) != 0);
+        WkW120KmdfPoint = 0;
         CHECK(kmdfLogLoads == 1);
+        /* What was not loaded is not unloaded. */
+        CHECK(!strcmp(kmdfPoints, kmdfLogCase == KMDF_LOAD_FAIL ? "Ll" : "LUul"));
         CHECK(pageQueries == (kmdfLogCase == KMDF_IMAGE_OK ? 19u :
                              kmdfLogCase == KMDF_IMAGE_FAIL ? 2u : 0u));
 
@@ -5672,6 +5745,101 @@ static void exitLoggingTests(void)
     nativeVersion = NULL;
     versionValue = savedVersion;
     vmmVersion = 0x040a;
+}
+
+/* Record 0198: the setting read, and each control message a point written on
+ * the thread that sent it, System_Exit the last. */
+static void hangLogPoints(void)
+{
+    static const struct { unsigned long Message; const char *Line; } points[] = {
+        { 2, "WKW120: hang log point: Init_Complete\r\n" },
+        { 0x31, "WKW120: hang log point: Kernel32_Initialized\r\n" },
+        { 0x32, "WKW120: hang log point: Kernel32_Shutdown\r\n" },
+        { 4, "WKW120: hang log point: Sys_VM_Terminate\r\n" },
+        { 0x17, "WKW120: hang log point: Device_Reboot_Notify\r\n" },
+        { 5, "WKW120: hang log point: System_Exit\r\n" }
+    };
+    unsigned i, on;
+    unsigned long calls, savedFlags = irqFlags;
+    int savedTest = hangTest, savedIfs = ifsPresent;
+    char savedFolder[sizeof(wkLogWindowsDirectory)];
+
+    memcpy(savedFolder, wkLogWindowsDirectory, sizeof(savedFolder));
+    strcpy(wkLogWindowsDirectory, "C:\\WIN98\\");
+    irqFlags = 0x200UL;
+    ifsPresent = 1;
+    hangTest = 1;
+    for (on = 0; on < 2; ++on) {
+        hangSetting = on;
+        hangIdentity = "0123456789ABCDEF";
+        hangQueries = hangIdQueries = 0;
+        CHECK(wkHangIdValid(hangIdentity));
+        wkHangMakeFirst(hangFile, hangIdentity);
+        for (i = 1; i < WK_HANG_SECTORS; ++i)
+            wkHangMakeSector(hangFile + i * WK_HANG_SECTOR, hangIdentity, 0, 0, 0);
+        wkLogReady = 0;
+        WkW120LogInit();
+        wkReadHangLog(2);
+        CHECK(hangQueries == 1 && hangIdQueries == (int)on);
+        CHECK(WkW120KmdfPoint == (on ? wkHangKmdfPoint : 0));
+        calls = fileCallCount;
+        for (i = 0; i < sizeof(points) / sizeof(points[0]); ++i) {
+            const unsigned char *sector = hangFile + (1 + i) * WK_HANG_SECTOR;
+            WkW120HangMessage(points[i].Message);
+            if (!on) {
+                CHECK(fileCallCount == calls && !ringContainsOnce("hang log point"));
+                continue;
+            }
+            {
+                char text[WK_HANG_SECTOR + 1];
+                memcpy(text, sector, WK_HANG_SECTOR);
+                CHECK(!wkHangSame(sector, sector + WK_HANG_SECTOR));
+                text[WK_HANG_SECTOR] = 0;
+                CHECK(strstr(text, points[i].Line) != NULL);
+            }
+            calls = fileCallCount;
+            WkW120HangMessage(0x22);             /* another message: nothing */
+            CHECK(fileCallCount == calls);
+        }
+        if (!on) continue;
+        /* Stopped at System_Exit: no file call from then on. */
+        WkW120HangMessage(0x17);
+        CHECK(fileCallCount == calls);
+
+        /* Not with interrupts masked, nor with the VMM reentered. */
+        wkLogReady = 0;
+        WkW120LogInit();
+        wkReadHangLog(2);
+        WkHangReady();
+        WkLogWrite("text to write\r\n");
+        irqFlags = 0;
+        CHECK(!WkHangWrite() && fileCallCount == calls && irqFlags == 0);
+        irqFlags = 0x200UL;
+        vmmReentered = 1;
+        WkW120HangMessage(0x31);
+        CHECK(fileCallCount == calls);
+        vmmReentered = 0;
+        WkW120HangMessage(0x31);
+        CHECK(fileCallCount > calls);
+
+        /* No identity: off, one line. */
+        hangIdentity = NULL;
+        wkLogReady = 0;
+        WkW120LogInit();
+        wkReadHangLog(2);
+        calls = fileCallCount;
+        WkW120HangMessage(2);
+        CHECK(fileCallCount == calls && ringContainsOnce("HangLogId is missing or not valid"));
+        /* Off again for the tests that follow. */
+        hangSetting = 0;
+    }
+    WkW120KmdfPoint = 0;
+    wkLogReady = 0;
+    WkW120LogInit();
+    hangTest = savedTest;
+    ifsPresent = savedIfs;
+    irqFlags = savedFlags;
+    memcpy(wkLogWindowsDirectory, savedFolder, sizeof(savedFolder));
 }
 
 static unsigned WKW120_STDCALL canSupplyMapping(const char *name)
@@ -6655,6 +6823,7 @@ int main(int argc, char **argv)
     testDeleteGuard();
     loggingTests();
     exitLoggingTests();
+    hangLogPoints();
     coreLineWhole();
     retireTests();
     kmdfOptionTests();

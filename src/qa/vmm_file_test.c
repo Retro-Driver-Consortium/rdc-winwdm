@@ -209,10 +209,43 @@ static void runWorker(void)
     }
 }
 
+/* The semaphore of a blocked caller. While it blocks, the VMM runs the
+ * other threads: one step of them at a time, until one leaves a token. */
+static int callerTokens, callerWaits;
+static void (*othersRun)(void);
+ULONG WkPlatSemaphoreCreate(VOID) { return 7; }
+VOID WkPlatSemaphoreDestroy(ULONG s) { (void)s; }
+VOID WkPlatSemaphoreSignal(ULONG s) { CHECK(s == 7); ++callerTokens; }
+VOID WkPlatSemaphoreWait(ULONG s)
+{
+    int step;
+    CHECK(s == 7);
+    ++callerWaits;
+    for (step = 0; !callerTokens && step < 50; ++step) if (othersRun) othersRun();
+    CHECK(callerTokens == 1);                          /* a wait no one ends, or one woken twice */
+    if (callerTokens) --callerTokens;
+}
+
+static void (*duringNative)(void);
 static LONG nativeProbe(PVOID context)
 {
     CHECK(!WkSchedInThread());
     ++*(int *)context;
+    {
+        /* Such a call is taken for one that waits for a lock after a second. */
+        ULONG began = clockMs;
+        CHECK(!WkFileNativeHeld());
+        clockMs += 999;
+        CHECK(WkFileNativeHeld() == FALSE);
+        clockMs += 1;
+        CHECK(WkFileNativeHeld() == WkFileNativeBusy());
+        clockMs = began;
+    }
+    if (duringNative) {
+        void (*run)(void) = duringNative;
+        duringNative = NULL;
+        run();
+    }
     return 167;
 }
 
@@ -358,9 +391,15 @@ ULONG WkPlatDosCall(WK_DOS_CALL *c)
     return 0;
 }
 
+static void (*duringFile)(void);
 ULONG WkPlatFileCall(WK_FILE_CALL *c)
 {
     ++calls;
+    if (duringFile) {
+        void (*run)(void) = duringFile;
+        duringFile = NULL;
+        run();
+    }
 #ifdef WK_VMM_LOG_HOST_TEST
     if (testLog) {
         CHECK(irqFlags == WK_PLAT_INTERRUPT_FLAG);
@@ -638,10 +677,156 @@ static void callerServeTests(void)
     CHECK(eventProbes == probes + 2 && fileCalls == 1);
 }
 
+/* While the worker is in such a call, a caller that can block makes none
+ * itself; one that only pumps does. */
+static void serveWhileBusy(void)
+{
+    int probes = eventProbes;
+    CHECK(WkFileNativeBusy() && !WkFileCallerWaiting());
+    CHECK(!WkFileCallerYields());
+    CHECK(WkFileCallerBegins());
+    CHECK(WkFileCallerWaiting() && WkFileCallerYields() && WkFileCallerBlocks());
+    WkSchedCallerServe();
+    CHECK(eventProbes == probes);
+    WkFileCallerEnds(TRUE);
+    CHECK(!WkFileCallerWaiting());
+    /* One that cannot block itself leaves nothing to the worker. */
+    WkFpuDepth = 1;
+    CHECK(!WkFileCallerBegins());
+    WkFpuDepth = 0;
+    CHECK(WkFileCallerWaiting() && !WkFileCallerYields());
+    WkFileCallerEnds(FALSE);
+    WkSchedCallerServe();
+    CHECK(eventProbes == probes + 1);
+}
+static int ownRan;
+static void ownNative(void)
+{
+    CHECK(WkFileNativeBusy() && !WkFileNativeHeld());
+    clockMs += 1000;
+    CHECK(WkFileNativeHeld());
+    clockMs += 8999;
+    CHECK(!WkFileLeaveCaller());
+    clockMs += 1;                      /* 10 s: it waits for the caller */
+    CHECK(WkFileLeaveCaller() == WK_FILE_LEAVE_LOCKED);
+    clockMs -= 10000;
+    ++ownRan;
+}
+static void fileHeld(void)
+{
+    clockMs += 29999;
+    CHECK(!WkFileNativeBusy() && !WkFileLeaveCaller());
+    clockMs += 1;                          /* 30 s: it waits for the caller */
+    CHECK(WkFileLeaveCaller() == WK_FILE_LEAVE_LOCKED);
+    clockMs -= 30000;
+}
+static void busyServeTests(void)
+{
+    int i, probes = eventProbes;
+    queueFromEvent(jobFileCall);
+    duringFile = fileHeld;
+    runWorker();
+    CHECK(!duringFile && !WkFileLeaveCaller());
+    for (i = 0; i < 20; ++i) WkSchedPassFromEvent();
+    CHECK(jobDone);
+    WkFileOwnNative(ownNative);
+    CHECK(ownRan == 1 && !WkFileNativeBusy());
+    queueFromEvent(jobFromEvent);
+    queueFromEvent(jobFromEvent);
+    duringNative = serveWhileBusy;
+    runWorker();
+    CHECK(!duringNative && eventProbes == probes + 2);
+    for (i = 0; i < 20; ++i) WkSchedPassFromEvent();
+    CHECK(jobDone);
+}
+
+/* A caller that must wait blocks while the worker has a request or another
+ * VMM thread's pass is open, until the next tick (record 0021, 3.5). */
+static volatile LONG callerDone;
+static int turns;
+static void othersTick(void) { if (++turns == 3) WkFileTick(); }
+static void othersWorker(void) { if (++turns == 3) { runWorker(); WkFileTick(); } }
+/* A second caller blocks behind the first one's wake and takes its token:
+ * its own count is left, and the next tick frees the first. */
+static void othersSteal(void)
+{
+    if (++turns == 1) {
+        WkFileTick();
+        CHECK(callerTokens == 1);
+        CHECK(WkFileBlockCaller(&callerDone) && !callerTokens);
+    } else if (turns == 3) WkFileTick();
+}
+static void othersExit(void) { if (++turns == 3) WkFileExit(); }
+static void jobBlockedPass(void)
+{
+    int waits = callerWaits;
+    CHECK(WkSchedInPass() && WkSchedCallerThread() == WkSchedCurrentThread());
+    vmmThread = 2;
+    CHECK(WkSchedCurrentThread() && !WkSchedCallerThread());
+    turns = 0;
+    othersRun = othersTick;
+    CHECK(WkFileBlockCaller(&callerDone) && callerWaits == waits + 1 && turns == 3);
+    vmmThread = 1;
+}
+static void blockCallerTests(void)
+{
+    int waits = callerWaits, i, probes = eventProbes;
+    KIRQL old = WkIrql;
+    callerDone = 0;
+    othersRun = NULL;
+    WkFileTick();                                      /* no one blocked: no token */
+    CHECK(!callerTokens && !WkFileBlockCaller(&callerDone));   /* nothing to block for */
+    CHECK(WkFileCallerBegins() && !WkFileCallerBlocks());
+    WkFileCallerEnds(TRUE);
+    queueFromEvent(jobFileCall);
+    CHECK(!WkFileCallerBlocks());                      /* no caller waits */
+    CHECK(WkFileCallerBegins() && WkFileCallerBlocks());       /* a file request too */
+    WkFileCallerEnds(TRUE);
+    callerDone = 1;
+    CHECK(!WkFileBlockCaller(&callerDone));
+    callerDone = 0;
+    WkIrql = DISPATCH_LEVEL;
+    CHECK(!WkFileBlockCaller(&callerDone));
+    WkIrql = old;
+    WkFpuDepth = 1;
+    CHECK(!WkFileBlockCaller(&callerDone));
+    WkFpuDepth = 0;
+    CHECK(callerWaits == waits);
+    turns = 0;
+    othersRun = othersSteal;
+    CHECK(WkFileBlockCaller(&callerDone) && callerWaits == waits + 2 && turns == 3 && !callerTokens);
+    turns = 0;
+    othersRun = othersWorker;
+    CHECK(WkFileBlockCaller(&callerDone));             /* the worker runs only now */
+    CHECK(callerWaits == waits + 3 && turns == 3 && !WkFileBlockCaller(&callerDone));
+    for (i = 0; i < 20 && !jobDone; ++i) WkSchedPass();
+    CHECK(jobDone);
+    inThread(jobBlockedPass);
+    othersRun = NULL;
+    WkFileTick();
+    CHECK(callerTokens == 0);
+    /* In a pass of a caller that can block, the call goes to the worker too,
+     * and no pass of the caller's takes it back. */
+    CHECK(WkFileCallerBegins());
+    jobDone = 0;
+    currentJob = jobFromEvent;
+    CHECK(NT_SUCCESS(WkSchedCreateThread(jobThread, NULL, NULL)));
+    for (i = 0; i < 5; ++i) WkSchedPass();
+    CHECK(!jobDone && eventProbes == probes);
+    turns = 0;
+    othersRun = othersWorker;
+    CHECK(WkFileBlockCaller(&jobDone));
+    othersRun = NULL;
+    for (i = 0; i < 20 && !jobDone; ++i) WkSchedPass();
+    CHECK(jobDone && eventProbes == probes + 1);
+    WkFileCallerEnds(TRUE);
+}
+
 /* Kernel32_Shutdown: what waits is made, nothing more is given to the worker. */
 static void closeTests(void)
 {
     int i, probes = eventProbes, refused = eventRefused;
+    CHECK(!WkFileLeaveCaller());
     queueFromEvent(jobFromEvent);
     WkFileKernel32Shutdown();
     CHECK(eventProbes == probes + 1);                  /* made without the worker */
@@ -651,6 +836,23 @@ static void closeTests(void)
     CHECK(NT_SUCCESS(WkSchedCreateThread(jobThread, NULL, NULL)));
     for (i = 0; i < 20 && !jobDone; ++i) WkSchedPassFromEvent();
     CHECK(jobDone && eventProbes == probes + 1 && eventRefused == refused + 1);
+    /* 10 s after it a waiting caller is left, however often it is told. */
+    CHECK(!WkFileLeaveCaller());
+    clockMs += 9000;
+    WkFileKernel32Shutdown();
+    CHECK(!WkFileLeaveCaller());
+    clockMs += 1000;
+    CHECK(WkFileLeaveCaller());
+    /* System_Exit: the last wake, and nothing blocks after it. */
+    queueFromEvent(jobFileCall);
+    callerDone = 0;
+    turns = 0;
+    othersRun = othersExit;
+    CHECK(WkFileBlockCaller(&callerDone) && turns == 3);
+    CHECK(WkFileLeaveCaller() && !WkFileBlockCaller(&callerDone));
+    CHECK(WkFileCallerBegins() && !WkFileCallerBlocks());
+    WkFileCallerEnds(TRUE);
+    othersRun = NULL;
 }
 
 /* The thread an event interrupted gets its processor back while the service
@@ -686,6 +888,8 @@ static void eventPassTests(void)
     CHECK(jobDone && eventProbes == 1 && eventRefused == 2);
     shutdownModel = FALSE;
     callerServeTests();
+    busyServeTests();
+    blockCallerTests();
 }
 
 /* --------------------------------------------------- files of the system's */
@@ -2079,6 +2283,44 @@ static void exitSaveCase(enum log_scenario scenario)
     CHECK(kitOpens == 0);
 }
 
+/* Record 0198: WkStage2Exit's two points are asked for with interrupts on and
+ * before any containment, and nothing after them reaches the file. */
+static int hangCalls;
+static char hangLines[512];
+static int hangMayWrite(void) { CHECK(dmaExitStep == 0 && irqFlags == WK_PLAT_INTERRUPT_FLAG); return 1; }
+static const char *hangDirectory(void) { return "C:\\WINDOWS\\"; }
+static int hangFileSystem(void) { return 1; }
+static void hangLine(const char *text) { WkLogWrite(text); strcat(hangLines, text); }
+static unsigned long WK_CDECL hangFileCall(WK_FILE_CALL *call)
+{
+    CHECK(dmaExitStep == 0 && irqFlags == WK_PLAT_INTERRUPT_FLAG);
+    ++hangCalls;
+    call->Eax = 32;                     /* in use: tried again at the next point */
+    return 1;
+}
+
+static void hangExitCase(BOOLEAN stage2)
+{
+    static const WK_LOG_ENV env = { logTime, logDisable, logRestore };
+    static const WK_HANG_ENV hang = { logDisable, logRestore, hangMayWrite, hangDirectory,
+                                      hangFileSystem, hangLine, hangFileCall, NULL, NULL, NULL };
+    testLog = 1;
+    WkLogInit(&env);
+    WkHangStart(&hang, "0123456789ABCDEF");
+    WkHangReady();
+    hangLines[0] = 0;
+    started = stage2;
+    dmaExitStep = 0;
+    WkStage2Exit();
+    CHECK(!strcmp(hangLines, stage2 ? "WINWDM: hang log point: System_Exit\r\n"
+                                      "WINWDM: hang log point: System_Exit, devices shut down\r\n"
+                                    : "WINWDM: hang log point: System_Exit\r\n"));
+    CHECK(hangCalls == (stage2 ? 2 : 1) && dmaExitStep == (stage2 ? 8 : 0));
+    dmaExitStep = 0;
+    CHECK(!WkHangWrite());
+    CHECK(hangCalls == (stage2 ? 2 : 1));
+}
+
 static void exitSaveTests(void)
 {
     enum log_scenario scenario;
@@ -2097,6 +2339,23 @@ static void exitSaveTests(void)
         }
         CHECK(child > 0 && waitpid(child, &status, 0) == child &&
               WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+    {
+        int stage2;
+        for (stage2 = 0; stage2 < 2; ++stage2) {
+            pid_t child;
+            int status = 0;
+
+            fflush(stdout);
+            child = fork();
+            if (!child) {
+                hangExitCase((BOOLEAN)stage2);
+                fflush(stdout);
+                _exit(failures ? 1 : 0);
+            }
+            CHECK(child > 0 && waitpid(child, &status, 0) == child &&
+                  WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        }
     }
     if (!failures) printf("PASS: Windows 95 exit and restart: no automatic log save, KITCHK /LOG saves\n");
 }

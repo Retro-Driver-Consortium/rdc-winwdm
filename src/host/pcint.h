@@ -200,6 +200,7 @@ typedef struct PC_PIN {
     /* cyclic buffer (WaveCyclic and the WaveRT copy path) */
     PUCHAR Buffer;
     ULONG BufferSize, FrameSize, WriteOffset, LastPosition, Ahead;
+    ULONG Padding;          /* underrun silence at the tail of the Ahead bytes */
     ULONGLONG Written, Played;
     KTIMER Timer;
     KDPC TimerDpc;

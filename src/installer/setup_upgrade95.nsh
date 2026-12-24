@@ -10,7 +10,7 @@
 !endif
 !define UPGRADE95_KEY "${UPGRADE_PREFIX}${VXD}"
 
-; The four VxDs of 95/SETUP.EXE in releases/rdc-winwdm-1.5 and -1.6 have these
+; The four VxDs of 95/SETUP.EXE in releases/rdc-winwdm-1.5, -1.6 and -1.7 have these
 ; sizes and differ in three bytes alone, which hold the WDM level.
 ; setup_upgrade_test.py checks this against the released files.
 !define UPGRADE95_SIZE_15 482977
@@ -21,6 +21,10 @@
 !define UPGRADE95_LEVEL1_16 37706
 !define UPGRADE95_LEVEL2_16 364381
 !define UPGRADE95_LEVEL3_16 364392
+!define UPGRADE95_SIZE_17 509073
+!define UPGRADE95_LEVEL1_17 40327
+!define UPGRADE95_LEVEL2_17 382721
+!define UPGRADE95_LEVEL3_17 382732
 
 Var Upgrade95Active
 
@@ -103,6 +107,7 @@ Function Upgrade95Vxd
   FileSeek $6 0 END $0
   !insertmacro Upgrade95Level 15 "104 104 0" "108 108 4" "112 112 8" "116 116 12"
   !insertmacro Upgrade95Level 16 "128 128 0" "132 132 4" "136 136 8" "140 140 12"
+  !insertmacro Upgrade95Level 17 "32 32 0" "36 36 4" "40 40 8" "44 44 12"
   FileClose $6
   StrCmp $5 "" 0 selected
   recorded_level:

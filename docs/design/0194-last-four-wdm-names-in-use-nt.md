@@ -16,7 +16,7 @@ On a kernel of the list, a result other than the listed place withholds the name
 
 On a kernel outside the list the host cannot confirm the size of the thread object or the width of the count. It relies on the release for both: the published layouts of NT 3.5 to 4.0 give an object of 576 bytes or more, of which the search reads the first 448.
 
-NT 3.1 exports no routine to enter a region, so there is nothing to watch, and the list of its three images stays, with the one check there was before. NT 3.1 also keeps no count for a mutex the thread owns, as read in a guest: there the answer is FALSE for a thread whose only claim is a kernel mutex, where the later systems and Windows 7 answer TRUE. On another NT 3.1 kernel the name is answered by the IRQL alone at the 6.00 level and is not supplied below it.
+NT 3.1 exports no routine to enter a region, so there is nothing to watch, and the list of its three images stays, with the one check there was before. NT 3.1 also keeps no count for a mutex of its own that the thread owns, as read in a guest: there the answer is FALSE for a thread whose only claim is such a mutex, where the later systems and Windows 7 answer TRUE. A mutex that a hosted driver makes counts there too since record [0200](0200-driver-mutexes-on-nt-31.md). On another NT 3.1 kernel the name is answered by the IRQL alone at the 6.00 level and is not supplied below it.
 
 ## 2. `KeSetTargetProcessorDpc`
 
