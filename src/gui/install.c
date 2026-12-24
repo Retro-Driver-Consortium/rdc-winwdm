@@ -14,6 +14,7 @@
 #include "kmdfnt3w.h"
 #endif
 
+#include "../include/wkdrvset.h"
 extern BOOL WkGroup(HWND,const char *,BOOL);
 #ifdef _WIN32
 #define KERNEL_FILE "WINWDM.SYS"
@@ -27,9 +28,45 @@ static const char *files[]={KERNEL_FILE,"INFO.EXE","UNINST.EXE"
      * (design record 0153, section 2). It is a Win32
      * program: the Windows 3.x wizard does not place it. */
     ,"INFCONV.EXE","INFCONVC.EXE"
+    /* For HOSTCTL.EXE, which takes it from its own folder to connect the
+     * sound (wave install). The system's copy is HOSTCTL's to place. */
+    ,"WDMWAVE.DLL"
+#ifdef WK_DRIVER_SETUP
+    /* What Info installs a driver with (design record 0197): HOSTCTL takes
+     * the host and its companions from its own folder. */
+    ,"HOST\\HOSTCTL.EXE","HOST\\WDMHOST.SYS","HOST\\WDMWAVE.DLL","HOST\\STREAM.SYS"
+#endif
 #endif
 };
+#if defined(_WIN32) && defined(WK_DRIVER_SETUP)
+#define FIRST_HOST_FILE 7
+/* The folder of the last four, made before them and gone after them. FALSE
+ * when it is not there to be written to. */
+static BOOL hostFolder(const char *dir,BOOL make)
+{
+    char path[PATH_CAP];
+    unsigned attributes;
+    wsprintf(path,"%s\\HOST",dir);
+    if (!make) return !rmdir(path);         /* only an empty one goes */
+    return !mkdir(path) || (!_dos_getfileattr(path,&attributes) && (attributes & _A_SUBDIR));
+}
+#endif
 #define KIT_FILE_COUNT ((int)(sizeof(files)/sizeof(*files)))
+/* Those that go by their name; the HOST folder's by their content. */
+#ifdef FIRST_HOST_FILE
+#define KIT_NAMED_COUNT FIRST_HOST_FILE
+#else
+#define KIT_NAMED_COUNT KIT_FILE_COUNT
+#endif
+
+/* Where a file of the kit is, under the folder of this program. */
+static const char *sourceName(const char *file)
+{
+#ifdef _WIN32
+    if (!strcmp(file,"WDMWAVE.DLL")) return "host\\WDMWAVE.DLL";
+#endif
+    return file;
+}
 
 #ifdef _WIN32
 static void stagedPath(char *stage,const char *target)
@@ -293,6 +330,18 @@ static BOOL copy(const char *source,const char *target)
         if (ok) WK_TRACE("copy close",target,GetLastError());
         ok=FALSE;
     }
+#ifdef _WIN32
+    /* NT 3.5x reads a program's pages from the disk, not from the cache: one
+     * started or loaded before the copy is written there runs with whatever
+     * the sectors held (record 0201). A copy that cannot be written there
+     * is a copy that failed. */
+    if (ok) {
+        HANDLE written=CreateFileA(target,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                                   NULL,OPEN_EXISTING,0,NULL);
+        ok=written!=INVALID_HANDLE_VALUE && flushHandle(written,target);
+        if (written!=INVALID_HANDLE_VALUE && !CloseHandle(written)) ok=FALSE;
+    }
+#endif
     if (!ok) remove(target);
     return ok;
 }
@@ -362,21 +411,28 @@ static BOOL removeStage(const char *path)
 }
 
 /* The drivers HOSTCTL puts in the system's folder from the kit's HOST folder,
- * each with the size and SHA-256 it has in releases 1.5 and 1.6
- * (installer/upgrade-*.json, held by check_upgrade.py). An upgrade replaces
- * such a file; any other is not known to be the kit's (record 0177, 6.3). */
+ * each with the sizes and SHA-256 it has in releases 1.5 and 1.6, and in 1.7
+ * where that release changed it (installer/upgrade-*.json, held by
+ * check_upgrade.py). An upgrade replaces such a file; any other is not known
+ * to be the kit's (record 0177, 6.3). */
 #ifndef WK_RELEASED_WDMHOST
 #define WK_RELEASED_WDMHOST "573440:E3E0B49A9B5369B1F339ED768CF8268CA8CFD040B88466DE2303E045F329DFBB"
 #define WK_RELEASED_STREAM "53248:9C0C264994E25638A1A91299FF883FB4E4FFA0434E4BB975B435C878108B74CB"
 #endif
-/* The staged name says whose it is: DRIVERS is not the kit's folder. */
+#ifndef WK_RELEASED_WDMHOST_17
+#define WK_RELEASED_WDMHOST_17 "630784:99009C95711DA31175762FB32A6B9BCECD48786E3C66D5EEEC5CB68066C883FC"
+#endif
 #ifndef WK_RELEASED_RDCCNG
 #define WK_RELEASED_RDCCNG "32768:3CB86EEF49E7276505425BA889332F8A8E7E8DEDF10E65BE1AB039C28553DD5B"
 #endif
-static const struct { const char *name, *stage, *released; } systemFiles[]={
-    {"WDMHOST.SYS","RDCWDMH.N16",WK_RELEASED_WDMHOST},
-    {"STREAM.SYS","RDCSTRM.N16",WK_RELEASED_STREAM}
+#ifndef WK_RELEASED_RDCCNG_17
+#define WK_RELEASED_RDCCNG_17 "32768:DA872C0905DDBA8DD78E22C84F5DAA4E69209D24AB1E133125E2C210095891EB"
+#endif
+static const struct { const char *name, *stage, *released[2]; } systemFiles[]={
+    {"WDMHOST.SYS","RDCWDMH.N16",{WK_RELEASED_WDMHOST,WK_RELEASED_WDMHOST_17}},
+    {"STREAM.SYS","RDCSTRM.N16",{WK_RELEASED_STREAM,WK_RELEASED_STREAM}}
 };
+#define SYSTEM_FILES (sizeof(systemFiles)/sizeof(*systemFiles))
 
 /* The second whole copy of WDMHOST.SYS that the service names while the file
  * of a host with Start 0 is replaced (record 0177, section 6.3). */
@@ -439,52 +495,34 @@ static BOOL soundEntriesLeft(void)
     return status==ERROR_SUCCESS ? parts!=0 : status!=ERROR_FILE_NOT_FOUND;
 }
 
-/* Never the file the service names, or may name when it cannot be read. A
- * Windows that started from it holds it until its next start. */
-static void removeHostSide(void)
-{
-    char side[PATH_CAP];
-    const char *named;
-    HKEY key;
-    LONG status=RegOpenKeyExA(HKEY_LOCAL_MACHINE,HOST_SERVICE,0,KEY_QUERY_VALUE,&key);
-    if (status==ERROR_SUCCESS) RegCloseKey(key);
-    if (!systemDriverPath(side,"RDCWDMH.SYS") || cngAbsent(side)) return;
-    /* The disk may still name it when the flush of the name failed. */
-    named=hostNamed();
-    if (status==ERROR_FILE_NOT_FOUND || (!hostSideKept && named && named!=hostSide && nameHost(named)))
-        remove(side);
-}
-
 static BOOL removeKitStages(const char *dir)
 {
     char target[PATH_CAP], stage[PATH_CAP];
     int i;
-    for (i=0;i<KIT_FILE_COUNT;++i) {
+    for (i=0;i<KIT_NAMED_COUNT;++i) {
         wsprintf(target,"%s\\%s",dir,files[i]);
         stagedPath(stage,target);
         if (!removeStage(stage)) return FALSE;
     }
-    for (i=0;i<(int)(sizeof(systemFiles)/sizeof(*systemFiles));++i) {
-        if (!systemDriverPath(stage,systemFiles[i].stage) || !removeStage(stage)) return FALSE;
-    }
-    removeHostSide();
     wsprintf(stage,"%s\\KIT.NEW",dir);
     if (!removeStage(stage)) return FALSE;
     wsprintf(stage,"%s\\KIT.N16",dir);
     return removeStage(stage);
 }
 
-static BOOL readCngId(const char *path,char *id)
+/* 1 a whole one, 0 another content, -1 one that cannot be read. */
+static int parseCngId(const char *path,char *id)
 {
     FILE *f=fopen(path,"rb");
     size_t n;
     char *colon, *hex;
-    BOOL ok;
-    if (!f) return FALSE;
+    BOOL bad;
+    if (!f) return -1;
     n=fread(id,1,CNG_ID_CAP,f);
-    ok=!ferror(f) && n<CNG_ID_CAP;
+    bad=ferror(f);
     fclose(f);
-    if (!ok) return FALSE;
+    if (bad) return -1;
+    if (n>=CNG_ID_CAP) return FALSE;
     id[n]=0;
     for (colon=id; *colon>='0' && *colon<='9'; ++colon) {}
     if (colon==id || *colon!=':' || n-(size_t)(colon-id)!=65 || strlen(colon+1)!=64)
@@ -492,6 +530,11 @@ static BOOL readCngId(const char *path,char *id)
     for (hex=colon+1; *hex; ++hex)
         if (!strchr("0123456789ABCDEF",*hex)) return FALSE;
     return TRUE;
+}
+
+static BOOL readCngId(const char *path,char *id)
+{
+    return parseCngId(path,id)==1;
 }
 
 /* Use the same decimal size and uppercase SHA-256 as Explorer Setup. */
@@ -532,6 +575,63 @@ static BOOL deleteCngHandle(HANDLE file)
     return setInformation && setInformation(file,status,&disposition,1,13)==0;
 }
 
+/* The two staged names and RDCWDMH.SYS are in DRIVERS, which is not the kit's
+ * folder: a file there is the kit's when it is one of a released kit or of
+ * this one, and any other stays (record 0177, section 6.3). Setup brings each
+ * there whole, so that a cut leaves no part of one that nothing knows.
+ * systemBundled is this kit's own; "" when it is not known. */
+static char systemBundled[SYSTEM_FILES][CNG_ID_CAP];
+enum { COPY_NONE, COPY_OURS, COPY_OTHER, COPY_HELD };
+
+static BOOL systemFileKnown(unsigned file,const char *id)
+{
+    return !strcmp(id,systemBundled[file]) || !strcmp(id,systemFiles[file].released[0]) ||
+           !strcmp(id,systemFiles[file].released[1]);
+}
+
+/* One that cannot be read is not known to be the kit's. With DROP one of the
+ * kit's is deleted: COPY_NONE then, or COPY_HELD when it is in use. */
+static int systemCopy(const char *path,unsigned file,BOOL drop)
+{
+    char id[CNG_ID_CAP];
+    HANDLE f;
+    int found=COPY_OTHER;
+    if (cngAbsent(path)) return COPY_NONE;
+    f=CreateFileA(path,drop ? GENERIC_READ|DELETE : GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    if (f==INVALID_HANDLE_VALUE) return COPY_OTHER;
+    if (cngIdentity(f,id) && systemFileKnown(file,id))
+        found=!drop ? COPY_OURS : deleteCngHandle(f) ? COPY_NONE : COPY_HELD;
+    CloseHandle(f);
+    return found;
+}
+
+/* Never the file the service names, or may name when it cannot be read. A
+ * Windows that started from it holds it until its next start. */
+static void removeHostSide(void)
+{
+    char side[PATH_CAP];
+    const char *named;
+    HKEY key;
+    LONG status=RegOpenKeyExA(HKEY_LOCAL_MACHINE,HOST_SERVICE,0,KEY_QUERY_VALUE,&key);
+    if (status==ERROR_SUCCESS) RegCloseKey(key);
+    if (!systemDriverPath(side,"RDCWDMH.SYS") || systemCopy(side,0,FALSE)!=COPY_OURS) return;
+    /* The disk may still name it when the flush of the name failed. */
+    named=hostNamed();
+    if (status==ERROR_FILE_NOT_FOUND || (!hostSideKept && named && named!=hostSide && nameHost(named)))
+        systemCopy(side,0,TRUE);
+}
+
+/* What a run that was cut left in the system's folder. */
+static BOOL removeSystemCopies(void)
+{
+    char stage[PATH_CAP];
+    unsigned i;
+    for (i=0;i<SYSTEM_FILES;++i)
+        if (!systemDriverPath(stage,systemFiles[i].stage) || systemCopy(stage,i,TRUE)==COPY_HELD) return FALSE;
+    removeHostSide();
+    return TRUE;
+}
+
 static BOOL removeCng(const char *dir)
 {
     char receipt[PATH_CAP], target[PATH_CAP], wanted[CNG_ID_CAP], actual[CNG_ID_CAP];
@@ -553,6 +653,99 @@ static BOOL removeCng(const char *dir)
         if (status!=ERROR_FILE_NOT_FOUND && status!=ERROR_PATH_NOT_FOUND) return FALSE;
     }
     return !remove(receipt);
+}
+#endif
+
+#if defined(_WIN32) && (defined(WK_DRIVER_SETUP) || defined(WK_SETUP))
+static BOOL hostIdentity(const char *path,char *id)
+{
+    BOOL ok;
+    HANDLE file=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    if (file==INVALID_HANDLE_VALUE) return FALSE;
+    ok=cngIdentity(file,id);
+    return CloseHandle(file) && ok;
+}
+
+/* On the disk before the file it names. */
+static BOOL writeHostReceipt(const char *receipt,const char *id)
+{
+    DWORD size=(DWORD)strlen(id), written;
+    BOOL ok;
+    HANDLE file=CreateFileA(receipt,GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
+    if (file==INVALID_HANDLE_VALUE) return FALSE;
+    ok=WriteFile(file,id,size,&written,NULL) && written==size && flushHandle(file,receipt);
+    return CloseHandle(file) && ok;
+}
+#endif
+
+#if defined(_WIN32) && defined(WK_DRIVER_SETUP)
+/* Whose a file of the HOST folder is, its content says and not its name.
+ * NAME.ID beside it has the size and SHA-256 of the one Setup placed. While
+ * an upgrade replaces it, NAME.IDN has those of the new one, NAME.N16. Both
+ * come under these names whole (placeHostSide), so that one that is not a
+ * whole receipt, or not a file that a receipt has, is another program's. */
+static void hostReceipt(char *receipt,const char *target,BOOL next)
+{
+    strcpy(receipt,target);
+    strcpy(strrchr(receipt,'.')+1,next ? "IDN" : "ID");
+}
+
+/* 1 a whole receipt, 0 none or another file, -1 one that cannot be read. */
+static int readHostReceipt(const char *target,BOOL next,char *id)
+{
+    char path[PATH_CAP];
+    hostReceipt(path,target,next);
+    return cngAbsent(path) ? 0 : parseCngId(path,id);
+}
+
+/* 1 when Setup placed this content under this name, -1 when that is not known. */
+static int hostRecorded(const char *target,const char *id)
+{
+    char wanted[CNG_ID_CAP];
+    int next, got, known=0;
+    for (next=0;next<2;++next) {
+        got=readHostReceipt(target,next,wanted);
+        if (got>0 && !strcmp(wanted,id)) return 1;
+        if (got<0) known=-1;
+    }
+    return known;
+}
+
+/* Uninstall. FALSE: in use, or the disk failed. *left: something is there
+ * that Setup did not put there, and it stays. */
+static BOOL removeHostFile(const char *target,BOOL *left)
+{
+    char path[PATH_CAP], id[CNG_ID_CAP];
+    HANDLE file;
+    int next;
+    BOOL ok;
+    stagedPath(path,target);
+    for (next=0;next<2;++next) {
+        const char *name=next ? target : path;
+        file=CreateFileA(name,GENERIC_READ|DELETE,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+        if (file!=INVALID_HANDLE_VALUE) {
+            ok=cngIdentity(file,id);
+            if (ok) {
+                switch (hostRecorded(target,id)) {
+                case 1: ok=deleteCngHandle(file); break;
+                case 0: *left=TRUE; break;
+                default: ok=FALSE;
+                }
+            }
+            if (!CloseHandle(file) || !ok) return FALSE;
+        } else if (!cngAbsent(name)) return FALSE;
+    }
+    /* Last, so that a run after a cut still knows the file. */
+    for (next=0;next<2;++next) {
+        hostReceipt(path,target,next);
+        if (cngAbsent(path)) continue;
+        switch (readHostReceipt(target,next,id)) {
+        case 1: if (remove(path)) return FALSE; break;
+        case 0: *left=TRUE; break;
+        default: return FALSE;
+        }
+    }
+    return TRUE;
 }
 #endif
 
@@ -581,6 +774,89 @@ static BOOL writeCngReceipt(const char *receipt,const char *id)
     return ok && flushPath(receipt,FALSE);
 }
 
+static BOOL moveStaged(char *stage,char *target,DWORD replace);
+static BOOL moveStage(char *stage,char *target);
+
+/* SOURCE's file, or without one the receipt ID, under a free name of the HOST
+ * folder or of the system's. It is made as the kit folder's own HOSTCTL.N16,
+ * whose place is free by now: a cut leaves no part of a file under NAME. */
+static BOOL placeHostSide(char *stage,const char *source,const char *id,char *name)
+{
+    char made[CNG_ID_CAP];
+    BOOL ok=source ? copy(source,stage) && flushPath(stage,FALSE) && hostIdentity(stage,made) && !strcmp(made,id) :
+                     writeHostReceipt(stage,id);
+    if (ok && moveStaged(stage,name,0)) return TRUE;
+    WK_TRACE("upgrade could not make",name,GetLastError());
+    removeStage(stage);
+    return FALSE;
+}
+
+#ifdef WK_DRIVER_SETUP
+/* Before an upgrade or repair changes anything: each name is free or Setup's
+ * own. One that Setup placed and that is damaged since is put back. */
+static BOOL hostFileOurs(const char *target,const char *source)
+{
+    char path[PATH_CAP], id[CNG_ID_CAP], wanted[CNG_ID_CAP];
+    int next;
+    if (!hostIdentity(source,wanted)) return FALSE;
+    if (!cngAbsent(target)) {
+        if (!hostIdentity(target,id)) return FALSE;
+        hostReceipt(path,target,FALSE);
+        if (strcmp(id,wanted) && hostRecorded(target,id)!=1 && !readCngId(path,id)) return FALSE;
+    }
+    for (next=0;next<2;++next) {
+        hostReceipt(path,target,next);
+        if (!cngAbsent(path) && readHostReceipt(target,next,id)!=1) return FALSE;
+    }
+    stagedPath(path,target);
+    return cngAbsent(path) || (hostIdentity(path,id) && hostRecorded(target,id)==1);
+}
+
+/* The file and its receipt are the kit's already. */
+static BOOL hostCurrent(const char *target,const char *source)
+{
+    char wanted[CNG_ID_CAP], id[CNG_ID_CAP];
+    return hostIdentity(source,wanted) && hostIdentity(target,id) && !strcmp(id,wanted) &&
+           readHostReceipt(target,FALSE,id)>0 && !strcmp(id,wanted);
+}
+
+/* The new content is written down before it is staged, and is the recorded
+ * one alone once it is in place: after a cut each file is still known. The
+ * names were looked at before the upgrade began (hostFileOurs). */
+static BOOL refreshHostFile(const char *dir,const char *source,char *target)
+{
+    char id[CNG_ID_CAP], receiptId[CNG_ID_CAP], wanted[CNG_ID_CAP], receipt[PATH_CAP], next[PATH_CAP];
+    char staged[PATH_CAP], stage[PATH_CAP];
+    int pending;
+    if (!hostIdentity(source,wanted)) return FALSE;
+    hostReceipt(receipt,target,FALSE);
+    hostReceipt(next,target,TRUE);
+    stagedPath(staged,target);
+    wsprintf(stage,"%s\\HOSTCTL.N16",dir);
+    if (!removeStage(stage) || !hostFileOurs(target,source) || !removeStage(staged)) return FALSE;
+    if (hostCurrent(target,source)) {
+        WK_TRACE("upgrade left",target,0);
+        return removeStage(next);
+    }
+    /* A cut after the file was replaced: its receipt becomes the first one
+     * before anything else is written. */
+    pending=readHostReceipt(target,TRUE,receiptId);
+    if (pending<0) return FALSE;                /* it may be the only one that knows the file */
+    if (pending && !cngAbsent(target) && !hostIdentity(target,id)) return FALSE;
+    if (pending && !cngAbsent(target) && !strcmp(id,receiptId)) {
+        if (!moveStage(next,receipt)) return FALSE;
+        if (!strcmp(id,wanted)) return TRUE;
+    }
+    if (!removeStage(next) || !placeHostSide(stage,NULL,wanted,next) || !placeHostSide(stage,source,wanted,staged)) return FALSE;
+    if (!moveStage(staged,target)) {
+        removeStage(staged);
+        return FALSE;
+    }
+    WK_TRACE("upgrade replaced",target,0);
+    return moveStage(next,receipt);
+}
+#endif
+
 static BOOL placeCng(const char *dir,char *source,char *leaf,BOOL kitOwned,BOOL *placed)
 {
     char target[PATH_CAP], stage[PATH_CAP], receipt[PATH_CAP];
@@ -608,8 +884,10 @@ static BOOL placeCng(const char *dir,char *source,char *leaf,BOOL kitOwned,BOOL 
         /* A power cut lost the receipt and not the file: over an installed
          * kit a file with a released kit's bytes, or this one's, is the kit's. */
         BOOL current=cngMatches(target,wanted);
-        if (!current && !cngMatches(target,WK_RELEASED_RDCCNG)) return FALSE;
-        if (!removeStage(receipt) || !writeCngReceipt(receipt,current ? wanted : WK_RELEASED_RDCCNG))
+        const char *released=cngMatches(target,WK_RELEASED_RDCCNG_17) ? WK_RELEASED_RDCCNG_17 :
+                                                                        WK_RELEASED_RDCCNG;
+        if (!current && !cngMatches(target,released)) return FALSE;
+        if (!removeStage(receipt) || !writeCngReceipt(receipt,current ? wanted : released))
             return FALSE;
     }
     if (!cngAbsent(receipt) && !readCngId(receipt,actual) && !removeCng(dir)) return FALSE;
@@ -828,7 +1106,8 @@ static const char kitStamp[]=KIT_VERSION_TEXT(WK_KIT_VERSION) "\r\n" KIT_TITLE;
 #undef KIT_VERSION_TEXT
 #undef VERSION_TEXT
 
-static const char *const previousStamps[]={"1.5\r\n" KIT_TITLE,"1.6\r\n" KIT_TITLE};
+static const char *const previousStamps[]={"1.5\r\n" KIT_TITLE,"1.6\r\n" KIT_TITLE,
+                                          "1.7\r\n" KIT_TITLE};
 
 static BOOL stampMatches(const char *path,const char *stamp,size_t size)
 {
@@ -985,7 +1264,7 @@ static BOOL sameImage(const char *installed,const char *bundled)
     return same;
 }
 
-/* WINWDM.SYS of 1.5 and 1.6: its size, and two bytes that hold the level. */
+/* WINWDM.SYS of 1.5 to 1.7: its size, and two bytes that hold the level. */
 #ifndef WK_RELEASED_SIZE
 #define WK_RELEASED_SIZE 28672UL
 #define WK_RELEASED_LEVEL1 4097UL
@@ -1022,7 +1301,7 @@ static BOOL readable(const char *path)
     return f && !fclose(f);
 }
 
-/* An installed system file that is the one releases 1.5 and 1.6 placed. */
+/* An installed system file that is the one a release placed. */
 static BOOL releasedSystemFile(unsigned file)
 {
     char path[PATH_CAP], id[CNG_ID_CAP];
@@ -1031,18 +1310,19 @@ static BOOL releasedSystemFile(unsigned file)
     if (!systemDriverPath(path,systemFiles[file].name)) return FALSE;
     f=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,OPEN_EXISTING,0,NULL);
     if (f==INVALID_HANDLE_VALUE) return FALSE;
-    ok=cngIdentity(f,id) && !strcmp(id,systemFiles[file].released);
+    ok=cngIdentity(f,id) && (!strcmp(id,systemFiles[file].released[0]) ||
+                             !strcmp(id,systemFiles[file].released[1]));
     return CloseHandle(f) && ok;
 }
 
-/* The file is gone and is the kit's to put back: its staged copy is still
+/* The file is gone and is the kit's to put back: its whole staged copy is still
  * there from a cut move, or it is the host the service still names. */
 static BOOL lostSystemFile(unsigned file)
 {
     char path[PATH_CAP];
     if (!systemDriverPath(path,systemFiles[file].name) || !cngAbsent(path) ||
         !systemDriverPath(path,systemFiles[file].stage)) return FALSE;
-    if (!cngAbsent(path)) return TRUE;
+    if (systemCopy(path,file,FALSE)==COPY_OURS) return TRUE;
     return !file && hostNamed();
 }
 
@@ -1192,18 +1472,19 @@ static BOOL flushPath(const char *path,BOOL optional)
     return CloseHandle(file) && ok;
 }
 
-static BOOL moveStage(char *stage,char *target)
+/* REPLACE: 0, or MOVEFILE_REPLACE_EXISTING. */
+static BOOL moveStaged(char *stage,char *target,DWORD replace)
 {
     DWORD status;
     char volume[]="\\\\.\\C:";
-    if (MoveFileExA(stage,target,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+    if (MoveFileExA(stage,target,replace|MOVEFILE_WRITE_THROUGH))
         return TRUE;
     status=GetLastError();
     WK_TRACE("upgrade move with write-through",target,status);
     if (status!=ERROR_INVALID_PARAMETER && status!=ERROR_NOT_SUPPORTED &&
         status!=ERROR_CALL_NOT_IMPLEMENTED)
         return FALSE;
-    if (!MoveFileExA(stage,target,MOVEFILE_REPLACE_EXISTING)) {
+    if (!MoveFileExA(stage,target,replace)) {
         WK_TRACE("upgrade move",target,GetLastError());
         return FALSE;
     }
@@ -1213,6 +1494,11 @@ static BOOL moveStage(char *stage,char *target)
     volume[4]=target[0];
     if (target[1]==':') flushPath(volume,TRUE);
     return TRUE;
+}
+
+static BOOL moveStage(char *stage,char *target)
+{
+    return moveStaged(stage,target,MOVEFILE_REPLACE_EXISTING);
 }
 
 static BOOL refreshStagedFile(const char *source,char *target,char *stage,BOOL *changed)
@@ -1233,6 +1519,31 @@ static BOOL refreshStagedFile(const char *source,char *target,char *stage,BOOL *
     }
     WK_TRACE("upgrade replaced",target,0);
     if (changed) *changed=TRUE;
+    return TRUE;
+}
+
+/* The same for one of systemFiles: its stage is made whole in the kit's folder
+ * and gets its name in the system's then. A file that a cut move lost goes
+ * back from the stage first, also one of another release, so that the disk is
+ * never without it. Nothing is written under the stage's own name, and after a
+ * failure the whole stage stays for the next run. */
+static BOOL refreshSystemFile(const char *dir,unsigned file,const char *source,char *target,char *stage,BOOL *changed)
+{
+    char made[PATH_CAP];
+    if (cngAbsent(target) && systemCopy(stage,file,FALSE)==COPY_OURS) {
+        if (!flushPath(stage,FALSE) || !moveStage(stage,target)) return FALSE;
+        *changed=TRUE;
+    }
+    if (sameImage(target,source)) return systemCopy(stage,file,TRUE)!=COPY_HELD;
+    wsprintf(made,"%s\\HOSTCTL.N16",dir);
+    if (!sameImage(stage,source) && (systemCopy(stage,file,TRUE)!=COPY_NONE ||
+        !placeHostSide(made,source,systemBundled[file],stage))) return FALSE;
+    if (!flushPath(stage,FALSE) || !sameImage(stage,source) || !moveStage(stage,target)) {
+        WK_TRACE("upgrade replacement failed",target,GetLastError());
+        return FALSE;
+    }
+    WK_TRACE("upgrade replaced",target,0);
+    *changed=TRUE;
     return TRUE;
 }
 
@@ -1270,9 +1581,9 @@ static BOOL hostState(BOOL *first,const char **named)
 
 /* Before a host with Start 0 is replaced, and after it: at every cut the
  * service names a whole file that is on the disk. */
-static BOOL hostSideOn(const char *source,const char *target,BOOL *same)
+static BOOL hostSideOn(const char *dir,const char *source,const char *target,BOOL *same)
 {
-    char side[PATH_CAP], volume[]="\\\\.\\C:";
+    char side[PATH_CAP], made[PATH_CAP], volume[]="\\\\.\\C:";
     const char *named;
     BOOL first;
     *same=hostSideKept=FALSE;
@@ -1286,9 +1597,9 @@ static BOOL hostSideOn(const char *source,const char *target,BOOL *same)
     /* Named by a run that was cut, it may be the file Windows started from,
      * and is whole. The name is written again: its flush may have failed. */
     if (named==hostSide) return nameHost(hostSide);
+    wsprintf(made,"%s\\HOSTCTL.N16",dir);
     if (!systemDriverPath(side,"RDCWDMH.SYS") || (!cngAbsent(side) && !nameHost(hostBoot)) ||
-        !removeStage(side) || !copy(source,side) ||
-        !flushPath(side,FALSE) || !sameImage(side,source)) return FALSE;
+        systemCopy(side,0,TRUE)!=COPY_NONE || !placeHostSide(made,source,systemBundled[0],side)) return FALSE;
     volume[4]=side[0];
     return flushPath(volume,FALSE) && nameHost(hostSide);
 }
@@ -1299,29 +1610,29 @@ static BOOL hostSideOff(const char *source,const char *target)
     const char *named;
     BOOL first;
     if (!systemDriverPath(side,"RDCWDMH.SYS") || !hostState(&first,&named)) return FALSE;
-    /* With a copy there the name is written again before the copy goes: its
-     * flush may have failed in an earlier run. */
-    if (named==hostSide || (named && !cngAbsent(side))) {
+    /* With the kit's copy there the name is written again before the copy
+     * goes: its flush may have failed in an earlier run. */
+    if (named==hostSide || (named && systemCopy(side,0,FALSE)==COPY_OURS)) {
         volume[4]=target[0];
         /* Its bytes were flushed under the staged name before the move. The
          * file itself may be running, which NT 3.1 does not open for writing. */
         if (!sameImage(target,source) || !flushPath(volume,FALSE) ||
             !nameHost(named==hostSide ? hostBoot : named)) return FALSE;
-        if (!hostSideKept) remove(side);
+        if (!hostSideKept) systemCopy(side,0,TRUE);
     }
     return TRUE;
 }
 
 /* With the mutex of whoever changes how the service starts (record 0190,
  * section 5), from the look at Start to the end of the move. */
-static BOOL refreshHost(const char *source,char *target,char *stage,BOOL *changed)
+static BOOL refreshHost(const char *dir,const char *source,char *target,char *stage,BOOL *changed)
 {
     BOOL ok=FALSE, same;
     HANDLE lock=CreateMutexA(NULL,FALSE,"RDC-WDMHOST-Start");
     DWORD wait=lock ? WaitForSingleObject(lock,60000) : WAIT_FAILED;
     if (wait==WAIT_OBJECT_0 || wait==WAIT_ABANDONED) {
-        ok=hostSideOn(source,target,&same) &&
-           (same ? removeStage(stage) : refreshStagedFile(source,target,stage,changed)) &&
+        ok=hostSideOn(dir,source,target,&same) &&
+           (same ? systemCopy(stage,0,TRUE)!=COPY_HELD : refreshSystemFile(dir,0,source,target,stage,changed)) &&
            hostSideOff(source,target);
         ReleaseMutex(lock);
     }
@@ -1373,6 +1684,15 @@ static BOOL upgradeSpace(const char *target,const char *source,DWORD cluster,DWO
     return stageSpace(target,source,stage,cluster,free);
 }
 
+/* Before anything is changed: a name Setup needs in the system's folder is
+ * free or has a file of the kit's. */
+static BOOL systemNameUsable(const char *path,unsigned file)
+{
+    if (systemCopy(path,file,FALSE)<=COPY_OURS) return TRUE;
+    WK_TRACE("upgrade found another program's file",path,0);
+    return FALSE;
+}
+
 /* The second copy of a host with Start 0 is there until the first is
  * replaced; used gets its clusters. One the service names, left by a run that
  * was cut, is used as it is; an older one goes first. */
@@ -1385,18 +1705,67 @@ static BOOL hostSideSpace(const char *source,const char *target,DWORD cluster,DW
     *used=0;
     if (!hostState(&first,&named)) return FALSE;
     if (!first || named!=hostBoot || sameImage(target,source)) return TRUE;
-    if (!systemDriverPath(side,"RDCWDMH.SYS") || !fileClusters(side,cluster,&old) ||
+    if (!systemDriverPath(side,"RDCWDMH.SYS") || !systemNameUsable(side,0) || !fileClusters(side,cluster,&old) ||
         !fileClusters(source,cluster,used) || *free+old<*used) return FALSE;
     *free=*free+old-*used;
     return TRUE;
 }
+
+#ifdef WK_DRIVER_SETUP
+/* Whether the volume keeps a short file in its own record, as NTFS does. */
+static BOOL keepsShortFiles(const char *root,BOOL *keeps)
+{
+    char system[16];
+    if (!GetVolumeInformationA(root,NULL,0,NULL,NULL,NULL,system,sizeof(system))) return FALSE;
+    *keeps=!lstrcmpiA(system,"NTFS");
+    return TRUE;
+}
+
+/* What refreshHostFile does with the two receipts, in its order. *later comes
+ * back when the new one takes the first one's place. */
+static BOOL hostReceiptSpace(const char *target,const char *source,DWORD cluster,BOOL resident,
+                             DWORD *free,DWORD *later)
+{
+    char path[PATH_CAP], id[CNG_ID_CAP], pending[CNG_ID_CAP], wanted[CNG_ID_CAP];
+    DWORD first, next;
+    *later=0;
+    hostReceipt(path,target,FALSE);
+    if (!fileClusters(path,cluster,&first)) return FALSE;
+    hostReceipt(path,target,TRUE);
+    if (!fileClusters(path,cluster,&next)) return FALSE;
+    /* NTFS keeps a file this short in its own record: it takes no cluster
+     * and gives none back. */
+    if (resident) first=next=0;
+    if (hostCurrent(target,source)) {
+        *free+=next;
+        return TRUE;
+    }
+    if (readHostReceipt(target,TRUE,pending)>0 && hostIdentity(target,id) && !strcmp(id,pending)) {
+        *free+=first;
+        first=next;
+        next=0;
+        if (hostIdentity(source,wanted) && !strcmp(id,wanted)) return TRUE;
+    }
+    *free+=next;
+    if (!resident) {
+        if (!*free) return FALSE;
+        --*free;
+    }
+    *later=first;
+    return TRUE;
+}
+#endif
 
 static BOOL refreshKit(const char *dir,char *source,char *leaf,BOOL *driverChanged,BOOL *hostChanged)
 {
     typedef BOOL (WINAPI *DISK_SPACE)(LPCSTR,DWORD *,DWORD *,DWORD *,DWORD *);
     DISK_SPACE diskSpace=(DISK_SPACE)(void (*)(void))GetProcAddress(
         GetModuleHandleA("KERNEL32.DLL"),"GetDiskFreeSpaceA");
-    static const int order[]={2,0,1,3,4,5};
+    static const int order[]={2,0,1,3,4,5,6
+#ifdef WK_DRIVER_SETUP
+        ,7,8,9,10
+#endif
+    };
     char target[PATH_CAP], system[PATH_CAP], root[]="C:\\";
     unsigned i, j, recorded, approximate, released;
     DWORD sectors, sectorSize, freeClusters, total, cluster;
@@ -1445,14 +1814,52 @@ static BOOL refreshKit(const char *dir,char *source,char *leaf,BOOL *driverChang
     for (preflight=TRUE;;preflight=FALSE) {
         for (i=0;i<sizeof(order)/sizeof(*order);++i) {
             int file=order[i];
+#ifdef WK_DRIVER_SETUP
+            DWORD receipts=0;
+            BOOL resident;
+            unsigned attributes;
+            /* An earlier kit has no HOST folder. It is made once this kit's
+             * Uninstall is there, which knows it. */
+            if (file==FIRST_HOST_FILE) {
+                wsprintf(target,"%s\\HOST",dir);
+                if (preflight) {
+                    if (cngAbsent(target)) {
+                        if (freeClusters<2) return FALSE;
+                        freeClusters-=2;        /* its own, and one more of its parent's */
+                    } else if (_dos_getfileattr(target,&attributes) || !(attributes & _A_SUBDIR))
+                        return FALSE;           /* a file has the name */
+                } else if (!hostFolder(dir,TRUE)) {
+                    WK_TRACE("upgrade could not make",target,GetLastError());
+                    return FALSE;
+                }
+            }
+#endif
             wsprintf(target,"%s\\%s",dir,files[file]);
             if (file==0) wsprintf(leaf+1,"%s.SYS",stem);
-            else strcpy(leaf+1,files[file]);
+            else strcpy(leaf+1,sourceName(files[file]));
+#ifdef WK_DRIVER_SETUP
+            if (file>=FIRST_HOST_FILE) {
+                if (preflight) {
+                    if (!hostFileOurs(target,source)) {
+                        WK_TRACE("upgrade found another program's file",target,0);
+                        return FALSE;
+                    }
+                    if (!keepsShortFiles(root,&resident) ||
+                        !hostReceiptSpace(target,source,cluster,resident,&freeClusters,&receipts)) return FALSE;
+                } else {
+                    if (!refreshHostFile(dir,source,target)) return FALSE;
+                    continue;
+                }
+            }
+#endif
             if (preflight) {
                 if (!upgradeSpace(target,source,cluster,&freeClusters)) {
                     WK_TRACE("upgrade space check failed",target,GetLastError());
                     return FALSE;
                 }
+#ifdef WK_DRIVER_SETUP
+                if (file>=FIRST_HOST_FILE) freeClusters+=receipts;
+#endif
             } else if (!refreshKitFile(source,target,file==0 ? driverChanged : NULL))
                 return FALSE;
         }
@@ -1463,14 +1870,18 @@ static BOOL refreshKit(const char *dir,char *source,char *leaf,BOOL *driverChang
             wsprintf(leaf+1,"host\\%s",systemFiles[i].name);
             if (preflight) {
                 DWORD extra=0;
+                if (sameImage(system,source)) {
+                    /* It is not staged: another's file under that name stays. */
+                    if (systemCopy(target,i,FALSE)==COPY_OTHER) continue;
+                } else if (!systemNameUsable(target,i)) return FALSE;
                 if ((!i && !hostSideSpace(source,system,cluster,&freeClusters,&extra)) ||
                     !stageSpace(system,source,target,cluster,&freeClusters)) {
                     WK_TRACE("upgrade space check failed",system,GetLastError());
                     return FALSE;
                 }
                 freeClusters+=extra;
-            } else if (i ? !refreshStagedFile(source,system,target,hostChanged) :
-                           !refreshHost(source,system,target,hostChanged)) return FALSE;
+            } else if (i ? !refreshSystemFile(dir,i,source,system,target,hostChanged) :
+                           !refreshHost(dir,source,system,target,hostChanged)) return FALSE;
         }
         if (!preflight) return TRUE;
         wsprintf(target,"%s\\KIT.VER",dir);
@@ -1629,11 +2040,119 @@ static int hostTool(const char *dir,const char *what)
     startup.dwFlags=STARTF_USESHOWWINDOW;
     startup.wShowWindow=SW_HIDE;
     if (!CreateProcessA(program,command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child)) return -1;
-    if (WaitForSingleObject(child.hProcess,120000)==WAIT_OBJECT_0 &&
+    /* A registration is waited for to its end, as Explorer Setup waits: one
+     * left running could make the service after Setup has read that there is
+     * none. */
+    if (WaitForSingleObject(child.hProcess,
+                            strncmp(what,"host register",13) ? 120000 : INFINITE)==WAIT_OBJECT_0 &&
         GetExitCodeProcess(child.hProcess,&code)) result=(int)code;
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
     return result;
+}
+#endif
+
+#ifdef _WIN32
+/* Setup and Uninstall both: Uninstall is built without WK_SETUP.
+ *
+ * Whether the driver host's service is the kit's: HostService under the
+ * kit's uninstall key, as Explorer Setup writes it (design record 0201). */
+static BOOL hostOwned(void)
+{
+    HKEY key;
+    char mark[2];
+    DWORD type, bytes=sizeof(mark);
+    LONG status;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,KIT_ARP_KEY,0,KEY_QUERY_VALUE,&key)!=ERROR_SUCCESS) return FALSE;
+    status=RegQueryValueExA(key,"HostService",NULL,&type,(BYTE *)mark,&bytes);
+    RegCloseKey(key);
+    return status==ERROR_SUCCESS && type==REG_SZ && bytes==sizeof(mark) && mark[0]=='1' && !mark[1];
+}
+
+/* On the disk before what follows. */
+static BOOL setHostOwned(BOOL owned)
+{
+    HKEY key;
+    LONG status;
+    if (RegCreateKeyA(HKEY_LOCAL_MACHINE,KIT_ARP_KEY,&key)!=ERROR_SUCCESS) return FALSE;
+    if (owned) status=RegSetValueExA(key,"HostService",0,REG_SZ,(const BYTE *)"1",2);
+    else {
+        status=RegDeleteValueA(key,"HostService");
+        if (status==ERROR_FILE_NOT_FOUND) status=ERROR_SUCCESS;
+    }
+    if (status==ERROR_SUCCESS) status=RegFlushKey(key);
+    RegCloseKey(key);
+    settleSystemHive();
+    return status==ERROR_SUCCESS;
+}
+
+/* Whether the host has a driver: then another program or the user put it
+ * there, a keyboard's or a mouse's maybe. TRUE when that cannot be told. */
+static BOOL hostHasDrivers(void)
+{
+    HKEY key;
+    char name[PATH_CAP];
+    DWORD n=sizeof(name);
+    LONG status=RegOpenKeyExA(HKEY_LOCAL_MACHINE,HOST_SERVICE "\\Drivers",0,KEY_ENUMERATE_SUB_KEYS,&key);
+    if (status==ERROR_FILE_NOT_FOUND) return FALSE;
+    if (status!=ERROR_SUCCESS) return TRUE;
+    status=RegEnumKeyExA(key,0,name,&n,NULL,NULL,NULL,NULL);
+    RegCloseKey(key);
+    return status!=ERROR_NO_MORE_ITEMS;
+}
+
+/* TRUE when Windows starts through the host, as it does from a USB disk
+ * (its Start is 0), and when that cannot be told: Uninstall removes it only
+ * once it is known that Windows does not. */
+static BOOL hostMayStartWindows(void)
+{
+    HKEY key;
+    DWORD start=0, bytes=sizeof(start), type=0;
+    LONG status=RegOpenKeyExA(HKEY_LOCAL_MACHINE,HOST_SERVICE,0,KEY_QUERY_VALUE,&key);
+    if (status==ERROR_FILE_NOT_FOUND) return FALSE;
+    if (status!=ERROR_SUCCESS) return TRUE;
+    status=RegQueryValueExA(key,"Start",NULL,&type,(BYTE *)&start,&bytes);
+    RegCloseKey(key);
+    return status!=ERROR_SUCCESS || type!=REG_DWORD || bytes!=sizeof(start) || !start;
+}
+#endif
+
+#if defined(_WIN32) && defined(WK_SETUP)
+/* 1 the service is there, 0 it is not, -1 that cannot be told. */
+static int hostServiceThere(void)
+{
+    HKEY key;
+    LONG status=RegOpenKeyExA(HKEY_LOCAL_MACHINE,HOST_SERVICE,0,KEY_QUERY_VALUE,&key);
+    if (status==ERROR_SUCCESS) {
+        RegCloseKey(key);
+        return 1;
+    }
+    return status==ERROR_FILE_NOT_FOUND ? 0 : -1;
+}
+
+/* The driver host, installed by the command Explorer Setup runs on NT 4.0,
+ * from the folder beside this program, where WDMHOST.SYS is. A service that
+ * is there is left as it is. The mark is written before the service is made:
+ * after a cut there is either both, or the mark alone and the next run makes
+ * the service (design record 0201). FALSE when there is no service after it. */
+static BOOL registerHost(char *source,char *leaf)
+{
+    int there=hostServiceThere(), code;
+    BOOL marked=FALSE;
+    if (there<0) return FALSE;
+    if (!there && !hostOwned()) {
+        if (!setHostOwned(TRUE)) return FALSE;
+        marked=TRUE;
+    }
+    strcpy(leaf+1,"host");
+    code=hostTool(source,"host register /setup");
+    settleSystemHive();
+    WK_TRACE("HOSTCTL host register",source,(unsigned long)code);
+    if (code==0) return TRUE;
+    /* 1: another's, made meanwhile. 2 with no service: nothing was made. Any
+     * other answer may follow the service's making, and the mark stays. */
+    if (marked && (code==1 || (code==2 && hostServiceThere()==0))) setHostOwned(FALSE);
+    return code==1;
 }
 #endif
 
@@ -1652,7 +2171,7 @@ BOOL WkInstall(HWND w, unsigned selection, int approximate, unsigned wdmLevel, B
     BOOL wdm600=wdmLevel==0x600 || approximate==2;
     WK_KIT_STATE state;
     BOOL maintenance, upgrade, versionWritten=FALSE, levelsKept=FALSE;
-    BOOL driverChanged=FALSE, hostChanged=FALSE, kmdfDone, audioRestart=FALSE;
+    BOOL driverChanged=FALSE, hostChanged=FALSE, kmdfDone, hosted=TRUE, audioRestart=FALSE;
     const char *audioError="Setup could not save the audio settings.";
     const char *upgradeError="Setup could not finish the upgrade. Run Setup again to retry.";
     BOOL nt4=(GetVersion() & 0xffUL)==4, cngPlaced=FALSE;
@@ -1720,6 +2239,10 @@ BOOL WkInstall(HWND w, unsigned selection, int approximate, unsigned wdmLevel, B
     /* Leave room for the host subfolder, WDMHOST.SYS, and the NUL. */
     if (!leaf || leaf-source>PATH_CAP-20) return error(w,"The installation path is too long.");
 #if defined(_WIN32) && defined(WK_SETUP)
+    for (i=0;maintenance && i<(int)SYSTEM_FILES;++i) {
+        wsprintf(leaf+1,"host\\%s",systemFiles[i].name);
+        if (!hostIdentity(source,systemBundled[i])) systemBundled[i][0]=0;
+    }
     {
         DWORD version=GetVersion();
         if ((approximate==2 || (maintenance && (version & 0xffUL)==3)) &&
@@ -1832,7 +2355,7 @@ commitUpgrade:
             if (!silentInstall)
                 MessageBox(w,driverChanged && !hostChanged ? "Restart Windows to load the updated WINWDM.SYS." :
                              "Restart Windows to load the updated drivers.",KIT_TITLE,MB_OK);
-        } else if (!removeKitStages(dir)) {
+        } else if (!removeSystemCopies() || !removeKitStages(dir)) {
             return unavailable(w,"A kit file is still in use. Close it and retry.");
         } else if ((driverChanged || hostChanged) && !silentInstall)
             MessageBox(w,"Restart Windows to load the updated drivers.",KIT_TITLE,MB_OK);
@@ -1844,9 +2367,19 @@ commitUpgrade:
     if (mkdir(dir) && !emptyFolder(dir))
         return error(w,"Setup needs an empty WINWDM folder under Windows.");
     for (i=0;i<KIT_FILE_COUNT;++i) {
+#if defined(_WIN32) && defined(WK_DRIVER_SETUP)
+        if (i==FIRST_HOST_FILE && !hostFolder(dir,TRUE)) goto failed;
+#endif
         if (i==0) wsprintf(leaf+1,"%s%s",WkTargets[selection].stem,strrchr(KERNEL_FILE,'.'));
-        else strcpy(leaf+1,files[i]);
+        else strcpy(leaf+1,sourceName(files[i]));
         wsprintf(to,"%s\\%s",dir,files[i]);
+#ifdef FIRST_HOST_FILE
+        if (i>=FIRST_HOST_FILE) {
+            char id[CNG_ID_CAP], receipt[PATH_CAP];
+            hostReceipt(receipt,to,FALSE);
+            if (!hostIdentity(source,id) || !writeHostReceipt(receipt,id)) goto failed;
+        }
+#endif
         if (!copy(source,to)) goto failed;
         ++written;
     }
@@ -1925,6 +2458,8 @@ commitUpgrade:
 installed:
     kmdfDone=kmdfStep(w,dir,source,leaf,versionPath,upgrade);
     settleSystemHive();
+    /* NT 3.1 to 4.0 have no driver host of their own. */
+    if ((GetVersion() & 0xffUL)<5) hosted=registerHost(source,leaf);
     /* A WDMHOST made by HOSTCTL is there already on an upgrade. After all
      * else that can fail, and also when the framework's step did: the rest
      * of the kit is installed then (record 0190, section 3). */
@@ -1933,9 +2468,14 @@ installed:
     WK_TRACE("HOSTCTL early auto",dir,(unsigned long)i);
     if (i!=0 && i!=3 && !silentInstall)
         MessageBox(w,"Setup could not make the driver host start with Windows. Run HOSTCTL early on.",KIT_TITLE,MB_OK);
-    if (!kmdfDone) {
+    if (!hosted) {
+        installExitCode=1;
+        if (!silentInstall)
+            MessageBox(w,"Setup could not install the driver host. Restart Windows, then run Setup again.",KIT_TITLE,MB_OK);
+    }
+    if (!kmdfDone || !hosted) {
 #if defined(WK_INSTALL_TRACE) || defined(WK_UPGRADE_TRACE)
-        if (traceLog) finishInstallTrace("KMDF framework step failed");
+        if (traceLog) finishInstallTrace(kmdfDone ? "driver host step failed" : "KMDF framework step failed");
 #endif
         return FALSE;
     }
@@ -1978,6 +2518,19 @@ failed:
 #endif
     remove(manifest);
     for (i=0;i<written;++i) { wsprintf(to,"%s\\%s",dir,files[i]); remove(to); }
+#if defined(_WIN32) && defined(WK_DRIVER_SETUP)
+    /* The folder was empty when this run began. */
+#ifdef WK_SETUP
+    if (!maintenance)
+#endif
+    for (i=FIRST_HOST_FILE;i<KIT_FILE_COUNT;++i) {
+        char receipt[PATH_CAP];
+        wsprintf(to,"%s\\%s",dir,files[i]);
+        hostReceipt(receipt,to,FALSE);
+        removeStage(receipt);
+    }
+    hostFolder(dir,FALSE);
+#endif
 #if defined(_WIN32) && defined(WK_SETUP)
     if (!maintenance)
 #endif
@@ -1988,6 +2541,12 @@ failed:
 BOOL WkUninstall(HWND w)
 {
     char dir[PATH_CAP],driver[PATH_CAP],manifest[PATH_CAP],to[PATH_CAP]; int i;
+#ifdef FIRST_HOST_FILE
+    BOOL left=FALSE;
+#endif
+#ifdef _WIN32
+    BOOL own,kept;
+#endif
 #ifdef _WIN32
     /* The Win32 wizard is the NT service's (driverChange); Windows 95, 98
      * and Me are DESKTOP's, whose removal retires the log (record 0093). */
@@ -2003,6 +2562,20 @@ BOOL WkUninstall(HWND w)
     wsprintf(to,"%s\\HOSTCTL.EXE",dir);
     if (cngAbsent(to) && soundEntriesLeft())
         return error(w,"HOSTCTL.EXE is missing, so the sound driver entries cannot be put back. Run Setup again to restore it, then run Uninstall.");
+    /* The kit's own host goes with it, unless it has drivers. It cannot while
+     * Windows starts from a USB disk through it, which is looked at before
+     * anything is removed. */
+    own=(GetVersion() & 0xffUL)<5 && hostOwned();
+    /* A host with drivers registered in it stays, and Uninstall says so. */
+    kept=own && hostHasDrivers();
+    if (kept) own=FALSE;
+    /* Only HOSTCTL removes it, and the mark goes with the kit. */
+    if (own && cngAbsent(to))
+        return error(w,"HOSTCTL.EXE is missing, so the driver host cannot be removed. Run Setup again to restore it, then run Uninstall.");
+    /* Whoever made the host, and whatever it holds. */
+    if ((GetVersion() & 0xffUL)<5 && hostMayStartWindows())
+        return error(w,"Windows starts from a USB disk through RDC WinWDM, so it cannot be removed now. "
+                       "Turn USB boot off in RDC USB Setup, restart Windows, then run Uninstall again.");
     /* The KMDF framework goes first, on NT 3.1 to 3.51: on a restart answer
      * or a failure Uninstall stops here, so the kit, its group and Uninstall
      * itself stay for the retry (record 0101, "Removal"). */
@@ -2016,7 +2589,7 @@ BOOL WkUninstall(HWND w)
      * drivers, and its start goes back to what it was before this kit set
      * it. A kit whose HOSTCTL is gone can still be removed; the start then
      * stays as it is. */
-    if (!cngAbsent(to)) {
+    if (own || !cngAbsent(to)) {
         i=hostTool(dir,"early restore");
         settleSystemHive();
         if (i!=0 && i!=3) return error(w,"Could not put back how the driver host starts. Run Uninstall again to retry.");
@@ -2024,9 +2597,40 @@ BOOL WkUninstall(HWND w)
         i=hostTool(dir,"winmm remove");
         settleSystemHive();
         if (i!=0) return error(w,"Could not put back the sound driver entries. Run Uninstall again to retry.");
+        /* As Explorer Setup's uninstaller removes a host of its own. */
+        if (own) {
+            static const char *const steps[]={"midi remove","wave remove","host unregister"};
+            unsigned step;
+            for (step=0;step<sizeof(steps)/sizeof(*steps);++step) {
+                i=hostTool(dir,steps[step]);
+                settleSystemHive();
+                if (i!=0) return error(w,"Uninstall could not remove the driver host. Run Uninstall again to retry.");
+            }
+            if (!setHostOwned(FALSE))
+                return error(w,"Uninstall could not remove the driver host. Run Uninstall again to retry.");
+        }
     }
 #endif
     if (!driverChange(driver,FALSE)) return error(w,"Could not unregister the driver. Close RDC WinWDM Info and retry.");
+#ifdef _WIN32
+    /* While the HOST folder's receipts are there, which know this kit's. */
+    for (i=0;i<(int)SYSTEM_FILES;++i) {
+        systemBundled[i][0]=0;
+#ifdef WK_DRIVER_SETUP
+        wsprintf(to,"%s\\HOST\\%s",dir,systemFiles[i].name);
+        if (readHostReceipt(to,FALSE,systemBundled[i])!=1) systemBundled[i][0]=0;
+#endif
+    }
+    if (!removeSystemCopies()) return error(w,"A kit file is still in use. Close it and retry.");
+#endif
+#if defined(_WIN32) && defined(WK_DRIVER_SETUP)
+    /* First the files that a program started from Info may hold: Uninstall,
+     * its group and its entry are still there for the retry. */
+    for (i=FIRST_HOST_FILE;i<KIT_FILE_COUNT;++i) {
+        wsprintf(to,"%s\\%s",dir,files[i]);
+        if (!removeHostFile(to,&left)) return error(w,"A kit file is still in use. Close it and retry.");
+    }
+#endif
 #ifdef _WIN32
     if ((GetVersion() & 0xffUL)==4 && !removeCng(dir))
         return error(w,"Uninstall could not remove RDCCNG.SYS. Run Uninstall again to retry.");
@@ -2047,7 +2651,7 @@ BOOL WkUninstall(HWND w)
         return error(w,"Could not remove the Add/Remove Programs entry. Retry the removal.");
 #endif
     if (!WkGroup(w,dir,FALSE)) return error(w,"Program Manager could not remove the kit group.");
-    for (i=0;i<KIT_FILE_COUNT;++i) {
+    for (i=0;i<KIT_NAMED_COUNT;++i) {
         wsprintf(to,"%s\\%s",dir,files[i]);
         if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
     }
@@ -2060,7 +2664,15 @@ BOOL WkUninstall(HWND w)
     /* A Program Manager item may make the kit directory the process working
      * directory. DOS cannot remove a directory while it is current. */
     if (GetWindowsDirectory(to,sizeof(to))) chdir(to);
+#if defined(_WIN32) && defined(WK_DRIVER_SETUP)
+    hostFolder(dir,FALSE);
+    if (left) MessageBox(w,"Files in WINWDM\\HOST that Setup did not put there were left.",KIT_TITLE,MB_OK);
+#endif
     rmdir(dir);
+#ifdef _WIN32
+    if (kept)
+        MessageBox(w,"The driver host was not removed, because drivers are registered in it.",KIT_TITLE,MB_OK|MB_ICONEXCLAMATION);
+#endif
     return TRUE;
 }
 

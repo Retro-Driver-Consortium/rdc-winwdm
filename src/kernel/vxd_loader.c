@@ -913,7 +913,10 @@ static long libStartDriver(const WK_LIBRARY *library, void *entry, int *started)
     driver->DriverInit = (PDRIVER_INITIALIZE)entry;
     *started = 1;
     {
-        NTSTATUS status = WkXpRunDriverEntry(driver->DriverInit, driver, key);
+        NTSTATUS status;
+        WkHangCallBegin("DriverEntry", 0, library->Name);
+        status = WkXpRunDriverEntry(driver->DriverInit, driver, key);
+        WkHangCallEnd("DriverEntry", 0, library->Name, status);
         /* As for a hosted driver, retain its objects once its code has run. */
         if (!NT_SUCCESS(status)) WkXpDropReinit(driver);
         return status;

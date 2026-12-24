@@ -62,7 +62,7 @@ applies after the next restart.
 
 - `VolumeControl` (DWORD): 1, the default, gives Windows' own Volume Control and the taskbar speaker a volume and mute for each WDM sound device. 0 turns this off.
 - `SoftwareMixer` (DWORD): 1, the default, mixes several programs for a sound device that plays one stream at a time. 2 mixes for every WDM sound device. 0 turns mixing off.
-- `RateConversionQuality` (DWORD): 0 Good, 1 Better, 2 Best. Best: a Pentium or later processor is recommended.
+- `RateConversionQuality` (DWORD): 0 Good, 1 Better, 2 Best. Best: a Pentium or later processor is recommended. It takes far more computing than Good: if sound stutters, choose a lower quality.
 
 WINWDM.386 keeps each device's levels under the `Levels` key below them. If a
 device's saved levels are damaged, it starts silent; raise its master volume in

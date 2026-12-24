@@ -195,7 +195,7 @@ static void put(KEY *key, PCWSTR name, SIZE_T chars, ULONG type, const void *dat
     memcpy(v->Data, data, bytes);
 }
 
-static NTSTATUS ZwSetValueKey(HANDLE key, PUNICODE_STRING name, ULONG zero, ULONG type, PVOID data, ULONG bytes)
+static NTSTATUS WhSetValueKey(HANDLE key, PUNICODE_STRING name, ULONG zero, ULONG type, PVOID data, ULONG bytes)
 {
     (void)zero;
     put(key, name->Buffer, name->Length / sizeof(WCHAR), type, data, bytes);

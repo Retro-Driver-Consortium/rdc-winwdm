@@ -246,5 +246,6 @@ record the whole bound and containment in 12 held-stack shutdowns.
 The two runs with nothing held completed with zero halts. One OSR2
 two-stack run stalled before WINWDM's shutdown callback and never
 reached the halt code. Nine same-image repeats and four HLT-off
-controls completed. The cause remains open in
+controls completed. Its cause remains open; later
+stalls with this symptom were a deadlock inside Windows 95:
 [issue 0004](../issues/0004-osr2-shutdown-screen-without-callback.md).

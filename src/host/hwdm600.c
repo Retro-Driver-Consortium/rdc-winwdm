@@ -1208,7 +1208,7 @@ static NTSTATUS openProperties(HANDLE parent, ULONG lcid, BOOLEAN transient, BOO
     RtlInitUnicodeString(&name, path);
     InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, properties, NULL);
     if (create)
-        status = ZwCreateKey(&scope, KEY_ALL_ACCESS, &attributes, 0, NULL,
+        status = WhCreateKey(&scope, KEY_ALL_ACCESS, &attributes, 0, NULL,
                              transient ? REG_OPTION_VOLATILE : REG_OPTION_NON_VOLATILE, &disposition);
     else status = ZwOpenKey(&scope, KEY_ALL_ACCESS, &attributes);
     ZwClose(properties);

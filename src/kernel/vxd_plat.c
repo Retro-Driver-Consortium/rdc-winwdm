@@ -35,6 +35,7 @@ ULONG WK_CDECL WkVmmMapPhysToLinear(ULONG physical, ULONG bytes, ULONG flags);
 ULONG WK_CDECL WkVmmLinPageLock(ULONG page, ULONG count, ULONG flags);
 ULONG WK_CDECL WkVmmLinPageUnLock(ULONG page, ULONG count, ULONG flags);
 ULONG WK_CDECL WkVmmSystemTime(VOID);
+ULONG WK_CDECL WkVmmReenterCount(VOID);
 ULONG WK_CDECL WkVtdInterruptPeriod(VOID);
 ULONG WK_CDECL WkVmmScheduleEvent(VOID);
 VOID WK_CDECL WkVmmCancelEvent(ULONG handle);
@@ -52,6 +53,8 @@ ULONG WK_CDECL WkVwin32CreateRing0Thread(ULONG stack, VOID (WK_CDECL *start)(VOI
     VOID (WK_CDECL *failed)(VOID));
 VOID WK_CDECL WkPlatFileWorkerThunk(VOID);
 VOID WK_CDECL WkPlatFileWorkerLoop(VOID);
+VOID WK_CDECL WkPlatHangThreadThunk(VOID);
+VOID WK_CDECL WkPlatHangThreadLoop(VOID);
 VOID WK_CDECL WkPlatHaltMasked(VOID);
 VOID WK_CDECL WkPlatSwitchStacks(PULONG fromEsp, ULONG toEsp);
 
@@ -198,7 +201,7 @@ VOID WK_CDECL WkPlatOnEvent(VOID)
     /* CONFIGMG appy time supplies a native context even on a VWIN32
      * without the ring-zero file-thread service. */
     if (biasRefreshDue && !fileSemaphore && !biasAppyPending && !stopping && !WkSchedInPass() &&
-        WkTree && WkTree->CallAtAppyTime) {
+        !WkFileCallerWaiting() && WkTree && WkTree->CallAtAppyTime) {
         biasAppyPending = TRUE;
         if (WkTree->CallAtAppyTime(WkBiasAppyThunk, 0, 0) != WK_CR_SUCCESS)
             biasAppyPending = FALSE;
@@ -229,6 +232,7 @@ VOID WK_CDECL WkPlatOnTick(VOID)
     /* Trace reports the callback delta even if its mask changes mid-wait. */
     ++tickDelivered;
     WkSchedTick();
+    WkFileTick();
     if (WkPlat31IsWindows95()) {
         ULONG now = WkPlatMilliseconds();
         WkWdmAdjustLookasides(now);
@@ -724,9 +728,11 @@ PCSTR WkPlatWindowsDirectory(VOID) { return windowsDirectory; }
  * runs (record 0021, section 3.3), then each time the semaphore wakes it. */
 VOID WK_CDECL WkPlatFileWorkerLoop(VOID)
 {
-    if (WkPlat31IsWindows95()) WkVxd95RefreshTimeBias();
+    /* The bias is in the registry: these too are calls that a blocked caller
+     * must see (record 0021, section 3.5). */
+    if (WkPlat31IsWindows95()) WkFileOwnNative(WkVxd95RefreshTimeBias);
     for (;;) {
-        if (WkPlat31IsWindows95()) refreshBiasIfDue();
+        if (WkPlat31IsWindows95()) WkFileOwnNative(refreshBiasIfDue);
         fileServe();
         WkVmmWaitSemaphore(fileSemaphore, BLOCK_SVC_INTS | BLOCK_THREAD_IDLE);
     }
@@ -766,6 +772,39 @@ BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
 VOID WkPlatFileWorkerWake(VOID)
 {
     if (fileSemaphore) WkVmmSignalSemaphoreNoSwitch(fileSemaphore);
+}
+
+/* ----------------------- the hang log's thread (record 0198, section 4.2) */
+
+/* Not the file worker, which serves hosted drivers and may be what hangs. */
+static volatile ULONG hangSemaphore;
+static VOID (*hangServe)(VOID);
+
+VOID WK_CDECL WkPlatHangThreadLoop(VOID)
+{
+    for (;;) {
+        hangServe();
+        WkVmmWaitSemaphore(hangSemaphore, BLOCK_SVC_INTS | BLOCK_THREAD_IDLE);
+    }
+}
+
+BOOLEAN WkPlatHangThreadStart(VOID (*serve)(VOID))
+{
+    ULONG semaphore;
+    if (!WkVxdHasService("VWIN32  ", VWIN32_CREATE_RING0_THREAD)) return FALSE;
+    semaphore = WkVmmCreateSemaphore(0);
+    if (!semaphore) return FALSE;
+    hangServe = serve;
+    hangSemaphore = semaphore;
+    if (WkVwin32CreateRing0Thread(4096, WkPlatHangThreadThunk, 0, NULL)) return TRUE;
+    hangSemaphore = 0;
+    WkVmmDestroySemaphore(semaphore);
+    return FALSE;
+}
+
+VOID WkPlatHangThreadWake(VOID)
+{
+    if (hangSemaphore) WkVmmSignalSemaphoreNoSwitch(hangSemaphore);
 }
 
 /* ------------------------------ the segment of the chain (record 0007) */
@@ -869,6 +908,41 @@ void WK_CDECL WkPlatLogInit(void)
     logReady = TRUE;
 }
 
+/* Record 0198, section 4: the log that survives a hang is written only with
+ * interrupts on, the VMM not reentered and IRQL PASSIVE_LEVEL, and never by
+ * the thread that runs a pass, which may hold VFAT's lock under an event. A
+ * pass left open by another thread, blocked in a service, does not count: the
+ * log's own thread writes meanwhile. */
+static int hangMayWrite(void)
+{
+    ULONG token = WkPlatDisable();
+    WkPlatRestore(token);
+    return (token & WK_PLAT_INTERRUPT_FLAG) && WkIrql == PASSIVE_LEVEL && !WK_FPU_OPEN() &&
+        !WkSchedPassHere() && !WkVmmReenterCount();
+}
+
+static const char *hangDirectory(void) { return WkPlatWindowsDirectory(); }
+static int hangFileSystem(void) { return WkVxdLoaded("IFSMGR"); }
+static void hangLine(const char *text) { WkPlatDebug(text); }
+
+/* HangLog and, only when it is 1, HangLogId (record 0198, section 5). */
+static VOID readHangLog(WK_HKEY key)
+{
+    static const WK_HANG_ENV env = { WkPlatDisable, WkPlatRestore, hangMayWrite, hangDirectory,
+                                     hangFileSystem, hangLine, WkPlatFileCall,
+                                     WkHangVxdWake, WkHangVxdSettled, WkHangVxdFlush };
+    ULONG value = 0, type = 0, bytes = sizeof(value);
+    char id[20];
+
+    if (WkPlatRegQueryValue(key, "HangLog", &type, &value, &bytes) != WK_ERROR_SUCCESS ||
+        !WkHangParse(value, type, bytes)) return;
+    bytes = sizeof(id) - 1;
+    if (WkPlatRegQueryValue(key, "HangLogId", &type, id, &bytes) != WK_ERROR_SUCCESS ||
+        type != 1 /* REG_SZ */ || bytes >= sizeof(id)) bytes = 0;
+    id[bytes] = 0;
+    WkHangStart(&env, id);
+}
+
 static VOID readLogTrace(VOID)
 {
     static const char path[] =
@@ -896,6 +970,7 @@ static VOID readLogTrace(VOID)
                 WkPlatDebug("WINWDM: Diagnostics\\AutoSave is not a DWORD of 0 or 1, ignored\r\n");
             WkLogSetAutoSave(autoSave);
         }
+        readHangLog(key);
         WkPlatRegCloseKey(key);
         if (error == WK_ERROR_FILE_NOT_FOUND)
             WkPlatDebug("WINWDM: Diagnostics\\Trace is missing\r\n");
@@ -984,14 +1059,20 @@ ULONG WK_CDECL WkStage2Control(WK_DIOC *p)
 
 WK_CONFIGRET WK_CDECL WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType)
 {
+    WK_CONFIGRET result;
     /* No platform, no stage 2: the devnode is left to the system. */
     if (!WkStage2Init()) return WK_CR_DEFAULT;
-    return WkPnpNewDevnode(devnode, loadType);
+    WkHangPoint("WINWDM: hang log point: new devnode\r\n");
+    result = WkPnpNewDevnode(devnode, loadType);
+    WkHangPoint("WINWDM: hang log point: new devnode done\r\n");
+    return result;
 }
 
 void WK_CDECL WkStage2InitComplete(void)
 {
     BOOLEAN ring = (WkLogTrace & WK_TRACE_SETUP) != 0;
+    WkHangVxdReady();
+    WkHangPoint("WINWDM: hang log point: Init_Complete\r\n");
     if (WK_VMM_PORT_TRACE || ring) {
         char line[80];
         format(line, sizeof(line), "WINWDM: Init_Complete, VMM clock %08lx\r\n", WkPlatMilliseconds());
@@ -1016,19 +1097,30 @@ void WK_CDECL WkStage2InitComplete(void)
 void WK_CDECL WkStage2Kernel32Initialized(void)
 {
     BOOLEAN ring = (WkLogTrace & WK_TRACE_SETUP) != 0;
+    WkHangPoint("WINWDM: hang log point: Kernel32_Initialized\r\n");
     if (WK_VMM_PORT_TRACE || ring) {
         char line[80];
         format(line, sizeof(line), "WINWDM: Kernel32_Initialized, VMM clock %08lx\r\n", WkPlatMilliseconds());
         WkPlatDebugPair(WK_VMM_PORT_TRACE ? line : NULL, ring ? line : NULL);
     }
     if (!started) return;
+    WkHangVxdKernel32();
     WkFileKernel32();
 }
 
 /* Kernel32_Shutdown: the worker, a Win32 thread, may not run again. */
 void WK_CDECL WkStage2Kernel32Shutdown(void)
 {
+    WkHangVxdKernel32Shutdown();       /* first: the point below is this thread's own write */
+    WkHangPoint("WINWDM: hang log point: Kernel32_Shutdown\r\n");
     if (started) WkFileKernel32Shutdown();
+}
+
+/* Sys_VM_Terminate: only a point of the log that survives a hang (record
+ * 0198, section 4.1). */
+void WK_CDECL WkStage2SysVmTerminate(void)
+{
+    WkHangPoint("WINWDM: hang log point: Sys_VM_Terminate\r\n");
 }
 
 BOOLEAN WkAudioAvailable(VOID)
@@ -1038,16 +1130,30 @@ BOOLEAN WkAudioAvailable(VOID)
 
 VOID WK_CDECL WkFileQueueLogSave(VOID);
 
+/* Device_Reboot_Notify: the automatic save's one line, then a point of its
+ * own, which that line's once per run does not hold back. */
+void WK_CDECL WkStage2Reboot(void)
+{
+    WkFileQueueLogSave();
+    WkHangPoint("WINWDM: hang log point: Device_Reboot_Notify\r\n");
+}
+
 void WK_CDECL WkStage2Exit(void)
 {
     ULONG token;
     PVOID detachedDma;
+    WkHangPoint("WINWDM: hang log point: System_Exit\r\n");
     if (!started) {
+        WkHangStop();
         WkFileQueueLogSave();
         return;
     }
     WkAudioShutdown();
     WkPnpShutdown();
+    /* The last text the file gets: what is logged from here on, with
+     * interrupts masked, is in the ring only (record 0198, section 4.1). */
+    WkHangPoint("WINWDM: hang log point: System_Exit, devices shut down\r\n");
+    WkHangStop();
     /* Record 0038, section 3.3: masked, the gate closed, then the
      * containment, with no pass between. */
     token = WkPlatDisable();
@@ -1073,6 +1179,7 @@ void WK_CDECL WkStage2Exit(void)
     if (passTimeOut) WkVmmCancelTimeOut(passTimeOut);
     if (passEvent) WkVmmCancelEvent(passEvent);
     tickTimeOut = passTimeOut = passEvent = 0;
+    WkFileExit();
     started = FALSE;
     if (WkPlatKind() == WK_PLATFORM_3X) WkTree31Reset();
     /* One line on the automatic save (none on Windows 95), before platform teardown. */

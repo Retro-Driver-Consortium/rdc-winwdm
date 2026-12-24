@@ -12,11 +12,11 @@ SRC = Path(__file__).resolve().parents[1]
 # These are the VMM's entries into stage 2, including the entries that only
 # queue work. A new control message or native callback needs a new reading
 # of its route before the stack names may remain exact.
-CONTROL = {"23h": ".ioctl", "21h": ".destroy_thread", "5": ".shutdown", "17h": ".reboot",
+CONTROL = {"23h": ".ioctl", "21h": ".destroy_thread", "4": ".sys_vm_terminate", "5": ".shutdown", "17h": ".reboot",
            "22h": ".devnode", "2": ".complete", "31h": ".kernel32", "32h": ".kernel32_shutdown",
            "1": ".ok"}
 NATIVE = {"WkPlatOnEvent", "WkPlatOnTimeOut", "WkPlatOnTick",
-          "WkPlatFileWorkerLoop", "WkIrqDispatch", "WkSehFaultCore",
+          "WkPlatFileWorkerLoop", "WkPlatHangThreadLoop", "WkIrqDispatch", "WkSehFaultCore",
           "WkSehFaultObserve", "WkSehFaultChained"}
 
 # Indirect invocations in the stage-2 files. These include synchronizers,
@@ -25,7 +25,8 @@ NATIVE = {"WkPlatOnEvent", "WkPlatOnTimeOut", "WkPlatOnTick",
 # portable libraries likewise inherit their backend caller's stack.
 CALLS = {
     "vxd_plat.c": set(),
-    "vxd_file.c": {"Closed", "NativeRoutine"},
+    # routine: WINWDM's own registry reads on the worker (WkFileOwnNative).
+    "vxd_file.c": {"Closed", "NativeRoutine", "routine"},
     "vxd_fault.c": {"Read"},
     "vxd_reg.c": {"QueryRoutine", "Routine"},
     "vxd_resassign.c": {"callout"},
@@ -47,7 +48,7 @@ CALLS = {
 # already known. "inherited" includes calls made by drivers themselves.
 ROUTES = {
     "vxd_plat.c": set(),
-    "vxd_file.c": {"removeFile", "serve", "serveNative"},
+    "vxd_file.c": {"WkFileOwnNative", "removeFile", "serve", "serveNative"},
     "vxd_fault.c": {"next"},
     "vxd_reg.c": {"handUnexpanded", "queryAll", "regNotify"},
     "vxd_resassign.c": {"callBus"},
@@ -114,7 +115,10 @@ def check(src=SRC):
     assert "WkNotify" not in broadcast and "WkSchedPass" not in broadcast and "WvKeWait" not in broadcast
     files = (kernel / "vxd_file.c").read_text()
     assert "WkPlatFileWorkerStart(serve)" in body(files, "WkFileKernel32")
-    assert "fileServe();" in body(plat, "WkPlatFileWorkerLoop")
+    worker = body(plat, "WkPlatFileWorkerLoop")
+    assert "fileServe();" in worker
+    # The worker's own registry reads are seen by a blocked caller (record 0021, 3.5).
+    assert "WkFileOwnNative(WkVxd95RefreshTimeBias);" in worker and "WkFileOwnNative(refreshBiasIfDue);" in worker
     for entry, dispatch in (("WkStage2NewDevnode", "WkPnpNewDevnode"),
                             ("WkStage2InitComplete", "WkPnpInitComplete")):
         control = body(plat, entry)

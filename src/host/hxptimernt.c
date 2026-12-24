@@ -368,7 +368,7 @@ static NTSTATUS createOrOpen(PHANDLE output, ACCESS_MASK access, POBJECT_ATTRIBU
     /* Insertions are serialized at PASSIVE_LEVEL. A comparison pins its
      * immutable name while close and rundown can still remove handles. */
     named = name.Buffer != NULL;
-    if (named) KeWaitForSingleObject(&timerNames, Executive, KernelMode, FALSE, NULL);
+    if (named) WhMutexAcquire(&timerNames);
     KeAcquireSpinLock(&timerLock, &old);
     if (name.Buffer) {
         found = timers;
@@ -417,7 +417,7 @@ static NTSTATUS createOrOpen(PHANDLE output, ACCESS_MASK access, POBJECT_ATTRIBU
         }
     }
     KeReleaseSpinLock(&timerLock, old);
-    if (named) KeReleaseMutex(&timerNames, FALSE);
+    if (named) WhMutexRelease(&timerNames);
     if (NT_SUCCESS(status)) WhCopy(output, &result, sizeof(result));
 done:
     if (root) ObDereferenceObject(root);
@@ -916,7 +916,7 @@ VOID WhTimerInit(ULONG version, WH_CLOSE_HANDLE olderClose, WH_WAIT_HANDLE older
     TICK_INCREMENT getIncrement = (TICK_INCREMENT)WhSystemRoutine("KeQueryTimeIncrement");
     previousClose = olderClose;
     KeInitializeSpinLock(&timerLock);
-    KeInitializeMutex(&timerNames, 0);
+    WhMutexInitialize(&timerNames);
     nativeReference = (OBJECT_REFERENCE)WhSystemRoutine("ObfReferenceObject");
     nativeDereference = (OBJECT_REFERENCE)WhSystemRoutine("ObfDereferenceObject");
     checkingOwners = ownerCheckPending = FALSE;

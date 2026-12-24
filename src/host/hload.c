@@ -71,69 +71,6 @@ static PVOID NTAPI hostedSystemRoutine(PUNICODE_STRING name)
     return WhMsiHostedLookup(name->Buffer, name->Length, hostedRuntimeRoutine);
 }
 
-/* NT 3.1 refuses a level-zero mutex wait. The own loader drops gLock
- * before calls that can re-enter it (record 0101, section 9). A kernel
- * mutex also disables normal kernel APCs while it is held; the event gets
- * that from the critical region the host verified for this kernel
- * (hio120.c), entered before a wait on a recorded event and left on its
- * release or a failed wait (record 0101, amendment for NT 3.1 to 3.51,
- * "NT 3.1's mutex"). The loader initialises one mutex (gLock); the table
- * leaves room and a full one fails the loader's initialisation. */
-typedef char WH_LOADER_EVENT_FITS[(sizeof(KEVENT) <= sizeof(KMUTEX)) ? 1 : -1];
-typedef VOID (NTAPI *WH_LOADER_REGION)(VOID);
-#define WH_LOADER_MUTEXES 4
-static PVOID loaderMutexes[WH_LOADER_MUTEXES];
-static ULONG loaderMutexCount;
-static BOOLEAN loaderMutexOverflow;
-static WH_LOADER_REGION loaderEnter, loaderLeave;
-
-static BOOLEAN loaderMutexRecorded(PVOID object)
-{
-    ULONG i;
-    for (i = 0; i < loaderMutexCount; ++i)
-        if (loaderMutexes[i] == object) return TRUE;
-    return FALSE;
-}
-
-/* DllInitialize runs before the loader's exports are published, so no
- * wait reads the table while it grows. */
-static VOID NTAPI kmdfLoaderInitializeMutex(PRKMUTEX mutex, ULONG level)
-{
-    (void)level;
-    KeInitializeEvent((PKEVENT)mutex, SynchronizationEvent, TRUE);
-    if (loaderMutexRecorded(mutex)) return;
-    if (loaderMutexCount < WH_LOADER_MUTEXES) {
-        loaderMutexes[loaderMutexCount++] = mutex;
-    } else if (!loaderMutexOverflow) {
-        loaderMutexOverflow = TRUE;
-        WhLog("host: WDFLDR.SYS: more than %u loader mutexes; its initialisation fails\n",
-              (ULONG)WH_LOADER_MUTEXES);
-    }
-}
-
-static NTSTATUS NTAPI kmdfLoaderWaitForSingleObject(PVOID object, KWAIT_REASON reason,
-    KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout)
-{
-    NTSTATUS status;
-    BOOLEAN recorded = loaderMutexRecorded(object);
-    if (recorded) loaderEnter();
-    status = KeWaitForSingleObject(object, reason, mode, alertable, timeout);
-    if (recorded && status != STATUS_SUCCESS) loaderLeave();
-    return status;
-}
-
-/* The event is set without the Wait form: that form returns at
- * DISPATCH_LEVEL with the dispatcher held, where the region cannot be
- * left. A caller's next wait is then an ordinary one. */
-static LONG NTAPI kmdfLoaderReleaseMutex(PRKMUTEX mutex, BOOLEAN wait)
-{
-    LONG previous;
-    (void)wait;
-    previous = KeSetEvent((PKEVENT)mutex, IO_NO_INCREMENT, FALSE);
-    if (loaderMutexRecorded(mutex)) loaderLeave();
-    return previous;
-}
-
 /* The verified KMDF library's MmGetSystemRoutineAddress (record 0086,
  * section 5; record 0101, section 9). The framework looks RtlGetVersion up
  * and calls it with no NULL check (globals.cpp, FxLibraryGlobalsCommission),
@@ -189,19 +126,16 @@ static int sameDataImport(const char *a, const char *b)
 
 static WH_MODULE *WhModules;
 #ifndef WH_LINK_HOST_TEST
-/* The verified NT 3.1 enter (nt31EnterCriticalRegion, the only routine
- * WhNt3RegionOverride(TRUE) gives that is not the approximate no-op) and
- * the kernel's own leave, or FALSE when the kernel has none verified. */
+/* The own loader's held sections call out, so its mutex must hold normal
+ * kernel APCs back (record 0101, section 9). On NT 3.1 that is so only with
+ * the host's mutex over the verified enter (nt31EnterCriticalRegion, the
+ * only routine WhNt3RegionOverride(TRUE) gives that is not the approximate
+ * no-op) and the kernel's own leave. FALSE when one of them is missing. */
 static BOOLEAN kmdfLoaderRegion(void)
 {
-    PVOID enter = WhNt3RegionOverride(TRUE);
-    PVOID leave = WhSystemRoutine("KeLeaveCriticalRegion");
-    int mode = WhKmdfLoaderMutexMode(WhNtVersion, TRUE,
-        enter != NULL && !WhNt3RegionIsApproximate(), leave != NULL);
-    if (mode != WH_KMDF_MUTEX_EVENT) return FALSE;
-    loaderEnter = (WH_LOADER_REGION)enter;
-    loaderLeave = (WH_LOADER_REGION)leave;
-    return TRUE;
+    return (BOOLEAN)(WhKmdfLoaderMutexMode(WhNtVersion, TRUE,
+        WhMutexRoutine("KeInitializeMutex") != NULL && !WhNt3RegionIsApproximate(),
+        WhSystemRoutine("KeLeaveCriticalRegion") != NULL) == WH_KMDF_MUTEX_HOSTED);
 }
 
 /* The kernel's export first (NT 3.51 and 4.0); else the host's no-op of
@@ -1219,11 +1153,10 @@ static NTSTATUS readImageFileHere(PCUNICODE_STRING path, PVOID *data, ULONG *siz
  * manager's own frames - reaches the file system with too little left,
  * and the overflow there resets the machine (NT 3.51). Below this
  * margin the image is read on a new System thread, which has the whole
- * stack, the boot provider's fallback with it (design record 0035, section 5.1). */
-#define WH_READ_STACK_MARGIN 0x1800
-
+ * stack, the boot provider's fallback with it (design record 0035, section 5.1).
+ * The margin is host.h's WH_STACK_MARGIN. */
 #ifndef WH_LINK_HOST_TEST
-static ULONG stackLeft(void)
+ULONG WhStackLeft(void)
 {
     ULONG_PTR limit, here;
     __asm {
@@ -1256,8 +1189,8 @@ static NTSTATUS readImageFile(PCUNICODE_STRING path, PVOID *data, ULONG *size, B
 {
     WH_READ_REQUEST request;
     NTSTATUS status;
-    ULONG left = stackLeft();
-    if (WhReadOnNewThread(left, WH_READ_STACK_MARGIN)) {
+    ULONG left = WhStackLeft();
+    if (WhReadOnNewThread(left, WH_STACK_MARGIN)) {
         request.Path = path;
         request.Data = NULL;
         request.Size = 0;
@@ -1421,7 +1354,7 @@ static int writeOptInMark(void *context)
     ULONG one = 1;
     return NT_SUCCESS(WhSetValue((HANDLE)context, L"LevelsPending", REG_DWORD, &one, 4));
 }
-static int flushOptInMark(void *context) { return NT_SUCCESS(ZwFlushKey((HANDLE)context)); }
+static int flushOptInMark(void *context) { return NT_SUCCESS(WhFlushKey((HANDLE)context)); }
 
 /* Check the audit-sensitive imports after the native bindings and the
  * NT 3.x compatibility entry points are available (record 0097). */
@@ -1546,7 +1479,7 @@ void WhLevelForImage(HANDLE entry, PCWSTR name)
         int written, flushed;
         levelsMarkTried = TRUE;
         written = NT_SUCCESS(WhSetValue(levelsKey, L"LevelsPending", REG_DWORD, &one, 4));
-        flushed = written && NT_SUCCESS(ZwFlushKey(levelsKey));
+        flushed = written && NT_SUCCESS(WhFlushKey(levelsKey));
         levelsMarked = written && flushed;
         linkLevel = WhLevelAfterMark(linkLevel, implementedLevel, written, flushed, &linkWhy, &linkNotes);
         if (!levelsMarked) {
@@ -1576,7 +1509,7 @@ void WhLevelEnd(void)
     if (WhLevelRemoveMark(levelsMarked, levelsMarkTried, levelsMarkFound) && levelsKey) {
         RtlInitUnicodeString(&name, L"LevelsPending");
         ZwDeleteValueKey(levelsKey, &name);
-        ZwFlushKey(levelsKey);
+        WhFlushKey(levelsKey);
     }
     levelsKey = NULL;
     /* Each loading cycle writes and flushes its own mark (record 0035). */
@@ -2010,8 +1943,6 @@ initialize:
         }
         status = WhDepInitStatus(status, init != NULL, initStatus);
 #ifndef WH_LINK_HOST_TEST
-        if (NT_SUCCESS(status) && service == &privatePath && loaderMutexOverflow)
-            status = STATUS_INSUFFICIENT_RESOURCES;
         if (NT_SUCCESS(status) && service == &privatePath) status = giveOwnHostTable(m);
 #endif
         /* A failed initializer can have published callbacks into the
@@ -2161,14 +2092,14 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
      * section 4a; hpure.h). */
     BOOLEAN imageSeh3, usbdTable = FALSE;
 #ifndef WH_LINK_HOST_TEST
-    BOOLEAN loaderEvent = WhKmdfOwnLoaderNeedsEvent(WhNtVersion, ownLoader) != 0;
+    BOOLEAN loaderRegion = WhKmdfOwnLoaderNeedsRegion(WhNtVersion, ownLoader) != 0;
 #else
     (void)ownLoader;
 #endif
     if (!rva && !bytes) return STATUS_SUCCESS;
 #ifndef WH_LINK_HOST_TEST
-    /* The event alone would not give the mutex's APC exclusion. */
-    if (loaderEvent && !kmdfLoaderRegion()) {
+    /* The mutex alone would not hold kernel APCs back. */
+    if (loaderRegion && !kmdfLoaderRegion()) {
         WhLog("host: %s: own KMDF route refused: no verified critical-region routine on kernel %x for the loader's mutex\n",
               module->Name, WhNtVersion);
         return STATUS_NOT_SUPPORTED;
@@ -2273,22 +2204,6 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
                 address = target ? WhModuleExportForLink(target, NULL, ordinal, TRUE, usbdTable) : NULL;
                 if (!address) { WhLog("host: %s: unresolved %s!#%u\n", module->Name, dll, ordinal); ++missing; continue; }
             } else {
-#ifndef WH_LINK_HOST_TEST
-                if (loaderEvent && !target && !WhStrICmp(dll, "ntoskrnl.exe")) {
-                    if (!WhStrICmp(name, "KeInitializeMutex")) {
-                        *iat = (ULONG)(ULONG_PTR)kmdfLoaderInitializeMutex;
-                        continue;
-                    }
-                    if (!WhStrICmp(name, "KeReleaseMutex")) {
-                        *iat = (ULONG)(ULONG_PTR)kmdfLoaderReleaseMutex;
-                        continue;
-                    }
-                    if (!WhStrICmp(name, "KeWaitForSingleObject")) {
-                        *iat = (ULONG)(ULONG_PTR)kmdfLoaderWaitForSingleObject;
-                        continue;
-                    }
-                }
-#endif
                 if (target)
                     address = WhModuleExportForLink(target, name, 0, FALSE, usbdTable);
                 else if (fileFirst)

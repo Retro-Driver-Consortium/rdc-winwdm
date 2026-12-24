@@ -75,7 +75,7 @@ The readings of design record [0194](../design/0194-last-four-wdm-names-in-use-n
 - **`KeSetTargetProcessorDpc`**: with two processors the DPC for each ran on that one. With one processor it ran once with its arguments.
 - **`PoSetSystemWake`**, **`PoGetSystemWake`**: the mark was on the IRP that was given it and not on another, was gone after `IoReuseIrp`, and was on none of 63 IRPs allocated where a marked one had been freed. A wait/wake request of `PoRequestPowerIrp` had no mark on arrival and had it once set. On Windows 7 the probe does not make these calls: its first build, which made them there on IRPs without a device, stopped the system.
 
-The first run on NT 3.1 stopped with 0x0000000D (`MUTEX_LEVEL_NUMBER_VIOLATION`). The probe waited for a mutex initialised with level 0, as drivers for later Windows do, and NT 3.1 takes no such wait. The probe now gives its mutex level 1. The host does not help a driver that uses level 0 there.
+The first run on NT 3.1 stopped with 0x0000000D (`MUTEX_LEVEL_NUMBER_VIOLATION`). The probe waited for a mutex initialised with level 0, as drivers for later Windows do, and NT 3.1 takes no such wait. The probe now gives its mutex level 1. The host of that build did not help a driver that uses level 0 there; since record [0200](../design/0200-driver-mutexes-on-nt-31.md) it does, and the probe uses level 0 again.
 
 | File | SHA-256 |
 | --- | --- |

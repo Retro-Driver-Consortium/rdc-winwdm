@@ -838,6 +838,18 @@ static void output(void *ctx, const char *text)
         w->print(w->print_arg, text);
 }
 
+static void written_to(void *context, const char *folder)
+{
+    InfConvWin *w = context;
+    char *p = w->folder;
+    if (strlen(folder) >= sizeof(w->folder))
+        return;
+    strcpy(p, folder);
+    for (; *p; ++p)
+        if (*p == '/')
+            *p = '\\';
+}
+
 void InfConvWinSetup(InfConvWin *w, InfConvIO *io,
                      void (*print)(void *, const char *), void *arg)
 {
@@ -863,6 +875,7 @@ void InfConvWinSetup(InfConvWin *w, InfConvIO *io,
     io->unicode = from_ansi;
     io->pin = pin_folder;
     io->unpin = unpin_folders;
+    io->written = written_to;
 }
 
 void InfConvWinClose(InfConvWin *w)

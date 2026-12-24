@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="US-ASCII"?>
 <svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="1000" height="563" viewBox="0 0 1000 563">
-<title>RDC WinWDM v1.7 architecture</title>
+<title>RDC WinWDM v1.8 architecture</title>
 <desc>Setup, HOSTCTL and the INF Converter manage WDM and KMDF support. The middle row shows how each Windows family loads drivers or supplies added services. The bottom rows show the class modules, KMDF pair and native system services.</desc>
 <defs>
   <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
@@ -20,7 +20,7 @@
   .connection { fill: none; stroke: #475569; stroke-width: 1.3; }
 </style>
 <rect x="0" y="0" width="1000" height="563" fill="#ffffff" style="stroke: none"/>
-<text class="title" x="500" y="32" text-anchor="middle">RDC WinWDM v1.7</text>
+<text class="title" x="500" y="32" text-anchor="middle">RDC WinWDM v1.8</text>
 <rect class="open" x="30" y="50" width="300" height="70" rx="5"/>
 <text class="heading" x="180" y="80" text-anchor="middle">Setup, Info and Uninstall</text>
 <text class="body" x="180" y="97" text-anchor="middle">Install and inspect the WDM and KMDF options</text>

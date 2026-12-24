@@ -6,4 +6,4 @@ All WINWDM coverage gaps, including the Windows 98 First Edition supplements, be
 
 <a id="windows-95-beta"></a>
 
-The [Windows 95 coverage gaps](untested-later-release.md#windows-95-later-release) accompany the later-release tasks. Roadmap question 574 supersedes question 573.
+The [Windows 95 coverage gaps](untested-later-release.md#windows-95-later-release) accompany the later-release tasks. Roadmap question 574 supersedes the earlier decision on the release 1 status of Windows 95, kept under "Superseded" in the roadmap.

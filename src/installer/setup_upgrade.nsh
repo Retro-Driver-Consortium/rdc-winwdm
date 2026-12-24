@@ -111,6 +111,17 @@ Function UpgradeStageFile
   System::Call 'kernel32::CopyFileA(t "$UpgradeWitness", t "$UpgradeStage", i 1) i .r0'
   StrCmp $0 1 0 failed
   staged:
+  Call UpgradeCheckStage
+  Return
+  failed:
+    SetErrors
+FunctionEnd
+
+; The stage onto the disk, and compared after it. Nothing is written to it.
+; Uses $0-$4 and $R8-$R9.
+Function UpgradeCheckStage
+  StrCpy $R8 $UpgradeStage
+  StrCpy $R9 $UpgradeWitness
   !insertmacro UpgradePoint 1
   !insertmacro UpgradeFault flush failed
   !insertmacro FlushSetupPath "$UpgradeStage" failed
@@ -480,16 +491,330 @@ FunctionEnd
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\KS"
 !macroend
 
-; Before the HOST folder itself, and on NT 4.0 the staged names of the two
-; files the kit has in the system's folder (RefreshSystemDriver).
+!ifdef LNT4
+; NT 4.0: Setup takes three names in the system's DRIVERS folder, which is not
+; the kit's: RDCWDMH.N16, RDCSTRM.N16 and RDCWDMH.SYS (record 0177, section
+; 6.3). A file there is the kit's when it is this kit's or the installed one's,
+; or has the size and SHA-256 of a released one; any other stays. Each comes
+; there whole (SystemPlace), so that a cut leaves no part of one that nothing
+; knows. check_upgrade.py holds these to the released kits and to install.c.
+!define RELEASED_WDMHOST "573440:E3E0B49A9B5369B1F339ED768CF8268CA8CFD040B88466DE2303E045F329DFBB"
+!define RELEASED_WDMHOST_17 "630784:99009C95711DA31175762FB32A6B9BCECD48786E3C66D5EEEC5CB68066C883FC"
+!define RELEASED_STREAM "53248:9C0C264994E25638A1A91299FF883FB4E4FFA0434E4BB975B435C878108B74CB"
+Var SystemFound
+Var SystemKitCopy
+Var SystemName
+
+; Goes to label when the size $2 is that of the released identity: reading a
+; file through for its SHA-256 takes long on an old computer.
+!macro SystemSize identity label
+  StrLen $3 "$2:"
+  StrCpy $3 "${identity}" $3
+  StrCmp $3 "$2:" ${label}
+!macroend
+
+!macro SystemCopyFunctions prefix
+; "SIZE:DIGEST" of the file named on the stack, in its place; "" for one that
+; cannot be read or has the size of none of the kit's.
+Function ${prefix}SystemIdentity
+  Exch $1
+  Push $2
+  Push $3
+  StrCpy $3 ""
+  System::Call 'kernel32::CreateFileA(t r1, i 0x80000000, i 1, p 0, i 3, i 0, p 0) p .r1'
+  StrCmp $1 -1 done
+  System::Call 'kernel32::GetFileSize(p r1, p 0) i .r2'
+!if "${prefix}" == ""
+  !insertmacro SystemSize "${RELEASED_WDMHOST}" sized
+  !insertmacro SystemSize "${RELEASED_WDMHOST_17}" sized
+  !insertmacro SystemSize "${RELEASED_STREAM}" sized
+  StrCpy $3 ""
+  Goto close
+  sized:
+  StrCpy $3 ""
+!else
+  ; The installed kit's size is not known here.
+  IntCmpU $2 2097152 0 0 close
+!endif
+  Push $1
+  Call ${prefix}KmdfSha256
+  Pop $3
+  StrCmp $3 "" close
+  StrCpy $3 "$2:$3"
+  close:
+  System::Call 'kernel32::CloseHandle(p r1)'
+  done:
+  StrCpy $1 $3
+  Pop $3
+  Pop $2
+  Exch $1
+FunctionEnd
+
+; $SystemFound: "" when nothing is under the name $R8, 1 for a file of the
+; kit's, 0 for any other and for one that cannot be read. $SystemKitCopy is the
+; kit's own copy in HOST, and in Setup $UpgradeWitness this Setup's file. Keeps
+; the registers and clears the error flag.
+Function ${prefix}SystemCopy
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $R9
+  StrCpy $SystemFound ""
+  IfFileExists "$R8" 0 done
+!if "${prefix}" == ""
+  StrCpy $R9 $UpgradeWitness
+  Call SameFiles
+  IfErrors 0 kit
+  StrCpy $R9 $SystemKitCopy
+  Call SameFiles
+  IfErrors 0 kit
+!endif
+  Push $R8
+  Call ${prefix}SystemIdentity
+  Pop $0
+  StrCmp $0 "" other
+  StrCmp $0 "${RELEASED_WDMHOST}" kit
+  StrCmp $0 "${RELEASED_WDMHOST_17}" kit
+  StrCmp $0 "${RELEASED_STREAM}" kit
+!if "${prefix}" != ""
+  Push $SystemKitCopy
+  Call ${prefix}SystemIdentity
+  Pop $1
+  StrCmp $0 $1 kit
+!endif
+  other:
+  StrCpy $SystemFound 0
+  Goto done
+  kit:
+  StrCpy $SystemFound 1
+  done:
+  ClearErrors
+  Pop $R9
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+!macroend
+!insertmacro SystemCopyFunctions ""
+!insertmacro SystemCopyFunctions "un."
+
+; This Setup's file whole under the free name $R8. It is made under a name of
+; the kit's own folder, and the move replaces nothing. Uses $0-$4 and $R8-$R9.
+Function SystemPlace
+  StrCpy $SystemName $R8
+  CreateDirectory "$INSTDIR\HOST"
+  ClearErrors
+  Delete "$INSTDIR\HOST\WDMHOST.N16"
+  IfErrors failed
+  System::Call 'kernel32::CopyFileA(t "$UpgradeWitness", t "$INSTDIR\HOST\WDMHOST.N16", i 1) i .r0'
+  StrCmp $0 1 0 failed
+  !insertmacro UpgradePoint 35
+  !insertmacro FlushSetupPath "$INSTDIR\HOST\WDMHOST.N16" failed
+  StrCpy $R8 "$INSTDIR\HOST\WDMHOST.N16"
+  StrCpy $R9 $UpgradeWitness
+  Call SameFiles
+  IfErrors failed
+  !insertmacro UpgradeFault place failed
+  System::Call 'kernel32::MoveFileExA(t "$INSTDIR\HOST\WDMHOST.N16", t "$SystemName", i 8) i .r0'
+  StrCmp $0 1 placed
+  System::Call 'kernel32::MoveFileExA(t "$INSTDIR\HOST\WDMHOST.N16", t "$SystemName", i 0) i .r0'
+  StrCmp $0 1 0 failed
+  !insertmacro FlushSetupVolume "$SystemName" placed
+  placed:
+  !insertmacro UpgradePoint 36
+  ClearErrors
+  Return
+  failed:
+    Delete "$INSTDIR\HOST\WDMHOST.N16"
+    Push "Setup: could not make $SystemName."
+    Call AppendSetupLog
+    SetErrors
+FunctionEnd
+
+; UpgradeKitFile for a file in the system's folder, with $SystemKitCopy beside
+; the four Upgrade paths. Keeps the registers. $SystemMade says what it did: 1
+; when the file under the driver's name can only be one that this run made, 0
+; when it put a stage back that was there, "" when it did neither.
+Var SystemMade
+Function UpgradeSystemFile
+  StrCpy $SystemMade ""
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $R8
+  Push $R9
+  StrCpy $R8 $UpgradeStage
+  Call SystemCopy
+  ${If} $SystemFound == 1
+  ${AndIfNot} ${FileExists} "$UpgradeLive"
+    ; A file that a cut move lost goes back from the stage first, also one of
+    ; another release, so that the disk is never without it.
+    !insertmacro FlushSetupPath "$UpgradeStage" failed
+    System::Call 'kernel32::MoveFileExA(t "$UpgradeStage", t "$UpgradeLive", i 8) i .r0'
+    ${If} $0 != 1
+      System::Call 'kernel32::MoveFileExA(t "$UpgradeStage", t "$UpgradeLive", i 0) i .r0'
+    ${EndIf}
+    StrCmp $0 1 0 failed
+    StrCpy $SystemMade 0
+    StrCpy $UpgradeReplaced 1
+    StrCpy $SystemFound ""
+  ${EndIf}
+  StrCpy $R8 $UpgradeLive
+  StrCpy $R9 $UpgradeWitness
+  Call SameFiles
+  ${IfNot} ${Errors}
+    ${If} $SystemFound == 1
+      Delete "$UpgradeStage"
+      IfErrors failed
+    ${EndIf}
+    Push "Setup: kept $UpgradeLive (bytes match)."
+    Call AppendSetupLog
+    ClearErrors
+    Goto done
+  ${EndIf}
+  ClearErrors
+  StrCmp $SystemFound 0 failed
+  StrCpy $R8 $UpgradeStage
+  ${If} $SystemFound == 1
+    Call SameFiles
+    IfErrors 0 staged
+    ClearErrors
+    Delete "$UpgradeStage"
+    IfErrors failed
+  ${EndIf}
+  Call SystemPlace
+  IfErrors failed
+  ${If} $SystemMade == ""
+    StrCpy $SystemMade 1
+  ${EndIf}
+  staged:
+  ; Never UpgradeStageFile, which writes under the stage's own name. After a
+  ; failure the whole stage stays for the next run.
+  Call UpgradeCheckStage
+  IfErrors failed
+  Call UpgradePublishFile
+  IfErrors 0 done
+  failed:
+    SetErrors
+  done:
+  Pop $R9
+  Pop $R8
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; The Upgrade paths of a file in the system's folder. NT moves over the file,
+; so nothing is ever held there.
+!macro SystemPaths stem stage
+  StrCpy $UpgradeWitness "$PLUGINSDIR\${stem}.SYS"
+  StrCpy $UpgradeLive "${UPGRADE_SYSTEM}\drivers\${stem}.SYS"
+  StrCpy $UpgradeStage "${UPGRADE_SYSTEM}\drivers\${stage}.N16"
+  StrCpy $UpgradeHeld "$INSTDIR\HOST\${stem}.O15"
+  StrCpy $SystemKitCopy "$INSTDIR\HOST\${stem}.SYS"
+!macroend
+
+; With the paths of SystemPaths, whether the driver in the system's folder is
+; Setup's to put in place: $SystemFound 1 or 0. $SystemOwned is 1 when Setup's
+; mark on the service says so. The error flag: the driver cannot be read, which
+; proves nothing. Both the check before the first change and the refresh ask
+; here. Uses $0-$4 and $R8-$R9.
+Var SystemOwned
+; 1 when this run refreshes the drivers (CheckSystemNames).
+Var SystemRefresh
+Function SystemWanted
+  StrCpy $SystemFound 1
+  ${IfNot} ${FileExists} "$UpgradeLive"
+    StrCmp $SystemOwned 1 done
+    ; A whole stage of the kit's: a cut move lost the driver.
+    StrCpy $R8 $UpgradeStage
+    Call SystemCopy
+    StrCmp $SystemFound 1 done
+    StrCpy $SystemFound 0
+    Goto done
+  ${EndIf}
+  ; A copy read to its end is compared, so that a failed read is not taken
+  ; for a difference.
+  System::Call 'kernel32::CopyFileA(t "$UpgradeLive", t "$PLUGINSDIR\SYSTEM.CUR", i 0) i .r0'
+  ${If} $0 != 1
+    SetErrors
+    Return
+  ${EndIf}
+  StrCmp $SystemOwned 1 done
+  StrCpy $R8 "$PLUGINSDIR\SYSTEM.CUR"
+  Call SystemCopy
+  done:
+  ClearErrors
+FunctionEnd
+
+; Before Setup changes anything: a name it needs in the system's folder is free
+; or has a file of the kit's. Uses $0-$4 and $R8-$R9.
+!macro CheckSystemNames source stem stage taken failure
+  StrCpy $BaseOperation "check ${UPGRADE_SYSTEM}\drivers\${stage}.N16"
+  ClearErrors
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\${stem}.SYS" "${source}"
+  IfErrors ${failure}
+  !insertmacro SystemPaths ${stem} ${stage}
+  Call SystemWanted
+  IfErrors ${failure}
+  StrCmp $SystemFound 1 0 names_${stem}
+  StrCpy $R8 $UpgradeLive
+  StrCpy $R9 $UpgradeWitness
+  Call SameFiles
+  IfErrors 0 names_${stem}
+  StrCpy $R8 $UpgradeStage
+  Call SystemCopy
+  StrCmp $SystemFound 0 ${taken}
+  ${If} ${stem} == WDMHOST
+  ${AndIf} $SystemRefresh == 1
+    Call HostServiceRead
+    IfErrors ${failure}
+    ${If} $0 == "0"
+    ${AndIf} $1 == "${HOST_BOOT_IMAGE}"
+      StrCpy $R8 "${HOST_SIDE_FILE}"
+      Call SystemCopy
+      StrCmp $SystemFound 0 ${taken}
+    ${EndIf}
+  ${EndIf}
+  names_${stem}:
+  ClearErrors
+!macroend
+!endif
+
+; Before the HOST folder itself, whose copies tell what of the names Setup takes
+; in the system's folder is the kit's (SystemCopy). Those three go now or not at
+; all: at the next start another program's file could have the name.
 !macro RemoveHostStages switches
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\HOST\WDMHOST"
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\HOST\STREAM"
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\HOST\WAVETEST"
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\HOST\WDMWAVE"
+!ifdef LNT4
   ${If} ${IsWinNT4}
-    !insertmacro RemoveUpgradePair "${switches}" "${UPGRADE_SYSTEM}\drivers\RDCWDMH"
-    !insertmacro RemoveUpgradePair "${switches}" "${UPGRADE_SYSTEM}\drivers\RDCSTRM"
+    StrCpy $SystemKitCopy "$INSTDIR\HOST\STREAM.SYS"
+    StrCpy $R8 "${UPGRADE_SYSTEM}\drivers\RDCSTRM.N16"
+    Call un.SystemCopy
+    ${If} $SystemFound == 1
+      Delete "$R8"
+    ${EndIf}
+    StrCpy $SystemKitCopy "$INSTDIR\HOST\WDMHOST.SYS"
+    StrCpy $R8 "${UPGRADE_SYSTEM}\drivers\RDCWDMH.N16"
+    Call un.SystemCopy
+    ${If} $SystemFound == 1
+      Delete "$R8"
+    ${EndIf}
+    StrCpy $R8 "${HOST_SIDE_FILE}"
+    Call un.SystemCopy
+    StrCmp $SystemFound 1 0 host_side_kept
     ; Never the file the service names, or may name when it cannot be read.
     ReadRegStr $0 ${UPGRADE_HROOT} "${HOSTKEY}" "ImagePath"
     ${If} $0 == ""
@@ -498,21 +823,20 @@ FunctionEnd
     ${EndIf}
     StrCmp $0 "${HOST_BOOT_IMAGE}" +2
     StrCmp $0 "${HOST_IMAGE}" 0 host_side_named
-    ${If} ${FileExists} "${HOST_SIDE_FILE}"
       ; The disk may still name it when the flush of the name failed.
       ClearErrors
       WriteRegExpandStr ${UPGRADE_HROOT} "${HOSTKEY}" "ImagePath" $0
       IfErrors host_side_kept
       !insertmacro FlushSetupKey "${HOSTKEY}" host_side_kept
       StrCpy $0 ""
-    ${EndIf}
     host_side_named:
     ${If} $0 == ""
-      Delete ${switches} "${HOST_SIDE_FILE}"
+      Delete "${HOST_SIDE_FILE}"
     ${EndIf}
     host_side_kept:
     ClearErrors
   ${EndIf}
+!endif
 !macroend
 
 ; WDMHOST with Start 0 is loaded before Windows can repair anything: on FAT a
@@ -599,8 +923,8 @@ Function HostSideUnlock
   System::Call 'kernel32::CloseHandle(i $HostSideMutex)'
 FunctionEnd
 
-; Before the move. Inputs are the Upgrade paths of WDMHOST.SYS; the result is
-; the error flag. Uses $0-$4 and $R8-$R9.
+; Before the move. Inputs are the paths of WDMHOST.SYS (SystemPaths); the
+; result is the error flag. Uses $0-$4 and $R8-$R9.
 ; $HostSideSame is 1 when the file is this kit's already: this one comparison
 ; decides, so that a later read that fails moves nothing without the copy.
 Function HostSideOn
@@ -646,14 +970,12 @@ Function HostSideOn
     IfErrors failed
     !insertmacro FlushSetupKey "${HOSTKEY}" failed
   ${EndIf}
-  ClearErrors
+  StrCpy $R8 "${HOST_SIDE_FILE}"
+  Call SystemCopy
+  StrCmp $SystemFound 0 failed
   Delete "${HOST_SIDE_FILE}"
   IfErrors failed
-  System::Call 'kernel32::CopyFileA(t "$UpgradeWitness", t "${HOST_SIDE_FILE}", i 1) i .r0'
-  StrCmp $0 1 0 failed
-  !insertmacro FlushSetupPath "${HOST_SIDE_FILE}" failed
-  StrCpy $R8 "${HOST_SIDE_FILE}"
-  Call SameFiles
+  Call SystemPlace
   IfErrors failed
   !insertmacro FlushSetupVolume "${UPGRADE_SYSTEM}" failed
   copied:
@@ -680,12 +1002,14 @@ Function HostSideOff
   IfErrors failed
   StrCpy $HostSideName "${HOST_BOOT_IMAGE}"
   StrCmp $1 "${HOST_SIDE_IMAGE}" back
-  ; No copy, nothing to do. With one the name is written again before the copy
-  ; goes, since its flush may have failed in an earlier run.
+  ; No copy of the kit's, nothing to do. With one the name is written again
+  ; before the copy goes, since its flush may have failed in an earlier run.
   StrCpy $HostSideName $1
   StrCmp $1 "${HOST_BOOT_IMAGE}" +2
   StrCmp $1 "${HOST_IMAGE}" 0 done
-  IfFileExists "${HOST_SIDE_FILE}" 0 done
+  StrCpy $R8 "${HOST_SIDE_FILE}"
+  Call SystemCopy
+  StrCmp $SystemFound 1 0 done
   back:
   ; Its bytes were flushed under the staged name before the move. The file
   ; itself may be running, which some versions do not open for writing.
@@ -702,6 +1026,9 @@ Function HostSideOff
   Call SettleSystemHive
   !insertmacro UpgradePoint 34
   StrCmp $HostSideKeep 1 done
+  StrCpy $R8 "${HOST_SIDE_FILE}"
+  Call SystemCopy
+  StrCmp $SystemFound 1 0 done
   Delete "${HOST_SIDE_FILE}"
   done:
   Call HostSideUnlock
@@ -729,44 +1056,34 @@ FunctionEnd
 
 ; The copy in the system's folder is the kit's when it is the file the kit
 ; has in HOST, where HOSTCTL took it from, so it goes before that one; one
-; already this kit's is a run that was cut between the two. With owned,
+; already this kit's is a run that was cut between the two, and a released
+; one can be back from the stage of an earlier Setup (SystemCopy). With owned,
 ; Setup's own mark tells it too. Anything else is another's and stays, but a
 ; file that cannot be read is a failure: the kit's copy, which would tell,
 ; must not go. The staged name is stage, not the driver's: the folder is not
-; the kit's. A file that is gone is put back when it is Setup's own or when
-; its staged copy is still there: a move that was cut can lose the name on
-; FAT. Uses $0-$4 and $R8-$R9.
+; the kit's. A file that is gone is put back when it is Setup's own or when a
+; staged copy of the kit's is still there: a move that was cut can lose the
+; name on FAT. Uses $0-$4 and $R8-$R9.
 !macro RefreshSystemDriver source stem stage owned failure
+  StrCpy $SystemOwned "${owned}"
   ${If} ${FileExists} "${UPGRADE_SYSTEM}\drivers\${stem}.SYS"
-  ${OrIf} "${owned}" == "1"
+  ${OrIf} $SystemOwned == "1"
   ${OrIf} ${FileExists} "${UPGRADE_SYSTEM}\drivers\${stage}.N16"
     StrCpy $BaseOperation "replace ${UPGRADE_SYSTEM}\drivers\${stem}.SYS"
     ClearErrors
     InitPluginsDir
     File "/oname=$PLUGINSDIR\${stem}.SYS" "${source}"
     IfErrors ${failure}
-    IfFileExists "${UPGRADE_SYSTEM}\drivers\${stem}.SYS" 0 refresh_${stem}
-    ; A copy read to its end is compared, so that a failed read is not taken
-    ; for a difference.
-    System::Call 'kernel32::CopyFileA(t "${UPGRADE_SYSTEM}\drivers\${stem}.SYS", t "$PLUGINSDIR\${stem}.CUR", i 0) i .r0'
-    StrCmp $0 1 0 ${failure}
-    StrCpy $R8 "$PLUGINSDIR\${stem}.CUR"
-    StrCpy $R9 "$INSTDIR\HOST\${stem}.SYS"
-    Call SameFiles
-    IfErrors 0 refresh_${stem}
-    StrCmp "${owned}" "1" refresh_${stem}
-    StrCpy $R9 "$PLUGINSDIR\${stem}.SYS"
-    Call SameFiles
-    IfErrors 0 refresh_${stem}
+    !insertmacro SystemPaths ${stem} ${stage}
+    Call SystemWanted
+    IfErrors ${failure}
+    StrCmp $SystemFound 1 refresh_${stem}
+    IfFileExists "$UpgradeLive" 0 left_${stem}
     Push "Setup: left ${UPGRADE_SYSTEM}\drivers\${stem}.SYS, which is not the kit's."
     Call AppendSetupLog
     Goto left_${stem}
     refresh_${stem}:
     StrCpy $UpgradeReplaced ""
-    StrCpy $UpgradeWitness "$PLUGINSDIR\${stem}.SYS"
-    StrCpy $UpgradeLive "${UPGRADE_SYSTEM}\drivers\${stem}.SYS"
-    StrCpy $UpgradeStage "${UPGRADE_SYSTEM}\drivers\${stage}.N16"
-    StrCpy $UpgradeHeld "${UPGRADE_SYSTEM}\drivers\${stage}.O15"
     ClearErrors
     StrCpy $HostSideSame 0
     ${If} ${stem} == WDMHOST
@@ -774,10 +1091,13 @@ FunctionEnd
       IfErrors ${failure}
     ${EndIf}
     ${If} $HostSideSame == 1
-      Delete "$UpgradeStage"
-      Delete "$UpgradeHeld"
+      StrCpy $R8 $UpgradeStage
+      Call SystemCopy
+      ${If} $SystemFound == 1
+        Delete "$UpgradeStage"
+      ${EndIf}
     ${Else}
-      Call UpgradeKitFile
+      Call UpgradeSystemFile
     ${EndIf}
     ${If} ${Errors}
       ${If} ${stem} == WDMHOST
@@ -909,7 +1229,7 @@ FunctionEnd
     Goto selected
 !macroend
 
-; The WINWDM.SYS of 1.5 and 1.6 have this size, and these two bytes hold the
+; The WINWDM.SYS of 1.5 to 1.7 have this size, and these two bytes hold the
 ; WDM level. setup_upgrade_test.py checks this against the released files.
 !define UPGRADENT_SIZE 28672
 !define UPGRADENT_LEVEL1 4097

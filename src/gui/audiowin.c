@@ -12,6 +12,10 @@
 #include "audiopage.h"
 #include "audiorows.h"
 #include "audiowin.h"
+#include "../include/wkdrvset.h"
+#ifdef WK_DRIVER_SETUP
+#include "drvwin.h"
+#endif
 
 #define RUN_TIMER 3
 #define RUN_POLL_MS 100
@@ -124,6 +128,10 @@ static void readState(void)
     }
 }
 
+#ifdef WK_DRIVER_SETUP
+void (*WkAudioTabsEnable)(void);
+#endif
+
 static void enable(void)
 {
     int i;
@@ -131,6 +139,9 @@ static void enable(void)
     EnableWindow(mixerBox, shown.controls);
     for (i = 0; i < QUALITIES; ++i) EnableWindow(qualityRadio[i], i == 2 ? shown.best : shown.controls);
     EnableWindow(applyButton, shown.apply);
+#ifdef WK_DRIVER_SETUP
+    if (WkAudioTabsEnable) { WkAudioTabsEnable(); return; }
+#endif
     EnableWindow(tabs[0], !state.running);
     EnableWindow(tabs[1], !state.running);
 }
@@ -198,12 +209,30 @@ int WkAudioPageShown(void)
     return page;
 }
 
+#ifdef WK_DRIVER_SETUP
+void WkAudioSelect(int which, BOOL chosen)
+{
+    if (!usable) return;
+    page = which;
+    api.send(tabs[0], BM_SETCHECK, chosen && !which, 0);
+    api.send(tabs[1], BM_SETCHECK, chosen && which, 0);
+    result[0] = 0;
+}
+#endif
+
 int WkAudioTabs(int left, int top, int height, int width, BOOL draw)
 {
     if (!usable) return top;
     if (!draw) {
-        MoveWindow(tabs[0], left, top, width, height, TRUE);
+#ifdef WK_DRIVER_SETUP
+        int i, at = WkDriversThere() ? 2 : 1;         /* the Drivers tab stands between them */
+        MoveWindow(tabs[1], left + at * width, top, width, height, TRUE);
+        WkDriversTab(left + width, top, width, height);
+        for (i = 0; i < 2; ++i) ShowWindow(tabs[i], WkDriversPage() == 2 ? SW_HIDE : SW_SHOW);
+#else
         MoveWindow(tabs[1], left + width, top, width, height, TRUE);
+#endif
+        MoveWindow(tabs[0], left, top, width, height, TRUE);
     }
     return top + height;
 }

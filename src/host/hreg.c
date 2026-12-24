@@ -114,7 +114,7 @@ static NTSTATUS regName(POBJECT_ATTRIBUTES attributes, PUNICODE_STRING name)
 NTSYSAPI NTSTATUS NTAPI ZwDeleteKey(HANDLE handle);
 #define rawZwDeleteKey ZwDeleteKey
 NTSYSAPI NTSTATUS NTAPI ZwSetValueKey(HANDLE handle, PUNICODE_STRING name, ULONG title, ULONG type, PVOID data, ULONG bytes);
-#define rawZwSetValueKey ZwSetValueKey
+#define rawZwSetValueKey WhSetValueKey    /* host.h: with stack for the hive's growth */
 NTSYSAPI NTSTATUS NTAPI ZwDeleteValueKey(HANDLE handle, PUNICODE_STRING name);
 #define rawZwDeleteValueKey ZwDeleteValueKey
 NTSYSAPI NTSTATUS NTAPI ZwEnumerateKey(HANDLE handle, ULONG index, KEY_INFORMATION_CLASS kind, PVOID buffer, ULONG length, PULONG result);
@@ -356,7 +356,7 @@ static void convertedTokenName(PUNICODE_STRING value, PWSTR name, PCWSTR leaf, U
 
 static NTSTATUS convertedWriteList(HANDLE key, PUNICODE_STRING value, PWSTR list, ULONG used)
 {
-    if (list[0]) return ZwSetValueKey(key, value, 0, REG_MULTI_SZ, list, used * sizeof(WCHAR));
+    if (list[0]) return WhSetValueKey(key, value, 0, REG_MULTI_SZ, list, used * sizeof(WCHAR));
     return ZwDeleteValueKey(key, value);
 }
 
@@ -402,7 +402,7 @@ static void convertedRecordWork(void *argument)
                 WhCopy(token, &now, sizeof(now));
                 token[2] = ++convertedSequence;
                 convertedTokenName(&tokenValue, tokenName, leaf, chars);
-                status = ZwSetValueKey(key, &tokenValue, 0, REG_BINARY, token, sizeof(WH_CONVERTED_TOKEN));
+                status = WhSetValueKey(key, &tokenValue, 0, REG_BINARY, token, sizeof(WH_CONVERTED_TOKEN));
                 if (!NT_SUCCESS(status) && record->Added && WhConvertedRemove(list, &used, leaf, chars)) {
                     rollback = convertedWriteList(key, &value, list, used);
                     if (!NT_SUCCESS(rollback) && rollback != STATUS_OBJECT_NAME_NOT_FOUND)
@@ -734,14 +734,33 @@ typedef struct {
     ULONG Options;
     PULONG Disposition;
 } WH_CREATE_KEY_CTX;
+typedef NTSTATUS (NTAPI *OPEN_BY_POINTER)(PVOID, ULONG, PVOID, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE, PHANDLE);
+typedef VOID (NTAPI *CONVERTED_SUBJECT_FN)(PSECURITY_SUBJECT_CONTEXT);
+
+/* A new key takes its owner and default protection from the thread that
+ * makes it: another System thread may make it only for one that does not
+ * impersonate. Where that cannot be asked the thread keeps the call. */
+static BOOLEAN createKeyImpersonates(void)
+{
+    CONVERTED_SUBJECT_FN capture = (CONVERTED_SUBJECT_FN)regSystemName("SeCaptureSubjectContext");
+    CONVERTED_SUBJECT_FN release = (CONVERTED_SUBJECT_FN)regSystemName("SeReleaseSubjectContext");
+    SECURITY_SUBJECT_CONTEXT subject;
+    BOOLEAN impersonates;
+    if (!capture || !release) return TRUE;
+    capture(&subject);
+    impersonates = (BOOLEAN)(subject.ClientToken != NULL);
+    release(&subject);
+    return impersonates;
+}
 static long createKeyCall(void *context, void *attributes)
 {
     WH_CREATE_KEY_CTX *ctx = (WH_CREATE_KEY_CTX *)context;
+    if (WhKeyWriteNeedsThread() && !createKeyImpersonates())
+        return WhCreateKey(ctx->Result, ctx->Access, (POBJECT_ATTRIBUTES)attributes,
+            ctx->Title, ctx->ClassName, ctx->Options, ctx->Disposition);
     return ZwCreateKey(ctx->Result, ctx->Access, (POBJECT_ATTRIBUTES)attributes,
         ctx->Title, ctx->ClassName, ctx->Options, ctx->Disposition);
 }
-typedef NTSTATUS (NTAPI *OPEN_BY_POINTER)(PVOID, ULONG, PVOID, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE, PHANDLE);
-typedef VOID (NTAPI *CONVERTED_SUBJECT_FN)(PSECURITY_SUBJECT_CONTEXT);
 typedef NTSTATUS (NTAPI *CONVERTED_SET_THREAD)(HANDLE, THREADINFOCLASS, PVOID, ULONG);
 
 /* NT DDK SECURITY_CLIENT_CONTEXT prefix. Both 3.5x SeImpersonateClient
@@ -990,7 +1009,7 @@ static NTSTATUS convertedSetMarker(void *context, HANDLE handle)
 
     RtlInitUnicodeString(&marker, convertedMarker);
     __try {
-        status = ZwSetValueKey(handle, &marker, 0, REG_BINARY, create->Token, sizeof(create->Token));
+        status = WhSetValueKey(handle, &marker, 0, REG_BINARY, create->Token, sizeof(create->Token));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         convertedSaveException(create->Exception, (NTSTATUS)GetExceptionCode());
         status = STATUS_UNSUCCESSFUL;
@@ -1115,7 +1134,7 @@ static void convertedKeyWork(void *argument)
             call->Buffer, call->Length, call->Result);
         break;
     case WhKeySetValue:
-        call->Status = ZwSetValueKey(call->Key, call->Name, 0, call->Information, call->Buffer, call->Length);
+        call->Status = WhSetValueKey(call->Key, call->Name, 0, call->Information, call->Buffer, call->Length);
         break;
     case WhKeyDelete:
         call->Status = ZwDeleteKey(call->Key);

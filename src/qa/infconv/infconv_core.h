@@ -107,6 +107,8 @@ typedef struct {
      * after the run's own files are removed and before its folders are,
      * since a held folder cannot be removed. */
     void (*unpin)(void *);
+    /* Optional: the output folder, absolute, of a run that wrote its package. */
+    void (*written)(void *, const char *folder);
 } InfConvIO;
 
 /* argv[0] is the program. On return, *missing is NULL or an owned CRLF

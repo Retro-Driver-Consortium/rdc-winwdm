@@ -1,5 +1,5 @@
 ==============================================================================
-                                RDC WinWDM 1.7
+                                RDC WinWDM 1.8
                          WDM and KMDF driver support
 ==============================================================================
 
@@ -17,8 +17,8 @@ On NT and 95 it supplies the missing WDM services and hosts the drivers. On
 98, Me and 2000 the system's own WDM is kept, and the optional parts add
 what is missing.
 
-On NT, HOSTCTL starts the WDM driver host, which runs unchanged WDM .SYS
-drivers such as PortCls audio.
+On NT 3.1 to 4.0, Setup installs the WDM driver host. It starts with Windows
+and runs unchanged WDM .SYS drivers such as PortCls audio.
 
 
 ISSUE REPORTING
@@ -89,25 +89,27 @@ folder. It passes its command line on, so SETUP.EXE /S works from the top.
 Each level folder is self-contained when copied whole with its subfolders.
 On NT 4.0, keep all of nt3-4 and run the Setup in nt3-4\nt4 for Explorer.
 
-To upgrade v1.5 or v1.6, run Setup 1.7 over it and restart Windows when
-asked. Do not remove the earlier kit first. Setup keeps your WDM level,
+To upgrade v1.5, v1.6 or v1.7, run Setup 1.8 over it and restart Windows
+when asked. Do not remove the earlier kit first. Setup keeps your WDM level,
 KMDF, adopted and hosted drivers and settings. One exception: if KMDF
 drivers use Microsoft's files on Windows 95, 98 or Me, Setup moves them to
 the kit's own framework, which on 98 and Me needs WDM 6.00. On NT 4.0, use
 the Setup that installed the earlier kit: nt3-4\nt4\SETUP.EXE for Explorer,
 nt3-4\SETUP.EXE for Program Manager.
-If the upgrade stops before the end, run Setup 1.7 again.
+If the upgrade stops before the end, run Setup 1.8 again.
 
-Setup 1.7 refuses to install over v1.2 to v1.4 and exits with code 2.
+Setup 1.8 refuses to install over v1.2 to v1.4 and exits with code 2.
 Remove the earlier kit with its own uninstaller and restart Windows.
 On Windows XP or Server 2003 x86, if the v1.3 uninstaller said it kept
 the native KMDF framework, remove the devices that use it and finish
 removing the framework (the WkWdf01000 service and its files) before
-installing v1.7.
-Install v1.7. If rdc-usb-windows was installed, run its installer again
-after installing v1.7. On NT 3.1 to 4.0, also run HOSTCTL wave install
-and HOSTCTL midi install again from nt3-4\host for any of those
-registrations you used.
+installing v1.8.
+Install v1.8. If rdc-usb-windows was installed, run its installer again
+after installing v1.8. On NT 3.1 to 4.0, install your sound driver again, in
+Info (Drivers) or with HOSTCTL install; that registers wave and MIDI. If
+another program's installer put the driver back and Windows programs find no
+sound device, run HOSTCTL wave install and HOSTCTL midi install from
+nt3-4\host.
 
 You may run an edition's SETUP.EXE directly instead. On any other system
 the starter says so and does nothing.
@@ -169,17 +171,23 @@ INFO, RDC INF CONVERTER AND UNINSTALL
   - Windows NT 3.x, and NT 4.0 with Program Manager: open Info, RDC INF
     Converter or Uninstall in the RDC WinWDM program group.
   - Windows 95, 98, Me, NT 4.0, 2000, XP and Server 2003 with Explorer:
-    open Start, Programs, RDC WinWDM for RDC INF Converter (and Info on
-    Windows 95 and NT 4.0), and use Add/Remove Programs to remove the
-    kit. Setup puts no shortcut on the desktop.
+    open Start, Programs, RDC WinWDM for Info and RDC INF Converter, and
+    use Add/Remove Programs to remove the kit. Setup puts no shortcut on
+    the desktop.
   - On NT 4.0 with Program Manager you can also remove RDC WinWDM through
     Control Panel's Add/Remove Programs.
 
 THE NT DRIVER HOST
 
 nt3-4\host\ holds the WDM driver host for Windows NT 3.1 to 4.0. It runs
-unchanged WDM .SYS drivers, for example PortCls audio drivers. Copy the
-driver and its INF to the machine, then use HOSTCTL:
+unchanged WDM .SYS drivers, for example PortCls audio drivers.
+
+To install a driver, open RDC WinWDM Info as an administrator, choose
+Drivers, then Install, and pick the driver's INF file. Restart Windows if
+Info asks. To remove it, select it there and choose Uninstall.
+
+You can also type the commands. Copy the driver and its INF to the
+machine, then use HOSTCTL:
 
   nt3-4\host\HOSTCTL install NAME C:\DRIVERS\NAME.SYS /inf C:\DRIVERS\NAME.INF
   nt3-4\host\HOSTCTL start
@@ -193,8 +201,9 @@ For a sound driver, install also does what these two do:
   nt3-4\host\HOSTCTL boot            (start the host with the system)
 
 Run install, host register, wave install and midi install only with the
-copy of HOSTCTL in nt3-4\host. Use that copy to place the stream library. The other copies serve diagnostics.
-The Explorer installer copies these files to WINWDM\HOST on NT 4.0.
+copy of HOSTCTL in nt3-4\host, or the one in WINWDM\HOST under Windows, where
+Setup puts it with the files it needs. Use one of these two to place the
+stream library. The other copies serve diagnostics.
 RDC WinWDM Info shows the host under Drivers, WDM driver host.
 
 THE WDM 1.20 OPTION
@@ -238,8 +247,8 @@ Windows version.
   2. Choose the driver folder.
   3. Check the target Windows and bitness.
   4. Press Convert, and read the warnings and missing functions.
-  5. Install from the new folder with Add Hardware or Have Disk, or on
-     NT with the HOSTCTL command that INFCONV.TXT in that folder gives.
+  5. On NT 3.1 to 4.0, press Install. On other systems, install from the
+     new folder with Add Hardware or Have Disk.
 
 From a command prompt: INFCONVC <driver folder> [/os ID] [/arch x86|x64]
 [/out DIR]; INFCONVC /? lists the systems.
@@ -274,6 +283,12 @@ From a command prompt: INFCONVC <driver folder> [/os ID] [/arch x86|x64]
     through IoIsWdmVersionAvailable still refuses to load with either
     WDM option.
   - On NT 3.51, closing a camera capture pin can hang.
+  - Windows NT 3.1 to 3.51: if the power goes off early in a first
+    installation, Setup can stop with "Setup needs an empty WINWDM folder
+    under Windows." Delete the WINWDM folder in the Windows folder, then run
+    Setup again.
+  - Windows 95: if an upgrade to 1.7 left you without sound, restart Windows
+    and install 1.8 over it; the WDM sound driver is turned on again.
 
 ==============================================================================
  6. WHAT IS IN THIS DIRECTORY
@@ -333,6 +348,41 @@ wdmhost-keys.md in the repository lists every key.
 ==============================================================================
  8. RELEASE HISTORY
 ==============================================================================
+
+1.8
+
+  - On NT 3.1 to 4.0, install and uninstall WDM drivers from RDC WinWDM
+    Info (Drivers) without typing. RDC INF Converter has an Install button
+    that does the same with a converted driver.
+  - Windows NT 3.50 and 3.51 no longer stop with STOP 0x0000007F at the
+    start when a USB sound device is connected. If a computer with 1.7 stops
+    this way at every start, unplug the device, start Windows, run Setup 1.8
+    and restart.
+  - On NT 3.5 and 3.51, Uninstall no longer refuses with "The KMDF helper or
+    OWN.MET is not the one this program carries"; 1.7 could. From 1.7, run
+    Setup 1.8 over it, then Uninstall.
+  - On NT 3.1 to 3.51, Setup installs and registers the driver host; no
+    HOSTCTL command is needed. Uninstall removes it again unless drivers are
+    registered in it, in Explorer as in Program Manager.
+  - On NT 3.1 to 3.51, Setup keeps WDMWAVE.DLL in the WINWDM folder, beside
+    HOSTCTL.EXE.
+  - Setup checks its files much faster, above all on Windows 2000.
+  - On NT 3.1 to 4.0, playback has far fewer 10 ms breaks that the driver
+    host put between a program's buffers, heard most with the software
+    mixer.
+  - On NT 3.1, after HOSTCTL early off, the first program that uses sound
+    now finds the sound devices instead of waiting 10 seconds and finding
+    none.
+  - Windows 95: an upgrade keeps the sound. An upgrade could turn the WDM
+    sound driver off; 1.8 leaves it on, and replaces a changed driver file
+    when Windows next starts.
+  - On NT 3.1 to 4.0, Setup and Uninstall no longer delete or overwrite a
+    file of another program named RDCWDMH.N16, RDCSTRM.N16 or RDCWDMH.SYS
+    in System32\drivers. If Setup needs one of these names and another file
+    has it, it stops before it changes anything and names the file in its
+    log.
+  - Windows 95, 98 and Me: a log that survives a hang. KITCHK /HANGLOG=1 turns
+    it on; it is off unless you turn it on.
 
 1.7
 
@@ -424,6 +474,25 @@ wdmhost-keys.md in the repository lists every key.
     MmResetDriverPaging load.
   - On NT 3.1 to 4.0 with WDM 6.00, IoIsWdmVersionAvailable(6,1) answers
     FALSE, as on Windows 7.
+  - On NT 3.1 to 4.0 with WDM 6.00, these functions now do what their
+    documentation says or what Windows 7 does, as closely as these systems
+    allow: IoConnectInterruptEx, IoDisconnectInterruptEx,
+    ObDereferenceObjectDeferDelete, EtwWrite,
+    PoRegisterPowerSettingCallback, RtlIsNtDdiVersionAvailable,
+    RtlIsServicePackVersionInstalled, RtlRandomEx, PoSetSystemWake and
+    PoGetSystemWake.
+  - On NT 3.5 to 4.0, KeAreApcsDisabled works on any service pack.
+  - On NT 3.1 and 3.5, KeSetTargetProcessorDpc is there on computers with one
+    processor, and RtlRaiseException passes its whole exception record to the
+    driver's handler.
+  - On NT 3.1 to 4.0, ExEventObjectType and ExSemaphoreObjectType are the
+    system's own object types.
+  - On Windows 95 and NT 3.1 to 4.0, PoRegisterDeviceForIdleDetection asks an
+    idle device to power down.
+  - On Windows 95, ZwCreateFile and ZwOpenFile accept delete on close and
+    uncached access, ZwCreateFile accepts supersede, and
+    IoRegisterPlugPlayNotification tells a driver when the hardware profile
+    changes.
   - NT 3.1 to 3.51: drivers can save and use the floating-point registers
     (KeSaveFloatingPointState), on the kernels WDMHOST.SYS knows. On NT 3.5 to
     4.0 a driver's timer resolution request (ExSetTimerResolution) takes

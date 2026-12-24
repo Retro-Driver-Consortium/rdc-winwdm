@@ -36,6 +36,7 @@ typedef struct { PVOID (*Lookup)(const char *); } WK_MODULE_HOOK;
 #define listed(...) FALSE
 #define WhSystemData(...) NULL
 #define WhNt3RegionOverride(...) NULL
+#define WhMutexRoutine(...) NULL
 #define hostedSeExports() NULL
 #define WhXpCompareExchange64() NULL
 #define WhApcRoutine() NULL

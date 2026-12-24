@@ -437,6 +437,68 @@ def uninstall_key_cases(scratch, environment, makensis, compile_only=False):
     print(f"DESKTOP uninstall kit-key check: {len(cases)} compiled cases passed")
 
 
+def uninstall_host_cases(scratch, environment, makensis, compile_only=False):
+    """Runs desktop.nsi's own removal of the kit's host: it stays when drivers
+    are registered in it."""
+    import winreg
+    source = (INSTALLER / "desktop.nsi").read_text(encoding="ascii")
+    uninstall = source.split('Section "Uninstall"\n', 1)[1].split("\nSectionEnd", 1)[0]
+    head = '    StrCmp $9 "1" 0 host_removed\n'
+    tail = "\n    host_removed:\n"
+    if uninstall.count(head) != 1 or uninstall.count(tail) != 1:
+        raise RuntimeError("Missing or ambiguous DESKTOP host removal")
+    branch = uninstall.split(head, 1)[1].split(tail, 1)[0]
+    base = "Software\\RdcWinwdmHostProbe-%d-%s" % (os.getpid(), os.urandom(4).hex())
+    drivers = r'HKLM "SYSTEM\CurrentControlSet\Services\WDMHOST\Drivers"'
+    remove = """ExecWait '"$INSTDIR\\HOST\\HOSTCTL.EXE" host unregister' $0"""
+    if branch.count(drivers) != 1 or branch.count(remove) != 1:
+        raise RuntimeError("DESKTOP host removal is not one look and one command")
+    branch = branch.replace(drivers, 'HKCU "$6"').replace(remove, 'StrCpy $8 "removed"\n    StrCpy $0 0')
+    program = "\n".join([
+        "Unicode false",
+        'OutFile "hostprobe.exe"',
+        "RequestExecutionLevel user",
+        "SilentInstall silent",
+        "Var HostStartMutex",
+        "Function AppendSetupLog",
+        "  Pop $5",
+        "FunctionEnd",
+        "Section",
+        '  FileOpen $9 "$EXEDIR\\hostkey.txt" r',
+        "  FileRead $9 $6",
+        "  FileClose $9",
+        '  StrCpy $8 "kept"',
+        branch.replace("Call un.AppendSetupLog", "Call AppendSetupLog"),
+        "  host_removed:",
+        '  FileOpen $9 "$EXEDIR\\hostresult.txt" w',
+        "  FileWrite $9 $8",
+        "  FileClose $9",
+        "SectionEnd",
+        ""])
+    (scratch / "hostprobe.nsi").write_text(program, encoding="ascii")
+    subprocess.run([makensis, "/V2", "hostprobe.nsi"], cwd=scratch, env=environment, check=True)
+    if compile_only:
+        return
+    cases = (("no Drivers key", base + "\\Missing", "removed"),
+             ("no driver", base + "\\Empty", "removed"),
+             ("a driver", base + "\\Full", "kept"))
+    winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + "\\Empty").Close()
+    winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + "\\Full\\usbkbd").Close()
+    try:
+        for name, key, expected in cases:
+            (scratch / "hostkey.txt").write_text(key, encoding="ascii")
+            result = scratch / "hostresult.txt"
+            result.unlink(missing_ok=True)
+            subprocess.run([str(scratch / "hostprobe.exe"), "/S"], cwd=scratch, env=environment, timeout=15)
+            got = result.read_text(encoding="ascii") if result.is_file() else None
+            if got != expected:
+                raise RuntimeError(f"DESKTOP host removal, {name}: got {got!r}, expected {expected!r}")
+    finally:
+        for key in ("\\Full\\usbkbd", "\\Full", "\\Empty", ""):
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, base + key)
+    print(f"DESKTOP uninstall host removal: {len(cases)} compiled cases passed")
+
+
 def desktop_setup_flushes_files_before_keys():
     source = (INSTALLER / "desktop.nsi").read_text(encoding="ascii")
     base = source.split('Section "-WINWDM base"\n', 1)[1].split("\nSectionEnd", 1)[0]
@@ -522,7 +584,7 @@ def cng_fresh_failure_exits(source):
          "IfErrors rollback"),
         ("Windows 95 StaticVxD write", r'WriteRegStr HKLM "${VXD}" "StaticVxD" "$INSTDIR\WINWDM.386"',
          "IfErrors rollback"),
-        ("NT4 recovered host copy", "Call UpgradeKitFile", "IfErrors rollback"),
+        ("NT4 recovered host copy", "StrCpy $RecoveredHostCopy $SystemMade", "IfErrors rollback"),
         ("NT4 recovered host flush", 'StrCpy $BaseOperation "flush volume $SYSDIR"',
          '!insertmacro FlushSetupVolume "$SYSDIR" flush_rollback'),
         ("NT4 host registration returned an error",
@@ -1339,6 +1401,7 @@ def run_wdm_runtime(makensis, compile_only=False):
         cng_placement_cases(scratch, environment, makensis, compile_only=compile_only)
         uninstall_retire_cases(scratch, environment, makensis, compile_only=compile_only)
         uninstall_key_cases(scratch, environment, makensis, compile_only=compile_only)
+        uninstall_host_cases(scratch, environment, makensis, compile_only=compile_only)
 
 
 def main():

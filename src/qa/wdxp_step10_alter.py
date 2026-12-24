@@ -79,6 +79,7 @@ static PVOID WhNt3RegionOverride(BOOLEAN enter)
 {
     return enter ? &regionEnter : &regionLeave;
 }
+#define WhMutexRoutine(name) NULL
 #define WhStrICmp strcasecmp
 static PVOID WhSystemData(const char *name, unsigned bytes)
 {

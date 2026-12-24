@@ -31,6 +31,7 @@ class Setup:
         code = {
             name.replace("${PREFIX}", prefix): [
                 line.replace("${PREFIX}", prefix).split(";", 1)[0].strip() for line in body.splitlines()
+                if line.strip() not in ("!ifdef L95", "!endif")     # The Windows 95 Setup is read.
             ]
             for prefix in ("", "un.")
             for name, body in re.findall(r"^Function (\S+)\n(.*?)^FunctionEnd$", source, re.M | re.S)
@@ -43,7 +44,15 @@ class Setup:
         if not self.parsed:
             self.parse()
         self.constants, self.code = map(dict, self.parsed)
-        self.values = {"WINDIR": "WINDOWS", "SYSDIR": "SYSTEM", "INSTDIR": "KIT"}
+        self.values = {"WINDIR": "WINDOWS", "SYSDIR": "SYSTEM", "INSTDIR": "KIT", "PLUGINSDIR": "PLUGINS"}
+        self.new = b"kit's"     # This kit's driver, as Setup holds it at an upgrade.
+        self.staged = None      # The bytes written beside the system copy.
+        self.queued = {}        # WININIT.INI's rename lines, the new name first.
+        # Lines NSIS wrote with file calls: Windows 95's profile calls answer
+        # from their cache until FlushINI, and write the file from it.
+        self.unflushed = {}
+        self.dirty = False      # a profile change not yet written out
+        self.part = None        # And the bytes on their way to the staged name.
         self.profile = {"wave": "native-wave.drv", "midi": "native-midi.drv"}
         self.native = self.profile.copy()
         self.registry = {}
@@ -140,7 +149,13 @@ class Setup:
                 continue
             if op == "Call" and a[0] == "un.AppendSetupLog":
                 continue
-            if op == "Call":
+            if op == "Call" and a[0] == "SameFiles":
+                bytes_of = {SYSTEM_COPY: self.place if SYSTEM_COPY in self.files else None,
+                            "PLUGINS\\" + DRIVER: self.new, "KIT\\AUDIO\\WDMWAVQ.NXT": self.staged,
+                            "KIT\\AUDIO\\WDMWAVQ.PRT": self.part}
+                first = bytes_of[self.values["R8"]]
+                self.error = first is None or first != bytes_of[self.values["R9"]]     # It clears the flag itself.
+            elif op == "Call":
                 self.run(a[0])
             elif op == "StrCpy":
                 at_char = int(a[3]) if len(a) > 3 else 0
@@ -209,8 +224,23 @@ class Setup:
                 else:
                     assert a[1] == CLASS_KEY
                     self.delete_class()
+            elif op == "ReadINIStr" and a[1].endswith("WININIT.INI"):
+                self.values[var] = self.queued.get(a[3], "")
+                self.error |= a[3] not in self.queued
             elif op == "ReadINIStr":
                 self.values[var] = self.profile.get(a[3], "")
+            elif op == "FlushINI" and a[0].endswith("WININIT.INI"):
+                # A pending change is written over the file from the cache,
+                # and a line that only the file held is gone.
+                if not self.dirty:
+                    self.queued.update(self.unflushed)
+                self.unflushed.clear()
+                self.dirty = False
+            elif op == "DeleteINIStr" and a[0].endswith("WININIT.INI"):
+                self.unflushed.clear()      # written over from the cache
+                self.dirty = True
+                if self.fail != op:
+                    self.queued.pop(a[2], None)
             elif op == "DeleteINIStr":
                 if self.fail == a[2]:
                     self.error = True
@@ -218,6 +248,12 @@ class Setup:
                     self.profile.pop(a[2])
             elif op == "IfFileExists":
                 jump = a[1] if a[0] in self.files else (a[2] if len(a) > 2 else "0")
+            elif op == "CopyFiles" and a[2].endswith(".PRT"):
+                if self.fail == "CopyFiles":
+                    self.error = True
+                else:
+                    self.files.add(a[2])
+                    self.part = self.new[:2] if self.fail == "short" else self.new
             elif op == "CopyFiles":
                 assert a[1] in self.files
                 if self.fail == "CopyFiles":
@@ -226,6 +262,15 @@ class Setup:
                     self.files.add(SYSTEM_COPY)
                     self.place = self.kit
                     self.stamp = "30000002", "2"
+            elif op == "Rename" and a[0] == "/REBOOTOK":
+                assert a[1] in self.files and a[2] in self.files
+                if self.fail != "Rename":       # NSIS says nothing of a line it could not write.
+                    self.unflushed[a[2]] = a[1] + ("~1" if self.fail == "form" else "")
+            elif op == "Rename" and a[0].endswith(".PRT"):
+                assert a[1] not in self.files
+                self.files.remove(a[0])
+                self.files.add(a[1])
+                self.staged, self.part = self.part, None
             elif op == "Rename":
                 if self.locked or a[0] not in self.files or a[1] in self.files:
                     self.error = True
@@ -238,13 +283,24 @@ class Setup:
                         self.place, self.stamp = self.aside
             elif op == "Sleep":
                 pass
+            elif op == "Delete" and a[-1].startswith("KIT\\AUDIO\\WDMWAVQ."):
+                self.files.discard(a[-1])
+                if a[-1].endswith(".NXT"):
+                    self.staged = None
+                else:
+                    self.part = None
             elif op == "Delete":
                 if not self.locked:
                     self.files.discard(a[-1])
                 elif a[0] == "/REBOOTOK":
                     self.pending.append("NUL=" + a[1] + "\r\n")
             elif op == "GetFullPathName":
-                self.values[args[1][1:]] = a[2]
+                # NSIS gives nothing for a name that is not there, and flags it.
+                gone = a[2].endswith(".NXT") and a[2] not in self.files
+                self.values[args[1][1:]] = "" if gone else a[2]
+                self.error |= gone
+            elif op == "CreateDirectory":
+                pass
             elif op == "FileOpen" and a[1].endswith(DRIVER):
                 self.values[var] = a[1]
                 self.bytes = getattr(self, "bytes", {})
@@ -670,97 +726,317 @@ def turned_off(ran):
     assert not setup.error and not setup.devnode and setup.helpers == ["KIT\\AUDIO\\" + DRIVER]
 
 
+def staged_names_are_alone(winmm95):
+    """No other step of Setup makes, moves or deletes a file of a name the
+    queued driver is staged by: its stages for a payload are <stem>.N16 and
+    <stem>.O15, and every other name is written out."""
+    ours = {name.upper() for name in re.findall(r'^!define WINMM95_(?:NEW|PART) "AUDIO\\([^"]+)"', winmm95, re.M)}
+    assert len(ours) == 2, ours
+    sources = [path.read_text(encoding="ascii", errors="replace")
+               for pattern in ("*.nsh", "*.nsi") for path in sorted((SRC / "installer").glob(pattern))
+               if path.name != "winmm95.nsh"]
+    # winmm95.nsh's own lines of the two names: the defines and the WININIT.INI
+    # value, "$1" being the kit's AUDIO folder.
+    sources.append("\n".join(line for line in winmm95.splitlines()
+                             if not line.startswith("!define WINMM95_") and '"$1\\' not in line))
+    used = set()
+    for text in sources:
+        stems = re.findall(r'!insertmacro (?:UpgradePayload|QueueDriver) "[^"]*" "[^"]*" (\w+)', text)
+        stems += re.findall(r'!insertmacro RemoveUpgradePair "[^"]*" "[^"]*?\\?(\w+)"', text)
+        used |= {stem.upper() + extension for stem in stems for extension in (".N16", ".O15")}
+        used |= {name.upper() for name in re.findall(r"[\w$}{]+\.\w{1,3}\b", text)}
+    assert "WDMWAV16.N16" in used, "the AUDIO copy's own stage is not seen"
+    assert not ours & used, ours & used
+
+
 def upgraded(ran):
-    """An upgrade's steps of a driver that is on: withdrawn before the VxD is
-    switched, off until the commit, and an error while the earlier one stays."""
-    def earlier(**registry):
+    """An upgrade's step before the VxD is switched: the kit's driver that is on
+    stays on and is not moved, a differing one is staged in the kit's folder and
+    queued for the next start; anything else is retired. Sound works where the
+    driver that a start leaves is the one of the VxD it loads."""
+    staged = "KIT\\AUDIO\\WDMWAVQ.NXT"
+
+    def earlier(place=b"older", **registry):
         setup = Setup()
         setup.registry = {"Owned": "1", "Enabled": "1", **registry}
         setup.files.add(SYSTEM_COPY)
-        setup.place = setup.kit = b"older"
+        setup.place = setup.kit = place
+        setup.vxd = place
         return setup
 
-    def replaced(setup):
-        setup.withdrawn = True
-        setup.run("Winmm95Refresh")
-        assert not setup.error and "Enabled" not in setup.registry
-        setup.kit = b"kit's"
-        ran(setup)
-        assert not setup.error
-        setup.run("Winmm95Paired")
-        setup.withdrawn = False
-        return setup.error
-    # A stream of its presentation open: it stays on.
-    setup = earlier()
-    presentations = setup.constants["WINMM95_PRESENTATIONS"]
-    setup.kit = b"kit's"
-    setup.keys[presentations] = {"0001": r"WDMKIT\WINMM\00000001"}
-    setup.run("Winmm95Withdraw")
-    assert setup.error and setup.registry == {"Owned": "1", "Enabled": "1"} and setup.values["Winmm95WasOn"] == "0"
-    # Off, by choice or not turned on yet: left as it is.
-    for registry in ({}, {"Enabled": "0"}):
-        setup = Setup()
-        setup.registry = registry.copy()
+    def withdraw(setup):
+        setup.error = False
         setup.run("Winmm95Withdraw")
-        assert not setup.error and setup.registry == registry and setup.values["Winmm95WasOn"] == "0"
-    # Replaced: off from the withdrawal to the commit, whatever step of the
-    # first the run is cut before.
-    code = Setup().code
-    for at in list(range(len(code["Winmm95Withdraw"]))) + [None]:
+        return setup.error
+
+    def upgrade(setup):
+        """Setup's order: the withdrawal, then, without an error, the switch."""
+        failed = withdraw(setup)
+        assert setup.values["Winmm95Stays"] == "1" and setup.values["Winmm95WasOn"] == "0"
+        assert setup.registry["Enabled"] == "1" and not setup.helpers and not setup.retire_requested
+        assert SYSTEM_COPY in setup.files
+        setup.error = False
+        setup.run("Winmm95Paired")
+        assert not setup.error
+        if not failed:
+            setup.vxd = setup.new
+        return failed
+
+    def on_disk(setup):
+        return {**setup.queued, **setup.unflushed}      # what the next start carries out
+
+    def booted(setup):
+        if on_disk(setup).get(SYSTEM_COPY) == staged and staged in setup.files:
+            assert setup.staged in (b"kit's", b"later")     # never a part
+            return setup.staged
+        return setup.place
+
+    def restart(setup):
+        assert not setup.dirty      # every change was written out
+        setup.place = booted(setup)
+        if on_disk(setup).get(SYSTEM_COPY) == staged:
+            setup.queued.pop(SYSTEM_COPY, None)
+            setup.unflushed.pop(SYSTEM_COPY, None)
+            setup.files.discard(staged)
+            setup.staged = None
+            setup.stamp = "35000000", "7"
+
+    def works(setup):
+        return booted(setup) == setup.vxd
+    # A driver that differs (1.4 to 1.6), loaded: staged in the kit's folder,
+    # queued, on throughout.
+    setup = earlier()
+    setup.locked = True
+    assert not upgrade(setup)
+    assert setup.reboot and setup.place == b"older" and works(setup)
+    assert not [name for name in setup.files if name.startswith("SYSTEM") and name != SYSTEM_COPY]
+    # Again before the restart: the staged file is not written over.
+    setup.fail = "CopyFiles"
+    assert not upgrade(setup) and works(setup)
+    # The same bytes (1.7): nothing to move or queue.
+    setup = earlier(b"kit's")
+    setup.locked = True
+    assert not upgrade(setup) and not setup.queued and setup.staged is None and not setup.reboot and works(setup)
+    # Staging or queueing fails: an error before the switch, the earlier sound
+    # whole, and the next run does it.
+    for fault in ("CopyFiles", "short", "Rename", "form"):
         setup = earlier()
-        if at is not None:
-            setup.code["Winmm95Withdraw"] = code["Winmm95Withdraw"][:at] + ["CutHere"] + code["Winmm95Withdraw"][at:]
+        setup.fail = fault
+        assert upgrade(setup) and not on_disk(setup) and works(setup) and setup.place == b"older", fault
+        assert not setup.dirty, fault
+        setup.fail = None
+        assert not upgrade(setup) and works(setup), fault
+    # Cut before any step, the switch included: after the restart sound works,
+    # or a run of Setup, then a restart, brings it back.
+    code = Setup().code
+    for name in ("Winmm95Withdraw", "Winmm95Replace"):
+        for at in range(len(code[name]) + 1):
+            setup = earlier()
+            setup.code[name] = code[name][:at] + ["CutHere"] + code[name][at:]
             try:
                 setup.run("Winmm95Withdraw")
+                if name == "Winmm95Withdraw":
+                    raise Cut       # after the withdrawal, before the switch
             except Cut:
                 pass
             setup.code.update(code)
-        setup.run("Winmm95Withdraw")
-        assert not setup.error and "Enabled" not in setup.registry
-        assert not replaced(setup) and "Enabled" not in setup.registry
-        setup.run("Winmm95Commit")
-        assert not setup.error and setup.registry == {"Owned": "1", "Enabled": "1"} and setup.place == b"kit's"
-    # The mark that would turn it on again, also one that a cut run left with
-    # the driver off, goes first, or nothing is withdrawn.
-    for on in (True, False):
-        setup = earlier(Refresh="1")
-        if not on:
-            del setup.registry["Enabled"]
-        before = setup.registry.copy()
-        setup.fail = "Delete Refresh"
-        setup.run("Winmm95Withdraw")
-        assert setup.error and setup.registry == before and setup.values["Winmm95WasOn"] == "0"
-        setup.fail = None
-        setup.run("Winmm95Withdraw")
-        assert not setup.error and setup.registry == {"Owned": "1"}
-    # Not replaced: an error, off, and the next run does it. The mark of an
-    # earlier run would have turned the earlier driver on again.
-    for mark in ({}, {"Refresh": "1"}):
-        for fault in ("locked", "CopyFiles"):
-            setup = earlier(**mark)
-            setup.run("Winmm95Withdraw")
-            setup.locked = fault == "locked"
-            setup.fail = fault
-            assert replaced(setup) and setup.values["Winmm95Kept"] == "1", (mark, fault)
-            assert "Enabled" not in setup.registry and setup.place == b"older", (mark, fault)
-            setup.locked = setup.error = False
-            setup.fail = None
-            setup.run("Winmm95Withdraw")
-            assert not replaced(setup)
-            setup.run("Winmm95Commit")
-            assert not setup.error and setup.registry == {"Owned": "1", "Enabled": "1"} and setup.place == b"kit's"
-    # The kit's AUDIO copy held, which the system's is still equal to.
+            assert setup.registry["Enabled"] == "1"
+            restart(setup)
+            if not works(setup):
+                assert setup.place == b"kit's" and setup.vxd == b"older"
+                setup.kit = b"older"
+                assert not upgrade(setup)
+                restart(setup)
+            assert works(setup) and setup.registry["Enabled"] == "1", (name, at)
     setup = earlier()
-    setup.run("Winmm95Withdraw")
-    setup.values["Winmm95Kept"] = "1"
-    setup.run("Winmm95Paired")
-    assert setup.error
-    # Another product's file in its place is not the kit's to pair.
+    assert not upgrade(setup)       # cut after the switch
+    restart(setup)
+    assert works(setup) and setup.place == b"kit's"
+    # A cached change that another step left pending does not take the queued
+    # line with it: the cache is written out before NSIS writes the file.
+    setup = earlier()
+    setup.dirty = True
+    assert not upgrade(setup) and works(setup)
+    restart(setup)
+    assert works(setup) and setup.place == b"kit's"
+    # Two upgrades before one restart: the second one's driver; where the second
+    # fails, the first one's, whole.
+    for fault in (None, "CopyFiles", "short"):
+        setup = earlier()
+        assert not upgrade(setup)
+        setup.new = b"later"
+        setup.fail = fault
+        assert upgrade(setup) == (fault is not None)
+        restart(setup)
+        assert works(setup) and setup.place == (b"kit's" if fault else b"later"), fault
+    # A later run before the restart, asked for sound or not, takes the queued
+    # file's driver for what is there.
+    for asked in "01":
+        setup = earlier()
+        assert not upgrade(setup)
+        ran(setup, asked)
+        assert not setup.error and setup.registry == {"Owned": "1", "Enabled": "1"} and works(setup)
+    # A third kit whose driver is the loaded one's, before the restart: what the
+    # second queued is taken back.
+    setup = earlier()
+    assert not upgrade(setup)
+    setup.new = b"older"
+    assert not upgrade(setup) and not setup.queued and staged not in setup.files
+    restart(setup)
+    assert works(setup) and setup.place == b"older"
+    # An error flag left by an earlier step is none of the withdrawal's, and
+    # none is left for the caller of a turning on that ends well.
+    for place in (b"older", b"kit's"):
+        setup = earlier(place)
+        setup.error = True
+        setup.run("Winmm95Withdraw")
+        assert not setup.error
+    for registry, place, queue in (({"Owned": "1", "Enabled": "1"}, b"older", True),
+                                   ({"Owned": "1", "Enabled": "1"}, b"kit's", False),
+                                   ({"Owned": "1", "Enabled": "1", "Refresh": "1"}, b"older", False),
+                                   ({"Owned": "1"}, b"kit's", False), ({}, b"kit's", False)):
+        setup = earlier(place)
+        setup.registry = dict(registry)
+        if queue:
+            assert not upgrade(setup)
+        setup.kit = b"kit's"
+        setup.values.update({"Winmm95Asked": "0", "Winmm95Kept": "0"})
+        setup.error = True
+        setup.run("Winmm95TurnOn")
+        assert not setup.error, (registry, place, queue)
+    # A line the file alone holds, as NSIS wrote it: each reader flushes first.
+    for name in ("Winmm95Unqueue", "Winmm95TurnOn"):
+        setup = earlier()
+        assert not upgrade(setup)
+        setup.unflushed[SYSTEM_COPY] = setup.queued.pop(SYSTEM_COPY)
+        setup.kit = b"kit's"
+        setup.values.update({"Winmm95Asked": "0", "Winmm95Kept": "0"})
+        setup.error = False
+        setup.run(name)
+        assert not setup.error and not setup.dirty, name
+        if name == "Winmm95Unqueue":
+            assert not on_disk(setup) and staged not in setup.files
+        else:
+            # Seen as queued: the driver in place is left for the next start.
+            assert setup.values["Winmm95Kept"] == "0" and on_disk(setup) == {SYSTEM_COPY: staged}
+            assert staged in setup.files and setup.place == b"older" and works(setup)
+    staged_names_are_alone((SRC / "installer/winmm95.nsh").read_text())
+    # Removing the driver takes the line back first, or removes nothing.
+    setup = earlier()
+    assert not upgrade(setup)
+    setup.fail = "DeleteINIStr"
+    setup.error = False
+    setup.run("Winmm95Remove")
+    assert setup.error and SYSTEM_COPY in setup.files and setup.queued
+    setup.fail = None
+    setup.error = False
+    setup.run("Winmm95Remove")
+    assert not setup.error and not setup.queued and staged not in setup.files and SYSTEM_COPY not in setup.files
+    # Where the driver cannot be turned off the line stays: on, with the new
+    # driver to come.
+    setup = earlier()
+    assert not upgrade(setup)
+    setup.kit = b"kit's"
+    setup.fail = "Delete Enabled"
+    setup.error = False
+    setup.run("Winmm95Retire")
+    assert setup.error and setup.registry["Enabled"] == "1" and works(setup) and setup.queued
+    # A retirement that fails later, a stream open, has taken the line back.
+    setup = earlier()
+    assert not upgrade(setup)
+    setup.kit = b"kit's"
+    setup.keys[setup.constants["WINMM95_PRESENTATIONS"]] = {"0001": "WDMKIT\\WINMM\\00000001"}
+    setup.error = False
+    setup.run("Winmm95Retire")
+    assert setup.error and not setup.queued and staged not in setup.files and SYSTEM_COPY in setup.files
+    # Another program's line for the driver, and its files of any name beside
+    # it: neither queued over nor taken away.
+    other = {SYSTEM_COPY: "SYSTEM\\WDMWAVQ.NXT"}
+    beside = {"SYSTEM\\WDMWAVQ.NXT", "SYSTEM\\WDMWAV16.N16"}
+    setup = earlier()
+    setup.queued = dict(other)
+    setup.files |= beside
+    assert upgrade(setup) and setup.queued == other and beside <= setup.files
+    for name in ("Winmm95Unqueue", "Winmm95Remove"):
+        setup = earlier()
+        setup.queued = dict(other)
+        setup.files |= beside
+        setup.error = False
+        setup.run(name)
+        assert not setup.error and setup.queued == other and beside <= setup.files, name
+    # Nothing recorded, of this kit's or an earlier build's, makes a file of
+    # those names in the system's folder the kit's: after the start too.
+    for mark in ({}, {"Queued": "35000000:7:5"}):
+        setup = earlier()
+        assert not upgrade(setup)
+        restart(setup)
+        setup.registry.update(mark)
+        setup.files |= beside
+        setup.error = False
+        setup.run("Winmm95Unqueue")
+        assert not setup.error and beside <= setup.files, mark
+    # The note names the earlier file, the next one is queued and the run
+    # before the restart removes the kit: the line goes, and nothing that 1.7's
+    # rule would keep is deleted. A spare file may stay.
+    setup = earlier()
+    setup.placed["Placed"] = "30000000:1:5"
+    assert not upgrade(setup)
+    restart(setup)
+    setup.place, setup.stamp, setup.kit = b"other", ("50000000", "1"), b"kit's"
+    setup.error = False
+    setup.run("Winmm95Remove")
+    assert not setup.error and SYSTEM_COPY in setup.files and setup.place == b"other" and not setup.queued
+    # Another's file in the driver's place: retired as before.
     setup = earlier()
     setup.placed["Placed"] = "1:1:1"
     setup.place = b"other"
     setup.run("Winmm95Withdraw")
-    assert not replaced(setup) and setup.values["Winmm95Kept"] == "1" and setup.place == b"other"
+    assert setup.values["Winmm95Stays"] == "0" and "Enabled" not in setup.registry and setup.place == b"other"
+    ran(setup)
+    setup.run("Winmm95Paired")
+    assert not setup.error and setup.values["Winmm95Kept"] == "1" and setup.place == b"other"
+    # A driver that did not stay on: only one Setup declined to replace is
+    # looked at, and an earlier one still there is an error.
+    for kept in "01":
+        setup = earlier()
+        setup.values["Winmm95Kept"] = kept
+        setup.run("Winmm95Paired")
+        assert setup.error == (kept == "1")
+    # And with a stream of it open: on, an error.
+    setup = earlier()
+    setup.placed["Placed"] = "1:1:1"
+    setup.place = b"other"
+    setup.keys[setup.constants["WINMM95_PRESENTATIONS"]] = {"0001": "WDMKIT\\WINMM\\00000001"}
+    setup.run("Winmm95Withdraw")
+    assert setup.error and setup.registry["Enabled"] == "1" and setup.values["Winmm95WasOn"] == "0"
+    # Off, by choice or never turned on: left to Winmm95TurnOn. The mark that
+    # would turn an earlier driver on again goes first, or nothing is withdrawn.
+    for registry in ({}, {"Enabled": "0"}, {"Owned": "1", "Refresh": "1"}):
+        setup = Setup()
+        setup.registry = registry.copy()
+        setup.run("Winmm95Withdraw")
+        registry.pop("Refresh", None)
+        assert not setup.error and setup.registry == registry and setup.values["Winmm95Stays"] == "0"
+    setup = Setup()
+    setup.registry = {"Owned": "1", "Refresh": "1"}
+    setup.fail = "Delete Refresh"
+    setup.run("Winmm95Withdraw")
+    assert setup.error and setup.registry == {"Owned": "1", "Refresh": "1"}
+    # As the 1.7 upgrade that failed left it, after its restart: on again.
+    for place in (b"kit's", b"older"):
+        setup = earlier(place)
+        del setup.registry["Enabled"]
+        setup.kit = b"kit's"
+        ran(setup)
+        setup.run("Winmm95Commit")
+        assert not setup.error and setup.registry == {"Owned": "1", "Enabled": "1"} and setup.place == b"kit's"
+    desktop = (SRC / "installer/desktop.nsi").read_text()
+    staging = desktop.index('ClearErrors\n      File "/oname=$PLUGINSDIR\\WDMWAV16.DRV" "../build/WIN95/WDMWAV16.DRV"\n      IfErrors maintenance_failed\n      Call Winmm95Withdraw\n')
+    assert staging < desktop.index("Call Upgrade95Vxd")
+    assert ('        ${If} $Winmm95Stays == 1\n        ${AndIf} $0 == $Upgrade95Active\n'
+            '          Call Winmm95Unqueue\n') in desktop
+    # An upgrade is of the kit in Windows' own folder: one volume with SYSTEM.
+    assert 'StrCmp $1 "$WINDIR\\WINWDM" 0 refuse\n  StrCpy $UpgradeFrom $0\n' in desktop
 
 
 def turned_on():
@@ -1397,12 +1673,14 @@ def selftest():
     # turns it on again only where that has not happened; an earlier driver
     # that stays ends the run, before the version is published.
     assert re.search(r'    \$\{If\} \$UpgradeFrom != ""\n      StrCpy \$BaseOperation "retire the WinMM presentation"\n'
+                     r'      InitPluginsDir\n(?:      ;[^\n]*\n)+      ClearErrors\n      File "/oname=\$PLUGINSDIR\\WDMWAV16\.DRV" "\.\./build/WIN95/WDMWAV16\.DRV"\n      IfErrors maintenance_failed\n'
                      r'      Call Winmm95Withdraw\n      IfErrors maintenance_failed\n    \$\{EndIf\}\n'
                      r'    \$\{If\} \$Maintenance == 1\n    \$\{OrIf\} \$KeptBaseRegistration == 1\n'
-                     r'      Call Upgrade95Vxd\n      \$\{If\} \$\{Errors\}\n[^\n]*\n'
+                     r'      Call Upgrade95Vxd\n      \$\{If\} \$\{Errors\}\n(?:        ;[^\n]*\n)+'
                      r'        ReadRegStr \$0 HKLM "\$\{VXD\}" "StaticVxD"\n        \$\{If\} \$Winmm95WasOn == 1\n'
                      r'        \$\{AndIf\} \$0 == \$Upgrade95Active\n          WriteRegDWORD HKLM "\$\{WINMM95\}" "Enabled" 1\n'
-                     r'        \$\{EndIf\}\n        Goto maintenance_failed\n', desktop)
+                     r'        \$\{EndIf\}\n(?:        ;[^\n]*\n)+        \$\{If\} \$Winmm95Stays == 1\n        \$\{AndIf\} \$0 == \$Upgrade95Active\n          Call Winmm95Unqueue\n        \$\{EndIf\}\n'
+                     r'        Goto maintenance_failed\n', desktop)
     # The message names sound only for a presentation that stayed at the
     # withdrawal; every other failure keeps the general one.
     assert ('    ${If} $BaseOperation == "retire the WinMM presentation"\n    ${AndIf} $Winmm95Busy == 1\n'

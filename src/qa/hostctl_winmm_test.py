@@ -19,7 +19,7 @@ ALTERATIONS = (
     ("any driver without a device replaced", LIB, "(hcSame(value, \"mmdrv.dll\") && !outs && !ins)", "(!outs && !ins)", "another driver is left"),
     ("only outputs counted", LIB, "&& !outs && !ins)", "&& !outs && ins + 2)", "one input is a device"),
     ("only inputs counted", LIB, "&& !outs && !ins)", "&& outs + 2 && !ins)", "one output is a device"),
-    ("an unread count taken for none", CODE, "return ask ? (int)ask() : -1;", "return ask ? (int)ask() : 0;", "a count not read"),
+    ("an unread count taken for none", CODE, "ask ? (int)ask() : -1;", "ask ? (int)ask() : 0;", "a count not read"),
     ("the counts asked after the wave entry is changed", CODE, "        winmmLook();\n        result = HcWinmmRegister(&winmmOps);\n",
      "        winmmLook();\n        result = HcWinmmRegister(&winmmOps);\n        winmmDevices(\"midiOutGetNumDevs\");\n", "counts come first"),
     ("the old value not kept", CODE, "\"wdmwave.prev\", value[0] ? value : NULL,", "\"wdmwave.prev\", NULL,", "wave put back"),
@@ -28,7 +28,7 @@ ALTERATIONS = (
     ("later systems lose an entry", CODE, "    if ((GetVersion() & 0xffff) != 0x0a03) return;\n", "", "NT 4.0 asks nothing"),
     ("an entry changed since put back", CODE, "        if (i < 10 && stricmp(now, \"wdmwave.dll\")) i = 10;\n", "", "changed during the removal"),
     ("wave taken without the probed value", CODE, "if (taken && stricmp(value, taken)) return WAVE_LEFT;", "", "wave changed after the counts"),
-    ("wave written without a second look", CODE, "            if (stricmp(now, value)) {", "            if (0) {", "wave changed before the write"),
+    ("wave written without a second look", CODE, "sizeof(now)) || stricmp(now, value)) {", "sizeof(now))) {", "wave changed before the write"),
     ("MIDI taken without the probed value", LIB, "taken && hcSame(old, taken) &&", "taken &&", "midi changed after the counts"),
     ("a slot written without a second look", LIB, "if (!hcSame(backup, old)) result = HC_MIDI_FULL;\n            else if", "if", "midi changed before the write"),
     ("a slot put back by an earlier look", LIB, "        if (!p->read(c, prevKey, backup, sizeof(backup))) return HC_MIDI_FAILED;\n        old[0] = 0;\n"
@@ -40,6 +40,9 @@ ALTERATIONS = (
     ("a refresh takes any driver's entry", CODE, "winmmTakeWave ? winmmWave : \"\"", "winmmTakeWave ? winmmWave : NULL",
      "a refresh takes no new driver's entry"),
     ("host unregister keeps the entries", CODE, "return !winmmRemove(); }", "return 1; }", "host unregister puts both back"),
+    ("take not saved", CODE, "        if (winmmForce && result == HC_WINMM_OK", "        if (0 && result == HC_WINMM_OK", "take saves when nothing changes"),
+    ("take from a driver nobody was asked about", CODE, " && !stricmp(winmmWave, winmmWanted)", "", "take leaves a driver nobody was asked about"),
+    ("an unread old value taken for none", CODE, "        if (!midiProfileRead(NULL, \"wdmwave.prev\", value, sizeof(value))) return", "        if (!midiProfileRead(NULL, \"wdmwave.prev\", value, sizeof(value)) && 0) return", "an old value not read keeps the entry"),
 )
 
 
@@ -52,7 +55,7 @@ def main():
     source = (SRC / "qa/hostctl.c").read_text(encoding="ascii")
     code = (between(source, "static int mixerPlace(", "/* The system's WDMWAVE.DLL.") +
             between(source, "/* Under lockDrivers32, which other programs", "/* HOSTCTL winmm auto,") +
-            between(source, "/* HOSTCTL winmm remove, for Uninstall", "#endif"))
+            between(source, "/* HOSTCTL winmm remove, for Uninstall", "#include \"hostctl_record.h\""))
     files = {CODE: code}
     for name in (LIB, "hostctl_midi_profile.h", "hostctl_winmm_test.c"):
         files[name] = (SRC / "qa" / name).read_text(encoding="ascii")

@@ -488,8 +488,8 @@ static int kmdfCapturedRoutes(void)
 
     for (i = 0; i < sizeof(versions) / sizeof(versions[0]); ++i) {
         unsigned version = versions[i];
-        if (WhKmdfOwnLoaderNeedsEvent(version, 0) ||
-            WhKmdfOwnLoaderNeedsEvent(version, 1) != (version == 0x0310))
+        if (WhKmdfOwnLoaderNeedsRegion(version, 0) ||
+            WhKmdfOwnLoaderNeedsRegion(version, 1) != (version == 0x0310))
             return 0;
         if (WhKmdfCapturedRoute(version, 1, WK_WDF_OWN) != WK_WDF_OWN ||
             WhKmdfCapturedRoute(version, 1, WK_WDF_MICROSOFT) != WK_WDF_MICROSOFT ||
@@ -505,10 +505,10 @@ static int kmdfCapturedRoutes(void)
                 (version < 0x0400 ? WH_KMDF_HOST_MICROSOFT : WH_KMDF_HOST_OFF) ||
             WhKmdfHostDecision(WhKmdfCapturedRoute(version, 0, WK_WDF_OWN)) != WH_KMDF_HOST_REFUSED)
             return 0;
-        /* The own loader's event mutex binds only on NT 3.1 with both region routines. */
+        /* The own loader's mutex is the host's only on NT 3.1 with both region routines. */
         if (WhKmdfLoaderMutexMode(version, 0, 0, 0) != WH_KMDF_MUTEX_NATIVE ||
             WhKmdfLoaderMutexMode(version, 1, 1, 1) !=
-                (version == 0x0310 ? WH_KMDF_MUTEX_EVENT : WH_KMDF_MUTEX_NATIVE) ||
+                (version == 0x0310 ? WH_KMDF_MUTEX_HOSTED : WH_KMDF_MUTEX_NATIVE) ||
             WhKmdfLoaderMutexMode(version, 1, 0, 1) !=
                 (version == 0x0310 ? WH_KMDF_MUTEX_REFUSED : WH_KMDF_MUTEX_NATIVE) ||
             WhKmdfLoaderMutexMode(version, 1, 1, 0) !=

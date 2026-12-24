@@ -23,7 +23,7 @@
 # and registers export tables (option WK_PELDR_PROBE; test builds only),
 # and the two test images it loads, WKPRBSYS.SYS and WKPRBIMP.SYS
 # (qa/pldrprobe_img.c, the tests group).
-MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKPRBSYS.SYS build/WKPRBIMP.SYS     build/WKLOADT.SYS build/WKRRA.SYS build/WKRRB.SYS build/WKRRC.SYS build/WKRRD.SYS build/WKGATE.SYS build/WKSTRML.SYS build/WKAVST.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
+MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKPRBSYS.SYS build/WKPRBIMP.SYS     build/WKLOADT.SYS build/WKRRA.SYS build/WKRRB.SYS build/WKRRC.SYS build/WKRRD.SYS build/WKGATE.SYS build/WKSTRML.SYS build/WKAVST.SYS build/WKEDUPNP.SYS build/WKSTOPF.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
 # The APM and shutdown reading of design record 0038.
 MSVC_IMAGES += build/cmtrace/WINWDM.386 build/WKCMPOW.SYS build/WKWWXIO.SYS build/WWXPLOCK.SYS build/WWXPPCI.SYS build/WWXPBUS.SYS build/WWXPRES.SYS build/WWXPDET.SYS build/WWXPCACH.SYS
 # Record 0184's QA image and guest drivers.
@@ -141,7 +141,7 @@ CHECK_SELFTESTS += qa/vmm_file_alter.py
 # Compile the shutdown body over the existing file worker and IFSMgr model.
 build/vmm_log_exit.inc: kernel/vxd_plat.c | build
 	sed -n '/^void WK_CDECL WkStage2Exit(void)/,/^}/p' $< > $@
-build/vmm_file_test: build/vmm_log_exit.inc kernel/vxd_plat31.h kernel/vxd_tree31.h kernel/wklog.c kernel/wklogfile.c kernel/wklog.h kernel/wklogfile.h include/wk_log.h
+build/vmm_file_test: build/vmm_log_exit.inc kernel/vxd_plat31.h kernel/vxd_tree31.h kernel/wklog.c kernel/wklogfile.c kernel/wkhang.c kernel/wklog.h kernel/wklogfile.h kernel/wkhang.h include/wk_log.h include/wk_hang.h
 build/vmm_file_test: qa/vmm_file_test.c kernel/vxd_file.c kernel/vxd_hio.c kernel/wdxpreinit.h kernel/vxd_sched.c kernel/vxd_obj.c kernel/wdmfmt.h kernel/wdmdpfilter.h host/hmathc.c kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_file_host/ntddk.h | build
 	$(VMM2_HOST_CC) -DWK_VMM_LOG_HOST_TEST -DWK_QA_LOG_PORT -Iqa/vmm_file_host -Ibuild $(filter %.c,$^) -o $@
 # Names beyond WDM 1.0 in task 3.2's groups (docs/design/0025-vmm-stage-2-names.md, section 6).
@@ -236,10 +236,21 @@ CHECK_TESTS += build/wklog_test
 build/wklog_test: qa/wklog_test.c kernel/wklog.c kernel/wklog.h include/wk_log.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Ikernel -Iinclude qa/wklog_test.c kernel/wklog.c -o $@
 
+# The log that survives a hang: its file, its runs and its writer (record 0198).
+CHECK_TESTS += build/wkhang_test
+CHECK_SELFTESTS += qa/wkhang_alter.py
+build/wkhang_test: qa/wkhang_test.c kernel/wkhang.c kernel/wkhang.h kernel/wklog.c kernel/wklog.h kernel/wklogfile.h include/wk_hang.h include/wk_log.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Ikernel -Iinclude qa/wkhang_test.c kernel/wkhang.c kernel/wklog.c -o $@
+
+# WINWDM.386's side of it: the log's thread, the pumping caller and the waits (section 4).
+CHECK_TESTS += build/vmm_hang_test
+build/vmm_hang_test: qa/vmm_hang_test.c qa/vmm_sched_test.c qa/vmm_sched_model.c kernel/vxd_hang.c kernel/wkhang.c kernel/wklog.c kernel/vxd_sched.c host/hmathc.c kernel/wkhang.h kernel/wklog.h include/wk_hang.h kernel/vxd_host.h kernel/vxd_xptimers.h kernel/vxd_timerapc.h kernel/wdm600.h kernel/vxd_plat31.h qa/vmm_sched_host/ntddk.h | build
+	$(VMM2_HOST_CC) -DWK_VMM_HANG_HOST_TEST -DWK_XP_PRIVATE_TIMERS -Iqa -Iqa/vmm_sched_host $(filter-out qa/vmm_sched_test.c,$(filter %.c,$^)) -o $@
+
 CHECK_TESTS += build/wklog_privacy_test build/wklog_privacy_trace_test
 build/wklog_privacy_trace_test: VMM2_HOST_CC += -DWK_CM_TRACE
 build/wklog_privacy_test build/wklog_privacy_trace_test: qa/wklog_privacy_test.c qa/vmm_sched_model.c kernel/vxd_plat31.h kernel/wklog.c kernel/vxd_pnp.c kernel/vxd_cm95.c kernel/vxd_seh.c kernel/wdmnotify.c kernel/vxd_pnpid.c kernel/vxd_hio.c kernel/wdxpreinit.h kernel/vxd_sched.c kernel/vxd_obj.c kernel/wkalias.h kernel/wdmfmt.h kernel/wdmdpfilter.h include/wk_audio.h host/hmathc.c kernel/vxd_pnp.h kernel/vxd_tree.h kernel/vxd_host.h kernel/vxd_vmm.h include/wk_gate.h include/wkdevcap.h qa/vmm_pnplife_host/ntddk.h kernel/wklog.h include/wk_log.h kernel/wdm600.h kernel/wdmshutdown.h kernel/wdxpversion.h qa/vmm_pnplife_test.c | build
-	$(VMM2_HOST_CC) -DWK_VMM_LOG_HOST_TEST -DWK_QA_LOG_PORT -Iqa/vmm_pnplife_host $(filter-out qa/vmm_pnplife_test.c,$(filter %.c,$^)) -o $@
+	$(VMM2_HOST_CC) -DWK_VMM_LOG_HOST_TEST -DWK_VMM_HANG_HOST_TEST -DWK_QA_LOG_PORT -Iqa/vmm_pnplife_host $(filter-out qa/vmm_pnplife_test.c,$(filter %.c,$^)) -o $@
 CHECK_SELFTESTS += qa/shadow_check.py
 
 # Portable event ring (record 0140), with release and trace startup defaults.

@@ -41,6 +41,23 @@ Detailed tracing in the Windows 95 log is off by default in release builds. Add 
 
 The number is the DWORD value `Trace` of the key `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit\Diagnostics`, read once when Windows starts (`KITCHK /TRACE=n` writes it). In a release build, tracing starts off if the key or value is missing or if the value is invalid. A missing key produces no message about the setting. If the key exists without a `Trace` value, the log says `Diagnostics\Trace is missing`. An invalid value, such as a string or a DWORD above 7, is also reported in the log. On Windows 98 and Me the number is kept and reported, and the driver has no trace lines of its own. `KITCHK /TRACE=n` also changes the running driver at once, without a restart. This switch controls the in-memory log and its exports. Debug port tracing is enabled when the driver is built with `WK_CM_TRACE`. A Windows 95 build with that option also starts with all the log trace bits set. Use `KITCHK /TRACE=0` to turn off the running log trace.
 
+## A log that survives a hang
+
+If Windows hangs or stops, the log in memory is lost when you reset the computer. Turn the hang log on to keep its last lines on the disk. It is off unless you turn it on, and is for Windows 95, 98 and Me.
+
+1. Run `KITCHK /HANGLOG=1`, then restart Windows.
+2. Let the hang happen, then reset the computer and start Windows again.
+3. Send `WINWDM.HNG` from the Windows folder. It holds the last eight starts; open it in WordPad.
+4. Run `KITCHK /HANGLOG=0` afterwards.
+
+`KITCHK /HANGLOG` says whether it is on. If Windows no longer starts with it on, start in Safe Mode, copy the file, and run `KITCHK /HANGLOG=0`.
+
+With the log on, Windows starts a little more slowly, and the log itself can make a start or a shutdown hang. A reset or a power cut while the log is being written can leave the log, or another file that Windows was saving, only partly written.
+
+A driver that starts together with Windows can run before its line reaches the disk. The file then ends at the line before it.
+
+Removing the kit leaves `WINWDM.HNG`. Delete it yourself; before a later install turns the log on again, delete or rename an old one.
+
 ## Installing and removing
 
 Setup does not create the log or the `Diagnostics` key, and an upgrade keeps the `Trace` value. Removing the kit deletes the `Diagnostics` key, the kit's own key, then `WINWDM.LOG`, `WINWDM.OLD`, `WINWDM.NEW` and `WINWDM.BAK`; the driver, still loaded until the restart that completes the removal, does not write the log again: removal first tells it to stop saving, and waits if a save is under way. A file that cannot be deleted is left.

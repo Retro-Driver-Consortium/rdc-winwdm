@@ -53,6 +53,12 @@ static HGLOBAL WINAPI fakeAlloc(UINT flags, SIZE_T bytes)
     return GlobalAlloc(flags, bytes);
 }
 #define GlobalAlloc fakeAlloc
+/* The host's service stopped, and the program that is asked to start it. */
+static BOOL stopped;
+static unsigned starts;
+static BOOL WINAPI fakeProcess(LPCSTR app, LPSTR command, LPSECURITY_ATTRIBUTES pa, LPSECURITY_ATTRIBUTES ta, BOOL inherit,
+    DWORD flags, LPVOID environment, LPCSTR folder, LPSTARTUPINFOA si, LPPROCESS_INFORMATION pi);
+#define CreateProcessA fakeProcess
 /* The DLL's references to itself: taken before each thread, given back at
  * its end. This program stands for the DLL. */
 static volatile LONG taken, given, threads;
@@ -109,6 +115,7 @@ static HANDLE WINAPI countedThread(LPSECURITY_ATTRIBUTES security, DWORD stack, 
 #undef RegCloseKey
 #undef RegQueryValueExA
 #undef GlobalAlloc
+#undef CreateProcessA
 #undef GetProcAddress
 #undef CreateThread
 
@@ -184,7 +191,7 @@ static void bump(void)
 static HANDLE WINAPI fakeFile(LPCSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES attrs, DWORD create, DWORD flags, HANDLE t)
 {
     (void)access; (void)share; (void)attrs; (void)create; (void)flags; (void)t;
-    if (!strcmp(path, "\\\\.\\WDMHOST") && !noHost) return make(CONTROL, 0);
+    if (!strcmp(path, "\\\\.\\WDMHOST") && !noHost && !stopped) return make(CONTROL, 0);
     if (!strncmp(path, "\\\\.\\WDMIF", 9)) return make(FILTER, (unsigned)(path[9] - '5'));
     SetLastError(ERROR_FILE_NOT_FOUND);
     return INVALID_HANDLE_VALUE;
@@ -1018,6 +1025,43 @@ static void leftToWorker(void)
     }
 }
 
+static BOOL WINAPI fakeProcess(LPCSTR app, LPSTR command, LPSECURITY_ATTRIBUTES pa, LPSECURITY_ATTRIBUTES ta, BOOL inherit,
+    DWORD flags, LPVOID environment, LPCSTR folder, LPSTARTUPINFOA si, LPPROCESS_INFORMATION pi)
+{
+    size_t n = strlen(app);
+    char system[MAX_PATH];
+    (void)pa; (void)ta; (void)inherit; (void)environment;
+    GetSystemDirectoryA(system, sizeof(system));
+    NAMED("host", folder && !strcmp(folder, system) && !strncmp(app, system, strlen(system)));
+    NAMED("host", n > 8 && !strcmp(app + n - 8, "\\net.exe") && !strcmp(command, "net start WDMHOST"));
+    NAMED("host", (flags & CREATE_NEW_CONSOLE) && (si->dwFlags & STARTF_USESHOWWINDOW) && si->wShowWindow == SW_HIDE);
+    ++starts;
+    stopped = FALSE;
+    pi->hProcess = CreateEventA(NULL, TRUE, TRUE, NULL);
+    pi->hThread = CreateEventA(NULL, TRUE, TRUE, NULL);
+    return TRUE;
+}
+
+/* A host that is not running is started by a program of its own, with no
+ * thread of the caller's process, and is running when the devices are
+ * counted: a caller within the loader's lock gets them. */
+static void hostStart(void)
+{
+    LONG before;
+    DWORD present, found;
+    begin(1, 1);
+    starts = 0;
+    present = wodMessage(0, WODM_GETNUMDEVS, 0, 0, 0);
+    NAMED("host", present && !starts);
+    DriverProc(0, NULL, DRV_FREE_, 0, 0);
+    nOut = -1;
+    stopped = TRUE;
+    before = threads;
+    found = wodMessage(0, WODM_GETNUMDEVS, 0, 0, 0);
+    NAMED("host", starts == 1 && !stopped && found == present && threads == before);
+    finish();
+}
+
 static BOOL unlocked(void)
 {
     HANDLE me = (HANDLE)(UINT_PTR)GetCurrentThreadId();
@@ -1065,6 +1109,7 @@ int main(void)
     races();
     leftToWorker();
     references();
+    hostStart();
     printf("wavemix_nt_test: %s, %u checks, %u failed\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures != 0;
 }

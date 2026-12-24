@@ -851,18 +851,26 @@ def check_wdm600_call_sites():
             "WhKmdfBootRoute == WK_WDF_OWN && (kmdfLibrary || ownLoader)",
             "WhKmdfOwnVerify(kmdfLibrary, file, size)", "link(module, mapped, path, kmdfLibrary, ownLoader)")
     link = body("host/hload.c", "link")
-    ordered(link, "WhKmdfOwnLoaderNeedsEvent(WhNtVersion, ownLoader)",
-            "if (loaderEvent && !kmdfLoaderRegion())", "return STATUS_NOT_SUPPORTED;",
-            'if (loaderEvent && !target && !WhStrICmp(dll, "ntoskrnl.exe"))',
-            'if (!WhStrICmp(name, "KeInitializeMutex"))', "kmdfLoaderInitializeMutex;",
-            "continue;", 'if (!WhStrICmp(name, "KeReleaseMutex"))', "kmdfLoaderReleaseMutex;",
-            "continue;", 'if (!WhStrICmp(name, "KeWaitForSingleObject"))',
-            "kmdfLoaderWaitForSingleObject;", "continue;", "hostedImport(dll, name, usbdTable)")
-    ordered(body("host/hload.c", "kmdfLoaderInitializeMutex"),
-            "KeInitializeEvent((PKEVENT)mutex, SynchronizationEvent, TRUE)",
-            "loaderMutexes[loaderMutexCount++] = mutex;", "loaderMutexOverflow = TRUE;")
-    ordered(body("host/hload.c", "kmdfLoaderReleaseMutex"),
-            "KeSetEvent((PKEVENT)mutex, IO_NO_INCREMENT, FALSE)", "loaderLeave();")
+    ordered(link, "WhKmdfOwnLoaderNeedsRegion(WhNtVersion, ownLoader)",
+            "if (loaderRegion && !kmdfLoaderRegion())", "return STATUS_NOT_SUPPORTED;",
+            "hostedImport(dll, name, usbdTable)")
+    # NT 3.1's mutex for every hosted driver, the own KMDF loader included
+    # (record 0200): bound before the kernel's own routines are looked at.
+    ordered(body("host/hexport.c", "resolveImport"), "if (WhNtVersion < 0x0400) {",
+            "if ((p = WhMutexRoutine(name))) return p;", "WkXpDataSize(name, sameImport)",
+            'real("ntoskrnl.exe", name, usbdTable)')
+    ordered(body("host/hio120.c", "mutexInit"), "if (WhNtVersion != 0x0310) return;",
+            'WhSystemRoutine("KeInitializeMutant")', 'WhSystemRoutine("KeReleaseMutant")',
+            "WhNt3RegionOverride(TRUE)", "approximate ? approximateCriticalRegion : (WH_MUTEX_REGION)apcLeave")
+    ordered(body("host/hio120.c", "WhMutexRoutine"), "if (!mutexReady) return NULL;",
+            "(PVOID)mutexInitialize;", "(PVOID)mutexRelease;", '"KeWaitForSingleObject"',
+            '"KeWaitForMutexObject"', "(PVOID)mutexWaitOne;", '"KeWaitForMultipleObjects"',
+            "(PVOID)mutexWaitMany;")
+    ordered(body("host/hio120.c", "WhIo120Init"), "create(&thread", "mutexInit();")
+    for path in (SRC / "host").rglob("*.c"):
+        # A native level 0 mutex of the host's own stops NT 3.1 at its first wait.
+        if path.name != "hio120.c":
+            assert not re.search(r"\bKe(?:InitializeMutex|ReleaseMutex)\s*\(", path.read_text(encoding="ascii")), path
     ordered(body("host/hload.c", "readDiskFile"), "ZwQueryInformationFile(", "info.EndOfFile.HighPart",
             "info.EndOfFile.LowPart > 64 * 1024 * 1024", "STATUS_FILE_TOO_LARGE",
             "WhAlloc(PagedPool, info.EndOfFile.LowPart)", "ZwReadFile(")
@@ -953,7 +961,6 @@ def check_wdm600_call_sites():
             "publishDecision(", "statePublished = TRUE;")
     ordered(body("host/hload.c", "loadDependency"), "ownLoaderPath = TRUE;",
             "WhDepInitStatus(status, init != NULL, initStatus)",
-            "service == &privatePath && loaderMutexOverflow", "STATUS_INSUFFICIENT_RESOURCES",
             "giveOwnHostTable(m)", "ownLoaderPath && !NT_SUCCESS(status)", "WhKmdfRouteRefused(status);")
     ordered(body("host/hmain.c", "WhKmdfOwnLoadImage"), "kmdfDriverService(service, FALSE, TRUE)",
             "WhKmdfBootRoute == WK_WDF_OWN", "WhKmdfRouteRefused(status);")
@@ -964,7 +971,7 @@ def check_wdm600_call_sites():
             "Wh600KmdfTargetAnswer(native != NULL, WhActiveProcessorMask(NULL))",
             "case WH600_TARGET_NATIVE: return native;",
             'WhKmdfImportFallback("ntoskrnl.exe", "KeSetTargetProcessorDpc", TRUE)', "return NULL;")
-    ordered(body("host/hload.c", "link"), "if (loaderEvent && !kmdfLoaderRegion())",
+    ordered(body("host/hload.c", "link"), "if (loaderRegion && !kmdfLoaderRegion())",
             "return STATUS_NOT_SUPPORTED;", "validImports(base, size, rva, bytes)")
     # After every start step that can fail and the DPC and APC capabilities,
     # before any hosted driver links.
@@ -1153,25 +1160,31 @@ def check_wdm600_call_sites():
         start = code.index("return status;", code.index(wait)) + len("return status;")
         assert "return " not in code[start:code.index(unlock)], routine
     ordered(body(pnp, "WhDisableDeviceInterfaces"), wait, "openInterfaceList()",
-            "setInterfaceState(", "ZwClose(list)", unlock)
-    ordered(body(pnp, "WhIoSetDeviceInterfaceState"), wait, "setInterfaceState(link, enable)", unlock)
+            "setInterfaceState(target, &link, FALSE)", "ZwClose(list)", unlock)
+    ordered(body(pnp, "WhIoSetDeviceInterfaceState"), wait,
+            "enable ? WhRunWithStack(enableAction, link, WH_INTERFACE_STACK) : disableInterface(link)", unlock)
     ordered(body("host/hbus.c", "WhNodeStart"), wait, "n->InterfacesReady = TRUE",
             "WkNoticeStarted(n)", unlock)
     # Registration runs under the caller's hold (WhIoRegisterDeviceInterface):
     # an instance keeps its index (record 0090), and a new entry is published
     # by its Identity last; under 6.00 CategoryGuid follows the AddReg tree.
     assert wait not in interface and unlock not in interface
-    ordered(body(pnp, "WhIoRegisterDeviceInterface"), wait, "registerInterfaceOf(n, category, reference, link)",
-            unlock, "return status;")
-    ordered(interface, "status = findInterface(list, &id, &index, &entry);",
+    ordered(body(pnp, "WhIoRegisterDeviceInterface"), wait,
+            "WhRunWithStack(registerAction, &request, WH_INTERFACE_STACK)", unlock, "return status;")
+    ordered(body(pnp, "registerAction"), "WhAlloc(PagedPool, sizeof(*work))", "if (!work) return STATUS_INSUFFICIENT_RESOURCES;",
+            "registerInterfaceOf(work, r->Node, r->Category, r->Reference, r->Link)", "WhFree(work)", "return status;")
+    ordered(body(pnp, "enableAction"), "WhAlloc(PagedPool,", "setInterfaceState(target, context, TRUE)", "WhFree(target)")
+    for routine in ("registerAction", "enableAction"):
+        assert "WhInterfaceLock" not in body(pnp, routine), routine
+    ordered(interface, "status = findInterface(list, id, &work->Old, &index, &entry);",
             'status = WhSetValue(entry, L"Category",',
             "if (NT_SUCCESS(status) && !level600)", 'status = WhSetValue(entry, L"CategoryGuid",',
             'if (NT_SUCCESS(status)) status = WhSetValue(entry, L"Path",',
             "if (NT_SUCCESS(status) && n->Function)", 'status = WhSetValue(entry, L"Driver",',
-            "if (NT_SUCCESS(status) && (id.Reference[0] || level600))", 'status = WhSetValue(entry, L"Reference",',
+            "if (NT_SUCCESS(status) && (id->Reference[0] || level600))", 'status = WhSetValue(entry, L"Reference",',
             "if (NT_SUCCESS(status) && level600)", 'status = WhSetValue(entry, L"PropertyInstance",',
-            "if (NT_SUCCESS(status)) {\n            if (level600) status = interfaceAddReg(n, id.Reference, entry, TRUE);\n"
-            "            else if (id.Reference[0]) interfaceAddReg(n, id.Reference, entry, FALSE);\n        }",
+            "if (NT_SUCCESS(status)) {\n            if (level600) status = interfaceAddReg(n, id->Reference, entry, TRUE);\n"
+            "            else if (id->Reference[0]) interfaceAddReg(n, id->Reference, entry, FALSE);\n        }",
             "if (NT_SUCCESS(status) && level600)", 'status = WhSetValue(entry, L"CategoryGuid",',
             "if (!NT_SUCCESS(status)) goto rollback;",
             'status = WhSetValue(entry, L"Enabled",', "if (!NT_SUCCESS(status)) goto rollback;",
@@ -1212,7 +1225,7 @@ def check_wdm600_call_sites():
             "growCopyBuffer(&buffer, &bytes, got, 0, STATUS_BUFFER_OVERFLOW)",
             "v = (KEY_VALUE_FULL_INFORMATION *)buffer",
             "if (level600 && WhInterfaceReservedValue(name.Buffer, name.Length / sizeof(WCHAR),",
-            "depth, foldInterfaceValueChar)) continue", "status = ZwSetValueKey",
+            "depth, foldInterfaceValueChar)) continue", "status = WhSetValueKey",
             "if (level600 && !NT_SUCCESS(status)) goto done;",
             "if (level600 && status != STATUS_NO_MORE_ENTRIES) goto done;",
             "status = level600 ? enumerateCopyKey(from, index, &buffer, &bytes)",

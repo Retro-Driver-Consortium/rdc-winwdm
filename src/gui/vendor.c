@@ -1,5 +1,7 @@
 /* Demand-start a user-selected SYS through the native NT service manager. */
+#include "../include/wkdrvset.h"
 #include "kit.h"
+#include "../include/wkhiveflush.h"
 #include <commdlg.h>
 #include <winsvc.h>
 #include <winioctl.h>
@@ -188,6 +190,11 @@ static DWORD vendorDriver(const char *input, BOOL load)
             if (!DeleteService(service)) error = GetLastError();
             goto done;
         }
+        error = WkCommitSystemHive();       /* before its driver starts (record 0197) */
+        if (error) {
+            DeleteService(service);
+            goto done;
+        }
     }
     if (load) {
         error = ERROR_SUCCESS;
@@ -200,6 +207,9 @@ static DWORD vendorDriver(const char *input, BOOL load)
 done:
     if (service) CloseServiceHandle(service);
     CloseServiceHandle(manager);
+    /* The service made or deleted is on the disk before that is told. */
+    attrs = WkCommitSystemHive();
+    if (!error) error = attrs;
     return error;
 }
 
@@ -266,8 +276,12 @@ void WkHostStatus(HWND owner)
     char *tail;
     if (h == INVALID_HANDLE_VALUE) {
         MessageBox(owner, "The WDM driver host (WDMHOST.SYS) is not running.\r\n\r\n"
+#ifdef WK_DRIVER_SETUP
+                   "To install a driver, choose the Drivers tab, then Install.",
+#else
                    "Install it with HOSTCTL.EXE from the kit's nt3-4\\host folder, for example:\r\n"
                    "HOSTCTL install NAME C:\\DRIVERS\\NAME.SYS /inf C:\\DRIVERS\\NAME.INF\r\nHOSTCTL start",
+#endif
                    "RDC WinWDM driver host", MB_OK | MB_ICONINFORMATION);
         return;
     }

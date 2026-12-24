@@ -8,6 +8,11 @@
 Var Winmm95MediaClass
 !define WINMM95_DRIVER "WDMWAV16.DRV"
 !define WINMM95_OLD "WKWAVOLD.DRV"
+; Under $INSTDIR, which on every upgrade is $WINDIR\WINWDM and so on the volume
+; of $SYSDIR: WININIT.INI's rename stays on one volume. Not WDMWAV16.N16, the
+; stage by which Setup replaces the AUDIO copy.
+!define WINMM95_NEW "AUDIO\WDMWAVQ.NXT"
+!define WINMM95_PART "AUDIO\WDMWAVQ.PRT"
 Var Winmm95Made
 Var Winmm95Backup
 Var Winmm95Copied
@@ -21,6 +26,7 @@ Var Winmm95Unread
 Var Winmm95Busy         ; A presentation stayed after a helper ran: a stream of it is open.
 !ifdef L95
 Var Winmm95WasOn        ; This run has withdrawn an earlier kit's driver.
+Var Winmm95Stays        ; This run upgrades a driver that stays on.
 !endif
 
 ; WININIT.INI can contain multiple NUL lines under [rename].
@@ -353,6 +359,38 @@ FunctionEnd
 !insertmacro Winmm95Aliases ""
 !insertmacro Winmm95Aliases "un."
 
+; Takes back the line an upgrade put into WININIT.INI, and its staged file in
+; the kit's folder. Only a line that names that file is the kit's; any other is
+; left. An error leaves them, and whoever asked goes no further. Uses $0 to $2.
+!ifdef L95
+!macro Winmm95Unqueue PREFIX
+Function ${PREFIX}Winmm95Unqueue
+  GetFullPathName /SHORT $0 "$SYSDIR"
+  GetFullPathName /SHORT $1 "$INSTDIR\AUDIO"
+  ; NSIS writes the line with file calls, past Windows 95's profile cache.
+  FlushINI "$WINDIR\WININIT.INI"
+  ReadINIStr $2 "$WINDIR\WININIT.INI" "rename" "$0\${WINMM95_DRIVER}"
+  StrCmp $2 "$1\WDMWAVQ.NXT" 0 files
+  DeleteINIStr "$WINDIR\WININIT.INI" "rename" "$0\${WINMM95_DRIVER}"
+  ; On the disk before anything writes the file past the cache.
+  FlushINI "$WINDIR\WININIT.INI"
+  ReadINIStr $2 "$WINDIR\WININIT.INI" "rename" "$0\${WINMM95_DRIVER}"
+  StrCmp $2 "$1\WDMWAVQ.NXT" kept
+  files:
+  Delete "$INSTDIR\${WINMM95_PART}"
+  Delete "$INSTDIR\${WINMM95_NEW}"
+  IfFileExists "$INSTDIR\${WINMM95_NEW}" kept
+  ClearErrors
+  Return
+  kept:
+  SetErrors
+FunctionEnd
+!macroend
+
+!insertmacro Winmm95Unqueue "un."
+!insertmacro Winmm95Unqueue ""
+!endif
+
 !macro Winmm95Retire PREFIX
 Function ${PREFIX}Winmm95Retire
   StrCpy $Winmm95Busy 0
@@ -362,6 +400,13 @@ Function ${PREFIX}Winmm95Retire
   DeleteRegValue HKLM "${WINMM95}" "Enabled"
   IfErrors retry
   check:
+  ; Off from here on. A replacement queued for the next start would put a driver
+  ; back, so it goes before anything else can fail; where "Enabled" could not be
+  ; cleared it stays, with the driver on and the new VxD to come.
+!ifdef L95
+  Call ${PREFIX}Winmm95Unqueue
+  IfErrors retry
+!endif
   EnumRegValue $0 HKLM "${WINMM95_PRESENTATIONS}" 0
   StrCmp $0 "" done
   ; The kit's own copy first, back in its place after a cut upgrade, and the
@@ -818,17 +863,96 @@ Function Winmm95Refresh
 FunctionEnd
 
 !ifdef L95
-; An upgrade, before the VxD is switched: a driver that is on is turned off and
-; its presentation retired, until Winmm95Commit publishes this kit's, so that
-; no old presentation comes back beside the new VxD. A run cut from here on
-; leaves it off, and the next one turns it on. The mark by which Winmm95TurnOn
-; would turn the earlier driver on again goes too, also one of an earlier run.
-; A driver that cannot be retired now, a stream of it still open, stays on, and
-; is an error.
+;
+; The kit's driver that is on, at an upgrade: Windows has it loaded, so it is
+; not moved. Where this kit's differs ($PLUGINSDIR holds it), it is staged in
+; the kit's folder and WININIT.INI puts it in place at the next start, which is
+; when the new VxD takes over. An error: nothing is to be switched.
+Function Winmm95Replace
+  StrCpy $R8 "$SYSDIR\${WINMM95_DRIVER}"
+  StrCpy $R9 "$PLUGINSDIR\${WINMM95_DRIVER}"
+  Call SameFiles
+  IfErrors differs
+  ; The one in place is this kit's: what an earlier run queued would change it.
+  Call Winmm95Unqueue
+  IfErrors failed
+  Goto done
+  differs:
+  ; A file that an earlier run staged is not written again.
+  StrCpy $R8 "$INSTDIR\${WINMM95_NEW}"
+  Call SameFiles
+  IfErrors 0 staged
+  ; Written beside and only then given the staged name: a line an earlier run
+  ; queued never names a part, and stays good where this one fails.
+  CreateDirectory "$INSTDIR\AUDIO"
+  StrCpy $R8 "$INSTDIR\${WINMM95_PART}"
+  ClearErrors
+  CopyFiles /SILENT "$PLUGINSDIR\${WINMM95_DRIVER}" "$INSTDIR\${WINMM95_PART}"
+  IfErrors failed
+  Call SameFiles
+  IfErrors failed
+  Delete "$INSTDIR\${WINMM95_NEW}"
+  IfFileExists "$INSTDIR\${WINMM95_NEW}" failed
+  ClearErrors
+  Rename "$INSTDIR\${WINMM95_PART}" "$INSTDIR\${WINMM95_NEW}"
+  IfErrors failed
+  staged:
+  GetFullPathName /SHORT $0 "$SYSDIR\${WINMM95_DRIVER}"
+  GetFullPathName /SHORT $1 "$INSTDIR\${WINMM95_NEW}"
+  StrCmp $0 "" failed
+  StrCmp $1 "" failed
+  FlushINI "$WINDIR\WININIT.INI"
+  ReadINIStr $2 "$WINDIR\WININIT.INI" "rename" "$0"
+  StrCmp $2 $1 queued
+  ; Another program's line for this file stays as it is.
+  StrCmp $2 "" 0 failed
+  ClearErrors
+  Rename /REBOOTOK "$INSTDIR\${WINMM95_NEW}" "$SYSDIR\${WINMM95_DRIVER}"
+  ; NSIS does not report a line it could not write. It writes the line with
+  ; file calls, which Windows 95's profile cache does not see until flushed.
+  FlushINI "$WINDIR\WININIT.INI"
+  ReadINIStr $2 "$WINDIR\WININIT.INI" "rename" "$0"
+  StrCmp $2 $1 queued
+  ; There was no line before: whatever is there now is this run's, and it must
+  ; not put a driver in place while the earlier VxD stays.
+  DeleteINIStr "$WINDIR\WININIT.INI" "rename" "$0"
+  FlushINI "$WINDIR\WININIT.INI"
+  Goto failed
+  queued:
+  SetRebootFlag true
+  Push "Setup: $SYSDIR\${WINMM95_DRIVER} is replaced when Windows next starts."
+  Call AppendSetupLog
+  done:
+  ClearErrors
+  Return
+  failed:
+  Delete "$INSTDIR\${WINMM95_PART}"
+  Push "Setup: the earlier WDMWAV16.DRV could not be replaced. Restart Windows and run Setup again to finish the upgrade."
+  Call AppendSetupLog
+  SetErrors
+FunctionEnd
+
+; An upgrade, before the VxD is switched. The kit's driver that is on stays on,
+; its replacement queued here where it differs. Anything else that is on is
+; turned off and its presentation retired, until Winmm95Commit publishes this
+; kit's. The mark by which Winmm95TurnOn would turn the earlier driver on again
+; goes, also one of an earlier run. A driver that cannot be retired now, a
+; stream of it still open, stays on, and is an error.
 Function Winmm95Withdraw
   StrCpy $Winmm95WasOn 0
+  StrCpy $Winmm95Stays 0
   ReadRegDWORD $0 HKLM "${WINMM95}" "Enabled"
   StrCmp $0 1 0 unmark
+  ReadRegDWORD $0 HKLM "${WINMM95}" "Owned"
+  StrCmp $0 1 0 retire
+  IfFileExists "$SYSDIR\${WINMM95_DRIVER}" 0 retire
+  Call Winmm95Placed
+  StrCmp $4 1 0 retire
+  StrCpy $Winmm95Stays 1
+  DeleteRegValue HKLM "${WINMM95}" "Refresh"
+  Call Winmm95Replace
+  Return
+  retire:
   Call Winmm95Retire
   IfErrors stays
   StrCpy $Winmm95WasOn 1
@@ -852,6 +976,8 @@ FunctionEnd
 ; which keeps the earlier version recorded; Winmm95Withdraw has turned it off,
 ; and it stays so until the next run replaces it. Another product's file there is not the kit's to pair.
 Function Winmm95Paired
+  ; A driver that stays on is this kit's, now or from the next start.
+  StrCmp $Winmm95Stays 1 paired
   StrCmp $Winmm95Kept 1 0 paired
   ReadRegDWORD $0 HKLM "${WINMM95}" "Owned"
   StrCmp $0 1 0 paired
@@ -880,6 +1006,17 @@ Function Winmm95TurnOn
   Call Winmm95Same
   StrCmp $4 1 whole
   StrCmp $4 2 enable
+!ifdef L95
+  ; Queued for the next start by an upgrade: the earlier file until then. The
+  ; staged file is there only as long as it waits.
+  GetFullPathName /SHORT $0 "$SYSDIR\${WINMM95_DRIVER}"
+  GetFullPathName /SHORT $1 "$INSTDIR\${WINMM95_NEW}"
+  StrCmp $1 "" unqueued
+  FlushINI "$WINDIR\WININIT.INI"
+  ReadINIStr $2 "$WINDIR\WININIT.INI" "rename" "$0"
+  StrCmp $2 $1 whole
+  unqueued:
+!endif
   ReadRegDWORD $0 HKLM "${WINMM95}" "Refresh"
   StrCmp $0 1 enable
   ; Another file in its place stays, and is reported.

@@ -1412,21 +1412,20 @@ static BOOLEAN sameInterfaceText(PCWSTR a, PCWSTR b)
     return RtlEqualUnicodeString(&left, &right, TRUE);
 }
 
-static NTSTATUS findInterface(HANDLE list, const WH_INTERFACE_ID *id, PULONG index, PHANDLE entry)
+static NTSTATUS findInterface(HANDLE list, const WH_INTERFACE_ID *id, WH_INTERFACE_ID *old, PULONG index, PHANDLE entry)
 {
     for (*index = 0; *index < interfaceCount; ++*index) {
         WCHAR key[12] = L"";
-        WH_INTERFACE_ID old;
         NTSTATUS status;
         WhWcsAppendDec(key, *index, 12);
         status = WhOpenKey(entry, list, key, FALSE);
         if (status == STATUS_OBJECT_NAME_NOT_FOUND) continue;
         if (!NT_SUCCESS(status)) return status;
-        status = readInterfaceId(*entry, &old);
-        if (NT_SUCCESS(status) && old.Transient == id->Transient &&
-            RtlCompareMemory(&old.Category, &id->Category, sizeof(GUID)) == sizeof(GUID) &&
-            sameInterfaceText(old.Device, id->Device) && sameInterfaceText(old.DeviceId, id->DeviceId) &&
-            sameInterfaceText(old.Reference, id->Reference)) return STATUS_OBJECT_NAME_EXISTS;
+        status = readInterfaceId(*entry, old);
+        if (NT_SUCCESS(status) && old->Transient == id->Transient &&
+            RtlCompareMemory(&old->Category, &id->Category, sizeof(GUID)) == sizeof(GUID) &&
+            sameInterfaceText(old->Device, id->Device) && sameInterfaceText(old->DeviceId, id->DeviceId) &&
+            sameInterfaceText(old->Reference, id->Reference)) return STATUS_OBJECT_NAME_EXISTS;
         ZwClose(*entry);
         if (!NT_SUCCESS(status) && status != STATUS_OBJECT_NAME_NOT_FOUND) return status;
     }
@@ -1444,17 +1443,25 @@ static NTSTATUS readInterfaceTarget(HANDLE entry, PWCHAR target, ULONG capacity)
     return status;
 }
 
-static NTSTATUS registerInterfaceOf(WH_NODE *n, CONST GUID *category, PUNICODE_STRING reference, PUNICODE_STRING link)
+/* What registration compares and writes, in pool: over 3 KB, which the
+ * 8 KB kernel stack of NT 3.x has not got beside the registry's own use. */
+typedef struct {
+    WH_INTERFACE_ID Id, Old;
+    WCHAR Target[WH_INTERFACE_TARGET_CHARS], Previous[WH_INTERFACE_TARGET_CHARS];
+} WH_REGISTER_WORK;
+
+static NTSTATUS registerInterfaceOf(WH_REGISTER_WORK *work, WH_NODE *n, CONST GUID *category, PUNICODE_STRING reference, PUNICODE_STRING link)
 {
-    WCHAR name[40], target[WH_INTERFACE_TARGET_CHARS], guid[40], path[40], key[12] = L"";
-    WH_INTERFACE_ID id;
+    WCHAR name[40], guid[40], path[40], key[12] = L"";
+    WH_INTERFACE_ID *id = &work->Id;
+    PWCHAR target = work->Target;
     HANDLE root, list, entry = NULL;
     UNICODE_STRING t, out;
     ULONG index, zero = 0, previousEnabled = 0, referenceChars = 0, targetChars = WH_INTERFACE_TARGET_LEGACY;
     BOOLEAN level600 = (BOOLEAN)(WhApproximate600 && WhSystemLevel == WH_LEVEL_600);
     NTSTATUS status;
     BOOLEAN exists, bind = TRUE;
-    WhZero(&id, sizeof(id));
+    WhZero(id, sizeof(*id));
     WhZero(&out, sizeof(out));
     /* A link needs a name to point at: a PDO with none cannot have one. */
     if (!n->Name[0] || !publishedKey(n)) {
@@ -1472,12 +1479,12 @@ static NTSTATUS registerInterfaceOf(WH_NODE *n, CONST GUID *category, PUNICODE_S
         } else if ((reference->Length & 1) || reference->Length > reference->MaximumLength ||
                    !Wh600ReferenceValid(reference->Buffer, referenceChars))
             return STATUS_INVALID_DEVICE_REQUEST;
-        WhCopy(id.Reference, reference->Buffer, reference->Length);
+        WhCopy(id->Reference, reference->Buffer, reference->Length);
     }
-    id.Category = *category;
-    id.Transient = n->AttachmentKey;
-    WhWcsCopy(id.Device, id.Transient ? n->Name : n->KeyPath, 160);
-    WhWcsCopy(id.DeviceId, n->DeviceId, 128);
+    id->Category = *category;
+    id->Transient = n->AttachmentKey;
+    WhWcsCopy(id->Device, id->Transient ? n->Name : n->KeyPath, 160);
+    WhWcsCopy(id->DeviceId, n->DeviceId, 128);
     WhWcsCopy(target, n->Name, targetChars);
     if (referenceChars) {
         WhWcsAppend(target, L"\\", targetChars);
@@ -1498,7 +1505,7 @@ static NTSTATUS registerInterfaceOf(WH_NODE *n, CONST GUID *category, PUNICODE_S
         if (!NT_SUCCESS(status)) goto done;
         interfacesInitialized = TRUE;
     }
-    status = findInterface(list, &id, &index, &entry);
+    status = findInterface(list, id, &work->Old, &index, &entry);
     if (!NT_SUCCESS(status)) { entry = NULL; goto done; }
     exists = status == STATUS_OBJECT_NAME_EXISTS;
     if (!exists && index >= ((ULONG)-1 / 2 - 1) / 28) {
@@ -1512,11 +1519,10 @@ static NTSTATUS registerInterfaceOf(WH_NODE *n, CONST GUID *category, PUNICODE_S
     if (!out.Buffer) { status = STATUS_INSUFFICIENT_RESOURCES; goto done; }
     WhCopy(out.Buffer, name, out.MaximumLength);
     if (exists) {
-        WCHAR previous[WH_INTERFACE_TARGET_CHARS];
-        status = readInterfaceTarget(entry, previous, sizeof(previous));
+        status = readInterfaceTarget(entry, work->Previous, sizeof(work->Previous));
         if (NT_SUCCESS(status)) {
             ULONG bytes = sizeof(previousEnabled);
-            bind = !sameInterfaceText(previous, target);
+            bind = !sameInterfaceText(work->Previous, target);
             if (bind) {
                 status = WhQueryValue(entry, L"Enabled", NULL, &previousEnabled, &bytes);
                 if (!NT_SUCCESS(status) && status != STATUS_OBJECT_NAME_NOT_FOUND) goto done;
@@ -1526,8 +1532,8 @@ static NTSTATUS registerInterfaceOf(WH_NODE *n, CONST GUID *category, PUNICODE_S
             /* The entry may come from a boot with the 6.00 answer off,
              * whose registration with no reference wrote no Reference: the
              * property reader needs it, the empty string too. */
-            status = WhSetValue(entry, L"Reference", REG_SZ, id.Reference,
-                (ULONG)(WhWcsLen(id.Reference) + 1) * sizeof(WCHAR));
+            status = WhSetValue(entry, L"Reference", REG_SZ, id->Reference,
+                (ULONG)(WhWcsLen(id->Reference) + 1) * sizeof(WCHAR));
             if (NT_SUCCESS(status))
                 status = WhSetValue(entry, L"PropertyInstance", REG_SZ, n->KeyPath,
                     (ULONG)(WhWcsLen(n->KeyPath) + 1) * sizeof(WCHAR));
@@ -1547,14 +1553,14 @@ static NTSTATUS registerInterfaceOf(WH_NODE *n, CONST GUID *category, PUNICODE_S
         if (NT_SUCCESS(status)) status = WhSetValue(entry, L"Path", REG_SZ, path, (ULONG)(WhWcsLen(path) + 1) * 2);
         if (NT_SUCCESS(status) && n->Function)
             status = WhSetValue(entry, L"Driver", REG_SZ, n->Function->Service, (ULONG)(WhWcsLen(n->Function->Service) + 1) * 2);
-        if (NT_SUCCESS(status) && (id.Reference[0] || level600))
-            status = WhSetValue(entry, L"Reference", REG_SZ, id.Reference, (ULONG)(WhWcsLen(id.Reference) + 1) * 2);
+        if (NT_SUCCESS(status) && (id->Reference[0] || level600))
+            status = WhSetValue(entry, L"Reference", REG_SZ, id->Reference, (ULONG)(WhWcsLen(id->Reference) + 1) * 2);
         if (NT_SUCCESS(status) && level600)
             status = WhSetValue(entry, L"PropertyInstance", REG_SZ, n->KeyPath,
                 (ULONG)(WhWcsLen(n->KeyPath) + 1) * sizeof(WCHAR));
         if (NT_SUCCESS(status)) {
-            if (level600) status = interfaceAddReg(n, id.Reference, entry, TRUE);
-            else if (id.Reference[0]) interfaceAddReg(n, id.Reference, entry, FALSE);
+            if (level600) status = interfaceAddReg(n, id->Reference, entry, TRUE);
+            else if (id->Reference[0]) interfaceAddReg(n, id->Reference, entry, FALSE);
         }
         if (NT_SUCCESS(status) && level600)
             status = WhSetValue(entry, L"CategoryGuid", REG_BINARY, category, sizeof(GUID));
@@ -1580,7 +1586,7 @@ static NTSTATUS registerInterfaceOf(WH_NODE *n, CONST GUID *category, PUNICODE_S
     }
     if (!exists) {
         /* An index becomes visible only after the whole entry is valid. */
-        status = WhSetValue(entry, L"Identity", REG_BINARY, &id, sizeof(id));
+        status = WhSetValue(entry, L"Identity", REG_BINARY, id, sizeof(*id));
         if (!NT_SUCCESS(status)) goto rollback;
         interfaceCount = index + 1;
     }
@@ -1607,10 +1613,31 @@ done:
     return status;
 }
 
+typedef struct {
+    WH_NODE *Node;
+    CONST GUID *Category;
+    PUNICODE_STRING Reference, Link;
+} WH_REGISTER_REQUEST;
+
+static NTSTATUS registerAction(PVOID context)
+{
+    WH_REGISTER_REQUEST *r = context;
+    WH_REGISTER_WORK *work = WhAlloc(PagedPool, sizeof(*work));
+    NTSTATUS status;
+    if (!work) return STATUS_INSUFFICIENT_RESOURCES;
+    __try {
+        status = registerInterfaceOf(work, r->Node, r->Category, r->Reference, r->Link);
+    } __finally {
+        WhFree(work);
+    }
+    return status;
+}
+
 NTSTATUS NTAPI WhIoRegisterDeviceInterface(PDEVICE_OBJECT device, CONST GUID *category,
                                            PUNICODE_STRING reference, PUNICODE_STRING link)
 {
     WH_NODE *n;
+    WH_REGISTER_REQUEST request;
     NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
     if (!link) return status;
     WhZero(link, sizeof(*link));
@@ -1625,16 +1652,24 @@ NTSTATUS NTAPI WhIoRegisterDeviceInterface(PDEVICE_OBJECT device, CONST GUID *ca
         WhNodeRelease(n);
         return status;
     }
-    status = !n->Gone && !n->RemoveComplete ? registerInterfaceOf(n, category, reference, link) :
-        STATUS_INVALID_DEVICE_REQUEST;
-    WhInterfaceLockRelease();
-    WhNodeRelease(n);
+    request.Node = n;
+    request.Category = category;
+    request.Reference = reference;
+    request.Link = link;
+    /* The lock stays this thread's; the action takes none of the host's. */
+    __try {     /* a raise on the driver's own pointers leaves no lock held */
+        status = !n->Gone && !n->RemoveComplete ? WhRunWithStack(registerAction, &request, WH_INTERFACE_STACK) :
+            STATUS_INVALID_DEVICE_REQUEST;
+    } __finally {
+        WhInterfaceLockRelease();
+        WhNodeRelease(n);
+    }
     return status;
 }
 
-static NTSTATUS setInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
+static NTSTATUS setInterfaceState(PWCHAR target, PUNICODE_STRING link, BOOLEAN enable)
 {
-    WCHAR key[12], target[WH_INTERFACE_TARGET_CHARS + 1], own[40];
+    WCHAR key[12], own[40];
     HANDLE root, list, entry;
     ULONG index, type, flag = enable, before = 0, beforeBytes = 4, n;
     /* The whole target registration can write, its terminator included. */
@@ -1682,7 +1717,14 @@ static NTSTATUS setInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
     if (NT_SUCCESS(status)) {
         IoDeleteSymbolicLink(&name);
         status = enable ? IoCreateSymbolicLink(&name, &t) : STATUS_SUCCESS;
-        if (NT_SUCCESS(status)) status = WhSetValue(entry, L"Enabled", REG_DWORD, &flag, 4);
+        if (NT_SUCCESS(status) && enable) status = WhSetValue(entry, L"Enabled", REG_DWORD, &flag, 4);
+        else if (NT_SUCCESS(status)) {
+            /* A REG_DWORD that is there (before) is written over in place: no
+             * hive grows, so no thread is asked for that could be missing. */
+            UNICODE_STRING value;
+            RtlInitUnicodeString(&value, L"Enabled");
+            status = ZwSetValueKey(entry, &value, 0, REG_DWORD, &flag, 4);
+        }
         if (!NT_SUCCESS(status)) {
             /* As it was before. */
             IoDeleteSymbolicLink(&name);
@@ -1709,13 +1751,37 @@ static NTSTATUS setInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
     return status;
 }
 
+static NTSTATUS enableAction(PVOID context)
+{
+    PWCHAR target = WhAlloc(PagedPool, (WH_INTERFACE_TARGET_CHARS + 1) * sizeof(WCHAR));
+    NTSTATUS status;
+    if (!target) return STATUS_INSUFFICIENT_RESOURCES;
+    __try {
+        status = setInterfaceState(target, context, TRUE);
+    } __finally {
+        WhFree(target);
+    }
+    return status;
+}
+
+/* A disable needs no more stack than this, and no thread or buffer that
+ * could be missing. The registry reads under it allocate as they did. */
+static NTSTATUS disableInterface(PUNICODE_STRING link)
+{
+    WCHAR target[WH_INTERFACE_TARGET_CHARS + 1];
+    return setInterfaceState(target, link, FALSE);
+}
+
 NTSTATUS NTAPI WhIoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
 {
     NTSTATUS status;
     status = WhInterfaceLockAcquire();
     if (!NT_SUCCESS(status)) return status;
-    status = setInterfaceState(link, enable);
-    WhInterfaceLockRelease();
+    __try {
+        status = enable ? WhRunWithStack(enableAction, link, WH_INTERFACE_STACK) : disableInterface(link);
+    } __finally {
+        WhInterfaceLockRelease();
+    }
     return status;
 }
 
@@ -1830,7 +1896,8 @@ void WhDisableDeviceInterfaces(PCWSTR nodeName)
             WhWcsCopy(path, L"\\DosDevices\\WDMIF", 40);
             WhWcsAppendDec(path, i, 40);
             RtlInitUnicodeString(&link, path);
-            setInterfaceState(&link, FALSE);
+            /* In place: a disable asks for no thread. */
+            setInterfaceState(target, &link, FALSE);
         }
         ZwClose(list);
     }
@@ -2466,7 +2533,7 @@ static NTSTATUS copyTree(HANDLE from, HANDLE to, ULONG depth, BOOLEAN level600, 
         if (level600 && WhInterfaceReservedValue(name.Buffer, name.Length / sizeof(WCHAR),
                 depth, foldInterfaceValueChar)) continue;
         if (keep && addRegKeeps(keep, to, &name, kept)) continue;
-        status = ZwSetValueKey(to, &name, 0, v->Type, (PUCHAR)v + v->DataOffset, v->DataLength);
+        status = WhSetValueKey(to, &name, 0, v->Type, (PUCHAR)v + v->DataOffset, v->DataLength);
         if (level600 && !NT_SUCCESS(status)) goto done;
     }
     if (level600 && status != STATUS_NO_MORE_ENTRIES) goto done;

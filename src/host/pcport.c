@@ -1171,6 +1171,37 @@ static void midiUpdate(PC_PIN *pin)
 
 /* --------------------------------------------------- WaveCyclic transport */
 
+/* Underrun silence joins the stream before the next data is known to be late.
+ * When data comes, what the device has not reached of that silence gives way
+ * to it, but the data is never put less than a frame past the position read:
+ * with a frame or more of earlier data still ahead all of the silence goes and
+ * the new data follows the last without a break. Only for a
+ * running WaveCyclic pin: a WaveRT device may have fetched past its position,
+ * and a paused one's position was read before it stopped. Not on a ring of
+ * under eight frames, where the backwards-position rule needs the silence
+ * ahead. Under the pin's lock. */
+static void giveWayToData(PC_PIN *pin, ULONG guard)
+{
+    LIST_ENTRY *e;
+    ULONG real = pin->Ahead - pin->Padding, keep = 0, drop, align = 1;
+    if (pin->Port->Kind != PC_PORT_WAVECYCLIC || pin->State != KSSTATE_RUN || pin->BufferSize < 8 * guard) return;
+    for (e = pin->Packets.Flink; e != &pin->Packets; e = e->Flink) {
+        PC_PACKET *p = CONTAINING_RECORD(e, PC_PACKET, Link);
+        if (p->Offset < p->Length) break;
+    }
+    if (e == &pin->Packets) return;
+    if (real < guard) keep = guard - real;
+    drop = pin->Padding > keep ? pin->Padding - keep : 0;
+    if (pin->Format && pin->Format->FormatSize >= sizeof(KSDATAFORMAT_WAVEFORMATEX) &&
+        ((PKSDATAFORMAT_WAVEFORMATEX)pin->Format)->WaveFormatEx.nBlockAlign)
+        align = ((PKSDATAFORMAT_WAVEFORMATEX)pin->Format)->WaveFormatEx.nBlockAlign;
+    drop -= drop % align;                /* the data stays on whole frames */
+    pin->WriteOffset = (pin->WriteOffset + pin->BufferSize - drop) % pin->BufferSize;
+    pin->Ahead -= drop;
+    pin->Written -= drop;
+    pin->Padding -= drop;
+}
+
 static void cyclicUpdate(PC_PIN *pin)
 {
     PMINIPORTWAVECYCLICSTREAM s = pin->Stream;
@@ -1195,6 +1226,7 @@ static void cyclicUpdate(PC_PIN *pin)
             pin->WriteOffset %= size;
             pin->LastPosition %= size;
             if (pin->Ahead > size) pin->Ahead = size;
+            if (pin->Padding > pin->Ahead) pin->Padding = pin->Ahead;
             if (pin->FrameSize >= size) pin->FrameSize = size / 4;
         }
     }
@@ -1259,6 +1291,8 @@ static void cyclicUpdate(PC_PIN *pin)
     pin->Played += played;
     pin->LastPosition = position;
     guard = pin->FrameSize;
+    if (pin->Padding > pin->Ahead) pin->Padding = pin->Ahead;
+    if (pin->Padding) giveWayToData(pin, guard);
     space = pin->BufferSize > pin->Ahead + guard ? pin->BufferSize - pin->Ahead - guard : 0;
     for (e = pin->Packets.Flink; e != &pin->Packets && space;) {
         PC_PACKET *p = CONTAINING_RECORD(e, PC_PACKET, Link);
@@ -1270,6 +1304,7 @@ static void cyclicUpdate(PC_PIN *pin)
         if (n > pin->BufferSize - pin->WriteOffset) n = pin->BufferSize - pin->WriteOffset;
         if (!p->Offset) p->StartPosition = pin->Written;
         WhCopy(pin->Buffer + pin->WriteOffset, p->System + p->Offset, n);
+        pin->Padding = 0;               /* the tail is data again */
         p->Offset += n;
         pin->WriteOffset = (pin->WriteOffset + n) % pin->BufferSize;
         pin->Ahead += n;
@@ -1300,6 +1335,7 @@ static void cyclicUpdate(PC_PIN *pin)
         pin->WriteOffset = (pin->WriteOffset + n) % pin->BufferSize;
         pin->Ahead += n;
         pin->Written += n;
+        pin->Padding += n;
     }
     while (!IsListEmpty(&pin->Packets)) {
         PC_PACKET *p = CONTAINING_RECORD(pin->Packets.Flink, PC_PACKET, Link);
@@ -1416,7 +1452,7 @@ static NTSTATUS setState(PC_PIN *pin, KSSTATE target)
         KSSTATE next = pin->State < target ? pin->State + 1 : pin->State - 1;
         if (pin->Port->Kind == PC_PORT_WAVECYCLIC || pin->Port->Kind == PC_PORT_WAVERT) {
             if (next == KSSTATE_PAUSE && pin->State == KSSTATE_ACQUIRE) {
-                pin->LastPosition = pin->WriteOffset = pin->Ahead = 0;
+                pin->LastPosition = pin->WriteOffset = pin->Ahead = pin->Padding = 0;
                 pin->State = next;
                 cyclicUpdate(pin);              /* prefill the buffer */
                 pin->State = KSSTATE_ACQUIRE;
@@ -1443,7 +1479,7 @@ static NTSTATUS setState(PC_PIN *pin, KSSTATE target)
         pin->State = next;
         if (next == KSSTATE_STOP) {
             pin->Written = pin->Played = pin->Mapped = 0;
-            pin->LastPosition = pin->WriteOffset = pin->Ahead = 0;
+            pin->LastPosition = pin->WriteOffset = pin->Ahead = pin->Padding = 0;
         }
         if (next == KSSTATE_PAUSE && target > next) mappingAvailable(pin);
         if (next == KSSTATE_RUN && pin->Port->Kind == PC_PORT_MIDI) {

@@ -41,7 +41,8 @@ def storage_source(maintenance=False):
         ("gui/service.c", r"^BOOL WkSaveAudio\(.*?^\}"),
         ("gui/service.c", r"^BOOL WkRestoreAudio\(.*?^\}"),
         ("gui/service.c", r"^BOOL WkClearPendingAudio\(.*?^\}"),
-        ("qa/hostctl.c", r"^static void applySetupAudio\(.*?^\}"),
+        ("qa/hostctl.c", r"^static int setupAudioRead\(.*?^\}"),
+        ("qa/hostctl.c", r"^static int applySetupAudio\(.*?^\}"),
     )
     if maintenance:
         pieces = tuple(piece for piece in pieces if piece[0] == "gui/service.c")[:2] + tuple(

@@ -266,7 +266,8 @@ stall before WINWDM's shutdown callback and the shutdown halt code.
 The screenshots show the shutdown screen unchanged. The queue
 cancelled `h5` 834 s after sending the keys. The stall was not
 reproduced in nine same-image repeats or four HLT-off controls.
-The cause remains open in
+Its cause remains open; later
+stalls with this symptom were a deadlock inside Windows 95:
 [issue 0004](../issues/0004-osr2-shutdown-screen-without-callback.md).
 
 The final-image traces and manifests are under

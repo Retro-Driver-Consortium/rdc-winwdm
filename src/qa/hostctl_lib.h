@@ -758,12 +758,15 @@ static int HcPlaceFile(const HcFiles *files, const char *drivers, const char *fr
  * leaves no part of an image under the real name and the next run places it
  * whole. The very same image already there, of a run cut before its service
  * was made, is taken; another one might belong to another installer and
- * fails. SAME compares two files. 1 when the image is in place. */
+ * fails. SAME compares two files. HC_PLACED when this call's move put the
+ * image there, HC_IMAGE_THERE when the same one was there, 0 when it failed. */
+#define HC_IMAGE_THERE 2
 static int HcPlaceHostImage(const HcFiles *files, int (*same)(void *context, const char *from, const char *to),
                             const char *drivers, const char *from, const char *dest, char *stray)
 {
     int placed = HcPlaceFile(files, drivers, from, dest, stray);
-    return placed == HC_PLACED || (placed == HC_PRESENT && same(files->context, from, dest));
+    if (placed == HC_PLACED) return HC_PLACED;
+    return placed == HC_PRESENT && same(files->context, from, dest) ? HC_IMAGE_THERE : 0;
 }
 
 static int HcPlaceLibrary(const HcFiles *files, const char *drivers, const char *sourceDir,
@@ -779,7 +782,10 @@ static int HcPlaceLibrary(const HcFiles *files, const char *drivers, const char 
  * The new bytes are whole at STAGE, on TO's volume, before TO is touched:
  * a move over it, or, with TO mapped, TO moved aside to OLD and the stage
  * to its name. A run that is cut leaves TO as it was or, between the two
- * moves, absent, and the next run finishes. */
+ * moves, absent, and the next run finishes. STAGE is a new file of the
+ * caller's. OLD, room for a path, gets a free name from spare only when TO
+ * has to be moved; without one, or when another program's file comes there
+ * meanwhile, TO stays as it was. */
 typedef struct {
     void *context;
     int (*same)(void *context, const char *a, const char *b);
@@ -789,26 +795,22 @@ typedef struct {
     int (*exists)(void *context, const char *path);
     int (*remove)(void *context, const char *path);
     int (*later)(void *context, const char *path);      /* removed at the next start */
+    int (*spare)(void *context, const char *to, char *old);     /* 1: OLD is a free name beside TO */
 } HcSwap;
 enum { HC_SWAP_LOST = -1, HC_SWAP_FAILED, HC_SWAP_DONE, HC_SWAP_ASIDE };
 
-static int HcSwapFile(const HcSwap *f, const char *from, const char *to, const char *stage, const char *old)
+static int HcSwapFile(const HcSwap *f, const char *from, const char *to, const char *stage, char *old)
 {
+    old[0] = 0;
     if (f->same(f->context, from, to)) return HC_SWAP_DONE;
     if (!f->copy(f->context, from, stage) || !f->same(f->context, from, stage)) goto failed;
-    if (f->replace(f->context, stage, to)) {
-        if (f->exists(f->context, old)) (void)f->remove(f->context, old);
-        return HC_SWAP_DONE;
-    }
-    if (f->exists(f->context, to)) {
-        if (f->exists(f->context, old) && !f->remove(f->context, old)) goto failed;
-        if (!f->move(f->context, to, old)) goto failed;
-    }
+    if (f->replace(f->context, stage, to)) return HC_SWAP_DONE;
+    if (f->exists(f->context, to) && (!f->spare(f->context, to, old) || !f->move(f->context, to, old))) goto failed;
     if (f->move(f->context, stage, to)) {
-        (void)f->later(f->context, old);
+        if (old[0]) (void)f->later(f->context, old);
         return HC_SWAP_ASIDE;
     }
-    if (!f->exists(f->context, old) || !f->move(f->context, old, to)) return HC_SWAP_LOST;
+    if (!old[0] || !f->exists(f->context, old) || !f->move(f->context, old, to)) return HC_SWAP_LOST;
 failed:
     (void)f->remove(f->context, stage);
     return HC_SWAP_FAILED;

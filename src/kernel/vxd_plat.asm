@@ -165,6 +165,14 @@ _WkVmmPageAllocate:
     pop ebp
     ret
 
+; The VMM's reentry count, 0 when it is not reentered (record 0198,
+; section 4: no file call then). An asynchronous service, all kits' VMM.INC.
+global _WkVmmReenterCount
+_WkVmmReenterCount:
+    VMMINT 00010006h                    ; Get_VMM_Reenter_Count: ECX
+    mov eax, ecx
+    ret
+
 _WkVmmSystemTime:
     VMMINT 0001003Fh                    ; Get_System_Time: EAX = milliseconds
     ret
@@ -432,6 +440,9 @@ _WkPlatFileCall:
     pop ebx
     ret
 
+; Windows 95 and 98 DDK, IFSMGR.INC: the table's service 4Ch (record 0198, section 4).
+VXDCALL _WkIfsVolFlush, 0040004Ch, 2    ; _VolFlush(volume, flags)
+
 ; WkPlatDosCall(call): one MS-DOS call by Exec_VxD_Int (VMM 0001:008Fh,
 ; interrupt 21h, the number pushed last and popped by the service), with
 ; EAX, EBX, ECX and EDX of WK_DOS_CALL (offsets 0 to 12); DS and ES are never
@@ -519,6 +530,15 @@ _WkVwin32CreateRing0Thread:
 _WkPlatFileWorkerThunk:
     cld
     call _WkPlatFileWorkerLoop
+.again:
+    jmp .again
+
+; Where the hang log's thread starts (record 0198): it never returns.
+global _WkPlatHangThreadThunk
+extern _WkPlatHangThreadLoop
+_WkPlatHangThreadThunk:
+    cld
+    call _WkPlatHangThreadLoop
 .again:
     jmp .again
 

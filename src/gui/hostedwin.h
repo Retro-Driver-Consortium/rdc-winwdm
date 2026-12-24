@@ -5,6 +5,8 @@
 #define WK_HOSTED_WIN_H
 
 #include <windows.h>
+#include "hosted.h"
+#include "../include/wkdrvset.h"
 
 BOOL WkHostedCreate(HWND w, HINSTANCE instance, int id);
 void WkHostedRefresh(HWND w);
@@ -13,5 +15,10 @@ void WkHostedPlace(int left, int top, int width, int height);
 void WkHostedShow(BOOL visible);
 void WkHostedCommand(WPARAM wp);
 void WkHostedDestroy(HWND w);
+#ifdef WK_DRIVER_SETUP
+BOOL WkHostedReading(void);
+/* What was read last. */
+const WkHosted *WkHostedList(void);
+#endif
 
 #endif

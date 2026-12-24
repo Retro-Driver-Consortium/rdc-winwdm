@@ -82,7 +82,7 @@ for platform, target, cc in platforms:
     for role in roles:
         objdir=out/"obj"/platform/role; objdir.mkdir(parents=True,exist_ok=True)
         sources=["gui","probe","target"]
-        if not win16 and role=="INFO": sources+=["vendor","native","nativeparse","nativecollect","nativeadopt","hosted","hostedwin","audiopage","audiowin"]
+        if not win16 and role=="INFO": sources+=["vendor","native","nativeparse","nativecollect","nativeadopt","hosted","hostedwin","audiopage","audiowin","drvwin","drvlogic"]
         if role in ("SETUP","UNINST"): sources+=["install","dde","ini" if win16 else "service"]
         if role in ("SETUP","UNINST") and not win16: sources+=["kmdfnt3","kmdfnt3w"]
         if role=="NTSVC": sources=["service_tool","service","probe","target"]

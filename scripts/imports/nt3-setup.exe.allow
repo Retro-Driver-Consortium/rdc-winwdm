@@ -52,6 +52,7 @@ kernel32.dll!GetTempFileNameA
 kernel32.dll!GetTempPathA
 kernel32.dll!GetTickCount
 kernel32.dll!GetVersion
+kernel32.dll!GetVolumeInformationA       whether a short file takes a cluster: NTFS or not (Windows NT 3.1 on, Windows 95 on)
 kernel32.dll!GetWindowsDirectoryA
 kernel32.dll!MoveFileExA
 kernel32.dll!MulDiv

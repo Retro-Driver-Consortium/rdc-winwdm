@@ -106,7 +106,7 @@ Also directly under `HKLM\System\CurrentControlSet\Services\WDMHOST` (design rec
 |---|---|---|
 | `VolumeControl` | REG_DWORD | 1, the default, gives Windows' own Volume Control and the taskbar speaker a volume and mute for each WDM sound device. 0 turns this off. |
 | `SoftwareMixer` | REG_DWORD | 1, the default, mixes several programs for a sound device that plays one stream at a time. 2 mixes for every WDM sound device. 0 turns mixing off. |
-| `RateConversionQuality` | REG_DWORD | 0 Good, 1 Better, 2 Best. Best: a Pentium or later processor is recommended. |
+| `RateConversionQuality` | REG_DWORD | 0 Good, 1 Better, 2 Best. Best: a Pentium or later processor is recommended. It takes far more computing than Good: if sound stutters, choose a lower quality. |
 
 `WinMMAuto`, a REG_DWORD of `HOSTCTL`'s own, says which parts of the connection to Windows programs `HOSTCTL install` made (1 wave, 2 MIDI, 4 mixer) and `HOSTCTL remove` takes back.
 

@@ -9,6 +9,7 @@ static unsigned char WkLogRing[WK_LOG_RING_BYTES];
 static unsigned long WkLogNext;
 static unsigned long WkLogRetained;
 static unsigned long WkLogLost;
+static unsigned long WkLogEnd;             /* bytes ever logged, never turned back by a clear */
 static unsigned long WkLogGeneration;
 static unsigned long WkLogSaves;
 static unsigned long WkLogSaveErrors;
@@ -30,6 +31,7 @@ void WkLogInit(const WK_LOG_ENV *env)
     WkLogEnv.Disable = env->Disable;
     WkLogEnv.Restore = env->Restore;
     WkLogClear();
+    WkLogEnd = 0;
     WkLogSaves = 0;
     WkLogSaveErrors = 0;
     WkLogLastSaveError = 0;
@@ -150,6 +152,7 @@ void WkLogWrite(const char *text)
      * overwritten bytes as a single record. */
     WkLogNext = WkLogCopyRing(next, record + pos, size - pos);
     size -= start;
+    WkLogEnd = (WkLogEnd + size) & 0xffffffffUL;
     overflow = WK_LOG_RING_BYTES - WkLogRetained;
     if (size > overflow) {
         WkLogLost += size - overflow;
@@ -210,6 +213,54 @@ unsigned long WkLogRead(unsigned long offset, void *out, unsigned long max,
     }
     WkLogEnv.Restore(token);
     return copied;
+}
+
+unsigned long WkLogPosition(void)
+{
+    unsigned long token = WkLogEnv.Disable();
+    unsigned long end = WkLogEnd;
+
+    WkLogEnv.Restore(token);
+    return end;
+}
+
+unsigned long WkLogReadAt(unsigned long *position, unsigned long end, void *out,
+                          unsigned long max, unsigned long *lost)
+{
+    unsigned char *dest = (unsigned char *)out;
+    unsigned long token, behind, count, asked, pos, i;
+
+    *lost = 0;
+    /* Positions wrap: a distance above half the range is one behind end. */
+    count = (end - *position) & 0xffffffffUL;
+    if (count == 0 || count > 0x7fffffffUL)
+        return 0;
+    asked = count;
+    if (count > max)
+        count = max;
+    /* The mask is held for one short copy only, as in WkLogRead. */
+    if (count > 256UL)
+        count = 256UL;
+    token = WkLogEnv.Disable();
+    behind = (WkLogEnd - *position) & 0xffffffffUL;
+    if (behind > WkLogRetained) {
+        /* A clear or an overwrite may reach past end: only what was
+         * asked for is this write's loss, the rest the next one's. */
+        *lost = behind - WkLogRetained;
+        if (*lost > asked)
+            *lost = asked;
+        *position = (*position + *lost) & 0xffffffffUL;
+        WkLogEnv.Restore(token);
+        return 0;
+    }
+    pos = (WkLogNext + WK_LOG_RING_BYTES - behind) % WK_LOG_RING_BYTES;
+    for (i = 0; i < count; ++i) {
+        dest[i] = WkLogRing[pos];
+        pos = (pos + 1) % WK_LOG_RING_BYTES;
+    }
+    *position = (*position + count) & 0xffffffffUL;
+    WkLogEnv.Restore(token);
+    return count;
 }
 
 void WkLogClear(void)

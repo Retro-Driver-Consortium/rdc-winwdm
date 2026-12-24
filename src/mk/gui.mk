@@ -74,14 +74,22 @@ build/hosted_test: qa/hosted_test.c gui/hosted.c gui/hosted.h host/htree.c host/
 	$(CC) -std=gnu11 -Wall -Wextra -Werror -O2 qa/hosted_test.c gui/hosted.c host/htree.c -o $@
 	$(CC) -std=gnu89 -Wall -Wextra -Werror -fsyntax-only gui/hosted.c
 
+CHECK_TESTS += build/drvlogic_test
+build/drvlogic_test: qa/drvlogic_test.c gui/drvlogic.c gui/drvlogic.h gui/drvtext.h gui/hosted.h include/wkdrvset.h | build
+	$(CC) -Iinclude -Igui -std=c99 -Wall -Wextra -Werror -O2 -DWK_DRIVER_SETUP_ON=1 qa/drvlogic_test.c -o $@
+
 CHECK_TESTS += build/audiopage_test
 CHECK_SELFTESTS += qa/audiopage_alter.py
 build/audiopage_test: qa/audiopage_test.c gui/audiopage.c gui/audiopage.h include/wkaudpol.h | build
 	$(CC) -Iinclude -Igui -std=c99 -Wall -Wextra -Werror -O2 qa/audiopage_test.c gui/audiopage.c -o $@
 
+# Info's Load SYS and Unload SYS commit the registry (design record 0177);
+# the script builds the test and its altered copies itself.
+CHECK_SELFTESTS += qa/vendor_commit_test.py
+
 CHECK_TESTS += build/audiowin_test
 build/audiowin_test: qa/audiowin_test.c qa/audiowin_fake/windows.h qa/audiowin_fake/winioctl.h gui/audiowin.c gui/audiowin.h \
-    gui/audiorows.h gui/audiopage.c gui/audiopage.h gui/kit.h include/wkmixio.h include/wkaudpol.h | build
+    gui/audiorows.h gui/audiopage.c gui/audiopage.h gui/kit.h include/wkdrvset.h include/wkmixio.h include/wkaudpol.h | build
 	$(CC) -Iqa/audiowin_fake -Iinclude -Igui -std=c99 -Wall -Wextra -Werror -O2 qa/audiowin_test.c gui/audiopage.c -o $@
 
 CHECK_TESTS += build/rt_test
@@ -89,7 +97,7 @@ CHECK_TESTS += build/rt_test
 # Every program of the package and of this fragment read by check_rt.py.
 RT_PROGRAMS = build/KITCHK.EXE build/SETUP.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
     build/ICHWAVE.EXE build/PCTEST.EXE build/VENDTEST.EXE build/NTCHECK.EXE build/W16CHECK.EXE build/HOSTCTL.EXE \
-    build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE \
+    build/WDMWAVE.DLL build/RDCSHA.DLL build/WIN95/WDMWAV16.DRV build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE \
     build/STRMTEST.EXE build/AVSTEST.EXE build/CMSHUT.EXE build/CMSS.EXE build/REBOOT95.EXE build/WKLVREG.EXE
 # Setup, Info and Uninstall as the package builds them (without the NSIS
 # installer, so that a build host with no NSIS can check them).
@@ -97,7 +105,7 @@ RT_PROGRAMS = build/KITCHK.EXE build/SETUP.EXE build/UNTEST.EXE build/PMCHECK.EX
 gui: kernel rt build/HOSTCTL.EXE build/INFCONV.EXE build/INFCONVC.EXE
 	python3 installer/build_gui.py
 rt-check: gui $(RT_PROGRAMS)
-	python3 -I -B installer/check_rt.py --root . $(patsubst %.EXE,%.map,$(filter %.EXE,$(RT_PROGRAMS))) build/WDMWAVE.map build/WIN95/WDMWAV16.map \
+	python3 -I -B installer/check_rt.py --root . $(patsubst %.EXE,%.map,$(filter %.EXE,$(RT_PROGRAMS))) build/WDMWAVE.map build/RDCSHA.map build/WIN95/WDMWAV16.map \
 	    $(foreach p,WIN3/INFO WIN3/SETUP WIN3/UNINST NT3/INFO NT3/SETUP NT3/UNINST NT3/NTSVC,build/obj/$(p)/link.map)
 
 build/rt/32 build/rt/16:
@@ -147,10 +155,10 @@ W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCH
 $(addprefix build/,$(addsuffix .EXE,$(W32_PROGRAMS))): rt/wkrt.h $(RT32) $(RT_GUI32) $(RT_CON32)
 
 CHECK_TESTS += build/guest_check_log_test
-build/guest_check_log_test: qa/guest_check_log_test.c qa/guest_check.c include/wk_log.h | build
+build/guest_check_log_test: qa/guest_check_log_test.c qa/guest_check.c include/wk_log.h include/wk_hang.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Iinclude $< -o $@
 
-build/KITCHK.EXE: qa/guest_check.c include/protocol.h include/wdm_target.h include/wk_log.h | build
+build/KITCHK.EXE: qa/guest_check.c include/protocol.h include/wdm_target.h include/wk_log.h include/wk_hang.h | build
 	$(W32CC) -i=include -fo=build/guest_check.obj $<
 	$(W32_WIN) name $@ option map=build/KITCHK.map file build/guest_check.obj library $(RT32)
 	$(PE_NORMALISE) $@
@@ -221,12 +229,19 @@ build/W16CHECK.EXE: qa/win16_target_check.c gui/probe.c gui/target.c gui/kit.h i
 # Setup and Uninstall's failure paths, install.c read by a host test over a
 # fake disk (qa/install_host/shim.h): the WDM copies, the marker, the driver
 # and group registration.
-INSTALL_TEST_SOURCES = qa/install_rollback_test.c qa/install_host/shim.h gui/install.c gui/kmdfnt3w.h gui/kmdfnt3.h gui/setup_levels.h gui/setup_level_data.h include/wkwdfroute_reg.h include/wkwdfroute_str.h include/wkwdfroute.h rt/rtsha256.c rt/rtsha256.h installer/kit_version.nsh
+INSTALL_TEST_SOURCES = include/wkdrvset.h qa/install_rollback_test.c qa/install_host/shim.h gui/install.c gui/kmdfnt3w.h gui/kmdfnt3.h gui/setup_levels.h gui/setup_level_data.h include/wkwdfroute_reg.h include/wkwdfroute_str.h include/wkwdfroute.h rt/rtsha256.c rt/rtsha256.h installer/kit_version.nsh
 INSTALL_TEST_CC = $(CC) -fno-builtin -Irt -std=c11 -Wall -Wextra -Werror -O2
-CHECK_TESTS += build/install_rollback_test build/install_rollback16_test
+CHECK_TESTS += build/install_rollback_test build/install_rollback16_test build/install_rollback_nohost_test build/install_maintenance_nohost_test
 
 build/install_rollback_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_INSTALL_TRACE qa/install_rollback_test.c rt/rtsha256.c -o $@
+
+# With the switch of design record 0197 (include/wkdrvset.h) the other way.
+build/install_rollback_nohost_test: $(INSTALL_TEST_SOURCES) | build
+	$(INSTALL_TEST_CC) -DWK_DRIVER_SETUP_ON=0 -DWK_INSTALL_TEST_WIN32 -DWK_INSTALL_TRACE qa/install_rollback_test.c rt/rtsha256.c -o $@
+
+build/install_maintenance_nohost_test: $(INSTALL_TEST_SOURCES) build/install_maintenance_levels.h | build
+	$(INSTALL_TEST_CC) -DWK_DRIVER_SETUP_ON=0 -DWK_INSTALL_TEST_WIN32 -DWK_INSTALL_TRACE -Ibuild -DWK_INSTALL_MAINT_TEST -DWK_KIT_VERSION=$(KIT_VERSION) qa/install_rollback_test.c rt/rtsha256.c -o $@
 
 build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) qa/install_rollback_test.c rt/rtsha256.c -o $@
@@ -348,6 +363,13 @@ build/WDMWAVE.DLL: mmdrv/wdmwave.c mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepcm
 	$(W32CC) -bd -ox -wx -we -fo=build/wkmix32.obj mmdrv/wkmix.c
 	wlink @mmdrv/wdmwave.lnk option nodefaultlibs,dosseg,map=build/WDMWAVE.map \
 	    name $@ file $(RT_DLL32),build/wdmwave.obj,build/wavepcm32.obj,build/wkmix32.obj library $(RT32)
+	$(PE_NORMALISE) $@
+
+# SHA-256 for DESKTOP Setup, which carries it and does not install it.
+build/RDCSHA.DLL: rt/rdcsha.c rt/rdcsha.lnk rt/rtsha256.h rt/wkrt.h $(RT32) $(RT_DLL32) | build
+	$(W32CC) -bd -ox -wx -we -fo=build/rdcsha.obj rt/rdcsha.c
+	wlink @rt/rdcsha.lnk option nodefaultlibs,dosseg,map=build/RDCSHA.map \
+	    name $@ file $(RT_DLL32),build/rdcsha.obj library $(RT32)
 	$(PE_NORMALISE) $@
 
 # The programs of design record 0185's guest readings.

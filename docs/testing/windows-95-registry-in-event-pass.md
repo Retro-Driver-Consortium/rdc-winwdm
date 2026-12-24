@@ -71,7 +71,7 @@ Three guests stopped on the screen "Please wait while your computer shuts down",
 - It is not the hang of section 1: the registry's mutex and VFAT's lock are free, and no pass is blocked.
 - WINWDM had not been told of the shutdown. In both 1.7 images its worker sleeps, its queue is empty and no registry call is out.
 - `MSGSRV32` waits for an event inside `USER`, with none pending. In `18-8b` the program that asked for the restart waits for its own process to be ended. What should wake `MSGSRV32` is not known.
-- By symptom this is [issue 0004](../issues/0004-osr2-shutdown-screen-without-callback.md). A common cause is not shown.
+- By symptom this is [issue 0004](../issues/0004-osr2-shutdown-screen-without-callback.md). The cause of these three was found later: [the shutdown deadlock of Windows 95](windows-95-shutdown-deadlock.md).
 - With the fix, 2 of 70 restarts of the loops stalled; before it, none of 32 with 1.7 and none in the loops with 1.6. The two series ran on different machines. `18-3` shows that the fix is not needed for a stall; that the fix makes it more frequent is not excluded.
 
 ## 5. Host tests
@@ -86,7 +86,7 @@ Three guests stopped on the screen "Please wait while your computer shuts down",
 - The hang with the unfixed image and its absence with the fixed one, in one series.
 - The hang without an adapter.
 - Any failure rate, for the hang or for the stall at the shutdown.
-- The cause of the stall at the shutdown.
+- The cause of the stall at the shutdown: found later, see section 4.
 - The parts that record 0021, section 3.5, leaves as they were: registry calls before the worker first runs and after the shutdown has begun, and the VMM's page locks and CONFIGMG's other services in a pass. They are in task 1.26 of the [release 2 roadmap](../roadmap-release-2.md).
 
 The seven memory images are kept for issue 0004 and task 1.26.

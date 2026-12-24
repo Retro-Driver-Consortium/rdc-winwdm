@@ -893,17 +893,37 @@ class ExplorerUpgrade(unittest.TestCase):
             ("desktop.nsi", '  StrCpy $UpgradeFrom $0\n', ''),
             ("desktop.nsi", '  !insertmacro KitEarlier $R0 "$\\r$\\n" receipt_version\n', ''),
             ("setup_upgrade95.nsh", '  !insertmacro Upgrade95Level 16 ', '  ;'),
-            ("desktop.nsi", '    !insertmacro RefreshSystemDriver "../build/WDMHOST.SYS" WDMHOST RDCWDMH $5 drivers_failed\n', ''),
+            ("desktop.nsi", '    !insertmacro RefreshSystemDriver "../build/WDMHOST.SYS" WDMHOST RDCWDMH $SystemOwned drivers_failed\n', ''),
             ("desktop.nsi", '    Call RefreshBaseDriver\n    IfErrors drivers_failed\n', '    Call RefreshBaseDriver\n'),
             ("desktop.nsi", '          StrCmp $UpgradeFrom "" repair_image\n', ''),
             ("desktop.nsi", '        StrCmp $UpgradeFrom "" earlier\n', ''),
             ("desktop.nsi", '  !insertmacro RemoveHostStages "/REBOOTOK"\n', ''),
+            ("desktop.nsi", '  !insertmacro RemoveHostStages "/REBOOTOK"\n  Delete /REBOOTOK "$INSTDIR\\HOST\\WDMHOST.SYS"\n',
+             '  Delete /REBOOTOK "$INSTDIR\\HOST\\WDMHOST.SYS"\n  !insertmacro RemoveHostStages "/REBOOTOK"\n'),
             ("setup_upgrade.nsh", '    Goto left_${stem}\n', ''),
-            ("setup_upgrade.nsh", '    StrCmp $0 1 0 ${failure}\n', ''),
+            ("desktop.nsi", '      Call CheckSystemNames\n', ''),
+            ("setup_upgrade.nsh", '    StrCmp $SystemFound 1 refresh_${stem}\n', '    Goto refresh_${stem}\n'),
+            ("setup_upgrade.nsh", '      Call UpgradeSystemFile\n', '      Call UpgradeKitFile\n'),
+            ("setup_upgrade.nsh", '  Call UpgradeCheckStage\n  IfErrors failed\n  Call UpgradePublishFile\n', '  Call UpgradeKitFile\n'),
+            ("setup_upgrade.nsh", '    StrCpy $SystemMade 0\n', ''),
+            ("setup_upgrade.nsh", '  ${If} $SystemMade == ""\n    StrCpy $SystemMade 1\n  ${EndIf}\n', '  StrCpy $SystemMade 1\n'),
+            ("setup_upgrade.nsh", '  StrCmp $SystemFound 0 failed\n  StrCpy $R8 $UpgradeStage\n', '  StrCpy $R8 $UpgradeStage\n'),
+            ("setup_upgrade.nsh", '  StrCmp $SystemFound 0 failed\n  Delete "${HOST_SIDE_FILE}"\n', '  Delete "${HOST_SIDE_FILE}"\n'),
+            ("setup_upgrade.nsh", '  StrCmp $SystemFound 1 0 done\n  Delete "${HOST_SIDE_FILE}"\n', '  Delete "${HOST_SIDE_FILE}"\n'),
+            ("setup_upgrade.nsh", '    StrCmp $SystemFound 1 0 host_side_kept\n', ''),
+            ("setup_upgrade.nsh", '      Delete "$R8"\n', '      Delete ${switches} "$R8"\n'),
+            ("setup_upgrade.nsh", '      Delete "${HOST_SIDE_FILE}"\n', '      Delete ${switches} "${HOST_SIDE_FILE}"\n'),
+            ("setup_upgrade.nsh", 't "$SystemName", i 8)', 't "$SystemName", i 9)'),
+            ("setup_upgrade.nsh", '  ${If} $0 != 1\n    SetErrors\n    Return\n  ${EndIf}\n  StrCmp $SystemOwned', '  StrCmp $SystemOwned'),
             ("desktop.nsi", '  !insertmacro RemoveQueuedDrivers\n', ''),
             ("desktop.nsi", '    !insertmacro KitEarlier $0 "" cut_record\n    Goto refuse\n', ''),
             ("setup_upgrade.nsh", '  StrCmp $0 1 0 failed\n  queued:\n', '  queued:\n'),
-            ("desktop.nsi", '      StrCpy $5 ""\n', ''),
+            ("desktop.nsi", '    StrCpy $SystemOwned ""\n', ''),
+            ("setup_upgrade.nsh", '  StrCmp $SystemFound 1 0 names_${stem}\n', ''),
+            ("desktop.nsi", '  ${ElseIf} $SystemRefresh == 0\n    Goto checked\n', ''),
+            ("desktop.nsi", '  StrCmp $SystemRefresh 1 0 checked\n', ''),
+            ("setup_upgrade.nsh", '  ${AndIf} $SystemRefresh == 1\n', ''),
+            ("desktop.nsi", '  ${AndIf} $RecoveredHost == "1"\n  ${AndIfNot}', '  ${AndIfNot}'),
             ("desktop.nsi", '    StrCmp $ReceiptVersion "" refuse record_absent\n', '    Goto refuse\n'),
             ("desktop.nsi", r'IfFileExists "$WINDIR\WINWDM\KIT.ID" wizard', ''),
             ("desktop.nsi", '    Call PreflightUpgrade\n', ''),
@@ -1801,6 +1821,10 @@ class DesktopPages(unittest.TestCase):
         for step in ("Call Wdm600CngApply", "Call Wdm600CngRemove", "Call un.Wdm600CngRemove"):
             with self.subTest(step=step):
                 self.assertTrue(cn.wdm600_cng_source(desktop.replace(step, ""), helpers))
+        # A repair takes back a host image only when this run made it.
+        made = "        StrCpy $RecoveredHostCopy $SystemMade\n"
+        self.assertIn(made, desktop)
+        self.assertTrue(cn.wdm600_cng_source(desktop.replace(made, "        StrCpy $RecoveredHostCopy 1\n"), helpers))
         # A failed placement after preflight must stop before publishing WDM 6.00.
         call = "Call Wdm600CngApply"
         failure = "\n    ${If} ${Errors}"

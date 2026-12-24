@@ -1383,6 +1383,15 @@ static void wkKmdfOpenCallWindow(unsigned long *table)
     if (rc) *table = 0;
 }
 
+/* The points of the log that survives a hang (record 0198, section 4.1) round
+ * a load and an unload of the pair: set only with that log on. */
+void (WK_CDECL *WkW120KmdfPoint)(const char *line) = 0;
+
+static void wkKmdfPoint(const char *line)
+{
+    if (WkW120KmdfPoint) WkW120KmdfPoint(line);
+}
+
 static long wkKmdfMap(int framework, const char *path, WKW120_KMDF_IMAGE *image, unsigned long *module,
     void **entry)
 {
@@ -1507,6 +1516,7 @@ static long wkKmdfEnsureLoader(unsigned index, int *refused)
             rc = wkKmdf.LoaderStatus;
         } else {
             (void)WK_XCHG_PTR(&wkKmdf.LoaderOwner, api->CurrentThread());
+            wkKmdfPoint("WKW120: hang log point: KMDF load of wdfldr.sys\r\n");
             rc = 0;
             {
                 const char *missing = 0;
@@ -1528,6 +1538,7 @@ static long wkKmdfEnsureLoader(unsigned index, int *refused)
              * a load refused before IFSMgr's Device_Init. */
             wkKmdf.LoaderAttempted = rc != WKW120_KMDF_NOT_READY || wkKmdf.Loader != 0;
             wkKmdf.LoaderStatus = rc;
+            wkKmdfPoint("WKW120: hang log point: KMDF load of wdfldr.sys done\r\n");
             (void)WK_XCHG_PTR(&wkKmdf.LoaderOwner, 0);
         }
     }
@@ -1633,7 +1644,7 @@ static void *wkWdfThunks[WK_WDF_EXPORTS] = {
     (void *)wkWdfUnbind, (void *)wkWdfUnbindClass
 };
 
-static int wkKmdfRelease(unsigned long *module, void **driver, int index)
+static int wkKmdfUnload(unsigned long *module, void **driver, int index)
 {
     const WKW120_LOADER *loader = wkKmdf.Platform->Loader;
     long rc, count;
@@ -1657,6 +1668,15 @@ static int wkKmdfRelease(unsigned long *module, void **driver, int index)
     return 1;
 }
 
+static int wkKmdfRelease(unsigned long *module, void **driver, int index)
+{
+    int released, loaded = *driver || *module;
+    if (loaded) wkKmdfPoint("WKW120: hang log point: KMDF unload\r\n");
+    released = wkKmdfUnload(module, driver, index);
+    if (loaded) wkKmdfPoint("WKW120: hang log point: KMDF unload done\r\n");
+    return released;
+}
+
 static long WK_CDECL wkKmdfService(int unload)
 {
     WKW120_KMDF_IMAGE image;
@@ -1678,6 +1698,7 @@ static long WK_CDECL wkKmdfService(int unload)
         const WKW120_LOADER *loader = wkKmdf.Platform->Loader;
         void *entry;
         wkLogWrite(loader, "WKW120: KMDF WkWdf01000 service start", 0, WKW120_NO_NUM);
+        wkKmdfPoint("WKW120: hang log point: KMDF load of wdf01000.sys\r\n");
         rc = wkKmdfMap(1, wkKmdf.FrameworkPath, &image, &wkKmdf.Framework, &entry);
         if (!rc) rc = wkKmdf.Api->Start(entry, &image,
             WKW120_KMDF_START_FRAMEWORK | WKW120_KMDF_START_OWN,
@@ -1688,6 +1709,7 @@ static long WK_CDECL wkKmdfService(int unload)
             wkKmdfRecordModule(1, wkKmdf.FrameworkPath, entry, &image);
             wkKmdf.FrameworkStarted = 1;
         }
+        wkKmdfPoint("WKW120: hang log point: KMDF load of wdf01000.sys done\r\n");
     }
     WK_STORE(&wkKmdf.Busy, 0);
     return rc;

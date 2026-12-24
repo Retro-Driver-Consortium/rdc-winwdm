@@ -21,6 +21,8 @@ typedef int (*WK_AUDIO_TEXT)(HDC dc, int left, int top, int right, const char *t
 BOOL WkAudioCreate(HWND w, HINSTANCE instance);
 /* The tab chosen: 0 the summary, 1 the audio page. */
 int WkAudioPageShown(void);
+/* The page of another file is shown: no tab here is chosen. */
+void WkAudioSelect(int page, BOOL chosen);
 /* The tab row; returns the y below it. */
 int WkAudioTabs(int left, int top, int height, int width, BOOL draw);
 /* bottom is where the footer starts: the page is set closer when it would not fit. */
@@ -32,6 +34,11 @@ void WkAudioRefresh(void);
 BOOL WkAudioCommandMessage(HWND w, int id);
 BOOL WkAudioTimer(HWND w, WPARAM id);
 BOOL WkAudioRunning(void);
+#ifdef WK_DRIVER_SETUP
+/* The Drivers page's, once it is there: all three tabs, off while either page
+ * runs a program. */
+extern void (*WkAudioTabsEnable)(void);
+#endif
 void WkAudioDestroy(HWND w);
 
 #endif

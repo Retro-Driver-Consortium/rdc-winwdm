@@ -13,6 +13,7 @@ advapi32.dll!OpenServiceA
 advapi32.dll!QueryServiceConfigA
 advapi32.dll!QueryServiceStatus
 advapi32.dll!RegCloseKey
+advapi32.dll!RegFlushKey
 advapi32.dll!RegOpenKeyExA
 advapi32.dll!RegQueryValueExA
 advapi32.dll!RegSetValueExA
@@ -41,6 +42,7 @@ kernel32.dll!GetModuleHandleA
 kernel32.dll!GetProcAddress
 kernel32.dll!GetTickCount
 kernel32.dll!GetVersion
+kernel32.dll!GetWindowsDirectoryA
 kernel32.dll!LocalAlloc
 kernel32.dll!LocalFree
 kernel32.dll!MulDiv

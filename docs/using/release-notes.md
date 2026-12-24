@@ -4,6 +4,29 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording approval for the earlier text is recorded in roadmap question 566.
 
+## Release 1.8
+
+- Setup checks its files much faster, above all on Windows 2000.
+
+### Windows NT 3.1 to 4.0
+
+- On NT 3.1 to 3.51, Setup installs and registers the driver host; no HOSTCTL command is needed. Uninstall removes it again unless drivers are registered in it, in Explorer as in Program Manager.
+- On NT 3.1 to 3.51, Setup keeps WDMWAVE.DLL in the WINWDM folder, beside HOSTCTL.EXE.
+- **Install and uninstall WDM drivers without typing.** On NT 3.1, 3.50, 3.51 and 4.0, RDC WinWDM Info has a **Drivers** tab: choose **Install...**, pick the driver's INF file, and confirm. **Uninstall...** removes a driver again. RDC INF Converter has an **Install...** button beside **Convert** that does the same with the driver it has just converted. Restart Windows when Info asks. The HOSTCTL commands still work. On other Windows versions, drivers are installed with Windows' own windows as before. See [Installing a driver from Info](wdm-driver-host.md#installing-a-driver-from-info).
+- **Windows NT 3.50 and 3.51 no longer stop with a blue screen at the start when a USB sound device is connected.** With release 1.7 this could happen: STOP 0x0000007F, and then again at every start, on a computer whose Windows is on an NTFS disk. If your computer is stuck this way, turn it off, unplug the USB sound device and start Windows. Then run Setup 1.8, restart, and plug the device in again.
+- On NT 3.5 and 3.51, Uninstall no longer refuses with "The KMDF helper or OWN.MET is not the one this program carries"; 1.7 could. From 1.7, run Setup 1.8 over it, then Uninstall.
+- On Windows NT 3.1 to 4.0, Setup and Uninstall no longer delete or overwrite a file of another program named RDCWDMH.N16, RDCSTRM.N16 or RDCWDMH.SYS in System32\drivers. If Setup needs one of these names and another file has it, Setup stops before it changes anything and names the file in its log.
+
+### Sound
+
+- Windows NT 3.1 to 4.0: playback has far fewer 10 ms breaks that the driver host put between a program's buffers, heard most with the software mixer.
+- Windows NT 3.1: after `HOSTCTL early off`, the first program that uses sound now finds the sound devices instead of waiting 10 seconds and finding none.
+- Windows 95: an upgrade keeps the sound. An upgrade could turn the WDM sound driver off; 1.8 leaves it on, and replaces a changed driver file when Windows next starts.
+
+### Windows 95, 98 and Me
+
+- **A log that survives a hang.** If Windows hangs or stops, `KITCHK /HANGLOG=1` keeps the last lines of the log on the disk, so that you can send them after the restart. It is off unless you turn it on. See [The log and the trace switch](windows-9x-log.md).
+
 ## Release 1.7
 
 ### Setup
@@ -12,7 +35,7 @@ These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording ap
 - **KMDF framework (optional) starts unticked on a new installation, on every system.** Tick it if you have drivers built on KMDF. A silent installation installs the framework only with `/KMDF=own`; 1.6 installed it without a switch on NT 4.0, 2000, XP and Server 2003. A silent installation without switches on XP and Server 2003 therefore keeps the system's WDM level, where 1.6 also selected WDM 6.00. An upgrade keeps KMDF where it is installed. See [The first window's defaults](install.md#the-first-windows-defaults).
 - **On Windows 95, Setup can install the kit's own KMDF framework.** **KMDF framework (optional)** is now offered on Windows 95 and OSR2, and keeps the WDM level you choose. Setup lays the kit's own pair, checks each file, and selects it for the next start of Windows. An earlier kit's choice of Microsoft's framework files there changes to the kit's own. See [Selecting the KMDF framework](install.md#selecting-the-kmdf-framework).
 - **Microsoft's KMDF files are no longer used on Windows 95, 98 and Me.** KMDF drivers run there on the kit's own framework. When the installed kit's KMDF drivers run on Microsoft's files, Setup selects the kit's own framework, tries to remove the files that WKWDFX laid and recorded, and asks for a restart. On 98 and Me it raises a lower WDM level to 6.00, which the framework needs. `/KMDF=none` goes on without installing the framework. Other files, and files that were changed, stay and are not used (design record 0180). See [Microsoft's KMDF files on Windows 95, 98 and Me](install.md#microsofts-kmdf-files-on-windows-95-98-and-me).
-- **Setup 1.7 upgrades an installed v1.5 or v1.6 in place and keeps its settings.** This holds on Windows 95, 98 and Me and on NT 3.1 to 4.0 as on the later systems. Run it over the earlier kit, then restart Windows. It keeps the WDM level, KMDF, adopted and hosted drivers and their settings; Microsoft's KMDF files on Windows 95, 98 and Me are the exception described above. It still refuses v1.2 to v1.4. See [Upgrading from v1.5 or v1.6](install.md#upgrading-from-v15-or-v16).
+- **Setup 1.7 upgrades an installed v1.5 or v1.6 in place and keeps its settings.** This holds on Windows 95, 98 and Me and on NT 3.1 to 4.0 as on the later systems. Run it over the earlier kit, then restart Windows. It keeps the WDM level, KMDF, adopted and hosted drivers and their settings; Microsoft's KMDF files on Windows 95, 98 and Me are the exception described above. It still refuses v1.2 to v1.4. See [Upgrading from v1.5 or v1.6](install.md#upgrading-from-v15-v16-or-v17).
 - **On Windows NT 4.0, removing a kit that has the KMDF framework can take a restart and a second run of Uninstall.** The driver host now starts with Windows and uses the framework from then on. Uninstall says so when it is needed.
 - On Windows 98 First Edition, Setup offers the RDC KMDF framework (KMDF 1.9 and 1.11), as on 98 Second Edition and Me.
 - On Windows 98 and Me, Setup replaces a WDM supplement that differs from its own when it is run over an installed kit, and a restart in the middle of the replacement loads a whole supplement driver.
@@ -46,6 +69,25 @@ These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording ap
 - NT 3.1 to 3.51: drivers can save and use the floating-point registers (KeSaveFloatingPointState), on the kernels WDMHOST.SYS knows. On NT 3.5 to 4.0 a driver's timer resolution request (ExSetTimerResolution) takes effect.
 - Windows 95: drivers that use floating-point code in a DPC now load and run. On Windows 95 a save is possible at DISPATCH_LEVEL only; other saves answer STATUS_ILLEGAL_FLOAT_CONTEXT. With the WDM 1.20 option, a driver's timer resolution request takes effect, in whole milliseconds.
 
+### More WDM functions
+
+- **NT 3.1 to 4.0, with WDM 6.00 selected.** These functions now do what their documentation says or what Windows 7 does, as closely as these systems allow:
+  - `IoConnectInterruptEx` connects every interrupt line of the device; before, only the first. `IoDisconnectInterruptEx` disconnects them all.
+  - `ObDereferenceObjectDeferDelete` never deletes an object in the caller's context.
+  - `EtwWrite` answers as on Windows 7 when nobody listens. No event is recorded.
+  - `PoRegisterPowerSettingCallback` calls the driver back once, with a fixed value, for each setting that such a computer has. On NT 4.0 the driver is not told when the display is powered down.
+  - `RtlIsNtDdiVersionAvailable` and `RtlIsServicePackVersionInstalled` answer as Windows 7 without a service pack.
+  - `RtlRandomEx` stays below MAXLONG, as documented. Its sequence is not that of Windows 7.
+  - `PoSetSystemWake` marks an IRP and `PoGetSystemWake` reads the mark. These systems do not sleep.
+- **NT 3.5 to 4.0:** `KeAreApcsDisabled` works on any service pack. On NT 3.1 it does not count a mutex that the thread owns.
+- **NT 3.1 and 3.5:** `KeSetTargetProcessorDpc` is there on computers with one processor. With more than one, a driver that needs it does not load. `RtlRaiseException` passes its whole exception record to the driver's handler.
+- **NT 3.1 to 4.0:** `ExEventObjectType` and `ExSemaphoreObjectType` are the system's own object types, on the kernels that `WDMHOST.SYS` knows.
+- **Windows 95 and NT 3.1 to 4.0:** `PoRegisterDeviceForIdleDetection` asks an idle device to power down.
+- **Windows 95:**
+  - `ZwCreateFile` and `ZwOpenFile` accept delete on close and uncached access, and `ZwCreateFile` accepts supersede.
+  - `IoRegisterPlugPlayNotification` tells a driver when the hardware profile changes. The driver cannot refuse the change.
+  - A driver that maps parts of the same physical memory again and again no longer uses up more address space each time.
+
 ### Settings and HOSTCTL
 
 - NT 3.1 to 4.0: a setting an INF marks as not to be replaced keeps the value you gave it when Windows starts again. HOSTCTL nodekey shows the registry key of a device.
@@ -60,7 +102,7 @@ These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording ap
 
 ### Upgrading from v1.5
 
-- **Setup 1.6 upgrades an installed v1.5 in place and keeps its settings.** Run it over v1.5, then restart Windows. It still refuses v1.2 to v1.4. See [Upgrading from v1.5](install.md#upgrading-from-v15-or-v16).
+- **Setup 1.6 upgrades an installed v1.5 in place and keeps its settings.** Run it over v1.5, then restart Windows. It still refuses v1.2 to v1.4. See [Upgrading from v1.5](install.md#upgrading-from-v15-v16-or-v17).
 
 ### Ports on Windows 95
 

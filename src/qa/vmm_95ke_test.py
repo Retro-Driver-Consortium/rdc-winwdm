@@ -1159,6 +1159,14 @@ static PDRIVER_OBJECT WkIoCreateDriver(const WCHAR *name) { ++objects; objectNam
 static NTSTATUS WkXpRunDriverEntry(void *entry, PDRIVER_OBJECT driver, PUNICODE_STRING key)
 { (void)entry; assert(driver == &object); ++entries; serviceKey = key->Buffer; return 0; }
 static void WkXpDropReinit(PDRIVER_OBJECT driver) { (void)driver; }
+/* Record 0198: a point just before and just after the entry, with the image's name. */
+static int begins, ends;
+static const char *pointName;
+static void WkHangCallBegin(const char *request, ULONG stack, const char *name)
+{ assert(!strcmp(request, "DriverEntry") && !stack && entries == begins); ++begins; pointName = name; }
+static void WkHangCallEnd(const char *request, ULONG stack, const char *name, NTSTATUS status)
+{ assert(!strcmp(request, "DriverEntry") && !stack && name == pointName && !status);
+  ++ends; assert(entries == begins && ends == begins); }
 static long WkLibKmdfVerify(const WK_KMDF_OWN *own, const char *name, const unsigned char *bytes, unsigned long size)
 { (void)name; (void)bytes; (void)size; assert(own == &kmdfOwn); ++checked; return 0; }
 static WK_LIBRARY *WkLibKmdfImage(WK_LIBRARY **list, const char *name, const char *folder, unsigned depth,
@@ -1206,6 +1214,7 @@ int main(void)
     assert(!libStartDriver(&image, NULL, &started) && started && objects == 1 && entries == 1);
     assert(endsWith(objectName, "\\Driver\\WkWdfLdr") && endsWith(serviceKey, "\\Services\\WkWdfLdr"));
     assert(!libStartDriver(&framework, NULL, &started) && objects == 2 && entries == 2);
+    assert(ends == 2 && pointName == framework.Name);
     assert(endsWith(objectName, "\\Driver\\WkWdf01000") && endsWith(serviceKey, "\\Services\\WkWdf01000"));
     return 0;
 }

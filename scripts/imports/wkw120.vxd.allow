@@ -4,6 +4,7 @@
 # Whether each VMM version has each service is not read by this check (README.md here).
 
 vxd-0001!0000   Get_VMM_Version: Me's DriverInit thunks, the image hold (record 0083, section 3.3)
+vxd-0001!0006   Get_VMM_Reenter_Count: no file call for the hang log while it is not 0 (record 0198, section 4)
 vxd-0001!000e   Schedule_Global_Event: defer the exit or restart log save to task time
 vxd-0001!003c   Set_Global_Time_Out(EAX = milliseconds, EDX = reference data, ESI = callback): the thread-wait provider's retry timer for a drain that could not run (record 0150, route build default; WkW120SetThreadRetryTimer); in the Windows 3.1 and 95 VMM.INC tables; the --no-thread-route-0150 and --thread-wait-trace diagnostic builds do not import it and are not held to this list
 vxd-0001!003f   Get_System_Time: the millisecond clock

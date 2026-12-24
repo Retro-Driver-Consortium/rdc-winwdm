@@ -27,8 +27,10 @@ Both programs run from `tools\` in the unpacked RDC WinWDM kit before installati
 4. Leave the output folder as proposed (a new folder beside the driver folder; for Windows 95 it is named `INF95`, then `INF95-2` and so on) or give another, empty one: type it, or use the Browse button beside it. A folder that does not exist yet is made when you convert. Once you have chosen an output folder, changing the target system or bitness keeps it. Windows 95's New Hardware wizard may not copy from a folder whose path has a long name: give a short output path, or copy the converted folder to one (for example `C:\DRIVER`) before installing. The report says so (W23).
 5. To convert only some of the INF's devices, press List devices. The list shows every device the INF gives the target system, all selected. Select the ones you want (Ctrl+click adds one, Shift+click a range), or type part of a name or ID under Find and use All or None on the devices shown. This computer's selects the devices this computer has; when the target is this system, the ones found there now are selected for you. Devices the system only remembers from before are named "previously enumerated" and are selected only when you press This computer's and none is found there now; when neither kind is found, nothing is selected. Exactly the devices selected are converted; with every device selected the whole INF is converted.
 6. Press Convert.
-7. Read what was done and the warnings. If the list of missing functions is not empty, the driver uses functions that the target system and RDC WinWDM do not provide there; it may not load. Copy list puts the names on the clipboard, for a bug report.
-8. For a WDM driver, use Add Hardware or Have Disk on Windows 95, 98, Me, 2000, XP and Server 2003. On NT 3.x and 4.0, use the `HOSTCTL install` command in the report. See [The WDM driver host](wdm-driver-host.md).
+7. Read what was done and the warnings. If the list of missing functions is not empty, the driver uses functions that the target system and RDC WinWDM do not provide there, or that the converter could not check ("not checked"); the driver may not load. Copy list puts the names on the clipboard, for a bug report.
+8. On NT 3.1, 3.50, 3.51 and 4.0, press **Install...** beside Convert. RDC WinWDM Info opens, shows the driver and installs it. RDC WinWDM must be installed, and you must be logged on as an administrator. The button is grey until you have converted for this computer's own Windows, and again after you change a choice. On Windows 95, 98, Me, 2000, XP and Server 2003, use Add Hardware or Have Disk. See [Installing a driver from Info](wdm-driver-host.md#installing-a-driver-from-info).
+
+   ![RDC INF Converter on Windows NT 4.0 after Convert: the Install... button beside Convert](../images/usage/infconv-nt40.png)
 
 "Keep Unicode text" keeps the INF's text in every language and writes the INF in Unicode. It is for Windows 2000, XP and Server 2003 only. Without it the INF is plain ASCII, which every setup engine reads the same way; letters and signs ASCII lacks are written as their nearest ASCII form, and each one is listed in the report.
 
@@ -53,7 +55,7 @@ WinWDM gives programs the device through its own WinMM driver, `WDMWAV16.DRV`. O
 ## The command line
 
 ```
-INFCONVC <driver folder> [/os ID] [/arch x86|x64] [/out DIR] [/inf NAME] [/report FILE] [/unicode] [/quiet] [/device:ID | /model:KEY]...
+INFCONVC <driver folder> [/os ID] [/arch x86|x64] [/out DIR] [/inf NAME] [/report FILE] [/unicode] [/quiet] [/install] [/device:ID | /model:KEY]...
 INFCONVC <driver folder> [/os ID] [/arch x86|x64] [/inf NAME] /devices
 INFCONVC /?
 ```
@@ -67,6 +69,7 @@ INFCONVC /?
 | `/report FILE` | Also write the report to this file |
 | `/unicode` | Keep Unicode text (Windows 2000, XP and Server 2003) |
 | `/quiet` | Print only the list of missing functions |
+| `/install` | `INFCONVC` on NT 3.1 to 4.0 only: also install the converted driver on this computer. RDC WinWDM must be installed. The package must have one driver; choose one with `/device`. Warnings of the conversion do not stop the install. The exit code is then the install's: 0 installed, 1 not finished or not known, 2 not installed, 3 installed but not connected to Windows programs for sound |
 | `/device:ID` | Convert only the devices that carry this hardware or compatible ID (case does not matter), in every INF of the folder. Repeat it for more devices. An ID that no device of the INF carries stops the run, and nothing is written. An ID that only a commented-out device line carries enables that line ([above](#devices-the-inf-has-commented-out)). If an INF that is converted includes another INF of the folder, that one is converted whole. Quote the argument when the ID holds `&`, as PCI IDs do |
 | `/model:KEY` | Convert only the one device whose key is given: the INF, the models section and the line number, separated by `\|`, as the last fields of `/devices` give them (`"/model:NETw4x32.INF\|Device.NTx86.5.1\|200"`). The window uses this form |
 | `/devices` | List the INF's devices for the target and write nothing: one line each, with the INF, the hardware ID, the install section, the description, the compatible IDs, the models section and the line number, separated by tabs. A device line the INF has commented out is listed with " (commented out in the INF)" at the end of its description. It takes no `/device` or `/model` |

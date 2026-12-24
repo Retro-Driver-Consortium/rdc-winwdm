@@ -23,6 +23,7 @@
 #include "wdmrtl.h"
 #include "wklog.h"
 #include "wklogfile.h"
+#include "wkhang.h"
 
 #ifdef WK_HOST_TEST
 #ifndef STATUS_ACCESS_DENIED
@@ -250,10 +251,45 @@ ULONG WK_CDECL WkPlatFileCall(WK_FILE_CALL *call);
  * flag returned; the caller's flags, FS and every other register restored. */
 typedef struct { ULONG Eax, Ebx, Ecx, Edx; } WK_DOS_CALL;
 ULONG WK_CDECL WkPlatDosCall(WK_DOS_CALL *call);
+/* IFSMgr's _VolFlush: volume from 0 for A, flags 0 to write out what is cached
+ * and keep it; 0, or an error. It blocks as a file call does. */
+ULONG WK_CDECL WkIfsVolFlush(ULONG volume, ULONG flags);
 /* The Windows folder, ending in a backslash. */
 PCSTR WkPlatWindowsDirectory(VOID);
 int WkLogSaveNow(void);
 int WkLogRetire(void);
+
+/* The log that survives a hang (vxd_hang.c, design record 0198). Its thread is
+ * made at Kernel32_Initialized, and only with the log on; it calls serve once
+ * as it starts and then each time it is woken. The wake neither blocks nor
+ * switches. */
+BOOLEAN WkPlatHangThreadStart(VOID (*serve)(VOID));
+VOID WkPlatHangThreadWake(VOID);
+void WkHangVxdWake(void);
+void WkHangVxdSettled(void);
+int WkHangVxdFlush(const char *path);
+VOID WkHangVxdReady(VOID);
+VOID WkHangVxdKernel32(VOID);
+VOID WkHangVxdKernel32Shutdown(VOID);
+/* Before and after a call into a hosted driver: the line naming it on the
+ * disk first, where a writer can be had. stack is the node's number or 0,
+ * name the driver's or NULL. The host models that do not ask for them have
+ * none. */
+#define WK_HANG_CALL_LINE 128
+#if !defined(WK_HOST_TEST) || defined(WK_VMM_HANG_HOST_TEST)
+VOID WkHangCallBeginOn(PCSTR request, ULONG stack, PCSTR name);
+VOID WkHangCallEndOn(PCSTR request, ULONG stack, PCSTR name, NTSTATUS status);
+#define WK_HANG_CALLS() (WkHangActive != 0)
+/* The arguments are worked out only with the log on. */
+#define WkHangCallBegin(request, stack, name) \
+    do { if (WK_HANG_CALLS()) WkHangCallBeginOn(request, stack, name); } while (0)
+#define WkHangCallEnd(request, stack, name, status) \
+    do { if (WK_HANG_CALLS()) WkHangCallEndOn(request, stack, name, status); } while (0)
+#else
+#define WkHangCallBegin(request, stack, name) ((void)(request), (void)(stack), (void)(name))
+#define WkHangCallEnd(request, stack, name, status) ((void)(request), (void)(stack), (void)(name), (void)(status))
+#define WK_HANG_CALLS() 0
+#endif
 
 /* The gateway (design record 0029). A caller's range, in the memory
  * context of the Win32 thread that called: TRUE with its pages locked when
@@ -331,10 +367,41 @@ BOOLEAN WkSchedCallerHosted(VOID);
  * locks of VFAT, IFSMgr or the registry (record 0021, section 3.5). */
 /* Called at PASSIVE_LEVEL before each pass that a caller pumps; NULL: none. */
 extern VOID (*WkSchedCallerServe)(VOID);
+/* The loops whose caller writes the log that survives a hang (record 0198,
+ * section 4.1): runSync's and the shutdown's, no other. Entered and left round
+ * the loop by the same VMM thread, the record on its stack. */
+typedef struct WK_SCHED_PUMP {
+    struct WK_SCHED_PUMP *Next;
+    ULONG_PTR Thread;                  /* 0: the log is off, not linked */
+} WK_SCHED_PUMP;
+VOID WkSchedPumpLink(WK_SCHED_PUMP *pump);
+VOID WkSchedPumpUnlink(WK_SCHED_PUMP *pump);
+/* Called at PASSIVE_LEVEL in such a loop before each pass; NULL: none.
+ * FALSE: no pass now, the caller looks at the worker again first. */
+extern BOOLEAN (*WkSchedLogServe)(VOID);
+#define WkSchedPumpEnter(pump) \
+    do { (pump)->Thread = 0; if (WkSchedLogServe) WkSchedPumpLink(pump); } while (0)
+#define WkSchedPumpLeave(pump) do { if ((pump)->Thread) WkSchedPumpUnlink(pump); } while (0)
+/* The running hosted thread, in a pass, parked until the event is set or the
+ * time (100 ns, not 0) is over. Unlike KeWaitForSingleObject it delivers no
+ * timer APC, which is a driver's routine on this stack; one that comes due
+ * stays queued for the thread's next own wait. */
+VOID WkSchedPark(PRKEVENT event, ULONG ticks);
+/* The caller's VMM thread is in such a loop; it runs the open pass; the open
+ * pass is run by such a loop. */
+BOOLEAN WkSchedPumpHere(VOID);
+BOOLEAN WkSchedPassHere(VOID);
+BOOLEAN WkSchedPassPumped(VOID);
+/* The passes that callers have pumped, in any loop, with the hang log on: one
+ * more since the last look is a caller that spins, or has just done so. */
+ULONG WkSchedCallerPasses(VOID);
 BOOLEAN WkSchedPassFromEvent(VOID);
 BOOLEAN WkSchedInEventPass(VOID);
 /* The running WINWDM thread (as WkSchedCreateThread returned it), or NULL. */
 PVOID WkSchedCurrentThread(VOID);
+/* The same, but NULL on another VMM thread that runs while that thread is
+ * blocked in a VMM service. */
+PVOID WkSchedCallerThread(VOID);
 /* What KeGetCurrentThread and PsGetCurrentThread give the caller: the running
  * WINWDM thread, or one thread object for every caller outside the threads. */
 PVOID WkSchedSelf(VOID);
@@ -672,12 +739,45 @@ VOID WkPnpFileWorkerChanged(VOID);
  * PASSIVE_LEVEL. The callback and its storage remain valid until it returns. */
 BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result);
 /* As WkFileCallNative, for a service that can wait on the registry's mutex:
- * only in an event's pass and before shutdown. FALSE: not called, and the
+ * only in an event's pass, or in one of a caller that can block, and before
+ * shutdown. FALSE: not called, and the
  * caller calls it directly (record 0021, section 3.5). */
 BOOLEAN WkFileCallFromEvent(LONG (*routine)(PVOID), PVOID context, PLONG result);
 /* The worker is inside such a call. Another VMM thread that spins cannot see
  * it end, so it does not wait for the hosted thread behind it. */
 BOOLEAN WkFileNativeBusy(VOID);
+/* The same for a caller that blocks and so lets it end: it has not for a
+ * second. */
+BOOLEAN WkFileNativeHeld(VOID);
+/* The worker's thread: a registry call of its own, seen by those two. */
+VOID WkFileOwnNative(VOID (*routine)(VOID));
+/* For a caller of WINWDM that waits for the PnP thread, between two of its
+ * passes. While the worker has a request, or another VMM thread's
+ * pass is blocked in a VMM service, passes of the caller's bring nothing:
+ * the caller blocks in the VMM until the next 10 ms tick, so that those
+ * threads run. FALSE: *done is set or there is nothing to block for
+ * (record 0021, section 3.5). */
+BOOLEAN WkFileBlockCaller(volatile LONG *done);
+/* Around such a wait. Events are served in it while CONFIGMG's call of
+ * WINWDM is still open, so an event asks CONFIGMG for nothing meanwhile. */
+BOOLEAN WkFileCallerBegins(VOID);
+VOID WkFileCallerEnds(BOOLEAN able);
+BOOLEAN WkFileCallerWaiting(VOID);
+/* Whether the waiting caller can give the worker its processor. */
+BOOLEAN WkFileCallerYields(VOID);
+/* Whether it blocks for the worker, which has a request, after its next pass:
+ * it then writes no file itself, which could wait for the worker's own (record
+ * 0198, section 4.2). */
+BOOLEAN WkFileCallerBlocks(VOID);
+VOID WkFileTick(VOID);
+/* Whether such a caller goes on with its request unfinished: 10 s after
+ * Kernel32_Shutdown, since when the worker may never run again; when one
+ * registry call of the worker's has lasted 10 s or one file request 30 s,
+ * for it then waits for a lock that the caller's thread holds, and so does the caller for it; or once
+ * WINWDM stops (WkFileExit), when no tick would wake it. */
+typedef enum { WK_FILE_STAY, WK_FILE_LEAVE_CLOSED, WK_FILE_LEAVE_LOCKED } WK_FILE_LEAVE;
+WK_FILE_LEAVE WkFileLeaveCaller(VOID);
+VOID WkFileExit(VOID);
 BOOLEAN WkPnpShutdownBegun(VOID);
 /* Stage 2's reads of driver images (record 0008, section 3.9; record 0021,
  * section 3.3): through the worker once it runs, directly before that and

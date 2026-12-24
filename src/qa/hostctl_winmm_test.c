@@ -78,9 +78,11 @@ static void happen(char kind, const char *name)
     strcpy(ini[i].Name, victim);
     strcpy(ini[i].Value, "new.dll");
 }
+static const char *unread;      /* a value that cannot be read */
 static DWORD GetPrivateProfileString(const char *section, const char *name, const char *other, char *value, unsigned size, const char *file)
 {
     (void)section; (void)other; (void)file;
+    if (unread && !strcmp(unread, name)) { value[0] = 0; SetLastError(5); return 0; }
     snprintf(value, size, "%s", entry(name));
     happen('<', name);
     return (DWORD)strlen(value);
@@ -108,6 +110,7 @@ static UINT waveIn(void) { return count(1); }
 static UINT midiOut(void) { return count(2); }
 static UINT midiIn(void) { return count(3); }
 static HMODULE LoadLibrary(const char *name) { (void)name; return devices; }
+static int FreeLibrary(HMODULE module) { (void)module; return 1; }
 static void *GetProcAddress(HMODULE module, const char *name)
 {
     static const char *const names[] = { "waveOutGetNumDevs", "waveInGetNumDevs", "midiOutGetNumDevs", "midiInGetNumDevs" };
@@ -148,6 +151,8 @@ static LONG RegDeleteValue(HKEY key, const char *name) { (void)key; (void)name; 
 
 #define printf capture
 #include "hostctl_midi_profile.h"
+static int commits, unheld, unsaved;      /* unheld: the last one outside lockDrivers32 */
+static int WkCommitSystemHive(void) { ++commits; unheld = !locked; return unsaved; }      /* winmmKeep: before and after its write */
 #include "hostctl_winmm_under_test.h"
 #undef printf
 
@@ -162,7 +167,7 @@ static void fresh(DWORD release, const char *wave, const char *midi)
     version = release;
     made = 0;
     hasMade = asked = askedLate = placed = noMixer = 0;
-    refuse = event = NULL;
+    refuse = event = unread = NULL;
     if (wave) put("wave", wave);
     if (midi) put("midi", midi);
     changes = 0;
@@ -288,6 +293,29 @@ int main(void)
     fresh(NT400, NULL, NULL);
     put("wdmwave.prev", "sndblst.dll");
     CHECK(winmmRegister() == 0 && is("wave", OURS) && winmmRemove() == 0 && is("wave", ""), "an earlier Windows' driver does not come back");
+    /* winmm take: the other driver's entry, on the disk before the lock goes. */
+    fresh(NT310, "sndblst.dll", "mmdrv.dll");
+    winmmForce = 1;
+    winmmWanted = "mmdrv.dll";
+    CHECK(winmmRegister() == HC_INSTALL_NO_SOUND && is("wave", "sndblst.dll"), "take leaves a driver nobody was asked about");
+    fresh(NT310, "sndblst.dll", "mmdrv.dll");
+    winmmWanted = "sndblst.dll";
+    CHECK(winmmRegister() == 0 && is("wave", OURS) && !unheld, "take has the entry, saved under the lock");
+    commits = 0;
+    CHECK(winmmRegister() == 0 && commits, "take saves when nothing changes");
+    unsaved = 5;
+    CHECK(winmmRegister() == HC_INSTALL_NO_SOUND, "take that cannot save says so");
+    unsaved = winmmForce = 0;
+    /* A value that cannot be read is not an empty one. */
+    fresh(NT310, "mmdrv.dll", "mmdrv.dll");
+    winmmRegister();
+    unread = "wdmwave.prev";
+    CHECK(winmmRemove() == 1 && is("wave", OURS) && is("wdmwave.prev", "mmdrv.dll") && hasMade, "an old value not read keeps the entry");
+    unread = NULL;
+    CHECK(winmmRemove() == 0 && is("wave", "mmdrv.dll"), "and it comes back once it is");
+    fresh(NT400, "sndblst.dll", NULL);
+    unread = "wave";
+    CHECK(waveDriver("install", NULL) == 1 && is("wave1", ""), "an entry not read is not a free one");
     printf("%s: hostctl_winmm_test: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures != 0;
 }

@@ -60,6 +60,8 @@ void WkHostedBegin(WkHosted *list, const WkHostedOps *ops);
 /* Reads at most one key. 1 while there is more to read. */
 int WkHostedStep(WkHosted *list);
 void WkHostedEnd(WkHosted *list);
+/* One driver's lines, as in the whole text. */
+void WkHostedRenderOne(const WkHosted *list, unsigned index, char *out, unsigned capacity);
 void WkHostedRender(const WkHosted *list, char *out, unsigned capacity);
 
 #endif

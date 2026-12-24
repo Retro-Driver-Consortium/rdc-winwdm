@@ -118,7 +118,14 @@ typedef struct {
      * device choice cut. */
     Map included;
     int whole;
+    /* /plan: INFCONV.PLN for the programs that install the package (record
+     * 0197); the files whose driver has another name in the package. */
+    Buffer planned;
+    int plan, plan_kmdf, plan_net;
+    struct Renamed *renames;
 } Run;
+
+typedef struct Renamed { struct Renamed *next; const char *source, *given, *file; } Renamed;
 
 typedef struct Line Line;
 struct Line {
@@ -154,6 +161,9 @@ struct Section {
     int used, kind, fallback_probe, model_declared, has_models;
     /* W9 on 9x: the image named by the loader section. */
     const char *w9_image;
+    /* /plan: the driver of the section on NT 3.1 to 4.0, or only its service. */
+    const char *plan_service, *plan_source, *plan_image;
+    int plan_cabinet;
     /* W9b on Windows 95 (record 0178): an install section on the hosted
      * audio route; for an AddReg section, how many entries of install
      * sections on that route name it, and whether a WinMM driver other
@@ -184,9 +194,12 @@ typedef struct Hosted {
     struct Hosted *next;
 } Hosted;
 
+typedef struct Planned { struct Planned *next; Section *models, *install; Line *model; } Planned;
+
 typedef struct {
     Run *run;
     Arena mem;
+    Planned *planned, **planned_last;
     Map sections, ids, requested, model_outputs;
     Section *first, **last, *queue, **tail;
     /* The pass number of the last AlsoInstall walk (W9b). */
@@ -1394,6 +1407,8 @@ static int report_import(void *context, const char *module, const char *name, un
 {
     ImportReport *report = context;
     char ordinal_name[8];
+    if (equal(module, "wdfldr.sys"))
+        report->run->plan_kmdf = 1;
     if (!name) {
         sprintf(ordinal_name, "#%u", ordinal);
         name = ordinal_name;
@@ -2671,11 +2686,15 @@ static void service_info(Inf *in, Section *s, Section *services)
     if (!*image)
         return;
     s->serviced = 1;
+    s->plan_service = service;
+    s->plan_image = image;
     if (!InfConvTargets[r->os].nt)
         /* W23: the image as the converted copy list names it. */
         s->w9_image = short83(r, image);
     else if (r->os <= NT4) {
         source = package_source(in, s, value(in, field(binary, 0)));
+        s->plan_source = source;
+        s->plan_cabinet = in->source_cabinet;
         if (source)
             hosted_file_step(in, service, source, image);
         else
@@ -3111,6 +3130,10 @@ static void hosted_image_nt(Inf *in, Section *s)
         one_driver(in, name, image, image);
         return;
     }
+    s->plan_service = name;
+    s->plan_image = image;
+    s->plan_source = source;
+    s->plan_cabinet = in->source_cabinet;
     hosted_file_step(in, name, source, image);
 }
 
@@ -3381,6 +3404,95 @@ static void list_device(Inf *in, const Section *models, Line *model, const char 
     free(b.s);
 }
 
+/* A driver whose file in the package has another name than its service gives
+ * it: write_plan copies it to a folder of its own, under the name HOSTCTL is
+ * given; one whose name ends in "_" with the packed name, which HOSTCTL looks
+ * for and which Windows' unpacker copies as it is when it is not packed. The
+ * path of the unpacked one. */
+static const char *plan_copy(Inf *in, const char *source, const char *image)
+{
+    Run *r = in->run;
+    Renamed *n;
+    char folder[24] = "HOSTED", *from = slice(&r->mem, source, strlen(source)), *to, *p;
+    const char *file;
+    unsigned tried = 0;
+    for (p = from; p && *p; ++p)
+        if (*p == '\\')
+            *p = '/';
+    for (;;) {
+        file = join(&r->mem, folder, "/", image);
+        to = file ? slice(&r->mem, file, strlen(file)) : NULL;
+        if (!from || !to)
+            return NULL;
+        if (ends(source, "_"))
+            to[strlen(to) - 1] = '_';
+        for (n = r->renames; n && !equal(n->given, to) && !equal(n->file, file); n = n->next)
+            ;
+        if (n && equal(n->source, from) && equal(n->given, to))
+            return file;
+        if (!n && !get(&r->files, folder) && !get(&r->files, to) && !get(&r->files, file))
+            break;
+        sprintf(folder, "HOSTED%u", ++tried);
+    }
+    n = allocate(&r->mem, sizeof(*n));
+    if (!n)
+        return NULL;
+    n->source = from;
+    n->given = to;
+    n->file = file;
+    n->next = r->renames;
+    r->renames = n;
+    return file;
+}
+
+/* /plan: one line for each model line that was written, its fields separated
+ * by tabs: the service, the driver's file in the package as HOSTCTL is given
+ * it, the INF, the line's /model key, the first hardware ID and the
+ * description. On a system with an installer of its own the first two can be
+ * empty. A file in a cabinet is "*". */
+static void plan_lines(Inf *in)
+{
+    Run *r = in->run;
+    Planned *p;
+    for (p = in->planned; p && !in->mem.failed; p = p->next) {
+        const Section *s = p->install;
+        const char *file = "", *key, *source = s->plan_source;
+        char number[24];
+        Buffer text = {0};
+        int quiet = in->quiet;
+        if (source && s->plan_cabinet)
+            file = "*";
+        else if (source) {
+            size_t folder = (size_t)(basename_of(source) - source);
+            const char *leaf = source + folder;
+            if (equal(leaf, s->plan_image))
+                file = source;
+            else
+                file = plan_copy(in, source, s->plan_image);
+            if (!file) {
+                in->mem.failed = 1;
+                return;
+            }
+        }
+        sprintf(number, "%lu", p->model->number);
+        key = join(&in->mem, join(&in->mem, in->inf, "|", p->models->name), "|", number);
+        in->quiet = 1;
+        ascii_form(in, "", &text, value(in, p->model->key), 0);
+        in->quiet = quiet;
+        add(&r->planned, "model=");
+        list_field(&r->planned, s->plan_service, 1);
+        list_field(&r->planned, file, 0);
+        list_field(&r->planned, in->inf, 0);
+        list_field(&r->planned, key, 0);
+        list_field(&r->planned, p->model->count > 1 ? value(in, p->model->fields[1]) : "", 0);
+        list_field(&r->planned, text.s, 0);
+        add(&r->planned, "\r\n");
+        if (text.failed || r->planned.failed)
+            in->mem.failed = 1;
+        free(text.s);
+    }
+}
+
 static int models(Inf *in, Section *manufacturer)
 {
     Run *r = in->run;
@@ -3471,6 +3583,19 @@ static int models(Inf *in, Section *manufacturer)
                 in->current = model;
                 out_line(in, chosen, model->raw);
                 ++in->models;
+                if (r->plan) {
+                    Planned *p = allocate(&in->mem, sizeof(*p));
+                    if (!p)
+                        return 0;
+                    p->next = NULL;
+                    p->models = chosen;
+                    p->install = install;
+                    p->model = model;
+                    if (!in->planned_last)
+                        in->planned_last = &in->planned;
+                    *in->planned_last = p;
+                    in->planned_last = &p->next;
+                }
                 for (i = 1; i < model->count; ++i) {
                     id = value(in, model->fields[i]);
                     put(&in->mem, &in->ids, id, chosen);
@@ -6410,7 +6535,12 @@ static int convert(Run *r, const char *rel)
     output.s = NULL;
     sprintf(count, "%lu", (unsigned long)in.models);
     note(r, 0, "Model lines: ", count);
-    ok = 1;
+    if (r->plan) {
+        if (equal(class_name, "Net"))
+            r->plan_net = 1;
+        plan_lines(&in);
+    }
+    ok = !in.mem.failed;
 done:
     free(output.s);
     for (s = in.first; s; s = s->next)
@@ -6880,6 +7010,46 @@ static int hold_parent(Run *r, const char *path)
     return parent && hold(r, parent) && outside_input(r, path);
 }
 
+/* INFCONV.PLN: what is needed to install the package, for programs. Its first
+ * line tells a reader whether it is for this system and this form. */
+static int write_plan(Run *r, const char *result)
+{
+    Buffer b = {0};
+    Renamed *n;
+    const File *f;
+    const char *p = r->missing.s, *end;
+    int ok;
+    for (n = r->renames; n; n = n->next) {
+        f = get(&r->files, n->source);
+        /* A later INF may have brought a file of that name, which HOSTCTL
+         * would take for the driver. */
+        if (!f || get(&r->files, n->file) || get(&r->files, n->given) || !write_file(r, n->given, f->data, f->size))
+            return 0;
+    }
+    add(&b, "plan=1\r\ntarget=");
+    add(&b, InfConvTargets[r->os].id);
+    add(&b, r->x64 ? "-x64\r\nresult=" : "-x86\r\nresult=");
+    add(&b, result);
+    add(&b, "\r\n");
+    if (r->plan_kmdf)
+        add(&b, "needs=kmdf\r\n");
+    if (r->plan_net)
+        add(&b, "needs=net\r\n");
+    append(&b, r->planned.s, r->planned.n);
+    while (r->missing.n && *p) {
+        for (end = p; *end && *end != '\r' && *end != '\n'; ++end)
+            ;
+        add(&b, "missing=");
+        append(&b, p, (size_t)(end - p));
+        add(&b, "\r\n");
+        for (p = end; *p == '\r' || *p == '\n'; ++p)
+            ;
+    }
+    ok = !b.failed && write_file(r, "INFCONV.PLN", b.s, b.n);
+    free(b.s);
+    return ok;
+}
+
 static int execute(Run *r, int argc, const char *const *argv)
 {
     const char *options[5] = {0};
@@ -6925,6 +7095,10 @@ static int execute(Run *r, int argc, const char *const *argv)
                 return fail(r, "Invalid command line. Use /? for syntax.\r\n");
             r->device_model[r->device_count] = (char)model;
             r->devices[r->device_count++] = id;
+            continue;
+        }
+        if (equal(argv[i], "/plan") && !r->plan) {
+            r->plan = 1;
             continue;
         }
         if (equal(argv[i], "/quiet") && !r->quiet) {
@@ -7086,7 +7260,8 @@ static int execute(Run *r, int argc, const char *const *argv)
         !written_checks(r))
         return fail(r, r->refusal ? r->refusal : "Could not finish preparing the package.\r\n");
     report_path = join(&r->mem, r->out, "/", "INFCONV.TXT");
-    if (!report_path || get(&r->files, "INFCONV.TXT") || get(&r->files, "INFCONV.LOG"))
+    if (!report_path || get(&r->files, "INFCONV.TXT") || get(&r->files, "INFCONV.LOG") ||
+        (r->plan && get(&r->files, "INFCONV.PLN")))
         return fail(r, "Package contains the reserved name INFCONV.TXT or INFCONV.LOG.\r\n");
     if (r->extra && within(r->out, r->extra) &&
         !(within(report_path, r->extra) && within(r->extra, report_path)))
@@ -7112,12 +7287,16 @@ static int execute(Run *r, int argc, const char *const *argv)
         return fail(r, "Could not write the report.\r\n");
     rc = r->missing.n ? 1 : r->warning ? 3 : 0;
     sprintf(number, "%d", rc);
+    if (r->plan && !write_plan(r, number))
+        return fail(r, r->refusal ? r->refusal : "Could not write the plan.\r\n");
     logv(r, "exit", number, (char *)NULL);
     if (r->log.failed || !write_file(r, "INFCONV.LOG", r->log.s, r->log.n)) {
         r->logged = 1;
         return fail(r, "Could not write the debug log.\r\n");
     }
     r->logged = 1;
+    if (io->written)
+        io->written(io->context, r->out);
     if (io->output) {
         if (!r->quiet) {
             for (f = r->first; f; f = f->next) {
@@ -7213,6 +7392,7 @@ int InfConvRun(int argc, const char *const *argv, const InfConvIO *io, char **mi
     free(r.report.s);
     free(r.console.s);
     free(r.log.s);
+    free(r.planned.s);
     free_arena(&r.mem);
     return result;
 }

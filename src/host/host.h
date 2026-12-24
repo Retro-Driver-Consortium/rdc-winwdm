@@ -258,6 +258,13 @@ void WhCompleteIrp(PIRP irp, CCHAR boost);
 NTSTATUS WhRunInSystem(NTSTATUS (*action)(PVOID), PVOID context);
 NTSTATUS WhRunInSystemWithCaller(NTSTATUS (*action)(PVOID), PVOID context);
 NTSTATUS WhRunOnNewThread(NTSTATUS (*action)(PVOID), PVOID context);
+/* What a call into the file system or a write to the registry must find
+ * free of the kernel stack (design record 0204); an interface's
+ * registration, a dozen such writes, asks for more and so moves once. */
+#define WH_STACK_MARGIN 0x1800
+#define WH_INTERFACE_STACK 0x2000
+ULONG WhStackLeft(void);
+NTSTATUS WhRunWithStack(NTSTATUS (*action)(PVOID), PVOID context, ULONG margin);
 NTSTATUS WhRunOnNewThreadBounded(NTSTATUS (*action)(PVOID), PVOID context, ULONG seconds);
 /* hnpxtimer.c (design record 0183) */
 VOID WhNpxInit(PIMAGE_NT_HEADERS nt);
@@ -267,6 +274,10 @@ VOID WhTimerResShutdown(VOID);
 PVOID WhNpxTimerLookup(const char *name);
 PVOID WhNt3RegionOverride(BOOLEAN enter);
 BOOLEAN WhNt3RegionIsApproximate(void);
+PVOID WhMutexRoutine(const char *name);
+VOID WhMutexInitialize(PRKMUTEX mutex);
+VOID WhMutexAcquire(PRKMUTEX mutex);
+VOID WhMutexRelease(PRKMUTEX mutex);
 VOID WhNtVersionInit(void);
 KAFFINITY WhActiveProcessorMask(BOOLEAN *verified);
 VOID WhSecurityInit(VOID);
@@ -622,6 +633,11 @@ NTSTATUS WhOpenKey(PHANDLE key, HANDLE root, PCWSTR path, BOOLEAN create);
 NTSTATUS WhOpenKeyAccess(PHANDLE key, HANDLE root, PCWSTR path, BOOLEAN create, ACCESS_MASK access);
 NTSTATUS WhOpenServiceKey(PHANDLE key, PUNICODE_STRING name);
 NTSTATUS WhSetValue(HANDLE key, PCWSTR name, ULONG type, const VOID *data, ULONG bytes);
+BOOLEAN WhKeyWriteNeedsThread(void);
+NTSTATUS NTAPI WhSetValueKey(HANDLE key, PUNICODE_STRING name, ULONG title, ULONG type, PVOID data, ULONG bytes);
+NTSTATUS NTAPI WhCreateKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes, ULONG title,
+                           PUNICODE_STRING className, ULONG options, PULONG disposition);
+NTSTATUS WhFlushKey(HANDLE key);
 NTSTATUS WhQueryValue(HANDLE key, PCWSTR name, PULONG type, PVOID data, PULONG bytes);
 void WhConvertedKeysInit(void);
 void WhConvertedKeysClose(void);

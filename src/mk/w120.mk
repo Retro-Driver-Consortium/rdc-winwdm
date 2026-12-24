@@ -122,7 +122,7 @@ build/wkw120plat_route_0150_test: THREAD_WAIT_TEST_FLAGS = -DWK_W120_THREAD_CAND
 $(WKW120_PLAT_TESTS): build/wkavs9x_names.h kernel/wkw120thread_platform.h kernel/wkmoduleinfo.h include/wkwdfx_ledger.h include/wkwdfx_image.h include/wkwdfx_layout.h qa/wkw120plat_test.c qa/avstream_rebind_names.h kernel/wkw120vxd_plat.c kernel/wkw120vxd.c kernel/wkw120vxd.h kernel/wdxp9xversion.h \
     kernel/vxd_kmdf.h kernel/vxd_modlib.h kernel/wkw120cold.c kernel/wkw120cold.h rt/rtsha256.c rt/rtsha256.h \
     kernel/wkavs9x.h kernel/wkcc.h kernel/ks_avstream_trace.h include/wkvercap.h installer/mkavstream.py installer/mkdetect.py \
-    kernel/wklog.c kernel/wklog.h kernel/wklogfile.c kernel/wklogfile.h include/wk_log.h \
+    kernel/wklog.c kernel/wklog.h kernel/wklogfile.c kernel/wklogfile.h kernel/wkhang.c kernel/wkhang.h include/wk_log.h include/wk_hang.h \
     kernel/wkevlog.c kernel/wkw120vxd_types.h include/wk_evlog.h \
     ../docs/testing/avstream-surface/demand.csv | build
 	$(CC) $(WKW120_PLAT_FLAGS) $(THREAD_WAIT_TEST_FLAGS) $(WKW120_PLAT_SOURCES) -o $@
@@ -131,7 +131,7 @@ build/wkavs9x_names.h: installer/mkavstream.py ../docs/testing/avstream-surface/
 	python3 -I -B installer/mkavstream.py probe9x $@ build/avstream-probe-test
 
 WKW120_PLAT_FLAGS = -DWKW120_TEST_HOOKS -m32 -std=c99 -Wall -Wextra -Werror -O2 -DWK_AVS_9X -DWK_AVS_QUALIFICATION -DWK_AVS_QEMU_TRACE -DWK_AVS_TRACE_TEST -DWK_W120_THREAD_TRACE -Ikernel -Iinclude -Ibuild -DWK_EVLOG_VXD
-WKW120_PLAT_SOURCES = qa/wkw120plat_test.c kernel/wkw120vxd.c kernel/wklog.c kernel/wklogfile.c kernel/wkevlog.c kernel/wkw120cold.c rt/rtsha256.c
+WKW120_PLAT_SOURCES = qa/wkw120plat_test.c kernel/wkw120vxd.c kernel/wklog.c kernel/wklogfile.c kernel/wkhang.c kernel/wkevlog.c kernel/wkw120cold.c rt/rtsha256.c
 
 # Record 0180, section 5: each VxD's Microsoft route served again fails its test.
 check: check-kmdf-route-alterations

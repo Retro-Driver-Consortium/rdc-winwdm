@@ -101,6 +101,7 @@ BOOL WkRefreshWave(const char *hostctl)
 /* The two system files as an earlier kit placed them: "old host", "old stream". */
 #define WK_RELEASED_RDCCNG "3:68B076BE5BA974795F927BF1AA53B0DC2991B90D8D535A9DBAF33BAD74A2D3A3"
 #define WK_RELEASED_WDMHOST "8:E697A66E7B046610C14543C2A9DCDE5347D4AAB8F197CAD25F8C1D76838855D4"
+#define WK_RELEASED_WDMHOST_17 "11:403758524945FADA314371E187D56667B6BE11421A931637F9012B6357659B79"
 #define WK_RELEASED_STREAM "10:3CCE5A79D6C4F26075EBD9213884F806D67CD051FEB0F917D8AAFA85EE8A67C5"
 #define WK_NOTICE_CAP 80 /* gui/kit.h */
 #define WK_RELEASED_SIZE 6UL /* a small image with its two level bytes */
@@ -174,6 +175,10 @@ LONG RegQueryValueExA(HKEY h,const char *name,DWORD *reserved,DWORD *type,BYTE *
 
 #endif
 extern int snprintf(char *out, size_t cap, const char *format, ...);
+/* What install.c asks of KERNEL32 besides the run time's declarations. */
+BOOL GetVolumeInformationA(const char *root,char *label,DWORD labelSize,DWORD *serial,
+                           DWORD *longest,DWORD *flags,char *system,DWORD size);
+int lstrcmpiA(const char *a,const char *b);
 #include "../gui/install.c"
 
 /* The one C library function this harness prints with; stdio.h is left out
@@ -182,6 +187,10 @@ extern int printf(const char *format, ...);
 extern int sprintf(char *out, const char *format, ...);
 
 #define KITDIR "C:\\WINDOWS\\WINWDM"
+static int flushedPrograms __attribute__((unused));
+/* The uninstaller's temporary copy: written to the disk, refused, started. */
+static int tempFlushed __attribute__((unused)), failTempFlush __attribute__((unused));
+static int tempLaunched __attribute__((unused));
 
 
 #ifdef _WIN32
@@ -198,7 +207,7 @@ extern int sprintf(char *out, const char *format, ...);
 typedef struct {
     char path[PATH_CAP];
     char prev[PATH_CAP];    /* the path before its last move, logged with its removal */
-    char data[1024];
+    char data[2048];
     size_t size;
 } FsFile;
 typedef struct {
@@ -248,6 +257,23 @@ static int soundHost, soundReadFails;                  /* the host's key, there 
 static DWORD soundParts;                               /* its WinMMAuto */
 #endif
 static DWORD hostExit;
+/* The driver host's commands of design record 0201: what was asked, in order,
+ * the kit's HostService mark and what host register answers. */
+static char hostSteps[200];
+#if !defined(WK_INSTALL_MAINT_TEST) && defined(WK_INSTALL_TEST_WIN32)
+static int hostctlVanishes;   /* HOSTCTL.EXE goes once Uninstall has looked for it */
+#endif
+#if !defined(WK_INSTALL_MAINT_TEST) && defined(WK_INSTALL_TEST_WIN32)
+/* The maintenance test has these beside its fake host. */
+static const char *hostServiceMark;
+static DWORD hostStart;
+static BOOL hostExists;
+#ifndef REG_DWORD
+#define REG_DWORD 4UL
+#endif
+#endif
+static int markAsked, registerExit, stepFails, stepAsked, hostDrivers, registerMade;
+#define TEST_HOST_DRIVERS ((HKEY)30)
 static int optionSaved, optionFail, optionDeleteFail;
 #ifdef _WIN32
 #define TEST_ARP_KEY "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"
@@ -300,6 +326,10 @@ static char wrongWriteName[PATH_CAP];   /* takes every byte and stores another f
 static char shortWriteName[PATH_CAP];   /* opened, then its write falls short */
 static char failMkdirName[PATH_CAP];
 static char failRemoveName[PATH_CAP];
+/* HOSTCTL.N16 is made once for the kit's own HOSTCTL.EXE, and twice for each
+ * file of the HOST folder: with faultAt only that time fails. */
+#define SHARED_STAGE KITDIR "\\HOSTCTL.N16"
+static int stageMade, faultAt;
 /* A file whose attributes cannot be read (access denied), as GetFileAttributes
  * answers for a file it may not query; access() then fails as well. */
 static char failAttrName[PATH_CAP];
@@ -321,6 +351,11 @@ static int samePath(const char *a,const char *b)
 {
     while (*a && foldChar((unsigned char)*a)==foldChar((unsigned char)*b)) { ++a; ++b; }
     return *a==*b;
+}
+
+static BOOL faulty(const char *name,const char *path)
+{
+    return name && name[0] && samePath(path,name) && (!faultAt || !samePath(path,SHARED_STAGE) || stageMade==faultAt);
 }
 
 static void logPath(char *dst,const char *src)
@@ -440,10 +475,15 @@ static void reset(void)
     waveTool[0]=0;
     logsRemovedBeforeArp=FALSE;
 #endif
+    stageMade=faultAt=0;
     failWriteName[0]=0; failMkdirName[0]=0; shortWriteName[0]=0; wrongWriteName[0]=0;
     failRemoveName[0]=0; tempCounter=0; lastError=ERROR_ACCESS_DENIED; failAttrName[0]=0;
     driverCalls=0; groupCalls=0; groupItemCount=0;
     hostAsked[0]=0; hostAsks=hostRemovedBefore=hostWaitFails=0; hostExit=0;
+    hostSteps[0]=0; markAsked=stepFails=stepAsked=hostDrivers=registerMade=0;
+    /* As over a system where the command makes nothing: the cases of the
+     * host set 0. */
+    registerExit=1;
     soundRemovals=soundAsked=failSound=0;
 #ifdef _WIN32
     soundHost=soundReadFails=0;
@@ -470,6 +510,10 @@ static void reset(void)
 #endif
     seedFile("C:\\KIT\\host\\WDMHOST.SYS");
     seedFile("C:\\KIT\\host\\STREAM.SYS");
+    seedFile("C:\\KIT\\host\\WDMWAVE.DLL");
+#if defined(_WIN32)
+    seedFile("C:\\KIT\\host\\HOSTCTL.EXE");     /* Setup runs it, whatever the HOST folder's switch says */
+#endif
 }
 
 /* The run time's streams, on the fake disk. */
@@ -488,7 +532,11 @@ FILE *fopen(const char *path,const char *mode)
     if (mode[0]=='r') {
         if (!findFile(path) || (failReadName && samePath(path,failReadName))) return 0;
     } else {
-        if (failWriteName[0] && samePath(path,failWriteName)) return 0;
+        if (samePath(path,SHARED_STAGE)) ++stageMade;
+        if (faulty(failWriteName,path)) return 0;
+#if defined(WK_DRIVER_SETUP) && defined(_WIN32)
+        if (!strncmp(path,KITDIR "\\HOST\\",strlen(KITDIR "\\HOST\\")) && !findDir(KITDIR "\\HOST")) return 0;
+#endif
         if (!createFile(path)) return 0;
     }
     s=newStream();
@@ -543,11 +591,15 @@ size_t fwrite(const void *data,size_t size,size_t count,FILE *s)
     if (!s || !s->writing || !size) return 0;
     file=findFile(s->path);
     if (!file) { s->bad=1; return 0; }
-    if (shortWriteName[0] && samePath(s->path,shortWriteName)) { s->bad=1; return 0; }
+    if (faulty(shortWriteName,s->path)) {
+        if (faultAt) { memcpy(file->data,data,4); file->size=4; }       /* part of it is on the disk */
+        s->bad=1;
+        return 0;
+    }
     want=size*count;
     if (file->size+want>sizeof(file->data)) { s->bad=1; return 0; }
     memcpy(file->data+file->size,data,want);
-    if (want && wrongWriteName[0] && samePath(s->path,wrongWriteName)) file->data[file->size]^=1;
+    if (want && faulty(wrongWriteName,s->path)) file->data[file->size]^=1;
     file->size+=want;
     return count;
 }
@@ -586,7 +638,7 @@ int access(const char *path,int mode)
 {
     (void)mode;
     if (failAttrName[0] && samePath(path,failAttrName)) return -1;
-    return findFile(path) ? 0 : -1;
+    return findFile(path) || findDir(path) ? 0 : -1;
 }
 
 int mkdir(const char *path)
@@ -728,6 +780,15 @@ LONG RegSetValueExA(HKEY h,const char *name,DWORD reserved,DWORD type,
         return ERROR_SUCCESS;
     }
 #endif
+#ifdef WK_INSTALL_MAINT_TEST
+    if (!strcmp(name,"HostService")) {
+        check((h==TEST_ARP_HANDLE || h==TEST_PENDING_LEVELS) && type==REG_SZ && size==2 && !strcmp((const char *)data,"1"),
+              "mark the kit's host as Explorer Setup does");
+        hostServiceMark="1";
+        hiveWritten();
+        return ERROR_SUCCESS;
+    }
+#endif
     check(h==TEST_ARP_HANDLE && arpHandleOpen,"write to the open uninstall key");
     if (!strcmp(name,"UninstallString") && !size) {
         /* Only a rollback restores a value of no bytes. */
@@ -825,6 +886,34 @@ BOOL CreateProcessA(char *app,char *command,void *pa,void *ta,BOOL inherit,
 {
     (void)app; (void)pa; (void)ta; (void)inherit; (void)flags;
     (void)env; (void)cwd; (void)start;
+#ifdef _WIN32
+    stepAsked=0;
+    if (strstr(command,"\" /cleanup")) {
+        tempLaunched=tempFlushed ? 1 : -1;
+        child->hProcess=child->hThread=NULL;
+        return TRUE;
+    }
+    if (strstr(command,"HOSTCTL.EXE\" host register /setup") || strstr(command,"HOSTCTL.EXE\" midi remove") ||
+        strstr(command,"HOSTCTL.EXE\" wave remove") || strstr(command,"HOSTCTL.EXE\" host unregister")) {
+        const char *what=strstr(command,"EXE\" ")+5;
+        if (!findFile(app)) return FALSE;
+        if (strlen(hostSteps)+strlen(what)+2<sizeof(hostSteps)) {
+            strcat(hostSteps,what);
+            strcat(hostSteps,";");
+        }
+        stepAsked=1;
+        if (strstr(what,"host register")) {
+            check(samePath(app,"C:\\KIT\\host\\HOSTCTL.EXE"),"the HOSTCTL beside Setup has WDMHOST.SYS beside it");
+            markAsked=hostServiceMark!=NULL;
+            /* A service that is there is answered 1, as HOSTCTL does. */
+            stepAsked=hostExists ? 3 : 2;
+            if (!registerExit || registerMade) hostExists=TRUE;
+        } else if (strstr(what,"unregister") && !stepFails) hostExists=FALSE;
+        hiveWritten();
+        child->hProcess=child->hThread=NULL;
+        return TRUE;
+    }
+#endif
     if ((!strstr(command,"HOSTCTL.EXE\" early ") && !strstr(command,"HOSTCTL.EXE\" winmm remove")) || !findFile(app) ||
         (failAttrName[0] && samePath(app,failAttrName))) return FALSE;
     if (strstr(command,"winmm")) {
@@ -872,7 +961,7 @@ BOOL ReleaseMutex(HANDLE h)
 BOOL GetExitCodeProcess(HANDLE h,DWORD *code)
 {
     (void)h;
-    *code=soundAsked ? (DWORD)failSound : hostExit;
+    *code=stepAsked ? (DWORD)(stepAsked==2 ? registerExit : stepAsked==3 ? 1 : stepFails) : soundAsked ? (DWORD)failSound : hostExit;
     return TRUE;
 }
 #endif
@@ -911,7 +1000,8 @@ HANDLE CreateFileA(const char *path,DWORD access,DWORD share,void *security,DWOR
         logPath(dir,path);
         dir[slash-path]=0;
         if (!findDir(dir) && !samePath(dir,"C:\\WINDOWS\\SYSTEM32\\DRIVERS")) return INVALID_HANDLE_VALUE;
-        if (failWriteName[0] && samePath(path,failWriteName)) return INVALID_HANDLE_VALUE;
+        if (samePath(path,SHARED_STAGE)) ++stageMade;
+        if (faulty(failWriteName,path)) return INVALID_HANDLE_VALUE;
         if (findFile(path) || !createFile(path)) return INVALID_HANDLE_VALUE;
     } else if (disposition==OPEN_EXISTING) {
         if (!findFile(path)) {
@@ -954,6 +1044,22 @@ static LONG setFileDisposition(HANDLE h,void *status,void *data,DWORD size,DWORD
 }
 
 #ifdef WK_INSTALL_MAINT_TEST
+static BOOL ntfsKit;
+
+BOOL GetVolumeInformationA(const char *root,char *label,DWORD labelSize,DWORD *serial,
+                           DWORD *longest,DWORD *flags,char *system,DWORD size)
+{
+    (void)label; (void)labelSize; (void)serial; (void)longest; (void)flags;
+    check(samePath(root,"C:\\") && size>4,"ask the file system of the kit volume");
+    strcpy(system,ntfsKit ? "NTFS" : "FAT");
+    return TRUE;
+}
+
+int lstrcmpiA(const char *a,const char *b)
+{
+    return lstrcmpi(a,b);
+}
+
 static BOOL diskSpace(const char *root,DWORD *sectors,DWORD *bytes,DWORD *available,DWORD *total)
 {
     check(samePath(root,"C:\\"),"check space on the kit volume");
@@ -969,6 +1075,13 @@ static BOOL diskSpace(const char *root,DWORD *sectors,DWORD *bytes,DWORD *availa
 static BOOL flushFile(HANDLE h)
 {
     int i=fakeHandle(h);
+    if (i>=0 && !strncmp(fakeHandles[i].path,"C:\\TEMP\\",8)) {
+        if (failTempFlush) return FALSE;
+        tempFlushed=1;
+    }
+    /* The kit's programs, as they reach the disk. */
+    if (i>=0 && samePath(fakeHandles[i].path,KITDIR "\\UNINST.EXE")) flushedPrograms|=1;
+    if (i>=0 && samePath(fakeHandles[i].path,KITDIR "\\HOSTCTL.EXE")) flushedPrograms|=2;
     if (i>=0 && samePath(fakeHandles[i].path,"\\\\.\\C:")) {
         if (hiveOwed==2) {
             BOOL ok=TRUE;
@@ -981,7 +1094,7 @@ static BOOL flushFile(HANDLE h)
     }
     if (i>=0 && samePath(fakeHandles[i].path,KITDIR "\\KIT.VER")) ++kitVersionFlushes;
 #ifdef WK_INSTALL_MAINT_TEST
-    return i>=0 && (!failFlush || !samePath(fakeHandles[i].path,failFlush));
+    return i>=0 && !faulty(failFlush,fakeHandles[i].path);
 #else
     return i>=0;
 #endif
@@ -1019,7 +1132,7 @@ BOOL WriteFile(HANDLE h,const void *data,DWORD size,DWORD *written,void *overlap
     (void)overlapped;
     *written=0;
     if (i<0 || !(file=findFile(fakeHandles[i].path))) return FALSE;
-    if (shortWriteName[0] && samePath(fakeHandles[i].path,shortWriteName)) {
+    if (faulty(shortWriteName,fakeHandles[i].path)) {
         /* One byte written at the handle's place, then the failure. */
         if (size>1 && fakeHandles[i].pos+1<=sizeof(file->data)) {
             file->data[fakeHandles[i].pos++]='x';
@@ -1055,18 +1168,19 @@ BOOL MoveFileExA(char *from,char *to,DWORD flags)
     FsFile *file;
     if (!from || !to) return FALSE;
 #ifdef WK_INSTALL_MAINT_TEST
-    if (flags & MOVEFILE_REPLACE_EXISTING) ++upgradeMoves;
+    if ((flags & MOVEFILE_REPLACE_EXISTING) && !strstr(from,".IDN")) ++upgradeMoves;
     if (retryMove && samePath(from,retryMove)) {
-        if (flags==(MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
+        if (flags & MOVEFILE_WRITE_THROUGH) {
             lastError=retryError;
             return FALSE;
         }
-        check(flags==MOVEFILE_REPLACE_EXISTING,"fallback only drops write-through");
+        check(flags==(findFile(to) || !samePath(from,SHARED_STAGE) || !strstr(to,"\\HOST\\") ? MOVEFILE_REPLACE_EXISTING : 0),
+              "fallback only drops write-through");
         ++retryMoves;
     }
     if (!hostStart && samePath(to,HOST_LIVE_FILE))
         check(hostService==hostSide || hostService==hostImage,"a host Windows starts through is replaced while the service names the copy");
-    if (failMove && samePath(from,failMove)) {
+    if (faulty(failMove,from)) {
         lastError=ERROR_ACCESS_DENIED;
         return FALSE;
     }
@@ -1095,7 +1209,14 @@ UINT WinExec(const char *command,UINT show)
 #ifdef WK_INSTALL_MAINT_TEST
 LONG RegDeleteValueA(HKEY h,const char *name)
 {
-    DWORD *record=setupRecord(h,name);
+    DWORD *record;
+    if (!strcmp(name,"HostService")) {
+        if (!hostServiceMark) return ERROR_FILE_NOT_FOUND;
+        hostServiceMark=NULL;
+        hiveWritten();
+        return ERROR_SUCCESS;
+    }
+    record=setupRecord(h,name);
     if (failLevelDelete && !strcmp(name,failLevelDelete)) return ERROR_ACCESS_DENIED;
     if (record) {
         if (!*record) return ERROR_FILE_NOT_FOUND;
@@ -1226,6 +1347,22 @@ LONG RegQueryValueExA(HKEY h,const char *name,DWORD *reserved,DWORD *type,BYTE *
     const char *value;
     DWORD len;
     (void)reserved;
+    if (h==TEST_SOUND_HOST && !strcmp(name,"Start")) {
+#ifndef WK_INSTALL_MAINT_TEST
+        if (hostctlVanishes) remove(KITDIR "\\HOSTCTL.EXE");
+#endif
+        memcpy(data,&hostStart,sizeof(hostStart));
+        *size=sizeof(hostStart);
+        *type=REG_DWORD;
+        return ERROR_SUCCESS;
+    }
+    if (h==TEST_ARP_HANDLE && !strcmp(name,"HostService")) {
+        if (!hostServiceMark) return ERROR_FILE_NOT_FOUND;
+        memcpy(data,"1",2);
+        *size=2;
+        *type=REG_SZ;
+        return ERROR_SUCCESS;
+    }
     if (h==TEST_SOUND_HOST) {
         if (soundReadFails) return ERROR_ACCESS_DENIED;
         if (strcmp(name,"WinMMAuto") || !soundParts) return ERROR_FILE_NOT_FOUND;
@@ -1255,6 +1392,11 @@ LONG RegDeleteValueA(HKEY h,const char *name)
 {
     char *value;
     check(h==TEST_ARP_HANDLE && arpHandleOpen,"delete a value of the open uninstall key");
+    if (!strcmp(name,"HostService")) {
+        if (!hostServiceMark) return ERROR_FILE_NOT_FOUND;
+        hostServiceMark=NULL;
+        return ERROR_SUCCESS;
+    }
     value=arpValue(name);
     if (!strcmp(name,"UninstallString") && arpRawSet[0]) { arpRawSet[0]=0; return ERROR_SUCCESS; }
     if (!strcmp(name,"DisplayName") && arpRawSet[1]) { arpRawSet[1]=0; return ERROR_SUCCESS; }
@@ -1369,6 +1511,10 @@ LONG RegOpenKeyExA(HKEY root,const char *key,DWORD reserved,DWORD access,HKEY *o
         *out=TEST_DIAG_CHILD_HANDLE;
         return ERROR_SUCCESS;
     }
+    if (hostExists && hostDrivers && samePath(key,"System\\CurrentControlSet\\Services\\WDMHOST\\Drivers")) {
+        *out=TEST_HOST_DRIVERS;
+        return ERROR_SUCCESS;
+    }
 #ifdef WK_INSTALL_MAINT_TEST
     if (samePath(key,"System\\CurrentControlSet\\Services\\WdmKit")) {
         if (serviceGone) return ERROR_FILE_NOT_FOUND;
@@ -1402,6 +1548,11 @@ LONG RegEnumKeyExA(HKEY h,DWORD index,char *name,DWORD *n,DWORD *res,DWORD *cls,
                    DWORD *sub,FILETIME *t)
 {
     (void)res; (void)cls; (void)sub; (void)t;
+    if (h==TEST_HOST_DRIVERS && !index) {
+        logPath(name,"usbkbd");
+        *n=6;
+        return ERROR_SUCCESS;
+    }
     if (h==TEST_DIAG_HANDLE && index==0 && diagChildExists) {
         logPath(name,"Child");
         *n=5;
@@ -1446,10 +1597,11 @@ LONG RegFlushKey(HKEY h)
         return ERROR_SUCCESS;
     }
 #ifdef WK_INSTALL_MAINT_TEST
+    if (h==TEST_ARP_HANDLE || h==TEST_PENDING_LEVELS) return ERROR_SUCCESS;     /* the HostService mark */
     check(h==TEST_HOST_LEVELS,"flush the host's key");
     return ++hostFlushes==failHostFlush ? ERROR_ACCESS_DENIED : ERROR_SUCCESS;
 #else
-    (void)h;
+    if (h==TEST_ARP_HANDLE) return ERROR_SUCCESS;    /* the HostService mark */
     check(0,"no host is named here");
     return ERROR_ACCESS_DENIED;
 #endif
@@ -1603,16 +1755,23 @@ static BOOL runInstall(void)
 
 
 #ifdef _WIN32
-#define EXPECTED_BASE_FILES 6
+#if defined(WK_DRIVER_SETUP) && defined(_WIN32)
+#define EXPECTED_BASE_FILES 15          /* with the four receipts of the HOST folder */
+#define HOST_FOLDER 1           /* the kit's HOST folder goes before the kit's */
+#else
+#define EXPECTED_BASE_FILES 7
+#define HOST_FOLDER 0
+#endif
 #else
 #define EXPECTED_BASE_FILES 3
+#define HOST_FOLDER 0
 #endif
 
 static int kitFilesExist(void)
 {
 #ifdef _WIN32
     if (!findFile(KITDIR "\\HOSTCTL.EXE") || !findFile(KITDIR "\\INFCONV.EXE") ||
-        !findFile(KITDIR "\\INFCONVC.EXE")) return 0;
+        !findFile(KITDIR "\\INFCONVC.EXE") || !findFile(KITDIR "\\WDMWAVE.DLL")) return 0;
 #endif
     return findFile(KITDIR "\\KIT.ID") && findFile(KITDIR "\\" KERNEL_NAME) &&
            findFile(KITDIR "\\INFO.EXE") && findFile(KITDIR "\\UNINST.EXE");
@@ -1647,19 +1806,35 @@ static void caseKitCopyFails(void)
     strcpy(failWriteName,KITDIR "\\" KERNEL_NAME);
     check(!runInstall(),"install reports failure");
     check(messageCount==1,"one message is shown");
-    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(goneCount==1+HOST_FOLDER && samePath(goneDirs[HOST_FOLDER].path,KITDIR),"only the kit folder is removed");
     check(removedCount==0,"no file is removed");
 #ifdef WK_INSTALL_TRACE
     checkTrace("step=copy open destination detail=" KITDIR "\\" KERNEL_NAME " status=5 ");
 #endif
 }
 
+#if defined(WK_DRIVER_SETUP) && defined(_WIN32)
+static void caseHostFolderFails(void)
+{
+    static const char *const names[]={"HOSTCTL.EXE","WDMHOST.SYS","WDMWAVE.DLL","STREAM.SYS"};
+    unsigned i;
+    reset();
+    strcpy(failMkdirName,KITDIR "\\HOST");
+    check(!runInstall() && !findDir(KITDIR),"no HOST folder: the kit is taken back");
+    for (i=0;i<4;++i) {
+        reset();
+        wsprintf(failWriteName,"%s\\HOST\\%s",KITDIR,names[i]);
+        check(!runInstall() && !findDir(KITDIR "\\HOST") && !findDir(KITDIR),"a file of it fails: the kit is taken back");
+    }
+}
+#endif
+
 static void caseMarkerFails(void)
 {
     reset();
     strcpy(failWriteName,KITDIR "\\KIT.ID");
     check(!runInstall(),"install reports failure");
-    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(goneCount==1+HOST_FOLDER && samePath(goneDirs[HOST_FOLDER].path,KITDIR),"only the kit folder is removed");
     check(removedCount==EXPECTED_BASE_FILES,"the kit files are removed");
     check(!findFile(KITDIR "\\INFO.EXE"),"INFO.EXE is gone");
 }
@@ -1669,7 +1844,7 @@ static void caseRegistrationFails(void)
     reset();
     failService=TRUE;
     check(!runInstall(),"install reports failure");
-    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(goneCount==1+HOST_FOLDER && samePath(goneDirs[HOST_FOLDER].path,KITDIR),"only the kit folder is removed");
     check(removedCount==EXPECTED_BASE_FILES+1,"the marker and kit files are removed");
     check(groupCalls==0,"no Program Manager group was made");
 }
@@ -1681,7 +1856,7 @@ static void caseGroupFails(void)
     check(!runInstall(),"install reports failure");
     check(groupCalls==2,"the group is made and then removed");
     check(driverCalls==2,"the driver is registered and then unregistered");
-    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(goneCount==1+HOST_FOLDER && samePath(goneDirs[HOST_FOLDER].path,KITDIR),"only the kit folder is removed");
     check(removedCount==EXPECTED_BASE_FILES+1,"the marker and kit files are removed");
 }
 
@@ -1696,6 +1871,47 @@ static void caseUninstallOlderKit(void)
     check(WkUninstall(0),"an older kit uninstalls");
     check(!findDir(KITDIR),"the older kit folder is removed");
 }
+
+#ifndef WK_INSTALL_MAINT_TEST
+/* UNINST.EXE is built without WK_SETUP, as this program is: the kit's own
+ * driver host goes with the kit (design record 0201). */
+static void caseUninstallerHost(void)
+{
+    reset();
+    check(runInstall(),"install succeeds");
+    hostServiceMark="1"; arpExists=1; soundHost=1; hostStart=3; hostExists=TRUE;
+    hostSteps[0]=0;
+    check(WkUninstall(0) && !strcmp(hostSteps,"midi remove;wave remove;host unregister;") && !hostServiceMark,
+          "the uninstaller removes the kit's host");
+    reset();
+    check(runInstall(),"install succeeds");
+    hostServiceMark="1"; arpExists=1; soundHost=1; hostStart=0;
+    hostSteps[0]=0; hostAsks=0;
+    check(!WkUninstall(0) && !hostSteps[0] && !hostAsks && kitFilesExist(),"not while Windows starts through it");
+    hostStart=3;
+    check(!removeFile(KITDIR "\\HOSTCTL.EXE") && !WkUninstall(0) && findFile(KITDIR "\\KIT.ID") && hostServiceMark,
+          "the kit's host is not left behind without HOSTCTL.EXE");
+    reset();
+    check(runInstall(),"install succeeds");
+    hostServiceMark="1"; arpExists=1; soundHost=1; hostStart=3; hostExists=TRUE;
+    hostSteps[0]=0; hostctlVanishes=1;
+    check(!WkUninstall(0) && findFile(KITDIR "\\KIT.ID") && hostServiceMark,"nor when it goes during Uninstall");
+    hostctlVanishes=0;
+    hostServiceMark=NULL;
+    check(WkUninstall(0) && !hostSteps[0],"another's host stays");
+    reset();
+    check(runInstall(),"install succeeds");
+    hostServiceMark="1"; arpExists=1; soundHost=1; hostStart=3; hostExists=TRUE; hostDrivers=1;
+    hostSteps[0]=0; messageCount=0;
+    check(WkUninstall(0) && !hostSteps[0] && !findFile(KITDIR "\\KIT.ID") && messageCount==1 &&
+          strstr(messages[0].path,"drivers are registered in it"),"a host with drivers stays, and Uninstall says so");
+    reset();
+    check(runInstall(),"install succeeds");
+    hostServiceMark="1"; arpExists=1; soundHost=1; hostStart=0; hostExists=TRUE; hostDrivers=1;
+    check(!WkUninstall(0) && kitFilesExist(),"a host with drivers that Windows starts through keeps the kit");
+    hostServiceMark=NULL; hostDrivers=0; hostStart=3;
+}
+#endif
 
 /* HOSTCTL early (design record 0190): asked at the end of an installation,
  * whose result it does not change, and before anything is removed. */
@@ -1718,6 +1934,18 @@ static void caseHostStart(void)
     reset();
     failGroup=TRUE;
     check(!WkInstall(0,0,-1,0,TRUE) && !hostAsks,"a failed Setup asks for nothing");
+#endif
+#ifdef _WIN32
+    reset();
+    flushedPrograms=0;
+    check(runInstall() && flushedPrograms==3,"the copied programs are written to the disk, not left in the cache");
+    check(!mkdir("C:\\TEMP"),"a temporary folder");
+    seedFile("C:\\KIT\\SETUP.EXE");
+    tempFlushed=tempLaunched=0;
+    check(!WkRemoveLauncher(NULL,"") && tempLaunched==1,"the temporary uninstaller is on the disk when it starts");
+    tempFlushed=tempLaunched=0; failTempFlush=1;
+    check(WkRemoveLauncher(NULL,"")==1 && !tempLaunched,"one that cannot be written there is not started");
+    failTempFlush=0;
 #endif
     for (i=0;i<5;++i) {
         int kept=i>1, removedAt;
@@ -1820,7 +2048,7 @@ static void caseConverter(void)
     check(!runInstall(),"a failed converter copy fails the install");
     check(!findFile(KITDIR "\\INFCONV.EXE") && !findFile(KITDIR "\\INFO.EXE"),
           "the files written before it are taken back");
-    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(goneCount==1+HOST_FOLDER && samePath(goneDirs[HOST_FOLDER].path,KITDIR),"only the kit folder is removed");
     check(findFile("C:\\KIT\\INFCONV.EXE")!=NULL,"the kit's own copy is kept");
 }
 #endif
@@ -2331,6 +2559,10 @@ static void maintenanceVersion(void)
 static const char *const stageNames[]={
     KITDIR "\\UNINST.N16", KITDIR "\\WINWDM.N16", KITDIR "\\INFO.N16",
     KITDIR "\\HOSTCTL.N16", KITDIR "\\INFCONV.N16", KITDIR "\\INFCONVC.N16",
+    KITDIR "\\WDMWAVE.N16",
+#if defined(WK_DRIVER_SETUP) && defined(_WIN32)
+    KITDIR "\\HOST\\HOSTCTL.N16", KITDIR "\\HOST\\WDMHOST.N16", KITDIR "\\HOST\\WDMWAVE.N16", KITDIR "\\HOST\\STREAM.N16",
+#endif
     KITDIR "\\KIT.N16"
 };
 
@@ -2357,6 +2589,9 @@ static BOOL runUpgrade(void)
 
 /* The earlier kit the upgrade tests start from. */
 static const char *previousStamp;
+#ifdef FIRST_HOST_FILE
+static const char oldFileId[]="8:2CFEE9E1BFB795D2924EA11B501A61405629B3FA090C8FDD293219FAE664322B";
+#endif
 
 static void seedUpgrade(void)
 {
@@ -2368,8 +2603,139 @@ static void seedUpgrade(void)
     for (i=0;i<KIT_FILE_COUNT;++i) {
         wsprintf(target,"%s\\%s",KITDIR,files[i]);
         seedBytes(target,"old file",8);
+#ifdef FIRST_HOST_FILE
+        if (i>=FIRST_HOST_FILE) {
+            strcpy(strrchr(target,'.'),".ID");
+            seedBytes(target,oldFileId,sizeof(oldFileId)-1);
+        }
+#endif
     }
 }
+
+#ifdef FIRST_HOST_FILE
+/* A name in the HOST folder does not say whose the file is. */
+static void hostFilesOfOthers(void)
+{
+    static const char *const names[]={KITDIR "\\HOST\\WDMWAVE.DLL",KITDIR "\\HOST\\WDMWAVE.N16",KITDIR "\\HOST\\WDMWAVE.ID"};
+    /* What a receipt cut short would hold does not make it one. */
+    static const struct { const char *name, *text; } sides[]={
+        {KITDIR "\\HOST\\WDMWAVE.IDN",""},{KITDIR "\\HOST\\WDMWAVE.IDN","8:2CFEE9"},{KITDIR "\\HOST\\WDMWAVE.N16","source"}
+    };
+    unsigned i, n;
+    int j;
+    char path[PATH_CAP];
+    for (i=0;i<3;++i) {
+        seedUpgrade();
+        seedBytes(names[i],"theirs",6);
+        if (!i) removeFile(names[2]);
+        check(!runUpgrade() && WkInstallExitCode()==2 && hasBytes(names[i],"theirs",6) && !upgradeMoves &&
+              hasBytes(KITDIR "\\INFO.EXE","old file",8),"an upgrade refuses before it changes anything");
+        reset();
+        check(WkInstall(0,0,-1,0,TRUE),"install");
+        seedBytes(names[i],"theirs",6);
+        check(WkUninstall(0) && hasBytes(names[i],"theirs",6) && messageCount==1 &&
+              strstr(messages[0].path,"that Setup did not put there"),"Uninstall leaves it and says so");
+        for (j=0;j<KIT_FILE_COUNT;++j) {
+            wsprintf(path,"%s\\%s",KITDIR,files[j]);
+            check(!findFile(path) || samePath(path,names[i]) || (i==2 && samePath(path,names[0])),"the kit's own files are gone");
+        }
+    }
+    for (i=0;i<3;++i) {
+        n=strlen(sides[i].text);
+        for (j=0;j<2;++j) {
+            /* With a receipt of Setup's beside it too (j), for the stage. */
+            seedUpgrade();
+            if (j) seedBytes(KITDIR "\\HOST\\WDMWAVE.IDN",oldFileId,sizeof(oldFileId)-1);
+            seedBytes(sides[i].name,sides[i].text,n);
+            check(!runUpgrade() && WkInstallExitCode()==2 && hasBytes(sides[i].name,sides[i].text,n) && !upgradeMoves &&
+                  hasBytes(KITDIR "\\INFO.EXE","old file",8),"an upgrade refuses a side name that has another's file");
+            check(WkUninstall(0) && hasBytes(sides[i].name,sides[i].text,n) && messageCount==1 &&
+                  strstr(messages[0].path,"that Setup did not put there"),"Uninstall leaves that too");
+        }
+    }
+    /* A receipt that cannot be read says nothing: Uninstall waits. */
+    reset();
+    check(WkInstall(0,0,-1,0,TRUE),"install");
+    failReadName=KITDIR "\\HOST\\WDMWAVE.ID";
+    check(!WkUninstall(0) && findFile(names[0]) && findFile(names[2]) && findFile(KITDIR "\\UNINST.EXE"),"Uninstall stops at it");
+    failReadName=NULL;
+    check(WkUninstall(0) && !findDir(KITDIR),"and goes on once it can be read");
+    /* The same of an upgrade that was cut: the receipt is not written over. */
+    seedUpgrade();
+    failMove=KITDIR "\\HOST\\WDMWAVE.IDN";
+    check(!runUpgrade(),"cut before the receipt");
+    failMove=NULL;
+    failReadName=KITDIR "\\HOST\\WDMWAVE.IDN";
+    check(!runUpgrade() && findFile(KITDIR "\\HOST\\WDMWAVE.IDN"),"a receipt that cannot be read stays");
+    failReadName=NULL;
+    check(runUpgrade() && WkUninstall(0) && !findDir(KITDIR),"and the next run goes on");
+    /* A cut between the new file and its receipt, then a failure of the next. */
+    seedUpgrade();
+    failMove=KITDIR "\\HOST\\WDMWAVE.IDN";
+    check(!runUpgrade() && hasBytes(names[0],"source file",11),"the file is new, its receipt not yet the first one");
+    failMove=NULL;
+    failMove=KITDIR "\\HOST\\STREAM.N16";
+    check(!runUpgrade(),"the next run fails later");
+    failMove=NULL;
+    check(WkUninstall(0) && !findDir(KITDIR),"each file is still known");
+    /* A kit before the HOST folder. */
+    seedUpgrade();
+    for (j=FIRST_HOST_FILE;j<KIT_FILE_COUNT;++j) {
+        wsprintf(path,"%s\\%s",KITDIR,files[j]);
+        removeFile(path);
+        strcpy(strrchr(path,'.'),".ID");
+        removeFile(path);
+    }
+    check(!rmdir(KITDIR "\\HOST") && runUpgrade() && WkUninstall(0) && !findDir(KITDIR),"an older kit gets the folder, and it goes again");
+}
+#endif
+
+static void checkUpgradeFiles(BOOL finished);
+static void checkUpgradeRemoval(void);
+#ifdef FIRST_HOST_FILE
+/* Each new file and each receipt of the HOST folder fails, and is also left
+ * cut short: only a whole one ever has a name there, and the next run and
+ * Uninstall go on. */
+static void hostStageFaults(void)
+{
+    static const char *const names[]={"HOSTCTL","WDMHOST","WDMWAVE","STREAM"};
+    char path[PATH_CAP], id[CNG_ID_CAP];
+    int fault, cut, after, n;
+    for (n=2;n<=9;++n)
+        for (fault=0;fault<5;++fault)
+            for (cut=0;cut<2;++cut)
+                for (after=0;after<2;++after) {
+                    int i;
+                    if (fault==4 && !(n&1)) continue;          /* a receipt is not read back */
+                    seedUpgrade();
+                    stageMade=0;
+                    faultAt=n;
+                    if (fault==0) strcpy(failWriteName,SHARED_STAGE);
+                    if (fault==1) strcpy(shortWriteName,SHARED_STAGE);
+                    if (fault==2) failFlush=SHARED_STAGE;
+                    if (fault==3) failMove=SHARED_STAGE;
+                    if (fault==4) strcpy(wrongWriteName,SHARED_STAGE);
+                    if (cut && fault!=3) strcpy(failRemoveName,SHARED_STAGE);
+                    check(!runUpgrade() && WkInstallExitCode()==2,"report the failure");
+                    checkUpgradeFiles(FALSE);
+                    for (i=0;i<4;++i) {
+                        wsprintf(path,KITDIR "\\HOST\\%s.IDN",names[i]);
+                        check(!findFile(path) || readCngId(path,id),"a receipt in the folder is whole");
+                        wsprintf(path,KITDIR "\\HOST\\%s.N16",names[i]);
+                        check(!findFile(path) || hasBytes(path,"source file",11),"so is a new file");
+                    }
+                    faultAt=0;
+                    failWriteName[0]=shortWriteName[0]=wrongWriteName[0]=failRemoveName[0]=0;
+                    failFlush=failMove=NULL;
+                    if (after) checkUpgradeRemoval();
+                    else {
+                        check(runUpgrade(),"the next run goes on");
+                        checkUpgradeFiles(TRUE);
+                        checkUpgradeRemoval();
+                    }
+                }
+}
+#endif
 
 static void checkUpgradeFiles(BOOL finished)
 {
@@ -2498,6 +2864,8 @@ static void upgradeFailures(void)
     for (i=0;i<sizeof(stageNames)/sizeof(*stageNames);++i) {
         for (fault=0;fault<5;++fault) {
             for (removeAfter=0;removeAfter<2;++removeAfter) {
+                /* Those of the HOST folder come there whole (hostStageFaults). */
+                if (fault!=3 && !strncmp(stageNames[i],KITDIR "\\HOST\\",strlen(KITDIR "\\HOST\\"))) continue;
                 seedUpgrade();
                 if (fault==0) logPath(failWriteName,stageNames[i]);
                 if (fault==1) logPath(shortWriteName,stageNames[i]);
@@ -2544,6 +2912,11 @@ static void upgradeFailures(void)
     checkUpgradeFiles(TRUE);
 }
 
+#ifdef FIRST_HOST_FILE
+#define HOST_STAGES 1
+#else
+#define HOST_STAGES 0
+#endif
 static void upgradeMoveRetry(void)
 {
     static const DWORD errors[]={ERROR_INVALID_PARAMETER,ERROR_NOT_SUPPORTED,ERROR_CALL_NOT_IMPLEMENTED};
@@ -2561,11 +2934,55 @@ static void upgradeMoveRetry(void)
         seedFile("\\\\.\\C:");
         retryMove=stageNames[i];
         retryError=ERROR_INVALID_PARAMETER;
-        failFlush=i&1 ? "\\\\.\\C:" : i==6 ? KITDIR "\\KIT.VER" : KITDIR "\\UNINST.EXE";
-        check(runUpgrade() && retryMoves==1,"finish without write-through");
+        failFlush=i&1 ? "\\\\.\\C:" : i==7 ? KITDIR "\\KIT.VER" : KITDIR "\\UNINST.EXE";
+        check(runUpgrade() && retryMoves==(HOST_STAGES && samePath(stageNames[i],SHARED_STAGE) ? 9 : 1),"finish without write-through");
         checkUpgradeFiles(TRUE);
     }
 }
+
+#if defined(WK_DRIVER_SETUP) && defined(_WIN32)
+/* The kits before Info installed drivers have no HOST folder. */
+static void upgradeWithoutHost(void)
+{
+    static const char *const names[]={"HOSTCTL.EXE","WDMHOST.SYS","WDMWAVE.DLL","STREAM.SYS"};
+    char path[PATH_CAP];
+    unsigned i;
+    seedUpgrade();
+    for (i=0;i<4;++i) {
+        wsprintf(path,"%s\\HOST\\%s",KITDIR,names[i]);
+        remove(path);
+        strcpy(strrchr(path,'.'),".ID");
+        remove(path);
+    }
+    rmdir(KITDIR "\\HOST");
+    check(!findDir(KITDIR "\\HOST"),"an earlier kit has no HOST folder");
+    check(runUpgrade() && findDir(KITDIR "\\HOST"),"the upgrade makes it");
+    checkUpgradeFiles(TRUE);
+    checkUpgradeRemoval();
+    check(!findDir(KITDIR "\\HOST"),"and Uninstall removes it");
+    seedUpgrade();
+    for (i=0;i<4;++i) {
+        wsprintf(path,"%s\\HOST\\%s",KITDIR,names[i]);
+        remove(path);
+        strcpy(strrchr(path,'.'),".ID");
+        remove(path);
+    }
+    rmdir(KITDIR "\\HOST");
+    failMove=stageNames[0];
+    check(!runUpgrade() && !findDir(KITDIR "\\HOST"),"no HOST folder while the old Uninstall is there");
+    failMove=NULL;
+    strcpy(failMkdirName,KITDIR "\\HOST");
+    check(!runUpgrade() && !findDir(KITDIR "\\HOST"),"an upgrade that cannot make it fails");
+    failMkdirName[0]=0;
+    check(runUpgrade(),"and goes on at the next run");
+    checkUpgradeFiles(TRUE);
+    strcpy(failRemoveName,KITDIR "\\HOST\\STREAM.SYS");
+    check(!WkUninstall(0) && findFile(KITDIR "\\UNINST.EXE") && findFile(KITDIR "\\KIT.ID"),
+          "a file of it in use leaves Uninstall for the retry");
+    failRemoveName[0]=0;
+    check(WkUninstall(0) && !findDir(KITDIR),"which removes the rest");
+}
+#endif
 
 static void upgradePreservesImages(void)
 {
@@ -2576,7 +2993,7 @@ static void upgradePreservesImages(void)
     seedBytes(host,"different host",14);
     seedFile(stageNames[1]);
     check(runUpgrade(),"upgrade with a recognized driver and a different host");
-    check(upgradeMoves==6 && !findFile(stageNames[1]),"keep the recognized driver and remove its stale stage");
+    check(upgradeMoves==KIT_FILE_COUNT && !findFile(stageNames[1]),"keep the recognized driver and remove its stale stage");
     check(savedWdm==0x105 && !levelChanges,"preserve the recorded ceiling");
     check(hasBytes(host,"different host",14),"preserve the existing host");
     checkTraceContains("upgrade left differing host");
@@ -2620,11 +3037,16 @@ static void upgradeSystemDrivers(void)
         check(runUpgrade() && hasBytes(files[i].path,"another's file",14),"keep another's driver");
         checkTraceContains("upgrade left differing host");
     }
+    /* A release that changed the host is known by its own identity. */
+    seedUpgrade();
+    seedBytes(files[0].path,"host of 1.7",11);
+    check(runUpgrade() && hasBytes(files[0].path,"source file",11),"replace the host of 1.7");
     /* A move that was cut lost the name: the staged copy, or for the host the
      * service that names it, says whose it is. */
     for (i=0;i<2;++i) {
         seedUpgrade();
-        seedBytes(files[i].stage,i ? "source file" : "part",i ? 11 : 4);
+        if (i) seedBytes(files[i].stage,"source file",11);
+        else seedBytes(files[i].stage,"host of 1.7",11);
         check(runUpgrade() && hasBytes(files[i].path,"source file",11) && !findFile(files[i].stage),
               "put back a lost system driver from its staged copy");
         checkUpgradeFiles(TRUE);
@@ -2654,7 +3076,7 @@ static void upgradeSystemDrivers(void)
     failReadName=NULL;
     check(runUpgrade() && hasBytes(files[1].path,"source file",11),"replace it once it can be read");
     seedUpgrade();
-    seedBytes(files[0].stage,"part",4);
+    seedBytes(files[0].stage,files[0].old,files[0].size);
     checkUpgradeRemoval();
     check(!findFile(files[0].stage),"a removal takes the staged system driver");
 }
@@ -2727,9 +3149,9 @@ static void upgradeBootHost(void)
     hostService=hostBoot;
     hostStart=0;
     seedBytes(HOST_LIVE_FILE,"old host",8);
-    seedBytes(HOST_SIDE_FILE,"older copy",10);
+    seedBytes(HOST_SIDE_FILE,"host of 1.7",11);
     failHostFlush=1;
-    check(!runUpgrade() && hasBytes(HOST_SIDE_FILE,"older copy",10) && hasBytes(HOST_LIVE_FILE,"old host",8),
+    check(!runUpgrade() && hasBytes(HOST_SIDE_FILE,"host of 1.7",11) && hasBytes(HOST_LIVE_FILE,"old host",8),
           "an older copy stays until the name is on the disk");
     failHostFlush=0;
     check(runUpgrade() && !findFile(HOST_SIDE_FILE),"the next run replaces the older copy");
@@ -2754,7 +3176,7 @@ static void upgradeBootHost(void)
     seedBytes(HOST_SIDE_FILE,"source file",11);
     seedBytes("C:\\WINDOWS\\SYSTEM32\\DRIVERS\\RDCWDMH.N16","source file",11);
     removeFile(HOST_LIVE_FILE);
-    spaceClusters=1;
+    spaceClusters=1+HOST_FOLDER;                /* and a receipt */
     check(runUpgrade() && hostService==hostBoot && hasBytes(HOST_LIVE_FILE,"source file",11),"go on without more room");
     spaceClusters=500;
     /* Uninstall right after the run that kept the copy; the service stays, or
@@ -2771,7 +3193,8 @@ static void upgradeBootHost(void)
         hostStart=3;
         hostSideKept=FALSE;             /* Uninstall is a program of its own */
         if (cut) hostExists=FALSE;
-        check(WkUninstall(0) && !findFile(HOST_SIDE_FILE),"Uninstall leaves no copy");
+        /* Without the HOST folder nothing tells Uninstall whose it is. */
+        check(WkUninstall(0) && (findFile(HOST_SIDE_FILE)==NULL)==HOST_STAGES,"Uninstall leaves no copy");
     }
     /* Start 0 by HOSTCTL's name: Windows did not start through it, so the file
      * is replaced alone and the name stays. A copy left from before goes. */
@@ -2782,10 +3205,156 @@ static void upgradeBootHost(void)
         hostService=hostImage;
         hostStart=cut;
         seedBytes(HOST_LIVE_FILE,"old host",8);
-        if (cut) seedBytes(HOST_SIDE_FILE,"older copy",10);
+        if (cut) seedBytes(HOST_SIDE_FILE,"host of 1.7",11);
         check(runUpgrade() && hostService==hostImage && hostNamings==cut && hasBytes(HOST_LIVE_FILE,"source file",11) &&
               !findFile(HOST_SIDE_FILE),"HOSTCTL's name is not taken for a boot driver's");
     }
+}
+
+/* The three names Setup takes in the system's DRIVERS folder do not say whose a
+ * file there is. Where Setup needs one that another program has, it refuses
+ * before it changes anything; where it does not, the file stays. */
+#define HOST_STAGE_FILE "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\RDCWDMH.N16"
+#define STREAM_LIVE_FILE "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\STREAM.SYS"
+#define STREAM_STAGE_FILE "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\RDCSTRM.N16"
+static void seedBootHost(void)
+{
+    seedUpgrade();
+    seedFile("\\\\.\\C:");
+    hostExists=TRUE;
+    hostService=hostBoot;
+    hostStart=0;
+    seedBytes(HOST_LIVE_FILE,"old host",8);
+}
+
+static void systemNamesOfOthers(void)
+{
+    static const struct { const char *name, *live, *old; unsigned size; } names[]={
+        {HOST_STAGE_FILE,HOST_LIVE_FILE,"old host",8},
+        {STREAM_STAGE_FILE,STREAM_LIVE_FILE,"old stream",10},
+        {HOST_SIDE_FILE,HOST_LIVE_FILE,"old host",8}
+    };
+    /* Another's, an empty one, and what a copy cut short would hold. */
+    static const char *const texts[]={"theirs","","source"};
+    static const struct { const char *text; unsigned size; } hosts[]={{"old host",8},{"host of 1.7",11},{"source file",11}};
+    unsigned i, j, n;
+    for (i=0;i<3;++i) {
+        for (j=0;j<3;++j) {
+            n=strlen(texts[j]);
+            seedBootHost();
+            seedBytes(names[i].live,names[i].old,names[i].size);
+            seedBytes(names[i].name,texts[j],n);
+            check(!runUpgrade() && WkInstallExitCode()==2 && !upgradeMoves && hasBytes(KITDIR "\\INFO.EXE","old file",8),
+                  "an upgrade refuses a name it needs before it changes anything");
+            check(hasBytes(names[i].name,texts[j],n) && hasBytes(names[i].live,names[i].old,names[i].size) &&
+                  hostService==hostBoot && !hostNamings,"and leaves the file, the driver and the service");
+            checkTraceContains("upgrade found another program's file");
+            removeFile(names[i].name);
+            check(runUpgrade() && hasBytes(names[i].live,"source file",11),"it goes on once the name is free");
+            /* The driver is this kit's already: the name is not needed. */
+            seedBootHost();
+            seedBytes(HOST_LIVE_FILE,"source file",11);
+            seedBytes(names[i].live,"source file",11);
+            seedBytes(names[i].name,texts[j],n);
+            check(runUpgrade() && hasBytes(names[i].name,texts[j],n),"an upgrade leaves a name it does not need");
+            check(runUpgrade() && hasBytes(names[i].name,texts[j],n),"so does the same version again");
+            hostStart=3;
+            hostSideKept=FALSE;
+            check(WkUninstall(0) && hasBytes(names[i].name,texts[j],n) && !findDir(KITDIR),"and Uninstall");
+        }
+        /* The kit's own goes, whichever release it is from. */
+        for (j=0;j<3;++j) {
+            if (i==1 && j==1) continue;                 /* no release changed STREAM.SYS */
+#ifndef FIRST_HOST_FILE
+            if (j==2) continue;                         /* nothing tells Uninstall */
+#endif
+            seedUpgrade();
+            hostExists=j==1;
+            hostService=hostExists ? hostImage : NULL;
+            check(runUpgrade(),"upgrade");
+            seedBytes(names[i].name,i==1 && !j ? "old stream" : hosts[j].text,i==1 && !j ? 10 : hosts[j].size);
+            seedFile(HOST_LIVE_FILE);
+            check(WkUninstall(0) && !findFile(names[i].name),"Uninstall removes one of the kit's");
+        }
+    }
+    /* The kit's own in use: Uninstall waits for it. */
+    seedUpgrade();
+    seedBytes(STREAM_STAGE_FILE,"old stream",10);
+    strcpy(failRemoveName,STREAM_STAGE_FILE);
+    check(!WkUninstall(0) && findFile(KITDIR "\\UNINST.EXE") && findFile(KITDIR "\\KIT.ID"),"Uninstall stops at one in use");
+    failRemoveName[0]=0;
+    check(WkUninstall(0) && !findFile(STREAM_STAGE_FILE) && !findDir(KITDIR),"and goes on after it");
+    /* A file that is not whole does not say that the driver was lost. */
+    for (i=0;i<2;++i) {
+        seedUpgrade();
+        seedBytes(names[i].name,"source",6);
+        check(runUpgrade() && hasBytes(names[i].name,"source",6) && !findFile(names[i].live),"put nothing back for another's file");
+    }
+}
+
+/* Each file Setup brings into the system's folder fails, and is also left cut
+ * short: only a whole one ever has a name there, and nothing is lost. */
+#ifdef FIRST_HOST_FILE
+#define SYSTEM_MADE 10          /* the first after HOSTCTL.EXE and the HOST folder's */
+#else
+#define SYSTEM_MADE 2
+#endif
+static void systemStageFaults(void)
+{
+    static const char *const names[]={HOST_STAGE_FILE,STREAM_STAGE_FILE,HOST_SIDE_FILE};
+    int fault, cut, n, i, lost;
+    /* The stage has its name and cannot be read again, flushed or moved: it is
+     * not written again there, and stays whole. */
+    for (n=0;n<2;++n)
+        for (fault=0;fault<3;++fault)
+            for (cut=0;cut<2;++cut) {                   /* there from an earlier run */
+                if (cut && !fault) continue;            /* then the space check stops */
+                seedUpgrade();
+                seedBytes(n ? STREAM_LIVE_FILE : HOST_LIVE_FILE,n ? "old stream" : "old host",n ? 10 : 8);
+                if (cut) seedBytes(names[n],"source file",11);
+                if (fault==0) failReadName=names[n];
+                if (fault==1) failFlush=names[n];
+                if (fault==2) failMove=names[n];
+                check(!runUpgrade() && WkInstallExitCode()==2 && hasBytes(names[n],"source file",11),"the whole stage stays");
+                failReadName=NULL;
+                failFlush=failMove=NULL;
+                check(runUpgrade() && !findFile(names[n]) &&
+                      hasBytes(n ? STREAM_LIVE_FILE : HOST_LIVE_FILE,"source file",11),"and the next run uses it");
+            }
+    for (n=0;n<3;++n)                                   /* the second copy, the host, STREAM.SYS */
+        for (fault=0;fault<5;++fault)
+            for (cut=0;cut<2;++cut)
+                for (lost=0;lost<2;++lost) {
+                    seedBootHost();
+                    seedBytes(STREAM_LIVE_FILE,"old stream",10);
+                    if (lost) {                         /* a cut move lost it: it goes back first */
+                        removeFile(STREAM_LIVE_FILE);
+                        seedBytes(STREAM_STAGE_FILE,"old stream",10);
+                    }
+                    stageMade=0;
+                    faultAt=SYSTEM_MADE+n;
+                    if (fault==0) strcpy(failWriteName,SHARED_STAGE);
+                    if (fault==1) strcpy(shortWriteName,SHARED_STAGE);
+                    if (fault==2) failFlush=SHARED_STAGE;
+                    if (fault==3) failMove=SHARED_STAGE;
+                    if (fault==4) strcpy(wrongWriteName,SHARED_STAGE);
+                    if (cut && fault!=3) strcpy(failRemoveName,SHARED_STAGE);
+                    check(!runUpgrade() && WkInstallExitCode()==2 && installedKit()==WK_KIT_UPGRADE,"report the failure");
+                    for (i=0;i<3;++i)
+                        check(!findFile(names[i]) || hasBytes(names[i],"source file",11) ||
+                              (lost && n<2 && i==1 && hasBytes(names[i],"old stream",10)),"a file in the system's folder is whole");
+                    check(hasBytes(hostService==hostSide ? HOST_SIDE_FILE : HOST_LIVE_FILE,
+                                   n ? "source file" : "old host",n ? 11 : 8),"the service names a whole file");
+                    check(hasBytes(STREAM_LIVE_FILE,"old stream",10) || (lost && n<2 && hasBytes(STREAM_STAGE_FILE,"old stream",10)),
+                          "STREAM.SYS is on the disk under one of its names");
+                    faultAt=0;
+                    failWriteName[0]=shortWriteName[0]=wrongWriteName[0]=failRemoveName[0]=0;
+                    failFlush=failMove=NULL;
+                    check(runUpgrade() && hasBytes(HOST_LIVE_FILE,"source file",11) && hasBytes(STREAM_LIVE_FILE,"source file",11) &&
+                          hostService==hostBoot,"the next run goes on");
+                    check(runUpgrade() && !findFile(names[0]) && !findFile(names[1]) && !findFile(names[2]),"nothing is left");
+                    checkUpgradeFiles(TRUE);
+                }
 }
 
 /* What a released image, another Setup's cut upgrade, a run after the last
@@ -2837,6 +3406,87 @@ static void upgradeStates(void)
         check(runUpgrade(),"repair an altered file");
         checkUpgradeFiles(TRUE);
     }
+}
+
+/* WDMWAVE.DLL is kept beside HOSTCTL.EXE, which takes it from its own
+ * folder; the system's copy is HOSTCTL's to place (wave install). */
+static void waveBesideHostctl(void)
+{
+    const char *mine=KITDIR "\\WDMWAVE.DLL", *system="C:\\WINDOWS\\SYSTEM32\\WDMWAVE.DLL";
+    reset();
+    seedBytes(system,"another's wave",14);
+    check(WkInstall(0,0,0,0x110,TRUE) && hasBytes(mine,"source file",11),"place it beside HOSTCTL.EXE");
+    seedUpgrade();
+    remove(mine);                       /* no earlier kit placed one there */
+    seedBytes(system,"another's wave",14);
+    check(runUpgrade() && hasBytes(mine,"source file",11),"an upgrade places it");
+    check(hasBytes(system,"another's wave",14),"the system's copy is not Setup's");
+    check(WkUninstall(0) && !findFile(mine) && !findDir(KITDIR),"Uninstall takes it");
+    check(hasBytes(system,"another's wave",14),"and leaves the system's");
+}
+
+/* NT 3.1 to 4.0: every run that ends with an installed kit has the driver
+ * host, and only a host the kit made goes with it (design record 0201). */
+static void driverHost(void)
+{
+    static const char both[]="midi remove;wave remove;host unregister;";
+    /* A first installation makes it, marked before it is made. */
+    reset();
+    registerExit=0;
+    check(WkInstall(0,0,0,0x110,TRUE) && !strcmp(hostSteps,"host register /setup;") && markAsked && hostServiceMark,
+          "install the driver host");
+    check(!strcmp(hostAsked,"\"" KITDIR "\\HOSTCTL.EXE\" early auto"),"and set its start after it");
+    hostSteps[0]=0;
+    check(WkUninstall(0) && !strcmp(hostSteps,both) && !hostServiceMark,"a host of the kit's goes with it");
+    /* One that was there stays, unmarked, at install and at uninstall. */
+    reset();
+    hostExists=TRUE;
+    check(WkInstall(0,0,0,0x110,TRUE) && !hostServiceMark,"leave another's host its own");
+    hostSteps[0]=0;
+    check(WkUninstall(0) && !hostSteps[0],"and leave it at uninstall");
+    /* The command fails and makes nothing: said, the kit kept, the mark gone. */
+    reset();
+    registerExit=2;
+    messageCount=0;
+    check(!WkInstall(0,0,0,0x110,FALSE) && WkInstallExitCode()==1 && !hostServiceMark && kitFilesExist() &&
+          messageCount && strstr(messages[messageCount-1].path,"could not install the driver host"),
+          "a host that cannot be made fails Setup");
+    registerExit=0;
+    hostSteps[0]=0;
+    check(WkInstall(0,0,-1,0,TRUE) && hostServiceMark && !strcmp(hostSteps,"host register /setup;"),"and the next run makes it");
+    /* It fails after it made the service: the service is the kit's. */
+    reset();
+    registerExit=2; registerMade=1;
+    check(!WkInstall(0,0,0,0x110,TRUE) && hostServiceMark,"a failure after the service keeps the mark");
+    check(WkInstall(0,0,-1,0,TRUE) && hostServiceMark,"and so does the next run");
+    /* A cut left the mark and no service. */
+    reset();
+    registerExit=0;
+    hostServiceMark="1";
+    check(WkInstall(0,0,0,0x110,TRUE) && hostServiceMark && hostExists,"a cut before the service is finished");
+    /* Another program's drivers in it: it stays, with them. */
+    hostSteps[0]=0;
+    hostDrivers=1;
+    check(WkUninstall(0) && !hostSteps[0],"a host with drivers is left");
+    /* Windows starts from USB through it: nothing is removed. */
+    reset();
+    registerExit=0;
+    check(WkInstall(0,0,0,0x110,FALSE),"install again");
+    check(hostServiceMark && hostExists,"the host is the kit's here");
+    hostStart=0;
+    hostSteps[0]=0; hostAsks=0; messageCount=0;
+    check(!WkUninstall(0) && !hostSteps[0] && !hostAsks && kitFilesExist() && messageCount &&
+          strstr(messages[messageCount-1].path,"USB disk"),"refused under USB boot before anything");
+    hostStart=3;
+    stepFails=1;
+    check(!WkUninstall(0) && findFile(KITDIR "\\KIT.ID") && hostServiceMark,"a removal that fails keeps the kit");
+    stepFails=0;
+    check(WkUninstall(0) && !hostServiceMark,"and the next one finishes it");
+    /* An upgrade from an earlier kit without a host makes it. */
+    seedUpgrade();
+    registerExit=0;
+    hostExists=FALSE; hostServiceMark=NULL; hostSteps[0]=0;
+    check(runUpgrade() && hostServiceMark && !strcmp(hostSteps,"host register /setup;"),"an upgrade installs the host");
 }
 
 /* The first page's text: none on a first installation, the installed version
@@ -3118,7 +3768,7 @@ static void maintenanceNt3KmdfAfterFlush(void)
     kmdfCalls=volumeFlushes=kitVersionFlushes=0;
     hiveSteps=hiveSettled=0;
     check(WkInstall(0,0,2,0x600,TRUE),"install with the KMDF framework");
-    check(hiveSteps==4 && hiveSettled==4,"the service, the audio settings, the framework and the early start each reach the disk");
+    check(hiveSteps==7 && hiveSettled==7,"the service, the audio settings, the framework, the driver host and its mark, and the early start each reach the disk");
     check(kmdfCalls==1 && kmdfVolumeFlushesBefore==1 && kmdfKitVersionFlushesBefore>=1,
           "the KMDF step follows the KIT.VER and volume flushes");
     check(kmdfHostAsksBefore==0 && hostAsks==1,"the driver host's start is set after it");
@@ -3195,18 +3845,29 @@ int main(void)
             if (!strcmp(previousStamp,kitStamp)) continue;
             printf("from kit %.3s\n",previousStamp);
             runCase("upgrade preserves whole files on failure",upgradeFailures);
+#ifdef FIRST_HOST_FILE
+            runCase("other programs' files in the HOST folder",hostFilesOfOthers);
+            runCase("a file of the HOST folder fails or is cut",hostStageFaults);
+#endif
             runCase("upgrade retries the replacing move",upgradeMoveRetry);
             runCase("upgrade accepts interrupted version writes",upgradeVersionCuts);
             runCase("upgrade finishes from a cut version stage",upgradeStageCuts);
             runCase("upgrade marks the KMDF framework before the version",upgradeMarksKmdf);
             runCase("upgrade retains the sole recovery marker",upgradeVersionMoveFailure);
             runCase("upgrade preserves driver and host images",upgradePreservesImages);
+#if defined(WK_DRIVER_SETUP) && defined(_WIN32)
+            runCase("upgrade from a kit with no HOST folder",upgradeWithoutHost);
+#endif
             runCase("upgrade replaces the kit's system drivers",upgradeSystemDrivers);
             runCase("upgrade goes on from every earlier state",upgradeStates);
             runCase("the first page names the installed kit",firstPageNotice);
+            runCase("WDMWAVE.DLL beside HOSTCTL.EXE",waveBesideHostctl);
+            runCase("the driver host is installed and removed",driverHost);
             runCase("upgrade checks service, queue and programs",upgradePreflight);
             runCase("a first installation cut before its registration",firstCut);
             runCase("a host with Start 0 keeps a whole file at every cut",upgradeBootHost);
+            runCase("other programs' files under Setup's names in DRIVERS",systemNamesOfOthers);
+            runCase("a file for the system's folder fails or is cut",systemStageFaults);
         }
     }
     runCase("NT 4.0 Explorer kit refusal",upgradeDesktopRefusal);
@@ -3224,6 +3885,9 @@ int main(void)
     runCase("Add/Remove Programs install rollback",caseArpRollback);
     runCase("uninstall with Diagnostics and logs",caseDiagnosticsUninstall);
     runCase("uninstall older kit without collector",caseUninstallOlderKit);
+#ifndef WK_INSTALL_MAINT_TEST
+    runCase("the uninstaller and the driver host",caseUninstallerHost);
+#endif
     runCase("driver host early start",caseHostStart);
     runCase("RDC INF Converter placed, named and removed",caseConverter);
     runCase("NT 3.x Uninstall removes the KMDF framework first",caseKmdfUninstallFirst);
@@ -3234,6 +3898,9 @@ int main(void)
 #endif
 #endif
     runCase("kit copy fails",caseKitCopyFails);
+#if defined(WK_DRIVER_SETUP) && defined(_WIN32)
+    runCase("HOST folder fails",caseHostFolderFails);
+#endif
     runCase("marker fails",caseMarkerFails);
     runCase("registration fails",caseRegistrationFails);
     runCase("group fails",caseGroupFails);

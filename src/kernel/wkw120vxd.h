@@ -258,6 +258,8 @@ int WK_CDECL WkW120KmdfPrepareOwn(const WKW120_KMDF_LOADER *loader, const char *
 void WK_CDECL WkW120KmdfPublish(unsigned long supplement, unsigned long level,
     const WKW120_NAME *names, unsigned short count);
 void WK_CDECL WkW120KmdfExit(void);
+/* Record 0198: NULL with the log that survives a hang off. */
+extern void (WK_CDECL *WkW120KmdfPoint)(const char *line);
 
 /* Removes the separate table that holds only the four reserved-mapping
  * names of a supplement module that no longer qualifies (canSupply answers

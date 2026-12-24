@@ -46,6 +46,15 @@ unsigned long WkLogGetTrace(void);
 void WkLogWrite(const char *text);
 unsigned long WkLogRead(unsigned long offset, void *out, unsigned long max,
                        unsigned long *total);
+/* The count of bytes ever logged in this start, modulo 2^32: a clear does not
+ * turn it back (record 0198, section 3). */
+unsigned long WkLogPosition(void);
+/* The text from *position to end, at most max bytes, *position moved past
+ * what was copied. Text no longer in the ring, overwritten or cleared, is
+ * passed over: its count goes to *lost and nothing is copied by that call.
+ * Returns 0 with *lost 0 at end. */
+unsigned long WkLogReadAt(unsigned long *position, unsigned long end, void *out,
+                          unsigned long max, unsigned long *lost);
 void WkLogClear(void);
 void WkLogInfo(WK_LOG_INFO_REPLY *reply);
 /* The directory includes a trailing backslash. */

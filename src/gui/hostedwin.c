@@ -10,6 +10,9 @@
 #include <string.h>
 #include "hosted.h"
 #include "hostedwin.h"
+#ifdef WK_DRIVER_SETUP
+#include "drvwin.h"
+#endif
 
 #ifndef HKEY_DYN_DATA
 #define HKEY_DYN_DATA ((HKEY)0x80000006UL)
@@ -132,7 +135,22 @@ static void show(HWND w)
     SetWindowTextA(edit, text);
     api.killTimer(w, LIST_TIMER);
     reading = FALSE;
+#ifdef WK_DRIVER_SETUP
+    WkDriversList();
+#endif
 }
+
+#ifdef WK_DRIVER_SETUP
+BOOL WkHostedReading(void)
+{
+    return reading;
+}
+
+const WkHosted *WkHostedList(void)
+{
+    return &list;
+}
+#endif
 
 void WkHostedRefresh(HWND w)
 {

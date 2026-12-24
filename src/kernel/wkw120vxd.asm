@@ -25,6 +25,7 @@ extern _WkW120KmdfExit
 extern _WkW120SehInstall, _WkW120SehEnter, _WkW120SehLeave
 extern _WkW120SehSelect, _WkW120SehOriginal, _WkW120SehTargets
 extern _WkW120SehInstallHandler
+extern _WkW120HangMessage
 extern _WkW120LogInit, _WkW120VxdSystemExit, _WkW120LogSaveEvent, _WkW120VxdControl, _WkLogWrite@4
 
 ; The VxD_Desc_Block (Windows 98 DDK VMM.H) uses the build's name and
@@ -97,20 +98,38 @@ control:
     pushfd
     pushad
     cld
+    push dword [esp+28]           ; the message, a point of record 0198
+    call _WkW120HangMessage
+    add esp, 4
     call _WkW120VxdInitComplete
     popad
     popfd
     jmp .done
 .kernel32_message:
+    cmp eax, 4                    ; Sys_VM_Terminate (VMM.INC)
+    je .hang_point
+    cmp eax, 32h                  ; Kernel32_Shutdown
+    je .hang_point
     cmp eax, 31h                  ; Kernel32_Initialized
     jne .done
     pushad
     cld
+    push eax
+    call _WkW120HangMessage
+    add esp, 4
     call _WkW120VxdKernel32
     popad
 .done:
     clc
     ret
+.hang_point:
+    pushad
+    cld
+    push eax
+    call _WkW120HangMessage
+    add esp, 4
+    popad
+    jmp .done
 .thread_control:
     pushad
     cld
@@ -146,6 +165,9 @@ control:
     call _WkW120KmdfExit
 .save_exit_log:
     call _WkW120VxdSystemExit
+    push dword [esp+28]           ; System_Exit or Device_Reboot_Notify
+    call _WkW120HangMessage
+    add esp, 4
     popad
     jmp .done
 .ioctl:
@@ -711,6 +733,15 @@ completed_hook:
     pop ecx
     popfd
     jmp completed_chain           ; the caller's frame, as the service expects
+
+; The VMM's reentry count, 0 when it is not reentered (record 0198, section
+; 4): Get_VMM_Reenter_Count, asynchronous, ECX the count (VMM.INC).
+global _WkW120VmmReenterCount
+_WkW120VmmReenterCount:
+    int 20h
+    dd 00010006h                  ; Get_VMM_Reenter_Count
+    mov eax, ecx
+    ret
 
 ; WkW120Ring0FileIo(function, ebx, ecx, edx, esi, unsigned long *result):
 ; IFSMgr_Ring0_FileIO (Windows 98 DDK IFS.H and IFSMGR.INC: device 0040h,

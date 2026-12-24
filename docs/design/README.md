@@ -187,3 +187,10 @@ A record carries no date, copies no code of another project, names no review too
 | [0191](0191-exact-thread-waits-98-evidence.md) | What exact system-thread waits on Windows 98 First Edition, Second Edition and Me still need | proposed | 1.16 |
 | [0192](0192-wdm-600-names-in-use-nt.md) | WDM 6.00 names that drivers use, exact on NT 3.1 to 4.0 | agreed under the maintainers' blanket decision, an independent review agreeing | 1.10 |
 | [0194](0194-last-four-wdm-names-in-use-nt.md) | The last four WDM names in use, exact on NT 3.1 to 4.0 | agreed under the maintainers' blanket decision, an independent review agreeing | 1.10 |
+| [0197](0197-install-and-uninstall-drivers.md) | Install and uninstall drivers from RDC WinWDM Info and RDC INF Converter | accepted, its texts drafts | 7.11, 7.24 |
+| [0199](0199-silence-past-outstanding-data.md) | Hosted PortCls cyclic buffers: the underrun silence gives way to data that comes in time | agreed under the maintainers' blanket decision, an independent review agreeing | - |
+| [0200](0200-driver-mutexes-on-nt-31.md) | A hosted driver's kernel mutexes on NT 3.1 | agreed under the maintainers' blanket decision, an independent review agreeing | 1.25 |
+| [0201](0201-nt3-setup-registers-the-driver-host.md) | The Program Manager wizard installs the driver host | agreed | 1.8 |
+| [0202](0202-one-command-removes-a-hosted-sound-driver.md) | NT 3.1 to 4.0: one HOSTCTL command that removes a hosted sound driver | proposed | - |
+| [0203](0203-the-host-started-by-a-program-of-its-own.md) | NT 3.1 to 4.0: the demand-start driver host started by a program of its own | agreed under the maintainers' blanket decision, an independent review agreeing | - |
+| [0204](0204-kernel-stack-for-registry-writes.md) | Kernel stack for the host's registry writes | agreed under the maintainers' blanket decision, an independent review agreeing | - |

@@ -70,6 +70,7 @@ typedef struct { KEVENT Signal; LONG References; } NATIVE;
 
 static NATIVE process1, process2, thread1, rootObject, nativeEvent;
 static PVOID waitingMutex;
+static int mutexHeld;
 static NATIVE *process = &process1;
 static NATIVE *thread = &thread1;
 static POBJECT_TYPE processObjectType = (PVOID)5;
@@ -162,11 +163,7 @@ NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MOD
     PRKEVENT e = object;
     ++kernelWaitCalls;
     assert(reason == Executive && waitMode == KernelMode && !alertable);
-    if (!timeout) {
-        assert(object == waitingMutex && irql == PASSIVE_LEVEL);
-        return STATUS_SUCCESS;
-    }
-    assert(!timeout->QuadPart && !timerLock);
+    assert(timeout && !timeout->QuadPart && !timerLock);
     if (!KeReadStateEvent(e)) return STATUS_TIMEOUT;
     if (e->Header.Type == SynchronizationEvent) KeResetEvent(e);
     return STATUS_SUCCESS;
@@ -192,12 +189,10 @@ NTSTATUS KeWaitForMultipleObjects(ULONG count, PVOID *objects, WAIT_TYPE type, K
     return STATUS_TIMEOUT;
 }
 
-VOID NTAPI KeInitializeMutex(PRKMUTEX mutex, ULONG level) { assert(!level); waitingMutex = mutex; }
-LONG NTAPI KeReleaseMutex(PRKMUTEX mutex, BOOLEAN wait)
-{
-    assert(mutex == waitingMutex && !wait && irql == PASSIVE_LEVEL);
-    return 0;
-}
+/* The host's own mutex, never the kernel's: NT 3.1 stops at a level 0 one. */
+VOID WhMutexInitialize(PRKMUTEX mutex) { waitingMutex = mutex; }
+VOID WhMutexAcquire(PRKMUTEX mutex) { ++mutexHeld; assert(mutex == waitingMutex && mutexHeld == 1 && irql == PASSIVE_LEVEL); }
+VOID WhMutexRelease(PRKMUTEX mutex) { --mutexHeld; assert(mutex == waitingMutex && !mutexHeld && irql == PASSIVE_LEVEL); }
 
 static VOID KeInitializeDpc(PKDPC dpc, DEFERRED routine, PVOID context)
 {

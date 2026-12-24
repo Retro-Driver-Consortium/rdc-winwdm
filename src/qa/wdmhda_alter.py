@@ -350,7 +350,7 @@ def privacy(root, objects):
     (root / "vxd_obj.c").write_text(objects, encoding="ascii")
     binary = root / "wklog_privacy_test"
     build = subprocess.run(cc + ["-DWK_HOST_TEST", "-I" + str(SRC / "kernel"), "-I" + str(SRC / "include"),
-                                 "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-DWK_VMM_LOG_HOST_TEST",
+                                 "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-DWK_VMM_LOG_HOST_TEST", "-DWK_VMM_HANG_HOST_TEST",
                                  "-DWK_QA_LOG_PORT", "-I" + str(SRC / "qa/vmm_pnplife_host")] +
                            [str(SRC / f) for f in PRIVACY] + [str(root / "vxd_obj.c"), "-o", str(binary)],
                            text=True, capture_output=True, cwd=str(SRC))

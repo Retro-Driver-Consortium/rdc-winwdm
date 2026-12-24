@@ -21,6 +21,9 @@ SINKS = {
     "WkW120Debug", "_WkW120Debug", "WkW120DebugPair", "WkW120DebugPath",
     "wkDebugPathPair", "pnpRing", "plogPair", "plogTrace", "wkLog",
     "WkAvsTraceValue", "WkAvsTraceParts", "wkEventText",
+    # The log that survives a hang (record 0198): its lines go to the ring.
+    "WkHangPoint", "WkHangPointOn", "WkHangCallBegin", "WkHangCallEnd",
+    "WkHangCallBeginOn", "WkHangCallEndOn", "wkKmdfPoint", "LogLine", "hangLine", "wkHangLine",
 }
 TOKEN = re.compile(
     r'/\*.*?\*/|//[^\n]*|"(?:[^"\\]|\\.)*"|'
