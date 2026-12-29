@@ -1,0 +1,34 @@
+Module,Name,Images,Products,Imported by
+usbd.sys,_USBD_ParseConfigurationDescriptorEx@28,11,6,05ea22e9 12b09e67 26af8c3a 2f8e8f74 31778ef7 34fb8339 603e513a 81455ad6 b7c04256 c40c1f34 d042a487
+usbd.sys,_USBD_CreateConfigurationRequestEx@8,10,5,05ea22e9 12b09e67 26af8c3a 2f8e8f74 31778ef7 603e513a 81455ad6 b7c04256 b92a6a15 d042a487
+usbd.sys,USBD_CreateConfigurationRequestEx,10,4,0eb3903a 2b3114d3 2da40f20 448cde53 5cacbfe2 648d93bc 65bfacb4 8070a798 9616ec30 aaab4ed7
+usbd.sys,USBD_ParseConfigurationDescriptorEx,10,4,0eb3903a 2b3114d3 2da40f20 448cde53 5cacbfe2 648d93bc 65bfacb4 8070a798 9616ec30 aaab4ed7
+ntoskrnl.exe,_allmul,6,4,1b84f909 26af8c3a 2da40f20 2f8e8f74 65ac17a8 b7c04256
+ntoskrnl.exe,IoGetConfigurationInformation,4,3,1b84f909 26af8c3a 2f8e8f74 65ac17a8
+wmilib.sys,WmiSystemControl,4,3,1b84f909 26af8c3a 2f8e8f74 65ac17a8
+ntoskrnl.exe,_except_handler3,3,3,2da40f20 65ac17a8 b92a6a15
+hidclass.sys,HidRegisterMinidriver,9,2,0eb3903a 2b3114d3 448cde53 5cacbfe2 603e513a 65bfacb4 8070a798 9616ec30 aaab4ed7
+usbd.sys,USBD_GetUSBDIVersion,4,2,31778ef7 34fb8339 648d93bc c40c1f34
+wmilib.sys,WmiCompleteRequest,3,2,1b84f909 26af8c3a 2f8e8f74
+hal.dll,KeRaiseIrqlToDpcLevel,2,2,1b84f909 65ac17a8
+ntoskrnl.exe,ExFreePoolWithTag,2,2,1b84f909 2da40f20
+ntoskrnl.exe,MmLockPagableSectionByHandle,2,2,1b84f909 65ac17a8
+ntoskrnl.exe,InterlockedExchangeAdd,2,1,26af8c3a 2f8e8f74
+usbd.sys,USBD_CreateConfigurationRequest,2,1,34fb8339 c40c1f34
+ntoskrnl.exe,PsGetVersion,1,1,648d93bc
+portcls.sys,PcAddAdapterDevice,1,1,9b1dc970
+portcls.sys,PcDispatchIrp,1,1,9b1dc970
+portcls.sys,PcInitializeAdapterDriver,1,1,9b1dc970
+portcls.sys,PcNewPort,1,1,9b1dc970
+portcls.sys,PcNewServiceGroup,1,1,9b1dc970
+portcls.sys,PcRegisterPhysicalConnection,1,1,9b1dc970
+portcls.sys,PcRegisterSubdevice,1,1,9b1dc970
+smclib.sys,SmartcardDeviceControl,1,1,2da40f20
+smclib.sys,SmartcardExit,1,1,2da40f20
+smclib.sys,SmartcardInitialize,1,1,2da40f20
+smclib.sys,SmartcardT0Reply,1,1,2da40f20
+smclib.sys,SmartcardT0Request,1,1,2da40f20
+smclib.sys,SmartcardT1Reply,1,1,2da40f20
+smclib.sys,SmartcardT1Request,1,1,2da40f20
+smclib.sys,SmartcardUpdateCardCapabilities,1,1,2da40f20
+usbd.sys,USBD_ParseDescriptors,1,1,2da40f20

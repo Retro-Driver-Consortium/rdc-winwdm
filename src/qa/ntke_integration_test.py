@@ -73,6 +73,7 @@ typedef struct { PVOID (*Lookup)(const char *); } WK_MODULE_HOOK;
 #define WhHookedModule(...) NULL
 #define WhFindModule(...) NULL
 #define WhFindDependency(...) NULL
+#define WkWmiLookup(...) NULL
 #define WhModuleExportForLink(...) NULL
 #define findApproximate(name, level) ((void)(name), NULL)
 #define WhTimerAvailable() FALSE

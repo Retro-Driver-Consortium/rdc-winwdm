@@ -8,6 +8,9 @@
 static char ring[WH_RING];
 static volatile LONG ringHead;
 static BOOLEAN debugPort = TRUE;
+static const volatile BOOLEAN *kernelDebugger;      /* the kernel's KdDebuggerEnabled */
+
+void WhLogKernelDebugger(const volatile BOOLEAN *enabled) { kernelDebugger = enabled; }
 
 /* AT is the character's own place in the ring. */
 static void emit(ULONG at, char c)
@@ -82,9 +85,10 @@ unsigned short WkFormatWideChar(unsigned char c)
 static void logV(int mode, const char *prefix, const char *format, va_list args,
     ULONG component, ULONG level)
 {
-    char buffer[WK_DEBUG_BYTES];
-    size_t i, count = WkDebugFormat(buffer, sizeof(buffer), mode, prefix, format, args, WkFormatAnsiChar);
+    char buffer[WK_DEBUG_BYTES + 1];
+    size_t i, count = WkDebugFormat(buffer, WK_DEBUG_BYTES, mode, prefix, format, args, WkFormatAnsiChar);
     ULONG flags, at;
+    buffer[count] = 0;
     if (mode & WK_FMT_DEBUG) WhCov2DebugPrint(buffer, (USHORT)count, component, level);
     /* The whole text's place is taken in one step, so that another processor
      * writing at the same time, at any IRQL, gets the place after it. */
@@ -92,6 +96,9 @@ static void logV(int mode, const char *prefix, const char *format, va_list args,
     flags = WkCcSaveDisable();
     for (i = 0; i < count; ++i) emit(at + (ULONG)i, buffer[i]);
     WkCcRestore(flags);
+    /* A driver's own text goes to a kernel debugger too, where the system
+     * runs with one; without one nothing is called. */
+    if ((mode & WK_FMT_DEBUG) && kernelDebugger && *kernelDebugger) DbgPrint("%s", buffer);
 }
 
 void WhLogV(const char *format, va_list args)

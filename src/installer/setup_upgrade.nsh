@@ -500,6 +500,7 @@ FunctionEnd
 ; knows. check_upgrade.py holds these to the released kits and to install.c.
 !define RELEASED_WDMHOST "573440:E3E0B49A9B5369B1F339ED768CF8268CA8CFD040B88466DE2303E045F329DFBB"
 !define RELEASED_WDMHOST_17 "630784:99009C95711DA31175762FB32A6B9BCECD48786E3C66D5EEEC5CB68066C883FC"
+!define RELEASED_WDMHOST_18 "630784:31691AB585005D7B13FF4D9DD00A8162FBA325D6CC3403D0C5AF2029B21086ED"
 !define RELEASED_STREAM "53248:9C0C264994E25638A1A91299FF883FB4E4FFA0434E4BB975B435C878108B74CB"
 Var SystemFound
 Var SystemKitCopy
@@ -527,6 +528,7 @@ Function ${prefix}SystemIdentity
 !if "${prefix}" == ""
   !insertmacro SystemSize "${RELEASED_WDMHOST}" sized
   !insertmacro SystemSize "${RELEASED_WDMHOST_17}" sized
+  !insertmacro SystemSize "${RELEASED_WDMHOST_18}" sized
   !insertmacro SystemSize "${RELEASED_STREAM}" sized
   StrCpy $3 ""
   Goto close
@@ -577,6 +579,7 @@ Function ${prefix}SystemCopy
   StrCmp $0 "" other
   StrCmp $0 "${RELEASED_WDMHOST}" kit
   StrCmp $0 "${RELEASED_WDMHOST_17}" kit
+  StrCmp $0 "${RELEASED_WDMHOST_18}" kit
   StrCmp $0 "${RELEASED_STREAM}" kit
 !if "${prefix}" != ""
   Push $SystemKitCopy
@@ -1229,7 +1232,7 @@ FunctionEnd
     Goto selected
 !macroend
 
-; The WINWDM.SYS of 1.5 to 1.7 have this size, and these two bytes hold the
+; The WINWDM.SYS of 1.5 to 1.8 have this size, and these two bytes hold the
 ; WDM level. setup_upgrade_test.py checks this against the released files.
 !define UPGRADENT_SIZE 28672
 !define UPGRADENT_LEVEL1 4097

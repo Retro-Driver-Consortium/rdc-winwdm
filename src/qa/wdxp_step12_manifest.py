@@ -83,7 +83,7 @@ def capabilities(original, nt_dir):
     # The receipts record step 12, when the range imports were held.
     landed_ranges()
     terminal = KERNEL, "KeBugCheckEx"
-    native = native_cover((*PAIRS, terminal))
+    native = native_cover((*PAIRS, terminal), first_edition_later=False)
     assert all(native[p][terminal] == "system" for p in PROFILES[6:9])
     nt = list(nt_catalogs(nt_dir)) if nt_dir else None
     for pair in PAIRS:

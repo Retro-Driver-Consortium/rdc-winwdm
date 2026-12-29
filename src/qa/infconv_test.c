@@ -897,6 +897,374 @@ static void exclude_from_select(void)
     }
 }
 
+/* A 9x driver names its filters in the install section's .HW sibling; 9x
+ * reads it, so it is kept. */
+static void hw_filters_9x(void)
+{
+    const char input[] =
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=USB" N "[Manufacturer]" N
+        "Vendor=Models" N "[Models]" N "Bus = I,USB\\OK" N
+        "[SourceDisksNames]" N "1=\"Disk\"" N "[SourceDisksFiles]" N "enum.sys=1" N
+        "[DestinationDirs]" N "DefaultDestDir=11" N "[Files]" N "enum.sys" N
+        "[I]" N "AddReg=Sw" N "CopyFiles=Files" N "[I.HW]" N "AddReg=Filters" N
+        "[Sw]" N "HKR,,NTMPDriver,,bus.sys" N
+        "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"enum.sys\"" N;
+    /* A name that only looks decorated for NT. */
+    const char dotted[] =
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=USB" N "[Manufacturer]" N
+        "Vendor=Models" N "[Models]" N "Bus = I.NTBridge,USB\\OK" N
+        "[I.NTBridge]" N "AddReg=Sw" N "[I.NTBridge.HW]" N "AddReg=Filters" N
+        "[Sw]" N "HKR,,NTMPDriver,,bus.sys" N
+        "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"enum.sys\"" N;
+    const char *const systems[] = {"w95", "w98se", "me"};
+    Fs fs;
+    size_t i;
+
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=USB" N "[Manufacturer]" N
+        "Vendor=Models" N "[Models]" N "Bus = I,USB\\OK" N
+        "[I]" N "AddReg=Sw" N "[I.HW]" N "AddReg=Filters" N
+        "[Sw]" N "HKR,,NTMPDriver,,bus.sys" N
+        "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"serenum\"" N "HKR,,Other,,1" N);
+    target(&fs, "w95", "x86");
+    CHECK("a filter named by service is not registered on 9x",
+          !strstr(inf(&fs), "serenum") && strstr(inf(&fs), "HKR,,Other,,1") &&
+          strstr(report(&fs), "W8 filter not registered, it names a service: serenum"));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=USB" N "[Manufacturer]" N
+        "Vendor=Models" N "[Models]" N "Bus = I,USB\\OK" N
+        "[SourceDisksNames]" N "1=\"Disk\"" N "[SourceDisksFiles]" N "enum.sys=1" N
+        "[DestinationDirs]" N "DefaultDestDir=11" N "[Files]" N "enum.sys" N
+        "[I]" N "AddReg=Sw" N "CopyFiles=Files" N "[I.HW]" N "AddReg=Filters" N
+        "[Sw]" N "HKR,,NTMPDriver,,bus.sys" N
+        "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"serenum\",\"enum.sys\"" N
+        "HKR,,\"LowerFilters\",0x00000001,65,6e,75,6d,2e,73,79,73,00" N);
+    string_file(&fs, "/in/enum.sys", "e");
+    target(&fs, "w95", "x86");
+    CHECK("a mixed list keeps its files, and bytes stand",
+          strstr(inf(&fs), "HKR,,UpperFilters,0x00010000,\"enum.sys\"" N) && !strstr(inf(&fs), "serenum") &&
+          strstr(inf(&fs), "65,6e,75,6d,2e,73,79,73,00"));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", dotted);
+    target(&fs, "w98se", "x86");
+    CHECK("a dotted base keeps its .HW", strstr(inf(&fs), "[I.NTBridge.HW]" N "AddReg=Filters" N));
+    clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=USB" N "[Manufacturer]" N
+        "Vendor=Models" N "[Models]" N "Bus = D.NT.Tools,USB\\OK" N
+        "[D.NT.Tools.Win]" N "AddReg=Sw" N "[D.NT.Tools.Win.HW]" N "AddReg=Filters" N
+        "[Sw]" N "HKR,,NTMPDriver,,bus.sys" N
+        "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"enum.sys\"" N);
+    target(&fs, "w98se", "x86");
+    CHECK("a base that holds .NT keeps its .HW", strstr(inf(&fs), "[D.NT.Tools.Win.HW]" N "AddReg=Filters" N));
+    clear(&fs);
+    for (i = 0; i < COUNT(systems); ++i) {
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", input);
+        string_file(&fs, "/in/enum.sys", "e");
+        target(&fs, systems[i], "x86");
+        CHECK("9x .HW filters kept",
+              strstr(inf(&fs), "[I.HW]" N "AddReg=Filters" N) &&
+              strstr(inf(&fs), "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"enum.sys\"" N));
+        clear(&fs);
+    }
+}
+
+/* Windows 95 loads no device whose filter is not there: a filter named by its
+ * file stays there only where the device's own section copies it. */
+static void copied_filters_95(void)
+{
+    static const char other[] = "W8 filter not registered, the install section does not copy its file: ";
+    static const char differs[] = "W8 filter not registered, devices of the INF that share the list differ in this "
+        "service (convert one device at a time): ";
+    static const struct {
+        const char *copy_one, *copy_two, *hw_two, *folder;
+        int kept, differ;
+    } cases[] = {
+        {"CopyFiles=Own,Gone" N, "CopyFiles=Own,Gone" N, "AddReg=Filters" N, "11", 1, 0},
+        {"CopyFiles=@own.sys,@filterlong.sys" N, "", "", "11", 1, 0},
+        {"CopyFiles=Own" N, "CopyFiles=Own" N, "AddReg=Filters" N, "11", 0, 0},
+        {"CopyFiles=Own" N, "CopyFiles=Gone" N, "", "11", 0, 0},                    /* a copy of another device */
+        {"CopyFiles=Own,Gone" N, "CopyFiles=Own" N, "AddReg=Filters" N, "11", 0, 1},
+        {"CopyFiles=Own" N, "CopyFiles=Own,Gone" N, "AddReg=Filters" N, "11", 0, 1},
+        {"CopyFiles=Own,Gone" N, "CopyFiles=Own" N, "AddReg=Rest" N, "11", 1, 0},
+        {"CopyFiles=Own,Gone" N, "CopyFiles=Own,Gone" N, "", "17", 0, 0},           /* the INF folder: no loader looks there */
+        {"CopyFiles=Own" N "AddReg=Filters" N, "", "", "11", 0, 0}
+    };
+    const char *const systems[] = {"w95", "w98se", "me"};
+    char text[2048], want[160];
+    size_t i, k;
+    Fs fs;
+    for (i = 0; i < COUNT(cases); ++i)
+        for (k = 0; k < COUNT(systems); ++k) {
+            int kept = k || cases[i].kept;
+            setup(&fs);
+            sprintf(text,
+                "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=USB" N "[Manufacturer]" N
+                "Vendor=Models" N "[Models]" N "One = I,USB\\ONE" N "Two = J,USB\\TWO" N
+                "[SourceDisksNames]" N "1=\"Disk\"" N "[SourceDisksFiles]" N "own.sys=1" N "filterlong.sys=1" N
+                "[DestinationDirs]" N "DefaultDestDir=11" N "Gone=%s" N
+                "[I]" N "%s" "[I.HW]" N "AddReg=Filters" N "[J]" N "%s" "[J.HW]" N "%s"
+                "[Own]" N "own.sys" N "[Gone]" N "filterlong.sys" N "[Rest]" N "HKR,,Rest,,1" N
+                "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"own.sys\",\"filterlong.sys\"" N
+                /* "filterlong.sys" and two NULs */
+                "HKR,,\"LowerFilters\",0x00000001,66,69,6c,74,65,72,6c,6f,6e,67,2e,73,79,73,00,00" N
+                "HKR,,Setting,,7" N,
+                cases[i].folder, cases[i].copy_one, cases[i].copy_two, cases[i].hw_two);
+            string_file(&fs, "/in/dev.inf", text);
+            string_file(&fs, "/in/own.sys", "o");
+            string_file(&fs, "/in/filterlong.sys", "f");
+            target(&fs, systems[k], "x86");
+            CHECK("a filter's file that the device does not copy stays out on 95 only",
+                  !!strstr(inf(&fs), "\"own.sys\",\"FILTERLO.SYS\"" N) == kept &&
+                  !!strstr(inf(&fs), "LowerFilters") == kept);
+            CHECK("the rest of the list and of the section stands",
+                  strstr(inf(&fs), "UpperFilters,0x00010000,\"own.sys\"") && strstr(inf(&fs), "HKR,,Setting,,7" N));
+            sprintf(want, "%sfilterlong.sys", other);
+            CHECK("the report says that the section does not copy it",
+                  !!strstr(report(&fs), want) == (!kept && !cases[i].differ));
+            sprintf(want, "%sfilterlong.sys", differs);
+            CHECK("or that the devices of one list differ",
+                  !!strstr(report(&fs), want) == (!kept && cases[i].differ) && !strstr(report(&fs), "own.sys\nW8 filter"));
+            clear(&fs);
+        }
+}
+
+/* NT's INFs name a filter by its service, in the .HW sibling of a section
+ * decorated for NT: 9x gets the file that service names, where the package
+ * copies it. */
+static void nt_filters_9x(void)
+{
+    const char input[] =
+        "[Version]" N "Signature=\"$WINDOWS NT$\"" N "Class=USB" N "[Manufacturer]" N
+        "Vendor=Models" N "[Models]" N "Bus = I,USB\\OK" N
+        "[SourceDisksNames]" N "1=\"Disk\"" N
+        "[SourceDisksFiles]" N "bus.sys=1" N "devupper.sys=1" N "devicelower.sys=1" N "loose.sys=1" N
+        "[DestinationDirs]" N "DefaultDestDir=12" N
+        "[I.NT]" N "CopyFiles=Files" N "[Files]" N "bus.sys" N "devupper.sys" N "devicelower.sys" N
+        "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=upper,,UpperS" N "AddService=lower,,LowerS" N
+        "AddService=loose,,LooseS" N
+        "[BusS]" N "ServiceBinary=%12%\\bus.sys" N "[UpperS]" N "ServiceBinary=%12%\\devupper.sys" N
+        "[LowerS]" N "ServiceBinary=%12%\\devicelower.sys" N "[LooseS]" N "ServiceBinary=%12%\\loose.sys" N
+        "[I.NT.HW]" N "AddReg=Filters" N
+        "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"upper\",\"serenum\",\"loose\"" N
+        /* "lower", a NUL, "devicelower.sys", two NULs */
+        "HKR,,\"LowerFilters\",0x00000001,6c,6f,77,65,72,00,64,65,76,69,63,65,6c,6f,77,65,72,2e,73,79,73,00,00" N
+        "HKR,,Setting,,7" N;
+    const char *const systems[] = {"w95", "w98se", "me"};
+    Fs fs;
+    size_t i;
+    for (i = 0; i < COUNT(systems); ++i) {
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", input);
+        string_file(&fs, "/in/bus.sys", "b");
+        string_file(&fs, "/in/devupper.sys", "u");
+        string_file(&fs, "/in/devicelower.sys", "l");
+        string_file(&fs, "/in/loose.sys", "x");
+        target(&fs, systems[i], "x86");
+        CHECK("the .HW of a section decorated for NT is kept on 9x",
+              strstr(inf(&fs), "[I.HW]" N "AddReg=Filters" N) && strstr(inf(&fs), "HKR,,Setting,,7" N));
+        CHECK("a filter named by a service of the INF is named by its file",
+              strstr(inf(&fs), "HKR,,UpperFilters,0x00010000,\"devupper.sys\"" N));
+        CHECK("a service without a copied file stays out",
+              strstr(report(&fs), "W8 filter not registered, it names a service: serenum") &&
+              strstr(report(&fs), "W8 filter not registered, it names a service: loose") &&
+              !strstr(report(&fs), "it names a service: upper"));
+        /* DEVICELO.SYS twice, a NUL after each and one more. */
+        CHECK("a list given as bytes takes the files' 8.3 names",
+              find(&fs, "/out/DEVICELO.SYS") &&
+              strstr(inf(&fs), "HKR,,LowerFilters,0x00000001,44,45,56,49,43,45,4c,4f,2e,53,59,53,00,"
+                               "44,45,56,49,43,45,4c,4f,2e,53,59,53,00,00" N));
+        clear(&fs);
+    }
+}
+
+/* Rule I1: a compressed VxD is told as not checked on Windows 95. */
+static void vxd_compressed(void)
+{
+    size_t i;
+    for (i = 0; i < 6; ++i) {
+        Fs fs;
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", i < 2 ? BASIC "CopyFiles=Files" N "[Files]" N "port.vxd" N : i < 4 ?
+            BASIC "CopyFiles=Files" N "[Files]" N "port.vxd,port.vx_" N :
+            BASIC "CopyFiles=Files" N "[Files]" N "port.vxd,port.bin" N);
+        string_file(&fs, i < 4 ? "/in/port.vx_" : "/in/port.bi_", "SZDD");
+        target(&fs, i & 1 ? "w98" : "w95", "x86");
+        CHECK("a compressed VxD is told as not checked on Windows 95",
+              (strstr(report(&fs), i < 4 ? "I1 compressed image not checked: port.vx_" :
+                      "I1 compressed image not checked: port.bi_") != NULL) == !(i & 1));
+        clear(&fs);
+    }
+}
+
+enum { STAYS_OUT, KEPT, KEPT_BUT_95, STAYS_OUT_ALSO };
+/* A service is resolved in the sections of the device's own model: not in
+ * another OS's or model's, not for a file that only another model copies or
+ * that goes to no folder of drivers. */
+static void nt_filters_9x_own(void)
+{
+    static const struct { const char *label, *services, *files, *folder; int kept; } rows[] = {
+        {"the model's own service", "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N, "bus.sys" N "up.sys" N, "12", 1},
+        {"a service another OS's section adds", "[I.NT.Services]" N "AddService=bus,2,BusS" N
+         "[I.NTamd64.Services]" N "AddService=up,,UpS" N, "bus.sys" N "up.sys" N, "12", 0},
+        {"a file another model copies", "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N, "bus.sys" N, "12", 0},
+        {"a file only put over one that is there", "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N,
+         "bus.sys" N "up.sys,,,0x400" N, "12", 0},
+        {"a file copied to no folder of drivers", "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N,
+         "bus.sys" N "up.sys" N, "17", 0},
+        {"a service that Needs of .Services adds", "[I.NT.Services]" N "AddService=bus,2,BusS" N "Needs=Common.Services" N
+         "[Common.Services]" N "Needs=More.Services" N "[More.Services]" N "AddService=up,,UpS" N, "bus.sys" N "up.sys" N, "12", KEPT},
+        {"a service that the model and Needs give another file each", "[I.NT.Services]" N "AddService=up,,UpS" N
+         "Needs=Common.Services" N "[Common.Services]" N "AddService=bus,2,BusS" N "AddService=up,,BusS" N,
+         "bus.sys" N "up.sys" N, "12", STAYS_OUT},
+        {"a service beside Needs of another INF", "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N
+         "Include=other.inf" N "Needs=Other.NTamd64.Services" N, "bus.sys" N "up.sys" N, "12", STAYS_OUT},
+        {"a service whose file is in a folder of the maker's", "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpV" N
+         "[UpV]" N "ServiceBinary=%12%\\Vendor\\up.sys" N, "bus.sys" N "up.sys" N, "12", STAYS_OUT},
+        {"a service whose file is in the driver store", "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpD" N
+         "[UpD]" N "ServiceBinary=%13%\\up.sys" N, "bus.sys" N "up.sys" N, "13", KEPT},
+        {"two files under one name", "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N,
+         "bus.sys" N "up.sys" N "up.sys,bus.sys" N, "12", STAYS_OUT},
+        {"a second file put over the first", "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N,
+         "bus.sys" N "up.sys,bus.sys,,09216" N "up.sys" N, "12", STAYS_OUT},
+        {"the same file put over itself", "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N,
+         "bus.sys" N "up.sys,,,0x400" N "up.sys" N, "12", KEPT},
+        {"a service named by System32", "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpW" N
+         "[UpW]" N "ServiceBinary=%10%\\System32\\Drivers\\up.sys" N, "bus.sys" N "up.sys" N, "12", KEPT},
+        {"a service beside Needs that an Include can answer", "[I.NT.Services]" N "Include=other.inf" N "Needs=Common.Services" N
+         "[Common.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N, "bus.sys" N "up.sys" N, "12", STAYS_OUT},
+        {"a service whose Needs go round", "[I.NT.Services]" N "AddService=up,,UpS" N
+         "Needs=Common.Services" N "[Common.Services]" N "Needs=Common.Services" N "AddService=bus,2,BusS" N,
+         "bus.sys" N "up.sys" N, "12", STAYS_OUT},
+        {"a service with one file name in two folders", "[I.NT.Services]" N "AddService=up,,UpS" N
+         "Needs=Common.Services" N "[Common.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpT" N
+         "[UpT]" N "ServiceBinary=%11%\\up.sys" N, "bus.sys" N "up.sys" N, "12", STAYS_OUT},
+        {"a file that only a section for another system copies", "[Extra]" N "AlsoInstall=Extra.NTamd64" N
+         "[Extra.NTamd64]" N "CopyFiles=More" N "[More]" N "up.sys" N
+         "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N, "bus.sys" N, "12", STAYS_OUT_ALSO},
+        {"a file that another model's own section copies", "[Extra]" N "AlsoInstall=J.NT" N
+         "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N, "bus.sys" N, "12", STAYS_OUT_ALSO},
+        {"a file that a section of Needs copies, but on Windows 95", "[Extra]" N "Needs=Extra,Common" N
+         "[Common]" N "CopyFiles=More" N "[More]" N "up.sys" N
+         "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N, "bus.sys" N, "12", KEPT_BUT_95},
+        {"a file that a section copies whose Needs can be a system INF's", "[Extra]" N "Include=other.inf" N "Needs=Common" N
+         "[Common]" N "CopyFiles=More" N "[More]" N "up.sys" N
+         "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N, "bus.sys" N, "12", STAYS_OUT_ALSO},
+        {"a file that a section of AlsoInstall copies, but on Windows 95", "[Extra]" N "CopyFiles=More" N "[More]" N "up.sys" N
+         "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N, "bus.sys" N, "12", KEPT_BUT_95},
+    };
+    const char *const systems[] = {"w95", "w98se", "me"};
+    char text[2048];
+    size_t i, k;
+    int kept;
+    Fs fs;
+    for (i = 0; i < COUNT(rows); ++i)
+        for (k = 0; k < COUNT(systems); ++k) {
+            setup(&fs);
+            sprintf(text, "[Version]" N "Signature=\"$WINDOWS NT$\"" N "Class=USB" N "[Manufacturer]" N
+                "Vendor=Models" N "[Models]" N "Bus = I,USB\\OK" N "Other = J,USB\\TWO" N
+                "[SourceDisksNames]" N "1=\"Disk\"" N "[SourceDisksFiles]" N "bus.sys=1" N "up.sys=1" N
+                "[DestinationDirs]" N "DefaultDestDir=12" N "Files=%s" N
+                "[I.NT]" N "CopyFiles=Files" N "%s[Files]" N "%s"
+                "[J.NT]" N "CopyFiles=JFiles" N "[JFiles]" N "bus.sys" N "up.sys" N
+                "%s[J.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N
+                "[BusS]" N "ServiceBinary=%%12%%\\bus.sys" N "[UpS]" N "ServiceBinary=%%12%%\\up.sys" N
+                "[I.NT.HW]" N "%s" N "[Common.HW]" N "AddReg=Filters" N
+                "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"up\"" N,
+                rows[i].folder, rows[i].kept >= KEPT_BUT_95 ? "AlsoInstall=Extra" N : "", rows[i].files, rows[i].services,
+                i & 1 ? "Needs=Common.HW" : "AddReg=Filters");      /* by itself, or by Needs */
+            string_file(&fs, "/in/dev.inf", text);
+            string_file(&fs, "/in/bus.sys", "b");
+            string_file(&fs, "/in/up.sys", "u");
+            target(&fs, systems[k], "x86");
+            kept = rows[i].kept == KEPT || (rows[i].kept == KEPT_BUT_95 && k);
+            CHECK(rows[i].label, !!strstr(inf(&fs), "HKR,,UpperFilters,0x00010000,\"up.sys\"" N) == kept &&
+                  !!strstr(report(&fs), "it names a service: up") == !kept);
+            clear(&fs);
+        }
+}
+
+/* Seven layers of 16 sections that each need all of the next: read once per
+ * path they would never end; the filter stays out. */
+static void nt_filters_9x_wide(void)
+{
+    static char text[120 * 1024];
+    Fs fs;
+    int layer, i, k, n;
+    clock_t start;
+    n = sprintf(text, "[Version]" N "Signature=\"$WINDOWS NT$\"" N "Class=USB" N "[Manufacturer]" N
+        "Vendor=Models" N "[Models]" N "One = I,USB\\ONE" N
+        "[SourceDisksNames]" N "1=\"Disk\"" N "[SourceDisksFiles]" N "up.sys=1" N
+        "[DestinationDirs]" N "DefaultDestDir=12" N "[I.NT]" N "CopyFiles=A" N "[A]" N "up.sys" N
+        "[UpS]" N "ServiceBinary=%%12%%\\up.sys" N "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"up\"" N
+        "[I.NT.Services]" N "Needs=Sx0" N "[I.NT.HW]" N "Needs=Hx0" N "AddReg=Filters" N);
+    for (layer = 0; layer < 7; ++layer)
+        for (i = 0; i < 16; ++i)
+            for (k = 0; k < 2; ++k) {
+                int j;
+                n += sprintf(text + n, "[%cx%x]" N "%s" N "Needs=", k ? 'H' : 'S', layer * 16 + i, k ? "Text=1" : "AddService=up,,UpS");
+                for (j = 0; j < 16; ++j)
+                    n += sprintf(text + n, "%s%cx%x", j ? "," : "", k ? 'H' : 'S', (layer + 1) * 16 + j);
+                n += sprintf(text + n, N);
+            }
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", text);
+    string_file(&fs, "/in/up.sys", "u");
+    start = clock();
+    target(&fs, "w98se", "x86");
+    CHECK("a wide net of Needs is passed over quickly", clock() - start < 2 * CLOCKS_PER_SEC);
+    CHECK("a wide net of Needs is not read without end", !strstr(inf(&fs), "UpperFilters") &&
+          strstr(report(&fs), "W8 filter not registered, it names a service: up"));
+    clear(&fs);
+}
+
+/* Two models share one filter list and give the service it names a file each,
+ * or only one of them has it:
+ * no one list serves both, and the report says why it is left out. */
+static void nt_filters_9x_two(void)
+{
+    const char *const systems[] = {"w95", "w98se", "me", "w95", "w98se", "me", "w95", "w98se", "me"};
+    size_t k;
+    char text[2048];
+    Fs fs;
+    for (k = 0; k < COUNT(systems); ++k) {
+        setup(&fs);
+        sprintf(text,
+            "[Version]" N "Signature=\"$WINDOWS NT$\"" N "Class=USB" N "[Manufacturer]" N
+            "Vendor=Models" N "[Models]" N "One = I,USB\\ONE" N "Two = J,USB\\TWO" N
+            "[SourceDisksNames]" N "1=\"Disk\"" N "[SourceDisksFiles]" N "bus.sys=1" N "upa.sys=1" N "upb.sys=1" N
+            "[DestinationDirs]" N "DefaultDestDir=12" N
+            "[I.NT]" N "CopyFiles=A" N "[A]" N "bus.sys" N "upa.sys" N
+            "[J.NT]" N "CopyFiles=B" N "[B]" N "bus.sys" N "upb.sys" N "%s" N
+            "[I.NT.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpA" N
+            "[J.NT.Services]" N "AddService=bus,2,BusS" N "%s"
+            "[BusS]" N "ServiceBinary=%%12%%\\bus.sys" N "[UpA]" N "ServiceBinary=%%12%%\\upa.sys" N
+            "[UpB]" N "ServiceBinary=%%12%%\\%s" N
+            "[I.NT.HW]" N "AddReg=Filters" N "[J.NT.HW]" N "AddReg=Filters" N
+            "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"up\"" N,
+            /* the third brings its own file under the first one's name */
+            k < 6 ? "" : "upa.sys,upb.sys",
+            k / 3 == 1 ? "" : "AddService=up,,UpB" N,       /* the second has no such service */
+            k < 6 ? "upb.sys" : "upa.sys");
+        string_file(&fs, "/in/dev.inf", text);
+        string_file(&fs, "/in/bus.sys", "b");
+        string_file(&fs, "/in/upa.sys", "u");
+        string_file(&fs, "/in/upb.sys", "v");
+        target(&fs, systems[k], "x86");
+        CHECK("two devices with a file each for one filter service",
+              !strstr(inf(&fs), "UpperFilters") &&
+              strstr(report(&fs), "W8 filter not registered, devices of the INF that share the list differ in this "
+                     "service (convert one device at a time): up"));
+        clear(&fs);
+    }
+}
+
 static void selection(void)
 {
     const char input[] =
@@ -1105,7 +1473,7 @@ static void rewriting(void)
         if (i == 1 || i == 2) {
             CHECK("W1/W8 legacy signature and directive filtering",
                   strstr(inf(&fs), "\"$CHICAGO$\"") && !strstr(inf(&fs), "BusType=") &&
-                  !strstr(inf(&fs), "[I.Services]") && !strstr(inf(&fs), "[I.HW]") &&
+                  !strstr(inf(&fs), "[I.Services]") && strstr(inf(&fs), "[I.HW]") &&
                   !strstr(inf(&fs), "[I.Interfaces]") && !strstr(inf(&fs), "[I.CoInstallers]"));
             CHECK("W6 legacy destination", strstr(inf(&fs), "DefaultDestDir = 10,system32\\drivers" N));
             CHECK("W10 DWORD, expandable and multi-string",
@@ -1427,6 +1795,44 @@ static void imports(void)
     CHECK("I7 dynamic lookups disclaimer", strstr(report(&fs), "Names looked up at run time"));
     InfConvFree(missing);
     clear(&fs);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@page.dll" N);
+    image(b, 0, "kernel32.dll", uses, COUNT(uses), 0);
+    i = b[60] + 256U * b[61] + 24 + 68;
+    b[i] = 2;                          /* IMAGE_SUBSYSTEM_WINDOWS_GUI */
+    item(&fs, "/in/page.dll", b, sizeof(b));
+    CHECK("a user-mode DLL's unchecked imports are not missing functions",
+          run(&fs, NULL, &missing, COUNT(args), args) != 1 && (!missing || !*missing) && !fs.console[0] &&
+          strstr(report(&fs), "I8 not checked: kernel32.dll!Native"));
+    InfConvFree(missing);
+    clear(&fs);
+
+    /* A kernel driver whose header names a user-mode subsystem: told by its
+     * extension, or by a kernel module anywhere among its imports. What is
+     * missing is in a module that no table holds. */
+    for (i = 0; i < 6; ++i) {
+        static const char *const beside[] = {"other.dll", "ntoskrnl.exe", "HAL.dll", "ndis.sys", "other.dll", "NTOSKRNL.EXE"};
+        const char *const lost[] = {"NoSuchName"};
+        const char *path = i == 0 ? "/in/page.SYS" : "/in/page.dll";
+        unsigned char *first = b + 0x200, *second = first + 20;
+        int result;
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", i == 0 ? BASIC "CopyFiles=@page.SYS" N : BASIC "CopyFiles=@page.dll" N);
+        image(b, 0, "test.sys", lost, 1, 0);
+        put32(b + 0x98 + 96 + 12, 60);                          /* two modules and the end */
+        memcpy(second, first, 20);
+        put32((i == 5 ? second : first) + 12, 0x1060);          /* the last case names it second */
+        put32((i == 5 ? second : first) + 16, 0x1070);          /* no function */
+        strcpy((char *)b + 0x260, beside[i]);
+        b[b[60] + 256U * b[61] + 24 + 68] = i == 3 ? 3 : 2;     /* the console, or a window */
+        item(&fs, path, b, sizeof(b));
+        result = run(&fs, NULL, &missing, COUNT(args), args);
+        CHECK("a kernel driver with a user-mode subsystem has its missing functions listed",
+              i == 4 ? result != 1 && (!missing || !*missing) && !fs.console[0] :
+                       result == 1 && missing && !strcmp(missing, "test.sys!NoSuchName" N));
+        InfConvFree(missing);
+        clear(&fs);
+    }
 
     setup(&fs);
     string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
@@ -1514,8 +1920,8 @@ static void imports(void)
     string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
     item(&fs, "/in/driver.sys", b, sizeof(b));
     target(&fs, "w98se", "x86");
-    CHECK("I8 CNG is unchecked on 98 SE",
-          strstr(report(&fs), "I8 not checked: cng.sys!BCryptEncrypt" N));
+    CHECK("I8 CNG needs the WDM 6.00 option on 98 SE",
+          strstr(report(&fs), "I8 WinWDM option required: cng.sys!BCryptEncrypt" N));
     clear(&fs);
 
     setup(&fs);
@@ -1763,6 +2169,19 @@ static void wdm_audio_98_inf(void)
     CHECK("W9b keeps the driver's own values, in W10's form",
           strstr(inf(&fs), "HKR,,Driver,,hda.sys" N) &&
           strstr(inf(&fs), "HKR,Settings,UseSPDIF,0x00000001,01,00,00,00" N));
+    clear(&fs);
+
+    /* An update that puts the driver only over the one that is there
+     * (COPYFLG_REPLACEONLY), from a list of any suffix: the loader still. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf",
+        "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=MEDIA" N "[Manufacturer]" N "V=M" N "[M]" N "HD=HDA,PCI\\VEN_8086&DEV_2668" N
+        "[HDA]" N "CopyFiles=Files.NTamd64" N "AddReg=Reg" N "[Reg]" N "HKR,,DevLoader,,*ntkern" N "HKR,,NTMPDriver,,hda.sys" N
+        "[DestinationDirs]" N "Files.NTamd64=10,system32\\drivers" N "[Files.NTamd64]" N "hda.sys,,,0x400" N);
+    item(&fs, "/in/hda.sys", b, sizeof(b));
+    target(&fs, "w95", "x86");
+    CHECK("W9b an update of the driver keeps the Windows 95 loader",
+          occurrences(inf(&fs), "HKR,,DevLoader,,*WDMKIT" N) == 1 && !strstr(inf(&fs), "*ntkern"));
     clear(&fs);
 
     setup(&fs);
@@ -2548,6 +2967,35 @@ static void wdm_audio_98_inf(void)
           strstr(report(&fs), "I8 WinWDM option: ks.sys!KsAcquireControl | WinWDM class module" N) &&
           !strstr(report(&fs), "I8 missing: ks.sys!"));
     clear(&fs);
+}
+
+/* The names WINWDM.386 and WDMHOST.SYS answer where the system has no
+ * WMILIB.SYS (design record 0213). */
+static void wmilib_names(void)
+{
+    const char *const wmi[] = {"WmiSystemControl", "WmiCompleteRequest", "WmiFireEvent"};
+    const char *const systems[] = {"nt31", "nt35", "nt351", "nt4", "w95"};
+    unsigned char b[1536];
+    char line[128];
+    size_t i, j;
+    Fs fs;
+
+    image(b, 0, "wmilib.sys", wmi, COUNT(wmi), 0);
+    for (i = 0; i < COUNT(systems); ++i) {
+        setup(&fs);
+        if (!strcmp(systems[i], "w95")) {
+            fs.system = "w95";
+            fs.build = 1212;
+        }
+        string_file(&fs, "/in/dev.inf", BASIC "CopyFiles=@driver.sys" N);
+        item(&fs, "/in/driver.sys", b, sizeof(b));
+        target(&fs, systems[i], "x86");
+        for (j = 0; j < COUNT(wmi); ++j) {
+            sprintf(line, "I2 WinWDM: wmilib.sys!%s" N, wmi[j]);
+            CHECK(line, strstr(report(&fs), line));
+        }
+        clear(&fs);
+    }
 }
 
 static void win95_kernel_import_names(void)
@@ -6343,6 +6791,18 @@ static void plan_file(void)
     CHECK("/plan for Windows Me names no file", strstr(text(&fs, "/out/INFCONV.PLN"), "target=me-x86" N) &&
           strstr(text(&fs, "/out/INFCONV.PLN"), "model=One\t\tdev.inf\t"));
     clear(&fs);
+    /* A list named with another system's suffix, as an INF may do: its
+     * source is still the driver's. */
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", "[Version]" N "Signature=\"$Windows NT$\"" N "Class=MEDIA" N
+        "[SourceDisksNames]" N "1=Disk,,," N "[SourceDisksFiles]" N "other.sys=1" N
+        "[Manufacturer]" N "V=M" N "[M]" N "Second=B,PCI\\VEN_1&DEV_2" N "[B]" N "CopyFiles=F.NTamd64" N "[F.NTamd64]" N "two.sys,other.sys" N
+        "[B.Services]" N "AddService=Two,2,TwoS" N "[TwoS]" N "ServiceBinary=%12%\\two.sys" N "[DestinationDirs]" N "DefaultDestDir=12" N);
+    item(&fs, "/in/other.sys", b, sizeof(b));
+    run(&fs, NULL, NULL, COUNT(args), args);
+    CHECK("/plan has the source from a list of any suffix",
+          strstr(text(&fs, "/out/INFCONV.PLN"), "model=Two\tHOSTED/two.sys\t") && text(&fs, "/out/HOSTED/two.sys")[0] == 'M');
+    clear(&fs);
     /* A file in a folder under another name, a packed one, and the name
      * HOSTED/two.sys taken by the package itself. */
     setup(&fs);
@@ -6381,6 +6841,13 @@ int main(void)
 {
     reading();
     selection();
+    hw_filters_9x();
+    copied_filters_95();
+    nt_filters_9x();
+    nt_filters_9x_own();
+    nt_filters_9x_two();
+    nt_filters_9x_wide();
+    vxd_compressed();
     exclude_from_select();
     exact_rewrite();
     rewriting();
@@ -6389,6 +6856,7 @@ int main(void)
     imports();
     network_imports();
     athr_import_names();
+    wmilib_names();
     win95_kernel_import_names();
     wdm_audio_98_inf();
     usbd_9x_exports();

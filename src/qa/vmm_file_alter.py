@@ -1,5 +1,6 @@
 """Check that the file host test catches its named faults: the EOF bound of
-design record 0072 and the file-open options of record 0186.
+design record 0072, the file-open options of record 0186 and the MDL of a
+direct transfer of record 0211.
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -173,6 +174,9 @@ CASES = (
     ("a zero-length end write at an unaligned end accepted", "vxd_file.c",
      "if (sector && registers.Eax % sector) return STATUS_INVALID_PARAMETER;", "",
      "data, 0, &at, NULL) == STATUS_INVALID_PARAMETER && files[f].Size == 700"),
+    ("a direct request's MDL freed that the driver took out", "vxd_file.c",
+     "if (mdl && WkPoolDisown(&owned) && irp->MdlAddress == mdl) {", "if (mdl && WkPoolDisown(&owned)) {",
+     "driverMdl && blocksOut == was + 1"),
     ("a published slot cancelled", "vxd_obj.c",
      "if (entry && entry->Kind == WK_HANDLE_RESERVED) {\n        entry->Kind = 0;",
      "if (entry) {\n        entry->Kind = 0;",
@@ -193,7 +197,7 @@ def selftest():
         for case, source, old, new, failure in CASES:
             helpers = {"vxd_obj.c": OBJ_HELPERS, "vxd_sched.c": SCHED_HELPERS}.get(source, HELPERS)
             check(directory, case, source, old, new, TEST, flags, helpers=helpers, failure=failure)
-    print("vmm_file_alter: skipped file size query and %d faults of records 0021 and 0186 caught" % len(CASES))
+    print("vmm_file_alter: skipped file size query and %d faults of records 0021, 0186 and 0211 caught" % len(CASES))
 
 
 if __name__ == "__main__":

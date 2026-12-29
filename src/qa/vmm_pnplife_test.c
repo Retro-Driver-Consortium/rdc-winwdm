@@ -1960,7 +1960,12 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
         NTSTATUS status = down(device, irp);
         ((VOID (NTAPI *)(PDEVICE_OBJECT))WkLoaderLookupTest("IoDetachDevice"))(lower);
         { int g; for (g = 0; g < fdoCount; ++g) if (fdos[g] == device) fdoGone[g] = 1; }
-        WvIoDeleteDevice(device);
+        {
+            /* What this driver still reads out of the device it has deleted is there. */
+            long blocks = blocksOut;
+            WvIoDeleteDevice(device);
+            CHECK(blocksOut == blocks && WkIoExtra(device) && WkIoExtra(device)->Deleted);
+        }
         return status;
     }
     default:
@@ -3127,7 +3132,7 @@ static void interfacesAndNotification(void)
         WkPoolFree(list);
     }
     CHECK(n > 2 && n < 20);
-    CHECK(set(&l1, TRUE) == STATUS_SUCCESS && s1.Arrivals == 0 && set(&l3, TRUE) == STATUS_SUCCESS && set(&l2, TRUE) == STATUS_SUCCESS);
+    CHECK(set(&l1, TRUE) == STATUS_OBJECT_NAME_EXISTS && s1.Arrivals == 0 && set(&l3, TRUE) == STATUS_SUCCESS && set(&l2, TRUE) == STATUS_SUCCESS);
     CHECK(add(2, 1, (PVOID)&one, NULL, (PVOID)seenCall, &s2, &e2) == STATUS_SUCCESS && s2.Arrivals == 2);
     drain();
     CHECK(s1.Arrivals == 2 && s2.Arrivals == 2 && !s1.Removals && !memcmp(s1.Last, l3.Buffer, l3.Length));
@@ -3136,7 +3141,16 @@ static void interfacesAndNotification(void)
     {
         WK_AUDIO_PIN first = {0}, second = {0};
         UNICODE_STRING reference;
+        static const GUID audio = { 0x6994ad04, 0x93ef, 0x11d0, { 0xa3, 0xcc, 0x00, 0xa0, 0xc9, 0x22, 0x31, 0x96 } };
+        UNICODE_STRING k1, k3;
+        /* Interfaces of other classes are no audio filters. */
         PDEVICE_OBJECT found = WkPnpAudioFilter(pdo, 0, &first, &reference);
+        CHECK(!found);
+        if (found) WkObjectDereference(found);
+        CHECK(registerInterface(pdo, &audio, NULL, &k1) == STATUS_SUCCESS && set(&k1, TRUE) == STATUS_SUCCESS);
+        CHECK(registerInterface(pdo, &audio, &sub, &k3) == STATUS_SUCCESS && set(&k3, TRUE) == STATUS_SUCCESS);
+        drain();
+        found = WkPnpAudioFilter(pdo, 0, &first, &reference);
         CHECK(found == pdo && first.Instance && first.Generation && !reference.Length);
         if (found) WkObjectDereference(found);
         found = WkPnpAudioFilter(pdo, first.Instance, &second, &reference);
@@ -3145,6 +3159,8 @@ static void interfacesAndNotification(void)
         found = WkPnpAudioFilter(pdo, second.Instance, &first, &reference);
         CHECK(!found);
         if (found) WkObjectDereference(found);
+        CHECK(set(&k1, FALSE) == STATUS_SUCCESS && set(&k3, FALSE) == STATUS_SUCCESS);
+        drain();
     }
     /* One that unregisters itself in its routine is called once. */
     s3.UnregisterSelf = 1;
@@ -3153,7 +3169,11 @@ static void interfacesAndNotification(void)
     poolFailAt = -1;                   /* a disabling takes none */
     CHECK(set(&l1, FALSE) == STATUS_SUCCESS);
     poolFailAt = 0;
+    /* A redundant request says so and changes nothing (WDK,
+     * IoSetDeviceInterfaceState); the counts below hold it to that. */
+    CHECK(set(&l1, FALSE) == STATUS_OBJECT_NAME_NOT_FOUND);
     CHECK(set(&l1, TRUE) == STATUS_SUCCESS);
+    CHECK(set(&l1, TRUE) == STATUS_OBJECT_NAME_EXISTS);
     drain();
     CHECK(s1.Removals == 1 && s1.Arrivals == 3 && s2.Removals == 1 && s2.Arrivals == 3 && s3.Removals == 1 && s3.Arrivals == 0);
     CHECK(drop(e3) == STATUS_INVALID_PARAMETER && drop(e1) == STATUS_SUCCESS);

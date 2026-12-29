@@ -26,6 +26,7 @@
 typedef struct {
     WK_DEVICE_EXTRA Extra;             /* first: DeviceObjectExtension points here */
     UNICODE_STRING Name;               /* the device's name in the name space, or empty */
+    PDEVICE_OBJECT NextHeld;           /* deleted while a request of the PnP manager was out */
 } WK_DEVICE_PRIVATE;
 
 typedef struct {
@@ -146,6 +147,49 @@ NTSTATUS NTAPI WvIoCreateDevice(PDRIVER_OBJECT driver, ULONG extension,
     return STATUS_SUCCESS;
 }
 
+/* The devices deleted while a request of the Plug and Play manager is with
+ * a driver. A driver's removal may delete the devices of a list and only
+ * then read the link to the next one out of the device just deleted: the
+ * reference its deletion gives back is kept until the request has ended, and
+ * the memory with it (design record 0215). */
+static ULONG deletesHeld;               /* requests out, one within another included */
+static PDEVICE_OBJECT heldDevices;
+
+VOID WkIoHoldDeletes(VOID)
+{
+    ULONG token = WkPlatDisable();
+    ++deletesHeld;
+    WkPlatRestore(token);
+}
+
+VOID WkIoReleaseDeletes(VOID)
+{
+    PDEVICE_OBJECT device = NULL;
+    ULONG token = WkPlatDisable();
+    if (!--deletesHeld) {
+        device = heldDevices;
+        heldDevices = NULL;
+    }
+    WkPlatRestore(token);
+    while (device) {
+        PDEVICE_OBJECT next = ((WK_DEVICE_PRIVATE *)device->DeviceObjectExtension)->NextHeld;
+        WkObjectDereference(device);
+        device = next;
+    }
+}
+
+static BOOLEAN holdDeleted(PDEVICE_OBJECT device, WK_DEVICE_PRIVATE *private)
+{
+    ULONG token = WkPlatDisable();
+    BOOLEAN held = deletesHeld != 0;
+    if (held) {
+        private->NextHeld = heldDevices;
+        heldDevices = device;
+    }
+    WkPlatRestore(token);
+    return held;
+}
+
 /* The memory goes with the last reference; the name and the driver's list
  * let go of the device now, as on NT. */
 VOID NTAPI WvIoDeleteDevice(PDEVICE_OBJECT device)
@@ -172,7 +216,7 @@ VOID NTAPI WvIoDeleteDevice(PDEVICE_OBJECT device)
         WkPoolFree(private->Name.Buffer);
         private->Name.Buffer = NULL;
     }
-    WkObjectDereference(device);
+    if (!holdDeleted(device, private)) WkObjectDereference(device);
 }
 
 PDEVICE_OBJECT NTAPI WvIoGetAttachedDevice(PDEVICE_OBJECT device)
@@ -375,7 +419,14 @@ NTSTATUS FASTCALL WvIofCallDriver(PDEVICE_OBJECT device, PIRP irp)
     return STATUS_INVALID_DEVICE_REQUEST;
 }
 
-static NTSTATUS NTAPI ioCallDriver(PDEVICE_OBJECT device, PIRP irp) { return WvIofCallDriver(device, irp); }
+/* A hosted driver's own call, not one of this image's. */
+static NTSTATUS FASTCALL hostedCallDriver(PDEVICE_OBJECT device, PIRP irp)
+{
+    NTSTATUS status = WvIofCallDriver(device, irp);
+    WkSchedSpinRest();                 /* here nothing uses DEVICE or IRP any more */
+    return status;
+}
+static NTSTATUS NTAPI ioCallDriver(PDEVICE_OBJECT device, PIRP irp) { return hostedCallDriver(device, irp); }
 
 VOID FASTCALL WvIofCompleteRequest(PIRP irp, CCHAR boost)
 {
@@ -1463,7 +1514,7 @@ const WK_EXPORT WkIoExports[] = {
     { "IoBuildDeviceIoControlRequest", (PVOID)ioBuildDeviceIoControlRequest },
     { "IoBuildSynchronousFsdRequest", (PVOID)ioBuildSynchronousFsdRequest },
     { "IoBuildAsynchronousFsdRequest", (PVOID)ioBuildAsynchronousFsdRequest },
-    { "IofCallDriver", (PVOID)WvIofCallDriver },
+    { "IofCallDriver", (PVOID)hostedCallDriver },
     { "IoCallDriver", (PVOID)ioCallDriver },
     { "IoForwardIrpSynchronously", (PVOID)ioForwardIrpSynchronously },
     { "IoSetCompletionRoutineEx", (PVOID)ioSetCompletionRoutineEx },

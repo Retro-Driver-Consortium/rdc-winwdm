@@ -2608,6 +2608,7 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     status = WhFindSystemModules(driver);
     if (!NT_SUCCESS(status)) { WhLog("host: the kernel and the HAL not found -> %x\n", status); return status; }
     WhLogInit();
+    WhLogKernelDebugger((const volatile BOOLEAN *)WhSystemRoutine("KdDebuggerEnabled"));
     WhAudioInit(registryPath);
     WhKmdfRouteStart();
     WhKernelInit();

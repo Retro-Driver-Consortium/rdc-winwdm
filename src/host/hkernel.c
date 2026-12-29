@@ -1,6 +1,7 @@
 /* NT kernel and HAL services that WDM drivers import but NT 3.1 - 4.0 lack,
  * plus small runtime helpers shared by the host. */
 #include "host.h"
+#include "hdevqueue.h"
 #include "hfsdpure.h"
 #include "h600pure.h"
 #include "hmsihlpr.h"
@@ -1170,9 +1171,11 @@ static POWER_STATE NTAPI poSetPowerState(PDEVICE_OBJECT device, POWER_STATE_TYPE
 {
     WH_NODE *n = WhNodeFromDevice(device);
     POWER_STATE old;
-    old.DeviceState = PowerDeviceD0;
+    UCHAR kept = PowerDeviceD0;             /* or PowerSystemWorking, the same number */
+    BOOLEAN own = WhStartSetPower(device, (BOOLEAN)(type == SystemPowerState), (UCHAR)state.DeviceState, &kept);
+    old.DeviceState = (DEVICE_POWER_STATE)kept;
     if (n && type == DevicePowerState) {
-        old.DeviceState = n->Power;
+        if (!own) old.DeviceState = n->Power;       /* a PDO the host made itself */
         n->Power = state.DeviceState;
         if (n->HostPdo) n->HostPdo->Power = state.DeviceState;
     }

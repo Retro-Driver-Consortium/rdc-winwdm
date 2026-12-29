@@ -38,6 +38,16 @@ static DQ_START *dqExtra(PDEVICE_OBJECT device)
     KeReleaseSpinLock(&startsLock, old);
     return p;
 }
+BOOLEAN WhStartSetPower(PDEVICE_OBJECT device, BOOLEAN system, UCHAR state, UCHAR *kept)
+{
+    DQ_START *p;
+    KIRQL old;
+    KeAcquireSpinLock(&startsLock, &old);
+    p = WhStartFind(starts, device);
+    if (p) *kept = WhStartPower(p, system, state);
+    KeReleaseSpinLock(&startsLock, old);
+    return (BOOLEAN)(p != NULL);
+}
 /* The record lives in the device's extension (WhStartLayout), so holding
  * a deletion there needs no allocation and has no table to fill. A PDO the
  * host made itself (a PCI function, a USB device or function) has no

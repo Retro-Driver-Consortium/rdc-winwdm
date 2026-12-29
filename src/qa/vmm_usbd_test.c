@@ -1009,6 +1009,50 @@ static void testCngImports(void)
     CHECK(blocks == 0);
 }
 
+/* The loader's one use of wdmwmilib.c, which qa/wmilib_test.c covers. */
+static void wmiRoutine(void) {}
+void *NTAPI WkWmiLookup(const char *name)
+{
+    return strcmp(name, "WmiSystemControl") ? NULL : (void *)wmiRoutine;
+}
+
+static void noteWmi(PVOID context, const char *module, const char *name)
+{
+    (void)context;
+    CHECK(!strcmp(module, "wmilib.sys") && !strcmp(name, "WmiSystemControl"));
+}
+
+/* wmilib.sys on Windows 95 (record 0213): WinWDM's routines only where no
+ * folder holds the file; one that is there and cannot be opened is refused. */
+static void testWmiImports(void)
+{
+    UCHAR file[IMAGE_BYTES];
+    PUCHAR image;
+    ULONG handle, size, imports, missing;
+    PVOID entry;
+    unsigned i;
+
+    vmmVersion = 0x0400;
+    cngWorld = 1;
+    for (i = 0; i < 2; ++i) {
+        cngPaths[0] = i ? "C:\\WINDOWS\\WINWDM\\WMILIB.SYS" : NULL;
+        cngResults[0] = 0x20;              /* a sharing violation */
+        cngPaths[1] = NULL;
+        reports = 0;
+        makeImporter(file);
+        strcpy((char *)file + MODULE_NAME, "wmilib.sys");
+        strcpy((char *)file + IMPORT_NAME + 2, "WmiSystemControl");
+        CHECK(WkLoaderMap("C:\\WINDOWS\\SYSTEM\\driver.sys", file, sizeof(file), &image, &handle, &size, &entry,
+                          &imports, &missing, noteWmi, NULL) == STATUS_SUCCESS);
+        CHECK(imports == 1 && missing == i);
+        CHECK(image && *(PULONG)(image + IAT) == (ULONG)(ULONG_PTR)(i ? (PVOID)notImplemented : (PVOID)wmiRoutine));
+        if (handle) WkLoaderUnmap(handle);
+        freeLibraries();
+        CHECK(!blocks && !imageSectionHandles);
+    }
+    cngWorld = 0;
+}
+
 static void testMalformedImports(void)
 {
     UCHAR file[IMAGE_BYTES];
@@ -1178,6 +1222,7 @@ int main(void)
     testImageLevel(0x100);
     testImageLevel(0);
     testMalformedImports();
+    testWmiImports();
     testCngImports();
     testNames();
     testConfiguration();

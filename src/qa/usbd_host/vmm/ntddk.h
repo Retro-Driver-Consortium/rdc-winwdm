@@ -7,6 +7,11 @@
 #include "../../vmm_reg_host/ntddk.h"
 #include <string.h>
 
+#ifndef GUID_DEFINED
+#define GUID_DEFINED
+typedef struct { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; } GUID;
+#endif
+
 typedef enum {
     NonPagedPool, PagedPool, NonPagedPoolMustSucceed, DontUseThisType,
     NonPagedPoolCacheAligned, PagedPoolCacheAligned, NonPagedPoolCacheAlignedMustS

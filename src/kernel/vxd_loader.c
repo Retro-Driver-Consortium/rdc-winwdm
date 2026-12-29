@@ -23,6 +23,7 @@
 #include "wkpe.h"
 #include "protocol.h"
 #include "resident.h"
+#include "wdmwmilib.h"
 #include "vxd_host.h"
 #include "vxd_plat31.h"
 #include "wdmsvc.h"
@@ -1242,7 +1243,7 @@ static NTSTATUS mapImage(const char *path, const UCHAR *file, ULONG size, unsign
                     const char *folders[WK_LIB_FOLDERS + 1];
                     c.Note = note;
                     c.Context = context;
-                    c.CheckOpenError = same(module, "usbd.sys") && WkPlat31IsWindows95();
+                    c.CheckOpenError = (same(module, "usbd.sys") || same(module, "wmilib.sys")) && WkPlat31IsWindows95();
 #ifndef WK_LOADER_HOST_TEST
                     if (same(module, WK_KMDF_LOADER) || same(module, WK_KMDF_LIBRARY))
                         library = kmdfImport(module, depth, &c);
@@ -1305,6 +1306,11 @@ static NTSTATUS mapImage(const char *path, const UCHAR *file, ULONG size, unsign
                             address = WkLibExport(library->Base, library->Size, name, 0, 0, &forwarded);
                         else if (usbdSearch)
                             address = WkLoaderLookupUsbd(usbdSearch, name);
+                        /* No WMILIB.SYS file was found; one that is there and
+                         * refused is not passed over (record 0213). */
+                        else if (same(module, "wmilib.sys") && WkLibAliasAbsent(libraries, module) &&
+                                 (address = WkWmiLookup(name)) != NULL)
+                            ;
                         else if (ownLevel && same(module, "ntoskrnl.exe") &&
                                  same(name, "IoIsWdmVersionAvailable") &&
                                  (address = WkIoWdmVersionRoutine(ownLevel)) != NULL)

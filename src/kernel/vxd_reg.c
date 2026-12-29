@@ -1818,15 +1818,15 @@ static NTSTATUS NTAPI wvRtlUnicodeStringToInteger(PCUNICODE_STRING string, ULONG
     BOOLEAN negative = FALSE;
     PCWSTR s = string->Buffer;
     if (base != 0 && base != 2 && base != 8 && base != 10 && base != 16) return STATUS_INVALID_PARAMETER;
-    while (i < chars && (s[i] == ' ' || s[i] == '\t')) ++i;
+    while (i < chars && s[i] <= ' ') ++i;
     if (i < chars && (s[i] == '+' || s[i] == '-')) negative = s[i++] == '-';
     if (!base) {
         base = 10;
         if (i + 1 < chars && s[i] == '0') {
             WCHAR p = s[i + 1];
-            if (p == 'x' || p == 'X') base = 16;
-            else if (p == 'o' || p == 'O') base = 8;
-            else if (p == 'b' || p == 'B') base = 2;
+            if (p == 'x') base = 16;
+            else if (p == 'o') base = 8;
+            else if (p == 'b') base = 2;
             if (base != 10) i += 2;
         }
     }

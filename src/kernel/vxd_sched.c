@@ -80,7 +80,7 @@ typedef struct _WK_THREAD {
     ULONG WaitCount;
     BOOLEAN AllocatedBlocks;
     ULONG CriticalDepth;
-    LIST_ENTRY Mutants;
+    ULONG GuardedDepth;                /* at every level: WkSchedSpinRest asks for it */
     PKWAIT_BLOCK Blocks;
     KWAIT_BLOCK Inline[WK_WAIT_INLINE];
     KTIMER Timeout;
@@ -90,6 +90,9 @@ typedef struct _WK_THREAD {
     LONG Saturation;                   /* -1, 0 or 1, as XP's KTHREAD.Saturation */
     struct _WK_THREAD *OutsideOwner;   /* dispatcher owner for a stack wait record */
     BOOLEAN HardErrorsDisabled;        /* IoSetThreadHardErrorMode's per-thread flag */
+    BOOLEAN DriverMade;                /* by PsCreateSystemThread, not one of this image's */
+    ULONGLONG RestChoice;              /* its count when WkSchedSpinRest put it to rest, 0 once it runs again */
+    ULONGLONG LastChoice;              /* its count when it last came to run, rested or was made */
     PDEVICE_OBJECT VerifyDevice;       /* IoGetDeviceToVerify's device, referenced */
     ULONG RunMilliseconds;             /* its slices so far (KeQueryRuntimeThread) */
     ULONG TraceShortWaits;
@@ -101,7 +104,6 @@ typedef struct _WK_THREAD {
 
 typedef struct {
     WK_THREAD Base;
-    ULONG GuardedDepth;
     UCHAR Activity[16];
 } WK_THREAD_600;
 
@@ -174,7 +176,20 @@ BOOLEAN (*WkSchedLogServe)(VOID) = NULL;
 static WK_SCHED_PUMP *pumps;
 static ULONG_PTR passThread;             /* the VMM thread in the pass */
 static BOOLEAN initialized;
-static PKMUTANT nativeMutants;
+/* The mutexes held on Windows 95, oldest first, in this image's memory: the
+ * mutexes lie in the drivers', which may overwrite or free them while they
+ * are held, so nothing here follows a link in one (design record 0215,
+ * section 3). Read and written with interrupts masked. */
+typedef struct {
+    PKMUTANT Mutex;
+    struct _WK_THREAD *Owner;          /* a hosted thread, or systemThread */
+    ULONG_PTR Native;                  /* systemThread: the VMM thread that holds it */
+    BOOLEAN ApcDisable;
+} WK_HELD_MUTEX;
+#define WK_HELD_FIRST 64
+static WK_HELD_MUTEX heldFirst[WK_HELD_FIRST], *heldMutexes = heldFirst;
+static ULONG heldCount, heldRoom = WK_HELD_FIRST;
+static LIST_ENTRY heldLink = { &heldLink, &heldLink };     /* what a held mutex's own entry shows */
 static WK_THREAD systemThread;         /* KeGetCurrentThread outside WINWDM threads */
 static BOOLEAN dispatcherWait;
 static ULONG dispatcherWaitFlags;
@@ -584,33 +599,76 @@ static WK_THREAD *dispatcherThread(VOID)
     return thread;
 }
 
-/* systemThread is a native-owner marker; Flink holds the VMM thread handle. */
-static BOOLEAN mutexOwnedBy(PKMUTANT mutex, WK_THREAD *thread)
+static ULONG findHeld(PKMUTANT mutex)
 {
-    if (mutex->OwnerThread != (struct _KTHREAD *)thread) return FALSE;
-    return thread != &systemThread || !win95() ||
-        (ULONG_PTR)mutex->MutantListEntry.Flink == WkPlatCurrentThread();
+    ULONG i;
+    for (i = 0; i < heldCount && heldMutexes[i].Mutex != mutex; ++i) ;
+    return i;
 }
 
-static PKMUTANT nextNativeMutant(PKMUTANT mutex)
+#ifdef WK_HOST_TEST
+ULONG WkSchedTestHeld(VOID) { return heldCount; }
+#endif
+
+static VOID dropHeld(ULONG at)
 {
-    return (PKMUTANT)mutex->MutantListEntry.Blink;
+    for (--heldCount; at < heldCount; ++at) heldMutexes[at] = heldMutexes[at + 1];
+}
+
+/* With no record left the mutex is held all the same, and by its marker
+ * alone: its owner releases it, but nothing abandons it at the owner's end,
+ * it does not count for KeAreApcsDisabled, and any native thread passes for
+ * the native owner. */
+static VOID recordHeld(PKMUTANT mutex, struct _WK_THREAD *owner)
+{
+    ULONG at = findHeld(mutex);
+    if (at == heldRoom) return;
+    if (at == heldCount) ++heldCount;
+    heldMutexes[at].Mutex = mutex;
+    heldMutexes[at].Owner = owner;
+    heldMutexes[at].Native = owner == &systemThread ? WkPlatCurrentThread() : 0;
+    heldMutexes[at].ApcDisable = mutex->ApcDisable != 0;
+}
+
+/* Twice the room before half of it is used up; from a caller that may
+ * allocate, not from the wait that takes a mutex. */
+static VOID growHeld(VOID)
+{
+    ULONG room = heldRoom, i, token;
+    WK_HELD_MUTEX *more, *old;
+    if (heldCount < room / 2) return;
+    more = WkPoolAllocate(2 * room * sizeof(*more));
+    if (!more) return;
+    token = WkPlatDisable();
+    old = heldMutexes;
+    if (room == heldRoom) {
+        for (i = 0; i < heldCount; ++i) more[i] = old[i];
+        heldMutexes = more;
+        heldRoom = 2 * room;
+    } else old = more;                 /* grown meanwhile */
+    WkPlatRestore(token);
+    if (old != heldFirst) WkPoolFree(old);
+}
+
+/* systemThread is a native-owner marker; the record names the VMM thread. */
+static BOOLEAN mutexOwnedBy(PKMUTANT mutex, WK_THREAD *thread)
+{
+    ULONG token, at;
+    BOOLEAN owned = mutex->OwnerThread == (struct _KTHREAD *)thread;
+    if (!owned || thread != &systemThread || !win95()) return owned;
+    token = WkPlatDisable();
+    at = findHeld(mutex);
+    owned = at == heldCount || heldMutexes[at].Native == WkPlatCurrentThread();
+    WkPlatRestore(token);
+    return owned;
 }
 
 static VOID unlinkMutant(PKMUTANT mutex)
 {
-    if (mutex->OwnerThread == (PKTHREAD)&systemThread) {
-        PKMUTANT scan, previous = NULL;
-        for (scan = nativeMutants; scan && scan != mutex; scan = nextNativeMutant(scan))
-            previous = scan;
-        if (scan) {
-            if (previous) previous->MutantListEntry.Blink = mutex->MutantListEntry.Blink;
-            else nativeMutants = nextNativeMutant(mutex);
-        }
-        mutex->MutantListEntry.Flink = mutex->MutantListEntry.Blink = NULL;
-    } else {
-        listRemove(&mutex->MutantListEntry);
-    }
+    ULONG token = WkPlatDisable(), at = findHeld(mutex);
+    if (at != heldCount) dropHeld(at);
+    WkPlatRestore(token);
+    mutex->MutantListEntry.Flink = mutex->MutantListEntry.Blink = NULL;
     mutex->OwnerThread = NULL;
 }
 
@@ -642,13 +700,10 @@ static BOOLEAN consume(DISPATCHER_HEADER *object, WK_THREAD *thread)
         PKMUTANT mutex = (PKMUTANT)object;
         BOOLEAN abandoned = FALSE;
         if (win95() && object->SignalState == 1) {
-            if (thread == &systemThread) {
-                mutex->MutantListEntry.Flink = (PLIST_ENTRY)WkPlatCurrentThread();
-                mutex->MutantListEntry.Blink = (PLIST_ENTRY)nativeMutants;
-                nativeMutants = mutex;
-            } else {
-                listInsertTail(&thread->Mutants, &mutex->MutantListEntry);
-            }
+            ULONG token = WkPlatDisable();
+            recordHeld(mutex, thread);
+            WkPlatRestore(token);
+            mutex->MutantListEntry.Flink = mutex->MutantListEntry.Blink = &heldLink;
             abandoned = mutex->Abandoned;
             mutex->Abandoned = FALSE;
         }
@@ -978,6 +1033,7 @@ static NTSTATUS waitObjectsCore(ULONG count, DISPATCHER_HEADER **objects, BOOLEA
     if (!thread || WkIrql > APC_LEVEL)
         return waitOutsideThread(count, objects, all, timeout, blocks,
             thread && win95() ? thread : &systemThread);
+    if (WkIrql == PASSIVE_LEVEL && win95()) growHeld();
     status = prepareWait(thread, count, objects, all, blocks);
     if (!NT_SUCCESS(status)) return status;
     thread->State = THREAD_WAITING;
@@ -1193,7 +1249,7 @@ static LONG NTAPI keReleaseSemaphore(PRKSEMAPHORE semaphore, KPRIORITY increment
     BOOLEAN hosted95 = win95();
     ULONG flags = hosted95 ? WkPlatDisable() : 0;
     LONG previous = semaphore->Header.SignalState;
-    (void)increment;
+    (void)increment;                   /* no boost: design record 0212, section 4 */
     if (adjustment < 0 || (!hosted95 && adjustment == 0) ||
         (LONGLONG)previous + adjustment > semaphore->Limit) {
         if (hosted95) {
@@ -1213,9 +1269,22 @@ static LONG NTAPI keReleaseSemaphore(PRKSEMAPHORE semaphore, KPRIORITY increment
 static LONG NTAPI keReadStateSemaphore(PRKSEMAPHORE semaphore) { return semaphore->Header.SignalState; }
 
 /* Mutexes: SignalState 1 is free; each acquisition by the owner takes one. */
+/* Memory about to be freed, or a mutex made anew: the record of a mutex held
+ * there goes. The mutex is not touched and nobody is woken: a waiter's block
+ * may lie in the same memory. */
+VOID WkSchedForgetMutants(PVOID start, SIZE_T bytes)
+{
+    ULONG token = WkPlatDisable(), at = 0;
+    while (at < heldCount)
+        if ((ULONG_PTR)heldMutexes[at].Mutex - (ULONG_PTR)start < bytes) dropHeld(at);
+        else ++at;
+    WkPlatRestore(token);
+}
+
 static VOID NTAPI keInitializeMutex(PRKMUTEX mutex, ULONG level)
 {
     (void)level;
+    WkSchedForgetMutants(mutex, sizeof(*mutex));
     initHeader(&mutex->Header, WK_TYPE_MUTANT, sizeof(KMUTEX) / sizeof(LONG), 1);
     mutex->OwnerThread = NULL;
     mutex->Abandoned = FALSE;
@@ -1250,8 +1319,7 @@ static ULONG regionDepth(LONG change, BOOLEAN guarded)
     WK_THREAD *thread = hostedThread(id);
     WK_NATIVE_REGION **link, *entry, *spare = NULL;
     if (thread) {
-        depth = changeRegion(guarded ? &((WK_THREAD_600 *)thread)->GuardedDepth :
-            &thread->CriticalDepth, change);
+        depth = changeRegion(guarded ? &thread->GuardedDepth : &thread->CriticalDepth, change);
         WkPlatRestore(token);
         return depth;
     }
@@ -1363,12 +1431,26 @@ static LONG NTAPI keReleaseMutex(PRKMUTEX mutex, BOOLEAN wait)
 
 static LONG NTAPI keReadStateMutex(PRKMUTEX mutex) { return mutex->Header.SignalState; }
 
-static VOID abandonMutant(PKMUTANT mutex)
+/* What a thread that ends still holds is abandoned, the oldest first; one
+ * its driver has overwritten meanwhile is only forgotten. */
+static VOID abandonHeld(WK_THREAD *owner, ULONG_PTR native)
 {
-    unlinkMutant(mutex);
-    mutex->Header.SignalState = 1;
-    mutex->Abandoned = TRUE;
-    signalObject(&mutex->Header, 0);
+    ULONG at, token = WkPlatDisable();
+    for (;;) {
+        PKMUTANT mutex;
+        for (at = 0; at < heldCount && (heldMutexes[at].Owner != owner || heldMutexes[at].Native != native); ++at) ;
+        if (at == heldCount) break;
+        mutex = heldMutexes[at].Mutex;
+        if (mutex->Header.Type != WK_TYPE_MUTANT || mutex->OwnerThread != (PKTHREAD)owner) {
+            dropHeld(at);
+            continue;
+        }
+        unlinkMutant(mutex);
+        mutex->Header.SignalState = 1;
+        mutex->Abandoned = TRUE;
+        signalObject(&mutex->Header, 0);   /* a waiter it wakes records the mutex as its own */
+    }
+    WkPlatRestore(token);
 }
 
 /* Hosted threads track APC suppression even though WINWDM delivers no APCs. */
@@ -1387,24 +1469,17 @@ static VOID NTAPI keLeaveCriticalRegion(VOID)
 BOOLEAN NTAPI Wk600NormalApcsDisabled(VOID)
 {
     WK_THREAD *thread;
-    PLIST_ENTRY entry;
-    PKMUTANT mutex;
-    ULONG_PTR id;
-    ULONG flags;
-    BOOLEAN disabled;
+    ULONG_PTR native;
+    ULONG flags, i;
+    BOOLEAN disabled = FALSE;
     if (Wk600CriticalRegion(0)) return TRUE;
     if (!win95()) return FALSE;
     thread = dispatcherThread();
-    if (thread) {
-        for (entry = thread->Mutants.Flink; entry != &thread->Mutants; entry = entry->Flink)
-            if (CONTAINER(entry, KMUTANT, MutantListEntry)->ApcDisable) return TRUE;
-        return FALSE;
-    }
-    id = WkPlatCurrentThread();
+    native = thread ? 0 : WkPlatCurrentThread();
     flags = WkPlatDisable();
-    disabled = FALSE;
-    for (mutex = nativeMutants; mutex && !disabled; mutex = nextNativeMutant(mutex))
-        disabled = mutex->ApcDisable && (ULONG_PTR)mutex->MutantListEntry.Flink == id;
+    for (i = 0; i < heldCount && !disabled; ++i)
+        disabled = heldMutexes[i].ApcDisable && heldMutexes[i].Native == native &&
+            heldMutexes[i].Owner == (thread ? thread : &systemThread);
     WkPlatRestore(flags);
     return disabled;
 }
@@ -1660,9 +1735,7 @@ static VOID endThread(WK_THREAD *thread, NTSTATUS status)
 #ifdef WK_XP_PRIVATE_TIMERS
     rundownTimerApcs(thread);
 #endif
-    if (win95())
-        while (!listEmpty(&thread->Mutants))
-            abandonMutant(CONTAINER(thread->Mutants.Flink, KMUTANT, MutantListEntry));
+    if (win95()) abandonHeld(thread, 0);
     if (WkFpuDepth) fpuStop(0x103, (ULONG_PTR)thread, 0);
     thread->State = THREAD_ENDED;
     thread->HardErrorsDisabled = FALSE;
@@ -1687,6 +1760,8 @@ static VOID removeThread(PVOID body)
     thread->Context = NULL;
 }
 
+static ULONGLONG threadChoices = 1;     /* and of rests; never 0, no rest */
+
 /* A thread built but not yet runnable: everything that can fail happens
    here, so a caller can still back out with one dereference. */
 static WK_THREAD *newThread(PKSTART_ROUTINE routine, PVOID context)
@@ -1702,7 +1777,7 @@ static WK_THREAD *newThread(PKSTART_ROUTINE routine, PVOID context)
     thread->StartContext = context;
     thread->Blocks = thread->Inline;
     thread->CriticalDepth = 0;
-    listInit(&thread->Mutants);
+    thread->LastChoice = threadChoices;     /* no turn owed by a rest that began before it was made */
     thread->Priority = thread->BasePriority = WK_SYSTEM_BASE_PRIORITY;
     thread->Saturation = 0;
     thread->OutsideOwner = NULL;
@@ -1780,6 +1855,7 @@ static NTSTATUS NTAPI psCreateSystemThread(PHANDLE handle, ULONG access, POBJECT
         client->UniqueProcess = (HANDLE)(ULONG_PTR)WK_SYSTEM_PROCESS_ID;
         client->UniqueThread = thread->Id;
     }
+    thread->DriverMade = TRUE;
     startThread(thread);
     return STATUS_SUCCESS;
 }
@@ -1943,6 +2019,7 @@ static LONG NTAPI keSetBasePriorityThread(PKTHREAD thread, LONG increment)
  * hosted slice exclude other VMM threads but include work charged to the
  * carrier. Other hosts still measure elapsed slice time (0040, 0094). */
 static ULONG sliceStart;
+static ULONG sliceClock;                /* the same start by the system's clock */
 
 static ULONG runtimeClock(VOID)
 {
@@ -1960,6 +2037,18 @@ static ULONG NTAPI keQueryRuntimeThread(PKTHREAD thread, PULONG userTime)
     if (t == current) ms += runtimeClock() - sliceStart;
     WkPlatRestore(token);
     return ms / 10;
+}
+
+/* The running thread waits for the clock alone. */
+static VOID restThread(WK_THREAD *thread, LONGLONG interval)
+{
+    thread->WaitCount = 0;
+    thread->TraceWaitTimer = 0;
+#if WK_VMM_PORT_TRACE
+    thread->TraceWaitPort = FALSE;
+#endif
+    armTimer(&thread->Timeout, dueToInterruptTime(interval));
+    block(thread);
 }
 
 static NTSTATUS NTAPI keDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER interval)
@@ -1999,14 +2088,35 @@ static NTSTATUS NTAPI keDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alert
         WkIrql = irql;
         return STATUS_SUCCESS;
     }
-    thread->WaitCount = 0;
-    thread->TraceWaitTimer = 0;
-#if WK_VMM_PORT_TRACE
-    thread->TraceWaitPort = FALSE;
-#endif
-    armTimer(&thread->Timeout, dueToInterruptTime(interval->QuadPart));
-    block(thread);
+    restThread(thread, interval->QuadPart);
     return STATUS_SUCCESS;
+}
+
+/* A hosted thread that has not waited for this long lets the others run. */
+#define WK_SPIN_MILLISECONDS 50
+
+/* A driver's call that a loop of requests passes through.  A driver's own
+ * thread may send a request again and again that fails at once, as to an
+ * adapter that was just unplugged, and so never wait; the driver's removal,
+ * which would end the loop, is then never reached, and the machine stands.
+ * Windows takes the processor from such a thread; here it rests for one
+ * millisecond once the call is done, at PASSIVE_LEVEL and holding nothing
+ * alone, where Windows could switch too (design record 0214).  Threads of
+ * this image, which carry requests of PnP and shutdown, do not rest.  The
+ * clock can move on at once and end the rest before another thread was
+ * chosen: takeReadyThread gives the others their turn. */
+VOID WkSchedSpinRest(VOID)
+{
+    WK_THREAD *thread;
+    /* Another VMM thread than the pass's may not look at CURRENT. */
+    if (!win95() || !WkSchedPassHere()) return;
+    thread = current;
+    if (!thread || !thread->DriverMade || WkIrql != PASSIVE_LEVEL || dispatcherWait || WkFpuDepth ||
+        Wk600NormalApcsDisabled() || Wk600GuardedRegion(0) || WkPlatMilliseconds() - sliceClock < WK_SPIN_MILLISECONDS)
+        return;
+    /* A count of its own: what was made in this slice is owed its turn. */
+    thread->RestChoice = thread->LastChoice = ++threadChoices;
+    restThread(thread, -10000);
 }
 
 static NTSTATUS NTAPI zwYieldExecution(VOID)
@@ -2252,9 +2362,16 @@ BOOLEAN WkSchedInitialize(VOID)
 
 static BOOLEAN passWorked;
 
+/* The ready thread of the highest priority.  Where that is one that
+ * WkSchedSpinRest put to rest, every other that has not run since its rest
+ * began goes first, once, the one that ran longest ago before the others:
+ * two spinning threads would else hand the processor to each other alone
+ * (record 0214). */
 static PLIST_ENTRY takeReadyThread(VOID)
 {
     PLIST_ENTRY best, entry;
+    WK_THREAD *thread;
+    ULONGLONG since;
     if (!win95()) return listRemoveHead(&readyQueue);
     if (listEmpty(&readyQueue)) return NULL;
     best = readyQueue.Flink;
@@ -2262,6 +2379,19 @@ static PLIST_ENTRY takeReadyThread(VOID)
         if (effectivePriority(CONTAINER(entry, WK_THREAD, ReadyEntry)) >
             effectivePriority(CONTAINER(best, WK_THREAD, ReadyEntry)))
             best = entry;
+    since = CONTAINER(best, WK_THREAD, ReadyEntry)->RestChoice;
+    if (since) {
+        for (entry = readyQueue.Flink; entry != &readyQueue; entry = entry->Flink) {
+            thread = CONTAINER(entry, WK_THREAD, ReadyEntry);
+            if (thread->LastChoice < since) {
+                since = thread->LastChoice;
+                best = entry;
+            }
+        }
+    }
+    thread = CONTAINER(best, WK_THREAD, ReadyEntry);
+    thread->LastChoice = ++threadChoices;
+    thread->RestChoice = 0;
     listRemove(best);
     return best;
 }
@@ -2289,6 +2419,7 @@ static VOID passBody(VOID)
             thread->State = THREAD_RUNNING;
             WkIrql = PASSIVE_LEVEL;
             sliceStart = runtimeClock();
+            sliceClock = WkPlatMilliseconds();
             WkPlatRestore(token);
             schedSwitch(passContext, thread->Context);
             token = WkPlatDisable();
@@ -2305,7 +2436,9 @@ static VOID passBody(VOID)
         passWorked |= work;
     }
     systemThread.RunMilliseconds += runtimeClock() - passStart - inSlices;
-    if (!listEmpty(&readyQueue) || !listEmpty(&dpcQueue))
+    /* A pass that its limit ended has not asked for the timer that its last
+     * slice armed. */
+    if (work || !listEmpty(&readyQueue) || !listEmpty(&dpcQueue))
         WkPlatRequestPass();
 }
 
@@ -2446,7 +2579,6 @@ ULONG WkSchedEntryProcess(ULONG (*action)(PVOID), PVOID argument, ULONG_PTR proc
             entry->Thread->Priority = entry->Thread->BasePriority = WK_SYSTEM_BASE_PRIORITY;
             entry->Thread->Saturation = 0;
             entry->Thread->OutsideOwner = NULL;
-            listInit(&entry->Thread->Mutants);
         }
         entry->Id = id;
         entry->Depth = 0;
@@ -2529,14 +2661,7 @@ VOID WK_CDECL WkSchedDestroyThread(ULONG_PTR id)
         retired = *activity;
         if (retired) *activity = retired->Next;
     }
-    if (win95()) {
-        PKMUTANT mutex = nativeMutants;
-        while (mutex) {
-            PKMUTANT next = nextNativeMutant(mutex);
-            if ((ULONG_PTR)mutex->MutantListEntry.Flink == id) abandonMutant(mutex);
-            mutex = next;
-        }
-    }
+    if (win95()) abandonHeld(&systemThread, id);
     while (*link && (*link)->Id != id) link = &(*link)->Next;
     entry = *link;
     if (entry && !entry->Depth) *link = entry->Next;

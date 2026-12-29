@@ -233,6 +233,7 @@ typedef struct _KDEVICE_QUEUE_ENTRY { LIST_ENTRY DeviceListEntry; ULONG SortKey;
 typedef struct { struct { BOOLEAN Removed; LONG IoCount; KEVENT RemoveEvent; } Common; } IO_REMOVE_LOCK, *PIO_REMOVE_LOCK;
 typedef struct { ULONG OpenCount, Readers, Writers, Deleters, SharedRead, SharedWrite, SharedDelete; } SHARE_ACCESS, *PSHARE_ACCESS;
 typedef struct { NTSTATUS ErrorCode; } IO_ERROR_LOG_PACKET, *PIO_ERROR_LOG_PACKET;
+#define ERROR_LOG_MAXIMUM_SIZE 0x98
 typedef struct {
     struct { PVOID Next; USHORT Depth, Sequence; } ListHead;
     USHORT Depth, MaximumDepth;

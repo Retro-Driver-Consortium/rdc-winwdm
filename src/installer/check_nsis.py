@@ -654,6 +654,7 @@ def wdm9x_source(text, levels):
         File "../build/WKW120.VXD"
         File "../build/W120/WKW120.SYS"
         File "../build/W120/WKW1209.SYS"
+        File "../build/RDCCNG.SYS"
         File "../build/detect/WKD*.SYS"
         IfErrors w120_failed
         WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
@@ -867,7 +868,7 @@ def supplement_source(text, section, uninstaller):
     record = 'w120_clean_record:'
     block = lines[lines.index(arm) + 1:lines.index(record)] if arm in lines and record in lines else []
     deletes = {r'Delete "$SYSDIR\WKW120\%s"' % name
-               for name in ("WKW120.VXD", "WKW120.SYS", "WKW1209.SYS", "WKD*.SYS")}
+               for name in ("WKW120.VXD", "WKW120.SYS", "WKW1209.SYS", "RDCCNG.SYS", "WKD*.SYS")}
     if block != [
             'StrCmp $Wdm120Placed "1" +2', 'StrCmp $Wdm120Placed "3" 0 w120_clean_done',
             'Call Remove98Supplement', 'IfErrors w120_clean_kept', 'StrCpy $Wdm120Placed ""',
@@ -880,7 +881,7 @@ def supplement_source(text, section, uninstaller):
     removal = 'DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"'
     retry = 'WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 3'
     present = {r'IfFileExists "$SYSDIR\WKW120\%s" failed' % name
-               for name in ("WKW120.VXD", "WKW120.SYS", "WKW1209.SYS", "WKD*.SYS")}
+               for name in ("WKW120.VXD", "WKW120.SYS", "WKW1209.SYS", "RDCCNG.SYS", "WKD*.SYS")}
     shared = all(item in lines for item in (registration, removal, retry))
     if shared:
         begin, end = lines.index(registration), lines.index(removal)
@@ -3402,6 +3403,7 @@ def dummy_inputs(build):
         names.add("detect/WKDUSBD.SYS")
         names.add("detect/WKDUSBP.SYS")
         names.add("detect/WKDSEH3.SYS")
+        names.update("detect/WKDCNG%02d.SYS" % number for number in range(12))
         names.update("detect/WKD%05d.SYS" % e["detect"] for e in wkw120list.names() if e["detect"])
         names.update("detect/WKD%05d.SYS" % number for number in detector_numbers())
         patterns.discard("detect/WKD*.SYS")

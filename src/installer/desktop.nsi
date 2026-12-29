@@ -140,6 +140,8 @@ Var Wdm600SoftwareBefore
 Var Wdm120Damaged
 ; 1 when this maintenance run brings this kit's supplement files.
 Var Wdm120Refresh
+; Supplement98Current: a supplement file beyond this kit's is no difference.
+Var Wdm120ExtraOk
 ; 1 when Refresh98Supplement finishes a run left on the second VxD name.
 Var Wdm120Resume
 ; The handle and the WIN32_FIND_DATAA buffer of Supplement98First's walk.
@@ -2749,6 +2751,9 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     File "../build/W120/WKW1209.SYS"
 !endif
 !ifdef L98ME
+    File "../build/RDCCNG.SYS"
+!endif
+!ifdef L98ME
     File "../build/detect/WKD*.SYS"
 !endif
     IfErrors w120_failed
@@ -2998,6 +3003,9 @@ SectionEnd
 !ifdef L95 | LNT4
 ; Pin the CNG stand-in to the identity produced by the build.
 !define /file WDM600_CNG_ID "../build/RDCCNG.ID"
+!endif
+; The 98 family lays the same image beside the supplement, unpinned.
+!ifdef L95 | LNT4 | L98ME
 !define WDM600_CNG_PAYLOAD "../build/RDCCNG.SYS"
 !endif
 !include "setup_wks600.nsh"
@@ -3560,10 +3568,12 @@ Function ${prefix}Remove98Supplement
   Delete "$SYSDIR\WKW120\WKW120.VXD"
   Delete "$SYSDIR\WKW120\WKW120.SYS"
   Delete "$SYSDIR\WKW120\WKW1209.SYS"
+  Delete "$SYSDIR\WKW120\RDCCNG.SYS"
   Delete "$SYSDIR\WKW120\WKD*.SYS"
   IfFileExists "$SYSDIR\WKW120\WKW120.VXD" failed
   IfFileExists "$SYSDIR\WKW120\WKW120.SYS" failed
   IfFileExists "$SYSDIR\WKW120\WKW1209.SYS" failed
+  IfFileExists "$SYSDIR\WKW120\RDCCNG.SYS" failed
   IfFileExists "$SYSDIR\WKW120\WKD*.SYS" failed
   RMDir "$SYSDIR\WKW120"
   ; Side folders and the second VxD name a failed maintenance replacement
@@ -3626,29 +3636,24 @@ Function Recover98Supplement
     Goto recover_done
   recover_live:
   IfFileExists "$SYSDIR\WKW120.OLD\*.*" 0 recover_done
-  ; Under the second name, or while the second file is there (the folder's
-  ; name may be written and not yet on disk), the set aside folder goes only
-  ; beside this kit's whole set. Beside any other, or one that cannot be compared, both stay
-  ; and Setup stops, the second VxD still named: which folder is the better
-  ; one is not known, and neither is deleted on a guess. Under the folder's
-  ; name it goes only beside this kit's whole set, or, for a swap
-  ; of an earlier kit, beside its VxD and library. An unreadable value keeps
-  ; it.
+  ; The set aside folder goes only beside a live folder that holds every file
+  ; of this kit's set byte for byte; a file more is no harm. No set records an
+  ; identity of its own, so no other set is known to be complete: beside it,
+  ; or one that cannot be compared, both stay, Setup stops and the log says
+  ; so. Which folder is the better one is not known, and neither is deleted on
+  ; a guess. An unreadable value keeps it too.
   ClearErrors
   ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
   IfErrors recover_refused
   StrCmp $0 "${W120SIDE}" recover_live_side
-  StrCmp $0 "$SYSDIR\WKW120\WKW120.VXD" 0 recover_refused
-  IfFileExists "${W120SIDE}" 0 recover_live_primary
+  StrCmp $0 "$SYSDIR\WKW120\WKW120.VXD" recover_live_check recover_refused
   recover_live_side:
   IfFileExists "${W120SIDE}" 0 recover_refused
+  recover_live_check:
+  StrCpy $Wdm120ExtraOk 1
   Call Supplement98Current
-  IfErrors recover_refused recover_live_whole
-  recover_live_primary:
-  Call Supplement98Current
-  IfErrors 0 recover_live_whole
-  IfFileExists "$SYSDIR\WKW120\WKW120.VXD" 0 recover_refused
-  IfFileExists "$SYSDIR\WKW120\WKW120.SYS" 0 recover_refused
+  StrCpy $Wdm120ExtraOk ""
+  IfErrors recover_refused
   recover_live_whole:
   RMDir /r "$SYSDIR\WKW120.OLD"
   IfFileExists "$SYSDIR\WKW120.OLD\*.*" recover_refused
@@ -3774,6 +3779,9 @@ Function Refresh98Supplement
   File "../build/W120/WKW1209.SYS"
 !endif
 !ifdef L98ME
+  File "../build/RDCCNG.SYS"
+!endif
+!ifdef L98ME
   File "../build/detect/WKD*.SYS"
 !endif
   SetOutPath "$INSTDIR"
@@ -3781,6 +3789,7 @@ Function Refresh98Supplement
   IfFileExists "$SYSDIR\WKW120.NEW\WKW120.VXD" 0 refresh_clean
   IfFileExists "$SYSDIR\WKW120.NEW\WKW120.SYS" 0 refresh_clean
   IfFileExists "$SYSDIR\WKW120.NEW\WKW1209.SYS" 0 refresh_clean
+  IfFileExists "$SYSDIR\WKW120.NEW\RDCCNG.SYS" 0 refresh_clean
   IfFileExists "$SYSDIR\WKW120.NEW\WKD*.SYS" 0 refresh_clean
   ; Each staged file is flushed before anything names the set.
   StrCpy $R7 "$SYSDIR\WKW120.NEW"
@@ -4006,6 +4015,9 @@ Function Supplement98Current
   File "../build/W120/WKW1209.SYS"
 !endif
 !ifdef L98ME
+  File "../build/RDCCNG.SYS"
+!endif
+!ifdef L98ME
   File "../build/detect/WKD*.SYS"
 !endif
   SetOutPath "$INSTDIR"
@@ -4027,9 +4039,15 @@ Function Supplement98Current
     Call Supplement98Step
     Goto current_kit
   current_kit_done:
+  ; Recovery asks for this kit's files alone.
+  StrCmp $Wdm120ExtraOk 1 0 current_list
+  IntCmp $7 0 current_done
+  StrCpy $Wdm120Refresh 0
+  Goto current_done
+  current_list:
   ; And the folder holds no supplement file this kit does not bring. Every
-  ; supplement file's name starts with WKW or WKD; another file there is not
-  ; a kit's and is no reason to replace the set.
+  ; supplement file but RDCCNG.SYS has a name starting with WKW or WKD; another
+  ; file there is not a kit's and is no reason to replace the set.
   StrCpy $R7 "$SYSDIR\WKW120"
   ClearErrors
   Call Supplement98First
@@ -4038,6 +4056,7 @@ Function Supplement98Current
     StrCmp $6 "" current_live_done
     StrCpy $R8 $6 3
     StrCmp $R8 "WKW" current_live_ours
+    StrCmp $6 "RDCCNG.SYS" current_live_ours
     StrCmp $R8 "WKD" 0 current_live_next
   current_live_ours:
     IntOp $8 $8 + 1

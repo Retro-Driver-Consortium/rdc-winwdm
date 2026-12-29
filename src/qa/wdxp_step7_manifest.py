@@ -28,7 +28,7 @@ def source(path):
 
 
 def capabilities(baseline):
-    native = native_cover(PAIRS)
+    native = native_cover(PAIRS, first_edition_later=False)
     vmm = source("kernel/vxd_loader.c")
     host = source("host/hexport.c")
     supplement = source("kernel/wkw120.c")

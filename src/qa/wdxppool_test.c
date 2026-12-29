@@ -33,6 +33,16 @@ PVOID WkPoolAllocate(SIZE_T bytes)
 
 VOID WkPoolFree(PVOID block) { free(block); --blocks; }
 
+/* The held mutexes in a block go before its pages do. */
+static ULONG_PTR forgotten;
+static SIZE_T forgottenBytes;
+VOID WkSchedForgetMutants(PVOID start, SIZE_T bytes)
+{
+    CHECK(depth);
+    forgotten = (ULONG_PTR)start;
+    forgottenBytes = bytes;
+}
+
 PVOID WkPlatReserve(ULONG pages)
 {
     CHECK(!depth && pages == 2 && !reserved);
@@ -44,6 +54,8 @@ PVOID WkPlatReserve(ULONG pages)
 VOID WkPlatRelease(PVOID base)
 {
     CHECK(!depth && reserved && (ULONG_PTR)base == reservation);
+    if (committed) CHECK(forgotten / PAGE_SIZE == committed && forgottenBytes && forgottenBytes <= PAGE_SIZE);
+    forgotten = 0;
     committed = 0;
     reserved = 0;
 }

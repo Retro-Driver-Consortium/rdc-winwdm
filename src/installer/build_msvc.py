@@ -135,6 +135,7 @@ WHOLE = ['nt', 'class', 'host', 'tests', 'rel1probes', 'selftest', 'vmm', 'wkw12
 PELDR_IMAGES = (
     ('w120', 'W120/WKW120.SYS'),
     ('w120', 'W120/WKW1209.SYS'),
+    ('class', 'RDCCNG.SYS'),
 )
 
 # The options rdc-usb-windows gives MSVC 6.0 for its NT 3.1 to 4.0 images,
@@ -623,7 +624,7 @@ class Build:
                     'htree', 'hrundown', 'hpnp', 'hpnp_pdo', 'hdma', 'hwdm', 'hobjtype', 'hnpxtimer', 'hwdm600', 'hwdmwdf', 'hirp', 'hio120', 'hreg', 'hfile', 'husb', 'husb_urb', 'husb_comp', 'hksusb', 'hport',
                     'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'pcmix', 'haudio', 'hstrlockc', 'hresassign', 'hcov2a', 'hcov2b', 'hcov2c', 'hcov2d', 'h600use']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
-                   'usbd_legacy', 'usbd_w7', 'remove_lock', 'wdremovedbg', 'wdmsvc', 'wdmpower', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmrange', 'wdmcpu', 'wdxpversion', 'wdxpqlock', 'csq', 'irp', 'wkevlog']
+                   'usbd_legacy', 'usbd_w7', 'remove_lock', 'wdremovedbg', 'wdmsvc', 'wdmpower', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmrange', 'wdmcpu', 'wdxpversion', 'wdxpqlock', 'csq', 'irp', 'wkevlog', 'wdmwmilib']
 
     # The converter and the mixer core, shared with the front ends.
     HOST_MIXER = ['wavepcm', 'wkmix']
@@ -1042,6 +1043,8 @@ class Build:
         o['WKWWXIO'] = [d('wkwwxio', 'qa/wwx_io95.c')]
         o['WKEDUPNP'] = [d('edupnp_core', 'qa/edu_pnp_core.c'), d('edupnp', 'qa/edu_pnp.c')]
         o['WKSTOPF'] = [d('wkstopf', 'qa/stopfile95.c')]
+        o['WKDIO'] = [d('wkdio', 'qa/wkdio95.c')]
+        o['WKWMIT'] = [d('wkwmit', 'qa/wkwmit.c')]
         o['WKSEHT'] = [d('wkseht', 'qa/seh_test.c')]
         # Compiled with __try, importing _except_handler3 (design record 0007).
         o['WKSEHC'] = [d('wksehc', 'qa/sehc_test.c')]
@@ -1267,6 +1270,8 @@ class Build:
             ('WKEDUPNP', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKCMPOW', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSTOPF', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKDIO', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKWMIT', [], lib('ntoskrnl.lib', 'hal.lib', 'wmilib.lib')),
             ('WKWWXIO', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHC', [], lib('ntoskrnl.lib', 'hal.lib')),
@@ -1892,6 +1897,7 @@ class Build:
             ('vxd_loader', 'kernel/vxd_loader.c'), ('vxd_pci_device', 'kernel/pci_device.c'),
             ('vxd_pci_bus', 'kernel/pci_bus.c'), ('vxd_wdmsvc', 'kernel/wdmsvc.c'),
             ('vxd_wdmnotify', 'kernel/wdmnotify.c'),
+            ('vxd_wdmwmilib', 'kernel/wdmwmilib.c'),
             # The compiler's handlers and the dispatcher (design record 0007,
             # section 4, steps 5 and 6), shared with WDMHOST.SYS and the
             # build host's test.

@@ -1231,6 +1231,8 @@ static NTSTATUS hostedRequest(WK_FILE *file, UCHAR major, PVOID buffer, ULONG le
     PDEVICE_OBJECT top = file->File.DeviceObject;
     PIRP irp = WvIoAllocateIrp(top->StackSize, FALSE);
     PIO_STACK_LOCATION next;
+    WK_POOL_OWNED owned;
+    PMDL mdl = NULL;
     BOOLEAN copyBack = FALSE;
     NTSTATUS status;
     if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
@@ -1269,10 +1271,11 @@ static NTSTATUS hostedRequest(WK_FILE *file, UCHAR major, PVOID buffer, ULONG le
             }
         } else if (top->Flags & DO_DIRECT_IO) {
             if (length) {
-                PMDL mdl = WvIoAllocateMdl(buffer, length, FALSE, FALSE, irp);
+                mdl = WvIoAllocateMdl(buffer, length, FALSE, FALSE, irp);
                 if (!mdl) { WvIoFreeIrp(irp); return STATUS_INSUFFICIENT_RESOURCES; }
                 irp->MdlAddress = mdl;
                 WvMmBuildMdlForNonPagedPool(mdl);
+                WkPoolOwn(&owned, mdl);
             }
         } else
             irp->UserBuffer = buffer;
@@ -1284,6 +1287,13 @@ static NTSTATUS hostedRequest(WK_FILE *file, UCHAR major, PVOID buffer, ULONG le
     *moved = irp->IoStatus.Information;
     if (*moved > length) *moved = length;
     if (copyBack && !NT_ERROR(status)) copy(buffer, irp->AssociatedIrp.SystemBuffer, (ULONG)*moved);
+    /* The request's own MDL, which IoFreeIrp leaves: out of the chain and
+     * freed, unless the driver freed it or took it out.  The rest of the
+     * chain is the driver's and is not read. */
+    if (mdl && WkPoolDisown(&owned) && irp->MdlAddress == mdl) {
+        irp->MdlAddress = mdl->Next;
+        WvIoFreeMdl(mdl);
+    }
     WvIoFreeIrp(irp);
     return status;
 }

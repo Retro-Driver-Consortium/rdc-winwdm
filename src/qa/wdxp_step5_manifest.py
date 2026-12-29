@@ -35,7 +35,7 @@ SRC = ROOT / "src"
 
 
 def capabilities(audit):
-    native = native_cover(PAIRS)
+    native = native_cover(PAIRS, first_edition_later=False)
     # The earlier receipt stays at its checkpoint. The later supplement
     # publishes these names only on SE and Me.
     supplement = VIDEO | {VALID}

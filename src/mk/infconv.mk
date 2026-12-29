@@ -6,6 +6,8 @@ CHECK_TESTS += build/infconv_test
 CHECK_SELFTESTS += qa/drvnames_kernel_test.py
 # Record 0178: its host tests against altered copies of what they guard.
 CHECK_SELFTESTS += qa/wdmhda_alter.py
+# Record 0111, rules W8 and I8: altered copies of what they decide.
+CHECK_SELFTESTS += qa/infconv_alter.py
 # The icon of INFCONV.EXE against the drawing that makes it.
 CHECK_SELFTESTS += resources/infconvicons.py resources/setupicons.py
 
@@ -20,7 +22,7 @@ INFCONV_INPUTS = $(wildcard ../scripts/imports/systems/*/*.exp) \
     host/hwdm600.c host/h600pure.h host/hkernel.c host/hkernel2.c installer/wkw120list-600.txt installer/wkw120list.py \
     host/pcadapter.c host/hksusb.c kernel/ks_avstream_exports.inc \
     kernel/vxd_hio.c kernel/vxd_loader.c kernel/vxd_obj.c kernel/vxd_sched.c kernel/vxd_sync.c \
-    kernel/vxd_section.c kernel/vxd_xpaccess.h kernel/wdmkmdf.c kernel/wdxpdata.h kernel/wkcngtab.c kmdf/ldr/wdfldr.def \
+    kernel/vxd_section.c kernel/wdmwmilib.c kernel/vxd_xpaccess.h kernel/wdmkmdf.c kernel/wdxpdata.h kernel/wkcngtab.c kmdf/ldr/wdfldr.def \
     kernel/wdm600.c \
     $(addprefix kernel/,usbd.def ks.def portcls.def portcls95.def stream.def rdccng.def)
 

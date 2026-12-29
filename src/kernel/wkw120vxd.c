@@ -208,12 +208,16 @@ static int wkActive(const WKW120_ENTRY *entry, int option)
 }
 
 /* Both SE and Me export the native remove-lock name. Its own registration
- * happens later, so a supplement on FE cannot satisfy this check. */
+ * happens later, so a supplement on FE cannot satisfy this check: the first
+ * edition is told by the supplement, from the installed build, and takes the
+ * later editions' names, its own option names still under the option. */
 static int wkCheckSeNames(const WKW120_ENTRY *entries, WKW120_ENTRY_STATE *states,
-                          unsigned short count, int option)
+                          unsigned short count, int option, int firstEdition)
 {
     unsigned short e, k;
-    for (e = 0; e < count; ++e) {
+    /* A first edition is never taken for a later one, whatever a reload finds
+     * published: its own option names stay under the option. */
+    for (e = 0; !firstEdition && e < count; ++e) {
         if (!states[e].Present || !wkEq(entries[e].Module, "ntoskrnl.exe")
             || !wkEq(entries[e].Library, WKW120_SUPPLEMENT))
             continue;
@@ -225,11 +229,11 @@ static int wkCheckSeNames(const WKW120_ENTRY *entries, WKW120_ENTRY_STATE *state
     for (e = 0; e < count; ++e) {
         if (!states[e].Present) continue;
         for (k = 0; k < entries[e].Count; ++k)
-            if ((entries[e].Names[k].Flags & WKW120_FLAG_SE_LATER) ||
+            if ((!firstEdition && (entries[e].Names[k].Flags & WKW120_FLAG_SE_LATER)) ||
                 (!option && (entries[e].Names[k].Flags & WKW120_FLAG_FE_OPTION)))
                 states[e].Present[k] = WK_UNKNOWN;
     }
-    return 0;
+    return firstEdition;
 }
 
 static void wkDropArrays(const WKW120_LOADER *loader, WKW120_TABLE_STATE *es)
@@ -707,13 +711,33 @@ unsigned long WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_EN
             wkLogWrite(loader, "WKW120: native work-item family could not be bound", (const char *)0, WKW120_NO_NUM);
     }
 
-    if (wkCheckSeNames(entries, states, count, option)) {
-        typedef void (WKW120_STDCALL *SET_SE_LATER)(void);
+    {
+        typedef unsigned long (WKW120_STDCALL *IS_FIRST_EDITION)(void);
+        int firstEdition = 0, older = 0;
         for (l = 0; l < nLib; ++l) {
-            SET_SE_LATER setSeLater;
+            IS_FIRST_EDITION is;
             if (!libs[l].Module || !wkEq(libs[l].Library, WKW120_SUPPLEMENT)) continue;
-            setSeLater = (SET_SE_LATER)loader->Resolve(loader->Ctx, libs[l].Module, "WkW120SetSeLater");
-            if (setSeLater) setSeLater();
+            is = (IS_FIRST_EDITION)loader->Resolve(loader->Ctx, libs[l].Module, "zWkW120IsFirstEdition");
+            if (!is) older = 1;
+            else if (is()) firstEdition = 1;
+        }
+        /* A supplement older than this VxD answers PsGetVersion with a
+         * refusal unless the option is set: it is not published then. */
+        for (e = 0; older && !option && e < count; ++e) {
+            unsigned short k;
+            if (!wkEq(entries[e].Library, WKW120_SUPPLEMENT) || !states[e].Present) continue;
+            for (k = 0; k < entries[e].Count; ++k)
+                if (wkEq(entries[e].Names[k].Name, "PsGetVersion"))
+                    states[e].Present[k] = WK_UNKNOWN;
+        }
+        if (wkCheckSeNames(entries, states, count, option, firstEdition)) {
+            typedef void (WKW120_STDCALL *SET_SE_LATER)(void);
+            for (l = 0; l < nLib; ++l) {
+                SET_SE_LATER setSeLater;
+                if (!libs[l].Module || !wkEq(libs[l].Library, WKW120_SUPPLEMENT)) continue;
+                setSeLater = (SET_SE_LATER)loader->Resolve(loader->Ctx, libs[l].Module, "WkW120SetSeLater");
+                if (setSeLater) setSeLater();
+            }
         }
     }
 

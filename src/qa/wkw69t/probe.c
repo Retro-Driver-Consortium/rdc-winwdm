@@ -388,15 +388,19 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     WkProbeLevel("ps_get_found", psVersion != NULL);
     WkProbeLevel("rtl_verify_found", verify != NULL);
     /* The w2k-sp3 and w2k-sp4 ntoskrnl.exp catalogs list only PsGetVersion
-     * of these three routines. */
+     * of these three routines, and the 98 family supplement publishes it
+     * alone without the option, with the installed version. */
     CHECK(VersionRoutineAvailability, native2000 ? !getVersion && psVersion && !verify :
-          versionRoutines || (!v120 && !v600 && !getVersion && !psVersion && !verify));
-    if (native2000 && psVersion && !versionRoutines) {
+          versionRoutines || (!v120 && !v600 && !getVersion && !verify));
+    if (psVersion && !versionRoutines) {
         (void)psVersion(&major, &minor, &build, NULL);
         WkProbeLevel("ps_major", major);
         WkProbeLevel("ps_minor", minor);
         WkProbeLevel("ps_build", build);
-        CHECK(PsGetVersion, major == 5 && minor == 0 && build == 2195);
+        /* The installed version of Windows 98 First or Second Edition or Me. */
+        CHECK(PsGetVersion, native2000 ? major == 5 && minor == 0 && build == 2195 :
+              major == 4 && ((minor == 10 && (build == 1998 || build == 2222)) ||
+                             (minor == 90 && build == 3000)));
     }
 #endif
 #ifdef WK_VERSION_STATIC

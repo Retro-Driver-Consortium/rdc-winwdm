@@ -126,6 +126,9 @@ PVOID WkPoolAllocate(SIZE_T n)
     return calloc(1, n);
 }
 VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
+/* vxd_file.c watches a direct transfer's MDL; vmm_file_test.c covers it. */
+VOID WkPoolOwn(WK_POOL_OWNED *owned, PVOID block) { owned->Block = block; }
+BOOLEAN WkPoolDisown(WK_POOL_OWNED *owned) { return owned->Block != NULL; }
 
 BOOLEAN WkPlatLockPages(PVOID address, ULONG bytes, BOOLEAN dirty) { (void)address; (void)bytes; (void)dirty; return TRUE; }
 VOID WkPlatUnlockPages(PVOID address, ULONG bytes) { (void)address; (void)bytes; }

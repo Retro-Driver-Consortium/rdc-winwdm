@@ -47,7 +47,7 @@ BASE_DRIVER = "WINWDM.SYS"
 RECEIPT = "DESKTOP.VER"
 # The public kits this Setup upgrades (record 0177, section 3), and its own version.
 NEW_VERSION = re.search(r'(?m)^!define KIT_VERSION "([0-9.]+)"', (INSTALLER / "kit_version.nsh").read_text(encoding="ascii"))[1]
-RELEASES = tuple(version for version in ("1.5", "1.6", "1.7") if version != NEW_VERSION)
+RELEASES = tuple(version for version in ("1.5", "1.6", "1.7", "1.8") if version != NEW_VERSION)
 RECEIPT_ROWS = b"\r\nplaced\r\n1\r\nW=1.00\r\nP=pending\r\nP=placed\r\nW=1.10\r\n"
 NEW_RECEIPT = NEW_VERSION.encode("ascii") + b"\r\nplaced\r\n1\r\nW=1.10\r\n"
 VXD_NAMES = ("WINWDM.386", "WINWDMB.386")

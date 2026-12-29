@@ -1,6 +1,6 @@
-"""Altered copies of the VMM backend's PoRequestPowerIrp (kernel/vxd_hio.c),
-each of which qa/vmm_hio_test.c must catch in the check named (design record
-0185, section 1.7).
+"""Altered copies of the VMM backend's PoRequestPowerIrp and of its deletion
+of a device (kernel/vxd_hio.c), each of which qa/vmm_hio_test.c must catch in
+the check named (design records 0185, section 1.7, and 0215).
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -31,6 +31,15 @@ CASES = (
     ("references kept when there is no memory", (
         ("        WkObjectDereference(top);\n        WkObjectDereference(device);\n", ""),), "blocksOut == before"),
     ("PoSetDeviceBusy does nothing", (("*(volatile ULONG *)idle = 0;", "(void)idle;"),), "!busy"),
+    ("a deleted device's memory not kept", (("    BOOLEAN held = deletesHeld != 0;", "    BOOLEAN held = FALSE;"),),
+     "blocksOut == all && WkIoExtra(one) && *("),
+    ("a deleted device's memory given back by the inner request", (("    if (!--deletesHeld) {", "    if (--deletesHeld, 1) {"),),
+     "blocksOut == all && WkIoExtra(one) && WkIoExtra(two)"),
+    ("only one kept device given back", (("        device = next;\n", "        device = NULL; (void)next;\n"),),
+     "blocksOut == before + 1"),
+    ("a deleted device's memory never given back", (("    if (!--deletesHeld) {", "    if (!--deletesHeld && 0) {"),),
+     "blocksOut == before + 1"),
+    ("a device kept with no request out", (("    BOOLEAN held = deletesHeld != 0;", "    BOOLEAN held = TRUE;"),), "blocksOut == before"),
 )
 SOURCES = ("qa/vmm_sched_model.c", "kernel/vxd_sched.c", "kernel/vxd_obj.c", "host/hmathc.c")
 

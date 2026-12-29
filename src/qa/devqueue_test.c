@@ -279,6 +279,13 @@ int main(void)
         CHECK(WhStartLayout(1, &offset, &bytes) && offset == 4 && bytes == 4 + sizeof(DQ_START));
         CHECK(WhStartLayout(0x10000, &offset, &bytes) && offset == 0x10000);
         CHECK(!WhStartLayout(0xffffffffu, &offset, &bytes));
+        /* PoSetPowerState's old state: each device's own, the two kinds apart. */
+        CHECK(WhStartPower(records, FALSE, PowerDeviceD3) == PowerDeviceD0);
+        CHECK(WhStartPower(records + 1, FALSE, PowerDeviceD2) == PowerDeviceD0);
+        CHECK(WhStartPower(records, TRUE, PowerSystemHibernate) == PowerSystemWorking);
+        CHECK(WhStartPower(records, FALSE, PowerDeviceD0) == PowerDeviceD3);
+        CHECK(WhStartPower(records, TRUE, PowerSystemWorking) == PowerSystemHibernate);
+        CHECK(WhStartPower(records + 1, FALSE, PowerDeviceD0) == PowerDeviceD2);
         for (i = 0; i < 3; ++i) WhStartInsert(&list, devices + i, records + i);
         CHECK(WhStartFind(list, devices) == records && WhStartFind(list, devices + 2) == records + 2);
         WhStartRemove(&list, devices + 1);

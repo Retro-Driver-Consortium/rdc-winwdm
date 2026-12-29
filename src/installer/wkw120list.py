@@ -87,6 +87,14 @@ W120_DEVICE_EJECT = 32768
 # completeness gate (record 0042, section 4.6; maintainers: "Level, skip refused").
 W120_REFUSED = 65536
 DEVICE_EJECT = "IoRequestDeviceEjectEx"
+# The names the first edition took after the step records of record 0063 were
+# written (record 0109, section 12). A record of a step still reads them held
+# there; the publication and the INF converter's names table do not.
+FIRST_EDITION_LATER = frozenset((
+    "IoAllocateController", "IoCreateController", "IoDeleteController", "IoFreeController",
+    "HalMakeBeep", "MmIsAddressValid", "MmMapVideoDisplay", "MmUnmapVideoDisplay",
+    "PsGetVersion", "RtlGetCallersAddress", "MmSystemRangeStart", "MmUserProbeAddress",
+    "KdDebuggerEnabled"))
 # 6.00 names added after every detector was numbered (record 0086, amendment
 # 6): their detectors follow the KMDF detectors, so that none moves.
 LATE_600 = ("sscanf_s",)
@@ -445,6 +453,11 @@ def conditional_flags(name):
 
 
 def appended_flags(name):
+    # The installed version needs no option, so the 98 family publishes
+    # PsGetVersion without it on every edition (record 0109, section 12);
+    # the option only raises what it reports.
+    if name == "PsGetVersion":
+        return 0
     if name in VERSION_600:
         return W120_OPTION
     if name == DEVICE_EJECT:
@@ -593,7 +606,7 @@ def names(native=NATIVE, folder=HERE):
             row["flags"] |= W120_WORK_ALLOC
         if row["name"] in tier:
             if row["name"] in VERSION_600:
-                row["flags"] = W120_OPTION
+                row["flags"] = appended_flags(row["name"])
             tier.remove(row["name"])
     late600 = [name for name in tier if name in LATE_600]
     tail600 = [name for name in tier if name in TAIL_600]

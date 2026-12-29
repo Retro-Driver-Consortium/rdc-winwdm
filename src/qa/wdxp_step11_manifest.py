@@ -97,7 +97,7 @@ def nt_catalogs(directory):
 
 def capabilities(original, nt_dir):
     check_paths()
-    native = native_cover(PAIRS)
+    native = native_cover(PAIRS, first_edition_later=False)
     nt = list(nt_catalogs(nt_dir)) if nt_dir else None
     for pair in PAIRS:
         _, name = pair

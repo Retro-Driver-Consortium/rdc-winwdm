@@ -993,6 +993,12 @@ static void testStrings(void)
     x = us(u"101"); CHECK(u2i(&x, 2, &value) == STATUS_SUCCESS && value == 5);
     x = us(u"77z"); CHECK(u2i(&x, 8, &value) == STATUS_SUCCESS && value == 63);
     CHECK(u2i(&x, 3, &value) == STATUS_INVALID_PARAMETER);
+    /* Every leading character up to a space is skipped, and a prefix is lower
+     * case (record 0212, section 2). */
+    x = us(u"\r\n 12"); CHECK(u2i(&x, 10, &value) == STATUS_SUCCESS && value == 12);
+    x = us(u"0X1F"); CHECK(u2i(&x, 0, &value) == STATUS_SUCCESS && value == 0);
+    x = us(u"0O7"); CHECK(u2i(&x, 0, &value) == STATUS_SUCCESS && value == 0);
+    x = us(u"0B1"); CHECK(u2i(&x, 0, &value) == STATUS_SUCCESS && value == 0);
 
     x = us(u"Hello"); w = us(u"hELLO"); u = us(u"Help");
     CHECK(compare(&x, &w, TRUE) == 0 && compare(&x, &w, FALSE) != 0);
@@ -1534,12 +1540,15 @@ static void testAnsi1252(void)
     WkVxd95AnsiInit();
     CHECK(WkVxd95AnsiOverride(ansiName, same, &address) && !address);
     CHECK(WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Control\\Nls\\CodePage", &key) == 0);
+    CHECK(!WkVxd95MultiByte);
     CHECK(WkPlatRegSetValue(key, "ACP", 1, "932", 4) == 0);
     WkVxd95AnsiInit();
     CHECK(WkVxd95AnsiOverride(ansiName, same, &address) && !address);
+    CHECK(WkVxd95MultiByte);    /* NlsMbCodePageTag (record 0212, section 5) */
     CHECK(WkPlatRegSetValue(key, "ACP", 1, "1252", 5) == 0);
     WkPlatRegCloseKey(key);
     WkVxd95AnsiInit();
+    CHECK(!WkVxd95MultiByte);
     CHECK(openKeys == (int)baseline);
     CHECK(WkVxd95AnsiOverride(ansiName, same, &address) && address);
     toUnicode = address;

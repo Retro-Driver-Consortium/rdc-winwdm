@@ -23,7 +23,7 @@
 # and registers export tables (option WK_PELDR_PROBE; test builds only),
 # and the two test images it loads, WKPRBSYS.SYS and WKPRBIMP.SYS
 # (qa/pldrprobe_img.c, the tests group).
-MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKPRBSYS.SYS build/WKPRBIMP.SYS     build/WKLOADT.SYS build/WKRRA.SYS build/WKRRB.SYS build/WKRRC.SYS build/WKRRD.SYS build/WKGATE.SYS build/WKSTRML.SYS build/WKAVST.SYS build/WKEDUPNP.SYS build/WKSTOPF.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
+MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKPRBSYS.SYS build/WKPRBIMP.SYS     build/WKLOADT.SYS build/WKRRA.SYS build/WKRRB.SYS build/WKRRC.SYS build/WKRRD.SYS build/WKGATE.SYS build/WKSTRML.SYS build/WKAVST.SYS build/WKEDUPNP.SYS build/WKSTOPF.SYS build/WKDIO.SYS build/WKWMIT.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
 # The APM and shutdown reading of design record 0038.
 MSVC_IMAGES += build/cmtrace/WINWDM.386 build/WKCMPOW.SYS build/WKWWXIO.SYS build/WWXPLOCK.SYS build/WWXPPCI.SYS build/WWXPBUS.SYS build/WWXPRES.SYS build/WWXPDET.SYS build/WWXPCACH.SYS
 # Record 0184's QA image and guest drivers.
@@ -46,7 +46,7 @@ pldrprobe-check: $(VMM_IMAGES) build/pldrprobe/WINWDM.386
 	@echo "pldrprobe-check: no release VMM image holds WkPeldrProbe; build/pldrprobe/WINWDM.386 does"
 
 # The stage-2 host tests (docs/design/0004-vmm-stage-2.md, section 5).
-VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_res_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test build/vmm_sync_test build/vmm_gate_test build/vmm_gate_load_test build/edu_pnp_test
+VMM2_TESTS = build/wmilib_test build/wmilib_vmm_test build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_res_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test build/vmm_sync_test build/vmm_gate_test build/vmm_gate_load_test build/edu_pnp_test
 CHECK_TESTS += $(VMM2_TESTS) build/vmm_halt_test build/wdxppool_test build/wdxpsecurity_test
 build/wdxpsecurity_test: qa/wdxpsecurity_test.c qa/vmm_obj_test.c kernel/vxd_obj.c kernel/wdxpsecurity.h kernel/wdmsd.c kernel/wdmsd.h kernel/wdmrtl.c kernel/wkcharint.h kernel/wdmrtl.h host/hmathc.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h kernel/vxd_sched.c kernel/vxd_xptimers.h kernel/vxd_timerapc.h kernel/vxd_identity.h kernel/wkcc.h kernel/vxd_plat31.h | build
 	$(VMM2_HOST_CC) -DWK_XP_SECURITY_TEST -DWK_XP_PRIVATE_TIMERS -Iqa/vmm_sched_host $(filter-out qa/vmm_obj_test.c,$(filter %.c,$^)) -o $@
@@ -112,6 +112,11 @@ build/vmm_dma_test: qa/vmm_dma_test.c kernel/vxd_dma.c kernel/vxd_vdmad.c kernel
 build/vmm_mem_test build/vmm_dma_test: kernel/wdxpcache.c kernel/wdxppool.c kernel/vxd_xpvideo.h kernel/wdxpmemory.h kernel/vxd_plat31.h kernel/wkcc.h
 build/wdxppool_test: qa/wdxppool_test.c kernel/wdxppool.c kernel/vxd_plat31.h kernel/vxd_host.h kernel/wkcc.h qa/vmm_mem_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@
+# WMILIB.SYS's routines (design record 0213).
+build/wmilib_test: qa/wmilib_test.c kernel/wdmwmilib.c kernel/wdmwmilib.h qa/wmilib_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/wmilib_host -fno-strict-aliasing $(filter %.c,$^) -o $@
+build/wmilib_vmm_test: qa/wmilib_test.c kernel/wdmwmilib.c kernel/wdmwmilib.h qa/wmilib_host/ntddk.h | build
+	$(VMM2_HOST_CC) -DWK_VMM -DFASTCALL= -Iqa/wmilib_host -fno-strict-aliasing $(filter %.c,$^) -o $@
 build/vmm_hio_test: qa/vmm_hio_test.c kernel/vxd_hio.c kernel/wdxpreinit.h kernel/vxd_sched.c kernel/vxd_obj.c kernel/wdmfmt.h kernel/wdmdpfilter.h host/hmathc.c kernel/vxd_host.h qa/vmm_hio_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_hio_host $(filter %.c,$^) -o $@
 build/vmm_res_test: qa/vmm_res_test.c kernel/vxd_res.c kernel/vxd_pnpid.c kernel/vxd_res.h kernel/vxd_host.h kernel/vxd_pnp.h kernel/vxd_tree.h kernel/vxd_vmm.h qa/vmm_pnp_host/ntddk.h | build
@@ -181,7 +186,7 @@ build/wdm600_test: build/wdm600_kitcache.o kernel/wdm600compat.h kernel/wdm600me
 build/wdm600_kitcache.o: kernel/wdm600.c kernel/wdmbugreason.h kernel/wdm600p2.h kernel/wdm600more.h qa/wdm600_host/resource.h kernel/wdm600compat.h kernel/wdm600memory.h kernel/wdmscanf.h kernel/wdm7rt.h kernel/wdmcrts.h kernel/wdmpcw.h kernel/wdmfmt.h kernel/wdm600.h qa/wdm600_host/ntddk.h qa/wdm600_host/kitcache.h | build
 	$(VMM2_HOST_CC) -D_NTDDK_ -include qa/wdm600_host/ntddk.h -include qa/wdm600_host/kitcache.h -Iqa/wdm600_host -c $< -o $@
 MSVC_IMAGES += build/WKGIDLE.SYS build/WKGTYPE.SYS build/WKGRAISE.SYS build/WKGRIRQL.SYS build/WKGRDPC.SYS build/WKGPROF.SYS build/WKGPCTL.SYS build/WKGVIEW.SYS
-CHECK_SELFTESTS += qa/vmm_power_alter.py qa/vmm_view_alter.py qa/vmm_profile_alter.py qa/vmm_native_alter.py
+CHECK_SELFTESTS += qa/vmm_mutant_alter.py qa/vmm_power_alter.py qa/vmm_view_alter.py qa/vmm_profile_alter.py qa/vmm_native_alter.py
 $(VMM2_TESTS): kernel/wdm600.h kernel/wdmsvc.h
 build/vmm_irq_test: kernel/wdm600irq.h
 build/vmm_pnplife_test: kernel/wdm600.h host/h600pure.h kernel/wdmnotify.h include/wkaudpol.h kernel/wdmcpu.h
@@ -214,7 +219,7 @@ build/vmm_seh_test: qa/vmm_seh_test.c kernel/vxd_seh.c kernel/vxd_seh.h | build
 build/vmm_modlib_test: qa/vmm_modlib_test.c kernel/wkalias.h kernel/vxd_libinit.h kernel/vxd_kmdf.h kernel/vxd_modlib.h kernel/vxd_plat31.h kernel/vxd_host.h include/wkwdfx_ledger.h qa/vmm_reg_host/ntddk.h rt/rtsha256.c rt/rtsha256.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_reg_host $< rt/rtsha256.c -o $@
 CHECK_TESTS += build/vmm_usbd_test
-build/vmm_usbd_test: kernel/wkimpwalk.h kernel/wkmoduleinfo.h kernel/wkalias.h qa/vmm_usbd_test.c kernel/usbd_legacy.c kernel/usbd_w7.c kernel/usbd_w7.h qa/usbd_w7_vectors.h kernel/vxd_lookup.c kernel/vxd_loader.c kernel/vxd_imagesection.h kernel/vxd_libinit.h rt/rtsha256.h kernel/vxd_host.h kernel/vxd_modlib.h kernel/wkpe.h kernel/wkddk.h include/wkwdfx_ledger.h qa/usbd_host/vmm/ntddk.h qa/vmm_reg_host/ntddk.h qa/usbd_host/usb.h qa/usbd_host/usbdlib.h kernel/vxd_plat31.h | build
+build/vmm_usbd_test: kernel/wkimpwalk.h kernel/wkmoduleinfo.h kernel/wkalias.h qa/vmm_usbd_test.c kernel/wdmwmilib.h kernel/usbd_legacy.c kernel/usbd_w7.c kernel/usbd_w7.h qa/usbd_w7_vectors.h kernel/vxd_lookup.c kernel/vxd_loader.c kernel/vxd_imagesection.h kernel/vxd_libinit.h rt/rtsha256.h kernel/vxd_host.h kernel/vxd_modlib.h kernel/wkpe.h kernel/wkddk.h include/wkwdfx_ledger.h qa/usbd_host/vmm/ntddk.h qa/vmm_reg_host/ntddk.h qa/usbd_host/usb.h qa/usbd_host/usbdlib.h kernel/vxd_plat31.h | build
 	$(VMM2_HOST_CC) -DWK_VMM -Iqa/usbd_host/vmm -Iqa/usbd_host $(filter-out kernel/vxd_loader.c,$(filter %.c,$^)) -o $@
 
 build/vmm_file_test build/vmm_gate_test build/vmm_gate_load_test build/vmm_gate_video_test: kernel/wdmfile.h

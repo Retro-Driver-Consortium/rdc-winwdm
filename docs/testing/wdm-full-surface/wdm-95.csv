@@ -1,0 +1,355 @@
+Module,Name,Level,95 RTM,95 OSR2,Code,Difference,Use,Fix
+NTOSKRNL.EXE,_itoa,1.0,exact,exact,src/kernel/wdmrtl.c:rItoa (689),,low,
+NTOSKRNL.EXE,_purecall,1.10,exact,exact,src/kernel/wdmrtl.c:rPureCall (1392),,low,
+NTOSKRNL.EXE,_snprintf,1.0,exact,exact,src/kernel/wdmrtl.c:rSnprintf (774),,mid,
+NTOSKRNL.EXE,_snwprintf,1.0,exact,exact,src/kernel/wdmrtl.c:rSnwprintf (779),,high,
+NTOSKRNL.EXE,_stricmp,1.0,exact,exact,src/kernel/wdmrtl.c:nICmp (1409),,mid,
+NTOSKRNL.EXE,_strlwr,1.0,exact,exact,src/kernel/wdmrtl.c:nLwr (1488),,low,
+NTOSKRNL.EXE,_strnicmp,1.0,exact,exact,src/kernel/wdmrtl.c:nNICmp (1482),,mid,
+NTOSKRNL.EXE,_strnset,1.0,exact,exact,src/kernel/wdmrtl.c:rStrNSet (348),,low,
+NTOSKRNL.EXE,_strrev,1.0,exact,exact,src/kernel/wdmrtl.c:nRev (1487),,low,
+NTOSKRNL.EXE,_strset,1.0,exact,exact,src/kernel/wdmrtl.c:rStrSet (347),,low,
+NTOSKRNL.EXE,_strupr,1.0,exact,exact,src/kernel/wdmrtl.c:nUpr (1489),,low,
+NTOSKRNL.EXE,_vsnprintf,1.0,exact,exact,src/kernel/wdmrtl.c:rVsnprintf (772),,mid,
+NTOSKRNL.EXE,_wcsicmp,1.0,exact,exact,src/kernel/wdmrtl.c:wICmp (1499),,mid,
+NTOSKRNL.EXE,_wcslwr,1.0,exact,exact,src/kernel/wdmrtl.c:wLwr (1507),,low,
+NTOSKRNL.EXE,_wcsnicmp,1.0,exact,exact,src/kernel/wdmrtl.c:wNICmp (1500),,mid,
+NTOSKRNL.EXE,_wcsnset,1.0,exact,exact,src/kernel/wdmrtl.c:rWcsNSet (349),,low,
+NTOSKRNL.EXE,_wcsrev,1.0,exact,exact,src/kernel/wdmrtl.c:wRev (1506),,low,
+NTOSKRNL.EXE,_wcsupr,1.0,exact,exact,src/kernel/wdmrtl.c:wUpr (1508),,low,
+NTOSKRNL.EXE,atoi,1.0,exact,exact,src/kernel/wdmrtl.c:rAtoi (679),,mid,
+NTOSKRNL.EXE,atol,1.0,exact,exact,src/kernel/wdmrtl.c:rAtoi (679),,low,
+NTOSKRNL.EXE,DbgBreakPoint,1.0,narrower,narrower,src/kernel/vxd_obj.c:dbgBreakPoint (1314),Only prints a message; execution does not break into a debugger.,mid,small: issue INT 3 when the VMM reports a debugger installed
+NTOSKRNL.EXE,DbgPrint,1.0,narrower,narrower,src/kernel/vxd_obj.c:dbgPrint (1286),"Output goes only to debug port E9h (WkVxdDebugPrintV), not to a kernel debugger or the log ring; record 0093 says hosted DbgPrint text is port-only.",high,small: also send to Out_Debug_String when a debugger is present
+HAL.DLL,ExAcquireFastMutex,1.0,exact,exact,src/kernel/vxd_sched.c:exAcquireFastMutex (1538),,high,
+NTOSKRNL.EXE,ExAcquireFastMutexUnsafe,1.0,exact,exact,src/kernel/vxd_sched.c:Wk600AcquireMutex (1587),,low,
+NTOSKRNL.EXE,ExAllocateFromPagedLookasideList,1.0,exact,exact,src/kernel/vxd_wdm.c:exAllocateFromPagedLookasideList (714),,low,
+NTOSKRNL.EXE,ExAllocatePool,1.0,narrower,narrower,src/kernel/vxd_mem.c:wkExAllocatePool (190); src/kernel/vxd_mem.c:WkPoolAllocate (116),"Pool is VMM heap aligned to 8: no page alignment for PAGE_SIZE or larger, no cache alignment, POOL_RAISE and MustSucceed flags ignored.",high,"medium: align large blocks to a page, honour type flags"
+NTOSKRNL.EXE,ExAllocatePoolWithQuota,1.0,narrower,narrower,src/kernel/vxd_wdm.c:exAllocatePoolWithQuota (891),Returns NULL on failure where NT raises an exception; no quota charged.,low,small: raise STATUS_INSUFFICIENT_RESOURCES unless POOL_QUOTA_FAIL_INSTEAD_OF_RAISE
+NTOSKRNL.EXE,ExAllocatePoolWithQuotaTag,1.0,narrower,narrower,src/kernel/vxd_mem.c:wkExAllocatePoolWithQuotaTag (202),Returns NULL on failure where NT raises an exception; no quota charged.,low,small: raise on failure
+NTOSKRNL.EXE,ExAllocatePoolWithTag,1.0,narrower,narrower,src/kernel/vxd_mem.c:wkExAllocatePoolWithTag (196),"Pool is VMM heap aligned to 8: no page alignment for PAGE_SIZE or larger, no cache alignment, POOL_RAISE and MustSucceed flags ignored. Tag not kept.",high,"medium: align large blocks to a page, honour type flags"
+NTOSKRNL.EXE,ExCreateCallback,1.10,narrower,narrower,src/kernel/vxd_obj.c:exCreateCallback (952),\Callback\SetSystemTime is created but never notified.,low,small: notify on time change
+NTOSKRNL.EXE,ExDeleteNPagedLookasideList,1.0,exact,exact,src/kernel/vxd_wdm.c:exDeleteNPagedLookasideList (730),,high,
+NTOSKRNL.EXE,ExDeletePagedLookasideList,1.0,exact,exact,src/kernel/vxd_wdm.c:exDeletePagedLookasideList (739),,low,
+NTOSKRNL.EXE,ExEventObjectType,1.0,exact,exact,src/kernel/vxd_obj.c:eventType (262),,mid,
+NTOSKRNL.EXE,Exfi386InterlockedExchangeUlong,1.0,exact,exact,src/kernel/wdmrtl.c:rExchangeUlong (166),,mid,
+NTOSKRNL.EXE,ExfInterlockedAddUlong,1.0,exact,exact,src/kernel/wdmrtl.c:rAddUlong (157),,mid,
+NTOSKRNL.EXE,ExfInterlockedInsertHeadList,1.0,exact,exact,src/kernel/vxd_sched.c:exfInterlockedInsertHeadList (2322),,mid,
+NTOSKRNL.EXE,ExfInterlockedInsertTailList,1.0,exact,exact,src/kernel/vxd_sched.c:exfInterlockedInsertTailList (2323),,mid,
+NTOSKRNL.EXE,ExfInterlockedPopEntryList,1.0,exact,exact,src/kernel/wdmrtl.c:rPopEntryList (200),,mid,
+NTOSKRNL.EXE,ExfInterlockedPushEntryList,1.0,exact,exact,src/kernel/wdmrtl.c:rPushEntryList (209),,mid,
+NTOSKRNL.EXE,ExfInterlockedRemoveHeadList,1.0,exact,exact,src/kernel/vxd_sched.c:exfInterlockedRemoveHeadList (2324),,mid,
+NTOSKRNL.EXE,ExFreePool,1.0,exact,exact,src/kernel/vxd_mem.c:wkExFreePool (208),,high,
+NTOSKRNL.EXE,ExFreeToPagedLookasideList,1.0,exact,exact,src/kernel/vxd_wdm.c:exFreeToPagedLookasideList (748),,low,
+NTOSKRNL.EXE,ExGetPreviousMode,1.0,narrower,narrower,src/kernel/vxd_wdm.c:exGetPreviousMode (890),"Always KernelMode, also for a request that came from a Win32 program.",mid,medium: carry the requestor mode per thread
+NTOSKRNL.EXE,ExInitializeNPagedLookasideList,1.0,exact,exact,src/kernel/vxd_wdm.c:exInitializeNPagedLookasideList (612),,high,
+NTOSKRNL.EXE,ExInitializePagedLookasideList,1.0,exact,exact,src/kernel/vxd_wdm.c:exInitializePagedLookasideList (639),,low,
+NTOSKRNL.EXE,ExInterlockedAddLargeInteger,1.10,exact,exact,src/kernel/wdmrtl.c:rAddLargeInteger (175),,mid,
+NTOSKRNL.EXE,ExInterlockedAddLargeStatistic,1.0,exact,exact,src/kernel/wdmrtl.c:rAddLargeStatistic (184),,mid,
+NTOSKRNL.EXE,ExInterlockedCompareExchange64,1.0,exact,exact,src/kernel/wdmrtl.c:rCompareExchange64 (191),,mid,
+NTOSKRNL.EXE,ExInterlockedPopEntrySList,1.0,exact,exact,src/kernel/wdmrtl.c:rPopSList (219),,mid,
+NTOSKRNL.EXE,ExInterlockedPushEntrySList,1.0,exact,exact,src/kernel/wdmrtl.c:rPushSList (228),,mid,
+NTOSKRNL.EXE,ExNotifyCallback,1.10,narrower,narrower,src/kernel/vxd_obj.c:exNotifyCallback (1024),"Next registration is saved before the call, so unregistering it from a callback or a blocked period leaves a freed pointer.",low,small: run-down as hrundown.c
+NTOSKRNL.EXE,ExQueueWorkItem,1.0,narrower,narrower,src/kernel/vxd_sched.c:WvExQueueWorkItem (2188),"One worker thread for all queue types: a blocked work item stalls every other, and an item waiting on another deadlocks.",high,medium: worker pool per queue type
+NTOSKRNL.EXE,ExRaiseStatus,1.0,narrower,narrower,src/kernel/wkseh_disp.c:WkExRaiseStatus (297),Not supplied where the hosted structured exception block or its selector is missing: an image that imports it then does not load.,mid,none
+NTOSKRNL.EXE,ExRegisterCallback,1.10,exact,exact,src/kernel/vxd_obj.c:exRegisterCallback (993),,low,
+HAL.DLL,ExReleaseFastMutex,1.0,exact,exact,src/kernel/vxd_sched.c:exReleaseFastMutex (1550),,high,
+NTOSKRNL.EXE,ExReleaseFastMutexUnsafe,1.0,exact,exact,src/kernel/vxd_sched.c:Wk600ReleaseMutex (1593),,low,
+NTOSKRNL.EXE,ExSemaphoreObjectType,1.0,narrower,narrower,src/kernel/vxd_obj.c:semaphoreType (265),"No semaphore handles exist, so a semaphore reference by handle never succeeds.",low,medium: semaphore handles and user handle referencing
+NTOSKRNL.EXE,ExSetTimerResolution,1.0,narrower,narrower,src/kernel/vxd_approx.c:WkVxd95ExecutiveOverride (322); src/kernel/vxd_timeres.c:WkVxdSetTimerResolution (118),"Bound only with the WDM 1.20 option or the KMDF route, otherwise the import is unresolved; timers still wait for a pass.",mid,small: bind by default after guest readings
+NTOSKRNL.EXE,ExUnregisterCallback,1.10,narrower,narrower,src/kernel/vxd_obj.c:exUnregisterCallback (1012),Does not wait for a running notification to finish; the list walk in notify holds no reference.,low,small: run-down count per registration
+NTOSKRNL.EXE,InterlockedCompareExchange,1.0,exact,exact,src/kernel/vxd_loader.c:interlockedCompareExchange (159),,high,
+NTOSKRNL.EXE,InterlockedDecrement,1.0,exact,exact,src/kernel/vxd_loader.c:interlockedDecrement (149),,high,
+NTOSKRNL.EXE,InterlockedExchange,1.0,exact,exact,src/kernel/vxd_loader.c:interlockedExchange (151),,high,
+NTOSKRNL.EXE,InterlockedIncrement,1.0,exact,exact,src/kernel/vxd_loader.c:interlockedIncrement (148),,high,
+NTOSKRNL.EXE,IoAcquireCancelSpinLock,1.0,exact,exact,src/kernel/vxd_hio.c:ioAcquireCancelSpinLock (883),,high,
+NTOSKRNL.EXE,IoAcquireRemoveLockEx,1.10,exact,exact,src/kernel/vxd_wdm.c:ioAcquireRemoveLockEx (159),,high,
+NTOSKRNL.EXE,IoAllocateAdapterChannel,1.0,exact,exact,src/kernel/vxd_dma.c:ioAllocateAdapterChannel (1108),,low,
+NTOSKRNL.EXE,IoAllocateDriverObjectExtension,1.0,exact,exact,src/kernel/vxd_hio.c:ioAllocateDriverObjectExtension (1022),,mid,
+NTOSKRNL.EXE,IoAllocateErrorLogEntry,1.0,exact,exact,src/kernel/vxd_wdm.c:ioAllocateErrorLogEntry (833),,mid,
+NTOSKRNL.EXE,IoAllocateIrp,1.0,narrower,narrower,src/kernel/vxd_hio.c:WvIoAllocateIrp (342),ChargeQuota is ignored: no quota is charged.,high,impossible: no pool quota on Windows 95
+NTOSKRNL.EXE,IoAllocateMdl,1.0,exact,exact,src/kernel/vxd_mem.c:WvIoAllocateMdl (609),,high,
+NTOSKRNL.EXE,IoAllocateWorkItem,1.10,exact,exact,src/kernel/vxd_sched.c:ioAllocateWorkItem (2262),,high,
+NTOSKRNL.EXE,IoAttachDevice,1.0,narrower,narrower,src/kernel/vxd_wdm.c:ioAttachDevice (956),"Attaches by name without opening the target: it gets no IRP_MJ_CREATE, CLEANUP or CLOSE.",low,small: open through IoGetDeviceObjectPointer
+NTOSKRNL.EXE,IoAttachDeviceToDeviceStack,1.0,exact,exact,src/kernel/vxd_hio.c:WvIoAttachDeviceToDeviceStack (236),,high,
+NTOSKRNL.EXE,IoBuildAsynchronousFsdRequest,1.0,exact,exact,src/kernel/vxd_hio.c:ioBuildAsynchronousFsdRequest (868),,mid,
+NTOSKRNL.EXE,IoBuildDeviceIoControlRequest,1.0,narrower,narrower,src/kernel/vxd_hio.c:ioBuildDeviceIoControlRequest (768),"Direct I/O buffers are described as non-paged without being probed and locked. Kept: with locked pages a driver below that reads them, or a DMA copy, may need a second mapping, which can be refused where today nothing is.",high,small: lock with WkMmLockMdl and unlock at completion
+NTOSKRNL.EXE,IoBuildPartialMdl,1.0,exact,exact,src/kernel/vxd_mem.c:wkIoBuildPartialMdl (958),,mid,
+NTOSKRNL.EXE,IoBuildSynchronousFsdRequest,1.0,narrower,narrower,src/kernel/vxd_hio.c:buildFsd (812),"Direct I/O buffers are described as non-paged without being probed and locked. Kept: with locked pages a driver below that reads them, or a DMA copy, may need a second mapping, which can be refused where today nothing is.",mid,small: lock as the asynchronous path does
+NTOSKRNL.EXE,IoCancelIrp,1.0,exact,exact,src/kernel/vxd_hio.c:ioCancelIrp (886),,high,
+NTOSKRNL.EXE,IoCheckShareAccess,1.0,exact,exact,src/kernel/vxd_wdm.c:ioCheckShareAccess (450),,low,
+NTOSKRNL.EXE,IoConnectInterrupt,1.0,narrower,narrower,src/kernel/vxd_irq.c:Wk600ConnectInterrupt (133),"Below level 6.00 ISRs run at the highest device IRQL of the line, not their SynchronizeIrql.",high,small: apply SynchronizeIrql at every level
+NTOSKRNL.EXE,IoCreateDevice,1.0,narrower,narrower,src/kernel/vxd_hio.c:WvIoCreateDevice (95),Exclusive is ignored: DO_EXCLUSIVE is not set and second opens are not refused. Kept: not shown that no driver that works today would be refused an open.,high,small: set the flag and check it on open
+NTOSKRNL.EXE,IoCreateFile,1.0,narrower,narrower,src/kernel/vxd_file.c:ioCreateFile (1425),"Named pipe and mailslot types, extra parameters and EAs are refused.",low,medium: not needed by WDM drivers
+NTOSKRNL.EXE,IoCreateNotificationEvent,1.10,narrower,narrower,src/kernel/vxd_wdm.c:createNamedEvent (792),Names are private to hosted drivers; programs and other VxDs cannot open the event.,low,impossible: no shared object name space
+NTOSKRNL.EXE,IoCreateSymbolicLink,1.0,narrower,narrower,src/kernel/vxd_hio.c:ioCreateSymbolicLink (295),"Programs reach the driver through \\.\WDMKIT only (record 0004, section 3.12; task 3.4): an unchanged program's CreateFile of the link does not reach the device.",high,large: publish a Win32-openable device per link
+NTOSKRNL.EXE,IoCreateUnprotectedSymbolicLink,1.0,narrower,narrower,src/kernel/vxd_hio.c:ioCreateSymbolicLink (295),"Programs reach the driver through \\.\WDMKIT only (record 0004, section 3.12; task 3.4): an unchanged program's CreateFile of the link does not reach the device.",low,large: as IoCreateSymbolicLink
+NTOSKRNL.EXE,IoDeleteDevice,1.0,exact,exact,src/kernel/vxd_hio.c:WvIoDeleteDevice (195),,high,
+NTOSKRNL.EXE,IoDeleteSymbolicLink,1.0,exact,exact,src/kernel/vxd_hio.c:ioDeleteSymbolicLink (301),,high,
+NTOSKRNL.EXE,IoDetachDevice,1.0,exact,exact,src/kernel/vxd_hio.c:ioDetachDevice (273),,high,
+NTOSKRNL.EXE,IoDisconnectInterrupt,1.0,exact,exact,src/kernel/vxd_irq.c:Wk600DisconnectInterrupt (208),,high,
+NTOSKRNL.EXE,IofCallDriver,1.0,exact,exact,src/kernel/vxd_hio.c:WvIofCallDriver (401),,high,
+NTOSKRNL.EXE,IofCompleteRequest,1.0,narrower,narrower,src/kernel/vxd_hio.c:WvIofCompleteRequest (431),The cleanup of a completed built request frees only the builder MDL, not others chained on the IRP. Kept: freeing the chain would free twice the MDL of a driver that frees its own after completion.,high
+NTOSKRNL.EXE,IoFileObjectType,1.0,exact,exact,src/kernel/vxd_obj.c:fileType (263),,low,
+NTOSKRNL.EXE,IoFreeIrp,1.0,exact,exact,src/kernel/vxd_hio.c:WvIoFreeIrp (360),,high,
+NTOSKRNL.EXE,IoFreeMdl,1.0,exact,exact,src/kernel/vxd_mem.c:WvIoFreeMdl (770),,high,
+NTOSKRNL.EXE,IoFreeWorkItem,1.10,exact,exact,src/kernel/vxd_sched.c:legacyFreeWorkItem (2235),,high,
+NTOSKRNL.EXE,IoGetAttachedDeviceReference,1.0,exact,exact,src/kernel/vxd_hio.c:ioGetAttachedDeviceReference (228),,high,
+NTOSKRNL.EXE,IoGetCurrentProcess,1.0,narrower,narrower,src/kernel/vxd_hio.c:ioGetCurrentProcess (1483),"Answers one system process object except in a gateway thread, not the running process.",low,impossible: no NT process objects
+NTOSKRNL.EXE,IoGetDeviceInterfaceAlias,1.0,exact,exact,src/kernel/vxd_pnp.c:ioGetDeviceInterfaceAlias (6366),,low,
+NTOSKRNL.EXE,IoGetDeviceInterfaces,1.0,exact,exact,src/kernel/vxd_pnp.c:listInterfaces (6333),,mid,
+NTOSKRNL.EXE,IoGetDeviceObjectPointer,1.0,narrower,narrower,src/kernel/vxd_hio.c:ioGetDeviceObjectPointer (944),"File object names the stack top, DesiredAccess ignored, CREATE has empty Parameters.Create, CLEANUP waits for the last dereference.",mid,small: fill the parameters and send CLEANUP at once
+NTOSKRNL.EXE,IoGetDeviceProperty,1.0,narrower,narrower,src/kernel/vxd_pnp.c:ioGetDeviceProperty (5959),"ClassGuid is refused below level 6.00, resource and install-state properties are absent, non-ASCII registry strings are refused.",high,small: serve ClassGUID always and add the cases
+NTOSKRNL.EXE,IoGetDmaAdapter,1.0,notcompared,notcompared,src/kernel/vxd_dma.c:WvIoGetDmaAdapter (1058),Adapter constructor read; its operations were not compared.,high,
+NTOSKRNL.EXE,IoGetDriverObjectExtension,1.0,exact,exact,src/kernel/vxd_hio.c:ioGetDriverObjectExtension (1040),,mid,
+NTOSKRNL.EXE,IoGetRelatedDeviceObject,1.0,exact,exact,src/kernel/vxd_hio.c:ioGetRelatedDeviceObject (286),,mid,
+NTOSKRNL.EXE,IoInitializeIrp,1.0,exact,exact,src/kernel/vxd_hio.c:ioInitializeIrp (310),,mid,
+NTOSKRNL.EXE,IoInitializeRemoveLockEx,1.10,exact,exact,src/kernel/vxd_wdm.c:ioInitializeRemoveLockEx (149),,high,
+NTOSKRNL.EXE,IoInitializeTimer,1.0,exact,exact,src/kernel/vxd_wdm.c:ioInitializeTimer (336),,mid,
+NTOSKRNL.EXE,IoInvalidateDeviceRelations,1.0,narrower,narrower,src/kernel/vxd_pnp.c:WkPnpInvalidateRelations (5894),Only BusRelations is acted on; other relation types are dropped.,high,medium: query removal and ejection relations
+NTOSKRNL.EXE,IoInvalidateDeviceState,1.0,narrower,narrower,src/kernel/vxd_pnp.c:queryPnpState (2349),No resource rebalance; NoDisplayInUI and NotDisableable are not acted on.,mid,impossible: CONFIGMG has no hosted rebalance hook
+NTOSKRNL.EXE,IoIsWdmVersionAvailable,1.0,exact,exact,src/kernel/vxd_hio.c:ioIsWdmVersionAvailable (1430),,high,
+NTOSKRNL.EXE,IoOpenDeviceInterfaceRegistryKey,1.0,exact,exact,src/kernel/vxd_pnp.c:openInterfaceKey (6412),,mid,
+NTOSKRNL.EXE,IoOpenDeviceRegistryKey,1.0,exact,exact,src/kernel/vxd_pnp.c:ioOpenDeviceRegistryKey (6063),,high,
+NTOSKRNL.EXE,IoQueueWorkItem,1.10,exact,exact,src/kernel/vxd_sched.c:legacyQueueWorkItem (2238),,high,
+NTOSKRNL.EXE,IoRegisterDeviceInterface,1.0,narrower,narrower,src/kernel/vxd_pnp.c:registerDeviceInterface (6175),"Listed and opened by programs through \\.\WDMKIT only (record 0029, section 3.5); not under DeviceClasses, so SetupDi does not list it; the reference string must be ASCII.",high,large: write DeviceClasses entries and an open path
+NTOSKRNL.EXE,IoRegisterPlugPlayNotification,1.0,narrower,narrower,src/kernel/vxd_pnp.c:ioRegisterPlugPlayNotification (6449),Only interfaces and devices hosted by WINWDM are reported.,mid,large: bridge the system device notifications
+NTOSKRNL.EXE,IoRegisterShutdownNotification,1.0,narrower,narrower,src/kernel/vxd_hio.c:sendMajorTimed (1164),IRP_MJ_SHUTDOWN not completed in 10 s is passed over.,low,impossible: deliberate bound (record 0038)
+NTOSKRNL.EXE,IoReleaseCancelSpinLock,1.0,exact,exact,src/kernel/vxd_hio.c:ioReleaseCancelSpinLock (884),,high,
+NTOSKRNL.EXE,IoReleaseRemoveLockAndWaitEx,1.10,exact,exact,src/kernel/vxd_wdm.c:ioReleaseRemoveLockAndWaitEx (182),,high,
+NTOSKRNL.EXE,IoReleaseRemoveLockEx,1.10,exact,exact,src/kernel/vxd_wdm.c:ioReleaseRemoveLockEx (171),,high,
+NTOSKRNL.EXE,IoReportTargetDeviceChange,1.0,exact,exact,src/kernel/vxd_pnp.c:ioReportTargetDeviceChange (6559),,low,
+NTOSKRNL.EXE,IoRequestDeviceEject,1.10,narrower,narrower,src/kernel/vxd_pnp.c:ioRequestDeviceEject (6623),"Does nothing: no query-remove, removal or IRP_MN_EJECT follows.",low,medium: drive the removal path and send EJECT
+NTOSKRNL.EXE,IoSetDeviceInterfaceState,1.0,exact,exact,src/kernel/vxd_pnp.c:ioSetDeviceInterfaceState (6504),,high,
+NTOSKRNL.EXE,IoSetShareAccess,1.0,exact,exact,src/kernel/vxd_wdm.c:ioSetShareAccess (464),,low,
+NTOSKRNL.EXE,IoStartNextPacket,1.0,exact,exact,src/kernel/devqueue.c:ioStartNextPacket (271),,mid,
+NTOSKRNL.EXE,IoStartNextPacketByKey,1.0,exact,exact,src/kernel/devqueue.c:ioStartNextPacketByKey (272),,low,
+NTOSKRNL.EXE,IoStartPacket,1.0,exact,exact,src/kernel/devqueue.c:ioStartPacket (214),,mid,
+NTOSKRNL.EXE,IoStartTimer,1.0,exact,exact,src/kernel/vxd_wdm.c:ioStartTimer (317),,mid,
+NTOSKRNL.EXE,IoStopTimer,1.0,exact,exact,src/kernel/vxd_wdm.c:ioStopTimer (328),,mid,
+NTOSKRNL.EXE,IoUnregisterPlugPlayNotification,1.0,exact,exact,src/kernel/wdmnotify.c:WkNotifyRemove (310),,mid,
+NTOSKRNL.EXE,IoUnregisterShutdownNotification,1.0,exact,exact,src/kernel/vxd_hio.c:ioUnregisterShutdownNotification (1138),,low,
+NTOSKRNL.EXE,IoWMIAllocateInstanceIds,1.0,exact,exact,src/kernel/wdmsvc.c:ioWMIAllocateInstanceIds (34),,low,
+NTOSKRNL.EXE,IoWMIRegistrationControl,1.0,narrower,narrower,src/kernel/vxd_hio.c:ioWMIRegistrationControl (1463),Returns success but no IRP_MJ_SYSTEM_CONTROL (REGINFO or query) is ever sent.,high,large: a WMI manager and consumer interface
+NTOSKRNL.EXE,IoWMISuggestInstanceName,1.0,narrower,narrower,src/kernel/wdmsvc.c:ioWMISuggestInstanceName (67),Accepts argument combinations the NT host build rejects with STATUS_INVALID_PARAMETER.,low,small: apply the WK_HOST checks
+NTOSKRNL.EXE,IoWMIWriteEvent,1.0,narrower,narrower,src/kernel/wdmsvc.c:ioWMIWriteEvent (113),Always STATUS_UNSUCCESSFUL: there is no consumer.,mid,large: with a WMI manager
+NTOSKRNL.EXE,IoWriteErrorLogEntry,1.0,narrower,narrower,src/kernel/vxd_wdm.c:ioWriteErrorLogEntry (843),Only the error code goes to the debug port; nothing is kept in a system log.,mid,medium: record entries in the WINWDM log
+NTOSKRNL.EXE,isdigit,1.0,exact,exact,src/kernel/wdmrtl.c:rIsDigit (280),,low,
+NTOSKRNL.EXE,islower,1.0,exact,exact,src/kernel/wdmrtl.c:rIsLower (281),,low,
+NTOSKRNL.EXE,isprint,1.0,exact,exact,src/kernel/wdmrtl.c:rIsPrint (283),,low,
+NTOSKRNL.EXE,isspace,1.0,exact,exact,src/kernel/wdmrtl.c:rIsSpace (284),,low,
+NTOSKRNL.EXE,isupper,1.0,exact,exact,src/kernel/wdmrtl.c:rIsUpper (282),,low,
+NTOSKRNL.EXE,isxdigit,1.0,exact,exact,src/kernel/wdmrtl.c:rIsXDigit (285),,low,
+NTOSKRNL.EXE,KdDebuggerNotPresent,1.0,narrower,narrower,src/kernel/vxd_wdm.c:debuggerNotPresent (1107),Constant TRUE even when a kernel debugger is installed.,low,small: set from the VMM debugger test
+NTOSKRNL.EXE,KeAcquireSpinLockAtDpcLevel,1.10,exact,exact,src/kernel/vxd_sched.c:keAcquireSpinLockAtDpcLevel (423),,high,
+NTOSKRNL.EXE,KeBugCheckEx,1.0,narrower,narrower,src/kernel/vxd_obj.c:keBugCheckEx (1440),"Writes the code to the debug port and log, then loops with interrupts off: no stop screen, dump or restart.",mid,medium: VMM Fatal_Error_Handler screen
+NTOSKRNL.EXE,KeCancelTimer,1.0,exact,exact,src/kernel/vxd_sched.c:WvKeCancelTimer (1684),,high,
+NTOSKRNL.EXE,KeClearEvent,1.0,exact,exact,src/kernel/vxd_sched.c:WvKeClearEvent (1198),,high,
+NTOSKRNL.EXE,KeDelayExecutionThread,1.0,narrower,narrower,src/kernel/vxd_sched.c:keDelayExecutionThread (2054),Alertable and wait mode ignored; from a non-WINWDM thread it busy-polls passes without yielding the processor.,high,large: VMM blocking wait for native callers
+NTOSKRNL.EXE,KeEnterCriticalRegion,1.10,narrower,narrower,src/kernel/vxd_sched.c:keEnterCriticalRegion (1457),Can raise STATUS_INSUFFICIENT_RESOURCES for a native caller; NT cannot fail.,low,small: preallocate the record
+NTOSKRNL.EXE,KefAcquireSpinLockAtDpcLevel,1.0,exact,exact,src/kernel/vxd_sched.c:kefAcquireSpinLockAtDpcLevel (421),,high,
+HAL.DLL,KeFlushWriteBuffer,1.10,exact,exact,src/kernel/vxd_wdm.c:keFlushWriteBuffer (870),,low,
+NTOSKRNL.EXE,KefReleaseSpinLockFromDpcLevel,1.0,exact,exact,src/kernel/vxd_sched.c:kefReleaseSpinLockFromDpcLevel (422),,high,
+HAL.DLL,KeGetCurrentIrql,1.0,exact,exact,src/kernel/vxd_sched.c:keGetCurrentIrql (370),,high,
+NTOSKRNL.EXE,KeGetCurrentThread,1.0,narrower,narrower,src/kernel/vxd_sched.c:keGetCurrentThread (1952),All callers that are not WINWDM or identified gateway threads share one thread object.,mid,medium: record per VMM thread
+NTOSKRNL.EXE,KeInitializeDeviceQueue,1.0,exact,exact,src/kernel/devqueue.c:keInitializeDeviceQueue (34),,mid,
+NTOSKRNL.EXE,KeInitializeDpc,1.0,exact,exact,src/kernel/vxd_sched.c:WvKeInitializeDpc (431),,high,
+NTOSKRNL.EXE,KeInitializeEvent,1.0,exact,exact,src/kernel/vxd_sched.c:WvKeInitializeEvent (1168),,high,
+NTOSKRNL.EXE,KeInitializeMutex,1.0,exact,exact,src/kernel/vxd_sched.c:keInitializeMutex (1284),,mid,
+NTOSKRNL.EXE,KeInitializeSemaphore,1.0,exact,exact,src/kernel/vxd_sched.c:keInitializeSemaphore (1241),,mid,
+NTOSKRNL.EXE,KeInitializeSpinLock,1.0,exact,exact,src/kernel/vxd_sched.c:keInitializeSpinLock (412),,high,
+NTOSKRNL.EXE,KeInitializeTimer,1.0,exact,exact,src/kernel/vxd_sched.c:WvKeInitializeTimer (1632),,high,
+NTOSKRNL.EXE,KeInitializeTimerEx,1.0,exact,exact,src/kernel/vxd_sched.c:keInitializeTimerEx (1621),,high,
+NTOSKRNL.EXE,KeInsertByKeyDeviceQueue,1.0,exact,exact,src/kernel/devqueue.c:keInsertByKeyDeviceQueue (70),,mid,
+NTOSKRNL.EXE,KeInsertDeviceQueue,1.0,exact,exact,src/kernel/devqueue.c:keInsertDeviceQueue (65),,mid,
+NTOSKRNL.EXE,KeInsertQueueDpc,1.0,narrower,narrower,src/kernel/vxd_sched.c:WvKeInsertQueueDpc (444),The DPC waits for the next pass (a VMM event): it does not run when IRQL drops or at once from PASSIVE_LEVEL.,high,large: drain on KeLowerIrql below DISPATCH_LEVEL
+NTOSKRNL.EXE,KeLeaveCriticalRegion,1.10,exact,exact,src/kernel/vxd_sched.c:keLeaveCriticalRegion (1463),,low,
+NTOSKRNL.EXE,KeQueryInterruptTime,1.0,exact,exact,src/kernel/vxd_sched.c:keQueryInterruptTime (343),,mid,
+HAL.DLL,KeQueryPerformanceCounter,1.0,exact,exact,src/kernel/vxd_wdm.c:keQueryPerformanceCounter (874),,high,
+NTOSKRNL.EXE,KeQueryPriorityThread,1.10,exact,exact,src/kernel/vxd_sched.c:keQueryPriorityThread (1981),,low,
+NTOSKRNL.EXE,KeQuerySystemTime,1.0,narrower,narrower,src/kernel/vxd_sched.c:WvKeQuerySystemTime (338); src/kernel/vxd_plat.c:readBootTime (99),"CMOS clock read once at start, plus uptime and time-zone bias: a later change of the clock is not seen.",mid,medium: resample the VMM clock
+NTOSKRNL.EXE,KeQueryTimeIncrement,1.0,exact,exact,src/kernel/vxd_sched.c:keQueryTimeIncrement (346),,mid,
+NTOSKRNL.EXE,KeReadStateSemaphore,1.0,exact,exact,src/kernel/vxd_sched.c:keReadStateSemaphore (1269),,low,
+NTOSKRNL.EXE,KeReadStateTimer,1.0,exact,exact,src/kernel/vxd_sched.c:keReadStateTimer (1691),,low,
+NTOSKRNL.EXE,KeReleaseMutex,1.0,exact,exact,src/kernel/vxd_sched.c:keReleaseMutex (1408),,mid,
+NTOSKRNL.EXE,KeReleaseSemaphore,1.0,narrower,narrower,src/kernel/vxd_sched.c:keReleaseSemaphore (1247),"Priority increment is ignored, so waiters get no boost.",mid,small: a bound on boosted choices first (record 0212)
+NTOSKRNL.EXE,KeReleaseSpinLockFromDpcLevel,1.10,exact,exact,src/kernel/vxd_sched.c:keReleaseSpinLockFromDpcLevel (424),,high,
+NTOSKRNL.EXE,KeRemoveByKeyDeviceQueue,1.0,exact,exact,src/kernel/devqueue.c:keRemoveByKeyDeviceQueue (100),,mid,
+NTOSKRNL.EXE,KeRemoveDeviceQueue,1.0,exact,exact,src/kernel/devqueue.c:keRemoveDeviceQueue (99),,mid,
+NTOSKRNL.EXE,KeRemoveEntryDeviceQueue,1.0,exact,exact,src/kernel/vxd_wdm.c:vxdRemoveEntryDeviceQueue (219),,low,
+NTOSKRNL.EXE,KeRemoveQueueDpc,1.0,exact,exact,src/kernel/vxd_sched.c:WvKeRemoveQueueDpc (468),,mid,
+NTOSKRNL.EXE,KeResetEvent,1.0,exact,exact,src/kernel/vxd_sched.c:keResetEvent (1191),,high,
+NTOSKRNL.EXE,KeRestoreFloatingPointState,1.0,narrower,narrower,src/kernel/vxd_fpu.c:WkVxdKeRestoreFloatingPointState (206),"Only a state saved at DISPATCH_LEVEL, restored there, is taken (record 0184).",mid,medium: with KeSaveFloatingPointState
+NTOSKRNL.EXE,KeSaveFloatingPointState,1.0,narrower,narrower,src/kernel/vxd_fpu.c:WkVxdKeSaveFloatingPointState (161),Served only at DISPATCH_LEVEL; PASSIVE and APC level callers get STATUS_ILLEGAL_FLOAT_CONTEXT.,mid,medium: per-thread save below DISPATCH_LEVEL
+NTOSKRNL.EXE,KeSetEvent,1.0,exact,exact,src/kernel/vxd_sched.c:WvKeSetEvent (1174),,high,
+NTOSKRNL.EXE,KeSetPriorityThread,1.0,narrower,narrower,src/kernel/vxd_sched.c:keSetPriorityThread (1972),Priority only orders WINWDM threads at the next switch; a raise never preempts and has no VMM effect.,low,large: preemptive threads
+NTOSKRNL.EXE,KeSetTimer,1.0,narrower,narrower,src/kernel/vxd_sched.c:WvKeSetTimer (1682),"Expiry waits for a pass (VTD period plus event latency, delayed by any running thread); an absolute due time does not follow a later clock change.",high,large: timer delivery independent of the pass
+NTOSKRNL.EXE,KeSetTimerEx,1.0,narrower,narrower,src/kernel/vxd_sched.c:keSetTimerEx (1660),"Expiry waits for a pass (VTD period plus event latency, delayed by any running thread); an absolute due time does not follow a later clock change.",high,large: timer delivery independent of the pass
+HAL.DLL,KeStallExecutionProcessor,1.0,exact,exact,src/kernel/vxd_loader.c:win95StallExecutionProcessor (184),,high,
+NTOSKRNL.EXE,KeSynchronizeExecution,1.0,exact,exact,src/kernel/vxd_irq.c:keSynchronizeExecution (229),,high,
+NTOSKRNL.EXE,KeTickCount,1.0,exact,exact,src/kernel/vxd_sched.c:tickCount (230),,mid,
+NTOSKRNL.EXE,KeWaitForMultipleObjects,1.0,narrower,narrower,src/kernel/vxd_sched.c:keWaitForMultipleObjects (1152),"Alertable and wait mode ignored (no APC delivery); non-WINWDM callers busy-poll passes, and mutex waits from them are not queued in FIFO order.",high,large: blocking native waits and APCs
+NTOSKRNL.EXE,KeWaitForSingleObject,1.0,narrower,narrower,src/kernel/vxd_sched.c:WvKeWaitForSingleObject (1136); src/kernel/vxd_sched.c:waitOutsideThread (943),"Alertable and wait mode ignored (no APC delivery); non-WINWDM callers busy-poll passes, and mutex waits from them are not queued in FIFO order.",high,large: blocking native waits and APCs
+HAL.DLL,KfAcquireSpinLock,1.0,exact,exact,src/kernel/vxd_sched.c:kfAcquireSpinLock (413),,high,
+HAL.DLL,KfLowerIrql,1.0,narrower,narrower,src/kernel/vxd_sched.c:WvKfLowerIrql (394),Lowering below DISPATCH_LEVEL does not run queued DPCs.,high,large: drain the DPC queue on lower
+HAL.DLL,KfRaiseIrql,1.0,exact,exact,src/kernel/vxd_sched.c:WvKfRaiseIrql (380),,high,
+HAL.DLL,KfReleaseSpinLock,1.0,narrower,narrower,src/kernel/vxd_sched.c:kfReleaseSpinLock (414),Lowering below DISPATCH_LEVEL does not run queued DPCs.,high,large: drain the DPC queue on lower
+NTOSKRNL.EXE,mbstowcs,1.0,narrower,narrower,src/kernel/wdmrtl.c:rMbsToWcs (545),"ASCII only: any character above 0x7F returns -1 (record 0005, section 3.2).",low,medium: convert through the ANSI code page
+NTOSKRNL.EXE,mbtowc,1.0,narrower,narrower,src/kernel/wdmrtl.c:rMbToWc (567),"ASCII only: any character above 0x7F returns -1 (record 0005, section 3.2).",low,medium: convert through the ANSI code page
+NTOSKRNL.EXE,memchr,1.0,exact,exact,src/kernel/wdmrtl.c:rMemChr (352),,low,
+NTOSKRNL.EXE,memcpy,1.0,exact,exact,src/kernel/vxd_loader.c:crtMemcpy (126),,high,
+NTOSKRNL.EXE,memmove,1.0,exact,exact,src/kernel/vxd_mem.c:memmove (69),,high,
+NTOSKRNL.EXE,memset,1.0,exact,exact,src/kernel/vxd_mem.c:memset (61),,high,
+NTOSKRNL.EXE,Mm64BitPhysicalAddress,1.10,exact,exact,src/kernel/wdmsvc.c:mm64BitPhysicalAddress (390),,low,
+NTOSKRNL.EXE,MmBuildMdlForNonPagedPool,1.0,exact,exact,src/kernel/vxd_mem.c:WvMmBuildMdlForNonPagedPool (796),,high,
+NTOSKRNL.EXE,MmCreateMdl,1.0,exact,exact,src/kernel/vxd_wdm.c:mmCreateMdl (901),,low,
+NTOSKRNL.EXE,MmGetSystemRoutineAddress,1.10,exact,exact,src/kernel/vxd_wdm.c:mmGetSystemRoutineAddress (931),,mid,
+NTOSKRNL.EXE,MmLockPagableDataSection,1.0,exact,exact,src/kernel/vxd_imagesection.c:lockData (90),,mid,
+NTOSKRNL.EXE,MmMapIoSpace,1.0,narrower,narrower,src/kernel/vxd_mem.c:wkMmMapIoSpace (518),"CacheType is validated but not applied: pages are committed with PC_WRITEABLE only, so MmNonCached relies on the MTRRs.",high,medium: set PCD/PWT in the new PTEs
+NTOSKRNL.EXE,MmMapLockedPages,1.0,narrower,narrower,src/kernel/vxd_mem.c:wkMmMapLockedPages (1035),UserMode mapping returns NULL or raises STATUS_NOT_SUPPORTED.,mid,large: user-arena mapping per process
+NTOSKRNL.EXE,MmMapLockedPagesSpecifyCache,1.10,narrower,narrower,src/kernel/vxd_mem.c:wkMmMapLockedPagesSpecifyCache (1042),No UserMode mapping; UC or WC over RAM stays write-back; MmNonCached on an I/O-space MDL is refused; priority ignored.,high,medium: accept MmNonCached for I/O pages; user mapping is large
+NTOSKRNL.EXE,MmPageEntireDriver,1.0,narrower,narrower,src/kernel/vxd_loader.c:win95PageEntireDriver (457),"Answers the base of the hosted image or NULL, and nothing is made pageable: a hosted image is always resident.",low,medium: none is needed by a driver that works
+NTOSKRNL.EXE,MmProbeAndLockPages,1.0,narrower,narrower,src/kernel/vxd_mem.c:wkMmProbeAndLockPages (904),A failed lock raises no exception (the MDL is only marked and logged); UserMode addresses work only inside the gateway user window.,high,medium: raise through WkExRaiseStatus when SEH is active
+NTOSKRNL.EXE,MmProbeAndLockProcessPages,1.0,narrower,narrower,src/kernel/vxd_mem.c:wkMmProbeAndLockProcessPages (931),Process is ignored (no attach) and failures raise no exception.,low,medium: attach the memory context and raise
+NTOSKRNL.EXE,MmQuerySystemSize,1.0,exact,exact,src/kernel/vxd_wdm.c:mmQuerySystemSize (892),,low,
+NTOSKRNL.EXE,MmResetDriverPaging,1.0,narrower,narrower,src/kernel/vxd_loader.c:win95ResetDriverPaging (458),Does nothing: a hosted image is always resident.,low,medium: none is needed by a driver that works
+NTOSKRNL.EXE,MmSizeOfMdl,1.0,exact,exact,src/kernel/vxd_mem.c:wkMmSizeOfMdl (604),,mid,
+NTOSKRNL.EXE,MmUnlockPagableImageSection,1.0,exact,exact,src/kernel/vxd_imagesection.c:unlock (153),,mid,
+NTOSKRNL.EXE,MmUnlockPages,1.0,exact,exact,src/kernel/vxd_mem.c:wkMmUnlockPages (948),,high,
+NTOSKRNL.EXE,MmUnmapIoSpace,1.0,exact,exact,src/kernel/vxd_mem.c:wkMmUnmapIoSpace (556),,high,
+NTOSKRNL.EXE,MmUnmapLockedPages,1.0,exact,exact,src/kernel/vxd_mem.c:wkMmUnmapLockedPages (1129),,mid,
+NTOSKRNL.EXE,NlsMbCodePageTag,1.0,exact,exact,src/kernel/vxd_ansi.c:WkVxd95MultiByte (8),,low,
+NTOSKRNL.EXE,NtClose,1.0,narrower,narrower,src/kernel/vxd_obj.c:zwClose (419),"A hosted file gets CLEANUP only at the last reference, not at the last handle close.",low,medium: count handles per file object
+NTOSKRNL.EXE,ObfDereferenceObject,1.0,exact,exact,src/kernel/vxd_obj.c:obfDereferenceObject (243),,high,
+NTOSKRNL.EXE,ObfReferenceObject,1.0,exact,exact,src/kernel/vxd_obj.c:obfReferenceObject (236),,mid,
+NTOSKRNL.EXE,ObReferenceObjectByHandle,1.0,narrower,narrower,src/kernel/vxd_obj.c:obReferenceObjectByHandle (270),"UserMode mode returns STATUS_INVALID_HANDLE and Win32 handles are unknown, so an application event handle cannot be referenced.",high,large: map Win32 event handles (OpenVxDHandle)
+NTOSKRNL.EXE,ObReferenceObjectByPointer,1.0,narrower,narrower,src/kernel/vxd_obj.c:obReferenceObjectByPointer (252),Object type argument is not checked.,low,small: compare the type
+NTOSKRNL.EXE,PoCallDriver,1.0,narrower,narrower,src/kernel/vxd_hio.c:poCallDriver (1252),"Plain IofCallDriver: no power IRP serialization, inrush ordering or PASSIVE deferral for pageable devices.",high,medium: reuse host/hpowerpure.h
+NTOSKRNL.EXE,PoRegisterDeviceForIdleDetection,1.0,narrower,narrower,src/kernel/wdmpower.c:WkPoRegisterDeviceForIdleDetection (134),Only the performance time-out is used (no battery policy) and class time-outs (-1) never expire.,mid,small: supply default class time-outs
+NTOSKRNL.EXE,PoRegisterSystemState,1.10,narrower,narrower,src/kernel/wdmpower.c:WkPoRegisterSystemState (30),Registration is recorded but has no effect on idle or sleep.,low,medium: veto the APM suspend query
+NTOSKRNL.EXE,PoRequestPowerIrp,1.0,exact,exact,src/kernel/vxd_hio.c:poRequestPowerIrp (1341),,high,
+NTOSKRNL.EXE,PoSetPowerState,1.0,exact,exact,src/kernel/vxd_hio.c:poSetPowerState (1255),,high,
+NTOSKRNL.EXE,PoSetSystemState,1.10,narrower,narrower,src/kernel/wdmsvc.c:poSetSystemState (396),Does nothing.,low,medium: feed the APM idle timers
+NTOSKRNL.EXE,PoStartNextPowerIrp,1.0,narrower,narrower,src/kernel/vxd_hio.c:poStartNextPowerIrp (1253),Does nothing: there is no power IRP queue to advance.,high,medium: with PoCallDriver serialization
+NTOSKRNL.EXE,PoUnregisterSystemState,1.10,exact,exact,src/kernel/wdmpower.c:WkPoUnregisterSystemState (80),,low,
+NTOSKRNL.EXE,ProbeForRead,1.0,narrower,narrower,src/kernel/wkseh_disp.c:WkProbeForRead (325),"Upper limit is C0000000h (shared arena passes), not MmUserProbeAddress 7FFF0000h.",mid,impossible: shared arena holds program memory on 95 (record 0007 question 336)
+NTOSKRNL.EXE,ProbeForWrite,1.0,narrower,narrower,src/kernel/wkseh_disp.c:WkProbeForWrite (332),"Upper limit is C0000000h (shared arena passes), not MmUserProbeAddress 7FFF0000h.",mid,impossible: shared arena holds program memory on 95 (record 0007 question 336)
+NTOSKRNL.EXE,PsCreateSystemThread,1.0,narrower,narrower,src/kernel/vxd_sched.c:psCreateSystemThread (1840),"Thread is cooperative (runs until it waits or ends, one at a time); ProcessHandle and attributes are ignored.",high,large: VMM preemptive threads
+NTOSKRNL.EXE,PsTerminateSystemThread,1.0,exact,exact,src/kernel/vxd_sched.c:psTerminateSystemThread (1863),,high,
+NTOSKRNL.EXE,qsort,1.0,exact,exact,src/kernel/wdmrtl.c:rQsort (729),,low,
+NTOSKRNL.EXE,rand,1.0,exact,exact,src/kernel/wdmrtl.c:rRand (709),,low,
+HAL.DLL,READ_PORT_BUFFER_UCHAR,1.0,exact,exact,src/kernel/vxd_wdm.c:PORTS (866),,mid,
+HAL.DLL,READ_PORT_BUFFER_ULONG,1.0,exact,exact,src/kernel/vxd_wdm.c:PORTS (866),,mid,
+HAL.DLL,READ_PORT_BUFFER_USHORT,1.0,exact,exact,src/kernel/vxd_wdm.c:PORTS (866),,mid,
+HAL.DLL,READ_PORT_UCHAR,1.0,exact,exact,src/kernel/vxd_loader.c:readPortUchar (167),,high,
+HAL.DLL,READ_PORT_ULONG,1.0,exact,exact,src/kernel/vxd_loader.c:readPortUlong (169),,high,
+HAL.DLL,READ_PORT_USHORT,1.0,exact,exact,src/kernel/vxd_loader.c:readPortUshort (168),,high,
+NTOSKRNL.EXE,READ_REGISTER_BUFFER_UCHAR,1.0,exact,exact,src/kernel/vxd_mem.c:wkReadRegisterBufferUchar (1431),,mid,
+NTOSKRNL.EXE,READ_REGISTER_BUFFER_ULONG,1.0,exact,exact,src/kernel/vxd_mem.c:wkReadRegisterBufferUlong (1433),,mid,
+NTOSKRNL.EXE,READ_REGISTER_BUFFER_USHORT,1.0,exact,exact,src/kernel/vxd_mem.c:wkReadRegisterBufferUshort (1432),,mid,
+NTOSKRNL.EXE,READ_REGISTER_UCHAR,1.0,exact,exact,src/kernel/vxd_mem.c:wkReadRegisterUchar (1424),,high,
+NTOSKRNL.EXE,READ_REGISTER_ULONG,1.0,exact,exact,src/kernel/vxd_mem.c:wkReadRegisterUlong (1426),,high,
+NTOSKRNL.EXE,READ_REGISTER_USHORT,1.0,exact,exact,src/kernel/vxd_mem.c:wkReadRegisterUshort (1425),,high,
+NTOSKRNL.EXE,RtlAnsiStringToUnicodeString,1.0,narrower,narrower,src/kernel/vxd_ansi.c:ansiToUnicode (60),Bound only when the system ANSI code page is 1252; otherwise the import is left unresolved (WkVxd95AnsiOverride).,high,medium: tables or IFSMgr conversion for the other code pages
+NTOSKRNL.EXE,RtlAppendUnicodeStringToString,1.0,exact,exact,src/kernel/vxd_reg.c:wvRtlAppendUnicodeStringToString (1739),,high,
+NTOSKRNL.EXE,RtlAppendUnicodeToString,1.0,exact,exact,src/kernel/vxd_reg.c:wvRtlAppendUnicodeToString (1734),,high,
+NTOSKRNL.EXE,RtlAssert,1.0,narrower,narrower,src/kernel/vxd_obj.c:rtlAssert (1316),"Reports the assertion and returns, without the question a checked kernel asks a debugger (record 0178).",mid,impossible: no kernel debugger interface to ask through
+NTOSKRNL.EXE,RtlCompareMemory,1.0,exact,exact,src/kernel/vxd_mem.c:wkRtlCompareMemory (1440),,high,
+NTOSKRNL.EXE,RtlCompareUnicodeString,1.0,exact,exact,src/kernel/wdmrtl.c:r95CompareUnicode (493),,high,
+NTOSKRNL.EXE,RtlConvertLongToLargeInteger,1.0,exact,exact,src/kernel/wdmrtl.c:rLongToLarge (793),,mid,
+NTOSKRNL.EXE,RtlConvertUlongToLargeInteger,1.0,exact,exact,src/kernel/wdmrtl.c:rUlongToLarge (794),,mid,
+NTOSKRNL.EXE,RtlCopyMemory,1.0,exact,exact,src/kernel/wdmrtl.c:rRtlCopyMemory (541),,high,
+NTOSKRNL.EXE,RtlCopyUnicodeString,1.0,exact,exact,src/kernel/vxd_reg.c:wvRtlCopyUnicodeString (1712),,high,
+NTOSKRNL.EXE,RtlDeleteRegistryValue,1.0,narrower,narrower,src/kernel/wdmregrtl.h:wvRtlDeleteRegistryValue (170),Goes through the ANSI-only Windows 95 registry: names and string data outside the ANSI code page are refused or converted lossily (docs/using/approximate-apis.md:140).,mid,impossible: the VMM registry stores ANSI
+NTOSKRNL.EXE,RtlEqualUnicodeString,1.0,exact,exact,src/kernel/wdmrtl.c:r95EqualUnicode (508),,mid,
+NTOSKRNL.EXE,RtlExtendedIntegerMultiply,1.0,exact,exact,src/kernel/wdmrtl.c:rExtendedMultiply (795),,mid,
+NTOSKRNL.EXE,RtlExtendedLargeIntegerDivide,1.0,exact,exact,src/kernel/vxd_sehx.c:extendedDivideUnsigned (83),,mid,
+NTOSKRNL.EXE,RtlExtendedMagicDivide,1.0,exact,exact,src/kernel/wdmrtl.c:rMagicDivide (806),,low,
+NTOSKRNL.EXE,RtlFillMemory,1.10,exact,exact,src/kernel/vxd_mem.c:wkRtlFillMemory (1454),,high,
+NTOSKRNL.EXE,RtlFreeAnsiString,1.0,exact,exact,src/kernel/vxd_reg.c:wvRtlFreeAnsiString (1790),,mid,
+NTOSKRNL.EXE,RtlFreeUnicodeString,1.0,exact,exact,src/kernel/vxd_reg.c:wvRtlFreeUnicodeString (1783),,high,
+NTOSKRNL.EXE,RtlGUIDFromString,1.0,exact,exact,src/kernel/wdmrtl.c:rGuidFromString (887),,mid,
+NTOSKRNL.EXE,RtlInitAnsiString,1.0,exact,exact,src/kernel/vxd_loader.c:rtlInitAnsiString (216),,high,
+NTOSKRNL.EXE,RtlInitString,1.0,exact,exact,src/kernel/vxd_reg.c:wvRtlInitString (1698),,mid,
+NTOSKRNL.EXE,RtlInitUnicodeString,1.0,exact,exact,src/kernel/vxd_io.c:RtlInitUnicodeString (39),,high,
+NTOSKRNL.EXE,RtlIntegerToUnicodeString,1.0,exact,exact,src/kernel/vxd_reg.c:wvRtlIntegerToUnicodeString (1797),,high,
+NTOSKRNL.EXE,RtlMoveMemory,1.10,exact,exact,src/kernel/vxd_mem.c:wkRtlMoveMemory (1459),,high,
+NTOSKRNL.EXE,RtlQueryRegistryValues,1.0,narrower,narrower,src/kernel/wdmregrtl.h:wvRtlQueryRegistryValues (367),ANSI-only Windows 95 registry limits (approximate-apis.md:140); REG_EXPAND_SZ is not expanded when Environment is NULL.,high,impossible: the VMM registry stores ANSI; NULL environment expansion is medium
+NTOSKRNL.EXE,RtlRaiseException,1.0,notcompared,notcompared,src/kernel/wkseh_disp.c:WkSehRaiseCore (205),"SEH dispatcher, assembly entry and per-thread chain not audited end to end (limits in record 0007).",low,
+NTOSKRNL.EXE,RtlStringFromGUID,1.0,exact,exact,src/kernel/wdmrtl.c:rStringFromGuid (867),,mid,
+NTOSKRNL.EXE,RtlTimeFieldsToTime,1.0,exact,exact,src/kernel/wdmrtl.c:rFieldsToTime (845),,low,
+NTOSKRNL.EXE,RtlTimeToTimeFields,1.0,exact,exact,src/kernel/wdmrtl.c:rTimeToFields (827),,mid,
+NTOSKRNL.EXE,RtlUlongByteSwap,1.10,exact,exact,src/kernel/wdmrtl.c:rUlongSwap (790),,low,
+NTOSKRNL.EXE,RtlUlonglongByteSwap,1.10,exact,exact,src/kernel/wdmrtl.c:rUlonglongSwap (791),,low,
+NTOSKRNL.EXE,RtlUnicodeStringToAnsiString,1.0,narrower,narrower,src/kernel/vxd_ansi.c:unicodeToAnsi (78),Bound only when the system ANSI code page is 1252; otherwise the import is left unresolved (WkVxd95AnsiOverride).,high,medium: tables or IFSMgr conversion for the other code pages
+NTOSKRNL.EXE,RtlUnicodeStringToInteger,1.0,exact,exact,src/kernel/vxd_reg.c:wvRtlUnicodeStringToInteger (1815),,mid,
+NTOSKRNL.EXE,RtlUnwind,1.0,notcompared,notcompared,src/kernel/wkseh_disp.c:WkSehUnwindCore (218),"SEH dispatcher, assembly entry and per-thread chain not audited end to end (limits in record 0007).",low,
+NTOSKRNL.EXE,RtlUshortByteSwap,1.10,exact,exact,src/kernel/wdmrtl.c:rUshortSwap (788),,low,
+NTOSKRNL.EXE,RtlWriteRegistryValue,1.0,narrower,narrower,src/kernel/wdmregrtl.h:wvRtlWriteRegistryValue (156),Goes through the ANSI-only Windows 95 registry: names and string data outside the ANSI code page are refused or converted lossily (docs/using/approximate-apis.md:140).,mid,impossible: the VMM registry stores ANSI
+NTOSKRNL.EXE,RtlxAnsiStringToUnicodeSize,1.0,narrower,narrower,src/kernel/vxd_ansi.c:ansiToUnicodeSize (50),Bound only when the system ANSI code page is 1252; otherwise the import is left unresolved (WkVxd95AnsiOverride).,mid,medium: tables or IFSMgr conversion for the other code pages
+NTOSKRNL.EXE,RtlxUnicodeStringToAnsiSize,1.10,narrower,narrower,src/kernel/vxd_ansi.c:unicodeToAnsiSize (55),Bound only when the system ANSI code page is 1252; otherwise the import is left unresolved (WkVxd95AnsiOverride).,mid,medium: tables or IFSMgr conversion for the other code pages
+NTOSKRNL.EXE,RtlZeroMemory,1.10,exact,exact,src/kernel/vxd_mem.c:wkRtlZeroMemory (1449),,high,
+NTOSKRNL.EXE,sprintf,1.0,exact,exact,src/kernel/wdmrtl.c:rSprintf (777),,high,
+NTOSKRNL.EXE,srand,1.0,exact,exact,src/kernel/wdmrtl.c:rSrand (708),,low,
+NTOSKRNL.EXE,strcat,1.0,exact,exact,src/kernel/wdmrtl.c:nCat (1476),,mid,
+NTOSKRNL.EXE,strchr,1.0,exact,exact,src/kernel/wdmrtl.c:rStrChr (343),,mid,
+NTOSKRNL.EXE,strcmp,1.0,exact,exact,src/kernel/wdmrtl.c:nCmp (1479),,mid,
+NTOSKRNL.EXE,strcpy,1.0,exact,exact,src/kernel/wdmrtl.c:nCpy (1475),,mid,
+NTOSKRNL.EXE,strlen,1.0,exact,exact,src/kernel/wdmrtl.c:nLen (1474),,mid,
+NTOSKRNL.EXE,strncat,1.0,exact,exact,src/kernel/wdmrtl.c:nNCat (1478),,mid,
+NTOSKRNL.EXE,strncmp,1.0,exact,exact,src/kernel/wdmrtl.c:nNCmp (1480),,mid,
+NTOSKRNL.EXE,strncpy,1.0,exact,exact,src/kernel/wdmrtl.c:nNCpy (1477),,mid,
+NTOSKRNL.EXE,strrchr,1.0,exact,exact,src/kernel/wdmrtl.c:rStrRChr (344),,low,
+NTOSKRNL.EXE,strspn,1.0,exact,exact,src/kernel/wdmrtl.c:nSpn (1485),,low,
+NTOSKRNL.EXE,strstr,1.0,exact,exact,src/kernel/wdmrtl.c:nStr (1486),,mid,
+NTOSKRNL.EXE,swprintf,1.0,exact,exact,src/kernel/wdmrtl.c:rSwprintf (781),,high,
+NTOSKRNL.EXE,tolower,1.0,exact,exact,src/kernel/wdmrtl.c:rToLower (286),,low,
+NTOSKRNL.EXE,toupper,1.0,exact,exact,src/kernel/wdmrtl.c:rToUpper (287),,mid,
+NTOSKRNL.EXE,towlower,1.0,notcompared,notcompared,src/kernel/wdmrtl.c:rToWLower (296),Folds ASCII and Latin-1 only; the documented result is locale dependent and the NT kernel table was not compared (record 0005).,low,
+NTOSKRNL.EXE,towupper,1.0,notcompared,notcompared,src/kernel/wdmrtl.c:rToWUpper (298),Folds ASCII and Latin-1 only; the documented result is locale dependent and the NT kernel table was not compared (record 0005).,low,
+NTOSKRNL.EXE,vsprintf,1.0,exact,exact,src/kernel/wdmrtl.c:rVsprintf (773),,mid,
+NTOSKRNL.EXE,wcscat,1.0,exact,exact,src/kernel/wdmrtl.c:wCat (1494),,mid,
+NTOSKRNL.EXE,wcschr,1.0,exact,exact,src/kernel/wdmrtl.c:rWcsChr (345),,mid,
+NTOSKRNL.EXE,wcscmp,1.0,exact,exact,src/kernel/wdmrtl.c:wCmp (1497),,mid,
+NTOSKRNL.EXE,wcscpy,1.0,exact,exact,src/kernel/wdmrtl.c:wCpy (1493),,mid,
+NTOSKRNL.EXE,wcscspn,1.0,exact,exact,src/kernel/wdmrtl.c:rWcsCSpn (350),,low,
+NTOSKRNL.EXE,wcslen,1.0,exact,exact,src/kernel/wdmrtl.c:wLen (1492),,mid,
+NTOSKRNL.EXE,wcsncat,1.0,exact,exact,src/kernel/wdmrtl.c:wNCat (1496),,low,
+NTOSKRNL.EXE,wcsncmp,1.0,exact,exact,src/kernel/wdmrtl.c:wNCmp (1498),,mid,
+NTOSKRNL.EXE,wcsncpy,1.0,exact,exact,src/kernel/wdmrtl.c:wNCpy (1495),,mid,
+NTOSKRNL.EXE,wcsrchr,1.0,exact,exact,src/kernel/wdmrtl.c:rWcsRChr (346),,mid,
+NTOSKRNL.EXE,wcsspn,1.0,exact,exact,src/kernel/wdmrtl.c:wSpn (1503),,low,
+NTOSKRNL.EXE,wcsstr,1.0,exact,exact,src/kernel/wdmrtl.c:wStr (1505),,mid,
+NTOSKRNL.EXE,wcstombs,1.0,narrower,narrower,src/kernel/wdmrtl.c:rWcsToMbs (556),"ASCII only: any character above 0x7F returns -1 (record 0005, section 3.2).",low,medium: convert through the ANSI code page
+NTOSKRNL.EXE,wctomb,1.0,narrower,narrower,src/kernel/wdmrtl.c:rWcToMb (575),"ASCII only: any character above 0x7F returns -1 (record 0005, section 3.2).",low,medium: convert through the ANSI code page
+HAL.DLL,WRITE_PORT_BUFFER_UCHAR,1.0,exact,exact,src/kernel/vxd_wdm.c:PORTS (866),,mid,
+HAL.DLL,WRITE_PORT_BUFFER_ULONG,1.0,exact,exact,src/kernel/vxd_wdm.c:PORTS (866),,mid,
+HAL.DLL,WRITE_PORT_BUFFER_USHORT,1.0,exact,exact,src/kernel/vxd_wdm.c:PORTS (866),,mid,
+HAL.DLL,WRITE_PORT_UCHAR,1.0,exact,exact,src/kernel/vxd_loader.c:writePortUchar (170),,high,
+HAL.DLL,WRITE_PORT_ULONG,1.0,exact,exact,src/kernel/vxd_loader.c:writePortUlong (172),,high,
+HAL.DLL,WRITE_PORT_USHORT,1.0,exact,exact,src/kernel/vxd_loader.c:writePortUshort (171),,high,
+NTOSKRNL.EXE,WRITE_REGISTER_BUFFER_UCHAR,1.0,exact,exact,src/kernel/vxd_mem.c:wkWriteRegisterBufferUchar (1434),,mid,
+NTOSKRNL.EXE,WRITE_REGISTER_BUFFER_ULONG,1.0,exact,exact,src/kernel/vxd_mem.c:wkWriteRegisterBufferUlong (1436),,mid,
+NTOSKRNL.EXE,WRITE_REGISTER_BUFFER_USHORT,1.0,exact,exact,src/kernel/vxd_mem.c:wkWriteRegisterBufferUshort (1435),,mid,
+NTOSKRNL.EXE,WRITE_REGISTER_UCHAR,1.0,exact,exact,src/kernel/vxd_mem.c:wkWriteRegisterUchar (1427),,high,
+NTOSKRNL.EXE,WRITE_REGISTER_ULONG,1.0,exact,exact,src/kernel/vxd_mem.c:wkWriteRegisterUlong (1429),,high,
+NTOSKRNL.EXE,WRITE_REGISTER_USHORT,1.0,exact,exact,src/kernel/vxd_mem.c:wkWriteRegisterUshort (1428),,high,
+NTOSKRNL.EXE,ZwClose,1.0,narrower,narrower,src/kernel/vxd_obj.c:zwClose (419),"A hosted file gets CLEANUP only at the last reference, not at the last handle close.",high,medium: count handles per file object
+NTOSKRNL.EXE,ZwCreateDirectoryObject,1.0,exact,exact,src/kernel/vxd_obj.c:zwCreateDirectoryObject (866),,low,
+NTOSKRNL.EXE,ZwCreateFile,1.0,narrower,narrower,src/kernel/vxd_file.c:create (1335),"Drive-letter and SystemRoot ASCII paths and hosted devices only; no directories, EAs or allocation size; only from WINWDM threads.",mid,large: more IFSMgr paths
+NTOSKRNL.EXE,ZwCreateKey,1.0,narrower,narrower,src/kernel/vxd_reg.c:openKey (837),Names and strings go through the ANSI VMM registry (characters outside the code page are lost or refused); class and title index dropped; path limit 511 bytes; volatile keys are WINWDM-only.,high,impossible: no Unicode or volatile VMM registry
+NTOSKRNL.EXE,ZwDeleteKey,1.0,exact,exact,src/kernel/vxd_reg.c:rawZwDeleteKey (1428),,mid,
+NTOSKRNL.EXE,ZwEnumerateKey,1.0,narrower,narrower,src/kernel/vxd_reg.c:rawZwEnumerateKey (1363),LastWriteTime is 0 and class is absent; names limited to 255 ANSI bytes.,mid,impossible: VMM registry keeps neither
+NTOSKRNL.EXE,ZwEnumerateValueKey,1.0,narrower,narrower,src/kernel/vxd_reg.c:rawZwEnumerateValueKey (1459),Names and strings go through the ANSI VMM registry (characters outside the code page are lost or refused); value names limited to 255 bytes.,mid,impossible: ANSI VMM registry
+NTOSKRNL.EXE,ZwMakeTemporaryObject,1.0,narrower,narrower,src/kernel/vxd_obj.c:zwMakeTemporaryObject (909),"Only directories are made temporary; other permanent objects, such as links, stay.",low,small: handle symbolic links
+NTOSKRNL.EXE,ZwMapViewOfSection,1.0,narrower,narrower,src/kernel/vxd_wdm.c:zwMapViewOfSection (1032),"Only Device PhysicalMemory, current process, system address; protect and type ignored.",low,large: general sections
+NTOSKRNL.EXE,ZwOpenKey,1.0,narrower,narrower,src/kernel/vxd_reg.c:openKey (837),Names and strings go through the ANSI VMM registry (characters outside the code page are lost or refused); path limit 511 bytes.,high,impossible: ANSI VMM registry
+NTOSKRNL.EXE,ZwOpenSection,1.0,narrower,narrower,src/kernel/vxd_wdm.c:zwOpenSection (1008),Opens only Device PhysicalMemory.,low,large: named sections
+NTOSKRNL.EXE,ZwPowerInformation,1.0,narrower,narrower,src/kernel/wdmsvc.c:zwPowerInformation (397),Always STATUS_NOT_IMPLEMENTED.,low,impossible: Windows 95 has no NT power manager
+NTOSKRNL.EXE,ZwQueryInformationFile,1.0,narrower,narrower,src/kernel/vxd_file.c:querySystemFile (1060),"System files: only Standard, Position and Basic classes; times and AllocationSize are 0.",mid,medium: more classes
+NTOSKRNL.EXE,ZwQueryKey,1.0,narrower,narrower,src/kernel/vxd_reg.c:describeKey (1266),"LastWriteTime 0, no class; only Basic, Node and Full classes.",mid,impossible: VMM registry keeps neither
+NTOSKRNL.EXE,ZwQueryValueKey,1.0,narrower,narrower,src/kernel/vxd_reg.c:rawZwQueryValueKey (1003),Names and strings go through the ANSI VMM registry (characters outside the code page are lost or refused); value names limited to 255 bytes; no Align64 classes.,high,impossible: ANSI VMM registry
+NTOSKRNL.EXE,ZwReadFile,1.0,narrower,narrower,src/kernel/vxd_file.c:transfer (1486),ApcRoutine refused; completes synchronously; only from WINWDM threads at PASSIVE_LEVEL.,mid,medium: APC and caller context
+NTOSKRNL.EXE,ZwSetValueKey,1.0,narrower,narrower,src/kernel/vxd_reg.c:changeValue (1058),Names and strings go through the ANSI VMM registry (characters outside the code page are lost or refused); title index ignored; value names limited to 255 bytes.,high,impossible: ANSI VMM registry
+NTOSKRNL.EXE,ZwUnmapViewOfSection,1.0,narrower,narrower,src/kernel/vxd_wdm.c:zwUnmapViewOfSection (1082),Unmaps only PhysicalMemory views of the current process.,low,large: general sections
+NTOSKRNL.EXE,ZwWriteFile,1.0,narrower,narrower,src/kernel/vxd_file.c:transfer (1486),ApcRoutine refused; completes synchronously; only from WINWDM threads at PASSIVE_LEVEL.,mid,medium: APC and caller context

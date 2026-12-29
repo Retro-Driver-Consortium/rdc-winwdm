@@ -49,6 +49,8 @@ AVS_EXPORTS = Path("src/kernel/ks_avstream_exports.inc")
 BINDINGS = SURFACE / "xp-step13-bindings.csv"
 XP = SURFACE / "xp-surface.csv"
 W95_LOADER = Path("src/kernel/vxd_loader.c")
+# WMILIB.SYS's routines, which both loaders answer (design record 0213).
+WMILIB = Path("src/kernel/wdmwmilib.c")
 W95_ACCESS = Path("src/kernel/vxd_xpaccess.h")
 W95_SECTION = Path("src/kernel/vxd_section.c")
 W95_KMDF = Path("src/kernel/wdmkmdf.c")
@@ -191,6 +193,16 @@ def build():
         for name in path.read_text(encoding="ascii").split():
             put((profile,), mod, name, "N", 40)
 
+    # Where the system has no WMILIB.SYS, the loaders look its names up in
+    # WkWmiLookup: that routine is the list.
+    inputs.add(WMILIB)
+    lookup = read(WMILIB).split("void *NTAPI WkWmiLookup(const char *name)", 1)[1]
+    wmi = re.findall(r'\bsameName\(name, "(Wmi\w+)"\)', lookup)
+    if not wmi:
+        raise ValueError("No names found in WkWmiLookup")
+    for name in wmi:
+        put(PROFILES[:6], "wmilib.sys", name, "W", 30)
+
     for row in rows(XP):
         mod = {"hal.lib": "hal.dll", "ntoskrnl.lib": "ntoskrnl.exe"}[row["library"]]
         for profile, column in zip(old, PROFILE_NAMES):
@@ -267,10 +279,11 @@ def build():
             inputs.add(AVS_EXPORTS)
         for name in host_class_names(path, table):
             put(old, mod, name, "K", 20)
-    # RDCCNG.SYS is installed on these profiles only with the WDM 6.00 level.
+    # RDCCNG.SYS serves cng.sys on these profiles only with the WDM 6.00
+    # level; on the 98 family the supplement registers it (record 0116).
     for name in defines(CNG_DEF):
         if name.startswith("BCrypt"):
-            put(("nt4", "w95", "w95osr2"), "cng.sys", name, "V", 20)
+            put(("nt4", "w95", "w95osr2", *PROFILES[6:9]), "cng.sys", name, "V", 20)
 
     for row in rows(BINDINGS):
         if row["surface"] == "466":
@@ -280,6 +293,12 @@ def build():
             code = {"native-verified": "N", "exact": "W", "default-retained": "W",
                     "option-only": "O", "held": "M", "conditional": "C"}[row["classification"]]
             put((profile,), row["module"].lower(), row["name"], code, 50)
+
+    # The first edition takes these as Second Edition does (record 0109,
+    # section 12), after the step 13 inventory read them held there.
+    for (mod, name), columns in names.items():
+        if name in wkw120list.FIRST_EDITION_LATER and "w98se" in columns:
+            columns["w98"] = columns["w98se"]
 
     # One processor is every DPC's target; with several the host withholds the
     # name (docs/design/0194, section 2).

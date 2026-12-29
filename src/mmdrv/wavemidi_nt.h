@@ -71,6 +71,26 @@ static void midiForget(void)
     midiEnumerated = FALSE;
 }
 
+/* Only an audio-category interface is a KS filter; a COM port's driver need
+ * never complete an open's KS request.  The host writes the GUID's text. */
+static BOOL midiCategory(HKEY key)
+{
+    static const char *const audio[] = {
+        "{6994AD04-93EF-11D0-A3CC-00A0C9223196}",   /* KSCATEGORY_AUDIO */
+        "{65E8773E-8F56-11D0-A3B9-00A0C9223196}",   /* _RENDER */
+        "{65E8773D-8F56-11D0-A3B9-00A0C9223196}",   /* _CAPTURE */
+        "{DFF220F3-F70F-11D0-B917-00A0C9223196}" }; /* _SYNTHESIZER */
+    char text[40];
+    DWORD type, bytes = sizeof(text);
+    unsigned i;
+    if (RegQueryValueEx(key, "Category", NULL, &type, (BYTE *)text, &bytes) ||
+        type != REG_SZ || bytes != 39) return FALSE;
+    text[38] = 0;
+    for (i = 0; i < 4; ++i)
+        if (!lstrcmpi(text, audio[i])) return TRUE;
+    return FALSE;
+}
+
 static BOOL midiEntry(HKEY key, MIDI_ENDPOINT *ep)
 {
     DWORD enabled, type, bytes = sizeof(enabled);
@@ -194,7 +214,7 @@ static void midiEnumerate(void)
         if (result == ERROR_MORE_DATA) continue;
         if (result) break;
         if (RegOpenKey(list, ep.Key, &key)) continue;
-        if (!midiEntry(key, &ep)) { RegCloseKey(key); continue; }
+        if (!midiCategory(key) || !midiEntry(key, &ep)) { RegCloseKey(key); continue; }
         ep.NameRank = midiName(key, ep.Name);
         RegCloseKey(key);
         filter = midiFilter(&ep);

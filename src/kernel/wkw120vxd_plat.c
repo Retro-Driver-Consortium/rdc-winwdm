@@ -209,6 +209,16 @@ static int wkKmdfOption, wkKmdfStartRefused = 1;
 static int wkDiagnosticsRead;
 static unsigned long wkUsbdTable;
 static unsigned long wkPortClsTable;
+static unsigned long wkCngTable;
+/* The names RDCCNG.SYS serves as cng.sys (design record 0116, section 8),
+ * in ascending order, as an export table's names are. */
+#define WKW120_CNG_NAMES 12u
+static const char *wkCngNames[WKW120_CNG_NAMES] = {
+    "BCryptCloseAlgorithmProvider", "BCryptCreateHash", "BCryptDecrypt", "BCryptDestroyHash",
+    "BCryptDestroyKey", "BCryptEncrypt", "BCryptFinishHash", "BCryptGenerateSymmetricKey",
+    "BCryptGetProperty", "BCryptHashData", "BCryptOpenAlgorithmProvider", "BCryptSetProperty"
+};
+
 
 /* The active supplement's SYSTEM subfolder, built once. */
 static char wkFolder[256];
@@ -428,7 +438,7 @@ static unsigned long wkLoadSystemClass(unsigned long resident, const char *file,
         unsigned long module = 0;
         long rc;
         while (*src) *dst++ = *src++;
-        if (dst[-1] != '\\') *dst++ = '\\';
+        if (!wkTrailingSeparator(path, (unsigned long)(dst - path))) *dst++ = '\\';
         src = folders[i];
         while (*src) *dst++ = *src++;
         src = file;
@@ -668,6 +678,104 @@ failed:
         if (classes[loaded]) wkReleaseClass(classes[loaded], files[loaded], 1);
     }
     WkW120Debug("WKW120: PortCls interrupt synchronization alias registration failed\r\n");
+}
+
+/* Whether a table some other VxD registered serves one of the names
+ * already: 1, 0, or -1 where it cannot be told. PELDR keeps such a table
+ * under no module handle, so each name's detector image
+ * (installer/mkdetect.py) is loaded: it binds only where the name is served,
+ * and is refused for an undefined import or, with no table under cng.sys at
+ * all, an undefined library (record 0041). */
+static int wkCngServed(void)
+{
+    char file[] = "WKDCNG00.SYS";
+    char path[280];
+    unsigned long module;
+    unsigned i;
+    long rc;
+
+    for (i = 0; i < WKW120_CNG_NAMES; ++i) {
+        file[6] = (char)('0' + i / 10);
+        file[7] = (char)('0' + i % 10);
+        module = 0;
+        if (!wkLibraryPath(path, file)) return -1;
+        rc = WkW120PeldrLoadModule(&module, path, 0);
+        if (!rc && module) {
+            (void)WkW120PeldrFreeModule(module, 0);
+            return 1;
+        }
+        if (rc != WKW120_PELDR_UNDEFINEDIMPORT && rc != WKW120_PELDR_UNDEFINEDDLL) {
+            wkPortClsFailure("_PELDR_LoadModule", path, rc);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* With the 6.00 option, RDCCNG.SYS beside the supplement answers imports of
+ * cng.sys, which no system of the 98 family carries. A cng.sys that is
+ * resident, loads from the system's folders or is served by another VxD's
+ * table is someone else's and is left alone. The loaded reference is kept for as long as the table stands. */
+static void wkAddCngAlias(int option)
+{
+    static unsigned short ordinals[WKW120_CNG_NAMES];
+    static void *addresses[WKW120_CNG_NAMES];
+    unsigned long module, table = 0;
+    char path[280];
+    unsigned i;
+    long rc;
+
+    if (option != 2 || wkCngTable) return;
+    /* PELDR gives a resident image by its name whatever folder is asked for,
+     * so an RDCCNG.SYS already resident is not this file. */
+    if (WkW120PeldrGetModuleHandle("rdccng.sys")) {
+        WkW120Debug("WKW120: an RDCCNG.SYS is already resident; cng.sys not served\r\n");
+        return;
+    }
+    if (WkW120PeldrGetModuleHandle("cng.sys")) goto present;
+    module = wkLoadSystemClass(0, "CNG.SYS", 0);
+    if (module) {
+        wkReleaseClass(module, "CNG.SYS", 0);
+        goto present;
+    }
+    {
+        int served = wkCngServed();
+        if (served > 0) goto present;
+        if (served < 0) {
+            WkW120Debug("WKW120: another cng.sys could not be ruled out; RDCCNG.SYS not used\r\n");
+            return;
+        }
+    }
+    if (!wkLibraryPath(path, "RDCCNG.SYS")) return;
+    module = 0;
+    rc = WkW120PeldrLoadModuleEx(&module, path, 0, WKW120_PELDR_KEEP_INIT);
+    if (rc || !module) {
+        wkPortClsFailure("_PELDR_LoadModuleEx", path, rc);
+        return;
+    }
+    for (i = 0; i < WKW120_CNG_NAMES; ++i) {
+        ordinals[i] = (unsigned short)i;
+        addresses[i] = WkW120PeldrGetProcAddress(module, wkCngNames[i], 0);
+        if (!addresses[i]) {
+            wkPortClsFailure("_PELDR_GetProcAddress", wkCngNames[i], 0);
+            goto release;
+        }
+    }
+    /* An ordinal base above those of Windows' cng.sys, so that an import by
+     * one of Windows' ordinals is refused and not bound to another function. */
+    rc = WkW120PeldrAddExportTable(&table, "cng.sys", WKW120_CNG_NAMES, WKW120_CNG_NAMES, 0x1000,
+        wkCngNames, ordinals, addresses, 0);
+    if (!rc && table) {
+        wkCngTable = table;
+        WkW120Debug("WKW120: cng.sys served by RDCCNG.SYS\r\n");
+        return;
+    }
+    wkPortClsFailure("_PELDR_AddExportTable", "cng.sys", rc);
+release:
+    wkReleaseClass(module, path, 1);
+    return;
+present:
+    WkW120Debug("WKW120: the system has a cng.sys; RDCCNG.SYS not used\r\n");
 }
 
 static void *WK_CDECL wkAllocate(void *ctx, unsigned long bytes)
@@ -1078,14 +1186,15 @@ static int wkSetPlatform98From(unsigned long module, const WKW120_ENTRY *entries
     return 1;
 }
 
-static void wkSetSeLater(unsigned long module)
+static void wkSetSeLater(unsigned long module, int firstEdition)
 {
     typedef void (WKW120_STDCALL *SET_SE_LATER)(void);
     SET_SE_LATER set = (SET_SE_LATER)WkW120PeldrGetProcAddress(module, "WkW120SetSeLater", 0);
     /* Use the native remove-lock detector, as the publication core
      * does. The direct AVStream load also needs the family set before
      * it installs page services and calls the initializer. */
-    if (set && wkListedNative(WkW120Entries, WkW120EntryCount, "IoAcquireRemoveLockEx"))
+    if (set && (firstEdition ||
+                wkListedNative(WkW120Entries, WkW120EntryCount, "IoAcquireRemoveLockEx")))
         set();
 }
 
@@ -2036,6 +2145,64 @@ static int wkImageLoadKept(const char *path, unsigned long *seq, unsigned long *
     return 0;
 }
 
+/* VXDLDR.H (Windows 98 DDK), _PELDR_LoadModule2: its arguments 3 to 6 are
+ * the sizes and buffers that take the unresolved library's and import's
+ * names. While the cng.sys table stands the hook gives PELDR buffers of its
+ * own in their place, so that a driver refused for a cng.sys name that
+ * RDCCNG.SYS does not serve has that name in the log, and then copies to the
+ * caller's buffers what PELDR wrote and nothing else. A larger buffer of the
+ * caller's is given to PELDR as one of WKW120_CNG_NAME bytes. */
+#define WKW120_CNG_NAME 128u
+/* No name begins with it: a buffer that still does was not written. */
+#define WKW120_PELDR_UNWRITTEN 1
+static long wkLoadBelow(const unsigned long *args)
+{
+    unsigned long given[8];
+    char library[WKW120_CNG_NAME], import[WKW120_CNG_NAME];
+    char *own[2];
+    const char *module, *name;
+    long result;
+    unsigned i, k;
+
+    if (!wkCngTable) return WkW120LoadModule2Below(args);
+    for (i = 0; i < 8; ++i) given[i] = args[i];
+    own[0] = library;
+    own[1] = import;
+    for (k = 0; k < 2; ++k) {
+        for (i = 0; i < WKW120_CNG_NAME; ++i) own[k][i] = 0;
+        own[k][0] = WKW120_PELDR_UNWRITTEN;
+        if (!args[3 + 2 * k] || !args[4 + 2 * k] || args[3 + 2 * k] > WKW120_CNG_NAME)
+            given[3 + 2 * k] = WKW120_CNG_NAME;
+        given[4 + 2 * k] = (unsigned long)(size_t)own[k];
+    }
+    result = WkW120LoadModule2Below(given);
+    /* The caller's buffers, in PELDR's order, up to the NUL of each name. */
+    for (k = 0; k < 2; ++k) {
+        char *out = (char *)(size_t)args[4 + 2 * k];
+        unsigned long size = args[3 + 2 * k];
+        if (!out || !size || own[k][0] == WKW120_PELDR_UNWRITTEN) continue;
+        for (i = 0; i < size && i < given[3 + 2 * k]; ++i) {
+            out[i] = own[k][i];
+            if (!own[k][i]) break;
+        }
+    }
+    module = library;
+    name = import;
+    /* Neither buffer is read past its given size, and an import's name that
+     * does not end within it is not printed. */
+    if (result == WKW120_PELDR_UNDEFINEDIMPORT && given[3] >= sizeof("cng.sys")) {
+        for (i = 0; "cng.sys"[i] && (module[i] | 0x20) == ("cng.sys"[i] | 0x20); ++i) ;
+        if (!"cng.sys"[i] && !module[i]) {
+            for (i = 0; i < given[5] && name[i]; ++i) ;
+            if (i && i < given[5] && name[0] != WKW120_PELDR_UNWRITTEN) {
+                char suffix[] = " is not served by RDCCNG.SYS";
+                WkW120DebugPath("WKW120: cng.sys ", name, 0, suffix);
+            }
+        }
+    }
+    return result;
+}
+
 /* Refuse to reopen an image whose INIT was discarded (record 0083,
  * section 3.3). File I/O below can wait for a worker that needs the mutex,
  * so check for a lost base or a same-name retirement after the service. */
@@ -2046,12 +2213,12 @@ long WK_CDECL WkW120LoadHook(const unsigned long *args, const unsigned char *cal
     unsigned i;
     long result;
     if (!wkImageLive || !wkNtkernCaller(caller, WK_CALLER_LOAD))
-        return WkW120LoadModule2Below(args);
+        return wkLoadBelow(args);
 
     path = (const char *)(size_t)args[1];
     if (wkImageLoadKept(path, &seq, &keyHash)) goto refused_unlocked;
 
-    result = WkW120LoadModule2Below(args);
+    result = wkLoadBelow(args);
     if (result != 0) return result;
 
     module = *(const unsigned long *)(size_t)args[0];
@@ -2422,9 +2589,10 @@ static void wkSupplementLoaded(unsigned long module, int option, int primary)
     (void)platform;
 #endif
     /* An FE reload can see the remove locks we published earlier.
-     * Use the early detector only on a qualified later build. */
-    if (wkLaterVersionQualified)
-        wkSetSeLater(module);
+     * Use the early detector only on a qualified later build; the first
+     * edition is told by its build. */
+    if (wkVersionQualified)
+        wkSetSeLater(module, !wkLaterVersionQualified);
     qualifyPageQuery = (QUALIFY_PAGE_QUERY)WkW120PeldrGetProcAddress(
         module, "WkW120QualifyPageQuery", 0);
     if (qualifyPageQuery)
@@ -2465,6 +2633,25 @@ static void wkSupplementLoaded(unsigned long module, int option, int primary)
     }
 }
 
+/* A supplement without zWkW120IsFirstEdition is older than this VxD, as an
+ * upgrade cut short leaves it. On the first edition it could not say which
+ * edition it runs on, and would be taken for a later one by the remove locks
+ * published before: the pair is not used there, and the reference goes. */
+static int wkPairRefused(unsigned long *module)
+{
+    unsigned short csd[WK_9X_CSD_CAPACITY];
+    unsigned minor = 0;
+    if (WkW120PeldrGetProcAddress(*module, "zWkW120IsFirstEdition", 0) ||
+        Wk9xQueryVersionAndCsd(WkW120RegOpenKey, WkW120RegQueryValueEx,
+                               WkW120RegCloseKey, &minor, csd) != 1998 || minor != 10)
+        return 0;
+    WkW120Debug("WKW120: WKW120.SYS is older than WKW120.VXD; it is not used on Windows 98 "
+                "First Edition. Run Setup again\r\n");
+    WkW120PeldrFreeModule(*module, 0);
+    *module = 0;
+    return 1;
+}
+
 static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 {
     char path[280];
@@ -2476,6 +2663,7 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
     rc = WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
     if (rc || !*module) return rc;
     if (!wkListEq(file, WKW120_SUPPLEMENT)) return 0;
+    if (wkPairRefused(module)) return -1;
     wkSupplementLoaded(*module, ctx ? *(const int *)ctx : 0, 1);
     return 0;
 }
@@ -2568,7 +2756,7 @@ static long WK_CDECL wkDetect(void *ctx, unsigned short number)
             for (k = 0; k < WkW120Entries[e].Count; ++k) {
                 const WKW120_NAME *name = &WkW120Entries[e].Names[k];
                 if (name->Detect != number) continue;
-                if ((!baselineVersion && !wkLaterVersionQualified && wkExactName(name->Name, "PsGetVersion")) ||
+                if ((!baselineVersion && !wkVersionQualified && wkExactName(name->Name, "PsGetVersion")) ||
                     (!baselineVersion && !wkVersionQualified && (wkExactName(name->Name, "RtlGetVersion") ||
                      wkExactName(name->Name, "RtlVerifyVersionInfo"))) ||
                     (!wkPageQueryQualified && wkExactName(name->Name, "MmIsAddressValid")) ||
@@ -4257,7 +4445,10 @@ static long wkAvsOpen(unsigned long *module)
         return -1;
     }
     rc = WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
-    if (!rc && *module) wkSupplementLoaded(*module, 0, 0);
+    if (!rc && *module) {
+        if (wkPairRefused(module)) return -1;
+        wkSupplementLoaded(*module, 0, 0);
+    }
     return rc;
 }
 
@@ -4365,6 +4556,7 @@ static void WK_CDECL wkAddOtherTables(void *ctx)
 #endif
     wkAddUsbdAlias(start->Option);
     wkAddPortClsAlias(start->Option);
+    wkAddCngAlias(start->Option);
 #ifdef WK_AVS_9X
     wkInstallAvsProbe();
 #endif

@@ -94,7 +94,8 @@ static unsigned long debuggerPresent, receivedBuild, receivedMinor, receivedDebu
 static unsigned factsSet, pageQuerySet;
 static unsigned pageServicesSet, pageServicesCleared;
 static const WK_XP_9X_PAGES *reservationServices;
-static unsigned profileSetupStep, checkProfileOrder;
+static unsigned profileSetupStep, checkProfileOrder, oldSupplement;
+static unsigned long WKW120_STDCALL isFirstEdition(void) { return 0; }
 
 static void WKW120_STDCALL setSeLater(void)
 {
@@ -659,6 +660,15 @@ void *WK_CDECL WkW120HeapAllocate(unsigned long bytes, unsigned long flags)
 { heapFlags = flags; return calloc(1, bytes); }
 void WK_CDECL WkW120HeapFree(void *address, unsigned long flags) { (void)flags; free(address); }
 static void checkKmdfOpenFile(const char *file);
+/* The cng.sys alias (record 0116, section 8): what the fakes answer. */
+static int cngTest, cngAdds, cngOpens, cngMissingName;
+static unsigned long cngResident, cngSystemFile, cngKitFile, cngKitResident;
+static unsigned cngTableServes;     /* one bit a name another VxD's table serves */
+static long cngDetectorAnswer;      /* what PELDR answers for a name not served */
+static long cngAddResult;
+static char cngLoaded[280];
+static const char *cngRegistered[12];
+static void *cngAddresses[12];
 static unsigned long avsInitState = 0x20000000;
 long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file, unsigned long list, unsigned long flags)
 {
@@ -669,6 +679,17 @@ long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file, u
     loadList = list;
     loadFlags = flags;
     *module = 1;
+    if (cngTest) {
+        CHECK(flags == 4 && list == 0);
+        ++cngOpens;
+        if (strstr(file, "\\CNG.SYS")) {
+            *module = cngSystemFile;
+            return *module ? 0 : -3;
+        }
+        strcpy(cngLoaded, file);
+        *module = cngKitFile;
+        return *module ? 0 : -3;
+    }
     if (portClsTest) {
         CHECK(flags == 4 && list == 0);
         static const char *const paths[] = {
@@ -717,6 +738,16 @@ static long mockImageLoad(unsigned long *module, const char *file);
 static int mockImageFree(unsigned long module, long *result);
 long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, unsigned long list)
 {
+    if (cngTest) {
+        const char *detector = strstr(file, "\\WKW120\\WKDCNG");
+        unsigned number;
+        CHECK(detector && !list && strlen(detector) == strlen("\\WKW120\\WKDCNG00.SYS"));
+        number = (unsigned)((detector[14] - '0') * 10 + detector[15] - '0');
+        CHECK(number < 12);
+        if (!(cngTableServes & (1u << number))) return cngDetectorAnswer;
+        *module = 0x44;
+        return 0;
+    }
     if (imageLoader) {
         CHECK(!list);
         return mockImageLoad(module, file);
@@ -728,6 +759,11 @@ long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, uns
 }
 unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name)
 {
+    if (cngTest) {
+        if (!strcmp(name, "rdccng.sys")) return cngKitResident;
+        CHECK(!strcmp(name, "cng.sys"));
+        return cngResident;
+    }
     if (portClsTest) {
         ++portClsLookups;
         if (!strcmp(name, "ks.sys")) return ksResident;
@@ -998,6 +1034,10 @@ static void WKW120_STDCALL threadControl(unsigned long message, unsigned long su
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list)
 {
     (void)list;
+    if (cngTest) {
+        CHECK(module == cngKitFile);
+        return cngMissingName && !strcmp(name, "BCryptHashData") ? NULL : (void *)name;
+    }
     if (module == TEST_SUPPLEMENT) {
         void *addresses[] = {
             (void *)threadAllocate, (void *)threadFree, (void *)threadDrain,
@@ -1043,6 +1083,8 @@ void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name,
         return pageQueryExport ? (void *)qualifyPageQuery : NULL;
     if (!strcmp(name, "WkW120SetPageServices"))
         return pageServicesExport ? (void *)setPageServices : NULL;
+    if (!strcmp(name, "zWkW120IsFirstEdition"))
+        return oldSupplement ? NULL : (void *)isFirstEdition;
     if (!strcmp(name, "WkW120SetSeLater"))
         return checkProfileOrder ? (void *)setSeLater : NULL;
     if (!strcmp(name, "WkW120Set9xFacts")) return factsExport ? (void *)set9xFacts : NULL;
@@ -1104,6 +1146,18 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
     unsigned long functions, unsigned long names, unsigned long ordinalBase,
     const char **nameList, const unsigned short *ordinals, void **addresses, unsigned long list)
 {
+    if (cngTest) {
+        unsigned i;
+        CHECK(!strcmp(module, "cng.sys") && functions == 12 && names == 12 && ordinalBase == 0x1000 && !list);
+        for (i = 0; i < 12 && names == 12; ++i) {
+            CHECK(ordinals[i] == i);
+            cngRegistered[i] = nameList[i];
+            cngAddresses[i] = addresses[i];
+        }
+        ++cngAdds;
+        *table = cngAddResult ? 0 : 77;
+        return cngAddResult;
+    }
     if (!strcmp(module, "wkw120test.sys")) {
         ++kmdfBootTables;
         CHECK(functions == 1 && names == 1 && ordinalBase == 1 && !list && ordinals[0] == 0);
@@ -3567,11 +3621,30 @@ static void mockLoadKey(char *key, const char *path)
     key[stemLength + extLength] = 0;
 }
 
+static int cngBelow;
+static long cngBelowResult;
+static const char *cngBelowLibrary, *cngBelowImport;
+static unsigned long cngBelowGot[8];
+static int cngBelowSilent;      /* PELDR writes nothing into the buffers */
+static int cngBelowLibraryOnly; /* PELDR names no import */
+static const char *cngBelowWatch[2], *cngBelowWatched[2];     /* bytes PELDR must find as left */
+
 long WK_CDECL WkW120LoadModule2Below(const unsigned long *args)
 {
     unsigned long *module = (unsigned long *)(size_t)args[0];
     char key[511];
     unsigned i;
+    if (cngBelow) {
+        unsigned n;
+        for (n = 0; n < 8; ++n) cngBelowGot[n] = args[n];
+        for (n = 0; n < 2; ++n)
+            if (cngBelowWatch[n]) CHECK(!strcmp(cngBelowWatch[n], cngBelowWatched[n]));
+        if (!cngBelowSilent && args[4] && args[3] > strlen(cngBelowLibrary))
+            strcpy((char *)args[4], cngBelowLibrary);
+        if (!cngBelowSilent && !cngBelowLibraryOnly && args[6] && args[5] > strlen(cngBelowImport))
+            strcpy((char *)args[6], cngBelowImport);
+        return cngBelowResult;
+    }
     CHECK(!maskDepth && mutexHeld == belowMutex);
     ++belowLoads;
     mockLoadKey(key, (const char *)(size_t)args[1]);
@@ -4178,6 +4251,213 @@ static void testImageHold(void)
  * clears what the guard set, a repeated lookup keeps it to clear, a failed
  * DriverEntry leaves it; a full table opens no window, so that load keeps
  * the system's behaviour. */
+static void cngReset(void)
+{
+    wkCngTable = 0;
+    cngAdds = cngOpens = cngMissingName = 0;
+    cngResident = cngSystemFile = cngKitResident = 0;
+    cngTableServes = 0;
+    cngDetectorAnswer = -9;     /* PELDR: an undefined import */
+    cngKitFile = 0x33;
+    cngAddResult = 0;
+    cngLoaded[0] = 0;
+    frees = 0;
+}
+
+static void testCng(void)
+{
+    unsigned long args[8] = { 0 }, module = 0;
+    unsigned i;
+
+    fresh("C:\\WINDOWS");
+    cngTest = 1;
+
+    /* Only the 6.00 option serves it. */
+    cngReset();
+    wkAddCngAlias(0);
+    wkAddCngAlias(1);
+    CHECK(!cngOpens && !cngAdds);
+
+    cngReset();
+    wkAddCngAlias(2);
+    CHECK(cngAdds == 1 && wkCngTable == 77 && !frees);
+    CHECK(!strcmp(cngLoaded, "C:\\WINDOWS\\SYSTEM\\WKW120\\RDCCNG.SYS"));
+    for (i = 0; i < 12; ++i) {
+        CHECK(cngAddresses[i] == (void *)cngRegistered[i]);
+        CHECK(!i || strcmp(cngRegistered[i - 1], cngRegistered[i]) < 0);
+    }
+    wkAddCngAlias(2);
+    CHECK(cngAdds == 1);
+
+    /* Someone else's cng.sys, resident or in a system folder, stays. */
+    cngReset();
+    cngResident = 5;
+    wkAddCngAlias(2);
+    CHECK(!cngOpens && !cngAdds && !wkCngTable);
+    cngReset();
+    cngKitResident = 7;
+    wkAddCngAlias(2);
+    CHECK(!cngOpens && !cngAdds && !wkCngTable);
+    cngReset();
+    cngSystemFile = 6;
+    wkAddCngAlias(2);
+    CHECK(cngOpens == 1 && !cngAdds && !wkCngTable && frees == 1);
+
+    /* Another VxD's table serving even one of the names keeps it: ours,
+     * registered later, would win that name from it. */
+    for (i = 0; i < 12; ++i) {
+        cngReset();
+        cngTableServes = 1u << i;
+        wkAddCngAlias(2);
+        CHECK(!cngAdds && !wkCngTable && frees == 1);
+    }
+
+    /* No table under cng.sys at all: PELDR names the library instead. */
+    cngReset();
+    cngDetectorAnswer = -12;
+    wkAddCngAlias(2);
+    CHECK(cngAdds == 1 && wkCngTable == 77);
+    /* A detector that cannot be read says nothing: nothing is registered. */
+    cngReset();
+    cngDetectorAnswer = -3;
+    logBuf[0] = 0;
+    wkAddCngAlias(2);
+    CHECK(!cngAdds && !wkCngTable && strstr(logBuf, "could not be ruled out"));
+
+    cngReset();
+    cngKitFile = 0;
+    wkAddCngAlias(2);
+    CHECK(!cngAdds && !wkCngTable && !frees);
+    cngReset();
+    cngMissingName = 1;
+    wkAddCngAlias(2);
+    CHECK(!cngAdds && !wkCngTable && frees == 1);
+    cngReset();
+    cngAddResult = -1;
+    wkAddCngAlias(2);
+    CHECK(cngAdds == 1 && !wkCngTable && frees == 1);
+    cngTest = 0;
+
+    /* A load PELDR refused for an import: it names the library and the
+     * import in the buffers the hook gives where the caller gives none. */
+    args[0] = (unsigned long)&module;
+    cngBelow = 1;
+    cngBelowResult = WKW120_PELDR_UNDEFINEDIMPORT;
+    cngBelowLibrary = "CNG.sys";
+    cngBelowImport = "BCryptGenRandom";
+    wkCngTable = 77;
+    logBuf[0] = 0;
+    CHECK(WkW120LoadHook(args, 0) == WKW120_PELDR_UNDEFINEDIMPORT);
+    CHECK(cngBelowGot[3] >= 32 && cngBelowGot[4] && cngBelowGot[5] >= 32 && cngBelowGot[6]);
+    CHECK(strstr(logBuf, "cng.sys BCryptGenRandom is not served by RDCCNG.SYS"));
+    CHECK(!args[3] && !args[4] && !args[5] && !args[6]);
+
+    /* The caller's own buffers take what PELDR writes; PELDR itself is given
+     * buffers of the hook's, so theirs are as they left them while it runs. */
+    {
+        static char library[64], import[64];
+        args[3] = sizeof(library);
+        args[4] = (unsigned long)library;
+        args[5] = sizeof(import);
+        args[6] = (unsigned long)import;
+        logBuf[0] = 0;
+        CHECK(WkW120LoadHook(args, 0) == WKW120_PELDR_UNDEFINEDIMPORT);
+        CHECK(cngBelowGot[4] != (unsigned long)library && cngBelowGot[6] != (unsigned long)import);
+        CHECK(cngBelowGot[3] == sizeof(library) && cngBelowGot[5] == sizeof(import));
+        CHECK(!strcmp(import, "BCryptGenRandom") && strstr(logBuf, "BCryptGenRandom"));
+        args[3] = args[4] = args[5] = args[6] = 0;
+    }
+
+    /* A name that does not end within the caller's buffer is not printed,
+     * nor is one an earlier load left there, and a library buffer too short
+     * for cng.sys is not compared. */
+    {
+        static char library[64], import[16];
+        args[3] = sizeof(library);
+        args[4] = (unsigned long)library;
+        args[5] = 8;
+        args[6] = (unsigned long)import;
+        memcpy(import, "BCryptGenRandom", sizeof(import));
+        cngBelowImport = "BCryptGenRandom";     /* too long for 8: left as it was */
+        logBuf[0] = 0;
+        CHECK(WkW120LoadHook(args, 0) == WKW120_PELDR_UNDEFINEDIMPORT && !strstr(logBuf, "cng.sys"));
+        memcpy(import, "BCryptX", 8);           /* fits, but not this load's */
+        logBuf[0] = 0;
+        CHECK(WkW120LoadHook(args, 0) == WKW120_PELDR_UNDEFINEDIMPORT && !strstr(logBuf, "cng.sys"));
+        args[3] = 4;
+        args[5] = sizeof(import);
+        memcpy(library, "cng.sys", 8);
+        logBuf[0] = 0;
+        CHECK(WkW120LoadHook(args, 0) == WKW120_PELDR_UNDEFINEDIMPORT && !strstr(logBuf, "cng.sys"));
+        args[3] = args[4] = args[5] = args[6] = 0;
+    }
+
+    /* Where PELDR writes nothing, the caller's buffers are as it left them,
+     * whether the load succeeds or fails. */
+    {
+        static const long answers[] = { 0, -3, WKW120_PELDR_UNDEFINEDIMPORT };
+        static char library[64], import[64];
+        args[3] = sizeof(library);
+        args[4] = (unsigned long)library;
+        args[5] = sizeof(import);
+        args[6] = (unsigned long)import;
+        cngBelowSilent = 1;
+        for (i = 0; i < 3; ++i) {
+            strcpy(library, "cng.sys");
+            strcpy(import, "BCryptStale");
+            cngBelowResult = answers[i];
+            logBuf[0] = 0;
+            CHECK(WkW120LoadHook(args, 0) == answers[i] && !strstr(logBuf, "cng.sys"));
+            CHECK(!strcmp(library, "cng.sys") && !strcmp(import, "BCryptStale"));
+        }
+        cngBelowSilent = 0;
+        cngBelowResult = WKW120_PELDR_UNDEFINEDIMPORT;
+        args[3] = args[4] = args[5] = args[6] = 0;
+    }
+
+    {
+        static char library[200], import[64], shared[64];
+        args[3] = sizeof(library);
+        args[4] = (unsigned long)library;
+        args[5] = sizeof(import);
+        args[6] = (unsigned long)import;
+        strcpy(library, "cng.sys");
+        strcpy(import, "BCryptStale");
+        cngBelowWatch[0] = library; cngBelowWatched[0] = "cng.sys";
+        cngBelowWatch[1] = import; cngBelowWatched[1] = "BCryptStale";
+        logBuf[0] = 0;
+        CHECK(WkW120LoadHook(args, 0) == WKW120_PELDR_UNDEFINEDIMPORT);
+        CHECK(cngBelowGot[3] == 128);       /* a larger buffer is given as the hook's */
+        CHECK(!strcmp(import, "BCryptGenRandom"));
+        cngBelowWatch[0] = cngBelowWatch[1] = 0;
+
+        /* One buffer for both names, and PELDR names the library alone: that
+         * name is not read as the import's. */
+        args[3] = args[5] = sizeof(shared);
+        args[4] = args[6] = (unsigned long)shared;
+        shared[0] = 0;
+        cngBelowLibraryOnly = 1;
+        logBuf[0] = 0;
+        CHECK(WkW120LoadHook(args, 0) == WKW120_PELDR_UNDEFINEDIMPORT);
+        CHECK(!strcmp(shared, "CNG.sys") && !strstr(logBuf, "is not served"));
+        cngBelowLibraryOnly = 0;
+        args[3] = args[4] = args[5] = args[6] = 0;
+    }
+
+    /* Another module's name, another answer, or no table: nothing said. */
+    cngBelowLibrary = "ntoskrnl.exe";
+    logBuf[0] = 0;
+    CHECK(WkW120LoadHook(args, 0) == WKW120_PELDR_UNDEFINEDIMPORT && !strstr(logBuf, "cng.sys"));
+    cngBelowLibrary = "cng.sys";
+    cngBelowResult = -3;
+    CHECK(WkW120LoadHook(args, 0) == -3 && !strstr(logBuf, "cng.sys"));
+    cngBelowResult = WKW120_PELDR_UNDEFINEDIMPORT;
+    wkCngTable = 0;
+    CHECK(WkW120LoadHook(args, 0) == WKW120_PELDR_UNDEFINEDIMPORT);
+    CHECK(!cngBelowGot[4] && !strstr(logBuf, "cng.sys"));
+    cngBelow = 0;
+}
+
 static void testDeleteGuard(void)
 {
     typedef void (WKW120_STDCALL *GUARD)(void *);
@@ -6735,7 +7015,8 @@ int main(int argc, char **argv)
     CHECK(wkDetect(0, 100) == 1);
     versionValue = "4.10.1998";
     CHECK(wkLoad(0, "WKW120.SYS", &module) == 0 && factsSet == 3);
-    CHECK(receivedBuild == 1998 && receivedMinor == 10 && wkDetect(0, 100) == -1);
+    /* The first edition takes PsGetVersion as the later editions do. */
+    CHECK(receivedBuild == 1998 && receivedMinor == 10 && wkDetect(0, 100) == 1);
     CHECK(wkDetect(0, 102) == -1 && wkDetect(0, 103) == 1);
     CHECK(pciSets == 3 && pciReader);
     /* 98 FE binds the CONFIGMG bus source too (neither XP_9X_BUS name
@@ -6795,10 +7076,31 @@ int main(int argc, char **argv)
         /* FE can resolve the supplement's own remove-lock export
          * after publication, without becoming an SE/Me profile. */
         versionValue = "4.10.1998";
-        profileSetupStep = 1; /* FE starts directly at page services. */
+        profileSetupStep = 0; /* FE takes the later editions' names too. */
         CHECK(wkAvsLoad(0, WKW120_SUPPLEMENT, &module) == 0 && profileSetupStep == 3 &&
               wkVersionQualified && !wkLaterVersionQualified);
         CHECK(wkAvsFree(0, module) == 0);
+        /* A supplement without the edition's export, as an upgrade cut short
+         * leaves it, is not used on the first edition: it could be taken for
+         * a later one. Both opens free it and say so. */
+        oldSupplement = 1;
+        {
+            int before = frees;
+            profileSetupStep = 1;
+            logBuf[0] = 0;
+            CHECK(wkAvsLoad(0, WKW120_SUPPLEMENT, &module) != 0 && !module && frees == before + 1);
+            CHECK(profileSetupStep == 1 && strstr(logBuf, "older than WKW120.VXD"));
+            logBuf[0] = 0;
+            CHECK(wkLoad(0, WKW120_SUPPLEMENT, &module) != 0 && !module && frees == before + 2);
+            CHECK(profileSetupStep == 1 && strstr(logBuf, "older than WKW120.VXD"));
+            /* The later editions use it as before. */
+            versionValue = "4.10.2222";
+            logBuf[0] = 0;
+            checkProfileOrder = 0;
+            CHECK(wkLoad(0, WKW120_SUPPLEMENT, &module) == 0 && !strstr(logBuf, "older than"));
+            checkProfileOrder = 1;
+        }
+        oldSupplement = 0;
         versionValue = "4.10.2222";
         nativeQueueSlot = NULL;
         loadAnswer = WKW120_PELDR_UNDEFINEDIMPORT;
@@ -6813,6 +7115,7 @@ int main(int argc, char **argv)
     kmdfColdEditionTests();
     testAvsWindowsDirectory();
     testAvsReadDriverImage();
+    testCng();
     probeCases();
     apiHandoffCases();
     userMapperCases();

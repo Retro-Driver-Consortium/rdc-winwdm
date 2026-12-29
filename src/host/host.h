@@ -207,6 +207,7 @@ extern ULONG WhNtVersion;              /* 0x0310, 0x0350, 0x0351, 0x0400 */
 /* hlog.c */
 void WhLog(const char *format, ...);
 void WhLogV(const char *format, va_list args);
+void WhLogKernelDebugger(const volatile BOOLEAN *enabled);
 void WhLogInternalV(const char *format, va_list args);
 ULONG WhLogExV(const char *prefix, ULONG component, ULONG level, const char *format, va_list args);
 void WhLogInit(void);

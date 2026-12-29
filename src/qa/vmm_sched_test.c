@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <ucontext.h>
 #include "vxd_host.h"
 #include "wdm600.h"
@@ -808,6 +809,33 @@ static VOID syncWaiter(PVOID ctx)
     ++syncWakes;
 }
 
+/* Yields until one slice is left of the pass's 64, then waits for the clock:
+ * the pass ends before it has asked for that timer, and asks for another. */
+static int limitDone;
+static VOID limitSleeper(PVOID ctx)
+{
+    LARGE_INTEGER t;
+    int i;
+    (void)ctx;
+    t.QuadPart = 0;
+    for (i = 0; i < 63; ++i) CALL(DELAY, "KeDelayExecutionThread")(KernelMode, FALSE, &t);
+    t.QuadPart = -10000;
+    CALL(DELAY, "KeDelayExecutionThread")(KernelMode, FALSE, &t);
+    limitDone = 1;
+}
+static VOID testPassLimit(VOID)
+{
+    int before;
+    WkSchedPass();
+    CHECK(NT_SUCCESS(WkSchedCreateThread(limitSleeper, NULL, NULL)));
+    before = passRequests;
+    WkSchedPass();
+    CHECK(!limitDone && passRequests > before);
+    clockMs += 2;
+    WkSchedPass();
+    CHECK(limitDone);
+}
+
 static VOID sleeper(PVOID ctx)
 {
     LARGE_INTEGER t;
@@ -1398,6 +1426,136 @@ static void testReleaseMask(void)
     CHECK(mutant.Header.SignalState == 1 && !mutant.OwnerThread);
 }
 
+/* Held mutexes whose memory is freed, used again or overwritten (design
+ * record 0215, section 3). The page cannot be touched after its free:
+ * whatever still leads into it faults. */
+ULONG WkSchedTestHeld(VOID);
+static BOOLEAN apcsOff(void) { return CALL(BOOLEAN (*)(VOID), "KeAreApcsDisabled")(); }
+static KMUTEX *gone, heldBefore, heldAfter, heldOther;
+static KEVENT goneEvent;
+static int goneStep;
+static void newGone(void)
+{
+    char *page = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(page != MAP_FAILED);
+    gone = (KMUTEX *)(page + 512);
+}
+static void freeGone(void)
+{
+    WkSchedForgetMutants((char *)gone - 512, 4096);
+    CHECK(!mprotect((char *)gone - 512, 4096, PROT_NONE));
+}
+static void makeMutex(PKMUTEX mutex) { CALL(INIT_MUTEX, "KeInitializeMutex")(mutex, 0); }
+static void takeMutex(PKMUTEX mutex)
+{
+    CHECK(WvKeWaitForSingleObject(mutex, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
+}
+static LONG giveMutex(PKMUTEX mutex) { return CALL(RELEASE_MUTEX, "KeReleaseMutex")(mutex, FALSE); }
+
+enum { GONE_BY_OTHER, GONE_BY_OWNER, GONE_REMADE, GONE_CLEARED_REMADE, GONE_CLEARED_OTHER_MADE,
+    GONE_CLEARED_OTHER_FREED, GONE_CLEARED_FREED, GONE_CLEARED_KEPT, GONE_MODES };
+/* The owner holds heldBefore, two mutexes of the page and heldAfter. */
+static void goneOwned(int mode)
+{
+    KMUTEX was;
+    makeMutex(&heldBefore); makeMutex(gone); makeMutex(gone + 1); makeMutex(&heldAfter);
+    CHECK(WkSchedTestHeld() == 0);
+    takeMutex(&heldBefore); takeMutex(gone); takeMutex(gone + 1); takeMutex(&heldAfter);
+    takeMutex(gone);                   /* once more: one record */
+    CHECK(WkSchedTestHeld() == 4 && apcsOff());
+    WkSchedForgetMutants((char *)gone - 512, 512);     /* the memory beside them */
+    CHECK(WkSchedTestHeld() == 4);
+    /* What a driver may look at leads nowhere into another's memory. */
+    CHECK(gone->MutantListEntry.Flink && gone->MutantListEntry.Flink == heldAfter.MutantListEntry.Blink);
+    if (mode >= GONE_CLEARED_REMADE) memset(gone, mode & 1 ? 0 : 0x5a, 2 * sizeof(*gone));
+    goneStep = 1;
+    switch (mode) {
+    case GONE_BY_OTHER: CHECK(WvKeWaitForSingleObject(&goneEvent, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS); break;
+    case GONE_BY_OWNER:
+        was = *gone;
+        WkSchedForgetMutants(gone, 2 * sizeof(*gone));
+        CHECK(!memcmp(&was, gone, sizeof(was)));       /* neither released nor abandoned */
+        /* fall through */
+    case GONE_CLEARED_FREED: freeGone(); break;
+    case GONE_REMADE: case GONE_CLEARED_REMADE:
+        makeMutex(gone);
+        CHECK(WkSchedTestHeld() == 3);
+        makeMutex(gone + 1);
+        CHECK(!gone->OwnerThread && gone->Header.SignalState == 1);
+        takeMutex(gone);
+        CHECK(WkSchedTestHeld() == 3 && giveMutex(gone) == 0 && gone->Header.SignalState == 1);
+        break;
+    case GONE_CLEARED_OTHER_MADE: makeMutex(&heldOther); break;
+    case GONE_CLEARED_OTHER_FREED: WkSchedForgetMutants(&heldOther, sizeof(heldOther)); break;
+    default: break;
+    }
+    CHECK(WkSchedTestHeld() == (mode == GONE_CLEARED_OTHER_MADE || mode == GONE_CLEARED_OTHER_FREED || mode == GONE_CLEARED_KEPT ? 4 : 2));
+    makeMutex(&heldOther);
+    takeMutex(&heldOther);
+    CHECK(apcsOff() && giveMutex(&heldOther) == 0 && giveMutex(&heldAfter) == 0);
+    goneStep = 2;                      /* the owner's end abandons heldBefore alone */
+}
+static VOID goneOwner(PVOID mode) { goneOwned((int)(ULONG_PTR)mode); }
+
+static void testHeldMutants(void)
+{
+    int mode;
+    for (mode = 0; mode < 2 * GONE_MODES; ++mode) {
+        int what = mode % GONE_MODES;
+        if (mode == GONE_MODES) continue;      /* the native owner cannot wait for itself */
+        newGone();
+        goneStep = 0;
+        WvKeInitializeEvent(&goneEvent, NotificationEvent, FALSE);
+        if (mode < GONE_MODES) {
+            CHECK(NT_SUCCESS(WkSchedCreateThread(goneOwner, (PVOID)(ULONG_PTR)what, NULL)));
+            WkSchedPass();
+            if (what == GONE_BY_OTHER) {
+                CHECK(goneStep == 1 && !apcsOff());
+                freeGone();
+                WvKeSetEvent(&goneEvent, 0, FALSE);
+                WkSchedPass();
+            }
+        } else {
+            goneOwned(what);           /* a thread of Windows' own */
+            WkSchedDestroyThread(vmmThread);
+        }
+        CHECK(goneStep == 2 && heldBefore.Abandoned && heldBefore.Header.SignalState == 1 && !heldBefore.OwnerThread);
+        CHECK(WkSchedTestHeld() == 0 && !apcsOff());
+        if (what >= GONE_CLEARED_OTHER_MADE && what != GONE_CLEARED_FREED)
+            CHECK(((UCHAR *)gone)[4] == (what & 1 ? 0 : 0x5a));       /* overwritten by its driver, left alone */
+    }
+}
+
+/* More mutexes held than there is room for: none is recorded above
+ * PASSIVE_LEVEL beyond it, or where no memory is had; the others are held by
+ * their marker, released as ever and not abandoned. Else the room grows. */
+static KMUTEX many[200];
+static int manyMode;
+static VOID holdMany(PVOID unused)
+{
+    int i;
+    KIRQL old = PASSIVE_LEVEL;
+    (void)unused;
+    for (i = 0; i < 200; ++i) makeMutex(&many[i]);
+    if (!manyMode) old = WvKfRaiseIrql(APC_LEVEL);
+    if (manyMode == 1) poolFail = 1000;
+    for (i = 0; i < 200; ++i) takeMutex(&many[i]);
+    poolFail = 0;
+    CHECK(WkSchedTestHeld() == (manyMode < 2 ? 64 : 200));
+    if (!manyMode) WvKfLowerIrql(old);
+    for (i = 199; i >= 100; --i) CHECK(giveMutex(&many[i]) == 0 && many[i].Header.SignalState == 1);
+}
+static void testHeldTable(void)
+{
+    int i;
+    for (manyMode = 0; manyMode < 3; ++manyMode) {
+        CHECK(NT_SUCCESS(WkSchedCreateThread(holdMany, NULL, NULL)));
+        WkSchedPass();
+        for (i = 0; i < 100; ++i) CHECK(many[i].Abandoned == (manyMode == 2 || i < 64));
+        CHECK(WkSchedTestHeld() == 0);
+    }
+}
+
 static void testUnlistedNativeMutant(void)
 {
     KMUTEX listed, detached;
@@ -1735,6 +1893,46 @@ static KEVENT baseGate, pulseOutside;
 static BOOLEAN pulseOutsideNow, pulseOutsideLinked;
 static LONG pulseOutsidePrevious;
 
+static KSEMAPHORE boostSemaphore;
+static VOID semaphoreParked(PVOID context)
+{
+    (void)context;
+    CHECK(WvKeWaitForSingleObject(&boostSemaphore, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
+}
+
+/* Two hosted threads that hand work to and fro, and a third one made
+ * meanwhile (record 0212, section 4). */
+static KSEMAPHORE handSemaphore[2];
+static BOOLEAN handStop;
+static ULONG handRounds, thirdRan;
+static VOID handOver(PVOID context)
+{
+    ULONG_PTR mine = (ULONG_PTR)context;
+    while (!handStop) {
+        ++handRounds;
+        CALL(RELEASE_SEM, "KeReleaseSemaphore")(&handSemaphore[!mine], 1, 1, FALSE);
+        CHECK(WvKeWaitForSingleObject(&handSemaphore[mine], Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
+    }
+    CALL(RELEASE_SEM, "KeReleaseSemaphore")(&handSemaphore[!mine], 0, 1, FALSE);
+}
+static VOID thirdThread(PVOID context) { (void)context; thirdRan = handRounds; }
+static void testSemaphoreHandOver(void)
+{
+    ULONG at;
+    int i;
+    CALL(INIT_SEM, "KeInitializeSemaphore")(&handSemaphore[0], 0, 100);
+    CALL(INIT_SEM, "KeInitializeSemaphore")(&handSemaphore[1], 0, 100);
+    CHECK(NT_SUCCESS(WkSchedCreateThread(handOver, (PVOID)0, NULL)) && NT_SUCCESS(WkSchedCreateThread(handOver, (PVOID)1, NULL)));
+    WkSchedPass();
+    at = handRounds;
+    CHECK(at > 2 && !thirdRan);
+    CHECK(NT_SUCCESS(WkSchedCreateThread(thirdThread, NULL, NULL)));
+    for (i = 0; i < 1000 && !thirdRan; ++i) { ++clockMs; WkSchedPass(); }
+    CHECK(thirdRan && thirdRan - at <= 3);
+    handStop = TRUE;
+    for (i = 0; i < 20; ++i) WkSchedPass();
+}
+
 static VOID baseParked(PVOID context)
 {
     (void)context;
@@ -1813,6 +2011,18 @@ static void testSchedulingNames(void)
         WkSchedPass();
         CHECK(baseGate.Header.WaitListHead.Flink == &baseGate.Header.WaitListHead);
         CHECK(baseGate.Header.WaitListHead.Blink == &baseGate.Header.WaitListHead);
+
+        /* A semaphore's release does not boost its waiter, unlike an
+         * event's set (record 0212, section 4). */
+        CALL(INIT_SEM, "KeInitializeSemaphore")(&boostSemaphore, 0, 1);
+        CHECK(NT_SUCCESS(WkSchedCreateThread(semaphoreParked, NULL, &object)));
+        WkSchedPass();
+        t = (PKTHREAD)object;
+        CHECK(query(t) == 8);
+        CHECK(CALL(RELEASE_SEM, "KeReleaseSemaphore")(&boostSemaphore, 2, 1, FALSE) == 0);
+        CHECK(query(t) == 8);
+        WkSchedPass();
+        testSemaphoreHandOver();
     }
 
     /* A pulse from a WINWDM thread satisfies a caller waiting outside one. */
@@ -2204,6 +2414,7 @@ int main(int argc, char **argv)
     CHECK(WvKeWaitForSingleObject(&sync, Executive, KernelMode, FALSE, &due) == STATUS_TIMEOUT);
 
     /* Sleepers wake in deadline order. */
+    testPassLimit();
     WkSchedCreateThread(sleeper, (PVOID)30, NULL);
     WkSchedCreateThread(sleeper, (PVOID)10, NULL);
     WkSchedCreateThread(sleeper, (PVOID)20, NULL);
@@ -2525,6 +2736,8 @@ int main(int argc, char **argv)
     CHECK(blocksOut == 0);
     /* Every thread made here has ended or waits forever: the work thread,
      * one mutex-free waiter set; count only what must be gone. */
+    testHeldMutants();
+    testHeldTable();
     testWdm600Scheduler();
     testWorkerAvailability();
     testLegacyWorkOff(0x030a, FALSE);

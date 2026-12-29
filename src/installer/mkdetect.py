@@ -125,6 +125,15 @@ def exports_address(row):
         row["module"] == "ntoskrnl.exe" and row["name"] in ADDRESS_NAMES)
 
 
+# The names RDCCNG.SYS serves for cng.sys on the 98 family (record 0116,
+# section 8), in the VxD's order: WKDCNG00.SYS and so on. A bind means that
+# another VxD's table serves the name already.
+CNG_NAMES = (
+    "BCryptCloseAlgorithmProvider", "BCryptCreateHash", "BCryptDecrypt", "BCryptDestroyHash",
+    "BCryptDestroyKey", "BCryptEncrypt", "BCryptFinishHash", "BCryptGenerateSymmetricKey",
+    "BCryptGetProperty", "BCryptHashData", "BCryptOpenAlgorithmProvider", "BCryptSetProperty")
+
+
 def write(dirpath, rows):
     os.makedirs(dirpath, exist_ok=True)
     with open(os.path.join(dirpath, "WKDUSBD.SYS"), "wb") as f:
@@ -133,6 +142,9 @@ def write(dirpath, rows):
         f.write(image("usbd.sys", "USBD_ParseConfigurationDescriptorEx"))
     with open(os.path.join(dirpath, "WKDSEH3.SYS"), "wb") as f:
         f.write(image("ntoskrnl.exe", "_except_handler3", bind_address=True))
+    for number, name in enumerate(CNG_NAMES):
+        with open(os.path.join(dirpath, "WKDCNG%02d.SYS" % number), "wb") as f:
+            f.write(image("cng.sys", name))
     for row in rows:
         if not row["detect"]:
             continue        # the level name and default replacement have no detectors (0042, 4.2)
@@ -261,6 +273,10 @@ def selftest():
         with open(os.path.join(t, "WKDSEH3.SYS"), "rb") as f:
             if parse(f.read(), bind_address=True) != ("ntoskrnl.exe", "_except_handler3"):
                 return "the SEH address detector import is wrong"
+        for number, name in enumerate(CNG_NAMES):
+            with open(os.path.join(t, "WKDCNG%02d.SYS" % number), "rb") as f:
+                if parse(f.read()) != ("cng.sys", name):
+                    return "a cng.sys detector import is wrong"
         detectors = [r for r in rows if r["detect"]]
         reserved = {r["name"]: (r["detect"], r["flags"]) for r in detectors
                     if r["module"] == "ntoskrnl.exe" and r["name"] in wkw120list.RESERVED_MAPPING_98}

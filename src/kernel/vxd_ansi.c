@@ -5,6 +5,7 @@
 #include "xp1252.h"
 
 static BOOLEAN have1252;
+BOOLEAN WkVxd95MultiByte = FALSE;    /* initialised: coff_res refuses a communal symbol */
 
 VOID WkVxd95AnsiInit(VOID)
 {
@@ -13,6 +14,7 @@ VOID WkVxd95AnsiInit(VOID)
     char acp[5];
     LONG result;
     have1252 = FALSE;
+    WkVxd95MultiByte = FALSE;
     if (WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE,
         "System\\CurrentControlSet\\Control\\Nls\\CodePage", &key) != WK_ERROR_SUCCESS) return;
     bytes = sizeof(acp);
@@ -21,6 +23,10 @@ VOID WkVxd95AnsiInit(VOID)
     /* The system ACP is selected at boot. There is no per-thread fallback. */
     have1252 = result == WK_ERROR_SUCCESS && type == 1 && bytes == sizeof(acp) &&
         acp[0] == '1' && acp[1] == '2' && acp[2] == '5' && acp[3] == '2' && !acp[4];
+    /* Windows 95's double-byte code pages: 932, 936, 949 and 950. */
+    WkVxd95MultiByte = result == WK_ERROR_SUCCESS && type == 1 && bytes == 4 && acp[0] == '9' && !acp[3] &&
+        ((acp[1] == '3' && (acp[2] == '2' || acp[2] == '6')) || (acp[1] == '4' && acp[2] == '9') ||
+         (acp[1] == '5' && acp[2] == '0'));
 }
 
 static WCHAR decode1252(UCHAR c)

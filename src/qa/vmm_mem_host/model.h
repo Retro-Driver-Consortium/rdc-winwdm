@@ -85,6 +85,20 @@ static void dropPages(void *base, ULONG count)
             if (pages[i].page == (char *)base + n * 4096) { pages[i].page = NULL; break; }
 }
 
+/* The scheduler's part of a free (vxd_sched.c): the last call, made with
+ * interrupts masked and the block still there. */
+static PVOID forgotten;
+static SIZE_T forgottenBytes;
+static ULONG forgets;
+VOID WkSchedForgetMutants(PVOID start, SIZE_T bytes)
+{
+    forgotten = start;
+    forgottenBytes = bytes;
+    ++forgets;
+    CHECK(disableDepth);
+    if (bytes) (void)(*(volatile char *)start + ((volatile char *)start)[bytes - 1]);
+}
+
 /* A four-byte page count leaves the raw heap pointer at 4 mod 8. */
 static PVOID lastHeapAllocation, lastHeapFree;
 static ULONG heapAttempts, heapFrees;

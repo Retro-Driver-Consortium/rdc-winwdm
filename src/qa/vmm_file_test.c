@@ -138,13 +138,65 @@ VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &
 
 /* poolCountdown n > 0: the n-th allocation from now fails. */
 static int poolCountdown;
+/* What a driver does with a direct request's MDL (jobHostedDirect). */
+enum { MDL_LEFT, MDL_FREED, MDL_REPLACED, MDL_CHAINED, MDL_KEPT };
+static int mdlUse;
+static PMDL driverMdl;
+/* How it ends the read then. */
+enum { READ_AT_ONCE, READ_FAILED, READ_PENDED, READ_PENDED_FAILED, READ_CANCELLED, READ_ENDINGS };
+static int readEnding;
+static void *poolReuse;                 /* a block freed, to be given out again */
+static int poolKeep;                    /* the next free keeps its block for that */
+static WK_POOL_OWNED *poolWatched;
+VOID WkPoolOwn(WK_POOL_OWNED *owned, PVOID block)
+{
+    owned->Block = block;
+    owned->Next = poolWatched;
+    poolWatched = owned;
+}
+BOOLEAN WkPoolDisown(WK_POOL_OWNED *owned)
+{
+    CHECK(poolWatched == owned);
+    poolWatched = owned->Next;
+    return owned->Block != NULL;
+}
 PVOID WkPoolAllocate(SIZE_T n)
 {
     if (poolCountdown > 0 && !--poolCountdown) return NULL;
     ++blocksOut;
+    if (poolReuse) { void *p = poolReuse; poolReuse = NULL; memset(p, 0, n); return p; }
     return calloc(1, n);
 }
-VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
+VOID WkPoolFree(PVOID p)
+{
+    WK_POOL_OWNED *o;
+    if (!p) return;
+    for (o = poolWatched; o; o = o->Next) if (o->Block == p) o->Block = NULL;
+    --blocksOut;
+    if (poolKeep) { poolKeep = 0; poolReuse = p; } else free(p);
+}
+/* The model driver's use of the MDL of the request it completes. */
+static void useMdl(PIRP irp)
+{
+    PMDL mine = irp->MdlAddress;
+    if (!mine || !mdlUse) return;
+    if (mdlUse == MDL_FREED) {          /* and taken out */
+        WvIoFreeMdl(mine);
+        irp->MdlAddress = NULL;
+    } else if (mdlUse == MDL_KEPT) {    /* taken out, to be freed after the read */
+        driverMdl = mine;
+        irp->MdlAddress = NULL;
+    } else if (mdlUse == MDL_REPLACED) {   /* freed, and its own at the same address */
+        poolKeep = 1;
+        WvIoFreeMdl(mine);
+        driverMdl = WvIoAllocateMdl(mine, 1, FALSE, FALSE, NULL);
+        CHECK(driverMdl == mine);
+        irp->MdlAddress = driverMdl;
+    } else {                            /* one of its own behind the request's */
+        driverMdl = WvIoAllocateMdl(irp, 1, FALSE, FALSE, NULL);
+        mine->Next = driverMdl;
+    }
+}
 
 static int locked, lockFail;
 static ULONG lockBytes, unlockBytes;
@@ -1468,6 +1520,27 @@ static PFILE_OBJECT seenRelated;
 static unsigned char deviceData[64];
 static ULONG seenIrpFlags;
 
+static KDPC endDpc;
+static VOID NTAPI cancelRead(PDEVICE_OBJECT device, PIRP irp)
+{
+    (void)device;
+    WvKfLowerIrql(irp->CancelIrql);
+    irp->IoStatus.Status = STATUS_CANCELLED;
+    irp->IoStatus.Information = 0;
+    WvIofCompleteRequest(irp, IO_NO_INCREMENT);
+}
+static VOID NTAPI endRead(PKDPC dpc, PVOID context, PVOID a, PVOID b)
+{
+    PIRP irp = context;
+    (void)dpc; (void)a; (void)b;
+    if (readEnding == READ_CANCELLED) { CHECK(WvIoCancelIrp(irp)); return; }
+    if (readEnding == READ_PENDED_FAILED) {
+        irp->IoStatus.Status = STATUS_UNSUCCESSFUL;
+        irp->IoStatus.Information = 0;
+    }
+    WvIofCompleteRequest(irp, IO_NO_INCREMENT);
+}
+
 static NTSTATUS NTAPI deviceDispatch(PDEVICE_OBJECT device, PIRP irp)
 {
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
@@ -1493,13 +1566,24 @@ static NTSTATUS NTAPI deviceDispatch(PDEVICE_OBJECT device, PIRP irp)
         seenIrpFlags = irp->Flags;
         seenOffset = s->Parameters.Read.ByteOffset.QuadPart;
         n = s->Parameters.Read.Length > 4 ? 4 : s->Parameters.Read.Length;
-        memcpy(irp->AssociatedIrp.SystemBuffer, "dev!", n);
+        memcpy(irp->MdlAddress ? irp->MdlAddress->MappedSystemVa : irp->AssociatedIrp.SystemBuffer, "dev!", n);
+        useMdl(irp);
+        if (readEnding == READ_FAILED) { irp->IoStatus.Status = STATUS_UNSUCCESSFUL; n = 0; }
+        if (readEnding >= READ_PENDED) {
+            irp->IoStatus.Information = n;
+            IoMarkIrpPending(irp);
+            if (readEnding == READ_CANCELLED) irp->CancelRoutine = cancelRead;
+            WvKeInitializeDpc(&endDpc, endRead, irp);
+            WvKeInsertQueueDpc(&endDpc, NULL, NULL);
+            return STATUS_PENDING;
+        }
         break;
     case IRP_MJ_WRITE:
         ++writes;
         seenOffset = s->Parameters.Write.ByteOffset.QuadPart;
         n = s->Parameters.Write.Length;
-        memcpy(deviceData, irp->AssociatedIrp.SystemBuffer, n < 64 ? n : 64);
+        memcpy(deviceData, irp->MdlAddress ? irp->MdlAddress->MappedSystemVa : irp->AssociatedIrp.SystemBuffer,
+               n < 64 ? n : 64);
         break;
     case IRP_MJ_SET_INFORMATION:
         ++setRequests;
@@ -1565,6 +1649,54 @@ static void jobHostedSyncOpen(void)
             CHECK(zwClose(h) == STATUS_SUCCESS);
         }
     }
+}
+
+/* A read and a write of a direct I/O device leave no MDL behind, and one
+ * the driver freed, or one of its own, is not freed for it. */
+static PDEVICE_OBJECT fileDevice;
+static void jobHostedDirect(void)
+{
+    HANDLE h;
+    IO_STATUS_BLOCK iosb;
+    char buffer[8];
+    long before = blocksOut, held;
+    ULONG flags = fileDevice->Flags;
+    fileDevice->Flags = DO_DIRECT_IO;
+    CHECK(open_(&h, "\\Device\\WkFileDev", GENERIC_READ | GENERIC_WRITE, 0, FILE_OPEN,
+                FILE_SYNCHRONOUS_IO_NONALERT, &iosb) == STATUS_SUCCESS);
+    held = blocksOut;
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, 8, NULL, NULL) == STATUS_SUCCESS && iosb.Information == 4 &&
+          !memcmp(buffer, "dev!", 4));
+    CHECK(zwWrite(h, NULL, NULL, NULL, &iosb, "hi", 2, NULL, NULL) == STATUS_SUCCESS && iosb.Information == 2);
+    CHECK(blocksOut == held);
+    for (mdlUse = MDL_FREED; mdlUse < MDL_KEPT; ++mdlUse) {
+        long was = blocksOut;
+        driverMdl = NULL;
+        CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, 8, NULL, NULL) == STATUS_SUCCESS);
+        CHECK(blocksOut == was + (mdlUse > MDL_FREED));
+        if (driverMdl) WvIoFreeMdl(driverMdl);
+        CHECK(blocksOut == was);
+    }
+    /* However the read ends: the MDL left in place goes with it, and one the
+     * driver took out stays the driver's, to be freed after the read. */
+    for (readEnding = READ_AT_ONCE; readEnding < READ_ENDINGS; ++readEnding) {
+        const NTSTATUS ends[] = { STATUS_SUCCESS, STATUS_UNSUCCESSFUL, STATUS_SUCCESS, STATUS_UNSUCCESSFUL, STATUS_CANCELLED };
+        long was = blocksOut;
+        mdlUse = MDL_LEFT;
+        CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, 8, NULL, NULL) == ends[readEnding]);
+        CHECK(blocksOut == was && !poolWatched);
+        mdlUse = MDL_KEPT;
+        driverMdl = NULL;
+        CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, 8, NULL, NULL) == ends[readEnding]);
+        CHECK(driverMdl && blocksOut == was + 1 && !poolWatched);
+        if (driverMdl && blocksOut == was + 1) WvIoFreeMdl(driverMdl);
+        CHECK(blocksOut == was);
+    }
+    readEnding = READ_AT_ONCE;
+    mdlUse = MDL_LEFT;
+    CHECK(zwClose(h) == STATUS_SUCCESS);
+    CHECK(blocksOut == before);
+    fileDevice->Flags = flags;
 }
 
 static void jobHosted(void)
@@ -2416,6 +2548,7 @@ int main(void)
     overReport = 0;
     blocksBefore = blocksOut;
     inThread(jobHostedSyncOpen);
+    inThread(jobHostedDirect);
     inThread(jobHosted);
     CHECK(blocksOut == blocksBefore);
 

@@ -833,7 +833,7 @@ static PKEVENT NTAPI ioCreateSynchronizationEvent(PUNICODE_STRING name, PHANDLE 
 static PVOID NTAPI ioAllocateErrorLogEntry(PVOID object, UCHAR size)
 {
     (void)object;
-    if (size < sizeof(IO_ERROR_LOG_PACKET)) return NULL;
+    if (size < sizeof(IO_ERROR_LOG_PACKET) || size > ERROR_LOG_MAXIMUM_SIZE) return NULL;
     return WkPoolAllocate(size);
 }
 
@@ -1104,7 +1104,7 @@ static NTSTATUS NTAPI zwUnmapViewOfSection(HANDLE process, PVOID address)
     return found ? STATUS_SUCCESS : STATUS_NOT_MAPPED_VIEW;
 }
 
-static BOOLEAN debuggerNotPresent = TRUE, multiByte = FALSE;
+static BOOLEAN debuggerNotPresent = TRUE;
 
 /* The critical region is nothing here (no APC is delivered to a thread of
  * this backend), so no thread has its APCs disabled. */
@@ -1173,6 +1173,6 @@ const WK_EXPORT WkWdmExports[] = {
     { "ZwMapViewOfSection", (PVOID)zwMapViewOfSection },
     { "ZwUnmapViewOfSection", (PVOID)zwUnmapViewOfSection },
     { "KdDebuggerNotPresent", (PVOID)&debuggerNotPresent },
-    { "NlsMbCodePageTag", (PVOID)&multiByte },
+    { "NlsMbCodePageTag", (PVOID)&WkVxd95MultiByte },
     { NULL, NULL }
 };

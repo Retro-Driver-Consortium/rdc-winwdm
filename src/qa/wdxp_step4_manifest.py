@@ -60,7 +60,7 @@ def check_report_lookup(loader):
 
 
 def capabilities(audit):
-    native = native_cover(PAIRS)
+    native = native_cover(PAIRS, first_edition_later=False)
     check_supplement(wkw120list.names())
     forms = source_tables([SRC / "kernel/wkw120.c"], ("WK_RTL_EXPORT",))
     assert SET_DATA[1] in forms["WkW120Forms"]

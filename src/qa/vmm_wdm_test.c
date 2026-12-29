@@ -16,6 +16,7 @@
 #include "wdremovedbg.h"
 #include "wdmsd.h"
 
+BOOLEAN WkVxd95MultiByte;                 /* vxd_ansi.c's */
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
@@ -875,6 +876,9 @@ static void others(void)
     CHECK(CALL(PVOID (*)(PVOID), "MmLockPagableDataSection")(longs) == longs && CALL(PVOID (*)(PVOID), "MmPageEntireDriver")(longs) == longs);
     CALL(VOID (*)(PVOID), "MmLockPagableSectionByHandle")(longs);
     CHECK(!*(BOOLEAN *)find("Mm64BitPhysicalAddress") && *(BOOLEAN *)find("KdDebuggerNotPresent") && !*(BOOLEAN *)find("NlsMbCodePageTag"));
+    WkVxd95MultiByte = TRUE;
+    CHECK(*(BOOLEAN *)find("NlsMbCodePageTag"));
+    WkVxd95MultiByte = FALSE;
     CHECK((p = CALL(PVOID (*)(PVOID, ULONG), "PoRegisterSystemState")(NULL, 1)) != NULL && CALL(PVOID (*)(PVOID, ULONG), "PoRegisterSystemState")(p, 2) == p);
     CALL(VOID (*)(PVOID), "PoUnregisterSystemState")(p);
     CALL(VOID (*)(ULONG), "PoSetSystemState")(1);
@@ -944,6 +948,11 @@ static void others(void)
     WvIoDeleteDevice(low);
 
     CHECK(!CALL(PVOID (*)(PVOID, UCHAR), "IoAllocateErrorLogEntry")(NULL, 1));
+    /* Over the largest entry: none (record 0212, section 3). */
+    CHECK(!CALL(PVOID (*)(PVOID, UCHAR), "IoAllocateErrorLogEntry")(NULL, ERROR_LOG_MAXIMUM_SIZE + 1));
+    entry = CALL(PVOID (*)(PVOID, UCHAR), "IoAllocateErrorLogEntry")(NULL, ERROR_LOG_MAXIMUM_SIZE);
+    CHECK(entry != NULL);
+    if (entry) CALL(VOID (*)(PVOID), "IoFreeErrorLogEntry")(entry);
     before = blocksOut;
     entry = CALL(PVOID (*)(PVOID, UCHAR), "IoAllocateErrorLogEntry")(NULL, sizeof(IO_ERROR_LOG_PACKET));
     entry->ErrorCode = (NTSTATUS)0xc0040001;
