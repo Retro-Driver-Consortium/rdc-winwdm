@@ -163,9 +163,13 @@ static void testPool(void)
     other = allocPool(NonPagedPool, 1);
     otherRaw = lastHeapAllocation;
     CHECK(other != NULL && ((ULONG_PTR)other & 7) == 0);
+    forgets = 0;
     freePool(p);
     CHECK(lastHeapFree == raw);
+    /* The held mutexes in the block, as long as it was asked for, before it goes. */
+    CHECK(forgets == 1 && forgotten == p && forgottenBytes == 100);
     freeTag(other, 0x4b57);
+    CHECK(forgets == 2 && forgotten == other && forgottenBytes == 1);
     CHECK(lastHeapFree == otherRaw);
 
     p = allocQuotaTag(PagedPool, 16, 0x4b57);
@@ -175,7 +179,9 @@ static void testPool(void)
     CHECK(lastHeapFree == raw);
 
     foreign = WkPlatAllocate(32);
+    forgets = 0;
     freePool(foreign);
+    CHECK(!forgets);                    /* a block of unknown length */
     CHECK(lastHeapFree == foreign);
     foreign = WkPlatAllocate(32);
     freeTag(foreign, 0x4b57);
@@ -1340,9 +1346,28 @@ static void testBadPointer(void)
     Wk600BadPointer = NULL;
 }
 
+/* A block watched to its free (vxd_file.c's direct requests). */
+static void testPoolOwned(void)
+{
+    WK_POOL_OWNED first, second;
+    PVOID a = WkPoolAllocate(24), b = WkPoolAllocate(24);
+    CHECK(a && b);
+    WkPoolOwn(&first, a);
+    WkPoolOwn(&second, b);
+    CHECK(WkPoolDisown(&first));        /* the older watch, not the head */
+    WkPoolFree(b);
+    CHECK(!WkPoolDisown(&second));
+    WkPoolOwn(&first, a);
+    WkPoolFree(a);
+    a = WkPoolAllocate(24);             /* at whatever address: another block */
+    CHECK(!WkPoolDisown(&first));
+    WkPoolFree(a);
+}
+
 int main(void)
 {
     testOwnedProtection();
+    testPoolOwned();
     testPool();
     testPriorityPool();
     testContiguousOwnership();

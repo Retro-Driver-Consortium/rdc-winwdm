@@ -2170,6 +2170,9 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
             if (fileFirst && absent) {
                 usbdTable = TRUE;
                 WhLog("host: %s: no %s file; the host's own routines answer\n", module->Name, dll);
+            } else if (absent && !WhStrICmp(dll, "wmilib.sys")) {
+                /* The names are looked up below (record 0213). */
+                WhLog("host: %s: no %s file; the host's own routines answer\n", module->Name, dll);
             } else {
                 if (absent) {
                     WhLog("host: %s: dependency %s not found\n", module->Name, dll);

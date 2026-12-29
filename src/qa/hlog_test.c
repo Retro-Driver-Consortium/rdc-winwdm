@@ -66,6 +66,15 @@ static NTSTATUS convertWide(PWSTR out, ULONG max, PULONG bytes, const char *in, 
     *bytes = sizeof(*out);
     return STATUS_SUCCESS;
 }
+static char debugger[600];
+static int debuggerCalls;
+static ULONG DbgPrint(const char *format, const char *text)
+{
+    if (interruptsMasked || strcmp(format, "%s")) _exit(1);
+    ++debuggerCalls;
+    snprintf(debugger, sizeof(debugger), "%s", text);
+    return 0;
+}
 static PVOID WhSystemRoutine(const char *name)
 {
     if (irql || interruptsMasked) _exit(1);
@@ -304,6 +313,27 @@ int main(void)
         expect("(null) 7", "%ls %u", (PCWSTR)0, 7UL);
     }
     testPrecision();
+    {
+        /* A driver's text reaches a kernel debugger where there is one; the
+         * host's own lines do not. */
+        static BOOLEAN enabled;
+        ++checks;
+        if (debuggerCalls) { ++failures; printf("FAIL: a debugger call before the flag is known\n"); }
+        WhLogKernelDebugger(&enabled);
+        expect("off 1", "off %u", 1UL);
+        ++checks;
+        if (debuggerCalls) { ++failures; printf("FAIL: a debugger call without a debugger\n"); }
+        enabled = TRUE;
+        expect("on 100%s", "on %u%%s", 100UL);
+        WhLog("host line");
+        expectOutput("host line", "WhLog");
+        ++checks;
+        if (debuggerCalls != 1 || strcmp(debugger, "on 100%s")) {
+            ++failures;
+            printf("FAIL: %d debugger calls, last \"%s\"\n", debuggerCalls, debugger);
+        }
+        WhLogKernelDebugger(NULL);
+    }
     {
         char callerText[] = "before mask";
         changeWhenMasked = callerText;

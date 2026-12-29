@@ -12,6 +12,8 @@ CHECK_SELFTESTS += qa/wdm_level_surface.py qa/xp_surface.py qa/wkw69t_judge.py q
 .PHONY: levelcheck xp-completion
 levelcheck:
 	python3 -I -B qa/wdm_level_surface.py levelcheck
+	python3 -I -B qa/wdm_full_surface.py check
+	python3 -I -B qa/wdm_driver_imports.py check
 	python3 -I -B qa/xp_surface.py levelcheck --inventory
 check: levelcheck
 
@@ -19,7 +21,7 @@ check: levelcheck
 xp-completion:
 	python3 -I -B qa/xp_surface.py levelcheck
 # The WDM 1.0 surface: the names Windows 98's VxDs register (design record 0022).
-CHECK_SELFTESTS += qa/vxd_export_tables.py
+CHECK_SELFTESTS += qa/vxd_export_tables.py qa/wdm_full_surface.py qa/wdm_driver_imports.py
 # The WDM 1.20 pairs each system with a WDM of its own lacks (design record 0039, section 2).
 CHECK_SELFTESTS += qa/native_surface.py
 # The generator of WKW120.SYS's tables (design record 0041, section 10).

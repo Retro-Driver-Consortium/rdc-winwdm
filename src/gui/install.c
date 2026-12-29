@@ -412,7 +412,7 @@ static BOOL removeStage(const char *path)
 
 /* The drivers HOSTCTL puts in the system's folder from the kit's HOST folder,
  * each with the sizes and SHA-256 it has in releases 1.5 and 1.6, and in 1.7
- * where that release changed it (installer/upgrade-*.json, held by
+ * and 1.8 where those releases changed it (installer/upgrade-*.json, held by
  * check_upgrade.py). An upgrade replaces such a file; any other is not known
  * to be the kit's (record 0177, 6.3). */
 #ifndef WK_RELEASED_WDMHOST
@@ -422,15 +422,18 @@ static BOOL removeStage(const char *path)
 #ifndef WK_RELEASED_WDMHOST_17
 #define WK_RELEASED_WDMHOST_17 "630784:99009C95711DA31175762FB32A6B9BCECD48786E3C66D5EEEC5CB68066C883FC"
 #endif
+#ifndef WK_RELEASED_WDMHOST_18
+#define WK_RELEASED_WDMHOST_18 "630784:31691AB585005D7B13FF4D9DD00A8162FBA325D6CC3403D0C5AF2029B21086ED"
+#endif
 #ifndef WK_RELEASED_RDCCNG
 #define WK_RELEASED_RDCCNG "32768:3CB86EEF49E7276505425BA889332F8A8E7E8DEDF10E65BE1AB039C28553DD5B"
 #endif
 #ifndef WK_RELEASED_RDCCNG_17
 #define WK_RELEASED_RDCCNG_17 "32768:DA872C0905DDBA8DD78E22C84F5DAA4E69209D24AB1E133125E2C210095891EB"
 #endif
-static const struct { const char *name, *stage, *released[2]; } systemFiles[]={
-    {"WDMHOST.SYS","RDCWDMH.N16",{WK_RELEASED_WDMHOST,WK_RELEASED_WDMHOST_17}},
-    {"STREAM.SYS","RDCSTRM.N16",{WK_RELEASED_STREAM,WK_RELEASED_STREAM}}
+static const struct { const char *name, *stage, *released[3]; } systemFiles[]={
+    {"WDMHOST.SYS","RDCWDMH.N16",{WK_RELEASED_WDMHOST,WK_RELEASED_WDMHOST_17,WK_RELEASED_WDMHOST_18}},
+    {"STREAM.SYS","RDCSTRM.N16",{WK_RELEASED_STREAM,WK_RELEASED_STREAM,WK_RELEASED_STREAM}}
 };
 #define SYSTEM_FILES (sizeof(systemFiles)/sizeof(*systemFiles))
 
@@ -583,10 +586,17 @@ static BOOL deleteCngHandle(HANDLE file)
 static char systemBundled[SYSTEM_FILES][CNG_ID_CAP];
 enum { COPY_NONE, COPY_OURS, COPY_OTHER, COPY_HELD };
 
+static BOOL releasedIdentity(unsigned file,const char *id)
+{
+    unsigned i;
+    for (i=0;i<sizeof(systemFiles[file].released)/sizeof(*systemFiles[file].released);++i)
+        if (!strcmp(id,systemFiles[file].released[i])) return TRUE;
+    return FALSE;
+}
+
 static BOOL systemFileKnown(unsigned file,const char *id)
 {
-    return !strcmp(id,systemBundled[file]) || !strcmp(id,systemFiles[file].released[0]) ||
-           !strcmp(id,systemFiles[file].released[1]);
+    return !strcmp(id,systemBundled[file]) || releasedIdentity(file,id);
 }
 
 /* One that cannot be read is not known to be the kit's. With DROP one of the
@@ -1107,7 +1117,7 @@ static const char kitStamp[]=KIT_VERSION_TEXT(WK_KIT_VERSION) "\r\n" KIT_TITLE;
 #undef VERSION_TEXT
 
 static const char *const previousStamps[]={"1.5\r\n" KIT_TITLE,"1.6\r\n" KIT_TITLE,
-                                          "1.7\r\n" KIT_TITLE};
+                                          "1.7\r\n" KIT_TITLE,"1.8\r\n" KIT_TITLE};
 
 static BOOL stampMatches(const char *path,const char *stamp,size_t size)
 {
@@ -1264,7 +1274,7 @@ static BOOL sameImage(const char *installed,const char *bundled)
     return same;
 }
 
-/* WINWDM.SYS of 1.5 to 1.7: its size, and two bytes that hold the level. */
+/* WINWDM.SYS of 1.5 to 1.8: its size, and two bytes that hold the level. */
 #ifndef WK_RELEASED_SIZE
 #define WK_RELEASED_SIZE 28672UL
 #define WK_RELEASED_LEVEL1 4097UL
@@ -1310,8 +1320,7 @@ static BOOL releasedSystemFile(unsigned file)
     if (!systemDriverPath(path,systemFiles[file].name)) return FALSE;
     f=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,OPEN_EXISTING,0,NULL);
     if (f==INVALID_HANDLE_VALUE) return FALSE;
-    ok=cngIdentity(f,id) && (!strcmp(id,systemFiles[file].released[0]) ||
-                             !strcmp(id,systemFiles[file].released[1]));
+    ok=cngIdentity(f,id) && releasedIdentity(file,id);
     return CloseHandle(f) && ok;
 }
 

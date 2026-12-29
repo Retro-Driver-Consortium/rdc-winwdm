@@ -54,16 +54,16 @@ Setup makes no desktop shortcuts. Its tools are in the Start menu, Programs, **R
 
 ### Upgrading from an earlier release
 
-**v1.5, v1.6 or v1.7:** run `SETUP.EXE`, at the top of the unzipped new package, over the installed kit. Then restart Windows. Do not remove the earlier kit first. Your WDM level, KMDF, drivers and settings are kept; on Windows 95 the WDM sound driver stays on unless you turned it off.
+**v1.5 to v1.8:** run `SETUP.EXE`, at the top of the unzipped new package, over the installed kit. Then restart Windows. Do not remove the earlier kit first. Your WDM level, KMDF, drivers and settings are kept; on Windows 95 the WDM sound driver stays on unless you turned it off.
 
 - On Windows NT 4.0, use the installer you used before: `nt3-4\nt4\SETUP.EXE` for Explorer, `nt3-4\SETUP.EXE` for Program Manager.
 - If the upgrade stops before the end, run Setup again.
-- On Windows 95: if an upgrade to 1.7 left you without sound, restart Windows and install 1.8 over it.
+- On Windows 95: if an upgrade to 1.7 left you without sound, restart Windows and install 1.9 over it.
 - One exception on Windows 95, 98 and Me: KMDF drivers that ran on Microsoft's files move to the kit's own framework.
 
 **v1.2, v1.3 or v1.4:** Setup refuses to install over them. Remove the earlier kit first: see [Moving from an earlier kit](docs/using/install.md#moving-from-an-earlier-kit).
 
-More: [Upgrading](docs/using/install.md#upgrading-from-v15-v16-or-v17).
+More: [Upgrading](docs/using/install.md#upgrading-from-v15-to-v18).
 
 ### Installing a driver on top
 
@@ -158,9 +158,8 @@ Attach the report of `HOSTCTL log collect FILE`, after reading it. `HOSTCTL.EXE`
 The full list, with workarounds: [Known limitations](docs/using/known-limitations.md).
 
 - **Windows 98 First Edition:** see [its WDM and KMDF limitations](docs/using/known-limitations.md#windows-98-first-edition).
-- On Windows 98 SE and Me, drivers that need `cng.sys` are not supported.
+- On Windows 98 and Me, drivers that need `cng.sys` work only if you choose WDM 6.00 in Setup. Only AES and SHA-1 are available.
 - Full WDM 6.0 compatibility is not claimed. See [Approximate WDM names](docs/using/approximate-apis.md).
-- Windows 3.0 and plain 3.1 are not covered yet.
 
 ## Which Windows and what it provides
 
@@ -185,7 +184,7 @@ n/a means Windows supplies the feature itself. Setup, uninstall, the log collect
 
 ## Architecture
 
-![Architecture of RDC WinWDM v1.8 showing Setup, HOSTCTL and the INF Converter above the WDM hosts and supplements, class modules, KMDF pair and native system services](docs/architecture.svg)
+![Architecture of RDC WinWDM v1.9 showing Setup, HOSTCTL and the INF Converter above the WDM hosts and supplements, class modules, KMDF pair and native system services](docs/architecture.svg)
 
 Setup, HOSTCTL and the INF Converter manage WDM and KMDF support. The WDM host or supplement depends on the Windows system. [Architecture](docs/architecture.md) explains the drawing.
 

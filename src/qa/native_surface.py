@@ -356,8 +356,10 @@ def verify600(native_path):
         if ("ntoskrnl.exe", name) not in listed:
             raise TableError("the 98-family VxD list lacks " + name)
     for name in wkw120list.VERSION_600:
-        if listed["ntoskrnl.exe", name]["flags"] != wkw120list.W120_OPTION:
-            raise TableError(name + ": the baseline version form must be available with either option")
+        wanted = 0 if name == "PsGetVersion" else wkw120list.W120_OPTION
+        if listed["ntoskrnl.exe", name]["flags"] != wanted:
+            raise TableError(name + ": PsGetVersion must need no option and the Rtl version "
+                             "forms must be available with either option")
     queues = {name for (_, name), entry in listed.items() if entry["flags"] & wkw120list.W120_WORK_QUEUE}
     if queues != {"IoQueueWorkItem", "IoFreeWorkItem"}:
         raise TableError("native bindings must preserve the legacy work-item queue and free routines")

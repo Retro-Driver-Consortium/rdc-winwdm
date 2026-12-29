@@ -27,7 +27,7 @@ VXDKEY = BASE + "\\VxD"
 KIT = BASE + "\\Kit"
 NEW = {"WKW120.VXD": b"new vxd " * 50, "WKW120.SYS": b"new sys " * 40,
        "WKW1209.SYS": b"new probe " * 30, "WKD00013.SYS": b"new detector a " * 9,
-       "WKD00043.SYS": b"new detector b " * 9}
+       "WKD00043.SYS": b"new detector b " * 9, "RDCCNG.SYS": b"new cng " * 20}
 # The real kit packs some 130 detectors; the listing must not depend on a
 # Setup string's length.
 NEW.update({"WKD%05d.SYS" % n: b"new detector %d " % n * 3 for n in range(100, 240)})
@@ -59,6 +59,7 @@ SilentInstall silent
 !define UPGRADE_HROOT_HANDLE 0x80000001
 Var Approximate
 Var Wdm120Refresh
+Var Wdm120ExtraOk
 Var Wdm120Resume
 Var W120Find
 Var W120Data
@@ -379,7 +380,7 @@ def compile_program(makensis, scratch):
     (build / "W120").mkdir(parents=True)
     (build / "detect").mkdir()
     for leaf, data in NEW.items():
-        target = build / (leaf if leaf == "WKW120.VXD" else ("detect/" + leaf if leaf.startswith("WKD")
+        target = build / (leaf if leaf in ("WKW120.VXD", "RDCCNG.SYS") else ("detect/" + leaf if leaf.startswith("WKD")
                                                              else "W120/" + leaf))
         target.write_bytes(data)
     macros, functions, maintenance = sources()
@@ -579,6 +580,18 @@ def cases(rig):
         assert rig.run() == (0, "done|%d|" % (0 if fault in ("nameback", "nameflush") else 1)), fault
         assert rig.settled(), fault
         count += 1
+    # A file of another's beside this kit's set, its name starting like the
+    # kit's RDCCNG.SYS, is no reason to replace it.
+    rig.reset(dict(NEW, **{"RDCOTHER.SYS": b"not ours"}))
+    assert rig.run() == (0, "done|0|") and rig.live()["RDCOTHER.SYS"] == b"not ours"
+    count += 1
+    # An installed set of the kit before RDCCNG.SYS, every other file this
+    # kit's, is replaced; one whose only difference is RDCCNG.SYS too.
+    for files in ({k: v for k, v in NEW.items() if k != "RDCCNG.SYS"},
+                  dict(NEW, **{"RDCCNG.SYS": b"old cng " * 20})):
+        rig.reset(files)
+        assert rig.run() == (0, "done|1|") and rig.settled()
+        count += 1
     # Recovery keeps the second file beside a folder that is not whole,
     # under either name, and a marker missing beside this kit's set is
     # written without a swap.
@@ -630,6 +643,49 @@ def cases(rig):
     rig.set(VXDKEY, "StaticVxD", rig.side())
     assert rig.run(op="recover") == (3, None)
     assert (rig.system / "WKW120.OLD" / "WKW120.VXD").is_file()
+    count += 1
+    # The same under the folder's name with no second file: this kit's VxD in
+    # a set with a file lost keeps the set-aside folder.
+    for leaf in ("RDCCNG.SYS", "WKD00150.SYS"):
+        files = {k: v for k, v in NEW.items() if k != leaf}
+        rig.reset(files)
+        (rig.system / "WKW120.OLD").mkdir()
+        for name, data in OLD.items():
+            (rig.system / "WKW120.OLD" / name).write_bytes(data)
+        assert rig.run(op="recover") == (3, None), leaf
+        assert rig.live() == files and rig.live("WKW120.OLD") == OLD, leaf
+        count += 1
+    # No set records an identity, so beside any live folder that is not this
+    # kit's whole set the set-aside folder stays: an earlier kit's whole set,
+    # a damaged VxD, a VxD and SYS of two sets.
+    earlier = {k: (b"mid " + v if k in ("WKW120.VXD", "WKW120.SYS") else v) for k, v in OLD.items()}
+    damaged = dict(OLD, **{"WKW120.VXD": b"damaged"})
+    mismatched = dict(NEW, **{"WKW120.SYS": OLD["WKW120.SYS"]})
+    for files in (earlier, damaged, mismatched):
+        rig.reset(files)
+        (rig.system / "WKW120.OLD").mkdir()
+        for name, data in OLD.items():
+            (rig.system / "WKW120.OLD" / name).write_bytes(data)
+        assert rig.run(op="recover") == (3, None)
+        assert rig.live() == files and rig.live("WKW120.OLD") == OLD
+        count += 1
+    # A file more beside this kit's whole set is no harm: the folder goes.
+    extra = dict(NEW, **{"WKD99999.SYS": b"stale"})
+    rig.reset(extra)
+    (rig.system / "WKW120.OLD").mkdir()
+    for name, data in OLD.items():
+        (rig.system / "WKW120.OLD" / name).write_bytes(data)
+    assert rig.run(op="recover") == (0, "recover|done")
+    assert rig.live() == extra and not (rig.system / "WKW120.OLD").exists()
+    count += 1
+    # A live VxD that cannot be read is not taken for an earlier kit's.
+    rig.reset(NEW)
+    (rig.system / "WKW120.OLD").mkdir()
+    for name, data in OLD.items():
+        (rig.system / "WKW120.OLD" / name).write_bytes(data)
+    with held(str(rig.system / "WKW120" / "WKW120.VXD"), share=0):
+        assert rig.run(op="recover") == (3, None)
+    assert rig.live() == NEW and rig.live("WKW120.OLD") == OLD
     count += 1
     # A resumed swap whose first rename fails keeps the second name.
     rig.reset({k: v for k, v in OLD.items() if k != "WKW120.SYS"})
@@ -683,15 +739,15 @@ def cases(rig):
 
 class held:
     """Hold a file open without delete sharing, as a running program would."""
-    def __init__(self, path):
-        self.path = path
+    def __init__(self, path, share=1):
+        self.path, self.share = path, share
 
     def __enter__(self):
         import ctypes
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.CreateFileW.restype = ctypes.c_void_p
         self.kernel = kernel
-        self.handle = kernel.CreateFileW(self.path, 0x80000000, 1, None, 3, 0, None)
+        self.handle = kernel.CreateFileW(self.path, 0x80000000, self.share, None, 3, 0, None)
         assert self.handle not in (None, ctypes.c_void_p(-1).value)
         return self
 

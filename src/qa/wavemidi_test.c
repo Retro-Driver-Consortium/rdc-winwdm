@@ -85,13 +85,14 @@ enum { LIST_KEY = 1, FIRST_KEY, PARAM_KEY = 10, ENTRIES = 5 };
 typedef struct {
     const WCHAR *target, *reference, *infName, *name;
     DWORD enabled, flow;
+    const char *category;              /* NULL: KSCATEGORY_AUDIO */
 } FakeInterface;
 static FakeInterface interfaces[ENTRIES] = {
-    {L"\\Device\\A", L"OddReference", L"INF A", L"Port A", 1, 1},
-    {L"\\Device\\A", L"OddReference", NULL, NULL, 1, 1},
-    {L"\\Device\\B", L"InputReference", NULL, NULL, 1, 2},
-    {L"\\Device\\C", L"OutputReference", L"ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890", NULL, 1, 1},
-    {L"\\Device\\D", L"Disabled", NULL, NULL, 0, 1}
+    {L"\\Device\\A", L"OddReference", L"INF A", L"Port A", 1, 1, NULL},
+    {L"\\Device\\A", L"OddReference", NULL, NULL, 1, 1, NULL},
+    {L"\\Device\\B", L"InputReference", NULL, NULL, 1, 2, NULL},
+    {L"\\Device\\C", L"OutputReference", L"ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890", NULL, 1, 1, NULL},
+    {L"\\Device\\D", L"Disabled", NULL, NULL, 0, 1, NULL}
 };
 
 typedef struct {
@@ -172,6 +173,11 @@ static LONG WINAPI fakeQuery(HKEY key, LPCSTR name, LPDWORD reserved, LPDWORD ty
     path[sizeof(path) - 2] += (char)k;
     if (!strcmp(name, "Enabled")) return queryValue(&interfaces[k].enabled, 4, REG_DWORD, type, out, bytes);
     if (!strcmp(name, "Path")) return queryValue(path, sizeof(path), REG_SZ, type, out, bytes);
+    if (!strcmp(name, "Category")) {
+        const char *category = interfaces[k].category ? interfaces[k].category
+                                                      : "{6994AD04-93EF-11D0-A3CC-00A0C9223196}";
+        return queryValue(category, (DWORD)strlen(category) + 1, REG_SZ, type, out, bytes);
+    }
     return ERROR_FILE_NOT_FOUND;
 }
 
@@ -772,6 +778,7 @@ static void waveRemovalTest(BOOL immediate)
         CHECK(enqueue(&s, &headers[i]) == MMSYSERR_NOERROR);
     }
 
+    s.Left = FALSE;                    /* the stream is this test's: the worker does not free it */
     s.Thread = CreateThread(NULL, 0, worker, &s, 0, NULL);
     CHECK(s.Thread != NULL);
     if (s.Thread) {
@@ -848,6 +855,7 @@ static void orderTest(void)
     s.Consumed = 2 * sizeof(samples[0]);
     s.First = PACKETS - 1;                      /* the ring's end: slot 7, then slot 0 */
     s.Count = 2;
+    s.Left = FALSE;                    /* the stream is this test's: the worker does not free it */
     s.Thread = CreateThread(NULL, 0, worker, &s, 0, NULL);
     SetEvent(s.Packet[0].Ov.hEvent);
     SetEvent(s.Wake);
@@ -1134,6 +1142,7 @@ static void ringTest(void)
     s.Running = TRUE;
     CHECK(enqueue(&s, &header) == MMSYSERR_NOERROR);
     before = host.callbackCount;
+    s.Left = FALSE;                    /* the stream is this test's: the worker does not free it */
     s.Thread = CreateThread(NULL, 0, worker, &s, 0, NULL);
     CHECK(waitForCallbacks(before + 1));
     s.Exit = TRUE;
@@ -1148,6 +1157,7 @@ static void ringTest(void)
     s.Running = s.Exit = FALSE;
     CHECK(enqueue(&s, &header) == MMSYSERR_NOERROR);
     before = host.callbackCount;
+    s.Left = FALSE;                    /* the stream is this test's: the worker does not free it */
     s.Thread = CreateThread(NULL, 0, worker, &s, 0, NULL);
     s.Running = TRUE;
     command(&s, CMD_RESTART);
@@ -1444,6 +1454,16 @@ static void transportTests(void)
     CHECK(!midiEnumerated);
     CHECK(modMessage(0, MODM_GETNUMDEVS, 0, 0, 0) == 2 && host.starts == 2 && !midiEndpoint(0, 0)->Stale);
     waveRemovalTests();
+    /* A COM port's interface is not opened: its driver need never answer. */
+    midiForget();
+    filterOpens = 0;
+    CHECK(modMessage(0, MODM_GETNUMDEVS, 0, 0, 0) == 2);
+    i = filterOpens;
+    interfaces[3].category = "{4D36E978-E325-11CE-BFC1-08002BE10318}";
+    midiForget();
+    filterOpens = 0;
+    CHECK(modMessage(0, MODM_GETNUMDEVS, 0, 0, 0) == 1 && filterOpens == i - 1);
+    interfaces[3].category = NULL;
     LibMain(NULL, DLL_PROCESS_DETACH, NULL);
     CloseHandle(host.submitted);
     CloseHandle(host.callbacks);

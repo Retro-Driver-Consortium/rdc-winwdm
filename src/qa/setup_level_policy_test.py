@@ -925,7 +925,8 @@ SectionEnd
         function = self.desktop.split("Function Refresh98Supplement")[1].split("FunctionEnd")[0]
         body, labels = function.split("  refresh_swap_back:", 1)
         for name in ("../build/WKW120.VXD", "../build/W120/WKW120.SYS",
-                     "../build/W120/WKW1209.SYS", "../build/detect/WKD*.SYS"):
+                     "../build/W120/WKW1209.SYS", "../build/RDCCNG.SYS",
+                     "../build/detect/WKD*.SYS"):
             self.assertIn(f'File "{name}"', body)
         # A WKW120.OLD of an interrupted run is refused, never deleted.
         self.assertNotIn(r'RMDir /r "$SYSDIR\WKW120.OLD"', body.split("Rename")[0])
@@ -995,14 +996,16 @@ SectionEnd
         # beside a whole live set; otherwise refused, naming the remedy.
         after = recover.split("  recover_live:")[1]
         removal = after.index(r'RMDir /r "$SYSDIR\WKW120.OLD"')
-        self.assertLess(after.index(r'IfFileExists "$SYSDIR\WKW120\WKW120.VXD" 0 recover_refused'), removal)
-        self.assertLess(after.index(r'IfFileExists "$SYSDIR\WKW120\WKW120.SYS" 0 recover_refused'), removal)
+        check = ('  StrCpy $Wdm120ExtraOk 1\n  Call Supplement98Current\n  StrCpy $Wdm120ExtraOk ""\n'
+                 '  IfErrors recover_refused\n')
+        self.assertLess(after.index(check), removal)
         # The staging folder of a cut-off refresh goes last.
         self.assertEqual(re.findall(r"^ +(RMDir .*)$", recover, re.M),
                          [r'RMDir /r "$SYSDIR\WKW120.OLD"', r'RMDir /r "$SYSDIR\WKW120.NEW"'])
         self.assertGreater(recover.index(r'RMDir /r "$SYSDIR\WKW120.NEW"'), side)
-        # Under the second name only beside this kit's whole set.
-        self.assertIn('  Call Supplement98Current\n  IfErrors recover_refused recover_live_whole\n', after)
+        # One rule under either name: nothing but this kit's files in place
+        # leads to the removal.
+        self.assertEqual(after[:removal].count("Call Supplement98Current"), 1)
         refused = after.split("  recover_refused:")[1].split("  recover_unnamed:")[0]
         self.assertIn(
             r'"Setup could not finish recovering the WDM supplement. Files may remain in '

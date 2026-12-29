@@ -51,6 +51,9 @@ TARGET_CHANGE = 'IoReportTargetDeviceChangeAsynchronous'
 # the plain name.
 KERNEL = {
     'mtx': 'KeWaitForMutexObject',
+    'fe': ('IoCreateController IoAllocateController IoFreeController IoDeleteController '
+           'MmIsAddressValid MmMapVideoDisplay MmUnmapVideoDisplay PsGetVersion RtlGetCallersAddress '
+           'MmHighestUserAddress MmSystemRangeStart MmUserProbeAddress KdDebuggerEnabled'),
     'mtxlk': 'MmGetSystemRoutineAddress',
     'ftag': 'ExFreePoolWithTag',
     'crit': 'KeEnterCriticalRegion KeLeaveCriticalRegion',
@@ -94,6 +97,7 @@ STREAM_IMPORTS = {
 }
 HAL_IMPORTS = {
     'a1nt': 'KeAcquireSpinLockRaiseToSynch',
+    'fe': 'HalMakeBeep',
     'a1': ('KeLowerIrql KeRaiseIrqlToSynchLevel '
            'KeAcquireInStackQueuedSpinLock KeReleaseInStackQueuedSpinLock'),
 }
@@ -104,6 +108,7 @@ SCOPED_IMPORTS = {
 SUPPORT = {
     'crit': 'KeGetCurrentThread KeInitializeApc KeInsertQueueApc KeRemoveQueueApc',
     'asirp': 'KeGetCurrentThread',
+    'fe': 'IoCreateDevice IoDeleteDevice',
 }
 # The DDK's macros turn the a1 probe's plain ExInterlocked* calls into these.
 EXF = ('ExfInterlockedAddUlong ExfInterlockedInsertHeadList ExfInterlockedInsertTailList '

@@ -210,7 +210,7 @@ INSTALL_ALTERATIONS += (
     (SYSTEM_OTHERS, "maint", "    if (systemCopy(path,file,FALSE)==COPY_OURS) return TRUE;", "    if (!cngAbsent(path)) return TRUE;"),
     # Uninstall by name, without the release of 1.7, and without this kit's receipts.
     (SYSTEM_OTHERS, "maint", "systemCopy(stage,i,TRUE)==COPY_HELD) return FALSE;", "!removeStage(stage)) return FALSE;"),
-    (SYSTEM_OTHERS, "maint", "           !strcmp(id,systemFiles[file].released[1]);", "           0;"),
+    (SYSTEM_OTHERS, "maint", "        if (!strcmp(id,systemFiles[file].released[i])) return TRUE;", "        if (i != 1 && !strcmp(id,systemFiles[file].released[i])) return TRUE;"),
     (SYSTEM_OTHERS, "maint", "        if (readHostReceipt(to,FALSE,systemBundled[i])!=1) systemBundled[i][0]=0;", "        systemBundled[i][0]=0;"),
     (SYSTEM_OTHERS, "maint", "    removeHostSide();\n    return TRUE;", "    if (0) removeHostSide();\n    return TRUE;"),
     # Made under its name in the system's folder.

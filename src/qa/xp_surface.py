@@ -215,7 +215,8 @@ def nt_cover(pairs, exports):
     return result
 
 
-def native_cover(pairs, *, before_remove_lock_option=False, before_mdl_overrides=False, replacements=True):
+def native_cover(pairs, *, before_remove_lock_option=False, before_mdl_overrides=False, replacements=True,
+                 first_edition_later=True):
     """Use the same binding sets as the supplement generator and the 2000 stubs."""
     path = Path(native_surface.NATIVE)
     rows = mkw120sys.read_native(path)
@@ -258,6 +259,9 @@ def native_cover(pairs, *, before_remove_lock_option=False, before_mdl_overrides
                     name == mkw120sys.wkw120list.REMOVE_LOCK_WAIT):
                 status = "partial"
             else:
+                status = "missing"
+            if (catalog == "w98fe" and not first_edition_later and status != "system"
+                    and name in mkw120sys.wkw120list.FIRST_EDITION_LATER):
                 status = "missing"
             coverage[key] = status
         result[column] = coverage

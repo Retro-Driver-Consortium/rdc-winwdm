@@ -12,6 +12,7 @@ typedef struct DQ_START {
     ULONG StartIoCount, StartIoKey;
     UCHAR StartIoFlags;
     BOOLEAN DeletePending;              /* a held deletion the table had no room for */
+    UCHAR SystemPower, DevicePower;     /* PoSetPowerState's record; 0 before the first */
     PVOID PortCls;
 } DQ_START;
 /* The caller holds the list lock. Device lifetime protects a returned
@@ -28,6 +29,15 @@ static __inline void WhStartRemove(DQ_START **list, PDEVICE_OBJECT device)
     for (; *list; list = &(*list)->Next)
         if ((*list)->Device == device) { *list = (*list)->Next; break; }
 }
+/* PoSetPowerState's old state of this device object: what was last set on it,
+ * whatever another device of its stack has set. Before the first, D0 or
+ * working, both 1. */
+static __inline UCHAR WhStartPower(DQ_START *record, BOOLEAN system, UCHAR state)
+{
+    UCHAR *kept = system ? &record->SystemPower : &record->DevicePower, old = *kept;
+    *kept = state;
+    return (UCHAR)(old ? old : 1);
+}
 static __inline BOOLEAN WhStartLayout(ULONG extension, PULONG offset, PULONG bytes)
 {
     if (extension > 0xffffffffUL - sizeof(DEVICE_OBJECT) - sizeof(DQ_START) - 3u) return FALSE;
@@ -39,6 +49,8 @@ void WhStartRecord(PDEVICE_OBJECT device, DQ_START *record);
 void WhRecordPortCls(PDEVICE_OBJECT device, PVOID adapter);
 PVOID WhFindPortCls(PDEVICE_OBJECT device);
 void WhForgetStartRecord(PDEVICE_OBJECT device);
+/* FALSE, and OLD as it was, for a device without a record. */
+BOOLEAN WhStartSetPower(PDEVICE_OBJECT device, BOOLEAN system, UCHAR state, UCHAR *old);
 /* A held deletion kept with the device's own record (hbus.c). */
 BOOLEAN WhMarkDeletePending(PDEVICE_OBJECT device);
 BOOLEAN WhTakeDeletePending(PDEVICE_OBJECT device);

@@ -117,7 +117,10 @@ BOOLEAN WkVxdFreePriorityPool(PVOID address, ULONG tag, BOOLEAN tagged)
         if ((*link)->Address == address) {
             block = *link;
             mismatch = tagged && tag != block->Tag;
-            if (!mismatch) *link = block->Next;
+            if (!mismatch) {
+                *link = block->Next;
+                WkSchedForgetMutants(address, block->Bytes);
+            }
             break;
         }
     WkPlatRestore(token);

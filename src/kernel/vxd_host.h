@@ -391,6 +391,7 @@ VOID WkSchedPark(PRKEVENT event, ULONG ticks);
  * pass is run by such a loop. */
 BOOLEAN WkSchedPumpHere(VOID);
 BOOLEAN WkSchedPassHere(VOID);
+VOID WkSchedSpinRest(VOID);
 BOOLEAN WkSchedPassPumped(VOID);
 /* The passes that callers have pumped, in any loop, with the hang log on: one
  * more since the last look is a caller that spins, or has just done so. */
@@ -564,6 +565,14 @@ VOID WkRegCloseKey(ULONG_PTR value);
 NTSTATUS WkLoaderQueryModules(PVOID buffer, ULONG size, PULONG returned);
 PVOID WkPoolAllocate(SIZE_T bytes);           /* zeroed, NULL when none */
 VOID WkPoolFree(PVOID address);
+/* Before memory is freed: the mutexes in it are no longer recorded as held. */
+VOID WkSchedForgetMutants(PVOID start, SIZE_T bytes);
+/* A block followed to its free, by whoever frees it (IoFreeMdl, ExFreePool):
+ * a later allocation at the same address is another block.  WkPoolDisown
+ * ends the watch and says whether the block is still allocated. */
+typedef struct _WK_POOL_OWNED { PVOID Block; struct _WK_POOL_OWNED *Next; } WK_POOL_OWNED;
+VOID WkPoolOwn(WK_POOL_OWNED *owned, PVOID block);
+BOOLEAN WkPoolDisown(WK_POOL_OWNED *owned);
 /* Contiguous memory below highest (inclusive), page aligned; *physical
  * receives the first byte's physical address. */
 PVOID WkContiguousAllocate(SIZE_T bytes, ULONG highest, PULONG physical);
@@ -644,6 +653,10 @@ PDEVICE_OBJECT NTAPI WvIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVIC
  * a completion routine stops it before IofCompleteRequest would free or
  * copy anything, and the caller frees it. Returns IoStatus.Status. */
 NTSTATUS WkIoSendAndWait(PDEVICE_OBJECT device, PIRP irp);
+/* Round a request of the Plug and Play manager, in pairs: a device deleted
+ * between the two keeps its memory until the outermost pair has ended. */
+VOID WkIoHoldDeletes(VOID);
+VOID WkIoReleaseDeletes(VOID);
 /* The same with a bound (design record 0038, section 3.6), the IRP
  * dispatched from a thread made for the send. *givenUp says who owns the
  * IRP: FALSE, answered in time, refused by the driver without completing,
@@ -927,6 +940,7 @@ NTSTATUS NTAPI WkVxdUnregisterPlugPlayNotificationEx(PVOID entry);
 VOID NTAPI WkVxdDereferenceObjectDeferDelete(PVOID object);
 USHORT NTAPI WkVxd95CaptureStackBackTrace(ULONG skip, ULONG count, PVOID *frames, PULONG hash);
 VOID WkVxd95AnsiInit(VOID);
+extern BOOLEAN WkVxd95MultiByte;    /* the system's code page is a double-byte one */
 BOOLEAN WkVxd95AnsiOverride(const char *name, int (*same)(const char *, const char *), PVOID *address);
 PVOID WkVxd95RangeLookup(const char *name, int (*same)(const char *, const char *));
 PVOID WkVxd95DivideLookup(const char *name, int (*same)(const char *, const char *));

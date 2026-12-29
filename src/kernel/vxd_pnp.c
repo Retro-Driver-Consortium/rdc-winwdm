@@ -911,7 +911,9 @@ static NTSTATUS send(WK_NODE *node, PIRP irp, ULONG_PTR *information)
         if (trace)
             pnpLogNode(sinks, node, ": PnP IRP %u dispatch/wait enter", minor);
     }
+    WkIoHoldDeletes();                 /* a device the driver deletes meanwhile keeps its memory */
     status = WkIoSendAndWait(node->Pdo, irp);
+    WkIoReleaseDeletes();
     if (trace)
         pnpLogNode(sinks & pnpTraceSinks(), node, ": PnP IRP %u dispatch/wait leave %08lx", minor, status);
     if (information) *information = irp->IoStatus.Information;
@@ -6503,7 +6505,10 @@ static NTSTATUS NTAPI ioSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN en
 {
     WK_INTERFACE *entry = interfaceOf(link);
     if (!entry || !entry->Pdo) return STATUS_OBJECT_NAME_NOT_FOUND;
-    if (enable && !entry->Enabled) {
+    /* WDK IoSetDeviceInterfaceState: a redundant request leaves the link and
+     * the notifications alone.  NAME_EXISTS is a success code. */
+    if (!enable == !entry->Enabled) return enable ? STATUS_OBJECT_NAME_EXISTS : STATUS_OBJECT_NAME_NOT_FOUND;
+    if (enable) {
         WK_NODE *node = nodeOfPdo(entry->Pdo);
         struct _WK_NOTICE *notice = WkNoticePrepare(&entry->Class, &entry->Link);
         NTSTATUS status;
@@ -6521,7 +6526,7 @@ static NTSTATUS NTAPI ioSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN en
         entry->Enabled = TRUE;
         if (WkNoticeArrival(notice, node, (BOOLEAN)(!node || node->State == NODE_STARTED))) noticesPending();
         WkPnpAudioChanged();
-    } else if (!enable && entry->Enabled) {
+    } else {
         disable(entry);
         WkPnpAudioChanged();
     }
@@ -6644,6 +6649,22 @@ NTSTATUS WkPnpGateResolve(PCSTR name, const VOID *category, PDEVICE_OBJECT *pdo,
     return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
+/* KSCATEGORY_AUDIO, _RENDER, _CAPTURE and _SYNTHESIZER.  An interface of another class
+ * (a COM port's) is no KS filter: opening it opens the device, and its
+ * driver need never complete a KS request. */
+static BOOLEAN audioCategory(const GUID *guid)
+{
+    static const GUID categories[] = {
+        { 0x6994ad04, 0x93ef, 0x11d0, { 0xa3, 0xcc, 0x00, 0xa0, 0xc9, 0x22, 0x31, 0x96 } },
+        { 0x65e8773e, 0x8f56, 0x11d0, { 0xa3, 0xb9, 0x00, 0xa0, 0xc9, 0x22, 0x31, 0x96 } },
+        { 0x65e8773d, 0x8f56, 0x11d0, { 0xa3, 0xb9, 0x00, 0xa0, 0xc9, 0x22, 0x31, 0x96 } },
+        { 0xdff220f3, 0xf70f, 0x11d0, { 0xb9, 0x17, 0x00, 0xa0, 0xc9, 0x22, 0x31, 0x96 } } };
+    ULONG i;
+    for (i = 0; i < sizeof(categories) / sizeof(categories[0]); ++i)
+        if (sameGuid(guid, &categories[i])) return TRUE;
+    return FALSE;
+}
+
 /* The list is append-only. Category aliases of a live filter have the same
  * PDO and reference. Keep the first enabled entry's identity and generation. */
 PDEVICE_OBJECT WkPnpAudioFilter(PDEVICE_OBJECT owner, ULONG after, WK_AUDIO_PIN *pin, UNICODE_STRING *reference)
@@ -6658,10 +6679,10 @@ PDEVICE_OBJECT WkPnpAudioFilter(PDEVICE_OBJECT owner, ULONG after, WK_AUDIO_PIN 
     if (!node || node->State != NODE_STARTED || node->RemoveOwed || node->AudioRemoving) return NULL;
     for (entry = interfaces; entry; entry = entry->Next) {
         if (entry->AudioInstance <= after || !entry->Enabled || entry->Pdo != owner ||
-            (best && entry->AudioInstance >= best->AudioInstance)) continue;
+            (best && entry->AudioInstance >= best->AudioInstance) || !audioCategory(&entry->Class)) continue;
         for (alias = interfaces; alias; alias = alias->Next)
             if (alias->Enabled && alias->Pdo == owner && alias->AudioInstance < entry->AudioInstance &&
-                same(alias->Reference, entry->Reference)) break;
+                audioCategory(&alias->Class) && same(alias->Reference, entry->Reference)) break;
         if (!alias) best = entry;
     }
     if ((entry = best) != NULL) {

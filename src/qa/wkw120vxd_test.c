@@ -225,6 +225,10 @@ static void WKW120_STDCALL tSetSeLater(void)
     highestUserAddress = 0xbfffffffUL;
 }
 
+static unsigned long firstEdition;
+static int olderSupplement;     /* a WKW120.SYS without the edition's export */
+static unsigned long WKW120_STDCALL tIsFirstEdition(void) { return firstEdition; }
+
 static void *tResolve(void *c, unsigned long m, const char *n)
 {
     (void)c; (void)m;
@@ -244,6 +248,8 @@ static void *tResolve(void *c, unsigned long m, const char *n)
     if (!strcmp(n, "WkW120SetOptions")) return world.NoSetOptions ? NULL : (void *)tSetOptions;
     if (!strcmp(n, "MmHighestUserAddress")) return &highestUserAddress;
     if (!strcmp(n, "WkW120SetSeLater")) return (void *)tSetSeLater;
+    if (!strcmp(n, "zWkW120IsFirstEdition"))
+        return olderSupplement ? (void *)0 : (void *)tIsFirstEdition;
     if (world.MissingName && !strcmp(n, world.MissingName)) return NULL;
     return (void *)0x60000000UL;
 }
@@ -728,18 +734,19 @@ static void testControllerRegistration(void)
         { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", names, 5 },
         { "hal.dll", "WKW120.SYS", "WkW120Initialize", beep, 1 },
     };
-    int option, prerequisite, controller;
-    for (option = 0; option <= 1; ++option) {
+    int option, prerequisite, controller, first;
+    for (first = 0; first <= 1; ++first) for (option = 0; option <= 1; ++option) {
         for (prerequisite = -1; prerequisite <= 1; ++prerequisite) {
             for (controller = -1; controller <= 1; ++controller) {
                 reset(0, 0);
                 world.Option = option;
+                firstEdition = (unsigned long)first;
                 world.Present[1] = prerequisite;
                 world.Present[3] = controller;
                 WkW120VxdRun(&loader, entries, 2);
-                if (prerequisite == 1 && controller == 0) {
+                if ((prerequisite == 1 || first) && controller == 0) {
                     CHECK(world.Adds == 2 && world.RegisteredCount == 5);
-                } else if (prerequisite == 1) {
+                } else if (prerequisite == 1 || first) {
                     CHECK(world.Adds == 1 && world.RegisteredCount == 1);
                 } else {
                     CHECK(world.Adds == 0 && world.RegisteredCount == 0);
@@ -747,6 +754,7 @@ static void testControllerRegistration(void)
             }
         }
     }
+    firstEdition = 0;
 }
 
 static void testOptionOnIncomplete(void)
@@ -1590,19 +1598,37 @@ static void testFormatterReplacement(void)
     }
 }
 
+/* The flags the generated table gives an ntoskrnl name of the supplement. */
+static unsigned long generatedFlags(const char *wanted)
+{
+    unsigned long e, n;
+    for (e = 0; e < WkW120EntryCount; ++e) {
+        const WKW120_ENTRY *entry = &WkW120Entries[e];
+        if (strcmp(entry->Module, "ntoskrnl.exe") || strcmp(entry->Library, "WKW120.SYS"))
+            continue;
+        for (n = 0; n < entry->Count; ++n)
+            if (!strcmp(entry->Names[n].Name, wanted) &&
+                !(entry->Names[n].Flags & WKW120_FLAG_THREAD_GROUP))
+                return entry->Names[n].Flags;
+    }
+    CHECK(!"a name of the supplement's table");
+    return 0;
+}
+
 static void testSecurityVersionRegistration(void)
 {
-    static const WKW120_NAME names[] = {
+    static WKW120_NAME names[] = {
         { "IoAcquireRemoveLockEx", 1, WKW120_FLAG_HELD, -1 },
         { "ObGetObjectSecurity", 2, WKW120_FLAG_FE_OPTION, -1 },
         { "ObReleaseObjectSecurity", 3, WKW120_FLAG_FE_OPTION, -1 },
-        { "PsGetVersion", 4, WKW120_FLAG_SE_LATER | WKW120_FLAG_XP_EXTRA, -1 },
+        { "PsGetVersion", 4, 0, -1 },   /* flags from the generated table */
         { "MmHighestUserAddress", 5, 0, -1 },
     };
     static const WKW120_ENTRY entry = {
         "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", names, 5
     };
     int present, option;
+    names[3].Flags = generatedFlags("PsGetVersion");
     for (present = -1; present <= 1; ++present) {
         for (option = 0; option <= 1; ++option) {
             reset(0, 0);
@@ -1610,8 +1636,32 @@ static void testSecurityVersionRegistration(void)
             world.Present[1] = present;
             world.Option = option;
             WkW120VxdRun(&loader, &entry, 1);
-            CHECK(world.RegisteredCount == (present == 1 ? 4UL : option ? 3UL : 1UL));
+            CHECK(world.RegisteredCount == (present == 1 || option ? 4UL : 2UL));
             CHECK(highestUserAddress == (present == 1 ? 0xbfffffffUL : 0x7fffffffUL));
+
+            /* The first edition takes PsGetVersion and the user address as
+             * the later ones do; its security pair stays under the option. */
+            reset(0, 0);
+            highestUserAddress = 0x7fffffffUL;
+            world.Present[1] = present;
+            world.Option = option;
+            firstEdition = 1;
+            WkW120VxdRun(&loader, &entry, 1);
+            firstEdition = 0;
+            CHECK(world.RegisteredCount == (option ? 4UL : 2UL));
+            CHECK(highestUserAddress == 0xbfffffffUL);
+
+            /* An older supplement refuses PsGetVersion without the option:
+             * on the later editions too it is then not published. */
+            reset(0, 0);
+            highestUserAddress = 0x7fffffffUL;
+            world.Present[1] = present;
+            world.Option = option;
+            olderSupplement = 1;
+            WkW120VxdRun(&loader, &entry, 1);
+            olderSupplement = 0;
+            CHECK(world.RegisteredCount == (option ? (present == 1 ? 3UL + 1 : 4UL) :
+                                            present == 1 ? 3UL : 1UL));
         }
     }
     highestUserAddress = 0x7fffffffUL;
@@ -1646,6 +1696,14 @@ static void testCallersAddressRegistration(void)
         world.Present[2] = 1;
         WkW120VxdRun(&loader, &entry, 1);
         CHECK(world.RegisteredCount == 0);
+
+        /* The first edition takes it without the remove-lock marker. */
+        reset(0, 0);
+        world.Option = option;
+        firstEdition = 1;
+        WkW120VxdRun(&loader, &entry, 1);
+        firstEdition = 0;
+        CHECK(world.RegisteredCount == 1 && !strcmp(world.Registered[0].Name, "RtlGetCallersAddress"));
     }
 }
 

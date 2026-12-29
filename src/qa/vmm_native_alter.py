@@ -1,6 +1,7 @@
 """Altered copies of the PnP manager's side of the file worker's registry
-calls (kernel/vxd_pnp.c), each of which qa/vmm_pnplife_test.c must catch in
-the check named (design record 0021, section 3.5).
+calls, and of the memory of devices its requests delete (kernel/vxd_pnp.c),
+each of which qa/vmm_pnplife_test.c must catch in the check named (design
+records 0021, section 3.5, and 0215).
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -64,6 +65,10 @@ CASES = (
      "return leave && (kind", "config_(h, WK_CONFIG_PREREMOVE, 0) =="),
     ("an APM query told as agreed at the shutdown", PNP, "                    STATUS_SUCCESS : STATUS_CANCELLED;",
      "                    STATUS_SUCCESS : STATUS_SUCCESS;", "apm(c, WK_CONFIG_APM_TEST_SUSPEND) == WK_CR_APM_VETOED"),
+    ("a driver's request that does not keep what it deletes", PNP,
+     "    WkIoHoldDeletes();                 /* a device the driver deletes meanwhile keeps its memory */\n"
+     "    status = WkIoSendAndWait(node->Pdo, irp);\n    WkIoReleaseDeletes();\n",
+     "    status = WkIoSendAndWait(node->Pdo, irp);\n", "blocksOut == blocks"),
 )
 SOURCES = ("qa/vmm_sched_model.c", "kernel/vxd_cm95.c", "kernel/vxd_seh.c", "kernel/vxd_pnpid.c", "kernel/vxd_hio.c",
            "kernel/vxd_sched.c", "kernel/vxd_obj.c", "host/hmathc.c")

@@ -64,7 +64,7 @@ def floor_providers(historical=False, preflight=False):
     host, host_opt = wdm.host_names(), wdm.host_names(opted=True)
     # Replay the recorded XP preflight, before record 0083 added the
     # opt-in remove-lock family. native_surface verifies the live sets.
-    native = native_cover(state, before_remove_lock_option=True, before_mdl_overrides=True, replacements=False)
+    native = native_cover(state, before_remove_lock_option=True, before_mdl_overrides=True, replacements=False, first_edition_later=False)
     native_state = {(r["Module"].lower(), r["Name"]): r for r in rows("native.csv")}
     result = {}
     for pair, row in state.items():

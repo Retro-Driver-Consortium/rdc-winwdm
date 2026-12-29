@@ -176,6 +176,8 @@ PRIVATE = (("WkW120AvsAddress", 4), ("WkW120Initialize", 0), ("WkW120SetOptions"
            ("WkW120SetImageHold", 16), ("WkW120SetDeleteGuard", 4), ("W120_IoDeleteDevice98", 4),
            ("WkW120SetNativeEject", 4), ("WkW120SetDebugSink", 4),
            ("WkW120Set9xFacts", 12), ("WkW120SetSeLater", 0),
+           # The z keeps it after what the loader stubs import (STUB_LAST_IMPORT).
+           ("zWkW120IsFirstEdition", 0),
            ("WkW120QualifyPageQuery", 4), ("WkW120Set9xLookup", 4), ("WkW120Set9xCsd", 4),
            ("WkW120SetCmBusSource", 4), ("WkW120SetPageServices", 4),
            ("WkW120SetPciReader", 4),
@@ -314,8 +316,7 @@ def pe_refusals(exports, detectors, sets):
             profiles = []
             for system in SYSTEMS[:3]:
                 default, opted, _, _ = sets[system]
-                option_only = ((f & wkw120list.W120_OPTION and
-                                (system != "98 FE" or not f & wkw120list.W120_SE_LATER)) or
+                option_only = (f & wkw120list.W120_OPTION or
                                (f & wkw120list.W120_FE_OPTION and system == "98 FE") or
                                (f & wkw120list.W120_REMOVE_LOCK and
                                 name in opted and name not in default))
@@ -477,12 +478,8 @@ def binding_sets(rows, names, detectors=()):
         complete = True
         # The adopted stub resolves this XP-extra name through a CPU
         # check. An unconditional entry here would bypass that check.
-        # FE lacks the native SE/Me detector marker. Its table omits
-        # the providers that require the later WDM/VMM path.
         candidates = [r for r in rows
-                      if not (system == "2000" and r["Name"] in XP_DEBUG | {"ExfInterlockedCompareExchange64"})
-                      and not (system == "98 FE" and (r["Name"] in {"PsGetVersion", "RtlGetCallersAddress"} or r["Tree"] in
-                               ("kernel/controller.c", "kernel/halbeep.c", "kernel/wkw120mem.c")))]
+                      if not (system == "2000" and r["Name"] in XP_DEBUG | {"ExfInterlockedCompareExchange64"})]
         for r in candidates:
             if r["Module"].lower() not in MODULES:
                 continue
@@ -554,6 +551,31 @@ def exported_rows(rows):
             raise GenError("%s: module %r" % (name, r["Module"]))
         out.append((name, r))
     return out
+
+
+# The last name the released Windows 2000 loader stubs import from WKW120.SYS,
+# and its place in that image's export names, which each stub records beside
+# the name. An export that sorts before it changes the stubs' bytes, and
+# Setup then takes them for new ones: over a WDM 1.20 supplement with an
+# adopted driver it refuses to update.
+STUB_LAST_IMPORT = ("WmiTraceMessageVa", 396)
+
+
+def stub_hint_problem(exports):
+    """None while EXPORTS, a .def's export names, leave the stubs' place."""
+    name, place = STUB_LAST_IMPORT
+    names = sorted(exports)
+    if name not in names:
+        return "%s is not exported" % name
+    if names.index(name) != place:
+        return ("%s is export %d, %d in the released kits: a new export has to "
+                "sort after it" % (name, names.index(name), place))
+    return None
+
+
+def def_exports(path):
+    with open(path, encoding="ascii") as f:
+        return [line.split()[0].split("=")[0] for line in f.read().splitlines()[1:] if line.strip()]
 
 
 def write_file(path, text):
@@ -1267,8 +1289,10 @@ def selftest():
         return "the 98-family supplement list does not have %d distinct names" % expected
     version98 = [e for e in entries98 if e["name"] in wkw120list.VERSION_600]
     if ({e["name"] for e in version98} != wkw120list.VERSION_600 or any(
-            e["flags"] != wkw120list.W120_OPTION for e in version98)):
-        return "the three baseline version forms must register with either option"
+            e["flags"] != (0 if e["name"] == "PsGetVersion"
+                           else wkw120list.W120_OPTION) for e in version98)):
+        return ("PsGetVersion must register without an option and the two Rtl "
+                "version forms with either option")
     tier = wkw120list.native600(tracked, wkw120list.tier600())
     if {e["name"] for e in entries98 if e["flags"] & wkw120list.W120_600} != set(tier) - set(base98):
         return "the 98-family 6.00 list differs from the image's additional names"
@@ -1490,6 +1514,22 @@ def selftest():
             if row["name"] == "EtwRegister":
                 row["flags"] |= wkw120list.W120_HELD
         gen(tracked, tracked_common, t, tier, detectors=detectors)
+        # The tracked names as the release build generates them.
+        rows = read_native(NATIVE) + xp98_rows()
+        built = os.path.join(t, "built")
+        os.makedirs(built)
+        gen(rows, read_common(COMMON), built, wkw120list.native600(rows, wkw120list.tier600()),
+            detectors=wkw120list.names(NATIVE), route_threads=True)
+        released = def_exports(os.path.join(built, "wkw120.def"))
+        failed = stub_hint_problem(released)
+        if failed:
+            return failed
+        # Altered copies: an export that sorts before the stubs' last import
+        # is refused, one that sorts after it is not.
+        if not stub_hint_problem(released + ["WkW120Added"]):
+            return "an export that moves the stubs' imports was taken"
+        if stub_hint_problem(released + ["zWkW120Added"]):
+            return "an export after the stubs' imports was refused"
         with open(os.path.join(t, "wkw120-sets.txt"), encoding="ascii") as f:
             headers = [line.strip() for line in f if line.startswith("[") and not line.startswith("[2000]")]
         if headers != expected_headers[:3] + [line[:-1] + "0" for line in expected_headers[3:]]:
@@ -1547,6 +1587,10 @@ def main(argv):
         names, imports = gen(rows, read_common(a.common), a.out, tier,
                              detectors=wkw120list.names(a.native), route_threads=a.route_threads,
                              thread_candidate=a.thread_candidate)
+        if os.path.abspath(a.native) == os.path.abspath(NATIVE) and a.route_threads and not a.thread_candidate:
+            failed = stub_hint_problem(def_exports(os.path.join(a.out, "wkw120.def")))
+            if failed:
+                raise GenError(failed)
     except (GenError, OSError, ValueError) as e:
         print("mkw120sys FAILED: %s" % e)
         return 1

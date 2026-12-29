@@ -1,0 +1,155 @@
+Area,Item,Systems,Mark,Code,Difference,Use,Fix
+IRP,"Create, cleanup, close",95rtm;95osr2,narrower,src/kernel/vxd_file.c:openHostedFile,"Sent by ZwCreateFile, IoGetDeviceObjectPointer and the \\.\WDMKIT gateway; an unchanged program's CreateFile of a driver link sends nothing (record 0004, section 3.12; task 3.4).",high,large: Win32-openable devices
+IRP,Read and write,95rtm;95osr2,narrower,src/kernel/vxd_file.c:hostedRequest,"Drivers and ZwReadFile/ZwWriteFile send them; the gateway serves no ReadFile or WriteFile (record 0029, section 3.1).",mid,large: with Win32-openable devices
+IRP,Device control from programs,95rtm;95osr2,narrower,src/kernel/vxd_gate.c:WkGateControl,"Through the \\.\WDMKIT gateway only, for METHOD_BUFFERED and direct controls; no overlapped calls; a control with copied buffers is cancelled after 30 s.",high,large: Win32-openable devices
+IRP,Internal device control between drivers,95rtm;95osr2,narrower,src/kernel/vxd_hio.c:ioBuildDeviceIoControlRequest,Direct I/O buffers of a built request are described as non-paged without being probed and locked.,high,small: lock with WkMmLockMdl and unlock at completion
+IRP,Flush buffers,95rtm;95osr2,narrower,src/kernel/vxd_file.c:WkFileExports,Only a driver can send it: no ZwFlushBuffersFile and no program path.,low,small: add ZwFlushBuffersFile
+IRP,Shutdown,95rtm;95osr2,narrower,src/kernel/vxd_hio.c:dispatchShutdown,Registered devices get IRP_MJ_SHUTDOWN but are passed over after 10 s.,low,impossible: deliberate bound
+IRP,System control (WMI),95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:pdoOther,Never sent to any stack.,mid,large: WMI manager
+IRP,System control (WMI),nt31;nt35;nt351;nt40,narrower,src/host/hpnp.c:WhPdoDispatch,The host never sends it; its PDOs only complete it.,mid,large: WMI manager
+IRP,"Create, close, read, write, ioctl, flush, shutdown from the system",nt31;nt35;nt351;nt40,own,,NT I/O manager own behaviour; the host adds none.,high,
+IRP,Unhandled major function,95rtm;95osr2,exact,src/kernel/vxd_hio.c:invalidRequest,,low,
+IRP,Completion routines and pending propagation,95rtm;95osr2,exact,src/kernel/vxd_hio.c:WvIofCompleteRequest,,high,
+IRP,Cancellation by the kernel,nt31;nt35;nt351;nt40,own,system,Windows' own.,high,
+IRP,IoCancelIrp and cancel routines,95rtm;95osr2,exact,src/kernel/vxd_hio.c:ioCancelIrp,,high,
+IRP,Cancellation at thread or process end,95rtm;95osr2,narrower,src/kernel/vxd_gate.c:sendControl,No per-thread IRP list: only gateway requests are cancelled or closed when their process ends.,mid,impossible: Windows 95 cannot end a ring-0 wait
+PnP,"AddDevice order (lower, function, upper filters)",95rtm;95osr2,exact,src/kernel/vxd_pnp.c:assembleStack,,high,
+PnP,"AddDevice order (lower, function, upper filters)",nt31;nt35;nt351;nt40,notcompared,src/host/hbus.c:buildStack,Attach order read; merging of device and class filter lists not read.,high,
+PnP,Start sequence,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:startNode,No QUERY_CAPABILITIES before START for root devices; the ordinary start does not query resource requirements from child PDOs.,high,medium: query before AddDevice and at enumeration
+PnP,Start sequence,nt31;nt35;nt351;nt40,narrower,src/host/hbus.c:WhNodeStart,No FILTER_RESOURCE_REQUIREMENTS and no resource query of child PDOs.,high,medium: add both IRPs
+PnP,Failed start,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:startNode,No REMOVE_DEVICE at once as Windows 2000 sends; STOP_DEVICE only when the stack has filters (98 sends STOP).,mid,small: remove the stack
+PnP,Failed start,nt31;nt35;nt351;nt40,exact,src/host/hbus.c:WhNodeStart,,mid,
+PnP,"Query, cancel and remove",95rtm;95osr2,exact,src/kernel/vxd_pnp.c:queryNode,,high,
+PnP,"Query, cancel and remove",nt31;nt35;nt351;nt40,exact,src/host/hbus.c:WhNodeRemove,,high,
+PnP,Stop and resource rebalance,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:stopNode,Stop only when CONFIGMG asks; no hosted rebalance with new requirements.,low,impossible: no CONFIG_FILTER bridge
+PnP,Stop and resource rebalance,nt31;nt35;nt351;nt40,narrower,src/host/hbus.c:WhNodeRestart,Only an explicit restart with the same resources; no rebalance.,low,large: resource allocator
+PnP,Surprise removal,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:removeStack,REMOVE_DEVICE follows SURPRISE_REMOVAL at once without waiting for open handles (2000 waits; 98 FE sends no SURPRISE_REMOVAL).,high,medium: hold REMOVE until last close
+PnP,Surprise removal,nt31;nt35;nt351;nt40,exact,src/host/hbus.c:depart,,high,
+PnP,Capabilities of the backend own PDOs,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:pdoPnp,"No D1, D2 or wake capability is ever reported.",mid,large: ACPI and PCI PM support
+PnP,Device relations,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:relations,"Only BusRelations is queried; removal, ejection and power relations never.",mid,medium: query the others
+PnP,Query interface,95rtm;95osr2,exact,src/kernel/vxd_pnp.c:pdoPnp,,mid,
+PnP,"Usage notification, eject and set lock",95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:send,"IRP_MN_DEVICE_USAGE_NOTIFICATION, EJECT and SET_LOCK are never sent.",low,medium: send them
+PnP,Capabilities of the backend own PDOs,nt31;nt35;nt351;nt40,narrower,src/host/hpnp.c:pdoPnp,"No D1, D2 or wake capability is ever reported.",mid,large: ACPI and PCI PM support
+PnP,Device relations,nt31;nt35;nt351;nt40,narrower,src/host/hbus.c:enumerate,"Only BusRelations is queried; removal, ejection and power relations never.",mid,medium: query the others
+PnP,Query interface,nt31;nt35;nt351;nt40,exact,src/host/hpnp.c:pdoPnp,,mid,
+PnP,"Usage notification, eject and set lock",nt31;nt35;nt351;nt40,narrower,src/host/hpnp.c:sendPnp,"IRP_MN_DEVICE_USAGE_NOTIFICATION, EJECT and SET_LOCK are never sent.",low,medium: send them
+PnP,Query id and device text,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:newChild,Location text and bus information are not queried from child PDOs.,low,small: add the two queries
+PnP,Query id and device text,nt31;nt35;nt351;nt40,exact,src/host/hbus.c:askChild,,high,
+Power,System query and set at sleep and resume,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:apmServe,APM only: S1 and S3; a stack silent for 10 s counts as a refusal or is passed over.,high,impossible: no ACPI power manager
+Power,"Order of system power IRPs (children first down, parents first up)",95rtm;95osr2,exact,src/kernel/vxd_pnp.c:toWorking,,mid,
+Power,System power at shutdown,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:shutdownAll,"Always PowerActionShutdownOff, even for a restart; 10 s bound.",low,small: pass the restart action
+Power,System power at shutdown,nt31;nt35;nt351;nt40,narrower,src/host/hbus.c:shutdownPower,Storage stacks get no shutdown power (record 0048); 10 s bound.,low,impossible: native file systems flush later
+Power,Power IRP serialization and inrush,95rtm;95osr2,narrower,src/kernel/vxd_hio.c:poCallDriver,PoCallDriver neither serializes power IRPs nor orders inrush.,high,medium: reuse host/hpowerpure.h
+Power,Power IRP serialization and inrush,nt31;nt35;nt351;nt40,exact,src/host/hpowerpure.h:WhPowerTryDispatch,,high,
+Power,Requested device power IRPs (PoRequestPowerIrp),95rtm;95osr2,exact,src/kernel/vxd_hio.c:poRequestPowerIrp,,high,
+Power,Requested device power IRPs (PoRequestPowerIrp),nt31;nt35;nt351;nt40,exact,src/host/hkernel.c:poRequestPowerIrp,,high,
+Power,Wait-wake,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:pdoPower,Own PDOs refuse it and nothing wakes the system.,low,impossible: no wake support without ACPI
+Power,Wait-wake,nt31;nt35;nt351;nt40,narrower,src/host/hpnp.c:WhPdoDispatch,Own PDOs refuse it and nothing wakes the system.,low,impossible: these systems do not sleep
+Power,Idle detection,95rtm;95osr2;nt31;nt35;nt351;nt40,narrower,src/kernel/wdmpower.c:WkPoIdleTick,Performance time-out only; class time-outs never expire.,mid,small: defaults and a power-source policy
+IRQL,"Software IRQL levels, raise and lower",95rtm;95osr2,narrower,src/kernel/vxd_sched.c:WvKfRaiseIrql,"IRQL is one variable; any level above DISPATCH masks all interrupts, so higher priority devices are held off too.",mid,large: per-IRQ masking through VPICD
+IRQL,IRQL drop delivers pending DPCs,95rtm;95osr2,narrower,src/kernel/vxd_sched.c:WvKfLowerIrql,Lowering IRQL runs no DPC; DPCs wait for the next dispatch pass.,high,large: drain on lower
+IRQL,Spin locks on one processor,95rtm;95osr2,exact,src/kernel/vxd_sched.c:kfAcquireSpinLock,,high,
+IRQL,IRQL model,nt31;nt35;nt351;nt40,own,,System kernel routine; not read.,high,
+DPC,"Queueing, order, importance, double insert, remove",95rtm;95osr2,exact,src/kernel/vxd_sched.c:WvKeInsertQueueDpc,,high,
+DPC,Delivery time,95rtm;95osr2,narrower,src/kernel/vxd_sched.c:passBody,DPCs run only in a pass (VMM global event) and never preempt a running thread or native ring 0 code.,high,large: run DPCs at interrupt exit
+DPC,Flush queued DPCs,95rtm;95osr2,exact,src/kernel/vxd_sched.c:Wk600FlushQueuedDpcs,,mid,
+DPC,KeSetImportanceDpc,nt31;nt35,narrower,src/host/hexport.c:resolveImport,No-op: the DPC queue has no importance (docs/using/approximate-apis.md).,low,impossible: kernel queue has no importance
+DPC,Kernel DPC queue,nt31;nt35;nt351;nt40,own,,System kernel routine; not read.,high,
+Timers,"One-shot, periodic, cancel, absolute and relative due",95rtm;95osr2,narrower,src/kernel/vxd_sched.c:expireTimers,Absolute due times are converted once and do not follow clock changes.,mid,medium: keep absolute timers in system time
+Timers,Resolution and latency,95rtm;95osr2,narrower,src/kernel/vxd_plat.c:WkPlatArmTimer,"Due times are ms VMM time-outs that only request a pass: latency is the VTD period plus event and pass delay, while the reported increment is 10 ms.",high,medium: deliver at time-out; hold a finer VTD period
+Timers,Periodic timers and synchronization timers below NT 4.0,nt31;nt35;nt351,narrower,src/host/hkernel.c:keSetTimerEx,Emulated by a re-arming DPC; synchronization type only if the start check passes.,high,impossible: kernel has no periodic timers
+Timers,Timer resolution and latency,nt40,own,,System kernel routine; not read.,mid,
+Interrupts,"Connect, share, same-mode requirement, disconnect",95rtm;95osr2,exact,src/kernel/vxd_irq.c:Wk600ConnectInterrupt,,high,
+Interrupts,Level-triggered shared dispatch,95rtm;95osr2,exact,src/kernel/vxd_irq.c:dispatchLine,,high,
+Interrupts,Latched (edge) shared dispatch,95rtm;95osr2,narrower,src/kernel/vxd_irq.c:dispatchLine,"Each routine is called once per interrupt; NT repeats the chain until a pass with no claim, so an edge arriving during the walk can be lost.",mid,small: loop until none claims
+Interrupts,ISR IRQL and nesting,95rtm;95osr2,narrower,src/kernel/vxd_irq.c:dispatchLine,"All interrupts stay masked for the whole walk, and below the 6.00 level routines see the line highest IRQL, not their SynchronizeIrql.",low,small for IRQL value; large for nesting
+Interrupts,Synchronize with ISR and interrupt spin lock,95rtm;95osr2,exact,src/kernel/vxd_irq.c:keSynchronizeExecution,,high,
+Interrupts,Interrupt connection,nt31;nt35;nt351;nt40,notcompared,src/host/hio120.c:WhIo120Override,The host wraps IoConnectInterrupt and IoDisconnectInterrupt; the wrapper is not read.,high,
+Threads,Scheduling and preemption,95rtm;95osr2,narrower,src/kernel/vxd_sched.c:passBody,"Hosted threads are cooperative and serialized: one that loops without waiting stops all other threads, DPCs and timers; priority only orders the ready queue.",high,large: VMM preemptive threads
+Threads,"Waits from non-WINWDM contexts (gateway, CONFIGMG, appy time)",95rtm;95osr2,narrower,src/kernel/vxd_sched.c:waitOutsideThread,"The wait is a busy loop running passes, holding the processor without blocking the VMM thread.",high,large: block on a VMM semaphore
+Threads,Alertable waits and wait mode,95rtm;95osr2,narrower,src/kernel/vxd_sched.c:WvKeWaitForSingleObject,Ignored: no STATUS_USER_APC or STATUS_ALERTED is ever returned.,low,medium
+Threads,APCs (user and kernel),95rtm;95osr2,narrower,src/kernel/vxd_sched.c:keEnterCriticalRegion,"No APCs are delivered, apart from private timer completions in builds that enable them.",low,large
+Threads,"Mutex recursion, limit, ownership and abandonment",95rtm;95osr2,exact,src/kernel/vxd_sched.c:keReleaseMutex,,mid,
+Threads,"Wait on multiple objects (any, all, atomic consume, timeout)",95rtm;95osr2,exact,src/kernel/vxd_sched.c:trySatisfy,,high,
+Threads,Waiter order and priority boost,95rtm;95osr2,narrower,src/kernel/vxd_sched.c:signalObject,"Hosted waiters are FIFO with event boost, but native mutex waiters poll out of order and semaphore releases do not boost.",low,medium
+Threads,Work queue,95rtm;95osr2,narrower,src/kernel/vxd_sched.c:workThread,A single worker thread serves every queue type.,high,medium: more workers
+Threads,Kernel stack size,95rtm;95osr2,exact,src/kernel/vxd_sched.c:newThread,,low,
+Threads,"Scheduling and waits, general",nt31;nt35;nt351;nt40,own,,System kernel routine; not read.,high,
+Threads,Driver mutexes on NT 3.1,nt31,narrower,src/host/hmutex31.h:mutexWaitOne,APC exclusion starts after the wait; Wait=TRUE release may degrade on an unknown build (record 0200).,mid,impossible: kernel mutexes are level ordered
+Threads,Critical regions on unverified NT 3.x kernels,nt31,narrower,src/host/hio120.c:WhNt3RegionOverride,Enter and leave do nothing where the APC count is not found.,low,medium
+Exceptions,"__try/__except, raise, unwind",95rtm;95osr2,notcompared,src/kernel/wkseh_disp.c:WkSehRaiseRecord,Dispatcher and unwinder not read in this audit (record 0007 describes them).,mid,
+Exceptions,Hardware faults delivered to handlers,95rtm;95osr2,narrower,src/kernel/vxd_sehx.c (VMM exception handlers); docs/design/0007 section 4.0,Coprocessor faults 10h/13h not delivered; some divide and 05h/0Dh cases differ from NT; #GP on bad DS/ES is bug check 7Fh.,low,medium (record 0007 lists the work)
+Exceptions,Images without an installed handler range or on refused segment,95rtm;95osr2,narrower,src/kernel/vxd_seh.c:WkSehScan,"Where the SEH segment or handler range cannot be made, images with handlers are refused unless AllowExceptions is set.",low,impossible: VMM refusal of the service
+Exceptions,Bug check behaviour,95rtm;95osr2,narrower,src/kernel/vxd_obj.c:keBugCheckEx,"No stop screen, dump or restart; callbacks run and the machine spins with interrupts off.",mid,medium: VMM fatal error screen
+Exceptions,RtlRaiseException on NT 3.1 and 3.5,nt31;nt35,narrower,src/host/hwdm.c:rtlRaiseException,Host dispatch works only below DISPATCH_LEVEL (record 0007).,low,medium
+Exceptions,"SEH and bug checks, general",nt31;nt35;nt351;nt40,own,,System kernel routine; not read.,mid,
+DMA,IoGetDmaAdapter and description handling,95rtm;95osr2,exact,src/kernel/vxd_dma.c:WvIoGetDmaAdapter,,high,
+DMA,IoGetDmaAdapter and description handling,nt31;nt35;nt351;nt40,narrower,src/host/hdma.c:WhGetDmaAdapter,"The HAL is told every bus master reaches 32 bits, a narrower one included.",high,medium: see the narrow-master row
+DMA,Bus master with less than 32-bit reach (above 16 MB),95rtm;95osr2,exact,src/kernel/vxd_dma.c:mapTransfer,,mid,
+DMA,Bus master with less than 32-bit reach (above 16 MB),nt31;nt35;nt351;nt40,narrower,src/host/hdma.c:setDmaCapabilities,HAL is told Dma32BitAddresses for every master and SG lists are raw frames: nothing bounces above 16 MB.,mid,medium: keep the flag for narrow masters and bounce SG lists
+DMA,"AllocateAdapterChannel, FreeAdapterChannel, FreeMapRegisters",95rtm;95osr2,exact,src/kernel/vxd_dma.c:allocateChannel,,high,
+DMA,MapTransfer and FlushAdapterBuffers,95rtm;95osr2,exact,src/kernel/vxd_dma.c:mapTransfer,,high,
+DMA,"AllocateAdapterChannel, MapTransfer, Flush (system HAL)",nt31;nt35;nt351;nt40,notcompared,src/host/hdma.c:mapTransfer,"Through this project's DMA_OPERATIONS table, on an adapter made from the description the host altered; the calls into the HAL are not compared.",high,
+DMA,GetScatterGatherList and Put for a ScatterGather master,95rtm;95osr2,exact,src/kernel/vxd_dma.c:getScatterGatherList,,high,
+DMA,GetScatterGatherList and Put for a 32-bit ScatterGather master,nt31;nt35;nt351;nt40,narrower,src/host/hdma.c:getList,"The list is made from the MDL's frames and the routine called at once, with no map registers: no address limit is enforced (see the narrow-master row).",high,medium: map through IoMapTransfer
+DMA,Scatter/gather list for a master without ScatterGather,95rtm;95osr2,narrower,src/kernel/vxd_dma.c:walkChain,Returns one element per discontiguous run instead of one contiguous mapped buffer.,mid,medium: bounce into a contiguous region
+DMA,Scatter/gather list for a master without ScatterGather,nt31;nt35;nt351;nt40,narrower,src/host/hdma.c:walk,Returns one element per discontiguous run instead of using map registers.,mid,medium: go through IoMapTransfer
+DMA,CalculateScatterGatherList,95rtm;95osr2,exact,src/kernel/vxd_dma.c:calculateScatterGatherList,,low,
+DMA,CalculateScatterGatherList map register count,nt31;nt35;nt351;nt40,narrower,src/host/hdma.c:calculateList,"With an MDL the register count is the merged element count, not the page count.",low,small: count pages
+DMA,BuildMdlFromScatterGatherList (XP and later),95rtm;95osr2,narrower,src/kernel/vxd_dma.c:buildMdlFromScatterGatherList,STATUS_NOT_SUPPORTED.,low,medium: build an MDL from the list
+DMA,BuildMdlFromScatterGatherList (XP and later),nt31;nt35;nt351;nt40,narrower,src/host/hdma.c:buildMdl,STATUS_NOT_SUPPORTED.,low,medium: build an MDL from the list
+DMA,Common buffer allocate and free,95rtm;95osr2,exact,src/kernel/vxd_dma.c:allocateCommonBuffer,,high,
+DMA,Common buffer allocate and free (32-bit master),nt31;nt35;nt351;nt40,exact,src/host/hdma.c:allocateCommon,,high,
+DMA,16 MB limit and bounce buffers for 24-bit adapters,95rtm;95osr2,exact,src/kernel/vxd_dma.c:bounce,,mid,
+DMA,Slave DMA through 8237/VDMAD,95rtm;95osr2,narrower,src/kernel/vxd_vdmad.c:WkSlaveDmaOpen,ISA-width channels only (no EISA 32-bit or type F timing); VDMAD paths still lack a 95 guest reading.,mid,medium: guest reading; EISA modes
+DMA,Auto-initialize slave DMA needing a bounce,95rtm;95osr2,narrower,src/kernel/vxd_dma.c:mapTransfer,MapTransfer is refused when an auto-initialize buffer would need bouncing.,low,medium: cyclic copy through the region
+DMA,Slave DMA,nt31;nt35;nt351;nt40,notcompared,src/host/hdma.c:allocateChannel,"Through this project's DMA_OPERATIONS table, on an adapter made from the description the host altered; the calls into the HAL are not compared.",mid,
+DMA,ReadDmaCounter,95rtm;95osr2,exact,src/kernel/vxd_dma.c:readDmaCounter,,mid,
+DMA,ReadDmaCounter,nt31;nt35;nt351;nt40,notcompared,src/host/hdma.c:readCounter,"Through this project's DMA_OPERATIONS table, on an adapter made from the description the host altered; the calls into the HAL are not compared.",mid,
+DMA,GetDmaAlignment,95rtm;95osr2,exact,src/kernel/vxd_dma.c:getDmaAlignment,,low,
+DMA,GetDmaAlignment,nt31;nt35;nt351;nt40,exact,src/host/hdma.c:dmaAlignment,,low,
+DMA,HalGetAdapter family and IoMapTransfer,95rtm;95osr2,narrower,src/kernel/vxd_dma.c:ioMapTransfer,A NULL or foreign adapter object maps nothing; NT allows NULL for a scatter/gather bus master.,low,small: identity map for NULL
+DMA,HalGetAdapter family and IoMapTransfer,nt31;nt35;nt351;nt40,own,src/host/hdma.c:WhDmaGetLegacyAdapter,System HAL routines.,low,
+Resources,Raw and translated resource lists,95rtm;95osr2,narrower,src/kernel/vxd_pnpid.c:WkPnpBuildResources,"InterfaceType is always PCIBus, also for ISA and other devices.",mid,small: report the devnode bus type
+Resources,Raw and translated resource lists of hosted PCI PDOs,nt31;nt35;nt351;nt40,narrower,src/host/hpnp.c:raw list build,Memory descriptors never carry the prefetchable flag.,low,small: copy the BAR bit
+Resources,Port and memory address translation,95rtm;95osr2,exact,src/kernel/vxd_irq.c:halTranslateBusAddress,,mid,
+Resources,Port and memory address translation,nt31;nt35;nt351;nt40,own,src/host/hpnp.c:translate via HalTranslateBusAddress,System HAL.,mid,
+Resources,"Interrupt vector, IRQL and affinity translation",95rtm;95osr2,exact,src/kernel/vxd_irq.c:halGetInterruptVector,,high,
+Resources,"Interrupt vector, IRQL and affinity translation",nt31;nt35;nt351;nt40,notcompared,src/host/hpnp.c:HalGetInterruptVector,"System HAL, with an ISA fallback behind bridges.",high,
+Resources,HalGetBusData and HalSetBusData,95rtm;95osr2,narrower,src/kernel/vxd_pci.c:wkHalGetBusDataByOffset,PCI configuration and CMOS only; bridge headers are mostly write-protected.,low,small to medium per bus type
+Resources,HalGetBusData and HalSetBusData,nt31;nt35;nt351;nt40,notcompared,src/host/hexport.c:halBusData,Host wrapper not read.,low,
+Resources,BUS_INTERFACE_STANDARD from the PDO,95rtm;95osr2,notcompared,src/kernel/vxd_pnp.c:IRP_MN_QUERY_INTERFACE,Member routines not read.,mid,
+Resources,Message-signalled interrupts (WDM 6.00),95rtm;95osr2,narrower,src/kernel/wdm600.c:ioConnectInterruptEx,No MSI: message connection falls back to the line or returns STATUS_NOT_SUPPORTED.,low,impossible: PIC and CONFIGMG give lines only
+Resources,Message-signalled interrupts (WDM 6.00),nt31;nt35;nt351;nt40,notcompared,src/host/hmsihlpr.c,msi4nt helper path not read.,low,
+Registry,Device and driver keys (IoOpenDeviceRegistryKey),95rtm;95osr2,exact,src/kernel/vxd_pnp.c:ioOpenDeviceRegistryKey,,high,
+Registry,Device and driver keys (IoOpenDeviceRegistryKey),nt31;nt35;nt351;nt40,narrower,src/host/hpnp.c:deviceKeyOf,Keys live under the host service key; CURRENT_HWPROFILE is ignored.,high,small for the profile flag
+Registry,AddReg value types,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:imageLevelOf,"Windows 95 INF AddReg has no DWORD type, so such values arrive as 4-byte REG_BINARY (record 0111 W10).",mid,impossible: written by Windows 95 setup
+Registry,Services key and DriverEntry RegistryPath,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:loadImage,"RegistryPath is the class software key (Windows 98 form, no Registry prefix), not a Services key.",high,impossible: no WDM service keys on 9x
+Registry,Services key and DriverEntry RegistryPath,nt31;nt35;nt351;nt40,narrower,src/host/hmain.c:hostDriver,"RegistryPath is the host service key plus Drivers and the name, not Services and the name.",mid,medium: per-driver service keys
+Registry,Volatile keys,95rtm;95osr2,narrower,src/kernel/vxd_reg.c:addOverlay,In-memory overlay seen only through WINWDM calls.,low,impossible: no volatile VMM keys
+Registry,Volatile keys directly under Services,nt35;nt351,narrower,src/host/hreg.c:registryCreate,Made stable and cleaned later (record 0092).,low,impossible: loader stops otherwise
+Registry,Volatile keys,nt31;nt40,notcompared,src/host/hreg.c:hostZwCreateKey,"Through the host's ZwCreateKey, which forwards the option unchanged and clears OBJ_KERNEL_HANDLE on a copy of the attributes; what the kernel then does is not compared.",low,
+Registry,Unicode value names and strings,95rtm;95osr2,narrower,src/kernel/vxd_reg.c:dataToAnsi,Stored through the ANSI code page.,mid,impossible: ANSI VMM registry
+Files,ZwCreateFile name forms,95rtm;95osr2,narrower,src/kernel/vxd_file.c:systemPath,"Only drive-letter and SystemRoot ASCII paths of at most 259 bytes, or hosted device names.",mid,medium: more prefixes
+Files,"File calls from any thread, APC completion",95rtm;95osr2,narrower,src/kernel/vxd_file.c:mayWait,Refused outside a WINWDM thread at PASSIVE_LEVEL; APC completion refused.,mid,large: caller contexts
+Files,"Directories, EAs, allocation size",95rtm;95osr2,narrower,src/kernel/vxd_file.c:openSystemFile,Not supported.,low,large
+Files,ZwSetInformationFile where the kernel lacks it,nt31;nt35,narrower,src/host/hfile.c:setInformation,No file-object lock and rename refused (approximate-apis.md).,low,medium
+Files,ZwCreateFile and friends (system),nt31;nt35;nt351;nt40,own,none,System routines; effect of OBJ_KERNEL_HANDLE on these kernels is not read (record 0045).,mid,
+Images,Relocation and imports at load,95rtm;95osr2,exact,src/kernel/vxd_loader.c:mapImage,,high,
+Images,INIT discarded and PAGE pageable,95rtm;95osr2,narrower,src/kernel/vxd_loader.c:mapImage,The whole image is resident: INIT is kept and PAGE is never paged out; the paging calls change nothing.,low,medium: none is needed by a driver that works
+Images,Relocation and imports at load,nt31;nt35;nt351;nt40,exact,src/host/hload.c:loadImage,,high,
+Images,INIT discarded and PAGE pageable,nt31;nt35;nt351;nt40,narrower,src/host/hload.c:loadImage,The whole image is resident: INIT is kept and PAGE is never paged out; the paging calls change nothing.,low,medium: none is needed by a driver that works
+Images,Resource section in the loaded image,95rtm;95osr2,exact,src/kernel/vxd_loader.c:mapImage,,low,
+Images,PE load configuration,95rtm;95osr2,notcompared,src/kernel/vxd_loader.c:mapImage,The section's bytes are copied; whether the loader processes the load configuration is not read.,low,
+Images,Resource section in the loaded image,nt31;nt35;nt351;nt40,exact,src/host/hload.c:loadImage,,low,
+Images,PE load configuration,nt31;nt35;nt351;nt40,notcompared,src/host/hload.c:loadImage,The section's bytes are copied; whether the loader processes the load configuration is not read.,low,
+Images,Image size limit,95rtm;95osr2,narrower,src/kernel/vxd_loader.c:WK_LOADER_MAX_IMAGE_BYTES,Images above 12 MB are refused.,low,small: raise the cap
+Images,Image size limit,nt31;nt35;nt351;nt40,narrower,src/host/hload.c:WH_MAX_IMAGE_SIZE,Images above 32 MB are refused.,low,small: raise the cap
+Images,Imports from modules other than ntoskrnl and hal,95rtm;95osr2,narrower,src/kernel/vxd_modlib.h:WkLibExport,Forwarded exports of a library are not followed.,low,small to medium: follow forwarders
+Images,Imports from modules other than ntoskrnl and hal,nt31;nt35;nt351;nt40,notcompared,src/host/hload.c:link,Forwarder and dependency paths not fully read.,mid,
+Images,WMI registration (IoWMIRegistrationControl),95rtm;95osr2,narrower,src/kernel/vxd_hio.c:ioWMIRegistrationControl,Returns success but no registration or WMI IRPs follow.,low,large: a WMI provider path
+Images,WMI registration (IoWMIRegistrationControl),nt31;nt35;nt351;nt40,narrower,src/host/hkernel.c:ioWmiRegistrationControl,Returns success but no registration or WMI IRPs follow.,low,large: a WMI provider path
+Images,DriverUnload and image release,95rtm;95osr2,narrower,src/kernel/vxd_pnp.c:loadImage,"Hosted PnP images are never unloaded and DriverUnload is not called (record 0004, line 224).",mid,large: unload after final removal
+Images,DriverUnload and image release,nt31;nt35;nt351;nt40,narrower,src/host/hbus.c:unload policy,A driver that unregisters PnP notification only in DriverUnload is never unloaded (approximate-apis.md).,low,medium
+IRP,Completion by the kernel,nt31;nt35;nt351,notcompared,src/host/hirp.c:WhNt3CompleteRequest,The host's wrapper keeps its own IRP records before the kernel completes; not read against Windows 2000.,high,
+IRP,Completion by the kernel,nt40,own,system,Windows' own.,high,

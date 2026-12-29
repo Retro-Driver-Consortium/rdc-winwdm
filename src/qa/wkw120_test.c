@@ -6317,7 +6317,9 @@ static void initializePeProfile(unsigned profile, unsigned option, int qualified
     WkW120Set9xCsd(noCsd);
     WkW120Set9xFacts(family98 ? minor[profile] : 0,
                     family98 ? build[profile] + !qualified : 0, 0);
-    if (family98 && profile)
+    /* The VxD gives the first edition the later family too (record 0109,
+     * section 12); the refusals then go by the edition. */
+    if (family98)
         WkW120SetSeLater();
     if (family98 && qualified && pages) {
         WkW120QualifyPageQuery(query);
@@ -6816,7 +6818,24 @@ static void peRefusalProfiles(void)
                 if (profile == 0 || option)
                     peRemoveLocks();
                 /* The target-change worker is refused with the option off (record 0109). */
-                CHECK(refused == (option ? 11u : profile ? 64u : 62u));
+                CHECK(refused == (option ? 11u : profile ? 63u : 61u));
+                {
+                    /* Without the option the installed version of each edition,
+                     * with it the version the level reports. */
+                    static const ULONG installed[3][3] = {
+                        { 4, 10, 1998 }, { 4, 10, 2222 }, { 4, 90, 3000 }
+                    };
+                    static const ULONG level120[3] = { 5, 1, 2600 };
+                    const ULONG *want = option ? level120 : installed[profile];
+                    typedef BOOLEAN (NTAPI *VERSION)(PULONG, PULONG, PULONG, PUNICODE_STRING);
+                    ULONG major = 0, minor = 0, build = 0;
+                    /* The VxD gives the level it registered before a driver asks. */
+                    if (option)
+                        WkW120SetRegisteredLevel(NULL, 0, 0x120);
+                    (void)((VERSION)WkW120HostThunks[indexOf("PsGetVersion")])(&major, &minor, &build,
+                                                                              NULL);
+                    CHECK(major == want[0] && minor == want[1] && build == want[2]);
+                }
                 printf("%s option %u: %u PE refusal calls checked\n", names[profile], option, refused);
                 _exit(failures != 0);
             }

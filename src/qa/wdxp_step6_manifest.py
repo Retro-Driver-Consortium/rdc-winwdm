@@ -48,7 +48,7 @@ def check_importance_fallback(path):
 
 
 def capabilities(audit):
-    native = native_cover(PAIRS)
+    native = native_cover(PAIRS, first_edition_later=False)
     detectors = wkw120list.names()
     for pair in SUPPLEMENT:
         detector, = [d for d in detectors if (d["module"], d["name"]) == pair]

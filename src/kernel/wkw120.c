@@ -82,8 +82,8 @@ static void WkW120KmdfConnect(WKW120_KMDF_BRIDGE *bridge);
 #include "wdxp9xversion.h"
 #include "wdxp9xframe.h"
 
-/* First Edition keeps its original private-arena ceiling. The VxD selects
- * the shared application's ceiling on SE and Me before registering it. */
+/* The private-arena ceiling until the VxD selects the shared application's,
+ * on the three released 98-family builds, before it registers the name. */
 PVOID WkW120HighestUserAddress = (PVOID)0x7fffffffUL;
 PVOID const WkW120SystemRangeStart = (PVOID)WK_9X_SYSTEM_START;
 ULONG const WkW120UserProbeAddress = WK_9X_USER_PROBE;
@@ -106,6 +106,13 @@ VOID NTAPI WkW120Set9xFacts(ULONG minor, ULONG build, ULONG debugger)
     W120VersionBuild = build;
     /* The VxD samples Test_Debug_Installed before publishing the cell. */
     WkW120DebuggerEnabled = (BOOLEAN)(debugger != 0);
+}
+
+/* The first edition, 4.10.1998, which lacks the native remove-lock names
+ * that tell the later editions apart (record 0109, section 12). */
+ULONG NTAPI zWkW120IsFirstEdition(VOID)
+{
+    return W120VersionMinor == 10 && W120VersionBuild == 1998;
 }
 
 VOID NTAPI WkW120SetSeLater(VOID)
@@ -3970,7 +3977,7 @@ NTSTATUS NTAPI WkW120Initialize(void)
         BOOLEAN family98 = (BOOLEAN)(systemLookup == NULL);
 #if !defined(WKW120_TEST_HOOKS) || defined(WKW120_ELF_TEST)
         /* Direct PE imports bypass the VxD's publication policy. */
-        ULONG refusalMask = 4 | (options ? 0 : W120SeLater ? 2 : 1);
+        ULONG refusalMask = 4 | (options ? 0 : W120SeLater && !zWkW120IsFirstEdition() ? 2 : 1);
         if (family98 && WkW120PeRefusalCount != WkW120Count) {
             WkW120InitStatus = status;
             (void)WK_XCHG(&WkW120State, WK_W120_DONE);

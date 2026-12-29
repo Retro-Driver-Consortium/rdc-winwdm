@@ -104,7 +104,7 @@ NTOSKRNL.EXE,RtlFindLeastSignificantBit,portable,-,kernel/bitmap.c,exact,exact,e
 NTOSKRNL.EXE,RtlFindLongestRunClear,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
 NTOSKRNL.EXE,RtlFindSetBits,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
 NTOSKRNL.EXE,RtlFindSetBitsAndClear,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
-NTOSKRNL.EXE,RtlGetCallersAddress,portable,-,kernel/wkw120.c,none,partial,partial,-,bounded x86 walk on the current stack page,-
+NTOSKRNL.EXE,RtlGetCallersAddress,portable,-,kernel/wkw120.c,partial,partial,partial,-,bounded x86 walk on the current stack page,-
 NTOSKRNL.EXE,RtlHashUnicodeString,portable,-,kernel/wdmrtl.c,partial,partial,partial,exact,"98/Me: Latin-1 fold in kernel/wdmrtl.c; 2000: native RtlUpcaseUnicodeChar in kernel/wkw120.c",-
 NTOSKRNL.EXE,RtlInt64ToUnicodeString,portable,-,kernel/wdmrtl.c,exact,-,-,exact,"the conversion, the supplement's own",-
 NTOSKRNL.EXE,RtlLengthSecurityDescriptor,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,over the kit's SECURITY_DESCRIPTOR,-
@@ -154,15 +154,15 @@ NTOSKRNL.EXE,RtlCreateRegistryKey,system-object,-,-,none,none,none,-,absolute ma
 NTOSKRNL.EXE,SeValidSecurityDescriptor,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,bounded self-relative descriptor with a required owner,-
 ntoskrnl.exe,KeBugCheck,portable,-,kernel/wkw120.c,exact,exact,exact,-,native terminal path through KeBugCheckEx,-
 ntoskrnl.exe,ZwOpenFile,portable,-,kernel/wkw120.c,exact,exact,exact,-,native file open via ZwCreateFile with FILE_OPEN,-
-NTOSKRNL.EXE,IoAllocateController,portable,-,kernel/controller.c,none,exact,exact,-,supplement-owned controller queue,-
-NTOSKRNL.EXE,IoCreateController,portable,-,kernel/controller.c,none,exact,exact,-,supplement-owned controller queue,-
-NTOSKRNL.EXE,IoDeleteController,portable,-,kernel/controller.c,none,exact,exact,-,supplement-owned controller queue,-
-NTOSKRNL.EXE,IoFreeController,portable,-,kernel/controller.c,none,exact,exact,-,supplement-owned controller queue,-
-HAL.DLL,HalMakeBeep,portable,-,kernel/halbeep.c,none,exact,exact,-,PC timer channel two and speaker gate,-
-NTOSKRNL.EXE,MmIsAddressValid,portable,-,kernel/wkw120mem.c,none,exact,exact,-,VMM present-page walk,-
-NTOSKRNL.EXE,MmMapVideoDisplay,portable,-,kernel/wkw120mem.c,none,exact,exact,-,native I/O space mapping with XP cache selectors,-
-NTOSKRNL.EXE,MmUnmapVideoDisplay,portable,-,kernel/wkw120mem.c,none,exact,exact,-,native I/O space unmap,-
-NTOSKRNL.EXE,PsGetVersion,system-object,-,kernel/wkw120.c,none,exact,exact,-,system version with free build and empty CSD,-
+NTOSKRNL.EXE,IoAllocateController,portable,-,kernel/controller.c,exact,exact,exact,-,supplement-owned controller queue,-
+NTOSKRNL.EXE,IoCreateController,portable,-,kernel/controller.c,exact,exact,exact,-,supplement-owned controller queue,-
+NTOSKRNL.EXE,IoDeleteController,portable,-,kernel/controller.c,exact,exact,exact,-,supplement-owned controller queue,-
+NTOSKRNL.EXE,IoFreeController,portable,-,kernel/controller.c,exact,exact,exact,-,supplement-owned controller queue,-
+HAL.DLL,HalMakeBeep,portable,-,kernel/halbeep.c,exact,exact,exact,-,PC timer channel two and speaker gate,-
+NTOSKRNL.EXE,MmIsAddressValid,portable,-,kernel/wkw120mem.c,exact,exact,exact,-,VMM present-page walk,-
+NTOSKRNL.EXE,MmMapVideoDisplay,portable,-,kernel/wkw120mem.c,exact,exact,exact,-,native I/O space mapping with XP cache selectors,-
+NTOSKRNL.EXE,MmUnmapVideoDisplay,portable,-,kernel/wkw120mem.c,exact,exact,exact,-,native I/O space unmap,-
+NTOSKRNL.EXE,PsGetVersion,system-object,-,kernel/wkw120.c,exact,exact,exact,-,system version with free build and empty CSD,-
 NTOSKRNL.EXE,DbgPrintEx,system-object,DbgPrint RtlUnicodeToMultiByteN,kernel/wkw120.c,exact,exact,exact,none,XP debug filter and VMM debugger sink,-
 NTOSKRNL.EXE,vDbgPrintEx,system-object,DbgPrint RtlUnicodeToMultiByteN,kernel/wkw120.c,exact,exact,exact,none,XP debug filter and VMM debugger sink,-
 NTOSKRNL.EXE,vDbgPrintExWithPrefix,system-object,RtlUnicodeToMultiByteN,kernel/wkw120.c,exact,exact,exact,none,XP debug print filter,-

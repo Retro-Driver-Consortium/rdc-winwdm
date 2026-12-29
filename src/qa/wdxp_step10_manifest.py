@@ -120,7 +120,7 @@ def check_paths():
 
 def capability(original, nt_exports):
     check_paths()
-    native = native_cover(PAIRS)
+    native = native_cover(PAIRS, first_edition_later=False)
     if nt_exports:
         for index, system in enumerate(host_resolve.SYSTEMS, 2):
             paths = [nt_exports / system / f for f in ("ntoskrnl.exe", "hal.dll")]

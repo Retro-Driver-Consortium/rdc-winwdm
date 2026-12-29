@@ -1,0 +1,19 @@
+# 0214 - A hosted thread that sends requests without ever waiting (Windows 95)
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"), an independent review of the record with its code agreeing.
+
+## 1. The fault
+
+With FTDI's own USB serial driver on Windows 95 the machine stood when the adapter was unplugged, with the released 1.8 and with the sound inventory of record 0049 corrected. The driver (`ftserial.sys`) reads from a thread of its own in a loop: send a read, wait only if the answer is `STATUS_PENDING`, and after a failure reset the pipe and read again, until its removal sets a flag. Once the adapter is gone the USB driver answers each of these requests at once with a failure. The loop then never waits. A hosted thread runs until it waits ([the WDM surface](../testing/wdm-full-surface.md), section 3, number 5), so no other hosted thread, DPC or timer ran again: the removal that would set the flag was never sent. Windows takes the processor from such a thread.
+
+## 2. What changes
+
+Where a hosted driver calls `IofCallDriver` or `IoCallDriver` from a thread that it made with `PsCreateSystemThread`, and 50 ms have passed on the system's clock since it came to run without waiting, the thread rests with a timer of one millisecond when the call is done, as if it had then called `KeDelayExecutionThread`. The rest comes after the call because the caller may hold no reference to the device below; after it neither the device nor the request is used here. The other threads, the DPCs and the timers run meanwhile. When the rest is over and the thread would be the next by its priority, every other ready thread that was made before the rest and has not run since it began goes first, once each, the one that ran longest ago before the others. That holds for a thread that became ready only during the rest too: the one that carries the removal can be woken just then. So the removal is reached also when two threads of a driver spin, or when the clock moves on at once and ends the rest; and a thread that yields again and again gets no second turn by one rest. Otherwise priorities decide as on Windows: with a thread that is always ready at a priority above theirs, the others wait there too. A pass of the scheduler that its limit of 64 slices ends asks for another, as the timer of the last slice is not asked for yet. It rests only at `PASSIVE_LEVEL`, in no critical or guarded region, with no mutex held, outside an open floating-point pair and not between a `KeSetEvent` with `Wait` and its wait. `WINWDM.386`'s own threads, which carry the requests of PnP and of shutdown, and its own calls do not rest.
+
+**What could change for a driver.** A thread at `PASSIVE_LEVEL` can lose the processor at any instruction on Windows, so no driver may rely on keeping it. A thread that computes for more than 50 ms between two requests goes on when the timer of one millisecond has run out, at most a timer tick later, and the threads that then come first have waited or ended: hosted threads are not interrupted. A loop that calls neither of the two routines still stalls the others.
+
+## 3. Tests
+
+`src/qa/vmm_hio_test.c`: a thread that sends requests answered at once is ended by another thread of lower priority, which it never reached before, also when the clock moves on at each look, and when two threads spin; a thread that the spinning one made just before its rest has its turn in that rest, and one made during a rest not before the next; in a critical or a guarded region, and in a thread of this image, it keeps running, as before. The guest reading is in [the makers' serial drivers](../testing/makers-serial-drivers.md).

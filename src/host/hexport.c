@@ -1,5 +1,6 @@
 /* Import resolution for host-mapped images. */
 #include "host.h"
+#include "../kernel/wdmwmilib.h"
 #include "hcov2c.h"
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmext.h"
@@ -429,7 +430,9 @@ static PVOID resolveImport(const char *module, const char *name, BOOLEAN runtime
     {
         /* An aliased module answers by its stand-in too (WhFindDependency). */
         WH_MODULE *m = WhFindDependency(module);
-        return m ? WhModuleExportForLink(m, name, 0, FALSE, usbdTable) : NULL;
+        if (m) return WhModuleExportForLink(m, name, 0, FALSE, usbdTable);
+        /* No WMILIB.SYS file was found (record 0213). */
+        return WhStrICmp(module, "wmilib.sys") ? NULL : WkWmiLookup(name);
     }
 }
 

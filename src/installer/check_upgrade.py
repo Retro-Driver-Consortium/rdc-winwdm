@@ -20,7 +20,7 @@ from route0150 import SETUP_LEVELS
 SRC = HERE.parent
 BUILD = SRC / "build"
 # The kits every Setup upgrades in place (design record 0177, section 3).
-RELEASES = ("1.5", "1.6", "1.7")
+RELEASES = ("1.5", "1.6", "1.7", "1.8")
 WIZARD = ("SETUP.EXE", "UNINST.EXE", "INFO.EXE", "HOSTCTL.EXE",
           "INFCONV.EXE", "INFCONVC.EXE", "RDCCNG.SYS",
           "W100.SYS", "W105.SYS", "W110.SYS", "W120.SYS")
@@ -44,8 +44,9 @@ DRIVERS = {
 SUPPLEMENT = re.compile(r"WK(?:D\w+|W120|W1209)\.(?:SYS|VXD)")
 # Files earlier kits did not have, which a section of Setup places by itself:
 # the own KMDF pair on Windows 95 (record 0123), and on 95 and the 98 family
-# the helper that removes an earlier KMDF.
-ADDED = {"95": {"WDFLDR.SYS", "WDF01000.SYS", "WKWDFX.EXE"}, "98-me": {"WKWDFX.EXE"}}
+# the helper that removes an earlier KMDF. The 98 family also lays RDCCNG.SYS
+# beside the supplement's set.
+ADDED = {"95": {"WDFLDR.SYS", "WDF01000.SYS", "WKWDFX.EXE"}, "98-me": {"RDCCNG.SYS", "WKWDFX.EXE"}}
 
 
 def replaced(folder, name):
@@ -110,7 +111,7 @@ def system_copy_problems(install, upgrade):
         known[where] = {row for row in rows if row[0] in ("WDMHOST", "STREAM")}
         problems += unreadable
     released = set()
-    for version in sorted({*RELEASES, "1.7"}):
+    for version in RELEASES:
         for name in ("WDMHOST", "STREAM"):
             data = (release_folder(version) / "nt3-4" / "host" / (name + ".SYS")).read_bytes()
             row = (name, f"{len(data)}:{hashlib.sha256(data).hexdigest().upper()}")
@@ -192,7 +193,7 @@ def payload_name(name):
 # The files each public kit extracts under two names.  payload_name() folds
 # each pair into one entry, so both names are asked for before that.  The _1
 # names are the extractor's: the Setup lists two entries under one name there.
-PAIRED_NAMES = {"1.7": {
+PAIRED_NAMES = dict.fromkeys(("1.7", "1.8"), {
     "95": (("WKWDFX.EXE", "RETIRE9X.EXE"), ("W100.386", "W100_1.386"), ("W105.386", "W105_1.386"),
            ("W110.386", "W110_1.386"), ("W120.386", "W120_1.386")),
     "98-me": (("WKWDFX.EXE", "RETIRE9X.EXE"), ("WKW120.VXD", "WKW120S.VXD")),
@@ -201,7 +202,7 @@ PAIRED_NAMES = {"1.7": {
                   ("WDMHOST.SYS", "HOSTCMP.TMP")),
     "nt-x86": (("WKW120.SYS", "WKW120.TMP"), ("WKW120A.SYS", "WKW120A.TMP"),
                ("WKW120L.SYS", "WKW120L.TMP"), ("WKW120U.SYS", "WKW120U.TMP")),
-}}
+})
 
 
 def paired_name_problems(version, level, names):
@@ -372,11 +373,13 @@ def selftest():
     assert len(system_file_problems(wizard.replace('"573440:E3', '"573440:E4'))) == 2  # 1.5 and 1.6
     assert system_file_problems(wizard.replace('"630784:99', '"630784:98')) == [
         "gui/install.c does not know the WDMHOST.SYS of 1.7"]
+    assert system_file_problems(wizard.replace('"630784:31', '"630784:32')) == [
+        "gui/install.c does not know the WDMHOST.SYS of 1.8"]
     upgrade = (HERE / "setup_upgrade.nsh").read_text(encoding="ascii")
     # A changed identity is both missing and unknown.
     assert len(system_copy_problems(wizard.replace('"630784:99', '"630784:98'), upgrade)) == 2
     assert len(system_copy_problems(wizard, upgrade.replace('"630784:99', '"630784:98'))) == 2
-    assert len(system_copy_problems(wizard, upgrade.replace('"53248:9C', '"53248:9D'))) == 4
+    assert len(system_copy_problems(wizard, upgrade.replace('"53248:9C', '"53248:9D'))) == len(RELEASES) + 1
     invented = "7:" + "A" * 64
     assert system_copy_problems(wizard, upgrade + '!define\tRELEASED_WDMHOST_99\t"%s"\n' % invented) == [
         "installer/setup_upgrade.nsh knows a WDMHOST.SYS that no release has: " + invented]
@@ -388,8 +391,8 @@ def selftest():
         assert system_copy_problems(*sources) == [f"{where}: unreadable released identity: {text.strip()}"]
     spaced = wizard.replace("#define WK_RELEASED_", "# define\tWK_RELEASED_")
     assert system_file_problems(spaced) == system_copy_problems(spaced, upgrade) == []
-    assert recognised(nsis.replace('"1.6${suffix}"', '"1.4${suffix}"'), wizard)[0] == ("1.5", "1.4", "1.7")
-    assert recognised(nsis, wizard.replace(',"1.6\\r\\n" KIT_TITLE', ''))[1] == ("1.5", "1.7")
+    assert recognised(nsis.replace('"1.6${suffix}"', '"1.4${suffix}"'), wizard)[0] == ("1.5", "1.4", "1.7", "1.8")
+    assert recognised(nsis, wizard.replace(',"1.6\\r\\n" KIT_TITLE', ''))[1] == ("1.5", "1.7", "1.8")
     print("PASS: upgrade payload changes, additions, missing files and deletions")
 
 

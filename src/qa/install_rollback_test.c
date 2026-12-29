@@ -102,6 +102,7 @@ BOOL WkRefreshWave(const char *hostctl)
 #define WK_RELEASED_RDCCNG "3:68B076BE5BA974795F927BF1AA53B0DC2991B90D8D535A9DBAF33BAD74A2D3A3"
 #define WK_RELEASED_WDMHOST "8:E697A66E7B046610C14543C2A9DCDE5347D4AAB8F197CAD25F8C1D76838855D4"
 #define WK_RELEASED_WDMHOST_17 "11:403758524945FADA314371E187D56667B6BE11421A931637F9012B6357659B79"
+#define WK_RELEASED_WDMHOST_18 "11:1F20FAF724C9C95BD5A16FE43AA8071FA6DBB63F67F6B8D5B8C4B34F9246EC0D"
 #define WK_RELEASED_STREAM "10:3CCE5A79D6C4F26075EBD9213884F806D67CD051FEB0F917D8AAFA85EE8A67C5"
 #define WK_NOTICE_CAP 80 /* gui/kit.h */
 #define WK_RELEASED_SIZE 6UL /* a small image with its two level bytes */
@@ -3041,6 +3042,9 @@ static void upgradeSystemDrivers(void)
     seedUpgrade();
     seedBytes(files[0].path,"host of 1.7",11);
     check(runUpgrade() && hasBytes(files[0].path,"source file",11),"replace the host of 1.7");
+    seedUpgrade();
+    seedBytes(files[0].path,"host of 1.8",11);
+    check(runUpgrade() && hasBytes(files[0].path,"source file",11),"replace the host of 1.8");
     /* A move that was cut lost the name: the staged copy, or for the host the
      * service that names it, says whose it is. */
     for (i=0;i<2;++i) {

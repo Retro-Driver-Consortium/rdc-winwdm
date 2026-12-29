@@ -1,0 +1,74 @@
+Module,Name,Level,95 RTM,95 OSR2,NT 3.1,NT 3.5,NT 3.51,NT 4.0,Images,Products,Imported by
+NTOSKRNL.EXE,IofCallDriver,1.0,,,notcompared,notcompared,notcompared,,30,8,05ea22e9 0eb3903a 12b09e67 1b84f909 1c5656dc 26af8c3a 2b3114d3 2da40f20 2f8e8f74 31778ef7 34fb8339 448cde53 59b84db1 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 81455ad6 9616ec30 9b1dc970 aaab4ed7 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d042a487 d1595cdb e193e362
+NTOSKRNL.EXE,IofCompleteRequest,1.0,narrower,narrower,notcompared,notcompared,notcompared,,30,8,05ea22e9 0eb3903a 12b09e67 1b84f909 1c5656dc 26af8c3a 2b3114d3 2da40f20 2f8e8f74 31778ef7 34fb8339 448cde53 59b84db1 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 81455ad6 9616ec30 9b1dc970 aaab4ed7 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d042a487 d1595cdb e193e362
+NTOSKRNL.EXE,KeWaitForSingleObject,1.0,narrower,narrower,narrower,,,,30,8,05ea22e9 0eb3903a 12b09e67 1b84f909 1c5656dc 26af8c3a 2b3114d3 2da40f20 2f8e8f74 31778ef7 34fb8339 448cde53 59b84db1 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 81455ad6 9616ec30 9b1dc970 aaab4ed7 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d042a487 d1595cdb e193e362
+NTOSKRNL.EXE,PoStartNextPowerIrp,1.0,narrower,narrower,,,,,27,8,05ea22e9 0eb3903a 1b84f909 1c5656dc 26af8c3a 2b3114d3 2da40f20 2f8e8f74 31778ef7 34fb8339 448cde53 59b84db1 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 81455ad6 9616ec30 9b1dc970 aaab4ed7 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d042a487
+NTOSKRNL.EXE,ZwClose,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,27,8,05ea22e9 0eb3903a 1b84f909 1c5656dc 26af8c3a 2b3114d3 2da40f20 2f8e8f74 31778ef7 34fb8339 448cde53 59b84db1 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 81455ad6 9616ec30 9b1dc970 aaab4ed7 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d042a487
+NTOSKRNL.EXE,IoBuildDeviceIoControlRequest,1.0,narrower,narrower,,,,,24,8,05ea22e9 0eb3903a 26af8c3a 2b3114d3 2da40f20 2f8e8f74 31778ef7 34fb8339 448cde53 59b84db1 5cacbfe2 603e513a 648d93bc 65bfacb4 8070a798 81455ad6 9616ec30 aaab4ed7 b1f5ddc3 b7c04256 c40c1f34 d042a487 d1595cdb e193e362
+NTOSKRNL.EXE,ZwQueryValueKey,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,24,8,0eb3903a 1b84f909 1c5656dc 26af8c3a 2b3114d3 2da40f20 2f8e8f74 31778ef7 34fb8339 448cde53 59b84db1 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 81455ad6 9616ec30 9b1dc970 aaab4ed7 b1f5ddc3 b7c04256 c40c1f34
+NTOSKRNL.EXE,PoCallDriver,1.0,narrower,narrower,,,,,23,8,05ea22e9 0eb3903a 1b84f909 1c5656dc 26af8c3a 2b3114d3 2da40f20 2f8e8f74 31778ef7 34fb8339 59b84db1 603e513a 648d93bc 65ac17a8 81455ad6 9616ec30 9b1dc970 aaab4ed7 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d042a487
+HAL.DLL,KfReleaseSpinLock,1.0,narrower,narrower,,,,,22,8,0eb3903a 1b84f909 26af8c3a 2b3114d3 2da40f20 2f8e8f74 31778ef7 34fb8339 448cde53 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 81455ad6 9616ec30 9b1dc970 aaab4ed7 b7c04256 b92a6a15 c40c1f34
+NTOSKRNL.EXE,ExAllocatePoolWithTag,1.0,narrower,narrower,narrower,,,,24,7,12b09e67 1b84f909 1c5656dc 2b3114d3 2da40f20 31778ef7 34fb8339 448cde53 59b84db1 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 81455ad6 9b1dc970 aaab4ed7 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d1595cdb e193e362
+NTOSKRNL.EXE,KeDelayExecutionThread,1.0,narrower,narrower,,,,,17,7,05ea22e9 0eb3903a 1b84f909 26af8c3a 2b3114d3 2da40f20 2f8e8f74 448cde53 5cacbfe2 603e513a 65ac17a8 65bfacb4 8070a798 81455ad6 9616ec30 aaab4ed7 d042a487
+NTOSKRNL.EXE,IoCreateDevice,1.0,narrower,narrower,narrower,notcompared,notcompared,notcompared,21,6,05ea22e9 12b09e67 1b84f909 1c5656dc 26af8c3a 2da40f20 2f8e8f74 31778ef7 34fb8339 59b84db1 648d93bc 65ac17a8 81455ad6 9b1dc970 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d042a487 d1595cdb e193e362
+NTOSKRNL.EXE,IoDeleteDevice,1.0,,,notcompared,notcompared,notcompared,notcompared,21,6,05ea22e9 12b09e67 1b84f909 1c5656dc 26af8c3a 2da40f20 2f8e8f74 31778ef7 34fb8339 59b84db1 648d93bc 65ac17a8 81455ad6 9b1dc970 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d042a487 d1595cdb e193e362
+NTOSKRNL.EXE,IoDetachDevice,1.0,,,notcompared,notcompared,notcompared,notcompared,21,6,05ea22e9 12b09e67 1b84f909 1c5656dc 26af8c3a 2da40f20 2f8e8f74 31778ef7 34fb8339 59b84db1 648d93bc 65ac17a8 81455ad6 9b1dc970 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d042a487 d1595cdb e193e362
+NTOSKRNL.EXE,PsCreateSystemThread,1.0,narrower,narrower,narrower,narrower,narrower,narrower,21,6,05ea22e9 0eb3903a 1b84f909 26af8c3a 2b3114d3 2f8e8f74 31778ef7 34fb8339 448cde53 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 81455ad6 9616ec30 aaab4ed7 b7c04256 c40c1f34 d042a487
+NTOSKRNL.EXE,IoAttachDeviceToDeviceStack,1.0,,,notcompared,notcompared,notcompared,notcompared,20,6,05ea22e9 12b09e67 1b84f909 1c5656dc 26af8c3a 2da40f20 2f8e8f74 31778ef7 34fb8339 59b84db1 648d93bc 65ac17a8 81455ad6 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d042a487 d1595cdb e193e362
+NTOSKRNL.EXE,IoRegisterDeviceInterface,1.0,narrower,narrower,narrower,narrower,narrower,narrower,13,6,05ea22e9 1b84f909 26af8c3a 2da40f20 2f8e8f74 59b84db1 648d93bc 65ac17a8 81455ad6 b1f5ddc3 b7c04256 d042a487 d1595cdb
+NTOSKRNL.EXE,KeGetCurrentThread,1.0,narrower,narrower,,,,,19,5,05ea22e9 0eb3903a 1b84f909 26af8c3a 2b3114d3 2f8e8f74 31778ef7 34fb8339 448cde53 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 9616ec30 aaab4ed7 b7c04256 d042a487
+NTOSKRNL.EXE,KeSetPriorityThread,1.0,narrower,narrower,,,,,19,5,05ea22e9 0eb3903a 1b84f909 26af8c3a 2b3114d3 2f8e8f74 31778ef7 34fb8339 448cde53 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 9616ec30 aaab4ed7 b7c04256 d042a487
+NTOSKRNL.EXE,ObfDereferenceObject,1.0,,,,notcompared,notcompared,notcompared,18,5,0eb3903a 1b84f909 2b3114d3 31778ef7 34fb8339 448cde53 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 81455ad6 9616ec30 9b1dc970 aaab4ed7 b7c04256 c40c1f34
+NTOSKRNL.EXE,PoSetPowerState,1.0,,,narrower,narrower,narrower,narrower,16,5,05ea22e9 1b84f909 26af8c3a 2da40f20 2f8e8f74 31778ef7 34fb8339 59b84db1 648d93bc 65ac17a8 81455ad6 9b1dc970 b1f5ddc3 b7c04256 c40c1f34 d042a487
+NTOSKRNL.EXE,ZwOpenKey,1.0,narrower,narrower,narrower,narrower,narrower,narrower,16,5,0eb3903a 2b3114d3 31778ef7 34fb8339 448cde53 5cacbfe2 603e513a 648d93bc 65bfacb4 8070a798 81455ad6 9616ec30 9b1dc970 aaab4ed7 b7c04256 c40c1f34
+NTOSKRNL.EXE,IoFreeIrp,1.0,,,notcompared,notcompared,notcompared,,15,5,12b09e67 1b84f909 1c5656dc 2da40f20 31778ef7 34fb8339 59b84db1 65ac17a8 81455ad6 9b1dc970 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d1595cdb
+NTOSKRNL.EXE,IoAllocateIrp,1.0,narrower,narrower,notcompared,notcompared,notcompared,,14,5,12b09e67 1b84f909 1c5656dc 2da40f20 31778ef7 34fb8339 59b84db1 65ac17a8 81455ad6 9b1dc970 b1f5ddc3 b92a6a15 c40c1f34 d1595cdb
+NTOSKRNL.EXE,IoOpenDeviceRegistryKey,1.0,,,narrower,narrower,narrower,narrower,14,5,1b84f909 1c5656dc 26af8c3a 2da40f20 2f8e8f74 31778ef7 34fb8339 59b84db1 648d93bc 65ac17a8 b1f5ddc3 b7c04256 b92a6a15 c40c1f34
+NTOSKRNL.EXE,ObReferenceObjectByHandle,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,14,5,0eb3903a 1b84f909 2b3114d3 448cde53 5cacbfe2 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 81455ad6 9616ec30 aaab4ed7 b7c04256
+NTOSKRNL.EXE,KeBugCheckEx,1.0,narrower,narrower,,,,,13,5,0eb3903a 1b84f909 26af8c3a 2b3114d3 2da40f20 2f8e8f74 448cde53 5cacbfe2 648d93bc 65bfacb4 8070a798 9616ec30 aaab4ed7
+NTOSKRNL.EXE,KeTickCount,1.0,,,narrower,,,,13,5,0eb3903a 1b84f909 26af8c3a 2b3114d3 2da40f20 2f8e8f74 448cde53 5cacbfe2 648d93bc 65bfacb4 8070a798 9616ec30 aaab4ed7
+NTOSKRNL.EXE,ObfReferenceObject,1.0,,,,,,notcompared,11,5,05ea22e9 31778ef7 34fb8339 59b84db1 648d93bc 81455ad6 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d042a487
+HAL.DLL,KfLowerIrql,1.0,narrower,narrower,,,,,6,5,1b84f909 26af8c3a 2f8e8f74 603e513a 65ac17a8 b92a6a15
+NTOSKRNL.EXE,KeSetTimer,1.0,narrower,narrower,,,,,15,4,1b84f909 26af8c3a 2f8e8f74 31778ef7 34fb8339 59b84db1 603e513a 648d93bc 65ac17a8 65bfacb4 8070a798 9616ec30 aaab4ed7 b1f5ddc3 b7c04256
+NTOSKRNL.EXE,RtlQueryRegistryValues,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,14,4,05ea22e9 1b84f909 26af8c3a 2f8e8f74 31778ef7 34fb8339 59b84db1 648d93bc 65ac17a8 b1f5ddc3 b7c04256 b92a6a15 c40c1f34 d042a487
+NTOSKRNL.EXE,ExQueueWorkItem,1.0,narrower,narrower,,,,,8,4,31778ef7 34fb8339 59b84db1 65ac17a8 81455ad6 b1f5ddc3 b7c04256 b92a6a15
+NTOSKRNL.EXE,IoCreateSymbolicLink,1.0,narrower,narrower,,,,,8,4,1b84f909 26af8c3a 2f8e8f74 31778ef7 34fb8339 65ac17a8 81455ad6 9b1dc970
+NTOSKRNL.EXE,KeQuerySystemTime,1.0,narrower,narrower,,,,,8,4,0eb3903a 1b84f909 26af8c3a 2b3114d3 2f8e8f74 448cde53 5cacbfe2 65ac17a8
+NTOSKRNL.EXE,RtlUnicodeStringToAnsiString,1.0,narrower,narrower,,,,,8,4,26af8c3a 2da40f20 2f8e8f74 31778ef7 34fb8339 648d93bc b7c04256 c40c1f34
+NTOSKRNL.EXE,IoFreeMdl,1.0,,,notcompared,notcompared,notcompared,notcompared,7,4,31778ef7 34fb8339 648d93bc 81455ad6 b7c04256 b92a6a15 d1595cdb
+NTOSKRNL.EXE,IoInitializeIrp,1.0,,,notcompared,notcompared,notcompared,,4,4,59b84db1 81455ad6 b1f5ddc3 d1595cdb
+NTOSKRNL.EXE,KeWaitForMultipleObjects,1.0,narrower,narrower,narrower,,,,10,3,05ea22e9 1b84f909 26af8c3a 2f8e8f74 31778ef7 34fb8339 648d93bc 65ac17a8 b7c04256 d042a487
+NTOSKRNL.EXE,RtlWriteRegistryValue,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,8,3,1b84f909 26af8c3a 2f8e8f74 31778ef7 34fb8339 648d93bc 65ac17a8 c40c1f34
+NTOSKRNL.EXE,ZwSetValueKey,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,8,3,31778ef7 34fb8339 59b84db1 648d93bc 81455ad6 b1f5ddc3 b7c04256 c40c1f34
+NTOSKRNL.EXE,ExAllocatePool,1.0,narrower,narrower,,,,,6,3,05ea22e9 0eb3903a 26af8c3a 2f8e8f74 9616ec30 d042a487
+NTOSKRNL.EXE,IoGetDeviceObjectPointer,1.0,narrower,narrower,,,,,6,3,31778ef7 34fb8339 648d93bc 81455ad6 b7c04256 c40c1f34
+NTOSKRNL.EXE,RtlAnsiStringToUnicodeString,1.0,narrower,narrower,,,,,5,3,31778ef7 34fb8339 59b84db1 b1f5ddc3 b92a6a15
+NTOSKRNL.EXE,RtlxAnsiStringToUnicodeSize,1.0,narrower,narrower,notcompared,,,,5,3,31778ef7 34fb8339 59b84db1 b1f5ddc3 b92a6a15
+NTOSKRNL.EXE,IoWMIRegistrationControl,1.0,narrower,narrower,narrower,narrower,narrower,narrower,4,3,1b84f909 26af8c3a 2f8e8f74 65ac17a8
+NTOSKRNL.EXE,KeInsertQueueDpc,1.0,narrower,narrower,,,,,4,3,1b84f909 26af8c3a 2f8e8f74 65ac17a8
+NTOSKRNL.EXE,KeReleaseMutex,1.0,,,narrower,,,,4,3,31778ef7 34fb8339 81455ad6 9b1dc970
+NTOSKRNL.EXE,RtlDeleteRegistryValue,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,4,3,1b84f909 26af8c3a 2f8e8f74 65ac17a8
+NTOSKRNL.EXE,DbgBreakPoint,1.0,narrower,narrower,,,,,3,3,1b84f909 65ac17a8 81455ad6
+NTOSKRNL.EXE,IoBuildSynchronousFsdRequest,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,3,3,59b84db1 b1f5ddc3 b92a6a15
+NTOSKRNL.EXE,IoInvalidateDeviceRelations,1.0,narrower,narrower,narrower,narrower,narrower,narrower,7,2,31778ef7 34fb8339 59b84db1 648d93bc b1f5ddc3 b7c04256 c40c1f34
+NTOSKRNL.EXE,ObReferenceObjectByPointer,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,5,2,31778ef7 34fb8339 648d93bc b7c04256 c40c1f34
+NTOSKRNL.EXE,ZwEnumerateKey,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,5,2,31778ef7 34fb8339 648d93bc b7c04256 c40c1f34
+NTOSKRNL.EXE,ZwEnumerateValueKey,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,5,2,31778ef7 34fb8339 648d93bc b7c04256 c40c1f34
+NTOSKRNL.EXE,KeInitializeTimerEx,1.0,,,narrower,narrower,narrower,,4,2,31778ef7 34fb8339 59b84db1 b1f5ddc3
+NTOSKRNL.EXE,DbgPrint,1.0,narrower,narrower,narrower,narrower,narrower,narrower,3,2,26af8c3a 2f8e8f74 81455ad6
+NTOSKRNL.EXE,IoGetDeviceProperty,1.0,narrower,narrower,narrower,narrower,narrower,narrower,3,2,648d93bc b7c04256 c40c1f34
+NTOSKRNL.EXE,KeSetTimerEx,1.0,narrower,narrower,narrower,narrower,narrower,,3,2,31778ef7 34fb8339 b7c04256
+NTOSKRNL.EXE,RtlUnwind,1.0,notcompared,notcompared,,,,,3,2,1b84f909 31778ef7 34fb8339
+HAL.DLL,READ_PORT_UCHAR,1.0,,,notcompared,notcompared,notcompared,notcompared,2,2,1b84f909 65ac17a8
+NTOSKRNL.EXE,ExAllocatePoolWithQuotaTag,1.0,narrower,narrower,narrower,,,,2,2,1b84f909 65ac17a8
+NTOSKRNL.EXE,IoAllocateErrorLogEntry,1.0,,,notcompared,notcompared,notcompared,notcompared,2,2,1b84f909 65ac17a8
+NTOSKRNL.EXE,IoWriteErrorLogEntry,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,2,2,1b84f909 65ac17a8
+NTOSKRNL.EXE,MmMapLockedPages,1.0,narrower,narrower,,,,,2,2,81455ad6 b7c04256
+NTOSKRNL.EXE,MmProbeAndLockPages,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,2,2,31778ef7 34fb8339
+NTOSKRNL.EXE,ZwQueryKey,1.0,narrower,narrower,notcompared,notcompared,notcompared,notcompared,2,2,648d93bc b7c04256
+NTOSKRNL.EXE,ZwCreateKey,1.0,narrower,narrower,narrower,narrower,narrower,narrower,2,1,81455ad6 9b1dc970
+NTOSKRNL.EXE,ExEventObjectType,1.0,,,narrower,narrower,,,1,1,648d93bc
+NTOSKRNL.EXE,IoIsWdmVersionAvailable,1.0,,,narrower,narrower,narrower,narrower,1,1,b7c04256
+NTOSKRNL.EXE,KeReleaseSemaphore,1.0,narrower,narrower,,,,,1,1,81455ad6
+NTOSKRNL.EXE,MmGetSystemRoutineAddress,1.10,,,narrower,narrower,narrower,narrower,1,1,648d93bc
+NTOSKRNL.EXE,MmMapLockedPagesSpecifyCache,1.10,narrower,narrower,narrower,narrower,narrower,narrower,1,1,648d93bc

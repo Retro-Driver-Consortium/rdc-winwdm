@@ -92,6 +92,7 @@ VOID WkPoolFree(PVOID p)
     if (!p) return;
     if (p == watchedBuffer && ++bufferFrees > 1) return;
     --blocksOut;
+    WkSchedForgetMutants(p, malloc_usable_size(p));     /* as vxd_mem.c does */
     if (p == quarantineIrp) quarantineIrp->AllocationFlags = 0xff;
     else if (poison) memset(p, 0xdd, malloc_usable_size(p));
     else free(p);
@@ -726,6 +727,86 @@ static VOID checkAsyncDirect(PDEVICE_OBJECT device)
 static PDEVICE_OBJECT threadTarget;
 static NTSTATUS threadStatus = 1;
 static ULONG threadReply;
+/* A driver's thread that sends again and again, each request answered at
+ * once: it never waits by itself (design record 0214). */
+static PDEVICE_OBJECT spinTarget;
+enum { SPIN_OWN, SPIN_CLOCK, SPIN_TWO, SPIN_ABOVE, SPIN_YIELD, SPIN_TURNS, SPIN_CRITICAL, SPIN_GUARDED, SPIN_IMAGE, SPIN_MADE, SPIN_LATE, SPIN_WAYS };
+ULONG Wk600GuardedRegion(LONG change);
+static BOOLEAN spinStop;
+static int spinWay;
+static int spinRounds, spinSeen, spinLower;
+static VOID spinEnder(PVOID ctx);
+/* spinEnder in a thread of a lower priority. */
+static VOID makeEnder(VOID)
+{
+    PVOID made;
+    CHECK(NT_SUCCESS(WkSchedCreateThread(spinEnder, NULL, &made)));
+    ((KPRIORITY (NTAPI *)(PKTHREAD, KPRIORITY))find("KeSetPriorityThread"))((PKTHREAD)made, 1);
+    WkObjectDereference(made);
+}
+static VOID spinner(PVOID ctx)
+{
+    BUILD_IOCTL build = (BUILD_IOCTL)find("IoBuildDeviceIoControlRequest");
+    NTSTATUS (FASTCALL *call)(PDEVICE_OBJECT, PIRP) =
+        (NTSTATUS (FASTCALL *)(PDEVICE_OBJECT, PIRP))find("IofCallDriver");
+    VOID (NTAPI *enter)(VOID) = (VOID (NTAPI *)(VOID))find("KeEnterCriticalRegion");
+    VOID (NTAPI *leave)(VOID) = (VOID (NTAPI *)(VOID))find("KeLeaveCriticalRegion");
+    if (ctx) ((KPRIORITY (NTAPI *)(PKTHREAD, KPRIORITY))find("KeSetPriorityThread"))(WkSchedCurrentThread(), 10);
+    if (spinWay == SPIN_CRITICAL) enter();
+    if (spinWay == SPIN_GUARDED) Wk600GuardedRegion(1);
+    if (spinWay == SPIN_MADE) makeEnder();
+    for (; !spinStop && spinRounds < 400; ++spinRounds) {
+        ULONG in = 1, out = 0;
+        KEVENT event;
+        IO_STATUS_BLOCK iosb;
+        PIRP irp;
+        WvKeInitializeEvent(&event, NotificationEvent, FALSE);
+        irp = build(CODE_SYNC, spinTarget, &in, 4, &out, 4, FALSE, &event, &iosb);
+        if (!irp) break;
+        call(spinTarget, irp);
+        if (!ctx) ++spinLower;
+        ++clockMs;
+    }
+    if (spinWay == SPIN_GUARDED) Wk600GuardedRegion(-1);
+    if (spinWay == SPIN_CRITICAL) leave();
+}
+/* Ready again at once each time, until the spinning thread has ended. With
+ * SPIN_TURNS the other's rest runs out during its turn; spinTwice counts the
+ * turns that it has with no request sent since the one before. */
+static int spinTwice;
+static VOID spinYielder(PVOID ctx)
+{
+    NTSTATUS (NTAPI *delay)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER) =
+        (NTSTATUS (NTAPI *)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER))find("KeDelayExecutionThread");
+    LARGE_INTEGER zero;
+    (void)ctx;
+    zero.QuadPart = 0;
+    for (spinTwice = spinSeen = 0; spinSeen < 5000 && spinRounds < 400; ++spinSeen) {
+        int rounds = spinRounds;
+        if (spinWay == SPIN_TURNS) clockMs += 2;
+        delay(KernelMode, FALSE, &zero);
+        if (rounds == spinRounds) ++spinTwice;
+    }
+}
+static VOID spinEnder(PVOID ctx)
+{
+    LARGE_INTEGER zero;
+    (void)ctx;
+    zero.QuadPart = 0;
+    /* With SPIN_ABOVE only once the lower one has had more than one turn. */
+    while (spinWay == SPIN_ABOVE && spinLower < 60 && spinRounds < 400)
+        ((NTSTATUS (NTAPI *)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER))find("KeDelayExecutionThread"))(KernelMode, FALSE, &zero);
+    spinSeen = spinRounds;
+    spinStop = TRUE;
+}
+/* With SPIN_LATE it runs during the first rest, makes the ending thread and
+ * lets the rest run out; with SPIN_MADE the spinning thread has made it. */
+static VOID spinMaker(PVOID ctx)
+{
+    (void)ctx;
+    if (spinWay == SPIN_LATE) { makeEnder(); clockMs += 2; }
+}
+
 static VOID threadSender(PVOID ctx)
 {
     PIRP irp = WvIoAllocateIrp(WvIoGetAttachedDevice(threadTarget)->StackSize, FALSE);
@@ -810,6 +891,34 @@ static VOID removeDeferredObject(PVOID object)
     CHECK(low <= (ULONG_PTR)&stackByte && (ULONG_PTR)&stackByte < high);
     CHECK(WkObjectIs(object, WK_OBJECT_OTHER));
     ++deferredRemovals;
+}
+
+/* Mutexes held in a device that is deleted (design record 0215, section 3):
+ * while something else keeps the device they stay held and can be released;
+ * when its memory goes their records go, and only theirs. */
+ULONG WkSchedTestHeld(VOID);
+static void testHeldMutexInDevice(PDRIVER_OBJECT owner)
+{
+    VOID (NTAPI *init)(PRKMUTEX, ULONG) = (VOID (NTAPI *)(PRKMUTEX, ULONG))find("KeInitializeMutex");
+    LONG (NTAPI *release)(PRKMUTEX, BOOLEAN) = (LONG (NTAPI *)(PRKMUTEX, BOOLEAN))find("KeReleaseMutex");
+    KMUTEX before, after;
+    PKMUTEX inside;
+    PDEVICE_OBJECT device;
+    long blocks = blocksOut;
+    CHECK(WvIoCreateDevice(owner, 2 * sizeof(KMUTEX), NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &device) == STATUS_SUCCESS);
+    inside = device->DeviceExtension;
+    init(&before, 0); init(&after, 0); init(inside, 0); init(inside + 1, 0);
+    CHECK(WvKeWaitForSingleObject(&before, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
+    CHECK(WvKeWaitForSingleObject(inside, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
+    CHECK(WvKeWaitForSingleObject(inside + 1, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
+    CHECK(WvKeWaitForSingleObject(&after, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
+    WkObjectReference(device);
+    WvIoDeleteDevice(device);
+    CHECK(blocksOut == blocks + 1 && inside->OwnerThread && WkSchedTestHeld() == 4);
+    CHECK(release(inside + 1, FALSE) == 0 && WkSchedTestHeld() == 3);
+    WkObjectDereference(device);
+    CHECK(blocksOut == blocks && WkSchedTestHeld() == 2);
+    CHECK(release(&after, FALSE) == 0 && release(&before, FALSE) == 0 && WkSchedTestHeld() == 0);
 }
 
 static void testDeferredDelete(void)
@@ -1205,6 +1314,58 @@ int main(void)
     WkSchedPass();
     CHECK(threadStatus == STATUS_SUCCESS && threadReply == 0xc0ffee);
     CHECK(!strcmp(trace, "WF"));
+
+    /* The thread that would end a spinning one runs, though it is of lower
+     * priority and the spinning one never waits; not while the spinning one
+     * is in a critical or guarded region, nor for a thread of this image.
+     * With SPIN_CLOCK every look at the clock moves it on, so that the rest
+     * is over before the scheduler chooses the next thread. With SPIN_YIELD
+     * the other thread is always ready: it does not keep the first one out.
+     * With SPIN_TWO a second spinning thread is as high as the first. With
+     * SPIN_MADE the spinning thread made the other one itself before it
+     * rested, with SPIN_LATE a third one makes it during the rest. */
+    {
+        int i;
+        spinTarget = a;
+        for (spinWay = SPIN_OWN; spinWay < SPIN_WAYS; ++spinWay) {
+            KPRIORITY (NTAPI *priority)(PKTHREAD, KPRIORITY) =
+                (KPRIORITY (NTAPI *)(PKTHREAD, KPRIORITY))find("KeSetPriorityThread");
+            NTSTATUS (NTAPI *create)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID, PKSTART_ROUTINE, PVOID) =
+                (NTSTATUS (NTAPI *)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID, PKSTART_ROUTINE, PVOID))
+                find("PsCreateSystemThread");
+            HANDLE handle = NULL;
+            PVOID ender;
+            HANDLE second = NULL;
+            spinStop = FALSE;
+            spinRounds = spinLower = 0;
+            if (spinWay == SPIN_TWO || spinWay == SPIN_ABOVE)
+                CHECK(NT_SUCCESS(create(&second, 0, NULL, NULL, NULL, spinner, (PVOID)(ULONG_PTR)(spinWay == SPIN_ABOVE))));
+            CHECK(NT_SUCCESS(spinWay == SPIN_IMAGE ? WkSchedCreateThread(spinner, NULL, NULL) :
+                create(&handle, 0, NULL, NULL, NULL, spinner, NULL)));
+            CHECK(NT_SUCCESS(WkSchedCreateThread(spinWay == SPIN_YIELD || spinWay == SPIN_TURNS ? spinYielder :
+                spinWay == SPIN_MADE || spinWay == SPIN_LATE ? spinMaker : spinEnder, NULL, &ender)));
+            priority((PKTHREAD)ender, 1);
+            autoTick = spinWay == SPIN_CLOCK || spinWay == SPIN_YIELD || spinWay == SPIN_ABOVE || spinWay == SPIN_MADE;
+            for (i = 0; i < 10; ++i) { WkSchedPass(); ++clockMs; }
+            autoTick = FALSE;
+            WkObjectDereference(ender);
+            if (second) CHECK(NT_SUCCESS(((NTSTATUS (NTAPI *)(HANDLE))find("ZwClose"))(second)));
+            if (spinWay != SPIN_IMAGE) CHECK(NT_SUCCESS(((NTSTATUS (NTAPI *)(HANDLE))find("ZwClose"))(handle)));
+            if (spinWay == SPIN_OWN) CHECK(spinStop && spinSeen >= 49 && spinSeen <= 60 && spinRounds < 70);
+            else if (spinWay == SPIN_CLOCK) CHECK(spinStop && spinSeen < 60 && spinRounds < 70);
+            else if (spinWay == SPIN_TWO) CHECK(spinStop && spinSeen >= 99 && spinRounds < 170);
+            /* Made in the slice that ends in the rest: its turn is in that rest,
+             * the first (here at 25 requests; the second is at 50). */
+            else if (spinWay == SPIN_MADE) CHECK(spinStop && spinSeen < 40 && spinRounds < 70);
+            /* Made during a rest: none is owed to it before the next. */
+            else if (spinWay == SPIN_LATE) CHECK(spinStop && spinSeen >= 99 && spinSeen <= 120);
+            /* Two of unlike priority: the lower one has its turns too. */
+            else if (spinWay == SPIN_ABOVE) CHECK(spinStop && spinLower >= 60 && spinRounds < 250);
+            else if (spinWay == SPIN_TURNS) CHECK(spinRounds == 400 && spinSeen > 5 && spinSeen < 12 && !spinTwice);
+            else if (spinWay == SPIN_YIELD) CHECK(spinRounds == 400 && spinSeen && spinSeen < 100);
+            else CHECK(spinStop && spinRounds == 400);
+        }
+    }
 
     /* WkIoSendAndWait outside a thread drives passes; an IRP with too few
      * locations is refused at the lower device, not waited for. */
@@ -1628,6 +1789,39 @@ int main(void)
     hardErrorsAndVerify(a, a2);
 
     builtFileCompletion(a2);
+
+    testHeldMutexInDevice(lowerDriver);
+
+    /* Deletion while requests of the Plug and Play manager are out: the
+     * memory stays until the outermost has ended, the driver's list and the
+     * second deletion as ever; with none out it goes at once. */
+    {
+        PDEVICE_OBJECT one, two, three;
+        long before = blocksOut, all;
+        CHECK(WvIoCreateDevice(lowerDriver, 8, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &one) == STATUS_SUCCESS);
+        CHECK(WvIoCreateDevice(lowerDriver, 8, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &two) == STATUS_SUCCESS);
+        CHECK(WvIoCreateDevice(lowerDriver, 8, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &three) == STATUS_SUCCESS);
+        *(PDEVICE_OBJECT *)one->DeviceExtension = two;
+        all = blocksOut;
+        WkIoHoldDeletes();
+        WvIoDeleteDevice(one);
+        CHECK(blocksOut == all && WkIoExtra(one) && *(PDEVICE_OBJECT *)one->DeviceExtension == two);
+        CHECK(lowerDriver->DeviceObject == three);
+        WkIoHoldDeletes();
+        WvIoDeleteDevice(two);
+        WvIoDeleteDevice(one);
+        WkObjectReference(three);
+        WvIoDeleteDevice(three);
+        WkIoReleaseDeletes();
+        CHECK(blocksOut == all && WkIoExtra(one) && WkIoExtra(two));
+        WkIoReleaseDeletes();
+        CHECK(blocksOut == before + 1 && WkIoExtra(three));     /* a reference of its own keeps it */
+        WkObjectDereference(three);
+        CHECK(blocksOut == before && lowerDriver->DeviceObject == a2);
+        CHECK(WvIoCreateDevice(lowerDriver, 8, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &one) == STATUS_SUCCESS);
+        WvIoDeleteDevice(one);
+        CHECK(blocksOut == before);
+    }
 
     /* Deletion with a reference outstanding. */
     CHECK(((DELETE_LINK)find("IoDeleteSymbolicLink"))(&linkName) == STATUS_SUCCESS);

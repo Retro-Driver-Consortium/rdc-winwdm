@@ -140,7 +140,7 @@ def binding_receipt(previous, nt_exports=None, stub=None):
     capabilities = gate_capabilities(previous)
     for probe, pair in (("wwxpgth", HASH), ("wwxpgtm", ADVANCE)):
         check_allowlist(probe, [pair, ("ntoskrnl.exe", "DbgPrint")], source="wwxpgt")
-    native = native_cover((HASH, ADVANCE))
+    native = native_cover((HASH, ADVANCE), first_edition_later=False)
     for profile, coverage in native.items():
         if profile in GATED:
             assert coverage == {HASH: "exact", ADVANCE: "partial"}, (profile, coverage)

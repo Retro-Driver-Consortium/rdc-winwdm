@@ -99,6 +99,7 @@ int WK_CDECL memcmp(const void *first, const void *second, size_t count)
 typedef struct _WK_POOL_HEADER {
     struct _WK_POOL_HEADER *Next;
     PVOID Raw;
+    SIZE_T Bytes;                      /* as asked for */
 } WK_POOL_HEADER;
 
 /* Track ownership without reading before a pointer from outside this pool.
@@ -129,6 +130,7 @@ PVOID WkPoolAllocate(SIZE_T bytes)
     address = (PVOID)(((ULONG_PTR)raw + extra) & ~(ULONG_PTR)7);
     header = (WK_POOL_HEADER *)((PUCHAR)address - sizeof(*header));
     header->Raw = raw;
+    header->Bytes = bytes;
     bucket = poolBucket(address);
     token = WkPlatDisable();
     header->Next = poolBlocks[bucket];
@@ -137,17 +139,46 @@ PVOID WkPoolAllocate(SIZE_T bytes)
     return address;
 }
 
+static WK_POOL_OWNED *poolOwned;
+
+VOID WkPoolOwn(WK_POOL_OWNED *owned, PVOID block)
+{
+    ULONG token = WkPlatDisable();
+    owned->Block = block;
+    owned->Next = poolOwned;
+    poolOwned = owned;
+    WkPlatRestore(token);
+}
+
+BOOLEAN WkPoolDisown(WK_POOL_OWNED *owned)
+{
+    WK_POOL_OWNED **link;
+    ULONG token = WkPlatDisable();
+    for (link = &poolOwned; *link; link = &(*link)->Next)
+        if (*link == owned) {
+            *link = owned->Next;
+            break;
+        }
+    WkPlatRestore(token);
+    return owned->Block != NULL;
+}
+
 VOID WkPoolFree(PVOID address)
 {
     WK_POOL_HEADER **link, *header;
+    WK_POOL_OWNED *owned;
     ULONG token;
 
     if (!address)
         return;
     token = WkPlatDisable();
+    for (owned = poolOwned; owned; owned = owned->Next)
+        if (owned->Block == address)
+            owned->Block = NULL;
     for (link = &poolBlocks[poolBucket(address)]; (header = *link) != NULL; link = &header->Next) {
         if ((PUCHAR)header + sizeof(*header) == address) {
             *link = header->Next;
+            WkSchedForgetMutants(address, header->Bytes);
             address = header->Raw;
             break;
         }
@@ -178,6 +209,9 @@ static VOID NTAPI wkExFreePool(PVOID address)
 {
     if (!WkVxdFreePriorityPool(address, 0, FALSE)) WkPoolFree(address);
 }
+
+/* For a block of a hosted driver's that this image's own code frees. */
+VOID WkHostedPoolFree(PVOID address) { wkExFreePool(address); }
 
 static VOID NTAPI wkExFreePoolWithTag(PVOID address, ULONG tag)
 {

@@ -4,6 +4,42 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording approval for the earlier text is recorded in roadmap question 566.
 
+## Release 1.9
+
+- Setup 1.9 upgrades an installed v1.5, v1.6, v1.7 or v1.8 in place and keeps its settings.
+
+### Drivers
+
+- **Drivers that use `WMILIB.SYS` now load on Windows NT 3.1 to 4.0 and on Windows 95**, where Windows has no such file. A `WMILIB.SYS` file that is there is used as before.
+- **Windows 98 and Me: drivers that use `cng.sys` work if you choose WDM 6.00 in Setup.** Only AES and SHA-1 are available.
+- Windows 98 First Edition: the WDM 1.20 and 6.00 options supply the controller, video, memory-test, beep and version functions that they supply on Second Edition and Me.
+
+### Windows 95
+
+- A driver that kept sending requests without ever waiting could stop Windows, for instance when its device was unplugged. This is fixed.
+- **Windows 95:** unplugging a USB serial adapter that uses FTDI's own driver and plugging it in again could crash or hang Windows.
+- A driver that reads or writes a device directly no longer loses a little memory with each request.
+- A few functions now answer as they do on other Windows versions, among them those that tell a double-byte code page and those that read numbers from text.
+- A sound driver that offers its playback only under a name of its maker's own, not as a standard sound device, is no longer listed as a sound device. 1.8 listed it.
+
+### Windows NT 3.1 to 4.0
+
+- A driver with several devices is now told each device's own earlier power state.
+- A driver's debug messages now reach a kernel debugger.
+
+### Sound and MIDI
+
+- On Windows 95 and on NT 3.1 to 4.0, the search for sound and MIDI devices no longer opens devices of other kinds, such as a serial port.
+
+### RDC INF Converter
+
+- For Windows 95, 98 and Me, filter drivers that an INF names by their service, or in a section written for NT, are now kept. Where the converter cannot tell which file a filter is, it leaves the filter out and says so in its report.
+- The list of missing functions now holds driver functions only. What a maker's program files use is in the report as not checked.
+
+### Setup
+
+- Windows 98 and Me: after an upgrade that was cut short, Setup keeps the earlier copy of the WDM supplement until every file of the new one is in place.
+
 ## Release 1.8
 
 - Setup checks its files much faster, above all on Windows 2000.
@@ -35,7 +71,7 @@ These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording ap
 - **KMDF framework (optional) starts unticked on a new installation, on every system.** Tick it if you have drivers built on KMDF. A silent installation installs the framework only with `/KMDF=own`; 1.6 installed it without a switch on NT 4.0, 2000, XP and Server 2003. A silent installation without switches on XP and Server 2003 therefore keeps the system's WDM level, where 1.6 also selected WDM 6.00. An upgrade keeps KMDF where it is installed. See [The first window's defaults](install.md#the-first-windows-defaults).
 - **On Windows 95, Setup can install the kit's own KMDF framework.** **KMDF framework (optional)** is now offered on Windows 95 and OSR2, and keeps the WDM level you choose. Setup lays the kit's own pair, checks each file, and selects it for the next start of Windows. An earlier kit's choice of Microsoft's framework files there changes to the kit's own. See [Selecting the KMDF framework](install.md#selecting-the-kmdf-framework).
 - **Microsoft's KMDF files are no longer used on Windows 95, 98 and Me.** KMDF drivers run there on the kit's own framework. When the installed kit's KMDF drivers run on Microsoft's files, Setup selects the kit's own framework, tries to remove the files that WKWDFX laid and recorded, and asks for a restart. On 98 and Me it raises a lower WDM level to 6.00, which the framework needs. `/KMDF=none` goes on without installing the framework. Other files, and files that were changed, stay and are not used (design record 0180). See [Microsoft's KMDF files on Windows 95, 98 and Me](install.md#microsofts-kmdf-files-on-windows-95-98-and-me).
-- **Setup 1.7 upgrades an installed v1.5 or v1.6 in place and keeps its settings.** This holds on Windows 95, 98 and Me and on NT 3.1 to 4.0 as on the later systems. Run it over the earlier kit, then restart Windows. It keeps the WDM level, KMDF, adopted and hosted drivers and their settings; Microsoft's KMDF files on Windows 95, 98 and Me are the exception described above. It still refuses v1.2 to v1.4. See [Upgrading from v1.5 or v1.6](install.md#upgrading-from-v15-v16-or-v17).
+- **Setup 1.7 upgrades an installed v1.5 or v1.6 in place and keeps its settings.** This holds on Windows 95, 98 and Me and on NT 3.1 to 4.0 as on the later systems. Run it over the earlier kit, then restart Windows. It keeps the WDM level, KMDF, adopted and hosted drivers and their settings; Microsoft's KMDF files on Windows 95, 98 and Me are the exception described above. It still refuses v1.2 to v1.4. See [Upgrading from v1.5 or v1.6](install.md#upgrading-from-v15-to-v18).
 - **On Windows NT 4.0, removing a kit that has the KMDF framework can take a restart and a second run of Uninstall.** The driver host now starts with Windows and uses the framework from then on. Uninstall says so when it is needed.
 - On Windows 98 First Edition, Setup offers the RDC KMDF framework (KMDF 1.9 and 1.11), as on 98 Second Edition and Me.
 - On Windows 98 and Me, Setup replaces a WDM supplement that differs from its own when it is run over an installed kit, and a restart in the middle of the replacement loads a whole supplement driver.
@@ -102,7 +138,7 @@ These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording ap
 
 ### Upgrading from v1.5
 
-- **Setup 1.6 upgrades an installed v1.5 in place and keeps its settings.** Run it over v1.5, then restart Windows. It still refuses v1.2 to v1.4. See [Upgrading from v1.5](install.md#upgrading-from-v15-v16-or-v17).
+- **Setup 1.6 upgrades an installed v1.5 in place and keeps its settings.** Run it over v1.5, then restart Windows. It still refuses v1.2 to v1.4. See [Upgrading from v1.5](install.md#upgrading-from-v15-to-v18).
 
 ### Ports on Windows 95
 

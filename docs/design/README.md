@@ -58,7 +58,7 @@ A record carries no date, copies no code of another project, names no review too
 | [0046](0046-msi4nt-helper-device.md) | The host answers the MSI4HLPR device protocol with its hosted routine resolver | agreed | 4.9 |
 | [0047](0047-hosted-driver-unload.md) | Hosted driver unload after final removal | proposed | 544 to 549 |
 | [0048](0048-host-shutdown-order.md) | Keep hosted storage live and notify other stacks early | agreed | 541 to 543, 550 to 551 |
-| [0049](0049-hosted-winmm-wave-and-midi.md) | WinMM wave and MIDI over hosted KS filters | proposed | 5.4 |
+| [0049](0049-hosted-winmm-wave-and-midi.md) | WinMM wave and MIDI over hosted KS filters | agreed under the maintainers' blanket decision, with independent review advising agreement | 5.4 |
 | [0050](0050-avstream.md) | AVStream for XP capture minidrivers | agreed | 5.5 |
 | [0051](0051-vmm-device-filters.md) | Windows 95 hosted WDM device filters | agreed | 3.3-R |
 | [0052](0052-dispatcher-zeroed-objects.md) | Dispatcher objects in zeroed memory | agreed | 3.3-R |
@@ -117,7 +117,7 @@ A record carries no date, copies no code of another project, names no review too
 | [0108](0108-xp-debug-print.md) | XP diagnostic formatting and startup filter masks | agreed | 1.5 |
 | [0109](0109-wdm-120-98-family-exact-bindings.md) | WDM 1.20 supplement on Windows 98 First Edition, Second Edition and Me: the bindings made exact, the refusals and their reasons | agreed | - |
 | [0110](0110-pci-nic-hosting-as-built.md) | PCI NIC hosting in WKNDIS.SYS as built and its NT 4.0 readings | replaced by 0172 | 6.14, 6.14-R |
-| [0111](0111-inf-converter.md) | RDC INF Converter: a newer system's driver package rewritten for the running or chosen system | proposed | 7.9, 7.9-R |
+| [0111](0111-inf-converter.md) | RDC INF Converter: a newer system's driver package rewritten for the running or chosen system | agreed | 7.9, 7.9-R |
 | [0112](0112-pci-ndis6-miniports-route-a.md) | PCI NDIS 6 miniports under the NDIS 6 layer, route A first | replaced by 0172 | 6.22, 6.22-R |
 | [0113](0113-nt-only-ndis-miniports-on-98.md) | NT-only NDIS 5 miniports on Windows 98 Second Edition and Me: hosted by WKNDIS.SYS behind an NDIS 5 translator | replaced by 0172 | - |
 | [0114](0114-wpa-window-icons.md) | The icons of the Wireless networks window and the tray icon by state | replaced by 0172 | 6.9, 6.9-R |
@@ -194,3 +194,6 @@ A record carries no date, copies no code of another project, names no review too
 | [0202](0202-one-command-removes-a-hosted-sound-driver.md) | NT 3.1 to 4.0: one HOSTCTL command that removes a hosted sound driver | proposed | - |
 | [0203](0203-the-host-started-by-a-program-of-its-own.md) | NT 3.1 to 4.0: the demand-start driver host started by a program of its own | agreed under the maintainers' blanket decision, an independent review agreeing | - |
 | [0204](0204-kernel-stack-for-registry-writes.md) | Kernel stack for the host's registry writes | agreed under the maintainers' blanket decision, an independent review agreeing | - |
+| [0211](0211-driver-import-lists.md) | The lists of driver imports, and a hosted direct transfer's MDL | agreed under the maintainers' blanket decision, an independent review agreeing | - |
+| [0212](0212-small-differences-from-wdm-10.md) | Small differences from WDM 1.0 that third-party drivers meet | agreed under the maintainers' blanket decision, an independent review agreeing | - |
+| [0213](0213-wmilib-where-the-system-has-none.md) | WMILIB.SYS where the system has none | agreed under the maintainers' blanket decision, an independent review agreeing | - |

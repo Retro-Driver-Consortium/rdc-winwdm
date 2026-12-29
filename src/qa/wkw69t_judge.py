@@ -61,6 +61,8 @@ def check_probe(checks, levels, errors, system="9x", work_native=None):
             required += ("RtlGetVersion", "PsGetVersion", "RtlVerifyVersionInfo")
         elif version_routines != 0 or levels.get("wdm120") or levels.get("wdm60"):
             errors.append("missing version routines for the advertised level")
+        elif levels.get("ps_get_found"):
+            required += ("PsGetVersion",)
         found = [levels.get(name) for name in LEGACY_LOOKUPS]
         if any(value not in (0, 1) for value in found):
             errors.append("missing or invalid legacy work-item lookup readings")
@@ -232,6 +234,12 @@ def selftest():
     legacy["version_routines_found"] = 0
     default = dict(baseline_levels, probe=1, win7=0, win7_sp1=0, **legacy)
     assert judge(level_lines(default) + level_checks[:2] + [done], expected_level=0)["ok"]
+    # PsGetVersion alone, as the 98 family publishes it without the option:
+    # its own check is then required.
+    alone = dict(default, ps_get_found=1)
+    ps_check = ok_lines(("PsGetVersion",))
+    assert judge(level_lines(alone) + level_checks[:2] + ps_check + [done], expected_level=0)["ok"]
+    assert not judge(level_lines(alone) + level_checks[:2] + [done], expected_level=0)["ok"]
     assert not judge(level_lines(dict(readings, **legacy)) + level_checks[:2] + [done])["ok"]
 
     readings.update(probe=2, wdm60=1, win7=1, rtl_major=6, rtl_build=7601,

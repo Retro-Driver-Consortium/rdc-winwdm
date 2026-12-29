@@ -196,7 +196,8 @@ complete: `Enum\FTDIBUS\...\0000` with `PortName` `COM1`, driver
 `Ports\0001` (`ftsenum.vxd`, `ftcomms.vxd`, `*vcomm`), and
 `HARDWARE\DEVICEMAP\SERIALCOMM` `COM1`; yet `COM1` could not be opened,
 and the debug console has no line from `ftcomms.vxd` or the VCOMM
-loader. The port driver that the vendor's INF names is not reached.
+loader. The port driver that the vendor's INF names is not reached:
+Windows 95 OSR2 refuses to load it ([why](makers-serial-drivers.md#windows-95-osr2)).
 Evidence kept in `E:/rdc-usb-scratch/w95usb/ev/servendor-95osr2-b4`
 (`run-serial.log` SHA-256
 `beeebcf5812f637a19ad819e4702b4b509dac486460ec753cda3d618850713b5`).

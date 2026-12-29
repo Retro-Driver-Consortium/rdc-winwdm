@@ -94,7 +94,7 @@ def capability(baseline, nt_exports):
         | set(mkw120stub.option_names(mkw120stub.NATIVE))
         | set(mkw120stub.OVERRIDE_NAMES)
     )
-    native = native_cover(PAIRS)
+    native = native_cover(PAIRS, first_edition_later=False)
     nt = nt_cover(PAIRS, nt_exports) if nt_exports else None
     result = {}
     for pair in PAIRS:

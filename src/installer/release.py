@@ -34,7 +34,7 @@ def released_pins(installer):
     They come from the released kits' payload tables, which check_upgrade.py holds to the kits, and not
     from the script's definitions, which are what is audited."""
     pins = set()
-    for version in ("1.5", "1.6", "1.7"):
+    for version in ("1.5", "1.6", "1.7", "1.8"):
         rows = json.loads((installer / ("upgrade-" + version + ".json")).read_text(encoding="ascii"))["files"]
         found = [row for row in rows
                  if row["folder"] == "nt3-4/nt4" and row["name"] in ("WDMHOST.SYS", "STREAM.SYS")]
@@ -232,8 +232,14 @@ try:
             if not embedded:
                 raise ValueError("Setup has no header block")
             level = SETUP_LEVELS[Path(folder).name]
-            if embeds(table, level, "RDCCNG.SYS"):
+            if embeds(table, level, "RDCCNG.ID"):
                 nsis["wdm600_cng_payload"](build, embedded)
+            elif embeds(table, level, "RDCCNG.SYS"):
+                # The 98 family lays the image beside the supplement and pins
+                # no identity of its own.
+                if (embedded[1:].count((build / "RDCCNG.SYS").read_bytes()) != 1
+                        or (build / "RDCCNG.ID").read_bytes().strip() + b"\0" in embedded[0]):
+                    raise ValueError("Setup lacks the current RDCCNG.SYS payload")
             elif ((build / "RDCCNG.SYS").read_bytes() in embedded[1:]
                   or (build / "RDCCNG.ID").read_bytes().strip() + b"\0" in embedded[0]):
                 raise ValueError("Setup embeds or pins another level's RDCCNG.SYS")
