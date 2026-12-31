@@ -159,6 +159,7 @@ static long irqConnect(void *args, WH_IRQ_ENTRY *entry, void **object)
     WH_CONNECT *a = args;
     PKSERVICE_ROUTINE routine = a->Routine;
     PVOID context = a->Context;
+    entry->Mask = (unsigned long)a->Mask;
     /* On one processor too: the ISR can queue a DPC that synchronizes with
      * the interrupt before the native connect has returned its object. */
     if (routine) {
@@ -212,6 +213,7 @@ static NTSTATUS NTAPI ioConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROUTINE 
     return WhIrqConnect(&interrupts, &irqOps, &a, (void **)object, lock, synchronize);
 }
 static VOID NTAPI ioDisconnectInterrupt(PKINTERRUPT object) { WhIrqDisconnect(&interrupts, &irqOps, object); }
+KAFFINITY WhInterruptMask(PKINTERRUPT object) { return WhIrqMask(&interrupts, &irqOps, object); }
 static KIRQL NTAPI keAcquireInterruptSpinLock(PKINTERRUPT object)
 { return WhIrqAcquire(&interrupts, &irqOps, object, KeGetCurrentIrql()); }
 static VOID NTAPI keReleaseInterruptSpinLock(PKINTERRUPT object, KIRQL old)

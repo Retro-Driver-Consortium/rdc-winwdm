@@ -173,6 +173,7 @@ SectionEnd
 !define KMDF_HELPER "WDFLDR.SYS"
 !define KMDF_HELPER_SHA256 none
 !insertmacro KmdfSha256Function "un."
+!include "setup_redist.nsh"
 !include "setup_kmdf_legacy.nsh"
 Section
   StrCpy $Kmdf98Error ""
@@ -345,7 +346,7 @@ def uninstall_part(desktop):
 def compile_program(makensis, scratch):
     for leaf, data in FILES.items():
         (scratch / leaf).write_bytes(data)
-    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh"):
+    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh"):
         shutil.copyfile(INSTALLER / name, scratch / name)
     (scratch / "WKW120.VXD").write_bytes(VXD)
     (scratch / "KMDF98.NSH").write_text(nsh("K98TEST1").replace("\r\n", "\n"),
@@ -397,7 +398,7 @@ def compile_program(makensis, scratch):
     old.mkdir(exist_ok=True)
     for leaf, data in OLD_BYTES.items():
         (old / leaf).write_bytes(data)
-    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh"):
+    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh"):
         shutil.copyfile(INSTALLER / name, old / name)
     (old / "KMDF98.NSH").write_text(nsh(OLD_ID, files=OLD_BYTES).replace("\r\n", "\n"),
                                     encoding="ascii", newline="\r\n")

@@ -13,6 +13,7 @@
 #include "../kernel/wdxpntversion.h"
 #include "haffinity.h"
 #include "h600pure.h"
+#include "h600more.h"
 #include "hpure.h"
 #include "hactive.h"
 #include "hx86stat.h"
@@ -974,11 +975,13 @@ static PVOID NTAPI ioGetInitialStack(VOID)
     ULONG offset = WhNtVersion == 0x0310 ? 0x178 : WhNtVersion == 0x0350 ? 0x168 : 0x18;
     return *(PVOID *)(thread + offset);
 }
-static BOOLEAN NTAPI ioWithinStackLimits(ULONG_PTR region, SIZE_T size)
+/* LOGICAL, a full register, in the WDK 7.1 wdm.h. Below DISPATCH_LEVEL, where
+ * the page allows the call, the thread's one stack is all there is. */
+static ULONG NTAPI ioWithinStackLimits(ULONG_PTR region, SIZE_T size)
 {
     ULONG_PTR low, high;
     ioGetStackLimits(&low, &high);
-    return region >= low && region + size <= high && region + size >= region;
+    return Wh600WithinLimits(low, high, region, size);
 }
 
 /* --------------------------------------------------------- I/O manager */
@@ -1919,6 +1922,7 @@ PVOID WhXpFrameLookup(VOID)
 #include "../kernel/wdxpkd.h"
 
 static WK_XP_KD_PAIR nativeDebugger;
+static const volatile BOOLEAN *debuggerEnabled, *debuggerAbsent;
 
 static PVOID lookupDebugger(PVOID owner, const char *name)
 {
@@ -1931,6 +1935,8 @@ VOID WhXpDebuggerInit(VOID)
      * the native pair before hosted drivers can call it at raised IRQL. */
     WH_MODULE *kernel = WhFindModule("ntoskrnl.exe");
     if (kernel) WkXpKdCapture(&nativeDebugger, lookupDebugger, kernel);
+    debuggerEnabled = WhSystemData("KdDebuggerEnabled", sizeof(BOOLEAN));
+    debuggerAbsent = WhSystemData("KdDebuggerNotPresent", sizeof(BOOLEAN));
 }
 
 /* NT 3.1 to 4.0 export no pair: no debugger control to report. */
@@ -1942,20 +1948,18 @@ static NTSTATUS setNativeDebugger(BOOLEAN enable)
 static NTSTATUS NTAPI kdDisableDebugger(VOID) { return setNativeDebugger(FALSE); }
 static NTSTATUS NTAPI kdEnableDebugger(VOID) { return setNativeDebugger(TRUE); }
 static NTSTATUS NTAPI kdChangeOption(ULONG option, ULONG inLength, PVOID in, ULONG outLength, PVOID out, PULONG outNeeded)
-{ (void)option; (void)inLength; (void)in; (void)outLength; (void)out; if (outNeeded) *outNeeded = 0; return STATUS_DEBUGGER_INACTIVE; }
-static BOOLEAN NTAPI kdRefreshDebuggerNotPresent(VOID) { return TRUE; }
+{
+    if (outNeeded) *outNeeded = 0;
+    return Wh600KdOption((BOOLEAN)(debuggerEnabled && *debuggerEnabled), option, inLength, in, outLength, out);
+}
+/* The kernel's own last word. The host cannot ask the debugger's machine. */
+static BOOLEAN NTAPI kdRefreshDebuggerNotPresent(VOID) { return Wh600NoDebugger(debuggerEnabled, debuggerAbsent); }
 static ULONG NTAPI vDbgPrintEx(ULONG component, ULONG level, PCCH format, va_list args)
 { return WhLogExV(NULL, component, level, format, args); }
 static ULONG NTAPI vDbgPrintExWithPrefix(PCCH prefix, ULONG component, ULONG level, PCCH format, va_list args)
 { return WhLogExV(prefix, component, level, format, args); }
 
 /* ------------------------------------------------------------------ RTL */
-
-static WCHAR NTAPI rtlDowncaseUnicodeChar(WCHAR c)
-{
-    if ((c >= 'A' && c <= 'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7)) return c + 32;
-    return c;
-}
 
 static NTSTATUS NTAPI rtlInitStringEx(PSTRING s, PCSZ text)
 {
@@ -2212,7 +2216,7 @@ const WH_EXPORT WhKernelFallback3[] = {
     E("KdEnableDebugger", kdEnableDebugger), E("KdChangeOption", kdChangeOption),
     E("KdRefreshDebuggerNotPresent", kdRefreshDebuggerNotPresent), E("vDbgPrintEx", vDbgPrintEx),
     E("vDbgPrintExWithPrefix", vDbgPrintExWithPrefix),
-    E("RtlDowncaseUnicodeChar", rtlDowncaseUnicodeChar), E("RtlInitStringEx", rtlInitStringEx),
+    E("RtlDowncaseUnicodeChar", Wh600DowncaseChar), E("RtlInitStringEx", rtlInitStringEx),
     E("RtlInt64ToUnicodeString", rtlInt64ToUnicodeString), E("RtlIntPtrToUnicodeString", rtlIntPtrToUnicodeString),
     E("RtlHashUnicodeString", rtlHashUnicodeString), E("RtlStringFromGUID", rtlStringFromGUID),
     E("RtlGUIDFromString", rtlGUIDFromString),

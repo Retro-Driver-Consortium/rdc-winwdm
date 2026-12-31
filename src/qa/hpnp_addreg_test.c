@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,7 @@
 #define STATUS_BUFFER_OVERFLOW ((NTSTATUS)0x80000005)
 #define STATUS_NO_MORE_ENTRIES ((NTSTATUS)0x8000001A)
 #define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022)
+#define STATUS_OBJECT_NAME_COLLISION ((NTSTATUS)0xC0000035)
 #define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023)
 #define STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xC0000034)
 #define STATUS_OBJECT_PATH_NOT_FOUND ((NTSTATUS)0xC000003A)
@@ -43,7 +45,9 @@ typedef int NTSTATUS;
 typedef void *PVOID, *HANDLE, **PHANDLE, *PDEVICE_OBJECT;
 typedef struct { USHORT Length, MaximumLength; PWCHAR Buffer; } UNICODE_STRING, *PUNICODE_STRING;
 typedef enum { KeyBasicInformation } KEYINFO;
-typedef enum { KeyValueBasicInformation, KeyValueFullInformation } VALUEINFO;
+typedef enum { KeyValueBasicInformation, KeyValueFullInformation, KeyValuePartialInformation } VALUEINFO;
+typedef struct { ULONG TitleIndex, Type, DataLength; UCHAR Data[1]; } KEY_VALUE_PARTIAL_INFORMATION;
+#define FIELD_OFFSET(type, field) ((ULONG)offsetof(type, field))
 /* ntddk.h's layouts; the time stamp as two words. */
 typedef struct { ULONG LastWrite[2], TitleIndex, NameLength; WCHAR Name[1]; } KEY_BASIC_INFORMATION;
 typedef struct { ULONG TitleIndex, Type, DataOffset, DataLength, NameLength; WCHAR Name[1]; } KEY_VALUE_FULL_INFORMATION;
@@ -52,11 +56,12 @@ typedef struct {
     PDEVICE_OBJECT Pdo;
     WH_DRIVER *Function, *AddRegDriver;
     ULONG Number;
-    WCHAR AddRegId[96];
+    WCHAR AddRegId[96], DeviceId[128], KeyPath[160];
 } WH_NODE;
 
 #include HPURE
 #include H600PURE
+#include HTREE
 
 static int checks, failures;
 static void check(int ok, const char *name, int line)
@@ -69,15 +74,19 @@ static void check(int ok, const char *name, int line)
 #define CHECK(ok, name) check((ok) != 0, name, __LINE__)
 
 /* -------------------------------------------------------- the registry */
-typedef struct VALUE { WCHAR Name[64]; ULONG Type, Bytes; UCHAR Data[64]; struct VALUE *Next; } VALUE;
+typedef struct VALUE { WCHAR Name[64]; ULONG Type, Bytes; UCHAR Data[4096]; struct VALUE *Next; } VALUE;
 typedef struct KEY { WCHAR Name[128]; struct KEY *Parent, *Child, *Next; VALUE *Value; } KEY;
 
 static KEY root, devices[2][2];             /* the host's key; two nodes' driver and hardware keys */
+static KEY serialComm;                      /* HARDWARE\DEVICEMAP\SERIALCOMM */
+static BOOLEAN links[256], noWrite;         /* \DosDevices\COMn; a failing write of PortName */
 static int handles, blocks;
 static struct { PCWSTR Name; NTSTATUS Status; } failOpen, failMarker, failTarget;
 static NTSTATUS present = STATUS_BUFFER_OVERFLOW;   /* a value that does not fit the probe's buffer */
 static void (*afterMissing)(void);          /* run once a target was found without a value */
 static int opened;
+static BOOLEAN noLarge;                     /* no memory for more than the first buffer */
+static int skipLines, nameLines;
 static int logLines, failLines;
 static ULONG lastKept, lastNode;
 static UNICODE_STRING WhHostRegistryPath;
@@ -92,7 +101,7 @@ static void WhWcsCopy(PWCHAR out, PCWSTR in, SIZE_T capacity)
 static void WhWcsAppend(PWCHAR out, PCWSTR in, SIZE_T capacity)
 { SIZE_T n = WhWcsLen(out); WhWcsCopy(out + n, in, capacity - n); }
 static void WhCopy(void *out, const void *in, size_t bytes) { memcpy(out, in, bytes); }
-static void *WhAlloc(int pool, size_t bytes) { (void)pool; ++blocks; return malloc(bytes); }
+static void *WhAlloc(int pool, size_t bytes) { (void)pool; if (noLarge && bytes > 2048) return NULL; ++blocks; return malloc(bytes); }
 static void WhFree(void *p) { --blocks; free(p); }
 static WCHAR RtlUpcaseUnicodeChar(WCHAR c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 
@@ -128,7 +137,7 @@ static NTSTATUS WhOpenKey(PHANDLE out, HANDLE parent, PCWSTR name, BOOLEAN creat
 {
     KEY *key;
     *out = (HANDLE)&opened;                 /* nothing a caller may use */
-    if (!parent) key = &root;
+    if (!parent) key = name ? &serialComm : &root;
     else {
         if (failOpen.Name && same(name, failOpen.Name) && underMarkers(child(parent, name, 0))) return failOpen.Status;
         key = child(parent, name, create);
@@ -206,6 +215,18 @@ static NTSTATUS ZwQueryValueKey(HANDLE handle, PUNICODE_STRING name, VALUEINFO k
 {
     KEY *key = handle;
     int marker = underMarkers(key);
+    if (kind == KeyValuePartialInformation) {
+        VALUE *v = value(key, name->Buffer, name->Length / sizeof(WCHAR));
+        KEY_VALUE_PARTIAL_INFORMATION *info = buffer;
+        if (!v) return STATUS_OBJECT_NAME_NOT_FOUND;
+        *got = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + v->Bytes;
+        if (*got > bytes) return STATUS_BUFFER_OVERFLOW;
+        memset(buffer, 0xcc, bytes);
+        info->Type = v->Type;
+        info->DataLength = v->Bytes;
+        memcpy(info->Data, v->Data, v->Bytes);
+        return STATUS_SUCCESS;
+    }
     CHECK(kind == KeyValueBasicInformation && bytes == 16 && !((size_t)buffer & 3), "the probe's buffer");
     if (marker && failMarker.Name && sameChars(name->Buffer, name->Length / sizeof(WCHAR), failMarker.Name))
         return failMarker.Status;
@@ -223,6 +244,69 @@ static NTSTATUS ZwQueryValueKey(HANDLE handle, PUNICODE_STRING name, VALUEINFO k
     return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
+static void RtlInitUnicodeString(PUNICODE_STRING out, PCWSTR text)
+{
+    out->Buffer = (PWCHAR)text;
+    out->Length = (USHORT)(WhWcsLen(text) * sizeof(WCHAR));
+    out->MaximumLength = (USHORT)(out->Length + sizeof(WCHAR));
+}
+static void WhZero(void *p, size_t bytes) { memset(p, 0, bytes); }
+
+static NTSTATUS WhQueryValue(HANDLE key, PCWSTR name, PULONG type, PVOID data, PULONG bytes)
+{
+    VALUE *v = value(key, name, WhWcsLen(name));
+    if (!v) return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (v->Bytes > *bytes) return STATUS_BUFFER_OVERFLOW;
+    memcpy(data, v->Data, v->Bytes);
+    *bytes = v->Bytes;
+    *type = v->Type;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS WhSetValue(HANDLE key, PCWSTR name, ULONG type, const void *data, ULONG bytes)
+{
+    if (noWrite) return STATUS_ACCESS_DENIED;
+    put(key, name, WhWcsLen(name), type, data, bytes);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
+{
+    VALUE **at;
+    for (at = &((KEY *)key)->Value; *at; at = &(*at)->Next)
+        if (sameChars(name->Buffer, name->Length / sizeof(WCHAR), (*at)->Name)) {
+            VALUE *v = *at;
+            *at = v->Next;
+            free(v);
+            return STATUS_SUCCESS;
+        }
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+static unsigned linkOf(PUNICODE_STRING name)
+{
+    unsigned number = 0, i;
+    CHECK(!memcmp(name->Buffer, L"\\DosDevices\\COM", 15 * sizeof(WCHAR)), "a port's link");
+    for (i = 15; name->Buffer[i]; ++i) number = number * 10 + name->Buffer[i] - '0';
+    return number;
+}
+static int linksMade;
+static NTSTATUS IoCreateSymbolicLink(PUNICODE_STRING name, PUNICODE_STRING target)
+{
+    unsigned n = linkOf(name);
+    (void)target;
+    if (links[n]) return STATUS_OBJECT_NAME_COLLISION;
+    links[n] = TRUE;
+    ++linksMade;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS IoDeleteSymbolicLink(PUNICODE_STRING name)
+{
+    links[linkOf(name)] = FALSE;
+    --linksMade;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS WhOpenDeviceKey(PDEVICE_OBJECT device, BOOLEAN hardware, ACCESS_MASK access, PHANDLE key)
 {
     CHECK(access == KEY_ALL_ACCESS, "the node's key is opened to write");
@@ -235,6 +319,9 @@ static void WhLog(const char *format, ...)
 {
     va_list args;
     va_start(args, format);
+    if (strstr(format, "port")) { va_end(args); return; }
+    if (strstr(format, "SymbolicName")) { ++nameLines; va_end(args); return; }
+    if (strstr(format, "were not copied")) { ++skipLines; va_end(args); return; }
     ++logLines;
     if (strstr(format, "failed")) {
         ++failLines;
@@ -280,6 +367,10 @@ static void fresh(void)
 {
     int i, j;
     clear(&root);
+    clear(&serialComm);
+    memset(links, 0, sizeof(links));
+    noWrite = FALSE;
+    skipLines = 0;
     for (i = 0; i < 2; ++i)
         for (j = 0; j < 2; ++j) clear(&devices[i][j]);
     memset(nodes, 0, sizeof(nodes));
@@ -358,6 +449,76 @@ static void rules(void)
         CHECK(is(deep(0), L"Low", "user"), "marked subkey value kept");
         CHECK(is(driverKey, L"Plain", "inf") && is(deep(0), L"High", "inf"), "unmarked value overwritten");
         CHECK(lastKept == 4 && lastNode == 7 && logLines == 1, "the kept values are counted");
+    }
+    /* A value larger than the first buffer, and the one after it. */
+    {
+        static UCHAR large[4096];
+        VALUE *v;
+        for (i = 0; i < sizeof(large); ++i) large[i] = (UCHAR)(i * 7);
+        fresh();
+        put(at(L"Demo", L"Hardware"), L"Table", 5, 3, large, sizeof(large));
+        text(at(L"Demo", L"Hardware"), L"Tuning", "inf");
+        text(child(at(L"Demo", L"Hardware"), L"Sub", 1), L"Low", "inf");
+        apply(&driver, 0);
+        v = value(&devices[0][1], L"Table", 5);
+        CHECK(v && v->Bytes == sizeof(large) && !memcmp(v->Data, large, sizeof(large)), "a large value is copied");
+        CHECK(is(&devices[0][1], L"Tuning", "inf") && is(child(&devices[0][1], L"Sub", 1), L"Low", "inf"), "what follows a large value is copied");
+    }
+    /* What an earlier HOSTCTL cut, and the user's own values beside it. */
+    {
+        static const UCHAR table[] = { 0x11, 0, 0x3f, 0x3f, 0x10, 0x27 };
+        static const WCHAR list[] = L"one\0two\0three\0", cutList[] = L"one\0two\0";
+        static const struct { ULONG type; const void *data; ULONG bytes; int replaced; } old[] = {
+            { 3, table, 2, 1 }, { 3, "\x11\x01", 2, 0 }, { 3, table, 3, 0 }, { 3, table, 1, 0 }, { 3, table, 0, 0 }, { REG_SZ, table, 2, 0 },
+            { 7, cutList, sizeof(cutList), 1 }, { 7, L"one\0", 10, 0 }, { 7, L"one\0six\0", 18, 0 }, { 7, list, 16, 0 }, { REG_SZ, cutList, 18, 0 }
+        };
+        KEY *to = &devices[0][1];
+        VALUE *v;
+        for (i = 0; i < sizeof(old) / sizeof(old[0]); ++i) {
+            const void *whole = old[i].type == 7 || i == 10 ? (const void *)list : table;
+            ULONG type = whole == list ? 7 : 3, bytes = whole == list ? sizeof(list) : sizeof(table);
+            fresh();
+            put(at(L"Demo", L"Hardware"), L"Table", 5, type, whole, bytes);
+            mark(at(L"Demo", L"Hardware.NoClobber"), L"Table");
+            put(to, L"Table", 5, old[i].type, old[i].data, old[i].bytes);
+            apply(&driver, 0);
+            v = value(to, L"Table", 5);
+            CHECK(!old[i].replaced || (v->Type == type && v->Bytes == bytes && !memcmp(v->Data, whole, bytes) && !lastKept), "a cut value is made whole");
+            CHECK(old[i].replaced || (v->Type == old[i].type && v->Bytes == old[i].bytes && lastKept == 1), "a user's value beside a cut one is kept");
+        }
+        /* The marker, or its key, cannot be read. */
+        for (i = 0; i < 2; ++i) {
+            fresh();
+            put(at(L"Demo", L"Hardware"), L"Table", 5, 3, table, sizeof(table));
+            mark(at(L"Demo", L"Hardware.NoClobber"), L"Table");
+            put(to, L"Table", 5, 3, table, 2);
+            if (i) { failOpen.Name = L"Hardware.NoClobber"; failOpen.Status = STATUS_ACCESS_DENIED; }
+            else { failMarker.Name = L"Table"; failMarker.Status = STATUS_ACCESS_DENIED; }
+            apply(&driver, 0);
+            CHECK(value(to, L"Table", 5)->Bytes == 2, "a cut value stays where its marker cannot be read");
+        }
+        /* A template of two items was never cut. */
+        fresh();
+        put(at(L"Demo", L"Hardware"), L"Table", 5, 3, table, 2);
+        put(at(L"Demo", L"Hardware"), L"List", 4, 7, cutList, sizeof(cutList));
+        mark(at(L"Demo", L"Hardware.NoClobber"), L"Table");
+        mark(at(L"Demo", L"Hardware.NoClobber"), L"List");
+        put(to, L"Table", 5, 3, table, 2);
+        put(to, L"List", 4, 7, cutList, sizeof(cutList));
+        apply(&driver, 0);
+        CHECK(lastKept == 2, "a user's value beside a cut one is kept");
+    }
+    /* No memory for a large value: it alone is left out, and told of. */
+    {
+        static UCHAR large[4096];
+        fresh();
+        put(at(L"Demo", L"Hardware"), L"Table", 5, 3, large, sizeof(large));
+        text(at(L"Demo", L"Hardware"), L"Tuning", "inf");
+        noLarge = TRUE;
+        apply(&driver, 0);
+        noLarge = FALSE;
+        CHECK(!value(&devices[0][1], L"Table", 5) && is(&devices[0][1], L"Tuning", "inf"), "what follows a value without memory is copied");
+        CHECK(skipLines == 1, "a value left out is told of");
     }
     /* Another type is still a value of the name. */
     fresh();
@@ -497,9 +658,156 @@ static void longPaths(void)
     handles = 0;
 }
 
+static void wide(KEY *key, PCWSTR name, PCWSTR data)
+{ put(key, name, WhWcsLen(name), REG_SZ, data, (ULONG)(WhWcsLen(data) + 1) * sizeof(WCHAR)); }
+static int port(int node, PCWSTR name)
+{
+    VALUE *v = value(&devices[node][1], L"PortName", 8);
+    return name ? v && v->Type == REG_SZ && v->Bytes == (WhWcsLen(name) + 1) * sizeof(WCHAR) && same((PCWSTR)v->Data, name) : !v;
+}
+static void portTemplate(PCWSTR name)
+{
+    fresh();
+    wide(at(L"Demo", L"Hardware"), L"PortName", name);
+    mark(at(L"Demo", L"Hardware.NoClobber"), L"PortName");
+}
+static KEY *away(PCWSTR device) { return child(child(child(&root, L"Devices", 1), device, 1), L"Device Parameters", 1); }
+
+/* A port's name (record 0216). */
+static void portNames(void)
+{
+    static const PCWSTR odd[] = { L"COM", L"COM0", L"COM03", L"COM3a", L"COM256", L"LPT3", L"COM1000" };
+    unsigned i;
+
+    portTemplate(L"COM*");
+    apply(&driver, 0);
+    CHECK(port(0, L"COM3") && !linksMade, "the first name after the board's ports");
+    apply(&driver, 0);
+    CHECK(port(0, L"COM3"), "a chosen name stays");
+    links[3] = TRUE;
+    apply(&driver, 0);
+    CHECK(port(0, L"COM3"), "a chosen name stays");
+    wide(away(L"first"), L"PortName", L"COM3");
+    links[3] = FALSE;
+    apply(&driver, 1);
+    CHECK(port(1, L"COM4"), "two adapters get two names");
+
+    portTemplate(L"COM*");
+    wide(&serialComm, L"\\Device\\Serial2", L"com3");
+    wide(child(&root, L"RdcUsbSerialPorts", 1), L"0403-6001", L"COM4");
+    wide(away(L"absent"), L"PortName", L"COM5");
+    child(child(&root, L"Devices", 1), L"no hardware key", 1);
+    wide(away(L"another"), L"PortName", L"COM7");
+    links[6] = TRUE;
+    apply(&driver, 0);
+    CHECK(port(0, L"COM8") && links[6] && !linksMade, "every kind of name in use is passed over");
+
+    portTemplate(L"COM*");
+    wide(&serialComm, L"longer than the buffer", L"");
+    serialComm.Value->Bytes = 4096;
+    wide(&serialComm, L"longer than any port's name", L"0123456789012345678901234567");
+    wide(&serialComm, L"\\Device\\Serial2", L"COM3");
+    for (i = 0; i < sizeof(odd) / sizeof(odd[0]); ++i) wide(away(odd[i]), L"PortName", odd[i]);
+    apply(&driver, 0);
+    CHECK(port(0, L"COM4"), "a value that is no port's name counts for nothing");
+
+    portTemplate(L"COM*");
+    for (i = 3; i < 12; ++i) links[i] = TRUE;
+    apply(&driver, 0);
+    CHECK(port(0, L"COM12"), "a number of two digits");
+    for (i = 12; i < 123; ++i) links[i] = TRUE;
+    apply(&driver, 1);
+    CHECK(port(1, L"COM123"), "a number of three digits");
+
+    portTemplate(L"COM9");
+    apply(&driver, 0);
+    CHECK(port(0, L"COM9"), "a name the INF gives is left");
+    portTemplate(L"COM*");
+    wide(&devices[0][1], L"PortName", L"COM9");
+    apply(&driver, 0);
+    CHECK(port(0, L"COM9"), "a name the user gave is left");
+    /* An earlier host copied the text as it stands. */
+    portTemplate(L"COM*");
+    wide(&devices[0][1], L"PortName", L"COM*");
+    apply(&driver, 0);
+    CHECK(port(0, L"COM3"), "the text itself is no name");
+
+    portTemplate(L"COM*");
+    memset(links, TRUE, sizeof(links));
+    apply(&driver, 0);
+    CHECK(port(0, NULL) && !linksMade, "no name when none is free");
+    links[200] = FALSE;
+    apply(&driver, 0);
+    CHECK(port(0, L"COM200"), "tried again at the next start");
+    portTemplate(L"COM*");
+    noWrite = TRUE;
+    apply(&driver, 0);
+    CHECK(port(0, NULL), "no name when it cannot be written");
+}
+
+/* A USB device's SymbolicName, which FTDI's bus driver reads its serial
+ * number from; and the look for a key that makes none. */
+static void symbolicName(PCWSTR id, PCWSTR key)
+{
+    WhWcsCopy(nodes[1].DeviceId, id, 128);
+    WhWcsCopy(nodes[1].KeyPath, key, 160);
+    WhSetUsbDeviceName(&nodes[1]);
+    CHECK(!handles && !blocks, "keys and memory released");
+}
+static int symbolic(PCWSTR expected)
+{
+    VALUE *v = value(&devices[1][1], L"SymbolicName", 12);
+    return expected ? v && v->Type == REG_SZ && v->Bytes == 2 * (WhWcsLen(expected) + 1) && !memcmp(v->Data, expected, v->Bytes) : !v;
+}
+#define USBDEV L"#{a5dcbf10-6530-11d2-901f-00c04fb951ed}"
+static void deviceNames(void)
+{
+    WCHAR longest[160] = L"USB#VID_0403&PID_6001#";
+    int i;
+    fresh();
+    symbolicName(L"USB\\RDCUEHCI_HUB&VID_0409&PID_55AA", L"USB#RDCUEHCI_HUB&VID_0409&PID_55AA#1");
+    CHECK(symbolic(NULL), "a hub gets no name");
+    symbolicName(L"USB\\VID_0403&PID_6010&MI_00", L"USB#VID_0403&PID_6010&MI_00#1234ABCD&00");
+    symbolicName(L"USB\\VID_0403&PID_6010&REV_0500&MI_01", L"Usb.Serial.04036010.0123456789ABCDEF.01");
+    CHECK(symbolic(NULL), "a function gets no name");
+    symbolicName(L"PCI\\VEN_0403&DEV_6001", L"Pci.0.3.0");
+    symbolicName(L"USB\\VID_0403&PID_60011", L"USB#VID_0403&PID_60011#A");
+    symbolicName(L"USB\\VID_0403", L"USB#VID_0403#A");
+    symbolicName(L"USB\\VID_0403&PID_6001", L"");
+    CHECK(symbolic(NULL), "another ID gets no name");
+    symbolicName(L"USB\\VID_0403&PID_6001", L"USB#VID_0403&PID_6001#FTA00001");
+    CHECK(symbolic(L"\\??\\USB#Vid_0403&Pid_6001#FTA00001" USBDEV), "the serial number in the name");
+    symbolicName(L"USB\\VID_0403&PID_6001", L"USB#VID_0403&PID_6001#AD375BD0&4");
+    CHECK(symbolic(L"\\??\\USB#Vid_0403&Pid_6001#AD375BD0&4" USBDEV), "the socket in the name");
+    symbolicName(L"USB\\VID_0403&PID_6001", L"USB#VID_0403&PID_6001#A#B");
+    CHECK(value(&devices[1][1], L"SymbolicName", 12)->Bytes == 2 * (26 + 8 + 39 + 1), "no end inside the serial number");
+    symbolicName(L"USB\\VID_0403&PID_6001&REV_0600", L"Usb.Serial.04036001.0123456789ABCDEF");
+    CHECK(symbolic(L"\\??\\USB#Vid_0403&Pid_6001#0123456789ABCDEF" USBDEV), "a WINUSB device with a serial number");
+    symbolicName(L"USB\\VID_0403&PID_6001&REV_0600", L"4097");
+    CHECK(symbolic(L"\\??\\USB#Vid_0403&Pid_6001#4097" USBDEV), "a WINUSB device without one");
+    for (i = 0; i < 32; ++i) longest[22 + i] = 'S';
+    symbolicName(L"USB\\VID_0403&PID_6001", longest);
+    CHECK(value(&devices[1][1], L"SymbolicName", 12)->Bytes == 2 * (26 + 32 + 39 + 1), "the longest number a reader takes");
+    longest[22 + 32] = 'S';
+    symbolicName(L"USB\\VID_0403&PID_6001", longest);
+    CHECK(value(&devices[1][1], L"SymbolicName", 12)->Bytes == 2 * (26 + 8 + 39 + 1), "a longer one is shortened, not cut");
+    noWrite = TRUE;
+    nameLines = 0;
+    symbolicName(L"USB\\VID_0403&PID_6001", L"USB#VID_0403&PID_6001#FTA00001");
+    CHECK(nameLines == 1, "a failed write is told");
+
+    fresh();
+    CHECK(!WhDeviceKeyExists(L"A") && !child(&root, L"Devices", 0), "the look makes no key");
+    child(child(&root, L"Devices", 1), L"A", 1);
+    CHECK(WhDeviceKeyExists(L"A") && !WhDeviceKeyExists(L"B") && !child(child(&root, L"Devices", 0), L"B", 0), "the look makes no key");
+    CHECK(!handles, "keys and memory released");
+}
+
 int main(void)
 {
     rules();
+    portNames();
+    deviceNames();
     interfaces();
     longPaths();
     fresh();

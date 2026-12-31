@@ -2,6 +2,10 @@
 1 ICON "resources/remove.ico"
 #elif defined(WK_SETUP)
 1 ICON "resources/setup.ico"
+#ifdef WK_STARTER
+/* The kit's first SETUP.EXE, on every Windows. */
+1 24 "resources/setup.manifest"
+#endif
 #else
 1 ICON "resources/kit.ico"
 #endif

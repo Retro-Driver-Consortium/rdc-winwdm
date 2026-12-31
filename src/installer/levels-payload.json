@@ -1,7 +1,5 @@
 {
   "../build/HOSTCTL.EXE": {"levels": ["95", "98ME", "NT4", "NT5X86", "NT5X64"]},
-  "../build/INFCONV.EXE": {"levels": ["95", "98ME", "NT4", "NT5X86", "NT5X64"]},
-  "../build/INFCONVC.EXE": {"levels": ["95", "98ME", "NT4", "NT5X86", "NT5X64"]},
   "../build/KMDF95/KMDF95.NSH": {"levels": ["95"]},
   "../build/KMDF98/KMDF98.NSH": {"levels": ["98ME"]},
   "../build/KMDF98/WDF01000.SYS": {"levels": ["98ME"]},

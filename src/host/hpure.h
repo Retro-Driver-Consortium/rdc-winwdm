@@ -1068,6 +1068,34 @@ static __inline int WhAddRegKeep(int marker, int target)
     return !WhAddRegMissing(marker) && !WhAddRegMissing(target);
 }
 
+/* HOSTCTL of the releases up to 1.8 stored only the first two items of binary
+ * data (REG_BINARY, 3) and of a list of strings (REG_MULTI_SZ, 7). The length
+ * of such a copy of a template's value, 0 when it would have been whole
+ * (design record 0216). */
+static __inline unsigned long WhAddRegCutBytes(unsigned long type, const void *whole, unsigned long bytes)
+{
+    const unsigned short *text = (const unsigned short *)whole;
+    unsigned long chars = bytes / 2, i = 0, start, n;
+    if (type == 3) return bytes > 2 ? 2 : 0;
+    if (type != 7) return 0;
+    for (n = 0; n < 2; ++n) {
+        for (start = i; i < chars && text[i]; ++i) ;
+        if (i == start || i >= chars) return 0;
+        ++i;
+    }
+    return i < chars && text[i] ? 2 * (i + 1) : 0;      /* a third string */
+}
+
+/* Whether OLD, of WhAddRegCutBytes' length CUT, is that copy. */
+static __inline int WhAddRegCutCopy(unsigned long type, const void *whole, const void *old, unsigned long cut)
+{
+    const unsigned char *a = (const unsigned char *)whole, *b = (const unsigned char *)old;
+    unsigned long i, same = type == 7 ? cut - 2 : cut;
+    for (i = 0; i < same; ++i) if (a[i] != b[i]) return 0;
+    for (; i < cut; ++i) if (b[i]) return 0;
+    return 1;
+}
+
 /* Whether an image file is read on a new thread: when less kernel stack is
  * left here than the margin the read needs (hload.c, readImageFile). */
 static __inline int WhReadOnNewThread(unsigned long left, unsigned long margin)

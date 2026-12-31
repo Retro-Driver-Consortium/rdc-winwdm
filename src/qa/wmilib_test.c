@@ -1,12 +1,16 @@
 /* The routines of wdmwmilib.c against what the documentation says of each
- * minor code (design record 0213).
+ * minor code (design record 0213).  Each request is also sent in a buffer of
+ * exactly its size, which ends where the next page may not be touched.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#define _DEFAULT_SOURCE 1
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include "wdmwmilib.h"
 
 static int checks, failures;
@@ -25,7 +29,11 @@ void IoCompleteRequest(PIRP irp, CCHAR boost) { (void)irp; (void)boost; abort();
 void ExFreePool(PVOID p) { (void)p; abort(); }
 void WkPoolFree(PVOID p) { (void)p; abort(); }
 #else
-void IoCompleteRequest(PIRP irp, CCHAR boost) { (void)boost; completed(irp); }
+/* NT 3.x: the driver host's routine, which knows its IRPs, and not the
+ * kernel's; the kernel's on NT 4.0. */
+ULONG WhNtVersion = 0x0400;
+void WhNt3CompleteRequest(PIRP irp, CCHAR boost) { (void)boost; if (WhNtVersion >= 0x0400) abort(); completed(irp); }
+void IoCompleteRequest(PIRP irp, CCHAR boost) { (void)boost; if (WhNtVersion < 0x0400) abort(); completed(irp); }
 void ExFreePool(PVOID p) { freed(p); }
 #endif
 
@@ -117,7 +125,77 @@ static NTSTATUS send(UCHAR minor, PDEVICE_OBJECT provider, const void *path, ULO
     return WkWmiSystemControl(&context, &device, &irp, &disposition);
 }
 
-int main(void)
+/* Each request at every size, the buffer ending at a page that faults: with
+ * what a request of that size holds, the answer is the one the same request
+ * gets in a larger buffer with other bytes behind it, and these stay. The
+ * buffer need not begin at a multiple of 4 for that: this is run on x86,
+ * which reads and writes a ULONG anywhere. */
+enum { EXACT = 200, BEHIND = 0xa5 };
+static NTSTATUS sendAt(UCHAR minor, unsigned char *at, ULONG bytes)
+{
+    memset(&irp, 0, sizeof(irp));
+    memset(&seen, 0, sizeof(seen));
+    irp.stack.MinorFunction = minor;
+    irp.stack.Parameters.Others.Argument1 = &device;
+    irp.stack.Parameters.Others.Argument2 = (PVOID)&two;
+    irp.stack.Parameters.Others.Argument3 = (PVOID)(uintptr_t)bytes;
+    irp.stack.Parameters.Others.Argument4 = at;
+    disposition = 77;
+    return WkWmiSystemControl(&context, &device, &irp, &disposition);
+}
+
+static void exactSizes(void)
+{
+    long page = sysconf(_SC_PAGESIZE);
+    unsigned char *map = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    unsigned char fields[EXACT], larger[EXACT + 64];
+    ULONG minor, bytes, offset, i;
+    if (map == MAP_FAILED || mprotect(map + page, page, PROT_NONE)) { CHECK(!"no guarded page"); return; }
+    for (minor = 0; minor <= 9; ++minor)
+        for (offset = 56; offset <= 80; offset += 4)
+            for (bytes = 0; bytes <= EXACT; ++bytes) {
+                unsigned char *at = map + page - bytes;
+                NTSTATUS s, t;
+                ULONG d, information, needed = 0;
+                memset(fields, 0, sizeof(fields));
+                U32(fields, 44) = 0x80;
+                U32(fields, 52) = 1;
+                if (minor == 1 || minor == 2) { U32(fields, 56) = offset; U32(fields, 60) = 3; }
+                else { U32(fields, 56) = 7; U32(fields, 60) = offset; U32(fields, 64) = 3; }
+                memcpy(at, fields, bytes);
+                usedBytes = 3;
+                s = sendAt((UCHAR)minor, at, bytes);
+                d = disposition;
+                information = (ULONG)irp.IoStatus.Information;
+                CHECK(irp.completed == (d == WK_WMI_IRP_PROCESSED));
+                CHECK(information <= bytes);
+                memset(larger, BEHIND, sizeof(larger));
+                memcpy(larger, fields, bytes);
+                t = sendAt((UCHAR)minor, larger, bytes);
+                CHECK(s == t && d == disposition && information == irp.IoStatus.Information);
+                CHECK(!memcmp(at, larger, bytes));
+                for (i = bytes; i < sizeof(larger) && larger[i] == BEHIND; ++i) {}
+                CHECK(i == sizeof(larger));
+                if (minor == 8) {
+                    needed = regFlags & 0x20 ? 84 : 92;
+                    CHECK(bytes >= needed ? s == STATUS_SUCCESS && information == needed :
+                          s == (NTSTATUS)0xc0000023L && information == (bytes >= 4 ? 4u : 0u));
+                }
+                if (minor != 0 && minor != 1) continue;
+                /* A query: whole, or the size that it takes in a WNODE of
+                 * its own, which then does take it; nothing below that. */
+                if (minor == 1 && offset < 64) { CHECK(s != STATUS_SUCCESS || !bytes); continue; }
+                needed = minor == 0 ? 88 + 37 : offset + 5;
+                if (minor == 1 && offset == bytes) CHECK(seen.calls == 1 && !seen.avail && !seen.buffer && !seen.lengths);
+                if (bytes >= needed) CHECK(s == STATUS_SUCCESS && information == needed && U32(at, 0) == needed);
+                else if (minor == 1 && bytes < (offset > 64 ? offset : 64)) CHECK(s == (NTSTATUS)0xc000000dL && !information);
+                else if (bytes >= 56) CHECK(s == STATUS_SUCCESS && information == 56 && U32(at, 48) == needed && U32(at, 44) == 0x20);
+                else CHECK(s == (NTSTATUS)0xc0000023L && !information);
+            }
+    munmap(map, 2 * page);
+}
+
+static void requests(void)
 {
     ULONG minor;
     NTSTATUS s;
@@ -327,6 +405,22 @@ int main(void)
     CHECK(WkWmiLookup("WmiSystemControl") && WkWmiLookup("WmiCompleteRequest") && WkWmiLookup("WmiFireEvent") &&
           !WkWmiLookup("WmiOther"));
 
+    regStatus = STATUS_SUCCESS;
+    for (regFlags = 0; regFlags <= 0x20; regFlags += 0x20) exactSizes();
+    /* The same without the driver's routines for a change, a method and an enable. */
+    memset(&context.SetWmiDataBlock, 0, sizeof(context) - offsetof(WK_WMILIB_CONTEXT, SetWmiDataBlock));
+    exactSizes();
+    regFlags = 0;
+    frees = 0;
+}
+
+int main(void)
+{
+    requests();
+#ifndef WK_VMM
+    WhNtVersion = 0x0351;
+    requests();
+#endif
     if (failures) { printf("FAIL: %d of %d WMILIB checks\n", failures, checks); return 1; }
     printf("PASS: %d WMILIB checks\n", checks);
     return 0;

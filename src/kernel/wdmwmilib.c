@@ -8,16 +8,23 @@
 #include "wdmwmilib.h"
 
 /* A driver's pool block freed and its IRP completed as the driver's own call
- * would be: in the VMM image by the routines that hosted drivers import, not
- * by those the image's own files link to. */
+ * would be, by the routines that hosted drivers import and not by those the
+ * image's own files link to: the VMM image's, and on NT 3.x the driver host's
+ * (WhNt3IrpOverride in host/hwdm.c), which keeps a record of the IRP. */
 #ifdef WK_VMM
 VOID WkHostedPoolFree(PVOID address);
 VOID FASTCALL WvIofCompleteRequest(PIRP irp, CCHAR boost);
 #define freePool(p) WkHostedPoolFree(p)
 #define complete(irp, boost) WvIofCompleteRequest(irp, boost)
 #else
+extern ULONG WhNtVersion;               /* host/host.h */
+VOID NTAPI WhNt3CompleteRequest(PIRP irp, CCHAR boost);     /* host/hirp.h */
 #define freePool(p) ExFreePool(p)
-#define complete(irp, boost) IoCompleteRequest(irp, boost)
+static VOID complete(PIRP irp, CCHAR boost)
+{
+    if (WhNtVersion < 0x0400) WhNt3CompleteRequest(irp, boost);
+    else IoCompleteRequest(irp, boost);
+}
 #endif
 
 /* IRP_MJ_SYSTEM_CONTROL's minor codes. */

@@ -355,7 +355,11 @@ Page custom AudioPage AudioLeave
   !insertmacro FlushHiveVolume
 !endif
 !macroend
+!include "setup_redist.nsh"
+!insertmacro RestartMarkFunctions ""
+!insertmacro RestartMarkFunctions "un."
 !include "setup_upgrade.nsh"
+!include "setup_converter.nsh"
 !include "setup_upgrade95.nsh"
 
 ; Flush after cleanup on a failed install or uninstall.
@@ -371,10 +375,22 @@ Page custom AudioPage AudioLeave
 
 ; Keep the handle open until the process exits, across the wizard pages.
 ; NT3 Setup and Uninstall use the same name on NT 4.0.
+; From Windows 2000 on a second one is seen from every session. It has a name
+; of its own, for in a console session both names lie in one place. The starter of
+; a /REDIST run holds both and waits for this Setup (record 0220, section 7).
 !macro LockKit prefix
   System::Call 'kernel32::SetLastError(i 0)'
   System::Call 'kernel32::CreateMutexA(i 0, i 0, t "WINWDM-Kit-Setup") i .r0 ?e'
   Pop $1
+  !insertmacro RedistHeld
+  ${If} $0 != 0
+  ${AndIf} $1 != 183
+  ${AndIf} ${AtLeastWin2000}
+    System::Call 'kernel32::SetLastError(i 0)'
+    System::Call 'kernel32::CreateMutexA(i 0, i 0, t "Global\WINWDM-Kit-Setup-All") i .r0 ?e'
+    Pop $1
+    !insertmacro RedistHeld
+  ${EndIf}
   ${If} $0 == 0
   ${OrIf} $1 == 183
     Push "Could not acquire the kit mutex (handle=$0, error=$1)"
@@ -717,6 +733,7 @@ Function .onInit
 !ifdef KIT_FOLDER_LEVEL
   Call CheckKitFolder
 !endif
+  !insertmacro RedistRead
   !insertmacro LockKit ""
   Call DetectLevelSystem
   ${If} $LevelSystem == "WIN95"
@@ -1574,6 +1591,7 @@ Section "-WINWDM base"
       Push "Setup aborted: Close RDC WinWDM Info and run Setup again."
       Call AppendSetupLog
       SetErrorLevel 2
+      Call RedistBusy
       Abort "Close RDC WinWDM Info and run Setup again."
     info_replaceable:
   ${EndIf}
@@ -1636,6 +1654,9 @@ Section "-WINWDM base"
     Call KmdfLegacyGate
   ${EndIf}
 !endif
+  ; The last step that changes nothing, but for what a cut run left of the
+  ; converter: whether it is there to be installed.
+  Call ConverterFind
   ; 98/Me maintenance puts the supplement back (Recover98Supplement) after
   ; the checks that write nothing and before any step that can abort.
   ${If} $Maintenance == 1
@@ -1744,7 +1765,7 @@ Section "-WINWDM base"
     ClearErrors
     CreateDirectory "$SMPROGRAMS\RDC WinWDM"
     CreateShortcut "$SMPROGRAMS\RDC WinWDM\RDC WinWDM Info.lnk" "$INSTDIR\INFO.EXE" "" "$INSTDIR\INFO.EXE" 0
-    CreateShortcut "$SMPROGRAMS\RDC WinWDM\RDC INF Converter.lnk" "$INSTDIR\INFCONV.EXE" "" "$INSTDIR\INFCONV.EXE" 0
+    !insertmacro ConverterShortcut
     SetShellVarContext current
     IfErrors 0 +2
       Call MaintenanceFailed
@@ -1804,10 +1825,8 @@ Section "-WINWDM base"
     File "../build/HOSTCTL.EXE"
     IfErrors failed
     ; RDC INF Converter on every system, one x86 image each, run under WOW64
-    ; on x64 (design record 0111, sections 2 and 14).
-    File "../build/INFCONV.EXE"
-    IfErrors failed
-    File "../build/INFCONVC.EXE"
+    ; on x64 (design record 0111, sections 2 and 14), from beside Setup.
+    Call ConverterPlace
     IfErrors failed
     File "../build/NT3/INFO.EXE"
     IfErrors failed
@@ -2109,6 +2128,8 @@ Section "-WINWDM base"
       ; This WINWDM.386 reads WDM 6.00 (value 2); a later maintenance run
       ; reads this.
       StrCpy $Wdm95FilesWritten 1
+      ; The driver that was registered is loaded at the next start.
+      StrCpy $RestartNoted 1
       StrCpy $BaseOperation "write ARP Wdm600Files"
       WriteRegDWORD HKLM "${ARP}" "Wdm600Files" 1
       IfErrors rollback
@@ -2128,6 +2149,7 @@ Section "-WINWDM base"
           IfErrors rollback
         ${EndIf}
         StrCpy $Wdm95MaxChanged 1
+        StrCpy $RestartNoted 1
         WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel" "$Target"
         IfErrors rollback
         WriteRegStr HKLM "${ARP}" "WdmMaxLevelValue" "$Target"
@@ -2140,6 +2162,7 @@ Section "-WINWDM base"
         ${If} $Wdm95ApproxBefore == ""
           ClearErrors
           StrCpy $Wdm95ApproxChanged 1
+        StrCpy $RestartNoted 1
           WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate" "$Approximate"
           IfErrors rollback
           WriteRegDWORD HKLM "${ARP}" "WdmApproximate" $Approximate
@@ -2176,7 +2199,7 @@ Section "-WINWDM base"
   ClearErrors
   CreateDirectory "$SMPROGRAMS\RDC WinWDM"
   CreateShortcut "$SMPROGRAMS\RDC WinWDM\RDC WinWDM Info.lnk" "$INSTDIR\INFO.EXE" "" "$INSTDIR\INFO.EXE" 0
-  CreateShortcut "$SMPROGRAMS\RDC WinWDM\RDC INF Converter.lnk" "$INSTDIR\INFCONV.EXE" "" "$INSTDIR\INFCONV.EXE" 0
+  !insertmacro ConverterShortcut
   SetShellVarContext current
   IfErrors rollback
   ClearErrors
@@ -2671,6 +2694,7 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
         SetRebootFlag true
       ${EndIf}
       ${If} $Approximate != $CurrentApproximate
+        StrCpy $RestartNoted 1
         ClearErrors
         WriteRegDWORD HKLM "${ARP}" "WdmApproximate" $Approximate
         IfErrors 0 +2
@@ -2921,6 +2945,7 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     Return
   ${EndIf}
   StrCpy $NativeAddonInstalled 1
+  StrCpy $RestartNoted 1
   ; Nothing of the option's left to fail: the mark goes, and only then is
   ; the user told to adopt.
   StrCmp $Wdm120Held "1" 0 w120_done
@@ -3042,8 +3067,8 @@ FunctionEnd
 
 Function RefreshDesktopTools
   !insertmacro UpgradePayload "../build/HOSTCTL.EXE" "$INSTDIR" HOSTCTL EXE tools_failed
-  !insertmacro UpgradePayload "../build/INFCONV.EXE" "$INSTDIR" INFCONV EXE tools_failed
-  !insertmacro UpgradePayload "../build/INFCONVC.EXE" "$INSTDIR" INFCONVC EXE tools_failed
+  Call ConverterPlace
+  IfErrors tools_failed
   !insertmacro UpgradePayload "../build/NT3/INFO.EXE" "$INSTDIR" INFO EXE tools_failed
   ${If} ${IsWinNT4}
     !insertmacro UpgradePayload "../build/HOSTCTL.EXE" "$INSTDIR\HOST" HOSTCTL EXE tools_failed
@@ -3256,6 +3281,9 @@ Function Wdm600Install
   Call Wdm600DiscardStage
   Call Wdm120DropMark
   StrCpy $NativeAddonInstalled 1
+  ${If} ${IsWin2000}
+    StrCpy $RestartNoted 1
+  ${EndIf}
   Return
   discard:
     Call Wdm600DiscardStage
@@ -4188,6 +4216,12 @@ Function un.onUninstFailed
 FunctionEnd
 ; Files kept for the next start are named in the SYSTEM hive.
 Function un.onUninstSuccess
+  ${If} ${RebootFlag}
+    Call un.RestartMark
+  ${Else}
+    Call un.RestartUnmark
+  ${EndIf}
+  ClearErrors
   Call un.SettleSystemHive
 FunctionEnd
 Function .onInstSuccess
@@ -4198,11 +4232,30 @@ Function .onInstSuccess
     Push "Setup: section script completed (restart flagged)."
   setup_finished_log:
     Call SetupCheckpoint
+  ${If} ${RebootFlag}
+    StrCpy $RestartNoted 1
+  ${EndIf}
+  ${If} $RestartNoted == 1
+    Call RestartMark
+    ${If} ${Errors}
+      Push "Setup: could not note that Windows has to be restarted."
+      Call AppendSetupLog
+      ClearErrors
+    ${EndIf}
+    ; A component that failed has set its own code.
+    GetErrorLevel $0
+    ${If} $RedistRun == 1
+    ${AndIf} $0 <= 0
+      SetErrorLevel 10
+    ${EndIf}
+  ${EndIf}
   Call Kmdf98RestartAsked
 FunctionEnd
 
 ; A failed install takes back the WDM supplement placed by this run.
 Function .onInstFailed
+  StrCmp $RedistStop "" +2
+    SetErrorLevel $RedistStop
   ${If} $BaseCheckingVxdRemoval == 1
     Push "Setup aborted: Setup could not remove the WINWDM.386 boot registration. Driver files were retained."
     Call AppendSetupLog
@@ -4239,6 +4292,7 @@ Function MaintenanceFailed
     ${AndIf} $Winmm95Busy == 1
       MessageBox MB_OK|MB_ICONSTOP "Setup could not finish the upgrade. Close all programs that play sound, then run Setup again." /SD IDOK
       SetErrorLevel 2
+      Call RedistBusy
       Abort
     ${EndIf}
 !endif
@@ -4670,6 +4724,9 @@ Function KmdfMaintenanceResult
   ; Setup asks the user to restart Windows, then retry removal or run Setup again.
   MessageBox MB_OK|MB_ICONEXCLAMATION "$KmdfResult" /SD IDOK
   SetErrorLevel 2
+  Call RedistBusy
+  Call RestartMark
+  ClearErrors
   Push "Setup aborted: $KmdfResult"
   Call AppendSetupLog
   Abort "$KmdfResult"
@@ -4691,6 +4748,7 @@ Function SaveMaintenanceLevels
       ${If} $Approximate == 1
       ${OrIf} $Approximate == 2
         StrCpy $Wdm95ApproxChanged 1
+        StrCpy $RestartNoted 1
         WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate" "$Approximate"
         IfErrors failed
         WriteRegDWORD HKLM "${ARP}" "WdmApproximate" $Approximate
@@ -4698,6 +4756,7 @@ Function SaveMaintenanceLevels
       ${ElseIf} $Wdm95ApproxRecord == 1
       ${OrIf} $Wdm95ApproxRecord == 2
         StrCpy $Wdm95ApproxChanged 1
+        StrCpy $RestartNoted 1
         ${If} $Wdm95ApproxBefore == $Wdm95ApproxRecord
           DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
           IfErrors failed
@@ -4720,6 +4779,7 @@ Function SaveMaintenanceLevels
           IfErrors failed
         ${EndIf}
         StrCpy $Wdm95MaxChanged 1
+        StrCpy $RestartNoted 1
         WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel" "$Target"
         IfErrors failed
         WriteRegStr HKLM "${ARP}" "WdmMaxLevelValue" "$Target"
@@ -4757,6 +4817,10 @@ Function SaveMaintenanceLevels
       ${OrIf} $CurrentWdm == "6.00"
         StrCpy $1 1
       ${EndIf}
+    ${EndIf}
+    ${If} $R9 == 1
+    ${OrIf} $1 == 1
+      StrCpy $RestartNoted 1
     ${EndIf}
     ${If} $1 == 1
       ${If} $Approximate == 1

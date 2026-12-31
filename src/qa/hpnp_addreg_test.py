@@ -1,5 +1,7 @@
 # The host's replay of the INF settings with their no-clobber markers (design
-# record 0188, section 3.3): hpnp_addreg_test.c over the functions of hpnp.c,
+# record 0188, section 3.3), its choice of a port's name and the name of a USB
+# device in the device's own key (record 0216):
+# hpnp_addreg_test.c over the functions of hpnp.c,
 # then the same with one fault planted at a time. Each altered copy must
 # build and fail the check named for it.
 # Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
@@ -37,6 +39,24 @@ ALTERATIONS = (
     ("a long component cut", REFUSE_PART, "", "long component refused"),
     ("the kept values not counted", "    ++kept->Kept;\n", "", "the kept values are counted"),
     ("a failed reading not told", PROBE, PROBE + "    if (!NT_SUCCESS(status)) return status;\n", "reading failure keeps value"),
+    ("a large value ends the copying", "            if (status != STATUS_BUFFER_OVERFLOW && status != STATUS_BUFFER_TOO_SMALL) break;\n            status = growCopyBuffer(&buffer, &bytes, got, 0,", "            if (!level600 || (status != STATUS_BUFFER_OVERFLOW && status != STATUS_BUFFER_TOO_SMALL)) break;\n            status = growCopyBuffer(&buffer, &bytes, got, 0,", "a large value is copied"),
+    ("a cut value kept", "            if (!addRegCut(keep, to, &name, v)) continue;\n", "            if (1 || !addRegCut(keep, to, &name, v)) continue;\n", "a cut value is made whole"),
+    ("any value of a cut one's length replaced", " && WhAddRegCutCopy(v->Type, data, old->Data, cut)", "", "a user's value beside a cut one is kept"),
+    ("a cut value replaced where the marker's key cannot be opened", "if (!cut || keep == WH_KEEP_EVERY) return FALSE;", "if (!cut) return FALSE;\n    if (keep == WH_KEEP_EVERY) put(keep = &serialComm, name->Buffer, name->Length / sizeof(WCHAR), REG_DWORD, &cut, 4);", "a cut value stays where its marker cannot be read"),
+    ("a cut value replaced where the marker cannot be read", "    if (!NT_SUCCESS(marker) && marker != STATUS_BUFFER_OVERFLOW && marker != STATUS_BUFFER_TOO_SMALL) return FALSE;\n", "    (void)marker;\n", "a cut value stays where its marker cannot be read"),
+    ("another type taken for a cut value", "old->Type == v->Type && ", "", "a user's value beside a cut one is kept"),
+    ("a value without memory ends the copying", "        if (skipped) continue; ", "        if (skipped) break; ", "what follows a value without memory is copied"),
+    ("no port is named", "        if (hardware) namePort(target, n->Number);\n", "        if (0) namePort(target, n->Number);\n", "the first name after the board's ports"),
+    ("the ports of this start not looked at", "        portsOfTable(NULL,", "        if (0) portsOfTable(NULL,", "every kind of name in use is passed over"),
+    ("the numbers the other serial driver keeps not looked at", "            portsOfTable(host,", "            if (0) portsOfTable(host,", "every kind of name in use is passed over"),
+    ("the host's own ports not looked at", "            portsOfDevices(host, taken, buffer);\n", "            if (0) portsOfDevices(host, taken, buffer);\n", "two adapters get two names"),
+    ("the links not looked at", "            if (!portLinkFree(name)) continue;\n", "            if (0 && !portLinkFree(name)) continue;\n", "every kind of name in use is passed over"),
+    ("a trial link left", "    IoDeleteSymbolicLink(&link);\n    return TRUE;", "    if (0) IoDeleteSymbolicLink(&link);\n    return TRUE;", "the first name after the board's ports"),
+    ("a value too long taken for the end", "status == STATUS_BUFFER_TOO_SMALL) continue;    /*", "status == STATUS_BUFFER_TOO_SMALL) break;    /*", "a value that is no port's name counts for nothing"),
+    ("the name's end not written", "text, (chars + 1) * sizeof(WCHAR));", "text, chars * sizeof(WCHAR));", "the serial number in the name"),
+    ("the look for a key makes one", "WhOpenKey(&key, devices, name, FALSE)", "WhOpenKey(&key, devices, name, TRUE)", "the look makes no key"),
+    ("a failed write not told", "    if (!NT_SUCCESS(status)) WhLog(\"host: node %u: SymbolicName", "    if (0) WhLog(\"host: node %u: SymbolicName", "a failed write is told"),
+    ("the text left where no name is free", "    ZwDeleteValueKey(hardware, &value);\n", "    if (0) ZwDeleteValueKey(hardware, &value);\n", "no name when none is free"),
 )
 
 
@@ -63,6 +83,7 @@ def main():
             subprocess.run(cc + ["-std=c11", "-fshort-wchar", "-Wall", "-Wextra", "-Werror", "-O2", "-I", str(folder),
                                  '-DHPURE="%s"' % (SRC / "host/hpure.h").as_posix(),
                                  '-DH600PURE="%s"' % (SRC / "host/h600pure.h").as_posix(),
+                                 '-DHTREE="%s"' % (SRC / "host/htree.h").as_posix(), str(SRC / "host/htree.c"),
                                  str(SRC / "qa/hpnp_addreg_test.c"), "-o", str(exe)], check=True)
             return subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
 

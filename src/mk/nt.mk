@@ -12,6 +12,7 @@ CHECK_SELFTESTS += qa/kmdf_nt3_host_test.py qa/wkwdfboot_alter.py
 CHECK_SELFTESTS += qa/hxptimernt_alter.py
 CHECK_SELFTESTS += qa/hstack_test.py qa/hpnp_interface_test.py qa/hpnp_driverkey_test.py qa/hntio_b4_test.py
 CHECK_SELFTESTS += qa/h600use_alter.py
+CHECK_SELFTESTS += qa/h600more_alter.py
 CHECK_SELFTESTS += qa/hapcfind_alter.py qa/hmutex31_alter.py
 CHECK_TESTS += build/hiso_test build/avstream_format_test
 CHECK_TESTS += build/hdma_test build/hdma_x86_test build/hwdm_test
@@ -65,7 +66,7 @@ build/hostinv_test: qa/hostinv_test.c qa/hostctl_inventory.h host/hinventory.h i
 
 # Record 0188: no-clobber INF values across the host's replay, and the node key request.
 CHECK_TESTS += build/hostkey_test
-CHECK_SELFTESTS += qa/hostctl_template_test.py qa/hostctl_record_test.py qa/hostctl_winmm_test.py qa/hostctl_wave_test.py qa/hostctl_image_test.py qa/hostctl_delete_test.py qa/hpnp_addreg_test.py qa/hbus_nodekey_test.py qa/hostkey_alter.py qa/nodekey_judge.py
+CHECK_SELFTESTS += qa/hostctl_template_test.py qa/hostctl_record_test.py qa/hostctl_winmm_test.py qa/hostctl_wave_test.py qa/hostctl_image_test.py qa/hostctl_delete_test.py qa/hpnp_addreg_test.py qa/hbus_nodekey_test.py qa/hbus_childkey_test.py qa/hostkey_alter.py qa/nodekey_judge.py
 build/hostkey_test: qa/hostkey_test.c qa/hostctl_nodekey.h host/hnodekey.h include/wkhostkey.h include/wkhostinv.h host/hcontrol.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostkey_test.c -o $@
 
@@ -80,7 +81,7 @@ CHECK_TESTS += build/htree_test build/hwdm600_test build/hsdpure_test build/hrun
 # HOSTCTL install wkbus / wkfilt), and the override of the WDM level (design
 # record 0006, sections 10 and 12: a library and two drivers that import it).
 MSVC_IMAGES += build/winwdm.lib build/WDMHOST.SYS     build/WKS064.SYS build/WKS076.SYS build/WKSADPT.SYS build/WKSPCI.SYS build/WKSCTRL.SYS     build/WKEDUDMA.SYS build/WKEDUIRQ.SYS build/WKUSBT.SYS build/WKSCSIT.SYS build/WKBUS.SYS     build/WKLVLIB.SYS build/WKLVLA.SYS build/WKLVLB.SYS build/WKQRV.SYS build/WKQRS.SYS build/WKQCP.SYS
-MSVC_IMAGES += build/WKW600T.SYS build/WK6USE.SYS
+MSVC_IMAGES += build/WKW600T.SYS build/WK6USE.SYS build/WK6MORE.SYS
 MSVC_IMAGES += build/WKHCF.SYS
 
 .PHONY: wkhcf-check
@@ -383,6 +384,12 @@ CHECK_TESTS += build/h600use_test
 build/h600use_test: qa/h600use_test.c host/h600use.c host/h600use.h host/hreslist.h host/h600pure.h qa/h600use_host.h qa/wkw120_host/ntddk.h \
     kernel/wdxpversion.h include/wkwdfroute.h | build
 	$(CC) -m32 -DWKW120_ELF_TEST -DWH_600USE_TEST -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+# The WDM 6.00 names of record 0218.
+CHECK_TESTS += build/h600more_test
+build/h600more_test: qa/h600more_test.c host/h600more.c host/h600more.h host/h600pure.h qa/h600more_host.h qa/wkw120_host/ntddk.h \
+    kernel/wkw120downcase.h kernel/wdxpversion.h include/wkwdfroute.h | build
+	$(CC) -m32 -DWKW120_ELF_TEST -DWH_600MORE_TEST -std=c11 -Wall -Wextra -Werror -Wno-multichar -O2 $(filter %.c,$^) -o $@
 
 # WDM 6.00 legacy NT debug-print callback admission and rundown.
 CHECK_TESTS += build/hcov2d_test

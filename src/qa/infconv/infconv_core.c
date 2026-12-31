@@ -14,13 +14,15 @@
 #define INFCONV_BUILD "unversioned"
 #endif
 
-#ifdef WK_KIT_VERSION
-const char InfConvVersion[] = WK_KIT_STRINGIFY(WK_KIT_VERSION);
-#else
-const char InfConvVersion[] = "1.3";
+#ifndef WK_KIT_VERSION
+#define WK_KIT_VERSION 1.3
 #endif
-const char InfConvBuild[] = INFCONV_BUILD;
 #define TOOL "RDC INF Converter"
+/* installer/release.py takes a program for this version's by this text. */
+#define TOOL_KIT TOOL ", kit "
+static const char toolVersion[] = TOOL_KIT WK_KIT_STRINGIFY(WK_KIT_VERSION);
+const char *const InfConvVersion = toolVersion + sizeof(TOOL_KIT) - 1;
+const char InfConvBuild[] = INFCONV_BUILD;
 
 enum { NT31, NT35, NT351, NT4, W95, W98, W98SE, ME, W2K, XP, WS03,
        VISTA, W7, W8, W81, W10 };
@@ -77,6 +79,7 @@ struct File {
     const unsigned char *data;
     size_t size;
     int from_io, image;
+    int told;           /* I1 has said that it is compressed: 1 as a driver, 2 as a VxD */
 };
 
 typedef struct Created Created;
@@ -145,6 +148,8 @@ struct Line {
 enum { OTHER, ADDREG, COPYLIST, MODELS, MANUFACTURER, CONTROL, VERSION,
        DESTINATIONS, STRINGS, SOURCES };
 typedef struct Section Section;
+/* A .HW section that names an AddReg section (index_filters). */
+typedef struct Naming { struct Naming *next; Section *hw; } Naming;
 struct Section {
     Section *next, *queued;
     const char *name, *output;
@@ -176,6 +181,10 @@ struct Section {
     /* The AlsoInstall walk's visit mark and work list. */
     unsigned also95_mark;
     Section *also95_next;
+    /* The visit mark of a walk through Needs, and who names this AddReg section. */
+    unsigned needs_mark;
+    Naming *named_by;
+    int names_filters;                  /* 1 a line of it is a filter list, 2 none is, 0 not looked at */
     /* S5: reached as a models section, as an install section. */
     int models_role, install_role;
     /* S9: /devices has listed this models section (two [Manufacturer]
@@ -204,6 +213,10 @@ typedef struct {
     Section *first, **last, *queue, **tail;
     /* The pass number of the last AlsoInstall walk (W9b). */
     unsigned also95_pass;
+    unsigned needs_pass;
+    /* index_filters: the .HW sections that are too deep or wide to follow. */
+    Naming *named_by_any;
+    int filters_indexed;
     /* The source of a 9x filter's file (copies_driver_9x); set apart when
      * a second copy brings another file under its name. */
     const char *filter_source, *filter_over;
@@ -1068,6 +1081,91 @@ static const char *value(Inf *in, const char *text)
 }
 
 
+/* What FIELD of an AddReg line names, as HOSTCTL reads it: a string of
+ * [Strings] stands for its whole line, commas too, and a field that names
+ * several lists ends after 1023 characters. */
+static const char *list_names(Inf *in, const char *field_text)
+{
+    enum { MOST = 1023 };
+    const char *text = unquote(&in->mem, field_text), *p, *end, *key, *name, *result;
+    Buffer b = {0};
+    size_t i;
+    Line *l;
+    if (!text || !strchr(text, '%'))
+        return text ? text : "";
+    for (; *text && b.n <= MOST; text = end) {
+        p = *text == '%' ? strchr(text + 1, '%') : NULL;
+        end = p ? p + 1 : strchr(text + 1, '%');
+        if (!end)
+            end = text + strlen(text);
+        key = slice(&in->mem, text, (size_t)(end - text));
+        name = p && p > text + 1 ? slice(&in->mem, text + 1, (size_t)(p - text - 1)) : NULL;
+        if (!key)
+            break;
+        l = name ? lookup(in, in->strings, name) : NULL;
+        add(&b, l && l->count > 1 ? value(in, field(l, 0)) : value(in, key));
+        for (i = 1; l && i < l->count && b.n <= MOST; ++i) {
+            add(&b, ",");
+            add(&b, value(in, field(l, i)));
+        }
+    }
+    result = slice(&in->mem, b.n ? b.s : "", b.n > MOST && strchr(b.s, ',') ? MOST : b.n);
+    if (b.failed)
+        in->mem.failed = 1;
+    free(b.s);
+    return result ? result : "";
+}
+
+/* As in HOSTCTL, one field of an AddReg line can name several lists: each
+ * gets a field of its own. The line's text stays as it is. */
+static int name_lists(Inf *in)
+{
+    Section *s;
+    Line *l;
+    const char **fields, *names, *end;
+    char *name;
+    size_t i, n;
+    for (s = in->first; s; s = s->next) {
+        end = starts(s->name, "Strings");
+        if (end && (!*end || *end == '.'))
+            continue;
+        for (l = s->first; l; l = l->next) {
+            if (!starts(l->raw, "AddReg"))
+                continue;
+            if (!split(in, l))
+                return 0;
+            if (!equal(l->key, "AddReg"))
+                continue;
+            for (i = n = 0; i < l->count; ++i, ++n) {
+                for (names = list_names(in, l->fields[i]); (names = strchr(names, ',')) != NULL; ++names)
+                    ++n;
+            }
+            if (n == l->count)
+                continue;
+            fields = allocate(&in->mem, n * sizeof(*fields));
+            if (!fields)
+                return 0;
+            for (i = n = 0; i < l->count; ++i) {
+                names = list_names(in, l->fields[i]);
+                if (!strchr(names, ',')) {
+                    fields[n++] = l->fields[i];
+                    continue;
+                }
+                for (; names; names = end ? end + 1 : NULL) {
+                    end = strchr(names, ',');
+                    name = slice(&in->mem, names, end ? (size_t)(end - names) : strlen(names));
+                    if (!name)
+                        return 0;
+                    fields[n++] = trim(name);
+                }
+            }
+            l->fields = fields;
+            l->count = n;
+        }
+    }
+    return 1;
+}
+
 typedef struct {
     const unsigned char *data;
     size_t size, sections, directory, directories;
@@ -1330,6 +1428,10 @@ static void import_name(Run *r, const File *image, int user, const char *module,
                 requirement = InfWin95Conditions[i].condition;
                 break;
             }
+    /* The host's names that need both (design record 0218). */
+    if (code == 'C' && r->os <= NT4 && (!strcmp(name, "CmKeyObjectType") ||
+        !strcmp(name, "KeSaveExtendedProcessorState") || !strcmp(name, "KeRestoreExtendedProcessorState")))
+        requirement = "WDM 6.00 level and a system build that the host knows";
     where = code == 'M' ? "missing" : code == '-' ? "not checked" :
             code == 'W' ? "WinWDM by default" :
             code == 'C' ? "WinWDM, " :
@@ -1449,7 +1551,7 @@ static int pe_imports(Run *r, const Pe *p, const File *image)
     ImportReport report;
     report.run = r;
     report.image = image;
-    report.user = p->user && !ends(image->path, ".sys") && !pe_kernel(p);
+    report.user = p->user && image->image != 1 && !ends(image->path, ".sys") && !pe_kernel(p);
     return pe_imports_compatible(p, report_import, &report);
     return 1;
 }
@@ -1625,6 +1727,7 @@ static File *add_file(Run *r, const char *rel, const unsigned char *data,
     f->data = data;
     f->size = size;
     f->from_io = from_io;
+    f->told = 0;
     f->image = ends(rel, ".sys") ? 1 : ends(rel, ".dll") ? 2 : 0;
     f->next = NULL;
     *r->last = f;
@@ -1632,6 +1735,37 @@ static File *add_file(Run *r, const char *rel, const unsigned char *data,
     if (from_io && (ends(rel, ".sys") || ends(rel, ".dll") ||
                     ends(rel, ".exe") || ends(rel, ".vxd")))
         put(&r->mem, &r->modules, basename_of(f->path), f);
+    return f;
+}
+
+/* A file as MS COMPRESS leaves it is copied and not opened. */
+static const char COMPRESSED[] = "I1 compressed file, its functions are not checked; "
+    "to have them checked, expand it with EXPAND and convert again: ";
+static const char COMPRESSED_VXD[] = "I1 compressed VxD, not opened; whether it runs on Windows 95 is not known: ";
+
+/* Its name says so, and so do its first bytes: EXPAND's two forms. */
+static int is_compressed(const File *f)
+{
+    return ends(f->path, "_") && f->size >= 8 && (!memcmp(f->data, "SZDD\x88\xf0\x27\x33", 8) ||
+                                                  !memcmp(f->data, "KWAJ\x88\xf0\x27\xd1", 8));
+}
+
+/* F is copied under NAME, a driver's or a DLL's: a compressed one is told
+ * once, and one that only has such a name is read as the image it is. */
+static File *as_driver(Run *r, File *f, const char *name)
+{
+    if (f && ends(f->path, "_") && (ends(name, ".sys") || ends(name, ".dll"))) {
+        if (!is_compressed(f)) {
+            if (f->image != 1)
+                f->image = ends(name, ".sys") ? 1 : 2;
+            name = slice(&r->mem, name, strlen(name));      /* the map outlives the INF's own memory */
+            if (name)
+                put(&r->mem, &r->modules, basename_of(name), f);
+        } else if (!(f->told & 1)) {
+            f->told |= 1;
+            note(r, 1, COMPRESSED, f->path);
+        }
+    }
     return f;
 }
 
@@ -1645,7 +1779,7 @@ static File *copy_file(Inf *in, const char *rel, int compressed, int optional)
     char *other;
     File *f = get(&r->files, rel);
     if (f)
-        return f;
+        return as_driver(r, f, rel);
     rc = read_inside(r, &in->mem, rel, &data, &size);
     if (!rc && compressed && (n = strlen(rel)) != 0) {
         other = slice(&in->mem, rel, n);
@@ -1654,7 +1788,7 @@ static File *copy_file(Inf *in, const char *rel, int compressed, int optional)
         other[n - 1] = '_';
         f = get(&r->files, other);
         if (f)
-            return f;
+            return as_driver(r, f, rel);
         rc = read_inside(r, &in->mem, other, &data, &size);
         src = other;
     }
@@ -1671,9 +1805,7 @@ static File *copy_file(Inf *in, const char *rel, int compressed, int optional)
         r->io->release(r->io->context, data);
         return NULL;
     }
-    if (src != rel && (ends(rel, ".sys") || ends(rel, ".dll")))
-        note(r, 1, "I1 compressed image not checked: ", src);
-    return f;
+    return as_driver(r, f, rel);
 }
 
 /* W23 on 9x: SETUPX, the 16-bit setup engine of 95, 98 and Me, opens a
@@ -2682,6 +2814,144 @@ static void hosted_file_step(Inf *in, const char *service, const char *source, c
 }
 
 static const char *package_source(Inf *in, Section *s, const char *file);
+static int reserve_lines(Inf *in, Inf *from);
+
+/* The line by which the lists of HW, an install or .HW section, give the
+ * device's own key the value NAME; NULL for none. A line that takes a value
+ * back (0x4), makes the key alone (0x10) or only replaces a value that is
+ * there (0x20) gives none, and one that yields (0x2) no more than was given.
+ * HOSTCTL reads the first 64 lists of a line. */
+static Line *key_line(Inf *in, Section *hw, const char *name)
+{
+    Line *a, *l, *given = NULL;
+    Section *reg;
+    const char *list;
+    size_t i;
+    unsigned long flags;
+    for (a = hw ? hw->first : NULL; a; a = a->next) {
+        if (!split(in, a))
+            return a;
+        if (!equal(a->key, "AddReg"))
+            continue;
+        for (i = 0; i < a->count && i < 64; ++i) {
+            list = value(in, field(a, i));
+            reg = matching_section(in, list) ? section(in, list) : NULL;
+            for (l = reg ? reg->first : NULL; l; l = l->next) {
+                if (!split(in, l))
+                    return l;
+                if (!equal(value(in, field(l, 0)), "HKR") || *value(in, field(l, 1)) || !equal(value(in, field(l, 2)), name))
+                    continue;
+                flags = strtoul(value(in, field(l, 3)), NULL, 0);
+                if (flags & 4)
+                    given = NULL;
+                else if (!(flags & 0x10) && (flags & 0x20 ? given != NULL : !given || !(flags & 2)))
+                    given = l;
+            }
+        }
+    }
+    return given;
+}
+
+/* Whether the N bytes at DATA hold TEXT, plain ASCII, as UTF-16. */
+static int holds_wide(const unsigned char *data, size_t n, const char *text)
+{
+    size_t i, j, length = strlen(text);
+    if (n < 2 * length)
+        return 0;
+    for (i = 0; i <= n - 2 * length; ++i) {
+        for (j = 0; j < length && data[i + 2 * j] == (unsigned char)text[j] && !data[i + 2 * j + 1]; ++j)
+            ;
+        if (j == length)
+            return 1;
+    }
+    return 0;
+}
+
+static Line *added_line(Inf *in, Section *s, const char *text)
+{
+    Line *l = text ? allocate(&in->mem, sizeof(*l)) : NULL;
+    if (!l)
+        return NULL;
+    memset(l, 0, sizeof(*l));
+    l->raw = text;
+    *s->last = l;
+    s->last = &l->next;
+    return l;
+}
+
+/* W30: LINE_TEXT in a list of its own that the .HW section of the install
+ * section S names, after all that it has: in its last AddReg line, or in a
+ * new one; what is missing is made. */
+static void hardware_line(Inf *in, Section *s, const char *role, const char *line_text, const char *why)
+{
+    Section *hw, *reg;
+    Line *l, *add = NULL;
+    const char *name, **fields;
+    if (!in->reserved_ready) {
+        if (!reserve_lines(in, in))
+            return;
+        in->reserved_ready = 1;
+    }
+    name = added_name(in, s->name, role);
+    reg = name ? new_section(in, name) : NULL;
+    name = join(&in->mem, s->name, "", ".HW");
+    hw = name ? new_section(in, name) : NULL;
+    if (!reg || !hw || !added_line(in, reg, line_text))
+        return;
+    for (l = hw->first; l; l = l->next) {
+        if (!split(in, l))
+            return;
+        if (!equal(l->key, "AddReg"))
+            continue;
+        add = l;
+    }
+    l = add;
+    if (l && l->count < 64) {       /* as many as HOSTCTL reads */
+        fields = l->fields ? allocate(&in->mem, (l->count + 1) * sizeof(*fields)) : NULL;
+        if (!fields)
+            return;
+        memcpy((void *)fields, l->fields, l->count * sizeof(*fields));
+        fields[l->count] = reg->name;
+        l->raw = with_fields(in, l->key, fields, l->count + 1);
+        l->fields = NULL;
+        if (!l->raw)
+            return;
+    } else if (!added_line(in, hw, join(&in->mem, "AddReg=", "", reg->name)))
+        return;
+    in->current = NULL;
+    change(in, "W30", hw, NULL, line_text, why);
+}
+
+/* W30 on NT 3.1 to 4.0: what Windows 2000 does itself for a serial port when
+ * it installs one, for the driver SOURCE of the install section S.  Windows'
+ * class installer names the port; the driver host chooses the name on the
+ * computer (record 0216).  The class holds printer ports too, which get none:
+ * those whose INF or driver says so.  FTDI's bus driver makes its port only on Windows
+ * 2000 and later, or where its ConfigData has bit 2; 0x10 is its own default
+ * for the rest. */
+static void serial_nt(Inf *in, Section *s, const char *source)
+{
+    Section *version = section(in, "Version"), *hw = decorated(in, s->name, ".HW");
+    const unsigned char *data;
+    size_t size;
+    Line *l = lookup(in, version, "Class"), *guid = lookup(in, version, "ClassGuid");
+    int port = (l && equal(value(in, field(l, 0)), "Ports")) ||
+               (guid && equal(value(in, field(guid, 0)), "{4D36E978-E325-11CE-BFC1-08002BE10318}"));
+    int bus = equal(basename_of(source), "ftdibus.sys");
+    if (port && (l = key_line(in, s, "PortSubClass")) != NULL &&
+        (l->count < 5 || !strtoul(value(in, field(l, 4)), NULL, 16)))
+        port = 0;
+    if ((!port && !bus) || read_inside(in->run, &in->mem, source, &data, &size) != 1)
+        return;
+    if (port && holds_wide(data, size, "PortName") && !holds_wide(data, size, "LPT") &&
+        !holds_wide(data, size, "\\Device\\Parallel") && !key_line(in, hw, "PortName"))
+        hardware_line(in, s, ".INFCONV.Port", "HKR,,PortName,0x00000002,\"COM*\"",
+                      "the driver host gives the port a free COM name");
+    if (bus && holds_wide(data, size, "FTDIBUS\\COMPORT&VID_") && !key_line(in, hw, "ConfigData"))
+        hardware_line(in, s, ".INFCONV.Bus", "HKR,,ConfigData,0x00010001,0x14",
+                      "the driver makes its serial port, as on Windows 2000");
+    in->run->io->release(in->run->io->context, data);
+}
 
 static void service_info(Inf *in, Section *s, Section *services)
 {
@@ -2723,10 +2993,12 @@ static void service_info(Inf *in, Section *s, Section *services)
         source = package_source(in, s, value(in, field(binary, 0)));
         s->plan_source = source;
         s->plan_cabinet = in->source_cabinet;
-        if (source)
+        if (source) {
             hosted_file_step(in, service, source, image);
-        else
+            serial_nt(in, s, source);
+        } else {
             hosted_step(in, service, image, image);
+        }
     }
 }
 
@@ -3980,16 +4252,21 @@ enum { NEEDS_SECTIONS = 256 };         /* read for one device by the two walks b
 /* The ServiceBinary of the service that the .Services section S adds, by
  * itself or by a section of this INF that its Needs names; NULL without one,
  * and "" where these name two images or none, need another INF's section, or
- * go too deep or too wide (SECTIONS are left to read) to follow. */
-static const char *service_image(Inf *in, Section *s, const char *service, int depth, int *sections)
+ * are more than SECTIONS, those left to read. A section is
+ * read once in a walk (needs_pass), also where the names go round, and a name
+ * that no section has brings nothing where there is no Include to answer it. */
+static const char *service_image(Inf *in, Section *s, const char *service, int *sections)
 {
     const char *image = NULL, *part;
     Section *next;
     Line *l, *binary;
     size_t i;
-    if (depth == 8 || --*sections < 0)
+    if (!s || s->needs_mark == in->needs_pass)
+        return NULL;
+    if (--*sections < 0)
         return "";
-    for (l = s ? s->first : NULL; l; l = l->next) {
+    s->needs_mark = in->needs_pass;
+    for (l = s->first; l; l = l->next) {
         if (!split(in, l))
             return NULL;
         if (equal(l->key, "AddService") && equal(value(in, field(l, 0)), service)) {
@@ -4001,7 +4278,7 @@ static const char *service_image(Inf *in, Section *s, const char *service, int d
             next = section(in, value(in, field(l, i)));
             /* What another INF's section adds is not known here; with an
              * Include even a section of this name can be meant there. */
-            part = next && !lookup(in, s, "Include") ? service_image(in, next, service, depth + 1, sections) : "";
+            part = lookup(in, s, "Include") ? "" : service_image(in, next, service, sections);
             if (part)
                 image = !image || equal(image, part) ? part : "";
         }
@@ -4009,28 +4286,106 @@ static const char *service_image(Inf *in, Section *s, const char *service, int d
     return image;
 }
 
-static const char FILTER_DIFFERS[] = "W8 filter not registered, devices of the INF that share the list differ in this "
+static const char SERVICE_DIFFERS[] = "W8 filter not registered, devices of the INF that share the list differ in this "
     "service (convert one device at a time): ";
+static const char FILE_DIFFERS[] = "W8 filter not registered, not every device of the INF that shares the list copies "
+    "this file (convert one device at a time): ";
 
-/* Whether section FROM, or one of this INF that its Needs names, names the
- * AddReg section S. A chain too deep or too wide to follow counts as naming it: its
- * device is then compared, and the filter stays out where they differ. */
-static int names_addreg(Inf *in, Section *from, Section *s, int depth, int *sections)
+static int name_hw(Inf *in, Naming **list, Section *hw)
+{
+    Naming *n;
+    if (*list && (*list)->hw == hw)
+        return 1;
+    n = allocate(&in->mem, sizeof(*n));
+    if (!n)
+        return 0;
+    n->hw = hw;
+    n->next = *list;
+    *list = n;
+    return 1;
+}
+
+static int names_filters(Inf *in, Section *s)
 {
     Line *l;
+    for (l = s->names_filters ? NULL : s->first; l; l = l->next)
+        if (split(in, l) && l->count > 2 && (equal(value(in, field(l, 2)), "UpperFilters") ||
+                                             equal(value(in, field(l, 2)), "LowerFilters")))
+            s->names_filters = 1;
+    if (!s->names_filters)
+        s->names_filters = 2;
+    return s->names_filters == 1;
+}
+
+/* Writes the .HW section HW down at each AddReg section with a filter list that FROM, or one of
+ * this INF that its Needs names, names; each is read once, also where the
+ * names go round. 0 for more sections than SECTIONS. */
+static int name_addreg(Inf *in, Section *hw, Section *from, int *sections)
+{
+    Line *l;
+    Section *named;
     size_t i;
-    if (depth == 8 || --*sections < 0)
+    if (from->needs_mark == in->needs_pass)
         return 1;
-    for (l = from ? from->first : NULL; l; l = l->next) {
+    if (--*sections < 0)
+        return 0;
+    from->needs_mark = in->needs_pass;
+    for (l = from->first; l; l = l->next) {
         if (!split(in, l))
-            return 0;
-        for (i = 0; i < l->count; ++i)
-            if ((equal(l->key, "AddReg") && section(in, value(in, field(l, i))) == s) ||
-                (equal(l->key, "Needs") &&
-                 names_addreg(in, section(in, value(in, field(l, i))), s, depth + 1, sections)))
-                return 1;
+            return 1;
+        for (i = 0; i < l->count; ++i) {
+            named = equal(l->key, "AddReg") || equal(l->key, "Needs") ? section(in, value(in, field(l, i))) : NULL;
+            if (named && !(equal(l->key, "AddReg") ? !names_filters(in, named) || name_hw(in, &named->named_by, hw) :
+                           name_addreg(in, hw, named, sections)))
+                return 0;
+        }
     }
-    return 0;
+    return 1;
+}
+
+/* The .HW sections of the devices that are converted, once, so that a filter line finds those
+ * that name its section without a walk through all the others. One that is
+ * not followed to its end counts as naming every section: its device is then
+ * compared, and the filter stays out where they differ. */
+static void index_filters(Inf *in)
+{
+    Section *hw;
+    if (in->filters_indexed)
+        return;
+    in->filters_indexed = 1;
+    for (hw = in->first; hw; hw = hw->next) {
+        int sections = NEEDS_SECTIONS;
+        /* (one of a device that was not chosen names nothing here) */
+        if (!hw->used || !hw->install_parent || !equal(hw->install_suffix, ".HW"))
+            continue;
+        ++in->needs_pass;
+        if (!name_addreg(in, hw, hw, &sections))
+            name_hw(in, &in->named_by_any, hw);
+    }
+}
+
+/* The next install section whose .HW sibling names the AddReg section S, from
+ * *AT on; NULL at the end. *ANY is 0 at the start. */
+static Section *next_naming(Inf *in, Section *s, Naming **at, int *any)
+{
+    Section *hw;
+    if (!*any && !*at) {
+        index_filters(in);
+        *at = s->named_by;
+        *any = 1;
+    }
+    for (;;) {
+        if (!*at) {
+            if (*any == 2)
+                return NULL;
+            *any = 2;
+            *at = in->named_by_any;
+            continue;
+        }
+        hw = (*at)->hw;
+        *at = (*at)->next;
+        return hw->install_parent;
+    }
 }
 
 /* The driver file of SERVICE for the filter lines of the AddReg section S:
@@ -4042,15 +4397,14 @@ static int names_addreg(Inf *in, Section *from, Section *s, int depth, int *sect
 static const char *service_file_9x(Inf *in, Section *s, const char *service, int *differ)
 {
     const char *file = NULL, *source = NULL;
-    int none = 0;
-    Section *hw;
-    for (hw = in->first; hw; hw = hw->next) {
+    int none = 0, any = 0;
+    Naming *at = NULL;
+    Section *install;
+    while ((install = next_naming(in, s, &at, &any)) != NULL) {
         const char *path, *folder = "%12%", *image = NULL;
-        int named = NEEDS_SECTIONS, added = NEEDS_SECTIONS;
-        if (!hw->used || !hw->install_parent || !equal(hw->install_suffix, ".HW") ||
-            !names_addreg(in, hw, s, 0, &named))
-            continue;
-        path = service_image(in, decorated(in, hw->install_parent->name, ".Services"), service, 0, &added);
+        int added = NEEDS_SECTIONS;
+        ++in->needs_pass;
+        path = service_image(in, decorated(in, install->name, ".Services"), service, &added);
         if (path) {
             image = basename_of(path);
             if (image - path > 1)
@@ -4059,7 +4413,7 @@ static const char *service_file_9x(Inf *in, Section *s, const char *service, int
         /* 9x is given the file's name alone: the service's own folder has to
          * be one the loader looks in (13, the driver store, becomes 12: W5). */
         if (!image || !ends(image, ".sys") ||
-            !(equal(folder, "%12%") || equal(folder, "%11%") || equal(folder, "%13%")) || !copies_driver_9x(in, hw->install_parent, image))
+            !(equal(folder, "%12%") || equal(folder, "%11%") || equal(folder, "%13%")) || !copies_driver_9x(in, install, image))
             none = 1;
         else if (file && !(equal(file, image) && equal(source, in->filter_source)))
             *differ = 1;
@@ -4077,17 +4431,17 @@ static const char *service_file_9x(Inf *in, Section *s, const char *service, int
  * where one does and another does not. */
 static int filter_copied(Inf *in, Section *s, const char *file, int *differ)
 {
-    int copied = 0, absent = 0;
-    Section *hw;
-    for (hw = in->first; hw; hw = hw->next) {
-        int named = NEEDS_SECTIONS;
-        if (!hw->used || !hw->install_parent || !equal(hw->install_suffix, ".HW") ||
-            !names_addreg(in, hw, s, 0, &named))
-            continue;
-        if (copies_driver_9x(in, hw->install_parent, basename_of(file)))
+    int copied = 0, absent = 0, any = 0;
+    const char *source = NULL;
+    Naming *at = NULL;
+    Section *install;
+    while ((install = next_naming(in, s, &at, &any)) != NULL) {
+        if (!copies_driver_9x(in, install, basename_of(file)) || (source && !equal(source, in->filter_source)))
+            absent = 1;                 /* another file under this name is not this one */
+        else {
             copied = 1;
-        else
-            absent = 1;
+            source = in->filter_source;
+        }
     }
     *differ = copied && absent;
     return !absent;
@@ -4102,14 +4456,14 @@ static const char *filter_9x(Inf *in, Section *s, const char *filter)
     int differ = 0;
     if (ends(filter, ".sys")) {
         if (in->run->os == W95 && !filter_copied(in, s, filter, &differ)) {
-            note(in->run, 1, differ ? FILTER_DIFFERS : "W8 filter not registered, the install section does not copy its "
+            note(in->run, 1, differ ? FILE_DIFFERS : "W8 filter not registered, the install section does not copy its "
                  "file: ", filter);
             return NULL;
         }
     } else {
         const char *file = service_file_9x(in, s, filter, &differ);
         if (!file) {
-            note(in->run, 1, differ ? FILTER_DIFFERS : "W8 filter not registered, it names a service: ", filter);
+            note(in->run, 1, differ ? SERVICE_DIFFERS : "W8 filter not registered, it names a service: ", filter);
             return NULL;
         }
         filter = file;
@@ -4742,11 +5096,16 @@ static const char *copy_list_line(Inf *in, Section *s, Line *l)
         }
         change(in, "W23", s, l->raw, text, "8.3 names for the 9x setup engine");
     }
-    if (media && in->run->os == W95 && ends(media->path, "_") && !compressed_vxd(media->path) &&
-        (ends(dest, ".vxd") || ends(dest, ".386")))
-        note(in->run, 1, "I1 compressed image not checked: ", media->path);
+    if (media && is_compressed(media)) {
+        int as = sys || ends(dest, ".dll") ? 1 : in->run->os == W95 &&
+                                                 (ends(dest, ".vxd") || ends(dest, ".386")) ? 2 : 0;
+        if (as & ~media->told) {
+            media->told |= as;
+            note(in->run, 1, as == 1 ? COMPRESSED : COMPRESSED_VXD, media->path);
+        }
+    }
     if (media && (sys || ends(dest, ".dll")) && !equal(dest, basename_of(media->path))) {
-        if (!ends(media->path, "_") && media->image != 1)
+        if (!is_compressed(media) && media->image != 1)
             media->image = sys ? 1 : 2;
         key = slice(&in->run->mem, dest, strlen(dest));
         put(&in->run->mem, &in->run->modules, key, media);
@@ -5326,10 +5685,11 @@ struct Edit {
 /* An added section: its name, where the converted INF is to name it (a
  * field of lines with key KEY in section WHERE, and, with DEST, the key of
  * one [DestinationDirs] line), how many times it is to (refs) and does
- * there (seen), and whether it is named anywhere else (stray). */
+ * there (seen), how many headers it has, and whether it is named anywhere
+ * else (stray). */
 typedef struct {
     const char *name, *where, *key;
-    unsigned long refs, seen;
+    unsigned long refs, seen, headers;
     int dest, stray;
 } Added;
 
@@ -5349,7 +5709,7 @@ static int parse_written(Inf *in, Inf *e, const char *text, size_t n)
     if (!copy || !parse(e, copy))
         return 0;
     e->strings = section(e, "Strings");
-    return !e->mem.failed;
+    return name_lists(e) && !e->mem.failed;
 }
 
 /* The header name render writes for OUTPUT, as the parse reads it. */
@@ -5639,13 +5999,14 @@ static void count_name(Inf *e, Map *added, const Section *t, const Line *l, cons
         a->stray = 1;
 }
 
-/* The header lines of TEXT (N bytes) that name NAME, as the parse reads a
- * header (spaces around taken off, without regard to case). */
-static unsigned long headers_named(const char *text, size_t n, const char *name)
+/* Counts, in one pass over TEXT (N bytes), the header lines that name each
+ * added section, as the parse reads a header (spaces around taken off,
+ * without regard to case). */
+static int count_headers(Inf *e, const char *text, size_t n, Map *added)
 {
     const char *p = text, *end = text + n, *eol, *a, *b;
-    size_t len = strlen(name);
-    unsigned long count = 0;
+    Added *found;
+    char *name;
     while (p < end) {
         for (eol = p; eol < end && *eol != '\r' && *eol != '\n'; ++eol)
             ;
@@ -5658,19 +6019,18 @@ static unsigned long headers_named(const char *text, size_t n, const char *name)
                 ;
             while (b > a && whitespace(b[-1]))
                 --b;
-            if ((size_t)(b - a) == len) {
-                size_t i;
-                for (i = 0; i < len && lower((unsigned char)a[i]) == lower((unsigned char)name[i]); ++i)
-                    ;
-                if (i == len)
-                    ++count;
-            }
+            name = slice(&e->mem, a, (size_t)(b - a));
+            if (!name)
+                return 0;
+            found = get(added, name);
+            if (found)
+                ++found->headers;
         }
         p = eol;
         while (p < end && (*p == '\r' || *p == '\n'))
             ++p;
     }
-    return count;
+    return 1;
 }
 
 /* S9: with devices chosen, the [Strings] entries (and with /unicode the
@@ -6125,12 +6485,12 @@ static int settle_9x(Inf *in, Buffer *out)
                 count_name(&e, &added, t, l, l->fields[i], 0);
         }
     }
-    if (e.mem.failed)
+    if (e.mem.failed || (added.count && !count_headers(&e, out->s, out->n, &added)))
         goto done;
     for (i = 0; i < added.cap; ++i) {
         Added *a = added.items[i].key ? added.items[i].value : NULL;
         if (a && (a->stray || a->seen != a->refs || !section(&e, a->name) ||
-                  headers_named(out->s, out->n, a->name) != 1)) {
+                  a->headers != 1)) {
             if (!r->refusal)
                 r->refusal = join(&r->mem, "W19 an added section's name is missing, repeated or "
                                   "read elsewhere in the converted INF: ", a->name, "; nothing is written.\r\n");
@@ -6170,6 +6530,7 @@ static void identify_sources(Inf *in)
     in->names[1] = section(in, "SourceDisksNames");
     in->sources[0] = decorated(in, "SourceDisksFiles", arch);
     in->sources[1] = section(in, "SourceDisksFiles");
+    name_lists(in);
 }
 
 static void sha_hex(const unsigned char *data, size_t size, char sha[65])
@@ -6732,6 +7093,7 @@ static int convert(Run *r, const char *rel)
             in.local = localized_strings(&in, r->io->language(r->io->context));
     } else {
         in.strings = ascii_strings(&in);
+        name_lists(&in);                /* which the lines did not have before */
     }
     class_line = lookup(&in, version, "Class");
     class_name = class_line ? value(&in, field(class_line, 0)) : "";
@@ -6914,8 +7276,8 @@ static int written_checks(Run *r)
         add(&r->report, "  ");
         ascii(&r->report, f->path);
         add(&r->report, "\r\n");
-        if (r->os == W95 && compressed_vxd(f->path))
-            note(r, 1, "I1 compressed image not checked: ", f->path);
+        if (r->os == W95 && compressed_vxd(f->path) && is_compressed(f) && !f->told)
+            note(r, 1, COMPRESSED_VXD, f->path);
         if (!f->image)
             continue;
         if (!pe_open(&p, f->data, f->size)) {

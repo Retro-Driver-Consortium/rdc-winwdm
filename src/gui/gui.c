@@ -784,7 +784,7 @@ static int run(HINSTANCE instance, HINSTANCE previous, int show)
     if (!w) return 1;
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
     if (levels.silent) {
-        int result=installChoices(w) ? 0 : WkInstallExitCode();
+        int result=installChoices(w) ? WkInstallDoneCode() : WkInstallExitCode();
         DestroyWindow(w);
         DeleteObject(heading);
         return result;
@@ -848,6 +848,33 @@ static BOOL packageArgument(const char *cmd)
     return TRUE;
 }
 #endif
+#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+/* SETUP.EXE /REDIST runs this Setup (design record 0220). It names the kit's
+ * mutex by the handle this process inherited: a variable alone, in whatever
+ * program's environment, opens no lock. The handle is taken by it and given
+ * back by the mutex's name: that works when both are one, and with no other. */
+static BOOL redistStarter(void)
+{
+    static const char name[]="RDCWINWDM_REDIST";
+    char text[12];
+    DWORD value=0, i, n=GetEnvironmentVariableA(name,text,sizeof(text));
+    HANDLE lock, named;
+    BOOL one;
+    if (!n || n>=sizeof(text)) return FALSE;
+    SetEnvironmentVariableA(name,NULL);
+    for (i=0;i<n;++i) {
+        if (text[i]<'0' || text[i]>'9') return FALSE;
+        value=value*10+(DWORD)(text[i]-'0');
+    }
+    lock=(HANDLE)value;
+    if (!lock || WaitForSingleObject(lock,0)!=WAIT_OBJECT_0) return FALSE;
+    named=CreateMutexA(NULL,FALSE,"WINWDM-Kit-Setup");
+    one=named && ReleaseMutex(named);
+    if (named) CloseHandle(named);
+    if (!one) ReleaseMutex(lock);
+    return one;
+}
+#endif
 int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR cmd,int show)
 {
     int result;
@@ -871,12 +898,18 @@ int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR cmd,int show)
         return infoSystem == WK_INFO_OLD ? (int)WkVendorCommand(cmd) : ERROR_NOT_SUPPORTED;
 #elif defined(_WIN32) && !defined(WK_INFO)
     BOOL quiet=quietSwitch(cmd);
+    BOOL starter=redistStarter();
+    if (starter) WkSetRedist();
     if (!WkCheckSetupSystem(NULL,quiet)) return 2;
     levelPolicy=detectLevelPolicy();
 #endif
 #if defined(_WIN32) && !defined(WK_INFO)
     SetLastError(0);
     kitLock=CreateMutexA(NULL,FALSE,"WINWDM-Kit-Setup");
+#ifndef WK_REMOVE
+    /* The starter of a /REDIST run holds it, and waits for this Setup. */
+    if (kitLock && starter) SetLastError(0);
+#endif
     if (!kitLock || GetLastError()==ERROR_ALREADY_EXISTS) {
         if (kitLock) CloseHandle(kitLock);
 #if !defined(WK_REMOVE)

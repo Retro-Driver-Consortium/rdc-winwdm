@@ -67,6 +67,7 @@ static long ioConnect(void *args, WH_IRQ_ENTRY *entry, void **object)
     CHECK(WhIrqFind(&ioTable, args) == NULL);
     entry->Routine = ioDriverIsr;
     entry->Context = &ioReported;
+    entry->Mask = 5;
     if (ioEarlyAlias) {
         CHECK(WhIrqDispatch(entry, ioEarlyAlias) == 1);
         CHECK(ioReported == ioEarlyAlias && WhIrqFind(&ioTable, ioReported) == entry);
@@ -433,6 +434,8 @@ static void ioPureTests(void)
     CHECK(WhIrqConnect(&ioTable, &ioIrqOps, &ioObject, &object, NULL, 5) == 0);
     first = WhIrqFind(&ioTable, object);
     CHECK(first && first->Lock == &first->OwnLock && ioGivenLock == first->Lock && first->Irql == 5);
+    CHECK(WhIrqMask(&ioTable, &ioIrqOps, object) == 5 && !WhIrqMask(&ioTable, &ioIrqOps, &thirdLock) &&
+          !ioTable.Readers[0] && !ioTable.Readers[1]);
     old = WhIrqAcquire(&ioTable, &ioIrqOps, object, ioIrql);
     CHECK(old == 0 && ioIrql == 5 && first->OwnLock == 1);
     WhIrqRelease(&ioTable, &ioIrqOps, object, old);

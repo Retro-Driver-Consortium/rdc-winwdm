@@ -2,7 +2,7 @@
 
 The kit is the program files only: the parent SETUP.EXE, the folder of each
 edition's installer, KITCHK.EXE, RDC INF Converter (INFCONV.EXE and
-INFCONVC.EXE, design record 0111), the host, the audio and USB files, the
+INFCONVC.EXE, design record 0111, with INFCONV.ID for Setup, 0219), the host, the audio and USB files, the
 own KMDF pairs, native service images and the NT 3.x console helper, the libraries, the
 readme, LICENSE and licenses/, and SHA256SUMS. The source is the repository at
 the tag, not part of the zip. The version is KIT_VERSION of kit_version.nsh.
@@ -34,7 +34,7 @@ def released_pins(installer):
     They come from the released kits' payload tables, which check_upgrade.py holds to the kits, and not
     from the script's definitions, which are what is audited."""
     pins = set()
-    for version in ("1.5", "1.6", "1.7", "1.8"):
+    for version in ("1.5", "1.6", "1.7", "1.8", "1.9"):
         rows = json.loads((installer / ("upgrade-" + version + ".json")).read_text(encoding="ascii"))["files"]
         found = [row for row in rows
                  if row["folder"] == "nt3-4/nt4" and row["name"] in ("WDMHOST.SYS", "STREAM.SYS")]
@@ -42,6 +42,41 @@ def released_pins(installer):
             raise ValueError("upgrade-" + version + ".json does not list the released drivers")
         pins.update(("%d:%s" % (row["size"], row["sha256"].upper())).encode("ascii") for row in found)
     return pins
+
+
+def converter_id(version, images):
+    """INFCONV.ID, by which Setup knows the converter beside it (design record 0219)."""
+    rows = ["RDC INF Converter " + version]
+    rows += ["%s %d:%s" % (leaf, len(images[leaf]), hashlib.sha256(images[leaf]).hexdigest().upper())
+             for leaf in ("INFCONV.EXE", "INFCONVC.EXE")]
+    return "".join(row + "\r\n" for row in rows).encode("ascii")
+
+
+# In every version of the converter's programs: the head of their report.
+CONVERTER_TEXT = b"RDC INF Converter conversion report"
+# In this version's alone, before the version (qa/infconv/infconv_core.c).
+CONVERTER_KIT = b"RDC INF Converter, kit "
+
+
+def audit_converter_version(version, images):
+    """INFCONV.ID says the version of the kit: the programs must be of it, not left from an earlier build."""
+    for leaf, image in images.items():
+        if CONVERTER_KIT + version.encode("ascii") + b"\0" not in image:
+            raise ValueError(f"{leaf} is not the INF converter of version {version}")
+
+
+def audit_converter(member, embedded, images):
+    """No Setup holds the converter, this build's or another's, or its identity: a change of it alone
+    leaves every SETUP.EXE as it was (design record 0219)."""
+    for leaf, image in images.items():
+        if CONVERTER_TEXT not in image:
+            raise ValueError(f"{leaf} is not the INF converter")
+    for data in embedded:
+        if CONVERTER_TEXT in data:
+            raise ValueError(f"{member} holds the INF converter")
+        for leaf, image in images.items():
+            if hashlib.sha256(image).hexdigest().upper().encode("ascii") in data.upper():
+                raise ValueError(f"{member} holds the identity of {leaf}")
 
 
 def audit_level_payloads(nsis, table, build, setups, released):
@@ -206,6 +241,11 @@ try:
                 raise ValueError("release manifest lacks " + member)
             if members[member] != image:
                 raise ValueError(member + " does not match the built " + name)
+    converter = {leaf: (build / leaf).read_bytes() for leaf in ("INFCONV.EXE", "INFCONVC.EXE")}
+    audit_converter_version(version, converter)
+    for folder in tool_folders:
+        if folder != "tools":
+            members[folder + "/INFCONV.ID"] = converter_id(version, converter)
     stream = "nt3-4/host/STREAM.SYS"
     if ([member for member in members if Path(member).name == "STREAM.SYS"] != [stream]
             or members[stream] != (build / "STREAM.SYS").read_bytes()):
@@ -231,6 +271,7 @@ try:
         try:
             if not embedded:
                 raise ValueError("Setup has no header block")
+            audit_converter(member, embedded, converter)
             level = SETUP_LEVELS[Path(folder).name]
             if embeds(table, level, "RDCCNG.ID"):
                 nsis["wdm600_cng_payload"](build, embedded)

@@ -12,6 +12,8 @@ PVOID WhCov2cMappingRoutine(const char *name);
 
 PVOID NTAPI WhCov2ExEnterCriticalRegionAndAcquireResourceExclusive(PERESOURCE resource);
 PVOID NTAPI WhCov2ExEnterCriticalRegionAndAcquireResourceShared(PERESOURCE resource);
+PVOID NTAPI WhCov2ExEnterCriticalRegionAndAcquireSharedWaitForExclusive(PERESOURCE resource);
+BOOLEAN WhCov2cWaitReady(void);
 VOID FASTCALL WhCov2ExReleaseResourceAndLeaveCriticalRegion(PERESOURCE resource);
 VOID NTAPI WhCov2ExSetResourceOwnerPointerEx(PERESOURCE resource, PVOID owner, ULONG flags);
 SIZE_T NTAPI WhCov2ExSizeOfRundownProtectionCacheAware(VOID);

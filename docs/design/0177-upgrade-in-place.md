@@ -123,7 +123,7 @@ No separate journal is kept. Every step compares before it writes and may be rep
 
 FAT on NT gives no promise about a rename across a power cut. The step before leaves a complete staged file, so the next run finishes; NTFS keeps either file.
 
-**A first installation by the wizard** writes `KIT.NEW` before `KIT.ID` and deletes it after the service, the group and the uninstall entry. The same version again, with that file there or without the service, makes what is missing. A first installation cut while its files were still copied has no `KIT.ID`: as before, the wizard then asks for an empty `WINWDM` folder.
+**A first installation by the wizard** writes `KIT.NEW` before its first file, so before `KIT.ID`, and deletes it after the service, the group and the uninstall entry. The same version again, with that file there or without the service, makes what is missing. A first installation cut while its files were still copied has no `KIT.ID`: the next run knows it by the text in `KIT.NEW` and begins again (issue [0039](../issues/0039-nt3-unfinished-first-install-not-recognised.md)).
 
 **The NT wizard has its own upgrade path.** On a failure, `WkInstall` deletes the files it has copied. That is right for a first installation. In an upgrade it would delete the installed driver with its service still registered. The upgrade does not enter that function's copy loop or its cleanup: it stages, moves, and on a failure deletes only the staged file at hand.
 

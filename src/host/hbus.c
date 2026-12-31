@@ -1125,6 +1125,71 @@ static BOOLEAN firstId(WH_DRIVER *d, WH_NODE *n, PWCHAR out, ULONG capacity)
 
 static void appendHex8(PWCHAR out, ULONG value, ULONG capacity) { WhWcsAppendHex(out, value, 8, capacity); }
 
+/* Whether a node's device is there: its bus driver reports it, and those
+ * above it. A node that has gone can wait for a program to close it. One
+ * that HOSTCTL ejects waits too, while the device is still in its socket. */
+static BOOLEAN deviceThere(WH_NODE *n)
+{
+    for (; n; n = n->Parent)
+        if (n->Wait == WH_WAIT_SUBTREE || (n->State == WH_NODE_SURPRISE && n->Wait != WH_WAIT_BELOW) ||
+            (!n->Reported && !n->HostPdo)) return FALSE;
+    return TRUE;
+}
+
+/* Another device that is there and has the key KEY. */
+static WH_NODE *keyHolder(WH_NODE *n, PCWSTR key)
+{
+    WH_NODE *other;
+    KIRQL old;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (other = allNodes; other; other = other->NextAll)
+        if (other != n && WhIdEqual((const WH_WCHAR *)other->KeyPath, (const WH_WCHAR *)key) && deviceThere(other)) break;
+    KeReleaseSpinLock(&treeLock, old);
+    return other;
+}
+
+/* KEY's first CHARS characters with where the device is: its parent's key
+ * and, where the bus driver tells it, its place there. NUMBER tells more
+ * devices of one place apart. A long key loses its end, not this. */
+static void placeKey(WH_NODE *n, PWCHAR key, ULONG chars, ULONG number, ULONG capacity)
+{
+    if (chars > capacity - 32) chars = capacity - 32;
+    key[chars] = 0;
+    WhWcsAppend(key, L"&", capacity);
+    appendHex8(key, WhKeyHash((const WH_WCHAR *)n->Parent->KeyPath), capacity);
+    if (n->Caps.Address != (ULONG)-1) {
+        WhWcsAppend(key, L"&", capacity);
+        appendHex8(key, n->Caps.Address, capacity);
+    }
+    if (!number) return;
+    WhWcsAppend(key, L"&", capacity);
+    WhWcsAppendDec(key, number, capacity);
+}
+
+/* A bus driver can call the instance IDs of two devices unique that are
+ * equal: two adapters of one serial number, or a child named after a number
+ * its adapter has not got. The second one's key then says where it is; it
+ * keeps that key there, in whatever order the devices come later. The PnP
+ * lock's owner calls it, so no other node gets a key or goes meanwhile. */
+static void ownKey(WH_NODE *n, PWCHAR key, ULONG capacity)
+{
+    WCHAR plain[160];
+    ULONG chars = (ULONG)WhWcsLen(key), number;
+    WH_NODE *holder;
+    WhWcsCopy(plain, key, 160);
+    placeKey(n, key, chars, 0, capacity);
+    if (WhDeviceKeyExists(key) && !keyHolder(n, key)) return;
+    WhWcsCopy(key, plain, capacity);
+    holder = keyHolder(n, key);
+    if (!holder) return;
+    WhLog("host: node %u: its ID is node %u's too, a key of its own for its place\n", n->Number, holder->Number);
+    placeKey(n, key, chars, 0, capacity);
+    for (number = 2; number < 1000 && keyHolder(n, key); ++number) {
+        WhWcsCopy(key, plain, capacity);
+        placeKey(n, key, chars, number, capacity);
+    }
+}
+
 /* Devices\<key> of a hosted driver's child: its device ID and instance ID,
  * with the parent's key folded in when the child's instance ID is unique
  * only among its siblings (capabilities UniqueID FALSE), as Windows 2000
@@ -1141,6 +1206,7 @@ static void childKey(WH_NODE *n)
     }
     WhIdKeyName((const WH_WCHAR *)n->InstanceId, (WH_WCHAR *)part, 128);
     WhWcsAppend(key, part, capacity);
+    if (n->HaveCaps && n->Caps.UniqueID && n->Parent) ownKey(n, key, capacity);
     WhNodePublishKey(n, key);
 }
 
@@ -1433,7 +1499,10 @@ void WhNodeChooseDrivers(WH_NODE *n)
     }
     applyFilterInfs(n, WhHeldDrivers(), TRUE);
     applyFilterInfs(n, WhDrivers, FALSE);
-    if (n->Function) WhApplyAddReg(n->Function, n, id);
+    if (n->Function) {
+        WhApplyAddReg(n->Function, n, id);
+        WhSetUsbDeviceName(n);
+    }
     n->LowerCount = readFilters(n, L"LowerFilters", n->Lower, WH_MAX_FILTERS);
     n->UpperCount = readFilters(n, L"UpperFilters", n->Upper, WH_MAX_FILTERS);
 }

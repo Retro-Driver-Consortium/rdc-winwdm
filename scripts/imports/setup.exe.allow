@@ -7,15 +7,30 @@
 # catalogs. The rows use the original Win32 API shared by both systems.
 # The notes name their documented Win32 API roles.
 
+advapi32.dll!RegCloseKey  closes a key of the installed kit
+advapi32.dll!RegOpenKeyExA  opens a key of the installed kit for reading
+advapi32.dll!RegQueryValueExA  reads what is installed (design record 0220)
 kernel32.dll!CloseHandle  closes the thread and process handles
+kernel32.dll!CreateFileA  makes the report of /REDIST and reads the kit's marks
+kernel32.dll!CreateMutexA  keeps two Setups apart while /REDIST runs
 kernel32.dll!CreateProcessA  starts a process with an ANSI command line and working directory
 kernel32.dll!ExitProcess  returns the Win32 process exit status from the runtime
+kernel32.dll!FlushFileBuffers  stores the report
 kernel32.dll!GetCommandLineA  reads the original ANSI command line
 kernel32.dll!GetExitCodeProcess  reads the terminated process exit status
+kernel32.dll!GetFileAttributesA  looks for a mark of the kit and for the Setup of this Windows
 kernel32.dll!GetLastError  reads the process creation error from the calling thread
 kernel32.dll!GetModuleFileNameA  resolves the running image path
 kernel32.dll!GetModuleHandleA  supplies the current module to the runtime GUI startup
+kernel32.dll!GetPrivateProfileStringA  reads the level in SYSTEM.INI on Windows 95
 kernel32.dll!GetProcAddress  probes for IsWow64Process on systems that export it
 kernel32.dll!GetVersion  reads the original packed Win32 version and platform bits
+kernel32.dll!GetWindowsDirectoryA  finds the kit's folder
+kernel32.dll!ReadFile  reads the kit's marks
+kernel32.dll!SetEnvironmentVariableA  tells the Setup it starts that /REDIST runs it
+kernel32.dll!SetErrorMode  keeps the system's boxes about disks away under /REDIST
+kernel32.dll!SetLastError  clears the error before a mutex is asked for
+kernel32.dll!Sleep  waits between two tries for the kit's mutex
 kernel32.dll!WaitForSingleObject  waits for the child process handle to be signaled
+kernel32.dll!WriteFile  writes the report
 user32.dll!MessageBoxA  reports launcher errors through the ANSI USER dialog

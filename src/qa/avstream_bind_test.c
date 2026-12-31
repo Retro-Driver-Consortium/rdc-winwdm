@@ -189,6 +189,8 @@ static WH_MODULE *systemFallback[2];
 static PVOID moduleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal, BOOLEAN follow,
     BOOLEAN usbdTable);
 
+static unsigned wmilibLookups;
+
 static PVOID WhResolveImport(const char *dll, const char *name)
 {
     if (systemFallback[0] && !WhStrICmp(dll, "hal.dll") && !strcmp(name, "TestExport")) {
@@ -218,6 +220,11 @@ static PVOID WhResolveImport(const char *dll, const char *name)
     }
     if (!WhStrICmp(dll, "usbd.sys")) {
         return WhLookupUsbdTable(name);
+    }
+    if (!WhStrICmp(dll, "wmilib.sys")) {
+        /* hexport.c's own answer, asked for only where no file was found. */
+        ++wmilibLookups;
+        return (PVOID)&wmilibLookups;
     }
     assert(!WhStrICmp(dll, "ks.sys"));
     ++tableLookups;
@@ -1338,6 +1345,60 @@ static void checkUsbdSearch(void)
     WhRetireModule(WhModules);
 }
 
+/* WMILIB.SYS (record 0213): the host's own routines only where there is no
+ * file; one that is there answers for itself, and one that cannot be opened
+ * or loaded refuses the driver. */
+static void checkWmilibSearch(void)
+{
+    TEST_PE client, wmilib;
+    const TEST_FILE missing[] = {
+        { "\\test\\client.sys", &client, 0 },
+        { NULL, NULL, 0 },
+    };
+    const TEST_FILE present[] = {
+        { "\\test\\client.sys", &client, 0 },
+        { "\\SystemRoot\\System32\\Drivers\\wmilib.sys", &wmilib, 0 },
+        { "\\SystemRoot\\System32\\Drivers\\helper.sys", NULL, STATUS_ACCESS_DENIED },
+        { NULL, NULL, 0 },
+    };
+    const TEST_FILE refused[] = {
+        { "\\test\\client.sys", &client, 0 },
+        { "\\test\\wmilib.sys", NULL, STATUS_ACCESS_DENIED },
+        { NULL, NULL, 0 },
+    };
+    WH_MODULE *module;
+    NTSTATUS initialized = initStatus;
+    makePe(&client, "wmilib.sys", NULL);
+    makePe(&wmilib, NULL, NULL);
+    wmilibLookups = 0;
+    files = missing;
+    diagnosis[0] = 0;
+    assert(loadTestImage("client.sys", &module) == STATUS_SUCCESS && wmilibLookups == 1);
+    assert(strstr(diagnosis, "no wmilib.sys file; the host's own routines answer"));
+    WhRetireModule(module);
+
+    files = refused;
+    diagnosis[0] = 0;
+    assert(loadTestImage("client.sys", &module) == STATUS_ACCESS_DENIED && !module && wmilibLookups == 1);
+    assert(strstr(diagnosis, "dependency wmilib.sys refused (c0000022)") && !strstr(diagnosis, "own routines"));
+
+    files = present;
+    diagnosis[0] = 0;
+    initStatus = STATUS_SUCCESS;
+    assert(loadTestImage("client.sys", &module) == STATUS_SUCCESS && wmilibLookups == 1);
+    assert(!strstr(diagnosis, "own routines"));
+    WhRetireModule(module);
+    while (WhModules) WhRetireModule(WhModules);
+
+    /* One that cannot be loaded for what it needs itself is not passed over. */
+    makePe(&wmilib, "helper.sys", NULL);
+    diagnosis[0] = 0;
+    assert(loadTestImage("client.sys", &module) == STATUS_ACCESS_DENIED && !module && wmilibLookups == 1);
+    assert(strstr(diagnosis, "dependency wmilib.sys refused (c0000022)") && !strstr(diagnosis, "own routines"));
+    while (WhModules) WhRetireModule(WhModules);
+    initStatus = initialized;
+}
+
 static void checkBootProviderFailure(void)
 {
     static const TEST_FILE noFiles[] = {{NULL, NULL, 0}};
@@ -1962,6 +2023,7 @@ int main(int argc, char **argv)
     checkOwnKmdfPath();
     checkPrimaryCycle();
     checkUsbdSearch();
+    checkWmilibSearch();
     checkBootProviderFailure();
     checkTruncatedImage();
     checkImportBounds();

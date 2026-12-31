@@ -39,6 +39,7 @@ kernel32.dll!FindClose
 kernel32.dll!FindFirstFileA
 kernel32.dll!FindNextFileA
 kernel32.dll!GetCommandLineA
+kernel32.dll!GetEnvironmentVariableA
 kernel32.dll!GetExitCodeProcess
 kernel32.dll!GetFileAttributesA
 kernel32.dll!GetLastError
@@ -60,6 +61,7 @@ kernel32.dll!ReadFile
 kernel32.dll!ReleaseMutex
 kernel32.dll!RemoveDirectoryA
 kernel32.dll!SetCurrentDirectoryA
+kernel32.dll!SetEnvironmentVariableA
 kernel32.dll!SetFilePointer
 kernel32.dll!SetLastError
 kernel32.dll!Sleep
@@ -113,6 +115,7 @@ user32.dll!UpdateWindow
 user32.dll!wsprintfA
 
 advapi32.dll!RegCreateKeyA
+advapi32.dll!RegCreateKeyExA
 advapi32.dll!RegDeleteValueA
 advapi32.dll!RegFlushKey
 advapi32.dll!RegOpenKeyA

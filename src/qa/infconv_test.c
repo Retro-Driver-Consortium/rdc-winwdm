@@ -10,6 +10,11 @@
 #include <ctype.h>
 #include <strings.h>
 #include <time.h>
+/* HOSTCTL's own reader, for what of a converted INF reaches the host. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "hostctl_inf.h"
+#pragma GCC diagnostic pop
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define N "\r\n"
@@ -980,8 +985,8 @@ static void hw_filters_9x(void)
 static void copied_filters_95(void)
 {
     static const char other[] = "W8 filter not registered, the install section does not copy its file: ";
-    static const char differs[] = "W8 filter not registered, devices of the INF that share the list differ in this "
-        "service (convert one device at a time): ";
+    static const char differs[] = "W8 filter not registered, not every device of the INF that shares the list copies "
+        "this file (convert one device at a time): ";
     static const struct {
         const char *copy_one, *copy_two, *hw_two, *folder;
         int kept, differ;
@@ -992,6 +997,7 @@ static void copied_filters_95(void)
         {"CopyFiles=Own" N, "CopyFiles=Gone" N, "", "11", 0, 0},                    /* a copy of another device */
         {"CopyFiles=Own,Gone" N, "CopyFiles=Own" N, "AddReg=Filters" N, "11", 0, 1},
         {"CopyFiles=Own" N, "CopyFiles=Own,Gone" N, "AddReg=Filters" N, "11", 0, 1},
+        {"CopyFiles=Own,Gone" N, "CopyFiles=Own,Else" N, "AddReg=Filters" N, "11", 0, 1},   /* another file under its name */
         {"CopyFiles=Own,Gone" N, "CopyFiles=Own" N, "AddReg=Rest" N, "11", 1, 0},
         {"CopyFiles=Own,Gone" N, "CopyFiles=Own,Gone" N, "", "17", 0, 0},           /* the INF folder: no loader looks there */
         {"CopyFiles=Own" N "AddReg=Filters" N, "", "", "11", 0, 0}
@@ -1007,8 +1013,8 @@ static void copied_filters_95(void)
             sprintf(text,
                 "[Version]" N "Signature=\"$CHICAGO$\"" N "Class=USB" N "[Manufacturer]" N
                 "Vendor=Models" N "[Models]" N "One = I,USB\\ONE" N "Two = J,USB\\TWO" N
-                "[SourceDisksNames]" N "1=\"Disk\"" N "[SourceDisksFiles]" N "own.sys=1" N "filterlong.sys=1" N
-                "[DestinationDirs]" N "DefaultDestDir=11" N "Gone=%s" N
+                "[SourceDisksNames]" N "1=\"Disk\"" N "[SourceDisksFiles]" N "own.sys=1" N "filterlong.sys=1" N "else.sys=1" N
+                "[Else]" N "filterlong.sys,else.sys" N "[DestinationDirs]" N "DefaultDestDir=11" N "Gone=%s" N
                 "[I]" N "%s" "[I.HW]" N "AddReg=Filters" N "[J]" N "%s" "[J.HW]" N "%s"
                 "[Own]" N "own.sys" N "[Gone]" N "filterlong.sys" N "[Rest]" N "HKR,,Rest,,1" N
                 "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"own.sys\",\"filterlong.sys\"" N
@@ -1019,6 +1025,7 @@ static void copied_filters_95(void)
             string_file(&fs, "/in/dev.inf", text);
             string_file(&fs, "/in/own.sys", "o");
             string_file(&fs, "/in/filterlong.sys", "f");
+            string_file(&fs, "/in/else.sys", "e");
             target(&fs, systems[k], "x86");
             CHECK("a filter's file that the device does not copy stays out on 95 only",
                   !!strstr(inf(&fs), "\"own.sys\",\"FILTERLO.SYS\"" N) == kept &&
@@ -1084,21 +1091,70 @@ static void nt_filters_9x(void)
     }
 }
 
+/* Rule I1: a driver is told by the name it gets, once. */
+static void driver_compressed(void)
+{
+    size_t i;
+    static const unsigned char pe[] = "MZ not compressed";
+    #define TOLD "I1 compressed file, its functions are not checked; " \
+        "to have them checked, expand it with EXPAND and convert again: "
+    for (i = 0; i < 8; ++i) {
+        static const char *const names[] = {"port.sys,port.sys", "port.sys,port.bin", "port.dll,port.bin",
+            "port.sys,port.bin" N "second.sys,port.bin", "port.dat,port.bin", "port.sys", "port.sys,port.vxd", "@"};
+        char text[512];
+        Fs fs;
+        setup(&fs);
+        if (i == 7) strcpy(text, BASIC "CopyFiles=@port.sy_,@port.sys" N);    /* the second finds the first's */
+        else sprintf(text, BASIC "CopyFiles=Files" N "[Files]" N "%s" N, names[i]);
+        string_file(&fs, "/in/dev.inf", text);
+        string_file(&fs, i == 6 ? "/in/port.vx_" : strstr(names[i], ".bin") ? "/in/port.bi_" : "/in/port.sy_", "SZDD\x88\xf0\x27\x33" "A");
+        target(&fs, i == 6 ? "w95" : "w2k", "x86");
+        CHECK("a compressed driver under another name is told",
+              (strstr(report(&fs), i == 6 ? TOLD "port.vx_" : strstr(names[i], ".bin") ? TOLD "port.bi_" : TOLD "port.sy_") != NULL) == (i != 4));
+        CHECK("once too", occurrences(report(&fs), "I1 compressed") == (i != 4));
+        clear(&fs);
+        /* The name alone does not make it compressed. */
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", text);
+        item(&fs, i == 6 ? "/in/port.vx_" : strstr(names[i], ".bin") ? "/in/port.bi_" : "/in/port.sy_", pe, sizeof(pe));
+        target(&fs, i == 6 ? "w95" : "w2k", "x86");
+        CHECK("a file that only looks compressed is no compressed one", !strstr(report(&fs), "I1 compressed"));
+        CHECK("and is read as the image it is", (strstr(report(&fs), "I1 cannot read PE image: ") != NULL) == (i != 4));
+        clear(&fs);
+    }
+}
+
 /* Rule I1: a compressed VxD is told as not checked on Windows 95. */
 static void vxd_compressed(void)
 {
     size_t i;
-    for (i = 0; i < 6; ++i) {
+    #define VXD_TOLD "I1 compressed VxD, not opened; whether it runs on Windows 95 is not known: "
+    for (i = 0; i < 8; ++i) {
         Fs fs;
         setup(&fs);
         string_file(&fs, "/in/dev.inf", i < 2 ? BASIC "CopyFiles=Files" N "[Files]" N "port.vxd" N : i < 4 ?
             BASIC "CopyFiles=Files" N "[Files]" N "port.vxd,port.vx_" N :
-            BASIC "CopyFiles=Files" N "[Files]" N "port.vxd,port.bin" N);
-        string_file(&fs, i < 4 ? "/in/port.vx_" : "/in/port.bi_", "SZDD");
+            i < 6 ? BASIC "CopyFiles=Files" N "[Files]" N "port.vxd,port.bin" N :
+            BASIC "CopyFiles=Files,More" N "[Files]" N "port.vxd,port.bin" N "[More]" N "second.vxd,port.bin" N);
+        string_file(&fs, i < 4 ? "/in/port.vx_" : "/in/port.bi_", "SZDD\x88\xf0\x27\x33" "A");
         target(&fs, i & 1 ? "w98" : "w95", "x86");
         CHECK("a compressed VxD is told as not checked on Windows 95",
-              (strstr(report(&fs), i < 4 ? "I1 compressed image not checked: port.vx_" :
-                      "I1 compressed image not checked: port.bi_") != NULL) == !(i & 1));
+              (strstr(report(&fs), i < 4 ? VXD_TOLD "port.vx_" : VXD_TOLD "port.bi_") != NULL) == !(i & 1));
+        CHECK("and once", occurrences(report(&fs), "I1 compressed") == !(i & 1));
+        clear(&fs);
+    }
+    /* As a driver and as a VxD, in either order: both are told. */
+    for (i = 0; i < 4; ++i) {
+        Fs fs;
+        char text[512];
+        setup(&fs);
+        sprintf(text, BASIC "CopyFiles=Files" N "[Files]" N "port.%s,port.%s" N "port.%s,port.%s" N, i & 1 ? "sys" : "vxd",
+                i & 2 ? "bin" : "vxd", i & 1 ? "vxd" : "sys", i & 2 ? "bin" : "vxd");
+        string_file(&fs, "/in/dev.inf", text);
+        string_file(&fs, i & 2 ? "/in/port.bi_" : "/in/port.vx_", "SZDD\x88\xf0\x27\x33" "A");
+        target(&fs, "w95", "x86");
+        CHECK("a file that is a driver and a VxD is told as both", occurrences(report(&fs), VXD_TOLD) == 1 &&
+              occurrences(report(&fs), "I1 compressed file, ") == 1);
         clear(&fs);
     }
 }
@@ -1141,7 +1197,9 @@ static void nt_filters_9x_own(void)
          "[Common.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpS" N, "bus.sys" N "up.sys" N, "12", STAYS_OUT},
         {"a service whose Needs go round", "[I.NT.Services]" N "AddService=up,,UpS" N
          "Needs=Common.Services" N "[Common.Services]" N "Needs=Common.Services" N "AddService=bus,2,BusS" N,
-         "bus.sys" N "up.sys" N, "12", STAYS_OUT},
+         "bus.sys" N "up.sys" N, "12", KEPT},
+        {"a service beside Needs that no section has", "[I.NT.Services]" N "Needs=Gone.Services" N
+         "AddService=bus,2,BusS" N "AddService=up,,UpS" N, "bus.sys" N "up.sys" N, "12", KEPT},
         {"a service with one file name in two folders", "[I.NT.Services]" N "AddService=up,,UpS" N
          "Needs=Common.Services" N "[Common.Services]" N "AddService=bus,2,BusS" N "AddService=up,,UpT" N
          "[UpT]" N "ServiceBinary=%11%\\up.sys" N, "bus.sys" N "up.sys" N, "12", STAYS_OUT},
@@ -1190,11 +1248,12 @@ static void nt_filters_9x_own(void)
         }
 }
 
-/* Seven layers of 16 sections that each need all of the next: read once per
- * path they would never end; the filter stays out. */
-static void nt_filters_9x_wide(void)
+/* LAYERS of 16 sections that each need all of the next: read once per path
+ * they would never end. Read once each they are followed to the end, and the
+ * filter stays out only where they are more than are read for one device. */
+static void nt_filters_9x_wide(int layers)
 {
-    static char text[120 * 1024];
+    static char text[240 * 1024];
     Fs fs;
     int layer, i, k, n;
     clock_t start;
@@ -1204,7 +1263,7 @@ static void nt_filters_9x_wide(void)
         "[DestinationDirs]" N "DefaultDestDir=12" N "[I.NT]" N "CopyFiles=A" N "[A]" N "up.sys" N
         "[UpS]" N "ServiceBinary=%%12%%\\up.sys" N "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"up\"" N
         "[I.NT.Services]" N "Needs=Sx0" N "[I.NT.HW]" N "Needs=Hx0" N "AddReg=Filters" N);
-    for (layer = 0; layer < 7; ++layer)
+    for (layer = 0; layer < layers; ++layer)
         for (i = 0; i < 16; ++i)
             for (k = 0; k < 2; ++k) {
                 int j;
@@ -1219,9 +1278,106 @@ static void nt_filters_9x_wide(void)
     start = clock();
     target(&fs, "w98se", "x86");
     CHECK("a wide net of Needs is passed over quickly", clock() - start < 2 * CLOCKS_PER_SEC);
-    CHECK("a wide net of Needs is not read without end", !strstr(inf(&fs), "UpperFilters") &&
-          strstr(report(&fs), "W8 filter not registered, it names a service: up"));
+    if (layers * 16 > 255)
+        CHECK("a wide net of Needs is not read without end", !strstr(inf(&fs), "UpperFilters") &&
+              strstr(report(&fs), "W8 filter not registered, it names a service: up"));
+    else
+        CHECK("a deep net of Needs is followed to its end", strstr(inf(&fs), "UpperFilters") != NULL);
     clear(&fs);
+}
+
+/* A section that is named directly and at the end of a long chain counts
+ * either way round. */
+static void nt_filters_9x_order(void)
+{
+    static const char *const needs[2] = { "Shared,L1", "L1,Shared" };
+    char text[4096];
+    Fs fs;
+    int order, hw, i, n;
+    for (order = 0; order < 4; ++order) {
+        hw = order >> 1;
+        n = sprintf(text, "[Version]" N "Signature=\"$WINDOWS NT$\"" N "Class=USB" N "[Manufacturer]" N
+            "Vendor=Models" N "[Models]" N "One = I,USB\\ONE" N "Two = J,USB\\TWO" N
+            "[SourceDisksNames]" N "1=\"Disk\"" N "[SourceDisksFiles]" N "up.sys=1" N "down.sys=1" N
+            "[DestinationDirs]" N "DefaultDestDir=12" N "[I.NT]" N "CopyFiles=A" N "[A]" N "up.sys" N
+            "[J.NT]" N "CopyFiles=B" N "[B]" N "down.sys" N "[J.NT.Services]" N "AddService=up,,DownS" N
+            "[UpS]" N "ServiceBinary=%%12%%\\up.sys" N "[DownS]" N "ServiceBinary=%%12%%\\down.sys" N
+            "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"up\"" N "[J.NT.HW]" N "AddReg=Rest" N "[Rest]" N "HKR,,Rest,,1" N
+            "[I.NT.HW]" N "%s%s" N "[I.NT.Services]" N "%s%s" N, hw ? "Needs=" : "AddReg=Filters",
+            hw ? needs[order & 1] : "", hw ? "AddService=up,,UpS" : "Needs=", hw ? "" : needs[order & 1]);
+        n += sprintf(text + n, "[Shared]" N "%s" N, hw ? "AddReg=Filters" : "AddService=up,,UpS");
+        for (i = 1; i <= 9; ++i)
+            n += sprintf(text + n, i < 9 ? "[L%d]" N "Needs=L%d" N : "[L%d]" N "Needs=Shared" N, i, i + 1);
+        setup(&fs);
+        string_file(&fs, "/in/dev.inf", text);
+        string_file(&fs, "/in/up.sys", "u");
+        string_file(&fs, "/in/down.sys", "d");
+        target(&fs, "w98se", "x86");
+        CHECK("the order of Needs decides nothing", strstr(inf(&fs), "UpperFilters") != NULL);
+        clear(&fs);
+    }
+}
+
+/* A .HW section that needs itself, or one that is not there, still names just
+ * what it names: another device's filter list stays that device's. */
+static void nt_filters_9x_round(void)
+{
+    static const char *const needs[] = {"J.NT.HW", "Loop", "Gone.HW"};
+    const char *const systems[] = {"w95", "w98se", "me"};
+    char text[2048];
+    size_t i, k;
+    Fs fs;
+    for (i = 0; i < COUNT(needs); ++i)
+        for (k = 0; k < COUNT(systems); ++k) {
+            setup(&fs);
+            sprintf(text, "[Version]" N "Signature=\"$WINDOWS NT$\"" N "Class=USB" N "[Manufacturer]" N
+                "Vendor=Models" N "[Models]" N "One = I,USB\\ONE" N "Two = J,USB\\TWO" N
+                "[SourceDisksNames]" N "1=\"Disk\"" N "[SourceDisksFiles]" N "up.sys=1" N "own.sys=1" N
+                "[DestinationDirs]" N "DefaultDestDir=12" N
+                "[I.NT]" N "CopyFiles=A" N "[A]" N "up.sys" N "own.sys" N "[J.NT]" N "CopyFiles=B" N "[B]" N "own.sys" N
+                "[I.NT.Services]" N "AddService=up,,UpS" N "[UpS]" N "ServiceBinary=%%12%%\\up.sys" N
+                "[I.NT.HW]" N "AddReg=Filters" N "[J.NT.HW]" N "Needs=%s" N "AddReg=Rest" N
+                "[Loop]" N "Needs=Loop,J.NT.HW" N "[Rest]" N "HKR,,Rest,,1" N
+                "[Filters]" N "HKR,,\"UpperFilters\",0x00010000,\"up\"" N, needs[i]);
+            string_file(&fs, "/in/dev.inf", text);
+            string_file(&fs, "/in/up.sys", "u");
+            string_file(&fs, "/in/own.sys", "o");
+            target(&fs, systems[k], "x86");
+            CHECK("a .HW section that needs itself or none names its own lists only",
+                  strstr(inf(&fs), "HKR,,UpperFilters,0x00010000,\"up.sys\"" N) && !strstr(report(&fs), "W8 filter not"));
+            clear(&fs);
+        }
+}
+
+/* Many devices, each with its own .HW sibling and filter list. */
+static void nt_filters_9x_many(void)
+{
+    enum { DEVICES = 4000 };
+    char *text = malloc(DEVICES * 300 + 1000);
+    Fs fs;
+    int i, n;
+    clock_t start;
+    CHECK("memory", text != NULL);
+    if (!text)
+        return;
+    n = sprintf(text, "[Version]" N "Signature=\"$WINDOWS NT$\"" N "Class=USB" N "[Manufacturer]" N "Vendor=Models" N
+        "[SourceDisksNames]" N "1=\"Disk\"" N "[SourceDisksFiles]" N "up.sys=1" N "[DestinationDirs]" N
+        "DefaultDestDir=12" N "[UpS]" N "ServiceBinary=%%12%%\\up.sys" N "[F]" N "up.sys" N "[Models]" N);
+    for (i = 0; i < DEVICES; ++i)
+        n += sprintf(text + n, "D%d = I%d,USB\\VID_1&PID_%04X" N, i, i, i);
+    for (i = 0; i < DEVICES; ++i)
+        n += sprintf(text + n, "[I%d.NT]" N "CopyFiles=F" N "[I%d.NT.Services]" N "AddService=up,,UpS" N "[I%d.NT.HW]" N
+            "AddReg=R%d" N "[R%d]" N "HKR,,UpperFilters,0x00010000,\"up\"" N, i, i, i, i, i);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", text);
+    string_file(&fs, "/in/up.sys", "u");
+    start = clock();
+    target(&fs, "w95", "x86");
+    /* 1.9 takes 25 times as long as this converter: the limit is far from both. */
+    CHECK("an INF of thousands of devices is converted in seconds", clock() - start < 5 * CLOCKS_PER_SEC);
+    CHECK("each with its filter", occurrences(inf(&fs), "HKR,,UpperFilters,0x00010000,\"up.sys\"") == DEVICES);
+    clear(&fs);
+    free(text);
 }
 
 /* Two models share one filter list and give the service it names a file each,
@@ -1388,6 +1544,240 @@ static void exact_rewrite(void)
 }
 
 
+/* W30: what the driver host needs of a serial package on NT 3.1 to 4.0. */
+#define SERIAL_INF(class, file, hardware) \
+    "[Version]" N "Signature=\"$Windows NT$\"" N class N "[Manufacturer]" N "V=Models" N "[Models]" N \
+    "A=One,X\\VID_0001" N "B=Two,X\\VID_0002" N "[DestinationDirs]" N "Files=12" N "[Files]" N file N \
+    "[One.NT]" N "CopyFiles=Files" N "[One.NT.Services]" N "AddService=Svc,2,SvcInst" N \
+    "[Two.NT]" N "CopyFiles=Files" N "[Two.NT.Services]" N "AddService=Svc,2,SvcInst" N hardware \
+    "[SvcInst]" N "ServiceType=1" N "StartType=3" N "ErrorControl=1" N "ServiceBinary=%12%\\" file N
+#define WIDE_PORTNAME "MZ..P\0o\0r\0t\0N\0a\0m\0e\0\0\0"
+#define WIDE_PRINTER "MZ..P\0o\0r\0t\0N\0a\0m\0e\0\0\0L\0P\0T\0\0\0"
+#define WIDE_COMPORT "MZ.F\0T\0D\0I\0B\0U\0S\0\\\0C\0O\0M\0P\0O\0R\0T\0&\0V\0I\0D\0_\0\0\0"
+#define ANY_PORT "HKR,,PortName,0x00000002,\"COM*\"" N
+#define BUS_DATA "HKR,,ConfigData,0x00010001,0x14" N
+
+/* HOSTCTL's import of an INF text for the service NAME, as its /parse shows
+ * it; the caller frees it. */
+static char *imported(const char *text, const char *name)
+{
+    static char path[1024];
+    INFPRINT print = {tmpfile(), 0};
+    INFOPS ops = {NULL, infPrintCreate, infPrintSet, infPrintRemove, infPrintClose, infPrintSection,
+                  NULL, infPrintNote, NULL};
+    INFHELDFILE file;
+    INFHELD held;
+    char *out;
+    long n;
+    if (!print.out)
+        abort();
+    memset(&file, 0, sizeof(file));
+    memset(&held, 0, sizeof(held));
+    file.doc.text = dupstr(text);
+    if (infSplit(&file.doc) != INF_OK)
+        abort();
+    held.inf = &file;
+    held.count = 1;
+    held.name = name;
+    held.idPath = path;
+    strcpy(path, "AddReg\\");
+    ops.context = &print;
+    infImportHeld(&held, &ops, NULL);
+    infFree(&file.doc);
+    n = ftell(print.out);
+    rewind(print.out);
+    out = malloc((size_t)n + 1);
+    if (!out || fread(out, 1, (size_t)n, print.out) != (size_t)n)
+        abort();
+    out[n] = 0;
+    fclose(print.out);
+    return out;
+}
+
+/* How often HOSTCTL writes LINE, a value of the hardware part, for the
+ * two devices of a serial case. */
+static unsigned reaches(Fs *fs, const char *line)
+{
+    char *out = imported(inf(fs), "Svc"), text[256];
+    unsigned n;
+    sprintf(text, "\\Hardware | %s\n", line);
+    n = (unsigned)occurrences(out, text);
+    free(out);
+    return n;
+}
+#define PORT_HERE "\"PortName\" | REG_SZ | \"COM*\""
+#define BUS_HERE "\"ConfigData\" | REG_DWORD | 20"
+
+static void serial_case(Fs *fs, const char *text, const char *file, const void *image, size_t size, const char *os)
+{
+    setup(fs);
+    string_file(fs, "/in/dev.inf", text);
+    item(fs, file, image, size);
+    target(fs, os, "x86");
+}
+
+static void serial_settings(void)
+{
+    static const char ports[] = SERIAL_INF("Class=Ports", "ser.sys", "");
+    static const char guid[] = SERIAL_INF("ClassGUID={4d36e978-e325-11ce-bfc1-08002be10318}", "ser.sys", "");
+    static const char named[] = SERIAL_INF("Class=Ports", "ser.sys",
+        "[Two.NT.HW]" N "AddReg=Hard" N "[Hard]" N "HKR,,PortName,,\"COM9\"" N);
+    static const char listed[] = SERIAL_INF("Class=Ports", "ser.sys",
+        "[Two.NT.HW]" N "AddReg=Hard" N "[Hard]" N "HKR,,LatencyTimer,0x00010001,16" N
+        "HKR,,Table,1,11,00,3F,3F,10,27,\\" N "  00,00,88,13" N);
+    static const char foreign[] = SERIAL_INF("Class=Ports", "ser.sys",
+        "[Two.NT.HW]" N "AddReg=Name.NTamd64" N "[Name.NTamd64]" N "HKR,,PortName,,\"COM9\"" N);
+    static const char printer[] = SERIAL_INF("Class=Ports", "ser.sys",
+        "[One.NT]" N "AddReg=Serial" N "[Serial]" N "HKR,,PortSubClass,1,01" N
+        "[Two.NT]" N "AddReg=Printer" N "[Printer]" N "HKR,,PortSubClass,1,00" N);
+#define GIVES_NONE(flags) SERIAL_INF("Class=Ports", "ser.sys", "[Two.NT.HW]" N "AddReg=Hard" N "[Hard]" N "HKR,,PortName," flags N)
+    static const char *const nothing[] = {GIVES_NONE("0x20,\"COM9\""), GIVES_NONE("0x00000010"), GIVES_NONE("0x4")};
+    static const char yields[] = SERIAL_INF("Class=Ports", "ser.sys",
+        "[Two.NT]" N "AddReg=Serial" N "[Serial]" N "HKR,,PortSubClass,1,01" N "HKR,,PortSubClass,3,00" N);
+    static const char replaced[] = SERIAL_INF("Class=Ports", "ser.sys",
+        "[Two.NT]" N "AddReg=Serial" N "[Serial]" N "HKR,,PortSubClass,1,01" N "HKR,,PortSubClass,0x21,00" N);
+    static const char *const taken[] = {
+        SERIAL_INF("Class=Ports", "ser.sys", "[Two.NT.HW]" N "AddReg=Hard" N "AddReg=Back" N "[Hard]" N "HKR,,PortName,,\"COM9\"" N
+            "[Back]" N "HKR,,PortName,4" N),
+        SERIAL_INF("Class=Ports", "ser.sys", "[Two.NT.HW]" N "AddReg=Hard" N "AddReg=Back" N "[Hard]" N "HKR,,LatencyTimer,0x00010001,16" N
+            "[Back]" N "HKR,,PortName,4" N)};
+    static const char bus[] = SERIAL_INF("Class=USB", "ftdibus.sys", "");
+    static const char other[] = SERIAL_INF("Class=USB", "ser.sys", "");
+    static const char *const systems[] = {"nt31", "nt35", "nt351", "nt4"}, *const without[] = {"w95", "w98se", "me", "w2k", "xp"};
+    Fs fs;
+    size_t i;
+    for (i = 0; i < COUNT(systems); ++i) {
+        serial_case(&fs, ports, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), systems[i]);
+        CHECK("W30 each install section of a port asks the host for a name", occurrences(inf(&fs), ANY_PORT) == 2 &&
+              occurrences(inf(&fs), "[One.NT.HW]" N "AddReg=DP") == 1 && occurrences(inf(&fs), "[Two.NT.HW]" N "AddReg=DP") == 1 &&
+              occurrences(report(&fs), "W30 ") == 2);
+        CHECK("W30 HOSTCTL reads the port's name", reaches(&fs, PORT_HERE) == 2);
+        clear(&fs);
+        serial_case(&fs, bus, "/in/ftdibus.sys", WIDE_COMPORT, sizeof(WIDE_COMPORT), systems[i]);
+        CHECK("W30 FTDI's bus driver is told to make its port", occurrences(inf(&fs), BUS_DATA) == 2 && !strstr(inf(&fs), "PortName"));
+        CHECK("W30 HOSTCTL reads the bus driver's setting", reaches(&fs, BUS_HERE) == 2);
+        clear(&fs);
+    }
+    for (i = 0; i < COUNT(without); ++i) {
+        serial_case(&fs, ports, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), without[i]);
+        CHECK("W30 for the driver host alone", !strstr(inf(&fs), "COM*") && !strstr(report(&fs), "W30 "));
+        clear(&fs);
+    }
+    serial_case(&fs, guid, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+    CHECK("W30 the class by its GUID", occurrences(inf(&fs), ANY_PORT) == 2);
+    clear(&fs);
+    serial_case(&fs, named, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+    CHECK("W30 a name the INF gives stays", occurrences(inf(&fs), ANY_PORT) == 1 && strstr(inf(&fs), "HKR,,PortName,,\"COM9\"" N));
+    CHECK("W30 HOSTCTL reads both names", reaches(&fs, PORT_HERE) == 1 && reaches(&fs, "\"PortName\" | REG_SZ | \"COM9\"") == 1);
+    clear(&fs);
+    serial_case(&fs, listed, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+    CHECK("W30 beside the INF's own hardware settings", occurrences(inf(&fs), ANY_PORT) == 2 &&
+          strstr(inf(&fs), "[Two.NT.HW]" N "AddReg = Hard,DP") && strstr(inf(&fs), "LatencyTimer"));
+    CHECK("W30 HOSTCTL reads the name beside the INF's own hardware settings", reaches(&fs, PORT_HERE) == 2 &&
+          reaches(&fs, "\"LatencyTimer\" | REG_DWORD | 16") == 1 &&
+          reaches(&fs, "\"Table\" | REG_BINARY | 11 00 3F 3F 10 27 00 00 88 13") == 1);
+    clear(&fs);
+    for (i = 0; i < COUNT(nothing); ++i) {
+        serial_case(&fs, nothing[i], "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+        CHECK("W30 beside a line that gives no value", reaches(&fs, PORT_HERE) == 2);
+        clear(&fs);
+    }
+    serial_case(&fs, yields, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+    CHECK("W30 beside a value that a later line yields to", reaches(&fs, PORT_HERE) == 2);
+    clear(&fs);
+    serial_case(&fs, replaced, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+    CHECK("W30 not for a printer port of a replaced value", reaches(&fs, PORT_HERE) == 1);
+    clear(&fs);
+    {
+        static char text[4096];
+        int k;
+        strcpy(text, SERIAL_INF("Class=Ports", "ser.sys", "[N]" N "[Two.NT.HW]" N "AddReg=%Lists%" N "[Strings]" N "Lists=\"N"));
+        text[strstr(text, "[SvcInst]") - text] = 0;
+        for (k = 1; k < 64; ++k) strcat(text, ",N");
+        strcat(text, "\"" N "[SvcInst]" N "ServiceType=1" N "StartType=3" N "ErrorControl=1" N "ServiceBinary=%12%\\ser.sys" N);
+        serial_case(&fs, text, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+        CHECK("W30 beside a string that names 64 lists", reaches(&fs, PORT_HERE) == 2);
+        clear(&fs);
+        strcpy(text, SERIAL_INF("Class=Ports", "ser.sys", "[Hard]" N "HKR,,LatencyTimer,0x00010001,16" N
+            "[Name]" N "HKR,,PortName,,\"COM9\"" N "[Two.NT.HW]" N "AddReg=%Lists%" N "[Strings]" N "Lists=\"Hard , Name\""));
+        text[strstr(text, "[SvcInst]") - text] = 0;
+        strcat(text, N "[SvcInst]" N "ServiceType=1" N "StartType=3" N "ErrorControl=1" N "ServiceBinary=%12%\\ser.sys" N);
+        serial_case(&fs, text, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+        CHECK("the lists that a string names are kept", strstr(inf(&fs), "[Hard]") && strstr(inf(&fs), "[Name]"));
+        CHECK("W30 beside a string that names lists with a value", occurrences(inf(&fs), ANY_PORT) == 1);
+        CHECK("HOSTCTL reads the lists that a string names", reaches(&fs, "\"PortName\" | REG_SZ | \"COM9\"") == 1 &&
+              reaches(&fs, "\"LatencyTimer\" | REG_DWORD | 16") == 1);
+        clear(&fs);
+        {
+            char *at = strstr(text, "Lists=\"Hard , Name\""), *end = at + 19;
+            memmove(at + 15, end, strlen(end) + 1);
+            memcpy(at, "Lists=Hard,Name", 15);
+        }
+        serial_case(&fs, text, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+        {
+            Fs other;
+            char local[4096], *at;
+            /* the same with the strings of a language alone, and with a string inside a name */
+            strcpy(local, text);
+            at = strstr(local, "[Strings]");
+            memmove(at + 14, at + 9, strlen(at + 9) + 1);
+            memcpy(at, "[Strings.0409]", 14);
+            serial_case(&other, local, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+            CHECK("the lists of a language's string are kept", strstr(inf(&other), "[Hard]") && strstr(inf(&other), "[Name]"));
+            clear(&other);
+            strcpy(local, text);
+            at = strstr(local, "Lists=Hard,Name");
+            memcpy(at, "Lists=Hard,Na  ", 15);
+            at = strstr(local, "AddReg=%Lists%");
+            memmove(at + 16, at + 14, strlen(at + 14) + 1);
+            memcpy(at + 14, "me", 2);
+            serial_case(&other, local, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+            CHECK("a string inside a list's name", strstr(inf(&other), "[Hard]") && strstr(inf(&other), "[Name]"));
+            clear(&other);
+        }
+        CHECK("the lists that an unquoted string names are kept", strstr(inf(&fs), "[Hard]") && strstr(inf(&fs), "[Name]") &&
+              occurrences(inf(&fs), ANY_PORT) == 1 && reaches(&fs, "\"PortName\" | REG_SZ | \"COM9\"") == 1);
+        clear(&fs);
+    }
+    serial_case(&fs, foreign, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+    CHECK("W30 beside a value in a list for another processor", reaches(&fs, PORT_HERE) == 2);
+    clear(&fs);
+    for (i = 0; i < COUNT(taken); ++i) {
+        serial_case(&fs, taken[i], "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+        CHECK("W30 beside a value that is taken back", reaches(&fs, PORT_HERE) == 2);
+        clear(&fs);
+    }
+    for (i = 63; i < 67; ++i) {     /* HOSTCTL reads 64 lists of a line */
+        static char text[4096];
+        size_t k;
+        strcpy(text, SERIAL_INF("Class=Ports", "ser.sys", "[None]" N "[Two.NT.HW]" N "AddReg=None"));
+        text[strstr(text, "[SvcInst]") - text] = 0;
+        for (k = 1; k < (i < 66 ? i : 64); ++k) strcat(text, ",None");
+        if (i == 66) strcat(text, ",Late" N "[Late]" N "HKR,,PortName,,\"COM9\"");
+        strcat(text, N "[SvcInst]" N "ServiceType=1" N "StartType=3" N "ErrorControl=1" N "ServiceBinary=%12%\\ser.sys" N);
+        serial_case(&fs, text, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+        CHECK(i < 66 ? "W30 beside a line with as many lists as HOSTCTL reads" : "W30 beside a value that HOSTCTL does not read",
+              reaches(&fs, PORT_HERE) == 2);
+        clear(&fs);
+    }
+    serial_case(&fs, ports, "/in/ser.sys", WIDE_PRINTER, sizeof(WIDE_PRINTER), "nt4");
+    CHECK("W30 not for a driver of printer ports", !strstr(inf(&fs), "COM*") && !strstr(report(&fs), "W30 "));
+    clear(&fs);
+    serial_case(&fs, printer, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+    CHECK("W30 not for a printer port of the INF", occurrences(inf(&fs), ANY_PORT) == 1 &&
+          strstr(inf(&fs), "[One.NT.HW]") && !strstr(inf(&fs), "[Two.NT.HW]"));
+    clear(&fs);
+    serial_case(&fs, ports, "/in/ser.sys", "MZ no such name", 16, "nt4");
+    CHECK("W30 not for a driver that reads no PortName", !strstr(inf(&fs), "COM*"));
+    clear(&fs);
+    serial_case(&fs, other, "/in/ser.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+    CHECK("W30 not for a device of another class", !strstr(inf(&fs), "COM*"));
+    clear(&fs);
+    serial_case(&fs, bus, "/in/ftdibus.sys", WIDE_PORTNAME, sizeof(WIDE_PORTNAME), "nt4");
+    CHECK("W30 not for another driver of the file's name", !strstr(inf(&fs), "ConfigData"));
+    clear(&fs);
+}
+
 static void rewriting(void)
 {
     Fs fs;
@@ -1514,6 +1904,7 @@ static void rewriting(void)
     target(&fs, "nt4", "x86");
     CHECK("W16 steps once per INF", occurrences(report(&fs), "W16 HOSTCTL install Svc svc.sys /inf dev.inf") == 1);
     clear(&fs);
+    serial_settings();
 
     setup(&fs);
     string_file(&fs, "/in/dev.inf", BASIC "Include=vendor-system.inf" N "Needs=NeverKnown" N
@@ -3610,6 +4001,32 @@ static const char *section_of(const char *text, const char *name)
     "[Wdm.Service]" N "ServiceBinary = %12%\\wdm.sys" N \
     "[First.reg]" N "HKR,,A,,1" N "[Very_long_maker_registry_section_name.reg]" N "HKR,,B,,2" N
 
+/* The same with the two lists behind one string: HOSTCTL's form, written
+ * out where a list has a new name. */
+static void names_9x_string(void)
+{
+    char text[2048], line[128], *at, *end;
+    const char *b, *open;
+    Fs fs;
+    strcpy(text, LONG_9X "[Strings]" N "Lists = \"First.reg,Very_long_maker_registry_section_name.reg\"" N);
+    at = strstr(text, "AddReg = First.reg," N);
+    end = strstr(text, "CopyFiles = @wdm.sys");
+    memmove(at + 18, end, strlen(end) + 1);
+    memcpy(at, "AddReg = %Lists%" N, 18);
+    setup(&fs);
+    string_file(&fs, "/in/dev.inf", text);
+    item(&fs, "/in/wdm.sys", "image", 5);
+    target(&fs, "w98se", "x86");
+    b = strstr(inf(&fs), "HKR,,B,,2");
+    for (open = b; open && open > inf(&fs) && *open != '['; --open)
+        ;
+    line[0] = 0;
+    if (b)
+        sprintf(line, "First.reg,%.*s", (int)strcspn(open + 1, "]"), open + 1);
+    CHECK("a long name in a string of lists follows its section", b && !strstr(line, "Very_long") && strstr(inf(&fs), line));
+    clear(&fs);
+}
+
 static void names_9x(void)
 {
     static const char *const systems[] = {"w98se", "me"};
@@ -3617,6 +4034,7 @@ static void names_9x(void)
     const char *install, *p;
     size_t i, longest;
     Fs fs;
+    names_9x_string();
     for (i = 0; i < COUNT(systems); ++i) {
         setup(&fs);
         string_file(&fs, "/in/dev.inf", LONG_9X);
@@ -6846,8 +7264,13 @@ int main(void)
     nt_filters_9x();
     nt_filters_9x_own();
     nt_filters_9x_two();
-    nt_filters_9x_wide();
+    nt_filters_9x_wide(9);
+    nt_filters_9x_wide(17);
+    nt_filters_9x_order();
+    nt_filters_9x_round();
+    nt_filters_9x_many();
     vxd_compressed();
+    driver_compressed();
     exclude_from_select();
     exact_rewrite();
     rewriting();

@@ -43,16 +43,23 @@ Var UpgradeReplaced
 
 !macro UpgradePayload source folder stem extension failure
   ClearErrors
+  InitPluginsDir
+  StrCpy $BaseOperation "unpack ${stem}.${extension}"
+  File "/oname=$PLUGINSDIR\${stem}.${extension}" "${source}"
+  IfErrors ${failure}
+  !insertmacro UpgradeWitnessed "${folder}" ${stem} ${extension} ${failure}
+!macroend
+
+; The same for a file that is in $PLUGINSDIR already.
+!macro UpgradeWitnessed folder stem extension failure
+  ClearErrors
   StrCpy $UpgradeLive "${folder}\${stem}.${extension}"
   StrCpy $UpgradeStage "${folder}\${stem}.N16"
   StrCpy $UpgradeHeld "${folder}\${stem}.O15"
   StrCpy $BaseOperation "replace $UpgradeLive"
   CreateDirectory "${folder}"
   IfErrors ${failure}
-  InitPluginsDir
   StrCpy $UpgradeWitness "$PLUGINSDIR\${stem}.${extension}"
-  File "/oname=$PLUGINSDIR\${stem}.${extension}" "${source}"
-  IfErrors ${failure}
   Call UpgradeKitFile
   IfErrors ${failure}
 !macroend
@@ -267,8 +274,7 @@ FunctionEnd
 
 ; Uses $0-$7 and $R6-$R9. All checks precede uninstaller publication.
 Function PreflightUpgrade
-  !insertmacro UpgradeCheckWritable "$INSTDIR\INFCONV.EXE"
-  !insertmacro UpgradeCheckWritable "$INSTDIR\INFCONVC.EXE"
+  ; (RDC INF Converter, which may stay as it is: ConverterFind.)
   !insertmacro UpgradeCheckWritable "$INSTDIR\HOSTCTL.EXE"
   !insertmacro UpgradeCheckWritable "$INSTDIR\HOST\HOSTCTL.EXE"
   !insertmacro UpgradeCheckWritable "$INSTDIR\HOST\WAVETEST.EXE"
@@ -284,17 +290,22 @@ Function PreflightUpgrade
   Return
   in_use:
     StrCpy $0 "Close the program using $UpgradeLive and run Setup again."
-    Goto failed
+    Goto busy
   no_space:
     StrCpy $0 "There is not enough free space to stage the upgrade files."
     Goto failed
   restart:
     StrCpy $0 "Restart Windows before upgrading RDC WinWDM."
+  busy:
+    SetErrorLevel 2
+    Call RedistBusy
+    Goto stop
   failed:
+    SetErrorLevel 2
+  stop:
     Push "$0"
     Call AppendSetupLog
     MessageBox MB_OK|MB_ICONSTOP "$0" /SD IDOK
-    SetErrorLevel 2
     Abort
 FunctionEnd
 
@@ -310,6 +321,10 @@ Function UpgradeCheckRenameQueue
     Call UpgradeReadNtQueue
     Return
   ${EndIf}
+  ; Other lines are added to the file with file calls. Windows' profile calls
+  ; answer from a cache that has none of them until it is flushed (issue 0041).
+  FlushINI "${UPGRADE_WINDOWS}\WININIT.INI"
+  ClearErrors
   IfFileExists "${UPGRADE_WINDOWS}\WININIT.INI" 0 empty_ini
   System::Call 'kernel32::CreateFileA(t "${UPGRADE_WINDOWS}\WININIT.INI", i 0x80000000, i 3, p 0, i 3, i 0, p 0) p .r0'
   StrCmp $0 -1 failed
@@ -501,6 +516,7 @@ FunctionEnd
 !define RELEASED_WDMHOST "573440:E3E0B49A9B5369B1F339ED768CF8268CA8CFD040B88466DE2303E045F329DFBB"
 !define RELEASED_WDMHOST_17 "630784:99009C95711DA31175762FB32A6B9BCECD48786E3C66D5EEEC5CB68066C883FC"
 !define RELEASED_WDMHOST_18 "630784:31691AB585005D7B13FF4D9DD00A8162FBA325D6CC3403D0C5AF2029B21086ED"
+!define RELEASED_WDMHOST_19 "634880:ECC787E6D52176FF3557B3A48443BE97655D77757D49902528765AE7032AEF10"
 !define RELEASED_STREAM "53248:9C0C264994E25638A1A91299FF883FB4E4FFA0434E4BB975B435C878108B74CB"
 Var SystemFound
 Var SystemKitCopy
@@ -529,6 +545,7 @@ Function ${prefix}SystemIdentity
   !insertmacro SystemSize "${RELEASED_WDMHOST}" sized
   !insertmacro SystemSize "${RELEASED_WDMHOST_17}" sized
   !insertmacro SystemSize "${RELEASED_WDMHOST_18}" sized
+  !insertmacro SystemSize "${RELEASED_WDMHOST_19}" sized
   !insertmacro SystemSize "${RELEASED_STREAM}" sized
   StrCpy $3 ""
   Goto close
@@ -580,6 +597,7 @@ Function ${prefix}SystemCopy
   StrCmp $0 "${RELEASED_WDMHOST}" kit
   StrCmp $0 "${RELEASED_WDMHOST_17}" kit
   StrCmp $0 "${RELEASED_WDMHOST_18}" kit
+  StrCmp $0 "${RELEASED_WDMHOST_19}" kit
   StrCmp $0 "${RELEASED_STREAM}" kit
 !if "${prefix}" != ""
   Push $SystemKitCopy
@@ -1202,9 +1220,13 @@ FunctionEnd
 !macro RemoveQueuedDrivers
   ${IfNot} ${IsNT}
     GetFullPathName /SHORT $0 "$INSTDIR"
+    ; Flushed on both sides: the deletions around these lines are written to
+    ; the file with file calls, and the cache is written over it (issue 0041).
+    FlushINI "${UPGRADE_WINDOWS}\WININIT.INI"
     DeleteINIStr "${UPGRADE_WINDOWS}\WININIT.INI" "rename" "$0\KS.SYS"
     DeleteINIStr "${UPGRADE_WINDOWS}\WININIT.INI" "rename" "$0\STREAM.SYS"
     DeleteINIStr "${UPGRADE_WINDOWS}\WININIT.INI" "rename" "$0\PORTCLS.SYS"
+    FlushINI "${UPGRADE_WINDOWS}\WININIT.INI"
     ClearErrors
   ${EndIf}
 !macroend
@@ -1232,7 +1254,7 @@ FunctionEnd
     Goto selected
 !macroend
 
-; The WINWDM.SYS of 1.5 to 1.8 have this size, and these two bytes hold the
+; The WINWDM.SYS of 1.5 to 1.9 have this size, and these two bytes hold the
 ; WDM level. setup_upgrade_test.py checks this against the released files.
 !define UPGRADENT_SIZE 28672
 !define UPGRADENT_LEVEL1 4097

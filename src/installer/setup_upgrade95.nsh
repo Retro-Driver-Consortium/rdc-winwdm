@@ -29,6 +29,10 @@
 !define UPGRADE95_LEVEL1_18 43932
 !define UPGRADE95_LEVEL2_18 394755
 !define UPGRADE95_LEVEL3_18 394766
+!define UPGRADE95_SIZE_19 533566
+!define UPGRADE95_LEVEL1_19 44421
+!define UPGRADE95_LEVEL2_19 398979
+!define UPGRADE95_LEVEL3_19 398990
 
 Var Upgrade95Active
 
@@ -113,6 +117,7 @@ Function Upgrade95Vxd
   !insertmacro Upgrade95Level 16 "128 128 0" "132 132 4" "136 136 8" "140 140 12"
   !insertmacro Upgrade95Level 17 "32 32 0" "36 36 4" "40 40 8" "44 44 12"
   !insertmacro Upgrade95Level 18 "196 196 0" "200 200 4" "204 204 8" "208 208 12"
+  !insertmacro Upgrade95Level 19 "204 204 0" "208 208 4" "212 212 8" "216 216 12"
   FileClose $6
   StrCmp $5 "" 0 selected
   recorded_level:
@@ -179,6 +184,7 @@ Function Upgrade95Vxd
   !insertmacro UpgradePoint 16
   Return
   in_use:
+    Call RedistBusy
     Push "Restart Windows and run Setup again to finish replacing the Windows 95 driver."
     Call AppendSetupLog
     MessageBox MB_OK|MB_ICONSTOP "Restart Windows and run Setup again to finish replacing the Windows 95 driver." /SD IDOK

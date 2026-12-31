@@ -47,7 +47,7 @@ BASE_DRIVER = "WINWDM.SYS"
 RECEIPT = "DESKTOP.VER"
 # The public kits this Setup upgrades (record 0177, section 3), and its own version.
 NEW_VERSION = re.search(r'(?m)^!define KIT_VERSION "([0-9.]+)"', (INSTALLER / "kit_version.nsh").read_text(encoding="ascii"))[1]
-RELEASES = tuple(version for version in ("1.5", "1.6", "1.7", "1.8") if version != NEW_VERSION)
+RELEASES = tuple(version for version in ("1.5", "1.6", "1.7", "1.8", "1.9") if version != NEW_VERSION)
 RECEIPT_ROWS = b"\r\nplaced\r\n1\r\nW=1.00\r\nP=pending\r\nP=placed\r\nW=1.10\r\n"
 NEW_RECEIPT = NEW_VERSION.encode("ascii") + b"\r\nplaced\r\n1\r\nW=1.10\r\n"
 VXD_NAMES = ("WINWDM.386", "WINWDMB.386")
@@ -65,6 +65,7 @@ VXD = r"System\CurrentControlSet\Services\VxD\WDMKIT"
 KITKEY = r"System\CurrentControlSet\Services\WdmKit"
 KEY_PREFIX = r"Software\WinwdmUpgradeTest-"
 LOG = "WINWDM-SETUP.LOG"
+LOCK = "WinwdmUpgradeTest-Kit-Setup"
 COMPILER = "makensis"
 SUITE = "upgrade.exe"
 
@@ -118,7 +119,11 @@ SilentInstall silent
 !include "setup_sha256.nsh"
 !insertmacro KmdfSha256Function ""
 !insertmacro KmdfSha256Function "un."
+!define REDIST_LOCK "@LOCK@"
+!include "setup_redist.nsh"
 !include "setup_upgrade.nsh"
+!define CONVERTER_HERE "$EXEDIR\Media"
+!include "setup_converter.nsh"
 !include "setup_upgrade95.nsh"
 @VXD_FUNCTION@
 @FUNCTIONS@
@@ -136,6 +141,12 @@ Function .onInit
     StrCpy $UpgradeTest9x 1
     StrCpy $Wdm9x 1
   ${EndIf}
+  !insertmacro RedistRead
+  ReadEnvStr $1 "RDCWINWDM_REDIST"
+  StrCmp $1 "" +3
+    SetErrorLevel 97
+    Abort
+  ${GetParameters} $0
   ; These values normally come from the other Setup sections.
   StrCpy $Approximate ""
   StrCpy $KeptBaseRegistration ""
@@ -339,14 +350,15 @@ def compile_program(makensis, scratch, exe, upgrade, upgrade95, extracted):
     macros, functions, version, base, vxd_line = map(isolated, extracted)
     program = PROGRAM
     for name, data in (
-            ("EXE", exe), ("PREFIX", KEY_PREFIX), ("ARP", ARP), ("KITKEY", KITKEY), ("VXD", VXD), ("WINMM95", WINMM95),
+            ("EXE", exe), ("LOCK", LOCK), ("PREFIX", KEY_PREFIX), ("ARP", ARP), ("KITKEY", KITKEY), ("VXD", VXD), ("WINMM95", WINMM95),
             ("MACROS", macros), ("FUNCTIONS", functions), ("VERSION", version),
             ("BASE", base), ("VXD_FUNCTION", vxd_line)):
         program = program.replace("@" + name + "@", data)
     assert (upgrade + upgrade95).count("$SYSDIR") == 1, "the upgrade scripts name the system folder as UPGRADE_SYSTEM"
     code = re.sub(r"(?m);[^\n]*", "", program)
     variables = set(re.findall(r"\$([A-Za-z]\w+)\b(?!\$\{)", code))
-    declared = set(re.findall(r"(?m)^\s*Var (\w+)$", upgrade + upgrade95))
+    redist = (INSTALLER / "setup_redist.nsh").read_text(encoding="ascii")
+    declared = set(re.findall(r"(?m)^\s*Var (\w+)$", upgrade + upgrade95 + redist))
     variables -= declared | {"EXEDIR", "INSTDIR", "TEMP", "PLUGINSDIR", *("R" + str(i) for i in range(10))}
     program = program.replace("@VARS@", "\n".join("Var " + name for name in sorted(variables)))
     upgrade = replace_one(upgrade, re.search(r'!define RELEASED_WDMHOST_17 "([^"]+)"', upgrade)[1],
@@ -432,10 +444,24 @@ def old_base_drivers(scratch, upgrade):
                 raise ValueError(f"the public {version} W{level}.SYS disagrees with Setup's level bytes")
 
 
+CONVERTER = ("INFCONV.EXE", "INFCONVC.EXE")
+
+
+def converter_id(version=NEW_VERSION, **other):
+    """INFCONV.ID, as release.py writes it."""
+    rows = [f"RDC INF Converter {version}"]
+    for leaf in CONVERTER:
+        data = other.get(leaf.partition(".")[0], PROGRAMS[leaf])
+        rows.append(f"{leaf} {len(data)}:{hashlib.sha256(data).hexdigest().upper()}")
+    return "".join(row + "\r\n" for row in rows).encode("ascii")
+
+
 def prepare_payload(scratch):
     payload = scratch / "payload"
     (payload / "NT3").mkdir(parents=True)
     for leaf, data in PROGRAMS.items():
+        if leaf in CONVERTER:
+            continue                    # no part of any Setup
         (payload / ("NT3" if leaf == "INFO.EXE" else ".") / leaf).write_bytes(data)
     for level, data in NEW_VXDS.items():
         (payload / f"W{level}.386").write_bytes(data)
@@ -485,6 +511,7 @@ class Rig:
         self.old_receipt = version.encode("ascii") + RECEIPT_ROWS
         self.old_vxds = {level: (bundle / "old" / version / f"W{level}.386").read_bytes() for level in LEVELS}
         self.old_base = {level: (bundle / "old" / version / f"W{level}.SYS").read_bytes() for level in LEVELS}
+        self.inherit = False
         self.env = dict(os.environ, TEMP=str(scratch), TMP=str(scratch))
         for name in (SUITE, *MUTANTS):
             shutil.copyfile(bundle / name, scratch / name)
@@ -526,6 +553,20 @@ class Rig:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
 
+    def converter(self, folder="Media", drop=(), **files):
+        """The converter beside Setup: whole, without the files of drop, with other bytes for those named."""
+        media = self.scratch / "Media"
+        if media.exists():
+            shutil.rmtree(media)
+        for leaf in (*CONVERTER, "INFCONV.ID"):
+            (self.scratch / leaf).unlink(missing_ok=True)
+        media.mkdir()
+        contents = {**{leaf: PROGRAMS[leaf] for leaf in CONVERTER}, "INFCONV.ID": converter_id()}
+        contents.update({name.replace("_", "."): data for name, data in files.items()})
+        for leaf, data in contents.items():
+            if leaf not in drop:
+                (self.scratch / folder / leaf).write_bytes(data)
+
     def reset(self, system="WIN98", active=VXD_NAMES[0], level="110", new=False):
         self.drop()
         if self.kit.exists():
@@ -533,6 +574,7 @@ class Rig:
                 raise ValueError("kit directory escaped the test scratch tree")
             shutil.rmtree(self.kit)
         self.kit.mkdir()
+        self.converter()
         (self.scratch / "SYSTEM.INI").unlink(missing_ok=True)
         (self.scratch / "WININIT.INI").unlink(missing_ok=True)
         self.system = system
@@ -606,7 +648,7 @@ class Rig:
             args.append("/FILE=" + leaf.replace("/", "\\"))
         if fault:
             args.append("/FAULT=" + fault)
-        result = subprocess.run(args, cwd=self.scratch, env=self.env, timeout=120,
+        result = subprocess.run(args, cwd=self.scratch, env=self.env, timeout=120, close_fds=not self.inherit,
                                 creationflags=subprocess.CREATE_NO_WINDOW)
         context = (exe, self.system, point, leaf, fault)
         assert result.returncode == code, (context, result.returncode, code, self.log())
@@ -866,6 +908,130 @@ def vxd_cuts(rig):
         assert "unrecognized bytes; using the recorded WDM level" in rig.log()
         rig.completed()
     print("setup_upgrade_test: both StaticVxD slots, all cut points and four levels passed")
+
+
+@contextmanager
+def starter(rig, handed, name=LOCK):
+    """The environment that SETUP.EXE /REDIST gives a Setup: its mutex by the handle the Setup inherits; or
+    only the variable, as a Setup finds it that something else started below it; or another mutex."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Attributes(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("descriptor", wintypes.LPVOID), ("inherit", wintypes.BOOL)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = (ctypes.POINTER(Attributes), wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    attributes = Attributes(ctypes.sizeof(Attributes), None, handed)
+    lock = kernel.CreateMutexW(ctypes.byref(attributes), False, name)
+    assert lock
+    rig.env["RDCWINWDM_REDIST"] = str(lock)
+    rig.inherit = handed
+    try:
+        yield
+    finally:
+        rig.inherit = False
+        del rig.env["RDCWINWDM_REDIST"]
+        kernel.CloseHandle(lock)
+
+
+def converter_beside(rig):
+    """RDC INF Converter from beside Setup (record 0219)."""
+    old = {leaf: f"old {leaf}\n".encode("ascii") for leaf in CONVERTER}
+    new = {leaf: PROGRAMS[leaf] for leaf in CONVERTER}
+
+    def ends(want, *log):
+        rig.invoke()
+        for leaf in CONVERTER:
+            assert rig.bytes(leaf) == want[leaf], (leaf, rig.bytes(leaf))
+            for extension in ("N16", "O15"):
+                assert not (rig.kit / staged_name(leaf, extension)).exists()
+        for line in log:
+            assert line in rig.log(), (line, rig.log())
+        if not log:
+            assert "RDC INF Converter" not in rig.log(), rig.log()
+        # The rest is this kit's either way.
+        assert rig.bytes("HOSTCTL.EXE") == PROGRAMS["HOSTCTL.EXE"] and rig.display_version() == NEW_VERSION
+
+    for system in ("WIN98", "WINNT4"):
+        rig.reset(system)
+        ends(new)
+        rig.reset(system)
+        rig.converter(folder=".")                  # nt3-4 above nt3-4\nt4
+        ends(new, "Media: INFCONV.ID is missing")
+        rig.reset(system)                          # a CD's files are read-only
+        for path in (rig.scratch / "Media").iterdir():
+            path.chmod(stat.S_IREAD)
+        ends(new)
+        for path in (rig.scratch / "Media").iterdir():
+            path.chmod(stat.S_IREAD | stat.S_IWRITE)
+        cut = PROGRAMS["INFCONV.EXE"][:-1]
+        for case, why in (({"drop": ("INFCONV.EXE", "INFCONVC.EXE", "INFCONV.ID")}, "INFCONV.ID is missing"),
+                          ({"drop": ("INFCONV.EXE",)}, "INFCONV.EXE could not be copied"),
+                          ({"drop": ("INFCONVC.EXE",)}, "INFCONVC.EXE could not be copied"),
+                          ({"INFCONV_EXE": cut}, "INFCONV.EXE is not the one that INFCONV.ID names"),
+                          ({"INFCONVC_EXE": b"X" + PROGRAMS["INFCONVC.EXE"][1:]},
+                           "INFCONVC.EXE is not the one that INFCONV.ID names"),
+                          ({"INFCONV_ID": converter_id() + b"X"}, "INFCONV.ID holds more than it should"),
+                          ({"INFCONV_ID": converter_id("1.4")}, "INFCONV.ID is not that of RDC WinWDM"),
+                          ({"INFCONV_ID": converter_id()[:-5]}, "INFCONVC.EXE is not the one that INFCONV.ID names"),
+                          ({"INFCONV_ID": b""}, "INFCONV.ID is not that of RDC WinWDM")):
+            rig.reset(system)
+            rig.converter(**case)
+            ends(old, why, "RDC INF Converter was not updated")
+        # Nothing there to keep.
+        rig.reset(system)
+        rig.converter(drop=("INFCONV.ID",))
+        for leaf in CONVERTER:
+            (rig.kit / leaf).unlink()
+        ends({leaf: None for leaf in CONVERTER}, "RDC INF Converter was not installed")
+    # One that is running: Setup stops before its first change, in a repair too,
+    # and where it can only put back what a cut run moved aside.
+    def refused(leaf, held):
+        with locked(rig.kit / held, 1):
+            before = rig.snapshot(times=True), rig.registry()
+            rig.invoke(code=2, mode=mode)
+            assert (rig.snapshot(times=True), rig.registry()) == before, (leaf, held)
+            assert f"Close the program using {rig.kit / leaf} and run Setup again." in rig.log(), rig.log()
+            # Its caller's variable counts with the caller's mutex alone.
+            for handed, name, code in ((True, LOCK, 5), (False, LOCK, 2), (True, None, 2)):
+                with starter(rig, handed, name):
+                    rig.invoke(code=code, mode=mode)
+
+    for system in ("WIN98", "WINNT4"):
+        for leaf in CONVERTER:
+            mode = None
+            rig.reset(system)
+            refused(leaf, leaf)
+            rig.converter(drop=("INFCONV.ID",))    # it stays as it is, and the rest is upgraded
+            with locked(rig.kit / leaf, 1):
+                ends(old, "RDC INF Converter was not updated")
+            mode = ""
+            rig.reset(system)
+            rig.complete_and_repeat()
+            with locked(rig.kit / leaf, 1):
+                rig.invoke(mode="")                # the same program: nothing to replace
+            rig.put(leaf, b"another build's")
+            refused(leaf, leaf)
+            rig.invoke(mode="")
+            assert rig.bytes(leaf) == new[leaf]
+            aside = staged_name(leaf, "O15")
+            (rig.kit / leaf).rename(rig.kit / aside)
+            rig.converter(drop=("INFCONV.ID",))
+            refused(leaf, aside)
+            rig.invoke(mode="")
+            assert rig.bytes(leaf) == new[leaf] and rig.bytes(aside) is None
+    # A run that was cut in the replacement, and Setup then without the converter.
+    for leaf in CONVERTER:
+        for point in (STAGED, STAGE_COMPARED, RENAME_GAP, PUBLISHED):
+            rig.reset()
+            rig.invoke(point=point, leaf=leaf)
+            rig.converter(drop=("INFCONV.ID",))
+            want = {name: rig.bytes(name) or old[name] for name in CONVERTER}
+            ends(want, "RDC INF Converter was not updated")
+            assert all(want[name] in (old[name], new[name]) for name in CONVERTER)
 
 
 def display_version_last(rig):
@@ -1451,6 +1617,7 @@ def run_bundle(bundle, scratch, mutate_only):
                     winmm_copies(rig)
                     receipt_cuts(rig)
                     vxd_cuts(rig)
+                    converter_beside(rig)
                     display_version_last(rig)
                     refused_and_damaged(rig)
                     unfinished_earlier_upgrade(rig)

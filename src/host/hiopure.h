@@ -76,6 +76,7 @@ typedef struct WH_IRQ_ENTRY {
     void *Context, *Lock;
     unsigned long OwnLock;              /* x86 KSPIN_LOCK, zero is free */
     unsigned char Irql;
+    unsigned long Mask;                 /* the processors asked for (record 0218) */
     volatile long State, Holders;
 } WH_IRQ_ENTRY;
 typedef struct WH_IRQ_BLOCK {
@@ -246,6 +247,16 @@ static __inline int WhIrqAdmit(WH_IRQ_ENTRY *e)
     if (WK_LOAD(&e->State) == WH_IRQ_OPEN) return 1;
     (void)e->Ops->FetchAdd(&e->Holders, -1);
     return 0;
+}
+/* The processors a connected interrupt was given, 0 for any other object.
+ * At any IRQL, as the lookup is. */
+static __inline unsigned long WhIrqMask(WH_IRQ_TABLE *table, const WH_IRQ_OPS *ops, void *object)
+{
+    long epoch = WhIrqBeginRead(table, ops);
+    WH_IRQ_ENTRY *e = WhIrqFind(table, object);
+    unsigned long mask = e ? e->Mask : 0;
+    WhIrqEndRead(table, ops, epoch);
+    return mask;
 }
 static __inline unsigned char WhIrqAcquire(WH_IRQ_TABLE *table, const WH_IRQ_OPS *ops,
                                          void *object, unsigned char current)

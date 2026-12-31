@@ -146,6 +146,19 @@ KMDF_READY_BLOCK = (KMDF_READY + "        installExitCode=1;\n        return err
 # (install_rollback_test case, build, original, altered) on gui/install.c;
 # build "win32" is install_rollback_test, "maint" install_maintenance_test.
 INSTALL_ALTERATIONS = (
+    ("a restart is noted, and told to a starter", "maint",
+     "    if (kmdfRestart) noteRestart();\n", ""),
+    ("a restart is noted, and told to a starter", "maint",
+     "approximateBefore!=approximateAfter) levelsChanged=TRUE;", "approximateBefore!=approximateAfter) levelsChanged=FALSE;"),
+    ("a restart is noted, and told to a starter", "maint",
+     "    return redistRun && restartNoted ? 10 : 0;", "    return restartNoted ? 10 : 0;"),
+    ("a restart is noted, and told to a starter", "maint",
+     "    installExitCode=redistRun ? 5 : 2;", "    installExitCode=2;"),
+    ("a restart is noted, and told to a starter", "maint",
+     "NULL,REG_OPTION_VOLATILE,", "NULL,0,"),
+    ("a restart is noted, and told to a starter", "maint",
+     "if (upgrade || driverChanged || hostChanged || audioRestart || levelsChanged) noteRestart();",
+     "if (upgrade || driverChanged || hostChanged || levelsChanged) noteRestart();"),
     ("NT 3.x Uninstall removes the KMDF framework first", "win32",
      UNINSTALL_KMDF + UNINSTALL_EARLY + "#endif\n" + UNINSTALL_DRIVER,
      UNINSTALL_EARLY + "#endif\n" + UNINSTALL_DRIVER + "#ifdef _WIN32\n" + UNINSTALL_KMDF + "#endif\n"),
@@ -221,6 +234,28 @@ INSTALL_ALTERATIONS += (
      "    if (!refreshStagedFile(source,target,stage,changed)) {\n        return FALSE;"),
     # The stage of a lost driver deleted before the driver is back.
     (SYSTEM_FAULTS, "maint", "    if (cngAbsent(target) && systemCopy(stage,file,FALSE)==COPY_OURS) {", "    if (0) {"),
+)
+
+FIRST_CUTS = "a first installation cut at every step"
+FIRST_OTHERS = "a WINWDM folder of someone else"
+INSTALL_ALTERATIONS += (
+    # No mark before the first file, and one that may not reach the disk (issue 0039).
+    (FIRST_CUTS, "maint", "    if (!markUnfinished(dir)) goto failed;\n", "    if (0 && !markUnfinished(dir)) goto failed;\n"),
+    (FIRST_CUTS, "maint", "    return ok && flushPath(path,FALSE);\n}\n\n/* The files of that", "    return ok;\n}\n\n/* The files of that"),
+    # KIT.ID, KIT.VER and an option's marker used before they are on the disk.
+    (FIRST_CUTS, "maint", "    if (!flushPath(manifest,FALSE)) goto failed;\n", ""),
+    (FIRST_CUTS, "maint", "    } else ok=flushHandle(file,path); ", "    } "),
+    (FIRST_CUTS, "maint", "!ok || !flushPath(version,FALSE)) return FALSE;", "!ok) return FALSE;"),
+    # A KIT.ID, a KIT.VER or an option's marker that a cut left in part.
+    (FIRST_CUTS, "maint", "newMarkWhole(dir) && tornText(manifest,marker,sizeof(marker)-1) ? WK_KIT_ABSENT", "0 ? WK_KIT_ABSENT"),
+    (FIRST_CUTS, "maint", "prefix=newMarkWhole(dir) && tornText(path,kitStamp,sizeof(kitStamp)-1);", "prefix=FALSE;"),
+    (FIRST_CUTS, "maint", "cngAbsent(path) || owned(path) || !tornText(path,marker,sizeof(marker)-1)", "cngAbsent(path) || !cngAbsent(path)"),
+    # Someone else's folder taken by the mark's name, or by a part of the mark beside other files.
+    (FIRST_OTHERS, "maint", "    if (newMarkWhole(dir)) return TRUE;\n    wsprintf(path,\"%s\\\\KIT.NEW\",dir);\n    return tornText", "    wsprintf(path,\"%s\\\\KIT.NEW\",dir);\n    if (!cngAbsent(path)) return TRUE;\n    return tornText"),
+    (FIRST_OTHERS, "maint", "tornText(path,newMark,sizeof(newMark)-1) && emptyFolder(dir,\"KIT.NEW\");", "tornText(path,newMark,sizeof(newMark)-1);"),
+    (FIRST_OTHERS, "maint", "newMarkWhole(dir) && tornText(manifest,marker,sizeof(marker)-1) ? WK_KIT_ABSENT", "newMarkWhole(dir) ? WK_KIT_ABSENT"),
+    # A rollback that drops the mark although a file of the kit is left.
+    (FIRST_OTHERS, "maint", "cngAbsent(versionPath) && emptyFolder(dir,\"KIT.NEW\")) removeStage(to);", "cngAbsent(versionPath)) removeStage(to);"),
 )
 
 INSTALL_ALTERATIONS += tuple(

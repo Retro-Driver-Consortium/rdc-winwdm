@@ -113,6 +113,7 @@ build/vmm_mem_test build/vmm_dma_test: kernel/wdxpcache.c kernel/wdxppool.c kern
 build/wdxppool_test: qa/wdxppool_test.c kernel/wdxppool.c kernel/vxd_plat31.h kernel/vxd_host.h kernel/wkcc.h qa/vmm_mem_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@
 # WMILIB.SYS's routines (design record 0213).
+CHECK_SELFTESTS += qa/wmilib_alter.py
 build/wmilib_test: qa/wmilib_test.c kernel/wdmwmilib.c kernel/wdmwmilib.h qa/wmilib_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/wmilib_host -fno-strict-aliasing $(filter %.c,$^) -o $@
 build/wmilib_vmm_test: qa/wmilib_test.c kernel/wdmwmilib.c kernel/wdmwmilib.h qa/wmilib_host/ntddk.h | build
@@ -186,7 +187,7 @@ build/wdm600_test: build/wdm600_kitcache.o kernel/wdm600compat.h kernel/wdm600me
 build/wdm600_kitcache.o: kernel/wdm600.c kernel/wdmbugreason.h kernel/wdm600p2.h kernel/wdm600more.h qa/wdm600_host/resource.h kernel/wdm600compat.h kernel/wdm600memory.h kernel/wdmscanf.h kernel/wdm7rt.h kernel/wdmcrts.h kernel/wdmpcw.h kernel/wdmfmt.h kernel/wdm600.h qa/wdm600_host/ntddk.h qa/wdm600_host/kitcache.h | build
 	$(VMM2_HOST_CC) -D_NTDDK_ -include qa/wdm600_host/ntddk.h -include qa/wdm600_host/kitcache.h -Iqa/wdm600_host -c $< -o $@
 MSVC_IMAGES += build/WKGIDLE.SYS build/WKGTYPE.SYS build/WKGRAISE.SYS build/WKGRIRQL.SYS build/WKGRDPC.SYS build/WKGPROF.SYS build/WKGPCTL.SYS build/WKGVIEW.SYS
-CHECK_SELFTESTS += qa/vmm_mutant_alter.py qa/vmm_power_alter.py qa/vmm_view_alter.py qa/vmm_profile_alter.py qa/vmm_native_alter.py
+CHECK_SELFTESTS += qa/vmm_mutant_alter.py qa/vmm_spin_alter.py qa/vmm_power_alter.py qa/vmm_view_alter.py qa/vmm_profile_alter.py qa/vmm_native_alter.py
 $(VMM2_TESTS): kernel/wdm600.h kernel/wdmsvc.h
 build/vmm_irq_test: kernel/wdm600irq.h
 build/vmm_pnplife_test: kernel/wdm600.h host/h600pure.h kernel/wdmnotify.h include/wkaudpol.h kernel/wdmcpu.h

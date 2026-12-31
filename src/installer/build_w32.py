@@ -80,7 +80,7 @@ PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', ['-i=include'], ['advapi32'],
             ('CMSS', 'qa/cmss_client.c', 'cmss_client', ['-wx', '-we'], [], False),
             ('REBOOT95', 'qa/stream_reboot95.c', 'stream_reboot95', ['-wx', '-we'], [], False),
             ('KITCHK', 'qa/guest_check.c', 'guest_check', ['-i=include'], [], False),
-            ('SETUP', 'gui/setup_launcher.c', 'setup_launcher', RT_WARN, [], False),
+            ('SETUP', 'gui/setup_launcher.c', 'setup_launcher', RT_WARN, ['advapi32'], False),
             ('WAVETEST', 'qa/wave_client.c', 'wave_client', ['-wx', '-we'], ['winmm'], True),
             ('UNTEST', 'qa/desktop_remove.c', 'desktop_remove', [], [], False),
             ('PMCHECK', 'qa/program_manager_check.c', 'program_manager_check', ['-i=include'], [], False),
@@ -286,7 +286,7 @@ class W32:
         for name, source, stem, flags, libs, console in PROGRAMS:
             obj = os.path.join(self.out, stem + '.obj')
             exe = os.path.join(self.out, name + '.EXE')
-            self.cc(name, source.replace('/', os.sep), obj, flags + ([version_flag] if name == 'INFCONV' else []))
+            self.cc(name, source.replace('/', os.sep), obj, flags + ([version_flag] if name in ('INFCONV', 'SETUP') else []))
             objects = [obj]
             if name == 'HOSTCTL':
                 for part, path, extra in HOSTCTL_COLLECTOR:
@@ -308,7 +308,7 @@ class W32:
             if name == 'WAVETEST':
                 objects.extend([extras['wave_soak'], extras['soak_analysis']])
             resources = {
-                'SETUP': (os.path.join('resources', 'gui.rc'), ['-dWK_SETUP']),
+                'SETUP': (os.path.join('resources', 'gui.rc'), ['-dWK_SETUP', '-dWK_STARTER']),
                 'INFCONV': (os.path.join('qa', 'infconv', 'infconv.rc'), []),
             }.get(name)
             self.link_program(name, exe, objects, [lib] + libs, console=console, resources=resources)

@@ -73,11 +73,16 @@ VOID WkSvcFree(PVOID p)
     memset(p, 0xdd, sizeof(WK_IDLE));
     --outstanding;
 }
+static ULONG afterStore;               /* what the increment gave before that store */
 static int storeFirst;                 /* the driver stores as the increment is made */
+static int busyFirst;                  /* a busy period begins then */
+static int storeAfter;                 /* the driver stores just after the increment */
 ULONG WkSvcIncrement(volatile ULONG *cell)
 {
     CHECK(holding);
     if (storeFirst) { storeFirst = 0; *cell = 0; }
+    if (busyFirst) { busyFirst = 0; ((LONG *)cell)[WK_IDLE_BUSY] = 1; }
+    if (storeAfter) { storeAfter = 0; ++*cell; *cell = 0; return afterStore; }
     return ++*cell;
 }
 BOOLEAN WkSvcDeviceRefused(PDEVICE_OBJECT device)
@@ -235,6 +240,48 @@ static void counting(void)
     storeFirst = 1;
     ticks(1); CHECK(!a.Requests && *cell == 1);
     ticks(1); CHECK(a.Requests == 1 && *cell == 2);
+    end(&a);
+
+    /* A busy period (record 0218): nothing is counted in it, a store of 0 or
+     * none, and the whole time-out runs after it. A second one inside it, and
+     * a registration made during it, do not end it. */
+    cell = begin(&a, 2);
+    CHECK(!((LONG *)cell)[WK_IDLE_BUSY]);
+    ticks(1);
+    ((LONG *)cell)[WK_IDLE_BUSY] = 2;
+    ticks(5); CHECK(!a.Requests && *cell == 1);
+    ((LONG *)cell)[WK_IDLE_BUSY] = 1;
+    CHECK(WkPoRegisterDeviceForIdleDetection(A, 0, 2, PowerDeviceD3) == cell);
+    ticks(5); CHECK(!a.Requests && !*cell && ((LONG *)cell)[WK_IDLE_BUSY] == 1);
+    *cell = 0;
+    ((LONG *)cell)[WK_IDLE_BUSY] = 0;
+    ticks(2); CHECK(!a.Requests && *cell == 1);             /* the first is the registration's */
+    ticks(1); CHECK(a.Requests == 1);
+    end(&a);
+    /* One that begins while the last second is counted: no request in it. */
+    cell = begin(&a, 1);
+    busyFirst = 1;
+    ticks(5); CHECK(!a.Requests && ((LONG *)cell)[WK_IDLE_BUSY] == 1);
+    *cell = 0;
+    ((LONG *)cell)[WK_IDLE_BUSY] = 0;
+    ticks(2); CHECK(a.Requests == 1);
+    end(&a);
+    /* One that begins and ends between that count and the request. */
+    cell = begin(&a, 1);
+    storeAfter = 1;
+    afterStore = 1;
+    ticks(1); CHECK(!a.Requests && !*cell && idleOf(A)->Seen == 1);
+    ticks(1); CHECK(!a.Requests);
+    ticks(1); CHECK(a.Requests == 1);
+    end(&a);
+    cell = begin(&a, 2);
+    ticks(2); CHECK(a.Requests == 1);
+    /* One that begins after the request: another request comes after its end. */
+    ((LONG *)cell)[WK_IDLE_BUSY] = 1;
+    ticks(5); CHECK(a.Requests == 1 && *cell == 2);
+    *cell = 0;
+    ((LONG *)cell)[WK_IDLE_BUSY] = 0;
+    ticks(5); CHECK(a.Requests == 2);
     end(&a);
 
     /* An unknown power state: asked once a spell all the same. */

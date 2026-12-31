@@ -520,12 +520,12 @@ Records: 0042 section 4.3; 0041 section 9.
 
 ## WDM 6.00 (the Windows 7 level)
 
-These names are bound only when WDM 6.00 is selected (`WdmApproximate` = 2: Setup's choice on Windows 95, 98 and Me, `HOSTCTL wdm120 600` on NT 3.1 to 4.0 and for adopted drivers). A static import without the option requires a native provider. The list is the shared name list of the 6.00 level (`src/w120/wkw600names.txt`, 134 names across `WDMHOST.SYS`, `WINWDM.386` and the 98-family supplement), `IoRequestDeviceEjectEx`, which only the 98-family supplement adds, and four names of record 0083 section 11 that only Windows 95 and the 98 family supply (`KeIpiGenericCall`, `IoRegisterContainerNotification`, `IoUnregisterContainerNotification`, `IoGetContainerInformation`). The shared list includes legacy NT names that have a 6.00 binding in `WDMHOST.SYS` on NT 3.1 through 4.0 and no binding in the 9x tables. The names the 6.00 level shares with Windows XP (`KeRegisterBugCheckReasonCallback`, `KeDeregisterBugCheckReasonCallback`, `KeAreApcsDisabled`, `KeFlushQueuedDpcs`, `PsGetVersion`, `RtlGetVersion`, `RtlVerifyVersionInfo`) are in it as well: their row here is what the 6.00 level gives, and the tables above give the default and 1.20 levels.
+These names are bound only when WDM 6.00 is selected (`WdmApproximate` = 2: Setup's choice on Windows 95, 98 and Me, `HOSTCTL wdm120 600` on NT 3.1 to 4.0 and for adopted drivers). A static import without the option requires a native provider. The list is the shared name list of the 6.00 level (`src/w120/wkw600names.txt`, 134 names across `WDMHOST.SYS`, `WINWDM.386` and the 98-family supplement), `IoRequestDeviceEjectEx`, which only the 98-family supplement adds, `KeIpiGenericCall`, which only Windows 95 and the 98 family supply, and three names of record 0083 section 11 that these and NT 3.1 to 4.0 supply (`IoRegisterContainerNotification`, `IoUnregisterContainerNotification`, `IoGetContainerInformation`). The shared list includes legacy NT names that have a 6.00 binding in `WDMHOST.SYS` on NT 3.1 through 4.0 and no binding in the 9x tables. The names the 6.00 level shares with Windows XP (`KeRegisterBugCheckReasonCallback`, `KeDeregisterBugCheckReasonCallback`, `KeAreApcsDisabled`, `KeFlushQueuedDpcs`, `PsGetVersion`, `RtlGetVersion`, `RtlVerifyVersionInfo`) are in it as well: their row here is what the 6.00 level gives, and the tables above give the default and 1.20 levels.
 
 The cells use the letters of the tables above, with `ok` meaning that the form does what Windows 7's does, and `O` meaning approximate and bound with the option. `A` is a name bound at every level whose form is approximate. `?` is a cell no record or code line read for this page settles; the reasons are under [Not determined](#not-determined).
 
 - `95` is `WINWDM.386`'s 6.00 table (`Wk600Exports`, `src/kernel/wdm600.c`); `98 FE` and `98 SE, Me` the same table in the supplement `WKW120.SYS`, registered only for a name the system lacks. The classification is [the 9x approximation table](../testing/wdm-600-surface/approximations.md) and design record [0083](../design/0083-wdm-600-on-windows-9x.md), section 3.3.
-- `NT 3.1` to `NT 4.0` is `WDMHOST.SYS`'s 6.00 table (`WhWdm600Exports`, `src/host/hwdm600.c`) and its always-on fallbacks, classified by design record [0086](../design/0086-nt-wdm600-and-kmdf.md), section 3.5. WDMHOST supplies `KeInitializeGuardedMutex`, `KeAcquireGuardedMutex`, `KeReleaseGuardedMutex` and `KeTryToAcquireGuardedMutex` over fast mutexes. Initialization is exact (`ok`). Acquire, release and try-acquire are approximate (`O`): the mutex is held at `APC_LEVEL`, which `KeGetCurrentIrql` reports. The unsafe pair (`KeAcquireGuardedMutexUnsafe` and `KeReleaseGuardedMutexUnsafe`), `KeEnterGuardedRegion`, `KeLeaveGuardedRegion`, `KeAreAllApcsDisabled` and the two I/O priority hint names remain `N` (`WH600_NATIVE_ONLY`, `src/host/h600pure.h`). Sections 10, 12 and 13 of record 0083 list the additional host forms.
+- `NT 3.1` to `NT 4.0` is `WDMHOST.SYS`'s 6.00 table (`WhWdm600Exports`, `src/host/hwdm600.c`) and its always-on fallbacks, classified by design record [0086](../design/0086-nt-wdm600-and-kmdf.md), section 3.5. WDMHOST supplies `KeInitializeGuardedMutex`, `KeAcquireGuardedMutex`, `KeReleaseGuardedMutex` and `KeTryToAcquireGuardedMutex` over fast mutexes. Initialization is exact (`ok`). Acquire, release and try-acquire are approximate (`O`): the mutex is held at `APC_LEVEL`, which `KeGetCurrentIrql` reports. The unsafe pair (`KeAcquireGuardedMutexUnsafe` and `KeReleaseGuardedMutexUnsafe`) is for a caller at `APC_LEVEL` and exact there, and `KeAreAllApcsDisabled` answers by the IRQL, the one way a driver can hold off all APCs on these systems (record [0218](../design/0218-small-wdm-600-names-nt.md)). `KeEnterGuardedRegion`, `KeLeaveGuardedRegion` and the two I/O priority hint names remain `N` (`WH600_NATIVE_ONLY`, `src/host/h600pure.h`). Sections 10, 12 and 13 of record 0083 list the additional host forms.
 - `2000`, `XP`, `2003` (x86), and `XP x64, 2003 x64` describe a driver adopted with `HOSTCTL wdm120 adopt` at 6.00 (design records [0087](../design/0087-wdm-600-adopted-drivers-2000-to-vista.md) and [0088](../design/0088-wdm-600-adopted-stub-implementation.md)). The stub binds the system's own export first: `ok` where the system's catalog under `scripts/imports/systems` holds the name (`w2k-sp4`, `xp-x86`, `w2k3-x86`, and `w2k3-x64`, which `xp-x64` agrees with for every name here). For the rest the stub supplies its NT backend's form (`src/w120/wk600nt.c`) or the portable 6.00 table; record 0088 section 5.1 describes the original WKW69T probe, but no record classifies each of them as exact or approximate on these systems, so they are `?`, except the forms that use no system facility (`IoCsqInitializeEx`, `IoCsqInsertIrpEx`, `RtlDowncaseUnicodeChar`, `RtlCompareUnicodeStrings`, and the run-time routines `memcpy_s`, `strcat_s`, `strcpy_s`, `strncpy_s` and `strnlen`: `ok`; `sscanf_s`, `sprintf_s` and the four `Pcw` names: `O`; the names of record 0083 section 11 as that section and the table below describe them). The version names are answered by the stub for the adopted driver alone, by the 6.00 level and not by the system (`O`). A name the stub's tables lack and the system does not export is `N`. Every other driver on these systems sees the system's own names.
 
 Reading status of the survey names: the WDM 6.00 names of design record 0083, sections 10 to 13 (the survey names added on NT 3.1 to 4.0, Windows 95 and the 98 family, and the 26 names of section 11, among them `FirstEntrySList`, `KeIpiGenericCall` and the container names) are host-tested and not read in a guest. The exception is `ExReleaseResourceAndLeaveCriticalRegion` on Windows 98 First Edition, Second Edition and Me, which has guest readings (see the [9x readings](../testing/wdm-600-9x-readings.md)).
@@ -535,12 +535,19 @@ Notes on single cells:
 - On NT 3.1 to 4.0, `DbgSetDebugPrintCallback` delivers formatted output from hosted debug-print calls at IRQL up to DISPATCH_LEVEL. It does not observe native kernel or internal host output, and a callback does not receive prints nested on its own thread. Deregistration that must wait is supported through APC_LEVEL outside a callback.
 - On NT, `IoGetDeviceNumaNode` returns node zero for a hosted PDO. `KeQueryNodeActiveAffinity` gives the verified active mask for that node, or mask 1 when the kernel reports one processor. The host withholds the entry when it has neither a verified mask nor a known one-processor count. `KeQueryNodeMaximumProcessorCount` gives the boot processor count. NT 3.1 to 4.0 have one node and no processor hot-add.
 - `KeRegisterProcessorChangeCallback` runs the existing-processor callbacks synchronously when the caller sets `KE_PROCESSOR_CHANGE_ADD_EXISTING`. A callback failure is reported to processors whose start callbacks succeeded. The registration fails if it needs processor membership and the host has no verified mask. There is no later processor hot-add on these kernels.
-- `PoStartDeviceBusy` and `PoSetDeviceBusyEx` reset a supplied legacy idle counter. `PoEndDeviceBusy` leaves it alone. The legacy host has no device-idle policy or Windows 7 busy-period record. `PoQueryWatchdogTime` returns FALSE with the output untouched, and `KeQueryDpcWatchdogInformation` returns STATUS_UNSUCCESSFUL with the output untouched. These kernels have neither watchdog.
+- On NT 3.1 to 4.0, `PoStartDeviceBusy` and `PoEndDeviceBusy` keep the number of busy periods of a device whose idle time the host counts. Within one nothing is counted, and the time-out starts again after the last. It is counted in ticks of one second, so it can end up to a second early. On Windows 95 and the 98 family the first resets the counter and the second leaves it alone (`O`). `PoQueryWatchdogTime` returns FALSE with the output untouched, and `KeQueryDpcWatchdogInformation` returns STATUS_UNSUCCESSFUL with the output untouched. These kernels have neither watchdog.
 - On NT, the UTF conversions use byte counts and the Windows 7 replacement rules, independent of the system code page. A short UTF-16 output can end with a high surrogate. The hosted `RtlUnicodeToUTF8N` requires a byte-count output pointer for conversion and sizing. The resource helpers use the Windows 7 descriptor encodings, including large memory lengths and alignments. Below 6.00, the four CM and I/O encoders and decoders bind the [legacy forms](#resources-detection-and-reinitialization). `FirstEntrySList` reads the x86 head pointer without removing or retaining the entry.
 - `RtlGetEnabledExtendedFeatures` returns an empty XSAVE feature mask. `MmIsDriverVerifyingByAddress` returns FALSE because there is no Driver Verifier. `PsWrapApcWow64Thread` succeeds without rewriting either pointer, as on Windows 7 x86.
 - `KeFlushQueuedDpcs` on NT 3.1 and 3.50: `ok` on a uniprocessor, and on a multiprocessor kernel through the host's verified thread on each processor (host-tested only); not provided when those threads could not be verified or the topology is unknown (`WH600_DPC_FLUSH`). On 95 it drains the hosted queue exactly; on the 98 family the supplement has no native queue-wide drain (`O`).
 - On NT 3.1 to 4.0, acquiring a guarded mutex or successfully trying to acquire it runs the caller at `APC_LEVEL` until release, while a native guarded mutex leaves the IRQL unchanged. Release guarded mutexes, fast mutexes and other locks that raise IRQL in reverse acquisition order (LIFO). Release restores the IRQL saved at acquisition, so releasing a guarded mutex while a later-acquired fast mutex is still held lowers IRQL too early.
 - The four property data names on NT are not provided where neither the critical-region pair nor the verified NT 3.1 thread APC-disable count is available (`WH600_PROPERTY_LOCK`).
+- `IoWithinStackLimits`, `KdRefreshDebuggerNotPresent` and `RtlDowncaseUnicodeChar` on NT 3.1 to 4.0 are supplied at every WDM level. `KdRefreshDebuggerNotPresent` is exact where the kernel debugger is off. Where it is on, the name gives what the kernel last knew and does not ask the debugger again (`A`).
+- With WDM 6.00 some more names are supplied that are not in the table below (record 0218). NT 3.1, 3.5 and 3.51 get, on the builds whose floating-point state the host knows, `KeSaveExtendedProcessorState` and `KeRestoreExtendedProcessorState` for the whole x87 state; a call that asks for the SSE registers fails. NT 4.0 does not get them: its own floating-point pair loses the register stack. `CmKeyObjectType` is supplied only on kernels for one processor that the host knows: NT 3.1 (builds 511 and 528), NT 3.5, NT 3.51 without a service pack, and NT 4.0 with Service Pack 1. On any other kernel a driver that imports it is not loaded. Of the 74 names of record 0218, 71 are supplied. Three are not, and a driver that imports one of them is not loaded:
+  - `ZwOpenKeyEx`: these systems have no kernel handles, and a driver that counts on one could use a wrong key.
+  - `SeSetAuditParameter` and `SeComputeAutoInheritByObjectType`: Microsoft has no page that says what they do.
+
+  Approximate among the 71 are `sprintf_s`, `sscanf_s` and, with the kernel debugger on, `KdRefreshDebuggerNotPresent`; on NT 3.1 to 3.51 `KeSetCoalescableTimer` with a period; on NT 3.1 and 3.5 with several processors `KeSetTargetProcessorDpcEx`; and on NT 3.1 `ExEnterCriticalRegionAndAcquireResourceExclusive`, `ExEnterCriticalRegionAndAcquireResourceShared` and `ExEnterCriticalRegionAndAcquireSharedWaitForExclusive`. Three limits hold for all four systems: a device that has just begun a busy period can still be asked for its lower power state; an idle time-out can end up to a second early; and `PcwRegister` does not check a counter array that is too long for memory.
+- `KeSetTargetProcessorDpcEx` on NT 3.1 and 3.5: exact on one processor. With several it returns `STATUS_NOT_IMPLEMENTED`, since these systems cannot send a DPC to a chosen processor (`O`).
 - `KeSetSystemAffinityThreadEx` and its three partners on NT: exact only for a System thread on NT 4.0, through `KeSetAffinityThread`; any other set is refused and returns the unchanged mask (record 0086, section 3.5), so `O`.
 - `IoUnregisterPlugPlayNotificationEx` on NT: a hosted driver that registers in `DriverEntry` and unregisters only in its `DriverUnload` is never unloaded under the host, where Windows 7 unloads it (`O`).
 - `ExEnterCriticalRegionAndAcquireResourceExclusive`, `...Shared` and `ExReleaseResourceAndLeaveCriticalRegion` on 98 FE are withheld when NTKERN does not match the critical-region fingerprint; `ExEnterCriticalRegionAndAcquireSharedWaitForExclusive` is refused on the 98 family with its base name (record 0109, sections 4 and 6.3).
@@ -549,18 +556,20 @@ Notes on single cells:
 - `KeAreApcsDisabled` on Windows 2000: exact where the load-time probe finds the system's `KeEnterCriticalRegion` with the recorded body (2000 RTM, SP3 and SP4); otherwise it answers by IRQL alone (see Threads, processors, events, stack bounds).
 - `KeRegisterBugCheckReasonCallback` and `KeDeregisterBugCheckReasonCallback` at 6.00 on NT 3.1, 3.5, 3.51 and 4.0 keep registrations and return TRUE on successful registration and deregistration. No callback runs at a bug check. On Windows 95 the VMM provider keeps no registrations, so both calls return FALSE and leave the record untouched (`O`). [0165, section 7](../design/0165-intel-ac-8260-on-98-se.md#7-nt-40-and-windows-95-import-binding-on-route-a)
 - `ZwDeviceIoControlFile` at 6.00 on Windows 95 returns `STATUS_NOT_SUPPORTED` without dispatching a request. A supplied status block gets `STATUS_NOT_SUPPORTED` and zero bytes transferred. Windows NT leaves the status block untouched on a synchronous failure; filling it is harmless for a kernel caller and differs from NT only there. [0165, section 7.2](../design/0165-intel-ac-8260-on-98-se.md#72-windows-95-disposition)
-- `sprintf_s` everywhere: the secure contract (parameter checks, -1 and the first byte cleared on overflow or `%n`) is Windows 7's; the conversions are the layer's kernel formatter in its XP form, without a code page, so wide text above 0x7f prints `?`. Unlike the kernel's own XP-form formatter, `%lld`, `%llu` and `%llx` read 64-bit arguments as Windows 7's run time does (record 0086, amendment 8) (`O`).
-- `PcwRegister`, `PcwUnregister`, `PcwCreateInstance`, `PcwCloseInstance` everywhere: a real registration table with no consumer, as Windows 7 behaves when nothing reads the counter set, the callback never invoked and no data block read. Where Windows would fault on a null pointer argument the form refuses with `STATUS_INVALID_PARAMETER_n`; an unknown handle given to `PcwCloseInstance` or `PcwUnregister` is ignored; `STATUS_INTEGER_OVERFLOW` is never returned; a `Count` larger than the registration's block count is accepted; `PcwAddInstance` is not served (record 0086, amendment 8) (`O`).
+- `sprintf_s` everywhere: the secure contract (parameter checks, -1 and the first byte cleared on overflow or `%n`) is Windows 7's; the conversions are the layer's kernel formatter in its XP form, without a code page, so wide text above 0x7f prints `?`; on NT 3.1 to 4.0 it goes through the system's code page (record 0218). There a width or a precision counts characters, and with a double-byte code page Windows counts bytes. Unlike the kernel's own XP-form formatter, `%lld`, `%llu` and `%llx` read 64-bit arguments as Windows 7's run time does (record 0086, amendment 8) (`O`).
+- `PcwRegister`, `PcwUnregister`, `PcwCreateInstance`, `PcwCloseInstance`, and on NT 3.1 to 4.0 `PcwAddInstance`: a real registration table with no consumer, as Windows 7 behaves when nothing reads the counter set, the callback never invoked and no data block read. Where Windows would fault on a null pointer argument the form refuses with `STATUS_INVALID_PARAMETER_n`; an unknown handle given to `PcwCloseInstance` or `PcwUnregister` is ignored; a `Count` larger than the registration's block count is accepted. Elsewhere than on NT `STATUS_INTEGER_OVERFLOW` is never returned and `PcwAddInstance` is not served (record 0086, amendment 8) (`O`). On NT `PcwAddInstance` refuses every buffer, since only the callback is given one, and they do what Windows 7 does, a `Count` larger than the block count being refused; an empty set name is refused as Microsoft documents, where Windows 7 takes one (record 0218).
 - Windows 95 and the 98 family have no `KUSER_SHARED_DATA`; the 6.00 level does not make one, and a driver that reads it faults (record 0083, section 4.1).
 
-- The old NT host's extended lookaside forms use a private cache with a fixed depth. They pass the pool type flags to custom allocators and implement raise-on-failure for the default allocator. Initialization requires the compatible S-list provider. Flush and delete drain entries through the registered free callback.
-- On NT 3.1 to 4.0 interrupt affinity gives the active processor mask in group zero. The host reports one NUMA node, runs a threaded DPC as an ordinary one, as Windows does when threaded DPCs are turned off, and drops timer coalescing tolerance. Power requests retain counts without changing system power policy. Case-insensitive string comparison uses the host kernel's uppercase table.
+- On NT 3.1 to 4.0 the extended lookaside forms use a private cache with a fixed depth, which Windows leaves to the system. They pass the pool type flags to custom allocators and implement raise-on-failure for the default allocator. They are supplied where the S-list routines are (record 0218). Flush and delete drain entries through the registered free callback.
+- On NT 3.1 to 4.0 `IoGetAffinityInterrupt` gives the processors the interrupt was connected for (record 0218). The host reports one NUMA node and runs a threaded DPC as an ordinary one, as Windows does when threaded DPCs are turned off. `KeSetCoalescableTimer` is `KeSetTimerEx`: it is on time, which any tolerance allows. On NT 3.1 to 3.51 a periodic timer keeps the limit of that routine (`O`). Power requests keep their counts and return what the page says; these systems do not sleep or blank the display by themselves, so there is nothing to hold off (record 0218). `RtlCompareUnicodeStrings` and `RtlDowncaseUnicodeChar` use Windows 7's case tables.
 - The cache-aware rundown pair allocates and frees one opaque, initialized rundown reference from paged or nonpaged pool. The compatibility table supplies the allocation and free pair.
+- Rundown protection on NT 3.1 to 4.0: with WDM 6.00 the host supplies the eight names of the plain family (`ExAcquireRundownProtection` and its partners) and all eleven cache-aware names, as Windows does. A cache-aware reference is one cell for all processors, which makes it slower with several. A second wait on one that is run down already returns at once, as Microsoft documents; Windows 7 was read to hang there (record 0218). The plain names are not in the table below, and no other system gets them from RDC WinWDM.
+- On NT 3.1 to 4.0 the host also supplies, with WDM 6.00, the five object reference names with a tag (`ObReferenceObjectByHandleWithTag` and its partners) and the four spin lock names for a threaded DPC (`KeAcquireSpinLockForDpc` and its partners). They do what Windows' do. These systems have no trace of object references, so a tag is not shown anywhere. The names are not in the table below, and no other system gets them from RDC WinWDM (record 0218).
 - The MDL form uses the existing page allocation and free paths. It accepts cached pages and partial or fully required allocation. The underlying allocator may return zeroed pages even when the caller permits stale contents. The contiguous preference may yield scattered pages. Unsupported cache types, no-wait, required contiguous chunks and unknown flags return NULL. The old NT host and 98-family page allocators require IRQL at or below APC_LEVEL.
 - MmBadPointer binds as data. Windows 95 and the 98 family reserve an uncommitted system page (95 when WINWDM starts); without it the name is not provided. NT uses its probe gap on x86 or a noncanonical address on x64.
 - On 95, extended PnP unregistration closes admission, waits for other active callbacks and permits self-unregistration. The deferred object drop queues the final delete at PASSIVE_LEVEL for objects owned by WINWDM.
 - `ObDereferenceObjectDeferDelete` on NT 3.1 to 4.0 drops the reference at `DISPATCH_LEVEL`, where the system leaves the deletion of an object to a thread of its own, so the delete routine never runs in the caller's context. A timer object that the host itself made for a driver has no such routine and is freed at once (record 0192).
-- `EtwWrite` on NT 3.1 to 4.0 returns what Windows 7 returns for a provider that no trace session enables: success for a registered provider and `STATUS_INVALID_HANDLE` for any other handle. These systems have no trace sessions, so no event reaches a consumer; the host's own diagnostic log, when turned on, notes the event's number and size (record 0192).
+- `EtwWrite` on NT 3.1 to 4.0 returns what Windows 7 returns for a provider that no trace session enables: success for a registered provider and `STATUS_INVALID_HANDLE` for any other handle. These systems have no trace sessions, so no event reaches a consumer; the host's own diagnostic log, when turned on, notes the event's number and size (record 0192). `EtwWriteTransfer`, `EtwWriteEx` and `EtwWriteString` do the same; the last two are not in the table below. For a handle that is unregistered these three gave success on Windows 7, where the host gives `STATUS_INVALID_HANDLE` as documented (record 0218).
 - `IoConnectInterruptEx` on NT 3.1 to 4.0 connects every line interrupt of the device. These systems give a device no message interrupts, so a message request connects the driver's fallback routine to the line, or returns `STATUS_NOT_FOUND` when the driver gives none, as on Windows for a device without message interrupts (record 0192).
 - `PoRegisterPowerSettingCallback` on NT 3.1 to 4.0 calls back once, before it returns, with a fixed value that describes such a machine, not one measured on it: mains power, display on, no idle timeouts, and the scheme and personality with the fewest power savings. The battery, away mode, the lid and an unknown setting have no value and get no call, as on Windows 7 for a machine without them. The values cannot change on NT 3.1 to 3.51. On NT 4.0 the display can be powered down by its driver, which a kernel driver is not told, so that cell stays `O` (record 0192).
 - `RtlIsNtDdiVersionAvailable` and `RtlIsServicePackVersionInstalled` on NT 3.1 to 4.0 answer as Windows 7 without a service pack, the level the host reports at 6.00 (record 0192).
@@ -578,52 +587,52 @@ Records: [0083](../design/0083-wdm-600-on-windows-9x.md), [0086](../design/0086-
 | `EtwRegister` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
 | `EtwUnregister` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
 | `EtwWrite` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
-| `EtwWriteTransfer` | O | O | O | O | O | O | O | ? | ? | ? | ? |
-| `ExAllocateCacheAwareRundownProtection` | O | O | O | O | O | O | O | O | O | ok | ok |
-| `ExDeleteLookasideListEx` | ? | O | O | O | O | ? | ? | ? | ? | ? | ? |
-| `ExEnterCriticalRegionAndAcquireResourceExclusive` | O | O | O | O | O | O | O | ? | ? | ok | ok |
-| `ExEnterCriticalRegionAndAcquireResourceShared` | O | O | O | O | O | O | O | ? | ? | ok | ok |
-| `ExEnterCriticalRegionAndAcquireSharedWaitForExclusive` | O | N | N | N | N | N | N | ? | ? | ok | ok |
-| `ExFlushLookasideListEx` | ? | O | O | O | O | ? | ? | ? | ? | ? | ? |
-| `ExFreeCacheAwareRundownProtection` | O | O | O | O | O | O | O | O | O | ok | ok |
-| `ExInitializeLookasideListEx` | O | O | O | O | O | O | O | ? | ? | ? | ? |
-| `ExInitializeRundownProtectionCacheAware` | O | O | O | O | O | O | O | O | O | ok | ok |
+| `EtwWriteTransfer` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
+| `ExAllocateCacheAwareRundownProtection` | O | ok | ok | ok | ok | O | O | O | O | ok | ok |
+| `ExDeleteLookasideListEx` | ? | ok | ok | ok | ok | ? | ? | ? | ? | ? | ? |
+| `ExEnterCriticalRegionAndAcquireResourceExclusive` | O | O | ok | ok | ok | O | O | ? | ? | ok | ok |
+| `ExEnterCriticalRegionAndAcquireResourceShared` | O | O | ok | ok | ok | O | O | ? | ? | ok | ok |
+| `ExEnterCriticalRegionAndAcquireSharedWaitForExclusive` | O | O | ok | ok | ok | N | N | ? | ? | ok | ok |
+| `ExFlushLookasideListEx` | ? | ok | ok | ok | ok | ? | ? | ? | ? | ? | ? |
+| `ExFreeCacheAwareRundownProtection` | O | ok | ok | ok | ok | O | O | O | O | ok | ok |
+| `ExInitializeLookasideListEx` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
+| `ExInitializeRundownProtectionCacheAware` | O | ok | ok | ok | ok | O | O | O | O | ok | ok |
 | `ExReleaseResourceAndLeaveCriticalRegion` | O | ok | ok | ok | ok | O | O | N | N | ok | ok |
 | `ExSetResourceOwnerPointerEx` | ok | O | N | N | O | O | O | ? | ? | ? | ? |
-| `ExSizeOfRundownProtectionCacheAware` | O | O | O | O | O | O | O | O | O | ok | ok |
+| `ExSizeOfRundownProtectionCacheAware` | O | ok | ok | ok | ok | O | O | O | O | ok | ok |
 | `FirstEntrySList` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | O |
-| `IoCheckShareAccessEx` | O | O | O | O | O | O | O | O | O | O | O |
+| `IoCheckShareAccessEx` | O | ok | ok | ok | ok | O | O | O | O | O | O |
 | `IoConnectInterruptEx` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
 | `IoCsqInitializeEx` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
 | `IoCsqInsertIrpEx` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
 | `IoDisconnectInterruptEx` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
-| `IoGetAffinityInterrupt` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
-| `IoGetContainerInformation` | O | N | N | N | N | O | O | N | N | N | N |
+| `IoGetAffinityInterrupt` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
+| `IoGetContainerInformation` | O | ok | ok | ok | ok | O | O | N | N | N | N |
 | `IoGetDeviceInterfacePropertyData` | O | O | O | O | O | O | O | ? | ? | ? | ? |
 | `IoGetDeviceNumaNode` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
 | `IoGetDevicePropertyData` | O | O | O | O | O | O | O | ? | ? | ? | ? |
 | `IoGetIoPriorityHint` | ok | N | N | N | N | ok | ok | ? | ? | ? | ? |
 | `IoInitializeWorkItem` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
 | `IoQueueWorkItemEx` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
-| `IoRegisterContainerNotification` | O | N | N | N | N | O | O | N | N | N | N |
+| `IoRegisterContainerNotification` | O | ok | ok | ok | ok | O | O | N | N | N | N |
 | `IoReportInterruptActive` | O | O | O | O | O | O | O | O | O | O | O |
 | `IoReportInterruptInactive` | O | O | O | O | O | O | O | O | O | O | O |
 | `IoRequestDeviceEjectEx` | N | N | N | N | N | N | O | ? | N | N | N |
 | `IoSetDeviceInterfacePropertyData` | O | O | O | O | O | O | O | ? | ? | ? | ? |
 | `IoSetDevicePropertyData` | O | O | O | O | O | O | O | ? | ? | ? | ? |
 | `IoSetIoPriorityHint` | O | N | N | N | N | O | O | ? | ? | ? | ? |
-| `IoSetShareAccessEx` | O | O | O | O | O | O | O | O | O | O | O |
+| `IoSetShareAccessEx` | O | ok | ok | ok | ok | O | O | O | O | O | O |
 | `IoSizeofWorkItem` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
 | `IoTryQueueWorkItem` | O | O | O | O | O | O | O | ? | ? | ? | ? |
 | `IoUninitializeWorkItem` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
-| `IoUnregisterContainerNotification` | O | N | N | N | N | O | O | N | N | N | N |
+| `IoUnregisterContainerNotification` | O | ok | ok | ok | ok | O | O | N | N | N | N |
 | `IoUnregisterPlugPlayNotificationEx` | O | O | O | O | O | N | N | N | N | N | N |
-| `IoWithinStackLimits` | ok | ? | ? | ? | ? | O | O | ? | ? | ? | ? |
-| `KdChangeOption` | O | A | A | A | A | O | O | O | O | ok | ok |
-| `KdRefreshDebuggerNotPresent` | O | ? | ? | ? | ? | O | O | ? | ? | ok | ok |
+| `IoWithinStackLimits` | ok | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
+| `KdChangeOption` | O | ok | ok | ok | ok | O | O | O | O | ok | ok |
+| `KdRefreshDebuggerNotPresent` | O | A | A | A | A | O | O | ? | ? | ok | ok |
 | `KeAcquireGuardedMutex` | O | O | O | O | O | O | O | ? | ? | ok | ok |
-| `KeAcquireGuardedMutexUnsafe` | ok | N | N | N | N | ok | ok | ? | ? | ok | ok |
-| `KeAreAllApcsDisabled` | O | N | N | N | N | O | O | ? | ? | ok | ok |
+| `KeAcquireGuardedMutexUnsafe` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ok | ok |
+| `KeAreAllApcsDisabled` | O | ok | ok | ok | ok | O | O | ? | ? | ok | ok |
 | `KeAreApcsDisabled` | O | O | ok | ok | ok | O | O | ok | ok | ok | ok |
 | `KeDeregisterBugCheckReasonCallback` | O (FALSE, nothing kept) | O (removes kept registration) | O (removes kept registration) | O (removes kept registration) | O (removes kept registration) | N | N | N | ok | ok | ok |
 | `KeDeregisterProcessorChangeCallback` | O | ok | ok | ok | ok | O | O | O | O | O | O |
@@ -648,16 +657,16 @@ Records: [0083](../design/0083-wdm-600-on-windows-9x.md), [0086](../design/0086-
 | `KeQueryMaximumGroupCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
 | `KeQueryMaximumProcessorCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
 | `KeQueryMaximumProcessorCountEx` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
-| `KeQueryNodeActiveAffinity` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
+| `KeQueryNodeActiveAffinity` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
 | `KeQueryNodeMaximumProcessorCount` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
 | `KeQueryUnbiasedInterruptTime` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
 | `KeRegisterBugCheckReasonCallback` | O (FALSE, nothing kept) | O (registration kept, never called) | O (registration kept, never called) | O (registration kept, never called) | O (registration kept, never called) | N | N | N | ok | ok | ok |
-| `KeRegisterProcessorChangeCallback` | O | O | O | O | O | O | O | O | O | O | O |
+| `KeRegisterProcessorChangeCallback` | O | ok | ok | ok | ok | O | O | O | O | O | O |
 | `KeReleaseGuardedMutex` | O | O | O | O | O | O | O | ? | ? | ok | ok |
-| `KeReleaseGuardedMutexUnsafe` | ok | N | N | N | N | ok | ok | ? | ? | ok | ok |
+| `KeReleaseGuardedMutexUnsafe` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ok | ok |
 | `KeRevertToUserAffinityThreadEx` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
 | `KeRevertToUserGroupAffinityThread` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
-| `KeSetCoalescableTimer` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `KeSetCoalescableTimer` | O | O | O | O | ok | O | O | ? | ? | ? | ? |
 | `KeSetSystemAffinityThreadEx` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
 | `KeSetSystemGroupAffinityThread` | ok | O | O | O | O | ok | ok | ? | ? | ? | ? |
 | `KeSetTargetProcessorDpcEx` | ok | O | O | ok | ok | ok | ok | ? | ? | ? | ? |
@@ -668,28 +677,28 @@ Records: [0083](../design/0083-wdm-600-on-windows-9x.md), [0086](../design/0086-
 | `MmIsDriverVerifyingByAddress` | ok | ok | ok | ok | ok | ok | ok | N | N | N | N |
 | `MmIsIoSpaceActive` | O | O | O | O | O | O | O | ? | ? | ok | ok |
 | `ObDereferenceObjectDeferDelete` | ok | ok | ok | ok | ok | N | N | N | N | N | N |
-| `PcwCloseInstance` | O | O | O | O | O | O | O | O | O | O | O |
-| `PcwCreateInstance` | O | O | O | O | O | O | O | O | O | O | O |
-| `PcwRegister` | O | O | O | O | O | O | O | O | O | O | O |
-| `PcwUnregister` | O | O | O | O | O | O | O | O | O | O | O |
-| `PoClearPowerRequest` | O | O | O | O | O | O | O | ? | ? | ? | ? |
-| `PoCreatePowerRequest` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `PcwCloseInstance` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `PcwCreateInstance` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `PcwRegister` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `PcwUnregister` | O | ok | ok | ok | ok | O | O | O | O | O | O |
+| `PoClearPowerRequest` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
+| `PoCreatePowerRequest` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
 | `PoDeletePowerRequest` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
-| `PoEndDeviceBusy` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `PoEndDeviceBusy` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
 | `PoGetSystemWake` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
 | `PoQueryWatchdogTime` | O | ok | ok | ok | ok | O | O | O | O | O | O |
 | `PoRegisterPowerSettingCallback` | O | ok | ok | ok | O | O | O | ? | ? | ? | ? |
-| `PoSetDeviceBusyEx` | O | O | O | O | O | O | O | ? | ? | ? | ? |
-| `PoSetPowerRequest` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `PoSetDeviceBusyEx` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
+| `PoSetPowerRequest` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
 | `PoSetSystemWake` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
-| `PoStartDeviceBusy` | O | O | O | O | O | O | O | ? | ? | ? | ? |
+| `PoStartDeviceBusy` | O | ok | ok | ok | ok | O | O | ? | ? | ? | ? |
 | `PoUnregisterPowerSettingCallback` | ok | ok | ok | ok | ok | ok | ok | ? | ? | ? | ? |
 | `PsGetVersion` | O | ok | ok | ok | ok | O | O | O | O | O | O |
 | `PsWrapApcWow64Thread` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
 | `RtlCmDecodeMemIoResource` | O | ok | ok | ok | ok | O | O | O | O | O | O |
 | `RtlCmEncodeMemIoResource` | O | ok | ok | ok | ok | O | O | O | O | O | O |
-| `RtlCompareUnicodeStrings` | ok | O | O | O | O | ok | ok | ok | ok | ok | ok |
-| `RtlDowncaseUnicodeChar` | ok | ? | ? | ? | ? | ok | ok | ok | ok | ok | ok |
+| `RtlCompareUnicodeStrings` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `RtlDowncaseUnicodeChar` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
 | `RtlFindClosestEncodableLength` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
 | `RtlGetEnabledExtendedFeatures` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
 | `RtlGetVersion` | O | ok | ok | ok | ok | O | O | O | O | O | O |
@@ -728,11 +737,11 @@ The WDM 6.00 option supplies these forms under record 0083 section 11. Adopted d
 | `RtlGetEnabledExtendedFeatures` | Reports no enabled XSTATE features on the legacy backends, even if the CPU supports XSAVE. |
 | `PoQueryWatchdogTime` | Returns FALSE and leaves the remaining time alone. The fallback cannot query a per-device power watchdog deadline. |
 | `KeQueryDpcWatchdogInformation` | Returns STATUS_UNSUCCESSFUL at every level and leaves the output alone: the system has no DPC watchdog, and Windows 7 fails the same way when it has no watchdog data for the processor. |
-| `KdChangeOption` | Returns STATUS_DEBUGGER_INACTIVE and leaves output buffers alone. The fallback cannot change debugger options. On NT 3.1 to 4.0 the host supplies it at every WDM level. |
+| `KdChangeOption` | Returns STATUS_DEBUGGER_INACTIVE and leaves output buffers alone. The fallback cannot change debugger options. On NT 3.1 to 4.0 the host supplies it at every WDM level; with a kernel debugger on, it checks and keeps the one option there is, as Windows does (record 0218). |
 | `PsWrapApcWow64Thread` | Returns success without changing either pointer on x86, as on Windows 7 x86. The AMD64 fallback returns STATUS_NOT_SUPPORTED if the native WOW64 export is unavailable. |
 | `IoCheckShareAccessEx` | Applies the write-permission adjustment before the legacy sharing check. It has no Windows 7 file-object-extension exemption from share checks. |
 | `IoSetShareAccessEx` | Applies the write-permission adjustment before setting the legacy sharing counters. It has no Windows 7 file-object-extension exemption from tracking. |
-| `ExInitializeRundownProtectionCacheAware` | Initializes one pointer-sized rundown reference. The fallback has no per-processor cache and supplies no additional acquire or release exports. A short buffer is left alone. The family stays incomplete on Windows 95, the 98 family, 2000 and XP x86: no route supplies `ExAcquireRundownProtectionCacheAware`, `ExReleaseRundownProtectionCacheAware` or `ExWaitForRundownProtectionReleaseCacheAware` there, so a driver that imports them still cannot load. |
+| `ExInitializeRundownProtectionCacheAware` | Initializes one pointer-sized rundown reference, shared by all processors. A short buffer is left alone. On NT 3.1 to 4.0 the host has the whole family (record [0218](../design/0218-small-wdm-600-names-nt.md)). It stays incomplete on Windows 95, the 98 family, 2000 and XP x86: no route supplies `ExAcquireRundownProtectionCacheAware`, `ExReleaseRundownProtectionCacheAware` or `ExWaitForRundownProtectionReleaseCacheAware` there, so a driver that imports them still cannot load. |
 | `ExSizeOfRundownProtectionCacheAware` | Returns the size of that one rundown reference. The target systems export the native cache-aware family as a whole or lack it entirely, so native operations always use the system's size and initializer. |
 | `IoReportInterruptActive` | Returns without changing the interrupt. The fallback has no consumer for activity reporting. |
 | `IoReportInterruptInactive` | Returns without changing the interrupt. The fallback cannot tell the native interrupt manager to stop treating it as active. |
@@ -741,14 +750,16 @@ The WDM 6.00 option supplies these forms under record 0083 section 11. Adopted d
 | `KeRegisterProcessorChangeCallback` | With `KE_PROCESSOR_CHANGE_ADD_EXISTING`, delivers all starts before completions over the active NT processor mask or processor 0 on Windows 9x. A start failure stops enumeration and reports its status to the earlier successful starts. As in Windows 7, the handle reports successful registration independently of callback status. These hosts have no CPU hot-add, so callbacks occur only during registration. |
 | `KeDeregisterProcessorChangeCallback` | Releases the registration handle and ignores a NULL one. The fallback has no later notifications to drain. |
 | `KeIpiGenericCall` | Windows 95 and the 98 family only: runs the worker once at x86 IPI_LEVEL with interrupts masked and returns its result, which is exact on one processor. Returns 0 without calling it when already at IPI_LEVEL or above. Windows 2000 and XP x86 do not get the name: an SMP kernel needs a real IPI. |
-| `IoRegisterContainerNotification` | Windows 95 and the 98 family only: checks the class, the size and the I/O object as Windows 7 does and keeps one registration per object at PASSIVE_LEVEL. These systems have no sessions, so the callback is never called. |
-| `IoUnregisterContainerNotification` | Windows 95 and the 98 family only: removes the registration and releases its object reference, through DISPATCH_LEVEL. |
-| `IoGetContainerInformation` | Windows 95 and the 98 family only: after the class and buffer-size checks returns STATUS_INVALID_PARAMETER_2, as there is no session to describe. |
+| `IoRegisterContainerNotification` | Windows 95, the 98 family and NT 3.1 to 4.0: checks the class, the size and the I/O object as Windows 7 does and keeps one registration per object at PASSIVE_LEVEL. These systems have no sessions, so the callback is never called. |
+| `IoUnregisterContainerNotification` | Windows 95, the 98 family and NT 3.1 to 4.0: removes the registration and releases its object reference, through DISPATCH_LEVEL. |
+| `IoGetContainerInformation` | Windows 95, the 98 family and NT 3.1 to 4.0: after the class and buffer-size checks returns STATUS_INVALID_PARAMETER_2, as there is no session to describe. |
 
 On legacy NT, the exclusive and shared resource acquires enter a critical
 region before taking the Lite resource. NT 3.1 requires the verified pair
 of record 0097. The return is NULL where the kernel lacks a Win32 thread
-accessor. `ExReleaseResourceAndLeaveCriticalRegion` uses the same gate
+accessor; Windows tells drivers to ignore the value. The third form,
+`ExEnterCriticalRegionAndAcquireSharedWaitForExclusive`, does the same
+around its own acquire (record 0218). `ExReleaseResourceAndLeaveCriticalRegion` uses the same gate
 as the acquires. It releases the Lite resource before leaving the region.
 On 95 and the 98 family, the 6.00 release shares the acquires' gate and
 drops one hold of the current thread before leaving the region. A NULL
@@ -758,7 +769,7 @@ resource or an unmatched hold leaves the region unchanged.
 NT 3.50 and 3.51 lack a setter for their native resources.
 
 The cache-aware rundown forms use one pointer-sized counter, shared
-across processors, in the layout of the host's allocation pair.
+across processors.
 `MmAllocateContiguousMemorySpecifyCacheNode` uses the single node and
 the existing legacy cache allocator through APC_LEVEL. Cache modes
 that allocator cannot establish safely fail. `MmIsIoSpaceActive` sees
@@ -766,8 +777,9 @@ active physical pages mapped through the hosted I/O mapping pair
 with 6.00 selected. It cannot see native mappings.
 
 The share-access Ex functions honor the write-permission input and use
-the caller's synchronization for the share record. Legacy file objects
-lack the Vista extension that permits an open to bypass share checking.
+the caller's synchronization for the share record. On NT 3.1 to 4.0 no
+open can ask to bypass share checking, so nothing is missing there
+(record 0218).
 
 ### Names that cannot be exact on NT 3.1 to 4.0
 
@@ -847,7 +859,7 @@ Kernel Streaming limits, host-tested; Windows XP SP3 runtime and guest results a
 - Which of the `P` names are in fact exact is open until each is checked against Windows XP (step 13 checkpoint).
 - WDM 6.00 on Windows 2000, XP and Server 2003: the forms the adoption stub supplies (its NT backend `src/w120/wk600nt.c` and the portable 6.00 table) are read by the probe `WKW69T.SYS` with no failure (record 0088, section 5.1), but no record classifies each as exact or approximate on those systems; those cells are `?`. A name a system's kit catalog holds is taken as the system's own (`ok`), the catalogs being the kit's view of the exports and not the systems' own export tables (record 0088, section 2).
 - WDM 6.00 on 95 and the 98 family: `ExDeleteLookasideListEx`, `ExFlushLookasideListEx`, `RtlUTF8ToUnicodeN` and `RtlUnicodeToUTF8N` are supplied but are not in the approximation table of the 9x forms.
-- WDM 6.00 on NT 3.1 to 4.0: `IoWithinStackLimits`, `KdRefreshDebuggerNotPresent` and `RtlDowncaseUnicodeChar` come from the host's always-on fallback table (`WhKernelFallback3`, `src/host/hkernel2.c`), which no record classifies. `KeAreApcsDisabled` on NT 3.1: `A` in the 1.20 table stands for three identified kernels, on which it is exact at every level (records 0086, section 3.6, and 0194).
+- `KeAreApcsDisabled` on NT 3.1: `A` in the 1.20 table stands for three identified kernels, on which it is exact at every level (records 0086, section 3.6, and 0194).
 - WDM 6.00 on Windows 2000: whether the 2000 stub (`WKW120L.SYS` with `WKW120.SYS`) gives `IoRequestDeviceEjectEx`, which the shared name list does not hold.
 - WDM 6.00 on XP x64 and Server 2003 x64: the column is the stub's x64 build read in record 0088, section 5.1; the README and the reported-level table of [Highest WDM level](maximum-level.md) are the user's guide to which of these systems Setup offers the level on.
 - KMDF: whether Setup offers the own route on Windows 95, the 98 family, XP x64 and Server 2003 x64 in v1.3; whether WPP tracing emits on Windows 2000 to Server 2003; how the kernel names beneath the framework differ on the 98 family and the adopted systems. No per-function comparison of the own framework with Microsoft's exists but on XP SP3 and Vista SP2.
@@ -902,5 +914,5 @@ The WDM 6.00 table includes adopted drivers on Windows 2000, XP and Server 2003.
 
 | API area | 95 | NT 3.1 | NT 3.5 | NT 3.51 | NT 4.0 | 98 FE | 98 SE, Me | 2000 | XP | 2003 | XP x64, 2003 x64 | What the approximation does |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| WDM 6.00, the Windows 7 level (139) | O74 N4 ?4 | A1 O56 N14 ?3 | A1 O54 N15 ?3 | A1 O53 N15 ?3 | A1 O55 N14 ?3 | O75 N7 ?4 | O76 N6 ?4 | O31 N11 ?81 | O30 N10 ?79 | O24 N8 ?64 | O25 N8 ?63 | bound only with WDM 6.00 selected. 95 and the 98 family: guarded regions and mutexes without APC delivery, ETW and power-setting registrations never called, property data from the devnode's registry values, interrupts without MSI. NT: guarded mutexes over fast mutexes (held at `APC_LEVEL`), guarded regions and unsafe forms refused by name, no I/O priority hints, line interrupts only, property data over the registry. Adopted drivers: the version names answer the 6.00 level; the stub's other forms are not yet classified per system |
+| WDM 6.00, the Windows 7 level (140) | O74 N2 ?4 | A1 O31 N7 | A1 O26 N8 | A1 O25 N8 | A1 O26 N7 | O75 N7 ?4 | O76 N6 ?4 | O31 N11 ?81 | O30 N10 ?79 | O24 N8 ?64 | O25 N8 ?63 | bound only with WDM 6.00 selected. 95 and the 98 family: guarded regions and mutexes without APC delivery, ETW and power-setting registrations never called, property data from the devnode's registry values, interrupts without MSI. NT: guarded mutexes over fast mutexes (held at `APC_LEVEL`), guarded regions refused by name, no I/O priority hints, line interrupts only, property data over the registry. Adopted drivers: the version names answer the 6.00 level; the stub's other forms are not yet classified per system |
 | KMDF 1.9 and 1.11, own framework (8 areas) | A1 N2 ?2 | A1 N1 | A1 N1 | A1 N1 | A2 N2 ?1 | A2 N2 ?3 | A2 N2 ?3 | A1 N2 ?2 | A1 N2 ?2 | A1 N2 ?2 | A1 N2 ?3 | Microsoft's source built here, reporting 1.11; clients above 1.11 and class extension libraries refused; a 16 KiB default USB transfer size on the 98 family; the kernel names beneath as the WDM 6.00 row |

@@ -1685,7 +1685,7 @@ def selftest():
     # withdrawal; every other failure keeps the general one.
     assert ('    ${If} $BaseOperation == "retire the WinMM presentation"\n    ${AndIf} $Winmm95Busy == 1\n'
             '      MessageBox MB_OK|MB_ICONSTOP "Setup could not finish the upgrade. Close all programs that play '
-            'sound, then run Setup again." /SD IDOK\n      SetErrorLevel 2\n      Abort\n    ${EndIf}\n!endif\n'
+            'sound, then run Setup again." /SD IDOK\n      SetErrorLevel 2\n      Call RedistBusy\n      Abort\n    ${EndIf}\n!endif\n'
             '    MessageBox MB_OK|MB_ICONSTOP "Setup could not finish the upgrade. Run Setup again to retry." /SD IDOK\n'
             ) in desktop
     assert desktop.count('"${WINMM95}" "Enabled" 1') == 1 and "Call Winmm95Retire" not in desktop

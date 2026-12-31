@@ -9,6 +9,7 @@ Records of test runs: what was run, on what, and what was read. A record carries
 The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, read as they stand; every guest reading in them is on QEMU. They are brought into this folder as the phases of `docs/roadmap.md` take each system up.
 
 - [wdm-600-names-in-use-readings.md](wdm-600-names-in-use-readings.md): design record 0192: the WDM 6.00 names that drivers use, on NT 3.1 to 4.0 under `WDMHOST.SYS` and on Windows 7 itself
+- [wdm-600-small-names-readings.md](wdm-600-small-names-readings.md): design record 0218: the small WDM 6.00 names, on NT 3.1 to 4.0 under `WDMHOST.SYS` and on Windows 7 itself
 - [upgrade-in-place-readings.md](upgrade-in-place-readings.md): design record 0177, section 10.1: `MoveFileEx` and the file of a loaded driver on NT 3.1 to 4.0, and `StaticVxD` moved between two names on Windows 95 with the power cut after the flush.
 - [readme-results.md](readme-results.md): the guest and host results the imported `README.md` stated, moved here word for word (roadmap question 14); every reading on QEMU.
 - [import-and-host-tests.md](import-and-host-tests.md): the import checked against its `SHA256SUMS`; the tree's host tests (`make check`) before and after the text normalisation; the text check on the tree and on planted faults.
@@ -195,6 +196,7 @@ The records below were added as their tasks landed. Each page's own text says wh
 - [windows-95-native-wifi-wait2.md](windows-95-native-wifi-wait2.md): Windows 95 USB Native Wi-Fi start and WPA2 rejoin
 - [winmm95.md](winmm95.md): Windows 95 hosted WinMM readings
 - [hosted-sound-1.8.md](hosted-sound-1.8.md): emulator readings of the 10 ms breaks in hosted playback on NT, the first program on NT 3.1 after `HOSTCTL early off`, and the cost of the conversion qualities on Windows 95.
+- [release-1.10-readings.md](release-1.10-readings.md): what was run on the release package of 1.10: host tests, readings of installation, upgrade and removal, readings of what 1.10 changed, all on QEMU, and what they do not show.
 - [release-1.9-readings.md](release-1.9-readings.md): what was run on the release package of 1.9: host tests, 61 readings of installation, upgrade and removal, and five of cut upgrades on the 98 family, all on QEMU, and what they do not show.
 - [winusb-ehci-pointer.md](winusb-ehci-pointer.md): WINUSB EHCI pointer on the split controller boot
 - [winwdm-12-audit.md](winwdm-12-audit.md): Audit of the rdc-winwdm 1.2 names

@@ -126,7 +126,7 @@ static long state(void *body) { return objectOf(body)->count + bend.BadState; }
 static long raise1(void *body) { OBJECT *o = objectOf(body); CHECK(o->semaphore && o->count < o->maximum); return bend.BadRaise ? 7 : o->count++; }
 static void say(const char *what) { ++sayings; strncat(said, what, sizeof(said) - strlen(said) - 2); strcat(said, ";"); }
 
-static void *gotEvent, *gotSemaphore;
+static void *gotEvent, *gotSemaphore, *gotKey;
 static void straight(void)
 {
     memset(&bend, 0, sizeof(bend));
@@ -161,6 +161,11 @@ static void find(const char *name, int identified, int ownEvent)
     WhTypesFind(&ops, identified ? row : 0, &gotEvent, &gotSemaphore);
     /* Whatever happened, everything taken is given back. */
     CHECK(!stubs && !objects[0].open && !objects[1].open && !objects[0].refs && !objects[1].refs);
+    /* The key's type (record 0218): the second object stands for the key. */
+    calls = 0;
+    gotKey = WhKeyTypeFind(&ops, identified ? row : 0, makeObject(1));
+    CHECK(!objects[0].open && !objects[0].refs && objects[1].open && !objects[1].refs);
+    objects[1].open = 0;
 }
 #define EVENT (gotEvent == eventType)
 #define SEMAPHORE (gotSemaphore == semaphoreType)
@@ -191,11 +196,12 @@ int main(void)
         CHECK(!WhTypeRow(id[0], id[1], id[2] + 0x1000) && !WhTypeRow(id[0], id[1] + 1, id[2]) && !WhTypeRow(id[0] + 1, id[1], id[2]));
         straight();
         find("unidentified", 0, 0);
-        CHECK(!gotEvent && !gotSemaphore && !calls && !cellsRead && sayings == 1);
+        CHECK(!gotEvent && !gotSemaphore && !calls && !cellsRead && sayings == 1 && !gotKey);
 
         straight();
         find("both", 1, i >= 3);
-        CHECK(EVENT && SEMAPHORE && stubsMade == 1 && closes == 2 && cellsRead == 3 && !sayings);
+        CHECK(EVENT && SEMAPHORE && stubsMade == 1 && closes == 3 && cellsRead == 3 && !sayings);
+        CHECK(gotKey == semaphoreType && calls == 1);
 
         /* Table and stubs: neither the stub nor a semaphore's header is
          * reached, and the event goes on. */
@@ -211,18 +217,18 @@ int main(void)
 
         /* The calls. */
         BENT("no stub", NoStub, 1); CHECK(ALONE);
-        BENT("bad counts accepted", Accepts, 1); CHECK(ALONE && closes == 2);
+        BENT("bad counts accepted", Accepts, 1); CHECK(ALONE && closes == 3);
         BENT("no semaphore made", NoObject, 1); CHECK(ALONE);
         BENT("state", BadState, 1); CHECK(ALONE);
         BENT("release", BadRaise, 1); CHECK(ALONE);
-        BENT("no event made", EventFails, 1); CHECK(!gotEvent && SEMAPHORE);
-        BENT("no reference", NoReference, 1); CHECK(!gotEvent && !gotSemaphore);
-        BENT("a kernel that does not check", Unchecked, 1); CHECK(!gotEvent && !gotSemaphore);
-        BENT("one type for both", Same, 1); CHECK(!gotEvent && !gotSemaphore);
-        BENT("a header with no type", NullType, 1); CHECK(!gotEvent && !gotSemaphore);
+        BENT("no event made", EventFails, 1); CHECK(!gotEvent && SEMAPHORE && !gotKey);
+        BENT("no reference", NoReference, 1); CHECK(!gotEvent && !gotSemaphore && !gotKey);
+        BENT("a kernel that does not check", Unchecked, 1); CHECK(!gotEvent && !gotSemaphore && !gotKey);
+        BENT("one type for both", Same, 1); CHECK(!gotEvent && !gotSemaphore && !gotKey);
+        BENT("a header with no type", NullType, 1); CHECK(!gotEvent && !gotSemaphore && !gotKey);
         straight();
         bend.WrongHeader = bend.NoStub = 1;
-        find("another word where the type should be", 1, 0); CHECK(!gotEvent && !gotSemaphore);
+        find("another word where the type should be", 1, 0); CHECK(!gotEvent && !gotSemaphore && !gotKey);
         straight();
         bend.OtherKernelEvent = 1;
         find("not the kernel's own event type", 1, 1); CHECK(!gotEvent && SEMAPHORE);

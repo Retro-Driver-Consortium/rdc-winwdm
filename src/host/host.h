@@ -518,6 +518,8 @@ NTSTATUS WhPnpStartAll(void);
  * STATUS_TIMEOUT when the starts were not made. */
 NTSTATUS WhPnpStartAllBy(const struct WH_DEADLINE *deadline);
 void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *node, PCWSTR id);
+void WhSetUsbDeviceName(WH_NODE *node);
+BOOLEAN WhDeviceKeyExists(PCWSTR name);
 NTSTATUS WhOpenAddReg(WH_DRIVER *driver, PCWSTR id, PCWSTR part, PHANDLE key);
 /* A node's class name and class GUID, as IoGetDeviceProperty answers them;
  * each buffer WH_CLASS_CHARS characters, empty where there is none; the

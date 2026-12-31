@@ -92,6 +92,8 @@ Example, listing devices and selecting one for Windows Me:
 - `INFCONV.TXT`, the report: each change made to the INF and why, the files copied, missing and skipped, the functions found missing, and the steps to install.
 - `INFCONV.LOG`, the detailed log of the run, for a bug report. It is written even when the run fails, as far as it got.
 
+**Limit:** an INF can name several `AddReg` lists through one string of `[Strings]`, such as `AddReg=%Lists%`. The converter reads such a string as `HOSTCTL` does. It can miss a list if the string has another string inside it, or if you use `/unicode` and the string is in a section for one language, such as `[Strings.0409]`. In these cases write the names of the lists into the `AddReg` line before you convert.
+
 ## Signatures
 
 Windows 95, 98 and Me do not check driver signatures. Their setup engine asks for a catalog if the INF names one. NT 3.x and 4.0 do not check driver signatures. The vendor's catalog no longer matches the converted INF. Windows 2000, XP and Server 2003 warn that the driver is not signed and install it when you accept. (Later systems are outside this kit: 64-bit Windows from Vista on loads a driver only with a signature they accept: a driver file with its own embedded signature keeps it, since the tool does not change driver files, but one signed only through the catalog needs test signing turned on and a test signature, which this tool does not make.)

@@ -159,6 +159,7 @@ static void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *n, PCWSTR id)
     ZwClose(key);
 }
 
+static void WhSetUsbDeviceName(WH_NODE *n) { (void)n; }     /* hpnp_addreg_test reads it */
 static BOOLEAN hasStack(WH_NODE *n) { return n->Pdo->AttachedDevice != NULL; }
 static void finalRemove(WH_NODE *n) { n->Pdo->AttachedDevice = NULL; }
 static void setRemoveComplete(WH_NODE *n, BOOLEAN complete) { n->RemoveComplete = complete; }

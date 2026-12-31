@@ -136,6 +136,7 @@ SectionEnd
 Section "-wdm120" SecWdm120
 SectionEnd
 !include "setup_kmdf98.nsh"
+!include "setup_redist.nsh"
 !include "setup_kmdf_legacy.nsh"
 @SHIM@
 !macro TestLog prefix
@@ -153,6 +154,7 @@ FunctionEnd
 !insertmacro TestLog ""
 !insertmacro TestLog "un."
 Function .onInit
+  ReadEnvStr $RedistRun "RDCWINWDM_REDIST"
   ${GetParameters} $0
   StrCpy $LevelSystem "@SYSTEM@"
   ${GetOptions} $0 "/STOP=" $Kmdf98Stop
@@ -389,7 +391,7 @@ def compile_nsi(makensis, folder, name, text, unused=False):
     warned = [line for line in (result.stdout + result.stderr).splitlines()
               if line.strip().startswith("warning ") and not (unused and "warning 6010" in line)
               # (setup_kmdf98.nsh's own functions and variables, which this program does not all use)
-              and not re.search(r'"(?:un\.)?Kmdf98\w+" not referenced', line)]
+              and not re.search(r'"(?:(?:un\.)?Kmdf98\w+|RedistBusy|RestartNoted)" not referenced', line)]
     if result.returncode or warned:
         raise AssertionError(name + ": " + result.stdout + result.stderr)
 
@@ -402,7 +404,7 @@ def compile_program(makensis, scratch, alter=None):
     (scratch / "KMDF98.NSH").write_text(text, encoding="ascii", newline="\r\n")
     (scratch / "KMDF95.NSH").write_text(text.replace("KMDF98_", "KMDF95_"), encoding="ascii", newline="\r\n")
     sources = {}
-    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh"):
+    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh"):
         sources[name] = (INSTALLER / name).read_text(encoding="ascii")
     sources["program"] = PROGRAM
     if alter:
@@ -486,7 +488,7 @@ class Rig(k98.Rig):
         if route:
             self.set(CONTROL, "Route", route)
 
-    def go(self, answer=0, code=0, stop=None, lstop=None, fault=None, cut=None, kmdf="", remove=0, untick=0, level=2, folder=None, at=None, odd=0, same=False):
+    def go(self, answer=0, code=0, stop=None, lstop=None, fault=None, cut=None, kmdf="", remove=0, untick=0, level=2, folder=None, at=None, odd=0, same=False, redist=False):
         """One run of Setup, after a start of Windows unless same: (its result, its closing line, a restart asked)."""
         if not same:
             self.restart()
@@ -502,6 +504,8 @@ class Rig(k98.Rig):
         args += ["/FAULT=" + fault] if fault else []
         args += ["/CUT=%d" % cut] if cut is not None else []
         env = dict(os.environ, K98_ANSWER=str(answer), K98_TRACE=str(self.trace))
+        if redist:
+            env["RDCWINWDM_REDIST"] = "1"
         returned = self.start(args, env)
         assert returned == code, (returned, self.lines()[-4:])
         # The helper never runs beside a commit that has not been read back.
@@ -752,6 +756,13 @@ def failures(rig):
     """A commit that fails rolls back to the legacy state, in one run and in a
     later one that resumed it; its steps that fail stop it."""
     count = 0
+    # Another program's run of Setup (record 0220) stops before anything changes.
+    for route, records in (("microsoft", True), ("microsoft", False), (None, True)):
+        rig.legacy(route, records)
+        before = rig.state()
+        rig.go(code=4, redist=True)
+        assert rig.state() == before and not rig.helped() and "are for the user to decide about" in rig.lines()[-1]
+        count += 1
     for route, records in (("microsoft", True), ("microsoft", False), (None, True)):
         for first in (None, 4, 6, 7, 18):
             rig.legacy(route, records)

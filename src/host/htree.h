@@ -71,6 +71,18 @@ WH_U32 WhIdKeyName(const WH_WCHAR *id, WH_WCHAR *out, WH_U32 capacity);
  * qualify a child's key with its parent's. */
 WH_U32 WhKeyHash(const WH_WCHAR *text);
 
+/* The value SymbolicName that Windows' USB hub driver leaves in the key of
+ * each whole USB device, for a device ID USB\VID_vvvv&PID_pppp:
+ * \??\USB#Vid_vvvv&Pid_pppp#INSTANCE#{the USB device interface's GUID}.
+ * INSTANCE is what the device's key name KEY has after the device ID, or a
+ * hash of KEY where that is longer than the 32 characters a driver reads or
+ * holds the '#' that ends it, so it tells any two devices apart (design record 0216, section 2). Returns the
+ * characters written without the terminator, 0 for any other ID (a hub, a
+ * function of a composite device) or too small a buffer. */
+WH_U32 WhUsbSymbolicName(const WH_WCHAR *deviceId, const WH_WCHAR *key, WH_WCHAR *out, WH_U32 capacity);
+/* Room for the longest. */
+#define WH_SYMBOLIC_NAME_CHARS 128
+
 /* ---------------------------------------------------------------- PCI walk */
 
 /* Reads one configuration dword; 0xffffffff where nothing answers. */

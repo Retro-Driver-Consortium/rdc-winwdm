@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open; meant for 1.9. Found by reading. The released 1.7 has the same code in both places.
+**State** - Fixed in 1.10, held by a host test. On Windows 95 OSR2 and 98 SE, on QEMU, Setup saw a line that another program had just written, but 1.9's Setup did so too on Windows 95: the cache with the older text has not been met in a guest. Found by reading. The releases 1.7 to 1.9 have the fault in both places.
 
 ## What happens
 
@@ -18,4 +18,4 @@ Windows carries out the renames and deletions in `WININIT.INI` at its next start
 
 ## The fix
 
-Call `FlushINI` before the read in the first place, and before and after the deletions in the second. A test has to model the list as the file, with a cache that the profile calls answer from.
+`FlushINI` is called before the read in the first place, and before and after the deletions in the second. `src/qa/setup_rename_queue_test.py` runs the two pieces of the script against the list as the file, with a cache that the profile calls answer from; a copy without any one of the three flushes fails it.

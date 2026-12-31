@@ -52,7 +52,7 @@ typedef struct {
 
 /* The tool's version, and the build string a build sets with
  * -DINFCONV_BUILD="..." (INFCONV.LOG's first line). */
-extern const char InfConvVersion[];
+extern const char *const InfConvVersion;
 extern const char InfConvBuild[];
 
 typedef struct {

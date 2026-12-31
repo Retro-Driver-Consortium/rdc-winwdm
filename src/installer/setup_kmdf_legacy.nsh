@@ -1134,6 +1134,14 @@ FunctionEnd
 Function KmdfLegacyGate
   Push $0
   Call KmdfLegacyRead
+  ; A program that carries this kit does not answer for Microsoft's files.
+  ${If} $RedistRun == 1
+  ${AndIf} $KmdfLegacyFound == 1
+    Push "Setup aborted: Microsoft's KMDF files of an earlier kit are for the user to decide about. Run Setup without /REDIST."
+    Call AppendSetupLog
+    Call RedistBlocked
+    Quit
+  ${EndIf}
   Call KmdfLegacyKeepsOwn
   ${If} $0 == 1
     StrCmp $KmdfLegacyActive 1 0 gate_out
@@ -1202,6 +1210,7 @@ Function KmdfLegacyRefuse
   Call AppendSetupLog
   MessageBox MB_OK|MB_ICONSTOP "The own KMDF was not installed: $Kmdf98Error ${KMDF_LEGACY_UNUSED}" /SD IDOK
   SetErrorLevel 2
+  Call RedistBlocked
   Quit
 FunctionEnd
 

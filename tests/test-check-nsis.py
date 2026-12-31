@@ -459,7 +459,7 @@ class Kmdf98Source(unittest.TestCase):
             (2, '    !insertmacro Kmdf98Put remove_mark "Kmdf98Setup" "removing" record_unwritten\n', ''),
             (2, '  StrCmp $0 -1 failed\n', ''),
             (0, '!define MUI_PAGE_CUSTOMFUNCTION_SHOW Kmdf98RestartAsked\n', ''),
-            (0, '    Call SetupCheckpoint\n  Call Kmdf98RestartAsked\n', '    Call SetupCheckpoint\n'),
+            (0, '  Call Kmdf98RestartAsked\nFunctionEnd\n', 'FunctionEnd\n'),
             (0, '      ${OrIf} $Kmdf98Record == "removing"\n', ''),
             (1, '    Call Kmdf98ReadRecord\n    ${If} $KmdfResult != ""\n', '    Call Kmdf98ReadRecord\n    ${If} 0 == 1\n'),
             (2, '  !insertmacro Kmdf98Put commit_restart "Kmdf98Restart" "1" failed\n', ''),
@@ -564,6 +564,17 @@ class Kmdf98Source(unittest.TestCase):
         self.assertEqual(cn.legacy_gate_source(legacy), [])
         self.assertTrue(cn.legacy_gate_source(legacy.replace("Function KmdfLegacyGate\n", "Function KmdfLegacyGate\n  Call KmdfLegacyMark\n", 1)))
         self.assertTrue(cn.legacy_gate_source(legacy.replace("Function KmdfLegacyGate\n", "Function Other\n", 1)))
+        # And another program's run of Setup leaves the pair to the user.
+        for old in ("    Call RedistBlocked\n    Quit\n", "  ${AndIf} $KmdfLegacyFound == 1\n", "  SetErrorLevel 2\n  Call RedistBlocked\n"):
+            self.assertIn(old, legacy)
+            self.assertTrue(cn.legacy_gate_source(legacy.replace(old, "", 1)), old)
+
+    def test_restart_is_noted_where_a_change_needs_it(self):
+        desktop, kmdf, kmdf98 = self.scripts()
+        for old in ("    Call RestartMark\n    ${If} ${Errors}", "    ${AndIf} $0 <= 0\n", "StrCpy $RestartNoted 1\n",
+                    '  StrCmp $RedistStop "" +2\n    SetErrorLevel $RedistStop\n', "Kit-Setup-All"):
+            self.assertIn(old, desktop)
+            self.assertNotEqual(cn.kmdf98_source(desktop.replace(old, "", 1), kmdf, kmdf98), [], old)
 
     def test_no_wkwdfx_on_the_98_family(self):
         desktop, kmdf, kmdf98 = self.scripts()
@@ -740,8 +751,8 @@ class StartMenuAndConverter(unittest.TestCase):
 
     def test_each_part_is_required(self):
         mutations = (
-            ('    File "../build/INFCONVC.EXE"\n    IfErrors failed\n', ""),
-            ('\n  CreateShortcut "$SMPROGRAMS\\RDC WinWDM\\RDC INF Converter.lnk"', '\n  ; '),
+            ('    Call ConverterPlace\n    IfErrors failed\n', ""),
+            ('\n  !insertmacro ConverterShortcut\n', '\n'),
             ('\n  ' + cn.INFO_LINK + '\n', '\n'),
             ('\n    ' + cn.INFO_LINK + '\n', '\n'),
             ('  SetShellVarContext current\n  IfErrors rollback\n', '  SetShellVarContext current\n'),
@@ -781,11 +792,32 @@ class StartMenuAndConverter(unittest.TestCase):
 
 
     def test_converter_placed_only_on_one_branch_is_refused(self):
-        place = '    File "../build/INFCONV.EXE"\n    IfErrors failed\n'
+        place = '    Call ConverterPlace\n    IfErrors failed\n'
         moved = self.desktop.replace(place, "", 1).replace(
             '  ${ElseIf} ${IsNT}\n', '  ${ElseIf} ${IsNT}\n' + "  " + place, 1)
         self.assertNotEqual(moved, self.desktop.replace(place, "", 1))
         self.assertNotEqual(cn.converter_source(moved), [])
+
+    def test_converter_stays_apart_from_setup(self):
+        scripts = cn.installer_scripts()
+        self.assertEqual(cn.converter_apart_source(scripts), [])
+        for name, old, new in (
+                ("desktop.nsi", '    Call ConverterPlace\n', '    File "../build/INFCONV.EXE"\n'),
+                ("setup_upgrade.nsh", '!macro UpgradePayload ', '!define INFCONV_SHA "1"\n!macro UpgradePayload '),
+                ("desktop.nsi", '    Call ConverterPlace\n',
+                 '    !insertmacro UpgradePayload "../build/INFCONVC.EXE" "$INSTDIR" INFCONVC EXE failed\n'),
+                ("setup_converter.nsh", '  SetFileAttributes "$PLUGINSDIR\\${leaf}" NORMAL\n', ''),
+                ("setup_converter.nsh", '  StrCmpS $4 "${leaf} $2:$3$\\r$\\n" 0 failed\n', ''),
+                ("setup_converter.nsh", '  StrCmpS $0 "RDC INF Converter ${KIT_VERSION}$\\r$\\n" 0 failed\n', ''),
+                ("setup_converter.nsh", '  FileRead $R1 $0\n  IfErrors 0 failed\n', ''),
+                ("setup_converter.nsh", '    !insertmacro ConverterClosed INFCONVC.EXE\n', ''),
+                ("setup_converter.nsh", '    Call RedistBusy\n', ''),
+                ("setup_converter.nsh", '  !insertmacro ConverterProgram INFCONVC.EXE\n', ''),
+                ("setup_converter.nsh", '    !insertmacro ConverterKeep INFCONVC\n', ''),
+                ("setup_converter.nsh", '  StrCmp $ConverterReady 1 0 done\n', '')):
+            with self.subTest(name=name, old=old):
+                self.assertEqual(scripts[name].count(old) >= 1, True)
+                self.assertNotEqual(cn.converter_apart_source({**scripts, name: scripts[name].replace(old, new, 1)}), [])
 
     def test_info_must_be_available_on_every_row(self):
         fresh = '    File "../build/NT3/INFO.EXE"\n    IfErrors failed\n'
@@ -836,7 +868,7 @@ class StartMenuAndConverter(unittest.TestCase):
             '    ${If} $0 != 0\n'
             '      Abort "Close RDC WinWDM Info and run Setup again."\n'
             '    ${EndIf}\n')
-        log = '      Call AppendSetupLog\n      SetErrorLevel 2\n'
+        log = '      Call AppendSetupLog\n      SetErrorLevel 2\n      Call RedistBusy\n'
         abort = '      Abort "Close RDC WinWDM Info and run Setup again."\n'
         preflight = "  Call PreflightWindows7\n  ${If} $Maintenance == 1\n"
         for old, new in (

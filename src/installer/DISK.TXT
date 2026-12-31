@@ -1,5 +1,5 @@
 ==============================================================================
-                                RDC WinWDM 1.9
+                                RDC WinWDM 1.10
                          WDM and KMDF driver support
 ==============================================================================
 
@@ -89,23 +89,23 @@ folder. It passes its command line on, so SETUP.EXE /S works from the top.
 Each level folder is self-contained when copied whole with its subfolders.
 On NT 4.0, keep all of nt3-4 and run the Setup in nt3-4\nt4 for Explorer.
 
-To upgrade v1.5 to v1.8, run Setup 1.9 over it and restart Windows
+To upgrade v1.5 to v1.9, run Setup 1.10 over it and restart Windows
 when asked. Do not remove the earlier kit first. Setup keeps your WDM level,
 KMDF, adopted and hosted drivers and settings. One exception: if KMDF
 drivers use Microsoft's files on Windows 95, 98 or Me, Setup moves them to
 the kit's own framework, which on 98 and Me needs WDM 6.00. On NT 4.0, use
 the Setup that installed the earlier kit: nt3-4\nt4\SETUP.EXE for Explorer,
 nt3-4\SETUP.EXE for Program Manager.
-If the upgrade stops before the end, run Setup 1.9 again.
+If the upgrade stops before the end, run Setup 1.10 again.
 
-Setup 1.9 refuses to install over v1.2 to v1.4 and exits with code 2.
+Setup 1.10 refuses to install over v1.2 to v1.4 and exits with code 2.
 Remove the earlier kit with its own uninstaller and restart Windows.
 On Windows XP or Server 2003 x86, if the v1.3 uninstaller said it kept
 the native KMDF framework, remove the devices that use it and finish
 removing the framework (the WkWdf01000 service and its files) before
-installing v1.9.
-Install v1.9. If rdc-usb-windows was installed, run its installer again
-after installing v1.9. On NT 3.1 to 4.0, install your sound driver again, in
+installing v1.10.
+Install v1.10. If rdc-usb-windows was installed, run its installer again
+after installing v1.10. On NT 3.1 to 4.0, install your sound driver again, in
 Info (Drivers) or with HOSTCTL install; that registers wave and MIDI. If
 another program's installer put the driver back and Windows programs find no
 sound device, run HOSTCTL wave install and HOSTCTL midi install from
@@ -283,12 +283,13 @@ From a command prompt: INFCONVC <driver folder> [/os ID] [/arch x86|x64]
     through IoIsWdmVersionAvailable still refuses to load with either
     WDM option.
   - On NT 3.51, closing a camera capture pin can hang.
-  - Windows NT 3.1 to 3.51: if the power goes off early in a first
-    installation, Setup can stop with "Setup needs an empty WINWDM folder
-    under Windows." Delete the WINWDM folder in the Windows folder, then run
-    Setup again.
+  - Windows NT 3.1 to 3.51: if the power went off early in a first
+    installation by Setup 1.9 or earlier, Setup stops with "Setup needs an
+    empty WINWDM folder under Windows." Rename the WINWDM folder in the
+    Windows folder, for example to WINWDM.OLD, then run Setup again. Once
+    RDC WinWDM works, you can delete the renamed folder.
   - Windows 95: if an upgrade to 1.7 left you without sound, restart Windows
-    and install 1.9 over it; the WDM sound driver is turned on again.
+    and install 1.10 over it; the WDM sound driver is turned on again.
 
 ==============================================================================
  6. WHAT IS IN THIS DIRECTORY
@@ -321,7 +322,9 @@ From a command prompt: INFCONVC <driver folder> [/os ID] [/arch x86|x64]
   sdk\                winwdm.lib (NT) and winwdm-vmm.lib (VMM)
   tools\              KITCHK.EXE, HOSTCTL.EXE, INFCONV.EXE and INFCONVC.EXE
 
-The level folders also carry HOSTCTL and both RDC INF Converter programs.
+The level folders also carry HOSTCTL and both RDC INF Converter programs,
+with INFCONV.ID, by which Setup checks them. Setup installs the converter
+from these files: copy the whole folder, not SETUP.EXE alone.
 An x86-only kit omits nt-x64.
 
 The source is the repository this kit is released from, at its tag:
@@ -348,6 +351,42 @@ wdmhost-keys.md in the repository lists every key.
 ==============================================================================
  8. RELEASE HISTORY
 ==============================================================================
+
+1.10
+
+  - Setup 1.10 upgrades an installed v1.5 to v1.9 in place and keeps its
+    settings.
+  - Another program's installer can bring RDC WinWDM with it: SETUP.EXE
+    /REDIST installs or upgrades it without a question, only if needed.
+    SETUP.EXE /REDIST /STATUS only looks. docs/using/redistributable.md in
+    the repository has the switches and exit codes.
+  - RDC INF Converter is a file of its own beside each SETUP.EXE. Setup
+    installs it as before. Copy your system's whole folder, not SETUP.EXE
+    alone.
+  - Windows NT 3.1 to 3.51: if the power goes off during a first
+    installation, run Setup again and it finishes the installation.
+  - Windows 95, 98 and Me: Setup could miss a change to its files that waits
+    for the next start of Windows, and upgrade over it. It now asks you to
+    restart Windows first.
+  - Windows NT 4.0 with Program Manager: nt3-4\SETUP.EXE installs again.
+    Since 1.7 a new installation ended with "Setup could not finish."
+  - On NT 3.1 to 4.0, FTDI's own USB serial driver gets its COM ports.
+    Convert the driver with RDC INF Converter and install it with the
+    commands in the report. Each adapter gets the first free name from COM3
+    up and keeps it.
+  - HOSTCTL takes over all settings of a driver's INF. Long binary values and
+    lists were cut, and only the first AddReg line was read. For a driver
+    that is installed already, run its HOSTCTL install command again.
+  - On NT 3.1 to 4.0 with WDM 6.00 chosen, drivers find 71 more kernel
+    exports of newer Windows versions, or a more exact form of them. Some
+    are approximate or missing on some of these systems. ZwOpenKeyEx stays
+    out, because these systems have no kernel handles and a driver could use
+    a wrong key. SeSetAuditParameter and SeComputeAutoInheritByObjectType
+    stay out, because Microsoft does not say what they do.
+  - RDC INF Converter: INF files whose sections name each other in a circle,
+    and very large INF files, no longer hold it up.
+  - RDC INF Converter's report says more plainly what it could not check,
+    such as a compressed driver file.
 
 1.9
 

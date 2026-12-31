@@ -2464,6 +2464,7 @@ static unsigned short foldInterfaceValueChar(unsigned short c)
 typedef struct {
     ULONG Kept;                            /* left as the target has them */
     ULONG Unread;                          /* readings that failed: taken as marked, or as there */
+    NTSTATUS Skipped;                      /* why a value or a key was not copied */
 } WH_KEPT_VALUES;
 
 /* A marker key that could not be opened: every value counts as marked. */
@@ -2492,6 +2493,29 @@ static BOOLEAN addRegKeeps(HANDLE keep, HANDLE to, PUNICODE_STRING name, WH_KEPT
     return TRUE;
 }
 
+/* Whether the target's value is what a HOSTCTL that cut data left of the
+ * template's: no setting of the user's, and never whole otherwise. A marker
+ * that cannot be read leaves the value as it is. */
+static BOOLEAN addRegCut(HANDLE keep, HANDLE to, PUNICODE_STRING name, KEY_VALUE_FULL_INFORMATION *v)
+{
+    ULONG probe[4];
+    PUCHAR data = (PUCHAR)v + v->DataOffset;
+    ULONG cut = WhAddRegCutBytes(v->Type, data, v->DataLength), got, bytes;
+    KEY_VALUE_PARTIAL_INFORMATION *old;
+    BOOLEAN result;
+    NTSTATUS marker;
+    if (!cut || keep == WH_KEEP_EVERY) return FALSE;
+    marker = ZwQueryValueKey(keep, name, KeyValueBasicInformation, probe, sizeof(probe), &got);
+    if (!NT_SUCCESS(marker) && marker != STATUS_BUFFER_OVERFLOW && marker != STATUS_BUFFER_TOO_SMALL) return FALSE;
+    bytes = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + cut;
+    old = WhAlloc(PagedPool, bytes);
+    if (!old) return FALSE;
+    result = (BOOLEAN)(NT_SUCCESS(ZwQueryValueKey(to, name, KeyValuePartialInformation, old, bytes, &got)) &&
+        old->Type == v->Type && old->DataLength == cut && WhAddRegCutCopy(v->Type, data, old->Data, cut));
+    WhFree(old);
+    return result;
+}
+
 /* The status of opening a marker key as copyTree takes it: NULL only when
  * the key is known to be missing. */
 static HANDLE addRegMarkers(NTSTATUS status, HANDLE key, WH_KEPT_VALUES *kept)
@@ -2516,23 +2540,35 @@ static NTSTATUS copyTree(HANDLE from, HANDLE to, ULONG depth, BOOLEAN level600, 
     PUCHAR buffer = WhAlloc(PagedPool, WH_COPY_BUFFER);
     ULONG index, got, bytes = WH_COPY_BUFFER;
     NTSTATUS status = STATUS_SUCCESS;
-    if (!buffer) return STATUS_INSUFFICIENT_RESOURCES;
+    if (!buffer) {
+        if (kept) kept->Skipped = STATUS_INSUFFICIENT_RESOURCES;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     for (index = 0;; ++index) {
         KEY_VALUE_FULL_INFORMATION *v;
         UNICODE_STRING name;
+        BOOLEAN skipped = FALSE;
         for (;;) {
             status = ZwEnumerateValueKey(from, index, KeyValueFullInformation, buffer, bytes, &got);
-            if (!level600 || (status != STATUS_BUFFER_OVERFLOW && status != STATUS_BUFFER_TOO_SMALL)) break;
+            if (status != STATUS_BUFFER_OVERFLOW && status != STATUS_BUFFER_TOO_SMALL) break;
             status = growCopyBuffer(&buffer, &bytes, got, 0, STATUS_BUFFER_OVERFLOW);
-            if (!NT_SUCCESS(status)) goto done;
+            if (NT_SUCCESS(status)) continue;
+            if (level600) goto done;
+            if (kept) kept->Skipped = status;
+            skipped = TRUE;
+            break;
         }
+        if (skipped) continue;              /* the values after it are copied */
         if (!NT_SUCCESS(status)) break;
         v = (KEY_VALUE_FULL_INFORMATION *)buffer;
         name.Buffer = v->Name;
         name.Length = name.MaximumLength = (USHORT)v->NameLength;
         if (level600 && WhInterfaceReservedValue(name.Buffer, name.Length / sizeof(WCHAR),
                 depth, foldInterfaceValueChar)) continue;
-        if (keep && addRegKeeps(keep, to, &name, kept)) continue;
+        if (keep && addRegKeeps(keep, to, &name, kept)) {
+            if (!addRegCut(keep, to, &name, v)) continue;
+            --kept->Kept;
+        }
         status = WhSetValueKey(to, &name, 0, v->Type, (PUCHAR)v + v->DataOffset, v->DataLength);
         if (level600 && !NT_SUCCESS(status)) goto done;
     }
@@ -2632,6 +2668,168 @@ NTSTATUS WhOpenAddReg(WH_DRIVER *driver, PCWSTR id, PCWSTR part, PHANDLE key)
     return status;
 }
 
+/* What the INF converter writes for a serial port's name (record 0216): a
+ * name is chosen here, where the ports of this computer are known. */
+static const WCHAR anyPort[] = L"COM*";
+#define WH_PORT_FIRST 3             /* COM1 and COM2 are the board's */
+#define WH_PORT_LAST 255
+
+/* The number in the text of a REG_SZ value, 0 for any other than COM1 to
+ * COM255. */
+static ULONG portNumber(ULONG type, PCWSTR text, ULONG bytes)
+{
+    ULONG i, number = 0, chars = bytes / sizeof(WCHAR);
+    if (type != REG_SZ) return 0;
+    if (chars && !text[chars - 1]) --chars;
+    if (chars < 4 || chars > 6 || (text[0] | 0x20) != L'c' || (text[1] | 0x20) != L'o' ||
+        (text[2] | 0x20) != L'm' || text[3] == L'0') return 0;
+    for (i = 3; i < chars; ++i) {
+        if (text[i] < L'0' || text[i] > L'9') return 0;
+        number = number * 10 + (text[i] - L'0');
+    }
+    return number <= WH_PORT_LAST ? number : 0;
+}
+
+static void portTaken(PUCHAR taken, ULONG number)
+{
+    if (number) taken[number >> 3] |= (UCHAR)(1 << (number & 7));
+}
+
+/* The names that are the values of a key: the ports of this start, and the
+ * numbers rdc-usb-windows' serial driver keeps for its adapters. */
+static void portsOfTable(HANDLE parent, PCWSTR name, PUCHAR taken, PUCHAR buffer)
+{
+    KEY_VALUE_FULL_INFORMATION *v = (KEY_VALUE_FULL_INFORMATION *)buffer;
+    ULONG index, got;
+    HANDLE table;
+    NTSTATUS status;
+    if (!NT_SUCCESS(WhOpenKey(&table, parent, name, FALSE))) return;
+    for (index = 0;; ++index) {
+        status = ZwEnumerateValueKey(table, index, KeyValueFullInformation, buffer, WH_COPY_BUFFER, &got);
+        if (status == STATUS_BUFFER_OVERFLOW || status == STATUS_BUFFER_TOO_SMALL) continue;    /* no port's name */
+        if (!NT_SUCCESS(status)) break;
+        portTaken(taken, portNumber(v->Type, (PCWSTR)(buffer + v->DataOffset), v->DataLength));
+    }
+    ZwClose(table);
+}
+
+/* The names the host's other devices have, also while they are away. */
+static void portsOfDevices(HANDLE host, PUCHAR taken, PUCHAR buffer)
+{
+    KEY_BASIC_INFORMATION *k = (KEY_BASIC_INFORMATION *)buffer;
+    HANDLE devices, device, hardware;
+    ULONG index, got, type, bytes;
+    WCHAR text[8];
+    if (!NT_SUCCESS(WhOpenKey(&devices, host, L"Devices", FALSE))) return;
+    for (index = 0; NT_SUCCESS(ZwEnumerateKey(devices, index, KeyBasicInformation, buffer,
+                                              WH_COPY_BUFFER - sizeof(WCHAR), &got)); ++index) {
+        k->Name[k->NameLength / sizeof(WCHAR)] = 0;
+        if (!NT_SUCCESS(WhOpenKey(&device, devices, k->Name, FALSE))) continue;
+        if (NT_SUCCESS(WhOpenKey(&hardware, device, L"Device Parameters", FALSE))) {
+            type = 0;
+            bytes = sizeof(text);
+            if (NT_SUCCESS(WhQueryValue(hardware, L"PortName", &type, text, &bytes)))
+                portTaken(taken, portNumber(type, text, bytes));
+            ZwClose(hardware);
+        }
+        ZwClose(device);
+    }
+    ZwClose(devices);
+}
+
+/* Whether \DosDevices\COM<NUMBER> is free: nothing but the making of a name
+ * tells it on every release. */
+static BOOLEAN portLinkFree(PCWSTR name)
+{
+    static const WCHAR nowhere[] = L"\\Device\\WdmHostNoPort";
+    WCHAR path[24];
+    UNICODE_STRING link, target;
+    WhWcsCopy(path, L"\\DosDevices\\", sizeof(path) / sizeof(path[0]));
+    WhWcsAppend(path, name, sizeof(path) / sizeof(path[0]));
+    RtlInitUnicodeString(&link, path);
+    RtlInitUnicodeString(&target, nowhere);
+    if (!NT_SUCCESS(IoCreateSymbolicLink(&link, &target))) return FALSE;
+    IoDeleteSymbolicLink(&link);
+    return TRUE;
+}
+
+/* Gives a port whose name the host is to choose the first free one. It stays
+ * in the device's key and is never chosen again (the INF's value is marked
+ * no-clobber). The PnP lock's owner calls it, so two ports are named one
+ * after the other. */
+static void namePort(HANDLE hardware, ULONG node)
+{
+    UCHAR taken[(WH_PORT_LAST >> 3) + 1];
+    WCHAR name[8];
+    UNICODE_STRING value;
+    ULONG type = 0, bytes = sizeof(name), number, i, digits;
+    HANDLE host;
+    PUCHAR buffer;
+    if (!NT_SUCCESS(WhQueryValue(hardware, L"PortName", &type, name, &bytes)) || type != REG_SZ ||
+        bytes < sizeof(anyPort) - sizeof(WCHAR)) return;
+    for (i = 0; i < 4; ++i) if (name[i] != anyPort[i]) return;
+    WhZero(taken, sizeof(taken));
+    buffer = WhAlloc(PagedPool, WH_COPY_BUFFER);
+    if (buffer) {
+        portsOfTable(NULL, L"\\REGISTRY\\Machine\\HARDWARE\\DEVICEMAP\\SERIALCOMM", taken, buffer);
+        if (NT_SUCCESS(WhOpenKey(&host, NULL, WhHostRegistryPath.Buffer, FALSE))) {
+            portsOfTable(host, L"RdcUsbSerialPorts", taken, buffer);
+            portsOfDevices(host, taken, buffer);
+            ZwClose(host);
+        }
+        WhFree(buffer);
+        for (number = WH_PORT_FIRST; number <= WH_PORT_LAST; ++number) {
+            if (taken[number >> 3] & (1 << (number & 7))) continue;
+            digits = number > 99 ? 3 : number > 9 ? 2 : 1;
+            name[3 + digits] = 0;
+            for (i = digits, type = number; i; type /= 10) name[2 + i--] = (WCHAR)(L'0' + type % 10);
+            if (!portLinkFree(name)) continue;
+            if (!NT_SUCCESS(WhSetValue(hardware, L"PortName", REG_SZ, name, (4 + digits) * sizeof(WCHAR)))) break;
+            WhLog("host: node %u: its port is named %S\n", node, name);
+            return;
+        }
+    }
+    /* No name rather than one that names no port: tried again when the device
+     * comes back or the host starts. */
+    RtlInitUnicodeString(&value, L"PortName");
+    ZwDeleteValueKey(hardware, &value);
+    WhLog("host: node %u: no name could be given to its port\n", node);
+}
+
+/* SymbolicName in a USB device's own key, which a driver may take the serial
+ * number from (record 0216). Written at each choice of its drivers, before
+ * they see the device. */
+void WhSetUsbDeviceName(WH_NODE *n)
+{
+    WCHAR text[WH_SYMBOLIC_NAME_CHARS];
+    ULONG chars = WhUsbSymbolicName((const WH_WCHAR *)n->DeviceId, (const WH_WCHAR *)n->KeyPath, (WH_WCHAR *)text, WH_SYMBOLIC_NAME_CHARS);
+    HANDLE key;
+    NTSTATUS status;
+    if (!chars) return;
+    status = WhOpenDeviceKey(n->Pdo, TRUE, KEY_ALL_ACCESS, &key);
+    if (NT_SUCCESS(status)) {
+        status = WhSetValue(key, L"SymbolicName", REG_SZ, text, (chars + 1) * sizeof(WCHAR));
+        ZwClose(key);
+    }
+    if (!NT_SUCCESS(status)) WhLog("host: node %u: SymbolicName not written (%x)\n", n->Number, status);
+}
+
+/* Whether the registry has Devices\<name> under the host's key. */
+BOOLEAN WhDeviceKeyExists(PCWSTR name)
+{
+    HANDLE host, devices, key;
+    NTSTATUS status;
+    if (!NT_SUCCESS(WhOpenKey(&host, NULL, WhHostRegistryPath.Buffer, FALSE))) return FALSE;
+    status = WhOpenKey(&devices, host, L"Devices", FALSE);
+    ZwClose(host);
+    if (!NT_SUCCESS(status)) return FALSE;
+    status = WhOpenKey(&key, devices, name, FALSE);
+    ZwClose(devices);
+    if (!NT_SUCCESS(status)) return FALSE;
+    ZwClose(key);
+    return TRUE;
+}
+
 /* One part of a template into one of the node's keys. The values the marker
  * key <part>.NoClobber names are only given to a key that has none (design
  * record 0188, section 3.3). */
@@ -2645,6 +2843,7 @@ static void applyAddRegPart(WH_DRIVER *driver, WH_NODE *n, PCWSTR id, BOOLEAN ha
         keep = addRegMarkers(status, keep, kept);
         copyTree(source, target, 0, FALSE, keep, kept);
         addRegMarkersClose(keep);
+        if (hardware) namePort(target, n->Number);
         ZwClose(target);
     }
     ZwClose(source);
@@ -2657,6 +2856,7 @@ void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *n, PCWSTR id)
     HANDLE inf;
     WH_KEPT_VALUES kept;
     kept.Kept = kept.Unread = 0;
+    kept.Skipped = STATUS_SUCCESS;
     if (!NT_SUCCESS(WhOpenAddReg(driver, id, NULL, &inf))) return;
     if (!n->AddRegId[0] || n->AddRegDriver != n->Function) {
         WhWcsCopy(n->AddRegId, id, 96);
@@ -2667,6 +2867,8 @@ void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *n, PCWSTR id)
     ZwClose(inf);
     if (kept.Unread)
         WhLog("host: node %u: %u no-clobber reading(s) failed, the values already there are left\n", n->Number, kept.Unread);
+    if (!NT_SUCCESS(kept.Skipped))
+        WhLog("host: node %u: some INF settings were not copied (status %08x)\n", n->Number, kept.Skipped);
     WhLog("host: INF settings of %S (%S) applied to node %u, %u value(s) kept\n", id, driver->Service, n->Number, kept.Kept);
 }
 

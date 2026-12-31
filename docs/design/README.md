@@ -197,3 +197,7 @@ A record carries no date, copies no code of another project, names no review too
 | [0211](0211-driver-import-lists.md) | The lists of driver imports, and a hosted direct transfer's MDL | agreed under the maintainers' blanket decision, an independent review agreeing | - |
 | [0212](0212-small-differences-from-wdm-10.md) | Small differences from WDM 1.0 that third-party drivers meet | agreed under the maintainers' blanket decision, an independent review agreeing | - |
 | [0213](0213-wmilib-where-the-system-has-none.md) | WMILIB.SYS where the system has none | agreed under the maintainers' blanket decision, an independent review agreeing | - |
+| [0216](0216-makers-serial-port-on-nt.md) | A maker's USB serial driver gets its port and its COM name (NT 3.1 to 4.0) | approved | - |
+| [0218](0218-small-wdm-600-names-nt.md) | The small WDM 6.00 names, exact on NT 3.1 to 4.0 | decided | - |
+| [0219](0219-converter-beside-setup.md) | RDC INF Converter beside Setup, not inside it | approved | - |
+| [0220](0220-setup-as-a-redistributable.md) | RDC WinWDM as a redistributable | approved | - |

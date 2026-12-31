@@ -3,6 +3,7 @@
  */
 #include <windows.h>
 #include "setup_launcher.h"
+#include "setup_redist_run.h"
 
 static int SetupError(const char *message)
 {
@@ -57,10 +58,13 @@ int PASCAL WinMain(HINSTANCE app, HINSTANCE previous, LPSTR tail, int show)
     PROCESS_INFORMATION process;
     DWORD length, result = 0;
     BOOL completed;
+    int redist = WkRdMain(tail, SetupMachine(version));
 
     (void)app;
     (void)previous;
     (void)show;
+    if (redist >= 0)
+        return redist;
     if (!edition)
         return RefuseSetup(NULL, tail);
 

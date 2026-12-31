@@ -74,8 +74,10 @@ static VOID testMutex(void)
 
     init(&mutex);
     CHECK(KeInitializeGuardedMutex, mutex.Count == 1);
-    if (!disabled) {
-        CHECK(GuardedRegionExports, !acquireUnsafe && !releaseUnsafe && !enter && !leave);
+    if (!enter) {
+        /* NT 3.1 to 4.0: no guarded region, so the unsafe pair is for a caller
+         * at APC_LEVEL (record 0218). WK6MORE.SYS calls it. */
+        CHECK(GuardedRegionExports, acquireUnsafe && releaseUnsafe && disabled && !leave);
         CHECK(KeGetCurrentIrql, currentIrql != NULL);
         if (!currentIrql) return;
         old = currentIrql();
@@ -92,8 +94,8 @@ static VOID testMutex(void)
         return;
     }
 
-    CHECK(GuardedRegionExports, acquireUnsafe && releaseUnsafe && enter && leave);
-    if (!acquireUnsafe || !releaseUnsafe || !enter || !leave) return;
+    CHECK(GuardedRegionExports, acquireUnsafe && releaseUnsafe && disabled && leave);
+    if (!acquireUnsafe || !releaseUnsafe || !disabled || !leave) return;
     acquire(&mutex);
     CHECK(KeAcquireGuardedMutex, disabled());
     release(&mutex);

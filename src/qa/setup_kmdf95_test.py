@@ -133,6 +133,7 @@ SectionEnd
 !define KMDF_HELPER "WDFLDR.SYS"
 !define KMDF_HELPER_SHA256 none
 !insertmacro KmdfSha256Function "un."
+!include "setup_redist.nsh"
 !include "setup_kmdf_legacy.nsh"
 Section
   StrCpy $Kmdf98Error ""
@@ -201,7 +202,7 @@ def nsh(ident, files=FILES):
 def compile_program(makensis, scratch):
     for leaf, data in FILES.items():
         (scratch / leaf).write_bytes(data)
-    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh"):
+    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh"):
         shutil.copyfile(INSTALLER / name, scratch / name)
     (scratch / "KMDF95.NSH").write_text(nsh(IDENT).replace("\r\n", "\n"), encoding="ascii", newline="\r\n")
     kmdf = (INSTALLER / "setup_kmdf.nsh").read_text(encoding="ascii")
@@ -232,7 +233,7 @@ def compile_program(makensis, scratch):
     old.mkdir(exist_ok=True)
     for leaf, data in k98.OLD_BYTES.items():
         (old / leaf).write_bytes(data)
-    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh"):
+    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh"):
         shutil.copyfile(INSTALLER / name, old / name)
     (old / "KMDF95.NSH").write_text(nsh(k98.OLD_ID, files=k98.OLD_BYTES).replace("\r\n", "\n"),
                                     encoding="ascii", newline="\r\n")

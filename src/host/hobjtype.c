@@ -12,7 +12,7 @@
 
 /* What the two names give a driver: the address of a cell, as the kernel's
  * own exports do. */
-POBJECT_TYPE WhEventType, WhSemaphoreType;
+POBJECT_TYPE WhEventType, WhSemaphoreType, WhKeyType;
 
 ULONG WhKernelServiceIndex(const char *stub, UCHAR arguments);
 VOID WhWriteServiceStub(UCHAR *stub, ULONG index, UCHAR arguments);
@@ -61,6 +61,26 @@ static long typeState(void *body) { return KeReadStateSemaphore(body); }
 static long typeRaise(void *body) { return KeReleaseSemaphore(body, 0, 1, FALSE); }
 static void typeSay(const char *what) { WhLog("host: %s\n", what); }
 
+/* The registry's root for the machine is there on every system. */
+static void keyTypeInit(const WH_TYPE_ROW *row)
+{
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attributes;
+    WH_TYPE_OPS ops;
+    HANDLE key;
+    if (WhSystemRoutine("CmKeyObjectType")) return;
+    RtlInitUnicodeString(&name, L"\\Registry\\Machine");
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&key, KEY_READ, &attributes))) return;
+    ops.CreateEvent = typeCreateEvent;
+    ops.Reference = typeReference;
+    ops.Release = typeRelease;
+    ops.Close = typeClose;
+    WhKeyType = WhKeyTypeFind(&ops, row, key);
+    ZwClose(key);
+    WhLog("host: object types: key %p\n", WhKeyType);
+}
+
 /* At the host's start, at PASSIVE_LEVEL, before any hosted image is loaded. */
 VOID WhObjectTypesInit(VOID)
 {
@@ -70,8 +90,10 @@ VOID WhObjectTypesInit(VOID)
     POBJECT_TYPE *own;
     WH_TYPE_OPS ops;
     void *event, *semaphore;
-    if (!nt || (WhSystemRoutine("ExEventObjectType") && WhSystemRoutine("ExSemaphoreObjectType"))) return;
+    if (!nt) return;
     row = WhTypeRow(nt->FileHeader.TimeDateStamp, nt->OptionalHeader.CheckSum, nt->OptionalHeader.SizeOfImage);
+    keyTypeInit(row);
+    if (WhSystemRoutine("ExEventObjectType") && WhSystemRoutine("ExSemaphoreObjectType")) return;
     own = (POBJECT_TYPE *)WhSystemRoutine("ExEventObjectType");
     ops.Index = typeIndex;
     ops.Export = typeExport;

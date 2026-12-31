@@ -25,8 +25,10 @@ typedef VOID (NTAPI *WH_UNMAP_IO)(PVOID, SIZE_T);
 PVOID NTAPI WhMapVideoDisplay(PHYSICAL_ADDRESS start, SIZE_T bytes, MEMORY_CACHING_TYPE cache);
 
 static WH_REGION enterRegion, leaveRegion;
-static WH_ACQUIRE acquireExclusive, acquireShared;
+static WH_ACQUIRE acquireExclusive, acquireShared, acquireWaiting;
 static WH_RELEASE releaseResource;
+typedef NTSTATUS (NTAPI *WH_DELAY)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER);
+static WH_DELAY delayThread;
 static WH_SET_OWNER setOwner;
 static WH_GET_WIN32_THREAD getWin32Thread;
 static WH_ALLOCATE_CACHE allocateCache;
@@ -59,6 +61,8 @@ void WhCov2cInit(void)
     }
     acquireExclusive = (WH_ACQUIRE)base("ExAcquireResourceExclusiveLite");
     acquireShared = (WH_ACQUIRE)base("ExAcquireResourceSharedLite");
+    delayThread = (WH_DELAY)WhSystemRoutine("KeDelayExecutionThread");
+    acquireWaiting = (WH_ACQUIRE)base("ExAcquireSharedWaitForExclusive");
     releaseResource = (WH_RELEASE)base("ExReleaseResourceLite");
     setOwner = (WH_SET_OWNER)base("ExSetResourceOwnerPointer");
     getWin32Thread = (WH_GET_WIN32_THREAD)WhSystemRoutine("PsGetCurrentThreadWin32Thread");
@@ -71,7 +75,10 @@ void WhCov2cInit(void)
 }
 
 BOOLEAN WhCov2cRegionReady(void)
-{ return enterRegion && leaveRegion && acquireExclusive && acquireShared && releaseResource; }
+{ return enterRegion && leaveRegion && acquireExclusive && acquireShared && releaseResource && delayThread; }
+
+BOOLEAN WhCov2cWaitReady(void)
+{ return WhCov2cRegionReady() && acquireWaiting; }
 
 BOOLEAN WhCov2cOwnerReady(void)
 { return setOwner != NULL; }
@@ -82,9 +89,13 @@ BOOLEAN WhCov2cIoSpaceReady(void)
 static PVOID acquireInRegion(PERESOURCE resource, WH_ACQUIRE acquire)
 {
     enterRegion();
-    if (!acquire(resource, TRUE)) {
-        leaveRegion();
-        return NULL;
+    /* A waiting acquire fails only where NT 3.1's hosted resource has no
+     * memory for another owner. The caller is told to ignore the value
+     * returned, so it can only be let go with the resource. */
+    while (!acquire(resource, TRUE)) {
+        LARGE_INTEGER pause;
+        pause.QuadPart = -10 * 10000;
+        delayThread(KernelMode, FALSE, &pause);
     }
     return getWin32Thread ? getWin32Thread() : NULL;
 }
@@ -94,6 +105,9 @@ PVOID NTAPI WhCov2ExEnterCriticalRegionAndAcquireResourceExclusive(PERESOURCE re
 
 PVOID NTAPI WhCov2ExEnterCriticalRegionAndAcquireResourceShared(PERESOURCE resource)
 { return acquireInRegion(resource, acquireShared); }
+
+PVOID NTAPI WhCov2ExEnterCriticalRegionAndAcquireSharedWaitForExclusive(PERESOURCE resource)
+{ return acquireInRegion(resource, acquireWaiting); }
 
 VOID FASTCALL WhCov2ExReleaseResourceAndLeaveCriticalRegion(PERESOURCE resource)
 {

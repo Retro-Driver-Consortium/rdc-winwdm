@@ -87,6 +87,25 @@ static __inline int WhTypeTableHolds(const WH_TYPE_OPS *ops, const WH_TYPE_ROW *
     return ops->Cell(row->Table + 4 * row->Semaphore, &value) && value == ops->Base + row->Routine;
 }
 
+/* A registry key's type (record 0218): read behind the body of KEY, a key the
+ * host has just opened, on a kernel of the rows, and given out only if the
+ * kernel takes it for that key and refuses it for an event. */
+static __inline void *WhKeyTypeFind(const WH_TYPE_OPS *ops, const WH_TYPE_ROW *row, void *key)
+{
+    void *body, *type, *event;
+    long status;
+    if (!row || ops->Reference(key, 0, &body) < 0) return 0;
+    type = WhTypeOf(body, row->Form);
+    ops->Release(body);
+    if (!type || ops->Reference(key, type, &body) < 0) return 0;
+    ops->Release(body);
+    if (ops->CreateEvent(&event) < 0) return 0;
+    status = ops->Reference(event, type, &body);
+    if (status >= 0) ops->Release(body);
+    ops->Close(event);
+    return status == WH_TYPE_MISMATCH ? type : 0;
+}
+
 /* A reference is given back at once, whatever was asked of it. */
 static __inline long WhTypeTry(const WH_TYPE_OPS *ops, void *handle, void *type)
 {
