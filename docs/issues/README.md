@@ -41,6 +41,7 @@ Known issues and field reports, each with what was observed, on what, and its st
 - [0036](0036-wdm-120-stub-count-names-files-not-placed.md) - Windows 2000: the count of WDM 1.20 stubs can name a file that the kit did not place (open, found by reading).
 - [0037](0037-last-known-good-can-name-a-host-that-is-not-there.md) - USB boot: the Last Known Good set can name a driver host file that is not there (open, found by reading).
 - [0038](0038-power-cut-while-setup-grows-system.md) - NT 3.1 to 4.0: a power cut while SYSTEM has just grown can leave Windows without a start (open, found by reading).
-- [0039](0039-nt3-unfinished-first-install-not-recognised.md) - NT 3.1 to 3.51: Setup does not recognise its own unfinished first installation (open, read on QEMU).
-- [0040](0040-w95-wdmwav16-sound-broken-up.md) - Windows 95: sound through WDMWAV16 plays broken up, finished buffers come back late (open, emulator reading).
-- [0041](0041-windows-9x-wininit-read-through-profile-cache.md) - Windows 95, 98 and Me: WININIT.INI is read and edited through the profile cache in two places (open, found by reading).
+- [0039](0039-nt3-unfinished-first-install-not-recognised.md) - NT 3.1 to 3.51: Setup does not recognise its own unfinished first installation (fixed in 1.10, read on QEMU on NT 3.1, 3.50 and 3.51).
+- [0040](0040-w95-wdmwav16-sound-broken-up.md) - Windows 95: sound through WDMWAV16 plays broken up, finished buffers come back late (closed: the emulator's clock setting; Windows 98 SE's own driver breaks up in the same way).
+- [0041](0041-windows-9x-wininit-read-through-profile-cache.md) - Windows 95, 98 and Me: WININIT.INI is read and edited through the profile cache in two places (fixed in 1.10; the case itself not met in a guest).
+- [0042](0042-nt4-program-manager-setup-fails.md) - Windows NT 4.0: the Program Manager Setup never finishes, since 1.7 (fixed in 1.10).

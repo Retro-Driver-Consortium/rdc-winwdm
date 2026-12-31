@@ -123,6 +123,8 @@ static NTSTATUS WhOpenKey(PHANDLE key, HANDLE root, PCWSTR name, BOOLEAN create)
 static void ZwClose(HANDLE key) { (void)key; }
 
 static void window(void);
+/* Another holder of the same key: hbus_childkey_test. */
+static void ownKey(WH_NODE *n, PWCHAR key, ULONG capacity) { (void)n; (void)key; (void)capacity; }
 #include "hpnp_driverkey_under_test.h"
 
 /* The property equals `want`, and `want` is the key opened under Devices. */

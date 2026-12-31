@@ -28,7 +28,7 @@ CASES = (
     ("the type given out before it is verified",
      "    if (type && (WhTypeTry(ops, handle, type) < 0 || !ops->FileType ||\n"
      "                 WhTypeTry(ops, handle, ops->FileType) != WH_TYPE_MISMATCH)) type = 0;\n", "", "another word where the type should be"),
-    ("a check's reference kept", "    if (status >= 0) ops->Release(body);\n", "    (void)body;\n", "both"),
+    ("a check's reference kept", "    if (status >= 0) ops->Release(body);\n    return status;\n", "    (void)body;\n    return status;\n", "both"),
     ("the event withheld with the semaphore", "    if (*event && *semaphore &&\n",
      "    if (!*semaphore) *event = 0;\n    if (*event && *semaphore &&\n", "close cell unreadable"),
     ("the table looked through, not read at its place",
@@ -36,6 +36,11 @@ CASES = (
      "    { unsigned long at; for (at = 0x1000; at < 0x2000; at += 4) (void)ops->Cell(at, &value); }\n"
      "    if (!ops->Cell(row->Table + 4 * closeAt, &value) || value != closeNt) return 0;", "row->Table + 4 * row->Semaphore"),
     ("the stub kept", "    ops->StubFree();\n", "", "both"),
+    ("a key's type that an event has too", "return status == WH_TYPE_MISMATCH ? type : 0;", "return type;", "a kernel that does not check"),
+    ("a key's type not tried on the key", "    if (!type || ops->Reference(key, type, &body) < 0) return 0;\n    ops->Release(body);\n",
+     "    if (!type) return 0;\n", "another word where the type should be"),
+    ("a key's type from an unknown kernel", "    if (!row || ops->Reference(key, 0, &body) < 0) return 0;",
+     "    if (!row) row = whTypeRows;\n    if (ops->Reference(key, 0, &body) < 0) return 0;", "unidentified"),
     ("NT 3.1 build 528 with build 511's routine", "0x70990UL, WH_TYPE_BEHIND_8", "0x70980UL, WH_TYPE_BEHIND_8", "the row"),
 )
 
@@ -68,6 +73,8 @@ def sources():
     table = hwdm[hwdm.index("const WH_EXPORT WhKernelFallback5[] = {"):]
     table = table[:table.index("};")]
     assert 'E("ExEventObjectType", &WhEventType)' in table and 'E("ExSemaphoreObjectType", &WhSemaphoreType)' in table
+    own = (SRC / "host/hobjtype.c").read_text(encoding="ascii")
+    assert "    WhKeyType = WhKeyTypeFind(&ops, row, key);\n" in own and own.count("    keyTypeInit(row);\n") == 1
     assert "WhObjectTypesInit();" in hwdm[hwdm.index("NTSTATUS WhWdmInit(VOID)"):hwdm.index("VOID WhWdmExit(VOID)")]
     event = (SRC / "host/hkernel2.c").read_text(encoding="ascii")
     event = event[event.index("static NTSTATUS createNotificationEvent("):]

@@ -393,6 +393,15 @@ static __inline int Wh600KmdfOwnEligible(unsigned version, int nativeTarget, uns
     return smpVerified;
 }
 
+/* What KeSetTargetProcessorDpcEx has to do for a processor that is there:
+ * tell the kernel, nothing on one processor, or refuse on a multiprocessor
+ * NT 3.1 or 3.50, which cannot send a DPC to a chosen one. */
+static __inline int Wh600TargetEx(int native, int processorCount)
+{
+    if (native) return WH600_TARGET_NATIVE;
+    return processorCount == 1 ? WH600_TARGET_HOST : WH600_TARGET_NONE;
+}
+
 static __inline int Wh600CanTryQueue(int workerReserved)
 {
     return workerReserved != 0;
@@ -437,7 +446,9 @@ enum {
     WH600_UNRESTRICTED, WH600_NATIVE_ONLY, WH600_DPC_FLUSH, WH600_PROPERTY_LOCK,
     WH600_PNP_UNREGISTER, WH600_NODE_AFFINITY, WH600_NATIVE_FIRST,
     WH600_RESOURCE_REGION, WH600_RESOURCE_OWNER, WH600_IO_SPACE, WH600_LEGACY_NT,
-    WH600_DEFER_DELETE
+    WH600_DEFER_DELETE, WH600_RESOURCE_WAIT, WH600_KEY_TYPE,
+    WH600_FLOAT_STATE,  /* a WH600_FORWARD that NT 4.0 does not have */
+    WH600_FORWARD       /* h600more.c finds the routine it hands on to */
 };
 
 static __inline int Wh600ExportRequirement(const char *name)
@@ -445,14 +456,23 @@ static __inline int Wh600ExportRequirement(const char *name)
     static const struct { const char *Name; int Requirement; } restricted[] = {
         { "KeEnterGuardedRegion", WH600_NATIVE_ONLY },
         { "KeLeaveGuardedRegion", WH600_NATIVE_ONLY },
-        { "KeAreAllApcsDisabled", WH600_NATIVE_ONLY },
+        { "KeAreAllApcsDisabled", WH600_LEGACY_NT },
         { "KeInitializeGuardedMutex", WH600_NATIVE_FIRST },
         { "KeAcquireGuardedMutex", WH600_NATIVE_FIRST },
         { "KeReleaseGuardedMutex", WH600_NATIVE_FIRST },
         { "KeTryToAcquireGuardedMutex", WH600_NATIVE_FIRST },
-        { "KeAcquireGuardedMutexUnsafe", WH600_NATIVE_ONLY },
-        { "KeReleaseGuardedMutexUnsafe", WH600_NATIVE_ONLY },
+        { "KeAcquireGuardedMutexUnsafe", WH600_FORWARD },
+        { "KeReleaseGuardedMutexUnsafe", WH600_FORWARD },
+        { "ObReferenceObjectByHandleWithTag", WH600_FORWARD },
+        { "ObReferenceObjectByPointerWithTag", WH600_FORWARD },
+        { "ObfReferenceObjectWithTag", WH600_FORWARD },
+        { "ObfDereferenceObjectWithTag", WH600_FORWARD },
+        { "KeAcquireInStackQueuedSpinLockForDpc", WH600_FORWARD },
+        { "KeReleaseInStackQueuedSpinLockForDpc", WH600_FORWARD },
+        { "KeAcquireSpinLockForDpc", WH600_LEGACY_NT },
+        { "KeReleaseSpinLockForDpc", WH600_LEGACY_NT },
         { "ObDereferenceObjectDeferDelete", WH600_DEFER_DELETE },
+        { "ObDereferenceObjectDeferDeleteWithTag", WH600_DEFER_DELETE },
         /* Native completion can recycle an IRP without passing through
          * the host, so a side table cannot track its lifetime. */
         { "IoGetIoPriorityHint", WH600_NATIVE_ONLY },
@@ -474,9 +494,35 @@ static __inline int Wh600ExportRequirement(const char *name)
         { "FirstEntrySList", WH600_NATIVE_FIRST },
         { "ExEnterCriticalRegionAndAcquireResourceExclusive", WH600_RESOURCE_REGION },
         { "ExEnterCriticalRegionAndAcquireResourceShared", WH600_RESOURCE_REGION },
+        { "ExEnterCriticalRegionAndAcquireSharedWaitForExclusive", WH600_RESOURCE_WAIT },
+        { "ExInitializeLookasideListEx", WH600_FORWARD },
+        { "ExDeleteLookasideListEx", WH600_FORWARD },
+        { "ExFlushLookasideListEx", WH600_FORWARD },
+        { "KeSetCoalescableTimer", WH600_FORWARD },
+        { "KeSaveExtendedProcessorState", WH600_FLOAT_STATE },
+        { "KeRestoreExtendedProcessorState", WH600_FLOAT_STATE },
+        { "IoRegisterContainerNotification", WH600_LEGACY_NT },
+        { "IoUnregisterContainerNotification", WH600_LEGACY_NT },
+        { "IoGetContainerInformation", WH600_LEGACY_NT },
+        { "CmKeyObjectType", WH600_KEY_TYPE },
         { "ExSetResourceOwnerPointerEx", WH600_RESOURCE_OWNER },
         { "ExInitializeRundownProtectionCacheAware", WH600_LEGACY_NT },
         { "ExSizeOfRundownProtectionCacheAware", WH600_LEGACY_NT },
+        { "ExInitializeRundownProtection", WH600_LEGACY_NT },
+        { "ExReInitializeRundownProtection", WH600_LEGACY_NT },
+        { "ExAcquireRundownProtection", WH600_LEGACY_NT },
+        { "ExAcquireRundownProtectionEx", WH600_LEGACY_NT },
+        { "ExReleaseRundownProtection", WH600_LEGACY_NT },
+        { "ExReleaseRundownProtectionEx", WH600_LEGACY_NT },
+        { "ExRundownCompleted", WH600_LEGACY_NT },
+        { "ExWaitForRundownProtectionRelease", WH600_LEGACY_NT },
+        { "ExReInitializeRundownProtectionCacheAware", WH600_LEGACY_NT },
+        { "ExAcquireRundownProtectionCacheAware", WH600_LEGACY_NT },
+        { "ExAcquireRundownProtectionCacheAwareEx", WH600_LEGACY_NT },
+        { "ExReleaseRundownProtectionCacheAware", WH600_LEGACY_NT },
+        { "ExReleaseRundownProtectionCacheAwareEx", WH600_LEGACY_NT },
+        { "ExRundownCompletedCacheAware", WH600_LEGACY_NT },
+        { "ExWaitForRundownProtectionReleaseCacheAware", WH600_LEGACY_NT },
         { "MmAllocateContiguousMemorySpecifyCacheNode", WH600_LEGACY_NT },
         { "MmIsIoSpaceActive", WH600_IO_SPACE },
         { "IoCheckShareAccessEx", WH600_LEGACY_NT },
@@ -499,7 +545,9 @@ static __inline int Wh600PrefersNative(int requirement)
         requirement == WH600_DPC_FLUSH || requirement == WH600_PNP_UNREGISTER ||
         requirement == WH600_RESOURCE_REGION || requirement == WH600_RESOURCE_OWNER ||
         requirement == WH600_IO_SPACE || requirement == WH600_LEGACY_NT ||
-        requirement == WH600_DEFER_DELETE;
+        requirement == WH600_DEFER_DELETE || requirement == WH600_FORWARD ||
+        requirement == WH600_RESOURCE_WAIT || requirement == WH600_KEY_TYPE ||
+        requirement == WH600_FLOAT_STATE;
 }
 
 static __inline int Wh600MaySupplyExport(int capability, unsigned long flushMask, int propertyMode)

@@ -29,6 +29,7 @@ static NTSTATUS NTAPI exInitializeLookasideListEx(PVOID list, PVOID allocate, PV
 static VOID NTAPI exFlushLookasideListEx(PVOID list) { Wk600EmptyLookaside(list); }
 static VOID NTAPI exDeleteLookasideListEx(PVOID list) { Wk600EmptyLookaside(list); }
 
+#ifndef WK_600_OWN_REQUESTS         /* the driver host has its own (host/h600more.c) */
 /* Accept and retain request counts, with no power policy on this backend. */
 typedef struct {
     ULONG Counts[3];
@@ -78,5 +79,6 @@ static VOID NTAPI poDeletePowerRequest(WK_POWER_REQUEST *request)
 {
     if (request) WkSvcFree(request);
 }
+#endif
 
 #endif

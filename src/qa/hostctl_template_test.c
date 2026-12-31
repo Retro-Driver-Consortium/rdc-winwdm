@@ -37,7 +37,7 @@ typedef unsigned int DWORD;
 typedef unsigned char BYTE;
 typedef int LONG;
 typedef struct KEY KEY, *HKEY;
-typedef struct VALUE { char name[256], seen[256]; char data[64]; unsigned size, type; struct VALUE *next; } VALUE;
+typedef struct VALUE { char name[256], seen[256]; char data[5000]; unsigned size, type; struct VALUE *next; } VALUE;
 struct KEY { char name[256], seen[256]; KEY *parent, *child, *next; VALUE *value; int handles; };
 
 #define ERROR_SUCCESS 0
@@ -504,6 +504,114 @@ static void picture(char *out)
     if (key) dump(key, out);
 }
 
+static int bytesAt(const char *name, unsigned type, const void *data, unsigned size)
+{
+    KEY *key = keyAt(ID1 "\\Hardware");
+    VALUE *v = key ? valueOf(key, name) : NULL;
+    return v && v->type == type && v->size == size && !memcmp(v->data, data, size);
+}
+
+/* The data of a line whole, and every AddReg line of a section. */
+static void longData(void)
+{
+    static char text[40000], want[6000];
+    char *p;
+    int i;
+    CHECK(!install(INF_TEXT(ONE, "R", "H",
+        "AddReg=\r\nAddReg=K,L\r\n[R]\r\n" PLAIN("Mode", "1") "[H]\r\n"
+        "HKR,,Table,1,11,00,3F,3F,10,27,00,00,\\ ; the first piece\r\n   88,13,00,00,\\\r\nC4,09\r\n"
+        "HKR,,Four,0x00010001,78,56,34,12\r\nHKR,,One,0x00010001,0x14\r\n"
+        "HKR,,List,0x00010000,first,\"b,c\",,third,fourth,\r\nHKR,,None,1\r\n"
+        "[K]\r\nHKR,,FromK,,k\r\nHKR,,Folder,,\"C:\\\"\r\n[L]\r\n" KEEP("FromL", "l") "HKR,,One,0x00010001,0x15\r\n"), NULL), "install succeeds");
+    CHECK(bytesAt("Table", REG_BINARY, "\x11\0\x3f\x3f\x10\x27\0\0\x88\x13\0\0\xc4\x09", 14), "binary data whole");
+    CHECK(bytesAt("Four", REG_DWORD, "\x78\x56\x34\x12", 4), "a number in four bytes");
+    CHECK(bytesAt("List", REG_MULTI_SZ, "first\0b,c\0third\0fourth\0", 24), "a list of strings whole");
+    CHECK(bytesAt("None", REG_BINARY, "", 0), "binary data of no byte");
+    CHECK(is(ID1 "\\Hardware", "FromK", "k") && is(ID1 "\\Hardware", "FromL", "l"), "every AddReg line is read");
+    CHECK(has(ID1 "\\Hardware.NoClobber", "FromL"), "a later AddReg line's marker");
+    CHECK(is(ID1 "\\Hardware", "Folder", "C:\\"), "a backslash within quotes joins nothing");
+    CHECK(bytesAt("One", REG_DWORD, "\x15\0\0\0", 4), "the last of the AddReg lines decides");
+
+    fresh();
+    CHECK(!install(INF_TEXT(ONE, "R", "%Lists%", "[R]\r\n" PLAIN("Mode", "1") "[K]\r\nHKR,,FromK,,k\r\n[L]\r\nHKR,,FromL,,l\r\n"
+        "[Strings]\r\nLists=\"K , L\"\r\n"), NULL), "install succeeds");
+    CHECK(is(ID1 "\\Hardware", "FromK", "k") && is(ID1 "\\Hardware", "FromL", "l"), "a string that names two lists");
+    fresh();
+#define LONG_LIST "A_list_that_has_a_long_name_of_its_own_so_that_a_few_of_them_fill_a_line"
+    CHECK(!install(INF_TEXT(ONE, "R", "%Lists%", "[R]\r\n" PLAIN("Mode", "1") "[L]\r\nHKR,,FromL,,l\r\n"
+        "[Strings]\r\nLists=\"" LONG_LIST "," LONG_LIST "," LONG_LIST "," LONG_LIST ",L\"\r\n"), NULL), "install succeeds");
+    CHECK(is(ID1 "\\Hardware", "FromL", "l"), "a long string that names lists");
+
+    p = text + sprintf(text, INF_TEXT(ONE, "R", "H", "[R]\r\n[H]\r\nHKR,,Table,1"));
+    for (i = 0; i < 4097; ++i) { p += sprintf(p, ",%02X", i & 255); want[i] = (char)i; }
+    fresh();
+    CHECK(!install(text, NULL), "install succeeds");
+    CHECK(bytesAt("Table", REG_BINARY, want, 4096), "4096 bytes and no more");
+    CHECK(strstr(printed, "value \"Table\" is longer than 4096 bytes; the rest was not stored"), "cut data is told of");
+    p = text + sprintf(text, INF_TEXT(ONE, "R", "H", "[R]\r\n[H]\r\nHKR,,List,0x00010000"));
+    for (i = 0; i < 100; ++i) { p += sprintf(p, ",%050d", i); sprintf(want + 51 * i, "%050d", i); }
+    want[51 * 80] = 0;
+    fresh();
+    CHECK(!install(text, NULL), "install succeeds");
+    CHECK(bytesAt("List", REG_MULTI_SZ, want, 51 * 80 + 1), "a list ends with a whole string");
+    sprintf(p, "\r\nHKR,,List,0x00010008,short\r\n");
+    fresh();
+    CHECK(!install(text, NULL), "install succeeds");
+    CHECK(bytesAt("List", REG_MULTI_SZ, want, 51 * 80 + 1), "nothing is added to a list that was cut");
+    fresh();
+}
+
+/* The flags of Windows 2000's setup beside the types: on lines of one list,
+ * of two lists of one AddReg line, and of two AddReg lines. */
+static void lineFlags(void)
+{
+    static const char *const joints[] = { "", "[I]\r\n", "[J]\r\n" };
+    char text[2048], many[8192], *p;
+    int i;
+#define FLAGGED(first, second) \
+    sprintf(text, INF_TEXT(ONE, "R", "%s", "%s[R]\r\n[H]\r\n%s%s%s"), i == 1 ? "H,I" : "H", i == 2 ? "AddReg=J\r\n" : "", first, joints[i], second); \
+    fresh(); \
+    CHECK(!install(text, NULL), "install succeeds")
+    for (i = 0; i < 3; ++i) {
+        FLAGGED("HKR,,F,0x10000,one,two\r\n", "HKR,,F,0x10008,TWO,three\r\n");
+        CHECK(bytesAt("F", REG_MULTI_SZ, "one\0two\0three\0", 15) && !keyAt(ID1 "\\Hardware.NoClobber"), "an appended list is joined");
+        FLAGGED("HKR,,F,0x10008,one\r\n", "HKR,,F,0x10008,two\r\n");
+        CHECK(bytesAt("F", REG_MULTI_SZ, "one\0two\0", 9), "an appended list is joined");
+        FLAGGED("HKR,,F,0x10000,one\r\n", "HKR,,F,0x1000A,two\r\n");
+        CHECK(bytesAt("F", REG_MULTI_SZ, "one\0", 5), "a no-clobber list adds nothing");
+        FLAGGED("HKR,,F,0x10000,one\r\nHKR,,F,0x1000A,two\r\n", "HKR,,F,0x10008,three\r\n");
+        CHECK(bytesAt("F", REG_MULTI_SZ, "one\0three\0", 11), "a no-clobber list adds nothing");
+        FLAGGED("HKR,,F,0x10002,one\r\n", "HKR,,F,0x10008,two\r\n");
+        CHECK(bytesAt("F", REG_MULTI_SZ, "one\0two\0", 9) && has(ID1 "\\Hardware.NoClobber", "F"), "a marked list stays marked");
+        FLAGGED("HKR,,F,0x10000,one\r\n", "HKR,,F,0x10000,two\r\n");
+        CHECK(bytesAt("F", REG_MULTI_SZ, "two\0", 5), "a list without the flag replaces");
+        FLAGGED("HKR,,F,,one\r\n", "HKR,,F,0x10008,two\r\n");
+        CHECK(bytesAt("F", REG_MULTI_SZ, "two\0", 5), "a list is not joined to a string");
+        FLAGGED("HKR,Sub,,,default\r\n", "HKR,Sub,,0x10\r\nHKR,New,,0x10\r\n");
+        CHECK(is(ID1 "\\Hardware\\Sub", "", "default") && !has(ID1 "\\Hardware\\New", ""), "a line for the key alone gives no value");
+        CHECK(keyAt(ID1 "\\Hardware\\New"), "a line for the key alone makes the key");
+        FLAGGED("HKR,,Old,,1\r\n", "HKR,,Old,0x20,2\r\nHKR,,New,0x20,2\r\n");
+        CHECK(is(ID1 "\\Hardware", "Old", "2") && !has(ID1 "\\Hardware", "New"), "overwriting makes no value");
+    }
+    /* An interface's lines by the same rule, without a marker. */
+    fresh();
+    CHECK(!install(INF_TEXT(ONE, "R", "", "[R]\r\n[Main.Interfaces]\r\nAddInterface={i},Wave,S\r\n[S]\r\nAddReg=T\r\nAddReg=U\r\n"
+        "[T]\r\n" PLAIN("Mode", "1") "[U]\r\n" KEEP("Mode", "2") KEEP("Own", "3")), NULL), "install succeeds");
+    CHECK(is(ID1 "\\Interfaces\\Wave", "Mode", "1") && is(ID1 "\\Interfaces\\Wave", "Own", "3"), "an interface's lines by the same rule");
+    p = many + sprintf(many, INF_TEXT(ONE, "R", "X", "[R]\r\n[Main.HW]\r\n"));
+    p = strstr(many, "AddReg=X");
+    p += sprintf(p, "AddReg=S0");
+    for (i = 1; i < 65; ++i) p += sprintf(p, ",S%d", i);
+    p += sprintf(p, "\r\n[R]\r\n");
+    for (i = 0; i < 65; ++i) p += sprintf(p, "[S%d]\r\nHKR,,V%d,,1\r\n", i, i);
+    fresh();
+    printed[0] = 0;
+    CHECK(!install(many, NULL), "install succeeds");
+    CHECK(has(ID1 "\\Hardware", "V63") && !has(ID1 "\\Hardware", "V64") &&
+          strstr(printed, "names more than 64 sections; the rest were not read"), "lists left out are told of");
+    fresh();
+}
+
 /* ------------------------------------------------------ a replay by steps */
 #define NODE HOST_KEY "\\Devices\\Pci.0.5.0"
 #define NODEHW NODE "\\Device Parameters"
@@ -600,7 +708,13 @@ static void effectiveLines(void)
 
     fresh();
     CHECK(!install(SIMPLE(PLAIN("Mode", "1") KEEP("MODE", "2")), NULL), "install succeeds");
-    CHECK(has(ID1 "\\Driver.NoClobber", "Mode") && is(ID1 "\\Driver", "Mode", "2"), "plain then marked ends marked");
+    CHECK(!keyAt(ID1 "\\Driver.NoClobber") && is(ID1 "\\Driver", "Mode", "1"), "plain then marked stays plain");
+    fresh();
+    CHECK(!install(SIMPLE(KEEP("Mode", "1") KEEP("Mode", "2")), NULL), "install succeeds");
+    CHECK(has(ID1 "\\Driver.NoClobber", "Mode") && is(ID1 "\\Driver", "Mode", "1"), "the first of two marked lines decides");
+    fresh();
+    CHECK(!install(SIMPLE("HKR,,Mode,4\r\n" KEEP("Mode", "2")), NULL), "install succeeds");
+    CHECK(has(ID1 "\\Driver.NoClobber", "Mode") && is(ID1 "\\Driver", "Mode", "2"), "marked after a deletion is written");
     fresh();
     CHECK(!install(SIMPLE(KEEP("Mode", "1") PLAIN("mode", "2")), NULL), "install succeeds");
     CHECK(!keyAt(ID1 "\\Driver.NoClobber") && is(ID1 "\\Driver", "Mode", "2"), "marked then plain ends plain");
@@ -627,7 +741,7 @@ static void effectiveLines(void)
     }
     /* The other way round, with a leading backslash: the marker too. */
     fresh();
-    CHECK(!install(INF_TEXT(ONE, "R", "H", "[R]\r\nHKR,A\\B,Mode,,1\r\nHKR,\\a\\\\b\\\\,Mode,2,2\r\nHKR,\\,Root,2,r\r\n"
+    CHECK(!install(INF_TEXT(ONE, "R", "H", "[R]\r\nHKR,A\\B,Mode,4\r\nHKR,\\a\\\\b\\\\,Mode,2,2\r\nHKR,\\,Root,2,r\r\n"
                                           "[H]\r\nHKR,H\\\\K,Mode,2,3\r\n"), NULL), "install succeeds");
     CHECK(is(ID1 "\\Driver\\A\\B", "Mode", "2") && is(ID1 "\\Hardware\\H\\K", "Mode", "3") && is(ID1 "\\Driver", "Root", "r"),
           "one path for every spelling");
@@ -639,8 +753,11 @@ static void effectiveLines(void)
 
     /* AddReg=B,A with [A] above [B]: A's line is the last. */
     fresh();
+    CHECK(!install(INF_TEXT(ONE, "B,A", "", "[A]\r\n" PLAIN("Mode", "a") "[B]\r\n" PLAIN("Mode", "b")), NULL), "install succeeds");
+    CHECK(is(ID1 "\\Driver", "Mode", "a"), "directive order decides");
+    fresh();
     CHECK(!install(INF_TEXT(ONE, "B,A", "", "[A]\r\n" KEEP("Mode", "a") "[B]\r\n" PLAIN("Mode", "b")), NULL), "install succeeds");
-    CHECK(has(ID1 "\\Driver.NoClobber", "Mode") && is(ID1 "\\Driver", "Mode", "a"), "directive order decides");
+    CHECK(!keyAt(ID1 "\\Driver.NoClobber") && is(ID1 "\\Driver", "Mode", "b"), "plain then marked stays plain");
 
     /* Two INFs: across them, and two names of one ID. */
     fresh();
@@ -863,13 +980,13 @@ static void replaysDuring(void)
 {
     STEP paused, late;
 
-    /* Protected before and by the new INF, a plain line first. */
+    /* Protected before and by the new INF, a deletion first. */
     fresh();
     CHECK(!install(SIMPLE(KEEP("Mode", "1") PLAIN("Other", "1")), NULL), "install succeeds");
     put(NODE, "Mode", "user");
     overwritten = replays = 0;
     afterWrite = replayAlways;
-    CHECK(!install(SIMPLE(PLAIN("Mode", "2") KEEP("Mode", "3") PLAIN("Other", "2")), NULL), "install succeeds");
+    CHECK(!install(SIMPLE("HKR,,Mode,4\r\n" KEEP("Mode", "3") PLAIN("Other", "2")), NULL), "install succeeds");
     CHECK(!overwritten && replays > 4, "G2 value never overwritten");
 
     /* Protected for the first time. */
@@ -950,7 +1067,7 @@ static void seeding(void)
     CHECK(!install(SIMPLE(PLAIN("Mode", "0")), NULL), "install succeeds");
     seededOne = seededTwo = replays = 0;
     afterWrite = replaySeeds;
-    CHECK(!install(SIMPLE(PLAIN("Mode", "1") PLAIN("Mode", "2") KEEP("Mode", "3")), NULL), "install succeeds");
+    CHECK(!install(SIMPLE(PLAIN("Mode", "1") PLAIN("Mode", "2") PLAIN("Mode", "3")), NULL), "install succeeds");
     afterWrite = NULL;
     CHECK(!seededOne && !seededTwo && replays, "no intermediate value seeded");
     drop(NODE, "Mode");
@@ -1270,6 +1387,8 @@ int main(void)
     if (!summary) return 1;
     effectiveLines();
     phaseOrder();
+    longData();
+    lineFlags();
     namesOutside();
     failing();
     replaysDuring();

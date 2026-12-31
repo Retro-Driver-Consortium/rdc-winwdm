@@ -13,6 +13,7 @@
 #include "hcov2a.h"
 #include "h600pure.h"
 #include "../kernel/wkcc.h"
+#include "../kernel/wdmsvc.h"
 
 WK_STATIC_ASSERT(sizeof(WK_600_GROUP_AFFINITY) == 12);
 WK_STATIC_ASSERT(sizeof(WH_COV2_PROCESSOR_CHANGE) == 16);
@@ -123,9 +124,9 @@ VOID NTAPI WhCov2KeDeregisterProcessorChangeCallback(PVOID handle)
     if (handle) WhFree(handle);
 }
 
-/* Windows 7 keeps a busy period and a separate activity count in the
- * power manager's idle record. Legacy NT has no such record or idle
- * policy. As in kernel/wdm600.c, reset only a legacy counter if supplied. */
+/* The counter is that of the host's own PoRegisterDeviceForIdleDetection
+ * (record 0185), the only one on NT 3.1 to 4.0. The number of busy periods
+ * under way stands beside it. All three may be called at any IRQL. */
 VOID NTAPI WhCov2PoSetDeviceBusyEx(PULONG idle)
 {
     if (idle) WK_XCHG((volatile LONG *)idle, 0);
@@ -133,12 +134,16 @@ VOID NTAPI WhCov2PoSetDeviceBusyEx(PULONG idle)
 
 VOID NTAPI WhCov2PoStartDeviceBusy(PULONG idle)
 {
-    WhCov2PoSetDeviceBusyEx(idle);
+    if (idle) WhInterlockedAdd((volatile LONG *)idle + WK_IDLE_BUSY, 1);
 }
 
+/* The counter starts anew with the end of the last period: it is set first,
+ * while a period still holds the tick off. */
 VOID NTAPI WhCov2PoEndDeviceBusy(PULONG idle)
 {
-    (void)idle;
+    if (!idle) return;
+    WhCov2PoSetDeviceBusyEx(idle);
+    WhInterlockedAdd((volatile LONG *)idle + WK_IDLE_BUSY, -1);
 }
 
 /* No power IRP watchdog is active. Windows 7 leaves the output untouched

@@ -148,8 +148,7 @@ static int interfaceReservedValues(void)
 static int restrictedExports(void)
 {
     static const char *const nativeOnly[] = {
-        "KeEnterGuardedRegion", "KeLeaveGuardedRegion", "KeAreAllApcsDisabled",
-        "KeAcquireGuardedMutexUnsafe", "KeReleaseGuardedMutexUnsafe"
+        "KeEnterGuardedRegion", "KeLeaveGuardedRegion"
     };
     static const char *const guarded[] = {
         "KeInitializeGuardedMutex", "KeAcquireGuardedMutex", "KeReleaseGuardedMutex",
@@ -183,6 +182,10 @@ static int restrictedExports(void)
             Wh600MaySupplyExport(requirement, 1, WH600_APC_UNAVAILABLE) ||
             !Wh600MaySupplyExport(requirement, 0, WH600_APC_NT31)) return 0;
     }
+    /* A multiprocessor without the kernel's targeting is refused. */
+    if (Wh600TargetEx(1, 1) != WH600_TARGET_NATIVE || Wh600TargetEx(1, 4) != WH600_TARGET_NATIVE ||
+        Wh600TargetEx(0, 1) != WH600_TARGET_HOST || Wh600TargetEx(0, 2) != WH600_TARGET_NONE ||
+        Wh600TargetEx(0, 0) != WH600_TARGET_NONE) return 0;
     return Wh600ExportRequirement("IoTryQueueWorkItem") == WH600_UNRESTRICTED &&
         Wh600ExportRequirement("KeQueryNodeActiveAffinity") == WH600_NODE_AFFINITY;
 }

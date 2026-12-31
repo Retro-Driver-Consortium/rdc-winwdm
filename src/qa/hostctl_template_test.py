@@ -21,12 +21,12 @@ ALTERATIONS = (
     # (what is wrong, the file, the text there, the faulty text, the check that must fail)
     ("the no-clobber bit not read", MARKS, "return (flags & INF_FLAG_NOCLOBBER) && !(flags & INF_FLAG_DELVAL);",
      "(void)flags; return 0;", "no-clobber marker written"),
-    ("sections in the file's order", MARKS, "    l->at = -1;\n",
-     "    l->at = -1;\n    if (l->count == 2 && infSection(doc, l->names[0]) > infSection(doc, l->names[1])) {\n"
+    ("sections in the file's order", MARKS, "        l->at = 0;\n",
+     "        l->at = 0;\n    if (l->count == 2 && infSection(doc, l->names[0]) > infSection(doc, l->names[1])) {\n"
      "        char swap[INF_NAME];\n        strcpy(swap, l->names[0]); strcpy(l->names[0], l->names[1]); strcpy(l->names[1], swap);\n    }\n",
      "directive order decides"),
     ("a question mark accepted", MARKS, " || *name == '?') return 0;", ") return 0;", "question mark imported plain"),
-    ("every line written", INF, "        if (part < INF_PARTS && !infEffective(x, part, &l)) continue;\n", "",
+    ("every line written", INF, "        if (part < INF_PARTS ? !infEffective(x, part, &l, &last) :\n            !infScanLines(x->doc, section, f[1], f[2], &last) || last.number != l.number) continue;\n", "        (void)infEffective;\n        last.first = last.number = l.number;\n        last.flags = flags;\n",
      "no intermediate value seeded"),
     ("the enumerated name trusted", MARKS, "    if (!infPlainAscii(name)) return INF_OUTSIDE;\n",
      "    if (!infPlainAscii(name)) return INF_OUTSIDE;\n    if (key) return INF_IN_SET;\n", "look-alike marker left",
@@ -38,15 +38,29 @@ ALTERATIONS = (
      "int x = infFold((unsigned char)*a), y = infFold((unsigned char)*b);", "mapped IDs share lines"),
     ("a required marker removed after a failure", MARKS, "if (last.visit < 0 || !infMarks(last.flags)) {",
      "if (s->told || last.visit < 0 || !infMarks(last.flags)) {", "partial sweep keeps required"),
-    ("the first line taken", MARKS,
-     "        for (i = t->count - 1; i >= 0; --i) {\n", "        for (i = 0; i < t->count; ++i) {\n", "plain then marked ends marked"),
-    ("a marker removed with the values", INF, "        if (part < INF_PARTS && !infEffective(x, part, &l)) continue;\n",
+    ("the first line taken", MARKS, "    last->number = number;\n    last->flags = flags;\n",
+     "    if (last->number >= 0) return;\n    last->number = number;\n    last->flags = flags;\n", "marked then plain ends plain"),
+    ("a no-clobber line over an earlier one", MARKS, "(value ? INF_FLAG_NOCLOBBER : INF_FLAG_OVERWRITEONLY)",
+     "(value ? 0 : INF_FLAG_OVERWRITEONLY)", "plain then marked stays plain"),
+    ("a value only to be overwritten made", MARKS, "(value ? INF_FLAG_NOCLOBBER : INF_FLAG_OVERWRITEONLY)",
+     "(value ? INF_FLAG_NOCLOBBER : 0)", "overwriting makes no value"),
+    ("a line for the key alone taken for a value", MARKS, "    if (flags & INF_FLAG_KEYONLY) return;\n", "", "a line for the key alone gives no value"),
+    ("no key made for a line of the key alone", INF, "            if (f[1][0] && (sub", "            if (0 && (sub", "a line for the key alone makes the key"),
+    ("a list not joined", MARKS, "    return infIsList(flags) && (flags & INF_FLAG_APPEND)", "    return 0 && infIsList(flags) && (flags & INF_FLAG_APPEND)",
+     "an appended list is joined"),
+    ("a string joined twice", INF, "            if (k < m && each.number > last->first) continue;", "            if (0 && k < m) continue;", "an appended list is joined"),
+    ("a line that did not decide joined", MARKS, "!(flags & (INF_FLAG_NOCLOBBER | INF_FLAG_KEYONLY | INF_FLAG_DELVAL))", "!(flags & (INF_FLAG_KEYONLY | INF_FLAG_DELVAL))",
+     "a no-clobber list adds nothing"),
+    ("a marked list's mark lost", MARKS, "flags |= last->flags & INF_FLAG_NOCLOBBER;", "(void)0;", "a marked list stays marked"),
+    ("data cut without a word", INF, "        if (cut && ", "        if (0 && cut && ", "cut data is told of"),
+    ("lists left out without a word", INF, "    if (l.over && ", "    if (0 && l.over && ", "lists left out are told of"),
+    ("a marker removed with the values", INF, "        if (part < INF_PARTS ? !infEffective(x, part, &l, &last) :\n            !infScanLines(x->doc, section, f[1], f[2], &last) || last.number != l.number) continue;\n",
      "        if (part < INF_PARTS && ops->markers && !infMarks(flags) && !f[1][0]) {\n"
      "            void *id = ops->markers->open(ops->context, NULL, x->held->idPath);\n"
      "            void *marks = id ? ops->markers->open(ops->context, id, infPartMarkers[part]) : NULL;\n"
      "            if (marks) { ops->remove(ops->context, marks, f[2]); ops->close(ops->context, marks); }\n"
      "            if (id) ops->close(ops->context, id);\n        }\n"
-     "        if (part < INF_PARTS && !infEffective(x, part, &l)) continue;\n", "G2 value never overwritten"),
+     "        if (part < INF_PARTS ? !infEffective(x, part, &l, &last) :\n            !infScanLines(x->doc, section, f[1], f[2], &last) || last.number != l.number) continue;\n", "G2 value never overwritten"),
     ("the values written after a failed marker", INF, "run the install again\", failed);\n        infTell(ops);\n        goto done;\n"
      "    }\n\n    for (i = 0, x.visit = 0; i < held->count; ++i) {",
      "run the install again\", failed);\n        infTell(ops);\n"
@@ -99,6 +113,16 @@ ALTERATIONS = (
      "install tells of no connection"),
     ("/nowinmm leaves the connection", INSTALL, "    winmmUnused();\n    return 0;", "    return 0;",
      "/nowinmm connects nothing and takes back"),
+    ("only the first AddReg line read", MARKS, "        l->at = 0;\n        return 1;\n", "        l->at = 0;\n        l->next = doc->count;\n        return 1;\n",
+     "every AddReg line is read"),
+    ("binary data cut at the expanded fields", INF, "                if (b < 4) continue;\n                if (m", "                if (b < 4 || b >= c) continue;\n                if (m", "binary data whole"),
+    ("a list of strings cut", INF, "            int n = (int)strlen(item) + 1;\n            if (b < 4 || n == 1) continue;", "            int n = (int)strlen(item) + 1;\n            if (b < 4 || b > 5) continue;\n", "a list of strings whole"),
+    ("a string taken for one list", MARKS, "end = strchr(name, ',');", "end = NULL;", "a string that names two lists"),
+    ("a long string of lists cut", MARKS, "infFieldNext(doc, &eq, names, sizeof(names))", "infFieldNext(doc, &eq, names, INF_NAME)", "a long string that names lists"),
+    ("a shorter string after the cut", INF, "while (!*cut && infLinesNext(&each) &&", "while (infLinesNext(&each) &&", "nothing is added to a list that was cut"),
+    ("no room kept for a list's end", INF, "if (m + n >= INF_DATA_SIZE) { *cut = 1; break; }", "if (m + n >= INF_DATA_SIZE) n = INF_DATA_SIZE - 1 - m;", "a list ends with a whole string"),
+    ("a continued line not joined", INF, "more = e > piece && e[-1] == '\\\\' && !quoted && *q;", "more = 0;", "binary data whole"),
+    ("a quoted backslash joined", INF, "e[-1] == '\\\\' && !quoted && *q;", "(e[-1] == '\\\\' || (e[-1] == '\"' && e[-2] == '\\\\')) && *q;", "a backslash within quotes joins nothing"),
     ("the rule promises a first write", RULE, "return present ? HC_SETTING_KEPT : HC_SETTING_NOT_KNOWN;",
      "(void)present;\n    return HC_SETTING_KEPT;", "absent value is not known"),
 )

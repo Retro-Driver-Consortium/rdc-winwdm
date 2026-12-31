@@ -15,5 +15,6 @@ WH_NODE *WhNodeFromDevice(PDEVICE_OBJECT device);
 VOID WhNodeRelease(WH_NODE *node);
 PVOID WhAlloc(POOL_TYPE pool, SIZE_T bytes);
 VOID WhFree(PVOID block);
+LONG WhInterlockedAdd(volatile LONG *value, LONG add);
 
 #endif

@@ -10,6 +10,7 @@
 #include "hcov2c.h"
 #include "hcov2d.h"
 #include "h600use.h"
+#include "h600more.h"
 #include "../include/wdm_csq.h"
 #include "../kernel/wdmnotify.h"
 #include "../kernel/wdmscanf.h"
@@ -104,8 +105,9 @@ VOID Wk600InitLookaside(PVOID storage, ULONG type, PVOID allocate, PVOID release
 VOID Wk600EmptyLookaside(PVOID storage)
 {
     PGENERAL_LOOKASIDE list = storage;
-    WH_SLIST_FLUSH flush = (WH_SLIST_FLUSH)kernel("ExInterlockedFlushSList");
-    PSLIST_ENTRY entry = flush ? flush(&list->ListHead) : NULL;
+    /* Found when the driver was bound: this can run at DISPATCH_LEVEL. */
+    WH_SLIST_FLUSH flush = (WH_SLIST_FLUSH)Wh600FlushList();
+    PSLIST_ENTRY entry = flush(&list->ListHead);
     WH_LOOKASIDE_FREE release = (WH_LOOKASIDE_FREE)list->Free;
     while (entry) {
         PSLIST_ENTRY next = entry->Next;
@@ -114,10 +116,9 @@ VOID Wk600EmptyLookaside(PVOID storage)
     }
 }
 
+#define WK_600_OWN_REQUESTS
 #define WK600_CAN_RAISE() TRUE
-#define WK600_LOOKASIDE_AVAILABLE() (kernel("ExInterlockedFlushSList") != NULL)
 #include "../kernel/wdm600compat.h"
-#undef WK600_LOOKASIDE_AVAILABLE
 #undef WK600_CAN_RAISE
 
 /* ---------------------------------------------------------- processors */
@@ -125,7 +126,10 @@ VOID Wk600EmptyLookaside(PVOID storage)
 typedef ULONG (NTAPI *CURRENT_PROCESSOR)(VOID);
 typedef VOID (NTAPI *SETTARGET)(PRKDPC, CCHAR);
 
-static KAFFINITY activeMask = 1;
+static KAFFINITY activeMask = 1, knownActive;
+static ULONG processorCount;
+KAFFINITY WhInterruptMask(PKINTERRUPT object);          /* hio120.c */
+extern POBJECT_TYPE WhKeyType;                          /* hobjtype.c */
 static CURRENT_PROCESSOR currentProcessor;
 static SETTARGET targetDpc;
 typedef struct { KDPC Dpc; KEVENT Done; } FLUSH;
@@ -188,6 +192,7 @@ void WhWdm600Init(void)
     InitializeListHead(&bugChecks);
     InitializeListHead(&powerSettings);
     Wh600LinesInit();
+    Wh600MoreInit();
     InitializeListHead(&activities);
     KeQuerySystemTime(&now);
     activitySeed.Data2 = (USHORT)now.HighPart;
@@ -199,7 +204,9 @@ void WhWdm600Init(void)
     guardedOps.Release = (WH600_FAST_MUTEX_ACTION)kernel("ExReleaseFastMutex");
     guardedOps.Try = (WH600_FAST_MUTEX_TRY)kernel("ExTryToAcquireFastMutex");
     activeMask = knownMask ? knownMask : 1;
-    WhCov2Init(knownMask, WhProcessorCount(NULL));
+    knownActive = knownMask;
+    processorCount = WhProcessorCount(NULL);
+    WhCov2Init(knownMask, processorCount);
     currentProcessor = (CURRENT_PROCESSOR)kernel("KeGetCurrentProcessorNumber");
     targetDpc = (SETTARGET)WhSystemRoutine("KeSetTargetProcessorDpc");
     flushMask = Wh600FlushMask(knownMask, targetDpc != NULL);
@@ -224,8 +231,16 @@ BOOLEAN WhWdm600MaySupplyExport(int requirement, const char *name)
         dereferenceHosted = (WH600_DEREFERENCE)kernel("ObDereferenceObject");
         return (BOOLEAN)(dereferenceHosted != NULL);
     }
+    if (requirement == WH600_KEY_TYPE) return (BOOLEAN)(WhKeyType != NULL);
+    if (requirement == WH600_FORWARD) return Wh600ForwardReady(name, kernel);
+    /* NT 4.0's own pair keeps the control words and loses the register stack
+     * (record 0183, section 3.1). The host's pair on the earlier three keeps
+     * the whole x87 state; where it is not in use the names give a refusal. */
+    if (requirement == WH600_FLOAT_STATE)
+        return (BOOLEAN)(WhNtVersion < 0x0400 && WhNpxAvailable() && Wh600ForwardReady(name, kernel));
     if (requirement == WH600_LEGACY_NT) return WhNtVersion >= 0x0310 && WhNtVersion < 0x0500;
     if (requirement == WH600_RESOURCE_REGION) return WhCov2cRegionReady();
+    if (requirement == WH600_RESOURCE_WAIT) return WhCov2cWaitReady();
     if (requirement == WH600_RESOURCE_OWNER) return WhCov2cOwnerReady();
     if (requirement == WH600_IO_SPACE) return WhCov2cIoSpaceReady();
     if (requirement == WH600_NODE_AFFINITY) return WhCov2HasActiveMask();
@@ -318,13 +333,16 @@ static ULONG NTAPI keGetProcessorIndexFromNumber(WH_PROCESSOR_NUMBER *number)
     return Wh600ValidProcessor(number->Group, number->Number, activeMask) ? number->Number : (ULONG)-1;
 }
 
-/* Older kernels queue the DPC normally when targeting is unavailable. */
+/* Where the mask could not be read the number of processors decides. */
 static NTSTATUS NTAPI keSetTargetProcessorDpcEx(PKDPC dpc, WH_PROCESSOR_NUMBER *number)
 {
-    if (!Wh600ValidProcessor(number->Group, number->Number, activeMask)) return STATUS_INVALID_PARAMETER;
-    if (targetDpc) targetDpc(dpc, (CCHAR)number->Number);
-    else if (activeMask & (activeMask - 1)) return STATUS_NOT_IMPLEMENTED;
-    return STATUS_SUCCESS;
+    if (knownActive ? !Wh600ValidProcessor(number->Group, number->Number, knownActive) :
+        number->Group || number->Number >= processorCount) return STATUS_INVALID_PARAMETER;
+    switch (Wh600TargetEx(targetDpc != NULL, (int)processorCount)) {
+    case WH600_TARGET_NATIVE: targetDpc(dpc, (CCHAR)number->Number); return STATUS_SUCCESS;
+    case WH600_TARGET_HOST: return STATUS_SUCCESS;
+    default: return STATUS_NOT_IMPLEMENTED;
+    }
 }
 
 static VOID NTAPI flushDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
@@ -1019,6 +1037,30 @@ static NTSTATUS NTAPI etwWriteTransfer(ULONGLONG handle, const WH_ETW_EVENT *eve
     return etwWrite(handle, event, activity, count, data);
 }
 
+/* The filter leaves sessions out, and the one flag there is, which keeps the
+ * write from faulting on its data, matters to a session that reads them. */
+static NTSTATUS NTAPI etwWriteEx(ULONGLONG handle, const WH_ETW_EVENT *event, ULONGLONG filter, ULONG flags,
+    const GUID *activity, const GUID *related, ULONG count, const WH_ETW_DATA *data)
+{
+    (void)filter; (void)flags; (void)related;
+    return etwWrite(handle, event, activity, count, data);
+}
+
+/* An event of that level and keyword with the text as its one item. */
+static NTSTATUS NTAPI etwWriteString(ULONGLONG handle, UCHAR level, ULONGLONG keyword, const GUID *activity,
+    PCWSTR string)
+{
+    WH_ETW_EVENT event;
+    WH_ETW_DATA data;
+    WhZero(&event, sizeof(event));
+    event.Level = level;
+    event.Keyword = keyword;
+    data.Pointer = (ULONG_PTR)string;
+    data.Size = etwLog ? Wh600TextBytes(string) : 0;    /* only the log uses it */
+    data.Reserved = 0;
+    return etwWrite(handle, &event, activity, 1, string ? &data : NULL);
+}
+
 typedef struct {
     LIST_ENTRY Entry;
     PKTHREAD Thread;
@@ -1442,14 +1484,22 @@ static VOID NTAPI obDereferenceObjectDeferDelete(PVOID object)
     Wh600DeferDelete(dereferenceHosted, object);
 }
 
-/* Only the legacy line interrupt state is available. The WDK 8
- * activity call takes one parameter-block pointer. */
+static VOID NTAPI obDereferenceObjectDeferDeleteWithTag(PVOID object, ULONG tag)
+{
+    (void)tag;
+    obDereferenceObjectDeferDelete(object);
+}
+
 static USHORT NTAPI keQueryHighestNodeNumber(VOID) { return 0; }
 
 static NTSTATUS NTAPI ioGetAffinityInterrupt(PKINTERRUPT interrupt, WH_GROUP_AFFINITY *affinity)
 {
+    KAFFINITY mask;
+    NTSTATUS status;
     if (!interrupt || !affinity) return STATUS_INVALID_PARAMETER;
-    affinity->Mask = activeMask;
+    status = Wh600InterruptAffinity(WhInterruptMask(interrupt), knownActive, &mask);
+    if (!NT_SUCCESS(status)) return status;
+    affinity->Mask = mask;
     affinity->Group = affinity->Reserved[0] = affinity->Reserved[1] = affinity->Reserved[2] = 0;
     return STATUS_SUCCESS;
 }
@@ -1462,30 +1512,7 @@ static VOID NTAPI keInitializeThreadedDpc(PKDPC dpc, PKDEFERRED_ROUTINE routine,
     KeInitializeDpc(dpc, routine, context);
 }
 
-static BOOLEAN NTAPI keSetCoalescableTimer(PKTIMER timer, LARGE_INTEGER due, ULONG period,
-                                          ULONG tolerance, PKDPC dpc)
-{
-    typedef BOOLEAN (NTAPI *SET_TIMER)(PKTIMER, LARGE_INTEGER, LONG, PKDPC);
-    SET_TIMER setTimer = (SET_TIMER)kernel("KeSetTimerEx");
-    (void)tolerance;
-    return setTimer && period <= 0x7fffffffUL ? setTimer(timer, due, (LONG)period, dpc) : FALSE;
-}
-
-static LONG NTAPI rtlCompareUnicodeStrings(const WCHAR *a, SIZE_T na, const WCHAR *b, SIZE_T nb,
-                                           BOOLEAN ignoreCase)
-{
-    SIZE_T i, common = na < nb ? na : nb;
-    for (i = 0; i < common; ++i) {
-        WCHAR x = a[i], y = b[i];
-        if (ignoreCase && x != y) {
-            x = RtlUpcaseUnicodeChar(x);
-            y = RtlUpcaseUnicodeChar(y);
-        }
-        if (x != y) return (LONG)x - (LONG)y;
-    }
-    return (LONG)(na - nb);
-}
-
+/* The WDK 8 activity call takes one parameter-block pointer. */
 static VOID NTAPI ioReportInterruptActive(PVOID parameters) { (void)parameters; }
 static VOID NTAPI ioReportInterruptInactive(PVOID parameters) { (void)parameters; }
 
@@ -1514,7 +1541,7 @@ static PVOID NTAPI allocateRundownPool(POOL_TYPE type, SIZE_T bytes, ULONG tag)
 
 static PVOID NTAPI exAllocateCacheAwareRundownProtection(POOL_TYPE type, ULONG tag)
 {
-    return wk600AllocateRundown(allocateRundownPool, type, tag);
+    return Wh600RundownAllocate(allocateRundownPool, type, tag);
 }
 
 static VOID NTAPI exFreeCacheAwareRundownProtection(PVOID rundown)
@@ -1554,12 +1581,41 @@ static KIRQL pcwLock(VOID)
     KeAcquireSpinLock(&compatLock, &irql);
     return irql;
 }
+/* Wide text goes through the system's code page. */
+unsigned WkFormatAnsiChar(unsigned short c, unsigned char bytes[2]);   /* hlog.c */
+#define WK_CRT_ANSI_CHAR WkFormatAnsiChar
 #define WK_PCW_ALLOC(bytes) WhAlloc(NonPagedPool, (bytes))
 #define WK_PCW_FREE(block) WhFree(block)
 #define WK_PCW_LOCK_T KIRQL
 #define WK_PCW_LOCK() pcwLock()
 #define WK_PCW_UNLOCK(token) KeReleaseSpinLock(&compatLock, (token))
 #include "../kernel/wdm7rt.h"
+
+/* The page's status for more counters than there can be, before wdmpcw.h
+ * reads the array. */
+static NTSTATUS NTAPI pcwRegister(PVOID *registration, PVOID info)
+{
+    if (info && Wh600PcwTooMany(((const WK_PCW_INFO *)info)->CounterCount, sizeof(WK_PCW_COUNTER)))
+        return STATUS_INTEGER_OVERFLOW;
+    return w7PcwRegister(registration, info);
+}
+
+static NTSTATUS NTAPI pcwCreateInstance(PVOID *instance, PVOID registration, PVOID name, ULONG count, PVOID data)
+{
+    WK_PCW_REGISTRATION **link;
+    WK_PCW_LOCK_T token;
+    BOOLEAN more;
+    if (Wh600PcwTooMany(count, sizeof(WK_PCW_DATA))) return STATUS_INTEGER_OVERFLOW;
+    /* Windows 7 refuses more blocks than the counters use, too. */
+    if (instance && name) {
+        token = WK_PCW_LOCK();
+        link = wkPcwFind(registration);
+        more = (BOOLEAN)(link && count > (*link)->Blocks);
+        WK_PCW_UNLOCK(token);
+        if (more) return STATUS_INVALID_PARAMETER_4;
+    }
+    return w7PcwCreateInstance(instance, registration, name, count, data);
+}
 
 NTSTATUS NTAPI WhRtlGetVersion600(WK_XP_VERSION *version);
 PVOID WhXpVersionFallback(void);
@@ -1588,6 +1644,7 @@ const WH_EXPORT WhWdm600Exports[] = {
     E("PoSetSystemWake", poSetSystemWake),
     E("EtwRegister", etwRegister), E("EtwUnregister", etwUnregister), E("EtwEventEnabled", etwEventEnabled),
     E("EtwProviderEnabled", etwProviderEnabled), E("EtwWrite", etwWrite), E("EtwWriteTransfer", etwWriteTransfer),
+    E("EtwWriteEx", etwWriteEx), E("EtwWriteString", etwWriteString),
     E("EtwActivityIdControl", etwActivityIdControl),
     E("KeQueryUnbiasedInterruptTime", keQueryUnbiasedInterruptTime),
     E("KeExpandKernelStackAndCallout", keExpandKernelStackAndCallout),
@@ -1602,12 +1659,45 @@ const WH_EXPORT WhWdm600Exports[] = {
     E("KeGetProcessorNumberFromIndex", keGetProcessorNumberFromIndex),
     E("KeGetProcessorIndexFromNumber", keGetProcessorIndexFromNumber),
     E("KeSetTargetProcessorDpcEx", keSetTargetProcessorDpcEx),
+    E("KeSaveExtendedProcessorState", Wh600SaveExtendedState),
+    E("KeRestoreExtendedProcessorState", Wh600RestoreExtendedState),
+    E("IoRegisterContainerNotification", Wh600RegisterContainer),
+    E("IoUnregisterContainerNotification", Wh600UnregisterContainer),
+    E("IoGetContainerInformation", Wh600ContainerInformation),
+    E("CmKeyObjectType", &WhKeyType),
     E("IoReportInterruptActive", ioReportInterruptActive), E("IoReportInterruptInactive", ioReportInterruptInactive),
     E("IoUnregisterPlugPlayNotificationEx", ioUnregisterPlugPlayNotificationEx),
     E("RtlQueryRegistryValuesEx", rtlQueryRegistryValuesEx), E("RtlRandomEx", rtlRandomEx),
     E("ObDereferenceObjectDeferDelete", obDereferenceObjectDeferDelete),
+    E("ObDereferenceObjectDeferDeleteWithTag", obDereferenceObjectDeferDeleteWithTag),
+    E("ObReferenceObjectByHandleWithTag", Wh600ReferenceByHandleTag),
+    E("ObReferenceObjectByPointerWithTag", Wh600ReferenceByPointerTag),
+    E("ObfReferenceObjectWithTag", Wh600ReferenceTag),
+    E("ObfDereferenceObjectWithTag", Wh600DereferenceTag),
+    E("KeAreAllApcsDisabled", Wh600AllApcsDisabled),
+    E("KeAcquireGuardedMutexUnsafe", Wh600AcquireMutexUnsafe),
+    E("KeReleaseGuardedMutexUnsafe", Wh600ReleaseMutexUnsafe),
+    E("KeAcquireSpinLockForDpc", Wh600AcquireLockForDpc),
+    E("KeReleaseSpinLockForDpc", Wh600ReleaseLockForDpc),
+    E("KeAcquireInStackQueuedSpinLockForDpc", Wh600AcquireQueuedLockForDpc),
+    E("KeReleaseInStackQueuedSpinLockForDpc", Wh600ReleaseQueuedLockForDpc),
     E("ExAllocateCacheAwareRundownProtection", exAllocateCacheAwareRundownProtection),
     E("ExFreeCacheAwareRundownProtection", exFreeCacheAwareRundownProtection),
+    E("ExInitializeRundownProtection", Wh600RundownInitialize),
+    E("ExReInitializeRundownProtection", Wh600RundownInitialize),
+    E("ExAcquireRundownProtection", Wh600RundownAcquire),
+    E("ExAcquireRundownProtectionEx", Wh600RundownAcquireEx),
+    E("ExReleaseRundownProtection", Wh600RundownRelease),
+    E("ExReleaseRundownProtectionEx", Wh600RundownReleaseEx),
+    E("ExRundownCompleted", Wh600RundownCompleted),
+    E("ExWaitForRundownProtectionRelease", Wh600RundownWait),
+    E("ExReInitializeRundownProtectionCacheAware", Wh600RundownInitialize),
+    E("ExAcquireRundownProtectionCacheAware", Wh600RundownAcquire),
+    E("ExAcquireRundownProtectionCacheAwareEx", Wh600RundownAcquireEx),
+    E("ExReleaseRundownProtectionCacheAware", Wh600RundownRelease),
+    E("ExReleaseRundownProtectionCacheAwareEx", Wh600RundownReleaseEx),
+    E("ExRundownCompletedCacheAware", Wh600RundownCompleted),
+    E("ExWaitForRundownProtectionReleaseCacheAware", Wh600RundownWait),
     E("MmAllocatePagesForMdlEx", WhAllocatePagesForMdlEx),
     E("MmBadPointer", &badPointer),
     E("ExInitializeLookasideListEx", exInitializeLookasideListEx),
@@ -1616,15 +1706,15 @@ const WH_EXPORT WhWdm600Exports[] = {
     E("IoGetAffinityInterrupt", ioGetAffinityInterrupt),
     E("KeQueryHighestNodeNumber", keQueryHighestNodeNumber),
     E("KeInitializeThreadedDpc", keInitializeThreadedDpc),
-    E("KeSetCoalescableTimer", keSetCoalescableTimer),
-    E("PoCreatePowerRequest", poCreatePowerRequest),
-    E("PoSetPowerRequest", poSetPowerRequest),
-    E("PoClearPowerRequest", poClearPowerRequest),
-    E("PoDeletePowerRequest", poDeletePowerRequest),
-    E("RtlCompareUnicodeStrings", rtlCompareUnicodeStrings),
+    E("KeSetCoalescableTimer", Wh600CoalescableTimer),
+    E("PoCreatePowerRequest", Wh600CreatePowerRequest),
+    E("PoSetPowerRequest", Wh600SetPowerRequest),
+    E("PoClearPowerRequest", Wh600ClearPowerRequest),
+    E("PoDeletePowerRequest", Wh600DeletePowerRequest),
+    E("RtlCompareUnicodeStrings", Wh600CompareStrings),
     E("sscanf_s", sscanfS),
-    E("PcwCloseInstance", w7PcwCloseInstance), E("PcwCreateInstance", w7PcwCreateInstance),
-    E("PcwRegister", w7PcwRegister), E("PcwUnregister", w7PcwUnregister),
+    E("PcwCloseInstance", w7PcwCloseInstance), E("PcwCreateInstance", pcwCreateInstance),
+    E("PcwAddInstance", Wh600PcwAddInstance), E("PcwRegister", pcwRegister), E("PcwUnregister", w7PcwUnregister),
     E("memcpy_s", w7MemcpyS), E("sprintf_s", w7SprintfS), E("strcat_s", w7StrcatS),
     E("strcpy_s", w7StrcpyS), E("strncpy_s", w7StrncpyS), E("strnlen", w7Strnlen),
     E("IoGetDeviceNumaNode", WhCov2IoGetDeviceNumaNode),
@@ -1652,6 +1742,7 @@ const WH_EXPORT WhWdm600Exports[] = {
     E("FirstEntrySList", WhCov2FirstEntrySList),
     E("ExEnterCriticalRegionAndAcquireResourceExclusive", WhCov2ExEnterCriticalRegionAndAcquireResourceExclusive),
     E("ExEnterCriticalRegionAndAcquireResourceShared", WhCov2ExEnterCriticalRegionAndAcquireResourceShared),
+    E("ExEnterCriticalRegionAndAcquireSharedWaitForExclusive", WhCov2ExEnterCriticalRegionAndAcquireSharedWaitForExclusive),
     E("ExSetResourceOwnerPointerEx", WhCov2ExSetResourceOwnerPointerEx),
     E("ExInitializeRundownProtectionCacheAware", WhCov2ExInitializeRundownProtectionCacheAware),
     E("ExSizeOfRundownProtectionCacheAware", WhCov2ExSizeOfRundownProtectionCacheAware),
@@ -1769,8 +1860,7 @@ ULONG WhWdm600SelfTest(void)
     CHECK(isDdi && isDdi(WhLevelNtDdi(WhSystemLevel)) &&
         isDdi(0x06010000) == (WhSystemLevel == WH_LEVEL_600) && !isDdi(0x06010100), "NTDDI service pack");
     CHECK(kernel("KeEnterGuardedRegion") == WhSystemRoutine("KeEnterGuardedRegion") &&
-        kernel("KeLeaveGuardedRegion") == WhSystemRoutine("KeLeaveGuardedRegion") &&
-        kernel("KeAreAllApcsDisabled") == WhSystemRoutine("KeAreAllApcsDisabled"),
+        kernel("KeLeaveGuardedRegion") == WhSystemRoutine("KeLeaveGuardedRegion"),
         "guarded regions require native APC exclusion");
 
     count = keQueryActiveProcessorCount(&mask);
@@ -1785,7 +1875,7 @@ ULONG WhWdm600SelfTest(void)
         keGetProcessorIndexFromNumber(&number) == cpu, "processor number round trip");
     KeInitializeDpc(&dpc, flushDpc, NULL);          /* Only set the target, without queuing. */
     CHECK(keSetTargetProcessorDpcEx(&dpc, &number) ==
-        (targetDpc || count == 1 ? STATUS_SUCCESS : STATUS_NOT_IMPLEMENTED), "DPC target processor");
+        (targetDpc || processorCount == 1 ? STATUS_SUCCESS : STATUS_NOT_IMPLEMENTED), "DPC target processor");
     number.Group = 1;
     CHECK(keGetProcessorIndexFromNumber(&number) == (ULONG)-1 &&
         keSetTargetProcessorDpcEx(&dpc, &number) == STATUS_INVALID_PARAMETER, "invalid processor group");

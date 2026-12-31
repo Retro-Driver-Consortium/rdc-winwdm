@@ -51,6 +51,14 @@ static BOOLEAN NTAPI shared(PERESOURCE resource, BOOLEAN wait)
     return canAcquire;
 }
 
+static BOOLEAN hasWaiting = TRUE;
+static BOOLEAN NTAPI waiting(PERESOURCE resource, BOOLEAN wait)
+{
+    assert(regionDepth && wait);
+    resource->ActiveCount += 0x100;
+    return TRUE;
+}
+
 static VOID FASTCALL release(PERESOURCE resource)
 {
     assert(regionDepth == 2 && resource->ActiveCount != 0);
@@ -96,8 +104,19 @@ static VOID NTAPI nativeUnmap(PVOID address, SIZE_T bytes)
 
 BOOLEAN WhNt3RegionIsApproximate(void) { return approximateRegion; }
 
+static BOOLEAN hasDelay = TRUE;
+static ULONG delays;
+/* Memory comes back while the caller waits for it. */
+static NTSTATUS NTAPI pauseThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER time)
+{
+    assert(mode == KernelMode && !alertable && time->QuadPart < 0 && regionDepth);
+    if (++delays == 2) canAcquire = TRUE;
+    return STATUS_SUCCESS;
+}
+
 PVOID WhSystemRoutine(const char *name)
 {
+    if (!strcmp(name, "KeDelayExecutionThread")) return hasDelay ? (PVOID)pauseThread : NULL;
     if (!strcmp(name, "PsGetCurrentThreadWin32Thread")) return hasWin32 ? (PVOID)win32 : NULL;
     if (!strcmp(name, "MmMapIoSpace")) return hasMap ? (PVOID)nativeMap : NULL;
     if (!strcmp(name, "MmUnmapIoSpace")) return (PVOID)nativeUnmap;
@@ -112,6 +131,7 @@ PVOID WhResolveImport(const char *module, const char *name)
     if (!strcmp(name, "KeLeaveCriticalRegion")) return (PVOID)leave;
     if (!strcmp(name, "ExAcquireResourceExclusiveLite")) return (PVOID)exclusive;
     if (!strcmp(name, "ExAcquireResourceSharedLite")) return (PVOID)shared;
+    if (!strcmp(name, "ExAcquireSharedWaitForExclusive")) return hasWaiting ? (PVOID)waiting : NULL;
     if (!strcmp(name, "ExReleaseResourceLite")) return canRelease ? (PVOID)release : NULL;
     if (!strcmp(name, "ExSetResourceOwnerPointer")) return hasOwner ? (PVOID)transfer : NULL;
     if (!strcmp(name, "MmAllocateContiguousMemorySpecifyCache")) return (PVOID)contiguous;
@@ -175,12 +195,42 @@ static void testAcquireShared(void)
     assert(WhCov2ExEnterCriticalRegionAndAcquireResourceShared(&resource) == &win32Context);
     assert(resource.ActiveCount == 1 && regionDepth == 2);
     leave();
+    /* An acquire that finds no memory is made again until it has the resource. */
     canAcquire = FALSE;
-    assert(WhCov2ExEnterCriticalRegionAndAcquireResourceShared(&resource) == NULL);
-    assert(resource.ActiveCount == 1 && regionDepth == 1);
+    delays = 0;
+    assert(WhCov2ExEnterCriticalRegionAndAcquireResourceShared(&resource) == &win32Context);
+    assert(delays == 2 && resource.ActiveCount == 2 && regionDepth == 2);
     leave();
-    canAcquire = TRUE;
+    leave();
+    hasDelay = FALSE;
+    WhCov2cInit();
+    assert(!WhCov2cRegionReady());
+    hasDelay = TRUE;
     hasWin32 = FALSE;
+    WhCov2cInit();
+}
+
+static void testAcquireWaiting(void)
+{
+    ERESOURCE resource = {0};
+    hasWin32 = FALSE;
+    WhCov2cInit();
+    assert(WhCov2cWaitReady());
+    enter();
+    assert(!WhCov2ExEnterCriticalRegionAndAcquireSharedWaitForExclusive(&resource));
+    assert(resource.ActiveCount == 0x100 && regionDepth == 2);
+    WhCov2ExReleaseResourceAndLeaveCriticalRegion(&resource);
+    assert(!resource.ActiveCount && regionDepth == 1);
+    leave();
+    hasWaiting = FALSE;
+    WhCov2cInit();
+    assert(!WhCov2cWaitReady() && WhCov2cRegionReady());
+    hasWaiting = TRUE;
+    approximateRegion = TRUE;
+    WhCov2cInit();
+    assert(!WhCov2cWaitReady());
+    approximateRegion = FALSE;
+    WhCov2cInit();
 }
 
 static void testReleaseAndLeave(void)
@@ -338,6 +388,8 @@ static void testConditionalBinding(void)
     assert(!WhCov2cMappingRoutine("MmMapIoSpace"));
     assert(Wh600ExportRequirement("ExEnterCriticalRegionAndAcquireResourceExclusive") == WH600_RESOURCE_REGION);
     assert(Wh600ExportRequirement("ExEnterCriticalRegionAndAcquireResourceShared") == WH600_RESOURCE_REGION);
+    assert(Wh600ExportRequirement("ExEnterCriticalRegionAndAcquireSharedWaitForExclusive") == WH600_RESOURCE_WAIT);
+    assert(Wh600PrefersNative(WH600_RESOURCE_WAIT) && !Wh600MaySupplyExport(WH600_RESOURCE_WAIT, 1, 1));
     assert(Wh600ExportRequirement("ExReleaseResourceAndLeaveCriticalRegion") == WH600_RESOURCE_REGION);
     assert(Wh600ExportRequirement("ExSetResourceOwnerPointerEx") == WH600_RESOURCE_OWNER);
     assert(Wh600ExportRequirement("MmIsIoSpaceActive") == WH600_IO_SPACE);
@@ -368,6 +420,7 @@ int main(void)
     WhCov2cInit();
     testAcquireExclusive();
     testAcquireShared();
+    testAcquireWaiting();
     testReleaseAndLeave();
     testOwnerPointer();
     testRundownSize();

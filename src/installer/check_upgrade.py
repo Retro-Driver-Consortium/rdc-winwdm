@@ -20,11 +20,12 @@ from route0150 import SETUP_LEVELS
 SRC = HERE.parent
 BUILD = SRC / "build"
 # The kits every Setup upgrades in place (design record 0177, section 3).
-RELEASES = ("1.5", "1.6", "1.7", "1.8")
+RELEASES = ("1.5", "1.6", "1.7", "1.8", "1.9")
 WIZARD = ("SETUP.EXE", "UNINST.EXE", "INFO.EXE", "HOSTCTL.EXE",
           "INFCONV.EXE", "INFCONVC.EXE", "RDCCNG.SYS",
           "W100.SYS", "W105.SYS", "W110.SYS", "W120.SYS")
 # (WKWDFX.EXE runs from Setup's own copy and is not installed.)
+CONVERTER = ("INFCONV.EXE", "INFCONVC.EXE")
 MAY_CHANGE = {"WKWDFX.EXE", "INFO.EXE", "HOSTCTL.EXE", "INFCONV.EXE", "INFCONVC.EXE", "UNINST.EXE",
               "KMDF-NOTICE.TXT", "WDF-LICENSE.RTF"}
 # Files Setup has code to replace over an earlier kit, by folder (record 0177,
@@ -193,7 +194,7 @@ def payload_name(name):
 # The files each public kit extracts under two names.  payload_name() folds
 # each pair into one entry, so both names are asked for before that.  The _1
 # names are the extractor's: the Setup lists two entries under one name there.
-PAIRED_NAMES = dict.fromkeys(("1.7", "1.8"), {
+PAIRED_NAMES = dict.fromkeys(("1.7", "1.8", "1.9"), {
     "95": (("WKWDFX.EXE", "RETIRE9X.EXE"), ("W100.386", "W100_1.386"), ("W105.386", "W105_1.386"),
            ("W110.386", "W110_1.386"), ("W120.386", "W120_1.386")),
     "98-me": (("WKWDFX.EXE", "RETIRE9X.EXE"), ("WKW120.VXD", "WKW120S.VXD")),
@@ -209,6 +210,13 @@ def paired_name_problems(version, level, names):
     return [f"{level}/{name}: not in the {version} kit under that name"
             for pair in PAIRED_NAMES.get(version, {}).get(level, ())
             for name in pair if name not in names]
+
+
+def add_converter(files, level, folder):
+    """Setup installs RDC INF Converter from beside it (design record 0219); up to 1.9 it packs it."""
+    for name in CONVERTER:
+        if (level, name) not in files:
+            add(files, level, name, (folder / name).read_bytes())
 
 
 def released_payload(extractor, version):
@@ -247,6 +255,9 @@ def released_payload(extractor, version):
             if problems:
                 raise ValueError("; ".join(problems))
             add(files, level, "UNINST.EXE", uninstaller(setup))
+            beside = release / level.removesuffix("/nt4")       # nt4 uses the one beside nt3-4's own Setup
+            if (beside / "INFCONV.ID").is_file():
+                add_converter(files, level, beside)
     for name in WIZARD:
         add(files, "nt3-4", name, (release / "nt3-4" / name).read_bytes())
     return files
@@ -280,6 +291,10 @@ def built_payload(no_amd64):
             add(files, level, "UNINST.EXE", uninstaller(BUILD / "setup" / folder / "SETUP.EXE"))
         except (OSError, ValueError) as error:
             problems.append(f"{level}/UNINST.EXE: {error}")
+        try:
+            add_converter(files, level, BUILD)
+        except OSError as error:
+            problems.append(f"{level}: {error}")
     for name in WIZARD:
         path = BUILD / name if name == "RDCCNG.SYS" else BUILD / "NT3" / name
         try:
@@ -375,6 +390,8 @@ def selftest():
         "gui/install.c does not know the WDMHOST.SYS of 1.7"]
     assert system_file_problems(wizard.replace('"630784:31', '"630784:32')) == [
         "gui/install.c does not know the WDMHOST.SYS of 1.8"]
+    assert system_file_problems(wizard.replace('"634880:', '"634881:')) == [
+        "gui/install.c does not know the WDMHOST.SYS of 1.9"]
     upgrade = (HERE / "setup_upgrade.nsh").read_text(encoding="ascii")
     # A changed identity is both missing and unknown.
     assert len(system_copy_problems(wizard.replace('"630784:99', '"630784:98'), upgrade)) == 2
@@ -391,8 +408,8 @@ def selftest():
         assert system_copy_problems(*sources) == [f"{where}: unreadable released identity: {text.strip()}"]
     spaced = wizard.replace("#define WK_RELEASED_", "# define\tWK_RELEASED_")
     assert system_file_problems(spaced) == system_copy_problems(spaced, upgrade) == []
-    assert recognised(nsis.replace('"1.6${suffix}"', '"1.4${suffix}"'), wizard)[0] == ("1.5", "1.4", "1.7", "1.8")
-    assert recognised(nsis, wizard.replace(',"1.6\\r\\n" KIT_TITLE', ''))[1] == ("1.5", "1.7", "1.8")
+    assert recognised(nsis.replace('"1.6${suffix}"', '"1.4${suffix}"'), wizard)[0] == ("1.5", "1.4", "1.7", "1.8", "1.9")
+    assert recognised(nsis, wizard.replace(',"1.6\\r\\n" KIT_TITLE', ''))[1] == ("1.5", "1.7", "1.8", "1.9")
     print("PASS: upgrade payload changes, additions, missing files and deletions")
 
 

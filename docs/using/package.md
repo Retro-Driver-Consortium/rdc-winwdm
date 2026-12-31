@@ -16,11 +16,11 @@ Run `SETUP.EXE` at the top of the unpacked kit to start the matching installer a
 | `nt-x86\` | Windows 2000, XP and Server 2003 (32-bit) |
 | `nt-x64\` | Windows XP x64 and Server 2003 x64 |
 
-## v1.9 kit layout
+## v1.10 kit layout
 
 Each Windows level folder is self-contained when copied whole, including its subfolders.
 
-Setup [upgrades v1.5 to v1.8 in place](install.md#upgrading-from-v15-to-v18). To replace v1.2, v1.3 or v1.4, [remove the installed kit with its own uninstaller](install.md#moving-from-an-earlier-kit) first.
+Setup [upgrades v1.5 to v1.9 in place](install.md#upgrading-from-v15-to-v19). To replace v1.2, v1.3 or v1.4, [remove the installed kit with its own uninstaller](install.md#moving-from-an-earlier-kit) first.
 
 | Path | Contents |
 |---|---|
@@ -42,6 +42,6 @@ Setup [upgrades v1.5 to v1.8 in place](install.md#upgrading-from-v15-to-v18). To
 | `readme.txt`, `LICENSE` | The plain-text kit guide and the licence. |
 | `licenses\` | Third-party notices in `GCC-runtime-library-exception.txt`, `MinGW-w64.txt`, `NSIS.txt`, `Open-Watcom.txt` and `Windows-Driver-Frameworks.txt`. |
 
-Each level also carries `HOSTCTL.EXE` and both INF Converter programs. Run `HOSTCTL install`, `HOSTCTL host register`, `HOSTCTL wave install` and `HOSTCTL midi install` only from `nt3-4\host\`, or from `WINWDM\HOST` in the Windows folder after Setup, where their companion files are provided. This also applies when copying the stream class library. See [the driver host guide](wdm-driver-host.md).
+Each level also carries `HOSTCTL.EXE` and both INF Converter programs, with `INFCONV.ID`, by which Setup checks them. Setup installs the converter from these files, so copy the whole folder: from `SETUP.EXE` alone everything else is installed, and Setup says that the converter is missing. Run `HOSTCTL install`, `HOSTCTL host register`, `HOSTCTL wave install` and `HOSTCTL midi install` only from `nt3-4\host\`, or from `WINWDM\HOST` in the Windows folder after Setup, where their companion files are provided. This also applies when copying the stream class library. See [the driver host guide](wdm-driver-host.md).
 
 Windows 95 and NT 4.0 Setup install `RDCCNG.SYS` with the WDM 6.00 level. Windows 98 and Me Setup lay it with the WDM supplement; only WDM 6.00 uses it.

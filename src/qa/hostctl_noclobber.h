@@ -13,6 +13,9 @@
 /* The flags word of an AddReg line, setupapi.h (Windows 2000 DDK). */
 #define INF_FLAG_NOCLOBBER 0x00000002UL     /* FLG_ADDREG_NOCLOBBER */
 #define INF_FLAG_DELVAL 0x00000004UL        /* FLG_ADDREG_DELVAL */
+#define INF_FLAG_APPEND 0x00000008UL        /* FLG_ADDREG_APPEND */
+#define INF_FLAG_KEYONLY 0x00000010UL       /* FLG_ADDREG_KEYONLY */
+#define INF_FLAG_OVERWRITEONLY 0x00000020UL /* FLG_ADDREG_OVERWRITEONLY */
 
 #define INF_NAME 256                        /* a field of the reader, the longest name an INF gives */
 #define INF_MARKER_PATH 600                 /* a marker's subkey path during the sweep */
@@ -21,6 +24,7 @@
 #define INF_LINES 1024                      /* past this many the INFs are read through instead */
 #endif
 #define INF_TABLES 6
+#define INF_LIST 64                         /* the sections one AddReg line names */
 
 enum { INF_DRIVER, INF_HARDWARE, INF_PARTS };
 
@@ -71,14 +75,17 @@ static int infModelNext(INFMODEL *w)
     }
 }
 
-/* The HKR lines of the AddReg sections a list names, in the list's order of
- * the sections and each section's order of its lines. Only the first "max"
+/* The HKR lines of the AddReg sections that the AddReg lines of an install
+ * section name, every one of these lines in its order, as Windows 2000's
+ * setup takes them, and each section's lines in theirs. Only the first "max"
  * fields are expanded: f[1] the subkey, f[2] the value name, f[3] the
- * flags, then the data. */
+ * flags, then the data, whose rest infFieldNext reads. */
 typedef struct {
     const INFFILE *doc;
-    char names[16][INF_NAME], f[6][INF_NAME];
+    char names[INF_LIST][INF_NAME], f[8][INF_NAME];
     int max, count, at, fields;
+    size_t next;                            /* the install section's next line */
+    const char *over;                       /* an AddReg line that names more than INF_LIST */
     size_t line;
     int number;                             /* the line's place among the list's HKR lines */
     unsigned long flags;
@@ -112,14 +119,52 @@ static int infLineRead(const INFFILE *doc, const char *line, char f[][INF_NAME],
     return fields;
 }
 
-static void infLinesFirst(INFLINES *l, const INFFILE *doc, const char *list, int max)
+static void infLinesFirst(INFLINES *l, const INFFILE *doc, size_t section, int max)
 {
     l->doc = doc;
     l->max = max;
-    l->count = infFields(doc, list, l->names, 16);
+    l->next = section;
+    l->over = NULL;
+    l->count = 0;
     l->at = -1;
     l->line = INF_NO_SECTION;
     l->number = -1;
+}
+
+/* The names of the install section's next AddReg line; 0 for none. A string
+ * of [Strings] can stand for several of them. */
+static int infLinesList(INFLINES *l)
+{
+    static char key[INF_NAME], names[1024];
+    const INFFILE *doc = l->doc;
+    while (l->next < doc->count && doc->line[l->next][0] != '[') {
+        const char *line = doc->line[l->next++], *eq = strchr(line, '=');
+        if (!eq) continue;
+        infExpand(doc, line, (int)(eq - line), key, sizeof(key));
+        if (infIcmp(key, "AddReg")) continue;
+        l->count = 0;
+        for (++eq; infFieldNext(doc, &eq, names, sizeof(names));) {
+            char *name = names, *end;
+            for (; name; name = end ? end + 1 : NULL) {
+                int n;
+                if (l->count == INF_LIST) {
+                    l->over = line;
+                    eq = NULL;
+                    break;
+                }
+                end = strchr(name, ',');
+                while (*name == ' ' || *name == '\t') ++name;
+                n = end ? (int)(end - name) : (int)strlen(name);
+                while (n > 0 && (name[n - 1] == ' ' || name[n - 1] == '\t')) --n;
+                if (n >= INF_NAME) n = INF_NAME - 1;
+                memcpy(l->names[l->count], name, n);
+                l->names[l->count++][n] = 0;
+            }
+        }
+        l->at = 0;
+        return 1;
+    }
+    return 0;
 }
 
 static int infLinesNext(INFLINES *l)
@@ -127,7 +172,7 @@ static int infLinesNext(INFLINES *l)
     const INFFILE *doc = l->doc;
     for (;;) {
         while (l->line >= doc->count || doc->line[l->line][0] == '[') {
-            if (++l->at >= l->count) return 0;
+            if (++l->at >= l->count && !infLinesList(l)) return 0;
             l->line = infSection(doc, l->names[l->at]);
         }
         l->fields = infLineRead(doc, doc->line[l->line++], l->f, l->max);
@@ -141,10 +186,10 @@ static int infLinesNext(INFLINES *l)
 /* The lines of an install section's Driver or Hardware part; 0 for none. */
 static int infPartLines(INFLINES *l, const INFFILE *doc, const char *install, int part, int max)
 {
-    static char list[1024], section[300];
+    static char section[300];
     size_t at = infInstall(doc, install, part == INF_HARDWARE ? ".HW" : "", section);
-    if (!infValue(doc, at, "AddReg", list)) return 0;
-    infLinesFirst(l, doc, list, max);
+    if (at == INF_NO_SECTION) return 0;
+    infLinesFirst(l, doc, at, max);
     return 1;
 }
 
@@ -202,9 +247,11 @@ static unsigned long infHashValue(const char *path, const char *name)
 }
 
 /* --------------------------------------------------- the effective line
- * For each AddReg key, part, subkey and value name the last line in the
- * import's own order decides: the INFs in argument order, their models, the
- * lists of each. Nothing is allocated. An xHCI INF gives 69 no-clobber lines
+ * For each AddReg key, part, subkey and value name the last model that has a
+ * line for it decides, the INFs in argument order and their models in
+ * theirs. Among the lines of one model's part, in the order of its lists,
+ * infDecide picks as Windows 2000's setup does when it takes them one after
+ * the other. Nothing is allocated. An xHCI INF gives 69 no-clobber lines
  * to each of 157 hardware IDs, so the models and the lines of the last few
  * sections used are kept as hashes with the line each came from, and only a
  * line whose hash fits is read again to be compared. */
@@ -233,7 +280,43 @@ typedef struct {
     INFTABLE table[INF_TABLES];
 } INFIMPORT;
 
-typedef struct { int visit, number; unsigned long flags; } INFLAST;
+typedef struct {
+    int visit, number;                      /* number: the deciding line, -1 none */
+    int first;                              /* where its list of strings begins, else the same line */
+    unsigned long flags;
+} INFLAST;
+
+static int infIsList(unsigned long flags) { return (flags & 0x10001) == 0x10000; }
+
+/* A line that adds its strings to the list an earlier line gave. */
+static int infAppends(unsigned long flags)
+{
+    return infIsList(flags) && (flags & INF_FLAG_APPEND) && !(flags & (INF_FLAG_NOCLOBBER | INF_FLAG_KEYONLY | INF_FLAG_DELVAL));
+}
+
+/* The next line of a name: a line for the key alone gives no value; one that
+ * does not overwrite, or only overwrites, asks whether there is a value. */
+static void infDecide(INFLAST *last, int number, unsigned long flags)
+{
+    int value = last->number >= 0 && !(last->flags & INF_FLAG_DELVAL);
+    if (flags & INF_FLAG_KEYONLY) return;
+    if (!(flags & INF_FLAG_DELVAL) && (flags & (value ? INF_FLAG_NOCLOBBER : INF_FLAG_OVERWRITEONLY))) return;
+    if (value && infAppends(flags) && infIsList(last->flags)) flags |= last->flags & INF_FLAG_NOCLOBBER;
+    else last->first = number;
+    last->number = number;
+    last->flags = flags;
+}
+
+/* The deciding line among those a section's lists have for a name; 0 for none. */
+static int infScanLines(const INFFILE *doc, size_t section, const char *path, const char *name, INFLAST *last)
+{
+    static INFLINES l;
+    last->number = -1;
+    infLinesFirst(&l, doc, section, 4);
+    while (infLinesNext(&l))
+        if (infSameName(l.f[1], path) && infSameName(l.f[2], name)) infDecide(last, l.number, l.flags);
+    return last->number >= 0;
+}
 
 /* The lines of a part, NULL when there are too many for a table. */
 static const INFTABLE *infTable(INFIMPORT *x, const INFFILE *doc, const char *install, int part)
@@ -260,31 +343,25 @@ static const INFTABLE *infTable(INFIMPORT *x, const INFFILE *doc, const char *in
     return t->count <= INF_LINES ? t : NULL;
 }
 
-/* The last line of one model's part that has the name; 0 for none. */
+/* The deciding line of one model's part for the name; 0 for none. */
 static int infScanModel(INFIMPORT *x, const INFFILE *doc, const char *install, int part,
                         const char *path, const char *name, INFLAST *last)
 {
-    static INFLINES l;
+    static char f[4][INF_NAME], section[300];
     const INFTABLE *t = infTable(x, doc, install, part);
-    int i, found = 0;
+    int i;
     if (t) {
         unsigned long hash = infHashValue(path, name);
-        for (i = t->count - 1; i >= 0; --i) {
+        last->number = -1;
+        for (i = 0; i < t->count; ++i) {
+            unsigned long flags;
             if (t->row[i].hash != hash) continue;
-            last->flags = infLineFlags(l.f, infLineRead(doc, t->row[i].line, l.f, 4));
-            last->number = i;
-            if (infSameName(l.f[1], path) && infSameName(l.f[2], name)) return 1;
+            flags = infLineFlags(f, infLineRead(doc, t->row[i].line, f, 4));
+            if (infSameName(f[1], path) && infSameName(f[2], name)) infDecide(last, i, flags);
         }
-        return 0;
+        return last->number >= 0;
     }
-    if (infPartLines(&l, doc, install, part, 4))
-        while (infLinesNext(&l))
-            if (infSameName(l.f[1], path) && infSameName(l.f[2], name)) {
-                last->number = l.number;
-                last->flags = l.flags;
-                found = 1;
-            }
-    return found;
+    return infScanLines(doc, infInstall(doc, install, part == INF_HARDWARE ? ".HW" : "", section), path, name, last);
 }
 
 /* The last model from "at" back that has this one's key: its place, with
@@ -313,6 +390,7 @@ static void infScan(INFIMPORT *x, int part, const char *path, const char *name, 
     static INFMODEL w;
     const INFFILE *doc;
     const char *install;
+    INFLAST found;
     int i, visit;
     last->visit = -1;
     if (x->visits <= INF_MODELS) {
@@ -325,15 +403,17 @@ static void infScan(INFIMPORT *x, int part, const char *path, const char *name, 
     }
     for (visit = i = 0; i < x->held->count; ++i)
         for (infModelFirst(&w, &x->held->inf[i].doc); infModelNext(&w); ++visit)
-            if (infSameId(w.f[w.field], x->id) && infScanModel(x, w.doc, w.f[0], part, path, name, last))
+            if (infSameId(w.f[w.field], x->id) && infScanModel(x, w.doc, w.f[0], part, path, name, &found)) {
+                *last = found;
                 last->visit = visit;
+            }
 }
 
-static int infEffective(INFIMPORT *x, int part, const INFLINES *at)
+/* Whether a line decides its name's value; what it decides is in last. */
+static int infEffective(INFIMPORT *x, int part, const INFLINES *at, INFLAST *last)
 {
-    INFLAST last;
-    infScan(x, part, at->f[1], at->f[2], &last);
-    return last.visit == x->visit && last.number == at->number;
+    infScan(x, part, at->f[1], at->f[2], last);
+    return last->visit == x->visit && last->number == at->number;
 }
 
 /* Whether a later model has this one's key. */
@@ -408,15 +488,20 @@ static int infMarks(unsigned long flags)
     return (flags & INF_FLAG_NOCLOBBER) && !(flags & INF_FLAG_DELVAL);
 }
 
-/* A line kept out of the markers is told of once, not once for each of the
- * hardware IDs that share its section. */
+/* What a line lacks is told of once, not once for each of the hardware IDs
+ * that share its section; 0 when it was. */
+static int infNotNoted(INFIMPORT *x, const char *line)
+{
+    int i;
+    for (i = 0; i < x->notes; ++i) if (x->noted[i] == line) return 0;
+    if (x->notes < (int)(sizeof(x->noted) / sizeof(x->noted[0]))) x->noted[x->notes++] = line;
+    return 1;
+}
+
 static void infNotMarked(INFIMPORT *x, const INFLINES *l)
 {
     static char key[4 * INF_NAME], name[4 * INF_NAME];
-    const char *line = l->doc->line[l->line - 1];
-    int i;
-    for (i = 0; i < x->notes; ++i) if (x->noted[i] == line) return;
-    if (x->notes < (int)(sizeof(x->noted) / sizeof(x->noted[0]))) x->noted[x->notes++] = line;
+    if (!infNotNoted(x, l->doc->line[l->line - 1])) return;
     sprintf(infMessage, "INF settings: value \"%.700s\" of subkey \"%.700s\" is written without its no-clobber flag: "
             "its name has a character that is not printable ASCII, or a question mark",
             infShown(l->f[2], name), infShown(l->f[1], key));
@@ -433,7 +518,8 @@ static void infMarkModel(INFIMPORT *x)
         void *markers = NULL, *key;
         if (!infPartLines(&l, x->doc, x->install, part, 4)) continue;
         while (infLinesNext(&l)) {
-            if (!infMarks(l.flags) || !infEffective(x, part, &l)) continue;
+            INFLAST last;
+            if (!infEffective(x, part, &l, &last) || !infMarks(last.flags)) continue;
             if (!infPlainAscii(l.f[1]) || !infPlainAscii(l.f[2])) { infNotMarked(x, &l); continue; }
             if (!id && !(id = ops->create(ops->context, NULL, x->held->idPath))) continue;
             if (!markers && !(markers = ops->create(ops->context, id, infPartMarkers[part]))) continue;

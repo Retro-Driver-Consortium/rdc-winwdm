@@ -113,6 +113,7 @@ typedef struct WK_IDLE {
     struct WK_IDLE *Next;
     PDEVICE_OBJECT Device;          /* deleted only after the entry is gone */
     volatile ULONG Count;           /* the cell a driver is given */
+    volatile LONG Busy;             /* at Count[WK_IDLE_BUSY]: busy periods under way */
     ULONG Seen;                     /* Count as the last tick left it */
     ULONG Timeout;                  /* seconds; 0: never expires */
     DEVICE_POWER_STATE State;
@@ -157,6 +158,7 @@ PULONG NTAPI WkPoRegisterDeviceForIdleDetection(PDEVICE_OBJECT device, ULONG con
             entry = fresh;
             fresh = NULL;
             entry->Device = device;
+            entry->Busy = 0;            /* kept over a later registration */
             entry->Next = idleDevices;
             idleDevices = entry;
         }
@@ -199,7 +201,7 @@ VOID WkPoIdleTick(VOID)
     for (entry = idleDevices; entry; entry = entry->Next) {
         ULONG value;
         DEVICE_POWER_STATE recorded;
-        if (!entry->Enabled || !entry->Timeout)
+        if (!entry->Enabled || !entry->Timeout || entry->Busy > 0)
             continue;
         if (entry->Fresh) {
             entry->Fresh = FALSE;
@@ -217,7 +219,9 @@ VOID WkPoIdleTick(VOID)
                 entry->Requested = FALSE;
             }
         }
-        if (entry->Seen < entry->Timeout || entry->Requested)
+        /* A busy period can have begun since the look at the top, or even
+         * ended, or the driver have stored 0: the next tick sees to it. */
+        if (entry->Seen < entry->Timeout || entry->Requested || entry->Busy > 0 || entry->Count != entry->Seen)
             continue;
         recorded = WkSvcDevicePowerState(entry->Device);
         if (recorded != PowerDeviceUnspecified && recorded >= entry->State)

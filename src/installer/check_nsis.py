@@ -166,7 +166,7 @@ def prepare(scratch, build):
                    "setup_level_data.nsh", "kit_version.nsh",
                    "setup_cmdline.nsh", "setup_sha256.nsh", "setup_wks600.nsh",
                    "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_upgrade.nsh", "setup_upgrade95.nsh",
-                   "setup_audio.nsh"):
+                   "setup_audio.nsh", "setup_converter.nsh", "setup_redist.nsh"):
         shutil.copyfile(os.path.join(HERE, header), os.path.join(installer, header))
     link(build, os.path.join(scratch, "build"))
     link(os.path.join(SRC, "resources"), os.path.join(scratch, "resources"))
@@ -731,6 +731,7 @@ def wdm9x_source(text, levels):
         ${ElseIf} $Wdm95ApproxRecord == 1
         ${OrIf} $Wdm95ApproxRecord == 2
         StrCpy $Wdm95ApproxChanged 1
+        StrCpy $RestartNoted 1
         ${If} $Wdm95ApproxBefore == $Wdm95ApproxRecord
         DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
         IfErrors failed
@@ -1464,8 +1465,7 @@ def display_name_source(source):
 
 
 STARTMENU = "$SMPROGRAMS\\RDC WinWDM"
-CONVERTER_LINK = ('CreateShortcut "' + STARTMENU + '\\RDC INF Converter.lnk" '
-                  '"$INSTDIR\\INFCONV.EXE" "" "$INSTDIR\\INFCONV.EXE" 0')
+CONVERTER_LINK = "!insertmacro ConverterShortcut"
 INFO_LINK = ('CreateShortcut "' + STARTMENU + '\\RDC WinWDM Info.lnk" '
              '"$INSTDIR\\INFO.EXE" "" "$INSTDIR\\INFO.EXE" 0')
 
@@ -1489,6 +1489,51 @@ def no_desktop_shortcuts(scripts):
         for line in nsis_lines(text.replace("\r\n", "\n")):
             if line[0] == "createshortcut" and len(line) > 1 and line[1].lower().startswith("$desktop"):
                 faults.append("%s must not create a shortcut on the desktop: %s" % (name, line[1]))
+    return faults
+
+
+def converter_apart_source(scripts):
+    """No script packs the INF converter or pins its bytes; Setup checks the loose set beside it,
+    in a writable copy of its own, against INFCONV.ID (design record 0219)."""
+    faults = []
+    for name, text in sorted(scripts.items()):
+        for line in nsis_lines(text.replace("\r\n", "\n")):
+            words = " ".join(line)
+            if "infconv" in words.lower() and (
+                    line[0] in ("file", "reservefile") or "../build" in words.replace("\\", "/") or line[0] == "!define"):
+                faults.append("%s must not pack or pin the INF converter: %s" % (name, words))
+    script = scripts["setup_converter.nsh"].replace("\r\n", "\n")
+    program = script.partition("!macro ConverterProgram leaf\n")[2].partition("!macroend")[0]
+    attempt = script.partition("Function ConverterTry\n")[2].partition("FunctionEnd")[0]
+    find = script.partition("Function ConverterFind\n")[2].partition("FunctionEnd")[0]
+    place = script.partition("Function ConverterPlace\n")[2].partition("FunctionEnd")[0]
+    for label, body, steps in (
+            ("take each program's copy, size and SHA-256", program, (
+                r't "$ConverterFolder\${leaf}", t "$PLUGINSDIR\${leaf}"', "StrCmp $0 1 0 failed",
+                r'SetFileAttributes "$PLUGINSDIR\${leaf}" NORMAL', "FileRead $R1 $4", "IfErrors failed",
+                r'CreateFileA(t "$PLUGINSDIR\${leaf}"', "GetFileSize", "Call KmdfSha256", 'StrCmp $3 "" failed',
+                r'StrCmpS $4 "${leaf} $2:$3$\r$\n" 0 failed')),
+            ("accept a whole set of its own version alone", attempt, (
+                "StrCpy $ConverterReady 0", r'FileOpen $R1 "$ConverterFolder\INFCONV.ID" r', "Return",
+                r'StrCmpS $0 "RDC INF Converter ${KIT_VERSION}$\r$\n" 0 failed',
+                "!insertmacro ConverterProgram INFCONV.EXE", "!insertmacro ConverterProgram INFCONVC.EXE",
+                r'StrCpy $ConverterWhy "INFCONV.ID holds more than it should"' "\n  ClearErrors\n  FileRead $R1 $0\n  IfErrors 0 failed",
+                "StrCpy $ConverterReady 1", "failed:")),
+            ("find a program that is running before the first change", find, (
+                "!insertmacro ConverterClosed INFCONV.EXE\n", "!insertmacro ConverterClosed INFCONVC.EXE\n", "in_use:",
+                "Call RedistBusy", "Abort")),
+            ("put back what a cut run moved aside when it has no set", find, (
+                "!insertmacro ConverterKeep INFCONV\n", "!insertmacro ConverterKeep INFCONVC\n",
+                'MessageBox MB_OK|MB_ICONINFORMATION "$0" /SD IDOK')),
+            ("place both checked programs", place, (
+                "StrCmp $ConverterReady 1 0 done", 'UpgradeWitnessed "$INSTDIR" INFCONV EXE failed',
+                'UpgradeWitnessed "$INSTDIR" INFCONVC EXE failed'))):
+        at = 0
+        for step in steps:
+            at = body.find(step, at) + 1
+            if not at:
+                faults.append("setup_converter.nsh must %s: %s" % (label, step.strip()))
+                break
     return faults
 
 
@@ -1530,6 +1575,7 @@ def converter_source(source):
         '      Push "Setup aborted: Close RDC WinWDM Info and run Setup again."\n'
         '      Call AppendSetupLog\n'
         '      SetErrorLevel 2\n'
+        '      Call RedistBusy\n'
         '      Abort "Close RDC WinWDM Info and run Setup again."\n'
         '    info_replaceable:\n'
         '  ${EndIf}\n')
@@ -1562,8 +1608,7 @@ def converter_source(source):
         '    Call RefreshKitDrivers', '    IfErrors failed', '  ${Else}',
         '    StrCpy $BaseOperation "extract base kit files"',
         '    File "../build/HOSTCTL.EXE"', '    IfErrors failed',
-        '    File "../build/INFCONV.EXE"', '    IfErrors failed',
-        '    File "../build/INFCONVC.EXE"', '    IfErrors failed',
+        '    Call ConverterPlace', '    IfErrors failed',
         '    File "../build/NT3/INFO.EXE"', '    IfErrors failed', '  ${EndIf}',
         '  ${If} $NativeWdm != ""',
     )
@@ -1592,8 +1637,7 @@ def converter_source(source):
     tools = text.partition("Function RefreshDesktopTools\n")[2].partition("FunctionEnd")[0]
     tool_steps = (
         '  !insertmacro UpgradePayload "../build/HOSTCTL.EXE" "$INSTDIR" HOSTCTL EXE tools_failed',
-        '  !insertmacro UpgradePayload "../build/INFCONV.EXE" "$INSTDIR" INFCONV EXE tools_failed',
-        '  !insertmacro UpgradePayload "../build/INFCONVC.EXE" "$INSTDIR" INFCONVC EXE tools_failed',
+        '  Call ConverterPlace', '  IfErrors tools_failed',
         '  !insertmacro UpgradePayload "../build/NT3/INFO.EXE" "$INSTDIR" INFO EXE tools_failed',
         '  ${If} ${IsWinNT4}',
         r'    !insertmacro UpgradePayload "../build/HOSTCTL.EXE" "$INSTDIR\HOST" HOSTCTL EXE tools_failed',
@@ -2428,6 +2472,11 @@ def legacy_gate_source(legacy):
     gate = legacy.partition("Function KmdfLegacyGate\n")[2].partition("FunctionEnd")[0]
     if not gate or re.search(r"KmdfLegacyMark|WriteReg|DeleteReg", gate):
         return ["KmdfLegacyGate must be there and write nothing"]
+    blocked = ("  Call KmdfLegacyRead\n", "  ${If} $RedistRun == 1\n  ${AndIf} $KmdfLegacyFound == 1\n",
+               "    Call RedistBlocked\n    Quit\n", "  Call KmdfLegacyKeepsOwn\n")
+    places = [gate.find(step) for step in blocked]
+    if -1 in places or places != sorted(places) or legacy.count("  Call RedistBlocked\n") != 2:
+        return ["a /REDIST run must stop before Microsoft's KMDF files are touched"]
     return []
 
 
@@ -2592,7 +2641,16 @@ def kmdf98_source(desktop, kmdf, kmdf98):
     ordered(body(kmdf98, "Kmdf98RestartAsked"), "Kmdf98RestartAsked", "Call Kmdf98Is9x\n  StrCmp $0 1 0 asked", "IfRebootFlag 0 asked", '"Kmdf98Restart"', "${If} ${Silent}",
             'FileOpen $0 "${KMDF98_LOG}" a', "IfErrors asked", "FileWrite $0", "IfErrors asked", 'DeleteRegValue ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Restart"')
     ordered(desktop, "restart asked", "!define MUI_PAGE_CUSTOMFUNCTION_SHOW Kmdf98RestartAsked\n!insertmacro MUI_PAGE_FINISH",
-            "Function .onInstSuccess\n", "Call SetupCheckpoint\n  Call Kmdf98RestartAsked")
+            "Function .onInstSuccess\n", "Call SetupCheckpoint\n", "Call Kmdf98RestartAsked\nFunctionEnd")
+    ordered(body(desktop, ".onInstSuccess"), "restart noted", "${If} ${RebootFlag}\n    StrCpy $RestartNoted 1", "${If} $RestartNoted == 1",
+            "Call RestartMark", "GetErrorLevel $0", "${If} $RedistRun == 1", "${AndIf} $0 <= 0", "SetErrorLevel 10")
+    ordered(body(desktop, ".onInstFailed"), "stop of a /REDIST run", 'StrCmp $RedistStop "" +2\n    SetErrorLevel $RedistStop')
+    # In a console session Global\\ is the session's own place: one name for both would find itself there.
+    locks = re.findall(r'CreateMutexA\(i 0, i 0, t "([^"]*WINWDM[^"]*)"\)', desktop)
+    if locks != ["WINWDM-Kit-Setup", "Global\\WINWDM-Kit-Setup-All"]:
+        faults.append("LockKit must take the kit's mutex and one of another name for every session")
+    if desktop.count("StrCpy $RestartNoted 1") != 11:
+        faults.append("a change that what is running does not see must be noted where it is made")
     if "DeleteRegValue" in body(kmdf98, "Kmdf98AskRestart"):
         faults.append("Kmdf98AskRestart must leave the value until Setup has asked for the restart")
     ordered(body(kmdf, "KmdfPreflight"), "KmdfPreflight record", "${If} $KmdfExplicit == 1",
@@ -3018,11 +3076,10 @@ def upgrade_source(scripts):
             'StrCpy $ReceiptVersion $R0 -2', r'StrCpy $R0 "${KIT_VERSION}$\r$\n"',
             'StrCpy $ReceiptWdmMax $R4')),
         ("run preflight, put a 98 supplement back, then publish the uninstaller before changing the payload", base, (
-            'Call PreflightUpgrade', 'Call Recover98Supplement', 'Call UpgradeUninstaller',
+            'Call PreflightUpgrade', 'Call ConverterFind', 'Call Recover98Supplement', 'Call UpgradeUninstaller',
             'IfErrors maintenance_failed', 'Call Upgrade95Vxd', 'Call RefreshDesktopTools')),
         ("check running programs, free space and both queues before writing", upgrade, (
-            'Function PreflightUpgrade', r'UpgradeCheckWritable "$INSTDIR\INFCONV.EXE"',
-            r'UpgradeCheckWritable "$INSTDIR\INFCONVC.EXE"',
+            'Function PreflightUpgrade',
             r'UpgradeCheckWritable "$INSTDIR\HOSTCTL.EXE"',
             r'UpgradeCheckWritable "$INSTDIR\HOST\HOSTCTL.EXE"',
             'Call UpgradeCheckSpace', 'Call UpgradeCheckRenameQueue',
@@ -3187,7 +3244,7 @@ def check_variants(makensis, build, scratch):
                   + wks600_stage_directory_source(source) + wks600_uninstall_source(source)
                   + kmdf98_source(source, kmdf, scripts["setup_kmdf98.nsh"])
                   + legacy_gate_source(scripts["setup_kmdf_legacy.nsh"])
-                  + converter_source(source) + no_desktop_shortcuts(scripts) + upgrade_source(scripts)
+                  + converter_source(source) + converter_apart_source(scripts) + no_desktop_shortcuts(scripts) + upgrade_source(scripts)
                   + installer_review_source(scripts) + full_defaults_source(source)
                   + approved_release_notes_source()
                   + wdm600_cng_source(source, scripts["setup_wks600.nsh"])):
@@ -3233,8 +3290,7 @@ def check_variants(makensis, build, scratch):
                  for src, oname, compressed, usize, scope, path in logged
                  if not oname.startswith("$PLUGINSDIR\\")
                  or oname in {r"$PLUGINSDIR\WDM600-CNG.BIN",
-                              r"$PLUGINSDIR\HOSTCTL.EXE", r"$PLUGINSDIR\INFCONV.EXE",
-                              r"$PLUGINSDIR\INFCONVC.EXE", r"$PLUGINSDIR\INFO.EXE",
+                              r"$PLUGINSDIR\HOSTCTL.EXE", r"$PLUGINSDIR\INFO.EXE",
                               r"$PLUGINSDIR\W100.386", r"$PLUGINSDIR\W105.386",
                               r"$PLUGINSDIR\W110.386", r"$PLUGINSDIR\W120.386",
                               r"$PLUGINSDIR\rdcsha.dll"}

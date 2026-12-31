@@ -176,8 +176,12 @@ static int wkCrtHasCount(const char *format)
  * with the buffer untouched; %n or an output that does not fit with its
  * terminator clears the first byte and gives -1. The conversions are the
  * layer's kernel formatter in its XP form (wdmfmt.h, read against XP's
- * ntoskrnl.exe), with 64-bit 'll' arguments as in the secure CRT. There is
- * no code page, so wide text above 0x7f prints '?'. */
+ * ntoskrnl.exe), with 64-bit 'll' arguments as in the secure CRT. Wide text
+ * above 0x7f goes through the includer's WK_CRT_ANSI_CHAR, the system's code
+ * page; without one it prints '?'. */
+#ifndef WK_CRT_ANSI_CHAR
+#define WK_CRT_ANSI_CHAR 0
+#endif
 static int wkCrtVsprintfS(char *buffer, size_t size, const char *format, va_list args)
 {
     WK_FMT_OUTPUT o;
@@ -191,7 +195,7 @@ static int wkCrtVsprintfS(char *buffer, size_t size, const char *format, va_list
     o.Size = size;
     o.Used = 0;
     o.Mode = WK_FMT_XP | WK_FMT_LL;
-    o.AnsiChar = 0;
+    o.AnsiChar = WK_CRT_ANSI_CHAR;
     o.WideChar = 0;
     f.Narrow = (const unsigned char *)format;
     f.Wide = 0;

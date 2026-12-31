@@ -5,6 +5,7 @@ archive, check that it holds the same bytes and the text beside the folders."""
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import struct
 import zipfile
 
@@ -80,6 +81,16 @@ for leaf in ("HOSTCTL.EXE", "INFCONV.EXE", "INFCONVC.EXE"):
     require(local == base, relative + " differs from the built " + leaf)
     for folder in folders:
         shipped[f"{folder}/{leaf}"] = base
+
+# What Setup checks the converter beside it by (design record 0219).
+version = re.search(r'^!define KIT_VERSION "([0-9.]+)"', (root / "installer/kit_version.nsh").read_text(encoding="ascii"), re.M)[1]
+identity = "RDC INF Converter %s\r\n" % version
+for leaf in ("INFCONV.EXE", "INFCONVC.EXE"):
+    data = shipped["95/" + leaf]
+    identity += "%s %d:%s\r\n" % (leaf, len(data), hashlib.sha256(data).hexdigest().upper())
+for folder in folders:
+    if folder != "tools":
+        shipped[folder + "/INFCONV.ID"] = identity.encode("ascii")
 
 # The starter carries the lowest subsystem version (design record 0081).
 data = (build / "SETUP.EXE").read_bytes()

@@ -103,6 +103,7 @@ BOOL WkRefreshWave(const char *hostctl)
 #define WK_RELEASED_WDMHOST "8:E697A66E7B046610C14543C2A9DCDE5347D4AAB8F197CAD25F8C1D76838855D4"
 #define WK_RELEASED_WDMHOST_17 "11:403758524945FADA314371E187D56667B6BE11421A931637F9012B6357659B79"
 #define WK_RELEASED_WDMHOST_18 "11:1F20FAF724C9C95BD5A16FE43AA8071FA6DBB63F67F6B8D5B8C4B34F9246EC0D"
+#define WK_RELEASED_WDMHOST_19 "11:68F5F805A3784C9774C7420DBEDD1EFF15E15E70AE9F802B0F21B294CF1A08ED"
 #define WK_RELEASED_STREAM "10:3CCE5A79D6C4F26075EBD9213884F806D67CD051FEB0F917D8AAFA85EE8A67C5"
 #define WK_NOTICE_CAP 80 /* gui/kit.h */
 #define WK_RELEASED_SIZE 6UL /* a small image with its two level bytes */
@@ -143,6 +144,7 @@ static DWORD retryError;
 static int upgradeMoves, retryMoves;
 #define KEY_QUERY_VALUE 1UL
 #define KEY_SET_VALUE 2UL
+#define REG_OPTION_VOLATILE 1UL
 #define REG_DWORD 4UL
 #define ERROR_MORE_DATA 234L
 #define TEST_PENDING_LEVELS ((HKEY)5)
@@ -169,6 +171,8 @@ static DWORD *setupRecord(HKEY key,const char *name)
 static int levelChanges, hostAccesses;
 static const char *failLevelWrite, *failLevelDelete;
 
+LONG RegCreateKeyExA(HKEY root,const char *key,DWORD reserved,char *cls,DWORD options,DWORD access,
+                     void *security,HKEY *out,DWORD *made);
 LONG RegDeleteValueA(HKEY h,const char *name);
 LONG RegQueryValueExA(HKEY h,const char *name,DWORD *reserved,DWORD *type,BYTE *data,DWORD *size);
 #include "install_maintenance_levels.h"
@@ -210,6 +214,7 @@ typedef struct {
     char prev[PATH_CAP];    /* the path before its last move, logged with its removal */
     char data[2048];
     size_t size;
+    int unflushed;          /* its bytes may be lost at a power cut */
 } FsFile;
 typedef struct {
     char path[PATH_CAP];
@@ -411,6 +416,7 @@ static FsFile *createFile(const char *path)
     logPath(file->path,path);
     file->prev[0]=0;
     file->size=0;
+    file->unflushed=0;
     return file;
 }
 
@@ -420,12 +426,24 @@ static void seedFile(const char *path)
     if (file) { strcpy(file->data,"source file"); file->size=11; }
 }
 
+/* The power goes at the cutIn-th step that writes: everything after it in
+ * that run does not happen (firstInstallCuts). */
+static int cutIn;
+static void *cutTo[5];
+static BOOL serviceTracked;             /* serviceGone follows WkService */
+static __attribute__((noinline)) void power(void)
+{
+    if (cutIn && !--cutIn) __builtin_longjmp(cutTo,1);
+}
+
 #ifdef _WIN32
 static int kmdfReceipt;
 #endif
 static void reset(void)
 {
     int i;
+    cutIn=0;
+    serviceTracked=FALSE;
 #ifdef _WIN32
     kmdfReceipt=WK_KMDF_RECEIPT_NONE;
 #endif
@@ -533,6 +551,7 @@ FILE *fopen(const char *path,const char *mode)
     if (mode[0]=='r') {
         if (!findFile(path) || (failReadName && samePath(path,failReadName))) return 0;
     } else {
+        power();
         if (samePath(path,SHARED_STAGE)) ++stageMade;
         if (faulty(failWriteName,path)) return 0;
 #if defined(WK_DRIVER_SETUP) && defined(_WIN32)
@@ -592,6 +611,7 @@ size_t fwrite(const void *data,size_t size,size_t count,FILE *s)
     if (!s || !s->writing || !size) return 0;
     file=findFile(s->path);
     if (!file) { s->bad=1; return 0; }
+    file->unflushed=1;
     if (faulty(shortWriteName,s->path)) {
         if (faultAt) { memcpy(file->data,data,4); file->size=4; }       /* part of it is on the disk */
         s->bad=1;
@@ -602,6 +622,7 @@ size_t fwrite(const void *data,size_t size,size_t count,FILE *s)
     memcpy(file->data+file->size,data,want);
     if (want && faulty(wrongWriteName,s->path)) file->data[file->size]^=1;
     file->size+=want;
+    power();
     return count;
 }
 
@@ -631,7 +652,9 @@ static int removeFile(const char *path)
 
 int remove(const char *path)
 {
-    int gone=removeFile(path);
+    int gone;
+    if (findFile(path)) power();
+    gone=removeFile(path);
     return gone;
 }
 
@@ -647,6 +670,7 @@ int mkdir(const char *path)
     if (failMkdirName[0] && samePath(path,failMkdirName)) return -1;
     if (findDir(path)) return -1;
     if (fsDirCount>=FS_DIRS) return -1;
+    power();
     logPath(fsDirs[fsDirCount++].path,path);
     return 0;
 }
@@ -658,6 +682,7 @@ int rmdir(const char *path)
     if (goneCount<FS_LOG) logPath(goneDirs[goneCount++].path,path);
     for (i=0;i<fsDirCount;++i) if (samePath(fsDirs[i].path,path)) { found=i; break; }
     if (found<0) return -1;
+    power();
     logPath(prefix,path);
     strcat(prefix,"\\");
     for (i=0;i<fsFileCount;++i) if (startsWithFold(fsFiles[i].path,prefix)) return -1;
@@ -679,22 +704,38 @@ unsigned _dos_getfileattr(const char *path,unsigned *attrib)
     return 2;
 }
 
-unsigned _dos_findfirst(const char *pattern,unsigned attrib,struct find_t *item)
-{
-    char dir[PATH_CAP];
-    const char *slash;
-    (void)attrib; (void)item;
-    slash=strrchr(pattern,'\\');
-    if (!slash) return 2;
-    logPath(dir,pattern);
-    dir[slash-pattern]=0;
-    return findDir(dir) ? 18 : 2;
-}
-
+/* What a folder holds: ".", "..", then its files and folders. */
+static char listed[PATH_CAP];
 unsigned _dos_findnext(struct find_t *item)
 {
-    (void)item;
-    return 18;
+    size_t length=strlen(listed);
+    for (;;) {
+        unsigned at=item->want++;
+        const char *path;
+        if (at<2) {
+            strcpy(item->name,at ? ".." : ".");
+            return 0;
+        }
+        at-=2;
+        if (at<(unsigned)fsFileCount) path=fsFiles[at].path;
+        else if ((at-=fsFileCount)<(unsigned)fsDirCount) path=fsDirs[at].path;
+        else return 18;
+        if (!startsWithFold(path,listed) || path[length]!='\\' || strchr(path+length+1,'\\')) continue;
+        strcpy(item->name,path+length+1);
+        return 0;
+    }
+}
+
+unsigned _dos_findfirst(const char *pattern,unsigned attrib,struct find_t *item)
+{
+    const char *slash;
+    (void)attrib;
+    slash=strrchr(pattern,'\\');
+    if (!slash) return 2;
+    logPath(listed,pattern);
+    listed[slash-pattern]=0;
+    item->want=0;
+    return findDir(listed) ? _dos_findnext(item) : 2;
 }
 
 unsigned _dos_findclose(struct find_t *item)
@@ -741,6 +782,23 @@ LONG RegCreateKeyA(HKEY root,const char *key,HKEY *out)
     *out=TEST_ARP_HANDLE;
     return ERROR_SUCCESS;
 }
+
+#ifdef WK_INSTALL_MAINT_TEST
+/* The key that says a restart of Windows is outstanding (record 0220). */
+#define TEST_RESTART ((HKEY)124)
+static int restartMarks, restartMarkFails;
+LONG RegCreateKeyExA(HKEY root,const char *key,DWORD reserved,char *cls,DWORD options,DWORD access,
+                     void *security,HKEY *out,DWORD *made)
+{
+    (void)cls; (void)security; (void)made;
+    check(root==HKEY_LOCAL_MACHINE && samePath(key,"SOFTWARE\\WINWDM-Restart") && !reserved &&
+          options==REG_OPTION_VOLATILE && access==KEY_SET_VALUE,"a key that Windows never writes to the disk");
+    if (restartMarkFails) return ERROR_ACCESS_DENIED;
+    ++restartMarks;
+    *out=TEST_RESTART;
+    return ERROR_SUCCESS;
+}
+#endif
 
 LONG RegSetValueExA(HKEY h,const char *name,DWORD reserved,DWORD type,
                     const BYTE *data,DWORD size)
@@ -1001,6 +1059,7 @@ HANDLE CreateFileA(const char *path,DWORD access,DWORD share,void *security,DWOR
         logPath(dir,path);
         dir[slash-path]=0;
         if (!findDir(dir) && !samePath(dir,"C:\\WINDOWS\\SYSTEM32\\DRIVERS")) return INVALID_HANDLE_VALUE;
+        power();
         if (samePath(path,SHARED_STAGE)) ++stageMade;
         if (faulty(failWriteName,path)) return INVALID_HANDLE_VALUE;
         if (findFile(path) || !createFile(path)) return INVALID_HANDLE_VALUE;
@@ -1095,10 +1154,14 @@ static BOOL flushFile(HANDLE h)
     }
     if (i>=0 && samePath(fakeHandles[i].path,KITDIR "\\KIT.VER")) ++kitVersionFlushes;
 #ifdef WK_INSTALL_MAINT_TEST
-    return i>=0 && !faulty(failFlush,fakeHandles[i].path);
-#else
-    return i>=0;
+    if (i>=0 && faulty(failFlush,fakeHandles[i].path)) return FALSE;
 #endif
+    if (i>=0) {
+        FsFile *file=findFile(fakeHandles[i].path);
+        if (file) file->unflushed=0;
+        power();
+    }
+    return i>=0;
 }
 #endif
 
@@ -1146,7 +1209,9 @@ BOOL WriteFile(HANDLE h,const void *data,DWORD size,DWORD *written,void *overlap
     memcpy(file->data+fakeHandles[i].pos,data,size);
     fakeHandles[i].pos+=size;
     if (fakeHandles[i].pos>file->size) file->size=fakeHandles[i].pos;
+    file->unflushed=1;
     *written=size;
+    power();
     return TRUE;
 }
 
@@ -1188,6 +1253,7 @@ BOOL MoveFileExA(char *from,char *to,DWORD flags)
 #endif
     file=findFile(from);
     if (!file) return FALSE;
+    power();
     if (findFile(to)) {
         /* A file that cannot be deleted (in use) cannot be replaced. */
         if (!(flags & 1) || removeFile(to)) return FALSE;
@@ -1564,8 +1630,13 @@ LONG RegEnumKeyExA(HKEY h,DWORD index,char *name,DWORD *n,DWORD *res,DWORD *cls,
 #endif
 
 #ifdef _WIN32
+static int restartUnmarks;
 LONG RegDeleteKeyA(HKEY root,const char *key)
 {
+    if (root==HKEY_LOCAL_MACHINE && samePath(key,"SOFTWARE\\WINWDM-Restart")) {
+        ++restartUnmarks;
+        return ERROR_FILE_NOT_FOUND;
+    }
     if (root==HKEY_LOCAL_MACHINE && samePath(key,TEST_DIAG_KEY)) {
         if (!diagExists) return ERROR_FILE_NOT_FOUND;
         if (diagChildExists) return ERROR_ACCESS_DENIED;
@@ -1611,6 +1682,9 @@ LONG RegFlushKey(HKEY h)
 
 LONG RegCloseKey(HKEY h)
 {
+#ifdef WK_INSTALL_MAINT_TEST
+    if (h==TEST_RESTART) return ERROR_SUCCESS;
+#endif
     if (h==TEST_ARP_HANDLE) {
         check(arpHandleOpen,"close the uninstall key once");
         arpHandleOpen=0;
@@ -1710,9 +1784,13 @@ int WkKmdfApply(HWND owner,int keep,int upgrade,int silent,BOOL *restart)
 BOOL WkService(const char *path,BOOL install)
 {
     (void)path; (void)install;
+    power();
     ++driverCalls;
 #ifdef _WIN32
     hiveWritten();
+#endif
+#ifdef WK_INSTALL_MAINT_TEST
+    if (serviceTracked && !failService) serviceGone=!install;
 #endif
     return failService ? FALSE : TRUE;
 }
@@ -1727,6 +1805,7 @@ BOOL WkEditVxd(const char *path,BOOL install)
 BOOL WkGroup(HWND w,const char *dir,BOOL install)
 {
     (void)w; (void)dir;
+    power();
     ++groupCalls;
     if (groupItemCount+4>GROUP_ITEMS) { ++failures; return FALSE; }
     if (install) {
@@ -2859,6 +2938,149 @@ static void firstCut(void)
     }
 }
 
+/* A run, until it ends or the power goes: 1 or 0 as Setup answers, -1. */
+static __attribute__((noinline)) int runUntil(int step)
+{
+    if (__builtin_setjmp(cutTo)) return -1;
+    cutIn=step;
+    return WkInstall(0,0,2,0x600,TRUE) ? 1 : 0;
+}
+
+static __attribute__((noinline)) int powerRun(int step,int loss)
+{
+    int i, answer=runUntil(step);
+    cutIn=0;
+    if (answer>=0) return answer;
+    /* The machine starts again. What was not flushed is there, or empty, or
+     * zeros in its whole length, or there in half. */
+    for (i=0;i<FS_STREAMS;++i) streams[i].used=0;
+    for (i=0;i<FAKE_HANDLES;++i) fakeHandles[i].used=0;
+    for (i=0;i<fsFileCount;++i) {
+        FsFile *f=&fsFiles[i];
+        if (!f->unflushed) continue;
+        if (loss==1) f->size=0;
+        if (loss==2) memset(f->data,0,f->size);
+        if (loss==3) f->size/=2;
+        f->unflushed=0;
+    }
+    traceLog=NULL;
+    arpHandleOpen=hiveOwed=groupItemCount=0;
+    return -1;
+}
+
+static void firstReady(void)
+{
+    reset();
+    seedCng();
+    osVersion=0x3303UL;
+    serviceGone=serviceTracked=TRUE;
+}
+
+static BOOL firstWhole(void)
+{
+    int i;
+    char path[PATH_CAP];
+    for (i=0;i<KIT_FILE_COUNT;++i) {
+        wsprintf(path,"%s\\%s",KITDIR,files[i]);
+        if (!hasBytes(path,"source file",11)) return FALSE;
+#ifdef FIRST_HOST_FILE
+        if (i>=FIRST_HOST_FILE) {
+            char id[CNG_ID_CAP];
+            hostReceipt(path,path,FALSE);
+            if (!readCngId(path,id)) return FALSE;
+        }
+#endif
+    }
+    return !serviceGone && !findFile(KITDIR "\\KIT.NEW") && installedKit()==WK_KIT_CURRENT &&
+           hasBytes(KITDIR "\\KIT.ID",marker,sizeof(marker)-1) &&
+           hasBytes(KITDIR "\\WDM600.ID",marker,sizeof(marker)-1);
+}
+
+/* A first installation cut at each step that writes, whatever the disk had
+ * by then, and again in the run after it: the next run finishes it. */
+static void firstInstallCuts(void)
+{
+    int step, loss, again, steps=0;
+    char what[80];
+    for (loss=0;loss<4;++loss) {
+        for (step=1;;++step) {
+            firstReady();
+            if (powerRun(step,loss)>=0) break;
+            if (powerRun(0,0)!=1 || !firstWhole()) {
+                sprintf(what,"finish after a cut at step %d, loss %d",step,loss);
+                check(FALSE,what);
+            }
+            for (again=1;;again+=7) {
+                int answer;
+                firstReady();
+                powerRun(step,loss);
+                answer=powerRun(again,loss);
+                if (answer<0) answer=powerRun(0,0);
+                else again=1000;                /* that run was not cut */
+                if (answer!=1 || !firstWhole()) {
+                    sprintf(what,"finish after cuts at steps %d and %d, loss %d",step,again,loss);
+                    check(FALSE,what);
+                }
+                if (again>=1000) break;
+            }
+        }
+        steps=step-1;
+        check(firstWhole(),"a run that is not cut");
+    }
+    check(steps>40,"the cuts reach every file of the kit");
+}
+
+/* A folder of someone else is left as it is, also one with files of Setup's
+ * names or a mark that is not Setup's; in Setup's own one, others' files. */
+static void firstInstallOthers(void)
+{
+    static const struct { const char *name, *data, *beside; } held[]={
+        {"NOTES.TXT","mine",NULL},
+        {"WINWDM.SYS","source file",NULL},
+        {"KIT.NEW","someone's",NULL},
+        {"KIT.NEW","","WINWDM.SYS"},            /* an earlier Setup's, cut */
+        {"KIT.NEW","RDC WinWDM","WINWDM.SYS"},  /* in part, and not alone */
+        {"KIT.ID","someone's","KIT.NEW"},
+    };
+    unsigned i;
+    int before, file;
+    char path[PATH_CAP], what[80];
+    for (i=0;i<sizeof(held)/sizeof(*held);++i) {
+        firstReady();
+        mkdir(KITDIR);
+        wsprintf(path,"%s\\%s",KITDIR,held[i].name);
+        seedBytes(path,held[i].data,strlen(held[i].data));
+        if (held[i].beside) {
+            wsprintf(path,"%s\\%s",KITDIR,held[i].beside);
+            if (!strcmp(held[i].beside,"KIT.NEW")) seedBytes(path,newMark,sizeof(newMark)-1);
+            else seedFile(path);
+        }
+        before=fsFileCount;
+        sprintf(what,"folder %u of someone else",i);
+        check(!WkInstall(0,0,2,0x600,FALSE) && messageCount==1 && serviceGone,what);
+        wsprintf(path,"%s\\%s",KITDIR,held[i].name);
+        check(hasBytes(path,held[i].data,strlen(held[i].data)),"its file is as it was");
+        for (file=before=0;file<fsFileCount;++file) before+=startsWithFold(fsFiles[file].path,KITDIR "\\");
+        check(before==1+(held[i].beside!=NULL),"and nothing came to it");
+    }
+    firstReady();
+    powerRun(12,0);
+    seedBytes(KITDIR "\\NOTES.TXT","mine",4);
+    check(powerRun(0,0)==1 && firstWhole() && hasBytes(KITDIR "\\NOTES.TXT","mine",4),
+          "another file in Setup's own folder stays");
+    /* One of Setup's files cannot be taken back: the mark tells the next run. */
+    firstReady();
+    strcpy(failWriteName,KITDIR "\\UNINST.EXE");
+    strcpy(failRemoveName,KITDIR "\\INFO.EXE");
+    check(!WkInstall(0,0,2,0x600,TRUE) && findFile(KITDIR "\\INFO.EXE") && newMarkWhole(KITDIR),"a rollback that leaves a file");
+    failWriteName[0]=failRemoveName[0]=0;
+    check(WkInstall(0,0,2,0x600,TRUE) && firstWhole(),"and the run after it");
+    /* The mark does not reach the disk: no file is brought. */
+    firstReady();
+    failFlush=KITDIR "\\KIT.NEW";
+    check(!WkInstall(0,0,2,0x600,TRUE) && !findDir(KITDIR),"no mark, no installation");
+}
+
 static void upgradeFailures(void)
 {
     unsigned i, fault, removeAfter;
@@ -3045,6 +3267,9 @@ static void upgradeSystemDrivers(void)
     seedUpgrade();
     seedBytes(files[0].path,"host of 1.8",11);
     check(runUpgrade() && hasBytes(files[0].path,"source file",11),"replace the host of 1.8");
+    seedUpgrade();
+    seedBytes(files[0].path,"host of 1.9",11);
+    check(runUpgrade() && hasBytes(files[0].path,"source file",11),"replace the host of 1.9");
     /* A move that was cut lost the name: the staged copy, or for the host the
      * service that names it, says whose it is. */
     for (i=0;i<2;++i) {
@@ -3671,6 +3896,97 @@ static void upgradePreflight(void)
     checkUpgradeFiles(TRUE);
 }
 
+/* What SETUP.EXE /REDIST is told, and the mark every run leaves that needs a
+ * restart (record 0220). */
+static int restartOf(BOOL done,int code)
+{
+    int marks=restartMarks;
+    restartMarks=0;
+    check(WkInstallDoneCode()==(done && marks && redistRun ? 10 : 0) || !done,"the end's code follows the mark");
+    check(done ? !code : WkInstallExitCode()==code,"the code of this run");
+    restartNoted=FALSE;
+    return marks;
+}
+
+static void restartIsNoted(void)
+{
+    static const char pending[]="\\??\\" KITDIR "\\INFO.EXE\0\0";
+    int redist;
+    previousStamp=previousStamps[0];
+    for (redist=0;redist<2;++redist) {
+        redistRun=redist;
+        restartMarks=0; restartNoted=FALSE;
+        reset();
+        check(!restartOf(WkInstall(0,0,0,0x110,TRUE),0),"a first installation needs no restart");
+        check(!restartOf(WkInstall(0,0,-1,0,TRUE),0),"nor does a repair with nothing to put back");
+        check(restartOf(WkInstall(0,0,-1,0x105,TRUE),0)==1,"another level does");
+        check(!restartOf(WkInstall(0,0,-1,0x105,TRUE),0),"the same one again does not");
+        seedBytes(KITDIR "\\WINWDM.SYS","altered",7);
+        check(restartOf(WkInstall(0,0,-1,0,TRUE),0)==1,"a driver put back does");
+        seedBytes(KITDIR "\\INFO.EXE","altered",7);
+        failMove=KITDIR "\\INFO.N16";
+        check(!restartOf(WkInstall(0,0,-1,0,TRUE),2),"a repair that fails");
+        busyProgram=KITDIR "\\INFO.EXE";
+        check(!restartOf(WkInstall(0,0,-1,0,TRUE),redist ? 5 : 2),"and one that an open program stops");
+        busyProgram=NULL;
+        failMove=NULL;
+        check(!restartOf(WkInstall(0,0,-1,0,TRUE),0),"are finished by the next run");
+        audioNeedsRestart=TRUE;
+        check(restartOf(WkInstall(0,0,-1,0,TRUE),0)==1,"the audio settings do");
+        audioNeedsRestart=FALSE;
+        restartMarkFails=1;
+        check(WkInstall(0,0,-1,0x120,TRUE) && WkInstallDoneCode()==(redist ? 10 : 0) && !restartMarks,
+              "a mark that cannot be made changes nothing else");
+        restartMarkFails=0; restartNoted=FALSE;
+        seedUpgrade();
+        restartMarks=0; restartNoted=FALSE;
+        pendingRename=pending;
+        pendingRenameSize=sizeof(pending);
+        check(!restartOf(runUpgrade(),redist ? 5 : 2),"a restart first");
+        pendingRename=NULL;
+        busyProgram=KITDIR "\\INFO.EXE";
+        check(!restartOf(runUpgrade(),redist ? 5 : 2),"a program to close first");
+        busyProgram=NULL;
+        serviceImage="C:\\other.sys";
+        check(!restartOf(runUpgrade(),2),"a stop of any other kind keeps its code");
+        serviceImage="\\SystemRoot\\WINWDM\\WINWDM.SYS";
+        check(restartOf(runUpgrade(),0)==1,"an upgrade needs a restart");
+        reset();
+        kmdfOffered=1;
+        WkSetKmdfChoice(1);
+        kmdfResult=WK_KMDF_RESTART;
+        check(restartOf(WkInstall(0,0,2,0x600,TRUE),0)==1,"a framework that waits for the restart");
+        kmdfResult=WK_KMDF_DONE;
+        check(!restartOf(WkInstall(0,0,-1,0,TRUE),0),"and one that does not");
+        kmdfOffered=0;
+        WkSetKmdfChoice(-1);
+        restartUnmarks=0;
+        check(WkUninstall(0) && restartUnmarks==1,"Uninstall takes the mark with the kit");
+        reset();
+        registerExit=2;
+        check(restartOf(WkInstall(0,0,0,0x110,TRUE),redist ? 5 : 1)==1,"a driver host that is to be made after the restart");
+        registerExit=0;
+    }
+    redistRun=FALSE;
+}
+
+/* A marker in part says nothing about a choice that is there: it is the
+ * user's, and stays at Uninstall (issue 0039). */
+static void tornMarkerNoClaim(void)
+{
+    static const char *const parts[]={"","WINWDM soft"};
+    unsigned i;
+    for (i=0;i<2;++i) {
+        reset();
+        check(WkInstall(0,0,0,0x110,TRUE),"install the base kit");
+        pendingApproximate=1;
+        seedBytes(KITDIR "\\WDM120.ID",parts[i],strlen(parts[i]));
+        check(WkInstall(0,0,-1,0,TRUE) && !findFile(KITDIR "\\WDM120.ID") && pendingApproximate==1,
+              "a repair takes a marker in part for no claim");
+        check(WkUninstall(0) && pendingApproximate==1,"and Uninstall keeps the choice");
+    }
+}
+
 static void upgradeDesktopRefusal(void)
 {
     reset();
@@ -3773,8 +4089,8 @@ static void maintenanceNt3KmdfAfterFlush(void)
     hiveSteps=hiveSettled=0;
     check(WkInstall(0,0,2,0x600,TRUE),"install with the KMDF framework");
     check(hiveSteps==7 && hiveSettled==7,"the service, the audio settings, the framework, the driver host and its mark, and the early start each reach the disk");
-    check(kmdfCalls==1 && kmdfVolumeFlushesBefore==1 && kmdfKitVersionFlushesBefore>=1,
-          "the KMDF step follows the KIT.VER and volume flushes");
+    check(kmdfCalls==1 && kmdfVolumeFlushesBefore==1 && kmdfKitVersionFlushesBefore==2,
+          "the KMDF step follows a KIT.VER flush of its own and the volume flush");
     check(kmdfHostAsksBefore==0 && hostAsks==1,"the driver host's start is set after it");
     reset();
     kmdfResult=WK_KMDF_FAILED;
@@ -3874,6 +4190,10 @@ int main(void)
             runCase("a file for the system's folder fails or is cut",systemStageFaults);
         }
     }
+    runCase("a first installation cut at every step",firstInstallCuts);
+    runCase("a WINWDM folder of someone else",firstInstallOthers);
+    runCase("a marker in part claims nothing",tornMarkerNoClaim);
+    runCase("a restart is noted, and told to a starter",restartIsNoted);
     runCase("NT 4.0 Explorer kit refusal",upgradeDesktopRefusal);
     runCase("upgrade replaces an earlier companion",upgradeCng);
     runCase("maintenance level ownership",maintenanceOwnership);

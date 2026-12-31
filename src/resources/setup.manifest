@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- SETUP.EXE: it asks for no elevation. On Windows Vista and later it changes nothing.
+     Copyright (c) 2026 Retro Driver Consortium. SPDX-License-Identifier: GPL-2.0-or-later -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="1.0.0.0" processorArchitecture="X86" name="RetroDriverConsortium.RDC.WinWDMSetup" type="win32"/>
+  <description>RDC WinWDM Setup</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+</assembly>

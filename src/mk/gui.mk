@@ -163,10 +163,11 @@ build/KITCHK.EXE: qa/guest_check.c include/protocol.h include/wdm_target.h inclu
 	$(W32_WIN) name $@ option map=build/KITCHK.map file build/guest_check.obj library $(RT32)
 	$(PE_NORMALISE) $@
 
-build/SETUP.EXE: gui/setup_launcher.c gui/setup_launcher.h resources/gui.rc resources/setup.ico | build
-	$(W32CC) $(RT_WARN) -fo=build/setup_launcher.obj $<
-	$(W32_WIN) name build/SETUP.tmp option map=build/SETUP.map file build/setup_launcher.obj library $(RT32)
-	wrc -q -r -bt=nt -dWK_SETUP -fo=build/setup_launcher.res resources/gui.rc
+build/SETUP.EXE: gui/setup_launcher.c gui/setup_launcher.h gui/setup_redist.h gui/setup_redist_run.h installer/kit_version.nsh \
+    resources/gui.rc resources/setup.ico resources/setup.manifest | build
+	$(W32CC) $(RT_WARN) -dWK_KIT_VERSION=$(KIT_VERSION) -fo=build/setup_launcher.obj $<
+	$(W32_WIN) name build/SETUP.tmp option map=build/SETUP.map file build/setup_launcher.obj library $(RT32),advapi32
+	wrc -q -r -bt=nt -dWK_SETUP -dWK_STARTER -fo=build/setup_launcher.res resources/gui.rc
 	wrc -q -bt=nt build/setup_launcher.res build/SETUP.tmp
 	$(PE_NORMALISE) build/SETUP.tmp
 	mv build/SETUP.tmp $@
@@ -491,6 +492,8 @@ build/WIN95/WDMWAV16.DRV: mmdrv/wdmwav16.c mmdrv/wdmwav16.def mmdrv/wdmwav16.lnk
 	    file build/rt/dll16.obj,build/wdmwav16-16.obj,build/wavepcm-16.obj,build/wkmix-16.obj library $(RT16)
 
 CHECK_SELFTESTS += qa/winmm95_setup_test.py
+# WININIT.INI behind the profile cache (issue 0041).
+CHECK_SELFTESTS += qa/setup_rename_queue_test.py
 CHECK_TESTS += build/winmm95_test build/winmm95_ks_test
 build/winmm95_test: qa/winmm95_test.c qa/winmm95_win16.c qa/winmm95_win16.h qa/winmm95_mix.h mmdrv/wdmwav16.c \
     mmdrv/wavmix16.h mmdrv/wavmxd16.h mmdrv/wkmxd.h mmdrv/wkmix.c mmdrv/wkmix.h \
@@ -504,6 +507,10 @@ build/winmm95_ks_test: qa/winmm95_ks_test.c qa/winmm95_ks.h qa/vmm_pnplife_host/
 
 CHECK_TESTS += build/setup_launcher_test build/setup_levels_test build/setup_desktop_policy_test build/setup_kmdf_policy_test build/setup_kmdf_files_test build/setup_kmdf98_test build/setup_kmdf95_test build/setup_kmdf_legacy_test build/setup_upgrade_test build/setup_storage_test build/setup_supplement98_test
 build/setup_launcher_test: qa/setup_launcher_test.c gui/setup_launcher.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+CHECK_TESTS += build/setup_redist_test
+build/setup_redist_test: qa/setup_redist_test.c gui/setup_redist.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 build/setup_desktop_policy_test: qa/setup_desktop_policy_test.py | build
@@ -534,6 +541,11 @@ build/setup_upgrade_test: qa/setup_upgrade_test.py | build
 build/setup_supplement98_test: qa/setup_supplement98_test.py | build
 	tr -d '\r' < $< > $@
 	chmod +x $@
+
+# Another converter leaves every Explorer Setup as it was (record 0219); needs makensis.
+.PHONY: converter-apart
+converter-apart:
+	python3 -B qa/converter_apart.py
 
 .PHONY: setup-kmdf-files-compile-check
 setup-kmdf-files-compile-check: build/setup_kmdf_files_test build/setup_kmdf98_test build/setup_kmdf95_test build/setup_kmdf_legacy_test

@@ -141,6 +141,7 @@ SilentInstall silent
 Var NativeAddonInstalled
 Var Wdm120ApproxBefore
 Var Wdm120Held
+Var RestartNoted
 Var Wdm120Moved
 Var Wdm120Placed
 Var SetupComponentFailed

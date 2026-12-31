@@ -622,7 +622,7 @@ class Build:
     # src/mk/nt.mk's HOST_SOURCES and HOST_REUSED.
     HOST_SOURCES = ['hmain', 'hmsihlpr', 'hlog', 'hload', 'hexport', 'hxptimernt', 'hdriver', 'hxpmemory', 'hkernel', 'hkernel2', 'hxpversion', 'hxpidentity', 'hkernel3', 'hsecurity', 'hbus',
                     'htree', 'hrundown', 'hpnp', 'hpnp_pdo', 'hdma', 'hwdm', 'hobjtype', 'hnpxtimer', 'hwdm600', 'hwdmwdf', 'hirp', 'hio120', 'hreg', 'hfile', 'husb', 'husb_urb', 'husb_comp', 'hksusb', 'hport',
-                    'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'pcmix', 'haudio', 'hstrlockc', 'hresassign', 'hcov2a', 'hcov2b', 'hcov2c', 'hcov2d', 'h600use']
+                    'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'pcmix', 'haudio', 'hstrlockc', 'hresassign', 'hcov2a', 'hcov2b', 'hcov2c', 'hcov2d', 'h600use', 'h600more']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
                    'usbd_legacy', 'usbd_w7', 'remove_lock', 'wdremovedbg', 'wdmsvc', 'wdmpower', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmrange', 'wdmcpu', 'wdxpversion', 'wdxpqlock', 'csq', 'irp', 'wkevlog', 'wdmwmilib']
 
@@ -749,6 +749,17 @@ class Build:
         self.check_compiled()
         imports = self.import_lib('wk6use-imports', 'ntoskrnl.exe', names)
         self.link('WK6USE.SYS', [probe, memory], [imports] +
+                  [os.path.join(self.w2k, 'libfre', 'i386', n) for n in ('ntoskrnl.lib', 'hal.lib')])
+
+    def group_wk6more(self):
+        """WK6MORE.SYS, the guest probe of design record 0218."""
+        with open(os.path.join(self.src, 'qa', 'wk6more_imports.h'), encoding='ascii') as f:
+            names = [line[7:-2] for line in f if line.startswith('IMPORT(')]
+        probe = self.cc('wk6more', 'qa/wk6more.c', self.ddk())
+        memory = self.cc('wk6more-memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET']))
+        self.check_compiled()
+        imports = self.import_lib('wk6more-imports', 'ntoskrnl.exe', names)
+        self.link('WK6MORE.SYS', [probe, memory], [imports] +
                   [os.path.join(self.w2k, 'libfre', 'i386', n) for n in ('ntoskrnl.lib', 'hal.lib')])
 
     def group_athprobe(self):
@@ -937,6 +948,7 @@ class Build:
                 raise SystemExit('build_msvc: tests needs %s (groups nt and class first)' % need)
         self.group_wkw600test()
         self.group_wk6use()
+        self.group_wk6more()
         self.group_wkres()
         self.group_wkke()
         for top in (self.obj, self.logs):
@@ -2387,7 +2399,7 @@ def main(argv):
     p.add_argument('--avstream-trace', action='store_true', help='trace capture requests, USB transfers and pin teardown in WDMHOST.SYS')
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
-    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'wkw600test', 'wk6use', 'athprobe', 'wkhvprobe', 'wkthwait', 'selftest', 'vmm', 'wkw120vxd', 'w32',
+    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'wkw600test', 'wk6use', 'wk6more', 'athprobe', 'wkhvprobe', 'wkthwait', 'selftest', 'vmm', 'wkw120vxd', 'w32',
                                                  'w120',
                                                  'rel1probes', 'ntioprobe', 'msiq', 'host-msiq-fail', 'info-probe', 'wkres', 'wkke', 'wkke2', 'wkkex', 'ke2call', 'w600t', 'w600s',
                                                  'stream-section11', 'ks-k1', 'ks-k3', 'ks-io', 'wdfldr', 'wkwdfh'])
@@ -2459,7 +2471,7 @@ def main(argv):
             (args.nt4ddk, 'lib/i386/free/ntoskrnl.lib', '--nt4ddk, WK_NT4DDK or tools/nt4ddk')]
     if args.groups in (['w32'], ['info-probe'], ['ke2call']):
         need = []
-    elif set(args.groups) <= {'rel1probes', 'ntioprobe', 'msiq', 'wkw600test', 'wk6use', 'wkhvprobe', 'wkthwait',
+    elif set(args.groups) <= {'rel1probes', 'ntioprobe', 'msiq', 'wkw600test', 'wk6use', 'wk6more', 'wkhvprobe', 'wkthwait',
                              'stream-section11', 'ks-k1', 'ks-k3', 'ks-io', 'wdfldr', 'wkwdfh', 'w120', 'w600s'}:
         need = need[:2]  # These test images link only 2000 DDK libraries.
     if {'w32', 'info-probe', 'ke2call'} & set(args.groups) and not (args.watcom and os.path.isfile(os.path.join(args.watcom, 'h', 'stdio.h'))):

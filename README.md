@@ -23,7 +23,7 @@ More: [Known limitations](#known-limitations).
 
 It provides a practical subset of each interface, chosen from surveys of real drivers. A driver that imports a missing function is refused at load; some functions are approximate: [Approximate WDM names](docs/using/approximate-apis.md).
 
-**Contents:** [Installation](#installation) - [HD Audio with WDMHDA](#hd-audio-with-wdmhda) - [Settings](#settings) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Which Windows and what it provides](#which-windows-and-what-it-provides) - [Architecture](#architecture) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
+**Contents:** [Installation](#installation) - [For driver makers](#for-driver-makers) - [HD Audio with WDMHDA](#hd-audio-with-wdmhda) - [Settings](#settings) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitations) - [Which Windows and what it provides](#which-windows-and-what-it-provides) - [Architecture](#architecture) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licence](#licence)
 
 ## Installation
 
@@ -54,16 +54,16 @@ Setup makes no desktop shortcuts. Its tools are in the Start menu, Programs, **R
 
 ### Upgrading from an earlier release
 
-**v1.5 to v1.8:** run `SETUP.EXE`, at the top of the unzipped new package, over the installed kit. Then restart Windows. Do not remove the earlier kit first. Your WDM level, KMDF, drivers and settings are kept; on Windows 95 the WDM sound driver stays on unless you turned it off.
+**v1.5 to v1.9:** run `SETUP.EXE`, at the top of the unzipped new package, over the installed kit. Then restart Windows. Do not remove the earlier kit first. Your WDM level, KMDF, drivers and settings are kept; on Windows 95 the WDM sound driver stays on unless you turned it off.
 
 - On Windows NT 4.0, use the installer you used before: `nt3-4\nt4\SETUP.EXE` for Explorer, `nt3-4\SETUP.EXE` for Program Manager.
 - If the upgrade stops before the end, run Setup again.
-- On Windows 95: if an upgrade to 1.7 left you without sound, restart Windows and install 1.9 over it.
+- On Windows 95: if an upgrade to 1.7 left you without sound, restart Windows and install 1.10 over it.
 - One exception on Windows 95, 98 and Me: KMDF drivers that ran on Microsoft's files move to the kit's own framework.
 
 **v1.2, v1.3 or v1.4:** Setup refuses to install over them. Remove the earlier kit first: see [Moving from an earlier kit](docs/using/install.md#moving-from-an-earlier-kit).
 
-More: [Upgrading](docs/using/install.md#upgrading-from-v15-to-v18).
+More: [Upgrading](docs/using/install.md#upgrading-from-v15-to-v19).
 
 ### Installing a driver on top
 
@@ -99,6 +99,18 @@ Then install the converted driver:
 
 - **Windows 95 and 98 First Edition:** from Found New Hardware or with **Have Disk**, give the output folder. Restart when Windows asks.
 - **Windows 98 Second Edition, Me, 2000, XP and Server 2003:** in Device Manager, choose **Update Driver**, then **Have Disk**, and give the output folder. Restart when Windows asks. If the driver needs the optional WDM services on Windows 2000, XP or Server 2003, [adopt it by its service name](docs/using/install.md#the-approximate-wdm-option-on-windows-2000).
+
+## For driver makers
+
+Your installer can bring rdc-winwdm with it. Ship `SETUP.EXE`, `LICENSE`, `licenses`, `readme.txt` and the folders of the Windows versions you support, and run:
+
+```
+SETUP.EXE /REDIST
+```
+
+Without `/WDM=` a new installation gets WDM 1.00 on Windows 95 and 1.10 on NT 3.1 to 4.0. Add `/WDM=level` only if your driver needs a higher one.
+
+Setup asks nothing, installs or upgrades only if needed, and its exit code says whether you can go on. Files, exit codes and examples: [Installing RDC WinWDM from another program](docs/using/redistributable.md).
 
 ## HD Audio with WDMHDA
 
@@ -184,7 +196,7 @@ n/a means Windows supplies the feature itself. Setup, uninstall, the log collect
 
 ## Architecture
 
-![Architecture of RDC WinWDM v1.9 showing Setup, HOSTCTL and the INF Converter above the WDM hosts and supplements, class modules, KMDF pair and native system services](docs/architecture.svg)
+![Architecture of RDC WinWDM v1.10 showing Setup, HOSTCTL and the INF Converter above the WDM hosts and supplements, class modules, KMDF pair and native system services](docs/architecture.svg)
 
 Setup, HOSTCTL and the INF Converter manage WDM and KMDF support. The WDM host or supplement depends on the Windows system. [Architecture](docs/architecture.md) explains the drawing.
 
@@ -219,7 +231,7 @@ Build the driver images on Windows first. On Linux, `sh src/installer/cloud-buil
 
 Start with the [documentation index](docs/README.md).
 
-- **Using rdc-winwdm.** [Installation](docs/using/install.md), [Guides](docs/using/guides/README.md), [Driver host](docs/using/wdm-driver-host.md), [HD Audio with WDMHDA](docs/using/hd-audio.md), [RDC INF Converter](docs/using/inf-converter.md), [The maximum reported level](docs/using/maximum-level.md), [Approximate WDM names](docs/using/approximate-apis.md), [Driver host registry keys](docs/using/wdmhost-keys.md), [Collect a diagnostic report](docs/using/log-collect.md), [Scope](docs/using/scope.md), [The package](docs/using/package.md), [Known limitations](docs/using/known-limitations.md), [Release notes](docs/using/release-notes.md)
+- **Using rdc-winwdm.** [Installation](docs/using/install.md), [Guides](docs/using/guides/README.md), [Driver host](docs/using/wdm-driver-host.md), [HD Audio with WDMHDA](docs/using/hd-audio.md), [RDC INF Converter](docs/using/inf-converter.md), [The maximum reported level](docs/using/maximum-level.md), [Approximate WDM names](docs/using/approximate-apis.md), [Driver host registry keys](docs/using/wdmhost-keys.md), [Collect a diagnostic report](docs/using/log-collect.md), [Scope](docs/using/scope.md), [The package](docs/using/package.md), [Installing it from another program](docs/using/redistributable.md), [Known limitations](docs/using/known-limitations.md), [Release notes](docs/using/release-notes.md)
 - **Writing drivers.** [Source interface](docs/using/source-interface.md), [VMM gateway](docs/using/vmm-gateway.md), [AVStream capture](docs/using/avstream.md)
 - **Contributing.** [Working rules](AGENTS.md), [Architecture](docs/architecture.md), [Building](docs/build.md), [Roadmap](docs/roadmap.md), [Design records](docs/design/README.md), [Issues](docs/issues/README.md)
 - **Test records.** [Test records](docs/testing/README.md)

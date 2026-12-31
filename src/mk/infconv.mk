@@ -34,7 +34,7 @@ build/drvnames-checked: build/drvnames.h qa/infconv/drvnames.h
 	touch $@
 
 build/infconv_test: qa/infconv_test.c $(INFCONV_CORE) rt/rtsha256.c \
-        $(INFCONV_HEADER) include/rdckver.h $(INFCONV_NAMES) rt/rtsha256.h rt/wkrt.h build/drvnames-checked | build
+        $(INFCONV_HEADER) include/rdckver.h $(INFCONV_NAMES) rt/rtsha256.h rt/wkrt.h qa/hostctl_inf.h qa/hostctl_noclobber.h build/drvnames-checked | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 .PHONY: check-infconv

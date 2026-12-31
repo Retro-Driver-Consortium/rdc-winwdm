@@ -168,20 +168,32 @@ static void testKeDeregisterProcessorChangeCallback(void)
     assert(allocations == 0);
 }
 
+static LONG counterAtEnd = -1;
+static ULONG *busyCells;
+LONG WhInterlockedAdd(volatile LONG *value, LONG add)
+{
+    assert(value == (volatile LONG *)&busyCells[1]);
+    if (add < 0) counterAtEnd = (LONG)busyCells[0];
+    return *value += add;
+}
+
 static void testPoStartDeviceBusy(void)
 {
-    ULONG cells[] = { 21, 22, 23 };
+    ULONG cells[] = { 21, 2, 23 };
+    busyCells = cells;
     WhCov2PoStartDeviceBusy(cells);
     WhCov2PoStartDeviceBusy(NULL);
-    assert(cells[0] == 0 && cells[1] == 22 && cells[2] == 23);
+    assert(cells[0] == 21 && cells[1] == 3 && cells[2] == 23);
 }
 
 static void testPoEndDeviceBusy(void)
 {
-    ULONG cells[] = { 21, 22, 23 };
+    ULONG cells[] = { 21, 2, 23 };
+    busyCells = cells;
     WhCov2PoEndDeviceBusy(cells);
     WhCov2PoEndDeviceBusy(NULL);
-    assert(cells[0] == 21 && cells[1] == 22 && cells[2] == 23);
+    /* The counter is 0 before the last period is taken away. */
+    assert(cells[0] == 0 && cells[1] == 1 && cells[2] == 23 && counterAtEnd == 0);
 }
 
 static void testPoSetDeviceBusyEx(void)

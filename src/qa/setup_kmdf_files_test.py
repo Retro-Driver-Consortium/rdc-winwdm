@@ -86,6 +86,10 @@ ShowInstDetails show
 !define KMDF_STAGE_ROOT "@STAGEROOT@"
 !define KMDF_HELPER_SHA256 "@DIGEST@"
 !include "@SHA256@"
+!include "@REDIST@"
+; The mark that a restart is outstanding is a key of the machine: not here.
+Function RestartMark
+FunctionEnd
 Var Maintenance
 Var KmdfResult
 Var KmdfInstalled
@@ -282,6 +286,7 @@ def harness_text(arp, helper, notice, licence, coinstaller, stage_root, log, dig
                        ("@LICENCE@", nsis_path(licence)), ("@COINSTALLER@", nsis_path(coinstaller)),
                        ("@DIGEST@", digest or hashlib.sha256(Path(helper).read_bytes()).hexdigest().upper()),
                        ("@SHA256@", nsis_path(INSTALLER / "setup_sha256.nsh")),
+                       ("@REDIST@", nsis_path(INSTALLER / "setup_redist.nsh")),
                        ("@STAGEROOT@", nsis_path(stage_root)),
                        ("@LOG@", nsis_path(log)),
                        ("@VARS@", variables), ("@FUNCTIONS@", functions),

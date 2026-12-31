@@ -24,6 +24,8 @@ BOOL WkKernelReady(void);
 BOOL WkPciCheck(void);
 BOOL WkInstall(HWND owner, unsigned selection, int approximate, unsigned wdmLevel, BOOL silent);
 int WkInstallExitCode(void);
+void WkSetRedist(void);
+int WkInstallDoneCode(void);
 BOOL WkCheckSetupSystem(HWND owner, BOOL quiet);
 BOOL WkRefuseUnsupportedKit(HWND owner, BOOL quiet);
 BOOL WkInstalledComponents(void);

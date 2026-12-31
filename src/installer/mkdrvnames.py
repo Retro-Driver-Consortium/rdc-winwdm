@@ -259,6 +259,13 @@ def build():
         elif name == "ExSetResourceOwnerPointerEx":
             # NT 3.50 and 3.51 own their resources but have no native setter.
             put(("nt31", "nt4"), "ntoskrnl.exe", name, "V", 20)
+        elif name in ("KeSaveExtendedProcessorState", "KeRestoreExtendedProcessorState"):
+            # Only on the kernels the host can identify, and not on NT 4.0,
+            # whose own pair loses the register stack (record 0218).
+            put(("nt31", "nt35", "nt351"), "ntoskrnl.exe", name, "C", 20)
+        elif name == "CmKeyObjectType":
+            # Only on the kernels the host can identify (record 0218).
+            put(old, "ntoskrnl.exe", name, "C", 20)
         elif name in default_names:
             put(old, "ntoskrnl.exe", name, "W", 25)
         else:

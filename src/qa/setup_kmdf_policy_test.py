@@ -278,6 +278,7 @@ RequestExecutionLevel user
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !include "Sections.nsh"
+!include "@REDIST@"
 !define ARP "kit"
 Var LevelSystem
 Var Wdm600Machine
@@ -498,12 +499,15 @@ def run_switchline(makensis):
         return len(SWITCHLINE_CASES)
 
 
+REDIST = str(INSTALLER / "setup_redist.nsh")
+
+
 def run_cases(makensis, functions, define, cases, compile_only=False):
     with tempfile.TemporaryDirectory(prefix="kmdf-policy-",
                                      dir=os.environ.get("WINWDM_POLICY_SCRATCH", SRC / "build")) as scratch:
         scratch = Path(scratch)
         environment = dict(os.environ, TEMP=str(scratch), TMP=str(scratch))
-        (scratch / "kmdf.nsi").write_text(PROGRAM.replace("@FUNCTIONS@", functions), encoding="ascii")
+        (scratch / "kmdf.nsi").write_text(PROGRAM.replace("@FUNCTIONS@", functions).replace("@REDIST@", REDIST), encoding="ascii")
         flags = [] if define == "KMDF_NO_PAIR" else ["/DKMDF_OWN_PAIR"]
         if define == "KMDF_OWN_AMD64":
             flags.append("/DKMDF_OWN_AMD64")
@@ -727,6 +731,7 @@ SilentInstall silent
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !include "Sections.nsh"
+!include "@REDIST@"
 !define BST_CHECKED 1
 Var LevelSystem
 Var Wdm600Machine
@@ -830,7 +835,7 @@ def run_leave(makensis, source, levels, compile_only):
                                          dir=os.environ.get("WINWDM_POLICY_SCRATCH", SRC / "build")) as scratch:
             scratch = Path(scratch)
             environment = dict(os.environ, TEMP=str(scratch), TMP=str(scratch))
-            (scratch / "leave.nsi").write_text(LEAVE_PROGRAM.replace("@FUNCTIONS@", rest + copy), encoding="ascii")
+            (scratch / "leave.nsi").write_text(LEAVE_PROGRAM.replace("@FUNCTIONS@", rest + copy).replace("@REDIST@", REDIST), encoding="ascii")
             subprocess.run([makensis, "/V2", "leave.nsi"], cwd=scratch, env=environment, check=True,
                            creationflags=subprocess.CREATE_NO_WINDOW)
             if compile_only:

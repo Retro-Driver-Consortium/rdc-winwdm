@@ -25,11 +25,11 @@ SHARED = "HOSTCTL.EXE INFCONV.EXE INFCONVC.EXE"
 LAYOUT = {
     "": "SETUP.EXE readme.txt LICENSE SHA256SUMS",
     "licenses": "test.txt",
-    "95": "SETUP.EXE WDMWAV16.DRV " + SHARED,
-    "98-me": "SETUP.EXE " + SHARED,
+    "95": "SETUP.EXE WDMWAV16.DRV INFCONV.ID " + SHARED,
+    "98-me": "SETUP.EXE INFCONV.ID " + SHARED,
     "98-me/fe": "QEMUAUD.INF",
     "nt3-4": (
-        "SETUP.EXE INFO.EXE UNINST.EXE W100.SYS W105.SYS W110.SYS W120.SYS RDCCNG.SYS RDCCNG.ID "
+        "SETUP.EXE INFO.EXE UNINST.EXE W100.SYS W105.SYS W110.SYS W120.SYS RDCCNG.SYS RDCCNG.ID INFCONV.ID "
         + SHARED
     ),
     "nt3-4/nt4": "SETUP.EXE",
@@ -37,8 +37,8 @@ LAYOUT = {
     "nt3-4/audio": "PORTCLS.SYS KS.SYS",
     "nt3-4/usb": "USBD.SYS",
     "nt3-4/kmdf": "WDFLDR.SYS WDF01000.SYS WKWDFH.SYS WKWDFB.SYS OWN.MET WKWDFX.EXE",
-    "nt-x86": "SETUP.EXE " + SHARED,
-    "nt-x64": "SETUP.EXE " + SHARED,
+    "nt-x86": "SETUP.EXE INFCONV.ID " + SHARED,
+    "nt-x64": "SETUP.EXE INFCONV.ID " + SHARED,
     "nt-x64/kmdf": "WDFLDR.SYS WDF01000.SYS WKWDFH.SYS WKWDFB.SYS OWN.MET WKS600L.SYS WKS600U.SYS",
     "tools": "KITCHK.EXE " + SHARED,
     "sdk": "winwdm.lib winwdm-vmm.lib",
@@ -115,6 +115,18 @@ class ReleaseLayout(unittest.TestCase):
                         for path in sorted(path for path in paths if Path(path).name == leaf):
                             self.assertEqual(files[path], built, path)
 
+
+    def test_a_setup_that_holds_the_converter_is_refused(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            src = Path(FIXTURE["build_tree"](root))
+            build_amd64(src / "build")
+            # A Setup of the release before: it packs an older converter.
+            stale = (ROOT / "releases/rdc-winwdm-1.9/95/SETUP.EXE").read_bytes()
+            (src / "build/setup/95/SETUP.EXE").write_bytes(stale)
+            code, log = FIXTURE["run"](str(src / "installer/release.py"), "--out", root / "stage")
+            self.assertNotEqual(code, 0)
+            self.assertIn("95/SETUP.EXE holds the INF converter", log)
 
     def test_nt3_floppy_capacity_uses_allocated_clusters(self):
         guest = runpy.run_path(str(ROOT / "src/qa/qemu_guest.py"))

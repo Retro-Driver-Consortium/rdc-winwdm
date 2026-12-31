@@ -126,7 +126,7 @@ def build_tree(root, leave_out=None, with_win3=False):
     os.makedirs(os.path.join(src, "resources"))
     for script in ("release.py", "check_nsis.py", "desktop.nsi", "package_own_kmdf.py",
                    "kmdf98.py", "pe_layout.py", "route0150.py", "setup_wks600.nsh", "levels-payload.json",
-                   "upgrade-1.5.json", "upgrade-1.6.json", "upgrade-1.7.json", "upgrade-1.8.json"):
+                   "upgrade-1.5.json", "upgrade-1.6.json", "upgrade-1.7.json", "upgrade-1.8.json", "upgrade-1.9.json"):
         shutil.copy(os.path.join(SRC, "installer", script), os.path.join(src, "installer"))
     shutil.copy(os.path.join(SRC, "installer", "DISK.TXT"), os.path.join(src, "installer"))
     shutil.copy(os.path.join(SRC, "installer", "kit_version.nsh"), os.path.join(src, "installer"))
@@ -149,9 +149,11 @@ def build_tree(root, leave_out=None, with_win3=False):
 
     for name in ("winwdm.lib", "winwdm-vmm.lib", "KITCHK.EXE", "FEAUDIO/QEMUAUD.INF"):
         put(name, b"fake")
+    version = Path(SRC, "installer", "kit_version.nsh").read_text(encoding="ascii").split('KIT_VERSION "')[1].split('"')[0]
+    converter_text = b"RDC INF Converter conversion report RDC INF Converter, kit " + version.encode("ascii") + b"\0"
     # Each with bytes of its own, so that one staged under another's name shows.
     for name in CONVERTER + QA_ONLY:
-        put(name, b"fake " + name.encode("ascii"))
+        put(name, b"fake " + name.encode("ascii") + (converter_text if name in CONVERTER else b""))
     put(KMDF_HELPER, b"MZ" + stub("NT3", KMDF_HELPER, subsystem=3)[2:])
     for path, relative in KMDF.items():
         image = bytearray(b"MZ" + stub("NT3", path)[2:])
@@ -250,7 +252,7 @@ def fixture_payload_table(build):
 
 def released_identities(build):
     found = []
-    for version in ("1.5", "1.6", "1.7", "1.8"):
+    for version in ("1.5", "1.6", "1.7", "1.8", "1.9"):
         table = Path(build, "../installer/upgrade-%s.json" % version)
         for row in json.loads(table.read_text(encoding="ascii"))["files"]:
             if row["folder"] == "nt3-4/nt4" and row["name"] in ("WDMHOST.SYS", "STREAM.SYS"):
@@ -347,9 +349,9 @@ NOT_RUN = "release.py does not stage the build: "
 # Altered copies of release.py that the checks above must each refuse, each
 # with the problem it must be refused for.
 RELEASE_ALTERATIONS = (
-    ("drops INFCONV.EXE", ', "INFCONV.EXE", "INFCONVC.EXE")', ', "INFCONVC.EXE")',
+    ("drops INFCONV.EXE", 'tools = ("HOSTCTL.EXE", "INFCONV.EXE", "INFCONVC.EXE")', 'tools = ("HOSTCTL.EXE", "INFCONVC.EXE")',
      "the stage does not hold the built tools/INFCONV.EXE"),
-    ("drops INFCONVC.EXE", ', "INFCONVC.EXE")', ')',
+    ("drops INFCONVC.EXE", 'tools = ("HOSTCTL.EXE", "INFCONV.EXE", "INFCONVC.EXE")', 'tools = ("HOSTCTL.EXE", "INFCONV.EXE")',
      "the stage does not hold the built tools/INFCONVC.EXE"),
     ("adds INFREAD.EXE", '("tools", "tools/KITCHK.EXE", "KITCHK.EXE"),',
      '("tools", "tools/KITCHK.EXE", "KITCHK.EXE"), ("tools", "tools/INFREAD.EXE", "INFREAD.EXE"),',
@@ -770,8 +772,8 @@ def check_gui_versions():
           and "kit_version = self.kit_version()" in w32
           and "version_flag = '-dWK_KIT_VERSION=' + kit_version" in w32
           and "RT_WARN + ([version_flag] if stem == 'infconv_core' else [])" in w32
-          and "flags + ([version_flag] if name == 'INFCONV' else [])" in w32,
-          "build_w32 passes the kit version to INFCONV and its core")
+          and "flags + ([version_flag] if name in ('INFCONV', 'SETUP') else [])" in w32,
+          "build_w32 passes the kit version to INFCONV, its core and the starter")
     infconv = (src / "mk" / "infconv.mk").read_text(encoding="ascii")
     check("INFCONV_VERSION_FLAG = -dWK_KIT_VERSION=$(KIT_VERSION)" in infconv
           and infconv.count("$(W32CC) $(RT_WARN) $(INFCONV_VERSION_FLAG)") == 2,
@@ -1130,6 +1132,16 @@ def selftest():
             code, out = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
             check(code != 0 and name in out.replace("\\", "/"), "release.py refuses a build without " + name + ": " + out.strip())
             check(not os.path.exists(os.path.join(root, "releases")), "a build without %s leaves releases/ as it was" % name)
+    # A converter that an earlier version's build left is refused.
+    with tempfile.TemporaryDirectory() as root:
+        src = build_tree(root)
+        for path in (os.path.join(src, "build", *folder, "INFCONVC.EXE") for folder in ((), ("NT3",))):
+            data = Path(path).read_bytes()
+            Path(path).write_bytes(re.sub(rb"(Converter, kit )[0-9.]+", rb"\g<1>1.9", data))
+            check(data != Path(path).read_bytes(), "the converter's version is altered")
+        code, out = run(os.path.join(src, "installer", "release.py"), "--no-amd64")
+        check(code != 0 and "INFCONVC.EXE is not the INF converter of version" in out,
+              "release.py refuses the converter of another version: " + out.strip())
     for relative in KMDF_MEDIA.values():
         with tempfile.TemporaryDirectory() as root:
             src = build_tree(root, leave_out=relative)

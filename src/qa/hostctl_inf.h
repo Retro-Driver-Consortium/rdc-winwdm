@@ -192,25 +192,36 @@ static int infReadText(FILE *f, INFFILE *doc, size_t *size)
 }
 
 /* Cuts doc->text into its lines in place: comments and the blanks around a
- * line removed, empty lines dropped. On failure doc is freed. */
+ * line removed, empty lines dropped, and a line whose last character is a
+ * backslash outside quotes joined with the next, as Windows' setup reads it.
+ * On failure doc is freed. */
 static int infSplit(INFFILE *doc)
 {
     size_t capacity = 0;
     char *p, *q;
-    for (p = doc->text; *p;) {
-        int quoted = 0;
-        q = p;
-        while (*q && *q != '\n') {
-            if (*q == '"') quoted = !quoted;
-            if (*q == ';' && !quoted) *q = 0;      /* comment: cut the rest */
-            ++q;
-        }
-        if (*q) *q++ = 0;
-        {
-            char *e = p + strlen(p);
-            while (e > p && (e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t')) *--e = 0;
-            while (*p == ' ' || *p == '\t') ++p;
-        }
+    for (q = doc->text; *q;) {
+        char *e;
+        int more;
+        while (*q == ' ' || *q == '\t') ++q;
+        p = e = q;
+        do {                                        /* the pieces of one line, moved together */
+            char *piece = e;
+            int quoted = 0, comment = 0;
+            for (; *q && *q != '\n'; ++q) {
+                if (*q == '"') quoted = !quoted;
+                if (*q == ';' && !quoted) comment = 1;
+                if (!comment) *e++ = *q;
+                else quoted = 0;
+            }
+            if (*q) ++q;
+            while (e > piece && (e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t')) --e;
+            more = e > piece && e[-1] == '\\' && !quoted && *q;
+            if (more) {
+                --e;
+                while (*q == ' ' || *q == '\t') ++q;
+            }
+        } while (more);
+        *e = 0;                                     /* before q, or the text's own end */
         if (*p) {
             if (doc->count == capacity) {
                 size_t limit = (size_t)-1 / sizeof(*doc->line);
@@ -225,7 +236,6 @@ static int infSplit(INFFILE *doc)
             }
             doc->line[doc->count++] = p;
         }
-        p = q;
     }
     return INF_OK;
 }
@@ -290,6 +300,18 @@ static int infFields(const INFFILE *doc, const char *line, char fields[][256], i
         }
     }
     return count;
+}
+
+/* Expands the field at *at and moves on to the next one; 0 past the last. */
+static int infFieldNext(const INFFILE *doc, const char **at, char *out, int capacity)
+{
+    const char *start = *at, *p;
+    int quoted = 0;
+    if (!start) return 0;
+    for (p = start; *p && (*p != ',' || quoted); ++p) if (*p == '"') quoted = !quoted;
+    infExpand(doc, start, (int)(p - start), out, capacity);
+    *at = *p ? p + 1 : NULL;
+    return 1;
 }
 
 /* Value of "key = value" in a section (first match), expanded. */
@@ -606,50 +628,96 @@ static void infRelease(INFHELD *held)
     memset(held, 0, sizeof(*held));
 }
 
-/* Writes the HKR lines of the AddReg sections listed in "list" below key:
- * of the Driver and Hardware parts the effective ones, of an interface's
- * (INF_PARTS) every one. */
-static int infAddReg(INFIMPORT *x, int part, void *key, const char *list)
+#define INF_DATA_SIZE 4096                  /* binary data and lists of strings are cut there */
+
+/* The strings of the lines from last->first on that make the list of l's
+ * name, each once, in data; its size with the closing NUL, *cut whether
+ * strings are missing. */
+static int infList(const INFLINES *l, size_t section, const INFLAST *last, char *data, int *cut)
+{
+    static INFLINES each;
+    static char item[INF_NAME];
+    int m = 0, k, b;
+    *cut = 0;
+    infLinesFirst(&each, l->doc, section, 4);
+    while (!*cut && infLinesNext(&each) && each.number <= last->number) {
+        const char *at = each.doc->line[each.line - 1];
+        if (each.number < last->first || (each.number > last->first && !infAppends(each.flags)) ||
+            !infSameName(each.f[1], l->f[1]) || !infSameName(each.f[2], l->f[2])) continue;
+        for (b = 0; infFieldNext(each.doc, &at, item, sizeof(item)); ++b) {
+            int n = (int)strlen(item) + 1;
+            if (b < 4 || n == 1) continue;                      /* an empty string would end the list */
+            for (k = 0; k < m && infIcmp(data + k, item); k += (int)strlen(data + k) + 1) ;
+            if (k < m && each.number > last->first) continue;   /* there already */
+            if (m + n >= INF_DATA_SIZE) { *cut = 1; break; }
+            memcpy(data + m, item, n);
+            m += n;
+        }
+    }
+    data[m++] = 0;
+    return m;
+}
+
+/* Writes what the AddReg sections that the install section at "section"
+ * names give, below key: of each name the deciding line. */
+static int infAddReg(INFIMPORT *x, int part, void *key, size_t section)
 {
     static INFLINES l;
+    static char data[INF_DATA_SIZE], item[INF_NAME];
     const INFOPS *ops = x->ops;
     int written = 0;
-    infLinesFirst(&l, x->doc, list, 6);
+    infLinesFirst(&l, x->doc, section, 8);
     while (infLinesNext(&l)) {
         char (*f)[INF_NAME] = l.f;
+        const char *at = l.doc->line[l.line - 1];
+        INFLAST last;
+        int b, m = 0, cut = 0;
         unsigned long flags = l.flags;
         int c = l.fields;
         void *sub;
-        if (part < INF_PARTS && !infEffective(x, part, &l)) continue;
+        if (flags & INF_FLAG_KEYONLY) {
+            if (f[1][0] && (sub = ops->create(ops->context, key, f[1])) != NULL) ops->close(ops->context, sub);
+            continue;
+        }
+        if (part < INF_PARTS ? !infEffective(x, part, &l, &last) :
+            !infScanLines(x->doc, section, f[1], f[2], &last) || last.number != l.number) continue;
         if (!f[1][0]) sub = key;                    /* RegCreateKey rejects an empty name */
         else if (!(sub = ops->create(ops->context, key, f[1]))) continue;
         if (flags & INF_FLAG_DELVAL) ops->remove(ops->context, sub, f[2]);
         else if ((flags & 0x10001) == 0x10001) {
             unsigned long v = 0;
-            int b;
             if (c == 5 && !strchr(f[4], ' ')) v = strtoul(f[4], NULL, 0);
             for (b = 4; b < c && b < 8; ++b) v |= (unsigned long)strtoul(f[b], NULL, 16) << (8 * (b - 4));
             if (c == 5) v = strtoul(f[4], NULL, 0);
             infDword(ops, sub, f[2], v);
         } else if (flags & 1) {
-            unsigned char data[64];
-            int b, m = 0;
-            for (b = 4; b < c && m < 64; ++b) data[m++] = (unsigned char)strtoul(f[b], NULL, 16);
+            for (b = 0; infFieldNext(x->doc, &at, item, sizeof(item)); ++b) {
+                if (b < 4) continue;
+                if (m == INF_DATA_SIZE) { cut = 1; break; }
+                data[m++] = (char)strtoul(item, NULL, 16);
+            }
             ops->set(ops->context, sub, f[2], INF_BINARY, data, m);
         } else {
             char *value = c > 4 ? f[4] : "";
             INFTYPE type = flags & 0x20000 ? INF_EXPAND_SZ : INF_SZ;
             if (flags & 0x10000) {
-                static char multi[2 * sizeof(f[0]) + 1];
-                int b, m = 0;
-                for (b = 4; b < c; ++b) { strcpy(multi + m, f[b]); m += (int)strlen(f[b]) + 1; }
-                multi[m++] = 0;
-                ops->set(ops->context, sub, f[2], INF_MULTI_SZ, multi, m);
+                m = infList(&l, section, &last, data, &cut);
+                ops->set(ops->context, sub, f[2], INF_MULTI_SZ, data, m);
             } else ops->set(ops->context, sub, f[2], type, value, strlen(value) + 1);
         }
         if (sub != key) ops->close(ops->context, sub);
         ++written;
-        if (part < INF_PARTS && infMarks(flags) && infPlainAscii(f[1]) && infPlainAscii(f[2])) ++x->kept;
+        if (part < INF_PARTS && infMarks(last.flags) && infPlainAscii(f[1]) && infPlainAscii(f[2])) ++x->kept;
+        if (cut && infNotNoted(x, l.doc->line[l.line - 1])) {
+            static char name[4 * INF_NAME];
+            sprintf(infMessage, "INF settings: value \"%.700s\" is longer than %d bytes; the rest was not stored",
+                    infShown(f[2], name), INF_DATA_SIZE);
+            infTell(ops);
+        }
+    }
+    if (l.over && infNotNoted(x, l.over)) {
+        sprintf(infMessage, "INF settings: an AddReg line names more than %d sections; the rest were not read", INF_LIST);
+        infTell(ops);
     }
     return written;
 }
@@ -672,12 +740,12 @@ static void importId(INFIMPORT *x)
         ops->section(ops->context, id, install != INF_NO_SECTION ? section : NULL);
     if (infValue(doc, install, "AddReg", value)) {
         void *d = ops->create(ops->context, h, "Driver");
-        if (d) { w += infAddReg(x, INF_DRIVER, d, value); ops->close(ops->context, d); }
+        if (d) { w += infAddReg(x, INF_DRIVER, d, install); ops->close(ops->context, d); }
     }
     install = infInstall(doc, installName, ".HW", section);
     if (infValue(doc, install, "AddReg", value)) {
         void *d = ops->create(ops->context, h, "Hardware");
-        if (d) { w += infAddReg(x, INF_HARDWARE, d, value); ops->close(ops->context, d); }
+        if (d) { w += infAddReg(x, INF_HARDWARE, d, install); ops->close(ops->context, d); }
     }
     install = infInstall(doc, installName, ".Interfaces", section);
     {
@@ -693,7 +761,7 @@ static void importId(INFIMPORT *x)
             d = ops->create(ops->context, h, section);
             if (d) {
                 size_t sub = infSection(doc, a[2]);
-                if (infValue(doc, sub, "AddReg", value)) w += infAddReg(x, INF_PARTS, d, value);
+                if (infValue(doc, sub, "AddReg", value)) w += infAddReg(x, INF_PARTS, d, sub);
                 ops->close(ops->context, d);
             }
         }

@@ -101,7 +101,7 @@ Both answer for the level the host reports. At 6.00 that is Windows 7 without a 
 
 ## 6. Names that can be exact with little work (87)
 
-"Used by" comes from the imports and the embedded names of 246 x86 driver images the project has at hand and the imports of KMDF 1.11. "Next" is the roadmap's task for the version after 1.7. "Feasible" rests on reading the code and the pages; each name still needs its test and its guest reading.
+"Used by" comes from the imports and the embedded names of 246 x86 driver images the project has at hand and the imports of KMDF 1.11. "Next" is the roadmap's task for the version after 1.7. Record [0218](0218-small-wdm-600-names-nt.md) does those. "Feasible" rests on reading the code and the pages; each name still needs its test and its guest reading.
 
 | Name | State before this record | Differs from the documented behaviour | How | Base in another record | Used by | Where it is done |
 | --- | --- | --- | --- | --- | --- | --- |

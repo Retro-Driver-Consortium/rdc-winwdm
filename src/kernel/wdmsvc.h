@@ -28,6 +28,10 @@ VOID WkSvcUnlock(KIRQL old);
 /* IoGetDeviceProperty for DevicePropertyDeviceDescription; a short buffer
  * gives STATUS_BUFFER_TOO_SMALL and the bytes needed. */
 NTSTATUS WkSvcDescription(PDEVICE_OBJECT pdo, ULONG bytes, PVOID buffer, PULONG needed);
+/* The dword after the counter a driver is given holds the busy periods its
+ * device is in (record 0218). The driver host changes it at any IRQL, by
+ * interlocked steps; while it is above 0 the tick leaves the counter alone. */
+#define WK_IDLE_BUSY 1
 /* Idle detection (wdmpower.c; design record 0185, section 1): the two
  * backends' own. The standalone 1.20 image has the rest of wdmpower.c only,
  * and a host test asks for it by the name. */

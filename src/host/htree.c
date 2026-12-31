@@ -77,6 +77,48 @@ WH_U32 WhKeyHash(const WH_WCHAR *text)
     return h;
 }
 
+static int startsWith(const WH_WCHAR *text, const char *with)
+{
+    for (; *with; ++text, ++with) if (upper(*text) != upper((WH_WCHAR)(unsigned char)*with)) return 0;
+    return 1;
+}
+
+static WH_U32 addText(WH_WCHAR *out, WH_U32 n, WH_U32 capacity, const char *text)
+{
+    for (; *text && n < capacity; ++text) out[n++] = (WH_WCHAR)(unsigned char)*text;
+    return n;
+}
+
+WH_U32 WhUsbSymbolicName(const WH_WCHAR *deviceId, const WH_WCHAR *key, WH_WCHAR *out, WH_U32 capacity)
+{
+    static const char tail[] = "#{a5dcbf10-6530-11d2-901f-00c04fb951ed}";
+    const WH_WCHAR *id = deviceId, *instance = key, *p;
+    WH_U32 n, i, h;
+    if (!key || !*key || !startsWith(id, "USB\\VID_") || length(id) < 21 || !startsWith(id + 12, "&PID_")) return 0;
+    for (p = id + 21; *p; ++p) if (startsWith(p, "&MI_")) return 0;
+    if (id[21] && id[21] != '&') return 0;
+    /* What follows the device ID; a key of another form (hpnp_pdo.c's
+     * Usb.Serial.<ID>.<hash>, or a number) is taken from its last dot. */
+    for (i = 0; id[i] && upper(key[i]) == upper((WH_WCHAR)(id[i] == '\\' ? '#' : id[i])); ++i) ;
+    if (!id[i] && key[i] == '#' && key[i + 1]) instance = key + i + 1;
+    else for (p = key; *p; ++p) if (*p == '.' && p[1]) instance = p + 1;
+    n = addText(out, 0, capacity, "\\??\\USB#Vid_");
+    for (i = 8; i < 12 && n < capacity; ++i) out[n++] = id[i];
+    n = addText(out, n, capacity, "&Pid_");
+    for (i = 17; i < 21 && n < capacity; ++i) out[n++] = id[i];
+    n = addText(out, n, capacity, "#");
+    if (n + 32 + sizeof(tail) > capacity) return 0;
+    /* ftdibus.sys reads 32 characters at most, and none from a '#' on. */
+    for (p = instance; *p && *p != '#' && *p != '\\'; ++p) ;
+    if (!*p && p - instance <= 32)
+        for (; *instance; ++instance) out[n++] = *instance;
+    else
+        for (h = WhKeyHash(key), i = 0; i < 8; ++i, h <<= 4) out[n++] = (WH_WCHAR)"0123456789ABCDEF"[h >> 28];
+    n = addText(out, n, capacity, tail);
+    out[n] = 0;
+    return n;
+}
+
 /* ---------------------------------------------------------------- PCI walk */
 
 void WhPciWalkInit(WH_PCI_WALK *walk)

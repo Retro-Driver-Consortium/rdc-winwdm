@@ -15,6 +15,8 @@
 #include "vxd_host.h"
 
 ULONG WkPlat31WdmLevel(VOID) { return WK_WDM_IMPLEMENTED; }
+static ULONG vmmVersion = 0x0400;
+ULONG WkPlat31VmmVersion(VOID) { return vmmVersion; }
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -730,7 +732,8 @@ static ULONG threadReply;
 /* A driver's thread that sends again and again, each request answered at
  * once: it never waits by itself (design record 0214). */
 static PDEVICE_OBJECT spinTarget;
-enum { SPIN_OWN, SPIN_CLOCK, SPIN_TWO, SPIN_ABOVE, SPIN_YIELD, SPIN_TURNS, SPIN_CRITICAL, SPIN_GUARDED, SPIN_IMAGE, SPIN_MADE, SPIN_LATE, SPIN_WAYS };
+enum { SPIN_OWN, SPIN_CLOCK, SPIN_TWO, SPIN_ABOVE, SPIN_YIELD, SPIN_TURNS, SPIN_CRITICAL, SPIN_GUARDED, SPIN_IMAGE, SPIN_MADE, SPIN_LATE,
+    SPIN_APC, SPIN_DISPATCH, SPIN_MUTEX, SPIN_FPU, SPIN_NOT95, SPIN_WAYS };
 ULONG Wk600GuardedRegion(LONG change);
 static BOOLEAN spinStop;
 static int spinWay;
@@ -751,10 +754,19 @@ static VOID spinner(PVOID ctx)
         (NTSTATUS (FASTCALL *)(PDEVICE_OBJECT, PIRP))find("IofCallDriver");
     VOID (NTAPI *enter)(VOID) = (VOID (NTAPI *)(VOID))find("KeEnterCriticalRegion");
     VOID (NTAPI *leave)(VOID) = (VOID (NTAPI *)(VOID))find("KeLeaveCriticalRegion");
+    KMUTEX mutex;
+    KIRQL irql = PASSIVE_LEVEL;
     if (ctx) ((KPRIORITY (NTAPI *)(PKTHREAD, KPRIORITY))find("KeSetPriorityThread"))(WkSchedCurrentThread(), 10);
     if (spinWay == SPIN_CRITICAL) enter();
     if (spinWay == SPIN_GUARDED) Wk600GuardedRegion(1);
     if (spinWay == SPIN_MADE) makeEnder();
+    if (spinWay == SPIN_MUTEX) {
+        ((VOID (NTAPI *)(PRKMUTEX, ULONG))find("KeInitializeMutex"))(&mutex, 0);
+        CHECK(WvKeWaitForSingleObject(&mutex, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
+    }
+    if (spinWay == SPIN_FPU) ++WkFpuDepth;
+    if (spinWay == SPIN_APC) irql = WvKfRaiseIrql(APC_LEVEL);
+    if (spinWay == SPIN_DISPATCH) irql = WvKfRaiseIrql(DISPATCH_LEVEL);
     for (; !spinStop && spinRounds < 400; ++spinRounds) {
         ULONG in = 1, out = 0;
         KEVENT event;
@@ -767,8 +779,47 @@ static VOID spinner(PVOID ctx)
         if (!ctx) ++spinLower;
         ++clockMs;
     }
+    if (spinWay == SPIN_APC || spinWay == SPIN_DISPATCH) WvKfLowerIrql(irql);
+    if (spinWay == SPIN_FPU) --WkFpuDepth;
+    if (spinWay == SPIN_MUTEX) ((LONG (NTAPI *)(PRKMUTEX, BOOLEAN))find("KeReleaseMutex"))(&mutex, FALSE);
     if (spinWay == SPIN_GUARDED) Wk600GuardedRegion(-1);
     if (spinWay == SPIN_CRITICAL) leave();
+}
+
+/* The turns that one rest owes. Three threads of a low priority wait, the
+ * second ran longest ago but one; the resting one, above them, has made the
+ * second and the first ready in that order. Each has one turn before it, the
+ * one that ran longest ago first. The third becomes ready only after the
+ * rest: nothing is owed to it any more, though it has not run since. */
+static KEVENT turnEvents[3];
+static VOID turnTaker(PVOID ctx)
+{
+    ULONG_PTR n = (ULONG_PTR)ctx;
+    char name[2] = { (char)('1' + n), 0 };
+    WvKeWaitForSingleObject(&turnEvents[n], Executive, KernelMode, FALSE, NULL);
+    note(name);
+}
+static VOID turnGiver(PVOID ctx)
+{
+    LARGE_INTEGER zero;
+    PIRP irp;
+    ULONG value = 0;
+    (void)ctx;
+    zero.QuadPart = 0;
+    irp = WvIoAllocateIrp(spinTarget->StackSize, FALSE);
+    if (!irp) return;
+    IoGetNextIrpStackLocation(irp)->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    IoGetNextIrpStackLocation(irp)->Parameters.DeviceIoControl.IoControlCode = CODE_SYNC;
+    irp->AssociatedIrp.SystemBuffer = &value;
+    WvKeSetEvent(&turnEvents[1], 0, FALSE);
+    WvKeSetEvent(&turnEvents[0], 0, FALSE);
+    clockMs += 60;
+    ((NTSTATUS (FASTCALL *)(PDEVICE_OBJECT, PIRP))find("IofCallDriver"))(spinTarget, irp);
+    note("r");
+    WvIoFreeIrp(irp);
+    WvKeSetEvent(&turnEvents[2], 0, FALSE);
+    ((NTSTATUS (NTAPI *)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER))find("KeDelayExecutionThread"))(KernelMode, FALSE, &zero);
+    note("y");
 }
 /* Ready again at once each time, until the spinning thread has ended. With
  * SPIN_TURNS the other's rest runs out during its turn; spinTwice counts the
@@ -1317,7 +1368,9 @@ int main(void)
 
     /* The thread that would end a spinning one runs, though it is of lower
      * priority and the spinning one never waits; not while the spinning one
-     * is in a critical or guarded region, nor for a thread of this image.
+     * is in a critical or guarded region, above PASSIVE_LEVEL, holds a mutex
+     * or has a floating-point pair open, nor for a thread of this image, nor
+     * on a system that is not Windows 95.
      * With SPIN_CLOCK every look at the clock moves it on, so that the rest
      * is over before the scheduler chooses the next thread. With SPIN_YIELD
      * the other thread is always ready: it does not keep the first one out.
@@ -1346,8 +1399,11 @@ int main(void)
                 spinWay == SPIN_MADE || spinWay == SPIN_LATE ? spinMaker : spinEnder, NULL, &ender)));
             priority((PKTHREAD)ender, 1);
             autoTick = spinWay == SPIN_CLOCK || spinWay == SPIN_YIELD || spinWay == SPIN_ABOVE || spinWay == SPIN_MADE;
+            if (spinWay == SPIN_NOT95) vmmVersion = 0x040A;
             for (i = 0; i < 10; ++i) { WkSchedPass(); ++clockMs; }
             autoTick = FALSE;
+            vmmVersion = 0x0400;
+            CHECK(!WkFpuDepth && WkIrql == PASSIVE_LEVEL);
             WkObjectDereference(ender);
             if (second) CHECK(NT_SUCCESS(((NTSTATUS (NTAPI *)(HANDLE))find("ZwClose"))(second)));
             if (spinWay != SPIN_IMAGE) CHECK(NT_SUCCESS(((NTSTATUS (NTAPI *)(HANDLE))find("ZwClose"))(handle)));
@@ -1363,8 +1419,38 @@ int main(void)
             else if (spinWay == SPIN_ABOVE) CHECK(spinStop && spinLower >= 60 && spinRounds < 250);
             else if (spinWay == SPIN_TURNS) CHECK(spinRounds == 400 && spinSeen > 5 && spinSeen < 12 && !spinTwice);
             else if (spinWay == SPIN_YIELD) CHECK(spinRounds == 400 && spinSeen && spinSeen < 100);
-            else CHECK(spinStop && spinRounds == 400);
+            else if (spinWay == SPIN_APC) CHECK(spinStop && spinRounds == 400 && "APC_LEVEL");
+            else if (spinWay == SPIN_DISPATCH) CHECK(spinStop && spinRounds == 400 && "DISPATCH_LEVEL");
+            else if (spinWay == SPIN_MUTEX) CHECK(spinStop && spinRounds == 400 && "a mutex held");
+            else if (spinWay == SPIN_FPU) CHECK(spinStop && spinRounds == 400 && "a pair open");
+            else if (spinWay == SPIN_NOT95) CHECK(spinStop && spinRounds == 400 && "not Windows 95");
+            else if (spinWay == SPIN_CRITICAL) CHECK(spinStop && spinRounds == 400 && "a critical region");
+            else if (spinWay == SPIN_GUARDED) CHECK(spinStop && spinRounds == 400 && "a guarded region");
+            else CHECK(spinStop && spinRounds == 400 && "a thread of this image");
         }
+    }
+    {
+        static const int order[3] = { 2, 1, 0 };
+        NTSTATUS (NTAPI *create)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID, PKSTART_ROUTINE, PVOID) =
+            (NTSTATUS (NTAPI *)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID, PKSTART_ROUTINE, PVOID))
+            find("PsCreateSystemThread");
+        HANDLE handle = NULL;
+        int i;
+        trace[0] = 0;
+        for (i = 0; i < 3; ++i) {
+            PVOID made;
+            WvKeInitializeEvent(&turnEvents[order[i]], NotificationEvent, FALSE);
+            CHECK(NT_SUCCESS(WkSchedCreateThread(turnTaker, (PVOID)(ULONG_PTR)order[i], &made)));
+            ((KPRIORITY (NTAPI *)(PKTHREAD, KPRIORITY))find("KeSetPriorityThread"))((PKTHREAD)made, 1);
+            WkObjectDereference(made);
+            WkSchedPass();
+        }
+        CHECK(NT_SUCCESS(create(&handle, 0, NULL, NULL, NULL, turnGiver, NULL)));
+        autoTick = TRUE;
+        for (i = 0; i < 4; ++i) WkSchedPass();
+        autoTick = FALSE;
+        CHECK(NT_SUCCESS(((NTSTATUS (NTAPI *)(HANDLE))find("ZwClose"))(handle)));
+        CHECK(!strcmp(trace, "21ry3"));
     }
 
     /* WkIoSendAndWait outside a thread drives passes; an IRP with too few

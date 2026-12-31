@@ -276,7 +276,7 @@ def changed(source, old, new):
 def tree(root):
     """A copy of the converter's sources at their relative paths."""
     for rel in ("qa/infconv/infconv_core.c", "qa/infconv/infconv_core.h", "qa/infconv/drvnames.h",
-                "qa/infconv_test.c", "include/rdckver.h", "rt/wkrt.h", "rt/rtsha256.h", "rt/rtsha256.c"):
+                "qa/infconv_test.c", "qa/hostctl_inf.h", "qa/hostctl_noclobber.h", "include/rdckver.h", "rt/wkrt.h", "rt/rtsha256.h", "rt/rtsha256.c"):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(SRC / rel, root / rel)
 
