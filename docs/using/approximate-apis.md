@@ -819,8 +819,8 @@ rdc-winwdm's own framework is Microsoft's Windows Driver Frameworks source (comm
 
 | Area | 95 | NT 3.1 to 3.51 | NT 4.0 | 98 FE, SE, Me | 2000 | XP, 2003 | XP x64, 2003 x64 | Records |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Version: `WdfDriverIsVersionAvailable` answers 1.11 available where Microsoft's 1.9 says not; `WdfDriverRetrieveVersionString` gives 96 bytes where Microsoft's 1.11 gives 90 | A | A | A | A | A | A | A | 0101 section 12, item 5; [kmdf-conformance-reference](../testing/kmdf-conformance-reference.md) section 7 |
-| Clients above 1.11: refused by the loader with `STATUS_OBJECT_TYPE_MISMATCH` before the library sees them | N | N | N | N | N | N | N | 0101 section 7, item 1 |
+| Version: `WdfDriverIsVersionAvailable` answers KMDF 1.11 available where Microsoft's KMDF 1.9 says not; `WdfDriverRetrieveVersionString` gives 96 bytes where Microsoft's KMDF 1.11 gives 90 | A | A | A | A | A | A | A | 0101 section 12, item 5; [kmdf-conformance-reference](../testing/kmdf-conformance-reference.md) section 7 |
+| Clients above KMDF 1.11: refused by the loader with `STATUS_OBJECT_TYPE_MISMATCH` before the library sees them | N | N | N | N | N | N | N | 0101 section 7, item 1 |
 | Class extension libraries: the kit ships none, so a class bind answers `STATUS_INSUFFICIENT_RESOURCES`, the status Microsoft's loader gave in the reference reading | N | N | N | N | N | N | N | 0101 section 9; kmdf-conformance-reference section 4 |
 | WPP tracing: nothing is emitted where the system exports neither `WmiTraceMessage` nor `WmiTraceMessageVa`; the in-flight recorder still records. Manifest events (`EtwRegister`) are absent below Vista | ? | ? | ? | ? | ? | ? | ? | 0101 section 8, "Tracing by target" |
 | `WdfDpcCancel` with `Wait`: the port flushes after a TRUE from `KeRemoveQueueDpc`, which Microsoft's file does not | ok | ok | ok | ok | ok | ok | ok | 0101 section 8, "A waiting DPC cancel" |

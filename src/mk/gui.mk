@@ -505,7 +505,7 @@ build/winmm95_ks_test: qa/winmm95_ks_test.c qa/winmm95_ks.h qa/vmm_pnplife_host/
     kernel/vxd_audio.c kernel/vxd_host.h kernel/vxd_audio_pm.h include/wk_audio.h include/wkaudpol.h include/protocol.h | build
 	$(CC) -Iinclude -Iqa/vmm_pnplife_host -fshort-wchar -std=c99 -Wall -Wextra -Werror -O2 $< -o $@
 
-CHECK_TESTS += build/setup_launcher_test build/setup_levels_test build/setup_desktop_policy_test build/setup_kmdf_policy_test build/setup_kmdf_files_test build/setup_kmdf98_test build/setup_kmdf95_test build/setup_kmdf_legacy_test build/setup_upgrade_test build/setup_storage_test build/setup_supplement98_test
+CHECK_TESTS += build/setup_launcher_test build/setup_levels_test build/setup_desktop_policy_test build/setup_kmdf_policy_test build/setup_kmdf_files_test build/setup_kmdf98_test build/setup_kmdf95_test build/setup_kmdf_legacy_test build/setup_upgrade_test build/setup_storage_test build/setup_supplement98_test build/setup_wininit_test
 build/setup_launcher_test: qa/setup_launcher_test.c gui/setup_launcher.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
@@ -539,6 +539,11 @@ build/setup_upgrade_test: qa/setup_upgrade_test.py | build
 	chmod +x $@
 # The 98-family supplement refresh under the second VxD name (records 0177, 0179).
 build/setup_supplement98_test: qa/setup_supplement98_test.py | build
+	tr -d '\r' < $< > $@
+	chmod +x $@
+
+# The reading of WININIT.INI beside other programs (record 0221).
+build/setup_wininit_test: qa/setup_wininit_test.py | build
 	tr -d '\r' < $< > $@
 	chmod +x $@
 

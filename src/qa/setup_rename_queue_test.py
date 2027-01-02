@@ -33,6 +33,7 @@ class Ini:
     def __init__(self, *lines):
         self.disk = list(lines)
         self.there = bool(lines)
+        self.shut = False       # no other program may read it
         self.cache = None
         self.dirty = False
 
@@ -88,15 +89,9 @@ class Script:
         return re.sub(r"\$(\w+)", lambda m: str(self.values.get(m[1], "")), text)
 
     def system(self, call):
-        if "CreateFileA" in call:
-            assert INI in call and self.ini.there
-            self.values["0"] = "77"
-            self.held += 1
-        elif "CloseHandle" in call:
-            self.held -= 1
-        elif "GetPrivateProfileSectionA" in call:
-            assert INI in call
-            self.buffer = "".join(line + "\0" for line in self.ini.lines())
+        if "GetPrivateProfileSectionA" in call:
+            assert call.count("t R7)") == 1 and self.values["R7"] == "COPY"
+            self.buffer = "".join(line + "\0" for line in self.copy)
             self.values["R6"] = str(len(self.buffer))
         else:
             at = int(re.match(r"\*(\d+)\(", call)[1]) - 5000
@@ -180,6 +175,12 @@ class Script:
                 self.values[raw[3][1:]] = a[0].split(a[1])[int(a[2]) - 1]
             elif op == "GetFullPathName":
                 self.values[raw[1][1:]] = a[2]
+            elif raw == ["WininitCopy"]:
+                # It takes the file as it is on the disk (setup_wininit_test.py).
+                assert self.stack.pop() == INI
+                self.copy = list(self.ini.disk)
+                self.stack.append("" if self.ini.shut else "COPY" if self.ini.there else "none")
+                self.error = False
             elif op == "Call":
                 assert raw == ["UpgradeQueuedPath"]
                 self.error = self.values["0"].upper().startswith(KIT)
@@ -227,6 +228,10 @@ def check_queue(source):
     # No file, no kit line, and this upgrade's own staged driver: it goes on.
     for lines in ((), ("NUL=C:\\TEMP\\A.TMP",), (KIT + "KS.SYS=" + KIT + "KS.N16",)):
         assert not Script(source, Ini(*lines)).refuses(), lines
+    # A list that cannot be read stops the upgrade.
+    ini = Ini("NUL=C:\\TEMP\\A.TMP")
+    ini.shut = True
+    assert Script(source, ini).refuses()
     # A change of this process that is only in the cache is written first.
     ini = Ini(kit, "NUL=C:\\TEMP\\A.TMP")
     ini.delete(KIT + "KS.SYS")
@@ -268,6 +273,7 @@ def check_mark(source):
                                               {MARK, "NUL=C:\\TEMP\\B.TMP"}), ini.disk
             assert not Script((SRC / "installer/setup_upgrade.nsh").read_text(encoding="ascii"), ini).refuses(), \
                 "the mark stops an upgrade"
+            ini.lines()                                     # a profile call has read it since
             ini.append("NUL=C:\\TEMP\\C.TMP")
             script.run(body(source, "Function ${prefix}RestartUnmark", "FunctionEnd"))
             assert not script.error and not script.files and not script.stack

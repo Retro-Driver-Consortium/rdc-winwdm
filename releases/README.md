@@ -19,3 +19,4 @@ The WIN3 installer and experimental Windows 3.1 and Windows for Workgroups 3.11 
 - [rdc-winwdm-1.9.md](rdc-winwdm-1.9.md): the rdc-winwdm 1.9 release's files; its kit is tracked in [rdc-winwdm-1.9/](rdc-winwdm-1.9/).
 
 - [rdc-winwdm-1.10.md](rdc-winwdm-1.10.md): the rdc-winwdm 1.10 release's files.
+- [rdc-winwdm-1.11.0.0.md](rdc-winwdm-1.11.0.0.md): the rdc-winwdm 1.11.0.0 release's files; its kit is tracked in [rdc-winwdm-1.11.0.0/](rdc-winwdm-1.11.0.0/).

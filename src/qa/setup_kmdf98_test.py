@@ -77,6 +77,7 @@ RequestExecutionLevel user
 !define KMDF98_PREFIX "Software\WinwdmK98Test\"
 !define KMDF98_VXD_PATH "$EXEDIR\WKW120.VXD"
 !define KMDF98_WININIT "$EXEDIR\WININIT.INI"
+!define KMDF98_ASIDE "$EXEDIR"
 !define KMDF98_LOG "$EXEDIR\setup.log"
 !define KMDF98_TEST_STOP
 !define KMDF_OWN_98
@@ -133,6 +134,10 @@ Var SetupFlushStatus
 @FLUSH@
 !include "setup_sha256.nsh"
 !insertmacro KmdfSha256Function ""
+!define WININIT_WAIT 300
+!include "setup_wininit.nsh"
+!insertmacro WininitCopyFunction ""
+!insertmacro WininitCopyFunction "un."
 !include "setup_kmdf98.nsh"
 Function AppendSetupLog
   Exch $0
@@ -343,11 +348,58 @@ def uninstall_part(desktop):
         ""])
 
 
+# The flush of the drive is Setup's own in setup_supplement98_test.py. Here it notes what is there by then.
+DRIVE = r"""!macro FlushSetupDrive9x path failure
+  Push $2
+  Push $3
+  FileOpen $3 "$EXEDIR\drive.txt" a
+  FileSeek $3 0 END
+  FileWrite $3 "$Kmdf98LdrMove/$Kmdf98LibMove/"
+  ReadRegStr $2 HKCU "@CONTROL@" "ActiveBuild"
+  FileWrite $3 "$2$\r$\n"
+  FileClose $3
+  Pop $3
+  Pop $2
+!macroend
+"""
+
+
+def drive(control):
+    return DRIVE.replace("@CONTROL@", control)
+
+
+def copied(name, target):
+    """A part of Setup for the harness. setup_kmdf98.nsh also notes each key it flushes, and whether the
+    folder of the new build is there by then."""
+    text = (INSTALLER / name).read_bytes()
+    if name == "setup_kmdf98.nsh":
+        entry = b"Function ${prefix}Kmdf98FlushKey\r\n  Exch $1\r\n"
+        assert text.count(entry) == 1
+        text = text.replace(entry, entry + b"""  Push $2
+  Push $3
+  StrCpy $2 "none"
+!ifdef KMDF98_BUILD
+  IfFileExists "$INSTDIR\\KMDF\\${KMDF98_BUILD}\\*.*" 0 +2
+!else
+  IfFileExists "$INSTDIR\\KMDF\\${KMDF95_BUILD}\\*.*" 0 +2
+!endif
+    StrCpy $2 "there"
+  FileOpen $3 "$EXEDIR\\flush.txt" a
+  FileSeek $3 0 END
+  FileWrite $3 "$2 $1$\\r$\\n"
+  FileClose $3
+  Pop $3
+  Pop $2
+""".replace(b"\n", b"\r\n"))
+    target.write_bytes(text)
+
+
 def compile_program(makensis, scratch):
     for leaf, data in FILES.items():
         (scratch / leaf).write_bytes(data)
-    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh"):
-        shutil.copyfile(INSTALLER / name, scratch / name)
+    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh",
+                 "setup_wininit.nsh"):
+        copied(name, scratch / name)
     (scratch / "WKW120.VXD").write_bytes(VXD)
     (scratch / "KMDF98.NSH").write_text(nsh("K98TEST1").replace("\r\n", "\n"),
                                        encoding="ascii", newline="\r\n")
@@ -357,7 +409,7 @@ def compile_program(makensis, scratch):
                                "!define KMDF_LEGACY_UNMARKED "))]
     assert len(locked) == 4
     desktop = (INSTALLER / "desktop.nsi").read_text(encoding="ascii")
-    flush = desktop[desktop.index("!macro FlushSetupPath "):desktop.index("!macro FlushSetupVolume ")]
+    flush = desktop[desktop.index("!macro FlushSetupPath "):desktop.index("!macro FlushSetupVolume ")] + drive(CONTROL)
     # Desktop Setup's own maintenance step, as it stands, up to the WDM 6.00 part.
     start = desktop.index("Function RemoveDeselectedComponents\n")
     part = desktop[start:desktop.index('  ${If} $InstalledWdm600 != ""', start)] + "FunctionEnd\n"
@@ -398,8 +450,9 @@ def compile_program(makensis, scratch):
     old.mkdir(exist_ok=True)
     for leaf, data in OLD_BYTES.items():
         (old / leaf).write_bytes(data)
-    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh"):
-        shutil.copyfile(INSTALLER / name, old / name)
+    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh",
+                 "setup_wininit.nsh"):
+        copied(name, old / name)
     (old / "KMDF98.NSH").write_text(nsh(OLD_ID, files=OLD_BYTES).replace("\r\n", "\n"),
                                     encoding="ascii", newline="\r\n")
     (old / "k98.nsi").write_text(program.replace('OutFile "k98.exe"', 'OutFile "..\\k98old.exe"'),
@@ -484,7 +537,7 @@ class Rig:
         plug-in folder, and then a System::Call does nothing and leaves its own text behind; a Setup stopped
         part way also never removes its folder."""
         with tempfile.TemporaryDirectory(prefix="temp-", dir=self.scratch, ignore_cleanup_errors=True) as own:
-            return subprocess.run(args, cwd=self.scratch, timeout=60, env=dict(os.environ, TEMP=own, TMP=own),
+            return subprocess.run(args, cwd=self.scratch, timeout=300, env=dict(os.environ, TEMP=own, TMP=own),
                                   creationflags=subprocess.CREATE_NO_WINDOW).returncode
 
     def run(self, op="install", stop=None, explicit=1, restart=None, cut=None, exe=None, sel=None,
@@ -761,6 +814,63 @@ def moved_image(rig, line, image):
     assert rig.run() == "|", line
 
 
+def saved_first(rig, kit):
+    """The record of a build is saved before there is a folder for it (issue 0047)."""
+    flushed = rig.scratch / "flush.txt"
+    flushed.unlink(missing_ok=True)
+    (rig.scratch / "drive.txt").unlink(missing_ok=True)
+    assert rig.run() == "|"
+    first = flushed.read_text(encoding="latin-1").splitlines()[0]
+    # Both files have their names, and nothing names the build yet, when the drive is flushed.
+    assert (rig.scratch / "drive.txt").read_text(encoding="ascii").splitlines()[0] == "new/new/"
+    assert first.startswith("none ") and first.endswith(kit), first
+    return 1
+
+
+def cut_cases(rig, system, KIT, CONTROL):
+    """A folder without a record: what a power cut in the first installation leaves is Setup's (issue 0047);
+    with any other content, or beside a selection, it stays another's."""
+    count = 0
+    foreign = f"The own KMDF for Windows {system} was not installed: a KMDF selection, build or folder"
+    whole = {leaf: data for leaf, data in FILES.items()}
+    staged = {leaf.replace(".SYS", ".N16"): data for leaf, data in FILES.items()}
+    loader, library = (leaf for leaf in FILES if leaf.startswith("WDFLDR")), (leaf for leaf in FILES if leaf.startswith("WDF01"))
+    loader, library = next(loader), next(library)
+    ours = ({}, {loader: whole[loader]}, whole, staged, {"WDFLDR.N16": b""}, {"WDFLDR.N16": whole[loader], "WDF01000.N16": b""},
+            {loader: whole[loader], "WDF01000.N16": whole[library]}, {"WDFLDR.N16": b"", "NOTES.TXT": b"a user's"},
+            {"WDFLDR.N16": b"partial"}, {"WDF01000.N16": whole[loader]})
+    others = ({loader: b"other"}, {loader: b""}, {loader: whole[loader], library: b"other"}, {loader: b"other", "WDFLDR.N16": b""},
+              {loader: whole[library]}, {"WDFLDR.O15": whole[loader]})
+    for files, taken in [(f, True) for f in ours] + [(f, False) for f in others]:
+        rig.reset()
+        for path in rig.scratch.glob("WDF*.B??"):
+            path.unlink()
+        rig.folder().mkdir(parents=True)
+        for leaf, data in files.items():
+            (rig.folder() / leaf).write_bytes(data)
+        out = rig.run()
+        assert (out == "|") == taken and (taken or out.startswith(foreign)), (files, out)
+        there = {path.name: path.read_bytes() for path in rig.folder().iterdir()}
+        if taken:
+            rig.installed()
+            assert there == dict(whole, **{leaf: data for leaf, data in files.items() if leaf == "NOTES.TXT"}), there
+            # A staged name that holds something else is kept, in the Windows folder.
+            aside = {path.name: path.read_bytes() for path in rig.scratch.glob("WDF*.B??")}
+            assert aside == {leaf.replace(".N16", ".B01"): data for leaf, data in files.items()
+                             if leaf.endswith(".N16") and data and data != staged[leaf]}, aside
+        else:
+            assert there == files and rig.value(KIT, "Kmdf98Setup") is None, there
+        count += 1
+    # Whole files, and a selection that no record accounts for.
+    rig.reset()
+    rig.folder().mkdir(parents=True)
+    for leaf, data in whole.items():
+        (rig.folder() / leaf).write_bytes(data)
+    rig.set(CONTROL, "ActiveBuild", rig.ident)
+    assert rig.run().startswith(foreign)
+    return count + 1
+
+
 def cases(rig):
     count = 0
     # A fresh install, a repeat, removal.
@@ -774,6 +884,9 @@ def cases(rig):
     assert rig.run("remove") == "|"
     rig.clean()
     count += 3
+    rig.reset()
+    count += saved_first(rig, KIT)
+    count += cut_cases(rig, "98", KIT, CONTROL)
     # Every interruption point: a rerun completes it, a removal cleans it.
     for point in POINTS:
         for then in ("install", "remove"):
@@ -863,6 +976,8 @@ def cases(rig):
         rig.set(CONTROL, "Route", "own")
         rig.set(VERSIONS, "Service", "WkWdf01000")
         rig.key(SERVICE, True).Close()
+    old_fixture()
+    count += saved_first(rig, KIT)
     count += upgrade_cases(rig, KIT, CONTROL, old_fixture, rig.installed)
     # An incoming build's key or folder the record does not account for is
     # foreign even beside a record (another build's upgrade).

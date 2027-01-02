@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open. Found by reading `src/installer/setup_kmdf98.nsh` (design record [0146](../design/0146-setup-own-kmdf-98-cold-payload.md)) while the refused-start fix of record [0175](../design/0175-kmdf-starts-refused-before-ifsmgr-98.md) was reviewed. Present since v1.3, where record 0146 added the component, and in v1.5 unchanged. Not seen in a guest. No user report.
+**State** - Closed: none of the three is left. They were found by reading v1.3 to v1.5 and have since gone with other work; read again in the source of 1.10. (1) `Kmdf98Owned` checks the key and the folder of the incoming build unless the record names it, whether another build is recorded or not; a host case has it ("another build's upgrade"). (2) The supplement of a run with the same version is compared with this kit's and replaced where it differs, at any level (`Supplement98Current`, records 0177 and 0179). (3) `Kmdf98Remove` and `Kmdf98DropBuild` read back that the build key, the service key and the library registration are gone, and keep the record where one is not. What follows is the text as it was. Found by reading `src/installer/setup_kmdf98.nsh` (design record [0146](../design/0146-setup-own-kmdf-98-cold-payload.md)) while the refused-start fix of record [0175](../design/0175-kmdf-starts-refused-before-ifsmgr-98.md) was reviewed. Present since v1.3, where record 0146 added the component, and in v1.5 unchanged. Not seen in a guest. No user report.
 
 ## 1. A destination build that exists already is not checked when another build is recorded
 

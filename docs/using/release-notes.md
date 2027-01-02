@@ -4,6 +4,30 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording approval for the earlier text is recorded in roadmap question 566.
 
+## Release 1.11.0.0
+
+- Setup 1.11.0.0 upgrades an installed v1.5 to v1.10 in place and keeps its settings.
+- No driver has changed since 1.10.
+
+### Setup
+
+- Windows 95, 98 and Me: while Setup looked at `WININIT.INI`, the list of files that Windows replaces at its next start, no other program could write to it. Windows could show a box that the file is in use, and the other program could lose its entry. Setup no longer keeps the file to itself.
+- Windows NT 4.0: if the file `WDMHOST.SYS` in `System32\drivers` is not one of the kit's, Setup still puts its own there, but keeps the other one beside it as `WDMHOST.B01`, or under the next free number. Before, it was overwritten.
+- Windows 2000: Uninstall could delete another program's file named `WKW120.SYS`, `WKW120L.SYS`, `WKW120U.SYS` or `WKW120A.SYS` if an earlier Setup had been cut off before it placed its own. It now leaves that file, as long as the copies that such a Setup left in its own folder are still there.
+- Windows 95, 98 and Me: if the power failed while Setup copied the KMDF framework, Setup run again did not install the framework. It does now, also after such a failure with 1.10.
+- Windows 95: if the power failed during Uninstall, Setup run again could stop with an error. It now repairs the installation.
+- Windows 98 and Me: if the power failed shortly after an installation or an upgrade with WDM 1.20 or 6.00, Windows could start with files missing or with the earlier version's. Setup now has Windows write them to the disk first.
+- Windows 98 and Me: an upgrade of a kit with WDM 1.20 or 6.00 deleted files that you had put into `SYSTEM\WKW120` under Windows. It keeps them now.
+
+### RDC WinWDM Info
+
+- Windows 98, Me, 2000, XP and Server 2003: the texts at the top of the window no longer stand on white. The window and its texts take the colours of the Windows colour scheme, high contrast among them.
+- Windows 95 and NT 3.1 to 4.0: with a colour scheme that writes in white, such as High Contrast Black, the texts beside the boxes and buttons of Info and of the Program Manager Setup were white on light grey. They are black now.
+
+### RDC INF Converter
+
+- For Windows before Vista: if a driver's INF has a section `PciASPMOptOut` of its own, and its install section names it with `Needs=` and includes `machine.inf`, the driver keeps the registry settings of that section. Before, they were left out.
+
 ## Release 1.10
 
 - Setup 1.10 upgrades an installed v1.5 to v1.9 in place and keeps its settings.
@@ -94,7 +118,7 @@ These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording ap
 - **KMDF framework (optional) starts unticked on a new installation, on every system.** Tick it if you have drivers built on KMDF. A silent installation installs the framework only with `/KMDF=own`; 1.6 installed it without a switch on NT 4.0, 2000, XP and Server 2003. A silent installation without switches on XP and Server 2003 therefore keeps the system's WDM level, where 1.6 also selected WDM 6.00. An upgrade keeps KMDF where it is installed. See [The first window's defaults](install.md#the-first-windows-defaults).
 - **On Windows 95, Setup can install the kit's own KMDF framework.** **KMDF framework (optional)** is now offered on Windows 95 and OSR2, and keeps the WDM level you choose. Setup lays the kit's own pair, checks each file, and selects it for the next start of Windows. An earlier kit's choice of Microsoft's framework files there changes to the kit's own. See [Selecting the KMDF framework](install.md#selecting-the-kmdf-framework).
 - **Microsoft's KMDF files are no longer used on Windows 95, 98 and Me.** KMDF drivers run there on the kit's own framework. When the installed kit's KMDF drivers run on Microsoft's files, Setup selects the kit's own framework, tries to remove the files that WKWDFX laid and recorded, and asks for a restart. On 98 and Me it raises a lower WDM level to 6.00, which the framework needs. `/KMDF=none` goes on without installing the framework. Other files, and files that were changed, stay and are not used (design record 0180). See [Microsoft's KMDF files on Windows 95, 98 and Me](install.md#microsofts-kmdf-files-on-windows-95-98-and-me).
-- **Setup 1.7 upgrades an installed v1.5 or v1.6 in place and keeps its settings.** This holds on Windows 95, 98 and Me and on NT 3.1 to 4.0 as on the later systems. Run it over the earlier kit, then restart Windows. It keeps the WDM level, KMDF, adopted and hosted drivers and their settings; Microsoft's KMDF files on Windows 95, 98 and Me are the exception described above. It still refuses v1.2 to v1.4. See [Upgrading from v1.5 or v1.6](install.md#upgrading-from-v15-to-v19).
+- **Setup 1.7 upgrades an installed v1.5 or v1.6 in place and keeps its settings.** This holds on Windows 95, 98 and Me and on NT 3.1 to 4.0 as on the later systems. Run it over the earlier kit, then restart Windows. It keeps the WDM level, KMDF, adopted and hosted drivers and their settings; Microsoft's KMDF files on Windows 95, 98 and Me are the exception described above. It still refuses v1.2 to v1.4. See [Upgrading from v1.5 or v1.6](install.md#upgrading-from-v15-to-v110).
 - **On Windows NT 4.0, removing a kit that has the KMDF framework can take a restart and a second run of Uninstall.** The driver host now starts with Windows and uses the framework from then on. Uninstall says so when it is needed.
 - On Windows 98 First Edition, Setup offers the RDC KMDF framework (KMDF 1.9 and 1.11), as on 98 Second Edition and Me.
 - On Windows 98 and Me, Setup replaces a WDM supplement that differs from its own when it is run over an installed kit, and a restart in the middle of the replacement loads a whole supplement driver.
@@ -161,7 +185,7 @@ These notes cover the changes since the imported WINWDM 1.1-pre tree. Wording ap
 
 ### Upgrading from v1.5
 
-- **Setup 1.6 upgrades an installed v1.5 in place and keeps its settings.** Run it over v1.5, then restart Windows. It still refuses v1.2 to v1.4. See [Upgrading from v1.5](install.md#upgrading-from-v15-to-v19).
+- **Setup 1.6 upgrades an installed v1.5 in place and keeps its settings.** Run it over v1.5, then restart Windows. It still refuses v1.2 to v1.4. See [Upgrading from v1.5](install.md#upgrading-from-v15-to-v110).
 
 ### Ports on Windows 95
 

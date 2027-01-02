@@ -24,9 +24,9 @@ def notes_items(text):
     found = {}
     for part in re.split(r"(?m)^## ", text)[1:]:
         head, _, body = part.partition("\n")
-        match = re.fullmatch(r"Release (\d+)\.(\d+)", head)
+        match = re.fullmatch(r"Release (\d+(?:\.\d+)+)", head)
         if match:
-            found[tuple(map(int, match.groups()))] = re.findall(r"(?m)^- (.*)", body)
+            found[tuple(map(int, match[1].split(".")))] = re.findall(r"(?m)^- (.*)", body)
     return found
 
 
@@ -35,9 +35,9 @@ def kit_items(text):
     history = text.split(" RELEASE HISTORY\n", 1)[1]
     found, version = {}, None
     for line in history.splitlines():
-        match = re.match(r"(\d+)\.(\d+)(,|$)", line)
+        match = re.match(r"(\d+(?:\.\d+)+)(,|$)", line)
         if match:
-            version = (int(match[1]), int(match[2]))
+            version = tuple(map(int, match[1].split(".")))
             found[version] = []
         elif version and line.startswith("  - "):
             found[version].append(line[4:])

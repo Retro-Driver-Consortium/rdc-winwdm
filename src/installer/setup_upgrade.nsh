@@ -324,16 +324,16 @@ Function UpgradeCheckRenameQueue
   ; Other lines are added to the file with file calls. Windows' profile calls
   ; answer from a cache that has none of them until it is flushed (issue 0041).
   FlushINI "${UPGRADE_WINDOWS}\WININIT.INI"
-  ClearErrors
-  IfFileExists "${UPGRADE_WINDOWS}\WININIT.INI" 0 empty_ini
-  System::Call 'kernel32::CreateFileA(t "${UPGRADE_WINDOWS}\WININIT.INI", i 0x80000000, i 3, p 0, i 3, i 0, p 0) p .r0'
-  StrCmp $0 -1 failed
-  System::Call 'kernel32::CloseHandle(p r0)'
+  Push "${UPGRADE_WINDOWS}\WININIT.INI"
+  Call WininitCopy
+  Pop $R7
+  StrCmp $R7 "none" empty_ini
+  StrCmp $R7 "" failed
   IntOp $4 32768 + ${NSIS_MAX_STRLEN}
   System::Alloc $4
   Pop $R9
   StrCmp $R9 0 failed
-  System::Call 'kernel32::GetPrivateProfileSectionA(t "Rename", p R9, i 32767, t "${UPGRADE_WINDOWS}\WININIT.INI") i .R6'
+  System::Call 'kernel32::GetPrivateProfileSectionA(t "Rename", p R9, i 32767, t R7) i .R6'
   StrCmp $R6 32765 free_failed
   StrCpy $7 $R9
   StrCpy $R8 0
@@ -498,8 +498,13 @@ FunctionEnd
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\INFCONV"
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\INFCONVC"
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\INFO"
-  !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\WINWDM"
-  !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\WINWDMB"
+  Delete ${switches} "$INSTDIR\WINWDM.N16"
+  Delete ${switches} "$INSTDIR\WINWDMB.N16"
+  ; On Windows 95 DropVxd deletes the VxDs given up, once their names are on
+  ; the disk.
+  ${If} ${IsNT}
+    Delete ${switches} "$INSTDIR\WINWDM.O15"
+  ${EndIf}
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\NTSVC"
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\PORTCLS"
   !insertmacro RemoveUpgradePair "${switches}" "$INSTDIR\STREAM"
@@ -517,6 +522,7 @@ FunctionEnd
 !define RELEASED_WDMHOST_17 "630784:99009C95711DA31175762FB32A6B9BCECD48786E3C66D5EEEC5CB68066C883FC"
 !define RELEASED_WDMHOST_18 "630784:31691AB585005D7B13FF4D9DD00A8162FBA325D6CC3403D0C5AF2029B21086ED"
 !define RELEASED_WDMHOST_19 "634880:ECC787E6D52176FF3557B3A48443BE97655D77757D49902528765AE7032AEF10"
+!define RELEASED_WDMHOST_110 "647168:8B646A487D6785FDF78FA38CA578119906E981BABCFFDE726E6B546AE898C8D8"
 !define RELEASED_STREAM "53248:9C0C264994E25638A1A91299FF883FB4E4FFA0434E4BB975B435C878108B74CB"
 Var SystemFound
 Var SystemKitCopy
@@ -546,6 +552,7 @@ Function ${prefix}SystemIdentity
   !insertmacro SystemSize "${RELEASED_WDMHOST_17}" sized
   !insertmacro SystemSize "${RELEASED_WDMHOST_18}" sized
   !insertmacro SystemSize "${RELEASED_WDMHOST_19}" sized
+  !insertmacro SystemSize "${RELEASED_WDMHOST_110}" sized
   !insertmacro SystemSize "${RELEASED_STREAM}" sized
   StrCpy $3 ""
   Goto close
@@ -598,6 +605,7 @@ Function ${prefix}SystemCopy
   StrCmp $0 "${RELEASED_WDMHOST_17}" kit
   StrCmp $0 "${RELEASED_WDMHOST_18}" kit
   StrCmp $0 "${RELEASED_WDMHOST_19}" kit
+  StrCmp $0 "${RELEASED_WDMHOST_110}" kit
   StrCmp $0 "${RELEASED_STREAM}" kit
 !if "${prefix}" != ""
   Push $SystemKitCopy
@@ -1017,6 +1025,53 @@ Function HostSideOn
   SetErrors
 FunctionEnd
 
+; The service's file can be of no kit known here: another program's, a test
+; build, or a damaged one. Setup puts its own in place all the same, for the
+; service names it, and keeps the other as WDMHOST.B01 to .B99 beside it
+; (issue 0035). One that has the bytes already is enough. The result is the
+; error flag. Uses $0-$4 and $R8-$R9.
+Function HostKeepOther
+  StrCpy $R8 $UpgradeLive
+  Call SystemCopy
+  StrCmp $SystemFound 0 0 done
+  Push $5
+  StrCpy $5 0
+  next:
+    IntOp $5 $5 + 1
+    IntCmp $5 99 0 0 failed
+    IntFmt $0 "%02u" $5
+    StrCpy $R9 "${UPGRADE_SYSTEM}\drivers\WDMHOST.B$0"
+    IfFileExists "$R9" 0 copy
+    Call SameFiles
+    IfErrors next kept
+  copy:
+  ; In the kit's folder first (as SystemPlace), so that a cut leaves no part
+  ; of it beside the driver.
+  CreateDirectory "$INSTDIR\HOST"
+  ClearErrors
+  Delete "$INSTDIR\HOST\WDMHOST.N16"
+  IfErrors failed
+  System::Call 'kernel32::CopyFileA(t R8, t "$INSTDIR\HOST\WDMHOST.N16", i 1) i .r0'
+  StrCmp $0 1 0 failed
+  SetFileAttributes "$INSTDIR\HOST\WDMHOST.N16" NORMAL
+  !insertmacro FlushSetupPath "$INSTDIR\HOST\WDMHOST.N16" failed
+  ClearErrors
+  Rename "$INSTDIR\HOST\WDMHOST.N16" "$R9"
+  IfErrors failed
+  kept:
+  Pop $5
+  Push "Setup: $UpgradeLive was not a file of this kit. It is kept as $R9."
+  Call AppendSetupLog
+  done:
+  ClearErrors
+  Return
+  failed:
+  Pop $5
+  Push "Setup: could not keep a copy of $UpgradeLive, which is not a file of this kit."
+  Call AppendSetupLog
+  SetErrors
+FunctionEnd
+
 ; After the move, and in a run that goes on after a cut.
 Function HostSideOff
   Call HostServiceRead
@@ -1108,6 +1163,8 @@ FunctionEnd
     ClearErrors
     StrCpy $HostSideSame 0
     ${If} ${stem} == WDMHOST
+      Call HostKeepOther
+      IfErrors ${failure}
       Call HostSideOn
       IfErrors ${failure}
     ${EndIf}

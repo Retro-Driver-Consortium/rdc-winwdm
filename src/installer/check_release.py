@@ -126,7 +126,8 @@ def build_tree(root, leave_out=None, with_win3=False):
     os.makedirs(os.path.join(src, "resources"))
     for script in ("release.py", "check_nsis.py", "desktop.nsi", "package_own_kmdf.py",
                    "kmdf98.py", "pe_layout.py", "route0150.py", "setup_wks600.nsh", "levels-payload.json",
-                   "upgrade-1.5.json", "upgrade-1.6.json", "upgrade-1.7.json", "upgrade-1.8.json", "upgrade-1.9.json"):
+                   "upgrade-1.5.json", "upgrade-1.6.json", "upgrade-1.7.json", "upgrade-1.8.json", "upgrade-1.9.json",
+                   "upgrade-1.10.json"):
         shutil.copy(os.path.join(SRC, "installer", script), os.path.join(src, "installer"))
     shutil.copy(os.path.join(SRC, "installer", "DISK.TXT"), os.path.join(src, "installer"))
     shutil.copy(os.path.join(SRC, "installer", "kit_version.nsh"), os.path.join(src, "installer"))
@@ -252,7 +253,7 @@ def fixture_payload_table(build):
 
 def released_identities(build):
     found = []
-    for version in ("1.5", "1.6", "1.7", "1.8", "1.9"):
+    for version in ("1.5", "1.6", "1.7", "1.8", "1.9", "1.10"):
         table = Path(build, "../installer/upgrade-%s.json" % version)
         for row in json.loads(table.read_text(encoding="ascii"))["files"]:
             if row["folder"] == "nt3-4/nt4" and row["name"] in ("WDMHOST.SYS", "STREAM.SYS"):

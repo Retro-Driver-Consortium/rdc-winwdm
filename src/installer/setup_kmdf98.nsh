@@ -51,6 +51,10 @@
 !ifndef KMDF98_WININIT
   !define KMDF98_WININIT "$WINDIR\WININIT.INI"
 !endif
+; Where a staged file goes that is not Setup's (Kmdf98Aside).
+!ifndef KMDF98_ASIDE
+  !define KMDF98_ASIDE "$WINDIR"
+!endif
 ; What a full uninstall leaves for the builds whose images wait for that
 ; deletion (the kit's own key goes): one subkey per kit folder (the folder
 ; with / for \, Kmdf98LeftKey) holding the folder and its list; the next
@@ -691,7 +695,29 @@ FunctionEnd
 ; active build absent or one of the record's builds (the installed one, an
 ; upgrade's next one, the retired ones), and the incoming build's key and
 ; folder absent unless it is one of them; a key that cannot be read counts
-; as there (record 0146, section 3; record 0123, section 9).
+; as there (record 0146, section 3; record 0123, section 9). Without a record
+; the folder is Setup's only when it holds what a power cut in the first
+; installation of this build leaves (Kmdf98CutFolder, issue 0047): this kit's
+; files byte for byte, and the staged names, which Setup writes anew. Those
+; are its own in a folder that has its name from the digest of the build.
+!macro Kmdf98CutFile leaf size sha
+  !define KMDF98_CUTFILE ${__COUNTER__}
+  IfFileExists "$INSTDIR\KMDF\$R0\${leaf}" 0 kmdf98_cut_${KMDF98_CUTFILE}
+    Push "$INSTDIR\KMDF\$R0\${leaf}"
+    Push ${size}
+    Push ${sha}
+    Call Kmdf98FileOk
+    StrCmp $0 1 kmdf98_cut_${KMDF98_CUTFILE}
+    Goto bad
+  kmdf98_cut_${KMDF98_CUTFILE}:
+  !undef KMDF98_CUTFILE
+!macroend
+!macro Kmdf98CutFolder variant
+  StrCmp $R0 "${KMDF${variant}_BUILD}" 0 kmdf98_cut_not_${variant}
+    !insertmacro Kmdf98CutFile WDFLDR.SYS ${KMDF${variant}_LDR_SIZE} ${KMDF${variant}_LDR_SHA}
+    !insertmacro Kmdf98CutFile WDF01000.SYS ${KMDF${variant}_LIB_SIZE} ${KMDF${variant}_LIB_SHA}
+  kmdf98_cut_not_${variant}:
+!macroend
 Function Kmdf98Owned
   Exch $R0
   Push $R2
@@ -757,11 +783,14 @@ Function Kmdf98Owned
       Call Kmdf98KeyExists
       StrCmp $0 0 0 foreign_key
       ; A folder without a name Setup renames or deletes (left empty by the
-      ; deletion at a start of Windows) is reused; with one it is foreign.
-      IfFileExists "$INSTDIR\KMDF\$R0\WDFLDR.SYS" bad
-      IfFileExists "$INSTDIR\KMDF\$R0\WDF01000.SYS" bad
-      IfFileExists "$INSTDIR\KMDF\$R0\WDFLDR.N16" bad
-      IfFileExists "$INSTDIR\KMDF\$R0\WDF01000.N16" bad
+      ; deletion at a start of Windows) is reused; with one it is foreign,
+      ; unless the files are this kit's own, byte for byte, or staged.
+!ifdef KMDF_OWN_98
+      !insertmacro Kmdf98CutFolder 98
+!endif
+!ifdef KMDF_OWN_95
+      !insertmacro Kmdf98CutFolder 95
+!endif
       IfFileExists "$INSTDIR\KMDF\$R0\WDFLDR.O15" bad
       IfFileExists "$INSTDIR\KMDF\$R0\WDF01000.O15" bad
     ${EndIf}
@@ -1187,6 +1216,46 @@ FunctionEnd
   stage_done_${stem}:
 !macroend
 
+; A staged name that is not this kit's image goes to the Windows folder, as
+; <stem>.B01 or the next free number: in the kit's own folder it would stop a
+; new installation after an uninstall.
+!macro Kmdf98Aside stem size sha
+  ${If} ${FileExists} "${KMDFV_FOLDER}\${stem}.N16"
+    !insertmacro Kmdf98File "${stem}" N16 ${size} ${sha}
+    ${If} $0 != 1
+      ; An empty one holds nothing of anybody's.
+      StrCpy $0 1
+      FileOpen $1 "${KMDFV_FOLDER}\${stem}.N16" r
+      FileSeek $1 0 END $0
+      FileClose $1
+    ${EndIf}
+    ${If} $0 == 0
+      Delete "${KMDFV_FOLDER}\${stem}.N16"
+    ${Else}
+      !insertmacro Kmdf98File "${stem}" N16 ${size} ${sha}
+    ${EndIf}
+    ${If} $0 != 1
+    ${AndIf} ${FileExists} "${KMDFV_FOLDER}\${stem}.N16"
+      StrCpy $Kmdf98Step "move ${stem}.N16 away"
+      StrCpy $1 0
+      ${Do}
+        IntOp $1 $1 + 1
+        IntCmp $1 99 0 0 unread
+        IntFmt $0 "%02u" $1
+      ${LoopWhile} ${FileExists} "${KMDF98_ASIDE}\${stem}.B$0"
+      ClearErrors
+      Rename "${KMDFV_FOLDER}\${stem}.N16" "${KMDF98_ASIDE}\${stem}.B$0"
+      IfErrors unread
+      Push "KMDF: ${KMDFV_FOLDER}\${stem}.N16 is not this kit's and was moved to ${KMDF98_ASIDE}\${stem}.B$0."
+      Call AppendSetupLog
+    ${EndIf}
+  ${EndIf}
+!macroend
+!macro Kmdf98AsideBoth
+  !insertmacro Kmdf98Aside WDFLDR ${KMDFV_LDR_SIZE} ${KMDFV_LDR_SHA}
+  !insertmacro Kmdf98Aside WDF01000 ${KMDFV_LIB_SIZE} ${KMDFV_LIB_SHA}
+!macroend
+
 !macro Kmdf98Place stem size sha state held placed renamefail
   !insertmacro Kmdf98File "${stem}" SYS ${size} ${sha}
   ${If} $0 != 1
@@ -1398,6 +1467,7 @@ Function Kmdf${KMDFV}Install
   ${AndIf} $0 != ""
   ${AndIf} $0 != "${KMDFV_BUILD}"
     StrCpy $Kmdf98Old $0
+    !insertmacro Kmdf98AsideBoth
     ; A build an interrupted upgrade before this one replaced, still whole:
     ; it joins the list, which the settling after the read-back gives on, or
     ; is this run's own build, the next one now. Only then does the replaced
@@ -1476,6 +1546,12 @@ Function Kmdf${KMDFV}Install
     StrCpy $Kmdf98Why ""
     Goto files
   ${EndIf}
+  ; A staged name from before the record: a cut of a kit up to 1.10 leaves one
+  ; half written, and nothing else says whose it is. It moves away before the
+  ; record claims it.
+  ${If} $Kmdf98New == 1
+    !insertmacro Kmdf98AsideBoth
+  ${EndIf}
   ClearErrors
   WriteRegStr ${KMDF98_HROOT} "${KMDF98_KIT}" "Kmdf98Setup" "pending"
   IfErrors failed
@@ -1488,6 +1564,10 @@ Function Kmdf${KMDFV}Install
     ; A repair owes the restart from its first file on.
     !insertmacro Kmdf98Put repair_restart "Kmdf98Restart" "1" failed
   ${EndIf}
+  ; The record is on the disk before the first file, so that the next run
+  ; knows the folder a power cut leaves (issue 0047).
+  StrCpy $Kmdf98Step "save the KMDF record"
+  !insertmacro Kmdf98Flush "${KMDF98_KIT}"
   ClearErrors
   SetOutPath "${KMDFV_FOLDER}"
   IfErrors failed
@@ -1498,6 +1578,10 @@ Function Kmdf${KMDFV}Install
   !insertmacro Kmdf98Place WDFLDR ${KMDFV_LDR_SIZE} ${KMDFV_LDR_SHA} $Kmdf98LdrMove 14 3 34
   !insertmacro Kmdf98Place WDF01000 ${KMDFV_LIB_SIZE} ${KMDFV_LIB_SHA} $Kmdf98LibMove 15 16 35
   SetOutPath "$INSTDIR"
+  ; The renames are on the disk before the registry names the build or the
+  ; one before it is given up, as far as Windows lets Setup ask.
+  !insertmacro FlushSetupDrive9x "$INSTDIR" entries
+  entries:
   StrCpy $Kmdf98Step "register the KMDF build"
   ${If} $Kmdf98Refresh == 1
     Call Kmdf${KMDFV}ValuesOk
@@ -1556,7 +1640,9 @@ Function Kmdf${KMDFV}Install
   IfErrors failed
   !insertmacro Kmdf98Point 17
   ; Never select a build whose images wait for the next start's deletion.
+  ; The whole wait for a file that is away, whatever an earlier look found.
   StrCpy $Kmdf98Step "check the deletion queue"
+  StrCpy $WininitNone 0
   Push "${KMDFV_BUILD}"
   Call Kmdf98BuildPending
   ${If} $0 == 1
@@ -1934,10 +2020,14 @@ Function ${prefix}Kmdf98Queued
     StrCpy $4 $4 $6
     Goto queued_short
   queued_short_done:
-  IfFileExists "${KMDF98_WININIT}" 0 queued_out
+  Push "${KMDF98_WININIT}"
+  Call ${prefix}WininitCopy
+  Pop $3
+  StrCmp $3 "none" queued_out
   StrCpy $0 -1
+  StrCmp $3 "" queued_out
   ClearErrors
-  FileOpen $3 "${KMDF98_WININIT}" r
+  FileOpen $3 $3 r
   IfErrors queued_out
   ; Its size tells the end of the file from a read that failed.
   ; (FileSeek answers -1 when it fails; it sets no error flag.)

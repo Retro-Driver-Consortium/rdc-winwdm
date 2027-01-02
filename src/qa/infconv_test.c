@@ -5614,15 +5614,12 @@ static void pci_aspm_local(void)
                 pci_aspm_fixture(&fs, "machine.inf", needs);
                 rc = target(&fs, targets[i], "x86");
                 install = section_of(inf(&fs), i < 3 ? "X.ndi" : "X.ndi.NTX86");
-                CHECK("v1.4 keeps the Include for a local opt-in, an unknown Need, or Vista and later",
+                CHECK("The Include stays for a local opt-in, an unknown Need, or Vista and later",
                       !!strstr(install, "Include = machine.inf" N) == (j == 0 || unknown || i >= 4));
-                CHECK("The v1.4 install reaches the local ASPM registry data when its Need is kept",
-                      rc != 2 &&
-                      !!strstr(install, line) == (j == 0 || i >= 4) &&
-                      !!strstr(section_of(inf(&fs), names[j]), "AddReg=ASPM.Reg" N) ==
-                      (j == 0 || i >= 4) &&
-                      !!strstr(section_of(inf(&fs), "ASPM.Reg"), "HKR,,LocalASPM,0,yes" N) ==
-                      (j == 0 || i >= 4));
+                CHECK("The install section reaches the local ASPM registry data",
+                      rc != 2 && strstr(install, line) &&
+                      strstr(section_of(inf(&fs), names[j]), "AddReg=ASPM.Reg" N) &&
+                      strstr(section_of(inf(&fs), "ASPM.Reg"), "HKR,,LocalASPM,0,yes" N));
                 clear(&fs);
             }
         }
@@ -6305,14 +6302,9 @@ static void pci_aspm_local_virtual_wifi(void)
     static const char *const includes[] = {
         "machine.inf,netvwifibus.inf", "netvwifibus.inf,machine.inf"
     };
-    static const struct {
-        const char *input;
-        const char *xp_needs;
-    } needs[] = {
-        {"PciASPMOptOut,VWiFiBus.CopyFiles", "VWiFiBus.CopyFiles"},
-        {"VWiFiBus.CopyFiles,PciASPMOptOut", "VWiFiBus.CopyFiles"},
-        {"PciASPMOptOut,,VWiFiBus.CopyFiles", ",VWiFiBus.CopyFiles"},
-        {"VWiFiBus.CopyFiles,,PciASPMOptOut", "VWiFiBus.CopyFiles,"}
+    static const char *const needs[] = {
+        "PciASPMOptOut,VWiFiBus.CopyFiles", "VWiFiBus.CopyFiles,PciASPMOptOut",
+        "PciASPMOptOut,,VWiFiBus.CopyFiles", "VWiFiBus.CopyFiles,,PciASPMOptOut"
     };
     static const char *const targets_9x[] = {"w95", "w98se", "me"};
     static const char local[] =
@@ -6325,11 +6317,13 @@ static void pci_aspm_local_virtual_wifi(void)
 
     for (i = 0; i < COUNT(includes); ++i) {
         for (j = 0; j < COUNT(needs); ++j) {
-            sprintf(input, "Needs = %s" N "%s", needs[j].input, local);
+            sprintf(input, "Needs = %s" N "%s", needs[j], local);
             for (k = 0; k < COUNT(targets_9x); ++k) {
                 pci_aspm_fixture(&fs, includes[i], input);
                 CHECK(targets_9x[k], target(&fs, targets_9x[k], "x86") == 1 &&
                       strstr(inf(&fs), "HKR,,NTMPDriver,,radio.sys" N) &&
+                      strstr(section_of(inf(&fs), "X.ndi"), "PciASPMOptOut") &&
+                      strstr(inf(&fs), "HKR,,LocalASPM,0,yes" N) &&
                       !strstr(section_of(inf(&fs), "X.ndi"), "VWiFiBus.CopyFiles"));
                 clear(&fs);
             }
@@ -6340,9 +6334,9 @@ static void pci_aspm_local_virtual_wifi(void)
             install = section_of(inf(&fs), "X.ndi.NTX86");
             sprintf(expected, "Include = %s" N, includes[i]);
             CHECK("XP keeps both Includes", strstr(install, expected));
-            sprintf(expected, "Needs = %s" N, needs[j].xp_needs);
-            CHECK("XP drops the local opt-out Need and its registry data",
-                  strstr(install, expected) && !strstr(inf(&fs), "LocalASPM"));
+            sprintf(expected, "Needs = %s" N, needs[j]);
+            CHECK("XP keeps the local opt-out Need and its registry data",
+                  strstr(install, expected) && strstr(inf(&fs), "HKR,,LocalASPM,0,yes" N));
             clear(&fs);
 
         }
@@ -6372,12 +6366,12 @@ static void pci_aspm_opt_out_package(void)
         install = section_of(inf(&fs), "Install.NT");
         CHECK("Ordinary XP handles an opt-out Needs as before with a package machine.inf: Include dropped",
               !strstr(install, "Include=machine.inf" N) && !strstr(install, "Include = machine.inf" N));
-        CHECK("Ordinary XP drops both external and local opt-out Needs",
-              !strstr(install, "PciASPMOptOut") &&
-              !strstr(inf(&fs), "LocalASPM"));
+        CHECK("Ordinary XP drops an external opt-out Needs and keeps a local one",
+              !!strstr(install, "Needs=PciASPMOptOut" N) == (i == 1) &&
+              !!strstr(inf(&fs), "HKR,,LocalASPM,0,yes" N) == (i == 1));
         CHECK("Ordinary XP reports the dropped Include and Needs",
               strstr(report(&fs), "Include=machine.inf -> dropped | system INF sections on target") &&
-              strstr(report(&fs), "Needs=PciASPMOptOut -> dropped | system INF sections on target"));
+              !!strstr(report(&fs), "Needs=PciASPMOptOut -> dropped | system INF sections on target") == (i == 0));
         clear(&fs);
 
         for (j = 0; j < COUNT(targets_9x); ++j) {

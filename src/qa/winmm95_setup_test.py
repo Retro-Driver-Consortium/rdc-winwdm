@@ -73,6 +73,7 @@ class Setup:
         self.retire_requested = False
         self.helpers = []       # The copies REMOVEMEDIA ran from.
         self.kit = b"kit's"     # The kit's own copy.
+        self.wininit = "COPY"   # WininitCopy's answer; "none" and "" as it has them.
         self.torn = None        # The WININIT.INI line that cannot be read.
         self.shut = False       # Another process lets nobody read the system copy.
 
@@ -146,6 +147,14 @@ class Setup:
                 continue
             if op == "SetErrorLevel":
                 self.level = a[0]
+                continue
+            if op == "Call" and a[0].removeprefix("un.") == "WininitCopy":
+                assert self.pushed == self.values["WINDIR"] + "\\WININIT.INI"
+                self.pushed = self.wininit
+                self.error = False
+                continue
+            if op == "Pop":
+                self.values[var] = self.pushed
                 continue
             if op == "Call" and a[0] == "un.AppendSetupLog":
                 continue
@@ -330,6 +339,7 @@ class Setup:
                 self.values[args[1][1:]] = "" if byte is None else str(byte)
                 self.error |= byte is None
             elif op == "FileOpen":
+                assert a[1] == "COPY", "Setup reads its own copy"
                 self.values[var] = "WININIT"
                 self.lines = iter(self.pending[:self.torn])
             elif op == "FileRead":
@@ -1442,6 +1452,16 @@ def turned_on():
     setup.torn = 1
     ran(setup)
     assert setup.values["Winmm95Kept"] == "1" and setup.registry["Pending"] == SYSTEM_COPY
+    # Nor is one of a file that another program keeps to itself; without a
+    # file nothing is queued.
+    for answer in ("", "none"):
+        setup = Setup()
+        setup.registry = {"Owned": "1", "Pending": SYSTEM_COPY}
+        setup.files.add(SYSTEM_COPY)
+        setup.pending.append("NUL=" + SYSTEM_COPY + "\r\n")
+        setup.wininit = answer
+        setup.run("Winmm95Pending")
+        assert setup.values["4"] == ("-1" if answer == "" else "0"), answer
     # Nor does removal end while a mark stays that would claim a later file.
     for mark, value in (("Owned", "1"), ("Staged", "1"), ("MediaClass", r"MEDIA\0003"), ("Removing", "30000000:1:5")):
         setup = Setup()

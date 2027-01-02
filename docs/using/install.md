@@ -6,13 +6,13 @@ Moved from README.md, where it was the section "Install". Wording approval is re
 
 ## Install
 
-This guide covers the RDC WinWDM v1.10 kit. See the [release notes](release-notes.md).
+This guide covers the RDC WinWDM v1.11.0.0 kit. See the [release notes](release-notes.md).
 
 Unzip the whole `rdc-winwdm-<version>.zip` package and run `SETUP.EXE` at the top. The starter detects the running Windows, starts the matching installer listed below and passes through its switches. Windows 3.x cannot run Setup. On systems beyond those listed, the starter says so and exits.
 
 To take only the installer for your Windows, copy its whole level folder, including subfolders, and run that folder's Setup directly. On NT 4.0, copy all of `nt3-4\` and run `nt3-4\nt4\SETUP.EXE` for Explorer.
 
-To upgrade v1.5 to v1.9, see [Upgrading from v1.5 to v1.9](#upgrading-from-v15-to-v19). To replace v1.2 to v1.4, see [Moving from an earlier kit](#moving-from-an-earlier-kit).
+To upgrade v1.5 to v1.10, see [Upgrading from v1.5 to v1.10](#upgrading-from-v15-to-v110). To replace v1.2 to v1.4, see [Moving from an earlier kit](#moving-from-an-earlier-kit).
 
 Setup uses the **RDC WinWDM** group in the user's Start menu on Windows 95, 98 and Me and in the All Users Start menu on NT 4.0 and later systems with Explorer. The Program Manager installer uses a Program Manager group. Setup creates no desktop shortcuts and leaves any earlier kit shortcut as it is. See [The package](package.md) for folder contents and [releases](../../releases/) for what each release held.
 
@@ -144,25 +144,25 @@ Run the same version of your level Setup again. The **Reported levels** page mar
 
 On NT 3.1, 3.50 and 3.51, a maintenance run of the Program Manager wizard with the KMDF box ticked also finishes an earlier KMDF change that was interrupted, and retires an earlier framework build that an upgrade kept for the running Windows. If Setup says "Restart Windows, then run Setup again to retire the earlier KMDF build.", do that; the new build is already selected. If it says "WDMHOST is running without a KMDF snapshot. Restart Windows, then retry.", nothing was changed. On NT 3.x, use HOSTCTL to change the levels of an existing WDMHOST service. On Windows 2000, XP and Server 2003, [release each adopted WDM driver](#the-approximate-wdm-option-on-windows-2000) before removing its loader stubs. Choose the native WDM level in Setup to remove the optional WDM services.
 
-## Upgrading from v1.5 to v1.9
+## Upgrading from v1.5 to v1.10
 
-1. Run `SETUP.EXE` from the v1.10 package. Do not remove the earlier kit first.
+1. Run `SETUP.EXE` from the v1.11.0.0 package. Do not remove the earlier kit first.
 2. On **Reported levels**, keep the current choices or change them, then finish Setup.
 3. Restart Windows when asked.
 
 Setup replaces the kit's own files and keeps the WDM level, the installed KMDF, adopted and hosted drivers and their settings. Microsoft's KMDF files on Windows 95, 98 and Me are the exception: [Setup moves to the kit's own framework](#microsofts-kmdf-files-on-windows-95-98-and-me), which on 98 and Me needs WDM 6.00. rdc-usb-windows need not be installed again. `SETUP.EXE /S` upgrades with the current choices, apart from that exception. On Windows 95 it also turns the WDM sound driver on, unless you turned it off; see [Hosted WinMM](hosted-winmm.md).
 
-If the upgrade stops before the end, run the v1.10 Setup again. It finishes what is missing.
+If the upgrade stops before the end, run the v1.11.0.0 Setup again. It finishes what is missing.
 
 On Windows NT 4.0, use the installer that installed the earlier kit: `nt3-4\nt4\SETUP.EXE` for Explorer, `nt3-4\SETUP.EXE` for Program Manager. The other one changes nothing and names the one to run.
 
 Do not run `HOSTCTL install` from an unpacked earlier kit afterwards. It puts that kit's driver host back.
 
-To go back to an earlier kit, remove v1.10 with its uninstaller, restart Windows and install the earlier kit. An earlier Setup refuses to install over v1.10.
+To go back to an earlier kit, remove v1.11.0.0 with its uninstaller, restart Windows and install the earlier kit. An earlier Setup refuses to install over v1.11.0.0.
 
 ## Moving from an earlier kit
 
-v1.10 Setup refuses to install over v1.2 to v1.4 before it makes changes, including in silent mode, and exits with code 2. In an interactive run it says:
+v1.11.0.0 Setup refuses to install over v1.2 to v1.4 before it makes changes, including in silent mode, and exits with code 2. In an interactive run it says:
 
 > Setup could not identify this as a supported installation of RDC WinWDM. Use its original uninstaller before running Setup again.
 
@@ -171,9 +171,9 @@ On XP and Server 2003, a leftover v1.3 NDIS 6.20 child uninstall record (`WdmKit
 1. Remove the earlier kit with its own uninstaller. Use **Add or Remove Programs**, or its **Uninstall** item in Program Manager on NT 3.x. The v1.3 uninstaller removes its NDIS layers, the supplicant and the WPA and NDIS 6.20 child with the kit.
 2. Restart Windows.
 3. On Windows XP or Server 2003 x86, if the v1.3 uninstaller said it kept the native KMDF framework, remove the devices that use it and finish removing the framework (the `WkWdf01000` service and its files).
-4. Install v1.10.
+4. Install v1.11.0.0.
 
-If rdc-usb-windows was installed, run its installer again after installing v1.10. On Windows 95, the v1.3 uninstaller leaves the device records but removes their loader. The devices have no loader until Setup puts it back. On NT 3.1 to 4.0, the v1.3 uninstaller removes the WDMHOST service if the kit registered it, which can also remove the hosted driver keys. It also removes the wave and MIDI registrations. Running the rdc-usb-windows installer again writes its driver keys back. From `nt3-4\host\`, run `HOSTCTL wave install` and `HOSTCTL midi install` again for any of those registrations you used.
+If rdc-usb-windows was installed, run its installer again after installing v1.11.0.0. On Windows 95, the v1.3 uninstaller leaves the device records but removes their loader. The devices have no loader until Setup puts it back. On NT 3.1 to 4.0, the v1.3 uninstaller removes the WDMHOST service if the kit registered it, which can also remove the hosted driver keys. It also removes the wave and MIDI registrations. Running the rdc-usb-windows installer again writes its driver keys back. From `nt3-4\host\`, run `HOSTCTL wave install` and `HOSTCTL midi install` again for any of those registrations you used.
 
 If you need network adapters, keep v1.3 or use drivers for your system's own NDIS. On systems with native WDM, Setup can still adopt the pre-v1.2 kit installed in the default WINWDM folder if its uninstall record has no version.
 
@@ -238,7 +238,7 @@ Explorer offers two tiers of supplemental WDM services on Windows 98 First Editi
 
 On these systems the supplement leaves `IoIsWdmVersionAvailable` to Windows at both tiers, so imports and `MmGetSystemRoutineAddress` lookups get the native answer: 1.00 on both editions of Windows 98 and 1.05 on Me. A driver that requires 1.10, 1.20 or 6.00 through that call still refuses to load. Drivers must probe the exports they need. `RtlIsNtDdiVersionAvailable` and `RtlIsServicePackVersionInstalled` answer for the selected tier, so a driver that uses them can choose its Windows 7 path with **Add WDM 6.00 services (approximate)**.
 
-With either tier selected, Setup installs the WDM supplement beside the system's own WDM (design records 0039, 0041 and 0042): `WKW120.VXD`, `WKW120.SYS`, the numbered detector images starting at `WKD00001.SYS`, the `WKDUSBD.SYS` class-library detector, the staged `WKW1209.SYS` devnode probe, `RDCCNG.SYS` and the `WKDCNG00.SYS` to `WKDCNG11.SYS` detectors, all in `SYSTEM\WKW120` under the Windows folder, the VxD loaded at every start from a key of its own, `StaticVxD` of `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\WKW120`. It records that it placed them, the REG_DWORD `Wdm120Supplement` = 1, and the choice, `WdmApproximate` = 1 or 2, in the kit's own settings, `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`. A supplement already there that the kit did not place (the folder or the VxD's key) is left as found, and the option is not set. One that the kit placed is replaced, the whole `System\WKW120` folder with it, when the supplement's own files there (`WKW*` and `WKD*`) differ from those of the Setup you run or cannot be compared, or when the kit's record that the supplement has WDM 6.00 (`Wdm600Files` = 1) is not there, or has another value, and you choose WDM 6.00, or Setup cannot write it. Keep no files of your own in that folder. Removing the kit takes back the supplement it placed: the VxD's key first, then the files. If a file cannot be deleted, Uninstall keeps the kit and ends with 2; restart Windows and run it again. Setup leaves each devnode on its current loader.
+With either tier selected, Setup installs the WDM supplement beside the system's own WDM (design records 0039, 0041 and 0042): `WKW120.VXD`, `WKW120.SYS`, the numbered detector images starting at `WKD00001.SYS`, the `WKDUSBD.SYS` class-library detector, the staged `WKW1209.SYS` devnode probe, `RDCCNG.SYS` and the `WKDCNG00.SYS` to `WKDCNG11.SYS` detectors, all in `SYSTEM\WKW120` under the Windows folder, the VxD loaded at every start from a key of its own, `StaticVxD` of `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\WKW120`. It records that it placed them, the REG_DWORD `Wdm120Supplement` = 1, and the choice, `WdmApproximate` = 1 or 2, in the kit's own settings, `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`. A supplement already there that the kit did not place (one of these files in the folder, or the VxD's key) is left as found, and the option is not set. One that the kit placed is replaced when its files in `System\WKW120` differ from those of the Setup you run or cannot be compared, or when the kit's record that the supplement has WDM 6.00 (`Wdm600Files` = 1) is not there, or has another value, and you choose WDM 6.00, or Setup cannot write it. Files of others in that folder stay there, in an upgrade and after a removal; one whose name the kit needs gets a number behind its name. Removing the kit takes back the supplement it placed: the VxD's key first, then the files. If a file cannot be deleted, Uninstall keeps the kit and ends with 2; restart Windows and run it again. If the power fails during Setup or Uninstall and Windows then says that it cannot find a device file, press a key, and run Setup again. Setup leaves each devnode on its current loader.
 
 At every start the VxD uses detector images to identify missing names. It supplies its default WDM routines and the `MmHighestUserAddress` data export where absent. If `USBD_CreateConfigurationRequestEx` is absent and the native USB library exports the decorated spelling, it adds the undecorated spelling as an alias for that routine. With `WdmApproximate` set to 1 or 2, it adds the approximations for that tier and can supply a limited USB configuration request builder when both spellings are absent from the resident USB library.
 

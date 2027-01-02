@@ -197,7 +197,9 @@ semantics.
    The registry flush is Setup's durability step. A Windows Me guest
    reading logged "Windows drive commit not confirmed, error 1 (carry set, AX=0x0001)"
    for the Int 21h 710Dh call through VWIN32. The drive commit was removed
-   after that reading.
+   after that reading. It reads the same on Windows 95 and 98: VWIN32 takes the
+   call, and the answer is in the carry flag and AX, not in DeviceIoControl's
+   return value (record 0179, section 3.4).
    Read back the record, the build, the service and mapping, each metadata
    DWORD, both digests, `ActiveBuild` and `Route` without another registry
    write. A digest read-back returns 1 only for matching 32-byte `REG_BINARY`

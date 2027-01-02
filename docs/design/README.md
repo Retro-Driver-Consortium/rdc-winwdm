@@ -201,3 +201,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0218](0218-small-wdm-600-names-nt.md) | The small WDM 6.00 names, exact on NT 3.1 to 4.0 | decided | - |
 | [0219](0219-converter-beside-setup.md) | RDC INF Converter beside Setup, not inside it | approved | - |
 | [0220](0220-setup-as-a-redistributable.md) | RDC WinWDM as a redistributable | approved | - |
+| [0221](0221-wininit-read-beside-other-programs.md) | Setup reads WININIT.INI beside other programs | in 1.11.0.0 | - |

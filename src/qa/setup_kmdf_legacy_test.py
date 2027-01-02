@@ -91,6 +91,7 @@ RequestExecutionLevel user
 !define KMDF98_PREFIX "Software\WinwdmK98Test\"
 !define KMDF98_VXD_PATH "$EXEDIR\WKW120.VXD"
 !define KMDF98_WININIT "$EXEDIR\WININIT.INI"
+!define KMDF98_ASIDE "$EXEDIR"
 !define KMDF98_LOG "$EXEDIR\setup.log"
 !define KMDF95_VXD_KEY "Software\WinwdmK98Test\Vxd"
 !define KMDF98_TEST_STOP
@@ -135,6 +136,10 @@ Section "-kmdf" SecKmdf
 SectionEnd
 Section "-wdm120" SecWdm120
 SectionEnd
+!define WININIT_WAIT 300
+!include "setup_wininit.nsh"
+!insertmacro WininitCopyFunction ""
+!insertmacro WininitCopyFunction "un."
 !include "setup_kmdf98.nsh"
 !include "setup_redist.nsh"
 !include "setup_kmdf_legacy.nsh"
@@ -391,7 +396,9 @@ def compile_nsi(makensis, folder, name, text, unused=False):
     warned = [line for line in (result.stdout + result.stderr).splitlines()
               if line.strip().startswith("warning ") and not (unused and "warning 6010" in line)
               # (setup_kmdf98.nsh's own functions and variables, which this program does not all use)
-              and not re.search(r'"(?:(?:un\.)?Kmdf98\w+|RedistBusy|RestartNoted)" not referenced', line)]
+              and not re.search(r'"(?:(?:un\.)?Kmdf98\w+|RedistBusy|RestartNoted)" not referenced', line)
+              # (the drive's stand-in of setup_kmdf98_test.py never fails, so its label has no use here)
+              and 'label "entries" not used' not in line]
     if result.returncode or warned:
         raise AssertionError(name + ": " + result.stdout + result.stderr)
 
@@ -404,7 +411,8 @@ def compile_program(makensis, scratch, alter=None):
     (scratch / "KMDF98.NSH").write_text(text, encoding="ascii", newline="\r\n")
     (scratch / "KMDF95.NSH").write_text(text.replace("KMDF98_", "KMDF95_"), encoding="ascii", newline="\r\n")
     sources = {}
-    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh"):
+    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh",
+                 "setup_wininit.nsh"):
         sources[name] = (INSTALLER / name).read_text(encoding="ascii")
     sources["program"] = PROGRAM
     if alter:
@@ -419,7 +427,7 @@ def compile_program(makensis, scratch, alter=None):
     desktop = (INSTALLER / "desktop.nsi").read_text(encoding="ascii")
     locked = ["\n".join(line for line in kmdf.splitlines()
                         if line.startswith(("!define KMDF_LOCKED ", "!define KMDF_LEGACY_UNMARKED ")))]
-    flush = desktop[desktop.index("!macro FlushSetupPath "):desktop.index("!macro FlushSetupVolume ")]
+    flush = desktop[desktop.index("!macro FlushSetupPath "):desktop.index("!macro FlushSetupVolume ")] + k98.drive(CONTROL)
     digest = hashlib.sha256((scratch / "helper.exe").read_bytes()).hexdigest().upper()
     program = harness.replace("@LOCKED@", locked[0]).replace("@FLUSH@", flush).replace("@HELPERSHA@", digest)
     compile_nsi(makensis, scratch, "legacy.nsi", family(program, "98"), bool(alter))

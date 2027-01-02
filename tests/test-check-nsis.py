@@ -431,10 +431,11 @@ class Kmdf98Source(unittest.TestCase):
             (2, '  ${If} $7 != ""\n  ${AndIf} $7 != $Kmdf98Incoming\n', '  ${If} $7 != ""\n'),
             (2, '  ; Read again after the settling, which may have written WININIT.INI.\n  Push "${KMDFV_BUILD}"\n'
                 '  Call Kmdf98BuildPending\n', '  ; Read again after the settling, which may have written WININIT.INI.\n'),
-            (2, '  StrCpy $Kmdf98Step "check the deletion queue"\n  Push "${KMDFV_BUILD}"\n  Call Kmdf98BuildPending\n',
+            (2, '  StrCpy $Kmdf98Step "check the deletion queue"\n  StrCpy $WininitNone 0\n  Push "${KMDFV_BUILD}"\n  Call Kmdf98BuildPending\n',
              '  StrCpy $Kmdf98Step "check the deletion queue"\n'),
-            (2, '  IfFileExists "${KMDF98_WININIT}" 0 queued_out\n  StrCpy $0 -1\n',
-             '  IfFileExists "${KMDF98_WININIT}" 0 queued_out\n'),
+            (2, '  StrCmp $3 "none" queued_out\n  StrCpy $0 -1\n',
+             '  StrCmp $3 "none" queued_out\n'),
+            (2, '  StrCmp $3 "" queued_out\n', ''),
             (2, '  StrCmp $0 0 0 pending\n', '  StrCmp $0 1 pending\n'),
             (2, '  FileOpen $2 "$1" r\n  IfErrors unheld\n', '  FileOpen $2 "$1" r\n'),
             (2, '    WriteRegStr ${KMDF98_HROOT} $3 "Builds" $2\n', ''),
@@ -444,7 +445,6 @@ class Kmdf98Source(unittest.TestCase):
             (0, '    Call un.Kmdf98KeepLeftover\n', ''),
             (0, '  Call un.Kmdf98Adopt\n', ''),
             (0, '    Call Kmdf98Adopt\n    ${If} $KmdfRemoveRequested', '    ${If} $KmdfRemoveRequested'),
-            (2, '      IfFileExists "$INSTDIR\\KMDF\\$R0\\WDF01000.SYS" bad\n', ''),
             (2, '  Call Kmdf98LeftKey\n  ReadRegStr $0 ${KMDF98_HROOT} $0 "Builds"\n', ''),
             # A read failure is not the end of the file; a ticked KMDF
             # leaves a removal's record to its section; a failed handoff keeps
@@ -468,6 +468,8 @@ class Kmdf98Source(unittest.TestCase):
             (2, '      StrCpy $KmdfResult "Setup could not keep the KMDF record', '      StrCpy $1 "Setup could not keep the KMDF record'),
             (2, '    StrCmp $2 "\\" 0 +2\n      StrCpy $2 "/"\n', ''),
             (2, '      IfFileExists "$INSTDIR\\KMDF\\$R0\\WDFLDR.O15" bad\n', ''),
+            (2, '  StrCpy $Kmdf98Step "save the KMDF record"\n  !insertmacro Kmdf98Flush "${KMDF98_KIT}"\n', ''),
+            (2, '    !insertmacro Kmdf98CutFile WDF01000.SYS', '    Nop ;'),
             (2, '  ${If} $4 != 0\n  ${OrIf} $5 != 1\n    Goto static_bad\n', ''),
             # A failed next-build write in the rollback moves nothing
             # more; one spelling for the cleanup subkey; FileSeek's -1; an
@@ -1193,7 +1195,7 @@ class Approximate(unittest.TestCase):
         supplement = ('  ${If} $LevelSystem == "WIN98"\n  ${OrIf} $LevelSystem == "WIN98SE"\n'
                       '  ${OrIf} $LevelSystem == "WINME"\n'
                       '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1\n'
-                      '    File "../build/WKW120.VXD"\n'
+                      '    File /oname=WKW120.N16 "../build/WKW120.VXD"\n'
                       '    File "../build/W120/WKW1209.SYS"\n'
                       '    File "../build/RDCCNG.SYS"\n'
                       '    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n')
@@ -1601,6 +1603,18 @@ class Approximate(unittest.TestCase):
             self.assertIn(old, text)
             self.assertIn("setup's cleanup does not remove the record's value, checked, before its count",
                           cn.supplement2000_source(text.replace(old, new, 1)))
+        # The count is settled wherever it is read, and on record before the
+        # staged copies go (issue 0036).
+        for old, new, fault in (
+                ('      Call Wdm120Settle\n      IfErrors w2k_change_failed\n', '', "setup does not settle the count of the stubs it reads"),
+                ('      ${If} $Wdm120Moved != 4\n', '      ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Moved"\n      ${If} $0 != 4\n',
+                 "setup repairs the 2000 stubs by a count it has not settled"),
+                ('        Call Wdm120Settle\n        IfErrors wdm_blocked\n', '', "setup does not settle the count of the stubs it reads"),
+                ('    Call un.Wdm120Settle\n', '', "the uninstaller does not settle the count of the stubs it reads"),
+                ('    StrCpy $Wdm120Count $Wdm120Moved\n', '', "the uninstaller does not settle the count of the stubs it reads"),
+                ('  IfErrors w120_clean_files\n', '', "setup's cleanup deletes the staged stubs before the record has their count")):
+            self.assertEqual(text.count(old), 1, old)
+            self.assertIn(fault, cn.supplement2000_source(text.replace(old, new)))
         # Each of the four file checks must run under setup's mark.
         looks = ('    ${If} ${FileExists} "$SYSDIR\\drivers\\WKW120.SYS"\n',
                  '    ${OrIf} ${FileExists} "$SYSDIR\\drivers\\WKW120L.SYS"\n',

@@ -453,7 +453,7 @@ static BOOL removeStage(const char *path)
 
 /* The drivers HOSTCTL puts in the system's folder from the kit's HOST folder,
  * each with the sizes and SHA-256 it has in releases 1.5 and 1.6, and in 1.7
- * to 1.9 where those releases changed it (installer/upgrade-*.json, held by
+ * to 1.10 where those releases changed it (installer/upgrade-*.json, held by
  * check_upgrade.py). An upgrade replaces such a file; any other is not known
  * to be the kit's (record 0177, 6.3). */
 #ifndef WK_RELEASED_WDMHOST
@@ -469,15 +469,19 @@ static BOOL removeStage(const char *path)
 #ifndef WK_RELEASED_WDMHOST_19
 #define WK_RELEASED_WDMHOST_19 "634880:ECC787E6D52176FF3557B3A48443BE97655D77757D49902528765AE7032AEF10"
 #endif
+#ifndef WK_RELEASED_WDMHOST_110
+#define WK_RELEASED_WDMHOST_110 "647168:8B646A487D6785FDF78FA38CA578119906E981BABCFFDE726E6B546AE898C8D8"
+#endif
 #ifndef WK_RELEASED_RDCCNG
 #define WK_RELEASED_RDCCNG "32768:3CB86EEF49E7276505425BA889332F8A8E7E8DEDF10E65BE1AB039C28553DD5B"
 #endif
 #ifndef WK_RELEASED_RDCCNG_17
 #define WK_RELEASED_RDCCNG_17 "32768:DA872C0905DDBA8DD78E22C84F5DAA4E69209D24AB1E133125E2C210095891EB"
 #endif
-static const struct { const char *name, *stage, *released[4]; } systemFiles[]={
-    {"WDMHOST.SYS","RDCWDMH.N16",{WK_RELEASED_WDMHOST,WK_RELEASED_WDMHOST_17,WK_RELEASED_WDMHOST_18,WK_RELEASED_WDMHOST_19}},
-    {"STREAM.SYS","RDCSTRM.N16",{WK_RELEASED_STREAM,WK_RELEASED_STREAM,WK_RELEASED_STREAM,WK_RELEASED_STREAM}}
+static const struct { const char *name, *stage, *released[5]; } systemFiles[]={
+    {"WDMHOST.SYS","RDCWDMH.N16",{WK_RELEASED_WDMHOST,WK_RELEASED_WDMHOST_17,WK_RELEASED_WDMHOST_18,WK_RELEASED_WDMHOST_19,
+                                 WK_RELEASED_WDMHOST_110}},
+    {"STREAM.SYS","RDCSTRM.N16",{WK_RELEASED_STREAM,WK_RELEASED_STREAM,WK_RELEASED_STREAM,WK_RELEASED_STREAM,WK_RELEASED_STREAM}}
 };
 #define SYSTEM_FILES (sizeof(systemFiles)/sizeof(*systemFiles))
 
@@ -1170,7 +1174,8 @@ static const char kitStamp[]=KIT_VERSION_TEXT(WK_KIT_VERSION) "\r\n" KIT_TITLE;
 #undef VERSION_TEXT
 
 static const char *const previousStamps[]={"1.5\r\n" KIT_TITLE,"1.6\r\n" KIT_TITLE,
-                                          "1.7\r\n" KIT_TITLE,"1.8\r\n" KIT_TITLE,"1.9\r\n" KIT_TITLE};
+                                          "1.7\r\n" KIT_TITLE,"1.8\r\n" KIT_TITLE,"1.9\r\n" KIT_TITLE,
+                                          "1.10\r\n" KIT_TITLE};
 
 static BOOL stampMatches(const char *path,const char *stamp,size_t size)
 {

@@ -1,5 +1,5 @@
 ==============================================================================
-                                RDC WinWDM 1.10
+                              RDC WinWDM 1.11.0.0
                          WDM and KMDF driver support
 ==============================================================================
 
@@ -89,24 +89,24 @@ folder. It passes its command line on, so SETUP.EXE /S works from the top.
 Each level folder is self-contained when copied whole with its subfolders.
 On NT 4.0, keep all of nt3-4 and run the Setup in nt3-4\nt4 for Explorer.
 
-To upgrade v1.5 to v1.9, run Setup 1.10 over it and restart Windows
+To upgrade v1.5 to v1.10, run Setup 1.11.0.0 over it and restart Windows
 when asked. Do not remove the earlier kit first. Setup keeps your WDM level,
 KMDF, adopted and hosted drivers and settings. One exception: if KMDF
 drivers use Microsoft's files on Windows 95, 98 or Me, Setup moves them to
 the kit's own framework, which on 98 and Me needs WDM 6.00. On NT 4.0, use
 the Setup that installed the earlier kit: nt3-4\nt4\SETUP.EXE for Explorer,
 nt3-4\SETUP.EXE for Program Manager.
-If the upgrade stops before the end, run Setup 1.10 again.
+If the upgrade stops before the end, run Setup 1.11.0.0 again.
 
-Setup 1.10 refuses to install over v1.2 to v1.4 and exits with code 2.
+Setup 1.11.0.0 refuses to install over v1.2 to v1.4 and exits with code 2.
 Remove the earlier kit with its own uninstaller and restart Windows.
 On Windows XP or Server 2003 x86, if the v1.3 uninstaller said it kept
 the native KMDF framework, remove the devices that use it and finish
 removing the framework (the WkWdf01000 service and its files) before
-installing v1.10.
-Install v1.10. If rdc-usb-windows was installed, run its installer again
-after installing v1.10. On NT 3.1 to 4.0, install your sound driver again, in
-Info (Drivers) or with HOSTCTL install; that registers wave and MIDI. If
+installing v1.11.0.0.
+Install v1.11.0.0. If rdc-usb-windows was installed, run its installer again
+after installing v1.11.0.0. On NT 3.1 to 4.0, install your sound driver again,
+in Info (Drivers) or with HOSTCTL install; that registers wave and MIDI. If
 another program's installer put the driver back and Windows programs find no
 sound device, run HOSTCTL wave install and HOSTCTL midi install from
 nt3-4\host.
@@ -272,24 +272,33 @@ From a command prompt: INFCONVC <driver folder> [/os ID] [/arch x86|x64]
  5. KNOWN LIMITATIONS
 ==============================================================================
 
-  - Windows 95 retail stops before Init_Complete with the file services.
-    OSR2 was read once and passes (issue 0001).
-  - Windows 95 retail and OSR2 can stall at normal APM suspend. Windows
-    does the same without RDC WinWDM (issue 0003).
-  - Windows 95 OSR2 can stall at the shutdown screen (issue 0004).
-  - RDC WinWDM and the WINUSB driver together can give a controller to both.
-    Start the host before WINUSB.
-  - On Windows 98 and Me a driver that requires WDM 1.10, 1.20 or 6.00
-    through IoIsWdmVersionAvailable still refuses to load with either
-    WDM option.
+The full list is docs/using/known-limitations.md in the repository.
+
+May be fixed in a later version:
+
+  - Network drivers are not supported.
+  - Do not give one controller to both RDC WinWDM and the WINUSB driver.
   - On NT 3.51, closing a camera capture pin can hang.
+  - NT 3.1 to 4.0: if the power fails while a driver is installed or starts
+    for the first time, Windows may not start again. Keep the power on, and
+    shut Windows down properly before you switch the computer off.
   - Windows NT 3.1 to 3.51: if the power went off early in a first
     installation by Setup 1.9 or earlier, Setup stops with "Setup needs an
     empty WINWDM folder under Windows." Rename the WINWDM folder in the
     Windows folder, for example to WINWDM.OLD, then run Setup again. Once
     RDC WinWDM works, you can delete the renamed folder.
   - Windows 95: if an upgrade to 1.7 left you without sound, restart Windows
-    and install 1.10 over it; the WDM sound driver is turned on again.
+    and install 1.11.0.0 over it; the WDM sound driver is turned on again.
+
+Caused by Windows itself:
+
+  - Windows 95 can hang at shutdown in rare cases, also without RDC WinWDM.
+    If the screen stays for several minutes, switch the computer off and on
+    again. Windows may then check the disk.
+  - Windows 98 and Me: a driver that requires WDM 1.10, 1.20 or 6.00 through
+    IoIsWdmVersionAvailable still refuses to load with either WDM option.
+  - Windows 98 and Me: if the power fails within minutes after Setup,
+    Windows can lose what Setup registered. Run Setup again.
 
 ==============================================================================
  6. WHAT IS IN THIS DIRECTORY
@@ -351,6 +360,46 @@ wdmhost-keys.md in the repository lists every key.
 ==============================================================================
  8. RELEASE HISTORY
 ==============================================================================
+
+1.11.0.0
+
+  - Setup 1.11.0.0 upgrades an installed v1.5 to v1.10 in place and keeps its
+    settings.
+  - No driver has changed since 1.10.
+  - Windows 95, 98 and Me: while Setup looked at WININIT.INI, no other
+    program could write to it. Windows could show a box that the file is in
+    use, and the other program could lose its entry. Setup no longer keeps
+    the file to itself.
+  - Windows NT 4.0: if WDMHOST.SYS in System32\drivers is not one of the
+    kit's, Setup still puts its own there, but keeps the other one beside it
+    as WDMHOST.B01, or under the next free number. Before, it was
+    overwritten.
+  - Windows 2000: Uninstall could delete another program's WKW120.SYS,
+    WKW120L.SYS, WKW120U.SYS or WKW120A.SYS if an earlier Setup had been cut
+    off before it placed its own. It now leaves that file, as long as
+    the copies that such a Setup left in its own folder are still there.
+  - Windows 95, 98 and Me: if the power failed while Setup copied the KMDF
+    framework, Setup run again did not install the framework. It does now,
+    also after such a failure with 1.10.
+  - Windows 95: if the power failed during Uninstall, Setup run again could
+    stop with an error. It now repairs the installation.
+  - Windows 98 and Me: if the power failed shortly after an installation or
+    an upgrade with WDM 1.20 or 6.00, Windows could start with files missing
+    or with the earlier version's. Setup now has Windows write them to the
+    disk first.
+  - Windows 98 and Me: an upgrade of a kit with WDM 1.20 or 6.00 deleted
+    files that you had put into SYSTEM\WKW120 under Windows. It keeps them
+    now.
+  - RDC WinWDM Info on Windows 98, Me, 2000, XP and Server 2003: the texts
+    at the top of the window no longer stand on white. The window and its
+    texts take the colours of the Windows colour scheme.
+  - Windows 95 and NT 3.1 to 4.0: with a colour scheme that writes in white,
+    the texts beside the boxes and buttons of Info and of the Program
+    Manager Setup were white on light grey. They are black now.
+  - RDC INF Converter: for Windows before Vista: if a driver's INF has a
+    section PciASPMOptOut of its own, and its install section names it with
+    Needs= and includes machine.inf, the driver keeps the registry settings
+    of that section.
 
 1.10
 
