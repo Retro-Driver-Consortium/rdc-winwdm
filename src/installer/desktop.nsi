@@ -50,6 +50,9 @@ SetDateSave off
 !include "nsDialogs.nsh"
 !include "FileFunc.nsh"
 !include "setup_levels.nsh"
+!include "setup_wininit.nsh"
+!insertmacro WininitCopyFunction ""
+!insertmacro WininitCopyFunction "un."
 !include "winmm95.nsh"
 !include "setup_cmdline.nsh"
 
@@ -144,6 +147,8 @@ Var Wdm120Refresh
 Var Wdm120ExtraOk
 ; 1 when Refresh98Supplement finishes a run left on the second VxD name.
 Var Wdm120Resume
+Var Wdm120SideWas
+Var Drive9xFlushed
 ; The handle and the WIN32_FIND_DATAA buffer of Supplement98First's walk.
 Var W120Find
 Var W120Data
@@ -322,6 +327,225 @@ Page custom AudioPage AudioLeave
   StrCmp $3 -1 ${failure}
   !insertmacro FlushSetupHandle ${failure}
 !macroend
+
+; Windows 95, 98 and Me open no volume. FlushFileBuffers saves a new file with
+; its name, but no rename. Windows writes what waits for the drive, a rename
+; among it, when a program locks the volume: Int 21h, AX=440Dh, CX=484Ah or
+; 084Ah, level 1, through VWIN32 (issue 0044). The reset calls, 710Dh and
+; 0Dh, were read not to do it.
+; A refusal is in Setup's log and goes to the label. NT passes. $3 is changed.
+!macro FlushSetupDrive9x path failure
+  Push "${path}"
+  Call FlushDrive9x
+  Pop $3
+  StrCmp $3 1 0 ${failure}
+!macroend
+
+; One call on the handle $3: $2 is 1 when DOS did it, and $5 is the error
+; (Windows' own, or AX when VWIN32 took the call and DOS refused).
+; DIOC_REGISTERS: EBX, EDX, ECX, EAX, EDI, ESI, flags (the carry preset).
+!macro Drive9xCall ebx edx ecx
+  System::Call '*(i ${ebx}, i ${edx}, i ${ecx}, i 0x440D, i 0, i 0, i 1) p .r4'
+  StrCpy $2 0
+  System::Call 'kernel32::DeviceIoControl(p r3, i 1, p r4, i 28, p r4, i 28, *i 0, p 0) i .r2 ?e'
+  Pop $5
+  ${If} $2 != 0
+    System::Call '*$4(i, i, i, i .r5, i, i, i .r2)'
+    IntOp $5 $5 & 0xFFFF
+    IntOp $2 $2 & 1
+    IntOp $2 1 - $2
+  ${EndIf}
+  System::Free $4
+!macroend
+
+!macro Drive9xFunctions prefix
+; Push a path: its drive is locked and let go at once. Gives back 1, or 0.
+Function ${prefix}FlushDrive9x
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  ${If} ${IsNT}
+    StrCpy $0 1
+    Goto drive_done
+  ${EndIf}
+  StrCpy $0 $0 2
+  System::Call '*(&t1 r0) p .r4'
+  System::Call '*$4(&i1 .r1)'
+  System::Free $4
+  ; BL is the drive (1 is A:), BH the level; DX 1 lets other programs write.
+  IntOp $1 $1 & 0x1F
+  IntOp $1 $1 | 0x100
+  System::Call 'kernel32::CreateFileA(t "\\.\VWIN32", i 0, i 0, p 0, i 0, i 0x04000000, p 0) p .r3 ?e'
+  Pop $5
+  StrCpy $2 0
+  ${If} $3 != -1
+    !insertmacro Drive9xCall r1 1 0x484A
+    ${If} $2 == 1
+      IntOp $1 $1 & 0x1F
+      !insertmacro Drive9xCall r1 0 0x486A
+    ${Else}
+      !insertmacro Drive9xCall r1 1 0x084A
+      StrCmp $2 1 0 drive_close
+      IntOp $1 $1 & 0x1F
+      StrCpy $2 0
+    ${EndIf}
+    ${If} $2 != 1
+      !insertmacro Drive9xCall r1 0 0x086A
+    ${EndIf}
+    ${If} $2 != 1
+      ; What waited is written; the lock goes with the handle or Setup.
+      Push "Setup: the lock on drive $0 could not be given back (error $5)."
+      Call ${prefix}AppendSetupLog
+      StrCpy $2 1
+    ${EndIf}
+    drive_close:
+    System::Call 'kernel32::CloseHandle(p r3)'
+  ${EndIf}
+  ${If} $2 != 1
+    Push "Setup: drive $0 could not be flushed (error $5)."
+    Call ${prefix}AppendSetupLog
+  ${EndIf}
+  StrCpy $0 $2
+  drive_done:
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+; $1 is 1 when the file $1 is a VxD of the kit, of any version: "MZ", "LE"
+; where its header says, and the module name WDMKIT or WKW120.
+Function ${prefix}IsVxd
+  Push $0
+  Push $2
+  Push $3
+  System::Call 'kernel32::CreateFileA(t r1, i 0x80000000, i 7, p 0, i 3, i 0, p 0) p .r2'
+  StrCpy $1 0
+  StrCmp $2 -1 vxd_end
+  System::Alloc 4096
+  Pop $0
+  System::Call 'kernel32::ReadFile(p r2, p r0, i 4096, *i .r3, p 0)'
+  System::Call 'kernel32::CloseHandle(p r2)'
+  IntCmp $3 4096 0 vxd_free
+  System::Call '*$0(&i2 .r2, &i58, i .r3)'
+  StrCmp $2 23117 0 vxd_free
+  ; 3000, 1000 and the 7 bytes of the name stay within the buffer.
+  IntCmpU $3 3000 0 0 vxd_free
+  IntOp $3 $0 + $3
+  ; 0x58: where the resident names are, the module's the first (6 letters).
+  System::Call '*$3(&i2 .r2, &i86, i .r1)'
+  StrCpy $1 "$2,$1"
+  StrCpy $2 $1 6
+  StrCpy $1 $1 "" 6
+  StrCmp $2 "17740," 0 vxd_other
+  IntCmpU $1 1000 0 0 vxd_other
+  IntOp $3 $3 + $1
+  System::Call '*$3(&i1 .r2, &m6 .r1)'
+  StrCmp "$2$1" "6WDMKIT" vxd_ours
+  StrCmp "$2$1" "6WKW120" 0 vxd_other
+  vxd_ours:
+  StrCpy $1 1
+  Goto vxd_free
+  vxd_other:
+  StrCpy $1 0
+  vxd_free:
+  System::Free $0
+  vxd_end:
+  Pop $3
+  Pop $2
+  Pop $0
+FunctionEnd
+; Push a VxD's path without its extension, and the extension: one that Windows
+; loads at its start and the registry names no more. A registry copy Windows
+; goes back to can still name it, and Windows stops at a name whose clusters a
+; deletion has freed, where it passes one that is not there. So the name goes
+; first, to the first free one from .O15 on, and that onto the disk; only then
+; the file is deleted, with what an earlier run left under such names. Until
+; the drive is flushed both names can be on the disk, for the same clusters:
+; where that is refused nothing is deleted, now or at the next start, and a
+; later run ends it. $Drive9xFlushed is 1 when it was flushed. A file there
+; that is no VxD of the kit's stays.
+Function ${prefix}DropVxd
+  Exch $0
+  Exch
+  Exch $2
+  Push $1
+  Push $3
+  StrCpy $1 ""
+  StrCpy $3 14
+  drop_next:
+  IntOp $3 $3 + 1
+  IntCmp $3 99 drop_flush
+  IfFileExists "$2.O$3" drop_next
+  IfFileExists "$2.$0" 0 drop_flush
+  StrCpy $1 "$2.O$3"
+  Rename "$2.$0" "$1"
+  drop_flush:
+  Push "$2"
+  Call ${prefix}FlushDrive9x
+  Pop $Drive9xFlushed
+  StrCmp $Drive9xFlushed 1 0 dropped
+  ; A name that could not be taken away: nothing of its clusters goes.
+  IfFileExists "$2.$0" dropped
+  StrCmp $1 "" +2
+    Delete "$1"
+  StrCpy $3 14
+  drop_sweep:
+  IntOp $3 $3 + 1
+  IntCmp $3 99 dropped
+  StrCpy $1 "$2.O$3"
+  IfFileExists "$1" 0 drop_sweep
+  Call ${prefix}IsVxd
+  StrCmp $1 1 0 drop_sweep
+  Delete "$2.O$3"
+  Goto drop_sweep
+  dropped:
+  ClearErrors
+  Pop $3
+  Pop $1
+  Pop $2
+  Pop $0
+FunctionEnd
+!macroend
+!insertmacro Drive9xFunctions ""
+!insertmacro Drive9xFunctions "un."
+
+; Push as for DropVxd: the VxD written whole as <path>.N16 takes its name. A
+; registry copy of an earlier start can hold that name, so no part of a file
+; is ever under it. Sets the error flag when it has not.
+Function PlaceVxd
+  Exch $0
+  Exch
+  Exch $2
+  Push $1
+  Push $3
+  Push $4
+  StrCpy $4 $2
+  !insertmacro FlushSetupPath "$4.N16" place_failed
+  Push "$4"
+  Push "$0"
+  Call DropVxd
+  ClearErrors
+  Rename "$4.N16" "$4.$0"
+  IfErrors place_failed
+  Push "$4"
+  Call FlushDrive9x
+  Pop $1
+  ClearErrors
+  Goto placed
+  place_failed:
+  SetErrors
+  placed:
+  Pop $4
+  Pop $3
+  Pop $1
+  Pop $2
+  Pop $0
+FunctionEnd
 
 ; On NT 4.0, Windows' volume right after a key: a hive that grew is on the disk
 ; in full only then (include/wkhiveflush.h). A volume that cannot be flushed
@@ -786,15 +1010,15 @@ Function .onInit
   Call ApplyLevelComponents
 FunctionEnd
 
-!macro TargetDriver dir extension
+!macro TargetDriver dir extension name
   ${If} $Target == "1.00"
-    File /oname=WINWDM.${extension} "../build/${dir}/W100.${extension}"
+    File /oname=${name} "../build/${dir}/W100.${extension}"
   ${ElseIf} $Target == "1.05"
-    File /oname=WINWDM.${extension} "../build/${dir}/W105.${extension}"
+    File /oname=${name} "../build/${dir}/W105.${extension}"
   ${ElseIf} $Target == "1.10"
-    File /oname=WINWDM.${extension} "../build/${dir}/W110.${extension}"
+    File /oname=${name} "../build/${dir}/W110.${extension}"
   ${Else}
-    File /oname=WINWDM.${extension} "../build/${dir}/W120.${extension}"
+    File /oname=${name} "../build/${dir}/W120.${extension}"
   ${EndIf}
 !macroend
 
@@ -1449,6 +1673,33 @@ FunctionEnd
     !define KMDF_OWN_9X
   !endif
 !endif
+; $0 is the first name in a kit folder that has no receipt, or "": Setup's own
+; VxDs under the names of a stage (.N16) or of one given up (.O15 on), which
+; an uninstall leaves when the drive was not flushed, do not count.
+Function KitFolderTaken
+  Push $1
+  Push $2
+  FindFirst $2 $0 "$INSTDIR\*.*"
+  taken_next:
+    StrCmp $0 "" taken_end
+    StrCmp $0 "." taken_step
+    StrCmp $0 ".." taken_step
+    StrCpy $1 $0 2 -4
+    StrCmp $1 ".N" taken_look
+    StrCmp $1 ".O" 0 taken_end
+    taken_look:
+    StrCpy $1 "$INSTDIR\$0"
+    Call IsVxd
+    StrCmp $1 1 0 taken_end
+  taken_step:
+    FindNext $2 $0
+    Goto taken_next
+  taken_end:
+  FindClose $2
+  ClearErrors
+  Pop $2
+  Pop $1
+FunctionEnd
 Function CheckInstallDestination
   ${If} $RepairInstall != 1
     StrCpy $INSTDIR "$WINDIR\WINWDM"
@@ -1475,7 +1726,11 @@ Function CheckInstallDestination
       Call KmdfLegacyFolderOnly
       StrCmp $0 1 destination_ready
 !endif
-      MessageBox MB_OK|MB_ICONSTOP "The WINWDM folder is already in use. Remove the installed kit before installing again." /SD IDOK
+      Call KitFolderTaken
+      StrCmp $0 "" destination_free
+      Push "Setup aborted: $INSTDIR is not empty: $0 is in it."
+      Call AppendSetupLog
+      MessageBox MB_OK|MB_ICONSTOP "$INSTDIR is not empty: $0 is in it. Remove the installed RDC WinWDM first, or move the file away. Then run Setup again." /SD IDOK
       Abort
       found_receipt:
         ${If} $ReceiptVersion != ""
@@ -1487,6 +1742,7 @@ Function CheckInstallDestination
         StrCpy $RepairInstall 2
     ${EndIf}
   ${EndIf}
+  destination_free:
 !ifdef L95 | KMDF_OWN_9X
   destination_ready:
 !endif
@@ -1855,7 +2111,7 @@ Section "-WINWDM base"
       ${If} $KeptBaseRegistration != 1
       ${OrIfNot} ${FileExists} "$INSTDIR\WINWDM.SYS"
 !ifdef LNT4
-        !insertmacro TargetDriver NT3 SYS
+        !insertmacro TargetDriver NT3 SYS WINWDM.SYS
 !endif
         IfErrors failed
         StrCpy $BaseDriverWritten 1
@@ -1889,7 +2145,7 @@ Section "-WINWDM base"
   ${Else}
     ${If} $KeptBaseRegistration != 1
 !ifdef L95
-      !insertmacro TargetDriver . 386
+      !insertmacro TargetDriver . 386 WINWDM.N16
 !endif
       StrCpy $BaseDriverWritten 1
     ${EndIf}
@@ -1949,8 +2205,11 @@ Section "-WINWDM base"
     !insertmacro FlushSetupPath "$INSTDIR\INFO.EXE" flush_failed
     ${If} $NativeWdm == ""
       ${If} $BaseDriverWritten == 1
-        StrCpy $BaseOperation "flush path $INSTDIR\WINWDM.386"
-        !insertmacro FlushSetupPath "$INSTDIR\WINWDM.386" flush_failed
+        StrCpy $BaseOperation "place $INSTDIR\WINWDM.386"
+        Push "$INSTDIR\WINWDM"
+        Push "386"
+        Call PlaceVxd
+        IfErrors flush_failed
       ${EndIf}
       StrCpy $BaseOperation "flush path $INSTDIR\PORTCLS.SYS"
       !insertmacro FlushSetupPath "$INSTDIR\PORTCLS.SYS" flush_failed
@@ -2356,6 +2615,14 @@ Section "-WINWDM base"
     Delete "$INSTDIR\INFO.EXE"
     Delete "$INSTDIR\INFCONV.EXE"
     Delete "$INSTDIR\INFCONVC.EXE"
+    ${IfNot} ${IsNT}
+      Push "$INSTDIR\WINWDM"
+      Push "386"
+      Call DropVxd
+      Push "$INSTDIR\WINWDMB"
+      Push "386"
+      Call DropVxd
+    ${EndIf}
     Delete "$INSTDIR\WINWDM.386"
     Delete "$INSTDIR\WINWDMB.386"
     Delete "$INSTDIR\WINWDM.SYS"
@@ -2707,17 +2974,18 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
       ${If} ${Errors}
         Call MaintenanceFailed
       ${EndIf}
-      ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Moved"
-      ${If} $0 != 4
+      ClearErrors
+      ReadRegDWORD $Wdm120Moved HKLM "${ARP}" "Wdm120Moved"
+      IfErrors w2k_change_failed
+      ${If} $Wdm120Moved < 0
+      ${OrIf} $Wdm120Moved > 4
+        Goto w2k_change_failed
+      ${EndIf}
+      Call Wdm120Settle
+      IfErrors w2k_change_failed
+      ${If} $Wdm120Moved != 4
         Call Wdm600Unused
         IfErrors w2k_change_failed
-        ClearErrors
-        ReadRegDWORD $Wdm120Moved HKLM "${ARP}" "Wdm120Moved"
-        IfErrors w2k_change_failed
-        ${If} $Wdm120Moved < 0
-        ${OrIf} $Wdm120Moved >= 4
-          Goto w2k_change_failed
-        ${EndIf}
         StrCpy $Wdm120Placed 2
         Call Wdm120Remove
         ${If} $Wdm120Placed != ""
@@ -2758,7 +3026,54 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
   ${OrIf} $LevelSystem == "WINME"
     ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
     StrCmp $0 "" 0 w120_found
-    IfFileExists "$SYSDIR\WKW120\*.*" w120_found
+    ; Others' files, which an uninstall leaves there, are no supplement.
+    IfFileExists "$SYSDIR\WKW120\*.*" 0 w120_clear
+    StrCpy $R7 "$SYSDIR\WKW120"
+    ClearErrors
+    Call Supplement98First
+    ; First the whole folder is looked at, and nothing is changed when a
+    ; supplement is there. Then ($R9 1) a detector's name on something else,
+    ; such as what a cut left, goes to a free name, one in each round.
+    StrCpy $R9 0
+    w120_look:
+      IfErrors w120_found
+      StrCmp $6 "" w120_looked
+      Call Supplement98Ours
+      StrCmp $R8 1 w120_look_ours
+    w120_look_step:
+      Call Supplement98Step
+      Goto w120_look
+    w120_looked:
+      StrCmp $R9 1 w120_clear
+      StrCpy $R9 1
+      Call Supplement98First
+      Goto w120_look
+    w120_look_ours:
+      StrCpy $R8 $6 3
+      StrCmp $R8 "WKD" 0 w120_look_found
+      StrCpy $1 "$SYSDIR\WKW120"
+      StrCpy $3 $6
+      Call Detector98Image
+      StrCmp $5 1 w120_look_found
+      StrCmp $R9 1 0 w120_look_step
+      System::Call 'kernel32::FindClose(p $W120Find)'
+      System::Free $W120Data
+      StrCpy $R8 0
+      w120_look_taken:
+        IntOp $R8 $R8 + 1
+        IntCmp $R8 999 0 0 w120_found
+        IfFileExists "$SYSDIR\WKW120\$6.$R8" w120_look_taken
+      ClearErrors
+      Rename "$SYSDIR\WKW120\$6" "$SYSDIR\WKW120\$6.$R8"
+      IfErrors w120_found
+      StrCpy $R7 "$SYSDIR\WKW120"
+      Call Supplement98First
+      Goto w120_look
+    w120_look_found:
+      System::Call 'kernel32::FindClose(p $W120Find)'
+      System::Free $W120Data
+      Goto w120_found
+    w120_clear:
     ClearErrors
     WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1
     IfErrors w120_failed
@@ -2766,7 +3081,7 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     SetOutPath "$SYSDIR\WKW120"
     IfErrors w120_failed
 !ifdef L98ME
-    File "../build/WKW120.VXD"
+    File /oname=WKW120.N16 "../build/WKW120.VXD"
 !endif
 !ifdef L98ME
     File "../build/W120/WKW120.SYS"
@@ -2780,6 +3095,28 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
 !ifdef L98ME
     File "../build/detect/WKD*.SYS"
 !endif
+    IfErrors w120_failed
+    ; Windows loads the VxD by this value, and the VxD the rest: each file of
+    ; the kit's in the folder is on the disk first.
+    StrCpy $R7 "$SYSDIR\WKW120"
+    Call Supplement98First
+    w120_flush_next:
+      IfErrors w120_failed
+      StrCmp $6 "" w120_flushed
+      Call Supplement98Ours
+      StrCmp $R8 1 0 w120_flush_step
+      !insertmacro FlushSetupPath "$SYSDIR\WKW120\$6" w120_flush_failed
+      w120_flush_step:
+      Call Supplement98Step
+      Goto w120_flush_next
+    w120_flush_failed:
+      System::Call 'kernel32::FindClose(p $W120Find)'
+      System::Free $W120Data
+      Goto w120_failed
+    w120_flushed:
+    Push "$SYSDIR\WKW120\WKW120"
+    Push "VXD"
+    Call PlaceVxd
     IfErrors w120_failed
     WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
     IfErrors w120_failed
@@ -3464,7 +3801,12 @@ Function CheckRegistry9x
   ${EndIf}
   ${If} $Wdm120Placed == "1"
   ${OrIf} $InstalledWdm120 == "1"
-    !insertmacro CheckSetupValue9x Str "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
+    ; The second name stays when the drive was not flushed (issue 0044).
+    ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
+    ${If} $0 != "${W120SIDE}"
+    ${OrIfNot} ${FileExists} "${W120SIDE}"
+      !insertmacro CheckSetupValue9x Str "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
+    ${EndIf}
     !insertmacro CheckSetupValue9x DWORD "${ARP}" "Wdm120Supplement" 1
   ${EndIf}
   ${If} $Wdm120Placed == "1"
@@ -3593,24 +3935,37 @@ Function ${prefix}Remove98Supplement
   ; an earlier attempt already removed the value in memory (0179).
   !insertmacro FlushSetupKey "System" failed
   DeleteRegKey /ifempty HKLM "${W120VXD}"
+  Push "$SYSDIR\WKW120\WKW120"
+  Push "VXD"
+  Call ${prefix}DropVxd
+  Push "$WINDIR\WINWDM\WKW120S"
+  Push "VXD"
+  Call ${prefix}DropVxd
   Delete "$SYSDIR\WKW120\WKW120.VXD"
+  Delete "$SYSDIR\WKW120\WKW120.N16"
+  Delete "$WINDIR\WINWDM\WKW120S.N16"
   Delete "$SYSDIR\WKW120\WKW120.SYS"
   Delete "$SYSDIR\WKW120\WKW1209.SYS"
   Delete "$SYSDIR\WKW120\RDCCNG.SYS"
-  Delete "$SYSDIR\WKW120\WKD*.SYS"
+  Push "$SYSDIR\WKW120"
+  Call ${prefix}Delete98Detectors
+  StrCmp $0 0 0 failed
   IfFileExists "$SYSDIR\WKW120\WKW120.VXD" failed
   IfFileExists "$SYSDIR\WKW120\WKW120.SYS" failed
   IfFileExists "$SYSDIR\WKW120\WKW1209.SYS" failed
   IfFileExists "$SYSDIR\WKW120\RDCCNG.SYS" failed
-  IfFileExists "$SYSDIR\WKW120\WKD*.SYS" failed
-  RMDir "$SYSDIR\WKW120"
   ; Side folders and the second VxD name a failed maintenance replacement
   ; may have left.
   RMDir /r "$SYSDIR\WKW120.NEW"
-  RMDir /r "$SYSDIR\WKW120.OLD"
+  ; The set aside folder can still have the live one's name on the disk: it
+  ; stays when the drive was not flushed.
+  ${If} $Drive9xFlushed == 1
+    Call ${prefix}Discard98Supplement
+    IfFileExists "$SYSDIR\WKW120.OLD\*.*" failed
+  ${EndIf}
+  RMDir "$SYSDIR\WKW120"
   Delete "${W120SIDE}"
   IfFileExists "$SYSDIR\WKW120.NEW\*.*" failed
-  IfFileExists "$SYSDIR\WKW120.OLD\*.*" failed
   IfFileExists "${W120SIDE}" failed
   ; Only an empty folder, which a kit recorded elsewhere leaves, goes here.
   RMDir "$WINDIR\WINWDM"
@@ -3622,6 +3977,156 @@ Function ${prefix}Remove98Supplement
   SetErrors
 FunctionEnd
 !macroend
+
+; Issue 0045: the replaced set goes from WKW120.OLD by the kit's own names, as
+; the removal above takes them from the folder, and everything else there, files
+; and folders of others, moves into the live folder, under a name of its own
+; where its name is taken. What cannot move stays in WKW120.OLD.
+!macro Discard98SupplementFunction prefix
+; $5 is 1 when $3 is the name of a detector, as all kits since 1.5 have them:
+; WKD and five digits, WKDCNG and two digits, or one of four. Changes $4.
+Function ${prefix}Detector98Name
+  StrCpy $5 $3 3
+  StrCmp $5 "WKD" 0 other
+  StrCmp $3 "WKDREML.SYS" detector
+  StrCmp $3 "WKDSEH3.SYS" detector
+  StrCmp $3 "WKDUSBD.SYS" detector
+  StrCmp $3 "WKDUSBP.SYS" detector
+  StrCpy $5 $3 "" 8
+  StrCmp $5 ".SYS" 0 other
+  StrCpy $5 3
+  StrCpy $4 $3 3 3
+  StrCmp $4 "CNG" 0 digit
+    StrCpy $5 6
+  digit:
+    StrCpy $4 $3 1 $5
+    ; A letter has the value 0.
+    Push $4
+    IntOp $4 $4 + 0
+    Exch $5
+    StrCmp $4 $5 0 no_digit
+    Pop $5
+    IntOp $5 $5 + 1
+    StrCmp $5 8 detector digit
+  no_digit:
+  Pop $5
+  other:
+  StrCpy $5 0
+  Return
+  detector:
+  StrCpy $5 1
+FunctionEnd
+; $5 is 1 when the file $1\$3 is a detector by what it holds: 1024 bytes, each
+; the same image but for its imports in every kit. One that is held so that it
+; cannot be read counts as one: then it cannot go either, and the removal
+; keeps its record for the next try. Changes $4.
+Function ${prefix}Detector98Image
+  Push $0
+  Push $2
+  StrCpy $5 1
+  System::Call 'kernel32::CreateFileA(t "$1\$3", i 0x80000000, i 7, p 0, i 3, i 0, p 0) p .r2'
+  StrCmp $2 -1 image_end
+  StrCpy $5 0
+  System::Alloc 1028
+  Pop $0
+  StrCpy $4 0
+  System::Call 'kernel32::ReadFile(p r2, p r0, i 1025, *i .r4, p 0)'
+  System::Call 'kernel32::CloseHandle(p r2)'
+  StrCmp $4 1024 0 image_free
+  ; "MZ" and zeros, e_lfanew 0x40, and "PE" there.
+  System::Call '*$0(i .r2, i .r4)'
+  StrCmp "$2,$4" "23117,0" 0 image_free
+  System::Call '*$0(&i60, i .r2, i .r4)'
+  StrCmp "$2,$4" "64,17744" 0 image_free
+  StrCpy $5 1
+  image_free:
+  System::Free $0
+  image_end:
+  Pop $2
+  Pop $0
+FunctionEnd
+; Push a folder: its detectors go; $0 is 1 when one stays. A file with such a
+; name that holds something else is another's.
+Function ${prefix}Delete98Detectors
+  Exch $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  StrCpy $0 0
+  ClearErrors
+  FindFirst $2 $3 "$1\WKD*.SYS"
+  detector:
+    StrCmp $3 "" detectors_end
+    Call ${prefix}Detector98Name
+    StrCmp $5 1 0 detector_next
+    Call ${prefix}Detector98Image
+    StrCmp $5 1 0 detector_next
+    Delete "$1\$3"
+    IfFileExists "$1\$3" 0 detector_next
+      StrCpy $0 1
+  detector_next:
+    FindNext $2 $3
+    Goto detector
+  detectors_end:
+  FindClose $2
+  ClearErrors
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+FunctionEnd
+Function ${prefix}Discard98Supplement
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Delete "$SYSDIR\WKW120.OLD\WKW120.VXD"
+  Delete "$SYSDIR\WKW120.OLD\WKW120.N16"
+  Delete "$SYSDIR\WKW120.OLD\WKW120.SYS"
+  Delete "$SYSDIR\WKW120.OLD\WKW1209.SYS"
+  Delete "$SYSDIR\WKW120.OLD\RDCCNG.SYS"
+  Push "$SYSDIR\WKW120.OLD"
+  Call ${prefix}Delete98Detectors
+  StrCmp $0 0 0 discard_end
+  ; A listing of its own for each move: the folder changes under it.
+  discard_next:
+  ClearErrors
+  FindFirst $0 $1 "$SYSDIR\WKW120.OLD\*.*"
+  discard_name:
+    StrCmp $1 "" discard_listed
+    StrCmp $1 "." discard_skip
+    StrCmp $1 ".." discard_skip
+    FindClose $0
+    CreateDirectory "$SYSDIR\WKW120"
+    StrCpy $2 0
+    StrCpy $3 $1
+    discard_taken:
+    IfFileExists "$SYSDIR\WKW120\$3" 0 discard_move
+      IntOp $2 $2 + 1
+      StrCpy $3 "$1.$2"
+      IntCmp $2 999 discard_end discard_taken discard_end
+    discard_move:
+    ClearErrors
+    Rename "$SYSDIR\WKW120.OLD\$1" "$SYSDIR\WKW120\$3"
+    IfErrors discard_end discard_next
+  discard_skip:
+    FindNext $0 $1
+    Goto discard_name
+  discard_listed:
+  FindClose $0
+  RMDir "$SYSDIR\WKW120.OLD"
+  discard_end:
+  ClearErrors
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+!macroend
+!insertmacro Discard98SupplementFunction ""
+!insertmacro Discard98SupplementFunction "un."
 !insertmacro DefineRemove98Supplement ""
 !insertmacro DefineRemove98Supplement "un."
 
@@ -3659,7 +4164,7 @@ Function Recover98Supplement
   recover_put_back:
     DetailPrint "Put back the WDM supplement kept in $SYSDIR\WKW120.OLD."
     ; As far as the system lets Setup ask (record 0179, section 3.4).
-    !insertmacro FlushSetupVolume "$SYSDIR" recover_put_back_volume
+    !insertmacro FlushSetupDrive9x "$SYSDIR" recover_put_back_volume
     recover_put_back_volume:
     Goto recover_done
   recover_live:
@@ -3683,9 +4188,11 @@ Function Recover98Supplement
   StrCpy $Wdm120ExtraOk ""
   IfErrors recover_refused
   recover_live_whole:
-  RMDir /r "$SYSDIR\WKW120.OLD"
-  IfFileExists "$SYSDIR\WKW120.OLD\*.*" recover_refused
-  DetailPrint "Removed the replaced WDM supplement left in $SYSDIR\WKW120.OLD."
+  ; The live folder's name is on the disk before the other's files go.
+  ; Without that both stay, and the next run asks again.
+  !insertmacro FlushSetupDrive9x "$SYSDIR" recover_end
+  Call Discard98Supplement
+  Call Report98Left
   Goto recover_done
   recover_refused:
     SetErrorLevel 3
@@ -3702,14 +4209,16 @@ Function Recover98Supplement
     Abort
   recover_done:
   ; A refresh cut off while StaticVxD held the second name (0179): the
-  ; folder is whole again here, so its VxD is named again, on disk, and only
-  ; then the second file goes. A second file left after the folder was
-  ; named again goes once that name is flushed. An unreadable value, or one
-  ; that names another place, leaves the file and the staging folder alone.
+  ; folder is whole again here, so its VxD is named again, on disk. The
+  ; second file stays: a start since the cut can have put its name into the
+  ; registry copy Windows goes back to (RB00x.CAB). Uninstall ends it. An
+  ; unreadable value, or one that names another place, leaves the staging
+  ; folder alone.
   ClearErrors
   ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
   IfErrors recover_end
-  StrCmp $0 "${W120SIDE}" 0 recover_side_stray
+  StrCmp $0 "$SYSDIR\WKW120\WKW120.VXD" recover_side_done
+  StrCmp $0 "${W120SIDE}" 0 recover_end
   ; Only this kit's whole set in the folder is named again; any other keeps
   ; the second name, a whole VxD, and the refresh of this run brings this
   ; kit's set and names it.
@@ -3717,23 +4226,13 @@ Function Recover98Supplement
   IfErrors recover_side_done
   ; The folder's renames as far as the system lets Setup ask, before its
   ; VxD is named.
-  !insertmacro FlushSetupVolume "$SYSDIR" recover_side_volume
-  recover_side_volume:
+  ; Without that the second name stays, which is a whole VxD as well.
+  !insertmacro FlushSetupDrive9x "$SYSDIR" recover_side_done
   ClearErrors
   WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
   IfErrors recover_unnamed
   !insertmacro FlushSetupKey "System" recover_unnamed
   DetailPrint "Named the WDM supplement in $SYSDIR\WKW120 again."
-  Goto recover_side_delete
-  recover_side_stray:
-  ; Only beside this kit's whole set, whose VxD the value names.
-  StrCmp $0 "$SYSDIR\WKW120\WKW120.VXD" 0 recover_end
-  IfFileExists "${W120SIDE}" 0 recover_side_done
-  Call Supplement98Current
-  IfErrors recover_side_done
-  !insertmacro FlushSetupKey "System" recover_unnamed
-  recover_side_delete:
-  Delete "${W120SIDE}"
   recover_side_done:
   ; The staging folder of a cut-off refresh: nothing names it, and a refresh
   ; stages its own again. One that cannot go stays for the next run.
@@ -3757,6 +4256,11 @@ FunctionEnd
 Function Refresh98Supplement
   StrCpy $Wdm120Damaged ""
   StrCpy $Wdm120Resume 0
+  ; A second file from before stays at the end too: a registry copy that
+  ; Windows goes back to can name it.
+  StrCpy $Wdm120SideWas 0
+  IfFileExists "${W120SIDE}" 0 +2
+    StrCpy $Wdm120SideWas 1
   ClearErrors
   ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
   IfErrors refresh_refused
@@ -3772,8 +4276,8 @@ Function Refresh98Supplement
   Goto refresh_stage
   refresh_primary:
   StrCmp $0 "$SYSDIR\WKW120\WKW120.VXD" 0 refresh_refused
-  ; A second file left from before goes only once the folder's name is on
-  ; disk.
+  ; A second file left from before is written anew only once the folder's
+  ; name is on disk, and not at all when it is this kit's.
   IfFileExists "${W120SIDE}" 0 refresh_stage
   IfFileExists "$SYSDIR\WKW120\WKW120.VXD" refresh_side_old
     ; The folder's VxD is gone and the second file is the only one left: it
@@ -3786,8 +4290,6 @@ Function Refresh98Supplement
     Goto refresh_stage
   refresh_side_old:
   !insertmacro FlushSetupKey "System" refresh_resume_failed
-  Delete "${W120SIDE}"
-  IfFileExists "${W120SIDE}" refresh_refused
   refresh_stage:
   ; After the registration is settled above, so that no failure from here on
   ; hides a name that may not be on disk.
@@ -3843,15 +4345,24 @@ Function Refresh98Supplement
   ClearErrors
   CreateDirectory "$WINDIR\WINWDM"
   IfErrors refresh_clean
-!ifdef L98ME
-  File "/oname=${W120SIDE}" "../build/WKW120.VXD"
-!endif
-  IfErrors refresh_clean
   StrCpy $R8 "$SYSDIR\WKW120.NEW\WKW120.VXD"
   StrCpy $R9 "${W120SIDE}"
   Call SameFiles
+  IfErrors 0 refresh_side_whole
+  ClearErrors
+!ifdef L98ME
+  File "/oname=$WINDIR\WINWDM\WKW120S.N16" "../build/WKW120.VXD"
+!endif
   IfErrors refresh_clean
-  !insertmacro FlushSetupPath "${W120SIDE}" refresh_clean
+  StrCpy $R8 "$SYSDIR\WKW120.NEW\WKW120.VXD"
+  StrCpy $R9 "$WINDIR\WINWDM\WKW120S.N16"
+  Call SameFiles
+  IfErrors refresh_clean
+  Push "$WINDIR\WINWDM\WKW120S"
+  Push "VXD"
+  Call PlaceVxd
+  IfErrors refresh_clean
+  refresh_side_whole:
   ClearErrors
   WriteRegStr HKLM "${W120VXD}" "StaticVxD" "${W120SIDE}"
   IfErrors refresh_unnamed
@@ -3873,21 +4384,28 @@ Function Refresh98Supplement
   ClearErrors
   WriteRegDWORD HKLM "${ARP}" "Wdm600Files" 1
   IfErrors refresh_swap_back
-  ; The renames reach the disk as far as the system lets Setup ask: the
-  ; volume is flushed where it can be opened (FAT on 9x gives no promise for
-  ; a rename, record 0177, section 5; the next run finds what is left).
-  !insertmacro FlushSetupVolume "$SYSDIR" refresh_volume
-  refresh_volume:
+  ; The renames reach the disk before the folder's VxD is named again and the
+  ; old set goes (issue 0044). Without that the second name and the old set
+  ; stay, and the next run ends it.
+  !insertmacro FlushSetupDrive9x "$SYSDIR" refresh_kept
   ; This kit's set is live and recorded; the folder's VxD is named again.
   ; Until that name is on disk the second file stays.
   ClearErrors
   WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
   IfErrors refresh_new_live
   !insertmacro FlushSetupKey "System" refresh_new_live
-  RMDir /r "$SYSDIR\WKW120.OLD"
-  Delete "${W120SIDE}"
+  Call Discard98Supplement
+  Call Report98Left
+  ${If} $Wdm120SideWas != 1
+    Push "$WINDIR\WINWDM\WKW120S"
+    Push "VXD"
+    Call DropVxd
+  ${EndIf}
   ClearErrors
   Return
+  refresh_kept:
+    ClearErrors
+    Return
   refresh_swap_back:
     ; This kit's set is in place but cannot be recorded: it goes back to
     ; WKW120.NEW and the installed set returns.
@@ -3899,7 +4417,7 @@ Function Refresh98Supplement
     ClearErrors
     Rename "$SYSDIR\WKW120.OLD" "$SYSDIR\WKW120"
     IfErrors refresh_damaged
-    !insertmacro FlushSetupVolume "$SYSDIR" refresh_unnamed
+    !insertmacro FlushSetupDrive9x "$SYSDIR" refresh_side_kept
   refresh_unnamed:
     ; The installed set is back in the folder: its VxD is named again, on
     ; disk, before the second file goes. A folder without its VxD, and a
@@ -3915,7 +4433,11 @@ Function Refresh98Supplement
     SetOutPath "$INSTDIR"
     RMDir /r "$SYSDIR\WKW120.NEW"
     StrCmp $Wdm120Resume 1 refresh_resume_failed
-    Delete "${W120SIDE}"
+    ${If} $Wdm120SideWas != 1
+      Push "$WINDIR\WINWDM\WKW120S"
+      Push "VXD"
+      Call DropVxd
+    ${EndIf}
   refresh_refused:
     SetErrors
     Return
@@ -3938,6 +4460,15 @@ Function Refresh98Supplement
   refresh_damaged:
     StrCpy $Wdm120Damaged 1
     SetErrors
+FunctionEnd
+
+; What another program holds open cannot move; the next run tries again.
+Function Report98Left
+  IfFileExists "$SYSDIR\WKW120.OLD\*.*" 0 left_none
+    Push "Setup left files in $SYSDIR\WKW120.OLD that it could not move to $SYSDIR\WKW120. Close the programs that use them and run Setup again."
+    Call AppendSetupLog
+  left_none:
+  ClearErrors
 FunctionEnd
 
 ; Walks the files of folder $R7 one at a time: Supplement98First gives the
@@ -4006,10 +4537,26 @@ Function Supplement98Step
   SetErrors
 FunctionEnd
 
-; Clears the error flag when the installed supplement (System\WKW120) is this
-; kit's set, file for file and byte for byte, and sets it otherwise or when
-; that cannot be read: an enumeration that fails or stops early shows as a
-; difference in the counts. Preserves the registers.
+; $R8 is 1 when $6 is a name of the kit's supplement, as a removal takes them.
+Function Supplement98Ours
+  StrCpy $R8 1
+  StrCmp $6 "WKW120.VXD" ours
+  StrCmp $6 "WKW120.N16" ours
+  StrCmp $6 "WKW120.SYS" ours
+  StrCmp $6 "WKW1209.SYS" ours
+  StrCmp $6 "RDCCNG.SYS" ours
+  Push $3
+  Push $4
+  Push $5
+  StrCpy $3 $6
+  Call Detector98Name
+  StrCpy $R8 $5
+  Pop $5
+  Pop $4
+  Pop $3
+  ours:
+FunctionEnd
+
 ; Clears the error flag when the installed supplement (System\WKW120) is this
 ; kit's set, file for file and byte for byte, and sets it otherwise or when
 ; either folder cannot be listed to its end. Preserves the registers.
@@ -4073,22 +4620,25 @@ Function Supplement98Current
   StrCpy $Wdm120Refresh 0
   Goto current_done
   current_list:
-  ; And the folder holds no supplement file this kit does not bring. Every
-  ; supplement file but RDCCNG.SYS has a name starting with WKW or WKD; another
-  ; file there is not a kit's and is no reason to replace the set.
+  ; And the folder holds no supplement file this kit does not bring, by the
+  ; names a removal takes; another file there is not a kit's and is no reason
+  ; to replace the set.
   StrCpy $R7 "$SYSDIR\WKW120"
   ClearErrors
   Call Supplement98First
   current_live:
     IfErrors current_done
     StrCmp $6 "" current_live_done
-    StrCpy $R8 $6 3
-    StrCmp $R8 "WKW" current_live_ours
-    StrCmp $6 "RDCCNG.SYS" current_live_ours
-    StrCmp $R8 "WKD" 0 current_live_next
-  current_live_ours:
+    Call Supplement98Ours
+    StrCmp $R8 1 0 current_live_next
+    IfFileExists "$PLUGINSDIR\W120KIT\$6" current_live_count
+    ; A name of a detector on something else is another's.
+    StrCpy $1 "$SYSDIR\WKW120"
+    StrCpy $3 $6
+    Call Detector98Image
+    StrCmp $5 1 current_abandon current_live_next
+  current_live_count:
     IntOp $8 $8 + 1
-    IfFileExists "$PLUGINSDIR\W120KIT\$6" 0 current_abandon
   current_live_next:
     Call Supplement98Step
     Goto current_live
@@ -4122,6 +4672,53 @@ Function Supplement98Current
     SetErrors
 FunctionEnd
 
+; Issue 0036: Setup writes the count of stubs before it moves the next one,
+; whose staged copy in the kit's folder is there until then. $Wdm120Moved is
+; lowered by the one that was claimed and not moved, so that the count names
+; the kit's files alone. A cut on FAT can leave the moved file under both names:
+; equal bytes are the kit's. The error flag: it cannot be told. Uses $0-$2.
+!macro Wdm120SettleFunction prefix
+Function ${prefix}Wdm120Settle
+  Push $3
+  Push $4
+  StrCpy $3 ""
+  ${If} $Wdm120Moved == 1
+    StrCpy $3 "WKW120"
+  ${ElseIf} $Wdm120Moved == 2
+    StrCpy $3 "WKW120L"
+  ${ElseIf} $Wdm120Moved == 3
+    StrCpy $3 "WKW120U"
+  ${ElseIf} $Wdm120Moved == 4
+    StrCpy $3 "WKW120A"
+  ${EndIf}
+  ClearErrors
+  StrCmp $3 "" settled
+  IfFileExists "$INSTDIR\$3.TMP" 0 settled
+  IfFileExists "$SYSDIR\drivers\$3.SYS" 0 lower
+    Push "$INSTDIR\$3.TMP"
+    Call ${prefix}Wdm600FileHash
+    IfErrors unread
+    StrCpy $4 $Wdm600Hash
+    Push "$SYSDIR\drivers\$3.SYS"
+    Call ${prefix}Wdm600FileHash
+    IfErrors unread
+    StrCmp $4 $Wdm600Hash settled
+  lower:
+  IntOp $Wdm120Moved $Wdm120Moved - 1
+  settled:
+  Pop $4
+  Pop $3
+  ClearErrors
+  Return
+  unread:
+  Pop $4
+  Pop $3
+  SetErrors
+FunctionEnd
+!macroend
+!insertmacro Wdm120SettleFunction ""
+!insertmacro Wdm120SettleFunction "un."
+
 ; Take back the supplement this run placed: on Windows 98 or Me the VxD's
 ; key, the files and the folder, on Windows 2000 the files this run moved
 ; into System32\Drivers alone; then the kit's record of them, kept while
@@ -4135,10 +4732,16 @@ FunctionEnd
 Function Wdm120Remove
   Call RemoveUsbdScratch
   StrCmp $Wdm120Placed "2" 0 w120_clean_9x
+  ; The staged copies tell a claimed move from a made one (Wdm120Settle), so
+  ; they go only once the record has the count of the files moved.
+  ClearErrors
+  WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" $Wdm120Moved
+  IfErrors w120_clean_files
   Delete "$INSTDIR\WKW120.TMP"
   Delete "$INSTDIR\WKW120L.TMP"
   Delete "$INSTDIR\WKW120U.TMP"
   Delete "$INSTDIR\WKW120A.TMP"
+  w120_clean_files:
   IntCmp $Wdm120Moved 4 0 +2 0
     Delete "$SYSDIR\drivers\WKW120A.SYS"
   IntCmp $Wdm120Moved 3 0 +2 0
@@ -4654,6 +5257,8 @@ Function RemoveDeselectedComponents
         ClearErrors
         ReadRegDWORD $Wdm120Moved HKLM "${ARP}" "Wdm120Moved"
         IfErrors wdm_blocked
+        Call Wdm120Settle
+        IfErrors wdm_blocked
         IntCmp $Wdm120Moved 4 wdm_clear_claims 0 wdm_blocked
         IntCmp $Wdm120Moved 0 wdm_remove wdm_blocked wdm_remove
         wdm_clear_claims:
@@ -5144,6 +5749,10 @@ Section "Uninstall"
     wdm120_record_ok:
     StrCpy $Wdm120Record "2"
     IntOp $Wdm120Count $0 - 100
+    StrCpy $Wdm120Moved $Wdm120Count
+    Call un.Wdm120Settle
+    IfErrors wdm120_record_unread
+    StrCpy $Wdm120Count $Wdm120Moved
     Goto wdm120_count_read
     wdm120_none:
       ; No record: nothing of the option's to remove.
@@ -5207,6 +5816,10 @@ Section "Uninstall"
       Abort
     wdm120_record_gone:
     DeleteRegValue HKLM "${ARP}" "Wdm120Moved"
+    Delete "$INSTDIR\WKW120.TMP"
+    Delete "$INSTDIR\WKW120L.TMP"
+    Delete "$INSTDIR\WKW120U.TMP"
+    Delete "$INSTDIR\WKW120A.TMP"
     Goto wdm120_scan_done
     wdm120_delete_kept:
       MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement or a loader stub could not be deleted from the system's DRIVERS folder, so the kit and its record were kept. Remove the kit again after the next start." /SD IDOK
@@ -5454,6 +6067,14 @@ Section "Uninstall"
     Sleep 250
     Delete /REBOOTOK "$INSTDIR\INFCONVC.EXE"
   infconvc_removed:
+  ${IfNot} ${IsNT}
+    Push "$INSTDIR\WINWDM"
+    Push "386"
+    Call un.DropVxd
+    Push "$INSTDIR\WINWDMB"
+    Push "386"
+    Call un.DropVxd
+  ${EndIf}
   Delete /REBOOTOK "$INSTDIR\WINWDM.386"
   Delete /REBOOTOK "$INSTDIR\WINWDMB.386"
   Delete /REBOOTOK "$INSTDIR\WINWDM.SYS"

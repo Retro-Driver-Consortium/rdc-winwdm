@@ -119,7 +119,7 @@ No separate journal is kept. Every step compares before it writes and may be rep
 
 **Moving into place on 9x.** There is no replacing move: the old file is renamed to extension `O15`, the new one to its name, and the `O15` file deleted. Only programs and receipts are moved this way.
 
-**Flushing on 9x.** `FlushFileBuffers` puts on the disk what its own handle has written, neither the folder entry nor the data another handle left in the cache (read on 98 Second Edition with power cuts). On 95, 98 and Me `FlushSetupPath` therefore writes the whole file again, the same bytes in place, through its handle before the flush. A volume's handle is flushed only.
+**Flushing on 9x.** `FlushFileBuffers` puts on the disk what its own handle has written, neither the folder entry nor the data another handle left in the cache (read on 98 Second Edition with power cuts). On 95, 98 and Me `FlushSetupPath` therefore writes the whole file again, the same bytes in place, through its handle before the flush. A volume's handle is flushed only. Power cuts of 1.11.0.0 agree ([readings](../testing/release-1.11.0.0-readings.md)): a file that is created, written and flushed under its final name is there when the registry names it, its new folder too, and a renamed folder is not until Windows is idle. A rename alone is therefore never relied on: after a cut in the 98-family refresh the value names the old folder's whole VxD.
 
 FAT on NT gives no promise about a rename across a power cut. The step before leaves a complete staged file, so the next run finishes; NTFS keeps either file.
 
@@ -142,12 +142,12 @@ Tests: `src/qa/vendor_commit_test.py` runs `vendor.c` over a fake service manage
 `StaticVxD` holds the full path of the VxD that VMM loads, and `WINWDM.386` takes the folder for its libraries from the same value (`folder()` in `src/kernel/vxd_loader.c`), with any file name. The registry value is the switch. The VxD has two fixed names, `DIR\WINWDM.386` and `DIR\WINWDMB.386`:
 
 1. Read `StaticVxD`. It must be one of the two names, else it is refused as a collision. When that file already has the bytes wanted, nothing is done.
-2. Delete a leftover file of the **other** name and write the new VxD under that name, flush it and compare it. It is not staged and renamed: nothing names the file yet, and a rename after the flush could reach the disk later than the registry value.
+2. Write the new VxD as `.N16` beside the **other** name, flush it and compare it. A leftover file of that name loses it first and is then deleted; the new one takes it. Each rename is followed by a lock on the drive, which has Windows write it (record 0179, section 3.4), so it is on the disk before the registry value. Where Windows refuses the lock, the log says so and Setup goes on: a cut then can leave the value on a name that is not there yet, which costs a message and a key at the next start, and Setup is run again. (Up to 1.10 the file was written under the name itself. The registry of the last start can hold that name, when Setup changes the VxD twice before a restart or installs after an uninstall, and a cut would leave it a part of a file.)
 3. Set `StaticVxD` to that name and flush the key. This is the only commit.
 
 Nothing the registry names is touched before step 3, so at every cut the value names a complete VxD, and it does not matter whether VMM holds the running file open. A cut at the flush leaves the old value or the new one; both files are whole.
 
-**How the next upgrade chooses.** Always the name that `StaticVxD` does not hold: 1.5 leaves `WINWDM.386`, 1.6 writes `WINWDMB.386`, 1.7 writes `WINWDM.386` again. One case can meet a running file: a second change before the restart writes the name the system started from. When that file cannot be deleted, Setup leaves the value as it is, asks for a restart, and ends with code 2.
+**How the next upgrade chooses.** Always the name that `StaticVxD` does not hold: 1.5 leaves `WINWDM.386`, 1.6 writes `WINWDMB.386`, 1.7 writes `WINWDM.386` again. One case can meet a running file: a second change before the restart writes the name the system started from. When that file cannot be deleted, Setup leaves the value as it is, asks for a restart, and ends with code 2. A cut in Uninstall leaves the kit's record without the value. Setup then takes `WINWDM.386` for the name in use: where that is this kit's file it registers it, else it writes the other (issue [0048](../issues/0048-95-setup-refuses-after-a-cut-in-uninstall.md)).
 
 **The old file stays** until the next Setup that changes the VxD, or the removal. Windows can restore the registry of the last good start (`SYSTEM.DA0`), and that one names the old file.
 
@@ -286,7 +286,7 @@ Small test programs, not a kit:
 
 The Explorer harness runs the functions of the upgrade on this host's NT: it writes the `[rename]` line of Windows 9x itself, and the repair of a receipt without a record and the preflight of the 9x queue are checked in the source and read in guests.
 
-Altered copies: one changed byte in each payload file in turn (the refresh runs, or the check of section 8 refuses); an unknown `WINWDM.386`; a foreign file at a staged name; a missing `UNINST.EXE`; a missing receipt; receipts `pending`, 1.4, 1.6; a lost uninstall record; a component that fails, which must leave the version at 1.5; `StaticVxD` foreign or missing; a failing copy, flush, rename and registry write.
+Altered copies: one changed byte in each payload file in turn (the refresh runs, or the check of section 8 refuses); an unknown `WINWDM.386`; a foreign file at a staged name; a missing `UNINST.EXE`; a missing receipt; receipts `pending`, 1.4, 1.6; a lost uninstall record; a component that fails, which must leave the version at 1.5; `StaticVxD` foreign (refused) or missing (written again); a failing copy, flush, rename and registry write.
 
 **Host, `src/qa/install_rollback_test.c`**: the wizard's upgrade with a failure at each copy, move and write, after which every installed file is still there; the retry without `MOVEFILE_WRITE_THROUGH`; `KIT.VER` cut at every length with and without the staged file; `KIT.VER` of 1.4 refused.
 

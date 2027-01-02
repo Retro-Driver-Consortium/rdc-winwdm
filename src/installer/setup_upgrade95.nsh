@@ -10,8 +10,8 @@
 !endif
 !define UPGRADE95_KEY "${UPGRADE_PREFIX}${VXD}"
 
-; The four VxDs of 95/SETUP.EXE in releases/rdc-winwdm-1.5 to -1.8 have these
-; sizes and differ in three bytes alone, which hold the WDM level.
+; The four VxDs of 95/SETUP.EXE in releases/rdc-winwdm-1.5 to -1.10 have these
+; sizes and differ only where they hold the WDM level; three of those bytes tell it.
 ; setup_upgrade_test.py checks this against the released files.
 !define UPGRADE95_SIZE_15 482977
 !define UPGRADE95_LEVEL1_15 36600
@@ -33,20 +33,48 @@
 !define UPGRADE95_LEVEL1_19 44421
 !define UPGRADE95_LEVEL2_19 398979
 !define UPGRADE95_LEVEL3_19 398990
+!define UPGRADE95_SIZE_110 535346
+!define UPGRADE95_LEVEL1_110 44421
+!define UPGRADE95_LEVEL2_110 399331
+!define UPGRADE95_LEVEL3_110 399342
 
 Var Upgrade95Active
+Var Upgrade95Absent
 
-; Preserve the registration's value for the durability read-back.
+; Preserve the registration's value for the durability read-back. A cut in
+; Uninstall leaves the kit's record without the value: $Upgrade95Absent is 1
+; and the registration is written again. A value that is there and cannot be
+; read as text is not the kit's.
 ; Clobbers no registers.
 Function CheckUpgrade95Registration
+  StrCpy $Upgrade95Absent ""
   ClearErrors
   ReadRegStr $Upgrade95Active ${UPGRADE95_HROOT} "${UPGRADE95_KEY}" "StaticVxD"
-  IfErrors collision
+  ${If} ${Errors}
+    StrCpy $Upgrade95Active ""
+    Push $0
+    Push $1
+    StrCpy $0 0
+    next_value:
+    ClearErrors
+    EnumRegValue $1 ${UPGRADE95_HROOT} "${UPGRADE95_KEY}" $0
+    ${If} ${Errors}
+    ${OrIf} $1 == ""
+      StrCpy $Upgrade95Absent 1
+    ${ElseIf} $1 != "StaticVxD"
+      IntOp $0 $0 + 1
+      Goto next_value
+    ${EndIf}
+    Pop $1
+    Pop $0
+    ClearErrors
+    StrCmp $Upgrade95Absent 1 done collision
+  ${EndIf}
   StrCmp $Upgrade95Active "${UPGRADE95_FOLDER}\WINWDM.386" done
   StrCmp $Upgrade95Active "${UPGRADE95_FOLDER}\WINWDMB.386" done
   collision:
     StrCpy $BaseOperation "verify the installed StaticVxD"
-    Push "Setup: the Windows 95 driver registration is missing or belongs to another installation."
+    Push "Setup: the Windows 95 driver registration belongs to another installation."
     Call AppendSetupLog
     SetErrors
   done:
@@ -90,6 +118,8 @@ FunctionEnd
 Function Upgrade95Vxd
   Call CheckUpgrade95Registration
   IfErrors done
+  StrCmp $Upgrade95Absent 1 0 +2
+    StrCpy $Upgrade95Active "${UPGRADE95_FOLDER}\WINWDM.386"
   StrCpy $BaseOperation "stage the Windows 95 driver"
   ClearErrors
   InitPluginsDir
@@ -118,6 +148,7 @@ Function Upgrade95Vxd
   !insertmacro Upgrade95Level 17 "32 32 0" "36 36 4" "40 40 8" "44 44 12"
   !insertmacro Upgrade95Level 18 "196 196 0" "200 200 4" "204 204 8" "208 208 12"
   !insertmacro Upgrade95Level 19 "204 204 0" "208 208 4" "212 212 8" "216 216 12"
+  !insertmacro Upgrade95Level 110 "244 244 0" "248 248 4" "252 252 8" "0 0 12"
   FileClose $6
   StrCmp $5 "" 0 selected
   recorded_level:
@@ -138,6 +169,8 @@ Function Upgrade95Vxd
   StrCpy $R9 $UpgradeWitness
   Call SameFiles
   IfErrors prepare_other
+  StrCpy $UpgradeLive $Upgrade95Active
+  StrCmp $Upgrade95Absent 1 named_other
   Push "Setup: kept $Upgrade95Active (bytes match)."
   Call AppendSetupLog
   Goto switched
@@ -146,21 +179,26 @@ Function Upgrade95Vxd
   StrCmp $Upgrade95Active "$5.386" 0 +2
     StrCpy $5 "${UPGRADE95_FOLDER}\WINWDMB"
   StrCpy $UpgradeLive "$5.386"
-  ; Nothing names this file yet, so it is written, flushed and compared under
-  ; its final name. A rename afterwards could reach the disk later than the
-  ; registry value that names it.
+  ; The registry does not name this file, but a copy of it from an earlier
+  ; start can: it is written, flushed and compared as .N16 and takes its name
+  ; then, on the disk before the value below.
   StrCpy $UpgradeStage $UpgradeLive
   StrCpy $R8 $UpgradeLive
   StrCpy $R9 $UpgradeWitness
   Call SameFiles
   IfErrors 0 write_other
-  ClearErrors
-  Delete "$UpgradeLive"
-  IfErrors in_use
+  StrCpy $UpgradeStage "$5.N16"
+  Call UpgradeStageFile
+  IfErrors failed
   !insertmacro UpgradePoint 10
+  Push "$5"
+  Push "386"
+  Call PlaceVxd
+  IfErrors in_use named_other
   write_other:
   Call UpgradeStageFile
   IfErrors failed
+  named_other:
   StrCpy $BaseOperation "publish the Windows 95 StaticVxD"
   ClearErrors
   !insertmacro UpgradePoint 13
@@ -189,6 +227,8 @@ Function Upgrade95Vxd
     Call AppendSetupLog
     MessageBox MB_OK|MB_ICONSTOP "Restart Windows and run Setup again to finish replacing the Windows 95 driver." /SD IDOK
   failed:
+    StrCmp $Upgrade95Absent 1 0 +2
+      StrCpy $Upgrade95Active ""
     SetErrors
   done:
 FunctionEnd

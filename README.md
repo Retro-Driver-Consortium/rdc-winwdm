@@ -54,16 +54,16 @@ Setup makes no desktop shortcuts. Its tools are in the Start menu, Programs, **R
 
 ### Upgrading from an earlier release
 
-**v1.5 to v1.9:** run `SETUP.EXE`, at the top of the unzipped new package, over the installed kit. Then restart Windows. Do not remove the earlier kit first. Your WDM level, KMDF, drivers and settings are kept; on Windows 95 the WDM sound driver stays on unless you turned it off.
+**v1.5 to v1.10:** run `SETUP.EXE`, at the top of the unzipped new package, over the installed kit. Then restart Windows. Do not remove the earlier kit first. Your WDM level, KMDF, drivers and settings are kept; on Windows 95 the WDM sound driver stays on unless you turned it off.
 
 - On Windows NT 4.0, use the installer you used before: `nt3-4\nt4\SETUP.EXE` for Explorer, `nt3-4\SETUP.EXE` for Program Manager.
 - If the upgrade stops before the end, run Setup again.
-- On Windows 95: if an upgrade to 1.7 left you without sound, restart Windows and install 1.10 over it.
+- On Windows 95: if an upgrade to 1.7 left you without sound, restart Windows and install 1.11.0.0 over it.
 - One exception on Windows 95, 98 and Me: KMDF drivers that ran on Microsoft's files move to the kit's own framework.
 
 **v1.2, v1.3 or v1.4:** Setup refuses to install over them. Remove the earlier kit first: see [Moving from an earlier kit](docs/using/install.md#moving-from-an-earlier-kit).
 
-More: [Upgrading](docs/using/install.md#upgrading-from-v15-to-v19).
+More: [Upgrading](docs/using/install.md#upgrading-from-v15-to-v110).
 
 ### Installing a driver on top
 
@@ -91,9 +91,9 @@ Convert the driver first:
 3. Check the **Target system**. To convert only some devices, press **List devices** and select them.
 4. Click **Convert**. The report `INFCONV.TXT` in the output folder lists the steps to install. See [RDC INF Converter](docs/using/inf-converter.md).
 
-   ![RDC INF Converter on Windows 98 Second Edition after Convert: the driver folder of an Xbox 360 controller package for Windows 98, the target Windows 98 Second Edition, 25 devices selected, the box of what was done and the list of missing or not-checked functions.](docs/images/usage/infconv-98se-xbox360-warnings.png)
+   ![RDC INF Converter on Windows 98 Second Edition after Convert: the driver folder of an Xbox 360 controller package for Windows 98, the target Windows 98 Second Edition, 25 devices selected, the box of what was done and the empty list of missing or not-checked functions.](docs/images/usage/infconv-98se-xbox360-warnings.png)
 
-   RDC INF Converter after Convert on Windows 98 Second Edition, with a Windows 98-era driver package (Xbox 360 controllers) converted for Windows 98 SE. The entry left under Missing functions, `msvcrt.dll!sprintf`, is an import of one of the package's helper DLLs, which the converter reports as "not checked"; it is expected. A kernel function listed there, such as one from `usbd.sys`, means that this edition of Windows lacks it or that the converter could not check it.
+   RDC INF Converter after Convert on Windows 98 Second Edition, with a Windows 98-era driver package (Xbox 360 controllers) converted for Windows 98 SE. Nothing is listed under Missing functions. A kernel function listed there, such as one from `usbd.sys`, means that this edition of Windows lacks it or that the converter could not check it.
 
 Then install the converted driver:
 
@@ -169,9 +169,18 @@ Attach the report of `HOSTCTL log collect FILE`, after reading it. `HOSTCTL.EXE`
 
 The full list, with workarounds: [Known limitations](docs/using/known-limitations.md).
 
-- **Windows 98 First Edition:** see [its WDM and KMDF limitations](docs/using/known-limitations.md#windows-98-first-edition).
-- On Windows 98 and Me, drivers that need `cng.sys` work only if you choose WDM 6.00 in Setup. Only AES and SHA-1 are available.
+**May be fixed in a later version**
+
 - Full WDM 6.0 compatibility is not claimed. See [Approximate WDM names](docs/using/approximate-apis.md).
+- Network drivers are not supported.
+- Camera drivers: only selected ones for Windows XP (32-bit), on NT 3.1 to 4.0.
+- On Windows 98 and Me, drivers that need `cng.sys` work only if you choose WDM 6.00 in Setup. Only AES and SHA-1 are available.
+- NT 3.1 to 4.0: do not switch the computer off while a driver is installed. Windows may not start again.
+
+**Caused by Windows itself**
+
+- Windows 95 can hang at shutdown in rare cases, also without RDC WinWDM. If the screen stays for several minutes, switch the computer off and on again.
+- Windows 98 and Me: if the power fails within minutes after Setup, Windows can lose what Setup registered. Run Setup again.
 
 ## Which Windows and what it provides
 
@@ -196,7 +205,7 @@ n/a means Windows supplies the feature itself. Setup, uninstall, the log collect
 
 ## Architecture
 
-![Architecture of RDC WinWDM v1.10 showing Setup, HOSTCTL and the INF Converter above the WDM hosts and supplements, class modules, KMDF pair and native system services](docs/architecture.svg)
+![Architecture of RDC WinWDM v1.11.0.0 showing Setup, HOSTCTL and the INF Converter above the WDM hosts and supplements, class modules, KMDF pair and native system services](docs/architecture.svg)
 
 Setup, HOSTCTL and the INF Converter manage WDM and KMDF support. The WDM host or supplement depends on the Windows system. [Architecture](docs/architecture.md) explains the drawing.
 

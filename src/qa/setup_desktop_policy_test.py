@@ -259,6 +259,85 @@ Function SaveApproximate
     print(f"DESKTOP Setup Windows 2000 WDM choice: {len(cases)} write failure cases passed")
 
 
+def wdm120_count_cases(scratch, environment, makensis, source, compile_only=False):
+    """Issue 0036: the count of WDM 1.20 stubs names a file that was claimed and
+    not moved. Setup's and the uninstaller's own Wdm120Settle and hash run over
+    each state a cut leaves, in a scratch folder."""
+    wks = (INSTALLER / "setup_wks600.nsh").read_text(encoding="ascii")
+    hashing = "".join("Function " + prefix + "Wdm600FileHash\n" + wks.split(
+        "Function ${prefix}Wdm600FileHash\n", 1)[1].split("FunctionEnd\n", 1)[0].replace("${prefix}", prefix) + "FunctionEnd\n"
+        for prefix in ("", "un."))
+    settle = source[source.index("!macro Wdm120SettleFunction prefix\n"):
+                    source.index('!insertmacro Wdm120SettleFunction "un."\n')] + '!insertmacro Wdm120SettleFunction "un."\n'
+    for name, lowered in (("settle", settle), ("unsettled", settle.replace("  IntOp $Wdm120Moved $Wdm120Moved - 1\n", "")),
+                          ("blind", settle.replace("    StrCmp $4 $Wdm600Hash settled\n", ""))):
+        program = r"""Unicode false
+!include "LogicLib.nsh"
+Name "WDM 1.20 count test"
+OutFile "%s.exe"
+RequestExecutionLevel user
+SilentInstall silent
+Var Wdm120Moved
+Var Wdm600Hash
+!include "%s"
+!insertmacro KmdfSha256Function ""
+!insertmacro KmdfSha256Function "un."
+Section
+  StrCpy $INSTDIR "$EXEDIR\kit"
+  ReadINIStr $Wdm120Moved "$EXEDIR\count.ini" "test" "count"
+  StrCpy $3 three
+  StrCpy $4 four
+  Call Wdm120Settle
+  StrCpy $5 "told"
+  IfErrors 0 +2
+    StrCpy $5 "unread"
+  WriteINIStr "$EXEDIR\count.ini" "test" "answer" "$Wdm120Moved $5 $3 $4"
+SectionEnd
+Section "Uninstall"
+  Call un.Wdm120Settle
+SectionEnd
+""" % (name, INSTALLER / "setup_sha256.nsh") + hashing + lowered
+        program = program.replace("$SYSDIR\\drivers", "$EXEDIR\\drivers")
+        assert "$SYSDIR" not in program
+        (scratch / (name + ".nsi")).write_text(program, encoding="ascii")
+        subprocess.run([makensis, "/V2", name + ".nsi"], cwd=scratch, env=environment, check=True)
+    if compile_only:
+        return
+    names = ["WKW120", "WKW120L", "WKW120U", "WKW120A"]
+    # The claimed count, what is under the claimed name, whether its staged copy is there, and the kit's files then.
+    cases = [(count, live, staged, count - (staged and live != "ours")) for count in range(1, 5)
+             for live in (None, "ours", "another's") for staged in (False, True)] + [(0, None, False, 0)]
+
+    def wrong(program):
+        found = []
+        for count, live, staged, want in cases:
+            for folder in ("kit", "drivers"):
+                shutil.rmtree(scratch / folder, ignore_errors=True)
+                (scratch / folder).mkdir()
+            for place, name in enumerate(names[:count], 1):
+                if place < count:
+                    (scratch / "drivers" / (name + ".SYS")).write_bytes(name.encode() + b" ours")
+                else:
+                    if live:
+                        (scratch / "drivers" / (name + ".SYS")).write_bytes(name.encode() + b" " + live.encode())
+                    if staged:
+                        (scratch / "kit" / (name + ".TMP")).write_bytes(name.encode() + b" ours")
+            (scratch / "count.ini").write_text("[test]\ncount=%u\n" % count, encoding="ascii")
+            subprocess.run([str(scratch / (program + ".exe")), "/S"], cwd=scratch, env=environment, timeout=30, check=True)
+            answer = (scratch / "count.ini").read_text(encoding="ascii").split("answer=", 1)[1].strip()
+            if answer != "%u told three four" % want:
+                found.append((count, live, staged, want, answer))
+        return found
+
+    faults = wrong("settle")
+    if faults:
+        raise RuntimeError("WDM 1.20 count: %r" % faults)
+    for altered in ("unsettled", "blind"):
+        if not wrong(altered):
+            raise RuntimeError("WDM 1.20 count: an altered copy was not caught: " + altered)
+    print(f"DESKTOP Setup Windows 2000 stub count: {len(cases)} states, 2 altered copies caught")
+
+
 def uninstall_retire_cases(scratch, environment, makensis, compile_only=False):
     """Runs desktop.nsi's own WK_LOG_RETIRE block (the first lines of the
     uninstall section) with its three system calls answered from mock.ini:
@@ -539,7 +618,7 @@ def desktop_setup_flushes_files_before_keys():
             'FlushSetupKey "${ARP}" rollback', "NTSVC.EXE\" install", 'FlushSetupKey "${KITKEY}" rollback')
     ordered(base, 'WriteRegDWORD HKLM "${ARP}" "Wdm600Files" 1',
             'FlushSetupKey "${ARP}" rollback', '"UninstallString"')
-    ordered(base, r'FlushSetupPath "$INSTDIR\WINWDM.386" failed', r'"StaticVxD" "$INSTDIR\WINWDM.386"',
+    ordered(base, 'Push "386"', 'Call PlaceVxd', 'IfErrors failed', r'"StaticVxD" "$INSTDIR\WINWDM.386"',
             'FlushSetupKey "${VXD}" rollback', '"UninstallString"', 'FlushSetupKey "${ARP}" rollback')
     install = base.split("    StrCmp $KeptBaseRegistration 1 kit_service_ready\n", 1)[1].split(
         "    kit_service_ready:\n", 1)[0]
@@ -1168,7 +1247,8 @@ def page_painting_guard():
         "    style&=~WS_CLIPCHILDREN;\n    height=bodyHeight*26+26;\n",
         "    case WM_CTLCOLORBTN: case WM_CTLCOLORSTATIC:\n",
         "        if (GetDlgCtrlID((HWND)lp)==LIST_DRIVERS) break;\n",
-        "        SetBkMode((HDC)wp,TRANSPARENT);\n        return (LRESULT)GetStockObject(LTGRAY_BRUSH);\n",
+        "        SetTextColor((HDC)wp,RGB(0,0,0));\n        SetBkMode((HDC)wp,TRANSPARENT);\n        return (LRESULT)GetStockObject(LTGRAY_BRUSH);\n",
+        "        if (infoSystem != WK_INFO_OLD) c.hbrBackground=(HBRUSH)(COLOR_BTNFACE+1);\n",
         "    if (!draw) WkHostedShow(!WkAudioPageShown());\n",
         "    if (draw) {\n        panel(dc,0,0,area.right,area.bottom,RGB(192,192,192));\n",
         "    HDC dc=BeginPaint(w,&ps);\n    layout(w,dc,TRUE);\n    EndPaint(w,&ps);\n",
@@ -1191,6 +1271,16 @@ def page_painting_guard():
         raise RuntimeError("Setup's and Info's pages: the window style is set in another place too")
     if [rule for rule in rules if gui.count(rule) != 1]:
         raise RuntimeError("Setup's and Info's pages: missing " + repr([r for r in rules if gui.count(r) != 1]))
+    native = (SRC / "gui" / "native.c").read_text(encoding="ascii").replace("\r\n", "\n")
+    face = (
+        "    if (!face) face = CreateSolidBrush(GetSysColor(COLOR_BTNFACE));\n",
+        "    SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));\n    SetBkMode(dc, TRANSPARENT);\n    return (LRESULT)face;\n",
+        "    case WM_CTLCOLORSTATIC:\n",
+        "        if ((HWND)lp != edit && faceText((HDC)wp)) return (LRESULT)face;\n",
+        "    case WM_SYSCOLORCHANGE:\n        if (face) DeleteObject(face);\n        face = NULL;\n        InvalidateRect(w, NULL, TRUE);\n",
+    )
+    if [rule for rule in face if native.count(rule) != 1]:
+        raise RuntimeError("Info's texts must stand on the window's background: missing " + repr([r for r in face if native.count(r) != 1]))
     print("Setup's and Info's pages: painted under the controls, on the page's grey")
 
 
@@ -1399,6 +1489,7 @@ def run_wdm_runtime(makensis, compile_only=False):
         source = (INSTALLER / "desktop.nsi").read_text(encoding="ascii")
         maintenance_cases(scratch, environment, makensis, source, compile_only=compile_only)
         wdm120_write_failure_cases(scratch, environment, makensis, source, compile_only=compile_only)
+        wdm120_count_cases(scratch, environment, makensis, source, compile_only=compile_only)
         cng_placement_cases(scratch, environment, makensis, compile_only=compile_only)
         uninstall_retire_cases(scratch, environment, makensis, compile_only=compile_only)
         uninstall_key_cases(scratch, environment, makensis, compile_only=compile_only)

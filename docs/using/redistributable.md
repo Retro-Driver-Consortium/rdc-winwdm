@@ -150,4 +150,4 @@ RDC WinWDM is under the GNU General Public License, version 2 or later. Read `LI
 
 ## Removing
 
-Do not remove RDC WinWDM when your program is removed: the user or another program may need it. It has its own entry in Add/Remove Programs, and on Windows NT 3.x an Uninstall icon in Program Manager. If two programs carry different versions, the newest one stays.
+Do not remove RDC WinWDM when your program is removed: the user or another program may need it. It has its own entry in Add/Remove Programs, and on Windows NT 3.x an Uninstall icon in Program Manager. If two programs carry different versions, the newest one stays. The `SETUP.EXE` of 1.10 does not know version numbers of four parts: where 1.11.0.0 or later is installed, its `/REDIST` changes nothing and ends with 4, or with 2 where Windows itself has what was asked for.

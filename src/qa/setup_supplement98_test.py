@@ -25,16 +25,23 @@ AGAIN = "Run Setup again before restarting Windows."
 BASE = "Software\\WinwdmS98Test%d" % os.getpid()
 VXDKEY = BASE + "\\VxD"
 KIT = BASE + "\\Kit"
+
+
+def image(tag):
+    """A detector: 1024 bytes that begin as every kit's do."""
+    return (b"MZ" + bytes(58) + (64).to_bytes(4, "little") + b"PE\0\0" + tag).ljust(1024, b"\0")
+
+
 NEW = {"WKW120.VXD": b"new vxd " * 50, "WKW120.SYS": b"new sys " * 40,
-       "WKW1209.SYS": b"new probe " * 30, "WKD00013.SYS": b"new detector a " * 9,
-       "WKD00043.SYS": b"new detector b " * 9, "RDCCNG.SYS": b"new cng " * 20}
+       "WKW1209.SYS": b"new probe " * 30, "WKD00013.SYS": image(b"new detector a "),
+       "WKD00043.SYS": image(b"new detector b "), "RDCCNG.SYS": b"new cng " * 20}
 # The real kit packs some 130 detectors; the listing must not depend on a
 # Setup string's length.
-NEW.update({"WKD%05d.SYS" % n: b"new detector %d " % n * 3 for n in range(100, 240)})
+NEW.update({"WKD%05d.SYS" % n: image(b"new detector %d " % n) for n in range(100, 240)})
 OLD = {"WKW120.VXD": b"old vxd " * 50, "WKW120.SYS": b"old sys " * 40,
-       "WKW1209.SYS": b"old probe " * 30, "WKD00013.SYS": b"old detector a " * 9,
-       "WKD00043.SYS": b"old detector b " * 9}
-OLD.update({"WKD%05d.SYS" % n: b"old detector %d " % n * 3 for n in range(100, 240)})
+       "WKW1209.SYS": b"old probe " * 30, "WKD00013.SYS": image(b"old detector a "),
+       "WKD00043.SYS": image(b"old detector b ")}
+OLD.update({"WKD%05d.SYS" % n: image(b"old detector %d " % n) for n in range(100, 240)})
 # Cut points in Refresh98Supplement, after: 1 the second VxD written, 2 it is
 # named and flushed, 3 the first rename, 4 the second rename, 5 Wdm600Files,
 # 6 the folder named again, 7 WKW120.OLD removed. Removal cases run the
@@ -52,6 +59,7 @@ RequestExecutionLevel user
 SilentInstall silent
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "WordFunc.nsh"
 !define L98ME
 !define ARP "Software\WinwdmS98Test\Kit"
 !define W120VXD "Software\WinwdmS98Test\VxD"
@@ -70,6 +78,51 @@ Var TestStop
 Var TestFault
 Var TestFlush
 Var TestOp
+Var TestWho
+Var RegistryFlushBad
+Var Wdm120SideWas
+Var Drive9xFlushed
+; DOS for Drive9xCall: $4 is the register block. /FAULT=dos:<cx>,<cx> refuses those calls with error 5.
+Function TestDos
+  Push $0
+  Push $1
+  Push $6
+  System::Call '*$4(i .r0, i .r1, i .r2, i .r5, i, i, i .r6)'
+  FileOpen $TestWho "$EXEDIR\drive.txt" a
+  FileSeek $TestWho 0 END
+  IntFmt $0 "%x" $0
+  IntFmt $2 "%x" $2
+  IntFmt $5 "%x" $5
+  ; What has which name by now.
+  StrCpy $R9 ""
+  IfFileExists "$EXEDIR\WINWDM\WKW120S.O15" 0 +2
+    StrCpy $R9 " side.O15"
+  IfFileExists "$EXEDIR\WINWDM\WKW120S.VXD" 0 +2
+    StrCpy $R9 "$R9 side"
+  FileWrite $TestWho "$5 $0 $2 $1 $6$R9$\r$\n"
+  FileClose $TestWho
+  StrCpy $1 $TestFault 4
+  ${If} $1 == "dos:"
+    StrCpy $1 $TestFault "" 4
+    ClearErrors
+    ${WordFind} ",$1," "," "E/$2" $0
+    IfErrors granted
+    System::Call '*$4(i, i, i, i 5, i, i, i 1)'
+    Goto answered
+  ${ElseIf} $TestFault == "drive"
+    System::Call '*$4(i, i, i, i 5, i, i, i 1)'
+    Goto answered
+  ${EndIf}
+  granted:
+  System::Call '*$4(i, i, i, i, i, i, i 0)'
+  answered:
+  ClearErrors
+  Pop $6
+  Pop $1
+  Pop $0
+  Push 0
+  StrCpy $2 1
+FunctionEnd
 !macro S98Point n
   ${If} $TestStop == "${n}"
     System::Call 'kernel32::ExitProcess(i 9)'
@@ -107,6 +160,36 @@ Section
     FileClose $0
     Return
   ${EndIf}
+  ${If} $TestOp == "look"
+    Call TestLook
+    FileOpen $1 "$EXEDIR\result.txt" w
+    FileWrite $1 "look|$0"
+    FileClose $1
+    Return
+  ${EndIf}
+  ${If} $TestOp == "taken"
+    StrCpy $INSTDIR "$EXEDIR\WINWDM"
+    Call KitFolderTaken
+    FileOpen $1 "$EXEDIR\result.txt" w
+    FileWrite $1 "taken|$0"
+    FileClose $1
+    Return
+  ${EndIf}
+  ${If} $TestOp == "drive"
+    StrCpy $1 "one"
+    StrCpy $2 "two"
+    StrCpy $5 "five"
+    StrCpy $4 "done"
+    !insertmacro FlushSetupDrive9x "C:\WINDOWS\SYSTEM" drive_failed
+    Goto drive_told
+    drive_failed:
+    StrCpy $4 "$4,failed"
+    drive_told:
+    FileOpen $0 "$EXEDIR\result.txt" w
+    FileWrite $0 "drive|$1,$2,$4,$5"
+    FileClose $0
+    Return
+  ${EndIf}
   ${If} $TestOp == "remove"
     Call Remove98Supplement
     FileOpen $0 "$EXEDIR\result.txt" w
@@ -118,6 +201,12 @@ Section
     Return
   ${EndIf}
   @MAINTENANCE@
+  StrCpy $RegistryFlushBad ""
+  Call CheckName
+  ${If} $RegistryFlushBad != ""
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
   FileOpen $0 "$EXEDIR\result.txt" w
   FileWrite $0 "done|$Wdm120Refresh|$Wdm120Damaged"
   FileClose $0
@@ -150,18 +239,14 @@ def replace_one(text, old, new):
 def sources():
     desktop = (INSTALLER / "desktop.nsi").read_text(encoding="ascii").replace("\r\n", "\n")
     refresh = function(desktop, "Refresh98Supplement")
-    for after, n in (('  !insertmacro FlushSetupPath "${W120SIDE}" refresh_clean\n', 1),
+    for after, n in (('  refresh_side_whole:\n', 1),
                      ('  !insertmacro FlushSetupKey "System" refresh_unnamed\n', 2),
                      ('  Rename "$SYSDIR\\WKW120" "$SYSDIR\\WKW120.OLD"\n  IfErrors refresh_unnamed\n', 3),
                      ('  Rename "$SYSDIR\\WKW120.NEW" "$SYSDIR\\WKW120"\n  IfErrors refresh_restore\n', 4),
                      ('  WriteRegDWORD HKLM "${ARP}" "Wdm600Files" 1\n  IfErrors refresh_swap_back\n', 5),
                      ('  !insertmacro FlushSetupKey "System" refresh_new_live\n', 6),
-                     ('  RMDir /r "$SYSDIR\\WKW120.OLD"\n  Delete "${W120SIDE}"\n  ClearErrors\n  Return\n', 7)):
-        if n == 7:
-            refresh = replace_one(refresh, after, after.replace(
-                '  Delete "${W120SIDE}"\n', '  !insertmacro S98Point 7\n  Delete "${W120SIDE}"\n'))
-        else:
-            refresh = replace_one(refresh, after, after + "  !insertmacro S98Point %d\n" % n)
+                     ('  Call Discard98Supplement\n', 7)):
+        refresh = replace_one(refresh, after, after + "  !insertmacro S98Point %d\n" % n)
     side_write = '  WriteRegStr HKLM "${W120VXD}" "StaticVxD" "${W120SIDE}"\n  IfErrors refresh_unnamed\n'
     refresh = replace_one(refresh, side_write, side_write + "  !insertmacro S98Point 8\n")
     first = '  Rename "$SYSDIR\\WKW120" "$SYSDIR\\WKW120.OLD"\n  IfErrors refresh_unnamed\n'
@@ -185,21 +270,19 @@ def sources():
     written = ('  WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n'
                '  IfErrors refresh_new_live\n')
     refresh = replace_one(refresh, written, written + "  !insertmacro S98FlushFault nameflush\n")
-    # Recovery's own naming of the folder: its write, its flush, and the flush
-    # beside a second file left over.
+    # Recovery's own naming of the folder: its write and its flush.
     recover = function(desktop, "Recover98Supplement")
     named = ('  WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n  IfErrors recover_unnamed\n')
     recover = replace_one(recover, named, "  !insertmacro S98Fault recname\n" + named +
                           "  !insertmacro S98FlushFault recflush\n")
-    stray = "  Call Supplement98Current\n  IfErrors recover_side_done\n  !insertmacro FlushSetupKey"
-    recover = replace_one(recover, stray, stray.replace("  !insertmacro Flush",
-                          "  !insertmacro S98FlushFault recstray\n  !insertmacro Flush"))
     current = replace_one(function(desktop, "Supplement98Current"), '  SetOutPath "$INSTDIR"\n  IfErrors current_done\n',
                           '  SetOutPath "$INSTDIR"\n  ${If} $TestFault == "extract"\n    SetErrors\n  ${EndIf}\n'
                           '  IfErrors current_done\n')
     remover = block(desktop, "!macro DefineRemove98Supplement prefix\n", "!macroend\n")
     remover = remover.replace("!macro DefineRemove98Supplement prefix\n", "").replace("!macroend\n", "")
     remover = remover.replace("${prefix}", "").replace("i 0x80000002", "i 0x80000001")
+    discard = block(desktop, "!macro Discard98SupplementFunction prefix\n", "!macroend\n").split("\n", 1)[1]
+    remover = discard.replace("!macroend\n", "").replace("${prefix}", "") + remover
     # The flush beside a second file left over, before the refresh deletes it.
     old = '  refresh_side_old:\n'
     refresh = replace_one(refresh, old, old + "  !insertmacro S98FlushFault sideold\n")
@@ -208,11 +291,36 @@ def sources():
     refresh = replace_one(refresh, kept, kept.replace("Resume 1\n",
                           "Resume 1\n  !insertmacro S98FlushFault resumeflush\n"))
     functions = (function(desktop, "AppendSetupLog") + remover + refresh + recover + current + function(desktop, "Supplement98First") +
-                 function(desktop, "Supplement98Step") +
+                 function(desktop, "Supplement98Step") + function(desktop, "Supplement98Ours") + function(desktop, "Report98Left") +
                  function(desktop, "SameFiles") + function(desktop, "SameFilesByByte"))
     flush = "  System::Call 'advapi32::RegFlushKey(i r3) i .r2'\n"
+    # VWIN32 is not there on the host: each call goes to a DOS of the test's own, which notes the registers.
+    drive9x = block(desktop, "!macro Drive9xFunctions prefix\n", "!macroend\n").split("\n", 1)[1]
+    drive9x = drive9x.replace("!macroend\n", "").replace("${prefix}", "")
+    drive9x = replace_one(drive9x, "  ${If} ${IsNT}\n", "  ${If} 1 == 0\n")
+    drive9x = replace_one(drive9x, 'kernel32::CreateFileA(t "\\\\.\\VWIN32", i 0, i 0, p 0, i 0, i 0x04000000, p 0) p .r3 ?e',
+                          "kernel32::GetCurrentProcessId() p .r3 ?e")
+    drive9x = replace_one(drive9x, "    drive_close:\n    System::Call 'kernel32::CloseHandle(p r3)'\n", "    drive_close:\n")
+    # Nothing waits for the next start of Windows: then the name could still be on the disk.
+    assert "/REBOOTOK" not in drive9x
+    call = replace_one(macro(desktop, "Drive9xCall"),
+                       "  System::Call 'kernel32::DeviceIoControl(p r3, i 1, p r4, i 28, p r4, i 28, *i 0, p 0) i .r2 ?e'\n",
+                       "  Call TestDos\n")
+    functions = drive9x + function(desktop, "PlaceVxd") + functions
+    # The last check of the real Setup, for the supplement's name.
+    check = function(desktop, "CheckRegistry9x")
+    at = check.index('    ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"\n')
+    check = check[at:check.index('    !insertmacro CheckSetupValue9x DWORD "${ARP}" "Wdm120Supplement" 1\n', at)]
+    # The look at a folder that no record names, of a new installation.
+    section = desktop[desktop.index('    IfFileExists "$SYSDIR\\WKW120\\*.*" 0 w120_clear\n'):]
+    look = section[:section.index("    w120_clear:\n")]
+    functions += ("Function TestLook\n" + look + '  w120_clear:\n  StrCpy $0 "clear"\n  Return\n  w120_found:\n  StrCpy $0 "found"\nFunctionEnd\n'
+                  + function(desktop, "KitFolderTaken"))
+    functions += "Function CheckName\n" + check + "  verified:\nFunctionEnd\n"
+    drive_check = macro(desktop, "CheckSetupValue9x")
+    drive = call + macro(desktop, "FlushSetupDrive9x") + drive_check
     macros = replace_one(macro(desktop, "FlushSetupPath"), "${IfNot} ${IsNT}", "${If} 1 == 1") + macro(
-        desktop, "FlushSetupHandle") + macro(desktop, "FlushSetupVolume") + replace_one(
+        desktop, "FlushSetupHandle") + drive + replace_one(
         macro(desktop, "FlushSetupKey"), flush, flush +
         "  ${If} $TestFlush == 1\n    StrCpy $2 5\n    StrCpy $TestFlush 0\n  ${EndIf}\n")
     start = desktop.index("      Call Recover98Supplement\n      ; A supplement placed by an earlier kit")
@@ -248,20 +356,29 @@ def source_checks(desktop):
                               + re.escape(text), desktop, re.M)) == stops.count(text), text
     # A folder's name that cannot be flushed beside the second file stops recovery.
     recover = function(desktop, "Recover98Supplement")
-    assert recover.count('  !insertmacro FlushSetupKey "System" recover_unnamed\n') == 2
+    assert recover.count('  !insertmacro FlushSetupKey "System" recover_unnamed\n') == 1
     unnamed = recover[recover.index("  recover_unnamed:\n"):recover.index("  recover_done:\n")]
     assert "    SetErrorLevel 2\n" in unnamed and "Run Setup again before restarting Windows." in unnamed
-    assert recover.count('FlushSetupKey "System"') == 2
+    assert recover.count('FlushSetupKey "System"') == 1
+    # A registry copy of a start since the cut can name the second file.
+    assert "Delete " not in recover
     # A name that may not reach the disk ends in the warning to run Setup again.
     assert ('  StrCpy $Wdm120Resume 1\n  ; The second name must be the one on disk before a folder moves. If it\n'
             '  ; cannot be flushed, Setup must run again before Windows restarts.\n'
             '  !insertmacro FlushSetupKey "System" refresh_resume_failed\n  Goto refresh_stage\n') in refresh
     assert ('    IfErrors refresh_resume_failed\n    StrCpy $Wdm120Resume 1\n'
             '    !insertmacro FlushSetupKey "System" refresh_resume_failed\n    Goto refresh_stage\n') in refresh
-    assert ('  refresh_side_old:\n  !insertmacro FlushSetupKey "System" refresh_resume_failed\n  Delete "${W120SIDE}"\n'
-            in refresh)
+    assert '  refresh_side_old:\n  !insertmacro FlushSetupKey "System" refresh_resume_failed\n  refresh_stage:\n' in refresh
     side = refresh.rindex('WriteRegStr HKLM "${W120VXD}" "StaticVxD" "${W120SIDE}"')
-    assert refresh.index('!insertmacro FlushSetupPath "${W120SIDE}"') < side
+    assert refresh.index("  Call PlaceVxd\n") < side
+    # The order of the swap: both renames, the drive, the folder's name, and only then the old files.
+    steps = ['Rename "$SYSDIR\\WKW120" "$SYSDIR\\WKW120.OLD"', 'Rename "$SYSDIR\\WKW120.NEW" "$SYSDIR\\WKW120"',
+             '!insertmacro FlushSetupDrive9x "$SYSDIR" refresh_kept',
+             '"StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"', "Call Discard98Supplement"]
+    at = [refresh.index(step) for step in steps]
+    assert at == sorted(at), at
+    whole = recover.index("  recover_live_whole:\n")
+    assert whole < recover.index('!insertmacro FlushSetupDrive9x "$SYSDIR" recover_end') < recover.index("Call Discard98Supplement")
     assert side < refresh.index('Rename "$SYSDIR\\WKW120" "$SYSDIR\\WKW120.OLD"')
     print("setup_supplement98_test: source checks passed")
 
@@ -372,7 +489,10 @@ class Rig:
     def settled(self, files=NEW):
         return (self.get(VXDKEY, "StaticVxD") == self.folder() and self.live() == files and
                 not (self.system / "WKW120.OLD").exists() and not (self.system / "WKW120.NEW").exists() and
-                not Path(self.side()).exists())
+                (not Path(self.side()).exists() or self.named_whole()))
+
+    def side_kept(self):
+        return Path(self.side()).is_file()
 
 
 def compile_program(makensis, scratch):
@@ -422,15 +542,14 @@ def cases(rig):
     count += 1
     # Recovery that cannot name the folder, or not surely on disk: exit code 2
     # and the second file kept; the next run finishes.
-    for fault, side in (("recname", 1), ("recflush", 1), ("recstray", 0)):
+    for fault in ("recname", "recflush"):
         rig.reset(NEW)
         rig.put_side(NEW["WKW120.VXD"])
-        if side:
-            rig.set(VXDKEY, "StaticVxD", rig.side())
+        rig.set(VXDKEY, "StaticVxD", rig.side())
         assert rig.run(fault=fault) == (2, None) and rig.logged(AGAIN), fault
         assert rig.named_whole() and Path(rig.side()).is_file() and rig.live() == NEW, fault
         assert (rig.get(VXDKEY, "StaticVxD") == rig.side()) == (fault == "recname"), fault
-        assert rig.run() == (0, "done|0|") and rig.settled(), fault
+        assert rig.run() == (0, "done|0|") and rig.settled() and rig.side_kept(), fault
         count += 1
     # The folder's name beside a second file and a set to replace: when that
     # name cannot be flushed, both sets stay and the run warns.
@@ -440,27 +559,177 @@ def cases(rig):
     assert rig.live() == OLD and Path(rig.side()).read_bytes() == NEW["WKW120.VXD"]
     assert rig.get(VXDKEY, "StaticVxD") == rig.folder()
     assert rig.run() == (0, "done|1|") and rig.settled() and not rig.logged("Setup could not")
+    assert rig.side_kept()
     count += 1
     # A set that cannot be compared is replaced by this kit's.
     rig.reset(dict(NEW, **{"README.TXT": b"a user's note"}))
-    assert rig.run(approx=1, fault="extract") == (0, "done|1|") and rig.settled()
+    assert rig.run(approx=1, fault="extract") == (0, "done|1|") and rig.settled(dict(NEW, **{"README.TXT": b"a user's note"}))
     count += 1
     # A file there that is no kit's does not make a refresh, and stays.
     rig.reset(dict(NEW, **{"README.TXT": b"a user's note"}))
     assert rig.run(approx=1) == (0, "done|0|") and rig.live()["README.TXT"] == b"a user's note"
     count += 1
+    # A refresh, a recovery and a removal keep what others put into the folder
+    # (issue 0045), a folder and a name near the kit's too.
+    notes = {"README.TXT": b"a user's note", "WKW120.BAK": b"a copy", "WKDNOTE.TXT": b"text", "WKDNOTE.SYS": b"a user's", "WKD00777.SYS": b"a detector's name only", "WKD notes.system": b"its short name is one of a detector", "WKDLONGNAME.SYS": b"long too", "A LONG NAME.DAT": b"long"}
+    def own(folder):
+        return {p.name: p.read_bytes() for p in (rig.system / folder).iterdir() if p.is_file()}
+    for how in ("refresh", "recover", "remove", "remove2"):
+        old, new = dict(OLD, **notes), dict(NEW, **notes)
+        rig.reset(old if how == "refresh" else NEW)
+        other = rig.system / ("WKW120" if how == "refresh" else "WKW120.OLD")
+        if how != "refresh":
+            other.mkdir()
+            for leaf, data in (notes if how == "remove2" else old).items():
+                (other / leaf).write_bytes(data)
+        (other / "SUB").mkdir()
+        (other / "SUB" / "WKD00001.SYS").write_bytes(b"another's")
+        if how.startswith("remove"):
+            rig.set(KIT, "Wdm120Supplement", 1)
+            assert rig.run(op="remove") == (0, "remove|done"), how
+            assert own("WKW120") == notes, how
+        else:
+            assert rig.run() == (0, "done|%d|" % (how == "refresh")), how
+            assert own("WKW120") == new, (how, sorted(own("WKW120")))
+        assert (rig.system / "WKW120" / "SUB" / "WKD00001.SYS").read_bytes() == b"another's", how
+        assert not (rig.system / "WKW120.OLD").exists() and not (rig.system / "WKW120.NEW").exists(), how
+        count += 1
+    # The registers of the lock and of the unlock, by either call, and what a refusal leads to.
+    told = rig.scratch / "drive.txt"
+    could_not, not_back = "Setup: drive C: could not be flushed (error 5).", "Setup: the lock on drive C: could not be given back (error 5)."
+    lock, unlock = "440d 103 %s 1 1", "440d 3 %s 0 1"
+    for refused, calls, good in (("", (lock % "484a", unlock % "486a"), 1),
+                                 ("dos:484a", (lock % "484a", lock % "84a", unlock % "86a"), 1),
+                                 ("dos:486a", (lock % "484a", unlock % "486a", unlock % "86a"), 1),
+                                 ("dos:486a,86a", (lock % "484a", unlock % "486a", unlock % "86a"), 1),
+                                 ("dos:484a,84a", (lock % "484a", lock % "84a"), 0)):
+        told.unlink(missing_ok=True)
+        # No register is lost.
+        assert rig.run(op="drive", fault=refused) == (0, "drive|one,two,done%s,five" % ("" if good else ",failed")), refused
+        assert tuple(line.split(" side")[0] for line in told.read_text(encoding="ascii").splitlines()) == calls, refused
+        assert rig.logged(could_not) == (not good) and rig.logged(not_back) == (refused == "dos:486a,86a"), refused
+        count += 1
+    # The folder's name and the old set go only after the flush (issue 0044): without it the second name, the new
+    # set and the old one stay, Setup's last check takes the second name, and the next run finishes.
+    rig.reset(dict(OLD, **notes))
+    assert rig.run(fault="drive") == (0, "done|1|")
+    assert rig.get(VXDKEY, "StaticVxD") == rig.side() and Path(rig.side()).read_bytes() == NEW["WKW120.VXD"]
+    assert own("WKW120") == NEW and own("WKW120.OLD") == dict(OLD, **notes)
+    assert rig.run(fault="drive") == (0, "done|0|") and rig.get(VXDKEY, "StaticVxD") == rig.side() and rig.named_whole()
+    # The old set is not touched before the drive is flushed.
+    assert own("WKW120") == NEW and own("WKW120.OLD") == dict(OLD, **notes)
+    assert rig.run() == (0, "done|0|") and rig.settled(dict(NEW, **notes))
+    count += 1
+    # A file both folders have: the older one gets a name of its own.
+    rig.reset(dict(NEW, **{"README.TXT": b"newer"}))
+    (rig.system / "WKW120.OLD").mkdir()
+    (rig.system / "WKW120.OLD" / "README.TXT").write_bytes(b"older")
+    (rig.system / "WKW120" / "README.TXT.1").write_bytes(b"oldest")
+    assert rig.run(op="recover") == (0, "recover|done") and not (rig.system / "WKW120.OLD").exists()
+    assert own("WKW120") == dict(NEW, **{"README.TXT": b"newer", "README.TXT.1": b"oldest", "README.TXT.2": b"older"})
+    count += 1
     # A set that is not this kit's is refreshed at any level: one byte, a
     # missing detector, an extra file, and an earlier kit's 6.00 marker.
     changed = dict(NEW, **{"WKW120.SYS": NEW["WKW120.SYS"][:-1] + b"X"})
     missing = {k: v for k, v in NEW.items() if k != "WKD00043.SYS"}
-    extra = dict(NEW, **{"WKD99999.SYS": b"stale"})
+    extra = dict(NEW, **{"WKD99999.SYS": image(b"stale")})
     novxd = {k: v for k, v in OLD.items() if k != "WKW120.VXD"}
     for files, approx, marker in ((OLD, 2, 1), (OLD, 1, 1), (changed, 2, 1), (missing, 1, 1),
                                   (extra, 2, 1), (NEW, 2, None), (novxd, 1, 1), ({}, 2, 1), (None, 2, 1)):
         rig.reset(files, marker)
         assert rig.run(approx=approx) == (0, "done|1|"), (files is OLD, approx, marker)
-        assert rig.settled() and rig.get(KIT, "Wdm600Files") == 1
+        assert rig.settled() and not rig.side_kept() and rig.get(KIT, "Wdm600Files") == 1
         count += 1
+    # A detector's name on something else is no reason to replace the set.
+    rig.reset(dict(NEW, **{"WKD99999.SYS": b"another's"}))
+    assert rig.run() == (0, "done|0|") and rig.live()["WKD99999.SYS"] == b"another's"
+    count += 1
+    # An older second file is given up by its name first: a .O15 of Setup's goes, another's stays.
+    def vxd(module, at=64, names=0x60):
+        header = b"LE".ljust(0x58, b"\0") + names.to_bytes(4, "little")
+        return ((b"MZ" + bytes(58) + at.to_bytes(4, "little")).ljust(at, b"\0") + header.ljust(names, b"\0") + b"\6" + module).ljust(5000, b"\0")
+    for held_name, gone in ((None, 1), (vxd(b"WKW120"), 1), (vxd(b"WDMKIT"), 1), (b"another's", 0), (vxd(b"OTHERS"), 0)):
+        rig.reset(OLD)
+        rig.put_side(OLD["WKW120.VXD"])
+        aside = Path(rig.side()).with_suffix(".O15")
+        if held_name:
+            aside.write_bytes(held_name)
+        told.unlink(missing_ok=True)
+        assert rig.run() == (0, "done|1|") and rig.settled() and rig.side_kept()
+        assert Path(rig.side()).read_bytes() == NEW["WKW120.VXD"]
+        assert aside.exists() == (not gone) and (gone or aside.read_bytes() == held_name)
+        assert [p.name for p in aside.parent.iterdir() if p != aside] == ["WKW120S.VXD"]
+        first = told.read_text(encoding="ascii").splitlines()
+        # The old file without its name, then the new one with it.
+        assert first[0].split(" ")[5:] == ["side.O15"] and first[2].split(" ")[-1] == "side", first
+        count += 1
+    # Where the drive is not flushed, nothing is deleted: the old name can still be on the disk, for the same file.
+    rig.reset(OLD)
+    rig.put_side(vxd(b"WKW120"))
+    assert rig.run(fault="drive") == (0, "done|1|")
+    aside = Path(rig.side()).with_suffix(".O15")
+    assert aside.read_bytes() == vxd(b"WKW120")
+    assert rig.run() == (0, "done|0|") and rig.settled() and aside.read_bytes() == vxd(b"WKW120")
+    # The next change of the second file, or a removal, ends it.
+    rig.set(KIT, "Wdm120Supplement", 1)
+    assert rig.run(op="remove") == (0, "remove|done") and not aside.exists() and not Path(rig.side()).exists()
+    count += 1
+    # What a cut can leave before the drive is flushed: the old name and the new one, for one file (here two links).
+    for flushed in (1, 0):
+        rig.reset(OLD)
+        rig.put_side(vxd(b"WKW120"))
+        os.link(rig.side(), aside)
+        assert rig.run(fault="" if flushed else "drive") == (0, "done|1|")
+        left = {p.name: p.read_bytes() for p in aside.parent.iterdir()}
+        whole = {"WKW120S.VXD": NEW["WKW120.VXD"]}
+        assert left == (whole if flushed else dict(whole, **{"WKW120S.O15": vxd(b"WKW120"), "WKW120S.O16": vxd(b"WKW120")})), sorted(left)
+        aside.unlink(missing_ok=True)
+        aside.with_suffix(".O16").unlink(missing_ok=True)
+        count += 1
+    # A removal without the flush leaves the VxDs under the names that nothing loads, and the set aside folder.
+    rig.reset(NEW)
+    rig.set(KIT, "Wdm120Supplement", 1)
+    (rig.system / "WKW120" / "WKW120.VXD").write_bytes(vxd(b"WKW120"))
+    (rig.system / "WKW120.OLD").mkdir()
+    (rig.system / "WKW120.OLD" / "WKW120.VXD").write_bytes(vxd(b"WKW120"))
+    assert rig.run(op="remove", fault="drive") == (0, "remove|done") and rig.get(KIT, "Wdm120Supplement") is None
+    assert rig.live() == {"WKW120.O15": vxd(b"WKW120")} and rig.live("WKW120.OLD") == {"WKW120.VXD": vxd(b"WKW120")}
+    assert rig.run(op="look") == (0, "look|clear")
+    count += 1
+    # A new installation: a supplement that is there stays, with everything beside it; else what has a detector's
+    # name and is none goes to a free name.
+    note = {"WKD00013.SYS": b"a note", "WKD00043.SYS": b"", "WKD00013.SYS.1": b"older", "WKDNOTE.SYS": b"text"}
+    for files, answer in (({}, "clear"), (note, "clear"), (dict(note, **{"WKW120.SYS": b"old"}), "found"),
+                          (dict(note, **{"WKD00100.SYS": image(b"old")}), "found")):
+        rig.reset(files)
+        assert rig.run(op="look") == (0, "look|" + answer), sorted(files)
+        moved = {"WKD00013.SYS.2": b"a note", "WKD00043.SYS.1": b"", "WKD00013.SYS.1": b"older", "WKDNOTE.SYS": b"text"}
+        assert rig.live() == (moved if answer == "clear" and files else files), rig.live()
+        count += 1
+    # The kit's folder without a receipt: what Setup left for the next start does not count, and anything else is named.
+    rig.reset(NEW)
+    kit = Path(rig.side()).parent
+    kit.mkdir(exist_ok=True)
+    for files, answer in (({}, ""), ({"WINWDM.O15": vxd(b"WDMKIT"), "WKW120S.O16": vxd(b"WKW120"), "WINWDMB.N16": vxd(b"WDMKIT")}, ""),
+                          ({"WINWDM.O15": vxd(b"WDMKIT"), "README.TXT": b"a user's"}, "README.TXT"), ({"WINWDM.O15": b"a user's"}, "WINWDM.O15"),
+                          # Up to the last place that is looked at, and beyond it, where nothing is read.
+                          ({"WINWDM.O15": vxd(b"WDMKIT", 3000, 1000)}, ""), ({"WINWDM.O15": vxd(b"WDMKIT", 3900, 900)}, "WINWDM.O15"),
+                          ({"WINWDM.O15": vxd(b"WDMKIT", 3001, 96)}, "WINWDM.O15"), ({"WINWDM.O15": vxd(b"WDMKIT", 64, 1001)}, "WINWDM.O15"),
+                          ({"WINWDM.386": vxd(b"WDMKIT")}, "WINWDM.386")):
+        for path in kit.iterdir():
+            path.unlink()
+        for leaf, data in files.items():
+            (kit / leaf).write_bytes(data)
+        assert rig.run(op="taken") == (0, "taken|" + answer), sorted(files)
+        assert {p.name: p.read_bytes() for p in kit.iterdir()} == files
+        count += 1
+    # A detector that is held so that it cannot be read keeps the removal's record.
+    rig.reset(NEW)
+    rig.set(KIT, "Wdm120Supplement", 1)
+    with held(str(rig.system / "WKW120" / "WKD00013.SYS"), share=0):
+        assert rig.run(op="remove") == (0, "remove|failed") and rig.get(KIT, "Wdm120Supplement") == 3
+    assert rig.run(op="remove") == (0, "remove|done") and not any(rig.system.iterdir())
+    count += 1
     # A run left on the second name over a folder that is not whole (its VxD
     # or the folder itself missing) is finished, not refused.
     for files in ({k: v for k, v in OLD.items() if k != "WKW120.VXD"},
@@ -474,21 +743,13 @@ def cases(rig):
         assert rig.run(fault="resumeflush")[0] == 2 and rig.damaged() == "3" and rig.logged(AGAIN)
         assert rig.live() == before and rig.get(VXDKEY, "StaticVxD") == rig.side() and rig.named_whole()
         assert rig.run() == (0, "done|1|"), files and sorted(files)
-        assert rig.settled(), files and sorted(files)
+        assert rig.settled() and rig.side_kept(), files and sorted(files)
         count += 1
-    # A second file left beside the folder's name goes, and the set stays.
+    # A second file left beside the folder's name stays: a registry copy that
+    # Windows goes back to can name it.
     rig.reset(NEW)
     rig.put_side(OLD["WKW120.VXD"])
-    assert rig.run() == (0, "done|0|") and rig.settled()
-    count += 1
-    # A second file another program holds stays after a run that succeeds; the
-    # next run removes it.
-    rig.reset(NEW)
-    rig.put_side(NEW["WKW120.VXD"])
-    with held(rig.side()):
-        assert rig.run() == (0, "done|0|") and Path(rig.side()).is_file()
-        assert rig.get(VXDKEY, "StaticVxD") == rig.folder()
-    assert rig.run() == (0, "done|0|") and rig.settled()
+    assert rig.run() == (0, "done|0|") and rig.settled() and rig.side_kept()
     count += 1
     # The same at the end of a refresh that succeeds.
     rig.reset({k: v for k, v in OLD.items() if k != "WKW120.SYS"})
@@ -547,7 +808,8 @@ def cases(rig):
             rig.set(VXDKEY, "StaticVxD", named)
         else:
             rig.drop(VXDKEY)
-        assert rig.run() == (0, "done|0|") and rig.live() == NEW and rig.get(VXDKEY, "StaticVxD") == named
+        # (The last check then says that the supplement's own name is not there.)
+        assert rig.run() == (2, None) and rig.live() == NEW and rig.get(VXDKEY, "StaticVxD") == named
         assert rig.live("WKW120.NEW") == {"WKW120.VXD": OLD["WKW120.VXD"]}, named
         count += 1
     # Every cut: StaticVxD names a whole VxD, and the next run settles.

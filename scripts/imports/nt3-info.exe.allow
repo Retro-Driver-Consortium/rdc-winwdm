@@ -68,6 +68,7 @@ user32.dll!GetDC
 user32.dll!GetDlgCtrlID
 user32.dll!GetFocus
 user32.dll!GetMessageA
+user32.dll!GetSysColor
 user32.dll!GetSystemMetrics
 user32.dll!InvalidateRect
 user32.dll!IsDialogMessageA

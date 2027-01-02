@@ -76,20 +76,28 @@ static int WkRdSame(const char *a, const char *b, size_t n)
     return 1;
 }
 
-/* "1.9", "1.10": the two numbers in one, so that 1.10 is the higher; 0 for
+/* A version as one number, a byte for each part, so that 1.10 is higher than
+ * 1.9. A kit had two parts up to 1.10 and has four from 1.11.0.0 on; 0 for
  * anything else. LIMIT characters are the text, or it ends before. */
+#define WK_RD_KIT_NUMBER(a, b, c, d) ((unsigned)(a) << 24 | (b) << 16 | (c) << 8 | (d))
+
 static unsigned WkRdVersion(const char *text, size_t limit)
 {
-    unsigned part[2] = { 0, 0 };
+    unsigned value = 0, part;
     size_t i = 0, digits;
     int k;
-    for (k = 0; k < 2; ++k) {
-        for (digits = 0; i < limit && text[i] >= '0' && text[i] <= '9' && digits < 4; ++i, ++digits)
-            part[k] = part[k] * 10 + (unsigned)(text[i] - '0');
-        if (!digits) return 0;
-        if (!k && (i >= limit || text[i++] != '.')) return 0;
+    for (k = 0; k < 4; ++k) {
+        for (part = 0, digits = 0; i < limit && text[i] >= '0' && text[i] <= '9' && digits < 3; ++i, ++digits)
+            part = part * 10 + (unsigned)(text[i] - '0');
+        if (!digits || part > 255) return 0;
+        value = value << 8 | part;
+        if (i >= limit || !text[i]) {
+            if (k == 1) value <<= 16;
+            return k == 3 || (k == 1 && value < WK_RD_KIT_NUMBER(1, 11, 0, 0)) ? value : 0;
+        }
+        if (text[i++] != '.') return 0;
     }
-    return i < limit && text[i] ? 0 : part[0] * 10000u + part[1];
+    return 0;
 }
 
 /* The levels of /WDM=, and as the kit writes them: 0 for none of them. */
@@ -178,7 +186,7 @@ static const char wkRdLegacy[] =
     "Microsoft's KMDF files of an earlier RDC WinWDM are in the way. Run the Setup of RDC WinWDM by hand.";
 
 /* The oldest kit that Setup upgrades. */
-#define WK_RD_OLDEST 10005u
+#define WK_RD_OLDEST WK_RD_KIT_NUMBER(1, 5, 0, 0)
 
 /* The level asked for, as this Windows can have it: the lowest one on offer
  * that is not below it, Windows' own included; 0: none. */
@@ -358,10 +366,16 @@ static const char *WkRdDigits(unsigned long value, int fill, char *space)
 static const char *WkRdNumberText(unsigned value, int level, char *space)
 {
     char digits[12];
+    int shift;
     if (!value) return "none";
-    strcpy(space, WkRdDigits(level ? value >> 8 : value / 10000u, 1, digits));
+    strcpy(space, WkRdDigits(level ? value >> 8 : value >> 24, 1, digits));
     strcat(space, ".");
-    strcat(space, WkRdDigits(level ? ((value >> 4) & 15) * 10 + (value & 15) : value % 10000u, level ? 2 : 1, digits));
+    strcat(space, WkRdDigits(level ? ((value >> 4) & 15) * 10 + (value & 15) : (value >> 16) & 255, level ? 2 : 1, digits));
+    if (!level && value >= WK_RD_KIT_NUMBER(1, 11, 0, 0))
+        for (shift = 8; shift >= 0; shift -= 8) {
+            strcat(space, ".");
+            strcat(space, WkRdDigits((value >> shift) & 255, 1, digits));
+        }
     return space;
 }
 
@@ -437,21 +451,64 @@ static unsigned WkRdReceipt(const char *text, size_t n, int *placed)
     return line > 1 ? version : 0;
 }
 
-/* WININIT.INI as it is on the disk: whether its [rename] section names
- * Setup's mark or a file of the kit's folder. */
-static int WkRdPending(const char *text, size_t n)
+/* Whether two folders are the same one, in whatever spelling (WkRdPlace). */
+typedef int (*WK_RD_SAME)(const char *, const char *);
+
+/* ".", ".." and a second backslash go, as Windows reads the name. */
+static void WkRdDots(char *path)
 {
-    static const char *const names[2] = { "\\WINWDM.RSN", "\\WINWDM\\" };
+    char *in = path, *out = path;
+    while (*in) {
+        if (*in == '\\' && in[1] == '\\' && in != path) ++in;
+        else if (*in == '\\' && in[1] == '.' && (!in[2] || in[2] == '\\')) in += 2;
+        else if (*in == '\\' && in[1] == '.' && in[2] == '.' && (!in[3] || in[3] == '\\')) {
+            in += 3;
+            while (out > path + 2 && *--out != '\\') ;
+        } else *out++ = *in++;
+    }
+    *out = 0;
+}
+
+/* A name of a [rename] line: Setup's mark in the Windows folder, or the kit's
+ * folder or anything in it. */
+static int WkRdOurs(const char *name, size_t n, const char *windows, const char *folder, WK_RD_SAME same)
+{
+    char path[260], mark[12] = "";
+    size_t i;
+    while (n && (*name == ' ' || *name == '\t')) ++name, --n;
+    while (n && (name[n - 1] == ' ' || name[n - 1] == '\t')) --n;
+    if (n >= sizeof(path)) return 0;            /* Windows takes no longer one */
+    memcpy(path, name, n);
+    path[n] = 0;
+    WkRdDots(path);
+    n = strlen(path);
+    for (i = n; i > 2; --i) {
+        char c = path[i];
+        if (c && c != '\\') continue;
+        if (c && n - i == 11) memcpy(mark, path + i, 12);
+        path[i] = 0;
+        if (same(path, folder)) return 1;
+        if (c && n - i == 11 && WkRdSame(mark, "\\WINWDM.RSN", 11) && same(path, windows)) return 1;
+        path[i] = c;
+    }
+    return 0;
+}
+
+/* WININIT.INI as it is on the disk: whether its [rename] section names
+ * Setup's mark or a file of the kit's folder, on either side of a line. */
+static int WkRdPending(const char *text, size_t n, const char *windows, const char *folder, WK_RD_SAME same)
+{
     size_t at = 0, end, i;
-    int in = 0, k;
+    int in = 0;
     for (; at < n; at = end + 1) {
         for (end = at; end < n && text[end] != '\r' && text[end] != '\n'; ++end) ;
         while (at < end && (text[at] == ' ' || text[at] == '\t')) ++at;
         if (at < end && text[at] == '[') in = end - at >= 8 && WkRdSame(text + at, "[rename]", 8);
-        else if (in && at < end && text[at] != ';')
-            for (k = 0; k < 2; ++k)
-                for (i = at; i + strlen(names[k]) <= end; ++i)
-                    if (WkRdSame(text + i, names[k], strlen(names[k]))) return 1;
+        else if (in && at < end && text[at] != ';') {
+            for (i = at; i < end && text[i] != '='; ++i) ;
+            if (WkRdOurs(text + at, i - at, windows, folder, same)) return 1;
+            if (i < end && WkRdOurs(text + i + 1, end - i - 1, windows, folder, same)) return 1;
+        }
     }
     return 0;
 }

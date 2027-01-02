@@ -13,6 +13,7 @@ Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
 import argparse
+import contextlib
 import ctypes
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
@@ -74,7 +76,7 @@ def build(out, watcom, nasm, alter=None):
                                 ("child", "qa/setup_redist_child.c", []), ("caller", str(out / "caller.c"), [])):
         obj = str(out / "obj" / (name + ".obj"))
         exe = str(out / (name + ".exe"))
-        tools.cc(name, source, obj, build_w32.RT_WARN + ["-dWK_KIT_VERSION=1.10"] + flags)
+        tools.cc(name, source, obj, build_w32.RT_WARN + ["-dWK_KIT_VERSION=1.11.0.0"] + flags)
         # The starter with its manifest: without one Windows asks for an
         # administrator for the name SETUP.EXE alone.
         tools.link_program(name, exe, [obj], [library, "advapi32", "user32"], resources=None if name != "starter" else (
@@ -215,7 +217,7 @@ class Rig:
         process = self.start("/REDIST", *switches, f'/REPORT="{path}"', user=user, build=report.pop("build", 2222))
         seen = self.windows / "CHILD.TXT"
         if child is not None:
-            for _ in range(1000):
+            for _ in range(3000):
                 if seen.exists() or process.poll() is not None:
                     break
                 time.sleep(0.01)
@@ -242,11 +244,29 @@ class Rig:
         rows = [line.split("=", 1) for line in text.split("\r\n")[:-1]]
         assert [name for name, _ in rows] == FIELDS and text.endswith("End=1\r\n"), text
         found = dict(rows)
-        report = {"Report": "1", "Setup": "1.10", "Result": str(want), **report}
+        report = {"Report": "1", "Setup": "1.11.0.0", "Result": str(want), **report}
         report.setdefault("SetupExit", "" if child is None else str(code))
         assert all(found[name] == value for name, value in report.items()), (switches, report, found)
         assert bool(found["Reason"]) == (want not in (READY, NEEDED) and not (want == RESTART_NEEDED and child is not None)), found
         return found
+
+
+@contextlib.contextmanager
+def held(path, share):
+    """PATH open to another program for reading and writing; the value closes it."""
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    handle = kernel.CreateFileW(str(path), 0xC0000000, share, None, 3, 0, None)
+    assert handle != ctypes.c_void_p(-1).value
+    once = iter((handle,))
+
+    def free():
+        for one in once:
+            kernel.CloseHandle(ctypes.c_void_p(one))
+    try:
+        yield free
+    finally:
+        free()
 
 
 def systems(rig):
@@ -254,15 +274,76 @@ def systems(rig):
     rig.reset(WIN95)
 
     def install():
-        rig.kit("1.10", WdmMaxLevelValue="1.00")
-        rig.receipt("1.10")
+        rig.kit("1.11.0.0", WdmMaxLevelValue="1.00")
+        rig.receipt("1.11.0.0")
         rig.put("SYSTEM.INI", "[WINWDM]\r\nWdmMaxLevel=1.00\r\n")
-        rig.put("WININIT.INI", "[rename]\r\nC:\\WINDOWS\\WINWDM.RST=C:\\WINDOWS\\WINWDM.RSN\r\n")
-    rig.call(want=RESTART_NEEDED, child="/S", does=install, code=10, Windows="95", Before="none", Installed="1.10",
+        rig.put("WININIT.INI", f"[rename]\r\n{rig.windows}\\WINWDM.RST={rig.windows}\\WINWDM.RSN\r\n")
+    rig.call(want=RESTART_NEEDED, child="/S", does=install, code=10, Windows="95", Before="none", Installed="1.11.0.0",
              Changed="1", WDM="1.00", Restart="1", Native="none", Sound="0")
-    rig.call(want=RESTART_NEEDED, Before="1.10", Changed="0", Restart="1")
+    rig.call(want=RESTART_NEEDED, Before="1.11.0.0", Changed="0", Restart="1")
+    # A list another program holds to write is read all the same; one it keeps
+    # to itself is waited for; one that is away for a moment is still one.
+    path = rig.windows / "WININIT.INI"
+    for share in (3, 0):
+        with held(path, share) as free:
+            timer = threading.Timer(0.3, free)
+            timer.start()
+            rig.call("/STATUS", want=RESTART_NEEDED, Restart="1")
+            timer.join()
+    path.rename(rig.windows / "WININIT.OLD")
+    timer = threading.Timer(0.3, lambda: (rig.windows / "WININIT.OLD").rename(path))
+    timer.start()
+    rig.call("/STATUS", want=RESTART_NEEDED, Restart="1")
+    timer.join()
+    # The wait ends in a reading: lines of others do not ask for a restart.
+    rig.put("WININIT.INI", "[rename]\r\nNUL=C:\\TEMP\\A.TMP\r\n")
+    with held(path, 0) as free:
+        timer = threading.Timer(0.3, free)
+        timer.start()
+        rig.call("/STATUS", want=READY, Restart="0")
+        timer.join()
+    # One that is read, changes, and is then gone for good is none.
+    # A pause of the writer can end the starter's wait early: that is not the case, and it is made again.
+    for attempt in range(5):
+        process = rig.start("/REDIST", "/STATUS", build=2222)
+        begin, turn = time.monotonic(), 0
+        while time.monotonic() - begin < 1.5:
+            turn += 1
+            path.write_bytes(b"[rename]\r\nNUL=C:\\TEMP\\%05u.TMP\r\n" % turn)
+            time.sleep(0.005)
+        while True:
+            try:
+                path.unlink()
+                break
+            except PermissionError:             # the starter has it open for its look
+                assert time.monotonic() - begin < 30, "the list cannot be removed"
+                time.sleep(0.001)
+        waited = process.poll() is None
+        assert process.wait(30) == READY, "a list that is gone for good is waited for"
+        if waited:
+            break
+    assert waited, "the starter never saw the list go"
+    # The kit's folder counts by its place and not by its name: on either side
+    # of a line and with its long or its short name, and no other folder does.
+    kit = str(rig.windows / "WINWDM")
+    own = (f"NUL={kit}\\KS.SYS", f"{kit.upper()}\\KS.SYS=C:\\TEMP\\KS.SYS", f"NUL={rig.short(kit)}\\KS.SYS",
+           f"C:\\TEMP\\A.SYS={rig.short(kit).lower()}\\KMDF\\B\\A.SYS", f"NUL={rig.short(str(rig.windows))}\\WINWDM.RSN")
+    others = ("NUL=C:\\ARCHIVE\\WINWDM\\OLD.SYS", f"NUL={rig.scratch}\\WINWDM\\OLD.SYS", "NUL=C:\\TEMP\\WINWDM.RSN",
+              f"C:\\A.SYS={kit}2\\A.SYS")
+    for lines, want in ((own, RESTART_NEEDED), (others, READY)):
+        for line in lines:
+            rig.put("WININIT.INI", f"[rename]\r\n{line}\r\n")
+            rig.call("/STATUS", want=want, Restart="1" if want == RESTART_NEEDED else "0")
+    # A file that is being written anew is empty for a moment.
     rig.put("WININIT.INI", "")
-    rig.call(want=READY, Before="1.10", Installed="1.10", Changed="0", Restart="0", KMDF="none")
+    timer = threading.Timer(0.1, lambda: rig.put("WININIT.INI", f"[rename]\r\nNUL={kit}\\KS.SYS\r\n"))
+    timer.start()
+    rig.call("/STATUS", want=RESTART_NEEDED, Restart="1")
+    timer.join()
+    rig.put("WININIT.INI", "")
+    with held(path, 0):
+        rig.call("/STATUS", want=RESTART_NEEDED, Restart="1")       # not readable: not taken for none
+    rig.call(want=READY, Before="1.11.0.0", Installed="1.11.0.0", Changed="0", Restart="0", KMDF="none")
     rig.call("/STATUS", want=READY)
     rig.call("/STATUS", "/WDM=1.10", want=NEEDED, Changed="0")
     rig.call("/WDM=6.00", "/KMDF", "/SOUND", want=READY, child="/S /WDM120 /WDM=6.00 /KMDF=own /SOUND95=on", does=lambda: (
@@ -284,7 +365,7 @@ def systems(rig):
             ("1.10", "", {}, "1.10", NEEDED), ("1.10", "", {}, "1.20", BLOCKED), ("", "1", {}, "6.00", BLOCKED),
             ("", "1", {"WdmApproximate": 1}, "6.00", NEEDED), ("junk", "", {}, "6.00", NEEDED)):
         rig.reset(WIN95)
-        rig.kit("1.10", **record)
+        rig.kit("1.11.0.0", **record)
         rig.put("SYSTEM.INI", f"[WINWDM]\r\nWdmMaxLevel={level}\r\nWdmApproximate={option}\r\n")
         rig.call("/STATUS", "/WDM=" + asked, want=want)
 
@@ -292,7 +373,7 @@ def systems(rig):
     rig.call(want=NOTHING, Windows="98SE", Native="1.00", Installed="unknown")
     rig.call(want=NOTHING, Windows="98", build=1998)
     rig.call("/WDM=1.10", want=RESTART_NEEDED, child="/S /WDM=1.20", code=10,
-             does=lambda: rig.kit("1.10", Wdm120Supplement=1, WdmApproximate=1), WDM="1.20")
+             does=lambda: rig.kit("1.11.0.0", Wdm120Supplement=1, WdmApproximate=1), WDM="1.20")
     rig.set(KIT, WdmApproximate=0)                      # the services turned off
     rig.call("/WDM=1.10", "/STATUS", want=NEEDED, WDM="none")
     rig.set(KIT, WdmApproximate=2, Kmdf98Setup="installed")
@@ -304,8 +385,8 @@ def systems(rig):
 
     for version, name in ((NT31, "NT3"), (NT351, "NT3")):
         rig.reset(version)
-        rig.call(want=READY, child="/S", does=lambda: rig.wizard("1.10"),
-                 Windows=name, Before="none", Installed="1.10", WDM="1.10", Sound="1")
+        rig.call(want=READY, child="/S", does=lambda: rig.wizard("1.11.0.0"),
+                 Windows=name, Before="none", Installed="1.11.0.0", WDM="1.10", Sound="1")
         rig.set(HOST, WdmMaxLevel=0x105)
         rig.call("/WDM=1.05", want=READY, WDM="1.05")
         rig.call("/WDM=1.10", want=BLOCKED, child="/S /WDM=1.10", does=None, WDM="1.05")     # it kept the level
@@ -339,7 +420,7 @@ def systems(rig):
             rig.call("/STATUS", want=RESTART_NEEDED, WDM=told)
     # A run whose driver host could not be made is not finished.
     rig.reset(NT351)
-    rig.wizard("1.10")
+    rig.wizard("1.11.0.0")
     rig.drop(rig.base + "\\" + HOST)
     rig.call("/STATUS", want=NEEDED)
     rig.call(want=FAILED, child="/S")
@@ -352,7 +433,7 @@ def systems(rig):
 
     rig.reset(NT4)
     rig.call("/KMDF", want=READY, child="/S /KMDF=own", does=lambda: (
-        rig.kit("1.10", KmdfOwnSetup="installed"), rig.set(CONTROL, Route="own")), KMDF="rdc")
+        rig.kit("1.11.0.0", KmdfOwnSetup="installed"), rig.set(CONTROL, Route="own")), KMDF="rdc")
     rig.set(CONTROL, PendingRoute="own")
     rig.call("/KMDF", want=RESTART_NEEDED, KMDF="rdc")         # HOSTCTL's too, from the next start
     rig.set(CONTROL, PendingRoute=1, Route="own")
@@ -369,12 +450,12 @@ def systems(rig):
     rig.reset(NT4)
     rig.wizard("1.9")
     rig.call("/KMDF", want=BLOCKED)
-    rig.call(want=READY, child="/S", folder="nt3-4", does=lambda: rig.wizard("1.10"), Before="1.9", Installed="1.10")
+    rig.call(want=READY, child="/S", folder="nt3-4", does=lambda: rig.wizard("1.11.0.0"), Before="1.9", Installed="1.11.0.0")
 
     rig.reset(WIN2000)
     rig.call(want=NOTHING, Native="1.10")
     rig.call("/WDM=1.20", want=READY, child="/S /WDM=1.20", does=lambda: (
-        rig.kit("1.10", Wdm120Supplement=2, WdmApproximate=1),
+        rig.kit("1.11.0.0", Wdm120Supplement=2, WdmApproximate=1),
         rig.set(r"System\CurrentControlSet\Control\WdmKit", WdmApproximate=1)), WDM="1.20")
     rig.set(r"System\CurrentControlSet\Control\WdmKit", WdmApproximate=2)
     rig.call("/WDM=6.00", want=READY, WDM="6.00")
@@ -391,10 +472,21 @@ def states(rig):
     rig.reset(NT4)
     rig.kit("1.8")
     rig.call("/STATUS", want=NEEDED, Before="1.8", Installed="1.8")
-    rig.call(want=RESTART_NEEDED, child="/S", does=lambda: rig.kit("1.10"), code=10, Before="1.8", Installed="1.10")
-    rig.kit("1.11")
-    rig.call(want=READY, Installed="1.11")
-    rig.call("/WDM=6.00", want=BLOCKED)
+    rig.call(want=RESTART_NEEDED, child="/S", does=lambda: rig.kit("1.11.0.0"), code=10, Before="1.8", Installed="1.11.0.0")
+    # The versions are numbers: 1.10 is older than 1.11.0.0 and newer than 1.9.
+    for version in ("1.9", "1.10"):
+        for system in (WIN95, NT4):
+            rig.reset(system)
+            rig.kit(version)
+            rig.call("/STATUS", want=NEEDED, Before=version, Installed=version)
+            rig.call(want=RESTART_NEEDED, child="/S", does=lambda: rig.kit("1.11.0.0"), code=10, Before=version, Installed="1.11.0.0")
+    rig.reset(NT4)
+    for version in ("1.11.0.1", "1.12.0.0"):
+        rig.kit(version)
+        rig.call(want=READY, Installed=version)
+        rig.call("/WDM=6.00", want=BLOCKED)
+    rig.kit("1.11.0")           # no kit has three parts
+    rig.call(want=BLOCKED, Installed="unknown", WDM="unknown")
     rig.kit("1.4")
     rig.call(want=BLOCKED, Installed="1.4")
     # Microsoft's files of an earlier kit, wherever they left a trace: only where a Setup would have to run.
@@ -413,7 +505,7 @@ def states(rig):
             rig.call("/STATUS", "/WDM=1.05", want=want)
             if want == BLOCKED:
                 rig.call("/WDM=1.05", want=BLOCKED)
-            rig.kit("1.10")
+            rig.kit("1.11.0.0")
             rig.call("/WDM=1.00" if system == WIN95 else "/WDM=1.05", want=READY)
     rig.reset(NT4)
     # Records nobody can read.
@@ -425,25 +517,25 @@ def states(rig):
     # Runs that were cut: before the record, before the version, and in an upgrade.
     rig.reset(NT351)
     rig.wizard(None, new=True)
-    rig.call(want=READY, child="/S", does=lambda: rig.wizard("1.10"), Before="unknown")
+    rig.call(want=READY, child="/S", does=lambda: rig.wizard("1.11.0.0"), Before="unknown")
     for system in (NT351, NT4):                 # the wizard's, on NT 4.0 too
         rig.reset(system)
         rig.put(r"WINWDM\KIT.NEW", "x")
         rig.call("/STATUS", want=NEEDED, Before="unknown")
-        rig.call(want=READY, child="/S", folder="nt3-4", does=lambda: rig.wizard("1.10"))
+        rig.call(want=READY, child="/S", folder="nt3-4", does=lambda: rig.wizard("1.11.0.0"))
     rig.reset(WIN95)
-    rig.put(r"WINWDM\DESKTOP.VER", "1.10\r\npending\r\n\r\n")
-    rig.call(want=READY, child="/S", does=lambda: rig.kit("1.10"), Before="1.10")
+    rig.put(r"WINWDM\DESKTOP.VER", "1.11.0.0\r\npending\r\n\r\n")
+    rig.call(want=READY, child="/S", does=lambda: rig.kit("1.11.0.0"), Before="1.11.0.0")
     rig.kit("1.9")
-    rig.put(r"WINWDM\DESKTOP.O15", "1.10\r\nplaced\r\n1\r\n")
+    rig.put(r"WINWDM\DESKTOP.O15", "1.11.0.0\r\nplaced\r\n1\r\n")
     (rig.windows / r"WINWDM\DESKTOP.VER").unlink()
-    rig.call("/STATUS", want=NEEDED, Before="1.10")
+    rig.call("/STATUS", want=NEEDED, Before="1.11.0.0")
     rig.kit("1.9")
-    rig.put(r"WINWDM\DESKTOP.VER", "1.11\r\nplaced\r\n1\r\n")
+    rig.put(r"WINWDM\DESKTOP.VER", "1.12.0.0\r\nplaced\r\n1\r\n")
     rig.call(want=BLOCKED)                              # a newer Setup's cut upgrade
     # Uninstalled, and Windows still has to delete the files.
     rig.reset(WIN95)
-    rig.put("WININIT.INI", "[rename]\r\nNUL=C:\\WINDOWS\\WINWDM\\WINWDM.386\r\n")
+    rig.put("WININIT.INI", f"[rename]\r\nNUL={rig.windows}\\WINWDM\\WINWDM.386\r\n")
     rig.call(want=BUSY, Installed="none")
     manager = r"System\CurrentControlSet\Control\Session Manager"
     for system in (NT351, NT4):
@@ -454,6 +546,7 @@ def states(rig):
             rig.call("/STATUS", want=want, Installed="none")
         for member in (kit.replace("windows", "WINDOWS") + r"\A", r"C:\WINNT\System32\drivers\wdmhost.sys", rig.short(kit) + r"\A"):
             rig.reset(system)
+            (rig.windows / "WINWDM").mkdir()    # a file that waits for its deletion is in it
             rig.queue(manager, ["\\??\\" + member, ""], "2")
             rig.call("/STATUS", want=BUSY)
     # What Setup ended with.
@@ -474,7 +567,7 @@ def missing(rig):
              {"Wdm600Templates": 2, "WdmApproximate": 2})):
         for name in files + keys:
             rig.reset(system)
-            rig.kit("1.10", **values)
+            rig.kit("1.11.0.0", **values)
             rig.call("/STATUS", switches, want=READY)
             if name in keys:
                 rig.drop(rig.base + "\\" + name)
@@ -484,7 +577,7 @@ def missing(rig):
             rig.call("/STATUS", switches, want=NEEDED)
     # The driver host's file alone is no service.
     rig.reset(NT4)
-    rig.kit("1.10")
+    rig.kit("1.11.0.0")
     rig.drop(rig.base + "\\" + HOST)
     (rig.windows / "System32" / "drivers").mkdir(parents=True)
     rig.put(r"System32\drivers\WDMHOST.SYS", "host")
@@ -552,7 +645,7 @@ def calls(rig):
     second = rig.start("/REDIST")
     time.sleep(0.5)
     assert second.poll() is None and first.poll() is None
-    rig.kit("1.10")
+    rig.kit("1.11.0.0")
     (rig.windows / "CHILD.TXT").unlink()
     rig.put("GO.TXT", "0")
     assert first.wait(timeout=60) == READY and second.wait(timeout=60) == READY
@@ -585,8 +678,8 @@ def samples(rig):
     asked = "Restart Windows when this installation has ended.\n"
     done = "Installing the driver...\n"
     rig.reset(NT4)
-    for prepare, want in ((lambda: rig.kit("1.10"), done), (lambda: rig.set(RESTART), asked + done),
-                          (lambda: rig.reset(WIN2000), done), (lambda: (rig.reset(NT4), rig.kit("1.11"), rig.set(HOST, Start=0, WdmMaxLevel=0x105)), None)):
+    for prepare, want in ((lambda: rig.kit("1.11.0.0"), done), (lambda: rig.set(RESTART), asked + done),
+                          (lambda: rig.reset(WIN2000), done), (lambda: (rig.reset(NT4), rig.kit("1.4")), None)):
         prepare()
         result = subprocess.run(["cmd", "/c", str(batch)], cwd=rig.scratch, env=dict(
             rig.environment(), TEMP=str(temp), PATH=os.path.join(os.environ["SystemRoot"], "System32")),
@@ -595,7 +688,7 @@ def samples(rig):
             assert "Name=BLOCKED" in result.stdout and result.stdout.endswith("RDC WinWDM could not be installed.\n"), result.stdout
         else:
             assert result.stdout == want, result.stdout
-    for prepare, want in ((lambda: rig.kit("1.10"), READY), (lambda: (rig.kit("1.10"), rig.set(RESTART)), RESTART_NEEDED),
+    for prepare, want in ((lambda: rig.kit("1.11.0.0"), READY), (lambda: (rig.kit("1.11.0.0"), rig.set(RESTART)), RESTART_NEEDED),
                           (lambda: rig.reset(WIN2000), NOTHING), (lambda: rig.set(RESTART), BUSY)):
         rig.reset(NT4)
         prepare()
@@ -620,6 +713,12 @@ def run(directory, programs):
 
 
 ALTERATIONS = (
+    ("setup_redist_run.h", "(reads ? 4000UL : 1000UL)", "1"),
+    ("setup_redist_run.h", "return away < 5 ? -2 : n;", "return -1;"),
+    ("setup_redist_run.h", "return away < 5 ? -2 : n;", "return reads || away < 5 ? -2 : n;"),
+    ("setup_redist_run.h", "if (!shortName) return 0;", "if (!shortName || *a) return 0;"),
+    ("setup_redist.h", "if (same(path, folder)) return 1;", 'if (strstr(path, "\\\\WINWDM")) return folder != NULL;'),
+    ("setup_redist.h", "if (WkRdOurs(text + at, i - at, windows, folder, same)) return 1;", ""),
     ("setup_redist_run.h", 'WkRdDigits((unsigned long)wkRdKit, 1, digits)', 'WkRdDigits(1, 1, digits)'),
     ("setup_redist_run.h", "WaitForSingleObject(process.hProcess, INFINITE) == WAIT_OBJECT_0 && ", ""),
     ("setup_redist_run.h", 'if (before.system == WK_RD_NT4 && before.wizard) edition = "nt3-4";', ""),
@@ -664,7 +763,11 @@ def main():
         print("setup_redist_run_test: the starter answered every case")
         if args.no_alterations:
             return 0
-        for number, alteration in enumerate(ALTERATIONS):
+        alterations = ALTERATIONS
+        if "~" not in Rig.short(None, str(scratch / "a name with blanks")):
+            # A volume without short names cannot show that they are asked for.
+            alterations = [row for row in ALTERATIONS if "shortName" not in row[1]]
+        for number, alteration in enumerate(alterations):
             place = scratch / f"build{number}"
             place.mkdir()
             programs = build(place, args.watcom, args.nasm, alteration)
@@ -673,7 +776,7 @@ def main():
             except AssertionError:
                 continue
             raise SystemExit("setup_redist_run_test: an altered starter was not caught: " + alteration[1])
-    print(f"setup_redist_run_test: PASS, {len(ALTERATIONS)} altered copies caught")
+    print(f"setup_redist_run_test: PASS, {len(alterations)} altered copies caught")
     return 0
 
 

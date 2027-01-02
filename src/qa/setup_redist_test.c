@@ -7,7 +7,8 @@
 #include <stdio.h>
 #include "../gui/setup_redist.h"
 
-#define OWN 10010u              /* 1.10 */
+#define V(a, b) WK_RD_KIT_NUMBER(a, b, 0, 0)
+#define OWN V(1, 11)            /* 1.11.0.0 */
 static unsigned long checks;
 static int failures;
 #define CHECK(c) do { ++checks; if (!(c) && ++failures < 20) printf("FAIL %d: %s (%s)\n", __LINE__, #c, context); } while (0)
@@ -16,7 +17,9 @@ static char context[300];
 static void versions(void)
 {
     static const struct { const char *text; unsigned version; } rows[] = {
-        { "1.9", 10009 }, { "1.10", 10010 }, { "1.5", 10005 }, { "2.0", 20000 }, { "1.4", 10004 },
+        { "1.9", V(1, 9) }, { "1.10", V(1, 10) }, { "1.5", V(1, 5) }, { "2.0", 0 }, { "1.11", 0 }, { "0.9", V(0, 9) }, { "1.10.0.0", V(1, 10) }, { "1.4", V(1, 4) },
+        { "1.11.0.0", OWN }, { "1.11.0.1", OWN + 1 }, { "1.11.1.0", OWN + 256 }, { "1.255.255.255", 0x1ffffffu },
+        { "1.11.0", 0 }, { "1.11.0.", 0 }, { "1.11.0.0.0", 0 }, { "1.11.0.256", 0 }, { "1.11.0.0a", 0 }, { "1.11..0", 0 },
         { "", 0 }, { "1", 0 }, { "1.", 0 }, { ".5", 0 }, { "1.5a", 0 }, { "1.5.1", 0 }, { "v1.5", 0 }, { "1.99999", 0 }
     };
     static const struct { unsigned long version; unsigned build; int system; } windows[] = {
@@ -29,9 +32,17 @@ static void versions(void)
     unsigned i;
     strcpy(context, "versions");
     for (i = 0; i < sizeof(rows) / sizeof(*rows); ++i) CHECK(WkRdVersion(rows[i].text, 20) == rows[i].version);
-    CHECK(WkRdVersion("1.10\r\nplaced", 4) == 10010);
+    CHECK(WkRdVersion("1.10\r\nplaced", 4) == V(1, 10) && WkRdVersion("1.11.0.0\r\n", 8) == OWN);
     for (i = 0; i < sizeof(windows) / sizeof(*windows); ++i)
         CHECK(WkRdSystem(windows[i].version, windows[i].build) == windows[i].system);
+}
+
+/* Stands for WkRdPlace: one folder has a short name of its own. */
+static int same(const char *a, const char *b)
+{
+    static const char brief[] = "C:\\PROGRA~1\\DRIVER~1", full[] = "C:\\Program Files\\Driver Kit";
+    if (!strcmp(a, brief)) a = full;
+    return strlen(a) == strlen(b) && WkRdSame(a, b, strlen(a));
 }
 
 static void parses(void)
@@ -80,12 +91,12 @@ static void run(const WK_RD_REQUEST *q, WK_RD_STATE *s, const char *command)
 
 static void everything(void)
 {
-    static const unsigned asked[] = { 0x100, 0x105, 0x110, 0x120, 0x600 }, kits[] = { 0, 10004, 10005, 10009, OWN, 10011 };
+    static const unsigned asked[] = { 0x100, 0x105, 0x110, 0x120, 0x600 }, kits[] = { 0, V(1, 4), V(1, 5), V(1, 9), V(1, 10), OWN, OWN + 1 };
     static const unsigned levels[] = { 0, 0x100, 0x105, 0x110, 0x120, 0x600 };
     int system, a, kit, level, bits;
     for (system = 0; system < WK_RD_SYSTEMS; ++system)
     for (a = 0; a < 5; ++a)
-    for (kit = 0; kit < 6; ++kit)
+    for (kit = 0; kit < (int)(sizeof(kits) / sizeof(*kits)); ++kit)
     for (level = 0; level < 6; ++level)
     for (bits = 0; bits < 4096; ++bits) {
         WK_RD_REQUEST q;
@@ -130,13 +141,13 @@ static void everything(void)
             CHECK((code == WK_RD_RESTART) == s.restart);
         }
         if (code == WK_RD_BLOCKED)
-            CHECK(s.unknown || (s.installed && s.installed < 10005) || s.installed > OWN || s.legacy || s.disabled ||
+            CHECK(s.unknown || (s.installed && s.installed < V(1, 5)) || s.installed > OWN || s.legacy || s.disabled ||
                   (s.limit && had < q.wdm) || (s.limit && q.kmdf && s.kmdf == WK_RD_KMDF_MS111 && had < 0x600) ||
                   (q.kmdf && (s.kmdf == WK_RD_KMDF_MS19 || (s.wizard && system == WK_RD_NT4))));
         /* An uninstall that waits for the restart would take a new kit's files. */
         CHECK((code == WK_RD_BUSY) == (!s.installed && !s.unfinished && !s.unknown && s.restart));
         if (code >= 0) {                        /* every reason has its place in the report */
-            WK_RD_RESULT result = { "1.10", "", "nt3-4\\nt4", 1, 1, 0xffffffffUL };
+            WK_RD_RESULT result = { "1.11.0.0", "", "nt3-4\\nt4", 1, 1, 0xffffffffUL };
             struct { char text[WK_RD_REPORT_SIZE], behind[64]; } report;
             memset(&report, 0x7e, sizeof(report));
             result.why = why;
@@ -147,7 +158,7 @@ static void everything(void)
         CHECK(code == WK_RD_READY || *why || code < 0);
         if (code >= 0) continue;
         /* A run: never over a newer kit, one that is too old or not known. */
-        CHECK(s.installed <= OWN && (!s.installed || s.installed >= 10005) && !s.unknown);
+        CHECK(s.installed <= OWN && (!s.installed || s.installed >= V(1, 5)) && !s.unknown);
         /* Only what is missing is asked for, and a level only upwards. */
         CHECK(!has(command, "/KMDF") || (q.kmdf && s.kmdf == WK_RD_KMDF_NONE));
         CHECK(!has(command, "/SOUND95") || (q.sound && system == WK_RD_95 && !s.sound));
@@ -216,18 +227,19 @@ static void files(void)
 {
     int placed;
     strcpy(context, "files");
-    CHECK(receipt("1.10\r\nplaced\r\n", &placed) == 10010 && placed);
-    CHECK(receipt("1.9\r\nplaced\r\n1\r\nW=1.00\r\nP=pending\r\nP=placed\r\nW=1.10\r\n", &placed) == 10009 && placed);
-    CHECK(receipt("1.9\r\nplaced\r\n1\r\nP=pending\r\n", &placed) == 10009 && !placed);
+    CHECK(receipt("1.10\r\nplaced\r\n", &placed) == V(1, 10) && placed);
+    CHECK(receipt("1.9\r\nplaced\r\n1\r\nW=1.00\r\nP=pending\r\nP=placed\r\nW=1.10\r\n", &placed) == V(1, 9) && placed);
+    CHECK(receipt("1.9\r\nplaced\r\n1\r\nP=pending\r\n", &placed) == V(1, 9) && !placed);
     /* A line feed alone comes before each line that Setup adds (AppendDesktopReceipt). */
-    CHECK(receipt("1.10\r\npending\r\n\r\n\nW=1.00\r\n\nP=placed\r\n", &placed) == 10010 && placed);
-    CHECK(receipt("1.10\r\nplaced\r\n\r\n\nP=pending\r\n\nP=pla", &placed) == 10010 && !placed);
+    CHECK(receipt("1.10\r\npending\r\n\r\n\nW=1.00\r\n\nP=placed\r\n", &placed) == V(1, 10) && placed);
+    CHECK(receipt("1.10\r\nplaced\r\n\r\n\nP=pending\r\n\nP=pla", &placed) == V(1, 10) && !placed);
     CHECK(!receipt("1.10\nplaced\n", &placed) && !receipt("\n1.10\r\nplaced\r\n", &placed));
-    CHECK(receipt("1.9\r\npending\r\n", &placed) == 10009 && !placed);
-    CHECK(receipt("1.9\r\npending\r\nP=plac", &placed) == 10009 && !placed);    /* cut in its last line */
+    CHECK(receipt("1.9\r\npending\r\n", &placed) == V(1, 9) && !placed);
+    CHECK(receipt("1.9\r\npending\r\nP=plac", &placed) == V(1, 9) && !placed);    /* cut in its last line */
     CHECK(!receipt("1.9\r\n", &placed) && !receipt("", &placed) && !receipt("1.9", &placed));
     CHECK(!receipt("x\r\nplaced\r\n", &placed) && !receipt("1.9\r\nother\r\n", &placed));
-#define PENDING(t) WkRdPending(t, sizeof(t) - 1)
+#define PENDING(t) WkRdPending(t, sizeof(t) - 1, "C:\\WINDOWS", "C:\\WINDOWS\\WINWDM", same)
+#define PENDING2(t) WkRdPending(t, sizeof(t) - 1, "C:\\WINDOWS", "C:\\Program Files\\Driver Kit", same)
     CHECK(PENDING("[rename]\r\nC:\\WINDOWS\\WINWDM.RST=C:\\WINDOWS\\WINWDM.RSN\r\n"));
     CHECK(PENDING("[Rename]\r\nNUL=C:\\TEMP\\A.TMP\r\nNUL=c:\\windows\\winwdm\\KS.SYS\r\n"));
     CHECK(PENDING("[rename]\r\nC:\\WINDOWS\\WINWDM\\KS.SYS=C:\\WINDOWS\\WINWDM\\KS.N16"));
@@ -235,28 +247,43 @@ static void files(void)
     CHECK(!PENDING("[other]\r\nNUL=C:\\WINDOWS\\WINWDM\\KS.SYS\r\n"));
     CHECK(!PENDING("[rename]\r\nNUL=C:\\A\r\n[other]\r\nNUL=C:\\WINDOWS\\WINWDM\\KS.SYS\r\n"));
     CHECK(!PENDING("[rename]\r\n;NUL=C:\\WINDOWS\\WINWDM\\KS.SYS\r\nNUL=C:\\WINDOWS\\WINWDM2\\KS.SYS\r\n"));
+    /* A folder or a mark of the same name elsewhere is not the kit's. */
+    CHECK(!PENDING("[rename]\r\nNUL=C:\\WINDOWS\\WINWDM\\..\\OTHER\\OLD.SYS\r\nNUL=C:\\WINDOWS\\WINWDM\\..\r\nNUL=C:\\WINDOWS\\WINWDM\\.\\A\\..\\..\\X\r\nNUL=C:\\..\\..\r\n"));
+    CHECK(PENDING("[rename]\r\nNUL=C:\\WINDOWS\\OTHER\\..\\WINWDM\\OLD.SYS\r\n") && PENDING("[rename]\r\nNUL=C:\\WINDOWS\\.\\WINWDM\\A..\\B\r\n") &&
+          PENDING("[rename]\r\nNUL=C:\\WINDOWS\\OTHER\\\\..\\WINWDM\\\\OLD.SYS\r\n") &&
+          !PENDING("[rename]\r\nNUL=C:\\WINDOWS\\WINWDM\\\\..\\OLD.SYS\r\n") &&
+          PENDING("[rename]\r\nNUL=C:\\..\\WINDOWS\\TEMP\\..\\WINWDM.RSN\r\n"));
+    CHECK(!PENDING("[rename]\r\nNUL=C:\\ARCHIVE\\WINWDM\\OLD.SYS\r\nC:\\A.SYS=D:\\WINWDM\\A.SYS\r\nNUL=C:\\TEMP\\WINWDM.RSN\r\n"));
+    CHECK(!PENDING("[rename]\r\nNUL=C:\\WINDOWS\\WINWDM.RSN.OLD\r\nNUL=C:\\OLD\\WINDOWS\\WINWDM\\KS.SYS\r\nNUL\r\n=\r\n"));
+    /* Either side, the folder itself, and blanks around a name. */
+    CHECK(PENDING("[rename]\r\nC:\\WINDOWS\\WINWDM\\KS.SYS=C:\\TEMP\\KS.SYS") && PENDING("[rename]\nC:\\TEMP\\KS.SYS=C:\\WINDOWS\\WINWDM\\KS.SYS"));
+    CHECK(PENDING("[rename]\r\nNUL = C:\\WINDOWS\\WINWDM \r\n") && PENDING("[rename]\r\n C:\\WINDOWS\\WINWDM\\KMDF\\B\\WDFLDR.SYS = NUL\r\n"));
+    /* The short name of a folder of another name. */
+    CHECK(PENDING2("[rename]\r\nNUL=C:\\PROGRA~1\\DRIVER~1\\KS.SYS\r\n") && PENDING2("[rename]\r\nNUL=c:\\program files\\driver kit\\KS.SYS\r\n"));
+    CHECK(!PENDING2("[rename]\r\nNUL=C:\\PROGRA~1\\DRIVER~2\\KS.SYS\r\nNUL=C:\\WINDOWS\\WINWDM\\KS.SYS\r\n"));
+    CHECK(PENDING2("[rename]\r\nC:\\WINDOWS\\WINWDM.RST=C:\\WINDOWS\\WINWDM.RSN\r\n"));
 }
 
 static void reports(void)
 {
-    WK_RD_STATE before = { WK_RD_95, 10008, 0, 0, 0, 0x110, 0, 0, 0, 0, 0, 0 }, now = { WK_RD_95, OWN, 0, 0, 0, 0x600, 0, WK_RD_KMDF_RDC, 1, 1, 0, 0 };
-    WK_RD_RESULT answer = { "1.10", "", NULL, 1, 1, 10 };
+    WK_RD_STATE before = { WK_RD_95, V(1, 8), 0, 0, 0, 0x110, 0, 0, 0, 0, 0, 0 }, now = { WK_RD_95, OWN, 0, 0, 0, 0x600, 0, WK_RD_KMDF_RDC, 1, 1, 0, 0 };
+    WK_RD_RESULT answer = { "1.11.0.0", "", NULL, 1, 1, 10 };
     char text[WK_RD_REPORT_SIZE];
     int code, system;
     strcpy(context, "report");
     WkRdReport(text, WK_RD_RESTART, &before, &now, &answer);
-    CHECK(!strcmp(text, "Report=1\r\nSetup=1.10\r\nWindows=95\r\nResult=1\r\nName=RESTART\r\nReason=\r\nBefore=1.8\r\n"
-                        "Installed=1.10\r\nChanged=1\r\nNative=none\r\nWDM=6.00\r\nKMDF=rdc\r\nSound=1\r\nRestart=1\r\n"
+    CHECK(!strcmp(text, "Report=1\r\nSetup=1.11.0.0\r\nWindows=95\r\nResult=1\r\nName=RESTART\r\nReason=\r\nBefore=1.8\r\n"
+                        "Installed=1.11.0.0\r\nChanged=1\r\nNative=none\r\nWDM=6.00\r\nKMDF=rdc\r\nSound=1\r\nRestart=1\r\n"
                         "SetupExit=10\r\nEnd=1\r\n"));
     memset(&before, 0, sizeof(before));
     memset(&answer, 0, sizeof(answer));
     before.system = WK_RD_2003;
     now = before;
-    answer.own = "1.10";
+    answer.own = "1.11.0.0";
     answer.why = "SETUP.EXE in the folder";
     answer.folder = "nt-x64";
     WkRdReport(text, WK_RD_BAD_CALL, &before, &now, &answer);
-    CHECK(!strcmp(text, "Report=1\r\nSetup=1.10\r\nWindows=2003\r\nResult=7\r\nName=BAD_CALL\r\n"
+    CHECK(!strcmp(text, "Report=1\r\nSetup=1.11.0.0\r\nWindows=2003\r\nResult=7\r\nName=BAD_CALL\r\n"
                         "Reason=SETUP.EXE in the folder nt-x64.\r\nBefore=unknown\r\nInstalled=unknown\r\nChanged=0\r\n"
                         "Native=1.30\r\nWDM=unknown\r\nKMDF=unknown\r\nSound=unknown\r\nRestart=0\r\nSetupExit=\r\nEnd=1\r\n"));
     answer.read = 1;

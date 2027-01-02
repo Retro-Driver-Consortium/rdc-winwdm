@@ -104,6 +104,7 @@ BOOL WkRefreshWave(const char *hostctl)
 #define WK_RELEASED_WDMHOST_17 "11:403758524945FADA314371E187D56667B6BE11421A931637F9012B6357659B79"
 #define WK_RELEASED_WDMHOST_18 "11:1F20FAF724C9C95BD5A16FE43AA8071FA6DBB63F67F6B8D5B8C4B34F9246EC0D"
 #define WK_RELEASED_WDMHOST_19 "11:68F5F805A3784C9774C7420DBEDD1EFF15E15E70AE9F802B0F21B294CF1A08ED"
+#define WK_RELEASED_WDMHOST_110 "12:A249B089A8EC04206F9712A07DCFA547F9BABC4F7EA040CFCF7AC3ADDFF2F431"
 #define WK_RELEASED_STREAM "10:3CCE5A79D6C4F26075EBD9213884F806D67CD051FEB0F917D8AAFA85EE8A67C5"
 #define WK_NOTICE_CAP 80 /* gui/kit.h */
 #define WK_RELEASED_SIZE 6UL /* a small image with its two level bytes */
@@ -3270,6 +3271,9 @@ static void upgradeSystemDrivers(void)
     seedUpgrade();
     seedBytes(files[0].path,"host of 1.9",11);
     check(runUpgrade() && hasBytes(files[0].path,"source file",11),"replace the host of 1.9");
+    seedUpgrade();
+    seedBytes(files[0].path,"host of 1.10",12);
+    check(runUpgrade() && hasBytes(files[0].path,"source file",11),"replace the host of 1.10");
     /* A move that was cut lost the name: the staged copy, or for the host the
      * service that names it, says whose it is. */
     for (i=0;i<2;++i) {
@@ -3729,7 +3733,7 @@ static void firstPageNotice(void)
     reset();
     check(!WkInstalledNotice(line,detail),"no notice without a kit");
     seedUpgrade();
-    sprintf(text,"RDC WinWDM %.3s is installed.",previousStamp);
+    sprintf(text,"RDC WinWDM %.*s is installed.",(int)strcspn(previousStamp,"\r"),previousStamp);
     check(WkInstalledNotice(line,detail) && !strcmp(line,text),"name the installed version");
     sprintf(text,"Setup upgrades it to %s and keeps its settings.",version);
     check(!strcmp(detail,text),"name the new version");
@@ -4163,7 +4167,7 @@ int main(void)
         for (kit=0;kit<sizeof(previousStamps)/sizeof(*previousStamps);++kit) {
             previousStamp=previousStamps[kit];
             if (!strcmp(previousStamp,kitStamp)) continue;
-            printf("from kit %.3s\n",previousStamp);
+            printf("from kit %.*s\n",(int)strcspn(previousStamp,"\r"),previousStamp);
             runCase("upgrade preserves whole files on failure",upgradeFailures);
 #ifdef FIRST_HOST_FILE
             runCase("other programs' files in the HOST folder",hostFilesOfOthers);

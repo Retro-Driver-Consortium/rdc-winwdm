@@ -20,7 +20,7 @@ from route0150 import SETUP_LEVELS
 SRC = HERE.parent
 BUILD = SRC / "build"
 # The kits every Setup upgrades in place (design record 0177, section 3).
-RELEASES = ("1.5", "1.6", "1.7", "1.8", "1.9")
+RELEASES = ("1.5", "1.6", "1.7", "1.8", "1.9", "1.10")
 WIZARD = ("SETUP.EXE", "UNINST.EXE", "INFO.EXE", "HOSTCTL.EXE",
           "INFCONV.EXE", "INFCONVC.EXE", "RDCCNG.SYS",
           "W100.SYS", "W105.SYS", "W110.SYS", "W120.SYS")
@@ -194,7 +194,7 @@ def payload_name(name):
 # The files each public kit extracts under two names.  payload_name() folds
 # each pair into one entry, so both names are asked for before that.  The _1
 # names are the extractor's: the Setup lists two entries under one name there.
-PAIRED_NAMES = dict.fromkeys(("1.7", "1.8", "1.9"), {
+PAIRED_NAMES = dict.fromkeys(("1.7", "1.8", "1.9", "1.10"), {
     "95": (("WKWDFX.EXE", "RETIRE9X.EXE"), ("W100.386", "W100_1.386"), ("W105.386", "W105_1.386"),
            ("W110.386", "W110_1.386"), ("W120.386", "W120_1.386")),
     "98-me": (("WKWDFX.EXE", "RETIRE9X.EXE"), ("WKW120.VXD", "WKW120S.VXD")),
@@ -408,8 +408,8 @@ def selftest():
         assert system_copy_problems(*sources) == [f"{where}: unreadable released identity: {text.strip()}"]
     spaced = wizard.replace("#define WK_RELEASED_", "# define\tWK_RELEASED_")
     assert system_file_problems(spaced) == system_copy_problems(spaced, upgrade) == []
-    assert recognised(nsis.replace('"1.6${suffix}"', '"1.4${suffix}"'), wizard)[0] == ("1.5", "1.4", "1.7", "1.8", "1.9")
-    assert recognised(nsis, wizard.replace(',"1.6\\r\\n" KIT_TITLE', ''))[1] == ("1.5", "1.7", "1.8", "1.9")
+    assert recognised(nsis.replace('"1.6${suffix}"', '"1.4${suffix}"'), wizard)[0] == ("1.5", "1.4", "1.7", "1.8", "1.9", "1.10")
+    assert recognised(nsis, wizard.replace(',"1.6\\r\\n" KIT_TITLE', ''))[1] == ("1.5", "1.7", "1.8", "1.9", "1.10")
     print("PASS: upgrade payload changes, additions, missing files and deletions")
 
 

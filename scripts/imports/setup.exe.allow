@@ -24,13 +24,14 @@ kernel32.dll!GetModuleFileNameA  resolves the running image path
 kernel32.dll!GetModuleHandleA  supplies the current module to the runtime GUI startup
 kernel32.dll!GetPrivateProfileStringA  reads the level in SYSTEM.INI on Windows 95
 kernel32.dll!GetProcAddress  probes for IsWow64Process on systems that export it
+kernel32.dll!GetTickCount  ends the wait for a WININIT.INI that is in use or not there
 kernel32.dll!GetVersion  reads the original packed Win32 version and platform bits
 kernel32.dll!GetWindowsDirectoryA  finds the kit's folder
 kernel32.dll!ReadFile  reads the kit's marks
 kernel32.dll!SetEnvironmentVariableA  tells the Setup it starts that /REDIST runs it
 kernel32.dll!SetErrorMode  keeps the system's boxes about disks away under /REDIST
 kernel32.dll!SetLastError  clears the error before a mutex is asked for
-kernel32.dll!Sleep  waits between two tries for the kit's mutex
+kernel32.dll!Sleep  waits between two tries for the kit's mutex or for WININIT.INI
 kernel32.dll!WaitForSingleObject  waits for the child process handle to be signaled
 kernel32.dll!WriteFile  writes the report
 user32.dll!MessageBoxA  reports launcher errors through the ANSI USER dialog

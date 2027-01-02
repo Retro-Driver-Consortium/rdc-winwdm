@@ -47,7 +47,7 @@ BASE_DRIVER = "WINWDM.SYS"
 RECEIPT = "DESKTOP.VER"
 # The public kits this Setup upgrades (record 0177, section 3), and its own version.
 NEW_VERSION = re.search(r'(?m)^!define KIT_VERSION "([0-9.]+)"', (INSTALLER / "kit_version.nsh").read_text(encoding="ascii"))[1]
-RELEASES = tuple(version for version in ("1.5", "1.6", "1.7", "1.8", "1.9") if version != NEW_VERSION)
+RELEASES = tuple(version for version in ("1.5", "1.6", "1.7", "1.8", "1.9", "1.10") if version != NEW_VERSION)
 RECEIPT_ROWS = b"\r\nplaced\r\n1\r\nW=1.00\r\nP=pending\r\nP=placed\r\nW=1.10\r\n"
 NEW_RECEIPT = NEW_VERSION.encode("ascii") + b"\r\nplaced\r\n1\r\nW=1.10\r\n"
 VXD_NAMES = ("WINWDM.386", "WINWDMB.386")
@@ -71,8 +71,8 @@ SUITE = "upgrade.exe"
 
 STAGED, STAGE_FLUSHED, STAGE_COMPARED, NT_MOVE, RENAME_GAP, PUBLISHED, HELD_REMOVED = range(1, 8)
 NT_RETRY_MOVED, NT_RETRY_FLUSHED = 8, 9
-VXD_REMOVED = 10
-VXD_POINTS = (VXD_REMOVED, STAGED, STAGE_FLUSHED, STAGE_COMPARED, *range(13, 17))
+VXD_WHOLE = 10
+VXD_POINTS = (STAGED, STAGE_FLUSHED, STAGE_COMPARED, VXD_WHOLE, *range(13, 17))
 VXD_COMMIT = 14
 PREFLIGHT, COMPONENTS = 17, 18
 QUEUED = 19
@@ -121,6 +121,10 @@ SilentInstall silent
 !insertmacro KmdfSha256Function "un."
 !define REDIST_LOCK "@LOCK@"
 !include "setup_redist.nsh"
+!define WININIT_WAIT 300
+!include "setup_wininit.nsh"
+!insertmacro WininitCopyFunction ""
+!insertmacro WininitCopyFunction "un."
 !include "setup_upgrade.nsh"
 !define CONVERTER_HERE "$EXEDIR\Media"
 !include "setup_converter.nsh"
@@ -261,7 +265,10 @@ def removal_source(desktop, upgrade):
         assert f'StrCmp $0 "$INSTDIR\\{leaf}"' in uninstall, leaf
         assert f'Delete /REBOOTOK "$INSTDIR\\{leaf}"' in uninstall, leaf
     for leaf in (*PROGRAMS, UNINSTALLER, RECEIPT, *VXD_NAMES):
-        assert f'"$INSTDIR\\{Path(leaf).stem}"' in macro(upgrade, "RemoveUpgradeStages"), leaf
+        stages = macro(upgrade, "RemoveUpgradeStages")
+        # Windows loads the two VxDs: what gives them up deletes them itself (DropVxd).
+        assert (f'"$INSTDIR\\{Path(leaf).stem}"' in stages) != (leaf in VXD_NAMES), leaf
+        assert leaf not in VXD_NAMES or f'"$INSTDIR\\{Path(leaf).stem}.N16"' in stages, leaf
     assert '!insertmacro RemoveUpgradeStages "/REBOOTOK"' in uninstall
     assert r'!insertmacro RemoveUpgradePair "/REBOOTOK" "$INSTDIR\HOST\HOSTCTL"' in uninstall
     for leaf in DRIVERS["WINNT4"][:4]:
@@ -277,7 +284,7 @@ def prepare_sources(desktop):
     macros = "".join(macro(desktop, name) for name in (
         "KitQueryDWORD", "KitQueryStr", "KitReadValue", "ReadInstalledLevel",
         "FlushSetupPath", "FlushSetupHandle", "FlushSetupVolume", "FlushHiveVolume", "FlushSetupKey",
-        "CheckSetupValue9x",
+        "CheckSetupValue9x", "FlushSetupDrive9x",
         "MatchWdm95Ceiling"))
     # A volume opens for an administrator only: the flush is taken as made, and
     # failed by the fault of that name.
@@ -288,7 +295,13 @@ def prepare_sources(desktop):
         "SystemHostOwned", "CheckSystemNames", "ReadMaintenance", "ReadInstallRecordState", "ReadDesktopReceipt", "SameFiles", "SameFilesByByte",
         "AppendSetupLog", "un.AppendSetupLog", "MaintenanceFailed", "RefreshDesktopTools", "RefreshKitDrivers",
         "CheckWdm95Choice", "ReadWdm95Ceiling", "CheckRegistry9x", "Recover98Supplement",
-        "Supplement98Current", "Supplement98First", "Supplement98Step"))
+        "Supplement98Current", "Supplement98First", "Supplement98Step", "Supplement98Ours", "Report98Left", "PlaceVxd"))
+    functions += macro(desktop, "Discard98SupplementFunction") + '!insertmacro Discard98SupplementFunction ""\n'
+    # The flush of the drive is read in setup_supplement98_test.py; here it is taken as made.
+    flush = block(desktop, "Function ${prefix}FlushDrive9x", "FunctionEnd")
+    drive = replace_one(macro(desktop, "Drive9xFunctions"), flush,
+                        "Function ${prefix}FlushDrive9x\n  Pop $R5\n  Push 1\nFunctionEnd\n")
+    functions += drive + '!insertmacro Drive9xFunctions ""\n'
     winmm95 = (INSTALLER / "winmm95.nsh").read_text(encoding="ascii")
     for name in ("WINMM95_NEW", "WINMM95_PART"):
         line, = re.findall(r"(?m)^!define " + name + r" .+$", winmm95)
@@ -358,7 +371,8 @@ def compile_program(makensis, scratch, exe, upgrade, upgrade95, extracted):
     code = re.sub(r"(?m);[^\n]*", "", program)
     variables = set(re.findall(r"\$([A-Za-z]\w+)\b(?!\$\{)", code))
     redist = (INSTALLER / "setup_redist.nsh").read_text(encoding="ascii")
-    declared = set(re.findall(r"(?m)^\s*Var (\w+)$", upgrade + upgrade95 + redist))
+    wininit = (INSTALLER / "setup_wininit.nsh").read_text(encoding="ascii")
+    declared = set(re.findall(r"(?m)^\s*Var (\w+)$", upgrade + upgrade95 + redist + wininit))
     variables -= declared | {"EXEDIR", "INSTDIR", "TEMP", "PLUGINSDIR", *("R" + str(i) for i in range(10))}
     program = program.replace("@VARS@", "\n".join("Var " + name for name in sorted(variables)))
     upgrade = replace_one(upgrade, re.search(r'!define RELEASED_WDMHOST_17 "([^"]+)"', upgrade)[1],
@@ -419,8 +433,15 @@ def old_vxds(scratch, upgrade95):
         if f"  !insertmacro Upgrade95Level {release} {values}\n" not in upgrade95:
             raise ValueError(f"the public {version} VxDs disagree with Setup's level bytes")
         for level, data in zip(LEVELS, images):
+            # IsVxd of desktop.nsi looks for the module name no further than this.
+            header = int.from_bytes(data[60:64], "little")
+            names = int.from_bytes(data[header + 0x58:header + 0x5c], "little")
+            if header > 3000 or names > 1000 or data[header + names:header + names + 7] != b"\6WDMKIT":
+                raise ValueError(f"Setup would not know public {version} W{level}.386 as a VxD of the kit")
             other = bytearray(images[0])
-            for place in places:
+            # The first two are the low bytes of addresses; in 1.10 the last
+            # level's carries into the byte after.
+            for place in (*places, places[0] + 1, places[1] + 1):
                 other[place] = data[place]
             if len(data) != size or other != data:
                 raise ValueError(f"public {version} W{level}.386 differs in more than the level bytes")
@@ -611,7 +632,8 @@ class Rig:
         if self.active is not None:
             self.old_vxd = self.old_vxds[level]
             self.put(self.active, self.old_vxd)
-            self.put(self.inactive, self.old_vxds["105" if level != "105" else "100"])
+            self.old_inactive = self.old_vxds["105" if level != "105" else "100"]
+            self.put(self.inactive, self.old_inactive)
             self.set(VXD, "StaticVxD", str(self.kit / self.active))
             # A conflicting recorded level makes it possible to detect a missed hash.
             self.recorded_level("100" if level == "120" else "120")
@@ -893,7 +915,9 @@ def vxd_cuts(rig):
                 assert rig.registered_image() == (rig.inactive, NEW_VXDS[rig.level]), (active, stop)
             assert rig.bytes(active) == rig.old_vxd, ("old image", active, stop)
             inactive = rig.bytes(rig.inactive)
-            assert inactive == (None if stop == VXD_REMOVED else NEW_VXDS[rig.level]), (active, stop)
+            # Under a name that Windows loads there is never a part of a file.
+            assert inactive == (rig.old_inactive if VXD_POINTS.index(stop) <= VXD_POINTS.index(VXD_WHOLE)
+                                else NEW_VXDS[rig.level]), (active, stop)
             assert rig.bytes(UNINSTALLER) == rig.uninstaller
             assert rig.display_version() == rig.old_version
             rig.complete_and_repeat()
@@ -1163,9 +1187,31 @@ def driver_cuts(rig):
         rig.set(ARP, "HostService", "1")
         rig.set(r"System\Host", "ImagePath", image, rig.reg.REG_EXPAND_SZ)
         host.write_bytes(b"altered")
-        if not ours:
-            rig.expected_system["WDMHOST.SYS"] = b"altered"
-        rig.complete_and_repeat(NEW_RECEIPT)
+        # What was there under the name stays beside it (issue 0035).
+        rig.expected_system["WDMHOST.B01" if ours else "WDMHOST.SYS"] = b"altered"
+        rig.invoke()
+        assert ("It is kept as" in rig.log()) == ours
+        rig.completed(NEW_RECEIPT)
+        if ours:
+            # The same bytes again are kept already; others get the next name.
+            for data, name in ((b"altered", "WDMHOST.B01"), (b"another", "WDMHOST.B02"), (b"another", "WDMHOST.B02")):
+                host.write_bytes(data)
+                rig.expected_system[name] = data
+                rig.invoke(mode="")
+                rig.completed(NEW_RECEIPT)
+            rig.remove()
+            assert host.with_name("WDMHOST.B01").read_bytes() == b"altered"
+            # No name is left: nothing is changed.
+            rig.reset("WINNT4")
+            rig.set(ARP, "HostService", "1")
+            rig.set(r"System\Host", "ImagePath", image, rig.reg.REG_EXPAND_SZ)
+            host.write_bytes(b"altered")
+            for number in range(1, 100):
+                host.with_name("WDMHOST.B%02u" % number).write_bytes(b"%u" % number)
+            rig.invoke(code=2)
+            assert host.read_bytes() == b"altered" and rig.display_version() == rig.old_version
+            for number in range(1, 100):
+                host.with_name("WDMHOST.B%02u" % number).unlink()
     # A cut move lost the file: Setup's mark, or the staged copy, says whose it was.
     for image, ours, mark in ((r"\SystemRoot\System32\drivers\WDMHOST.SYS", True, True),
                               (r"\SystemRoot\System32\drivers\WDMHOST.SYS", True, False),
@@ -1242,6 +1288,7 @@ def driver_cuts(rig):
     rig.set(ARP, "HostService", "1")
     rig.set(r"System\Host", "ImagePath", image, rig.reg.REG_EXPAND_SZ)
     host.write_bytes(b"altered")
+    rig.expected_system["WDMHOST.B01"] = b"altered"
     rig.complete_and_repeat(NEW_RECEIPT)
     # A driver that cannot be read is no other's: the kit's copy stays too.
     for leaf in SYSTEM_DRIVERS:
@@ -1355,18 +1402,42 @@ def system_names(rig):
 
 def refused_and_damaged(rig):
     for missing_uninstaller in (False, True):
-        for missing_value in (False, True):
+        # Another program's file, and a value that is not text.
+        for foreign in (str(rig.scratch / "FOREIGN.386"), 1):
             rig.reset("WIN95")
             if missing_uninstaller:
                 (rig.kit / UNINSTALLER).unlink()
-            if missing_value:
-                with rig.key(rig.base + "\\" + VXD) as key:
-                    rig.reg.DeleteValue(key, "StaticVxD")
-            else:
-                rig.set(VXD, "StaticVxD", str(rig.scratch / "FOREIGN.386"))
+            with rig.key(rig.base + "\\" + VXD) as key:
+                rig.reg.DeleteValue(key, "StaticVxD")
+            rig.set(VXD, "StaticVxD", foreign, rig.reg.REG_DWORD if foreign == 1 else None)
             before = rig.snapshot(times=True), rig.registry()
             rig.invoke(code=2)
             assert (rig.snapshot(times=True), rig.registry()) == before
+    # A cut in Uninstall leaves the record without the value: it is written
+    # again, for the first name where its file is this kit's, else for a file
+    # put in place under the other, whichever of the two was registered.
+    for active in VXD_NAMES:
+        for first in ("old", "new", "gone"):
+            # Nothing is staged, so nothing of that flushed, where the file is this kit's already.
+            for fault in ("", "vxd-write") if first == "new" else ("", "flush", "vxd-write"):
+                rig.reset("WIN95", active)
+                with rig.key(rig.base + "\\" + VXD) as key:
+                    rig.reg.DeleteValue(key, "StaticVxD")
+                    if active == VXD_NAMES[1]:  # the key is there, with another value
+                        rig.reg.SetValueEx(key, "Other", 0, rig.reg.REG_SZ, "1")
+                level = {data: name for name, data in rig.old_vxds.items()}[rig.bytes(VXD_NAMES[0])]
+                if first == "new":
+                    rig.put(VXD_NAMES[0], NEW_VXDS[level])
+                elif first == "gone":
+                    (rig.kit / VXD_NAMES[0]).unlink()
+                    rig.recorded_level(level)
+                if fault:
+                    rig.invoke(leaf=VXD_NAMES[first != "new"], fault=fault, code=2)
+                    assert rig.display_version() == rig.old_version
+                rig.invoke()
+                name, data = rig.registered_image()
+                assert (name, data) == (VXD_NAMES[first != "new"], NEW_VXDS[level]), (active, first, fault, name)
+                assert rig.display_version() == NEW_VERSION
     for active in VXD_NAMES:
         rig.reset("WIN95", active)
         with locked(rig.kit / rig.inactive):
@@ -1480,7 +1551,7 @@ def mutations(upgrade, upgrade95, extracted):
                                 write_version + "    Call PublishDesktopReceipt\n")
     yield MUTANTS[0], (upgrade, upgrade95, (macros, functions, early_version, base, vxd_line))
 
-    stage = "  Call UpgradeStageFile\n"
+    stage = '  StrCpy $UpgradeStage "$5.N16"\n  Call UpgradeStageFile\n'
     write_vxd = '  WriteRegStr ${UPGRADE95_HROOT} "${UPGRADE95_KEY}" "StaticVxD" "$UpgradeLive"\n'
     fast_switch = replace_one(upgrade95, stage, write_vxd + stage)
     yield MUTANTS[1], (upgrade, fast_switch, extracted)

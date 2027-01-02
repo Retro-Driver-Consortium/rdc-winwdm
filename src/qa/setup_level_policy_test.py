@@ -987,25 +987,22 @@ SectionEnd
         back = recover.index(r'Rename "$SYSDIR\WKW120.OLD" "$SYSDIR\WKW120"')
         self.assertLess(live, back)
         self.assertLess(kept, back)
-        # The only file recovery deletes is the second VxD name, after the
-        # folder's name is flushed (record 0179, section 3.4).
-        deletes = [line.strip() for line in recover.splitlines() if line.strip().startswith("Delete")]
-        self.assertEqual(deletes, ['Delete "${W120SIDE}"'])
-        side = recover.index('Delete "${W120SIDE}"')
-        flushes = [m.start() for m in re.finditer(r'!insertmacro FlushSetupKey "System"', recover)]
-        self.assertEqual(len(flushes), 2)
-        self.assertTrue(all(at < side for at in flushes))
+        # Recovery deletes no file of its own: a registry copy Windows goes
+        # back to can name the second VxD (record 0179, section 3.4).
+        self.assertEqual([line for line in recover.splitlines() if line.strip().startswith("Delete")], [])
+        self.assertEqual(recover.count('!insertmacro FlushSetupKey "System"'), 1)
         # A swap cut off after its second rename: WKW120.OLD is removed only
         # beside a whole live set; otherwise refused, naming the remedy.
         after = recover.split("  recover_live:")[1]
-        removal = after.index(r'RMDir /r "$SYSDIR\WKW120.OLD"')
+        removal = after.index("Call Discard98Supplement")
         check = ('  StrCpy $Wdm120ExtraOk 1\n  Call Supplement98Current\n  StrCpy $Wdm120ExtraOk ""\n'
                  '  IfErrors recover_refused\n')
         self.assertLess(after.index(check), removal)
         # The staging folder of a cut-off refresh goes last.
         self.assertEqual(re.findall(r"^ +(RMDir .*)$", recover, re.M),
-                         [r'RMDir /r "$SYSDIR\WKW120.OLD"', r'RMDir /r "$SYSDIR\WKW120.NEW"'])
-        self.assertGreater(recover.index(r'RMDir /r "$SYSDIR\WKW120.NEW"'), side)
+                         [r'RMDir /r "$SYSDIR\WKW120.NEW"'])
+        self.assertGreater(recover.index(r'RMDir /r "$SYSDIR\WKW120.NEW"'),
+                           recover.index("!insertmacro FlushSetupKey"))
         # One rule under either name: nothing but this kit's files in place
         # leads to the removal.
         self.assertEqual(after[:removal].count("Call Supplement98Current"), 1)
@@ -1096,8 +1093,8 @@ SectionEnd
             body = self.desktop.split(f"!macro {name}")[1].split("!macroend")[0]
             self.assertIn('DeleteRegValue HKLM "${ARP}" "Wdm600Files"', body)
         removal = self.desktop.split("!macro DefineRemove98Supplement")[1].split("!macroend")[0]
-        for side in ("NEW", "OLD"):
-            self.assertIn(rf'RMDir /r "$SYSDIR\WKW120.{side}"', removal)
+        self.assertIn(r'RMDir /r "$SYSDIR\WKW120.NEW"', removal)
+        self.assertIn("Call ${prefix}Discard98Supplement", removal)
 
 
 def unsettled_steps(desktop, kmdf, upgrade):

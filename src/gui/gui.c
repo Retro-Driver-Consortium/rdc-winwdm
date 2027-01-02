@@ -584,6 +584,9 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
         if (GetDlgCtrlID((HWND)lp)==WK_DRV_DETAILS) break;
 #endif
 #endif
+        /* Black, as layout() writes: a scheme with white text would leave
+         * these white on the page's grey. */
+        SetTextColor((HDC)wp,RGB(0,0,0));
         SetBkMode((HDC)wp,TRANSPARENT);
         return (LRESULT)GetStockObject(LTGRAY_BRUSH);
 #endif
@@ -732,6 +735,11 @@ static int run(HINSTANCE instance, HINSTANCE previous, int show)
         c.style=0; c.lpfnWndProc=WkWindowProc; c.cbClsExtra=0; c.cbWndExtra=0;
         c.hInstance=app; c.hIcon=icon; c.hCursor=LoadCursor(NULL,IDC_ARROW);
         c.hbrBackground=(HBRUSH)GetStockObject(LTGRAY_BRUSH);
+#if defined(WK_INFO) && defined(_WIN32)
+        /* The other Info window does not paint a page of its own: it takes
+         * the system's dialog colour, as its texts do (native.c). */
+        if (infoSystem != WK_INFO_OLD) c.hbrBackground=(HBRUSH)(COLOR_BTNFACE+1);
+#endif
         c.lpszMenuName=NULL; c.lpszClassName=CLASS_NAME;
         if (!RegisterClass(&c)) return 1;
     }

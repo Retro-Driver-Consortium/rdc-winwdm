@@ -36,9 +36,13 @@ Function ${PREFIX}Winmm95Pending
   ; be opened or read to its end.
   StrCpy $4 0
   StrCpy $3 0
-  IfFileExists "$WINDIR\WININIT.INI" 0 done
+  Push "$WINDIR\WININIT.INI"
+  Call ${PREFIX}WininitCopy
+  Pop $1
+  StrCmp $1 "none" done
+  StrCmp $1 "" unreadable
   ClearErrors
-  FileOpen $1 "$WINDIR\WININIT.INI" r
+  FileOpen $1 $1 r
   IfErrors unreadable
   loop:
     ClearErrors

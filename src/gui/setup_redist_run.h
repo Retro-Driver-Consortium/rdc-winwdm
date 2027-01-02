@@ -106,6 +106,40 @@ static long WkRdFile(const char *folder, const char *name, char *buffer, DWORD s
     return ok ? (long)n : -2;
 }
 
+/* WININIT.INI, which other programs and Windows write meanwhile (design
+ * record 0221): a reading counts when two in a row agree, and a file that is
+ * in use or not there is asked for again for about a second, one that has
+ * been read and does not stand still for four. After "in use" or a reading it must be away for five
+ * looks in a row. As WkRdFile. */
+static long WkRdSteady(const char *folder, const char *name, char *buffer, DWORD size)
+{
+    static char last[32768];
+    DWORD start = GetTickCount();
+    long n, before = -3;
+    int reads = 0, empty = 0, away = 5;
+    for (;;) {
+        n = WkRdFile(folder, name, buffer, size);
+        if (n >= 0) {
+            ++reads;
+            away = 0;
+            /* An empty file can be one that is just being written anew: all five. */
+            if (n) empty = 0;
+            else if (++empty == 5) return 0;
+            if (n && n == before && !memcmp(buffer, last, (size_t)n)) return n;
+            if (reads >= 5 && GetTickCount() - start >= 4000) return -2;
+            before = n;
+            if (n > (long)sizeof(last)) return -2;
+            memcpy(last, buffer, (size_t)n);
+        } else {
+            away = n == -1 ? away + 1 : 0;
+            empty = 0;
+            before = -3;
+            if (GetTickCount() - start >= (reads ? 4000UL : 1000UL)) return away < 5 ? -2 : n;
+        }
+        Sleep(50);
+    }
+}
+
 static int WkRdThere(const char *folder, const char *name)
 {
     char path[MAX_PATH * 2 + 48];
@@ -257,6 +291,20 @@ static int WkRdStubs(const char *windows, const char *stem, const char *letters)
     return there;
 }
 
+/* Whether A and B name one folder, each with its long or its short name. */
+static int WkRdPlace(const char *a, const char *b)
+{
+    typedef DWORD (WINAPI *Short)(LPCSTR, LPSTR, DWORD);
+    Short shortName = (Short)GetProcAddress(GetModuleHandleA("kernel32"), "GetShortPathNameA");   /* not on NT 3.1 */
+    char one[MAX_PATH], two[MAX_PATH];
+    DWORD n, m;
+    if (!lstrcmpiA(a, b)) return 1;
+    if (!shortName) return 0;
+    n = shortName(a, one, sizeof(one));
+    m = shortName(b, two, sizeof(two));
+    return n && m && n < sizeof(one) && m < sizeof(two) && !lstrcmpiA(one, two);
+}
+
 /* What is installed. WINDOWS is the Windows folder, without a backslash at its end. */
 static void WkRdRead(const char *windows, WK_RD_STATE *state)
 {
@@ -280,8 +328,11 @@ static void WkRdRead(const char *windows, WK_RD_STATE *state)
             RegCloseKey(key);
         }
     } else {
-        n = WkRdFile(windows, "\\WININIT.INI", text, sizeof(text));
-        state->restart = n == -2 || (n > 0 && WkRdPending(text, (size_t)n));
+        n = WkRdSteady(windows, "\\WININIT.INI", text, sizeof(text));
+        strcpy(folder, windows);
+        strcat(folder, "\\WINWDM");
+        if (WkRdString(WK_RD_KIT, "InstallLocation", value, MAX_PATH) > 0) strcpy(folder, value);
+        state->restart = n == -2 || (n > 0 && WkRdPending(text, (size_t)n, windows, folder, WkRdPlace));
     }
 
     strcpy(folder, windows);

@@ -930,6 +930,20 @@ static int create(HWND w, HINSTANCE instance, HFONT titleFont)
     return 1;
 }
 
+/* The window's own background behind the texts, in the system's colours: a
+ * program of subsystem 3.10 gets white for them. GetSysColorBrush is not on
+ * NT 3.1, whose loader takes this image too. */
+static HBRUSH face;
+
+static LRESULT faceText(HDC dc)
+{
+    if (!face) face = CreateSolidBrush(GetSysColor(COLOR_BTNFACE));
+    if (!face) return 0;
+    SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+    SetBkMode(dc, TRANSPARENT);
+    return (LRESULT)face;
+}
+
 LRESULT WkNativeInfo(HWND w, UINT msg, WPARAM wp, LPARAM lp, HINSTANCE instance,
                      HFONT titleFont, WkInfoSystem system)
 {
@@ -947,6 +961,19 @@ LRESULT WkNativeInfo(HWND w, UINT msg, WPARAM wp, LPARAM lp, HINSTANCE instance,
         EndPaint(w, &paint);
         return 0;
     }
+    case WM_CTLCOLORSTATIC:
+        /* The read-only report asks with this message too and keeps its own. */
+        if ((HWND)lp != edit && faceText((HDC)wp)) return (LRESULT)face;
+        break;
+    case WM_SYSCOLORCHANGE:
+        if (face) DeleteObject(face);
+        face = NULL;
+        InvalidateRect(w, NULL, TRUE);
+        InvalidateRect(header, NULL, TRUE);
+        InvalidateRect(components, NULL, TRUE);
+        if (serviceLabelWindow) InvalidateRect(serviceLabelWindow, NULL, TRUE);
+        if (adoptNote) InvalidateRect(adoptNote, NULL, TRUE);
+        break;
     case WM_SETCURSOR:
         if (collecting && LOWORD(lp) == HTCLIENT) {
             api.cursor(hourglass);
@@ -1004,6 +1031,8 @@ LRESULT WkNativeInfo(HWND w, UINT msg, WPARAM wp, LPARAM lp, HINSTANCE instance,
         WkInfoRelease(report, release);
         if (reportBytes) release(reportBytes);
         if (display) release(display);
+        if (face) DeleteObject(face);
+        face = NULL;
         PostQuitMessage(0);
         return 0;
     }

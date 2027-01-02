@@ -4840,7 +4840,8 @@ static const char *include_line(Inf *in, Section *s, Line *l, int needs)
                     slice(&in->run->mem, name, strlen(name)), in->run);
             }
         } else if ((opt_in && equal(name, "PciASPMOptIn")) ||
-                   (equal(name, "PciASPMOptOut") && includes(in, s, "machine.inf"))) {
+                   (equal(name, "PciASPMOptOut") && !section(in, name) &&
+                    includes(in, s, "machine.inf"))) {
             if (os < VISTA) {
                 changed = 1;
                 continue;

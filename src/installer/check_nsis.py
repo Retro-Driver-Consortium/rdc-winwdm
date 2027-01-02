@@ -166,7 +166,8 @@ def prepare(scratch, build):
                    "setup_level_data.nsh", "kit_version.nsh",
                    "setup_cmdline.nsh", "setup_sha256.nsh", "setup_wks600.nsh",
                    "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_upgrade.nsh", "setup_upgrade95.nsh",
-                   "setup_audio.nsh", "setup_converter.nsh", "setup_redist.nsh"):
+                   "setup_audio.nsh", "setup_converter.nsh", "setup_redist.nsh",
+                   "setup_wininit.nsh"):
         shutil.copyfile(os.path.join(HERE, header), os.path.join(installer, header))
     link(build, os.path.join(scratch, "build"))
     link(os.path.join(SRC, "resources"), os.path.join(scratch, "resources"))
@@ -651,14 +652,34 @@ def wdm9x_source(text, levels):
     section = r'Section /o "Report WDM 1\.20 \(approximate\)" SecWdm120'
     supplement = re.sub(r"(?m)^!ifdef L98ME\n([ \t]+File [^\n]+)\n!endif$", r"\1", text)
     require(supplement, section, r'''
-        File "../build/WKW120.VXD"
+        File /oname=WKW120.N16 "../build/WKW120.VXD"
         File "../build/W120/WKW120.SYS"
         File "../build/W120/WKW1209.SYS"
         File "../build/RDCCNG.SYS"
         File "../build/detect/WKD*.SYS"
         IfErrors w120_failed
+        StrCpy $R7 "$SYSDIR\WKW120"
+        Call Supplement98First
+        w120_flush_next:
+        IfErrors w120_failed
+        StrCmp $6 "" w120_flushed
+        Call Supplement98Ours
+        StrCmp $R8 1 0 w120_flush_step
+        !insertmacro FlushSetupPath "$SYSDIR\WKW120\$6" w120_flush_failed
+        w120_flush_step:
+        Call Supplement98Step
+        Goto w120_flush_next
+        w120_flush_failed:
+        System::Call 'kernel32::FindClose(p $W120Find)'
+        System::Free $W120Data
+        Goto w120_failed
+        w120_flushed:
+        Push "$SYSDIR\WKW120\WKW120"
+        Push "VXD"
+        Call PlaceVxd
+        IfErrors w120_failed
         WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
-        ''', "the 98-family supplement must pack the library, probe and all detectors")
+        ''', "the 98-family supplement must pack the library, probe and all detectors, each of its files on the disk before Windows is told")
     require(text, section, '''
         ${If} $Wdm120Placed == "1"
         WriteRegDWORD HKLM "${ARP}" "WdmApproximate" $Approximate
@@ -704,14 +725,18 @@ def wdm9x_source(text, levels):
         ${If} ${Errors}
         ''', "maintenance must bring this kit's supplement before 6.00, and whenever the installed set is not this kit's")
     require(text, "Function Refresh98Supplement", r'''
-        File "/oname=${W120SIDE}" "../build/WKW120.VXD"
+        File "/oname=$WINDIR\WINWDM\WKW120S.N16" "../build/WKW120.VXD"
         !endif
         IfErrors refresh_clean
         StrCpy $R8 "$SYSDIR\WKW120.NEW\WKW120.VXD"
-        StrCpy $R9 "${W120SIDE}"
+        StrCpy $R9 "$WINDIR\WINWDM\WKW120S.N16"
         Call SameFiles
         IfErrors refresh_clean
-        !insertmacro FlushSetupPath "${W120SIDE}" refresh_clean
+        Push "$WINDIR\WINWDM\WKW120S"
+        Push "VXD"
+        Call PlaceVxd
+        IfErrors refresh_clean
+        refresh_side_whole:
         ClearErrors
         WriteRegStr HKLM "${W120VXD}" "StaticVxD" "${W120SIDE}"
         IfErrors refresh_unnamed
@@ -826,8 +851,62 @@ def wdm9x_source(text, levels):
         unregistered:
         !insertmacro FlushSetupKey "System" failed
         DeleteRegKey /ifempty HKLM "${W120VXD}"
+        Push "$SYSDIR\WKW120\WKW120"
+        Push "VXD"
+        Call ${prefix}DropVxd
+        Push "$WINDIR\WINWDM\WKW120S"
+        Push "VXD"
+        Call ${prefix}DropVxd
         Delete "$SYSDIR\WKW120\WKW120.VXD"
         ''', "cleanup must confirm StaticVxD removal before deleting the binaries")
+    # A VxD that Windows loads at its start: a registry copy of an earlier
+    # start can name it, so no part of a file is ever under such a name.
+    require(text, "Function PlaceVxd", r'''
+        !insertmacro FlushSetupPath "$4.N16" place_failed
+        Push "$4"
+        Push "$0"
+        Call DropVxd
+        ClearErrors
+        Rename "$4.N16" "$4.$0"
+        IfErrors place_failed
+        Push "$4"
+        Call FlushDrive9x
+        ''', "a VxD must be whole on the disk before it takes its name, and the name on the disk after it")
+    require(text, r"Function \$\{prefix\}DropVxd", r'''
+        IfFileExists "$2.O$3" drop_next
+        IfFileExists "$2.$0" 0 drop_flush
+        StrCpy $1 "$2.O$3"
+        Rename "$2.$0" "$1"
+        drop_flush:
+        Push "$2"
+        Call ${prefix}FlushDrive9x
+        Pop $Drive9xFlushed
+        StrCmp $Drive9xFlushed 1 0 dropped
+        IfFileExists "$2.$0" dropped
+        StrCmp $1 "" +2
+        Delete "$1"
+        ''', "a VxD must lose its name on the disk before its file goes")
+    require(text, r"Function \$\{prefix\}FlushDrive9x", r'''
+        IntOp $1 $1 & 0x1F
+        IntOp $1 $1 | 0x100
+        System::Call 'kernel32::CreateFileA(t "\\.\VWIN32", i 0, i 0, p 0, i 0, i 0x04000000, p 0) p .r3 ?e'
+        Pop $5
+        StrCpy $2 0
+        ${If} $3 != -1
+        !insertmacro Drive9xCall r1 1 0x484A
+        ${If} $2 == 1
+        IntOp $1 $1 & 0x1F
+        !insertmacro Drive9xCall r1 0 0x486A
+        ${Else}
+        !insertmacro Drive9xCall r1 1 0x084A
+        StrCmp $2 1 0 drive_close
+        IntOp $1 $1 & 0x1F
+        StrCpy $2 0
+        ${EndIf}
+        ${If} $2 != 1
+        !insertmacro Drive9xCall r1 0 0x086A
+        ${EndIf}
+        ''', "the drive must be locked at level 1 by either call, and the lock given back")
     return faults
 
 
@@ -856,7 +935,7 @@ def supplement_source(text, section, uninstaller):
     between = section[guard + len(editions):at] if guard >= 0 else ''
     if guard < 0 or re.search(r"\$\{(?:Else\w*|EndIf|OrIf\w*)\}", between) or '${EndIf}' not in section[at:]:
         faults.append("the supplement is not placed in the Windows 98 and Me block")
-    first_file = section.find('File "../build/WKW120.VXD"')
+    first_file = section.find('File /oname=WKW120.N16 "../build/WKW120.VXD"')
     if section.count(mark) != 1 or first_file < 0 or not (guard < section.find(mark) < first_file):
         faults.append("the kit's record of the supplement is not written before its files")
     probe = 'File "../build/W120/WKW1209.SYS"'
@@ -869,7 +948,8 @@ def supplement_source(text, section, uninstaller):
     record = 'w120_clean_record:'
     block = lines[lines.index(arm) + 1:lines.index(record)] if arm in lines and record in lines else []
     deletes = {r'Delete "$SYSDIR\WKW120\%s"' % name
-               for name in ("WKW120.VXD", "WKW120.SYS", "WKW1209.SYS", "RDCCNG.SYS", "WKD*.SYS")}
+               for name in ("WKW120.VXD", "WKW120.SYS", "WKW1209.SYS", "RDCCNG.SYS")}
+    deletes.add("Call ${prefix}Delete98Detectors")
     if block != [
             'StrCmp $Wdm120Placed "1" +2', 'StrCmp $Wdm120Placed "3" 0 w120_clean_done',
             'Call Remove98Supplement', 'IfErrors w120_clean_kept', 'StrCpy $Wdm120Placed ""',
@@ -882,14 +962,16 @@ def supplement_source(text, section, uninstaller):
     removal = 'DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"'
     retry = 'WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 3'
     present = {r'IfFileExists "$SYSDIR\WKW120\%s" failed' % name
-               for name in ("WKW120.VXD", "WKW120.SYS", "WKW1209.SYS", "RDCCNG.SYS", "WKD*.SYS")}
+               for name in ("WKW120.VXD", "WKW120.SYS", "WKW1209.SYS", "RDCCNG.SYS")}
     shared = all(item in lines for item in (registration, removal, retry))
     if shared:
         begin, end = lines.index(registration), lines.index(removal)
         status = set(lines[begin + 1:end])
         shared = (lines.index(retry) < begin < end and
                   lines[begin + 1:begin + 2] == ["IfErrors failed"] and
-                  deletes | present | {r'RMDir "$SYSDIR\WKW120"'} <= status and
+                  lines.index("Call ${prefix}DropVxd") > begin and
+                  deletes | present | {r'RMDir "$SYSDIR\WKW120"', "Call ${prefix}Discard98Supplement"} <= status and
+                  "StrCmp $0 0 0 failed" == lines[lines.index("Call ${prefix}Delete98Detectors") + 1] and
                   max(lines.index(item) for item in deletes) < min(lines.index(item) for item in present) and
                   all(f'!insertmacro DefineRemove98Supplement "{prefix}"' in text for prefix in ("", "un.")))
     lines = [line.strip() for line in uninstaller.splitlines() if line.strip() and not line.lstrip().startswith(";")]
@@ -1200,6 +1282,27 @@ def supplement2000_source(text):
             not tail.rstrip().endswith('w120_clean_done:') or unmark in tail or
             unmark not in release or 'StrCmp $Wdm120Held "1"' not in release):
         faults.append("setup's cleanup does not give back the kit's mark after the files")
+    # The count names a file that is claimed and not moved yet; its staged copy
+    # tells (issue 0036): each reading of the count is settled by it, and the
+    # cleanup has the true count on record before the copies go.
+    settled = 'Call %sWdm120Settle'
+    readers = [l.strip() for l in text.split("\n")]
+    for k, l in enumerate(readers):
+        if l == 'ReadRegDWORD $Wdm120Moved HKLM "${ARP}" "Wdm120Moved"' and settled % "" not in readers[k + 1:k + 8]:
+            faults.append("setup does not settle the count of the stubs it reads")
+    counted = ['IntOp $Wdm120Count $0 - 100', 'StrCpy $Wdm120Moved $Wdm120Count', settled % "un.",
+               'IfErrors wdm120_record_unread', 'StrCpy $Wdm120Count $Wdm120Moved']
+    if not any(readers[k:k + 5] == counted for k in range(len(readers))):
+        faults.append("the uninstaller does not settle the count of the stubs it reads")
+    # A claimed fourth stub that was not moved is no complete set to repair.
+    repair = ['Call Wdm120Settle', 'IfErrors w2k_change_failed', '${If} $Wdm120Moved != 4']
+    if not any(readers[k:k + 3] == repair for k in range(len(readers))) or 'ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Moved"' in readers:
+        faults.append("setup repairs the 2000 stubs by a count it has not settled")
+    kept = [l.strip() for l in tail.split("\n") if l.strip() and not l.strip().startswith(";")]
+    recorded = ['ClearErrors', 'WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" $Wdm120Moved', 'IfErrors w120_clean_files',
+                'Delete "$INSTDIR\\WKW120.TMP"']
+    if not any(kept[k:k + 4] == recorded for k in range(len(kept))):
+        faults.append("setup's cleanup deletes the staged stubs before the record has their count")
     # The cleanup's removal of the record: its value first, checked alone,
     # then its count, so that a failure leaves the record whole.
     order = ['w120_clean_record:', '${If} $Wdm120Moved == 4',
@@ -1343,12 +1446,13 @@ def supplement2000_source(text):
             if x.endswith(':'):
                 break
             block.append(x)
-        rest = code[at_gone[0] + 3 + len(block):][:3] if at_gone else []
+        rest = code[at_gone[0] + 3 + len(block):][:7] if at_gone else []
         claims = ['${If} $Wdm120Count == 4', '!insertmacro Wdm2000DropClaims wdm120_delete_kept', '${EndIf}']
         if (not at_gone or at_gone[0] < 4 or code[at_gone[0] - 3:at_gone[0]] != claims or
                 code[at_gone[0] - 4] != 'IfFileExists "$SYSDIR\\drivers\\WKW120.SYS" wdm120_delete_kept' or
                 not any(x == 'Abort' or x.startswith('Abort ') for x in block) or \
-                rest != ['wdm120_record_gone:', 'DeleteRegValue HKLM "${ARP}" "Wdm120Moved"', 'Goto wdm120_scan_done']):
+                rest != ['wdm120_record_gone:', 'DeleteRegValue HKLM "${ARP}" "Wdm120Moved"',
+                         *('Delete "$INSTDIR\\%s.TMP"' % name for name in ("WKW120", "WKW120L", "WKW120U", "WKW120A")), 'Goto wdm120_scan_done']):
             faults.append("the uninstaller does not remove and check the record once the stubs are gone")
         if unmark in body[:max(kit_removal_offset(body), 0)]:
             faults.append("the uninstaller gives back the kit's mark before it removes the record")
@@ -1982,7 +2086,7 @@ def wdm600_cng_source(source, helpers):
         (source.partition("Function CheckInstallDestination\n")[2].partition("FunctionEnd")[0],
          ('Call ReadDesktopReceipt', 'Call CheckLegacySetup', 'StrCmp $0 1 recover',
           '!ifdef L95\n      Call OnlyLegacyCngStage\n      StrCmp $0 1 destination_ready\n!endif',
-          'The WINWDM folder is already in use.', 'destination_ready:',
+          '$INSTDIR is not empty', 'destination_ready:',
           'IfFileExists "$DESKTOP\\WINWDM Info.lnk"')),
         (source.partition("Function OnlyLegacyCngStage\n")[2].partition("FunctionEnd")[0],
          ('FindFirstFileA(t "$INSTDIR\\*", p r3) p .r1', 'StrCmp $1 -1 free',
@@ -2572,12 +2676,12 @@ def kmdf98_source(desktop, kmdf, kmdf98):
             "Call Kmdf98RetireDeferred\n          Return", "cleanup:", "Call Kmdf98RetireDeferred", "failed:")
     # A fresh Setup over what an uninstall of the own KMDF left and recorded.
     ordered(body(desktop, "CheckInstallDestination"), "KMDF leftover destination", "${DirState}", "Call Kmdf98LeftOnly",
-            "StrCmp $0 1 destination_ready", "already in use", "destination_ready:")
+            "StrCmp $0 1 destination_ready", "is not empty", "destination_ready:")
     ordered(body(desktop, "RemoveDeselectedComponents"), "maintenance restart owed", "removal_done:",
             "Call Kmdf98Is9x\n  ${If} $0 == 1", '$Kmdf98Record == "installed"', "${AndIfNot} ${SectionIsSelected} ${SecKmdf}",
             "Call Kmdf98SweepKept", "Call AppendSetupLog", "Call Kmdf98AskRestart", '$InstalledWdm600 != ""')
     ordered(body(desktop, "CheckInstallDestination"), "KMDF legacy destination", "Call Kmdf98LeftOnly", "Call KmdfLegacyFolderOnly",
-            "StrCmp $0 1 destination_ready", "already in use")
+            "StrCmp $0 1 destination_ready", "is not empty")
     ordered(body(kmdf98, "Kmdf98LeftOnly"), "Kmdf98LeftOnly", "Call Kmdf98Is9x\n  StrCmp $0 1 0 no", 'StrCmp $0 "KMDF/" 0 no',
             "Call Kmdf98LeftBuilds")
     ordered(body(kmdf98, "Kmdf98LeftBuilds"), "Kmdf98LeftBuilds", "Call Kmdf98LeftKey", '"Builds"',
@@ -2632,7 +2736,8 @@ def kmdf98_source(desktop, kmdf, kmdf98):
             "$Kmdf98Record != \"\"")
     ordered(install, "Kmdf98Install registration probes", "Call Kmdf98KeyExists", "StrCmp $0 -1 failed", "${If} $0 != 1",
             'library_probe $0 "${KMDF98_VERSIONS}\\1" "Service" failed')
-    ordered(install, "Kmdf98Install restart owed", "files:", "$Kmdf98Refresh == 1", 'repair_restart "Kmdf98Restart" "1" failed', 'Kmdf98Stage "${KMDFV_LOADER}"',
+    ordered(install, "Kmdf98Install restart owed", "files:", "$Kmdf98Refresh == 1", 'repair_restart "Kmdf98Restart" "1" failed',
+            '!insertmacro Kmdf98Flush "${KMDF98_KIT}"', 'SetOutPath "${KMDFV_FOLDER}"', 'Kmdf98Stage "${KMDFV_LOADER}"',
             'commit_restart "Kmdf98Restart" "1" failed', '"ActiveBuild" "${KMDFV_BUILD}"',
             "cleanup:", "Call Kmdf98AskRestart")
     ordered(body(kmdf98, "Kmdf98AskRestart"), "Kmdf98AskRestart", '"Kmdf98Restart"', "SetRebootFlag true")
@@ -2747,9 +2852,9 @@ def kmdf98_source(desktop, kmdf, kmdf98):
             "StrCmp $7 -1 queued_bad", "FileSeek $3 0 SET $8", "StrCmp $8 0 0 queued_bad", "FileRead $3 $5",
             "IfErrors 0 queued_read", "FileSeek $3 0 CUR $8", "StrCmp $8 -1 queued_bad",
             "StrCmp $8 $7 queued_close queued_bad", "queued_bad:", "StrCpy $0 -1")
-    ordered(prefixed(regs, "Kmdf98Queued"), "Kmdf98Queued unreadable", 'IfFileExists "${KMDF98_WININIT}" 0 queued_out',
-            "StrCpy $0 -1", 'FileOpen $3 "${KMDF98_WININIT}" r', "IfErrors queued_out", "StrCpy $0 0")
-    ordered(prefixed(regs, "Kmdf98Queued"), "Kmdf98Queued", "GetFullPathName /SHORT $2", 'FileOpen $3 "${KMDF98_WININIT}" r',
+    ordered(prefixed(regs, "Kmdf98Queued"), "Kmdf98Queued unreadable", 'Push "${KMDF98_WININIT}"\n  Call ${prefix}WininitCopy\n  Pop $3',
+            'StrCmp $3 "none" queued_out', "StrCpy $0 -1", 'StrCmp $3 "" queued_out', "FileOpen $3 $3 r", "IfErrors queued_out", "StrCpy $0 0")
+    ordered(prefixed(regs, "Kmdf98Queued"), "Kmdf98Queued", "GetFullPathName /SHORT $2", 'FileOpen $3 $3 r',
             'StrCmp $5 "[rename]" 0 queued_line', "StrCpy $4 1", "StrCmp $4 1 0 queued_line", 'StrCmp $6 "=$1" queued_hit',
             'StrCmp $6 "$1=" queued_hit', 'StrCmp $6 "=$2" queued_hit', 'StrCmp $6 "$2=" queued_hit', "queued_hit:", "StrCpy $0 2", 'StrCmp $6 "NUL=" 0 queued_line', "StrCpy $0 1\n    Goto queued_line", "FileClose $3")
     # Taking a build out of use: listed first, its key gone, its images queued.
@@ -2925,11 +3030,16 @@ def kmdf98_source(desktop, kmdf, kmdf98):
         faults.append("Kmdf98Owned must keep the listed builds the record's in every state of it")
     ordered(owned, "Kmdf98Owned", '"Kmdf98Next"', '"Kmdf98Retired"',
             "$R7 != $R3", "Call Kmdf98ListHas", "${If} $R0 != $R3", "Call Kmdf98ListHas",
-            "Call Kmdf98KeyExists", "StrCmp $0 0 0 foreign_key", 'IfFileExists "$INSTDIR\\KMDF\\$R0\\WDFLDR.SYS" bad',
-            'IfFileExists "$INSTDIR\\KMDF\\$R0\\WDF01000.SYS" bad')
+            "Call Kmdf98KeyExists", "StrCmp $0 0 0 foreign_key", "!insertmacro Kmdf98CutFolder 98",
+            "!insertmacro Kmdf98CutFolder 95")
     ordered(owned, "Kmdf98Owned leftover", '"Kmdf98Replaced"', "Call Kmdf98LeftKey",
             'ReadRegStr $0 ${KMDF98_HROOT} $0 "Builds"', 'StrCpy $R5 "$R5,$0"')
-    for name in ("WDFLDR.N16", "WDF01000.N16", "WDFLDR.O15", "WDF01000.O15"):
+    # Without a record a file there is Setup's by its bytes only (issue 0047).
+    cut = kmdf98.partition("!macro Kmdf98CutFolder variant\n")[2].partition("!macroend")[0]
+    for stem, size in (("WDFLDR", "LDR"), ("WDF01000", "LIB")):
+        if "!insertmacro Kmdf98CutFile %s.SYS ${KMDF${variant}_%s_SIZE} ${KMDF${variant}_%s_SHA}\n" % (stem, size, size) not in cut:
+            faults.append("Kmdf98CutFolder must compare %s.SYS with this kit's" % stem)
+    for name in ("WDFLDR.O15", "WDF01000.O15"):
         if 'IfFileExists "$INSTDIR\\KMDF\\$R0\\%s" bad' % name not in owned:
             faults.append("Kmdf98Owned must refuse an unrecorded folder holding " + name)
     # The 98 family's service, library registration and PELDR fields are
@@ -2945,9 +3055,9 @@ def kmdf98_source(desktop, kmdf, kmdf98):
             elif not only98 and re.search(r"\$\{KMDF98_(?:SERVICE|VERSIONS|LDR_ENTRY|LDR_IMAGE|LIB_ENTRY"
                                           r"|LIB_IMAGE|MADE_SERVICE|MADE_LIBRARY)\}", line):
                 faults.append("%s: %s must be the 98 family's only" % (label, stripped))
-    if install.count("!insertmacro Kmdf98Flush") < 5:
+    if install.count("!insertmacro Kmdf98Flush") < 6:
         faults.append("Kmdf98Install must flush the kit, service, mapping, build and control keys")
-    tail = install[install.find("!insertmacro Kmdf98Flush"):install.find("SetRebootFlag true")]
+    tail = install[install.find('"Kmdf98Setup" "installed"'):install.find("SetRebootFlag true")].partition("!insertmacro Kmdf98Flush")[2]
     if re.search(r"\bWriteReg|RegCreateKey", tail):
         faults.append("Kmdf98Install must not write the registry after the flush")
     for read in ("Kmdf98FlushKey", "RegFlushKey", "Kmdf98ReadStr", "Kmdf98ReadDword", "Kmdf98ReadSha"):
@@ -3083,7 +3193,8 @@ def upgrade_source(scripts):
             r'UpgradeCheckWritable "$INSTDIR\HOSTCTL.EXE"',
             r'UpgradeCheckWritable "$INSTDIR\HOST\HOSTCTL.EXE"',
             'Call UpgradeCheckSpace', 'Call UpgradeCheckRenameQueue',
-            'GetPrivateProfileSectionA', 'WININIT.INI', 'PendingFileRenameOperations')),
+            'WININIT.INI', 'Call WininitCopy', 'StrCmp $R7 "none" empty_ini', 'StrCmp $R7 "" failed',
+            'GetPrivateProfileSectionA', 'PendingFileRenameOperations')),
         ("verify the staged bytes after flushing", function(upgrade, "UpgradeStageFile") + function(upgrade, "UpgradeCheckStage"), (
             'Call SameFiles', 'Delete "$UpgradeStage"', 'CopyFileA(',
             'FlushSetupPath "$UpgradeStage" failed', 'Call SameFiles', 'IfErrors failed')),
@@ -3184,7 +3295,8 @@ def upgrade_source(scripts):
         ("switch only after verifying the inactive Windows 95 slot", win95, (
             'Call CheckUpgrade95Registration', 'Upgrade95Compare W100', 'Upgrade95Compare W120',
             'Upgrade95Level 15 ', 'Upgrade95Level 16 ', 'recorded_level:',
-            'StrCpy $UpgradeStage $UpgradeLive', 'Delete "$UpgradeLive"', 'Call UpgradeStageFile',
+            'StrCpy $UpgradeStage $UpgradeLive', 'StrCpy $UpgradeStage "$5.N16"', 'Call UpgradeStageFile',
+            'IfErrors failed', 'Push "$5"', 'Push "386"', 'Call PlaceVxd', 'IfErrors in_use named_other',
             'WriteRegStr ${UPGRADE95_HROOT} "${UPGRADE95_KEY}" "StaticVxD" "$UpgradeLive"',
             'FlushSetupKey "${UPGRADE95_KEY}" failed', 'SetRebootFlag true',
             'switched:', '${If} $UpgradeFrom != ""', 'SetRebootFlag true')),

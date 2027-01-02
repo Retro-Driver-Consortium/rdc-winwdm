@@ -68,6 +68,7 @@ RequestExecutionLevel user
 !define KMDF98_PREFIX "Software\WinwdmK95Test\"
 !define KMDF95_VXD_KEY "Software\WinwdmK95Test\Vxd"
 !define KMDF98_WININIT "$EXEDIR\WININIT.INI"
+!define KMDF98_ASIDE "$EXEDIR"
 !define KMDF98_LOG "$EXEDIR\setup.log"
 !define KMDF98_TEST_STOP
 !define KMDF_OWN_95
@@ -100,6 +101,10 @@ Var SetupFlushStatus
 @FLUSH@
 !include "setup_sha256.nsh"
 !insertmacro KmdfSha256Function ""
+!define WININIT_WAIT 300
+!include "setup_wininit.nsh"
+!insertmacro WininitCopyFunction ""
+!insertmacro WininitCopyFunction "un."
 !include "setup_kmdf98.nsh"
 Function AppendSetupLog
   Exch $0
@@ -202,8 +207,9 @@ def nsh(ident, files=FILES):
 def compile_program(makensis, scratch):
     for leaf, data in FILES.items():
         (scratch / leaf).write_bytes(data)
-    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh"):
-        shutil.copyfile(INSTALLER / name, scratch / name)
+    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh",
+                 "setup_wininit.nsh"):
+        k98.copied(name, scratch / name)
     (scratch / "KMDF95.NSH").write_text(nsh(IDENT).replace("\r\n", "\n"), encoding="ascii", newline="\r\n")
     kmdf = (INSTALLER / "setup_kmdf.nsh").read_text(encoding="ascii")
     locked = [line for line in kmdf.splitlines()
@@ -211,7 +217,7 @@ def compile_program(makensis, scratch):
                                "!define KMDF_LEGACY_UNMARKED "))]
     assert len(locked) == 4
     desktop = (INSTALLER / "desktop.nsi").read_text(encoding="ascii")
-    flush = desktop[desktop.index("!macro FlushSetupPath "):desktop.index("!macro FlushSetupVolume ")]
+    flush = desktop[desktop.index("!macro FlushSetupPath "):desktop.index("!macro FlushSetupVolume ")] + k98.drive(CONTROL)
     program = PROGRAM.replace("@LOCKED@", "\n".join(locked)).replace("@FLUSH@", flush)
     program = program.replace("@UNINSTALL@", k98.uninstall_part(desktop))
     start = desktop.index("; A kit that carries the own KMDF of Windows 95, 98 FE, SE or Me (KMDF_OWN_95\n")
@@ -223,6 +229,8 @@ def compile_program(makensis, scratch):
         assert gate.count(old) == 1, old
         gate = gate.replace(old, new)
     assert "HKLM" not in gate, gate
+    vxd = desktop[desktop.index("Function ${prefix}IsVxd\n"):]
+    gate = vxd[:vxd.index("FunctionEnd\n") + len("FunctionEnd\n")].replace("${prefix}", "") + gate
     program = program.replace("@DESTINATION@", gate)
     program = k98.keyed(program, "WinwdmK95Test", scratch)
     (scratch / "k95.nsi").write_text(program, encoding="ascii", newline="\r\n")
@@ -233,8 +241,9 @@ def compile_program(makensis, scratch):
     old.mkdir(exist_ok=True)
     for leaf, data in k98.OLD_BYTES.items():
         (old / leaf).write_bytes(data)
-    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh"):
-        shutil.copyfile(INSTALLER / name, old / name)
+    for name in ("setup_sha256.nsh", "setup_kmdf98.nsh", "setup_kmdf_legacy.nsh", "setup_redist.nsh",
+                 "setup_wininit.nsh"):
+        k98.copied(name, old / name)
     (old / "KMDF95.NSH").write_text(nsh(k98.OLD_ID, files=k98.OLD_BYTES).replace("\r\n", "\n"),
                                     encoding="ascii", newline="\r\n")
     (old / "k95.nsi").write_text(program.replace('OutFile "k95.exe"', 'OutFile "..\\k95old.exe"'),
@@ -354,6 +363,9 @@ def cases(rig):
     assert rig.run("remove") == "|"
     rig.clean()
     count += 3
+    rig.reset()
+    count += k98.saved_first(rig, KIT)
+    count += k98.cut_cases(rig, "95", KIT, CONTROL)
     # The base section's alternate VxD name: the loader takes the folder of
     # either (vxd_modlib.h, WkLibFolder).
     rig.reset()

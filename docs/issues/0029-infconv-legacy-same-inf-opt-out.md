@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open. The converter preserves the v1.4 behavior.
+**State** - Fixed in 1.11.0.0, held by host tests: a Need that the same INF has as a section stays, and its registry data with it. Without such a section nothing has changed.
 
 ## On what
 
@@ -16,4 +16,8 @@ When the same list also names the external `VWiFiBus.CopyFiles` Need and include
 
 ## Cause
 
-The v1.4 opt-out rewrite treats the Need as a system registration even when a local section has the same name. Section 6.1 of [design record 0111](../design/0111-inf-converter.md) preserves that behavior. The inbox opt-in change is covered by [issue 0028](0028-infconv-aspm-opt-in-machine-inf-needs.md).
+Up to 1.10 the v1.4 opt-out rewrite treated the Need as a system registration even when a local section has the same name. Section 6.1 of [design record 0111](../design/0111-inf-converter.md) has the rule as it is now. The inbox opt-in change is covered by [issue 0028](0028-infconv-aspm-opt-in-machine-inf-needs.md).
+
+## What stays
+
+A package can also bring a `machine.inf` of its own that has the section. For Windows before Vista both directives are still dropped then, as in 1.10: the file is copied, and its settings are not applied. A host case holds this.

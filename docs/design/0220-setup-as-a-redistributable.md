@@ -52,7 +52,7 @@ A level is only ever raised: what is installed and higher stays, and Setup's oth
 
 0 to 2 mean "go on"; everything else "not done". New codes would come above 9.
 
-**When there is nothing to do.** The kit's version is this Setup's or higher and holds what was asked for: 0 or 1, and no Setup runs. Versions are compared by number, so 1.10 is newer than 1.9. An older kit from 1.5 on is upgraded in place with its settings, also when it holds what was asked for: the program was tested with the version it carries. An installation of the same version that a power cut left unfinished is finished.
+**When there is nothing to do.** The kit's version is this Setup's or higher and holds what was asked for: 0 or 1, and no Setup runs. Versions are compared by number, so 1.10 is newer than 1.9. They have two parts up to 1.10 and four since 1.11.0.0 (the report shows two parts for anything below 1.11.0.0; no kit such as 1.10.0.1 exists); 1.10's own starter takes a version of four parts for a record it cannot read, and answers 4 where it comes to look at the record. An older kit from 1.5 on is upgraded in place with its settings, also when it holds what was asked for: the program was tested with the version it carries. An installation of the same version that a power cut left unfinished is finished.
 
 **NOTHING_TO_INSTALL** comes before all else: Vista and later, whatever is asked for (which KMDF is there, and whether the driver brings a newer one, is the driver's matter there); before that, no `/KMDF`, and the level asked for is not above Windows' own (98 1.00, Me 1.05, 2000 1.10, XP 1.20, 2003 1.30). A kit that is there is not touched, not even upgraded: the program does not need it.
 
@@ -111,7 +111,7 @@ End=1
 ## 7. Two programs, the user, and removal
 
 - Two programs that carry it at once: the second starter waits for the first, up to 10 minutes, then BUSY. The starters use a mutex of their own for that (`Global\` from 2000 on). Then the starter takes the kit's mutex, before it reads anything, and holds it until it has answered. The Setup it runs inherits the handle, so the lock stands from its first moment to its end, also when the starter is killed. So nothing changes between what was read and what is done, and the user's own Setup or Uninstall that is open gives BUSY at once, also where nothing would have to be done. From 2000 on, Setup, Uninstall and the starter also take `Global\WINWDM-Kit-Setup-All`, so that they see each other across sessions (under a name of its own: in a console session `Global\` is the same place); 1.9 did not.
-- Program A carries 1.10, B 1.11: whichever comes last, 1.11 stays.
+- Program A carries 1.11.0.0, B a later version: whichever comes last, the later one stays.
 - The user's own installation is the same installation. It is raised or upgraded by the rules above, never reset.
 - **A program never removes RDC WinWDM.** There is no switch for it and no count of users. It has its own entry in Add/Remove Programs (on NT 3.x its Program Manager group), and removing it is the user's choice. Uninstall still keeps the kit while drivers are adopted, and the driver host while drivers are registered in it.
 

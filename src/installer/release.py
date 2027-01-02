@@ -34,7 +34,7 @@ def released_pins(installer):
     They come from the released kits' payload tables, which check_upgrade.py holds to the kits, and not
     from the script's definitions, which are what is audited."""
     pins = set()
-    for version in ("1.5", "1.6", "1.7", "1.8", "1.9"):
+    for version in ("1.5", "1.6", "1.7", "1.8", "1.9", "1.10"):
         rows = json.loads((installer / ("upgrade-" + version + ".json")).read_text(encoding="ascii"))["files"]
         found = [row for row in rows
                  if row["folder"] == "nt3-4/nt4" and row["name"] in ("WDMHOST.SYS", "STREAM.SYS")]
